@@ -1,14 +1,21 @@
-// Wrap designer — vehicle wraps (parametric templates + measured size) and object dielines (labels, cup
-// sleeves, tuck boxes, stickers). Shows the guide, the panel/media plan and preflight live; "Create design
-// board" hands Tela an artboard whose guide layer is the template. Sizes are guides — the shop measures.
+// Wrap designer — vehicle wraps (make/model templates from sourced dimensions, shop-measured and photo-traced
+// templates, or generic parametric shapes) and object dielines (labels, cup sleeves, tuck boxes, stickers).
+// Shows the guide, the panel/media plan and preflight live; "Create design board" hands Tela an artboard whose
+// guide layer is the template. Every template says how far to trust it — the shop measures before print.
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { SpotColor } from '../../../services/print/types';
 import {
   VEHICLE_TEMPLATES, buildVehicleWrap, tileJob, wrapPreflight, wrapTemplateLayout, objectWrapJob,
   cylinderWrap, coneSleeve, tuckEndBox, stickerCut, printableWidthIn,
   type VehicleTemplateId, type WrapJob, type Dieline,
 } from '../../../services/print/wrap';
+import {
+  VEHICLE_MODELS, buildModelWrap, modelLabel, scaleSurface, searchVehicleModels, trustBadge, yearFits, yearLabel,
+  type TemplateTrust, type VehicleModelTemplate,
+} from '../../../services/print/vehicleModels';
+import type { ShopLibrary } from '../../../services/print/shopLibrary';
+import PhotoTracer from './PhotoTracer';
 
 export interface WrapArtboard {
   label: string;
@@ -25,7 +32,23 @@ export interface WrapArtboard {
 interface Props {
   onCreateArtboard?: (artboard: WrapArtboard) => void;
   onClose?: () => void;
+  /** Shared shop-measured templates (Firestore in Tela, in-memory in the print lab). */
+  shopLibrary?: ShopLibrary;
+  /** Dev lab only: a sample side photo for the photo tracer. */
+  samplePhotoSrc?: string;
 }
+
+type VehicleSource = 'model' | 'photo' | 'generic';
+
+const TRUST_STYLE: Record<TemplateTrust, string> = {
+  verified: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200',
+  estimated: 'border-amber-400/40 bg-amber-500/15 text-amber-200',
+  'shop-measured': 'border-violet-400/40 bg-violet-500/15 text-violet-200',
+  'photo-traced': 'border-sky-400/40 bg-sky-500/15 text-sky-200',
+};
+const TrustBadge: React.FC<{ t: Pick<VehicleModelTemplate, 'trust' | 'outlineEstimated'> }> = ({ t }) => (
+  <span data-testid="trust-badge" className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-medium ${TRUST_STYLE[t.trust]}`}>{trustBadge(t)}</span>
+);
 
 type ObjectKind = 'cylinder' | 'cone' | 'tuck' | 'sticker';
 
@@ -56,8 +79,32 @@ const Seg = <T extends string>({ value, options, onChange }: { value: T; options
 const mid = (r: [number, number]) => Math.round((r[0] + r[1]) / 2);
 const LEVEL = { error: 'text-red-300 border-red-400/30 bg-red-500/10', warn: 'text-amber-200 border-amber-400/30 bg-amber-500/10', info: 'text-sky-200 border-sky-400/20 bg-sky-500/10' } as const;
 
-const WrapDesigner: React.FC<Props> = ({ onCreateArtboard, onClose }) => {
+const WrapDesigner: React.FC<Props> = ({ onCreateArtboard, onClose, shopLibrary, samplePhotoSrc }) => {
   const [mode, setMode] = useState<'vehicle' | 'object'>('vehicle');
+  const [source, setSource] = useState<VehicleSource>('model');
+  const [query, setQuery] = useState('');
+  const [year, setYear] = useState('');
+  const [shopModels, setShopModels] = useState<VehicleModelTemplate[]>([]);
+  const [pickedModel, setPickedModel] = useState('Ford|Transit');
+  const [pickedId, setPickedId] = useState('ford-transit-148-wb-extended-high-roof');
+  const [measured, setMeasured] = useState<Record<string, { w: number; h: number }>>({});
+  const [photoTpl, setPhotoTpl] = useState<VehicleModelTemplate | null>(null);
+  const [save, setSave] = useState({ open: false, make: '', model: '', from: '', to: '', config: '', shop: '', confirmed: false, busy: false, msg: '' });
+
+  useEffect(() => {
+    let live = true;
+    shopLibrary?.list().then(l => { if (live) setShopModels(l); }).catch(() => {});
+    return () => { live = false; };
+  }, [shopLibrary]);
+
+  const allModels = useMemo(() => [...VEHICLE_MODELS, ...shopModels], [shopModels]);
+  const yearNum = /^\d{4}$/.test(year) ? +year : null;
+  const matches = useMemo(() => searchVehicleModels(`${query} ${yearNum ?? ''}`, allModels), [query, yearNum, allModels]);
+  const modelKeys = useMemo(() => [...new Set(matches.map(t => `${t.make}|${t.model}`))], [matches]);
+  const activeModel = modelKeys.includes(pickedModel) ? pickedModel : modelKeys[0] || '';
+  const configs = matches.filter(t => `${t.make}|${t.model}` === activeModel);
+  const picked = configs.find(t => t.id === pickedId) || configs[0] || null;
+  const pickModelTemplate = (id: string) => { setPickedId(id); setMeasured({}); };
   const [tpl, setTpl] = useState<VehicleTemplateId>('cargo-van');
   const t0 = VEHICLE_TEMPLATES[tpl].typical;
   const [dims, setDims] = useState({ lengthIn: mid(t0.lengthIn), heightIn: mid(t0.heightIn), widthIn: mid(t0.widthIn) });
@@ -88,11 +135,43 @@ const WrapDesigner: React.FC<Props> = ({ onCreateArtboard, onClose }) => {
     } catch { return null; }
   }, [mode, obj, cyl, cone, box, stk]);
 
+  // Model templates with the installer's measured panel sizes applied.
+  const editedModel = useMemo(() => {
+    if (!picked) return null;
+    const keys = Object.keys(measured);
+    if (!keys.length) return picked;
+    return { ...picked, surfaces: picked.surfaces.map(s => measured[s.id] ? scaleSurface(s, measured[s.id].w, measured[s.id].h) : s),
+      notes: [...picked.notes, `Panel sizes edited to your measurements: ${keys.join(', ')}.`] };
+  }, [picked, measured]);
+  const activeTemplate = source === 'model' ? editedModel : source === 'photo' ? photoTpl : null;
+
   const job: WrapJob | null = useMemo(() => {
     if (mode === 'object') return dieline ? objectWrapJob(dieline) : null;
+    if (source !== 'generic') return activeTemplate ? buildModelWrap(activeTemplate, { windowFilm: film, bleedIn: bleed, material: { rollWidthIn: roll, overlapIn: overlap }, ...(yearNum ? { year: yearNum } : {}) }) : null;
     if (!(dims.lengthIn > 0 && dims.heightIn > 0 && dims.widthIn > 0)) return null;
     return buildVehicleWrap(tpl, { ...dims, windowFilm: film }, { bleedIn: bleed, material: { rollWidthIn: roll, overlapIn: overlap } });
-  }, [mode, dieline, tpl, dims, film, bleed, roll, overlap]);
+  }, [mode, dieline, tpl, dims, film, bleed, roll, overlap, source, activeTemplate, yearNum]);
+
+  const openSave = () => {
+    const t = activeTemplate, y = yearNum ?? new Date().getFullYear(), real = !!t && t.trust !== 'photo-traced';
+    setSave({ open: true, make: real ? t!.make : '', model: real ? t!.model : '', from: String(real ? t!.years[0] : y), to: String(real ? t!.years[1] : y),
+      config: real ? t!.config.label : '', shop: '', confirmed: false, busy: false, msg: '' });
+  };
+  const doSave = async () => {
+    if (!shopLibrary || !job || !activeTemplate) return;
+    setSave(v => ({ ...v, busy: true, msg: '' }));
+    try {
+      const side = job.surfaces.find(s => s.id === 'driver-side' || s.id === 'passenger-side');
+      const t = await shopLibrary.save({
+        make: save.make, model: save.model, years: [+save.from, +save.to], configLabel: save.config, shopName: save.shop || undefined,
+        body: activeTemplate.body, surfaces: job.surfaces, lengthIn: side?.w, heightIn: activeTemplate.dims.heightIn.in || side?.h,
+        widthIn: activeTemplate.dims.widthIn.in || undefined, wheelbaseIn: activeTemplate.dims.wheelbaseIn.in || undefined,
+        notes: activeTemplate.trust === 'photo-traced' ? ['Started from a photo trace, then measured on the vehicle.'] : [`Started from the ${trustBadge(activeTemplate).toLowerCase()} template ${modelLabel(activeTemplate)}, then measured on the vehicle.`],
+      });
+      setShopModels(l => [...l, t]);
+      setSave(v => ({ ...v, busy: false, open: false, msg: `Saved to the shop library: ${modelLabel(t)} (${yearLabel(t.years)}).` }));
+    } catch (e) { setSave(v => ({ ...v, busy: false, msg: e instanceof Error ? e.message : String(e) })); }
+  };
 
   const layout = useMemo(() => job ? wrapTemplateLayout(mode === 'object' && dieline ? dieline : job) : null, [job, dieline, mode]);
   const tiles = useMemo(() => job && mode === 'vehicle' ? tileJob(job) : [], [job, mode]);
@@ -126,12 +205,110 @@ const WrapDesigner: React.FC<Props> = ({ onCreateArtboard, onClose }) => {
         {onClose && <button type="button" onClick={onClose} className="rounded px-2 py-1 text-white/50 hover:bg-white/10 hover:text-white" aria-label="Close">✕</button>}
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[300px_1fr]">
+      <div className={`grid min-h-0 flex-1 grid-cols-1 ${mode === 'vehicle' && source === 'photo' ? 'md:grid-cols-[440px_1fr]' : 'md:grid-cols-[300px_1fr]'}`}>
         <div className="space-y-4 overflow-y-auto border-b border-white/10 p-4 md:border-b-0 md:border-r">
           <Seg<'vehicle' | 'object'> value={mode} onChange={setMode} options={[['vehicle', 'Vehicle'], ['object', 'Object']]} />
 
           {mode === 'vehicle' ? (
             <>
+              <Seg<VehicleSource> value={source} onChange={setSource} options={[['model', 'Make & model'], ['photo', 'From photo'], ['generic', 'Generic shape']]} />
+              {source === 'model' && (
+                <>
+                  <div className="grid grid-cols-[1fr_72px] gap-2">
+                    <label className="block"><Label>Search</Label>
+                      <input aria-label="Search make and model" value={query} onChange={e => setQuery(e.target.value)} placeholder="transit high roof, sprinter 170…"
+                        className="w-full rounded-md border border-white/10 bg-white/5 px-2 py-1.5 text-sm text-white outline-none placeholder:text-white/30" /></label>
+                    <label className="block"><Label>Year</Label>
+                      <input aria-label="Model year" value={year} onChange={e => setYear(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="any"
+                        className="w-full rounded-md border border-white/10 bg-white/5 px-2 py-1.5 text-sm text-white outline-none placeholder:text-white/30" /></label>
+                  </div>
+                  {modelKeys.length === 0
+                    ? <div className="text-[11px] text-white/45">No template for that yet. Trace one from a photo, use a generic shape, or measure it and save it to the shop library.</div>
+                    : <>
+                      <div>
+                        <Label>Vehicle</Label>
+                        <div className="flex flex-wrap gap-1">
+                          {modelKeys.map(k => (
+                            <button key={k} type="button" onClick={() => { setPickedModel(k); setMeasured({}); }}
+                              className={`rounded-md border px-2 py-1 text-xs ${k === activeModel ? 'border-white/30 bg-white/15 text-white' : 'border-white/10 bg-white/5 text-white/60 hover:text-white'}`}>{k.replace('|', ' ')}</button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <Label>Configuration</Label>
+                        <select aria-label="Configuration" value={picked?.id || ''} onChange={e => pickModelTemplate(e.target.value)}
+                          className="w-full rounded-md border border-white/10 bg-white/5 px-2 py-1.5 text-sm text-white outline-none">
+                          {configs.map(t => <option key={t.id} value={t.id} className="bg-[#11131a]">{t.config.label} · {yearLabel(t.years)}{t.trust === 'shop-measured' ? ' · shop-measured' : ''}</option>)}
+                        </select>
+                      </div>
+                    </>}
+                  {picked && (
+                    <div className="space-y-1.5 rounded-md border border-white/10 bg-white/[0.03] p-2 text-[11px] text-white/60" data-testid="model-card">
+                      <div className="flex flex-wrap items-center gap-1.5"><span className="text-xs font-medium text-white">{modelLabel(picked)}</span><TrustBadge t={picked} /></div>
+                      <div>{([['Length', picked.dims.lengthIn], ['Height', picked.dims.heightIn], ['Width', picked.dims.widthIn], ['Wheelbase', picked.dims.wheelbaseIn]] as const).filter(([, v]) => v.in > 0)
+                        .map(([n, v]) => `${n} ${v.in} in${v.est ? ' (est.)' : ''}`).join(' · ')}</div>
+                      <div>Dimensions for {yearLabel(picked.years)}{yearNum && yearFits(picked, yearNum) === 'generation' ? ` — ${yearNum} shares the body; check for changes` : ''}.{' '}
+                        {picked.sources.filter(s => s.url).map(s => <a key={s.id} href={s.url} target="_blank" rel="noreferrer" className="text-sky-300 underline">{s.publisher}</a>)}
+                        {picked.shop && <span>Measured by {picked.shop.name || 'an installer'}.</span>}
+                      </div>
+                    </div>
+                  )}
+                  {picked && (
+                    <details className="rounded-md border border-white/10 p-2">
+                      <summary className="cursor-pointer text-[11px] text-white/60">Enter your measured panel sizes</summary>
+                      <div className="mt-2 space-y-1.5">
+                        {picked.surfaces.map(s => (
+                          <div key={s.id} className="grid grid-cols-[1fr_70px_70px] items-end gap-1.5">
+                            <div className="pb-1 text-[11px] text-white/55">{s.label}</div>
+                            <Num label="W" value={measured[s.id]?.w ?? s.w} step={0.25} onChange={w => setMeasured(m => ({ ...m, [s.id]: { w, h: m[s.id]?.h ?? s.h } }))} />
+                            <Num label="H" value={measured[s.id]?.h ?? s.h} step={0.25} onChange={h => setMeasured(m => ({ ...m, [s.id]: { w: m[s.id]?.w ?? s.w, h } }))} />
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                </>
+              )}
+              {source === 'photo' && <PhotoTracer onTemplate={setPhotoTpl} sampleSrc={samplePhotoSrc} />}
+              {source === 'photo' && photoTpl && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.03] p-2 text-[11px] text-white/60" data-testid="model-card">
+                  <TrustBadge t={photoTpl} /> Side {photoTpl.dims.lengthIn.in} × {photoTpl.dims.heightIn.in} in, scaled from your reference.
+                </div>
+              )}
+              {source !== 'generic' && (
+                <div className="rounded-md border border-amber-400/30 bg-amber-500/10 p-2 text-[11px] leading-snug text-amber-100">
+                  Measure before print. {source === 'photo' ? 'A photo trace is scaled from one length; lenses and angles distort it.' : 'Outlines, glass, door gaps and handles are drawn from typical proportions even when the dimensions are verified.'} The shop measures every panel on the vehicle before printing.
+                </div>
+              )}
+              {source !== 'generic' && activeTemplate && shopLibrary && (
+                <div className="space-y-2">
+                  {!save.open
+                    ? <button type="button" onClick={openSave} className="w-full rounded-md border border-violet-400/30 bg-violet-500/10 px-3 py-1.5 text-xs text-violet-100 hover:bg-violet-500/20">Save as shop-measured…</button>
+                    : (
+                      <div className="space-y-2 rounded-md border border-violet-400/30 bg-violet-500/10 p-2" data-testid="shop-save">
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {([['make', 'Make'], ['model', 'Model'], ['from', 'Year from'], ['to', 'Year to'], ['config', 'Configuration'], ['shop', 'Shop name']] as const).map(([k, l]) => (
+                            <label key={k} className="block"><Label>{l}</Label>
+                              <input aria-label={l} value={save[k]} onChange={e => setSave(v => ({ ...v, [k]: e.target.value }))}
+                                className="w-full rounded-md border border-white/10 bg-white/5 px-2 py-1 text-xs text-white outline-none" /></label>
+                          ))}
+                        </div>
+                        <label className="flex items-start gap-2 text-[11px] text-violet-100">
+                          <input type="checkbox" checked={save.confirmed} onChange={e => setSave(v => ({ ...v, confirmed: e.target.checked }))} className="mt-0.5" />
+                          I measured these panels on the vehicle (enter the sizes above). Everyone can read the library; only you can change your entry.
+                        </label>
+                        <div className="flex gap-2">
+                          <button type="button" disabled={!save.confirmed || save.busy || !shopLibrary.uid()} onClick={doSave}
+                            className="flex-1 rounded-md bg-violet-200 px-2 py-1 text-xs font-semibold text-[#11131a] disabled:opacity-40">{save.busy ? 'Saving…' : 'Save to shop library'}</button>
+                          <button type="button" onClick={() => setSave(v => ({ ...v, open: false }))} className="rounded-md px-2 py-1 text-xs text-white/60 hover:text-white">Cancel</button>
+                        </div>
+                        {!shopLibrary.uid() && <div className="text-[11px] text-white/50">Sign in to save.</div>}
+                      </div>
+                    )}
+                  {save.msg && <div className="text-[11px] text-violet-100">{save.msg}</div>}
+                </div>
+              )}
+              {source === 'generic' && <>
               <div>
                 <Label>Template</Label>
                 <select value={tpl} onChange={e => pickTemplate(e.target.value as VehicleTemplateId)}
@@ -140,13 +317,14 @@ const WrapDesigner: React.FC<Props> = ({ onCreateArtboard, onClose }) => {
                 </select>
               </div>
               <div className="rounded-md border border-amber-400/30 bg-amber-500/10 p-2 text-[11px] leading-snug text-amber-100">
-                Measure your vehicle. Typical {VEHICLE_TEMPLATES[tpl].label.toLowerCase()}: {t0.lengthIn.join('–')} in long, {t0.heightIn.join('–')} in high, {t0.widthIn.join('–')} in wide. Panel sizes below are approximate guides from these numbers — the shop measures every panel before print.
+                <TrustBadge t={{ trust: 'estimated', outlineEstimated: true }} /> Measure your vehicle. Typical {VEHICLE_TEMPLATES[tpl].label.toLowerCase()}: {t0.lengthIn.join('–')} in long, {t0.heightIn.join('–')} in high, {t0.widthIn.join('–')} in wide. Panel sizes below are approximate guides from these numbers — the shop measures every panel before print.
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <Num label="Length" value={dims.lengthIn} onChange={v => setDims(d => ({ ...d, lengthIn: v }))} />
                 <Num label="Height" value={dims.heightIn} onChange={v => setDims(d => ({ ...d, heightIn: v }))} />
                 <Num label="Width" value={dims.widthIn} onChange={v => setDims(d => ({ ...d, widthIn: v }))} />
               </div>
+              </>}
               <div>
                 <Label>Window film</Label>
                 <Seg<'none' | 'perforated'> value={film} onChange={setFilm} options={[['none', 'Clear'], ['perforated', 'Perforated 50/50']]} />

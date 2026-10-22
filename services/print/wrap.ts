@@ -35,6 +35,19 @@ export interface WrapSurface {
   w: number;
   h: number;
   zones: WrapZone[];
+  /** Body outline inside the trim box (absolute M/L/C/Z, inches from the trim's top-left). Model-specific and
+   *  photo-traced surfaces have one; tiling still covers the whole trim box, so the outline is a guide only. */
+  outline?: string;
+}
+
+/** Where a vehicle job's geometry came from, for the badge and the notes. */
+export interface WrapModelRef {
+  id: string;
+  label: string;
+  trust: 'verified' | 'estimated' | 'shop-measured' | 'photo-traced';
+  /** Dimensions read from the manufacturer's own spec sheet. Outlines are still derived unless measured/traced. */
+  verified: boolean;
+  sourceUrls: string[];
 }
 
 export interface WrapMaterial {
@@ -76,6 +89,8 @@ export interface WrapJob {
   designScale: number;
   notes: string[];
   templateId?: VehicleTemplateId;
+  /** Set when the job was built from a make/model, shop-measured or photo-traced template. */
+  model?: WrapModelRef;
   windowFilm?: 'none' | 'perforated';
   dieline?: Dieline;
 }
@@ -217,7 +232,7 @@ export const VEHICLE_TEMPLATES: Record<VehicleTemplateId, VehicleTemplate> = {
   },
 };
 
-const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
+export const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
 const dimOf = (d: Dim, m: { lengthIn: number; heightIn: number; widthIn: number }) => d === 'L' ? m.lengthIn : d === 'H' ? m.heightIn : m.widthIn;
 
 export function buildVehicleWrap(
@@ -592,7 +607,9 @@ function vehicleGuide(job: WrapJob): GuideLayout {
     g.push(`<text x="0" y="${n4(y + fs)}" font-size="${n4(fs)}" fill="#e5e7eb" font-family="sans-serif">${esc(s.label)} — ${r4(s.w)}×${r4(s.h)} in · ${tile.panels.length} ${tile.orientation} panel${tile.panels.length === 1 ? '' : 's'} · ${tile.linearIn.toFixed(0)} in of ${job.material.rollWidthIn} in roll</text>`);
     g.push(`<g transform="translate(${n4(ox)} ${n4(oy)})">`);
     g.push(`<rect x="${n4(-b)}" y="${n4(-b)}" width="${n4(s.w + 2 * b)}" height="${n4(s.h + 2 * b)}" fill="#1f2937" stroke="#ef4444" stroke-width="${n4(fs * 0.08)}" stroke-dasharray="${n4(fs * 0.6)} ${n4(fs * 0.4)}"/>`);
-    g.push(`<rect x="0" y="0" width="${n4(s.w)}" height="${n4(s.h)}" fill="#374151" stroke="#e5e7eb" stroke-width="${n4(fs * 0.1)}"/>`);
+    g.push(s.outline
+      ? `<rect x="0" y="0" width="${n4(s.w)}" height="${n4(s.h)}" fill="#1f2937" stroke="#6b7280" stroke-width="${n4(fs * 0.05)}" stroke-dasharray="${n4(fs * 0.3)} ${n4(fs * 0.3)}"/><path d="${s.outline}" fill="#374151" stroke="#e5e7eb" stroke-width="${n4(fs * 0.1)}" data-role="body-outline"/>`
+      : `<rect x="0" y="0" width="${n4(s.w)}" height="${n4(s.h)}" fill="#374151" stroke="#e5e7eb" stroke-width="${n4(fs * 0.1)}"/>`);
     for (const q of s.zones) {
       const c = ZONE_COLOR[q.kind], { x, y: zy, w, h } = q.rect;
       const shape = q.shape === 'arch'

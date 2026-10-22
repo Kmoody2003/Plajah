@@ -33,6 +33,9 @@ interface Props {
   onSetSpec: (spec: DocPrintSpec | null, resizeFrameIds?: string[]) => void;
   onAddBlankPages: (count: number, trimIn: [number, number]) => void;
   onCreateWrapBoard?: React.ComponentProps<typeof WrapDesigner>['onCreateArtboard'];
+  /** Shared shop-measured vehicle templates for the wrap designer. */
+  shopLibrary?: React.ComponentProps<typeof WrapDesigner>['shopLibrary'];
+  samplePhotoSrc?: string;
   onClose: () => void;
 }
 
@@ -55,7 +58,7 @@ function guessProduct(doc: TelaDoc): string {
   return 'flyer-letter';
 }
 
-const PrepressPanel: React.FC<Props> = ({ doc, renderFrame, onSetSpec, onAddBlankPages, onCreateWrapBoard, onClose }) => {
+const PrepressPanel: React.FC<Props> = ({ doc, renderFrame, onSetSpec, onAddBlankPages, onCreateWrapBoard, shopLibrary, samplePhotoSrc, onClose }) => {
   const [tab, setTab] = useState<'press' | 'wrap'>(productById(doc.print?.productId || '')?.binding === 'wrap' ? 'wrap' : 'press');
   const [spec, setSpecState] = useState<DocPrintSpec>(() => doc.print || defaultSpecFor(guessProduct(doc)));
   const paperFrames = useMemo(() => doc.frames.filter(f => f.kind === 'PAPER' || (doc.print?.pageFrameIds || []).includes(f.id)), [doc.frames, doc.print]);
@@ -213,7 +216,7 @@ const PrepressPanel: React.FC<Props> = ({ doc, renderFrame, onSetSpec, onAddBlan
         </header>
 
         {tab === 'wrap' ? (
-          <div className="flex-1 overflow-auto p-5"><WrapDesigner onCreateArtboard={onCreateWrapBoard} onClose={() => setTab('press')} /></div>
+          <div className="flex-1 overflow-auto p-5"><WrapDesigner onCreateArtboard={onCreateWrapBoard} shopLibrary={shopLibrary} samplePhotoSrc={samplePhotoSrc} onClose={() => setTab('press')} /></div>
         ) : (
           <div className="grid flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[300px_1fr_340px]">
             {/* ── Spec ── */}

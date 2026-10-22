@@ -8,6 +8,21 @@ import type { TelaDoc, TelaFrame } from '../../../../types';
 import type { DocPrintSpec } from '../../../../services/print/types';
 import { vehiclePlacements } from '../../../../services/print/wrap';
 import { defaultSpecFor } from '../../../../services/print/products';
+import { memoryShopLibrary } from '../../../../services/print/shopLibrary';
+
+const shopLibrary = memoryShopLibrary();
+
+// A side-on 'photo' of a high-roof van on a plain wall, with two tyres 120 px across (≈ 28 in each).
+const samplePhoto = (() => {
+  const c = document.createElement('canvas'); c.width = 1200; c.height = 520;
+  const g = c.getContext('2d')!; g.fillStyle = '#8f99a6'; g.fillRect(0, 0, 1200, 520);
+  g.fillStyle = '#f4f4f2'; g.beginPath();
+  g.moveTo(80, 440); g.lineTo(80, 300); g.quadraticCurveTo(84, 280, 110, 276); g.lineTo(230, 262); g.lineTo(330, 90); g.quadraticCurveTo(350, 60, 400, 60);
+  g.lineTo(1080, 60); g.quadraticCurveTo(1110, 60, 1110, 90); g.lineTo(1110, 440); g.closePath(); g.fill();
+  g.fillStyle = '#1d4ed8'; g.fillRect(250, 180, 120, 70);
+  g.fillStyle = '#222'; for (const x of [240, 900]) { g.beginPath(); g.arc(x, 440, 60, 0, Math.PI * 2); g.fill(); }
+  return c.toDataURL('image/png');
+})();
 
 // A deliberately low-resolution "photo": 160×120 px placed 4 in wide (40 ppi).
 const lowRes = (() => {
@@ -66,7 +81,7 @@ function Lab() {
     setKey(k => k + 1);
   };
   const [key, setKey] = useState(0);
-  return <PrepressPanel key={key} doc={doc} renderFrame={renderFrame} onSetSpec={onSetSpec} onAddBlankPages={addPages} onCreateWrapBoard={createWrap} onClose={() => console.log('[lab] close')} />;
+  return <PrepressPanel key={key} doc={doc} renderFrame={renderFrame} onSetSpec={onSetSpec} onAddBlankPages={addPages} onCreateWrapBoard={createWrap} shopLibrary={shopLibrary} samplePhotoSrc={samplePhoto} onClose={() => console.log('[lab] close')} />;
 }
 
 createRoot(document.getElementById('root')!).render(<Lab />);

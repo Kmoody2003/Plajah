@@ -5879,6 +5879,26 @@ service cloud.firestore {
       }
     }
 
+    // ── Shop-measured vehicle wrap templates (services/print/shopTemplates.ts) ──
+    // A shared library that grows from installers' real measurements. Readable by everyone; each template is
+    // written only by the installer who measured it (ownerUid fixed), and is always flagged 'shop-measured'.
+    match /vehicleWrapTemplates/{templateId} {
+      function validWrapTemplate(d) {
+        return d.keys().hasOnly(['ownerUid', 'shopName', 'make', 'model', 'makeKey', 'modelKey', 'yearFrom', 'yearTo', 'configLabel', 'body',
+                                 'lengthIn', 'heightIn', 'widthIn', 'wheelbaseIn', 'surfaces', 'notes', 'trust', 'measuredAt', 'createdAt', 'updatedAt'])
+          && d.ownerUid == request.auth.uid && d.trust == 'shop-measured'
+          && d.make is string && d.make.size() > 0 && d.make.size() <= 40
+          && d.model is string && d.model.size() > 0 && d.model.size() <= 60
+          && d.configLabel is string && d.configLabel.size() <= 80
+          && d.yearFrom is int && d.yearTo is int && d.yearFrom >= 1950 && d.yearTo >= d.yearFrom && d.yearTo <= 2100
+          && d.surfaces is list && d.surfaces.size() > 0 && d.surfaces.size() <= 8;
+      }
+      allow read: if true;
+      allow create: if isAuthenticated() && validWrapTemplate(request.resource.data);
+      allow update: if isAuthenticated() && resource.data.ownerUid == request.auth.uid && validWrapTemplate(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.ownerUid == request.auth.uid;
+    }
+
     // ── "Say hi" one-way greetings (services/sayHiService.ts) ──
     // hellos/{from_to}: created ONLY by `from`, once per ordered pair (no update path for the
     // sender, so a second create is an overwrite and is denied). Opt-OUT: recipient sets
