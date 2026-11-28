@@ -9,6 +9,7 @@ import {gameAudio} from './audio';
 import './kith-party.css';
 import './plajah-layout.css';
 import './tennis.css';
+import {useKithPlay} from './playthrough';
 
 const KEYS=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Enter','ShiftRight','ShiftLeft','KeyW','KeyA','KeyS','KeyD','KeyF','KeyG','KeyH','KeyR','KeyC'];
 const MAPS=[
@@ -47,7 +48,8 @@ export function TennisSession({characters,venue,doubles,format,difficulty,cup,ro
  const [done,setDone]=useState(false);
  const completeRef=useRef(onComplete);completeRef.current=onComplete;
  const ven=venueById(venue);
- const setPause=(p:boolean)=>{pauseRef.current=p;setPausedState(p);keys.current.clear();touch.current=[emptyTouch(),emptyTouch()];gameAudio.pauseBlip();};
+ const play=useKithPlay('tennis',cup?'cup':characters.length>1?'versus':'solo');const ptPrev=useRef({slice:false,lob:false});
+ const setPause=(p:boolean)=>{play.current.coach.setHidden(p);pauseRef.current=p;setPausedState(p);keys.current.clear();touch.current=[emptyTouch(),emptyTouch()];gameAudio.pauseBlip();};
  const toggleCam=()=>setCam(c=>{const n=c==='broadcast'?'player':'broadcast';view.current?.setCameraMode(n);return n;});
 
  useEffect(()=>{
@@ -89,9 +91,15 @@ export function TennisSession({characters,venue,doubles,format,difficulty,cup,ro
    if(s.time<-.6&&inputs.some(n=>n.topspin||n.slice))s.time=-.6;
    if(!pauseRef.current){acc+=elapsed;while(acc>=1/120){stepTennis(s,inputs,1/120);acc-=1/120;}}
    // event audio
+   {const k=play.current,i0=inputs[0],me=s.players[0],pv=ptPrev.current;if(k.coach.active&&i0&&me&&s.time>0){if(Math.abs(i0.x)+Math.abs(i0.y)>.4)k.emit('move');if(s.match.servingTeam!==me.team)k.emit('receive');}if(i0){pv.slice=!!i0.slice;pv.lob=!!i0.lob;}}
    for(const e of s.events){
     if(e.id<=lastEvt)continue;
     const human=e.player>=0&&s.players[e.player]?.human;
+    if(e.player===0||(e.type==='point'||e.type==='match')){const k=play.current,me=s.players[0];
+     if(e.type==='toss')k.emit('serve');
+     else if(e.type==='hit'){const kind=e.data.split('|')[0];k.emit(kind==='serve'?'serve':'hit');if(kind==='slice'||kind==='drop')k.emit('slice');if(kind==='lob')k.emit('lob');}
+     else if(e.type==='point'&&me){const [team,how]=e.data.split('|');if(Number(team)===me.team){k.emit('point_won');k.emit('point',{how:String(how||'other').toLowerCase()});}}
+     else if(e.type==='match'&&me)k.emit('match_end',{result:Number(e.data)===me.team?'win':'loss',longest_rally:s.match.longestRally,aces:me.stats2?.aces??0});}
     if(e.type==='hit'){const kind=e.data.split('|')[0];gameAudio.tennisHit(kind==='smash'||kind==='special'||kind==='serve');}
     else if(e.type==='bounce')gameAudio.tennisBounce(ven.surface==='clay'||ven.surface==='grass');
     else if(e.type==='net')gameAudio.tennisNet();
@@ -117,7 +125,7 @@ export function TennisSession({characters,venue,doubles,format,difficulty,cup,ro
   return()=>{cancelAnimationFrame(raf);field.removeEventListener('webglcontextlost',lost);v?.dispose();view.current=null;gameAudio.stopMusic();};
  },[ready]);
 
- const begin=()=>{gameAudio.unlock();gameAudio.uiClick();gameAudio.playTrack('groove');setReady(true);setPause(false);setTimeout(()=>canvas.current?.focus(),50);};
+ const begin=()=>{gameAudio.unlock();gameAudio.uiClick();gameAudio.playTrack('groove');setReady(true);setPause(false);setTimeout(()=>canvas.current?.focus(),50);window.setTimeout(()=>play.current.coach.start(),1500);};
  const toggleSound=()=>{gameAudio.unlock();const on=!sound;setSound(on);gameAudio.setMuted(!on);};
  const s=hud.s,m=s.match;
  const pl=pointLabels(s),call=pressureCall(s),si=serverIndex(s);

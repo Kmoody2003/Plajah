@@ -6,6 +6,7 @@
 // flares, the body winds up — then a short hit window. Shots and strikes interrupt a wind-up (brutes / the boss need
 // a heavy hit: poise), fill a stagger meter (full = dazed, open for a combo), and launched enemies float in a juggle.
 // Attack tokens keep the pack honest: only a couple of them swing at you at once, the rest circle and wait.
+import { play } from './playthrough';
 import * as THREE from 'three/webgpu';
 import type { CollisionWorld } from './collision';
 import { assets, CharacterRig } from './characters';
@@ -594,6 +595,7 @@ export class EnemyManager {
       const rig = e.rig, body = e.body;
       this.corpses.push({ mesh: e.mesh, tick: (dt) => { if (rig) rig.update(dt, 0); else body?.update(dt, 0); }, t: CORPSE_SEC });
     } else this.group.remove(e.mesh);
+    play.emit('enemy_killed', { boss: !!e.boss });
     this.onKilled?.(e);
     if (this.auto && this.enemies.length === 0) {
       this.wave++;

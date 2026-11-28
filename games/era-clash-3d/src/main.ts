@@ -42,10 +42,14 @@ import { Particles } from './core/vfx';
 import { wind } from './core/wind';
 import { mountTouch } from './touch';
 import { mountMenuNav } from './menuNav';
+import { createPlaythroughKit } from '../../../playkit/playthrough';
+import { ERA_CLASH_3D_PLAYTHROUGH } from '../../../playkit/playthrough/scripts/eraClash';
 
 const params = new URLSearchParams(location.search);
 const $ = (id: string) => document.getElementById(id)!;
 const CH = Math.max(0, Math.min(3, Number(params.get('chapter') ?? 0)));
+// Playthrough tutorial + telemetry (playkit/playthrough, docs/GAME_TELEMETRY.md)
+const play = createPlaythroughKit({ game: 'era-clash-3d', script: ERA_CLASH_3D_PLAYTHROUGH, build: 'web', mode: params.get('mode') === 'scholar' ? 'scholar' : 'story' });
 const chapter = FALLING_PETAL.chapters[CH];
 const scholar = params.get('mode') === 'scholar';
 
@@ -415,6 +419,8 @@ $('stGo').addEventListener('click', () => {
   mode = 'play';
   card(chapter.title, `${chapter.place} · ${dayLabel()}`);
   startSection(0);
+  play.emit('level_start', { level: `ch${CH}` });
+  window.setTimeout(() => play.coach.start(), 2600);   // first-timers, after the chapter card
   try { (renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined)?.catch?.(() => {}); } catch { /* the pane refuses it; drag-to-look still works */ }
 });
 showStory();
@@ -443,6 +449,7 @@ const CREW = [7, 9, 10];
 let pending: Foe[] = [], spawnT = 0;
 function startSection(i: number) {
   section = i;
+  play.emit('section_start', { section: i });
   const s = world.sections[i];
   const crew: Foe[] = [];
   for (let k = 0; k < CREW[i] - waves[i].length; k++) crew.push({ c: 'viking', n: k % 3 === 2 ? 'Wakō Oarsman' : 'Wakō Raider', hp: 0.5, dm: 0.7 });
@@ -663,8 +670,10 @@ villagers.onFreed = () => {
   floatText(player.object.position, `Villager freed  ${villagers.saved}/${villagers.total}`, '#a8e6a1');
 };
 function superMove() {
+  if (mode === 'play' && hero.meter < 100) play.emit('super_empty');
   if (!haru || mode !== 'play' || hero.meter < 100) return;
   hero.meter = 0;
+  play.emit('super'); play.emit('super_used');
   const dur = haru.act('kata', 1.1);
   pendingHit = { at: dur * 0.55, t: 0, dmg: 60, reach: 5.5, arc: Math.PI * 2, super: true, knock: 9, finisher: true, guard: 0 };
   slowmo = 1.2; card('Falling Petal Iaido', 'Super');
@@ -719,7 +728,7 @@ function resolveHeroHit(h: NonNullable<typeof pendingHit>) {
     landed++;
     spark(m.object.position, 0xffd27a);
     sfx(lastKind === 'blade' ? 'slash' : h.dmg >= 15 ? 'hitHard' : 'hit', 0.9);
-    if (killed){ sfx('bodyfall', 0.9); hero.meter = Math.min(100, hero.meter + 18);
+    if (killed){ play.emit('enemy_ko', { by: h.super ? 'super' : 'strike' }); sfx('bodyfall', 0.9); hero.meter = Math.min(100, hero.meter + 18);
       // a finisher, a super, or the last of them: the kill-cam takes the blow
       if (h.finisher || h.super || !enemies.some((e) => e.alive && e.team === 'enemy')) killVictim = m; }
   }
@@ -727,7 +736,10 @@ function resolveHeroHit(h: NonNullable<typeof pendingHit>) {
   const pn = props.strike(p, fwd, h.reach, h.arc, h.super ? 16 : lastKind === 'kick' ? 11 + h.knock : 5, !h.super && lastKind !== 'kick');
   if (pn && !landed) { hitstop = Math.max(hitstop, 0.025); player.shake = Math.max(player.shake, 0.08); }
   if (landed){
+    const comboWas = hero.comboT > 0 ? hero.combo : 0;
     hero.combo = hero.comboT > 0 ? hero.combo + landed : landed; hero.comboT = 1.4;
+    if (comboWas < 3 && hero.combo >= 3) play.emit('combo3');
+    if (comboWas < 5 && hero.combo >= 5) play.emit('combo', { hits: hero.combo });
     hero.meter = Math.min(100, hero.meter + 7 * landed);
     hitstop = Math.max(hitstop, h.super ? 0.16 : h.finisher ? 0.08 : 0.032);
     player.kick = Math.min(1.5, player.kick + (h.finisher ? 1 : 0.6));
@@ -758,6 +770,7 @@ function onMobStrike(m: Mob) {
         const perfect = performance.now() - blockAt < STANCE[stance].perfect;
         hero.inv = 0.35; player.shake = Math.max(player.shake, 0.15);
         sfx(perfect ? 'parry' : 'block', 0.9); spark(pp, 0xfff0c0);
+        if (perfect) play.emit('perfect_block');
         if (perfect) { hero.hp = Math.min(hero.maxHp, hero.hp + 6); m.damage(1, pp); hero.meter = Math.min(100, hero.meter + 10); floatText(pp, 'Perfect block +6', '#ffe08a'); counterT = 0.9; }
         else hero.hp = Math.max(1, hero.hp - m.spec.dmg * m.power * 0.25);
       } else {
@@ -768,7 +781,7 @@ function onMobStrike(m: Mob) {
         player.impulse(back.clone().negate(), 5, 0.12, false);
         // struck from the side or behind: turn to face him and lock on
         if (back.dot(hfwd) < 0.75) { player.faceThreat(Math.atan2(back.x, back.z)); lock = m; }
-        if (hero.hp <= 0) { hero.alive = false; lose(); }
+        if (hero.hp <= 0) { hero.alive = false; play.emit('death', { cause: bossMobs.has(m) ? 'boss' : 'enemy' }); lose(); }
       }
       return;
     }
@@ -839,6 +852,8 @@ let paused = false, editor: ReturnType<typeof openBindEditor> | null = null;
 function setPaused(on: boolean) {
   if (mode !== 'play' && on) return;
   paused = on;
+  play.coach.setHidden(on);
+  if (on) play.emit('pause');
   if (on) quests?.log();
   $('pause').classList.toggle('on', on);
   if (on) { hero.block = false; buffered = null; document.exitPointerLock?.(); }
@@ -852,9 +867,9 @@ let hadLock = false;
 function press(a: Action) {
   if (mode !== 'play' || paused) return;
   switch (a) {
-    case 'punch': case 'kick': case 'blade': strike(a); break;
-    case 'block': if (!hero.block) blockAt = performance.now(); hero.block = true; break;
-    case 'roll': roll(); break;
+    case 'punch': case 'kick': case 'blade': strike(a); play.emit(a); break;
+    case 'block': if (!hero.block) blockAt = performance.now(); hero.block = true; play.emit('block'); break;
+    case 'roll': roll(); play.emit('roll'); break;
     case 'jump': player.jump(); sfx('jump', 0.5); break;
     case 'super': superMove(); break;
     case 'grab': grabOrThrow(); break;
@@ -948,6 +963,7 @@ function labels() {
 function win() {
   if (mode !== 'play') return;
   mode = 'won';
+  play.emit('level_done', { level: `ch${CH}`, ms: Math.round(simTime * 1000), saved: villagers.saved });
   sfx('taikoWin', 1);
   const xp = 40 + 15 * CH;
   try { window.parent?.postMessage({ type: 'plajah.xp', gameId: 'era-clash', amount: xp, reason: `3D · ${chapter.title}` }, '*'); } catch { /* standalone */ }
@@ -990,6 +1006,7 @@ function actEnd() {
 }
 function lose() {
   mode = 'lost';
+  play.emit('level_fail', { level: `ch${CH}` });
   setTimeout(() => { $('endT').textContent = 'Haru Falls'; $('endS').textContent = 'The field is lost — but the tale is not. Fight it again.'; $('end').classList.add('on'); document.exitPointerLock?.(); }, 1400);
 }
 $('endAgain').addEventListener('click', () => location.reload());
@@ -1014,6 +1031,7 @@ function tick(rawDt: number) {
   if (hitstop > 0) { hitstop -= rawDt; dt = rawDt * 0.05; }
   if (slowmo > 0) { slowmo -= rawDt; dt *= 0.35; }
   simTime += dt;
+  if (play.coach.active && mode === 'play' && (player.stick.lengthSq() > 0.2 || ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((k) => (player as any).keys?.has(k)))) play.emit('move');
   pollPad();
   if (hero.hurt > 0) hero.hurt -= dt;
   if (hero.inv > 0) hero.inv -= dt;

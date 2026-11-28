@@ -10,6 +10,12 @@ import { PlayResultBanner } from './components/PlayResultBanner';
 import { soundManager } from './audio/SoundManager';
 import { createEmptyBoxScore, createInitialArcadeState } from './game/GameRules';
 import { SOL_TEAMS } from './game/leagueData';
+import { createPlaythroughKit, type PlaythroughKit } from '../../../playkit/playthrough';
+import { FIRSTLIGHT_PLAYTHROUGH } from '../../../playkit/playthrough/scripts/firstlight';
+
+// Playthrough tutorial + telemetry (playkit/playthrough, docs/GAME_TELEMETRY.md). One kit per page, made on first mount.
+let firstlightKit: PlaythroughKit | null = null;
+const flPlay = () => (firstlightKit ??= createPlaythroughKit({ game: 'firstlight', script: FIRSTLIGHT_PLAYTHROUGH, build: 'web' }));
 import {
   ArcadeState,
   CameraViewMode,
@@ -30,6 +36,8 @@ import {
 export default function FirstlightGame() {
   const containerRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<FootballEngine | null>(null);
+  const selectedReceiverRef = useRef(0);
+  const passTargetRef = useRef<'left' | 'middle' | 'right' | null>(null);
 
   // Match Configuration State
   const [playStyle, setPlayStyle] = useState<PlayStyleMode>('SIMULATION');
@@ -116,6 +124,16 @@ export default function FirstlightGame() {
 
     engine.onPlayEnd = (outcome) => {
       setLastOutcome(outcome);
+      const play = flPlay(), d = engine.driveState;
+      play.emit('play_end');
+      const passResult = outcome.result === 'COMPLETE' ? 'catch' : outcome.result === 'INCOMPLETE' ? (/disrupt|break/i.test(outcome.description) ? 'breakup' : 'incomplete') : outcome.result === 'INTERCEPTION' ? 'intercepted' : outcome.result === 'SACK' ? 'sack' : outcome.result === 'TOUCHDOWN' && passTargetRef.current ? 'catch' : null;
+      if (passResult && d.possession !== 'CPU') play.emit('pass', { target: passTargetRef.current ?? undefined, result: passResult, yards: Math.round(outcome.yardsGained) });
+      if (outcome.result === 'SACK') play.emit('sack');
+      passTargetRef.current = null;
+      if (outcome.result === 'TOUCHDOWN') { play.emit('touchdown'); play.emit('drive_end', { result: 'touchdown', plays: d.playsInDrive, yards: Math.round(d.driveYards) }); }
+      else if (outcome.turnover || outcome.result === 'TURNOVER_DOWNS') play.emit('drive_end', { result: 'turnover', plays: d.playsInDrive, yards: Math.round(d.driveYards) });
+      else if (outcome.result === 'FIELD_GOAL_GOOD') play.emit('drive_end', { result: 'field_goal', plays: d.playsInDrive, yards: Math.round(d.driveYards) });
+      else if ((outcome.result === 'COMPLETE' || outcome.result === 'RUSH_GAIN') && outcome.yardsGained > 0 && d.down === 1) play.emit('first_down');
     };
 
     engine.onReceiverStatusUpdate = (updatedReceivers) => {
@@ -147,6 +165,8 @@ export default function FirstlightGame() {
 
   const handleEnterField = useCallback(() => {
     soundManager.playUIClick();
+    flPlay().emit('level_start', { mode: isGuided ? 'guided' : 'practice' });
+    window.setTimeout(() => flPlay().coach.start(), 900);   // first-timers: once the field is up
     soundManager.startCrowdAmbience();
     const team = SOL_TEAMS[userTeamId] || SOL_TEAMS.AURORA;
     const weather = team.defaultWeather || currentWeather;
@@ -167,7 +187,7 @@ export default function FirstlightGame() {
       engineRef.current.setupPlay(selectedPlay);
     }
     setGameMode('PLAYING');
-  }, [userTeamId, cpuTeamId, playStyle, skillLevel, controlSide, quarterLengthSeconds, playerMode, currentWeather, selectedPlay]);
+  }, [userTeamId, cpuTeamId, playStyle, skillLevel, controlSide, quarterLengthSeconds, playerMode, currentWeather, selectedPlay, isGuided]);
 
   const handleBackToMenu = useCallback(() => {
     soundManager.playUIClick();
@@ -176,13 +196,17 @@ export default function FirstlightGame() {
       engineRef.current.gameMode = 'MENU';
       engineRef.current.setCameraMode('BEHIND_QB');
     }
+    flPlay().emit('quit', { where: 'menu' });
+    flPlay().coach.setHidden(true);
     setGameMode('MENU');
   }, []);
 
   const handleSelectReceiver = useCallback((idx: number) => {
     soundManager.playUIClick();
     setSelectedReceiverIdx(idx);
+    selectedReceiverRef.current = idx;
     engineRef.current?.selectTargetReceiver(idx);
+    flPlay().emit('receiver');
   }, []);
 
   const handleSnapOrThrow = useCallback((isBullet: boolean = true) => {
@@ -195,7 +219,10 @@ export default function FirstlightGame() {
     if (!eng.isBallSnapped) {
       eng.snapBall();
       setIsBallSnapped(true);
+      flPlay().emit('snap');
     } else if (!eng.isPassInAir && !eng.activeBallCarrier && eng.driveState.possession !== 'CPU') {
+      passTargetRef.current = (['left', 'middle', 'right'] as const)[selectedReceiverRef.current] ?? null;
+      flPlay().emit('throw');
       eng.throwPass(isBullet);
       setIsPassInAir(true);
     }
@@ -203,6 +230,7 @@ export default function FirstlightGame() {
 
   const handleNextDown = useCallback(() => {
     soundManager.playUIClick();
+    flPlay().emit('next_down');
     setLastOutcome(null);
     setIsBallSnapped(false);
     setIsPassInAir(false);
@@ -255,6 +283,7 @@ export default function FirstlightGame() {
     if (keys.has('KeyD') || keys.has('ArrowRight')) lateral += 1;
     const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
     engineRef.current.setPlayerInput({ forward, lateral, sprint });
+    if ((forward || lateral) && engineRef.current.isBallSnapped) flPlay().emit('qb_move');
   }, []);
 
   const handleKeyDown = useCallback(
@@ -518,6 +547,7 @@ export default function FirstlightGame() {
           onCallTimeout={() => engineRef.current?.callTimeout()}
           onMoveQB={(dir) => engineRef.current?.moveQB(dir)}
           onMoveInput={(forward, lateral, sprint, juke) => {
+            if ((forward || lateral) && engineRef.current?.isBallSnapped) flPlay().emit('qb_move');
             engineRef.current?.setPlayerInput({ forward, lateral, sprint, juke });
           }}
           onNextDown={handleNextDown}

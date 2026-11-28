@@ -2,6 +2,7 @@
 // Steps are built on what already exists: reach / clear / explore use the map's arena descriptor (modes/arena.ts) and
 // the EnemyManager; survive / trials / boss run the game's own modes (modes/index.ts ModeRunner, nested here with a
 // shorter clock / fewer rounds) and report back through its `finished` hook.
+import { play } from '../playthrough';
 import * as THREE from 'three/webgpu';
 import { ModeRunner, fmtTime, type ModeFoes } from '../modes';
 import type { ArenaDescriptor } from '../modes/arena';
@@ -98,6 +99,7 @@ export class CampaignRunner {
     this.stepI++;
     this.stepT = 0;
     const s = this.step;
+    play.emit('campaign_step', { step: this.stepI, chapter: this.chapter.n });
     if (!s) { void this.outro(); return; }
     if (s.kind === 'card') {
       this.state = 'beat';
@@ -142,6 +144,7 @@ export class CampaignRunner {
     this.host.mood('victory');
     const time = this.t, kills = this.kills, downs = this.downs;
     const saved = progress.recordClear(this.campaign.id, this.chapter.n, time, kills);
+    play.emit('level_done', { level: `ch${this.chapter.n}`, ms: Math.round(time * 1000), kills, downs });
     this.host.freeze(true);
     await playCards(this.chapter.outro, { hex: this.campaign.hex, kicker: this.kicker });
     this.state = 'done';
@@ -160,6 +163,7 @@ export class CampaignRunner {
   fail() {
     if (this.state === 'failed' || this.state === 'done') return;
     this.state = 'failed';
+    play.emit('level_fail', { level: `ch${this.chapter.n}` });
     this.counting = false; this.nestedOn = false;
     this.clearBeacon();
     this.host.foes.clear();

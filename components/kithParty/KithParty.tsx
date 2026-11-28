@@ -18,6 +18,7 @@ import {COURSES,courseById,courseMinimapPath,courseMinimapPoint,courseShortcuts,
 import {gameAudio} from './audio';
 import {lyriaMusic,type LyriaStatus} from './lyriaMusic';
 import {vocaAnswer} from './race';
+import {useKithPlay,placeOf,placeKey} from './playthrough';
 import {WordChallenge,lexiconPool,pickLexiconWord,pickRaceWord,primeMic,recordRaceWord,setVocaPref,setWordSourcePref,vocaBlocker,vocaPref,vocaReader,wordSourcePref,type ChallengeView,type RaceWord,type WordSource} from './vocaBoost';
 type Scores=Partial<Record<GameId,number>>;
 function readScores():Scores {try{const saved=JSON.parse(localStorage.getItem('kith-party-best-v1')||'{}');return Object.fromEntries(GAMES.filter(g=>Number.isFinite(saved?.[g.id])&&saved[g.id]>=0).map(g=>[g.id,saved[g.id]]));}catch{return {};}}
@@ -117,6 +118,8 @@ function GameSession({game,course,onChangeCourse,characters,cup,round,totals,rhy
  const canvas=useRef<HTMLCanvasElement>(null),frame=useRef(0),keys=useRef(new Set<string>()),touch=useRef<Input[]>([emptyInput(),emptyInput()]);
  const state=useRef((()=>{const s0=createState(game,characters,421,course,game==='rhythm'?{songId:rhythmSong,difficulty:rhythmDiff}:undefined);if(game==='circuit')s0.time=-3-CIRCUIT_INTRO;return s0;})());const choraAudio=useRef<HTMLAudioElement|null>(null);const [hud,setHud]=useState(()=>({...state.current}));const [paused,setPaused]=useState(false);const pauseRef=useRef(false);const [ready,setReady]=useState(false);const [camMode,setCamMode]=useState<'hero'|'wide'>('hero');const circuitRef=useRef<ReturnType<typeof createCircuit3D>|null>(null);const [sound,setSound]=useState(true);const soundRef=useRef(true);const [lyriaStatus,setLyriaStatus]=useState<LyriaStatus>(()=>lyriaMusic.getStatus());const lastFeedback=useRef<string[]>([]);const lastFeedbackT=useRef<number[]>([]);const lastBoost=useRef<number[]>([]);const lastCountdown=useRef(0);const [result,setResult]=useState<State|null>(null);const [renderError,setRenderError]=useState('');const container=useRef<HTMLDivElement>(null);const completeRef=useRef(onComplete);completeRef.current=onComplete;
  const info=ALL_GAMES.find(g=>g.id===game)!;
+ // playthrough tutorial + telemetry (./playthrough.ts)
+ const play=useKithPlay(game,cup?'cup':characters.length>1?'versus':'solo');const ptPrev=useRef({item:false,action:false,boost:0});
  // playtest/screenshot hook: ?kithdebug exposes the live race state (never on by default)
  useEffect(()=>{try{if(new URLSearchParams(location.search).has('kithdebug'))(window as any).__kith={state:()=>state.current};}catch{/* */}},[]);
  const courseDef=courseById(course);
@@ -142,7 +145,7 @@ function GameSession({game,course,onChangeCourse,characters,cup,round,totals,rhy
  const padBtn=(n:number,label:string,cls:string)=><button key={n} className={cls} aria-label={label} onPointerDown={e=>{e.preventDefault();try{e.currentTarget.setPointerCapture(e.pointerId);}catch{}setTouch(0,n,true);}} onPointerUp={()=>setTouch(0,n,false)} onPointerCancel={()=>setTouch(0,n,false)} onLostPointerCapture={()=>setTouch(0,n,false)}>{label}</button>;
  const lapsTotal=courseDef.kind==='sprint'?1:courseDef.laps;
  const lapText=(p:{progress:number})=>courseDef.kind==='sprint'?`${Math.round(Math.min(1,Math.max(0,p.progress)/finishProgress(course))*100)}% · SPRINT`:`LAP ${Math.min(lapsTotal,Math.max(1,Math.floor(p.progress)+1))} / ${lapsTotal}`;
- const setPause=(value:boolean)=>{if(value)stopVoca();pauseRef.current=value;setPaused(value);setHud({...state.current,players:state.current.players.map(p=>({...p}))});keys.current.clear();touch.current=[emptyInput(),emptyInput()];};
+ const setPause=(value:boolean)=>{play.current.coach.setHidden(value);if(value)stopVoca();pauseRef.current=value;setPaused(value);setHud({...state.current,players:state.current.players.map(p=>({...p}))});keys.current.clear();touch.current=[emptyInput(),emptyInput()];};
  useEffect(()=>{soundRef.current=sound;},[sound]);
  useEffect(()=>lyriaMusic.subscribe(setLyriaStatus),[]);
  useEffect(()=>{
@@ -171,9 +174,18 @@ function GameSession({game,course,onChangeCourse,characters,cup,round,totals,rhy
       else if(s.game==='tennis'){if(p.feedback.includes('WINNER'))gameAudio.tennisPoint();else gameAudio.tennisHit(p.feedback.includes('SMASH'));}
       else if(p.feedback.startsWith('LAP')||p.feedback.startsWith('FINAL LAP'))gameAudio.lapChime(p.feedback.startsWith('FINAL'));
      }
+     if(i===0&&p.feedbackTime>0&&(p.feedback!==prevFb||p.feedbackTime>prevT)){const fb=p.feedback,k=play.current;
+      if(s.game==='rhythm'){if(fb==='CHORA STAR!'||fb==='PERFECT'||fb==='NICE')k.emit('note_hit');if(fb==='CHORA STAR!'||fb==='PERFECT')k.emit('note_perfect');}
+      else if(s.game==='crystals'&&fb==='+1')k.emit('crystal');
+      else if(s.game==='circuit'&&(fb.startsWith('LAP')||fb.startsWith('FINAL LAP')))k.emit('lap');}
      lastFeedback.current[i]=p.feedback;lastFeedbackT.current[i]=p.feedbackTime;
      if(s.game==='crystals'){if(p.boost>0&&(lastBoost.current[i]??0)===0)gameAudio.boostWhoosh();lastBoost.current[i]=p.boost;}
     });
+    {const k=play.current,p=s.players[0],i0=inputs[0],pv=ptPrev.current;if(k.coach.active&&p&&i0&&s.time>0&&s.phase!=='finished'){
+     if(game==='circuit'){if(i0.y<-.3)k.emit('gas');if(Math.abs(i0.x)>.4)k.emit('steer');if(i0.item&&!pv.item)k.emit('item');if(p.boost>0&&pv.boost===0)k.emit('drift_boost');}
+     else if(game==='crystals'){if(Math.abs(i0.x)+Math.abs(i0.y)>.4)k.emit('move');if(i0.action&&!pv.action)k.emit('dash');}
+     else if(game==='rhythm'&&p.combo>=8)k.emit('combo8');}
+     if(p&&i0){pv.item=!!i0.item;pv.action=!!i0.action;pv.boost=p.boost;}}
     if(s.time<0&&s.time>=-3){const cd=Math.ceil(-s.time);if(cd!==lastCountdown.current){lastCountdown.current=cd;if(cd>0)gameAudio.countdownBeep(cd);}}
     else if(lastCountdown.current!==0){lastCountdown.current=0;gameAudio.goBeep();}
     const ca=choraAudio.current;
@@ -186,12 +198,16 @@ function GameSession({game,course,onChangeCourse,characters,cup,round,totals,rhy
       else if(!ca.paused&&Math.abs(ca.currentTime-targetT)>0.14){ca.currentTime=Math.max(0,targetT);}
      }
     }
-    if(s.phase==='finished'){complete=true;if(choraAudio.current)choraAudio.current.pause();const copy={...s,players:s.players.map(p=>({...p}))};setResult(copy);completeRef.current(copy);gameAudio.stopMusic();gameAudio.finishFanfare();}
+    if(s.phase==='finished'){complete=true;if(choraAudio.current)choraAudio.current.pause();const copy={...s,players:s.players.map(p=>({...p}))};setResult(copy);completeRef.current(copy);
+     {const pl=placeOf(standings(copy)),p0=copy.players[0],k=play.current;
+      if(game==='circuit')k.emit('race_finish',{place:placeKey(pl),sec:Math.round(copy.time),kith:characters[0]});
+      else if(game==='crystals')k.emit('match_end',{place:placeKey(pl),crystals:p0?.score??0});
+      else if(game==='rhythm')k.emit('song_end',{place:placeKey(pl),best_combo:p0?.bestCombo??0});}gameAudio.stopMusic();gameAudio.finishFanfare();}
    }
    if(circuit)circuit.render(s,pauseRef.current?0:elapsed,gameAudio.context,soundRef.current);else if(ctx)render(ctx,s,images,inputs.map(i=>i.lanes));const sk=s.players.map(p=>p.stunt&&p.launched?`${p.stunt.idx}${p.stunt.state}`:'').join('|');if(now-lastHud>90||sk!==stuntKey.current){stuntKey.current=sk;setHud({...s,players:s.players.map(p=>({...p}))});lastHud=now;}frame.current=requestAnimationFrame(tick);
   };frame.current=requestAnimationFrame(tick);return()=>{cancelAnimationFrame(frame.current);field.removeEventListener('webglcontextlost',lost);circuit?.dispose();circuitRef.current=null;gameAudio.stopMusic();if(choraAudio.current){choraAudio.current.pause();choraAudio.current.src='';choraAudio.current=null;}};
  },[ready]);
- const begin=()=>{if(game==='circuit'){state.current.vocaWords=vocaOn&&!vocaBlock;if(state.current.vocaWords){void primeMic().then(ok=>{if(!ok)state.current.vocaWords=false;});if(wordSource==='lexicon')void lexiconPool(uid).then(p=>{lexPool.current=p;});}}gameAudio.unlock();gameAudio.uiClick();if(choraAudio.current){choraAudio.current.pause();choraAudio.current.src='';choraAudio.current=null;}if(game==='rhythm'&&state.current.rhythmAudioUrl){gameAudio.stopMusic();const au=new Audio(state.current.rhythmAudioUrl);au.preload='auto';au.muted=!soundRef.current;au.onerror=()=>{if(choraAudio.current===au){choraAudio.current=null;gameAudio.playTrack('groove',course);}};choraAudio.current=au;au.load();}else{gameAudio.playTrack(game==='circuit'?'race':'groove',course);}setReady(true);setPause(false);canvas.current?.focus();};
+ const begin=()=>{if(game==='circuit'){state.current.vocaWords=vocaOn&&!vocaBlock;if(state.current.vocaWords){void primeMic().then(ok=>{if(!ok)state.current.vocaWords=false;});if(wordSource==='lexicon')void lexiconPool(uid).then(p=>{lexPool.current=p;});}}gameAudio.unlock();gameAudio.uiClick();if(choraAudio.current){choraAudio.current.pause();choraAudio.current.src='';choraAudio.current=null;}if(game==='rhythm'&&state.current.rhythmAudioUrl){gameAudio.stopMusic();const au=new Audio(state.current.rhythmAudioUrl);au.preload='auto';au.muted=!soundRef.current;au.onerror=()=>{if(choraAudio.current===au){choraAudio.current=null;gameAudio.playTrack('groove',course);}};choraAudio.current=au;au.load();}else{gameAudio.playTrack(game==='circuit'?'race':'groove',course);}setReady(true);setPause(false);canvas.current?.focus();window.setTimeout(()=>play.current.coach.start(),1500);};
  const toggleSound=()=>{gameAudio.unlock();const on=!soundRef.current;setSound(on);gameAudio.setMuted(!on);};
  const ranked=result?standings(result):[];
  const liveRanked=standings(hud);

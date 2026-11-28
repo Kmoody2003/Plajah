@@ -25,6 +25,8 @@
     "accuracy:terra-survey": "npx tsx scripts/terraSurveyAccuracy.ts",
     "test:coedit": "npx tsx --test tests/coeditCrdt.test.ts tests/coeditJam.test.ts",
     "test:tela-security": "npx tsx --test tests/telaDocPolicy.test.ts && node scripts/testCoeditRules.mjs",
+    "test:game-telemetry": "npx tsx --test tests/gameTelemetry.test.ts",
+    "build:playthrough": "node node_modules/esbuild/bin/esbuild playkit/playthrough/browser.ts --bundle --minify --format=iife --target=es2019 --legal-comments=none --outfile=public/games/shared/plajah-playthrough.js",
     "test:game-saves": "npx tsx --test tests/gameSaves.test.ts games/apex/tests/garage.test.ts",
     "test:game-packages": "npx tsx --test tests/gamePackages.test.ts",
     "test:gamestudio": "npx tsx --test tests/gameStudio.test.ts tests/gameStory.test.ts tests/rulePlayer.test.ts",

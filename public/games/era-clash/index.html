@@ -898,7 +898,12 @@
     </div>
 
     <script src="rig2d.js"></script>
+    <!-- Playthrough tutorial + telemetry (playkit/playthrough; bundle built by npm run build:playthrough; docs/GAME_TELEMETRY.md) -->
+    <script src="/games/shared/plajah-playthrough.js"></script>
     <script>
+    var PT = window.PlajahPlaythrough ? window.PlajahPlaythrough.createPlaythroughKit({ game: "era-clash-2d", script: window.PlajahPlaythrough.scripts["era-clash-2d"], build: "web" }) : null;
+    function ptEmit(n, p){ if (PT) PT.emit(n, p); }
+    function ptMode(){ return game.mode === "2p" ? "versus" : game.mode; }
     "use strict";
     /* ============================== DATA ============================== */
     var GROUND = 468, WORLD_W = 1500, VIEW_W = 960, VIEW_H = 540;
@@ -1668,10 +1673,18 @@
       [game.p1, game.p2].forEach(function(f){ f.running = false; f.crashable = false; });
       game.timer = 60; game.phase = "intro"; game.phaseT = 0;
       announce("ROUND " + game.round, 650); sfx("round");
+      /* First-timers learn in their first CPU fight; the tutorial waits out the round intro */
+      /* (attract is still set when a real fight's first round starts; it clears right after, so decide inside the delay) */
+      if (PT && game.round === 1) setTimeout(function(){ if (game.attract || game.round !== 1) return; ptEmit("level_start", { mode: ptMode() }); if (game.mode === "cpu") PT.coach.start(); }, 1500);
     }
 
     function endRound(winnerF){
       game.phase = "roundEnd"; game.phaseT = 0;
+      if (game.mode !== "campaign" && !game.attract){
+        ptEmit("round_end", { result: !winnerF ? "draw" : winnerF === game.p1 ? "win" : "loss", how: game.timer <= 0 ? "time" : "ko", round: game.round });
+        if (winnerF === game.p1) ptEmit("round_won");
+        if (winnerF && winnerF !== game.p1 && !game.p1.ai) ptEmit("death", { cause: "ko" });
+      }
       if (winnerF){ winnerF.roundsWon++; winnerF.state = winnerF.dead ? "idle" : "win"; }
       updatePips();
       if ((game.p1.roundsWon >= 2) || (game.p2.roundsWon >= 2) || game.round >= 3 && (game.p1.roundsWon !== game.p2.roundsWon)){
@@ -1698,10 +1711,11 @@
       var ast0 = styleOf(att);
       /* Nguni shield and spear: some blows go straight through a guard */
       if (blocked && ast0.guardBreak && ast0.guardBreak[moveKey]){ blocked = false; popText(def, "GUARD BREAK!", "#ffb35c"); sfx("hitHard", def.x); }
+      if (blocked && def === game.p1 && !def.ai) ptEmit("block_hit");
       if (blocked){ def.lastBlockedAt = game.time; if (def.ai && styleOf(def).counterThrow) def.aiT = Math.min(def.aiT, 40); }
       /* combo count: a blow that lands while the foe is still reeling or airborne extends the combo */
       var reeling = def.state === "hit" || !def.onGround;
-      if (!blocked){ def.comboN = reeling && def.comboT != null && game.time - def.comboT < 1.2 ? (def.comboN || 0) + 1 : 1; def.comboT = game.time; def.comboBy = att; }
+      if (!blocked){ def.comboN = reeling && def.comboT != null && game.time - def.comboT < 1.2 ? (def.comboN || 0) + 1 : 1; def.comboT = game.time; def.comboBy = att; if (def.comboN === 3 && att === game.p1) ptEmit("combo", { hits: 3 }); }
       att.connected = true;
       var dmg = mv.dmg * att.char.dmgMul * att.dmgMul;
       if (def.takeMul) dmg *= def.takeMul; /* campaign heroes are built to last */
@@ -1805,7 +1819,7 @@
         events.push({ e:"ko", x: def.x, y: def.y - 60, c: def.char.id, ct: att.facing * 0.02 });
       }
       /* snapshot after the K.O. state is set, so the cut-away hands back a fighter who is really down */
-      if (isBrutal) startCine(att, def, "brutal", def.comboMoves);
+      if (isBrutal){ if (att === game.p1) ptEmit("brutality"); startCine(att, def, "brutal", def.comboMoves); }
     }
 
     function tryDash(f, dir){
@@ -1891,6 +1905,14 @@
 
     function fighterUpdate(f, foe, dt){
       var inp = f.input, prev = f.prev;
+      if (PT && f === game.p1 && !f.ai && PT.coach.active && game.phase === "fight"){
+        if (inp.left || inp.right) ptEmit("move");
+        if (inp.jump && !prev.jump) ptEmit("jump");
+        if (inp.punch && !prev.punch) ptEmit("punch");
+        if (inp.kick && !prev.kick) ptEmit("kick");
+        if (inp.dash && !prev.dash) ptEmit("dash");
+        if ((inp.spPunch1 && !prev.spPunch1) || (inp.spPunch2 && !prev.spPunch2) || (inp.spKick1 && !prev.spKick1) || (inp.spKick2 && !prev.spKick2) || (inp.uppercut && !prev.uppercut) || (inp.sweep && !prev.sweep)) ptEmit("special");
+      }
       /* Wind Step: the whole fighter runs on a faster clock */
       if (f.pw === "haste") dt *= 1.35;
       f.stateT += dt;
@@ -3974,6 +3996,7 @@
       }
       if (sel.step === 1){
         sel.p1 = id;
+        ptEmit("fighter_pick", { fighter: String(id), mode: ptMode() });
         if (game.mode === "cpu"){
           var pool = FIGHTERS.filter(function(c){ return c.id !== id; });
           sel.p2 = pool[(Math.random()*pool.length)|0].id;
@@ -4017,6 +4040,7 @@
     }
     function awardXpAndShow(){
       var iWonMatch = game.winner === game.p1;
+      ptEmit("match_end", { result: iWonMatch ? "win" : "loss", mode: ptMode(), rounds: game.round, fighter: game.p1Char && game.p1Char.id ? game.p1Char.id : String(game.p1Char || "") });
       var mine = (game.mode === "online" && net.role === "guest") ? game.p2 : game.p1;
       var iWon = game.winner === mine;
       var xp = 0;
@@ -5210,6 +5234,7 @@
       if (brawl.hudT <= 0){ brawl.hudT = 0.25; updateTouchVisibility(); }
     }
     function finishBrawl(won){
+      ptEmit("chapter_end", { result: won ? "win" : "loss" });
       var cp = campaignByWarrior(CAMP.warrior), ch = cp.chapters[brawl.chapter];
       var wasLast = brawl.chapter >= cp.chapters.length - 1;
       document.body.classList.remove("campaign-fight");
@@ -5626,6 +5651,7 @@
     function togglePause(){
       game.paused = !game.paused;
       if (game.paused) clearTouch();
+      if (PT){ PT.coach.setHidden(game.paused); if (game.paused) ptEmit("pause"); }
       $("btnQuitMatch").textContent = game.mode === "campaign" ? "Quit to Tales" : "Quit to Menu";
       $("pauseScreen").classList.toggle("on", game.paused);
     }

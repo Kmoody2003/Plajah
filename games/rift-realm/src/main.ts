@@ -1,4 +1,5 @@
 // Rift Realm entry point: WebGPU renderer, Soul Vessels, Touch/Gamepad, Rhythm & Plajah Bridge.
+import { play, initPlaythrough } from './playthrough';
 import * as THREE from 'three/webgpu';
 import { CollisionWorld } from './collision';
 import { RhythmEngine, type BeatQuality } from './rhythm';
@@ -111,6 +112,7 @@ async function boot() {
   const choice = menu ? await menu.choice : null;
   // a campaign chapter (menu Campaign screen, or ?campaign=<vessel>&chapter=<n>) decides the map and the vessel
   const camp = resolveCampaign(choice?.campaign ?? null);
+  initPlaythrough(camp ? 'campaign' : (choice as any)?.mode?.id ?? 'explore'); // telemetry session + tutorial for the real game page only
   const pickMap = MAPS.find((m) => m.param === (camp?.chapter.level ?? choice?.level ?? new URLSearchParams(location.search).get('level') ?? 'elderwood')) ?? MAPS[0];
   const pickChar = CHARS.find((c) => c.id === (camp?.campaign.vessel ?? choice?.vessel ?? 'aegis')) ?? CHARS[0];
   const loading = new LoadScreen({ mapName: pickMap.name, mapVideo: pickMap.video, mapPoster: pickMap.poster, charName: pickChar.name, charVideo: pickChar.turn, charPoster: pickChar.turnPoster, accent: pickMap.accent });
@@ -336,9 +338,9 @@ async function boot() {
     beat: () => rhythm.beatIndex, pulse: () => rhythm.pulse, phase: () => rhythm.phase,
     busy: () => melee.busy || melee.blocking || Boolean(armoryRef?.nearbyPickup || armoryRef?.isOpen), // no eating while picking up gear / armory open
     addResonance: (n) => { resonance = Math.min(4.0, resonance + n); showBeatFeedback(`RESONANCE +${n.toFixed(1)}`, '#b36aff'); },
-    hurt: (dmg) => { if (player.downed) return; startMatch(); player.hp = Math.max(0, player.hp - dmg); controls.rumble(0.65, 0.4, 140); if (player.hp === 0) downPlayer(match.on); else player.takeHit(dmg); },
+    hurt: (dmg) => { if (player.downed) return; startMatch(); player.hp = Math.max(0, player.hp - dmg); controls.rumble(0.65, 0.4, 140); if (player.hp === 0) downPlayer(match.on, 'predator'); else player.takeHit(dmg); },
     say: (t, c) => showBeatFeedback(t, c),
-    onKill: (xp, name) => { score += Math.round(xp * 4 * resonance); plajah.creditXp(Math.round(xp * resonance), enemies.wave); plajah.unlock('rift_realm_first_blood'); showBeatFeedback(`${name.toUpperCase()} DOWN · +${xp} XP`, '#ffb366'); },
+    onKill: (xp, name) => { play.emit('wild_killed', { name: String(name).slice(0, 40) }); score += Math.round(xp * 4 * resonance); plajah.creditXp(Math.round(xp * resonance), enemies.wave); plajah.unlock('rift_realm_first_blood'); showBeatFeedback(`${name.toUpperCase()} DOWN · +${xp} XP`, '#ffb366'); },
   });
   const foes = () => (danger ? danger.foes(enemies.enemies) : enemies.enemies);
   // Tree ents (ents/*, the Wilds): a ~40 % chance per session of a 46 m walking guardian, rooted among the canopy or
@@ -346,7 +348,7 @@ async function boot() {
   const ents = createEnts({
     scene, camera, collision, vfx, player, enemies, danger, level: levelId, lo: tier === 'low',
     sound: (k, g, pan) => rhythm.playEnt(k, g, pan),
-    hurt: (dmg) => { if (player.downed) return; startMatch(); player.hp = Math.max(0, player.hp - dmg); controls.rumble(0.8, 0.55, 190); if (player.hp === 0) downPlayer(match.on); else player.takeHit(dmg); },
+    hurt: (dmg) => { if (player.downed) return; startMatch(); player.hp = Math.max(0, player.hp - dmg); controls.rumble(0.8, 0.55, 190); if (player.hp === 0) downPlayer(match.on, 'ent'); else player.takeHit(dmg); },
     say: (t, c) => showBeatFeedback(t, c),
   });
   if (ents) await ents.prepare(renderer, camera);
@@ -386,6 +388,7 @@ async function boot() {
     const { origin, dir } = player.getAimRay();
     const res = grapple.trigger(player.vessel, origin, dir, collision, player.loadoutStats.grappleRangeMul);
     if (res === 'fired') {
+      play.emit('grapple');
       vfx.spawn(vfx.recipes.grapple_latch, grapple.anchor, { dir: [grapple.normal.x, grapple.normal.y, grapple.normal.z], tint: player.vessel.grapple!.color });
       rhythm.playDash(true);
       controls.rumble(0.55, 0.45, 115);
@@ -409,6 +412,7 @@ async function boot() {
   };
   player.onGrappleSlingshot = () => { grapple.cancel(true); rhythm.playDash(true); controls.rumble(0.42, 0.35, 95); };
   player.onDoubleJump = (pos) => {
+    play.emit('double_jump');
     vfx.spawn(vfx.recipes.double_jump, pos, { dir: [0, 1, 0], tint: player.loadoutStats.accentColor ?? player.vessel.primaryColor });
     rhythm.playDash(true);
     controls.rumble(0.24, 0.2, 65);
@@ -605,6 +609,7 @@ async function boot() {
     if (!player.enabled) return;
     const beat = rhythm.evaluateBeat(); // first: on the beat a shot costs less spirit charge and builds less heat
     if (!player.useRound(beat.quality)) return; // venting, switching, down, overheated, or drained (player.onDryFire clicks)
+    play.emit('fire');
     melee.shotFired(); // gun-fu: a strike that has landed cancels into the shot (combat/melee.ts)
     combatT = Math.min(combatT, 3); // firing keeps the combat music going
     player.faceAimNow(); // third person: the gun points at the crosshair point when the shot leaves it
@@ -650,10 +655,12 @@ async function boot() {
     // a Banyan root cage's Void Burst window (danger/wardens.ts) lets Surge fire at any resonance
     const wardenSurge = danger?.wardens.info().window?.key === 'surge';
     if (resonance < 2.0 && !wardenSurge) {
+      play.emit('surge_empty');
       showBeatFeedback('NEED 2.0x RESONANCE', '#f43f5e');
       return;
     }
     resonance = Math.max(1.0, resonance - 1.0);
+    play.emit('surge');
     rhythm.playSurge();
     plajah.unlock('rift_realm_soul_surge');
     showBeatFeedback('SOUL SURGE!', '#f59e0b');
@@ -708,6 +715,7 @@ async function boot() {
   }
 
   player.onSwitchVessel = (spec) => {
+    play.emit('vessel_switch');
     usedVessels.add(spec.id);
     if (usedVessels.size === VESSEL_ORDER.length) {
       plajah.unlock('rift_realm_vessel_master');
@@ -722,6 +730,7 @@ async function boot() {
   };
 
   player.onDash = () => {
+    play.emit('dash');
     melee.noteDash(); // i-frames; a strike right after is the lunge
     dashTrail.setColor(player.vessel.primaryColor); dashTrail.emitting = true; dashT = 0.32;
     const evalRes = rhythm.evaluateBeat();
@@ -822,7 +831,14 @@ async function boot() {
     vfx.spawn(recipe('charge_in'), player.chestPos(new THREE.Vector3()), { tint: player.vessel.primaryColor });
   };
 
+  let playStarted = false;
   const enterRift = (fromTouch = false) => {
+    if (!playStarted) {
+      playStarted = true;
+      play.emit('level_start', { level: levelId, mode: mode?.id ?? (camp ? 'campaign' : 'explore') });
+      // First-timers: the playthrough starts a beat after the world appears (after the campaign's opening cards, if any).
+      window.setTimeout(() => play.coach.start(), camp ? 4000 : 1200);
+    } else play.coach.setHidden(false);
     rhythm.setMood('explore');
     rhythm.start();
     applyVolume(rhythm); // the menus' volume setting
@@ -890,8 +906,9 @@ async function boot() {
   let last = performance.now();
   let trapDamageCooldown = 0;
   // Downed: the mocap death fall plays and holds on the floor, then you respawn (match / hazard) or get back up.
-  function downPlayer(toSpawn: boolean) {
+  function downPlayer(toSpawn: boolean, cause = 'enemy') {
     if (player.downed) return;
+    play.emit('death', { cause, level: levelId, mode: mode?.id ?? (camp ? 'campaign' : 'explore') });
     resonance = 1.0;
     score = Math.max(0, score - 150);
     rules?.playerDowned();
@@ -1003,6 +1020,7 @@ async function boot() {
     }
     const overlayHidden = overlay.classList.contains('hidden');
     if (!overlayHidden && wasOverlayHidden) { pauseFocusIdx = 0; syncPauseScreen(); }
+    if (overlayHidden !== wasOverlayHidden && playStarted) { play.coach.setHidden(!overlayHidden); if (!overlayHidden) play.emit('pause'); }
     wasOverlayHidden = overlayHidden;
     // Controller navigation on Pause overlay (#overlay): Up/Down list, A select, B resume, LB/RB switch control guide tab
     if (!overlayHidden && !controlsOpen() && !armory.isOpen) {
@@ -1029,6 +1047,7 @@ async function boot() {
     arena.update(dt, rhythm.pulse, rhythm.beatIndex);
     // targeting: soft target under the crosshair, lock-on follows its enemy (the view turns to it while you move)
     moveAmt = Math.min(1, Math.hypot(input.moveX, input.moveY) + (['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((k) => player.keys.has(k)) ? 1 : 0));
+    if (play.coach.active && player.enabled) { if (moveAmt > 0.5) play.emit('move'); if (Math.abs(input.lookDeltaX) + Math.abs(input.lookDeltaY) > 0.02) play.emit('look'); }
     targeting.setView(player.firstPerson, (o) => player.chestPos(o)); // each view has its own catch / assist tuning
     // third person: cursor aim — the crosshair is where the mouse points, shots and the body go there, the camera turns
     // with A / D and the screen edges (Kenne: "the crosshair is never where I'm pointing the mouse"). First person and
@@ -1171,7 +1190,7 @@ async function boot() {
         hazardCooldown = 0.4;
         player.hp = Math.max(0, player.hp - 20);
         showBeatFeedback('BURNING! -20 HP', '#f97316');
-        if (player.hp === 0) downPlayer(true);
+        if (player.hp === 0) downPlayer(true, 'lava');
       }
       if (match.on && !match.started && arena.controlPoints!.some((c) => Math.hypot(player.object.position.x - c.pos.x, player.object.position.z - c.pos.z) < c.radius)) startMatch();
       objectives.update(dt, player.object.position, !match.on || match.started ? enemies.enemies.map((e) => e.mesh.position) : [], !match.on || match.started);
@@ -1182,8 +1201,8 @@ async function boot() {
       }
       // gun out: left fires, right throws a quick strike. Fists: left = light, right = heavy (combat/melee.ts chains them)
       if (input.fistsPressed && player.enabled) player.setFists(!player.fists);
-      if (input.firePressed) { if (player.fists) { if (player.enabled) melee.light(); } else fireShot(); }
-      if (input.meleePressed && player.enabled) { if (player.fists) melee.heavy(); else melee.light(); }
+      if (input.firePressed) { if (player.fists) { if (player.enabled) { melee.light(); play.emit('melee'); } } else fireShot(); }
+      if (input.meleePressed && player.enabled) { if (player.fists) melee.heavy(); else melee.light(); play.emit('melee'); }
       if (rules) { rules.start(); rules.update(dt, objectives.heldSeconds, score); }
       enemies.playerForward.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
       enemies.playerChest = player.crouched ? 1.0 : 1.3;
@@ -1351,9 +1370,10 @@ async function boot() {
       window.setTimeout(() => { void compileEverything(renderer, scene, camera).then(() => console.info('[load] background warm-up done')); }, 1500);
     }
   });
-  document.getElementById('menuBtn')?.addEventListener('click', () => { location.href = location.pathname; }); // pause → back to the menus
+  document.getElementById('menuBtn')?.addEventListener('click', () => { play.emit('quit', { where: 'pause' }); play.tm.flush(true); location.href = location.pathname; }); // pause → back to the menus
   document.getElementById('armoryBtn')?.addEventListener('click', () => { overlay.classList.add('hidden'); wasEnabledBeforeArmory = true; armory.toggle(true); }); // pause → Armory & Loadouts
   document.getElementById('controlsBtn')?.addEventListener('click', () => openControls()); // pause → Controls page
+  document.getElementById('tutorialBtn')?.addEventListener('click', () => { play.coach.reset(); enterRift(controls.isTouchDevice); play.coach.start({ force: true }); }); // pause → replay the playthrough
   // Esc pauses drag-look play too (no pointer lock to release, e.g. an embedded view that refused the lock)
   window.addEventListener('keydown', (e) => {
     if (e.code !== 'Escape' || controls.isTouchDevice || document.pointerLockElement || document.querySelector('.rr-load')) return;

@@ -4,6 +4,7 @@
 //    with the first kinds you pick up; using one plays a short eat channel that a hit interrupts.
 //  · I opens the bag screen: use, drop (it lands at your feet and can be picked up again), or put a kind on a slot.
 // Items you haven't eaten yet stay "??? fungus" until you learn them.
+import { play } from '../playthrough';
 import * as THREE from 'three/webgpu';
 import { color, float, sin, time } from 'three/tsl';
 import type { Forage } from './forage';
@@ -141,6 +142,7 @@ export class Inventory {
   toggle(on = !this.open) {
     this.open = on;
     this.panel.style.display = on ? 'block' : 'none';
+    if (on) play.emit('bag_open');
     if (on) { try { document.exitPointerLock(); } catch { /* none */ } this.sel = this.slots.length ? 0 : -1; this.dirty = true; }
   }
 

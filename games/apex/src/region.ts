@@ -151,6 +151,12 @@ import { ClusteredLightManager } from '../../../playkit/render/clusteredLights';
 import { PK_WEBGL_GI_PARS, buildPlaykitGiInjectGlsl, patchPointLightVisibilitySkip } from '../../../playkit/render/webglLighting';
 import { Fsr1WebGLPass } from '../../../playkit/render/fsr1Webgl';
 import { ApexPlaykitLighting } from './apexLighting';
+import { createPlaythroughKit } from '../../../playkit/playthrough';
+import { APEX_PLAYTHROUGH } from '../../../playkit/playthrough/scripts/apex';
+
+// Playthrough tutorial + telemetry (playkit/playthrough, docs/GAME_TELEMETRY.md). region.html is the shipped page.
+const play = createPlaythroughKit({ game: 'apex-elohim', script: APEX_PLAYTHROUGH, build: 'web', mode: 'free_roam', perf: { tier: () => localStorage.getItem('apex.tier') ?? undefined } });
+let playCoachTried = false, playDriveM = 0, playDriveSec = 0;
 
 const BASE = '/games/apex/region/';
 
@@ -5410,11 +5416,11 @@ function buildFurniture(): void {
         fp: () => `${fp.fest.fp.toLocaleString()} Fest Points · ${fp.fest.save.open.length} of ${fd.sites.length} sites open`,
         travel: (id) => { hideBrief(); fp.travel(id); }, openSite: (id) => fp.openSite(id),
         // while driving, the map pauses the car, its sound and the weather
-        onOpen: () => { if (driving) { gameAudio.setPaused(true); wx.setPaused(true); driveHud.style.display = 'none'; } },
-        onClose: () => { if (driving) { gameAudio.setPaused(false); wx.setPaused(false); driveHud.style.display = 'block'; } },
+        onOpen: () => { play.coach.setHidden(true); if (driving) { gameAudio.setPaused(true); wx.setPaused(true); driveHud.style.display = 'none'; } },
+        onClose: () => { play.coach.setHidden(false); if (driving) { gameAudio.setPaused(false); wx.setPaused(false); driveHud.style.display = 'block'; } },
       });
       addMenuCard('WORLD MAP', 'Navigation map', 'Festival sites · stunts · fast travel (M)', '#9fe8c8', () => festMap?.open());
-      addEventListener('keydown', (e) => { if (e.code === 'KeyM' && !festMap?.isOpen() && !replay.active && !photo.active && !(e.target instanceof HTMLInputElement)) { keys.clear(); festMap?.open(); } });
+      addEventListener('keydown', (e) => { if (e.code === 'KeyM' && !festMap?.isOpen() && !replay.active && !photo.active && !(e.target instanceof HTMLInputElement)) { keys.clear(); festMap?.open(); play.emit('map'); play.emit('map_open'); } });
     }
     heroBridgeUpdate = rb.updateLed;
   }
@@ -6249,6 +6255,8 @@ function finishRun(timeSec: number, lapsDone = 1): void {
     : [{ position: 1, driverName: 'You', carName: garage.active ? `${garage.def(garage.active.uid)?.make ?? ''} ${garage.def(garage.active.uid)?.name ?? ''}`.trim() : 'Kestrel Sovereign GT-R', gapSec: 0, isPlayer: true }];
 
   const r = runTracker.take(bestLapSec, Math.max(1, lapsDone), { ...assist });
+  play.emit('race_finish', { pos: position === 1 ? 'p1' : position === 2 ? 'p2' : position === 3 ? 'p3' : position <= 8 ? 'p4_8' : 'p9_up', ms: Math.round(totalRaceSec * 1000), laps: lapsDone, of: totalRacers, track: circuitId });
+  play.emit('level_done', { level: circuitId, ms: Math.round(totalRaceSec * 1000) });
   const o = garage.recordRun(r);
   const courseName = RUN_NAMES[r.eventId] ?? meta.circuits[r.eventId]?.name ?? r.eventId;
 
@@ -6403,6 +6411,10 @@ function attachPoliceLightbar(car: THREE.Group, roofY = 1.355, barZ = -0.34): vo
 }
 
 function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole?: PursuitRoleChoice): void {
+  const playMode = pursuitRole ? 'race' : courier ? 'race' : id === 'free' ? 'free_roam' : 'race';
+  play.emit('level_start', { level: id, mode: playMode });
+  if (id !== 'free') play.emit('race_start', { track: id });
+  else play.emit('event');
   // Capture exact live map / circuit-briefing camera pose BEFORE switching out of map mode so we can drone-fly seamlessly into the car!
   const entryFromPos = camera.position.clone();
   const entryFromLook = controls.target.clone();
@@ -6669,6 +6681,17 @@ function stepDrive(dt: number): void {
   pedalT += (thrWant - pedalT) * Math.min(1, dt * (thrWant > pedalT ? 3.4 : 8));
   pedalB += (brkWant - pedalB) * Math.min(1, dt * (brkWant > pedalB ? (assistBrake > 0 && brkWant === assistBrake ? 2.6 : 14) : 10));
   const input: CarInput = { throttle: (locked || inVictory) ? 0 : pedalT, brake: locked ? 1 : pedalB, steer: inVictory ? 0 : (() => { const p = Math.abs(pad.steer) > Math.abs(kSteer) ? pad.steer : kSteer; return Math.max(-1, Math.min(1, p + assistSteer * (1 - Math.abs(p)))); })(), handbrake: hand };
+  if (!locked && !inVictory) {
+    if (!playCoachTried) { playCoachTried = true; play.coach.start(); }            // first-timers: after the first GO
+    if (play.coach.active) {
+      if (input.throttle > 0.3) play.emit('throttle');
+      if (Math.abs(input.steer) > 0.4) play.emit('steer');
+      if (kDown || pad.brake > 0.3) play.emit('brake');
+      if (hand && ps.speedMps > 8) play.emit('handbrake');
+    }
+    playDriveM += Math.max(0, ps.speedMps) * dt; playDriveSec += dt;
+    if (playDriveSec >= 300) { play.emit('drive_km', { km: Math.round(playDriveM / 100) / 10 }); playDriveM = 0; playDriveSec = 0; }
+  }
   // Every tyre samples the puddles drawn by the shader. The unloaded side
   // loses contact earlier, and one-sided water drag produces a modest yaw moment.
   let contactGrip = 0, hydroTarget = 0, waterDrag = 0, splitDrag = 0;
@@ -7257,13 +7280,14 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyH' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.triggerAirHorn(); return; }
   if (e.code === 'KeyB') { lookBack = true; return; }
   if (e.code === 'KeyL') { assist.line = !assist.line; saveAssist(); const cb = document.getElementById('tLine') as HTMLInputElement | null; if (cb) cb.checked = assist.line; return; }
-  if (e.code === 'Escape') { preset('overview'); return; }
-  if (e.code === 'KeyR') { driving.pos.copy(driving.startPos); driving.yaw = driving.startYaw; driving.sp = 0; driving.lat = 0; driving.ps = createCarState(driving.startPos.x, driving.startPos.y, driving.startPos.z, driving.startYaw); lapReset(); replay.markDiscontinuity(); return; }
+  if (e.code === 'Escape') { play.emit('quit', { where: 'drive' }); preset('overview'); return; }
+  if (e.code === 'KeyR') { play.emit('reset'); play.emit('car_reset'); driving.pos.copy(driving.startPos); driving.yaw = driving.startYaw; driving.sp = 0; driving.lat = 0; driving.ps = createCarState(driving.startPos.x, driving.startPos.y, driving.startPos.z, driving.startYaw); lapReset(); replay.markDiscontinuity(); return; }
   if (e.code === 'KeyC' || /^Digit[1-5]$/.test(e.code)) {
     const V = [[5.8, 1.6], [8.6, 2.6]];
     driving.camView = e.code === 'KeyC' ? (driving.camView + 1) % 5 : Number(e.code.slice(5)) - 1;
     if (driving.camView < 2) { driving.camDist = V[driving.camView][0]; driving.camH = V[driving.camView][1]; }
     camYawOff = 0; camPitchOff = 0; driveViewShown = performance.now();
+    play.emit('camera');
     return;
   }
   keys.add(e.code);

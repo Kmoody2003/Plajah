@@ -67,6 +67,8 @@ export const OPS_COLLECTIONS: ReadonlySet<string> = new Set([
   'liveGames', 'liveGameStrokes', 'liveGameFeed', 'liveGamePlayers', 'liveGameSecrets', 'liveGameAnswers',
   // Cloud saves for first-party games (services/gameSaves.ts): one doc per player per game. New here, so it never had data in plajah-prod to copy.
   'gameSaves',
+  // First-party game telemetry (routes/gameTelemetry.ts): server-only, no client rules. Raw batches carry a TTL field (expireAt).
+  'gameTelemetryBatches', 'gameTelemetryDaily', 'gameTelemetrySeen',
 ]);
 
 /** plajah-prod collections copied read-only into plajah-ops, because ops rules authorize against them

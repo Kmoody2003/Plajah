@@ -3,6 +3,7 @@
 // channel (1.2–1.8 s, the kind's `eat` time) that taking any hit interrupts, so eating in a fight is a gamble.
 // A prompt names what's in reach ("??? fungus — look closer" until you've learned the kind) and a ring fills while
 // you hold (H on the keyboard: G is the heavy attack). The body kneels into the characters' `eat` / `drink` clips.
+import { play } from '../playthrough';
 import * as THREE from 'three/webgpu';
 import type { Recipe } from '../../../../services/vfx';
 import type { Forage, Item } from './forage';
@@ -186,6 +187,8 @@ export class EatAction {
       }
       if (this.t >= dur) {
         this.t = 0;
+        play.emit('forage_eaten', { kind: tgt.kind });
+        play.emit('forage');
         if (tgt.kind === 'forage') F.eat(tgt.item);
         else if (tgt.kind === 'carcass') { if (this.env.prey.bite(tgt.c)) F.consume(tgt.c.meat, tgt.c.pos); }
         else if (tgt.kind === 'drop') { const b = this.env.bag; if (b?.takeDrop(tgt.d)) b.use(tgt.d.kind); }

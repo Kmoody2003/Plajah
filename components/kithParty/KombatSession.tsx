@@ -8,6 +8,7 @@ import {gameAudio} from './audio';
 import './kith-party.css';
 import './plajah-layout.css';
 import './kombat.css';
+import {useKithPlay,placeKey} from './playthrough';
 
 const ITEM_IDS=Object.keys(ITEMS) as ItemId[];
 const KEYS=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Enter','ShiftRight','KeyW','KeyA','KeyS','KeyD','KeyF','KeyG','KeyH'];
@@ -41,7 +42,8 @@ export function KombatSession({characters,onExit,onAgain}:{characters:string[];o
  const autoRef=useRef(true);
  const [sound,setSound]=useState(()=>!gameAudio.isMuted);
  const [renderError,setRenderError]=useState('');
- const setPause=(p:boolean)=>{pauseRef.current=p;setPausedState(p);gameAudio.pauseBlip();};
+ const play=useKithPlay('kombat',characters.length>1?'versus':'solo');const ptPrev=useRef({item:false});
+ const setPause=(p:boolean)=>{play.current.coach.setHidden(p);pauseRef.current=p;setPausedState(p);gameAudio.pauseBlip();};
 
  useEffect(()=>{autoRef.current=autoGas;},[autoGas]);
 
@@ -84,11 +86,14 @@ export function KombatSession({characters,onExit,onAgain}:{characters:string[];o
    // countdown beeps
    if(s.time<0){const c=Math.ceil(-s.time);if(c!==lastCount){lastCount=c;gameAudio.countdownBeep();}}
    else if(lastCount>0){lastCount=0;gameAudio.goBeep();}
+   {const k=play.current,i0=inputs[0],pv=ptPrev.current;if(k.coach.active&&i0&&s.phase==='playing'){if(Math.abs(i0.x)>.4)k.emit('steer');if(i0.action&&Math.abs(i0.x)>.3)k.emit('drift');if(i0.item&&!pv.item)k.emit('item');}if(i0)pv.item=!!i0.item;}
    // event audio + kill feed
    for(const e of s.events){
     if(e.t<=lastEvt) continue;
     const human=e.kart>=0&&s.karts[e.kart]?.human;
     const byHuman=e.by>=0&&s.karts[e.by]?.human;
+    if(e.type==='hit'&&e.by===0)play.current.emit('hit');
+    if(e.type==='ko'){play.current.emit('ko',{by_player:e.by===0});if(e.kart===0)play.current.emit('death',{cause:e.by>=0?'enemy':'storm'});}
     if(e.type==='hit'&&(human||byHuman))gameAudio.collisionThud();
     if(e.type==='pickup'&&human)gameAudio.crystalCollect();
     if(e.type==='boost'&&human)gameAudio.boostWhoosh();
@@ -104,13 +109,13 @@ export function KombatSession({characters,onExit,onAgain}:{characters:string[];o
    if(s.events.length) lastEvt=s.events[s.events.length-1].t;
    view?.render(s,pauseRef.current?0:elapsed,gameAudio.context,!gameAudio.isMuted);
    if(now-lastHud>90){feedRef.current=feedRef.current.filter(f=>s.time-f.t<6);setHud(snapshot(s,feedRef.current));lastHud=now;}
-   if(s.phase==='finished'&&!finished){finished=true;gameAudio.finishFanfare();setHud(snapshot(s,feedRef.current));}
+   if(s.phase==='finished'&&!finished){const me=s.karts[0];if(me){const place=me.placement||1+s.karts.filter(o=>o!==me&&((!o.eliminated&&me.eliminated)||(o.eliminated===me.eliminated&&o.lives>me.lives))).length;play.current.emit('match_end',{place:placeKey(place),kos:me.kos,sec:Math.round(s.time)});}finished=true;gameAudio.finishFanfare();setHud(snapshot(s,feedRef.current));}
   };
   raf=requestAnimationFrame(loop);
   return()=>{cancelAnimationFrame(raf);view?.dispose();};
  },[ready]);
 
- const begin=()=>{gameAudio.unlock();gameAudio.uiClick();setReady(true);setTimeout(()=>canvas.current?.focus(),50);};
+ const begin=()=>{gameAudio.unlock();gameAudio.uiClick();setReady(true);setTimeout(()=>canvas.current?.focus(),50);window.setTimeout(()=>play.current.coach.start(),1500);};
  const humans=hud.karts.filter(k=>k.human);
  const standings=kombatStandings({...state.current,karts:hud.karts} as KombatState);
  const st=hud.storm;

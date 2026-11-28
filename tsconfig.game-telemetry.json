@@ -1,0 +1,1 @@
+{"extends":"./tsconfig.json","compilerOptions":{"strict":true,"noUnusedLocals":true,"noEmit":true},"include":["services/gameTelemetry/**/*.ts","routes/gameTelemetry.ts","playkit/playthrough/**/*.ts","tests/gameTelemetry.test.ts"]}

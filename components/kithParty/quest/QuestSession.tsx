@@ -1,3 +1,4 @@
+import {useKithPlay, type KithKit} from '../playthrough';
 import React, {useEffect, useRef, useState} from 'react';
 import {ArrowLeft, Lock, Maximize, Pause, Play, RotateCcw, Star, Trophy, Volume2, VolumeX} from 'lucide-react';
 import {characterById, portrait} from '../catalog';
@@ -59,6 +60,7 @@ export function QuestSession({characters, onExit}: {characters: string[]; onExit
  const [stage, setStage] = useState<number | null>(null);
  const [run, setRun] = useState(0);
  const carry = useRef<{lives: number; motes: number; score: number; sparks: number} | undefined>(undefined);
+ const play = useKithPlay('quest', 'story');   // playthrough tutorial + telemetry, one session across stages (../playthrough.ts)
  const start = (i: number, fresh = true) => {
   gameAudio.unlock(); gameAudio.uiClick(); if (fresh) carry.current = undefined; setStage(i); setRun(r => r + 1);
   // phones: go full screen + landscape where the browser allows it (Android Chrome); iOS falls back to the fixed layout
@@ -74,7 +76,7 @@ export function QuestSession({characters, onExit}: {characters: string[]; onExit
   carry.current = {lives: s.player.lives, motes: s.player.motes, score: s.player.score, sparks: s.player.sparks};
  };
  if (stage === null) return <StageSelect hero={hero} setHero={setHero} save={save} onStart={i => start(i)} onExit={onExit}/>;
- return <QuestPlay key={`${stage}-${run}`} mobile={touchDevice} hero={hero} stage={stage} carry={carry.current} onClear={onClear}
+ return <QuestPlay key={`${stage}-${run}`} play={play} mobile={touchDevice} hero={hero} stage={stage} carry={carry.current} onClear={onClear}
   onNext={() => { if (stage < LEVEL_INFO.length - 1) start(stage + 1, false); else { setStage(null); } }}
   onRetry={() => start(stage, true)} onStages={() => setStage(null)} onExit={onExit}/>;
 }
@@ -117,7 +119,7 @@ function StageSelect({hero, setHero, save, onStart, onExit}: {hero: string; setH
  </main>;
 }
 
-function QuestPlay({mobile, hero, stage, carry, onClear, onNext, onRetry, onStages, onExit}: {mobile: boolean; hero: string; stage: number; carry?: {lives: number; motes: number; score: number; sparks: number}; onClear: (s: QuestState) => void; onNext: () => void; onRetry: () => void; onStages: () => void; onExit: () => void}) {
+function QuestPlay({play, mobile, hero, stage, carry, onClear, onNext, onRetry, onStages, onExit}: {play: React.MutableRefObject<KithKit>; mobile: boolean; hero: string; stage: number; carry?: {lives: number; motes: number; score: number; sparks: number}; onClear: (s: QuestState) => void; onNext: () => void; onRetry: () => void; onStages: () => void; onExit: () => void}) {
  const canvas = useRef<HTMLCanvasElement>(null), wrap = useRef<HTMLDivElement>(null), container = useRef<HTMLElement>(null);
  const state = useRef<QuestState>(createQuestState(hero, stage, carry));
  const keys = useRef(new Set<string>());
@@ -127,7 +129,7 @@ function QuestPlay({mobile, hero, stage, carry, onClear, onNext, onRetry, onStag
  const [paused, setPausedState] = useState(false); const pauseRef = useRef(false);
  const [sound, setSound] = useState(() => !gameAudio.isMuted);
  const [err, setErr] = useState('');
- const setPause = (v: boolean) => { pauseRef.current = v; setPausedState(v); keys.current.clear(); gameAudio.pauseBlip(); questMusic.setPaused(v); };
+ const setPause = (v: boolean) => { play.current.coach.setHidden(v); pauseRef.current = v; setPausedState(v); keys.current.clear(); gameAudio.pauseBlip(); questMusic.setPaused(v); };
  const L = state.current.level;
  // debug handle for automated checks (labs/kith-quest, Playwright): read-only use expected
  if (typeof window !== 'undefined') (window as unknown as {__kithQuest?: QuestState}).__kithQuest = state.current;
@@ -150,7 +152,7 @@ function QuestPlay({mobile, hero, stage, carry, onClear, onNext, onRetry, onStag
   try { view = createQuestRenderer(canvas.current, state.current); } catch (e) { setErr(e instanceof Error ? e.message : 'Canvas unavailable'); return; }
   const ro = new ResizeObserver(() => view.resize()); ro.observe(canvas.current);
   gameAudio.unlock(); questMusic.start(stage);
-  let raf = 0, last = performance.now(), acc = 0, lastHud = 0, lastSeq = 0, cleared = false, padStart = false;
+  let raf = 0, last = performance.now(), acc = 0, lastHud = 0, lastSeq = 0, cleared = false, padStart = false, ptFell = -9;
   const moodWant: {mood: QuestMood; since: number} = {mood: 'calm', since: 0};
   const has = (list: string[]) => list.some(k => keys.current.has(k));
   const loop = (now: number) => {
@@ -169,7 +171,24 @@ function QuestPlay({mobile, hero, stage, carry, onClear, onNext, onRetry, onStag
    };
    const st = btn(9); if (st && !padStart && s.phase === 'play') setPause(!pauseRef.current); padStart = st;
    if (!pauseRef.current) { acc += elapsed; let n = 0; while (acc >= 1 / 120 && n++ < 24) { stepQuest(s, input, 1 / 120); acc -= 1 / 120; } }
-   for (const e of s.events) if (e.seq > lastSeq) { lastSeq = e.seq; questSfx(e); if (e.type === 'hurt' || e.type === 'die') navigator.vibrate?.(e.type === 'die' ? [60, 40, 90] : 45); else if (e.type === 'bossSlam') navigator.vibrate?.(30); }
+   if (play.current.coach.active && s.phase === 'play' && Math.abs(input.x) > .4) play.current.emit('move');
+   for (const e of s.events) if (e.seq > lastSeq) { lastSeq = e.seq; questSfx(e);
+    { const k = play.current, lvl = `s${stage + 1}`;
+      switch (e.type) {
+       case 'go': k.emit('level_start', { level: lvl }); if (stage === 0) window.setTimeout(() => k.coach.start(), 1200); break;
+       case 'jump': k.emit('jump'); break;
+       case 'djump': k.emit('double_jump'); break;
+       case 'lash': k.emit('lash'); break;
+       case 'dash': k.emit('dash'); break;
+       case 'mote': k.emit('mote'); break;
+       case 'checkpoint': k.emit('checkpoint'); break;
+       case 'seed': k.emit('seed'); break;
+       case 'bossDead': k.emit('boss_down'); break;
+       case 'fall': ptFell = s.time; break;
+       case 'die': k.emit('death', { cause: s.time - ptFell < .5 ? 'pit' : s.boss && s.arenaLocked ? 'boss' : 'hurt', level: lvl }); break;
+       case 'gameover': k.emit('game_over'); k.emit('level_fail', { level: lvl }); break;
+       case 'clear': k.emit('level_done', { level: lvl, ms: Math.round(s.time * 1000), motes: s.player.motes }); break;
+      } } if (e.type === 'hurt' || e.type === 'die') navigator.vibrate?.(e.type === 'die' ? [60, 40, 90] : 45); else if (e.type === 'bossSlam') navigator.vibrate?.(30); }
    view.render(s, pauseRef.current ? 0 : elapsed);
    // adaptive score: boss → battle; low health → fear; otherwise the stage's music zone (with a short settle so it never flickers)
    {

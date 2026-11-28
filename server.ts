@@ -132,6 +132,7 @@ import { makerBuildRouter } from './routes/makerBuild';
 import { terraNoticeRouter } from './routes/terraNotice';
 import { telaPdfRouter } from './routes/telaPdf';
 import { createGamerRouter } from './routes/gamerNet';
+import { createGameTelemetryRouter } from './routes/gameTelemetry';
 import { liveGamerStore } from './services/gamerNet/liveStore';
 import { verifyIdToken as verifyGamerToken, verifyIdTokenDetailed, fsGetUser as gamerUserDoc } from './services/firebaseAdminRest';
 import { createLiveGameRouter } from './routes/liveGames';
@@ -15491,6 +15492,28 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
     app.use('/api/gamer/party', rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '8kb' }), together.party);
     app.use('/api/gamer/chat', rateLimit({ windowMs: 60 * 1000, max: 300, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '8kb' }), together.chat);
   }
+  // First-party game telemetry: anonymous batches from our games (no account, no IP stored) -> raw 30-day batches + sharded
+  // daily rollups; admin dashboard summary (routes/gameTelemetry.ts, docs/GAME_TELEMETRY.md). GAME_TELEMETRY=off stops storing.
+  // text/plain is what navigator.sendBeacon sends from a closing tab, so both parsers are mounted.
+  app.use('/api/games/telemetry', rateLimit({ windowMs: 60 * 1000, max: 90, standardHeaders: true, legacyHeaders: false }),
+    express.json({ limit: '48kb' }), express.text({ type: 'text/plain', limit: '48kb' }), createGameTelemetryRouter({
+      enabled: () => process.env.GAME_TELEMETRY !== 'off',
+      adminGate: [authMiddleware, requireVerifiedAdmin],
+      store: {
+        async putRaw(doc, expireAt) {
+          const fields: Record<string, any> = {};
+          for (const [k, v] of Object.entries(doc)) fields[k] = jsToFsValue(v);
+          fields.expireAt = { timestampValue: expireAt.toISOString() };    // Firestore TTL policy field
+          try {
+            const r = await fetch(`https://firestore.googleapis.com/v1/projects/gen-lang-client-0665118474/databases/${dbIdFor('gameTelemetryBatches')}/documents/gameTelemetryBatches`, { method: 'POST', headers: await firestoreAuthHeaders(), body: JSON.stringify({ fields }) });
+            return r.ok;
+          } catch { return false; }
+        },
+        increment: (collection, id, by, set) => firestoreIncrement(`${collection}/${id}`, by, set),
+        createOnce: (collection, id, data) => firestoreCreateOnce(collection, id, data),
+        get: (collection, id) => firestoreGetDeep(collection, id),
+      },
+    }));
   // Plajah Gamer Network: profiles, gamer ledger, matchmaking, refereed matches, leaderboards (routes/gamerNet.ts, docs/GAMER_NETWORK.md).
   const gamerRouter = createGamerRouter({
     store: liveGamerStore(restCas),

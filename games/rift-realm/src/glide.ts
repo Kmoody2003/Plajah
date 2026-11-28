@@ -4,6 +4,7 @@
 //
 // player.ts calls update() once per frame after the jump input, steer() / fall() in place of the air control and
 // gravity while `gliding`, and pose() before the rig updates. First person never draws the wings. All the numbers are in GLIDE (the tuning table).
+import { play } from './playthrough';
 import * as THREE from 'three/webgpu';
 import type { CharacterRig } from './characters';
 import { windAt } from './secondary';
@@ -130,7 +131,9 @@ export class Glide {
       else if (want) this.wantOpen = 1;
       const start = want && i.vy < 0.5 && this.open >= T.minOpen;
       if (start && !this.gliding) this.airVel.set(0, 0, 0);            // set on the first steer()
+      const was = this.gliding;
       this.gliding = start || (this.gliding && want && this.open >= T.minOpen * 0.8);
+      if (this.gliding && !was) play.emit('glide');
     }
     this.wasGround = i.onGround;
     // posture: prone by airspeed, pitched up when braking and in the last metres before touching down
