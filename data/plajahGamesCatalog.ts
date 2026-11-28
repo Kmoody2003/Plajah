@@ -354,7 +354,7 @@ export const PLAJAH_GAMES_CATALOG: PlajahGameEntry[] = [
   // ── RIFT REALM (rhythm shooter, Plajah first-party; bridge config 'rift-realm' in first-party-games) ─────────────────
   {
     id: 'rift-realm',
-    title: 'Rift Realm',
+    title: 'Vesselbound',
     subtitle: 'Very early build · Third-person rhythm shooter · Elderwood Hollow under a nebula and aurora sky',
     category: 'ADVENTURE_3D',
     categoryLabel: 'Shooter · 3D · Very early build',
@@ -371,7 +371,7 @@ export const PLAJAH_GAMES_CATALOG: PlajahGameEntry[] = [
       { url: '/games/rift-realm/screenshots/elderwood-hollow.jpg', caption: 'In-game: the grown forest floor, glowing grass and fungi' },
     ],
     description: 'Banished between worlds, souls fight in forged vessels on a 124 BPM pulse. Shots on the beat hit harder.',
-    longDescription: 'Rift Realm is a third-person shooter where the music sets the pace: firing on the beat builds resonance, which powers the Soul Surge and the Soul-Rend finisher. Elderwood Hollow is the first playable level, a Domination match in a glowing cyber-forest under a nebula and aurora sky. Everything you see is a work in progress, built in the open: the forest, characters, controls and enemies change from build to build, and some things will break.',
+    longDescription: 'Vesselbound is a third-person shooter set in the Rift Realm, where the music sets the pace: firing on the beat builds resonance, which powers the Soul Surge and the Soul-Rend finisher. Elderwood Hollow is the first playable level, a Domination match in a glowing cyber-forest under a nebula and aurora sky. Everything you see is a work in progress, built in the open: the forest, characters, controls and enemies change from build to build, and some things will break.',
     features: [
       'Elderwood Hollow: Domination on three control points in a grown cyber-forest',
       'Rhythm combat: on-beat shots and strikes build resonance',
@@ -396,7 +396,7 @@ export const PLAJAH_GAMES_CATALOG: PlajahGameEntry[] = [
     },
     achievementTriggers: ['rift_realm_first_blood', 'rift_realm_perfect_resonance', 'rift_realm_soul_surge', 'rift_realm_soul_rend'],
     synergy: { inviteFriend: true, liveStream: true, postToFeed: true },
-    launch: { type: 'iframe', url: '/games/rift-realm/play/index.html', title: 'Rift Realm' },
+    launch: { type: 'iframe', url: '/games/rift-realm/play/index.html', title: 'Vesselbound' },
     directUrl: '/games/rift-realm/play/index.html',
   },
 

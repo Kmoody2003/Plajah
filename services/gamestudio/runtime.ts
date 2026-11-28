@@ -22,7 +22,7 @@ export interface Runtime {
 export const RUNTIMES: Record<string, Runtime> = {
   'rift-realm': {
     id: 'rift-realm',
-    name: 'Rift Realm',
+    name: 'Vesselbound',
     template: 'arena-shooter',
     levels: [
       { module: 'rift-realm.shrine', param: 'shrine', name: 'Cyber-Forest Shrine' },

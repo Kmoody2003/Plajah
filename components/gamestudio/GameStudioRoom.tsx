@@ -47,7 +47,7 @@ type Send = (msg: StudioToGame extends infer M ? (M extends StudioToGame ? Omit<
 
 /** Games a new project can start from: an empty project on a runtime, or a full starter project (first-party games, dogfood rule). */
 const STARTERS: { id: string; name: string; make: () => GameProject }[] = [
-  { id: 'rift-realm', name: 'Rift Realm (arena shooter)', make: () => newProjectFor('rift-realm') },
+  { id: 'rift-realm', name: 'Vesselbound (arena shooter)', make: () => newProjectFor('rift-realm') },
   { id: 'lexicon', name: 'Lexicon: The Unwriting (adventure)', make: () => ({ ...lexiconProject(), id: `game_${Date.now().toString(36)}` }) },
 ];
 
