@@ -1156,6 +1156,14 @@ const App: React.FC = () => {
     return () => window.removeEventListener('plajah:openTela', h as EventListener);
   }, [setView]);
 
+  // "Open in Plajah Files" (e.g. a Stage slide's right-click): the caller leaves the folder in
+  // sessionStorage 'plajah:pending-files-target'; Files opens there.
+  useEffect(() => {
+    const h = () => setView('PLAJAH_DRIVE');
+    window.addEventListener('plajah:openFiles', h);
+    return () => window.removeEventListener('plajah:openFiles', h);
+  }, [setView]);
+
   // Periodicals: the Publication Studio (student or pro tier) and the Lorea issue reader.
   const [publicationTier, setPublicationTier] = useState<'student' | 'pro'>('pro');
   const [openIssueId, setOpenIssueId] = useState<string | null>(null);

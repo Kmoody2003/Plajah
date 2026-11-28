@@ -10,6 +10,8 @@ export interface DropMedia {
   url: string;
   /** Folder it came from inside a dropped folder ("Easter/Photos") — becomes the slide group. */
   dir?: string;
+  /** Full local path, when the shell knows it (Windows app drops, local library items). */
+  path?: string;
 }
 
 const stem = (n: string) => n.replace(/\.[^/.]+$/, '');
@@ -22,7 +24,11 @@ export function folderGroupLabel(dir: string): string {
 /** A fresh slide for one dropped file (DOC / unknown kinds produce nothing). Files from a folder are grouped by it. */
 export function slideFromMedia(m: DropMedia): Slide | null {
   const s = slideForKind(m);
-  if (s && m.dir) s.group = folderGroupLabel(m.dir);
+  if (!s) return s;
+  if (m.dir) s.group = folderGroupLabel(m.dir);
+  // The original file stays on the slide, so renaming the card never loses it.
+  s.fileName = m.name;
+  if (m.path) s.filePath = m.path;
   return s;
 }
 
@@ -111,10 +117,10 @@ export function nativeDropDir(f: { relativePath?: string; folderPath?: string })
 }
 
 /** A media-library drag payload (`ambo-source`) as a DropMedia, or null for LIVE / GENERATOR / SHADER sources. */
-export function sourceToDropMedia(item: { name: string; kind: string; src?: string }): DropMedia | null {
+export function sourceToDropMedia(item: { name: string; kind: string; src?: string; filePath?: string }): DropMedia | null {
   if (!item.src) return null;
   if (item.kind === 'IMAGE' || item.kind === 'VIDEO' || item.kind === 'AUDIO' || item.kind === 'LOTTIE') {
-    return { name: item.name, kind: item.kind, url: item.src };
+    return { name: item.name, kind: item.kind, url: item.src, ...(item.filePath ? { path: item.filePath } : {}) };
   }
   return null;
 }

@@ -2253,6 +2253,9 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
                   chapterVerses.map(v => {
                     const isHighlighted = v.verse === highlightVerseNum;
                     const isAuto = autoCovers(selectedBookNum, selectedChapter, v.verse);
+                    // On output = magenta; cued in Preview (what goes next) = light blue.
+                    const isLiveVerse = isScriptureLive && (liveScriptureRef ? refCovers(liveScriptureRef, v.verse) : isHighlighted);
+                    const isNextVerse = !isLiveVerse && refCovers(cuedScriptureRef, v.verse);
                     return (
                       <div
                         key={v.verse}
@@ -2278,7 +2281,11 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
                         onClick={() => handleVerseClick(v)}
                         onDoubleClick={() => handleVerseDoubleClick(v)}
                         className={`group relative rounded-xl p-3 border transition-all cursor-pointer ${
-                          isAuto
+                          isLiveVerse
+                            ? 'border-[#FF2BD6] bg-[#FF2BD6]/15 shadow-[0_0_22px_rgba(255,43,214,0.35)] ring-2 ring-[#FF2BD6]/80'
+                            : isNextVerse
+                            ? 'border-[#7CC8FF] bg-[#7CC8FF]/12 shadow-[0_0_18px_rgba(124,200,255,0.28)] ring-2 ring-[#7CC8FF]/70'
+                            : isAuto
                             ? 'border-[#A78BFA] bg-[#8B5CF6]/20 shadow-[0_0_22px_rgba(139,92,246,0.45)] ring-1 ring-[#A78BFA]/70'
                             : isHighlighted
                             ? 'border-[#E3C57E] bg-[#E3C57E]/10 shadow-[0_0_20px_rgba(227,197,126,0.18)] ring-1 ring-[#E3C57E]/50'
@@ -2295,7 +2302,7 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
                             <div className="flex items-center gap-2 mb-1">
                               <span
                                 className={`font-mono text-[11px] font-extrabold px-1.5 py-0.5 rounded ${
-                                  isAuto ? 'bg-[#8B5CF6] text-white' : isHighlighted ? 'bg-[#E3C57E] text-[#1a1405]' : 'bg-white/10 text-white/70'
+                                  isLiveVerse ? 'bg-[#FF2BD6] text-[#2a0022]' : isNextVerse ? 'bg-[#7CC8FF] text-[#04202e]' : isAuto ? 'bg-[#8B5CF6] text-white' : isHighlighted ? 'bg-[#E3C57E] text-[#1a1405]' : 'bg-white/10 text-white/70'
                                 }`}
                               >
                                 {v.verse}
@@ -2308,13 +2315,13 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
                                   ● Target in Context
                                 </span>
                               )}
-                              {isScriptureLive && (liveScriptureRef ? refCovers(liveScriptureRef, v.verse) : isHighlighted) && (
-                                <span className="text-[8px] font-bold px-1.5 py-0.2 rounded bg-[#FF8C00] text-[#1a1405] uppercase">
+                              {isLiveVerse && (
+                                <span className="text-[8px] font-bold px-1.5 py-0.2 rounded bg-[#FF2BD6] text-[#2a0022] uppercase">
                                   LIVE ON PGM
                                 </span>
                               )}
-                              {refCovers(cuedScriptureRef, v.verse) && !refCovers(liveScriptureRef, v.verse) && (
-                                <span className="text-[8px] font-bold px-1.5 py-0.2 rounded bg-[#00DAF3] text-[#04222a] uppercase" title="Cued in Preview — TAKE sends it to Program">
+                              {isNextVerse && (
+                                <span className="text-[8px] font-bold px-1.5 py-0.2 rounded bg-[#7CC8FF] text-[#04202e] uppercase" title="Cued in Preview — TAKE sends it to Program">
                                   {autoCueOn && isScriptureLive ? 'NEXT · IN PREVIEW' : 'IN PREVIEW'}
                                 </span>
                               )}

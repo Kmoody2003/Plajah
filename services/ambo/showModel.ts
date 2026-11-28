@@ -252,6 +252,12 @@ export interface Slide {
   loopCount?: number;
   /** Rendered or cached thumbnail for the slide card / deck */
   thumb?: string;
+  /** Operator's colour label for the card (categorising), separate from the group stripe. */
+  color?: string;
+  /** Original file the slide was made from ("Easter Loop.mp4"). Kept when the slide is renamed. */
+  fileName?: string;
+  /** Full local path of that file (Windows app), for Show in Explorer / Plajah Files. */
+  filePath?: string;
 }
 
 export interface SlideGroup { name: string; slideIds: string[]; color?: string; }
