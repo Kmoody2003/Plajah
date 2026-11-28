@@ -33,7 +33,9 @@ export interface RenderJob {
   startedAt?: number;
   finishedAt?: number;
   error?: string;
-  result?: { url?: string; blob?: Blob; path?: string; name: string; sizeBytes: number };
+  result?: { url?: string; blob?: Blob; path?: string; name: string; sizeBytes: number; note?: string };
+  /** Closed captions written into the MPEG-2 pictures (A/53 / DVD line 21), from this caption track. */
+  captions?: { trackId: string; channel?: 1 | 2; maxRows?: number };
   /** Frozen inputs (not shown in UI). */
   snap: { clips: any[]; mediaPool: any[]; trackSettings: any; cubeLut: any; palette: string[] };
 }
@@ -58,6 +60,7 @@ export const renderQueue = {
     clips: any[]; mediaPool: any[]; trackSettings?: any; cubeLut?: any; palette?: string[];
     range: DeliverRange; end: number; markIn?: number | null; markOut?: number | null; markers?: { t: number }[];
     fileName?: string; presetLabel: string;
+    captions?: { trackId: string; channel?: 1 | 2; maxRows?: number };
   }): RenderJob[] {
     const plan = planDelivery(input.settings, input.timeline, input.custom);
     const spans = spansFor(input.range, input.end, input.markIn, input.markOut, input.markers);
@@ -68,6 +71,7 @@ export const renderQueue = {
       label: input.presetLabel, sequence: input.sequence, rangeTag: sp.tag, plan,
       fileName: `${base}${sp.tag !== 'ALL' ? '_' + sp.tag.replace(/[^\w]+/g, '') : ''}.${plan.ext}`,
       durationSec: sp.t1 - sp.t0, status: 'queued' as JobStatus, pct: 0,
+      captions: plan.transcode?.type === 'mpeg2' ? input.captions : undefined,
       snap: { clips: JSON.parse(JSON.stringify(rangeClips(input.clips || [], sp.t0, sp.t1))), mediaPool: frozenPool, trackSettings: JSON.parse(JSON.stringify(input.trackSettings || {})), cubeLut: input.cubeLut || null, palette: input.palette || [] },
     }));
     state.jobs.push(...made);
@@ -118,8 +122,12 @@ async function runJob(job: RenderJob) {
   const renderShare = plan.transcode ? 0.6 : 1;
   patch(job.id, { status: 'rendering', pct: 0, stage: 'Rendering', startedAt: performance.now(), error: undefined });
   try {
+    // The caption track going into the MPEG-2 as CLOSED captions is left out of the picture
+    // (subtitle clips otherwise burn in), so viewers don't see the words twice.
+    const cc = job.captions;
+    const renderClips = cc ? job.snap.clips.filter((c: any) => !(c?.kind === 'subtitle' && c.trackId === cc.trackId)) : job.snap.clips;
     const master = await renderFabulaToBlob({
-      clips: job.snap.clips, mediaPool: job.snap.mediaPool, format: { w: plan.render.w, h: plan.render.h, fps: plan.render.fps },
+      clips: renderClips, mediaPool: job.snap.mediaPool, format: { w: plan.render.w, h: plan.render.h, fps: plan.render.fps },
       palette: job.snap.palette, title: job.fileName, trackSettings: job.snap.trackSettings, cubeLut: job.snap.cubeLut,
       bitrate: plan.render.bitrate, quality: plan.render.quality, exactFps: true,
       onProgress: (p, stage) => { const pct = p * renderShare; patch(job.id, { pct, stage: stage || 'Rendering', etaSec: eta(job, pct) }); },
@@ -135,10 +143,26 @@ async function runJob(job: RenderJob) {
       const run = await import('./mpeg2Run');
       const onProgress = (pr: { progress: number; line?: string }) => { const pct = renderShare + (pr.progress || 0) * (1 - renderShare); patch(job.id, { pct, stage: pr.line || 'Encoding', etaSec: eta(job, pct) }); };
       const t = plan.transcode;
+      // Captioned MPEG-2: cues come from the frozen snapshot, so they match exactly what was queued.
+      let cues: any[] = [];
+      if (t.type === 'mpeg2' && job.captions) {
+        const { cuesOfTrack } = await import('../../components/Fabula/captions/captionClips');
+        cues = cuesOfTrack(job.snap.clips, job.captions.trackId);
+      }
+      if (t.type === 'mpeg2' && cues.length) {
+        const out = await run.deliverMpeg2Captioned(master, job.fileName.replace(/\.[^.]+$/, ''), t.presetId, { fps: t.fps },
+          { cues, channel: job.captions!.channel, maxRows: job.captions!.maxRows }, onProgress, signal, job.durationSec);
+        const r = out.report;
+        const note = r.pass
+          ? `${cues.length} closed captions in the video, read back clean (${r.layers.map((l) => l.layer).join(' + ')})`
+          : `closed captions read back WITH PROBLEMS: ${r.layers.filter((l) => !l.pass).map((l) => `${l.layer} ${l.missing} missing, ${l.textErrors} text errors, ${Math.max(l.worstStartFrames, l.worstEndFrames)} frames off`).join('; ') || r.warnings[0] || 'see log'}`;
+        result = { blob: out.blob, url: out.blob ? URL.createObjectURL(out.blob) : undefined, path: out.outputPath, name: out.name, sizeBytes: out.sizeBytes, note };
+      } else {
       const out = t.type === 'mpeg2'
         ? await run.deliverWithArgs(master, job.fileName, (_e, i, o) => buildMpeg2Args(i, o, t.presetId, { fps: t.fps }), onProgress, signal, job.durationSec, 'Encoding MPEG-2')
         : await run.deliverWithArgs(master, job.fileName, (enc, i, o) => buildFfmpegArgs(i, { ...t.recipe, hwAccel: enc.length ? 'auto' : 'none' }, o, t.kind, enc.length ? enc : undefined), onProgress, signal, job.durationSec);
       result = { blob: out.blob, url: out.blob ? URL.createObjectURL(out.blob) : undefined, path: out.outputPath, name: out.name, sizeBytes: out.sizeBytes };
+      }
     }
     patch(job.id, { status: 'done', pct: 1, stage: undefined, etaSec: undefined, finishedAt: performance.now(), result });
     if (state.autoDownload && result?.blob) download(result.blob, result.name);

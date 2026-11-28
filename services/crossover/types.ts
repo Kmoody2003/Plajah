@@ -77,6 +77,8 @@ export interface ProbeStream {
   bitrate?: number;
   language?: string;
   timecode?: string;
+  /** Stream start time in seconds (ffprobe start_time). */
+  startSec?: number;
 }
 
 export type QualityMode = 'crf' | 'bitrate' | 'lossless';

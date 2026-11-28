@@ -10,7 +10,8 @@
 // The cues ARE the subtitle clips on the timeline (captionClips.ts) — editing here edits the clips
 // and vice versa, with undo. Export writes every format the engine knows and, for SCC / MCC, reads
 // the bytes back through the decoders and reports frame-by-frame. Embed muxes into MOV (CEA-608),
-// MP4 (timed text), MKV, or burns in, on the desktop app's ffmpeg or the in-browser codec pack.
+// MP4 (timed text), MKV, burns in, or writes broadcast closed captions INTO MPEG-2 video (A/53 608+708,
+// or DVD line 21) and reads them back out — on the desktop app's ffmpeg or the in-browser codec pack.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -34,6 +35,8 @@ interface Props {
   projectName: string;
   settings: CaptionSettings;
   mediaPool: any[];
+  /** The original file kept for an MPEG-2 import (its media is an H.264 working copy). */
+  getOriginal?: (assetId: string) => Promise<Blob | File | null>;
   baseFx: any;
   makeId: () => string;
   onSettings: (patch: CaptionSettings) => void;
@@ -394,16 +397,54 @@ function ReportStrip({ r, onClose, onPick, cues, tc }: { r: { fmt: string; repor
 }
 
 function EmbedDialog({ cues, track, p, rate, onClose }: { cues: CaptionCue[]; track: any; p: Props; rate: any; onClose: () => void }) {
-  const [target, setTarget] = useState<EmbedTarget>('mov-608');
+  const [target, setTarget] = useState<EmbedTarget | 'mpeg2-cc'>('mpeg2-cc');
+  const [carriage, setCarriage] = useState<'auto' | 'a53' | 'dvd'>('auto');
   const [defaultOn, setDefaultOn] = useState(false);
-  const [state, setState] = useState<{ busy?: boolean; progress?: number; line?: string; done?: string; error?: string; engine?: string }>({});
+  const [state, setState] = useState<{ busy?: boolean; progress?: number; line?: string; done?: string; error?: string; engine?: string; report?: ReadbackReport }>({});
   const vidAssets = p.mediaPool.filter((a) => a?.type === 'video');
   const [assetId, setAssetId] = useState<string>(vidAssets[0]?.id || '');
   const pickRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const t = EMBED_TARGETS.find((x) => x.id === target)!;
+  const cards: { id: EmbedTarget | 'mpeg2-cc'; label: string; note: string }[] = [
+    { id: 'mpeg2-cc', label: 'MPEG-2 · broadcast closed captions', note: 'CEA-608 + 708 inside every picture (ATSC A/53), or DVD line 21. For TS / XDCAM MXF / DVD files; other sources are encoded to MPEG-2.' },
+    ...EMBED_TARGETS,
+  ];
+  const t = cards.find((x) => x.id === target)!;
+
+  const runMpeg2 = async (file?: File) => {
+    const mod = await import('../../../services/crossover/captions/mpeg2EmbedRun');
+    const engine = await mod.mpeg2CcEngine();
+    abortRef.current = new AbortController();
+    setState({ busy: true, progress: 0, engine, line: engine === 'native' ? 'Desktop ffmpeg' : 'In-browser codec pack' });
+    const onProgress = (pr: any) => setState((s) => ({ ...s, progress: pr.progress, line: pr.line || s.line }));
+    const asset = vidAssets.find((a) => a.id === assetId);
+    const spec = { cues, carriage, opts: { channel: (track?.capChannel === 2 ? 2 : 1) as 1 | 2, maxRows: p.settings.maxRows || 2, durationSec: asset?.duration } };
+    const how = (r: any) => `${r.reencoded ? 'encoded to MPEG-2' : 'picture stream-copied'} · ${r.carriage === 'dvd' ? 'DVD line 21' : 'A/53 608 + 708'} · read back ${r.report.pass ? 'clean' : 'WITH PROBLEMS'}`;
+    try {
+      const nativePath = asset?.diskPath && asset?.diskName ? `${asset.diskPath.replace(/[\\/]$/, '')}\\${asset.diskName}` : asset?.localPath || asset?.path;
+      if (engine === 'native' && nativePath && !file) {
+        const r = await mod.embedMpeg2Native({ videoPath: nativePath, spec, durationSec: asset?.duration, onProgress, signal: abortRef.current.signal });
+        setState({ done: `Saved ${r.outputPath} · ${how(r)}`, report: r.report });
+        return;
+      }
+      let src = file;
+      // MPEG-2 imports play from an H.264 working copy; captions go into the kept original (stream copy).
+      if (!src && asset?.conformedFrom && p.getOriginal) {
+        const orig = await p.getOriginal(asset.id).catch(() => null);
+        if (orig) src = orig instanceof File ? orig : new File([orig], asset.conformedFrom.name || asset.name || 'video.ts');
+      }
+      if (!src && asset?.url) { const blob = await (await fetch(asset.url)).blob(); src = new File([blob], asset.name || 'video.mp4', { type: blob.type }); }
+      if (!src) { setState({ error: 'Choose a video from the media pool or pick a file.' }); return; }
+      const r = await mod.embedMpeg2Wasm({ video: src, spec, onProgress, signal: abortRef.current.signal });
+      download(r.name, new Uint8Array(await r.blob!.arrayBuffer()), 'application/octet-stream');
+      setState({ done: `Downloaded ${r.name} · ${how(r)}`, report: r.report });
+    } catch (e: any) {
+      setState({ error: e?.name === 'AbortError' ? 'Canceled.' : (e?.message || 'Embedding failed.') });
+    }
+  };
 
   const run = async (file?: File) => {
+    if (target === 'mpeg2-cc') return runMpeg2(file);
     const mod = await import('../../../services/crossover/captions/embedNative');
     const engine = await mod.embedEngine();
     const sc = mod.sidecarFor(cues, target, { channel: track?.capChannel === 2 ? 2 : 1, startTc: p.settings.startTc || undefined, maxRows: p.settings.maxRows || 2, rateId: '29.97df', title: p.projectName });
@@ -436,7 +477,7 @@ function EmbedDialog({ cues, track, p, rate, onClose }: { cues: CaptionCue[]; tr
     <div className="cw-embed">
       <div className="cw-embed-h"><b>Embed captions into video</b><span className="dim">{cues.length} captions · {track?.capLang || 'en'} · CC{track?.capChannel === 2 ? 2 : 1} · {rate.label}</span><button className="cw-x" onClick={onClose} aria-label="Close">×</button></div>
       <div className="cw-embed-grid">
-        {EMBED_TARGETS.map((x) => (
+        {cards.map((x) => (
           <button key={x.id} className={'cw-card' + (x.id === target ? ' on' : '')} onClick={() => setTarget(x.id)}>
             <b>{x.label}</b><i>{x.note}</i>
           </button>
@@ -449,16 +490,32 @@ function EmbedDialog({ cues, track, p, rate, onClose }: { cues: CaptionCue[]; tr
             {vidAssets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </label>
-        {t.id !== 'mov-608' && t.id !== 'burn-in' && <label className="cw-check"><input type="checkbox" checked={defaultOn} onChange={(e) => setDefaultOn(e.target.checked)} /> On by default</label>}
+        {t.id === 'mpeg2-cc' && (
+          <label>Carriage
+            <select className="cw-in" value={carriage} onChange={(e) => setCarriage(e.target.value as any)} title="Auto: DVD line 21 for NTSC DVD files, A/53 for everything else">
+              <option value="auto">Auto</option><option value="a53">A/53 (TS, MXF)</option><option value="dvd">DVD line 21</option>
+            </select>
+          </label>
+        )}
+        {t.id !== 'mov-608' && t.id !== 'burn-in' && t.id !== 'mpeg2-cc' && <label className="cw-check"><input type="checkbox" checked={defaultOn} onChange={(e) => setDefaultOn(e.target.checked)} /> On by default</label>}
         <span className="cw-spacer" />
         <button className="cw-btn" onClick={() => pickRef.current?.click()} disabled={state.busy}>Pick a file…</button>
-        <input ref={pickRef} type="file" hidden accept="video/*,.mov,.mp4,.mkv,.mxf,.m4v" onChange={(e) => { const f = e.target.files?.[0]; if (f) void run(f); e.target.value = ''; }} />
+        <input ref={pickRef} type="file" hidden accept="video/*,.mov,.mp4,.mkv,.mxf,.m4v,.ts,.m2t,.m2ts,.mts,.mpg,.mpeg,.vob,.m2v" onChange={(e) => { const f = e.target.files?.[0]; if (f) void run(f); e.target.value = ''; }} />
         {state.busy ? <button className="cw-btn danger" onClick={() => abortRef.current?.abort()}>Cancel</button>
           : <button className="cw-btn primary" onClick={() => void run()} disabled={!assetId}>Embed</button>}
       </div>
       {t.id === 'mov-608' && <p className="cw-note">SCC timing is 29.97 fps. For a 23.976 / 25 master the 608 track still plays in sync; MCC (Export) carries 608 + 708 at the master's own rate for playout servers.</p>}
       {state.busy && <div className="cw-prog"><div style={{ width: `${Math.round((state.progress || 0) * 100)}%` }} /><span>{state.line} · {Math.round((state.progress || 0) * 100)}%</span></div>}
       {state.done && <p className="cw-note ok">{state.done}</p>}
+      {state.report && (
+        <div className="cw-note">
+          {state.report.layers.map((l) => (
+            <div key={l.layer} className={'mono ' + (l.pass ? 'ok' : 'err')}>{l.layer}: {l.checks.length - l.missing}/{l.checks.length} captions · {l.textErrors ? `${l.textErrors} text errors` : 'words match'} · within {Math.max(l.worstStartFrames, l.worstEndFrames)} frame(s)</div>
+          ))}
+          {state.report.late.length > 0 && <div className="err">{state.report.late.length} caption(s) can't load before their start on the 608 channel.</div>}
+          {state.report.warnings.map((w, i) => <div key={i} className="err">{w}</div>)}
+        </div>
+      )}
       {state.error && <p className="cw-note err">{state.error}</p>}
     </div>
   );

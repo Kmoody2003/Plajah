@@ -7,6 +7,8 @@ import {
 } from '../../services/crossover/captions';
 import type { GenerateProgress } from '../../services/crossover/generateCaptions';
 import { CaptionTrack, Field, Select, humanDuration, mono } from './shared';
+import EmbedCaptions from './EmbedCaptions';
+import type { SourceFile } from '../../services/crossover';
 
 export interface ExportResult {
   message: string;
@@ -40,6 +42,12 @@ interface Props {
   onSendToFabula?: () => void;
   /** Check a written file with a second, unrelated decoder, where one is installed. */
   onIndependentCheck?: (name: string, text: string, cues: CaptionCue[], rate: FrameRate, startTc: string) => Promise<{ ok: boolean; message: string }>;
+  /** The open video, for embedding captions into it. */
+  source?: SourceFile | null;
+  /** True when the desktop app's ffmpeg runs the job (reads the file in place, writes next to it). */
+  native?: boolean;
+  onSaveBlob?: (name: string, blob: Blob) => Promise<string>;
+  onReveal?: (path: string) => void;
 }
 
 const ReportView: React.FC<{ report: ReadbackReport }> = ({ report }) => (
@@ -108,7 +116,7 @@ const CueRow: React.FC<{
 
 const CaptionsPanel: React.FC<Props> = ({
   track, rate, onRate, startTc, onStartTc, mediaName, duration, time, selectedId, onSelect, onSeek, onChangeCues, onLoadTrack, onOpenCaptionFile,
-  canGenerate, generating, onGenerate, onCancelGenerate, onSave, onSendToFabula, onIndependentCheck,
+  canGenerate, generating, onGenerate, onCancelGenerate, onSave, onSendToFabula, onIndependentCheck, source, native, onSaveBlob, onReveal,
 }) => {
   const [format, setFormat] = useState<CaptionFormat>('mcc');
   const [maxRows, setMaxRows] = useState('2');
@@ -298,6 +306,11 @@ const CaptionsPanel: React.FC<Props> = ({
             </div>
           )}
         </div>
+      )}
+      {/* Embed */}
+      {!!cues.length && onSaveBlob && (
+        <EmbedCaptions source={source ?? null} cues={cues} rate={rate} maxRows={+maxRows} duration={duration} native={!!native}
+          onSaveBlob={onSaveBlob} onReveal={onReveal} renderReport={(r) => <ReportView report={r} />} />
       )}
       {!cues.length && !generating && (
         <p className="type-body-sm" style={{ color: 'var(--on-surface-variant)' }}>Open an SRT, VTT, SCC, MCC, TTML, ASS or SBV file to watch it over the video, or generate captions from the audio.</p>

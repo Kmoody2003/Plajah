@@ -215,3 +215,53 @@ export function parseVideoStreamLine(log: string[]): { codec?: string; width?: n
     fieldOrder: field, interlaced: field ? field !== 'progressive' : undefined, dar,
   };
 }
+
+// ── closed captions in the picture (A/53 / DVD line 21) ─────────────────────
+// Captioned deliverables go in three steps: encode the spec's video as a bare elementary stream,
+// write the caption user data into it (services/crossover/captions/mpeg2cc.ts), then mux that stream
+// (stream copy) with the spec's audio into the spec's wrapper. Same picture, same bits otherwise.
+
+/** How captions ride in each preset: DVD-Video NTSC uses DVD line-21 data; PAL DVD has no caption
+ *  standard (subtitles there are bitmaps); everything else carries ATSC A/53 cc_data. */
+export function captionCarriage(presetId: Mpeg2PresetId): 'a53' | 'dvd' | null {
+  if (presetId === 'dvd-pal') return null;
+  return presetId === 'dvd-ntsc' ? 'dvd' : 'a53';
+}
+
+/** Step 1: the preset's video only, as a raw MPEG-2 elementary stream. */
+export function buildMpeg2EsArgs(input: string, esOut: string, presetId: Mpeg2PresetId, o: DeliverOptions = {}): string[] {
+  const full = buildMpeg2Args(input, esOut, presetId, o);
+  const out = full.slice(0, -1);
+  // Drop audio + wrapper options; keep everything the video encoder needs.
+  const strip = new Set(['-c:a', '-b:a', '-ar', '-ac', '-f', '-muxrate', '-mpegts_service_id', '-metadata']);
+  const kept: string[] = [];
+  for (let i = 0; i < out.length; i++) {
+    if (strip.has(out[i])) { i++; continue; }
+    if (out[i] === '-map' && out[i + 1] === '0:a:0?') { i++; continue; }
+    kept.push(out[i]);
+  }
+  return [...kept, '-an', '-f', 'mpeg2video', esOut];
+}
+
+/** ffmpeg input options that read a bare elementary stream with clean timestamps at its rate. */
+export const esInput = (es: string, rate: string) => ['-fflags', '+genpts', '-f', 'mpegvideo', '-framerate', rate, '-i', es];
+
+/** Step 3: captioned elementary stream + the master's audio → the preset's wrapper. */
+export function buildMpeg2MuxArgs(es: string, master: string, output: string, presetId: Mpeg2PresetId, o: DeliverOptions = {}, esRate?: string): string[] {
+  const p = mpeg2Preset(presetId);
+  // The stream's own rate (read from its sequence header) wins; the spec's rate otherwise.
+  const rate = esRate || (presetId.startsWith('dvd') ? (presetId === 'dvd-ntsc' ? R2997 : R25) : pickRate(p, o.fps));
+  const base = ['-y', ...esInput(es, rate), '-i', master, '-map', '0:v', '-map', '1:a:0?', '-c:v', 'copy'];
+  if (presetId === 'dvd-ntsc' || presetId === 'dvd-pal') {
+    return [...base, '-c:a', 'ac3', '-b:a', '192k', '-ar', '48000', '-ac', '2', '-f', 'dvd', '-muxrate', '10080000', '-packetsize', '2048', output];
+  }
+  if (presetId === 'ps-master' || !p.size) {
+    return [...base, '-c:a', 'mp2', '-b:a', '384k', '-ar', '48000', '-f', 'vob', output];
+  }
+  const a = p.audio || { codec: 'ac3', bitrate: '384k' };
+  const audio = ['-c:a', a.codec, ...(a.bitrate ? ['-b:a', a.bitrate] : []), '-ar', '48000', '-ac', '2'];
+  const wrapper = p.wrapper === 'mxf'
+    ? ['-f', 'mxf']
+    : ['-f', 'mpegts', ...(p.muxrate ? ['-muxrate', String(p.muxrate)] : []), '-mpegts_service_id', '1', '-metadata', 'service_provider=Plajah Fabula'];
+  return [...base, ...audio, ...wrapper, output];
+}

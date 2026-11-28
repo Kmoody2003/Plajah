@@ -141,9 +141,21 @@ export function ancPacket(cdp: number[]): number[] {
   return [...body, body.reduce((n, b) => n + b, 0) & 0xff];
 }
 
-export function writeMcc(cues: CaptionCue[], opts: MccOptions = {}): WrittenMcc {
+/** Per-frame cc_data (608 + 708 triples) on the output's frame grid. Shared by MCC (one CDP a frame)
+ *  and the MPEG-2 picture user data (A/53 "GA94", DVD line 21). */
+export interface CcFrames {
+  rate: FrameRate;
+  /** Frames that carry content (last caption + 1 s), or the duration asked for, whichever is longer. */
+  total: number;
+  late: LateCue[];
+  unsupported: string[];
+  encodedCues: CaptionCue[];
+  /** cc_data triples for frame f (unpadded): 608 field 1 (0xFC), field 2 (0xFD), then 708 (0xFE/0xFF). */
+  triplesAt: (f: number) => number[];
+}
+
+export function buildCcFrames(cues: CaptionCue[], opts: MccOptions = {}): CcFrames {
   const rate = rateById(opts.rateId || '29.97df');
-  const startFrame = opts.startTc ? tcToFrame(opts.startTc, rate) ?? 0 : 0;
   const enc = encode608(cues, opts);
   const frameOf = (sec: number) => secToFrame(sec, rate);
 
@@ -159,6 +171,27 @@ export function writeMcc(cues: CaptionCue[], opts: MccOptions = {}): WrittenMcc 
   for (const f of dtvcc.frames.keys()) if (f > lastDtv) lastDtv = f;
   const contentEnd = Math.max(frameOf(slotToSec(lastSlot)), lastDtv) + rate.base;
   const total = Math.max(contentEnd, opts.durationSec ? frameOf(opts.durationSec) : 0);
+
+  const triplesAt = (f: number) => {
+    const triples: number[] = [];
+    const [a, b] = slotsForFrame(f, rate);
+    let sent = 0;
+    for (let s = a; s < b && sent < slotsPerFrameMax; s++, sent++) {
+      const p = enc.slots.get(s);
+      triples.push(0xfc, p ? p[0] : 0x80, p ? p[1] : 0x80);
+    }
+    if (a < b) triples.push(0xfd, 0x80, 0x80);
+    const dtv = dtvcc.frames.get(f);
+    if (dtv) triples.push(...packetBytesToTriples(dtv));
+    return triples;
+  };
+  return { rate, total, late: enc.late, unsupported: enc.unsupported, encodedCues: enc.cues, triplesAt };
+}
+
+export function writeMcc(cues: CaptionCue[], opts: MccOptions = {}): WrittenMcc {
+  const cc = buildCcFrames(cues, opts);
+  const { rate, total } = cc;
+  const startFrame = opts.startTc ? tcToFrame(opts.startTc, rate) ?? 0 : 0;
 
   const now = opts.now ?? new Date();
   const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -176,23 +209,14 @@ export function writeMcc(cues: CaptionCue[], opts: MccOptions = {}): WrittenMcc 
   ];
 
   for (let f = 0; f < total; f++) {
-    const triples: number[] = [];
-    const [a, b] = slotsForFrame(f, rate);
-    let sent = 0;
-    for (let s = a; s < b && sent < slotsPerFrameMax; s++, sent++) {
-      const p = enc.slots.get(s);
-      triples.push(0xfc, p ? p[0] : 0x80, p ? p[1] : 0x80);
-    }
-    if (a < b) triples.push(0xfd, 0x80, 0x80);
-    const dtv = dtvcc.frames.get(f);
-    if (dtv) triples.push(...packetBytesToTriples(dtv));
+    const triples = cc.triplesAt(f);
     const anc = ancPacket(buildCdp(triples, rate, f & 0xffff));
     // MCC writes drop-frame timecode with colons; the rate line is what says it drops.
     lines.push(`${frameToTc(f + startFrame, rate, ':')}\t${compressHex(anc)}`);
   }
   lines.push('');
 
-  return { text: lines.join('\n'), late: enc.late, unsupported: enc.unsupported, encodedCues: enc.cues, rate, startFrame, frames: total };
+  return { text: lines.join('\n'), late: cc.late, unsupported: cc.unsupported, encodedCues: cc.encodedCues, rate, startFrame, frames: total };
 }
 
 function makeUuid(): string {

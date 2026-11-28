@@ -13,7 +13,7 @@ import {
   type DeliverRange, type DeliverSettings, type Quality,
 } from '../../../services/fabula/deliver';
 import { audioCodecsFor, videoCodecsFor } from '../../../services/crossover/formats';
-import { isInterlacedAt, mpeg2Preset, pickRate, rateValue } from '../../../services/fabula/mpeg2';
+import { captionCarriage, isInterlacedAt, mpeg2Preset, pickRate, rateValue } from '../../../services/fabula/mpeg2';
 import { renderQueue, type RenderJob } from '../../../services/fabula/renderQueue';
 
 const LS = 'fabula:deliver:settings';
@@ -36,6 +36,8 @@ export interface DeliverPageProps {
   markOut: number | null;
   markers: { t: number }[];
   clips: any[];
+  /** Timeline tracks (names and 608 channel of caption tracks). */
+  tracks?: any[];
   mediaPool: any[];
   trackSettings: any;
   cubeLut: any;
@@ -63,6 +65,16 @@ export default function DeliverPage(p: DeliverPageProps) {
   const rangeOk = p.range === 'all' || (p.range === 'inout' ? p.markIn != null && p.markOut != null && p.markOut > p.markIn : p.markers.length > 0);
   const groups = useMemo(() => { const m = new Map<string, typeof DELIVER_PRESETS>(); DELIVER_PRESETS.forEach((x) => m.set(x.group, [...(m.get(x.group) || []), x])); return [...m]; }, []);
   const preset = DELIVER_PRESETS.find((x) => x.id === s.presetId);
+  // Caption tracks on this timeline (subtitle clips grouped by track) for in-picture closed captions.
+  const capTracks = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of p.clips) if (c?.kind === 'subtitle' && c.trackId) m.set(c.trackId, (m.get(c.trackId) || 0) + 1);
+    return [...m].map(([id, n]) => { const t = (p.tracks || []).find((x) => x.id === id); return { id, n, name: t?.name || 'Captions', channel: (t?.capChannel === 2 ? 2 : 1) as 1 | 2, lang: t?.capLang || 'en' }; });
+  }, [p.clips, p.tracks]);
+  const [ccTrack, setCcTrack] = useState<string>('');
+  useEffect(() => { if (!ccTrack && capTracks.length) setCcTrack(capTracks[0].id); if (ccTrack && ccTrack !== 'none' && !capTracks.some((t) => t.id === ccTrack)) setCcTrack(capTracks[0]?.id || ''); }, [capTracks, ccTrack]);
+  const ccCarriage = s.broadcast ? captionCarriage(s.broadcast) : null;
+  const ccChoice = bp && ccCarriage && ccTrack && ccTrack !== 'none' ? capTracks.find((t) => t.id === ccTrack) : undefined;
 
   const enqueue = (start: boolean) => {
     if (!p.clips.length) { p.ping('Nothing on this timeline to render.'); return; }
@@ -71,6 +83,7 @@ export default function DeliverPage(p: DeliverPageProps) {
       trackSettings: p.trackSettings, cubeLut: p.cubeLut, palette: p.palette,
       range: p.range, end: p.end, markIn: p.markIn, markOut: p.markOut, markers: p.markers,
       fileName: fileName || p.sequence, presetLabel: preset && preset.id !== 'custom' ? preset.label : 'Custom',
+      captions: ccChoice ? { trackId: ccChoice.id, channel: ccChoice.channel } : undefined,
     });
     p.ping(`Queued ${jobs.length} job${jobs.length > 1 ? 's' : ''} · ${plan.summary}${start ? ' — rendering in the background' : ''}`);
     if (start) void renderQueue.start();
@@ -149,6 +162,15 @@ export default function DeliverPage(p: DeliverPageProps) {
                     {rateChoices.map((r) => <option key={r.id} value={r.id}>{r.id === 'timeline' ? `Timeline · ${+p.timeline.fps.toFixed(3)}` : r.label}</option>)}
                   </select>
                 </label>
+                {bp && (
+                  <label className="dvp-f">Closed captions
+                    <select value={ccChoice ? ccTrack : 'none'} disabled={!ccCarriage || !capTracks.length} onChange={(e) => setCcTrack(e.target.value)}>
+                      <option value="none">{!ccCarriage ? 'None (PAL DVD has no caption standard)' : capTracks.length ? 'None' : 'None (no caption track on this timeline)'}</option>
+                      {ccCarriage && capTracks.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.n} captions · CC{t.channel}</option>)}
+                    </select>
+                    {ccChoice && <i>{ccCarriage === 'dvd' ? 'DVD line-21 captions in every GOP' : 'CEA-608 + 708 in every picture (ATSC A/53)'}, read back and checked frame by frame after encoding. This track is left out of the picture (closed, not burned in).</i>}
+                  </label>
+                )}
                 {bp ? (
                   <div className="dvp-spec">
                     <span>{bp.chroma === '422' ? '4:2:2' : '4:2:0'} · {bp.bitrate ? `${bp.bitrate / 1e6} Mb/s ${bp.cbr ? 'CBR' : 'VBR'}` : 'DVD VBR'} · GOP {bp.gop ?? 15}</span>
@@ -238,7 +260,7 @@ function JobRow({ j, n, onPublish }: { j: RenderJob; n: number; onPublish: (b: B
         {busy && <div className="dvp-bar"><div style={{ width: `${Math.round(j.pct * 100)}%` }} /></div>}
         {busy && <div className="dvp-js">{j.stage} · {Math.round(j.pct * 100)}%{j.etaSec ? ` · ${fmtEta(j.etaSec)} left` : ''}</div>}
         {j.status === 'error' && <div className="dvp-err">{j.error}</div>}
-        {j.status === 'done' && j.result && <div className="dvp-js ok">{j.result.path ? `Saved ${j.result.path}` : `${fmtSize(j.result.sizeBytes)} ready`}</div>}
+        {j.status === 'done' && j.result && <div className="dvp-js ok">{j.result.path ? `Saved ${j.result.path}` : `${fmtSize(j.result.sizeBytes)} ready`}{j.result.note ? ` · ${j.result.note}` : ''}</div>}
       </div>
       <span className={'dvp-st ' + j.status}>{j.status === 'rendering' ? 'Rendering' : j.status === 'encoding' ? 'Encoding' : j.status[0].toUpperCase() + j.status.slice(1)}</span>
       <div className="dvp-act">

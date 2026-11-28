@@ -66,6 +66,7 @@ export function shapeFfprobe(json: any, errors: string, fallbackName: string): M
     bitrate: x.bit_rate ? +x.bit_rate : undefined,
     language: x.tags?.language,
     timecode: x.tags?.timecode,
+    startSec: x.start_time != null && !Number.isNaN(+x.start_time) ? +x.start_time : undefined,
   }));
   const moov = /moov atom not found/i.test(errors);
   if (errors && !moov) warnings.push(errors.split('\n')[0].slice(0, 200));

@@ -586,6 +586,10 @@ const CrossoverView: React.FC<Props> = ({ onBack, enabled = true }) => {
         onSave={saveCaption}
         onSendToFabula={track?.cues.length ? () => sendTo('fabula', { name: track.name, cues: track.cues }) : undefined}
         onIndependentCheck={independentCheck}
+        source={selected?.isCaption ? null : source}
+        native={!!useNative}
+        onSaveBlob={async (name, blob) => (await saveBlob(name, blob)).message}
+        onReveal={useNative ? (p) => { void revealNative(p); } : undefined}
       />
     ),
     queue: (

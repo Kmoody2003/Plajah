@@ -7563,6 +7563,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                     clips={clips} tracks={tracks} fps={vfmt.fps || 24} drop={!!vfmt.drop} playhead={playhead}
                     durationSec={seqEnd} selectedId={selClipId} projectName={prod.title || "Captions"} settings={capSettings}
                     mediaPool={prod.mediaPool || []} baseFx={SUB_FX} makeId={uid}
+                    getOriginal={(id) => stGet("studio:orig:" + id)}
                     onSettings={setCapSettings} onSelect={(id) => setSelClipId(id)} onSeek={(t) => { clockRef.current = t; setPlayhead(t); }}
                     onApply={(next, label) => { applyClips(next); if (label) ping(label); }}
                     onAddTrack={addCaptionTrack} onTrackPatch={patchTrack}
@@ -10393,7 +10394,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                       sequence={(container?.title || prod?.title || "Fabula Cut").trim()}
                       timeline={{ w: vfmt.w || 1920, h: vfmt.h || 1080, fps: vfmt.fps || 24, drop: !!vfmt.drop }}
                       end={seqEnd} markIn={markIn} markOut={markOut} markers={markers}
-                      clips={clips} mediaPool={prod.mediaPool || []} trackSettings={container?.timeline?.trackSettings || {}}
+                      clips={clips} tracks={tracks} mediaPool={prod.mediaPool || []} trackSettings={container?.timeline?.trackSettings || {}}
                       cubeLut={(prod?.design?.luts || []).find((lut) => lut.id === prod?.design?.activeLutId) || null}
                       palette={prod?.pixelsConfig?.colorPalette || []}
                       range={deliverRange} onRange={setDeliverRange}

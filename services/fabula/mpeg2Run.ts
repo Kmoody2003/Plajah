@@ -6,7 +6,7 @@ import { crossoverHost } from '../crossover/host';
 import { localMediaUrl, nativeStatus, runNativeFfmpeg } from '../crossover/nativeEngine';
 import { loadProPack } from '../crossover/proPack';
 import { toBase64 } from '../crossover/save';
-import { buildConformArgs, buildMpeg2Args, deliverName, parseVideoStreamLine, type DeliverOptions, type Mpeg2PresetId } from './mpeg2';
+import { buildConformArgs, buildMpeg2Args, buildMpeg2EsArgs, buildMpeg2MuxArgs, captionCarriage, deliverName, parseVideoStreamLine, type DeliverOptions, type Mpeg2PresetId } from './mpeg2';
 
 export interface JobProgress { progress: number; line?: string }
 type OnProgress = (p: JobProgress) => void;
@@ -105,4 +105,79 @@ export async function deliverWithArgs(master: Blob, name: string, makeArgs: (enc
 /** Rendered H.264 master → MPEG-2 deliverable. */
 export function deliverMpeg2(master: Blob, base: string, presetId: Mpeg2PresetId, opts: DeliverOptions, onProgress: OnProgress, signal?: AbortSignal, durationSec?: number): Promise<DeliverResult> {
   return deliverWithArgs(master, deliverName(base, presetId), (_e, i, o) => buildMpeg2Args(i, o, presetId, opts), onProgress, signal, durationSec, 'Encoding MPEG-2');
+}
+
+// ── captioned MPEG-2 deliverables (A/53 or DVD line 21 in the picture user data) ──
+
+export interface CaptionedDeliverResult extends DeliverResult { report: import('../crossover/captions').ReadbackReport }
+
+/** Rendered master → MPEG-2 deliverable with closed captions INSIDE the video stream.
+ *  encode ES (ffmpeg) → write caption user data (JS, streamed) → mux with the spec's audio + wrapper. */
+export async function deliverMpeg2Captioned(
+  master: Blob, base: string, presetId: Mpeg2PresetId, opts: DeliverOptions,
+  cc: { cues: import('../crossover/captions').CaptionCue[]; channel?: 1 | 2; maxRows?: number },
+  onProgress: OnProgress, signal?: AbortSignal, durationSec?: number,
+): Promise<CaptionedDeliverResult> {
+  const carriage = captionCarriage(presetId);
+  if (!carriage) throw new Error('PAL DVD has no closed-caption standard. Use burn-in or a subtitle file instead.');
+  const run = await import('../crossover/captions/mpeg2EmbedRun');
+  const spec = { cues: cc.cues, carriage, opts: { channel: cc.channel, maxRows: cc.maxRows, durationSec } };
+  const name = deliverName(base, presetId).replace(/(\.[^.]+)$/, '.cc$1');
+  const span = (from: number, to: number, label: string): OnProgress => (p) => onProgress({ progress: from + (p.progress || 0) * (to - from), line: p.line && !/^Reading \d/.test(p.line) ? p.line : label });
+  const engine = await mpeg2Engine();
+
+  if (engine === 'native') {
+    const status = await nativeStatus();
+    const inPath = await stageNative(master, 'master.mp4', span(0, 0.05, 'Staging'));
+    const { path: esPath } = await invoke<{ path: string }>('crossover_temp_path', { name: 'program.m2v' });
+    await runNativeFfmpeg(() => buildMpeg2EsArgs(inPath, esPath, presetId, opts), esPath, durationSec, false,
+      (p) => onProgress({ progress: 0.05 + p.progress * 0.75, line: p.speed ? `Encoding MPEG-2 · ${p.speed}` : 'Encoding MPEG-2' }), signal);
+    const { path: ccPath } = await invoke<{ path: string }>('crossover_temp_path', { name: 'program.cc.m2v' });
+    const inj = await run.injectNativeFile(esPath, ccPath, spec, (p) => onProgress({ progress: 0.8 + p.progress * 0.1, line: 'Writing captions into the pictures' }), signal);
+    const dir = status.downloads || inPath.replace(/[\\/][^\\/]+$/, '');
+    const sep = dir.includes('\\') ? '\\' : '/';
+    const { path: outPath } = await invoke<{ path: string }>('crossover_unique_path', { path: `${dir}${sep}${name}` });
+    const r = await runNativeFfmpeg(() => buildMpeg2MuxArgs(ccPath, inPath, outPath, presetId, opts, inj.rate), outPath, durationSec, false,
+      (p) => onProgress({ progress: 0.9 + p.progress * 0.1, line: 'Muxing' }), signal);
+    return { engine, name, outputPath: r.outputPath, sizeBytes: r.sizeBytes, report: inj.report };
+  }
+
+  onProgress({ progress: 0, line: 'Loading the codec pack' });
+  const ff = await loadProPack((f) => onProgress({ progress: 0, line: `Getting the codec pack ${Math.round(f * 100)}%` }));
+  const dir = '/m2cc' + Math.random().toString(36).slice(2, 7);
+  const input = `${dir}/master.mp4`;
+  const log: string[] = [];
+  let range: [number, number, string] = [0, 0.75, 'Encoding MPEG-2'];
+  const onLog = ({ message }: { message: string }) => { log.push(message); if (log.length > 600) log.splice(0, 100); };
+  const onProg = ({ progress }: { progress: number }) => onProgress({ progress: range[0] + Math.max(0, Math.min(1, progress)) * (range[1] - range[0]), line: range[2] });
+  const onAbort = () => ff.terminate();
+  const out = '/' + name.replace(/[^\w.-]+/g, '_');
+  await ff.createDir(dir);
+  await ff.mount('WORKERFS' as any, { files: [new File([master], 'master.mp4')] }, dir);
+  ff.on('log', onLog); ff.on('progress', onProg);
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const fail = (what: string) => new Error(log.filter((l) => /error|invalid|unknown|unsupported|could not|incompatible/i.test(l)).pop() || what);
+  try {
+    if (await ff.exec(buildMpeg2EsArgs(input, '/program.m2v', presetId, opts)) !== 0) throw fail('ffmpeg could not encode the MPEG-2 video.');
+    if (signal?.aborted) throw new DOMException('Canceled', 'AbortError');
+    onProgress({ progress: 0.8, line: 'Writing captions into the pictures' });
+    const es = await ff.readFile('/program.m2v') as Uint8Array;
+    await ff.deleteFile('/program.m2v').catch(() => {});
+    const inj = run.injectBytes(es, spec);
+    await ff.writeFile('/program.cc.m2v', inj.bytes);
+    range = [0.85, 1, 'Muxing'];
+    if (await ff.exec(buildMpeg2MuxArgs('/program.cc.m2v', input, out, presetId, opts, inj.rate)) !== 0) throw fail('ffmpeg could not mux the captioned video.');
+    if (signal?.aborted) throw new DOMException('Canceled', 'AbortError');
+    const data = await ff.readFile(out) as Uint8Array;
+    const blob = new Blob([data as BlobPart]);
+    onProgress({ progress: 1 });
+    return { engine, name, blob, sizeBytes: blob.size, report: inj.report };
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    ff.off('log', onLog); ff.off('progress', onProg);
+    await ff.deleteFile('/program.cc.m2v').catch(() => {});
+    await ff.deleteFile(out).catch(() => {});
+    await ff.unmount(dir).catch(() => {});
+    await ff.deleteDir(dir).catch(() => {});
+  }
 }

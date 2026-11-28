@@ -9,6 +9,7 @@ import { parseAss, parseSbv, parseSrt, parseTtml, parseVtt, writeAss, writeSbv, 
 import { fpsOf, rateById, secToFrame, type FrameRate } from './timecode';
 import { parseSami, writeSami } from './sami';
 import { isEbuStl, parseEbuStl, writeEbuStl, type StlOptions } from './ebuStl';
+import type { EsCaptions } from './mpeg2cc';
 
 export { parseSami, writeSami, parseEbuStl, writeEbuStl, isEbuStl };
 
@@ -151,7 +152,7 @@ export interface LayerResult {
 }
 
 export interface ReadbackReport {
-  format: 'mcc' | 'scc';
+  format: 'mcc' | 'scc' | 'mpeg2';
   rateId: string;
   layers: LayerResult[];
   diagnostics?: MccDiagnostics;
@@ -227,6 +228,21 @@ export function verifyBroadcast(written: WrittenCaptions, format: 'mcc' | 'scc',
     format, rateId: rate.id, layers, diagnostics, warnings,
     late: written.late ?? [], unsupported,
     pass: structural && layers.every(l => l.pass) && !unsupported.length,
+  };
+}
+
+/** Check captions read back out of an MPEG-2 video stream (see mpeg2cc.ts) against what was meant.
+ *  DVD carriage is 608 only; A/53 carries both layers. */
+export function verifyEmbeddedEs(read: EsCaptions, expected: CaptionCue[], opts: { late?: LateCue[]; unsupported?: string[] } = {}): ReadbackReport {
+  const rate = read.rate ?? rateById('29.97df');
+  const layers: LayerResult[] = [compareLayer('CEA-608', expected, read.cues608, rate)];
+  if (read.carriage === 'a53') layers.push(compareLayer('CEA-708', expected, read.cues708, rate));
+  const unsupported = opts.unsupported ?? [];
+  const warnings = [...read.warnings];
+  if (read.carriage && read.carried < read.pictures) warnings.push(`${read.pictures - read.carried} of ${read.pictures} pictures carry no caption data.`);
+  return {
+    format: 'mpeg2', rateId: rate.id, layers, warnings, late: opts.late ?? [], unsupported,
+    pass: !!read.carriage && layers.every(l => l.pass) && !unsupported.length,
   };
 }
 
