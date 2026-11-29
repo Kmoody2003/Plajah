@@ -22,17 +22,20 @@ export const INCLUDED_BYTES: Record<DrivePlan, number> = {
   production_house: 10 * TiB,
 };
 
-/** Largest single file a plan may upload (B2 allows 10 TB per object via multipart). */
+/** Largest single file a plan may upload (B2 allows 10 TB per object via multipart). Owner 2026-11-29: raised. */
 export const MAX_FILE_BYTES: Record<DrivePlan, number> = {
-  free: 2 * GiB,
-  spark: 20 * GiB,
-  glow: 20 * GiB,
-  nova: 50 * GiB,
-  all_access: 100 * GiB,
-  studio_max: 250 * GiB,
-  studio_team: 250 * GiB,
-  production_house: 500 * GiB,
+  free: 10 * GiB,
+  spark: 100 * GiB,
+  glow: 100 * GiB,
+  nova: 100 * GiB,
+  all_access: 1 * TiB,
+  studio_max: 2 * TiB,
+  studio_team: 2 * TiB,
+  production_house: 5 * TiB,
 };
+
+/** B2's ceiling for one object. Plajah staff skip plan limits, but nothing can pass this. */
+export const B2_OBJECT_MAX = 10 * TiB;
 
 export interface AddOn { sku: string; bytes: number; priceUsd: number; scope: 'personal' | 'org' }
 

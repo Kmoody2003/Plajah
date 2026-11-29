@@ -9,7 +9,7 @@
 // folder's rule deletes files one day after its window — the bucket itself enforces expiry.
 // Transfers don't count toward Drive storage.
 
-import { GiB, type DrivePlan } from './plans';
+import { GiB, TiB, type DrivePlan } from './plans';
 
 export interface TransferPolicy {
   maxBytes: number;          // per transfer (all files)
@@ -19,16 +19,59 @@ export interface TransferPolicy {
   brandedPage: boolean;
   /** Downloads per transfer before the link stops (abuse/piracy brake). */
   maxDownloads: number;
+  /** Bytes recipients may download from this sender's links per calendar month (UTC). */
+  monthlyDownloadBytes: number;
+  /** Free plan: the allowance is a hard stop. Paid plans: tracked, never blocked. */
+  allowanceHard: boolean;
+  /** Recipient download page carries one ad slot (Google network ad, else a Plajah promo). */
+  adSupported: boolean;
+  /** People the link may be emailed to per send, and per month. */
+  maxEmailRecipients: number;
+  monthlyEmails: number;
 }
 
-const FREE: TransferPolicy = { maxBytes: 3 * GiB, maxDays: 7, password: false, downloadTracking: false, brandedPage: false, maxDownloads: 50 };
-const PLUS: TransferPolicy = { maxBytes: 50 * GiB, maxDays: 30, password: true, downloadTracking: true, brandedPage: false, maxDownloads: 500 };
-const PRO: TransferPolicy = { maxBytes: 250 * GiB, maxDays: 365, password: true, downloadTracking: true, brandedPage: true, maxDownloads: 5000 };
+// Owner 2026-11-29: raised, and the top tier split so each plan can send its own largest file.
+// Owner 2026-11-29: CDN speed for everyone; free sends are paid for by an ad on the download page and
+// capped by a monthly download allowance (~$1/month of Bunny traffic at most per free sender).
+const FREE: TransferPolicy = { maxBytes: 10 * GiB, maxDays: 7, password: false, downloadTracking: false, brandedPage: false, maxDownloads: 50,
+  monthlyDownloadBytes: 100 * GiB, allowanceHard: true, adSupported: true, maxEmailRecipients: 10, monthlyEmails: 100 };
+const PLUS: TransferPolicy = { maxBytes: 250 * GiB, maxDays: 30, password: true, downloadTracking: true, brandedPage: false, maxDownloads: 500,
+  monthlyDownloadBytes: 1 * TiB, allowanceHard: false, adSupported: false, maxEmailRecipients: 25, monthlyEmails: 1000 };
+const PRO: TransferPolicy = { maxBytes: 1 * TiB, maxDays: 365, password: true, downloadTracking: true, brandedPage: true, maxDownloads: 5000,
+  monthlyDownloadBytes: 3 * TiB, allowanceHard: false, adSupported: false, maxEmailRecipients: 50, monthlyEmails: 5000 };
+const STUDIO: TransferPolicy = { ...PRO, maxBytes: 2 * TiB, monthlyDownloadBytes: 5 * TiB };
+const HOUSE: TransferPolicy = { ...PRO, maxBytes: 5 * TiB, monthlyDownloadBytes: 10 * TiB };
 
 export const TRANSFER_POLICY: Record<DrivePlan, TransferPolicy> = {
   free: FREE, spark: PLUS, glow: PLUS, nova: PLUS,
-  all_access: PRO, studio_max: PRO, studio_team: PRO, production_house: PRO,
+  all_access: PRO, studio_max: STUDIO, studio_team: STUDIO, production_house: HOUSE,
 };
+
+/** Calendar month key (UTC) for usage docs: driveSendUsage/{uid}_{YYYYMM}. */
+export const usageMonth = (now: number) => {
+  const d = new Date(now);
+  return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+};
+/** First moment of next month (UTC): when the allowance resets. */
+export const nextMonthStart = (now: number) => {
+  const d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+};
+
+const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[A-Za-z]{2,}$/;
+/** Clean, dedupe and cap the addresses a send is emailed to. Bad addresses are returned separately. */
+export function cleanRecipients(raw: unknown, max: number): { ok: string[]; bad: string[]; overCap: boolean } {
+  const list = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[\s,;]+/) : [])
+    .map(x => String(x || '').trim().toLowerCase()).filter(Boolean);
+  const seen = new Set<string>();
+  const ok: string[] = [], bad: string[] = [];
+  for (const e of list) {
+    if (seen.has(e)) continue;
+    seen.add(e);
+    (EMAIL_RE.test(e) && e.length <= 254 ? ok : bad).push(e);
+  }
+  return { ok: ok.slice(0, max), bad, overCap: ok.length > max };
+}
 
 export const RETENTION_FOLDERS = [7, 30, 90, 365] as const;
 export type RetentionDays = typeof RETENTION_FOLDERS[number];
@@ -37,14 +80,21 @@ export type TransferDenial = 'too_large' | 'too_long' | 'password_not_included' 
 
 export interface TransferRequest { totalBytes: number; days: number; password?: boolean }
 
-export function checkTransfer(plan: DrivePlan, req: TransferRequest): { ok: true; folder: RetentionDays } | { ok: false; reason: TransferDenial } {
+/**
+ * Plajah staff (admins/{uid}) have no hard send limits: size, length and password are never
+ * refused. `soft` names the plan limits they went past, so the app can note it instead of blocking.
+ */
+export function checkTransfer(plan: DrivePlan, req: TransferRequest, opts: { staff?: boolean } = {}):
+  { ok: true; folder: RetentionDays; soft?: TransferDenial[] } | { ok: false; reason: TransferDenial } {
   const p = TRANSFER_POLICY[plan];
   if (req.totalBytes <= 0) return { ok: false, reason: 'empty' };
-  if (req.totalBytes > p.maxBytes) return { ok: false, reason: 'too_large' };
-  if (req.days > p.maxDays) return { ok: false, reason: 'too_long' };
-  if (req.password && !p.password) return { ok: false, reason: 'password_not_included' };
+  const over: TransferDenial[] = [];
+  if (req.totalBytes > p.maxBytes) over.push('too_large');
+  if (req.days > p.maxDays) over.push('too_long');
+  if (req.password && !p.password) over.push('password_not_included');
+  if (over.length && !opts.staff) return { ok: false, reason: over[0] };
   const folder = RETENTION_FOLDERS.find(d => d >= req.days) ?? 365;
-  return { ok: true, folder };
+  return over.length ? { ok: true, folder, soft: over } : { ok: true, folder };
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;

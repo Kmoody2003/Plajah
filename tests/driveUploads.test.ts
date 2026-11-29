@@ -116,14 +116,14 @@ test('a client lying about size is caught by HEAD and the object is deleted', as
 });
 
 test('quota: reservations count, so parallel uploads cannot overshoot; full Drive says so', async () => {
-  const w = world({ plan: 'free' }); // 5 GB, 2 GB max file
+  const w = world({ plan: 'free' }); // 5 GB, 10 GB max file
   const a = await call(w.deps, 'POST', '/uploads', 'user0001', { scope: { kind: 'u' }, name: 'a.mov', size: 2 * GiB, mime: 'video/quicktime' });
   const b = await call(w.deps, 'POST', '/uploads', 'user0001', { scope: { kind: 'u' }, name: 'b.mov', size: 2 * GiB, mime: 'video/quicktime' });
   assert.equal(a.status, 200); assert.equal(b.status, 200);
   const c = await call(w.deps, 'POST', '/uploads', 'user0001', { scope: { kind: 'u' }, name: 'c.mov', size: 2 * GiB, mime: 'video/quicktime' });
   assert.equal(c.status, 413);
   assert.equal(c.body.code, 'over_quota');
-  const big = await call(w.deps, 'POST', '/uploads', 'user0001', { scope: { kind: 'u' }, name: 'd.mov', size: 3 * GiB, mime: 'video/quicktime' });
+  const big = await call(w.deps, 'POST', '/uploads', 'user0001', { scope: { kind: 'u' }, name: 'd.mov', size: 11 * GiB, mime: 'video/quicktime' });
   assert.equal(big.body.code, 'too_large');
   // Reservations expire after 24 h on their own
   w.advance(25 * 3600_000);

@@ -3,7 +3,9 @@
 
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { DrivePlan } from './plans';
-import { checkTransfer, planUpload, transferKey, MAX_PARTS, RETENTION_FOLDERS } from './transfers';
+import { checkTransfer, planUpload, transferKey, MAX_PARTS, RETENTION_FOLDERS, TRANSFER_POLICY, usageMonth, nextMonthStart, cleanRecipients } from './transfers';
+import { renderEmail, escapeHtml, type RenderedEmail } from '../notify/emailNotifyCore';
+import { contentDisposition, signCdnUrl, type CdnConfig } from './cdnLinks';
 
 type RetentionFolder = (typeof RETENTION_FOLDERS)[number];
 import {
@@ -33,6 +35,18 @@ export interface TransferDeps {
   s3: () => S3Config | null;
   fetch?: Fetch;
   planOf: (uid: string) => Promise<DrivePlan>;
+  /** Plajah staff (admins/{uid}): send limits are soft for them. */
+  isStaff?: (uid: string) => Promise<boolean>;
+  /** Bunny pull zone for downloads (null = B2 signed links). */
+  cdn?: () => CdnConfig | null;
+  /** Emails the link to recipients (Resend). Absent = emailing is off. */
+  mailer?: {
+    send: (to: string, mail: RenderedEmail, replyTo?: string) => Promise<boolean>;
+    /** Sender's display name, and their address only if verified (used as Reply-To). */
+    sender: (uid: string) => Promise<{ name: string; email?: string }>;
+  };
+  /** Public base URL for share links in emails. */
+  appUrl?: string;
   now: () => number;
   newId: () => string;
   tokenSecret?: string;
@@ -57,6 +71,8 @@ export interface CreateTransferInput {
   password?: string;
   maxDownloads?: number;
   files: TransferFileInput[];
+  /** Email the link to these addresses once the upload finishes. */
+  recipients?: string[] | string;
 }
 
 export interface TransferFilePlan {
@@ -156,6 +172,7 @@ export async function beginTransfer(
   expiresAt: number;
   passwordProtected: boolean;
   files: TransferFilePlan[];
+  soft?: string[];
 }> {
   if (!Array.isArray(input.files) || input.files.length === 0 || input.files.length > MAX_FILES_PER_TRANSFER) {
     throw new TransferError('bad_files', `Transfers must contain 1 to ${MAX_FILES_PER_TRANSFER} files.`);
@@ -180,12 +197,17 @@ export async function beginTransfer(
     throw new TransferError('bad_password', 'Transfer password must be at most 128 characters.');
   }
 
-  const plan = await deps.planOf(uid);
-  const chk = checkTransfer(plan, { totalBytes, days, password: Boolean(password) });
+  const [plan, staff] = await Promise.all([deps.planOf(uid), deps.isStaff ? deps.isStaff(uid).catch(() => false) : false]);
+  const chk = checkTransfer(plan, { totalBytes, days, password: Boolean(password) }, { staff });
   if (!chk.ok) {
     throw new TransferError('plan_limit', (chk as any).reason || 'Transfer exceeds plan limits.', 403);
   }
   const folder = chk.folder;
+  const policy = TRANSFER_POLICY[plan];
+  const rc = cleanRecipients(input.recipients, staff ? 500 : policy.maxEmailRecipients);
+  if (rc.bad.length) throw new TransferError('bad_recipients', `These emails don’t look right: ${rc.bad.slice(0, 5).join(', ')}`);
+  if (rc.overCap) throw new TransferError('too_many_recipients', `Your plan can email a link to ${policy.maxEmailRecipients} people per send.`, 403);
+  if (rc.ok.length && !deps.mailer) throw new TransferError('email_off', 'Emailing links isn’t available on this server.', 503);
   const cfg = deps.s3();
   if (!cfg) {
     throw new TransferError('not_configured', 'Transfer storage is not configured on this server.', 503);
@@ -204,8 +226,10 @@ export async function beginTransfer(
   for (const f of files) {
     const key = transferKey(folder, transferId, f.fileId);
     const up = planUpload(f.size);
+    // The real name is stored on the object so CDN downloads keep it (keys never hold names).
+    const disp = contentDisposition(f.name);
     if (up.mode === 'single') {
-      const url = putUrl(cfg, key, f.size, f.mime, 900, new Date(now));
+      const url = putUrl(cfg, key, f.size, f.mime, 900, new Date(now), disp);
       plans.push({
         fileId: f.fileId,
         name: f.name,
@@ -214,12 +238,12 @@ export async function beginTransfer(
         key,
         mode: 'single',
         url,
-        headers: { 'Content-Type': f.mime, 'Content-Length': String(f.size) },
+        headers: { 'Content-Type': f.mime, 'Content-Length': String(f.size), 'Content-Disposition': disp },
         expiresAt: now + 900_000,
       });
-      docFiles.push({ fileId: f.fileId, name: f.name, mime: f.mime, size: f.size, key, mode: 'single' });
+      docFiles.push({ fileId: f.fileId, name: f.name, mime: f.mime, size: f.size, key, mode: 'single', disp: true });
     } else {
-      const uploadId = await createMultipart(cfg, key, f.mime, deps.fetch);
+      const uploadId = await createMultipart(cfg, key, f.mime, deps.fetch, disp);
       plans.push({
         fileId: f.fileId,
         name: f.name,
@@ -241,6 +265,7 @@ export async function beginTransfer(
         uploadId,
         partSize: up.partSize,
         parts: up.parts,
+        disp: true,
       });
     }
   }
@@ -259,6 +284,7 @@ export async function beginTransfer(
     maxDownloads,
     downloadCount: 0,
     passwordProtected: Boolean(pw),
+    recipients: rc.ok,
     passwordSalt: pw?.salt ?? null,
     passwordHash: pw?.hash ?? null,
     files: docFiles,
@@ -270,6 +296,7 @@ export async function beginTransfer(
     expiresAt,
     passwordProtected: Boolean(pw),
     files: plans,
+    ...(chk.soft ? { soft: chk.soft } : {}),
   };
 }
 
@@ -279,7 +306,7 @@ export async function signTransferParts(
   fileId: string,
   partNumbers: number[],
   deps: TransferDeps,
-): Promise<{ urls: Array<{ partNumber: number; url: string }>; expiresAt: number }> {
+): Promise<{ urls: Array<{ partNumber: number; url: string; headers?: Record<string, string> }>; expiresAt: number }> {
   if (!ID_RE.test(transferId) || !ID_RE.test(fileId)) throw new TransferError('bad_id', 'Invalid transfer id');
   if (!Array.isArray(partNumbers) || partNumbers.length === 0 || partNumbers.length > PART_BATCH) {
     throw new TransferError('bad_parts', `Request 1..${PART_BATCH} parts at a time`);
@@ -288,12 +315,24 @@ export async function signTransferParts(
   if (!doc || doc.ownerUid !== uid) throw new TransferError('forbidden', 'Transfer not found', 404);
   if (doc.status !== 'uploading') throw new TransferError('bad_state', 'Transfer already finalized', 409);
   const file = (doc.files || []).find((f: Doc) => f.fileId === fileId);
-  if (!file || file.mode !== 'multipart' || !file.uploadId) {
-    throw new TransferError('bad_file', 'Multipart file not found on transfer', 404);
-  }
   const cfg = deps.s3();
   if (!cfg) throw new TransferError('not_configured', 'Storage unavailable', 503);
   const now = deps.now();
+  // Single files get a fresh PUT link too: with many files in parallel, a queued file's
+  // first link can expire before its turn, and a resumed send needs new links.
+  if (file && file.mode === 'single') {
+    if (partNumbers.length !== 1 || partNumbers[0] !== 1) throw new TransferError('bad_part', 'Single uploads have one part');
+    return {
+      urls: [file.disp
+        ? { partNumber: 1, url: putUrl(cfg, file.key, Number(file.size), file.mime, 900, new Date(now), contentDisposition(file.name)),
+            headers: { 'Content-Type': file.mime, 'Content-Disposition': contentDisposition(file.name) } }
+        : { partNumber: 1, url: putUrl(cfg, file.key, Number(file.size), file.mime, 900, new Date(now)), headers: { 'Content-Type': file.mime } }],
+      expiresAt: now + 900_000,
+    };
+  }
+  if (!file || file.mode !== 'multipart' || !file.uploadId) {
+    throw new TransferError('bad_file', 'Multipart file not found on transfer', 404);
+  }
   const urls = partNumbers.map(n => {
     if (!Number.isInteger(n) || n < 1 || n > Math.min(MAX_PARTS, file.parts || MAX_PARTS)) {
       throw new TransferError('bad_part', `Part ${n} out of range`);
@@ -346,16 +385,19 @@ export async function completeTransfer(
       throw new TransferError('missing_object', `File "${f.name}" has not finished uploading`, 400);
     }
     verifiedTotal += actual;
-    updatedFiles.push({ fileId: f.fileId, name: f.name, mime: f.mime, size: actual, key: f.key });
+    updatedFiles.push({ fileId: f.fileId, name: f.name, mime: f.mime, size: actual, key: f.key, ...(f.disp ? { disp: true } : {}) });
   }
 
-  await deps.store.set(`driveTransfers/${transferId}`, {
+  const readyDoc = {
     ...doc,
     status: 'ready',
     totalBytes: verifiedTotal,
     completedAt: deps.now(),
     files: updatedFiles,
-  });
+  };
+  await deps.store.set(`driveTransfers/${transferId}`, readyDoc);
+  const emailed = await emailRecipients(uid, transferId, readyDoc, deps);
+  if (emailed) await deps.store.set(`driveTransfers/${transferId}`, { ...readyDoc, emailedTo: emailed.sent, emailedAt: deps.now() });
 
   return {
     transferId,
@@ -364,6 +406,87 @@ export async function completeTransfer(
     totalBytes: verifiedTotal,
     files: updatedFiles.map(f => ({ fileId: f.fileId, name: f.name, size: f.size, mime: f.mime })),
   };
+}
+
+// ── Monthly download allowance + emailing links ─────────────────────────────────────────────
+
+interface SendUsage { uid: string; month: string; bytes: number; emails: number; updatedAt: number }
+const usagePath = (uid: string, now: number) => `driveSendUsage/${uid}_${usageMonth(now)}`;
+
+async function readUsage(uid: string, deps: TransferDeps): Promise<SendUsage> {
+  const now = deps.now();
+  const d = await deps.store.get(usagePath(uid, now));
+  return { uid, month: usageMonth(now), bytes: Number(d?.bytes || 0), emails: Number(d?.emails || 0), updatedAt: Number(d?.updatedAt || 0) };
+}
+
+async function ownerStanding(uid: string, deps: TransferDeps) {
+  const [plan, staff] = await Promise.all([
+    deps.planOf(uid).catch(() => 'free' as DrivePlan),
+    deps.isStaff ? deps.isStaff(uid).catch(() => false) : Promise.resolve(false),
+  ]);
+  return { plan, staff, policy: TRANSFER_POLICY[plan] };
+}
+
+/** What the Send window shows: this month's recipient downloads against the plan's allowance. */
+export async function sendAllowance(uid: string, deps: TransferDeps) {
+  const [{ plan, staff, policy }, u] = await Promise.all([ownerStanding(uid, deps), readUsage(uid, deps)]);
+  return {
+    plan, staff,
+    usedBytes: u.bytes,
+    limitBytes: staff ? null : policy.monthlyDownloadBytes,
+    hard: !staff && policy.allowanceHard,
+    emailsUsed: u.emails,
+    emailsLimit: staff ? null : policy.monthlyEmails,
+    maxEmailRecipients: staff ? 500 : policy.maxEmailRecipients,
+    adSupported: !staff && policy.adSupported,
+    resetsAt: nextMonthStart(deps.now()),
+  };
+}
+
+async function emailRecipients(uid: string, transferId: string, doc: Doc, deps: TransferDeps): Promise<{ sent: string[] } | null> {
+  const to: string[] = Array.isArray(doc.recipients) ? doc.recipients : [];
+  if (!to.length || !deps.mailer || doc.emailedAt) return null;
+  const [{ staff, policy }, u, who] = await Promise.all([
+    ownerStanding(uid, deps), readUsage(uid, deps),
+    deps.mailer.sender(uid).catch(() => ({ name: 'Someone on Plajah' } as { name: string; email?: string })),
+  ]);
+  const room = staff ? to.length : Math.max(0, policy.monthlyEmails - u.emails);
+  const list = to.slice(0, room);
+  if (!list.length) return { sent: [] };
+  const base = (deps.appUrl || 'https://plajah.com').replace(/\/+$/, '');
+  const link = `${base}/?view=transfer&id=${encodeURIComponent(transferId)}`;
+  const files = (doc.files || []) as Doc[];
+  const what = files.length === 1 ? String(files[0].name || 'a file') : `${files.length} files`;
+  const size = formatSize(Number(doc.totalBytes || 0));
+  const name = String(who.name || 'Someone on Plajah').slice(0, 80);
+  const mail = renderEmail({
+    subject: `${name} sent you ${what}`,
+    heading: `${name} sent you ${what} (${size})`,
+    lines: [
+      doc.title ? String(doc.title) : '',
+      doc.message ? `“${String(doc.message)}”` : '',
+      doc.passwordProtected ? 'This link is password-protected. Ask the sender for the password.' : '',
+      `The link expires on ${new Date(Number(doc.expiresAt)).toUTCString().slice(0, 16)}.`,
+    ],
+    ctaLabel: 'Download',
+    ctaUrl: link,
+    footerNote: `You got this because ${escapeHtml(name)} sent you files with Plajah Send. If you didn’t expect it, you can ignore this email.`,
+  });
+  const sent: string[] = [];
+  for (const addr of list) {
+    if (await deps.mailer.send(addr, mail, who.email).catch(() => false)) sent.push(addr);
+  }
+  const now = deps.now();
+  await deps.store.set(usagePath(uid, now), { uid, month: usageMonth(now), bytes: u.bytes, emails: u.emails + sent.length, updatedAt: now });
+  return { sent };
+}
+
+function formatSize(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+  const v = n / 1024 ** i;
+  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
 }
 
 export async function listMyTransfers(uid: string, deps: TransferDeps) {
@@ -409,13 +532,18 @@ export async function revokeTransfer(uid: string, transferId: string, deps: Tran
   return { revoked: true };
 }
 
-function buildSignedDownloads(cfg: S3Config, files: Doc[], now: number, inline = false) {
+/** CDN download links last long enough for a big file and a resumed download. */
+const CDN_LINK_MS = 6 * 3600_000;
+
+function buildSignedDownloads(cfg: S3Config, files: Doc[], now: number, inline = false, cdn: CdnConfig | null = null, linkUntil = now + CDN_LINK_MS) {
   return files.map(f => ({
     fileId: f.fileId,
     name: f.name,
     size: Number(f.size || 0),
     mime: f.mime,
-    downloadUrl: getUrl(
+    // Files stored with their name go out through the nearest Bunny edge; previews (inline) and
+    // older transfers keep the B2 link, which can set the disposition per request.
+    downloadUrl: cdn && f.disp && !inline ? signCdnUrl(cdn, f.key, linkUntil) : getUrl(
       cfg,
       f.key,
       600,
@@ -427,7 +555,7 @@ function buildSignedDownloads(cfg: S3Config, files: Doc[], now: number, inline =
 
 export async function inspectTransferPublic(
   transferId: string,
-  opts: { unlockToken?: string; countDownload?: boolean; inline?: boolean },
+  opts: { unlockToken?: string; countDownload?: boolean; inline?: boolean; fileId?: string },
   deps: TransferDeps,
 ) {
   if (!ID_RE.test(transferId)) throw new TransferError('bad_id', 'Invalid transfer link', 400);
@@ -463,11 +591,29 @@ export async function inspectTransferPublic(
   const cfg = deps.s3();
   if (!cfg) throw new TransferError('not_configured', 'Storage unavailable', 503);
 
+  const owner = await ownerStanding(String(doc.ownerUid), deps);
+  const adSupported = !owner.staff && owner.policy.adSupported;
+  const files: Doc[] = doc.files || [];
+  const one = opts.fileId ? files.find(f => f.fileId === opts.fileId) : undefined;
+  if (opts.fileId && !one) throw new TransferError('bad_file', 'That file isn’t in this transfer.', 404);
+
   let nextCount = downloadCount;
   if (opts.countDownload) {
+    // Each download charges the sender's monthly allowance (free: a hard stop; paid: tracked).
+    const bytes = one ? Number(one.size || 0) : Number(doc.totalBytes || 0);
+    const u = await readUsage(String(doc.ownerUid), deps);
+    if (!owner.staff && owner.policy.allowanceHard && u.bytes + bytes > owner.policy.monthlyDownloadBytes) {
+      throw new TransferError('allowance_reached',
+        `This sender’s free monthly download allowance is used up. It resets on ${new Date(nextMonthStart(now)).toUTCString().slice(5, 16)}, or the sender can upgrade.`, 402);
+    }
+    await deps.store.set(usagePath(String(doc.ownerUid), now), { uid: doc.ownerUid, month: usageMonth(now), bytes: u.bytes + bytes, emails: u.emails, updatedAt: now });
     nextCount = downloadCount + 1;
     await deps.store.set(`driveTransfers/${transferId}`, { ...doc, downloadCount: nextCount, lastDownloadAt: now });
   }
+  // Download links go out only when a download is counted (or for inline previews), so the
+  // allowance and download limit can't be skipped by reading the page's first response.
+  const withLinks = Boolean(opts.countDownload || opts.inline);
+  const shown = one && opts.countDownload ? [one] : files;
 
   return {
     id: transferId,
@@ -479,7 +625,10 @@ export async function inspectTransferPublic(
     totalBytes: Number(doc.totalBytes || 0),
     downloadCount: nextCount,
     maxDownloads: doc.maxDownloads ?? null,
-    files: buildSignedDownloads(cfg, doc.files || [], now, Boolean(opts.inline)),
+    adSupported,
+    files: withLinks
+      ? buildSignedDownloads(cfg, shown, now, Boolean(opts.inline), deps.cdn?.() ?? null, Math.min(Number(doc.expiresAt), now + CDN_LINK_MS))
+      : files.map(f => ({ fileId: f.fileId, name: f.name, size: Number(f.size || 0), mime: f.mime })),
   };
 }
 

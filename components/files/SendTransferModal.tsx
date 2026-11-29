@@ -1,6 +1,6 @@
 // components/files/SendTransferModal.tsx — Create expiring / passworded "Send" links & manage active transfers.
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Clock,
@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 import { auth } from '../../services/backendService';
 import { formatBytes } from '../../services/drive/client';
-import { createTransfersApi, type SendTransferSummary } from '../../services/drive/transfersClient';
+import { createTransfersApi, type SendTransferSummary, type SendStats, type SendAllowance } from '../../services/drive/transfersClient';
+import { formatRate, formatEta } from '../../services/drive/sendEngine';
 import { readStageItemAsFile } from '../../services/files/nativeFileBridges';
 import type { StageMediaItem } from '../../services/files/unifiedVfs';
 
@@ -41,6 +42,10 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
   const [maxDownloads, setMaxDownloads] = useState<string>('');
   const [sending, setSending] = useState(false);
   const [progress, setProgress] = useState<{ pct: number; label: string } | null>(null);
+  const [stats, setStats] = useState<SendStats | null>(null);
+  const [emailTo, setEmailTo] = useState('');
+  const [allowance, setAllowance] = useState<SendAllowance | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const [createdUrl, setCreatedUrl] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -61,6 +66,7 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
     try {
       const res = await transfersApi.listMine();
       setHistory(res.transfers || []);
+      setAllowance(res.allowance ?? null);
     } catch {
       setHistory([]);
     } finally {
@@ -80,6 +86,9 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
     e.preventDefault();
     setError(null);
     setSending(true);
+    setStats(null);
+    const ctl = new AbortController();
+    abortRef.current = ctl;
     try {
       setProgress({ pct: 2, label: 'Preparing local files…' });
       const resolvedFromStage = await Promise.all(pendingStageItems.map(item => readStageItemAsFile(item)));
@@ -94,15 +103,22 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
         password: password || undefined,
         maxDownloads: maxDownloads ? Math.max(1, parseInt(maxDownloads, 10) || 1) : undefined,
         onProgress: (pct, label) => setProgress({ pct, label }),
+        onStats: setStats,
+        signal: ctl.signal,
+        recipients: emailTo.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean),
       });
 
       setCreatedUrl(res.shareUrl);
       setSelectedFiles([]);
       setPendingStageItems([]);
+      setEmailTo('');
       refreshHistory();
     } catch (err: any) {
-      setError(err?.message || 'Transfer failed.');
+      setError(ctl.signal.aborted
+        ? 'Send stopped. Pick the same files again to carry on from where it stopped.'
+        : `${err?.message || 'Transfer failed.'} Pick the same files again to carry on from where it stopped.`);
     } finally {
+      abortRef.current = null;
       setSending(false);
     }
   };
@@ -283,6 +299,37 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
                 </div>
 
                 <div>
+                  <label className="block text-[11px] text-white/55 mb-1">
+                    Email the link to (optional){allowance ? ` · up to ${allowance.maxEmailRecipients} people` : ''}
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="email"
+                    value={emailTo}
+                    onChange={e => setEmailTo(e.target.value)}
+                    placeholder="name@example.com, another@example.com"
+                    className="w-full px-3 py-2 rounded-xl bg-black/45 border border-white/12 text-xs text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+
+                {allowance && (
+                  <div className="text-[11px] text-white/50 flex justify-between gap-2">
+                    <span>
+                      Downloads of your links this month: {formatBytes(allowance.usedBytes)}
+                      {allowance.limitBytes === null ? ' · unlimited (staff)' : ` of ${formatBytes(allowance.limitBytes)}`}
+                    </span>
+                    <span>resets {new Date(allowance.resetsAt).toLocaleDateString()}</span>
+                  </div>
+                )}
+                {allowance?.hard && allowance.limitBytes !== null && allowance.usedBytes >= allowance.limitBytes * 0.8 && (
+                  <div className="text-[11px] text-amber-300">
+                    {allowance.usedBytes >= allowance.limitBytes
+                      ? 'Your free download allowance is used up: people can’t download your links until it resets. Upgrade to keep sending.'
+                      : 'You’ve used most of your free download allowance this month. Upgrade for 1 TB+ and no ads on your links.'}
+                  </div>
+                )}
+
+                <div>
                   <label className="block text-[11px] text-white/55 mb-1">Note for recipient</label>
                   <textarea
                     rows={2}
@@ -302,6 +349,13 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
                     <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
                       <div className="h-full bg-amber-400 transition-all" style={{ width: `${progress.pct}%` }} />
                     </div>
+                    {sending && stats && stats.totalBytes > 0 && (
+                      <div className="flex justify-between text-[11px] text-white/55 tabular-nums">
+                        <span className="text-amber-300 font-semibold">{formatRate(stats.bytesPerSec)}</span>
+                        <span>{stats.filesDone}/{stats.filesTotal} files · {stats.active} streams</span>
+                        <span>{stats.waitingForNetwork ? 'offline, waiting' : formatEta(stats.etaSec)}</span>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -310,8 +364,17 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
                   disabled={sending || totalPendingCount === 0}
                   className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-black font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <Send size={14} /> {sending ? 'Uploading Transfer…' : 'Create Send Link'}
+                  <Send size={14} /> {sending ? 'Sending…' : 'Create Send Link'}
                 </button>
+                {sending && (
+                  <button
+                    type="button"
+                    onClick={() => abortRef.current?.abort()}
+                    className="w-full py-2 rounded-xl border border-white/15 hover:border-white/35 text-white/70 text-xs cursor-pointer"
+                  >
+                    Stop send
+                  </button>
+                )}
               </form>
             )
           ) : (

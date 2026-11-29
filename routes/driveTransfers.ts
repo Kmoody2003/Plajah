@@ -6,11 +6,14 @@ import { randomBytes } from 'node:crypto';
 import { verifyIdTokenDetailed, fsGet, fsSet, fsQuery, fsDelete } from '../services/firebaseAdminRest';
 import { objectStoreConfigFromEnv } from './objectStore';
 import type { DrivePlan } from '../services/drive/plans';
+import { cdnConfigFromEnv } from '../services/drive/cdnLinks';
+import { sendViaResend, lookupAuthUser } from '../services/notify/emailNotifyServer';
 import {
   beginTransfer,
   completeTransfer,
   inspectTransferPublic,
   listMyTransfers,
+  sendAllowance,
   revokeTransfer,
   signTransferParts,
   TransferError,
@@ -49,6 +52,17 @@ const live: DriveTransferRouteDeps = {
   },
   s3: () => objectStoreConfigFromEnv(),
   planOf: livePlanOf,
+  cdn: () => cdnConfigFromEnv(),
+  appUrl: process.env.APP_URL || 'https://plajah.com',
+  mailer: process.env.RESEND_API_KEY ? {
+    send: (to, mail, replyTo) => sendViaResend(to, mail, undefined, undefined, replyTo),
+    sender: async uid => {
+      const [u, a] = await Promise.all([fsGet(`users/${uid}`).catch(() => null), lookupAuthUser(uid).catch(() => null)]);
+      const name = String(u?.displayName || u?.name || u?.username || 'Someone on Plajah');
+      return { name, email: a?.emailVerified && a.email ? a.email : undefined };
+    },
+  } : undefined,
+  isStaff: async uid => !!(await fsGet(`admins/${uid}`).catch(() => null)),
   now: () => Date.now(),
   newId: () => randomBytes(12).toString('base64url'),
 };
@@ -85,8 +99,8 @@ export function createDriveTransfersRouter(deps: DriveTransferRouteDeps = live) 
     try {
       const uid = await requireAuth(req, res);
       if (!uid) return;
-      const transfers = await listMyTransfers(uid, deps);
-      res.json({ transfers });
+      const [transfers, allowance] = await Promise.all([listMyTransfers(uid, deps), sendAllowance(uid, deps)]);
+      res.json({ transfers, allowance });
     } catch (e) {
       handleErr(res, e);
     }
@@ -147,7 +161,8 @@ export function createDriveTransfersRouter(deps: DriveTransferRouteDeps = live) 
       const token = String(req.headers['x-transfer-token'] || req.query.token || '');
       const countDownload = req.query.download === '1';
       const inline = req.query.inline === '1';
-      const out = await inspectTransferPublic(String(req.params.id), { unlockToken: token || undefined, countDownload, inline }, deps);
+      const fileId = typeof req.query.file === 'string' && req.query.file ? req.query.file : undefined;
+      const out = await inspectTransferPublic(String(req.params.id), { unlockToken: token || undefined, countDownload, inline, fileId }, deps);
       res.json(out);
     } catch (e) {
       handleErr(res, e);

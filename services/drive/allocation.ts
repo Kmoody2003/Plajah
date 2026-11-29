@@ -10,7 +10,7 @@
 //   • org admins split a pool with caps per department and per member. Caps are limits, not
 //     reservations, so they may add up to more than the pool (warned, not refused).
 
-import { INCLUDED_BYTES, MAX_FILE_BYTES, addOnBySku, POOL_EXTRA_TB_USD, TiB, type DrivePlan } from './plans';
+import { B2_OBJECT_MAX, INCLUDED_BYTES, MAX_FILE_BYTES, addOnBySku, POOL_EXTRA_TB_USD, TiB, type DrivePlan } from './plans';
 
 export const WARN_AT = 0.9;
 export const GRACE_DAYS = 14;
@@ -97,17 +97,23 @@ export interface UploadCheck {
   member?: { used: number; cap?: number };
   department?: { used: number; cap?: number };
   now: number;
+  /** Plajah staff (admins/{uid}): every limit is soft, reported in `soft`, never refused. */
+  staff?: boolean;
 }
 
-export function checkUpload(c: UploadCheck): { ok: true; reason?: undefined; state: QuotaState } | { ok: false; reason: UploadDenial; state: QuotaState } {
+export function checkUpload(c: UploadCheck):
+  { ok: true; reason?: undefined; state: QuotaState; soft?: UploadDenial[] } | { ok: false; reason: UploadDenial; state: QuotaState } {
   const state = quotaState(c.usage, c.allowance, c.now);
-  if (c.size <= 0 || c.size > MAX_FILE_BYTES[c.plan]) return { ok: false, reason: 'too_large', state };
+  if (c.size <= 0 || c.size > B2_OBJECT_MAX) return { ok: false, reason: 'too_large', state };
   const after: Usage = { ...c.usage, liveBytes: c.usage.liveBytes + c.size, overSince: c.usage.overSince ?? (usedBytes(c.usage) + c.size > c.allowance ? c.now : undefined) };
   const afterState = quotaState(after, c.allowance, c.now);
-  if (afterState === 'blocked') return { ok: false, reason: 'over_quota', state };
-  if (c.department?.cap !== undefined && c.department.used + c.size > c.department.cap) return { ok: false, reason: 'department_cap', state };
-  if (c.member?.cap !== undefined && c.member.used + c.size > c.member.cap) return { ok: false, reason: 'member_cap', state };
-  return { ok: true, state: afterState };
+  const over: UploadDenial[] = [];
+  if (c.size > MAX_FILE_BYTES[c.plan]) over.push('too_large');
+  if (afterState === 'blocked') over.push('over_quota');
+  if (c.department?.cap !== undefined && c.department.used + c.size > c.department.cap) over.push('department_cap');
+  if (c.member?.cap !== undefined && c.member.used + c.size > c.member.cap) over.push('member_cap');
+  if (over.length && !c.staff) return { ok: false, reason: over[0], state };
+  return over.length ? { ok: true, state: afterState, soft: over } : { ok: true, state: afterState };
 }
 
 /** Bytes a trashed file stops counting on (purged by the lifecycle job). */

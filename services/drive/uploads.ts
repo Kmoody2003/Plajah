@@ -35,6 +35,8 @@ export interface UploadDeps {
   /** admin = owner / org admin / IT admin (any department); staff = may upload to own departments. */
   orgAccess: (uid: string, orgId: string) => Promise<OrgAccess>;
   inDepartment: (uid: string, orgId: string, departmentId: string) => Promise<boolean>;
+  /** Plajah staff (admins/{uid}): Drive limits are soft for them. */
+  isStaff?: (uid: string) => Promise<boolean>;
   now: () => number;
   newId: () => string;
   /** Fire-and-forget after a file lands (malware scan, thumbnails). */
@@ -96,8 +98,8 @@ async function resolve(uid: string, scope: Scope, deps: UploadDeps): Promise<Res
 export interface BeginInput { scope: Scope; name: string; size: number; mime: string; parentId?: string }
 
 export type BeginResult =
-  | { uploadId: string; fileId: string; mode: 'single'; url: string; headers: Record<string, string>; expiresAt: number }
-  | { uploadId: string; fileId: string; mode: 'multipart'; partSize: number; parts: number };
+  | { uploadId: string; fileId: string; mode: 'single'; url: string; headers: Record<string, string>; expiresAt: number; soft?: string[] }
+  | { uploadId: string; fileId: string; mode: 'multipart'; partSize: number; parts: number; soft?: string[] };
 
 export async function beginUpload(uid: string, input: BeginInput, deps: UploadDeps): Promise<BeginResult> {
   const cfg = deps.s3();
@@ -109,7 +111,7 @@ export async function beginUpload(uid: string, input: BeginInput, deps: UploadDe
   if (input.parentId !== undefined && !ID_RE.test(input.parentId)) throw new DriveError('bad_parent', 'Unknown folder.');
 
   const now = deps.now();
-  const r = await resolve(uid, input.scope, deps);
+  const [r, staff] = await Promise.all([resolve(uid, input.scope, deps), deps.isStaff ? deps.isStaff(uid).catch(() => false) : false]);
   const path = usagePath(r.owner);
   const usage = ((await deps.store.get(path)) ?? { liveBytes: 0, trashBytes: 0 }) as UsageDoc;
   const live = liveReservations(usage, now);
@@ -118,7 +120,7 @@ export async function beginUpload(uid: string, input: BeginInput, deps: UploadDe
   const deptReserved = r.departmentId ? live.filter(([, x]) => x.dept === r.departmentId).reduce((t, [, x]) => t + x.bytes, 0) : 0;
 
   const check = checkUpload({
-    size: input.size, plan: r.plan, allowance: r.allowance, now,
+    size: input.size, plan: r.plan, allowance: r.allowance, now, staff,
     usage: { liveBytes: usage.liveBytes + reserved, trashBytes: usage.trashBytes, overSince: usage.overSince },
     member: r.pool ? { used: (usage.members?.[uid] ?? 0) + memberReserved, cap: r.pool.memberCaps[uid] } : undefined,
     department: r.pool && r.departmentId ? { used: (usage.departments?.[r.departmentId] ?? 0) + deptReserved, cap: r.pool.departmentCaps[r.departmentId] } : undefined,
@@ -152,9 +154,9 @@ export async function beginUpload(uid: string, input: BeginInput, deps: UploadDe
 
   if (plan.mode === 'single') {
     return { uploadId, fileId, mode: 'single', url: putUrl(cfg, key, input.size, input.mime, 900, new Date(now)),
-      headers: { 'Content-Type': input.mime }, expiresAt: now + 900_000 };
+      headers: { 'Content-Type': input.mime }, expiresAt: now + 900_000, ...(check.soft ? { soft: check.soft } : {}) };
   }
-  return { uploadId, fileId, mode: 'multipart', partSize: plan.partSize, parts: plan.parts };
+  return { uploadId, fileId, mode: 'multipart', partSize: plan.partSize, parts: plan.parts, ...(check.soft ? { soft: check.soft } : {}) };
 }
 
 async function loadUpload(uid: string, uploadId: string, deps: UploadDeps): Promise<Doc> {

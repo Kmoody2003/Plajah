@@ -5,6 +5,30 @@ import React, { useEffect, useState } from 'react';
 import { Download, FileText, Lock, ShieldCheck, Clock, AlertTriangle } from 'lucide-react';
 import { createTransfersApi, type PublicTransferInfo } from '../../services/drive/transfersClient';
 import { formatBytes } from '../../services/drive/client';
+import NetworkAdSlot from '../ads/NetworkAdSlot';
+import { useNetworkAds } from '../../services/ads/useNetworkAds';
+import { railUnitFor } from '../../services/ads/networkAds';
+
+/** Shown in the free download page's ad slot when Google has no ad (or network ads are off). */
+const SendPromo: React.FC = () => (
+  <a href="/" className="block w-full h-full p-4 rounded-2xl text-left" style={{ background: 'radial-gradient(120% 90% at 20% 0%, #3a2410 0%, #10121b 70%)' }}>
+    <div className="text-[9px] font-black uppercase tracking-[0.3em] text-amber-300/80">Plajah Send</div>
+    <div className="mt-1 text-sm font-bold">Send big files fast, free.</div>
+    <div className="mt-1 text-[11px] text-white/60">Up to 10 GB, links that just work, downloads from the server nearest you.</div>
+    <div className="mt-2 text-[11px] font-semibold text-amber-400">Try Plajah →</div>
+  </a>
+);
+
+/** One ad slot for free senders' pages: Google's ad where this viewer may see one, else our promo. */
+const DownloadPageAd: React.FC = () => {
+  const ads = useNetworkAds();
+  const unit = ads?.allowed ? railUnitFor(ads.config) : null;
+  return (
+    <div className="rounded-2xl overflow-hidden border border-white/8" style={{ minHeight: 120 }}>
+      {unit ? <div style={{ height: 270 }}><NetworkAdSlot unitPath={unit} fallback={<SendPromo />} /></div> : <SendPromo />}
+    </div>
+  );
+};
 
 const publicApi = createTransfersApi(async () => null);
 
@@ -52,15 +76,17 @@ export const PublicTransferPage: React.FC<{ transferId: string }> = ({ transferI
     }
   };
 
-  const handleDownload = async (fileId: string, fallbackUrl?: string) => {
+  const handleDownload = async (fileId: string) => {
+    setError(null);
     try {
-      const fresh = await publicApi.inspectPublic(transferId, { token: unlockToken, countDownload: true });
-      setInfo(fresh);
-      const target = fresh.files.find(f => f.fileId === fileId)?.downloadUrl || fallbackUrl;
-      if (target) window.open(target, '_blank', 'noopener,noreferrer');
+      const fresh = await publicApi.inspectPublic(transferId, { token: unlockToken, countDownload: true, fileId });
+      const target = fresh.files.find(f => f.fileId === fileId)?.downloadUrl;
+      setInfo(prev => (prev ? { ...prev, downloadCount: fresh.downloadCount } : fresh));
+      if (!target) throw new Error('Download unavailable.');
+      // Links are served as attachments, so this starts the download and the page stays put.
+      window.location.href = target;
     } catch (err: any) {
-      if (fallbackUrl) window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
-      else setError(err?.message || 'Download unavailable.');
+      setError(err?.message || 'Download unavailable.');
     }
   };
 
@@ -148,7 +174,7 @@ export const PublicTransferPage: React.FC<{ transferId: string }> = ({ transferI
                       </div>
                     </div>
                     <button
-                      onClick={() => handleDownload(f.fileId, f.downloadUrl)}
+                      onClick={() => handleDownload(f.fileId)}
                       className="px-3 py-1.5 rounded-xl bg-amber-500 text-black font-semibold text-xs hover:bg-amber-400 flex items-center gap-1.5 shrink-0 cursor-pointer"
                     >
                       <Download size={13} /> Download
@@ -159,6 +185,8 @@ export const PublicTransferPage: React.FC<{ transferId: string }> = ({ transferI
             )}
           </>
         )}
+
+        {!loading && info?.adSupported && !info.locked && <DownloadPageAd />}
 
         <div className="pt-2 border-t border-white/10 flex items-center justify-between text-xs text-white/45">
           <span>Powered by Plajah Drive</span>
