@@ -258,6 +258,8 @@ The real gap isn't functions. Excel has no books. It's a grid people *build* boo
 
 The honest promise is **Calculate widely, Prepare for priority markets, File only where we certify.** Until then, export the file the user or their accountant submits.
 
+**Decided (Kenne, 2026-11-29):** the US market comes first. No certification is pursued yet, so Tela stays at Calculate and Prepare.
+
 ### 8.2 Jurisdiction packs
 
 A **jurisdiction pack** is versioned data plus pure functions, in the same shape as `taxCore.ts` but generalised:
@@ -289,13 +291,20 @@ pack: { id: "GB-VAT", jurisdiction: "GB", domain: "vat", version: "2026.1",
 | Domain | Free / authoritative | Paid / partner |
 |---|---|---|
 | EU VAT rates | EU TEDB (Taxes in Europe Database), EU VIES for VAT-number validation | — |
-| US sales tax | Streamlined Sales Tax member-state rate and boundary files (free, about 24 states), state DOR publications | Stripe Tax (the TODO already in `taxCore.ts`), Avalara, TaxJar for all ~11k jurisdictions |
+| US sales tax | Streamlined Sales Tax member-state rate and boundary files (free, about 24 states), state DOR publications | Not used. Kenne decided against Stripe Tax on 2026-11-29. Avalara and TaxJar are not planned either |
 | Global indirect tax | OECD Consumption Tax Trends, national authority sites | Vertex, Sovos, Fonoa |
 | Payroll | IRS Pub 15-T (federal percentage method, public domain), state publications, HMRC PAYE tables | Payroll providers (Paychex connector exists, read-only) |
 | Taxonomies | FASB US GAAP, IFRS, ESEF, SAF-T XSDs | — |
 | FX | ECB, Federal Reserve H.10 | Market data vendors |
 
-**Recommendation:** use Stripe Tax for US sales-tax rate lookup. It's the cheapest path to correct rates for 11k jurisdictions, and Stripe is already the payment rail. Own the *engine and packs* for everything else. Start with US federal and Michigan (Detroit GTM: churches and nonprofits, Form 990, payroll) and UK VAT/MTD. Then EU VAT, Canada GST/HST, and Australia GST.
+**Decided: no Stripe Tax. Plajah owns US sales-tax data.** The `taxCore.ts` TODO for Stripe Tax is dropped. The plan:
+
+1. **Michigan first.** One statewide rate with no local sales tax makes it easy, and it matches the Detroit GTM.
+2. **Streamlined Sales Tax states next** (about 24). They publish free, standard rate and boundary files, so one importer covers them all.
+3. **The other states**, starting with home-rule states that have local rates (Colorado, Louisiana, Alabama, Arizona and others). Rates come from each state DOR's own publications, and every rate cites its source.
+4. **Fallback:** owner-entered rates (today's `taxCore.ts` behaviour) stay available. Any jurisdiction without a reviewed pack shows "rate entered by owner".
+
+Owning roughly 11k US jurisdictions is real ongoing work. It needs the rules watch (§8.4) and a reviewer for each release, and that cost is part of T1. Order of markets: **US federal + Michigan → other US states → later, if Kenne chooses, UK, EU, Canada and Australia.**
 
 ### 8.4 Keeping rules current
 
@@ -313,27 +322,27 @@ pack: { id: "GB-VAT", jurisdiction: "GB", domain: "vat", version: "2026.1",
 
 ## 9. Advanced mathematics (PhD level)
 
-Section 5 covers applied numerics. This section covers depth. The guiding split is: **native TS for anything in the recalc hot path, and lazily loaded proven open-source kernels for depth.** Licences are checked against the CAD plan's §1 rules: GPL can't be linked into the MSIX, but it can run as a separate server-side service.
+Section 5 covers applied numerics. This section covers depth. The guiding split is: **native TS for anything in the recalc hot path, and lazily loaded proven open-source kernels for depth.** Licences follow the CAD plan's §1 rules. **Almost everything here runs inside the Windows app**, because MIT, BSD, Apache and MPL code can be bundled. GPL code (Giac, Maxima, GAP, Octave, CalculiX) can't be *compiled into* our app, because that would oblige us to publish the app's source under the GPL. It can still run on Windows as a **separate helper program** the app calls, either installed by the user or downloaded on demand, or on the server. In practice permissive libraries cover every row, so no GPL helper is required.
 
 | Area | What PhD users expect | Approach | Proven libraries (licence) |
 |---|---|---|---|
-| Symbolic CAS | Simplify, expand, factor, solve, limits, series, integrals, ODE closed forms, Gröbner bases, LaTeX out | SymPy in a Pyodide worker, behind `SYM.*` cell functions and the Compute notebook. Results cache in `c` | **SymPy** (BSD-3), Pyodide (MPL-2.0). Lighter JS fallback: Algebrite (MIT). Giac, Maxima and GAP are GPL, so server-side only |
+| Symbolic CAS | Simplify, expand, factor, solve, limits, series, integrals, ODE closed forms, Gröbner bases, LaTeX out | SymPy in a Pyodide worker, behind `SYM.*` cell functions and the Compute notebook. Results cache in `c` | **SymPy** (BSD-3), Pyodide (MPL-2.0). Lighter JS fallback: Algebrite (MIT). Giac, Maxima and GAP (GPL) only as optional helper programs |
 | Arbitrary precision | 50+ digit constants, exact rationals | Decimal and rational value types, `PREC()` context | decimal.js (MIT), **mpmath** (BSD-3, via Pyodide) |
 | Special functions | Bessel, Airy, gamma family, hypergeometric, elliptic, zeta and polylog, orthogonal polynomials, Lambert W | Native TS ports for common functions, mpmath for the rest | **stdlib-js** (Apache-2.0, ~200 special functions, pure JS), Cephes (permissive), Boost.Math (BSL-1.0) for desktop |
 | Linear algebra | Dense and sparse decompositions, eigenproblems, Krylov solvers, matrix functions (expm, logm) | Native TS for ≤500×500. WASM LAPACK for larger. Native GPU engine on desktop | LAPACK/OpenBLAS (BSD-3), Eigen (MPL-2.0) |
 | Tensors | n-D arrays, einsum, broadcasting, tensor contractions, index notation | Extend `Matrix` to n-D, `TENSOR()`, `EINSUM("ij,jk->ik", A, B)` | Own code. TF.js (Apache-2.0) for GPU |
 | ODE / DAE / DDE | Stiff, events, sensitivity, BVPs | `services/bio/ode.ts` (dopri5, ros23) now. Add events, BVP (collocation) and DAE index-1 | SUNDIALS (BSD-3) via WASM or desktop for large systems |
-| PDE | Heat, wave, Poisson, Navier-Stokes, reaction-diffusion | Method of lines (finite differences into ode.ts) for 1D/2D in-sheet. FEM via the CAD suite's solver adapters | FEniCSx (LGPL, server-side), deal.II (LGPL), FiPy (NIST, permissive), CalculiX (GPL, server-side) |
-| Optimisation | LP, MIP, QP, NLP, global, convex | §5 native core plus a HiGHS WASM build | **HiGHS** (MIT), IPOPT (EPL-2.0) server-side |
+| PDE | Heat, wave, Poisson, Navier-Stokes, reaction-diffusion | Method of lines (finite differences into ode.ts) for 1D/2D in-sheet. FEM via the CAD suite's solver adapters | FEniCSx (LGPL, separate module), deal.II (LGPL), FiPy (NIST, permissive), CalculiX (GPL, helper program) |
+| Optimisation | LP, MIP, QP, NLP, global, convex | §5 native core plus a HiGHS WASM build | **HiGHS** (MIT), IPOPT (EPL-2.0, separate module) |
 | Transforms | Fourier, Laplace, Z, wavelets, Hilbert | FFT native (Bluestein), symbolic transforms via SymPy | — |
 | Units and dimensional analysis | SI and CGS, natural units, dimension checking, conversions | Native unit algebra (§5.1) on **UCUM** codes | UCUM (free licence), QUDT (CC-BY 4.0) |
 | Uncertainty | GUM propagation, correlation, Monte Carlo (GUM Supplement 1) | `x ± σ` value type with first-order propagation through the graph. `UNC.MC()` for non-linear | JCGM 100/101 (free) |
 | Interval arithmetic | Verified bounds | `INTERVAL(a, b)` type | Own code |
-| Statistics | GLM, mixed models, survival, time series (ARIMA/ETS), non-parametrics, Bayesian | Native for GLM, ARIMA and survival. Pyodide statsmodels for depth. Stan server-side for MCMC | statsmodels (BSD-3), Stan (BSD-3) |
+| Statistics | GLM, mixed models, survival, time series (ARIMA/ETS), non-parametrics, Bayesian | Native for GLM, ARIMA and survival. Pyodide statsmodels for depth. Stan (desktop or server) for MCMC | statsmodels (BSD-3), Stan (BSD-3) |
 | Machine learning | Regression, trees, clustering, PCA, neural nets | `ML.FIT` / `ML.PREDICT` cells. Training in a worker or the native GPU engine (`feedback_desktop_first_ai`) | ml.js (MIT), TF.js (Apache-2.0), ONNX Runtime Web (MIT) |
 | Discrete math | Number theory, combinatorics, graph theory, group theory | Native graph functions (`GRAPH.SHORTEST`, flows). SymPy number theory | NetworkX (BSD-3, Pyodide) |
 | Geometry and topology | Differential geometry, manifolds, computational geometry | SymPy diffgeom. `services/tela/geometry` and the CAD NURBS code for computational geometry | — |
-| Verified proofs (stretch) | Machine-checked results | A "verified" badge on formula packs that ship a Lean proof | Lean 4 + Mathlib (Apache-2.0), server-side |
+| Verified proofs (stretch) | Machine-checked results | A "verified" badge on formula packs that ship a Lean proof | Lean 4 + Mathlib (Apache-2.0), desktop or server |
 
 **Math typesetting.** Show any formula cell as rendered math with `=LATEX(cell)`, or by toggling the formula bar to math view. KaTeX is already used in `LabsFormulaEditor`, and bundling it (MIT) instead of loading it from a CDN makes it work offline.
 
@@ -360,13 +369,13 @@ Each formula is `{name, expr, params with units, result unit, validity range, as
 
 ### 10.2 Formula packs from published research
 
-- **Format:** a pack manifest (`.telapack`, JSON) with per-formula citation. It holds DOI, authors, year, venue, equation number, plus licence, version, Plajah ID signature of the author, and test vectors from the paper's own tables.
+- **Format:** an internal pack manifest (`.telapack`, JSON) that organises the built-in library and carries a citation per formula. It holds DOI, authors, year, venue, equation number, plus licence, version, Plajah ID signature of the author, and test vectors from the paper's own tables.
 - **Import paths:**
   1. **Wikidata** (CC0): formulas with defining-formula and quantity data. Bulk-seedable.
   2. **DOI lookup:** Crossref metadata (largely CC0) fills the citation. The user or Aria pastes the equation (LaTeX). Aria converts it to a Tela expression, infers units, and proposes test vectors from the paper's tables. A human confirms each step.
   3. **arXiv LaTeX source:** extract equations by label. Licences vary per paper, but metadata is CC0.
   4. **Author-published packs:** a researcher publishes the official pack for their own paper, with a DOI link back.
-- **Copyright posture:** mathematical formulas and facts are generally not copyrightable. Paper text, figures and tables are. Packs store the formula, units, citation and test vectors, never the paper's prose. Counsel should confirm this before the marketplace opens.
+- **Copyright posture:** mathematical formulas and facts are generally not copyrightable. Paper text, figures and tables are. Packs store the formula, units, citation and test vectors, never the paper's prose. Counsel should confirm this before outside contributions open.
 - **Trust levels**, shown on every formula cell as a chip:
   - `Draft`
   - `Units-checked`: automatic.
@@ -374,7 +383,7 @@ Each formula is `{name, expr, params with units, result unit, validity range, as
   - `Peer-reviewed`: two reviewers with relevant credentials sign with their Plajah ID.
   - `Verified`: Lean proof, or derivation checked by CAS.
 - **Peer review:** an open review thread per formula, like Museion/Academia, where reviewers' Plajah IDs are visible. Review history is on the hash chain, and errata produce a new version with a deprecation notice in workbooks that use the old one.
-- **Distribution:** free packs plus a Store marketplace. Paid packs pay the author directly (5% fee without Plajah+, per `direct_sales_fee_rule`). Academia uses packs as course material.
+- **Distribution (decided 2026-11-29): every formula is built into the platform and free.** There is no paid formula marketplace. Researchers and the community *contribute* formulas through the review flow, and once reviewed they ship in Tela's built-in library with credit and a DOI link to the author. Academia uses the same library as course material.
 
 ### 10.3 One review system for formulas and tax rules
 
@@ -390,20 +399,38 @@ Formula packs (§10) and jurisdiction packs (§8) share one format, one review f
 | E4 | Bond/security functions (28) + day-count core | Medium | M | Closes Excel finance parity |
 | E5 | **Units + CODATA constants + uncertainty type** | High (science, engineering) | M | Every discipline pack depends on it |
 | E6 | Pack format + review flow (shared by formula and jurisdiction packs) | High | M | Unlocks §8 and §10 at scale |
-| E7 | **US federal + Michigan pack** (sales tax via Stripe Tax, payroll Pub 15-T, 990 worksheets, 1099 data) | High | L | Matches the Detroit GTM |
+| E7 | **US federal + Michigan pack** (Plajah-owned sales-tax data, payroll Pub 15-T, 990 worksheets, 1099 data), then the other US states | High | L (MI) + L (other states) | Matches the Detroit GTM. Owning the data instead of Stripe Tax adds the states work |
 | E8 | Depreciation, amortisation and lease schedules (MACRS, ASC 842) | High | S–M | Common asks. Public data |
 | E9 | Seed discipline packs: physics, chemistry (periodic table, stoichiometry, balancing), mechanical, electrical | High | L | Visible "beyond Excel" value. Needs units first |
 | E10 | SymPy CAS via Pyodide (`SYM.*` + Compute notebook) | High (academia) | M | Proven kernel. Mostly integration work |
 | E11 | Multi-currency + FX revaluation | Medium–High | M | Needed for international orgs |
 | E12 | Special functions (stdlib-js), tensors, arbitrary precision | Medium | M | Depth for PhD users |
-| E13 | Research import (DOI, Wikidata, Aria extraction) + marketplace | Medium–High | L | Unique, but the trust system must exist first |
-| E14 | UK VAT/MTD, EU VAT, Canada, Australia packs | Medium | L each | Expand after the US proves the format |
+| E13 | Research import (DOI, Wikidata, Aria extraction) into the built-in library | Medium–High | L | Unique, but the trust system must exist first |
+| E14 | UK VAT, EU VAT, Canada, Australia packs (calculate and prepare only) | Medium | L each | On hold: US first |
 | E15 | XBRL/iXBRL, SAF-T, Peppol export (prepare tier) | Medium | L | Arelle validates. Needed for statutory filers |
 | E16 | Consolidation + intercompany | Medium | L | Multi-location orgs |
 | E17 | PDE (method of lines in-sheet, FEM via CAD adapters), DAE/BVP | Medium | L | Engineering depth |
 | E18 | Stats/ML depth (GLM, ARIMA, Stan, TF.js) | Medium | L | Research users |
-| E19 | Direct e-filing (MTD recognition, IRS MeF, e-invoicing certifications) | High per market | XL each | Certification and legal work, one market at a time |
+| E19 | Direct e-filing (IRS MeF, MTD, e-invoicing certifications) | High per market | XL each | Not pursued for now (decided 2026-11-29) |
 | E20 | Lean-verified formulas | Low | XL | Stretch goal |
+
+## 11b. Where each piece lives: Compute, Books and Sheets
+
+Kenne asked whether all of this goes into Compute, the open-MATLAB platform already scoped but not built. **Mostly yes, but not the accounting.** Three layers share one engine:
+
+| Layer | What it is | What goes in it |
+|---|---|---|
+| **Compute** (shared math and science kernel) | The engine-level library every Tela surface calls. It is not a separate app | §5 and §9 math (matrices, equation solvers, optimisation, signal, symbolic, special functions, units, uncertainty, statistics/ML), simulation (§5.4), and the whole formula library (§10: constants, physics, chemistry, engineering, biology, earth science, research formulas) |
+| **Books** (accounting workspace) | A Tela workspace of linked Grid, Base and Writer devices with accounting rules enforced | §7: money type, chart of accounts, journals, statements, schedules, platform feeds, FX, consolidation, audit trail. §8 tax and regulation packs |
+| **Sheets** (the Grid device) | The spreadsheet surface: Excel/Sheets parity (§3–4) | The cells where people use both. `=MAT.SOLVE(...)`, `=CHEM.MOLAR.MASS(...)` and `=INCOME.STATEMENT(...)` all work in any cell |
+
+How they connect:
+- **One function registry.** Compute functions register in the same registry as the 432 sheet functions, so they work in Sheets cells, the Compute notebook, CAD parameters, Museion Labs, Academia lessons and Game Studio data tables without a rewrite.
+- **One pack and review system** (§10.3) serves Compute's formula library and Books' tax packs.
+- **One value system** (Money, Unit, Complex, Uncertainty, Decimal) lands once in S2, and all three layers use it.
+- **The Compute notebook** (Pyodide/Julia, from `docs/CAD_BIM_ENGINEERING_SUITE_PLAN.md`) is Compute's scripting face. Museion Labs is its public face. Sheets is its everyday face.
+
+So building M1, M2, L1 and L2 *is* building Compute. The roadmap below runs it as track M/L, and the earlier plans' "not started" item is delivered by this track.
 
 ## 12. Phased roadmap
 
@@ -416,27 +443,33 @@ There are three tracks after the shared foundation. Estimates are for one strong
 | **S3 — Analysis parity** | Pivots, GROUPBY/PIVOTBY, charts from selection, SPARKLINE, Goal Seek, Data Tables, Scenarios, IM*, **bond pack (E4)**, ETS, IMAGE → ≥520 functions | Function oracle green. Pivot of 100k rows under 500 ms | 4–5 wk |
 | **A1 — Books core** | Chart of accounts templates (business, nonprofit, church, creator), journals with enforced balance, period close, hash-chained posting, statements as spill functions, depreciation, amortisation and lease schedules | A church's year of giving and expenses produces a balanced TB, statement of activities, and verified audit chain | 5–6 wk |
 | **A2 — Platform feeds + FX** | Store/POS, split payouts, Elevate giving, payroll import → journals. Bank CSV/OFX/CAMT import. Multi-currency and revaluation. Budgets and forecasts | A Store month reconciles to Stripe payouts to the cent. FX revaluation matches a hand-checked example | 4–5 wk |
-| **T1 — Pack system + US/MI** | Shared pack format and review flow (E6), rules watch, Stripe Tax lookup, Pub 15-T payroll, Form 990 and 1099 worksheets, disclaimer and pack-version stamping | IRS and Michigan worked examples pass as golden tests. Every output shows pack version and disclaimer | 5–6 wk |
+| **T1 — Pack system + US federal/MI** | Shared pack format and review flow (E6), rules watch, Michigan sales tax, Pub 15-T payroll, Form 990, 1099 and W-2 worksheets, disclaimer and pack-version stamping | IRS and Michigan worked examples pass as golden tests. Every output shows pack version and disclaimer | 5–6 wk |
+| **T1b — Other US states** | SST importer (about 24 states), then DOR-sourced packs for the rest, with home-rule local rates last. Owner-entered fallback stays | Golden tests for each state from its DOR examples. Every rate cites its source | 8–10 wk, then ongoing upkeep |
 | **M1 — Compute core** (was S4) | Linear algebra, calculus, ODE (wrap `bio/ode.ts` + events/BVP), optimisation + Solver (HiGHS), signal, units + CODATA + uncertainty functions, special functions (stdlib-js) | Validation suite against reference outputs (Robertson, Lorenz, Hilbert SVD, LP benchmarks, GUM examples) | 6–8 wk |
 | **M2 — Symbolic + depth** | SymPy/mpmath via Pyodide (`SYM.*`), Compute notebook (shared with Museion Labs), tensors and einsum, arbitrary precision, PDE by method of lines, stats/ML basics | SymPy round-trips integrals and ODE solutions into cells. Notebook and sheet share named ranges | 6–8 wk |
 | **L1 — Discipline seed packs** | Physics, chemistry (periodic table, `MOLAR.MASS`, `BALANCE`, Cantera/CoolProp), mechanical, electrical, civil basics, earth/space, biology, actuarial. About 2,000 formulas with test vectors | Every formula units-checked with tests passing. Chemistry balancer passes a 200-reaction set | 8–10 wk |
-| **L2 — Research packs + marketplace** | `.telapack`, Wikidata bulk seed, DOI/Crossref import, Aria LaTeX extraction, trust chips, peer review on Plajah ID, Store marketplace with direct author payouts | A published paper's formula imports, is units-checked, reproduces the paper's table, and is reviewed by two signers | 6–8 wk |
+| **L2 — Research formulas** | Wikidata bulk seed, DOI/Crossref import, Aria LaTeX extraction, trust chips, peer review on Plajah ID, contributor credit. Everything ships free in the built-in library | A published paper's formula imports, is units-checked, reproduces the paper's table, and is reviewed by two signers | 6–8 wk |
 | **S5 — Simulation + Plajah-only** | Clock/SIM.STATE, Monte Carlo, animated sim cells, `==` cells, Plajah data connectors, Aria cells, Stage layer source, Game Studio tables | A system-dynamics model plays on Stage | 6–8 wk |
-| **T2 — International + statutory** | UK VAT/MTD (prepare, then pursue recognition), EU VAT + VIES, Canada, Australia. XBRL/iXBRL (Arelle), SAF-T, Peppol export. Consolidation | HMRC sandbox submission works in test. iXBRL validates in Arelle | 8–12 wk |
+| **T2 — International (on hold)** | Only if Kenne opens markets beyond the US: UK, EU, Canada, Australia at Calculate/Prepare. XBRL/iXBRL (Arelle), SAF-T, Peppol export. Consolidation for multi-entity orgs can move earlier if needed | iXBRL validates in Arelle | 8–12 wk |
 | **S6 — Reach** | Mobile, accessibility, locale (needed for T2 markets), scripting, ODS, Google Drive interop, print/PDF | Screen-reader walkthrough passes | 4–6 wk |
-| **Later** | Direct e-filing per certified market, Lean-verified formulas, Stan/MCMC, FEM through CAD adapters at scale | — | Ongoing |
+| **Later** | Direct e-filing (not pursued for now), Lean-verified formulas, Stan/MCMC, FEM through CAD adapters at scale | — | Ongoing |
 
-**Order recommendation:** S1 → S2 (with value types) → **A1 + T1** (the paying wedge: churches and nonprofits get real books, 990 worksheets and payroll), then M1 and L1 (the science and engineering promise), then S3/A2/M2/L2, with T2 and S6 as markets demand. Total, with three engineers in parallel after S2: about 9–12 months to cover everything above except direct e-filing.
+**Order recommendation:** S1 → S2 (with value types) → **A1 + T1** (the paying wedge: churches and nonprofits get real books, 990 worksheets and payroll), then M1 and L1 (the science and engineering promise), then S3/A2/T1b/M2/L2, with S6 as needed. T2 stays on hold. Total, with three engineers in parallel after S2: about 9–12 months, plus ongoing upkeep of US state tax data.
 
-## 13. Open decisions for Kenne
+## 13. Decisions
 
+**Decided by Kenne, 2026-11-29**
+- **Stripe Tax:** no. Plajah owns US sales-tax data (§8.3), with owner-entered rates as the fallback.
+- **First market:** US (federal + Michigan, then other states).
+- **Certification / direct e-filing:** not pursued yet. Calculate and Prepare only.
+- **Formula marketplace:** none. All formulas are built in and free. Outside researchers contribute through review and get credit.
+- **Placement:** the math, science and formula library is Compute. Accounting and tax are Books. Sheets is the surface for both (§11b).
+
+**Still open**
 1. **MATLAB syntax:** `==` matrix-mode cells (as proposed), or functions only (`MAT.SOLVE(A,b)`)?
-2. **Python:** the earlier CAD plan already counts on Pyodide for Compute. Confirm it is lazily loaded (~10 MB, cached offline) for `SYM.*` and the notebook, while native TS covers in-cell numerics.
+2. **Python:** confirm Pyodide is lazily loaded for `SYM.*` and the Compute notebook (~10 MB, cached offline, runs inside the Windows app), while native TS covers in-cell numerics.
 3. **Storage for big workbooks:** Firestore row-block docs, or a single Drive/Storage blob plus an op log?
-4. **Function namespace:** keep MATLAB/science functions under `MAT.` / `SIM.` / `SYM.` / `CHEM.` (safe for xlsx), or allow bare names when they don't clash with Excel?
-5. **Product name:** keep "Grid" and "Compute" as working names, or brand them (see `product_naming`)? Is "Books" acceptable for the accounting workspace?
-6. **Tax data:** approve Stripe Tax for US sales-tax rate lookup (per-transaction cost), or stay with owner-entered rates?
-7. **First tax markets:** US federal + Michigan first, then UK? Or does another market matter sooner?
-8. **Filing:** stay at Calculate/Prepare, or start a certification (HMRC MTD recognition is the smallest) in 2027?
-9. **Formula marketplace:** allow paid research packs at launch, or free-only until the review system has a track record?
-10. **Legal:** schedule counsel review of the tax disclaimer, ToS section, and formula-pack copyright posture before T1 ships.
+4. **Function namespace:** keep science functions under `MAT.` / `SIM.` / `SYM.` / `CHEM.` (safe for xlsx), or allow bare names when they don't clash with Excel?
+5. **Product names:** keep "Grid", "Compute" and "Books" as working names, or brand them (see `product_naming`)?
+6. **GPL helpers:** skip GPL engines entirely (recommended, since permissive libraries cover everything), or offer optional downloadable helpers such as Maxima or Octave for users who want them?
+7. **Legal:** schedule counsel review of the tax disclaimer, ToS section, and formula-contribution terms before T1 ships.
