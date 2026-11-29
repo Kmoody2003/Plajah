@@ -6,7 +6,7 @@
 // Saves on this device at once and to the creative cloud (kind "game", with version history) when signed in.
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Copy, Cpu, Crosshair, Library as LibraryIcon, Download, Gamepad2, History as HistoryIcon, Move, Pencil, Play, Redo2, RotateCw, Trash2, Undo2, Upload, X } from 'lucide-react';
+import { Copy, Cpu, Crosshair, Maximize2, Library as LibraryIcon, Download, Gamepad2, History as HistoryIcon, Move, Pencil, Play, Redo2, RotateCw, Trash2, Undo2, Upload, X } from 'lucide-react';
 import { applyOp, describeOp, History, markerLabel, OpError, type Op } from '../../services/gamestudio/ops';
 import { effectiveLook, effectiveMarkers, effectiveZones, ownsKind, type GameLevel, type GameProject, type Instance, type LevelDefaults, type Marker, type MarkerKind, type ParamValue, type Vec3, type Zone } from '../../services/gamestudio/schema';
 import { validateProject } from '../../services/gamestudio/validate';
@@ -26,6 +26,9 @@ import { CharactersRoom } from './CharactersRoom';
 import { PropsRoom } from './PropsRoom';
 import { MotionRoom } from './MotionRoom';
 import { LogicRoom } from './LogicRoom';
+import { clampScale, isLibraryPrefab, libraryAssetId, libraryAssetsIn, libraryInstance, libraryName, libraryPrefab } from '../../services/gamestudio/libraryPieces';
+import { assetBytes, listAssets } from '../../services/gamestudio/library/client';
+import type { Asset } from '../../services/gamestudio/library/schema';
 
 /** Sign-in token for Studio jobs (same lazy import StoryPanel uses, so hosts without auth still load). */
 const studioToken = async (): Promise<string | null> => { try { return (await (await import('../../services/firebase')).auth.currentUser?.getIdToken()) ?? null; } catch { return null; } };
@@ -96,7 +99,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
-  const [tool, setTool] = useState<'move' | 'turn'>('move');
+  const [tool, setTool] = useState<'move' | 'turn' | 'scale'>('move');
   const [defaults, setDefaults] = useState<Record<string, LevelDefaults>>({});
   const [stats, setStats] = useState<{ frameMs: number; draws: number; triangles: number } | null>(null);
   const [playHooked, setPlayHooked] = useState<boolean | null>(null);
@@ -159,7 +162,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
     apply({ op: 'batch', label: text, ops: [take, upd] });
   }, [apply, def, history, lvl.id, lvl.name]);
 
-  const editInstance = useCallback((inst: Instance, patch: Partial<Pick<Instance, 'pos' | 'rot' | 'params'>>) => {
+  const editInstance = useCallback((inst: Instance, patch: Partial<Pick<Instance, 'pos' | 'rot' | 'scale' | 'params'>>) => {
     apply({ op: 'putInstance', levelId: lvl.id, instance: { ...inst, ...patch } });
   }, [apply, lvl.id]);
 
@@ -169,6 +172,11 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   }, [def, history, lvl.id]);
 
   const duplicate = useCallback((inst: Instance) => {
+    if (isLibraryPrefab(inst.prefab)) {
+      const copy: Instance = { ...libraryInstance(libraryAssetId(inst.prefab)!, String(inst.params?.name ?? 'piece'), [inst.pos[0] + 2, inst.pos[1], inst.pos[2] + 2], takenIds()), rot: [...inst.rot] as Instance['rot'], scale: [...inst.scale] as Instance['scale'] };
+      if (apply({ op: 'putInstance', levelId: lvl.id, instance: copy })) setSelected(copy.id);
+      return;
+    }
     const d = prefabById(inst.prefab);
     if (!d) return;
     const copy: Instance = { ...newInstance(d, [inst.pos[0] + 2, inst.pos[1], inst.pos[2] + 2], inst.rot[1], takenIds()), params: { ...inst.params } };
@@ -187,12 +195,36 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
     setSelected(null);
   }, [apply, def, history, lvl.id, lvl.name]);
 
+  // ── library pieces: models from the asset library, handed to the game page once each ──
+  const [libProps, setLibProps] = useState<Asset[] | null>(null);
+  const [libErr, setLibErr] = useState<string | null>(null);
+  const sentAssets = useRef(new Set<string>());
+  useEffect(() => { if (admin && left === 'props' && !libProps) listAssets(studioToken, { kind: 'prop' }).then(r => setLibProps(r.assets)).catch(e => { setLibProps([]); setLibErr(e.message); }); }, [admin, left, libProps]);
+  const ensureAssets = useCallback(async (ids: string[]) => {
+    for (const id of ids) {
+      if (sentAssets.current.has(id)) continue;
+      sentAssets.current.add(id);
+      try {
+        const glb = await assetBytes(studioToken, id);
+        const name = libProps?.find(a => a.id === id)?.name ?? lvl.instances.find(i => libraryAssetId(i.prefab) === id)?.params?.name ?? 'Library piece';
+        send({ type: 'asset', assetId: id, name: String(name), glb });
+      } catch (e: any) { sentAssets.current.delete(id); setNotice(e.message); }
+    }
+  }, [libProps, lvl.instances, send]);
+  useEffect(() => { if (frameReady) ensureAssets(libraryAssetsIn(lvl.instances)); }, [frameReady, lvl.instances, ensureAssets]);
+  const armLibrary = async (a: Asset) => {
+    if (armed === libraryPrefab(a.id)) { setArmed(null); return; }
+    await ensureAssets([a.id]);
+    setArmed(libraryPrefab(a.id));
+  };
+
   // messages from the game page
   useEffect(() => {
     const on = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow || !isGameMessage(e.data)) return;
       const msg = e.data;
       if (msg.type === 'ready') {
+        sentAssets.current.clear(); // a fresh page: send library models again
         setFrameReady(true);
         setDefaults(d => ({ ...d, [lvl.id]: msg.defaults }));
         if (mode === 'play') setPlayHooked(true);
@@ -208,19 +240,20 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
         if (z?.box) apply({ op: 'putZone', levelId: lvl.id, zone: { ...z, box: { ...z.box, center: [msg.pos[0], msg.pos[1] + z.box.size[1] / 2, msg.pos[2]] } } });
       } else if (msg.type === 'placed') {
         const d = prefabById(msg.prefab);
-        if (!d) return;
-        const inst = newInstance(d, msg.pos, 0, takenIds());
+        const libId = libraryAssetId(msg.prefab);
+        if (!d && !libId) return;
+        const inst = d ? newInstance(d, msg.pos, 0, takenIds()) : libraryInstance(libId!, libProps?.find(a => a.id === libId)?.name ?? 'Library piece', msg.pos, takenIds());
         if (apply({ op: 'putInstance', levelId: lvl.id, instance: inst })) { setSelected(inst.id); setArmed(null); setLeft('outline'); }
       } else if (msg.type === 'transform') {
         const inst = lvl.instances.find(i => i.id === msg.instanceId);
-        if (inst) editInstance(inst, { pos: msg.pos, rot: [inst.rot[0], msg.yaw, inst.rot[2]] });
+        if (inst) editInstance(inst, { pos: msg.pos, rot: [inst.rot[0], msg.yaw, inst.rot[2]], ...(msg.scale !== undefined && isLibraryPrefab(inst.prefab) ? { scale: [clampScale(msg.scale), clampScale(msg.scale), clampScale(msg.scale)] as Instance['scale'] } : {}) });
       } else if (msg.type === 'stats') setStats({ frameMs: msg.frameMs, draws: msg.draws, triangles: msg.triangles });
       else if (msg.type === 'rule') setPlayLog(l => [...l.slice(-5), msg.sentence]);
       else if (msg.type === 'levelEnd') setPlayEnd({ result: msg.result, next: msg.next });
     };
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
-  }, [apply, armed, def, editInstance, editMarker, lvl, mode, names, send, takenIds, tool]);
+  }, [apply, armed, def, editInstance, editMarker, libProps, lvl, mode, names, send, takenIds, tool]);
 
   // Play: a game build without the project hook never says ready; say so instead of pretending.
   useEffect(() => {
@@ -244,6 +277,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       else if (!ctrl && key === 'p') setMode(m => m === 'edit' ? 'play' : 'edit');
       else if (!ctrl && key === 'w') setTool('move');
       else if (!ctrl && key === 'e') setTool('turn');
+      else if (!ctrl && key === 'r') setTool('scale');
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
@@ -343,7 +377,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
           </div>}
           {lvl.instances.length > 0 && <section className="mb-3">
             <div className="flex items-center gap-2 px-1 text-[12px] font-bold"><span className="w-2 h-2 rounded-full" style={{ background: PROP_DOT }}/>Props<span style={{ color: C.dim }}>{lvl.instances.length}</span></div>
-            <ul className="mt-1">{lvl.instances.map(i => <li key={i.id}><RowBtn on={i.id === selected} onClick={() => pick(i.id)} testid={`gs-item-${i.id}`}>{prefabById(i.prefab)?.name ?? i.prefab}</RowBtn></li>)}</ul>
+            <ul className="mt-1">{lvl.instances.map(i => <li key={i.id}><RowBtn on={i.id === selected} onClick={() => pick(i.id)} testid={`gs-item-${i.id}`}>{prefabById(i.prefab)?.name ?? libraryName(i) ?? i.prefab}</RowBtn></li>)}</ul>
           </section>}
           {goalZones.length > 0 && <section className="mb-3">
             <div className="flex items-center gap-2 px-1 text-[12px] font-bold"><span className="w-2 h-2 rounded-sm" style={{ background: ZONE_DOT }}/>Goal areas<span style={{ color: C.dim }}>{goalZones.length}</span></div>
@@ -373,6 +407,15 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
               <div className="text-[11.5px] leading-snug" style={{ color: C.dim }}>{p.blurb}</div>
             </button>)}
           </section>)}
+          {admin && <section className="mb-3" data-testid="gs-palette-library">
+            <div className="text-[11px] font-bold tracking-[.14em] uppercase px-1 pb-1" style={{ color: C.dim }}>From your library</div>
+            {libErr && <p className="px-1 text-[11.5px]" style={{ color: C.warn }}>{libErr}</p>}
+            {libProps && libProps.length === 0 && !libErr && <p className="px-1 text-[11.5px] leading-snug" style={{ color: C.dim }}>Props you make in the Props room show up here.</p>}
+            {libProps?.map(a => <button key={a.id} onClick={() => armLibrary(a)} className="w-full text-left p-2 mb-1 rounded-lg" style={{ background: armed === libraryPrefab(a.id) ? 'rgba(167,139,250,.18)' : 'rgba(255,255,255,.03)', border: `1px solid ${armed === libraryPrefab(a.id) ? PROP_DOT : C.line}` }} data-testid={`gs-libpiece-${a.id}`}>
+              <div className="text-[13px] font-semibold truncate">{a.name}</div>
+              <div className="text-[11.5px] leading-snug" style={{ color: C.dim }}>{a.source.pipeline}{a.versions.length ? ` · v${a.versions[a.versions.length - 1].n}` : ''}</div>
+            </button>)}
+          </section>}
         </div>}
       </aside>}
 
@@ -460,6 +503,31 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   </div>;
 }
 
+/** A model from the library placed in the level: move, turn and scale it with the handle or the sliders. */
+function LibraryPiecePanel({ inst, pro, tool, onTool, onChange, onDuplicate, onDelete, onFrame }: { inst: Instance; pro: boolean; tool: 'move' | 'turn' | 'scale'; onTool: (t: 'move' | 'turn' | 'scale') => void; onChange: (p: Partial<Pick<Instance, 'pos' | 'rot' | 'scale' | 'params'>>) => void; onDuplicate: () => void; onDelete: () => void; onFrame: () => void }) {
+  const setAxis = (i: number, v: number) => { const pos = [...inst.pos] as Instance['pos']; pos[i] = v; onChange({ pos }); };
+  const s = inst.scale[0];
+  return <section data-testid="gs-libpiece-panel">
+    <div className="flex items-center gap-1.5">
+      <span className="w-2.5 h-2.5 rounded-full" style={{ background: PROP_DOT }}/>
+      <h3 className="text-[14px] font-bold flex-1 truncate">{libraryName(inst)}</h3>
+      <IconBtn label="Show in view" onClick={onFrame}><Crosshair size={14}/></IconBtn>
+      <IconBtn label="Duplicate (Ctrl+D)" onClick={onDuplicate} testid="gs-duplicate"><Copy size={14}/></IconBtn>
+      <IconBtn label="Delete (Del)" onClick={onDelete} testid="gs-delete"><Trash2 size={14}/></IconBtn>
+    </div>
+    <p className="mt-0.5 text-[11px]" style={{ color: C.dim }}>From your library</p>
+    <div className="mt-3 flex gap-1.5">
+      <IconBtn label="Move (W)" on={tool === 'move'} onClick={() => onTool('move')} testid="gs-tool-move"><Move size={14}/></IconBtn>
+      <IconBtn label="Turn (E)" on={tool === 'turn'} onClick={() => onTool('turn')} testid="gs-tool-turn"><RotateCw size={14}/></IconBtn>
+      <IconBtn label="Scale (R)" on={tool === 'scale'} onClick={() => onTool('scale')} testid="gs-tool-scale"><Maximize2 size={14}/></IconBtn>
+      <span className="self-center text-[11.5px] ml-1" style={{ color: C.dim }}>Drag the handle in the view</span>
+    </div>
+    {pro && <div className="mt-3 grid grid-cols-3 gap-1.5">{(['X', 'Y', 'Z'] as const).map((a, i) => <Num key={a} label={a} value={inst.pos[i]} step={0.25} onChange={v => setAxis(i, v)} testid={`gs-pos-${a.toLowerCase()}`}/>)}</div>}
+    <Slider label="Facing" unit="°" min={-180} max={180} step={1} value={Math.round(inst.rot[1])} onChange={v => onChange({ rot: [inst.rot[0], v, inst.rot[2]] })} testid="gs-facing"/>
+    <Slider label="Size" unit="×" min={0.1} max={pro ? 20 : 5} step={0.05} value={s} onChange={v => { const c = clampScale(v); onChange({ scale: [c, c, c] }); }} testid="gs-scale"/>
+  </section>;
+}
+
 function IconBtn({ label, onClick, disabled, children, testid, on }: { label: string; onClick: () => void; disabled?: boolean; children: React.ReactNode; testid?: string; on?: boolean }) {
   return <button aria-label={label} title={label} onClick={onClick} disabled={disabled} aria-pressed={on} className="h-8 w-8 grid place-items-center rounded-lg disabled:opacity-30" style={{ border: `1px solid ${on ? C.accent : C.line}`, background: on ? 'rgba(56,189,248,.14)' : 'transparent' }} data-testid={testid}>{children}</button>;
 }
@@ -468,8 +536,9 @@ function RowBtn({ on, onClick, children, testid }: { on: boolean; onClick: () =>
   return <button onClick={onClick} className="w-full text-left px-2 h-7 rounded-md text-[12.5px] truncate" style={{ background: on ? 'rgba(251,191,36,.16)' : 'transparent', color: on ? '#fff' : C.text }} data-testid={testid}>{children}</button>;
 }
 
-function PropPanel({ inst, pro, tool, onTool, onChange, onDuplicate, onDelete, onFrame }: { inst: Instance; pro: boolean; tool: 'move' | 'turn'; onTool: (t: 'move' | 'turn') => void; onChange: (p: Partial<Pick<Instance, 'pos' | 'rot' | 'params'>>) => void; onDuplicate: () => void; onDelete: () => void; onFrame: () => void }) {
+function PropPanel({ inst, pro, tool, onTool, onChange, onDuplicate, onDelete, onFrame }: { inst: Instance; pro: boolean; tool: 'move' | 'turn' | 'scale'; onTool: (t: 'move' | 'turn' | 'scale') => void; onChange: (p: Partial<Pick<Instance, 'pos' | 'rot' | 'scale' | 'params'>>) => void; onDuplicate: () => void; onDelete: () => void; onFrame: () => void }) {
   const d = prefabById(inst.prefab);
+  if (!d && isLibraryPrefab(inst.prefab)) return <LibraryPiecePanel inst={inst} pro={pro} tool={tool} onTool={onTool} onChange={onChange} onDuplicate={onDuplicate} onDelete={onDelete} onFrame={onFrame}/>;
   if (!d) return <p className="text-[12.5px]" style={{ color: C.warn }}>This piece ({inst.prefab}) isn't in this Studio's kit.</p>;
   const params = resolvedParams(d, inst);
   const setParam = (spec: ParamSpec, v: unknown) => onChange({ params: { ...params, [spec.key]: coerceParam(spec, v) } });

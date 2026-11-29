@@ -10,6 +10,7 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CollisionWorld } from '../collision';
 import { initKTX2, preloadSets } from '../textures';
 import type { Tier } from '../shrine';
@@ -19,6 +20,8 @@ import { effectiveLook, effectiveMarkers, effectiveZones, emptyLevel, type GameL
 import { GAME_SOURCE, isStudioMessage, type GameToStudio } from '../../../../services/gamestudio/runtime';
 import { markerLabel } from '../../../../services/gamestudio/ops';
 import { prefabById } from '../../../../services/gamestudio/prefabs';
+import { isLibraryPrefab, libraryAssetId, libraryName } from '../../../../services/gamestudio/libraryPieces';
+import type { Instance } from '../../../../services/gamestudio/schema';
 
 const params = new URLSearchParams(location.search);
 const mod = moduleByParam(params.get('level'));
@@ -64,6 +67,37 @@ async function boot() {
   let selected: string | null = null;
   let armed: string | null = null;
 
+  // ── library pieces: models from the Studio's asset library, sent as bytes by the Studio ──
+  const assets = new Map<string, { name: string; glb: ArrayBuffer }>();
+  const templates = new Map<string, Promise<THREE.Object3D>>();
+  const gltf = new GLTFLoader();
+  const template = (assetId: string) => {
+    let t = templates.get(assetId);
+    if (!t) { const a = assets.get(assetId)!; t = gltf.parseAsync(a.glb.slice(0), '').then(r => r.scene); templates.set(assetId, t); }
+    return t;
+  };
+  /** A library piece: group → holder → model, so the handle's pivot logic (made for world-space prefabs) works:
+   *  the holder takes the -anchor shift, the model sits at the anchor with the instance's turn and scale. */
+  function libraryGroup(inst: Instance): THREE.Group {
+    const g = new THREE.Group();
+    g.name = `instance:${inst.id}`;
+    g.userData.instanceId = inst.id;
+    const holder = new THREE.Group();
+    g.add(holder);
+    const id = libraryAssetId(inst.prefab)!;
+    if (!assets.has(id)) return g;
+    template(id).then(t => {
+      const model = t.clone(true);
+      model.position.set(...inst.pos);
+      model.rotation.set(THREE.MathUtils.degToRad(inst.rot[0]), THREE.MathUtils.degToRad(inst.rot[1]), THREE.MathUtils.degToRad(inst.rot[2]));
+      model.scale.set(...inst.scale);
+      model.traverse(o => { o.userData.instanceId = inst.id; if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      holder.add(model);
+      rebuildCollision();
+    }).catch(err => console.warn('[rift-studio] library piece', id, err));
+    return g;
+  }
+
   // ── props: one group per instance, rebuilt only when that instance changes ──
   const propsRoot = new THREE.Group();
   propsRoot.name = 'studio-props';
@@ -83,11 +117,12 @@ async function boot() {
     for (const [id, b] of built) if (!want.has(id)) { propsRoot.remove(b.group); dispose(b.group); built.delete(id); }
     let changed = false;
     for (const inst of project.instances) {
-      const key = JSON.stringify([inst.prefab, inst.pos, inst.rot, inst.params]);
+      const lib = isLibraryPrefab(inst.prefab);
+      const key = JSON.stringify([inst.prefab, inst.pos, inst.rot, inst.scale, inst.params, lib ? assets.has(libraryAssetId(inst.prefab)!) : 0]);
       const have = built.get(inst.id);
       if (have?.key === key) continue;
       if (have) { if (gizmo.object === have.group) gizmo.detach(); propsRoot.remove(have.group); dispose(have.group); }
-      const group = instanceGroup(inst);
+      const group = lib ? libraryGroup(inst) : instanceGroup(inst);
       propsRoot.add(group);
       built.set(inst.id, { group, key });
       changed = true;
@@ -117,31 +152,38 @@ async function boot() {
   gizmo.setRotationSnap(THREE.MathUtils.degToRad(15));
   const helper = gizmo.getHelper();
   scene.add(helper);
-  let tool: 'move' | 'turn' = 'move';
+  let tool: 'move' | 'turn' | 'scale' = 'move';
   const applyTool = () => {
-    gizmo.setMode(tool === 'move' ? 'translate' : 'rotate');
-    gizmo.showX = tool === 'move'; gizmo.showZ = tool === 'move'; gizmo.showY = tool === 'turn';
+    gizmo.setMode(tool === 'move' ? 'translate' : tool === 'turn' ? 'rotate' : 'scale');
+    gizmo.showX = tool !== 'turn'; gizmo.showZ = tool !== 'turn'; gizmo.showY = tool !== 'move';
   };
   applyTool();
   // A piece's geometry is built in world space. To move/turn it with the handle, its group pivots on the
   // piece's anchor: children shifted by -anchor, group placed at +anchor. Then the group's position IS
   // the new anchor and its rotation.y is the turn. While dragging the group moves as a whole; on release
   // the Studio sends the level back and the piece is rebuilt in place (world-projected textures realign).
-  let dragYaw0 = 0;
+  let dragYaw0 = 0, dragScale0 = 1;
   gizmo.addEventListener('dragging-changed', (e: any) => {
     controls.enabled = !e.value;
     const inst = selected ? project.instances.find(i => i.id === selected) : undefined;
-    if (e.value) dragYaw0 = inst?.rot[1] ?? 0;
+    if (e.value) { dragYaw0 = inst?.rot[1] ?? 0; dragScale0 = inst?.scale[0] ?? 1; }
     else emitTransform(true);
   });
-  gizmo.addEventListener('objectChange', () => emitTransform(false));
+  gizmo.addEventListener('objectChange', () => {
+    // library pieces scale uniformly: whichever axis was pulled sets all three
+    const g = gizmo.object as THREE.Object3D | undefined;
+    if (g && tool === 'scale') { const s = [g.scale.x, g.scale.y, g.scale.z].reduce((a, b) => Math.abs(b - 1) > Math.abs(a - 1) ? b : a, 1); g.scale.setScalar(Math.max(0.05, s)); }
+    emitTransform(false);
+  });
   function emitTransform(done: boolean) {
     const g = gizmo.object as THREE.Object3D | undefined;
     const id = g?.userData.instanceId as string | undefined;
     if (!g || !id) return;
     const pos: [number, number, number] = [round(g.position.x), round(g.position.y), round(g.position.z)];
     const yaw = Math.round((dragYaw0 + THREE.MathUtils.radToDeg(g.rotation.y)) * 10) / 10;
-    post({ type: 'transform', instanceId: id, pos, yaw: ((yaw % 360) + 540) % 360 - 180, done });
+    const inst = project.instances.find(i => i.id === id);
+    const scale = inst && isLibraryPrefab(inst.prefab) ? Math.round(dragScale0 * g.scale.x * 100) / 100 : undefined;
+    post({ type: 'transform', instanceId: id, pos, yaw: ((yaw % 360) + 540) % 360 - 180, done, scale });
   }
   function attachGizmo() {
     const b = selected ? built.get(selected) : undefined;
@@ -152,6 +194,7 @@ async function boot() {
     for (const c of b.group.children) c.position.set(-x, -y, -z);
     b.group.position.set(x, y, z);
     b.group.rotation.set(0, 0, 0);
+    b.group.scale.set(1, 1, 1);
     gizmo.attach(b.group);
   }
 
@@ -234,7 +277,7 @@ async function boot() {
     syncProps();
     const n = effectiveMarkers(project, defaults).length;
     statusEl.textContent = armed
-      ? `Click where the ${prefabById(armed)?.name ?? 'piece'} goes · Esc to cancel`
+      ? `Click where the ${prefabById(armed)?.name ?? (isLibraryPrefab(armed) ? assets.get(libraryAssetId(armed)!)?.name : null) ?? 'piece'} goes · Esc to cancel`
       : `${defaults.name} · ${n} markers · ${project.instances.length} props · drag to move · right-drag to pan`;
     renderer.domElement.style.cursor = armed ? 'crosshair' : '';
   }
@@ -344,8 +387,9 @@ async function boot() {
       const at = m?.pos ?? inst?.pos ?? zb?.center;
       if (at) { selected = msg.id; redraw(); flyTo = new THREE.Vector3(...at); }
     }
-    else if (msg.type === 'arm') { armed = msg.prefab && prefabById(msg.prefab) ? msg.prefab : null; redraw(); }
+    else if (msg.type === 'arm') { armed = msg.prefab && (prefabById(msg.prefab) || (isLibraryPrefab(msg.prefab) && assets.has(libraryAssetId(msg.prefab)!))) ? msg.prefab : null; redraw(); }
     else if (msg.type === 'tool') { tool = msg.tool; applyTool(); }
+    else if (msg.type === 'asset') { if (!assets.has(msg.assetId)) { assets.set(msg.assetId, { name: msg.name, glb: msg.glb }); syncProps(); } }
   });
   post({ type: 'ready', defaults });
 
@@ -382,7 +426,7 @@ async function boot() {
       labelEl.style.display = proj.z < 1 ? 'block' : 'none';
       labelEl.style.left = `${(proj.x * 0.5 + 0.5) * window.innerWidth}px`;
       labelEl.style.top = `${(-proj.y * 0.5 + 0.5) * window.innerHeight}px`;
-      labelEl.textContent = selM ? markerLabel(selM) : prefabById(selI!.prefab)?.name ?? selI!.prefab;
+      labelEl.textContent = selM ? markerLabel(selM) : prefabById(selI!.prefab)?.name ?? libraryName(selI!) ?? selI!.prefab;
     } else labelEl.style.display = 'none';
     ms += performance.now() - t0; frames++; acc += dt;
     if (acc >= 0.5) {

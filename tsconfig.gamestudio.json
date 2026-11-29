@@ -32,6 +32,7 @@
     "components/gamestudio/MotionRoom.tsx",
     "services/gamestudio/ruleEditor.ts",
     "components/gamestudio/LogicRoom.tsx",
-    "tests/gameStudioLogic.test.ts"
+    "tests/gameStudioLogic.test.ts",
+    "services/gamestudio/libraryPieces.ts"
   ]
 }

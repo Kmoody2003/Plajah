@@ -110,8 +110,10 @@ export type StudioToGame =
   | { source: typeof STUDIO_SOURCE; type: 'frame'; id: string }
   /** Next click in the view drops this prefab (null cancels). */
   | { source: typeof STUDIO_SOURCE; type: 'arm'; prefab: string | null }
-  /** Transform handle mode for the selected instance. */
-  | { source: typeof STUDIO_SOURCE; type: 'tool'; tool: 'move' | 'turn' };
+  /** Transform handle mode for the selected instance (scale: library pieces only). */
+  | { source: typeof STUDIO_SOURCE; type: 'tool'; tool: 'move' | 'turn' | 'scale' }
+  /** A library model's bytes, sent once per page before any `library:<assetId>` instance or arm uses it. */
+  | { source: typeof STUDIO_SOURCE; type: 'asset'; assetId: string; name: string; glb: ArrayBuffer };
 
 export type GameToStudio =
   | { source: typeof GAME_SOURCE; type: 'ready'; defaults: LevelDefaults }
@@ -121,7 +123,7 @@ export type GameToStudio =
   | { source: typeof GAME_SOURCE; type: 'moveZone'; zoneId: string; pos: [number, number, number] }
   | { source: typeof GAME_SOURCE; type: 'placed'; prefab: string; pos: [number, number, number] }
   /** A drag of the transform handle: position and yaw (degrees). `done` marks the release. */
-  | { source: typeof GAME_SOURCE; type: 'transform'; instanceId: string; pos: [number, number, number]; yaw: number; done: boolean }
+  | { source: typeof GAME_SOURCE; type: 'transform'; instanceId: string; pos: [number, number, number]; yaw: number; done: boolean; /** Uniform scale (library pieces). */ scale?: number }
   | { source: typeof GAME_SOURCE; type: 'stats'; frameMs: number; draws: number; triangles: number }
   /** Play: a level rule fired (the rule player's play log). */
   | { source: typeof GAME_SOURCE; type: 'rule'; ruleId: string; sentence: string }

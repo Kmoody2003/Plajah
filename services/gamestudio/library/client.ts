@@ -50,3 +50,12 @@ export const blobToDataUrl = (b: Blob) => new Promise<string>((ok, bad) => { con
 export const uploadMotion = async (t: GetToken, x: { name: string; bvh: string; fps: number; moves?: unknown[]; pipeline?: string; art?: string[] }) =>
   call<{ asset: Asset }>(t, '/api/gamestudio/library/upload', { method: 'POST', body: JSON.stringify({ kind: 'motion', name: x.name, pipeline: x.pipeline ?? 'capture', tags: ['motion'], art: x.art,
     settings: { fps: x.fps, moves: (x.moves ?? []).slice(0, 64) }, dataUrl: await blobToDataUrl(new Blob([x.bvh], { type: 'text/plain' })) }) }).then(r => r.asset);
+
+/** A library file's bytes (to hand a model to the game page). */
+export async function assetBytes(t: GetToken, id: string): Promise<ArrayBuffer> {
+  const token = await t();
+  if (!token) throw new Error('Sign in to use library pieces.');
+  const r = await fetch(assetFileUrl(id), { headers: { Authorization: `Bearer ${token}` } });
+  if (!r.ok) throw new Error(`Couldn't load that piece (${r.status}).`);
+  return r.arrayBuffer();
+}
