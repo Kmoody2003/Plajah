@@ -4,19 +4,36 @@
 //
 // main.ts calls applyStudioProject(levelId, arena) right after building the arena. Besides the look, it
 // returns the project level itself (its rules and zones) and the names the Studio sent, for the rule player.
+//
+// Library pieces (props from the Studio's asset library) arrive as `asset` messages with their bytes, usually
+// just after the level. The hook waits for the ones the level uses, then builds them into the arena's group
+// before main.ts builds collision, so they are solid in Play just as the built-in pieces are.
 
 import type { Level } from '../shrine';
 import { applyProjectLevel, exportDefaults, moduleByParam } from './levelModules';
 import { GAME_SOURCE, isStudioMessage } from '../../../../services/gamestudio/runtime';
+import { isLibraryPrefab, libraryAssetId, libraryAssetsIn } from '../../../../services/gamestudio/libraryPieces';
 import type { GameLevel } from '../../../../services/gamestudio/schema';
+import { libraryTemplate, placeLibraryModel } from './libraryModels';
 
-export interface StudioLevel { exposure: number; far: number; level: GameLevel; names: Record<string, string> }
+export interface StudioLevel { exposure: number; far: number; level: GameLevel; names: Record<string, string>; libraryPieces: number; missingPieces: string[] }
 
-export async function applyStudioProject(levelParam: string, level: Level, timeoutMs = 2500): Promise<StudioLevel | null> {
+export async function applyStudioProject(levelParam: string, level: Level, timeoutMs = 2500, assetWaitMs = 15000): Promise<StudioLevel | null> {
   const inStudio = new URLSearchParams(location.search).get('studio') === '1' && window.parent !== window;
   if (!inStudio) return null;
   const mod = moduleByParam(levelParam);
   let names: Record<string, string> = {};
+
+  // models from the library, collected from the first moment (they may arrive before or after the level)
+  const assets = new Map<string, ArrayBuffer>();
+  let assetArrived: (() => void) | null = null;
+  const onAsset = (e: MessageEvent) => {
+    if (e.source !== window.parent || !isStudioMessage(e.data) || e.data.type !== 'asset') return;
+    assets.set(e.data.assetId, e.data.glb);
+    assetArrived?.();
+  };
+  window.addEventListener('message', onAsset);
+
   const project = await new Promise<GameLevel | null>((resolve) => {
     const timer = setTimeout(() => { window.removeEventListener('message', on); resolve(null); }, timeoutMs);
     function on(e: MessageEvent) {
@@ -29,6 +46,27 @@ export async function applyStudioProject(levelParam: string, level: Level, timeo
     window.addEventListener('message', on);
     window.parent.postMessage({ source: GAME_SOURCE, type: 'ready', defaults: exportDefaults(mod, level) }, '*');
   });
-  if (!project || project.module.id !== mod.id) return null;
-  return { ...applyProjectLevel(mod, level, project), level: project, names };
+  if (!project || project.module.id !== mod.id) { window.removeEventListener('message', onAsset); return null; }
+
+  // wait (bounded) for every library model this level uses
+  const needed = libraryAssetsIn(project.instances);
+  const deadline = Date.now() + assetWaitMs;
+  while (needed.some(id => !assets.has(id)) && Date.now() < deadline) {
+    await new Promise<void>(r => { assetArrived = r; setTimeout(r, Math.max(0, deadline - Date.now())); });
+    assetArrived = null;
+  }
+  window.removeEventListener('message', onAsset);
+
+  const applied = applyProjectLevel(mod, level, project);
+  let libraryPieces = 0;
+  const missing = new Set<string>();
+  await Promise.all(project.instances.filter(i => isLibraryPrefab(i.prefab)).map(async inst => {
+    const id = libraryAssetId(inst.prefab)!;
+    const glb = assets.get(id);
+    if (!glb) { missing.add(id); return; }
+    try { level.group.add(placeLibraryModel(await libraryTemplate(id, glb), inst)); libraryPieces++; }
+    catch (err) { missing.add(id); console.warn('[rift-studio] library piece', id, err); }
+  }));
+  if (missing.size) console.warn(`[rift-studio] ${missing.size} library model(s) didn't arrive in time:`, [...missing]);
+  return { ...applied, level: project, names, libraryPieces, missingPieces: [...missing] };
 }

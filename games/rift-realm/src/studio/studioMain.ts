@@ -10,7 +10,6 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CollisionWorld } from '../collision';
 import { initKTX2, preloadSets } from '../textures';
 import type { Tier } from '../shrine';
@@ -21,6 +20,7 @@ import { GAME_SOURCE, isStudioMessage, type GameToStudio } from '../../../../ser
 import { markerLabel } from '../../../../services/gamestudio/ops';
 import { prefabById } from '../../../../services/gamestudio/prefabs';
 import { isLibraryPrefab, libraryAssetId, libraryName } from '../../../../services/gamestudio/libraryPieces';
+import { libraryTemplate, placeLibraryModel } from './libraryModels';
 import type { Instance } from '../../../../services/gamestudio/schema';
 
 const params = new URLSearchParams(location.search);
@@ -69,13 +69,7 @@ async function boot() {
 
   // ── library pieces: models from the Studio's asset library, sent as bytes by the Studio ──
   const assets = new Map<string, { name: string; glb: ArrayBuffer }>();
-  const templates = new Map<string, Promise<THREE.Object3D>>();
-  const gltf = new GLTFLoader();
-  const template = (assetId: string) => {
-    let t = templates.get(assetId);
-    if (!t) { const a = assets.get(assetId)!; t = gltf.parseAsync(a.glb.slice(0), '').then(r => r.scene); templates.set(assetId, t); }
-    return t;
-  };
+  const template = (assetId: string) => libraryTemplate(assetId, assets.get(assetId)!.glb);
   /** A library piece: group → holder → model, so the handle's pivot logic (made for world-space prefabs) works:
    *  the holder takes the -anchor shift, the model sits at the anchor with the instance's turn and scale. */
   function libraryGroup(inst: Instance): THREE.Group {
@@ -87,12 +81,7 @@ async function boot() {
     const id = libraryAssetId(inst.prefab)!;
     if (!assets.has(id)) return g;
     template(id).then(t => {
-      const model = t.clone(true);
-      model.position.set(...inst.pos);
-      model.rotation.set(THREE.MathUtils.degToRad(inst.rot[0]), THREE.MathUtils.degToRad(inst.rot[1]), THREE.MathUtils.degToRad(inst.rot[2]));
-      model.scale.set(...inst.scale);
-      model.traverse(o => { o.userData.instanceId = inst.id; if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-      holder.add(model);
+      holder.add(placeLibraryModel(t, inst));
       rebuildCollision();
     }).catch(err => console.warn('[rift-studio] library piece', id, err));
     return g;
