@@ -373,3 +373,115 @@ test('stunt combo via queued key taps: never lost, even when several arrive in o
  for(let i=0;i<600&&p.launched;i++)step(s,[{...go,taps:q}],1/120);
  assert.ok(p.boost>0&&p.spin===0,'landed clean');
 });
+
+// ---------------------------------------------------------------------------------------------
+// Courses as data: every course is a CourseDef (spline + features + theme); custom courses register at runtime
+// ---------------------------------------------------------------------------------------------
+
+/** Spline lengths of the shipped courses, measured before courses became data. The refactor must not move them. */
+const SHIPPED_LENGTHS:Record<string,number>={'crestfall-gardens':798.3578575391576,'abyssal-trench':851.3980651696137,'dune-canyon':896.3262927693904,'polar-vortex':742.4020165591346,'amazon-canopy':826.7454908255348,'ember-ridge':1209.6811294909705};
+
+/** A custom course built from Crestfall Gardens' own data. */
+async function crestfallCopy(id:string){
+ const {courseById}=await import('../components/kithParty/course3d');
+ return {...structuredClone(courseById('crestfall-gardens')),id,name:'Studio Gardens'};
+}
+
+test('shipped courses are pure data: own spline points, closed flag, theme, unchanged lengths', async () => {
+ const {courseRoute,courseTheme,isBuiltinCourseId}=await import('../components/kithParty/course3d');
+ for(const c of COURSES){
+  assert.equal(c.theme,c.id,`${c.id} is dressed by its own theme`);assert.equal(courseTheme(c.id),c.id);
+  assert.ok(c.routePoints.length>=8,`${c.id} carries its spline points`);
+  assert.equal(c.closed,c.kind==='circuit',`${c.id}: closed matches kind`);
+  assert.equal(courseRoute(c.id).closed,c.closed);
+  assert.ok(Math.abs(courseLength(c.id)-SHIPPED_LENGTHS[c.id])<1e-9,`${c.id} length ${courseLength(c.id)}`);
+  assert.ok(isBuiltinCourseId(c.id));
+ }
+});
+
+test('a custom course built from Crestfall Gardens data registers, matches the original and races to the finish', async () => {
+ const m=await import('../components/kithParty/course3d');
+ const def=await crestfallCopy('studio-gardens');
+ const reg=m.registerCustomCourse(def);
+ try{
+  assert.notEqual(reg,def,'the registry keeps its own copy');
+  assert.equal(m.courseById('studio-gardens').name,'Studio Gardens');
+  assert.equal(m.courseTheme('studio-gardens'),'crestfall-gardens');
+  assert.equal(COURSES.length,6,'shipped list is untouched');
+  assert.deepEqual(m.allCourses().map(c=>c.id).slice(-1),['studio-gardens']);
+  assert.ok(!m.isBuiltinCourseId('studio-gardens'));
+  assert.equal(courseLength('studio-gardens'),courseLength('crestfall-gardens'));
+  for(const t of [0,.13,.42,.77,.99]){
+   const a=trackFrame(t,12,'studio-gardens').position,b=trackFrame(t,12,'crestfall-gardens').position;
+   assert.ok(a.distanceTo(b)<1e-9,`same road at t=${t}`);
+  }
+  assert.equal(courseMinimapPath('studio-gardens'),courseMinimapPath('crestfall-gardens'));
+  assert.deepEqual(courseShortcuts('studio-gardens').map(s=>[s.fromT,s.toT,s.side]),courseShortcuts('crestfall-gardens').map(s=>[s.fromT,s.toT,s.side]));
+  assert.deepEqual(m.courseMorphs('studio-gardens'),m.courseMorphs('crestfall-gardens'));
+  assert.deepEqual(m.courseTwists('studio-gardens'),m.courseTwists('crestfall-gardens'));
+  // the same seeded race on the copy and on the original
+  const run=(id:string)=>{const s=createState('circuit',['rello','chora'],421,id);for(let i=0;i<120*240&&s.phase!=='finished';i++)step(s,[go,go],1/120);return s;};
+  const a=run('studio-gardens'),b=run('crestfall-gardens');
+  assert.equal(a.phase,'finished');assert.equal(a.course,'studio-gardens');
+  assert.deepEqual(standings(a).map(x=>x.character),standings(b).map(x=>x.character));
+  assert.deepEqual(a.players.map(p=>p.finish),b.players.map(p=>p.finish));
+  assert.ok(a.players[0].progress>=finishProgress('studio-gardens'));
+ }finally{m.unregisterCustomCourse('studio-gardens');}
+});
+
+test('a custom course is dressed by its theme: scenery kit and world upgrade follow the theme, not the id', async () => {
+ const m=await import('../components/kithParty/course3d');
+ const {kitTheme,worldTheme}=await import('../components/kithParty/sanctuaryKit3d');
+ m.registerCustomCourse({...(await crestfallCopy('studio-dunes')),theme:'dune-canyon'});
+ try{
+  assert.equal(m.courseTheme('studio-dunes'),'dune-canyon');
+  assert.deepEqual(kitTheme('studio-dunes'),kitTheme('dune-canyon'));
+  assert.deepEqual(worldTheme('studio-dunes'),worldTheme('dune-canyon'));
+  assert.notDeepEqual(worldTheme('studio-dunes'),worldTheme('crestfall-gardens'));
+ }finally{m.unregisterCustomCourse('studio-dunes');}
+});
+
+test('re-registering a custom course clears its derived caches and tells listeners', async () => {
+ const m=await import('../components/kithParty/course3d');
+ const def=await crestfallCopy('studio-edit');
+ m.registerCustomCourse(def);
+ const changed:string[]=[];const off=m.onCourseChanged(id=>changed.push(id));
+ try{
+  // warm every cache first
+  const L0=courseLength('studio-edit');courseShortcuts('studio-edit');m.courseMorphs('studio-edit');m.courseTwists('studio-edit');courseMinimapPath('studio-edit');
+  const bigger={...def,routePoints:def.routePoints.map(([x,y,z])=>[x*1.25,y,z*1.25] as [number,number,number])};
+  m.registerCustomCourse(bigger);
+  assert.deepEqual(changed,['studio-edit']);
+  const L1=courseLength('studio-edit');
+  assert.ok(L1>L0*1.2&&L1<L0*1.3,`length follows the new spline (${L0.toFixed(1)} -> ${L1.toFixed(1)})`);
+  assert.ok(Math.abs(trackFrame(0,0,'studio-edit').position.x-trackFrame(0,0,'crestfall-gardens').position.x*1.25)<1e-6);
+  assert.notEqual(courseMinimapPath('studio-edit'),courseMinimapPath('crestfall-gardens'));
+  // editing the caller's object after registering changes nothing until it is registered again
+  bigger.routePoints[0][0]=999;
+  assert.equal(courseLength('studio-edit'),L1);
+  // the shipped original is untouched
+  assert.ok(Math.abs(courseLength('crestfall-gardens')-SHIPPED_LENGTHS['crestfall-gardens'])<1e-9);
+ }finally{off();m.unregisterCustomCourse('studio-edit');}
+ assert.deepEqual(changed,['studio-edit'],'listener removed before unregister');
+ assert.equal(m.courseById('studio-edit').id,'crestfall-gardens','unknown ids fall back to the first course');
+});
+
+test('custom course registration rejects shipped ids and broken data; launch refs resolve', async () => {
+ const m=await import('../components/kithParty/course3d');
+ const base=await crestfallCopy('studio-bad');
+ assert.throws(()=>m.registerCustomCourse({...base,id:'ember-ridge'}),/shipped course id/);
+ assert.throws(()=>m.registerCustomCourse({...base,theme:'moon-base' as any}),/theme/);
+ assert.throws(()=>m.registerCustomCourse({...base,routePoints:[[0,0,0],[1,0,0],[2,0,0]]}),/at least 4 points/);
+ assert.throws(()=>m.registerCustomCourse({...base,routePoints:[[0,0,0],[1,0,0],[2,0,NaN],[3,0,0]]}),/finite/);
+ assert.throws(()=>m.registerCustomCourse({...base,kind:'sprint'}),/closed/);
+ assert.throws(()=>m.registerCustomCourse({...base,laps:0}),/laps/);
+ assert.deepEqual(m.validateCourseDef(base),[]);
+ assert.equal(m.customCourseIds().includes('studio-bad'),false,'nothing registered by a failed call');
+ assert.equal(m.resolveCourseRef(undefined),undefined);
+ assert.equal(m.resolveCourseRef('dune-canyon'),'dune-canyon');
+ assert.equal(m.resolveCourseRef('no-such-course'),undefined);
+ assert.equal(m.resolveCourseRef({...base,id:'studio-launch'}),'studio-launch');
+ assert.equal(m.courseById('studio-launch').id,'studio-launch');
+ assert.ok(m.unregisterCustomCourse('studio-launch'));
+ assert.equal(m.unregisterCustomCourse('studio-launch'),false);
+});

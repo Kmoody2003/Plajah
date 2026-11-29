@@ -26,8 +26,8 @@ export function makeSkyDome(course:CourseDef):T.Mesh{
  const cZen=new T.Color(course.skyZenith);
  const cMid=new T.Color(course.skyMid);
  const cHor=new T.Color(course.skyHorizon);
- const isPolar=course.id==='polar-vortex'?1.0:0.0;
- const isAbyss=course.id==='abyssal-trench'?1.0:0.0;
+ const isPolar=course.theme==='polar-vortex'?1.0:0.0;
+ const isAbyss=course.theme==='abyssal-trench'?1.0:0.0;
  const material=new T.ShaderMaterial({
   side:T.BackSide,depthWrite:false,fog:false,
   uniforms:{
@@ -211,7 +211,7 @@ export function createCircuit3D(canvas:HTMLCanvasElement,initial:State) {
 
  // Sun glow billboard, anamorphic horizon flare, drifting clouds, air sparkles
  const glowTex=makeGlowTexture();
- const sunGlow=new T.Sprite(new T.SpriteMaterial({map:glowTex,color:courseDef.id==='abyssal-trench'?'#3df5ff':'#ffdf9e',transparent:true,opacity:.55,blending:T.AdditiveBlending,depthWrite:false,fog:false}));
+ const sunGlow=new T.Sprite(new T.SpriteMaterial({map:glowTex,color:courseDef.theme==='abyssal-trench'?'#3df5ff':'#ffdf9e',transparent:true,opacity:.55,blending:T.AdditiveBlending,depthWrite:false,fog:false}));
  sunGlow.position.set(55,64,-10).normalize().multiplyScalar(420);sunGlow.scale.setScalar(185);scene.add(sunGlow);
  const sunStreak=new T.Sprite(new T.SpriteMaterial({map:glowTex,color:'#fff0cc',transparent:true,opacity:.24,blending:T.AdditiveBlending,depthWrite:false,fog:false}));
  sunStreak.position.copy(sunGlow.position);sunStreak.scale.set(340,28,1);scene.add(sunStreak);
@@ -219,7 +219,7 @@ export function createCircuit3D(canvas:HTMLCanvasElement,initial:State) {
  const puffTex=makePuffTexture();
  const clouds:{sprite:T.Sprite;speed:number}[]=[];
  for(let i=0;i<14;i++){
-  const sp=new T.Sprite(new T.SpriteMaterial({map:puffTex,transparent:true,opacity:.48+Math.random()*.28,depthWrite:false,fog:false,color:courseDef.id==='abyssal-trench'?'#2088b8':'#fff7fb'}));
+  const sp=new T.Sprite(new T.SpriteMaterial({map:puffTex,transparent:true,opacity:.48+Math.random()*.28,depthWrite:false,fog:false,color:courseDef.theme==='abyssal-trench'?'#2088b8':'#fff7fb'}));
   const a=Math.random()*Math.PI*2,r=210+Math.random()*130;
   sp.position.set(Math.cos(a)*r,58+Math.random()*44,Math.sin(a)*r);
   const s=52+Math.random()*54;sp.scale.set(s,s*.52,1);
@@ -260,9 +260,9 @@ export function createCircuit3D(canvas:HTMLCanvasElement,initial:State) {
   normalMap:asphaltMaps.normal,
   normalScale:new T.Vector2(0.18,0.18),
   color:courseDef.roadColor,
-  roughness:courseDef.id==='polar-vortex'?.18:.42,
-  metalness:courseDef.id==='polar-vortex'?.28:.15,
-  clearcoat:courseDef.id==='polar-vortex'?.85:.42,
+  roughness:courseDef.theme==='polar-vortex'?.18:.42,
+  metalness:courseDef.theme==='polar-vortex'?.28:.15,
+  clearcoat:courseDef.theme==='polar-vortex'?.85:.42,
   clearcoatRoughness:.20,
   envMapIntensity:1.25
  });
@@ -765,7 +765,7 @@ export function createCircuit3D(canvas:HTMLCanvasElement,initial:State) {
     case 'confetti':fx.emit('confetti',pos.clone().add(new T.Vector3(0,2,0)),up.clone().multiplyScalar(8),160,undefined,1.2);break;
     case 'warp':fx.emit('electric',pos,up.clone().multiplyScalar(3),50,'#b8a6ff',1.4);break;
     case 'pickup':fx.emit('spark',pos,up.clone().multiplyScalar(4),16,courseDef.accent,.9);break;
-    case 'fall':fx.emit(courseDef.id==='ember-ridge'?'flame':'splash',pos.clone().add(new T.Vector3(0,-9,0)),up.clone().multiplyScalar(8),60,courseDef.id==='ember-ridge'?'#ff5a1a':'#bfefff',2);break;
+    case 'fall':fx.emit(courseDef.theme==='ember-ridge'?'flame':'splash',pos.clone().add(new T.Vector3(0,-9,0)),up.clone().multiplyScalar(8),60,courseDef.theme==='ember-ridge'?'#ff5a1a':'#bfefff',2);break;
     case 'special':{const sp=kithKart(s.players[e.player].character).special;fx.emit('spark',pos,up.clone().multiplyScalar(6),50,sp.color,1.4);break;}
     default:break;
    }
