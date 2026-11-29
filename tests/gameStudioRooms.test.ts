@@ -10,6 +10,7 @@ test('the Studio lists the full suite, in order, World first', () => {
 test('World and Story are open; the asset rooms are honest about being next', () => {
   assert.equal(studioRoom('world').status, 'live');
   assert.equal(studioRoom('story').status, 'live');
+  assert.equal(studioRoom('logic').status, 'live', 'the rule writer is open');
   assert.equal(studioRoom('motion').status, 'building', 'the Motion room is open to admins while it is finished');
   assert.equal(studioRoom('props').status, 'building', 'the Props room is open to admins while it is finished');
   assert.equal(studioRoom('characters').status, 'building', 'Character Forge is open to admins while it is finished');

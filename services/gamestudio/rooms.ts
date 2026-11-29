@@ -37,7 +37,7 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     door: { simple: 'Record a move with your phone camera, or pick one from the library, and try it on a character.', pro: 'Capture (one or two phones), video→clip, CMU library, trim, foot lock, retarget, creature clips from video marks.' },
     steps: ['Record yourself or drop a video', 'Trim the move', 'Try it on any character', 'Save it to the library'],
     absorbs: ['Capture room (components/mocap/CaptureRoom)', 'Mocap pipeline (services/mocap)', 'Video→clip bake (labs/mocap/riftBake)', 'CMU library (fetchMocap)', 'Creature clips (creatures/clips.py)'] },
-  { id: 'logic', name: 'Logic', status: 'planned', phase: 'G',
+  { id: 'logic', name: 'Logic', status: 'live', phase: 'G',
     door: { simple: 'Say what happens: "when the player reaches the gate, open the door". No code.', pro: 'Rules as sentences with chips, behaviour cards (patrol, chase, wave spawner), and an optional code view for script behaviours.' },
     steps: ['Pick a moment (when…)', 'Pick what happens (do…)', 'Add behaviours to characters', 'Optional: open the code view'],
     absorbs: ['Rules and RulePlayer (services/gamestudio/rules.ts)', 'Behaviour descriptors (playkit/core/registry)'] },

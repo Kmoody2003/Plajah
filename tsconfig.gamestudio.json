@@ -29,6 +29,9 @@
     "services/gamestudio/props/*.ts",
     "components/gamestudio/PropsRoom.tsx",
     "tests/gameStudioProps.test.ts",
-    "components/gamestudio/MotionRoom.tsx"
+    "components/gamestudio/MotionRoom.tsx",
+    "services/gamestudio/ruleEditor.ts",
+    "components/gamestudio/LogicRoom.tsx",
+    "tests/gameStudioLogic.test.ts"
   ]
 }
