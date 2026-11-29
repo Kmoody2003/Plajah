@@ -33,6 +33,8 @@ export interface TransferDeps {
   s3: () => S3Config | null;
   fetch?: Fetch;
   planOf: (uid: string) => Promise<DrivePlan>;
+  /** Plajah staff (admins/{uid}): send limits are soft for them. */
+  isStaff?: (uid: string) => Promise<boolean>;
   now: () => number;
   newId: () => string;
   tokenSecret?: string;
@@ -156,6 +158,7 @@ export async function beginTransfer(
   expiresAt: number;
   passwordProtected: boolean;
   files: TransferFilePlan[];
+  soft?: string[];
 }> {
   if (!Array.isArray(input.files) || input.files.length === 0 || input.files.length > MAX_FILES_PER_TRANSFER) {
     throw new TransferError('bad_files', `Transfers must contain 1 to ${MAX_FILES_PER_TRANSFER} files.`);
@@ -180,8 +183,8 @@ export async function beginTransfer(
     throw new TransferError('bad_password', 'Transfer password must be at most 128 characters.');
   }
 
-  const plan = await deps.planOf(uid);
-  const chk = checkTransfer(plan, { totalBytes, days, password: Boolean(password) });
+  const [plan, staff] = await Promise.all([deps.planOf(uid), deps.isStaff ? deps.isStaff(uid).catch(() => false) : false]);
+  const chk = checkTransfer(plan, { totalBytes, days, password: Boolean(password) }, { staff });
   if (!chk.ok) {
     throw new TransferError('plan_limit', (chk as any).reason || 'Transfer exceeds plan limits.', 403);
   }
@@ -270,6 +273,7 @@ export async function beginTransfer(
     expiresAt,
     passwordProtected: Boolean(pw),
     files: plans,
+    ...(chk.soft ? { soft: chk.soft } : {}),
   };
 }
 

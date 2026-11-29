@@ -50,7 +50,7 @@ test('quota state: ok → warn at 90% → grace (≤10% over, 14 days) → block
 
 test('upload check: size limit, quota with grace, department and member caps', () => {
   const base = { plan: 'nova' as const, allowance: 100 * GiB, now: NOW };
-  assert.equal(checkUpload({ ...base, size: 60 * GiB, usage: { liveBytes: 0, trashBytes: 0 } }).ok, false); // > 50 GB file limit
+  assert.equal(checkUpload({ ...base, size: 120 * GiB, usage: { liveBytes: 0, trashBytes: 0 } }).ok, false); // > 100 GB file limit
   assert.equal(checkUpload({ ...base, size: 5 * GiB, usage: { liveBytes: 90 * GiB, trashBytes: 0 } }).ok, true);
   const graceOk = checkUpload({ ...base, size: 8 * GiB, usage: { liveBytes: 99 * GiB, trashBytes: 0 } });
   assert.deepEqual([graceOk.ok, graceOk.state], [true, 'grace']);
@@ -64,11 +64,28 @@ test('upload check: size limit, quota with grace, department and member caps', (
 
 test('transfers: per-plan limits and retention folder', () => {
   assert.deepEqual(checkTransfer('free', { totalBytes: 2 * GiB, days: 7 }), { ok: true, folder: 7 });
-  assert.equal(checkTransfer('free', { totalBytes: 4 * GiB, days: 7 }).ok, false);
+  assert.equal(checkTransfer('free', { totalBytes: 11 * GiB, days: 7 }).ok, false);
   assert.equal(checkTransfer('free', { totalBytes: GiB, days: 7, password: true }).ok, false);
   assert.deepEqual(checkTransfer('glow', { totalBytes: 40 * GiB, days: 14, password: true }), { ok: true, folder: 30 });
   assert.equal(checkTransfer('glow', { totalBytes: GiB, days: 60 }).ok, false);
   assert.deepEqual(checkTransfer('studio_max', { totalBytes: 200 * GiB, days: 200 }), { ok: true, folder: 365 });
+  // Each top plan sends its own largest file (owner 2026-11-29).
+  assert.equal(checkTransfer('all_access', { totalBytes: TiB, days: 7 }).ok, true);
+  assert.equal(checkTransfer('all_access', { totalBytes: TiB + GiB, days: 7 }).ok, false);
+  assert.equal(checkTransfer('studio_max', { totalBytes: 2 * TiB, days: 7 }).ok, true);
+  assert.equal(checkTransfer('production_house', { totalBytes: 5 * TiB, days: 7 }).ok, true);
+  assert.equal(checkTransfer('production_house', { totalBytes: 5 * TiB + GiB, days: 7 }).ok, false);
+});
+
+test('Plajah staff: send and upload limits are soft, never a block', () => {
+  const send = checkTransfer('free', { totalBytes: 40 * GiB, days: 365, password: true }, { staff: true });
+  assert.deepEqual(send, { ok: true, folder: 365, soft: ['too_large', 'too_long', 'password_not_included'] });
+  assert.equal(checkTransfer('free', { totalBytes: 0, days: 7 }, { staff: true }).ok, false); // still not empty
+  const base = { plan: 'free' as const, allowance: 5 * GiB, now: NOW, usage: { liveBytes: 4 * GiB, trashBytes: 0 } };
+  const up = checkUpload({ ...base, size: 50 * GiB, staff: true });
+  assert.deepEqual([up.ok, up.ok && up.soft], [true, ['too_large', 'over_quota']]);
+  assert.equal(checkUpload({ ...base, size: 50 * GiB }).ok, false);
+  assert.equal(checkUpload({ ...base, size: 11 * TiB, staff: true }).ok, false); // B2 object ceiling
 });
 
 test('keys: no names in keys, round-trip parse, bad ids refused, lifecycle per folder', () => {

@@ -49,6 +49,7 @@ const live: DriveTransferRouteDeps = {
   },
   s3: () => objectStoreConfigFromEnv(),
   planOf: livePlanOf,
+  isStaff: async uid => !!(await fsGet(`admins/${uid}`).catch(() => null)),
   now: () => Date.now(),
   newId: () => randomBytes(12).toString('base64url'),
 };

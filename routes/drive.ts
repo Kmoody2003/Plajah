@@ -85,6 +85,7 @@ const live: DriveRouteDeps = {
   },
   orgAccess: liveOrgAccess,
   inDepartment: liveInDepartment,
+  isStaff: async uid => !!(await fsGet(`admins/${uid}`).catch(() => null)),
   now: () => Date.now(),
   newId,
   query: (collection, field, value, limit) => fsQuery(collection, [{ field, value }], limit),

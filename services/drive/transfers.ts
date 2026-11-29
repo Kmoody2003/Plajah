@@ -9,7 +9,7 @@
 // folder's rule deletes files one day after its window — the bucket itself enforces expiry.
 // Transfers don't count toward Drive storage.
 
-import { GiB, type DrivePlan } from './plans';
+import { GiB, TiB, type DrivePlan } from './plans';
 
 export interface TransferPolicy {
   maxBytes: number;          // per transfer (all files)
@@ -21,13 +21,16 @@ export interface TransferPolicy {
   maxDownloads: number;
 }
 
-const FREE: TransferPolicy = { maxBytes: 3 * GiB, maxDays: 7, password: false, downloadTracking: false, brandedPage: false, maxDownloads: 50 };
-const PLUS: TransferPolicy = { maxBytes: 50 * GiB, maxDays: 30, password: true, downloadTracking: true, brandedPage: false, maxDownloads: 500 };
-const PRO: TransferPolicy = { maxBytes: 250 * GiB, maxDays: 365, password: true, downloadTracking: true, brandedPage: true, maxDownloads: 5000 };
+// Owner 2026-11-29: raised, and the top tier split so each plan can send its own largest file.
+const FREE: TransferPolicy = { maxBytes: 10 * GiB, maxDays: 7, password: false, downloadTracking: false, brandedPage: false, maxDownloads: 50 };
+const PLUS: TransferPolicy = { maxBytes: 250 * GiB, maxDays: 30, password: true, downloadTracking: true, brandedPage: false, maxDownloads: 500 };
+const PRO: TransferPolicy = { maxBytes: 1 * TiB, maxDays: 365, password: true, downloadTracking: true, brandedPage: true, maxDownloads: 5000 };
+const STUDIO: TransferPolicy = { ...PRO, maxBytes: 2 * TiB };
+const HOUSE: TransferPolicy = { ...PRO, maxBytes: 5 * TiB };
 
 export const TRANSFER_POLICY: Record<DrivePlan, TransferPolicy> = {
   free: FREE, spark: PLUS, glow: PLUS, nova: PLUS,
-  all_access: PRO, studio_max: PRO, studio_team: PRO, production_house: PRO,
+  all_access: PRO, studio_max: STUDIO, studio_team: STUDIO, production_house: HOUSE,
 };
 
 export const RETENTION_FOLDERS = [7, 30, 90, 365] as const;
@@ -37,14 +40,21 @@ export type TransferDenial = 'too_large' | 'too_long' | 'password_not_included' 
 
 export interface TransferRequest { totalBytes: number; days: number; password?: boolean }
 
-export function checkTransfer(plan: DrivePlan, req: TransferRequest): { ok: true; folder: RetentionDays } | { ok: false; reason: TransferDenial } {
+/**
+ * Plajah staff (admins/{uid}) have no hard send limits: size, length and password are never
+ * refused. `soft` names the plan limits they went past, so the app can note it instead of blocking.
+ */
+export function checkTransfer(plan: DrivePlan, req: TransferRequest, opts: { staff?: boolean } = {}):
+  { ok: true; folder: RetentionDays; soft?: TransferDenial[] } | { ok: false; reason: TransferDenial } {
   const p = TRANSFER_POLICY[plan];
   if (req.totalBytes <= 0) return { ok: false, reason: 'empty' };
-  if (req.totalBytes > p.maxBytes) return { ok: false, reason: 'too_large' };
-  if (req.days > p.maxDays) return { ok: false, reason: 'too_long' };
-  if (req.password && !p.password) return { ok: false, reason: 'password_not_included' };
+  const over: TransferDenial[] = [];
+  if (req.totalBytes > p.maxBytes) over.push('too_large');
+  if (req.days > p.maxDays) over.push('too_long');
+  if (req.password && !p.password) over.push('password_not_included');
+  if (over.length && !opts.staff) return { ok: false, reason: over[0] };
   const folder = RETENTION_FOLDERS.find(d => d >= req.days) ?? 365;
-  return { ok: true, folder };
+  return over.length ? { ok: true, folder, soft: over } : { ok: true, folder };
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
