@@ -6,7 +6,7 @@
 // Saves on this device at once and to the creative cloud (kind "game", with version history) when signed in.
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Copy, Crosshair, Download, Gamepad2, History as HistoryIcon, Move, Pencil, Play, Redo2, RotateCw, Trash2, Undo2, Upload, X } from 'lucide-react';
+import { Copy, Cpu, Crosshair, Download, Gamepad2, History as HistoryIcon, Move, Pencil, Play, Redo2, RotateCw, Trash2, Undo2, Upload, X } from 'lucide-react';
 import { applyOp, describeOp, History, markerLabel, OpError, type Op } from '../../services/gamestudio/ops';
 import { effectiveLook, effectiveMarkers, effectiveZones, ownsKind, type GameLevel, type GameProject, type Instance, type LevelDefaults, type Marker, type MarkerKind, type ParamValue, type Vec3, type Zone } from '../../services/gamestudio/schema';
 import { validateProject } from '../../services/gamestudio/validate';
@@ -20,6 +20,10 @@ import { BEAT_COLOR, RulesPanel, StoryPanel } from './StoryPanel';
 import { AriaAssetPanel } from './AriaAssetPanel';
 import { STUDIO_ROOMS, type StudioRoomId } from '../../services/gamestudio/rooms';
 import { StudioRoomDoor } from './StudioRoomDoor';
+import { JobsDrawer } from './JobsDrawer';
+
+/** Sign-in token for Studio jobs (same lazy import StoryPanel uses, so hosts without auth still load). */
+const studioToken = async (): Promise<string | null> => { try { return (await (await import('../../services/firebase')).auth.currentUser?.getIdToken()) ?? null; } catch { return null; } };
 
 const CreativeSyncPill = React.lazy(() => import('../creative/CreativeCloudPanels').then(m => ({ default: m.CreativeSyncPill })));
 const CreativeVersionHistory = React.lazy(() => import('../creative/CreativeCloudPanels').then(m => ({ default: m.CreativeVersionHistory })));
@@ -79,6 +83,9 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   const [left, setLeft] = useState<'outline' | 'props' | 'aria'>('outline');
   // The Studio's rooms (services/gamestudio/rooms.ts). World stays mounted while you visit another room.
   const [room, setRoom] = useState<StudioRoomId>('world');
+  // Studio jobs (Character Forge, rigging, cut-outs): admin console drawer.
+  const [showJobs, setShowJobs] = useState(false);
+  const [jobsRunning, setJobsRunning] = useState(0);
   const [frameReady, setFrameReady] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<string | null>(null);
@@ -296,6 +303,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
         <button onClick={() => { setMode('play'); setRoom('world'); }} className="h-8 px-3 flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: mode === 'play' ? 'rgba(74,222,128,.18)' : 'transparent' }} title="Play (P)" data-testid="gs-mode-play"><Play size={13}/>Play</button>
       </div>
       {cloud && <IconBtn label="Versions" onClick={() => setShowVersions(v => !v)} testid="gs-versions"><HistoryIcon size={15}/></IconBtn>}
+      {admin && <button onClick={() => setShowJobs(v => !v)} aria-pressed={showJobs} title="Studio jobs: Character Forge, rigging, cut-outs" className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[12px] font-semibold" style={{ border: `1px solid ${showJobs ? C.accent : C.line}`, background: showJobs ? 'rgba(56,189,248,.14)' : 'transparent' }} data-testid="gs-jobs-toggle"><Cpu size={14}/>Jobs{jobsRunning > 0 && <span className="text-[10px] font-black px-1.5 rounded-full" style={{ background: C.accent, color: '#04121a' }}>{jobsRunning}</span>}</button>}
       {pro && <>
         <IconBtn label="Export project file" onClick={exportJson} testid="gs-export"><Download size={15}/></IconBtn>
         <IconBtn label="Open project file" onClick={() => fileIn.current?.click()} testid="gs-import"><Upload size={15}/></IconBtn>
@@ -436,6 +444,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       <div className="max-w-[760px] mx-auto py-4"><StoryPanel project={project} apply={apply} onOpenLevel={id => { openLevel(id); setRoom('world'); }}/></div>
     </div>}
     {room !== 'world' && room !== 'story' && <StudioRoomDoor id={room} level={level} onGo={setRoom}/>}
+    {admin && showJobs && <JobsDrawer getToken={studioToken} onClose={() => setShowJobs(false)} onCount={setJobsRunning}/>}
   </div>;
 }
 

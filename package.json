@@ -29,7 +29,7 @@
     "build:playthrough": "node node_modules/esbuild/bin/esbuild playkit/playthrough/browser.ts --bundle --minify --format=iife --target=es2019 --legal-comments=none --outfile=public/games/shared/plajah-playthrough.js",
     "test:game-saves": "npx tsx --test tests/gameSaves.test.ts games/apex/tests/garage.test.ts",
     "test:game-packages": "npx tsx --test tests/gamePackages.test.ts",
-    "test:gamestudio": "npx tsx --test tests/gameStudio.test.ts tests/gameStory.test.ts tests/rulePlayer.test.ts tests/gameStudioAccess.test.ts tests/gameStudioRooms.test.ts",
+    "test:gamestudio": "npx tsx --test tests/gameStudio.test.ts tests/gameStory.test.ts tests/rulePlayer.test.ts tests/gameStudioAccess.test.ts tests/gameStudioRooms.test.ts tests/gameStudioJobs.test.ts",
     "test:band": "npx tsx --test tests/sessionBand.test.ts",
     "test:musicians": "tsx --test tests/musicianMindAndEar.test.ts",
     "test:direct": "tsx --test tests/choraDirect.test.ts",

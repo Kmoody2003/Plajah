@@ -175,6 +175,7 @@ import { createMusicIntelRouter } from './routes/musicIntel';
 import { createReelloIntelRouter, sweepWaiting as reelloIntelSweep } from './routes/reelloIntel';
 import { createStoryIntelRouter } from './routes/storyIntelSources';
 import { createGameStoryRouter } from './routes/gameStory';
+import { createGameStudioJobsRouter } from './routes/gamestudioJobs';
 import { reelloOrgChannelsRouter } from './routes/reelloOrgChannels';
 import { createOrgMediaRouter } from './routes/orgMedia';
 import { authMethodsRouter } from './routes/authMethods';
@@ -10519,6 +10520,8 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
   app.get('/api/gamestudio/access', apiLimiter, authMiddleware, async (req: any, res) => {
     res.json({ admin: await isPlatformAdminReq(req) });
   });
+  // Studio jobs (Character Forge, rigging, cut-outs, KTX2) run on the machine with the GPU tools; see routes/gamestudioJobs.ts.
+  app.use('/api/gamestudio/jobs', express.json({ limit: '32kb' }), authMiddleware, requireVerifiedAdmin, createGameStudioJobsRouter());
   app.use('/api/gamestudio', apiLimiter, express.json({ limit: '64kb' }), authMiddleware, requireVerifiedAdmin, createGameStoryRouter());
 
   // ── Chora Music Intelligence ─────────────────────────────────────────────────
