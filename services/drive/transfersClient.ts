@@ -1,7 +1,45 @@
 // services/drive/transfersClient.ts — Client helpers for Plajah Drive "Send" expiring & passworded transfers.
 
 import { formatBytes } from './client';
-import { MULTIPART_FROM } from './transfers';
+import {
+  runSend, defaultConcurrency, loadResume, saveResume, fileSig, formatRate, formatEta, SendAbortError,
+  type SendStats, type SignedPart,
+} from './sendEngine';
+
+export type { SendStats } from './sendEngine';
+
+interface BeginFile {
+  fileId: string; name: string; size: number; mime: string;
+  mode: 'single' | 'multipart'; url?: string; headers?: Record<string, string>;
+  uploadId?: string; partSize?: number; parts?: number;
+}
+
+/** Browsers refuse to set Content-Length themselves; drop it (the body sets it). */
+function safeHeaders(h: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(h)) if (k.toLowerCase() !== 'content-length') out[k] = v;
+  return out;
+}
+
+/** PUT with byte-level upload progress (fetch has none). Resolves with the ETag. */
+function xhrPut(part: SignedPart, body: Blob, onBytes: (n: number) => void, signal: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const ab = () => { xhr.abort(); reject(new SendAbortError()); };
+    xhr.open('PUT', part.url);
+    for (const [k, v] of Object.entries(part.headers || {})) xhr.setRequestHeader(k, v);
+    xhr.upload.onprogress = ev => onBytes(ev.loaded);
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve((xhr.getResponseHeader('ETag') || '').trim());
+      else reject(new Error(`storage said ${xhr.status}`));
+    };
+    xhr.onerror = () => reject(new Error('network error'));
+    xhr.onloadend = () => signal.removeEventListener('abort', ab);
+    if (signal.aborted) return ab();
+    signal.addEventListener('abort', ab, { once: true });
+    xhr.send(body);
+  });
+}
 
 export interface SendTransferSummary {
   id: string;
@@ -48,7 +86,7 @@ export function createTransfersApi(getToken: () => Promise<string | null>, baseU
     return data as T;
   }
 
-  return {
+  const api = {
     listMine(): Promise<{ transfers: SendTransferSummary[] }> {
       return call('/', {}, true);
     },
@@ -65,98 +103,114 @@ export function createTransfersApi(getToken: () => Promise<string | null>, baseU
       password?: string;
       maxDownloads?: number;
       onProgress?: (pct: number, label: string) => void;
-    }): Promise<{ transferId: string; shareUrl: string; expiresAt: number }> {
-      const { files, title, message, days = 7, password, maxDownloads, onProgress } = opts;
+      /** Live bytes, speed and time left. */
+      onStats?: (s: SendStats) => void;
+      signal?: AbortSignal;
+      concurrency?: number;
+    }): Promise<{ transferId: string; shareUrl: string; expiresAt: number; resumed: boolean }> {
+      const { files, title, message, days = 7, password, maxDownloads, onProgress, onStats, signal } = opts;
       if (!files.length) throw new Error('Select at least one file to send.');
-      onProgress?.(5, 'Allocating transfer links…');
-      const begin = await call<{
-        transferId: string;
-        expiresAt: number;
-        files: Array<{
-          fileId: string;
-          name: string;
-          size: number;
-          mime: string;
-          mode: 'single' | 'multipart';
-          url?: string;
-          headers?: Record<string, string>;
-          uploadId?: string;
-          partSize?: number;
-          parts?: number;
-        }>;
-      }>(
-        '/',
-        {
+      const store = typeof localStorage !== 'undefined' ? localStorage : null;
+      const sig = files.map(fileSig);
+      const optsKey = JSON.stringify([title || '', message || '', days, password ? password.length : 0, maxDownloads || 0]);
+      const now = Date.now();
+
+      // Same files + same form as a send that stopped part-way: carry on with it.
+      let rec = loadResume(store, sig, optsKey, now);
+      const presigned: Record<string, SignedPart> = {};
+      const resumed = Boolean(rec);
+      if (!rec) {
+        onProgress?.(3, 'Getting upload links…');
+        const begin = await call<{ transferId: string; expiresAt: number; files: BeginFile[] }>('/', {
           method: 'POST',
           body: JSON.stringify({
-            title,
-            message,
-            days,
+            title, message, days,
             password: password || undefined,
             maxDownloads: maxDownloads || undefined,
             files: files.map(f => ({ name: f.name, size: f.size, mime: f.type || 'application/octet-stream' })),
           }),
-        },
-        true,
-      );
-
-      const totalAll = Math.max(1, files.reduce((s, f) => s + f.size, 0));
-      let uploadedSoFar = 0;
-      const multiparts: Record<string, Array<{ partNumber: number; etag: string }>> = {};
-
-      for (let i = 0; i < begin.files.length; i++) {
-        const plan = begin.files[i];
-        const file = files[i];
-        onProgress?.(Math.round((uploadedSoFar / totalAll) * 90) + 5, `Uploading ${file.name} (${formatBytes(file.size)})…`);
-        if (plan.mode === 'single' && plan.url) {
-          const putRes = await fetch(plan.url, {
-            method: 'PUT',
-            headers: plan.headers || { 'Content-Type': plan.mime },
-            body: file,
-          });
-          if (!putRes.ok) throw new Error(`Upload failed for ${file.name} (${putRes.status})`);
-          uploadedSoFar += file.size;
-        } else if (plan.mode === 'multipart' && plan.partSize && plan.parts) {
-          const completedParts: Array<{ partNumber: number; etag: string }> = [];
-          const partNums = Array.from({ length: plan.parts }, (_, idx) => idx + 1);
-          for (let batchStart = 0; batchStart < partNums.length; batchStart += 100) {
-            const batch = partNums.slice(batchStart, batchStart + 100);
-            const signed = await call<{ urls: Array<{ partNumber: number; url: string }> }>(
-              `/${encodeURIComponent(begin.transferId)}/parts`,
-              { method: 'POST', body: JSON.stringify({ fileId: plan.fileId, partNumbers: batch }) },
-              true,
-            );
-            for (const item of signed.urls) {
-              const start = (item.partNumber - 1) * plan.partSize;
-              const end = Math.min(file.size, start + plan.partSize);
-              const slice = file.slice(start, end);
-              const partRes = await fetch(item.url, { method: 'PUT', body: slice });
-              if (!partRes.ok) throw new Error(`Part ${item.partNumber} failed for ${file.name}`);
-              const etag = partRes.headers.get('etag') || partRes.headers.get('ETag') || '';
-              if (!etag) throw new Error(`Missing ETag header from storage for ${file.name}`);
-              completedParts.push({ partNumber: item.partNumber, etag });
-              uploadedSoFar += end - start;
-              onProgress?.(Math.min(95, Math.round((uploadedSoFar / totalAll) * 90) + 5), `Uploading ${file.name}…`);
-            }
-          }
-          multiparts[plan.fileId] = completedParts;
-        } else if (file.size >= MULTIPART_FROM) {
-          throw new Error(`Invalid transfer upload plan for ${file.name}`);
+        }, true);
+        rec = {
+          transferId: begin.transferId, shareExpiresAt: begin.expiresAt, savedAt: now, sig, optsKey,
+          files: begin.files.map(f => ({ fileId: f.fileId, size: f.size, mode: f.mode, partSize: f.partSize, parts: f.parts })),
+          done: {},
+        };
+        for (const f of begin.files) {
+          if (f.mode === 'single' && f.url) presigned[f.fileId] = { partNumber: 1, url: f.url, headers: safeHeaders(f.headers || { 'Content-Type': f.mime }) };
         }
+        saveResume(store, rec);
+      } else {
+        onProgress?.(3, 'Picking up where the send stopped…');
+      }
+      const r = rec;
+      const totalAll = Math.max(1, files.reduce((t, f) => t + f.size, 0));
+
+      // Remember finished parts, at most every 2 s (and always on a stop).
+      let lastSave = 0;
+      const persist = (force = false) => {
+        const t = Date.now();
+        if (force || t - lastSave > 2000) { lastSave = t; saveResume(store, { ...r, savedAt: t }); }
+      };
+
+      let multiparts: Record<string, Array<{ partNumber: number; etag: string }>>;
+      try {
+        multiparts = await runSend({
+          files: r.files,
+          bodies: files,
+          done: r.done,
+          presigned,
+          signal,
+          concurrency: opts.concurrency ?? defaultConcurrency(typeof navigator !== 'undefined' ? navigator as any : undefined),
+          onPartDone: (fileId, n, etag) => { (r.done[fileId] ||= {})[n] = etag; persist(); },
+          onStats: s => {
+            onStats?.(s);
+            const pct = 5 + Math.round((s.sentBytes / totalAll) * 90);
+            const label = s.waitingForNetwork
+              ? 'Waiting for the connection to come back…'
+              : `Sending ${formatBytes(s.sentBytes)} of ${formatBytes(s.totalBytes)} · ${formatRate(s.bytesPerSec)} · ${formatEta(s.etaSec)}`;
+            onProgress?.(Math.min(95, pct), label);
+          },
+        }, {
+          put: xhrPut,
+          sign: async (fileId, partNumbers) => (await call<{ urls: SignedPart[] }>(
+            `/${encodeURIComponent(r.transferId)}/parts`,
+            { method: 'POST', body: JSON.stringify({ fileId, partNumbers }) },
+            true,
+          )).urls.map(u => ({ ...u, headers: u.headers ? safeHeaders(u.headers) : undefined })),
+          isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
+          waitOnline: sig2 => new Promise<void>((resolve, reject) => {
+            if (typeof window === 'undefined') return resolve();
+            const on = () => { cleanup(); resolve(); };
+            const ab = () => { cleanup(); reject(new SendAbortError()); };
+            const cleanup = () => { window.removeEventListener('online', on); sig2.removeEventListener('abort', ab); };
+            window.addEventListener('online', on);
+            sig2.addEventListener('abort', ab, { once: true });
+          }),
+        });
+      } catch (e: any) {
+        persist(true);
+        // A resumed send the server no longer knows (finished, revoked, expired) starts over.
+        if (resumed && /not found|finalized/i.test(String(e?.message))) {
+          saveResume(store, null);
+          return api.sendFiles(opts);
+        }
+        throw e;
       }
 
-      onProgress?.(97, 'Finalizing transfer…');
-      await call(`/${encodeURIComponent(begin.transferId)}/complete`, {
+      onProgress?.(97, 'Finishing the link…');
+      await call(`/${encodeURIComponent(r.transferId)}/complete`, {
         method: 'POST',
         body: JSON.stringify({ multiparts }),
       }, true);
-      onProgress?.(100, 'Transfer ready');
+      saveResume(store, null);
+      onProgress?.(100, 'Link ready');
 
       const origin = typeof window !== 'undefined' ? window.location.origin : 'https://plajah.com';
       return {
-        transferId: begin.transferId,
-        shareUrl: `${origin}/?view=transfer&id=${encodeURIComponent(begin.transferId)}`,
-        expiresAt: begin.expiresAt,
+        transferId: r.transferId,
+        shareUrl: `${origin}/?view=transfer&id=${encodeURIComponent(r.transferId)}`,
+        expiresAt: r.shareExpiresAt,
+        resumed,
       };
     },
 
@@ -177,4 +231,5 @@ export function createTransfersApi(getToken: () => Promise<string | null>, baseU
       }, false);
     },
   };
+  return api;
 }

@@ -283,7 +283,7 @@ export async function signTransferParts(
   fileId: string,
   partNumbers: number[],
   deps: TransferDeps,
-): Promise<{ urls: Array<{ partNumber: number; url: string }>; expiresAt: number }> {
+): Promise<{ urls: Array<{ partNumber: number; url: string; headers?: Record<string, string> }>; expiresAt: number }> {
   if (!ID_RE.test(transferId) || !ID_RE.test(fileId)) throw new TransferError('bad_id', 'Invalid transfer id');
   if (!Array.isArray(partNumbers) || partNumbers.length === 0 || partNumbers.length > PART_BATCH) {
     throw new TransferError('bad_parts', `Request 1..${PART_BATCH} parts at a time`);
@@ -292,12 +292,21 @@ export async function signTransferParts(
   if (!doc || doc.ownerUid !== uid) throw new TransferError('forbidden', 'Transfer not found', 404);
   if (doc.status !== 'uploading') throw new TransferError('bad_state', 'Transfer already finalized', 409);
   const file = (doc.files || []).find((f: Doc) => f.fileId === fileId);
-  if (!file || file.mode !== 'multipart' || !file.uploadId) {
-    throw new TransferError('bad_file', 'Multipart file not found on transfer', 404);
-  }
   const cfg = deps.s3();
   if (!cfg) throw new TransferError('not_configured', 'Storage unavailable', 503);
   const now = deps.now();
+  // Single files get a fresh PUT link too: with many files in parallel, a queued file's
+  // first link can expire before its turn, and a resumed send needs new links.
+  if (file && file.mode === 'single') {
+    if (partNumbers.length !== 1 || partNumbers[0] !== 1) throw new TransferError('bad_part', 'Single uploads have one part');
+    return {
+      urls: [{ partNumber: 1, url: putUrl(cfg, file.key, Number(file.size), file.mime, 900, new Date(now)), headers: { 'Content-Type': file.mime } }],
+      expiresAt: now + 900_000,
+    };
+  }
+  if (!file || file.mode !== 'multipart' || !file.uploadId) {
+    throw new TransferError('bad_file', 'Multipart file not found on transfer', 404);
+  }
   const urls = partNumbers.map(n => {
     if (!Number.isInteger(n) || n < 1 || n > Math.min(MAX_PARTS, file.parts || MAX_PARTS)) {
       throw new TransferError('bad_part', `Part ${n} out of range`);

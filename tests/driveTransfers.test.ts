@@ -10,6 +10,7 @@ import {
   inspectTransferPublic,
   listMyTransfers,
   revokeTransfer,
+  signTransferParts,
   unlockTransferWithPassword,
   type TransferDeps,
 } from '../services/drive/transfersService';
@@ -162,4 +163,20 @@ test('transfers: expiry enforcement, listing without leaking passwordHash, and r
   await revokeTransfer('u_glow', begun.transferId, deps);
   assert.equal(storedSizes.has(begun.files[0].key), false);
   assert.equal((await listMyTransfers('u_glow', deps)).length, 0);
+});
+
+test('transfers: single files can be re-signed (queued or resumed sends); staff sends are never refused', async () => {
+  const { deps } = makeFakeDeps();
+  const begun = await beginTransfer('u_free', { files: [{ name: 'a.jpg', size: 2_000_000, mime: 'image/jpeg' }] }, deps);
+  const again = await signTransferParts('u_free', begun.transferId, begun.files[0].fileId, [1], deps);
+  assert.equal(again.urls.length, 1);
+  assert.ok(again.urls[0].url.includes('X-Amz-Signature'));
+  assert.equal(again.urls[0].headers?.['Content-Type'], 'image/jpeg');
+  await assert.rejects(() => signTransferParts('u_free', begun.transferId, begun.files[0].fileId, [2], deps), (e: any) => e.code === 'bad_part');
+
+  const staffDeps = { ...deps, isStaff: async (uid: string) => uid === 'u_admin' };
+  // Size past the plan is covered in drive.test.ts (checkTransfer); here: length + password on a free-plan admin.
+  const staff = await beginTransfer('u_admin', { days: 365, password: 'pw', files: [{ name: 'master.mov', size: 3_000_000, mime: 'video/quicktime' }] }, staffDeps);
+  assert.deepEqual(staff.soft, ['too_long', 'password_not_included']);
+  await assert.rejects(() => beginTransfer('u_free', { days: 365, files: [{ name: 'm.mov', size: 3_000_000, mime: 'video/quicktime' }] }, staffDeps), (e: any) => e.code === 'plan_limit');
 });

@@ -1,6 +1,6 @@
 // components/files/SendTransferModal.tsx — Create expiring / passworded "Send" links & manage active transfers.
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Clock,
@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 import { auth } from '../../services/backendService';
 import { formatBytes } from '../../services/drive/client';
-import { createTransfersApi, type SendTransferSummary } from '../../services/drive/transfersClient';
+import { createTransfersApi, type SendTransferSummary, type SendStats } from '../../services/drive/transfersClient';
+import { formatRate, formatEta } from '../../services/drive/sendEngine';
 import { readStageItemAsFile } from '../../services/files/nativeFileBridges';
 import type { StageMediaItem } from '../../services/files/unifiedVfs';
 
@@ -41,6 +42,8 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
   const [maxDownloads, setMaxDownloads] = useState<string>('');
   const [sending, setSending] = useState(false);
   const [progress, setProgress] = useState<{ pct: number; label: string } | null>(null);
+  const [stats, setStats] = useState<SendStats | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const [createdUrl, setCreatedUrl] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,6 +83,9 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
     e.preventDefault();
     setError(null);
     setSending(true);
+    setStats(null);
+    const ctl = new AbortController();
+    abortRef.current = ctl;
     try {
       setProgress({ pct: 2, label: 'Preparing local files…' });
       const resolvedFromStage = await Promise.all(pendingStageItems.map(item => readStageItemAsFile(item)));
@@ -94,6 +100,8 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
         password: password || undefined,
         maxDownloads: maxDownloads ? Math.max(1, parseInt(maxDownloads, 10) || 1) : undefined,
         onProgress: (pct, label) => setProgress({ pct, label }),
+        onStats: setStats,
+        signal: ctl.signal,
       });
 
       setCreatedUrl(res.shareUrl);
@@ -101,8 +109,11 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
       setPendingStageItems([]);
       refreshHistory();
     } catch (err: any) {
-      setError(err?.message || 'Transfer failed.');
+      setError(ctl.signal.aborted
+        ? 'Send stopped. Pick the same files again to carry on from where it stopped.'
+        : `${err?.message || 'Transfer failed.'} Pick the same files again to carry on from where it stopped.`);
     } finally {
+      abortRef.current = null;
       setSending(false);
     }
   };
@@ -302,6 +313,13 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
                     <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
                       <div className="h-full bg-amber-400 transition-all" style={{ width: `${progress.pct}%` }} />
                     </div>
+                    {sending && stats && stats.totalBytes > 0 && (
+                      <div className="flex justify-between text-[11px] text-white/55 tabular-nums">
+                        <span className="text-amber-300 font-semibold">{formatRate(stats.bytesPerSec)}</span>
+                        <span>{stats.filesDone}/{stats.filesTotal} files · {stats.active} streams</span>
+                        <span>{stats.waitingForNetwork ? 'offline, waiting' : formatEta(stats.etaSec)}</span>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -310,8 +328,17 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
                   disabled={sending || totalPendingCount === 0}
                   className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-black font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <Send size={14} /> {sending ? 'Uploading Transfer…' : 'Create Send Link'}
+                  <Send size={14} /> {sending ? 'Sending…' : 'Create Send Link'}
                 </button>
+                {sending && (
+                  <button
+                    type="button"
+                    onClick={() => abortRef.current?.abort()}
+                    className="w-full py-2 rounded-xl border border-white/15 hover:border-white/35 text-white/70 text-xs cursor-pointer"
+                  >
+                    Stop send
+                  </button>
+                )}
               </form>
             )
           ) : (
