@@ -6,7 +6,7 @@
 // Saves on this device at once and to the creative cloud (kind "game", with version history) when signed in.
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Copy, Cpu, Crosshair, Maximize2, MapPin, Library as LibraryIcon, Download, Gamepad2, History as HistoryIcon, Move, Pencil, Play, Redo2, RotateCw, Trash2, Undo2, Upload, X } from 'lucide-react';
+import { ArrowLeftRight, Copy, Cpu, Crosshair, Spline, Maximize2, MapPin, Library as LibraryIcon, Download, Gamepad2, History as HistoryIcon, Move, Pencil, Play, Redo2, RotateCw, Trash2, Undo2, Upload, X } from 'lucide-react';
 import { applyOp, describeOp, History, markerLabel, OpError, type Op } from '../../services/gamestudio/ops';
 import { effectiveLook, effectiveMarkers, effectiveZones, ownsKind, type GameLevel, type GameProject, type Instance, type LevelDefaults, type Marker, type MarkerKind, type ParamValue, type Vec3, type Zone } from '../../services/gamestudio/schema';
 import { validateProject } from '../../services/gamestudio/validate';
@@ -27,6 +27,8 @@ import { PropsRoom } from './PropsRoom';
 import { MotionRoom } from './MotionRoom';
 import { LogicRoom } from './LogicRoom';
 import type { PlayFrom } from '../../services/gamestudio/playFrom';
+import { PATH_DEFAULTS, clampWidth, newPath, pathSummary, reversePath } from '../../services/gamestudio/paths';
+import { PATH_KINDS, type LevelPath, type PathKind } from '../../services/gamestudio/schema';
 import { DEFAULT_BRUSH, MAX_STROKE, clampBrush, eraseOp, scatterOp, type ScatterBrush } from '../../services/gamestudio/scatter';
 import { clampScale, isLibraryPrefab, libraryAssetId, libraryAssetsIn, libraryInstance, libraryName, libraryPrefab } from '../../services/gamestudio/libraryPieces';
 import { assetBytes, listAssets } from '../../services/gamestudio/library/client';
@@ -107,6 +109,8 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   const [tool, setTool] = useState<'move' | 'turn' | 'scale'>('move');
   // Pieces: place one at a time, scatter many with a brush, or rub pieces out
   const [placeMode, setPlaceMode] = useState<'one' | 'scatter' | 'erase'>('one');
+  /** Drawing a new path of this kind in the view (click points). */
+  const [pathTool, setPathTool] = useState<PathKind | null>(null);
   const [brushSettings, setBrushSettings] = useState<ScatterBrush>(DEFAULT_BRUSH);
   const brush = useMemo(() => placeMode === 'one' ? null : clampBrush({ ...brushSettings, erase: placeMode === 'erase' }), [placeMode, brushSettings]);
   const [defaults, setDefaults] = useState<Record<string, LevelDefaults>>({});
@@ -131,6 +135,8 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   const markers = effectiveMarkers(lvl, def);
   const selMarker = markers.find(m => m.id === selected) ?? null;
   const selInst = lvl.instances.find(i => i.id === selected) ?? null;
+  const levelPaths = lvl.paths ?? [];
+  const selPath = levelPaths.find(t => t.id === selected) ?? null;
   const goalZones = lvl.zones.filter(z => z.kind === 'trigger' && z.box);
   const selZone = goalZones.find(z => z.id === selected) ?? null;
 
@@ -153,10 +159,12 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   useEffect(() => { send({ type: 'level', level: lvl, names, playFrom: fromHere }); }, [lvl, names, send, fromHere]);
   useEffect(() => { if (mode === 'edit') send({ type: 'pickStart', on: pickingStart }); }, [pickingStart, mode, send]);
   const startPlayFromHere = () => { setRoom('world'); setMode('edit'); setPickingStart(true); };
-  useEffect(() => { setPlaceMode('one'); setSelected(null); setArmed(null); setStats(null); setPlayHooked(null); setFrameReady(false); setPlayLog([]); setPlayEnd(null); }, [levelId, mode, run]);
-  useEffect(() => { send({ type: 'arm', prefab: armed }); }, [armed, send]);
+  useEffect(() => { setPathTool(null); setPlaceMode('one'); setSelected(null); setArmed(null); setStats(null); setPlayHooked(null); setFrameReady(false); setPlayLog([]); setPlayEnd(null); }, [levelId, mode, run]);
+  useEffect(() => { send({ type: 'arm', prefab: armed }); if (armed) setPathTool(null); }, [armed, send]);
   useEffect(() => { send({ type: 'tool', tool }); }, [tool, send]);
   useEffect(() => { send({ type: 'brush', brush }); }, [brush, send]);
+  useEffect(() => { send({ type: 'pathTool', kind: mode === 'edit' ? pathTool : null }); }, [pathTool, mode, send]);
+  const drawPath = (k: PathKind) => { setRoom('world'); setPickingStart(false); setArmed(null); setPlaceMode('one'); setPathTool(t => t === k ? null : k); };
 
   const apply = useCallback((op: Op) => {
     try { history.apply(op); setNotice(null); return true; }
@@ -199,6 +207,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   const remove = useCallback((id: string) => {
     const cur = history.project.levels.find(l => l.id === lvl.id)!;
     if (cur.instances.some(i => i.id === id)) { apply({ op: 'removeInstance', levelId: lvl.id, instanceId: id }); setSelected(null); return; }
+    if ((cur.paths ?? []).some(t => t.id === id)) { apply({ op: 'removePath', levelId: lvl.id, pathId: id }); setSelected(null); return; }
     if (cur.zones.some(z => z.id === id)) { apply({ op: 'removeZone', levelId: lvl.id, zoneId: id }); setSelected(null); return; }
     const m = effectiveMarkers(cur, def).find(x => x.id === id);
     if (!m || m.kind === 'spawn') return; // a game always needs its spawns
@@ -246,6 +255,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
         send({ type: 'arm', prefab: armed });
         send({ type: 'tool', tool });
         send({ type: 'brush', brush });
+        send({ type: 'pathTool', kind: mode === 'edit' ? pathTool : null });
       } else if (msg.type === 'select') setSelected(msg.id);
       else if (msg.type === 'move') {
         const m = effectiveMarkers(lvl, def).find(x => x.id === msg.markerId);
@@ -259,6 +269,14 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
         if (!d && !libId) return;
         const inst = d ? newInstance(d, msg.pos, 0, takenIds()) : libraryInstance(libId!, libProps?.find(a => a.id === libId)?.name ?? 'Library piece', msg.pos, takenIds());
         if (apply({ op: 'putInstance', levelId: lvl.id, instance: inst })) { setSelected(inst.id); setArmed(null); setLeft('outline'); }
+      } else if (msg.type === 'pathDrawn') {
+        setPathTool(null);
+        const cur = history.project.levels.find(l => l.id === lvl.id)!;
+        const t = msg.points.length ? newPath(msg.kind, msg.points, [...takenIds(), ...(cur.paths ?? []).map(x => x.id)], msg.closed) : null;
+        if (t && apply({ op: 'putPath', levelId: lvl.id, path: t })) setSelected(t.id);
+      } else if (msg.type === 'pathEdit') {
+        const t = (history.project.levels.find(l => l.id === lvl.id)!.paths ?? []).find(x => x.id === msg.pathId);
+        if (t && msg.points.length >= 2) apply({ op: 'putPath', levelId: lvl.id, path: { ...t, points: msg.points, closed: t.closed && msg.points.length >= 3 } });
       } else if (msg.type === 'scattered') {
         const cur = history.project.levels.find(l => l.id === lvl.id)!;
         const libId = libraryAssetId(msg.prefab);
@@ -282,7 +300,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
     };
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
-  }, [apply, armed, brush, def, editInstance, editMarker, history, libProps, lvl, mode, names, pickingStart, playFrom, send, takenIds, tool]);
+  }, [apply, armed, brush, pathTool, def, editInstance, editMarker, history, libProps, lvl, mode, names, pickingStart, playFrom, send, takenIds, tool]);
 
   // Play: a game build without the project hook never says ready; say so instead of pretending.
   useEffect(() => {
@@ -302,7 +320,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       else if (ctrl && key === 'y') { e.preventDefault(); history.redo(); }
       else if (ctrl && key === 'd' && selInst) { e.preventDefault(); duplicate(selInst); }
       else if ((key === 'delete' || key === 'backspace') && selected) { e.preventDefault(); remove(selected); }
-      else if (key === 'escape') { if (pickingStart) setPickingStart(false); else if (placeMode === 'erase') setPlaceMode('one'); else if (armed) setArmed(null); else setSelected(null); }
+      else if (key === 'escape') { if (pathTool) setPathTool(null); else if (pickingStart) setPickingStart(false); else if (placeMode === 'erase') setPlaceMode('one'); else if (armed) setArmed(null); else setSelected(null); }
       else if (!ctrl && key === 'b') { setLeft('props'); setPlaceMode(m => m === 'scatter' ? 'one' : 'scatter'); }
       else if (!ctrl && key === 'x') { setLeft('props'); setPlaceMode(m => m === 'erase' ? 'one' : 'erase'); }
       else if (!ctrl && key === 'p' && e.shiftKey) startPlayFromHere();
@@ -313,7 +331,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, [armed, duplicate, history, placeMode, remove, selInst, selected]);
+  }, [armed, duplicate, history, pathTool, placeMode, remove, selInst, selected]);
 
   const pick = (id: string | null) => { setSelected(id); if (id) send({ type: 'frame', id }); else send({ type: 'select', id: null }); };
 
@@ -412,6 +430,10 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
             <div className="flex items-center gap-2 px-1 text-[12px] font-bold"><span className="w-2 h-2 rounded-full" style={{ background: PROP_DOT }}/>Props<span style={{ color: C.dim }}>{lvl.instances.length}</span></div>
             <ul className="mt-1">{lvl.instances.map(i => <li key={i.id}><RowBtn on={i.id === selected} onClick={() => pick(i.id)} testid={`gs-item-${i.id}`}>{prefabById(i.prefab)?.name ?? libraryName(i) ?? i.prefab}</RowBtn></li>)}</ul>
           </section>}
+          {levelPaths.length > 0 && <section className="mb-3" data-testid="gs-paths">
+            <div className="flex items-center gap-2 px-1 text-[12px] font-bold"><Spline size={12} style={{ color: C.accent }}/>Paths<span style={{ color: C.dim }}>{levelPaths.length}</span></div>
+            <ul className="mt-1">{levelPaths.map(t => <li key={t.id}><RowBtn on={t.id === selected} onClick={() => pick(t.id)} testid={`gs-path-${t.id}`}>{t.name ?? PATH_DEFAULTS[t.kind].name}</RowBtn></li>)}</ul>
+          </section>}
           {goalZones.length > 0 && <section className="mb-3">
             <div className="flex items-center gap-2 px-1 text-[12px] font-bold"><span className="w-2 h-2 rounded-sm" style={{ background: ZONE_DOT }}/>Goal areas<span style={{ color: C.dim }}>{goalZones.length}</span></div>
             <ul className="mt-1">{goalZones.map(z => <li key={z.id}><RowBtn on={z.id === selected} onClick={() => pick(z.id)} testid={`gs-zone-${z.id}`}>{z.name ?? z.id}</RowBtn></li>)}</ul>
@@ -432,6 +454,11 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
           })}
           {hazard && <div className="px-1 text-[12px]" style={{ color: C.dim }}>Hazard floor at {hazard.y} m</div>}
         </div> : <div className="flex-1 overflow-auto px-2 pb-2" data-testid="gs-palette">
+          <section className="mb-3" data-testid="gs-draw-path">
+            <div className="text-[11px] font-bold tracking-[.14em] uppercase px-1 pb-1" style={{ color: C.dim }}>Draw a path</div>
+            <div className="grid grid-cols-2 gap-1">{PATH_KINDS.map(k => <button key={k} onClick={() => drawPath(k)} title={PATH_DEFAULTS[k].blurb} className="h-8 rounded-lg text-[12px] font-semibold flex items-center justify-center gap-1.5" style={{ background: pathTool === k ? 'rgba(56,189,248,.18)' : 'rgba(255,255,255,.03)', border: `1px solid ${pathTool === k ? C.accent : C.line}` }} data-testid={`gs-draw-${k}`}><span className="w-2.5 h-2.5 rounded-sm" style={{ background: `#${PATH_DEFAULTS[k].color.toString(16).padStart(6, '0')}` }}/>{PATH_DEFAULTS[k].name}</button>)}</div>
+            {pathTool && <p className="px-1 pt-1.5 text-[11.5px] leading-snug" style={{ color: C.text }}>Click in the view to lay points. Click the first point to close a loop; double-click or Enter to finish.</p>}
+          </section>
           <BrushPanel mode={placeMode} setMode={setPlaceMode} brush={brushSettings} setBrush={b => setBrushSettings(clampBrush(b))} library={!!armed && isLibraryPrefab(armed)}/>
           <p className="px-1 pb-2 text-[12px] leading-snug" style={{ color: C.dim }} data-testid="gs-palette-hint">{placeMode === 'erase' ? `Drag over pieces in the view to rub them out${armed ? ' (only the picked kind)' : ''}. One undo puts a whole stroke back.` : placeMode === 'scatter' ? (armed ? 'Drag in the view to paint copies. Each stroke is one undo step.' : 'Pick a piece, then drag in the view to scatter it.') : armed ? 'Click in the view where it goes. Esc cancels.' : 'Pick a piece, then click in the view to place it.'}</p>
           {categories.map(cat => <section key={cat} className="mb-3">
@@ -464,6 +491,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
             <div className="mt-1 text-[12px]" style={{ color: C.dim }}>The first open takes a little while; after that it is quick.</div>
           </div>
         </div>}
+        {mode === 'edit' && pathTool && <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-2 rounded-lg text-[12.5px] flex items-center gap-2" style={{ background: 'rgba(8,25,38,.94)', border: `1px solid ${C.accent}` }} data-testid="gs-drawing-path"><Spline size={13} style={{ color: C.accent }}/>Drawing a {PATH_DEFAULTS[pathTool].name.toLowerCase()}: click to lay points, double-click to finish.<button onClick={() => setPathTool(null)} className="underline" style={{ color: C.dim }}>Cancel</button></div>}
         {mode === 'edit' && pickingStart && <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-2 rounded-lg text-[12.5px] flex items-center gap-2" style={{ background: 'rgba(8,25,38,.94)', border: `1px solid ${C.accent}` }} data-testid="gs-picking-start"><MapPin size={13} style={{ color: C.accent }}/>Click where Play should start. You’ll face the way the camera looks.<button onClick={() => setPickingStart(false)} className="underline" style={{ color: C.dim }}>Cancel</button></div>}
         {mode === 'play' && playFrom && <div className="absolute top-3 right-3 px-3 py-1.5 rounded-lg text-[12px] flex items-center gap-2" style={{ background: 'rgba(10,9,16,.85)', border: `1px solid ${C.line}` }} data-testid="gs-from-here-chip"><MapPin size={12} style={{ color: C.accent }}/>Started from your spot<button onClick={() => { setPlayFrom(null); setRun(r => r + 1); }} className="underline" style={{ color: C.dim }}>Use the level’s start</button></div>}
         {mode === 'play' && playHooked === false && <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-2 rounded-lg text-[12.5px] max-w-[560px] text-center" style={{ background: 'rgba(20,16,8,.92)', border: `1px solid ${C.warn}`, color: '#fde68a' }} data-testid="gs-play-unhooked">
@@ -492,7 +520,8 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
           </Suspense>
         </section>}
 
-        {selInst ? <PropPanel inst={selInst} pro={pro} tool={tool} onTool={setTool} onChange={patch => editInstance(selInst, patch)} onDuplicate={() => duplicate(selInst)} onDelete={() => remove(selInst.id)} onFrame={() => send({ type: 'frame', id: selInst.id })}/>
+        {selPath ? <PathPanel t={selPath} pro={pro} onChange={t => apply({ op: 'putPath', levelId: lvl.id, path: t })} onDelete={() => remove(selPath.id)} onFrame={() => send({ type: 'frame', id: selPath.id })}/>
+          : selInst ? <PropPanel inst={selInst} pro={pro} tool={tool} onTool={setTool} onChange={patch => editInstance(selInst, patch)} onDuplicate={() => duplicate(selInst)} onDelete={() => remove(selInst.id)} onFrame={() => send({ type: 'frame', id: selInst.id })}/>
           : selZone ? <ZonePanel z={selZone} pro={pro} onChange={zone => apply({ op: 'putZone', levelId: lvl.id, zone })} onDelete={() => remove(selZone.id)} onFrame={() => send({ type: 'frame', id: selZone.id })}/>
           : selMarker ? <MarkerPanel m={selMarker} pro={pro} owned={ownsKind(lvl, selMarker.kind)} onChange={patch => editMarker(selMarker, patch)} onFrame={() => send({ type: 'frame', id: selMarker.id })} onDelete={() => remove(selMarker.id)}/>
           : fresh && !pro ? <section data-testid="gs-start">
@@ -636,6 +665,29 @@ function ParamControl({ spec, value, onChange }: { spec: ParamSpec; value: Param
       </select>
     </label>;
   }
+}
+
+/** A trail, road, river or track: what it is, how wide, whether it loops. Its points are moved in the view. */
+function PathPanel({ t, pro, onChange, onDelete, onFrame }: { t: LevelPath; pro: boolean; onChange: (t: LevelPath) => void; onDelete: () => void; onFrame: () => void }) {
+  return <section data-testid="gs-path-panel">
+    <div className="flex items-center gap-2">
+      <Spline size={14} style={{ color: C.accent }}/>
+      <h3 className="text-[14px] font-bold flex-1 truncate">{t.name ?? PATH_DEFAULTS[t.kind].name}</h3>
+      <IconBtn label="Show in view" onClick={onFrame}><Crosshair size={14}/></IconBtn>
+      <IconBtn label="Delete" onClick={onDelete} testid="gs-delete"><Trash2 size={14}/></IconBtn>
+    </div>
+    <p className="mt-1 text-[11.5px] leading-snug" style={{ color: C.dim }} data-testid="gs-path-summary">{pathSummary(t)} · {t.points.length} points</p>
+    <p className="mt-1 text-[11.5px] leading-snug" style={{ color: C.dim }}>Drag a point in the view to move it. Shift+click the line to add a point; Alt+click a point to take it out.</p>
+    <div className="mt-3 grid grid-cols-4 gap-1" role="radiogroup" aria-label="Kind of path">{PATH_KINDS.map(k => <button key={k} role="radio" aria-checked={t.kind === k} onClick={() => onChange({ ...t, kind: k })} className="h-7 rounded-md text-[11.5px] font-semibold" style={{ background: t.kind === k ? 'rgba(56,189,248,.18)' : 'transparent', border: `1px solid ${t.kind === k ? C.accent : C.line}` }} data-testid={`gs-path-kind-${k}`}>{PATH_DEFAULTS[k].name}</button>)}</div>
+    <label className="block mt-3 text-[11.5px]" style={{ color: C.dim }}>Name
+      <input value={t.name ?? ''} placeholder={PATH_DEFAULTS[t.kind].name} onChange={e => onChange({ ...t, name: e.target.value || undefined })} className="mt-1 w-full h-8 px-2 rounded-md text-[13px] outline-none" style={{ background: '#0d0c12', border: `1px solid ${C.line}`, color: C.text }} data-testid="gs-path-name"/>
+    </label>
+    <Slider label="Width" unit=" m" min={0.5} max={pro ? 60 : 30} step={0.5} value={t.width} onChange={v => onChange({ ...t, width: clampWidth(v) })} testid="gs-path-width"/>
+    <div className="mt-3 flex gap-1.5">
+      <button disabled={t.points.length < 3} onClick={() => onChange({ ...t, closed: !t.closed })} className="flex-1 h-8 rounded-lg text-[12px] font-semibold disabled:opacity-40" style={{ border: `1px solid ${t.closed ? C.accent : C.line}`, background: t.closed ? 'rgba(56,189,248,.14)' : 'transparent' }} title={t.points.length < 3 ? 'A loop needs three points' : t.kind === 'track' ? 'A circuit: the end joins the start' : 'Join the end back to the start'} data-testid="gs-path-loop">{t.closed ? 'Loop: on' : 'Make a loop'}</button>
+      <button onClick={() => onChange(reversePath(t))} className="h-8 px-2.5 rounded-lg text-[12px] font-semibold flex items-center gap-1" style={{ border: `1px solid ${C.line}` }} title={t.kind === 'river' ? 'Flow the other way' : 'Run the other way (which way a race goes)'} data-testid="gs-path-reverse"><ArrowLeftRight size={13}/>Reverse</button>
+    </div>
+  </section>;
 }
 
 function ZonePanel({ z, pro, onChange, onDelete, onFrame }: { z: Zone; pro: boolean; onChange: (z: Zone) => void; onDelete: () => void; onFrame: () => void }) {

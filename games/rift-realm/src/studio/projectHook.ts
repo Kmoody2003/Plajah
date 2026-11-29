@@ -17,8 +17,20 @@ import type { GameLevel } from '../../../../services/gamestudio/schema';
 import { libraryTemplate, placeLibraryModel } from './libraryModels';
 import { isPlayFrom, type PlayFrom } from '../../../../services/gamestudio/playFrom';
 import * as THREE from 'three/webgpu';
+import type { LevelPath } from '../../../../services/gamestudio/schema';
+import { buildPathMesh, type GroundAt } from './pathMeshes';
 
 export interface StudioLevel { exposure: number; far: number; level: GameLevel; names: Record<string, string>; libraryPieces: number; missingPieces: string[]; playFrom: PlayFrom | null }
+
+/** Build the project's paths into the arena once its collision exists (they are laid on that ground). */
+export function addStudioPaths(group: THREE.Object3D, paths: LevelPath[], groundAt: GroundAt): number {
+  const root = new THREE.Group();
+  root.name = 'studio-paths';
+  root.userData.noCollide = true;
+  for (const t of paths) { try { root.add(buildPathMesh(t, groundAt)); } catch (err) { console.warn('[rift-studio] path', t.id, err); } }
+  group.add(root);
+  return root.children.length;
+}
 
 export async function applyStudioProject(levelParam: string, level: Level, timeoutMs = 2500, assetWaitMs = 15000): Promise<StudioLevel | null> {
   const inStudio = new URLSearchParams(location.search).get('studio') === '1' && window.parent !== window;

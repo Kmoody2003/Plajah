@@ -45,6 +45,20 @@ export interface Zone {
   box?: { center: Vec3; size: Vec3 };
 }
 
+/** What a drawn line is: a walking trail, a paved road, a river, or a race track (Kith Kart's course). */
+export type PathKind = 'trail' | 'road' | 'river' | 'track';
+export const PATH_KINDS: PathKind[] = ['trail', 'road', 'river', 'track'];
+/** A path drawn in the World view: control points the line passes through (a smooth curve), a width in metres,
+ *  and whether it loops back to its start (a circuit). */
+export interface LevelPath {
+  id: string;
+  name?: string;
+  kind: PathKind;
+  points: Vec3[];
+  width: number;
+  closed: boolean;
+}
+
 /** A placed prefab (prop kit piece, Plajah 3D model). Phase 1 makes these editable in the World room. */
 export interface Instance {
   id: string;
@@ -88,6 +102,8 @@ export interface GameLevel {
   instances: Instance[];
   look: Look;
   rules: Rule[];
+  /** Trails, roads, rivers and tracks drawn in the World view (optional: older projects have none). */
+  paths?: LevelPath[];
 }
 
 export interface AssetRef {

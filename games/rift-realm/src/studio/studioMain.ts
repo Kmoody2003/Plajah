@@ -22,6 +22,9 @@ import { prefabById } from '../../../../services/gamestudio/prefabs';
 import { isLibraryPrefab, libraryAssetId, libraryName } from '../../../../services/gamestudio/libraryPieces';
 import { libraryTemplate, placeLibraryModel } from './libraryModels';
 import { startAbove, yawFacing } from '../../../../services/gamestudio/playFrom';
+import { insertPoint, movePoint, removePoint, PATH_DEFAULTS } from '../../../../services/gamestudio/paths';
+import { buildPathMesh, type GroundAt } from './pathMeshes';
+import type { LevelPath, PathKind, Vec3 } from '../../../../services/gamestudio/schema';
 import { MAX_STROKE, clampBrush, dab, eraseIn, seeded, spotsOf, type ScatterBrush, type ScatterPoint } from '../../../../services/gamestudio/scatter';
 import type { Instance } from '../../../../services/gamestudio/schema';
 
@@ -72,7 +75,9 @@ async function boot() {
   let pickingStart = false;
   /** Scatter brush: with a piece armed, a drag paints copies of it; in erase mode a drag rubs pieces out. */
   let brush: ScatterBrush | null = null;
-  const brushOn = () => !!brush && !pickingStart && (brush.erase || !!armed);
+  /** Paths: a path being drawn click by click (Studio's path tool). */
+  let drawing: { kind: PathKind; points: Vec3[] } | null = null;
+  const brushOn = () => !!brush && !pickingStart && !drawing && (brush.erase || !!armed);
 
   // ── library pieces: models from the Studio's asset library, sent as bytes by the Studio ──
   const assets = new Map<string, { name: string; glb: ArrayBuffer }>();
@@ -261,6 +266,51 @@ async function boot() {
   const dotGeo = new THREE.ConeGeometry(0.22, 0.9, 6).translate(0, 0.45, 0);
   const dotMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false });
 
+  // ── paths: trails, roads, rivers and tracks, each a strip on the ground; the selected one shows its points ──
+  const pathsRoot = new THREE.Group(); pathsRoot.name = 'studio-paths'; scene.add(pathsRoot);
+  const handles = new THREE.Group(); handles.name = 'studio-path-points'; scene.add(handles);
+  const draftRoot = new THREE.Group(); draftRoot.name = 'studio-path-draft'; scene.add(draftRoot);
+  const pathBuilt = new Map<string, { mesh: THREE.Mesh; key: string }>();
+  const handleGeo = new THREE.SphereGeometry(0.45, 14, 10);
+  const groundAtFn: GroundAt = (x, z, fromY) => collision.groundAt(x, z, fromY, 40);
+  /** While a point is dragged, the path is drawn from these points until the Studio sends the level back. */
+  let pathOverride: { id: string; points: Vec3[] } | null = null;
+  const pathPoints = (t: LevelPath) => (pathOverride?.id === t.id ? pathOverride.points : t.points);
+  const selectedPath = () => (project.paths ?? []).find(t => t.id === selected) ?? null;
+  const disposeMesh = (m: THREE.Mesh) => { m.geometry.dispose(); (m.material as THREE.Material).dispose(); };
+  function syncPaths() {
+    const want = new Map((project.paths ?? []).map(t => [t.id, t] as const));
+    for (const [id, b] of pathBuilt) if (!want.has(id)) { pathsRoot.remove(b.mesh); disposeMesh(b.mesh); pathBuilt.delete(id); }
+    for (const t of want.values()) {
+      const pts = pathPoints(t);
+      const key = JSON.stringify([t.kind, pts, t.width, t.closed]);
+      const have = pathBuilt.get(t.id);
+      if (have?.key === key) continue;
+      if (have) { pathsRoot.remove(have.mesh); disposeMesh(have.mesh); }
+      const mesh = buildPathMesh({ ...t, points: pts }, groundAtFn);
+      pathsRoot.add(mesh);
+      pathBuilt.set(t.id, { mesh, key });
+    }
+  }
+  function pointHandles(points: Vec3[], into: THREE.Group, first: number) {
+    points.forEach((q, i) => {
+      const h = new THREE.Mesh(handleGeo, mat(i === 0 ? first : 0xffffff, 0.95));
+      h.position.set(q[0], q[1] + 0.35, q[2]);
+      h.userData.handle = i;
+      h.renderOrder = 1004;
+      into.add(h);
+    });
+  }
+  function drawPathEditing() {
+    for (const c of handles.children.slice()) handles.remove(c);
+    const t = selectedPath();
+    if (t && !drawing) pointHandles(pathPoints(t), handles, 0x4ade80);
+    for (const c of draftRoot.children.slice()) { draftRoot.remove(c); if ((c as THREE.Mesh).geometry && c.userData.pathId) disposeMesh(c as THREE.Mesh); }
+    if (!drawing) return;
+    if (drawing.points.length >= 2) draftRoot.add(buildPathMesh({ id: 'draft', kind: drawing.kind, points: drawing.points, closed: false, width: PATH_DEFAULTS[drawing.kind].width }, groundAtFn));
+    pointHandles(drawing.points, draftRoot, 0x4ade80);
+  }
+
   let hazard: THREE.Mesh | null = null;
   function redraw() {
     for (const c of gizmos.children.slice()) gizmos.remove(c);
@@ -278,8 +328,15 @@ async function boot() {
     camera.far = Math.max(look.far ?? mod.look.far, span * 4);
     camera.updateProjectionMatrix();
     syncProps();
+    syncPaths();
+    drawPathEditing();
     const n = effectiveMarkers(project, defaults).length;
-    statusEl.textContent = pickingStart
+    const pathSel = selectedPath();
+    statusEl.textContent = drawing
+      ? `Drawing a ${PATH_DEFAULTS[drawing.kind].name.toLowerCase()} · ${drawing.points.length} point${drawing.points.length === 1 ? '' : 's'} · click to add · click the first point to close a loop · double-click or Enter to finish · Backspace takes the last back · Esc cancels`
+      : pathSel
+      ? `${pathSel.name ?? PATH_DEFAULTS[pathSel.kind].name} · drag a point to move it · Shift+click the line to add a point · Alt+click a point to take it out`
+      : pickingStart
       ? 'Click where Play should start · you’ll face the way the camera looks · Esc to cancel'
       : brushOn() && brush!.erase
       ? `Drag over pieces to rub them out${armed ? ' (this kind only)' : ''} · right-drag to pan`
@@ -288,7 +345,7 @@ async function boot() {
       : armed
       ? `Click where the ${prefabById(armed)?.name ?? (isLibraryPrefab(armed) ? assets.get(libraryAssetId(armed)!)?.name : null) ?? 'piece'} goes · Esc to cancel`
       : `${defaults.name} · ${n} markers · ${project.instances.length} props · drag to move · right-drag to pan`;
-    renderer.domElement.style.cursor = armed || pickingStart || brushOn() ? 'crosshair' : '';
+    renderer.domElement.style.cursor = armed || pickingStart || brushOn() || drawing ? 'crosshair' : '';
     brushRing.visible = brushOn() && brushRing.userData.over === true;
     if (brush) { brushRing.scale.set(brush.radius, 1, brush.radius); (brushRing.material as THREE.MeshBasicMaterial).color.set(brush.erase ? 0xef4444 : 0x38bdf8); }
   }
@@ -319,6 +376,20 @@ async function boot() {
     const hits = ray.intersectObjects([level.group, propsRoot], true).filter(h => (h.object as THREE.Mesh).isMesh && h.object.visible !== false);
     return hits[0]?.point ?? null;
   };
+  const pickHandle = (): number | null => {
+    const hit = ray.intersectObjects(handles.children, false)[0];
+    return hit ? (hit.object.userData.handle as number) : null;
+  };
+  const pickPath = (): string | null => ray.intersectObjects(pathsRoot.children, false)[0]?.object.userData.pathId ?? null;
+  let handleDrag: { pathId: string; index: number; points: Vec3[]; moved: boolean; pointerId: number } | null = null;
+  const sendPath = (pathId: string, points: Vec3[]) => post({ type: 'pathEdit', pathId, points });
+  function finishDrawing(closed: boolean) {
+    if (!drawing) return;
+    const d = drawing;
+    drawing = null;
+    post({ type: 'pathDrawn', kind: d.kind, points: d.points, closed: closed && d.points.length >= 3 });
+    redraw();
+  }
   const select = (id: string | null) => {
     if (selected === id) return;
     selected = id;
@@ -333,8 +404,19 @@ async function boot() {
   renderer.domElement.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     downAt = new THREE.Vector2(e.clientX, e.clientY);
+    if (drawing) return; // drawing a path: clicks add points
     if (brushOn()) { setNdc(e); startStroke(e); return; }
-    if (armed || pickingStart || (gizmo as any).axis) return; // placing, picking a start, or grabbing the handle
+    if (armed || pickingStart || (gizmo as any).axis) return;
+    setNdc(e);
+    const hi = selectedPath() ? pickHandle() : null;
+    if (hi !== null) {
+      const t = selectedPath()!;
+      if (e.altKey) { const next = removePoint(t, hi); if (next !== t) sendPath(t.id, next.points); return; }
+      handleDrag = { pathId: t.id, index: hi, points: t.points.map(q => [...q] as Vec3), moved: false, pointerId: e.pointerId };
+      controls.enabled = false;
+      try { renderer.domElement.setPointerCapture(e.pointerId); } catch { /* no live pointer */ }
+      return;
+    } // placing, picking a start, or grabbing the handle
     setNdc(e);
     const id = pickMarker();
     if (!id) return;
@@ -348,6 +430,18 @@ async function boot() {
   });
   renderer.domElement.addEventListener('pointermove', (e) => {
     if (brushOn()) { setNdc(e); moveBrush(e); return; }
+    if (handleDrag) {
+      setNdc(e);
+      const p = groundPoint();
+      if (!p) return;
+      handleDrag.moved = true;
+      const t = selectedPath();
+      if (!t) return;
+      handleDrag.points = movePoint({ ...t, points: handleDrag.points }, handleDrag.index, [p.x, p.y, p.z]).points;
+      pathOverride = { id: handleDrag.pathId, points: handleDrag.points };
+      syncPaths(); drawPathEditing();
+      return;
+    }
     if (!drag) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.down.x, e.clientY - drag.down.y) < 4) return;
     drag.moved = true;
@@ -363,6 +457,14 @@ async function boot() {
   });
   const end = (e: PointerEvent) => {
     if (stroke) { endStroke(e); return; }
+    if (handleDrag) {
+      const h = handleDrag;
+      handleDrag = null;
+      controls.enabled = true;
+      try { renderer.domElement.releasePointerCapture(h.pointerId); } catch { /* already released */ }
+      if (h.moved) sendPath(h.pathId, h.points);
+      return;
+    }
     if (!drag) return;
     renderer.domElement.releasePointerCapture(e.pointerId);
     drag = null;
@@ -374,6 +476,19 @@ async function boot() {
     // a click is a press that didn't orbit the camera
     if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4) return;
     setNdc(e);
+    if (drawing) {
+      const p = groundPoint();
+      if (!p) return;
+      const pts = drawing.points;
+      const first = pts[0];
+      const reach = Math.max(1.5, PATH_DEFAULTS[drawing.kind].width / 2);
+      if (pts.length >= 3 && Math.hypot(p.x - first[0], p.z - first[2]) < reach) { finishDrawing(true); return; }
+      if (e.detail >= 2 && pts.length >= 2) { finishDrawing(false); return; }
+      const last = pts[pts.length - 1];
+      if (!last || Math.hypot(p.x - last[0], p.z - last[2]) >= 0.5) pts.push([round(p.x), round(p.y), round(p.z)]);
+      redraw();
+      return;
+    }
     if (pickingStart) {
       const p = groundPoint();
       if (!p) return;
@@ -390,9 +505,24 @@ async function boot() {
     }
     if ((gizmo as any).dragging) return;
     if (pickMarker()) return;
-    select(pickProp());
+    if (pickHandle() !== null) return;
+    const prop = pickProp();
+    if (prop) { select(prop); return; }
+    const pid = pickPath();
+    if (pid && pid === selected && e.shiftKey) {
+      const p = groundPoint();
+      const t = selectedPath();
+      if (p && t) sendPath(t.id, insertPoint(t, [p.x, p.y, p.z]).points);
+      return;
+    }
+    select(pid);
   });
   window.addEventListener('keydown', (e) => {
+    if (drawing) {
+      if (e.key === 'Escape') { drawing = null; post({ type: 'pathDrawn', kind: 'trail', points: [], closed: false }); redraw(); return; }
+      if (e.key === 'Enter') { if (drawing.points.length >= 2) finishDrawing(false); return; }
+      if (e.key === 'Backspace') { drawing.points.pop(); redraw(); return; }
+    }
     if (e.key === 'Escape' && stroke) cancelStroke();
     if (e.key === 'Escape' && pickingStart) { pickingStart = false; redraw(); }
     if (e.key === 'Escape' && armed) { armed = null; redraw(); post({ type: 'select', id: selected }); }
@@ -470,17 +600,18 @@ async function boot() {
   window.addEventListener('message', (e) => {
     if (!isStudioMessage(e.data)) return;
     const msg = e.data;
-    if (msg.type === 'level') { project = msg.level; if (!drag && !(gizmo as any).dragging) redraw(); }
+    if (msg.type === 'level') { project = msg.level; pathOverride = null; if (!drag && !(gizmo as any).dragging) redraw(); }
     else if (msg.type === 'select') { selected = msg.id; redraw(); }
     else if (msg.type === 'frame') {
       const m = effectiveMarkers(project, defaults).find(x => x.id === msg.id);
       const inst = project.instances.find(i => i.id === msg.id);
       const zb = triggers().find(z => z.id === msg.id)?.box;
-      const at = m?.pos ?? inst?.pos ?? zb?.center;
+      const at = m?.pos ?? inst?.pos ?? zb?.center ?? project.paths?.find(t => t.id === msg.id)?.points[0];
       if (at) { selected = msg.id; redraw(); flyTo = new THREE.Vector3(...at); }
     }
     else if (msg.type === 'arm') { armed = msg.prefab && (prefabById(msg.prefab) || (isLibraryPrefab(msg.prefab) && assets.has(libraryAssetId(msg.prefab)!))) ? msg.prefab : null; if (!brushOn() && stroke) cancelStroke(); redraw(); }
     else if (msg.type === 'tool') { tool = msg.tool; applyTool(); }
+    else if (msg.type === 'pathTool') { drawing = msg.kind ? { kind: msg.kind, points: [] } : null; if (drawing) { armed = null; pickingStart = false; if (stroke) cancelStroke(); } redraw(); }
     else if (msg.type === 'brush') { brush = msg.brush ? clampBrush(msg.brush) : null; if (!brushOn() && stroke) cancelStroke(); redraw(); }
     else if (msg.type === 'pickStart') { pickingStart = msg.on; if (pickingStart) armed = null; redraw(); }
     else if (msg.type === 'asset') { if (!assets.has(msg.assetId)) { assets.set(msg.assetId, { name: msg.name, glb: msg.glb }); syncProps(); } }

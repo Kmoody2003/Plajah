@@ -1,7 +1,7 @@
 // Validator for Game Projects: a file from disk, the cloud, another person or Aria is checked before the
 // Studio or a runtime opens it. Returns readable issues; `errors` block opening, `warnings` don't.
 
-import { GAME_PROJECT_KIND, GAME_PROJECT_VERSION, MARKER_KINDS, type GameProject, type Vec3 } from './schema';
+import { GAME_PROJECT_KIND, GAME_PROJECT_VERSION, MARKER_KINDS, PATH_KINDS, type GameProject, type Vec3 } from './schema';
 import { validateGameStory } from './story/schema';
 
 export interface Issue { level: 'error' | 'warning'; path: string; message: string }
@@ -68,6 +68,16 @@ export function validateProject(input: unknown): Validation {
       if (!ZONE_KINDS.includes(z?.kind)) err(`${zp}.kind`, `Unknown zone kind "${String(z?.kind)}".`);
       if (z?.kind === 'hazardBelow' && !Number.isFinite(z.y)) err(`${zp}.y`, 'Hazard height must be a number.');
       if (z?.kind === 'trigger' && !(isVec3(z.box?.center) && isVec3(z.box?.size))) err(`${zp}.box`, 'Trigger needs a box (center and size).');
+    });
+    if (l.paths !== undefined && !Array.isArray(l.paths)) err(`${at}.paths`, 'paths must be a list.');
+    (Array.isArray(l.paths) ? l.paths : []).forEach((t, j) => {
+      const tp = `${at}.paths[${j}]`;
+      seen(`${tp}.id`, t?.id);
+      if (!PATH_KINDS.includes(t?.kind)) err(`${tp}.kind`, `Unknown path kind "${String(t?.kind)}".`);
+      if (!Array.isArray(t?.points) || t.points.length < 2 || !t.points.every(isVec3)) err(`${tp}.points`, 'A path needs at least two points, each three numbers.');
+      if (!(Number.isFinite(t?.width) && t.width > 0)) err(`${tp}.width`, 'Path width must be above 0.');
+      if (typeof t?.closed !== 'boolean') err(`${tp}.closed`, 'Path must say whether it loops (closed).');
+      if (t?.closed && Array.isArray(t.points) && t.points.length < 3) err(`${tp}.closed`, 'A loop needs at least three points.');
     });
     (Array.isArray(l.instances) ? l.instances : []).forEach((n, j) => {
       const np = `${at}.instances[${j}]`;

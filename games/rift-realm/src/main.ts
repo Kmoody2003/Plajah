@@ -7,7 +7,7 @@ import type { Tier } from './shrine';
 import { setSecondaryTier } from './secondary';
 import { moduleByParam } from './studio/levelModules';
 import { Objectives } from './objectives';
-import { applyStudioProject } from './studio/projectHook';
+import { addStudioPaths, applyStudioProject } from './studio/projectHook';
 import { createRules } from './studio/rulesHost';
 import { createPost } from './post';
 import { DynamicResolution, EmptyInstanceSkip, HeavyMeshLod, capShadowMaps, cappedPixelRatio, intelShadows, isMobileClient, pickGfx } from './gfx';
@@ -171,6 +171,8 @@ async function boot() {
   await loading.stage('collision');
   const collision = new CollisionWorld(arena.group);
   collision.rebuild();
+  // Studio paths (trails, roads, rivers, tracks) lie on the ground the collision knows; they don't collide themselves
+  if (studioLook?.level.paths?.length) addStudioPaths(arena.group, studioLook.level.paths, (x, z, y) => collision.groundAt(x, z, y, 40));
   const postFlags = new URLSearchParams(location.search).get('post') ?? '';
   const post = gfx.post
     // the unified playkit post pipeline is opt-in (?post=playkit) until it's finished: by default the game's own

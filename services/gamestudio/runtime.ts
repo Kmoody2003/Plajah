@@ -116,6 +116,8 @@ export type StudioToGame =
   | { source: typeof STUDIO_SOURCE; type: 'tool'; tool: 'move' | 'turn' | 'scale' }
   /** A library model's bytes, sent once per page before any `library:<assetId>` instance or arm uses it. */
   | { source: typeof STUDIO_SOURCE; type: 'asset'; assetId: string; name: string; glb: ArrayBuffer }
+  /** World: draw a new path of this kind by clicking points (null stops drawing). */
+  | { source: typeof STUDIO_SOURCE; type: 'pathTool'; kind: 'trail' | 'road' | 'river' | 'track' | null }
   /** Scatter brush: with a piece armed, dragging paints copies of it; `erase` rubs pieces out. null = place one at a time. */
   | { source: typeof STUDIO_SOURCE; type: 'brush'; brush: { radius: number; spacing: number; turn: boolean; sizeMin: number; sizeMax: number; erase?: boolean } | null };
 
@@ -131,6 +133,10 @@ export type GameToStudio =
   | { source: typeof GAME_SOURCE; type: 'stats'; frameMs: number; draws: number; triangles: number }
   /** World: a start picked for "play from here" (yaw in the game's own convention, radians). */
   | { source: typeof GAME_SOURCE; type: 'playFrom'; pos: [number, number, number]; yaw: number }
+  /** World: a path finished drawing (no points = drawing was cancelled). */
+  | { source: typeof GAME_SOURCE; type: 'pathDrawn'; kind: 'trail' | 'road' | 'river' | 'track'; points: Array<[number, number, number]>; closed: boolean }
+  /** World: a path's points changed in the view (a point dragged, added or taken out). */
+  | { source: typeof GAME_SOURCE; type: 'pathEdit'; pathId: string; points: Array<[number, number, number]> }
   /** World: one scatter-brush stroke of the armed piece, each copy dropped onto the ground (yaw in degrees). */
   | { source: typeof GAME_SOURCE; type: 'scattered'; prefab: string; points: Array<{ pos: [number, number, number]; yaw: number; scale: number }> }
   /** World: pieces rubbed out by one erase stroke. */

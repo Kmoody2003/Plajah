@@ -4,7 +4,7 @@
 //
 // applyOp is pure: it returns a new project and the op that undoes it. Nothing here touches the DOM.
 
-import type { GameLevel, GameProject, Instance, Look, Marker, MarkerKind, Rule, Zone } from './schema';
+import type { GameLevel, GameProject, Instance, LevelPath, Look, Marker, MarkerKind, PathKind, Rule, Zone } from './schema';
 import type { GameStory } from './story/schema';
 import { prefabById } from './prefabs';
 import { ruleSentence } from './rules';
@@ -23,6 +23,8 @@ export type Op =
   | { op: 'setMarkersOfKind'; levelId: string; kind: MarkerKind; markers: Marker[] }
   | { op: 'putZone'; levelId: string; zone: Zone }
   | { op: 'removeZone'; levelId: string; zoneId: string }
+  | { op: 'putPath'; levelId: string; path: LevelPath }
+  | { op: 'removePath'; levelId: string; pathId: string }
   | { op: 'putInstance'; levelId: string; instance: Instance }
   | { op: 'removeInstance'; levelId: string; instanceId: string }
   | { op: 'putRule'; levelId: string; rule: Rule }
@@ -142,6 +144,17 @@ export function applyOp(p: GameProject, o: Op): Applied {
       if (!z) throw new OpError(`No zone "${o.zoneId}".`);
       return { project: withLevel(p, o.levelId, x => ({ ...x, zones: x.zones.filter(y => y.id !== o.zoneId) })), inverse: { op: 'putZone', levelId: o.levelId, zone: z } };
     }
+    case 'putPath': {
+      const [l] = levelOf(p, o.levelId);
+      const [paths, prev] = put(l.paths ?? [], o.path);
+      return { project: withLevel(p, o.levelId, x => ({ ...x, paths })), inverse: prev ? { op: 'putPath', levelId: o.levelId, path: prev } : { op: 'removePath', levelId: o.levelId, pathId: o.path.id } };
+    }
+    case 'removePath': {
+      const [l] = levelOf(p, o.levelId);
+      const t = (l.paths ?? []).find(x => x.id === o.pathId);
+      if (!t) throw new OpError(`No path "${o.pathId}".`);
+      return { project: withLevel(p, o.levelId, x => ({ ...x, paths: (x.paths ?? []).filter(y => y.id !== o.pathId) })), inverse: { op: 'putPath', levelId: o.levelId, path: t } };
+    }
     case 'putInstance': {
       const [l] = levelOf(p, o.levelId);
       const [instances, prev] = put(l.instances, o.instance);
@@ -229,6 +242,19 @@ export function describeOp(p: GameProject, o: Op): string {
       return had ? `${o.zone.name ?? 'Area'}${where}: moved or resized${at}` : `Added ${o.zone.name ?? 'an area'}${where}${at}`;
     }
     case 'removeZone': return `Removed zone ${o.zoneId}${where}`;
+    case 'putPath': {
+      const had = lv?.paths?.find(t => t.id === o.path.id);
+      const name = o.path.name ?? PATH_WORD[o.path.kind];
+      if (!had) return `Drew ${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name.toLowerCase()}${where} (${o.path.points.length} points${o.path.closed ? ', a loop' : ''})`;
+      const bits: string[] = [];
+      if (JSON.stringify(had.points) !== JSON.stringify(o.path.points)) bits.push(had.points.length === o.path.points.length ? 'reshaped' : `${o.path.points.length} points`);
+      if (had.width !== o.path.width) bits.push(`${fmt(o.path.width)} m wide`);
+      if (had.closed !== o.path.closed) bits.push(o.path.closed ? 'made a loop' : 'opened up');
+      if (had.kind !== o.path.kind) bits.push(`now a ${PATH_WORD[o.path.kind].toLowerCase()}`);
+      if ((had.name ?? '') !== (o.path.name ?? '')) bits.push(`renamed`);
+      return `${name}${where}: ${bits.join(', ') || 'changed'}`;
+    }
+    case 'removePath': { const t = lv?.paths?.find(x => x.id === o.pathId); return `Removed ${t ? (t.name ?? PATH_WORD[t.kind]).toLowerCase() : o.pathId}${where}`; }
     case 'putInstance': return describeInstance(lv?.instances.find(n => n.id === o.instance.id), o.instance, where);
     case 'removeInstance': { const n = lv?.instances.find(x => x.id === o.instanceId); return `Removed ${n ? prefabName(n.prefab) : o.instanceId}${where}`; }
     case 'putRule': return `Rule${where}: ${ruleSentence(o.rule)}`;
@@ -238,6 +264,7 @@ export function describeOp(p: GameProject, o: Op): string {
   }
 }
 
+const PATH_WORD: Record<PathKind, string> = { trail: 'Trail', road: 'Road', river: 'River', track: 'Track' };
 const prefabName = (id: string) => prefabById(id)?.name ?? id;
 
 /** "Placed an Arched wall in … at 1, 0, 2" or "Arched wall in …: moved to …, length 18 m". */

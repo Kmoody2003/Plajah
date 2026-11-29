@@ -36,6 +36,8 @@
     "services/gamestudio/libraryPieces.ts",
     "services/gamestudio/playFrom.ts",
     "services/gamestudio/scatter.ts",
-    "tests/gameStudioScatter.test.ts"
+    "tests/gameStudioScatter.test.ts",
+    "services/gamestudio/paths.ts",
+    "tests/gameStudioPaths.test.ts"
   ]
 }
