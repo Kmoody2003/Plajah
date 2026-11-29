@@ -1,0 +1,698 @@
+/**
+ * TelaWorkbook — the Grid device's full spreadsheet UI (wave 2, S1).
+ *
+ * The canvas grid kit in ./grid (paint, axis, selection, fill handle, formula
+ * assist) on top of the sheet engine (services/tela/sheet). Every edit is a
+ * pure sheet op that returns a new Workbook; the component hands it to
+ * `onWorkbook`, which the Tela canvas turns into one GRID_WORKBOOK op (one
+ * undo step in the document history, with the bounded legacy `cells` view
+ * refreshed for older readers). Nothing here owns workbook state: the device
+ * prop is the truth, so co-editing, undo and cloud sync keep working.
+ *
+ * S1 scope: canvas grid with frozen panes, multi-range selection, keyboard
+ * navigation, in-cell + formula-bar editing with ref colouring and function
+ * autocomplete, clipboard (Excel / Sheets HTML), fill handle, column resize,
+ * sheet tabs, a formatting toolbar, insert/delete rows and columns, freeze,
+ * merge, xlsx export. See docs/tela-sheets-parity.md §12.
+ */
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { TelaGridDevice } from '../../types';
+import {
+  addSheet, clearRange, copyToClipboard, deleteCols, deleteRows, deleteSheet, exportXlsx, forEachCell, freezePanes, getCell,
+  getStyleAt, insertCols, insertRows, mergeAt as sheetMergeAt, mergeCells, moveRange, numberToText, parseClipboard, parseRange,
+  pasteClipboard, rangeToA1, renameSheet, setColWidths, setCellInput, setNumberFormat, setStyle, suggestFunctions, toA1,
+  unmergeCells, validateSheetName, evaluateConditionalFormats, CellError,
+  type Cell, type CfVisual, type Scalar, type Sheet, type Workbook,
+} from '../../services/tela/sheet';
+import { Axis } from './grid/axis';
+import { paintGrid, geometry, rangeRect, type CellReader, type Overlay } from './grid/paint';
+import {
+  addRange, extendTo, lastRange, navigate, selectAll, selectCell, selectCols, selectRows, single,
+  type NavContext, type Pos, type Rect, type Selection,
+} from './grid/selection';
+import { applyFill, filledArea, planFill, type FillPlan } from './grid/fillHandle';
+import { refSpans, identAtCaret, fnContext, sigArgs, activeArg, autoClose } from './grid/formulaAssist';
+import { deviceWorkbook, engineFor, legacyView, pinEngine, onEngineSettled, type GridLinkContext } from './grid/runtime';
+
+export interface WorkbookCommit { label: string; cells: Record<string, string>; rows: number; cols: number }
+
+interface Props {
+  device: TelaGridDevice;
+  readOnly?: boolean;
+  formulaContext?: GridLinkContext;
+  /** One call per user edit: the new workbook plus the refreshed legacy view. */
+  onWorkbook?: (wb: Workbook, commit: WorkbookCommit) => void;
+}
+
+const HEADER_W = 46, HEADER_H = 22, DEF_COL = 100, DEF_ROW = 22;
+const MIN_ROWS = 1000, MIN_COLS = 26;
+
+const NUM_FORMATS: { label: string; code: string }[] = [
+  { label: 'General', code: 'General' },
+  { label: 'Number', code: '#,##0.00' },
+  { label: 'Whole number', code: '#,##0' },
+  { label: 'Currency', code: '$#,##0.00' },
+  { label: 'Accounting', code: '_($* #,##0.00_);_($* (#,##0.00);_($* "-"??_);_(@_)' },
+  { label: 'Percent', code: '0.00%' },
+  { label: 'Scientific', code: '0.00E+00' },
+  { label: 'Date', code: 'yyyy-mm-dd' },
+  { label: 'Time', code: 'h:mm AM/PM' },
+  { label: 'Text', code: '@' },
+];
+
+/** What the user typed into a cell, for the editor and the formula bar. */
+export function cellInputText(cell: Cell | undefined): string {
+  if (!cell) return '';
+  if (cell.f !== undefined && cell.f !== '') return `=${cell.f}`;
+  const v = cell.v as Scalar | { e: string } | undefined;
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'number') return numberToText(v);
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  if (v instanceof CellError) return v.code;
+  if (typeof v === 'object' && 'e' in v) return v.e; // stored error literal
+  return String(v);
+}
+
+function usedExtent(sheet: Sheet): { r2: number; c2: number } {
+  let r2 = -1, c2 = -1;
+  forEachCell(sheet.cells, (r, c) => { if (r > r2) r2 = r; if (c > c2) c2 = c; });
+  return { r2, c2 };
+}
+
+function activeSheetOf(wb: Workbook, wanted?: string): Sheet {
+  return wb.sheets.find(s => s.id === wanted) ?? wb.sheets.find(s => s.id === wb.activeSheet) ?? wb.sheets[0];
+}
+
+const btn: React.CSSProperties = {
+  height: 26, minWidth: 26, padding: '0 7px', border: '1px solid transparent', borderRadius: 6, background: 'transparent',
+  color: '#3B3149', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4,
+};
+const btnOn: React.CSSProperties = { ...btn, background: '#EADCF5', border: '1px solid #D3BCE6', color: '#5A007F' };
+const sep = <span style={{ width: 1, height: 18, background: '#E1DBE9', margin: '0 4px' }} />;
+
+type Drag =
+  | { kind: 'select'; extend: boolean }
+  | { kind: 'rows'; from: number }
+  | { kind: 'cols'; from: number }
+  | { kind: 'fill'; plan: FillPlan }
+  | { kind: 'resizeCol'; col: number; startX: number; startW: number; w: number };
+
+interface EditState { row: number; col: number; text: string; source: 'cell' | 'bar'; caret?: number }
+
+const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWorkbook }) => {
+  const wb = deviceWorkbook(device);
+  const [sheetId, setSheetId] = useState<string>(() => activeSheetOf(wb).id);
+  const sheet = activeSheetOf(wb, sheetId);
+  useEffect(() => { if (sheet.id !== sheetId) setSheetId(sheet.id); }, [sheet.id, sheetId]);
+
+  const engine = engineFor(device, formulaContext);
+  const [, setSettled] = useState(0);
+  useEffect(() => {
+    const release = pinEngine(device.id);
+    const off = onEngineSettled(device.id, () => setSettled(n => n + 1));
+    return () => { off(); release(); };
+  }, [device.id]);
+
+  const [sel, setSel] = useState<Selection>(() => single(0, 0));
+  const [edit, setEdit] = useState<EditState | null>(null);
+  const [scroll, setScroll] = useState({ x: 0, y: 0 });
+  const [size, setSize] = useState({ w: 600, h: 400 });
+  const [copyRect, setCopyRect] = useState<{ rect: Rect; sheetId: string; cut: boolean } | null>(null);
+  const [fillPreview, setFillPreview] = useState<Rect | null>(null);
+  const [resizeGhost, setResizeGhost] = useState<{ col: number; w: number } | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; name: string; error?: string } | null>(null);
+  const [acIndex, setAcIndex] = useState(0);
+
+  const hostRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const focusRef = useRef<HTMLDivElement | null>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const barRef = useRef<HTMLInputElement>(null);
+  const dragRef = useRef<Drag | null>(null);
+
+  // ── Layout ─────────────────────────────────────────────────────────────────
+  const used = useMemo(() => usedExtent(sheet), [sheet]);
+  const rowCount = Math.max(MIN_ROWS, sheet.rowCount ?? 0, used.r2 + 200);
+  const colCount = Math.max(MIN_COLS, sheet.colCount ?? 0, used.c2 + 10);
+  const colWidths = useMemo(() => {
+    if (!resizeGhost) return sheet.colWidths;
+    return { ...(sheet.colWidths ?? {}), [resizeGhost.col]: resizeGhost.w };
+  }, [sheet.colWidths, resizeGhost]);
+  const rows = useMemo(() => new Axis(rowCount, sheet.defaultRowHeight ?? DEF_ROW, sheet.rowHeights, [...(sheet.hiddenRows ?? []), ...(sheet.filteredRows ?? [])]), [rowCount, sheet.defaultRowHeight, sheet.rowHeights, sheet.hiddenRows, sheet.filteredRows]);
+  const cols = useMemo(() => new Axis(colCount, sheet.defaultColWidth ?? DEF_COL, colWidths, sheet.hiddenCols), [colCount, sheet.defaultColWidth, colWidths, sheet.hiddenCols]);
+  const frozenRows = sheet.freeze?.rows ?? 0, frozenCols = sheet.freeze?.cols ?? 0;
+  const merges = useMemo(() => (sheet.merges ?? []).map(m => parseRange(m)).filter((r): r is Rect => !!r), [sheet.merges]);
+  const mergeAtFn = useCallback((r: number, c: number) => merges.find(m => r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2) ?? null, [merges]);
+
+  const geoParams = { rows, cols, headerW: HEADER_W, headerH: HEADER_H, scrollX: scroll.x, scrollY: scroll.y, frozenRows, frozenCols, width: size.w, height: size.h };
+  const geo = geometry(geoParams);
+
+  const sheetIndex = engine.sheetIndexOf(sheet.id);
+  const navCtx: NavContext = useMemo(() => ({
+    maxRow: rowCount - 1, maxCol: colCount - 1,
+    isBlank: (r, c) => { const v = engine.getValue(sheetIndex, r, c); return v === null || v === undefined || v === ''; },
+    rowHidden: r => rows.isHidden(r), colHidden: c => cols.isHidden(c),
+    mergeAt: mergeAtFn,
+    pageRows: Math.max(1, Math.floor((size.h - HEADER_H) / (sheet.defaultRowHeight ?? DEF_ROW)) - 1),
+    pageCols: 8,
+    usedEnd: { row: Math.max(0, used.r2), col: Math.max(0, used.c2) },
+    home: { row: frozenRows, col: frozenCols },
+  }), [rowCount, colCount, engine, sheetIndex, rows, cols, mergeAtFn, size.h, sheet.defaultRowHeight, used, frozenRows, frozenCols]);
+
+  // ── Commit ─────────────────────────────────────────────────────────────────
+  const commit = useCallback((next: Workbook, label: string) => {
+    if (readOnly || !onWorkbook || next === wb) return;
+    const eng = engineFor({ ...device, workbook: next }, formulaContext);
+    const lv = legacyView(eng, next);
+    onWorkbook(next, { label, cells: lv.cells, rows: lv.rows, cols: lv.cols });
+  }, [readOnly, onWorkbook, wb, device, formulaContext]);
+
+  // ── Size ───────────────────────────────────────────────────────────────────
+  useLayoutEffect(() => {
+    const el = hostRef.current; if (!el) return;
+    const ro = new ResizeObserver(() => { const r = el.getBoundingClientRect(); setSize({ w: Math.max(50, Math.floor(r.width)), h: Math.max(50, Math.floor(r.height)) }); });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // ── Paint ──────────────────────────────────────────────────────────────────
+  const editRefs = useMemo(() => (edit && edit.text.startsWith('=') ? refSpans(edit.text) : []), [edit]);
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current; if (!canvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(size.w * dpr) || canvas.height !== Math.round(size.h * dpr)) {
+      canvas.width = Math.round(size.w * dpr); canvas.height = Math.round(size.h * dpr);
+    }
+    const ctx = canvas.getContext('2d'); if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const reader: CellReader = {
+      value: (r, c) => engine.getValue(sheetIndex, r, c),
+      numFmt: (r, c) => { const cell = getCell(sheet.cells, r, c); return cell?.s ? wb.styles[cell.s]?.numFmt : undefined; },
+    };
+    let cf = new Map<string, CfVisual>();
+    if (sheet.conditionalFormats?.length) {
+      const vr = geo.visRows, vc = geo.visCols;
+      const r1 = Math.min(vr[0] ?? 0, 0), r2 = vr[vr.length - 1] ?? 0, c1 = 0, c2 = vc[vc.length - 1] ?? 0;
+      try { cf = evaluateConditionalFormats(engine, wb, sheet.id, { r1, c1, r2, c2 }); } catch { /* bad rule: draw without CF */ }
+    }
+    const info = engine.getCellInfo(sheetIndex, sel.active.row, sel.active.col);
+    const spillAnchor = info.spillAnchor ?? (info.spill ? sel.active : null);
+    const spillArea = spillAnchor ? engine.getCellInfo(sheetIndex, spillAnchor.row, spillAnchor.col).spill ?? null : null;
+    const overlay: Overlay = {
+      refs: editRefs.filter(s => s.range).map(s => ({ range: s.range!, color: s.color, sheetMatch: !s.sheet || s.sheet.toLowerCase() === sheet.name.toLowerCase() })),
+      spill: spillArea ? { r1: spillArea.r1, c1: spillArea.c1, r2: spillArea.r2, c2: spillArea.c2 } : null,
+      copy: copyRect && copyRect.sheetId === sheet.id ? copyRect.rect : null,
+      fillPreview,
+      editing: edit && edit.source === 'cell' ? { row: edit.row, col: edit.col } : null,
+    };
+    const tables = (sheet.tables ?? []).map(t => { const r = parseRange(t.range); return r ? { range: r, header: t.headerRow !== false, style: t.style } : null; }).filter((t): t is { range: Rect; header: boolean; style: string | undefined } => !!t);
+    paintGrid({
+      ctx, width: size.w, height: size.h, wb, sheet, reader, rows, cols, headerW: HEADER_W, headerH: HEADER_H, zoom: 1,
+      scrollX: scroll.x, scrollY: scroll.y, frozenRows, frozenCols, selection: sel, cf, merges, showGrid: sheet.showGridLines !== false,
+      overlay, tables, readOnly,
+    });
+  });
+
+  // ── Hit testing ────────────────────────────────────────────────────────────
+  const hit = useCallback((clientX: number, clientY: number) => {
+    const host = hostRef.current!.getBoundingClientRect();
+    const x = clientX - host.left, y = clientY - host.top;
+    const fr = Math.min(frozenRows, rows.count), fc = Math.min(frozenCols, cols.count);
+    const FH = rows.offsetOf(fr), FW = cols.offsetOf(fc);
+    const rowAt = (py: number) => (py - HEADER_H < FH ? rows.indexAt(py - HEADER_H) : rows.indexAt(py - HEADER_H - FH + rows.offsetOf(fr) + scroll.y));
+    const colAt = (px: number) => (px - HEADER_W < FW ? cols.indexAt(px - HEADER_W) : cols.indexAt(px - HEADER_W - FW + cols.offsetOf(fc) + scroll.x));
+    return { x, y, inColHeader: y < HEADER_H, inRowHeader: x < HEADER_W, row: rowAt(Math.max(HEADER_H, y)), col: colAt(Math.max(HEADER_W, x)) };
+  }, [frozenRows, frozenCols, rows, cols, scroll]);
+
+  const selRect = lastRange(sel);
+  const selScreen = rangeRect(geo, rows, cols, selRect);
+  const fillHandleAt = { x: selScreen.x + selScreen.w, y: selScreen.y + selScreen.h };
+
+  // ── Keep the active cell in view ───────────────────────────────────────────
+  const reveal = useCallback((p: Pos) => {
+    const sc = scrollerRef.current; if (!sc) return;
+    const fr = Math.min(frozenRows, rows.count), fc = Math.min(frozenCols, cols.count);
+    const FH = rows.offsetOf(fr), FW = cols.offsetOf(fc);
+    const viewH = size.h - HEADER_H - FH, viewW = size.w - HEADER_W - FW;
+    if (p.row >= fr) {
+      const top = rows.offsetOf(p.row) - rows.offsetOf(fr), bottom = top + rows.sizeOf(p.row);
+      if (top < sc.scrollTop) sc.scrollTop = top; else if (bottom > sc.scrollTop + viewH) sc.scrollTop = bottom - viewH;
+    }
+    if (p.col >= fc) {
+      const left = cols.offsetOf(p.col) - cols.offsetOf(fc), right = left + cols.sizeOf(p.col);
+      if (left < sc.scrollLeft) sc.scrollLeft = left; else if (right > sc.scrollLeft + viewW) sc.scrollLeft = Math.max(0, right - viewW);
+    }
+  }, [frozenRows, frozenCols, rows, cols, size]);
+
+  const setSelection = useCallback((s: Selection, show = true) => { setSel(s); if (show) reveal(s.active); }, [reveal]);
+
+  // ── Editing ────────────────────────────────────────────────────────────────
+  const activeCell = getCell(sheet.cells, sel.active.row, sel.active.col);
+  const activeInput = cellInputText(activeCell);
+  const beginEdit = useCallback((text?: string, source: 'cell' | 'bar' = 'cell') => {
+    if (readOnly) return;
+    const t = text ?? cellInputText(getCell(sheet.cells, sel.active.row, sel.active.col));
+    setEdit({ row: sel.active.row, col: sel.active.col, text: t, source, caret: t.length });
+    setAcIndex(0);
+  }, [readOnly, sheet.cells, sel.active]);
+
+  useEffect(() => {
+    if (!edit) return;
+    const el = edit.source === 'cell' ? editorRef.current : barRef.current;
+    if (el && document.activeElement !== el) { el.focus(); const n = el.value.length; el.setSelectionRange(n, n); }
+  }, [edit?.source, edit?.row, edit?.col]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const finishEdit = useCallback((move: 'down' | 'up' | 'right' | 'left' | null, cancel = false) => {
+    if (!edit) return;
+    const { row, col } = edit;
+    if (!cancel) {
+      const text = edit.text.startsWith('=') ? autoClose(edit.text) : edit.text;
+      if (text !== cellInputText(getCell(sheet.cells, row, col))) {
+        try { commit(setCellInput(wb, sheet.id, { row, col }, text).workbook, 'Edit cell'); } catch { /* invalid input: keep old value */ }
+      }
+    }
+    setEdit(null);
+    const base = single(row, col);
+    const key = move === 'down' ? 'Enter' : move === 'up' ? 'Enter' : move === 'right' ? 'Tab' : move === 'left' ? 'Tab' : null;
+    const s0 = sel.active.row === row && sel.active.col === col ? sel : base;
+    const next = key ? navigate(s0, { key, shift: move === 'up' || move === 'left' }, navCtx) : null;
+    setSelection(next ?? s0);
+    requestAnimationFrame(() => focusRef.current?.focus());
+  }, [edit, sheet, wb, commit, sel, navCtx, setSelection]);
+
+  // Function autocomplete for the active editor text.
+  const ac = useMemo(() => {
+    if (!edit || !edit.text.startsWith('=')) return null;
+    const caret = edit.caret ?? edit.text.length;
+    const id = identAtCaret(edit.text, caret);
+    if (id && id.prefix.length >= 1 && /^[A-Za-z]/.test(id.prefix)) {
+      const items = suggestFunctions(id.prefix).slice(0, 8);
+      if (items.length) return { kind: 'list' as const, items, id };
+    }
+    const fc = fnContext(edit.text, caret);
+    if (fc) {
+      const info = suggestFunctions(fc.name).find(f => f.name.toUpperCase() === fc.name.toUpperCase());
+      if (info) return { kind: 'sig' as const, info, arg: activeArg(info.sig, fc.argIndex), args: sigArgs(info.sig) };
+    }
+    return null;
+  }, [edit]);
+
+  const acceptSuggestion = useCallback((name: string) => {
+    if (!edit || !ac || ac.kind !== 'list') return;
+    const { start, end } = ac.id;
+    const text = `${edit.text.slice(0, start)}${name}(${edit.text.slice(end)}`;
+    const caret = start + name.length + 1;
+    setEdit({ ...edit, text, caret });
+    requestAnimationFrame(() => { const el = edit.source === 'cell' ? editorRef.current : barRef.current; el?.focus(); el?.setSelectionRange(caret, caret); });
+  }, [edit, ac]);
+
+  const onEditorKey = (e: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
+    e.stopPropagation();
+    if (ac?.kind === 'list') {
+      if (e.key === 'ArrowDown') { e.preventDefault(); setAcIndex(i => (i + 1) % ac.items.length); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); setAcIndex(i => (i - 1 + ac.items.length) % ac.items.length); return; }
+      if (e.key === 'Tab') { e.preventDefault(); acceptSuggestion(ac.items[Math.min(acIndex, ac.items.length - 1)].name); return; }
+    }
+    if (e.key === 'Enter' && !e.altKey) { e.preventDefault(); finishEdit(e.shiftKey ? 'up' : 'down'); return; }
+    if (e.key === 'Enter' && e.altKey && edit) { e.preventDefault(); const el = e.currentTarget; const p = el.selectionStart ?? edit.text.length; setEdit({ ...edit, text: `${edit.text.slice(0, p)}\n${edit.text.slice(p)}`, caret: p + 1 }); return; }
+    if (e.key === 'Tab') { e.preventDefault(); finishEdit(e.shiftKey ? 'left' : 'right'); return; }
+    if (e.key === 'Escape') { e.preventDefault(); finishEdit(null, true); return; }
+  };
+  const onEditorChange = (e: React.ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) => {
+    if (!edit) return;
+    setEdit({ ...edit, text: e.target.value, caret: e.target.selectionStart ?? e.target.value.length });
+    setAcIndex(0);
+  };
+  const onEditorSelect = (e: React.SyntheticEvent<HTMLTextAreaElement | HTMLInputElement>) => {
+    if (!edit) return;
+    const c = (e.currentTarget as HTMLInputElement).selectionStart ?? edit.text.length;
+    if (c !== edit.caret) setEdit({ ...edit, caret: c });
+  };
+
+  // ── Range helpers ──────────────────────────────────────────────────────────
+  const ranges = sel.ranges.map(r => rangeToA1(r));
+  const applyOp = useCallback((fn: (w: Workbook) => { workbook: Workbook } | Workbook, label: string) => {
+    if (readOnly) return;
+    try { const out = fn(wb); commit('sheets' in out && 'styles' in out ? (out as Workbook) : (out as { workbook: Workbook }).workbook, label); } catch (err) { console.warn('[TelaWorkbook]', label, err); }
+  }, [readOnly, wb, commit]);
+
+  const activeStyle = getStyleAt(wb, sheet.id, sel.active);
+  const toggleFont = (k: 'bold' | 'italic' | 'underline' | 'strike') => applyOp(w => setStyle(w, sheet.id, ranges, { font: { ...(activeStyle.font ?? {}), [k]: !activeStyle.font?.[k] } }), 'Format cells');
+  const setAlign = (h: 'left' | 'center' | 'right') => applyOp(w => setStyle(w, sheet.id, ranges, { align: { ...(activeStyle.align ?? {}), h: activeStyle.align?.h === h ? undefined : h } }), 'Align');
+  const toggleWrap = () => applyOp(w => setStyle(w, sheet.id, ranges, { align: { ...(activeStyle.align ?? {}), wrap: !activeStyle.align?.wrap } }), 'Wrap text');
+  const setFill = (color: string | null) => applyOp(w => setStyle(w, sheet.id, ranges, { fill: color ? { color } : null }), 'Fill colour');
+  const setTextColor = (color: string) => applyOp(w => setStyle(w, sheet.id, ranges, { font: { ...(activeStyle.font ?? {}), color } }), 'Text colour');
+  const setFmt = (code: string) => applyOp(w => setNumberFormat(w, sheet.id, ranges, code), 'Number format');
+  const mergedHere = sheetMergeAt(sheet, sel.active.row, sel.active.col);
+  const toggleMerge = () => applyOp(w => (mergedHere ? unmergeCells(w, sheet.id, rangeToA1(mergedHere)) : mergeCells(w, sheet.id, rangeToA1(selRect))), mergedHere ? 'Unmerge' : 'Merge cells');
+  const setFreeze = (mode: string) => {
+    const [r, c] = mode === 'none' ? [0, 0] : mode === 'row' ? [1, 0] : mode === 'col' ? [0, 1] : mode === 'both' ? [1, 1] : [sel.active.row, sel.active.col];
+    applyOp(w => freezePanes(w, sheet.id, r, c), 'Freeze panes');
+  };
+  const insRows = (below: boolean) => applyOp(w => insertRows(w, sheet.id, below ? selRect.r2 + 1 : selRect.r1, selRect.r2 - selRect.r1 + 1), 'Insert rows');
+  const delRows = () => applyOp(w => deleteRows(w, sheet.id, selRect.r1, selRect.r2 - selRect.r1 + 1), 'Delete rows');
+  const insCols = (right: boolean) => applyOp(w => insertCols(w, sheet.id, right ? selRect.c2 + 1 : selRect.c1, selRect.c2 - selRect.c1 + 1), 'Insert columns');
+  const delCols = () => applyOp(w => deleteCols(w, sheet.id, selRect.c1, selRect.c2 - selRect.c1 + 1), 'Delete columns');
+  const clearSel = () => applyOp(w => sel.ranges.reduce((acc, r) => clearRange(acc, sheet.id, rangeToA1(r), 'contents').workbook, w), 'Clear');
+
+  const exportFile = () => {
+    try {
+      const bytes = exportXlsx(wb, { engine });
+      const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${(sheet.name || 'Workbook').replace(/[\\/:*?"<>|]+/g, '_')}.xlsx`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    } catch (err) { console.warn('[TelaWorkbook] export', err); }
+  };
+
+  // ── Keyboard (grid focused, not editing) ───────────────────────────────────
+  const onGridKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (edit) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key;
+    // Document-level shortcuts (undo/redo/save) belong to the Tela canvas.
+    if (ctrl && ['z', 'y', 's', 'o', 'c', 'x', 'v'].includes(k.toLowerCase())) return;
+    if (ctrl && !readOnly && ['b', 'i', 'u'].includes(k.toLowerCase())) { e.preventDefault(); e.stopPropagation(); toggleFont(k.toLowerCase() === 'b' ? 'bold' : k.toLowerCase() === 'i' ? 'italic' : 'underline'); return; }
+    const next = navigate(sel, { key: k, shift: e.shiftKey, ctrl, alt: e.altKey }, navCtx);
+    if (next) { e.preventDefault(); e.stopPropagation(); setSelection(next); return; }
+    if (readOnly) return;
+    if (k === 'F2') { e.preventDefault(); e.stopPropagation(); beginEdit(); return; }
+    if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); e.stopPropagation(); clearSel(); return; }
+    if (k === 'Escape' && copyRect) { e.stopPropagation(); setCopyRect(null); return; }
+    if (!ctrl && !e.altKey && k.length === 1) { e.preventDefault(); e.stopPropagation(); beginEdit(k); }
+  };
+
+  // ── Clipboard ──────────────────────────────────────────────────────────────
+  const onCopy = (e: React.ClipboardEvent, cut = false) => {
+    if (edit) return;
+    e.preventDefault();
+    const out = copyToClipboard(engine, wb, sheet.id, rangeToA1(selRect));
+    e.clipboardData.setData('text/plain', out.tsv);
+    e.clipboardData.setData('text/html', out.html);
+    setCopyRect({ rect: selRect, sheetId: sheet.id, cut });
+  };
+  const onPaste = (e: React.ClipboardEvent) => {
+    if (edit || readOnly) return;
+    e.preventDefault();
+    if (copyRect?.cut) {
+      applyOp(w => moveRange(w, copyRect.sheetId, rangeToA1(copyRect.rect), sheet.id, sel.active), 'Move');
+      setCopyRect(null);
+      return;
+    }
+    const clip = parseClipboard({ html: e.clipboardData.getData('text/html') || undefined, text: e.clipboardData.getData('text/plain') }, sel.active);
+    applyOp(w => pasteClipboard(w, sheet.id, sel.active, clip, 'all'), 'Paste');
+  };
+
+  // ── Pointer ────────────────────────────────────────────────────────────────
+  const colEdgeAt = (x: number): number | null => {
+    for (const c of [...geo.frozenColList, ...geo.visCols]) {
+      const right = geo.colX(c) + cols.sizeOf(c);
+      if (Math.abs(x - right) <= 4) return c;
+    }
+    return null;
+  };
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const h = hit(e.clientX, e.clientY);
+    // Click on the scrollbar area: let the scroller handle it.
+    const sc = scrollerRef.current!;
+    if (h.x > sc.clientWidth || h.y > sc.clientHeight) return;
+    if (edit) {
+      // Clicking a cell while typing a formula inserts its reference (Excel's point mode).
+      if (edit.text.startsWith('=') && !h.inColHeader && !h.inRowHeader) {
+        e.preventDefault();
+        const caret = edit.caret ?? edit.text.length;
+        const ref = toA1(h.row, h.col);
+        const text = edit.text.slice(0, caret) + ref + edit.text.slice(caret);
+        setEdit({ ...edit, text, caret: caret + ref.length });
+        return;
+      }
+      finishEdit(null);
+    }
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    focusRef.current?.focus();
+    if (h.inColHeader && h.inRowHeader) { setSelection(selectAll(rowCount - 1, colCount - 1), false); return; }
+    if (h.inColHeader) {
+      const edge = readOnly ? null : colEdgeAt(h.x);
+      if (edge !== null) { dragRef.current = { kind: 'resizeCol', col: edge, startX: e.clientX, startW: cols.sizeOf(edge), w: cols.sizeOf(edge) }; return; }
+      setSelection(selectCols(e.shiftKey ? sel.anchor.col : h.col, h.col, rowCount - 1), false);
+      dragRef.current = { kind: 'cols', from: e.shiftKey ? sel.anchor.col : h.col };
+      return;
+    }
+    if (h.inRowHeader) {
+      setSelection(selectRows(e.shiftKey ? sel.anchor.row : h.row, h.row, colCount - 1), false);
+      dragRef.current = { kind: 'rows', from: e.shiftKey ? sel.anchor.row : h.row };
+      return;
+    }
+    if (!readOnly && Math.abs(h.x - fillHandleAt.x) <= 5 && Math.abs(h.y - fillHandleAt.y) <= 5) {
+      dragRef.current = { kind: 'fill', plan: { kind: 'none' } };
+      return;
+    }
+    const ctrl = e.ctrlKey || e.metaKey;
+    const next = e.shiftKey ? extendTo(sel, h.row, h.col, navCtx) : ctrl ? addRange(sel, h.row, h.col, navCtx) : selectCell(h.row, h.col, navCtx);
+    setSelection(next, false);
+    dragRef.current = { kind: 'select', extend: true };
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    const host = hostRef.current;
+    if (!d) {
+      // Cursor hints: column resize edge, fill handle.
+      if (!host || readOnly) return;
+      const h = hit(e.clientX, e.clientY);
+      const cur = h.inColHeader && !h.inRowHeader && colEdgeAt(h.x) !== null ? 'col-resize'
+        : Math.abs(h.x - fillHandleAt.x) <= 5 && Math.abs(h.y - fillHandleAt.y) <= 5 ? 'crosshair' : 'cell';
+      (e.currentTarget as HTMLElement).style.cursor = cur;
+      return;
+    }
+    const h = hit(e.clientX, e.clientY);
+    if (d.kind === 'resizeCol') { const w = Math.max(12, d.startW + (e.clientX - d.startX)); d.w = w; setResizeGhost({ col: d.col, w }); return; }
+    if (d.kind === 'select') { setSel(s => extendTo(s, h.row, h.col, navCtx)); return; }
+    if (d.kind === 'rows') { setSel(selectRows(d.from, h.row, colCount - 1)); return; }
+    if (d.kind === 'cols') { setSel(selectCols(d.from, h.col, rowCount - 1)); return; }
+    if (d.kind === 'fill') {
+      const plan = planFill(selRect, { row: h.row, col: h.col }, rowCount - 1, colCount - 1);
+      d.plan = plan;
+      setFillPreview(plan.kind === 'extend' ? plan.target : plan.kind === 'clear' ? plan.keep : null);
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current; dragRef.current = null;
+    try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId); } catch { /* not captured */ }
+    if (!d) return;
+    if (d.kind === 'resizeCol') {
+      setResizeGhost(null);
+      if (d.w !== d.startW) applyOp(w => setColWidths(w, sheet.id, sel.ranges.some(r => r.r1 === 0 && r.r2 === rowCount - 1 && d.col >= r.c1 && d.col <= r.c2) ? Array.from({ length: selRect.c2 - selRect.c1 + 1 }, (_, i) => selRect.c1 + i) : [d.col], d.w), 'Column width');
+      return;
+    }
+    if (d.kind === 'fill') {
+      setFillPreview(null);
+      if (d.plan.kind === 'none') return;
+      const plan = d.plan;
+      applyOp(w => applyFill(w, sheet.id, plan, e.ctrlKey ? 'copy' : 'series'), 'Fill');
+      const area = plan.kind === 'extend' ? plan.target : plan.keep;
+      setSel({ ranges: [area], active: sel.active, anchor: { row: area.r1, col: area.c1 } });
+      void filledArea;
+    }
+  };
+
+  const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const h = hit(e.clientX, e.clientY);
+    if (h.inColHeader || h.inRowHeader || readOnly) return;
+    setSel(selectCell(h.row, h.col, navCtx));
+    setEdit({ row: h.row, col: h.col, text: cellInputText(getCell(sheet.cells, h.row, h.col)), source: 'cell' });
+  };
+
+  // ── Sheet tabs ─────────────────────────────────────────────────────────────
+  const switchSheet = (id: string) => { if (edit) finishEdit(null); setSheetId(id); setSel(single(0, 0)); setScroll({ x: 0, y: 0 }); if (scrollerRef.current) { scrollerRef.current.scrollTop = 0; scrollerRef.current.scrollLeft = 0; } };
+  const newSheet = () => {
+    if (readOnly) return;
+    const out = addSheet(wb);
+    commit(out.workbook, 'Add sheet');
+    const added = out.workbook.sheets.find(s => !wb.sheets.some(o => o.id === s.id));
+    if (added) switchSheet(added.id);
+  };
+  const commitRename = () => {
+    if (!renaming) return;
+    const name = renaming.name.trim();
+    const cur = wb.sheets.find(s => s.id === renaming.id);
+    if (!cur || name === cur.name || !name) { setRenaming(null); return; }
+    const err = validateSheetName(wb, name, renaming.id);
+    if (err) { setRenaming({ ...renaming, error: err }); return; }
+    applyOp(w => renameSheet(w, renaming.id, name), 'Rename sheet');
+    setRenaming(null);
+  };
+  const removeSheet = (id: string) => {
+    if (readOnly || wb.sheets.length < 2) return;
+    const name = wb.sheets.find(s => s.id === id)?.name ?? 'this sheet';
+    if (!window.confirm(`Delete ${name}? Undo brings it back.`)) return;
+    applyOp(w => deleteSheet(w, id), 'Delete sheet');
+    if (id === sheet.id) setSheetId(wb.sheets.find(s => s.id !== id)!.id);
+  };
+
+  // ── Editor geometry ────────────────────────────────────────────────────────
+  const editRect = edit && edit.source === 'cell' ? rangeRect(geo, rows, cols, mergeAtFn(edit.row, edit.col) ?? { r1: edit.row, c1: edit.col, r2: edit.row, c2: edit.col }) : null;
+  const totalW = cols.total - cols.offsetOf(Math.min(frozenCols, cols.count)) + HEADER_W + cols.offsetOf(Math.min(frozenCols, cols.count));
+  const totalH = rows.total - rows.offsetOf(Math.min(frozenRows, rows.count)) + HEADER_H + rows.offsetOf(Math.min(frozenRows, rows.count));
+  const nameBox = sel.ranges.length === 1 && (selRect.r1 !== selRect.r2 || selRect.c1 !== selRect.c2) ? rangeToA1(selRect) : toA1(sel.active.row, sel.active.col);
+  const barText = edit ? edit.text : activeInput;
+  const visibleSheets = wb.sheets.filter(s => !s.hidden);
+  const fmtNow = activeStyle.numFmt ?? 'General';
+
+  const acBox = ac && edit ? (
+    <div data-testid="tela-wb-autocomplete" style={{ position: 'absolute', zIndex: 30, left: edit.source === 'cell' && editRect ? editRect.x : 80, top: edit.source === 'cell' && editRect ? editRect.y + editRect.h + 2 : 2, minWidth: 240, maxWidth: 380, background: '#FFFFFF', border: '1px solid #D9D2E4', borderRadius: 8, boxShadow: '0 8px 24px rgba(40,20,60,0.16)', padding: 4, fontSize: 12, color: '#1B1523' }}>
+      {ac.kind === 'list' ? ac.items.map((f, i) => (
+        <div key={f.name} onPointerDown={ev => { ev.preventDefault(); acceptSuggestion(f.name); }} style={{ padding: '4px 8px', borderRadius: 5, cursor: 'pointer', background: i === acIndex ? '#F0E6F8' : 'transparent' }}>
+          <div style={{ fontWeight: 700, fontFamily: 'ui-monospace, Consolas, monospace' }}>{f.name}</div>
+          {i === acIndex && <div style={{ color: '#6E6480', marginTop: 2 }}>{f.desc}</div>}
+        </div>
+      )) : (
+        <div style={{ padding: '4px 8px', fontFamily: 'ui-monospace, Consolas, monospace' }}>
+          {ac.info.name}(
+          {ac.args.map((a, i) => <span key={i} style={{ fontWeight: i === ac.arg ? 800 : 400, color: i === ac.arg ? '#5A007F' : '#3B3149' }}>{i ? ', ' : ''}{a}</span>)}
+          )
+          <div style={{ fontFamily: 'inherit', color: '#6E6480', marginTop: 3 }}>{ac.info.desc}</div>
+        </div>
+      )}
+    </div>
+  ) : null;
+
+  return (
+    <div className="tela-workbook" data-testid="tela-workbook" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', background: '#FFFFFF', color: '#1B1523', fontFamily: '"Inter", "Segoe UI", Roboto, system-ui, sans-serif', fontSize: 12, userSelect: 'none', minHeight: 160 }}>
+      {!readOnly && (
+        <div role="toolbar" aria-label="Sheet formatting" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 2, padding: '4px 6px', borderBottom: '1px solid #E6E1EC', background: '#FAF8FC' }}>
+          <button type="button" title="Bold (Ctrl+B)" style={activeStyle.font?.bold ? btnOn : btn} onClick={() => toggleFont('bold')}><b>B</b></button>
+          <button type="button" title="Italic (Ctrl+I)" style={activeStyle.font?.italic ? btnOn : btn} onClick={() => toggleFont('italic')}><i>I</i></button>
+          <button type="button" title="Underline (Ctrl+U)" style={activeStyle.font?.underline ? btnOn : btn} onClick={() => toggleFont('underline')}><u>U</u></button>
+          <button type="button" title="Strikethrough" style={activeStyle.font?.strike ? btnOn : btn} onClick={() => toggleFont('strike')}><s>S</s></button>
+          {sep}
+          <label title="Text colour" style={{ ...btn, position: 'relative' }}>A<span style={{ position: 'absolute', left: 6, right: 6, bottom: 3, height: 3, background: activeStyle.font?.color ?? '#1B1523' }} />
+            <input aria-label="Text colour" type="color" value={activeStyle.font?.color ?? '#1B1523'} onChange={e => setTextColor(e.target.value)} style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }} /></label>
+          <label title="Fill colour" style={{ ...btn, position: 'relative' }}>◧<span style={{ position: 'absolute', left: 6, right: 6, bottom: 3, height: 3, background: activeStyle.fill?.color ?? '#FFFFFF', outline: '1px solid #D9D2E4' }} />
+            <input aria-label="Fill colour" type="color" value={activeStyle.fill?.color ?? '#FFFFFF'} onChange={e => setFill(e.target.value)} style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }} /></label>
+          <button type="button" title="No fill" style={btn} onClick={() => setFill(null)}>⌀</button>
+          {sep}
+          <button type="button" title="Align left" style={activeStyle.align?.h === 'left' ? btnOn : btn} onClick={() => setAlign('left')}>⟸</button>
+          <button type="button" title="Align centre" style={activeStyle.align?.h === 'center' ? btnOn : btn} onClick={() => setAlign('center')}>≡</button>
+          <button type="button" title="Align right" style={activeStyle.align?.h === 'right' ? btnOn : btn} onClick={() => setAlign('right')}>⟹</button>
+          <button type="button" title="Wrap text" style={activeStyle.align?.wrap ? btnOn : btn} onClick={toggleWrap}>Wrap</button>
+          <button type="button" title={mergedHere ? 'Unmerge cells' : 'Merge cells'} style={mergedHere ? btnOn : btn} onClick={toggleMerge}>Merge</button>
+          {sep}
+          <select aria-label="Number format" value={NUM_FORMATS.some(f => f.code === fmtNow) ? fmtNow : '__custom'} onChange={e => e.target.value !== '__custom' && setFmt(e.target.value)} style={{ height: 26, borderRadius: 6, border: '1px solid #DDD6E6', fontSize: 12, background: '#FFFFFF', color: '#1B1523' }}>
+            {NUM_FORMATS.map(f => <option key={f.code} value={f.code}>{f.label}</option>)}
+            {!NUM_FORMATS.some(f => f.code === fmtNow) && <option value="__custom">Custom: {fmtNow}</option>}
+          </select>
+          {sep}
+          <select aria-label="Freeze" value="" onChange={e => { if (e.target.value) setFreeze(e.target.value); }} style={{ height: 26, borderRadius: 6, border: '1px solid #DDD6E6', fontSize: 12, background: '#FFFFFF', color: '#1B1523' }}>
+            <option value="">Freeze…</option>
+            <option value="none">No freeze</option>
+            <option value="row">Top row</option>
+            <option value="col">First column</option>
+            <option value="both">Top row + first column</option>
+            <option value="sel">Up to the selected cell</option>
+          </select>
+          <select aria-label="Rows and columns" value="" onChange={e => { const v = e.target.value; if (v === 'ra') insRows(false); if (v === 'rb') insRows(true); if (v === 'rd') delRows(); if (v === 'cl') insCols(false); if (v === 'cr') insCols(true); if (v === 'cd') delCols(); }} style={{ height: 26, borderRadius: 6, border: '1px solid #DDD6E6', fontSize: 12, background: '#FFFFFF', color: '#1B1523' }}>
+            <option value="">Rows & columns…</option>
+            <option value="ra">Insert row above</option>
+            <option value="rb">Insert row below</option>
+            <option value="rd">Delete rows</option>
+            <option value="cl">Insert column left</option>
+            <option value="cr">Insert column right</option>
+            <option value="cd">Delete columns</option>
+          </select>
+          <span style={{ flex: 1 }} />
+          <button type="button" title="Download as Excel (.xlsx)" style={btn} onClick={exportFile} data-testid="tela-wb-export">Export .xlsx</button>
+        </div>
+      )}
+
+      <div style={{ display: 'flex', alignItems: 'stretch', borderBottom: '1px solid #E6E1EC', height: 28, position: 'relative' }}>
+        <div aria-label="Selected cell" data-testid="tela-wb-namebox" style={{ width: 84, display: 'flex', alignItems: 'center', padding: '0 8px', borderRight: '1px solid #E6E1EC', fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 12, color: '#3B3149' }}>{nameBox}</div>
+        <div style={{ width: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#8A7F9B', fontStyle: 'italic', fontFamily: 'Georgia, serif' }}>fx</div>
+        <input ref={barRef} data-testid="tela-wb-formula" data-tela-undo="native" aria-label="Formula bar" readOnly={readOnly}
+          value={barText}
+          onFocus={() => { if (!edit && !readOnly) beginEdit(undefined, 'bar'); }}
+          onChange={e => { if (!edit) beginEdit(e.target.value, 'bar'); else onEditorChange(e); }}
+          onKeyDown={onEditorKey} onSelect={onEditorSelect}
+          onBlur={() => { if (edit?.source === 'bar') finishEdit(null); }}
+          style={{ flex: 1, border: 'none', outline: 'none', padding: '0 8px', fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 12.5, color: '#1B1523', background: 'transparent', userSelect: 'text' }} />
+        {edit?.source === 'bar' && acBox}
+      </div>
+
+      <div ref={hostRef} style={{ position: 'relative', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+        <canvas ref={canvasRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block' }} />
+        <div ref={el => { scrollerRef.current = el; focusRef.current = el; }} data-testid="tela-wb-grid"
+          tabIndex={0} role="grid" aria-label={`${sheet.name}, ${toA1(sel.active.row, sel.active.col)}: ${activeInput || 'empty'}`} aria-rowcount={rowCount} aria-colcount={colCount}
+          onKeyDown={onGridKey} onCopy={e => onCopy(e)} onCut={e => onCopy(e, true)} onPaste={onPaste}
+          onScroll={e => { const t = e.currentTarget; setScroll({ x: t.scrollLeft, y: t.scrollTop }); }}
+          onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick}
+          style={{ position: 'absolute', inset: 0, overflow: 'auto', cursor: 'cell', outline: 'none' }}>
+          <div style={{ width: totalW, height: totalH }} />
+        </div>
+        {editRect && edit && (
+          <textarea ref={editorRef} data-testid="tela-wb-editor" data-tela-undo="native" aria-label={`Edit ${toA1(edit.row, edit.col)}`}
+            value={edit.text} onChange={onEditorChange} onKeyDown={onEditorKey} onSelect={onEditorSelect} spellCheck={false}
+            style={{
+              position: 'absolute', zIndex: 20, left: editRect.x - 1, top: editRect.y - 1, minWidth: editRect.w + 2, width: Math.max(editRect.w + 2, Math.min(480, edit.text.length * 7.4 + 16)),
+              height: Math.max(editRect.h + 2, (edit.text.split('\n').length) * 16 + 6), resize: 'none', border: '2px solid #7A1FB0', outline: 'none', padding: '2px 4px',
+              fontFamily: 'inherit', fontSize: 12, lineHeight: '16px', color: '#1B1523', background: '#FFFFFF', boxShadow: '0 2px 10px rgba(60,20,90,0.18)', userSelect: 'text', overflow: 'hidden', whiteSpace: 'pre',
+            }} />
+        )}
+        {edit?.source === 'cell' && acBox}
+      </div>
+
+      <div role="tablist" aria-label="Sheets" style={{ display: 'flex', alignItems: 'center', gap: 2, height: 30, padding: '0 6px', borderTop: '1px solid #E6E1EC', background: '#FAF8FC', overflowX: 'auto' }}>
+        {!readOnly && <button type="button" title="Add sheet" data-testid="tela-wb-addsheet" style={{ ...btn, fontSize: 15 }} onClick={newSheet}>+</button>}
+        {visibleSheets.map(s => {
+          const on = s.id === sheet.id;
+          if (renaming?.id === s.id) {
+            return (
+              <span key={s.id} style={{ display: 'inline-flex', flexDirection: 'column' }}>
+                <input autoFocus aria-label="Sheet name" value={renaming.name} onChange={e => setRenaming({ id: s.id, name: e.target.value })}
+                  onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setRenaming(null); }} onBlur={commitRename}
+                  style={{ height: 22, width: Math.max(70, renaming.name.length * 8), fontSize: 12, border: `1px solid ${renaming.error ? '#C81E3A' : '#7A1FB0'}`, borderRadius: 4, padding: '0 6px' }} title={renaming.error} />
+              </span>
+            );
+          }
+          return (
+            <span key={s.id} role="tab" aria-selected={on} onClick={() => switchSheet(s.id)} onDoubleClick={() => !readOnly && setRenaming({ id: s.id, name: s.name })}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, height: 24, padding: '0 10px', borderRadius: 6, cursor: 'pointer', fontWeight: on ? 700 : 500, color: on ? '#5A007F' : '#5E5470', background: on ? '#FFFFFF' : 'transparent', borderTop: `1px solid ${on ? '#DCCDE9' : 'transparent'}`, borderLeft: `1px solid ${on ? '#DCCDE9' : 'transparent'}`, borderRight: `1px solid ${on ? '#DCCDE9' : 'transparent'}`, borderBottom: s.tabColor ? `3px solid ${s.tabColor}` : `1px solid ${on ? '#DCCDE9' : 'transparent'}`, whiteSpace: 'nowrap' }}>
+              {s.name}
+              {on && !readOnly && wb.sheets.length > 1 && <button type="button" aria-label={`Delete ${s.name}`} title="Delete sheet" onClick={ev => { ev.stopPropagation(); removeSheet(s.id); }} style={{ border: 'none', background: 'transparent', color: '#9A8FAA', cursor: 'pointer', fontSize: 12, padding: 0 }}>×</button>}
+            </span>
+          );
+        })}
+        <span style={{ flex: 1 }} />
+        <SelectionStats engine={engine} sheetIndex={sheetIndex} sel={sel} />
+      </div>
+    </div>
+  );
+};
+
+/** Sum / average / count of the selection, like Excel's status bar. */
+const SelectionStats: React.FC<{ engine: ReturnType<typeof engineFor>; sheetIndex: number; sel: Selection }> = ({ engine, sheetIndex, sel }) => {
+  let sum = 0, count = 0, nums = 0, cells = 0;
+  outer: for (const r of sel.ranges) {
+    for (let row = r.r1; row <= r.r2; row++) for (let col = r.c1; col <= r.c2; col++) {
+      if (++cells > 200_000) break outer;
+      const v = engine.getValue(sheetIndex, row, col);
+      if (v === null || v === undefined || v === '') continue;
+      count++;
+      if (typeof v === 'number') { sum += v; nums++; }
+    }
+  }
+  if (count < 2) return null;
+  const f = (n: number) => numberToText(Math.round(n * 1e10) / 1e10);
+  return (
+    <span data-testid="tela-wb-stats" style={{ color: '#5E5470', fontSize: 11.5, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+      {nums > 0 && <>Sum {f(sum)} · Average {f(sum / nums)} · </>}Count {count}
+    </span>
+  );
+};
+
+export default TelaWorkbook;

@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true, "skipLibCheck": true, "incremental": false },
+  "include": [
+    "components/tela/TelaWorkbook.tsx",
+    "components/tela/grid/*.ts",
+    "labs/tela-grid/main.tsx"
+  ]
+}

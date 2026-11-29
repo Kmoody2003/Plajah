@@ -448,6 +448,19 @@ So building M1, M2, L1 and L2 *is* building Compute. The roadmap below runs it a
 
 ## 12. Phased roadmap
 
+**S1 status (2026-11-29): first slice built, not shipped.** `components/tela/TelaWorkbook.tsx` mounts the canvas grid kit on the workbook engine, and `renderDevice` now uses it for Grid devices (live-doc overlays keep the light table). Each edit is one `GRID_WORKBOOK` op, so Tela's document undo/redo covers it. Built so far:
+- formula bar with reference colouring, function autocomplete and argument hints; click-to-insert references
+- multi-range selection, Excel keyboard navigation, fill handle, column resize, frozen panes
+- clipboard (Excel and Sheets HTML), sheet tabs (add, rename, delete), and a status bar with sum, average and count
+- toolbar: bold, italic, underline, strike, text and fill colour, align, wrap, merge, number formats, freeze, insert/delete rows and columns, Export .xlsx
+- `.xlsx` import in TelaView now goes through the engine (all sheets, formulas, styles) in one Grid
+
+Verified in `tela-grid-lab.html` (port 3306). Still to do in S1:
+- header filter/sort menus, find/replace dialog, Name Manager, data-validation dropdowns, conditional-format panel
+- row resize, right-click menu, drag-select autoscroll
+- borders and font-size controls
+- checking it on the Tela canvas inside the full app
+
 There are three tracks after the shared foundation. Estimates are for one strong engineer per track. With two or three engineers, tracks A, M and L run in parallel after S2.
 
 | Phase | Scope | Exit test | Est. |

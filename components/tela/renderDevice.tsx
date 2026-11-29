@@ -11,6 +11,7 @@ import type { TelaBaseLite, TelaFormulaContext } from './TelaGrid';
 import TelaWriter, { type TelaWriterSelection } from './TelaWriter';
 import { writerCoalesce } from './writer/writerModel';
 import TelaGrid from './TelaGrid';
+import TelaWorkbook from './TelaWorkbook';
 import TelaBase from './TelaBase';
 import TelaForm from './TelaForm';
 import TelaVector from './TelaVector';
@@ -163,6 +164,19 @@ export function renderDevice(device: TelaDevice, ctx: RenderDeviceCtx, readOnly 
   }
   if (device.type === 'FIGURE') return <FigureBlock key={device.id} f={device.figure} />;
   if (device.type === 'MEDIA') return <TelaMedia key={device.id} device={device} readOnly={readOnly}/>;
+  // Grid: the full workbook UI (canvas grid, formula bar, sheet tabs, toolbar). Live-doc overlays keep
+  // the light table view, which reads better at overlay scale.
+  if (!overlay) {
+    return (
+      <TelaWorkbook
+        key={device.id}
+        device={device}
+        readOnly={readOnly}
+        formulaContext={formulaContext}
+        onWorkbook={(workbook, c) => dispatchOp({ type: 'GRID_WORKBOOK', deviceId: device.id, workbook, cells: c.cells, rows: c.rows, cols: c.cols, label: c.label })}
+      />
+    );
+  }
   return (
     <TelaGrid
       key={device.id}

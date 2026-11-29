@@ -1,0 +1,100 @@
+// Tela workbook lab: the Grid device's full workbook UI on a sample workbook, no sign-in, no Firebase.
+//   npx vite --config tela-grid-lab.vite.config.mjs  ->  http://127.0.0.1:3306/tela-grid-lab.html
+// The lab keeps its own undo stack of workbooks, the way the Tela canvas keeps document history.
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import TelaWorkbook, { type WorkbookCommit } from '../../components/tela/TelaWorkbook';
+import type { TelaGridDevice } from '../../types';
+import {
+  addConditionalFormat, addSheet, createWorkbook, importXlsx, renameSheet, setCellInputs, setNumberFormat, setStyle, freezePanes, type Workbook,
+} from '../../services/tela/sheet';
+
+function sampleWorkbook(): Workbook {
+  let wb = createWorkbook();
+  const s1 = wb.sheets[0].id;
+  wb = renameSheet(wb, s1, 'Budget').workbook;
+  wb = setCellInputs(wb, s1, [
+    ['A1', 'Ministry budget 2027'],
+    ['A3', 'Line'], ['B3', 'Q1'], ['C3', 'Q2'], ['D3', 'Q3'], ['E3', 'Q4'], ['F3', 'Total'], ['G3', 'Share'],
+    ['A4', 'Outreach'], ['B4', '1200'], ['C4', '1350'], ['D4', '1100'], ['E4', '1800'],
+    ['A5', 'Youth'], ['B5', '800'], ['C5', '950'], ['D5', '1400'], ['E5', '900'],
+    ['A6', 'Music'], ['B6', '600'], ['C6', '640'], ['D6', '700'], ['E6', '1200'],
+    ['A7', 'Facilities'], ['B7', '3100'], ['C7', '2900'], ['D7', '3300'], ['E7', '3500'],
+    ['A8', 'Total'],
+    ['F4', '=SUM(B4:E4)'], ['F5', '=SUM(B5:E5)'], ['F6', '=SUM(B6:E6)'], ['F7', '=SUM(B7:E7)'],
+    ['B8', '=SUM(B4:B7)'], ['C8', '=SUM(C4:C7)'], ['D8', '=SUM(D4:D7)'], ['E8', '=SUM(E4:E7)'], ['F8', '=SUM(F4:F7)'],
+    ['G4', '=F4/$F$8'], ['G5', '=F5/$F$8'], ['G6', '=F6/$F$8'], ['G7', '=F7/$F$8'],
+    ['A10', 'Top lines'], ['A11', '=SORTBY(A4:A7,F4:F7,-1)'], ['B11', '=SORT(F4:F7,,-1)'],
+  ]).workbook;
+  wb = setStyle(wb, s1, ['A1'], { font: { bold: true, size: 14, color: '#5A007F' } }).workbook;
+  wb = setStyle(wb, s1, ['A3:G3', 'A8:G8'], { font: { bold: true }, fill: { color: '#F1E8F8' } }).workbook;
+  wb = setNumberFormat(wb, s1, ['B4:F8', 'B11:B14'], '$#,##0').workbook;
+  wb = setNumberFormat(wb, s1, ['G4:G7'], '0.0%').workbook;
+  wb = addConditionalFormat(wb, s1, { ranges: 'F4:F7', rule: { type: 'dataBar', cfvo: [{ type: 'min' }, { type: 'max' }], color: '#9B5DE5' } }).workbook;
+  wb = addConditionalFormat(wb, s1, { ranges: 'G4:G7', rule: { type: 'colorScale', cfvo: [{ type: 'min' }, { type: 'max' }], colors: ['#FFFFFF', '#C9A3E6'] } }).workbook;
+  wb = freezePanes(wb, s1, 3, 1).workbook;
+  const out = addSheet(wb, 'Math');
+  wb = out.workbook;
+  const s2 = wb.sheets[1].id;
+  wb = setCellInputs(wb, s2, [
+    ['A1', 'x'], ['B1', 'sin(x)'], ['C1', 'Matrix'], ['D1', ''],
+    ['A2', '=SEQUENCE(12,1,0,PI()/6)'], ['B2', '=SIN(A2#)'],
+    ['C2', '2'], ['D2', '1'], ['C3', '1'], ['D3', '3'],
+    ['C5', 'Inverse'], ['C6', '=MINVERSE(C2:D3)'],
+    ['F1', 'LAMBDA'], ['F2', '=LET(sq,LAMBDA(n,n*n),MAP(SEQUENCE(5),sq))'],
+  ]).workbook;
+  return { ...wb, activeSheet: s1 };
+}
+
+const Lab: React.FC = () => {
+  const [device, setDevice] = useState<TelaGridDevice>(() => ({ id: 'lab_grid', type: 'GRID', rows: 20, cols: 10, cells: {}, workbook: sampleWorkbook() }));
+  const past = useRef<Workbook[]>([]); const future = useRef<Workbook[]>([]);
+  const [log, setLog] = useState<string[]>([]);
+
+  const onWorkbook = useCallback((wb: Workbook, c: WorkbookCommit) => {
+    setDevice(d => { past.current.push(d.workbook!); future.current = []; return { ...d, workbook: wb, cells: c.cells, rows: c.rows, cols: c.cols }; });
+    setLog(l => [`${c.label} · legacy cells ${Object.keys(c.cells).length}`, ...l].slice(0, 8));
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const k = e.key.toLowerCase();
+      if ((k !== 'z' && k !== 'y') || (e.target as HTMLElement)?.closest?.('[data-tela-undo="native"]')) return;
+      e.preventDefault();
+      const redo = k === 'y' || e.shiftKey;
+      setDevice(d => {
+        const from = redo ? future.current : past.current, to = redo ? past.current : future.current;
+        const wb = from.pop(); if (!wb) return d;
+        to.push(d.workbook!);
+        return { ...d, workbook: wb };
+      });
+      setLog(l => [redo ? 'Redo' : 'Undo', ...l].slice(0, 8));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const onFile = async (f: File) => {
+    const { workbook, warnings } = importXlsx(new Uint8Array(await f.arrayBuffer()));
+    past.current.push(device.workbook!);
+    setDevice(d => ({ ...d, workbook }));
+    setLog(l => [`Imported ${f.name}: ${workbook.sheets.length} sheet(s), ${warnings.length} warning(s)`, ...l].slice(0, 8));
+  };
+
+  return (
+    <div style={{ display: 'grid', gridTemplateRows: 'auto 1fr auto', height: '100vh', fontFamily: 'Inter, Segoe UI, system-ui, sans-serif', background: '#EFEAF4' }}>
+      <header style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '8px 14px' }}>
+        <strong style={{ color: '#3B2252' }}>Tela workbook lab</strong>
+        <label style={{ fontSize: 12 }}>Open .xlsx <input data-testid="lab-xlsx" type="file" accept=".xlsx,.xlsm" onChange={e => { const f = e.target.files?.[0]; if (f) void onFile(f); }} /></label>
+        <span style={{ fontSize: 12, color: '#6E6480' }}>Ctrl+Z / Ctrl+Y undo and redo workbook edits.</span>
+      </header>
+      <main style={{ margin: '0 14px', border: '1px solid #D8CFE3', borderRadius: 10, overflow: 'hidden', background: '#fff', minHeight: 0 }}>
+        <TelaWorkbook device={device} onWorkbook={onWorkbook} />
+      </main>
+      <footer data-testid="lab-log" style={{ padding: '6px 14px', fontSize: 11.5, color: '#5E5470', fontFamily: 'ui-monospace, Consolas, monospace' }}>{log.join('  |  ') || 'No edits yet.'}</footer>
+    </div>
+  );
+};
+
+createRoot(document.getElementById('root')!).render(<Lab />);

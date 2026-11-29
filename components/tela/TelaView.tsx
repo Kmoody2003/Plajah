@@ -81,6 +81,8 @@ import { storyFromBlocks } from '../../services/text/document';
 import { useAriaSurface } from '../../services/aria/useAriaSurface';
 import { normalizeDesignReferenceStudy, studyToTelaTemplate } from '../../services/aria/designReferenceStudy';
 import TelaGrid, { cellKey, type TelaBaseLite, type TelaFormulaContext } from './TelaGrid';
+import { importXlsx as importXlsxWorkbook } from '../../services/tela/sheet';
+import { engineFor as gridEngineFor, legacyView as gridLegacyView } from './grid/runtime';
 import TelaBase from './TelaBase';
 import TelaForm from './TelaForm';
 import TelaVector, { TelaVectorObjectProps, objBounds, type VectorTool } from './TelaVector';
@@ -3118,6 +3120,22 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         // Excel (.xls/.xlsx/.xlsm/.xlsb), OpenDocument .ods and Apple .numbers: one Grid per sheet.
         const base = file.name.replace(/\.[^.]+$/, '');
         const buf = await file.arrayBuffer();
+        // .xlsx / .xlsm: the sheet engine's own reader keeps the whole workbook in ONE Grid —
+        // every sheet as a tab, with formulas, styles, merges, freeze panes, names, tables, CF and DV.
+        if (ext === 'xlsx' || ext === 'xlsm') {
+          try {
+            const { workbook } = importXlsxWorkbook(new Uint8Array(buf));
+            if (workbook.sheets.length) {
+              const draft: TelaGridDevice = { id: uid('dev'), type: 'GRID', rows: 1, cols: 1, cells: {}, workbook };
+              const lv = gridLegacyView(gridEngineFor(draft), workbook);
+              addFrame('BOARD', 'FREE', { ...draft, cells: lv.cells, rows: lv.rows, cols: lv.cols }, base);
+              setShowHome(false);
+              return;
+            }
+          } catch (error) {
+            console.warn('[tela] workbook import fell back to the values-only reader', error);
+          }
+        }
         let sheets: ImportedSheet[];
         let truncated = false;
         try {
