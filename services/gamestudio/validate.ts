@@ -87,6 +87,7 @@ export function validateProject(input: unknown): Validation {
         const bad = Object.entries(t.heights).find(([k, v]) => !/^-?\d+,-?\d+$/.test(k) || !Number.isFinite(v as number));
         if (bad) err(`${at}.terrain.heights`, `Bad sculpt point "${bad[0]}".`);
       }
+      if (t?.ground !== undefined && (!isObj(t.ground) || Object.values(t.ground).some(v => !Number.isFinite(v as number)))) err(`${at}.terrain.ground`, 'Ground under the sculpt must be numbers.');
     }
     (Array.isArray(l.instances) ? l.instances : []).forEach((n, j) => {
       const np = `${at}.instances[${j}]`;

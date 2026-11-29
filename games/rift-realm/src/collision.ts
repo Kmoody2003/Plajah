@@ -158,6 +158,25 @@ export class CollisionWorld {
     return best;
   }
 
+  /**
+   * The floor under (x, z): the first upward-facing surface within `maxDrop` below `fromY` (a slab's underside or a
+   * wall's edge isn't one). The Studio's terrain sculpt raises hills on this.
+   */
+  floorAt(x: number, z: number, fromY: number, maxDrop = 80): number | null {
+    let best: number | null = null;
+    if (this.bvh) {
+      let near = Infinity;
+      for (const hit of this.bvh.raycast(new THREE.Ray(new THREE.Vector3(x, fromY, z), new THREE.Vector3(0, -1, 0)), THREE.DoubleSide)) {
+        if (hit.distance <= maxDrop && hit.distance < near && (hit.face?.normal.y ?? 1) > 0.3) { near = hit.distance; best = hit.point.y; }
+      }
+    }
+    if (this.terrain) {
+      const h = this.terrain.heightAt(x, z, fromY);
+      if (h <= fromY + 0.05 && fromY - h <= maxDrop && (best === null || h > best)) best = h;
+    }
+    return best;
+  }
+
   rayDistance(origin: THREE.Vector3, dir: THREE.Vector3, max: number): number {
     let d = max;
     if (this.bvh) {

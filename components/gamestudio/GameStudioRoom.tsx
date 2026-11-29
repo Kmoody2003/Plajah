@@ -286,7 +286,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
         const t = (history.project.levels.find(l => l.id === lvl.id)!.paths ?? []).find(x => x.id === msg.pathId);
         if (t && msg.points.length >= 2) apply({ op: 'putPath', levelId: lvl.id, path: { ...t, points: msg.points, closed: t.closed && msg.points.length >= 3 } });
       } else if (msg.type === 'sculpted') {
-        const op = sculptOp(history.project.levels.find(l => l.id === lvl.id)!, msg.set, msg.tool);
+        const op = sculptOp(history.project.levels.find(l => l.id === lvl.id)!, { set: msg.set, ground: msg.ground ?? {} }, msg.tool);
         if (op) apply(op);
       } else if (msg.type === 'scattered') {
         const cur = history.project.levels.find(l => l.id === lvl.id)!;

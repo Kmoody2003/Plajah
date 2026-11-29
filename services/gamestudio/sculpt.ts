@@ -22,7 +22,9 @@ export const MAX_RAISE = 40;
 /** Most sculpted points a level can hold (about 300 m × 300 m of hills). */
 export const MAX_POINTS = 90000;
 /** Metres a dab at full strength moves the centre of the brush. */
-const RATE = 0.6;
+const RATE = 0.25;
+/** How far above its neighbour a point's ground can be (1 m apart) and still count as the same ground. */
+const STEP = 1.5;
 
 export const clampSculpt = (b: SculptBrush): SculptBrush => ({
   tool: SCULPT_TOOLS.includes(b.tool) ? b.tool : 'raise',
@@ -48,33 +50,58 @@ export class SculptStroke {
   readonly heights: Map<string, number>;
   private readonly before: Record<string, number>;
   private readonly base = new Map<string, number | null>();
+  private readonly known: Record<string, number>;
   readonly touched = new Set<string>();
   /** Flatten: the height the stroke levels to (where it started). */
   flatTo: number | null = null;
   constructor(terrain: LevelTerrain | undefined, private brush: SculptBrush, private baseAt: BaseAt, readonly cell = terrain?.cell ?? TERRAIN_CELL) {
     this.before = terrain?.heights ?? {};
     this.heights = new Map(Object.entries(this.before));
+    this.known = terrain?.ground ?? {};
+    for (const [k, g] of Object.entries(this.known)) this.base.set(k, g);
   }
 
-  /** The level's own ground at a point (cached). */
+  /**
+   * The level's own ground at a point (remembered). New points are searched for from a little above the ground the
+   * brush stands on, never from the top of a hill: from up there the search finds treetops and roofs instead.
+   */
   groundAt(i: number, j: number, fromY: number): number | null {
     const k = key(i, j);
     if (this.base.has(k)) return this.base.get(k)!;
-    const y = this.baseAt(i, j, Math.max(fromY, this.heights.get(k) ?? -Infinity) + 0.5);
+    const y = this.baseAt(i, j, fromY);
     this.base.set(k, y);
     return y;
   }
+
+  /** The ground at a point if already found (no search). */
+  knownGround(k: string): number | null | undefined { return this.base.get(k); }
 
   /** Surface height at a point: sculpted height, or the ground. */
   surface(i: number, j: number, fromY: number): number | null {
     return this.heights.get(key(i, j)) ?? this.groundAt(i, j, fromY);
   }
 
-  /** One dab at (x, z); `y` is the height the cursor hit (where to look for the ground from). */
-  dab(x: number, z: number, y: number): string[] {
+  /**
+   * One dab at (x, z). `groundY` is the level's own ground under the cursor (not the top of a hill); where the
+   * centre's ground is already known, that is used instead.
+   */
+  dab(x: number, z: number, groundY: number): string[] {
     const { tool, radius, strength } = this.brush;
     const c = this.cell, r = radius;
+    const y = this.base.get(key(Math.round(x / c), Math.round(z / c))) ?? groundY;
     const i0 = Math.ceil((x - r) / c), i1 = Math.floor((x + r) / c), j0 = Math.ceil((z - r) / c), j1 = Math.floor((z + r) / c);
+    // Find the ground under the brush (and one point past it: a hill's edge comes down onto it), walking out from
+    // the centre: each point is searched for from a little above its neighbours' ground. Gentle slopes are followed;
+    // a wall or a rock is too tall a step, so the search starts inside it and finds the floor beside it instead.
+    const ring: Array<[number, number, number]> = [];
+    for (let j = j0 - 1; j <= j1 + 1; j++) for (let i = i0 - 1; i <= i1 + 1; i++) ring.push([i, j, Math.hypot(i * c - x, j * c - z)]);
+    ring.sort((a, b) => a[2] - b[2]);
+    for (const [i, j] of ring) {
+      if (this.base.has(key(i, j))) continue;
+      let from = Infinity;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const g = this.base.get(key(i + di, j + dj)); if (g !== null && g !== undefined && g < from) from = g; }
+      this.groundAt(i, j, (from === Infinity ? y : from) + STEP);
+    }
     if (tool === 'flatten' && this.flatTo === null) {
       this.flatTo = this.surface(Math.round(x / c), Math.round(z / c), y + 3) ?? y;
     }
@@ -111,23 +138,37 @@ export class SculptStroke {
     return out;
   }
 
-  /** What the stroke changed: new heights by point, null where a point went back to the level's ground. */
-  changes(): Record<string, number | null> {
+  /**
+   * What the stroke changed: new heights by point (null where a point went back to the level's ground), and the
+   * level's ground under the sculpted points and around them that wasn't known before (so Play needn't search).
+   */
+  changes(): SculptChanges {
     const set: Record<string, number | null> = {};
     for (const k of this.touched) {
       const now = this.heights.get(k) ?? null, was = k in this.before ? this.before[k] : null;
       if (now !== was) set[k] = now;
     }
-    return set;
+    const ground: Record<string, number> = {};
+    for (const k of Object.keys(set)) {
+      if (set[k] === null) continue;
+      const [i, j] = parseKey(k);
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        const n = key(i + di, j + dj), g = this.base.get(n);
+        if (g !== null && g !== undefined && !(n in this.known)) ground[n] = cm(g);
+      }
+    }
+    return { set, ground };
   }
 }
 
+export interface SculptChanges { set: Record<string, number | null>; ground: Record<string, number> }
+
 /** A stroke's changes as one undoable step, or null if it changed nothing. */
-export function sculptOp(level: GameLevel, set: Record<string, number | null>, tool: SculptTool): Op | null {
-  const n = Object.keys(set).length;
+export function sculptOp(level: GameLevel, changes: SculptChanges, tool: SculptTool): Op | null {
+  const n = Object.keys(changes.set).length;
   if (!n) return null;
   const word = tool === 'raise' ? 'Raised' : tool === 'lower' ? 'Lowered' : tool === 'smooth' ? 'Smoothed' : 'Flattened';
-  return { op: 'sculpt', levelId: level.id, set, label: `${word} ground (${n} m²)` };
+  return { op: 'sculpt', levelId: level.id, set: changes.set, ...(Object.keys(changes.ground).length ? { ground: changes.ground } : {}), label: `${word} ground (${n} m²)` };
 }
 
 /** Put every sculpted point back to the level's own ground. */

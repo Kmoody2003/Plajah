@@ -23,10 +23,11 @@ test('raising builds a mound above the ground, highest in the middle', () => {
   const s = new SculptStroke(undefined, raise, flat);
   for (let n = 0; n < 5; n++) s.dab(0, 0, 2);
   const mid = s.heights.get('0,0')!, side = s.heights.get('2,0')!;
-  assert.ok(mid > 4.5 && mid <= 5.01, `mid ${mid}`);
+  assert.ok(mid > 3.2 && mid < 3.3, `mid ${mid}`);
   assert.ok(side > 2 && side < mid);
   assert.ok(!s.heights.has('4,0'), 'nothing at the rim');
-  const set = s.changes();
+  const { set, ground } = s.changes();
+  assert.ok(Object.keys(ground).length > Object.keys(set).length, 'the ground under the hill and round its edge is kept');
   assert.ok(Object.keys(set).length > 20 && Object.values(set).every(v => typeof v === 'number'));
 });
 
@@ -38,7 +39,7 @@ test('a hill never rises past the limit, and lowering stops at the level ground'
   const low = new SculptStroke(t, { tool: 'lower', radius: 3, strength: 1 }, flat);
   for (let n = 0; n < 10; n++) low.dab(0, 0, 3);
   assert.equal(low.heights.size, 0, 'all back to the ground');
-  assert.deepEqual(low.changes(), { '0,0': null, '1,0': null });
+  assert.deepEqual(low.changes().set, { '0,0': null, '1,0': null });
 });
 
 test('flatten levels to where the stroke started; smooth softens a spike', () => {
@@ -71,8 +72,32 @@ test('a stroke is one undoable step, clearing is another, and the project stays 
   assert.equal(applyOp(p, r.inverse).project.levels[0].terrain, undefined, 'undo takes it all away');
   const clear = clearSculptOp(p.levels[0])!;
   assert.equal(applyOp(p, clear).project.levels[0].terrain, undefined);
-  assert.equal(sculptOp(p.levels[0], {}, 'raise'), null);
+  assert.equal(sculptOp(p.levels[0], { set: {}, ground: {} }, 'raise'), null);
+  assert.ok(p.levels[0].terrain!.ground!['0,0'] === 2, 'ground saved with the level');
   const bad = project();
   (bad.levels[0] as any).terrain = { cell: 1, heights: { 'x,y': 3 } };
   assert.ok(!validateProject(bad).ok);
+});
+
+test('ground is searched for from the ground under the brush, not the hilltop (no treetop spires)', () => {
+  // ground at 0, a tree canopy at 12 m over x >= 3: searching from above 12 m would land on the canopy
+  const levelGround = (i: number, _j: number, fromY: number) => (i >= 3 && fromY > 12 ? 12 : 0);
+  const s = new SculptStroke(undefined, { tool: 'raise', radius: 6, strength: 1 }, levelGround);
+  for (let n = 0; n < 60; n++) s.dab(0, 0, 0); // a tall hill in the middle
+  assert.ok(s.heights.get('0,0')! > 12);
+  for (let n = 0; n < 3; n++) s.dab(3, 0, s.heights.get('3,0')!); // the cursor now sits on the hill
+  assert.ok(s.heights.get('5,0')! < s.heights.get('0,0')!, 'the far side still slopes down');
+  assert.equal(s.knownGround('5,0'), 0, 'ground under the canopy is the floor');
+});
+
+test('a hill next to a wall finds the floor beside it, not the top of the wall', () => {
+  // floor at 0; a wall 7 m tall along x = 3 (searching from inside it finds the floor under it)
+  const s = new SculptStroke(undefined, { tool: 'raise', radius: 5, strength: 1 }, (i, _j, fromY) => (i === 3 && fromY > 7 ? 7 : 0));
+  s.dab(0, 0, 0);
+  assert.equal(s.knownGround('3,0'), 0);
+  assert.ok(s.heights.get('3,0')! < 1, 'no spike up the wall');
+  // a slope is followed: ground rising 1 m per metre
+  const slope = new SculptStroke(undefined, { tool: 'raise', radius: 6, strength: 1 }, (i, _j, fromY) => (i <= fromY ? i : null));
+  slope.dab(0, 0, 0);
+  assert.equal(slope.knownGround('5,0'), 5);
 });

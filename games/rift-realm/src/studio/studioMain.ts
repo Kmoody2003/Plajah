@@ -359,13 +359,17 @@ async function boot() {
   /** The level's own ground at a grid point (no pieces, paths or sculpt), cached: it never changes. */
   const baseAt = (i: number, j: number, fromY: number): number | null => {
     const k = `${i},${j}`;
+    const saved = project.terrain?.ground?.[k];
+    if (saved !== undefined) return saved;
     if (baseCache.has(k)) return baseCache.get(k)!;
     baseWorld ??= levelGround(level.group);
     const c = project.terrain?.cell ?? TERRAIN_CELL;
-    const y = baseWorld.groundAt(i * c, j * c, fromY + 0.5, 80);
+    const y = baseWorld.floorAt(i * c, j * c, fromY, 80);
     baseCache.set(k, y);
     return y;
   };
+  /** The level's ground under a sculpted point, if already found (saved with the level, or by this stroke). */
+  const groundOf = (k: string): number | null | undefined => project.terrain?.ground?.[k] ?? sStroke?.s.knownGround(k) ?? baseCache.get(k);
   let sculptMat: THREE.Material | null = null;
   let terrainShown: unknown = undefined;
   /** While a stroke runs (and until the Studio sends the level back), the hills are drawn from these heights. */
@@ -378,9 +382,9 @@ async function boot() {
     if (!sculptMat) {
       const [k0, h0] = heights instanceof Map ? heights.entries().next().value! : Object.entries(heights)[0];
       const [i0, j0] = k0.split(',').map(Number);
-      sculptMat = groundMaterialAt(level.group, i0 * cell, j0 * cell, h0 + 0.5);
+      sculptMat = groundMaterialAt(level.group, i0 * cell, j0 * cell, (groundOf(k0) ?? h0) + 0.5);
     }
-    const mesh = buildSculptMesh(heights, cell, baseAt, sculptMat);
+    const mesh = buildSculptMesh(heights, cell, groundOf, baseAt, sculptMat);
     if (mesh) { mesh.userData.collide = true; sculptRoot.add(mesh); }
   }
   /** Draw the level's sculpted ground if it changed; true if it did (collision then needs rebuilding). */
@@ -689,6 +693,7 @@ async function boot() {
   function sculptDab(p: THREE.Vector3) {
     if (!sStroke) return;
     sStroke.last = p.clone();
+    // over a hill the stroke already knows the ground under it; elsewhere the cursor is on the ground
     if (sStroke.s.dab(p.x, p.z, p.y).length) { terrainOverride = sStroke.s.heights; showTerrain(sStroke.s.heights); }
     statusEl.textContent = `${SCULPT_INFO[sStroke.tool].name} · ${sStroke.s.touched.size} m² changed in this stroke`;
   }
@@ -701,7 +706,7 @@ async function boot() {
     try { renderer.domElement.setPointerCapture(e.pointerId); } catch { /* no live pointer */ }
     sculptDab(p);
     // holding still keeps raising (or lowering) where the cursor is
-    sStroke.timer = window.setInterval(() => { if (sStroke?.at && sStroke.tool !== 'flatten') sculptDab(sStroke.at); }, 80);
+    sStroke.timer = window.setInterval(() => { if (sStroke?.at && sStroke.tool !== 'flatten') sculptDab(sStroke.at); }, 120);
   }
   function moveSculpt() {
     const p = groundPoint();
@@ -716,9 +721,10 @@ async function boot() {
     clearInterval(st.timer);
     controls.enabled = true;
     try { renderer.domElement.releasePointerCapture(e.pointerId); } catch { /* already released */ }
-    const set = st.s.changes();
+    const { set, ground } = st.s.changes();
+    for (const [k, g] of Object.entries(ground)) baseCache.set(k, g);
     if (Object.keys(set).length) {
-      post({ type: 'sculpted', tool: st.tool, set });
+      post({ type: 'sculpted', tool: st.tool, set, ground });
       // keep showing the stroke until the Studio sends the level back; put it back if it never does
       setTimeout(() => { if (terrainOverride === st.s.heights) { terrainOverride = null; terrainShown = undefined; redraw(); } }, 1500);
     } else { terrainOverride = null; terrainShown = undefined; }
@@ -805,7 +811,7 @@ async function boot() {
       acc = 0; frames = 0; ms = 0;
     }
   });
-  (window as any).riftStudio = { defaults: () => defaults, project: () => project, select, props: () => [...built.keys()], scene, camera };
+  (window as any).riftStudio = { defaults: () => defaults, project: () => project, select, props: () => [...built.keys()], scene, camera, controls };
 }
 
 const SCULPT_RING: Record<SculptBrush['tool'], number> = { raise: 0x4ade80, lower: 0xf97316, smooth: 0x38bdf8, flatten: 0xfacc15 };

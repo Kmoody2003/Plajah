@@ -26,7 +26,7 @@ export type Op =
   | { op: 'putPath'; levelId: string; path: LevelPath }
   | { op: 'removePath'; levelId: string; pathId: string }
   /** Sculpted ground: new surface heights by grid point; null puts a point back to the level's own ground. */
-  | { op: 'sculpt'; levelId: string; set: Record<string, number | null>; label?: string }
+  | { op: 'sculpt'; levelId: string; set: Record<string, number | null>; ground?: Record<string, number>; label?: string }
   | { op: 'putInstance'; levelId: string; instance: Instance }
   | { op: 'removeInstance'; levelId: string; instanceId: string }
   | { op: 'putRule'; levelId: string; rule: Rule }
@@ -166,7 +166,9 @@ export function applyOp(p: GameProject, o: Op): Applied {
         back[k] = k in was ? was[k] : null;
         if (v === null) delete heights[k]; else heights[k] = v;
       }
-      const terrain = Object.keys(heights).length ? { cell: l.terrain?.cell ?? 1, heights } : undefined;
+      // the ground found under the points is kept (it doesn't change), so undo and redo needn't find it again
+      const ground = { ...(l.terrain?.ground ?? {}), ...(o.ground ?? {}) };
+      const terrain = Object.keys(heights).length ? { cell: l.terrain?.cell ?? 1, heights, ...(Object.keys(ground).length ? { ground } : {}) } : undefined;
       return { project: withLevel(p, o.levelId, x => ({ ...x, terrain })), inverse: { op: 'sculpt', levelId: o.levelId, set: back, label: o.label } };
     }
     case 'putInstance': {

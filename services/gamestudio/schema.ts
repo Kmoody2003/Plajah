@@ -111,10 +111,14 @@ export interface GameLevel {
 /**
  * Sculpted ground. A grid of points `cell` metres apart from the world origin; `heights` holds the height of the
  * sculpted surface at each point that rises above the level's own ground (key "i,j" = x i·cell, z j·cell).
- * Points not listed are the level's ground as built. Absolute heights, so Play finds the ground under each point
- * by searching down from it.
+ * Points not listed are the level's ground as built.
  */
-export interface LevelTerrain { cell: number; heights: Record<string, number> }
+export interface LevelTerrain {
+  cell: number;
+  heights: Record<string, number>;
+  /** The level's own ground under the sculpted points and the ring around them, as found while sculpting. */
+  ground?: Record<string, number>;
+}
 
 export interface AssetRef {
   id: string;

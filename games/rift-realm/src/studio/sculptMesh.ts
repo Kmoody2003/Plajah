@@ -64,14 +64,22 @@ export function groundMaterialAt(group: THREE.Object3D, x: number, z: number, fr
   const hits = rc.intersectObjects(meshes, false);
   const m = hits[0]?.object as THREE.Mesh | undefined;
   const mat = m && ((Array.isArray(m.material) ? m.material[0] : m.material) as THREE.Material);
-  return mat ?? fallback();
+  if (!mat) return fallback();
+  // the same floor, without its glow: emissive patterns (runes, inlays) stretched up a hillside look like cracks
+  // (a fresh material from its colour and maps: cloning the level's node materials comes back blank)
+  const src = mat as THREE.MeshStandardMaterial;
+  if (!src.isMeshStandardMaterial) return mat;
+  return new THREE.MeshStandardMaterial({
+    color: src.color, map: src.map, normalMap: src.normalMap, normalScale: src.normalScale,
+    roughnessMap: src.roughnessMap, aoMap: src.aoMap, roughness: src.roughness, metalness: src.metalness,
+  });
 }
 
 /**
  * The mesh for the sculpted points: every grid cell touching a raised point, the raised points at their height and
  * the ring around them just under the ground. Returns null if nothing is sculpted.
  */
-export function buildSculptMesh(heights: Map<string, number> | Record<string, number>, cell: number, baseAt: BaseAt, material: THREE.Material | null): THREE.Mesh | null {
+export function buildSculptMesh(heights: Map<string, number> | Record<string, number>, cell: number, groundOf: (k: string) => number | null | undefined, baseAt: BaseAt, material: THREE.Material | null): THREE.Mesh | null {
   const H = heights instanceof Map ? heights : new Map(Object.entries(heights));
   if (!H.size) return null;
   // vertices: raised points plus their neighbours (the rim, sunk just under the ground)
@@ -83,7 +91,7 @@ export function buildSculptMesh(heights: Map<string, number> | Record<string, nu
     const h = H.get(k);
     let y: number | null;
     if (h !== undefined) y = h;
-    else { const g = baseAt(i, j, fromY); y = g === null ? null : g - SINK; }
+    else { const g = groundOf(k) ?? baseAt(i, j, fromY); y = g === null || g === undefined ? null : g - SINK; }
     if (y === null) { vert.set(k, -1); return; }
     vert.set(k, pos.length / 3);
     pos.push(i * cell, y, j * cell);
@@ -91,7 +99,9 @@ export function buildSculptMesh(heights: Map<string, number> | Record<string, nu
   };
   for (const [k, h] of H) {
     const [i, j] = parseKey(k);
-    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) addVert(i + di, j + dj, h);
+    // a ground not yet known is searched for from just above this point's ground, never from the hilltop (treetops)
+    const from = (groundOf(k) ?? h) + 3;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) addVert(i + di, j + dj, from);
   }
   // cells: any with a raised corner (each raised point's four cells)
   const idx: number[] = [];
@@ -131,11 +141,13 @@ export function addStudioTerrain(group: THREE.Object3D, terrain: LevelTerrain | 
   near.expandByScalar(cell * 2);
   near.min.y = -Infinity; near.max.y = Infinity;
   group.updateMatrixWorld(true);
-  const ground = levelGround(group, near);
-  const baseAt: BaseAt = (i, j, fromY) => ground.groundAt(i * cell, j * cell, fromY + 0.5, 80);
+  // the ground under the sculpt was saved with it; search for it only where it wasn't (older projects)
+  let ground: CollisionWorld | null = null;
+  const baseAt: BaseAt = (i, j, fromY) => (ground ??= levelGround(group, near)).floorAt(i * cell, j * cell, fromY, 80);
+  const groundOf = (k: string) => terrain.ground?.[k];
   const [k0, h0] = entries[0];
   const [i0, j0] = parseKey(k0);
-  const mesh = buildSculptMesh(terrain.heights, cell, baseAt, groundMaterialAt(group, i0 * cell, j0 * cell, h0 + 0.5));
+  const mesh = buildSculptMesh(terrain.heights, cell, groundOf, baseAt, groundMaterialAt(group, i0 * cell, j0 * cell, (groundOf(k0) ?? h0) + 0.5));
   if (!mesh) return null;
   mesh.userData.collide = true;
   group.add(mesh);

@@ -143,8 +143,8 @@ export type GameToStudio =
   | { source: typeof GAME_SOURCE; type: 'scattered'; prefab: string; points: Array<{ pos: [number, number, number]; yaw: number; scale: number }> }
   /** World: pieces rubbed out by one erase stroke. */
   | { source: typeof GAME_SOURCE; type: 'erased'; ids: string[] }
-  /** World: one sculpt stroke; new surface heights by grid point (null = back to the level's own ground). */
-  | { source: typeof GAME_SOURCE; type: 'sculpted'; tool: 'raise' | 'lower' | 'smooth' | 'flatten'; set: Record<string, number | null> }
+  /** World: one sculpt stroke; new surface heights by grid point (null = back to the level's own ground), and the level's ground found under them. */
+  | { source: typeof GAME_SOURCE; type: 'sculpted'; tool: 'raise' | 'lower' | 'smooth' | 'flatten'; set: Record<string, number | null>; ground: Record<string, number> }
   /** Play: a level rule fired (the rule player's play log). */
   | { source: typeof GAME_SOURCE; type: 'rule'; ruleId: string; sentence: string }
   /** Play: the level's rules ended it. `next` is the level a win goes on to. */
