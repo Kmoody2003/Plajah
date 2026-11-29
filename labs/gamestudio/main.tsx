@@ -16,6 +16,6 @@ const origin = { 'rift-realm': q.get('game') ?? 'http://127.0.0.1:4335', lexicon
 
 function Lab() {
   const [level, setLevel] = useState<'simple' | 'pro'>(q.has('pro') ? 'pro' : 'simple');
-  return <GameStudioRoom level={level} onLevel={setLevel} runtimeOrigin={origin}/>;
+  return <GameStudioRoom level={level} onLevel={setLevel} runtimeOrigin={origin} admin/>;
 }
 createRoot(document.getElementById('root')!).render(<Lab/>);

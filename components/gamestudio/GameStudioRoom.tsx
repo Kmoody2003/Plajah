@@ -33,6 +33,8 @@ export interface GameStudioRoomProps {
   runtimeOrigin?: string | Record<string, string>;
   /** Cloud autosave (default on; labs without sign-in can turn it off). */
   cloud?: boolean;
+  /** Platform admin: sees the first-party starters. Everyone else gets only the user templates (Kith Kart). */
+  admin?: boolean;
 }
 
 export const GAME_CLOUD_KIND = 'game';
@@ -46,9 +48,10 @@ const projKey = (id: string) => `plajah.gamestudio.project:${id}`;
 type Send = (msg: StudioToGame extends infer M ? (M extends StudioToGame ? Omit<M, 'source'> : never) : never) => void;
 
 /** Games a new project can start from: an empty project on a runtime, or a full starter project (first-party games, dogfood rule). */
-const STARTERS: { id: string; name: string; make: () => GameProject }[] = [
-  { id: 'rift-realm', name: 'Vesselbound (arena shooter)', make: () => newProjectFor('rift-realm') },
-  { id: 'lexicon', name: 'Lexicon: The Unwriting (adventure)', make: () => ({ ...lexiconProject(), id: `game_${Date.now().toString(36)}` }) },
+/** `firstParty` starters stay locked to first-party development (admins only); users get only the Kith Kart template. */
+const STARTERS: { id: string; name: string; firstParty?: boolean; make: () => GameProject }[] = [
+  { id: 'rift-realm', name: 'Vesselbound (arena shooter)', firstParty: true, make: () => newProjectFor('rift-realm') },
+  { id: 'lexicon', name: 'Lexicon: The Unwriting (adventure)', firstParty: true, make: () => ({ ...lexiconProject(), id: `game_${Date.now().toString(36)}` }) },
 ];
 
 function loadLast(): GameProject | null {
@@ -65,7 +68,8 @@ function useHistory(h: History) {
   return useSyncExternalStore(useCallback(fn => h.subscribe(fn), [h]), () => h.project);
 }
 
-export default function GameStudioRoom({ level = 'simple', onLevel, onClose, initialProject, runtimeOrigin, cloud = true }: GameStudioRoomProps) {
+export default function GameStudioRoom({ level = 'simple', onLevel, onClose, initialProject, runtimeOrigin, cloud = true, admin = false }: GameStudioRoomProps) {
+  const starters = admin ? STARTERS : STARTERS.filter(s => !s.firstParty);
   const history = useMemo(() => new History(withRuntimeLevels(initialProject ?? loadLast() ?? newProjectFor('rift-realm'))), [initialProject]);
   const project = useHistory(history);
   const [levelId, setLevelId] = useState(project.startLevel);
@@ -265,10 +269,10 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
     <div className="flex items-center gap-2 px-3 h-12 shrink-0" style={{ background: C.bar, borderBottom: `1px solid ${C.line}` }}>
       <Gamepad2 size={18} style={{ color: C.accent }}/>
       <input aria-label="Project name" value={project.name} onChange={e => { if (e.target.value.trim()) apply({ op: 'setProjectName', name: e.target.value }); }} className="bg-transparent text-[14px] font-bold outline-none w-[170px] px-1 rounded" data-testid="gs-name"/>
-      <select aria-label="Start a new game from" value="" onChange={e => { const s = STARTERS.find(x => x.id === e.target.value); if (!s) return; const p = withRuntimeLevels(s.make()); history.reset(p); setLevelId(p.startLevel); setSelected(null); setNotice(`New game from ${s.name}.`); }}
+      <select aria-label="Start a new game from" value="" onChange={e => { const s = starters.find(x => x.id === e.target.value); if (!s) return; const p = withRuntimeLevels(s.make()); history.reset(p); setLevelId(p.startLevel); setSelected(null); setNotice(`New game from ${s.name}.`); }}
         className="h-8 px-2 rounded-lg text-[12px] outline-none" style={{ background: 'transparent', border: `1px solid ${C.line}`, color: C.dim }} data-testid="gs-starter">
         <option value="">Start from…</option>
-        {STARTERS.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+        {starters.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
       </select>
       {cloud && <div className="shrink-0 whitespace-nowrap"><Suspense fallback={null}><CreativeSyncPill kind={GAME_CLOUD_KIND} localId={project.id}/></Suspense></div>}
       {project.levels.length <= 5 ? <div className="flex gap-1 ml-2 min-w-0 overflow-x-auto" role="tablist" aria-label="Levels">

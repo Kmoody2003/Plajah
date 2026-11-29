@@ -408,7 +408,7 @@ export const PLAJAH_GAMES_CATALOG: PlajahGameEntry[] = [
     category: 'ADVENTURE_3D',
     categoryLabel: 'Adventure · Words & Math',
     badge: 'Plajah Original · Early Build',
-    engine: 'Three.js · Plajah playkit adventure kit · Game Studio project',
+    engine: 'Three.js · Plajah Game Studio project',
     playersLabel: '1 Player',
     duration: 'About 30 minutes for the first temple',
     accentGradient: 'from-amber-400/30 via-indigo-800/25 to-slate-950',

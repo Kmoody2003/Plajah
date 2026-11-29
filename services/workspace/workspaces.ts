@@ -18,6 +18,8 @@ export interface Workspace {
   /** Present when a room exists for it today. */
   room?: RoomId;
   status: 'live' | 'planned';
+  /** 'admin': only platform admins can open it; everyone else sees "Coming soon" (services/gamestudio/access.ts). */
+  access?: 'admin';
   /** Device kinds in focus. */
   focus: string[];
   door: Two;
@@ -72,8 +74,8 @@ export const WORKSPACES: Workspace[] = [
     door: { simple: 'Spin a real protein in 3D.', pro: 'PDB and AlphaFold structures, SBML models on our own solver.' },
     paths: [] },
   // Game Studio (docs/game-studio-unified-plan.md): the one place games are made, ours and creators'.
-  { id: 'game-studio', group: 'play', name: 'Game Studio', icon: 'Gamepad2', tone: '#38bdf8', room: 'game', status: 'live', focus: ['GAME_PROJECT'],
-    door: { simple: 'Make a game: place where players start, move things around, then press Play.', pro: 'Game Project editor: level markers, zones, look, undoable ops, play-in-editor on the shipping runtime.' },
+  { id: 'game-studio', group: 'play', name: 'Plajah Game Studio', icon: 'Gamepad2', tone: '#38bdf8', room: 'game', status: 'live', access: 'admin', focus: ['GAME_PROJECT'],
+    door: { simple: 'The studio that builds Plajah’s games: worlds, props, characters and motion, then press Play.', pro: 'The same suite our first-party games are built with: level editor, Props, Characters (Character Forge) and Motion rooms, rules, play-in-editor on the shipping runtime.' },
     paths: [p('move-a-spawn', 'Move where players start', 'Edit spawns and control points', true), p('describe-a-game', 'Describe a game and get a playable start', 'Prompt to Game Project (Phase 4)')] },
 ];
 

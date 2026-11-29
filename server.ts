@@ -10513,7 +10513,13 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
   app.use('/api/reello', apiLimiter, express.json({ limit: '64kb' }), createReelloIntelRouter());
   // Story Intelligence → Worlds (Tela workspace, Lorea shelf): videos, films and albums.
   app.use('/api/story-intel', apiLimiter, express.json({ limit: '64kb' }), createStoryIntelRouter());
-  app.use('/api/gamestudio', apiLimiter, express.json({ limit: '64kb' }), createGameStoryRouter());
+  // Plajah Game Studio is admin-only while it's readied (memory game_studio_suite_direction). The access
+  // check answers anyone signed in, so the client can show "Coming soon" instead of an error; every other
+  // Game Studio route needs a verified platform admin.
+  app.get('/api/gamestudio/access', apiLimiter, authMiddleware, async (req: any, res) => {
+    res.json({ admin: await isPlatformAdminReq(req) });
+  });
+  app.use('/api/gamestudio', apiLimiter, express.json({ limit: '64kb' }), authMiddleware, requireVerifiedAdmin, createGameStoryRouter());
 
   // ── Chora Music Intelligence ─────────────────────────────────────────────────
   // The music sibling of Taleo Story Intelligence (routes/musicIntel.ts). Every song is heard

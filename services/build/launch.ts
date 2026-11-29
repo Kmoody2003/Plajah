@@ -1,8 +1,8 @@
 // Plajah Build launch requests and idea routing, shared by the hub and anything that opens a room
 // (Academia lessons fire a 'plajah:openBuild' window event or leave the request in sessionStorage).
 
-export type Room = 'elec' | 'cad' | 'sew' | 'bio' | 'exchange' | 'studio';
-export const ROOM_IDS: Room[] = ['elec', 'cad', 'sew', 'bio', 'exchange', 'studio'];
+export type Room = 'elec' | 'cad' | 'sew' | 'bio' | 'exchange' | 'studio' | 'game';
+export const ROOM_IDS: Room[] = ['elec', 'cad', 'sew', 'bio', 'exchange', 'studio', 'game'];
 /** A launch request from elsewhere in Plajah (an Academia lesson, a link): which room, and what to open in it. */
 export interface BuildLaunch { room: Room; prompt?: string; template?: string; starter?: string; lesson?: string }
 export const PENDING_BUILD_KEY = 'plajah:pendingBuild';

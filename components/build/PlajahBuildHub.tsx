@@ -6,7 +6,8 @@
 
 import React, { Suspense, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ArrowRight, ShieldCheck, Sparkles, Ruler, Scissors, Dna, Store, Cog, Blocks } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ShieldCheck, Sparkles, Ruler, Scissors, Dna, Store, Cog, Blocks, Gamepad2 } from 'lucide-react';
+import { useStudioAccess } from '../../services/gamestudio/access';
 import { auth } from '../../services/backendService';
 import { parseLaunch, routeIdea, PENDING_BUILD_KEY, type BuildLaunch, type Room } from '../../services/build/launch';
 export { routeIdea, parseLaunch, PENDING_BUILD_KEY, type BuildLaunch };
@@ -14,7 +15,7 @@ export { routeIdea, parseLaunch, PENDING_BUILD_KEY, type BuildLaunch };
 const ExchangeRoom = React.lazy(() => import('../supply/ExchangeRoom'));
 // Every design/make room opens inside the unified workspace shell, as a tab you can switch away from and back to.
 const WorkspaceShell = React.lazy(() => import('../workspace/WorkspaceShell'));
-const ROOM_WORKSPACE: Partial<Record<Room, string>> = { cad: 'architecture', elec: 'electronics', sew: 'sewing', bio: 'biology', studio: 'studio' };
+const ROOM_WORKSPACE: Partial<Record<Room, string>> = { cad: 'architecture', elec: 'electronics', sew: 'sewing', bio: 'biology', studio: 'studio', game: 'game-studio' };
 
 const getToken = async () => (auth.currentUser ? auth.currentUser.getIdToken() : null);
 
@@ -72,6 +73,16 @@ const Studio = () => <svg viewBox="0 0 320 150" className="pbh-art" aria-hidden=
     <circle className="pbh-led" cx="60" cy="104" r="8" fill="#ff4d4d"/><path d="M56 112 v14 M64 112 v10" stroke="rgba(255,255,255,.5)" strokeWidth="2"/></g>
 </svg>;
 
+/** Game Studio: a race line through a level with a spawn marker, a placed prop and its move handle. */
+const LevelEditor = () => <svg viewBox="0 0 320 150" className="pbh-art" aria-hidden="true">
+  <g fill="none" stroke="rgba(56,189,248,.18)" strokeWidth="1">{[0, 1, 2, 3, 4, 5, 6].map(i => <path key={i} d={`M${10 + i * 48} 140 L${70 + i * 48} 10`}/>)}{[0, 1, 2, 3].map(i => <path key={`h${i}`} d={`M0 ${30 + i * 32} H320`}/>)}</g>
+  <path d="M30 120 C80 120 70 40 140 40 S220 120 290 70" fill="none" stroke="rgba(56,189,248,.35)" strokeWidth="14" strokeLinecap="round"/>
+  <path className="pbh-trace" d="M30 120 C80 120 70 40 140 40 S220 120 290 70" fill="none" stroke="#38bdf8" strokeWidth="2.5" strokeDasharray="6 5"/>
+  <g transform="translate(30 120)"><circle r="9" fill="#100d16" stroke="#4ade80" strokeWidth="2"/><path d="M-3 -4 L5 0 L-3 4 Z" fill="#4ade80"/></g>
+  <g transform="translate(200 58)"><path d="M-12 8 L0 -10 L12 8 Z" fill="rgba(255,140,0,.25)" stroke="#FF8C00" strokeWidth="2"/><path d="M0 -10 V-30" stroke="#f87171" strokeWidth="2"/><path d="M0 -10 H20" stroke="#4ade80" strokeWidth="2"/><circle cx="0" cy="-10" r="3" fill="#fff"/></g>
+  <text x="300" y="140" fill="rgba(255,255,255,.5)" fontSize="8" textAnchor="end" fontFamily="JetBrains Mono, monospace">spawn · prop · track</text>
+</svg>;
+
 const ROOMS: Array<{ id: Room; size: 'wide' | 'tall' | 'std' | 'band'; kicker: string; title: string; body: string; icon: React.ComponentType<{ size?: number }>; tone: string; art: React.ReactNode; chips: string[] }> = [
   { id: 'elec', size: 'wide', kicker: 'Electronics Lab', title: 'Describe it. We design it.', icon: Sparkles, tone: '#FF8C00', art: <Circuit/>,
     body: 'A lamp, a charger, a speaker, a MIDI controller, your own guitar. Plajah drafts the circuit, sizes every part, simulates it, fits it in a printable case and writes the firmware.',
@@ -90,9 +101,13 @@ const ROOMS: Array<{ id: Room; size: 'wide' | 'tall' | 'std' | 'band'; kicker: s
     chips: ['3D for beginners', 'Breadboard + simulator', 'Blocks → C++ / MicroPython', 'Classroom lessons'] },
   { id: 'bio', size: 'std', kicker: 'Biology Lab', title: 'Molecules & pathways.', icon: Dna, tone: '#5eead4', art: <Helix/>,
     body: 'PDB and AlphaFold structures, SBML models on our own solver.', chips: ['BioModels by ID'] },
+  { id: 'game', size: 'wide', kicker: 'Plajah Game Studio', title: 'The studio that builds our games.', icon: Gamepad2, tone: '#38bdf8', art: <LevelEditor/>,
+    body: 'The same tools behind Plajah’s own games: a level editor you play while you build, props from a photo or a sketch, characters from a portrait, and motion from your phone camera.',
+    chips: ['Level editor', 'Props', 'Characters', 'Motion'] },
 ];
 
 export default function PlajahBuildHub({ onBack }: { onBack?: () => void }) {
+  const studioAccess = useStudioAccess(auth as any);
   const [room, setRoom] = useState<{ id: Room; prompt?: string; template?: string; starter?: string; lesson?: string } | null>(null);
   const [idea, setIdea] = useState('');
   const [ex, setEx] = useState(0);
@@ -137,7 +152,7 @@ export default function PlajahBuildHub({ onBack }: { onBack?: () => void }) {
       {ROOMS.map((r, i) => { const Icon = r.icon; return <button key={`${r.kicker}${i}`} onClick={() => setRoom({ id: r.id })} className={`pbh-tile pbh-${r.size}${r.id === 'exchange' ? ' pbh-x' : ''}`} style={{ ['--tone' as any]: r.tone }} data-testid={`build-open-${r.kicker.toLowerCase().replace(/[^a-z]+/g, '-')}`}>
         <div className="pbh-tile-art">{r.art}</div>
         <div className="pbh-tile-txt">
-          <div className="pbh-tile-k"><Icon size={14}/>{r.kicker}</div>
+          <div className="pbh-tile-k"><Icon size={14}/>{r.kicker}{r.id === 'game' && studioAccess !== 'admin' && <span className="pbh-soon">Coming soon</span>}</div>
           <h2 className="pbh-tile-h">{r.title}</h2>
           <p className="pbh-tile-p">{r.body}</p>
           <div className="pbh-chips">{r.chips.map(c => <span key={c}>{c}</span>)}</div>
@@ -204,7 +219,8 @@ export default function PlajahBuildHub({ onBack }: { onBack?: () => void }) {
 .pbh .pbh-wide .pbh-art{max-height:220px}
 .pbh .pbh-tile-txt{padding:20px 22px 22px;display:flex;flex-direction:column;gap:8px;flex:1;min-width:0}
 .pbh .pbh-wide .pbh-tile-txt{flex:1;padding:30px 30px 28px;justify-content:center}
-.pbh .pbh-tile-k{display:inline-flex;align-items:center;gap:7px;font:700 11px/1 var(--font-mono-tech,'JetBrains Mono',monospace);letter-spacing:.18em;text-transform:uppercase;color:var(--tone)}
+.pbh .pbh-soon{margin-left:8px;font-size:9.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;padding:2px 7px;border-radius:999px;background:rgba(56,189,248,.14);color:#7dd3fc;border:1px solid rgba(56,189,248,.35)}
+.pbh-tile-k{display:inline-flex;align-items:center;gap:7px;font:700 11px/1 var(--font-mono-tech,'JetBrains Mono',monospace);letter-spacing:.18em;text-transform:uppercase;color:var(--tone)}
 .pbh .pbh-tile-h{margin:0;font-family:var(--font-display,Outfit,sans-serif);font-weight:900;letter-spacing:-.02em;line-height:1.02;font-size:22px;color:#fff;text-wrap:balance}
 .pbh .pbh-wide .pbh-tile-h{font-size:clamp(30px,3.4vw,44px);font-style:italic;text-transform:uppercase;letter-spacing:-.03em}
 .pbh .pbh-tall .pbh-tile-h{font-size:28px}
