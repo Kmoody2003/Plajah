@@ -28,6 +28,7 @@
     "tests/gameStudioLibrary.test.ts",
     "services/gamestudio/props/*.ts",
     "components/gamestudio/PropsRoom.tsx",
-    "tests/gameStudioProps.test.ts"
+    "tests/gameStudioProps.test.ts",
+    "components/gamestudio/MotionRoom.tsx"
   ]
 }

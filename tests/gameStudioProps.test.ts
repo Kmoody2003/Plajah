@@ -73,6 +73,12 @@ test('a model made in the browser can be put on the shelf; only GLBs are accepte
     assert.equal(fs.readFileSync(lib.filePath(asset.id)!, 'utf8'), 'glTF fake');
     const bad = await fetch(`${base}/upload`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'prop', name: 'X', dataUrl: 'data:text/html;base64,PGgxPg==' }) });
     assert.equal(bad.status, 400);
+    const bvh = Buffer.from('HIERARCHY\nROOT hip\n').toString('base64');
+    const mo = await fetch(`${base}/upload`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'motion', name: 'Wave', dataUrl: `data:text/plain;base64,${bvh}`, pipeline: 'capture', settings: { fps: 30 } }) });
+    assert.equal(mo.status, 201, 'a captured motion (BVH) goes on the shelf too');
+    const motion = (await mo.json()).asset;
+    assert.ok(lib.filePath(motion.id)!.endsWith('.bvh'));
+    assert.equal((motion.source.settings as any).fps, 30);
     const src = await fetch(`${base}/source`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'lantern photo', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }) });
     const p = (await src.json()).path;
     assert.ok(fs.existsSync(p) && p.endsWith('.png') && p.startsWith(path.join(root, 'uploads')));

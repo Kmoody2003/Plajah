@@ -45,3 +45,8 @@ export const uploadAsset = async (t: GetToken, x: { kind: AssetKind; name: strin
   call<{ asset: Asset }>(t, '/api/gamestudio/library/upload', { method: 'POST', body: JSON.stringify({ ...x, glb: undefined, dataUrl: await blobToDataUrl(new Blob([x.glb], { type: 'model/gltf-binary' })) }) }).then(r => r.asset);
 
 export const blobToDataUrl = (b: Blob) => new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => bad(r.error); r.readAsDataURL(b); });
+
+/** Put a motion (BVH from the Capture room) on the shelf, with its moves and frame rate. */
+export const uploadMotion = async (t: GetToken, x: { name: string; bvh: string; fps: number; moves?: unknown[]; pipeline?: string; art?: string[] }) =>
+  call<{ asset: Asset }>(t, '/api/gamestudio/library/upload', { method: 'POST', body: JSON.stringify({ kind: 'motion', name: x.name, pipeline: x.pipeline ?? 'capture', tags: ['motion'], art: x.art,
+    settings: { fps: x.fps, moves: (x.moves ?? []).slice(0, 64) }, dataUrl: await blobToDataUrl(new Blob([x.bvh], { type: 'text/plain' })) }) }).then(r => r.asset);

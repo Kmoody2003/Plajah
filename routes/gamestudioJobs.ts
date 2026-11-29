@@ -111,7 +111,7 @@ export function createGameStudioLibraryRouter(host: StudioHost = studioHost()): 
   // A picture to make something from (a photo for a prop, a sheet of drawings): saved beside the library, returns its path.
   const uploads = path.join(path.dirname(library.root), 'uploads');
   const DATA = /^data:([a-z]+\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/;
-  const EXT: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'model/gltf-binary': '.glb', 'application/octet-stream': '.glb' };
+  const EXT: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'model/gltf-binary': '.glb', 'application/octet-stream': '.glb', 'text/plain': '.bvh' };
   const saveData = (dataUrl: unknown, base: string): string | null => {
     const m = DATA.exec(String(dataUrl ?? ''));
     if (!m || !EXT[m[1]]) return null;
@@ -128,7 +128,7 @@ export function createGameStudioLibraryRouter(host: StudioHost = studioHost()): 
   // A model made in the browser (a sheet build, a sculpt, a kit piece) goes on the shelf.
   r.post('/upload', (req, res) => {
     const file = saveData(req.body?.dataUrl, String(req.body?.name ?? 'asset'));
-    if (!file) return res.status(400).json({ errors: ['Send the model as a GLB.'] });
+    if (!file) return res.status(400).json({ errors: ['Send a model as a GLB, or a motion as a BVH.'] });
     const out = library.addFile({ kind: req.body?.kind, name: String(req.body?.name ?? ''), file, score: Number.isFinite(req.body?.score) ? req.body.score : undefined,
       tags: Array.isArray(req.body?.tags) ? req.body.tags.map(String).slice(0, 12) : [],
       source: { pipeline: String(req.body?.pipeline ?? 'uploaded').slice(0, 40), art: Array.isArray(req.body?.art) ? req.body.art.map(String).slice(0, 6) : undefined, settings: typeof req.body?.settings === 'object' ? req.body.settings : undefined } });

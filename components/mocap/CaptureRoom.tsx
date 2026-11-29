@@ -19,6 +19,8 @@ interface Props {
   sendToGame?: SendToGame;
   /** Lab/testing: process this video URL as soon as the room opens. */
   autoVideo?: string | null;
+  /** The send button's words (default "Send to Era Clash 3D"); Game Studio's Motion room says "Save to library". */
+  sendLabel?: string;
 }
 
 // Body connections for drawing landmarks over the footage.
@@ -36,7 +38,7 @@ function download(name: string, text: string, type = 'text/plain') {
 }
 const safeName = (s: string) => s.replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'take';
 
-export default function CaptureRoom({ sendToGame, autoVideo }: Props) {
+export default function CaptureRoom({ sendToGame, autoVideo, sendLabel = 'Send to Era Clash 3D' }: Props) {
   const [mode, setMode] = useState<'idle' | 'camera' | 'processing' | 'review'>('idle');
   const [status, setStatus] = useState('');
   const [progress, setProgress] = useState(0);
@@ -447,7 +449,7 @@ export default function CaptureRoom({ sendToGame, autoVideo }: Props) {
           <div className="flex flex-wrap gap-2">
             <button className={primary} onClick={save}>{saved ? 'Saved' : 'Save to library'}</button>
             <button className={ghost} onClick={() => exportBvh()}>Export BVH</button>
-            {sendToGame && <button className={ghost} onClick={send}>Send to Era Clash 3D</button>}
+            {sendToGame && <button className={ghost} onClick={send} data-testid="capture-send">{sendLabel}</button>}
           </div>
         </div>
       )}

@@ -33,7 +33,7 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     door: { simple: 'Turn a portrait or turnaround into a rigged, dressed character. This is Character Forge.', pro: 'Character Forge as a room: intake, context, build, fit head/body/armour, paint, score against the art, rig on the 58-joint skeleton.' },
     steps: ['Drop a portrait, turnaround or flat-lay', 'See what the Forge read from it', 'Watch the character build', 'Fit and paint until it matches the art', 'Rig it, add springs and cloth', 'Send it to the library'],
     absorbs: ['Character Forge (scripts/eraclash3d/forge.ts)', 'Mesh re-rig (meshRig)', 'Creature system (services/argilla/creature)', 'Creature rigs (scripts/riftrealm/creatures)', 'Wings and cloth (playkit/character)'] },
-  { id: 'motion', name: 'Motion', status: 'planned', phase: 'F',
+  { id: 'motion', name: 'Motion', status: 'building', phase: 'F',
     door: { simple: 'Record a move with your phone camera, or pick one from the library, and try it on a character.', pro: 'Capture (one or two phones), video→clip, CMU library, trim, foot lock, retarget, creature clips from video marks.' },
     steps: ['Record yourself or drop a video', 'Trim the move', 'Try it on any character', 'Save it to the library'],
     absorbs: ['Capture room (components/mocap/CaptureRoom)', 'Mocap pipeline (services/mocap)', 'Video→clip bake (labs/mocap/riftBake)', 'CMU library (fetchMocap)', 'Creature clips (creatures/clips.py)'] },
