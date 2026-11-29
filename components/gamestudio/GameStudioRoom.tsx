@@ -6,7 +6,7 @@
 // Saves on this device at once and to the creative cloud (kind "game", with version history) when signed in.
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Copy, Cpu, Crosshair, Maximize2, Library as LibraryIcon, Download, Gamepad2, History as HistoryIcon, Move, Pencil, Play, Redo2, RotateCw, Trash2, Undo2, Upload, X } from 'lucide-react';
+import { Copy, Cpu, Crosshair, Maximize2, MapPin, Library as LibraryIcon, Download, Gamepad2, History as HistoryIcon, Move, Pencil, Play, Redo2, RotateCw, Trash2, Undo2, Upload, X } from 'lucide-react';
 import { applyOp, describeOp, History, markerLabel, OpError, type Op } from '../../services/gamestudio/ops';
 import { effectiveLook, effectiveMarkers, effectiveZones, ownsKind, type GameLevel, type GameProject, type Instance, type LevelDefaults, type Marker, type MarkerKind, type ParamValue, type Vec3, type Zone } from '../../services/gamestudio/schema';
 import { validateProject } from '../../services/gamestudio/validate';
@@ -26,6 +26,7 @@ import { CharactersRoom } from './CharactersRoom';
 import { PropsRoom } from './PropsRoom';
 import { MotionRoom } from './MotionRoom';
 import { LogicRoom } from './LogicRoom';
+import type { PlayFrom } from '../../services/gamestudio/playFrom';
 import { clampScale, isLibraryPrefab, libraryAssetId, libraryAssetsIn, libraryInstance, libraryName, libraryPrefab } from '../../services/gamestudio/libraryPieces';
 import { assetBytes, listAssets } from '../../services/gamestudio/library/client';
 import type { Asset } from '../../services/gamestudio/library/schema';
@@ -88,6 +89,9 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   const project = useHistory(history);
   const [levelId, setLevelId] = useState(project.startLevel);
   const [mode, setMode] = useState<'edit' | 'play'>('edit');
+  // "Play from here": a start picked in the World view (Studio-only; the project's spawns don't change)
+  const [playFrom, setPlayFrom] = useState<PlayFrom | null>(null);
+  const [pickingStart, setPickingStart] = useState(false);
   const [left, setLeft] = useState<'outline' | 'props' | 'aria'>('outline');
   // The Studio's rooms (services/gamestudio/rooms.ts). World stays mounted while you visit another room.
   const [room, setRoom] = useState<StudioRoomId>('world');
@@ -140,7 +144,10 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   }, []);
   // the running page always draws the project's copy of this level
   const names = useMemo(() => ruleNames(lvl.rules, storyNames(project.story ?? null, project)), [lvl, project]);
-  useEffect(() => { send({ type: 'level', level: lvl, names }); }, [lvl, names, send]);
+  const fromHere = mode === 'play' && playFrom ? playFrom : undefined;
+  useEffect(() => { send({ type: 'level', level: lvl, names, playFrom: fromHere }); }, [lvl, names, send, fromHere]);
+  useEffect(() => { if (mode === 'edit') send({ type: 'pickStart', on: pickingStart }); }, [pickingStart, mode, send]);
+  const startPlayFromHere = () => { setRoom('world'); setMode('edit'); setPickingStart(true); };
   useEffect(() => { setSelected(null); setArmed(null); setStats(null); setPlayHooked(null); setFrameReady(false); setPlayLog([]); setPlayEnd(null); }, [levelId, mode, run]);
   useEffect(() => { send({ type: 'arm', prefab: armed }); }, [armed, send]);
   useEffect(() => { send({ type: 'tool', tool }); }, [tool, send]);
@@ -228,7 +235,8 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
         setFrameReady(true);
         setDefaults(d => ({ ...d, [lvl.id]: msg.defaults }));
         if (mode === 'play') setPlayHooked(true);
-        send({ type: 'level', level: lvl, names });
+        send({ type: 'level', level: lvl, names, playFrom: mode === 'play' && playFrom ? playFrom : undefined });
+        if (mode === 'edit' && pickingStart) send({ type: 'pickStart', on: true });
         send({ type: 'arm', prefab: armed });
         send({ type: 'tool', tool });
       } else if (msg.type === 'select') setSelected(msg.id);
@@ -247,13 +255,17 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       } else if (msg.type === 'transform') {
         const inst = lvl.instances.find(i => i.id === msg.instanceId);
         if (inst) editInstance(inst, { pos: msg.pos, rot: [inst.rot[0], msg.yaw, inst.rot[2]], ...(msg.scale !== undefined && isLibraryPrefab(inst.prefab) ? { scale: [clampScale(msg.scale), clampScale(msg.scale), clampScale(msg.scale)] as Instance['scale'] } : {}) });
+      } else if (msg.type === 'playFrom') {
+        setPickingStart(false);
+        setPlayFrom({ pos: msg.pos, yaw: msg.yaw });
+        setMode('play');
       } else if (msg.type === 'stats') setStats({ frameMs: msg.frameMs, draws: msg.draws, triangles: msg.triangles });
       else if (msg.type === 'rule') setPlayLog(l => [...l.slice(-5), msg.sentence]);
       else if (msg.type === 'levelEnd') setPlayEnd({ result: msg.result, next: msg.next });
     };
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
-  }, [apply, armed, def, editInstance, editMarker, libProps, lvl, mode, names, send, takenIds, tool]);
+  }, [apply, armed, def, editInstance, editMarker, libProps, lvl, mode, names, pickingStart, playFrom, send, takenIds, tool]);
 
   // Play: a game build without the project hook never says ready; say so instead of pretending.
   useEffect(() => {
@@ -273,8 +285,9 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       else if (ctrl && key === 'y') { e.preventDefault(); history.redo(); }
       else if (ctrl && key === 'd' && selInst) { e.preventDefault(); duplicate(selInst); }
       else if ((key === 'delete' || key === 'backspace') && selected) { e.preventDefault(); remove(selected); }
-      else if (key === 'escape') { if (armed) setArmed(null); else setSelected(null); }
-      else if (!ctrl && key === 'p') setMode(m => m === 'edit' ? 'play' : 'edit');
+      else if (key === 'escape') { if (pickingStart) setPickingStart(false); else if (armed) setArmed(null); else setSelected(null); }
+      else if (!ctrl && key === 'p' && e.shiftKey) startPlayFromHere();
+      else if (!ctrl && key === 'p') { setPlayFrom(null); setMode(m => m === 'edit' ? 'play' : 'edit'); }
       else if (!ctrl && key === 'w') setTool('move');
       else if (!ctrl && key === 'e') setTool('turn');
       else if (!ctrl && key === 'r') setTool('scale');
@@ -340,7 +353,8 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       <IconBtn label="Redo (Ctrl+Shift+Z)" disabled={!history.canRedo} onClick={() => history.redo()} testid="gs-redo"><Redo2 size={15}/></IconBtn>
       <div className="flex rounded-lg overflow-hidden ml-1" style={{ border: `1px solid ${C.line}` }}>
         <button onClick={() => setMode('edit')} className="h-8 px-3 flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: mode === 'edit' ? 'rgba(255,255,255,.1)' : 'transparent' }} data-testid="gs-mode-edit"><Pencil size={13}/>Edit</button>
-        <button onClick={() => { setMode('play'); setRoom('world'); }} className="h-8 px-3 flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: mode === 'play' ? 'rgba(74,222,128,.18)' : 'transparent' }} title="Play (P)" data-testid="gs-mode-play"><Play size={13}/>Play</button>
+        <button onClick={() => { setPlayFrom(null); setPickingStart(false); setMode('play'); setRoom('world'); }} className="h-8 px-3 flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: mode === 'play' && !playFrom ? 'rgba(74,222,128,.18)' : 'transparent' }} title="Play from the level's start (P)" data-testid="gs-mode-play"><Play size={13}/>Play</button>
+        <button onClick={startPlayFromHere} className="h-8 px-3 flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: pickingStart ? 'rgba(56,189,248,.2)' : mode === 'play' && playFrom ? 'rgba(74,222,128,.18)' : 'transparent', borderLeft: `1px solid ${C.line}` }} title="Play from here: click a spot in the view (Shift+P)" data-testid="gs-play-from-here"><MapPin size={13}/>From here</button>
       </div>
       {cloud && <IconBtn label="Versions" onClick={() => setShowVersions(v => !v)} testid="gs-versions"><HistoryIcon size={15}/></IconBtn>}
       {admin && <button onClick={() => { setShowJobs(v => !v); setShowLibrary(false); }} aria-pressed={showJobs} title="Studio jobs: Character Forge, rigging, cut-outs" className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[12px] font-semibold" style={{ border: `1px solid ${showJobs ? C.accent : C.line}`, background: showJobs ? 'rgba(56,189,248,.14)' : 'transparent' }} data-testid="gs-jobs-toggle"><Cpu size={14}/>Jobs{jobsRunning > 0 && <span className="text-[10px] font-black px-1.5 rounded-full" style={{ background: C.accent, color: '#04121a' }}>{jobsRunning}</span>}</button>}
@@ -430,6 +444,8 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
             <div className="mt-1 text-[12px]" style={{ color: C.dim }}>The first open takes a little while; after that it is quick.</div>
           </div>
         </div>}
+        {mode === 'edit' && pickingStart && <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-2 rounded-lg text-[12.5px] flex items-center gap-2" style={{ background: 'rgba(8,25,38,.94)', border: `1px solid ${C.accent}` }} data-testid="gs-picking-start"><MapPin size={13} style={{ color: C.accent }}/>Click where Play should start. You’ll face the way the camera looks.<button onClick={() => setPickingStart(false)} className="underline" style={{ color: C.dim }}>Cancel</button></div>}
+        {mode === 'play' && playFrom && <div className="absolute top-3 right-3 px-3 py-1.5 rounded-lg text-[12px] flex items-center gap-2" style={{ background: 'rgba(10,9,16,.85)', border: `1px solid ${C.line}` }} data-testid="gs-from-here-chip"><MapPin size={12} style={{ color: C.accent }}/>Started from your spot<button onClick={() => { setPlayFrom(null); setRun(r => r + 1); }} className="underline" style={{ color: C.dim }}>Use the level’s start</button></div>}
         {mode === 'play' && playHooked === false && <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-2 rounded-lg text-[12.5px] max-w-[560px] text-center" style={{ background: 'rgba(20,16,8,.92)', border: `1px solid ${C.warn}`, color: '#fde68a' }} data-testid="gs-play-unhooked">
           This build of {rt?.name} doesn't read project edits yet, so Play shows the level's own layout. Your edits are saved and will apply once the game is hooked to the Studio.
         </div>}

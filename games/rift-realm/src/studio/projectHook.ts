@@ -15,14 +15,17 @@ import { GAME_SOURCE, isStudioMessage } from '../../../../services/gamestudio/ru
 import { isLibraryPrefab, libraryAssetId, libraryAssetsIn } from '../../../../services/gamestudio/libraryPieces';
 import type { GameLevel } from '../../../../services/gamestudio/schema';
 import { libraryTemplate, placeLibraryModel } from './libraryModels';
+import { isPlayFrom, type PlayFrom } from '../../../../services/gamestudio/playFrom';
+import * as THREE from 'three/webgpu';
 
-export interface StudioLevel { exposure: number; far: number; level: GameLevel; names: Record<string, string>; libraryPieces: number; missingPieces: string[] }
+export interface StudioLevel { exposure: number; far: number; level: GameLevel; names: Record<string, string>; libraryPieces: number; missingPieces: string[]; playFrom: PlayFrom | null }
 
 export async function applyStudioProject(levelParam: string, level: Level, timeoutMs = 2500, assetWaitMs = 15000): Promise<StudioLevel | null> {
   const inStudio = new URLSearchParams(location.search).get('studio') === '1' && window.parent !== window;
   if (!inStudio) return null;
   const mod = moduleByParam(levelParam);
   let names: Record<string, string> = {};
+  let playFrom: PlayFrom | null = null;
 
   // models from the library, collected from the first moment (they may arrive before or after the level)
   const assets = new Map<string, ArrayBuffer>();
@@ -41,6 +44,7 @@ export async function applyStudioProject(levelParam: string, level: Level, timeo
       clearTimeout(timer);
       window.removeEventListener('message', on);
       names = e.data.names ?? {};
+      playFrom = isPlayFrom(e.data.playFrom) ? e.data.playFrom : null;
       resolve(e.data.level);
     }
     window.addEventListener('message', on);
@@ -58,6 +62,9 @@ export async function applyStudioProject(levelParam: string, level: Level, timeo
   window.removeEventListener('message', onAsset);
 
   const applied = applyProjectLevel(mod, level, project);
+  // "Play from here": start (and respawn) at the spot picked in the World view, not the level's spawn
+  const start = playFrom as PlayFrom | null; // set inside the message callback above
+  if (start) level.spawns.a = { pos: new THREE.Vector3(...start.pos), yaw: start.yaw };
   let libraryPieces = 0;
   const missing = new Set<string>();
   await Promise.all(project.instances.filter(i => isLibraryPrefab(i.prefab)).map(async inst => {
@@ -68,5 +75,5 @@ export async function applyStudioProject(levelParam: string, level: Level, timeo
     catch (err) { missing.add(id); console.warn('[rift-studio] library piece', id, err); }
   }));
   if (missing.size) console.warn(`[rift-studio] ${missing.size} library model(s) didn't arrive in time:`, [...missing]);
-  return { ...applied, level: project, names, libraryPieces, missingPieces: [...missing] };
+  return { ...applied, level: project, names, libraryPieces, missingPieces: [...missing], playFrom };
 }

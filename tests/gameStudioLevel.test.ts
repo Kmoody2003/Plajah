@@ -46,3 +46,15 @@ test('each library model a level uses is listed once (sent to the game page once
   const c = libraryInstance('oak', 'Oak', [5, 0, 0], [a.id, b.id]);
   assert.deepEqual(libraryAssetsIn([a, b, c, { id: 'w', prefab: 'wall', pos: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1, 1] }]), ['lantern', 'oak']);
 });
+
+test('play from here: the start faces the way the camera looks and sits just above the ground', async () => {
+  const { yawFacing, startAbove, isPlayFrom } = await import('../services/gamestudio/playFrom');
+  // Vesselbound's forward is (-sin yaw, 0, -cos yaw): looking along -Z is yaw 0, along +X is -90°
+  assert.equal(yawFacing(0, -1), 0);
+  assert.ok(Math.abs(yawFacing(1, 0) + Math.PI / 2) < 1e-9);
+  const yaw = yawFacing(0.6, 0.8);
+  assert.ok(Math.abs(-Math.sin(yaw) - 0.6) < 1e-9 && Math.abs(-Math.cos(yaw) - 0.8) < 1e-9, 'forward from the yaw is the camera direction');
+  assert.deepEqual(startAbove([1.234, 2, -3]), [1.23, 2.3, -3]);
+  assert.ok(isPlayFrom({ pos: [1, 2, 3], yaw: 0.5 }));
+  assert.ok(!isPlayFrom({ pos: [1, 2], yaw: 0 }) && !isPlayFrom({ pos: [1, 2, NaN], yaw: 0 }) && !isPlayFrom(null));
+});

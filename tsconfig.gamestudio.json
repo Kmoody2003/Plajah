@@ -33,6 +33,7 @@
     "services/gamestudio/ruleEditor.ts",
     "components/gamestudio/LogicRoom.tsx",
     "tests/gameStudioLogic.test.ts",
-    "services/gamestudio/libraryPieces.ts"
+    "services/gamestudio/libraryPieces.ts",
+    "services/gamestudio/playFrom.ts"
   ]
 }

@@ -21,6 +21,7 @@ import { markerLabel } from '../../../../services/gamestudio/ops';
 import { prefabById } from '../../../../services/gamestudio/prefabs';
 import { isLibraryPrefab, libraryAssetId, libraryName } from '../../../../services/gamestudio/libraryPieces';
 import { libraryTemplate, placeLibraryModel } from './libraryModels';
+import { startAbove, yawFacing } from '../../../../services/gamestudio/playFrom';
 import type { Instance } from '../../../../services/gamestudio/schema';
 
 const params = new URLSearchParams(location.search);
@@ -66,6 +67,8 @@ async function boot() {
   let project: GameLevel = emptyLevel(mod.param, defaults.name, mod.id);
   let selected: string | null = null;
   let armed: string | null = null;
+  /** "Play from here": the next click picks where Play starts. */
+  let pickingStart = false;
 
   // ── library pieces: models from the Studio's asset library, sent as bytes by the Studio ──
   const assets = new Map<string, { name: string; glb: ArrayBuffer }>();
@@ -265,10 +268,12 @@ async function boot() {
     camera.updateProjectionMatrix();
     syncProps();
     const n = effectiveMarkers(project, defaults).length;
-    statusEl.textContent = armed
+    statusEl.textContent = pickingStart
+      ? 'Click where Play should start · you’ll face the way the camera looks · Esc to cancel'
+      : armed
       ? `Click where the ${prefabById(armed)?.name ?? (isLibraryPrefab(armed) ? assets.get(libraryAssetId(armed)!)?.name : null) ?? 'piece'} goes · Esc to cancel`
       : `${defaults.name} · ${n} markers · ${project.instances.length} props · drag to move · right-drag to pan`;
-    renderer.domElement.style.cursor = armed ? 'crosshair' : '';
+    renderer.domElement.style.cursor = armed || pickingStart ? 'crosshair' : '';
   }
   redraw();
 
@@ -311,7 +316,7 @@ async function boot() {
   renderer.domElement.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     downAt = new THREE.Vector2(e.clientX, e.clientY);
-    if (armed || (gizmo as any).axis) return; // placing, or grabbing the transform handle
+    if (armed || pickingStart || (gizmo as any).axis) return; // placing, picking a start, or grabbing the handle
     setNdc(e);
     const id = pickMarker();
     if (!id) return;
@@ -349,6 +354,14 @@ async function boot() {
     // a click is a press that didn't orbit the camera
     if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4) return;
     setNdc(e);
+    if (pickingStart) {
+      const p = groundPoint();
+      if (!p) return;
+      const d = tmp.copy(controls.target).sub(camera.position);
+      pickingStart = false; redraw();
+      post({ type: 'playFrom', pos: startAbove([p.x, p.y, p.z]), yaw: yawFacing(d.x, d.z) });
+      return;
+    }
     if (armed) {
       const p = groundPoint();
       if (p) post({ type: 'placed', prefab: armed, pos: [round(p.x), round(p.y), round(p.z)] });
@@ -359,6 +372,7 @@ async function boot() {
     select(pickProp());
   });
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && pickingStart) { pickingStart = false; redraw(); }
     if (e.key === 'Escape' && armed) { armed = null; redraw(); post({ type: 'select', id: selected }); }
   });
 
@@ -378,6 +392,7 @@ async function boot() {
     }
     else if (msg.type === 'arm') { armed = msg.prefab && (prefabById(msg.prefab) || (isLibraryPrefab(msg.prefab) && assets.has(libraryAssetId(msg.prefab)!))) ? msg.prefab : null; redraw(); }
     else if (msg.type === 'tool') { tool = msg.tool; applyTool(); }
+    else if (msg.type === 'pickStart') { pickingStart = msg.on; if (pickingStart) armed = null; redraw(); }
     else if (msg.type === 'asset') { if (!assets.has(msg.assetId)) { assets.set(msg.assetId, { name: msg.name, glb: msg.glb }); syncProps(); } }
   });
   post({ type: 'ready', defaults });
