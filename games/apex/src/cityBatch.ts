@@ -134,7 +134,8 @@ export class CityBatches {
     const entries = [...buckets.values()];
     let t0 = performance.now();
     for (let bi = 0; bi < entries.length; bi++) {
-      this.appendParts(entries[bi]);
+      try { this.appendParts(entries[bi]); }
+      catch (e) { console.warn('CityBatches: skipped bucket', e); }   // one bucket that fails (a phone out of memory) must not take every other building with it
       if (bi + 1 < entries.length && performance.now() - t0 >= msBudget) {
         await new Promise<void>((r) => requestAnimationFrame(() => r()));
         t0 = performance.now();

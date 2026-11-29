@@ -204,6 +204,19 @@ frameProfiler.scene = scene;
 // Mount Plajah Motorsport: Apex onto the unified Playkit engine registry, supercar suspension spec,
 // live L2 SH9 GI probes, district LocalLookVolumes & clustered light manager
 const TV_MODE_BOOT = (() => { try { return new URLSearchParams(location.search).get('tv') === '1' || localStorage.getItem('apex.tv') === '1'; } catch { return false; } })();
+// Phones (the Android Plajah app's WebView, phone browsers, iPads) have a fraction of a desktop's memory and CPU: the full v4 city (2K textures, detailed models,
+// 11k+ buildings merged on the main thread) ran them out partway and the buildings never appeared. Phones get the lighter building set, base-colour textures,
+// the low tier, and the splash holds until the core city is placed. ?phone=0 / ?phone=1 forces it either way.
+const IS_PHONE = (() => {
+  try {
+    const q = new URLSearchParams(location.search).get('phone');
+    if (q === '1') return true;
+    if (q === '0') return false;
+  } catch { /* ignore */ }
+  const ua = navigator.userAgent || '';
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+})();
+const TIER_PINNED = (() => { try { return Boolean(new URLSearchParams(location.search).get('tier') ?? localStorage.getItem('apex.tier')); } catch { return false; } })();
 const webgpuLighting: PlaykitSceneLightingController | null = USE_WEBGPU
   ? new PlaykitSceneLightingController(scene, { activePointLights: 0, lowTier: TV_MODE_BOOT })
   : null;
@@ -2973,12 +2986,12 @@ async function buildCity(): Promise<void> {
   const v4Tex = new Set<string>(v4Man?.textures ?? []);
   const v4HasOrm = v4Man?.hasOrm !== false && v4Tex.size > 0;
   const v4HasHeight = v4Man?.hasHeight !== false && v4Tex.size > 0;
-  if (!MODELSET_EXPLICIT && v4Models.size > 0) {
+  if (!MODELSET_EXPLICIT && v4Models.size > 0 && !IS_PHONE) {
     MODELSET = 'v4';
     const ms = document.getElementById('modSel') as HTMLSelectElement | null;
     if (ms) ms.value = 'v4';
   }
-  if (!TEXSET_EXPLICIT && v4Tex.size > 0) {
+  if (!TEXSET_EXPLICIT && v4Tex.size > 0 && !IS_PHONE) {
     TEXSET = 'v4';
     const ts = document.getElementById('texSel') as HTMLSelectElement | null;
     if (ts) ts.value = 'v4';
@@ -2991,7 +3004,8 @@ async function buildCity(): Promise<void> {
   // Rich building materials: base, normal (the bump) and roughness for every material, one GPU copy per texture.
   // Shared materials at full 1024 (2048 KTX2 on v4); hero facades at 1024 (2048 KTX2 on v4).
   // `?lowtex` falls back to the earlier base-colour-only budget.
-  const LOW = location.search.includes('lowtex');
+  const lowQ = new URLSearchParams(location.search).get('lowtex');   // ?lowtex / ?lowtex=1 on, ?lowtex=0 off; phones default on
+  const LOW = lowQ !== null ? lowQ !== '0' : IS_PHONE;
   const TINY = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
   // photographic 2048 sets (colour with occlusion folded in, normal and roughness at 1024) for the most-used materials: tools/prep_flow_textures.py
   const FLOW = new Set(['tex-shared-01-red-brick', 'tex-shared-04-limestone', 'tex-shared-05-white-marble', 'tex-shared-07-glass-curtain-blue', 'tex-shared-14-steel-panel', 'tex-shared-15-concrete-boardformed', 'tex-shared-16-concrete-weathered', 'tex-shared-17-white-stucco', 'tex-shared-18-timber-siding', 'tex-shared-21-corrugated-steel', 'tex-hero-01-ironport-towers',
@@ -3531,14 +3545,24 @@ async function buildCity(): Promise<void> {
   // Wave 0: Downtown + Grand Circuit Hero Landmarks & Tall/Corridor Generics -> geometry placed IMMEDIATELY during Map boot!
   // With DEFER_CITY_TEX + 520 m cells + 36 ms boot slice budget, ALL Wave 0 3D geometry finishes in ~2-3s before Map menu fades in,
   // and keeps Downtown city draws lean (~50-65 draws instead of 195!) out to 720 m view distance!
+  // One building group that throws (a phone out of memory mid-merge, a bad model) used to reject the whole wave, and buildCity with it: every building
+  // was left out while the rest of the world loaded. Skip just that group and keep going.
+  let groupFails = 0;
+  const loadGroupSafe = async (entry: { key: string; items: CityItem[] }, outParts: CityPart[]): Promise<void> => {
+    try { await loadGroupInto(entry, outParts); }
+    catch (e) { groupFails++; if (groupFails <= 5) console.warn('city group skipped', entry.key, e); }
+  };
   const wave0T0 = performance.now();
   const wave0Parts: CityPart[] = [];
-  await runWithConcurrency(wave0, DEFER_CITY_TEX ? 10 : 6, (entry) => loadGroupInto(entry, wave0Parts));
-  if (CITY_BATCH && cityBatches && wave0Parts.length) {
-    await cityBatches.appendPartsSliced(wave0Parts, 8);
-  } else if (CITY_CELLS && cityCellBatches && wave0Parts.length) {
-    await cityCellBatches.appendPartsSliced(wave0Parts, 520, 140000, driving ? 6 : 36);
-  }
+  await runWithConcurrency(wave0, DEFER_CITY_TEX ? 10 : 6, (entry) => loadGroupSafe(entry, wave0Parts));
+  try {
+    if (CITY_BATCH && cityBatches && wave0Parts.length) {
+      await cityBatches.appendPartsSliced(wave0Parts, 8);
+    } else if (CITY_CELLS && cityCellBatches && wave0Parts.length) {
+      await cityCellBatches.appendPartsSliced(wave0Parts, 520, 140000, driving ? 6 : 36);
+    }
+  } catch (e) { console.error('city Wave 0 batching failed', e); }
+  if (groupFails) console.warn('city groups skipped:', groupFails);
   cityCoreReady = true;
   resolveCityCore?.();
   resolveCityCore = null;
@@ -3575,7 +3599,7 @@ async function buildCity(): Promise<void> {
       }
       await new Promise((r) => setTimeout(r, 180));
     }
-    await loadGroupInto(entry, wave1Parts);
+    await loadGroupSafe(entry, wave1Parts);
   });
   if (USE_WEBGPU && perfTier !== 'high' && driving && driving.circuitId !== 'free') {
     while (driving && driving.circuitId !== 'free') {
@@ -7336,7 +7360,7 @@ async function boot(): Promise<void> {
       webgpuReady = true;
       // Probe real WebGPU GPUDevice.adapterInfo / navigator.gpu adapter (Three r184 does NOT expose backend.adapter!)
       const gpuDetect = await detectWebGpuTierAsync(renderer, TV_MODE);
-      applyPerfTier(gpuDetect.tier);
+      applyPerfTier(IS_PHONE && !TIER_PINNED ? 'low' : gpuDetect.tier);
       if (perfTier !== 'high' && !explicitScale) {
         renderScale = perfTier === 'low' ? 0.84 : 0.90;
       }
@@ -7758,7 +7782,7 @@ async function boot(): Promise<void> {
   // downtown Wave-0 skyline, and menu are genuinely populated — then reveal cleanly in one smooth fade!
   void Promise.race([
     Promise.allSettled([cityCorePromise, streetsP, harborP, trenchP, forestP]),
-    new Promise<void>((res) => setTimeout(res, 9500)),
+    new Promise<void>((res) => setTimeout(res, IS_PHONE ? 90000 : 9500)),   // a phone takes minutes to place the core city: don't open the menu on an empty skyline
   ]).then(() => {
     if (USE_WEBGPU) {
       sanitizeObjectForWebGPU(scene);
@@ -8035,7 +8059,7 @@ const IS_INTEL_IGPU = (() => {
     return /\b(intel|arc|uhd|hd graphics|iris)\b/.test(rStr) && !/\b(arc a7[57]0|arc b5[78]0)\b/.test(rStr);
   } catch { return false; }
 })();
-let perfTier: PerfTier = detectInitialTier(renderer, TV_MODE);
+let perfTier: PerfTier = IS_PHONE && !TIER_PINNED ? 'low' : detectInitialTier(renderer, TV_MODE);
 let tierCfg = TIER_CONFIGS[perfTier];
 const TARGET_MS = TV_MODE ? 1000 / 30 : 1000 / 60;
 // On integrated Intel GPUs (Arc iGPU / Iris / UHD), cap canvas DPR at 1.0x on large viewports (still 1:1 CSS crisp)
