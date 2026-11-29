@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { auth } from '../../services/backendService';
 import { formatBytes } from '../../services/drive/client';
-import { createTransfersApi, type SendTransferSummary, type SendStats } from '../../services/drive/transfersClient';
+import { createTransfersApi, type SendTransferSummary, type SendStats, type SendAllowance } from '../../services/drive/transfersClient';
 import { formatRate, formatEta } from '../../services/drive/sendEngine';
 import { readStageItemAsFile } from '../../services/files/nativeFileBridges';
 import type { StageMediaItem } from '../../services/files/unifiedVfs';
@@ -43,6 +43,8 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
   const [sending, setSending] = useState(false);
   const [progress, setProgress] = useState<{ pct: number; label: string } | null>(null);
   const [stats, setStats] = useState<SendStats | null>(null);
+  const [emailTo, setEmailTo] = useState('');
+  const [allowance, setAllowance] = useState<SendAllowance | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const [createdUrl, setCreatedUrl] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -64,6 +66,7 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
     try {
       const res = await transfersApi.listMine();
       setHistory(res.transfers || []);
+      setAllowance(res.allowance ?? null);
     } catch {
       setHistory([]);
     } finally {
@@ -102,11 +105,13 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
         onProgress: (pct, label) => setProgress({ pct, label }),
         onStats: setStats,
         signal: ctl.signal,
+        recipients: emailTo.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean),
       });
 
       setCreatedUrl(res.shareUrl);
       setSelectedFiles([]);
       setPendingStageItems([]);
+      setEmailTo('');
       refreshHistory();
     } catch (err: any) {
       setError(ctl.signal.aborted
@@ -292,6 +297,37 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
                     />
                   </div>
                 </div>
+
+                <div>
+                  <label className="block text-[11px] text-white/55 mb-1">
+                    Email the link to (optional){allowance ? ` · up to ${allowance.maxEmailRecipients} people` : ''}
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="email"
+                    value={emailTo}
+                    onChange={e => setEmailTo(e.target.value)}
+                    placeholder="name@example.com, another@example.com"
+                    className="w-full px-3 py-2 rounded-xl bg-black/45 border border-white/12 text-xs text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+
+                {allowance && (
+                  <div className="text-[11px] text-white/50 flex justify-between gap-2">
+                    <span>
+                      Downloads of your links this month: {formatBytes(allowance.usedBytes)}
+                      {allowance.limitBytes === null ? ' · unlimited (staff)' : ` of ${formatBytes(allowance.limitBytes)}`}
+                    </span>
+                    <span>resets {new Date(allowance.resetsAt).toLocaleDateString()}</span>
+                  </div>
+                )}
+                {allowance?.hard && allowance.limitBytes !== null && allowance.usedBytes >= allowance.limitBytes * 0.8 && (
+                  <div className="text-[11px] text-amber-300">
+                    {allowance.usedBytes >= allowance.limitBytes
+                      ? 'Your free download allowance is used up: people can’t download your links until it resets. Upgrade to keep sending.'
+                      : 'You’ve used most of your free download allowance this month. Upgrade for 1 TB+ and no ads on your links.'}
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-[11px] text-white/55 mb-1">Note for recipient</label>

@@ -112,3 +112,10 @@ test('multipart: small files single PUT, big files resumable parts under 10,000'
   }
   assert.throws(() => planUpload(0));
 });
+
+test('send recipients: cleaned, deduped, capped; bad addresses reported', async () => {
+  const { cleanRecipients } = await import('../services/drive/transfers');
+  assert.deepEqual(cleanRecipients(' A@x.com, a@x.com;b@y.org  nope ', 10), { ok: ['a@x.com', 'b@y.org'], bad: ['nope'], overCap: false });
+  assert.equal(cleanRecipients(['a@x.com', 'b@x.com', 'c@x.com'], 2).overCap, true);
+  assert.deepEqual(cleanRecipients(undefined, 5), { ok: [], bad: [], overCap: false });
+});

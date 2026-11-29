@@ -67,7 +67,23 @@ export interface PublicTransferInfo {
   downloadCount: number;
   maxDownloads: number | null;
   unlockToken?: string;
+  /** Free sender: the page carries one ad slot. */
+  adSupported?: boolean;
   files: Array<{ fileId: string; name: string; size: number; mime: string; downloadUrl?: string }>;
+}
+
+export interface SendAllowance {
+  plan: string;
+  staff: boolean;
+  usedBytes: number;
+  /** null = unlimited (Plajah staff). */
+  limitBytes: number | null;
+  hard: boolean;
+  emailsUsed: number;
+  emailsLimit: number | null;
+  maxEmailRecipients: number;
+  adSupported: boolean;
+  resetsAt: number;
 }
 
 export function createTransfersApi(getToken: () => Promise<string | null>, baseUrl = '') {
@@ -87,7 +103,7 @@ export function createTransfersApi(getToken: () => Promise<string | null>, baseU
   }
 
   const api = {
-    listMine(): Promise<{ transfers: SendTransferSummary[] }> {
+    listMine(): Promise<{ transfers: SendTransferSummary[]; allowance?: SendAllowance }> {
       return call('/', {}, true);
     },
 
@@ -107,12 +123,14 @@ export function createTransfersApi(getToken: () => Promise<string | null>, baseU
       onStats?: (s: SendStats) => void;
       signal?: AbortSignal;
       concurrency?: number;
+      /** Email the link to these addresses when the upload finishes. */
+      recipients?: string[];
     }): Promise<{ transferId: string; shareUrl: string; expiresAt: number; resumed: boolean }> {
-      const { files, title, message, days = 7, password, maxDownloads, onProgress, onStats, signal } = opts;
+      const { files, title, message, days = 7, password, maxDownloads, onProgress, onStats, signal, recipients } = opts;
       if (!files.length) throw new Error('Select at least one file to send.');
       const store = typeof localStorage !== 'undefined' ? localStorage : null;
       const sig = files.map(fileSig);
-      const optsKey = JSON.stringify([title || '', message || '', days, password ? password.length : 0, maxDownloads || 0]);
+      const optsKey = JSON.stringify([title || '', message || '', days, password ? password.length : 0, maxDownloads || 0, (recipients || []).join(',')]);
       const now = Date.now();
 
       // Same files + same form as a send that stopped part-way: carry on with it.
@@ -127,6 +145,7 @@ export function createTransfersApi(getToken: () => Promise<string | null>, baseU
             title, message, days,
             password: password || undefined,
             maxDownloads: maxDownloads || undefined,
+            recipients: recipients?.length ? recipients : undefined,
             files: files.map(f => ({ name: f.name, size: f.size, mime: f.type || 'application/octet-stream' })),
           }),
         }, true);
@@ -214,9 +233,10 @@ export function createTransfersApi(getToken: () => Promise<string | null>, baseU
       };
     },
 
-    inspectPublic(transferId: string, opts?: { token?: string; countDownload?: boolean; inline?: boolean }): Promise<PublicTransferInfo> {
+    inspectPublic(transferId: string, opts?: { token?: string; countDownload?: boolean; inline?: boolean; fileId?: string }): Promise<PublicTransferInfo> {
       const qs = new URLSearchParams();
       if (opts?.countDownload) qs.set('download', '1');
+      if (opts?.fileId) qs.set('file', opts.fileId);
       if (opts?.inline) qs.set('inline', '1');
       const query = qs.toString() ? `?${qs.toString()}` : '';
       return call(`/${encodeURIComponent(transferId)}${query}`, {

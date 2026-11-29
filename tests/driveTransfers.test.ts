@@ -11,6 +11,7 @@ import {
   listMyTransfers,
   revokeTransfer,
   signTransferParts,
+  sendAllowance,
   unlockTransferWithPassword,
   type TransferDeps,
 } from '../services/drive/transfersService';
@@ -126,10 +127,12 @@ test('transfers: free plan refuses password-protected send; glow plan creates sc
   const unlocked = await unlockTransferWithPassword(begun.transferId, 'correct-horse-battery', deps);
   assert.equal(unlocked.locked, false);
   assert.ok(typeof unlocked.unlockToken === 'string' && unlocked.unlockToken.length > 10);
-  assert.ok(unlocked.files[0].downloadUrl?.includes('X-Amz-Signature'));
+  // Links go out only with a counted download (so the limits can't be skipped).
+  assert.equal(unlocked.files[0].downloadUrl, undefined);
 
   const dl1 = await inspectTransferPublic(begun.transferId, { unlockToken: unlocked.unlockToken, countDownload: true }, deps);
   assert.equal(dl1.downloadCount, 1);
+  assert.ok(dl1.files[0].downloadUrl?.includes('X-Amz-Signature'));
   const dl2 = await inspectTransferPublic(begun.transferId, { unlockToken: unlocked.unlockToken, countDownload: true }, deps);
   assert.equal(dl2.downloadCount, 2);
 
@@ -190,12 +193,89 @@ test('transfers: names stored on the object; downloads go through Bunny when con
   storedSizes.set(begun.files[0].key, 4_000_000);
   await completeTransfer('u_free', begun.transferId, {}, cdnDeps);
 
-  const dl = await inspectTransferPublic(begun.transferId, {}, cdnDeps);
+  const dl = await inspectTransferPublic(begun.transferId, { countDownload: true }, cdnDeps);
   const u = new URL(dl.files[0].downloadUrl!);
   assert.equal(u.host, 'drive.b-cdn.net');
   assert.ok(u.searchParams.get('token') && Number(u.searchParams.get('expires')) > 0);
   const preview = await inspectTransferPublic(begun.transferId, { inline: true }, cdnDeps);
   assert.ok(preview.files[0].downloadUrl!.includes('X-Amz-Signature'));
-  const noCdn = await inspectTransferPublic(begun.transferId, {}, deps);
+  const noCdn = await inspectTransferPublic(begun.transferId, { countDownload: true }, deps);
   assert.ok(noCdn.files[0].downloadUrl!.includes('X-Amz-Signature'));
+});
+
+const GB = 1024 ** 3;
+const monthKey = (now: number) => new Date(now).toISOString().slice(0, 7).replace('-', '');
+
+async function readySend(deps: any, storedSizes: Map<string, number>, uid: string, files: Array<{ name: string; size: number }>, extra: Record<string, any> = {}) {
+  // Small files keep the fake store off multipart; the allowance is tested by pre-loading usage.
+  const begun = await beginTransfer(uid, { files: files.map(f => ({ ...f, mime: 'video/mp4' })), ...extra }, deps);
+  for (const f of begun.files) storedSizes.set(f.key, f.size);
+  await completeTransfer(uid, begun.transferId, {}, deps);
+  return begun;
+}
+
+test('allowance: free senders stop at 100 GB a month; each download charges the file it fetched', async () => {
+  const { deps, storedSizes } = makeFakeDeps();
+  const begun = await readySend(deps, storedSizes, 'u_free', [{ name: 'a.mp4', size: 4_000_000 }, { name: 'b.mp4', size: 1_000_000 }]);
+  const page = await inspectTransferPublic(begun.transferId, {}, deps);
+  assert.equal(page.adSupported, true);
+  assert.equal(page.files[0].downloadUrl, undefined);
+
+  const one = await inspectTransferPublic(begun.transferId, { countDownload: true, fileId: begun.files[1].fileId }, deps);
+  assert.equal(one.files.length, 1);
+  assert.equal((await sendAllowance('u_free', deps)).usedBytes, 1_000_000);
+
+  await deps.store.set(`driveSendUsage/u_free_${monthKey(deps.now())}`, { bytes: 100 * GB - 2_000_000, emails: 0 });
+  await assert.rejects(
+    () => inspectTransferPublic(begun.transferId, { countDownload: true, fileId: begun.files[0].fileId }, deps),
+    (e: any) => e.code === 'allowance_reached' && e.status === 402,
+  );
+  const a = await sendAllowance('u_free', deps);
+  assert.equal(a.hard, true);
+  assert.equal(a.limitBytes, 100 * GB);
+});
+
+test('allowance: paid plans are tracked but never blocked and carry no ads; staff are unlimited', async () => {
+  const { deps, storedSizes } = makeFakeDeps();
+  const begun = await readySend(deps, storedSizes, 'u_glow', [{ name: 'a.mp4', size: 3_000_000 }]);
+  await deps.store.set(`driveSendUsage/u_glow_${monthKey(deps.now())}`, { bytes: 5 * 1024 * GB, emails: 0 });
+  const dl = await inspectTransferPublic(begun.transferId, { countDownload: true }, deps);
+  assert.ok(dl.files[0].downloadUrl);
+  assert.equal(dl.adSupported, false);
+
+  const staffDeps = { ...deps, isStaff: async (uid: string) => uid === 'u_admin' };
+  const s2 = await readySend(staffDeps, storedSizes, 'u_admin', [{ name: 'a.mp4', size: 3_000_000 }]);
+  await deps.store.set(`driveSendUsage/u_admin_${monthKey(deps.now())}`, { bytes: 900 * GB, emails: 0 });
+  assert.ok((await inspectTransferPublic(s2.transferId, { countDownload: true }, staffDeps)).files[0].downloadUrl);
+  assert.equal((await inspectTransferPublic(s2.transferId, {}, staffDeps)).adSupported, false);
+  assert.equal((await sendAllowance('u_admin', staffDeps)).limitBytes, null);
+});
+
+test('email: the link is emailed once the upload finishes; bad or too many addresses are refused', async () => {
+  const { deps, storedSizes } = makeFakeDeps();
+  const sent: Array<{ to: string; subject: string; text: string; replyTo?: string }> = [];
+  const mailDeps = {
+    ...deps,
+    appUrl: 'https://plajah.com',
+    mailer: {
+      send: async (to: string, mail: any, replyTo?: string) => { sent.push({ to, subject: mail.subject, text: mail.text, replyTo }); return true; },
+      sender: async () => ({ name: 'Pastor Kim', email: 'kim@example.org' }),
+    },
+  };
+  const tiny = [{ name: 'a.mp4', size: 10, mime: 'video/mp4' }];
+  await assert.rejects(() => beginTransfer('u_free', { recipients: ['not-an-email'], files: tiny }, mailDeps), (e: any) => e.code === 'bad_recipients');
+  const eleven = Array.from({ length: 11 }, (_, i) => `p${i}@example.com`);
+  await assert.rejects(() => beginTransfer('u_free', { recipients: eleven, files: tiny }, mailDeps), (e: any) => e.code === 'too_many_recipients');
+  await assert.rejects(() => beginTransfer('u_free', { recipients: ['a@example.com'], files: tiny }, deps), (e: any) => e.code === 'email_off');
+
+  const begun = await readySend(mailDeps, storedSizes, 'u_free', [{ name: 'Sunday service.mp4', size: 2_000_000 }],
+    { recipients: 'Ana@Example.com, ana@example.com; ben@example.com', message: 'Here is the recording' });
+  assert.deepEqual(sent.map(m => m.to), ['ana@example.com', 'ben@example.com']);
+  assert.equal(sent[0].subject, 'Pastor Kim sent you Sunday service.mp4');
+  assert.ok(sent[0].text.includes(`https://plajah.com/?view=transfer&id=${begun.transferId}`));
+  assert.ok(sent[0].text.includes('Here is the recording'));
+  assert.equal(sent[0].replyTo, 'kim@example.org');
+  assert.equal((await sendAllowance('u_free', mailDeps)).emailsUsed, 2);
+  await completeTransfer('u_free', begun.transferId, {}, mailDeps);
+  assert.equal(sent.length, 2, 'completing again never re-sends');
 });

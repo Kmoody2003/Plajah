@@ -19,19 +19,59 @@ export interface TransferPolicy {
   brandedPage: boolean;
   /** Downloads per transfer before the link stops (abuse/piracy brake). */
   maxDownloads: number;
+  /** Bytes recipients may download from this sender's links per calendar month (UTC). */
+  monthlyDownloadBytes: number;
+  /** Free plan: the allowance is a hard stop. Paid plans: tracked, never blocked. */
+  allowanceHard: boolean;
+  /** Recipient download page carries one ad slot (Google network ad, else a Plajah promo). */
+  adSupported: boolean;
+  /** People the link may be emailed to per send, and per month. */
+  maxEmailRecipients: number;
+  monthlyEmails: number;
 }
 
 // Owner 2026-11-29: raised, and the top tier split so each plan can send its own largest file.
-const FREE: TransferPolicy = { maxBytes: 10 * GiB, maxDays: 7, password: false, downloadTracking: false, brandedPage: false, maxDownloads: 50 };
-const PLUS: TransferPolicy = { maxBytes: 250 * GiB, maxDays: 30, password: true, downloadTracking: true, brandedPage: false, maxDownloads: 500 };
-const PRO: TransferPolicy = { maxBytes: 1 * TiB, maxDays: 365, password: true, downloadTracking: true, brandedPage: true, maxDownloads: 5000 };
-const STUDIO: TransferPolicy = { ...PRO, maxBytes: 2 * TiB };
-const HOUSE: TransferPolicy = { ...PRO, maxBytes: 5 * TiB };
+// Owner 2026-11-29: CDN speed for everyone; free sends are paid for by an ad on the download page and
+// capped by a monthly download allowance (~$1/month of Bunny traffic at most per free sender).
+const FREE: TransferPolicy = { maxBytes: 10 * GiB, maxDays: 7, password: false, downloadTracking: false, brandedPage: false, maxDownloads: 50,
+  monthlyDownloadBytes: 100 * GiB, allowanceHard: true, adSupported: true, maxEmailRecipients: 10, monthlyEmails: 100 };
+const PLUS: TransferPolicy = { maxBytes: 250 * GiB, maxDays: 30, password: true, downloadTracking: true, brandedPage: false, maxDownloads: 500,
+  monthlyDownloadBytes: 1 * TiB, allowanceHard: false, adSupported: false, maxEmailRecipients: 25, monthlyEmails: 1000 };
+const PRO: TransferPolicy = { maxBytes: 1 * TiB, maxDays: 365, password: true, downloadTracking: true, brandedPage: true, maxDownloads: 5000,
+  monthlyDownloadBytes: 3 * TiB, allowanceHard: false, adSupported: false, maxEmailRecipients: 50, monthlyEmails: 5000 };
+const STUDIO: TransferPolicy = { ...PRO, maxBytes: 2 * TiB, monthlyDownloadBytes: 5 * TiB };
+const HOUSE: TransferPolicy = { ...PRO, maxBytes: 5 * TiB, monthlyDownloadBytes: 10 * TiB };
 
 export const TRANSFER_POLICY: Record<DrivePlan, TransferPolicy> = {
   free: FREE, spark: PLUS, glow: PLUS, nova: PLUS,
   all_access: PRO, studio_max: STUDIO, studio_team: STUDIO, production_house: HOUSE,
 };
+
+/** Calendar month key (UTC) for usage docs: driveSendUsage/{uid}_{YYYYMM}. */
+export const usageMonth = (now: number) => {
+  const d = new Date(now);
+  return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+};
+/** First moment of next month (UTC): when the allowance resets. */
+export const nextMonthStart = (now: number) => {
+  const d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+};
+
+const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[A-Za-z]{2,}$/;
+/** Clean, dedupe and cap the addresses a send is emailed to. Bad addresses are returned separately. */
+export function cleanRecipients(raw: unknown, max: number): { ok: string[]; bad: string[]; overCap: boolean } {
+  const list = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[\s,;]+/) : [])
+    .map(x => String(x || '').trim().toLowerCase()).filter(Boolean);
+  const seen = new Set<string>();
+  const ok: string[] = [], bad: string[] = [];
+  for (const e of list) {
+    if (seen.has(e)) continue;
+    seen.add(e);
+    (EMAIL_RE.test(e) && e.length <= 254 ? ok : bad).push(e);
+  }
+  return { ok: ok.slice(0, max), bad, overCap: ok.length > max };
+}
 
 export const RETENTION_FOLDERS = [7, 30, 90, 365] as const;
 export type RetentionDays = typeof RETENTION_FOLDERS[number];
