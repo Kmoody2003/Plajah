@@ -5,6 +5,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePlayableSource } from './usePlayableSource';
+import { useHlsAttach } from './useHlsAttach';
 // Lazy: the stage stays free of Firebase at cold start (OS "Open With" launches).
 const SendFileToChat = React.lazy(() => import('../chat/SendFileToChat'));
 import {
@@ -159,13 +160,19 @@ function PlayableOverlay({ playable }: { playable: ReturnType<typeof usePlayable
         {playable.converting ? (
           <>
             <div className="text-xs font-semibold text-white">
-              {playable.mode === 'transcode' ? 'Converting this format for playback' : 'Preparing this format for playback'}
+              {playable.mode === 'stream'
+                ? 'Starting a stream from the server'
+                : playable.mode === 'transcode' ? 'Converting this format for playback' : 'Preparing this format for playback'}
               {pct > 0 ? ' · ' + pct + '%' : '…'}
             </div>
             <div className="mt-2 h-1.5 rounded-full bg-white/10 overflow-hidden">
               <div className="h-full bg-amber-400 transition-[width] duration-300" style={{ width: Math.max(4, pct) + '%' }} />
             </div>
-            <div className="mt-1.5 text-[10px] text-white/50">Done once — the converted copy is cached on this PC.</div>
+            <div className="mt-1.5 text-[10px] text-white/50">
+              {playable.mode === 'stream'
+                ? 'Plays in a few seconds while the rest streams — nothing is downloaded to keep.'
+                : 'Done once — the converted copy is cached on this PC.'}
+            </div>
           </>
         ) : (
           <div className="text-xs text-rose-200">{playable.error}</div>
@@ -238,6 +245,8 @@ export const PlajahMediaStage: React.FC<PlajahMediaStageProps> = ({
 
   // Video & Audio playback state
   const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
+  // Live HLS previews of server files (MPEG-2, MXF…) need hls.js; everything else plays from `src`.
+  const elementSrc = useHlsAttach(mediaRef, playable.src || undefined);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [playing, setPlaying] = useState(kind === 'VIDEO' || kind === 'AUDIO');
   const [currentTime, setCurrentTime] = useState(0);
@@ -361,7 +370,8 @@ export const PlajahMediaStage: React.FC<PlajahMediaStageProps> = ({
             return;
           }
           if (current.url) {
-            const r = await fetch(current.url);
+            // Server files: read only the first 256 KB off the server, not the whole log/CSV.
+            const r = await fetch(current.url, current.url.includes('/__remote?') ? { headers: { Range: 'bytes=0-262143' } } : undefined);
             const txt = await r.text();
             if (!cancelled) {
               setTextPreview({
@@ -840,7 +850,7 @@ export const PlajahMediaStage: React.FC<PlajahMediaStageProps> = ({
                 <video
                   ref={el => { mediaRef.current = el; }}
                   key={playable.src || current.url}
-                  src={playable.src || undefined}
+                  src={elementSrc}
                   autoPlay
                   preload="auto"
                   loop={repeat}
@@ -992,7 +1002,7 @@ export const PlajahMediaStage: React.FC<PlajahMediaStageProps> = ({
                   }
                 }}
                 key={playable.src || current.url}
-                src={playable.src || undefined}
+                src={elementSrc}
                 onError={playable.onMediaError}
                 crossOrigin={
                   playable.src &&
@@ -1313,6 +1323,12 @@ export const PlajahMediaStage: React.FC<PlajahMediaStageProps> = ({
                 <div>{new Date(current.lastModified).toLocaleString()}</div>
               </div>
             ) : null}
+            {current.remoteLabel && (
+              <div>
+                <div className="text-white/45 text-[10px] uppercase">Streaming from</div>
+                <div className="font-mono text-[11px] break-all text-sky-200/85">{current.remoteLabel}</div>
+              </div>
+            )}
             {current.fullPath && (
               <div>
                 <div className="text-white/45 text-[10px] uppercase">Location Path</div>

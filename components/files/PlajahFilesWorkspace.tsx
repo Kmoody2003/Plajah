@@ -124,6 +124,10 @@ import { choraHoverAudio } from '../../services/files/richPreviewCache';
 import { SendTransferModal } from './SendTransferModal';
 import { ConnectedLocationModal } from './ConnectedLocationModal';
 import { SyncFoldersPanel } from './SyncFoldersPanel';
+import { FileCommander } from './FileCommander';
+import { endFilesDrag, peekFilesDrag, readOsDrop, startFilesDrag, takeFilesDrag } from './filesDrag';
+import { createAdapter, previewItemFor, sourceDir, sourceLabel, transferTempDir, withRemotePreview, type PaneSource } from '../../services/files/fileSources';
+import { removeEntries, runTransfer, type TransferMode } from '../../services/files/transferEngine';
 
 type SidebarSection =
   | { kind: 'local'; root: StorageRoot; path: string }
@@ -209,17 +213,26 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
   const [sortBy, setSortBy] = useState<'name' | 'size' | 'modified' | 'type'>('name');
   const [sortAsc, setSortAsc] = useState(true);
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
-  const [splitCloudPane, setSplitCloudPane] = useState(false);
+  // Dual pane: two places side by side (PC ⇄ FTP ⇄ Drive ⇄ NAS) with drag-drop transfers.
+  const [commanderMode, setCommanderMode] = useState<boolean>(() => {
+    try { return localStorage.getItem('plajah:files-dual-pane') === '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('plajah:files-dual-pane', commanderMode ? '1' : '0'); } catch { /* ignore */ }
+  }, [commanderMode]);
+  const [commanderPlaylist, setCommanderPlaylist] = useState<StageMediaItem[]>([]);
+  const commanderModeRef = useRef(commanderMode);
+  commanderModeRef.current = commanderMode;
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [commanderNav, setCommanderNav] = useState<{ seq: number; source: PaneSource } | null>(null);
 
   // Selection & Clipboard
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  // Copy / Cut remembers where the files live, so Paste works between any two places (PC, servers, NAS).
   const [clipboard, setClipboard] = useState<{
     mode: 'copy' | 'cut';
-    sourceKind: 'local' | 'connector';
-    paths: string[];
-    /** Connector copies: where the paths live, and which of them are folders. */
-    location?: ConnectedLocationMeta;
-    dirs?: string[];
+    source: PaneSource;
+    entries: UnifiedEntry[];
   } | null>(null);
 
   // Inspector / Unified Stage
@@ -403,6 +416,20 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
   }, [loadRoots]);
 
   const navigateTo = useCallback((next: SidebarSection, recordHistory = true) => {
+    if (commanderModeRef.current) {
+      // Dual pane: a place picked in the sidebar opens on the focused side; other views leave dual pane.
+      const src: PaneSource | null =
+        next.kind === 'local' && next.path ? { kind: 'local', root: next.root, path: next.path }
+          : next.kind === 'connector' ? { kind: 'connector', location: next.location, path: next.path }
+          : next.kind === 'drive' ? { kind: 'drive', folderId: null, trail: [{ id: null, name: 'My Drive' }] }
+          : null;
+      if (src) {
+        setCommanderNav(n => ({ seq: (n?.seq || 0) + 1, source: src }));
+        setMobileSourcesOpen(false);
+        return;
+      }
+      setCommanderMode(false);
+    }
     setActive(next);
     setSelectedIds(new Set());
     setDirError(null);
@@ -526,7 +553,8 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
               downloadUrl: undefined,
               thumbUrl: undefined,
             }));
-            setEntries(mapped);
+            // Preview straight from the server: ranged stream URLs, live HLS for MPEG-2 & co.
+            setEntries(await withRemotePreview(loc, mapped));
           }
         } else if (loc.protocol === 'webdav' || loc.protocol === 'webdavs') {
           const list = await listWebDavBrowser(loc, active.path, secret);
@@ -685,6 +713,23 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
 
   /** FTP / SFTP / WebDAV / SMB file: bring it into the local cache, then open it like a local file. */
   const openConnectorFile = async (loc: ConnectedLocationMeta, entry: UnifiedEntry) => {
+    // Stream it from the server (FTP / FTPES / WebDAV / SMB) — no download to check it's the right file.
+    if (isWindowsApp() && loc.protocol !== 'sftp' && active.kind === 'connector') {
+      try {
+        const src: PaneSource = { kind: 'connector', location: loc, path: active.path };
+        const item = await previewItemFor(src, entry);
+        const siblings = await Promise.all(
+          visibleEntries
+            .filter(x => !x.isDirectory && x.mediaKind === entry.mediaKind)
+            .slice(0, 200)
+            .map(x => (x.id === entry.id ? Promise.resolve(item) : previewItemFor(src, x))),
+        );
+        if (item.url || item.remotePlayableUrl) {
+          openStageItem(item, siblings);
+          return;
+        }
+      } catch { /* fall back to fetching a copy */ }
+    }
     if (!isWindowsApp()) {
       if (entry.streamUrl) openStageItem(toStageMediaItem(entry), [toStageMediaItem(entry)]);
       else flash('Opening server files needs the Plajah desktop app.');
@@ -769,103 +814,140 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
   const handleDeleteSelected = async () => {
     const targets = selectedEntries.map(e => e.path);
     if (!targets.length) return;
-    const ok = window.confirm(`Delete ${targets.length} item(s)?${isWindowsApp() ? ' (Sends to Recycle Bin)' : ''}`);
+    const ok = window.confirm(active.kind === 'connector'
+      ? `Delete ${targets.length} item(s) from ${active.location.name}? Servers have no recycle bin — this can't be undone.`
+      : `Delete ${targets.length} item(s)?${isWindowsApp() ? ' (Sends to Recycle Bin)' : ''}`);
     if (!ok) return;
     if (active.kind === 'local') {
       if (isWindowsApp()) await deleteWindowsEntries(targets, true);
       else if (isAndroidFilesAvailable()) await deleteAndroidEntries(targets);
       refreshCurrentDir();
-    } else if (active.kind === 'connector' && isWindowsApp()) {
-      const secret = await resolveConnectorSecret(active.location.id);
-      for (const p of targets) {
-        await invokeWindowsConnectorOp(active.location, 'delete', { remotePath: p, secret });
-      }
+    } else if (active.kind === 'connector' && isWindowsApp() && currentSource) {
+      // Folders are emptied first (FTP servers refuse to remove a folder that still has files).
+      const failed = await removeEntries(createAdapter(currentSource, { driveApi }), selectedEntries, false);
+      if (failed.length) flash(`${failed.length} could not be deleted: ${failed[0].error}`);
       refreshCurrentDir();
     }
   };
 
-  const baseName = (p: string) => p.replace(/[\/]+$/, '').split(/[\/]/).pop() || p;
+  /** What the single-pane view is showing, as a transfer place (null for Drive/HQ/Sync/Mesh views). */
+  const currentSource = useMemo<PaneSource | null>(() => {
+    if (active.kind === 'local' && active.path) return { kind: 'local', root: active.root, path: active.path };
+    if (active.kind === 'connector') return { kind: 'connector', location: active.location, path: active.path };
+    return null;
+  }, [active]);
 
-  /** Server → this PC. Files only; folders are skipped and counted. */
-  const downloadConnectorPaths = async (
-    loc: ConnectedLocationMeta, paths: string[], dirs: string[], targetDir: string, removeAfter = false,
-  ): Promise<number> => {
-    const secret = await resolveConnectorSecret(loc.id);
-    const files = paths.filter(p => !dirs.includes(p));
-    let done = 0;
-    for (let i = 0; i < files.length; i++) {
-      const name = baseName(files[i]);
-      flash(`Downloading ${name} (${i + 1}/${files.length}) from ${loc.name}…`);
-      const r = await invokeWindowsConnectorOp(loc, 'download_to_local', {
-        remotePath: files[i], localPath: joinUnifiedPath(targetDir, name), secret,
+  const sourceForRoot = (root: StorageRoot): PaneSource => ({ kind: 'local', root, path: root.path });
+
+  /**
+   * Copy / move between any two places with the shared engine (folders included, recursively), reporting
+   * progress in the toast. The dual-pane view has a full queue; this is the quick single-pane path.
+   */
+  const quickTransfer = useCallback(async (
+    src: PaneSource, items: UnifiedEntry[], dst: PaneSource, dstDir: string, mode: TransferMode,
+  ) => {
+    if (!items.length) return;
+    try {
+      const srcA = createAdapter(src, { driveApi });
+      const dstA = createAdapter(dst, { driveApi });
+      const verb = mode === 'move' ? 'Moving' : 'Copying';
+      const r = await runTransfer(srcA, dstA, items, dstDir, {
+        mode,
+        conflict: (() => { try { return (localStorage.getItem('plajah:files-conflict') as any) || 'keepBoth'; } catch { return 'keepBoth'; } })(),
+        getTempDir: transferTempDir,
+        onProgress: pr => {
+          const pct = pr.bytesTotal > 0 ? ` ${Math.round((pr.bytesDone / pr.bytesTotal) * 100)}%` : '';
+          setTransferToast(`${verb} ${pr.current || ''} (${Math.min(pr.filesDone + 1, Math.max(pr.filesTotal, 1))}/${Math.max(pr.filesTotal, 1)})${pct} → ${dstA.label}`);
+        },
       });
-      if (!r.success) { flash(`${name}: ${r.error || 'download failed'}`); return done; }
-      if (removeAfter) await invokeWindowsConnectorOp(loc, 'delete', { remotePath: files[i], secret });
-      done++;
+      const done = mode === 'move' ? 'Moved' : 'Copied';
+      flash(r.failed.length
+        ? `${done} ${r.filesDone} file(s); ${r.failed.length} failed — ${r.failed[0].name}: ${r.failed[0].error}`
+        : `${done} ${items.length === 1 ? items[0].name : `${items.length} items`} to ${sourceLabel(dst)}${r.skipped ? ` (${r.skipped} skipped)` : ''}`);
+    } catch (err: any) {
+      flash(err?.message || 'Transfer failed');
     }
-    const skipped = paths.length - files.length;
-    flash(`Downloaded ${done} file(s) to ${targetDir}${skipped ? ` — ${skipped} folder(s) skipped, open them to copy their files` : ''}`);
-    return done;
-  };
+    refreshCurrentDir();
+  }, [driveApi, flash, refreshCurrentDir]);
 
   const handlePaste = async () => {
-    if (!clipboard) return;
-    // Server → this PC
-    if (clipboard.sourceKind === 'connector' && clipboard.location && active.kind === 'local' && isWindowsApp()) {
-      await downloadConnectorPaths(clipboard.location, clipboard.paths, clipboard.dirs || [], active.path, clipboard.mode === 'cut');
-      if (clipboard.mode === 'cut') setClipboard(null);
-      refreshCurrentDir();
-      return;
-    }
-    // This PC → server
-    if (clipboard.sourceKind === 'local' && active.kind === 'connector' && isWindowsApp()) {
-      const loc = active.location;
-      const secret = await resolveConnectorSecret(loc.id);
-      const files = clipboard.paths.filter(p => !(clipboard.dirs || []).includes(p));
-      let done = 0;
-      for (let i = 0; i < files.length; i++) {
-        const name = baseName(files[i]);
-        flash(`Uploading ${name} (${i + 1}/${files.length}) to ${loc.name}…`);
-        const r = await invokeWindowsConnectorOp(loc, 'upload_from_local', {
-          localPath: files[i], remotePath: `${active.path.replace(/\/+$/, '')}/${name}`, secret,
-        });
-        if (!r.success) { flash(`${name}: ${r.error || 'upload failed'}`); refreshCurrentDir(); return; }
-        done++;
-      }
-      if (clipboard.mode === 'cut' && done === files.length && files.length) await deleteWindowsEntries(files, true);
-      const skipped = clipboard.paths.length - files.length;
-      flash(`Uploaded ${done} file(s) to ${loc.name}${skipped ? ` — ${skipped} folder(s) skipped` : ''}`);
-      if (clipboard.mode === 'cut') setClipboard(null);
-      refreshCurrentDir();
-      return;
-    }
-    if (clipboard.sourceKind === 'connector' && active.kind === 'connector') {
-      flash('Copying between two servers isn’t supported yet — paste into a folder on this PC first.');
-      return;
-    }
-    if (active.kind !== 'local') return;
-    if (isWindowsApp()) {
-      if (clipboard.mode === 'copy') await copyWindowsEntries(clipboard.paths, active.path);
-      else await moveWindowsEntries(clipboard.paths, active.path);
-    } else if (isAndroidFilesAvailable()) {
-      if (clipboard.mode === 'copy') await copyAndroidEntries(clipboard.paths, active.path);
-      else await moveAndroidEntries(clipboard.paths, active.path);
-    }
+    if (!clipboard || !currentSource) return;
+    const { mode, source, entries: items } = clipboard;
     if (clipboard.mode === 'cut') setClipboard(null);
-    flash('Paste complete');
-    refreshCurrentDir();
+    await quickTransfer(source, items, currentSource, sourceDir(currentSource), mode === 'cut' ? 'move' : 'copy');
   };
 
   const copySelectionToClipboard = (mode: 'copy' | 'cut') => {
-    setClipboard({
-      mode,
-      sourceKind: active.kind === 'connector' ? 'connector' : 'local',
-      paths: selectedEntries.map(e => e.path),
-      dirs: selectedEntries.filter(e => e.isDirectory).map(e => e.path),
-      location: active.kind === 'connector' ? active.location : undefined,
-    });
-    flash(`${mode === 'copy' ? 'Copied' : 'Cut'} ${selectedEntries.length} item(s) — open a folder and Paste`);
+    if (!currentSource) return;
+    setClipboard({ mode, source: currentSource, entries: selectedEntries });
+    flash(`${mode === 'copy' ? 'Copied' : 'Cut'} ${selectedEntries.length} item(s) — open any folder, server or NAS and Paste`);
   };
+
+  /** Drop handler shared by the list, folder rows and the sidebar: entries from Plajah or files from Windows. */
+  const dropInto = async (ev: React.DragEvent, dst: PaneSource, dstDir: string) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    setDropTarget(null);
+    const drag = peekFilesDrag();
+    if (drag) {
+      const sameplace = createAdapter(drag.source, { driveApi }).placeId === createAdapter(dst, { driveApi }).placeId;
+      const move = ev.shiftKey || (!ev.ctrlKey && sameplace);
+      takeFilesDrag();
+      await quickTransfer(drag.source, drag.entries, dst, dstDir, move ? 'move' : 'copy');
+      return;
+    }
+    const dropped = await readOsDrop(ev.dataTransfer);
+    if (!dropped) return;
+    if (dropped.kind === 'paths') {
+      const root = localRoots[0] || { id: 'drop', label: 'Dropped', kind: 'local' as const, path: dropped.folder, writable: true };
+      await quickTransfer({ kind: 'local', root, path: dropped.folder }, dropped.entries, dst, dstDir, 'copy');
+      return;
+    }
+    const dstA = createAdapter(dst, { driveApi });
+    if (!dstA.fromBlob) { flash(`Dropping files onto ${dstA.label} needs Plajah for Windows.`); return; }
+    for (let i = 0; i < dropped.files.length; i++) {
+      const f = dropped.files[i];
+      setTransferToast(`Uploading ${f.name} (${i + 1}/${dropped.files.length})…`);
+      try { await dstA.fromBlob(f, dstDir, f.name); } catch (err: any) { flash(`${f.name}: ${err?.message || 'upload failed'}`); return; }
+    }
+    flash(`Uploaded ${dropped.files.length} file(s) to ${dstA.label}`);
+    refreshCurrentDir();
+  };
+
+  /** Drag-over for any drop target; `key` lights up the one under the pointer. */
+  const allowDrop = (ev: React.DragEvent, key: string, dst: PaneSource | null) => {
+    const drag = peekFilesDrag();
+    const osFiles = Array.from(ev.dataTransfer.types).includes('Files');
+    if (!dst || (!drag && !osFiles)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const sameplace = drag ? createAdapter(drag.source, { driveApi }).placeId === createAdapter(dst, { driveApi }).placeId : false;
+    ev.dataTransfer.dropEffect = drag && (ev.shiftKey || (!ev.ctrlKey && sameplace)) ? 'move' : 'copy';
+    if (dropTarget !== key) setDropTarget(key);
+  };
+
+  const driveRootSource = (org?: DriveOrg): PaneSource =>
+    ({ kind: 'drive', org: org?.id, orgName: org?.name, folderId: null, trail: [{ id: null, name: org ? `${org.name} Drive` : 'My Drive' }] });
+
+  const rowDragProps = (entry: UnifiedEntry) => ({
+    draggable: Boolean(currentSource),
+    onDragStart: (ev: React.DragEvent) => {
+      if (!currentSource) return;
+      const dragged = selectedIds.has(entry.id) ? selectedEntries : [entry];
+      if (!selectedIds.has(entry.id)) setSelectedIds(new Set([entry.id]));
+      startFilesDrag(ev, { pane: 'single', source: currentSource, entries: dragged });
+    },
+    onDragEnd: () => { endFilesDrag(); setDropTarget(null); },
+    ...(entry.isDirectory && currentSource
+      ? {
+          onDragOver: (ev: React.DragEvent) => {
+            if (peekFilesDrag()?.entries.some(x => x.id === entry.id)) return;
+            allowDrop(ev, `row:${entry.id}`, currentSource);
+          },
+          onDrop: (ev: React.DragEvent) => dropInto(ev, currentSource, entry.path),
+        }
+      : {}),
+  });
 
   const handleZipSelected = async () => {
     if (active.kind !== 'local' || selectedEntries.length === 0) return;
@@ -980,16 +1062,16 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
           </button>
 
           <button
-            onClick={() => setSplitCloudPane(s => !s)}
+            onClick={() => setCommanderMode(m => !m)}
             className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer border ${
-              splitCloudPane
+              commanderMode
                 ? 'bg-purple-500/20 border-purple-400/50 text-purple-200'
                 : 'bg-white/8 border-white/10 hover:bg-white/14 text-white/80'
             }`}
-            title="Toggle Dual-Pane Split (Local + Cloud Drive side-by-side)"
+            title="Dual pane: this PC, FTP / SFTP / WebDAV servers, NAS and Plajah Drive side by side — drag to copy or move"
           >
             <Columns2 size={13} />
-            <span className="hidden md:inline">Split Drive</span>
+            <span className="hidden md:inline">Dual Pane</span>
           </button>
 
           <button
@@ -1067,9 +1149,14 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                     <button
                       key={root.id}
                       onClick={() => navigateTo({ kind: 'local', root, path: root.path })}
+                      onDragOver={ev => allowDrop(ev, `side:${root.id}`, sourceForRoot(root))}
+                      onDragLeave={() => setDropTarget(null)}
+                      onDrop={ev => void dropInto(ev, sourceForRoot(root), root.path)}
                       className={`w-full px-2.5 py-1.5 rounded-xl text-left text-xs transition cursor-pointer ${
-                        isAct ? 'bg-amber-500/20 text-amber-200 border border-amber-500/30' : 'hover:bg-white/8 text-white/80'
+                        dropTarget === `side:${root.id}` ? 'bg-amber-500/30 ring-1 ring-amber-300 text-white'
+                          : isAct ? 'bg-amber-500/20 text-amber-200 border border-amber-500/30' : 'hover:bg-white/8 text-white/80'
                       }`}
+                      title="Open — or drop files here to copy them in"
                     >
                       <div className="flex items-center justify-between gap-1.5">
                         <span className="flex items-center gap-2 truncate">
@@ -1100,8 +1187,13 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
             <div className="space-y-0.5">
               <button
                 onClick={() => navigateTo({ kind: 'drive' })}
+                onDragOver={ev => { if (uid) allowDrop(ev, 'side:drive', driveRootSource()); }}
+                onDragLeave={() => setDropTarget(null)}
+                onDrop={ev => void dropInto(ev, driveRootSource(), '')}
+                title="Open — or drop files here to upload them to My Plajah Drive"
                 className={`w-full px-2.5 py-1.5 rounded-xl text-left text-xs flex items-center gap-2 cursor-pointer ${
-                  active.kind === 'drive' ? 'bg-amber-500/20 text-amber-200 border border-amber-500/30' : 'hover:bg-white/8 text-white/80'
+                  dropTarget === 'side:drive' ? 'bg-sky-500/30 ring-1 ring-sky-300 text-white'
+                    : active.kind === 'drive' ? 'bg-amber-500/20 text-amber-200 border border-amber-500/30' : 'hover:bg-white/8 text-white/80'
                 }`}
               >
                 <Cloud size={14} className="text-sky-300 shrink-0" /> Plajah Drive
@@ -1174,8 +1266,13 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                   <div key={loc.id} className="group flex items-center gap-0.5">
                     <button
                       onClick={() => navigateTo({ kind: 'connector', location: loc, path: loc.remoteDir || '/' })}
+                      onDragOver={ev => allowDrop(ev, `side:${loc.id}`, { kind: 'connector', location: loc, path: loc.remoteDir || '/' })}
+                      onDragLeave={() => setDropTarget(null)}
+                      onDrop={ev => void dropInto(ev, { kind: 'connector', location: loc, path: loc.remoteDir || '/' }, loc.remoteDir || '/')}
+                      title={`Open — or drop files here to upload them to ${loc.name}`}
                       className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-xl text-left text-xs flex items-center gap-2 cursor-pointer ${
-                        isAct ? 'bg-sky-500/20 text-sky-200 border border-sky-500/30' : 'hover:bg-white/8 text-white/80'
+                        dropTarget === `side:${loc.id}` ? 'bg-sky-500/30 ring-1 ring-sky-300 text-white'
+                          : isAct ? 'bg-sky-500/20 text-sky-200 border border-sky-500/30' : 'hover:bg-white/8 text-white/80'
                       }`}
                     >
                       <Server size={13} className="text-sky-400 shrink-0" />
@@ -1227,6 +1324,24 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
 
         {/* ── CENTER EXPLORER / CLOUD PANE ── */}
         <section className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+          {commanderMode ? (
+            <FileCommander
+              localRoots={localRoots}
+              connectors={connectors}
+              orgs={orgs}
+              driveApi={driveApi}
+              signedIn={Boolean(uid)}
+              initialLeft={currentSource}
+              navRequest={commanderNav}
+              flash={flash}
+              onAddLocation={() => { setEditingConnector(null); setConnectorModalOpen(true); }}
+              onPreview={(item, playlist, open) => {
+                setCommanderPlaylist(playlist);
+                if (open) openStageItem(item, playlist);
+                else if (!(item.mediaKind === 'AUDIO' && musicTarget === 'player' && globalPlayer)) setPreviewItem(item);
+              }}
+            />
+          ) : (<>
           {active.kind === 'drive' && (
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
               <PlajahDrive
@@ -1471,15 +1586,10 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                           onClick={() => {
                             const dl = localRoots.find(r => r.id === 'win:downloads') || localRoots[0];
                             if (!dl) { flash('No local folder to download into.'); return; }
-                            void downloadConnectorPaths(
-                              active.location,
-                              selectedEntries.map(e => e.path),
-                              selectedEntries.filter(e => e.isDirectory).map(e => e.path),
-                              dl.path,
-                            );
+                            if (currentSource) void quickTransfer(currentSource, selectedEntries, sourceForRoot(dl), dl.path, 'copy');
                           }}
                           className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 flex items-center gap-1 cursor-pointer"
-                          title="Download the selected files into your Downloads folder"
+                          title="Download the selected files and folders into your Downloads folder"
                         >
                           <Download size={13} /> Download
                         </button>
@@ -1523,7 +1633,7 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                       onClick={handlePaste}
                       className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 flex items-center gap-1 cursor-pointer"
                     >
-                      <ClipboardPaste size={13} /> Paste {clipboard.paths.length}
+                      <ClipboardPaste size={13} /> Paste {clipboard.entries.length}
                     </button>
                   )}
 
@@ -1621,12 +1731,15 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                     setHoveredEntryState(null);
                   }
                 }}
-                className="flex-1 min-h-0 overflow-y-auto p-2.5"
+                onDragOver={ev => allowDrop(ev, 'list', currentSource)}
+                onDragLeave={ev => { if (!ev.currentTarget.contains(ev.relatedTarget as Node)) setDropTarget(null); }}
+                onDrop={ev => { if (currentSource) void dropInto(ev, currentSource, sourceDir(currentSource)); }}
+                className={`flex-1 min-h-0 overflow-y-auto p-2.5 ${dropTarget === 'list' ? 'ring-2 ring-inset ring-amber-400/60 bg-amber-500/[0.04]' : ''}`}
               >
                 {visibleEntries.length === 0 && !loading ? (
                   <div className="h-48 flex flex-col items-center justify-center text-white/40 text-xs">
                     <FolderOpen size={30} className="mb-2 opacity-50" />
-                    Folder is empty
+                    Folder is empty{currentSource ? ' — drop files here' : ''}
                   </div>
                 ) : viewMode === 'grid' ? (
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-2.5">
@@ -1646,6 +1759,7 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                       return (
                         <div
                           key={entry.id}
+                          {...rowDragProps(entry)}
                           onMouseEnter={e => handleEntryHoverEnter(entry, e.currentTarget)}
                           onMouseLeave={handleEntryHoverLeave}
                           onClick={() => {
@@ -1654,7 +1768,8 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                           }}
                           onDoubleClick={() => handleOpenEntry(entry)}
                           className={`group rounded-2xl p-2.5 border transition cursor-pointer flex flex-col gap-2 ${
-                            sel ? 'bg-amber-500/18 border-amber-400/60' : 'bg-white/[0.03] border-white/8 hover:bg-white/[0.07]'
+                            dropTarget === `row:${entry.id}` ? 'bg-amber-500/25 border-amber-300'
+                              : sel ? 'bg-amber-500/18 border-amber-400/60' : 'bg-white/[0.03] border-white/8 hover:bg-white/[0.07]'
                           }`}
                         >
                           <div className="aspect-[4/3] rounded-xl bg-black/45 flex items-center justify-center overflow-hidden relative">
@@ -1747,6 +1862,7 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                         return (
                           <tr
                             key={entry.id}
+                            {...rowDragProps(entry)}
                             onMouseEnter={e => handleEntryHoverEnter(entry, e.currentTarget)}
                             onMouseLeave={handleEntryHoverLeave}
                             onClick={() => {
@@ -1755,7 +1871,8 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                             }}
                             onDoubleClick={() => handleOpenEntry(entry)}
                             className={`cursor-pointer transition ${
-                              sel ? 'bg-amber-500/15 text-white' : 'hover:bg-white/[0.04] text-white/85'
+                              dropTarget === `row:${entry.id}` ? 'bg-amber-500/25 outline outline-1 outline-amber-400/70 text-white'
+                                : sel ? 'bg-amber-500/15 text-white' : 'hover:bg-white/[0.04] text-white/85'
                             }`}
                           >
                             <td
@@ -1808,25 +1925,15 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
               </div>
             </>
           )}
+          </>)}
         </section>
 
-        {/* ── OPTIONAL SPLIT DUAL-PANE CLOUD DRIVE ── */}
-        {splitCloudPane && active.kind !== 'drive' && (
-          <section className="h-[44%] lg:h-auto lg:w-[380px] xl:w-[440px] fold:h-auto fold:w-[min(340px,38vw)] fold:border-t-0 fold:border-l border-t lg:border-t-0 lg:border-l border-white/10 bg-[#090a10] overflow-hidden flex flex-col shrink-0">
-            <div className="px-3 py-2 border-b border-white/10 text-[11px] font-bold uppercase tracking-wider text-purple-300 flex items-center justify-between">
-              <span>Split Pane • Plajah Drive</span>
-              <button onClick={() => setSplitCloudPane(false)} className="text-white/50 hover:text-white cursor-pointer">Close</button>
-            </div>
-            <PlajahDrive api={driveApi} orgs={orgs} />
-          </section>
-        )}
-
         {/* ── RIGHT EMBEDDED QUICK-VIEW MEDIA & DOC STAGE (DESKTOP / TABLET) ── */}
-        {showPreviewPane && previewItem && !lightboxOpen && (active.kind === 'local' || active.kind === 'connector' || active.kind === 'recent') && (
+        {showPreviewPane && previewItem && !lightboxOpen && (commanderMode || active.kind === 'local' || active.kind === 'connector' || active.kind === 'recent') && (
           <aside className="w-80 xl:w-96 shrink-0 hidden md:block fold:hidden">
             <PlajahMediaStage
               activeItem={previewItem}
-              playlist={folderPlaylist}
+              playlist={commanderMode ? commanderPlaylist : folderPlaylist}
               mode="embedded"
               onSelectItem={setPreviewItem}
               onExpand={() => setLightboxOpen(true)}
@@ -1845,7 +1952,7 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
         )}
 
         {/* ── COMPACT DOCKED QUICK-VIEW BAR (PORTRAIT PHONES / NARROW WINDOWS) ── */}
-        {showPreviewPane && previewItem && !lightboxOpen && (active.kind === 'local' || active.kind === 'connector' || active.kind === 'recent') && (
+        {showPreviewPane && previewItem && !lightboxOpen && (commanderMode || active.kind === 'local' || active.kind === 'connector' || active.kind === 'recent') && (
           <div className="md:hidden fold:flex border-t border-white/12 bg-[#0b0d14] px-3 py-2.5 flex items-center gap-2 shrink-0">
             <div className="min-w-0 flex-1" onClick={() => setLightboxOpen(true)}>
               <div className="text-xs font-semibold truncate">{previewItem.name}</div>
@@ -1899,7 +2006,7 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
       {lightboxOpen && previewItem && (
         <PlajahMediaStage
           activeItem={previewItem}
-          playlist={folderPlaylist}
+          playlist={commanderMode ? commanderPlaylist : folderPlaylist}
           mode="lightbox"
           onSelectItem={setPreviewItem}
           onClose={() => setLightboxOpen(false)}

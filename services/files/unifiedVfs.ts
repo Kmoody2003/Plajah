@@ -51,6 +51,8 @@ export interface UnifiedEntry {
   status?: string;
   folder?: string;
   syncState?: SyncState;
+  /** Server files in a format the browser can't decode: status URL for a live HLS preview (Windows app). */
+  remotePlayableUrl?: string;
 }
 
 export interface ConnectedLocationMeta {
@@ -104,6 +106,10 @@ export interface StageMediaItem {
   locationKind?: LocationKind;
   driveItemId?: string;
   hqAssetId?: string;
+  /** Server file (FTP/WebDAV/SMB) in a format the browser can't decode: poll for a live HLS preview. */
+  remotePlayableUrl?: string;
+  /** Where a remote file lives, for the stage's info panel ("Studio FTP · /shows/ep1.mpg"). */
+  remoteLabel?: string;
 }
 
 const IMAGE_EXTS = new Set([
@@ -112,10 +118,13 @@ const IMAGE_EXTS = new Set([
 
 const VIDEO_EXTS = new Set([
   'mp4', 'mkv', 'mov', 'avi', 'webm', 'm4v', 'wmv', 'mpg', 'mpeg', 'flv', '3gp', 'mts', 'm2ts', 'braw',
+  // Broadcast / archive formats (previewed through the Windows app's converter or live HLS stream).
+  'mxf', 'vob', 'm2v', 'm2t', 'tod', 'mod', 'dv', 'divx', 'xvid', 'asf', 'rm', 'rmvb', 'f4v', '3g2', 'y4m', 'ogv',
 ]);
 
 const AUDIO_EXTS = new Set([
   'mp3', 'wav', 'flac', 'aac', 'm4a', 'ogg', 'opus', 'wma', 'aiff', 'aif', 'alac', 'mid', 'midi',
+  'ac3', 'eac3', 'dts', 'ape', 'wv', 'mka', 'mp2', 'amr', 'au', 'aifc', 'caf',
 ]);
 
 const DOC_EXTS = new Set([
@@ -377,5 +386,6 @@ export function toStageMediaItem(entry: UnifiedEntry): StageMediaItem {
     locationKind: entry.kind,
     driveItemId: entry.driveItemId,
     hqAssetId: entry.hqAssetId,
+    remotePlayableUrl: entry.remotePlayableUrl,
   };
 }

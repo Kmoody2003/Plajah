@@ -158,7 +158,7 @@ internal sealed class WindowsStorageConnectorService
                 "smb" => await HandleSmbAsync(host, remotePath, op, newName, localPath),
                 "webdav" or "webdavs" => await HandleWebDavAsync(proto == "webdavs", host, port, user, secret, remotePath, op, newName, localPath),
                 "ftp" or "ftpes" => await HandleFtpAsync(proto != "ftp", proto == "ftp", passive, host, port, user, account, secret, remotePath, op, newName, localPath),
-                "sftp" => await HandleSftpAsync(host, port, user, remotePath, op),
+                "sftp" => await HandleSftpAsync(host, port, user, remotePath, op, newName, localPath),
                 _ => new { success = false, error = $"Protocol '{proto}' is not supported natively yet." },
             };
         }
@@ -215,7 +215,10 @@ internal sealed class WindowsStorageConnectorService
             }
             if (op == "rename" && !string.IsNullOrWhiteSpace(newName))
             {
-                var dest = Path.Combine(Path.GetDirectoryName(unc) ?? unc, Path.GetFileName(newName));
+                // A newName starting with "/" is a full path on the same share: a move, not just a rename.
+                var dest = newName.StartsWith('/')
+                    ? $@"\\{host}\" + newName.TrimStart('/').Replace('/', '\\')
+                    : Path.Combine(Path.GetDirectoryName(unc) ?? unc, Path.GetFileName(newName));
                 if (Directory.Exists(unc)) Directory.Move(unc, dest);
                 else if (File.Exists(unc)) File.Move(unc, dest);
                 return new { success = true };
@@ -336,7 +339,12 @@ internal sealed class WindowsStorageConnectorService
         if (op == "rename" && !string.IsNullOrWhiteSpace(newName))
         {
             var parent = cleanPath.Contains('/') ? cleanPath[..cleanPath.LastIndexOf('/')] : "";
-            req.Headers.Add("Destination", $"{baseUrl}{parent}/{Uri.EscapeDataString(newName)}");
+            // A newName starting with "/" is a full path on the same server (a move between folders).
+            var destPath = newName.StartsWith('/')
+                ? string.Join('/', newName.Split('/').Select(Uri.EscapeDataString))
+                : $"{parent}/{Uri.EscapeDataString(newName)}";
+            req.Headers.Add("Destination", $"{baseUrl}{destPath}");
+            req.Headers.Add("Overwrite", "F");
         }
 
         using var opRes = await DavClient.SendAsync(req);
@@ -765,7 +773,7 @@ internal sealed class WindowsStorageConnectorService
         };
     }
 
-    private static async Task<object> HandleSftpAsync(string host, int port, string user, string remotePath, string op)
+    private static async Task<object> HandleSftpAsync(string host, int port, string user, string remotePath, string op, string? newName, string? localPath)
     {
         return await Task.Run<object>(() =>
         {
@@ -774,7 +782,7 @@ internal sealed class WindowsStorageConnectorService
             {
                 return new { success = false, error = "Windows OpenSSH sftp.exe not installed on this PC." };
             }
-            if (op != "list") return new { success = false, error = "Only SFTP directory browse is enabled over key-based OpenSSH batch." };
+            if (op != "list") return RunSftpCommand(sftpExe, host, port, user, remotePath, op, newName, localPath);
 
             var target = string.IsNullOrWhiteSpace(user) ? host : $"{user}@{host}";
             var psi = new ProcessStartInfo(sftpExe, $"-o BatchMode=yes -o ConnectTimeout=8 -P {port} {target}")
@@ -816,5 +824,56 @@ internal sealed class WindowsStorageConnectorService
             }
             return new { success = true, entries };
         });
+    }
+
+    /// <summary>One SFTP change (get/put/mkdir/rename/delete) over the same key-based OpenSSH batch as browsing.</summary>
+    private static object RunSftpCommand(string sftpExe, string host, int port, string user, string remotePath, string op, string? newName, string? localPath)
+    {
+        static string Q(string v) => "\"" + v.Replace("\"", "\\\"") + "\"";
+        var clean = "/" + (remotePath ?? "/").TrimStart('/');
+        var lines = new List<string>();
+        switch (op)
+        {
+            case "download_to_local" when !string.IsNullOrWhiteSpace(localPath):
+                var dir = Path.GetDirectoryName(localPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                lines.Add($"get {Q(clean)} {Q(localPath!)}");
+                break;
+            case "upload_from_local" when !string.IsNullOrWhiteSpace(localPath) && File.Exists(localPath):
+                lines.Add($"put {Q(localPath!)} {Q(clean)}");
+                break;
+            case "mkdir":
+                lines.Add($"mkdir {Q(clean)}");
+                break;
+            case "rename" when !string.IsNullOrWhiteSpace(newName):
+                var parent = clean.Contains('/') ? clean[..clean.LastIndexOf('/')] : "";
+                var target = newName!.StartsWith('/') ? newName : $"{parent}/{newName}";
+                lines.Add($"rename {Q(clean)} {Q(target)}");
+                break;
+            case "delete":
+                // "-" prefix: keep going when rm fails because it is a folder, then try rmdir.
+                lines.Add($"-rm {Q(clean)}");
+                lines.Add($"-rmdir {Q(clean)}");
+                break;
+            default:
+                return new { success = false, error = $"Unsupported SFTP op: {op}" };
+        }
+        var target2 = string.IsNullOrWhiteSpace(user) ? host : $"{user}@{host}";
+        var psi = new ProcessStartInfo(sftpExe, $"-o BatchMode=yes -o ConnectTimeout=8 -P {port} -b - {target2}")
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            UseShellExecute = false, CreateNoWindow = true,
+        };
+        using var proc = Process.Start(psi);
+        if (proc == null) return new { success = false, error = "Could not launch sftp.exe" };
+        foreach (var l in lines) proc.StandardInput.WriteLine(l);
+        proc.StandardInput.WriteLine("bye");
+        proc.StandardInput.Close();
+        var stderrTask = proc.StandardError.ReadToEndAsync();
+        proc.StandardOutput.ReadToEnd();
+        proc.WaitForExit(10 * 60_000);
+        var stderr = stderrTask.Result;
+        if (op == "download_to_local") return File.Exists(localPath) ? (object)new { success = true, localPath } : new { success = false, error = stderr.Trim() is { Length: > 0 } e1 ? e1 : "SFTP download failed" };
+        return proc.ExitCode == 0 ? (object)new { success = true } : new { success = false, error = stderr.Trim() is { Length: > 0 } e2 ? e2 : "SFTP command failed" };
     }
 }

@@ -363,3 +363,44 @@ export function onWindowsSyncChanges(
     }
   });
 }
+
+// ── Remote preview (stream files where they live) + transfer staging ─────────────────────────────
+
+/** Trade a location for an in-memory token the localmedia.plajah/__remote routes accept. */
+export const registerWindowsConnectorStream = (location: ConnectedLocationMeta, secret?: string | null) =>
+  fileOp<{ success: boolean; token?: string; smbRoot?: string | null; error?: string }>(
+    'CONNECTOR_STREAM_REGISTER',
+    'CONNECTOR_STREAM_REGISTER_RESULT',
+    { location, secret: secret || undefined },
+  );
+
+/** A fresh temp folder for staging server → server / server → Drive transfers. */
+export const getWindowsTransferTempDir = () =>
+  fileOp<{ success: boolean; path?: string; error?: string }>('FILES_TEMP_DIR', 'FILES_TEMP_DIR_RESULT', {});
+
+/**
+ * Real disk paths for files dragged in from Windows Explorer. WebView2 hands the page File objects only;
+ * posting them back with postMessageWithAdditionalObjects lets the app read their paths, so a drop onto an
+ * FTP server or a PC folder copies from disk instead of through browser memory. [] when unavailable.
+ */
+export function resolveDroppedFilePaths(files: File[]): Promise<string[]> {
+  const webview = (window as any).chrome?.webview;
+  if (!isWindowsApp() || !webview?.postMessageWithAdditionalObjects || !files.length) return Promise.resolve([]);
+  const requestId = nextReqId('drop');
+  return new Promise(resolve => {
+    const timer = window.setTimeout(() => { off(); resolve([]); }, 8000);
+    const off = onNativeMessage((msg: any) => {
+      if (msg?.type !== 'FILES_RESOLVE_DROP_RESULT' || msg.requestId !== requestId) return;
+      window.clearTimeout(timer);
+      off();
+      resolve(Array.isArray(msg.paths) ? msg.paths : []);
+    });
+    try {
+      webview.postMessageWithAdditionalObjects(JSON.stringify({ type: 'FILES_RESOLVE_DROP', requestId }), files);
+    } catch {
+      window.clearTimeout(timer);
+      off();
+      resolve([]);
+    }
+  });
+}

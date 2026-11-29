@@ -12,7 +12,7 @@ import { isWindowsApp } from '../../services/windowsBridgeService';
 // Containers/codecs Chromium cannot play at all — skip the doomed first attempt.
 const ALWAYS_CONVERT = new Set([
   'avi', 'wmv', 'asf', 'flv', 'f4v', 'mpg', 'mpeg', 'm2v', 'vob', 'ts', 'mts', 'm2ts', 'tod', 'mod',
-  'divx', 'xvid', 'rm', 'rmvb', 'dv', 'mxf', 'y4m', '3g2',
+  'divx', 'xvid', 'rm', 'rmvb', 'dv', 'mxf', 'y4m', '3g2', 'm2t',
   'wma', 'aif', 'aiff', 'aifc', 'ape', 'ac3', 'eac3', 'dts', 'wv', 'tta', 'mka', 'amr', 'au', 'ra', 'mpc',
 ]);
 
@@ -20,7 +20,7 @@ export interface PlayableState {
   src: string;
   converting: boolean;
   progress: number;
-  mode?: 'remux' | 'transcode';
+  mode?: 'remux' | 'transcode' | 'stream';
   error: string | null;
   /** Wire to the media element's onError. */
   onMediaError: (e: React.SyntheticEvent<HTMLMediaElement>) => void;
@@ -32,25 +32,27 @@ function extOf(name: string): string {
 }
 
 export function usePlayableSource(
-  item: { url?: string; name: string; fullPath?: string },
+  item: { url?: string; name: string; fullPath?: string; remotePlayableUrl?: string },
   enabled: boolean,
 ): PlayableState {
   const original = item.url || '';
-  const canConvert = isWindowsApp() && !!item.fullPath;
+  // Server files (FTP/WebDAV/SMB) convert as a live HLS stream read from the server — no download first.
+  const remoteStatus = item.remotePlayableUrl;
+  const canConvert = isWindowsApp() && (!!item.fullPath || !!remoteStatus);
   const [src, setSrc] = useState(original);
   const [converting, setConverting] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [mode, setMode] = useState<'remux' | 'transcode' | undefined>();
+  const [mode, setMode] = useState<'remux' | 'transcode' | 'stream' | undefined>();
   const [error, setError] = useState<string | null>(null);
   const runRef = useRef(0);
 
   const convert = useCallback(async () => {
-    if (!canConvert || !item.fullPath) return false;
+    if (!canConvert || (!item.fullPath && !remoteStatus)) return false;
     const run = ++runRef.current;
     setConverting(true);
     setProgress(0);
     setError(null);
-    const statusUrl = `https://localmedia.plajah/__playable?path=${encodeURIComponent(item.fullPath)}`;
+    const statusUrl = remoteStatus || `https://localmedia.plajah/__playable?path=${encodeURIComponent(item.fullPath!)}`;
     try {
       // Poll quickly at first (remuxes finish in a second or two), then back off.
       for (let i = 0; run === runRef.current; i++) {
@@ -79,7 +81,7 @@ export function usePlayableSource(
       }
     }
     return false;
-  }, [canConvert, item.fullPath]);
+  }, [canConvert, item.fullPath, remoteStatus]);
 
   useEffect(() => {
     runRef.current++; // cancel any poll for the previous item
@@ -97,7 +99,7 @@ export function usePlayableSource(
       runRef.current++;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [original, item.fullPath, item.name, enabled]);
+  }, [original, item.fullPath, item.name, enabled, remoteStatus]);
 
   const onMediaError = useCallback(
     (e: React.SyntheticEvent<HTMLMediaElement>) => {

@@ -259,6 +259,31 @@ public sealed partial class MainWindow
                     return true;
                 }
 
+                case "CONNECTOR_STREAM_REGISTER":
+                {
+                    // Plajah Files remote preview: trade a location (+ its secret) for an in-memory token
+                    // the localmedia.plajah/__remote routes accept, so passwords never go into URLs.
+                    if (!root.TryGetProperty("location", out var locEl))
+                    {
+                        PostBridgeResult(responseType, reqId, new { success = false, error = "Missing location" });
+                        return true;
+                    }
+                    var locId = locEl.TryGetProperty("id", out var idEl2) ? idEl2.GetString() ?? "" : "";
+                    var secretArg = root.TryGetProperty("secret", out var sec2) ? sec2.GetString() : null;
+                    var secretVal = !string.IsNullOrEmpty(secretArg) ? secretArg : _connectors.GetSecret(locId);
+                    PostBridgeResult(responseType, reqId, RemoteMediaService.Register(locEl.Clone(), secretVal));
+                    return true;
+                }
+
+                case "FILES_TEMP_DIR":
+                {
+                    // Staging folder for transfers between two remote places (server → Drive, FTP → another FTP).
+                    var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "PlajahTransfer", Guid.NewGuid().ToString("N")[..8]);
+                    System.IO.Directory.CreateDirectory(dir);
+                    PostBridgeResult(responseType, reqId, new { success = true, path = dir });
+                    return true;
+                }
+
                 case "SYNC_GET_STATE":
                     PostBridgeResult(responseType, reqId, new { success = true, pairs = SyncEngine.LoadPairs(), recentChanges = Array.Empty<object>() });
                     return true;

@@ -316,6 +316,16 @@ public sealed partial class MainWindow : Window
                             return;
                         }
 
+                        // Plajah Files remote preview: stream FTP / WebDAV files where they live, and live
+                        // HLS previews for formats the browser can't decode (MPEG-2, MXF, AVI…).
+                        if (reqUri.AbsolutePath.Equals("/__remote", StringComparison.OrdinalIgnoreCase)
+                            || reqUri.AbsolutePath.Equals("/__hls", StringComparison.OrdinalIgnoreCase)
+                            || reqUri.AbsolutePath.Equals("/__remote_playable", StringComparison.OrdinalIgnoreCase))
+                        {
+                            ServeRemoteMedia(core, args, reqUri);
+                            return;
+                        }
+
                         // Off the UI thread: path checks, file opens and small-file reads all run on the
                         // thread pool, so a grid of hundreds of photos never stalls window drag or clicks.
                         ServeLocalMedia(core, args, reqUri);
@@ -759,6 +769,23 @@ public sealed partial class MainWindow : Window
             if (type == "PROGRAM_OUT_AUDIO") { _programOutHub?.OnAudio(root); return; }
             if (type == "LD_UDP_SEND") { LightingUdpSender.Send(root); return; }
             if (type is not null && type.StartsWith("FAB_MACHINE_", StringComparison.Ordinal)) { await Fab.HandleAsync(type, root); return; }
+            // Plajah Files: files dragged in from Windows Explorer arrive as File objects; the page posts them
+            // with postMessageWithAdditionalObjects so we can hand back their real paths (copy/upload from disk).
+            if (type == "FILES_RESOLVE_DROP")
+            {
+                var dropReq = root.TryGetProperty("requestId", out var dr) ? dr.GetString() : null;
+                var paths = new List<string>();
+                try
+                {
+                    var extras = args.AdditionalObjects;
+                    if (extras != null)
+                        foreach (var o in extras)
+                            if (o is Microsoft.Web.WebView2.Core.CoreWebView2File f && !string.IsNullOrEmpty(f.Path)) paths.Add(f.Path);
+                }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[ResolveDrop] {ex.Message}"); }
+                PostBridgeResult("FILES_RESOLVE_DROP_RESULT", dropReq, new { success = true, paths });
+                return;
+            }
             if (type is not null && (type.StartsWith("FILES_", StringComparison.Ordinal) || type.StartsWith("CONNECTOR_", StringComparison.Ordinal) || type.StartsWith("SYNC_", StringComparison.Ordinal)))
             {
                 if (await HandleUnifiedFileBridgeAsync(type, root)) return;
@@ -2702,6 +2729,48 @@ public sealed partial class MainWindow : Window
         {
             System.Diagnostics.Debug.WriteLine($"[Playable] {ex.Message}");
             try { args.Response = core.Environment.CreateWebResourceResponse(null, 500, "Playable Failed", "Access-Control-Allow-Origin: *"); } catch { }
+        }
+        finally
+        {
+            try { deferral.Complete(); } catch { }
+        }
+    }
+
+    /// <summary>https://localmedia.plajah/__remote, /__remote_playable and /__hls (see RemoteMediaService).</summary>
+    private async void ServeRemoteMedia(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs args, Uri reqUri)
+    {
+        var deferral = args.GetDeferral();
+        try
+        {
+            string? rangeHeader = args.Request.Headers.Contains("Range") ? args.Request.Headers.GetHeader("Range") : null;
+            var route = reqUri.AbsolutePath.ToLowerInvariant();
+            RemoteMediaService.Plan plan;
+            if (route == "/__remote_playable")
+            {
+                var json = await System.Threading.Tasks.Task.Run(() => RemoteMediaService.PlayableStatus(reqUri));
+                var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+                plan = new RemoteMediaService.Plan
+                {
+                    Status = 200, Reason = "OK", Body = bytes,
+                    Headers = $"Content-Type: application/json\r\nContent-Length: {bytes.Length}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store",
+                };
+            }
+            else if (route == "/__hls")
+            {
+                plan = await System.Threading.Tasks.Task.Run(() => RemoteMediaService.ServeHls(reqUri));
+            }
+            else
+            {
+                plan = await RemoteMediaService.ServeAsync(reqUri, rangeHeader);
+            }
+            args.Response = core.Environment.CreateWebResourceResponse(
+                plan.Body == null ? null : new MemoryStream(plan.Body, writable: false).AsRandomAccessStream(),
+                plan.Status, plan.Reason, plan.Headers);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[RemoteMedia] {ex.Message}");
+            try { args.Response = core.Environment.CreateWebResourceResponse(null, 502, "Remote Failed", "Access-Control-Allow-Origin: *"); } catch { }
         }
         finally
         {

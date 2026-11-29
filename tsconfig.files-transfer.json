@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "incremental": false
+  },
+  "include": [
+    "services/files/transferEngine.ts",
+    "services/files/fileSources.ts",
+    "components/files/filesDrag.ts",
+    "components/files/FileCommander.tsx",
+    "components/media/useHlsAttach.ts",
+    "components/media/usePlayableSource.ts",
+    "tests/transferEngine.test.ts"
+  ]
+}

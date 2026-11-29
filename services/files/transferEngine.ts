@@ -1,0 +1,345 @@
+// services/files/transferEngine.ts — Copy / move between any two Plajah Files places.
+//
+// A "place" is anything a pane can show: a folder on this PC, an FTP / FTPES / SFTP / WebDAV / SMB location,
+// or Plajah Drive (yours or an org's). Each place is reached through a SourceAdapter; this module only plans
+// and runs transfers over adapters, so it is pure and unit-tested (tests/transferEngine.test.ts).
+//
+// Routes, best first:
+//   1. same place, move           → adapter.moveWithin (a server-side rename / Drive re-parent; nothing is copied)
+//   2. both on this disk          → adapter.copyLocalInto (the OS copies whole folders natively)
+//   3. source can land on disk     → src.toLocalFile → dst.fromLocalFile (FTP ↔ PC, FTP → another server via temp)
+//   4. otherwise                   → src.toBlob → dst.fromBlob (browser-side: Drive ↔ WebDAV on the web, etc.)
+// Folders are walked recursively for routes 3–4: the folder is made on the far side, then its files go across.
+
+import type { UnifiedEntry } from './unifiedVfs';
+
+export type ConflictPolicy = 'keepBoth' | 'replace' | 'skip';
+export type TransferMode = 'copy' | 'move';
+
+export interface LocalFileHandle {
+  /** Absolute path on this PC. */
+  localPath: string;
+  /** True when it is a staging copy the engine should clean up after use. */
+  temp: boolean;
+  /** True when the adapter already wrote it straight to `wantedPath` (no second hop needed). */
+  placed?: boolean;
+}
+
+export interface SourceAdapter {
+  /** Same id = same place (same server login, same Drive scope, this PC). */
+  readonly placeId: string;
+  readonly label: string;
+  /** 'disk' adapters hold real paths on this PC. */
+  readonly onDisk: boolean;
+  list(dirPath: string): Promise<UnifiedEntry[]>;
+  /** Make `name` inside `parentPath`; returns the new folder's path (or id, for Drive). */
+  mkdir(parentPath: string, name: string): Promise<string>;
+  remove(entry: UnifiedEntry): Promise<void>;
+  rename(entry: UnifiedEntry, newName: string): Promise<void>;
+  /** Where a child named `name` of `parentPath` would live (paths); Drive returns '' (ids come from mkdir). */
+  childPath(parentPath: string, name: string): string;
+
+  moveWithin?(entry: UnifiedEntry, dstParent: string, newName: string): Promise<void>;
+  /** Disk → same disk: copy/move these entries (files or whole folders) into dstDir. */
+  copyLocalInto?(entries: UnifiedEntry[], dstDir: string, mode: TransferMode): Promise<void>;
+  /** Put this file on disk; `wantedPath` is the final spot when the destination is this PC. */
+  toLocalFile?(entry: UnifiedEntry, wantedPath?: string): Promise<LocalFileHandle>;
+  fromLocalFile?(localPath: string, dstParent: string, name: string, onBytes?: (sent: number) => void): Promise<void>;
+  toBlob?(entry: UnifiedEntry): Promise<Blob>;
+  fromBlob?(blob: Blob, dstParent: string, name: string, onBytes?: (sent: number) => void): Promise<void>;
+  /** Remove a staging file made by toLocalFile. */
+  cleanupTemp?(localPath: string): Promise<void>;
+}
+
+export interface TransferItem {
+  entry: UnifiedEntry;
+  /** Destination folder (path or Drive folder id). */
+  dstParent: string;
+  name: string;
+}
+
+export interface TransferProgress {
+  filesDone: number;
+  filesTotal: number;
+  bytesDone: number;
+  bytesTotal: number;
+  current?: string;
+  skipped: number;
+  failed: Array<{ name: string; error: string }>;
+}
+
+export interface TransferOptions {
+  mode: TransferMode;
+  conflict: ConflictPolicy;
+  onProgress?: (p: TransferProgress) => void;
+  /** Checked between files; return true to stop. */
+  isCancelled?: () => boolean;
+  /** Needed for disk staging when neither side is this PC (server → server, server → Drive). */
+  getTempDir?: () => Promise<string>;
+}
+
+export interface TransferResult extends TransferProgress {
+  cancelled: boolean;
+}
+
+/** "Clip.mp4" → "Clip (2).mp4", skipping names already taken. */
+export function uniqueName(name: string, taken: Set<string>): string {
+  const lower = (s: string) => s.toLowerCase();
+  if (!taken.has(lower(name))) return name;
+  const dot = name.lastIndexOf('.');
+  const hasExt = dot > 0 && dot < name.length - 1;
+  const stem = hasExt ? name.slice(0, dot) : name;
+  const ext = hasExt ? name.slice(dot) : '';
+  const m = stem.match(/^(.*) \((\d+)\)$/);
+  const base = m ? m[1] : stem;
+  let n = m ? Number(m[2]) + 1 : 2;
+  while (taken.has(lower(`${base} (${n})${ext}`))) n++;
+  return `${base} (${n})${ext}`;
+}
+
+function samePath(a: string, b: string): boolean {
+  const n = (p: string) => p.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase();
+  return n(a) === n(b);
+}
+
+/** True when `dst` is `src` itself or inside it (a folder can't be copied into itself). */
+export function isInside(srcPath: string, dstPath: string): boolean {
+  const norm = (p: string) => p.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+  const s = norm(srcPath);
+  const d = norm(dstPath);
+  return d === s || d.startsWith(`${s}/`);
+}
+
+/** Pick the route for one file between two adapters (exported for tests and the UI's "how" hint). */
+export function chooseRoute(
+  src: SourceAdapter,
+  dst: SourceAdapter,
+  mode: TransferMode,
+): 'moveWithin' | 'localCopy' | 'viaDisk' | 'viaBlob' | 'none' {
+  if (mode === 'move' && src.placeId === dst.placeId && src.moveWithin) return 'moveWithin';
+  if (src.onDisk && dst.onDisk && src.copyLocalInto) return 'localCopy';
+  // Cloud ↔ cloud (Drive → org Drive): straight through, no detour via a temp folder on this PC.
+  if (!src.onDisk && !dst.onDisk && src.toBlob && dst.fromBlob) return 'viaBlob';
+  if (src.toLocalFile && dst.fromLocalFile) return 'viaDisk';
+  if (src.toBlob && dst.fromBlob) return 'viaBlob';
+  return 'none';
+}
+
+/** Total files and bytes under the selection (folders walked), for the progress bar. */
+export async function measure(src: SourceAdapter, entries: UnifiedEntry[], isCancelled?: () => boolean) {
+  let files = 0;
+  let bytes = 0;
+  const walk = async (list: UnifiedEntry[]) => {
+    for (const e of list) {
+      if (isCancelled?.()) return;
+      if (e.isDirectory) await walk(await src.list(e.path));
+      else { files++; bytes += e.size || 0; }
+    }
+  };
+  await walk(entries);
+  return { files, bytes };
+}
+
+export async function runTransfer(
+  src: SourceAdapter,
+  dst: SourceAdapter,
+  entries: UnifiedEntry[],
+  dstDir: string,
+  opts: TransferOptions,
+): Promise<TransferResult> {
+  const progress: TransferProgress = { filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0, skipped: 0, failed: [] };
+  const report = () => opts.onProgress?.({ ...progress, failed: [...progress.failed] });
+  const cancelled = () => Boolean(opts.isCancelled?.());
+
+  for (const e of entries) {
+    if (src.placeId === dst.placeId && e.isDirectory && isInside(e.path, dstDir)) {
+      throw new Error(`Can't put “${e.name}” inside itself.`);
+    }
+  }
+
+  const route = chooseRoute(src, dst, opts.mode);
+  if (route === 'none') throw new Error(`Plajah can't move files from ${src.label} to ${dst.label} on this device yet.`);
+
+  // Names already in each destination folder, read once per folder.
+  const takenCache = new Map<string, Set<string>>();
+  const existingCache = new Map<string, Map<string, UnifiedEntry>>();
+  const loadDst = async (dir: string) => {
+    if (!existingCache.has(dir)) {
+      let list: UnifiedEntry[] = [];
+      try { list = await dst.list(dir); } catch { /* new or unreadable folder: treat as empty */ }
+      existingCache.set(dir, new Map(list.map(x => [x.name.toLowerCase(), x])));
+      takenCache.set(dir, new Set(list.map(x => x.name.toLowerCase())));
+    }
+    return { existing: existingCache.get(dir)!, taken: takenCache.get(dir)! };
+  };
+
+  /** Settle the destination name for one item; null = skip it. */
+  const resolveName = async (dir: string, name: string, isDir: boolean): Promise<{ name: string; replace?: UnifiedEntry; merge?: UnifiedEntry } | null> => {
+    const { existing, taken } = await loadDst(dir);
+    const clash = existing.get(name.toLowerCase());
+    if (!clash) { taken.add(name.toLowerCase()); return { name }; }
+    // Folder onto folder of the same name: merge contents (what every file manager does).
+    if (isDir && clash.isDirectory) return { name, merge: clash };
+    if (opts.conflict === 'skip') return null;
+    if (opts.conflict === 'replace') return { name, replace: clash };
+    const fresh = uniqueName(name, taken);
+    taken.add(fresh.toLowerCase());
+    return { name: fresh };
+  };
+
+  // ── Route 1 / 2: whole selection in one go ──
+  if (route === 'moveWithin' || route === 'localCopy') {
+    const m = await measure(src, entries, cancelled).catch(() => ({ files: entries.length, bytes: 0 }));
+    progress.filesTotal = m.files;
+    progress.bytesTotal = m.bytes;
+    report();
+    const plain: UnifiedEntry[] = [];
+    for (const e of entries) {
+      if (cancelled()) break;
+      // The OS copy already keeps both on a clash ("name (2).ext"), so keep-both needs no renaming here.
+      if (route === 'localCopy' && opts.conflict === 'keepBoth') { plain.push(e); continue; }
+      const settled = await resolveName(dstDir, e.name, e.isDirectory);
+      if (!settled) { progress.skipped++; continue; }
+      try {
+        if (settled.replace) await dst.remove(settled.replace);
+        if (route === 'moveWithin' && !settled.merge) {
+          progress.current = e.name; report();
+          await src.moveWithin!(e, dstDir, settled.name);
+        } else if (!settled.merge) {
+          plain.push(e);
+          continue;
+        } else {
+          // Folder onto a same-named folder (replace / skip): merge, deciding file by file.
+          await runTransfer(src, dst, await src.list(e.path), settled.merge.path, opts).then(r => {
+            progress.failed.push(...r.failed); progress.skipped += r.skipped;
+          });
+          if (opts.mode === 'move') await src.remove(e).catch(() => {});
+        }
+        progress.filesDone += e.isDirectory ? 0 : 1;
+        progress.bytesDone += e.isDirectory ? 0 : e.size || 0;
+      } catch (err: any) {
+        progress.failed.push({ name: e.name, error: err?.message || String(err) });
+      }
+      report();
+    }
+    if (plain.length && !cancelled()) {
+      progress.current = plain.length === 1 ? plain[0].name : `${plain.length} items`;
+      report();
+      try {
+        await src.copyLocalInto!(plain, dstDir, opts.mode);
+        progress.filesDone = progress.filesTotal - progress.skipped - progress.failed.length;
+        progress.bytesDone = progress.bytesTotal;
+      } catch (err: any) {
+        progress.failed.push({ name: progress.current || 'files', error: err?.message || String(err) });
+      }
+    }
+    progress.current = undefined;
+    report();
+    return { ...progress, cancelled: cancelled() };
+  }
+
+  // ── Route 3 / 4: walk folders, file by file ──
+  const m = await measure(src, entries, cancelled);
+  progress.filesTotal = m.files;
+  progress.bytesTotal = m.bytes;
+  report();
+
+  let tempDir: string | null = null;
+  const ensureTemp = async () => {
+    if (!tempDir) {
+      if (!opts.getTempDir) throw new Error('No staging folder available for this transfer.');
+      tempDir = await opts.getTempDir();
+    }
+    return tempDir;
+  };
+
+  const sendFile = async (e: UnifiedEntry, dir: string): Promise<boolean> => {
+    const settled = await resolveName(dir, e.name, false);
+    if (!settled) { progress.skipped++; progress.bytesDone += e.size || 0; report(); return false; }
+    progress.current = e.name;
+    report();
+    const base = progress.bytesDone;
+    const onBytes = (n: number) => { progress.bytesDone = base + Math.min(n, e.size || n); report(); };
+    try {
+      if (settled.replace) await dst.remove(settled.replace).catch(() => {});
+      if (route === 'viaDisk') {
+        // Disk destination: land the file straight in its final spot. Otherwise stage it in a temp folder.
+        const finalSpot = dst.onDisk ? dst.childPath(dir, settled.name) : undefined;
+        const wanted = finalSpot ?? (src.onDisk ? undefined : `${await ensureTemp()}\\${settled.name}`);
+        const staged = await src.toLocalFile!(e, wanted);
+        const placed = Boolean(staged.placed) || (finalSpot !== undefined && samePath(staged.localPath, finalSpot));
+        try {
+          if (!placed) await dst.fromLocalFile!(staged.localPath, dir, settled.name, onBytes);
+        } finally {
+          if (staged.temp && !placed) await src.cleanupTemp?.(staged.localPath).catch(() => {});
+        }
+      } else {
+        const blob = await src.toBlob!(e);
+        await dst.fromBlob!(blob, dir, settled.name, onBytes);
+      }
+      progress.filesDone++;
+      progress.bytesDone = base + (e.size || 0);
+      report();
+      return true;
+    } catch (err: any) {
+      progress.failed.push({ name: e.name, error: err?.message || String(err) });
+      progress.bytesDone = base + (e.size || 0);
+      report();
+      return false;
+    }
+  };
+
+  /** Returns true when everything under `e` arrived (so a move may delete the source). */
+  const sendEntry = async (e: UnifiedEntry, dir: string): Promise<boolean> => {
+    if (cancelled()) return false;
+    if (!e.isDirectory) {
+      const ok = await sendFile(e, dir);
+      if (ok && opts.mode === 'move') await src.remove(e).catch(err => progress.failed.push({ name: e.name, error: `copied, but not removed: ${err?.message || err}` }));
+      return ok;
+    }
+    const settled = await resolveName(dir, e.name, true);
+    if (!settled) { progress.skipped++; return false; }
+    let childDir: string;
+    try {
+      childDir = settled.merge ? settled.merge.path : await dst.mkdir(dir, settled.name);
+    } catch (err: any) {
+      progress.failed.push({ name: e.name, error: err?.message || String(err) });
+      return false;
+    }
+    // A folder we just made is empty: skip listing it. A merged folder is listed on first use.
+    if (!settled.merge) {
+      existingCache.set(childDir, new Map());
+      takenCache.set(childDir, new Set());
+    }
+    let all = true;
+    for (const child of await src.list(e.path)) {
+      if (cancelled()) return false;
+      if (!(await sendEntry(child, childDir))) all = false;
+    }
+    if (all && opts.mode === 'move') await src.remove(e).catch(() => {});
+    return all;
+  };
+
+  for (const e of entries) {
+    if (cancelled()) break;
+    await sendEntry(e, dstDir);
+  }
+  progress.current = undefined;
+  report();
+  return { ...progress, cancelled: cancelled() };
+}
+
+/** Delete a selection; folders on servers that refuse non-empty RMD are emptied first. */
+export async function removeEntries(adapter: SourceAdapter, entries: UnifiedEntry[], recursiveEmpty: boolean) {
+  const failed: Array<{ name: string; error: string }> = [];
+  const del = async (e: UnifiedEntry): Promise<void> => {
+    if (e.isDirectory && recursiveEmpty) {
+      for (const c of await adapter.list(e.path)) await del(c);
+    }
+    await adapter.remove(e);
+  };
+  for (const e of entries) {
+    try { await del(e); } catch (err: any) { failed.push({ name: e.name, error: err?.message || String(err) }); }
+  }
+  return failed;
+}

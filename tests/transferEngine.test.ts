@@ -1,0 +1,239 @@
+// transferEngine.test.ts — Plajah Files copy/move between places (PC, servers, Drive) over fake adapters.
+// Run with: npx tsx --test tests/transferEngine.test.ts
+
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  chooseRoute,
+  isInside,
+  removeEntries,
+  runTransfer,
+  uniqueName,
+  type SourceAdapter,
+} from '../services/files/transferEngine';
+import type { UnifiedEntry } from '../services/files/unifiedVfs';
+
+/** In-memory file tree: path → { dir } | { data }. Paths use "/" and start at "/". */
+class MemFs {
+  nodes = new Map<string, { dir: true } | { data: string }>([['/', { dir: true }]]);
+  constructor(files: Record<string, string> = {}, dirs: string[] = []) {
+    for (const d of dirs) this.mkdirp(d);
+    for (const [p, data] of Object.entries(files)) { this.mkdirp(p.slice(0, p.lastIndexOf('/')) || '/'); this.nodes.set(p, { data }); }
+  }
+  mkdirp(p: string) {
+    let acc = '';
+    for (const part of p.split('/').filter(Boolean)) { acc += `/${part}`; if (!this.nodes.has(acc)) this.nodes.set(acc, { dir: true }); }
+  }
+  children(dir: string) {
+    const base = dir === '/' ? '' : dir;
+    return [...this.nodes.keys()].filter(k => k !== dir && k.startsWith(`${base}/`) && !k.slice(base.length + 1).includes('/'));
+  }
+  entry(p: string, kind: UnifiedEntry['kind']): UnifiedEntry {
+    const n = this.nodes.get(p)!;
+    const name = p.split('/').pop()!;
+    return {
+      id: `${kind}:${p}`, name, path: p, parentPath: p.slice(0, p.lastIndexOf('/')) || '/', kind,
+      isDirectory: 'dir' in n, size: 'data' in n ? n.data.length : 0, lastModified: 0, mediaKind: 'OTHER',
+    };
+  }
+  read(p: string) { const n = this.nodes.get(p); return n && 'data' in n ? n.data : undefined; }
+  removeTree(p: string) { for (const k of [...this.nodes.keys()]) if (k === p || k.startsWith(`${p}/`)) this.nodes.delete(k); }
+}
+
+const join = (a: string, b: string) => `${a === '/' ? '' : a}/${b}`;
+
+/** A server-like adapter (no disk): staged through "disk" (a shared map standing in for the temp folder). */
+function serverAdapter(fs: MemFs, placeId: string, disk: Map<string, string>, calls: string[] = []): SourceAdapter {
+  return {
+    placeId, label: placeId, onDisk: false,
+    async list(dir) { return fs.children(dir).map(p => fs.entry(p, 'connector')); },
+    async mkdir(parent, name) { const p = join(parent, name); fs.mkdirp(p); calls.push(`mkdir ${p}`); return p; },
+    async remove(e) { fs.removeTree(e.path); calls.push(`rm ${e.path}`); },
+    async rename(e, n) { const d = fs.read(e.path)!; fs.removeTree(e.path); fs.nodes.set(join(e.parentPath, n), { data: d }); },
+    childPath: join,
+    async moveWithin(e, dstParent, newName) {
+      calls.push(`mv ${e.path} -> ${join(dstParent, newName)}`);
+      for (const k of [...fs.nodes.keys()]) {
+        if (k === e.path || k.startsWith(`${e.path}/`)) {
+          const n = fs.nodes.get(k)!; fs.nodes.delete(k);
+          fs.nodes.set(join(dstParent, newName) + k.slice(e.path.length), n);
+        }
+      }
+    },
+    async toLocalFile(e, wanted) { const lp = wanted || `C:\\tmp\\${e.name}`; disk.set(lp, fs.read(e.path)!); calls.push(`get ${e.path} -> ${lp}`); return { localPath: lp, temp: true }; },
+    async fromLocalFile(lp, parent, name) { fs.nodes.set(join(parent, name), { data: disk.get(lp)! }); calls.push(`put ${lp} -> ${join(parent, name)}`); },
+    async cleanupTemp(lp) { disk.delete(lp); calls.push(`clean ${lp}`); },
+  };
+}
+
+/** Drive-like: blob only, ids are paths here for simplicity. */
+function blobAdapter(fs: MemFs, placeId: string): SourceAdapter {
+  return {
+    placeId, label: placeId, onDisk: false,
+    async list(dir) { return fs.children(dir || '/').map(p => fs.entry(p, 'drive')); },
+    async mkdir(parent, name) { const p = join(parent || '/', name); fs.mkdirp(p); return p; },
+    async remove(e) { fs.removeTree(e.path); },
+    async rename() { /* unused */ },
+    childPath: () => '',
+    async toBlob(e) { return new Blob([fs.read(e.path)!]); },
+    async fromBlob(b, parent, name) { fs.nodes.set(join(parent || '/', name), { data: await b.text() }); },
+  };
+}
+
+describe('uniqueName', () => {
+  test('adds (2), then (3), keeping the extension', () => {
+    assert.equal(uniqueName('Clip.mp4', new Set(['clip.mp4'])), 'Clip (2).mp4');
+    assert.equal(uniqueName('Clip.mp4', new Set(['clip.mp4', 'clip (2).mp4'])), 'Clip (3).mp4');
+    assert.equal(uniqueName('Clip (2).mp4', new Set(['clip (2).mp4'])), 'Clip (3).mp4');
+    assert.equal(uniqueName('README', new Set(['readme'])), 'README (2)');
+    assert.equal(uniqueName('fresh.txt', new Set(['other.txt'])), 'fresh.txt');
+  });
+});
+
+describe('isInside', () => {
+  test('a folder is inside itself and its parents, not its siblings', () => {
+    assert.equal(isInside('/a', '/a/b'), true);
+    assert.equal(isInside('/a', '/a'), true);
+    assert.equal(isInside('/a', '/ab'), false);
+    assert.equal(isInside('C:\\Shows', 'c:/shows/ep1'), true);
+  });
+});
+
+describe('chooseRoute', () => {
+  const disk = new Map<string, string>();
+  test('same server move renames; different servers go through disk; Drive goes through blobs', () => {
+    const a = serverAdapter(new MemFs(), 'ftp1', disk);
+    const b = serverAdapter(new MemFs(), 'ftp2', disk);
+    const d = blobAdapter(new MemFs(), 'drive');
+    assert.equal(chooseRoute(a, a, 'move'), 'moveWithin');
+    assert.equal(chooseRoute(a, a, 'copy'), 'viaDisk');
+    assert.equal(chooseRoute(a, b, 'move'), 'viaDisk');
+    assert.equal(chooseRoute(d, d, 'copy'), 'viaBlob');
+    assert.equal(chooseRoute(a, d, 'copy'), 'none'); // server has no blob side and Drive no disk side here
+  });
+  test('cloud to cloud prefers blobs even when both can also stage on disk', () => {
+    const both = (id: string): SourceAdapter => ({ ...blobAdapter(new MemFs(), id), toLocalFile: async () => ({ localPath: 'x', temp: true }), fromLocalFile: async () => {} });
+    assert.equal(chooseRoute(both('drive:u'), both('drive:o1'), 'copy'), 'viaBlob');
+  });
+});
+
+describe('runTransfer', () => {
+  test('copies a folder tree from one server to another through a temp folder, cleaning up', async () => {
+    const disk = new Map<string, string>();
+    const src = new MemFs({ '/shows/ep1/a.mpg': 'AAAA', '/shows/ep1/sub/b.txt': 'BB', '/shows/c.jpg': 'C' });
+    const dst = new MemFs({}, ['/in']);
+    const calls: string[] = [];
+    const A = serverAdapter(src, 'ftp1', disk);
+    const B = serverAdapter(dst, 'ftp2', disk, calls);
+    const r = await runTransfer(A, B, [src.entry('/shows', 'connector')], '/in', {
+      mode: 'copy', conflict: 'keepBoth', getTempDir: async () => 'C:\\stage',
+    });
+    assert.equal(r.filesDone, 3);
+    assert.equal(r.filesTotal, 3);
+    assert.equal(r.bytesTotal, 7);
+    assert.equal(dst.read('/in/shows/ep1/a.mpg'), 'AAAA');
+    assert.equal(dst.read('/in/shows/ep1/sub/b.txt'), 'BB');
+    assert.equal(dst.read('/in/shows/c.jpg'), 'C');
+    assert.equal(disk.size, 0, 'staging files removed');
+    assert.ok(src.read('/shows/c.jpg'), 'copy leaves the source');
+  });
+
+  test('move between servers deletes the source only after each file arrived', async () => {
+    const disk = new Map<string, string>();
+    const src = new MemFs({ '/d/x.txt': 'X', '/d/y.txt': 'Y' });
+    const dst = new MemFs({}, ['/t']);
+    const r = await runTransfer(serverAdapter(src, 's1', disk), serverAdapter(dst, 's2', disk), [src.entry('/d', 'connector')], '/t', {
+      mode: 'move', conflict: 'keepBoth', getTempDir: async () => 'C:\\stage',
+    });
+    assert.equal(r.failed.length, 0);
+    assert.equal(dst.read('/t/d/x.txt'), 'X');
+    assert.equal(src.nodes.has('/d'), false, 'source folder removed once empty');
+  });
+
+  test('same-server move is a rename, nothing is copied', async () => {
+    const disk = new Map<string, string>();
+    const fs = new MemFs({ '/a/clip.mxf': 'MXF' }, ['/b']);
+    const calls: string[] = [];
+    const S = serverAdapter(fs, 'ftp', disk, calls);
+    await runTransfer(S, S, [fs.entry('/a/clip.mxf', 'connector')], '/b', { mode: 'move', conflict: 'keepBoth' });
+    assert.deepEqual(calls, ['mv /a/clip.mxf -> /b/clip.mxf']);
+    assert.equal(fs.read('/b/clip.mxf'), 'MXF');
+  });
+
+  test('conflicts: keep both renames, skip leaves it, replace overwrites', async () => {
+    for (const [policy, expectName, expectOld] of [
+      ['keepBoth', '/t/f (2).txt', 'old'],
+      ['skip', null, 'old'],
+      ['replace', null, 'new'],
+    ] as const) {
+      const disk = new Map<string, string>();
+      const src = new MemFs({ '/f.txt': 'new' });
+      const dst = new MemFs({ '/t/f.txt': 'old' });
+      const r = await runTransfer(serverAdapter(src, 'a', disk), serverAdapter(dst, 'b', disk), [src.entry('/f.txt', 'connector')], '/t', {
+        mode: 'copy', conflict: policy, getTempDir: async () => 'C:\\stage',
+      });
+      assert.equal(dst.read('/t/f.txt'), expectOld, policy);
+      if (expectName) assert.equal(dst.read(expectName), 'new', policy);
+      if (policy === 'skip') assert.equal(r.skipped, 1);
+    }
+  });
+
+  test('a folder dropped onto a same-named folder merges', async () => {
+    const disk = new Map<string, string>();
+    const src = new MemFs({ '/Photos/new.jpg': 'N' });
+    const dst = new MemFs({ '/t/Photos/old.jpg': 'O' });
+    await runTransfer(serverAdapter(src, 'a', disk), serverAdapter(dst, 'b', disk), [src.entry('/Photos', 'connector')], '/t', {
+      mode: 'copy', conflict: 'keepBoth', getTempDir: async () => 'C:\\stage',
+    });
+    assert.equal(dst.read('/t/Photos/old.jpg'), 'O');
+    assert.equal(dst.read('/t/Photos/new.jpg'), 'N');
+    assert.equal(dst.nodes.has('/t/Photos (2)'), false);
+  });
+
+  test('refuses to put a folder inside itself', async () => {
+    const disk = new Map<string, string>();
+    const fs = new MemFs({ '/a/x.txt': '1' }, ['/a/inner']);
+    const S = serverAdapter(fs, 'ftp', disk);
+    await assert.rejects(runTransfer(S, S, [fs.entry('/a', 'connector')], '/a/inner', { mode: 'copy', conflict: 'keepBoth' }), /inside itself/);
+  });
+
+  test('Drive to Drive (blob route) copies files and reports bytes', async () => {
+    const src = new MemFs({ '/x/one.wav': '12345' });
+    const dst = new MemFs({}, ['/y']);
+    const seen: number[] = [];
+    const r = await runTransfer(blobAdapter(src, 'drive:u'), blobAdapter(dst, 'drive:o1'), [src.entry('/x', 'drive')], '/y', {
+      mode: 'copy', conflict: 'keepBoth', onProgress: p => seen.push(p.bytesDone),
+    });
+    assert.equal(dst.read('/y/x/one.wav'), '12345');
+    assert.equal(r.bytesDone, 5);
+    assert.ok(seen.length > 1);
+  });
+
+  test('cancel stops before the next file', async () => {
+    const disk = new Map<string, string>();
+    const src = new MemFs({ '/1.txt': 'a', '/2.txt': 'b', '/3.txt': 'c' });
+    const dst = new MemFs({}, ['/t']);
+    let stop = false;
+    const r = await runTransfer(serverAdapter(src, 'a', disk), serverAdapter(dst, 'b', disk),
+      ['/1.txt', '/2.txt', '/3.txt'].map(p => src.entry(p, 'connector')), '/t', {
+        mode: 'copy', conflict: 'keepBoth', getTempDir: async () => 'C:\\stage', isCancelled: () => stop,
+        onProgress: p => { if (p.filesDone === 1) stop = true; },
+      });
+    assert.equal(r.cancelled, true);
+    assert.equal(r.filesDone, 1);
+  });
+});
+
+describe('removeEntries', () => {
+  test('reports failures without stopping the rest', async () => {
+    const disk = new Map<string, string>();
+    const fs = new MemFs({ '/a.txt': '1', '/b.txt': '2' });
+    const S = serverAdapter(fs, 's', disk);
+    const orig = S.remove.bind(S);
+    S.remove = async e => { if (e.name === 'a.txt') throw new Error('550 Permission denied'); return orig(e); };
+    const failed = await removeEntries(S, [fs.entry('/a.txt', 'connector'), fs.entry('/b.txt', 'connector')], false);
+    assert.deepEqual(failed, [{ name: 'a.txt', error: '550 Permission denied' }]);
+    assert.equal(fs.nodes.has('/b.txt'), false);
+  });
+});
