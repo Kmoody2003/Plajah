@@ -18,6 +18,8 @@ import { ruleNames } from '../../services/gamestudio/rulePlayer';
 import { lexiconProject } from '../../services/gamestudio/projects/lexicon';
 import { BEAT_COLOR, RulesPanel, StoryPanel } from './StoryPanel';
 import { AriaAssetPanel } from './AriaAssetPanel';
+import { STUDIO_ROOMS, type StudioRoomId } from '../../services/gamestudio/rooms';
+import { StudioRoomDoor } from './StudioRoomDoor';
 
 const CreativeSyncPill = React.lazy(() => import('../creative/CreativeCloudPanels').then(m => ({ default: m.CreativeSyncPill })));
 const CreativeVersionHistory = React.lazy(() => import('../creative/CreativeCloudPanels').then(m => ({ default: m.CreativeVersionHistory })));
@@ -74,7 +76,9 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   const project = useHistory(history);
   const [levelId, setLevelId] = useState(project.startLevel);
   const [mode, setMode] = useState<'edit' | 'play'>('edit');
-  const [left, setLeft] = useState<'outline' | 'props' | 'story' | 'aria'>('outline');
+  const [left, setLeft] = useState<'outline' | 'props' | 'aria'>('outline');
+  // The Studio's rooms (services/gamestudio/rooms.ts). World stays mounted while you visit another room.
+  const [room, setRoom] = useState<StudioRoomId>('world');
   const [frameReady, setFrameReady] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<string | null>(null);
@@ -289,7 +293,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       <IconBtn label="Redo (Ctrl+Shift+Z)" disabled={!history.canRedo} onClick={() => history.redo()} testid="gs-redo"><Redo2 size={15}/></IconBtn>
       <div className="flex rounded-lg overflow-hidden ml-1" style={{ border: `1px solid ${C.line}` }}>
         <button onClick={() => setMode('edit')} className="h-8 px-3 flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: mode === 'edit' ? 'rgba(255,255,255,.1)' : 'transparent' }} data-testid="gs-mode-edit"><Pencil size={13}/>Edit</button>
-        <button onClick={() => setMode('play')} className="h-8 px-3 flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: mode === 'play' ? 'rgba(74,222,128,.18)' : 'transparent' }} title="Play (P)" data-testid="gs-mode-play"><Play size={13}/>Play</button>
+        <button onClick={() => { setMode('play'); setRoom('world'); }} className="h-8 px-3 flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: mode === 'play' ? 'rgba(74,222,128,.18)' : 'transparent' }} title="Play (P)" data-testid="gs-mode-play"><Play size={13}/>Play</button>
       </div>
       {cloud && <IconBtn label="Versions" onClick={() => setShowVersions(v => !v)} testid="gs-versions"><HistoryIcon size={15}/></IconBtn>}
       {pro && <>
@@ -301,14 +305,20 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       {onClose && <IconBtn label="Close" onClick={onClose}><X size={15}/></IconBtn>}
     </div>
 
-    <div className="flex-1 flex min-h-0">
+    {/* rooms */}
+    <nav className="flex items-center gap-1 px-3 h-10 shrink-0 overflow-x-auto" style={{ background: C.bar, borderBottom: `1px solid ${C.line}`, scrollbarWidth: 'none' }} role="tablist" aria-label="Studio rooms" data-testid="gs-rooms">
+      {STUDIO_ROOMS.map(r => { const on = r.id === room; return <button key={r.id} role="tab" aria-selected={on} onClick={() => setRoom(r.id)} className="h-7 px-3 rounded-full text-[12.5px] font-semibold whitespace-nowrap flex items-center gap-1.5" style={{ background: on ? 'rgba(56,189,248,.16)' : 'transparent', border: `1px solid ${on ? C.accent : 'transparent'}`, color: on ? '#fff' : r.status === 'planned' ? C.dim : C.text }} data-testid={`gs-room-${r.id}`}>
+        {r.name}{r.status !== 'live' && <span className="text-[9px] font-extrabold uppercase tracking-wider px-1.5 rounded-full" style={{ background: r.status === 'building' ? 'rgba(251,191,36,.16)' : 'rgba(255,255,255,.07)', color: r.status === 'building' ? '#fcd34d' : C.dim }}>{r.status === 'building' ? 'building' : 'soon'}</span>}
+      </button>; })}
+    </nav>
+
+    <div className="flex-1 min-h-0" style={{ display: room === 'world' ? 'flex' : 'none' }} data-testid="gs-room-world-pane">
       {/* outline / props palette */}
-      {mode === 'edit' && <aside className="shrink-0 flex flex-col min-h-0" style={{ width: left === 'story' || left === 'aria' ? 324 : 236, background: C.panel, borderRight: `1px solid ${C.line}` }}>
+      {mode === 'edit' && <aside className="shrink-0 flex flex-col min-h-0" style={{ width: left === 'aria' ? 324 : 236, background: C.panel, borderRight: `1px solid ${C.line}` }}>
         <div className="flex p-2 gap-1" role="tablist">
-          {(['outline', 'props', 'story', 'aria'] as const).map(t => <button key={t} role="tab" aria-selected={left === t} onClick={() => setLeft(t)} className="flex-1 h-7 rounded-md text-[12px] font-bold" style={{ background: left === t ? 'rgba(255,255,255,.1)' : 'transparent', color: t === 'aria' ? C.accent : undefined }} data-testid={`gs-tab-${t}`}>{t === 'outline' ? 'Level' : t === 'props' ? 'Props' : t === 'story' ? 'Story' : 'Aria'}</button>)}
+          {(['outline', 'props', 'aria'] as const).map(t => <button key={t} role="tab" aria-selected={left === t} onClick={() => setLeft(t)} className="flex-1 h-7 rounded-md text-[12px] font-bold" style={{ background: left === t ? 'rgba(255,255,255,.1)' : 'transparent', color: t === 'aria' ? C.accent : undefined }} data-testid={`gs-tab-${t}`}>{t === 'outline' ? 'Level' : t === 'props' ? 'Pieces' : 'Aria'}</button>)}
         </div>
         {left === 'aria' ? <div className="flex-1 overflow-auto"><AriaAssetPanel levelId={lvl.id} apply={apply}/></div>
-        : left === 'story' ? <div className="flex-1 overflow-auto"><StoryPanel project={project} apply={apply} onOpenLevel={openLevel}/></div>
         : left === 'outline' ? <div className="flex-1 overflow-auto px-2 pb-2" data-testid="gs-outline">
           <div className="text-[11px] font-bold tracking-[.16em] uppercase px-1 pb-2" style={{ color: C.dim }}>{lvl.name}</div>
           {storyLevel && project.story && <div className="mx-1 mb-3 p-2 rounded-lg text-[11.5px] leading-snug" style={{ background: 'rgba(255,255,255,.03)', border: `1px solid ${C.line}` }} data-testid="gs-story-context">
@@ -397,7 +407,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
             {[
               { t: 'Add a wall or tower', d: 'Pick a piece, then click where it goes.', go: () => setLeft('props'), id: 'props' },
               { t: 'Move where a team starts', d: 'Select a spawn and drag it in the view.', go: () => { setLeft('outline'); const sp = markers.find(m => m.kind === 'spawn'); if (sp) pick(sp.id); }, id: 'spawn' },
-              { t: 'Make a game from a story', d: 'Describe an idea; Story Intelligence lays out the levels.', go: () => setLeft('story'), id: 'story' },
+              { t: 'Make a game from a story', d: 'Describe an idea; Story Intelligence lays out the levels.', go: () => setRoom('story'), id: 'story' },
             ].map(x => <button key={x.id} onClick={x.go} className="mt-2 w-full text-left p-2 rounded-lg" style={{ background: 'rgba(255,255,255,.03)', border: `1px solid ${C.line}` }} data-testid={`gs-start-${x.id}`}>
               <div className="text-[13px] font-semibold">{x.t}</div>
               <div className="text-[11.5px] leading-snug" style={{ color: C.dim }}>{x.d}</div>
@@ -422,6 +432,10 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
         </section>
       </aside>}
     </div>
+    {room === 'story' && <div className="flex-1 min-h-0 overflow-auto" data-testid="gs-room-story-pane">
+      <div className="max-w-[760px] mx-auto py-4"><StoryPanel project={project} apply={apply} onOpenLevel={id => { openLevel(id); setRoom('world'); }}/></div>
+    </div>}
+    {room !== 'world' && room !== 'story' && <StudioRoomDoor id={room} level={level} onGo={setRoom}/>}
   </div>;
 }
 

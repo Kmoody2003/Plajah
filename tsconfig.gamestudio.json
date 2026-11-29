@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "allowJs": false, "noEmit": true, "types": ["vite/client", "node"] },
+  "include": ["services/gamestudio/access.ts", "services/gamestudio/rooms.ts", "components/gamestudio/StudioRoomDoor.tsx", "components/gamestudio/GameStudioRoom.tsx", "services/workspace/workspaces.ts", "tests/gameStudioAccess.test.ts"]
+}
