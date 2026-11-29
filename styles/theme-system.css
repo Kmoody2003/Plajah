@@ -948,6 +948,17 @@ html body.theme-pastel [data-pj-surface] {
   border-color: var(--pj-edge) !important;
   color: var(--pj-text);
 }
+/* Floating layers (dropdown menus, popovers, listboxes, dialogs) sit ON TOP of other content, so
+   frosted glass lets the panel underneath bleed through and the two sets of text overlap. They
+   get a near-opaque surface instead. */
+html body.theme-light [data-pj-surface]:is(.absolute, .fixed, [role="menu"], [role="listbox"], [role="dialog"], dialog):not(input, textarea, select) {
+  background-color: rgba(250, 250, 252, 0.97) !important;
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.08) !important;
+}
+html body.theme-pastel [data-pj-surface]:is(.absolute, .fixed, [role="menu"], [role="listbox"], [role="dialog"], dialog):not(input, textarea, select) {
+  background-color: #f6f0dd !important;
+  box-shadow: 0 18px 48px rgba(60, 50, 20, 0.18) !important;
+}
 
 /* ── Album page (PlayerView): immersive dark ambient art → theme wash ─────────
    The page stacks a blurred cover and an animated canvas behind its content. On light themes a

@@ -317,7 +317,8 @@
     "uuid": "^14.0.0",
     "verovio": "^6.2.0",
     "vite": "^6.2.0",
-    "web-ifc": "^0.0.78"
+    "web-ifc": "^0.0.78",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "overrides": {
     "node-domexception": "file:./mocks/node-domexception",

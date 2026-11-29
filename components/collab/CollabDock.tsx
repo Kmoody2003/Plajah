@@ -320,8 +320,9 @@ const PresencePill: React.FC<{ snap: SessionSnapshot<unknown> | null; isShared: 
   return (
     <button
       onClick={onClick}
-      className={`${placement === 'inline' ? 'relative shrink-0 h-8' : 'fixed z-[159] right-4 h-9 shadow-lg'} pl-1.5 pr-3 rounded-full bg-[#14121c]/95 border border-white/10 flex items-center gap-2 hover:border-white/25 transition-colors backdrop-blur`}
-      style={placement === 'inline' ? undefined : placement === 'top-right' ? { top: 12 } : { bottom: 16 }}
+      className={`${placement === 'inline' ? 'relative shrink-0 h-8' : 'fixed z-[159] right-4 h-9 shadow-lg'} pl-1.5 pr-3 rounded-full border border-white/20 flex items-center gap-2 text-white hover:brightness-110 hover:border-white/40 transition-[filter,border-color]`}
+      // The Plajah logo gradient (purple → magenta → orange), the same on every theme.
+      style={{ backgroundImage: 'var(--pj-grad-warm, linear-gradient(135deg,#6B0099 0%,#D40055 55%,#FF8C00 100%))', boxShadow: '0 4px 16px rgba(212,0,85,.28)', ...(placement === 'inline' ? {} : placement === 'top-right' ? { top: 12 } : { bottom: 16 }) }}
       title="Collaboration: people, chat, call, history"
     >
       {people.length ? (
@@ -331,11 +332,11 @@ const PresencePill: React.FC<{ snap: SessionSnapshot<unknown> | null; isShared: 
           ))}
         </span>
       ) : (
-        <span className="w-6 h-6 rounded-full bg-white/10 flex items-center justify-center">
-          <Users size={12} className="text-white/70" />
+        <span className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center">
+          <Users size={12} className="text-white" />
         </span>
       )}
-      <span className={`text-[.62rem] font-bold flex items-center gap-1 ${c.tone}`}>
+      <span className="text-[.62rem] font-bold flex items-center gap-1 text-white" style={{ color: '#fff' }}>
         {c.icon}
         {!isShared ? 'Share' : snap?.mode === 'draft' ? `Draft · ${snap.draftCount}` : people.length ? `${people.length + 1} here` : c.text.split(' · ')[0]}
       </span>

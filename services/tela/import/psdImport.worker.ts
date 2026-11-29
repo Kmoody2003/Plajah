@@ -10,7 +10,7 @@ const ask = <T,>(msg: Record<string, unknown>, transfer: Transferable[] = []) =>
 async function encodePng(im: RgbaImage): Promise<Blob | { rawRgba: true; width: number; height: number; data: Uint8ClampedArray }> {
   const w = Math.max(1, im.width | 0), h = Math.max(1, im.height | 0);
   const expected = w * h * 4;
-  const view = im.data.byteLength === expected && im.data.byteOffset === 0 && !(im.data.buffer instanceof SharedArrayBuffer)
+  const view = im.data.byteLength === expected && im.data.byteOffset === 0 && !(typeof SharedArrayBuffer !== 'undefined' && im.data.buffer instanceof SharedArrayBuffer)
     ? new Uint8ClampedArray(im.data.buffer)
     : (() => {
         const copy = new Uint8ClampedArray(expected);

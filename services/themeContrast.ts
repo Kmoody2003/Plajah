@@ -348,7 +348,9 @@ export function runContrastGuard(root: ParentNode = document.body): number {
     visited++;
     const cls = typeof el.className === 'string' ? el.className : '';
     // Already corrected for exactly this state — leave it alone (this is what stops the flicker).
-    if (el.hasAttribute('data-pj-contrast') && fixedFor.get(el) === cls) { fixed++; continue; }
+    // React rewriting an inline `color` (a menu opening, a tab selecting) silently drops our
+    // !important override without touching the class, so check the override is still there.
+    if (el.hasAttribute('data-pj-contrast') && fixedFor.get(el) === cls && el.style.getPropertyPriority('color') === 'important') { fixed++; continue; }
     // State changed since we fixed it: judge its NATURAL colour again.
     if (el.hasAttribute('data-pj-contrast')) unfix(el);
 
@@ -406,10 +408,14 @@ export function startContrastGuard(enabled: () => boolean): () => void {
   };
   // Content changes: incremental.
   const content = new MutationObserver(muts => {
-    if (muts.every(m => m.type === 'attributes' && (m.attributeName === 'style' || m.attributeName === 'data-pj-contrast'))) return;
+    // Style-only changes are ignored (we cause most of them) — except when a re-render wiped one of
+    // our colour overrides, which would otherwise leave white text on a light panel.
+    const lostOverride = (m: MutationRecord) => m.attributeName === 'style' && m.target instanceof HTMLElement
+      && m.target.hasAttribute('data-pj-contrast') && m.target.style.getPropertyPriority('color') !== 'important';
+    if (muts.every(m => m.type === 'attributes' && (m.attributeName === 'style' || m.attributeName === 'data-pj-contrast') && !lostOverride(m))) return;
     schedule(600);
   });
-  content.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'], characterData: false });
+  content.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'], characterData: false });
   // Global look changes (theme class, bg tone, palette vars on <body style>): full re-evaluation.
   const look = new MutationObserver(() => { needFullReset = true; schedule(200); });
   look.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-bg-tone', 'data-pj-palette', 'style'] });

@@ -54,6 +54,8 @@ import { auth, fetchUserProfile } from '../../services/backendService';
 import type { TelaClassworkContext, TelaReturnTarget } from './classwork/classworkTypes';
 import { extractDocument, isSupportedImport, escapeHtml, SUPPORTED_IMPORT_ACCEPT } from '../../services/documentImport';
 import { uploadTelaAsset, uploadTelaImage } from '../../services/telaAssets';
+import { renderPdfPages } from '../../services/tela/import/pdfPages';
+import { isSheetFile, readSpreadsheet, SHEET_ACCEPT, type ImportedSheet } from '../../services/tela/import/sheetImport';
 import { isCadFileName, CAD_ACCEPT } from '../../services/cad/importer';
 import { cadToTelaDevice, fetchCadSource } from '../../services/cad/telaCad';
 import { isVectorFile, rasterizeVector } from '../../services/fabula/vectorRaster';
@@ -349,6 +351,25 @@ async function parseXlsx(buf: ArrayBuffer): Promise<{ cells: Record<string, stri
     if (k) sheetPath = k;
   }
   const sheet = dec(sheetPath);
+  // Which cell styles are dates: Excel stores dates as day serials and only the number format says so.
+  const styles = dec('xl/styles.xml');
+  const dateFmtIds = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47]);
+  for (const fm of styles.matchAll(/<numFmt\b[^>]*numFmtId="(\d+)"[^>]*formatCode="([^"]*)"/g)) {
+    // A custom format is a date when it has d/m/y/h outside quoted text and [colour] blocks.
+    const code = unescapeXml(fm[2]).replace(/"[^"]*"|\[[^\]]*\]|\\./g, '');
+    if (/[dmyh]/i.test(code)) dateFmtIds.add(parseInt(fm[1], 10));
+  }
+  const xfs = ((styles.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/) || [])[1] || '').match(/<xf\b[^>]*>/g) || [];
+  const dateStyle = xfs.map(xf => dateFmtIds.has(parseInt((xf.match(/numFmtId="(\d+)"/) || [])[1] || '0', 10)));
+  const date1904 = /date1904="(1|true)"/.test(dec('xl/workbook.xml'));
+  const fromSerial = (n: number): string => {
+    const ms = Math.round((n - (date1904 ? -1462 : 25569)) * 86400000);
+    const iso = new Date(ms).toISOString();
+    const frac = n % 1;
+    return n < 1 ? iso.slice(11, 16) : frac ? `${iso.slice(0, 10)} ${iso.slice(11, 16)}` : iso.slice(0, 10);
+  };
+  // Binary floats (0.07 → 7.000000000000001E-2): 15 significant digits is what Excel itself shows.
+  const tidyNumber = (raw: string): string => { const n = Number(raw); return Number.isFinite(n) ? String(Number(n.toPrecision(15))) : raw; };
   const cells: Record<string, string> = {};
   let maxCol = 0, maxRow = 0;
   const cRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
@@ -364,7 +385,13 @@ async function parseXlsx(buf: ArrayBuffer): Promise<{ cells: Record<string, stri
     if (t === 's') { const i = vm ? parseInt(vm[1], 10) : -1; val = shared[i] ?? ''; }
     else if (t === 'inlineStr') { const im = inner.match(/<t\b[^>]*>([\s\S]*?)<\/t>/); val = im ? unescapeXml(im[1]) : ''; }
     else if (t === 'str') { val = vm ? unescapeXml(vm[1]) : ''; }
-    else { val = vm ? vm[1] : ''; }
+    else if (t === 'b') { val = vm ? (vm[1] === '1' ? 'TRUE' : 'FALSE') : ''; }
+    else if (t === 'e') { val = vm ? vm[1] : ''; }
+    else if (vm) {
+      const styleIdx = parseInt((attrs.match(/\bs="(\d+)"/) || [])[1] || '-1', 10);
+      const n = Number(vm[1]);
+      val = styleIdx >= 0 && dateStyle[styleIdx] && Number.isFinite(n) && n >= 0 ? fromSerial(n) : tidyNumber(vm[1]);
+    }
     if (val !== '') cells[ref] = val;
     const rm = ref.match(/^([A-Z]+)([0-9]+)$/);
     if (rm) { maxCol = Math.max(maxCol, xlsxColIndex(rm[1])); maxRow = Math.max(maxRow, parseInt(rm[2], 10)); }
@@ -480,6 +507,8 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [printFrameId, setPrintFrameId] = useState<string | null>(null);
   const [importBusy, setImportBusy] = useState(false);
+  // Set by File > "Import PDF as editable text": the next PDF becomes Writer text instead of page pictures.
+  const pdfAsTextRef = useRef(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [pluginPanelOpen, setPluginPanelOpen] = useState(false);
   const [designImport, setDesignImport] = useState<DesignImportState | null>(null);
@@ -3016,12 +3045,59 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     return pages;
   }
 
+  const importPdfAsPages = async (file: File) => {
+    setImportError(null);
+    setImportBusy(true);
+    try {
+      const pictures = await renderPdfPages(new Uint8Array(await file.arrayBuffer()));
+      if (!pictures.length) throw new Error(`${file.name} has no pages.`);
+      const base = file.name.replace(/\.pdf$/i, '');
+      const PAGE_GAP = 54;
+      const cur = docRef.current;
+      const papers = cur ? cur.frames.filter(f => f.kind === 'PAPER') : [];
+      const last = papers[papers.length - 1];
+      const startX = last ? last.x : 0;
+      let y = last ? last.y + last.h + PAGE_GAP : (cur && cur.frames.length ? Math.max(...cur.frames.map(f => f.y + f.h)) + PAGE_GAP : 0);
+      const frames: TelaFrame[] = [];
+      const devices: Record<string, TelaDevice> = {};
+      for (const pic of pictures) {
+        const label = pictures.length > 1 ? `${base} · p${pic.index + 1}` : base;
+        const up = await uploadTelaImage(new File([pic.png], `${label}.png`, { type: 'image/png' }));
+        const { width: w, height: h } = pic;
+        // Locked, so writing, signing and marking up on top of the page never drags the page itself.
+        const object: TelaVectorObject = { id: uid('obj'), kind: 'IMAGE', x: 0, y: 0, w, h, fill: 'none', stroke: 'none', strokeWidth: 0, rotation: 0, opacity: 1, sourceImageSrc: up.src, sourceCrop: { x: 0, y: 0, width: w, height: h, sourceWidth: w, sourceHeight: h }, objectLabel: `PDF page ${pic.index + 1}`, semanticRole: 'ARTWORK', locked: true };
+        const dev: TelaVectorDevice = { id: uid('dev'), type: 'VECTOR', name: label, width: w, height: h, objects: [object] };
+        devices[dev.id] = dev;
+        frames.push({ id: uid('frame'), kind: 'PAPER', preset: 'FREE', x: startX, y, w, h, deviceIds: [dev.id], label });
+        y += h + PAGE_GAP;
+      }
+      if (cur && cur.frames.length > 0 && !showHome) {
+        frames.forEach(frame => dispatchOp({ type: 'ADD_FRAME', frame, devices: frame.deviceIds.map(id => devices[id]) }));
+      } else {
+        const now = Date.now();
+        openDoc({ id: newTelaId(), ownerId: auth.currentUser?.uid || 'local', title: base, frames, devices, bindings: [], createdAt: now, updatedAt: now });
+        setShowHome(false);
+      }
+      setActiveFrameId(frames[0].id);
+      requestAnimationFrame(() => fitFrame(frames[0]));
+    } catch (e: any) {
+      setImportError(e?.message || `Tela could not open ${file.name}.`);
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
   const handleImportFile = async (file: File) => {
     if (isDesignFile(file.name)) { await importDesignFiles([file]); return; }
     if (isCadFileName(file.name) && !/\.(glb|gltf)$/i.test(file.name)) { setCadOpen({ file: { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) } }); return; }
     if (isPresetFile(file.name)) { await importPresetsToLibrary([file]); return; }
     // From Tela home a PDF opens in the reader (read, fill, sign). Inside a canvas, Import still converts it to editable pages.
-    if (showHome && (/\.pdf$/i.test(file.name) || file.type === 'application/pdf')) { setPdfReader({ source: { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) } }); return; }
+    const isPdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
+    const pdfAsText = pdfAsTextRef.current; pdfAsTextRef.current = false;
+    if (showHome && isPdf && !pdfAsText) { setPdfReader({ source: { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) } }); return; }
+    // Inside a canvas a PDF lands as pages that look exactly like the PDF (scans, images and layout
+    // included). Text-only conversion dropped everything but the words, so scans came in blank.
+    if (isPdf && !pdfAsText) { await importPdfAsPages(file); return; }
     setImportError(null);
     setImportBusy(true);
     try {
@@ -3038,14 +3114,26 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         rows.forEach((r, ri) => r.forEach((v, ci) => { if (v !== '') cells[cellKey(ci, ri)] = v; }));
         const grid: TelaGridDevice = { id: uid('dev'), type: 'GRID', rows: Math.max(8, rows.length + 2), cols: cols + 1, cells };
         addFrame('BOARD', 'FREE', grid, file.name.replace(/\.[^.]+$/, ''));
-      } else if (ext === 'xlsx') {
-        // P1: minimal OOXML reader over fflate (sheet1 + sharedStrings → Grid).
-        const { cells, rows, cols } = await parseXlsx(await file.arrayBuffer());
-        const grid: TelaGridDevice = { id: uid('dev'), type: 'GRID', rows, cols, cells };
-        addFrame('BOARD', 'FREE', grid, file.name.replace(/\.[^.]+$/, ''));
-      } else if (ext === 'xls') {
-        // Legacy binary .xls is a different (non-zip) format — not covered.
-        throw new Error('Legacy .xls isn’t supported — re-save as .xlsx or .csv and import that.');
+      } else if (isSheetFile(file.name)) {
+        // Excel (.xls/.xlsx/.xlsm/.xlsb), OpenDocument .ods and Apple .numbers: one Grid per sheet.
+        const base = file.name.replace(/\.[^.]+$/, '');
+        const buf = await file.arrayBuffer();
+        let sheets: ImportedSheet[];
+        let truncated = false;
+        try {
+          ({ sheets, truncated } = await readSpreadsheet(buf));
+        } catch (error) {
+          // The small built-in reader still covers plain .xlsx if SheetJS can't load or parse it.
+          if (ext !== 'xlsx') throw error;
+          const { cells, rows, cols } = await parseXlsx(buf);
+          sheets = [{ name: base, cells, rows, cols }];
+        }
+        if (!sheets.length) throw new Error(`${file.name} has no data in any sheet.`);
+        sheets.forEach(sheet => {
+          const grid: TelaGridDevice = { id: uid('dev'), type: 'GRID', rows: sheet.rows, cols: sheet.cols, cells: sheet.cells };
+          addFrame('BOARD', 'FREE', grid, sheets.length > 1 ? `${base} · ${sheet.name}` : base);
+        });
+        if (truncated) setImportError(`Imported the first 5,000 rows and 200 columns of each sheet in ${file.name}.`);
       } else if (isSupportedImport(file.name)) {
         const extracted = await extractDocument(file);
         const rawBlocks: TelaBlock[] = extracted.paragraphs.map(p => {
@@ -3136,7 +3224,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           requestAnimationFrame(() => fitFrame(docFrames[0]));
         }
       } else {
-        throw new Error(`Unsupported file type ".${ext}". Supported: docx · pdf · md · txt · fountain · csv.`);
+        throw new Error(`Unsupported file type ".${ext}". Supported: pdf · docx · md · txt · fountain · csv · xls · xlsx · ods · numbers · psd · ai · eps · idml · tela.`);
       }
       setShowHome(false);
     } catch (e: any) {
@@ -3702,7 +3790,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
 
   if (showHome) {
     return <>
-      <input ref={fileRef} type="file" accept={`${SUPPORTED_IMPORT_ACCEPT},.csv,.xlsx,.tela,.psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx,.abr,.csh,.ase,.aco,.pat,${CAD_ACCEPT}`} className="hidden" onChange={e => { const file=e.target.files?.[0]; if(file)void handleImportFile(file); e.target.value=''; }}/>
+      <input ref={fileRef} type="file" accept={`${SUPPORTED_IMPORT_ACCEPT},.csv,${SHEET_ACCEPT},.tela,.psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx,.abr,.csh,.ase,.aco,.pat,${CAD_ACCEPT}`} className="hidden" onChange={e => { const file=e.target.files?.[0]; if(file)void handleImportFile(file); e.target.value=''; }}/>
       {designImport && <React.Suspense fallback={null}><DesignImportDialog state={designImport} onClose={() => setDesignImport(null)} onOpenSmart={(id, name) => void openImportedSmartObject(id, name)}/></React.Suspense>}
       {libraryPanel && <React.Suspense fallback={null}><TelaLibraryPanel initialTab={libraryPanel.tab} note={libraryPanel.note} onClose={() => setLibraryPanel(null)} onPlaceShape={placeLibraryShape} onUseColor={useLibraryColor} onUsePattern={p => void useLibraryPattern(p)} onUseBrush={useLibraryBrush}/></React.Suspense>}
       {accessEndedNote && <div role="alert" className="fixed top-4 left-1/2 -translate-x-1/2 z-[9000] max-w-[min(560px,calc(100vw-32px))] flex items-start gap-3 rounded-xl border border-amber-300/30 bg-[#1b1710] px-4 py-3 text-xs text-amber-100"><span className="flex-1">{accessEndedNote}</span><button className="font-bold text-white/70 hover:text-white" onClick={() => setAccessEndedNote('')}>Dismiss</button></div>}
@@ -3885,13 +3973,13 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         <div className="flex-1" />
 
         {/* Import / Export / Overflow */}
-        <button className={topBtn} onClick={() => fileRef.current?.click()} disabled={importBusy} title="Import docx · pdf · psd · ai · idml · csv · xlsx">
+        <button className={topBtn} onClick={() => fileRef.current?.click()} disabled={importBusy} title="Import pdf · docx · xls · xlsx · ods · csv · psd · ai · idml">
           <FileUp size={14} /> <span className={hdrLabel2}>{importBusy ? 'Importing…' : 'Import'}</span>
         </button>
         <input
           ref={fileRef}
           type="file"
-          accept={`${SUPPORTED_IMPORT_ACCEPT},.csv,.xlsx,.tela,.psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx,.abr,.csh,.ase,.aco,.pat,${CAD_ACCEPT}`}
+          accept={`${SUPPORTED_IMPORT_ACCEPT},.csv,${SHEET_ACCEPT},.tela,.psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx,.abr,.csh,.ase,.aco,.pat,${CAD_ACCEPT}`}
           className="hidden"
           onChange={e => { const f = e.target.files?.[0]; if (f) void handleImportFile(f); e.target.value = ''; }}
         />
@@ -4057,7 +4145,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       <nav className="shrink-0 flex items-center gap-1 px-3 h-10 relative z-[90]" style={{ background: '#0b0810', borderBottom: '1px solid rgba(255,255,255,.075)' }}>
         {(['FILE','EDIT','SELECT','INSERT','DOCUMENT','EXPORT','ASSIGNMENT'] as const).filter(menu => menu !== 'ASSIGNMENT' || !simpleView || classwork || isEducator).map(menu => <div key={menu} className="relative">
           <button onClick={() => setAppMenuOpen(open => open === menu ? null : menu)} className={menuBarButton} style={{ color: appMenuOpen === menu ? '#fff' : 'rgba(255,255,255,.58)', background: appMenuOpen === menu ? 'rgba(255,255,255,.09)' : 'transparent' }}>{menu[0] + menu.slice(1).toLowerCase()}</button>
-          {appMenuOpen === menu && <div className="absolute left-0 top-[31px] min-w-[265px] max-h-[calc(100vh-100px)] overflow-y-auto custom-scrollbar p-1.5 rounded-[11px]" style={{ background: 'rgba(20,13,30,.985)', border: '1px solid rgba(255,255,255,.13)', boxShadow: '0 18px 55px rgba(0,0,0,.55)' }} onMouseLeave={() => setAppMenuOpen(null)}>
+          {appMenuOpen === menu && <div role="menu" className="absolute z-[90] left-0 top-[31px] min-w-[265px] max-h-[calc(100vh-100px)] overflow-y-auto custom-scrollbar p-1.5 rounded-[11px]" style={{ background: 'rgba(20,13,30,.985)', border: '1px solid rgba(255,255,255,.13)', boxShadow: '0 18px 55px rgba(0,0,0,.55)' }} onMouseLeave={() => setAppMenuOpen(null)}>
             {menu === 'FILE' && <>
               <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Tela board · {doc.frames.length} pages</div>
               <button className={menuBarItem} onClick={() => void createCanvas()}><FilePlus2 size={14}/>New Tela board<span className="ml-auto text-[9px] text-white/25">whole file</span></button>
@@ -4066,6 +4154,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
               <button className={menuBarItem} onClick={renameActivePage} disabled={!activeFrame}><FileText size={14}/>Rename active page</button>
               <button className={menuBarItem} onClick={() => { setCanvasesOpen(true); void refreshList(); setAppMenuOpen(null); }}><Folder size={14}/>Open My Canvases</button>
               <button className={menuBarItem} onClick={() => { fileRef.current?.click(); setAppMenuOpen(null); }}><FileUp size={14}/>Open / import document<span className="ml-auto text-[9px] text-white/25">Ctrl+O</span></button>
+              <button className={menuBarItem} onClick={() => { pdfAsTextRef.current = true; fileRef.current?.click(); setAppMenuOpen(null); }}><FileText size={14}/>Import PDF as editable text</button>
               <div className="h-px my-1 bg-white/[.07]"/>
               <button className={menuBarItem} onClick={() => { void saveTelaDoc(doc).then(({ok,synced}) => setSaveState(ok ? (synced ? 'synced' : 'saved') : 'dirty')); setAppMenuOpen(null); }}><CheckCircle2 size={14}/>Save<span className="ml-auto text-[9px] text-white/25">Ctrl+S</span></button>
               <button className={menuBarItem} onClick={() => void saveAsCopy()}><CopyPlus size={14}/>Save a copy</button>

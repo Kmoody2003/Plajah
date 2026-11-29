@@ -56,7 +56,7 @@ async function putPng(blob: Blob, name: string): Promise<{ src: string; storageP
 async function rawRgbaToBlob(width: number, height: number, data: Uint8ClampedArray): Promise<Blob> {
   const w = Math.max(1, width | 0), h = Math.max(1, height | 0);
   const expected = w * h * 4;
-  const view = data.byteLength === expected && data.byteOffset === 0 && !(data.buffer instanceof SharedArrayBuffer)
+  const view = data.byteLength === expected && data.byteOffset === 0 && !(typeof SharedArrayBuffer !== 'undefined' && data.buffer instanceof SharedArrayBuffer)
     ? new Uint8ClampedArray(data.buffer)
     : (() => {
         const copy = new Uint8ClampedArray(expected);
