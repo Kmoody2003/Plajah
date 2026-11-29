@@ -36,8 +36,10 @@ export function ModelPreview({ url, getToken, height = 280, testid }: { url: str
 
     (async () => {
       try {
-        objectUrl = await authedObjectUrl(getToken, url);
-        const gltf = await new GLTFLoader().loadAsync(objectUrl);
+        // A model made in this browser (blob: URL) loads as is; server files are fetched with the sign-in token.
+        const local = url.startsWith('blob:');
+        if (!local) objectUrl = await authedObjectUrl(getToken, url);
+        const gltf = await new GLTFLoader().loadAsync(local ? url : objectUrl);
         if (disposed) return;
         scene.add(gltf.scene);
         const box = new THREE.Box3().setFromObject(gltf.scene);

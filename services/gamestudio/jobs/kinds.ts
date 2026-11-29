@@ -65,7 +65,7 @@ export function defaultJobEnv(repo = process.cwd(), e: Record<string, string | u
     repo,
     python: e.STUDIO_JOBS_PYTHON || path.join(runtime, 'tela3d-py', 'Scripts', 'python.exe'),
     node: process.execPath,
-    roots: [repo, ...(e.STUDIO_JOBS_ROOTS || 'D:\\plajah-tmp;D:\\plajah game assets deign from promtps;D:\\Plajah Runtime\\forge;D:\\Plajah Runtime\\eraclash3d').split(';').filter(Boolean)],
+    roots: [repo, ...(e.STUDIO_JOBS_ROOTS || 'D:\\plajah-tmp;D:\\plajah game assets deign from promtps;D:\\Plajah Runtime\\forge;D:\\Plajah Runtime\\eraclash3d;D:\\Plajah Runtime\\photo3d;D:\\Plajah Studio').split(';').filter(Boolean)],
   };
 }
 
@@ -110,6 +110,18 @@ const CHECK_PY = [
   '    pass',
 ].join('\n');
 
+/** Where a photo prop's rounds are written (photo3dLoop.ts --out). */
+export const photoOutDir = (name: string, e: Record<string, string | undefined> = process.env) => path.join(e.PHOTO3D_ROOT ?? 'D:/Plajah Runtime/photo3d', name);
+
+/** photo3dLoop prints `[12.3s] round N: 87.4%  […]` per round and `done: …` at the end. */
+export function photoProgress(line: string, prev: JobProgress): JobProgress | null {
+  const r = /round (\d+): ([\d.]+)%/.exec(line);
+  if (r) return { ...prev, stage: `round ${r[1]}`, score: Number(r[2]), pct: Math.min(95, 15 + Number(r[1]) * 15), note: `Round ${r[1]}: ${r[2]}% like the photo` };
+  if (/\]\s+done:/.test(line)) return { ...prev, stage: 'done', pct: 100, note: line.replace(/^\[[^\]]+\]\s*/, '') };
+  if (/\]\s+\S/.test(line) && !prev.stage) return { ...prev, stage: 'scan', pct: Math.max(prev.pct ?? 0, 8), note: line.replace(/^\[[^\]]+\]\s*/, '') };
+  return null;
+}
+
 export const JOB_KINDS: JobKind[] = [
   {
     id: 'runtime.check', title: 'Check the GPU tools', room: 'any', gpu: false,
@@ -151,6 +163,26 @@ export const JOB_KINDS: JobKind[] = [
     command: (i, env) => tsx(env, 'scripts/eraclash3d/forgeRigMesh.ts', [i.in, i.out, ...(i.hold ? ['--hold', i.hold] : []), ...(i.name ? ['--name', i.name] : [])]),
     outputs: i => [{ label: 'Rigged model', path: i.out }],
     library: i => [{ kind: 'character', name: i.name ?? path.basename(i.out, '.glb'), file: i.out, tags: ['rigged'], source: { pipeline: 'forge-rig-mesh', settings: { in: i.in, hold: i.hold } } }],
+  },
+  {
+    id: 'props.photo', title: 'Prop from a photo', room: 'props', gpu: true,
+    blurb: 'Turn a photo into a 3D prop, then refine it round by round until it matches the photo.',
+    inputs: [
+      { key: 'photo', label: 'Photo', type: 'path', required: true },
+      { key: 'name', label: 'Name', type: 'id', required: true, help: 'Lowercase letters, numbers and dashes, like stone-lantern.' },
+      { key: 'backend', label: 'Shape maker', type: 'choice', options: ['hunyuan_mini', 'triposr', 'sf3d'], default: 'hunyuan_mini' },
+      { key: 'rounds', label: 'Refine rounds', type: 'int', default: 5 },
+      { key: 'lane', label: 'Who judges each round', type: 'choice', options: ['local', 'gemini', 'rules'], default: 'local', help: 'local = the model on this PC; rules = no AI.' },
+      { key: 'subject', label: 'What it is', type: 'text', help: 'e.g. a stone lantern from a shrine' },
+    ],
+    command: (i, env) => tsx(env, 'scripts/gamestudio/photo3dLoop.ts', [i.photo, '--backend', i.backend ?? 'hunyuan_mini', '--rounds', String(Math.max(1, Math.min(8, i.rounds ?? 5))), '--lane', i.lane ?? 'local', '--out', photoOutDir(i.name), ...(i.subject ? ['--subject', i.subject] : [])]),
+    progress: photoProgress,
+    outputs: i => [{ label: 'Prop folder', path: photoOutDir(i.name) }],
+    library: (i, _env, done) => {
+      const file = path.join(photoOutDir(i.name), `scan_${i.backend ?? 'hunyuan_mini'}.glb`);
+      if (!fs.existsSync(file)) return [];
+      return [{ kind: 'prop', name: i.subject?.trim() ? i.subject.trim().slice(0, 80) : i.name, file, score: done.progress.score, tags: ['photo'], source: { pipeline: 'photo-to-prop', art: [i.photo], settings: { backend: i.backend, rounds: i.rounds, lane: i.lane } } }];
+    },
   },
   {
     id: 'props.cutPale', title: 'Cut a figure from a sheet', room: 'props', gpu: true,

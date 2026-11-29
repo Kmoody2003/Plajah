@@ -25,6 +25,9 @@
     "components/gamestudio/CharactersRoom.tsx",
     "components/gamestudio/LibraryDrawer.tsx",
     "components/gamestudio/ModelPreview.tsx",
-    "tests/gameStudioLibrary.test.ts"
+    "tests/gameStudioLibrary.test.ts",
+    "services/gamestudio/props/*.ts",
+    "components/gamestudio/PropsRoom.tsx",
+    "tests/gameStudioProps.test.ts"
   ]
 }

@@ -23,7 +23,7 @@ function fakeSpawner() {
 }
 
 test('every job kind wraps an existing script and says what you get', () => {
-  assert.deepEqual(JOB_KINDS.map(k => k.id), ['runtime.check', 'forge.run', 'forge.rigMesh', 'props.cutPale', 'rig.autoRig', 'export.ktxPack']);
+  assert.deepEqual(JOB_KINDS.map(k => k.id), ['runtime.check', 'forge.run', 'forge.rigMesh', 'props.photo', 'props.cutPale', 'rig.autoRig', 'export.ktxPack']);
   for (const k of JOB_KINDS) assert.ok(k.blurb.length > 20 && k.title, k.id);
 });
 

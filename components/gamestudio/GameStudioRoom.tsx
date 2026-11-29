@@ -23,6 +23,7 @@ import { StudioRoomDoor } from './StudioRoomDoor';
 import { JobsDrawer } from './JobsDrawer';
 import { LibraryDrawer } from './LibraryDrawer';
 import { CharactersRoom } from './CharactersRoom';
+import { PropsRoom } from './PropsRoom';
 
 /** Sign-in token for Studio jobs (same lazy import StoryPanel uses, so hosts without auth still load). */
 const studioToken = async (): Promise<string | null> => { try { return (await (await import('../../services/firebase')).auth.currentUser?.getIdToken()) ?? null; } catch { return null; } };
@@ -448,6 +449,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       <div className="max-w-[760px] mx-auto py-4"><StoryPanel project={project} apply={apply} onOpenLevel={id => { openLevel(id); setRoom('world'); }}/></div>
     </div>}
     {room === 'characters' && admin ? <CharactersRoom getToken={studioToken} level={level}/>
+      : room === 'props' && admin ? <PropsRoom getToken={studioToken} level={level}/>
       : room !== 'world' && room !== 'story' && <StudioRoomDoor id={room} level={level} onGo={setRoom}/>}
     {admin && showJobs && <JobsDrawer getToken={studioToken} onClose={() => setShowJobs(false)} onCount={setJobsRunning}/>}
     {admin && showLibrary && <LibraryDrawer getToken={studioToken} onClose={() => setShowLibrary(false)}/>}

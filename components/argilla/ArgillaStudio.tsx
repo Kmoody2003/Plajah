@@ -44,6 +44,8 @@ export interface ArgillaStudioProps {
   initialProjectId?: string;
   /** Present when a Tela document is open: places the sculpt on a new board in it. */
   onSendToTela?: (glb: Blob, name: string, projectId: string) => Promise<void> | void;
+  /** The send button's words (default "Add to document"); Game Studio's Props room says "Save to library". */
+  sendLabel?: string;
   /** Exposes the engine to a lab harness. */
   onEngine?: (engine: ArgillaEngine) => void;
   /** Exposes the living model to a lab harness. */
@@ -54,7 +56,7 @@ export interface ArgillaStudioProps {
 
 const rail = 'flex flex-col items-center justify-center gap-0.5 w-[62px] h-[52px] rounded-lg text-[10.5px] font-semibold transition-colors';
 
-export default function ArgillaStudio({ onClose, initialProjectId, onSendToTela, onEngine, onStage, onModeling, onScene }: ArgillaStudioProps) {
+export default function ArgillaStudio({ onClose, initialProjectId, onSendToTela, sendLabel = 'Add to document', onEngine, onStage, onModeling, onScene }: ArgillaStudioProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<ArgillaEngine | null>(null);
   const [fatal, setFatal] = useState('');
@@ -830,7 +832,7 @@ export default function ArgillaStudio({ onClose, initialProjectId, onSendToTela,
         <button onClick={redo} disabled={!history.redo} aria-label="Redo" title="Redo (Ctrl+Shift+Z)" className="p-2 rounded-lg hover:bg-white/10 disabled:opacity-30"><Redo2 size={16}/></button>
         <button onClick={saveNow} disabled={!started} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold hover:bg-white/10 disabled:opacity-30"><Save size={14}/>Save</button>
         <button onClick={download} disabled={!started} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold hover:bg-white/10 disabled:opacity-30"><Upload size={14}/>Export GLB</button>
-        {onSendToTela && <button onClick={sendToTela} disabled={!started} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-br from-[#6B0099] to-[#D40055] disabled:opacity-30"><Send size={14}/>Add to document</button>}
+        {onSendToTela && <button onClick={sendToTela} disabled={!started} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-br from-[#6B0099] to-[#D40055] disabled:opacity-30"><Send size={14}/>{sendLabel}</button>}
       </header>
 
       <div className="flex flex-1 min-h-0">

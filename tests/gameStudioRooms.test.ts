@@ -10,7 +10,8 @@ test('the Studio lists the full suite, in order, World first', () => {
 test('World and Story are open; the asset rooms are honest about being next', () => {
   assert.equal(studioRoom('world').status, 'live');
   assert.equal(studioRoom('story').status, 'live');
-  for (const id of ['props', 'motion'] as const) assert.equal(studioRoom(id).status, 'planned');
+  assert.equal(studioRoom('motion').status, 'planned');
+  assert.equal(studioRoom('props').status, 'building', 'the Props room is open to admins while it is finished');
   assert.equal(studioRoom('characters').status, 'building', 'Character Forge is open to admins while it is finished');
 });
 

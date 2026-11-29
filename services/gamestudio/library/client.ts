@@ -35,3 +35,13 @@ export const forgeArtUrl = (id: string, which: 'portrait' | 'turnaround' | 'flat
 
 /** Read a picked file as a data URL (for new-character art). */
 export const fileToDataUrl = (f: File) => new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => bad(r.error); r.readAsDataURL(f); });
+
+/** Save a picture to make something from (photo, sheet); returns the path a job can read. */
+export const uploadSource = async (t: GetToken, file: Blob, name: string) =>
+  call<{ path: string }>(t, '/api/gamestudio/library/source', { method: 'POST', body: JSON.stringify({ name, dataUrl: await blobToDataUrl(file) }) }).then(r => r.path);
+
+/** Put a model made in the browser (sheet build, sculpt, kit piece) on the shelf. */
+export const uploadAsset = async (t: GetToken, x: { kind: AssetKind; name: string; glb: Blob; pipeline: string; tags?: string[]; score?: number; art?: string[]; settings?: Record<string, unknown> }) =>
+  call<{ asset: Asset }>(t, '/api/gamestudio/library/upload', { method: 'POST', body: JSON.stringify({ ...x, glb: undefined, dataUrl: await blobToDataUrl(new Blob([x.glb], { type: 'model/gltf-binary' })) }) }).then(r => r.asset);
+
+export const blobToDataUrl = (b: Blob) => new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => bad(r.error); r.readAsDataURL(b); });

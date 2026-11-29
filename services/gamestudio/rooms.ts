@@ -25,7 +25,7 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     door: { simple: 'Build the level: place pieces, move where players start, then press Play.', pro: 'Level editor over the shipping runtime: markers, zones, prefabs, look, undoable ops, play-in-editor.' },
     steps: ['Place pieces from the palette', 'Move spawns, control points and pickups', 'Press Play to try it', 'Coming: rotate/scale handles, scatter brush, paths and tracks, terrain sculpt, play from here'],
     absorbs: ['Game Studio World view', 'Terrain (services/terrain)', 'Vegetation (services/vegetation)'] },
-  { id: 'props', name: 'Props', status: 'planned', phase: 'E',
+  { id: 'props', name: 'Props', status: 'building', phase: 'E',
     door: { simple: 'Make a prop from a photo, a sketch or a sheet of drawings, or sculpt one yourself.', pro: 'Photo→3D loop with gap report, sheet→many props, sculpt and poly modelling, procedural kits, LODs, baked maps and KTX2 export.' },
     steps: ['Drop a photo, sketch or sheet', 'Check each piece against your art', 'Fix it by sculpting or with a click', 'Send it to the library and place it in a level'],
     absorbs: ['Plajah 3D sculpt (ArgillaStudio)', 'Poly modelling (ModelingRoom)', 'Photo→3D loop (services/gamestudio/photo3d)', 'Sheet→props (buildFromSheet)', 'Organic, vegetation and architecture kits', 'KTX2 packing (ktxPack.py)'] },

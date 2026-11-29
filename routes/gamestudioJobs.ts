@@ -108,6 +108,34 @@ export function createGameStudioLibraryRouter(host: StudioHost = studioHost()): 
     if ('errors' in out) return res.status(400).json({ errors: out.errors });
     res.status(201).json({ asset: out.asset });
   });
+  // A picture to make something from (a photo for a prop, a sheet of drawings): saved beside the library, returns its path.
+  const uploads = path.join(path.dirname(library.root), 'uploads');
+  const DATA = /^data:([a-z]+\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/;
+  const EXT: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'model/gltf-binary': '.glb', 'application/octet-stream': '.glb' };
+  const saveData = (dataUrl: unknown, base: string): string | null => {
+    const m = DATA.exec(String(dataUrl ?? ''));
+    if (!m || !EXT[m[1]]) return null;
+    fs.mkdirSync(uploads, { recursive: true });
+    const file = path.join(uploads, `${base.replace(/[^a-z0-9-]+/gi, '-').slice(0, 40) || 'upload'}-${Date.now().toString(36)}${EXT[m[1]]}`);
+    fs.writeFileSync(file, Buffer.from(m[2], 'base64'));
+    return file;
+  };
+  r.post('/source', (req, res) => {
+    const file = saveData(req.body?.dataUrl, String(req.body?.name ?? 'source'));
+    if (!file || !/\.(png|jpg)$/.test(file)) return res.status(400).json({ error: 'Send a PNG or JPG picture.' });
+    res.status(201).json({ path: file });
+  });
+  // A model made in the browser (a sheet build, a sculpt, a kit piece) goes on the shelf.
+  r.post('/upload', (req, res) => {
+    const file = saveData(req.body?.dataUrl, String(req.body?.name ?? 'asset'));
+    if (!file) return res.status(400).json({ errors: ['Send the model as a GLB.'] });
+    const out = library.addFile({ kind: req.body?.kind, name: String(req.body?.name ?? ''), file, score: Number.isFinite(req.body?.score) ? req.body.score : undefined,
+      tags: Array.isArray(req.body?.tags) ? req.body.tags.map(String).slice(0, 12) : [],
+      source: { pipeline: String(req.body?.pipeline ?? 'uploaded').slice(0, 40), art: Array.isArray(req.body?.art) ? req.body.art.map(String).slice(0, 6) : undefined, settings: typeof req.body?.settings === 'object' ? req.body.settings : undefined } });
+    try { fs.unlinkSync(file); } catch { /* the library has its own copy */ }
+    if ('errors' in out) return res.status(400).json({ errors: out.errors });
+    res.status(201).json({ asset: out.asset });
+  });
   r.delete('/:id', (req, res) => (library.remove(req.params.id) ? res.json({ ok: true, note: 'Moved to the library trash.' }) : res.status(404).json({ error: 'Not in the library.' })));
   return r;
 }
