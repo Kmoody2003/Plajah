@@ -79,3 +79,19 @@ test('bad paths are caught when a project opens; projects without paths are fine
   const paths = v.errors.map(e => e.path).join(' ');
   for (const k of ['kind', 'points', 'width', 'closed']) assert.ok(paths.includes(`paths[0].${k}`), k);
 });
+
+test('each kind has its own surface, a picked one wins, a river is always water', async () => {
+  const { surfaceOf } = await import('../services/gamestudio/paths');
+  assert.equal(surfaceOf({ kind: 'trail' }), 'dirt');
+  assert.equal(surfaceOf({ kind: 'road' }), 'paving');
+  assert.equal(surfaceOf({ kind: 'track' }), 'asphalt');
+  assert.equal(surfaceOf({ kind: 'road', surface: 'planks' }), 'planks');
+  assert.equal(surfaceOf({ kind: 'river', surface: 'gravel' }), null);
+  let p = project();
+  const road = newPath('road', [[0, 0, 0], [30, 0, 0]], [])!;
+  p = applyOp(p, { op: 'putPath', levelId: 'shrine', path: road }).project;
+  assert.equal(describeOp(p, { op: 'putPath', levelId: 'shrine', path: { ...road, surface: 'gravel' } }), 'Road in Shrine: made of gravel');
+  const bad = project();
+  (bad.levels[0] as any).paths = [{ ...road, surface: 'lava' }];
+  assert.ok(validateProject(bad).errors.some(e => e.path.endsWith('paths[0].surface')));
+});

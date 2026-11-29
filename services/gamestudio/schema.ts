@@ -47,6 +47,9 @@ export interface Zone {
 
 /** What a drawn line is: a walking trail, a paved road, a river, or a race track (Kith Kart's course). */
 export type PathKind = 'trail' | 'road' | 'river' | 'track';
+/** What a trail, road or track is made of (a river is always water). */
+export type PathSurface = 'dirt' | 'gravel' | 'paving' | 'asphalt' | 'planks' | 'marble' | 'snow' | 'obsidian';
+export const PATH_SURFACES: PathSurface[] = ['dirt', 'gravel', 'paving', 'asphalt', 'planks', 'marble', 'snow', 'obsidian'];
 export const PATH_KINDS: PathKind[] = ['trail', 'road', 'river', 'track'];
 /** A path drawn in the World view: control points the line passes through (a smooth curve), a width in metres,
  *  and whether it loops back to its start (a circuit). */
@@ -57,6 +60,8 @@ export interface LevelPath {
   points: Vec3[];
   width: number;
   closed: boolean;
+  /** What it's made of; omitted = the kind's own (trail dirt, road paving, track asphalt). */
+  surface?: PathSurface;
 }
 
 /** A placed prefab (prop kit piece, Plajah 3D model). Phase 1 makes these editable in the World room. */

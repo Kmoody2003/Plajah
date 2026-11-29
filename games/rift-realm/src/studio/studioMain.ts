@@ -286,7 +286,7 @@ async function boot() {
   let pathOverride: { id: string; points: Vec3[] } | null = null;
   const pathPoints = (t: LevelPath) => (pathOverride?.id === t.id ? pathOverride.points : t.points);
   const selectedPath = () => (project.paths ?? []).find(t => t.id === selected) ?? null;
-  const disposeMesh = (m: THREE.Mesh) => { m.geometry.dispose(); (m.material as THREE.Material).dispose(); };
+  const disposeMesh = (m: THREE.Mesh) => { m.geometry.dispose(); const mt = m.material as THREE.Material; if (!mt.userData.shared) mt.dispose(); };
   let grassKey = '';
   function syncPaths() {
     const want = new Map((project.paths ?? []).map(t => [t.id, t] as const));
@@ -296,7 +296,7 @@ async function boot() {
     for (const [id, b] of pathBuilt) if (!want.has(id)) { pathsRoot.remove(b.mesh); disposeMesh(b.mesh); pathBuilt.delete(id); }
     for (const t of want.values()) {
       const pts = pathPoints(t);
-      const key = JSON.stringify([t.kind, pts, t.width, t.closed, t.id === selected]);
+      const key = JSON.stringify([t.kind, t.surface ?? '', pts, t.width, t.closed, t.id === selected]);
       const have = pathBuilt.get(t.id);
       if (have?.key === key) continue;
       if (have) { pathsRoot.remove(have.mesh); disposeMesh(have.mesh); have.mesh.children.forEach(c => disposeMesh(c as THREE.Mesh)); }

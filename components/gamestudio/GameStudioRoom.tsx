@@ -27,8 +27,8 @@ import { PropsRoom } from './PropsRoom';
 import { MotionRoom } from './MotionRoom';
 import { LogicRoom } from './LogicRoom';
 import type { PlayFrom } from '../../services/gamestudio/playFrom';
-import { PATH_DEFAULTS, clampWidth, newPath, pathSummary, reversePath } from '../../services/gamestudio/paths';
-import { PATH_KINDS, type LevelPath, type PathKind } from '../../services/gamestudio/schema';
+import { PATH_DEFAULTS, SURFACE_INFO, clampWidth, newPath, pathSummary, reversePath, surfaceOf } from '../../services/gamestudio/paths';
+import { PATH_KINDS, PATH_SURFACES, type LevelPath, type PathKind } from '../../services/gamestudio/schema';
 import { DEFAULT_SCULPT, SCULPT_INFO, SCULPT_TOOLS, clampSculpt, clearSculptOp, sculptOp, terrainSummary, type SculptTool } from '../../services/gamestudio/sculpt';
 import { DEFAULT_BRUSH, MAX_STROKE, clampBrush, eraseOp, scatterOp, type ScatterBrush } from '../../services/gamestudio/scatter';
 import { clampScale, isLibraryPrefab, libraryAssetId, libraryAssetsIn, libraryInstance, libraryName, libraryPrefab } from '../../services/gamestudio/libraryPieces';
@@ -715,6 +715,10 @@ function PathPanel({ t, pro, onChange, onDelete, onFrame }: { t: LevelPath; pro:
     <label className="block mt-3 text-[11.5px]" style={{ color: C.dim }}>Name
       <input value={t.name ?? ''} placeholder={PATH_DEFAULTS[t.kind].name} onChange={e => onChange({ ...t, name: e.target.value || undefined })} className="mt-1 w-full h-8 px-2 rounded-md text-[13px] outline-none" style={{ background: '#0d0c12', border: `1px solid ${C.line}`, color: C.text }} data-testid="gs-path-name"/>
     </label>
+    {t.kind !== 'river' && <div className="mt-3">
+      <div className="text-[11.5px] pb-1" style={{ color: C.dim }}>Surface</div>
+      <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label="What it's made of">{PATH_SURFACES.map(f => <button key={f} role="radio" aria-checked={surfaceOf(t) === f} title={SURFACE_INFO[f].blurb} onClick={() => onChange({ ...t, surface: f })} className="h-7 rounded-md text-[11px] font-semibold" style={{ background: surfaceOf(t) === f ? 'rgba(56,189,248,.18)' : 'transparent', border: `1px solid ${surfaceOf(t) === f ? C.accent : C.line}` }} data-testid={`gs-path-surface-${f}`}>{SURFACE_INFO[f].name}</button>)}</div>
+    </div>}
     <Slider label="Width" unit=" m" min={0.5} max={pro ? 60 : 30} step={0.5} value={t.width} onChange={v => onChange({ ...t, width: clampWidth(v) })} testid="gs-path-width"/>
     <div className="mt-3 flex gap-1.5">
       <button disabled={t.points.length < 3} onClick={() => onChange({ ...t, closed: !t.closed })} className="flex-1 h-8 rounded-lg text-[12px] font-semibold disabled:opacity-40" style={{ border: `1px solid ${t.closed ? C.accent : C.line}`, background: t.closed ? 'rgba(56,189,248,.14)' : 'transparent' }} title={t.points.length < 3 ? 'A loop needs three points' : t.kind === 'track' ? 'A circuit: the end joins the start' : 'Join the end back to the start'} data-testid="gs-path-loop">{t.closed ? 'Loop: on' : 'Make a loop'}</button>

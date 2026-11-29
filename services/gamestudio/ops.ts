@@ -267,6 +267,7 @@ export function describeOp(p: GameProject, o: Op): string {
       if (had.width !== o.path.width) bits.push(`${fmt(o.path.width)} m wide`);
       if (had.closed !== o.path.closed) bits.push(o.path.closed ? 'made a loop' : 'opened up');
       if (had.kind !== o.path.kind) bits.push(`now a ${PATH_WORD[o.path.kind].toLowerCase()}`);
+      if ((had.surface ?? '') !== (o.path.surface ?? '')) bits.push(o.path.surface ? `made of ${o.path.surface}` : 'back to its own surface');
       if ((had.name ?? '') !== (o.path.name ?? '')) bits.push(`renamed`);
       return `${name}${where}: ${bits.join(', ') || 'changed'}`;
     }

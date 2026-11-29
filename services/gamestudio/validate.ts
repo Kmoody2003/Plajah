@@ -1,7 +1,7 @@
 // Validator for Game Projects: a file from disk, the cloud, another person or Aria is checked before the
 // Studio or a runtime opens it. Returns readable issues; `errors` block opening, `warnings` don't.
 
-import { GAME_PROJECT_KIND, GAME_PROJECT_VERSION, MARKER_KINDS, PATH_KINDS, type GameProject, type Vec3 } from './schema';
+import { GAME_PROJECT_KIND, GAME_PROJECT_VERSION, MARKER_KINDS, PATH_KINDS, PATH_SURFACES, type GameProject, type Vec3 } from './schema';
 import { validateGameStory } from './story/schema';
 
 export interface Issue { level: 'error' | 'warning'; path: string; message: string }
@@ -78,6 +78,7 @@ export function validateProject(input: unknown): Validation {
       if (!(Number.isFinite(t?.width) && t.width > 0)) err(`${tp}.width`, 'Path width must be above 0.');
       if (typeof t?.closed !== 'boolean') err(`${tp}.closed`, 'Path must say whether it loops (closed).');
       if (t?.closed && Array.isArray(t.points) && t.points.length < 3) err(`${tp}.closed`, 'A loop needs at least three points.');
+      if (t?.surface !== undefined && !PATH_SURFACES.includes(t.surface)) err(`${tp}.surface`, `Unknown surface "${String(t.surface)}".`);
     });
     if (l.terrain !== undefined) {
       const t = l.terrain as any;

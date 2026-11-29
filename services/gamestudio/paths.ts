@@ -3,7 +3,7 @@
 // loops or overshoots on sharp corners). The same curve is drawn in the World view, built in Play, and is what
 // a racer (Kith Kart, phase H) drives along.
 
-import type { LevelPath, PathKind, Vec3 } from './schema';
+import type { LevelPath, PathKind, PathSurface, Vec3 } from './schema';
 import type { Op } from './ops';
 
 export const PATH_DEFAULTS: Record<PathKind, { name: string; width: number; color: number; blurb: string }> = {
@@ -12,6 +12,21 @@ export const PATH_DEFAULTS: Record<PathKind, { name: string; width: number; colo
   river: { name: 'River', width: 8, color: 0x2f7fb8, blurb: 'Running water along the line.' },
   track: { name: 'Track', width: 12, color: 0x3a3a44, blurb: 'A race course; close it for a circuit.' },
 };
+/** Surfaces: names for the panel, and the surface each kind is made of unless one is picked. */
+export const SURFACE_INFO: Record<PathSurface, { name: string; blurb: string }> = {
+  dirt: { name: 'Dirt', blurb: 'Packed earth and leaves.' },
+  gravel: { name: 'Gravel', blurb: 'Loose grey stones.' },
+  paving: { name: 'Paving', blurb: 'Laid stone blocks.' },
+  asphalt: { name: 'Asphalt', blurb: 'Dark and smooth, for racing.' },
+  planks: { name: 'Planks', blurb: 'A boardwalk of old wood.' },
+  marble: { name: 'Marble', blurb: 'White stone veined with gold.' },
+  snow: { name: 'Snow', blurb: 'Trodden snow and ice.' },
+  obsidian: { name: 'Obsidian', blurb: 'Black glassy stone.' },
+};
+const KIND_SURFACE: Record<Exclude<PathKind, 'river'>, PathSurface> = { trail: 'dirt', road: 'paving', track: 'asphalt' };
+/** What a path is made of (null for a river: water). */
+export const surfaceOf = (p: Pick<LevelPath, 'kind' | 'surface'>): PathSurface | null => (p.kind === 'river' ? null : p.surface ?? KIND_SURFACE[p.kind]);
+
 export const MIN_WIDTH = 0.5;
 export const MAX_WIDTH = 60;
 export const MAX_POINTS = 200;

@@ -3,18 +3,79 @@
 // The strip is a surface only: it isn't added to collision, so it never changes where the player can walk.
 
 import * as THREE from 'three/webgpu';
-import { curve, ribbonEdges, PATH_DEFAULTS } from '../../../../services/gamestudio/paths';
-import type { LevelPath, Vec3 } from '../../../../services/gamestudio/schema';
+import { attribute, color, floor, float, fract, mix, normalMap, smoothstep, step, texture, uv, vec2, vec3 } from 'three/tsl';
+import { curve, ribbonEdges, surfaceOf } from '../../../../services/gamestudio/paths';
+import type { LevelPath, PathSurface, Vec3 } from '../../../../services/gamestudio/schema';
+import { pbr } from '../textures';
+import { riftCreek } from '../creek';
 
 /** Height of the ground under (x, z), searching down from `fromY`; null if there is nothing. */
 export type GroundAt = (x: number, z: number, fromY: number) => number | null;
 
 const LIFT: Record<LevelPath['kind'], number> = { trail: 0.06, road: 0.08, river: 0.15, track: 0.09 };
 
-function material(kind: LevelPath['kind']): THREE.Material {
-  const color = PATH_DEFAULTS[kind].color;
-  if (kind === 'river') return new THREE.MeshStandardMaterial({ color, roughness: 0.12, metalness: 0.05, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide });
-  return new THREE.MeshStandardMaterial({ color, roughness: kind === 'trail' ? 0.95 : 0.8, metalness: 0, side: THREE.DoubleSide });
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any;
+
+/** Each surface: the game's material set it's cut from, a tint, and how many metres one tile of it covers. */
+const SURFACE_LOOK: Record<PathSurface, { set: string; tint: number; tile: number; maps: Array<'normal' | 'roughness' | 'ao'>; roughness?: number }> = {
+  dirt: { set: 'marsh-mud', tint: 0xc9b89c, tile: 3, maps: ['normal', 'roughness'] },
+  gravel: { set: 'volc-ash', tint: 0xd8d4cc, tile: 2.5, maps: ['normal', 'roughness', 'ao'] },
+  paving: { set: 'glacial-brick', tint: 0xd6cbbd, tile: 3.5, maps: ['normal', 'roughness', 'ao'] },
+  asphalt: { set: 'volc-ash', tint: 0x4a4a50, tile: 1.6, maps: ['normal', 'roughness', 'ao'], roughness: 0.85 },
+  planks: { set: 'marsh-wood', tint: 0xd2c2a8, tile: 3, maps: ['normal', 'roughness', 'ao'] },
+  marble: { set: 'celestial-marble', tint: 0xffffff, tile: 4, maps: ['normal', 'roughness'] },
+  snow: { set: 'glacial-ground', tint: 0xffffff, tile: 4, maps: ['normal', 'roughness'] },
+  obsidian: { set: 'celestial-obsidian', tint: 0xffffff, tile: 4, maps: ['normal', 'roughness', 'ao'] },
+};
+
+/** Materials are shared by every path of the same surface (and kind: a track wears its markings). */
+const mats = new Map<string, THREE.Material>();
+/** Low tier (phones): plain water instead of the refracting creek. */
+let lowTierWater = false;
+export function setPathTier(low: boolean) { lowTierWater = low; }
+
+function material(kind: LevelPath['kind'], surface: PathSurface | null): THREE.Material {
+  const k = `${kind}:${surface ?? 'water'}:${lowTierWater ? 'lo' : 'hi'}`;
+  let m = mats.get(k);
+  if (m) return m;
+  if (kind === 'river' || !surface) {
+    // the game's creek water: flowing ripples, foam at the banks, the bed seen through it (uv in metres, `wflow`/`wdir` per vertex)
+    m = riftCreek({ lowTier: lowTierWater, deep: 0x0a3036, shallow: 0x2f6a62, absorb: [0.62, 0.21, 0.15], glow: 0x5ff4ff, glowAmt: 0.08 });
+  } else {
+    const look = SURFACE_LOOK[surface];
+    const sm = pbr(look.set, { maps: look.maps, tint: look.tint, roughness: look.roughness ?? 1, normalScale: 0.9 });
+    // uv is in metres along the path (x across, y along); one tile covers `tile` metres
+    const tuv: N = uv().div(look.tile);
+    const base: N = texture(sm.map!, tuv).rgb.mul(color(look.tint));
+    // the other maps sampled at the same tiling (the textures themselves are shared with the level's walls: untouched)
+    if (sm.normalMap) { sm.normalNode = normalMap(texture(sm.normalMap, tuv), vec2(0.9, 0.9)); sm.normalMap = null; }
+    if (sm.roughnessMap) { sm.roughnessNode = float(look.roughness ?? 1).mul(texture(sm.roughnessMap, tuv).g); sm.roughnessMap = null; }
+    if (sm.aoMap) { sm.aoNode = texture(sm.aoMap, tuv).r.mul(0.9).add(0.1); sm.aoMap = null; }
+    const P: N = attribute('pathuv', 'vec2'); // x: 0 at the left edge → 1 at the right; y: metres from the start
+    const a: N = P.x;
+    // worn, darker edges: the surface frays into the ground it's laid on
+    const edge: N = float(1).sub(smoothstep(0.78, 1, a.mul(2).sub(1).abs()).mul(surface === 'dirt' ? 0.45 : 0.25));
+    let col: N = base.mul(edge);
+    if (kind === 'track') {
+      // racing markings: red and white kerbs on both edges, a white line inside them, and a chequered start line
+      const kerb: N = step(a, 0.06).add(step(0.94, a)).min(1);
+      const stripe: N = step(0.5, fract(P.y.div(2.2)));
+      const kerbCol: N = mix(color(0xd42a2a), color(0xf2f0ea), stripe);
+      const line: N = step(0.085, a).mul(step(a, 0.105)).add(step(0.895, a).mul(step(a, 0.915))).min(1);
+      const startLine: N = step(P.y, 2.4).mul(step(0.5, fract(floor(a.mul(14)).add(floor(P.y.div(0.6))).mul(0.5))));
+      const startBand: N = step(P.y, 2.4);
+      col = mix(col, kerbCol, kerb);
+      col = mix(col, vec3(0.92, 0.92, 0.9), line.mul(float(1).sub(kerb)));
+      col = mix(col, mix(vec3(0.05, 0.05, 0.05), vec3(0.95, 0.95, 0.95), startLine), startBand.mul(float(1).sub(kerb)));
+    }
+    sm.colorNode = col;
+    sm.side = THREE.DoubleSide;
+    m = sm;
+  }
+  m.userData.shared = true;
+  mats.set(k, m);
+  return m;
 }
 
 /**
@@ -50,7 +111,7 @@ export function clearGrassAlong(root: THREE.Object3D, paths: LevelPath[]): numbe
 }
 
 /** The strip for one path, laid onto the ground edge by edge (so it follows slopes sideways too). */
-export function buildPathMesh(path: Pick<LevelPath, 'id' | 'kind' | 'points' | 'closed' | 'width'>, groundAt?: GroundAt): THREE.Mesh {
+export function buildPathMesh(path: Pick<LevelPath, 'id' | 'kind' | 'points' | 'closed' | 'width' | 'surface'>, groundAt?: GroundAt): THREE.Mesh {
   const samples = curve(path, 1);
   const { left, right } = ribbonEdges(samples, path.width, path.closed);
   const lift = LIFT[path.kind];
@@ -68,6 +129,10 @@ export function buildPathMesh(path: Pick<LevelPath, 'id' | 'kind' | 'points' | '
   const row = cols + 1;
   const pos = new Float32Array(n * row * 3);
   const uv = new Float32Array(n * row * 2);
+  const puv = new Float32Array(n * row * 2);
+  const river = path.kind === 'river';
+  const wflow = river ? new Float32Array(n * row * 4) : null;
+  const wdir = river ? new Float32Array(n * row * 3) : null;
   let along = 0;
   for (let i = 0; i < n; i++) {
     if (i > 0) along += Math.hypot(samples[i][0] - samples[i - 1][0], samples[i][2] - samples[i - 1][2]);
@@ -76,7 +141,19 @@ export function buildPathMesh(path: Pick<LevelPath, 'id' | 'kind' | 'points' | '
     for (let j = 0; j <= cols; j++) {
       const u = j / cols;
       pos.set(drop([l[0] + (r[0] - l[0]) * u, l[1] + (r[1] - l[1]) * u, l[2] + (r[2] - l[2]) * u], cy), (i * row + j) * 3);
-      uv.set([u, along / path.width], (i * row + j) * 2);
+      const vi = i * row + j;
+      // uv in metres: x across (from the left edge), y along the path
+      uv.set([(u - 0.5) * path.width, along], vi * 2);
+      puv.set([u, along], vi * 2);
+      if (wflow && wdir) {
+        const across = Math.abs(u * 2 - 1);
+        const a = samples[Math.max(0, i - 1)], b = samples[Math.min(n - 1, i + 1)];
+        const dl = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
+        // current 1.1 m/s, a little white where the bed drops; deepest mid-channel; closeness to the bank
+        const drop = Math.max(0, (a[1] - b[1]) / dl);
+        wflow.set([1.1 + drop * 6, Math.min(1, drop * 8), Math.max(0.05, 0.9 * (1 - across * across)), across], vi * 4);
+        wdir.set([(b[0] - a[0]) / dl, (b[2] - a[2]) / dl, across], vi * 3);
+      }
     }
   }
   const idx: number[] = [];
@@ -88,9 +165,11 @@ export function buildPathMesh(path: Pick<LevelPath, 'id' | 'kind' | 'points' | '
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('pathuv', new THREE.BufferAttribute(puv, 2));
+  if (wflow && wdir) { g.setAttribute('wflow', new THREE.BufferAttribute(wflow, 4)); g.setAttribute('wdir', new THREE.BufferAttribute(wdir, 3)); }
   g.setIndex(idx);
   g.computeVertexNormals();
-  const mesh = new THREE.Mesh(g, material(path.kind));
+  const mesh = new THREE.Mesh(g, material(path.kind, surfaceOf(path)));
   mesh.name = `path:${path.id}`;
   mesh.userData.pathId = path.id;
   mesh.userData.closed = path.closed;
