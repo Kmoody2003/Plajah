@@ -27,6 +27,7 @@ import { PropsRoom } from './PropsRoom';
 import { MotionRoom } from './MotionRoom';
 import { LogicRoom } from './LogicRoom';
 import type { PlayFrom } from '../../services/gamestudio/playFrom';
+import { DEFAULT_BRUSH, MAX_STROKE, clampBrush, eraseOp, scatterOp, type ScatterBrush } from '../../services/gamestudio/scatter';
 import { clampScale, isLibraryPrefab, libraryAssetId, libraryAssetsIn, libraryInstance, libraryName, libraryPrefab } from '../../services/gamestudio/libraryPieces';
 import { assetBytes, listAssets } from '../../services/gamestudio/library/client';
 import type { Asset } from '../../services/gamestudio/library/schema';
@@ -104,6 +105,10 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   const [selected, setSelected] = useState<string | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
   const [tool, setTool] = useState<'move' | 'turn' | 'scale'>('move');
+  // Pieces: place one at a time, scatter many with a brush, or rub pieces out
+  const [placeMode, setPlaceMode] = useState<'one' | 'scatter' | 'erase'>('one');
+  const [brushSettings, setBrushSettings] = useState<ScatterBrush>(DEFAULT_BRUSH);
+  const brush = useMemo(() => placeMode === 'one' ? null : clampBrush({ ...brushSettings, erase: placeMode === 'erase' }), [placeMode, brushSettings]);
   const [defaults, setDefaults] = useState<Record<string, LevelDefaults>>({});
   const [stats, setStats] = useState<{ frameMs: number; draws: number; triangles: number } | null>(null);
   const [playHooked, setPlayHooked] = useState<boolean | null>(null);
@@ -148,9 +153,10 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   useEffect(() => { send({ type: 'level', level: lvl, names, playFrom: fromHere }); }, [lvl, names, send, fromHere]);
   useEffect(() => { if (mode === 'edit') send({ type: 'pickStart', on: pickingStart }); }, [pickingStart, mode, send]);
   const startPlayFromHere = () => { setRoom('world'); setMode('edit'); setPickingStart(true); };
-  useEffect(() => { setSelected(null); setArmed(null); setStats(null); setPlayHooked(null); setFrameReady(false); setPlayLog([]); setPlayEnd(null); }, [levelId, mode, run]);
+  useEffect(() => { setPlaceMode('one'); setSelected(null); setArmed(null); setStats(null); setPlayHooked(null); setFrameReady(false); setPlayLog([]); setPlayEnd(null); }, [levelId, mode, run]);
   useEffect(() => { send({ type: 'arm', prefab: armed }); }, [armed, send]);
   useEffect(() => { send({ type: 'tool', tool }); }, [tool, send]);
+  useEffect(() => { send({ type: 'brush', brush }); }, [brush, send]);
 
   const apply = useCallback((op: Op) => {
     try { history.apply(op); setNotice(null); return true; }
@@ -239,6 +245,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
         if (mode === 'edit' && pickingStart) send({ type: 'pickStart', on: true });
         send({ type: 'arm', prefab: armed });
         send({ type: 'tool', tool });
+        send({ type: 'brush', brush });
       } else if (msg.type === 'select') setSelected(msg.id);
       else if (msg.type === 'move') {
         const m = effectiveMarkers(lvl, def).find(x => x.id === msg.markerId);
@@ -252,6 +259,16 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
         if (!d && !libId) return;
         const inst = d ? newInstance(d, msg.pos, 0, takenIds()) : libraryInstance(libId!, libProps?.find(a => a.id === libId)?.name ?? 'Library piece', msg.pos, takenIds());
         if (apply({ op: 'putInstance', levelId: lvl.id, instance: inst })) { setSelected(inst.id); setArmed(null); setLeft('outline'); }
+      } else if (msg.type === 'scattered') {
+        const cur = history.project.levels.find(l => l.id === lvl.id)!;
+        const libId = libraryAssetId(msg.prefab);
+        const name = libId ? String(libProps?.find(a => a.id === libId)?.name ?? cur.instances.find(i => i.prefab === msg.prefab)?.params?.name ?? 'Library piece') : undefined;
+        const r = scatterOp(cur, msg.prefab, msg.points, takenIds(), name);
+        if (!r) setNotice('This level holds as many pieces as it can. Rub some out to scatter more.');
+        else if (apply(r.op) && r.added < msg.points.length) setNotice(`Scattered ${r.added} of ${msg.points.length}: the level is full.`);
+      } else if (msg.type === 'erased') {
+        const op = eraseOp(history.project.levels.find(l => l.id === lvl.id)!, msg.ids);
+        if (op) apply(op);
       } else if (msg.type === 'transform') {
         const inst = lvl.instances.find(i => i.id === msg.instanceId);
         if (inst) editInstance(inst, { pos: msg.pos, rot: [inst.rot[0], msg.yaw, inst.rot[2]], ...(msg.scale !== undefined && isLibraryPrefab(inst.prefab) ? { scale: [clampScale(msg.scale), clampScale(msg.scale), clampScale(msg.scale)] as Instance['scale'] } : {}) });
@@ -265,7 +282,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
     };
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
-  }, [apply, armed, def, editInstance, editMarker, libProps, lvl, mode, names, pickingStart, playFrom, send, takenIds, tool]);
+  }, [apply, armed, brush, def, editInstance, editMarker, history, libProps, lvl, mode, names, pickingStart, playFrom, send, takenIds, tool]);
 
   // Play: a game build without the project hook never says ready; say so instead of pretending.
   useEffect(() => {
@@ -285,7 +302,9 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       else if (ctrl && key === 'y') { e.preventDefault(); history.redo(); }
       else if (ctrl && key === 'd' && selInst) { e.preventDefault(); duplicate(selInst); }
       else if ((key === 'delete' || key === 'backspace') && selected) { e.preventDefault(); remove(selected); }
-      else if (key === 'escape') { if (pickingStart) setPickingStart(false); else if (armed) setArmed(null); else setSelected(null); }
+      else if (key === 'escape') { if (pickingStart) setPickingStart(false); else if (placeMode === 'erase') setPlaceMode('one'); else if (armed) setArmed(null); else setSelected(null); }
+      else if (!ctrl && key === 'b') { setLeft('props'); setPlaceMode(m => m === 'scatter' ? 'one' : 'scatter'); }
+      else if (!ctrl && key === 'x') { setLeft('props'); setPlaceMode(m => m === 'erase' ? 'one' : 'erase'); }
       else if (!ctrl && key === 'p' && e.shiftKey) startPlayFromHere();
       else if (!ctrl && key === 'p') { setPlayFrom(null); setMode(m => m === 'edit' ? 'play' : 'edit'); }
       else if (!ctrl && key === 'w') setTool('move');
@@ -294,7 +313,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, [armed, duplicate, history, remove, selInst, selected]);
+  }, [armed, duplicate, history, placeMode, remove, selInst, selected]);
 
   const pick = (id: string | null) => { setSelected(id); if (id) send({ type: 'frame', id }); else send({ type: 'select', id: null }); };
 
@@ -413,7 +432,8 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
           })}
           {hazard && <div className="px-1 text-[12px]" style={{ color: C.dim }}>Hazard floor at {hazard.y} m</div>}
         </div> : <div className="flex-1 overflow-auto px-2 pb-2" data-testid="gs-palette">
-          <p className="px-1 pb-2 text-[12px] leading-snug" style={{ color: C.dim }}>{armed ? 'Click in the view where it goes. Esc cancels.' : 'Pick a piece, then click in the view to place it.'}</p>
+          <BrushPanel mode={placeMode} setMode={setPlaceMode} brush={brushSettings} setBrush={b => setBrushSettings(clampBrush(b))} library={!!armed && isLibraryPrefab(armed)}/>
+          <p className="px-1 pb-2 text-[12px] leading-snug" style={{ color: C.dim }} data-testid="gs-palette-hint">{placeMode === 'erase' ? `Drag over pieces in the view to rub them out${armed ? ' (only the picked kind)' : ''}. One undo puts a whole stroke back.` : placeMode === 'scatter' ? (armed ? 'Drag in the view to paint copies. Each stroke is one undo step.' : 'Pick a piece, then drag in the view to scatter it.') : armed ? 'Click in the view where it goes. Esc cancels.' : 'Pick a piece, then click in the view to place it.'}</p>
           {categories.map(cat => <section key={cat} className="mb-3">
             <div className="text-[11px] font-bold tracking-[.14em] uppercase px-1 pb-1" style={{ color: C.dim }}>{cat}</div>
             {kit.filter(p => p.category === cat).map(p => <button key={p.id} onClick={() => setArmed(a => a === p.id ? null : p.id)} className="w-full text-left p-2 mb-1 rounded-lg" style={{ background: armed === p.id ? 'rgba(167,139,250,.18)' : 'rgba(255,255,255,.03)', border: `1px solid ${armed === p.id ? PROP_DOT : C.line}` }} data-testid={`gs-prefab-${p.id}`}>
@@ -516,6 +536,32 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       : room !== 'world' && room !== 'story' && <StudioRoomDoor id={room} level={level} onGo={setRoom}/>}
     {admin && showJobs && <JobsDrawer getToken={studioToken} onClose={() => setShowJobs(false)} onCount={setJobsRunning}/>}
     {admin && showLibrary && <LibraryDrawer getToken={studioToken} onClose={() => setShowLibrary(false)}/>}
+  </div>;
+}
+
+/** Pieces palette: place one at a time, scatter with a brush (B), or rub out (X); the brush's size and spacing. */
+function BrushPanel({ mode, setMode, brush, setBrush, library }: { mode: 'one' | 'scatter' | 'erase'; setMode: (m: 'one' | 'scatter' | 'erase') => void; brush: ScatterBrush; setBrush: (b: ScatterBrush) => void; library: boolean }) {
+  const modes = [['one', 'Place', 'Click to place one'], ['scatter', 'Scatter', 'Drag to paint many (B)'], ['erase', 'Erase', 'Drag to rub out (X)']] as const;
+  const slider = (label: string, key: 'radius' | 'spacing', min: number, max: number, step: number) => <label className="block px-1 mt-1.5 text-[11.5px]" style={{ color: C.dim }}>
+    <span className="flex justify-between"><span>{label}</span><span style={{ color: C.text }}>{brush[key]} m</span></span>
+    <input type="range" min={min} max={max} step={step} value={brush[key]} onChange={e => setBrush({ ...brush, [key]: Number(e.target.value) })} className="w-full" data-testid={`gs-brush-${key}`}/>
+  </label>;
+  return <div className="mb-2" data-testid="gs-brush">
+    <div className="flex rounded-lg overflow-hidden" style={{ border: `1px solid ${C.line}` }} role="radiogroup" aria-label="How pieces go in">
+      {modes.map(([id, name, tip]) => <button key={id} role="radio" aria-checked={mode === id} title={tip} onClick={() => setMode(id)} className="flex-1 h-7 text-[12px] font-semibold" style={{ background: mode === id ? (id === 'erase' ? 'rgba(239,68,68,.2)' : 'rgba(56,189,248,.18)') : 'transparent' }} data-testid={`gs-place-${id}`}>{name}</button>)}
+    </div>
+    {mode !== 'one' && <div className="mt-1 pb-1">
+      {slider('Brush size', 'radius', 1, 20, 0.5)}
+      {mode === 'scatter' && <>
+        {slider('Space between', 'spacing', 0.5, 10, 0.25)}
+        <label className="flex items-center gap-2 px-1 mt-1.5 text-[11.5px]" style={{ color: C.dim }}><input type="checkbox" checked={brush.turn} onChange={e => setBrush({ ...brush, turn: e.target.checked })} data-testid="gs-brush-turn"/>Turn each one a random way</label>
+        {library && <label className="block px-1 mt-1.5 text-[11.5px]" style={{ color: C.dim }}>
+          <span className="flex justify-between"><span>Size varies</span><span style={{ color: C.text }}>{Math.round(brush.sizeMin * 100)}–{Math.round(brush.sizeMax * 100)}%</span></span>
+          <input type="range" min={0} max={0.6} step={0.05} value={Math.round((brush.sizeMax - brush.sizeMin) * 50) / 100} onChange={e => { const v = Number(e.target.value); setBrush({ ...brush, sizeMin: Math.round((1 - v) * 100) / 100, sizeMax: Math.round((1 + v) * 100) / 100 }); }} className="w-full" data-testid="gs-brush-size"/>
+        </label>}
+        <p className="px-1 mt-1 text-[10.5px]" style={{ color: C.dim }}>Up to {MAX_STROKE} per stroke.</p>
+      </>}
+    </div>}
   </div>;
 }
 

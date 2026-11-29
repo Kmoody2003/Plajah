@@ -115,7 +115,9 @@ export type StudioToGame =
   /** Transform handle mode for the selected instance (scale: library pieces only). */
   | { source: typeof STUDIO_SOURCE; type: 'tool'; tool: 'move' | 'turn' | 'scale' }
   /** A library model's bytes, sent once per page before any `library:<assetId>` instance or arm uses it. */
-  | { source: typeof STUDIO_SOURCE; type: 'asset'; assetId: string; name: string; glb: ArrayBuffer };
+  | { source: typeof STUDIO_SOURCE; type: 'asset'; assetId: string; name: string; glb: ArrayBuffer }
+  /** Scatter brush: with a piece armed, dragging paints copies of it; `erase` rubs pieces out. null = place one at a time. */
+  | { source: typeof STUDIO_SOURCE; type: 'brush'; brush: { radius: number; spacing: number; turn: boolean; sizeMin: number; sizeMax: number; erase?: boolean } | null };
 
 export type GameToStudio =
   | { source: typeof GAME_SOURCE; type: 'ready'; defaults: LevelDefaults }
@@ -129,6 +131,10 @@ export type GameToStudio =
   | { source: typeof GAME_SOURCE; type: 'stats'; frameMs: number; draws: number; triangles: number }
   /** World: a start picked for "play from here" (yaw in the game's own convention, radians). */
   | { source: typeof GAME_SOURCE; type: 'playFrom'; pos: [number, number, number]; yaw: number }
+  /** World: one scatter-brush stroke of the armed piece, each copy dropped onto the ground (yaw in degrees). */
+  | { source: typeof GAME_SOURCE; type: 'scattered'; prefab: string; points: Array<{ pos: [number, number, number]; yaw: number; scale: number }> }
+  /** World: pieces rubbed out by one erase stroke. */
+  | { source: typeof GAME_SOURCE; type: 'erased'; ids: string[] }
   /** Play: a level rule fired (the rule player's play log). */
   | { source: typeof GAME_SOURCE; type: 'rule'; ruleId: string; sentence: string }
   /** Play: the level's rules ended it. `next` is the level a win goes on to. */

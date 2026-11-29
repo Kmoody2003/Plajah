@@ -22,6 +22,7 @@ import { prefabById } from '../../../../services/gamestudio/prefabs';
 import { isLibraryPrefab, libraryAssetId, libraryName } from '../../../../services/gamestudio/libraryPieces';
 import { libraryTemplate, placeLibraryModel } from './libraryModels';
 import { startAbove, yawFacing } from '../../../../services/gamestudio/playFrom';
+import { MAX_STROKE, clampBrush, dab, eraseIn, seeded, spotsOf, type ScatterBrush, type ScatterPoint } from '../../../../services/gamestudio/scatter';
 import type { Instance } from '../../../../services/gamestudio/schema';
 
 const params = new URLSearchParams(location.search);
@@ -69,6 +70,9 @@ async function boot() {
   let armed: string | null = null;
   /** "Play from here": the next click picks where Play starts. */
   let pickingStart = false;
+  /** Scatter brush: with a piece armed, a drag paints copies of it; in erase mode a drag rubs pieces out. */
+  let brush: ScatterBrush | null = null;
+  const brushOn = () => !!brush && !pickingStart && (brush.erase || !!armed);
 
   // ── library pieces: models from the Studio's asset library, sent as bytes by the Studio ──
   const assets = new Map<string, { name: string; glb: ArrayBuffer }>();
@@ -180,7 +184,7 @@ async function boot() {
   function attachGizmo() {
     const b = selected ? built.get(selected) : undefined;
     const inst = selected ? project.instances.find(i => i.id === selected) : undefined;
-    if (!b || !inst || armed) { if (gizmo.object) gizmo.detach(); return; }
+    if (!b || !inst || armed || brushOn()) { if (gizmo.object) gizmo.detach(); return; }
     if (gizmo.object === b.group) return;
     const [x, y, z] = inst.pos;
     for (const c of b.group.children) c.position.set(-x, -y, -z);
@@ -250,6 +254,13 @@ async function boot() {
   selBox.visible = false;
   scene.add(selBox);
 
+  // scatter brush: a ring under the cursor the size of the brush, and dots where a stroke's copies will go
+  const brushRing = new THREE.Mesh(new THREE.TorusGeometry(1, 0.035, 6, 72).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false }));
+  brushRing.renderOrder = 1003; brushRing.visible = false; scene.add(brushRing);
+  const strokeDots = new THREE.Group(); strokeDots.name = 'studio-scatter-preview'; scene.add(strokeDots);
+  const dotGeo = new THREE.ConeGeometry(0.22, 0.9, 6).translate(0, 0.45, 0);
+  const dotMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false });
+
   let hazard: THREE.Mesh | null = null;
   function redraw() {
     for (const c of gizmos.children.slice()) gizmos.remove(c);
@@ -270,10 +281,16 @@ async function boot() {
     const n = effectiveMarkers(project, defaults).length;
     statusEl.textContent = pickingStart
       ? 'Click where Play should start · you’ll face the way the camera looks · Esc to cancel'
+      : brushOn() && brush!.erase
+      ? `Drag over pieces to rub them out${armed ? ' (this kind only)' : ''} · right-drag to pan`
+      : brushOn()
+      ? `Drag to scatter ${prefabById(armed!)?.name ?? (isLibraryPrefab(armed!) ? assets.get(libraryAssetId(armed!)!)?.name : null) ?? 'pieces'} · right-drag to pan · Esc to stop`
       : armed
       ? `Click where the ${prefabById(armed)?.name ?? (isLibraryPrefab(armed) ? assets.get(libraryAssetId(armed)!)?.name : null) ?? 'piece'} goes · Esc to cancel`
       : `${defaults.name} · ${n} markers · ${project.instances.length} props · drag to move · right-drag to pan`;
-    renderer.domElement.style.cursor = armed || pickingStart ? 'crosshair' : '';
+    renderer.domElement.style.cursor = armed || pickingStart || brushOn() ? 'crosshair' : '';
+    brushRing.visible = brushOn() && brushRing.userData.over === true;
+    if (brush) { brushRing.scale.set(brush.radius, 1, brush.radius); (brushRing.material as THREE.MeshBasicMaterial).color.set(brush.erase ? 0xef4444 : 0x38bdf8); }
   }
   redraw();
 
@@ -316,6 +333,7 @@ async function boot() {
   renderer.domElement.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     downAt = new THREE.Vector2(e.clientX, e.clientY);
+    if (brushOn()) { setNdc(e); startStroke(e); return; }
     if (armed || pickingStart || (gizmo as any).axis) return; // placing, picking a start, or grabbing the handle
     setNdc(e);
     const id = pickMarker();
@@ -329,6 +347,7 @@ async function boot() {
     select(id);
   });
   renderer.domElement.addEventListener('pointermove', (e) => {
+    if (brushOn()) { setNdc(e); moveBrush(e); return; }
     if (!drag) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.down.x, e.clientY - drag.down.y) < 4) return;
     drag.moved = true;
@@ -343,6 +362,7 @@ async function boot() {
     else post({ type: 'move', markerId: drag.id, pos });
   });
   const end = (e: PointerEvent) => {
+    if (stroke) { endStroke(e); return; }
     if (!drag) return;
     renderer.domElement.releasePointerCapture(e.pointerId);
     drag = null;
@@ -362,6 +382,7 @@ async function boot() {
       post({ type: 'playFrom', pos: startAbove([p.x, p.y, p.z]), yaw: yawFacing(d.x, d.z) });
       return;
     }
+    if (brushOn()) return; // the stroke already did it
     if (armed) {
       const p = groundPoint();
       if (p) post({ type: 'placed', prefab: armed, pos: [round(p.x), round(p.y), round(p.z)] });
@@ -372,9 +393,77 @@ async function boot() {
     select(pickProp());
   });
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && stroke) cancelStroke();
     if (e.key === 'Escape' && pickingStart) { pickingStart = false; redraw(); }
     if (e.key === 'Escape' && armed) { armed = null; redraw(); post({ type: 'select', id: selected }); }
   });
+
+  // ── scatter brush strokes ──
+  let stroke: { erase: boolean; prefab: string | null; points: ScatterPoint[]; spots: Array<[number, number]>; last: THREE.Vector3 | null; ids: Set<string>; rand: () => number; pointerId: number } | null = null;
+  function placeRing(p: THREE.Vector3 | null) {
+    brushRing.userData.over = !!p;
+    if (p) brushRing.position.set(p.x, p.y + 0.08, p.z);
+    brushRing.visible = brushOn() && !!p;
+  }
+  function startStroke(e: PointerEvent) {
+    const b = brush!;
+    stroke = { erase: !!b.erase, prefab: armed, points: [], spots: armed ? spotsOf(project.instances, armed) : [], last: null, ids: new Set(), rand: seeded(Date.now() & 0xffffffff), pointerId: e.pointerId };
+    controls.enabled = false;
+    try { renderer.domElement.setPointerCapture(e.pointerId); } catch { /* no live pointer (pen lifted already) */ }
+    dabHere(groundPoint());
+  }
+  function moveBrush(_e: PointerEvent) {
+    const p = groundPoint();
+    placeRing(p);
+    if (!stroke || !p || !brush) return;
+    // a new dab each time the cursor travels part of the brush (closer for paint, so lines come out even)
+    const step = stroke.erase ? brush.radius * 0.4 : Math.max(brush.spacing * 0.7, brush.radius * 0.35);
+    if (!stroke.last || stroke.last.distanceTo(p) >= step) dabHere(p);
+  }
+  function dabHere(p: THREE.Vector3 | null) {
+    if (!stroke || !p || !brush) return;
+    stroke.last = p.clone();
+    if (stroke.erase) {
+      for (const id of eraseIn(project.instances, p.x, p.z, brush.radius, stroke.prefab)) {
+        if (stroke.ids.has(id)) continue;
+        stroke.ids.add(id);
+        const b = built.get(id); if (b) b.group.visible = false;
+      }
+      return;
+    }
+    if (stroke.points.length >= MAX_STROKE) return;
+    for (const s of dab(p.x, p.z, brush, stroke.spots, stroke.rand)) {
+      if (stroke.points.length >= MAX_STROKE) break;
+      // drop each copy onto whatever is under it (ground, stairs, a placed piece); skip spots over nothing
+      const y = collision.groundAt(s.x, s.z, p.y + 12, 40);
+      if (y === null || y === undefined) continue;
+      stroke.spots.push([s.x, s.z]);
+      stroke.points.push({ pos: [round(s.x), round(y), round(s.z)], yaw: s.yaw, scale: s.scale });
+      const dot = new THREE.Mesh(dotGeo, dotMat); dot.position.set(s.x, y, s.z); dot.scale.setScalar(s.scale); dot.renderOrder = 1003;
+      strokeDots.add(dot);
+    }
+    statusEl.textContent = `Scattering · ${stroke.points.length} ${stroke.points.length === 1 ? 'copy' : 'copies'}${stroke.points.length >= MAX_STROKE ? ' (most one stroke can add)' : ''}`;
+  }
+  function endStroke(e: PointerEvent) {
+    const s = stroke!;
+    try { renderer.domElement.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    stroke = null;
+    controls.enabled = true;
+    strokeDots.clear();
+    if (s.erase && s.ids.size) {
+      post({ type: 'erased', ids: [...s.ids] });
+      // the Studio's next level removes them; show them again if it doesn't (say the step was refused)
+      setTimeout(() => { for (const id of s.ids) { const b = built.get(id); if (b) b.group.visible = true; } }, 1500);
+    } else if (!s.erase && s.prefab && s.points.length) post({ type: 'scattered', prefab: s.prefab, points: s.points });
+    redraw();
+  }
+  function cancelStroke() {
+    if (!stroke) return;
+    for (const id of stroke.ids) { const b = built.get(id); if (b) b.group.visible = true; }
+    try { renderer.domElement.releasePointerCapture(stroke.pointerId); } catch { /* already released */ }
+    stroke = null; controls.enabled = true; strokeDots.clear();
+  }
+  renderer.domElement.addEventListener('pointerleave', () => placeRing(null));
 
   // ── studio messages ──
   let flyTo: THREE.Vector3 | null = null;
@@ -390,8 +479,9 @@ async function boot() {
       const at = m?.pos ?? inst?.pos ?? zb?.center;
       if (at) { selected = msg.id; redraw(); flyTo = new THREE.Vector3(...at); }
     }
-    else if (msg.type === 'arm') { armed = msg.prefab && (prefabById(msg.prefab) || (isLibraryPrefab(msg.prefab) && assets.has(libraryAssetId(msg.prefab)!))) ? msg.prefab : null; redraw(); }
+    else if (msg.type === 'arm') { armed = msg.prefab && (prefabById(msg.prefab) || (isLibraryPrefab(msg.prefab) && assets.has(libraryAssetId(msg.prefab)!))) ? msg.prefab : null; if (!brushOn() && stroke) cancelStroke(); redraw(); }
     else if (msg.type === 'tool') { tool = msg.tool; applyTool(); }
+    else if (msg.type === 'brush') { brush = msg.brush ? clampBrush(msg.brush) : null; if (!brushOn() && stroke) cancelStroke(); redraw(); }
     else if (msg.type === 'pickStart') { pickingStart = msg.on; if (pickingStart) armed = null; redraw(); }
     else if (msg.type === 'asset') { if (!assets.has(msg.assetId)) { assets.set(msg.assetId, { name: msg.name, glb: msg.glb }); syncProps(); } }
   });

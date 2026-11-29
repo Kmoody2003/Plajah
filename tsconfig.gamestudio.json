@@ -34,6 +34,8 @@
     "components/gamestudio/LogicRoom.tsx",
     "tests/gameStudioLogic.test.ts",
     "services/gamestudio/libraryPieces.ts",
-    "services/gamestudio/playFrom.ts"
+    "services/gamestudio/playFrom.ts",
+    "services/gamestudio/scatter.ts",
+    "tests/gameStudioScatter.test.ts"
   ]
 }
