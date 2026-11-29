@@ -89,7 +89,7 @@ Legend: ✅ parity · 🟡 partial · 🔧 engine has it, UI doesn't · ❌ miss
 | What-If: Goal Seek, Data Tables, Scenarios | ✅ | 🟡 (add-ons) | ❌ | Small. `engine.evaluate` plus a root finder |
 | Solver (LP / NLP / integer) | ✅ add-in | 🟡 add-on | ❌ | §5 |
 | AI in sheet | ✅ Copilot, `=COPILOT()` | ✅ Gemini, `=AI()` | ❌ | Aria (§6) |
-| Large-sheet performance | 1M rows × 16k cols | 10M cells cap | 🟡 | Engine: 100k formulas recalc in 123 ms. Canvas painter is O(visible). Firestore 1 MB doc limit is the real ceiling: needs chunked storage |
+| Large-sheet performance | 1M rows × 16k cols | 10M cells cap | 🟡 | Engine: 100k formulas recalc in 123 ms. Canvas painter is O(visible). Firestore 1 MB doc limit is the real ceiling: big workbooks move to Plajah Drive in chunks (§13) |
 | Mobile | ✅ apps | ✅ apps | 🟡 | P0 table works but is cramped. Canvas grid needs touch handles. APK and iOS shells exist |
 | Offline | ✅ desktop | 🟡 (offline mode) | 🟡 ⭐ | Engine is pure TS. MSIX is offline-first. IndexedDB outbox |
 | Accessibility (screen reader, keyboard) | ✅ | ✅ | ❌ | Canvas grid needs an ARIA grid shadow and live region |
@@ -150,11 +150,13 @@ Effort: S (≤2 days) · M (≤1 week) · L (2–4 weeks) · XL (more than a mon
 | Physics | `SIM.KINEMATICS`, `SIM.THERMAL`, `SIM.HYDRAULIC`, `SIM.FRICTION`, `SIM.TIRE` | **`services/machineAtlas/solvers/*`** |
 | Symbolic (later) | `SYM.SIMPLIFY`, `SYM.DIFF`, `SYM.SOLVE`, `SYM.LATEX` (render with KaTeX) | Small CAS in TS. KaTeX already used in Labs |
 
+**Naming (decided 2026-11-29):** every Compute function carries a short domain prefix, written the way Excel already writes `NORM.DIST` and `T.TEST`: `MAT.` (matrices), `CALC.` (calculus), `ODE.`, `OPT.` (optimisation), `SIG.` (signal), `STAT.`, `SYM.` (symbolic), `SIM.` (simulation), `UNIT.` / `CONST()`, `PHYS.`, `CHEM.`, `ENG.`, `BIO.`, `EARTH.`, plus `ACCT.` and `TAX.` for Books. Autocomplete matches the bare name, so typing `EIG` offers `MAT.EIG` and typing `molar` offers `CHEM.MOLAR.MASS`. Prefixes never collide with Excel's own names, group functions by discipline, and let a reader tell at a glance where a function comes from.
+
 Function count after packs: ~495 Excel-compatible + ~120 MAT/SIM = **~615**, more than either competitor.
 
-### 5.3 Matrix-mode cells and Compute panel
+### 5.3 Named functions, the Compute notebook and panel
 
-- **`==` prefix** (or a cell toggle) marks a MATLAB-syntax cell: `==A = B1:D3; x = A \ F1:F3` with `;` statements, `'` transpose, `.*`, `1:0.1:10` ranges and `end` indexing. It compiles to the same AST (LET plus MAT functions), so it stays inside the dependency graph and recalcs like any formula. xlsx export writes the cached spill values plus a `_tela` note.
+- **Decided 2026-11-29: named functions in cells, MATLAB-style syntax only in the Compute notebook.** Cells use Excel-style named functions (`=MAT.SOLVE(A1:C3, E1:E3)`), which spreadsheet users already know. They get autocomplete and argument hints, and they stay safe in xlsx. MATLAB-style lines (`x = A \ b`, `A'`, `.*`, `1:0.1:10`) are written in the Compute notebook, where people who know MATLAB expect them. Both compile to the same functions and read and write the same named ranges. A `==` matrix-syntax cell is dropped. It may return later as an opt-in for power users if there's demand.
 - **Compute panel**: a side REPL against the active workbook (`workspace` = named ranges), with history. "Pin result" turns an expression into a named spill.
 - **Naming and the earlier plan.** "Compute (open MATLAB)" is the working name already used in `docs/TELA_UNIFIED_WORKSPACE_PLAN.md`, where it is listed as *not started*, and in `docs/CAD_BIM_ENGINEERING_SUITE_PLAN.md` §2/§8. That plan specifies a Pyodide notebook (NumPy, SciPy, SymPy), native Python or Julia on desktop, and Museion Labs (`LabsNotebook`, `LabsFormulaEditor`) as the public face. This doc keeps that name. The two plans fit together:
   - **In-cell math** is native TS (`MAT.` / `SIM.`), which is fast and offline, recalcs in the graph, and needs no 10 MB download.
@@ -166,7 +168,7 @@ Function count after packs: ~495 Excel-compatible + ~120 MAT/SIM = **~615**, mor
 - **Time-stepped sims**: a sheet-level `Clock` (t, dt, play/pause/scrub). A `SIM.STATE(init, LAMBDA(prev, t))` cell holds state across ticks, so a sheet becomes a system-dynamics model (stocks and flows) without circular-ref hacks. Recorded runs persist as a table.
 - **Sim cells that animate**: a cell or chart bound to the Clock renders a live trace, phase plot, or 3D surface (`SURFACE_3D` exists).
 
-**Effort for the whole math/sim layer:** value types L, packs 6 × M, matrix-mode L, sims L. That is about 3–4 months for one strong engineer. Packs can ship one at a time after value types land.
+**Effort for the whole math/sim layer:** value types L, packs 6 × M, sims L. That is about 3 months for one strong engineer. Packs can ship one at a time after value types land.
 
 ## 6. What only a Plajah sheet can do
 
@@ -320,6 +322,18 @@ Owning roughly 11k US jurisdictions is real ongoing work. It needs the rules wat
 - No "certified" or "compliant" badge appears until a jurisdiction actually certifies the software.
 - A **Find an accountant** path (marketplace of CPAs and EAs on the Store, paid directly to them) turns the limit into a feature.
 
+### 8.6 Testing before legal review (Preview)
+
+Kenne asked whether people can test the tools before legal review, with a disclaimer that a professional must check their work. Yes, with these guardrails:
+- The tools carry a **Preview** label wherever tax or Books calculations appear.
+- **First use:** a one-time acknowledgement the user has to accept: "Preview tool. Results may be wrong. Not tax, legal or accounting advice. Have a qualified professional check your work before you rely on it or file anything." The acceptance is recorded on the user's Plajah ID history.
+- **Every output** (cell, statement, worksheet, export) carries a footer with that line, plus which pack version was used and its review date. Exported PDFs and xlsx files carry it too.
+- **Nothing is filed or sent** to a tax authority, matching the decision not to pursue certification.
+- **Roll-out:** invited orgs first (for example the Detroit church and nonprofit pilots), then an open Preview.
+- **Feedback:** a "Report a wrong result" button on every output feeds the pack's review queue.
+
+The legal review should still look at the disclaimer wording itself before the open Preview. This plan isn't legal advice either.
+
 ## 9. Advanced mathematics (PhD level)
 
 Section 5 covers applied numerics. This section covers depth. The guiding split is: **native TS for anything in the recalc hot path, and lazily loaded proven open-source kernels for depth.** Licences follow the CAD plan's §1 rules. **Almost everything here runs inside the Windows app**, because MIT, BSD, Apache and MPL code can be bundled. GPL code (Giac, Maxima, GAP, Octave, CalculiX) can't be *compiled into* our app, because that would oblige us to publish the app's source under the GPL. It can still run on Windows as a **separate helper program** the app calls, either installed by the user or downloaded on demand, or on the server. In practice permissive libraries cover every row, so no GPL helper is required.
@@ -449,7 +463,7 @@ There are three tracks after the shared foundation. Estimates are for one strong
 | **M2 — Symbolic + depth** | SymPy/mpmath via Pyodide (`SYM.*`), Compute notebook (shared with Museion Labs), tensors and einsum, arbitrary precision, PDE by method of lines, stats/ML basics | SymPy round-trips integrals and ODE solutions into cells. Notebook and sheet share named ranges | 6–8 wk |
 | **L1 — Discipline seed packs** | Physics, chemistry (periodic table, `MOLAR.MASS`, `BALANCE`, Cantera/CoolProp), mechanical, electrical, civil basics, earth/space, biology, actuarial. About 2,000 formulas with test vectors | Every formula units-checked with tests passing. Chemistry balancer passes a 200-reaction set | 8–10 wk |
 | **L2 — Research formulas** | Wikidata bulk seed, DOI/Crossref import, Aria LaTeX extraction, trust chips, peer review on Plajah ID, contributor credit. Everything ships free in the built-in library | A published paper's formula imports, is units-checked, reproduces the paper's table, and is reviewed by two signers | 6–8 wk |
-| **S5 — Simulation + Plajah-only** | Clock/SIM.STATE, Monte Carlo, animated sim cells, `==` cells, Plajah data connectors, Aria cells, Stage layer source, Game Studio tables | A system-dynamics model plays on Stage | 6–8 wk |
+| **S5 — Simulation + Plajah-only** | Clock/SIM.STATE, Monte Carlo, animated sim cells, Plajah data connectors, Aria cells, Stage layer source, Game Studio tables | A system-dynamics model plays on Stage | 6–8 wk |
 | **T2 — International (on hold)** | Only if Kenne opens markets beyond the US: UK, EU, Canada, Australia at Calculate/Prepare. XBRL/iXBRL (Arelle), SAF-T, Peppol export. Consolidation for multi-entity orgs can move earlier if needed | iXBRL validates in Arelle | 8–12 wk |
 | **S6 — Reach** | Mobile, accessibility, locale (needed for T2 markets), scripting, ODS, Google Drive interop, print/PDF | Screen-reader walkthrough passes | 4–6 wk |
 | **Later** | Direct e-filing (not pursued for now), Lean-verified formulas, Stan/MCMC, FEM through CAD adapters at scale | — | Ongoing |
@@ -465,11 +479,18 @@ There are three tracks after the shared foundation. Estimates are for one strong
 - **Formula marketplace:** none. All formulas are built in and free. Outside researchers contribute through review and get credit.
 - **Placement:** the math, science and formula library is Compute. Accounting and tax are Books. Sheets is the surface for both (§11b).
 
+**Decided by Kenne, 2026-11-29 (second round)**
+- **Syntax:** named functions in cells. MATLAB-style syntax in the Compute notebook only (§5.3).
+- **Python:** Pyodide confirmed for `SYM.*` and the Compute notebook. It loads lazily, is cached offline, and runs inside the Windows app.
+- **Big workbooks:** stored in the user's or org's **Plajah Drive**. Recommended shape:
+  - Small workbooks stay inline in the Tela document.
+  - Above about 512 KB, the workbook moves to a Drive file split into one chunk per sheet and row block, so opening a sheet loads only what's visible.
+  - Recent edits go in a short Firestore op log for live co-editing and are compacted into the Drive file.
+  - It counts toward Drive storage like other creative work.
+- **Function names:** short domain prefixes (`MAT.`, `CHEM.`, `ACCT.` and so on, §5.2), with autocomplete on the bare name.
+- **Product names:** keep Grid, Compute and Books as working names.
+- **GPL helpers:** skip them. If a real need appears, offer them only as optional downloads, never bundled.
+- **Legal:** a review will happen. Until then, tax and Books tools can be tested as **Preview** (§8.6).
+
 **Still open**
-1. **MATLAB syntax:** `==` matrix-mode cells (as proposed), or functions only (`MAT.SOLVE(A,b)`)?
-2. **Python:** confirm Pyodide is lazily loaded for `SYM.*` and the Compute notebook (~10 MB, cached offline, runs inside the Windows app), while native TS covers in-cell numerics.
-3. **Storage for big workbooks:** Firestore row-block docs, or a single Drive/Storage blob plus an op log?
-4. **Function namespace:** keep science functions under `MAT.` / `SIM.` / `SYM.` / `CHEM.` (safe for xlsx), or allow bare names when they don't clash with Excel?
-5. **Product names:** keep "Grid", "Compute" and "Books" as working names, or brand them (see `product_naming`)?
-6. **GPL helpers:** skip GPL engines entirely (recommended, since permissive libraries cover everything), or offer optional downloadable helpers such as Maxima or Octave for users who want them?
-7. **Legal:** schedule counsel review of the tax disclaimer, ToS section, and formula-contribution terms before T1 ships.
+- None blocking S1. The next decision point is the S1 design review.
