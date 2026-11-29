@@ -50,6 +50,8 @@ const Lab: React.FC = () => {
   const [device, setDevice] = useState<TelaGridDevice>(() => ({ id: 'lab_grid', type: 'GRID', rows: 20, cols: 10, cells: {}, workbook: sampleWorkbook() }));
   const past = useRef<Workbook[]>([]); const future = useRef<Workbook[]>([]);
   const [log, setLog] = useState<string[]>([]);
+  // The Tela canvas zooms frames with a CSS transform; the lab can do the same to test hit-testing.
+  const [zoom, setZoom] = useState(1);
 
   const onWorkbook = useCallback((wb: Workbook, c: WorkbookCommit) => {
     setDevice(d => { past.current.push(d.workbook!); future.current = []; return { ...d, workbook: wb, cells: c.cells, rows: c.rows, cols: c.cols }; });
@@ -87,10 +89,13 @@ const Lab: React.FC = () => {
       <header style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '8px 14px' }}>
         <strong style={{ color: '#3B2252' }}>Tela workbook lab</strong>
         <label style={{ fontSize: 12 }}>Open .xlsx <input data-testid="lab-xlsx" type="file" accept=".xlsx,.xlsm" onChange={e => { const f = e.target.files?.[0]; if (f) void onFile(f); }} /></label>
+        <label style={{ fontSize: 12 }}>Canvas zoom <select data-testid="lab-zoom" value={zoom} onChange={e => setZoom(Number(e.target.value))}>{[0.6, 0.8, 1, 1.25, 1.5].map(z => <option key={z} value={z}>{Math.round(z * 100)}%</option>)}</select></label>
         <span style={{ fontSize: 12, color: '#6E6480' }}>Ctrl+Z / Ctrl+Y undo and redo workbook edits.</span>
       </header>
       <main style={{ margin: '0 14px', border: '1px solid #D8CFE3', borderRadius: 10, overflow: 'hidden', background: '#fff', minHeight: 0 }}>
-        <TelaWorkbook device={device} onWorkbook={onWorkbook} />
+        <div style={{ width: `${100 / zoom}%`, height: `${100 / zoom}%`, transform: `scale(${zoom})`, transformOrigin: '0 0' }}>
+          <TelaWorkbook device={device} onWorkbook={onWorkbook} />
+        </div>
       </main>
       <footer data-testid="lab-log" style={{ padding: '6px 14px', fontSize: 11.5, color: '#5E5470', fontFamily: 'ui-monospace, Consolas, monospace' }}>{log.join('  |  ') || 'No edits yet.'}</footer>
     </div>

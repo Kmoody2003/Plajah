@@ -448,18 +448,22 @@ So building M1, M2, L1 and L2 *is* building Compute. The roadmap below runs it a
 
 ## 12. Phased roadmap
 
-**S1 status (2026-11-29): first slice built, not shipped.** `components/tela/TelaWorkbook.tsx` mounts the canvas grid kit on the workbook engine, and `renderDevice` now uses it for Grid devices (live-doc overlays keep the light table). Each edit is one `GRID_WORKBOOK` op, so Tela's document undo/redo covers it. Built so far:
+**S1 status (2026-11-29): feature-complete in the lab, not shipped.** `components/tela/TelaWorkbook.tsx` (plus `components/tela/grid/WorkbookPanels.tsx`) mounts the canvas grid kit on the workbook engine. `renderDevice` uses it for Grid devices (live-doc overlays keep the light table). Each edit is one `GRID_WORKBOOK` op, so Tela's document undo/redo covers it. Built:
 - formula bar with reference colouring, function autocomplete and argument hints; click-to-insert references
-- multi-range selection, Excel keyboard navigation, fill handle, column resize, frozen panes
+- multi-range selection, Excel keyboard navigation, fill handle, column and row resize, frozen panes, auto-scroll while dragging
 - clipboard (Excel and Sheets HTML), sheet tabs (add, rename, delete), and a status bar with sum, average and count
-- toolbar: bold, italic, underline, strike, text and fill colour, align, wrap, merge, number formats, freeze, insert/delete rows and columns, Export .xlsx
+- toolbar: bold, italic, underline, strike, font size, text and fill colour, borders, align, wrap, merge, number formats, freeze, insert/delete rows and columns, sort, filter, Export .xlsx
+- column filter menus (sort, value checklist, text contains), Find and replace (Ctrl+F / Ctrl+H, regex, whole cell, all sheets), Name Manager, conditional-format rules panel, data-validation panel with in-cell dropdowns and stop/warn/inform checks on entry
+- a right-click menu for cells, rows and columns (cut, copy, paste, insert, delete, hide, unhide, clear, sort, filter, freeze, rules, validation, names)
+- works when the Tela canvas is zoomed (CSS-transform aware hit-testing, sharp rendering at zoom)
 - `.xlsx` import in TelaView now goes through the engine (all sheets, formulas, styles) in one Grid
 
-Verified in `tela-grid-lab.html` (port 3306). Still to do in S1:
-- header filter/sort menus, find/replace dialog, Name Manager, data-validation dropdowns, conditional-format panel
-- row resize, right-click menu, drag-select autoscroll
-- borders and font-size controls
-- checking it on the Tela canvas inside the full app
+Verified in `tela-grid-lab.html` (port 3306), including at 150% canvas zoom. **Not yet verified:**
+- inside the full Tela app on a real canvas, which needs a signed-in dev session
+
+**Known gaps carried to later phases:**
+- Find searches cell contents but not spilled results
+- the right-click Paste reads plain text only; Ctrl+V keeps formulas and formats
 
 There are three tracks after the shared foundation. Estimates are for one strong engineer per track. With two or three engineers, tracks A, M and L run in parallel after S2.
 
