@@ -40,6 +40,9 @@
     "services/gamestudio/paths.ts",
     "tests/gameStudioPaths.test.ts",
     "services/gamestudio/sculpt.ts",
+    "services/gamestudio/grading.ts",
+    "services/civil/grade.ts",
+    "tests/gameStudioGrading.test.ts",
     "tests/gameStudioSculpt.test.ts"
   ]
 }

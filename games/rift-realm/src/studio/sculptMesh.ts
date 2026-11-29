@@ -6,8 +6,10 @@
 // floating on it. The material is the level ground's own, picked from what lies under the hill.
 
 import * as THREE from 'three/webgpu';
-import { key, parseKey } from '../../../../services/gamestudio/sculpt';
-import type { LevelTerrain } from '../../../../services/gamestudio/schema';
+import { key, parseKey, TERRAIN_CELL } from '../../../../services/gamestudio/sculpt';
+import { curve } from '../../../../services/gamestudio/paths';
+import { gradeLevel, levelGrades, mergeGround, pathGraded, type GradeResult } from '../../../../services/gamestudio/grading';
+import type { GameLevel, LevelTerrain } from '../../../../services/gamestudio/schema';
 import { CollisionWorld } from '../collision';
 
 /** The level's own ground under grid point (i, j), searching down from `fromY`. */
@@ -69,6 +71,8 @@ export function groundMaterialAt(group: THREE.Object3D, x: number, z: number, fr
   // (a fresh material from its colour and maps: cloning the level's node materials comes back blank)
   const src = mat as THREE.MeshStandardMaterial;
   if (!src.isMeshStandardMaterial) return mat;
+  // a floor drawn by its own shader (no colour map) is used as it is: a copy of just its colour comes out blank white
+  if (!src.map && (src as unknown as { isNodeMaterial?: boolean; colorNode?: unknown }).colorNode) return mat;
   return new THREE.MeshStandardMaterial({
     color: src.color, map: src.map, normalMap: src.normalMap, normalScale: src.normalScale,
     roughnessMap: src.roughnessMap, aoMap: src.aoMap, roughness: src.roughness, metalness: src.metalness,
@@ -131,25 +135,36 @@ export function buildSculptMesh(heights: Map<string, number> | Record<string, nu
   return mesh;
 }
 
-/** Play: build the level's sculpted ground into its group as solid ground. Call before collision is built. */
-export function addStudioTerrain(group: THREE.Object3D, terrain: LevelTerrain | undefined): THREE.Mesh | null {
+/**
+ * Play: build the level's sculpted ground and the ground its graded roads are built up on into its group, as one
+ * solid mesh. Call before collision is built. Returns the graded roads' profiles (for addStudioPaths), or null.
+ */
+export function addStudioTerrain(group: THREE.Object3D, level: Pick<GameLevel, 'terrain' | 'paths' | 'gradeRoads'>): GradeResult | null {
+  const terrain: LevelTerrain | undefined = level.terrain;
   const entries = Object.entries(terrain?.heights ?? {});
-  if (!terrain || !entries.length) return null;
-  const cell = terrain.cell;
+  const paths = level.paths ?? [];
+  const on = levelGrades(level);
+  const grading = paths.some(p => pathGraded(p, on));
+  if (!entries.length && !grading) return null;
+  const cell = terrain?.cell ?? TERRAIN_CELL;
+  // the level's own ground is searched only over the sculpt and the roads (building it for the whole level takes seconds)
   const near = new THREE.Box3();
   for (const [k, h] of entries) { const [i, j] = parseKey(k); near.expandByPoint(new THREE.Vector3(i * cell, h, j * cell)); }
-  near.expandByScalar(cell * 2);
+  for (const p of paths) for (const q of curve(p, 4)) near.expandByPoint(new THREE.Vector3(q[0], q[1], q[2]));
+  near.expandByScalar(grading ? 50 : cell * 2);
   near.min.y = -Infinity; near.max.y = Infinity;
   group.updateMatrixWorld(true);
-  // the ground under the sculpt was saved with it; search for it only where it wasn't (older projects)
+  // the ground under the sculpt was saved with it; search for it only where it wasn't (older projects, road fill)
   let ground: CollisionWorld | null = null;
-  const baseAt: BaseAt = (i, j, fromY) => (ground ??= levelGround(group, near)).floorAt(i * cell, j * cell, fromY, 80);
-  const groundOf = (k: string) => terrain.ground?.[k];
-  const [k0, h0] = entries[0];
+  const baseAt: BaseAt = (i, j, fromY) => terrain?.ground?.[key(i, j)] ?? (ground ??= levelGround(group, near)).floorAt(i * cell, j * cell, fromY, 80);
+  let grade: GradeResult | null = null;
+  try { grade = grading ? gradeLevel({ paths, on, cell, sculpt: terrain?.heights, baseAt }) : null; } catch (err) { console.warn('[rift-studio] grading', err); }
+  const heights = grade?.fill.size ? mergeGround(terrain?.heights, grade.fill) : new Map(entries);
+  if (!heights.size) return grade;
+  const groundOf = (k: string) => terrain?.ground?.[k];
+  const [k0, h0] = heights.entries().next().value!;
   const [i0, j0] = parseKey(k0);
-  const mesh = buildSculptMesh(terrain.heights, cell, groundOf, baseAt, groundMaterialAt(group, i0 * cell, j0 * cell, (groundOf(k0) ?? h0) + 0.5));
-  if (!mesh) return null;
-  mesh.userData.collide = true;
-  group.add(mesh);
-  return mesh;
+  const mesh = buildSculptMesh(heights, cell, groundOf, baseAt, groundMaterialAt(group, i0 * cell, j0 * cell, (groundOf(k0) ?? baseAt(i0, j0, h0 + 0.5) ?? h0) + 0.5));
+  if (mesh) { mesh.userData.collide = true; group.add(mesh); }
+  return grade;
 }

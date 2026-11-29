@@ -29,6 +29,8 @@ import { LogicRoom } from './LogicRoom';
 import type { PlayFrom } from '../../services/gamestudio/playFrom';
 import { PATH_DEFAULTS, SURFACE_INFO, clampWidth, newPath, pathSummary, reversePath, surfaceOf } from '../../services/gamestudio/paths';
 import { PATH_KINDS, PATH_SURFACES, type LevelPath, type PathKind } from '../../services/gamestudio/schema';
+import { gradeSummary, levelGrades, pathGraded, roadClassOf, type GradedPath } from '../../services/gamestudio/grading';
+import { ROAD_CLASSES, ROAD_CLASS_INFO, type RoadClass } from '../../services/civil/grade';
 import { DEFAULT_SCULPT, SCULPT_INFO, SCULPT_TOOLS, clampSculpt, clearSculptOp, sculptOp, terrainSummary, type SculptTool } from '../../services/gamestudio/sculpt';
 import { DEFAULT_BRUSH, MAX_STROKE, clampBrush, eraseOp, scatterOp, type ScatterBrush } from '../../services/gamestudio/scatter';
 import { clampScale, isLibraryPrefab, libraryAssetId, libraryAssetsIn, libraryInstance, libraryName, libraryPrefab } from '../../services/gamestudio/libraryPieces';
@@ -112,6 +114,8 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   const [placeMode, setPlaceMode] = useState<'one' | 'scatter' | 'erase'>('one');
   /** Drawing a new path of this kind in the view (click points). */
   const [pathTool, setPathTool] = useState<PathKind | null>(null);
+  /** How each graded road came out, as the World view reports it. */
+  const [graded, setGraded] = useState<Record<string, Pick<GradedPath, 'steepBefore' | 'steepAfter' | 'maxFill'>>>({});
   /** Sculpting the ground in the view with this tool (drag). */
   const [sculptTool, setSculptTool] = useState<SculptTool | null>(null);
   const [sculptSettings, setSculptSettings] = useState({ radius: DEFAULT_SCULPT.radius, strength: DEFAULT_SCULPT.strength });
@@ -285,6 +289,8 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       } else if (msg.type === 'pathEdit') {
         const t = (history.project.levels.find(l => l.id === lvl.id)!.paths ?? []).find(x => x.id === msg.pathId);
         if (t && msg.points.length >= 2) apply({ op: 'putPath', levelId: lvl.id, path: { ...t, points: msg.points, closed: t.closed && msg.points.length >= 3 } });
+      } else if (msg.type === 'graded') {
+        setGraded(msg.paths);
       } else if (msg.type === 'sculpted') {
         const op = sculptOp(history.project.levels.find(l => l.id === lvl.id)!, { set: msg.set, ground: msg.ground ?? {} }, msg.tool);
         if (op) apply(op);
@@ -488,6 +494,10 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
             <div className="text-[11px] font-bold tracking-[.14em] uppercase px-1 pb-1" style={{ color: C.dim }}>Draw a path</div>
             <div className="grid grid-cols-2 gap-1">{PATH_KINDS.map(k => <button key={k} onClick={() => drawPath(k)} title={PATH_DEFAULTS[k].blurb} className="h-8 rounded-lg text-[12px] font-semibold flex items-center justify-center gap-1.5" style={{ background: pathTool === k ? 'rgba(56,189,248,.18)' : 'rgba(255,255,255,.03)', border: `1px solid ${pathTool === k ? C.accent : C.line}` }} data-testid={`gs-draw-${k}`}><span className="w-2.5 h-2.5 rounded-sm" style={{ background: `#${PATH_DEFAULTS[k].color.toString(16).padStart(6, '0')}` }}/>{PATH_DEFAULTS[k].name}</button>)}</div>
             {pathTool && <p className="px-1 pt-1.5 text-[11.5px] leading-snug" style={{ color: C.text }}>Click in the view to lay points. Click the first point to close a loop; double-click or Enter to finish.</p>}
+            <label className="mt-2 px-1 flex items-start gap-2 text-[12px] cursor-pointer" title="Trails, roads and tracks get a designed grade the way a highway department builds them: never too steep, smoothed, and the ground built up under them with side slopes. The same rules as Plajah Motorsport Apex.">
+              <input type="checkbox" className="mt-0.5" checked={levelGrades(lvl)} onChange={e => apply({ op: 'setGradeRoads', levelId: lvl.id, on: e.target.checked })} data-testid="gs-grade-roads"/>
+              <span><span className="font-semibold">Grade roads to code</span><span className="block text-[11px] leading-snug" style={{ color: C.dim }}>{levelGrades(lvl) ? 'Max grades, smooth climbs, embankments. Rivers stay as drawn.' : 'Off: paths follow the ground as it is.'}</span></span>
+            </label>
           </section>
           <BrushPanel mode={placeMode} setMode={setPlaceMode} brush={brushSettings} setBrush={b => setBrushSettings(clampBrush(b))} library={!!armed && isLibraryPrefab(armed)}/>
           <p className="px-1 pb-2 text-[12px] leading-snug" style={{ color: C.dim }} data-testid="gs-palette-hint">{placeMode === 'erase' ? `Drag over pieces in the view to rub them out${armed ? ' (only the picked kind)' : ''}. One undo puts a whole stroke back.` : placeMode === 'scatter' ? (armed ? 'Drag in the view to paint copies. Each stroke is one undo step.' : 'Pick a piece, then drag in the view to scatter it.') : armed ? 'Click in the view where it goes. Esc cancels.' : 'Pick a piece, then click in the view to place it.'}</p>
@@ -551,7 +561,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
           </Suspense>
         </section>}
 
-        {selPath ? <PathPanel t={selPath} pro={pro} onChange={t => apply({ op: 'putPath', levelId: lvl.id, path: t })} onDelete={() => remove(selPath.id)} onFrame={() => send({ type: 'frame', id: selPath.id })}/>
+        {selPath ? <PathPanel t={selPath} pro={pro} levelOn={levelGrades(lvl)} graded={graded[selPath.id]} onChange={t => apply({ op: 'putPath', levelId: lvl.id, path: t })} onDelete={() => remove(selPath.id)} onFrame={() => send({ type: 'frame', id: selPath.id })}/>
           : selInst ? <PropPanel inst={selInst} pro={pro} tool={tool} onTool={setTool} onChange={patch => editInstance(selInst, patch)} onDuplicate={() => duplicate(selInst)} onDelete={() => remove(selInst.id)} onFrame={() => send({ type: 'frame', id: selInst.id })}/>
           : selZone ? <ZonePanel z={selZone} pro={pro} onChange={zone => apply({ op: 'putZone', levelId: lvl.id, zone })} onDelete={() => remove(selZone.id)} onFrame={() => send({ type: 'frame', id: selZone.id })}/>
           : selMarker ? <MarkerPanel m={selMarker} pro={pro} owned={ownsKind(lvl, selMarker.kind)} onChange={patch => editMarker(selMarker, patch)} onFrame={() => send({ type: 'frame', id: selMarker.id })} onDelete={() => remove(selMarker.id)}/>
@@ -701,7 +711,9 @@ function ParamControl({ spec, value, onChange }: { spec: ParamSpec; value: Param
 }
 
 /** A trail, road, river or track: what it is, how wide, whether it loops. Its points are moved in the view. */
-function PathPanel({ t, pro, onChange, onDelete, onFrame }: { t: LevelPath; pro: boolean; onChange: (t: LevelPath) => void; onDelete: () => void; onFrame: () => void }) {
+function PathPanel({ t, pro, levelOn, graded, onChange, onDelete, onFrame }: { t: LevelPath; pro: boolean; levelOn: boolean; graded?: Pick<GradedPath, 'steepBefore' | 'steepAfter' | 'maxFill'>; onChange: (t: LevelPath) => void; onDelete: () => void; onFrame: () => void }) {
+  const isGraded = pathGraded(t, levelOn);
+  const rcls = roadClassOf(t);
   return <section data-testid="gs-path-panel">
     <div className="flex items-center gap-2">
       <Spline size={14} style={{ color: C.accent }}/>
@@ -720,6 +732,15 @@ function PathPanel({ t, pro, onChange, onDelete, onFrame }: { t: LevelPath; pro:
       <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label="What it's made of">{PATH_SURFACES.map(f => <button key={f} role="radio" aria-checked={surfaceOf(t) === f} title={SURFACE_INFO[f].blurb} onClick={() => onChange({ ...t, surface: f })} className="h-7 rounded-md text-[11px] font-semibold" style={{ background: surfaceOf(t) === f ? 'rgba(56,189,248,.18)' : 'transparent', border: `1px solid ${surfaceOf(t) === f ? C.accent : C.line}` }} data-testid={`gs-path-surface-${f}`}>{SURFACE_INFO[f].name}</button>)}</div>
     </div>}
     <Slider label="Width" unit=" m" min={0.5} max={pro ? 60 : 30} step={0.5} value={t.width} onChange={v => onChange({ ...t, width: clampWidth(v) })} testid="gs-path-width"/>
+    {t.kind !== 'river' && rcls && <div className="mt-3 rounded-lg p-2" style={{ border: `1px solid ${C.line}` }} data-testid="gs-path-grade">
+      <label className="flex items-start gap-2 text-[12px] cursor-pointer">
+        {/* the path's own setting is kept only where it differs from the level's */}
+        <input type="checkbox" className="mt-0.5" checked={isGraded} onChange={e => onChange({ ...t, grade: e.target.checked === levelOn ? undefined : e.target.checked })} data-testid="gs-path-grade-on"/>
+        <span><span className="font-semibold">Grade to code</span>{t.grade !== undefined && <span className="ml-1 text-[10.5px]" style={{ color: C.dim }}>(this path only)</span>}
+          <span className="block text-[11px] leading-snug" style={{ color: C.dim }} data-testid="gs-path-grade-summary">{isGraded ? `${ROAD_CLASS_INFO[rcls].name}: ${graded ? gradeSummary({ ...graded, y: [], rcls }, rcls) : ROAD_CLASS_INFO[rcls].blurb.toLowerCase()}` : 'Follows the ground as it is.'}</span></span>
+      </label>
+      {isGraded && <div className="mt-2 grid grid-cols-4 gap-1" role="radiogroup" aria-label="Road class">{ROAD_CLASSES.map((c: RoadClass) => <button key={c} role="radio" aria-checked={rcls === c} title={ROAD_CLASS_INFO[c].blurb} onClick={() => onChange({ ...t, roadClass: c })} className="h-7 rounded-md text-[10.5px] font-semibold truncate px-0.5" style={{ background: rcls === c ? 'rgba(56,189,248,.18)' : 'transparent', border: `1px solid ${rcls === c ? C.accent : C.line}` }} data-testid={`gs-path-class-${c}`}>{ROAD_CLASS_INFO[c].name.replace('Country road', 'Country')}</button>)}</div>}
+    </div>}
     <div className="mt-3 flex gap-1.5">
       <button disabled={t.points.length < 3} onClick={() => onChange({ ...t, closed: !t.closed })} className="flex-1 h-8 rounded-lg text-[12px] font-semibold disabled:opacity-40" style={{ border: `1px solid ${t.closed ? C.accent : C.line}`, background: t.closed ? 'rgba(56,189,248,.14)' : 'transparent' }} title={t.points.length < 3 ? 'A loop needs three points' : t.kind === 'track' ? 'A circuit: the end joins the start' : 'Join the end back to the start'} data-testid="gs-path-loop">{t.closed ? 'Loop: on' : 'Make a loop'}</button>
       <button onClick={() => onChange(reversePath(t))} className="h-8 px-2.5 rounded-lg text-[12px] font-semibold flex items-center gap-1" style={{ border: `1px solid ${C.line}` }} title={t.kind === 'river' ? 'Flow the other way' : 'Run the other way (which way a race goes)'} data-testid="gs-path-reverse"><ArrowLeftRight size={13}/>Reverse</button>

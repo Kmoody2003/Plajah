@@ -23,11 +23,11 @@ import { buildPathMesh, clearGrassAlong, type GroundAt } from './pathMeshes';
 export interface StudioLevel { exposure: number; far: number; level: GameLevel; names: Record<string, string>; libraryPieces: number; missingPieces: string[]; playFrom: PlayFrom | null }
 
 /** Build the project's paths into the arena once its collision exists (they are laid on that ground). */
-export function addStudioPaths(group: THREE.Object3D, paths: LevelPath[], groundAt: GroundAt): number {
+export function addStudioPaths(group: THREE.Object3D, paths: LevelPath[], groundAt: GroundAt, profiles?: Map<string, { y: number[] }> | null): number {
   const root = new THREE.Group();
   root.name = 'studio-paths';
   root.userData.noCollide = true;
-  for (const t of paths) { try { root.add(buildPathMesh(t, groundAt)); } catch (err) { console.warn('[rift-studio] path', t.id, err); } }
+  for (const t of paths) { try { root.add(buildPathMesh(t, groundAt, profiles?.get(t.id)?.y)); } catch (err) { console.warn('[rift-studio] path', t.id, err); } }
   group.add(root);
   clearGrassAlong(group, paths); // grass doesn't grow through a road
   return root.children.length;

@@ -22,7 +22,8 @@ import { prefabById } from '../../../../services/gamestudio/prefabs';
 import { isLibraryPrefab, libraryAssetId, libraryName } from '../../../../services/gamestudio/libraryPieces';
 import { libraryTemplate, placeLibraryModel } from './libraryModels';
 import { startAbove, yawFacing } from '../../../../services/gamestudio/playFrom';
-import { insertPoint, movePoint, removePoint, PATH_DEFAULTS } from '../../../../services/gamestudio/paths';
+import { curve, insertPoint, movePoint, removePoint, PATH_DEFAULTS } from '../../../../services/gamestudio/paths';
+import { gradeLevel, levelGrades, mergeGround, pathGraded, type GradeResult } from '../../../../services/gamestudio/grading';
 import { buildPathMesh, clearGrassAlong, type GroundAt } from './pathMeshes';
 import type { LevelPath, PathKind, Vec3 } from '../../../../services/gamestudio/schema';
 import { MAX_STROKE, clampBrush, dab, eraseIn, seeded, spotsOf, type ScatterBrush, type ScatterPoint } from '../../../../services/gamestudio/scatter';
@@ -284,6 +285,11 @@ async function boot() {
   const groundAtFn: GroundAt = (x, z, fromY) => collision.groundAt(x, z, fromY, 40);
   /** While a point is dragged, the path is drawn from these points until the Studio sends the level back. */
   let pathOverride: { id: string; points: Vec3[] } | null = null;
+  /** Roads graded to code (services/gamestudio/grading.ts): each graded path's profile and the ground built up under it. */
+  let grade: GradeResult | null = null;
+  let gradeVer = 0;
+  /** The ground changed (road fill while a point is dragged) but collision wasn't rebuilt yet. */
+  let collisionStale = false;
   const pathPoints = (t: LevelPath) => (pathOverride?.id === t.id ? pathOverride.points : t.points);
   const selectedPath = () => (project.paths ?? []).find(t => t.id === selected) ?? null;
   const disposeMesh = (m: THREE.Mesh) => { m.geometry.dispose(); const mt = m.material as THREE.Material; if (!mt.userData.shared) mt.dispose(); };
@@ -296,11 +302,12 @@ async function boot() {
     for (const [id, b] of pathBuilt) if (!want.has(id)) { pathsRoot.remove(b.mesh); disposeMesh(b.mesh); pathBuilt.delete(id); }
     for (const t of want.values()) {
       const pts = pathPoints(t);
-      const key = JSON.stringify([t.kind, t.surface ?? '', pts, t.width, t.closed, t.id === selected]);
+      const prof = grade?.paths.get(t.id)?.y;
+      const key = JSON.stringify([t.kind, t.surface ?? '', pts, t.width, t.closed, t.id === selected, prof ? gradeVer : -1]);
       const have = pathBuilt.get(t.id);
       if (have?.key === key) continue;
       if (have) { pathsRoot.remove(have.mesh); disposeMesh(have.mesh); have.mesh.children.forEach(c => disposeMesh(c as THREE.Mesh)); }
-      const mesh = buildPathMesh({ ...t, points: pts }, groundAtFn);
+      const mesh = buildPathMesh({ ...t, points: pts }, groundAtFn, prof);
       editorLook(mesh, t.kind, t.id === selected);
       pathsRoot.add(mesh);
       pathBuilt.set(t.id, { mesh, key });
@@ -374,8 +381,10 @@ async function boot() {
   let terrainShown: unknown = undefined;
   /** While a stroke runs (and until the Studio sends the level back), the hills are drawn from these heights. */
   let terrainOverride: Map<string, number> | null = null;
-  function showTerrain(heights: Map<string, number> | Record<string, number> | null) {
+  function showTerrain(sculpted: Map<string, number> | Record<string, number> | null) {
     for (const c of sculptRoot.children.slice()) { sculptRoot.remove(c); (c as THREE.Mesh).geometry?.dispose(); }
+    // the sculpted hills and the ground graded roads are built up on, one mesh
+    const heights = grade?.fill.size ? mergeGround(sculpted, grade.fill) : sculpted;
     const n = heights instanceof Map ? heights.size : heights ? Object.keys(heights).length : 0;
     if (!heights || !n) return;
     const cell = project.terrain?.cell ?? TERRAIN_CELL;
@@ -387,10 +396,59 @@ async function boot() {
     const mesh = buildSculptMesh(heights, cell, groundOf, baseAt, sculptMat);
     if (mesh) { mesh.userData.collide = true; sculptRoot.add(mesh); }
   }
-  /** Draw the level's sculpted ground if it changed; true if it did (collision then needs rebuilding). */
-  function syncTerrain(): boolean {
+  // ── roads graded to code: the profile each graded path follows and the fill under it, worked out again whenever
+  // a graded path, a river or the sculpted ground changes (and live while a point is dragged) ──
+  let gradeWorld: ReturnType<typeof levelGround> | null = null;
+  const gradeBox = new THREE.Box3();
+  const gradeBaseAt = (i: number, j: number, fromY: number): number | null => {
+    const k = `${i},${j}`;
+    const saved = project.terrain?.ground?.[k];
+    if (saved !== undefined) return saved;
+    if (baseCache.has(k)) return baseCache.get(k)!;
+    const w = baseWorld ?? gradeWorld;
+    if (!w) return null;
+    const c = project.terrain?.cell ?? TERRAIN_CELL;
+    const y = w.floorAt(i * c, j * c, fromY, 80);
+    baseCache.set(k, y);
+    return y;
+  };
+  let gradeKey = '';
+  let terrainRef: unknown = null, terrainVer = 0;
+  const pct = (v: number) => Math.round(v * 1000) / 1000;
+  /** Grade the level's roads if anything they depend on changed; true if the ground under them changed. */
+  function syncGrade(): boolean {
+    if (project.terrain !== terrainRef) { terrainRef = project.terrain; terrainVer++; }
+    const paths = (project.paths ?? []).map(t => ({ ...t, points: pathPoints(t) }));
+    const on = levelGrades(project);
+    const graded = paths.filter(p => pathGraded(p, on));
+    const k = JSON.stringify([on, terrainVer, graded.map(p => [p.id, p.kind, p.points, p.width, p.closed, p.roadClass ?? '']), paths.filter(p => p.kind === 'river').map(p => [p.points, p.width])]);
+    if (k === gradeKey) return false;
+    gradeKey = k;
+    const had = !!grade?.fill.size;
+    gradeVer++;
+    if (!graded.length) { grade = null; post({ type: 'graded', paths: {} }); return had; }
+    // the level's own ground, searched only near the roads (the whole level takes seconds to build)
+    if (!baseWorld) {
+      const box = new THREE.Box3();
+      for (const p of graded) for (const q of curve(p, 4)) box.expandByPoint(new THREE.Vector3(q[0], 0, q[2]));
+      box.expandByScalar(50 + Math.max(...graded.map(p => p.width / 2)));
+      box.min.y = -Infinity; box.max.y = Infinity;
+      if (!gradeWorld || !gradeBox.containsBox(box)) {
+        if (gradeWorld) box.union(gradeBox);
+        gradeBox.copy(box);
+        gradeWorld = levelGround(level.group, gradeBox);
+      }
+    }
+    try { grade = gradeLevel({ paths, on, cell: project.terrain?.cell ?? TERRAIN_CELL, sculpt: project.terrain?.heights, baseAt: gradeBaseAt }); }
+    catch (err) { console.warn('[rift-studio] grading', err); grade = null; }
+    post({ type: 'graded', paths: Object.fromEntries([...(grade?.paths ?? new Map())].map(([id, g]) => [id, { rcls: g.rcls, steepBefore: pct(g.steepBefore), steepAfter: pct(g.steepAfter), maxFill: g.maxFill }])) });
+    return had || !!grade?.fill.size;
+  }
+
+  /** Draw the level's sculpted ground (and road fill) if it changed; true if it did (collision then needs rebuilding). */
+  function syncTerrain(force = false): boolean {
     if (terrainOverride) return false;
-    if (project.terrain === terrainShown) return false;
+    if (project.terrain === terrainShown && !force) return false;
     terrainShown = project.terrain;
     showTerrain(project.terrain?.heights ?? null);
     return true;
@@ -412,7 +470,8 @@ async function boot() {
     renderer.toneMappingExposure = look.exposure ?? mod.look.exposure;
     camera.far = Math.max(look.far ?? mod.look.far, span * 4);
     camera.updateProjectionMatrix();
-    if (syncTerrain()) rebuildCollision();
+    const regraded = syncGrade();
+    if (syncTerrain(regraded) || collisionStale) { rebuildCollision(); collisionStale = false; }
     syncProps();
     syncPaths();
     drawPathEditing();
@@ -530,6 +589,8 @@ async function boot() {
       if (!t) return;
       handleDrag.points = movePoint({ ...t, points: handleDrag.points }, handleDrag.index, [p.x, p.y, p.z]).points;
       pathOverride = { id: handleDrag.pathId, points: handleDrag.points };
+      // a graded road regrades as it moves (collision catches up when the drag ends)
+      if (syncGrade()) { showTerrain(terrainOverride ?? project.terrain?.heights ?? null); collisionStale = true; }
       syncPaths(); drawPathEditing();
       return;
     }

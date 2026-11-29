@@ -24,6 +24,7 @@ export type Op =
   | { op: 'putZone'; levelId: string; zone: Zone }
   | { op: 'removeZone'; levelId: string; zoneId: string }
   | { op: 'putPath'; levelId: string; path: LevelPath }
+  | { op: 'setGradeRoads'; levelId: string; on: boolean }
   | { op: 'removePath'; levelId: string; pathId: string }
   /** Sculpted ground: new surface heights by grid point; null puts a point back to the level's own ground. */
   | { op: 'sculpt'; levelId: string; set: Record<string, number | null>; ground?: Record<string, number>; label?: string }
@@ -145,6 +146,11 @@ export function applyOp(p: GameProject, o: Op): Applied {
       const z = l.zones.find(x => x.id === o.zoneId);
       if (!z) throw new OpError(`No zone "${o.zoneId}".`);
       return { project: withLevel(p, o.levelId, x => ({ ...x, zones: x.zones.filter(y => y.id !== o.zoneId) })), inverse: { op: 'putZone', levelId: o.levelId, zone: z } };
+    }
+    case 'setGradeRoads': {
+      const [l] = levelOf(p, o.levelId);
+      const was = l.gradeRoads !== false;
+      return { project: withLevel(p, o.levelId, x => { const n = { ...x }; if (o.on) delete n.gradeRoads; else n.gradeRoads = false; return n; }), inverse: { op: 'setGradeRoads', levelId: o.levelId, on: was } };
     }
     case 'putPath': {
       const [l] = levelOf(p, o.levelId);
@@ -268,9 +274,12 @@ export function describeOp(p: GameProject, o: Op): string {
       if (had.closed !== o.path.closed) bits.push(o.path.closed ? 'made a loop' : 'opened up');
       if (had.kind !== o.path.kind) bits.push(`now a ${PATH_WORD[o.path.kind].toLowerCase()}`);
       if ((had.surface ?? '') !== (o.path.surface ?? '')) bits.push(o.path.surface ? `made of ${o.path.surface}` : 'back to its own surface');
+      if ((had.roadClass ?? '') !== (o.path.roadClass ?? '')) bits.push(o.path.roadClass ? `graded as a ${o.path.roadClass}` : 'back to its own road class');
+      if (had.grade !== o.path.grade) bits.push(o.path.grade === undefined ? 'grading follows the level' : o.path.grade ? 'graded to code' : 'grading off');
       if ((had.name ?? '') !== (o.path.name ?? '')) bits.push(`renamed`);
       return `${name}${where}: ${bits.join(', ') || 'changed'}`;
     }
+    case 'setGradeRoads': return o.on ? `Roads${where} graded to code` : `Roads${where} follow the ground as it is (grading off)`;
     case 'removePath': { const t = lv?.paths?.find(x => x.id === o.pathId); return `Removed ${t ? (t.name ?? PATH_WORD[t.kind]).toLowerCase() : o.pathId}${where}`; }
     case 'sculpt': return o.label ? `${o.label}${where}` : `Sculpted the ground${where}`;
     case 'putInstance': return describeInstance(lv?.instances.find(n => n.id === o.instance.id), o.instance, where);

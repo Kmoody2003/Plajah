@@ -171,13 +171,13 @@ async function boot() {
   const studioLook = await applyStudioProject(levelId, arena);
   if (studioLook) { camera.far = studioLook.far; camera.updateProjectionMatrix(); renderer.toneMappingExposure = studioLook.exposure; }
   await loading.stage('collision');
-  // hills sculpted in the Studio: solid ground, built before collision so the player walks on them
-  if (studioLook?.level.terrain) addStudioTerrain(arena.group, studioLook.level.terrain);
+  // hills sculpted in the Studio and the ground its graded roads are built up on: solid, built before collision
+  const studioGrade = studioLook ? addStudioTerrain(arena.group, studioLook.level) : null;
   const collision = new CollisionWorld(arena.group);
   collision.rebuild();
   // Studio paths (trails, roads, rivers, tracks) lie on the ground the collision knows; they don't collide themselves
   setPathTier(tier === 'low');
-  if (studioLook?.level.paths?.length) addStudioPaths(arena.group, studioLook.level.paths, (x, z, y) => collision.groundAt(x, z, y, 40));
+  if (studioLook?.level.paths?.length) addStudioPaths(arena.group, studioLook.level.paths, (x, z, y) => collision.groundAt(x, z, y, 40), studioGrade?.paths);
   const postFlags = new URLSearchParams(location.search).get('post') ?? '';
   const post = gfx.post
     // the unified playkit post pipeline is opt-in (?post=playkit) until it's finished: by default the game's own

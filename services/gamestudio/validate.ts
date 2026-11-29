@@ -3,6 +3,7 @@
 
 import { GAME_PROJECT_KIND, GAME_PROJECT_VERSION, MARKER_KINDS, PATH_KINDS, PATH_SURFACES, type GameProject, type Vec3 } from './schema';
 import { validateGameStory } from './story/schema';
+import { ROAD_CLASSES } from '../civil/grade';
 
 export interface Issue { level: 'error' | 'warning'; path: string; message: string }
 export interface Validation { ok: boolean; errors: Issue[]; warnings: Issue[] }
@@ -69,6 +70,7 @@ export function validateProject(input: unknown): Validation {
       if (z?.kind === 'hazardBelow' && !Number.isFinite(z.y)) err(`${zp}.y`, 'Hazard height must be a number.');
       if (z?.kind === 'trigger' && !(isVec3(z.box?.center) && isVec3(z.box?.size))) err(`${zp}.box`, 'Trigger needs a box (center and size).');
     });
+    if (l.gradeRoads !== undefined && typeof l.gradeRoads !== 'boolean') err(`${at}.gradeRoads`, 'gradeRoads must be true or false.');
     if (l.paths !== undefined && !Array.isArray(l.paths)) err(`${at}.paths`, 'paths must be a list.');
     (Array.isArray(l.paths) ? l.paths : []).forEach((t, j) => {
       const tp = `${at}.paths[${j}]`;
@@ -79,6 +81,8 @@ export function validateProject(input: unknown): Validation {
       if (typeof t?.closed !== 'boolean') err(`${tp}.closed`, 'Path must say whether it loops (closed).');
       if (t?.closed && Array.isArray(t.points) && t.points.length < 3) err(`${tp}.closed`, 'A loop needs at least three points.');
       if (t?.surface !== undefined && !PATH_SURFACES.includes(t.surface)) err(`${tp}.surface`, `Unknown surface "${String(t.surface)}".`);
+      if (t?.roadClass !== undefined && !ROAD_CLASSES.includes(t.roadClass)) err(`${tp}.roadClass`, `Unknown road class "${String(t.roadClass)}".`);
+      if (t?.grade !== undefined && typeof t.grade !== 'boolean') err(`${tp}.grade`, 'Grade must be true or false.');
     });
     if (l.terrain !== undefined) {
       const t = l.terrain as any;

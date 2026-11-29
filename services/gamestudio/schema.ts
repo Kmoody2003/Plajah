@@ -9,6 +9,7 @@
 // so the module itself becomes hand-editable pieces.
 
 import type { GameStory } from './story/schema';
+import type { RoadClass } from '../civil/grade';
 
 export const GAME_PROJECT_KIND = 'plajah.game';
 export const GAME_PROJECT_VERSION = 1;
@@ -62,6 +63,11 @@ export interface LevelPath {
   closed: boolean;
   /** What it's made of; omitted = the kind's own (trail dirt, road paving, track asphalt). */
   surface?: PathSurface;
+  /** Its civil-engineering class (max grade, cut and fill, shoulders); omitted = the kind's own (trail lane,
+   *  road country road, track circuit). Rivers aren't graded. */
+  roadClass?: RoadClass;
+  /** Grade it to code: true or false overrides the level's setting; omitted = follow the level. */
+  grade?: boolean;
 }
 
 /** A placed prefab (prop kit piece, Plajah 3D model). Phase 1 makes these editable in the World room. */
@@ -111,6 +117,8 @@ export interface GameLevel {
   paths?: LevelPath[];
   /** Ground sculpted in the World view: hills and mounds raised on the level's own ground. */
   terrain?: LevelTerrain;
+  /** Grade trails, roads and tracks to civil-engineering code (services/civil/grade.ts). Omitted = on. */
+  gradeRoads?: boolean;
 }
 
 /**

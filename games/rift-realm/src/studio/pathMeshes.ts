@@ -110,15 +110,21 @@ export function clearGrassAlong(root: THREE.Object3D, paths: LevelPath[]): numbe
   return cleared;
 }
 
-/** The strip for one path, laid onto the ground edge by edge (so it follows slopes sideways too). */
-export function buildPathMesh(path: Pick<LevelPath, 'id' | 'kind' | 'points' | 'closed' | 'width' | 'surface'>, groundAt?: GroundAt): THREE.Mesh {
+/**
+ * The strip for one path, laid onto the ground edge by edge (so it follows slopes sideways too). A graded path
+ * (services/gamestudio/grading.ts) passes its designed `profile` instead: the road surface's height at each curve
+ * sample, laid flat across its width on the ground built up under it.
+ */
+export function buildPathMesh(path: Pick<LevelPath, 'id' | 'kind' | 'points' | 'closed' | 'width' | 'surface'>, groundAt?: GroundAt, profile?: number[]): THREE.Mesh {
   const samples = curve(path, 1);
+  const graded = profile && profile.length === samples.length ? profile : null;
   const { left, right } = ribbonEdges(samples, path.width, path.closed);
   const lift = LIFT[path.kind];
   // each slice across the path: the ground at its centre first, then every column near that height, so an edge
   // that runs past a rock, a mushroom or a wall stays on the ground instead of climbing on top of it
   const centreY = (p: Vec3) => groundAt?.(p[0], p[2], p[1] + 3) ?? p[1];
   const drop = (p: Vec3, cy: number): Vec3 => {
+    if (graded) return [p[0], cy + lift, p[2]];
     const y = groundAt?.(p[0], p[2], cy + 1.5);
     const yy = y === null || y === undefined || y > cy + 1 || y < cy - 3 ? cy : y;
     return [p[0], yy + lift, p[2]];
@@ -137,7 +143,7 @@ export function buildPathMesh(path: Pick<LevelPath, 'id' | 'kind' | 'points' | '
   for (let i = 0; i < n; i++) {
     if (i > 0) along += Math.hypot(samples[i][0] - samples[i - 1][0], samples[i][2] - samples[i - 1][2]);
     const l = left[i], r = right[i];
-    const cy = centreY(samples[i]);
+    const cy = graded ? graded[i] : centreY(samples[i]);
     for (let j = 0; j <= cols; j++) {
       const u = j / cols;
       pos.set(drop([l[0] + (r[0] - l[0]) * u, l[1] + (r[1] - l[1]) * u, l[2] + (r[2] - l[2]) * u], cy), (i * row + j) * 3);
@@ -174,6 +180,7 @@ export function buildPathMesh(path: Pick<LevelPath, 'id' | 'kind' | 'points' | '
   mesh.userData.pathId = path.id;
   mesh.userData.closed = path.closed;
   mesh.userData.row = row;
+  mesh.userData.graded = !!graded;
   mesh.userData.noCollide = true; // a surface to look at, not something to walk on or bump into
   mesh.receiveShadow = true;
   mesh.renderOrder = path.kind === 'river' ? 2 : 1;

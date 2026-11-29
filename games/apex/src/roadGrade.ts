@@ -1,5 +1,7 @@
 import { GRID } from './grid';
-// Road grading & Civil Engineering Geometry Sanitizer:
+import { ROAD_RULES, designProfile, earthworkAt, earthworkReach, type RoadClass } from '../../../services/civil/grade';
+// Road grading & Civil Engineering Geometry Sanitizer (the rules, profile and earthworks are the shared civil
+// grading service, services/civil/grade.ts, which the Game Studio uses too):
 // Every road gets a vertical profile the way a highway department would design it, and the ground
 // is cut or built up to it before the terrain is meshed.
 //
@@ -17,20 +19,11 @@ import { GRID } from './grid';
 //   - softenTrackBermApron(): widens steep circuit embankments (e.g. Ironport Grand Circuit's 42 m downtown
 //     hillclimb berm) into a smooth civil-engineered <=10.5% urban hillside apron so perpendicular downtown
 //     avenues never climb impossible 40-55% cliff faces or lean at 50% sideways cross-slopes.
-export type GradeClass = 'freeway' | 'highway' | 'street' | 'rural' | 'lane' | 'drive';
+export type GradeClass = Exclude<RoadClass, 'circuit'>;
 export interface GradeRoad { xz: number[][]; half: number; cls: GradeClass }
 
-const RULES = {
-  freeway: { g: 0.05, cut: 8, fill: 9, sh: 6, bl: 28 },
-  highway: { g: 0.06, cut: 8, fill: 8, sh: 5, bl: 24 },
-  street: { g: 0.085, cut: 9, fill: 9, sh: 3.0, bl: 18 },
-  rural: { g: 0.10, cut: 10, fill: 10, sh: 3.5, bl: 20 },
-  lane: { g: 0.12, cut: 3.5, fill: 3.5, sh: 1.5, bl: 10 },
-  drive: { g: 0.12, cut: 2.0, fill: 2.0, sh: 0.5, bl: 5 },
-};
+const RULES = ROAD_RULES;
 const STEP = 6, WATER = 0.3;
-/** side slope run per metre of height (the smoothstep's steepest pitch is 1.5x the mean): fill ~1:2, cut ~1:1.2 */
-const FILL_RUN = 3.2, CUT_RUN = 1.8;
 
 export interface SanitizeStats {
   roadsIn: number;
@@ -330,34 +323,16 @@ export function gradeRoads(
     const raw = S.map((p) => sample(p[0], p[1]));
     const hard = S.map((p) => lock[idx(p[0], p[1])] === 1);
     const wet = raw.map((h) => h < WATER);
-    // over water the road is a span: the ground there does not count, the profile runs between the banks
-    const g = raw.slice();
-    for (let i = 0; i < n; i++) if (wet[i]) {
-      let a = i; while (a >= 0 && wet[a]) a--; let b = i; while (b < n && wet[b]) b++;
-      g[i] = a < 0 && b >= n ? WATER : a < 0 ? raw[b] : b >= n ? raw[a] : raw[a] + (raw[b] - raw[a]) * (i - a) / (b - a);
-    }
-    // 5-sample smoothing (30 m): the road ignores the map's small bumps; fixed points keep their height
-    const gs = g.map((_, i) => {
-      if (hard[i]) return g[i];
-      let s = 0, c = 0;
-      for (let j = Math.max(0, i - 2); j <= Math.min(n - 1, i + 2); j++) { s += g[j]; c++; }
-      return s / c;
-    });
-    const s = R.g * STEP;
-    const hi = gs.slice();
-    for (let i = 1; i < n; i++) hi[i] = Math.min(hi[i], hi[i - 1] + s);
-    for (let i = n - 2; i >= 0; i--) hi[i] = Math.min(hi[i], hi[i + 1] + s);
-    const lo = gs.map((v, i) => (hard[i] ? v : v - R.cut));
-    for (let i = 1; i < n; i++) lo[i] = Math.max(lo[i], lo[i - 1] - s);
-    for (let i = n - 2; i >= 0; i--) lo[i] = Math.max(lo[i], lo[i + 1] - s);
-    const y = hi.map((v, i) => (hard[i] ? gs[i] : Math.max(v, lo[i])));
+    // over water the road is a span (the profile runs between the banks); 5-sample smoothing (30 m) ignores the
+    // map's small bumps; fixed points keep their height; the grade never passes the class's maximum
+    const { y } = designProfile({ ground: raw, step: STEP, rule: R, hard, wet, waterLevel: WATER, smooth: 2 });
     for (let i = 1; i < n; i++) {
       const d = Math.hypot(S[i][0] - S[i - 1][0], S[i][1] - S[i - 1][1]) || 1;
       if (!wet[i] && !wet[i - 1] && Math.abs(raw[i] - raw[i - 1]) / d > R.g + 0.01) steepBefore[r.cls] = (steepBefore[r.cls] ?? 0) + 1;
       if (Math.abs(y[i] - y[i - 1]) / d > R.g + 0.01) steepAfter[r.cls] = (steepAfter[r.cls] ?? 0) + 1;
     }
     // carve: nearest sample decides the target (stamped around each sample, nearest wins); carriageway + shoulder take it fully, the blend band eases back
-    const reach = r.half + R.sh + Math.max(R.bl, R.fill * FILL_RUN), rc = Math.ceil(reach / mpp), touched: number[] = [];
+    const reach = earthworkReach(r.half, R), rc = Math.ceil(reach / mpp), touched: number[] = [];
     for (let q = 0; q < n; q++) {
       if (skip[q] || wet[q]) continue;
       const ci = Math.round((S[q][0] - GRID.ox) / mpp + W / 2), cj = Math.round((S[q][1] - GRID.oz) / mpp + H / 2);
@@ -374,11 +349,8 @@ export function gradeRoads(
     for (const k of touched) {
       const bd = bestD[k] - 1, bi = bestI[k]; bestD[k] = 0;
       const h = heights[k]; if (h < WATER) continue;                          // never fill water
-      const tgt = Math.min(h + R.fill, Math.max(h - R.cut, y[bi] - 0.15));      // at most the class's cut or fill: grade as far as allowed
-      // the side slope widens with its height: embankments ~1:2 at their steepest, cuts ~1:1.2
-      const bl = Math.max(R.bl, Math.abs(tgt - h) * (tgt > h ? FILL_RUN : CUT_RUN));
-      const dOut = bd - (r.half + R.sh), w = dOut <= 0 ? 1 : dOut >= bl ? 0 : 1 - (dOut / bl) ** 2 * (3 - 2 * dOut / bl);
-      heights[k] = h + (tgt - h) * w; cells++;
+      // at most the class's cut or fill; the side slope widens with its height (embankments ~1:2, cuts ~1:1.2)
+      heights[k] = earthworkAt(h, y[bi] - 0.15, bd - (r.half + R.sh), R); cells++;
       if (bd <= Math.max(r.half + R.sh, mpp * 0.75)) mine.push(k);           // the carriageway and shoulders are fixed for every road graded after
     }
     for (const k of mine) lock[k] = 1;
