@@ -49,6 +49,7 @@ export class VegetationScene {
 
   constructor(private o: VegetationSceneOptions) {
     this.group.name = 'vegetation';
+    this.group.userData.vegetation = this; // lets a level's editor reach the ground (e.g. Game Studio paths clear the grass)
     const lo = !!o.lowTier, beat = o.beat;
     this.forest = o.trees ? new Forest(o.trees.species, o.trees.spots, { lowTier: lo, beat, shadows: o.shadows ?? !lo }) : null;
     if (o.grass) {

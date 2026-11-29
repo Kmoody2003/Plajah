@@ -18,7 +18,7 @@ import { libraryTemplate, placeLibraryModel } from './libraryModels';
 import { isPlayFrom, type PlayFrom } from '../../../../services/gamestudio/playFrom';
 import * as THREE from 'three/webgpu';
 import type { LevelPath } from '../../../../services/gamestudio/schema';
-import { buildPathMesh, type GroundAt } from './pathMeshes';
+import { buildPathMesh, clearGrassAlong, type GroundAt } from './pathMeshes';
 
 export interface StudioLevel { exposure: number; far: number; level: GameLevel; names: Record<string, string>; libraryPieces: number; missingPieces: string[]; playFrom: PlayFrom | null }
 
@@ -29,6 +29,7 @@ export function addStudioPaths(group: THREE.Object3D, paths: LevelPath[], ground
   root.userData.noCollide = true;
   for (const t of paths) { try { root.add(buildPathMesh(t, groundAt)); } catch (err) { console.warn('[rift-studio] path', t.id, err); } }
   group.add(root);
+  clearGrassAlong(group, paths); // grass doesn't grow through a road
   return root.children.length;
 }
 

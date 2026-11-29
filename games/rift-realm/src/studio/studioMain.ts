@@ -23,7 +23,7 @@ import { isLibraryPrefab, libraryAssetId, libraryName } from '../../../../servic
 import { libraryTemplate, placeLibraryModel } from './libraryModels';
 import { startAbove, yawFacing } from '../../../../services/gamestudio/playFrom';
 import { insertPoint, movePoint, removePoint, PATH_DEFAULTS } from '../../../../services/gamestudio/paths';
-import { buildPathMesh, type GroundAt } from './pathMeshes';
+import { buildPathMesh, clearGrassAlong, type GroundAt } from './pathMeshes';
 import type { LevelPath, PathKind, Vec3 } from '../../../../services/gamestudio/schema';
 import { MAX_STROKE, clampBrush, dab, eraseIn, seeded, spotsOf, type ScatterBrush, type ScatterPoint } from '../../../../services/gamestudio/scatter';
 import type { Instance } from '../../../../services/gamestudio/schema';
@@ -278,23 +278,56 @@ async function boot() {
   const pathPoints = (t: LevelPath) => (pathOverride?.id === t.id ? pathOverride.points : t.points);
   const selectedPath = () => (project.paths ?? []).find(t => t.id === selected) ?? null;
   const disposeMesh = (m: THREE.Mesh) => { m.geometry.dispose(); (m.material as THREE.Material).dispose(); };
+  let grassKey = '';
   function syncPaths() {
     const want = new Map((project.paths ?? []).map(t => [t.id, t] as const));
+    // grass clears under paths; redo only when a path's line or width changed
+    const gk = JSON.stringify([...want.values()].map(t => [pathPoints(t), t.width, t.closed]));
+    if (gk !== grassKey) { grassKey = gk; clearGrassAlong(level.group, [...want.values()].map(t => ({ ...t, points: pathPoints(t) }))); }
     for (const [id, b] of pathBuilt) if (!want.has(id)) { pathsRoot.remove(b.mesh); disposeMesh(b.mesh); pathBuilt.delete(id); }
     for (const t of want.values()) {
       const pts = pathPoints(t);
-      const key = JSON.stringify([t.kind, pts, t.width, t.closed]);
+      const key = JSON.stringify([t.kind, pts, t.width, t.closed, t.id === selected]);
       const have = pathBuilt.get(t.id);
       if (have?.key === key) continue;
-      if (have) { pathsRoot.remove(have.mesh); disposeMesh(have.mesh); }
+      if (have) { pathsRoot.remove(have.mesh); disposeMesh(have.mesh); have.mesh.children.forEach(c => disposeMesh(c as THREE.Mesh)); }
       const mesh = buildPathMesh({ ...t, points: pts }, groundAtFn);
+      editorLook(mesh, t.kind, t.id === selected);
       pathsRoot.add(mesh);
       pathBuilt.set(t.id, { mesh, key });
     }
   }
+  /** In the World view a path must read from far above: no fog on the strip, and a bright line along it drawn
+   *  over everything (gold when selected), like the markers. Play shows the plain strip. */
+  function editorLook(mesh: THREE.Mesh, kind: PathKind, sel: boolean) {
+    (mesh.material as THREE.Material & { fog?: boolean }).fog = false;
+    // a solid stripe down the middle, drawn over everything (a 1 px line vanishes at overview distance)
+    const src = mesh.geometry.attributes.position as THREE.BufferAttribute;
+    const row = mesh.userData.row as number;
+    const n = src.count / row;
+    const pos = new Float32Array(n * 2 * 3);
+    for (let i = 0; i < n; i++) {
+      const L = i * row, R = i * row + row - 1;
+      const cx = (src.getX(L) + src.getX(R)) / 2, cy = (src.getY(L) + src.getY(R)) / 2 + 0.25, cz = (src.getZ(L) + src.getZ(R)) / 2;
+      const dx = src.getX(R) - src.getX(L), dz = src.getZ(R) - src.getZ(L);
+      const d = Math.hypot(dx, dz) || 1, h = Math.max(0.9, d * 0.09);
+      pos.set([cx - (dx / d) * h, cy, cz - (dz / d) * h, cx + (dx / d) * h, cy, cz + (dz / d) * h], i * 6);
+    }
+    const idx: number[] = [];
+    const segs = mesh.userData.closed ? n : n - 1;
+    for (let i = 0; i < segs; i++) { const a = i * 2, b = ((i + 1) % n) * 2; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    const c = new THREE.Color(sel ? 0xfbbf24 : PATH_DEFAULTS[kind].color).lerp(new THREE.Color(0xffffff), sel ? 0 : 0.4);
+    const stripe = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: sel ? 0.95 : 0.7, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide }));
+    stripe.renderOrder = 1000;
+    stripe.raycast = () => {}; // pick the strip itself, not its overlay
+    mesh.add(stripe);
+  }
   function pointHandles(points: Vec3[], into: THREE.Group, first: number) {
     points.forEach((q, i) => {
-      const h = new THREE.Mesh(handleGeo, mat(i === 0 ? first : 0xffffff, 0.95));
+      const h = new THREE.Mesh(handleGeo, new THREE.MeshBasicMaterial({ color: i === 0 ? first : 0xffffff, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false, fog: false }));
       h.position.set(q[0], q[1] + 0.35, q[2]);
       h.userData.handle = i;
       h.renderOrder = 1004;
@@ -307,7 +340,7 @@ async function boot() {
     if (t && !drawing) pointHandles(pathPoints(t), handles, 0x4ade80);
     for (const c of draftRoot.children.slice()) { draftRoot.remove(c); if ((c as THREE.Mesh).geometry && c.userData.pathId) disposeMesh(c as THREE.Mesh); }
     if (!drawing) return;
-    if (drawing.points.length >= 2) draftRoot.add(buildPathMesh({ id: 'draft', kind: drawing.kind, points: drawing.points, closed: false, width: PATH_DEFAULTS[drawing.kind].width }, groundAtFn));
+    if (drawing.points.length >= 2) { const dm = buildPathMesh({ id: 'draft', kind: drawing.kind, points: drawing.points, closed: false, width: PATH_DEFAULTS[drawing.kind].width }, groundAtFn); editorLook(dm, drawing.kind, true); draftRoot.add(dm); }
     pointHandles(drawing.points, draftRoot, 0x4ade80);
   }
 
@@ -638,6 +671,8 @@ async function boot() {
     }
     controls.update();
     level.update(dt, 0, 0);
+    // path points: about the same size on screen however far the camera is
+    for (const grp of [handles, draftRoot]) for (const h of grp.children) if (h.userData.handle !== undefined) h.scale.setScalar(Math.max(1, h.position.distanceTo(camera.position) * 0.03));
     const selGroup = selected ? built.get(selected)?.group : undefined;
     selBox.visible = !!selGroup;
     if (selGroup) selBox.box.setFromObject(selGroup);
@@ -660,7 +695,7 @@ async function boot() {
       acc = 0; frames = 0; ms = 0;
     }
   });
-  (window as any).riftStudio = { defaults: () => defaults, project: () => project, select, props: () => [...built.keys()], scene };
+  (window as any).riftStudio = { defaults: () => defaults, project: () => project, select, props: () => [...built.keys()], scene, camera };
 }
 
 boot().catch((err) => {
