@@ -130,6 +130,8 @@ export interface GameProject {
   rules: Rule[];
   /** The story this game is built from (Story Intelligence breakdown, plan §7a). Saved and versioned with the project. */
   story?: GameStory;
+  /** Set on a user's own copy of a user template (services/gamestudio/userTemplates.ts), e.g. "kith-kart". */
+  fromTemplate?: string;
   createdAt: number;
   updatedAt: number;
 }

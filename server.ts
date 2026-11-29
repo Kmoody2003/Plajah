@@ -134,6 +134,7 @@ import { telaPdfRouter } from './routes/telaPdf';
 import { createGamerRouter } from './routes/gamerNet';
 import { createGameTelemetryRouter } from './routes/gameTelemetry';
 import { createGameWorldsRouter } from './routes/gameWorlds';
+import { createUserCoursesRouter, restCourseStore } from './routes/userCourses';
 import { fsGetStrict as gwGet, fsList as gwList, fsQuery as gwQuery } from './services/firebaseAdminRest';
 import { liveGamerStore } from './services/gamerNet/liveStore';
 import { verifyIdToken as verifyGamerToken, verifyIdTokenDetailed, fsGetUser as gamerUserDoc } from './services/firebaseAdminRest';
@@ -15541,6 +15542,20 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
     },
     telemetryGet: (collection, id) => firestoreGetDeep(collection, id),
     products: async worldId => (await gwQuery('storeProducts', [{ field: 'worldId', value: worldId }], 200)).map(d => ({ ...d.data, id: d.id }) as any),
+  }));
+  // User-made courses (routes/userCourses.ts, services/gamestudio/userTemplates.ts): a user's own copy of the one user
+  // template (a Kith Kart course) published under their account and shown as user-made. First-party games can't be
+  // published; writes go through the service account into userGameCourses (no client rule allows it).
+  app.use('/api/games/user-courses', apiLimiter, express.json({ limit: '512kb' }), createUserCoursesRouter({
+    store: restCourseStore({ get: gwGet, set: fsSet, patch: fsPatch, query: gwQuery }),
+    auth: authMiddleware,
+    optionalAuth: async (req: any, _res, next) => {
+      const h = req.headers.authorization;
+      if (h?.startsWith('Bearer ')) { const v = await verifyFirebaseToken(h.slice(7)).catch(() => null); if (v) { req.uid = v.uid; req.isAnonymous = v.isAnonymous; req.email = v.email; req.emailVerified = v.emailVerified === true; } }
+      next();
+    },
+    isAdmin: isPlatformAdminReq,
+    ownerName: async uid => { const u = await gwGet(`users/${uid}`).catch(() => null); return typeof u?.displayName === 'string' ? u.displayName : undefined; },
   }));
   // Plajah Gamer Network: profiles, gamer ledger, matchmaking, refereed matches, leaderboards (routes/gamerNet.ts, docs/GAMER_NETWORK.md).
   const gamerRouter = createGamerRouter({

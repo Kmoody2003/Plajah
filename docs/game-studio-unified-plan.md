@@ -370,6 +370,53 @@ Not yet: the Studio's Worlds tab UI; calling `/sync/events` from Apex when an ou
 telemetry → world sync; legacy `merch` items with `worldId` on the shelf (only `storeProducts` today); the world
 page showing its shelf and the `games-live` timeline.
 
+## 7e. Who can change what: first-party lock, the Kith Kart copy, user-made courses (2026-11-29)
+
+Kenne's rule: only Plajah changes its own games. A user gets the ONE Kith Kart course as their own copy to learn on, and
+anything they publish from it is theirs and shows up as a user-made course.
+
+**First-party games are locked (checked 2026-11-29):**
+
+| What | Who can change it | Enforced by |
+|---|---|---|
+| Game code and play bundles (`games/*`, `public/games/*`) | Plajah, by a push to master | Git + deploy; static hosting serves them read-only |
+| Game Studio API: story, jobs, library, Forge, game-worlds | Verified platform admins | `authMiddleware` + `requireVerifiedAdmin` in `server.ts` (only `GET /api/gamestudio/access` is open, and it only answers yes/no) |
+| Studio library files (Plajah's characters, props, motion) | Verified platform admins | The same admin gate; user courses may not use library pieces |
+| First-party starters (Vesselbound, Lexicon) in the Studio | Admins only | `STARTERS[].firstParty` (UI); a user who imports a first-party project only edits their own copy, and the server refuses to publish it (`checkPublishable`) |
+| A Studio project save | Its owner only | `creativeProjects` rules: owner-only (a copy can't touch anyone else's project, or the game) |
+
+**The Kith Kart copy:** `copyUserTemplate()` in `services/gamestudio/userTemplates.ts` gives the user a deep copy with
+a new id, only the template course (`kith-circuit.crestfall`, Crestfall Gardens until Kenne picks another), marked
+`fromTemplate: 'kith-kart'`. It saves to the user's account like any creative project. The template itself is never
+written.
+
+**Publishing:** `routes/userCourses.ts` at `/api/games/user-courses`:
+
+    GET  /?game=kith-circuit   published user-made courses (cards)     public
+    GET  /mine                 my courses                               signed in
+    GET  /:id                  one course with its project, to play     public (owner/admin see unpublished)
+    POST /                     { project, title?, description? }        registered account (no guests)
+    POST /:id/unpublish        owner, or a platform admin (moderation)
+
+The owner always comes from the verified token, never the request body. Course ids are `{uid}__{projectId}`, so
+publishing again updates your own course and can never overwrite someone else's. `checkPublishable` refuses
+first-party runtimes, more than one level, any module but the template course, Studio library pieces, its own asset
+files, and anything over 400 KB. Every course is stored and shown with `userMade: true` and the maker's name. Storage:
+`userGameCourses/{id}` holds the card, and `…/body/project` holds the project as JSON. The service account writes it
+and no client rule allows it, so the rules file (over its size cap) doesn't grow.
+
+Tests: `npm run test:user-courses`.
+
+Not yet (needs phase H, the Kith Kart runtime and courses as data):
+- a `kith-circuit` entry in `RUNTIMES`;
+- the Kith Kart starter in the Studio, which calls `copyUserTemplate`;
+- a Publish button;
+- a "User-made courses" shelf in Kith Racing, which reads `GET /?game=kith-circuit` and plays a course from `GET /:id`.
+
+Users can't reach the template until the Studio opens beyond admins. Separately, the old arcade `games` collection lets
+any signed-in user create a doc without pinning `ownerId` to themselves. That isn't first-party game files, but tightening
+it adds rules bytes, so it waits for the rules split.
+
 ## 8. Decisions for Kenne
 
 1. **Pilot game:** Rift Realm (recommended) or Era Clash Chapter I.
