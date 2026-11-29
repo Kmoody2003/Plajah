@@ -119,7 +119,9 @@ export type StudioToGame =
   /** World: draw a new path of this kind by clicking points (null stops drawing). */
   | { source: typeof STUDIO_SOURCE; type: 'pathTool'; kind: 'trail' | 'road' | 'river' | 'track' | null }
   /** Scatter brush: with a piece armed, dragging paints copies of it; `erase` rubs pieces out. null = place one at a time. */
-  | { source: typeof STUDIO_SOURCE; type: 'brush'; brush: { radius: number; spacing: number; turn: boolean; sizeMin: number; sizeMax: number; erase?: boolean } | null };
+  | { source: typeof STUDIO_SOURCE; type: 'brush'; brush: { radius: number; spacing: number; turn: boolean; sizeMin: number; sizeMax: number; erase?: boolean } | null }
+  /** World: sculpt the ground by dragging (null stops sculpting). */
+  | { source: typeof STUDIO_SOURCE; type: 'sculpt'; brush: { tool: 'raise' | 'lower' | 'smooth' | 'flatten'; radius: number; strength: number } | null };
 
 export type GameToStudio =
   | { source: typeof GAME_SOURCE; type: 'ready'; defaults: LevelDefaults }
@@ -141,6 +143,8 @@ export type GameToStudio =
   | { source: typeof GAME_SOURCE; type: 'scattered'; prefab: string; points: Array<{ pos: [number, number, number]; yaw: number; scale: number }> }
   /** World: pieces rubbed out by one erase stroke. */
   | { source: typeof GAME_SOURCE; type: 'erased'; ids: string[] }
+  /** World: one sculpt stroke; new surface heights by grid point (null = back to the level's own ground). */
+  | { source: typeof GAME_SOURCE; type: 'sculpted'; tool: 'raise' | 'lower' | 'smooth' | 'flatten'; set: Record<string, number | null> }
   /** Play: a level rule fired (the rule player's play log). */
   | { source: typeof GAME_SOURCE; type: 'rule'; ruleId: string; sentence: string }
   /** Play: the level's rules ended it. `next` is the level a win goes on to. */

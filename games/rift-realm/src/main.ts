@@ -8,6 +8,7 @@ import { setSecondaryTier } from './secondary';
 import { moduleByParam } from './studio/levelModules';
 import { Objectives } from './objectives';
 import { addStudioPaths, applyStudioProject } from './studio/projectHook';
+import { addStudioTerrain } from './studio/sculptMesh';
 import { createRules } from './studio/rulesHost';
 import { createPost } from './post';
 import { DynamicResolution, EmptyInstanceSkip, HeavyMeshLod, capShadowMaps, cappedPixelRatio, intelShadows, isMobileClient, pickGfx } from './gfx';
@@ -169,6 +170,8 @@ async function boot() {
   const studioLook = await applyStudioProject(levelId, arena);
   if (studioLook) { camera.far = studioLook.far; camera.updateProjectionMatrix(); renderer.toneMappingExposure = studioLook.exposure; }
   await loading.stage('collision');
+  // hills sculpted in the Studio: solid ground, built before collision so the player walks on them
+  if (studioLook?.level.terrain) addStudioTerrain(arena.group, studioLook.level.terrain);
   const collision = new CollisionWorld(arena.group);
   collision.rebuild();
   // Studio paths (trails, roads, rivers, tracks) lie on the ground the collision knows; they don't collide themselves

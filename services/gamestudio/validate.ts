@@ -79,6 +79,15 @@ export function validateProject(input: unknown): Validation {
       if (typeof t?.closed !== 'boolean') err(`${tp}.closed`, 'Path must say whether it loops (closed).');
       if (t?.closed && Array.isArray(t.points) && t.points.length < 3) err(`${tp}.closed`, 'A loop needs at least three points.');
     });
+    if (l.terrain !== undefined) {
+      const t = l.terrain as any;
+      if (!isObj(t) || !(Number.isFinite(t.cell) && t.cell > 0)) err(`${at}.terrain.cell`, 'Sculpted ground needs a grid size above 0.');
+      if (!isObj(t?.heights)) err(`${at}.terrain.heights`, 'Sculpted ground needs heights.');
+      else {
+        const bad = Object.entries(t.heights).find(([k, v]) => !/^-?\d+,-?\d+$/.test(k) || !Number.isFinite(v as number));
+        if (bad) err(`${at}.terrain.heights`, `Bad sculpt point "${bad[0]}".`);
+      }
+    }
     (Array.isArray(l.instances) ? l.instances : []).forEach((n, j) => {
       const np = `${at}.instances[${j}]`;
       seen(`${np}.id`, n?.id);

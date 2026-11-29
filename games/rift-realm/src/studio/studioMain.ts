@@ -27,6 +27,8 @@ import { buildPathMesh, clearGrassAlong, type GroundAt } from './pathMeshes';
 import type { LevelPath, PathKind, Vec3 } from '../../../../services/gamestudio/schema';
 import { MAX_STROKE, clampBrush, dab, eraseIn, seeded, spotsOf, type ScatterBrush, type ScatterPoint } from '../../../../services/gamestudio/scatter';
 import type { Instance } from '../../../../services/gamestudio/schema';
+import { SculptStroke, clampSculpt, SCULPT_INFO, TERRAIN_CELL, type SculptBrush } from '../../../../services/gamestudio/sculpt';
+import { buildSculptMesh, groundMaterialAt, levelGround } from './sculptMesh';
 
 const params = new URLSearchParams(location.search);
 const mod = moduleByParam(params.get('level'));
@@ -75,9 +77,12 @@ async function boot() {
   let pickingStart = false;
   /** Scatter brush: with a piece armed, a drag paints copies of it; in erase mode a drag rubs pieces out. */
   let brush: ScatterBrush | null = null;
+  /** Terrain sculpt: dragging raises, lowers, smooths or flattens the ground. */
+  let sculpt: SculptBrush | null = null;
   /** Paths: a path being drawn click by click (Studio's path tool). */
   let drawing: { kind: PathKind; points: Vec3[] } | null = null;
-  const brushOn = () => !!brush && !pickingStart && !drawing && (brush.erase || !!armed);
+  const brushOn = () => !!brush && !pickingStart && !drawing && !sculpt && (brush.erase || !!armed);
+  const sculptOn = () => !!sculpt && !pickingStart && !drawing && !armed;
 
   // ── library pieces: models from the Studio's asset library, sent as bytes by the Studio ──
   const assets = new Map<string, { name: string; glb: ArrayBuffer }>();
@@ -104,11 +109,15 @@ async function boot() {
   propsRoot.name = 'studio-props';
   scene.add(propsRoot);
   const built = new Map<string, { group: THREE.Group; key: string }>();
+  // sculpted ground: the hills raised on the level's own ground (solid, so markers, props and paths sit on them)
+  const sculptRoot = new THREE.Group();
+  sculptRoot.name = 'studio-sculpt-root';
+  scene.add(sculptRoot);
   // collision = the arena plus the props, so markers and new props land on top of placed pieces.
   // CollisionWorld walks one root; this stand-in walks both without reparenting either.
   const world = new THREE.Object3D();
-  world.traverse = (cb) => { level.group.traverse(cb); propsRoot.traverse(cb); };
-  world.updateMatrixWorld = (force?: boolean) => { level.group.updateMatrixWorld(force); propsRoot.updateMatrixWorld(force); };
+  world.traverse = (cb) => { level.group.traverse(cb); propsRoot.traverse(cb); sculptRoot.traverse(cb); };
+  world.updateMatrixWorld = (force?: boolean) => { level.group.updateMatrixWorld(force); propsRoot.updateMatrixWorld(force); sculptRoot.updateMatrixWorld(force); };
   const collision = new CollisionWorld(world);
   const rebuildCollision = () => collision.rebuild();
   rebuildCollision();
@@ -344,6 +353,45 @@ async function boot() {
     pointHandles(drawing.points, draftRoot, 0x4ade80);
   }
 
+  // ── sculpted ground ──
+  let baseWorld: ReturnType<typeof levelGround> | null = null;
+  const baseCache = new Map<string, number | null>();
+  /** The level's own ground at a grid point (no pieces, paths or sculpt), cached: it never changes. */
+  const baseAt = (i: number, j: number, fromY: number): number | null => {
+    const k = `${i},${j}`;
+    if (baseCache.has(k)) return baseCache.get(k)!;
+    baseWorld ??= levelGround(level.group);
+    const c = project.terrain?.cell ?? TERRAIN_CELL;
+    const y = baseWorld.groundAt(i * c, j * c, fromY + 0.5, 80);
+    baseCache.set(k, y);
+    return y;
+  };
+  let sculptMat: THREE.Material | null = null;
+  let terrainShown: unknown = undefined;
+  /** While a stroke runs (and until the Studio sends the level back), the hills are drawn from these heights. */
+  let terrainOverride: Map<string, number> | null = null;
+  function showTerrain(heights: Map<string, number> | Record<string, number> | null) {
+    for (const c of sculptRoot.children.slice()) { sculptRoot.remove(c); (c as THREE.Mesh).geometry?.dispose(); }
+    const n = heights instanceof Map ? heights.size : heights ? Object.keys(heights).length : 0;
+    if (!heights || !n) return;
+    const cell = project.terrain?.cell ?? TERRAIN_CELL;
+    if (!sculptMat) {
+      const [k0, h0] = heights instanceof Map ? heights.entries().next().value! : Object.entries(heights)[0];
+      const [i0, j0] = k0.split(',').map(Number);
+      sculptMat = groundMaterialAt(level.group, i0 * cell, j0 * cell, h0 + 0.5);
+    }
+    const mesh = buildSculptMesh(heights, cell, baseAt, sculptMat);
+    if (mesh) { mesh.userData.collide = true; sculptRoot.add(mesh); }
+  }
+  /** Draw the level's sculpted ground if it changed; true if it did (collision then needs rebuilding). */
+  function syncTerrain(): boolean {
+    if (terrainOverride) return false;
+    if (project.terrain === terrainShown) return false;
+    terrainShown = project.terrain;
+    showTerrain(project.terrain?.heights ?? null);
+    return true;
+  }
+
   let hazard: THREE.Mesh | null = null;
   function redraw() {
     for (const c of gizmos.children.slice()) gizmos.remove(c);
@@ -360,12 +408,15 @@ async function boot() {
     renderer.toneMappingExposure = look.exposure ?? mod.look.exposure;
     camera.far = Math.max(look.far ?? mod.look.far, span * 4);
     camera.updateProjectionMatrix();
+    if (syncTerrain()) rebuildCollision();
     syncProps();
     syncPaths();
     drawPathEditing();
     const n = effectiveMarkers(project, defaults).length;
     const pathSel = selectedPath();
-    statusEl.textContent = drawing
+    statusEl.textContent = sculptOn()
+      ? `Sculpt · ${SCULPT_INFO[sculpt!.tool].name} · ${sculpt!.radius} m brush · drag on the ground (hold to keep going) · Esc stops a stroke`
+      : drawing
       ? `Drawing a ${PATH_DEFAULTS[drawing.kind].name.toLowerCase()} · ${drawing.points.length} point${drawing.points.length === 1 ? '' : 's'} · click to add · click the first point to close a loop · double-click or Enter to finish · Backspace takes the last back · Esc cancels`
       : pathSel
       ? `${pathSel.name ?? PATH_DEFAULTS[pathSel.kind].name} · drag a point to move it · Shift+click the line to add a point · Alt+click a point to take it out`
@@ -378,9 +429,10 @@ async function boot() {
       : armed
       ? `Click where the ${prefabById(armed)?.name ?? (isLibraryPrefab(armed) ? assets.get(libraryAssetId(armed)!)?.name : null) ?? 'piece'} goes · Esc to cancel`
       : `${defaults.name} · ${n} markers · ${project.instances.length} props · drag to move · right-drag to pan`;
-    renderer.domElement.style.cursor = armed || pickingStart || brushOn() || drawing ? 'crosshair' : '';
-    brushRing.visible = brushOn() && brushRing.userData.over === true;
-    if (brush) { brushRing.scale.set(brush.radius, 1, brush.radius); (brushRing.material as THREE.MeshBasicMaterial).color.set(brush.erase ? 0xef4444 : 0x38bdf8); }
+    renderer.domElement.style.cursor = armed || pickingStart || brushOn() || sculptOn() || drawing ? 'crosshair' : '';
+    brushRing.visible = (brushOn() || sculptOn()) && brushRing.userData.over === true;
+    if (sculptOn()) { brushRing.scale.set(sculpt!.radius, 1, sculpt!.radius); (brushRing.material as THREE.MeshBasicMaterial).color.set(SCULPT_RING[sculpt!.tool]); }
+    else if (brush) { brushRing.scale.set(brush.radius, 1, brush.radius); (brushRing.material as THREE.MeshBasicMaterial).color.set(brush.erase ? 0xef4444 : 0x38bdf8); }
   }
   redraw();
 
@@ -406,7 +458,7 @@ async function boot() {
   };
   /** Where the cursor ray meets the world (arena or a placed prop). */
   const groundPoint = (): THREE.Vector3 | null => {
-    const hits = ray.intersectObjects([level.group, propsRoot], true).filter(h => (h.object as THREE.Mesh).isMesh && h.object.visible !== false);
+    const hits = ray.intersectObjects([level.group, propsRoot, sculptRoot], true).filter(h => (h.object as THREE.Mesh).isMesh && h.object.visible !== false);
     return hits[0]?.point ?? null;
   };
   const pickHandle = (): number | null => {
@@ -438,6 +490,7 @@ async function boot() {
     if (e.button !== 0) return;
     downAt = new THREE.Vector2(e.clientX, e.clientY);
     if (drawing) return; // drawing a path: clicks add points
+    if (sculptOn()) { setNdc(e); startSculpt(e); return; }
     if (brushOn()) { setNdc(e); startStroke(e); return; }
     if (armed || pickingStart || (gizmo as any).axis) return;
     setNdc(e);
@@ -462,6 +515,7 @@ async function boot() {
     select(id);
   });
   renderer.domElement.addEventListener('pointermove', (e) => {
+    if (sculptOn()) { setNdc(e); moveSculpt(); return; }
     if (brushOn()) { setNdc(e); moveBrush(e); return; }
     if (handleDrag) {
       setNdc(e);
@@ -489,6 +543,7 @@ async function boot() {
     else post({ type: 'move', markerId: drag.id, pos });
   });
   const end = (e: PointerEvent) => {
+    if (sStroke) { endSculpt(e); return; }
     if (stroke) { endStroke(e); return; }
     if (handleDrag) {
       const h = handleDrag;
@@ -530,7 +585,7 @@ async function boot() {
       post({ type: 'playFrom', pos: startAbove([p.x, p.y, p.z]), yaw: yawFacing(d.x, d.z) });
       return;
     }
-    if (brushOn()) return; // the stroke already did it
+    if (brushOn() || sculptOn()) return; // the stroke already did it
     if (armed) {
       const p = groundPoint();
       if (p) post({ type: 'placed', prefab: armed, pos: [round(p.x), round(p.y), round(p.z)] });
@@ -556,6 +611,7 @@ async function boot() {
       if (e.key === 'Enter') { if (drawing.points.length >= 2) finishDrawing(false); return; }
       if (e.key === 'Backspace') { drawing.points.pop(); redraw(); return; }
     }
+    if (e.key === 'Escape' && sStroke) cancelSculpt();
     if (e.key === 'Escape' && stroke) cancelStroke();
     if (e.key === 'Escape' && pickingStart) { pickingStart = false; redraw(); }
     if (e.key === 'Escape' && armed) { armed = null; redraw(); post({ type: 'select', id: selected }); }
@@ -628,12 +684,60 @@ async function boot() {
   }
   renderer.domElement.addEventListener('pointerleave', () => placeRing(null));
 
+  // ── sculpt strokes: dabs while the cursor moves, and on a timer while it is held still ──
+  let sStroke: { s: SculptStroke; tool: SculptBrush['tool']; at: THREE.Vector3 | null; last: THREE.Vector3 | null; timer: number; pointerId: number } | null = null;
+  function sculptDab(p: THREE.Vector3) {
+    if (!sStroke) return;
+    sStroke.last = p.clone();
+    if (sStroke.s.dab(p.x, p.z, p.y).length) { terrainOverride = sStroke.s.heights; showTerrain(sStroke.s.heights); }
+    statusEl.textContent = `${SCULPT_INFO[sStroke.tool].name} · ${sStroke.s.touched.size} m² changed in this stroke`;
+  }
+  function startSculpt(e: PointerEvent) {
+    const p = groundPoint();
+    placeRing(p);
+    if (!p || !sculpt) return;
+    sStroke = { s: new SculptStroke(project.terrain, sculpt, baseAt), tool: sculpt.tool, at: p.clone(), last: null, timer: 0, pointerId: e.pointerId };
+    controls.enabled = false;
+    try { renderer.domElement.setPointerCapture(e.pointerId); } catch { /* no live pointer */ }
+    sculptDab(p);
+    // holding still keeps raising (or lowering) where the cursor is
+    sStroke.timer = window.setInterval(() => { if (sStroke?.at && sStroke.tool !== 'flatten') sculptDab(sStroke.at); }, 80);
+  }
+  function moveSculpt() {
+    const p = groundPoint();
+    placeRing(p);
+    if (!sStroke || !p || !sculpt) return;
+    sStroke.at = p.clone();
+    if (!sStroke.last || Math.hypot(sStroke.last.x - p.x, sStroke.last.z - p.z) >= Math.max(0.5, sculpt.radius * 0.25)) sculptDab(p);
+  }
+  function endSculpt(e: PointerEvent) {
+    const st = sStroke!;
+    sStroke = null;
+    clearInterval(st.timer);
+    controls.enabled = true;
+    try { renderer.domElement.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    const set = st.s.changes();
+    if (Object.keys(set).length) {
+      post({ type: 'sculpted', tool: st.tool, set });
+      // keep showing the stroke until the Studio sends the level back; put it back if it never does
+      setTimeout(() => { if (terrainOverride === st.s.heights) { terrainOverride = null; terrainShown = undefined; redraw(); } }, 1500);
+    } else { terrainOverride = null; terrainShown = undefined; }
+    redraw();
+  }
+  function cancelSculpt() {
+    if (!sStroke) return;
+    clearInterval(sStroke.timer);
+    try { renderer.domElement.releasePointerCapture(sStroke.pointerId); } catch { /* already released */ }
+    sStroke = null; controls.enabled = true;
+    terrainOverride = null; terrainShown = undefined; redraw();
+  }
+
   // ── studio messages ──
   let flyTo: THREE.Vector3 | null = null;
   window.addEventListener('message', (e) => {
     if (!isStudioMessage(e.data)) return;
     const msg = e.data;
-    if (msg.type === 'level') { project = msg.level; pathOverride = null; if (!drag && !(gizmo as any).dragging) redraw(); }
+    if (msg.type === 'level') { project = msg.level; pathOverride = null; if (!sStroke) terrainOverride = null; if (!drag && !(gizmo as any).dragging) redraw(); }
     else if (msg.type === 'select') { selected = msg.id; redraw(); }
     else if (msg.type === 'frame') {
       const m = effectiveMarkers(project, defaults).find(x => x.id === msg.id);
@@ -645,6 +749,12 @@ async function boot() {
     else if (msg.type === 'arm') { armed = msg.prefab && (prefabById(msg.prefab) || (isLibraryPrefab(msg.prefab) && assets.has(libraryAssetId(msg.prefab)!))) ? msg.prefab : null; if (!brushOn() && stroke) cancelStroke(); redraw(); }
     else if (msg.type === 'tool') { tool = msg.tool; applyTool(); }
     else if (msg.type === 'pathTool') { drawing = msg.kind ? { kind: msg.kind, points: [] } : null; if (drawing) { armed = null; pickingStart = false; if (stroke) cancelStroke(); } redraw(); }
+    else if (msg.type === 'sculpt') {
+      sculpt = msg.brush ? clampSculpt(msg.brush) : null;
+      if (sculpt) { armed = null; pickingStart = false; drawing = null; if (stroke) cancelStroke(); setTimeout(() => { baseWorld ??= levelGround(level.group); }, 50); } // the ground lookup takes a moment: build it now, not mid-stroke
+      else cancelSculpt();
+      redraw();
+    }
     else if (msg.type === 'brush') { brush = msg.brush ? clampBrush(msg.brush) : null; if (!brushOn() && stroke) cancelStroke(); redraw(); }
     else if (msg.type === 'pickStart') { pickingStart = msg.on; if (pickingStart) armed = null; redraw(); }
     else if (msg.type === 'asset') { if (!assets.has(msg.assetId)) { assets.set(msg.assetId, { name: msg.name, glb: msg.glb }); syncProps(); } }
@@ -697,6 +807,8 @@ async function boot() {
   });
   (window as any).riftStudio = { defaults: () => defaults, project: () => project, select, props: () => [...built.keys()], scene, camera };
 }
+
+const SCULPT_RING: Record<SculptBrush['tool'], number> = { raise: 0x4ade80, lower: 0xf97316, smooth: 0x38bdf8, flatten: 0xfacc15 };
 
 boot().catch((err) => {
   console.error('[rift-studio]', err);

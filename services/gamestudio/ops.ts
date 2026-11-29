@@ -25,6 +25,8 @@ export type Op =
   | { op: 'removeZone'; levelId: string; zoneId: string }
   | { op: 'putPath'; levelId: string; path: LevelPath }
   | { op: 'removePath'; levelId: string; pathId: string }
+  /** Sculpted ground: new surface heights by grid point; null puts a point back to the level's own ground. */
+  | { op: 'sculpt'; levelId: string; set: Record<string, number | null>; label?: string }
   | { op: 'putInstance'; levelId: string; instance: Instance }
   | { op: 'removeInstance'; levelId: string; instanceId: string }
   | { op: 'putRule'; levelId: string; rule: Rule }
@@ -155,6 +157,18 @@ export function applyOp(p: GameProject, o: Op): Applied {
       if (!t) throw new OpError(`No path "${o.pathId}".`);
       return { project: withLevel(p, o.levelId, x => ({ ...x, paths: (x.paths ?? []).filter(y => y.id !== o.pathId) })), inverse: { op: 'putPath', levelId: o.levelId, path: t } };
     }
+    case 'sculpt': {
+      const [l] = levelOf(p, o.levelId);
+      const was = l.terrain?.heights ?? {};
+      const heights = { ...was };
+      const back: Record<string, number | null> = {};
+      for (const [k, v] of Object.entries(o.set)) {
+        back[k] = k in was ? was[k] : null;
+        if (v === null) delete heights[k]; else heights[k] = v;
+      }
+      const terrain = Object.keys(heights).length ? { cell: l.terrain?.cell ?? 1, heights } : undefined;
+      return { project: withLevel(p, o.levelId, x => ({ ...x, terrain })), inverse: { op: 'sculpt', levelId: o.levelId, set: back, label: o.label } };
+    }
     case 'putInstance': {
       const [l] = levelOf(p, o.levelId);
       const [instances, prev] = put(l.instances, o.instance);
@@ -255,6 +269,7 @@ export function describeOp(p: GameProject, o: Op): string {
       return `${name}${where}: ${bits.join(', ') || 'changed'}`;
     }
     case 'removePath': { const t = lv?.paths?.find(x => x.id === o.pathId); return `Removed ${t ? (t.name ?? PATH_WORD[t.kind]).toLowerCase() : o.pathId}${where}`; }
+    case 'sculpt': return o.label ? `${o.label}${where}` : `Sculpted the ground${where}`;
     case 'putInstance': return describeInstance(lv?.instances.find(n => n.id === o.instance.id), o.instance, where);
     case 'removeInstance': { const n = lv?.instances.find(x => x.id === o.instanceId); return `Removed ${n ? prefabName(n.prefab) : o.instanceId}${where}`; }
     case 'putRule': return `Rule${where}: ${ruleSentence(o.rule)}`;

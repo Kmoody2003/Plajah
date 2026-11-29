@@ -104,7 +104,17 @@ export interface GameLevel {
   rules: Rule[];
   /** Trails, roads, rivers and tracks drawn in the World view (optional: older projects have none). */
   paths?: LevelPath[];
+  /** Ground sculpted in the World view: hills and mounds raised on the level's own ground. */
+  terrain?: LevelTerrain;
 }
+
+/**
+ * Sculpted ground. A grid of points `cell` metres apart from the world origin; `heights` holds the height of the
+ * sculpted surface at each point that rises above the level's own ground (key "i,j" = x i·cell, z j·cell).
+ * Points not listed are the level's ground as built. Absolute heights, so Play finds the ground under each point
+ * by searching down from it.
+ */
+export interface LevelTerrain { cell: number; heights: Record<string, number> }
 
 export interface AssetRef {
   id: string;

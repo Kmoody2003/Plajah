@@ -29,6 +29,7 @@ import { LogicRoom } from './LogicRoom';
 import type { PlayFrom } from '../../services/gamestudio/playFrom';
 import { PATH_DEFAULTS, clampWidth, newPath, pathSummary, reversePath } from '../../services/gamestudio/paths';
 import { PATH_KINDS, type LevelPath, type PathKind } from '../../services/gamestudio/schema';
+import { DEFAULT_SCULPT, SCULPT_INFO, SCULPT_TOOLS, clampSculpt, clearSculptOp, sculptOp, terrainSummary, type SculptTool } from '../../services/gamestudio/sculpt';
 import { DEFAULT_BRUSH, MAX_STROKE, clampBrush, eraseOp, scatterOp, type ScatterBrush } from '../../services/gamestudio/scatter';
 import { clampScale, isLibraryPrefab, libraryAssetId, libraryAssetsIn, libraryInstance, libraryName, libraryPrefab } from '../../services/gamestudio/libraryPieces';
 import { assetBytes, listAssets } from '../../services/gamestudio/library/client';
@@ -111,6 +112,10 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   const [placeMode, setPlaceMode] = useState<'one' | 'scatter' | 'erase'>('one');
   /** Drawing a new path of this kind in the view (click points). */
   const [pathTool, setPathTool] = useState<PathKind | null>(null);
+  /** Sculpting the ground in the view with this tool (drag). */
+  const [sculptTool, setSculptTool] = useState<SculptTool | null>(null);
+  const [sculptSettings, setSculptSettings] = useState({ radius: DEFAULT_SCULPT.radius, strength: DEFAULT_SCULPT.strength });
+  const sculptBrush = useMemo(() => sculptTool ? clampSculpt({ tool: sculptTool, ...sculptSettings }) : null, [sculptTool, sculptSettings]);
   const [brushSettings, setBrushSettings] = useState<ScatterBrush>(DEFAULT_BRUSH);
   const brush = useMemo(() => placeMode === 'one' ? null : clampBrush({ ...brushSettings, erase: placeMode === 'erase' }), [placeMode, brushSettings]);
   const [defaults, setDefaults] = useState<Record<string, LevelDefaults>>({});
@@ -159,12 +164,14 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   useEffect(() => { send({ type: 'level', level: lvl, names, playFrom: fromHere }); }, [lvl, names, send, fromHere]);
   useEffect(() => { if (mode === 'edit') send({ type: 'pickStart', on: pickingStart }); }, [pickingStart, mode, send]);
   const startPlayFromHere = () => { setRoom('world'); setMode('edit'); setPickingStart(true); };
-  useEffect(() => { setPathTool(null); setPlaceMode('one'); setSelected(null); setArmed(null); setStats(null); setPlayHooked(null); setFrameReady(false); setPlayLog([]); setPlayEnd(null); }, [levelId, mode, run]);
-  useEffect(() => { send({ type: 'arm', prefab: armed }); if (armed) setPathTool(null); }, [armed, send]);
+  useEffect(() => { setSculptTool(null); setPathTool(null); setPlaceMode('one'); setSelected(null); setArmed(null); setStats(null); setPlayHooked(null); setFrameReady(false); setPlayLog([]); setPlayEnd(null); }, [levelId, mode, run]);
+  useEffect(() => { send({ type: 'arm', prefab: armed }); if (armed) { setPathTool(null); setSculptTool(null); } }, [armed, send]);
   useEffect(() => { send({ type: 'tool', tool }); }, [tool, send]);
   useEffect(() => { send({ type: 'brush', brush }); }, [brush, send]);
   useEffect(() => { send({ type: 'pathTool', kind: mode === 'edit' ? pathTool : null }); }, [pathTool, mode, send]);
-  const drawPath = (k: PathKind) => { setRoom('world'); setPickingStart(false); setArmed(null); setPlaceMode('one'); setPathTool(t => t === k ? null : k); };
+  const drawPath = (k: PathKind) => { setRoom('world'); setPickingStart(false); setArmed(null); setPlaceMode('one'); setSculptTool(null); setPathTool(t => t === k ? null : k); };
+  useEffect(() => { send({ type: 'sculpt', brush: mode === 'edit' ? sculptBrush : null }); }, [sculptBrush, mode, send]);
+  const pickSculpt = (t: SculptTool) => { setRoom('world'); setPickingStart(false); setArmed(null); setPlaceMode('one'); setPathTool(null); setSculptTool(x => x === t ? null : t); };
 
   const apply = useCallback((op: Op) => {
     try { history.apply(op); setNotice(null); return true; }
@@ -256,6 +263,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
         send({ type: 'tool', tool });
         send({ type: 'brush', brush });
         send({ type: 'pathTool', kind: mode === 'edit' ? pathTool : null });
+        send({ type: 'sculpt', brush: mode === 'edit' ? sculptBrush : null });
       } else if (msg.type === 'select') setSelected(msg.id);
       else if (msg.type === 'move') {
         const m = effectiveMarkers(lvl, def).find(x => x.id === msg.markerId);
@@ -277,6 +285,9 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       } else if (msg.type === 'pathEdit') {
         const t = (history.project.levels.find(l => l.id === lvl.id)!.paths ?? []).find(x => x.id === msg.pathId);
         if (t && msg.points.length >= 2) apply({ op: 'putPath', levelId: lvl.id, path: { ...t, points: msg.points, closed: t.closed && msg.points.length >= 3 } });
+      } else if (msg.type === 'sculpted') {
+        const op = sculptOp(history.project.levels.find(l => l.id === lvl.id)!, msg.set, msg.tool);
+        if (op) apply(op);
       } else if (msg.type === 'scattered') {
         const cur = history.project.levels.find(l => l.id === lvl.id)!;
         const libId = libraryAssetId(msg.prefab);
@@ -300,7 +311,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
     };
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
-  }, [apply, armed, brush, pathTool, def, editInstance, editMarker, history, libProps, lvl, mode, names, pickingStart, playFrom, send, takenIds, tool]);
+  }, [apply, armed, brush, pathTool, sculptBrush, def, editInstance, editMarker, history, libProps, lvl, mode, names, pickingStart, playFrom, send, takenIds, tool]);
 
   // Play: a game build without the project hook never says ready; say so instead of pretending.
   useEffect(() => {
@@ -320,7 +331,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       else if (ctrl && key === 'y') { e.preventDefault(); history.redo(); }
       else if (ctrl && key === 'd' && selInst) { e.preventDefault(); duplicate(selInst); }
       else if ((key === 'delete' || key === 'backspace') && selected) { e.preventDefault(); remove(selected); }
-      else if (key === 'escape') { if (pathTool) setPathTool(null); else if (pickingStart) setPickingStart(false); else if (placeMode === 'erase') setPlaceMode('one'); else if (armed) setArmed(null); else setSelected(null); }
+      else if (key === 'escape') { if (sculptTool) setSculptTool(null); else if (pathTool) setPathTool(null); else if (pickingStart) setPickingStart(false); else if (placeMode === 'erase') setPlaceMode('one'); else if (armed) setArmed(null); else setSelected(null); }
       else if (!ctrl && key === 'b') { setLeft('props'); setPlaceMode(m => m === 'scatter' ? 'one' : 'scatter'); }
       else if (!ctrl && key === 'x') { setLeft('props'); setPlaceMode(m => m === 'erase' ? 'one' : 'erase'); }
       else if (!ctrl && key === 'p' && e.shiftKey) startPlayFromHere();
@@ -331,7 +342,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, [armed, duplicate, history, pathTool, placeMode, remove, selInst, selected]);
+  }, [armed, duplicate, history, pathTool, placeMode, remove, selInst, selected, sculptTool]);
 
   const pick = (id: string | null) => { setSelected(id); if (id) send({ type: 'frame', id }); else send({ type: 'select', id: null }); };
 
@@ -454,6 +465,25 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
           })}
           {hazard && <div className="px-1 text-[12px]" style={{ color: C.dim }}>Hazard floor at {hazard.y} m</div>}
         </div> : <div className="flex-1 overflow-auto px-2 pb-2" data-testid="gs-palette">
+          <section className="mb-3" data-testid="gs-sculpt">
+            <div className="text-[11px] font-bold tracking-[.14em] uppercase px-1 pb-1" style={{ color: C.dim }}>Sculpt ground</div>
+            <div className="grid grid-cols-4 gap-1">{SCULPT_TOOLS.map(t => <button key={t} onClick={() => pickSculpt(t)} title={SCULPT_INFO[t].blurb} className="h-8 rounded-lg text-[12px] font-semibold" style={{ background: sculptTool === t ? 'rgba(74,222,128,.16)' : 'rgba(255,255,255,.03)', border: `1px solid ${sculptTool === t ? SCULPT_DOT[t] : C.line}` }} aria-pressed={sculptTool === t} data-testid={`gs-sculpt-${t}`}>{SCULPT_INFO[t].name}</button>)}</div>
+            {sculptTool && <div className="mt-1 pb-1">
+              <label className="block px-1 mt-1.5 text-[11.5px]" style={{ color: C.dim }}>
+                <span className="flex justify-between"><span>Brush size</span><span style={{ color: C.text }}>{sculptSettings.radius} m</span></span>
+                <input type="range" min={1} max={40} step={0.5} value={sculptSettings.radius} onChange={e => setSculptSettings(x => ({ ...x, radius: Number(e.target.value) }))} className="w-full" data-testid="gs-sculpt-radius"/>
+              </label>
+              <label className="block px-1 mt-1.5 text-[11.5px]" style={{ color: C.dim }}>
+                <span className="flex justify-between"><span>Strength</span><span style={{ color: C.text }}>{Math.round(sculptSettings.strength * 100)}%</span></span>
+                <input type="range" min={0.05} max={1} step={0.05} value={sculptSettings.strength} onChange={e => setSculptSettings(x => ({ ...x, strength: Number(e.target.value) }))} className="w-full" data-testid="gs-sculpt-strength"/>
+              </label>
+              <p className="px-1 pt-1 text-[11.5px] leading-snug" style={{ color: C.text }}>{SCULPT_INFO[sculptTool].blurb} Drag on the ground; hold still to keep going. Each stroke is one undo step.</p>
+            </div>}
+            <div className="flex items-center gap-2 px-1 pt-1 text-[11px]" style={{ color: C.dim }}>
+              <span className="flex-1" data-testid="gs-sculpt-summary">{terrainSummary(lvl.terrain)}</span>
+              {lvl.terrain && <button className="underline" onClick={() => { const op = clearSculptOp(lvl); if (op) apply(op); }} data-testid="gs-sculpt-clear">Clear</button>}
+            </div>
+          </section>
           <section className="mb-3" data-testid="gs-draw-path">
             <div className="text-[11px] font-bold tracking-[.14em] uppercase px-1 pb-1" style={{ color: C.dim }}>Draw a path</div>
             <div className="grid grid-cols-2 gap-1">{PATH_KINDS.map(k => <button key={k} onClick={() => drawPath(k)} title={PATH_DEFAULTS[k].blurb} className="h-8 rounded-lg text-[12px] font-semibold flex items-center justify-center gap-1.5" style={{ background: pathTool === k ? 'rgba(56,189,248,.18)' : 'rgba(255,255,255,.03)', border: `1px solid ${pathTool === k ? C.accent : C.line}` }} data-testid={`gs-draw-${k}`}><span className="w-2.5 h-2.5 rounded-sm" style={{ background: `#${PATH_DEFAULTS[k].color.toString(16).padStart(6, '0')}` }}/>{PATH_DEFAULTS[k].name}</button>)}</div>
@@ -491,6 +521,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
             <div className="mt-1 text-[12px]" style={{ color: C.dim }}>The first open takes a little while; after that it is quick.</div>
           </div>
         </div>}
+        {mode === 'edit' && sculptTool && <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-2 rounded-lg text-[12.5px] flex items-center gap-2" style={{ background: 'rgba(8,25,38,.94)', border: `1px solid ${SCULPT_DOT[sculptTool]}` }} data-testid="gs-sculpting">Sculpting · {SCULPT_INFO[sculptTool].name}: drag on the ground.<button onClick={() => setSculptTool(null)} className="underline" style={{ color: C.dim }}>Done</button></div>}
         {mode === 'edit' && pathTool && <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-2 rounded-lg text-[12.5px] flex items-center gap-2" style={{ background: 'rgba(8,25,38,.94)', border: `1px solid ${C.accent}` }} data-testid="gs-drawing-path"><Spline size={13} style={{ color: C.accent }}/>Drawing a {PATH_DEFAULTS[pathTool].name.toLowerCase()}: click to lay points, double-click to finish.<button onClick={() => setPathTool(null)} className="underline" style={{ color: C.dim }}>Cancel</button></div>}
         {mode === 'edit' && pickingStart && <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-2 rounded-lg text-[12.5px] flex items-center gap-2" style={{ background: 'rgba(8,25,38,.94)', border: `1px solid ${C.accent}` }} data-testid="gs-picking-start"><MapPin size={13} style={{ color: C.accent }}/>Click where Play should start. You’ll face the way the camera looks.<button onClick={() => setPickingStart(false)} className="underline" style={{ color: C.dim }}>Cancel</button></div>}
         {mode === 'play' && playFrom && <div className="absolute top-3 right-3 px-3 py-1.5 rounded-lg text-[12px] flex items-center gap-2" style={{ background: 'rgba(10,9,16,.85)', border: `1px solid ${C.line}` }} data-testid="gs-from-here-chip"><MapPin size={12} style={{ color: C.accent }}/>Started from your spot<button onClick={() => { setPlayFrom(null); setRun(r => r + 1); }} className="underline" style={{ color: C.dim }}>Use the level’s start</button></div>}
@@ -569,6 +600,8 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
 }
 
 /** Pieces palette: place one at a time, scatter with a brush (B), or rub out (X); the brush's size and spacing. */
+const SCULPT_DOT: Record<SculptTool, string> = { raise: '#4ade80', lower: '#f97316', smooth: '#38bdf8', flatten: '#facc15' };
+
 function BrushPanel({ mode, setMode, brush, setBrush, library }: { mode: 'one' | 'scatter' | 'erase'; setMode: (m: 'one' | 'scatter' | 'erase') => void; brush: ScatterBrush; setBrush: (b: ScatterBrush) => void; library: boolean }) {
   const modes = [['one', 'Place', 'Click to place one'], ['scatter', 'Scatter', 'Drag to paint many (B)'], ['erase', 'Erase', 'Drag to rub out (X)']] as const;
   const slider = (label: string, key: 'radius' | 'spacing', min: number, max: number, step: number) => <label className="block px-1 mt-1.5 text-[11.5px]" style={{ color: C.dim }}>

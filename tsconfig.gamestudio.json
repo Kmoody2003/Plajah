@@ -38,6 +38,8 @@
     "services/gamestudio/scatter.ts",
     "tests/gameStudioScatter.test.ts",
     "services/gamestudio/paths.ts",
-    "tests/gameStudioPaths.test.ts"
+    "tests/gameStudioPaths.test.ts",
+    "services/gamestudio/sculpt.ts",
+    "tests/gameStudioSculpt.test.ts"
   ]
 }
