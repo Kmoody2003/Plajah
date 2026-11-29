@@ -317,6 +317,59 @@ Not yet: an edit-mode World view (Lexicon's `studio.html` equivalent, marker dra
 word bank as project data instead of `games/lexicon/src/content.ts`, art pass (Character Forge villagers and
 Scribe, Plajah Terrain, vegetation kit; today's art is primitives), recorded audio, touch controls.
 
+## 7d. Games and Plajah Worlds: the two-way link (phase I, 2026-11-28)
+
+Kenne's rule: games link natively and in both directions with Plajah Worlds. A world is where a universe's
+characters, places, lore and history live; games write into it and read from it. Nothing links them before this.
+
+**Games → Worlds.** `services/gameWorldBridge.ts` turns game data into world entries, all tagged
+`sourceApp: 'GAME'` (new `WorldSourceApp` value) with a stable `sourceRefId`, the same World Hub tagging Lorea,
+Fabula and Story Intelligence use:
+
+| Game data | World entry |
+|---|---|
+| Studio story cast / places / items (`GameStory`) | Characters / LOCATION lore / ITEM lore |
+| Studio story levels, in play order | Events on the game's campaign timeline (`game-<id>`, year = order) |
+| Telemetry rollups (`lvl.*.done`, `boss_down`, chapter wins, campaign steps) | Milestones on the world's **Live in the games** timeline (`games-live`), counts and first dates only |
+| Gamer-ledger achievements and live games | Aggregate milestones on `games-live`, no player ids |
+| In-game world events (Chora Fest openings, seasons, store drops) | `games-live` events, placed at a site when given one |
+| Apex Chora Fest sites (`festival.json`) | LOCATION lore with game coordinates |
+| Store products with `worldId` | ITEM lore tagged `store` + the world's shelf (`worldShelf`) |
+
+**Worlds → Studio.** `worldToStudioKit()` reads a world and hands the Studio: cast (`StoryCast.worldRef`), places
+(`StoryPlace.worldRef`), items, **Character Forge seeds** (the world's own description + reference images, never an
+invented one), **level briefs** (locations), **prop briefs** (lore items), and **campaign beats** (timeline events,
+with a suggested beat). `applyKitToStory()` merges a kit into a Game Story by `worldRef`, so pulling again refreshes
+names instead of adding copies. Play history (`games-live`) never comes back as story, and a game can ask not to be
+handed its own entries back. The Studio's Worlds tab calls these; no Studio UI is in this change.
+
+**Rules.** Safe to re-run: entries match on (GAME, sourceRefId) and new ones are created at deterministic ids.
+Everything new is private (`isPublished: false`); `publishGameEntries` publishes a game's entries and keeps
+**draft-canon** ones private unless asked. Text its source calls a placeholder or "(proposed)" is tagged
+`draft-canon`; canon that names an open question stays canon. A discarded (merged) entry is never rewritten,
+an empty game field never blanks the world's text, and a failed list read aborts the sync. Kenne owns the Legend
+of Elohim canon: the bridge and the seed import only what is written.
+
+**Admin routes** (`routes/gameWorlds.ts`, mounted at `/api/admin/game-worlds`, `authMiddleware` +
+`requireVerifiedAdmin`): `GET /games`, `GET /worlds/:id/studio-kit?game=`, `GET /worlds/:id/shelf`,
+`POST /worlds/:id/sync/story|telemetry|events|store`, `POST /worlds/:id/publish`. Writes use the service account
+(`services/firebaseAdminRest.ts`), so `firestore.rules` does not grow.
+
+**The official world.** `data/officialWorlds.ts` fixes `legend-of-elohim`; the games catalog now carries
+`worldId` on Vesselbound, Era Clash 3D, Ravencrest, Apex and Firstlight. `scripts/seedElohimWorld.ts` builds the
+world from the repo (Vesselbound §0 canon and campaign chapters, The Falling Petal, the Ravencrest campaign draft,
+Chora Fest sites, catalog prose). Only Vesselbound §0 goes in as canon; the rest is draft canon, and Apex and
+Firstlight are marked "place in the canon not decided yet". Dry run by default:
+
+    npx tsx scripts/seedElohimWorld.ts                       # counts + drafts, writes nothing
+    npx tsx scripts/seedElohimWorld.ts --write --owner <uid> [--database <dbId>]
+
+Tests: `npm run test:game-worlds`.
+
+Not yet: the Studio's Worlds tab UI; calling `/sync/events` from Apex when an outpost opens; a scheduled
+telemetry → world sync; legacy `merch` items with `worldId` on the shelf (only `storeProducts` today); the world
+page showing its shelf and the `games-live` timeline.
+
 ## 8. Decisions for Kenne
 
 1. **Pilot game:** Rift Realm (recommended) or Era Clash Chapter I.

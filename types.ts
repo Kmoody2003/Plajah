@@ -995,7 +995,8 @@ export interface WorldBackgroundConfig {
 // Which Plajah tool a world entry originated from. Worlds is the shared hub:
 // Lorea (books + scripts), FABULA, and the Worlds editor all read/write entries
 // tagged with their source so data flows freely between them.
-export type WorldSourceApp = 'WORLD' | 'LOREA_BOOK' | 'LOREA_SCRIPT' | 'FABULA' | 'STORY_INTEL';
+// 'GAME' = a first-party game or Game Studio (services/gameWorldBridge.ts).
+export type WorldSourceApp = 'WORLD' | 'LOREA_BOOK' | 'LOREA_SCRIPT' | 'FABULA' | 'STORY_INTEL' | 'GAME';
 
 export interface IPWorld {
   id: string;
@@ -1187,10 +1188,14 @@ export interface TimelineEvent {
   clips?: string[];
   locationRef?: string;        // LoreEntry ID of the location
   significance?: 'MINOR' | 'MAJOR' | 'PIVOTAL';
+  tags?: string[];
   // World Hub tagging (see Character).
   sourceApp?: WorldSourceApp;
   sourceProjectId?: string;
   sourceRefId?: string;
+  discarded?: boolean;
+  discardedAt?: number;
+  discardedReason?: string;
 }
 
 

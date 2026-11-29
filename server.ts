@@ -133,6 +133,8 @@ import { terraNoticeRouter } from './routes/terraNotice';
 import { telaPdfRouter } from './routes/telaPdf';
 import { createGamerRouter } from './routes/gamerNet';
 import { createGameTelemetryRouter } from './routes/gameTelemetry';
+import { createGameWorldsRouter } from './routes/gameWorlds';
+import { fsGetStrict as gwGet, fsList as gwList, fsQuery as gwQuery } from './services/firebaseAdminRest';
 import { liveGamerStore } from './services/gamerNet/liveStore';
 import { verifyIdToken as verifyGamerToken, verifyIdTokenDetailed, fsGetUser as gamerUserDoc } from './services/firebaseAdminRest';
 import { createLiveGameRouter } from './routes/liveGames';
@@ -15525,6 +15527,21 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
         get: (collection, id) => firestoreGetDeep(collection, id),
       },
     }));
+  // Games <-> Plajah Worlds (routes/gameWorlds.ts, services/gameWorldBridge.ts): Studio stories, campaign milestones, festival /
+  // store events into a world's lore and timeline; a world back out as Game Studio cast, briefs and beats. Admin only (Game
+  // Studio is admin-only); writes use the service account, so no Firestore rules change. Lists read strictly: a failed read
+  // aborts the sync instead of looking like an empty world.
+  app.use('/api/admin/game-worlds', apiLimiter, express.json({ limit: '256kb' }), createGameWorldsRouter({
+    adminGate: [authMiddleware, requireVerifiedAdmin],
+    store: {
+      get: gwGet,
+      list: c => gwList(c, { maxDocs: 5000, strict: true }),
+      set: async (p, d) => { if (!(await fsSet(p, d))) throw new Error(`write ${p} failed`); },
+      patch: async (p, d) => { if (!(await fsPatch(p, d))) throw new Error(`write ${p} failed`); },
+    },
+    telemetryGet: (collection, id) => firestoreGetDeep(collection, id),
+    products: async worldId => (await gwQuery('storeProducts', [{ field: 'worldId', value: worldId }], 200)).map(d => ({ ...d.data, id: d.id }) as any),
+  }));
   // Plajah Gamer Network: profiles, gamer ledger, matchmaking, refereed matches, leaderboards (routes/gamerNet.ts, docs/GAMER_NETWORK.md).
   const gamerRouter = createGamerRouter({
     store: liveGamerStore(restCas),
