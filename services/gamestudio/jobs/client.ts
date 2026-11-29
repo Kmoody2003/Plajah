@@ -65,5 +65,6 @@ export function applyJobEvent(j: JobRecord | undefined, e: JobEvent): JobRecord 
   if (!j || e.id !== j.id) return j;
   if (e.type === 'log') return { ...j, log: [...j.log.slice(-399), e.line] };
   if (e.type === 'progress') return { ...j, progress: e.progress };
+  if (e.job) return { ...e.job, log: j.log.length > e.job.log.length ? j.log : e.job.log };
   return { ...j, status: e.status, exitCode: e.exitCode, error: e.error };
 }

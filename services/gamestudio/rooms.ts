@@ -29,7 +29,7 @@ export const STUDIO_ROOMS: StudioRoom[] = [
     door: { simple: 'Make a prop from a photo, a sketch or a sheet of drawings, or sculpt one yourself.', pro: 'Photo→3D loop with gap report, sheet→many props, sculpt and poly modelling, procedural kits, LODs, baked maps and KTX2 export.' },
     steps: ['Drop a photo, sketch or sheet', 'Check each piece against your art', 'Fix it by sculpting or with a click', 'Send it to the library and place it in a level'],
     absorbs: ['Plajah 3D sculpt (ArgillaStudio)', 'Poly modelling (ModelingRoom)', 'Photo→3D loop (services/gamestudio/photo3d)', 'Sheet→props (buildFromSheet)', 'Organic, vegetation and architecture kits', 'KTX2 packing (ktxPack.py)'] },
-  { id: 'characters', name: 'Characters', status: 'planned', phase: 'D',
+  { id: 'characters', name: 'Characters', status: 'building', phase: 'D',
     door: { simple: 'Turn a portrait or turnaround into a rigged, dressed character. This is Character Forge.', pro: 'Character Forge as a room: intake, context, build, fit head/body/armour, paint, score against the art, rig on the 58-joint skeleton.' },
     steps: ['Drop a portrait, turnaround or flat-lay', 'See what the Forge read from it', 'Watch the character build', 'Fit and paint until it matches the art', 'Rig it, add springs and cloth', 'Send it to the library'],
     absorbs: ['Character Forge (scripts/eraclash3d/forge.ts)', 'Mesh re-rig (meshRig)', 'Creature system (services/argilla/creature)', 'Creature rigs (scripts/riftrealm/creatures)', 'Wings and cloth (playkit/character)'] },

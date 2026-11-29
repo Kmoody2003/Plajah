@@ -6,6 +6,7 @@
 // Pure module: definitions, input checks, the command to run, and how to read progress from its output.
 // The queue (queue.ts) runs them; routes/gamestudioJobs.ts serves them to admins.
 
+import fs from 'node:fs';
 import path from 'node:path';
 
 export type JobRoom = 'characters' | 'props' | 'motion' | 'world' | 'any';
@@ -41,7 +42,11 @@ export interface JobKind {
   /** Read one output line; return what changed, or null. */
   progress?(line: string, prev: JobProgress): JobProgress | null;
   outputs?(inputs: Record<string, any>, env: JobEnv): JobOutput[];
+  /** What a finished job puts on the library shelf (services/gamestudio/library). */
+  library?(inputs: Record<string, any>, env: JobEnv, done: { progress: JobProgress; jobId: string }): LibraryEntry[];
 }
+
+export interface LibraryEntry { kind: 'character' | 'prop' | 'motion' | 'material'; name: string; file: string; source: { pipeline: string; art?: string[]; settings?: Record<string, unknown>; forgeCharacter?: string }; score?: number; tags?: string[]; firstParty?: boolean }
 
 /** Where things live on the machine that runs jobs. */
 export interface JobEnv {
@@ -60,7 +65,7 @@ export function defaultJobEnv(repo = process.cwd(), e: Record<string, string | u
     repo,
     python: e.STUDIO_JOBS_PYTHON || path.join(runtime, 'tela3d-py', 'Scripts', 'python.exe'),
     node: process.execPath,
-    roots: [repo, ...(e.STUDIO_JOBS_ROOTS || 'D:\\plajah-tmp;D:\\plajah game assets deign from promtps').split(';').filter(Boolean)],
+    roots: [repo, ...(e.STUDIO_JOBS_ROOTS || 'D:\\plajah-tmp;D:\\plajah game assets deign from promtps;D:\\Plajah Runtime\\forge;D:\\Plajah Runtime\\eraclash3d').split(';').filter(Boolean)],
   };
 }
 
@@ -123,6 +128,16 @@ export const JOB_KINDS: JobKind[] = [
     ],
     command: (i, env) => ({ ...tsx(env, 'scripts/eraclash3d/forge.ts', [...(i.stages ?? []), ...(i.force ? ['--force'] : [])]), env: { FORGE_SPEC: forgeSpecFile(env, i.character) } }),
     progress: forgeProgress,
+    library: (i, env, done) => {
+      let spec: any;
+      try { spec = JSON.parse(fs.readFileSync(forgeSpecFile(env, i.character), 'utf8')); } catch { return []; }
+      const file = path.resolve(env.repo, spec.out?.character ?? '');
+      if (!spec.out?.character || !fs.existsSync(file)) return [];
+      // Characters made for our games (anything not under public/games/studio) stay first-party.
+      const firstParty = !/public[\\/]games[\\/]studio[\\/]/.test(spec.out.character);
+      return [{ kind: 'character', name: spec.name ?? i.character, file, score: done.progress.score, firstParty, tags: ['forge', typeof spec.kit === 'string' ? spec.kit : spec.kit?.preset ?? 'custom'],
+        source: { pipeline: 'character-forge', forgeCharacter: i.character, art: [spec.art?.portrait, spec.art?.turnaround, spec.art?.flatLay].filter(Boolean), settings: { stages: i.stages ?? 'changed' } } }];
+    },
   },
   {
     id: 'forge.rigMesh', title: 'Rig a model', room: 'characters', gpu: false,
@@ -135,6 +150,7 @@ export const JOB_KINDS: JobKind[] = [
     ],
     command: (i, env) => tsx(env, 'scripts/eraclash3d/forgeRigMesh.ts', [i.in, i.out, ...(i.hold ? ['--hold', i.hold] : []), ...(i.name ? ['--name', i.name] : [])]),
     outputs: i => [{ label: 'Rigged model', path: i.out }],
+    library: i => [{ kind: 'character', name: i.name ?? path.basename(i.out, '.glb'), file: i.out, tags: ['rigged'], source: { pipeline: 'forge-rig-mesh', settings: { in: i.in, hold: i.hold } } }],
   },
   {
     id: 'props.cutPale', title: 'Cut a figure from a sheet', room: 'props', gpu: true,
@@ -148,6 +164,7 @@ export const JOB_KINDS: JobKind[] = [
     ],
     command: (i, env) => py(env, 'scripts/riftrealm/cut_pale.py', [i.sheet, i.out, ...i.box.map(String), '--up', String(i.up ?? 2), '--thr', String(i.thr ?? 14)]),
     outputs: i => [{ label: 'Cut-out', path: i.out }],
+    library: i => [{ kind: 'material', name: path.basename(i.out, '.png'), file: i.out, tags: ['cut-out'], source: { pipeline: 'cut-pale', art: [i.sheet], settings: { box: i.box } } }],
   },
   {
     id: 'rig.autoRig', title: 'Auto-rig on a template skeleton', room: 'characters', gpu: false,
@@ -159,6 +176,7 @@ export const JOB_KINDS: JobKind[] = [
     ],
     command: (i, env) => py(env, 'scripts/ravencrest/autoRig.py', ['--rig', i.rig, '--mesh', i.mesh, '--out', i.out]),
     outputs: i => [{ label: 'Rigged model', path: i.out }],
+    library: i => [{ kind: 'character', name: path.basename(i.out, '.glb'), file: i.out, tags: ['auto-rig'], source: { pipeline: 'auto-rig', settings: { rig: i.rig, mesh: i.mesh } } }],
   },
   {
     id: 'export.ktxPack', title: 'Pack textures for the GPU (KTX2)', room: 'any', gpu: false,

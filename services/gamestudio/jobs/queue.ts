@@ -26,13 +26,17 @@ export interface JobRecord {
   exitCode?: number | null;
   error?: string;
   by?: string;
+  /** Library assets this job added (services/gamestudio/library). */
+  libraryIds?: string[];
+  /** Why it didn't reach the library, when it should have. */
+  libraryNote?: string;
 }
 
 export type JobEvent =
   | { type: 'snapshot'; job: JobRecord }
   | { type: 'log'; id: string; line: string }
   | { type: 'progress'; id: string; progress: JobProgress }
-  | { type: 'status'; id: string; status: JobStatus; exitCode?: number | null; error?: string };
+  | { type: 'status'; id: string; status: JobStatus; exitCode?: number | null; error?: string; /** The whole job once it has finished (outputs, library ids). */ job?: JobRecord };
 
 export type Spawner = (cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv }) => Pick<ChildProcess, 'stdout' | 'stderr' | 'on' | 'kill' | 'pid'>;
 
@@ -46,6 +50,8 @@ export interface QueueOptions {
   logLines?: number;
   /** Keep this many finished jobs in the list. */
   keep?: number;
+  /** A finished job hands its results to the library; returns the asset ids it added. */
+  onDone?: (job: JobRecord, kind: JobKind) => { ids: string[]; note?: string };
 }
 
 const defaultKill = (pid: number) => {
@@ -68,7 +74,8 @@ export function createJobQueue(o: QueueOptions) {
     Object.assign(j, extra, { status });
     if (status === 'running') j.startedAt = Date.now();
     if (status === 'done' || status === 'failed' || status === 'cancelled') j.endedAt = Date.now();
-    emit({ type: 'status', id: j.id, status, exitCode: j.exitCode, error: j.error });
+    const final = status === 'done' || status === 'failed' || status === 'cancelled';
+    emit({ type: 'status', id: j.id, status, exitCode: j.exitCode, error: j.error, ...(final ? { job: { ...j, log: j.log.slice(-60) } } : {}) });
   };
 
   const pushLine = (j: JobRecord, kind: JobKind, line: string) => {
@@ -98,7 +105,12 @@ export function createJobQueue(o: QueueOptions) {
     child.on('close', (code: number | null) => {
       procs.delete(j.id);
       if (j.status === 'running') {
-        if (code === 0) setStatus(j, 'done', { exitCode: code, outputs: kind.outputs?.(j.inputs, o.env) ?? [], progress: { ...j.progress, pct: 100 } });
+        if (code === 0) {
+          j.outputs = kind.outputs?.(j.inputs, o.env) ?? [];
+          j.progress = { ...j.progress, pct: 100 };
+          if (o.onDone) { try { const r = o.onDone(j, kind); j.libraryIds = r.ids; j.libraryNote = r.note; } catch (e: any) { j.libraryNote = `Not added to the library: ${e?.message ?? e}`; } }
+          setStatus(j, 'done', { exitCode: code });
+        }
         else setStatus(j, 'failed', { exitCode: code, error: `${kind.title} stopped with exit code ${code}. The last lines of its log say why.` });
       }
       pump();
