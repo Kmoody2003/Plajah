@@ -4,6 +4,7 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { DrivePlan } from './plans';
 import { checkTransfer, planUpload, transferKey, MAX_PARTS, RETENTION_FOLDERS } from './transfers';
+import { contentDisposition, signCdnUrl, type CdnConfig } from './cdnLinks';
 
 type RetentionFolder = (typeof RETENTION_FOLDERS)[number];
 import {
@@ -35,6 +36,8 @@ export interface TransferDeps {
   planOf: (uid: string) => Promise<DrivePlan>;
   /** Plajah staff (admins/{uid}): send limits are soft for them. */
   isStaff?: (uid: string) => Promise<boolean>;
+  /** Bunny pull zone for downloads (null = B2 signed links). */
+  cdn?: () => CdnConfig | null;
   now: () => number;
   newId: () => string;
   tokenSecret?: string;
@@ -207,8 +210,10 @@ export async function beginTransfer(
   for (const f of files) {
     const key = transferKey(folder, transferId, f.fileId);
     const up = planUpload(f.size);
+    // The real name is stored on the object so CDN downloads keep it (keys never hold names).
+    const disp = contentDisposition(f.name);
     if (up.mode === 'single') {
-      const url = putUrl(cfg, key, f.size, f.mime, 900, new Date(now));
+      const url = putUrl(cfg, key, f.size, f.mime, 900, new Date(now), disp);
       plans.push({
         fileId: f.fileId,
         name: f.name,
@@ -217,12 +222,12 @@ export async function beginTransfer(
         key,
         mode: 'single',
         url,
-        headers: { 'Content-Type': f.mime, 'Content-Length': String(f.size) },
+        headers: { 'Content-Type': f.mime, 'Content-Length': String(f.size), 'Content-Disposition': disp },
         expiresAt: now + 900_000,
       });
-      docFiles.push({ fileId: f.fileId, name: f.name, mime: f.mime, size: f.size, key, mode: 'single' });
+      docFiles.push({ fileId: f.fileId, name: f.name, mime: f.mime, size: f.size, key, mode: 'single', disp: true });
     } else {
-      const uploadId = await createMultipart(cfg, key, f.mime, deps.fetch);
+      const uploadId = await createMultipart(cfg, key, f.mime, deps.fetch, disp);
       plans.push({
         fileId: f.fileId,
         name: f.name,
@@ -244,6 +249,7 @@ export async function beginTransfer(
         uploadId,
         partSize: up.partSize,
         parts: up.parts,
+        disp: true,
       });
     }
   }
@@ -300,7 +306,10 @@ export async function signTransferParts(
   if (file && file.mode === 'single') {
     if (partNumbers.length !== 1 || partNumbers[0] !== 1) throw new TransferError('bad_part', 'Single uploads have one part');
     return {
-      urls: [{ partNumber: 1, url: putUrl(cfg, file.key, Number(file.size), file.mime, 900, new Date(now)), headers: { 'Content-Type': file.mime } }],
+      urls: [file.disp
+        ? { partNumber: 1, url: putUrl(cfg, file.key, Number(file.size), file.mime, 900, new Date(now), contentDisposition(file.name)),
+            headers: { 'Content-Type': file.mime, 'Content-Disposition': contentDisposition(file.name) } }
+        : { partNumber: 1, url: putUrl(cfg, file.key, Number(file.size), file.mime, 900, new Date(now)), headers: { 'Content-Type': file.mime } }],
       expiresAt: now + 900_000,
     };
   }
@@ -359,7 +368,7 @@ export async function completeTransfer(
       throw new TransferError('missing_object', `File "${f.name}" has not finished uploading`, 400);
     }
     verifiedTotal += actual;
-    updatedFiles.push({ fileId: f.fileId, name: f.name, mime: f.mime, size: actual, key: f.key });
+    updatedFiles.push({ fileId: f.fileId, name: f.name, mime: f.mime, size: actual, key: f.key, ...(f.disp ? { disp: true } : {}) });
   }
 
   await deps.store.set(`driveTransfers/${transferId}`, {
@@ -422,13 +431,18 @@ export async function revokeTransfer(uid: string, transferId: string, deps: Tran
   return { revoked: true };
 }
 
-function buildSignedDownloads(cfg: S3Config, files: Doc[], now: number, inline = false) {
+/** CDN download links last long enough for a big file and a resumed download. */
+const CDN_LINK_MS = 6 * 3600_000;
+
+function buildSignedDownloads(cfg: S3Config, files: Doc[], now: number, inline = false, cdn: CdnConfig | null = null, linkUntil = now + CDN_LINK_MS) {
   return files.map(f => ({
     fileId: f.fileId,
     name: f.name,
     size: Number(f.size || 0),
     mime: f.mime,
-    downloadUrl: getUrl(
+    // Files stored with their name go out through the nearest Bunny edge; previews (inline) and
+    // older transfers keep the B2 link, which can set the disposition per request.
+    downloadUrl: cdn && f.disp && !inline ? signCdnUrl(cdn, f.key, linkUntil) : getUrl(
       cfg,
       f.key,
       600,
@@ -492,7 +506,8 @@ export async function inspectTransferPublic(
     totalBytes: Number(doc.totalBytes || 0),
     downloadCount: nextCount,
     maxDownloads: doc.maxDownloads ?? null,
-    files: buildSignedDownloads(cfg, doc.files || [], now, Boolean(opts.inline)),
+    files: buildSignedDownloads(cfg, doc.files || [], now, Boolean(opts.inline), deps.cdn?.() ?? null,
+      Math.min(Number(doc.expiresAt), now + CDN_LINK_MS)),
   };
 }
 

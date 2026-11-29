@@ -14,9 +14,13 @@ const signed = (cfg: S3Config, method: 'GET' | 'PUT' | 'DELETE' | 'HEAD' | 'POST
   presignUrl({ method, endpoint: cfg.endpoint, region: cfg.region, bucket: cfg.bucket, key, accessKeyId: cfg.keyId,
     secretAccessKey: cfg.appKey, expiresSec, query, headers, now });
 
-/** Browser upload link for a small file; Content-Type and Content-Length are signed. */
-export const putUrl = (cfg: S3Config, key: string, size: number, contentType: string, expiresSec = 900, now?: Date) =>
-  signed(cfg, 'PUT', key, expiresSec, undefined, { 'content-type': contentType, 'content-length': String(size) }, now);
+/** Browser upload link for a small file; Content-Type and Content-Length (and an optional stored
+ *  Content-Disposition, which the browser must send as-is) are signed. */
+export const putUrl = (cfg: S3Config, key: string, size: number, contentType: string, expiresSec = 900, now?: Date, contentDisposition?: string) =>
+  signed(cfg, 'PUT', key, expiresSec, undefined, {
+    'content-type': contentType, 'content-length': String(size),
+    ...(contentDisposition ? { 'content-disposition': contentDisposition } : {}),
+  }, now);
 
 export const getUrl = (cfg: S3Config, key: string, expiresSec = 600, query?: Record<string, string>, now?: Date) =>
   signed(cfg, 'GET', key, expiresSec, query, undefined, now);
@@ -24,9 +28,10 @@ export const getUrl = (cfg: S3Config, key: string, expiresSec = 600, query?: Rec
 const xmlTag = (xml: string, tag: string) => xml.match(new RegExp(`<${tag}>([^<]*)</${tag}>`))?.[1];
 const xmlEsc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-export async function createMultipart(cfg: S3Config, key: string, contentType: string, f: Fetch = fetch): Promise<string> {
-  const url = signed(cfg, 'POST', key, 300, { uploads: '' }, { 'content-type': contentType });
-  const res = await f(url, { method: 'POST', headers: { 'Content-Type': contentType } });
+export async function createMultipart(cfg: S3Config, key: string, contentType: string, f: Fetch = fetch, contentDisposition?: string): Promise<string> {
+  const h: Record<string, string> = { 'content-type': contentType, ...(contentDisposition ? { 'content-disposition': contentDisposition } : {}) };
+  const url = signed(cfg, 'POST', key, 300, { uploads: '' }, h);
+  const res = await f(url, { method: 'POST', headers: { 'Content-Type': contentType, ...(contentDisposition ? { 'Content-Disposition': contentDisposition } : {}) } });
   const body = await res.text();
   if (!res.ok) throw new Error(`multipart create ${res.status}: ${body.slice(0, 200)}`);
   const id = xmlTag(body, 'UploadId');

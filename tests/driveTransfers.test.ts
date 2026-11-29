@@ -180,3 +180,22 @@ test('transfers: single files can be re-signed (queued or resumed sends); staff 
   assert.deepEqual(staff.soft, ['too_long', 'password_not_included']);
   await assert.rejects(() => beginTransfer('u_free', { days: 365, files: [{ name: 'm.mov', size: 3_000_000, mime: 'video/quicktime' }] }, staffDeps), (e: any) => e.code === 'plan_limit');
 });
+
+test('transfers: names stored on the object; downloads go through Bunny when configured, previews stay on B2', async () => {
+  const { deps, storedSizes } = makeFakeDeps();
+  const cdnDeps = { ...deps, cdn: () => ({ host: 'drive.b-cdn.net', tokenKey: 'k' }) };
+  const begun = await beginTransfer('u_free', { files: [{ name: 'Sermón.mov', size: 4_000_000, mime: 'video/quicktime' }] }, cdnDeps);
+  assert.match(begun.files[0].headers?.['Content-Disposition'] || '', /^attachment; filename="Serm_n\.mov"/);
+  assert.ok(begun.files[0].url?.includes('content-disposition'), 'disposition is a signed header');
+  storedSizes.set(begun.files[0].key, 4_000_000);
+  await completeTransfer('u_free', begun.transferId, {}, cdnDeps);
+
+  const dl = await inspectTransferPublic(begun.transferId, {}, cdnDeps);
+  const u = new URL(dl.files[0].downloadUrl!);
+  assert.equal(u.host, 'drive.b-cdn.net');
+  assert.ok(u.searchParams.get('token') && Number(u.searchParams.get('expires')) > 0);
+  const preview = await inspectTransferPublic(begun.transferId, { inline: true }, cdnDeps);
+  assert.ok(preview.files[0].downloadUrl!.includes('X-Amz-Signature'));
+  const noCdn = await inspectTransferPublic(begun.transferId, {}, deps);
+  assert.ok(noCdn.files[0].downloadUrl!.includes('X-Amz-Signature'));
+});

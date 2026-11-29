@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { verifyIdTokenDetailed, fsGet, fsSet, fsQuery, fsDelete } from '../services/firebaseAdminRest';
 import { objectStoreConfigFromEnv } from './objectStore';
 import type { DrivePlan } from '../services/drive/plans';
+import { cdnConfigFromEnv } from '../services/drive/cdnLinks';
 import {
   beginTransfer,
   completeTransfer,
@@ -49,6 +50,7 @@ const live: DriveTransferRouteDeps = {
   },
   s3: () => objectStoreConfigFromEnv(),
   planOf: livePlanOf,
+  cdn: () => cdnConfigFromEnv(),
   isStaff: async uid => !!(await fsGet(`admins/${uid}`).catch(() => null)),
   now: () => Date.now(),
   newId: () => randomBytes(12).toString('base64url'),
