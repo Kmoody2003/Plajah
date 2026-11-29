@@ -192,7 +192,7 @@ export function CollabDock<T>(props: CollabDockProps<T>) {
 
       <div className="flex-1 min-h-0 flex flex-col">
         {tab === 'people' && (
-          <CollabPeople project={co.isShared ? project : null} presence={snap?.presence ?? []} me={session?.me ?? null} onShare={co.share} signedIn={co.signedIn} inCall={new Set(callers)} />
+          <CollabPeople project={co.isShared ? project : null} presence={snap?.presence ?? []} me={session?.me ?? null} onShare={co.share} signedIn={co.signedIn} inCall={new Set(callers)} shareModes={kind === 'tela'} />
         )}
         {tab === 'chat' &&
           (!co.isShared ? (

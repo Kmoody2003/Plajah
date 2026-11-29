@@ -12,13 +12,14 @@
 import React, { useState } from 'react';
 import { Check, Plus, Trash2, Link2 } from 'lucide-react';
 import type { TelaBaseDevice, TelaField, TelaFieldType, TelaRow } from '../../types';
+import SignatureMarkView from './share/SignatureMarkView';
 
 const uid = (p: string) => `${p}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
 const TYPE_LABEL: Record<TelaFieldType, string> = {
-  TEXT: 'Text', NUMBER: 'Number', SELECT: 'Select', CHECKBOX: 'Check', DATE: 'Date',
+  TEXT: 'Text', NUMBER: 'Number', SELECT: 'Select', CHECKBOX: 'Check', DATE: 'Date', SIGNATURE: 'Signature', INITIALS: 'Initials',
 };
-const TYPES: TelaFieldType[] = ['TEXT', 'NUMBER', 'SELECT', 'CHECKBOX', 'DATE'];
+const TYPES: TelaFieldType[] = ['TEXT', 'NUMBER', 'SELECT', 'CHECKBOX', 'DATE', 'SIGNATURE', 'INITIALS'];
 
 const COL_W = 150;
 const HEAD_BG = '#F0EDF4';
@@ -84,6 +85,10 @@ const TelaBase: React.FC<TelaBaseProps> = ({
           {on && <Check size={12} color="#fff" strokeWidth={3} />}
         </button>
       );
+    }
+    // Signatures come from the person signing (the form or the shared viewer); the table only shows them.
+    if (field.type === 'SIGNATURE' || field.type === 'INITIALS') {
+      return <div style={{ height: 28, padding: '0 8px', display: 'flex', alignItems: 'center', overflow: 'hidden', color: '#A398B4', fontSize: 11 }}>{v ? <SignatureMarkView value={v} height={24} /> : 'Not signed'}</div>;
     }
     if (field.type === 'SELECT') {
       const isAdding = addingOpt && addingOpt.rowId === row.id && addingOpt.fieldId === field.id;

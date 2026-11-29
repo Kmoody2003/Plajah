@@ -7791,7 +7791,8 @@ export interface TelaGridDevice {
 
 // ── Base (database) device — typed fields + rows (P1) ────────────────────────
 
-export type TelaFieldType = 'TEXT' | 'NUMBER' | 'SELECT' | 'CHECKBOX' | 'DATE';
+/** SIGNATURE / INITIALS hold an encoded drawn or typed mark (services/tela/share/shareModes encodeSignature). */
+export type TelaFieldType = 'TEXT' | 'NUMBER' | 'SELECT' | 'CHECKBOX' | 'DATE' | 'SIGNATURE' | 'INITIALS';
 
 /** The student-facing response surface for an assignment question. */
 export type TelaResponseType =

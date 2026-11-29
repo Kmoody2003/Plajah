@@ -1,13 +1,22 @@
 // components/collab/CollabPeople.tsx — who's here now, who's on the project, and inviting people.
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Crown, Loader2, LogOut, Search, UserPlus, X } from 'lucide-react';
+import { Check, Copy, Crown, Eye, Link2, Loader2, LogOut, PenSquare, Search, UserPlus, X } from 'lucide-react';
 import { auth } from '../../services/firebase';
 import { searchUserProfilesSafe } from '../../services/searchUsersSafe';
 import { addMembers, CoAccessError, personColor, removeMember, revokeMember, ROLE_LABEL, setRole, type CoProject, type CoRole } from '../../services/coedit/project';
 import type { Presence } from '../../services/coedit/session';
 import type { UserProfile } from '../../types';
 import { ago, btn, btnPrimary, card, initials, input, lbl } from './collabUi';
+import { TELA_DEFAULT_SHARE_ROLE, TELA_SHARE_ROLES, TELA_SHARE_ROLE_LABEL, telaShareLink, type TelaShareMode } from '../../services/tela/share/shareModes';
+
+type ShareRole = Exclude<CoRole, 'owner'>;
+const ALL_ROLES: readonly ShareRole[] = ['editor', 'commenter', 'viewer'];
+/** Tela shares as Viewer (streamlined reader: reads, signs, answers) or Editor (full Tela); other apps keep all three. */
+const roleChoices = (shareModes: boolean, current?: CoRole): readonly ShareRole[] =>
+  shareModes ? (current === 'commenter' ? [...TELA_SHARE_ROLES, 'commenter'] : TELA_SHARE_ROLES) : ALL_ROLES;
+const roleLabel = (shareModes: boolean, r: CoRole) => (shareModes && r !== 'owner' ? TELA_SHARE_ROLE_LABEL[r] : ROLE_LABEL[r]);
+const shortRole = (shareModes: boolean, r: CoRole) => (shareModes && r !== 'owner' ? (r === 'editor' ? 'Editor' : 'Viewer') : ROLE_LABEL[r]);
 
 export const PersonDot: React.FC<{ uid: string; name: string; photo?: string | null; size?: number; ring?: boolean }> = ({ uid, name, photo, size = 26, ring }) => (
   <span
@@ -26,7 +35,9 @@ export const CollabPeople: React.FC<{
   onShare: () => Promise<unknown>;
   signedIn: boolean;
   inCall: Set<string>;
-}> = ({ project, presence, me, onShare, signedIn, inCall }) => {
+  /** Tela: Viewer/Editor roles, Viewer by default, and links that open each mode. */
+  shareModes?: boolean;
+}> = ({ project, presence, me, onShare, signedIn, inCall, shareModes = false }) => {
   const uid = auth.currentUser?.uid;
   const isOwner = !!project && project.ownerId === uid;
   const [sharing, setSharing] = useState(false);
@@ -92,7 +103,7 @@ export const CollabPeople: React.FC<{
       <section className="flex flex-col gap-1.5">
         <div className={lbl}>On this project · {project.memberIds.length}</div>
         {project.memberIds.map((m) => (
-          <MemberRow key={m} project={project} uid={m} canManage={isOwner} />
+          <MemberRow key={m} project={project} uid={m} canManage={isOwner} shareModes={shareModes} />
         ))}
         {!isOwner && uid && (
           <button
@@ -106,7 +117,8 @@ export const CollabPeople: React.FC<{
         )}
       </section>
 
-      {isOwner && <Invite project={project} />}
+      {isOwner && <Invite project={project} shareModes={shareModes} />}
+      {shareModes && <ShareLinks project={project} isEditor={isOwner || project.members[uid || ''] === 'editor'} />}
     </div>
   );
 };
@@ -122,7 +134,7 @@ const Row: React.FC<{ uid: string; name: string; photo?: string | null; sub: str
   </div>
 );
 
-const MemberRow: React.FC<{ project: CoProject; uid: string; canManage: boolean }> = ({ project, uid, canManage }) => {
+const MemberRow: React.FC<{ project: CoProject; uid: string; canManage: boolean; shareModes: boolean }> = ({ project, uid, canManage, shareModes }) => {
   const role = project.members[uid];
   const name = project.names?.[uid] || 'Collaborator';
   return (
@@ -140,9 +152,9 @@ const MemberRow: React.FC<{ project: CoProject; uid: string; canManage: boolean 
             value={role}
             onChange={(e) => void setRole(project, uid, e.target.value as Exclude<CoRole, 'owner'>)}
           >
-            {(['editor', 'commenter', 'viewer'] as const).map((r) => (
+            {roleChoices(shareModes, role).map((r) => (
               <option key={r} value={r}>
-                {ROLE_LABEL[r]}
+                {shortRole(shareModes, r)}
               </option>
             ))}
           </select>
@@ -151,17 +163,17 @@ const MemberRow: React.FC<{ project: CoProject; uid: string; canManage: boolean 
           </button>
         </>
       ) : (
-        <span className="text-[.6rem] text-white/45">{ROLE_LABEL[role]}</span>
+        <span className="text-[.6rem] text-white/45">{shortRole(shareModes, role)}</span>
       )}
     </div>
   );
 };
 
-const Invite: React.FC<{ project: CoProject }> = ({ project }) => {
+const Invite: React.FC<{ project: CoProject; shareModes: boolean }> = ({ project, shareModes }) => {
   const [q, setQ] = useState('');
   const [results, setResults] = useState<UserProfile[]>([]);
   const [picked, setPicked] = useState<UserProfile[]>([]);
-  const [role, setRoleSel] = useState<Exclude<CoRole, 'owner'>>('editor');
+  const [role, setRoleSel] = useState<Exclude<CoRole, 'owner'>>(shareModes ? TELA_DEFAULT_SHARE_ROLE : 'editor');
   const [busy, setBusy] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
 
@@ -214,10 +226,10 @@ const Invite: React.FC<{ project: CoProject }> = ({ project }) => {
         </div>
       )}
       <div className="flex items-center gap-2">
-        <select className="h-7 rounded-[8px] bg-black/30 border border-white/10 text-[.66rem] text-white/85 px-1.5" value={role} onChange={(e) => setRoleSel(e.target.value as Exclude<CoRole, 'owner'>)}>
-          {(['editor', 'commenter', 'viewer'] as const).map((r) => (
+        <select aria-label="Access" data-testid="collab-invite-role" className="h-7 rounded-[8px] bg-black/30 border border-white/10 text-[.66rem] text-white/85 px-1.5" value={role} onChange={(e) => setRoleSel(e.target.value as Exclude<CoRole, 'owner'>)}>
+          {roleChoices(shareModes).map((r) => (
             <option key={r} value={r}>
-              {ROLE_LABEL[r]}
+              {roleLabel(shareModes, r)}
             </option>
           ))}
         </select>
@@ -247,7 +259,38 @@ const Invite: React.FC<{ project: CoProject }> = ({ project }) => {
         </button>
       </div>
       {inviteError && <p role="alert" className="text-[.65rem] text-red-300 leading-relaxed">{inviteError}</p>}
-      <p className="text-[.6rem] text-white/35 leading-relaxed">Everyone you invite also joins the project's team chat.</p>
+      <p className="text-[.6rem] text-white/35 leading-relaxed">
+        {shareModes ? 'Viewers open a clean reader where they can sign and answer; Editors get all of Tela. ' : ''}Everyone you invite also joins the project's team chat.
+      </p>
+    </section>
+  );
+};
+
+/** Links to send people already on the document. Access still comes from their role: an editor link opens the reader for a viewer. */
+const ShareLinks: React.FC<{ project: CoProject; isEditor: boolean }> = ({ project, isEditor }) => {
+  const [copied, setCopied] = useState<TelaShareMode | null>(null);
+  const copy = async (mode: TelaShareMode) => {
+    const url = telaShareLink(window.location.origin, project.localId, mode);
+    try { await navigator.clipboard.writeText(url); } catch { window.prompt('Copy this link', url); }
+    setCopied(mode);
+    setTimeout(() => setCopied((c) => (c === mode ? null : c)), 1600);
+  };
+  const row = (mode: TelaShareMode, icon: React.ReactNode, title: string, sub: string) => (
+    <button type="button" data-testid={`collab-link-${mode}`} onClick={() => void copy(mode)} className="flex items-center gap-2 px-2 py-1.5 rounded-[8px] bg-black/20 hover:bg-white/[0.06] text-left">
+      <span className="text-white/60">{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[.68rem] font-bold text-white">{copied === mode ? 'Copied' : title}</span>
+        <span className="block text-[.6rem] text-white/45 truncate">{sub}</span>
+      </span>
+      {copied === mode ? <Check size={12} className="text-emerald-300" /> : <Copy size={12} className="text-white/40" />}
+    </button>
+  );
+  return (
+    <section className={`${card} p-2.5 flex flex-col gap-1.5`}>
+      <div className={`${lbl} flex items-center gap-1`}><Link2 size={11} /> Links</div>
+      {row('view', <Eye size={13} />, 'Copy viewer link', 'Opens the reader: zoom, pages, signing and answers')}
+      {isEditor && row('edit', <PenSquare size={13} />, 'Copy editor link', 'Opens full Tela for editors; viewers still get the reader')}
+      <p className="text-[.58rem] text-white/35 leading-relaxed">Only people on this document can open a link.</p>
     </section>
   );
 };

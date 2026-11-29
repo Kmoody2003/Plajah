@@ -525,6 +525,7 @@ const TelehealthJoinPage = retryLazy(() => import('./components/clinic/Telehealt
 const ShowViewerPage = retryLazy(() => import('./components/photo/show/ShowViewerPage'));
 import { parseShowLink } from './services/slideshow/showPosts';
 const TelaSignPage = retryLazy(() => import('./components/tela/sign/TelaSignPage'));
+const TelaSharedViewer = retryLazy(() => import('./components/tela/share/TelaSharedViewer'));
 const AmboPartyEventReceiver = retryLazy(() => import('./components/scripture/AmboPartyEventReceiver'));
 import { registerEventDevice } from './services/ambo/amboPartyEventService';
 import PartyToastHost from './components/party/PartyToastHost';
@@ -848,6 +849,14 @@ const App: React.FC = () => {
       return (
         <Suspense fallback={<div className="fixed inset-0 bg-[#0d0c13] flex items-center justify-center text-white/40 font-mono text-sm">Opening the document…</div>}>
           <TelaSignPage />
+        </Suspense>
+      );
+    }
+    // A shared Tela document (?view=tela&doc=…&mode=view|edit): the streamlined viewer, or full Tela for editors.
+    if (q.get('view') === 'tela' && q.get('doc')) {
+      return (
+        <Suspense fallback={<div className="fixed inset-0 bg-[#0d0c13] flex items-center justify-center text-white/40 font-mono text-sm">Opening the document…</div>}>
+          <TelaSharedViewer />
         </Suspense>
       );
     }

@@ -6,6 +6,9 @@
 //   POST /api/coedit/projects                 { kind, localId, title, orgId? }   make the shared project; orgId is checked
 //   POST /api/coedit/projects/:pid/access     { action, ... }                    invite, role, revoke, revoke_all, leave, expiry, self_expire
 //   POST /api/coedit/projects/:pid/delete                                        owner only; removes everything but the paper trail
+//   GET  /api/coedit/projects/:pid/responses                                    owner/editor: every sheet; anyone else: their own
+//   POST /api/coedit/projects/:pid/responses  { response }                     any live member (viewers too): signatures + answers
+//   POST /api/coedit/projects/:pid/responses/fold { items: [{ uid, ids }] }    owner/editor: marks responses added to the document
 //   POST /api/coedit/audit                    { pid, action, detail, ownerId? }  opened, exported, blocked, copy removed
 //   POST /api/coedit/sweep                    x-cron-key                         ends access whose date has passed
 //   GET  /api/coedit/assets?path=                                                project media, live members only
@@ -24,7 +27,8 @@
 import { Router, Request, Response } from 'express';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { Readable } from 'stream';
-import { fsDelete, fsGet, fsPatch, fsQuery, fsSet, getAccessToken, verifyIdTokenDetailed } from '../services/firebaseAdminRest';
+import { fsDelete, fsGet, fsList, fsPatch, fsQuery, fsSet, getAccessToken, verifyIdTokenDetailed } from '../services/firebaseAdminRest';
+import { addResponse, canReadAllResponses, cleanResponse, decodeSignature } from '../services/tela/share/shareModes';
 import { addToChat, cascadeDeleteDoc, nameOf, revokeFromProject, writeAudit } from '../services/coeditAdmin';
 import {
   canManageAccess, canReadProjectAsset, canReadTelaMedia, canReleaseMedia, expiredMembers, isClientAuditAction, nextExpiryOf,
@@ -206,6 +210,73 @@ coeditRouter.post('/projects/:pid/delete', async (req: Request, res: Response) =
   const byName = await nameOf(t.uid);
   await writeAudit(pid, project ? project as any : { ownerId: t.uid }, 'deleted', t.uid, byName, String(project?.title || '').slice(0, 300));
   return res.json({ ok: true, ...(await cascadeDeleteDoc(pid, project, t.uid)) });
+});
+
+// ── What viewers send back (services/tela/share/shareModes.ts) ─────────────
+// A viewer can't write the document (firestore.ops.rules), so signatures and answers come here, one sheet per person.
+// The owner or an editor reads them and folds them into the document; nobody else reads another person's sheet.
+
+const liveRole = (p: Record<string, any> | null, uid: string): string => {
+  if (!p) return '';
+  const role = String(p.members?.[uid] || '');
+  return role && !expiredMembers(p as any).includes(uid) ? role : '';
+};
+
+coeditRouter.get('/projects/:pid/responses', async (req: Request, res: Response) => {
+  const t = await caller(req);
+  if (!t) return res.status(401).json({ error: 'Sign in first.' });
+  const pid = String(req.params.pid);
+  if (badId(pid)) return res.status(400).json({ error: 'Bad request.' });
+  const p = await fsGet(`coedit/${pid}`);
+  const role = liveRole(p, t.uid);
+  if (!role) return res.status(403).json({ error: 'You no longer have access to this document.' });
+  if (!canReadAllResponses(role as any)) {
+    const mine = await fsGet(`coedit/${pid}/responses/${t.uid}`);
+    return res.json({ role, sheets: mine ? [mine] : [] });
+  }
+  const rows = await fsList(`coedit/${pid}/responses`, { maxDocs: 500 });
+  return res.json({ role, sheets: rows.map(r => r.data) });
+});
+
+coeditRouter.post('/projects/:pid/responses', async (req: Request, res: Response) => {
+  const t = await caller(req);
+  if (!t) return res.status(401).json({ error: 'Sign in to send your answers.' });
+  const pid = String(req.params.pid);
+  if (badId(pid)) return res.status(400).json({ error: 'Bad request.' });
+  const p = await fsGet(`coedit/${pid}`);
+  if (!liveRole(p, t.uid)) return res.status(403).json({ error: 'You no longer have access to this document.' });
+  const clean = cleanResponse(req.body?.response);
+  if (!clean.ok) return res.status(400).json({ error: clean.error });
+  const name = await nameOf(t.uid);
+  const next = addResponse(await fsGet(`coedit/${pid}/responses/${t.uid}`) as any, t.uid, name, clean.response);
+  if (!next.ok) return res.status(409).json({ error: next.error });
+  if (!(await fsSet(`coedit/${pid}/responses/${t.uid}`, next.sheet as any))) return res.status(500).json({ error: 'Could not save. Try again.' });
+  const signed = Object.values(clean.response.values).some(v => !!decodeSignature(v));
+  await writeAudit(pid, p as any, signed ? 'response_signed' : 'response_sent', t.uid, name, `${Object.keys(clean.response.values).length} fields`);
+  return res.json({ ok: true, sheet: next.sheet });
+});
+
+coeditRouter.post('/projects/:pid/responses/fold', async (req: Request, res: Response) => {
+  const t = await caller(req);
+  if (!t) return res.status(401).json({ error: 'Sign in first.' });
+  const pid = String(req.params.pid);
+  if (badId(pid)) return res.status(400).json({ error: 'Bad request.' });
+  const p = await fsGet(`coedit/${pid}`);
+  if (!canReadAllResponses(liveRole(p, t.uid) as any)) return res.status(403).json({ error: 'Only the owner or an editor can add responses to the document.' });
+  const items = (Array.isArray(req.body?.items) ? req.body.items : []).slice(0, 200) as Array<{ uid?: unknown; ids?: unknown }>;
+  let folded = 0;
+  for (const it of items) {
+    const uid = String(it?.uid || '');
+    const ids = (Array.isArray(it?.ids) ? it.ids : []).map(String).slice(0, 100);
+    if (badId(uid) || !ids.length) continue;
+    const sheet = await fsGet(`coedit/${pid}/responses/${uid}`);
+    if (!sheet) continue;
+    const have = new Set<string>((sheet.responses || []).map((r: any) => String(r.id)));
+    const add = ids.filter((id: string) => have.has(id) && !(sheet.folded || []).includes(id));
+    if (!add.length) continue;
+    if (await fsPatch(`coedit/${pid}/responses/${uid}`, { folded: [...(sheet.folded || []), ...add] })) folded += add.length;
+  }
+  return res.json({ ok: true, folded });
 });
 
 // ── The paper trail ─────────────────────────────────────────────────────────

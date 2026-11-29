@@ -101,6 +101,7 @@ export function renderDevice(device: TelaDevice, ctx: RenderDeviceCtx, readOnly 
         base={base?.type === 'BASE' ? base : null}
         bases={bases}
         readOnly={readOnly}
+        signerName={auth.currentUser?.displayName || ''}
         onSetBase={baseDeviceId => dispatchOp({ type: 'SET_FORM_BASE', deviceId: device.id, baseDeviceId })}
         onSubmit={(values, grading, audit) => { if (device.baseDeviceId) dispatchOp({ type: 'ADD_BASE_ROW', deviceId: device.baseDeviceId, row: { id: uid('row'), values, grading, submissionAudit: audit ? { ...audit, studentId: auth.currentUser?.uid || audit.studentId, studentName: auth.currentUser?.displayName || audit.studentName } : undefined } }); }}
       />

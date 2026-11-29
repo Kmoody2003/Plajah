@@ -47,6 +47,7 @@ import { coProjectId, listSharedWithMe } from '../../services/coedit/project';
 import { isMine, isSharedWithMe, stampEditor } from '../../services/tela/recentScope';
 import { fetchOrganization, fetchUserMemberships } from '../../services/organizationService';
 import { loadSharedDoc } from '../../services/coedit/session';
+import { useFoldSharedResponses } from './share/useFoldSharedResponses';
 import { merge3Json } from '../../services/coedit/crdt';
 import { CREATIVE_SYNC_EVENT, type CreativeSyncDetail } from '../../services/creativeCloud/cloudStore';
 import { auth, fetchUserProfile } from '../../services/backendService';
@@ -703,7 +704,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       const requestedId = initialDocId || metas[0]?.id;
       if (initialDocId) setShowHome(false);
       if (requestedId) {
-        const d = await loadTelaDocFreshest(requestedId);
+        const d = (await loadTelaDocFreshest(requestedId)) ?? (initialDocId ? await loadSharedDoc<TelaDoc>(coProjectId(TELA_CLOUD_KIND, requestedId)).then(shared => shared && cleanAndReport(shared)) : null);
         if (!alive) return;
         if (d) { const hydrated = await hydrateTelaDomainDoc(d); if (!alive) return; openDoc(hydrated); if (hydrated !== d) void saveTelaDoc(hydrated); return; }
       }
@@ -958,6 +959,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     orgId: doc?.orgOrigin?.orgId,
   });
   coRef.current = co;
+  useFoldSharedResponses(co.project, co.role, docRef, dispatchOp); // viewers' signatures + answers → the doc's Base rows
   // ── Document security: blocked code, revoked access and the paper trail ──
   const [securityOpen, setSecurityOpen] = useState(false);
   const [threatsByDoc, setThreatsByDoc] = useState<Record<string, TelaThreat[]>>({});

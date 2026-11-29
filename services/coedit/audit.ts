@@ -14,7 +14,8 @@ export const DOC_AUDIT = 'docAudit';
 export type DocAuditAction =
   | 'shared' | 'role_changed' | 'access_revoked' | 'all_access_revoked' | 'access_expiry_set' | 'access_ended_copy_removed'
   | 'opened' | 'exported' | 'threat_blocked'
-  | 'left' | 'deleted' | 'custody_transferred' | 'shared_outside_org' | 'media_published' | 'media_sent_to_chat';
+  | 'left' | 'deleted' | 'custody_transferred' | 'shared_outside_org' | 'media_published' | 'media_sent_to_chat'
+  | 'response_sent' | 'response_signed';
 
 export const AUDIT_LABEL: Record<DocAuditAction, string> = {
   shared: 'Shared',
@@ -32,6 +33,8 @@ export const AUDIT_LABEL: Record<DocAuditAction, string> = {
   shared_outside_org: 'Shared outside the organization',
   media_published: 'Made its images public',
   media_sent_to_chat: 'Sent its images to a chat',
+  response_sent: 'Sent answers from the viewer',
+  response_signed: 'Signed in the viewer',
 };
 
 export interface DocAuditEvent {

@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "incremental": false
+  },
+  "include": [
+    "services/tela/share/*.ts",
+    "components/tela/share/*.ts",
+    "components/tela/share/*.tsx",
+    "components/tela/TelaForm.tsx",
+    "components/tela/TelaBase.tsx",
+    "components/collab/CollabPeople.tsx",
+    "tests/telaShareModes.test.ts"
+  ]
+}
