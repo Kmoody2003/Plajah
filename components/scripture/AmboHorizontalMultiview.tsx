@@ -100,7 +100,7 @@ const MiniCanvasMonitor: React.FC<{ stack: LiveStack; audio?: boolean; label: st
     }
     const r = new LayerRenderer(c, size);
     // Audio is played by the single Master Program Bus; fallbacks stay silent unless no bus exists.
-    r.setOptions({ audioEnabled: !!audio && !getProgramBusCanvas() });
+    r.setOptions({ audioEnabled: !!audio && !getProgramBusCanvas(), role: 'monitor' });
     r.start();
     rendererRef.current = r;
     return () => {

@@ -178,6 +178,18 @@ export interface WorshipRenderContext {
   scripture?: WorshipScriptureSample;
   /** Active word highlight index during scripture reading (-1 if none). */
   scriptureWordIndex?: number;
+  /**
+   * Optional full-resolution layer for the shared typography. When set, the scene renders on
+   * `ctx` (which may be a reduced-size canvas on a fill-limited GPU) and renderWorshipLyrics /
+   * renderScriptureOverlay draw the words here instead, so type stays crisp at any scene scale.
+   */
+  textLayer?: { ctx: CanvasRenderingContext2D; w: number; h: number };
+}
+
+/** Swap a render context onto its text layer, if it has one (after the scene's optical pass). */
+function onTextLayer(rc: WorshipRenderContext): WorshipRenderContext {
+  const tl = rc.textLayer;
+  return tl ? { ...rc, ctx: tl.ctx, w: tl.w, h: tl.h, textLayer: undefined } : rc;
 }
 
 export interface WorshipVisualizerDef {
@@ -806,6 +818,7 @@ export function renderWorshipLyrics(
   opts: WorshipLyricStyleOpts = {},
 ) {
   renderCouncilOpticalPass(rc, rc.visualizer);
+  rc = onTextLayer(rc);
 
   const { ctx, w, h, audio, params } = rc;
   if (!params.showText) return;
@@ -1231,6 +1244,7 @@ export function renderScriptureOverlay(
   opts: ScripturePlateOpts = {},
 ) {
   renderCouncilOpticalPass(rc, rc.visualizer);
+  rc = onTextLayer(rc);
 
   const { ctx, w, h, t, audio, params } = rc;
   const sample = rc.scripture ?? SAMPLE_SCRIPTURES[0];

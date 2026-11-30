@@ -3,7 +3,7 @@
 // Hymnal, and Scripture Reading Audio-Reactive Visualizers — each built through the
 // Council of Art Directors (services/council); see councilBuilds.ts and docs/ambo/council.
 
-import type { LyricStyle, LyricFrame } from '../lyricStyles';
+import type { LyricStyle, LyricFrame, LyricTextLayer } from '../lyricStyles';
 import type { ScriptureLayout, ScriptureState } from '../scriptureKit';
 import {
   WorshipVisualizerDef,
@@ -60,7 +60,8 @@ export const WORSHIP_LYRIC_STYLES: LyricStyle[] = [
   council: 'Art Council',
   blurb: `${vis.subtitle} — ${resolveCouncilNote(vis)}`,
   use: vis.serviceUse,
-  draw(ctx: CanvasRenderingContext2D, f: LyricFrame) {
+  splitText: true,
+  draw(ctx: CanvasRenderingContext2D, f: LyricFrame, text?: LyricTextLayer) {
     const audio = synthesizeWorshipAudioState(f.pos, vis.category, 0.72);
     if (f.beat != null) {
       audio.beatPhase = f.beat;
@@ -73,7 +74,9 @@ export const WORSHIP_LYRIC_STYLES: LyricStyle[] = [
       t: f.pos,
       audio,
       params: DEFAULT_WORSHIP_PARAMS,
-      lyricFrame: f,
+      // The type lays out on the full-size layer: rebuild the frame at that size.
+      lyricFrame: text ? { ...f, w: text.w, h: text.h } : f,
+      textLayer: text,
     });
   },
 }));

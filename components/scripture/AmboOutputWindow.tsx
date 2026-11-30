@@ -9,7 +9,7 @@
 // It renders only the layers its own output config allows, which is why a
 // switcher key here carries no background and a stage display carries no props.
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   makeOutput, outputIdFromUrl, stackForOutput, subscribeToStudio,
   type AmboOutput, type OutputMessage,
@@ -19,8 +19,9 @@ import { installRemoteAmboAnalyser } from '../../services/ambo/amboAudioEngine';
 import { setVideoSyncRole } from '../../services/ambo/videoSync';
 import {
   blitProgramSurface, connectProgramBusRtcClient,
-  readOpenerProgramCanvas, reportOutputWindowMetrics,
+  readOpenerProgramCanvas, reportOutputWindowMetrics, setProgramEpochMs,
 } from '../../services/ambo/programBus';
+import { isNativeLiveInput } from '../../services/ambo/liveInputs';
 import { aspectLabel, busSize, DISPLAY_SCALE_CSS, mirrorsProgram, sameAspect } from '../../services/ambo/busFormat';
 import type { LiveStack } from '../../services/ambo/showModel';
 import type { ProgramTake } from '../../services/ambo/outputRouter';
@@ -78,6 +79,8 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
       if (m.stack) setStack(m.stack);
       if (m.timers) setTimers(m.timers);
       if (m.take) setTake(prev => (prev?.seq === m.take!.seq ? prev : m.take));
+      // No opener (native window): take the studio's clock so our own looks run in step with it.
+      if (m.epochMs && !readOpenerProgramCanvas()) setProgramEpochMs(m.epochMs);
     });
     return off;
   }, [id]);
@@ -154,9 +157,21 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
   // from Program, which re-flows to its own frame instead of showing Program's with bars around it.
   const isProgramMirror = mirrorsProgram(output, programOut, detectedResolution);
 
+  // A native (WinUI) output window has no window.opener, so mirroring Program meant a local WebRTC
+  // loopback: a real encode → jitter buffer → decode. That is what made the projector look streamed —
+  // transitions breaking up like buffering, visualizers never smooth. Composite directly instead, on this
+  // window's own GPU surface and vsync, with the studio's clock and take transitions. Only a camera or
+  // app feed that lives in the studio window (a MediaStream this window cannot open) still needs it.
+  const needsStudioStream = useMemo(() => {
+    if (!output) return false;
+    return Object.values(stackForOutput(stack, output))
+      .some(l => l?.content.kind === 'LIVE' && !isNativeLiveInput(l.content.inputId));
+  }, [stack, output]);
+  const useRtcLoopback = isProgramMirror && needsStudioStream;
+
   // Connect local loopback WebRTC client when window.opener is unavailable (e.g. Native WinUI 3 output window).
   useEffect(() => {
-    if (!id || !isProgramMirror) return;
+    if (!id || !useRtcLoopback) return;
     if (readOpenerProgramCanvas()) return;
     if (typeof document === 'undefined' || typeof RTCPeerConnection === 'undefined') return;
     const vid = document.createElement('video');
@@ -178,7 +193,7 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
       vid.srcObject = null;
       rtcVideoRef.current = null;
     };
-  }, [id, isProgramMirror]);
+  }, [id, useRtcLoopback]);
 
   // One renderer for the life of the window — resized in-place when viewport dimensions change.
   useEffect(() => {

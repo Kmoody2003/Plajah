@@ -22,6 +22,7 @@
 import type { LayerContent, LayerSlot, LiveStack, MaskSpec, TransformSpec } from './showModel';
 import { isWindowsApp, postNativeMessage } from '../windowsBridgeService';
 import { allowedSlots, LAYER_ORDER } from './showModel';
+import { getProgramEpochMs } from './programBus';
 import {
   getOrCreateDeviceId,
   detectDeviceType,
@@ -189,6 +190,8 @@ export interface OutputMessage {
   busClearing?: Record<string, LayerSlot[]>;
   /** The last program take: a window dissolves when `seq` changes (and never on a plain resend). */
   take?: ProgramTake;
+  /** The studio's Program clock origin, so an output compositing for itself runs its looks in step. */
+  epochMs?: number;
   at: number;
 }
 
@@ -302,6 +305,7 @@ export class OutputRouter {
       timers: this.lastTimers,
       busClearing,
       take: this.lastTake,
+      epochMs: getProgramEpochMs(),
       at: Date.now(),
     };
     try { this.channel?.postMessage(msg); } catch (e) {

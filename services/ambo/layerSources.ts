@@ -19,6 +19,7 @@ import { attachVideo, getVideoSyncRole, hasMaster as hasVideoMaster } from './vi
 import type { LayerContent } from './showModel';
 import { lyricClockPos } from './showModel';
 import { lyricStyleById, renderLyricFrame } from './lyricStyles';
+import { proceduralScale } from './renderBudget';
 import { createTelaTemplateSource, isMediaTemplate } from './telaTemplateSource';
 import { renderScripture, scriptureLayoutById, transitionById } from './scriptureLayouts';
 import { decoAlpha, type ScriptureState } from './scriptureKit';
@@ -1583,8 +1584,13 @@ export function canUpdateInPlace(a: LayerContent, b: LayerContent): boolean {
 
 export class LyricSource implements LayerSource {
   readonly kind = 'LYRICS';
+  /** Full-size frame: the whole look at scale 1, or scene + type merged on demand for frame(). */
   private canvas: HTMLCanvasElement;
+  /** Split mode: the scene at the render budget's scale, and the words at full size. */
+  private scene: HTMLCanvasElement | null = null;
+  private text: HTMLCanvasElement | null = null;
   private lines: Array<{ time: number; text: string }>;
+  private lastSplitAt = -1;
 
   constructor(private content: Extract<LayerContent, { kind: 'LYRICS' }>, private w: number, private h: number) {
     this.canvas = off(w, h);
@@ -1596,9 +1602,39 @@ export class LyricSource implements LayerSource {
     this.content = content;
   }
 
-  frame() {
+  /**
+   * Scene below full resolution, type on top at full resolution — two draws for the
+   * compositor instead of one full-size look, which is what keeps a fill-limited GPU at rate.
+   */
+  parts(timeSec: number): Array<{ img: CanvasImageSource }> | null {
+    const style = lyricStyleById(this.content.styleId);
+    const k = proceduralScale();
+    if (k >= 0.999 || !style.splitText) return null;
+    const sw = Math.max(2, Math.round(this.w * k)), sh = Math.max(2, Math.round(this.h * k));
+    if (!this.scene) this.scene = off(sw, sh);
+    if (this.scene.width !== sw || this.scene.height !== sh) { this.scene.width = sw; this.scene.height = sh; }
+    if (!this.text) this.text = off(this.w, this.h);
+    if (this.text.width !== this.w || this.text.height !== this.h) { this.text.width = this.w; this.text.height = this.h; }
+    const sc = this.scene.getContext('2d'), tc = this.text.getContext('2d');
+    if (!sc || !tc) return null;
+    sc.imageSmoothingQuality = 'high';
+    const c = this.content;
+    renderLyricFrame(sc, style, this.lines, lyricClockPos(c.clock), this.w, this.h,
+      { title: c.title, artist: c.artist, bpm: c.bpm, firstBeat: c.firstBeat }, { ctx: tc, w: this.w, h: this.h });
+    this.lastSplitAt = timeSec;
+    return [{ img: this.scene }, { img: this.text }];
+  }
+
+  frame(timeSec = 0) {
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return null;
+    // Someone wants a single image (ghost exit, thumbnail): merge the split parts when they are fresh.
+    if (this.scene && this.text && this.lastSplitAt === timeSec && proceduralScale() < 0.999) {
+      ctx.clearRect(0, 0, this.w, this.h);
+      ctx.drawImage(this.scene, 0, 0, this.w, this.h);
+      ctx.drawImage(this.text, 0, 0);
+      return this.canvas;
+    }
     const c = this.content;
     renderLyricFrame(ctx, lyricStyleById(c.styleId), this.lines, lyricClockPos(c.clock), this.w, this.h,
       { title: c.title, artist: c.artist, bpm: c.bpm, firstBeat: c.firstBeat });
@@ -1611,5 +1647,5 @@ export class LyricSource implements LayerSource {
   }
   size() { return { w: this.w, h: this.h }; }
   ready() { return true; }
-  dispose() { /* canvas is GC'd */ }
+  dispose() { this.scene = this.text = null; }
 }

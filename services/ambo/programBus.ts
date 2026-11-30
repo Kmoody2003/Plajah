@@ -9,8 +9,10 @@
 //   1. Direct same-origin opener canvas blit (`window.opener.__amboProgramCanvas`)
 //      — zero-latency, zero-compression GPU copy every animation frame.
 //   2. Local loopback WebRTC (`RTCPeerConnection` signaled over `BroadcastChannel`)
-//      — used when `window.opener` is null (e.g. WinUI 3 native secondary WebView2
-//        windows sharing CoreWebView2Environment).
+//      — only when `window.opener` is null (WinUI 3 native output windows) AND Program
+//        carries a studio-only camera/app feed the output cannot open itself. It is a
+//        real encode → jitter buffer → decode, so it looks streamed; everything else
+//        composites directly (tier 3) on the output's own GPU surface and vsync.
 //   3. Synchronized local LayerRenderer fallback (for STAGE, alpha KEY, or per-bus
 //      independent layer clearing).
 
@@ -496,6 +498,9 @@ export function connectProgramBusRtcClient(
           }
         };
         pc.ontrack = (e) => {
+          // Nothing crosses a network here: hold no jitter buffer, play each frame as it lands.
+          try { (e.receiver as any).jitterBufferTarget = 0; } catch { /* */ }
+          try { (e.receiver as any).playoutDelayHint = 0; } catch { /* */ }
           const stream = e.streams?.[0] ?? new MediaStream([e.track]);
           connected = true;
           onStream(stream);

@@ -49,8 +49,16 @@ export interface LyricStyle {
   blurb: string;
   /** Best placement hint for operators. */
   use: string;
-  draw: (ctx: CanvasRenderingContext2D, f: LyricFrame) => void;
+  draw: (ctx: CanvasRenderingContext2D, f: LyricFrame, text?: LyricTextLayer) => void;
+  /**
+   * The look draws its words through `text` when given one, so its scene can render at a reduced
+   * size on a fill-limited GPU while the type stays full resolution (see renderBudget).
+   */
+  splitText?: boolean;
 }
+
+/** A full-resolution canvas the words go on, apart from the scene. */
+export interface LyricTextLayer { ctx: CanvasRenderingContext2D; w: number; h: number }
 
 // ── timing ───────────────────────────────────────────────────────────────────
 
@@ -584,19 +592,27 @@ export const ADLIB_COLOR = '#4FA8FF';
 export function renderLyricFrame(
   ctx: CanvasRenderingContext2D, style: LyricStyle, lines: LyricLine[], pos: number, w: number, h: number,
   meta?: { title?: string; artist?: string; bpm?: number; firstBeat?: number },
+  /** Split mode: `ctx` is the (possibly smaller) scene canvas, `text` the full-size type layer. */
+  text?: LyricTextLayer,
 ) {
+  const split = !!text && !!style.splitText;
+  // The scene canvas may be smaller than the output: the look lays itself out in its own size.
+  const sw = split ? ctx.canvas.width : w, sh = split ? ctx.canvas.height : h;
   ctx.save();
-  ctx.clearRect(0, 0, w, h);
+  ctx.clearRect(0, 0, sw, sh);
+  if (split) { text!.ctx.save(); text!.ctx.setTransform(1, 0, 0, 1, 0, 0); text!.ctx.clearRect(0, 0, text!.w, text!.h); }
   let f: LyricFrame | null = null;
-  try { f = buildFrame(lines, pos, w, h, meta); style.draw(ctx, f); } catch { /* a look must never kill the output */ }
+  try { f = buildFrame(lines, pos, sw, sh, meta); style.draw(ctx, f, split ? text : undefined); } catch { /* a look must never kill the output */ }
   // Adlib: recolour whatever the look drew (the canvas holds only type) so the
   // room and the operator can tell an improvised line from the written lyric.
   if (f && !f.titleCard && f.idx >= 0 && lines[f.idx]?.adlib) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = 0.88;
-    ctx.globalCompositeOperation = 'source-atop';
-    ctx.fillStyle = ADLIB_COLOR;
-    ctx.fillRect(0, 0, w, h);
+    const c = split ? text!.ctx : ctx;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalAlpha = 0.88;
+    c.globalCompositeOperation = 'source-atop';
+    c.fillStyle = ADLIB_COLOR;
+    c.fillRect(0, 0, split ? text!.w : w, split ? text!.h : h);
   }
+  if (split) text!.ctx.restore();
   ctx.restore();
 }

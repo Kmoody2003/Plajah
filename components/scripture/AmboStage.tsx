@@ -44,7 +44,7 @@ const StageMonitor: React.FC<{
     const c = ref.current;
     if (!c) return;
     const r = new LayerRenderer(c, { w: 960, h: 540 });
-    r.setOptions({ audioEnabled: !!audio });
+    r.setOptions({ audioEnabled: !!audio, role: 'monitor' });
     r.start();
     rendererRef.current = r;
     return () => { r.dispose(); rendererRef.current = null; };

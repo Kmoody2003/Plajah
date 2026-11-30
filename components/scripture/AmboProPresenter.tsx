@@ -185,7 +185,8 @@ const OutputMonitor = React.memo<{ stack: LiveStack; audio?: boolean; isProgram?
       return subscribeProgramBusFollower(c);
     }
     const r = new LayerRenderer(c, size);
-    r.setOptions({ audioEnabled: !!audio, fit: fitRef.current, outputTransform: transformRef.current });
+    // Preview monitors are the operator's: their heavy looks run slower so Program keeps the GPU.
+    r.setOptions({ audioEnabled: !!audio, fit: fitRef.current, outputTransform: transformRef.current, role: followProgramBus ? 'program' : 'monitor' });
     r.start();
     rendererRef.current = r;
     return () => { r.dispose(); rendererRef.current = null; };
