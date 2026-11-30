@@ -18,9 +18,16 @@ export type { TerrainField };
 /** Visual meshes that never block (soft or see-through stuff) — the auto-collider pass skips them by name. */
 const SOFT = /plant|fung|grass|fern|bush|vine|leaf|leaves|canopy|crown|foliage|flower|moss|water|river|sky|cloud|fog|mist|glow|light|ray|spore|thorn|decal|particle|vfx|beam|wisp|petal|cobweb|rope/i;
 
+/** A cutting dug into the ground under (x, z) (Game Studio road grading): the dug surface and the ground that was there. */
+export type GroundCut = (x: number, z: number) => { top: number; ground: number } | null;
+
 export class CollisionWorld {
   private bvh: MeshBVH | null = null;
   terrain: TerrainField | null = null;
+  private rawTerrain: TerrainField | null = null;
+  /** Cuttings: the level's own floor between a cutting's dug surface and a little above the ground it had is not
+   *  solid there (the cutting's own mesh is the ground instead), so players walk down into it. */
+  private cut: GroundCut | null = null;
   /** Trunk columns found automatically on instanced trees (x, z, r, y0, y1), hashed in 8 m cells. */
   private cols = new Map<number, number[][]>();
   /** Moving solid columns [x, z, r, y0, y1] (a tree ent's legs and body), refilled by their owner every frame. */
@@ -75,8 +82,39 @@ export class CollisionWorld {
     }
   }
 
+  /** Set (or clear) the level's cuttings. */
+  setCut(cut: GroundCut | null) { this.cut = cut; this.terrain = this.wrapTerrain(this.rawTerrain); }
+
+  /** A point on the level's floor that a cutting has dug away. */
+  private cutAway(x: number, y: number, z: number): boolean {
+    const c = this.cut?.(x, z);
+    return !!c && y > c.top + 0.05 && y < c.ground + 0.3;
+  }
+
+  /** The height field with its cuttings dug out. */
+  private wrapTerrain(t: TerrainField | null): TerrainField | null {
+    const cut = this.cut;
+    if (!t || !cut) return t;
+    const w: TerrainField = {
+      heightAt: (x, z, y) => { const h = t.heightAt(x, z, y); const c = cut(x, z); return c && h > c.top + 0.05 && h < c.ground + 0.3 ? c.top : h; },
+      step: t.step,
+    };
+    if (t.trunksNear) w.trunksNear = (x, z, r) => t.trunksNear!(x, z, r);
+    return w;
+  }
+
+  /** The nearest BVH hit along a ray, skipping floor a cutting has dug away. */
+  private firstHit(ray: THREE.Ray) {
+    if (!this.bvh) return null;
+    if (!this.cut) return this.bvh.raycastFirst(ray, THREE.DoubleSide);
+    let best: THREE.Intersection | null = null;
+    for (const h of this.bvh.raycast(ray, THREE.DoubleSide)) if ((!best || h.distance < best.distance) && !this.cutAway(h.point.x, h.point.y, h.point.z)) best = h;
+    return best;
+  }
+
   rebuild() {
-    this.terrain = (this.root.userData.terrain as TerrainField | undefined) ?? null;
+    this.rawTerrain = (this.root.userData.terrain as TerrainField | undefined) ?? null;
+    this.terrain = this.wrapTerrain(this.rawTerrain);
     this.root.updateMatrixWorld(true);
     const geos: THREE.BufferGeometry[] = [];
     this.cols.clear(); this.stats.autoTrunks = this.stats.autoMeshes = 0;
@@ -145,10 +183,7 @@ export class CollisionWorld {
   groundAt(x: number, z: number, fromY: number, maxDrop = 50): number | null {
     let best: number | null = null;
     if (this.bvh) {
-      const hit = this.bvh.raycastFirst(
-        new THREE.Ray(new THREE.Vector3(x, fromY, z), new THREE.Vector3(0, -1, 0)),
-        THREE.DoubleSide,
-      );
+      const hit = this.firstHit(new THREE.Ray(new THREE.Vector3(x, fromY, z), new THREE.Vector3(0, -1, 0)));
       if (hit && hit.distance <= maxDrop) best = hit.point.y;
     }
     if (this.terrain) {
@@ -167,7 +202,7 @@ export class CollisionWorld {
     if (this.bvh) {
       let near = Infinity;
       for (const hit of this.bvh.raycast(new THREE.Ray(new THREE.Vector3(x, fromY, z), new THREE.Vector3(0, -1, 0)), THREE.DoubleSide)) {
-        if (hit.distance <= maxDrop && hit.distance < near && (hit.face?.normal.y ?? 1) > 0.3) { near = hit.distance; best = hit.point.y; }
+        if (hit.distance <= maxDrop && hit.distance < near && (hit.face?.normal.y ?? 1) > 0.3 && !this.cutAway(hit.point.x, hit.point.y, hit.point.z)) { near = hit.distance; best = hit.point.y; }
       }
     }
     if (this.terrain) {
@@ -180,7 +215,7 @@ export class CollisionWorld {
   rayDistance(origin: THREE.Vector3, dir: THREE.Vector3, max: number): number {
     let d = max;
     if (this.bvh) {
-      const hit = this.bvh.raycastFirst(new THREE.Ray(origin, dir), THREE.DoubleSide);
+      const hit = this.firstHit(new THREE.Ray(origin, dir));
       if (hit && hit.distance < d) d = hit.distance;
     }
     // auto trunk columns
@@ -265,7 +300,7 @@ export class CollisionWorld {
     let bestKind: 'bvh' | 'terrain' | 'trunk' | null = null;
 
     if (this.bvh) {
-      const hit = this.bvh.raycastFirst(new THREE.Ray(origin, dir), THREE.DoubleSide);
+      const hit = this.firstHit(new THREE.Ray(origin, dir));
       if (hit && hit.distance < bestD) {
         bestD = hit.distance;
         if (hit.face?.normal) {
@@ -411,6 +446,7 @@ export class CollisionWorld {
         intersectsTriangle: (tri) => {
           const d = tri.closestPointToSegment(seg, this.triPt, this.capPt);
           if (d >= radius || d === 0) return false;
+          if (this.cut && this.cutAway(this.triPt.x, this.triPt.y, this.triPt.z)) return false; // floor dug away by a cutting
           const push = radius - d;
           const n = this.capPt.sub(this.triPt).normalize();
           seg.start.addScaledVector(n, push);

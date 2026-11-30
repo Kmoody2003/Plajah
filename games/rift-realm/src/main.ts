@@ -9,6 +9,9 @@ import { moduleByParam } from './studio/levelModules';
 import { Objectives } from './objectives';
 import { addStudioPaths, applyStudioProject } from './studio/projectHook';
 import { addStudioTerrain } from './studio/sculptMesh';
+import { GroundCutMask } from './studio/groundCut';
+import { cutLookup } from '../../../services/gamestudio/grading';
+import { TERRAIN_CELL } from '../../../services/gamestudio/sculpt';
 import { setPathTier } from './studio/pathMeshes';
 import { createRules } from './studio/rulesHost';
 import { createPost } from './post';
@@ -175,6 +178,14 @@ async function boot() {
   const studioGrade = studioLook ? addStudioTerrain(arena.group, studioLook.level) : null;
   const collision = new CollisionWorld(arena.group);
   collision.rebuild();
+  // cuttings dug by graded roads: the level's floor over them is neither drawn nor solid
+  if (studioGrade?.cuts.size) {
+    const cell = studioLook?.level.terrain?.cell ?? TERRAIN_CELL;
+    collision.setCut(cutLookup(studioGrade.cuts, cell));
+    const mask = new GroundCutMask();
+    mask.update(studioGrade.cuts, cell);
+    mask.apply(arena.group);
+  }
   // Studio paths (trails, roads, rivers, tracks) lie on the ground the collision knows; they don't collide themselves
   setPathTier(tier === 'low');
   if (studioLook?.level.paths?.length) addStudioPaths(arena.group, studioLook.level.paths, (x, z, y) => collision.groundAt(x, z, y, 40), studioGrade?.paths);

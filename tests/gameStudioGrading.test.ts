@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ROAD_RULES, designProfile, earthworkAt, steepest } from '../services/civil/grade';
-import { gradeLevel, gradeSummary, levelGrades, mergeGround, pathGraded, roadClassOf } from '../services/gamestudio/grading';
+import { cutLookup, gradeLevel, gradeSummary, levelGrades, mergeGround, pathGraded, roadClassOf } from '../services/gamestudio/grading';
 import { curve } from '../services/gamestudio/paths';
 import { applyOp, describeOp } from '../services/gamestudio/ops';
 import { validateProject } from '../services/gamestudio/validate';
@@ -38,20 +38,52 @@ test('earthworks: the carriageway takes the road height, the side slope eases ou
   assert.equal(earthworkAt(0, 20, -1, r), r.fill);
 });
 
-test('a road over a sharp rise climbs it gently on built-up ground, never below the ground', () => {
+test('fill only: a road over a sharp rise climbs it gently on built-up ground, never below the ground', () => {
   // flat at 0, a 3 m step at x = 20
   const baseAt = (i: number) => (i >= 20 ? 3 : 0);
   const p = road('road-1', 'road', [[0, 0], [40, 0]]);
-  const g = gradeLevel({ paths: [p], on: true, cell: 1, baseAt });
+  const g = gradeLevel({ paths: [p], on: true, cell: 1, baseAt, cut: false });
   const gp = g.paths.get('road-1')!;
   assert.equal(gp.rcls, 'rural');
   assert.ok(gp.steepBefore > 1, `ground was a cliff (${gp.steepBefore})`);
   assert.ok(gp.steepAfter <= ROAD_RULES.rural.g + 0.02, `steepest ${gp.steepAfter}`);
   const S = curve(p, 1);
   S.forEach((q, i) => assert.ok(gp.y[i] >= baseAt(Math.round(q[0])) - 0.05, `under the ground at x ${q[0]}`));
-  assert.ok(g.fill.size > 50 && gp.maxFill > 1, 'built up before the step');
-  assert.ok([...g.fill.values()].every(v => v <= 3.01), 'never higher than the top of the rise');
+  assert.ok(g.surface.size > 50 && gp.maxFill > 1, 'built up before the step');
+  assert.ok([...g.surface.values()].every(v => v <= 3.01), 'never higher than the top of the rise');
+  assert.equal(g.cuts.size, 0);
   assert.match(gradeSummary(gp, 'rural'), /climbs at most \d+% \(ground \d+%\), up to [\d.]+ m of fill/);
+});
+
+test('with cuts: the road digs into the rise and builds up before it, meeting in the middle', () => {
+  const baseAt = (i: number) => (i >= 20 ? 3 : 0);
+  const p = road('road-1', 'road', [[0, 0], [40, 0]]);
+  const g = gradeLevel({ paths: [p], on: true, cell: 1, baseAt });
+  const gp = g.paths.get('road-1')!;
+  assert.ok(gp.steepAfter <= ROAD_RULES.rural.g + 0.02, `steepest ${gp.steepAfter}`);
+  assert.ok(gp.maxCut > 0.5 && gp.maxFill > 0.2, `cut ${gp.maxCut}, fill ${gp.maxFill}`);
+  assert.ok(gp.maxCut <= ROAD_RULES.rural.cut + 1e-9);
+  // the road at the top of the step is below the old ground: a cutting
+  const S = curve(p, 1), at = S.findIndex(q => q[0] >= 21);
+  assert.ok(gp.y[at] < 3 - 0.3, `in the cutting (${gp.y[at]})`);
+  const c = g.cuts.get('21,0')!;
+  assert.ok(c && c.ground === 3 && c.top < 2.8, JSON.stringify(c));
+  assert.ok([...g.cuts.values()].every(v => v.top < v.ground));
+  const look = cutLookup(g.cuts, 1)!;
+  assert.deepEqual(look(21.2, 0.3), c);
+  assert.equal(look(5, 0), null);
+  assert.match(gradeSummary(gp, 'rural'), /cuts up to [\d.]+ m deep/);
+});
+
+test('a road through a sculpted hill lowers the hill without counting it as a cutting', () => {
+  const hill: Record<string, number> = {};
+  for (let i = 10; i <= 30; i++) for (let j = -12; j <= 12; j++) hill[`${i},${j}`] = 4 * Math.max(0, 1 - Math.abs(i - 20) / 10);
+  const g = gradeLevel({ paths: [road('road-1', 'road', [[0, 0], [40, 0]])], on: true, cell: 1, baseAt: () => 0, sculpt: hill });
+  assert.ok(g.surface.get('20,0')! < 4 - 0.5, `hilltop dug (${g.surface.get('20,0')})`);
+  assert.equal(g.cuts.size, 0, 'nothing below the level ground');
+  const m = mergeGround(hill, g.surface);
+  assert.equal(m.get('20,0'), g.surface.get('20,0'));
+  assert.equal(m.get('20,12'), hill['20,12']);
 });
 
 test('grading is on by default; a level can turn it off and a path can override its level', () => {
@@ -68,7 +100,7 @@ test('grading is on by default; a level can turn it off and a path can override 
   assert.equal(roadClassOf({ kind: 'road', roadClass: 'freeway' }), 'freeway');
   const off = gradeLevel({ paths: [t], on: false, cell: 1, baseAt: () => 0 });
   assert.equal(off.paths.size, 0);
-  assert.equal(off.fill.size, 0);
+  assert.equal(off.surface.size, 0);
 });
 
 test('a lane meets the busier road it crosses at the road height, and a road spans a river', () => {
@@ -83,14 +115,14 @@ test('a lane meets the busier road it crosses at the road height, and a road spa
   const river = road('river-1', 'river', [[10, -20], [10, 20]], { width: 6 });
   const dip = (i: number) => (Math.abs(i - 10) < 4 ? -3 : 0);
   const r = gradeLevel({ paths: [road('road-2', 'road', [[-10, 0], [30, 0]]), river], on: true, cell: 1, baseAt: dip });
-  assert.ok(![...r.fill.keys()].some(k => k === '10,0' || k === '9,0' || k === '11,0'), 'no fill dumped in the river');
+  assert.ok(![...r.surface.keys()].some(k => k === '10,0' || k === '9,0' || k === '11,0'), 'no fill dumped in the river');
   const yr = r.paths.get('road-2')!.y, si = curve(road('x', 'road', [[-10, 0], [30, 0]]), 1).findIndex(q => Math.abs(q[0] - 10) < 0.6);
   assert.ok(yr[si] > -0.5, `the road spans the water (${yr[si]})`);
 });
 
-test('road fill and sculpted hills merge: the higher wins', () => {
-  const m = mergeGround({ '0,0': 5, '1,0': 1 }, new Map([['1,0', 2], ['2,0', 3]]));
-  assert.deepEqual(Object.fromEntries(m), { '0,0': 5, '1,0': 2, '2,0': 3 });
+test('road earthworks and sculpted hills merge: where a road changed the ground, its height wins', () => {
+  const m = mergeGround({ '0,0': 5, '1,0': 1 }, new Map([['0,0', 3], ['1,0', 2], ['2,0', -1]]));
+  assert.deepEqual(Object.fromEntries(m), { '0,0': 3, '1,0': 2, '2,0': -1 });
 });
 
 test('the grading switch and road classes are undoable edits, and validated', () => {

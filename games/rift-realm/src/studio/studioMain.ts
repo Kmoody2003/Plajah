@@ -23,7 +23,8 @@ import { isLibraryPrefab, libraryAssetId, libraryName } from '../../../../servic
 import { libraryTemplate, placeLibraryModel } from './libraryModels';
 import { startAbove, yawFacing } from '../../../../services/gamestudio/playFrom';
 import { curve, insertPoint, movePoint, removePoint, PATH_DEFAULTS } from '../../../../services/gamestudio/paths';
-import { gradeLevel, levelGrades, mergeGround, pathGraded, type GradeResult } from '../../../../services/gamestudio/grading';
+import { cutLookup, gradeLevel, levelGrades, mergeGround, pathGraded, type GradeResult } from '../../../../services/gamestudio/grading';
+import { GroundCutMask } from './groundCut';
 import { buildPathMesh, clearGrassAlong, type GroundAt } from './pathMeshes';
 import type { LevelPath, PathKind, Vec3 } from '../../../../services/gamestudio/schema';
 import { MAX_STROKE, clampBrush, dab, eraseIn, seeded, spotsOf, type ScatterBrush, type ScatterPoint } from '../../../../services/gamestudio/scatter';
@@ -384,7 +385,7 @@ async function boot() {
   function showTerrain(sculpted: Map<string, number> | Record<string, number> | null) {
     for (const c of sculptRoot.children.slice()) { sculptRoot.remove(c); (c as THREE.Mesh).geometry?.dispose(); }
     // the sculpted hills and the ground graded roads are built up on, one mesh
-    const heights = grade?.fill.size ? mergeGround(sculpted, grade.fill) : sculpted;
+    const heights = grade?.surface.size ? mergeGround(sculpted, grade.surface) : sculpted;
     const n = heights instanceof Map ? heights.size : heights ? Object.keys(heights).length : 0;
     if (!heights || !n) return;
     const cell = project.terrain?.cell ?? TERRAIN_CELL;
@@ -413,6 +414,13 @@ async function boot() {
     return y;
   };
   let gradeKey = '';
+  const cutMask = new GroundCutMask();
+  /** Cuttings: the level's floor over them is neither drawn nor solid. */
+  function showCuts() {
+    const cell = project.terrain?.cell ?? TERRAIN_CELL;
+    collision.setCut(grade ? cutLookup(grade.cuts, cell) : null);
+    if (cutMask.update(grade?.cuts, cell)) cutMask.apply(level.group);
+  }
   let terrainRef: unknown = null, terrainVer = 0;
   const pct = (v: number) => Math.round(v * 1000) / 1000;
   /** Grade the level's roads if anything they depend on changed; true if the ground under them changed. */
@@ -424,9 +432,9 @@ async function boot() {
     const k = JSON.stringify([on, terrainVer, graded.map(p => [p.id, p.kind, p.points, p.width, p.closed, p.roadClass ?? '']), paths.filter(p => p.kind === 'river').map(p => [p.points, p.width])]);
     if (k === gradeKey) return false;
     gradeKey = k;
-    const had = !!grade?.fill.size;
+    const had = !!grade?.surface.size;
     gradeVer++;
-    if (!graded.length) { grade = null; post({ type: 'graded', paths: {} }); return had; }
+    if (!graded.length) { grade = null; showCuts(); post({ type: 'graded', paths: {} }); return had; }
     // the level's own ground, searched only near the roads (the whole level takes seconds to build)
     if (!baseWorld) {
       const box = new THREE.Box3();
@@ -441,8 +449,9 @@ async function boot() {
     }
     try { grade = gradeLevel({ paths, on, cell: project.terrain?.cell ?? TERRAIN_CELL, sculpt: project.terrain?.heights, baseAt: gradeBaseAt }); }
     catch (err) { console.warn('[rift-studio] grading', err); grade = null; }
-    post({ type: 'graded', paths: Object.fromEntries([...(grade?.paths ?? new Map())].map(([id, g]) => [id, { rcls: g.rcls, steepBefore: pct(g.steepBefore), steepAfter: pct(g.steepAfter), maxFill: g.maxFill }])) });
-    return had || !!grade?.fill.size;
+    showCuts();
+    post({ type: 'graded', paths: Object.fromEntries([...(grade?.paths ?? new Map())].map(([id, g]) => [id, { rcls: g.rcls, steepBefore: pct(g.steepBefore), steepAfter: pct(g.steepAfter), maxFill: g.maxFill, maxCut: g.maxCut }])) });
+    return had || !!grade?.surface.size;
   }
 
   /** Draw the level's sculpted ground (and road fill) if it changed; true if it did (collision then needs rebuilding). */
@@ -872,7 +881,7 @@ async function boot() {
       acc = 0; frames = 0; ms = 0;
     }
   });
-  (window as any).riftStudio = { defaults: () => defaults, project: () => project, select, props: () => [...built.keys()], scene, camera, controls };
+  (window as any).riftStudio = { defaults: () => defaults, project: () => project, select, props: () => [...built.keys()], scene, camera, controls, collision };
 }
 
 const SCULPT_RING: Record<SculptBrush['tool'], number> = { raise: 0x4ade80, lower: 0xf97316, smooth: 0x38bdf8, flatten: 0xfacc15 };

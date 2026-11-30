@@ -7,8 +7,9 @@
 // widen with their height (embankments). Busier classes are graded first and fixed, so a lane meets the road it
 // joins at the road's height. Where a road crosses a river it spans the water.
 //
-// Cuts: the Studio's ground layer can only build up on a level's own ground, not dig into it, so a graded road
-// here never runs below the ground: it climbs over a rise early and gently instead of cutting through it.
+// Cuts: where the profile runs below the ground (through a rise, a bump, a hill) the ground is dug down to it, no
+// deeper than the class allows, with cut slopes (~1:1.2) up to the ground beside it. A cut below the level's own
+// ground comes back in `cuts`: the game hides its own floor over the trench and lets players walk down into it.
 // No three.js here: the World view, Play and tests all use it.
 
 import { ROAD_PRIORITY, ROAD_RULES, designProfile, earthworkAt, earthworkReach, type RoadClass } from '../civil/grade';
@@ -35,6 +36,8 @@ export interface GradeInput {
   /** Sculpted ground heights by grid point ("i,j"), if any: roads are graded over the hills. */
   sculpt?: Map<string, number> | Record<string, number>;
   baseAt: BaseAt;
+  /** Dig cuts (default true). False: fill only, the road climbs over every rise. */
+  cut?: boolean;
 }
 
 export interface GradedPath {
@@ -44,14 +47,20 @@ export interface GradedPath {
   /** Steepest grade before (the ground as it is) and after grading. */
   steepBefore: number;
   steepAfter: number;
-  /** Most fill under it, metres. */
+  /** Most fill under it and deepest cut, metres. */
   maxFill: number;
+  maxCut: number;
 }
+
+/** A grid point dug below the level's own ground: the new surface (`top`) and the ground that was there. */
+export interface Cut { top: number; ground: number }
 
 export interface GradeResult {
   paths: Map<string, GradedPath>;
-  /** The ground built up under graded roads: height by grid point (only where it rises above the ground). */
-  fill: Map<string, number>;
+  /** The ground's new height wherever graded roads built it up or dug it down, by grid point. */
+  surface: Map<string, number>;
+  /** The points dug below the level's own ground. */
+  cuts: Map<string, Cut>;
 }
 
 const cm = (n: number) => Math.round(n * 100) / 100;
@@ -59,7 +68,8 @@ const cm = (n: number) => Math.round(n * 100) / 100;
 export const STUDIO_BLEND = 4;
 
 export function gradeLevel(o: GradeInput): GradeResult {
-  const out: GradeResult = { paths: new Map(), fill: new Map() };
+  const out: GradeResult = { paths: new Map(), surface: new Map(), cuts: new Map() };
+  const dig = o.cut !== false;
   const c = o.cell;
   const sculpt = o.sculpt instanceof Map ? o.sculpt : new Map(Object.entries(o.sculpt ?? {}));
   const graded = o.paths
@@ -68,7 +78,7 @@ export function gradeLevel(o: GradeInput): GradeResult {
     .sort((a, b) => ROAD_PRIORITY[a.rcls] - ROAD_PRIORITY[b.rcls]);
   if (!graded.length) return out;
 
-  // the ground as it stands: earlier roads' fill, else the sculpted hills, else the level's own ground
+  // the ground as it stands: earlier roads' earthworks, else the sculpted hills, else the level's own ground
   const baseCache = new Map<string, number | null>();
   const base = (i: number, j: number, fromY: number) => {
     const k = key(i, j);
@@ -77,7 +87,7 @@ export function gradeLevel(o: GradeInput): GradeResult {
   };
   const surf = (i: number, j: number, fromY: number): number | null => {
     const k = key(i, j);
-    return out.fill.get(k) ?? sculpt.get(k) ?? base(i, j, fromY);
+    return out.surface.get(k) ?? sculpt.get(k) ?? base(i, j, fromY);
   };
   const surfAt = (x: number, z: number, fromY: number): number | null => {
     const fx = x / c, fz = z / c, i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
@@ -123,13 +133,13 @@ export function gradeLevel(o: GradeInput): GradeResult {
       wet.push(overWater(q[0], q[2]));
       if (lk !== undefined) { raw.push(lk); floor.push(lk); hard.push(true); continue; }
       const g = surfAt(q[0], q[2], q[1] + 3) ?? q[1];
-      // the road never runs below the ground anywhere across its width (it can't cut into the level's ground)
+      // fill only: the road never runs below the ground anywhere across its width
       let f = g;
-      for (const e of [left[i], right[i]]) { const ge = surfAt(e[0], e[2], g + 1.5); if (ge !== null && ge < g + 3) f = Math.max(f, ge); }
+      if (!dig) for (const e of [left[i], right[i]]) { const ge = surfAt(e[0], e[2], g + 1.5); if (ge !== null && ge < g + 3) f = Math.max(f, ge); }
       raw.push(g); floor.push(f); hard.push(false);
     }
     const smooth = Math.max(1, Math.round(4 / step));
-    const { y } = designProfile({ ground: raw, step, rule: R, hard, wet, waterLevel: raw[0], smooth, cut: 0, floor, closed });
+    const { y } = designProfile({ ground: raw, step, rule: R, hard, wet, waterLevel: raw[0], smooth, closed, ...(dig ? {} : { cut: 0, floor }) });
     let steepBefore = 0, steepAfter = 0;
     for (let i = 1; i < n; i++) {
       const d = Math.hypot(S[i][0] - S[i - 1][0], S[i][2] - S[i - 1][2]) || step;
@@ -138,7 +148,7 @@ export function gradeLevel(o: GradeInput): GradeResult {
     }
 
     // earthworks: each grid cell near the road takes its nearest sample's height (carriageway and shoulder fully,
-    // the side slope easing back), built up only
+    // the side slope easing back), built up or dug down as far as the class allows
     const reach = earthworkReach(half, R), rc = Math.ceil(reach / c);
     // (cells keyed by number while stamping: this runs on every move while a point is dragged)
     const best = new Map<number, { d: number; q: number; i: number; j: number }>();
@@ -152,7 +162,7 @@ export function gradeLevel(o: GradeInput): GradeResult {
         if (!b) best.set(nk, { d, q, i, j }); else if (d < b.d) { b.d = d; b.q = q; }
       }
     }
-    let maxFill = 0;
+    let maxFill = 0, maxCut = 0;
     const mine: Array<[string, number]> = [];
     for (const b of best.values()) {
       const k = key(b.i, b.j);
@@ -160,34 +170,51 @@ export function gradeLevel(o: GradeInput): GradeResult {
       const yq = y[b.q];
       const onRoad = b.d <= Math.max(half + R.sh, c * 0.75);
       if (onRoad) mine.push([k, yq]);
-      const h = surf(b.i, b.j, raw[b.q] + 1.5);
-      if (h === null || yq - h < 0.02) continue;
-      const next = Math.max(h, earthworkAt(h, yq, b.d - (half + R.sh), R));
-      if (next - h < 0.02) continue;
-      if (!out.fill.has(k) && !sculpt.has(k) && out.fill.size >= MAX_POINTS) continue;
-      out.fill.set(k, cm(next));
-      maxFill = Math.max(maxFill, next - h);
+      const h = surf(b.i, b.j, Math.max(raw[b.q], yq) + 1.5);
+      if (h === null || Math.abs(yq - h) < 0.02 || (!dig && yq < h)) continue;
+      let next = earthworkAt(h, yq, b.d - (half + R.sh), R);
+      if (!dig) next = Math.max(h, next);
+      if (Math.abs(next - h) < 0.02) continue;
+      if (!out.surface.has(k) && !sculpt.has(k) && out.surface.size >= MAX_POINTS) continue;
+      out.surface.set(k, cm(next));
+      if (next > h) maxFill = Math.max(maxFill, next - h); else maxCut = Math.max(maxCut, h - next);
     }
     for (const [k, v] of mine) locked.set(k, v);
-    out.paths.set(p.id, { y: y.map(cm), rcls, steepBefore, steepAfter, maxFill: cm(maxFill) });
+    out.paths.set(p.id, { y: y.map(cm), rcls, steepBefore, steepAfter, maxFill: cm(maxFill), maxCut: cm(maxCut) });
+  }
+  // the points dug below the level's own ground (not just down a sculpted hill)
+  for (const [k, top] of out.surface) {
+    const c0 = k.indexOf(','), i = +k.slice(0, c0), j = +k.slice(c0 + 1);
+    const g = base(i, j, (sculpt.get(k) ?? top) + 1.5);
+    if (g !== null && top < g - 0.02) out.cuts.set(k, { top, ground: cm(g) });
   }
   return out;
 }
 
-/** Sculpted hills and road fill together: the higher of the two at each grid point. */
-export function mergeGround(sculpt: Map<string, number> | Record<string, number> | null | undefined, fill: Map<string, number>): Map<string, number> {
+/** Sculpted hills with the graded roads' earthworks on top: where a road built up or dug the ground, its height wins. */
+export function mergeGround(sculpt: Map<string, number> | Record<string, number> | null | undefined, surface: Map<string, number>): Map<string, number> {
   const m = sculpt instanceof Map ? new Map(sculpt) : new Map(Object.entries(sculpt ?? {}));
-  for (const [k, v] of fill) { const s = m.get(k); if (s === undefined || v > s) m.set(k, v); }
+  for (const [k, v] of surface) m.set(k, v);
   return m;
 }
 
+/**
+ * The cut under (x, z), from the nearest grid point: the dug surface and the ground that was there, or null where
+ * nothing is dug. Games use it to let the player walk down into a cutting and to hide their own floor over it.
+ */
+export function cutLookup(cuts: Map<string, Cut>, cell: number): ((x: number, z: number) => Cut | null) | null {
+  if (!cuts.size) return null;
+  return (x, z) => cuts.get(key(Math.round(x / cell), Math.round(z / cell))) ?? null;
+}
+
 /** "Graded as a lane: climbs at most 12% (was 31%), up to 1.4 m of fill" for the panel. */
-export function gradeSummary(g: GradedPath | undefined, rcls: RoadClass): string {
+export function gradeSummary(g: Pick<GradedPath, 'steepBefore' | 'steepAfter' | 'maxFill' | 'maxCut'> | undefined, rcls: RoadClass): string {
   const max = Math.round(ROAD_RULES[rcls].g * 1000) / 10;
   if (!g) return `Climbs at most ${max}%`;
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   const bits = [`climbs at most ${pct(g.steepAfter)}`];
   if (g.steepBefore > g.steepAfter + 0.01) bits[0] += ` (ground ${pct(g.steepBefore)})`;
   if (g.maxFill > 0.05) bits.push(`up to ${g.maxFill.toFixed(1)} m of fill`);
+  if (g.maxCut > 0.05) bits.push(`cuts up to ${g.maxCut.toFixed(1)} m deep`);
   return bits.join(', ');
 }

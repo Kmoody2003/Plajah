@@ -115,7 +115,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   /** Drawing a new path of this kind in the view (click points). */
   const [pathTool, setPathTool] = useState<PathKind | null>(null);
   /** How each graded road came out, as the World view reports it. */
-  const [graded, setGraded] = useState<Record<string, Pick<GradedPath, 'steepBefore' | 'steepAfter' | 'maxFill'>>>({});
+  const [graded, setGraded] = useState<Record<string, Pick<GradedPath, 'steepBefore' | 'steepAfter' | 'maxFill' | 'maxCut'>>>({});
   /** Sculpting the ground in the view with this tool (drag). */
   const [sculptTool, setSculptTool] = useState<SculptTool | null>(null);
   const [sculptSettings, setSculptSettings] = useState({ radius: DEFAULT_SCULPT.radius, strength: DEFAULT_SCULPT.strength });
@@ -711,7 +711,7 @@ function ParamControl({ spec, value, onChange }: { spec: ParamSpec; value: Param
 }
 
 /** A trail, road, river or track: what it is, how wide, whether it loops. Its points are moved in the view. */
-function PathPanel({ t, pro, levelOn, graded, onChange, onDelete, onFrame }: { t: LevelPath; pro: boolean; levelOn: boolean; graded?: Pick<GradedPath, 'steepBefore' | 'steepAfter' | 'maxFill'>; onChange: (t: LevelPath) => void; onDelete: () => void; onFrame: () => void }) {
+function PathPanel({ t, pro, levelOn, graded, onChange, onDelete, onFrame }: { t: LevelPath; pro: boolean; levelOn: boolean; graded?: Pick<GradedPath, 'steepBefore' | 'steepAfter' | 'maxFill' | 'maxCut'>; onChange: (t: LevelPath) => void; onDelete: () => void; onFrame: () => void }) {
   const isGraded = pathGraded(t, levelOn);
   const rcls = roadClassOf(t);
   return <section data-testid="gs-path-panel">
@@ -737,7 +737,7 @@ function PathPanel({ t, pro, levelOn, graded, onChange, onDelete, onFrame }: { t
         {/* the path's own setting is kept only where it differs from the level's */}
         <input type="checkbox" className="mt-0.5" checked={isGraded} onChange={e => onChange({ ...t, grade: e.target.checked === levelOn ? undefined : e.target.checked })} data-testid="gs-path-grade-on"/>
         <span><span className="font-semibold">Grade to code</span>{t.grade !== undefined && <span className="ml-1 text-[10.5px]" style={{ color: C.dim }}>(this path only)</span>}
-          <span className="block text-[11px] leading-snug" style={{ color: C.dim }} data-testid="gs-path-grade-summary">{isGraded ? `${ROAD_CLASS_INFO[rcls].name}: ${graded ? gradeSummary({ ...graded, y: [], rcls }, rcls) : ROAD_CLASS_INFO[rcls].blurb.toLowerCase()}` : 'Follows the ground as it is.'}</span></span>
+          <span className="block text-[11px] leading-snug" style={{ color: C.dim }} data-testid="gs-path-grade-summary">{isGraded ? `${ROAD_CLASS_INFO[rcls].name}: ${graded ? gradeSummary(graded, rcls) : ROAD_CLASS_INFO[rcls].blurb.toLowerCase()}` : 'Follows the ground as it is.'}</span></span>
       </label>
       {isGraded && <div className="mt-2 grid grid-cols-4 gap-1" role="radiogroup" aria-label="Road class">{ROAD_CLASSES.map((c: RoadClass) => <button key={c} role="radio" aria-checked={rcls === c} title={ROAD_CLASS_INFO[c].blurb} onClick={() => onChange({ ...t, roadClass: c })} className="h-7 rounded-md text-[10.5px] font-semibold truncate px-0.5" style={{ background: rcls === c ? 'rgba(56,189,248,.18)' : 'transparent', border: `1px solid ${rcls === c ? C.accent : C.line}` }} data-testid={`gs-path-class-${c}`}>{ROAD_CLASS_INFO[c].name.replace('Country road', 'Country')}</button>)}</div>}
     </div>}

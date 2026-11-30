@@ -137,7 +137,8 @@ export function buildSculptMesh(heights: Map<string, number> | Record<string, nu
 
 /**
  * Play: build the level's sculpted ground and the ground its graded roads are built up on into its group, as one
- * solid mesh. Call before collision is built. Returns the graded roads' profiles (for addStudioPaths), or null.
+ * solid mesh. Call before collision is built. Returns the graded roads' profiles (for addStudioPaths) and their
+ * cuttings (for addStudioCuts once collision exists), or null.
  */
 export function addStudioTerrain(group: THREE.Object3D, level: Pick<GameLevel, 'terrain' | 'paths' | 'gradeRoads'>): GradeResult | null {
   const terrain: LevelTerrain | undefined = level.terrain;
@@ -159,7 +160,7 @@ export function addStudioTerrain(group: THREE.Object3D, level: Pick<GameLevel, '
   const baseAt: BaseAt = (i, j, fromY) => terrain?.ground?.[key(i, j)] ?? (ground ??= levelGround(group, near)).floorAt(i * cell, j * cell, fromY, 80);
   let grade: GradeResult | null = null;
   try { grade = grading ? gradeLevel({ paths, on, cell, sculpt: terrain?.heights, baseAt }) : null; } catch (err) { console.warn('[rift-studio] grading', err); }
-  const heights = grade?.fill.size ? mergeGround(terrain?.heights, grade.fill) : new Map(entries);
+  const heights = grade?.surface.size ? mergeGround(terrain?.heights, grade.surface) : new Map(entries);
   if (!heights.size) return grade;
   const groundOf = (k: string) => terrain?.ground?.[k];
   const [k0, h0] = heights.entries().next().value!;
