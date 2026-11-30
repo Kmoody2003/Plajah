@@ -12489,13 +12489,19 @@ const CSS = `
 .engrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;border-top:1px solid var(--w04);padding:9px 0}
 
 .ftr{height:42px;border-top:1px solid;display:flex;align-items:center;justify-content:space-between;padding:0 16px;z-index:30;position:relative}
-.ftr-left,.ftr-right{display:flex;gap:14px;font-size:9px;letter-spacing:.16em;color:var(--w40);font-weight:800;align-items:center}
+/* mid grey, not white-alpha — readable on both the dark and the light theme glass */
+.ftr-left,.ftr-right{display:flex;gap:14px;font-size:9px;letter-spacing:.16em;color:#837f8f;font-weight:800;align-items:center}
 .ready{color:var(--org)}
 .rail{display:flex;gap:4px}
-.raildot{display:flex;align-items:center;gap:7px;background:none;border:none;color:rgba(255,255,255,.35);
-  padding:6px 13px;border-radius:7px;cursor:pointer;transition:all .25s}
-.raildot:hover{color:#fff}
-.raildot.on{background:var(--org);color:#000;box-shadow:0 0 18px rgba(249,115,22,.45)}
+/* Unselected pages carry the accent (icons) + Plajah gradient (labels) so they read on dark AND
+   light themes — a white-alpha colour vanished against the light glass. Selected = solid orange. */
+.raildot{display:flex;align-items:center;gap:7px;background:none;border:1px solid transparent;color:var(--org);
+  padding:6px 13px;border-radius:7px;cursor:pointer;transition:all .25s;opacity:.85}
+.raildot:not(.on) .raillab{background:var(--pl-grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.raildot:not(.on):nth-child(3n+1){color:var(--pl-purple)}
+.raildot:not(.on):nth-child(3n+2){color:var(--pl-magenta)}
+.raildot:hover{opacity:1;background:var(--org-dim);border-color:rgba(249,115,22,.35)}
+.raildot.on{background:var(--org);color:#000;box-shadow:0 0 18px rgba(249,115,22,.45);opacity:1}
 .raillab{font-size:9px;font-weight:900;letter-spacing:.18em}
 @media(max-width:900px){.raillab{display:none}.pool{width:170px}.inspector{width:210px}}
 `;
