@@ -21,6 +21,7 @@ import { elevateCan } from '../../services/elevateRoles';
 import { canViewerAccessAnswerKey } from '../../services/orgEducationScopeService';
 import { useBillingNav, SoonPill } from '../BillingMounts';
 import { isFaithOrg, ensureChurchMusicAndEducationDepartments } from '../../services/elevateTemplates';
+import { faithVocab, traditionOf } from '../../services/faithTraditions';
 import { setupChecklist } from '../../services/elevateService';
 import { auth } from '../../services/backendService';
 import { connectStripe } from '../../services/stripeService';
@@ -64,6 +65,8 @@ const OrgThemeEditor = lazy(() => import('./OrgThemeEditor'));
 const OrgCrewPanel = lazy(() => import('../crew/OrgCrewPanel'));
 const OrgCentralCalendarHub = lazy(() => import('./OrgCentralCalendarHub'));
 const VolunteerMemberManageHub = lazy(() => import('./VolunteerMemberManageHub'));
+const FaithToolsHub = lazy(() => import('./faith/FaithToolsHub'));
+const FundraisingHub = lazy(() => import('./fundraising/FundraisingHub'));
 import { EV, EvKpiStrip } from './vellum';
 import { opsPresetForOrg } from '../../services/opsPresets';
 import type { MailRecipient } from '../../services/marketing/handoff';
@@ -79,6 +82,8 @@ const SECTION_SUB: Partial<Record<SectionKey, string>> = {
   prayer: 'Moderate requests, mark answered, keep private ones private.',
   education: 'Christian Education, Academia Teacher Dashboard, Google Forms/Docs & PDF → Interactive Tela & Mastery.',
   tela_ops: 'Facilities & Room Floorplan Tela, Multi-Week Matrix & Blockouts, Child Ratios & Paging, Automated Workflows, Camp Logistics & Non-Cash IRS Receipts.',
+  faith_tools: 'Your tradition’s template, prayer and iqamah times, zakat, yahrzeits, Shabbat mode and the holiday calendar.',
+  fundraising: 'Campaigns with peer-to-peer pages and teams, a silent auction with live bids, and licensed raffles with a draw anyone can verify.',
   grants: 'Find federal grants that fit, then let Aria fill in your applications — and learn the process in Grant School.',
   org_theme: 'Colours, background and emoji/sticker/GIF pack that Plajah wears while people are on your page.',
   sidebar_layout: 'The default left sidebar on your page — turn sections of Plajah on or off. Everyone can still switch to their own.',
@@ -116,7 +121,9 @@ export type SectionKey =
   | 'grants'
   | 'crew'
   | 'sidebar_layout'
-  | 'org_theme';
+  | 'org_theme'
+  | 'faith_tools'
+  | 'fundraising';
 /** Manage nav categories, in display order. */
 type NavGroup = 'home' | 'people' | 'programs' | 'content' | 'money' | 'settings';
 const GROUP_LABEL = (faith: boolean): Record<NavGroup, string> => ({
@@ -189,6 +196,8 @@ const ElevateOps: React.FC<Props> = ({ org: initialOrg, isOwner, onClose, onOrgC
       : null);
   const can = useCallback((p: OrgPermission) => elevateCan(myMembership, org, p), [myMembership, org]);
   const faith = isFaithOrg(org.orgType);
+  const vocab = faithVocab(org);
+  const christian = !faith || traditionOf(org)?.key === 'christian';
 
   useEffect(() => {
     if (can('VIEW_GIVING')) fetchChurchDonations(org.id).then(d => setDonationTotals(sumDonationsByFund(d))).catch(() => {});
@@ -208,20 +217,21 @@ const ElevateOps: React.FC<Props> = ({ org: initialOrg, isOwner, onClose, onOrgC
     { key: 'calendar' as const, group: 'home', label: 'Calendar', icon: Calendar, show: !!myMembership || isOwner },
     // People — directory, roles, requests, onboarding, staff all live under one "People".
     { key: 'people' as const, group: 'people', label: 'People', icon: Users, show: can('MANAGE_ROSTER') || can('ASSIGN_ROLES') || can('MANAGE_INVITES') || can('MANAGE_EMPLOYEES') || isDeptHead, badge: members.filter(m => m.status === 'PENDING').length },
-    { key: 'ministries' as const, group: 'people', label: faith ? 'Ministries' : 'Departments', icon: Church, show: can('MANAGE_MINISTRIES') || isOwner },
+    { key: 'ministries' as const, group: 'people', label: faith ? vocab.departments : 'Departments', icon: Church, show: can('MANAGE_MINISTRIES') || isOwner },
     // Same people the server lets manage the crew (routes/crew.ts canManageCrew): owner, org admins, IT Admins.
     { key: 'crew' as const, group: 'people', label: "Aria's Crew", icon: Bot, show: isOwner || (!!uid && ((org.admins || []).includes(uid) || (org.itAdminUids || []).includes(uid))) },
     // Ministry / programs
-    { key: 'education' as const, group: 'programs', label: faith ? 'Christian Ed' : 'Classes', icon: GraduationCap, show: !!myMembership || isOwner },
-    { key: 'music' as const, group: 'programs', label: 'Music', icon: Music, show: faith && (!!myMembership || isOwner) },
+    { key: 'education' as const, group: 'programs', label: faith ? (christian ? 'Christian Ed' : vocab.school) : 'Classes', icon: GraduationCap, show: !!myMembership || isOwner },
+    { key: 'music' as const, group: 'programs', label: 'Music', icon: Music, show: faith && christian && (!!myMembership || isOwner) },
     { key: 'mobilize' as const, group: 'programs', label: 'Serve & Shifts', icon: Sparkles, show: !!myMembership || isOwner },
     { key: 'events' as const, group: 'programs', label: 'Events', icon: Calendar, show: can('POST_AS_ORG') || can('MANAGE_CONTENT') || isOwner },
-    { key: 'prayer' as const, group: 'programs', label: 'Prayer Wall', icon: HandHeart, show: faith && can('VIEW_PRAYER') },
+    { key: 'faith_tools' as const, group: 'programs', label: 'Faith Tools', icon: Sparkles, show: faith && (!!myMembership || isOwner) },
+    { key: 'prayer' as const, group: 'programs', label: faith ? vocab.prayerWall : 'Prayer Wall', icon: HandHeart, show: faith && can('VIEW_PRAYER') },
     { key: 'tela_ops' as const, group: 'programs', label: 'Facilities & Ops', icon: MapPin, show: !!myMembership || isOwner },
     // Page & content
     { key: 'identity' as const, group: 'content', label: 'Page & Branding', icon: Palette, show: isOwner || can('MANAGE_CONTENT') || can('MANAGE_MEDIA') },
     { key: 'content_hq' as const, group: 'content', label: 'Files & Assets', icon: HardDrive, show: !!myMembership || isOwner },
-    { key: 'media' as const, group: 'content', label: faith ? 'Media & Sermons' : 'Media', icon: Radio, show: can('MANAGE_SERMONS') || can('MANAGE_MEDIA') || can('MANAGE_CONTENT') },
+    { key: 'media' as const, group: 'content', label: faith ? `Media & ${vocab.sermons}` : 'Media', icon: Radio, show: can('MANAGE_SERMONS') || can('MANAGE_MEDIA') || can('MANAGE_CONTENT') },
     { key: 'messages' as const, group: 'content', label: 'Broadcast', icon: Mail, show: can('MANAGE_MEDIA') },
     { key: 'multisite' as const, group: 'content', label: 'Multi-site', icon: MonitorPlay, show: faith && can('MANAGE_MEDIA') },
     { key: 'social' as const, group: 'content', label: 'Social', icon: MessagesSquare, show: can('MODERATE_THREADS') || can('POST_AS_ORG') || isOwner },
@@ -230,6 +240,7 @@ const ElevateOps: React.FC<Props> = ({ org: initialOrg, isOwner, onClose, onOrgC
     // Money
     { key: 'giving' as const, group: 'money', label: 'Giving & Funds', icon: Gift, show: can('MANAGE_GIVING') || can('VIEW_GIVING') || can('MANAGE_ACCOUNTING') || can('VIEW_ACCOUNTING') },
     { key: 'money' as const, group: 'money', label: 'Spending', icon: Wallet, show: showMoney, badge: moneyInbox.count },
+    { key: 'fundraising' as const, group: 'money', label: 'Fundraising', icon: Megaphone, show: can('MANAGE_GIVING') || can('VIEW_GIVING') || isOwner },
     { key: 'grants' as const, group: 'money', label: 'Grants', icon: Landmark, show: can('MANAGE_GIVING') || can('MANAGE_ACCOUNTING') || isOwner },
     // Settings
     { key: 'security' as const, group: 'settings', label: 'Security & Privacy', icon: ShieldCheck, show: can('MANAGE_ROSTER') || can('MANAGE_GIVING') || can('MANAGE_ACCOUNTING') || isOwner },
@@ -490,7 +501,7 @@ const ElevateOps: React.FC<Props> = ({ org: initialOrg, isOwner, onClose, onOrgC
                         )}
                         {quick('Page & Branding', Palette, 'identity')}
                         {quick('Files & Assets', HardDrive, 'content_hq')}
-                        {quick(faith ? 'Christian Ed' : 'Classes', GraduationCap, 'education')}
+                        {quick(faith ? (christian ? 'Christian Ed' : vocab.school) : 'Classes', GraduationCap, 'education')}
                         {quick('Serve & Shifts', Sparkles, 'mobilize')}
                         {quick('Broadcast', Send, 'messages')}
                         {quick('Giving', DollarSign, 'giving')}
@@ -638,6 +649,8 @@ const ElevateOps: React.FC<Props> = ({ org: initialOrg, isOwner, onClose, onOrgC
                 />
               )}
               {section === 'grants' && <GrantHub org={org} />}
+              {section === 'faith_tools' && faith && <FaithToolsHub org={org} onOrgChange={setOrg} canManage={isOwner || can('MANAGE_MINISTRIES') || can('MANAGE_ROSTER')} canFinance={can('MANAGE_GIVING')} canPeople={isOwner || can('MANAGE_ROSTER') || can('VIEW_PRAYER') || isDeptHead} />}
+              {section === 'fundraising' && <FundraisingHub org={org} canManage={can('MANAGE_GIVING') || isOwner} />}
               {section === 'org_theme' && <OrgThemeEditor org={org} canEdit={canEditSidebarLayout} onOrgChange={setOrg} />}
               {section === 'sidebar_layout' && <OrgSidebarLayoutEditor org={org} canEdit={canEditSidebarLayout} onOrgChange={setOrg} />}
               {section === 'crew' && <OrgCrewPanel org={org} onOpenSection={k => setSection(k as SectionKey)} />}

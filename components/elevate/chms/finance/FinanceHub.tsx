@@ -3,7 +3,7 @@
 // giver-level data only in aggregate. Everything is audited (services/chmsFinance.ts).
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { loadOrgFinance, mergeOrgFinance } from '../../../../services/orgFinance';
-import { Activity, ArrowLeft, BarChart3, Calculator, BookOpen, FileText, Gift, Handshake, HeartHandshake, Home as HomeIcon, Inbox as InboxIcon, Landmark, Layers, Loader2, PenLine, Receipt, RefreshCw, Rocket, Scale, Settings as Cog, ShieldCheck, Store } from 'lucide-react';
+import { Activity, ArrowLeft, BarChart3, Calculator, BookOpen, FileText, Gift, Handshake, HeartHandshake, Home as HomeIcon, IdCard, Inbox as InboxIcon, Landmark, Layers, Loader2, PenLine, Receipt, RefreshCw, Rocket, Scale, Settings as Cog, ShieldCheck, Store } from 'lucide-react';
 import type { HubTab, SpendSub } from '../../../../services/acctSpending';
 import { CountBadge, ShortcutSheet, ToastProvider, useHotkeys, useMoneyInbox } from './SpendingUi';
 import type { Organization, OrgMembership } from '../../../../types';
@@ -34,11 +34,12 @@ const SetupGuide = lazy(() => import('./SetupGuide'));
 const AccountingHub = lazy(() => import('../accounting/AccountingHub'));
 const BudgetPulse = lazy(() => import('./BudgetPulse'));
 const RetentionTab = lazy(() => import('./RetentionTab'));
+const DuesTab = lazy(() => import('./DuesTab'));
 
 const BillingHubMount = lazy(() => import('../../../BillingMounts').then(m => ({ default: m.BillingHubMount })));
 const BillingSummaryMount = lazy(() => import('../../../BillingMounts').then(m => ({ default: m.BillingSummaryMount })));
 
-type TabKey = 'retention' | 'invoices' | 'pulse' | 'books' | 'home' | 'inbox' | 'spending' | 'vendors' | 'setup' | 'overview' | 'enter' | 'batches' | 'funds' | 'pledges' | 'statements' | 'reports' | 'reconcile' | 'settings' | 'audit';
+type TabKey = 'retention' | 'dues' | 'invoices' | 'pulse' | 'books' | 'home' | 'inbox' | 'spending' | 'vendors' | 'setup' | 'overview' | 'enter' | 'batches' | 'funds' | 'pledges' | 'statements' | 'reports' | 'reconcile' | 'settings' | 'audit';
 
 export interface FinanceHubProps {
   org: Organization;
@@ -98,6 +99,7 @@ const FinanceHub: React.FC<FinanceHubProps> = ({ org: initialOrg, myMembership, 
     { key: 'batches' as const, label: pending ? `Batches (${pending})` : 'Batches', icon: Layers, show: true },
     { key: 'funds' as const, label: 'Funds', icon: Landmark, show: true },
     { key: 'pledges' as const, label: 'Pledges', icon: Handshake, show: canManage },
+    { key: 'dues' as const, label: 'Dues', icon: IdCard, show: true },
     { key: 'statements' as const, label: 'Statements', icon: FileText, show: canManage },
     { key: 'reports' as const, label: 'Reports', icon: BookOpen, show: true },
     { key: 'reconcile' as const, label: 'Reconciliation', icon: Scale, show: true },
@@ -146,6 +148,7 @@ const FinanceHub: React.FC<FinanceHubProps> = ({ org: initialOrg, myMembership, 
         <Suspense fallback={<Fallback />}>
           {tab === 'home' && <FinanceHome org={org} member={myMembership} snap={snap} canManage={canManage} onNavigate={go} />}
           {tab === 'retention' && canManage && <RetentionTab {...props} />}
+          {tab === 'dues' && <DuesTab {...props} />}
           {tab === 'overview' && <OverviewTab {...props} />}
           {tab === 'enter' && canManage && <EnterTab {...props} />}
           {tab === 'batches' && <BatchesTab {...props} />}

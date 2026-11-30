@@ -37,6 +37,9 @@ import ElevateSetupWizard from './elevate/ElevateSetupWizard';
 import DeleteOrgDialog from './elevate/DeleteOrgDialog';
 import IdentityEditor from './elevate/IdentityEditor';
 import ChurchGive from './ChurchGive';
+import FaithPublicStrip from './elevate/faith/FaithPublicStrip';
+import PublicFundraising from './elevate/fundraising/PublicFundraising';
+import { PrayerTimesScreen } from './elevate/faith/PrayerTimesBoard';
 import ChurchMasterControl from './ChurchMasterControl';
 import ChurchDemoView from './ChurchDemoView';
 import BusinessDemoView from './BusinessDemoView';
@@ -487,6 +490,10 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
   ) : null;
   const elevate = isElevateOrg(org.orgType);
   const faith = isFaithOrg(org.orgType);
+  // Deep links: ?fundraiser=<pageId> opens a fundraiser; ?screen=prayer is the masjid TV display.
+  const [pageParams] = useState(() => new URLSearchParams(typeof window !== 'undefined' ? window.location.search : ''));
+  const [prayerScreen, setPrayerScreen] = useState(() => pageParams.get('screen') === 'prayer');
+  const fundraiserParam = pageParams.get('fundraiser');
   const can = (p: Parameters<typeof elevateCan>[2]) => isOwner || elevateCan(myMembership, org, p);
   const hasStaffOps = isOwner || (['MANAGE_ROSTER', 'MANAGE_MINISTRIES', 'MANAGE_INVITES', 'MANAGE_GIVING', 'VIEW_GIVING', 'MANAGE_SERMONS', 'MANAGE_MEDIA', 'MANAGE_STORE', 'MANAGE_EMPLOYEES', 'ASSIGN_ROLES'] as const).some(p => elevateCan(myMembership, org, p));
   const hasOps = hasStaffOps || !!myMembership || !!auth.currentUser;
@@ -510,6 +517,9 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
   }
   if (elevateLive && isOwner) {
     return <ChurchMasterControl church={org} onClose={() => setElevateLive(false)} defaultMode="elevate" />;
+  }
+  if (prayerScreen) {
+    return <PrayerTimesScreen org={org} onClose={() => setPrayerScreen(false)} />;
   }
   if (giving) {
     return <ChurchGive org={org} fundGiven={fundGiven} onClose={() => setGiving(false)} />;
@@ -683,6 +693,8 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
             {/* ── TAB 1: HOME ── */}
             {tab === 'HOME' && (
               <div className="space-y-5">
+                  {faith && !demo && <FaithPublicStrip org={org} />}
+                  {elevate && !demo && <PublicFundraising org={org} openId={fundraiserParam} />}
                   <OrgThread org={org} myMembership={myMembership} onVisitUser={onVisitUser} onOrgChange={setOrg} readOnly={!myMembership || myMembership.status !== 'ACTIVE'} />
                   <ChurchAnnouncements orgId={org.id} orgName={org.name} orgPhoto={org.logoUrl || ''} org={org} isOwner={isOwner} canPost={can('POST_AS_ORG')} />
                   {demo && <div className="space-y-3">
