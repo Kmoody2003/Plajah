@@ -143,6 +143,15 @@ export interface Sheet {
   tabColor?: string;
   hidden?: boolean;
   showGridLines?: boolean;
+  /**
+   * Stable row / column identities for co-editing (services/tela/sheet/identity.ts). Index i has
+   * id `rowIds[i]` when i < rowIds.length, otherwise the implicit `t${rowIdBase + i - rowIds.length}`.
+   * Absent on sheets that never had a row/col inserted or deleted (everything implicit).
+   */
+  rowIds?: string[];
+  colIds?: string[];
+  rowIdBase?: number;
+  colIdBase?: number;
 }
 
 export interface DefinedName {

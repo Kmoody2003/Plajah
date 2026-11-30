@@ -9,6 +9,10 @@
     "components/tela/TelaWorkbook.tsx",
     "components/tela/grid/*.ts",
     "components/tela/grid/*.tsx",
-    "labs/tela-grid/main.tsx"
+    "labs/tela-grid/main.tsx",
+    "services/tela/sheet/syncForm.ts",
+    "services/tela/sheet/identity.ts",
+    "services/coedit/crdt.ts",
+    "tests/sheetSync.test.ts"
   ]
 }

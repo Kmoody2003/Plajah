@@ -20,6 +20,7 @@ import {
   SheetEngine, createTelaResolver, createWorkbook, forEachCell, numberToText, parseRange, rangeLabels, rangeNumbers, toA1, workbookFromGrid,
   CellError, type ExternalResolver, type ExternalSheet, type Scalar, type Workbook,
 } from '../../../services/tela/sheet';
+import { fromSync, isSyncWorkbook } from '../../../services/tela/sheet/syncForm';
 
 /** Base as the formula engine sees it (fields + rows). */
 export interface TelaBaseLite {
@@ -42,7 +43,14 @@ export interface GridLinkContext {
 // ── Workbook for a device (legacy migration is cached by the cells object) ───
 
 const migrated = new WeakMap<object, Workbook>();
+const fromWire = new WeakMap<object, Workbook>();
 export function deviceWorkbook(d: GridDeviceLike): Workbook {
+  // A document read straight from co-editing (share reader, embeds) carries the sync form.
+  if (d.workbook && isSyncWorkbook(d.workbook)) {
+    let wb = fromWire.get(d.workbook);
+    if (!wb) { wb = fromSync(d.workbook); fromWire.set(d.workbook, wb); }
+    return wb;
+  }
   if (d.workbook) return d.workbook;
   const key = d.cells ?? {};
   let wb = migrated.get(key);

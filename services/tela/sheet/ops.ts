@@ -6,6 +6,7 @@
 // ops (insert/delete rows, sheet changes, sort) swap whole sheet objects.
 // Nothing here ever writes `undefined` into the model (Firestore rejects it).
 
+import { shiftIds } from './identity';
 import { MAX_COLS, MAX_ROWS, parseA1, parseRange, rangeToA1, toA1, type CellAddr, type RangeAddr } from './address';
 import type { Node } from './ast';
 import { cellsInRange, clean, createSheet, forEachCell, getCell, internStyle, mergeStyle, newId, usedRange, withCells, type Cell, type CellGrid, type CellStyle, type ConditionalFormat, type DataValidation, type DefinedName, type Sheet, type Workbook } from './model';
@@ -362,7 +363,9 @@ function structuralEdit(wb: Workbook, sheetId: string, edit: StructuralEdit, lab
     let changed = false;
     const outCells: CellGrid = {};
     const formulaWrites: [number, number, Cell][] = [];
+    let usedR = -1, usedC = -1;
     forEachCell(sh.cells, (row, col, c0) => {
+      if (row > usedR) usedR = row; if (col > usedC) usedC = col;
       let c = c0;
       if (c.f) { const nf = fx(c.f, sh.name, isT); if (nf !== c.f) { c = { ...c, f: nf }; changed = true; } }
       if (isT) {
@@ -377,6 +380,9 @@ function structuralEdit(wb: Workbook, sheetId: string, edit: StructuralEdit, lab
     if (isT) {
       next = { ...sh, cells: outCells };
       if (sh.merges) next.merges = sh.merges.map(m => adjustRangeA1(m, edit)).filter((m): m is string => !!m && m.includes(':'));
+      // Stable row/col ids follow the lines they name (co-editing merges by id, see identity.ts).
+      const ins = edit.kind === 'insertRows' || edit.kind === 'insertCols';
+      Object.assign(next, shiftIds(sh, rows ? 'row' : 'col', ins ? 'insert' : 'delete', edit.at, edit.count, (rows ? usedR : usedC) + 1));
       if (rows) {
         next.rowHeights = shiftIndexMap(sh.rowHeights, edit);
         next.hiddenRows = shiftList(sh.hiddenRows, edit);

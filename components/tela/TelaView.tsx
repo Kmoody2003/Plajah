@@ -83,6 +83,7 @@ import { normalizeDesignReferenceStudy, studyToTelaTemplate } from '../../servic
 import TelaGrid, { cellKey, type TelaBaseLite, type TelaFormulaContext } from './TelaGrid';
 import { importXlsx as importXlsxWorkbook } from '../../services/tela/sheet';
 import { engineFor as gridEngineFor, legacyView as gridLegacyView } from './grid/runtime';
+import { docFromWire, docToWire } from './grid/workbookWire';
 import TelaBase from './TelaBase';
 import TelaForm from './TelaForm';
 import TelaVector, { TelaVectorObjectProps, objBounds, type VectorTool } from './TelaVector';
@@ -966,9 +967,10 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   // ── Live collaboration (services/coedit) ──────────────────────────────────
   // Solo docs behave exactly as before. Once shared, edits stream to everyone on the project,
   // offline edits queue on this device, and remote merges land here (private Notes stay local).
-  const sharedDoc = useMemo(() => (doc ? forShare(doc) : null), [doc]);
+  // Grid workbooks travel in sync form (stable row/column ids) so concurrent inserts and edits merge by identity.
+  const sharedDoc = useMemo(() => (doc ? docToWire(forShare(doc)) : null), [doc]);
   const applyRemoteDoc = useCallback((incoming: TelaDoc) => {
-    const remote = cleanAndReport(incoming);
+    const remote = cleanAndReport(docFromWire(incoming));
     const current = docRef.current;
     const role = coRef.current?.role;
     const merged = { ...withPrivate(remote, current), editedBy: [...new Set([...(remote.editedBy || []), ...(current?.editedBy || [])])] };
@@ -1085,7 +1087,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         const [base, theirs] = await Promise.all([telaDocFromStoredJson(d.preMergeJson!), telaDocFromStoredJson(d.mergedJson!)]);
         const mine = docRef.current;
         if (!mine || mine.id !== theirs.id) return;
-        applyRemoteDoc(merge3Json(base, mine, theirs).merged);
+        applyRemoteDoc(merge3Json(docToWire(base), docToWire(mine), docToWire(theirs)).merged);
       })();
     };
     window.addEventListener(CREATIVE_SYNC_EVENT, on);

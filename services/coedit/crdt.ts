@@ -179,12 +179,13 @@ function seedPositions(v: unknown, path: Path, meta: CrdtMeta) {
 export function diff(prev: unknown, next: unknown, meta: CrdtMeta, stamp: () => string, path: Path = []): Op[] {
   const ops: Op[] = [];
   const localPos: Record<string, string> = {}; // keys assigned in this pass (meta stays untouched)
-  walk(prev, next, path);
+  walk(prev, next, path, inRegisterSubtree(path));
   return ops;
 
-  function walk(a: unknown, b: unknown, p: Path) {
+  function walk(a: unknown, b: unknown, p: Path, reg: boolean) {
     if (a === b) return;
-    if (typeof a === 'string' && typeof b === 'string' && isProse(a) && isProse(b)) {
+    if (!reg && (isRegisterRoot(a) || isRegisterRoot(b) || REGISTER_KEYS.has(p[p.length - 1] ?? ''))) reg = true;
+    if (typeof a === 'string' && typeof b === 'string' && isProse(a) && isProse(b) && !reg) {
       if (a !== b) ops.push({ k: 'txt', p, from: a, to: b, s: stamp() });
       return;
     }
@@ -195,18 +196,18 @@ export function diff(prev: unknown, next: unknown, meta: CrdtMeta, stamp: () => 
       for (const k of Object.keys(b)) {
         if (b[k] === undefined) continue;
         if (!(k in a) || a[k] === undefined) ops.push({ k: 'set', p: [...p, k], v: b[k], s: stamp() });
-        else walk(a[k], b[k], [...p, k]);
+        else walk(a[k], b[k], [...p, k], reg);
       }
       return;
     }
     const aKeyed = isKeyedList(a) || (Array.isArray(a) && a.length === 0 && isKeyedList(b));
     const bKeyed = isKeyedList(b) || (Array.isArray(b) && b.length === 0 && isKeyedList(a));
     const sameKind = !(Array.isArray(a) && Array.isArray(b) && a.length && b.length && typeof a[0] !== typeof b[0]);
-    if (aKeyed && bKeyed && sameKind) return walkList(a as Keyed[], b as Keyed[], p);
+    if (aKeyed && bKeyed && sameKind) return walkList(a as Keyed[], b as Keyed[], p, reg);
     if (!deepEqual(a, b)) ops.push({ k: 'set', p, v: b, s: stamp() });
   }
 
-  function walkList(a: Keyed[], b: Keyed[], p: Path) {
+  function walkList(a: Keyed[], b: Keyed[], p: Path, reg: boolean) {
     const aById = new Map(a.map((e) => [idOf(e)!, e]));
     const bIds = new Set(b.map((e) => idOf(e)!));
     for (const e of a) if (!bIds.has(idOf(e)!)) ops.push({ k: 'rm', p, id: idOf(e)!, s: stamp() });
@@ -222,7 +223,7 @@ export function diff(prev: unknown, next: unknown, meta: CrdtMeta, stamp: () => 
       const e = b[i];
       if (stable.has(idOf(e)!) && keyOf(idOf(e)!)) {
         prevKey = keyOf(idOf(e)!);
-        walk(aById.get(idOf(e)!), e, [...p, `#${idOf(e)!}`]);
+        walk(aById.get(idOf(e)!), e, [...p, `#${idOf(e)!}`], reg);
         continue;
       }
       // Next stable neighbour bounds the new key from above.
@@ -237,7 +238,7 @@ export function diff(prev: unknown, next: unknown, meta: CrdtMeta, stamp: () => 
       if (aById.has(idOf(e)!)) {
         ops.push({ k: 'mv', p, id: idOf(e)!, pos, s: stamp() });
         localPos[posKey(p, idOf(e)!)] = pos; // later keys in this pass sit after it
-        walk(aById.get(idOf(e)!), e, [...p, `#${idOf(e)!}`]);
+        walk(aById.get(idOf(e)!), e, [...p, `#${idOf(e)!}`], reg);
       } else {
         ops.push({ k: 'ins', p, id: idOf(e)!, v: e, pos, s: stamp() });
         localPos[posKey(p, idOf(e)!)] = pos;
@@ -561,6 +562,21 @@ function removeIn(v: unknown, p: Path): unknown {
 
 /** Strings worth merging character-wise: text with spaces. Tokens of any length (colours, ids,
  *  storage keys, urls, data urls) are plain registers, never spliced. */
+/**
+ * Subtrees whose strings are always whole values, never spliced: a spreadsheet cell (its value or
+ * formula) is one thing, and splicing two people's formulas together would produce one nobody wrote.
+ * Spreadsheets resolve a same-cell conflict by keeping the later edit; so does this.
+ */
+const REGISTER_KEYS = new Set(['workbook']);
+/** Objects that declare themselves register subtrees (the spreadsheet sync form carries `$sync`). */
+function isRegisterRoot(v: unknown): boolean {
+  return !!v && typeof v === 'object' && !Array.isArray(v) && typeof (v as { $sync?: unknown }).$sync === 'string';
+}
+export function inRegisterSubtree(p: Path): boolean {
+  for (const k of p) if (REGISTER_KEYS.has(k)) return true;
+  return false;
+}
+
 export function isProse(s: string): boolean {
   return /\s/.test(s) && !s.startsWith('data:') && s.length < 200_000;
 }
