@@ -10,6 +10,8 @@ import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../../services/firebase';
 import { uploadFile } from '../../services/backendService';
 import { TYPE } from '../../src/lib/designSystem';
+import FaithTemplateGallery from './faith/FaithTemplateGallery';
+import { traditionByKey, type FaithTraditionKey } from '../../services/faithTraditions';
 
 const field = 'w-full bg-black/40 border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-small-orange/50 transition-all placeholder:text-white/25';
 const lbl = 'text-[9px] font-black uppercase tracking-widest text-white/40 mb-2 block';
@@ -37,7 +39,7 @@ const Pick: React.FC<{ label: string; file: File | null; url?: string; onPick: (
 const STEPS = ['Kind', 'Identity', 'Departments', 'Review'];
 
 const ElevateSetupWizard: React.FC<Props> = ({ user, onCancel, onCreated, initialType }) => {
-  const [step, setStep] = useState(initialType ? 1 : 0);
+  const [step, setStep] = useState(initialType && initialType !== 'RELIGIOUS' ? 1 : 0);
   const [orgType, setOrgType] = useState<OrgType>(initialType || 'CHURCH');
   const [name, setName] = useState('');
   const [tagline, setTagline] = useState('');
@@ -48,6 +50,7 @@ const ElevateSetupWizard: React.FC<Props> = ({ user, onCancel, onCreated, initia
   const [logoUrl, setLogoUrl] = useState<string | undefined>();
   const [coverUrl, setCoverUrl] = useState<string | undefined>();
   const [link, setLink] = useState(false);
+  const [tradition, setTradition] = useState<FaithTraditionKey | undefined>(initialType === 'CHURCH' ? 'christian' : undefined);
   const [ministries, setMinistries] = useState<Ministry[]>(() => defaultMinistries(initialType || 'CHURCH'));
   const [newName, setNewName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -61,7 +64,7 @@ const ElevateSetupWizard: React.FC<Props> = ({ user, onCancel, onCreated, initia
   }, [user?.uid]);
   const eligibleLink = !!prof && (prof.accountType === 'BRAND' || prof.accountType === 'ORGANIZATION' || !!prof.linkedOrgId);
 
-  useEffect(() => { setMinistries(defaultMinistries(orgType)); }, [orgType]);
+  useEffect(() => { setMinistries(defaultMinistries(orgType, tradition)); }, [orgType, tradition]);
 
   const profileFill = () => {
     if (!prof) return;
@@ -88,6 +91,7 @@ const ElevateSetupWizard: React.FC<Props> = ({ user, onCancel, onCreated, initia
         denomination: orgType === 'CHURCH' || orgType === 'RELIGIOUS' ? (kindLabel.trim() || undefined) : undefined,
         orgKindLabel: kindLabel.trim() || undefined,
         logoUrl: logo, coverUrl: cover, linkAccount: link, ministries,
+        tradition: orgType === 'CHURCH' ? 'christian' : orgType === 'RELIGIOUS' ? (tradition || 'interfaith') : undefined,
       });
       if (!org) { setErr('Could not create the organization. Please sign in and try again.'); setBusy(false); return; }
       setCreated(org);
@@ -127,12 +131,19 @@ const ElevateSetupWizard: React.FC<Props> = ({ user, onCancel, onCreated, initia
       {step === 0 && (
         <div className="grid sm:grid-cols-2 gap-3">
           {ELEVATE_ORG_KINDS.map(k => (
-            <button key={k.orgType} onClick={() => { setOrgType(k.orgType); setStep(1); }}
+            <button key={k.orgType} onClick={() => { setOrgType(k.orgType); if (k.orgType === 'CHURCH') setTradition('christian'); if (k.orgType !== 'RELIGIOUS') setStep(1); else setTradition(undefined); }}
               className={`p-5 rounded-3xl border text-left transition-all ${orgType === k.orgType ? 'bg-white text-black border-white' : 'bg-white/5 border-white/10 text-white hover:bg-white/10'}`}>
               <span className="text-sm font-black uppercase tracking-widest block mb-1">{k.label}</span>
               <span className={`text-xs ${orgType === k.orgType ? 'text-black/60' : 'text-white/40'}`}>{k.blurb}</span>
             </button>
           ))}
+          {orgType === 'RELIGIOUS' && (
+            <div className="sm:col-span-2 mt-4">
+              <p className="text-sm font-black text-white mb-1">Choose your tradition</p>
+              <p className="text-xs text-white/45 mb-4">Each template brings its own words, departments, funds and page. You can rename everything later.</p>
+              <FaithTemplateGallery include="nonChristian" value={tradition} onPick={k => { setTradition(k); const t = traditionByKey(k); if (t && !kindLabel) setKindLabel(t.short); setStep(1); }} />
+            </div>
+          )}
         </div>
       )}
 

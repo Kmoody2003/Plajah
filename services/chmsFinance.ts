@@ -42,7 +42,9 @@ export type MetaKind = 'PAYOUT' | 'TRANSFER' | 'STATEMENT_LOG' | 'RECURRING';
 export interface MetaDoc { id: string; orgId: string; kind: MetaKind; createdAt: number; createdBy: string; [k: string]: any }
 export interface StatementLog { id: string; rangeLabel: string; from: string; to: string; mode: 'PRINT' | 'NOTIFY' | 'EMAIL' | 'LABELS' | 'PDF'; byHousehold: boolean; keys: string[]; count: number; at: number; by: string }
 
-export interface CareFlag { id: string; orgId: string; personId: string; personName: string; kind: 'LAPSED' | 'FIRST_TIME'; status: 'OPEN' | 'DONE'; month: string; createdAt: number; resolvedBy?: string; resolvedAt?: number }
+/** Pastoral "reach out" task. NEVER carries an amount (rules refuse an `amount` key). Retention moves
+ *  (services/donorRetentionCore) reuse it with `kind` = the move kind and amount-free title/how text. */
+export interface CareFlag { id: string; orgId: string; personId: string; personName: string; kind: 'LAPSED' | 'FIRST_TIME' | import('./donorRetentionCore').MoveKind; status: 'OPEN' | 'DONE'; month: string; createdAt: number; resolvedBy?: string; resolvedAt?: number; title?: string; how?: string; source?: 'retention' }
 export interface FinAuditEntry { id: string; orgId: string; actorUid: string; actorName: string; action: string; target?: string; meta?: Record<string, any>; timestamp: number }
 
 export interface FinanceSnapshot {

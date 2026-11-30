@@ -7,7 +7,7 @@
   xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
   IgnorableNamespaces="uap rescap desktop4 uap10">
 
-  <Identity Name="Plajah.Platform" Publisher="CN=Plajah" Version="1.0.112.0" />
+  <Identity Name="Plajah.Platform" Publisher="CN=Plajah" Version="1.0.113.0" />
 
   <Properties>
     <DisplayName>Plajah</DisplayName>
@@ -35,6 +35,12 @@
         <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
       </uap:VisualElements>
       <Extensions>
+        <!-- plajah://org/<id>: church / org desktop shortcuts open that org's page (OrgShortcuts.cs). -->
+        <uap:Extension Category="windows.protocol">
+          <uap:Protocol Name="plajah">
+            <uap:DisplayName>Plajah</uap:DisplayName>
+          </uap:Protocol>
+        </uap:Extension>
         <!-- File type associations: Photos & Images -->
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="image">

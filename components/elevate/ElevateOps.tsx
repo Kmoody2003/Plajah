@@ -6,6 +6,7 @@
 //   Service Times & Gatherings, Multi-site Campuses, Visibility, and Danger Zone) + Operations pillars.
 
 import { orgCanReceiveGiving } from '../../services/orgFinanceCore';
+import { cleanGivingLinks, cleanSubsplashUrl, cleanCashApp } from '../../services/givingLinks';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard, Users, Church, Link2, Gift, HandHeart, MonitorPlay, MessagesSquare, ShoppingBag,
@@ -1023,11 +1024,15 @@ const SocialPanel: React.FC<{ org: Organization; myMembership: OrgMembership | n
 const GivingPanel: React.FC<{ org: Organization; canManage: boolean; totals: Record<string, number>; onSaved: (o: Organization) => void }> = ({ org, canManage, totals, onSaved }) => {
   const [funds, setFunds] = useState<GivingFund[]>(org.givingFunds || []);
   const [givingUrl, setGivingUrl] = useState(org.givingUrl || '');
+  const [subsplash, setSubsplash] = useState(org.givingLinks?.subsplash || '');
+  const [cashApp, setCashApp] = useState(org.givingLinks?.cashApp || '');
   const [newFund, setNewFund] = useState({ name: '', goal: '' });
   const [busy, setBusy] = useState(false);
   const total = Object.values(totals).reduce((a, b) => a + b, 0);
 
   const save = async () => {
+    if (subsplash.trim() && !cleanSubsplashUrl(subsplash)) { alert("That Subsplash link doesn't look right. Paste the link from Subsplash Giving (it starts with subsplash.com)."); return; }
+    if (cashApp.trim() && !cleanCashApp(cashApp)) { alert("That Cash App $Cashtag doesn't look right (e.g. $GraceChurch)."); return; }
     setBusy(true);
     try {
       const [{ saveFunds }, { loadFundBalances }] = await Promise.all([import('../../services/chmsFinance'), import('../../services/acctService')]);
@@ -1035,7 +1040,8 @@ const GivingPanel: React.FC<{ org: Organization; canManage: boolean; totals: Rec
       const saved = await saveFunds(org, funds, id => bal?.get(id) ?? totals[(org.givingFunds || []).find(f => f.id === id)?.name || ''] ?? 0);
       const patch: Partial<Organization> = {
         givingUrl: givingUrl.trim() || undefined,
-        setupState: { ...(org.setupState || {}), givingReady: !!(orgCanReceiveGiving(org) || givingUrl.trim()) },
+        givingLinks: cleanGivingLinks({ subsplash, cashApp }) || {},
+        setupState: { ...(org.setupState || {}), givingReady: !!(orgCanReceiveGiving(org) || givingUrl.trim() || cleanGivingLinks({ subsplash, cashApp })) },
       };
       await updateOrganization(org.id, patch);
       setFunds(saved);
@@ -1081,6 +1087,10 @@ const GivingPanel: React.FC<{ org: Organization; canManage: boolean; totals: Rec
           </div>
           {orgCanReceiveGiving(org) && <p className="text-[9px] font-semibold text-green-400 mb-3 flex items-center gap-1.5"><Check size={11} /> Payouts connected</p>}
           <input value={givingUrl} onChange={e => setGivingUrl(e.target.value)} placeholder="External giving link (optional — overrides native Stripe giving)" className={`${field} mb-5`} />
+          <h3 className="text-[10px] font-semibold text-[#FF8C00] mb-1">Other ways to give</h3>
+          <p className="text-[11px] text-white/50 mb-3">Keep what your church already uses. These show on your Give page and the money goes straight to your account there.</p>
+          <input value={subsplash} onChange={e => setSubsplash(e.target.value)} placeholder="Subsplash Giving link (e.g. subsplash.com/u/-ABC123/give)" className={`${field} mb-2`} />
+          <input value={cashApp} onChange={e => setCashApp(e.target.value)} placeholder="Cash App $Cashtag (e.g. $GraceChurch)" className={`${field} mb-5`} />
           <button onClick={save} disabled={busy} className="w-full py-4 rounded-full font-black text-xs uppercase tracking-widest text-white hover:brightness-110 disabled:opacity-30 flex items-center justify-center gap-2" style={{ background: 'linear-gradient(135deg,#6B0099,#D40055 55%,#FF8C00)' }}>
             {busy ? <><Loader2 size={16} className="animate-spin" /> Saving…</> : 'Save giving settings'}
           </button>

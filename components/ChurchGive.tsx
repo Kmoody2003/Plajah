@@ -6,13 +6,14 @@
 
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowLeft, Gift, Loader2, Repeat, QrCode, Check } from 'lucide-react';
+import { ArrowLeft, Gift, Loader2, Repeat, QrCode, Check, ExternalLink } from 'lucide-react';
 import type { Organization, GivingFund } from '../types';
 import { auth } from '../services/backendService';
 import { startChurchDonation } from '../services/stripeService';
 import { shareOrigin } from '../services/deepLinkService';
 import { grossUpDollars } from '../services/giftFees';
-import { orgOffersFeeCover } from '../services/orgFinanceCore';
+import { orgOffersFeeCover, orgCanReceiveGiving } from '../services/orgFinanceCore';
+import { cashAppGiveUrl, hasGivingLinks } from '../services/givingLinks';
 import { AdaptiveGrid, TYPE } from '../src/lib/designSystem';
 
 const PRESETS = [10, 25, 50, 100, 250];
@@ -28,6 +29,11 @@ const ChurchGive: React.FC<{ org: Organization; onClose: () => void; fundGiven?:
   // Donor covers the processing fee by default so 100% of the gift reaches the ministry (only on connected-payout orgs).
   const feeCoverOffered = orgOffersFeeCover(org);
   const [coverFees, setCoverFees] = useState(true);
+
+  // Plajah giving (Stripe or the church's own link). When a church only uses Subsplash / Cash App, those become the whole page.
+  const links = org.givingLinks || {};
+  const showLinks = hasGivingLinks(org);
+  const showNative = orgCanReceiveGiving(org) || !!org.givingUrl || !showLinks;
 
   const fund = funds.find(f => f.id === fundId) || funds[0];
   const finalAmount = custom ? Number(custom) : amount;
@@ -54,10 +60,11 @@ const ChurchGive: React.FC<{ org: Organization; onClose: () => void; fundGiven?:
         <div className="p-3 bg-small-orange/15 rounded-2xl"><Gift className="text-small-orange" size={24} /></div>
         <div>
           <h1 className="text-2xl font-black uppercase tracking-tight text-white leading-none">Give to {org.name}</h1>
-          <p className={`${TYPE.labelMd} font-bold text-white/40 uppercase tracking-widest mt-1`}>Secure giving via Stripe</p>
+          <p className={`${TYPE.labelMd} font-bold text-white/40 uppercase tracking-widest mt-1`}>{showNative ? 'Secure giving via Stripe' : 'Choose how to give'}</p>
         </div>
       </div>
 
+      {showNative && (<>
       {/* Fund */}
       {funds.length > 1 && (
         <div className="mb-6">
@@ -110,6 +117,31 @@ const ChurchGive: React.FC<{ org: Organization; onClose: () => void; fundGiven?:
         className="w-full py-4 bg-small-orange text-black rounded-full font-black text-sm uppercase tracking-widest hover:brightness-110 disabled:opacity-30 flex items-center justify-center gap-2">
         {busy ? <><Loader2 size={18} className="animate-spin" /> Redirecting…</> : <><Gift size={18} /> Give ${(feeMath ? feeMath.total.toFixed(2) : (finalAmount || 0))}{recurring ? '/mo' : ''}</>}
       </button>
+      </>)}
+
+      {/* Other ways to give — straight to the church's own Subsplash / Cash App */}
+      {showLinks && (
+        <div className={showNative ? 'mt-8' : ''}>
+          {showNative && <p className={`${TYPE.labelLg} font-black uppercase tracking-widest text-white/40 mb-2 text-center`}>Or give the way you already do</p>}
+          <div className="grid gap-2">
+            {links.subsplash && (
+              <a href={links.subsplash} target="_blank" rel="noopener noreferrer"
+                className="w-full flex items-center justify-between gap-3 px-5 py-4 rounded-2xl bg-white/5 border border-white/10 hover:bg-white/10 transition-all">
+                <span className="text-left"><span className="block text-sm font-black text-white">Give with Subsplash</span><span className="block text-[11px] text-white/45">Opens {org.name}'s Subsplash giving page</span></span>
+                <ExternalLink size={16} className="text-white/40 shrink-0" />
+              </a>
+            )}
+            {links.cashApp && (
+              <a href={cashAppGiveUrl(links.cashApp, showNative && finalAmount >= 1 ? finalAmount : undefined)} target="_blank" rel="noopener noreferrer"
+                className="w-full flex items-center justify-between gap-3 px-5 py-4 rounded-2xl bg-[#00D632]/10 border border-[#00D632]/30 hover:bg-[#00D632]/20 transition-all">
+                <span className="text-left"><span className="block text-sm font-black text-white">Give with Cash App</span><span className="block text-[11px] text-white/45">{links.cashApp}{showNative && finalAmount >= 1 ? ` · $${finalAmount}` : ''}</span></span>
+                <ExternalLink size={16} className="text-white/40 shrink-0" />
+              </a>
+            )}
+          </div>
+          <p className="text-[11px] text-white/30 text-center mt-2 leading-snug">Your gift goes straight to {org.name}. Put your name in the note so it lands on your giving record.</p>
+        </div>
+      )}
 
       {/* QR — scan to give */}
       <button onClick={() => setShowQr(q => !q)} className={`tap mt-6 w-full flex items-center justify-center gap-2 ${TYPE.labelMd} font-black uppercase tracking-widest text-white/40 hover:text-white`}><QrCode size={13} /> {showQr ? 'Hide' : 'Show'} scan-to-give code</button>
@@ -120,7 +152,7 @@ const ChurchGive: React.FC<{ org: Organization; onClose: () => void; fundGiven?:
         </motion.div>
       )}
 
-      <p className={`${TYPE.labelMd} text-white/25 text-center mt-6 leading-relaxed`}>Payments are processed securely by Stripe. {org.givingUrl ? "Opens this church's giving page." : ''}</p>
+      <p className={`${TYPE.labelMd} text-white/25 text-center mt-6 leading-relaxed`}>{showNative ? 'Payments are processed securely by Stripe. ' : ''}{org.givingUrl ? "Opens this church's giving page." : ''}</p>
     </div>
   );
 };

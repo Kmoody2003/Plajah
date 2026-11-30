@@ -5,6 +5,8 @@
 // (orgType 'BRAND'); the same page will serve churches (orgType 'CHURCH') in Part 3.
 
 import { orgCanReceiveGiving } from '../services/orgFinanceCore';
+import { cleanGivingLinks, cleanSubsplashUrl, cleanCashApp } from '../services/givingLinks';
+import { OrgInstallButton, OrgHomeIconSettings } from './elevate/OrgHomeIcon';
 import React, { useEffect, useState, useCallback, useRef, lazy, Suspense } from 'react';
 import CreateEventButton from './events/CreateEventButton';
 import { motion } from 'motion/react';
@@ -650,6 +652,7 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
             <Gift size={14} /> {orgTabs.find(t => t.k === 'GIVE')?.label || 'Give'}
           </button>
           {org.socialLinks?.website && <a href={org.socialLinks.website} target="_blank" rel="noopener noreferrer" className="ev-btn" style={{ color: EV.violetText, paddingLeft: 6, paddingRight: 6, fontWeight: 500 }}><Globe size={14} /> Website</a>}
+          {!demo && <OrgInstallButton org={org} />}
           {!demo && <FrontDeskAsk orgId={org.id} orgName={org.name} />}
         </>}
       />
@@ -1106,6 +1109,8 @@ const OrgManage: React.FC<{ org: Organization; staff: OrgMembership[]; onClose: 
   const [isPrivate, setIsPrivate] = useState(!!org.isPrivate);
   const [monthly, setMonthly] = useState<string>(org.monthlyPrice ? String(org.monthlyPrice) : '');
   const [givingUrl, setGivingUrl] = useState(org.givingUrl || '');
+  const [subsplash, setSubsplash] = useState(org.givingLinks?.subsplash || '');
+  const [cashApp, setCashApp] = useState(org.givingLinks?.cashApp || '');
   const [ministries, setMinistries] = useState(org.ministries || []);
   const [services, setServices] = useState(org.serviceTimes || []);
   const [funds, setFunds] = useState(org.givingFunds || []);
@@ -1123,6 +1128,8 @@ const OrgManage: React.FC<{ org: Organization; staff: OrgMembership[]; onClose: 
   const [searching, setSearching] = useState(false);
 
   const saveDetails = async () => {
+    if (isChurch && subsplash.trim() && !cleanSubsplashUrl(subsplash)) { alert("That Subsplash link doesn't look right. Paste the link from Subsplash Giving (it starts with subsplash.com)."); return; }
+    if (isChurch && cashApp.trim() && !cleanCashApp(cashApp)) { alert("That Cash App $Cashtag doesn't look right (e.g. $GraceChurch)."); return; }
     setBusy(true);
     try {
       const patch: Partial<Organization> = {
@@ -1130,7 +1137,7 @@ const OrgManage: React.FC<{ org: Organization; staff: OrgMembership[]; onClose: 
         category: category.trim() || undefined, isPrivate,
         socialLinks: { ...(org.socialLinks || {}), website: website.trim() || undefined },
         monthlyPrice: monthly ? Number(monthly) : undefined,
-        ...(isChurch ? { ministries, serviceTimes: services, givingFunds: funds, campuses, givingUrl: givingUrl.trim() || undefined } : {}),
+        ...(isChurch ? { ministries, serviceTimes: services, givingFunds: funds, campuses, givingUrl: givingUrl.trim() || undefined, givingLinks: cleanGivingLinks({ subsplash, cashApp }) || {} } : {}),
       };
       await updateOrganization(org.id, patch);
       onSaved({ ...org, ...patch } as Organization);
@@ -1159,6 +1166,7 @@ const OrgManage: React.FC<{ org: Organization; staff: OrgMembership[]; onClose: 
       <section className="space-y-4 mb-10">
         <h2 className="text-[10px] font-black uppercase tracking-widest text-small-orange">Details</h2>
         <IdentityEditor org={org} onSaved={onSaved} />
+        <OrgHomeIconSettings org={org} onSaved={onSaved} fieldClass={field} />
         <input value={name} onChange={e => setName(e.target.value)} placeholder="Name" className={field} />
         <input value={tagline} onChange={e => setTagline(e.target.value)} placeholder="Tagline" className={field} />
         <textarea value={about} onChange={e => setAbout(e.target.value)} rows={3} placeholder="About" className={`${field} resize-none`} />
@@ -1199,7 +1207,10 @@ const OrgManage: React.FC<{ org: Organization; staff: OrgMembership[]; onClose: 
               className="px-4 py-3 rounded-2xl bg-[#635bff] text-white text-[10px] font-black uppercase tracking-widest hover:brightness-110 shrink-0 whitespace-nowrap">Connect Stripe</button>
           </div>
           {orgCanReceiveGiving(org) && <p className="text-[9px] font-black uppercase tracking-widest text-green-400 mb-3 flex items-center gap-1.5"><Check size={11} /> Payouts connected — giving routes to this account</p>}
-          <input value={givingUrl} onChange={e => setGivingUrl(e.target.value)} placeholder="External giving link (optional — overrides native Stripe giving)" className={`${field} mb-5`} />
+          <input value={givingUrl} onChange={e => setGivingUrl(e.target.value)} placeholder="External giving link (optional — overrides native Stripe giving)" className={`${field} mb-3`} />
+          <p className="text-[9px] font-black uppercase tracking-widest text-white/40 mb-2">Other ways to give (shown on your Give page)</p>
+          <input value={subsplash} onChange={e => setSubsplash(e.target.value)} placeholder="Subsplash Giving link (e.g. subsplash.com/u/-ABC123/give)" className={`${field} mb-2`} />
+          <input value={cashApp} onChange={e => setCashApp(e.target.value)} placeholder="Cash App $Cashtag (e.g. $GraceChurch)" className={`${field} mb-5`} />
 
           <p className="text-[9px] font-black uppercase tracking-widest text-white/40 mb-2 flex items-center gap-2"><Church size={11} /> Ministries</p>
           <div className="space-y-2 mb-3">

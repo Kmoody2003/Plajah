@@ -5,14 +5,17 @@
 import type { ChmsMemberStatus, ChmsGiftMethod, ChmsPledge } from '../types';
 
 export type ChmsFileKind = 'people' | 'households' | 'contributions' | 'pledges' | 'funds' | 'attendance' | 'groups';
-export type ChmsSourceSystem = 'servantkeeper' | 'planningcenter' | 'breeze' | 'ccb' | 'generic';
+export type ChmsSourceSystem = 'servantkeeper' | 'planningcenter' | 'breeze' | 'ccb' | 'subsplash' | 'tithely' | 'pushpay' | 'givelify' | 'cashapp' | 'generic';
+/** Online giving / text-to-give services: their exports are gift reports, so a gift without a method column is ONLINE. */
+export const ONLINE_GIVING_SOURCES: ChmsSourceSystem[] = ['subsplash', 'tithely', 'pushpay', 'givelify', 'cashapp'];
 
 export const KIND_LABEL: Record<ChmsFileKind, string> = {
   people: 'People', households: 'Households / families', contributions: 'Contributions (gifts)', pledges: 'Pledges',
   funds: 'Funds', attendance: 'Attendance', groups: 'Group membership',
 };
 export const SOURCE_LABEL: Record<ChmsSourceSystem, string> = {
-  servantkeeper: 'Servant Keeper', planningcenter: 'Planning Center', breeze: 'Breeze', ccb: 'Church Community Builder', generic: 'Generic CSV',
+  servantkeeper: 'Servant Keeper', planningcenter: 'Planning Center', breeze: 'Breeze', ccb: 'Church Community Builder',
+  subsplash: 'Subsplash Giving', tithely: 'Tithe.ly', pushpay: 'Pushpay', givelify: 'Givelify', cashapp: 'Cash App', generic: 'Generic CSV',
 };
 export const ALL_KINDS: ChmsFileKind[] = ['people', 'households', 'contributions', 'pledges', 'funds', 'attendance', 'groups'];
 
@@ -148,7 +151,7 @@ const F = (key: string, label: string, aliases: string[], required = false): Fie
 const NAME_FIELDS: FieldDef[] = [
   F('firstName', 'First name', ['first name', 'firstname', 'first', 'given name', 'given', 'fname', 'first nm']),
   F('lastName', 'Last name', ['last name', 'lastname', 'last', 'surname', 'family name', 'lname', 'last nm']),
-  F('fullName', 'Full name (combined)', ['name', 'full name', 'fullname', 'donor', 'giver', 'donor name', 'giver name', 'contributor', 'contributor name', 'member name', 'individual name', 'person']),
+  F('fullName', 'Full name (combined)', ['name', 'full name', 'fullname', 'donor', 'giver', 'donor name', 'giver name', 'contributor', 'contributor name', 'member name', 'individual name', 'person', 'name of sender/receiver', 'sender', 'sender name', 'payer', 'payer name']),
 ];
 const IDENT_FIELDS: FieldDef[] = [
   F('personId', 'Person / member ID', ['individual id', 'individual no', 'individual number', 'person id', 'member id', 'member no', 'member number', 'contributor id', 'contributor no', 'donor id', 'breeze id', 'pco id', 'people id', 'ind id', 'individualid', 'individual', 'record id']),
@@ -218,6 +221,12 @@ export const FIELD_DEFS: Record<ChmsFileKind, FieldDef[]> = {
     F('tribute', 'Tribute (memorial / honor)', ['in memory of', 'in honor of', 'tribute', 'memorial', 'honor', 'in memory', 'dedication']),
     F('deductible', 'Tax deductible', ['tax deductible', 'deductible', 'tax-deductible', 'taxdeductible', 'non deductible', 'nondeductible', 'tax status', 'deductible amount flag']),
     F('splitId', 'Split group ID', ['split id', 'split group', 'splitid', 'transaction group', 'receipt number', 'receipt no']),
+    // Online / text-to-give exports: match givers by email or phone, skip money that went out or never cleared.
+    F('giverEmail', 'Giver email', ['email', 'e-mail', 'email address', 'donor email', 'giver email', 'payer email']),
+    F('giverPhone', 'Giver phone (text-to-give)', ['phone', 'phone number', 'mobile', 'mobile phone', 'mobile number', 'cell', 'cell phone', 'sms number', 'text number', 'donor phone']),
+    F('txType', 'Transaction type', ['transaction type', 'type of transaction', 'activity type']),
+    F('txStatus', 'Transaction status', ['status', 'transaction status', 'payment status', 'state']),
+    F('fee', 'Processing fee', ['fee', 'fees', 'processing fee', 'transaction fee']),
   ],
   pledges: [
     F('sourceId', 'Pledge ID', ['pledge id', 'id', 'record id', 'pledge no', 'pledge number']),
@@ -315,13 +324,19 @@ const SIGS: Record<Exclude<ChmsSourceSystem, 'generic'>, string[]> = {
   planningcenter: ['donationid', 'paymentmethod', 'paymentsource', 'campus', 'grade', 'membership', 'homeaddressstreet', 'mobilephonenumber', 'homephonenumber', 'homeemail', 'pcoid', 'donorid', 'paymentchannel', 'refunded', 'designation'],
   breeze: ['breezeid', 'familyrole', 'maidenname', 'nickname', 'batchnumber', 'birthdateyear', 'streetaddress', 'personid', 'checknumber', 'familyname'],
   ccb: ['individualid', 'familyid', 'familyposition', 'individualtype', 'membershiptype', 'transactiondate', 'ccb', 'primarycontactemail', 'membershipdate', 'giverid', 'inactive'],
+  subsplash: ['transactionid', 'firstname', 'lastname', 'email', 'phone', 'fund', 'amount', 'fee', 'netamount', 'paymentmethod', 'source', 'subsplash', 'givingsource'],
+  tithely: ['transactionid', 'firstname', 'lastname', 'email', 'fund', 'amount', 'fee', 'netamount', 'paymentmethod', 'givingtype', 'tithely', 'tithelyid'],
+  pushpay: ['paymentid', 'firstname', 'lastname', 'email', 'mobile', 'fund', 'amount', 'paymentmethod', 'source', 'pushpay', 'payerid', 'recurringid'],
+  givelify: ['donationid', 'donorname', 'email', 'phone', 'envelope', 'amount', 'fee', 'givelify', 'givelifyid'],
+  cashapp: ['transactionid', 'date', 'transactiontype', 'currency', 'amount', 'fee', 'netamount', 'assettype', 'assetprice', 'assetamount', 'status', 'notes', 'nameofsenderreceiver', 'account'],
 };
 
 export function detectSource(headers: string[]): { source: ChmsSourceSystem; confidence: number } {
   const hs = new Set(headers.map(normHeader));
   const scores = (Object.keys(SIGS) as (keyof typeof SIGS)[]).map(k => ({ k, s: SIGS[k].filter(x => hs.has(x)).length / Math.min(6, SIGS[k].length) }));
   // Distinctive markers get a boost.
-  const bonus: Record<string, string[]> = { servantkeeper: ['envelope', 'envelopeno', 'envelopenumber', 'memberstatus', 'datejoined', 'contributionmanager'], planningcenter: ['donationid', 'pcoid', 'homeaddressstreet', 'paymentsource'], breeze: ['breezeid', 'familyrole', 'batchnumber'], ccb: ['individualtype', 'familyposition', 'ccb'] };
+  const bonus: Record<string, string[]> = { servantkeeper: ['envelope', 'envelopeno', 'envelopenumber', 'memberstatus', 'datejoined', 'contributionmanager'], planningcenter: ['donationid', 'pcoid', 'homeaddressstreet', 'paymentsource'], breeze: ['breezeid', 'familyrole', 'batchnumber'], ccb: ['individualtype', 'familyposition', 'ccb'],
+    subsplash: ['subsplash', 'givingsource'], tithely: ['tithely', 'tithelyid'], pushpay: ['pushpay', 'payerid'], givelify: ['givelify', 'givelifyid'], cashapp: ['nameofsenderreceiver', 'assettype', 'assetprice'] };
   for (const sc of scores) if (bonus[sc.k].some(x => hs.has(x))) sc.s += 0.5;
   scores.sort((a, b) => b.s - a.s);
   if (scores[0].s < 0.34) return { source: 'generic', confidence: 0.5 };
@@ -493,8 +508,9 @@ export function mapStatus(raw: string | undefined): ChmsMemberStatus {
 export function mapMethod(raw: string | undefined, checkNumber?: string): ChmsGiftMethod {
   const s = (raw || '').toLowerCase();
   if (/check|cheque|chk/.test(s)) return 'CHECK';
+  if (/cash ?app|cashtag|\$[a-z]/.test(s)) return 'ONLINE';
   if (/cash|currency/.test(s)) return 'CASH';
-  if (/online|web|paypal|stripe|venmo|pushpay|text|give|app|kiosk|tithe\.?ly/.test(s)) return 'ONLINE';
+  if (/online|web|paypal|stripe|venmo|zelle|pushpay|subsplash|givelify|p2p|sms|text|give|app|kiosk|tithe\.?ly/.test(s)) return 'ONLINE';
   if (/credit|debit|card|visa|master|amex|discover/.test(s)) return 'CARD';
   if (/ach|eft|bank|draft|direct|wire|transfer|recurring/.test(s)) return 'ACH';
   if (/stock|securit|share/.test(s)) return 'STOCK';

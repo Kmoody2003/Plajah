@@ -28,6 +28,8 @@ export const OPS_COLLECTIONS: ReadonlySet<string> = new Set([
   'churchEduAssignments', 'churchEduAnswerKeys', 'churchEduJoinRequests', 'churchEduSubmissions', 'churchEduExtensions', 'churchEduLedger',
   'orgAnnouncements', 'announcementResponses', 'docTemplates', 'orgTemplatePolicies', 'lessonLibrary', 'enrollments', 'classThreads', 'classMedia', 'liveSources',
   'churchPrayers', 'churchPrograms', 'congregants', 'donations',
+  // Faith tools + fundraising (services/faithService, services/fundraisingService)
+  'orgYahrzeits', 'chmsDues', 'fundraiserPages', 'fundraiserGifts', 'auctionItems', 'auctionBids', 'raffles', 'raffleEntries',
   // Content HQ + org assets
   'contentRepurposeJobs', 'hqActivity', 'hqAlertState', 'hqAssetVersions', 'hqAuditLog', 'hqComments',
   'hqGuestDecisions', 'hqReviewRequests', 'hqShareLinks', 'orgAssets', 'orgAssetText', 'mediaTrash', 'orgOnboardingVault',

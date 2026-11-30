@@ -567,10 +567,13 @@ public sealed partial class MainWindow : Window
         // instead of the full platform; ?view=<slug> opens an experience tile's destination.
         var launchQuery = !string.IsNullOrEmpty(_pendingActivationJson)
             ? "?open=media"
+            : !string.IsNullOrEmpty(_launchOrg)
+                ? "?org=" + Uri.EscapeDataString(_launchOrg)
             : !string.IsNullOrEmpty(_launchExperience)
                 ? "?view=" + Uri.EscapeDataString(_launchExperience)
                 : "";
         _launchExperience = null;
+        _launchOrg = null;
 
         if (localDevUrl != null)
         {
@@ -789,6 +792,17 @@ public sealed partial class MainWindow : Window
             if (type is not null && (type.StartsWith("FILES_", StringComparison.Ordinal) || type.StartsWith("CONNECTOR_", StringComparison.Ordinal) || type.StartsWith("SYNC_", StringComparison.Ordinal)))
             {
                 if (await HandleUnifiedFileBridgeAsync(type, root)) return;
+            }
+
+            // Org home-screen icon: a desktop shortcut with the church's icon → plajah://org/<id> (OrgShortcuts.cs).
+            if (type == "ORG_SHORTCUT_CREATE")
+            {
+                var r = OrgShortcuts.Create(
+                    root.TryGetProperty("orgId", out var oid) ? oid.GetString() : null,
+                    root.TryGetProperty("name", out var onm) ? onm.GetString() : null,
+                    root.TryGetProperty("pngBase64", out var opng) ? opng.GetString() : null);
+                PostBridgeResult("ORG_SHORTCUT_RESULT", null, new { success = r.ok, error = r.error, path = r.path });
+                return;
             }
 
             if (type == "NATIVE_AUDIO_OPEN")
@@ -2867,7 +2881,7 @@ public sealed partial class MainWindow : Window
     /// builds headers. Touches no WebView2 object.</summary>
     private static LocalMediaPlan PlanLocalMedia(Uri reqUri, string? folderMapping, string? rangeHeader)
     {
-        const string cors = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: *";
+        const string cors = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges";
         string? fullPath = null;
 
         // 1. ?path= query param
@@ -3364,6 +3378,8 @@ public sealed partial class MainWindow : Window
     private string? _launchMediaJson = null;
     // Experience tile slug (--experience=chora …) awaiting the first navigation.
     private string? _launchExperience = null;
+    /// <summary>Org id from a plajah://org/&lt;id&gt; shortcut on first launch → ?org= on navigate.</summary>
+    private string? _launchOrg = null;
     private bool _firstActivationHandled = false;
 
     /// <summary>
@@ -3429,6 +3445,20 @@ public sealed partial class MainWindow : Window
             if (!string.IsNullOrEmpty(targetFilePath) && File.Exists(targetFilePath))
             {
                 ActivateMediaFile(targetFilePath);
+                return;
+            }
+
+            // A church / org desktop shortcut: plajah://org/<id> (OrgShortcuts.cs).
+            if (args?.Kind == Microsoft.Windows.AppLifecycle.ExtendedActivationKind.Protocol &&
+                args.Data is Windows.ApplicationModel.Activation.IProtocolActivatedEventArgs proto)
+            {
+                var orgId = OrgShortcuts.ParseOrgUri(proto.Uri);
+                _firstActivationHandled = true;
+                if (orgId != null)
+                {
+                    if (Web.CoreWebView2 != null) PostNativeMessage("LAUNCH_ORG", new { orgId });
+                    else _launchOrg = orgId;
+                }
                 return;
             }
 

@@ -18,7 +18,7 @@ export interface LaunchMediaPayload {
 
 interface PlajahLaunchPlugin {
   getLaunchMedia(): Promise<{ payload?: string }>;
-  addListener(event: 'launchMedia' | 'launchExperience', cb: (data: { payload?: string; experience?: string }) => void): Promise<{ remove: () => void }>;
+  addListener(event: 'launchMedia' | 'launchExperience' | 'launchOrg', cb: (data: { payload?: string; experience?: string; orgId?: string }) => void): Promise<{ remove: () => void }>;
 }
 
 const isAndroidNative = () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
@@ -75,6 +75,22 @@ export function onLaunchMedia(cb: (p: LaunchMediaPayload) => void): () => void {
     if (p) cb(p);
   }).then(h => { if (cancelled) h.remove(); else handle = h; }).catch(() => {});
   return () => { cancelled = true; handle?.remove(); };
+}
+
+/** A church / org home-screen icon tapped while Plajah is already running (services/orgAppIcon.ts).
+ *  Cold launches need nothing here: the id rides in the start path (?org=<id>). */
+export function onLaunchOrg(cb: (orgId: string) => void): () => void {
+  const ok = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{4,64}$/.test(id);
+  const offs: Array<() => void> = [];
+  if (isWindowsApp()) offs.push(onNativeMessage(msg => { if (msg.type === 'LAUNCH_ORG' && ok(msg.orgId)) cb(msg.orgId); }));
+  if (isAndroidNative()) {
+    let handle: { remove: () => void } | null = null;
+    let cancelled = false;
+    PlajahLaunch.addListener('launchOrg', d => { if (ok(d?.orgId)) cb(d.orgId); })
+      .then(h => { if (cancelled) h.remove(); else handle = h; }).catch(() => {});
+    offs.push(() => { cancelled = true; handle?.remove(); });
+  }
+  return () => offs.forEach(off => off());
 }
 
 export function onLaunchExperience(cb: (slug: string) => void): () => void {

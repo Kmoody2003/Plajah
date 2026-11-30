@@ -385,6 +385,75 @@ service cloud.firestore {
       allow update: if chmsPeopleStaff(resource.data.orgId) || chmsFinance(resource.data.orgId);
       allow delete: if false;
     }
+    // ── Faith tools ──
+    // Yahrzeit / memorial list: staff and clergy manage it; entries a family marks public show on the memorial board.
+    match /orgYahrzeits/{id} {
+      allow read: if resource.data.get('public', false) == true || chmsPeopleStaff(resource.data.orgId);
+      allow create: if chmsPeopleStaff(request.resource.data.orgId);
+      allow update, delete: if chmsPeopleStaff(resource.data.orgId);
+    }
+    // Membership dues per household (services/duesCore): finance writes, trustees read, a household reads its own.
+    match /chmsDues/{id} {
+      allow read: if chmsGivingRead(resource.data.orgId) || (isAuthenticated() && request.auth.uid in resource.data.get('linkedUids', []));
+      allow create: if chmsFinance(request.resource.data.orgId);
+      allow update, delete: if chmsFinance(resource.data.orgId);
+    }
+    // ── Fundraising (services/fundraisingCore) ──
+    // Peer-to-peer pages: finance runs campaigns; any signed-in supporter may start a page under an open campaign that
+    // allows it. Totals (raisedCents, giftCount) are written only by the payment webhook.
+    function fpCamp(id) { return get(/databases/$(database)/documents/fundraiserPages/$(id)).data; }
+    match /fundraiserPages/{id} {
+      allow read: if resource.data.status in ['ACTIVE', 'ENDED'] || (isAuthenticated() && (resource.data.ownerUid == request.auth.uid || chmsFinance(resource.data.orgId)));
+      allow create: if isRegisteredUser() && request.resource.data.get('raisedCents', 0) == 0 && request.resource.data.get('giftCount', 0) == 0 &&
+        request.resource.data.ownerUid == request.auth.uid && (
+        (request.resource.data.kind == 'CAMPAIGN' && chmsFinance(request.resource.data.orgId)) ||
+        (request.resource.data.kind in ['TEAM', 'PERSONAL'] && request.resource.data.status == 'ACTIVE' &&
+          fpCamp(request.resource.data.campaignId).orgId == request.resource.data.orgId &&
+          fpCamp(request.resource.data.campaignId).kind == 'CAMPAIGN' &&
+          fpCamp(request.resource.data.campaignId).get('allowPersonal', false) == true &&
+          fpCamp(request.resource.data.campaignId).status == 'ACTIVE'));
+      allow update: if isAuthenticated() && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['raisedCents', 'giftCount', 'orgId', 'kind', 'campaignId', 'ownerUid']) &&
+        (resource.data.ownerUid == request.auth.uid || chmsFinance(resource.data.orgId));
+      allow delete: if chmsFinance(resource.data.orgId);
+    }
+    match /fundraiserGifts/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+    // Silent auction: anyone reads; finance manages items; a signed-in bidder may only raise the top bid, by at
+    // least the increment, while bidding is open (a bid in the last 2 minutes may push the close out 2 minutes).
+    function aucBidOk(n, o) {
+      return n.diff(o).affectedKeys().hasOnly(['highBid', 'highBidderUid', 'highBidderName', 'bidCount', 'closesAt', 'updatedAt']) &&
+        o.status == 'OPEN' && request.time.toMillis() >= o.opensAt && request.time.toMillis() < o.closesAt &&
+        n.highBidderUid == request.auth.uid && o.get('highBidderUid', '') != request.auth.uid && n.bidCount == o.bidCount + 1 &&
+        n.highBid >= (o.bidCount == 0 ? o.startingBid : o.highBid + o.minIncrement) &&
+        (n.closesAt == o.closesAt || (n.closesAt > o.closesAt && n.closesAt <= request.time.toMillis() + 125000));
+    }
+    match /auctionItems/{id} {
+      allow read: if true;
+      allow create: if chmsFinance(request.resource.data.orgId);
+      allow update: if chmsFinance(resource.data.orgId) || (isRegisteredUser() && aucBidOk(request.resource.data, resource.data));
+      allow delete: if chmsFinance(resource.data.orgId);
+    }
+    match /auctionBids/{id} {
+      allow read: if isAuthenticated() && (resource.data.bidderUid == request.auth.uid || chmsFinance(resource.data.orgId));
+      allow create: if isRegisteredUser() && request.resource.data.bidderUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+    // Raffles: finance runs them (licence recorded); entries are private to finance and the ticket holder. Online
+    // entries are written by the payment webhook; staff record in-person sales. The draw list published at the
+    // draw carries no names, so anyone can re-run the draw.
+    match /raffles/{id} {
+      allow read: if true;
+      allow create: if chmsFinance(request.resource.data.orgId) && request.resource.data.ticketsSold == 0;
+      allow update, delete: if chmsFinance(resource.data.orgId);
+    }
+    match /raffleEntries/{id} {
+      allow read: if isAuthenticated() && (resource.data.get('holderUid', '') == request.auth.uid || chmsFinance(resource.data.orgId));
+      allow create: if chmsFinance(request.resource.data.orgId) && request.resource.data.source == 'STAFF';
+      allow update: if chmsFinance(resource.data.orgId) && request.resource.data.tickets == resource.data.tickets;
+      allow delete: if false;
+    }
     match /chmsImports/{id} {
       allow read: if chmsPeopleStaff(resource.data.orgId) || chmsFinance(resource.data.orgId);
       allow create: if chmsFinance(request.resource.data.orgId) || chmsPeopleStaff(request.resource.data.orgId);

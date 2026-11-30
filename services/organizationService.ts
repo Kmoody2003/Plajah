@@ -146,6 +146,7 @@ export async function createOrganization(data: Partial<Organization> & { orgType
     denomination: data.denomination,
     statementOfFaith: data.statementOfFaith,
     givingUrl: data.givingUrl,
+    givingLinks: data.givingLinks,
     createdAt: now,
     updatedAt: now,
   };

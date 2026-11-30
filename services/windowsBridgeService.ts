@@ -993,6 +993,7 @@ export type NativeMessageType =
   | 'HARDWARE_JOG_EVENT'
   | 'OPEN_MEDIA_FILE'
   | 'LAUNCH_EXPERIENCE'
+  | 'LAUNCH_ORG'
   | 'SYNC_LOCAL_CHANGES'
   | 'SYNC_STATUS_UPDATE';
 
@@ -1019,6 +1020,7 @@ export interface NativeMessage {
   position?: number;  // for MEDIA_SEEK
   path?: string;      // for DEEP_LINK
   experience?: string; // for LAUNCH_EXPERIENCE (launcher-icon slug, see src/lib/launchTarget.ts)
+  orgId?: string; // for LAUNCH_ORG (a church / org desktop shortcut, see services/orgAppIcon.ts)
   files?: NativeDroppedFile[]; // for NATIVE_FILES_DROPPED
   /** NATIVE_FILES_DROPPED: the folders that were dropped (their files are in `files`, relativePath inside each). */
   folders?: Array<{ name: string; path: string }>;

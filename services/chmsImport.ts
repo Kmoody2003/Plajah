@@ -13,7 +13,7 @@ import type {
   Organization, OrgMembership, ChmsPerson, ChmsHousehold, ChmsContribution, ChmsBatch, ChmsPledge, ChmsAttendance, ChmsImport, GivingFund,
 } from '../types';
 import {
-  ChmsFileKind, ChmsSourceSystem, ParsedTable, ColumnMapping, FieldDef, FIELD_DEFS, mapHeaders, detectKind, detectSource,
+  ChmsFileKind, ChmsSourceSystem, ParsedTable, ColumnMapping, FieldDef, FIELD_DEFS, mapHeaders, detectKind, detectSource, ONLINE_GIVING_SOURCES, SOURCE_LABEL,
   normDate, normPhone, normState, normZip, normEmail, normGender, parseAmount, mapStatus, mapMethod, mapFrequency, mapHouseholdRole,
   slugify, tidyName, splitFullName, stableId, safeKey, nameSimilarity, toCsv,
 } from './chmsFormats';
@@ -192,7 +192,7 @@ export async function buildPlan(
   const hdrafts = new Map<string, HDraft>();
   const pBySource = new Map<string, PDraft>(), pByRawSource = new Map<string, PDraft>(), pByEmail = new Map<string, PDraft>(),
     pByNameDob = new Map<string, PDraft>(), pByNamePhone = new Map<string, PDraft>(), pByHhName = new Map<string, PDraft>(),
-    pByFull = new Map<string, PDraft[]>(), pByLast = new Map<string, PDraft[]>(), pByEnv = new Map<string, PDraft[]>(), pByHh = new Map<string, PDraft[]>();
+    pByFull = new Map<string, PDraft[]>(), pByLast = new Map<string, PDraft[]>(), pByEnv = new Map<string, PDraft[]>(), pByHh = new Map<string, PDraft[]>(), pByPhone = new Map<string, PDraft[]>();
   const hBySource = new Map<string, HDraft>(), hByNameAddr = new Map<string, HDraft>(), hBySynth = new Map<string, HDraft>();
   const push = <K, V>(m: Map<K, V[]>, k: K, v: V) => { const a = m.get(k); if (a) { if (!a.includes(v)) a.push(v); } else m.set(k, [v]); };
   const digits = (s?: string) => (s || '').replace(/\D/g, '').slice(-10);
@@ -205,6 +205,7 @@ export async function buildPlan(
     const fk = `${nk(p.firstName)}|${nk(p.lastName)}`;
     if (p.birthDate) pByNameDob.set(`${fk}|${p.birthDate}`, d);
     if (digits(p.phone).length >= 7) pByNamePhone.set(`${fk}|${digits(p.phone)}`, d);
+    if (digits(p.phone).length === 10) push(pByPhone, digits(p.phone), d);
     if (p.householdId) { pByHhName.set(`${p.householdId}|${fk}`, d); push(pByHh, p.householdId, d); }
     push(pByFull, fk, d);
     push(pByLast, nk(p.lastName), d);
@@ -309,6 +310,11 @@ export async function buildPlan(
     if (env) { const p = pickFromGroup(pByEnv.get(nk(env)), first); if (p) return { p, label: label || `${p.data.firstName} ${p.data.lastName}` }; }
     const fam = a.get(cells, 'familyId');
     if (fam) { const h = hBySource.get(`${sys}:${fam}`); if (h) { const p = pickFromGroup(pByHh.get(h.id), first); if (p) return { p, label: label || `${p.data.firstName} ${p.data.lastName}` }; } }
+    // Online / text-to-give reports carry the giver's email or mobile number — a far surer match than the name.
+    const em = a.get(cells, 'giverEmail').trim().toLowerCase();
+    if (em) { const p = pByEmail.get(em); if (p) return { p, label: label || `${p.data.firstName} ${p.data.lastName}` }; }
+    const ph = digits(a.get(cells, 'giverPhone'));
+    if (ph.length === 10) { const arr = pByPhone.get(ph); if (arr && arr.length === 1) return { p: arr[0], label: label || `${arr[0].data.firstName} ${arr[0].data.lastName}` }; }
     if (last) {
       const arr = pByFull.get(`${nk(first)}|${nk(last)}`);
       if (arr && arr.length === 1) return { p: arr[0], label };
@@ -619,6 +625,13 @@ export async function buildPlan(
     f.table.rows.forEach((cells, i) => {
       const amt = parseAmount(a.get(cells, 'amount'));
       if (!amt.ok) { issue(f, i, 'error', 'Missing or unreadable amount'); bump('contributions', 'failed'); return; }
+      const txStatus = a.get(cells, 'txStatus').toLowerCase();
+      if (txStatus && /fail|declin|cancel|pending|refund|revers|void/.test(txStatus)) { issue(f, i, 'warning', `Status "${txStatus}" - not a completed gift, skipped`); bump('contributions', 'skipped'); return; }
+      // A Cash App statement is the whole account: only money received counts as a gift; payments sent, card spend, Bitcoin, bank cash-ins are skipped.
+      if (f.source === 'cashapp') {
+        const tx = a.get(cells, 'txType').toLowerCase();
+        if (amt.negative || /sent|card|bitcoin|btc|stock|boost|withdraw|cash ?out|cash ?in|transfer|purchase|deposit/.test(tx)) { bump('contributions', 'skipped'); return; }
+      }
       if (amt.negative) { totals.negativeFlagged++; totals.negativeTotal += amt.value; issue(f, i, 'error', `Negative amount (${money(amt.value)} refund / adjustment) - flagged, NOT imported. Record it manually in Giving.`); bump('contributions', 'failed'); return; }
       if (amt.value === 0) { issue(f, i, 'warning', 'Zero amount - skipped'); bump('contributions', 'skipped'); return; }
       const dt = normDate(a.get(cells, 'date'));
@@ -641,7 +654,9 @@ export async function buildPlan(
       if (exById.has(id) || (sid && exBySid.has(sid)) || exByKey.has(key)) { bump('contributions', 'skipped'); return; }
 
       if (!p) { noteUnmatched(label, amt.value); issue(f, i, 'warning', `No matching person for giver "${label || '(blank)'}" - gift imported with name only (see Match givers)`); }
-      const method = mapMethod(a.get(cells, 'method'), check);
+      const online = ONLINE_GIVING_SOURCES.includes(f.source);
+      const method = online && !a.get(cells, 'method') ? 'ONLINE' : mapMethod(a.get(cells, 'method'), check);
+      const feeAmt = a.has('fee') ? parseAmount(a.get(cells, 'fee')) : undefined;
       const dedRaw = a.get(cells, 'deductible').toLowerCase();
       const deductible = a.has('deductible') ? !/^(no|n|false|0|non)/.test(dedRaw) && !/non.?deduct/.test(dedRaw) : true;
       const batchName = a.get(cells, 'batch');
@@ -654,13 +669,14 @@ export async function buildPlan(
       const pledgeRef = a.get(cells, 'pledge');
       const pledgeId = pledgeRef ? pledgeBySource.get(pledgeRef) : undefined;
       const sk = splitKey(cells);
-      const memo = [a.get(cells, 'memo'), pledgeRef && !pledgeId ? `Pledge ref ${pledgeRef}` : ''].filter(Boolean).join(' · ');
+      const memo = [online ? `via ${SOURCE_LABEL[f.source]}${a.get(cells, 'method') ? ` (${a.get(cells, 'method')})` : ''}` : '', a.get(cells, 'memo'), pledgeRef && !pledgeId ? `Pledge ref ${pledgeRef}` : ''].filter(Boolean).join(' · ');
       const data: ChmsContribution = clean({
         id, orgId, personId: p?.id, householdId: p?.data.householdId, giverName: p ? undefined : label || undefined,
         fundId: fund.fundId, fundName: fund.fundName, amount: amt.value,
         splitGroupId: check && (splitCount.get(sk) || 0) > 1 ? `sg_${stableId(sk)}` : undefined,
         date: dt.value, method, checkNumber: check || undefined, batchId, pledgeId, memo: memo || undefined,
         tributeNote: a.get(cells, 'tribute') || undefined, deductible,
+        linkedUid: p?.data.linkedUid || undefined, fee: feeAmt?.ok && feeAmt.value > 0 ? feeAmt.value : undefined,
         source: { system: f.source, id: sourceId || `gen:${stableId(key)}`, importId },
         status: 'POSTED', enteredBy: uid, createdAt: now,
       });

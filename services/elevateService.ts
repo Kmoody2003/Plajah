@@ -16,6 +16,7 @@ import { db, opsDb, dbFor, auth } from './firebase';
 import { createOrganization, updateOrganization, fetchOrganization, fetchOrgMembers, syncMemberIndex } from './organizationService';
 import { elevatePermissions, getElevateRole, canAssignRole, memberRoleKeys, memberDepartmentIds, isProtectedRole } from './elevateRoles';
 import { defaultMinistries, leadTitleFor } from './elevateTemplates';
+import { traditionFunds, type FaithTraditionKey } from './faithTraditions';
 import { isOrgOwner } from './orgPermissions';
 import { provisionOrgChat, resyncOrgChatIfProvisioned, withDefaultRooms } from './orgChatService';
 import type {
@@ -50,6 +51,8 @@ export interface SetupElevateOptions {
   seedDepartments?: boolean;
   /** Explicit (edited) department list; overrides the default seed. */
   ministries?: Ministry[];
+  /** Faith tradition (services/faithTraditions): its departments, funds, role titles and page template. */
+  tradition?: FaithTraditionKey;
 }
 
 /** Create the org, seed default departments, make the creator its lead, and (optionally) link their account. */
@@ -57,7 +60,7 @@ export async function setupElevateOrg(opts: SetupElevateOptions): Promise<Organi
   const u = auth.currentUser;
   if (!u) return null;
   // Every department is born with its chat space + default rooms (sub-chats) and its own social feed.
-  const ministries = withDefaultRooms(opts.ministries ? opts.ministries.map(m => strip(m) as Ministry) : opts.seedDepartments === false ? [] : defaultMinistries(opts.orgType)).map(m => strip(m) as Ministry);
+  const ministries = withDefaultRooms(opts.ministries ? opts.ministries.map(m => strip(m) as Ministry) : opts.seedDepartments === false ? [] : defaultMinistries(opts.orgType, opts.tradition)).map(m => strip(m) as Ministry);
   const org = await createOrganization({
     orgType: opts.orgType,
     name: opts.name,
@@ -76,22 +79,28 @@ export async function setupElevateOrg(opts: SetupElevateOptions): Promise<Organi
     threadAudience: 'ORG',
     setupState: { departmentsSeeded: ministries.length > 0 },
   };
+  // Faith communities carry their tradition, and non-Christian ones start with their own funds (zakat, dues, dana…).
+  const tradition = opts.tradition || (opts.orgType === 'CHURCH' ? 'christian' : opts.orgType === 'RELIGIOUS' ? 'interfaith' : undefined);
+  if (tradition) {
+    patch.faithSettings = { tradition, updatedAt: Date.now() };
+    if (opts.orgType === 'RELIGIOUS') patch.givingFunds = traditionFunds(tradition);
+  }
   await updateOrganization(org.id, patch);
   Object.assign(org, patch, { ministries });
   if (opts.linkAccount) await linkAccountToOrg(org.id).catch(() => {});
-  await provisionElevateLeadAndChat(org, opts.orgType);
+  await provisionElevateLeadAndChat(org, opts.orgType, tradition);
   return org;
 }
 
 /** Creator becomes the lead on the pastoral roster, then chat is provisioned (#announcements, #general, a space per department). */
-async function provisionElevateLeadAndChat(org: Organization, orgType: OrgType): Promise<void> {
+async function provisionElevateLeadAndChat(org: Organization, orgType: OrgType, tradition?: FaithTraditionKey): Promise<void> {
   const u = auth.currentUser;
   if (!u) return;
   const mem = (await fetchOrgMembers(org.id)).find(m => m.userId === u.uid);
   // Skip if a lead role/title was already assigned (a converted org keeps its existing roster).
   if (mem && !mem.isSenior && !mem.title) {
     await updateDoc(doc(db, 'orgMemberships', mem.id), strip({
-      roleKey: 'SENIOR_PASTOR', title: leadTitleFor(orgType), rosterGroup: 'PASTORAL' as RosterGroup,
+      roleKey: 'SENIOR_PASTOR', title: leadTitleFor(orgType, tradition), rosterGroup: 'PASTORAL' as RosterGroup,
       isSenior: true, syncToProfile: true, rosterOrder: 0,
     }));
     await recomputeOrgRoleIndex(org.id);
@@ -464,7 +473,7 @@ export function setupChecklist(org: Organization, members: OrgMembership[]) {
     { key: 'leaders', label: 'Department heads assigned', done: (org.ministries || []).some(m => m.headUids?.length) },
     { key: 'chat', label: 'Department chat & feeds configured', done: !!org.chatProvisionedAt },
     { key: 'accounts', label: 'Member accounts provisioned (People → Add & Onboard)', done: !!org.accountProvisioning?.lastRunAt },
-    { key: 'giving', label: 'Giving connected (Stripe)', done: orgCanReceiveGiving(org) || !!org.givingUrl },
+    { key: 'giving', label: 'Giving connected (Stripe)', done: orgCanReceiveGiving(org) || !!org.givingUrl || !!(org.givingLinks?.subsplash || org.givingLinks?.cashApp) },
     { key: 'brand', label: 'Logo & cover set', done: !!org.logoUrl && !!org.coverUrl },
   ];
 }
