@@ -323,3 +323,14 @@ test('moderation: Pokee scorer reads JSON scores; unavailable or bad output defe
   const fallback = firstAvailable(pokeeModerator(chat('not json'), () => true), async () => ({ scores: { 'sexual/minors': 0 } }));
   assert.ok('scores' in await fallback({ text: 'x' }));
 });
+
+test('org plan: 2,500 monthly credits plus 500 per extra location, capped at 3 months', async () => {
+  const { monthlyCreditsFor } = await import('../services/genCloud/tiers');
+  assert.equal(monthlyCreditsFor('org'), 2500);
+  assert.equal(monthlyCreditsFor('org', 3), 4000);
+  assert.equal(monthlyCreditsFor('nova', 3), 200, 'locations only add credits on the org plan');
+  let l = grantMonthly(emptyLedger('org_c1'), 'org', '2026-12', T0, T0, 2);
+  assert.equal(balance(l, T0).available, 3500);
+  l = grantMonthly(l, 'org', '2026-12', T0, T0, 2);
+  assert.equal(balance(l, T0).available, 3500, 'same month twice is a no-op');
+});

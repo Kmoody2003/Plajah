@@ -1,0 +1,348 @@
+<title>Plajah Money Map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+/* Layout: one reading column (~860px); each section = claim, then the picture, then the table behind it */
+:root{
+  --bg:#f5f7f6; --surface:#ffffff; --fg:#14211d; --muted:#5b6a65; --line:#d9e1de;
+  --creator:#0f7a6c; --creator-soft:#dff1ed;
+  --plajah:#b7791f; --plajah-soft:#fbf0dc;
+  --stripe:#8a96a3; --cost:#c4ccd4;
+  --display:"Bricolage Grotesque",ui-sans-serif,system-ui,sans-serif;
+  --body:"Inter",ui-sans-serif,system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1614; --surface:#16201d; --fg:#e3ebe8; --muted:#97a8a2; --line:#27342f;
+  --creator:#4fc7b4; --creator-soft:#16302b; --plajah:#e8b04f; --plajah-soft:#33280f;
+  --stripe:#7d8a97; --cost:#3a4650; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1614; --surface:#16201d; --fg:#e3ebe8; --muted:#97a8a2; --line:#27342f;
+  --creator:#4fc7b4; --creator-soft:#16302b; --plajah:#e8b04f; --plajah-soft:#33280f;
+  --stripe:#7d8a97; --cost:#3a4650; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15.5px;line-height:1.6}
+.wrap{max-width:880px;margin:0 auto;padding-block:40px 72px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:52px}
+h1,h2,h3{font-family:var(--display);line-height:1.2;margin:0;text-wrap:balance}
+h1{font-size:2.3rem;font-weight:700;letter-spacing:-.01em}
+h2{font-size:1.45rem;font-weight:700}
+h3{font-size:1.05rem;font-weight:600}
+p{margin:0;max-width:68ch}
+.eyebrow{font-size:.74rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.lede{font-size:1.1rem;color:var(--muted)}
+header,section{display:flex;flex-direction:column;gap:16px}
+section{border-top:1px solid var(--line);padding-top:32px}
+.c{color:var(--creator);font-weight:600} .k{color:var(--plajah);font-weight:600}
+.rule{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.rule div{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.rule b{font-family:var(--display);font-size:1.5rem}
+.rule span{font-size:.88rem;color:var(--muted)}
+figure{margin:0;display:flex;flex-direction:column;gap:10px}
+.fig{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px}
+.fig svg{display:block;width:100%;height:auto;min-width:620px;color:var(--fg)}
+figcaption{font-size:.88rem;color:var(--muted)}
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:.92rem;min-width:600px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600;background:var(--bg)}
+tr:last-child td{border-bottom:0}
+td.n{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tag{display:inline-block;font-size:.7rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;padding:1px 8px;border-radius:999px;white-space:nowrap}
+.live{background:var(--creator-soft);color:var(--creator)}
+.set{background:var(--plajah-soft);color:var(--plajah)}
+.open{background:var(--bg);color:var(--muted);border:1px solid var(--line)}
+/* split bars */
+.splits{display:flex;flex-direction:column;gap:14px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px}
+.srow{display:grid;grid-template-columns:190px 1fr;gap:12px;align-items:center}
+.srow .lab{font-size:.9rem;font-weight:600}
+.srow .lab small{display:block;font-weight:400;color:var(--muted);font-size:.8rem}
+.sbar{display:flex;height:30px;border-radius:6px;overflow:hidden;font-family:var(--mono);font-size:.74rem}
+.sbar span{display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;min-width:0}
+.s-c{background:var(--creator);color:var(--surface)} .s-k{background:var(--plajah);color:#1d1406} .s-s{background:var(--stripe);color:var(--surface)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:.84rem;color:var(--muted)}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+/* tier bars */
+.hb{display:flex;flex-direction:column;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px}
+.hrow{display:grid;grid-template-columns:150px 1fr 70px;gap:10px;align-items:center;font-size:.9rem}
+.htrack{height:18px;background:var(--bg);border-radius:4px;overflow:hidden}
+.hfill{height:100%;background:var(--plajah);border-radius:4px}
+.hrow .v{font-family:var(--mono);text-align:right}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.grid2>div{min-width:0;display:flex;flex-direction:column;gap:10px}
+ul{margin:0;padding-left:1.2em;display:flex;flex-direction:column;gap:6px}
+.note{font-size:.84rem;color:var(--muted)}
+.callout{background:var(--plajah-soft);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:6px}
+.callout strong{font-family:var(--display)}
+@media (max-width:560px){h1{font-size:1.8rem}.srow{grid-template-columns:1fr}.hrow{grid-template-columns:96px 1fr 60px}}
+</style>
+
+<div class="wrap">
+<header>
+  <span class="eyebrow">Plajah · revenue overview · November 28, 2026</span>
+  <h1>How Plajah makes money</h1>
+  <p class="lede">Plajah is software that takes a share. Fans and organizations pay for memberships and tools, buyers pay sellers directly, and Plajah earns from five streams without ever holding anyone's money.</p>
+  <div class="rule">
+    <div><b>5</b><span>revenue streams</span></div>
+    <div><b>5%</b><span>fee on direct sales (0% for Plajah+ sellers)</span></div>
+    <div><b>$0</b><span>held by Plajah: every payment lands in the seller's own account</span></div>
+    <div><b>Free</b><span>all content, unless the creator sets their own work as paid</span></div>
+  </div>
+</header>
+
+<section>
+  <span class="eyebrow">The map</span>
+  <h2>Who pays, for what, and where it lands</h2>
+  <figure>
+    <div class="fig">
+    <svg viewBox="0 0 760 400" role="img" aria-label="Five groups pay Plajah through five streams. Memberships and direct sales send a share straight to the creator or seller; the rest, plus add-ons, org plans and ads, goes to Plajah.">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+        <marker id="arc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--creator)"/></marker>
+        <marker id="ark" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--plajah)"/></marker>
+      </defs>
+      <g font-family="Inter,sans-serif" font-size="12" fill="currentColor">
+        <text x="105" y="16" text-anchor="middle" font-size="11" fill="var(--muted)" letter-spacing="1">WHO PAYS</text>
+        <text x="390" y="16" text-anchor="middle" font-size="11" fill="var(--muted)" letter-spacing="1">STREAM</text>
+        <text x="665" y="16" text-anchor="middle" font-size="11" fill="var(--muted)" letter-spacing="1">WHERE IT LANDS</text>
+        <!-- payers -->
+        <g fill="none" stroke="currentColor" stroke-opacity=".35">
+          <rect x="20" y="30" width="170" height="50" rx="8"/><rect x="20" y="100" width="170" height="50" rx="8"/><rect x="20" y="170" width="170" height="50" rx="8"/><rect x="20" y="240" width="170" height="50" rx="8"/><rect x="20" y="310" width="170" height="50" rx="8"/>
+        </g>
+        <text x="105" y="60" text-anchor="middle">Fans and members</text>
+        <text x="105" y="130" text-anchor="middle">Buyers, ticket holders</text>
+        <text x="105" y="200" text-anchor="middle">Heavy creators, teams</text>
+        <text x="105" y="264" text-anchor="middle">Churches, nonprofits,</text><text x="105" y="279" text-anchor="middle">businesses</text>
+        <text x="105" y="340" text-anchor="middle">Advertisers, boosters</text>
+        <!-- streams -->
+        <g fill="var(--surface)" stroke="currentColor" stroke-opacity=".6">
+          <rect x="290" y="30" width="200" height="50" rx="8"/><rect x="290" y="100" width="200" height="50" rx="8"/><rect x="290" y="170" width="200" height="50" rx="8"/><rect x="290" y="240" width="200" height="50" rx="8"/><rect x="290" y="310" width="200" height="50" rx="8"/>
+        </g>
+        <text x="390" y="51" text-anchor="middle" font-weight="600">1 · Plajah+ memberships</text><text x="390" y="68" text-anchor="middle" font-size="11" fill="var(--muted)">$4.99 – $499 a month</text>
+        <text x="390" y="121" text-anchor="middle" font-weight="600">2 · Direct sales fee</text><text x="390" y="138" text-anchor="middle" font-size="11" fill="var(--muted)">merch, tickets, Backstage, sponsors</text>
+        <text x="390" y="191" text-anchor="middle" font-weight="600">3 · Add-ons</text><text x="390" y="208" text-anchor="middle" font-size="11" fill="var(--muted)">storage + cloud AI credits</text>
+        <text x="390" y="261" text-anchor="middle" font-weight="600">4 · Org &amp; business plans</text><text x="390" y="278" text-anchor="middle" font-size="11" fill="var(--muted)">Elevate, Plajah for Business</text>
+        <text x="390" y="331" text-anchor="middle" font-weight="600">5 · Ads &amp; boosts</text><text x="390" y="348" text-anchor="middle" font-size="11" fill="var(--muted)">boost packs, network ads</text>
+        <!-- payer -> stream -->
+        <g stroke="currentColor" stroke-opacity=".55" stroke-width="1.4" marker-end="url(#ar)">
+          <line x1="190" y1="55" x2="288" y2="55"/><line x1="190" y1="125" x2="288" y2="125"/><line x1="190" y1="195" x2="288" y2="195"/><line x1="190" y1="265" x2="288" y2="265"/><line x1="190" y1="335" x2="288" y2="335"/>
+        </g>
+        <!-- destinations -->
+        <rect x="590" y="60" width="150" height="100" rx="10" fill="var(--creator-soft)" stroke="var(--creator)"/>
+        <text x="665" y="102" text-anchor="middle" font-weight="600" fill="var(--creator)">Creator / seller</text>
+        <text x="665" y="120" text-anchor="middle" font-size="11" fill="var(--creator)">paid directly</text>
+        <rect x="590" y="200" width="150" height="140" rx="10" fill="var(--plajah-soft)" stroke="var(--plajah)"/>
+        <text x="665" y="266" text-anchor="middle" font-weight="600" fill="var(--plajah)">Plajah</text>
+        <text x="665" y="284" text-anchor="middle" font-size="11" fill="var(--plajah)">revenue</text>
+        <!-- stream -> creator -->
+        <g fill="none" stroke="var(--creator)" stroke-width="1.8" marker-end="url(#arc)">
+          <path d="M490,50 C540,50 540,90 588,90"/>
+          <path d="M490,120 C540,120 540,130 588,130"/>
+        </g>
+        <text x="540" y="62" text-anchor="middle" font-size="10.5" fill="var(--creator)">creator share</text>
+        <text x="540" y="146" text-anchor="middle" font-size="10.5" fill="var(--creator)">95–100%</text>
+        <!-- stream -> plajah -->
+        <g fill="none" stroke="var(--plajah)" stroke-width="1.8" marker-end="url(#ark)">
+          <path d="M490,62 C555,62 545,215 588,215"/>
+          <path d="M490,132 C555,132 545,240 588,240"/>
+          <path d="M490,195 C540,195 540,265 588,265"/>
+          <path d="M490,265 C540,265 540,290 588,290"/>
+          <path d="M490,335 C540,335 540,315 588,315"/>
+        </g>
+      </g>
+    </svg>
+    </div>
+    <figcaption>Only two streams pay anyone besides Plajah: memberships send a fixed share to the creator a fan chose, and direct sales send 95% (or 100% for Plajah+ sellers) to the seller. Card processing comes out separately.</figcaption>
+  </figure>
+</section>
+
+<section>
+  <span class="eyebrow">Follow one dollar</span>
+  <h2>Where a single payment goes</h2>
+  <p>Each bar is drawn to scale within itself. Processing is Stripe's estimated US card rate, 2.9% + 30¢.</p>
+  <div class="splits" role="img" aria-label="Payment splits for five example purchases">
+    <div class="srow"><div class="lab">Glow membership<small>$9.99 / month, fan bound to a creator</small></div>
+      <div class="sbar"><span class="s-c" style="flex:5.99">$5.99</span><span class="s-k" style="flex:3.41">$3.41</span><span class="s-s" style="flex:.59">.59</span></div></div>
+    <div class="srow"><div class="lab">All Access<small>$29.99 / month, bound</small></div>
+      <div class="sbar"><span class="s-c" style="flex:9.99">$9.99</span><span class="s-k" style="flex:18.83">$18.83</span><span class="s-s" style="flex:1.17">1.17</span></div></div>
+    <div class="srow"><div class="lab">$100 sale<small>seller without Plajah+</small></div>
+      <div class="sbar"><span class="s-c" style="flex:91.80">$91.80 to seller</span><span class="s-k" style="flex:5">$5</span><span class="s-s" style="flex:3.20">3.20</span></div></div>
+    <div class="srow"><div class="lab">$100 sale<small>seller with Plajah+</small></div>
+      <div class="sbar"><span class="s-c" style="flex:96.80">$96.80 to seller</span><span class="s-s" style="flex:3.20">3.20</span></div></div>
+    <div class="srow"><div class="lab">Cloud credit pack<small>$25 for 2,600 credits</small></div>
+      <div class="sbar"><span class="s-k" style="flex:23.97">$23.97 to Plajah, which pays the AI provider from this</span><span class="s-s" style="flex:1.03">1.03</span></div></div>
+    <div class="legend"><span><i style="background:var(--creator)"></i>Creator or seller</span><span><i style="background:var(--plajah)"></i>Plajah</span><span><i style="background:var(--stripe)"></i>Card processing</span></div>
+  </div>
+</section>
+
+<section>
+  <span class="eyebrow">Why Plajah holds nothing</span>
+  <h2>How a direct sale moves</h2>
+  <figure>
+    <div class="fig">
+    <svg viewBox="0 0 720 220" role="img" aria-label="A buyer pays through Stripe checkout. The money goes straight to the seller's own Stripe account; Stripe sends only Plajah's 5% fee to Plajah and keeps its processing fee.">
+      <defs>
+        <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+        <marker id="ar2c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--creator)"/></marker>
+        <marker id="ar2k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--plajah)"/></marker>
+      </defs>
+      <g font-family="Inter,sans-serif" font-size="12" fill="currentColor">
+        <rect x="20" y="40" width="140" height="56" rx="8" fill="none" stroke="currentColor" stroke-opacity=".5"/>
+        <text x="90" y="65" text-anchor="middle" font-weight="600">Buyer</text><text x="90" y="82" text-anchor="middle" font-size="11" fill="var(--muted)">pays $100</text>
+        <rect x="260" y="40" width="170" height="56" rx="8" fill="var(--surface)" stroke="currentColor" stroke-opacity=".7"/>
+        <text x="345" y="65" text-anchor="middle" font-weight="600">Stripe checkout</text><text x="345" y="82" text-anchor="middle" font-size="11" fill="var(--muted)">keeps $3.20 processing</text>
+        <rect x="540" y="40" width="160" height="56" rx="8" fill="var(--creator-soft)" stroke="var(--creator)"/>
+        <text x="620" y="65" text-anchor="middle" font-weight="600" fill="var(--creator)">Seller's own</text><text x="620" y="82" text-anchor="middle" font-weight="600" fill="var(--creator)">Stripe account</text>
+        <rect x="260" y="150" width="170" height="50" rx="8" fill="var(--plajah-soft)" stroke="var(--plajah)"/>
+        <text x="345" y="180" text-anchor="middle" font-weight="600" fill="var(--plajah)">Plajah</text>
+        <line x1="160" y1="68" x2="258" y2="68" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar2)"/>
+        <text x="209" y="60" text-anchor="middle" font-size="11">card payment</text>
+        <line x1="430" y1="68" x2="538" y2="68" stroke="var(--creator)" stroke-width="2" marker-end="url(#ar2c)"/>
+        <text x="484" y="60" text-anchor="middle" font-size="11" fill="var(--creator)">$91.80 direct</text>
+        <line x1="345" y1="96" x2="345" y2="148" stroke="var(--plajah)" stroke-width="2" marker-end="url(#ar2k)"/>
+        <text x="355" y="127" font-size="11" fill="var(--plajah)">5% application fee only ($5)</text>
+        <line x1="620" y1="96" x2="620" y2="150" stroke="currentColor" stroke-opacity=".4" stroke-dasharray="4 4"/>
+        <text x="620" y="168" text-anchor="middle" font-size="11" fill="var(--muted)">seller handles refunds</text><text x="620" y="183" text-anchor="middle" font-size="11" fill="var(--muted)">and disputes</text>
+      </g>
+    </svg>
+    </div>
+    <figcaption>The seller's money never sits in a Plajah balance. Stripe splits the charge at checkout. With collaborators, each person's share goes to their own account on the same charge.</figcaption>
+  </figure>
+</section>
+
+<section>
+  <span class="eyebrow">Stream 1</span>
+  <h2>Plajah+ memberships</h2>
+  <p>A fan picks a tier and binds it to a creator. The creator gets a fixed amount every month; Plajah keeps the rest and pays processing out of its share. Members who aren't bound to a creator pay no creator share. Every tier comes with storage and, from Glow up, monthly cloud AI credits. Local AI is free and unlimited on every tier, including Free.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Tier</th><th>Price / mo</th><th>To creator</th><th>Plajah keeps*</th><th>Storage</th><th>AI credits / mo</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Free</td><td class="n">$0</td><td class="n">—</td><td class="n">—</td><td class="n">5 GB</td><td class="n">0</td><td><span class="tag live">Live</span></td></tr>
+      <tr><td>Spark</td><td class="n">$4.99</td><td class="n">$2.99</td><td class="n">$1.55</td><td class="n">50 GB</td><td class="n">0</td><td><span class="tag live">Live</span></td></tr>
+      <tr><td>Glow</td><td class="n">$9.99</td><td class="n">$5.99</td><td class="n">$3.41</td><td class="n">75 GB</td><td class="n">80</td><td><span class="tag live">Live</span></td></tr>
+      <tr><td>Nova</td><td class="n">$14.99</td><td class="n">$9.99</td><td class="n">$4.27</td><td class="n">100 GB</td><td class="n">200</td><td><span class="tag live">Live</span></td></tr>
+      <tr><td>All Access</td><td class="n">$29.99</td><td class="n">$9.99†</td><td class="n">$18.83</td><td class="n">250 GB</td><td class="n">800</td><td><span class="tag set">Proposed</span></td></tr>
+      <tr><td>Studio Max</td><td class="n">$99.99</td><td class="n">$20†</td><td class="n">$76.79</td><td class="n">1 TB</td><td class="n">6,000</td><td><span class="tag set">Proposed</span></td></tr>
+      <tr><td>Studio Team (5 seats)</td><td class="n">$299</td><td class="n">none</td><td class="n">$290.03</td><td class="n">3 TB shared</td><td class="n">20,000</td><td><span class="tag set">Proposed</span></td></tr>
+      <tr><td>Production House (15 seats)</td><td class="n">$499</td><td class="n">none</td><td class="n">$484.23</td><td class="n">10 TB shared</td><td class="n">30,000</td><td><span class="tag set">Proposed</span></td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">* After the creator share and card processing, before the cost of the storage and AI credits the tier includes. † Assumed creator share; not yet decided. Any Plajah+ tier also drops the direct-sales fee to 0%. Changing which creator you support costs a one-time $2.99 rebind fee, all to Plajah.</p>
+
+  <h3>What Plajah keeps per member, per month</h3>
+  <div class="hb" role="img" aria-label="Plajah keeps $1.55 on Spark, $3.41 on Glow, $4.27 on Nova, $18.83 on All Access and $76.79 on Studio Max">
+    <div class="hrow"><span>Spark</span><div class="htrack"><div class="hfill" style="width:2.02%"></div></div><span class="v">$1.55</span></div>
+    <div class="hrow"><span>Glow</span><div class="htrack"><div class="hfill" style="width:4.44%"></div></div><span class="v">$3.41</span></div>
+    <div class="hrow"><span>Nova</span><div class="htrack"><div class="hfill" style="width:5.56%"></div></div><span class="v">$4.27</span></div>
+    <div class="hrow"><span>All Access</span><div class="htrack"><div class="hfill" style="width:24.52%"></div></div><span class="v">$18.83</span></div>
+    <div class="hrow"><span>Studio Max</span><div class="htrack"><div class="hfill" style="width:100%"></div></div><span class="v">$76.79</span></div>
+    <p class="note">The three live tiers are built to pay creators first. The upper tiers are where Plajah's margin is, because they bundle cloud AI, large storage and pro tools.</p>
+  </div>
+</section>
+
+<section>
+  <span class="eyebrow">Stream 2</span>
+  <h2>Direct sales fee</h2>
+  <p>Anything a creator, church or business sells to their own audience: merch, tickets, Backstage memberships (fan subscriptions to one creator), digital downloads, and show sponsorship packages. The buyer pays the seller directly.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Seller</th><th>Plajah fee</th><th>Card processing</th><th>Seller keeps on $100</th></tr></thead>
+    <tbody>
+      <tr><td>No Plajah+</td><td class="n">5%</td><td class="n">paid by seller</td><td class="n">$91.80</td></tr>
+      <tr><td>Has Plajah+ (any tier)</td><td class="n">0%</td><td class="n">paid by seller</td><td class="n">$96.80</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">The 5% rule is live on production. Merch checkout is paused until print cost is known at checkout. Sponsor This Show is built but not live.</p>
+</section>
+
+<section>
+  <span class="eyebrow">Stream 3</span>
+  <h2>Add-ons: storage and cloud AI credits</h2>
+  <p>Storage runs on Backblaze B2 with delivery through Bunny CDN, about $7 per terabyte a month, so storage plans carry a margin even when people fill them. Cloud AI (image, video and voice generation under Plajah names) is sold in credits priced at least 1.5× what the provider charges.</p>
+  <div class="grid2">
+    <div>
+      <h3>Storage add-ons (monthly)</h3>
+      <div class="tbl"><table style="min-width:0">
+        <thead><tr><th>For</th><th>Size</th><th>Price</th></tr></thead>
+        <tbody>
+          <tr><td>Personal</td><td class="n">+250 GB</td><td class="n">$2.99</td></tr>
+          <tr><td>Personal</td><td class="n">+1 TB</td><td class="n">$7.99</td></tr>
+          <tr><td>Personal</td><td class="n">+2 TB</td><td class="n">$13.99</td></tr>
+          <tr><td>Personal</td><td class="n">+5 TB</td><td class="n">$34.99</td></tr>
+          <tr><td>Org pool</td><td class="n">1 TB</td><td class="n">$9.99</td></tr>
+          <tr><td>Org pool</td><td class="n">5 TB</td><td class="n">$39.99</td></tr>
+          <tr><td>Org pool</td><td class="n">10 TB</td><td class="n">$69.99</td></tr>
+          <tr><td>Org pool</td><td class="n">25 TB</td><td class="n">$149.99</td></tr>
+          <tr><td>Org pool</td><td class="n">each TB past 25</td><td class="n">$6.50</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <div>
+      <h3>Cloud AI credit packs (one-time)</h3>
+      <div class="tbl"><table style="min-width:0">
+        <thead><tr><th>Price</th><th>Credits</th><th>Bonus</th></tr></thead>
+        <tbody>
+          <tr><td class="n">$10</td><td class="n">1,000</td><td class="n">—</td></tr>
+          <tr><td class="n">$25</td><td class="n">2,600</td><td class="n">4%</td></tr>
+          <tr><td class="n">$50</td><td class="n">5,400</td><td class="n">8%</td></tr>
+          <tr><td class="n">$100</td><td class="n">11,000</td><td class="n">10%</td></tr>
+        </tbody>
+      </table></div>
+      <p class="note">1 credit = 1¢. Cloud generation is live on production (fal). Free and Spark members can use the standard lane with pack credits; premium models need Nova or higher.</p>
+    </div>
+  </div>
+  <p class="note">Storage rules: Plajah never deletes files for going over. It warns at 90%, allows a 14-day grace up to 10% over, then pauses new uploads. Storage add-ons aren't in Stripe yet and quota enforcement is still switched off.</p>
+</section>
+
+<section>
+  <span class="eyebrow">Stream 4</span>
+  <h2>Org and business plans</h2>
+  <p>Churches, nonprofits and businesses pay monthly for Elevate (members, departments, giving, Stage live production, captions, grants with Aria) or Plajah for Business (store, ordering, CRM, signage). This is the first market Plajah is focused on: Detroit churches and nonprofits.</p>
+  <p>1 TB holds several years of weekly service recordings (about 150–200 GB a year). Unused credits carry over one month. After card processing the plan leaves Plajah $93.89; storage and credits cost about $5 in a typical month and about $16 if an org uses all of both.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Plan</th><th>Price</th><th>Storage</th><th>AI credits / mo</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Org &amp; business plan (Elevate)</td><td class="n">$97 / mo</td><td class="n">1 TB shared</td><td class="n">1,000 shared</td><td><span class="tag set">Set</span></td></tr>
+      <tr><td>Each additional location</td><td class="n">+$27 / mo</td><td class="n">+250 GB</td><td class="n">+250</td><td><span class="tag set">Set</span></td></tr>
+      <tr><td>Plajah+ for an org or business (0% sales fee for the org store)</td><td class="n">not set</td><td class="n">—</td><td class="n">—</td><td><span class="tag open">Built, price open</span></td></tr>
+      <tr><td>More storage</td><td class="n">from $9.99</td><td class="n">org pools, Stream 3</td><td class="n">packs</td><td><span class="tag set">Proposed</span></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <span class="eyebrow">Stream 5</span>
+  <h2>Ads and boosts</h2>
+  <p>Ad slots are split three ways: half go to creators promoting themselves, a fifth to content partners, and 30% to outside advertisers through Google. Child, under-18 and school accounts never see outside ads.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Product</th><th>Price</th><th>To Plajah</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Boost packs (7–30 days, 1.5× to 6× reach)</td><td class="n">$4.99 / $9.99 / $14.99 / $20</td><td class="n">100%</td><td><span class="tag live">Built</span></td></tr>
+      <tr><td>Off-platform promotion (cross-posting, billboards)</td><td class="n">$49 / $100 a month</td><td class="n">100%</td><td><span class="tag set">Priced</span></td></tr>
+      <tr><td>Google network ads (rail, TV breaks, FM, web games)</td><td class="n">per impression</td><td class="n">Google's payout</td><td><span class="tag open">Built, switched off</span></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <span class="eyebrow">Illustration, not a forecast</span>
+  <h2>What one month could look like</h2>
+  <p>A small, early-stage month: 1,000 Plajah+ members (half Spark, 30% Glow, 20% Nova, all bound to creators), 100 orgs on the $97 plan (one location each), and $50,000 of direct sales by sellers without Plajah+. Figures are after creator shares and card processing, before hosting and AI costs. Add-ons and ads would come on top.</p>
+  <div class="splits" role="img" aria-label="Example month: about $9,389 from org plans, $2,652 from memberships and $2,500 from direct sales fees, about $14,541 in total">
+    <div class="srow"><div class="lab">Plajah revenue<small>about $14,541 / month</small></div>
+      <div class="sbar" style="height:38px"><span style="flex:9389;background:var(--plajah);color:#1d1406">Orgs $9,389</span><span style="flex:2652;background:var(--creator);color:var(--surface)">Members $2,652</span><span style="flex:2500;background:var(--stripe);color:var(--surface)">Sales $2,500</span></div></div>
+    <p class="note">The same 1,000 members also send creators about $5,290 a month. Orgs are the biggest slice because org plans don't share revenue with a creator, which is why churches and nonprofits are the first market.</p>
+  </div>
+</section>
+
+<section>
+  <span class="eyebrow">Still to decide</span>
+  <h2>Open pricing decisions</h2>
+  <ul>
+    <li><b>Creator share on All Access and Studio Max.</b> This page assumes $9.99 and $20.</li>
+    <li><b>Plajah+ for orgs and businesses.</b> The org plan is $97 plus $27 per extra location, but Plajah+ for an org store has no price yet.</li>
+    <li><b>Fee for Plajah+ sellers at high volume.</b> Code charges 0% with any Plajah+. An earlier draft had 0% up to $25,000 a year, then 2%.</li>
+    <li><b>Storage add-ons in Stripe.</b> Prices are set in code, but the products aren't created and enforcement is off.</li>
+  </ul>
+  <p class="note">Sources: Plajah pricing code (sales fees, storage plans, cloud credit tiers and packs) and planning notes from November 2026. Processing assumes 2.9% + 30¢ per charge.</p>
+</section>
+</div>

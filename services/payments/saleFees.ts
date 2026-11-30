@@ -31,10 +31,11 @@ export function saleBreakdown(grossCents: number, sellerHasPlus: boolean): SaleB
 /** What a bound creator receives from one month of Plajah+ dues, by tier. Plajah's share covers processing. */
 export const PLAJAH_PLUS_CREATOR_CENTS: Record<number, number> = { 1: 299, 2: 599, 3: 999 };
 
-export function plajahPlusBreakdown(grossCents: number, tier: number): SaleBreakdown {
+/** `creatorCents` overrides the tier table (plans without a tier, or a yearly period = 12 months of support). */
+export function plajahPlusBreakdown(grossCents: number, tier: number, creatorCents?: number): SaleBreakdown {
   const gross = Math.max(0, Math.round(grossCents));
   // A discounted charge can't pay out more than was collected.
-  const sellerCents = Math.min(gross, PLAJAH_PLUS_CREATOR_CENTS[tier] ?? PLAJAH_PLUS_CREATOR_CENTS[1]);
+  const sellerCents = Math.min(gross, creatorCents ?? PLAJAH_PLUS_CREATOR_CENTS[tier] ?? PLAJAH_PLUS_CREATOR_CENTS[1]);
   const platformFeeCents = gross - sellerCents;
   return { feePct: gross ? Math.round(platformFeeCents / gross * 100) : 0, platformFeeCents, processingCents: 0, sellerCents, applicationFeeCents: platformFeeCents };
 }

@@ -28,15 +28,25 @@ export interface GenCloudAccount {
   plan: PlanId;
   verifiedAdult: boolean;
   restricted: boolean;
-  /** Ledger owner — the uid, or a team pool id for team plans. */
+  /** Ledger owner — the uid, or a team pool id for team plans, or `org_{orgId}` for the org plan. */
   owner: string;
+  /** Org plan only: locations beyond the first (each adds monthly credits). */
+  extraLocations?: number;
 }
+
+/** Header a client sends to spend from an organization's shared credits instead of its own. */
+export const ORG_HEADER = 'x-plajah-org';
+const ORG_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export interface GenCloudRouteDeps extends Omit<GatewayDeps, 'updateLedger' | 'saveJob' | 'engines'> {
   enabled: () => boolean;
   callerUid: (req: Request) => Promise<string | null>;
   isAdmin: (req: Request, uid: string) => Promise<boolean>;
-  account: (uid: string) => Promise<GenCloudAccount>;
+  /**
+   * The caller's account. With `orgId`, the org's shared account if the caller is its admin or staff
+   * and the org is on a plan with credits; null otherwise (the request is refused, never billed to them).
+   */
+  account: (uid: string, orgId?: string) => Promise<GenCloudAccount | null>;
   ledger: { read(owner: string): Promise<Ledger>; update(owner: string, fn: (l: Ledger) => Ledger): Promise<Ledger> };
   jobs: { save(job: GenJob): Promise<void>; get(id: string): Promise<GenJob | null> };
   /** GENCLOUD_ROUTES override JSON (read per request so ops can change it without a deploy). */
@@ -88,10 +98,10 @@ export async function onPackChargeRefunded(charge: any, deps: PackWebhookDeps): 
 const periodOf = (now: number) => { const d = new Date(now); return { id: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`, start: Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) }; };
 
 /** Grant this month's allowance, or freeze monthly credits if the plan no longer has any. Idempotent. */
-export function refreshAllowance(l: Ledger, plan: PlanId, now: number): Ledger {
+export function refreshAllowance(l: Ledger, plan: PlanId, now: number, extraLocations = 0): Ledger {
   if (PLAN_GRANTS[plan].monthlyCredits > 0) {
     const p = periodOf(now);
-    return grantMonthly(l, plan, p.id, p.start, now);
+    return grantMonthly(l, plan, p.id, p.start, now, extraLocations);
   }
   const hasMonthly = l.buckets.some(b => b.source === 'monthly' && b.remaining > 0);
   return hasMonthly && l.lapsedAt === undefined ? lapse(l, now) : l;
@@ -129,7 +139,7 @@ function parseRequest(b: any): GenRequest {
 
 const STATUS: Record<string, number> = {
   unknown_engine: 400, bad_prompt: 400, bad_image: 400, blocked: 422, not_found: 404, packs_off: 503, bad_pack: 400,
-  restricted_account: 403, adult_only: 403, lane_locked: 403,
+  restricted_account: 403, not_org_member: 403, adult_only: 403, lane_locked: 403,
 };
 
 export function createGenCloudRouter(deps: GenCloudRouteDeps) {
@@ -156,18 +166,28 @@ export function createGenCloudRouter(deps: GenCloudRouteDeps) {
     }
   };
 
+  /** Personal account, or the org's shared one when the request names an org the caller works for. */
+  const accountFor = async (req: Request, uid: string): Promise<GenCloudAccount> => {
+    const raw = req.get?.(ORG_HEADER);
+    const orgId = typeof raw === 'string' && ORG_ID_RE.test(raw) ? raw : undefined;
+    if (raw && !orgId) throw new GenError('not_org_member', 'Unknown organization.');
+    const acct = await deps.account(uid, orgId);
+    if (!acct) throw new GenError('not_org_member', orgId ? 'You can’t use this organization’s credits.' : 'Account not found.');
+    return acct;
+  };
+
   /** The account plus a ledger with this month's allowance applied. */
-  const load = async (uid: string) => {
-    const acct = await deps.account(uid);
+  const load = async (req: Request, uid: string) => {
+    const acct = await accountFor(req, uid);
     const now = deps.now();
-    const ledger = await deps.ledger.update(acct.owner, l => refreshAllowance(l, acct.plan, now));
+    const ledger = await deps.ledger.update(acct.owner, l => refreshAllowance(l, acct.plan, now, acct.extraLocations ?? 0));
     const bal = balance(ledger, now);
     const facts: AccountFacts = { plan: acct.plan, packCredits: bal.pack, verifiedAdult: acct.verifiedAdult, restricted: acct.restricted };
     return { acct, facts, bal };
   };
 
   router.get('/engines', handle(async req => {
-    const { facts } = await load((req as any).uid);
+    const { facts } = await load(req, (req as any).uid);
     return {
       engines: engines().map(e => {
         const a = canUseEngine(e, facts);
@@ -177,7 +197,7 @@ export function createGenCloudRouter(deps: GenCloudRouteDeps) {
   }));
 
   router.get('/balance', handle(async req => {
-    const { acct, bal } = await load((req as any).uid);
+    const { acct, bal } = await load(req, (req as any).uid);
     return { ...bal, plan: acct.plan };
   }));
 
@@ -192,7 +212,7 @@ export function createGenCloudRouter(deps: GenCloudRouteDeps) {
   router.post('/jobs', handle(async req => {
     const uid = (req as any).uid as string;
     const r = parseRequest(req.body);
-    const { acct, facts } = await load(uid);
+    const { acct, facts } = await load(req, uid);
     const job = await submitJob(uid, acct.owner, facts, r, {
       ...deps, engines: engineById, updateLedger: deps.ledger.update, saveJob: deps.jobs.save,
     });
@@ -216,6 +236,7 @@ export function createGenCloudRouter(deps: GenCloudRouteDeps) {
     const grantId = typeof b.grantId === 'string' && /^[A-Za-z0-9_-]{3,64}$/.test(b.grantId) ? b.grantId : '';
     if (!to || !grantId || !(credits > 0 && credits <= 100000)) throw new GenError('bad_prompt', 'uid, grantId and 1–100000 credits are required.');
     const acct = await deps.account(to);
+    if (!acct) throw new GenError('not_found', 'No such account.');
     const l = await deps.ledger.update(acct.owner, x => grantBonus(x, grantId, credits, deps.now()));
     return { owner: acct.owner, balance: balance(l, deps.now()) };
   }));
@@ -230,7 +251,7 @@ export function createGenCloudRouter(deps: GenCloudRouteDeps) {
     const uid = (req as any).uid as string;
     const pack = getPack(req.body?.packId);
     if (!pack) throw new GenError('bad_pack', 'Choose a credit pack.');
-    const acct = await deps.account(uid);
+    const acct = await accountFor(req, uid);
     if (acct.restricted) throw new GenError('restricted_account', 'Credit packs aren’t available on this account.');
     const url = await deps.createCheckout({ uid, owner: acct.owner, pack, metadata: packMetadata(pack, uid, acct.owner), origin: deps.origin(req) });
     return { url };

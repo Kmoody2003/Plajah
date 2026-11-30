@@ -8,7 +8,7 @@
 
 import type { Engine, Lane } from './types';
 
-export type PlanId = 'free' | 'spark' | 'glow' | 'nova' | 'all_access' | 'studio_max' | 'studio_team' | 'production_house';
+export type PlanId = 'free' | 'spark' | 'glow' | 'nova' | 'all_access' | 'studio_max' | 'studio_team' | 'production_house' | 'org';
 
 export interface PlanGrant {
   monthlyCredits: number;
@@ -25,10 +25,23 @@ export const PLAN_GRANTS: Record<PlanId, PlanGrant> = {
   glow:             { monthlyCredits: 80,    rolloverMonths: 1, lanes: ['standard'],            seats: 1 },
   nova:             { monthlyCredits: 200,   rolloverMonths: 1, lanes: ['standard', 'premium'], seats: 1 },
   all_access:       { monthlyCredits: 800,   rolloverMonths: 2, lanes: ['standard', 'premium'], seats: 1 },
-  studio_max:       { monthlyCredits: 6000,  rolloverMonths: 3, lanes: ['standard', 'premium'], seats: 1 },
+  // Owner 2026-11-30: 4,500 (was 6,000) so meetings, live hours and bonus promotion fit the worst-case margin.
+  studio_max:       { monthlyCredits: 4500,  rolloverMonths: 3, lanes: ['standard', 'premium'], seats: 1 },
   studio_team:      { monthlyCredits: 20000, rolloverMonths: 3, lanes: ['standard', 'premium'], seats: 5 },
   production_house: { monthlyCredits: 30000, rolloverMonths: 3, lanes: ['standard', 'premium'], seats: 15 },
+  // Org & business plan ($97/mo, owner 2026-11-28): one shared pool for the org's admins and staff.
+  // Owner 2026-11-30: 2,500 (was 1,000). Business ($119) shares this plan id.
+  org:              { monthlyCredits: 2500,  rolloverMonths: 1, lanes: ['standard', 'premium'], seats: 1 },
 };
+
+/** Each extra location on the org plan (+$27/mo, Business +$29) adds this many monthly credits. Owner 2026-11-30: 500. */
+export const ORG_LOCATION_CREDITS = 500;
+
+/** A plan's monthly credits, counting org locations beyond the first. */
+export function monthlyCreditsFor(plan: PlanId, extraLocations = 0): number {
+  const base = PLAN_GRANTS[plan].monthlyCredits;
+  return plan === 'org' ? base + Math.max(0, Math.floor(extraLocations)) * ORG_LOCATION_CREDITS : base;
+}
 
 /** Monthly credits never pile up past this many months' worth. */
 export const ROLLOVER_CAP_MONTHS = 3;

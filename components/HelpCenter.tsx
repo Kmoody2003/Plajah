@@ -376,10 +376,10 @@ const helpSections: HelpSection[] = [
     features: [
       {
         name: 'What Plajah+ Includes',
-        description: 'Plajah+ has three tiers — Spark ($4.99/mo), Glow ($9.99/mo), and Nova ($14.99/mo). All tiers unlock monetization features, creator storage, and monthly loyalty points. Higher tiers unlock additional features like Live TV and PPV monetization, bigger storage allocations, more monthly points, and larger discounts on Plajah For Business purchases.'
+        description: 'Plajah+ has three tiers — Spark ($5.99/mo), Glow ($9.99/mo), and Nova ($15.99/mo). Pay yearly and get 2 months free. Members who joined before December 2026 keep the price they signed up at. All tiers unlock monetization features, creator storage, and monthly loyalty points. Higher tiers unlock additional features like Live TV and PPV monetization, bigger storage allocations, more monthly points, and larger discounts on Plajah For Business purchases.'
       },
       {
-        name: 'Spark Tier ($4.99/month)',
+        name: 'Spark Tier ($5.99/month)',
         description: 'The Spark tier is the entry-level creator subscription. It unlocks Radio monetization, 50 GB of creator storage, 100 monthly loyalty points, and a 10% discount on Plajah For Business purchases. Ideal for emerging creators who want to start earning from their radio station and need reliable storage for their uploads.'
       },
       {
@@ -387,7 +387,7 @@ const helpSections: HelpSection[] = [
         description: 'Glow unlocks Radio + Live TV + PPV monetization, 75 GB of creator storage, 300 monthly loyalty points, and a 15% discount on Plajah For Business. The right tier for active creators running live shows, PPV events, or TV-format content who want additional earning streams beyond just Backstage memberships.'
       },
       {
-        name: 'Nova Tier ($14.99/month)',
+        name: 'Nova Tier ($15.99/month)',
         description: 'Nova is the full monetization tier — all earning streams unlocked including radio, TV, PPV, and exclusive content gating. 100 GB storage, 1,000 monthly loyalty points, and a 20% discount on Plajah For Business. For professional creators building a full income on the platform.'
       },
       {

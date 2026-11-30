@@ -1,0 +1,426 @@
+<title>Plajah Competitive Kit</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+/* Layout: one tabbed kit. Assessment and stack chart for the team; three one-page sheets for prospects. */
+:root{
+  --bg:#f5f7f6; --surface:#ffffff; --fg:#14211d; --muted:#5b6a65; --line:#d9e1de;
+  --accent:#b7791f; --accent-soft:#fbf0dc;
+  --win:#0f7a6c; --win-soft:#dff1ed; --part:#a26a00; --part-soft:#fbefd6; --gap:#b4423a; --gap-soft:#f8e2df; --soon:#4c5fb0; --soon-soft:#e5e9f8;
+  --bar:#c4ccd4;
+  --display:"Bricolage Grotesque",ui-sans-serif,system-ui,sans-serif;
+  --body:"Inter",ui-sans-serif,system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1614; --surface:#16201d; --fg:#e3ebe8; --muted:#97a8a2; --line:#27342f;
+  --accent:#e8b04f; --accent-soft:#33280f;
+  --win:#4fc7b4; --win-soft:#16302b; --part:#e3a94a; --part-soft:#33270f; --gap:#ef8a80; --gap-soft:#3a1d1a; --soon:#9fb0f0; --soon-soft:#1d2440;
+  --bar:#3a4650; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1614; --surface:#16201d; --fg:#e3ebe8; --muted:#97a8a2; --line:#27342f;
+  --accent:#e8b04f; --accent-soft:#33280f;
+  --win:#4fc7b4; --win-soft:#16302b; --part:#e3a94a; --part-soft:#33270f; --gap:#ef8a80; --gap-soft:#3a1d1a; --soon:#9fb0f0; --soon-soft:#1d2440;
+  --bar:#3a4650; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15px;line-height:1.55}
+.wrap{max-width:1080px;margin:0 auto;padding-block:28px 64px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1,h2,h3{font-family:var(--display);line-height:1.15;text-wrap:balance;margin:0}
+h1{font-size:clamp(28px,4.4vw,42px)}
+h2{font-size:24px}
+h3{font-size:17px}
+p{margin:0}
+.eyebrow{font:500 11px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.lede{color:var(--muted);max-width:68ch;margin-top:10px}
+header.top{display:grid;gap:6px;margin-bottom:18px}
+nav.tabs{display:flex;flex-wrap:wrap;gap:6px;position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);padding-block:10px;border-bottom:1px solid var(--line);margin-bottom:22px}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--bg)}
+nav.tabs a{font:600 13px/1 var(--body);color:var(--muted);text-decoration:none;padding:9px 12px;border-radius:999px;border:1px solid transparent}
+nav.tabs a:hover{color:var(--fg)}
+nav.tabs a[aria-current="page"]{color:var(--fg);background:var(--surface);border-color:var(--line)}
+nav.tabs a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+section.view{display:grid;gap:22px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.verdict{display:grid;gap:10px}
+.verdict .grade{font:700 13px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:6px 9px;border-radius:6px;justify-self:start}
+.g-strong{background:var(--win-soft);color:var(--win)} .g-mixed{background:var(--part-soft);color:var(--part)} .g-weak{background:var(--gap-soft);color:var(--gap)}
+ul.tight{margin:0;padding-left:18px;display:grid;gap:5px}
+.small{font-size:13px;color:var(--muted)}
+.pill{display:inline-block;font:600 11px/1 var(--body);padding:5px 8px;border-radius:999px;white-space:nowrap}
+.p-live{background:var(--win-soft);color:var(--win)} .p-built{background:var(--soon-soft);color:var(--soon)} .p-plan{background:var(--part-soft);color:var(--part)} .p-gap{background:var(--gap-soft);color:var(--gap)}
+.legend{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:13px;color:var(--muted)}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;min-width:720px;font-size:14px}
+th,td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+th{font:600 12px/1.3 var(--body);color:var(--muted);text-transform:uppercase;letter-spacing:.05em;background:var(--bg)}
+tr:last-child td{border-bottom:0}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.total td{font-weight:700;background:var(--accent-soft)}
+/* range chart */
+.chart{display:grid;gap:14px}
+.row{display:grid;grid-template-columns:minmax(120px,190px) 1fr;gap:12px;align-items:center}
+.row .lab{font-weight:600;font-size:14px}
+.row .lab span{display:block;font-weight:400;font-size:12px;color:var(--muted)}
+.track{position:relative;height:30px;border-radius:6px;background:linear-gradient(90deg,var(--line) 1px,transparent 1px) 0 0/11.111% 100%}
+.range{position:absolute;top:6px;height:18px;border-radius:4px;background:var(--bar)}
+.range.typ{background:var(--muted);opacity:.55}
+.mark{position:absolute;top:0;bottom:0;width:3px;border-radius:2px;background:var(--accent)}
+.axis{display:grid;grid-template-columns:minmax(120px,190px) 1fr;gap:12px}
+.ticks{position:relative;height:18px;font:500 11px/1 var(--mono);color:var(--muted)}
+.ticks span{position:absolute;transform:translateX(-50%)}
+.ticks span:first-child{transform:none}
+.ticks span:last-child{transform:translateX(-100%)}
+/* sheets */
+.sheet{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:clamp(18px,4vw,36px);display:grid;gap:18px}
+.sheet .kicker{font:500 12px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
+.sheet h2{font-size:clamp(24px,3.6vw,34px)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.cols > div{min-width:0}
+.big{font:700 clamp(30px,5vw,44px)/1 var(--display);font-variant-numeric:tabular-nums}
+.vs{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.vs > div{background:var(--surface);padding:14px;min-width:0}
+.vs .head{font:600 12px/1.3 var(--body);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);background:var(--bg)}
+.foot{font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:12px}
+.flag{border-left:3px solid var(--part);background:var(--part-soft);padding:12px 14px;border-radius:0 10px 10px 0;font-size:14px}
+@media (max-width:520px){.row,.axis{grid-template-columns:1fr}.axis .sp{display:none}.vs{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:no-preference){section.view{animation:fade .18s ease-out}@keyframes fade{from{opacity:.6}to{opacity:1}}}
+</style>
+
+<div class="wrap">
+<header class="top">
+  <p class="eyebrow">Plajah Elevate · competitive kit · November 2026</p>
+  <h1>Where Plajah stands against what churches and nonprofits use today</h1>
+  <p class="lede">An honest read for the team, the stack an org strings together to match one Plajah org account, and three sheets for winning orgs away from Subsplash, Planning Center and nonprofit tool stacks.</p>
+</header>
+
+<nav class="tabs" aria-label="Kit sections">
+  <a href="#assessment">Assessment</a>
+  <a href="#stack">Stack chart</a>
+  <a href="#subsplash">Sheet: Subsplash</a>
+  <a href="#planning-center">Sheet: Planning Center</a>
+  <a href="#nonprofits">Sheet: Nonprofits</a>
+  <a href="#before-use">Before you use these</a>
+</nav>
+
+<!-- ───────────────── ASSESSMENT ───────────────── -->
+<section class="view" id="v-assessment">
+  <div class="card verdict">
+    <h2>The short answer</h2>
+    <p><b>We offer more for almost everyone.</b> One Plajah org account covers what usually takes 6 to 12 separate tools. <b>We are cheaper for most churches, synagogues and paid-CRM nonprofits, but not for everyone.</b> A small mosque on free tools, or a nonprofit using Zeffy plus the free Google, Canva and Slack programs, can run for $50 to $110 a month. And our card processing rate (about 2.9% + 30¢) is higher than Planning Center's and Subsplash's, so for churches with heavy online giving, fees can eat part of the subscription savings.</p>
+  </div>
+
+  <div class="grid3">
+    <div class="card verdict">
+      <span class="grade g-strong">Strong</span>
+      <h3>Christian churches</h3>
+      <ul class="tight">
+        <li>Planning Center plus streaming, website and texting runs $300 to $550 a month. We are $97.</li>
+        <li>Subsplash and Pushpay are quote-based with contracts. We are a flat price.</li>
+        <li>Tithe.ly's $119 bundle is close on price. There we win on breadth: streaming, worship presentation (Stage), 1 TB storage, AI, meetings and finance.</li>
+        <li><b>We lose on</b> text-to-give, bank (ACH) giving, a giving kiosk, church websites on their own domain, and processing rate.</li>
+      </ul>
+    </div>
+    <div class="card verdict">
+      <span class="grade g-mixed">Mixed</span>
+      <h3>Other faiths</h3>
+      <ul class="tight">
+        <li><b>Synagogues:</b> ShulCloud runs about $140 to $420 a month and scores poorly on support. We are cheaper and broader, but we lack dues billing, yahrzeit tracking and the Hebrew calendar. Those are must-haves.</li>
+        <li><b>Mosques:</b> cheap, fragmented tools, often free. Masjidaa takes 1% of donations; we take 0%. We lack prayer-time screens and zakat tools.</li>
+        <li><b>Temples:</b> Temple Hub lists $499+ a month. Strong price story.</li>
+        <li>Much of our copy and many templates are Christian (sermons, worship). We need faith-neutral templates.</li>
+      </ul>
+    </div>
+    <div class="card verdict">
+      <span class="grade g-mixed">Mixed</span>
+      <h3>Nonprofits</h3>
+      <ul class="tight">
+        <li>Against Bloomerang, Neon, DonorPerfect or Keela plus Instrumentl ($300 to $600+), we win clearly.</li>
+        <li>Against Zeffy (free, donors tip) plus free Google, Canva and Slack (about $110 all-in), we don't win on price.</li>
+        <li>Our edge: grants workspace with AI, events and tickets, meetings, streaming and merch in the same account.</li>
+        <li><b>We lose on</b> donor-retention reports, peer-to-peer campaign pages, auctions and raffles.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>What Plajah has today</h2>
+    <p class="small" style="margin-top:6px">Checked against the code on master on 2026-11-29. "Built" means the code exists on a branch but hasn't been released.</p>
+    <div class="legend" style="margin-top:12px">
+      <span><span class="pill p-live">Live</span> on plajah.com now</span>
+      <span><span class="pill p-built">Built</span> not released yet</span>
+      <span><span class="pill p-plan">Planned</span> scoped, not built</span>
+      <span><span class="pill p-gap">Gap</span> not planned yet</span>
+    </div>
+    <div class="tablewrap" style="margin-top:14px">
+    <table>
+      <thead><tr><th>Area</th><th>What it covers</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>Members</td><td>People and households, imports from Servant Keeper, Planning Center, Breeze, CCB and CSV, rosters</td><td><span class="pill p-live">Live</span></td></tr>
+        <tr><td>Online giving</td><td>Card, monthly recurring, donor covers the fee, funds with goals, scan-to-give code, pledges</td><td><span class="pill p-live">Live</span></td></tr>
+        <tr><td>Giving records</td><td>Finance ledger, member giving page, year-end statements as PDF</td><td><span class="pill p-live">Live</span></td></tr>
+        <tr><td>Keep Subsplash / Cash App</td><td>Give buttons for their existing accounts, and imports from Subsplash, Tithe.ly, Pushpay, Givelify and Cash App onto member records</td><td><span class="pill p-built">Built</span></td></tr>
+        <tr><td>Check-in</td><td>Attendance kiosk with child check-in</td><td><span class="pill p-live">Live</span></td></tr>
+        <tr><td>Events</td><td>Event pages and tickets</td><td><span class="pill p-live">Live</span></td></tr>
+        <tr><td>Prayer</td><td>Prayer wall and Prayer Call</td><td><span class="pill p-live">Live</span></td></tr>
+        <tr><td>Livestream and video</td><td>Plajah's own streaming plus on-demand video channels per department</td><td><span class="pill p-live">Live</span></td></tr>
+        <tr><td>Worship presentation</td><td>Plajah Stage: lyrics, scripture, slides, visualizers, captions</td><td><span class="pill p-live">Live</span></td></tr>
+        <tr><td>Scripture</td><td>Bible reader and study tools</td><td><span class="pill p-live">Live</span></td></tr>
+        <tr><td>Meetings</td><td>Video meetings and huddles</td><td><span class="pill p-live">Live</span></td></tr>
+        <tr><td>Grants</td><td>Grant tracker with AI help</td><td><span class="pill p-live">Live</span></td></tr>
+        <tr><td>Stores</td><td>Department merch stores</td><td><span class="pill p-live">Live</span></td></tr>
+        <tr><td>Docs, design, storage, AI</td><td>Tela docs and design, 1 TB shared storage, 1,000 AI credits a month</td><td><span class="pill p-live">Live</span></td></tr>
+        <tr><td>Accounting</td><td>Double-entry books inside Tela workbooks</td><td><span class="pill p-built">Built</span></td></tr>
+        <tr><td>Project planning</td><td>Plajah Plan: shared spaces, assignments, daily digest</td><td><span class="pill p-built">Built</span></td></tr>
+        <tr><td>Home screen icon</td><td>The church's own icon on members' phones and PCs</td><td><span class="pill p-built">Built</span></td></tr>
+        <tr><td>iPhone app</td><td>Native iOS and iPad app (iPhone works on the web today)</td><td><span class="pill p-built">Built</span></td></tr>
+        <tr><td>Text-to-give</td><td>Text a keyword and amount to give</td><td><span class="pill p-plan">Planned</span></td></tr>
+        <tr><td>Bank (ACH) giving</td><td>Lower-fee gifts straight from a bank account</td><td><span class="pill p-gap">Gap</span></td></tr>
+        <tr><td>Giving kiosk</td><td>Lobby tablet for giving</td><td><span class="pill p-gap">Gap</span></td></tr>
+        <tr><td>Church website</td><td>A website on the church's own domain</td><td><span class="pill p-gap">Gap</span></td></tr>
+        <tr><td>Donor CRM depth</td><td>Retention reports, peer-to-peer pages, auctions, raffles</td><td><span class="pill p-gap">Gap</span></td></tr>
+        <tr><td>Other-faith essentials</td><td>Synagogue dues and yahrzeits, mosque prayer-time screens and zakat</td><td><span class="pill p-gap">Gap</span></td></tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>Where we win</h3>
+      <ul class="tight" style="margin-top:10px">
+        <li><b>One account, one login, one price.</b> No per-module billing or annual auto-renew contracts.</li>
+        <li><b>Production tools nobody else bundles:</b> livestreaming, worship presentation, video channels, 1 TB storage and AI.</li>
+        <li><b>Finance and members together:</b> gifts land on the member's record and year-end statement automatically.</li>
+        <li><b>No platform fee on gifts.</b> This matters against Donorbox (2.95%), Masjidaa (1%), Givebutter with tips off (3%) and Classy.</li>
+        <li><b>Easy to switch:</b> imports from the major church systems and, once released, from giving platforms too.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>What would close the gaps, in order</h3>
+      <ul class="tight" style="margin-top:10px">
+        <li><b>Make the $97 plan purchasable.</b> The Stripe products for $97 and $27 a location aren't built yet.</li>
+        <li><b>Lower the card rate.</b> Ask Stripe for its nonprofit discount and volume pricing, aiming at Planning Center's 2.15% + 30¢.</li>
+        <li><b>Bank (ACH) giving.</b> The biggest fee saver for big givers. Fairly small change.</li>
+        <li><b>Text-to-give</b> (scoped, on Twilio).</li>
+        <li><b>Recurring-donor move tool:</b> a one-tap "move your giving" link and a list of who has switched.</li>
+        <li><b>Faith-neutral templates,</b> then synagogue dues and yahrzeits.</li>
+        <li><b>Peer-to-peer campaign pages</b> and donor-retention reports for nonprofits.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────────── STACK CHART ───────────────── -->
+<section class="view" id="v-stack" hidden>
+  <div class="card">
+    <h2>What an org strings together to match one Plajah org account</h2>
+    <p class="small" style="margin-top:6px">Monthly software cost before card processing. Sizes: a church of about 200 attendees, a synagogue or mosque of about 200 households, a nonprofit with about 1,000 contacts. Light bar = full range, dark bar = typical, gold line = Plajah at $97.</p>
+    <div class="chart" style="margin-top:18px" role="img" aria-label="Monthly cost ranges by segment compared with Plajah at 97 dollars">
+      <div class="row"><div class="lab">Christian church<span>lean $130 · typical $300–550 · heavy $800+</span></div>
+        <div class="track"><div class="range" style="left:14.44%;width:85.56%"></div><div class="range typ" style="left:33.33%;width:27.78%"></div><div class="mark" style="left:10.78%"></div></div></div>
+      <div class="row"><div class="lab">Synagogue<span>about $200–650</span></div>
+        <div class="track"><div class="range" style="left:22.22%;width:50%"></div><div class="mark" style="left:10.78%"></div></div></div>
+      <div class="row"><div class="lab">Mosque<span>about $50–400</span></div>
+        <div class="track"><div class="range" style="left:5.56%;width:38.89%"></div><div class="mark" style="left:10.78%"></div></div></div>
+      <div class="row"><div class="lab">Hindu / Sikh / Buddhist temple<span>Temple Hub $499–999 listed</span></div>
+        <div class="track"><div class="range" style="left:55.44%;width:44.56%"></div><div class="mark" style="left:10.78%"></div></div></div>
+      <div class="row"><div class="lab">Small nonprofit<span>lean $110 · typical $300–600 · heavy $800+</span></div>
+        <div class="track"><div class="range" style="left:12.22%;width:87.78%"></div><div class="range typ" style="left:33.33%;width:33.33%"></div><div class="mark" style="left:10.78%"></div></div></div>
+      <div class="axis"><div class="sp"></div><div class="ticks"><span style="left:0">$0</span><span style="left:22.22%">$200</span><span style="left:44.44%">$400</span><span style="left:66.67%">$600</span><span style="left:100%">$900+</span></div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Christian church: the typical stack</h3>
+    <div class="tablewrap" style="margin-top:12px"><table>
+      <thead><tr><th>Job</th><th>What they pay for today</th><th class="num">$/month</th><th>In Plajah</th></tr></thead>
+      <tbody>
+        <tr><td>Members, check-in, groups</td><td>Planning Center modules, Breeze, Pushpay ChMS</td><td class="num">$72–180</td><td><span class="pill p-live">Included</span></td></tr>
+        <tr><td>Giving</td><td>Tithe.ly, Subsplash, Givelify, Planning Center Giving</td><td class="num">$0–50</td><td><span class="pill p-live">Included</span> card + recurring; bank and text are gaps</td></tr>
+        <tr><td>Church app</td><td>Church Center, Tithe.ly App, Subsplash</td><td class="num">$0–99</td><td><span class="pill p-live">Plajah app</span> + church icon (built)</td></tr>
+        <tr><td>Website</td><td>Nucleus, Tithe.ly Sites, Squarespace</td><td class="num">$19–49</td><td><span class="pill p-part p-plan">Partial</span> org page, no own domain</td></tr>
+        <tr><td>Worship presentation</td><td>ProPresenter, Proclaim</td><td class="num">$21–40</td><td><span class="pill p-live">Included</span> Plajah Stage</td></tr>
+        <tr><td>Livestream</td><td>BoxCast, Resi, Restream</td><td class="num">$0–299</td><td><span class="pill p-live">Included</span></td></tr>
+        <tr><td>Texting</td><td>Text In Church</td><td class="num">$10–97</td><td><span class="pill p-plan">Planned</span></td></tr>
+        <tr><td>Email newsletter</td><td>Mailchimp</td><td class="num">$0–40</td><td><span class="pill p-gap">Not checked</span> confirm before claiming</td></tr>
+        <tr><td>Accounting</td><td>QuickBooks, Aplos</td><td class="num">$7–140</td><td><span class="pill p-built">Built</span> Tela Books</td></tr>
+        <tr><td>Meetings, docs, design, storage</td><td>Zoom, Google, Canva (often free if approved)</td><td class="num">$0–8</td><td><span class="pill p-live">Included</span> + 1 TB, AI</td></tr>
+        <tr class="total"><td>Total</td><td>6 to 10 logins, separate bills</td><td class="num">$130–800+</td><td>$97 + $27 per extra location</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>Synagogue or mosque</h3>
+      <div class="tablewrap" style="margin-top:12px"><table style="min-width:520px">
+        <thead><tr><th>Job</th><th>Today</th><th class="num">$/month</th><th>In Plajah</th></tr></thead>
+        <tbody>
+          <tr><td>Core management</td><td>ShulCloud / MOHID / ConnectMazjid</td><td class="num">$0–420</td><td><span class="pill p-part p-plan">Partial</span></td></tr>
+          <tr><td>Donations, campaigns</td><td>Donorbox, LaunchGood, Masjidaa (1%)</td><td class="num">$0–150</td><td><span class="pill p-live">Included</span> 0% platform fee</td></tr>
+          <tr><td>Dues billing, yahrzeits</td><td>ShulCloud</td><td class="num">in core</td><td><span class="pill p-gap">Gap</span></td></tr>
+          <tr><td>Prayer-time screens</td><td>Masjidbox</td><td class="num">€0–29</td><td><span class="pill p-gap">Gap</span></td></tr>
+          <tr><td>Streaming, classes</td><td>Zoom, YouTube, BoxCast</td><td class="num">$0–109</td><td><span class="pill p-live">Included</span></td></tr>
+          <tr><td>Volunteers, events</td><td>SignUpGenius, Eventbrite</td><td class="num">$0–30 + fees</td><td><span class="pill p-live">Included</span></td></tr>
+          <tr class="total"><td>Total</td><td></td><td class="num">$50–650</td><td>$97</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <h3>Small nonprofit</h3>
+      <div class="tablewrap" style="margin-top:12px"><table style="min-width:520px">
+        <thead><tr><th>Job</th><th>Today</th><th class="num">$/month</th><th>In Plajah</th></tr></thead>
+        <tbody>
+          <tr><td>Donor CRM</td><td>Little Green Light, Bloomerang, Neon, Keela</td><td class="num">$45–199</td><td><span class="pill p-part p-plan">Partial</span> no retention reports</td></tr>
+          <tr><td>Donation forms, P2P</td><td>Zeffy, Givebutter, Donorbox</td><td class="num">$0–150</td><td><span class="pill p-part p-plan">Partial</span> no P2P pages</td></tr>
+          <tr><td>Grants</td><td>Instrumentl, GrantStation</td><td class="num">$17–299</td><td><span class="pill p-live">Included</span></td></tr>
+          <tr><td>Events, tickets</td><td>Eventbrite, Zeffy</td><td class="num">fees</td><td><span class="pill p-live">Included</span></td></tr>
+          <tr><td>Volunteers</td><td>SignUpGenius, Better Impact</td><td class="num">$0–60</td><td><span class="pill p-live">Rosters</span></td></tr>
+          <tr><td>Accounting</td><td>QuickBooks via TechSoup, Aplos</td><td class="num">$7–140</td><td><span class="pill p-built">Built</span></td></tr>
+          <tr><td>Docs, design, chat, meetings</td><td>Google, Canva, Slack (free if approved), Zoom 50% off</td><td class="num">$0–8</td><td><span class="pill p-live">Included</span></td></tr>
+          <tr class="total"><td>Total</td><td></td><td class="num">$110–800+</td><td>$97</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Card processing at $10,000 a month of online giving (about 100 gifts)</h3>
+    <div class="tablewrap" style="margin-top:12px"><table style="min-width:520px">
+      <thead><tr><th>Platform</th><th>Card rate</th><th class="num">Monthly fees</th><th>Note</th></tr></thead>
+      <tbody>
+        <tr><td>Planning Center Giving</td><td>2.15% + 30¢</td><td class="num">≈ $245</td><td>ACH 30¢ flat</td></tr>
+        <tr><td>Subsplash Giving</td><td>2.3% + 30¢</td><td class="num">≈ $260</td><td>ACH 1%</td></tr>
+        <tr><td>Tithe.ly, Givelify, Pushpay</td><td>2.9% + 30¢</td><td class="num">≈ $320</td><td>Tithe.ly ACH 1% + 30¢</td></tr>
+        <tr><td><b>Plajah today</b></td><td>≈ 2.9% + 30¢</td><td class="num">≈ $320</td><td>No ACH yet. Donors can cover the fee.</td></tr>
+      </tbody>
+    </table></div>
+    <p class="small" style="margin-top:10px">Our fees are about $75 a month more than Planning Center's here. The $97 plan still saves money against a $300+ stack, but closing the rate gap makes the pitch airtight.</p>
+  </div>
+</section>
+
+<!-- ───────────────── SHEET: SUBSPLASH ───────────────── -->
+<section class="view" id="v-subsplash" hidden>
+  <article class="sheet">
+    <p class="kicker">For churches on Subsplash</p>
+    <h2>Keep your Subsplash giving. Get everything else in one place.</h2>
+    <p>Switching doesn't mean starting over. Plajah puts a "Give with Subsplash" button on your church page from day one, and brings your Subsplash giving history onto each member's record. Move the rest of your ministry onto one account at one flat price, and move giving when you're ready.</p>
+    <div class="cols">
+      <div><p class="big">$97</p><p class="small">a month for the whole church, plus $27 per extra campus. No setup fee and no annual contract.</p></div>
+      <div><p class="big">1 TB</p><p class="small">shared storage for sermons, media and files, plus 1,000 AI credits every month.</p></div>
+      <div><p class="big">0%</p><p class="small">Plajah platform fee on gifts. Money goes straight to your church's own account.</p></div>
+    </div>
+    <div class="vs">
+      <div class="head">Subsplash</div><div class="head">Plajah</div>
+      <div>App, media and giving. Church management (Subsplash One) is a quoted add-on.</div><div>Members, households, check-in, rosters, giving, finance and statements in the same account.</div>
+      <div>Livestreaming through Subsplash Live.</div><div>Livestreaming plus worship presentation (Plajah Stage) for lyrics, scripture and slides.</div>
+      <div>Pricing by quote, often on a contract.</div><div>One published price. Cancel any time.</div>
+      <div>Branded app in your church's name.</div><div>Your church's own icon on members' phones, opening straight to your page in the Plajah app.</div>
+    </div>
+    <div>
+      <h3>How switching works</h3>
+      <ul class="tight" style="margin-top:8px">
+        <li>Import your people and households from your current system.</li>
+        <li>Add your Subsplash Giving link and Cash App $Cashtag. Members keep giving the way they do now.</li>
+        <li>Each week, import the Subsplash giving export. Gifts land on members' records and year-end statements.</li>
+        <li>Invite members to add your church icon to their home screen.</li>
+      </ul>
+    </div>
+    <p class="foot">Subsplash Giving card rate 2.3% + 30¢ and ACH 1%, per subsplash.com/pricing, November 2026. Plajah giving uses Stripe at about 2.9% + 30¢; donors can choose to cover the fee.</p>
+  </article>
+  <div class="flag">Hold this sheet until the giving links, Subsplash import and church icon are released. They are built but not live yet. "Cancel any time" and the $97 price also need the plan to be purchasable.</div>
+</section>
+
+<!-- ───────────────── SHEET: PLANNING CENTER ───────────────── -->
+<section class="view" id="v-planning-center" hidden>
+  <article class="sheet">
+    <p class="kicker">For churches on Planning Center</p>
+    <h2>Stop paying for your church one module at a time.</h2>
+    <p>Planning Center bills People, Services, Check-Ins, Giving, Groups, Registrations, Calendar and Publishing separately, and each one goes up as your church grows. Most churches then add streaming, presentation software and a website on top. Plajah is one account, one login and one price.</p>
+    <div class="cols">
+      <div><p class="big">$97</p><p class="small">a month for the whole church, plus $27 per extra campus.</p></div>
+      <div><p class="big">1 login</p><p class="small">for members, check-in, rosters, giving, events, streaming, presentation and meetings.</p></div>
+      <div><p class="big">1 move</p><p class="small">Bring your Planning Center people and giving history with the built-in importer.</p></div>
+    </div>
+    <div class="vs">
+      <div class="head">Planning Center + add-ons</div><div class="head">Plajah</div>
+      <div>Each module priced separately by size.</div><div>Everything included at one price.</div>
+      <div>Streaming from another vendor (often BoxCast or Resi at $109 to $299 a month).</div><div>Livestreaming included.</div>
+      <div>Presentation from another vendor (ProPresenter $289 a year a seat).</div><div>Plajah Stage included: lyrics, scripture, slides and captions.</div>
+      <div>Files and design in separate tools.</div><div>1 TB storage, docs, design and 1,000 AI credits a month.</div>
+    </div>
+    <div>
+      <h3>What stays the same</h3>
+      <ul class="tight" style="margin-top:8px">
+        <li>Your member records, households and giving history, imported from Planning Center exports.</li>
+        <li>Child check-in at a kiosk.</li>
+        <li>Online and recurring giving, with an option for donors to cover the fee.</li>
+        <li>Year-end giving statements as PDF.</li>
+      </ul>
+    </div>
+    <p class="foot">Planning Center modules are priced separately; see planningcenter.com/pricing for your church's size. ProPresenter $289/yr and BoxCast from $109/mo per their pricing pages, November 2026. Planning Center's card rate is 2.15% + 30¢; Plajah's is about 2.9% + 30¢.</p>
+  </article>
+  <div class="flag">Ready once the $97 plan is purchasable. Planning Center's lower card rate is in the footnote on purpose. Expect finance teams to ask about it; lowering our rate is on the gap list. Don't add a dollar total for a Planning Center church without running their calculator for that church's size.</div>
+</section>
+
+<!-- ───────────────── SHEET: NONPROFITS ───────────────── -->
+<section class="view" id="v-nonprofits" hidden>
+  <article class="sheet">
+    <p class="kicker">For nonprofits</p>
+    <h2>Your donors, grants, events and team in one account.</h2>
+    <p>Most small nonprofits pay for a donor database, a donation tool, a grant search service, event ticketing, video meetings and file storage, then spend hours moving data between them. Plajah puts them together for one monthly price, with no platform fee taken from your donations.</p>
+    <div class="cols">
+      <div><p class="big">$97</p><p class="small">a month for the organization, plus $27 per extra location.</p></div>
+      <div><p class="big">0%</p><p class="small">platform fee on donations. Donors can cover the card fee so 100% reaches you.</p></div>
+      <div><p class="big">1 TB</p><p class="small">shared storage and 1,000 AI credits a month for grant drafts, reports and outreach.</p></div>
+    </div>
+    <div class="vs">
+      <div class="head">A typical stack</div><div class="head">Plajah</div>
+      <div>Donor CRM: Bloomerang, Neon, DonorPerfect or Keela, about $99 to $199 a month.</div><div>Donor and member records with giving history and year-end statements.</div>
+      <div>Donation forms that may take a platform fee (Donorbox 2.95% on its free plan).</div><div>Online and recurring giving with no platform fee.</div>
+      <div>Grant research: Instrumentl from $179 a month.</div><div>Grant tracker with AI help, included.</div>
+      <div>Eventbrite fees on every paid ticket.</div><div>Event pages and tickets, included.</div>
+      <div>Zoom, file storage and design tools on separate bills.</div><div>Meetings, storage, docs and design included.</div>
+    </div>
+    <p class="foot">Little Green Light $45/mo, Neon from $99/mo, DonorPerfect from $119/mo, Keela $164–190/mo at 1,000 contacts, Donorbox Standard 2.95% platform fee, per vendor pricing pages, November 2026. Instrumentl and Bloomerang figures are third-party listings. Plajah giving uses Stripe at about 2.9% + 30¢.</p>
+  </article>
+  <div class="flag">Don't send this to a nonprofit already on Zeffy and the free Google, Canva and Slack programs; they spend about $110 a month and we won't beat that on price. Lead with the paid-CRM stack. Replace the Instrumentl and Bloomerang figures with numbers from their own pages or a quote before printing.</div>
+</section>
+
+<!-- ───────────────── BEFORE USE ───────────────── -->
+<section class="view" id="v-before-use" hidden>
+  <div class="card">
+    <h2>Before you use these</h2>
+    <ul class="tight" style="margin-top:12px">
+      <li><b>The $97 plan can't be bought yet.</b> The Stripe products for $97 and $27 a location aren't built. Every sheet depends on this.</li>
+      <li><b>Several features are built but not released:</b> giving links and giving-platform imports, the church home screen icon, Tela Books accounting, Plajah Plan and the iPhone app. Sheets that mention them should wait for release.</li>
+      <li><b>Third-party prices are estimates.</b> Planning Center paid tiers, Subsplash One, Pushpay, Bloomerang, ShulCloud, Virtuous and Instrumentl came from review sites or estimates. Run their calculators or get a quote before naming a dollar figure in public.</li>
+      <li><b>Not checked in the code:</b> email newsletters and volunteer scheduling at Planning Center Services' depth. Confirm before claiming them.</li>
+      <li><b>Free nonprofit programs</b> (Google Workspace, Canva, Slack) verify through Goodstack and usually need 501(c)(3) proof. Churches without an IRS letter may not qualify, which helps our case with those churches.</li>
+      <li><b>Status changes:</b> Church Community Builder is now Pushpay ChMS, Breeze is sold as Tithely Church Management, and Kindful is being folded into Bloomerang.</li>
+    </ul>
+    <p class="small" style="margin-top:14px">Competitor prices come from vendor pricing pages and review sites seen on 2026-11-29. Plajah prices are the org plan approved on 2026-11-28.</p>
+  </div>
+</section>
+</div>
+
+<script>
+(function(){
+  var views = ['assessment','stack','subsplash','planning-center','nonprofits','before-use'];
+  function show(){
+    var h = (location.hash || '').replace('#','');
+    if (views.indexOf(h) < 0) h = 'assessment';
+    views.forEach(function(v){
+      var el = document.getElementById('v-' + v); if (el) el.hidden = v !== h;
+    });
+    document.querySelectorAll('nav.tabs a').forEach(function(a){
+      if (a.getAttribute('href') === '#' + h) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current');
+    });
+  }
+  window.addEventListener('hashchange', function(){ show(); window.scrollTo(0,0); });
+  show();
+})();
+</script>

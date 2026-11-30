@@ -56,6 +56,7 @@ export const genCloud = {
 export const PLAN_LABEL: Record<string, string> = {
   free: 'Free', spark: 'Spark', glow: 'Glow', nova: 'Nova', all_access: 'All Access',
   studio_max: 'Studio Max', studio_team: 'Studio Team', production_house: 'Production House',
+  org: 'Org & Business',
 };
 
 /** Download a generated result as a File (for rooms that insert local files, e.g. Tela). */

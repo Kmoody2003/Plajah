@@ -11,7 +11,7 @@
 // Persistence (a server-only Firestore doc per user or team pool, written in a transaction) is a
 // separate store; this file never does I/O.
 
-import { PLAN_GRANTS, ROLLOVER_CAP_MONTHS, type PlanId } from './tiers';
+import { PLAN_GRANTS, ROLLOVER_CAP_MONTHS, monthlyCreditsFor, type PlanId } from './tiers';
 
 export type BucketSource = 'monthly' | 'bonus' | 'pack';
 
@@ -80,16 +80,17 @@ export function prune(l: Ledger, now: number): Ledger {
 }
 
 /** Grant one billing period's allowance. `period` like "2026-12"; repeat calls are no-ops. */
-export function grantMonthly(l: Ledger, plan: PlanId, period: string, periodStart: number, now: number): Ledger {
+export function grantMonthly(l: Ledger, plan: PlanId, period: string, periodStart: number, now: number, extraLocations = 0): Ledger {
   const g = PLAN_GRANTS[plan];
+  const monthlyCredits = monthlyCreditsFor(plan, extraLocations);
   const id = `m:${period}`;
-  if (!g.monthlyCredits || l.buckets.some(b => b.id === id)) return l;
+  if (!monthlyCredits || l.buckets.some(b => b.id === id)) return l;
   const out = prune(clone(l), now);
   delete out.lapsedAt; // paying again unfreezes rolled-over credits
-  out.buckets.push({ id, source: 'monthly', remaining: g.monthlyCredits, granted: g.monthlyCredits,
+  out.buckets.push({ id, source: 'monthly', remaining: monthlyCredits, granted: monthlyCredits,
     grantedAt: now, expiresAt: periodStart + (g.rolloverMonths + 1) * MONTH });
   // Cap: trim the oldest monthly credits beyond 3 months' worth.
-  const cap = g.monthlyCredits * ROLLOVER_CAP_MONTHS;
+  const cap = monthlyCredits * ROLLOVER_CAP_MONTHS;
   const monthly = out.buckets.filter(b => b.source === 'monthly').sort((a, b) => b.grantedAt - a.grantedAt);
   let kept = 0;
   for (const b of monthly) {

@@ -11,7 +11,7 @@ import { runwareAdapter } from '../services/genCloud/providers';
 import { ledgerStore, jobStore } from '../services/genCloud/store';
 import { judgePrompt, promptModerator } from '../services/genCloud/moderation';
 import { emptyLedger, grantBonus, hold, balance, LedgerError } from '../services/genCloud/ledger';
-import { createGenCloudRouter, refreshAllowance, type GenCloudAccount } from '../routes/genCloud';
+import { createGenCloudRouter, refreshAllowance, type GenCloudAccount, type GenCloudRouteDeps } from '../routes/genCloud';
 import type { ProviderAdapter } from '../services/genCloud/types';
 import type { AccountFacts } from '../services/genCloud/tiers';
 
@@ -124,7 +124,7 @@ function fakeAdapter(id: ProviderAdapter['id'], behave: 'ok' | 'fail'): Provider
   return a;
 }
 
-async function harness(opts: { account?: Partial<GenCloudAccount>; enabled?: boolean; runware?: 'ok' | 'fail' } = {}) {
+async function harness(opts: { account?: Partial<GenCloudAccount>; accountFn?: GenCloudRouteDeps['account']; enabled?: boolean; runware?: 'ok' | 'fail' } = {}) {
   const docs = new Map<string, Record<string, any>>();
   const runware = fakeAdapter('runware', opts.runware ?? 'ok');
   const google = fakeAdapter('google', 'ok');
@@ -133,7 +133,7 @@ async function harness(opts: { account?: Partial<GenCloudAccount>; enabled?: boo
     enabled: () => opts.enabled ?? true,
     callerUid: async req => (req.headers.authorization === 'Bearer good' ? 'u1' : req.headers.authorization === 'Bearer admin' ? 'boss' : null),
     isAdmin: async (_req, uid) => uid === 'boss',
-    account: async uid => ({ plan: 'glow', verifiedAdult: false, restricted: false, owner: uid, ...opts.account }),
+    account: opts.accountFn ?? (async uid => ({ plan: 'glow', verifiedAdult: false, restricted: false, owner: uid, ...opts.account })),
     ledger: ledgerStore(memoryCasStore(), () => T0),
     jobs: jobStore({ get: async p => docs.get(p) ?? null, set: async (p, d) => { docs.set(p, d); return true; } }),
     adapters: { runware, google },
@@ -145,8 +145,8 @@ async function harness(opts: { account?: Partial<GenCloudAccount>; enabled?: boo
   const server = app.listen(0);
   await new Promise(r => server.once('listening', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/gen-cloud`;
-  const call = async (method: string, path: string, body?: unknown, token = 'good') => {
-    const r = await fetch(base + path, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const call = async (method: string, path: string, body?: unknown, token = 'good', extra: Record<string, string> = {}) => {
+    const r = await fetch(base + path, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...extra }, body: body ? JSON.stringify(body) : undefined });
     return { status: r.status, body: await r.json() as any };
   };
   return { call, close: () => server.close(), runware, google };
@@ -216,5 +216,22 @@ test('router: admin bonus grant is admin-only and idempotent', async () => {
     assert.equal(g.body.balance.available, 50);
     const g2 = await h.call('POST', '/admin/grant', { uid: 'u1abcd', credits: 50, grantId: 'launch' }, 'admin');
     assert.equal(g2.body.balance.available, 50);
+  } finally { h.close(); }
+});
+
+test('router: org plan — shared pool of 1,000 + 250 per extra location; non-members refused', async () => {
+  const h = await harness({
+    accountFn: async (uid, orgId) => {
+      if (!orgId) return { plan: 'free', verifiedAdult: false, restricted: false, owner: uid };
+      return orgId === 'church1' ? { plan: 'org', verifiedAdult: false, restricted: false, owner: `org_${orgId}`, extraLocations: 2 } : null;
+    },
+  });
+  try {
+    const org = await h.call('GET', '/balance', undefined, 'good', { 'x-plajah-org': 'church1' });
+    assert.equal(org.body.available, 1500);
+    const own = await h.call('GET', '/balance');
+    assert.equal(own.body.available, 0, 'personal balance is separate from the org pool');
+    assert.equal((await h.call('GET', '/balance', undefined, 'good', { 'x-plajah-org': 'other' })).status, 403);
+    assert.equal((await h.call('GET', '/balance', undefined, 'good', { 'x-plajah-org': 'bad id!' })).status, 403);
   } finally { h.close(); }
 });
