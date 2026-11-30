@@ -6,6 +6,7 @@
 // Adventure kit: lock-on, follow camera, dialogue, instrument (playkit/adventure); challenges (playkit/learning).
 import * as THREE from 'three/webgpu';
 import { PlaykitEngine } from '../../../playkit/core/engine';
+import { classifySiliconProfile, computeBudgetedPixelRatio, detectMobileBrowserClient, installMobileViewportStandard, readInjectedAndroidHardware } from '../../../playkit/platform/mobileStandard';
 import { createPlaykitPostPipeline, type PlaykitPostHandle } from '../../../playkit/render/unifiedPost';
 import { createManuscriptLook, type ErasureZone } from '../../../playkit/render/manuscriptLook';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
@@ -46,8 +47,22 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const canvas = $<HTMLCanvasElement>('c');
 // WebGPU (WebGL2 fallback) + the playkit post pipeline with the manuscript stage (docs/lexicon-visual-identity.md §8)
 const QS = new URLSearchParams(location.search);
+const mobileClient = detectMobileBrowserClient();
+const lexSilicon = classifySiliconProfile({
+  isMobile: mobileClient.isMobile,
+  isTv: mobileClient.isTv,
+  isAndroidApp: mobileClient.isAndroidApp,
+  hasWebGpu: !QS.has('webgl') && typeof navigator !== 'undefined' && 'gpu' in navigator,
+  deviceMemoryGb: typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory : undefined,
+  androidHw: readInjectedAndroidHardware(),
+});
+installMobileViewportStandard({ gameId: 'lexicon', lockLandscapeInApp: true });
 const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: 'high-performance', forceWebGL: QS.has('webgl') });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setPixelRatio(
+  mobileClient.isMobile
+    ? computeBudgetedPixelRatio(innerWidth, innerHeight, devicePixelRatio, lexSilicon.gpu.maxRenderPixels, lexSilicon.gpu.maxPixelRatio)
+    : Math.min(devicePixelRatio, 1.5),
+);
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;

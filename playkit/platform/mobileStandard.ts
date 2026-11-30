@@ -1,0 +1,1088 @@
+// playkit/platform/mobileStandard.ts
+//
+// Plajah First-Class Mobile-Browser & Qualcomm Snapdragon / Adreno Runtime Standard.
+//
+// Every Plajah game (Apex, Era Clash 3D, Ravencrest, Vesselbound / Rift Realm, Lexicon, and future
+// Playkit titles) builds on this shared contract so mobile browsers & the Android APK run at a
+// locked 60 FPS with first-class visual parity alongside desktop — never treated as an afterthought.
+//
+// Covers all four Qualcomm Snapdragon silicon pillars + cross-vendor mobile/desktop silicon:
+//   1. GPU (Adreno 8xx/7xx/6xx/X1-X2 TBDR, Mali/Immortalis, Exynos Xclipse, Apple, Arc, RTX/GB10):
+//      - TBDR tile-binning pass ceilings (zero MRT storms, single-pass graded floor or direct GMEM)
+//      - WebGPU feature detection (`shader-f16`, `texture-compression-astc`, `timestamp-query`, `subgroups`)
+//      - Pixel-count & DPR caps (`maxRenderPixels`) so 3x phone displays never burn fill-rate
+//   2. CPU (Snapdragon Oryon/Kryo big.LITTLE):
+//      - Worker pool caps (KTX2 Basis transcoders, asset fetch concurrency, main-thread slice budgets)
+//      - Android ADPF `PerformanceHintManager` + `GameManager` loading/gameplay state hooks
+//   3. NPU (Qualcomm Hexagon HTP / Android NNAPI / W3C WebNN):
+//      - Seamless bridge to `PlaykitNpuRuntime` for thermal/frame-drift prediction & AI batching
+//   4. Memory & Thermals (Unified LPDDR5/5X + Android LMK / Thermal Headroom):
+//      - Proactive 13.2–14.5 ms sustained GPU frame budgets so 60 FPS holds for 30+ min without throttling
+//      - Real-time Android thermal + `onTrimMemory` eviction hooks (`onMemoryPressure`, `onThermalChange`)
+
+import { PlaykitNpuRuntime, type NpuCapabilities } from './npuRuntime';
+
+export type SiliconClass =
+  | 'desktop-discrete'
+  | 'desktop-spark-gb10'
+  | 'desktop-igpu'
+  | 'windows-arm-adreno'
+  | 'apple-silicon'
+  | 'mobile-adreno-8xx'
+  | 'mobile-adreno-7xx-flagship'
+  | 'mobile-adreno-7xx-mid'
+  | 'mobile-adreno-6xx'
+  | 'mobile-immortalis-mali-high'
+  | 'mobile-xclipse'
+  | 'mobile-apple'
+  | 'mobile-mid'
+  | 'mobile-low'
+  | 'software';
+
+export type ThermalLevel = 'none' | 'light' | 'moderate' | 'severe' | 'critical';
+export type TbdrPostMode = 'full' | 'single-pass-lut' | 'direct';
+export type GpuTexFormat = 'astc' | 'bc7' | 'etc2' | 'rgba';
+
+export interface AndroidHardwareSnapshot {
+  platform?: 'android';
+  sdkInt?: number;
+  socManufacturer?: string;
+  socModel?: string;
+  hardware?: string;
+  board?: string;
+  deviceModel?: string;
+  gpuRenderer?: string;
+  gpuVendor?: string;
+  vulkanLevel?: number;
+  vulkanVersion?: number;
+  cpuCores?: number;
+  bigCoreCount?: number;
+  primeCoreCount?: number;
+  littleCoreCount?: number;
+  maxCpuKhz?: number;
+  totalMemMb?: number;
+  availMemMb?: number;
+  lowMemory?: boolean;
+  thermalStatus?: ThermalLevel;
+  thermalHeadroom?: number;
+  hasHexagonNpu?: boolean;
+  nnapiAvailable?: boolean;
+  adpfSupported?: boolean;
+  gameModeApiAvailable?: boolean;
+}
+
+export interface SiliconProbeInput {
+  gpuString?: string;
+  vendor?: string;
+  architecture?: string;
+  isMobile?: boolean;
+  isTv?: boolean;
+  isAndroidApp?: boolean;
+  hasWebGpu?: boolean;
+  webGpuFeatures?: Iterable<string>;
+  logicalCores?: number;
+  deviceMemoryGb?: number;
+  androidHw?: AndroidHardwareSnapshot | null;
+}
+
+export interface MobileFirstProfile {
+  siliconClass: SiliconClass;
+  label: string;
+  isMobile: boolean;
+  isTv: boolean;
+  isAndroidApp: boolean;
+  isQualcomm: boolean;
+  isAdreno: boolean;
+  isTbdr: boolean;
+  /** Coarse 3-tier engine mapping (`low` | `mid` | `high`) compatible with Apex & Playkit. */
+  perfTier: 'low' | 'mid' | 'high';
+  /** Coarse 4-tier quality mapping (`low` | `medium` | `high` | `ultra`) compatible with gamePackages/Playkit. */
+  qualityTier: 'low' | 'medium' | 'high' | 'ultra';
+  gpu: {
+    rawString: string;
+    hasWebGpu: boolean;
+    hasShaderF16: boolean;
+    hasAstc: boolean;
+    hasEtc2: boolean;
+    hasBc: boolean;
+    hasTimestampQuery: boolean;
+    hasSubgroups: boolean;
+    preferredTextureFormat: GpuTexFormat;
+    maxPixelRatio: number;
+    maxRenderPixels: number;
+    internalScaleStart: number;
+    internalScaleMin: number;
+    internalScaleMax: number;
+    shadowMapSize: number;
+    shadowCascades: number;
+    shadowStride: number;
+    maxAnisotropy: number;
+    maxDrawCalls: number;
+    maxTriangles: number;
+    tbdrPostMode: TbdrPostMode;
+    leanShaders: boolean;
+    /** Desktop-parity normal maps & KTX2/ASTC building PBR on capable mobile GPUs! */
+    allowNormalMaps: boolean;
+    allowV4Buildings: boolean;
+  };
+  cpu: {
+    logicalCores: number;
+    bigCores: number;
+    ktxWorkers: number;
+    assetFetchConcurrency: number;
+    bootSliceMs: number;
+    liveSliceMs: number;
+    physicsSubstepsMax: number;
+    aiTickHz: 30 | 60;
+  };
+  memory: {
+    totalRamGb: number;
+    vramBudgetMb: number;
+    lazySkyPanoramas: boolean;
+    flushThreeCacheAfterWaves: boolean;
+    cityCellMaxVerts: number;
+    cityCellSizeM: number;
+    maxParkedCars: number;
+    maxTrafficCars: number;
+    vegetationQuality: number;
+    treeQuality: number;
+    grassQuality: number;
+  };
+  thermal: {
+    targetFps: 60 | 30;
+    targetFrameMs: number;
+    /** Sustained GPU frame time goal (<= 13.5 ms on mobile prevents 10s-to-throttle collapse). */
+    sustainedGpuBudgetMs: number;
+    initialStatus: ThermalLevel;
+    initialHeadroom: number;
+  };
+  npu: NpuCapabilities;
+}
+
+const THERMAL_PRESSURE_MAP: Record<ThermalLevel, number> = {
+  none: 0.0,
+  light: 0.22,
+  moderate: 0.55,
+  severe: 0.82,
+  critical: 1.0,
+};
+
+export function thermalLevelToPressure(level: ThermalLevel, headroom = -1): number {
+  const base = THERMAL_PRESSURE_MAP[level] ?? 0;
+  if (headroom >= 0 && Number.isFinite(headroom)) {
+    // Android getThermalHeadroom returns ~0.0 (cool) .. 1.0 (throttling threshold) .. >1.0 (throttling)
+    return Math.max(base, Math.max(0, Math.min(1, headroom)));
+  }
+  return base;
+}
+
+export function detectMobileBrowserClient(): { isMobile: boolean; isTv: boolean; isAndroidApp: boolean } {
+  if (typeof navigator === 'undefined') return { isMobile: false, isTv: false, isAndroidApp: false };
+  const ua = navigator.userAgent || '';
+  const win = typeof window !== 'undefined' ? (window as unknown as Record<string, unknown>) : {};
+  const isAndroidApp = Boolean(win.Capacitor) || Boolean(win.__plajahAndroidHardware) || /Plajah\/[\d.]+\s+Android|;\s*wv\)/i.test(ua);
+  const isTv = /PlajahTV|Android TV|AFTM|AFTB|AFTS|AFTT|BRAVIA|SmartTV|Smart-TV|Tizen|CrKey|GoogleTV|HbbTV/i.test(ua);
+  let forcedPhone: boolean | null = null;
+  try {
+    if (typeof location !== 'undefined') {
+      const p = new URLSearchParams(location.search).get('phone');
+      if (p === '1') forcedPhone = true;
+      else if (p === '0') forcedPhone = false;
+    }
+  } catch { /* ignore */ }
+  const touchOnly = typeof matchMedia === 'function'
+    && matchMedia('(pointer: coarse)').matches
+    && !matchMedia('(any-pointer: fine)').matches;
+  const uaMobile = /Android|iPhone|iPad|iPod|Mobile|Silk/i.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1);
+  const isMobile = forcedPhone !== null ? forcedPhone : (!isTv && (isAndroidApp || uaMobile || touchOnly));
+  return { isMobile, isTv, isAndroidApp };
+}
+
+export function readInjectedAndroidHardware(): AndroidHardwareSnapshot | null {
+  if (typeof window === 'undefined') return null;
+  for (const w of [window, window.parent, window.top]) {
+    try {
+      const hw = (w as unknown as { __plajahAndroidHardware?: AndroidHardwareSnapshot })?.__plajahAndroidHardware;
+      if (hw && typeof hw === 'object') return hw;
+    } catch { /* cross-origin parent */ }
+  }
+  return null;
+}
+
+/**
+ * Compute DPR capped by BOTH maximum DPR and total shaded pixel ceiling so 3x–4x mobile OLEDs
+ * render sharp 720p–1080p frames at 60 FPS instead of wasting 4x fill-rate at 1440p+!
+ */
+export function computeBudgetedPixelRatio(
+  cssWidth: number,
+  cssHeight: number,
+  devicePixelRatioVal: number,
+  maxRenderPixels: number,
+  maxPixelRatio: number,
+  minPixelRatio = 0.65,
+): number {
+  const safeDpr = Math.min(Math.max(0.5, devicePixelRatioVal || 1), maxPixelRatio);
+  const area = Math.max(1, cssWidth * cssHeight);
+  const byPixels = Math.sqrt(Math.max(160_000, maxRenderPixels) / area);
+  const clamped = Math.max(minPixelRatio, Math.min(safeDpr, byPixels));
+  return Math.round(clamped * 20) / 20;
+}
+
+function classifyQualcommTier(combined: string, socModel: string, ramGb: number): SiliconClass {
+  const s = `${combined} ${socModel}`.toLowerCase();
+  // Windows on ARM Snapdragon X Elite / X Plus (Adreno X1 / X2)
+  if (/adreno\s*x[12]|snapdragon\s*x\s*(elite|plus)|x1[ep]-/.test(s)) {
+    return 'windows-arm-adreno';
+  }
+  // Snapdragon 8 Elite / 8s Elite / Adreno 8xx (825, 830, 840...)
+  if (/adreno\s*\(tm\)\s*8\d\d|adreno[- ]?8\d\d|\bsm8[789]\d\d\b|snapdragon\s*8\s*elite/.test(s)) {
+    return 'mobile-adreno-8xx';
+  }
+  // Snapdragon 8 Gen 2 / 8 Gen 3 / 8s Gen 3 (Adreno 735, 740, 750)
+  if (/adreno\s*\(tm\)\s*7(3[5-9]|[4-9]\d)|adreno[- ]?7(3[5-9]|[4-9]\d)|\bsm8[56]\d\d\b|snapdragon\s*8\s*gen\s*[23]/.test(s)) {
+    return 'mobile-adreno-7xx-flagship';
+  }
+  // Snapdragon 8 Gen 1 / 7+ Gen 2/3 / 7 Gen 3 / Adreno 710-732
+  if (/adreno\s*\(tm\)\s*7[0-3]\d|adreno[- ]?7[0-3]\d|\bsm84\d\d\b|\bsm7[456]\d\d\b|snapdragon\s*7\+?\s*gen\s*[23]/.test(s)) {
+    return 'mobile-adreno-7xx-mid';
+  }
+  // Adreno 6xx (Snapdragon 888, 865, 778G, 6 Gen 1, etc.)
+  if (/adreno\s*\(tm\)\s*6\d\d|adreno[- ]?6\d\d|\bsm8[23]\d\d\b|\bsm7[123]\d\d\b|\bsm6\d\d\d\b/.test(s)) {
+    return 'mobile-adreno-6xx';
+  }
+  // Generic Qualcomm / Adreno WebGPU adapter where model number is anonymized: infer from RAM
+  if (ramGb >= 10) return 'mobile-adreno-7xx-flagship';
+  if (ramGb >= 6) return 'mobile-adreno-7xx-mid';
+  return 'mobile-adreno-6xx';
+}
+
+/**
+ * Pure deterministic silicon & hardware profile classifier shared across every Plajah game.
+ * Safe in Node tests, Desktop, Mobile Web, and Android APK.
+ */
+export function classifySiliconProfile(input: SiliconProbeInput = {}): MobileFirstProfile {
+  const hw = input.androidHw ?? null;
+  const isTv = Boolean(input.isTv);
+  const isAndroidApp = Boolean(input.isAndroidApp || hw?.platform === 'android');
+  const isMobile = Boolean(input.isMobile || (isAndroidApp && !isTv));
+  const hasWebGpu = Boolean(input.hasWebGpu);
+
+  const feats = new Set<string>();
+  if (input.webGpuFeatures) {
+    for (const f of input.webGpuFeatures) feats.add(String(f).toLowerCase());
+  }
+
+  const rawGpu = [
+    input.gpuString ?? '',
+    input.vendor ?? '',
+    input.architecture ?? '',
+    hw?.gpuVendor ?? '',
+    hw?.gpuRenderer ?? '',
+    hw?.socManufacturer ?? '',
+    hw?.socModel ?? '',
+    hw?.hardware ?? '',
+  ].filter(Boolean).join(' ').trim();
+  const s = rawGpu.toLowerCase();
+
+  const totalRamGb = hw?.totalMemMb
+    ? Math.max(2, Math.round((hw.totalMemMb / 1024) * 10) / 10)
+    : (input.deviceMemoryGb ?? (isMobile ? 8 : 16));
+  const logicalCores = Math.max(2, hw?.cpuCores ?? input.logicalCores ?? (isMobile ? 8 : 12));
+  const bigCores = hw?.bigCoreCount
+    ? Math.max(1, hw.bigCoreCount + (hw.primeCoreCount ?? 0))
+    : Math.max(2, Math.floor(logicalCores / 2));
+
+  const isQualcomm = /qualcomm|adreno|snapdragon|\bqti\b|\bsm[678]\d{3}\b|\bqcm\d/.test(s);
+  const isAdreno = /adreno/.test(s) || (isQualcomm && isMobile);
+
+  let siliconClass: SiliconClass;
+  if (/swiftshader|llvmpipe|softpipe|microsoft basic/.test(s)) {
+    siliconClass = 'software';
+  } else if (/\b(gb10|blackwell|nvidia spark)\b/.test(s)) {
+    siliconClass = 'desktop-spark-gb10';
+  } else if (isQualcomm && /adreno\s*x[12]|snapdragon\s*x\s*(elite|plus)|x1[ep]-/.test(s)) {
+    siliconClass = 'windows-arm-adreno';
+  } else if (isQualcomm) {
+    siliconClass = classifyQualcommTier(s, hw?.socModel ?? '', totalRamGb);
+  } else if (/\b(rtx|gtx|radeon rx|arc a7[57]0|arc b5[78]0|geforce|quadro|radeon pro)\b/.test(s) && !isMobile) {
+    siliconClass = 'desktop-discrete';
+  } else if (/apple m[1-9]/.test(s) && !isMobile) {
+    siliconClass = 'apple-silicon';
+  } else if (/apple/.test(s) && isMobile) {
+    siliconClass = 'mobile-apple';
+  } else if (/xclipse|exynos\s*2[245]\d\d/.test(s)) {
+    siliconClass = 'mobile-xclipse';
+  } else if (/immortalis|mali-g7[12]\d|mali-g78|mali-g77|mali-g9|dimensity\s*9\d\d\d|\bmt69\d\d\b|exynos\s*2100/.test(s)) {
+    siliconClass = 'mobile-immortalis-mali-high';
+  } else if (/mali-g61[05]|mali-g68|dimensity\s*[78]\d\d\d|\bmt68\d\d\b|mediatek|exynos/.test(s)) {
+    siliconClass = 'mobile-mid';
+  } else if (/\b(intel|arc|uhd|hd graphics|iris|xe-lpg|xe-hpg|xe2|xe graphics|vega|amd radeon\(tm\) graphics)\b/.test(s) && !isMobile) {
+    siliconClass = 'desktop-igpu';
+  } else if (isMobile) {
+    if (totalRamGb >= 8 && hasWebGpu) siliconClass = 'mobile-mid';
+    else if (totalRamGb <= 4) siliconClass = 'mobile-low';
+    else siliconClass = 'mobile-mid';
+  } else {
+    siliconClass = hasWebGpu ? 'desktop-igpu' : 'desktop-igpu';
+  }
+
+  const isTbdr =
+    siliconClass.startsWith('mobile-') ||
+    siliconClass === 'windows-arm-adreno' ||
+    siliconClass === 'apple-silicon';
+
+  const hasAstc = feats.has('texture-compression-astc') || (isMobile && (isAdreno || /mali|immortalis|apple|xclipse/.test(s)));
+  const hasBc = feats.has('texture-compression-bc') || (!isMobile && !siliconClass.startsWith('mobile-'));
+  const hasEtc2 = feats.has('texture-compression-etc2') || isMobile;
+  const hasShaderF16 = feats.has('shader-f16') || siliconClass === 'mobile-adreno-8xx' || siliconClass === 'mobile-adreno-7xx-flagship';
+  const hasTimestampQuery = feats.has('timestamp-query');
+  const hasSubgroups = feats.has('subgroups');
+
+  const preferredTextureFormat: GpuTexFormat =
+    hasAstc && isMobile ? 'astc'
+      : hasBc && !isMobile ? 'bc7'
+        : hasAstc ? 'astc'
+          : hasEtc2 ? 'etc2'
+            : 'rgba';
+
+  const thermalStatus: ThermalLevel = hw?.thermalStatus ?? 'none';
+  const thermalHeadroom = hw?.thermalHeadroom ?? -1;
+  const hasHexagonNpu = Boolean(hw?.hasHexagonNpu) || (isQualcomm && siliconClass !== 'mobile-adreno-6xx');
+  const nnapiAvailable = Boolean(hw?.nnapiAvailable) || (isAndroidApp && (hw?.sdkInt ?? 33) >= 29);
+
+  // Per-silicon budget profiles tuned directly to `gpu-budgets.md` + 60 FPS sustained thermal rules.
+  const presets: Record<SiliconClass, {
+    label: string;
+    perfTier: 'low' | 'mid' | 'high';
+    qualityTier: 'low' | 'medium' | 'high' | 'ultra';
+    maxPixelRatio: number;
+    maxRenderPixels: number;
+    internalScaleStart: number;
+    internalScaleMin: number;
+    internalScaleMax: number;
+    shadowMapSize: number;
+    shadowCascades: number;
+    shadowStride: number;
+    maxAnisotropy: number;
+    maxDrawCalls: number;
+    maxTriangles: number;
+    tbdrPostMode: TbdrPostMode;
+    leanShaders: boolean;
+    allowNormalMaps: boolean;
+    allowV4Buildings: boolean;
+    vramBudgetMb: number;
+    targetFps: 60 | 30;
+    sustainedGpuBudgetMs: number;
+    cityCellMaxVerts: number;
+    cityCellSizeM: number;
+    maxParkedCars: number;
+    maxTrafficCars: number;
+    vegetationQuality: number;
+    treeQuality: number;
+    grassQuality: number;
+  }> = {
+    'desktop-discrete': {
+      label: 'Desktop Discrete GPU',
+      perfTier: 'high', qualityTier: 'high',
+      maxPixelRatio: 1.5, maxRenderPixels: 4_800_000,
+      internalScaleStart: 1.0, internalScaleMin: 0.72, internalScaleMax: 1.0,
+      shadowMapSize: 2048, shadowCascades: 3, shadowStride: 1,
+      maxAnisotropy: 8, maxDrawCalls: 450, maxTriangles: 1_500_000,
+      tbdrPostMode: 'full', leanShaders: false, allowNormalMaps: true, allowV4Buildings: true,
+      vramBudgetMb: 4096, targetFps: 60, sustainedGpuBudgetMs: 15.2,
+      cityCellMaxVerts: 80_000, cityCellSizeM: 360, maxParkedCars: 120, maxTrafficCars: 32,
+      vegetationQuality: 1.0, treeQuality: 1.0, grassQuality: 1.0,
+    },
+    'desktop-spark-gb10': {
+      label: 'NVIDIA Spark / GB10',
+      perfTier: 'high', qualityTier: 'ultra',
+      maxPixelRatio: 1.5, maxRenderPixels: 4_800_000,
+      internalScaleStart: 1.0, internalScaleMin: 0.75, internalScaleMax: 1.0,
+      shadowMapSize: 4096, shadowCascades: 3, shadowStride: 1,
+      maxAnisotropy: 8, maxDrawCalls: 480, maxTriangles: 2_000_000,
+      tbdrPostMode: 'full', leanShaders: false, allowNormalMaps: true, allowV4Buildings: true,
+      vramBudgetMb: 8192, targetFps: 60, sustainedGpuBudgetMs: 15.2,
+      cityCellMaxVerts: 80_000, cityCellSizeM: 360, maxParkedCars: 120, maxTrafficCars: 32,
+      vegetationQuality: 1.0, treeQuality: 1.0, grassQuality: 1.0,
+    },
+    'apple-silicon': {
+      label: 'Apple Silicon Desktop',
+      perfTier: 'high', qualityTier: 'high',
+      maxPixelRatio: 1.5, maxRenderPixels: 3_686_400,
+      internalScaleStart: 0.92, internalScaleMin: 0.68, internalScaleMax: 1.0,
+      shadowMapSize: 2048, shadowCascades: 2, shadowStride: 1,
+      maxAnisotropy: 8, maxDrawCalls: 360, maxTriangles: 1_200_000,
+      tbdrPostMode: 'full', leanShaders: false, allowNormalMaps: true, allowV4Buildings: true,
+      vramBudgetMb: 3072, targetFps: 60, sustainedGpuBudgetMs: 14.8,
+      cityCellMaxVerts: 80_000, cityCellSizeM: 360, maxParkedCars: 100, maxTrafficCars: 28,
+      vegetationQuality: 0.9, treeQuality: 0.95, grassQuality: 0.95,
+    },
+    'desktop-igpu': {
+      label: 'Desktop Integrated GPU (Arc / Xe)',
+      perfTier: 'mid', qualityTier: 'medium',
+      maxPixelRatio: 1.0, maxRenderPixels: 2_200_000,
+      internalScaleStart: 0.85, internalScaleMin: 0.62, internalScaleMax: 1.0,
+      shadowMapSize: 1024, shadowCascades: 1, shadowStride: 1,
+      maxAnisotropy: 4, maxDrawCalls: 240, maxTriangles: 650_000,
+      tbdrPostMode: 'single-pass-lut', leanShaders: true, allowNormalMaps: true, allowV4Buildings: true,
+      vramBudgetMb: 1536, targetFps: 60, sustainedGpuBudgetMs: 15.5,
+      cityCellMaxVerts: 64_000, cityCellSizeM: 420, maxParkedCars: 64, maxTrafficCars: 18,
+      vegetationQuality: 0.55, treeQuality: 0.76, grassQuality: 0.80,
+    },
+    'windows-arm-adreno': {
+      label: 'Snapdragon X · Adreno X1/X2',
+      perfTier: 'mid', qualityTier: 'medium',
+      maxPixelRatio: 1.0, maxRenderPixels: 2_073_600,
+      internalScaleStart: 0.80, internalScaleMin: 0.60, internalScaleMax: 0.95,
+      shadowMapSize: 1024, shadowCascades: 1, shadowStride: 1,
+      maxAnisotropy: 4, maxDrawCalls: 220, maxTriangles: 550_000,
+      tbdrPostMode: 'single-pass-lut', leanShaders: true, allowNormalMaps: true, allowV4Buildings: true,
+      vramBudgetMb: 1536, targetFps: 60, sustainedGpuBudgetMs: 14.5,
+      cityCellMaxVerts: 56_000, cityCellSizeM: 420, maxParkedCars: 56, maxTrafficCars: 16,
+      vegetationQuality: 0.52, treeQuality: 0.72, grassQuality: 0.75,
+    },
+    'mobile-adreno-8xx': {
+      label: 'Qualcomm Snapdragon 8 Elite · Adreno 8xx',
+      perfTier: 'mid', qualityTier: 'medium',
+      maxPixelRatio: 1.25, maxRenderPixels: 1_650_000,
+      internalScaleStart: 0.85, internalScaleMin: 0.65, internalScaleMax: 1.0,
+      shadowMapSize: 1024, shadowCascades: 1, shadowStride: 1,
+      maxAnisotropy: 4, maxDrawCalls: 165, maxTriangles: 480_000,
+      tbdrPostMode: 'single-pass-lut', leanShaders: true, allowNormalMaps: true, allowV4Buildings: totalRamGb >= 8,
+      vramBudgetMb: 1024, targetFps: 60, sustainedGpuBudgetMs: 13.0,
+      cityCellMaxVerts: 48_000, cityCellSizeM: 460, maxParkedCars: 42, maxTrafficCars: 14,
+      vegetationQuality: 0.50, treeQuality: 0.72, grassQuality: 0.72,
+    },
+    'mobile-adreno-7xx-flagship': {
+      label: 'Qualcomm Snapdragon 8 Gen 2/3 · Adreno 740/750',
+      perfTier: 'mid', qualityTier: 'medium',
+      maxPixelRatio: 1.15, maxRenderPixels: 1_450_000,
+      internalScaleStart: 0.80, internalScaleMin: 0.62, internalScaleMax: 0.94,
+      shadowMapSize: 1024, shadowCascades: 1, shadowStride: 1,
+      maxAnisotropy: 4, maxDrawCalls: 150, maxTriangles: 420_000,
+      tbdrPostMode: 'single-pass-lut', leanShaders: true, allowNormalMaps: true, allowV4Buildings: totalRamGb >= 8,
+      vramBudgetMb: 896, targetFps: 60, sustainedGpuBudgetMs: 13.0,
+      cityCellMaxVerts: 44_000, cityCellSizeM: 480, maxParkedCars: 36, maxTrafficCars: 12,
+      vegetationQuality: 0.45, treeQuality: 0.68, grassQuality: 0.68,
+    },
+    'mobile-adreno-7xx-mid': {
+      label: 'Qualcomm Snapdragon 7+/7 · Adreno 7xx',
+      perfTier: 'mid', qualityTier: 'medium',
+      maxPixelRatio: 1.0, maxRenderPixels: 1_150_000,
+      internalScaleStart: 0.74, internalScaleMin: 0.58, internalScaleMax: 0.88,
+      shadowMapSize: 1024, shadowCascades: 1, shadowStride: 2,
+      maxAnisotropy: 4, maxDrawCalls: 135, maxTriangles: 340_000,
+      tbdrPostMode: 'direct', leanShaders: true, allowNormalMaps: totalRamGb >= 6, allowV4Buildings: false,
+      vramBudgetMb: 640, targetFps: 60, sustainedGpuBudgetMs: 13.5,
+      cityCellMaxVerts: 36_000, cityCellSizeM: 520, maxParkedCars: 24, maxTrafficCars: 10,
+      vegetationQuality: 0.38, treeQuality: 0.60, grassQuality: 0.60,
+    },
+    'mobile-adreno-6xx': {
+      label: 'Qualcomm Snapdragon · Adreno 6xx',
+      perfTier: 'low', qualityTier: 'low',
+      maxPixelRatio: 1.0, maxRenderPixels: 900_000,
+      internalScaleStart: 0.70, internalScaleMin: 0.55, internalScaleMax: 0.84,
+      shadowMapSize: 768, shadowCascades: 1, shadowStride: 2,
+      maxAnisotropy: 2, maxDrawCalls: 115, maxTriangles: 260_000,
+      tbdrPostMode: 'direct', leanShaders: true, allowNormalMaps: totalRamGb >= 6 && hasAstc, allowV4Buildings: false,
+      vramBudgetMb: 512, targetFps: 60, sustainedGpuBudgetMs: 14.0,
+      cityCellMaxVerts: 28_000, cityCellSizeM: 540, maxParkedCars: 16, maxTrafficCars: 8,
+      vegetationQuality: 0.30, treeQuality: 0.52, grassQuality: 0.50,
+    },
+    'mobile-immortalis-mali-high': {
+      label: 'ARM Immortalis / Mali-G7xx',
+      perfTier: 'mid', qualityTier: 'medium',
+      maxPixelRatio: 1.1, maxRenderPixels: 1_350_000,
+      internalScaleStart: 0.76, internalScaleMin: 0.60, internalScaleMax: 0.90,
+      shadowMapSize: 1024, shadowCascades: 1, shadowStride: 2,
+      maxAnisotropy: 4, maxDrawCalls: 140, maxTriangles: 380_000,
+      tbdrPostMode: 'single-pass-lut', leanShaders: true, allowNormalMaps: true, allowV4Buildings: totalRamGb >= 8,
+      vramBudgetMb: 768, targetFps: 60, sustainedGpuBudgetMs: 13.0,
+      cityCellMaxVerts: 40_000, cityCellSizeM: 500, maxParkedCars: 30, maxTrafficCars: 10,
+      vegetationQuality: 0.42, treeQuality: 0.64, grassQuality: 0.62,
+    },
+    'mobile-xclipse': {
+      label: 'Samsung Exynos Xclipse (RDNA)',
+      perfTier: 'mid', qualityTier: 'medium',
+      maxPixelRatio: 1.1, maxRenderPixels: 1_350_000,
+      internalScaleStart: 0.78, internalScaleMin: 0.60, internalScaleMax: 0.92,
+      shadowMapSize: 1024, shadowCascades: 1, shadowStride: 1,
+      maxAnisotropy: 4, maxDrawCalls: 145, maxTriangles: 400_000,
+      tbdrPostMode: 'single-pass-lut', leanShaders: true, allowNormalMaps: true, allowV4Buildings: totalRamGb >= 8,
+      vramBudgetMb: 768, targetFps: 60, sustainedGpuBudgetMs: 13.0,
+      cityCellMaxVerts: 40_000, cityCellSizeM: 500, maxParkedCars: 30, maxTrafficCars: 10,
+      vegetationQuality: 0.42, treeQuality: 0.64, grassQuality: 0.64,
+    },
+    'mobile-apple': {
+      label: 'Apple Mobile GPU (iPhone / iPad)',
+      perfTier: 'mid', qualityTier: 'medium',
+      maxPixelRatio: 1.2, maxRenderPixels: 1_500_000,
+      internalScaleStart: 0.80, internalScaleMin: 0.62, internalScaleMax: 0.95,
+      shadowMapSize: 1024, shadowCascades: 1, shadowStride: 1,
+      maxAnisotropy: 4, maxDrawCalls: 150, maxTriangles: 420_000,
+      tbdrPostMode: 'single-pass-lut', leanShaders: true, allowNormalMaps: true, allowV4Buildings: totalRamGb >= 6,
+      vramBudgetMb: 768, targetFps: 60, sustainedGpuBudgetMs: 13.2,
+      cityCellMaxVerts: 42_000, cityCellSizeM: 480, maxParkedCars: 32, maxTrafficCars: 12,
+      vegetationQuality: 0.45, treeQuality: 0.66, grassQuality: 0.66,
+    },
+    'mobile-mid': {
+      label: 'Mobile Web GPU (60 FPS Standard)',
+      perfTier: 'mid', qualityTier: 'medium',
+      maxPixelRatio: 1.0, maxRenderPixels: 1_100_000,
+      internalScaleStart: 0.74, internalScaleMin: 0.58, internalScaleMax: 0.88,
+      shadowMapSize: 1024, shadowCascades: 1, shadowStride: 2,
+      maxAnisotropy: 4, maxDrawCalls: 130, maxTriangles: 320_000,
+      tbdrPostMode: 'direct', leanShaders: true, allowNormalMaps: totalRamGb >= 6, allowV4Buildings: false,
+      vramBudgetMb: 640, targetFps: 60, sustainedGpuBudgetMs: 13.5,
+      cityCellMaxVerts: 34_000, cityCellSizeM: 520, maxParkedCars: 20, maxTrafficCars: 10,
+      vegetationQuality: 0.36, treeQuality: 0.58, grassQuality: 0.56,
+    },
+    'mobile-low': {
+      label: 'Mobile Low-Memory GPU',
+      perfTier: 'low', qualityTier: 'low',
+      maxPixelRatio: 1.0, maxRenderPixels: 820_000,
+      internalScaleStart: 0.66, internalScaleMin: 0.52, internalScaleMax: 0.80,
+      shadowMapSize: 768, shadowCascades: 1, shadowStride: 2,
+      maxAnisotropy: 2, maxDrawCalls: 105, maxTriangles: 220_000,
+      tbdrPostMode: 'direct', leanShaders: true, allowNormalMaps: false, allowV4Buildings: false,
+      vramBudgetMb: 384, targetFps: 60, sustainedGpuBudgetMs: 14.2,
+      cityCellMaxVerts: 24_000, cityCellSizeM: 560, maxParkedCars: 12, maxTrafficCars: 6,
+      vegetationQuality: 0.28, treeQuality: 0.48, grassQuality: 0.45,
+    },
+    software: {
+      label: 'Software Rasterizer',
+      perfTier: 'low', qualityTier: 'low',
+      maxPixelRatio: 1.0, maxRenderPixels: 640_000,
+      internalScaleStart: 0.65, internalScaleMin: 0.50, internalScaleMax: 0.75,
+      shadowMapSize: 512, shadowCascades: 1, shadowStride: 3,
+      maxAnisotropy: 1, maxDrawCalls: 90, maxTriangles: 150_000,
+      tbdrPostMode: 'direct', leanShaders: true, allowNormalMaps: false, allowV4Buildings: false,
+      vramBudgetMb: 256, targetFps: 30, sustainedGpuBudgetMs: 28.0,
+      cityCellMaxVerts: 24_000, cityCellSizeM: 560, maxParkedCars: 8, maxTrafficCars: 4,
+      vegetationQuality: 0.25, treeQuality: 0.45, grassQuality: 0.40,
+    },
+  };
+
+  const p = presets[siliconClass];
+  const targetFps: 60 | 30 = isTv ? 30 : p.targetFps;
+  const targetFrameMs = targetFps === 60 ? 16.67 : 33.33;
+
+  return {
+    siliconClass,
+    label: p.label,
+    isMobile,
+    isTv,
+    isAndroidApp,
+    isQualcomm,
+    isAdreno,
+    isTbdr,
+    perfTier: isTv ? 'low' : p.perfTier,
+    qualityTier: isTv ? 'low' : p.qualityTier,
+    gpu: {
+      rawString: rawGpu || p.label,
+      hasWebGpu,
+      hasShaderF16,
+      hasAstc,
+      hasEtc2,
+      hasBc,
+      hasTimestampQuery,
+      hasSubgroups,
+      preferredTextureFormat,
+      maxPixelRatio: isTv ? 1.0 : p.maxPixelRatio,
+      maxRenderPixels: isTv ? 921_600 : p.maxRenderPixels,
+      internalScaleStart: isTv ? 0.72 : p.internalScaleStart,
+      internalScaleMin: p.internalScaleMin,
+      internalScaleMax: p.internalScaleMax,
+      shadowMapSize: isTv ? 512 : p.shadowMapSize,
+      shadowCascades: isTv ? 1 : p.shadowCascades,
+      shadowStride: isTv ? 2 : p.shadowStride,
+      maxAnisotropy: isTv ? 2 : p.maxAnisotropy,
+      maxDrawCalls: isTv ? 110 : p.maxDrawCalls,
+      maxTriangles: isTv ? 220_000 : p.maxTriangles,
+      tbdrPostMode: isTv ? 'direct' : p.tbdrPostMode,
+      leanShaders: isTv ? true : p.leanShaders,
+      allowNormalMaps: isTv ? false : p.allowNormalMaps,
+      allowV4Buildings: isTv ? false : p.allowV4Buildings,
+    },
+    cpu: {
+      logicalCores,
+      bigCores,
+      // On Snapdragon big.LITTLE, cap background WASM KTX2 transcode workers at 2 so V8 main render thread keeps a prime/big core!
+      ktxWorkers: isMobile || isTv ? Math.min(2, Math.max(1, Math.floor(logicalCores / 4))) : Math.min(4, Math.max(2, Math.floor(logicalCores / 3))),
+      assetFetchConcurrency: isMobile || isTv ? 4 : 8,
+      bootSliceMs: isMobile || isTv ? 7 : 14,
+      liveSliceMs: isMobile || isTv ? 3.5 : 6.0,
+      physicsSubstepsMax: isMobile || isTv ? 3 : 5,
+      aiTickHz: isMobile && (siliconClass === 'mobile-adreno-6xx' || siliconClass === 'mobile-low') ? 30 : 60,
+    },
+    memory: {
+      totalRamGb,
+      vramBudgetMb: p.vramBudgetMb,
+      lazySkyPanoramas: isMobile || isTv || totalRamGb <= 8,
+      flushThreeCacheAfterWaves: isMobile || isTv || totalRamGb <= 8,
+      cityCellMaxVerts: p.cityCellMaxVerts,
+      cityCellSizeM: p.cityCellSizeM,
+      maxParkedCars: p.maxParkedCars,
+      maxTrafficCars: p.maxTrafficCars,
+      vegetationQuality: p.vegetationQuality,
+      treeQuality: p.treeQuality,
+      grassQuality: p.grassQuality,
+    },
+    thermal: {
+      targetFps,
+      targetFrameMs,
+      sustainedGpuBudgetMs: isTv ? 28.0 : p.sustainedGpuBudgetMs,
+      initialStatus: thermalStatus,
+      initialHeadroom: thermalHeadroom,
+    },
+    npu: {
+      backend: 'simd-js',
+      webnnSupported: typeof navigator !== 'undefined' && 'ml' in navigator,
+      hexagonDetected: hasHexagonNpu,
+      nnapiAvailable,
+      preferredOnnxEp: hasWebGpu ? 'webgpu' : 'wasm',
+      socLabel: hw?.socModel || rawGpu || p.label,
+    },
+  };
+}
+
+/**
+ * Full async hardware probe: reads injected Android Snapdragon SoC/NPU/thermal telemetry,
+ * queries `navigator.gpu` adapter info + WebGPU hardware feature set (`shader-f16`, ASTC,
+ * `timestamp-query`, `subgroups`), initializes `PlaykitNpuRuntime`, and returns a unified
+ * `MobileFirstProfile` ready for renderer & asset pipeline configuration.
+ */
+export async function probeMobileRuntimeAsync(opts?: {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  renderer?: any;
+  tvMode?: boolean;
+  initNpu?: boolean;
+}): Promise<{ profile: MobileFirstProfile; npu: PlaykitNpuRuntime }> {
+  const client = detectMobileBrowserClient();
+  let androidHw = readInjectedAndroidHardware();
+
+  // If inside Capacitor Android APK and snapshot wasn't injected yet, query PlajahGameRuntime plugin directly.
+  if (!androidHw && client.isAndroidApp) {
+    const capHw = await PlajahAndroidRuntimeBridge.getHardwareProfile();
+    if (capHw) androidHw = capHw;
+  }
+
+  let gpuStr = '';
+  let vendor = '';
+  let architecture = '';
+  let hasWebGpu = false;
+  const webGpuFeatures = new Set<string>();
+
+  // 1. Read from an already-initialized Three.js WebGPURenderer if provided
+  const r = opts?.renderer;
+  const rInfo = (r?.backend?.device?.adapterInfo ?? r?.backend?.adapter?.info) as
+    | { description?: string; vendor?: string; architecture?: string; device?: string }
+    | undefined;
+  if (rInfo) {
+    vendor = rInfo.vendor ?? '';
+    architecture = rInfo.architecture ?? '';
+    gpuStr = `${rInfo.description ?? ''} ${rInfo.vendor ?? ''} ${rInfo.architecture ?? ''} ${rInfo.device ?? ''}`.trim();
+    hasWebGpu = Boolean(r?.backend?.isWebGPUBackend ?? r?.isWebGPURenderer);
+  }
+  const devFeatures = r?.backend?.device?.features as Iterable<string> | undefined;
+  if (devFeatures) {
+    for (const f of devFeatures) webGpuFeatures.add(String(f));
+  }
+
+  // 2. Probe `navigator.gpu.requestAdapter()` to get full adapter features (shader-f16, ASTC, subgroups, timestamps)
+  if (typeof navigator !== 'undefined' && 'gpu' in navigator) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const ad = await (navigator as any).gpu?.requestAdapter?.({ powerPreference: 'high-performance' });
+      if (ad) {
+        hasWebGpu = true;
+        const info = ad.info as { description?: string; vendor?: string; architecture?: string; device?: string } | undefined;
+        if (info && !gpuStr) {
+          vendor = info.vendor ?? vendor;
+          architecture = info.architecture ?? architecture;
+          gpuStr = `${info.description ?? ''} ${info.vendor ?? ''} ${info.architecture ?? ''} ${info.device ?? ''}`.trim();
+        }
+        if (ad.features) {
+          for (const f of ad.features as Iterable<string>) webGpuFeatures.add(String(f));
+        }
+      }
+    } catch { /* WebGPU adapter unavailable */ }
+  }
+
+  // 3. Fallback to WebGL unmasked renderer if WebGPU info was empty
+  if (!gpuStr && r && typeof r.getContext === 'function') {
+    try {
+      const gl = r.getContext();
+      const ext = gl?.getExtension?.('WEBGL_debug_renderer_info');
+      if (ext) {
+        gpuStr = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '');
+        vendor = String(gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) ?? '');
+      }
+    } catch { /* ignore */ }
+  }
+
+  const navAny = typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }) : undefined;
+  const profile = classifySiliconProfile({
+    gpuString: gpuStr,
+    vendor,
+    architecture,
+    isMobile: client.isMobile,
+    isTv: Boolean(opts?.tvMode || client.isTv),
+    isAndroidApp: client.isAndroidApp,
+    hasWebGpu,
+    webGpuFeatures,
+    logicalCores: navAny?.hardwareConcurrency,
+    deviceMemoryGb: navAny?.deviceMemory,
+    androidHw,
+  });
+
+  const npu = new PlaykitNpuRuntime();
+  if (opts?.initNpu !== false) {
+    profile.npu = await npu.init({
+      hasHexagonNpu: profile.npu.hexagonDetected,
+      nnapiAvailable: profile.npu.nnapiAvailable,
+      hasWebGpu: profile.gpu.hasWebGpu,
+      socLabel: profile.npu.socLabel,
+    });
+  }
+  return { profile, npu };
+}
+
+/**
+ * Proactive Thermal + NPU-Assisted 60 FPS Governor.
+ * Steps internal scale smoothly BEFORE Snapdragon / Adreno hits thermal throttling, and
+ * emits memory-pressure shedding callbacks when Android `onTrimMemory` or thermal spikes fire.
+ */
+export class ThermalFrameGovernor {
+  scale: number;
+  thermalStatus: ThermalLevel;
+  thermalHeadroom: number;
+  memoryPressure = 0;
+  lastPredictedMs = 0;
+  lastSpikeRisk = 0;
+
+  private readonly history = new Float32Array(12);
+  private histCount = 0;
+  private lastStepAt = 0;
+  private framesSincePredict = 0;
+  private readonly memListeners = new Set<(severity: 'moderate' | 'critical') => void>();
+  private readonly thermalListeners = new Set<(level: ThermalLevel, headroom: number) => void>();
+
+  constructor(
+    readonly profile: MobileFirstProfile,
+    private readonly npu?: PlaykitNpuRuntime,
+  ) {
+    this.scale = profile.gpu.internalScaleStart;
+    this.thermalStatus = profile.thermal.initialStatus;
+    this.thermalHeadroom = profile.thermal.initialHeadroom;
+    this.history.fill(profile.thermal.sustainedGpuBudgetMs);
+  }
+
+  onMemoryPressure(cb: (severity: 'moderate' | 'critical') => void): () => void {
+    this.memListeners.add(cb);
+    return () => this.memListeners.delete(cb);
+  }
+
+  onThermalChange(cb: (level: ThermalLevel, headroom: number) => void): () => void {
+    this.thermalListeners.add(cb);
+    return () => this.thermalListeners.delete(cb);
+  }
+
+  updateThermal(level: ThermalLevel, headroom = -1): void {
+    this.thermalStatus = level;
+    if (headroom >= 0) this.thermalHeadroom = headroom;
+    for (const cb of this.thermalListeners) {
+      try { cb(level, this.thermalHeadroom); } catch { /* ignore */ }
+    }
+    if (level === 'severe' || level === 'critical') {
+      this.notifyMemoryPressure('moderate');
+    }
+  }
+
+  notifyMemoryPressure(severity: 'moderate' | 'critical'): void {
+    this.memoryPressure = severity === 'critical' ? 1.0 : Math.max(this.memoryPressure, 0.65);
+    for (const cb of this.memListeners) {
+      try { cb(severity); } catch { /* ignore */ }
+    }
+  }
+
+  /**
+   * Feed one frame duration in ms. Returns a new internal render scale if an adjustment is advised,
+   * or `null` when the current scale should remain locked (zero swapchain thrash).
+   */
+  recordFrame(frameMs: number, nowMs: number): number | null {
+    if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 180) return null;
+    for (let i = 0; i < 11; i++) this.history[i] = this.history[i + 1];
+    this.history[11] = frameMs;
+    if (this.histCount < 12) this.histCount++;
+
+    // Decay transient memory pressure slowly when frames are healthy
+    if (this.memoryPressure > 0 && frameMs < this.profile.thermal.targetFrameMs) {
+      this.memoryPressure = Math.max(0, this.memoryPressure - 0.002);
+    }
+
+    this.framesSincePredict++;
+    if (this.histCount < 12 || this.framesSincePredict < 24) return null;
+    if (nowMs - this.lastStepAt < 700) return null;
+    this.framesSincePredict = 0;
+
+    const thermalP = thermalLevelToPressure(this.thermalStatus, this.thermalHeadroom);
+    const sustainedTarget = this.profile.thermal.sustainedGpuBudgetMs;
+    const minS = this.profile.gpu.internalScaleMin;
+    const maxS = this.profile.gpu.internalScaleMax;
+
+    let delta = 0;
+    if (this.npu) {
+      const pred = this.npu.predictFrameDriftSync({
+        frameHistoryMs: this.history,
+        renderScale: this.scale,
+        thermalPressure: thermalP,
+        memoryPressure: this.memoryPressure,
+        sustainedTargetMs: sustainedTarget,
+      });
+      this.lastPredictedMs = pred.predictedFrameMs;
+      this.lastSpikeRisk = pred.spikeRisk;
+      if (pred.predictedFrameMs > sustainedTarget * 1.12 || pred.spikeRisk > 0.68 || thermalP >= 0.55) {
+        delta = Math.min(-0.04, pred.recommendedScaleDelta);
+      } else if (pred.predictedFrameMs < sustainedTarget * 0.80 && pred.spikeRisk < 0.30 && thermalP < 0.25) {
+        delta = Math.max(0.03, Math.min(0.05, pred.recommendedScaleDelta));
+      }
+    } else {
+      let sum = 0;
+      for (let i = 0; i < 12; i++) sum += this.history[i];
+      const avg = sum / 12;
+      this.lastPredictedMs = avg;
+      if (avg > sustainedTarget * 1.12 || thermalP >= 0.55) delta = -0.06;
+      else if (avg < sustainedTarget * 0.80 && thermalP < 0.25) delta = 0.04;
+    }
+
+    if (Math.abs(delta) < 0.025) return null;
+    const next = Math.round(Math.max(minS, Math.min(maxS, this.scale + delta)) * 20) / 20;
+    if (Math.abs(next - this.scale) < 0.02) return null;
+    this.scale = next;
+    this.lastStepAt = nowMs;
+    return next;
+  }
+}
+
+/**
+ * Safe typed Capacitor bridge wrapper for Plajah's native Android `PlajahGameRuntime` and
+ * `PlajahGamePackages` plugins. Gracefully no-ops in standard desktop & mobile browsers.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function getCapacitorPlugin(name: string): any | null {
+  if (typeof window === 'undefined') return null;
+  for (const w of [window, window.parent, window.top]) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const cap = (w as unknown as { Capacitor?: { Plugins?: Record<string, any> } })?.Capacitor;
+      if (cap?.Plugins?.[name]) return cap.Plugins[name];
+    } catch { /* cross-origin parent */ }
+  }
+  return null;
+}
+
+export interface InstalledGameBundleInfo {
+  gameId: string;
+  bundledInApk: boolean;
+  bundledVersion?: string;
+  bundledBuild?: number;
+  installedUpdate: boolean;
+  installedVersion?: string;
+  installedBuild?: number;
+  installedGroups: string[];
+  diskBytes: number;
+  activeSource: 'update' | 'apk' | 'web';
+}
+
+export interface GameUpdateCheckResult {
+  gameId: string;
+  updateAvailable: boolean;
+  currentBuild: number;
+  remoteBuild: number;
+  remoteVersion: string;
+  downloadBytes: number;
+  reuseChunks: number;
+  fetchChunks: number;
+}
+
+export const PlajahAndroidRuntimeBridge = {
+  async getHardwareProfile(): Promise<AndroidHardwareSnapshot | null> {
+    const plugin = getCapacitorPlugin('PlajahGameRuntime');
+    if (!plugin?.getHardwareProfile) return readInjectedAndroidHardware();
+    try {
+      return (await plugin.getHardwareProfile()) as AndroidHardwareSnapshot;
+    } catch {
+      return readInjectedAndroidHardware();
+    }
+  },
+
+  async enterGameSession(opts: { gameId: string; targetFps?: 60 | 120 | 30; lockLandscape?: boolean; immersive?: boolean }): Promise<void> {
+    const plugin = getCapacitorPlugin('PlajahGameRuntime');
+    if (!plugin?.enterGameSession) return;
+    try {
+      await plugin.enterGameSession({
+        gameId: opts.gameId,
+        targetFps: opts.targetFps ?? 60,
+        lockLandscape: opts.lockLandscape ?? false,
+        immersive: opts.immersive ?? true,
+      });
+    } catch { /* ignore outside Android */ }
+  },
+
+  async setLoadingState(loading: boolean, gameplayActive = false): Promise<void> {
+    const plugin = getCapacitorPlugin('PlajahGameRuntime');
+    if (!plugin?.setLoadingState) return;
+    try {
+      await plugin.setLoadingState({ loading, gameplayActive });
+    } catch { /* ignore */ }
+  },
+
+  reportFrameDurationNs(actualWorkNs: number): void {
+    const plugin = getCapacitorPlugin('PlajahGameRuntime');
+    if (!plugin?.reportFrameDuration) return;
+    try {
+      void plugin.reportFrameDuration({ durationNs: Math.max(100_000, Math.round(actualWorkNs)) });
+    } catch { /* ignore */ }
+  },
+
+  async leaveGameSession(): Promise<void> {
+    const plugin = getCapacitorPlugin('PlajahGameRuntime');
+    if (!plugin?.leaveGameSession) return;
+    try { await plugin.leaveGameSession(); } catch { /* ignore */ }
+  },
+
+  hapticPulse(kind: 'light' | 'medium' | 'heavy' | 'impact' = 'light'): void {
+    const plugin = getCapacitorPlugin('PlajahGameRuntime');
+    if (plugin?.hapticPulse) {
+      try { void plugin.hapticPulse({ kind }); return; } catch { /* fallback to vibrate */ }
+    }
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      const ms = kind === 'impact' ? 28 : kind === 'heavy' ? 18 : kind === 'medium' ? 10 : 6;
+      try { navigator.vibrate(ms); } catch { /* ignore */ }
+    }
+  },
+
+  async getInstalledBundle(gameId: string): Promise<InstalledGameBundleInfo | null> {
+    const plugin = getCapacitorPlugin('PlajahGamePackages');
+    if (!plugin?.getInstalledBundle) return null;
+    try {
+      return (await plugin.getInstalledBundle({ gameId })) as InstalledGameBundleInfo;
+    } catch {
+      return null;
+    }
+  },
+
+  async checkForUpdate(gameId: string, manifestUrl: string): Promise<GameUpdateCheckResult | null> {
+    const plugin = getCapacitorPlugin('PlajahGamePackages');
+    if (!plugin?.checkForUpdate) return null;
+    try {
+      return (await plugin.checkForUpdate({ gameId, manifestUrl })) as GameUpdateCheckResult;
+    } catch {
+      return null;
+    }
+  },
+
+  async installUpdate(opts: {
+    gameId: string;
+    manifestUrl: string;
+    chunkBaseUrl: string;
+    groups?: string[];
+    wifiOnly?: boolean;
+  }): Promise<{ ok: boolean; build?: number; version?: string; error?: string }> {
+    const plugin = getCapacitorPlugin('PlajahGamePackages');
+    if (!plugin?.installUpdate) return { ok: false, error: 'Android package manager unavailable' };
+    try {
+      return (await plugin.installUpdate(opts)) as { ok: boolean; build?: number; version?: string; error?: string };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  },
+};
+
+/**
+ * Installs Plajah's First-Class Mobile Browser Viewport, Safe-Area, Thermal & Memory Lifecycle hooks.
+ * Call once at boot in every Plajah game (browser and APK alike).
+ */
+export function installMobileViewportStandard(opts?: {
+  governor?: ThermalFrameGovernor | null;
+  gameId?: string;
+  lockLandscapeInApp?: boolean;
+}): () => void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return () => undefined;
+
+  // 1. Ensure edge-to-edge safe-area viewport without accidental double-tap / pinch zoom
+  let vp = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+  if (!vp) {
+    vp = document.createElement('meta');
+    vp.name = 'viewport';
+    document.head.appendChild(vp);
+  }
+  if (!vp.content.includes('viewport-fit=cover')) {
+    vp.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
+  }
+
+  // 2. Inject non-intrusive mobile-first CSS hygiene once
+  if (!document.getElementById('plajah-mobile-standard-css')) {
+    const st = document.createElement('style');
+    st.id = 'plajah-mobile-standard-css';
+    st.textContent = `
+      :root {
+        --pj-safe-top: env(safe-area-inset-top, 0px);
+        --pj-safe-right: env(safe-area-inset-right, 0px);
+        --pj-safe-bottom: env(safe-area-inset-bottom, 0px);
+        --pj-safe-left: env(safe-area-inset-left, 0px);
+      }
+      html, body {
+        overscroll-behavior: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      canvas {
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  const client = detectMobileBrowserClient();
+  document.documentElement.dataset.plajahMobile = client.isMobile ? '1' : '0';
+  document.documentElement.dataset.plajahAndroidApp = client.isAndroidApp ? '1' : '0';
+
+  // 3. Wire Android native thermal & memory-pressure events into the shared governor
+  const onThermal = (ev: Event): void => {
+    const detail = (ev as CustomEvent<{ status?: ThermalLevel; headroom?: number }>).detail;
+    if (detail?.status) opts?.governor?.updateThermal(detail.status, detail.headroom ?? -1);
+  };
+  const onMem = (ev: Event): void => {
+    const detail = (ev as CustomEvent<{ severity?: 'moderate' | 'critical' }>).detail;
+    opts?.governor?.notifyMemoryPressure(detail?.severity === 'critical' ? 'critical' : 'moderate');
+  };
+  const onVis = (): void => {
+    if (document.visibilityState === 'hidden' && client.isMobile) {
+      opts?.governor?.notifyMemoryPressure('moderate');
+    }
+  };
+  window.addEventListener('plajah:thermal-change', onThermal);
+  window.addEventListener('plajah:memory-pressure', onMem);
+  document.addEventListener('visibilitychange', onVis);
+
+  if (client.isAndroidApp && opts?.gameId) {
+    void PlajahAndroidRuntimeBridge.enterGameSession({
+      gameId: opts.gameId,
+      targetFps: 60,
+      lockLandscape: Boolean(opts.lockLandscapeInApp),
+      immersive: true,
+    });
+  }
+
+  return () => {
+    window.removeEventListener('plajah:thermal-change', onThermal);
+    window.removeEventListener('plajah:memory-pressure', onMem);
+    document.removeEventListener('visibilitychange', onVis);
+    if (client.isAndroidApp && opts?.gameId) {
+      void PlajahAndroidRuntimeBridge.leaveGameSession();
+    }
+  };
+}

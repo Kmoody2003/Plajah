@@ -14,6 +14,7 @@
 import * as THREE from 'three/webgpu';
 import type { Tier } from './shrine';
 import { simplifyIndex } from './batching';
+import { classifySiliconProfile, readInjectedAndroidHardware } from '../../../playkit/platform/mobileStandard';
 
 export type GfxProfile = 'low' | 'intel' | 'high';
 
@@ -45,28 +46,45 @@ export function cappedPixelRatio(width: number, height: number, rawDpr: number, 
   return Math.max(0.65, Math.min(base, byBudget));
 }
 
-export function pickGfx(adapter: { vendor?: string; architecture?: string }, forced: string | null): Gfx {
+export function pickGfx(adapter: { vendor?: string; architecture?: string; description?: string }, forced: string | null): Gfx {
   const w = typeof window !== 'undefined' ? window.innerWidth : 1920;
   const h = typeof window !== 'undefined' ? window.innerHeight : 1080;
   const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio : 1;
   const mobile = isMobileClient();
   const qs = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
   const target = Number(qs.get('fps')) || 60;
+  const silicon = classifySiliconProfile({
+    gpuString: `${adapter.description ?? ''} ${adapter.vendor ?? ''} ${adapter.architecture ?? ''}`.trim(),
+    vendor: adapter.vendor,
+    architecture: adapter.architecture,
+    isMobile: mobile,
+    hasWebGpu: true,
+    deviceMemoryGb: typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory : undefined,
+    androidHw: readInjectedAndroidHardware(),
+  });
 
   if (mobile && forced !== 'high') {
-    const mobilePr = cappedPixelRatio(w, h, rawDpr, 1_550_000, 1.25);
+    const mobilePr = cappedPixelRatio(w, h, rawDpr, silicon.gpu.maxRenderPixels, silicon.gpu.maxPixelRatio);
+    const isLow = forced === 'low' || silicon.perfTier === 'low';
     return {
-      profile: forced === 'low' ? 'low' : 'intel',
+      profile: isLow ? 'low' : 'intel',
       tier: 'low',
-      shadows: forced !== 'low' && qs.get('shadows') !== '0',
-      shadowMapMax: 1024,
-      post: forced === 'low' ? null : 'scaled',
+      shadows: !isLow && qs.get('shadows') !== '0',
+      shadowMapMax: silicon.gpu.shadowMapSize || 1024,
+      post: isLow ? null : 'scaled',
       pixelRatio: mobilePr,
-      dynres: forced === 'low' ? null : { min: 0.55, max: 0.95, start: Number(qs.get('res')) || 0.72, targetMs: 1000 / Math.min(60, target) },
+      dynres: isLow
+        ? null
+        : {
+            min: silicon.gpu.internalScaleMin,
+            max: silicon.gpu.internalScaleMax,
+            start: Number(qs.get('res')) || silicon.gpu.internalScaleStart,
+            targetMs: Math.min(1000 / Math.min(60, target), silicon.thermal.sustainedGpuBudgetMs),
+          },
     };
   }
 
-  const auto: GfxProfile = adapter.vendor === 'intel' ? 'intel' : 'high';
+  const auto: GfxProfile = silicon.perfTier === 'high' ? 'high' : silicon.perfTier === 'low' ? 'low' : 'intel';
   const profile: GfxProfile = forced === 'low' || forced === 'high' || forced === 'intel' ? forced : auto;
   if (profile === 'low') return { profile, tier: 'low', shadows: false, shadowMapMax: 0, post: null, pixelRatio: 0.7, dynres: null };
   if (profile === 'high') {

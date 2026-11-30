@@ -14,6 +14,8 @@ import android.util.Log
 import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.View
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
@@ -21,6 +23,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import com.getcapacitor.BridgeActivity
+import com.getcapacitor.BridgeWebViewClient
 import com.getcapacitor.CapConfig
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -128,7 +131,8 @@ class MainActivity : BridgeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val launchExperience = experienceFor(intent)
         val launchMedia = mediaPayloadFor(intent)
-        if (launchExperience == null && launchMedia == null && !isTelevision() && ShellPrefs.isNativeEnabled(this)) {
+        val launchOrg = PlajahLaunchPlugin.orgFor(intent)
+        if (launchExperience == null && launchMedia == null && launchOrg == null && !isTelevision() && ShellPrefs.isNativeEnabled(this)) {
             super.onCreate(savedInstanceState)
             startActivity(Intent(this, NativeActivity::class.java)
                 .putExtra("platformContentUrl", intent.getStringExtra("platformContentUrl")))
@@ -147,12 +151,15 @@ class MainActivity : BridgeActivity() {
         registerPlugin(PlajahMatterPlugin::class.java)
         registerPlugin(PlajahDevicePlugin::class.java)
         registerPlugin(PlajahHubPlugin::class.java)
+        registerPlugin(PlajahGameRuntimePlugin::class.java)
+        registerPlugin(PlajahGamePackagesPlugin::class.java)
         registerPlugin(com.plajah.app.telecom.PlajahTelecomPlugin::class.java)
 
         PlajahLaunchPlugin.pendingMediaJson = launchMedia
         val startPath = when {
             launchMedia != null -> "/?open=media"
             launchExperience != null -> "/?view=$launchExperience"
+            launchOrg != null -> "/?org=$launchOrg"
             else -> null
         }
         startPath?.let { launchConfig(it) }?.let { config = it }
@@ -165,6 +172,40 @@ class MainActivity : BridgeActivity() {
             (System.currentTimeMillis() - splashStart) < splashHold
         }
         super.onCreate(savedInstanceState)
+
+        // Zero-latency local serving for APK-bundled optimized game code & on-demand verified updates
+        // under the real https://plajah.com origin, plus Snapdragon SoC/NPU/thermal hardware injection.
+        try {
+            val activeBridge = bridge
+            if (activeBridge != null) {
+                val bundleManager = PlajahGameBundleManager(this)
+                val injectHwJs = { wv: WebView? ->
+                    val js = PlajahGameRuntimePlugin.buildHardwareInjectionJs(this) + bundleManager.buildInjectedBundlesJs()
+                    wv?.post { wv.evaluateJavascript(js, null) }
+                }
+                activeBridge.setWebViewClient(object : BridgeWebViewClient(activeBridge) {
+                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                        if (request != null) {
+                            bundleManager.interceptGameRequest(request)?.let { return it }
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+
+                    override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                        super.onPageStarted(view, url, favicon)
+                        injectHwJs(view)
+                    }
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        super.onPageFinished(view, url)
+                        injectHwJs(view)
+                    }
+                })
+                injectHwJs(activeBridge.webView)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Game bundle interceptor setup failed: ${e.message}")
+        }
 
         intent.getStringExtra("platformContentUrl")?.let { requested ->
             val target = android.net.Uri.parse(requested)
@@ -346,6 +387,7 @@ class MainActivity : BridgeActivity() {
         if (intent === launchIntent) return
         val plugin = bridge?.getPlugin("PlajahLaunch")?.instance as? PlajahLaunchPlugin ?: return
         mediaPayloadFor(intent)?.let { plugin.emitMedia(it); return }
+        PlajahLaunchPlugin.orgFor(intent)?.let { plugin.emitOrg(it); return }
         experienceFor(intent)?.let { plugin.emitExperience(it) }
     }
 

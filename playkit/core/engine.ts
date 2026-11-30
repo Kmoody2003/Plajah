@@ -227,14 +227,27 @@ export class PlaykitEngine {
     return this.lastBudget;
   }
 
-  /** Recommend an initial tier from hardware capabilities (safe in Node & Browser). */
-  static detectQualityTier(hints?: { isMobile?: boolean; hasWebGPU?: boolean; deviceMemoryGb?: number; cores?: number }): QualityTier {
+  /** Recommend an initial tier from hardware capabilities (safe in Node & Browser, mobile-first 60 FPS standard). */
+  static detectQualityTier(hints?: {
+    isMobile?: boolean;
+    hasWebGPU?: boolean;
+    deviceMemoryGb?: number;
+    cores?: number;
+    gpu?: string;
+    isTv?: boolean;
+  }): QualityTier {
+    if (hints?.isTv) return 'low';
     const mobile = hints?.isMobile ?? false;
     const webgpu = hints?.hasWebGPU ?? false;
     const mem = hints?.deviceMemoryGb ?? 8;
     const cores = hints?.cores ?? 8;
-    if (mobile) return webgpu && mem >= 8 ? 'medium' : 'low';
+    const g = (hints?.gpu ?? '').toLowerCase();
+    if (mobile) {
+      const strongMobile = /adreno[- ]?[78]\d\d|sm8[5-9]\d\d|sm7[56]\d\d|immortalis|mali-g7[12]\d|mali-g9|xclipse|apple/.test(g);
+      return (strongMobile || (webgpu && mem >= 6)) ? 'medium' : 'low';
+    }
     if (!webgpu) return 'medium';
+    if (/\b(rtx|radeon rx|gb10|blackwell|arc a7[57]0|arc b5[78]0)\b/.test(g)) return 'high';
     if (mem >= 16 && cores >= 12) return 'high';
     return 'medium';
   }

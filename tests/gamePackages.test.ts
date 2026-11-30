@@ -90,6 +90,9 @@ test('tiers: browser keeps its old choices; packages only apply on their own pla
   assert.equal(pickTier({ ...base, integrated: true }).quality, 'medium');
   assert.equal(pickTier({ ...base, integrated: true }).textures, '1k');
   assert.equal(pickTier({ ...base, isMobile: true }).quality, 'low');
+  assert.equal(pickTier({ ...base, isMobile: true }).frameTargetMs, 16.7, 'mobile targets 60 FPS by default');
+  assert.equal(pickTier({ ...base, isMobile: true, gpu: 'Qualcomm Adreno 750', hasWebGpu: true }).quality, 'medium');
+  assert.equal(pickTier({ ...base, isTv: true }).frameTargetMs, 33.3, 'TV keeps 30 FPS fallback');
   assert.equal(pickTier({ ...base, inDesktopApp: true }).tier, 'web');
   assert.equal(pickTier({ ...base, inDesktopApp: true, packageTier: 'native-pc' }).tier, 'native-pc');
   assert.equal(pickTier({ ...base, inDesktopApp: true, integrated: true, packageTier: 'native-pc' }).quality, 'high');

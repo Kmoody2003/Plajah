@@ -66,6 +66,9 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
+    <!-- Vulkan hardware acceleration (WebGPU on Snapdragon/Adreno, Mali/Immortalis, Exynos Xclipse) -->
+    <uses-feature android:name="android.hardware.vulkan.level" android:required="false" />
+    <uses-feature android:name="android.hardware.vulkan.version" android:required="false" />
     <!-- Meta Horizon OS (Quest) spatial device compatibility -->
     <uses-feature android:name="android.hardware.vr.headtracking" android:required="false" />
 
@@ -88,6 +91,8 @@
 
     <application
         android:allowBackup="false"
+        android:hardwareAccelerated="true"
+        android:largeHeap="true"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/tv_banner"
         android:networkSecurityConfig="@xml/network_security_config"

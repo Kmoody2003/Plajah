@@ -11,6 +11,7 @@ import { initKTX2 } from './core/ktx2';
 import { setTextureTier, setReflectEnabled } from './core/materials';
 import { findPackage, makeResolver, installResolver } from '../../../services/gamePackages/assetResolver';
 import { pickTier } from '../../../services/gamePackages/tiers';
+import { installMobileViewportStandard, readInjectedAndroidHardware } from '../../../playkit/platform/mobileStandard';
 import { CollisionWorld } from './core/collision';
 import { PlayerController } from './core/player';
 import { loadJack, prefetchHero, type Character, type CombatMove } from './core/character';
@@ -70,7 +71,18 @@ const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
 // Television (Android TV, Fire TV, Tizen, Chromecast): ?tv=1 from the Plajah TV app, or the platform's own user-agent tokens.
 const isTv = params.get('tv') === '1' || /Android TV|AFTM|AFTB|AFTS|AFTT|BRAVIA|SmartTV|Smart-TV|Tizen|CrKey|GoogleTV|HbbTV/i.test(navigator.userAgent);
 document.documentElement.classList.toggle('tv', isTv);
-const tierChoice = pickTier({ packageTier: resolver?.tier, isMobile, isTv, integrated, inDesktopApp, q: params.get('q') });
+const tierChoice = pickTier({
+  packageTier: resolver?.tier,
+  isMobile,
+  isTv,
+  integrated,
+  inDesktopApp,
+  gpu: `${adapterInfo?.vendor ?? ''} ${adapterInfo?.architecture ?? ''} ${readInjectedAndroidHardware()?.socModel ?? ''} ${readInjectedAndroidHardware()?.gpuRenderer ?? ''}`.trim(),
+  hasWebGpu: typeof navigator !== 'undefined' && 'gpu' in navigator,
+  deviceMemoryGb: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+  q: params.get('q'),
+});
+installMobileViewportStandard({ gameId: 'era-clash', lockLandscapeInApp: true });
 const quality = tierChoice.quality;
 const Q = {
   low:    { pr: 1.0, res: 540, resMin: 380, shadow: 0 },

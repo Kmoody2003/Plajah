@@ -10,6 +10,8 @@ export * from './physics/rapierAdapter';
 export * from './physics/physics2d';
 export * from './audio/rhythmClock';
 export * from './platform/bridge';
+export * from './platform/mobileStandard';
+export * from './platform/npuRuntime';
 export * from './modes/mode2d';
 export * from './modes/parlor';
 export * from './character/organicRig';

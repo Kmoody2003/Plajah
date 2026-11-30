@@ -42,6 +42,7 @@ import { buildGrass } from './grass';
 import { wind, DynWorld, type DynOpts } from './physics';
 import { gustUniform } from './foliage';
 import { moatUniforms, addMoatRipple } from './materials';
+import { classifySiliconProfile, installMobileViewportStandard, readInjectedAndroidHardware } from '../../../playkit/platform/mobileStandard';
 
 const params = new URLSearchParams(location.search);
 // ── Loading screen (index.html #menuLoad): a phase line plus a bar fed by every three.js loader ──
@@ -90,15 +91,26 @@ const inAndroidApp = !!(window as unknown as { Capacitor?: unknown }).Capacitor 
 const isMobile = inAndroidApp || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
   || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
   || (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches);
-const gpuArch = `${adapterInfo?.vendor ?? ''} ${adapterInfo?.architecture ?? ''}`.toLowerCase();
-const strongMobile = /adreno-[78]|adreno-[78]\d\d|apple|immortalis|mali-g7/.test(gpuArch);
+const androidHw = readInjectedAndroidHardware();
+const siliconProfile = classifySiliconProfile({
+  gpuString: `${adapterInfo?.vendor ?? ''} ${adapterInfo?.architecture ?? ''}`.trim(),
+  vendor: adapterInfo?.vendor,
+  architecture: adapterInfo?.architecture,
+  isMobile,
+  isAndroidApp: inAndroidApp,
+  hasWebGpu: typeof navigator !== 'undefined' && 'gpu' in navigator,
+  deviceMemoryGb: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+  androidHw,
+});
+installMobileViewportStandard({ gameId: 'ravencrest', lockLandscapeInApp: true });
+const strongMobile = siliconProfile.perfTier !== 'low';
 // Desktop: Plajah's Windows app → the RTX 4070 ('ultra'); browsers on the Intel Arc iGPU →
 // 'medium' (the main target); discrete Nvidia/AMD in a browser → 'high'.
 // After a graphics-card reset (device lost, usually out of video memory) the game reloads once a tier lower.
 const lostTier = (() => { try { return sessionStorage.getItem('ravencrest.lostTier'); } catch { return null; } })();
 const quality = (params.get('q') ?? lostTier ?? (isMobile ? (strongMobile ? 'medium' : 'low') : inDesktopApp ? 'ultra' : integrated ? 'medium' : 'high')) as 'low' | 'medium' | 'high' | 'ultra';
-/** Frame-time target for the dynamic resolution (ms): 30 fps on phones, 60 elsewhere. */
-const frameTarget = isMobile ? 33.3 : 16.7;
+/** Frame-time target for the dynamic resolution (ms): 60 FPS mobile-first standard (16.7 ms) across desktop & capable phones! */
+const frameTarget = siliconProfile.thermal.targetFrameMs;
 const Q = {
   // res: internal render height (FSR1 upscales to the display). Intel Arc iGPU = 'medium' = the 60 fps baseline.
   low:    { pr: 1.0, res: isMobile ? 480 : 540, resMin: isMobile ? 300 : 400, ssr: false, ssrScale: 0.5, shadow: 0, pool: isMobile ? 3 : 4 },
