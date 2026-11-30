@@ -281,7 +281,7 @@ Semester / unit plan · Moving house · Wedding.
 | **3 · Connected** | "+ Plan" in every tool, meeting action items, Chat, Drive, Tela embeds, templates, Tela living status (print, email to printer, print partner API). | Tasks arrive from other tools without retyping. |
 | **4 · Aria + Timeline** | Break-it-down, morning brief, slipping alerts, balance, Timeline with dependencies, weekly wrap, seasons. | A leader plans a full season from one prompt and adjusts on the timeline. |
 
-_Status 2026-11-29: phases 1 and 2 done (daily digest rides the 15-minute email cron; assignment alerts go to the bell). Space ids: `u_<uid>`, `o:<orgId>`, `d:<orgId>:<deptId>` (services/plan/spaces.ts)._
+_Status 2026-11-29: phases 1 and 2 done (daily digest rides the 15-minute email cron; assignment alerts go to the bell). Phase 3 first slice done: + Plan from Chat and meeting recaps, Tela status strip + print stages, server work signals + print-partner endpoint, templates. Still open in phase 3: Drive attachments, Tela task-list embeds, Stage run-of-show → checklist, Grants/Teacher Hub/Tickets hooks, sending a Tela doc to a print shop by email, and a real print partner. Space ids: `u_<uid>`, `o:<orgId>`, `d:<orgId>:<deptId>` (services/plan/spaces.ts)._
 
 ## 15. Open questions for Kenne
 
