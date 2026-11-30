@@ -43,7 +43,7 @@ async function ensureModelStorage(bytes: number) {
       throw new Error(`This device has about ${freeMb} MB available for website data. ${TELA_BRAND} Document Intelligence needs approximately ${Math.ceil(bytes / 1048576)} MB. Free device storage or clear unused browser site data, then try again.`);
     }
   } catch (error) {
-    if (error instanceof Error && error.message.includes('Tela Document Intelligence needs')) throw error;
+    if (error instanceof Error && error.message.includes(`${TELA_BRAND} Document Intelligence needs`)) throw error;
   }
 }
 

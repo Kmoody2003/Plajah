@@ -1,4 +1,5 @@
-// telaBrand — the user-facing name of the Tela document & creative engine.
+// telaBrand — the user-facing name (Telaio, Italian for "loom") of the Tela
+// document & creative engine.
 //
 // "Tela" is the engine's internal code name (TelaDoc, TelaFrame, telaStore…)
 // and stays that way in code, stored data, IDs and logs. Everything a person
@@ -12,4 +13,4 @@
 //   analytics event names or console/log prefixes.
 // - In UI copy, say "document", never "TelaDoc"/"Tela Doc" — spoken aloud it
 //   sounds like Teladoc, the telehealth company.
-export const TELA_BRAND = 'Tela';
+export const TELA_BRAND = 'Telaio';
