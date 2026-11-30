@@ -15,6 +15,7 @@ import {
   type PlanComment, type PlanOp, type PlanProject, type PlanTask,
 } from './model';
 import { canUseSpace, parseSpace, personalSpaceId, spacesInOrg, type PlanSpace } from './spaces';
+import { newlyAssigned } from './digest';
 
 type Row = Record<string, any>;
 
@@ -22,7 +23,7 @@ export interface PlanStorage {
   get(path: string): Promise<Row | null>;
   set(path: string, data: Record<string, unknown>): Promise<boolean>;
   remove(path: string): Promise<boolean>;
-  query(collection: 'planTasks' | 'planProjects' | 'planComments', field: string, value: string, op?: 'EQUAL' | 'ARRAY_CONTAINS'): Promise<Row[]>;
+  query(collection: 'planTasks' | 'planProjects' | 'planComments' | 'planPrefs', field: string, value: string, op?: 'EQUAL' | 'ARRAY_CONTAINS'): Promise<Row[]>;
 }
 export interface PlanOrgLookup {
   org(orgId: string): Promise<Row | null>;
@@ -32,7 +33,12 @@ export interface PlanOrgLookup {
 }
 
 export const MAX_OPS_PER_SYNC = 200;
-export interface SyncResult { applied: number; skipped: { id: string; reason: 'not_yours' | 'older' | 'invalid' | 'write_failed' }[] }
+export interface SyncResult {
+  applied: number;
+  skipped: { id: string; reason: 'not_yours' | 'older' | 'invalid' | 'write_failed' }[];
+  /** People this batch put on a task (for assignment alerts). */
+  assigned: { toUid: string; taskId: string; title: string }[];
+}
 
 /** Per-request access answers, cached. */
 export class PlanAccess {
@@ -93,7 +99,7 @@ const PROJECT_EDITOR_FIELDS = ['name', 'color', 'dueDate', 'archived', 'order'] 
 /** Apply a batch of client changes. */
 export async function applyPlanOps(uid: string, rawOps: unknown, store: PlanStorage, orgs: PlanOrgLookup, now = Date.now()): Promise<SyncResult> {
   const ops = Array.isArray(rawOps) ? rawOps.slice(0, MAX_OPS_PER_SYNC) : [];
-  const out: SyncResult = { applied: 0, skipped: [] };
+  const out: SyncResult = { applied: 0, skipped: [], assigned: [] };
   const acc = new PlanAccess(uid, store, orgs);
   const write = async (path: string, doc: Row, id: string) => {
     if (await store.set(path, doc)) out.applied++; else out.skipped.push({ id, reason: 'write_failed' });
@@ -112,6 +118,7 @@ export async function applyPlanOps(uid: string, rawOps: unknown, store: PlanStor
     if (kind === 'task') {
       const t = doc as PlanTask;
       const keep = { cheerUids: cur?.cheerUids ?? [], commentCount: cur?.commentCount ?? 0 };
+      const before = out.applied;
       if (!cur) {
         if (await acc.canEditTask(t)) await write(path, { ...t, cheerUids: [], commentCount: 0 }, id);
         else out.skipped.push({ id, reason: 'not_yours' });
@@ -123,6 +130,9 @@ export async function applyPlanOps(uid: string, rawOps: unknown, store: PlanStor
         for (const f of PROGRESS_FIELDS) merged[f] = (t as any)[f];
         await write(path, merged, id);
       } else out.skipped.push({ id, reason: 'not_yours' });
+      if (out.applied > before && (!cur || (await acc.canEditTask(cur)))) {
+        for (const toUid of newlyAssigned(cur as any, t, uid)) out.assigned.push({ toUid, taskId: t.id, title: t.title });
+      }
     } else {
       const p = doc as PlanProject;
       if (!cur) {

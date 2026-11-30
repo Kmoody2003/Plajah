@@ -2,48 +2,36 @@
 //
 //   GET    /state                      → { tasks, projects, spaces } the caller can see
 //   POST   /sync    { ops: PlanOp[] }  → applies changes (last writer wins per doc), returns { result, tasks, projects, spaces }
+//                                         and alerts people newly put on a task
 //   GET    /tasks/:id/comments         → comments on a task the caller can see
 //   POST   /tasks/:id/comments { text }→ the new comment
 //   DELETE /comments/:id               → author (or a Space user) removes a comment
 //   POST   /tasks/:id/cheer            → toggles the caller's cheer, returns { cheerUids }
+//   GET    /prefs  · POST /prefs       → digest + alert settings (services/plan/digest.ts)
 //
 // Mounted in server.ts at /api/plan. Storage: server-only Firestore collections planTasks, planProjects,
-// planComments (written through the REST admin helpers; clients have no direct access).
-// Access: services/plan/spaces.ts (personal / org / department Spaces) + services/plan/sync.ts.
+// planComments, planPrefs (written through the REST admin helpers; clients have no direct access).
+// Access: services/plan/spaces.ts + services/plan/sync.ts. The daily digest runs from the email cron.
 
 import { Router, type Request, type Response } from 'express';
-import { fsDelete, fsGetStrict, fsGetUser, fsQueryStrict, fsSet, verifyIdTokenDetailed } from '../services/firebaseAdminRest';
-import { activeMembership } from '../services/hqServerAccess';
+import { fsGetUser, verifyIdTokenDetailed } from '../services/firebaseAdminRest';
 import {
   addComment, applyPlanOps, deleteComment, listComments, loadPlanState, PlanForbidden, toggleCheer,
-  type PlanOrgLookup, type PlanStorage,
 } from '../services/plan/sync';
+import { notifyAssigned, readPrefs, writePrefs, type PlanNotifyDeps } from '../services/plan/notifyServer';
+import { livePlanNotify } from '../services/plan/liveDeps';
 
-export interface PlanRouteDeps {
+export interface PlanRouteDeps extends PlanNotifyDeps {
   callerUid: (req: Request) => Promise<string | null>;
-  store: PlanStorage;
-  orgs: PlanOrgLookup;
   author: (uid: string) => Promise<{ name: string; photo?: string | null }>;
 }
 
 const live: PlanRouteDeps = {
+  ...livePlanNotify,
   callerUid: async req => {
     const h = req.headers.authorization;
     const t = h?.startsWith('Bearer ') ? await verifyIdTokenDetailed(h.slice(7)) : null;
     return t && !t.isAnonymous ? t.uid : null;
-  },
-  store: {
-    get: fsGetStrict,
-    set: fsSet,
-    remove: fsDelete,
-    query: async (collection, field, value, op = 'EQUAL') =>
-      (await fsQueryStrict(collection, [{ field, value, op }], 2000)).map(r => ({ ...r.data, id: r.data.id ?? r.id })),
-  },
-  orgs: {
-    org: orgId => fsGetStrict(`organizations/${orgId}`),
-    membership: (orgId, uid) => activeMembership(orgId, uid),
-    orgsOf: async uid => (await fsQueryStrict('orgMemberships', [{ field: 'userId', value: uid }], 200))
-      .filter(r => r.data.status === 'ACTIVE' && typeof r.data.orgId === 'string').map(r => String(r.data.orgId)),
   },
   author: async uid => {
     const u = await fsGetUser(uid).catch(() => null);
@@ -76,6 +64,10 @@ export function createPlanRouter(deps: PlanRouteDeps = live) {
   router.post('/sync', handle('sync', async req => {
     const uid = uidOf(req);
     const result = await applyPlanOps(uid, req.body?.ops, deps.store, deps.orgs);
+    if (result.assigned.length) {
+      // don't hold the save up on alerts
+      void deps.author(uid).then(a => notifyAssigned(result.assigned, a.name, deps)).catch(() => {});
+    }
     return { result, ...(await loadPlanState(uid, deps.store, deps.orgs)) };
   }));
 
@@ -89,6 +81,15 @@ export function createPlanRouter(deps: PlanRouteDeps = live) {
   router.delete('/comments/:id', handle('uncomment', async req => { await deleteComment(uidOf(req), String(req.params.id), deps.store, deps.orgs); return { ok: true }; }));
 
   router.post('/tasks/:id/cheer', handle('cheer', async req => ({ cheerUids: await toggleCheer(uidOf(req), String(req.params.id), deps.store, deps.orgs) })));
+
+  router.get('/prefs', handle('prefs', async req => {
+    const uid = uidOf(req);
+    const p = await readPrefs(uid, deps.store);
+    // first visit: save the defaults so the daily digest starts (one a day in the bell, never email by default)
+    if (!(await deps.store.get(`planPrefs/${uid}`))) await writePrefs(uid, { ...p, timeZone: req.query.tz ?? p.timeZone }, deps.store);
+    return { prefs: await readPrefs(uid, deps.store) };
+  }));
+  router.post('/prefs', handle('prefs', async req => ({ prefs: await writePrefs(uidOf(req), req.body?.prefs, deps.store) })));
 
   return router;
 }

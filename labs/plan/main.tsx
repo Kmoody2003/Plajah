@@ -9,6 +9,7 @@ import PlanWorkspace from '../../components/plan/PlanWorkspace';
 import { PlanStore, type PlanApi } from '../../services/plan/store';
 import { addComment, applyPlanOps, deleteComment, listComments, loadPlanState, toggleCheer, type PlanOrgLookup, type PlanStorage } from '../../services/plan/sync';
 import { deptSpaceId, orgSpaceId } from '../../services/plan/spaces';
+import { readPrefs, writePrefs } from '../../services/plan/notifyServer';
 import { addDays, blankProject, blankTask, toYmd, type PlanPerson } from '../../services/plan/model';
 import { emitPlanSignal } from '../../services/plan/signals';
 
@@ -41,6 +42,8 @@ const api: PlanApi = {
   addComment: async (id, text) => { await wait(120); return { comment: await addComment(UID, { name: 'Kenne' }, id, text, server, orgs) }; },
   deleteComment: async id => { await wait(80); await deleteComment(UID, id, server, orgs); return {}; },
   cheer: async id => { await wait(80); return { cheerUids: await toggleCheer(UID, id, server, orgs) }; },
+  getPrefs: async () => ({ prefs: await readPrefs(UID, server) }),
+  setPrefs: async p => ({ prefs: await writePrefs(UID, p, server) }),
 };
 
 // ── example plan ──

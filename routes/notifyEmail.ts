@@ -13,6 +13,8 @@ import nodeCrypto from 'node:crypto';
 import { verifyIdTokenDetailed, getAccessToken, fsGet, fsPatch } from '../services/firebaseAdminRest';
 import { verifyUnsub, prefKeyForScope, renderEmail, escapeHtml } from '../services/notify/emailNotifyCore';
 import { lookupAuthUser, sendViaResend, runEmailNotificationCron, emailConfigured, appUrl } from '../services/notify/emailNotifyServer';
+import { runPlanDigestCron } from '../services/plan/notifyServer';
+import { livePlanNotify } from '../services/plan/liveDeps';
 
 export const notifyEmailRouter = Router();
 
@@ -23,7 +25,7 @@ const page = (title: string, body: string) => `<!doctype html><html><head><meta 
 
 const SCOPE_LABEL: Record<string, string> = {
   all: 'all Plajah emails', messages: 'unread-message emails', social: 'activity digests',
-  system: 'update emails', platform: 'update emails', content: 'new-content digests',
+  system: 'update emails', platform: 'update emails', content: 'new-content digests', plan: 'daily Plan digests',
 };
 
 notifyEmailRouter.get('/notify/email/unsubscribe', (req, res) => {
@@ -128,5 +130,8 @@ function cronOk(provided: unknown): boolean {
 }
 notifyEmailRouter.post('/cron/email-notifications', async (req, res) => {
   if (!cronOk(req.headers['x-cron-key'])) return res.status(401).json({ error: 'Unauthorized' });
-  res.json(await runEmailNotificationCron());
+  const email = await runEmailNotificationCron();
+  // Plajah Plan's daily digest rides this 15-minute schedule (services/plan/notifyServer.ts).
+  const plan = await runPlanDigestCron(livePlanNotify).catch(e => ({ error: String(e?.message || e) }));
+  res.json({ ...email, plan });
 });

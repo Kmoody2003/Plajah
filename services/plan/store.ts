@@ -10,6 +10,7 @@ import {
   emptyPlanState, mergeDocs, type PlanComment, type PlanOp, type PlanProject, type PlanState, type PlanTask,
 } from './model';
 import type { PlanSpace } from './spaces';
+import type { PlanPrefs } from './digest';
 import { applySignal, PLAN_SIGNAL_EVENT, type PlanSignal } from './signals';
 
 export interface PlanServerState { tasks: PlanTask[]; projects: PlanProject[]; spaces?: PlanSpace[] }
@@ -20,6 +21,8 @@ export interface PlanApi {
   addComment?(taskId: string, text: string): Promise<{ comment: PlanComment }>;
   deleteComment?(commentId: string): Promise<unknown>;
   cheer?(taskId: string): Promise<{ cheerUids: string[] }>;
+  getPrefs?(timeZone: string): Promise<{ prefs: PlanPrefs }>;
+  setPrefs?(prefs: Partial<PlanPrefs>): Promise<{ prefs: PlanPrefs }>;
 }
 
 export function createPlanApi(opts: { apiBase?: string; getToken: () => Promise<string | null> }): PlanApi {
@@ -43,6 +46,8 @@ export function createPlanApi(opts: { apiBase?: string; getToken: () => Promise<
     addComment: (id, text) => call('POST', `/tasks/${encodeURIComponent(id)}/comments`, { text }),
     deleteComment: id => call('DELETE', `/comments/${encodeURIComponent(id)}`),
     cheer: id => call('POST', `/tasks/${encodeURIComponent(id)}/cheer`, {}),
+    getPrefs: tz => call('GET', `/prefs?tz=${encodeURIComponent(tz)}`),
+    setPrefs: prefs => call('POST', '/prefs', { prefs }),
   };
 }
 
@@ -123,6 +128,17 @@ export class PlanStore {
     this.saveLocal();
     this.emit();
     this.scheduleFlush();
+  }
+
+  // ── digest + alert settings (server-side, so they follow the person to every device) ──
+  async prefs(): Promise<PlanPrefs | null> {
+    if (!this.api?.getPrefs) return null;
+    const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Detroit'; } catch { return 'America/Detroit'; } })();
+    return (await this.api.getPrefs(tz)).prefs;
+  }
+  async savePrefs(p: Partial<PlanPrefs>): Promise<PlanPrefs | null> {
+    if (!this.api?.setPrefs) return null;
+    return (await this.api.setPrefs(p)).prefs;
   }
 
   // ── comments + cheers (need a connection; the server owns these counts) ──

@@ -177,7 +177,7 @@ export function verifyUnsub(token: string, secret: string): { uid: string; scope
 }
 /** Pref key an unsubscribe scope turns off. 'all' → master. */
 export function prefKeyForScope(scope: string): string | null {
-  return ({ all: 'email', messages: 'emailMessages', social: 'emailSocial', system: 'emailSystem', platform: 'emailSystem', content: 'emailContent' } as Record<string, string>)[scope] ?? null;
+  return ({ all: 'email', messages: 'emailMessages', social: 'emailSocial', system: 'emailSystem', platform: 'emailSystem', content: 'emailContent', plan: 'emailPlanDigest' } as Record<string, string>)[scope] ?? null;
 }
 
 // ── Templates ──────────────────────────────────────────────────────────────────

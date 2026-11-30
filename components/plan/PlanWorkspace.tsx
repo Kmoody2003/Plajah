@@ -18,6 +18,7 @@ import { TaskDrawer } from './TaskDrawer';
 import { PersonAvatar } from './PersonAvatar';
 import { ShareDialog, TaskTalk } from './Collab';
 import type { PlanSpace } from '../../services/plan/spaces';
+import type { PlanPrefs } from '../../services/plan/digest';
 
 type View = 'today' | 'list' | 'board' | 'calendar';
 export interface PlanWorkspaceProps {
@@ -49,6 +50,7 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
   const personalId = `u_${store.uid}`;
   const [spaceId, setSpaceId] = useState<string>(() => { try { return sessionStorage.getItem(`pjplan:space:${store.uid}`) || personalId; } catch { return personalId; } });
   const [sharing, setSharing] = useState(false);
+  const [cloudPrefs, setCloudPrefs] = useState<PlanPrefs | null>(null);
   const [view, setView] = useState<View>(() => (sessionStorage.getItem('pjplan:view') as View) || 'today');
   const [scope, setScope] = useState<string | null>(null);          // project id or null = everything
   const [openId, setOpenId] = useState<string | null>(null);
@@ -61,6 +63,13 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
   const today = new Date();
 
   useEffect(() => store.start(), [store]);
+  useEffect(() => { let live = true; store.prefs().then(p => { if (live) setCloudPrefs(p); }).catch(() => {}); return () => { live = false; }; }, [store]);
+  const changePrefs = (patch: Partial<PlanPrefs>) => {
+    if (!cloudPrefs) return;
+    const next = { ...cloudPrefs, ...patch };
+    setCloudPrefs(next);
+    store.savePrefs(patch).then(p => p && setCloudPrefs(p)).catch(() => { setCloudPrefs(cloudPrefs); showToast('That setting didn’t save. Try again when you’re online.'); });
+  };
   useEffect(() => { try { sessionStorage.setItem('pjplan:view', view); } catch { /* ignore */ } }, [view]);
   useEffect(() => { try { sessionStorage.setItem(`pjplan:space:${store.uid}`, spaceId); } catch { /* ignore */ } }, [spaceId, store.uid]);
   useEffect(() => { if (!spaces.some(s => s.id === spaceId)) setSpaceId(personalId); }, [spaces, spaceId, personalId]);
@@ -224,6 +233,24 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
             <div className="pl-settings">
               <label><input type="checkbox" id="plan-pref-sound" checked={prefs.sound} onChange={e => setPrefs(p => ({ ...p, sound: e.target.checked }))} /> Sounds</label>
               <label><input type="checkbox" id="plan-pref-party" checked={prefs.party} onChange={e => setPrefs(p => ({ ...p, party: e.target.checked }))} /> Celebrations</label>
+              {cloudPrefs && (
+                <>
+                  <label><input type="checkbox" id="plan-pref-assign" checked={cloudPrefs.assignAlerts} onChange={e => changePrefs({ assignAlerts: e.target.checked })} /> Tell me when I’m put on a task</label>
+                  <div className="pl-digest">
+                    <span>Daily digest</span>
+                    <select id="plan-pref-digest" aria-label="Daily digest" value={cloudPrefs.digest} onChange={e => changePrefs({ digest: e.target.value as PlanPrefs['digest'] })}>
+                      <option value="app">In Plajah</option>
+                      <option value="email">In Plajah + email</option>
+                      <option value="off">Off</option>
+                    </select>
+                    {cloudPrefs.digest !== 'off' && (
+                      <select id="plan-pref-hour" aria-label="Digest time" value={cloudPrefs.digestHour} onChange={e => changePrefs({ digestHour: Number(e.target.value) })}>
+                        {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{h === 0 ? '12am' : h < 12 ? `${h}am` : h === 12 ? '12pm' : `${h - 12}pm`}</option>)}
+                      </select>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </aside>

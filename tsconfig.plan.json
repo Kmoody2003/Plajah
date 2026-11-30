@@ -7,6 +7,7 @@
   },
   "include": [
     "services/plan/*.ts",
+    "routes/notifyEmail.ts",
     "components/plan/PlanView.tsx",
     "components/plan/PlanWorkspace.tsx",
     "components/plan/QuickAdd.tsx",

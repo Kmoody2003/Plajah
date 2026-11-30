@@ -56,7 +56,7 @@ export async function lookupAuthUser(uid: string): Promise<AuthUser | null> {
   } catch { return null; }
 }
 
-function unsubUrl(uid: string, scope: string): string {
+export function unsubUrl(uid: string, scope: string): string {
   return `${appUrl()}/api/notify/email/unsubscribe?t=${encodeURIComponent(signUnsub(uid, scope, unsubSecret()))}`;
 }
 

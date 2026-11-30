@@ -305,3 +305,76 @@ test('store: losing access drops shared docs, keeps personal ones', async () => 
   assert.ok(s.state.tasks.mytask0001);
   s.stop();
 });
+
+// ── phase 2: assignment alerts + daily digest ──
+import { buildDigest, digestDueNow, localNow, newlyAssigned, sanitizePrefs } from '../services/plan/digest';
+import { notifyAssigned, runPlanDigestCron, writePrefs, type PlanNotifyDeps } from '../services/plan/notifyServer';
+
+test('sync reports people newly put on a task (not the writer, not re-saves)', async () => {
+  const st = memStore();
+  const t = blankTask('kenne', { id: 'alerttask1', title: 'Call the venue', people: [{ name: 'Dana', uid: 'dana' }, { name: 'Kenne', uid: 'kenne' }] });
+  const r1 = await applyPlanOps('kenne', [{ kind: 'task', doc: t }], st, gfOrgs);
+  assert.deepEqual(r1.assigned, [{ toUid: 'dana', taskId: 'alerttask1', title: 'Call the venue' }]);
+  const r2 = await applyPlanOps('kenne', [{ kind: 'task', doc: { ...t, title: 'Call the venue today', updatedAt: t.updatedAt + 5 } }], st, gfOrgs);
+  assert.deepEqual(r2.assigned, []);
+  assert.deepEqual(newlyAssigned(null, { assigneeUids: ['x'], status: 'done' }, 'k'), []);
+});
+
+function notifyDeps(st: ReturnType<typeof memStore>) {
+  const bells: any[] = [], emails: string[] = [];
+  const deps: PlanNotifyDeps = { store: st, orgs: gfOrgs, bell: async (to, n) => { bells.push({ to, ...n }); }, email: async uid => { emails.push(uid); return true; } };
+  return { deps, bells, emails };
+}
+
+test('assignment alerts respect the person’s setting', async () => {
+  const st = memStore();
+  const { deps, bells } = notifyDeps(st);
+  await writePrefs('mo', { assignAlerts: false }, st);
+  const n = await notifyAssigned([{ toUid: 'dana', taskId: 't1', title: 'A' }, { toUid: 'dana', taskId: 't1', title: 'A' }, { toUid: 'mo', taskId: 't1', title: 'A' }], 'Kenne', deps);
+  assert.equal(n, 1);
+  assert.equal(bells[0].title, 'Kenne put you on a task');
+  assert.equal(bells[0].link, 'PLAN');
+});
+
+test('digest: due once a day at the local hour', () => {
+  const p = sanitizePrefs({ digest: 'app', digestHour: 7, timeZone: 'America/Detroit' });
+  const sixAm = new Date('2026-12-02T11:00:00Z'), eightAm = new Date('2026-12-02T13:00:00Z'); // Detroit = UTC-5
+  assert.equal(localNow(eightAm, 'America/Detroit').hour, 8);
+  assert.equal(digestDueNow(p, sixAm).due, false);
+  assert.deepEqual(digestDueNow(p, eightAm), { due: true, ymd: '2026-12-02' });
+  assert.equal(digestDueNow({ ...p, lastDigestYmd: '2026-12-02' }, eightAm).due, false);
+  assert.equal(digestDueNow({ ...p, digest: 'off' }, eightAm).due, false);
+  assert.equal(sanitizePrefs({ timeZone: 'Not/AZone', digestHour: 99 }).timeZone, 'America/Detroit');
+});
+
+test('digest content: today, new dates, new for you, thanks', () => {
+  const since = 1_000;
+  const tasks = [
+    blankTask('kenne', { id: 'd000000001', title: 'Print programs', dueDate: '2026-12-02', dueTime: '15:00' }),
+    blankTask('kenne', { id: 'd000000002', title: 'Old thing', dueDate: '2026-11-28' }),
+    blankTask('dana', { id: 'd000000003', title: 'Approve the form', spaceId: 'u_dana', assigneeUids: ['kenne'], createdAt: 5_000 }),
+    blankTask('kenne', { id: 'd000000004', title: 'Done one', status: 'done', doneAt: 9_000 }),
+    blankTask('dana', { id: 'd000000005', title: 'Not mine', spaceId: 'o:gf', dueDate: '2026-12-02' }),
+  ];
+  const d = buildDigest('kenne', tasks, '2026-12-02', since)!;
+  assert.equal(d.today, 1); assert.equal(d.overdue, 1); assert.equal(d.newlyAssigned, 1); assert.equal(d.finishedYesterday, 1);
+  assert.ok(d.lines.some(l => l.includes('Print programs (3pm)')));
+  assert.equal(d.title, 'Your plan today: 1 thing');
+  assert.equal(buildDigest('zed', tasks, '2026-12-02', since), null);
+});
+
+test('digest cron: bell for everyone due, email only when chosen, once per day', async () => {
+  const st = memStore();
+  const { deps, bells, emails } = notifyDeps(st);
+  await applyPlanOps('kenne', [{ kind: 'task', doc: blankTask('kenne', { id: 'crontask01', title: 'Choir slides', dueDate: '2026-12-02' }) }], st, gfOrgs);
+  await applyPlanOps('dana', [{ kind: 'task', doc: blankTask('dana', { id: 'crontask02', title: 'Cabins', dueDate: '2026-12-02', spaceId: 'u_dana' }) }], st, gfOrgs);
+  await writePrefs('kenne', { digest: 'email', digestHour: 7, timeZone: 'America/Detroit' }, st);
+  await writePrefs('dana', { digest: 'app', digestHour: 7, timeZone: 'America/Detroit' }, st);
+  await writePrefs('mo', { digest: 'off' }, st);
+  const at = new Date('2026-12-02T13:00:00Z');
+  const r = await runPlanDigestCron(deps, at);
+  assert.deepEqual({ sent: r.sent, emailed: r.emailed }, { sent: 2, emailed: 1 });
+  assert.deepEqual(emails, ['kenne']);
+  assert.equal(bells.find(b => b.to === 'dana').type, 'PLAN_DIGEST');
+  assert.equal((await runPlanDigestCron(deps, new Date('2026-12-02T15:00:00Z'))).sent, 0);   // already sent today
+});
