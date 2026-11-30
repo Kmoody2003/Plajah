@@ -11,7 +11,7 @@ import { card, fieldSm, btnGhost, label as labelCls } from '../finance/shared';
 export { card, field, fieldSm, btnPrimary, btnGhost, label, heading, Stat, Pill, Empty, Busy, printHtml } from '../finance/shared';
 
 // ── Context ────────────────────────────────────────────────────────────────────
-export type BooksTab = 'overview' | 'journal' | 'chart' | 'bank' | 'reports' | 'budgets' | 'close' | 'setup';
+export type BooksTab = 'overview' | 'journal' | 'chart' | 'bank' | 'reports' | 'budgets' | 'close' | 'setup' | 'production';
 export interface BooksApi {
   org: Organization; books: Books; ctx: BookCtx; uid: string;
   facts: { contributions: ChmsContribution[]; batches: ChmsBatch[]; restricted: boolean };

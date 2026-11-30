@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   costReport, lineFringe, lineSubtotal, sampleProduction, sampleSpend, spendImpact, topSheet, CONTINGENCY,
-  type BudgetLine, type FringeSet, type Production,
+  filmSpendEntry, spendFromJournals, commitmentsToSpend, FILM_GL_CHART,
+  type BudgetLine, type FringeSet, type Production, type FilmCommitment,
 } from '../services/film';
+import { DEFAULT_CHART, isBalanced, reversalOf } from '../services/acctPosting';
+import type { AcctJournal } from '../types';
 
 const sets: FringeSet[] = [{ id: 'f', name: 'f', parts: [{ name: 'FICA', pct: 7.65 }, { name: 'FUTA', pct: 0.6, capCents: 7_000_00 }] }];
 const line = (o: Partial<BudgetLine>): BudgetLine => ({ id: 'l', acct: '2700', desc: '', qty: 1, unit: 'flat', rateCents: 0, x: 1, phase: 'SHOOT', ...o });
@@ -91,5 +94,46 @@ describe('cost report', () => {
     assert.equal(big.overBudget, true);
     assert.equal(big.variance, -100_00);
     assert.equal(spendImpact(rep, '2400', 100_00).overBudget, false);
+  });
+});
+
+describe('ledger bridge (F2)', () => {
+  const sys = { orgId: 'org1', productionId: 'fp_1', costing: 'CAPITALIZE' as const };
+  const mk = (id: string, filmAcct: string, amountCents: number, extra: Partial<Parameters<typeof filmSpendEntry>[0]> = {}) =>
+    filmSpendEntry({ ...sys, id, date: '2026-09-18', filmAcct, phase: 'SHOOT', amountCents, creditAccountId: 'a_org1_1000', ...extra });
+  const asJournal = (d: ReturnType<typeof mk>, id: string): AcctJournal => ({ ...d, id, orgId: 'org1', status: 'POSTED', createdBy: 'u', createdAt: 1 });
+
+  it('spend entry is balanced, tagged and idempotent', () => {
+    const d = mk('s1', '2700', 1_234_56, { poId: 'PO-101', vendor: 'Camera house' });
+    assert.equal(isBalanced(d.lines), true);
+    assert.equal(d.key, 'film:fp_1:s1');
+    assert.equal(d.lines[0].accountId, 'a_org1_1400');
+    assert.equal(d.lines[0].debit, 1234.56);
+    assert.deepEqual([d.lines[0].projectId, d.lines[0].filmAcct, d.lines[0].filmPhase, d.lines[0].filmPoId], ['fp_1', '2700', 'SHOOT', 'PO-101']);
+    assert.equal(d.lines[1].filmAcct, undefined, 'the cash side carries no film account');
+    assert.equal(mk('s2', '2700', 100, { costing: 'EXPENSE' }).lines[0].accountId, 'a_org1_6200');
+    assert.throws(() => mk('s3', '27', 100));
+    assert.throws(() => mk('s4', '2700', 0));
+  });
+  it('journals → cost-report actuals; reversals and other productions net out', () => {
+    const j1 = asJournal(mk('s1', '2700', 50_000_00, { poId: 'PO-101' }), 'j1');
+    const j2 = asJournal(mk('s2', '2940', 9_000_00), 'j2');
+    const rev = asJournal(reversalOf(j2, '2026-09-19') as any, 'j3');
+    const other = asJournal(filmSpendEntry({ ...sys, productionId: 'fp_other', id: 'x', date: '2026-09-18', filmAcct: '2700', phase: 'SHOOT', amountCents: 7_00, creditAccountId: 'c' }), 'j4');
+    const spend = spendFromJournals([j1, j2, rev, other], 'fp_1');
+    assert.equal(spend.filter(s => s.acct === '2940').reduce((a, s) => a + s.amountCents, 0), 0);
+    assert.equal(spend.filter(s => s.acct === '2700').length, 1);
+    const pos: FilmCommitment[] = [{ id: 'c1', orgId: 'org1', productionId: 'fp_1', number: 'PO-101', acct: '2700', phase: 'SHOOT', vendor: 'Camera house', amountCents: 60_000_00, date: '2026-09-01', status: 'OPEN', createdBy: 'u', createdAt: 1 }];
+    const rep = costReport({ production: sampleProduction(), spend: [...spend, ...commitmentsToSpend(pos)] });
+    const cam = rep.rows.find(r => r.acct === '2700')!;
+    assert.equal(cam.actualToDate, 50_000_00);
+    assert.equal(cam.committed, 10_000_00);
+    assert.equal(rep.rows.find(r => r.acct === '2940')!.actualToDate, 0);
+    pos[0].status = 'CLOSED';
+    assert.equal(costReport({ production: sampleProduction(), spend: [...spend, ...commitmentsToSpend(pos)] }).rows.find(r => r.acct === '2700')!.committed, 0);
+  });
+  it('film GL codes never collide with the default org chart', () => {
+    const base = new Set(DEFAULT_CHART.map(a => a.code));
+    for (const a of FILM_GL_CHART) assert.equal(base.has(a.code), false, a.code);
   });
 });

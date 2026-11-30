@@ -223,6 +223,11 @@ In the app `SpendEntry` is derived from tagged journal lines + POs; in the lab i
 | F5 | Financing sources, incentive estimator (GA/CA/MI data with sources), waterfall + statements | gap and waterfall views |
 | F6 | Wrap checklist, audit ZIP, `FILM.*` Tela Grid formulas, budget import mapping | auditor package from a sample production |
 
+### Status
+- **F1 done** (d240d45d): pure engine, workspace, lab, tests.
+- **F2 done**: journal lines carry `filmAcct` / `filmPhase` / `filmPoId` (+ `projectId` = production); film GL accounts seeded next to the org chart (`services/film/posting.ts` `FILM_GL_CHART`); `filmSpendEntry` posts through `acctService.postJournal` (period locks, idempotent `film:<production>:<id>` keys); the cost report reads actuals from the org's journals (`spendFromJournals`, reversals net out). New ops collections `filmProductions`, `filmCommitments` (POs), `filmSnapshots` (frozen weeks) with rules in `firestore.ops.rules`. **Production** tab in the Elevate Books hub: start a production (blank chart or example budget, capitalise vs expense), edit and lock the budget, post spend with "Paid from" (cash, Accounts Payable, Petty Cash Floats), POs, contingency draws, ETC, freeze week + week-over-week movement, view-only for VIEW_ACCOUNTING. Lab "Ledger mode" drives the same actions against an in-memory ledger.
+- F2 not yet: tab is shown to every Books user (Film plan gating belongs to the pricing work); rules not deployed or emulator-tested; not tried in the signed-in app.
+
 ## 10. Open questions for the owner
 
 1. **Production = its own org, or a project inside an existing org?** Recommendation: allow both; a production company org can hold several productions (projectId), and a one-off film can be its own org.

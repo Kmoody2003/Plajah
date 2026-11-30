@@ -16,6 +16,19 @@ export interface FilmBooksState {
   etc: Record<string, number>;
   period: { from: string; to: string };
 }
+/** Host hooks. Without them (the lab) everything edits `state` in memory; with them (Elevate Books) spend
+ *  posts to the ledger, POs save as commitments and weeks can be frozen. */
+export interface FilmBooksActions {
+  postSpend?: (e: { date: string; acct: string; phase: Phase; amountCents: number; vendor?: string; poId?: string; payFrom: string }) => Promise<void>;
+  addPO?: (e: { date: string; acct: string; phase: Phase; amountCents: number; vendor?: string; number: string }) => Promise<void>;
+  closePO?: (number: string) => Promise<void>;
+  /** "Paid from" choices for spend (bank/cash, Accounts Payable, Petty Cash Floats). */
+  payFrom?: { id: string; label: string }[];
+  freezeWeek?: (weekEnding: string, rep: CostReport) => Promise<void>;
+  snapshots?: { weekEnding: string; totals: { revised: number; costToDate: number; efc: number; variance: number } }[];
+  /** VIEW_ACCOUNTING: nothing editable. */
+  readOnly?: boolean;
+}
 type Tab = 'top' | 'budget' | 'cost' | 'spend';
 const TABS: { id: Tab; label: string }[] = [{ id: 'top', label: 'Top sheet' }, { id: 'budget', label: 'Budget' }, { id: 'cost', label: 'Cost report' }, { id: 'spend', label: 'Spend' }];
 const UNITS: Unit[] = ['day', 'week', 'month', 'hour', 'flat', 'allow'];
@@ -35,7 +48,7 @@ function useCompact(ref: React.RefObject<HTMLElement | null>, at = 720) {
   return compact;
 }
 
-export default function FilmBooks({ state, onChange, initialTab = 'top' }: { state: FilmBooksState; onChange: (next: FilmBooksState) => void; initialTab?: Tab }) {
+export default function FilmBooks({ state, onChange, initialTab = 'top', actions, headerRight }: { state: FilmBooksState; onChange: (next: FilmBooksState) => void; initialTab?: Tab; actions?: FilmBooksActions; headerRight?: React.ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
   const compact = useCompact(root);
   const [tab, setTab] = useState<Tab>(initialTab);
@@ -53,16 +66,20 @@ export default function FilmBooks({ state, onChange, initialTab = 'top' }: { sta
         </div>
         <div className="fb-spacer" />
         {rep.warnings.length > 0 && <span className="fb-chip warn" title={rep.warnings.join('\n')}>{rep.warnings.length} to review</span>}
+        {actions?.readOnly && <span className="fb-chip">View only</span>}
         <span className="fb-chip">Preview</span>
+        {headerRight}
       </div>
       <div className="fb-tabs" role="tablist">
         {TABS.map(t => <button key={t.id} role="tab" className="fb-tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>)}
       </div>
       <div className="fb-body">
-        {tab === 'top' && <TopSheetView p={p} top={top} rep={rep} compact={compact} onProduction={setProduction} />}
-        {tab === 'budget' && <BudgetView p={p} compact={compact} onProduction={setProduction} />}
-        {tab === 'cost' && <CostReportView state={state} rep={rep} compact={compact} onChange={onChange} />}
-        {tab === 'spend' && <SpendView state={state} rep={rep} onChange={onChange} />}
+        {tab === 'cost' && <CostReportView state={state} rep={rep} compact={compact} onChange={onChange} actions={actions} />}
+        <fieldset disabled={!!actions?.readOnly} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+          {tab === 'top' && <TopSheetView p={p} top={top} rep={rep} compact={compact} onProduction={setProduction} />}
+          {tab === 'budget' && <BudgetView p={p} compact={compact} onProduction={setProduction} />}
+          {tab === 'spend' && <SpendView state={state} rep={rep} onChange={onChange} actions={actions} />}
+        </fieldset>
       </div>
     </div>
   );
@@ -236,8 +253,23 @@ function PhaseSelect({ v, on }: { v: Phase; on: (p: Phase) => void }) {
 }
 
 // ── Cost report ────────────────────────────────────────────────────────────────
-function CostReportView({ state, rep, compact, onChange }: { state: FilmBooksState; rep: CostReport; compact: boolean; onChange: (s: FilmBooksState) => void }) {
+function CostReportView({ state, rep, compact, onChange, actions }: { state: FilmBooksState; rep: CostReport; compact: boolean; onChange: (s: FilmBooksState) => void; actions?: FilmBooksActions }) {
   const [openSeries, setOpenSeries] = useState<Series | 'FEE' | null>(null);
+  const [freezing, setFreezing] = useState(false);
+  const snaps = actions?.snapshots || [];
+  const last = [...snaps].filter(s => s.weekEnding < state.period.to).pop();
+  const frozenNow = snaps.some(s => s.weekEnding === state.period.to);
+  const freeze = async () => { if (!actions?.freezeWeek) return; setFreezing(true); try { await actions.freezeWeek(state.period.to, rep); } finally { setFreezing(false); } };
+  const movement = last && (
+    <span className="dim" style={{ fontSize: 12 }}>
+      vs week ending {last.weekEnding}: est. final cost {rep.negativeCost.efc - last.totals.efc >= 0 ? '+' : '−'}{$(Math.abs(rep.negativeCost.efc - last.totals.efc))}, cost to date +{$(Math.max(0, rep.negativeCost.costToDate - last.totals.costToDate))}
+    </span>
+  );
+  const freezeBtn = actions?.freezeWeek && !actions.readOnly && (
+    <button className="fb-btn" disabled={freezing} onClick={freeze} title="Save this cost report as the record for the week ending on the period's last day">
+      {freezing ? 'Saving…' : frozenNow ? `Re-freeze week ending ${state.period.to}` : `Freeze week ending ${state.period.to}`}
+    </button>
+  );
   const setEtc = (acct: string, raw: string) => {
     const etc = { ...state.etc };
     if (raw.trim() === '') delete etc[acct]; else etc[acct] = toCents(raw);
@@ -246,7 +278,7 @@ function CostReportView({ state, rep, compact, onChange }: { state: FilmBooksSta
   const etcInput = (r: CostReportRow) => (
     <input key={`${r.acct}:${r.etcAuto ? 'a' : r.etc}`} className={`fb-in num ${r.etcAuto ? 'auto' : ''}`} style={{ width: compact ? '100%' : 96 }} placeholder={(r.etc / 100).toFixed(0)}
       defaultValue={r.etcAuto ? '' : (r.etc / 100).toString()} title={r.etcAuto ? 'Auto: budget left. Type to set your own; clear to go back to auto.' : 'Set by you. Clear to go back to auto.'}
-      onBlur={e => setEtc(r.acct, e.target.value)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} aria-label={`Estimate to complete ${r.acct}`} />
+      disabled={!!actions?.readOnly} onBlur={e => setEtc(r.acct, e.target.value)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} aria-label={`Estimate to complete ${r.acct}`} />
   );
   const varCls = (v: number) => (v < 0 ? 'over' : '');
   const groups: { id: Series | 'FEE'; label: string; rows: CostReportRow[]; tot: Omit<CostReportRow, 'acct' | 'name' | 'series' | 'etcAuto'> }[] = [
@@ -260,6 +292,8 @@ function CostReportView({ state, rep, compact, onChange }: { state: FilmBooksSta
       <input className="fb-in" type="date" style={{ width: 150 }} value={state.period.from} onChange={e => onChange({ ...state, period: { ...state.period, from: e.target.value } })} aria-label="Period from" />
       <span className="faint">to</span>
       <input className="fb-in" type="date" style={{ width: 150 }} value={state.period.to} onChange={e => onChange({ ...state, period: { ...state.period, to: e.target.value } })} aria-label="Period to" />
+      <div className="fb-spacer" />
+      {movement}{freezeBtn}
     </div>
   );
   const warn = rep.warnings.length > 0 && <div className="fb-warn">{rep.warnings.map((w, i) => <span key={i}>⚠ {w}</span>)}</div>;
@@ -290,6 +324,7 @@ function CostReportView({ state, rep, compact, onChange }: { state: FilmBooksSta
     return (
       <>
         {warn}
+        {(movement || freezeBtn) && <div className="fb-row" style={{ marginBottom: 10, flexWrap: 'wrap' }}>{movement}{freezeBtn}</div>}
         <div className="fb-card fb-sc" style={{ marginBottom: 10 }}>
           <div className="top"><h3>Total negative cost</h3><span className={`num ${varCls(n.variance)}`}>{n.variance < 0 ? `${$(-n.variance)} over` : `${$(n.variance)} under`}</span></div>
           <div className="grid"><div><div className="k">Budget</div><div className="v">{$(n.revised)}</div></div><div><div className="k">Cost to date</div><div className="v">{$(n.costToDate)}</div></div><div><div className="k">EFC</div><div className="v">{$(n.efc)}</div></div></div>
@@ -355,8 +390,12 @@ function Bar({ r }: { r: { revised: number; actualToDate: number; costToDate: nu
 }
 
 // ── Spend ──────────────────────────────────────────────────────────────────────
-function SpendView({ state, rep, onChange }: { state: FilmBooksState; rep: CostReport; onChange: (s: FilmBooksState) => void }) {
+function SpendView({ state, rep, onChange, actions }: { state: FilmBooksState; rep: CostReport; onChange: (s: FilmBooksState) => void; actions?: FilmBooksActions }) {
   const p = state.production;
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [payFrom, setPayFrom] = useState(actions?.payFrom?.[0]?.id || '');
+  useEffect(() => { if (!payFrom && actions?.payFrom?.[0]) setPayFrom(actions.payFrom[0].id); }, [actions?.payFrom, payFrom]);
   const [kind, setKind] = useState<'ACTUAL' | 'PO'>('ACTUAL');
   const [acct, setAcct] = useState('2400');
   const [phase, setPhase] = useState<Phase>('SHOOT');
@@ -367,13 +406,26 @@ function SpendView({ state, rep, onChange }: { state: FilmBooksState; rep: CostR
   const cents = toCents(amount);
   const impact = cents > 0 ? spendImpact(rep, acct, kind === 'ACTUAL' && poId ? Math.max(0, cents - (rep.openPOs.find(o => o.id === poId)?.open || 0)) : cents) : null;
   const posOnAcct = rep.openPOs.filter(o => o.acct === acct);
+  const nextPo = `PO-${100 + state.spend.filter(s => s.kind === 'PO').length + 1}`;
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true); setErr('');
+    try { await fn(); setAmount(''); setVendor(''); setPoId(''); } catch (e: any) { setErr(e?.message || 'Could not save.'); } finally { setBusy(false); }
+  };
   const post = () => {
-    if (cents <= 0) return;
-    const id = kind === 'PO' ? `PO-${100 + state.spend.filter(s => s.kind === 'PO').length + 1}` : rid('sp');
-    onChange({ ...state, spend: [...state.spend, { id, date, acct, phase, amountCents: cents, kind, vendor: vendor || undefined, poId: kind === 'ACTUAL' && poId ? poId : undefined }] });
+    if (cents <= 0 || busy) return;
+    const base = { date, acct, phase, amountCents: cents, vendor: vendor.trim() || undefined };
+    if (actions && kind === 'PO' && actions.addPO) return void run(() => actions.addPO!({ ...base, number: nextPo }));
+    if (actions && kind === 'ACTUAL' && actions.postSpend) {
+      if (!payFrom) { setErr('Choose what paid for it.'); return; }
+      return void run(() => actions.postSpend!({ ...base, poId: poId || undefined, payFrom }));
+    }
+    const id = kind === 'PO' ? nextPo : rid('sp');
+    onChange({ ...state, spend: [...state.spend, { id, ...base, kind, poId: kind === 'ACTUAL' && poId ? poId : undefined }] });
     setAmount(''); setVendor(''); setPoId('');
   };
-  const closePO = (id: string) => onChange({ ...state, spend: state.spend.map(s => (s.id === id ? { ...s, poClosed: true } : s)) });
+  const closePO = (id: string) => (actions?.closePO
+    ? void run(() => actions.closePO!(id))
+    : onChange({ ...state, spend: state.spend.map(s => (s.id === id ? { ...s, poClosed: true } : s)) }));
   const [tAmt, setTAmt] = useState('');
   const [tTo, setTTo] = useState('2300');
   const cont = rep.rows.find(r => r.acct === CONTINGENCY);
@@ -402,6 +454,11 @@ function SpendView({ state, rep, onChange }: { state: FilmBooksState; rep: CostR
             <label>Phase<PhaseSelect v={phase} on={setPhase} /></label>
             <label>Vendor<input className="fb-in" value={vendor} onChange={e => setVendor(e.target.value)} placeholder="Who is paid" /></label>
             <label>Amount<input className="fb-in num" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} placeholder="0.00" onKeyDown={e => { if (e.key === 'Enter') post(); }} /></label>
+            {kind === 'ACTUAL' && actions?.payFrom && (
+              <label className="full">Paid from
+                <select className="fb-in" value={payFrom} onChange={e => setPayFrom(e.target.value)}>{actions.payFrom.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}</select>
+              </label>
+            )}
             {kind === 'ACTUAL' && posOnAcct.length > 0 && (
               <label className="full">Apply to purchase order
                 <select className="fb-in" value={poId} onChange={e => setPoId(e.target.value)}>
@@ -419,10 +476,13 @@ function SpendView({ state, rep, onChange }: { state: FilmBooksState; rep: CostR
             </div>
           )}
           <div className="fb-row" style={{ marginTop: 12 }}>
+            {err &&<span className="over" style={{ fontSize: 12 }}>{err}</span>}
             <div className="fb-spacer" />
-            <button className="fb-btn cta" disabled={cents <= 0} onClick={post}>{kind === 'PO' ? 'Add purchase order' : 'Post spend'}</button>
+            <button className="fb-btn cta" disabled={cents <= 0 || busy} onClick={post}>{busy ? 'Saving…' : kind === 'PO' ? `Add ${nextPo}` : actions?.postSpend ? 'Post to the books' : 'Post spend'}</button>
           </div>
-          <p className="fb-note">The lab posts straight to the cost report. In the app this goes through department-head and line-producer approval, then posts to the org's Elevate Books. Plajah never holds the money; you pay the vendor directly.</p>
+          <p className="fb-note">{actions?.postSpend
+            ? "Posts a journal entry to your organization's Books, tagged to this production and account. Purchase orders only count as committed; they are not ledger entries. Plajah never holds the money; you pay the vendor directly."
+            : "The lab posts straight to the cost report. In the app this posts to the org's Elevate Books (department-head and line-producer approval come in a later slice). Plajah never holds the money; you pay the vendor directly."}</p>
         </div>
         <div className="fb-card fb-pad">
           <h3 style={{ fontSize: 15, marginBottom: 8 }}>Draw on contingency</h3>

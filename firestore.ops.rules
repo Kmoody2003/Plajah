@@ -536,6 +536,25 @@ service cloud.firestore {
       allow create, update: if acctWrite(request.resource.data.orgId);
       allow delete: if false;
     }
+    // Film Production Books (services/film/store.ts): productions + budgets, purchase-order commitments, frozen weekly
+    // cost reports. Same people as the org's Books; spend itself posts to acctJournals. Never deleted (wrap = status).
+    match /filmProductions/{id} {
+      allow read: if acctRead(resource.data.orgId);
+      allow create: if acctWrite(request.resource.data.orgId) && request.resource.data.createdBy == request.auth.uid;
+      allow update: if acctWrite(resource.data.orgId) && request.resource.data.orgId == resource.data.orgId && request.resource.data.createdBy == resource.data.createdBy;
+      allow delete: if false;
+    }
+    match /filmCommitments/{id} {
+      allow read: if acctRead(resource.data.orgId);
+      allow create: if acctWrite(request.resource.data.orgId);
+      allow update: if acctWrite(resource.data.orgId) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt', 'memo']);
+      allow delete: if false;
+    }
+    match /filmSnapshots/{id} {
+      allow read: if acctRead(resource.data.orgId);
+      allow create, update: if acctWrite(request.resource.data.orgId) && (resource == null || resource.data.orgId == request.resource.data.orgId);
+      allow delete: if false;
+    }
     // Budget Pulse alerts: created by the server sweep (admin token) or finance clients; readers may only acknowledge/snooze.
     // Department heads read the alerts addressed to them via audienceUids (denormalised at creation).
     match /acctAlerts/{id} {
