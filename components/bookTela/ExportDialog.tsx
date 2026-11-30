@@ -9,6 +9,7 @@ import { loadUpgrade } from '../../services/bookTela/upgradeStore';
 import { Card, Choice, FindingList, Toggle, btnGhost, btnPrimary, hintCls } from '../bookSubmit/ui';
 import { FidelityBadge, FidelityReport } from './FidelityBadge';
 import { browserFontLoader, browserResolver, ebGaramondForEpub } from './browserFonts';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 export interface ExportSource { doc: TelaDoc; enhancements: EnhancementInstance[]; versionId?: string }
 interface Props {
@@ -46,7 +47,7 @@ export default function ExportDialog({ book, source, rights, onClose }: Props) {
       const u = await loadUpgrade(book.id);
       let doc: TelaDoc | undefined;
       if (u && !u.revertedAt) { try { const { loadTelaDoc } = await import('../../services/telaStore'); doc = (await loadTelaDoc(u.docId)) ?? undefined; } catch { /* no doc on this device */ } }
-      if (alive) setWork({ doc, enhancements: u && !u.revertedAt ? u.enhancements : [], note: u && !u.revertedAt && !doc ? 'The Tela edition is not on this device, so this export uses the plain chapters (no extras).' : undefined });
+      if (alive) setWork({ doc, enhancements: u && !u.revertedAt ? u.enhancements : [], note: u && !u.revertedAt && !doc ? `The ${TELA_BRAND} edition is not on this device, so this export uses the plain chapters (no extras).` : undefined });
     })();
     return () => { alive = false; };
   }, [book.id, source]);

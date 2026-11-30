@@ -20,6 +20,7 @@ import { GENRE_PRESETS } from '../melos/beats/genrePresets';
 import { BASSLINES } from '../melos/beats/bassLines';
 import type { TelaMotionTemplateSpec } from '../../types';
 import { amboPresetItems } from './amboItems';
+import { TELA_BRAND } from '../tela/telaBrand';
 
 export type LibrarySourceId = 'personal' | 'org' | 'business' | 'presets' | 'mine' | 'community' | 'stock';
 export type LibraryKind = 'fx' | 'shader' | 'gen' | 'look' | 'trans' | 'template' | 'motion' | 'groove' | 'bassline' | 'media';
@@ -95,7 +96,7 @@ export function presetShelf(): LibraryItem[] {
   }
 
   for (const t of TELA_TEMPLATE_GALLERY as any[])
-    out.push({ id: 'tela:' + t.id, name: t.name, source: 'presets', kind: 'template', category: t.collection || 'template', author: t.group || 'Tela', typeLabel: String(t.collection || 'TEMPLATE').toUpperCase(), preview: { mode: 'tela', telaTemplateId: t.id } });
+    out.push({ id: 'tela:' + t.id, name: t.name, source: 'presets', kind: 'template', category: t.collection || 'template', author: t.group || TELA_BRAND, typeLabel: String(t.collection || 'TEMPLATE').toUpperCase(), preview: { mode: 'tela', telaTemplateId: t.id } });
 
   for (const g of GENRE_PRESETS as any[])
     out.push({ id: 'groove:' + g.id, name: g.name, source: 'presets', kind: 'groove', category: g.genre, author: 'Plajah', typeLabel: 'GROOVE · ' + g.bpm + 'BPM', preview: { mode: 'groove', pattern: g.make(), bpm: g.bpm } });

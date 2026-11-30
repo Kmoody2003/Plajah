@@ -273,7 +273,7 @@ export const HqFilesTab: React.FC<{
         )
       : undefined;
     return {
-      title: asset.name.replace(/\s*\((Original Source|Original Document|Interactive Tela Document|Teacher Answer Key)\)\s*$/i, ''),
+      title: asset.name.replace(/\s*\((Original Source|Original Document|Interactive \w+ Document|Teacher Answer Key)\)\s*$/i, ''),
       telaDocId,
       originalUrl: originalAsset?.sourceUrl || asset.sourceUrl || (asset as any).downloadUrl,
       originalText: originalAsset?.rawContentText || asset.rawContentText,
@@ -343,7 +343,7 @@ export const HqFilesTab: React.FC<{
                 [
                   ['ALL', 'All Variants'],
                   ['ORIGINAL_SOURCE', 'Original Docs'],
-                  ['TELA_DOCUMENT', 'Tela Documents'],
+                  ['TELA_DOCUMENT', `${TELA_BRAND} Documents`],
                   ...(allowAnswerKeyAccess ? ([['ANSWER_KEY', 'Answer Keys (Teachers & Admins)']] as const) : []),
                 ] as const
               ).map(([vId, vLabel]) => (

@@ -98,7 +98,7 @@ export const AssignToClassModal: React.FC<AssignToClassModalProps> = ({
     DEFAULT_LIVING_TEMPLATE_ID || unit.livingTemplateId || getDefaultLivingTemplateForUnit(unit.kind, unit.title).id
   );
   const [instructions, setInstructions] = useState<string>(
-    'Complete this interactive Tela worksheet on your Student Desk. Review the Frame 1 passage and attached Sacred Library primary sources, answer each question, and click Turn In to auto-grade and update your Mastery Graph.'
+    `Complete this interactive ${TELA_BRAND} worksheet on your Student Desk. Review the Frame 1 passage and attached Sacred Library primary sources, answer each question, and click Turn In to auto-grade and update your Mastery Graph.`
   );
   const [allowSacredLibrary, setAllowSacredLibrary] = useState(true);
   const [allowSelfCheck, setAllowSelfCheck] = useState(true);

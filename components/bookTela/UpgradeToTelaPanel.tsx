@@ -143,14 +143,14 @@ export default function UpgradeToTelaPanel({ book, album, onChaptersChanged, onO
     const r = await syncFromTela(book, upgrade);
     if (!r) throw new Error(`The ${TELA_BRAND} document is not on this device.`);
     onChaptersChanged?.(r.chapters);
-    setMsg({ tone: 'ok', text: r.warnings.length ? `Text synced. Note: ${r.warnings[0]}` : 'Text from the Tela edition is now in your book.' });
+    setMsg({ tone: 'ok', text: r.warnings.length ? `Text synced. Note: ${r.warnings[0]}` : `Text from the ${TELA_BRAND} edition is now in your book.` });
   });
   const doPublish = () => run('publish', async () => {
     if (!upgrade || !album) throw new Error(`Publish the book to Lorea first, then publish its ${TELA_BRAND} edition.`);
     const r = await publishBookTela(album, book, upgrade, 'Published from the editor', released.count ? publishUpdate : null);
     if (!r.ok) throw new Error(r.error || 'Publish failed.');
     setUpgrade({ ...upgrade, publishedVersionId: r.versionId });
-    setMsg({ tone: 'ok', text: !released.count ? 'Published. Readers and buyers now see the Tela edition.'
+    setMsg({ tone: 'ok', text: !released.count ? `Published. Readers and buyers now see the ${TELA_BRAND} edition.`
       : publishUpdate.kind === 'NEW_EDITION' ? (publishUpdate.upgrade === 'PAID' ? 'New edition published. New buyers get it; current owners can upgrade.' : 'New edition published. Every owner gets it free.')
       : 'Update published. Every owner of this edition gets it automatically and can switch back to an earlier version.' });
     setPublishUpdate({ kind: 'MINOR' });

@@ -246,7 +246,7 @@ export const STARTERS: Array<{
       {
         senderName: 'Deaconess Hannah Okafor',
         senderRole: 'CATECHIST',
-        text: 'Excited for Baptismal Sunday! Please complete your testimony reflection in Tela or upload your paper spiritual-gifts worksheet here.',
+        text: `Excited for Baptismal Sunday! Please complete your testimony reflection in ${TELA_BRAND} or upload your paper spiritual-gifts worksheet here.`,
       },
     ],
     weeks: [

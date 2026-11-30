@@ -214,7 +214,7 @@ const SIX_CLOSED_GAPS = [
     summary:
       'Collect verified signatures alongside 30-second voice or video testimonies, pledged volunteer hours, and SeedRaiser sponsor matching grant milestones.',
     plajahExclusive:
-      '1-click export to Plajah Tela Studio generates a typeset, print-ready bound PDF dossier with QR testimony links.',
+      `1-click export to Plajah ${TELA_BRAND} Studio generates a typeset, print-ready bound PDF dossier with QR testimony links.`,
   },
   {
     code: '05',
@@ -259,7 +259,7 @@ const STACK_CONSOLIDATION_ROWS = [
   {
     category: 'Petitions, Pledges & Advocacy Dossiers',
     legacyTools: 'ActionNetwork / Change.org / InDesign ($100–$400/mo)',
-    plajahElevate: '30s Voice/Video Covenants + SeedRaiser Match + Tela PDF Dossier',
+    plajahElevate: `30s Voice/Video Covenants + SeedRaiser Match + ${TELA_BRAND} PDF Dossier`,
   },
   {
     category: 'Donations, Tithes & Campaign Contributions',
@@ -338,7 +338,7 @@ export const ElevateOneSheetModal: React.FC<ElevateOneSheetModalProps> = ({
       '1. Multi-Shift Scheduling & Automatic Waitlists: Role-based shift slots, automatic waitlist promotion, and QR / geofence check-in.',
       '2. Verified Service Records: every check-in is recorded — hours, roles and history — on the volunteer’s service record and in your ChMS.',
       '3. Distributed Chapter & Watch Party Hosting: Vetted members host neighborhood watch parties or salons with an official Community Screening License (Reello Live + Cinema Film + synced Stage mobile slides).',
-      '4. Petitions, Covenants & Open Letters with 30s Voice/Video Testimonies: Milestone sponsor matching grants (SeedRaiser) + 1-click print-ready bound PDF dossiers via Tela Studio.',
+      `4. Petitions, Covenants & Open Letters with 30s Voice/Video Testimonies: Milestone sponsor matching grants (SeedRaiser) + 1-click print-ready bound PDF dossiers via ${TELA_BRAND} Studio.`,
       '5. No-SMS Native Reminder Cadence + ARIA Loop: 72h Prep Brief, 24h 1-Tap Confirm, and 1h Doors Pass via Push, Post Man HTML Email & .ICS, followed by ARIA social/newsletter repurposing.',
       '6. Verified Impact Passports + CRM Bridge: Portable verified volunteer transcripts + 2-way CSV/webhook sync with Planning Center, Servant Keeper, Breeze, NGP VAN, EveryAction & Salesforce.',
       '',

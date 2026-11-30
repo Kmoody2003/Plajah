@@ -126,6 +126,7 @@ function toRgb(data: Uint8ClampedArray): Uint8Array {
 
 export { parsePath, translatePath } from './paths';
 import { parsePath } from './paths';
+import { TELA_BRAND } from '../tela/telaBrand';
 
 // ── Writer ──────────────────────────────────────────────────────────────────
 
@@ -143,8 +144,8 @@ export async function buildPressPdf(o: PressPdfOptions): Promise<PressPdfResult>
   const pdf = await PDFDocument.create();
   pdf.setTitle(o.title || 'Untitled');
   if (o.author) pdf.setAuthor(o.author);
-  pdf.setCreator('Plajah Tela');
-  pdf.setProducer('Plajah Tela print engine');
+  pdf.setCreator(`Plajah ${TELA_BRAND}`);
+  pdf.setProducer(`Plajah ${TELA_BRAND} print engine`);
   pdf.setCreationDate(now);
   pdf.setModificationDate(now);
 
@@ -389,7 +390,7 @@ export async function buildPressPdf(o: PressPdfOptions): Promise<PressPdfResult>
  */
 export async function buildPanelPdf(title: string, panels: Array<{ label: string; widthIn: number; heightIn: number; raster: { width: number; height: number; data: Uint8ClampedArray } }>): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
-  pdf.setTitle(title); pdf.setCreator('Plajah Tela'); pdf.setProducer('Plajah Tela print engine');
+  pdf.setTitle(title); pdf.setCreator(`Plajah ${TELA_BRAND}`); pdf.setProducer(`Plajah ${TELA_BRAND} print engine`);
   pdf.setSubject(panels.map(p => `${p.label} ${p.widthIn.toFixed(2)}×${p.heightIn.toFixed(2)} in`).join('; '));
   for (const p of panels) {
     const img = pdf.context.register(pdf.context.flateStream(toRgb(flattenOnWhite(p.raster.data)), { Type: 'XObject', Subtype: 'Image', Width: p.raster.width, Height: p.raster.height, ColorSpace: 'DeviceRGB', BitsPerComponent: 8 }));

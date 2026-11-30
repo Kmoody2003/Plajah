@@ -248,8 +248,8 @@ const ChurchEducation: React.FC<{
       {
         senderName: target.leadInstructor || `${church.name} Catechist`,
         senderRole: 'INSTRUCTOR',
-        text: `Published interactive Tela unit "${unit.title}" (${unit.questions.length} auto-graded questions, ${unit.masterySkills.length} Mastery skills) from ${unit.sourceLabel}.`,
-        attachmentLabel: `Interactive Tela: ${unit.title}`,
+        text: `Published interactive ${TELA_BRAND} unit "${unit.title}" (${unit.questions.length} auto-graded questions, ${unit.masterySkills.length} Mastery skills) from ${unit.sourceLabel}.`,
+        attachmentLabel: `Interactive ${TELA_BRAND}: ${unit.title}`,
       }
     );
     await saveProgram(updated);

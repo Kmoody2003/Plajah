@@ -49,7 +49,7 @@ const ROWS: Row[] = [
   ] },
   { medium: 'Books', apps: [
     { name: 'Lorea', kind: 'Home', desc: 'Read & publish novels, comics, manga.', icon: BookOpen, color: '#FF9E2C' },
-    { name: 'Tela', kind: 'Studio', desc: 'The living document canvas — write & design.', icon: PenTool, color: '#22D3AA' },
+    { name: TELA_BRAND, kind: 'Studio', desc: 'The living document canvas — write & design.', icon: PenTool, color: '#22D3AA' },
   ] },
   { medium: 'Learn', apps: [
     { name: 'Academia', kind: 'Home', desc: 'Classrooms, courses & a learner record.', icon: GraduationCap, color: '#3FB98E' },

@@ -69,13 +69,13 @@ async function startRuntime(): Promise<string | null> {
   try {
     if (isWindowsApp()) {
       const r = await ensureNativeTela3d();
-      return r.success ? null : r.error || 'The desktop app could not start Tela 3D';
+      return r.success ? null : r.error || `The desktop app could not start ${TELA_BRAND} 3D`;
     }
     const res = await fetch('/api/local-ai/tela3d/ensure', { method: 'POST' });
     const r = await res.json().catch(() => ({}));
-    return r?.success ? null : r?.error || 'Tela 3D needs the Plajah desktop app on a PC with an NVIDIA GPU';
+    return r?.success ? null : r?.error || `${TELA_BRAND} 3D needs the Plajah desktop app on a PC with an NVIDIA GPU`;
   } catch {
-    return 'Tela 3D needs the Plajah desktop app on a PC with an NVIDIA GPU';
+    return `${TELA_BRAND} 3D needs the Plajah desktop app on a PC with an NVIDIA GPU`;
   }
 }
 

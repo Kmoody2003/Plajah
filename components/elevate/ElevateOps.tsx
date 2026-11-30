@@ -76,11 +76,11 @@ const SECTION_SUB: Partial<Record<SectionKey, string>> = {
   events: 'Ticketing, RSVPs and check-in — built in.',
   prayer: 'Moderate requests, mark answered, keep private ones private.',
   team: 'Staff, volunteers and roles — grant access to the tools each needs.',
-  education: 'Christian Education, Academia Teacher Dashboard, Google Forms/Docs & PDF → Interactive Tela & Mastery.',
-  tela_ops: 'Facilities & Room Floorplan Tela, Multi-Week Matrix & Blockouts, Child Ratios & Paging, Automated Workflows, Camp Logistics & Non-Cash IRS Receipts.',
+  education: `Christian Education, Academia Teacher Dashboard, Google Forms/Docs & PDF → Interactive ${TELA_BRAND} & Mastery.`,
+  tela_ops: `Facilities & Room Floorplan ${TELA_BRAND}, Multi-Week Matrix & Blockouts, Child Ratios & Paging, Automated Workflows, Camp Logistics & Non-Cash IRS Receipts.`,
   grants: 'Find federal grants that fit, then let Aria fill in your applications — and learn the process in Grant School.',
   calendar: 'Centralized Organization Calendar built on Postman — detects cross-department timing conflicts and ranks weighted substitutes.',
-  content_hq: 'Organization Asset Management — manage Christian Education assignments, Original Docs, Interactive Tela Documents, Answer Keys, and department uploads.',
+  content_hq: `Organization Asset Management — manage Christian Education assignments, Original Docs, Interactive ${TELA_BRAND} Documents, Answer Keys, and department uploads.`,
 };
 const field = 'w-full bg-black/40 border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#FF8C00]/60 transition-all placeholder:text-white/25';
 
@@ -407,9 +407,9 @@ const ElevateOps: React.FC<Props> = ({ org: initialOrg, isOwner, onClose, onOrgC
                       <div className="flex flex-wrap gap-2">
                         {quick('Content HQ · Assets', HardDrive, 'content_hq')}
                         {quick('Page & Hero Identity', Palette, 'identity')}
-                        {quick('Facilities, Matrix & Tela Ops', Calendar, 'tela_ops')}
+                        {quick(`Facilities, Matrix & ${TELA_BRAND} Ops`, Calendar, 'tela_ops')}
                         {quick('Social & Feeds', MessagesSquare, 'social')}
-                        {quick('Christian Ed & Tela', GraduationCap, 'education')}
+                        {quick(`Christian Ed & ${TELA_BRAND}`, GraduationCap, 'education')}
                         {quick('Serve & shifts', Sparkles, 'mobilize')}
                         {quick('Broadcast', Send, 'messages')}
                         {quick('Import people', Upload, 'people')}

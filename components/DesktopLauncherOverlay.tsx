@@ -266,7 +266,7 @@ export const DesktopLauncherOverlay: React.FC<DesktopLauncherOverlayProps> = ({
       return {
         title: doc.title || `${TELA_BRAND} Canvas`,
         subtitle: 'Unified Document Canvas • Notes, Writer, and Grids',
-        badge: 'Tela Document',
+        badge: `${TELA_BRAND} Document`,
         time: doc.updatedAt ? new Date(doc.updatedAt).toLocaleDateString() : 'Recent Canvas',
         targetView: 'TELA',
         payload: { docId: doc.id },

@@ -1326,8 +1326,8 @@ export function parseCurriculumAndBuildUnit(params: {
         title: wkTitle,
         passage: parsedRef ? formatRef(parsedRef) : passage || 'John 1:1-14',
         ...(parsedRef ? { refId: refId(parsedRef) } : {}),
-        note: lines[i + 1] && !/^\d+[.)]/.test(lines[i + 1]) ? lines[i + 1] : `Interactive Tela study for ${wkTitle}`,
-        worksheetPrompt: `Complete the ${wkTitle} interactive check in Tela.`,
+        note: lines[i + 1] && !/^\d+[.)]/.test(lines[i + 1]) ? lines[i + 1] : `Interactive ${TELA_BRAND} study for ${wkTitle}`,
+        worksheetPrompt: `Complete the ${wkTitle} interactive check in ${TELA_BRAND}.`,
       });
 
       lessonBlocks.push({
@@ -1570,8 +1570,8 @@ export function parseCurriculumAndBuildUnit(params: {
       title: detectedTitle || sourceLabel,
       passage: parsedRef ? formatRef(parsedRef) : firstPassage,
       ...(parsedRef ? { refId: refId(parsedRef) } : {}),
-      note: lessonBlocks.find(b => b.kind === 'p')?.text || `Interactive Tela unit imported from ${sourceLabel}.`,
-      worksheetPrompt: `Complete the ${questions.length}-question interactive Tela check.`,
+      note: lessonBlocks.find(b => b.kind === 'p')?.text || `Interactive ${TELA_BRAND} unit imported from ${sourceLabel}.`,
+      worksheetPrompt: `Complete the ${questions.length}-question interactive ${TELA_BRAND} check.`,
     });
   }
 
@@ -1634,7 +1634,7 @@ export function parseCurriculumAndBuildUnit(params: {
     title: finalTitle,
     subject: 'Curriculum & Mastery',
     gradeBand: 'All Ages',
-    instructions: `Complete the lesson reading and answer all ${questions.length} interactive items. Powered by Tela.`,
+    instructions: `Complete the lesson reading and answer all ${questions.length} interactive items. Powered by ${TELA_BRAND}.`,
     sourceImageUrl: '',
     fields: wsFields,
     segments: wsSegments,

@@ -196,8 +196,8 @@ const BoardRoom: React.FC = () => {
       base.url = '';
     }
     if (kind === 'TELA' && !base.title) {
-      base.title = 'Tela Creative Spec';
-      base.text = 'Bidirectional Tela block on the Board — open in Tela to expand with tables, callouts, and embeds.';
+      base.title = `${TELA_BRAND} Creative Spec`;
+      base.text = `Bidirectional ${TELA_BRAND} block on the Board — open in ${TELA_BRAND} to expand with tables, callouts, and embeds.`;
     }
     if ((kind === 'TRACK' || kind === 'AUDIO' || kind === 'SAMPLE') && !base.title) {
       base.title = kind === 'TRACK' ? 'Unfinished Track Idea' : kind === 'SAMPLE' ? 'Sample Chop' : 'Audio Reference';
@@ -775,7 +775,7 @@ const BoardRoom: React.FC = () => {
           ['STICKY', 'Sticky', <StickyNote size={11} key="s" />],
           ['TRACK', 'Unfinished Track', <Disc3 size={11} key="tr" />],
           ['SAMPLE', 'Sample', <Music size={11} key="sa" />],
-          ['TELA', 'Tela Doc', <Sparkles size={11} key="te" />],
+          ['TELA', `${TELA_BRAND} document`, <Sparkles size={11} key="te" />],
           ['LINK', 'Link', <Link2 size={11} key="l" />],
           ['IMAGE', 'Image', <ImageIcon size={11} key="i" />],
           ['VIDEO', 'Video', <Video size={11} key="v" />],
@@ -833,7 +833,7 @@ const BoardRoom: React.FC = () => {
             ['NOTES', 'Notepads & Stickies'],
             ['AUDIO', 'Audio, Samples & Unfinished'],
             ['MEDIA', 'Images, Video & Links'],
-            ['TELA', 'Tela Docs'],
+            ['TELA', `${TELA_BRAND} documents`],
           ] as const).map(([k, label]) => (
             <button
               key={k}

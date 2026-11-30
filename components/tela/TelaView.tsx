@@ -1695,7 +1695,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   };
   const addNotesFrame = (journal = false) => {
     const entry = makeTelaNoteEntry(journal ? 'JOURNAL' : 'NOTE', journal ? `Journal · ${new Date().toLocaleDateString()}` : 'Untitled note');
-    const notes: TelaNotesDevice = { id: uid('dev'), type: 'NOTES', name: journal ? 'Journal' : 'Tela Notes', entries: [entry], activeEntryId: entry.id, defaultKind: journal ? 'JOURNAL' : 'NOTE' };
+    const notes: TelaNotesDevice = { id: uid('dev'), type: 'NOTES', name: journal ? 'Journal' : `${TELA_BRAND} Notes`, entries: [entry], activeEntryId: entry.id, defaultKind: journal ? 'JOURNAL' : 'NOTE' };
     addFrame('BOARD', 'FREE', notes, notes.name!, { size: { w: 980, h: 680 } });
   };
   const studioAddVectorFile = async (device: TelaVectorDevice, file: File) => {
@@ -1722,7 +1722,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     finally { setStudioImgBusy(false); }
   };
   const saveStudioPaint = async (device: TelaImageDevice, blob: Blob) => {
-    const file = new File([blob], `Tela paint ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`, { type: 'image/png' });
+    const file = new File([blob], `${TELA_BRAND} paint ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`, { type: 'image/png' });
     await studioAddImageFile(device.id, file); setStudioPaintOpen(false);
   };
   const studioAddImageUrl = (deviceId: string) => {

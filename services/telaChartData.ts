@@ -35,7 +35,7 @@ function fromGrid(chart:TelaChartDevice, grid:TelaGridDevice, ctx?:TelaFormulaCo
     if(!keys.length) errors.push(`${item.name}: choose a valid A1 range.`);
     return {id:item.id,name:item.name,color:item.color,values:keys.map(key=>numberOf(displayValue(grid.cells,key,ctx)))};
   });
-  return {labels,series,sourceName:'Tela Grid',errors};
+  return {labels,series,sourceName:`${TELA_BRAND} Grid`,errors};
 }
 
 function fromBase(chart:TelaChartDevice, base:TelaBaseDevice):TelaResolvedChartData {
@@ -47,7 +47,7 @@ function fromBase(chart:TelaChartDevice, base:TelaBaseDevice):TelaResolvedChartD
     if(!field)errors.push(`${item.name}: choose a Base number field.`);
     return {id:item.id,name:item.name,color:item.color,values:base.rows.map(row=>numberOf(field ? row.values[field.id]:0))};
   });
-  return {labels,series,sourceName:base.name||'Tela Base',errors};
+  return {labels,series,sourceName:base.name||`${TELA_BRAND} Base`,errors};
 }
 
 export function resolveTelaChartData(chart:TelaChartDevice, devices:Record<string,TelaDevice>, ctx?:TelaFormulaContext):TelaResolvedChartData {
@@ -55,12 +55,12 @@ export function resolveTelaChartData(chart:TelaChartDevice, devices:Record<strin
   if(binding.sourceType==='GRID'){
     const source=binding.sourceDeviceId ? devices[binding.sourceDeviceId]:undefined;
     if(source?.type==='GRID')return fromGrid(chart,source,ctx);
-    return {labels:binding.labels||[],series:binding.series.map(s=>({id:s.id,name:s.name,color:s.color,values:s.values||[]})),sourceName:'Detached Grid',errors:['Select a Tela Grid source.']};
+    return {labels:binding.labels||[],series:binding.series.map(s=>({id:s.id,name:s.name,color:s.color,values:s.values||[]})),sourceName:'Detached Grid',errors:[`Select a ${TELA_BRAND} Grid source.`]};
   }
   if(binding.sourceType==='BASE'){
     const source=binding.sourceDeviceId ? devices[binding.sourceDeviceId]:undefined;
     if(source?.type==='BASE')return fromBase(chart,source);
-    return {labels:binding.labels||[],series:binding.series.map(s=>({id:s.id,name:s.name,color:s.color,values:s.values||[]})),sourceName:'Detached Base',errors:['Select a Tela Base source.']};
+    return {labels:binding.labels||[],series:binding.series.map(s=>({id:s.id,name:s.name,color:s.color,values:s.values||[]})),sourceName:'Detached Base',errors:[`Select a ${TELA_BRAND} Base source.`]};
   }
   return {labels:binding.labels||[],series:binding.series.map(s=>({id:s.id,name:s.name,color:s.color,values:s.values||[]})),sourceName:'Inline data',errors:[]};
 }

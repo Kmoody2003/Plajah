@@ -227,7 +227,7 @@ export function buildExportModel(inp: BuildModelInput, opts: ModelOptions): Expo
         visualFrames++;
         ch.items.push({ t: 'figure', src: d.src, alt: d.name || '', ...(f.label ? { caption: f.label } : {}) });
       } else if (role.role === 'foreign') {
-        omitted.push({ id: f.id, label: f.label || d.type, reason: `A ${d.type} element added in Tela has no export fallback, so it is left out.` });
+        omitted.push({ id: f.id, label: f.label || d.type, reason: `A ${d.type} element added in ${TELA_BRAND} has no export fallback, so it is left out.` });
       }
     }
   }
@@ -291,7 +291,7 @@ export function pageFidelity(doc: Pick<TelaDoc, 'id' | 'frames' | 'devices'>, up
     }
     if (r.role === 'foreign') {
       const unsupported = f.deviceIds.map(id => doc.devices[id]).filter(d => d && d.type !== 'WRITER' && !(d.type === 'MEDIA' && d.kind === 'IMAGE'));
-      if (unsupported.length && !byId.has(f.id)) { fid = worst(fid, 'OMITTED'); changes.push(`Contains ${unsupported.map(d => d!.type).join(', ')} added in Tela with no export fallback. It is left out.`); }
+      if (unsupported.length && !byId.has(f.id)) { fid = worst(fid, 'OMITTED'); changes.push(`Contains ${unsupported.map(d => d!.type).join(', ')} added in ${TELA_BRAND} with no export fallback. It is left out.`); }
     }
     out.push({ frameId: f.id, label: f.label || r.role, chapterId: 'chapterId' in r ? r.chapterId : undefined, fidelity: fid, changes, enhancementIds: ids });
   }

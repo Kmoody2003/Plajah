@@ -42,7 +42,7 @@ export default function TelaCollaborationWorkspace({ project, onClose }: { proje
       if (message.startsWith('A collaborator shared')) {
         const draft = { ...current.current, id: `tela_collab_draft_${crypto.randomUUID()}`, title: `${current.current.title} · Conflict copy` };
         const result = await saveTelaDoc(draft);
-        setError(`${message} ${result.ok ? 'A conflict copy is available in your Tela library.' : 'Keep this editor open to preserve your draft.'}`);
+        setError(`${message} ${result.ok ? `A conflict copy is available in your ${TELA_BRAND} library.` : 'Keep this editor open to preserve your draft.'}`);
       } else setError(message);
     }
     finally { setSaving(false); }

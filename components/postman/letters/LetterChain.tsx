@@ -80,7 +80,7 @@ const LetterChain: React.FC<Props> = ({ correspondence, onBack, onWrite, onNotic
     const copy = { ...l.doc, id: `tela_letter_${l.id}`, ownerId: uid, title: `Letter from ${l.authorName}`, updatedAt: Date.now() };
     const res = await saveTelaDoc(copy);
     if (res.ok) window.dispatchEvent(new CustomEvent('plajah:openTela', { detail: { docId: copy.id } }));
-    else onNotice({ kind: 'error', text: 'Tela could not save a copy on this device.' });
+    else onNotice({ kind: 'error', text: `${TELA_BRAND} could not save a copy on this device.` });
   };
 
   return (

@@ -21,7 +21,7 @@ export function SendTelaDocument({ roomId }: { roomId: string }) {
       if (!document) throw new Error('This document could not be opened.');
       const json = JSON.stringify(document);
       if (new TextEncoder().encode(json).length > 600_000) throw new Error('This document is too large to share inline. Use linked media instead of embedded images.');
-      await sendMessage(roomId, { senderId: user.uid, senderName: user.displayName || 'You', senderPhoto: user.photoURL || '', type: 'MEDIA', mediaType: 'TELA', text: await encryptText(document.title || 'Tela document', roomId), telaDocument: await encryptText(json, roomId) });
+      await sendMessage(roomId, { senderId: user.uid, senderName: user.displayName || 'You', senderPhoto: user.photoURL || '', type: 'MEDIA', mediaType: 'TELA', text: await encryptText(document.title || `${TELA_BRAND} document`, roomId), telaDocument: await encryptText(json, roomId) });
       setDocs(null);
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not send this document.'); }
     finally { setBusy(false); }

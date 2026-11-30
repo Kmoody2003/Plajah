@@ -38,6 +38,7 @@ import {
   procedural,
 } from './geometry';
 import { callGemini } from '../geminiService';
+import { TELA_BRAND } from './telaBrand';
 
 const {
   painted,
@@ -435,7 +436,7 @@ export function buildClassicBookTelaFlourishBundle(
   const watermarkScene = new Scene({ width: 260, height: 260, seed: `${themeId}_wm`, idPrefix: `${themeId}_wm` });
 
   let title = 'Classic Edition';
-  let mediumDescription = 'Tela Painterly Gouache, Watercolor Wash & Variable-Width Ink Engraving';
+  let mediumDescription = `${TELA_BRAND} Painterly Gouache, Watercolor Wash & Variable-Width Ink Engraving`;
   let artCouncilDeliberation: ArtCouncilPageDeliberation = makeCouncilDeliberation(
     'CLASSICAL',
     'BAROQUE',
@@ -456,7 +457,7 @@ export function buildClassicBookTelaFlourishBundle(
     // =========================================================================
     case 'pride-and-prejudice': {
       title = 'Pride and Prejudice · Regency Botanical Garden, Peacock Filigree & Pemberley Estate';
-      mediumDescription = 'Tela Watercolor Wash, Regency Gold Peacock Filigree & Botanical Gouache (Hugh Thomson 1894 Lineage)';
+      mediumDescription = `${TELA_BRAND} Watercolor Wash, Regency Gold Peacock Filigree & Botanical Gouache (Hugh Thomson 1894 Lineage)`;
       artCouncilDeliberation = makeCouncilDeliberation('CLASSICAL', 'BAROQUE', 'RADICAL_MINIMAL', {
         structuralDirective:
           'Palladian architectural symmetry (Pemberley colonnade) softened by romantic Regency botanical abundance—briar roses, foxgloves, lavender, and gold peacock-feather ocelles.',
@@ -643,7 +644,7 @@ export function buildClassicBookTelaFlourishBundle(
     // =========================================================================
     case 'alice-in-wonderland': {
       title = 'Alice’s Adventures in Wonderland · Golden Keyhole, Cheshire Cat Grin, Playing Cards & Painted Roses';
-      mediumDescription = 'Tela Golden Age Storybook Watercolor, Bioluminescent Gouache & Tenniel Cross-Hatched Ink';
+      mediumDescription = `${TELA_BRAND} Golden Age Storybook Watercolor, Bioluminescent Gouache & Tenniel Cross-Hatched Ink`;
       artCouncilDeliberation = makeCouncilDeliberation('BAROQUE', 'FUTURIST', 'REBEL', {
         structuralDirective:
           'Surreal scale-shifting frame: an oversized Baroque golden keyhole and tumbling playing-card geometry (♠ ♥ ♣ ♦) colliding with dripping half-painted roses and Cheshire Cat grin arcs.',
@@ -819,7 +820,7 @@ export function buildClassicBookTelaFlourishBundle(
     // =========================================================================
     case 'frankenstein': {
       title = 'Frankenstein · Galvanic Copper Coils, Voltaic Pile, Surgical Sutures & Mer de Glace Glacier';
-      mediumDescription = 'Tela Chiaroscuro Woodcut (`linocut`), Copper-Leaf Schematic Ink & Electric Plasma Wash';
+      mediumDescription = `${TELA_BRAND} Chiaroscuro Woodcut (\`linocut\`), Copper-Leaf Schematic Ink & Electric Plasma Wash`;
       artCouncilDeliberation = makeCouncilDeliberation('FUTURIST', 'REBEL', 'BAROQUE', {
         structuralDirective:
           'Banish all Victorian florals. Frame the page as Victor Frankenstein’s Ingolstadt laboratory notebook collided with the jagged ice of the Mer de Glace—copper induction coils, Voltaic battery plates, surgical suture stitches, and forked electric arcs.',
@@ -996,7 +997,7 @@ export function buildClassicBookTelaFlourishBundle(
     // =========================================================================
     case 'dracula': {
       title = 'Dracula · Carpathian Blood Moon, Gothic Lancet Ironwork, Roosting Bats & Order of the Dragon';
-      mediumDescription = 'Tela Victorian Gothic Woodcut (`linocut`), Carmine Blood Wash & Tarnished Silver Engraving';
+      mediumDescription = `${TELA_BRAND} Victorian Gothic Woodcut (\`linocut\`), Carmine Blood Wash & Tarnished Silver Engraving`;
       artCouncilDeliberation = makeCouncilDeliberation('BAROQUE', 'REBEL', 'CLASSICAL', {
         structuralDirective:
           'Transform the page into an ancient Carpathian reliquary and Whitby Abbey ruin: pointed Gothic lancet arches, wrought-iron cemetery spikes, spiralling vampire bats, and the Order of the Dragon crest.',
@@ -1140,7 +1141,7 @@ export function buildClassicBookTelaFlourishBundle(
     // =========================================================================
     case 'sherlock-holmes': {
       title = 'The Adventures of Sherlock Holmes · 221B Gas-Lamp, Forensic Lens, Violin & Baker Street Fog';
-      mediumDescription = 'Tela Victorian Strand Magazine Engraving, Gaslight Amber Wash & Forensic Ink';
+      mediumDescription = `${TELA_BRAND} Victorian Strand Magazine Engraving, Gaslight Amber Wash & Forensic Ink`;
       artCouncilDeliberation = makeCouncilDeliberation('CLASSICAL', 'RADICAL_MINIMAL', 'BAROQUE', {
         structuralDirective:
           'Deductive geometry meets Victorian atmospheric mystery: replace generic florals with 221B Baker Street’s wrought-iron gas-lamp, a brass magnifying glass inspecting a concentric fingerprint whorl, Holmes’s Stradivarius violin f-holes, and a red clue-thread.',
@@ -1280,7 +1281,7 @@ export function buildClassicBookTelaFlourishBundle(
     // =========================================================================
     case 'art-of-war': {
       title = 'The Art of War · Imperial Gold Dragon, Bound Bamboo Slips, Weiqi Go Strategy & Cinnabar Seal';
-      mediumDescription = 'Tela Classical Chinese Sumi-e Ink Brush (`PROFILES.brush`), Vermilion Cinnabar Lacquer & Gold Leaf';
+      mediumDescription = `${TELA_BRAND} Classical Chinese Sumi-e Ink Brush (\`PROFILES.brush\`), Vermilion Cinnabar Lacquer & Gold Leaf`;
       artCouncilDeliberation = makeCouncilDeliberation('WORLD_ECLECTIC', 'RADICAL_MINIMAL', 'CLASSICAL', {
         structuralDirective:
           'Honor Eastern Zhou / Han Dynasty military treatise materiality: bound bamboo scroll slips (*jiandu*), *Bagua* trigrams (☰ ☷ ☲ ☵), *Weiqi* (Go) tactical stones, five-petal winter plum blossoms (*meihua*), and a carved vermilion cinnabar seal (*chop*).',
@@ -1430,7 +1431,7 @@ export function buildClassicBookTelaFlourishBundle(
     // =========================================================================
     case 'the-odyssey': {
       title = 'The Odyssey · Greek Key Meander, Archaic Terracotta Sunburst, Bronze Trireme & Twelve Axe-Rings';
-      mediumDescription = 'Tela Attic Red-Figure Terracotta Gouache, Aegean Sapphire Wash & Hammered Bronze Ink';
+      mediumDescription = `${TELA_BRAND} Attic Red-Figure Terracotta Gouache, Aegean Sapphire Wash & Hammered Bronze Ink`;
       artCouncilDeliberation = makeCouncilDeliberation('CLASSICAL', 'WORLD_ECLECTIC', 'BAROQUE', {
         structuralDirective:
           'Construct the page as an Attic red-figure kylix vessel and Homeric bronze frieze: continuous Greek Key (*meander*) corner borders, olive laurel wreaths, Poseidon’s bronze trident, and Odysseus’s arrow piercing all twelve iron axe-rings.',
@@ -1579,7 +1580,7 @@ export function buildClassicBookTelaFlourishBundle(
     // =========================================================================
     case 'tom-sawyer': {
       title = 'The Adventures of Tom Sawyer · Whitewashed Fence, Mississippi Steamboat, Hemp Rope & Cattails';
-      mediumDescription = 'Tela N.C. Wyeth Americana Watercolor, Whitewash Brush Gouache & Riverfront Ink';
+      mediumDescription = `${TELA_BRAND} N.C. Wyeth Americana Watercolor, Whitewash Brush Gouache & Riverfront Ink`;
       artCouncilDeliberation = makeCouncilDeliberation('REBEL', 'CLASSICAL', 'WORLD_ECLECTIC', {
         structuralDirective:
           'Capture 1840s St. Petersburg, Missouri along the Mississippi River: Tom’s whitewashed board fence with wet white paint streaks, braided riverboat hemp rope with fathom knots, weeping willow fronds, cattail reeds, and a paddlewheel steamboat.',
@@ -1738,7 +1739,7 @@ export function buildClassicBookTelaFlourishBundle(
     // =========================================================================
     case 'little-women': {
       title = 'Little Women · Concord Pressed Maple Leaves, Jo’s Quill & Inkwell, Beth’s Piano & March Locket';
-      mediumDescription = 'Tela New England Autumn Gouache, Hearthside Amber Wash & Victorian Keepsake Album Ink';
+      mediumDescription = `${TELA_BRAND} New England Autumn Gouache, Hearthside Amber Wash & Victorian Keepsake Album Ink`;
       artCouncilDeliberation = makeCouncilDeliberation('CLASSICAL', 'WORLD_ECLECTIC', 'BAROQUE', {
         structuralDirective:
           'Design the page as the March sisters’ Orchard House keepsake album in Concord, Massachusetts: pressed scarlet-and-gold New England maple leaves, Jo’s brass inkwell and feather quill, Beth’s piano keyboard and musical staves, Amy’s palette, and Meg’s cross-stitch embroidery sampler.',
@@ -1882,7 +1883,7 @@ export function buildClassicBookTelaFlourishBundle(
     // =========================================================================
     case 'moby-dick': {
       title = 'Moby Dick · Breaching White Whale, Crossed Nantucket Harpoons, Compass Rose & Spanish Doubloon';
-      mediumDescription = 'Tela Rockwell Kent 1930 Woodcut (`linocut`), Cross-Hatched Abyssal Swells & Nautical Brass';
+      mediumDescription = `${TELA_BRAND} Rockwell Kent 1930 Woodcut (\`linocut\`), Cross-Hatched Abyssal Swells & Nautical Brass`;
       artCouncilDeliberation = makeCouncilDeliberation('REBEL', 'BAROQUE', 'RADICAL_MINIMAL', {
         structuralDirective:
           'Channel Rockwell Kent’s monumental 1930 Lakeside Press woodcuts for Melville: eliminate every floral motif and replace with crossed barbed iron Nantucket harpoons, a 16-point brass compass rose, coiled hemp whale-line, scrimshaw whale-tooth diamonds, and Ahab’s Spanish gold doubloon nailed to the mainmast.',
@@ -2012,7 +2013,7 @@ export function buildClassicBookTelaFlourishBundle(
     // =========================================================================
     case 'count-of-monte-cristo': {
       title = 'The Count of Monte Cristo · Shattered Château d’If Chains, French Fleur-de-Lis & Faceted Emeralds';
-      mediumDescription = 'Tela Second-Empire Gold Leaf, Faceted Emerald & Sapphire Gouache & Iron Engraving';
+      mediumDescription = `${TELA_BRAND} Second-Empire Gold Leaf, Faceted Emerald & Sapphire Gouache & Iron Engraving`;
       artCouncilDeliberation = makeCouncilDeliberation('BAROQUE', 'FUTURIST', 'CLASSICAL', {
         structuralDirective:
           'Stage Edmond Dantès’s metamorphosis from prisoner #34 of the Château d’If into the Count of Monte Cristo: heavy iron dungeon chains in the upper/outer frame shattering and transmuting into Second-Empire Parisian gold filigree, Royal Fleur-de-Lis, crossed rapiers, and faceted emerald-cut jewels.',
@@ -2148,7 +2149,7 @@ export function buildClassicBookTelaFlourishBundle(
     case 'jane-eyre':
     default: {
       title = 'Jane Eyre · Wind-Lashed Yorkshire Hawthorn, Lightning-Split Chestnut, Moorland Heather & Thornfield Candle';
-      mediumDescription = 'Tela Yorkshire Moorland Watercolor, Brontë Woodcut Ink & Warm Candlelight Gouache';
+      mediumDescription = `${TELA_BRAND} Yorkshire Moorland Watercolor, Brontë Woodcut Ink & Warm Candlelight Gouache`;
       artCouncilDeliberation = makeCouncilDeliberation('REBEL', 'RADICAL_MINIMAL', 'BAROQUE', {
         structuralDirective:
           'Refuse polite drawing-room symmetry: bend the hawthorn boughs at a 35-degree gale angle across the Yorkshire moors, split the orchard chestnut tree with lightning, line the margin with diagonal driving rain and wild heather, and light the third-story Gothic tower of Thornfield Hall with a single amber candle.',
@@ -2368,7 +2369,7 @@ export async function rebuildFlourishWithOmniToTela(
     rosePetals: 8,
     foxgloveBells: 6,
     peacockRays: 11,
-    notes: `Rebuilt in Tela Geometry Engine from "${bookTitle}" cover motifs (${coverDescription}).`,
+    notes: `Rebuilt in ${TELA_BRAND} Geometry Engine from "${bookTitle}" cover motifs (${coverDescription}).`,
   };
 
   try {

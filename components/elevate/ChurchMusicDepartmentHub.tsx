@@ -190,7 +190,7 @@ export const ChurchMusicDepartmentHub: React.FC<ChurchMusicDepartmentHubProps> =
       bundle.songs.slice(0, 20),
       church.creatorId || 'elevate-music',
     );
-    triggerToast(`Opened "${song.title}" in Tela Songwriting Canvas!`);
+    triggerToast(`Opened "${song.title}" in ${TELA_BRAND} Songwriting Canvas!`);
   };
 
   const handleOpenTracklistInTela = async () => {
@@ -199,7 +199,7 @@ export const ChurchMusicDepartmentHub: React.FC<ChurchMusicDepartmentHubProps> =
       bundle.songs,
       church.creatorId || 'elevate-music',
     );
-    triggerToast('Opened Music Department Tracklist in Tela Base!');
+    triggerToast(`Opened Music Department Tracklist in ${TELA_BRAND} Base!`);
   };
 
   const handlePushSongToStageProjection = async (song: MelosSong) => {

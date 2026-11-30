@@ -4,6 +4,7 @@ import { AppView } from '../types';
 import { COUNCIL_LIST } from './council/councilDirectors';
 import { WORSHIP_COUNCIL_BUILDS } from './ambo/worshipVisualizers/councilBuilds';
 import { COMPOSER_PERSONAS } from './living/composer/composerCouncil';
+import { TELA_BRAND } from './tela/telaBrand';
 
 export type PlajahGradientPreset =
   | 'warm'
@@ -448,7 +449,7 @@ export function createPrewiredSection(
         handwrittenCallout: 'scored by the Children’s-Song & Film Scorer seats',
         ctaPrimaryLabel: 'Launch Book Authoring Studio',
         ctaPrimaryTarget: AppView.BOOKS,
-        ctaSecondaryLabel: 'Open Tela Publication Designer',
+        ctaSecondaryLabel: `Open ${TELA_BRAND} Publication Designer`,
         ctaSecondaryTarget: AppView.TELA_STUDIO,
         backgroundUrl: PRESET_HERO_PLATES[6].url,
         gradientPreset: 'ethereal',

@@ -479,8 +479,8 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
       setActiveUnit(unit);
       setSuccessBanner(
         isStandaloneTeacher
-          ? `Copied Original Document + Interactive Tela Document "${unit.title}" to your personal Content HQ → "${unit.departmentFolder || 'Lessons & Course Resources'}"!`
-          : `Copied Original Document + Interactive Tela Document "${unit.title}" to ${orgName} → Org Assets → ${orgEducationFolderName}!`
+          ? `Copied Original Document + Interactive ${TELA_BRAND} Document "${unit.title}" to your personal Content HQ → "${unit.departmentFolder || 'Lessons & Course Resources'}"!`
+          : `Copied Original Document + Interactive ${TELA_BRAND} Document "${unit.title}" to ${orgName} → Org Assets → ${orgEducationFolderName}!`
       );
       setTelaPreviewModal({
         title: unit.title,
@@ -535,8 +535,8 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
         onProgress: (curr, total, label) => {
           setBatchProgress(
             isStandaloneTeacher
-              ? `Building Tela Unit & Copying to My Content HQ by Doc Class (${curr}/${total}): ${label}...`
-              : `Building Tela Unit & Copying to ${orgName} / ${orgEducationFolderName} (${curr}/${total}): ${label}...`
+              ? `Building ${TELA_BRAND} Unit & Copying to My Content HQ by Doc Class (${curr}/${total}): ${label}...`
+              : `Building ${TELA_BRAND} Unit & Copying to ${orgName} / ${orgEducationFolderName} (${curr}/${total}): ${label}...`
           );
         },
       });
@@ -555,8 +555,8 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
       setMasteryMap(loadOrgMasterySummary(orgId, targetProgramId || undefined));
       setSuccessBanner(
         isStandaloneTeacher
-          ? `Batch-built ${builtList.length} interactive Tela documents & copied BOTH Original + Tela Document versions into your personal Content HQ organized into Document Class folders!`
-          : `Batch-built ${builtList.length} interactive Tela documents & copied BOTH Original + Tela Document versions into ${orgName} → Org Assets (Content HQ) → ${orgEducationFolderName} folder!`
+          ? `Batch-built ${builtList.length} interactive ${TELA_BRAND} documents & copied BOTH Original + ${TELA_BRAND} Document versions into your personal Content HQ organized into Document Class folders!`
+          : `Batch-built ${builtList.length} interactive ${TELA_BRAND} documents & copied BOTH Original + ${TELA_BRAND} Document versions into ${orgName} → Org Assets (Content HQ) → ${orgEducationFolderName} folder!`
       );
     } catch (e: any) {
       setError(e?.message || `Batch ${TELA_BRAND} conversion failed.`);
@@ -604,8 +604,8 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
       setAnswerKeyFile(null);
       setSuccessBanner(
         isStandaloneTeacher
-          ? `Created interactive Tela document "${telaDoc.title}" AND copied both the Original Document + Tela Document version to your personal Content HQ → "${unit.departmentFolder || 'Lessons & Course Resources'}"!`
-          : `Created interactive Tela document "${telaDoc.title}" AND copied both the Original Document + Tela Document version to ${orgName} → Org Assets → ${orgEducationFolderName}!`
+          ? `Created interactive ${TELA_BRAND} document "${telaDoc.title}" AND copied both the Original Document + ${TELA_BRAND} Document version to your personal Content HQ → "${unit.departmentFolder || 'Lessons & Course Resources'}"!`
+          : `Created interactive ${TELA_BRAND} document "${telaDoc.title}" AND copied both the Original Document + ${TELA_BRAND} Document version to ${orgName} → Org Assets → ${orgEducationFolderName}!`
       );
       setTelaPreviewModal({
         title: unit.title,

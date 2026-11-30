@@ -51,8 +51,8 @@ function readableModelError(error: unknown, backend: string) {
   const raw = error instanceof Error ? error.message : String(error || 'Unknown model error');
   if (/quota|storage|space|disk/i.test(raw)) return raw;
   if (/fetch|network|failed to load|404|403/i.test(raw)) return `The local model download was interrupted (${raw}). Check the connection and try again; completed model files remain cached.`;
-  if (/webgpu|adapter|shader|buffer|device lost/i.test(raw)) return `WebGPU could not initialize this model (${raw}). Tela will retry using its CPU/WASM fallback.`;
-  return `Tela Document Intelligence could not start on ${backend}: ${raw}`;
+  if (/webgpu|adapter|shader|buffer|device lost/i.test(raw)) return `WebGPU could not initialize this model (${raw}). ${TELA_BRAND} will retry using its CPU/WASM fallback.`;
+  return `${TELA_BRAND} Document Intelligence could not start on ${backend}: ${raw}`;
 }
 
 export function isTelaDocumentModelInstalled() {

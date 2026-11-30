@@ -626,7 +626,7 @@ export function buildSampleElevateMobilizeBundle(
       title: 'Interfaith & Cultural Coalition Open Letter: Safe Youth Corridors & Family Housing',
       summary:
         'A joint public open letter co-signed by clergy, cultural leaders, and verified congregants calling for safe after-school transit corridors and family housing preservation.',
-      bodyMarkdown: `### Joint Open Letter from the Plajah Elevate Coalition\nTo the Municipal Planning Council & Regional Housing Authority:\n\nRepresenting congregations, cultural centers, and neighborhood nonprofits across the metro area, we urge immediate adoption of the **Safe Youth Transit & Family Preservation Accord**.\n\n* **Verified Constituent Voices:** Every signature below is backed by a verified member or neighbor in the district.\n* **Print-Ready Civic Dossier:** Exportable directly via **Plajah Tela Studio** with QR links to video and voice testimonies.`,
+      bodyMarkdown: `### Joint Open Letter from the Plajah Elevate Coalition\nTo the Municipal Planning Council & Regional Housing Authority:\n\nRepresenting congregations, cultural centers, and neighborhood nonprofits across the metro area, we urge immediate adoption of the **Safe Youth Transit & Family Preservation Accord**.\n\n* **Verified Constituent Voices:** Every signature below is backed by a verified member or neighbor in the district.\n* **Print-Ready Civic Dossier:** Exportable directly via **Plajah ${TELA_BRAND} Studio** with QR links to video and voice testimonies.`,
       recipientTarget: 'Metro City Council & Regional Housing Authority',
       goalSignatures: 500,
       signatureCount: 384,
@@ -720,7 +720,7 @@ export function buildSampleElevateMobilizeBundle(
       toolkitSummary: [
         'Official Community Screening License (Reello Live Stream + Cinema Documentary)',
         'Synchronized Stage Mobile Follow-Along link for every guest in your living room',
-        'Printable Host Discussion Guide & Prayer / Action Cards (via Tela)',
+        `Printable Host Discussion Guide & Prayer / Action Cards (via ${TELA_BRAND})`,
         'Automatic RSVP check-in that rolls up into our congregation-wide impact map',
       ],
       screeningLicense: {

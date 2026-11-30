@@ -1232,7 +1232,7 @@ export function createDefaultCompoundBundle(org: Organization): ElevateCompoundB
       defaultSetupMins: 15,
       defaultTeardownMins: 15,
       requiresApproval: false,
-      amenities: ['Check-In Kiosk Printer', 'Interactive Tela Wall', 'Child Safety Lock'],
+      amenities: ['Check-In Kiosk Printer', `Interactive ${TELA_BRAND} Wall`, 'Child Safety Lock'],
       floorplanPreset: 'CLASSROOM_ROWS',
     },
   ];
@@ -1279,7 +1279,7 @@ export function createDefaultCompoundBundle(org: Organization): ElevateCompoundB
             { resourceId: 'res_av_mobile', quantity: 1 },
           ],
           approvalStatus: 'APPROVED',
-          notes: '9 round tables + welcome packet Tela QR at each table.',
+          notes: `9 round tables + welcome packet ${TELA_BRAND} QR at each table.`,
         },
       ]
     : [];

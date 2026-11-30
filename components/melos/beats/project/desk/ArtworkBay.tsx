@@ -140,7 +140,7 @@ export const ArtworkBay: React.FC<BayProps> = ({ project, mutate, productionId }
     setBusy(`Publishing the ${TELA_BRAND} cover…`);
     try {
       const doc = await loadTelaDoc(id);
-      if (!doc) { flash('That Tela document is gone.'); return; }
+      if (!doc) { flash(`That ${TELA_BRAND} document is gone.`); return; }
       const frame = doc.frames.find((f) => f.id === art.tela?.frameId) ?? doc.frames[0];
       const device = frame && (doc.devices[frame.deviceIds?.[0] ?? ''] as TelaVectorDevice | undefined);
       let stillUrl = art.tela?.stillUrl;
@@ -154,7 +154,7 @@ export const ArtworkBay: React.FC<BayProps> = ({ project, mutate, productionId }
         a.primary = 'tela';
       });
       if (!project.coverImage && stillUrl) mutate((p) => { p.coverImage = stillUrl; });
-      flash(device?.type === 'VECTOR' ? 'The Tela document is the cover.' : 'Linked — this frame has no vector device, so no still was made.');
+      flash(device?.type === 'VECTOR' ? `The ${TELA_BRAND} document is the cover.` : 'Linked — this frame has no vector device, so no still was made.');
     } finally { setBusy(null); }
   }, [art.tela, productionId, project.coverImage, mutate, setArt]);
 
@@ -186,7 +186,7 @@ export const ArtworkBay: React.FC<BayProps> = ({ project, mutate, productionId }
       <div className="flex flex-col gap-4 min-w-0">
         <Panel title="The album's face" hint="Chora covers are square. Whatever you choose here is what the album page shows.">
           <div className="flex gap-1 mb-3">
-            {([['still', 'Still', !!project.coverImage], ['animated', 'Animated', !!art.animated], ['tela', 'Tela', !!art.tela?.docId]] as [NonNullable<typeof art.primary>, string, boolean][]).map(([k, label, has]) => (
+            {([['still', 'Still', !!project.coverImage], ['animated', 'Animated', !!art.animated], ['tela', TELA_BRAND, !!art.tela?.docId]] as [NonNullable<typeof art.primary>, string, boolean][]).map(([k, label, has]) => (
               <button key={k} disabled={!has} onClick={() => setArt((a) => { a.primary = k; })}
                 className="h-7 px-3 rounded-lg text-[10.5px] border disabled:opacity-30"
                 style={primary === k ? { color: '#fff', borderColor: '#D40055', background: 'rgba(212,0,85,0.16)' } : { color: 'rgba(255,255,255,0.55)', borderColor: 'rgba(255,255,255,0.12)' }}

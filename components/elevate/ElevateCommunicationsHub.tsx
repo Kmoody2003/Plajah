@@ -49,6 +49,9 @@ export type DiscussionFlair =
   | 'Announcement'
   | 'Testimony & Prayer';
 
+/** Display label for a stored flair value (the stored value keeps the engine name). */
+const flairLabel = (f: DiscussionFlair): string => (f === 'Homework & Tela' ? `Homework & ${TELA_BRAND}` : f);
+
 export interface DiscussionReplyItem {
   id: string;
   authorUid: string;
@@ -732,7 +735,7 @@ export const ElevateCommunicationsHub: React.FC<ElevateCommunicationsHubProps> =
               >
                 {(Object.keys(FLAIR_STYLES) as DiscussionFlair[]).map(f => (
                   <option key={f} value={f}>
-                    Flair: {f}
+                    Flair: {flairLabel(f)}
                   </option>
                 ))}
               </select>
@@ -799,7 +802,7 @@ export const ElevateCommunicationsHub: React.FC<ElevateCommunicationsHubProps> =
                         FLAIR_STYLES[thread.flair]
                       }`}
                     >
-                      {thread.flair}
+                      {flairLabel(thread.flair)}
                     </span>
                     {thread.pinned && (
                       <span className="px-2 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-500/20 text-emerald-300 inline-flex items-center gap-1">
@@ -1100,7 +1103,7 @@ export const ElevateCommunicationsHub: React.FC<ElevateCommunicationsHubProps> =
                   >
                     {(Object.keys(FLAIR_STYLES) as DiscussionFlair[]).map(f => (
                       <option key={f} value={f}>
-                        {f}
+                        {flairLabel(f)}
                       </option>
                     ))}
                   </select>
@@ -1172,7 +1175,7 @@ export const ElevateCommunicationsHub: React.FC<ElevateCommunicationsHubProps> =
                             FLAIR_STYLES[thread.flair]
                           }`}
                         >
-                          {thread.flair}
+                          {flairLabel(thread.flair)}
                         </span>
                         {thread.pinned && (
                           <span className="text-[9px] font-bold text-emerald-300 inline-flex items-center gap-0.5">

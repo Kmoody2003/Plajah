@@ -576,7 +576,7 @@ export default function TelaHome({
       badge: 'REACTIVE DATA & CAP TABLES',
       color: '#2563EB',
       headline: 'What truths will you calculate and prove?',
-      subhead: 'Ditch dead PDF exports. Tela documents bind live calculations to vector charts, investor cap tables, and balance sheets that recalculate on the fly.',
+      subhead: `Ditch dead PDF exports. ${TELA_BRAND} documents bind live calculations to vector charts, investor cap tables, and balance sheets that recalculate on the fly.`,
       emotive: '✦ Dynamic spreadsheet-to-vector binding — slide variables and witness bars react at 120 FPS.',
       tags: ['Two-Way Formula Wires', '100% Vector Charts', 'Interactive Sliders', 'Real-Time Yield'],
       actionLabel: '✦ Open Operations Report in Studio',

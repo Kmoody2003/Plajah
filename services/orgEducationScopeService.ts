@@ -63,7 +63,7 @@ export const ORG_EDUCATION_TRACKS: OrgEducationTrackDefinition[] = [
     defaultEnabledForChurch: true,
     lockedCore: true,
     badgeColor: '#10B981',
-    sampleTopics: ['Department Uploads', 'Extracted Tela Lessons', 'Pastor & Instructor Handouts'],
+    sampleTopics: ['Department Uploads', `Extracted ${TELA_BRAND} Lessons`, 'Pastor & Instructor Handouts'],
   },
   {
     id: 'LIFE_SKILLS_AND_STEWARDSHIP',

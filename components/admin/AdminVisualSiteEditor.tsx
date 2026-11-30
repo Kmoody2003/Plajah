@@ -1373,7 +1373,7 @@ export const AdminVisualSiteEditor: React.FC<AdminVisualSiteEditorProps> = ({
                     {
                       title: `${TELA_BRAND} · Publication & Graphic Studio`,
                       desc: 'Design sanctuary bulletins, book covers, sermon slides, and carousel artwork.',
-                      badge: 'Tela Studio',
+                      badge: `${TELA_BRAND} Studio`,
                       color: '#FF8C00',
                       action: () => onNavigate(AppView.TELA_STUDIO),
                     },

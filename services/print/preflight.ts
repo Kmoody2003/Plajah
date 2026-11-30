@@ -12,6 +12,7 @@ import type { DocPrintSpec, JobItem, JobPage, PreflightFinding, PrintJob, RectIn
 import { conditionById } from './conditions';
 import { productById } from './products';
 import { SUBSTITUTE, classifyFamily, isSystemFamily } from './fontSource';
+import { TELA_BRAND } from '../tela/telaBrand';
 
 const EDGE_EPS = 0.02; // inches: "touching the trim"
 
@@ -122,7 +123,7 @@ export function preflight(job: PrintJob): PreflightFinding[] {
   for (const fam of systemFaces) {
     out.push({
       level: 'info', code: 'FONT_SUBSTITUTE', message: `“${fam}” is a system font that can’t be embedded.`,
-      fix: `Vector export sets it in ${SUBSTITUTE[classifyFamily(fam)]} at the same positions. Choose a Google font in Tela to print exactly what you see.`,
+      fix: `Vector export sets it in ${SUBSTITUTE[classifyFamily(fam)]} at the same positions. Choose a Google font in ${TELA_BRAND} to print exactly what you see.`,
     });
   }
   return out.sort((a, b) => rank(a.level) - rank(b.level));

@@ -192,8 +192,8 @@ const TelaEmbed: React.FC<TelaEmbedProps> = ({
 
   // Badge text — "Tela · live" vs "Tela · v3 (pinned)".
   const badge = mode === 'pinned'
-    ? `Tela · ${versionLabel || (resolvedVersion ? 'v·' + resolvedVersion.slice(-4) : 'version')} (pinned)`
-    : editable ? (doc.locked ? 'Tela · live · locked' : 'Tela · live · editing') : 'Tela · live';
+    ? `${TELA_BRAND} · ${versionLabel || (resolvedVersion ? 'v·' + resolvedVersion.slice(-4) : 'version')} (pinned)`
+    : editable ? (doc.locked ? `${TELA_BRAND} · live · locked` : `${TELA_BRAND} · live · editing`) : `${TELA_BRAND} · live`;
 
   return (
     <div className={className} style={{ width, position: 'relative' }}>
