@@ -3590,7 +3590,7 @@ service cloud.firestore {
         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['itAdminUids', 'seniorPastorUids', 'financeUids', 'givingViewUids', 'accountingUids', 'accountingViewUids']) || isAdmin()) &&
         // Ownership moves only from the owner, and giving setup belongs to the people who hold the money.
         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['creatorId', 'ownerId', 'accountUid']) || resource.data.creatorId == request.auth.uid || isAdmin()) &&
-        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['givingFunds', 'givingUrl', 'donorFeeCoverOff']) || resource.data.creatorId == request.auth.uid ||
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['givingFunds', 'givingUrl', 'givingLinks', 'donorFeeCoverOff']) || resource.data.creatorId == request.auth.uid ||
           request.auth.uid in resource.data.get('itAdminUids', []) || request.auth.uid in resource.data.get('seniorPastorUids', []) ||
           request.auth.uid in resource.data.get('financeUids', []) || isAdmin()) && (
         request.auth.uid in resource.data.get('itAdminUids', []) ||
@@ -3600,12 +3600,12 @@ service cloud.firestore {
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['followerCount', 'memberCount', 'updatedAt']) ||
         // Elevate: pastors manage ministries/rosters + the derived role index (cannot touch money/admins/ownership).
         (request.auth.uid in resource.data.get('pastorUids', []) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['logoUrl', 'coverUrl', 'name', 'tagline', 'about', 'ministries', 'rosterIntro', 'setupState', 'departmentUids', 'pastorUids', 'prayerUids', 'leaderUids', 'staffUids', 'eduTeacherUids', 'memberCount', 'updatedAt'])) ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['logoUrl', 'coverUrl', 'appIcon', 'faithSettings', 'name', 'tagline', 'about', 'ministries', 'rosterIntro', 'setupState', 'departmentUids', 'pastorUids', 'prayerUids', 'leaderUids', 'staffUids', 'eduTeacherUids', 'memberCount', 'updatedAt'])) ||
         resource.data.get('accountUid', '') == request.auth.uid ||
         resource.data.get('ownerId', '') == request.auth.uid ||
         // Elevate: finance roles and Senior Pastors own giving setup only.
         ((request.auth.uid in resource.data.get('financeUids', []) || request.auth.uid in resource.data.get('seniorPastorUids', [])) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['givingFunds', 'givingUrl', 'setupState', 'donorFeeCoverOff', 'updatedAt'])) ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['givingFunds', 'givingUrl', 'givingLinks', 'faithSettings', 'setupState', 'donorFeeCoverOff', 'updatedAt'])) ||
         // Elevate: department heads edit ministry/department definitions.
         (request.auth.uid in resource.data.get('leaderUids', []) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ministries', 'updatedAt'])) ||

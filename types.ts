@@ -2744,6 +2744,8 @@ export interface ChmsFinanceSettings {
   lapsedDays?: number;
   fiscalYearStartMonth?: number; // 1-12, default 1
   statementIntro?: string;
+  /** Membership dues plan (services/duesCore) — tiers / fair share / voluntary, schedule, add-ons. */
+  duesPlan?: import('./services/duesCore').DuesPlan;
   /** Default QuickBooks account names. */
   qbDepositAccount?: string;
   qbIncomeAccountPrefix?: string;
@@ -3018,6 +3020,12 @@ export interface Organization {
   denomination?: string;
   statementOfFaith?: string;
   givingUrl?: string;         // external giving link (fallback to native Stripe giving)
+  /** Other ways the church already takes gifts (Subsplash, Cash App) — money goes straight to the church. */
+  givingLinks?: import('./services/givingLinks').GivingLinks;
+  /** The org's own home-screen icon (services/orgAppIcon.ts). Public: it feeds /org/<id>'s manifest. */
+  appIcon?: import('./services/orgAppIcon').OrgAppIcon;
+  /** Faith tradition + its public tools (prayer times, Shabbat mode, zakat prices). services/faithTraditions. */
+  faithSettings?: import('./services/faithTraditions').FaithSettings;
   /** Legal entity name + EIN printed on giving statements (Finance Hub settings). */
   /** The finance fields below live on organizations/{id}/private/finance; load them with services/orgFinance. */
   legalName?: string;

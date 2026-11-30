@@ -117,6 +117,8 @@ import { teacherPlayer, teacherSystem, teacherTurns } from './services/melos/bea
 import { PLATFORM_CUT_PCT as BOOK_PLATFORM_CUT_PCT } from './services/bookmeta/pricing';
 import { plajahPlusBreakdown, saleBreakdown, type SaleBreakdown } from './services/payments/saleFees';
 import { checkSaleRoute, feesFromMeta, fixedCutBreakdown, paymentRouting, saleMeta, subscriptionRouting, type RouteCheck, type SaleRoute } from './services/payments/directRoute';
+import { catalogItem, tierForPrice, itemForLookupKey } from './services/payments/planCatalog';
+import { checkoutPriceFor, creatorCentsFor } from './services/payments/catalogStripe';
 import { readRegistry as readEditionRegistry, licenceActive, entitledEditions, editionOf, type BookVersionStamp } from './services/bookEditions/policy';
 import { createLedgerRouter, appendLedger } from './routes/ledger';
 import { createChoraContribRouter } from './routes/choraContrib';
@@ -251,6 +253,8 @@ import { bumpQuota, PUSH_PAIR_DAILY_LIMIT, PUSH_SENDER_DAILY_LIMIT } from './ser
 import { canOpenSanctuaryItem, itemNamesGatedPath, sanctuaryItemOwner, SANCTUARY_ITEM_OWNER } from './services/sanctuaryMediaCore';
 import { fsAddClassMember, fsClassRoster } from './services/firebaseAdminRest';
 import { mergeOrgFinance, financeViewFor, financeViewLevel } from './services/orgFinanceCore';
+import { ORG_ID_RE, buildOrgManifest, injectOrgHead, type OrgManifestInput } from './services/orgAppIcon';
+import { applyAttribution, checkAttribution, type AttributionDeps } from './services/giftAttributionServer';
 import { deriveAlerts as pulseDeriveAlerts, alertAudience as pulseAudience, prefAllows as pulsePrefAllows } from './services/acctPulse';
 import { isFutureRelease } from './services/releases/visibility';
 import { filmDistributionOf, resolveFilmCharge } from './services/filmPricing';
@@ -1107,6 +1111,22 @@ const fetchFirebaseDoc = async (collection: string, id: string) => {
     return await res.json();
   } catch(e) { return null; }
 };
+
+/** The public fields an org's home-screen manifest needs, read from organizations/{id}. Null if missing. */
+async function orgForAppIcon(orgId: string): Promise<OrgManifestInput | null> {
+  const doc = await fetchFirebaseDoc('organizations', orgId);
+  const f = doc?.fields;
+  if (!f) return null;
+  const icon = f.appIcon?.mapValue?.fields || {};
+  const str = (v: any) => (typeof v?.stringValue === 'string' ? v.stringValue : undefined);
+  return {
+    id: orgId, name: str(f.name), tagline: str(f.tagline), logoUrl: str(f.logoUrl),
+    appIcon: {
+      icon192: str(icon.icon192), icon512: str(icon.icon512), maskable512: str(icon.maskable512), apple180: str(icon.apple180),
+      shortName: str(icon.shortName), themeColor: str(icon.themeColor),
+    },
+  };
+}
 
 // Decode a Firestore REST document's typed `fields` into plain JSON. Scalars + arrays
 // of scalars (e.g. fcmTokens) are decoded; nested maps are left undefined (not needed here).
@@ -2583,6 +2603,14 @@ async function attachGiftFinancials(orgId: string, giftId: string, chargeId: str
   }
 }
 
+/** Fundraiser / auction / raffle / dues crediting for church_donation gifts (services/giftAttributionServer). */
+const giftAttributionDeps: AttributionDeps = {
+  read: (c, id) => firestoreGetDeep(c, id),
+  patch: (c, id, d) => firestorePatchDeep(c, id, d),
+  createOnce: (c, id, d) => firestoreCreateOnce(c, id, d),
+  increment: (path, by) => firestoreIncrement(path, by),
+};
+
 async function handleChurchSessionPaid(session: any) {
   const meta = session.metadata || {};
   const orgId: string | undefined = meta.churchId;
@@ -3139,13 +3167,11 @@ async function startServer() {
           if (mode === 'subscription' && meta.type === 'plajahplus') {
             const stripe = getStripe();
             const sub = await stripe.subscriptions.retrieve(subId);
-            const priceId = sub.items.data[0]?.price?.id ?? '';
-            const tierMap: Record<string, string> = {
-              [process.env.STRIPE_PRICE_TIER1 ?? '']: '1',
-              [process.env.STRIPE_PRICE_TIER2 ?? '']: '2',
-              [process.env.STRIPE_PRICE_TIER3 ?? '']: '3',
-            };
-            const tier = tierMap[priceId] ?? '1';
+            const subPrice = sub.items.data[0]?.price;
+            // Catalog prices by lookup key; legacy Spark/Glow/Nova prices (kept for existing members) by env id.
+            const catalogHit = itemForLookupKey(subPrice?.lookup_key ?? undefined);
+            const tier = String(tierForPrice({ id: subPrice?.id, lookup_key: subPrice?.lookup_key }, process.env) ?? (catalogHit ? 3 : Number(meta.tier) || 1));
+            const planId = catalogHit?.item.planId || ({ '1': 'spark', '2': 'glow', '3': 'nova' } as Record<string, string>)[tier] || 'spark';
 
             const docId = `${meta.uid}_${subId}`;
             await firestoreWrite('plajahPlusSubscriptions', docId, {
@@ -3154,6 +3180,8 @@ async function startServer() {
               stripeSubscriptionId: subId,
               stripeCustomerId: custId,
               tier: parseInt(tier),
+              planId,
+              billingInterval: subPrice?.recurring?.interval || 'month',
               status: 'active',
               isMorph: meta.isMorph === 'true',
               boundCreatorId: meta.boundCreatorId || '',
@@ -3521,6 +3549,10 @@ async function startServer() {
             });
             // Elevate: also land it in the ChMS ledger + books (one-time here; monthly via invoice.paid).
             await handleChurchSessionPaid(session).catch((e: any) => console.error('[Elevate] gift ledger write failed:', e?.message));
+            if (meta.attribution) await applyAttribution(giftAttributionDeps, {
+              sessionId: session.id, attribution: meta.attribution, orgId: meta.churchId, uid: meta.uid, amount: parseFloat(meta.amount || '0'),
+              name: session.customer_details?.name || undefined, message: meta.message || '',
+            }).catch((e: any) => console.error('[Elevate] gift attribution failed:', e?.message));
           }
 
           // ── Event ticket fulfillment ──────────────────────────────────────────
@@ -5743,19 +5775,18 @@ async function startServer() {
   app.post('/api/stripe/create-checkout-session', authMiddleware, async (req: any, res) => {
     try {
       const stripe = getStripe();
-      const { tier, isMorph, boundCreatorId, morphCreatorIds, morphMode } = req.body;
+      const { isMorph, boundCreatorId, morphCreatorIds, morphMode } = req.body;
       const uid: string = req.uid;
-
-      const priceMap: Record<number, string> = {
-        1: process.env.STRIPE_PRICE_TIER1 ?? '',
-        2: process.env.STRIPE_PRICE_TIER2 ?? '',
-        3: process.env.STRIPE_PRICE_TIER3 ?? '',
-      };
-
-      const priceId = priceMap[tier as 1|2|3];
-      if (!priceId || priceId.startsWith('price_YOUR')) {
-        return res.status(400).json({ error: 'Subscription pricing not configured yet. Contact support.' });
-      }
+      // New sign-ups pay the catalog price (services/payments/planCatalog.ts). Legacy clients still send `tier`.
+      const TIER_SKU: Record<number, string> = { 1: 'spark', 2: 'glow', 3: 'nova' };
+      const sku = String(req.body?.sku || TIER_SKU[Number(req.body?.tier)] || '');
+      const plan = catalogItem(sku);
+      const interval = req.body?.interval === 'year' ? 'year' : 'month';
+      if (!plan || plan.kind !== 'plus_plan') return res.status(400).json({ error: 'Pick a plan.' });
+      const tier = plan.tier ?? 3;
+      const price = await checkoutPriceFor(stripe, sku, interval);
+      if (!price) return res.status(400).json({ error: 'Subscription pricing not configured yet. Contact support.' });
+      const priceId = price.id;
 
       const successUrl = `${trustedRequestOrigin(req)}/?subscription=success`;
       const cancelUrl  = `${trustedRequestOrigin(req)}/?subscription=cancelled`;
@@ -5765,8 +5796,9 @@ async function startServer() {
       if (!isMorph && boundCreatorId) {
         const route = await saleRouteFor(String(boundCreatorId), 'plajahplus');
         if (route.ok === false) return res.status(400).json({ error: route.error });
-        const gross = Number((await stripe.prices.retrieve(priceId)).unit_amount) || 0;
-        creatorRouting = subscriptionRouting(route, gross, plajahPlusBreakdown(gross, Number(tier)));
+        const gross = price.unitAmount;
+        const creatorCents = price.source === 'legacy' ? undefined : creatorCentsFor(sku, interval);
+        creatorRouting = subscriptionRouting(route, gross, plajahPlusBreakdown(gross, Number(tier), creatorCents));
         routeMeta = { route: route.route };
       }
 
@@ -5775,6 +5807,8 @@ async function startServer() {
         type: 'plajahplus',
         uid,
         tier: String(tier),
+        sku,
+        interval,
         isMorph: String(!!isMorph),
         boundCreatorId: boundCreatorId ?? '',
         morphCreatorIds: Array.isArray(morphCreatorIds) ? morphCreatorIds.join(',') : '',
@@ -6079,19 +6113,24 @@ async function startServer() {
     try {
       const stripe = getStripe();
       const uid: string = req.uid;
-      const { churchId, churchName, amount, fund, recurring, message } = req.body;
+      const { churchId, churchName, amount, recurring, message } = req.body;
 
       if (!churchId || !amount || amount < 1) {
         return res.status(400).json({ error: 'churchId and amount (min $1) required' });
       }
       const origin = trustedRequestOrigin(req);
-      const isSub = !!recurring;
+      const isSub = !!recurring && !req.body?.attribution;   // attributed gifts are one-time
 
       // Route the gift to the CHURCH's connected Stripe account (destination charge)
       // when it has one — so money lands in the church's account, not the platform's.
       const church = await orgWithFinance(churchId);
       const destAcct: string | undefined = church?.stripeAccountId || undefined;
       if (!destAcct) return res.status(400).json({ error: 'This organization has not finished setting up giving yet.' });
+      // Fundraiser page / auction item / raffle / dues: checked here, credited by the webhook (services/giftAttributionServer).
+      const att = await checkAttribution(giftAttributionDeps, { attribution: req.body?.attribution, orgId: churchId, uid, amount: Number(amount) });
+      if (att.ok === false) return res.status(400).json({ error: att.error });
+      const fund = att.fund || req.body.fund;
+      const attribution = att.attribution;
       // DONOR COVERS THE FEE: charge gift + fee so the church receives exactly the gift. Only meaningful on a
       // destination charge (the platform keeps the fee as application_fee, which pays Stripe's cost). Default ON;
       // the donor may untick (coverFees:false) and the org may disable the offer (financeSettings.donorCoversFees=false).
@@ -6112,8 +6151,9 @@ async function startServer() {
         amount: String(amount),                       // the GIFT (what the church receives), in dollars
         giftCents: String(feeMath.giftCents),
         feeCoveredCents: String(feeCoveredCents),     // extra the donor paid to cover processing; 0 if none
-        recurring: String(!!recurring),
+        recurring: String(isSub),
         message: message ?? '',
+        attribution,
       };
       const routing = isSub
         ? { subscription_data: { metadata: giftMeta, ...(destAcct ? { transfer_data: { destination: destAcct, ...(feeCoveredCents ? {} : {}) }, ...(feeCoveredCents ? { application_fee_percent: applicationFeePercent(feeCoveredCents, chargeCents) } : {}) } : {}) } }
@@ -6139,10 +6179,11 @@ async function startServer() {
           churchName: churchName ?? '',
           fund: fund ?? 'General',
           amount: String(amount),
-          recurring: String(!!recurring),
+          recurring: String(isSub),
           giftCents: String(feeMath.giftCents),
           feeCoveredCents: String(feeCoveredCents),
           message: message ?? '',
+        attribution,
         },
       });
 
@@ -11338,6 +11379,11 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
             }
           } catch {}
         }
+        // Org home-screen address: /org/:id gets the org's own manifest, iOS icon and title so
+        // "Add to Home Screen" / "Install" makes the church's icon, not Plajah's (services/orgAppIcon.ts).
+        if (pathParts[0] === 'org' && pathParts[1] && pathParts.length === 2 && ORG_ID_RE.test(pathParts[1])) {
+          try { const org = await orgForAppIcon(pathParts[1]); if (org) html = injectOrgHead(html, org); } catch {}
+        }
         // Tell browsers to always revalidate index.html so they pick up new deploys
         res.setHeader('Cache-Control', 'no-cache, must-revalidate');
         res.setHeader('Pragma', 'no-cache');
@@ -12000,7 +12046,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     const rows = await plusRows(who.key);
     const live = rows.filter(r => LIVE_PLUS.includes(String(r.status))).sort((a, c) => Number(c.currentPeriodEnd || 0) - Number(a.currentPeriodEnd || 0))[0];
     let price: { amountCents: number; interval: string } | null = null;
-    const pid = plusPrice(who.kind);
+    const pid = plusPrice(who.kind) || (await checkoutPriceFor(getStripe(), 'entity_plus', 'month').catch(() => null))?.id || '';
     if (pid) { try { const p = await getStripe().prices.retrieve(pid); price = { amountCents: Number(p.unit_amount) || 0, interval: String(p.recurring?.interval || 'month') }; } catch { /* not shown */ } }
     res.set('Cache-Control', 'private, no-store').json({
       kind: who.kind, active: !!live, status: live ? String(live.status) : 'none',
@@ -12015,7 +12061,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       const who = await plusBilling(req, b);
       if (who.ok === false) return res.status(who.status).json({ error: who.error });
       if ((await plusRows(who.key)).some(r => LIVE_PLUS.includes(String(r.status)))) return res.status(409).json({ error: 'This already has Plajah+. Manage it from Billing.' });
-      const price = plusPrice(who.kind);
+      const price = plusPrice(who.kind) || (await checkoutPriceFor(getStripe(), 'entity_plus', req.body?.interval === 'year' ? 'year' : 'month').catch(() => null))?.id || '';
       if (!price) return res.status(400).json({ error: `Plajah+ for ${who.kind === 'ORG' ? 'organizations' : 'businesses'} isn't priced yet. Contact support.` });
       const meta = { type: 'plajahplus_entity', kind: who.kind, entityId: b, subscriberKey: who.key, uid: String(req.uid) };
       const origin = trustedRequestOrigin(req);
@@ -12080,6 +12126,16 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     if (made === 'exists') return res.status(409).json({ error: 'That code already exists.' });
     if (made !== 'created') return res.status(503).json({ error: 'Could not save. Try again.' });
     res.json({ ok: true, code: parsed.code });
+  });
+
+  /** An org's home-screen app: its own web-app manifest (name, icons, opens /org/<id>). services/orgAppIcon.ts. */
+  app.get('/api/org-app/:orgId/manifest.webmanifest', async (req, res) => {
+    const orgId = String(req.params.orgId || '');
+    if (!ORG_ID_RE.test(orgId)) return res.status(404).end();
+    const org = await orgForAppIcon(orgId);
+    if (!org) return res.status(404).end();
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.type('application/manifest+json').send(JSON.stringify(buildOrgManifest(org)));
   });
 
   /** The buyer's order page from their email (works for guests): status, tracking, downloads, refunds, policy. */
@@ -15606,7 +15662,20 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
         const t = await genCloudToken(req);
         return !!t && t.uid === uid && isPlatformAdminReq({ uid, email: t.email, emailVerified: t.emailVerified === true });
       },
-      account: async uid => {
+      account: async (uid, orgId) => {
+        if (orgId) {
+          // Org & business plan: one shared ledger per org. The plan lives in server-only orgDrive/{orgId}
+          // ({ plan: 'org', extraLocations }), the same record that sizes the org's storage pool.
+          const [org, billing] = await Promise.all([
+            fsGet(`organizations/${orgId}`).catch(() => null),
+            fsGet(`orgDrive/${orgId}`).catch(() => null),
+          ]);
+          const member = !!org && (org.creatorId === uid || (org.admins || []).includes(uid)
+            || (org.itAdminUids || []).includes(uid) || (org.staffUids || []).includes(uid));
+          if (!member || billing?.plan !== 'org') return null;
+          return { plan: 'org' as GenCloudPlanId, restricted: false, verifiedAdult: false, owner: `org_${orgId}`,
+            extraLocations: Math.max(0, Math.floor(Number(billing.extraLocations) || 0)) };
+        }
         const [user, over, subs] = await Promise.all([
           fsGet(`users/${uid}`).catch(() => null),
           fsGet(`genCloudAccounts/${uid}`).catch(() => null),

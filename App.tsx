@@ -211,7 +211,8 @@ const UserDashboard = retryLazy(() => import('./components/UserDashboard'));
 const GlobalPhotosView = retryLazy(() => import('./components/GlobalPhotosView'));
 const NativePhotoViewer = retryLazy(() => import('./components/photo/NativePhotoViewer'));
 import { onMediaFileActivated, isWindowsApp, type WindowsPickedFile } from './services/windowsBridgeService';
-import { onLaunchMedia, onLaunchExperience } from './services/launchService';
+import { onLaunchMedia, onLaunchExperience, onLaunchOrg } from './services/launchService';
+import { orgIdFromPath } from './services/orgAppIcon';
 import { experienceView, LAUNCHED_VIA_SHARE, rememberResumeView, readResumeView, parseChannelShareParams } from './src/lib/launchTarget';
 import { MediaPlajahPlayer } from './components/player/MediaPlajahPlayer';
 const PlajahMediaStage = retryLazy(() => import('./components/media/PlajahMediaStage'));
@@ -1776,6 +1777,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         sp.get('party') || sp.get('club') || sp.get('course') || sp.get('debate') || sp.get('org') || sp.get('follow') ||
         sp.get('livestream') || sp.get('recap') || sp.get('play') || sp.get('channel') || sp.get('ch') || sp.get('plajahId') ||
         window.location.pathname.startsWith('/share') ||
+        window.location.pathname.startsWith('/org/') ||
         window.location.pathname.startsWith('/channel') ||
         window.location.pathname.startsWith('/ch/') ||
         window.location.pathname.startsWith('/reello') ||
@@ -1831,6 +1833,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         sp.get('party') || sp.get('club') || sp.get('course') || sp.get('debate') || sp.get('org') || sp.get('follow') ||
         sp.get('livestream') || sp.get('recap') || sp.get('play') || sp.get('channel') || sp.get('ch') || sp.get('plajahId') ||
         window.location.pathname.startsWith('/share') ||
+        window.location.pathname.startsWith('/org/') ||
         window.location.pathname.startsWith('/channel') ||
         window.location.pathname.startsWith('/ch/') ||
         window.location.pathname.startsWith('/reello') ||
@@ -3039,6 +3042,14 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     return () => { offWin(); offAndroid(); };
   }, [handleSelectItem, playTrack, setView]);
 
+  // A church / org home-screen icon (Android pinned shortcut, Windows shortcut) tapped while Plajah is running.
+  useEffect(() => onLaunchOrg(orgId => {
+    setIsMediaPlajahMode(false);
+    setActivatedNativeFile(null);
+    setOrgHubInitial({ orgId, give: false });
+    setView('ORG_HUB');
+  }), [setView]);
+
   // An experience launcher icon (Chora, Reello, …) tapped while Plajah is already running.
   useEffect(() => onLaunchExperience(slug => {
     const target = experienceView(slug);
@@ -3772,7 +3783,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       }
 
       // Deep-link: ?org={id} (&give=1) — open an organization / church page (or its giving flow)
-      const orgIdParam = params.get('org');
+      // …or /org/{id}, the org's own home-screen address (services/orgAppIcon.ts).
+      const orgIdParam = params.get('org') || orgIdFromPath(window.location.pathname);
       if (orgIdParam) {
         setOrgHubInitial({ orgId: orgIdParam, give: params.get('give') === '1' });
         setView('ORG_HUB');
@@ -7009,17 +7021,18 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                   </motion.div>
                 )}
               </AnimatePresence>
-
-              {/* Mobile Persona & Organization Switcher Modal */}
-              <PersonaSwitcherModal
-                isOpen={isPersonaModalOpen}
-                onClose={() => setIsPersonaModalOpen(false)}
-                activePersonaKey={activePersonaKey}
-                onSelectPersona={handleSwitchPersona}
-                userProfile={userProfile}
-              />
             </>
           )}
+
+          {/* Persona switcher — phones open it by long-press/swipe on the tab bar, desktop from the
+              persona chip in the title bar, so it mounts for every layout. */}
+          <PersonaSwitcherModal
+            isOpen={isPersonaModalOpen}
+            onClose={() => setIsPersonaModalOpen(false)}
+            activePersonaKey={activePersonaKey}
+            onSelectPersona={handleSwitchPersona}
+            userProfile={userProfile}
+          />
 
           {/* Workstation view detection (Tela, Ambo Pro, Pixels) — keeps full screen chrome pinned without parent scrolling away */}
           <SpatialUIRoot className={(view === 'TELA' || view === 'TELA_EMBED_DEMO' || view === 'AMBO_PRO' || view === 'PLAJAH_PIXELS')
