@@ -1,16 +1,17 @@
 import type { TelaVectorObject } from '../types';
 import { traceBitmapToTela } from './telaImageTrace';
+import { TELA_BRAND } from './tela/telaBrand';
 
 export const TELA_DOCUMENT_MODEL = {
   id: 'onnx-community/Florence-2-base-ft',
-  label: 'Tela Document Intelligence',
+  label: `${TELA_BRAND} Document Intelligence`,
   version: 'florence-2-base-ft/q4-mixed-v1',
   approximateBytes: 300 * 1024 * 1024,
   license: 'MIT',
 } as const;
 
 export const TELA_SEGMENT_MODEL = {
-  id: 'Xenova/slimsam-77-uniform', label: 'Tela Precision Segmentation',
+  id: 'Xenova/slimsam-77-uniform', label: `${TELA_BRAND} Precision Segmentation`,
   version: 'slimsam-77-uniform/q8-v1', approximateBytes: 14 * 1024 * 1024, license: 'Apache-2.0',
 } as const;
 
@@ -39,7 +40,7 @@ async function ensureModelStorage(bytes: number) {
     const estimate = await navigator.storage?.estimate?.();
     if (estimate?.quota && estimate?.usage !== undefined && estimate.quota - estimate.usage < bytes * 1.15) {
       const freeMb = Math.max(0, Math.floor((estimate.quota - estimate.usage) / 1048576));
-      throw new Error(`This device has about ${freeMb} MB available for website data. Tela Document Intelligence needs approximately ${Math.ceil(bytes / 1048576)} MB. Free device storage or clear unused browser site data, then try again.`);
+      throw new Error(`This device has about ${freeMb} MB available for website data. ${TELA_BRAND} Document Intelligence needs approximately ${Math.ceil(bytes / 1048576)} MB. Free device storage or clear unused browser site data, then try again.`);
     }
   } catch (error) {
     if (error instanceof Error && error.message.includes('Tela Document Intelligence needs')) throw error;

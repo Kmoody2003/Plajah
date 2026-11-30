@@ -126,6 +126,7 @@ import { noteTemplateUse, slideFieldsFor, type SavedTemplate } from '../../servi
 import { importFilesIntoTarget, filesFromDataTransfer, moveBefore, insertionIndexFor, dirOf, dropRelPath } from '../../services/ambo/mediaFolders';
 import type { ProgramTake } from '../../services/ambo/outputRouter';
 import { applyMediaToSlide, slideFromMedia, sourceToDropMedia, playlistItemFromMedia, nativeDropDir, type DropMedia } from '../../services/ambo/mediaDrop';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 /** Stamp the operator's scripture look onto the verse as it goes to the outputs (mesh devices have no shared storage). */
 const withScriptureLook = (stack: LiveStack): LiveStack =>
@@ -2635,7 +2636,7 @@ useEffect(() => {
       },
       {
         id: 'tela',
-        label: 'Edit in Tela (Alt+Click)',
+        label: `Edit in ${TELA_BRAND} (Alt+Click)`,
         icon: <Pencil size={14} />,
         shortcut: 'Alt+Click',
         onSelect: () => openEditor(slideIndex),
@@ -3935,7 +3936,7 @@ useEffect(() => {
               </span>
 
               {/* Edit in Tela */}
-              <button onClick={() => openEditor(selected)} className="w-8 h-8 grid place-items-center rounded-lg border text-white/60 hover:text-white" style={{ borderColor: line, background: glass }} title="Edit slide in Tela">
+              <button onClick={() => openEditor(selected)} className="w-8 h-8 grid place-items-center rounded-lg border text-white/60 hover:text-white" style={{ borderColor: line, background: glass }} title={`Edit slide in ${TELA_BRAND}`}>
                 <Pencil size={14} />
               </button>
             </div>

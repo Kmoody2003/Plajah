@@ -13,6 +13,7 @@ import type { TelaDoc, TelaFrame, TelaVectorDevice } from '../../types';
 import { auth } from '../../services/backendService';
 import { loadTelaDoc, saveTelaDoc, listTelaVersions, publishTelaVersion } from '../../services/telaStore';
 import TelaEmbed from './TelaEmbed';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 const DEMO_ID = 'tela_embed_demo_seed';
 const uid = (p: string) => `${p}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -87,7 +88,7 @@ const TelaEmbedDemo: React.FC<TelaEmbedDemoProps> = ({ onBack }) => {
           <LayoutPanelTop size={16} />
         </span>
         <div className="min-w-0">
-          <div className="font-display italic text-white text-[1.05rem] leading-none">Tela · Reference embeds</div>
+          <div className="font-display italic text-white text-[1.05rem] leading-none">{TELA_BRAND} · Reference embeds</div>
           <div className="text-[.7rem] text-white/45 mt-0.5">One document, three views — reference not export, lock→propagate, version-pinned</div>
         </div>
       </header>
@@ -101,7 +102,7 @@ const TelaEmbedDemo: React.FC<TelaEmbedDemoProps> = ({ onBack }) => {
           <>
             <div style={{ maxWidth: 760, marginBottom: 22 }}>
               <p style={{ fontSize: 13.5, color: '#d9d2e2', lineHeight: 1.6, margin: 0 }}>
-                All three panels below embed the <b style={{ color: '#fff' }}>same</b> Tela document — they are live views, never flattened pixels.
+                All three panels below embed the <b style={{ color: '#fff' }}>same</b> {TELA_BRAND} document — they are live views, never flattened pixels.
                 In the <b style={{ color: '#fff' }}>live</b> panel, click the headline (or any object) to raise the flying menu, hit
                 <b style={{ color: '#fff' }}> Unlock</b>, change the text or colour, then <b style={{ color: '#fff' }}>Lock &amp; publish</b>.
                 The <b style={{ color: 'var(--pj-cyan,#00DAF3)' }}>follow-latest</b> panel jumps to your new version; the

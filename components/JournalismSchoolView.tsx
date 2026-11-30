@@ -21,6 +21,7 @@ import {
 import { isChildAccount } from '../services/contentSafety';
 import StudentNewsroom, { JR_ACCENT, type NewsroomViewer } from './journalism/StudentNewsroom';
 import PressRoom from './journalism/PressRoom';
+import { TELA_BRAND } from '../services/tela/telaBrand';
 
 const SchoolView = lazy(() => import('./school/SchoolView'));
 const PublicationStudio = lazy(() => import('./publication/PublicationStudio'));
@@ -172,7 +173,7 @@ const JournalismSchoolView: React.FC<Props> = ({ onBack, onNavigate, user, profi
 
         {tab === 'PUBLICATION' && (
           <Suspense fallback={<p className="text-white/50 text-sm">Opening the publication desk…</p>}>
-            <p className="mb-4 max-w-3xl text-sm text-white/60">Run a real student newspaper or magazine: a masthead and staff, numbered issues, a page plan, layout in Tela, print-ready files for a home printer or a print shop, and a digital edition on Lorea. Your faculty adviser approves every issue from their own account.</p>
+            <p className="mb-4 max-w-3xl text-sm text-white/60">Run a real student newspaper or magazine: a masthead and staff, numbered issues, a page plan, layout in {TELA_BRAND}, print-ready files for a home printer or a print shop, and a digital edition on Lorea. Your faculty adviser approves every issue from their own account.</p>
             <PublicationStudio tier="student" user={user ? { uid: user.uid, displayName: user.displayName || profile?.displayName } : null}
               isTeacher={profile?.accountType === 'TEACHER' || !!profile?.isTeacher || (profile?.teachingKind || []).length > 0} />
           </Suspense>

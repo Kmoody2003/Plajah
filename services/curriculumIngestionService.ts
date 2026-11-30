@@ -35,6 +35,7 @@ import {
   type SacredLibrarySupplement,
 } from './sacredLibraryCurriculumBridge';
 import { getDefaultLivingTemplateForUnit } from './council/livingDocumentTemplates';
+import { TELA_BRAND } from './tela/telaBrand';
 
 export type CurriculumSourceKind =
   | 'GOOGLE_FORM'
@@ -636,7 +637,7 @@ export async function extractGoogleForm(urlOrHtml: string): Promise<{
 
   return {
     title: 'Google Form Interactive Lesson',
-    description: 'Extracted from Google Forms into Tela',
+    description: `Extracted from Google Forms into ${TELA_BRAND}`,
     rawText: stripped,
     structuredQuestions: [],
   };
@@ -1258,7 +1259,7 @@ export function parseCurriculumAndBuildUnit(params: {
       id,
       title,
       description: passage
-        ? `Mastery of ${title} (${passage}) through interactive Tela practice and assessment.`
+        ? `Mastery of ${title} (${passage}) through interactive ${TELA_BRAND} practice and assessment.`
         : `Mastery of ${title} across lesson readings and auto-graded checks.`,
       standardCode: `MASTERY.${skillsMap.size + 1}`,
       scripturePassage: passage,
@@ -1726,7 +1727,7 @@ export function parseCurriculumAndBuildUnit(params: {
   const telaDoc: TelaDoc = {
     ...baseTelaDoc,
     id: `tela_${unitId}`,
-    title: `${finalTitle} (Interactive Tela)`,
+    title: `${finalTitle} (Interactive ${TELA_BRAND})`,
     frames: [lessonFrame, ...baseTelaDoc.frames],
     devices: {
       ...baseTelaDoc.devices,

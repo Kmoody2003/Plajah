@@ -1,5 +1,6 @@
 import type { TelaBaseDevice, TelaChartDevice, TelaDevice, TelaGridDevice } from '../types';
 import { colLetter, displayValue, type TelaFormulaContext } from '../components/tela/TelaGrid';
+import { TELA_BRAND } from './tela/telaBrand';
 
 export interface TelaResolvedChartSeries { id: string; name: string; values: number[]; color?: string }
 export interface TelaResolvedChartData { labels: string[]; series: TelaResolvedChartSeries[]; sourceName: string; errors: string[] }
@@ -65,5 +66,5 @@ export function resolveTelaChartData(chart:TelaChartDevice, devices:Record<strin
 }
 
 export function makeTelaChart(id=`chart_${Date.now()}`):TelaChartDevice {
-  return {id,type:'CHART',name:'Data visualization',title:'Signal over time',subtitle:'Live from Tela',width:960,height:540,kind:'BAR',style:'PLAJAH',binding:{sourceType:'INLINE',labels:['Jan','Feb','Mar','Apr','May','Jun'],series:[{id:'series_1',name:'Audience',values:[32,48,44,68,74,92]},{id:'series_2',name:'Engagement',values:[22,31,39,51,63,79]}]},showLegend:true,showValues:true,interactive:true,animation:{preset:'CASCADE',durationMs:850,staggerMs:70},transition:{in:'WIPE',out:'FADE'},camera:{yaw:28,pitch:18,depth:26}};
+  return {id,type:'CHART',name:'Data visualization',title:'Signal over time',subtitle:`Live from ${TELA_BRAND}`,width:960,height:540,kind:'BAR',style:'PLAJAH',binding:{sourceType:'INLINE',labels:['Jan','Feb','Mar','Apr','May','Jun'],series:[{id:'series_1',name:'Audience',values:[32,48,44,68,74,92]},{id:'series_2',name:'Engagement',values:[22,31,39,51,63,79]}]},showLegend:true,showValues:true,interactive:true,animation:{preset:'CASCADE',durationMs:850,staggerMs:70},transition:{in:'WIPE',out:'FADE'},camera:{yaw:28,pitch:18,depth:26}};
 }

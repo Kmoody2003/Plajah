@@ -16,6 +16,7 @@ import { DAY, relativeWhen } from '../../../services/postman/calendarTime';
 import { newEventId, saveEvent } from '../../../services/postman/calendarService';
 import { MeasuredEmbed } from './LetterWriter';
 import type { ChatMessage } from '../../../types';
+import { TELA_BRAND } from '../../../services/tela/telaBrand';
 
 /**
  * A correspondence, read the way pen-pal letters are kept: one sheet on top of
@@ -206,7 +207,7 @@ const LetterChain: React.FC<Props> = ({ correspondence, onBack, onWrite, onNotic
                             );
                           })}
                           {l.doc && (
-                            <button type="button" onClick={() => void keepInTela(l)} className="pm-react tap" title="Keep a copy in Tela">
+                            <button type="button" onClick={() => void keepInTela(l)} className="pm-react tap" title={`Keep a copy in ${TELA_BRAND}`}>
                               <Wand2 size={12} /> <span>Keep</span>
                             </button>
                           )}

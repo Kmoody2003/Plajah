@@ -6,6 +6,7 @@
 // /api/local-ai/tela3d/ensure does. Without either there is no 3D generation — there is no cloud fallback.
 
 import { ensureNativeTela3d, isWindowsApp } from '../windowsBridgeService';
+import { TELA_BRAND } from './telaBrand';
 
 export const TELA3D_URL = 'http://127.0.0.1:51124';
 
@@ -94,7 +95,7 @@ function toStatus(h: Record<string, any>): Tela3dStatus {
 export async function checkTela3d(): Promise<Tela3dStatus> {
   const h = await health();
   if (h) return toStatus(h);
-  return { online: false, detail: 'Tela 3D runtime offline', backends: [], backgroundRemoval: false };
+  return { online: false, detail: `${TELA_BRAND} 3D runtime offline`, backends: [], backgroundRemoval: false };
 }
 
 /** Make sure the runtime is up, starting it if needed (first boot imports torch: ~20–40 s). */
@@ -109,7 +110,7 @@ export async function ensureTela3d(maxWaitMs = 60_000): Promise<Tela3dStatus> {
     const h = await health();
     if (h) return toStatus(h);
   }
-  return { online: false, detail: 'Tela 3D runtime did not answer — check D:\\Plajah Runtime', backends: [], backgroundRemoval: false };
+  return { online: false, detail: `${TELA_BRAND} 3D runtime did not answer — check D:\\Plajah Runtime`, backends: [], backgroundRemoval: false };
 }
 
 export async function blobToDataUrl(blob: Blob): Promise<string> {
@@ -134,7 +135,7 @@ export async function imageToModel(image: Blob | string, backend: Tela3dBackend 
     body: JSON.stringify({ image: dataUrl, backend, quality: quality || 'fast', options: rest }),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data?.glbBase64) throw new Error(data?.error || `Tela 3D answered ${res.status}`);
+  if (!res.ok || !data?.glbBase64) throw new Error(data?.error || `${TELA_BRAND} 3D answered ${res.status}`);
   const bytes = Uint8Array.from(atob(data.glbBase64), (c) => c.charCodeAt(0));
   return {
     glb: new Blob([bytes], { type: 'model/gltf-binary' }),

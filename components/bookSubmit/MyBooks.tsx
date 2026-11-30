@@ -4,6 +4,7 @@ import type { BookDraft, SubmissionStatus } from '../../services/bookmeta/types'
 import { deleteDraftEverywhere, listCloudDrafts, listLocal, loadBest } from '../../services/bookmeta/drafts';
 import type { BookSource } from '../../services/bookTela/types';
 import { btnGhost, btnPrimary } from './ui';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 // Tela edition + EPUB/PDF export (services/bookTela). Lazy: the modal only loads when an author opens it.
 const BookTelaModal = lazy(() => import('../bookTela/BookTelaModal'));
@@ -84,7 +85,7 @@ export default function MyBooks({ uid, onOpenDraft, onNew, onFinishPublishing }:
                   {s?.status === 'REJECTED' && s.review?.reasons?.[0] && <p className="text-[11px] text-red-200/80 mt-1 leading-snug">{s.review.reasons[0].message}{s.review.reasons.length > 1 ? ` (+${s.review.reasons.length - 1} more)` : ''}</p>}
                 </div>
                 <button type="button" className={btnGhost} onClick={() => onOpenDraft(d.id)}>Continue</button>
-                <button type="button" className={btnGhost} disabled={telaBusy === d.id} onClick={() => openTela(d.id, 'upgrade')} aria-label="Tela edition and export"><Sparkles size={14} /><span className="hidden sm:inline"> Tela / Export</span></button>
+                <button type="button" className={btnGhost} disabled={telaBusy === d.id} onClick={() => openTela(d.id, 'upgrade')} aria-label={`${TELA_BRAND} edition and export`}><Sparkles size={14} /><span className="hidden sm:inline"> {TELA_BRAND} / Export</span></button>
                 <button type="button" aria-label="Delete draft" className="p-2 text-white/25 hover:text-red-300" onClick={() => remove(d.id)}><Trash2 size={14} /></button>
               </li>);
           })}</ul></section>

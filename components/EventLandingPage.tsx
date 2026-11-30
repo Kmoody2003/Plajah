@@ -9,6 +9,7 @@ import {
 import { fetchEvent, purchaseTickets, DEFAULT_VENUE_PACKAGES } from '../services/backendService';
 import { UserProfile, PlajahEvent, TicketTier, EventPackageAddon } from '../types';
 import TelaTicketPass from './tela/TelaTicketPass';
+import { TELA_BRAND } from '../services/tela/telaBrand';
 
 interface Props {
   eventId: string;
@@ -415,7 +416,7 @@ const EventLandingPage: React.FC<Props> = ({ eventId, currentUser, onBack, onSig
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-black uppercase tracking-widest text-white/30 flex items-center gap-1.5">
-                  <Sparkles size={13} className="text-amber-400" /> Official Living Pass (Tela Design)
+                  <Sparkles size={13} className="text-amber-400" /> Official Living Pass ({TELA_BRAND} Design)
                 </h2>
                 <span className="text-[9px] font-black uppercase text-white/40">Dynamic Anti-Scalp Shimmer</span>
               </div>

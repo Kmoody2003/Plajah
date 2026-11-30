@@ -17,6 +17,7 @@ import {
 import { TELA_STYLE_ERAS } from '../services/telaStyleEraLibrary';
 import { UserProfile, PlajahEvent, TicketTier, TelaTicketDesign, AlbumArtTransform, EventEviteGuest, Photo, EventPackageAddon, TicketPurchasedPackage } from '../types';
 import TelaTicketPass from './tela/TelaTicketPass';
+import { TELA_BRAND } from '../services/tela/telaBrand';
 
 interface Props {
   currentUser: UserProfile;
@@ -444,7 +445,7 @@ const EventTicketingDashboard: React.FC<Props> = ({
               </span>
             </div>
             <p className="text-[10px] text-white/40 uppercase tracking-widest mt-0.5">
-              Ticketing · Tela Design Engine · Evites · Real-Time Photo Pool · Auto Check-In
+              Ticketing · {TELA_BRAND} Design Engine · Evites · Real-Time Photo Pool · Auto Check-In
             </p>
           </div>
         </div>
@@ -486,7 +487,7 @@ const EventTicketingDashboard: React.FC<Props> = ({
           </div>
           <h2 className="text-xl font-black uppercase text-white">No Events Yet</h2>
           <p className="text-xs text-white/40 max-w-sm mt-1 mb-6">
-            Create your first live show, art opening, or listening party. Sell tickets, send animated Tela evites, and crowdsource live event photos.
+            Create your first live show, art opening, or listening party. Sell tickets, send animated {TELA_BRAND} evites, and crowdsource live event photos.
           </p>
           <button
             onClick={onCreateEvent}
@@ -577,7 +578,7 @@ const EventTicketingDashboard: React.FC<Props> = ({
           <div className="px-6 border-b border-white/10 bg-black/40 flex gap-2 overflow-x-auto custom-scrollbar">
             {[
               { id: 'overview', label: '1. Overview & Sales', icon: BarChart3 },
-              { id: 'tela_designer', label: '2. Tela Ticket Studio', icon: Palette },
+              { id: 'tela_designer', label: `2. ${TELA_BRAND} Ticket Studio`, icon: Palette },
               { id: 'packages_fb', label: '3. F&B & Drink Packages', icon: Wine },
               { id: 'evites', label: '4. Evites & Guestlist', icon: Mail },
               { id: 'photopool', label: '5. Live Photo Pool', icon: Camera },
@@ -681,7 +682,7 @@ const EventTicketingDashboard: React.FC<Props> = ({
               <div className="space-y-6">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h3 className="text-base font-black uppercase tracking-tight text-white">Tela Design Studio</h3>
+                    <h3 className="text-base font-black uppercase tracking-tight text-white">{TELA_BRAND} Design Studio</h3>
                     <p className="text-xs text-white/40">Custom styling, 3D album art treatments, video & audio loops.</p>
                   </div>
                   <button

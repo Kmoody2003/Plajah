@@ -11,6 +11,7 @@ import {
 import { useGlobalPlayerState } from '../contexts/GlobalPlayerContext';
 import { TopBarTicker, useTopBarSignals, glowStyle, type TopBarNotice } from './TopBarTicker';
 import { isWindowsApp, startWindowDrag, minimizeWindow, maximizeWindow, closeWindow, requestWindowState } from '../services/windowsBridgeService';
+import { TELA_BRAND } from '../services/tela/telaBrand';
 
 export interface DesktopGlobalToolbarProps {
   view: string;
@@ -58,7 +59,7 @@ const APP_DESTINATIONS: AppDestination[] = [
   // Creation & Studio
   { id: 'FABULA', label: 'Fabula Studio', category: 'Creation & Studio', icon: Film },
   { id: 'AMBO_PRO', label: 'Stage', category: 'Creation & Studio', icon: MonitorPlay },
-  { id: 'TELA', label: 'Tela Studio', category: 'Creation & Studio', icon: LayoutPanelTop },
+  { id: 'TELA', label: `${TELA_BRAND} Studio`, category: 'Creation & Studio', icon: LayoutPanelTop },
   { id: 'PLAJAH_PIXELS', label: 'Plajah Pixels', category: 'Creation & Studio', icon: Grid3x3 },
   { id: 'TV_STUDIO', label: 'TV Broadcast Studio', category: 'Creation & Studio', icon: Clapperboard },
   { id: 'MELOS', label: 'Melos Audio Lab', category: 'Creation & Studio', icon: Music2 },

@@ -27,6 +27,7 @@ import { listIngestedUnits, loadOrgMasterySummary } from '../../services/curricu
 import { ensureDefaultTemplatedClassrooms, type ChurchProgram } from '../../services/churchEducationService';
 import { LEVEL_NAME, LEVEL_COLOR, type SkillLevel } from '../../services/mastery';
 import { UniversalStudentDesk } from '../desk/UniversalStudentDesk';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 export interface OrgMemberTaskItem {
   id: string;
@@ -64,7 +65,7 @@ function getDefaultTasksForOrg(org: Organization): OrgMemberTaskItem[] {
     {
       id: `task_seed_2_${org.id}`,
       orgId: org.id,
-      title: 'Prepare Christian Education weekly Verse syllabus & interactive Tela worksheet',
+      title: `Prepare Christian Education weekly Verse syllabus & interactive ${TELA_BRAND} worksheet`,
       departmentId: eduDept?.id || 'dept-edu',
       departmentName: eduDept?.name || 'Christian Education & Catechism',
       dueLabel: 'Sunday · 9:15 AM Session',
@@ -481,7 +482,7 @@ export const MyOrgTasksAndDepartments: React.FC<MyOrgTasksAndDepartmentsProps> =
         <div className="lg:col-span-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4 space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-black uppercase tracking-widest text-emerald-300 flex items-center gap-1.5">
-              <GraduationCap size={13} /> Christian Ed &amp; Tela
+              <GraduationCap size={13} /> Christian Ed &amp; {TELA_BRAND}
             </span>
             <span className="text-[10px] font-mono text-white/45">
               {programs.length} Classes
@@ -489,7 +490,7 @@ export const MyOrgTasksAndDepartments: React.FC<MyOrgTasksAndDepartmentsProps> =
           </div>
 
           <p className="text-[11px] text-white/65 leading-relaxed">
-            Academia-powered instructor &amp; student dashboard, interactive Tela assignments, and course Mastery.
+            Academia-powered instructor &amp; student dashboard, interactive {TELA_BRAND} assignments, and course Mastery.
           </p>
 
           {/* Ingested Tela Units or Active Classrooms */}
@@ -510,7 +511,7 @@ export const MyOrgTasksAndDepartments: React.FC<MyOrgTasksAndDepartmentsProps> =
                   }
                   className="w-full py-1.5 rounded-lg bg-emerald-400 text-black text-[10px] font-black inline-flex items-center justify-center gap-1"
                 >
-                  <ExternalLink size={11} /> Open Interactive Tela
+                  <ExternalLink size={11} /> Open Interactive {TELA_BRAND}
                 </button>
               </div>
             ))}

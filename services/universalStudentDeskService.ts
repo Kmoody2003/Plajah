@@ -19,6 +19,7 @@ import {
   GREAT_FAITH_MINISTRIES_NAME,
 } from './orgAssets';
 import { appendRecord } from './learningLedgerService';
+import { TELA_BRAND } from './tela/telaBrand';
 
 export type DeskContextDomain = 'CHRISTIAN_EDUCATION' | 'ACADEMIA' | 'ORG_TRAINING';
 
@@ -147,7 +148,7 @@ function buildStarterAcademiaUnits(): IngestedCurriculumUnit[] {
       programId: 'class-ela-honors',
       departmentFolder: 'Academia · Humanities & ELA',
       title: 'ELA Reading Quest: The Odyssey & Heroic Perseverance Worksheet',
-      subtitle: 'Interactive Tela Literary Analysis · 3 Questions · 6 Pts · Paired with Lorea Classic Reader',
+      subtitle: `Interactive ${TELA_BRAND} Literary Analysis · 3 Questions · 6 Pts · Paired with Lorea Classic Reader`,
       kind: 'ASSIGNMENT',
       sourceKind: 'GOOGLE_DOC',
       sourceLabel: 'The Odyssey Book IX Analytical Worksheet (Google Doc)',
@@ -225,7 +226,7 @@ function buildStarterAcademiaUnits(): IngestedCurriculumUnit[] {
       programId: 'class-stem-lab',
       departmentFolder: 'Academia · STEM & Quantitative Lab',
       title: 'STEM & Astronomy: Celestial Coordinates, Ratios & Proportional Reasoning',
-      subtitle: 'Interactive Tela Lab Check · 3 Questions · 6 Pts · Celestial Astrolabe Template',
+      subtitle: `Interactive ${TELA_BRAND} Lab Check · 3 Questions · 6 Pts · Celestial Astrolabe Template`,
       kind: 'QUIZ',
       sourceKind: 'GOOGLE_FORM',
       sourceLabel: 'STEM Celestial Navigation Formative Check (Google Form)',

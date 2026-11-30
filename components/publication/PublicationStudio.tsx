@@ -20,6 +20,7 @@ import type { Frequency, IssueStory, Periodical, PeriodicalIssue, PeriodicalKind
 import { STAFF_ROLE_LABEL } from '../../services/publication/types';
 import { autoFlatplan, buildIssueTelaDoc, fromArticle, fromStudentStory, issueReadiness, newIssue, readyToPublish, validIssn } from '../../services/publication/issueLogic';
 import { useStories } from '../../services/journalismSchool/newsroomStore';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 const ACCENT = '#E8553E';
 const inp = 'w-full h-9 px-2.5 rounded-[9px] text-[13px] bg-white/[0.05] border border-white/[0.12] text-white outline-none focus:border-[#E8553E]/60';
@@ -264,7 +265,7 @@ const IssueDesk: React.FC<DeskProps> = ({ pub, issue, uid, userName, tier, store
   };
 
   const layOut = async () => {
-    setBusy('Laying out in Tela…');
+    setBusy(`Laying out in ${TELA_BRAND}…`);
     try {
       const doc = buildIssueTelaDoc(pub, issue.flatplan.length ? issue : { ...issue, flatplan: autoFlatplan(issue.stories, (issue.printSpec || defaultSpecFor(pub.printProductId || 'newspaper-tabloid')).trimIn) }, { ownerId: uid });
       const { saveTelaDoc } = await import('../../services/telaStore');
@@ -383,7 +384,7 @@ const IssueDesk: React.FC<DeskProps> = ({ pub, issue, uid, userName, tier, store
 
       <section className={`${card} flex flex-wrap items-center gap-2`}>
         <button disabled={!!busy || !issue.stories.length} onClick={() => void layOut()} className="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-[12px] font-black text-[#1a0d08] disabled:opacity-40" style={{ background: ACCENT }} data-testid="layout-issue">
-          <BookOpen size={14} /> {issue.telaDocId ? 'Rebuild layout in Tela' : 'Lay out in Tela'}
+          <BookOpen size={14} /> {issue.telaDocId ? `Rebuild layout in ${TELA_BRAND}` : `Lay out in ${TELA_BRAND}`}
         </button>
         {issue.telaDocId && <button onClick={() => window.dispatchEvent(new CustomEvent('plajah:openTela', { detail: { docId: issue.telaDocId } }))} className="inline-flex items-center gap-2 rounded-xl border border-white/15 px-4 py-2.5 text-[12px] font-bold text-white/85"><ExternalLink size={14} /> Open layout · Prepress &amp; print</button>}
         <button disabled={!!busy || !ready || locked} onClick={() => void publish()} className="inline-flex items-center gap-2 rounded-xl border border-emerald-400/40 px-4 py-2.5 text-[12px] font-bold text-emerald-200 disabled:opacity-40" data-testid="publish-issue">
@@ -391,7 +392,7 @@ const IssueDesk: React.FC<DeskProps> = ({ pub, issue, uid, userName, tier, store
         </button>
         {locked && <button onClick={() => window.dispatchEvent(new CustomEvent('plajah:openIssue', { detail: { issueId: issue.id } }))} className="text-[12px] font-bold text-white/70 underline">Read it</button>}
         {busy && <span className="text-[12px] text-white/60"><Loader2 size={12} className="mr-1 inline animate-spin" />{busy}</span>}
-        <p className="w-full text-[11px] text-white/40">Rebuilding replaces the Tela layout with a fresh one from the flatplan. Print from Tela: File → Prepress &amp; print production (home printer, print shop, newspaper press).</p>
+        <p className="w-full text-[11px] text-white/40">Rebuilding replaces the {TELA_BRAND} layout with a fresh one from the flatplan. Print from {TELA_BRAND}: File → Prepress &amp; print production (home printer, print shop, newspaper press).</p>
       </section>
     </div>
   );

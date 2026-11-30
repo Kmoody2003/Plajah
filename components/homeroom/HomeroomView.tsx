@@ -18,6 +18,7 @@ import StudentScoreboard from '../academia/StudentScoreboard';
 import { DidYouKnow, ExhibitsRow, StudiosRow, LoreaShelf, CurriculumShowcase, AcademiaResponsiveStyles } from '../academia/AcademiaShowcase';
 import { bandForAge } from '../../data/academiaShowcase';
 import { UniversalStudentDesk } from '../desk/UniversalStudentDesk';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 /**
  * Homeroom — the student's home screen (view STUDENT_HOME). The Creator Hub, rebuilt around school:
@@ -226,7 +227,7 @@ const HomeroomView: React.FC<Props> = ({ user, profile, onNavigate }) => {
           </div>
           <button type="button" onClick={() => setOpenStudentDesk(v => !v)} aria-label="Open Universal Student Desk" style={{ width: '100%', minHeight: 72, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 14, padding: '14px 18px', borderRadius: 18, border: '1px solid rgba(251,191,36,.55)', background: 'linear-gradient(135deg,rgba(107,0,153,.38),rgba(212,0,85,.28),rgba(255,140,0,.22))', color: '#fff', textAlign: 'left', cursor: 'pointer', font: 'inherit' }}>
             <span aria-hidden="true" style={{ fontSize: 28 }}>🪑</span>
-            <span style={{ flex: 1, minWidth: 0 }}><b style={{ display: 'block', fontSize: '1.05rem', color: '#FDE68A' }}>My Universal Student Desk · Powered by Tela</b><span style={{ fontSize: '.85rem', color: '#e9d5ff' }}>Open your assigned digital worksheets, quizzes &amp; tests across Academia and Christian Education — fill them out with 10 Living Art-Council Desk Surfaces &amp; turn them in for instant Mastery credit.</span></span>
+            <span style={{ flex: 1, minWidth: 0 }}><b style={{ display: 'block', fontSize: '1.05rem', color: '#FDE68A' }}>My Universal Student Desk · Powered by {TELA_BRAND}</b><span style={{ fontSize: '.85rem', color: '#e9d5ff' }}>Open your assigned digital worksheets, quizzes &amp; tests across Academia and Christian Education — fill them out with 10 Living Art-Council Desk Surfaces &amp; turn them in for instant Mastery credit.</span></span>
             <span style={{ padding: '8px 16px', borderRadius: 99, background: '#FBBF24', color: '#111', fontWeight: 900, fontSize: '.78rem', whiteSpace: 'nowrap' }}>{openStudentDesk ? 'Close Desk' : 'Open My Desk →'}</span>
           </button>
           {openStudentDesk && (

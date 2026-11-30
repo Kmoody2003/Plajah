@@ -1,4 +1,5 @@
 import type { TelaBaseDevice, TelaDoc, TelaFrame, TelaImageDevice, TelaMediaDevice, TelaVectorDevice, TelaVectorObject } from '../types';
+import { TELA_BRAND } from './tela/telaBrand';
 
 const esc = (value: unknown) => String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const safeCss = (value: string) => value.replace(/[{};<>]/g, '');
@@ -55,7 +56,7 @@ function renderMedia(device: TelaMediaDevice) {
   return `<div class="tela-asset-card"><strong>${name}</strong><a href="${src}" download="${name}">Download asset</a></div>`;
 }
 
-function chooseFrame(doc: TelaDoc, frameId?: string): TelaFrame { const frame=(frameId && doc.frames.find(item => item.id === frameId)) || doc.frames[0]; if (!frame) throw new Error('This Tela document has no frame to export.'); return frame; }
+function chooseFrame(doc: TelaDoc, frameId?: string): TelaFrame { const frame=(frameId && doc.frames.find(item => item.id === frameId)) || doc.frames[0]; if (!frame) throw new Error(`This ${TELA_BRAND} document has no frame to export.`); return frame; }
 
 export function telaDocumentToHtml(doc: TelaDoc, frameId?: string) {
   const frame=chooseFrame(doc,frameId); let page=''; let form='';

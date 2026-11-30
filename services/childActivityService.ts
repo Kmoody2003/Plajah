@@ -17,6 +17,7 @@ import { loadReadingProgress } from './readingQuestService';
 import { loadLanguageProgress } from './languageQuestService';
 import { loadLocal as loadLocalVoca, loadCloudSafe as loadCloudVoca } from './voca/vocaStats';
 import { fetchChildWork } from './assignmentTemplateService';
+import { TELA_BRAND } from './tela/telaBrand';
 
 const MAX_LOG_ITEMS = 120;
 const LOCAL_LOG_KEY = (uid: string) => `plajah_child_activity_log_${uid}`;
@@ -68,7 +69,7 @@ const VIEW_LABELS: Record<string, { title: string; detail: string }> = {
   CLASSROOM_CLUB: { title: 'Visited Classroom Club', detail: 'Student club activities' },
   LIVE_HUB: { title: 'Opened Live TV+ & Streams', detail: 'Live channels & broadcasts' },
   WORLDS: { title: 'Explored 3D Worlds', detail: 'Interactive 3D virtual worlds' },
-  TELA: { title: 'Opened Tela Creative Canvas', detail: 'Drawing, design & document studio' },
+  TELA: { title: `Opened ${TELA_BRAND} Creative Canvas`, detail: 'Drawing, design & document studio' },
   AVATAR_STUDIO: { title: 'Customized Avatar in Studio', detail: 'Character & avatar creator' },
   ORA: { title: 'Visited Ora Calm & Wellbeing', detail: 'Mindfulness, breathing & reflection' },
 };

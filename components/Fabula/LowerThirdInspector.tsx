@@ -9,6 +9,7 @@ import { applyGraphicRef, type LTGraphicRef, type LTLayer, type LTMotionType, ty
 import { findLowerThird } from '../../services/fabula/lowerThirdRegistry';
 import { TITLE_ANIMS } from '../../services/fabula/titleAnimators';
 import { FONTS, ensureFontsLoaded, type FontKey } from '../../services/tela/telaFonts';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 const MOTIONS: Array<{ id: LTMotionType; label: string }> = [
   { id: 'none', label: 'None' }, { id: 'slideL', label: 'Slide from right' }, { id: 'slideR', label: 'Slide from left' }, { id: 'slideU', label: 'Slide up' }, { id: 'slideD', label: 'Slide down' },
@@ -125,7 +126,7 @@ export const LowerThirdInspector: React.FC<LTInspectorProps> = ({ clip, onPatch,
       <div style={{ ...row, marginTop: 10 }}>
         <span style={lbl}>Anchor</span><span style={{ fontSize: 10, fontFamily: 'monospace' }}>{(clip.tx ?? spec.origin.x).toFixed(0)}% · {(clip.ty ?? spec.origin.y).toFixed(0)}%</span>
         <button className="minibtn" onClick={() => onPatch({ tx: undefined, ty: undefined })}>RESET</button>
-        {onOpenInTela && <button className="minibtn blue" style={{ marginLeft: 'auto' }} onClick={onOpenInTela} title="Open this design as an editable Tela page (1920×1080)"><ExternalLink size={10} /> OPEN IN TELA</button>}
+        {onOpenInTela && <button className="minibtn blue" style={{ marginLeft: 'auto' }} onClick={onOpenInTela} title={`Open this design as an editable ${TELA_BRAND} page (1920×1080)`}><ExternalLink size={10} /> OPEN IN TELA</button>}
       </div>
       <div className="dim small" style={{ marginTop: 6 }}><b style={{ color: '#f0c3ff' }}>Lesson · </b>{spec.lesson.principle}</div>
     </div>

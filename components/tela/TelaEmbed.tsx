@@ -22,6 +22,7 @@ import { applyTelaOp, PRESETS, type TelaOp } from './telaOps';
 import { renderDevice as renderTelaDevice, buildRenderMaps, type RenderDeviceCtx } from './renderDevice';
 import { objBounds } from './TelaVector';
 import TelaFlyingMenu, { resolveFlyingTarget, type FlyingRef, flyingStripInline } from './TelaFlyingMenu';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 export interface TelaEmbedProps {
   /** Read-only inline snapshot; never persisted to the viewer's document library. */
@@ -181,7 +182,7 @@ const TelaEmbed: React.FC<TelaEmbedProps> = ({
   if (!doc || !frame || !primaryDevice) {
     return (
       <div className={className} style={{ width, padding: 16, borderRadius: 14, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', color: 'var(--pj-muted,#A398B4)', fontSize: 12.5 }}>
-        Tela document unavailable.
+        {TELA_BRAND} document unavailable.
       </div>
     );
   }

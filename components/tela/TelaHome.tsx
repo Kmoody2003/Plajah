@@ -19,6 +19,7 @@ import { TelaStaticSvg } from './TelaVector';
 import { ensureFontsForObjects } from '../../services/tela/telaFonts';
 import { TELA_TEMPLATE_GALLERY, type TelaDesignTemplate } from '../../services/tela/telaTemplateRegistry';
 import { SLIDE_TEMPLATES, buildSlideObjects } from '../../services/ambo/slideTemplates/registry';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 export type TelaHomeDocumentKind = 'BLANK'|'REPORT'|'PROPOSAL'|'RESUME'|'LESSON'|'NEWSLETTER'|'SCREENPLAY'|'RESEARCH'|'BOARD';
 
@@ -84,7 +85,7 @@ const PLAJAH_ECOSYSTEM_PILLARS = [
     studio: 'The Plajah Social Network',
     badge: 'VIRAL BROADSIDES',
     tag: 'Feed Carousels & Community Drops',
-    desc: 'Every multi-slide carousel and announcement drop in the Plajah feed is a living Tela document. Users read, flip through slides, comment inline, and fork templates directly into their own studios.',
+    desc: `Every multi-slide carousel and announcement drop in the Plajah feed is a living ${TELA_BRAND} document. Users read, flip through slides, comment inline, and fork templates directly into their own studios.`,
     icon: Share2,
     color: '#A855F7',
     example: 'Feed Carousels & Announcements'
@@ -696,7 +697,7 @@ export default function TelaHome({
           </span>
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-bold tracking-tight text-[1.15rem] leading-none text-white font-sans">Tela</span>
+              <span className="font-bold tracking-tight text-[1.15rem] leading-none text-white font-sans">{TELA_BRAND}</span>
               <span className="text-[8px] font-mono font-extrabold tracking-[0.16em] uppercase px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
                 LIVING DOCUMENT STUDIO
               </span>
@@ -1401,7 +1402,7 @@ export default function TelaHome({
                   </span>
                 </div>
                 <h3 className="text-xl sm:text-2xl font-bold tracking-tight text-white font-sans mt-0.5">
-                  Experience How Tela Operates in Daily Life
+                  Experience How {TELA_BRAND} Operates in Daily Life
                 </h3>
               </div>
 
@@ -1728,7 +1729,7 @@ export default function TelaHome({
                       style={{ background: 'linear-gradient(135deg, #00DAF3, #2563EB)', color: '#000' }}
                     >
                       <Sparkles size={11} />
-                      <span>✦ Open Real Stage Template in Tela Studio</span>
+                      <span>✦ Open Real Stage Template in {TELA_BRAND} Studio</span>
                     </button>
                   </div>
                 </div>
@@ -1745,7 +1746,7 @@ export default function TelaHome({
                   </div>
 
                   <p className="text-[.76rem] font-sans text-white/70 leading-relaxed">
-                    Tela documents are not static printed paper trapped on a screen. Every document natively hosts procedural WebGL and Canvas shaders, quantum probability wave interference, and real-time audio FFT spectral visualizers as first-class vector layers.
+                    {TELA_BRAND} documents are not static printed paper trapped on a screen. Every document natively hosts procedural WebGL and Canvas shaders, quantum probability wave interference, and real-time audio FFT spectral visualizers as first-class vector layers.
                   </p>
 
                   <div className="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-1.5 text-[8.5px]">
@@ -1770,7 +1771,7 @@ export default function TelaHome({
                       style={{ background: 'linear-gradient(135deg, #6B0099, #D40055)' }}
                     >
                       <Sparkles size={14} />
-                      <span>✦ Open Real Bauhaus Canvas in Tela Studio</span>
+                      <span>✦ Open Real Bauhaus Canvas in {TELA_BRAND} Studio</span>
                     </button>
                     <div className="flex items-center justify-between text-[8px] text-white/45 font-mono">
                       <span>Vector Host: {labShaderTemplate.name}</span>
@@ -1847,7 +1848,7 @@ export default function TelaHome({
                       className="w-full h-8 px-3 rounded-[9px] flex items-center justify-center gap-1.5 text-[.72rem] font-bold text-pink-200 bg-pink-500/15 border border-pink-500/30 hover:bg-pink-500/25 transition-all active:scale-95"
                     >
                       <Sparkles size={12} />
-                      <span>✦ Open Real Lower Third in Tela Studio ({labMotionTemplate.name})</span>
+                      <span>✦ Open Real Lower Third in {TELA_BRAND} Studio ({labMotionTemplate.name})</span>
                     </button>
                   </div>
                 </div>
@@ -2016,7 +2017,7 @@ export default function TelaHome({
                       style={{ background: 'linear-gradient(135deg, #F59E0B, #FF8A00)' }}
                     >
                       <Sparkles size={11} />
-                      <span>✦ Open Real Storybook in Tela Studio</span>
+                      <span>✦ Open Real Storybook in {TELA_BRAND} Studio</span>
                     </button>
                   </div>
                 </div>
@@ -2144,7 +2145,7 @@ export default function TelaHome({
                       style={{ background: 'linear-gradient(135deg, #2563EB, #00DAF3)', color: '#fff' }}
                     >
                       <Sparkles size={11} />
-                      <span>✦ Open Real Report in Tela Studio</span>
+                      <span>✦ Open Real Report in {TELA_BRAND} Studio</span>
                     </button>
                   </div>
                 </div>
@@ -2253,7 +2254,7 @@ export default function TelaHome({
                     </div>
 
                     <div className="border-t border-dashed border-slate-300 pt-2 text-center text-slate-500 text-[7.5px]">
-                      Printed directly via Tela POD Engine
+                      Printed directly via {TELA_BRAND} POD Engine
                     </div>
                   </div>
 
@@ -2274,7 +2275,7 @@ export default function TelaHome({
                       style={{ background: 'linear-gradient(135deg, #059669, #10B981)', color: '#fff' }}
                     >
                       <Sparkles size={11} />
-                      <span>✦ Open Real Café & POS Template in Tela Studio</span>
+                      <span>✦ Open Real Café & POS Template in {TELA_BRAND} Studio</span>
                     </button>
                   </div>
                 </div>
@@ -2348,7 +2349,7 @@ export default function TelaHome({
                       style={{ background: 'linear-gradient(135deg, #F59E0B, #D97706)' }}
                     >
                       <Sparkles size={11} />
-                      <span>✦ Open Real Academia Lesson in Tela Studio</span>
+                      <span>✦ Open Real Academia Lesson in {TELA_BRAND} Studio</span>
                     </button>
                   </div>
                 </div>

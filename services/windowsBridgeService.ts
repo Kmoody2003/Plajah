@@ -1,3 +1,4 @@
+import { TELA_BRAND } from './tela/telaBrand';
 /**
  * windowsBridgeService.ts — web-side WebView2 bridge for Plajah on Windows.
  *
@@ -405,7 +406,7 @@ export function downloadNativeLlmModel(key: string, onProgress?: (done: number, 
 
 /** Start the Tela 3D runtime (image → GLB on this PC's GPU); the app answers with the port it listens on. */
 export function ensureNativeTela3d(): Promise<{ success: boolean; port: number; booting?: boolean; error?: string }> {
-  if (!isWindowsApp()) return Promise.reject(new Error('Tela 3D runs in the Plajah desktop app'));
+  if (!isWindowsApp()) return Promise.reject(new Error(`${TELA_BRAND} 3D runs in the Plajah desktop app`));
   return requestNativeResponse<{ success: boolean; port: number; booting?: boolean; error?: string }>('TELA3D_ENSURE', 'TELA3D_ENSURE_RESULT');
 }
 

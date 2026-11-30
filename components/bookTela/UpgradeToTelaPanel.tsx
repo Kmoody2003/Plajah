@@ -13,6 +13,7 @@ import PageTurnPreview from '../lorea/PageTurnPreview';
 import PublishUpdatePicker from '../lorea/PublishUpdatePicker';
 import { readRegistry, type PublishUpdate } from '../../services/bookEditions/policy';
 import { PAGE_TURNS, PICKABLE_STYLES, defaultStyleForKind, getSpec, inferBookKind, sanitizeAuthorPageTurn, type AuthorPageTurn, type PageTurnId } from '../../services/lorea/pageTransitions';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 export interface AlbumCtx { id: string; ownerId: string; price?: number }
 interface Props {
@@ -35,7 +36,7 @@ const FIELDS: Record<EnhancementType, FieldDef[]> = {
   READER_NOTE: [{ key: 'text', label: 'Note', kind: 'area' }],
   GLOSSARY: [{ key: 'term', label: 'Word', kind: 'text' }, { key: 'definition', label: 'Meaning', kind: 'area' }],
   BRANCHING: [{ key: 'prompt', label: 'Question for the reader', kind: 'text' }, { key: 'choicesText', label: 'One choice per line: Choice text => Chapter title', kind: 'area' }],
-  LIVE_DATA: [{ key: 'label', label: 'What it measures', kind: 'text' }, { key: 'snapshotValue', label: 'Value today (used in exports)', kind: 'text' }, { key: 'unit', label: 'Unit', kind: 'text' }, { key: 'formula', label: 'Live formula (Tela binding, optional)', kind: 'text', hint: '=SUM(Orders.price)' }],
+  LIVE_DATA: [{ key: 'label', label: 'What it measures', kind: 'text' }, { key: 'snapshotValue', label: 'Value today (used in exports)', kind: 'text' }, { key: 'unit', label: 'Unit', kind: 'text' }, { key: 'formula', label: `Live formula (${TELA_BRAND} binding, optional)`, kind: 'text', hint: '=SUM(Orders.price)' }],
   COMMENTARY: [{ key: 'text', label: 'Commentary', kind: 'area' }],
 };
 
@@ -140,12 +141,12 @@ export default function UpgradeToTelaPanel({ book, album, onChaptersChanged, onO
   const doSync = () => run('sync', async () => {
     if (!upgrade) return;
     const r = await syncFromTela(book, upgrade);
-    if (!r) throw new Error('The Tela document is not on this device.');
+    if (!r) throw new Error(`The ${TELA_BRAND} document is not on this device.`);
     onChaptersChanged?.(r.chapters);
     setMsg({ tone: 'ok', text: r.warnings.length ? `Text synced. Note: ${r.warnings[0]}` : 'Text from the Tela edition is now in your book.' });
   });
   const doPublish = () => run('publish', async () => {
-    if (!upgrade || !album) throw new Error('Publish the book to Lorea first, then publish its Tela edition.');
+    if (!upgrade || !album) throw new Error(`Publish the book to Lorea first, then publish its ${TELA_BRAND} edition.`);
     const r = await publishBookTela(album, book, upgrade, 'Published from the editor', released.count ? publishUpdate : null);
     if (!r.ok) throw new Error(r.error || 'Publish failed.');
     setUpgrade({ ...upgrade, publishedVersionId: r.versionId });
@@ -156,7 +157,7 @@ export default function UpgradeToTelaPanel({ book, album, onChaptersChanged, onO
   });
   const doRevert = () => run('revert', async () => {
     if (!upgrade) return;
-    if (!window.confirm('Go back to the book as it was before the Tela upgrade? Text edits made only in Tela are not copied back unless you synced them first. The Tela document stays on this device.')) return;
+    if (!window.confirm(`Go back to the book as it was before the ${TELA_BRAND} upgrade? Text edits made only in ${TELA_BRAND} are not copied back unless you synced them first. The ${TELA_BRAND} document stays on this device.`)) return;
     const r = revertUpgrade(upgrade);
     onChaptersChanged?.(r.chapters);
     await deleteUpgrade(book.id);
@@ -169,7 +170,7 @@ export default function UpgradeToTelaPanel({ book, album, onChaptersChanged, onO
   return (
     <div className="space-y-4">
       {!upgrade && (
-        <Card title="Give this book the full Tela treatment" subtitle="Optional, and you can undo it.">
+        <Card title={`Give this book the full ${TELA_BRAND} treatment`} subtitle="Optional, and you can undo it.">
           <ul className="text-[13px] text-white/65 leading-relaxed list-disc pl-5 space-y-1">
             <li><strong className="text-white/85">In Lorea</strong>, your book can have illustrated chapter openers, narration, motion, 3D, charts, margin notes, glossary popovers and choose-your-path choices.</li>
             <li><strong className="text-white/85">Your words stay real text</strong> for search, screen readers and highlights. Nothing is turned into a picture.</li>
@@ -185,7 +186,7 @@ export default function UpgradeToTelaPanel({ book, album, onChaptersChanged, onO
         <Card title="Before and after">
           <div className="grid grid-cols-2 gap-3 text-[12px]">
             <div className="rounded-xl bg-white/[0.03] p-3"><p className="text-[10px] font-black uppercase tracking-widest text-white/35 mb-1">Now</p><p className="text-white/80">{preview.before.chapters} chapters</p><p className="text-white/50">{preview.before.words.toLocaleString()} words, {preview.before.images} pictures</p></div>
-            <div className="rounded-xl bg-white/[0.03] p-3"><p className="text-[10px] font-black uppercase tracking-widest text-white/35 mb-1">With Tela</p><p className="text-white/80">{preview.after.frames} pages, {preview.after.chapters} chapters</p><p className="text-white/50">{preview.after.words.toLocaleString()} words, {preview.after.enhancements} extras</p></div>
+            <div className="rounded-xl bg-white/[0.03] p-3"><p className="text-[10px] font-black uppercase tracking-widest text-white/35 mb-1">With {TELA_BRAND}</p><p className="text-white/80">{preview.after.frames} pages, {preview.after.chapters} chapters</p><p className="text-white/50">{preview.after.words.toLocaleString()} words, {preview.after.enhancements} extras</p></div>
           </div>
           <p className={`${hintCls} ${preview.textPreserved ? 'text-emerald-300/80' : 'text-amber-300/80'}`}>{preview.textPreserved ? 'Every word and picture carries over unchanged.' : 'Some formatting is simplified in the upgrade. Review before you continue.'}</p>
           {preview.openerSvgs.length > 0 && (
@@ -197,7 +198,7 @@ export default function UpgradeToTelaPanel({ book, album, onChaptersChanged, onO
         </Card>
       )}
 
-      <Card title="Tela extras" subtitle="Each one says how it will look in an exported EPUB or PDF.">
+      <Card title={`${TELA_BRAND} extras`} subtitle="Each one says how it will look in an exported EPUB or PDF.">
         {enhancements.length === 0 && <p className="text-[12px] text-white/40">No extras yet. Your book works fine without them.</p>}
         <ul className="space-y-2">
           {enhancements.map(e => {
@@ -265,7 +266,7 @@ export default function UpgradeToTelaPanel({ book, album, onChaptersChanged, onO
                 <option value="none">None (instant)</option>
               </select>
             </Field>
-            <p className="text-[11px] text-white/45 leading-snug">Only in Lorea. EPUB and PDF exports use each reading app's own page turn, and the export report says so.{upgrade?.publishedVersionId ? ' Publish the Tela edition again for readers to see a change.' : ''}</p>
+            <p className="text-[11px] text-white/45 leading-snug">Only in Lorea. EPUB and PDF exports use each reading app's own page turn, and the export report says so.{upgrade?.publishedVersionId ? ` Publish the ${TELA_BRAND} edition again for readers to see a change.` : ''}</p>
           </div>
         </div>
         {included.length > 1 && (
@@ -303,11 +304,11 @@ export default function UpgradeToTelaPanel({ book, album, onChaptersChanged, onO
 
       <div className="flex gap-2 flex-wrap sticky bottom-0 py-3 bg-[#0e0b14]/90 backdrop-blur">
         {!upgrade ? (
-          <button type="button" className={btnPrimary} disabled={!eligibility.ok || !!busy} onClick={doUpgrade}>{busy === 'upgrade' ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} Upgrade to Tela</button>
+          <button type="button" className={btnPrimary} disabled={!eligibility.ok || !!busy} onClick={doUpgrade}>{busy === 'upgrade' ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} Upgrade to {TELA_BRAND}</button>
         ) : (<>
-          <button type="button" className={btnPrimary} disabled={!!busy || !album} onClick={doPublish} title={album ? '' : 'Publish the book to Lorea first'}>{busy === 'publish' ? <Loader2 size={14} className="animate-spin" /> : <UploadCloud size={14} />} Publish Tela edition</button>
-          <button type="button" className={btnGhost} onClick={() => window.dispatchEvent(new CustomEvent('plajah:openTela', { detail: { docId: upgrade.docId } }))}><PenLine size={14} /> Open in Tela</button>
-          {onChaptersChanged && <button type="button" className={btnGhost} disabled={!!busy} onClick={doSync}><RefreshCw size={14} /> Sync text from Tela</button>}
+          <button type="button" className={btnPrimary} disabled={!!busy || !album} onClick={doPublish} title={album ? '' : 'Publish the book to Lorea first'}>{busy === 'publish' ? <Loader2 size={14} className="animate-spin" /> : <UploadCloud size={14} />} Publish {TELA_BRAND} edition</button>
+          <button type="button" className={btnGhost} onClick={() => window.dispatchEvent(new CustomEvent('plajah:openTela', { detail: { docId: upgrade.docId } }))}><PenLine size={14} /> Open in {TELA_BRAND}</button>
+          {onChaptersChanged && <button type="button" className={btnGhost} disabled={!!busy} onClick={doSync}><RefreshCw size={14} /> Sync text from {TELA_BRAND}</button>}
           <button type="button" className={btnGhost} disabled={!!busy} onClick={doRevert}><Undo2 size={14} /> Revert</button>
         </>)}
         {onOpenExport && <button type="button" className={btnGhost} onClick={onOpenExport}><Download size={14} /> Export EPUB / PDF</button>}

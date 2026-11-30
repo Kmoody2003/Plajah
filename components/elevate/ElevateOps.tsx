@@ -65,6 +65,7 @@ const VolunteerMemberManageHub = lazy(() => import('./VolunteerMemberManageHub')
 import { EV, EvKpiStrip } from './vellum';
 import { opsPresetForOrg } from '../../services/opsPresets';
 import type { MailRecipient } from '../../services/marketing/handoff';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 const card = 'ev-panel';
 const SECTION_SUB: Partial<Record<SectionKey, string>> = {
@@ -174,11 +175,11 @@ const ElevateOps: React.FC<Props> = ({ org: initialOrg, isOwner, onClose, onOrgC
     { key: 'my_settings' as const, label: 'My Settings, Giving & Uploads', icon: UserCog, show: !!myMembership || isOwner },
     { key: 'calendar' as const, label: 'Central Calendar & Sub AI', icon: Calendar, show: !!myMembership || isOwner },
     { key: 'identity' as const, label: 'Page & Hero Identity', icon: Palette, show: isOwner || can('MANAGE_CONTENT') || can('MANAGE_MEDIA') },
-    { key: 'tela_ops' as const, label: 'Facilities, Matrix & Tela Ops', icon: Calendar, show: !!myMembership || isOwner },
+    { key: 'tela_ops' as const, label: `Facilities, Matrix & ${TELA_BRAND} Ops`, icon: Calendar, show: !!myMembership || isOwner },
     { key: 'mobilize' as const, label: 'Action & Shifts', icon: Sparkles, show: !!myMembership || isOwner },
     { key: 'social' as const, label: 'Social & Feeds', icon: MessagesSquare, show: can('MODERATE_THREADS') || can('POST_AS_ORG') || isOwner },
     { key: 'ministries' as const, label: faith ? 'Ministries & Groups' : 'Departments & Groups', icon: Church, show: can('MANAGE_MINISTRIES') || isOwner },
-    { key: 'education' as const, label: faith ? 'Christian Ed & Tela' : 'Classes & Tela', icon: GraduationCap, show: !!myMembership || isOwner },
+    { key: 'education' as const, label: faith ? `Christian Ed & ${TELA_BRAND}` : `Classes & ${TELA_BRAND}`, icon: GraduationCap, show: !!myMembership || isOwner },
     { key: 'music' as const, label: 'Music Department', icon: Music, show: faith && (!!myMembership || isOwner) },
     { key: 'people' as const, label: 'People & Roster', icon: Users, show: can('MANAGE_ROSTER') || can('ASSIGN_ROLES') || (!!uid && (org.ministries || []).some(m => m.headUids?.includes(uid))) },
     { key: 'giving' as const, label: 'Giving & Funds', icon: Gift, show: can('MANAGE_GIVING') || can('VIEW_GIVING') || can('MANAGE_ACCOUNTING') || can('VIEW_ACCOUNTING') },

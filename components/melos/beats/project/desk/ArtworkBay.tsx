@@ -19,6 +19,7 @@ import { telaVectorSvg } from '../../../../../services/telaPageExport';
 import type { TelaDoc, TelaVectorDevice } from '../../../../../types';
 import { probeMedia, isSquare, squareStill, squareVideoLoop, squareGifLoop, fitRect, type MediaProbe } from './coverMotion';
 import { Panel, Toggle, btnCls, SERIF, deskUpload, type BayProps } from './ui';
+import { TELA_BRAND } from '../../../../../services/tela/telaBrand';
 
 const TelaView = React.lazy(() => import('../../../../tela/TelaView'));
 const TelaEmbed = React.lazy(() => import('../../../../tela/TelaEmbed'));
@@ -112,7 +113,7 @@ export const ArtworkBay: React.FC<BayProps> = ({ project, mutate, productionId }
   // ── Tela ──
   const ensureTelaDoc = useCallback(async (): Promise<string> => {
     if (art.tela?.docId) return art.tela.docId;
-    setBusy('Opening a Tela document…');
+    setBusy(`Opening a ${TELA_BRAND} document…`);
     try {
       const now = Date.now();
       const objects = [telaRect(0, 0, COVER_SIDE, COVER_SIDE, '#120a1f', { label: 'Background', role: 'GROUND' })];
@@ -136,7 +137,7 @@ export const ArtworkBay: React.FC<BayProps> = ({ project, mutate, productionId }
   /** Publish the doc's current state as the cover: a version for the live embed + a still. */
   const useTelaAsCover = useCallback(async () => {
     const id = art.tela?.docId; if (!id) return;
-    setBusy('Publishing the Tela cover…');
+    setBusy(`Publishing the ${TELA_BRAND} cover…`);
     try {
       const doc = await loadTelaDoc(id);
       if (!doc) { flash('That Tela document is gone.'); return; }
@@ -165,7 +166,7 @@ export const ArtworkBay: React.FC<BayProps> = ({ project, mutate, productionId }
       <div className="flex flex-col h-[78vh] min-h-[520px] rounded-[12px] border border-white/10 overflow-hidden">
         <div className="flex items-center gap-2 px-3 h-10 border-b border-white/10 bg-[#0E0E13] flex-none">
           <button onClick={() => setTab('cover')} className="text-[11px] text-white/60 hover:text-white">← Artwork</button>
-          <span className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#D0BCFF]">Tela · Album Cover</span>
+          <span className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#D0BCFF]">{TELA_BRAND} · Album Cover</span>
           <span className="text-[10px] text-white/35">connected to this project · square frame</span>
           <div className="flex-1" />
           {busy && <span className="text-[10px] font-mono text-[#FF8C00]">{busy}</span>}
@@ -205,7 +206,7 @@ export const ArtworkBay: React.FC<BayProps> = ({ project, mutate, productionId }
             ) : primary === 'tela' && art.tela?.docId ? (
               art.tela.interactive ? (
                 <Suspense fallback={null}><TelaEmbed docId={art.tela.docId} mode={art.tela.mode} versionId={art.tela.versionId} frameId={art.tela.frameId} width={340} /></Suspense>
-              ) : art.tela.stillUrl ? <img src={art.tela.stillUrl} alt="Tela cover" className="w-full h-full object-cover" /> : <div className="h-full grid place-items-center text-white/30 text-[11px]">Publish the Tela doc to see it here</div>
+              ) : art.tela.stillUrl ? <img src={art.tela.stillUrl} alt={`${TELA_BRAND} cover`} className="w-full h-full object-cover" /> : <div className="h-full grid place-items-center text-white/30 text-[11px]">Publish the {TELA_BRAND} doc to see it here</div>
             ) : project.coverImage ? (
               <img src={project.coverImage} alt="Cover" className="w-full h-full object-cover" />
             ) : (
@@ -222,7 +223,7 @@ export const ArtworkBay: React.FC<BayProps> = ({ project, mutate, productionId }
             <input ref={motionRef} type="file" accept="image/gif,video/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void take(f, 'animated'); e.target.value = ''; }} />
             <button className={btnCls} onClick={() => stillRef.current?.click()}><ImagePlus size={11} /> Still cover</button>
             <button className={btnCls} onClick={() => motionRef.current?.click()}><Film size={11} /> GIF / 10 s loop</button>
-            <button className={btnCls} onClick={() => { void openTela(); }} disabled={!!busy}><PenTool size={11} /> {art.tela?.docId ? 'Open Tela tab' : 'Design in Tela'}</button>
+            <button className={btnCls} onClick={() => { void openTela(); }} disabled={!!busy}><PenTool size={11} /> {art.tela?.docId ? `Open ${TELA_BRAND} tab` : `Design in ${TELA_BRAND}`}</button>
           </div>
           {note && <p className="mt-2 text-center text-[10.5px] text-[#FF8C00]">{note}</p>}
           {busy && !pending && <p className="mt-2 text-center text-[10.5px] font-mono text-[#FF8C00]">{busy}</p>}
@@ -273,11 +274,11 @@ export const ArtworkBay: React.FC<BayProps> = ({ project, mutate, productionId }
           ) : <p className="text-[11px] text-white/35">None yet.</p>}
         </Panel>
 
-        <Panel title="Tela cover" hint="The Tela tab edits the real document; “Use as album cover” publishes a version and keeps a still for thumbnails and print.">
+        <Panel title={`${TELA_BRAND} cover`} hint={`The ${TELA_BRAND} tab edits the real document; “Use as album cover” publishes a version and keeps a still for thumbnails and print.`}>
           {art.tela?.docId ? (
             <div className="space-y-2">
               <div className="flex items-center gap-2">
-                <button className={btnCls} onClick={() => setTab('tela')}><PenTool size={11} /> Open Tela tab</button>
+                <button className={btnCls} onClick={() => setTab('tela')}><PenTool size={11} /> Open {TELA_BRAND} tab</button>
                 <button className={btnCls} onClick={() => { void useTelaAsCover(); }} disabled={!!busy}><Sparkles size={11} /> Use as album cover</button>
               </div>
               <Toggle on={!!art.tela.interactive} onChange={(v) => setArt((a) => { if (a.tela) a.tela.interactive = v; })} label="Play it live on the album page" hint="Interactive effects, animation and hover states run on the cover instead of the still." />
@@ -285,7 +286,7 @@ export const ArtworkBay: React.FC<BayProps> = ({ project, mutate, productionId }
               {art.tela.interactive && <p className="text-[9.5px] text-white/35 flex items-center gap-1"><MousePointerClick size={10} /> Listeners can interact with the cover.</p>}
             </div>
           ) : (
-            <button className={btnCls} onClick={() => { void openTela(); }} disabled={!!busy}><PenTool size={11} /> Design the cover in Tela</button>
+            <button className={btnCls} onClick={() => { void openTela(); }} disabled={!!busy}><PenTool size={11} /> Design the cover in {TELA_BRAND}</button>
           )}
         </Panel>
 

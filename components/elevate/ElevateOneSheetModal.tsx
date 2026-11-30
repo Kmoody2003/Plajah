@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import Logo from '../Logo';
 import { Button, IconButton, Surface, Actions, Eyebrow, Chip } from '../ui';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 export interface ElevateOneSheetModalProps {
   isOpen: boolean;
@@ -80,7 +81,7 @@ const PILLAR_SPECS: PillarSpec[] = [
       {
         title: 'Petitions & Open Letters with 30s Voice/Video Testimonies',
         detail:
-          'Supporters attach 30-second voice or video stories; milestones trigger SeedRaiser sponsor matching grants and Tela Studio bound PDF dossiers.',
+          `Supporters attach 30-second voice or video stories; milestones trigger SeedRaiser sponsor matching grants and ${TELA_BRAND} Studio bound PDF dossiers.`,
       },
       {
         title: 'Distributed Chapter & Salon Hosting with Screening Rights',
@@ -689,7 +690,7 @@ export const ElevateOneSheetModal: React.FC<ElevateOneSheetModalProps> = ({
               <p className="text-xs sm:text-sm text-white/65 mt-1">
                 Because Plajah natively houses your audio (<b className="text-white">Chora</b>), film &amp;
                 broadcast (<b className="text-white">Cinema &amp; Reello</b>), sanctuary stage (
-                <b className="text-white">Stage</b>), publishing (<b className="text-white">Lorea &amp; Tela</b>),
+                <b className="text-white">Stage</b>), publishing (<b className="text-white">Lorea &amp; {TELA_BRAND}</b>),
                 mail (<b className="text-white">Post Man</b>), and AI co-director (<b className="text-white">ARIA</b>),
                 volunteer action is woven directly into your cultural and spiritual output.
               </p>

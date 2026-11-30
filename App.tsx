@@ -714,6 +714,7 @@ import CommandPlayer from './components/CommandPlayer';
 import { ChoraNavBar, NavLayoutSwitcher, type NavPage } from './components/ChoraCompactNav';
 const DesktopGlobalToolbar = retryLazy(() => import('./components/DesktopGlobalToolbar'));
 import { onNativeMessage, requestWindowState, toggleNativeFullscreen } from './services/windowsBridgeService';
+import { TELA_BRAND } from './services/tela/telaBrand';
 
 const App: React.FC = () => {
   // Dedicated physical output window for secondary displays, video walls, and switcher feeds.
@@ -7784,7 +7785,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 <div className="min-h-full bg-[#0b0908] px-4 py-6 text-white sm:px-8">
                   <button onClick={() => goBack(publicationTier === 'student' ? 'JOURNALISM_SCHOOL' : 'JOURNALIST_DESK')} className="mb-4 rounded-full border border-white/10 px-4 py-2 text-xs font-black uppercase tracking-widest text-white/60">← Back</button>
                   <h1 className="mb-1 font-serif text-3xl font-black">Publication Studio</h1>
-                  <p className="mb-6 text-sm text-white/50">{publicationTier === 'student' ? 'Run your class newspaper or magazine — adviser-approved issues, printed and on Lorea.' : 'Run a periodical: masthead, issues, layout in Tela, print-ready files and Lorea distribution.'}</p>
+                  <p className="mb-6 text-sm text-white/50">{publicationTier === 'student' ? 'Run your class newspaper or magazine — adviser-approved issues, printed and on Lorea.' : `Run a periodical: masthead, issues, layout in ${TELA_BRAND}, print-ready files and Lorea distribution.`}</p>
                   <PublicationStudio tier={publicationTier} user={user} isTeacher={(userProfile as any)?.accountType === 'TEACHER' || !!(userProfile as any)?.isTeacher || roleLens === 'teacher'} />
                 </div>
               </Suspense>
@@ -7959,7 +7960,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               </Suspense>
             )}
             {view === 'TELA' && (
-              <Suspense fallback={<div className="flex-1 flex items-center justify-center text-white/20 text-sm">Opening Tela…</div>}>
+              <Suspense fallback={<div className="flex-1 flex items-center justify-center text-white/20 text-sm">Opening {TELA_BRAND}…</div>}>
                 <TelaView initialDocId={telaRequestedDocId} onBack={() => goBack('CREATOR_HUB')} />
               </Suspense>
             )}

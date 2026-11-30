@@ -41,6 +41,7 @@ import type {
   Organization,
 } from '../types';
 import { isDemoOrg } from './elevateTruth';
+import { TELA_BRAND } from './tela/telaBrand';
 
 export function stripUndefined<T>(val: T): T {
   if (Array.isArray(val)) return val.map(stripUndefined) as unknown as T;
@@ -608,8 +609,8 @@ export function buildSampleElevateMobilizeBundle(
         {
           id: 'ms-500',
           targetSignatures: 500,
-          title: '500 Signers · Commemorative Tela Living Book Publication',
-          description: 'Compiles all member signatures and transcribed testimonies into a commemorative Tela Studio volume.',
+          title: `500 Signers · Commemorative ${TELA_BRAND} Living Book Publication`,
+          description: `Compiles all member signatures and transcribed testimonies into a commemorative ${TELA_BRAND} Studio volume.`,
           unlockType: 'TELA_DOSSIER_PUBLICATION',
           unlocked: false,
         },
@@ -647,7 +648,7 @@ export function buildSampleElevateMobilizeBundle(
         {
           id: 'ms-letter-500',
           targetSignatures: 500,
-          title: '500 Signers · Official Tela Bound Dossier Delivery',
+          title: `500 Signers · Official ${TELA_BRAND} Bound Dossier Delivery`,
           description: 'Delivers the typeset Open Letter with embedded QR voice testimonies to City Hall.',
           unlockType: 'CITY_COUNCIL_DELIVERY',
           unlocked: false,

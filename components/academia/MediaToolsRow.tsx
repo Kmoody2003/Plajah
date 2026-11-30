@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { SlidersHorizontal, Check } from 'lucide-react';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 /**
  * "Make & present" — the creative tools that suit a classroom, and ONLY those. The social,
@@ -12,7 +13,7 @@ import { SlidersHorizontal, Check } from 'lucide-react';
 interface Tool { id: string; label: string; blurb: string; emoji: string; accent: string; view?: string; event?: string }
 
 export const MEDIA_TOOLS: Tool[] = [
-  { id: 'tela', label: 'Tela', blurb: 'Documents, worksheets, posters and slides', emoji: '📄', accent: '#FF8C00', view: 'TELA' },
+  { id: 'tela', label: TELA_BRAND, blurb: 'Documents, worksheets, posters and slides', emoji: '📄', accent: '#FF8C00', view: 'TELA' },
   { id: 'lorea', label: 'Lorea', blurb: 'Read free classics. Write and publish books', emoji: '📖', accent: '#D40055', view: 'BOOKS' },
   { id: 'fabula', label: 'Fabula', blurb: 'Edit a film, a newscast or a documentary', emoji: '🎬', accent: '#e23b6d', event: 'OPEN_FABULA' },
   { id: 'melos', label: 'Melos', blurb: 'Compose, record and arrange music', emoji: '🎹', accent: '#FFD24A', view: 'MELOS' },

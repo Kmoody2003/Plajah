@@ -20,6 +20,7 @@ import { fetchMySubscription } from '../services/subscriptionService';
 import { resolveContentHqEntitlements } from '../services/contentHqEntitlements';
 import type { ContentHqEntitlements } from '../services/contentHqEntitlements';
 import { TelaDocumentPreviewModal } from './church/TelaDocumentPreviewModal';
+import { TELA_BRAND } from '../services/tela/telaBrand';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Content HQ — an admin surface for an org OR a single account: a private
@@ -334,7 +335,7 @@ export const HqFilesTab: React.FC<{
               <span className="text-[10px] text-white/40">
                 {isUserScope
                   ? 'Every uploaded or extracted lesson, assignment, quiz, syllabus, or answer key is organized into its document class folder'
-                  : `Select a department folder scope (e.g. ${orgEducationFolderName}) to manage Original Source, Interactive Tela & Answer Keys`}
+                  : `Select a department folder scope (e.g. ${orgEducationFolderName}) to manage Original Source, Interactive ${TELA_BRAND} & Answer Keys`}
               </span>
             </div>
             <div className="flex items-center gap-1 flex-wrap">
@@ -535,7 +536,7 @@ export const HqFilesTab: React.FC<{
             {canEdit
               ? isUserScope
                 ? `No files in ${folder === 'ALL' ? 'your Teacher Content HQ' : `"${folder}"`} yet. Upload or extract lessons, assignments, quizzes, syllabi, or answer keys from links/PDFs in Teacher Tools to automatically populate your Document Class folders.`
-                : `No files in ${folder === 'ALL' ? 'this organization' : folder} yet. Upload brand specs, documents, or ingest ${orgEducationFolderName} curriculum to automatically populate both Original & Tela Document versions.`
+                : `No files in ${folder === 'ALL' ? 'this organization' : folder} yet. Upload brand specs, documents, or ingest ${orgEducationFolderName} curriculum to automatically populate both Original & ${TELA_BRAND} Document versions.`
               : 'No files.'}
           </div>
         ) : (
@@ -572,7 +573,7 @@ export const HqFilesTab: React.FC<{
                             ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
                             : 'bg-purple-500/15 text-purple-300 border-purple-500/30'
                         }`}>
-                          {isTelaVariant ? 'Interactive Tela Doc' : isOriginalVariant ? 'Original Document' : 'Answer Key'}
+                          {isTelaVariant ? `Interactive ${TELA_BRAND} document` : isOriginalVariant ? 'Original Document' : 'Answer Key'}
                         </span>
                       )}
                     </div>
@@ -610,7 +611,7 @@ export const HqFilesTab: React.FC<{
                         }}
                         className="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-200 text-[10px] font-black uppercase tracking-wider transition-colors"
                       >
-                        <Eye className="w-3.5 h-3.5" /> Preview as Tela Doc
+                        <Eye className="w-3.5 h-3.5" /> Preview as {TELA_BRAND} document
                       </button>
                     ) : <span />}
                     {a.sourceUrl && (

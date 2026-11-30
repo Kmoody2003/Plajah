@@ -31,6 +31,7 @@ import { useViewport } from '../../hooks/useViewport';
 import {
   ingestMelosAudioFile, isAudioFile, isVideoFile, isImageFile, cleanMediaTitle,
 } from './melosAudioImport';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 const SWATCHES = ['#4A3D5C', '#7A4A2E', '#2F4547', '#5E5544', '#6B0099', '#D40055', '#E9A85C', '#00DAF3'];
 const STICKY_COLORS = ['#FEF08A', '#FDE68A', '#A7F3D0', '#BFDBFE', '#DDD6FE', '#FBCFE8'];
@@ -514,7 +515,7 @@ const BoardRoom: React.FC = () => {
                 className="w-full py-1.5 px-2.5 rounded-lg text-[9.5px] font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5"
                 style={{ background: 'linear-gradient(135deg,#6B0099,#D40055)', color: '#fff', border: 0 }}
               >
-                <LayoutPanelTop size={10} />Open in Tela Engine
+                <LayoutPanelTop size={10} />Open in {TELA_BRAND} Engine
               </button>
             </div>
           )}
@@ -814,10 +815,10 @@ const BoardRoom: React.FC = () => {
           }}
           className="px-3 py-1.5 rounded-lg text-[9.5px] font-extrabold uppercase tracking-[0.12em] flex items-center gap-1.5 whitespace-nowrap shrink-0"
           style={{ background: 'linear-gradient(135deg,#6B0099,#D40055)', color: '#fff', border: 0 }}
-          title="Open the entire Work Board inside the Tela Document Engine"
+          title={`Open the entire Work Board inside the ${TELA_BRAND} Document Engine`}
         >
           <LayoutPanelTop size={11} />
-          {openingTela ? 'Opening…' : 'Powered by Tela'}
+          {openingTela ? 'Opening…' : `Powered by ${TELA_BRAND}`}
         </button>
       </div>
 
@@ -904,7 +905,7 @@ const BoardRoom: React.FC = () => {
           {shown.length === 0 ? (
             <div className="py-12 text-center">
               <p className="text-[13px] m-0" style={{ color: 'var(--mel-faint)' }}>
-                Throw anything on the Board — sticky notes, Tela docs, links, images, videos, samples, or unfinished tracks.
+                Throw anything on the Board — sticky notes, {TELA_BRAND} docs, links, images, videos, samples, or unfinished tracks.
               </p>
             </div>
           ) : (

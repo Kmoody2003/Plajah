@@ -64,6 +64,7 @@ import {
   type OrgEducationScopeConfig,
 } from '../services/orgEducationScopeService';
 import OrgEducationScopeGovernancePanel from './church/OrgEducationScopeGovernancePanel';
+import { TELA_BRAND } from '../services/tela/telaBrand';
 
 export interface LessonPlan {
   id: string; title: string; subject: Subject; band: string; standardCode: string;
@@ -665,7 +666,7 @@ const ScanWorksheet: React.FC<{ user?: any; orgContext?: TeacherToolsOrgContext 
             <button onClick={() => setShowDocExtractor(prev => !prev)} style={{ width: '100%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '14px 16px', borderRadius: 12, border: `1px solid ${showDocExtractor ? T.violet : T.border}`, background: showDocExtractor ? `${T.violet}18` : T.cardAlt, color: T.ink }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 800 }}>
                 <Sparkles size={16} color={T.violet} />
-                {showDocExtractor ? 'Hide Document Extractor' : 'Extract Document (Google Doc / Form / Word / PDF → Interactive Tela)'}
+                {showDocExtractor ? 'Hide Document Extractor' : `Extract Document (Google Doc / Form / Word / PDF → Interactive ${TELA_BRAND})`}
               </span>
               <span style={{ fontSize: 11, color: T.muted }}>Worksheet Capture Workflow</span>
             </button>
@@ -695,7 +696,7 @@ const ScanWorksheet: React.FC<{ user?: any; orgContext?: TeacherToolsOrgContext 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: T.ink, fontWeight: 700 }}>
             <Loader2 size={18} className="spin" style={{ animation: 'spin 1s linear infinite' }} /> Digitizing worksheet…
           </div>
-            <div style={{ fontSize: 12, color: T.muted, textAlign: 'center' }} aria-live="polite">{scanProgress || 'Cleaning page · OCR · separating diagrams · rebuilding Tela form · checking answers'}</div>
+            <div style={{ fontSize: 12, color: T.muted, textAlign: 'center' }} aria-live="polite">{scanProgress || `Cleaning page · OCR · separating diagrams · rebuilding ${TELA_BRAND} form · checking answers`}</div>
           <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
         </div>
       )}
@@ -766,19 +767,19 @@ const ScanWorksheet: React.FC<{ user?: any; orgContext?: TeacherToolsOrgContext 
 
             <div style={{ ...cardStyle, padding: 16 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <Eyebrow color={T.violet}>Refine &amp; author · powered by Tela</Eyebrow>
+                <Eyebrow color={T.violet}>Refine &amp; author · powered by {TELA_BRAND}</Eyebrow>
                 {authored && <span style={{ fontSize: 10, fontWeight: 800, color: T.green, display: 'inline-flex', alignItems: 'center', gap: 4 }}><Check size={11} /> Synced</span>}
               </div>
               <div style={{ fontSize: 12, color: T.muted, lineHeight: 1.5, margin: '6px 0 12px' }}>
-                Open the reconstruction on the Tela canvas to fix the layout, edit or add questions, move and add content, then verify — the final authoring step before you publish.
+                Open the reconstruction on the {TELA_BRAND} canvas to fix the layout, edit or add questions, move and add content, then verify — the final authoring step before you publish.
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button onClick={openAuthoring} disabled={telaBuilding} style={{ cursor: telaBuilding ? 'default' : 'pointer', flex: '1 1 auto', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '10px 14px', borderRadius: 10, border: 'none', background: T.violet, color: '#160a1e', fontSize: 12, fontWeight: 800, opacity: telaBuilding ? 0.7 : 1 }}>
                   {telaBuilding ? <><Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> Preparing…</> : <><Wand2 size={14} /> {authoringOpen ? 'Authoring open below' : telaDocId ? 'Reopen authoring canvas' : 'Open authoring canvas'}</>}
                 </button>
-                <button onClick={openFullEditor} disabled={telaBuilding} title="Open the full Tela editor" style={{ ...chip(false, T.violet), display: 'inline-flex', alignItems: 'center', gap: 5 }}><ExternalLink size={12} /> Full editor</button>
+                <button onClick={openFullEditor} disabled={telaBuilding} title={`Open the full ${TELA_BRAND} editor`} style={{ ...chip(false, T.violet), display: 'inline-flex', alignItems: 'center', gap: 5 }}><ExternalLink size={12} /> Full editor</button>
               </div>
-              <div style={{ marginTop: 8, fontSize: 10.5, color: T.faint, lineHeight: 1.5 }}>The Tela document is saved as the worksheet's editable source. Publishing syncs your authored questions &amp; answer key back into the graded version.</div>
+              <div style={{ marginTop: 8, fontSize: 10.5, color: T.faint, lineHeight: 1.5 }}>The {TELA_BRAND} document is saved as the worksheet's editable source. Publishing syncs your authored questions &amp; answer key back into the graded version.</div>
             </div>
 
             <WorksheetAssignSetup sheet={sheet} onSheet={setSheet} uid={user?.uid} locked={published} onTarget={setTarget} />
@@ -804,7 +805,7 @@ const ScanWorksheet: React.FC<{ user?: any; orgContext?: TeacherToolsOrgContext 
         {authoringOpen && telaDocId && (
           <div style={{ ...cardStyle, padding: 14, marginTop: 14 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
-              <Eyebrow color={T.violet}>Tela authoring canvas · edit in place</Eyebrow>
+              <Eyebrow color={T.violet}>{TELA_BRAND} authoring canvas · edit in place</Eyebrow>
               <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <button onClick={rebuildTelaFromForm} disabled={telaBuilding} title="Regenerate the canvas from the current form fields (discards visual edits)" style={{ ...chip(false), display: 'inline-flex', alignItems: 'center', gap: 5 }}><RefreshCw size={12} /> Rebuild from fields</button>
                 <button onClick={openFullEditor} style={{ ...chip(false, T.violet), display: 'inline-flex', alignItems: 'center', gap: 5 }}><ExternalLink size={12} /> Full editor</button>
@@ -925,7 +926,7 @@ const ContentLibrary: React.FC<{ orgContext?: TeacherToolsOrgContext; orgScope?:
             {listOrgUploadedEducationResources(orgContext.org).map(res => (
               <div key={res.id} style={{ ...cardStyle, padding: 12, background: T.cardAlt, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 8 }}>
                 <div>
-                  <div style={{ fontSize: 10, fontWeight: 800, color: T.green, textTransform: 'uppercase' }}>{res.kind === 'TELA_UNIT' ? 'Extracted Tela Unit' : 'Department Upload'}</div>
+                  <div style={{ fontSize: 10, fontWeight: 800, color: T.green, textTransform: 'uppercase' }}>{res.kind === 'TELA_UNIT' ? `Extracted ${TELA_BRAND} Unit` : 'Department Upload'}</div>
                   <div style={{ fontSize: 13.5, fontWeight: 800, marginTop: 2 }}>{res.title}</div>
                   <div style={{ fontSize: 11.5, color: T.muted, marginTop: 3 }}>{res.summary}</div>
                 </div>
@@ -935,7 +936,7 @@ const ContentLibrary: React.FC<{ orgContext?: TeacherToolsOrgContext; orgScope?:
                       onClick={() => window.dispatchEvent(new CustomEvent('plajah:openTela', { detail: { docId: res.telaDocId } }))}
                       style={{ cursor: 'pointer', padding: '5px 10px', borderRadius: 7, border: `1px solid ${T.green}`, background: `${T.green}22`, color: T.green, fontSize: 11, fontWeight: 800 }}
                     >
-                      Open in Tela
+                      Open in {TELA_BRAND}
                     </button>
                   )}
                   <button

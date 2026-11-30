@@ -11,6 +11,7 @@ import {
   Palette, Receipt, Upload, ArrowRight, Plus, HandHeart, Radio, GraduationCap, CheckCircle2,
 } from 'lucide-react';
 import ElevateTypeArt, { typeSky } from './ElevateTypeArt';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 export type ElevateTabKey = 'overview' | 'church' | 'faith' | 'nonprofit' | 'charity' | 'cultural';
 
@@ -130,7 +131,7 @@ export const ELEVATE_TABS: ElevateTabDef[] = [
       { icon: Users, title: 'Members & patrons', desc: 'Import your membership list; members claim their seat and get updates, events and their own giving history.' },
       { icon: Calendar, title: 'Docents & volunteers', desc: 'Tour and front-desk shifts with waitlists, QR check-in and reminders.' },
       { icon: ShoppingBag, title: 'Store', desc: 'Sell catalogs, prints and merch from your page alongside your programs.' },
-      { icon: FileText, title: 'Publications', desc: 'Design programs, catalogs and newsletters in Tela and export press-ready PDFs.' },
+      { icon: FileText, title: 'Publications', desc: `Design programs, catalogs and newsletters in ${TELA_BRAND} and export press-ready PDFs.` },
       { icon: Radio, title: 'Talks & performances live', desc: 'Stream lectures, openings and performances, with recordings kept on your page.' },
     ],
     moments: [

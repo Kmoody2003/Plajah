@@ -31,6 +31,7 @@ import {
   GREAT_FAITH_MINISTRIES_DEFAULT_ID,
   GREAT_FAITH_MINISTRIES_NAME,
 } from '../../services/orgAssets';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 export interface AssignToClassModalProps {
   isOpen: boolean;
@@ -158,7 +159,7 @@ export const AssignToClassModal: React.FC<AssignToClassModalProps> = ({
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[10px] font-black uppercase tracking-widest inline-flex items-center gap-1">
-                <Sparkles size={11} /> Digital Classroom Assignment · Powered by Tela
+                <Sparkles size={11} /> Digital Classroom Assignment · Powered by {TELA_BRAND}
               </span>
               <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-black uppercase">
                 Deliver to Universal Student Desk
@@ -376,7 +377,7 @@ export const AssignToClassModal: React.FC<AssignToClassModalProps> = ({
 
               <div className="space-y-2">
                 <label className="block text-[10px] font-black uppercase tracking-widest text-emerald-300">
-                  <Layers size={11} className="inline mr-1" /> Student Desk Study Tools (Tela Caddy)
+                  <Layers size={11} className="inline mr-1" /> Student Desk Study Tools ({TELA_BRAND} Caddy)
                 </label>
                 <div className="space-y-1.5 rounded-xl border border-white/12 bg-black/40 p-3 text-xs">
                   <label className="flex items-center gap-2 cursor-pointer">
@@ -404,7 +405,7 @@ export const AssignToClassModal: React.FC<AssignToClassModalProps> = ({
                       onChange={e => setAllowScratchpad(e.target.checked)}
                       className="rounded accent-amber-400"
                     />
-                    <span>Enable Tela Desk Scratchpad &amp; Margin Notes</span>
+                    <span>Enable {TELA_BRAND} Desk Scratchpad &amp; Margin Notes</span>
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input

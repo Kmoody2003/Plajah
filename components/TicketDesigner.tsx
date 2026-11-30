@@ -8,6 +8,7 @@ import {
 import { TELA_STYLE_ERAS, TelaStyleEra } from '../services/telaStyleEraLibrary';
 import { TelaTicketDesign, AlbumArtTransform } from '../types';
 import TelaTicketPass from './tela/TelaTicketPass';
+import { TELA_BRAND } from '../services/tela/telaBrand';
 
 export interface TicketDesignerProps {
   eventId?: string;
@@ -127,9 +128,9 @@ const TicketDesigner: React.FC<TicketDesignerProps> = ({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-base font-black uppercase tracking-tight">Tela Ticketing Design System</h1>
+              <h1 className="text-base font-black uppercase tracking-tight">{TELA_BRAND} Ticketing Design System</h1>
               <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                Powered by Tela
+                Powered by {TELA_BRAND}
               </span>
             </div>
             <p className="text-[10px] text-white/40 uppercase tracking-widest mt-0.5">
@@ -162,7 +163,7 @@ const TicketDesigner: React.FC<TicketDesignerProps> = ({
           {/* Sub Navigation */}
           <div className="flex border-b border-white/10 p-2 gap-1.5 bg-black/40">
             {[
-              { id: 'eras', label: '1. Tela Era', icon: Palette },
+              { id: 'eras', label: `1. ${TELA_BRAND} Era`, icon: Palette },
               { id: 'transforms', label: '2. Album Art', icon: Disc },
               { id: 'video_audio', label: '3. Video & Audio', icon: Film },
             ].map(tab => {

@@ -84,6 +84,7 @@ import { HqFilesTab } from '../ContentHQ';
 import { LivingTemplateBespokeRenderer } from '../desk/LivingTemplateBespokeRenderer';
 import { AssignToClassModal } from '../desk/AssignToClassModal';
 import { UniversalStudentDesk } from '../desk/UniversalStudentDesk';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 interface CurriculumAndMasteryStudioProps {
   orgId: string;
@@ -494,7 +495,7 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
         onOpenFullTelaStudio: handleOpenInTela,
       });
     } catch (e: any) {
-      setError(e?.message || 'Could not build Tela Document preview.');
+      setError(e?.message || `Could not build ${TELA_BRAND} Document preview.`);
     } finally {
       setIngesting(false);
     }
@@ -558,7 +559,7 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
           : `Batch-built ${builtList.length} interactive Tela documents & copied BOTH Original + Tela Document versions into ${orgName} → Org Assets (Content HQ) → ${orgEducationFolderName} folder!`
       );
     } catch (e: any) {
-      setError(e?.message || 'Batch Tela conversion failed.');
+      setError(e?.message || `Batch ${TELA_BRAND} conversion failed.`);
     } finally {
       setBatchProgress('');
       setIngesting(false);
@@ -619,7 +620,7 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
         onOpenFullTelaStudio: handleOpenInTela,
       });
     } catch (e: any) {
-      setError(e?.message || 'Failed to parse curriculum and build interactive Tela document.');
+      setError(e?.message || `Failed to parse curriculum and build interactive ${TELA_BRAND} document.`);
     } finally {
       setIngesting(false);
     }
@@ -649,26 +650,26 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
         <div className="space-y-1.5 max-w-2xl">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-amber-300">
-              <Sparkles size={12} /> Powered by Tela &amp; Plajah Mastery Graph
+              <Sparkles size={12} /> Powered by {TELA_BRAND} &amp; Plajah Mastery Graph
             </span>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/35 text-[10px] font-black text-emerald-200">
               <FolderOpen size={11} />{' '}
               {isStandaloneTeacher
-                ? `Auto-Copies Original + Tela Doc → My Content HQ (5 Document Class Folders)`
-                : `Auto-Copies Original + Tela Doc → ${orgName} · 🎓 ${orgEducationFolderName}`}
+                ? `Auto-Copies Original + ${TELA_BRAND} document → My Content HQ (5 Document Class Folders)`
+                : `Auto-Copies Original + ${TELA_BRAND} document → ${orgName} · 🎓 ${orgEducationFolderName}`}
             </span>
           </div>
           <h3 className="text-xl font-black text-white" style={{ fontFamily: "'Outfit', sans-serif" }}>
-            Google Forms, Google Docs, Word &amp; PDF → Interactive Tela Extractor
+            Google Forms, Google Docs, Word &amp; PDF → Interactive {TELA_BRAND} Extractor
           </h3>
           <p className="text-xs text-white/70 leading-relaxed">
             {isStandaloneTeacher ? (
               <>
-                Extract any lesson document, Google Form quiz, Word <code className="text-amber-200">.docx</code>, or PDF alongside its companion <strong>Answer Key Doc</strong>. Every document automatically copies <strong>both the Original Document and the Interactive Tela Document version</strong> into your personal <strong>Content HQ</strong> with a dedicated folder for each class of documents (<code className="text-emerald-300">Lessons &amp; Course Resources</code>, <code className="text-emerald-300">Assignments &amp; Worksheets</code>, <code className="text-emerald-300">Quizzes &amp; Assessments</code>, <code className="text-emerald-300">Syllabi &amp; Master Source Docs</code>, and <code className="text-emerald-300">Answer Keys &amp; Rubrics</code>).
+                Extract any lesson document, Google Form quiz, Word <code className="text-amber-200">.docx</code>, or PDF alongside its companion <strong>Answer Key Doc</strong>. Every document automatically copies <strong>both the Original Document and the Interactive {TELA_BRAND} Document version</strong> into your personal <strong>Content HQ</strong> with a dedicated folder for each class of documents (<code className="text-emerald-300">Lessons &amp; Course Resources</code>, <code className="text-emerald-300">Assignments &amp; Worksheets</code>, <code className="text-emerald-300">Quizzes &amp; Assessments</code>, <code className="text-emerald-300">Syllabi &amp; Master Source Docs</code>, and <code className="text-emerald-300">Answer Keys &amp; Rubrics</code>).
               </>
             ) : (
               <>
-                Extract any lesson document, Google Form quiz, Word <code className="text-amber-200">.docx</code>, or PDF alongside its companion <strong>Answer Key Doc</strong>. Every document automatically copies <strong>both the Original Document and the Interactive Tela Document version</strong> into <strong>{orgName}</strong>&apos;s Organization Assets Management System (<code className="text-emerald-300">Content HQ → {orgEducationFolderName}</code> folder scope).
+                Extract any lesson document, Google Form quiz, Word <code className="text-amber-200">.docx</code>, or PDF alongside its companion <strong>Answer Key Doc</strong>. Every document automatically copies <strong>both the Original Document and the Interactive {TELA_BRAND} Document version</strong> into <strong>{orgName}</strong>&apos;s Organization Assets Management System (<code className="text-emerald-300">Content HQ → {orgEducationFolderName}</code> folder scope).
               </>
             )}
           </p>
@@ -853,8 +854,8 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
                         </div>
                         <span className="text-[10px] font-bold text-white/50">
                           {isStandaloneTeacher
-                            ? `Extracts all embedded PDF links, Google Doc links, Google Form links & Answer Keys → Copies Original + Tela Doc to My Content HQ by Document Class`
-                            : `Extracts all embedded PDF links, Google Doc links, Google Form links & Answer Keys → Copies Original + Tela Doc to ${orgName} / ${orgEducationFolderName}`}
+                            ? `Extracts all embedded PDF links, Google Doc links, Google Form links & Answer Keys → Copies Original + ${TELA_BRAND} document to My Content HQ by Document Class`
+                            : `Extracts all embedded PDF links, Google Doc links, Google Form links & Answer Keys → Copies Original + ${TELA_BRAND} document to ${orgName} / ${orgEducationFolderName}`}
                         </span>
                       </div>
 
@@ -958,7 +959,7 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
                             className="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[#6B0099] via-[#D40055] to-[#FF8C00] text-white text-xs font-black inline-flex items-center gap-2 shadow-lg disabled:opacity-50"
                           >
                             {ingesting ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
-                            {batchProgress || `Batch-Convert All & Copy (Original + Tela) to ${orgName}`}
+                            {batchProgress || `Batch-Convert All & Copy (Original + ${TELA_BRAND}) to ${orgName}`}
                           </button>
                         </div>
 
@@ -1013,7 +1014,7 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
                                   disabled={ingesting}
                                   className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-[10px] font-black text-emerald-200 inline-flex items-center gap-1"
                                 >
-                                  <Columns size={11} /> Preview as Tela Document
+                                  <Columns size={11} /> Preview as {TELA_BRAND} Document
                                 </button>
                                 <button
                                   type="button"
@@ -1053,7 +1054,7 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
                         <KeyRound size={14} /> Companion Answer Key Doc Link (Optional)
                       </div>
                       <p className="text-[11px] text-white/55">
-                        Have a separate Teacher Answer Key Google Doc? Paste its link here (or paste key text below) to auto-wire expected answers &amp; grading rubrics into Tela.
+                        Have a separate Teacher Answer Key Google Doc? Paste its link here (or paste key text below) to auto-wire expected answers &amp; grading rubrics into {TELA_BRAND}.
                       </p>
                       <input
                         value={answerKeyUrl}
@@ -1072,7 +1073,7 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
                         <Upload size={14} /> Upload Curriculum, PDF, Word (.docx) or Handout Image
                       </div>
                       <p className="text-[11px] text-white/55">
-                        Auto-converts PDFs (<code className="text-white/80">.pdf</code>), Word docs (<code className="text-white/80">.docx</code>), scanned worksheets (<code className="text-white/80">.png/.jpg</code>), or Markdown/Text into an interactive Tela document.
+                        Auto-converts PDFs (<code className="text-white/80">.pdf</code>), Word docs (<code className="text-white/80">.docx</code>), scanned worksheets (<code className="text-white/80">.png/.jpg</code>), or Markdown/Text into an interactive {TELA_BRAND} document.
                       </p>
                       <input
                         type="file"
@@ -1155,7 +1156,7 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <p className="text-[11px] text-white/50">
-                  Generates: <strong>Frame 1</strong> (Tela Lesson &amp; Scripture Reader) + <strong>Frame 2</strong> (Interactive Student Form &amp; Auto-Graded Base Table) + Copies <strong>Original &amp; Tela Doc</strong> to <strong>{isStandaloneTeacher ? `${orgName} → My Content HQ (By Doc Class)` : `${orgName} → ${orgEducationFolderName}`}</strong>.
+                  Generates: <strong>Frame 1</strong> ({TELA_BRAND} Lesson &amp; Scripture Reader) + <strong>Frame 2</strong> (Interactive Student Form &amp; Auto-Graded Base Table) + Copies <strong>Original &amp; {TELA_BRAND} document</strong> to <strong>{isStandaloneTeacher ? `${orgName} → My Content HQ (By Doc Class)` : `${orgName} → ${orgEducationFolderName}`}</strong>.
                 </p>
                 <button
                   type="button"
@@ -1169,7 +1170,7 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
                   {ingesting ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
                   {ingesting
                     ? `Extracting & Copying to ${orgName}...`
-                    : `Extract, Preview as Tela & Copy to ${orgName}`}
+                    : `Extract, Preview as ${TELA_BRAND} & Copy to ${orgName}`}
                 </button>
               </div>
             </>
@@ -1408,7 +1409,7 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-black uppercase tracking-widest text-amber-300 flex items-center gap-1.5">
-                  <FileSpreadsheet size={13} /> All Onboarded Tela Units ({units.length})
+                  <FileSpreadsheet size={13} /> All Onboarded {TELA_BRAND} Units ({units.length})
                 </h4>
                 <span className="text-[10px] font-bold text-emerald-300">
                   🎓 {orgName}
@@ -1451,7 +1452,7 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
                             {supCount > 0 ? ` · ${supCount} Sacred Library Sources` : ''}
                           </p>
                           <p className="text-[10px] text-emerald-300/90 font-semibold mt-1">
-                            ✓ Original + Tela Doc in {orgName} / {isStandaloneTeacher ? (u.departmentFolder && u.departmentFolder !== 'Christian Education' ? u.departmentFolder : 'Lessons & Course Resources') : orgEducationFolderName}
+                            ✓ Original + {TELA_BRAND} document in {orgName} / {isStandaloneTeacher ? (u.departmentFolder && u.departmentFolder !== 'Christian Education' ? u.departmentFolder : 'Lessons & Course Resources') : orgEducationFolderName}
                           </p>
                         </div>
                         {canEdit && (
@@ -1481,7 +1482,7 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
                           }}
                           className="flex-1 px-2.5 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-[10px] font-black text-emerald-200 inline-flex items-center justify-center gap-1"
                         >
-                          <Columns size={11} /> Preview Tela Doc
+                          <Columns size={11} /> Preview {TELA_BRAND} document
                         </button>
                         {canEdit && (
                           <button
@@ -1608,7 +1609,7 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
                     onClick={() => handlePreviewUnitAsTela(activeUnit)}
                     className="px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-xs font-black inline-flex items-center gap-1.5"
                   >
-                    <Columns size={13} /> Preview as Tela Document (Original + Tela)
+                    <Columns size={13} /> Preview as {TELA_BRAND} Document (Original + {TELA_BRAND})
                   </button>
                   {canEdit && (
                     <button
@@ -1628,7 +1629,7 @@ export const CurriculumAndMasteryStudio: React.FC<CurriculumAndMasteryStudioProp
                     onClick={() => handleOpenInTela(activeUnit.telaDocId)}
                     className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-black text-xs font-black inline-flex items-center gap-1.5 shadow"
                   >
-                    <ExternalLink size={13} /> Open Full Multi-Frame Tela Studio
+                    <ExternalLink size={13} /> Open Full Multi-Frame {TELA_BRAND} Studio
                   </button>
                 </div>
               </div>

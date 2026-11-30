@@ -12,6 +12,7 @@ import { UserProfile, PlajahEvent, TicketTier, ItineraryItem, EventType, AlbumAr
 import { TELA_STYLE_ERAS } from '../services/telaStyleEraLibrary';
 import type { EventPlaybook } from '../services/opsPresets/types';
 import { playbookTierDrafts } from '../services/hostEventsService';
+import { TELA_BRAND } from '../services/tela/telaBrand';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -36,7 +37,7 @@ const SECTION_META: { key: Section; label: string; icon: React.ComponentType<any
   { key: 'packages',  label: 'Beverage & F&B Packages', icon: Wine, desc: 'Cruise-style drink & food add-ons' },
   { key: 'itinerary', label: 'Itinerary',       icon: List,      desc: 'Schedule and lineup' },
   { key: 'media',     label: 'Media & Promo',   icon: Image,     desc: 'Cover art and promo video' },
-  { key: 'tela',      label: 'Tela Ticket Design', icon: Sparkles, desc: 'Era, 3D album art & video loop' },
+  { key: 'tela',      label: `${TELA_BRAND} Ticket Design`, icon: Sparkles, desc: 'Era, 3D album art & video loop' },
   { key: 'advanced',  label: 'Advanced',        icon: Settings2, desc: 'Kiosk, printing, integrations' },
 ];
 

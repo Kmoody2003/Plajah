@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { UserProfile } from '../types';
 import OnboardingFollowStep from './discovery/OnboardingFollowStep';
+import { TELA_BRAND } from '../services/tela/telaBrand';
 
 interface OnboardingProps {
   /** Called when the user finishes (or skips) — pass the AppView id of their chosen home. */
@@ -28,7 +29,7 @@ const PICKS: Pick[] = [
   { key: 'everything', label: 'Everything', desc: 'All of Plajah, full blast — every home, every studio.', icon: LayoutGrid, color: '#FF8C00', home: 'DASHBOARD', badge: 'Recommended' },
   { key: 'music', label: 'Music', desc: 'Open on Chora, with Melos ready to make.', icon: Music2, color: '#8B5CF6', home: 'MUSIC' },
   { key: 'film', label: 'Film & Video', desc: 'Cinema, Reello and the Fabula editor.', icon: Clapperboard, color: '#D40055', home: 'MOVIES_TV' },
-  { key: 'books', label: 'Books & Writing', desc: 'Read in Lorea, write in Tela.', icon: BookOpen, color: '#FF9E2C', home: 'BOOKS' },
+  { key: 'books', label: 'Books & Writing', desc: `Read in Lorea, write in ${TELA_BRAND}.`, icon: BookOpen, color: '#FF9E2C', home: 'BOOKS' },
   { key: 'learn', label: 'Learning', desc: 'Academia — classrooms, courses, your record.', icon: GraduationCap, color: '#3FB98E', home: 'CLASSROOMS' },
   { key: 'sports', label: 'Sports', desc: 'Straight into teams, scores and highlights.', icon: Trophy, color: '#2E7BFF', home: 'PLAJAH_SPORTS' },
 ];

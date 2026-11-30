@@ -9,6 +9,7 @@ import { parseFrameId } from './bookToTela';
 import { esc, stripTags } from './html';
 import { objectsToSvg } from '../tela/telaSvg';
 import { FIXED_PAGE_MARK, livingReaderOnlyNotes } from './livingNotes';
+import { TELA_BRAND } from '../tela/telaBrand';
 
 export type XBlockKind = 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'p' | 'quote' | 'li' | 'oli' | 'hr';
 
@@ -207,7 +208,7 @@ export function buildExportModel(inp: BuildModelInput, opts: ModelOptions): Expo
     }
     if (role.role === 'enhancement') {
       const ch = get(role.chapterId); const inst = byId.get(role.enhancementId || '');
-      if (!inst) { omitted.push({ id: f.id, label: f.label || 'Tela element', reason: 'Not described in the upgrade record, so it is left out of exports.' }); continue; }
+      if (!inst) { omitted.push({ id: f.id, label: f.label || `${TELA_BRAND} element`, reason: 'Not described in the upgrade record, so it is left out of exports.' }); continue; }
       const r = fallbackItems(inst, doc, { url, asOf });
       if (r.omitted) omitted.push(r.omitted); ch.items.push(...r.items); visualFrames++;
       continue;

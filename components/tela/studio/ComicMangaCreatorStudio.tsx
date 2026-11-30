@@ -171,6 +171,7 @@ import {
 } from '../../../services/localAi/paiGenerationHistory';
 import { proceduralFoley } from '../../../services/audio/proceduralFoleyEngine';
 import { streamlineSmooth, InkPoint } from '../../../services/tela/telaInkEngine';
+import { TELA_BRAND } from '../../../services/tela/telaBrand';
 
 interface ComicMangaCreatorStudioProps {
   initialProseStory?: string;
@@ -1753,7 +1754,7 @@ export const ComicMangaCreatorStudio: React.FC<ComicMangaCreatorStudioProps> = (
             }}
           >
             <Check size={14} />
-            <span>Insert to Tela</span>
+            <span>Insert to {TELA_BRAND}</span>
           </button>
 
           {onClose && (
@@ -2729,7 +2730,7 @@ export const ComicMangaCreatorStudio: React.FC<ComicMangaCreatorStudioProps> = (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <FolderPlus size={15} color="var(--pj-cyan)" />
                         <span style={{ fontWeight: 700, fontSize: '13px', color: '#fff' }}>
-                          Panel {focusedPanelIdx + 1} Nested Tela Doc
+                          Panel {focusedPanelIdx + 1} Nested {TELA_BRAND} document
                         </span>
                       </div>
                       <button
@@ -4041,7 +4042,7 @@ export const ComicMangaCreatorStudio: React.FC<ComicMangaCreatorStudioProps> = (
                                 fontWeight: 700,
                                 backdropFilter: 'blur(4px)',
                               }}
-                              title="Nested Tela Document Page (Smart Object)"
+                              title={`Nested ${TELA_BRAND} Document Page (Smart Object)`}
                             >
                               📄 P{idx + 1}
                             </div>
@@ -4064,7 +4065,7 @@ export const ComicMangaCreatorStudio: React.FC<ComicMangaCreatorStudioProps> = (
                                 gap: '3px',
                                 boxShadow: '0 2px 6px rgba(0,0,0,0.5)',
                               }}
-                              title="Enter Full-Page Deep Edit (Nested Tela Doc)"
+                              title={`Enter Full-Page Deep Edit (Nested ${TELA_BRAND} document)`}
                             >
                               <FolderPlus size={9} />
                               <span>Deep Edit</span>

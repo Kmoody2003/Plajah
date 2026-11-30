@@ -4,6 +4,7 @@ import type { BookSource, BookSourceChapter } from '../../services/bookTela/type
 import { decideExportRights } from '../../services/bookTela/export/rights';
 import UpgradeToTelaPanel, { type AlbumCtx } from './UpgradeToTelaPanel';
 import ExportDialog from './ExportDialog';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 interface Props {
   book: BookSource;
@@ -27,13 +28,13 @@ export default function BookTelaModal({ book, album, uid, initialTab = 'upgrade'
 
   return (
     <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/70" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={`${book.title}: Tela edition and export`} onClick={e => e.stopPropagation()}
+      <div role="dialog" aria-modal="true" aria-label={`${book.title}: ${TELA_BRAND} edition and export`} onClick={e => e.stopPropagation()}
         className="w-full sm:max-w-3xl max-h-[94vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-[#0e0b14] border border-white/10 px-4 sm:px-6 pt-4 pb-2">
         <div className="flex items-center gap-2 mb-3">
           <div role="tablist" aria-label="Book tools" className="flex gap-1">
             {(['upgrade', 'export'] as const).map(t => (
               <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-                className={`px-4 py-2 min-h-[44px] rounded-full text-[11px] font-black uppercase tracking-widest ${tab === t ? 'bg-amber-400 text-black' : 'text-white/50 hover:text-white'}`}>{t === 'upgrade' ? 'Tela edition' : 'Export'}</button>
+                className={`px-4 py-2 min-h-[44px] rounded-full text-[11px] font-black uppercase tracking-widest ${tab === t ? 'bg-amber-400 text-black' : 'text-white/50 hover:text-white'}`}>{t === 'upgrade' ? `${TELA_BRAND} edition` : 'Export'}</button>
             ))}
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="ml-auto p-2 text-white/40 hover:text-white"><X size={16} /></button>

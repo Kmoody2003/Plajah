@@ -25,6 +25,7 @@ import {
   toggleFavoritePaiGeneration,
   type PaiGenerationItem
 } from '../../services/localAi/paiGenerationHistory';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 export interface TelaPaiGalleryModalProps {
   isOpen: boolean;
@@ -143,7 +144,7 @@ export const TelaPaiGalleryModal: React.FC<TelaPaiGalleryModalProps> = ({
                 </span>
               </div>
               <p style={{ margin: '2px 0 0 0', fontSize: '11px', color: '#94a3b8' }}>
-                Your local AI creations on NVIDIA GPU · Non-destructive insert into Tela canvas & layers
+                Your local AI creations on NVIDIA GPU · Non-destructive insert into {TELA_BRAND} canvas & layers
               </p>
             </div>
           </div>
@@ -458,7 +459,7 @@ export const TelaPaiGalleryModal: React.FC<TelaPaiGalleryModalProps> = ({
                             onInsertFrame(item);
                             onClose();
                           }}
-                          title="Insert onto Tela canvas as a new image frame"
+                          title={`Insert onto ${TELA_BRAND} canvas as a new image frame`}
                           style={{
                             flex: 1,
                             padding: '7px 10px',

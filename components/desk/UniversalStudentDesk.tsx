@@ -61,6 +61,7 @@ import {
 } from '../../services/orgAssets';
 import { TelaDocumentPreviewModal, type TelaDocumentPreviewProps } from '../church/TelaDocumentPreviewModal';
 import { LivingTemplateBespokeRenderer } from './LivingTemplateBespokeRenderer';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 export interface UniversalStudentDeskProps {
   studentUid?: string;
@@ -434,7 +435,7 @@ export const UniversalStudentDesk: React.FC<UniversalStudentDeskProps> = ({
                 </button>
               )}
               <span className="px-3 py-1 rounded-full bg-amber-400/20 border border-amber-300/45 text-amber-200 text-[10px] font-black uppercase tracking-widest inline-flex items-center gap-1.5">
-                <Sparkles size={12} /> Universal Platform-Wide Student Desk · Powered by Tela
+                <Sparkles size={12} /> Universal Platform-Wide Student Desk · Powered by {TELA_BRAND}
               </span>
               <span className="px-3 py-1 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-[10px] font-black uppercase">
                 Academia × {orgName} · Christian Education
@@ -450,7 +451,7 @@ export const UniversalStudentDesk: React.FC<UniversalStudentDeskProps> = ({
                   🪑 {studentName}&apos;s Digital Study Desk &amp; Worksheet Blotter
                 </h2>
                 <p className="text-xs text-white/75 leading-relaxed">
-                  Your personal, living workspace across every class on Plajah. Open any assigned worksheet, quiz, or exam on your <strong>Tela Desk Blotter</strong>, consult attached <strong>Lorea Sacred Library primary sources</strong> or notes in your Desk Caddy, self-check your work, and click <strong>Turn In</strong> for instant auto-grading and Mastery Graph credit.
+                  Your personal, living workspace across every class on Plajah. Open any assigned worksheet, quiz, or exam on your <strong>{TELA_BRAND} Desk Blotter</strong>, consult attached <strong>Lorea Sacred Library primary sources</strong> or notes in your Desk Caddy, self-check your work, and click <strong>Turn In</strong> for instant auto-grading and Mastery Graph credit.
                 </p>
               </>
             )}
@@ -761,7 +762,7 @@ export const UniversalStudentDesk: React.FC<UniversalStudentDeskProps> = ({
                     }}
                     className="px-3 py-1.5 rounded-xl bg-black/45 hover:bg-black/65 border border-white/15 text-[11px] font-bold text-emerald-200 inline-flex items-center gap-1"
                   >
-                    <ExternalLink size={12} /> Inspect Tela Frames
+                    <ExternalLink size={12} /> Inspect {TELA_BRAND} Frames
                   </button>
                 </div>
               </div>
@@ -796,7 +797,7 @@ export const UniversalStudentDesk: React.FC<UniversalStudentDeskProps> = ({
                     </div>
                   </div>
                   <p className="text-xs text-white/85 leading-relaxed">
-                    Great work, <strong>{studentName}</strong>! Your completed Tela worksheet has been turned in to{' '}
+                    Great work, <strong>{studentName}</strong>! Your completed {TELA_BRAND} worksheet has been turned in to{' '}
                     <strong>{activeAssignment.assignedByName}</strong> in <strong>{activeAssignment.classroomName}</strong>. Review the unlocked Answer Key &amp; Exegetical Rubric notes under each question below.
                   </p>
                 </div>
@@ -834,7 +835,7 @@ export const UniversalStudentDesk: React.FC<UniversalStudentDeskProps> = ({
                 <span className="text-xs text-emerald-300 font-semibold">
                   {isTurnedIn
                     ? '✓ Turned In & Locked'
-                    : `✓ Auto-saved to Tela Desk (${answeredOnActive}/${activeAssignment.unitSnapshot.questions.length} answered)`}
+                    : `✓ Auto-saved to ${TELA_BRAND} Desk (${answeredOnActive}/${activeAssignment.unitSnapshot.questions.length} answered)`}
                 </span>
               </div>
 
@@ -908,7 +909,7 @@ export const UniversalStudentDesk: React.FC<UniversalStudentDeskProps> = ({
                         <span className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
                           <BookOpen size={13} /> Frame 1 · Lesson Reading &amp; Scripture
                         </span>
-                        <span className="text-[10px] text-white/50">Tela Reader</span>
+                        <span className="text-[10px] text-white/50">{TELA_BRAND} Reader</span>
                       </div>
                       <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
                         {activeAssignment.unitSnapshot.lessonBlocks.map(b => {
@@ -958,7 +959,7 @@ export const UniversalStudentDesk: React.FC<UniversalStudentDeskProps> = ({
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-black uppercase tracking-wider text-purple-200 flex items-center gap-1.5">
-                        <GraduationCap size={14} /> Frame 2 · Fillable Tela Worksheet ({activeAssignment.unitSnapshot.questions.length} Prompts · {activeAssignment.totalPoints} Pts)
+                        <GraduationCap size={14} /> Frame 2 · Fillable {TELA_BRAND} Worksheet ({activeAssignment.unitSnapshot.questions.length} Prompts · {activeAssignment.totalPoints} Pts)
                       </span>
                     </div>
 
@@ -1113,7 +1114,7 @@ export const UniversalStudentDesk: React.FC<UniversalStudentDeskProps> = ({
                   <p className="text-[11px] text-white/60">
                     {isTurnedIn
                       ? 'You can reopen this worksheet anytime on your Desk to revise your answers.'
-                      : 'Your draft is automatically saved on your Tela Desk. Run Self-Check or click Turn In when finished.'}
+                      : `Your draft is automatically saved on your ${TELA_BRAND} Desk. Run Self-Check or click Turn In when finished.`}
                   </p>
                 </div>
 
@@ -1161,7 +1162,7 @@ export const UniversalStudentDesk: React.FC<UniversalStudentDeskProps> = ({
                 <h4 className="text-xs font-black uppercase tracking-widest text-amber-300 flex items-center gap-1.5">
                   <Wand2 size={13} /> Student Desk Caddy
                 </h4>
-                <span className="text-[10px] font-bold text-purple-300">Powered by Tela</span>
+                <span className="text-[10px] font-bold text-purple-300">Powered by {TELA_BRAND}</span>
               </div>
 
               {/* Caddy Tab Switcher */}

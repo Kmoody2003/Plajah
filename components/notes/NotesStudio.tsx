@@ -21,6 +21,7 @@ import { parseRef, formatRef } from '../../services/scriptureRef';
 import { fetchRefText } from '../../services/scriptureText';
 import { COURSES } from '../../services/courseCatalog';
 import type { MediaAsset } from '../../services/lessonMedia';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 /**
  * Plajah Notes: a OneNote / Samsung Notes style notebook for every student, built on the notebook
@@ -260,7 +261,7 @@ const NotesStudio: React.FC<Props> = ({ user, profile, onNavigate, onBack }) => 
                 <span className="text-[11px] text-white/55 w-10 text-center">{Math.round(zoom * 100)}%</span>
                 <button type="button" aria-label="Zoom in" onClick={() => setZoom(z => Math.min(2, +(z + 0.1).toFixed(2)))} className="w-9 h-9 rounded-xl grid place-items-center hover:bg-white/10"><ZoomIn size={16} /></button>
                 <button type="button" aria-label="Print or save as PDF" onClick={printPage} className="w-9 h-9 rounded-xl grid place-items-center hover:bg-white/10"><Printer size={16} /></button>
-                <button type="button" aria-label="Open in Tela" title="Open this page in the full Tela editor" onClick={openInTela} className="w-9 h-9 rounded-xl grid place-items-center hover:bg-white/10"><ExternalLink size={16} /></button>
+                <button type="button" aria-label={`Open in ${TELA_BRAND}`} title={`Open this page in the full ${TELA_BRAND} editor`} onClick={openInTela} className="w-9 h-9 rounded-xl grid place-items-center hover:bg-white/10"><ExternalLink size={16} /></button>
                 <button type="button" aria-label="Pin page" aria-pressed={page.pinned} onClick={async () => { if (notes) { const m = await updatePageMeta(uid, page, notes.bucketOf(page.id), { pinned: !page.pinned }); setPage(m); void reload(); } }} className={`w-9 h-9 rounded-xl grid place-items-center hover:bg-white/10 ${page.pinned ? 'text-amber-300' : ''}`}><Pin size={16} /></button>
                 <button type="button" aria-label="Delete this page" onClick={async () => { if (notes && window.confirm('Delete this page? This cannot be undone.')) { await deletePage(uid, page, notes.bucketOf(page.id)); setPage(null); setDoc(null); await reload(); } }} className="w-9 h-9 rounded-xl grid place-items-center hover:bg-rose-500/20 text-rose-300"><Trash2 size={16} /></button>
               </div>

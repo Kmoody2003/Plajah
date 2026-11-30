@@ -12,6 +12,7 @@ import { Sparkles, Pencil, Check, Loader2, BookOpen, Users, Megaphone } from 'lu
 import { auth } from '../services/firebase';
 import { formatClock, type ElevateArticleBlock } from '../services/elevateLiveBriefing';
 import { updateElevateDocument } from '../services/elevateLiveStore';
+import { TELA_BRAND } from '../services/tela/telaBrand';
 
 const label = 'text-[10px] font-black uppercase tracking-widest text-white/40';
 
@@ -101,7 +102,7 @@ const ElevateBriefingDoc: React.FC<{ post: any }> = ({ post }) => {
       ) : (
         <>
           <h3 className="text-lg font-black text-white leading-tight">{doc.title}</h3>
-          <p className="text-[11px] text-white/40 mt-0.5">{doc.orgName} · {new Date(doc.serviceDate).toLocaleString()} · Tela document</p>
+          <p className="text-[11px] text-white/40 mt-0.5">{doc.orgName} · {new Date(doc.serviceDate).toLocaleString()} · {TELA_BRAND} document</p>
           <div className="mt-2">
             {(doc.blocks || []).map((b: ElevateArticleBlock) => <Block key={b.id} block={b} />)}
           </div>

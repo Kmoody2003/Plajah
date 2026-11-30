@@ -15,6 +15,7 @@ import {
   FlaskConical, Sparkles, BookOpen, ShieldCheck, Users,
   Heart, Flame, Compass, Film, FileText, Settings, Radio
 } from 'lucide-react';
+import { TELA_BRAND } from './tela/telaBrand';
 
 export type PersonaKey = 'personal' | 'business' | 'academic' | 'elevate' | 'creative';
 
@@ -136,7 +137,7 @@ export const DEFAULT_PERSONAS: Record<PersonaKey, PersonaConfig> = {
       { id: 'CREATOR_HUB', label: 'Studios', icon: Sparkles },
       { id: 'MUSIC', label: 'Melos', icon: Music2 },
       { id: 'FABULA', label: 'Fabula', icon: Film },
-      { id: 'TELA', label: 'Tela', icon: FileText },
+      { id: 'TELA', label: TELA_BRAND, icon: FileText },
       { id: 'FEED', label: 'Network', icon: Users },
     ],
   },

@@ -88,6 +88,7 @@ import AmboSongLyricsTab from './AmboSongLyricsTab';
 import { getTypoTextState, setTypoTextPrefs, subscribeTypoText } from '../../services/ambo/typoText';
 import { vizEnergy, VIZ_ENERGIES, type VizEnergy } from '../../services/ambo/vizEnergy';
 import { registerShaderParams } from '../../services/ambo/visualizerParams';
+import { TELA_BRAND } from '../../services/tela/telaBrand';
 
 // Library shaders' named controls (Series VIII: Motion / Warmth / Light / Text-safe) → parameters panel.
 for (const s of SHADER_LIBRARY) registerShaderParams(s.src, s.params);
@@ -3114,8 +3115,8 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
                 { id: 'all', label: 'All Assets' },
                 { id: 'Transitions', label: 'Fabula Transitions (16)' },
                 { id: 'DotLottie Animations', label: '24 DotLottie Presets' },
-                { id: 'Tela Lower Thirds', label: 'Tela Lower Thirds' },
-                { id: 'Tela Documents', label: 'Tela Documents' },
+                { id: 'Tela Lower Thirds', label: `${TELA_BRAND} Lower Thirds` },
+                { id: 'Tela Documents', label: `${TELA_BRAND} Documents` },
                 { id: 'Data Visualizers', label: 'Data Visualizers' },
               ].map(cat => (
                 <button
@@ -3234,7 +3235,7 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
                   <div className="flex items-center justify-between mb-2">
                     <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#D0BCFF] flex items-center gap-1.5">
                       <FileText size={13} />
-                      Tela Design Templates & Lower Thirds
+                      {TELA_BRAND} Design Templates & Lower Thirds
                     </div>
                     <AmboSlideTemplateEntry onInsert={onInsertTemplateSlide} activeShowTitle={shows.find(sh => sh.id === activeShowId)?.title} />
                   </div>
