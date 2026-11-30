@@ -1174,6 +1174,13 @@ const App: React.FC = () => {
     return () => window.removeEventListener('plajah:openFiles', h);
   }, [setView]);
 
+  // "Open Plan" from any tool (components/plan/planClient.ts openPlan()).
+  useEffect(() => {
+    const h = () => setView('PLAN');
+    window.addEventListener('plajah:openPlan', h);
+    return () => window.removeEventListener('plajah:openPlan', h);
+  }, [setView]);
+
   // Periodicals: the Publication Studio (student or pro tier) and the Lorea issue reader.
   const [publicationTier, setPublicationTier] = useState<'student' | 'pro'>('pro');
   const [openIssueId, setOpenIssueId] = useState<string | null>(null);

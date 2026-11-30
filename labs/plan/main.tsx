@@ -11,7 +11,11 @@ import { addComment, applyPlanOps, deleteComment, listComments, loadPlanState, t
 import { deptSpaceId, orgSpaceId } from '../../services/plan/spaces';
 import { readPrefs, writePrefs } from '../../services/plan/notifyServer';
 import { addDays, blankProject, blankTask, toYmd, type PlanPerson } from '../../services/plan/model';
-import { emitPlanSignal } from '../../services/plan/signals';
+import { emitPlanSignal, type PlanSignal } from '../../services/plan/signals';
+import { WorkStatusStrip } from '../../components/plan/WorkStatusStrip';
+import { AddToPlanButton } from '../../components/plan/AddToPlanButton';
+import { addToPlan } from '../../services/plan/addToPlan';
+import { applyWorkSignal, getWorkStatus } from '../../services/plan/sync';
 
 const UID = 'lab-kenne';
 const mem = new Map<string, any>();
@@ -114,9 +118,27 @@ function LabPanel() {
 }
 const btn: React.CSSProperties = { height: 30, padding: '0 12px', borderRadius: 999, border: '1px solid rgba(255,255,255,.18)', background: 'rgba(255,255,255,.08)', color: '#fff', cursor: 'pointer', font: 'inherit' };
 
+// A stand-in Tela doc bar: the real WorkStatusStrip + "+ Plan" on the lab server.
+const labWork = {
+  work: (kind: string, id: string) => getWorkStatus(UID, kind, id, server, orgs),
+  report: async (sig: PlanSignal) => { emitPlanSignal(sig); await applyWorkSignal(UID, sig, server, orgs); await store.pull(); },
+  add: async (input: any) => { await addToPlan(UID, api, input); },
+};
+function LabTelaBar() {
+  return (
+    <div id="lab-tela" style={{ position: 'fixed', right: 12, bottom: 12, zIndex: 100, display: 'flex', gap: 10, alignItems: 'center', padding: '8px 12px', borderRadius: 16, background: 'linear-gradient(180deg,#140D20,#0E0A16)', border: '1px solid rgba(255,255,255,.12)', color: '#fff', font: '600 12px Outfit, sans-serif' }}>
+      <span style={{ opacity: .6, letterSpacing: '.16em', textTransform: 'uppercase', fontSize: 10 }}>Tela</span>
+      <span>Easter program</span>
+      <WorkStatusStrip kind="tela" id="telaEasterProgram" title="Easter program" api={labWork} />
+      <AddToPlanButton title="Ask Pastor to approve the program by Fri" input={{ source: { kind: 'tela', id: 'telaEasterProgram', label: 'Tela · Easter program' } }} add={labWork.add} />
+    </div>
+  );
+}
+
 createRoot(document.getElementById('root')!).render(
   <>
     <PlanWorkspace store={store} firstName="Kenne" searchPeople={searchPeople} />
     <LabPanel />
+    <LabTelaBar />
   </>,
 );

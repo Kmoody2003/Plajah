@@ -15,6 +15,10 @@
     "components/plan/PersonAvatar.tsx",
     "components/plan/celebrate.ts",
     "components/plan/Collab.tsx",
+    "components/plan/TemplatesDialog.tsx",
+    "components/plan/AddToPlanButton.tsx",
+    "components/plan/WorkStatusStrip.tsx",
+    "components/plan/planClient.ts",
     "routes/plan.ts",
     "labs/plan/main.tsx",
     "tests/plan.test.ts"

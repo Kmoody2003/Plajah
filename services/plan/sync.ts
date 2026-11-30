@@ -16,6 +16,10 @@ import {
 } from './model';
 import { canUseSpace, parseSpace, personalSpaceId, spacesInOrg, type PlanSpace } from './spaces';
 import { newlyAssigned } from './digest';
+import { applySignal as applySignalToState, type PlanSignal } from './signals';
+
+const applySignalToTasks = (tasks: PlanTask[], sig: PlanSignal, now: number) =>
+  applySignalToState({ tasks: Object.fromEntries(tasks.map(t => [t.id, t])), projects: {} }, sig, now);
 
 type Row = Record<string, any>;
 
@@ -23,7 +27,7 @@ export interface PlanStorage {
   get(path: string): Promise<Row | null>;
   set(path: string, data: Record<string, unknown>): Promise<boolean>;
   remove(path: string): Promise<boolean>;
-  query(collection: 'planTasks' | 'planProjects' | 'planComments' | 'planPrefs', field: string, value: string, op?: 'EQUAL' | 'ARRAY_CONTAINS'): Promise<Row[]>;
+  query(collection: 'planTasks' | 'planProjects' | 'planComments' | 'planPrefs' | 'planWork', field: string, value: string, op?: 'EQUAL' | 'ARRAY_CONTAINS'): Promise<Row[]>;
 }
 export interface PlanOrgLookup {
   org(orgId: string): Promise<Row | null>;
@@ -237,4 +241,62 @@ export async function toggleCheer(uid: string, taskId: string, store: PlanStorag
   const next = cur.includes(uid) ? cur.filter(x => x !== uid) : [...cur, uid].slice(-200);
   await store.set(`planTasks/${taskId}`, { ...task, cheerUids: next, updatedAt: Math.max(now, Number(task.updatedAt) + 1) });
   return next;
+}
+
+// ── work signals from the server side (Tela print, email-to-printer replies, print partners…) ─────────
+
+/**
+ * Move every task linked to a piece of work along to its new stage (services/plan/signals.ts).
+ * `uid` is the person whose action produced the signal; they must be able to see a task to move it.
+ * `uid = null` is a trusted partner webhook (already authenticated by its secret).
+ */
+export async function applyWorkSignal(uid: string | null, rawSig: unknown, store: PlanStorage, orgs: PlanOrgLookup, now = Date.now()): Promise<{ moved: number; finished: string[] }> {
+  const sig = cleanSignal(rawSig);
+  if (!sig) throw new PlanForbidden('That update isn’t valid.');
+  const rows = await store.query('planTasks', 'sourceKey', `${sig.sourceKind}:${sig.sourceId}`);
+  const acc = uid ? new PlanAccess(uid, store, orgs) : null;
+  const readable: PlanTask[] = [];
+  for (const r of rows) {
+    if (r.deleted) continue;
+    if (acc && !(await acc.canReadTask(r))) continue;
+    const t = sanitizeTask(r, r.ownerUid);
+    if (t) readable.push({ ...t, cheerUids: r.cheerUids ?? [], commentCount: Number(r.commentCount) || 0 });
+  }
+  const { changed, finished } = applySignalToTasks(readable, sig, now);
+  for (const t of changed) await store.set(`planTasks/${t.id}`, t as unknown as Row);
+  // the work's own stage, so the tool can show "where it's at" even with no tasks linked
+  await store.set(workPath(sig.sourceKind, sig.sourceId), {
+    sourceKind: sig.sourceKind, sourceId: sig.sourceId, stage: sig.stage, label: sig.label, at: now,
+    by: uid ?? 'partner', ...(sig.proofUrl ? { proofUrl: sig.proofUrl } : {}),
+  });
+  return { moved: changed.length, finished: finished.map(t => t.id) };
+}
+
+const workPath = (kind: string, id: string) => `planWork/${kind}:${id.replace(/[^A-Za-z0-9_.-]/g, '_')}`;
+
+export interface WorkStatus { stage: string | null; label: string | null; at: number | null; proofUrl?: string; tasks: PlanTask[] }
+
+/** Where a piece of work is, plus the linked tasks this person can see. */
+export async function getWorkStatus(uid: string, kind: string, id: string, store: PlanStorage, orgs: PlanOrgLookup): Promise<WorkStatus> {
+  if (!/^[a-z0-9-]{2,40}$/.test(kind) || !id || id.length > 200) throw new PlanForbidden('Unknown work.');
+  const [w, rows] = await Promise.all([store.get(workPath(kind, id)), store.query('planTasks', 'sourceKey', `${kind}:${id}`)]);
+  const acc = new PlanAccess(uid, store, orgs);
+  const tasks: PlanTask[] = [];
+  for (const r of rows) {
+    if (r.deleted || !(await acc.canReadTask(r))) continue;
+    const t = sanitizeTask(r, r.ownerUid);
+    if (t) tasks.push(t);
+  }
+  return { stage: w?.stage ?? null, label: w?.label ?? null, at: w?.at ?? null, ...(w?.proofUrl ? { proofUrl: w.proofUrl } : {}), tasks };
+}
+
+function cleanSignal(raw: any): PlanSignal | null {
+  const s = (v: unknown, n: number) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+  const sig: PlanSignal = {
+    sourceKind: s(raw?.sourceKind, 40), sourceId: s(raw?.sourceId, 200), stage: s(raw?.stage, 40), label: s(raw?.label, 160),
+    ...(typeof raw?.proofUrl === 'string' && /^(https:\/\/|\/)/.test(raw.proofUrl) ? { proofUrl: s(raw.proofUrl, 600) } : {}),
+  };
+  if (!/^[a-z0-9-]{2,40}$/.test(sig.sourceKind) || !sig.sourceId || !/^[a-z_]{2,40}$/.test(sig.stage)) return null;
+  if (!sig.label) sig.label = sig.stage.replace(/_/g, ' ');
+  return sig;
 }

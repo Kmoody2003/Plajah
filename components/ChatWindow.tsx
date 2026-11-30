@@ -10,8 +10,9 @@ import {
   Forward, Search, Globe, Smile, Hash, Copy, Trash2, Star,
   Bold, Italic, Link, AtSign, BarChart2, AlertCircle, Volume2,
   Flame, Timer, Camera, Radio, Heart, Palette, Gift, EyeOff, ShieldCheck, ClipboardList, Database, MessagesSquare,
-  Paperclip, Pencil, Flag, Ban, BellOff, Bell, FileText, ExternalLink, Headphones, CalendarPlus,
+  Paperclip, Pencil, Flag, Ban, BellOff, Bell, FileText, ExternalLink, Headphones, CalendarPlus, ListChecks,
 } from 'lucide-react';
+import { addTaskToPlan } from './plan/planClient';
 import {
   editMessage, deleteMessageForEveryone, uploadChatBlob, uploadChatAttachment, previewForMessage,
   listenMyRoomPrefs, markRoomRead,
@@ -270,6 +271,18 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
       { id: 'copy', label: 'Copy', icon: <Copy size={14} />, onSelect: (mm) => handleCopyText(mm.text) },
       { id: 'pin', label: m.isPinned ? 'Unpin' : 'Pin', icon: <Pin size={14} />, onSelect: (mm) => handlePinMessage(mm.id, !!mm.isPinned) },
     ];
+    // Plajah Plan: turn a message into a task linked back to this conversation.
+    if (m.text?.trim() && m.type !== 'SYSTEM') items.push({
+      id: 'plan', label: 'Add to Plan', icon: <ListChecks size={14} />,
+      onSelect: (mm) => {
+        const text = String(mm.text || '').trim();
+        addTaskToPlan({
+          title: text.split(/\r?\n/)[0].slice(0, 200), parse: true,
+          notes: `${mm.senderName || 'Someone'} in chat: ${text}`.slice(0, 4000),
+          source: { kind: 'chat', id: `${room.id}~${mm.id}`, label: `Chat · ${room.name || 'conversation'}` },
+        }).then(() => flash('Added to your plan.')).catch(() => flash('That didn’t reach your plan. Try again.'));
+      },
+    });
     if (canForwardMessage(m)) items.push({ id: 'forward', label: 'Forward', icon: <Forward size={14} />, onSelect: (mm) => setForwardSource(mm) });
     if (canEditMessage(m, uid)) items.push({ id: 'edit', label: 'Edit', icon: <Pencil size={14} />, onSelect: (mm) => startEdit(mm) });
     if (m.senderId === uid) {

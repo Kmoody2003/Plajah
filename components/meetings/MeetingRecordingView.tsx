@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Play, Download, FileText, Cpu, Cloud, ListChecks, Send, Trash2, Search, Loader2, HardDrive } from 'lucide-react';
 import Portal from '../Portal';
+import { AddToPlanButton } from '../plan/AddToPlanButton';
+import { addTaskToPlan, openPlan } from '../plan/planClient';
 import { auth } from '../../services/backendService';
 import {
   loadCaptions, openCloudPlayback, hasCloudCopy, availableRecapLanes, writeRecap, publishRecap, cloudRecapEstimate,
@@ -32,6 +34,7 @@ const MeetingRecordingView: React.FC<{ roomId: string; recording: MeetingRecordi
   const [localId, setLocalId] = useState<string | null>(null);
   const [lanes, setLanes] = useState<{ local: boolean; cloud: boolean; localModel?: string } | null>(null);
   const [draft, setDraft] = useState<MeetingRecap | null>(rec.recap || null);
+  const [planAdded, setPlanAdded] = useState<'idle' | 'saving' | 'done'>('idle');
   const [working, setWorking] = useState<RecapLane | 'post' | 'delete' | null>(null);
   const [posted, setPosted] = useState(false);
   const [error, setError] = useState('');
@@ -137,9 +140,29 @@ const MeetingRecordingView: React.FC<{ roomId: string; recording: MeetingRecordi
                   <p className="text-[13px] text-white/90 leading-relaxed">{draft.summary}</p>
                   {!!draft.actionItems.length && (
                     <div>
-                      <p className="text-[10px] font-black uppercase tracking-widest text-white/45 mb-1">Action items</p>
+                      <div className="flex items-center gap-2 mb-1">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-white/45">Action items</p>
+                        {/* Plajah Plan: action items become tasks, linked back to this meeting */}
+                        <button type="button" disabled={planAdded === 'saving'}
+                          onClick={async () => {
+                            setPlanAdded('saving');
+                            try {
+                              for (const a of draft.actionItems) await addTaskToPlan({ title: a.text, people: a.owner ? [{ name: a.owner }] : [], source: { kind: 'meeting', id: `${roomId}~${rec.id}`, label: `Meeting · ${rec.title}` } });
+                              setPlanAdded('done');
+                            } catch { setPlanAdded('idle'); }
+                          }}
+                          className="ml-auto text-[11px] font-bold rounded-full px-3 h-7 bg-white/[0.08] text-white hover:bg-white/[0.14] disabled:opacity-50">
+                          {planAdded === 'done' ? 'Added to Plan ✓' : planAdded === 'saving' ? 'Adding…' : `Add all ${draft.actionItems.length} to Plan`}
+                        </button>
+                        {planAdded === 'done' && <button type="button" onClick={() => { onClose(); openPlan(); }} className="text-[11px] font-bold text-white/70 underline">Open Plan</button>}
+                      </div>
                       <ul className="flex flex-col gap-1">
-                        {draft.actionItems.map((a, i) => <li key={i} className="text-[12px] text-white/85">☐ {a.text}{a.owner ? <span className="text-white/45"> · {a.owner}</span> : null}</li>)}
+                        {draft.actionItems.map((a, i) => (
+                          <li key={i} className="text-[12px] text-white/85 flex items-center gap-2">
+                            <span className="flex-1 min-w-0">☐ {a.text}{a.owner ? <span className="text-white/45"> · {a.owner}</span> : null}</span>
+                            <AddToPlanButton compact title={a.owner ? `${a.text} @${a.owner.split(' ')[0]}` : a.text} input={{ source: { kind: 'meeting', label: `Meeting · ${rec.title}` } }} label="Add to Plan" />
+                          </li>
+                        ))}
                       </ul>
                     </div>
                   )}

@@ -194,6 +194,8 @@ import { TelaPagesSidebar } from './TelaPagesSidebar';
 // PRESETS + the op reducer (applyTelaOp/TelaOp) now live in ./telaOps so the
 // reference-embed and the flying menu share one code path with the canvas.
 import { getPresetMeta } from './telaOps';
+import { WorkStatusStrip } from '../plan/WorkStatusStrip';
+import { workStatusApi, reportStage } from '../plan/planClient';
 
 const CHROME_H = 30;
 const TELA_ASSET_ACCEPT = [
@@ -461,6 +463,7 @@ interface TelaViewProps {
 
 const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentChange, classwork = null, returnTo = null }) => {
   const [doc, setDoc] = useState<TelaDoc | null>(null);
+  const telaWorkApi = useMemo(() => workStatusApi(), []);
   useEffect(() => { if (doc) onDocumentChange?.(doc); }, [doc, onDocumentChange]);
   const [showHome, setShowHome] = useState(!initialDocId);
   const [posture, setPosture] = useState<Posture>('STUDIO');
@@ -3536,7 +3539,13 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
 
   useEffect(() => {
     if (!printFrameId) return;
-    const done = () => setPrintFrameId(null);
+    // Plajah Plan: printing is a stage of this doc's print run; tasks that follow the doc move with it.
+    const docId = doc?.id, docTitle = doc?.title || 'Untitled canvas';
+    if (docId) void reportStage({ sourceKind: 'tela', sourceId: docId, stage: 'printing', label: `Printing “${docTitle}”` });
+    const done = () => {
+      setPrintFrameId(null);
+      if (docId) void reportStage({ sourceKind: 'tela', sourceId: docId, stage: 'printed', label: `Printed “${docTitle}”` });
+    };
     window.addEventListener('afterprint', done);
     // Give the portal a frame to mount before opening the dialog.
     const t = setTimeout(() => window.print(), 120);
@@ -3870,6 +3879,8 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           placeholder="Untitled canvas"
           className="bg-transparent border border-transparent hover:border-white/[0.12] focus:border-white/[0.25] rounded-[8px] outline-none text-white text-[.85rem] font-semibold px-2 h-8 w-[170px] @max-[1500px]:w-[130px] @max-[1100px]:w-[100px] min-w-0 transition-colors"
         />
+        {/* Plajah Plan: where this doc is (drafting → approved → sent to printer → printed → delivered) + tasks that follow it */}
+        <span className="shrink-0 @max-[1100px]:hidden"><WorkStatusStrip kind="tela" id={doc.id} title={doc.title || 'Untitled canvas'} api={telaWorkApi} /></span>
 
         {/* Quick Undo / Redo */}
         <div className="flex items-center gap-0.5 shrink-0">

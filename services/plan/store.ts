@@ -23,6 +23,8 @@ export interface PlanApi {
   cheer?(taskId: string): Promise<{ cheerUids: string[] }>;
   getPrefs?(timeZone: string): Promise<{ prefs: PlanPrefs }>;
   setPrefs?(prefs: Partial<PlanPrefs>): Promise<{ prefs: PlanPrefs }>;
+  signal?(sig: PlanSignal): Promise<unknown>;
+  work?(kind: string, id: string): Promise<{ stage: string | null; label: string | null; at: number | null; proofUrl?: string; tasks: PlanTask[] }>;
 }
 
 export function createPlanApi(opts: { apiBase?: string; getToken: () => Promise<string | null> }): PlanApi {
@@ -48,6 +50,8 @@ export function createPlanApi(opts: { apiBase?: string; getToken: () => Promise<
     cheer: id => call('POST', `/tasks/${encodeURIComponent(id)}/cheer`, {}),
     getPrefs: tz => call('GET', `/prefs?tz=${encodeURIComponent(tz)}`),
     setPrefs: prefs => call('POST', '/prefs', { prefs }),
+    signal: sig => call('POST', '/signal', sig),
+    work: (kind, id) => call('GET', `/work/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`),
   };
 }
 

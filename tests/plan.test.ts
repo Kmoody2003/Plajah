@@ -378,3 +378,76 @@ test('digest cron: bell for everyone due, email only when chosen, once per day',
   assert.equal(bells.find(b => b.to === 'dana').type, 'PLAN_DIGEST');
   assert.equal((await runPlanDigestCron(deps, new Date('2026-12-02T15:00:00Z'))).sent, 0);   // already sent today
 });
+
+// ── phase 3: + Plan anywhere, work signals, templates ──
+import { easterSunday, adventSunday, instantiateTemplate, reuseProject, PLAN_TEMPLATES } from '../services/plan/templates';
+import { applyWorkSignal, getWorkStatus } from '../services/plan/sync';
+import { addToPlan, buildPlanTask } from '../services/plan/addToPlan';
+import { partnerFromEnv } from '../routes/plan';
+
+test('templates: Easter and Advent dates, tasks dated back from the big day', () => {
+  assert.equal(toYmd(easterSunday(2026)), '2026-04-05');
+  assert.equal(toYmd(easterSunday(2027)), '2027-03-28');
+  assert.equal(toYmd(adventSunday(2026)), '2026-11-29');
+  const easter = PLAN_TEMPLATES.find(t => t.id === 'easter')!;
+  const { project, tasks } = instantiateTemplate(easter, '2027-03-28', 'kenne', 'o:gf', 1000);
+  assert.equal(project.name, 'Easter 2027');
+  assert.equal(project.spaceId, 'o:gf');
+  assert.equal(tasks.length, easter.tasks.length);
+  assert.equal(tasks.find(t => t.title.startsWith('Print programs'))!.dueDate, '2027-03-14');
+  assert.ok(tasks.every(t => t.projectId === project.id && t.spaceId === 'o:gf'));
+  for (const t of PLAN_TEMPLATES) assert.ok(t.suggest(new Date(2026, 11, 2)) >= new Date(2026, 11, 2), t.id);
+});
+
+test('run a project again: same spacing, new year in the name, fresh checklists', () => {
+  const { project, tasks } = instantiateTemplate(PLAN_TEMPLATES.find(t => t.id === 'easter')!, '2027-03-28', 'kenne', 'u_kenne');
+  tasks[8].checklist[0].done = true;
+  const again = reuseProject(project, tasks, '2028-04-16', 'kenne');
+  assert.equal(again.project.name, 'Easter 2028');
+  assert.equal(again.tasks.find(t => t.title.startsWith('Print programs'))!.dueDate, '2028-04-02');
+  assert.ok(again.tasks.every(t => t.checklist.every(c => !c.done)));
+});
+
+test('buildPlanTask reads the title like quick add; addToPlan queues offline', async () => {
+  const t = buildPlanTask('kenne', { title: 'Call the printer tomorrow @Dana !high', parse: true, source: { kind: 'tela', id: 'doc1', label: 'Tela · Program' }, doneWhen: 'delivered' }, WED);
+  assert.equal(t.title, 'Call the printer');
+  assert.equal(t.dueDate, '2026-12-03');
+  assert.equal(t.priority, 'high');
+  assert.equal(t.doneWhen, 'delivered');
+  const server = memStore();
+  const api: PlanApi = {
+    state: async () => loadPlanState('kenne', server, gfOrgs),
+    sync: async ops => { await applyPlanOps('kenne', ops, server, gfOrgs); return loadPlanState('kenne', server, gfOrgs); },
+  };
+  const added = await addToPlan('kenne', api, { title: 'From chat', source: { kind: 'chat', id: 'room~m1', label: 'Chat · Team' } });
+  assert.equal(server.m.get(`planTasks/${added.id}`).sourceKey, 'chat:room~m1');
+});
+
+test('work signals on the server move linked tasks people can see, and remember the stage', async () => {
+  const st = memStore();
+  const mine = blankTask('kenne', { id: 'printrun01', title: 'Print programs', source: { kind: 'tela', id: 'docA', label: 'Tela · Program' }, doneWhen: 'delivered' });
+  const danas = blankTask('dana', { id: 'printrun02', title: 'Pick up programs', spaceId: 'u_dana', source: { kind: 'tela', id: 'docA', label: 'Tela · Program' }, doneWhen: 'printed' });
+  await applyPlanOps('kenne', [{ kind: 'task', doc: mine }], st, gfOrgs);
+  await applyPlanOps('dana', [{ kind: 'task', doc: danas }], st, gfOrgs);
+  // Kenne prints: only his own task moves (he can't see Dana's personal one)
+  const r = await applyWorkSignal('kenne', { sourceKind: 'tela', sourceId: 'docA', stage: 'printed', label: 'Printed' }, st, gfOrgs);
+  assert.equal(r.moved, 1);
+  assert.equal(st.m.get('planTasks/printrun01').progress.stage, 'printed');
+  assert.equal(st.m.get('planTasks/printrun02').progress, null);
+  // a print partner (trusted by key) moves everyone's
+  const p = await applyWorkSignal(null, { sourceKind: 'tela', sourceId: 'docA', stage: 'delivered', label: 'Copy Corner: delivered', proofUrl: 'https://copycorner.example/o/1' }, st, gfOrgs);
+  assert.equal(p.moved, 2);
+  assert.deepEqual(p.finished.sort(), ['printrun01', 'printrun02']);
+  const ws = await getWorkStatus('kenne', 'tela', 'docA', st, gfOrgs);
+  assert.equal(ws.stage, 'delivered');
+  assert.equal(ws.tasks.length, 1);
+  await assert.rejects(applyWorkSignal('kenne', { sourceKind: 'Tela!', sourceId: 'x', stage: 'printed' }, st, gfOrgs));
+});
+
+test('partner keys match exactly', () => {
+  const env = 'copycorner:s3cret-one, printco:another-key';
+  assert.equal(partnerFromEnv('s3cret-one', env), 'copycorner');
+  assert.equal(partnerFromEnv('another-key', env), 'printco');
+  assert.equal(partnerFromEnv('s3cret', env), null);
+  assert.equal(partnerFromEnv('', env), null);
+});

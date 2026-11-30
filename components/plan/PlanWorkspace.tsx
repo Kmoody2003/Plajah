@@ -17,6 +17,9 @@ import { QuickAdd } from './QuickAdd';
 import { TaskDrawer } from './TaskDrawer';
 import { PersonAvatar } from './PersonAvatar';
 import { ShareDialog, TaskTalk } from './Collab';
+import { setActivePlanStore } from '../../services/plan/addToPlan';
+import { TemplatesDialog, ReuseDialog } from './TemplatesDialog';
+import { instantiateTemplate, reuseProject } from '../../services/plan/templates';
 import type { PlanSpace } from '../../services/plan/spaces';
 import type { PlanPrefs } from '../../services/plan/digest';
 
@@ -50,6 +53,8 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
   const personalId = `u_${store.uid}`;
   const [spaceId, setSpaceId] = useState<string>(() => { try { return sessionStorage.getItem(`pjplan:space:${store.uid}`) || personalId; } catch { return personalId; } });
   const [sharing, setSharing] = useState(false);
+  const [tplOpen, setTplOpen] = useState(false);
+  const [reuseOpen, setReuseOpen] = useState(false);
   const [cloudPrefs, setCloudPrefs] = useState<PlanPrefs | null>(null);
   const [view, setView] = useState<View>(() => (sessionStorage.getItem('pjplan:view') as View) || 'today');
   const [scope, setScope] = useState<string | null>(null);          // project id or null = everything
@@ -62,7 +67,7 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const today = new Date();
 
-  useEffect(() => store.start(), [store]);
+  useEffect(() => { setActivePlanStore(store); const stop = store.start(); return () => { setActivePlanStore(null); stop(); }; }, [store]);
   useEffect(() => { let live = true; store.prefs().then(p => { if (live) setCloudPrefs(p); }).catch(() => {}); return () => { live = false; }; }, [store]);
   const changePrefs = (patch: Partial<PlanPrefs>) => {
     if (!cloudPrefs) return;
@@ -223,6 +228,9 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
                 <span className="pl-count">{tasks.filter(t => t.projectId === p.id && t.status !== 'done').length}</span>
               </button>
             ))}
+            <button type="button" className="pl-nav-item" id="plan-from-template" onClick={() => { setTplOpen(true); setRailOpen(false); }} style={{ color: 'var(--text-secondary, var(--pl-orange))' }}>
+              <Plus size={15} /> From a template
+            </button>
             <form className="pl-newproj" onSubmit={e => { e.preventDefault(); createProject(); }}>
               <input id="plan-new-project" placeholder="New project" value={newProj} onChange={e => setNewProj(e.target.value)} aria-label="New project name" />
               <button type="submit" className="pl-iconbtn" aria-label="Create project"><Plus size={15} /></button>
@@ -261,6 +269,9 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
             {scopeProject ? <h1 className={`pc-${scopeProject.color}`}><span className="pl-dot" style={{ display: 'inline-block', marginRight: 10, verticalAlign: 4 }} />{scopeProject.name}</h1>
               : <h1>{inPersonal ? 'Plan' : spaceLabel(spaceId)}</h1>}
             {scopeProject && (scopeProject.members?.length ?? 0) > 0 && <span className="pl-people">{scopeProject.members.slice(0, 4).map(m => <PersonAvatar key={m.uid} person={m} size={26} />)}</span>}
+            {scopeProject && !!spaceById[scopeProject.spaceId] && (
+              <button type="button" className="pl-ghost" id="plan-reuse" onClick={() => setReuseOpen(true)}>Run again</button>
+            )}
             {scopeProject && !!spaceById[scopeProject.spaceId] && status !== 'local-only' && (
               <button type="button" className="pl-secondary" id="plan-share" onClick={() => setSharing(true)}><Share2 size={12} style={{ verticalAlign: -1, marginRight: 6 }} />Share</button>
             )}
@@ -330,6 +341,24 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
           onClose={() => setOpenId(null)} />
       )}
 
+      {tplOpen && (
+        <TemplatesDialog spaceName={inPersonal ? 'My plan' : spaceLabel(spaceId)} onClose={() => setTplOpen(false)}
+          onCreate={(tpl, anchor) => {
+            const { project, tasks: ts } = instantiateTemplate(tpl, anchor, store.uid, space?.id ?? personalId);
+            store.putProject(project); for (const t of ts) store.putTask(t);
+            setScope(project.id); setView('list');
+            if (prefs.sound) chime('big');
+            showToast(`${project.name}: ${ts.length} tasks, dated from ${dueLabel(anchor, today)}.`);
+          }} />
+      )}
+      {reuseOpen && scopeProject && (
+        <ReuseDialog name={scopeProject.name} onClose={() => setReuseOpen(false)}
+          onReuse={anchor => {
+            const { project, tasks: ts } = reuseProject(scopeProject, tasks.filter(t => t.projectId === scopeProject.id), anchor, store.uid);
+            store.putProject(project); for (const t of ts) store.putTask(t);
+            setScope(project.id); showToast(`Copied as ${project.name}.`);
+          }} />
+      )}
       {sharing && scopeProject && (
         <ShareDialog project={scopeProject} recentPeople={recentPeople} searchPeople={searchPeople} onClose={() => setSharing(false)}
           onSave={members => { store.updateProject(scopeProject.id, { members, memberUids: members.map(m => m.uid) }); showToast(members.length ? `Shared with ${members.length} ${members.length === 1 ? 'person' : 'people'}.` : 'Sharing updated.'); }} />

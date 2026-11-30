@@ -56,6 +56,8 @@ export interface PlanTask {
   people: PlanPerson[];
   checklist: PlanCheckItem[];
   source: PlanSource | null;
+  /** `${source.kind}:${source.id}` when the task is linked to a specific piece of work (server query key). */
+  sourceKey: string | null;
   /** The linked work's latest reported stage. */
   progress: PlanProgress | null;
   /** Stage of the linked work that finishes this task by itself (e.g. 'delivered'). */
@@ -212,6 +214,7 @@ export function sanitizeTask(raw: any, ownerUid: string, now = Date.now()): Plan
     people,
     checklist,
     source: src,
+    sourceKey: src?.id ? `${src.kind}:${src.id}` : null,
     progress: raw.progress && typeof raw.progress === 'object' && typeof raw.progress.stage === 'string'
       ? { stage: str(raw.progress.stage, 40), label: str(raw.progress.label, 160), at: num(raw.progress.at, now), ...(typeof raw.progress.proofUrl === 'string' && /^(https:\/\/|\/)/.test(raw.progress.proofUrl) ? { proofUrl: str(raw.progress.proofUrl, 600) } : {}) }
       : null,
@@ -253,7 +256,7 @@ export function sanitizeProject(raw: any, ownerUid: string, now = Date.now()): P
 export function blankTask(ownerUid: string, patch: Partial<PlanTask> = {}, now = Date.now()): PlanTask {
   return {
     id: newPlanId('t'), ownerUid, spaceId: personalSpaceId(ownerUid), projectId: null, title: '', notes: '', status: 'next', priority: 'none',
-    dueDate: null, dueTime: null, people: [], checklist: [], source: null, progress: null, doneWhen: null, order: now,
+    dueDate: null, dueTime: null, people: [], checklist: [], source: null, sourceKey: null, progress: null, doneWhen: null, order: now,
     assigneeUids: [], cheerUids: [], commentCount: 0, doneAt: null, createdAt: now, updatedAt: now,
     ...patch,
   };
