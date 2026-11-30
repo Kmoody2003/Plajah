@@ -56,15 +56,32 @@ function getArchPlaceholder(cacheKey: string, isNormal: boolean): THREE.DataText
   return tex;
 }
 
-export function initKTX2(renderer: THREE.WebGLRenderer | { isWebGPURenderer?: boolean }): void {
+let ktxWorkerLimit = 4;
+let ktxActiveFormats: string[] = [];
+
+export function getKtx2Diagnostics(): { ready: boolean; workerLimit: number; formats: string[] } {
+  return { ready: ktx !== null, workerLimit: ktxWorkerLimit, formats: [...ktxActiveFormats] };
+}
+
+export function initKTX2(
+  renderer: THREE.WebGLRenderer | { isWebGPURenderer?: boolean },
+  opts?: { workerLimit?: number },
+): void {
   const finish = (): void => { ktxReadyResolve?.(); ktxReadyResolve = null; };
   try {
     if (new URLSearchParams(location.search).get('ktx') === '0') { finish(); return; } // ?ktx=0: plain JPGs, for comparing
-    const loader = new KTX2Loader().setTranscoderPath('/games/apex/basis/').setWorkerLimit(4);
+    // On Snapdragon/mobile big.LITTLE CPUs, cap Basis WASM transcode workers (default 2) so V8 main thread keeps prime cores & RAM stays lean!
+    ktxWorkerLimit = Math.max(1, Math.min(4, opts?.workerLimit ?? 4));
+    const loader = new KTX2Loader().setTranscoderPath('/games/apex/basis/').setWorkerLimit(ktxWorkerLimit);
+    const captureFormats = (l: KTX2Loader): void => {
+      const cfg = (l as unknown as { workerConfig?: Record<string, boolean> }).workerConfig;
+      if (!cfg) return;
+      ktxActiveFormats = Object.entries(cfg).filter(([, v]) => Boolean(v)).map(([k]) => k.replace(/Supported$/i, '').toUpperCase());
+    };
     if ((renderer as { isWebGPURenderer?: boolean }).isWebGPURenderer) {
       const asyncDetect = (loader as unknown as { detectSupportAsync?: (r: unknown) => Promise<unknown> }).detectSupportAsync;
       if (typeof asyncDetect === 'function') {
-        void asyncDetect.call(loader, renderer).then(() => { ktx = loader; finish(); }).catch(() => { ktx = null; finish(); });
+        void asyncDetect.call(loader, renderer).then(() => { ktx = loader; captureFormats(loader); finish(); }).catch(() => { ktx = null; finish(); });
       } else {
         ktx = null;
         finish();
@@ -72,6 +89,7 @@ export function initKTX2(renderer: THREE.WebGLRenderer | { isWebGPURenderer?: bo
       return;
     }
     loader.detectSupport(renderer as THREE.WebGLRenderer);
+    captureFormats(loader);
     ktx = loader;
     finish();
   } catch { ktx = null; finish(); }
@@ -106,7 +124,7 @@ export class GpuTextureLoader {
       queueMicrotask(() => onLoad?.(ph));
       return ph;
     }
-    if (!ktx || !/\.(jpe?g|png)$/i.test(real) || !/\/ironport\/textures-v[34]\//.test(real)) return this.plain.load(url, onLoad, onProgress, onError);
+    if (!ktx || !/\.(jpe?g|png)$/i.test(real) || !/\/(ironport\/textures-v[34]|games\/apex\/tex)\//.test(real)) return this.plain.load(url, onLoad, onProgress, onError);
     const twin = real.replace(/\.(jpe?g|png)$/i, '.ktx2');
     let prom = ktxInFlight.get(twin);
     if (!prom) {

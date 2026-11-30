@@ -21,6 +21,14 @@
 
 import * as THREE from 'three';
 import type { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import {
+  classifySiliconProfile,
+  detectMobileBrowserClient,
+  probeMobileRuntimeAsync,
+  readInjectedAndroidHardware,
+  type MobileFirstProfile,
+} from '../../../playkit/platform/mobileStandard';
+import { PlaykitNpuRuntime } from '../../../playkit/platform/npuRuntime';
 
 export type PerfTier = 'low' | 'mid' | 'high';
 
@@ -52,7 +60,7 @@ export const TIER_CONFIGS: Record<PerfTier, TierConfig> = {
     cityShadowDist: 105,
     cullViewDist: 540,
     cullShadowDist: 75,
-    shadowStride: 1,
+    shadowStride: 2,
     aoEnabled: true,
     aoStrength: 0.72,
   },
@@ -68,13 +76,53 @@ export const TIER_CONFIGS: Record<PerfTier, TierConfig> = {
   },
 };
 
-function classifyGpuTierString(rStr: string): PerfTier | null {
+/** Compute silicon-tuned Apex culling & shadow config (tighter TBDR budgets on Qualcomm Adreno / MediaTek Mali / Samsung Exynos). */
+export function tierConfigForProfile(tier: PerfTier, profile?: MobileFirstProfile | null): TierConfig {
+  const base = TIER_CONFIGS[tier];
+  if (!profile || !profile.isMobile) return base;
+  if (tier === 'mid') {
+    const flagship =
+      profile.siliconClass === 'mobile-adreno-8xx' ||
+      profile.siliconClass === 'mobile-adreno-7xx-flagship' ||
+      profile.siliconClass === 'mobile-immortalis-mali-high' ||
+      profile.siliconClass === 'mobile-xclipse' ||
+      profile.siliconClass === 'mobile-apple';
+    return {
+      tier: 'mid',
+      cityViewDist: flagship ? 600 : 520,
+      cityShadowDist: flagship ? 90 : 72,
+      cullViewDist: flagship ? 460 : 400,
+      cullShadowDist: flagship ? 64 : 54,
+      shadowStride: Math.max(profile.gpu.shadowStride, profile.siliconClass === 'mobile-immortalis-mali-high' ? 2 : 1),
+      aoEnabled: false,
+      aoStrength: 0,
+    };
+  }
+  if (tier === 'low') {
+    return {
+      tier: 'low',
+      cityViewDist: 480,
+      cityShadowDist: 64,
+      cullViewDist: 380,
+      cullShadowDist: 48,
+      shadowStride: Math.max(2, profile.gpu.shadowStride),
+      aoEnabled: false,
+      aoStrength: 0,
+    };
+  }
+  return base;
+}
+
+function classifyGpuTierString(rStr: string, isMobile = false): PerfTier | null {
   const s = rStr.trim().toLowerCase();
   if (!s) return null;
-  if (/swiftshader|llvmpipe|softpipe|microsoft basic/.test(s)) return 'low';
-  if (/\b(rtx|gtx|radeon rx|arc a7[57]0|arc b5[78]0|apple m[1-9]|geforce)\b/.test(s)) return 'high';
-  if (/\b(intel|arc|uhd|hd graphics|iris|xe-lpg|xe-hpg|xe2|xe graphics|vega|mali|adreno|powervr|amd radeon\(tm\) graphics)\b/.test(s)) return 'mid';
-  return null;
+  const profile = classifySiliconProfile({
+    gpuString: s,
+    isMobile,
+    hasWebGpu: true,
+    androidHw: readInjectedAndroidHardware(),
+  });
+  return profile.perfTier;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -87,31 +135,33 @@ function readWebGpuAdapterString(renderer: any): string {
 }
 
 /**
- * Reliable async WebGPU hardware tier probe (Three.js r184 WebGPUBackend does NOT expose `backend.adapter`,
- * so read `backend.device.adapterInfo` AND fall back to `navigator.gpu.requestAdapter()`).
+ * Reliable async WebGPU + Android Snapdragon hardware tier probe.
+ * Returns the unified `MobileFirstProfile` (CPU/GPU/NPU/Memory/Thermal) plus initialized `PlaykitNpuRuntime`.
  * Defaults safely to `'mid'` when adapter info is unavailable instead of assuming a discrete RTX GPU.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function detectWebGpuTierAsync(renderer: any, tvMode: boolean): Promise<{ tier: PerfTier; gpu: string }> {
+export async function detectWebGpuTierAsync(renderer: any, tvMode: boolean): Promise<{
+  tier: PerfTier;
+  gpu: string;
+  mobileProfile: MobileFirstProfile;
+  npu: PlaykitNpuRuntime;
+}> {
+  const { profile: mobileProfile, npu } = await probeMobileRuntimeAsync({ renderer, tvMode, initNpu: true });
   try {
     const q = new URLSearchParams(location.search).get('tier') ?? localStorage.getItem('apex.tier');
-    if (q === 'low' || q === 'mid' || q === 'high') return { tier: q, gpu: `override:${q}` };
+    if (q === 'low' || q === 'mid' || q === 'high') {
+      return { tier: q, gpu: `override:${q} (${mobileProfile.gpu.rawString})`, mobileProfile, npu };
+    }
   } catch { /* ignore storage restrictions */ }
-  if (tvMode) return { tier: 'low', gpu: 'tv-mode' };
+  if (tvMode) return { tier: 'low', gpu: 'tv-mode', mobileProfile, npu };
 
-  let gpuStr = readWebGpuAdapterString(renderer);
-  if (!gpuStr && typeof navigator !== 'undefined' && 'gpu' in navigator) {
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const ad = await (navigator as any).gpu?.requestAdapter?.({ powerPreference: 'high-performance' });
-      const info = ad?.info as { description?: string; vendor?: string; architecture?: string; device?: string } | undefined;
-      if (info) {
-        gpuStr = `${info.description ?? ''} ${info.vendor ?? ''} ${info.architecture ?? ''} ${info.device ?? ''}`.trim();
-      }
-    } catch { /* ignore */ }
-  }
-  const tier = classifyGpuTierString(gpuStr) ?? 'mid';
-  return { tier, gpu: gpuStr || 'unknown-webgpu (default mid)' };
+  const tier = mobileProfile.perfTier;
+  return {
+    tier,
+    gpu: mobileProfile.gpu.rawString || `${mobileProfile.label} (default ${tier})`,
+    mobileProfile,
+    npu,
+  };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -121,12 +171,17 @@ export function detectInitialTier(renderer: THREE.WebGLRenderer | any, tvMode: b
     if (q === 'low' || q === 'mid' || q === 'high') return q;
   } catch { /* ignore storage restrictions */ }
   if (tvMode) return 'low';
+  const client = detectMobileBrowserClient();
+  const androidHw = readInjectedAndroidHardware();
   if (renderer?.isWebGPURenderer) {
     try {
-      const classified = classifyGpuTierString(readWebGpuAdapterString(renderer));
+      const classified = classifyGpuTierString(readWebGpuAdapterString(renderer), client.isMobile);
       if (classified) return classified;
     } catch { /* ignore */ }
-    // Safe default before async adapterInfo probe finishes: never blind-enable RTX-class MRT+SSR+GTAO+Bloom on iGPUs!
+    if (androidHw) {
+      return classifySiliconProfile({ isMobile: client.isMobile, isAndroidApp: true, hasWebGpu: true, androidHw }).perfTier;
+    }
+    // Safe default before async adapterInfo probe finishes: never blind-enable RTX-class MRT+SSR+GTAO+Bloom on iGPUs/mobile!
     return 'mid';
   }
   try {
@@ -134,10 +189,20 @@ export function detectInitialTier(renderer: THREE.WebGLRenderer | any, tvMode: b
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     if (ext) {
       const rStr = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '').toLowerCase();
-      const classified = classifyGpuTierString(rStr);
+      const classified = classifyGpuTierString(rStr, client.isMobile);
       if (classified) return classified;
     }
   } catch { /* ignore gl probe failure */ }
+  if (client.isMobile) {
+    return classifySiliconProfile({
+      isMobile: true,
+      isAndroidApp: client.isAndroidApp,
+      hasWebGpu: false,
+      deviceMemoryGb: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+      logicalCores: navigator.hardwareConcurrency,
+      androidHw,
+    }).perfTier;
+  }
   return (navigator.hardwareConcurrency || 4) <= 4 ? 'mid' : 'high';
 }
 

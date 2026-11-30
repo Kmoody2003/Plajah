@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import type { CarSpec } from './manufacturers';
 import { createCarState, stepCarPhysics, type CarInput, type CarState } from './physics';
 import type { BoxCollider, SurfaceType } from './world';
+import type { PlaykitNpuRuntime } from '../../../playkit/platform/npuRuntime';
 
 export interface RacerEntry {
   id: string;
@@ -77,11 +78,23 @@ export class CompetitionEngine {
   private completedLapsMap = new Map<string, number>();
   private finishOrderTime = new Map<string, number>();
   private _ranked: RacerEntry[] = [];
+  private _npu: PlaykitNpuRuntime | null = null;
+  private _npuFeatBuf = new Float32Array(12 * 8);
+  private _npuScores = new Float32Array(12 * 3);
+  private _npuScoreCount = 0;
+  private _npuTick = 0;
+  private _npuPending = false;
   private goElapsed = 0;
   private _sampleA: SplineSample = { t: 0, pos: new THREE.Vector3(), tanX: 0, tanZ: 1, rightX: 1, rightZ: 0, cumLen: 0 };
   private _sampleB: SplineSample = { t: 0, pos: new THREE.Vector3(), tanX: 0, tanZ: 1, rightX: 1, rightZ: 0, cumLen: 0 };
   private _sampleC: SplineSample = { t: 0, pos: new THREE.Vector3(), tanX: 0, tanZ: 1, rightX: 1, rightZ: 0, cumLen: 0 };
   private _proj = { t: 0, lateralOffset: 0, distSq: 0 };
+
+  /** Attach Playkit's Qualcomm Hexagon / WebNN NPU runtime for zero-GC batched AI tactical intent scoring. */
+  public attachNpu(npu: PlaykitNpuRuntime | null): void {
+    this._npu = npu;
+    this._npuScoreCount = 0;
+  }
 
   public createGrid(
     circuitPts: THREE.Vector3[],
@@ -313,8 +326,10 @@ export class CompetitionEngine {
       entry.totalProgress = completedLaps + proj.t;
     }
 
-    // 3. Update 1..12 live race standings & gap-to-leader times
-    const ranked = [...this.racers].sort((a, b) => {
+    // 3. Update 1..12 live race standings & gap-to-leader times (zero-allocation reuse of `_ranked`)
+    this._ranked.length = this.racers.length;
+    for (let i = 0; i < this.racers.length; i++) this._ranked[i] = this.racers[i];
+    this._ranked.sort((a, b) => {
       if (a.finished && b.finished) {
         const ta = this.finishOrderTime.get(a.id) ?? Infinity;
         const tb = this.finishOrderTime.get(b.id) ?? Infinity;
@@ -324,9 +339,9 @@ export class CompetitionEngine {
       return b.totalProgress - a.totalProgress;
     });
 
-    const leader = ranked[0];
-    for (let posIdx = 0; posIdx < ranked.length; posIdx++) {
-      const r = ranked[posIdx];
+    const leader = this._ranked[0];
+    for (let posIdx = 0; posIdx < this._ranked.length; posIdx++) {
+      const r = this._ranked[posIdx];
       r.position = posIdx + 1;
       if (posIdx === 0) {
         r.gapToLeaderSec = 0;
@@ -335,6 +350,36 @@ export class CompetitionEngine {
         const distGapM = deltaProgress * this.circuitLength;
         const avgSpeed = Math.max(18, (r.state.speedMps + leader.state.speedMps) * 0.5);
         r.gapToLeaderSec = distGapM / avgSpeed;
+      }
+    }
+
+    // 4. Refresh batched NPU tactical intent scores every 6 ticks (10 Hz, off-main-thread when WebNN NPU is active)
+    if (this._npu && this.racers.length > 0 && (++this._npuTick % 6 === 0) && !this._npuPending) {
+      const n = Math.min(12, this.racers.length);
+      if (this._npuFeatBuf.length < n * 8) this._npuFeatBuf = new Float32Array(n * 8);
+      if (this._npuScores.length < n * 3) this._npuScores = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        const r = this.racers[i];
+        const off = i * 8;
+        this._npuFeatBuf[off] = Math.min(1, r.gapToLeaderSec / 8);
+        this._npuFeatBuf[off + 1] = THREE.MathUtils.clamp(r.laneOffset / TRACK_HALF_WIDTH, -1, 1);
+        this._npuFeatBuf[off + 2] = Math.min(1, r.state.speedMps / Math.max(20, r.spec.topSpeedMps));
+        this._npuFeatBuf[off + 3] = Math.min(1, Math.abs(r.state.angularVel) * 0.6);
+        this._npuFeatBuf[off + 4] = r.brakeAmt;
+        this._npuFeatBuf[off + 5] = r.laneOffset > -TRACK_HALF_WIDTH + 2.2 ? 1 : 0;
+        this._npuFeatBuf[off + 6] = r.laneOffset < TRACK_HALF_WIDTH - 2.2 ? 1 : 0;
+        this._npuFeatBuf[off + 7] = r.state.surface === 'asphalt' ? 1 : 0.6;
+      }
+      if (this._npu.capabilities.webnnSupported) {
+        this._npuPending = true;
+        void this._npu.scoreRacerIntents({ features: this._npuFeatBuf, count: n }).then((res) => {
+          this._npuScores.set(res.scores.subarray(0, res.count * 3));
+          this._npuScoreCount = res.count;
+        }).finally(() => { this._npuPending = false; });
+      } else {
+        const res = this._npu.scoreRacerIntentsSync({ features: this._npuFeatBuf, count: n });
+        this._npuScores.set(res.scores.subarray(0, res.count * 3));
+        this._npuScoreCount = res.count;
       }
     }
 
@@ -393,8 +438,13 @@ export class CompetitionEngine {
       }
     }
 
+    // Blend subtle NPU-batched tactical overtaking/slipstream bias when active (bounded for stability)
+    const hasNpuScore = selfIdx < this._npuScoreCount;
+    const npuLaneBias = hasNpuScore ? this._npuScores[selfIdx * 3] * 0.45 : 0;
+    const npuThrottleMod = hasNpuScore ? this._npuScores[selfIdx * 3 + 1] : 1.0;
+
     entry.targetLaneOffset = THREE.MathUtils.clamp(
-      desiredLane,
+      desiredLane + npuLaneBias,
       -TRACK_HALF_WIDTH + 1.5,
       TRACK_HALF_WIDTH - 1.5
     );
@@ -434,7 +484,7 @@ export class CompetitionEngine {
       brake = 0;
     } else {
       const turnMod = 1 - Math.min(0.45, Math.abs(yawErr) * 0.75);
-      throttle = THREE.MathUtils.clamp((0.78 + 0.22 * entry.basePace) * trafficThrottleCap * turnMod, state.speedMps < 10 ? 0.55 : 0, 1);
+      throttle = THREE.MathUtils.clamp((0.78 + 0.22 * entry.basePace) * trafficThrottleCap * turnMod * npuThrottleMod, state.speedMps < 10 ? 0.55 : 0, 1);
       brake = 0;
     }
 

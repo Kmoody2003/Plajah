@@ -75,6 +75,7 @@ function installWebGpuNullImageGuard(): void {
 
 export interface ApexRegionTslContext {
   active: boolean;
+  leanMobile: boolean;
   shared: ApexTslSharedUniforms;
   foliage: ApexFoliageUniforms;
   gi: PlaykitGiUniforms;
@@ -101,10 +102,11 @@ export function isRegionWebGpuRequested(): boolean {
 }
 
 /** Initialize the shared WebGPU/TSL uniform context once `WebGPURenderer` is selected. */
-export function initRegionTslContext(gi: PlaykitGiUniforms, nearTreeR = 246): ApexRegionTslContext {
+export function initRegionTslContext(gi: PlaykitGiUniforms, nearTreeR = 246, leanMobile = false): ApexRegionTslContext {
   installWebGpuNullImageGuard();
   activeCtx = {
     active: true,
+    leanMobile,
     shared: createApexTslSharedUniforms(),
     foliage: createApexFoliageUniforms(nearTreeR),
     gi,

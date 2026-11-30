@@ -118,78 +118,96 @@ const usRoadTexCache = new Map<string, THREE.CanvasTexture>();
 export function createUsRoadTexture(variant: '2lane' | '4lane' | 'plain'): THREE.CanvasTexture {
   const cached = usRoadTexCache.get(variant);
   if (cached) return cached;
-  const W = 512, H = 512;
+  // Crisp 1024x1024 US MUTCD dry asphalt (fine dark mineral aggregate + sharp lane paint + rubber wheel tracks + shoulder curb grime)
+  const W = 1024, H = 1024;
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = c.getContext('2d')!;
 
-  // Base weathered dark Michigan asphalt aggregate
-  g.fillStyle = '#36383d';
+  // Base weathered Michigan dry asphalt aggregate (balanced charcoal-slate so golden hour never crushes to black)
+  g.fillStyle = '#3c3f46';
   g.fillRect(0, 0, W, H);
   // Deterministic fine mineral aggregate & micro-tar variation
   let s = variant === '2lane' ? 1337 : variant === '4lane' ? 4242 : 7777;
   const rnd = (): number => { s = (s * 1664525 + 1013904223) >>> 0; return s / 0x100000000; };
-  for (let i = 0; i < 16000; i++) {
-    const v = 38 + Math.floor(rnd() * 34);
+  for (let i = 0; i < 42000; i++) {
+    const v = 42 + Math.floor(rnd() * 44);
     g.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
-    g.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 2.2, 1 + rnd() * 2.2);
+    g.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 2.4, 1 + rnd() * 2.4);
   }
-  // Subtle longitudinal tire polishing tracks inside each driving lane
+  // Subtle lighter mineral stone flecks (gives dry tarmac photoreal sparkle/grit under sun!)
+  for (let i = 0; i < 6500; i++) {
+    const v = 86 + Math.floor(rnd() * 38);
+    g.fillStyle = `rgba(${v},${v},${v - 2},0.36)`;
+    g.fillRect(rnd() * W, rnd() * H, 1.2, 1.2);
+  }
+  // Longitudinal darker rubber tire-wear polishing tracks inside each driving lane
   const trackXs = variant === '4lane'
     ? [0.13, 0.21, 0.34, 0.42, 0.58, 0.66, 0.79, 0.87]
     : variant === '2lane'
     ? [0.20, 0.34, 0.66, 0.80]
     : [];
   for (const tx of trackXs) {
-    const grd = g.createLinearGradient((tx - 0.05) * W, 0, (tx + 0.05) * W, 0);
-    grd.addColorStop(0, 'rgba(18,20,24,0)');
-    grd.addColorStop(0.5, 'rgba(18,20,24,0.20)');
-    grd.addColorStop(1, 'rgba(18,20,24,0)');
+    const grd = g.createLinearGradient((tx - 0.055) * W, 0, (tx + 0.055) * W, 0);
+    grd.addColorStop(0, 'rgba(14,16,20,0)');
+    grd.addColorStop(0.5, 'rgba(14,16,20,0.34)');
+    grd.addColorStop(1, 'rgba(14,16,20,0)');
     g.fillStyle = grd;
-    g.fillRect((tx - 0.05) * W, 0, 0.10 * W, H);
+    g.fillRect((tx - 0.055) * W, 0, 0.11 * W, H);
+  }
+  // Subtle road-edge dust/grime strips right against concrete curbs & Jersey barriers
+  if (variant !== 'plain') {
+    const grdL = g.createLinearGradient(0, 0, W * 0.06, 0);
+    grdL.addColorStop(0, 'rgba(20,19,17,0.52)');
+    grdL.addColorStop(1, 'rgba(20,19,17,0)');
+    g.fillStyle = grdL; g.fillRect(0, 0, W * 0.06, H);
+    const grdR = g.createLinearGradient(W, 0, W * 0.94, 0);
+    grdR.addColorStop(0, 'rgba(20,19,17,0.52)');
+    grdR.addColorStop(1, 'rgba(20,19,17,0)');
+    g.fillStyle = grdR; g.fillRect(W * 0.94, 0, W * 0.06, H);
   }
 
-  // Subtle asphalt crack lines
-  g.strokeStyle = 'rgba(20,21,24,0.34)';
-  g.lineWidth = 1.2;
-  for (let k = 0; k < 6; k++) {
+  // Subtle tar-sealed longitudinal & transverse asphalt cracks
+  g.strokeStyle = 'rgba(16,17,20,0.44)';
+  g.lineWidth = 1.8;
+  for (let k = 0; k < 10; k++) {
     g.beginPath();
     let cx = rnd() * W, cy = rnd() * H;
     g.moveTo(cx, cy);
-    for (let j = 0; j < 7; j++) { cx += (rnd() - 0.5) * 32; cy += 10 + rnd() * 22; g.lineTo(cx, cy); }
+    for (let j = 0; j < 8; j++) { cx += (rnd() - 0.5) * 44; cy += 18 + rnd() * 36; g.lineTo(cx, cy); }
     g.stroke();
   }
 
   if (variant !== 'plain') {
     const edgeOff = variant === '4lane' ? 0.036 : 0.052;
-    const edgeW = variant === '4lane' ? 6 : 8;
+    const edgeW = variant === '4lane' ? 11 : 14;
     // US MUTCD Solid White Outer Fog Lines (both shoulders)
-    g.fillStyle = '#e7e7e0';
+    g.fillStyle = '#e5e5dd';
     g.fillRect(W * edgeOff - edgeW * 0.5, 0, edgeW, H);
     g.fillRect(W * (1 - edgeOff) - edgeW * 0.5, 0, edgeW, H);
 
-    // US MUTCD Double Solid Amber-Yellow Centerline (separating opposing traffic!)
-    const yGap = variant === '4lane' ? 7 : 9;
-    const yW = variant === '4lane' ? 6 : 7.5;
-    g.fillStyle = '#edb426';
+    // US MUTCD Double Solid Amber-Yellow Centerline (crisp high-res painted lines!)
+    const yGap = variant === '4lane' ? 13 : 16;
+    const yW = variant === '4lane' ? 10 : 12;
+    g.fillStyle = '#e8ac22';
     g.fillRect(W * 0.5 - yGap - yW * 0.5, 0, yW, H);
     g.fillRect(W * 0.5 + yGap - yW * 0.5, 0, yW, H);
 
     // US MUTCD Dashed White Same-Direction Lane Dividers (4-lane divided highways/arterials)
     if (variant === '4lane') {
-      g.fillStyle = '#e6e6de';
+      g.fillStyle = '#e4e4dc';
       const dashH = Math.round(H * 0.34);
       const dashY = Math.round(H * 0.14);
       for (const lx of [0.27, 0.73]) {
-        g.fillRect(W * lx - 3, dashY, 6, dashH);
+        g.fillRect(W * lx - 5, dashY, 10, dashH);
       }
     }
 
-    // Light aggregate wear speckles over paint so markings feel bonded into real tarmac
-    for (let i = 0; i < 900; i++) {
+    // Fine aggregate wear speckles over paint so markings feel bonded into real tarmac
+    for (let i = 0; i < 2400; i++) {
       const px = rnd() * W, py = rnd() * H;
-      g.fillStyle = 'rgba(48,50,55,0.28)';
-      g.fillRect(px, py, 2, 2);
+      g.fillStyle = 'rgba(42,44,48,0.34)';
+      g.fillRect(px, py, 2.2, 2.2);
     }
   }
 

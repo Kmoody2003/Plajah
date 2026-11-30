@@ -1,4 +1,37 @@
 import * as THREE from 'three';
+import { sharedPbrTex } from './library/kit';
+import { createApexWorldTriplanarPbrMaterial } from './tsl/apexMaterialsTsl';
+import { getRegionTslContext } from './tsl/webgpuRuntime';
+
+const detailMatCache = new Map<string, THREE.Material>();
+function detailMaterial(finish: number): THREE.Material {
+  const tslCtx = getRegionTslContext();
+  const key = `${tslCtx ? 'gpu' : 'gl'}|${finish}`;
+  const cached = detailMatCache.get(key);
+  if (cached) return cached;
+  let m: THREE.Material;
+  if (tslCtx) {
+    const stem = finish ? 'tex-shared-14-steel-panel' : 'tex-shared-16-concrete-weathered';
+    m = createApexWorldTriplanarPbrMaterial({
+      map: sharedPbrTex(stem, 'base'),
+      normalMap: sharedPbrTex(stem, 'nrm'),
+      ormMap: sharedPbrTex(stem, 'orm'),
+      tileMeters: finish ? 3.8 : 4.8,
+      normalScale: finish ? 1.1 : 1.35,
+      roughness: finish ? 0.46 : 0.88,
+      metalness: finish ? 0.68 : 0.04,
+      albedoMix: 0.72,
+      canyonAo: true,
+      leanMobile: tslCtx.leanMobile,
+      shared: tslCtx.shared,
+      gi: tslCtx.gi,
+    }) as unknown as THREE.Material;
+  } else {
+    m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: finish ? 0.48 : 0.88, metalness: finish ? 0.7 : 0 });
+  }
+  detailMatCache.set(key, m);
+  return m;
+}
 
 /** Static hardware shares geometry/material and is submitted once per finish. */
 export class DetailBatch {
@@ -25,7 +58,7 @@ export class DetailBatch {
     const geometry = new THREE.BoxGeometry(1, 1, 1), color = new THREE.Color();
     for (const [key, list] of this.entries) {
       const finish = key >> 1, cast = (key & 1) === 1;
-      const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: finish ? 0.48 : 0.88, metalness: finish ? 0.7 : 0 });
+      const material = detailMaterial(finish);
       const mesh = new THREE.InstancedMesh(geometry, material, list.length);
       list.forEach((it, i) => { mesh.setMatrixAt(i, it.matrix); mesh.setColorAt(i, color.setHex(it.color)); });
       mesh.castShadow = cast;

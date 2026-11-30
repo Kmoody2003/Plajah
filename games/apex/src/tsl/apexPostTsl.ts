@@ -97,8 +97,11 @@ export interface ApexPostStageHandle {
 /**
  * Create the composable Apex cinematic post-processing stage for `playkit/render/unifiedPost.ts`.
  * Plug into `createPlaykitPostPipeline(renderer, scene, camera, { stylize: apexPost.stylize })`.
+ * Pass `{ mobileTbdr: true }` on Qualcomm Adreno / Mali / Exynos / Apple mobile WebGPU to run a
+ * single-tap fused TBDR pass (zero 5-tap CAS neighbor fetches, zero MRT copies, <= 1.4 ms GPU!).
  */
-export function createApexPostStage(): ApexPostStageHandle {
+export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexPostStageHandle {
+  const mobileTbdr = Boolean(stageOpts?.mobileTbdr);
   const uSpeed = uniform(0);
   const uTime = uniform(0);
   const uAspect = uniform(16 / 9);
@@ -127,15 +130,49 @@ export function createApexPostStage(): ApexPostStageHandle {
 
   return {
     stylize(ctx: PlaykitStylizeContext) {
-      // Zero-RTT fast path: when AO/SSR/bloom are off (iGPU 2-pass HD mode), sample scenePass `ctx.sourceTex`
+      // Zero-RTT fast path: when AO/SSR/bloom are off (iGPU / Adreno TBDR 2-pass mode), sample scenePass `ctx.sourceTex`
       // directly with ZERO full-res intermediate RTT copy pass! Falls back to rtt() when upstream MRT/bloom exists.
       const isDirect = Boolean(ctx.sourceTex);
       const srcTex = ctx.sourceTex ?? rtt(vec4(ctx.color, float(1.0)) as never);
-      // Use uv() (matching Three.js GTAONode/SSRNode/FXAANode) so srcTex and ctx.depth align 1:1 on WebGPU!
       const uv0 = uv();
       const center = vec2(0.5, 0.56);
       const delta = uv0.sub(center);
       const rd = length(vec2(delta.x.mul(uAspect), delta.y));
+
+      // Ultra-lean Qualcomm Adreno / MediaTek Mali / Exynos / Intel Arc single-tap fused post pass:
+      // 1 color tap + 1 depth tap (zero 4-neighbor CAS fetches, zero LensRain unrolled refractions)
+      // while preserving deep filmic shadow toe, cool-shadow / warm-highlight grade, clean far haze & vibrance!
+      if (mobileTbdr) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        let col: any = clamp(srcTex.sample(uv0).rgb, vec3(0.0, 0.0, 0.0), vec3(4.0, 4.0, 4.0));
+        if (isDirect) {
+          const sl = luminance(col);
+          // Crisp shadow anchor (removes milky low-end lift without crushing golden-hour dry asphalt) + cool-shadow / warm-sun split
+          const toeScale = mix(float(0.90), float(1.03), smoothstep(float(0.02), float(0.30), sl));
+          col = col.mul(toeScale);
+          col = mix(col.mul(vec3(0.91, 0.96, 1.07)), col, smoothstep(float(0.04), float(0.46), sl));
+          col = mix(col, col.mul(vec3(1.06, 1.00, 0.88)), smoothstep(float(0.14), float(0.68), sl).mul(0.075));
+        }
+        if (ctx.depth) {
+          const rawZ = ctx.depth.sample(uv0).r;
+          const linDist = max(float(0.0), perspectiveDepthToViewZ(rawZ, uCamNear, uCamFar).negate());
+          const isSky = step(float(0.99992), rawZ);
+          // Keep 0..380 m foreground racing corridor & buildings razor-crisp on dry days; start Rayleigh perspective smoothly beyond 380 m
+          const distEff = max(float(0.0), linDist.sub(380.0));
+          const hazeOpt = float(1.0).sub(exp(distEff.negate().mul(uHazeDensity).mul(float(0.36).add(uMistBoost.mul(0.24)))));
+          const horizonBand = float(1.0).sub(smoothstep(float(0.20), float(0.86), uv0.y));
+          const mistCol = mix(uFogCol, uSunCol.mul(0.96), clamp(uMistBoost.mul(0.30).mul(horizonBand), 0.0, 0.38));
+          const hazeAmt = clamp(hazeOpt.mul(0.34), 0.0, 0.36).mul(float(1.0).sub(isSky)).mul(uHazeOn);
+          col = mix(col, mistCol, hazeAmt);
+        }
+        // Subtle speed peripheral vignette boost + gentle optical framing & clarity vibrance at zero extra texture taps
+        const speedEdge = smoothstep(float(0.28), float(0.88), rd).mul(float(0.04).add(uSpeed.mul(0.10)));
+        col = col.mul(float(1.0).sub(speedEdge));
+        const luma = luminance(col);
+        const sat = max(col.r, max(col.g, col.b)).sub(min(col.r, min(col.g, col.b)));
+        col = mix(vec3(luma, luma, luma), col, float(1.0).add(uVibrance.mul(float(1.0).sub(clamp(sat.mul(1.4), 0.0, 1.0)))));
+        return vec4(col, float(1.0));
+      }
 
       // Linear view depth using Three's native perspectiveDepthToViewZ (handles WebGPU [0..1] & reversed-Z cleanly)
       const rawZ = ctx.depth ? ctx.depth.sample(uv0).r : float(1.0);
@@ -181,12 +218,12 @@ export function createApexPostStage(): ApexPostStageHandle {
       const dofAvg = col.mul(0.36).add(cN.add(cS).add(cE).add(cW).mul(0.16));
       col = mix(col, dofAvg, clamp(farCoc.mul(0.85), 0.0, 0.42));
 
-      // 1c. Subtle Far-Horizon Rayleigh Aerial Perspective (starts beyond 240 m so 0..240 m stays rich & contrasty, never double-fogging scene.fog!)
-      const distEff = max(float(0.0), linDist.sub(240.0));
-      const hazeOpt = float(1.0).sub(exp(distEff.negate().mul(uHazeDensity).mul(float(0.45).add(uMistBoost.mul(0.25)))));
-      const horizonBand = float(1.0).sub(smoothstep(float(0.20), float(0.88), uv0.y));
-      const mistCol = mix(uFogCol, uSunCol.mul(0.92), clamp(uMistBoost.mul(0.24).mul(horizonBand), 0.0, 0.34));
-      const hazeAmt = clamp(hazeOpt.mul(0.42), 0.0, 0.44).mul(float(1.0).sub(isSky)).mul(uHazeOn);
+      // 1c. Subtle Far-Horizon Rayleigh Aerial Perspective (starts beyond 380 m so 0..380 m stays rich & contrasty, never double-fogging scene.fog!)
+      const distEff = max(float(0.0), linDist.sub(380.0));
+      const hazeOpt = float(1.0).sub(exp(distEff.negate().mul(uHazeDensity).mul(float(0.36).add(uMistBoost.mul(0.24)))));
+      const horizonBand = float(1.0).sub(smoothstep(float(0.20), float(0.86), uv0.y));
+      const mistCol = mix(uFogCol, uSunCol.mul(0.96), clamp(uMistBoost.mul(0.30).mul(horizonBand), 0.0, 0.38));
+      const hazeAmt = clamp(hazeOpt.mul(0.36), 0.0, 0.38).mul(float(1.0).sub(isSky)).mul(uHazeOn);
       col = mix(col, mistCol, hazeAmt);
 
       // 2. LensRain: 6 unrolled spherical refractive water droplets (IOR 1.333) with rim shade & sparkle

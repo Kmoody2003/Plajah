@@ -14,8 +14,13 @@ export class CarProbe {
   get texture(): THREE.Texture | null { return this.env ? this.env.texture : null; }
 
   constructor(renderer: THREE.WebGLRenderer, size = 128) {
-    // UnsignedByteType guarantees the cube capture can never contain NaN or Inf pixels that poison PMREM & bloom on D3D11 GPUs
-    this.rt = new THREE.WebGLCubeRenderTarget(size, { type: THREE.UnsignedByteType, generateMipmaps: false });
+    // Use HalfFloatType on WebGL2 when half-float render targets are supported so dry-sun & skyline highlights keep HDR gleam,
+    // falling back cleanly to UnsignedByteType otherwise.
+    const canHalfFloat = Boolean(renderer.capabilities?.isWebGL2 && renderer.extensions?.has?.('EXT_color_buffer_half_float'));
+    this.rt = new THREE.WebGLCubeRenderTarget(size, {
+      type: canHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      generateMipmaps: false,
+    });
     this.cube = new THREE.CubeCamera(0.5, 380, this.rt);
     this.pmrem = new THREE.PMREMGenerator(renderer);
   }

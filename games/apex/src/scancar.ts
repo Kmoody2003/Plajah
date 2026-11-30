@@ -118,31 +118,31 @@ function buildContactShadow(origin: THREE.Vector3, W: ScanSpec['wheels']): THREE
   const g = c.getContext('2d')!;
   g.clearRect(0, 0, 256, 512);
   // Soft outer chassis penumbra
-  const outer = g.createRadialGradient(128, 256, 36, 128, 256, 220);
-  outer.addColorStop(0, 'rgba(0,0,0,0.82)');
-  outer.addColorStop(0.55, 'rgba(0,0,0,0.48)');
-  outer.addColorStop(0.85, 'rgba(0,0,0,0.14)');
+  const outer = g.createRadialGradient(128, 256, 40, 128, 256, 236);
+  outer.addColorStop(0, 'rgba(0,0,0,0.90)');
+  outer.addColorStop(0.58, 'rgba(0,0,0,0.58)');
+  outer.addColorStop(0.86, 'rgba(0,0,0,0.20)');
   outer.addColorStop(1, 'rgba(0,0,0,0)');
-  g.save(); g.scale(0.54, 1); g.fillStyle = outer; g.fillRect(0, 0, 480, 512); g.restore();
-  // Deep grounded under-chassis core shadow
-  g.fillStyle = 'rgba(0,0,0,0.68)';
-  g.beginPath(); g.ellipse(128, 256, 62, 165, 0, 0, Math.PI * 2); g.fill();
+  g.save(); g.scale(0.56, 1); g.fillStyle = outer; g.fillRect(0, 0, 460, 512); g.restore();
+  // Deep grounded under-chassis core shadow (reaches cleanly under front splitter and rear diffuser!)
+  g.fillStyle = 'rgba(0,0,0,0.82)';
+  g.beginPath(); g.ellipse(128, 256, 70, 184, 0, 0, Math.PI * 2); g.fill();
   // Tight dark contact pools directly under all four tyres
-  for (const [tx, ty] of [[68, 122], [188, 122], [68, 392], [188, 392]]) {
-    const tg = g.createRadialGradient(tx, ty, 4, tx, ty, 34);
-    tg.addColorStop(0, 'rgba(0,0,0,0.92)');
-    tg.addColorStop(0.6, 'rgba(0,0,0,0.45)');
+  for (const [tx, ty] of [[66, 118], [190, 118], [66, 396], [190, 396]]) {
+    const tg = g.createRadialGradient(tx, ty, 6, tx, ty, 40);
+    tg.addColorStop(0, 'rgba(0,0,0,0.96)');
+    tg.addColorStop(0.62, 'rgba(0,0,0,0.55)');
     tg.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = tg; g.beginPath(); g.ellipse(tx, ty, 28, 42, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = tg; g.beginPath(); g.ellipse(tx, ty, 34, 48, 0, 0, Math.PI * 2); g.fill();
   }
   const tex = new THREE.CanvasTexture(c);
   tex.anisotropy = 4;
   const mat = new THREE.MeshBasicMaterial({
-    map: tex, transparent: true, depthWrite: false, opacity: 0.92,
+    map: tex, transparent: true, depthWrite: false, opacity: 0.96,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
   });
-  const spanZ = Math.max(4.8, Math.abs(W.frontZ - W.rearZ) + 2.35);
-  const spanX = Math.max(2.35, Math.max(W.frontX, W.rearX) * 2 + 0.95);
+  const spanZ = Math.max(5.05, Math.abs(W.frontZ - W.rearZ) + 2.55);
+  const spanX = Math.max(2.55, Math.max(W.frontX, W.rearX) * 2 + 1.10);
   const m = new THREE.Mesh(new THREE.PlaneGeometry(spanX, spanZ), mat);
   m.rotation.x = -Math.PI / 2;
   m.position.set(origin.x, origin.y + 0.025, origin.z + (W.frontZ + W.rearZ) * 0.5);

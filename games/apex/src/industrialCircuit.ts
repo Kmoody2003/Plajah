@@ -51,15 +51,17 @@ export function concreteBarrierMaterial(variant: 'grey' | 'hazard' | 'red' = 'gr
       ctx.fillRect(x, H * 0.5 - len, w, len * 2);
     }
 
-    // Footing grime & road spray near base (v near 0 and 1)
-    const grdBot = ctx.createLinearGradient(0, 0, 0, H * 0.22);
-    grdBot.addColorStop(0, 'rgba(52,50,46,0.58)');
-    grdBot.addColorStop(1, 'rgba(52,50,46,0)');
-    ctx.fillStyle = grdBot; ctx.fillRect(0, 0, W, H * 0.22);
-    const grdTop = ctx.createLinearGradient(0, H, 0, H * 0.78);
-    grdTop.addColorStop(0, 'rgba(52,50,46,0.58)');
-    grdTop.addColorStop(1, 'rgba(52,50,46,0)');
-    ctx.fillStyle = grdTop; ctx.fillRect(0, H * 0.78, W, H * 0.22);
+    // Footing grime & road-contact AO band reaching cleanly above the -0.32 m buried apron (v = 0..0.30 & 0.70..1.0)
+    const grdBot = ctx.createLinearGradient(0, 0, 0, H * 0.31);
+    grdBot.addColorStop(0, 'rgba(26,25,23,0.82)');
+    grdBot.addColorStop(0.55, 'rgba(42,40,37,0.48)');
+    grdBot.addColorStop(1, 'rgba(42,40,37,0)');
+    ctx.fillStyle = grdBot; ctx.fillRect(0, 0, W, H * 0.31);
+    const grdTop = ctx.createLinearGradient(0, H, 0, H * 0.69);
+    grdTop.addColorStop(0, 'rgba(26,25,23,0.82)');
+    grdTop.addColorStop(0.55, 'rgba(42,40,37,0.48)');
+    grdTop.addColorStop(1, 'rgba(42,40,37,0)');
+    ctx.fillStyle = grdTop; ctx.fillRect(0, H * 0.69, W, H * 0.31);
 
     // Realistic rubber tire-scuff marks along wheel-contact height on both faces
     for (let i = 0; i < 75; i++) {

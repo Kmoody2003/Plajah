@@ -44,30 +44,30 @@ const FRAG = `
     float sunEl = clamp(uSunDir.y, -0.35, 1.0);
     float notNight = 1.0 - smoothstep(0.32, 0.82, uNight);
     float dayFactor = smoothstep(-0.08, 0.24, sunEl) * notNight;
-    float goldenFactor = smoothstep(-0.06, 0.06, sunEl) * (1.0 - smoothstep(0.14, 0.42, sunEl)) * notNight;
+    float goldenFactor = smoothstep(-0.04, 0.08, sunEl) * (1.0 - smoothstep(0.22, 0.46, sunEl)) * notNight;
     float twilightFactor = smoothstep(-0.22, -0.02, sunEl) * (1.0 - smoothstep(0.02, 0.16, sunEl)) * notNight;
     float sd = max(dot(dir, uSunDir), 1e-4);
 
-    vec3 zenithDay = mix(vec3(0.15, 0.34, 0.68), vec3(0.10, 0.26, 0.64), smoothstep(0.15, 0.7, sunEl));
-    vec3 zenithGold = vec3(0.14, 0.25, 0.52);
+    vec3 zenithDay = mix(vec3(0.12, 0.30, 0.68), vec3(0.075, 0.23, 0.65), smoothstep(0.15, 0.7, sunEl));
+    vec3 zenithGold = vec3(0.11, 0.21, 0.48);
     vec3 zenithNight = vec3(0.008, 0.015, 0.042);
-    vec3 physZenith = mix(zenithNight, mix(zenithDay, zenithGold, goldenFactor * 0.65), dayFactor);
+    vec3 physZenith = mix(zenithNight, mix(zenithDay, zenithGold, goldenFactor * 0.78), dayFactor);
     physZenith = mix(physZenith, vec3(0.05, 0.09, 0.22), twilightFactor * 0.65);
 
-    vec3 horizDay = mix(vec3(0.68, 0.80, 0.94), vec3(0.58, 0.74, 0.92), smoothstep(0.2, 0.7, sunEl));
-    vec3 horizGold = vec3(0.98, 0.56, 0.28);
+    vec3 horizDay = mix(vec3(0.64, 0.78, 0.94), vec3(0.54, 0.72, 0.92), smoothstep(0.2, 0.7, sunEl));
+    vec3 horizGold = vec3(1.00, 0.54, 0.24);
     vec3 horizTwil = vec3(0.42, 0.28, 0.44);
     vec3 horizNight = vec3(0.024, 0.038, 0.078);
-    vec3 physHoriz = mix(horizNight, mix(horizDay, horizGold, goldenFactor * 0.85), dayFactor);
+    vec3 physHoriz = mix(horizNight, mix(horizDay, horizGold, goldenFactor * 0.90), dayFactor);
     physHoriz = mix(physHoriz, horizTwil, twilightFactor * 0.75);
-    vec3 physSky = mix(physHoriz, physZenith, pow(up, 0.48));
+    vec3 physSky = mix(physHoriz, physZenith, pow(up, 0.46));
     // Warm Mie horizon solar glow band aligned with the actual sun azimuth
-    physSky += uSunCol * pow(sd, 5.0) * (1.0 - smoothstep(0.0, 0.42, up)) * (0.28 + 0.55 * goldenFactor) * dayFactor * (1.0 - 0.82 * uMixOver);
+    physSky += uSunCol * pow(sd, 5.0) * (1.0 - smoothstep(0.0, 0.44, up)) * (0.26 + 0.62 * goldenFactor) * dayFactor * (1.0 - 0.82 * uMixOver);
     // Re-light sky panorama toward physical radiance while preserving photographic cloud detail
-    float physMix = (0.30 + 0.16 * goldenFactor + 0.46 * uNight) * (1.0 - 0.65 * uMixOver);
+    float physMix = (0.32 + 0.24 * goldenFactor + 0.46 * uNight) * (1.0 - 0.65 * uMixOver);
     col = mix(col, physSky, physMix);
-    // Keep panorama bright & crisp in clear daylight (LDR sky photos tend to compress highlight energy)
-    col *= mix(1.0, 1.18, dayFactor * (1.0 - uMixOver * 0.75) * (1.0 - uNight));
+    // Keep panorama bright & crisp in clear daylight without washing out cloud gradients
+    col *= mix(1.0, 1.10, dayFactor * (1.0 - uMixOver * 0.75) * (1.0 - uNight));
 
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
     // cloud structure: 3+2 octave projection with sunlit silver-lining & warm sunset underside alpenglow
@@ -296,6 +296,26 @@ export class Sky {
       if (this.tex[n]) return;
       setTimeout(() => { this.load(n, () => undefined); }, 350 + idx * 320);
     });
+  }
+  /** Dispose inactive 2K sky panoramas to reclaim unified mobile LPDDR/VRAM immediately under memory pressure. */
+  evictUnusedSkies(): number {
+    const keep = new Set<string>([
+      this.activeBaseName,
+      this.activeNextName,
+      'sky2_overcast',
+      'sky2_storm',
+    ].filter(Boolean));
+    let freed = 0;
+    for (const key of Object.keys(this.tex)) {
+      if (keep.has(key)) continue;
+      const t = this.tex[key];
+      if (t) {
+        t.dispose();
+        delete this.tex[key];
+        freed++;
+      }
+    }
+    return freed;
   }
   /** Update moon direction smoothly opposite the solar arc */
   setMoonDir(v: THREE.Vector3): void {

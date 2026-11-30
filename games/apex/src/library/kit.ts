@@ -97,11 +97,13 @@ export function buildRuralArchPbrMaterial(
       map: sharedPbrTex(stem, 'base'),
       normalMap: sharedPbrTex(stem, 'nrm'),
       ormMap: sharedPbrTex(stem, 'orm'),
-      heightMap: sharedPbrTex(stem, 'hgt'),
+      heightMap: tslCtx.leanMobile ? null : sharedPbrTex(stem, 'hgt'),
       tileMeters: tileM,
       roughness: rgh,
       metalness: met,
       tintHex: opts.tintHex,
+      canyonAo: true,
+      leanMobile: tslCtx.leanMobile,
       shared: tslCtx.shared,
       gi: tslCtx.gi,
     }) as unknown as THREE.MeshStandardMaterial;
@@ -130,7 +132,7 @@ export function buildRuralArchGlassMaterial(tint: 'blue' | 'cerulean' | 'bronze'
   const cached = ruralGlassMatCache.get(cKey);
   if (cached) return cached;
   const mat = tslCtx
-    ? (createApexGlassTslMaterial({ tint, shared: tslCtx.shared, gi: tslCtx.gi }) as unknown as THREE.MeshStandardMaterial)
+    ? (createApexGlassTslMaterial({ tint, leanMobile: tslCtx.leanMobile, shared: tslCtx.shared, gi: tslCtx.gi }) as unknown as THREE.MeshStandardMaterial)
     : new THREE.MeshStandardMaterial({
         color: 0x243648,
         emissive: 0xffc872,
@@ -347,23 +349,62 @@ function enhanceKitMaterial(m: THREE.MeshStandardMaterial, isGlass: boolean): vo
 const mats = new Map<string, THREE.MeshStandardMaterial>();
 /** One PBR material per colour / roughness / metalness, shared by every piece so merged batches stay few. */
 export function mat(color: number, rough = 0.85, metal = 0, emissive = 0): THREE.MeshStandardMaterial {
-  const k = `${color}|${rough}|${metal}|${emissive}`;
+  const tslCtx = getRegionTslContext();
+  const k = `${tslCtx ? 'gpu' : 'gl'}|${color}|${rough}|${metal}|${emissive}`;
   let m = mats.get(k);
   if (!m) {
     const spec = pbrFor(color, rough, metal, emissive);
     if (spec) {
       // Blend requested palette colour toward neutral white so photographic albedo stays crisp and never double-darkens
       const baseCol = new THREE.Color(0xffffff).lerp(new THREE.Color(color), spec.tintMix);
-      m = new THREE.MeshStandardMaterial({
-        color: baseCol,
-        map: sharedPbrTex(spec.stem, 'base'),
-        normalMap: sharedPbrTex(spec.stem, 'nrm'),
-        normalScale: new THREE.Vector2(spec.normalScale, spec.normalScale),
-        roughnessMap: sharedPbrTex(spec.stem, 'rgh'),
-        roughness: Math.min(1, rough * (spec.roughMul ?? 1.0)),
-        metalness: spec.metalOverride ?? metal,
-      });
-      enhanceKitMaterial(m, !!spec.isGlass);
+      if (tslCtx) {
+        if (spec.isGlass) {
+          const glassTint: 'blue' | 'cerulean' | 'bronze' =
+            color === 0xa8c6c8 || color === 0x8fb3c4 ? 'cerulean' :
+            color === 0x1d2a33 ? 'bronze' : 'blue';
+          m = createApexGlassTslMaterial({
+            tint: glassTint,
+            leanMobile: tslCtx.leanMobile,
+            shared: tslCtx.shared,
+            gi: tslCtx.gi,
+          }) as unknown as THREE.MeshStandardMaterial;
+        } else {
+          // Scale-matched world-metre triplanar projection so huge 80 m warehouses never tile like wallpaper
+          // while corrugated ISO containers keep tight industrial steel ribs!
+          const tileM =
+            spec.stem === 'tex-shared-21-corrugated-steel' ? (spec.tintMix > 0.6 ? 2.8 : 4.6) :
+            spec.stem === 'tex-shared-15-concrete-boardformed' || spec.stem === 'tex-shared-16-concrete-weathered' ? 6.4 :
+            spec.stem === 'tex-shared-14-steel-panel' ? 5.6 :
+            spec.stem === 'tex-shared-04-limestone' || spec.stem === 'tex-shared-05-white-marble' ? 5.2 :
+            4.2;
+          m = createApexWorldTriplanarPbrMaterial({
+            map: sharedPbrTex(spec.stem, 'base'),
+            normalMap: sharedPbrTex(spec.stem, 'nrm'),
+            ormMap: sharedPbrTex(spec.stem, 'orm'),
+            heightMap: tslCtx.leanMobile ? null : sharedPbrTex(spec.stem, 'hgt'),
+            tileMeters: tileM,
+            normalScale: spec.normalScale,
+            roughness: Math.min(1, rough * (spec.roughMul ?? 1.0)),
+            metalness: spec.metalOverride ?? metal,
+            tintHex: baseCol.getHex(),
+            canyonAo: true,
+            leanMobile: tslCtx.leanMobile,
+            shared: tslCtx.shared,
+            gi: tslCtx.gi,
+          }) as unknown as THREE.MeshStandardMaterial;
+        }
+      } else {
+        m = new THREE.MeshStandardMaterial({
+          color: baseCol,
+          map: sharedPbrTex(spec.stem, 'base'),
+          normalMap: sharedPbrTex(spec.stem, 'nrm'),
+          normalScale: new THREE.Vector2(spec.normalScale, spec.normalScale),
+          roughnessMap: sharedPbrTex(spec.stem, 'rgh'),
+          roughness: Math.min(1, rough * (spec.roughMul ?? 1.0)),
+          metalness: spec.metalOverride ?? metal,
+        });
+        enhanceKitMaterial(m, !!spec.isGlass);
+      }
     } else {
       m = new THREE.MeshStandardMaterial({
         color,

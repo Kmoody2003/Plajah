@@ -21,7 +21,7 @@
 
 import * as THREE from 'three';
 import * as THREE_GPU from 'three/webgpu';
-import { float, mix, smoothstep, vertexColor } from 'three/tsl';
+import { float, mix, positionWorld, sin, smoothstep, vertexColor } from 'three/tsl';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   apexHeadlightSpotTsl,
@@ -29,6 +29,7 @@ import {
   sanitizeGeometryForWebGPU,
   type ApexTslSharedUniforms,
 } from './tsl/apexMaterialsTsl';
+import { enhanceMaterialWithPlaykitGi } from '../../../playkit/render/liveLighting';
 import { getRegionTslContext, isRegionWebGpuActive } from './tsl/webgpuRuntime';
 
 export type SignatureTowerKind =
@@ -719,30 +720,36 @@ export class IronportSignatureTowers {
 
     // 1) Blue architectural curtain-wall glass (3D parallax night interiors + sky mirror)
     const blueGlassMat: THREE.Material = (useWebGpu && tslCtx)
-      ? (createApexGlassTslMaterial({ tint: 'blue', shared: tslCtx.shared, gi: tslCtx.gi }) as unknown as THREE.Material)
+      ? (createApexGlassTslMaterial({ tint: 'blue', leanMobile: tslCtx.leanMobile, shared: tslCtx.shared, gi: tslCtx.gi }) as unknown as THREE.Material)
       : new THREE.MeshStandardMaterial({ color: 0x3a526e, roughness: 0.08, metalness: 0.42 });
 
     // 2) Warm bronze/resort architectural curtain-wall glass
     const warmGlassMat: THREE.Material = (useWebGpu && tslCtx)
-      ? (createApexGlassTslMaterial({ tint: 'bronze', shared: tslCtx.shared, gi: tslCtx.gi }) as unknown as THREE.Material)
+      ? (createApexGlassTslMaterial({ tint: 'bronze', leanMobile: tslCtx.leanMobile, shared: tslCtx.shared, gi: tslCtx.gi }) as unknown as THREE.Material)
       : new THREE.MeshStandardMaterial({ color: 0x5c4f44, roughness: 0.08, metalness: 0.36 });
 
     // 3) Obsidian dark mirror glass (Obsidian Monolith & Fragmented Monolith)
     const obsidianMat: THREE.Material = (useWebGpu && tslCtx)
       ? (() => {
-          const m = new THREE_GPU.MeshStandardNodeMaterial({ color: 0x101520, roughness: 0.05, metalness: 0.35, envMapIntensity: 2.6 });
+          const m = new THREE_GPU.MeshStandardNodeMaterial({ color: 0x0d121c, roughness: 0.05, metalness: 0.38, envMapIntensity: 1.6 });
           return m as unknown as THREE.Material;
         })()
-      : new THREE.MeshStandardMaterial({ color: 0x101520, roughness: 0.06, metalness: 0.38 });
+      : new THREE.MeshStandardMaterial({ color: 0x0d121c, roughness: 0.06, metalness: 0.38 });
 
-    // 4) Vertex-colored brushed titanium, limestone, cedar soffits, steel trusses & terrace sky-gardens (+ TSL car headlight illumination!)
+    // 4) Vertex-colored brushed titanium, limestone, cedar soffits, steel trusses & terrace sky-gardens
+    //    with street-level foundation AO (0..18 m), subtle architectural panel modulation & Playkit SH9 GI!
     const structMat: THREE.Material = (useWebGpu && tslCtx)
       ? (() => {
-          const m = new THREE_GPU.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.44, metalness: 0.46, envMapIntensity: 1.4 });
-          m.emissiveNode = apexHeadlightSpotTsl(tslCtx.shared, vertexColor().rgb).mul(0.55);
+          const m = new THREE_GPU.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.42, envMapIntensity: 1.05 });
+          const baseGroundAO = mix(float(0.62), float(1.02), smoothstep(float(0.0), float(18.0), positionWorld.y));
+          const panelMod = float(0.92).add(sin(positionWorld.y.mul(0.85)).mul(0.04)).add(sin(positionWorld.x.mul(0.08).add(positionWorld.z.mul(0.07))).mul(0.04));
+          const structCol = vertexColor().rgb.mul(0.84).mul(baseGroundAO).mul(panelMod);
+          m.colorNode = structCol;
+          m.emissiveNode = apexHeadlightSpotTsl(tslCtx.shared, structCol).mul(0.55);
+          enhanceMaterialWithPlaykitGi(m, tslCtx.gi, { detailStrength: 0, giBounceStrength: 0.09 });
           return m as unknown as THREE.Material;
         })()
-      : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.46, metalness: 0.42 });
+      : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.42 });
 
     // 5) STRICTLY NIGHT-ONLY Bespoke Architectural Accent LEDs (anodized dark metallic channel in daylight -> crisp luminous glow at dusk & night!)
     let accentMat: THREE.Material;

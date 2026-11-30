@@ -133,28 +133,28 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
   const sunEl = clamp(uSunDir.y, -0.35, 1.0);
   const notNight = float(1.0).sub(nightWeatherK);
   const dayFactor = smoothstep(float(-0.08), float(0.24), sunEl).mul(notNight);
-  const goldenFactor = smoothstep(float(-0.06), float(0.06), sunEl).mul(float(1.0).sub(smoothstep(float(0.14), float(0.42), sunEl))).mul(notNight);
+  const goldenFactor = smoothstep(float(-0.04), float(0.08), sunEl).mul(float(1.0).sub(smoothstep(float(0.22), float(0.46), sunEl))).mul(notNight);
   const twilightFactor = smoothstep(float(-0.22), float(-0.02), sunEl).mul(float(1.0).sub(smoothstep(float(0.02), float(0.16), sunEl))).mul(notNight);
   const sd = max(dot(dir, uSunDir), float(1e-4));
 
-  const zenithDay = mix(vec3(0.15, 0.34, 0.68), vec3(0.10, 0.26, 0.64), smoothstep(float(0.15), float(0.7), sunEl));
-  const zenithGold = vec3(0.14, 0.25, 0.52);
+  const zenithDay = mix(vec3(0.12, 0.30, 0.68), vec3(0.075, 0.23, 0.65), smoothstep(float(0.15), float(0.7), sunEl));
+  const zenithGold = vec3(0.11, 0.21, 0.48);
   const zenithNight = vec3(0.006, 0.012, 0.032);
-  const physZenith = mix(mix(zenithNight, mix(zenithDay, zenithGold, goldenFactor.mul(0.65)), dayFactor), vec3(0.05, 0.09, 0.22), twilightFactor.mul(0.65));
+  const physZenith = mix(mix(zenithNight, mix(zenithDay, zenithGold, goldenFactor.mul(0.78)), dayFactor), vec3(0.05, 0.09, 0.22), twilightFactor.mul(0.65));
 
-  const horizDay = mix(vec3(0.68, 0.80, 0.94), vec3(0.58, 0.74, 0.92), smoothstep(float(0.2), float(0.7), sunEl));
-  const horizGold = vec3(0.98, 0.56, 0.28);
+  const horizDay = mix(vec3(0.64, 0.78, 0.94), vec3(0.54, 0.72, 0.92), smoothstep(float(0.2), float(0.7), sunEl));
+  const horizGold = vec3(1.00, 0.54, 0.24);
   const horizTwil = vec3(0.42, 0.28, 0.44);
   const horizNight = vec3(0.020, 0.032, 0.064);
-  const physHoriz = mix(mix(horizNight, mix(horizDay, horizGold, goldenFactor.mul(0.85)), dayFactor), horizTwil, twilightFactor.mul(0.75));
-  const physSkyBase = mix(physHoriz, physZenith, pow(max(up, float(1e-4)), float(0.48)));
+  const physHoriz = mix(mix(horizNight, mix(horizDay, horizGold, goldenFactor.mul(0.90)), dayFactor), horizTwil, twilightFactor.mul(0.75));
+  const physSkyBase = mix(physHoriz, physZenith, pow(max(up, float(1e-4)), float(0.46)));
   const physSky = physSkyBase.add(
-    uSunCol.mul(pow(sd, float(5.0))).mul(float(1.0).sub(smoothstep(float(0.0), float(0.42), up)))
-      .mul(float(0.28).add(goldenFactor.mul(0.55))).mul(dayFactor).mul(float(1.0).sub(uMixOver.mul(0.82))),
+    uSunCol.mul(pow(sd, float(5.0))).mul(float(1.0).sub(smoothstep(float(0.0), float(0.44), up)))
+      .mul(float(0.26).add(goldenFactor.mul(0.62))).mul(dayFactor).mul(float(1.0).sub(uMixOver.mul(0.82))),
   );
-  const physMix = mix(float(0.30).add(goldenFactor.mul(0.16)), float(0.10), nightWeatherK).mul(float(1.0).sub(uMixOver.mul(0.65)));
+  const physMix = mix(float(0.32).add(goldenFactor.mul(0.24)), float(0.10), nightWeatherK).mul(float(1.0).sub(uMixOver.mul(0.65)));
   col = mix(col, physSky, physMix);
-  col = col.mul(mix(float(1.0), float(1.18), dayFactor.mul(float(1.0).sub(uMixOver.mul(0.75))).mul(float(1.0).sub(uNight))));
+  col = col.mul(mix(float(1.0), float(1.10), dayFactor.mul(float(1.0).sub(uMixOver.mul(0.75))).mul(float(1.0).sub(uNight))));
   // Keep night sky panorama crisp & luminous (Milky Way, Aurora, Moonlit clouds & lightning)
   col = col.mul(mix(float(1.0), float(1.15), nightWeatherK));
 
@@ -1151,6 +1151,10 @@ export function createApexIronportTerrainTslMaterial(
     mat.roughnessNode = clamp(rough, 0.04, 0.98);
     mat.metalnessNode = mix(float(0.0), float(0.06), gPud);
     mat.opacityNode = keepTrench;
+    if (opts.shared) {
+      // 8-ALU zero-dynamic-light dual-beam headlight sweep so mobile night racing retains full desktop headlight clarity!
+      mat.emissiveNode = apexHeadlightSpotTsl(opts.shared, col);
+    }
     if (opts.gi) {
       enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: 0, giBounceStrength: 0.16 });
     }

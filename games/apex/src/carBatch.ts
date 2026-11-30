@@ -21,6 +21,11 @@ function mergeable(m: THREE.Mesh): boolean {
 
 /** Two materials that look identical (the car's parts each made their own `std(colour, roughness, metalness)`) merge into one draw: the key is everything that affects the pixels. */
 function matKey(mat: THREE.Material): string {
+  // Never collapse distinct TSL NodeMaterials (whose textures/tints live inside colorNode rather than .map/.color)
+  if ((mat as unknown as { isNodeMaterial?: boolean }).isNodeMaterial) {
+    const tk = mat.userData?.tslKey;
+    return typeof tk === 'string' && tk.length > 0 ? `node:${tk}` : `node-uuid:${mat.uuid}`;
+  }
   const m = mat as THREE.MeshPhysicalMaterial & { map?: THREE.Texture | null; normalMap?: THREE.Texture | null; roughnessMap?: THREE.Texture | null; metalnessMap?: THREE.Texture | null; emissiveMap?: THREE.Texture | null };
   const tx = (t?: THREE.Texture | null): string => (t ? t.uuid : '-');
   const q = (v?: number): number => (v == null ? -1 : Math.round(v * 20));

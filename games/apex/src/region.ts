@@ -22,7 +22,19 @@ import { upgradeCarRigToWebGPU } from './tsl/apexWebGpuAdapter';
 import { initRegionTslContext, isRegionWebGpuRequested } from './tsl/webgpuRuntime';
 import { ApexSocialHud } from './apexSocialHud';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { GpuTextureLoader, initKTX2, ktxReadyPromise } from './ktx2';
+import { GpuTextureLoader, getKtx2Diagnostics, initKTX2, ktxReadyPromise } from './ktx2';
+import { findPackage, installResolver, makeResolver, type ActivePackage } from '../../../services/gamePackages/assetResolver';
+import {
+  classifySiliconProfile,
+  computeBudgetedPixelRatio,
+  detectMobileBrowserClient,
+  installMobileViewportStandard,
+  PlajahAndroidRuntimeBridge,
+  readInjectedAndroidHardware,
+  ThermalFrameGovernor,
+  type MobileFirstProfile,
+} from '../../../playkit/platform/mobileStandard';
+import { PlaykitNpuRuntime } from '../../../playkit/platform/npuRuntime';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -94,7 +106,7 @@ import { CopsAndRobbersMode, type PursuitRoleChoice } from './copsAndRobbers';
 import { OnlineSessionManager } from './onlineMultiplayer';
 import { openOnlineMultiplayerHub, openOnlineRaceLobby } from './onlineLobby';
 import { RealtimeClient } from '../../../services/realtime/client';
-import { SpatialCuller, runWithConcurrency, populateTiledTerrain, populateTerrainLOD, detectInitialTier, detectWebGpuTierAsync, TIER_CONFIGS, type PerfTier } from './enginePerf';
+import { SpatialCuller, runWithConcurrency, populateTiledTerrain, populateTerrainLOD, detectInitialTier, detectWebGpuTierAsync, TIER_CONFIGS, tierConfigForProfile, type PerfTier } from './enginePerf';
 import { harborDetail } from './harborDetail';
 import { duneDetail } from './duneDetail';
 import { Vegetation } from './vegetation';
@@ -204,24 +216,29 @@ frameProfiler.scene = scene;
 // Mount Plajah Motorsport: Apex onto the unified Playkit engine registry, supercar suspension spec,
 // live L2 SH9 GI probes, district LocalLookVolumes & clustered light manager
 const TV_MODE_BOOT = (() => { try { return new URLSearchParams(location.search).get('tv') === '1' || localStorage.getItem('apex.tv') === '1'; } catch { return false; } })();
-// Phones (the Android Plajah app's WebView, phone browsers, iPads) have a fraction of a desktop's memory and CPU: the full v4 city (2K textures, detailed models,
-// 11k+ buildings merged on the main thread) ran them out partway and the buildings never appeared. Phones get the lighter building set, base-colour textures,
-// the low tier, and the splash holds until the core city is placed. ?phone=0 / ?phone=1 forces it either way.
-const IS_PHONE = (() => {
-  try {
-    const q = new URLSearchParams(location.search).get('phone');
-    if (q === '1') return true;
-    if (q === '0') return false;
-  } catch { /* ignore */ }
-  const ua = navigator.userAgent || '';
-  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-})();
+// First-class mobile-browser & Qualcomm Snapdragon/Adreno hardware profile (playkit/platform/mobileStandard.ts):
+// replaces legacy blanket IS_PHONE downgrades with silicon-aware 60 FPS budgets across GPU, CPU, NPU & LPDDR memory.
+const MOBILE_CLIENT = detectMobileBrowserClient();
+const IS_PHONE = MOBILE_CLIENT.isMobile;
+let mobileProfile: MobileFirstProfile = classifySiliconProfile({
+  isMobile: MOBILE_CLIENT.isMobile,
+  isTv: TV_MODE_BOOT || MOBILE_CLIENT.isTv,
+  isAndroidApp: MOBILE_CLIENT.isAndroidApp,
+  hasWebGpu: USE_WEBGPU,
+  logicalCores: typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 8,
+  deviceMemoryGb: typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory : undefined,
+  androidHw: readInjectedAndroidHardware(),
+});
+let apexNpu = new PlaykitNpuRuntime();
+let thermalGovernor = new ThermalFrameGovernor(mobileProfile, apexNpu);
+let activeGamePackage: ActivePackage | null = null;
+installMobileViewportStandard({ governor: thermalGovernor, gameId: 'apex-elohim', lockLandscapeInApp: true });
 const TIER_PINNED = (() => { try { return Boolean(new URLSearchParams(location.search).get('tier') ?? localStorage.getItem('apex.tier')); } catch { return false; } })();
 const webgpuLighting: PlaykitSceneLightingController | null = USE_WEBGPU
   ? new PlaykitSceneLightingController(scene, { activePointLights: 0, lowTier: TV_MODE_BOOT })
   : null;
-const tslRegionCtx = USE_WEBGPU && webgpuLighting ? initRegionTslContext(webgpuLighting.uniforms, 246) : null;
-const apexPostStage: ApexPostStageHandle | null = USE_WEBGPU ? createApexPostStage() : null;
+const tslRegionCtx = USE_WEBGPU && webgpuLighting ? initRegionTslContext(webgpuLighting.uniforms, 246, mobileProfile.gpu.leanShaders) : null;
+let apexPostStage: ApexPostStageHandle | null = USE_WEBGPU ? createApexPostStage({ mobileTbdr: mobileProfile.isTbdr && mobileProfile.perfTier !== 'high' }) : null;
 let webgpuPost: PlaykitPostHandle | null = null;
 let webgpuReady = !USE_WEBGPU;
 let webgpuTerrainHandle: ApexIronportTerrainTslHandle | null = null;
@@ -291,6 +308,15 @@ try {
     fsrEnabled: fsrEnabled,
     fsrUpscaled: fsr1Pass?.lastUpscaled ?? false,
     renderScale: +renderScale.toFixed(2),
+    siliconClass: mobileProfile.siliconClass,
+    siliconLabel: mobileProfile.label,
+    isQualcomm: mobileProfile.isQualcomm,
+    isAdreno: mobileProfile.isAdreno,
+    targetFps: mobileProfile.thermal.targetFps,
+    thermalStatus: thermalGovernor.thermalStatus,
+    npu: apexNpu.stats,
+    ktx2: getKtx2Diagnostics(),
+    packageInstalled: activeGamePackage ? `${activeGamePackage.index.version} (${activeGamePackage.index.paths.length} files)` : null,
   }),
   geometryStack: ['nurbs-opera-sails', 'bim-grand-civic', 'subd-capitals', 'nurbs-glasshouse', 'nurbs-festival-canopy', 'nurbs-yacht-hull', 'playkit-space-colonization-trees'],
 };
@@ -495,12 +521,12 @@ function gameTex(name: string, repeat = true): THREE.Texture {
 
 interface Tod { sky: string; sun: number; sunInt: number; sunPos: [number, number, number]; hemiSky: number; hemiGround: number; hemiInt: number; fog: number; fogNear: number; fogFar: number; exposure: number; env: number }
 const TOD: Record<string, Tod> = {
-  clear:   { sky: 'sky_clear',   sun: 0xfff5e4, sunInt: 3.70, sunPos: [-6000, 12000, -4000], hemiSky: 0xa6ceff, hemiGround: 0x555248, hemiInt: 1.24, fog: 0xb4d0ea, fogNear: 9000, fogFar: 42000, exposure: 1.03, env: 1.24 },
-  golden:  { sky: 'sky_golden',  sun: 0xffc074, sunInt: 3.85, sunPos: [-12000, 5200, -2000], hemiSky: 0x90bcf5, hemiGround: 0x4c453a, hemiInt: 1.12, fog: 0xc0cedf, fogNear: 7000, fogFar: 38000, exposure: 1.04, env: 1.26 },
-  sunset:  { sky: 'sky_sunset',  sun: 0xff8440, sunInt: 3.30, sunPos: [-13000, 2500, -1500], hemiSky: 0x7692cc, hemiGround: 0x352f40, hemiInt: 0.98, fog: 0x9ca0bc, fogNear: 6000, fogFar: 34000, exposure: 1.08, env: 1.12 },
-  dusk:    { sky: 'sky_dusk',    sun: 0x9298ce, sunInt: 1.18, sunPos: [-13000, 900, -1200], hemiSky: 0x5e74b6, hemiGround: 0x262936, hemiInt: 0.84, fog: 0x4c5a86, fogNear: 4000, fogFar: 30000, exposure: 1.12, env: 0.56 },
-  night:   { sky: 'sky_night',   sun: 0x9ab8ee, sunInt: 0.68, sunPos: [-8000, 9000, -5000], hemiSky: 0x3b5386, hemiGround: 0x26211c, hemiInt: 0.78, fog: 0x121c32, fogNear: 2800, fogFar: 24000, exposure: 1.12, env: 0.24 },
-  sunrise: { sky: 'sky_sunrise', sun: 0xffc490, sunInt: 3.10, sunPos: [12000, 3500, 2000], hemiSky: 0xa0c0e8, hemiGround: 0x4a4648, hemiInt: 1.14, fog: 0xc2cfe0, fogNear: 6000, fogFar: 34000, exposure: 1.05, env: 1.12 },
+  clear:   { sky: 'sky_clear',   sun: 0xfff3de, sunInt: 4.15, sunPos: [-7400, 10600, -4800], hemiSky: 0x8ac0ff, hemiGround: 0x403e36, hemiInt: 0.94, fog: 0xa6c8e8, fogNear: 11000, fogFar: 46000, exposure: 0.99, env: 0.94 },
+  golden:  { sky: 'sky_golden',  sun: 0xffb258, sunInt: 4.25, sunPos: [-13000, 3400, -2400], hemiSky: 0x76a2e8, hemiGround: 0x38322c, hemiInt: 0.88, fog: 0xc8b4a8, fogNear: 8400, fogFar: 40000, exposure: 1.00, env: 0.92 },
+  sunset:  { sky: 'sky_sunset',  sun: 0xff803a, sunInt: 3.55, sunPos: [-13200, 2200, -1600], hemiSky: 0x6a86c6, hemiGround: 0x2f2a3a, hemiInt: 0.82, fog: 0xa49cb6, fogNear: 6800, fogFar: 35000, exposure: 1.05, env: 0.90 },
+  dusk:    { sky: 'sky_dusk',    sun: 0x9298ce, sunInt: 1.18, sunPos: [-13000, 900, -1200], hemiSky: 0x5e74b6, hemiGround: 0x262936, hemiInt: 0.80, fog: 0x4c5a86, fogNear: 4200, fogFar: 30000, exposure: 1.12, env: 0.54 },
+  night:   { sky: 'sky_night',   sun: 0x9ab8ee, sunInt: 0.68, sunPos: [-8000, 9000, -5000], hemiSky: 0x3b5386, hemiGround: 0x26211c, hemiInt: 0.76, fog: 0x121c32, fogNear: 2800, fogFar: 24000, exposure: 1.12, env: 0.24 },
+  sunrise: { sky: 'sky_sunrise', sun: 0xffbc82, sunInt: 3.35, sunPos: [12400, 3100, 2200], hemiSky: 0x8eb4e4, hemiGround: 0x403c40, hemiInt: 0.94, fog: 0xc6c4d4, fogNear: 6800, fogFar: 35000, exposure: 1.02, env: 0.94 },
 };
 const PRESET_HOURS: Record<string, number> = {
   night: 23.0, sunrise: 6.4, clear: 12.8, golden: 17.5, sunset: 19.2, dusk: 20.3,
@@ -517,16 +543,16 @@ interface SolarStop {
   nightK: number; mist: number;
 }
 const SOLAR_STOPS: SolarStop[] = [
-  { h: 0.0,  sky: 'sky2_night',   sun: 0x9ab8ee, sunInt: 0.66, hemiSky: 0x395182, hemiGround: 0x25201b, hemiInt: 0.76, fog: 0x111a30, fogNear: 2800, fogFar: 24000, exposure: 1.12, env: 0.22, nightK: 1.00, mist: 0.28 },
-  { h: 5.0,  sky: 'sky2_dusk',    sun: 0x8692c4, sunInt: 0.85, hemiSky: 0x4b6096, hemiGround: 0x242632, hemiInt: 0.80, fog: 0x36446a, fogNear: 3600, fogFar: 28000, exposure: 1.12, env: 0.42, nightK: 0.72, mist: 0.50 },
-  { h: 6.4,  sky: 'sky2_sunrise', sun: 0xffb882, sunInt: 3.05, hemiSky: 0xa0c0e8, hemiGround: 0x4a4648, hemiInt: 1.14, fog: 0xc8cfdc, fogNear: 5800, fogFar: 34000, exposure: 1.05, env: 1.10, nightK: 0.14, mist: 0.68 },
-  { h: 9.0,  sky: 'sky2_clear',   sun: 0xfff2dc, sunInt: 3.55, hemiSky: 0xa6d0ff, hemiGround: 0x56544b, hemiInt: 1.28, fog: 0xb6d2ec, fogNear: 8200, fogFar: 40000, exposure: 1.03, env: 1.22, nightK: 0.00, mist: 0.26 },
-  { h: 13.0, sky: 'sky2_clear',   sun: 0xfff7ec, sunInt: 3.70, hemiSky: 0xadd5ff, hemiGround: 0x5c5950, hemiInt: 1.32, fog: 0xb6d4ee, fogNear: 9500, fogFar: 44000, exposure: 1.02, env: 1.24, nightK: 0.00, mist: 0.12 },
-  { h: 17.5, sky: 'sky2_golden',  sun: 0xffc074, sunInt: 3.85, hemiSky: 0x90bcf5, hemiGround: 0x4c453a, hemiInt: 1.12, fog: 0xc0cedf, fogNear: 6800, fogFar: 38000, exposure: 1.04, env: 1.26, nightK: 0.00, mist: 0.32 },
-  { h: 19.2, sky: 'sky2_sunset',  sun: 0xff8440, sunInt: 3.30, hemiSky: 0x7692cc, hemiGround: 0x352f40, hemiInt: 0.98, fog: 0x9ca0bc, fogNear: 5800, fogFar: 34000, exposure: 1.08, env: 1.12, nightK: 0.14, mist: 0.52 },
-  { h: 20.3, sky: 'sky2_dusk',    sun: 0x9298ce, sunInt: 1.18, hemiSky: 0x5e74b6, hemiGround: 0x262936, hemiInt: 0.84, fog: 0x4c5a86, fogNear: 4000, fogFar: 30000, exposure: 1.12, env: 0.56, nightK: 0.58, mist: 0.44 },
-  { h: 21.8, sky: 'sky2_night',   sun: 0x9ab8ee, sunInt: 0.68, hemiSky: 0x3b5386, hemiGround: 0x26211c, hemiInt: 0.78, fog: 0x121c32, fogNear: 2800, fogFar: 24000, exposure: 1.12, env: 0.24, nightK: 1.00, mist: 0.28 },
-  { h: 24.0, sky: 'sky2_night',   sun: 0x9ab8ee, sunInt: 0.66, hemiSky: 0x395182, hemiGround: 0x25201b, hemiInt: 0.76, fog: 0x111a30, fogNear: 2800, fogFar: 24000, exposure: 1.12, env: 0.22, nightK: 1.00, mist: 0.28 },
+  { h: 0.0,  sky: 'sky2_night',   sun: 0x9ab8ee, sunInt: 0.66, hemiSky: 0x395182, hemiGround: 0x25201b, hemiInt: 0.74, fog: 0x111a30, fogNear: 2800, fogFar: 24000, exposure: 1.12, env: 0.22, nightK: 1.00, mist: 0.28 },
+  { h: 5.0,  sky: 'sky2_dusk',    sun: 0x8692c4, sunInt: 0.85, hemiSky: 0x4b6096, hemiGround: 0x242632, hemiInt: 0.78, fog: 0x36446a, fogNear: 3600, fogFar: 28000, exposure: 1.12, env: 0.42, nightK: 0.72, mist: 0.50 },
+  { h: 6.4,  sky: 'sky2_sunrise', sun: 0xffb880, sunInt: 3.30, hemiSky: 0x8eb4e4, hemiGround: 0x403c40, hemiInt: 0.94, fog: 0xc6c4d4, fogNear: 6800, fogFar: 35000, exposure: 1.02, env: 0.94, nightK: 0.14, mist: 0.54 },
+  { h: 9.0,  sky: 'sky2_clear',   sun: 0xffefd4, sunInt: 3.90, hemiSky: 0x8cc2ff, hemiGround: 0x44423a, hemiInt: 0.96, fog: 0xa8cae8, fogNear: 9800, fogFar: 42000, exposure: 1.00, env: 0.95, nightK: 0.00, mist: 0.20 },
+  { h: 13.0, sky: 'sky2_clear',   sun: 0xfff4e0, sunInt: 4.15, hemiSky: 0x8ac0ff, hemiGround: 0x403e36, hemiInt: 0.94, fog: 0xa6c8e8, fogNear: 11000, fogFar: 46000, exposure: 0.99, env: 0.94, nightK: 0.00, mist: 0.10 },
+  { h: 17.5, sky: 'sky2_golden',  sun: 0xffb258, sunInt: 4.25, hemiSky: 0x76a2e8, hemiGround: 0x38322c, hemiInt: 0.88, fog: 0xc8b4a8, fogNear: 8400, fogFar: 40000, exposure: 1.00, env: 0.92, nightK: 0.00, mist: 0.24 },
+  { h: 19.2, sky: 'sky2_sunset',  sun: 0xff803a, sunInt: 3.55, hemiSky: 0x6a86c6, hemiGround: 0x2f2a3a, hemiInt: 0.82, fog: 0xa49cb6, fogNear: 6800, fogFar: 35000, exposure: 1.05, env: 0.90, nightK: 0.14, mist: 0.42 },
+  { h: 20.3, sky: 'sky2_dusk',    sun: 0x9298ce, sunInt: 1.18, hemiSky: 0x5e74b6, hemiGround: 0x262936, hemiInt: 0.80, fog: 0x4c5a86, fogNear: 4200, fogFar: 30000, exposure: 1.12, env: 0.54, nightK: 0.58, mist: 0.42 },
+  { h: 21.8, sky: 'sky2_night',   sun: 0x9ab8ee, sunInt: 0.68, hemiSky: 0x3b5386, hemiGround: 0x26211c, hemiInt: 0.76, fog: 0x121c32, fogNear: 2800, fogFar: 24000, exposure: 1.12, env: 0.24, nightK: 1.00, mist: 0.28 },
+  { h: 24.0, sky: 'sky2_night',   sun: 0x9ab8ee, sunInt: 0.66, hemiSky: 0x395182, hemiGround: 0x25201b, hemiInt: 0.74, fog: 0x111a30, fogNear: 2800, fogFar: 24000, exposure: 1.12, env: 0.22, nightK: 1.00, mist: 0.28 },
 ];
 let pmrem: THREE.PMREMGenerator | null = USE_WEBGPU ? null : new THREE.PMREMGenerator(renderer);
 const pmremCache = new Map<string, THREE.Texture>();
@@ -548,11 +574,11 @@ let lastCycleApplyMs = 0;
 let dofEnabled = true;
 try { dofEnabled = localStorage.getItem('apex.dof') !== '0'; } catch { /* ok */ }
 const curTod = {
-  sunCol: new THREE.Color(0xffc074),
-  hemiSky: new THREE.Color(0x90bcf5),
-  hemiGround: new THREE.Color(0x4c453a),
-  fogCol: new THREE.Color(0xc0cedf),
-  sunInt: 3.85, hemiInt: 1.12, fogNear: 7000, fogFar: 38000, exposure: 1.04, env: 1.26, nightK: 0, mistBoost: 0.32,
+  sunCol: new THREE.Color(0xffb258),
+  hemiSky: new THREE.Color(0x76a2e8),
+  hemiGround: new THREE.Color(0x38322c),
+  fogCol: new THREE.Color(0xc8b4a8),
+  sunInt: 4.25, hemiInt: 0.88, fogNear: 8400, fogFar: 40000, exposure: 1.00, env: 0.92, nightK: 0, mistBoost: 0.24,
 };
 const _cA = new THREE.Color(), _cB = new THREE.Color(), _moonV = new THREE.Vector3();
 
@@ -722,7 +748,7 @@ function setTimeOfDay(key: string): void {
   curTod.exposure = t.exposure;
   curTod.env = t.env;
   curTod.nightK = key === 'night' ? 1 : key === 'dusk' ? 0.55 : key === 'sunrise' ? 0.15 : key === 'sunset' ? 0.10 : 0;
-  curTod.mistBoost = key === 'sunrise' ? 0.68 : key === 'sunset' ? 0.52 : key === 'dusk' ? 0.44 : key === 'golden' ? 0.32 : 0.16;
+  curTod.mistBoost = key === 'sunrise' ? 0.54 : key === 'sunset' ? 0.42 : key === 'dusk' ? 0.42 : key === 'golden' ? 0.24 : 0.10;
   tintClouds(t.sun, t.hemiSky);
   sun.color.setHex(t.sun); sun.intensity = t.sunInt; sun.position.set(...t.sunPos); sunDir.set(...t.sunPos).normalize();
   hemi.color.setHex(t.hemiSky); hemi.groundColor.setHex(t.hemiGround); hemi.intensity = t.hemiInt;
@@ -1614,8 +1640,10 @@ function stdMat(color: number, rough = 0.85, metal = 0): THREE.MeshStandardMater
   return m;
 }
 function box(w: number, h: number, d: number, color: number, x: number, y: number, z: number, parent: THREE.Object3D, metal = 0): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), stdMat(color, 0.7, metal));
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), stdMat(color, metal > 0.35 ? 0.42 : 0.72, metal));
   m.position.set(x, y, z);
+  m.castShadow = true;
+  m.receiveShadow = true;
   parent.add(m);
   return m;
 }
@@ -2986,26 +3014,26 @@ async function buildCity(): Promise<void> {
   const v4Tex = new Set<string>(v4Man?.textures ?? []);
   const v4HasOrm = v4Man?.hasOrm !== false && v4Tex.size > 0;
   const v4HasHeight = v4Man?.hasHeight !== false && v4Tex.size > 0;
-  if (!MODELSET_EXPLICIT && v4Models.size > 0 && !IS_PHONE) {
+  if (!MODELSET_EXPLICIT && v4Models.size > 0 && (!IS_PHONE || mobileProfile.gpu.allowV4Buildings)) {
     MODELSET = 'v4';
     const ms = document.getElementById('modSel') as HTMLSelectElement | null;
     if (ms) ms.value = 'v4';
   }
-  if (!TEXSET_EXPLICIT && v4Tex.size > 0 && !IS_PHONE) {
+  if (!TEXSET_EXPLICIT && v4Tex.size > 0 && (!IS_PHONE || mobileProfile.gpu.allowV4Buildings)) {
     TEXSET = 'v4';
     const ts = document.getElementById('texSel') as HTMLSelectElement | null;
     if (ts) ts.value = 'v4';
   }
   if (v4Models.size || v4Tex.size) {
-    console.log('ironport v4 manifest:', { models: v4Models.size, textures: v4Tex.size, activeModel: MODELSET, activeTex: TEXSET });
+    console.log('ironport v4 manifest:', { models: v4Models.size, textures: v4Tex.size, activeModel: MODELSET, activeTex: TEXSET, silicon: mobileProfile.siliconClass });
   }
   // Review viewer budget: Quest-tier textures (smaller), one GPU copy per shared texture, base colour only.
   const manager = new THREE.LoadingManager();
   // Rich building materials: base, normal (the bump) and roughness for every material, one GPU copy per texture.
   // Shared materials at full 1024 (2048 KTX2 on v4); hero facades at 1024 (2048 KTX2 on v4).
-  // `?lowtex` falls back to the earlier base-colour-only budget.
-  const lowQ = new URLSearchParams(location.search).get('lowtex');   // ?lowtex / ?lowtex=1 on, ?lowtex=0 off; phones default on
-  const LOW = lowQ !== null ? lowQ !== '0' : IS_PHONE;
+  // Capable mobile GPUs (Snapdragon Adreno 7xx/8xx, Immortalis, Xclipse, Apple) keep full ASTC/KTX2 normal maps!
+  const lowQ = new URLSearchParams(location.search).get('lowtex');   // ?lowtex / ?lowtex=1 on, ?lowtex=0 off
+  const LOW = lowQ !== null ? lowQ !== '0' : (IS_PHONE && !mobileProfile.gpu.allowNormalMaps);
   const TINY = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
   // photographic 2048 sets (colour with occlusion folded in, normal and roughness at 1024) for the most-used materials: tools/prep_flow_textures.py
   const FLOW = new Set(['tex-shared-01-red-brick', 'tex-shared-04-limestone', 'tex-shared-05-white-marble', 'tex-shared-07-glass-curtain-blue', 'tex-shared-14-steel-panel', 'tex-shared-15-concrete-boardformed', 'tex-shared-16-concrete-weathered', 'tex-shared-17-white-stucco', 'tex-shared-18-timber-siding', 'tex-shared-21-corrugated-steel', 'tex-hero-01-ironport-towers',
@@ -3024,9 +3052,10 @@ async function buildCity(): Promise<void> {
     return `/games/apex/ironport/textures/${fm[1]}/${fm[2]}_${fm[3]}.jpg`;
   });
   // Geometry-first progressive city streaming on WebGPU: GLTFLoader builds 100% of Wave 0 3D building geometry
-  // immediately using 1x1 material-matched architectural placeholders (~2-3s), then streams 2K BC7/JPG albedos
-  // & Marigold normals asynchronously into the ~20 shared canonical TSL materials with zero geometry reloads!
-  const DEFER_CITY_TEX = USE_WEBGPU && !LOW && !location.search.includes('defertex=0');
+  // immediately using 1x1 material-matched architectural placeholders (~2-3s), then streams KTX2/ASTC/BC7 albedos
+  // & normals asynchronously into the ~20 shared canonical TSL materials with zero geometry reloads!
+  // Enabled on mobile too so Snapdragon phones get instant Wave-0 cities (2-4s) instead of waiting on texture decodes.
+  const DEFER_CITY_TEX = USE_WEBGPU && !location.search.includes('defertex=0');
   const deferredTexQueue = new Map<string, { url: string; isBase: boolean }>();
   const streamedTexDone = new Map<string, THREE.Texture>();
   const streamBindings = new Map<string, Set<{ mat: THREE.Material; slot: 'map' | 'normalMap'; refTex: THREE.Texture }>>();
@@ -3117,7 +3146,7 @@ async function buildCity(): Promise<void> {
         let gm = webgpuGlassCache.get(tint);
         if (!gm) {
           // Always use the sky-mirror architectural TSL glass shader (only 3 shared materials across the whole city!)
-          gm = createApexGlassTslMaterial({ tint, shared: tslRegionCtx.shared, gi: tslRegionCtx.gi }) as unknown as THREE.Material;
+          gm = createApexGlassTslMaterial({ tint, leanMobile: perfTier !== 'high' || mobileProfile.isMobile, shared: tslRegionCtx.shared, gi: tslRegionCtx.gi }) as unknown as THREE.Material;
           gm.name = 'glass_' + tint;
           webgpuGlassCache.set(tint, gm);
         }
@@ -3554,14 +3583,21 @@ async function buildCity(): Promise<void> {
   };
   const wave0T0 = performance.now();
   const wave0Parts: CityPart[] = [];
-  await runWithConcurrency(wave0, DEFER_CITY_TEX ? 10 : 6, (entry) => loadGroupSafe(entry, wave0Parts));
+  const wave0Conc = mobileProfile.isMobile ? mobileProfile.cpu.assetFetchConcurrency : (DEFER_CITY_TEX ? 10 : 6);
+  await runWithConcurrency(wave0, wave0Conc, (entry) => loadGroupSafe(entry, wave0Parts));
   try {
     if (CITY_BATCH && cityBatches && wave0Parts.length) {
-      await cityBatches.appendPartsSliced(wave0Parts, 8);
+      await cityBatches.appendPartsSliced(wave0Parts, mobileProfile.isMobile ? mobileProfile.cpu.bootSliceMs : 8);
     } else if (CITY_CELLS && cityCellBatches && wave0Parts.length) {
-      await cityCellBatches.appendPartsSliced(wave0Parts, 520, 140000, driving ? 6 : 36);
+      const cellSz = mobileProfile.isMobile ? mobileProfile.memory.cityCellSizeM : 520;
+      const cellMaxV = mobileProfile.isMobile ? mobileProfile.memory.cityCellMaxVerts : 140000;
+      const bootSlice = mobileProfile.isMobile ? mobileProfile.cpu.bootSliceMs : 36;
+      await cityCellBatches.appendPartsSliced(wave0Parts, cellSz, cellMaxV, driving ? mobileProfile.cpu.liveSliceMs : bootSlice);
     }
   } catch (e) { console.error('city Wave 0 batching failed', e); }
+  if (mobileProfile.memory.flushThreeCacheAfterWaves) {
+    THREE.Cache.clear();
+  }
   if (groupFails) console.warn('city groups skipped:', groupFails);
   cityCoreReady = true;
   resolveCityCore?.();
@@ -3607,9 +3643,14 @@ async function buildCity(): Promise<void> {
     }
   }
   if (CITY_BATCH && cityBatches && wave1Parts.length) {
-    await cityBatches.appendPartsSliced(wave1Parts, driving ? 4 : 8);
+    await cityBatches.appendPartsSliced(wave1Parts, driving ? mobileProfile.cpu.liveSliceMs : 8);
   } else if (CITY_CELLS && cityCellBatches && wave1Parts.length) {
-    await cityCellBatches.appendPartsSliced(wave1Parts, 520, 140000, driving ? 4 : 24);
+    const cellSz = mobileProfile.isMobile ? mobileProfile.memory.cityCellSizeM : 520;
+    const cellMaxV = mobileProfile.isMobile ? mobileProfile.memory.cityCellMaxVerts : 140000;
+    await cityCellBatches.appendPartsSliced(wave1Parts, cellSz, cellMaxV, driving ? mobileProfile.cpu.liveSliceMs : (mobileProfile.isMobile ? mobileProfile.cpu.bootSliceMs : 24));
+  }
+  if (mobileProfile.memory.flushThreeCacheAfterWaves) {
+    THREE.Cache.clear();
   }
   if (DEFER_CITY_TEX && deferredTexQueue.size > 0) void streamCityTextures();
 
@@ -5008,10 +5049,11 @@ function buildFurniture(): void {
   {
     const rm = accMeshTex(roadAcc, createUsRoadTexture('2lane'), 0.8, -4);
     if (USE_WEBGPU && tslRegionCtx) {
-      cityRoadMat = createApexUsRoadTslMaterial({ map: createUsRoadTexture('2lane'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -4, roughness: 0.80 }) as unknown as THREE.Material;
+      const leanRoad = perfTier !== 'high' || mobileProfile.isMobile;
+      cityRoadMat = createApexUsRoadTslMaterial({ map: createUsRoadTexture('2lane'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -4, roughness: 0.80, leanMobile: leanRoad }) as unknown as THREE.Material;
       rm.material = cityRoadMat;
-      usRoadMat4Lane = createApexUsRoadTslMaterial({ map: createUsRoadTexture('4lane'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -4, roughness: 0.80 }) as unknown as THREE.Material;
-      usRoadMatPlain = createApexUsRoadTslMaterial({ map: createUsRoadTexture('plain'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -6, roughness: 0.82 }) as unknown as THREE.Material;
+      usRoadMat4Lane = createApexUsRoadTslMaterial({ map: createUsRoadTexture('4lane'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -4, roughness: 0.80, leanMobile: leanRoad }) as unknown as THREE.Material;
+      usRoadMatPlain = createApexUsRoadTslMaterial({ map: createUsRoadTexture('plain'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -6, roughness: 0.82, leanMobile: leanRoad }) as unknown as THREE.Material;
     } else {
       cityRoadMat = rm.material as THREE.Material;
       usRoadMat4Lane = new THREE.MeshStandardMaterial({
@@ -5041,9 +5083,13 @@ function buildFurniture(): void {
   const g0 = P[0];
   const gy = Math.max(hAt(g0.x, g0.z) * exag, meshH(g0.x, g0.z));
   const gantry = new THREE.Group();
-  box(1.4, 8.5, 1.4, 0x2a2f38, -(HALF + 2.5), 4.25, 0, gantry);
-  box(1.4, 8.5, 1.4, 0x2a2f38, HALF + 2.5, 4.25, 0, gantry);
-  box(2 * (HALF + 3.2), 1.6, 1.6, 0x2a2f38, 0, 8.7, 0, gantry);
+  box(1.4, 8.5, 1.4, 0x4b5462, -(HALF + 2.5), 4.25, 0, gantry, 0.56);
+  box(1.4, 8.5, 1.4, 0x4b5462, HALF + 2.5, 4.25, 0, gantry, 0.56);
+  // Concrete plinth anchors + FIA red/white base trim so the start gantry seats crisply on the shoulder
+  box(2.0, 0.85, 2.0, 0x84888c, -(HALF + 2.5), 0.42, 0, gantry, 0.05);
+  box(2.0, 0.85, 2.0, 0x84888c, HALF + 2.5, 0.42, 0, gantry, 0.05);
+  box(2 * (HALF + 3.2), 1.6, 1.6, 0x3e4654, 0, 8.7, 0, gantry, 0.58);
+  box(2 * (HALF + 3.3), 0.20, 1.72, 0xd43828, 0, 7.86, 0, gantry, 0.22);
   const banner = box(2 * HALF, 1.3, 0.3, 0xffffff, 0, 8.7, 0.9, gantry);
   (banner.material as THREE.MeshStandardMaterial).emissive = new THREE.Color(0xffd27a);
   (banner.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.7;
@@ -6234,6 +6280,7 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
   runTracker = new RunTracker(id, refParSec(pts, isClosed, city ? 5.4 : 4.2));
   const vecPts = pts.map((p) => new THREE.Vector3(p.x, p.y, p.z));
   competition = new CompetitionEngine();
+  competition.attachNpu(apexNpu);
   const leanAiGrid = USE_WEBGPU && perfTier !== 'high';
   competition.createGrid(vecPts, [CARS.kestrel, CARS.aurelia], groundH, { totalLaps: isClosed ? 3 : 1, includePlayer: true, totalCars: leanAiGrid ? 6 : 12 });
   const aiVariants: RivalCarVariant[] = ['gt-track', 'exotic-wedge', 'gt-track', 'sport-coupe'];
@@ -6437,6 +6484,7 @@ function attachPoliceLightbar(car: THREE.Group, roofY = 1.355, barZ = -0.34): vo
 function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole?: PursuitRoleChoice): void {
   const playMode = pursuitRole ? 'race' : courier ? 'race' : id === 'free' ? 'free_roam' : 'race';
   play.emit('level_start', { level: id, mode: playMode });
+  void PlajahAndroidRuntimeBridge.setLoadingState(false, true);
   if (id !== 'free') play.emit('race_start', { track: id });
   else play.emit('event');
   // Capture exact live map / circuit-briefing camera pose BEFORE switching out of map mode so we can drone-fly seamlessly into the car!
@@ -7353,30 +7401,56 @@ setTimeout(() => { if (!bootDismissed) dismissBootSplash(); }, 18000);
 
 // ---------- boot ----------
 async function boot(): Promise<void> {
+  // 0. Check local APK-bundled / on-demand installed Apex game package before any asset fetch!
+  try {
+    activeGamePackage = await findPackage('apex-elohim');
+    if (activeGamePackage) {
+      const resolver = makeResolver(activeGamePackage);
+      installResolver(resolver, THREE.DefaultLoadingManager);
+      console.info(`[apex-packages] active ${activeGamePackage.index.tier} v${activeGamePackage.index.version} (build ${activeGamePackage.index.build}, ${activeGamePackage.index.paths.length} files)`);
+    }
+  } catch { /* fall back seamlessly to web/APK-intercepted delivery */ }
+  void PlajahAndroidRuntimeBridge.setLoadingState(true, false);
+
   if (USE_WEBGPU) {
-    setBootProgress(8, 'INITIALIZING WEBGPU & PLAYKIT PIPELINE');
+    setBootProgress(8, 'INITIALIZING WEBGPU & SNAPDRAGON PIPELINE');
     try {
       await (renderer as unknown as THREE_GPU.WebGPURenderer).init();
       webgpuReady = true;
-      // Probe real WebGPU GPUDevice.adapterInfo / navigator.gpu adapter (Three r184 does NOT expose backend.adapter!)
+      // Probe real WebGPU GPUDevice.adapterInfo + Snapdragon/Adreno SoC + WebNN/Hexagon NPU + thermal headroom
       const gpuDetect = await detectWebGpuTierAsync(renderer, TV_MODE);
-      applyPerfTier(IS_PHONE && !TIER_PINNED ? 'low' : gpuDetect.tier);
+      mobileProfile = gpuDetect.mobileProfile;
+      apexNpu = gpuDetect.npu;
+      thermalGovernor = new ThermalFrameGovernor(mobileProfile, apexNpu);
+      thermalGovernor.onMemoryPressure((sev) => {
+        THREE.Cache.clear();
+        const evicted = sky?.evictUnusedSkies?.() ?? 0;
+        if (sev === 'critical' && perfTier !== 'low') {
+          applyPerfTier('low');
+          applyRenderScale();
+        }
+        console.warn(`[apex-mem] pressure=${sev} cleared THREE.Cache & evicted ${evicted} sky panoramas`);
+      });
+      installMobileViewportStandard({ governor: thermalGovernor, gameId: 'apex-elohim', lockLandscapeInApp: true });
+
+      const resolvedTier = TIER_PINNED ? gpuDetect.tier : mobileProfile.perfTier;
+      applyPerfTier(resolvedTier);
       if (perfTier !== 'high' && !explicitScale) {
-        renderScale = perfTier === 'low' ? 0.84 : 0.90;
+        renderScale = mobileProfile.gpu.internalScaleStart;
       }
-      // Keep crisp 1024x1024 shadows on mid iGPUs (768x768 on low) — CityCellBatches cuts shadow casters to ~8 nearby cells so shadows stay both sharp and fast!
-      if (perfTier !== 'high' && sun.shadow.mapSize.x > 1024) {
-        const sSz = perfTier === 'low' ? 768 : 1024;
-        sun.shadow.mapSize.set(sSz, sSz);
+      // Keep crisp 1024x1024 shadows on flagship Adreno 7xx/8xx & mid iGPUs (768x768 on Adreno 6xx/low)
+      const wantShadowSz = mobileProfile.gpu.shadowMapSize || (perfTier === 'low' ? 768 : 1024);
+      if (perfTier !== 'high' && sun.shadow.mapSize.x > wantShadowSz) {
+        sun.shadow.mapSize.set(wantShadowSz, wantShadowSz);
         sun.shadow.map?.dispose();
         sun.shadow.map = null;
       }
-      // Throttle directional shadow map redraws via spatialCuller (every shadowStride frames) — set BOTH renderer.shadowMap AND sun.shadow.autoUpdate (WebGPU reads sun.shadow.autoUpdate!)
+      // Throttle directional shadow map redraws via spatialCuller (every shadowStride frames) — set BOTH renderer.shadowMap AND sun.shadow.autoUpdate
       renderer.shadowMap.autoUpdate = false;
       renderer.shadowMap.needsUpdate = true;
       sun.shadow.autoUpdate = false;
       sun.shadow.needsUpdate = true;
-      initKTX2(renderer);
+      initKTX2(renderer, { workerLimit: mobileProfile.cpu.ktxWorkers });
       pmrem = new THREE_GPU.PMREMGenerator(renderer as unknown as THREE_GPU.WebGPURenderer) as unknown as THREE.PMREMGenerator;
       scene.userData.look = {
         aoRadius: 1.15,
@@ -7388,43 +7462,84 @@ async function boot(): Promise<void> {
         toe: 0.015,
         warm: 0.04,
       };
-      // Discrete high-tier GPUs (or explicit ?post=1 / ?ssr=1) run the full Playkit MRT+SSR+GTAO+Bloom+CAS+LUT post stack.
-      // Mid/low integrated GPUs (e.g. Intel Xe-LPG) render DIRECTLY to the native 1:1 swapchain with ACESFilmicToneMapping
-      // — zero offscreen 64-bit HalfFloat pass, zero upscaling blur, 100% pixel-sharp & 2.5-3x smoother framerate!
+      // Rebuild Apex post stage with confirmed mobile TBDR flag (1-tap fused grade + 3D LUT on Adreno 7xx/8xx; full CAS on discrete)
+      const useTbdrPost = mobileProfile.gpu.tbdrPostMode === 'single-pass-lut' && !location.search.includes('post=0');
+      apexPostStage = createApexPostStage({ mobileTbdr: mobileProfile.isTbdr || useTbdrPost });
       const forcePost = location.search.includes('post=1') || location.search.includes('ssr=1');
-      const useSsr = !location.search.includes('nossr') && (perfTier === 'high' || location.search.includes('ssr=1'));
-      webgpuPost = (perfTier === 'high' || forcePost)
+      const useSsr = !location.search.includes('nossr') && !mobileProfile.isMobile && (perfTier === 'high' || location.search.includes('ssr=1'));
+      const wantPostPipeline = !location.search.includes('post=0') && (perfTier === 'high' || forcePost || useTbdrPost);
+      webgpuPost = wantPostPipeline
         ? createPlaykitPostPipeline(
             renderer as unknown as THREE_GPU.WebGPURenderer,
             scene,
             camera,
             {
-              ao: perfTier === 'high',
+              ao: perfTier === 'high' && !mobileProfile.isMobile,
               ssr: useSsr,
               ssrScale: 0.45,
-              fxaa: perfTier === 'high',
+              fxaa: perfTier === 'high' && !mobileProfile.isMobile,
               fsr1: false,
-              internalScale: perfTier === 'high' ? 1.0 : perfTier === 'mid' ? 0.80 : 0.72,
-              bloom: perfTier === 'high' ? 'full' : false,
+              internalScale: perfTier === 'high' ? 1.0 : renderScale,
+              bloom: perfTier === 'high' && !mobileProfile.isMobile ? 'full' : false,
               lut: true,
               lutPreset: 'era-clash-cinema',
               lutStrength: 0.22,
-              stylize: apexPostStage!.stylize,
+              stylize: apexPostStage.stylize,
             },
           )
         : null;
-      // Native 1:1 CSS pixel canvas on mid/low iGPUs (pixel-sharp direct WebGPU output, zero double-scaling!) + 1.25x on high GPUs
-      renderer.setPixelRatio(Math.min(devicePixelRatio, perfTier === 'high' ? 1.25 : 1.0));
-      webgpuPost?.setInternalScale(perfTier === 'high' ? 1.0 : perfTier === 'mid' ? 0.80 : 0.72);
+      // Budgeted pixelRatio protects 3x-4x mobile OLEDs from burning 4x fill-rate while preserving crisp 60 FPS!
+      const budgetedPr = mobileProfile.isMobile
+        ? computeBudgetedPixelRatio(innerWidth, innerHeight, devicePixelRatio, mobileProfile.gpu.maxRenderPixels, mobileProfile.gpu.maxPixelRatio)
+        : Math.min(devicePixelRatio, perfTier === 'high' ? 1.25 : 1.0);
+      renderer.setPixelRatio(budgetedPr);
+      webgpuPost?.setInternalScale(perfTier === 'high' ? 1.0 : renderScale);
       const isNativeGpu = Boolean((renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend);
       const badgeEl = document.getElementById('rendererBadge');
       if (badgeEl) {
-        badgeEl.textContent = isNativeGpu ? (useSsr ? 'WebGPU · SSR' : webgpuPost ? 'WebGPU · FX' : 'WebGPU') : 'WebGPU-Compat';
+        badgeEl.textContent = isNativeGpu
+          ? (useSsr ? 'WebGPU · SSR' : webgpuPost ? (mobileProfile.isAdreno ? 'WebGPU · Adreno' : 'WebGPU · FX') : 'WebGPU')
+          : 'WebGPU-Compat';
+      }
+      const silBadge = document.getElementById('siliconBadge');
+      if (silBadge) {
+        silBadge.textContent = `${mobileProfile.label} · ${mobileProfile.thermal.targetFps} FPS · NPU:${apexNpu.capabilities.backend}`;
+      }
+      if (mobileProfile.isAndroidApp) {
+        const updBtn = document.getElementById('checkUpdateBtn') as HTMLButtonElement | null;
+        if (updBtn) {
+          updBtn.style.display = 'inline-block';
+          updBtn.onclick = async () => {
+            updBtn.textContent = 'CHECKING…';
+            const info = await PlajahAndroidRuntimeBridge.getInstalledBundle('apex-elohim');
+            const chk = await PlajahAndroidRuntimeBridge.checkForUpdate('apex-elohim', 'https://plajah.com/games/apex/packages/android-arm64/manifest.json');
+            if (chk?.updateAvailable) {
+              updBtn.textContent = `UPDATE ${(chk.downloadBytes / 1048576).toFixed(1)} MB`;
+              updBtn.onclick = async () => {
+                updBtn.textContent = 'UPDATING…';
+                const res = await PlajahAndroidRuntimeBridge.installUpdate({
+                  gameId: 'apex-elohim',
+                  manifestUrl: 'https://plajah.com/games/apex/packages/android-arm64/manifest.json',
+                  chunkBaseUrl: 'https://plajah.com/games/apex/packages/android-arm64/chunks/',
+                });
+                updBtn.textContent = res.ok ? `UPDATED v${res.version ?? ''}` : 'UPDATE FAILED';
+                if (res.ok) setTimeout(() => location.reload(), 900);
+              };
+            } else {
+              updBtn.textContent = info ? `UP TO DATE (${info.activeSource.toUpperCase()})` : 'UP TO DATE';
+            }
+          };
+        }
       }
       console.log('[apex-webgpu] initialized:', {
         tier: perfTier,
+        silicon: mobileProfile.siliconClass,
         gpu: gpuDetect.gpu,
         nativeWebGPU: isNativeGpu,
+        f16: mobileProfile.gpu.hasShaderF16,
+        astc: mobileProfile.gpu.hasAstc,
+        npu: apexNpu.capabilities.backend,
+        ktxWorkers: mobileProfile.cpu.ktxWorkers,
         passes: webgpuPost?.activePasses ?? ['direct'],
       });
     } catch (err) {
@@ -7435,6 +7550,10 @@ async function boot(): Promise<void> {
       location.replace(u.href);
       return;
     }
+  } else {
+    initKTX2(renderer, { workerLimit: mobileProfile.cpu.ktxWorkers });
+    const silBadge = document.getElementById('siliconBadge');
+    if (silBadge) silBadge.textContent = `${mobileProfile.label} · WebGL2`;
   }
   setBootProgress(12, 'LOADING IRONPORT ELEVATION & CIRCUITS');
   const [m, buf] = await Promise.all([
@@ -7780,23 +7899,27 @@ async function boot(): Promise<void> {
     });
   // Hold the full-page Plajah Motorsport: Apex splash screen until the map, streets, harbor, trench,
   // downtown Wave-0 skyline, and menu are genuinely populated — then reveal cleanly in one smooth fade!
+  // With geometry-first DEFER_CITY_TEX streaming, mobile phones place Wave-0 downtown geometry in seconds, not minutes.
   void Promise.race([
     Promise.allSettled([cityCorePromise, streetsP, harborP, trenchP, forestP]),
-    new Promise<void>((res) => setTimeout(res, IS_PHONE ? 90000 : 9500)),   // a phone takes minutes to place the core city: don't open the menu on an empty skyline
+    new Promise<void>((res) => setTimeout(res, IS_PHONE ? 14000 : 9500)),
   ]).then(() => {
     if (USE_WEBGPU) {
       sanitizeObjectForWebGPU(scene);
       if (perfTier !== 'high') {
-        vegetation?.setQuality(perfTier === 'low' ? 0.38 : 0.50, false);
-        grassField?.setQuality(perfTier === 'low' ? 0.55 : 0.72);
-        for (const tf of treeFields) tf.setQuality(perfTier === 'low' ? 0.58 : 0.76);
+        vegetation?.setQuality(mobileProfile.isMobile ? mobileProfile.memory.vegetationQuality : (perfTier === 'low' ? 0.38 : 0.50), false);
+        grassField?.setQuality(mobileProfile.isMobile ? mobileProfile.memory.grassQuality : (perfTier === 'low' ? 0.55 : 0.72));
+        for (const tf of treeFields) tf.setQuality(mobileProfile.isMobile ? mobileProfile.memory.treeQuality : (perfTier === 'low' ? 0.58 : 0.76));
       }
     }
     setBootProgress(96, 'FINALIZING MENU & LIGHTING');
     lastInput = performance.now();
     dismissBootSplash();
-    // Quietly preload all 6 24-hour sky panoramas in idle time so 24h cycle transitions NEVER stall or hard-pop mid-drive!
-    setTimeout(() => sky.preloadCycleSkies(), 1200);
+    void PlajahAndroidRuntimeBridge.setLoadingState(false, !!driving);
+    // On desktop (>8 GB RAM), quietly preload 24h cycle skies; on mobile, load lazily on demand to save ~140 MB unified LPDDR!
+    if (!mobileProfile.memory.lazySkyPanoramas) {
+      setTimeout(() => sky.preloadCycleSkies(), 1200);
+    }
   });
   fetch(BASE + 'yards.json').then((x) => (x.ok ? x.json() : null)).then((y) => { if (y) { const yg = buildYards(keepYardsOffCourse(y), (x, z) => meshH(x, z)); mergeStaticScenery(yg, 500); furnitureGroup.add(yg); scheduleCullerReindex(); } }).catch(() => undefined);
   mapEditor = createMapEditor({
@@ -8059,17 +8182,16 @@ const IS_INTEL_IGPU = (() => {
     return /\b(intel|arc|uhd|hd graphics|iris)\b/.test(rStr) && !/\b(arc a7[57]0|arc b5[78]0)\b/.test(rStr);
   } catch { return false; }
 })();
-let perfTier: PerfTier = IS_PHONE && !TIER_PINNED ? 'low' : detectInitialTier(renderer, TV_MODE);
-let tierCfg = TIER_CONFIGS[perfTier];
+let perfTier: PerfTier = TIER_PINNED ? detectInitialTier(renderer, TV_MODE) : (IS_PHONE ? mobileProfile.perfTier : detectInitialTier(renderer, TV_MODE));
+let tierCfg = tierConfigForProfile(perfTier, mobileProfile);
 const TARGET_MS = TV_MODE ? 1000 / 30 : 1000 / 60;
-// On integrated Intel GPUs (Arc iGPU / Iris / UHD), cap canvas DPR at 1.0x on large viewports (still 1:1 CSS crisp)
-// and start FSR 1 internal scale at 0.67x (matching Vesselbound's Intel iGPU profile in rift-realm/src/gfx.ts)
-const BASE_PR = Math.min(devicePixelRatio, TV_MODE ? 1 : (IS_INTEL_IGPU && innerWidth * innerHeight > 1100 * 700 ? 1.0 : 1.5));
+// On mobile OLEDs & integrated Intel GPUs, cap canvas DPR cleanly by silicon pixel budget so 60 FPS holds sustainably!
+const BASE_PR = Math.min(devicePixelRatio, TV_MODE ? 1 : mobileProfile.isMobile ? mobileProfile.gpu.maxPixelRatio : (IS_INTEL_IGPU && innerWidth * innerHeight > 1100 * 700 ? 1.0 : 1.5));
 const explicitScale = (() => { try { const q = parseFloat(new URLSearchParams(location.search).get('scale') ?? ''); return Number.isFinite(q) && q >= 0.5 && q <= 1 ? q : null; } catch { return null; } })();
-let renderScale = explicitScale ?? (TV_MODE ? 0.75 : perfTier === 'low' ? 0.8 : (IS_INTEL_IGPU && fsrEnabled ? 0.67 : 1)), govAcc = 0, govN = 0, govMax = 0, govLast = 0, govHold = 0, govPrev = 0, govFrom = 1, govDropped = false, govNoDrop = 0;
+let renderScale = explicitScale ?? (TV_MODE ? 0.75 : mobileProfile.isMobile ? mobileProfile.gpu.internalScaleStart : perfTier === 'low' ? 0.8 : (IS_INTEL_IGPU && fsrEnabled ? 0.67 : 1)), govAcc = 0, govN = 0, govMax = 0, govLast = 0, govHold = 0, govPrev = 0, govFrom = 1, govDropped = false, govNoDrop = 0;
 function applyPerfTier(next: PerfTier): void {
   perfTier = next;
-  tierCfg = TIER_CONFIGS[next];
+  tierCfg = tierConfigForProfile(next, mobileProfile);
   if (aoPass) {
     aoPass.aoOn = tierCfg.aoEnabled;                       // the pass stays on: it also draws the atmosphere
     if (tierCfg.aoStrength > 0) aoPass.strength = tierCfg.aoStrength;
@@ -8080,13 +8202,20 @@ function applyPerfTier(next: PerfTier): void {
 }
 let lastCanvasPr = -1, lastCanvasW = -1, lastCanvasH = -1;
 function applyRenderScale(): void {
-  const effectiveScale = USE_WEBGPU ? Math.max(0.75, Math.min(1.0, renderScale)) : renderScale;
-  const internalPr = Math.max(0.5, BASE_PR * effectiveScale);
+  const minScale = mobileProfile.isMobile ? mobileProfile.gpu.internalScaleMin : 0.75;
+  const maxScale = mobileProfile.isMobile ? mobileProfile.gpu.internalScaleMax : 1.0;
+  const effectiveScale = USE_WEBGPU ? Math.max(minScale, Math.min(maxScale, renderScale)) : renderScale;
+  const budgetedBasePr = mobileProfile.isMobile
+    ? computeBudgetedPixelRatio(innerWidth, innerHeight, devicePixelRatio, mobileProfile.gpu.maxRenderPixels, mobileProfile.gpu.maxPixelRatio)
+    : BASE_PR;
+  const internalPr = Math.max(0.5, budgetedBasePr * effectiveScale);
   const useFsrScale = !!(composer && fsr1Pass && fsrEnabled);
-  // Keep canvas at native 1:1 DPR (or crisp locked 0.78-0.80 on WebGPU iGPUs — never bounce swapchain size mid-drive!)
+  // Keep canvas locked at budgeted DPR (never bounce WebGPU swapchain size mid-drive when webgpuPost scales scenePass!)
   const canvasPr = USE_WEBGPU
-    ? (webgpuPost ? Math.min(BASE_PR, perfTier === 'high' ? 1.25 : 1.0) : Math.max(0.75, Math.min(perfTier === 'high' ? BASE_PR : 1.0, effectiveScale)))
-    : (useFsrScale ? Math.min(BASE_PR, perfTier === 'low' ? 1.0 : 1.25) : internalPr);
+    ? (webgpuPost
+        ? (mobileProfile.isMobile ? budgetedBasePr : Math.min(budgetedBasePr, perfTier === 'high' ? 1.25 : 1.0))
+        : Math.max(minScale, Math.min(perfTier === 'high' ? budgetedBasePr : budgetedBasePr, effectiveScale * budgetedBasePr)))
+    : (useFsrScale ? Math.min(budgetedBasePr, perfTier === 'low' ? 1.0 : 1.25) : internalPr);
   if (Math.abs(canvasPr - lastCanvasPr) > 0.015 || innerWidth !== lastCanvasW || innerHeight !== lastCanvasH) {
     lastCanvasPr = canvasPr;
     lastCanvasW = innerWidth;
@@ -8123,12 +8252,23 @@ function applyRenderScale(): void {
   if (aaPass && 'uniforms' in aaPass && aaPass.uniforms?.uInvRes) {
     aaPass.uniforms.uInvRes.value.set(1 / iw, 1 / ih);
   }
-  vegetation?.setQuality(perfTier === 'low' ? 0.38 : perfTier === 'mid' ? 0.50 : 1.0, perfTier === 'high');
-  grassField?.setQuality(renderScale * (perfTier === 'low' ? 0.72 : perfTier === 'mid' ? 0.85 : 1));
-  for (const tf of treeFields) tf.setQuality(perfTier === 'low' ? 0.58 : perfTier === 'mid' ? 0.76 : 1.0);
+  vegetation?.setQuality(mobileProfile.isMobile ? mobileProfile.memory.vegetationQuality * Math.min(1, effectiveScale + 0.15) : (perfTier === 'low' ? 0.38 : perfTier === 'mid' ? 0.50 : 1.0), perfTier === 'high' && !mobileProfile.isMobile);
+  grassField?.setQuality(effectiveScale * (mobileProfile.isMobile ? mobileProfile.memory.grassQuality : (perfTier === 'low' ? 0.72 : perfTier === 'mid' ? 0.85 : 1)));
+  for (const tf of treeFields) tf.setQuality(mobileProfile.isMobile ? mobileProfile.memory.treeQuality : (perfTier === 'low' ? 0.58 : perfTier === 'mid' ? 0.76 : 1.0));
 }
 function governFrames(nowMs: number): void {
-  if (govLast) { const d = nowMs - govLast; if (d < 250) { govAcc += d; govN++; if (d > govMax) govMax = d; } }
+  const frameDelta = govLast ? nowMs - govLast : 0;
+  if (govLast && frameDelta > 0 && frameDelta < 250) {
+    govAcc += frameDelta; govN++; if (frameDelta > govMax) govMax = frameDelta;
+    // Proactive NPU + thermal-headroom dynamic resolution scaling on mobile WebGPU (zero swapchain resize when webgpuPost active!)
+    if (mobileProfile.isMobile && cityCoreReady && nowMs >= 10000 && !(window as unknown as { govOff?: boolean }).govOff && (!USE_WEBGPU || webgpuPost)) {
+      const advised = thermalGovernor.recordFrame(frameDelta, nowMs);
+      if (advised !== null && Math.abs(advised - renderScale) > 0.015) {
+        renderScale = advised;
+        applyRenderScale();
+      }
+    }
+  }
   govLast = nowMs;
   if (govN < 45 || (window as unknown as { govOff?: boolean }).govOff) { if (govN >= 45) { govAcc = 0; govN = 0; } return; }
   const avg = govAcc / govN; govAcc = 0; govN = 0; govMax = 0;
@@ -8148,22 +8288,25 @@ function governFrames(nowMs: number): void {
       applyPerfTier('mid');
       govHold = 6;
     }
-    (window as unknown as { govState?: unknown }).govState = { avgMs: +avg.toFixed(1), renderScale: +renderScale.toFixed(2), tv: TV_MODE, tier: perfTier };
+    (window as unknown as { govState?: unknown }).govState = { avgMs: +avg.toFixed(1), renderScale: +renderScale.toFixed(2), tv: TV_MODE, tier: perfTier, thermal: thermalGovernor.thermalStatus, silicon: mobileProfile.siliconClass };
     return;
   }
   let ns = renderScale;
+  const effTarget = mobileProfile.isMobile ? mobileProfile.thermal.sustainedGpuBudgetMs : TARGET_MS;
+  const minS = mobileProfile.isMobile ? mobileProfile.gpu.internalScaleMin : 0.5;
+  const maxS = mobileProfile.isMobile ? mobileProfile.gpu.internalScaleMax : 1.0;
   // A drop that bought less than 6% means the frame is CPU / vertex bound, not fill bound: put the resolution back and stop lowering it for a while (it only costs sharpness).
   if (govPrev > 0 && govDropped) { govDropped = false; if (avg > govPrev * 0.94) { ns = govFrom; govNoDrop = 8; } }
-  else if (avg > TARGET_MS * 1.12 && govNoDrop <= 0) { ns = Math.max(0.5, renderScale - (avg > TARGET_MS * 1.5 ? 0.15 : 0.07)); govFrom = renderScale; govPrev = avg; govDropped = ns !== renderScale; }
+  else if (avg > effTarget * 1.12 && govNoDrop <= 0) { ns = Math.max(minS, renderScale - (avg > effTarget * 1.5 ? 0.12 : 0.06)); govFrom = renderScale; govPrev = avg; govDropped = ns !== renderScale; }
   else if (govNoDrop > 0) govNoDrop--;
-  else if (avg < TARGET_MS * 1.15 && renderScale < 1 && !govDropped) ns = Math.min(1, renderScale + 0.1);
+  else if (avg < effTarget * 0.85 && renderScale < maxS && !govDropped && thermalGovernor.thermalStatus === 'none') ns = Math.min(maxS, renderScale + 0.06);
   // Step down tier cleanly if GPU remains over budget near minimum renderScale or CPU-bound
-  if (avg > TARGET_MS * 1.25 && (renderScale <= 0.65 || govNoDrop >= 6) && perfTier !== 'low') {
+  if (avg > effTarget * 1.28 && (renderScale <= minS + 0.04 || govNoDrop >= 6) && perfTier !== 'low') {
     applyPerfTier(perfTier === 'high' ? 'mid' : 'low');
     applyRenderScale();
     govHold = 2;
   } else if (Math.abs(ns - renderScale) > 1e-3) { renderScale = ns; applyRenderScale(); govHold = 1; }
-  (window as unknown as { govState?: unknown }).govState = { avgMs: +avg.toFixed(1), renderScale: +renderScale.toFixed(2), tv: TV_MODE, tier: perfTier };
+  (window as unknown as { govState?: unknown }).govState = { avgMs: +avg.toFixed(1), renderScale: +renderScale.toFixed(2), tv: TV_MODE, tier: perfTier, thermal: thermalGovernor.thermalStatus, silicon: mobileProfile.siliconClass, npuPredictedMs: +thermalGovernor.lastPredictedMs.toFixed(1) };
 }
 let tvNext = 0;
 applyPerfTier(perfTier);
@@ -8197,6 +8340,7 @@ function carHit(ps: DriveState['ps'], op: THREE.Vector3, oyaw: number, ovel: THR
   }
   if (best > 0.6) {
     gameAudio.playCollision(best > 2.8 ? 'car' : 'scrape', Math.min(1, best / 14));
+    PlajahAndroidRuntimeBridge.hapticPulse(best > 3.5 ? 'impact' : 'medium');
   }
   return best;
 }
@@ -8718,9 +8862,9 @@ function frame(now: number): void {
         playerSpeedMps: spdMps,
         leaderboard: lb,
       });
-      // Capture throttled 320x180 live 3D broadcast footage of the race (skip during high-altitude drone swoop;
-      // hide non-essential props & heavy trackKit fencing/tyres during the tiny 320x180 TV pass so main framerate stays silky!)
-      if (!droneHigh) {
+      // Capture throttled 320x180 live 3D broadcast footage of the race on desktop only
+      // (on mobile TBDR GPUs like Adreno, skipping this extra offscreen 3D scene pass saves an entire tile-resolve pass while keeping live canvas LED leaderboards!)
+      if (!droneHigh && !mobileProfile.isMobile) {
         cityBroadcastLights.renderBroadcastFeed(
           renderer,
           scene,
@@ -8766,7 +8910,15 @@ function frame(now: number): void {
   }
   blackGuard.check();
   frameProfiler.end();
-  { const __t4 = performance.now(), q = ((window as any).__seg ??= { sim: [], mid: [], city: [], render: [] }); q.sim.push(__t1 - __t0); q.mid.push(__t2 - __t1); q.city.push(__t3 - __t2); q.render.push(__t4 - __t3); if (q.sim.length > 600) for (const k in q) q[k].shift(); }
+  {
+    const __t4 = performance.now();
+    const q = ((window as any).__seg ??= { sim: [], mid: [], city: [], render: [] });
+    q.sim.push(__t1 - __t0); q.mid.push(__t2 - __t1); q.city.push(__t3 - __t2); q.render.push(__t4 - __t3);
+    if (q.sim.length > 600) for (const k in q) q[k].shift();
+    if (mobileProfile.isAndroidApp && driving && (frameNo & 7) === 0) {
+      PlajahAndroidRuntimeBridge.reportFrameDurationNs((__t4 - __t0) * 1_000_000);
+    }
+  }
   if (meta && heights && now - lastHudMs > 100) {
     lastHudMs = now;
     const e = hAt(camera.position.x, camera.position.z);

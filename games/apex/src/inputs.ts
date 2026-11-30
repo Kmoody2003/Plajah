@@ -28,6 +28,8 @@
 //   Right Stick + LT/RT Orbit & zoom the 3D World Map smoothly
 //   Menu / Start        Toggle Settings panel from anywhere
 
+import { PlajahAndroidRuntimeBridge } from '../../../playkit/platform/mobileStandard';
+
 export interface DriveAxes {
   throttle: number;
   brake: number;
@@ -523,21 +525,21 @@ export class DriveInput {
     wheel.addEventListener('pointermove', (e) => { if (e.pointerId === wid) setSteer(e.clientX); });
     const endW = (e: PointerEvent): void => { if (e.pointerId === wid) { wid = -1; this.touch.steer = 0; knob.style.transform = ''; } };
     wheel.addEventListener('pointerup', endW); wheel.addEventListener('pointercancel', endW);
-    const holdBtn = (el: HTMLElement, on: () => void, off: () => void): void => {
+    const holdBtn = (el: HTMLElement, on: () => void, off: () => void, haptic: 'light' | 'medium' = 'light'): void => {
       let id = -1;
-      el.addEventListener('pointerdown', (e) => { id = e.pointerId; try { el.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ } on(); el.style.background = 'rgba(255,140,0,.55)'; e.preventDefault(); });
+      el.addEventListener('pointerdown', (e) => { id = e.pointerId; try { el.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ } PlajahAndroidRuntimeBridge.hapticPulse(haptic); on(); el.style.background = 'rgba(255,140,0,.55)'; e.preventDefault(); });
       const end = (e: PointerEvent): void => { if (e.pointerId === id) { id = -1; off(); el.style.background = 'rgba(14,16,28,.52)'; } };
       el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
     };
     const gas = mk('right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));width:min(20vw,130px);height:min(34vh,170px);font-size:14px', 'GAS', drv);
     const brk = mk('right:calc(max(14px,env(safe-area-inset-right)) + min(20vw,130px) + 12px);bottom:max(14px,env(safe-area-inset-bottom));width:min(15vw,96px);height:min(24vh,120px);font-size:13px', 'BRAKE', drv);
     const hnd = mk('right:calc(max(14px,env(safe-area-inset-right)) + min(20vw,130px) + 12px);bottom:calc(max(14px,env(safe-area-inset-bottom)) + min(24vh,120px) + 10px);width:min(15vw,96px);height:46px;font-size:11px', 'HAND', drv);
-    holdBtn(gas, () => { this.touch.gas = 1; }, () => { this.touch.gas = 0; });
-    holdBtn(brk, () => { this.touch.brake = 1; }, () => { this.touch.brake = 0; });
-    holdBtn(hnd, () => { this.touch.hand = true; }, () => { this.touch.hand = false; });
+    holdBtn(gas, () => { this.touch.gas = 1; }, () => { this.touch.gas = 0; }, 'light');
+    holdBtn(brk, () => { this.touch.brake = 1; }, () => { this.touch.brake = 0; }, 'light');
+    holdBtn(hnd, () => { this.touch.hand = true; }, () => { this.touch.hand = false; }, 'medium');
     const tapBtn = (label: string, code: string, left: number, parent: HTMLElement): HTMLDivElement => {
       const b = mk(`right:calc(max(12px,env(safe-area-inset-right)) + ${left}px);top:max(12px,env(safe-area-inset-top));width:56px;height:40px;border-radius:12px;font-size:11px`, label, parent);
-      b.addEventListener('pointerdown', (e) => { press(code); setTimeout(() => release(code), 60); e.preventDefault(); });
+      b.addEventListener('pointerdown', (e) => { PlajahAndroidRuntimeBridge.hapticPulse('light'); press(code); setTimeout(() => release(code), 60); e.preventDefault(); });
       return b;
     };
     tapBtn('CAM', 'KeyC', 0, root); tapBtn('REPLAY', 'KeyP', 64, drv); tapBtn('RESET', 'KeyR', 128, drv); tapBtn('EXIT', 'Escape', 192, root);
