@@ -2351,6 +2351,15 @@ service cloud.firestore {
         (before.get('workspaceType', '') == 'CLASSROOM_MEETING' && after.get('workspaceType', '') == 'CLASSROOM_MEETING' &&
          before.classroomId == after.classroomId && before.liveClassSessionId == after.liveClassSessionId && validClassroomMeetingRoom(after));
     }
+    // Nibbles: each person may only add/remove their OWN yes in nibblesConsent, and a room can
+    // only switch Nibbles on when it's a personal 1:1 DM and both participants have said yes.
+    function nibblesWriteOk(b, a) {
+      return a.get('nibblesConsent', {}).diff(b.get('nibblesConsent', {})).affectedKeys().hasOnly([request.auth.uid]) &&
+        (a.get('isIntimate', false) != true || b.get('isIntimate', false) == true ||
+         (a.type == 'PRIVATE' && a.participants.size() == 2 &&
+          !(a.get('workspaceType', '') in ['ORGANIZATION', 'PRODUCTION', 'CLASSROOM_MEETING']) &&
+          a.get('nibblesConsent', {}).keys().hasAll(a.participants)));
+    }
     match /chat_rooms/{roomId} {
       function meetingMember() {
         return isAuthenticated() && request.auth.uid in get(/databases/$(database)/documents/chat_rooms/$(roomId)).data.participants &&
@@ -2439,7 +2448,8 @@ service cloud.firestore {
         isAdmin()
       );
       // Education DM policy: a student-involving PRIVATE 1:1 must pass dmPairAllowed.
-      allow create: if isAuthenticated() && isValidChatRoom(request.resource.data) && (
+      allow create: if isAuthenticated() && isValidChatRoom(request.resource.data) &&
+        request.resource.data.get('isIntimate', false) != true && (
         (request.resource.data.get('workspaceType', '') == 'CLASSROOM_MEETING' &&
          roomId == 'class_meeting_' + request.resource.data.liveClassSessionId && validClassroomMeetingRoom(request.resource.data)) ||
         (request.resource.data.get('workspaceType', '') == 'PRODUCTION' &&
@@ -2468,6 +2478,7 @@ service cloud.firestore {
          request.resource.data.get('nibblesEnabled', true) == false &&
          canManageProductionChatById(resource.data.productionId) && isValidChatRoom(request.resource.data)) ||
         (resource.data.get('workspaceType', '') != 'PRODUCTION' && request.auth.uid in resource.data.participants && isValidChatRoom(request.resource.data) &&
+         nibblesWriteOk(resource.data, request.resource.data) &&
          (request.auth.uid == resource.data.get('ownerId', '') ||
           (request.resource.data.get('ownerId', '') == resource.data.get('ownerId', '') &&
            request.resource.data.get('meetingModeratorIds', []) == resource.data.get('meetingModeratorIds', [])))) ||

@@ -7621,7 +7621,7 @@ export const ensureLiveChatRoom = async (
  */
 export const updateRoomIntimate = async (
   roomId: string,
-  patch: { isIntimate?: boolean; intimateBackgroundUrl?: string | null; intimateTheme?: string; intimatePetName?: string | null },
+  patch: { isIntimate?: boolean; intimateBackgroundUrl?: string | null; intimateTheme?: string; intimatePetName?: string | null; nibblesConsent?: Record<string, unknown> },
 ): Promise<void> => {
   if (!auth.currentUser) return;
   const clean: Record<string, any> = {};

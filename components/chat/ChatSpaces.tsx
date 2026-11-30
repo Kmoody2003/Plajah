@@ -36,6 +36,9 @@ interface ChatSpacesProps {
   setActiveRoom: (room: ChatRoom | null) => void;
   currentUserProfile?: UserProfile;
   intimateRooms: Set<string>;
+  /** DMs where Nibbles may show at all (personal space + couple / both "It's complicated"). */
+  nibblesRooms: Set<string>;
+  nibblesLabel: (room: ChatRoom) => string;
   onBack?: () => void;
   onStartDM: (user: UserProfile) => Promise<void> | void;
   onToggleIntimate: (roomId: string) => void;
@@ -261,7 +264,7 @@ const NewDmModal: React.FC<{ onClose: () => void; onStartDM: (u: UserProfile) =>
 
 // ─── Main Spaces shell ──────────────────────────────────────────────────────
 const ChatSpaces: React.FC<ChatSpacesProps> = ({
-  rooms, profiles, activeRoom, setActiveRoom, currentUserProfile, intimateRooms, onBack,
+  rooms, profiles, activeRoom, setActiveRoom, currentUserProfile, intimateRooms, nibblesRooms, nibblesLabel, onBack,
   onStartDM, onToggleIntimate, onDeleteRoom, onRenameRoom,
   enrollForRoomId, setEnrollForRoomId, me, enableIntimate,
 }) => {
@@ -411,7 +414,7 @@ const ChatSpaces: React.FC<ChatSpacesProps> = ({
 
   const isProductionThread = !!activeRoom?.productionId && !!activeProduction;
   const isOrgThread = activeRoom?.workspaceType === 'ORGANIZATION' && !!activeOrg;
-  const currentRoomIsIntimate = activeRoom ? !!activeRoom.isIntimate : false;
+  const currentRoomIsIntimate = activeRoom ? intimateRooms.has(activeRoom.id) : false;
 
   // ── Production channel grouping (mirrors ProductionChatWorkspace) ──────────
   const prodGroups = useMemo(() => {
@@ -516,7 +519,7 @@ const ChatSpaces: React.FC<ChatSpacesProps> = ({
                 {homeDMs.map(r => (
                   <ChannelRow key={r.id} room={r} profiles={profiles} active={activeRoom?.id === r.id} compact
                     intimate={intimateRooms.has(r.id)} onSelect={() => setActiveRoom(r)}
-                    onToggleIntimate={() => onToggleIntimate(r.id)} onDelete={() => onDeleteRoom(r.id)} />
+                    onToggleIntimate={nibblesRooms.has(r.id) ? () => onToggleIntimate(r.id) : undefined} onDelete={() => onDeleteRoom(r.id)} />
                 ))}
               </div>
             </section>
@@ -557,7 +560,7 @@ const ChatSpaces: React.FC<ChatSpacesProps> = ({
                 {homeDMs.map(r => (
                   <ChannelRow key={r.id} room={r} profiles={profiles} active={activeRoom?.id === r.id} compact
                     intimate={intimateRooms.has(r.id)} onSelect={() => setActiveRoom(r)}
-                    onToggleIntimate={() => onToggleIntimate(r.id)} onDelete={() => onDeleteRoom(r.id)} />
+                    onToggleIntimate={nibblesRooms.has(r.id) ? () => onToggleIntimate(r.id) : undefined} onDelete={() => onDeleteRoom(r.id)} />
                 ))}
               </div>
             </section>
@@ -592,7 +595,7 @@ const ChatSpaces: React.FC<ChatSpacesProps> = ({
             {homeDMs.map(r => (
               <ChannelRow key={r.id} room={r} profiles={profiles} active={activeRoom?.id === r.id}
                 intimate={intimateRooms.has(r.id)} onSelect={() => setActiveRoom(r)}
-                onToggleIntimate={() => onToggleIntimate(r.id)} onDelete={() => onDeleteRoom(r.id)} />
+                onToggleIntimate={nibblesRooms.has(r.id) ? () => onToggleIntimate(r.id) : undefined} onDelete={() => onDeleteRoom(r.id)} />
             ))}
             {homeDMs.length === 0 && <EmptyHint icon={<MessageSquare size={22} />} text="No direct messages yet" />}
           </div>
@@ -627,18 +630,18 @@ const ChatSpaces: React.FC<ChatSpacesProps> = ({
     if (activeRoom) {
       return (
         <div className="flex flex-col h-full relative">
-          {activeRoom.type === 'PRIVATE' && (
+          {nibblesRooms.has(activeRoom.id) && (
             <div className={`shrink-0 px-4 py-2 flex items-center justify-end border-b ${currentRoomIsIntimate ? 'border-rose-900/30 bg-black/20' : 'border-white/5'}`}>
               <button onClick={() => onToggleIntimate(activeRoom.id)}
                 className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-[8px] font-black uppercase tracking-widest border transition-all ${currentRoomIsIntimate ? 'bg-rose-500/20 border-rose-500/30 text-rose-300' : 'bg-white/5 border-white/10 text-white/30 hover:text-white'}`}>
                 <Heart size={11} fill={currentRoomIsIntimate ? 'currentColor' : 'none'} />
-                {currentRoomIsIntimate ? 'Nibbles On' : 'Nibbles'}
+                {nibblesLabel(activeRoom)}
               </button>
             </div>
           )}
           <ChatWindow
             key={activeRoom.id}
-            room={activeRoom}
+            room={currentRoomIsIntimate === !!activeRoom.isIntimate ? activeRoom : { ...activeRoom, isIntimate: currentRoomIsIntimate }}
             profiles={profiles}
             currentUserProfile={currentUserProfile}
             onBack={() => setActiveRoom(null)}

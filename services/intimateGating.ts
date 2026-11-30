@@ -1,7 +1,8 @@
 import type { UserProfile, ChatRoom } from '../types';
 import { updateUserProfile, deleteChatRoom, updateRoomIntimate } from './backendService';
 import { deleteDiary } from './couplesDiary';
-import { isPartneredStatus, canHaveRelationshipStatus, relationshipIneligibleReason } from './relationships';
+import { isPartneredStatus, canHaveRelationshipStatus, relationshipIneligibleReason, partnerConfirmed } from './relationships';
+import { deleteField } from 'firebase/firestore';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Intimate Mode — gating & enrollment (Phase 2)
@@ -69,9 +70,70 @@ export function ineligibilityReason(p?: IntimateProfile | null): string | null {
   return null;
 }
 
+// --- Who can SEE Nibbles at all -------------------------------------------
+// Nibbles is personal-space only. It never appears in Elevate, Business, Academic or Creative
+// spaces, in org/production/classroom chats, or for anyone who isn't in one of two pairings:
+//   1. A confirmed couple: both people have a partnered status (dating/engaged/married/partners)
+//      AND each has linked the other on their profile.
+//   2. Two people who BOTH have their status set to "It's complicated" (any such pair).
+// Even then it only turns on when BOTH people agree in that DM (nibblesConsent on the room).
+
+/** Rooms that belong to an org / production / classroom never carry Nibbles. */
+const NON_PERSONAL_WORKSPACES = new Set(['ORGANIZATION', 'PRODUCTION', 'CLASSROOM_MEETING', 'CLASSROOM']);
+
+export type NibblesPairing = 'COUPLE' | 'COMPLICATED';
+
+/** Which pairing (if any) lets these two people use Nibbles together. */
+export function nibblesPairing(me?: IntimateProfile | null, partner?: IntimateProfile | null): NibblesPairing | null {
+  if (!me || !partner || me.uid === partner.uid) return null;
+  if (isBlockedMinor(me) || isBlockedMinor(partner)) return null;
+  if (me.relationshipStatus === 'COMPLICATED' && partner.relationshipStatus === 'COMPLICATED') return 'COMPLICATED';
+  if (isPartneredStatus(me.relationshipStatus) && isPartneredStatus(partner.relationshipStatus)
+    && partnerConfirmed(me, partner)) return 'COUPLE';
+  return null;
+}
+
+export interface NibblesContext {
+  /** Active persona/space. Only 'personal' shows Nibbles. */
+  personaKey?: string;
+  /** False when chat is embedded in a non-personal surface (e.g. Elevate's Communications hub). */
+  surfaceAllowsNibbles?: boolean;
+}
+
+/** Should the Nibbles control even be shown for this room? (Hidden entirely otherwise.) */
+export function nibblesAvailable(
+  room: ChatRoom,
+  me: IntimateProfile | null | undefined,
+  partner: IntimateProfile | null | undefined,
+  ctx: NibblesContext = {},
+): boolean {
+  if (ctx.surfaceAllowsNibbles === false) return false;
+  if ((ctx.personaKey || 'personal') !== 'personal') return false;
+  if (!isPrivateDM(room)) return false;
+  const r = room as any;
+  const ws = r.workspaceType || '';
+  if (ws && NON_PERSONAL_WORKSPACES.has(ws)) return false;
+  if (r.orgId || r.productionId || r.classroomId) return false;
+  if (r.nibblesEnabled === false) return false;
+  if (me && !canHaveRelationshipStatus(me, ctx.personaKey)) return false;
+  return nibblesPairing(me, partner) !== null;
+}
+
+/** uids that have agreed to Nibbles in this room. */
+export function nibblesConsents(room: ChatRoom): string[] {
+  const c = (room as any).nibblesConsent as Record<string, unknown> | undefined;
+  return c ? Object.keys(c).filter(k => !!c[k]) : [];
+}
+
+/** True once both people in the DM have agreed. */
+export function bothConsented(room: ChatRoom): boolean {
+  const agreed = new Set(nibblesConsents(room));
+  return isPrivateDM(room) && room.participants.every(u => agreed.has(u));
+}
+
 /**
- * The relationship gate: I must be on a personal account AND have a partnered relationship status
- * with THIS person (also a personal account) linked as my spouse/partner.
+ * The relationship gate: either a confirmed couple (both partnered, linked to each other) or two
+ * people who are both set to "It's complicated". Both must be personal accounts.
  */
 export function relationshipReason(
   me?: IntimateProfile | null,
@@ -84,13 +146,15 @@ export function relationshipReason(
   if (partner && !canHaveRelationshipStatus(partner)) {
     return 'Relationship status and Nibbles are only available between personal accounts.';
   }
-  if (!isPartneredStatus(me.relationshipStatus)) return 'Set your relationship status on your profile to use Nibbles.';
+  if (partner && nibblesPairing(me, partner)) return null;
+  if (me.relationshipStatus === 'COMPLICATED') return 'With "It\'s complicated", Nibbles only works with someone whose status is also "It\'s complicated".';
+  if (!isPartneredStatus(me.relationshipStatus)) return 'Nibbles is only for people in a relationship (or set to "It\'s complicated").';
   if (!me.relationshipPartnerUid) return 'Link your spouse or partner on your profile to use Nibbles.';
   if (otherUid && me.relationshipPartnerUid !== otherUid) return 'Nibbles only works with the partner linked on your profile.';
-  if (partner && partner.relationshipPartnerUid && otherUid && partner.relationshipPartnerUid !== me.uid) {
+  if (partner && partner.relationshipPartnerUid && partner.relationshipPartnerUid !== me.uid) {
     return 'This person is linked with someone else.';
   }
-  return null;
+  return 'Your partner needs to confirm the link on their profile first.';
 }
 
 /** Intimate mode is allowed ONLY on a 1:1 private DM (never org/group/live). */
@@ -118,7 +182,7 @@ export async function unenrollIntimate(uid: string): Promise<void> {
   await updateUserProfile(uid, { intimateEnrolled: false });
 }
 
-export interface BeginResult { ok: boolean; reason?: string }
+export interface BeginResult { ok: boolean; reason?: string; waiting?: boolean }
 
 /**
  * Attempt to turn intimate mode ON for a room. Enforces: my eligibility, the
@@ -143,18 +207,32 @@ export async function beginIntimate(
   // Relationship gate — must have this person linked as your partner on your profile.
   const relReason = relationshipReason(me, partner, otherUid);
   if (relReason) return { ok: false, reason: relReason };
-  const current = activePartnerUid(me);
-  if (current && current !== otherUid) {
-    return { ok: false, reason: 'You can only have one Nibbles connection at a time. End the current one first.' };
+  const pairing = nibblesPairing(me, partner);
+  // Couples: one Nibbles connection at a time. "It's complicated" can agree with any
+  // other "It's complicated" person, so there is no single-partner lock there.
+  if (pairing === 'COUPLE') {
+    const current = activePartnerUid(me);
+    if (current && current !== otherUid) {
+      return { ok: false, reason: 'You can only have one Nibbles connection at a time. End the current one first.' };
+    }
   }
-  await updateUserProfile(me.uid, { intimatePartnerUid: otherUid });
-  await updateRoomIntimate(room.id, { isIntimate: true });
-  return { ok: true };
+  // Mutual agreement: record MY yes. It only turns on once the other person has said yes too.
+  const theyAgreed = nibblesConsents(room).includes(otherUid);
+  if (pairing === 'COUPLE') await updateUserProfile(me.uid, { intimatePartnerUid: otherUid });
+  await updateRoomIntimate(room.id, {
+    nibblesConsent: { [me.uid]: true },
+    ...(theyAgreed ? { isIntimate: true } : {}),
+  });
+  return theyAgreed ? { ok: true } : { ok: true, waiting: true };
 }
 
-/** Pause intimate mode without deleting anything (keeps thread + diary). */
-export async function pauseIntimate(roomId: string): Promise<void> {
-  await updateRoomIntimate(roomId, { isIntimate: false });
+/** Pause intimate mode without deleting anything (keeps thread + diary). Withdraws MY yes,
+ *  so turning it back on needs both people to agree again. */
+export async function pauseIntimate(roomId: string, myUid?: string): Promise<void> {
+  await updateRoomIntimate(roomId, {
+    isIntimate: false,
+    ...(myUid ? { nibblesConsent: { [myUid]: deleteField() } } : {}),
+  });
 }
 
 /**

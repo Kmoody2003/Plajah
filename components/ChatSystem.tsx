@@ -18,7 +18,9 @@ import { searchUserProfilesSafe as searchUserProfiles } from '../services/search
 import {
   isPrivateDM, isBlockedMinor, isIntimateEligible, ineligibilityReason,
   beginIntimate, pauseIntimate, reconcileStalePartner, type IntimateProfile,
+  nibblesAvailable, nibblesConsents, relationshipReason,
 } from '../services/intimateGating';
+import { getActivePersonaKey, type PersonaKey } from '../services/personaService';
 import IntimateEnrollmentModal from './IntimateEnrollmentModal';
 import { useCall } from '../contexts/CallContext';
 import { buildShareUrl, shareOrigin } from '../services/deepLinkService';
@@ -44,6 +46,8 @@ interface ChatSystemProps {
   onBack?: () => void;
   initialRoomId?: string;
   currentUserProfile?: UserProfile;
+  /** False when chat is embedded in a non-personal surface (Elevate, org hubs): Nibbles never shows. */
+  allowNibbles?: boolean;
 }
 
 // ─── Room avatar ──────────────────────────────────────────────────────────────
@@ -193,7 +197,7 @@ const RoomRow: React.FC<{
                   className="absolute right-0 top-full mt-1 bg-[#111] border border-white/10 rounded-2xl p-1.5 z-50 shadow-2xl min-w-[148px]"
                   onClick={e => e.stopPropagation()}
                 >
-                  {room.type === 'PRIVATE' && (
+                  {room.type === 'PRIVATE' && onToggleIntimate && (
                     <button
                       onClick={() => { onMenuClose?.(); onToggleIntimate?.(); }}
                       className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl transition-all text-left ${
@@ -594,7 +598,7 @@ const INTIMATE_STYLE = {
 } as const;
 
 // ─── Main ChatSystem ───────────────────────────────────────────────────────────
-const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentUserProfile }) => {
+const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentUserProfile, allowNibbles = true }) => {
   const [rooms, setRooms]                   = useState<ChatRoom[]>([]);
   const [profiles, setProfiles]             = useState<Record<string, UserProfile>>({});
   const [activeRoom, setActiveRoom]         = useState<ChatRoom | null>(null);
@@ -620,7 +624,25 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
   const [mainView, setMainView]             = useState<MainView>('CHAT_LIST');
   // Intimate rooms are now persisted on each room doc (shared across both participants),
   // so derive the set from the live room list instead of ephemeral local state.
-  const intimateRooms = useMemo(() => new Set(rooms.filter(r => r.isIntimate).map(r => r.id)), [rooms]);
+  // Active persona/space: Nibbles exists only in the Personal space.
+  const [personaKey, setPersonaKey] = useState<PersonaKey>(() => getActivePersonaKey());
+  useEffect(() => {
+    const on = (e: any) => { if (e?.detail?.personaKey) setPersonaKey(e.detail.personaKey); };
+    window.addEventListener('PLAJAH_PERSONA_CHANGED', on);
+    return () => window.removeEventListener('PLAJAH_PERSONA_CHANGED', on);
+  }, []);
+  // My own profile: passed in, or loaded with the room participants.
+  const myUidNow = auth.currentUser?.uid;
+  const meProfile = (currentUserProfile || (myUidNow ? profiles[myUidNow] : undefined) || null) as IntimateProfile | null;
+  // Rooms where Nibbles is even visible: personal space, 1:1 DM, and either a confirmed couple
+  // or both people set to "It's complicated". Everywhere else the control is hidden.
+  const nibblesRooms = useMemo(() => new Set(rooms.filter(r => {
+    const other = r.participants?.find(id => id !== myUidNow);
+    return !!other && nibblesAvailable(r, meProfile, profiles[other] as IntimateProfile,
+      { personaKey, surfaceAllowsNibbles: allowNibbles });
+  }).map(r => r.id)), [rooms, profiles, meProfile, personaKey, allowNibbles, myUidNow]);
+  // A room only renders as Nibbles while it is still allowed for this pair, here.
+  const intimateRooms = useMemo(() => new Set(rooms.filter(r => r.isIntimate && nibblesRooms.has(r.id)).map(r => r.id)), [rooms, nibblesRooms]);
 
   // New room modal
   const [showNewModal, setShowNewModal]     = useState<'GROUP' | 'CHANNEL' | null>(null);
@@ -775,7 +797,7 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
 
   const [enrollForRoomId, setEnrollForRoomId] = useState<string | null>(null);
 
-  const me = currentUserProfile as IntimateProfile | null;
+  const me = meProfile;
 
   // Optimistically flip the shared room flag on in local state.
   const markRoomIntimateOn = (roomId: string) => {
@@ -792,6 +814,15 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
     const partner = (profiles[otherUid] as IntimateProfile) || null;
     const res = await beginIntimate(room, me as IntimateProfile, partner, otherUid, skipEligibility);
     if (!res.ok) { if (res.reason) alert(res.reason); return; }
+    if (res.waiting) {
+      // My yes is recorded; it turns on only once they agree too.
+      const mine = { [auth.currentUser!.uid]: true };
+      const withConsent = (r: ChatRoom) => ({ ...r, nibblesConsent: { ...((r as any).nibblesConsent || {}), ...mine } } as ChatRoom);
+      setRooms(prev => prev.map(r => (r.id === roomId ? withConsent(r) : r)));
+      setActiveRoom(prev => (prev && prev.id === roomId ? withConsent(prev) : prev));
+      alert(`You said yes to Nibbles. It turns on when ${partner?.displayName || 'they'} says yes too.`);
+      return;
+    }
     markRoomIntimateOn(roomId);
   };
 
@@ -800,13 +831,25 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
     if (!room) return;
     // Hard guard: intimate mode is 1:1 private DMs only (never org/group/live).
     if (!isPrivateDM(room)) { alert('Nibbles only works in a one-on-one direct message.'); return; }
+    const myUid = auth.currentUser?.uid;
+    const iAgreed = !!myUid && nibblesConsents(room).includes(myUid);
 
-    const turningOn = !room.isIntimate;
+    const turningOn = !room.isIntimate && !iAgreed;
     if (!turningOn) {
-      // Toggle OFF just pauses (keeps the thread + diary). "Call it off" fully ends it.
-      setRooms(prev => prev.map(r => (r.id === roomId ? { ...r, isIntimate: false } : r)));
-      setActiveRoom(prev => (prev && prev.id === roomId ? { ...prev, isIntimate: false } : prev));
-      pauseIntimate(roomId).catch(() => {});
+      // Toggle OFF just pauses (keeps the thread + diary) and withdraws my yes. "Call it off" fully ends it.
+      const off = (r: ChatRoom) => {
+        const c = { ...((r as any).nibblesConsent || {}) }; if (myUid) delete c[myUid];
+        return { ...r, isIntimate: false, nibblesConsent: c } as ChatRoom;
+      };
+      setRooms(prev => prev.map(r => (r.id === roomId ? off(r) : r)));
+      setActiveRoom(prev => (prev && prev.id === roomId ? off(prev) : prev));
+      pauseIntimate(roomId, myUid).catch(() => {});
+      return;
+    }
+    // Only where Nibbles is allowed for this pair, in the personal space.
+    if (!nibblesRooms.has(roomId)) {
+      const other = room.participants.find(id => id !== myUid);
+      alert(relationshipReason(me, other ? profiles[other] as IntimateProfile : null, other) || 'Nibbles is not available here.');
       return;
     }
 
@@ -823,7 +866,15 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
     if (me?.uid && rooms.length) reconcileStalePartner(me, rooms).catch(() => {});
   }, [me?.uid, rooms.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const currentRoomIsIntimate = activeRoom ? !!activeRoom.isIntimate : false;
+  const currentRoomIsIntimate = activeRoom ? intimateRooms.has(activeRoom.id) : false;
+  // Button label: on, waiting on them, or they asked me.
+  const nibblesLabel = (room: ChatRoom): string => {
+    if (intimateRooms.has(room.id)) return 'Nibbles On';
+    const agreed = nibblesConsents(rooms.find(r => r.id === room.id) || room);
+    if (myUidNow && agreed.includes(myUidNow)) return 'Nibbles · waiting';
+    if (agreed.length) return 'Nibbles · they said yes';
+    return 'Nibbles';
+  };
 
   const TABS: { id: SidebarTab; label: string; icon: React.FC<any> }[] = [
     { id: 'ALL',      label: 'All',     icon: MessageSquare },
@@ -849,6 +900,8 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
         setActiveRoom={setActiveRoom}
         currentUserProfile={currentUserProfile}
         intimateRooms={intimateRooms}
+        nibblesRooms={nibblesRooms}
+        nibblesLabel={nibblesLabel}
         onBack={onBack}
         onStartDM={handleStartDM}
         onToggleIntimate={toggleIntimate}
@@ -1061,7 +1114,7 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
                           onDelete={() => handleDeleteRoom(room.id)}
                           onMenuToggle={() => setRoomMenu(prev => prev === room.id ? null : room.id)}
                           onMenuClose={() => setRoomMenu(null)}
-                          onToggleIntimate={() => toggleIntimate(room.id)}
+                          onToggleIntimate={nibblesRooms.has(room.id) ? () => toggleIntimate(room.id) : undefined}
                         />
                       ))}
                     </AnimatePresence>
@@ -1106,7 +1159,7 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
         ) : activeRoom ? (
           <div className="flex flex-col h-full">
             {/* Intimate mode toggle bar */}
-            {activeRoom.type === 'PRIVATE' && (
+            {nibblesRooms.has(activeRoom.id) && (
               <div className={`shrink-0 px-4 py-2 flex items-center justify-end border-b transition-all ${
                 currentRoomIsIntimate ? 'border-rose-900/30 bg-black/20' : 'border-white/5 bg-transparent'
               }`}>
@@ -1119,13 +1172,13 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
                   }`}
                 >
                   <Heart size={11} fill={currentRoomIsIntimate ? 'currentColor' : 'none'} />
-                  {currentRoomIsIntimate ? 'Nibbles On' : 'Nibbles'}
+                  {nibblesLabel(activeRoom)}
                 </button>
               </div>
             )}
             <ChatWindow
               key={activeRoom.id}
-              room={activeRoom}
+              room={currentRoomIsIntimate === !!activeRoom.isIntimate ? activeRoom : { ...activeRoom, isIntimate: currentRoomIsIntimate }}
               profiles={profiles}
               currentUserProfile={currentUserProfile}
               onBack={() => { setActiveRoom(null); setActiveCollabId(null); }}

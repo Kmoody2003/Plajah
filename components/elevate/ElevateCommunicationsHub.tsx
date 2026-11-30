@@ -637,6 +637,7 @@ export const ElevateCommunicationsHub: React.FC<ElevateCommunicationsHubProps> =
             }
           >
             <ChatSystem
+              allowNibbles={false}
               initialRoomId={activeChannel?.roomId}
               onBack={() => setSurface('SPLIT_MINI')}
             />
