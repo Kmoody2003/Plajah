@@ -169,7 +169,7 @@ export class SheetEngine {
       usedExtent: s => { const sh = self.sheets[s]; return sh ? { r2: sh.maxRow, c2: sh.maxCol } : { r2: -1, c2: -1 }; },
       parseRef: (text, a1, f) => self.parseRefText(text, a1, f),
       now: () => self.nowSerial || self.currentNow(),
-      books: () => self.wb.books,
+      books: () => (self.wb.booksLink ? self.linkedBooks ?? undefined : self.wb.books),
       random: () => (self.opts.random ?? Math.random)(),
       lookupIndex: (src) => self.lookupIndex(src),
     };
@@ -283,7 +283,7 @@ export class SheetEngine {
         this.markDirty(seeds);
       }
     });
-    if (next.books !== prev.books) {
+    if (next.books !== prev.books || next.booksLink?.orgId !== prev.booksLink?.orgId) {
       const seeds: FCell[] = [];
       for (const s of this.sheets) for (const fc of s.formulas.values()) if (fc.usesBooks) seeds.push(fc);
       this.markDirty(seeds);
@@ -1248,6 +1248,17 @@ export class SheetEngine {
   }
 
   /** Workbook copy with every formula cell's cached value `c` refreshed (for persistence / export). */
+  /** Books loaded for Workbook.booksLink (an organization's live ledger), set by the Grid runtime. */
+  linkedBooks: import('../../books/model').Books | null = null;
+  setLinkedBooks(b: import('../../books/model').Books | null): void {
+    if (b === this.linkedBooks) return;
+    this.linkedBooks = b;
+    const seeds: FCell[] = [];
+    for (const s of this.sheets) for (const fc of s.formulas.values()) if (fc.usesBooks) seeds.push(fc);
+    this.markDirty(seeds);
+    this.recalc();
+  }
+
   snapshot(): Workbook {
     const sheets = this.wb.sheets.map((sh, si) => {
       const es = this.sheets[si];

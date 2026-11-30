@@ -191,6 +191,8 @@ export interface Workbook {
   date1904?: boolean;
   /** Accounting ledger attached to this workbook (Books, services/books). Statements read it. */
   books?: import('../../books/model').Books;
+  /** Link to an organization's Elevate Books: statements read them live with the viewer's own access. */
+  booksLink?: import('../../books/model').BooksLink;
 }
 
 export const DEFAULT_COL_WIDTH = 88;

@@ -3,13 +3,14 @@
 // periods, check the audit seal, and add statement sheets that stay live (=BALANCE.SHEET() …).
 // Every change is one workbook commit, so undo, co-editing and cloud history cover the books too.
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   addAccount, balances, booksFromTemplate, closePeriod, closedThrough, deleteDraft, entryTotals, newBooksId, postEntry, reopenLastPeriod,
   reverseEntry, saveDraft, TEMPLATE_LABELS, validateEntry, verifyChain,
   type AccountType, type Books, type BooksKind, type JournalEntry, type JournalLine,
 } from '../../../services/books';
 import { addSheet, setCellInputs, minorDigits, Money, type Workbook } from '../../../services/tela/sheet';
+import { getOrgBooksSource, linkedBooksStatus, onLinkedBooks, refreshLinkedBooks } from './runtime';
 
 type Commit = (next: Workbook, label: string) => void;
 
@@ -37,6 +38,53 @@ function toMinor(text: string, cur: string): number | null {
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
+/** Live statement sheets next to the ledger (or the linked org books). */
+function withStatementSheets(w0: Workbook, np: boolean): Workbook {
+  let w = w0;
+  const sheets: [string, [string, string][]][] = [
+    ['Trial Balance', [['A1', '=TRIAL.BALANCE()']]],
+    [np ? 'Activities' : 'Income Statement', [['A1', np ? '=STATEMENT.ACTIVITIES()' : '=INCOME.STATEMENT()']]],
+    ['Balance Sheet', [['A1', '=BALANCE.SHEET()'], ['D1', '=BOOKS.VERIFY()']]],
+    ['Cash Flow', [['A1', '=CASH.FLOW()']]],
+  ];
+  for (const [title, cells] of sheets) {
+    if (w.sheets.some(s => s.name === title)) continue;
+    w = addSheet(w, title).workbook;
+    const sh = w.sheets[w.sheets.length - 1];
+    w = setCellInputs(w, sh.id, cells).workbook;
+    w = { ...w, sheets: w.sheets.map(s => (s.id === sh.id ? { ...s, colWidths: { 0: 300, 1: 150, 2: 150, 3: 150 } } : s)) };
+  }
+  return w;
+}
+
+/** Link the workbook to an organization's Elevate Books (one set of books per org, read live). */
+function LinkOrg({ wb, commit }: { wb: Workbook; commit: Commit }) {
+  const src = getOrgBooksSource();
+  const [orgs, setOrgs] = useState<{ id: string; name: string }[] | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    if (!src) return;
+    let live = true;
+    src.listOrgs().then(o => { if (live) setOrgs(o); }, e => { if (live) { setOrgs([]); setErr(e instanceof Error ? e.message : 'Couldn’t list your organizations.'); } });
+    return () => { live = false; };
+  }, [src]);
+  if (!src) return null;
+  return (
+    <div style={{ display: 'grid', gap: 6, padding: 10, border: `1px solid ${C.line}`, borderRadius: 8, background: '#FCFBFE' }} data-testid="books-link">
+      <span style={label}>Your organization’s books</span>
+      <p style={{ margin: 0, color: C.muted }}>Churches and nonprofits keep one set of books in Elevate, where gifts, Stripe payouts, bank matching and budgets already post. Link this workbook to report from them live. Nothing is copied into the document; each viewer sees the figures only if Elevate lets them.</p>
+      {orgs === null ? <span style={{ color: C.muted }}>Looking for organizations you can see the books of…</span>
+        : orgs.length === 0 ? <span style={{ color: C.muted }}>{err || 'You don’t have accounting access in any organization. A finance lead can grant “View accounting” in Elevate.'}</span>
+        : orgs.map(o => (
+          <div key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ flex: 1 }}>{o.name}</span>
+            <button type="button" style={primary} onClick={() => { void refreshLinkedBooks(o.id); commit(withStatementSheets({ ...wb, books: undefined, booksLink: { kind: 'elevate', orgId: o.id, orgName: o.name } }, true), `Link ${o.name} books`); }}>Link</button>
+          </div>
+        ))}
+    </div>
+  );
+}
+
 function Setup({ wb, commit }: { wb: Workbook; commit: Commit }) {
   const [name, setName] = useState('');
   const [kind, setKind] = useState<BooksKind>('church');
@@ -44,27 +92,13 @@ function Setup({ wb, commit }: { wb: Workbook; commit: Commit }) {
   const [month, setMonth] = useState(1);
   const create = () => {
     const books = booksFromTemplate(kind, name.trim() || 'Our books', cur, month);
-    // Live statement sheets next to the ledger.
-    let w: Workbook = { ...wb, books };
-    const np = kind === 'church' || kind === 'nonprofit';
-    const sheets: [string, [string, string][]][] = [
-      ['Trial Balance', [['A1', '=TRIAL.BALANCE()']]],
-      [np ? 'Activities' : 'Income Statement', [['A1', np ? '=STATEMENT.ACTIVITIES()' : '=INCOME.STATEMENT()']]],
-      ['Balance Sheet', [['A1', '=BALANCE.SHEET()'], ['D1', '=BOOKS.VERIFY()']]],
-      ['Cash Flow', [['A1', '=CASH.FLOW()']]],
-    ];
-    for (const [title, cells] of sheets) {
-      if (w.sheets.some(s => s.name === title)) continue;
-      w = addSheet(w, title).workbook;
-      const sh = w.sheets[w.sheets.length - 1];
-      w = setCellInputs(w, sh.id, cells).workbook;
-      w = { ...w, sheets: w.sheets.map(s => (s.id === sh.id ? { ...s, colWidths: { 0: 300, 1: 150, 2: 150, 3: 150 } } : s)) };
-    }
-    commit(w, 'Set up Books');
+    commit(withStatementSheets({ ...wb, books, booksLink: undefined }, kind === 'church' || kind === 'nonprofit'), 'Set up Books');
   };
   return (
     <div style={{ display: 'grid', gap: 8 }}>
-      <p style={{ margin: 0, color: C.muted }}>Books keep a real double-entry ledger in this workbook: entries must balance, posted entries are sealed against tampering, and statements stay live as you post.</p>
+      <LinkOrg wb={wb} commit={commit} />
+      <span style={label}>Or keep books in this workbook</span>
+      <p style={{ margin: 0, color: C.muted }}>For yourself, a creator business or a small business without Elevate. Books keep a real double-entry ledger in this workbook: entries must balance, posted entries are sealed against tampering, and statements stay live as you post.</p>
       <span style={label}>Organization</span>
       <input aria-label="Organization name" style={input} placeholder="Grace Fellowship" value={name} onChange={e => setName(e.target.value)} />
       <span style={label}>Starter chart of accounts</span>
@@ -210,7 +244,7 @@ function Journal({ books, apply, by }: { books: Books; apply: (b: Books, label: 
 
 // ── Accounts ─────────────────────────────────────────────────────────────────
 
-function Accounts({ books, apply }: { books: Books; apply: (b: Books, label: string) => string | null }) {
+function Accounts({ books, apply, readOnly }: { books: Books; apply: (b: Books, label: string) => string | null; readOnly?: boolean }) {
   const bal = useMemo(() => balances(books), [books]);
   const [num, setNum] = useState(''); const [name, setName] = useState(''); const [type, setType] = useState<AccountType>('expense');
   const [err, setErr] = useState('');
@@ -221,14 +255,14 @@ function Accounts({ books, apply }: { books: Books; apply: (b: Books, label: str
   };
   return (
     <div style={{ display: 'grid', gap: 8 }}>
-      <div style={{ display: 'grid', gridTemplateColumns: '70px 1fr 100px auto', gap: 6 }}>
+      {!readOnly && <div style={{ display: 'grid', gridTemplateColumns: '70px 1fr 100px auto', gap: 6 }}>
         <input aria-label="Account number" style={input} placeholder="5650" value={num} onChange={e => setNum(e.target.value)} />
         <input aria-label="Account name" style={input} placeholder="Name" value={name} onChange={e => setName(e.target.value)} />
         <select aria-label="Account type" style={input} value={type} onChange={e => setType(e.target.value as AccountType)}>
           {(['asset', 'liability', 'equity', 'income', 'expense'] as AccountType[]).map(t => <option key={t} value={t}>{t}</option>)}
         </select>
         <button type="button" style={primary} onClick={add}>Add</button>
-      </div>
+      </div>}
       {err && <div role="alert" style={{ color: C.bad }}>{err}</div>}
       <div style={{ display: 'grid', gap: 2 }}>
         {books.accounts.map(a => (
@@ -273,6 +307,60 @@ function CloseAudit({ books, apply, canReopen, by }: { books: Books; apply: (b: 
   );
 }
 
+// ── Linked organization books (read-only) ──
+
+function Linked({ wb, commit, readOnly }: { wb: Workbook; commit: Commit; readOnly?: boolean }) {
+  const link = wb.booksLink!;
+  const [, tick] = useState(0);
+  useEffect(() => onLinkedBooks(() => tick(n => n + 1)), []);
+  const st = linkedBooksStatus(link.orgId);
+  const books = st.books;
+  const [tab, setTab] = useState<'journal' | 'accounts' | 'about'>('journal');
+  const src = getOrgBooksSource();
+  const orgName = link.orgName ?? 'the organization';
+  return (
+    <div style={{ display: 'grid', gap: 8 }} data-testid="books-linked">
+      <div style={{ padding: '8px 10px', borderRadius: 8, background: st.error ? '#FBE4E2' : C.soft, color: st.error ? C.bad : '#3B2252' }}>
+        {st.error ? st.error
+          : st.loading && !books ? `Loading ${orgName}’s books…`
+          : books ? <>Live from Elevate Books · {books.source?.journals ?? books.entries.length} journals · loaded {new Date(st.at).toLocaleTimeString()}{st.loading ? ' · refreshing…' : ''}</> : 'Not loaded yet.'}
+      </div>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <button type="button" style={small} onClick={() => void refreshLinkedBooks(link.orgId)} data-testid="books-refresh">Refresh</button>
+        {src?.openFinanceHub && <button type="button" style={small} onClick={() => src.openFinanceHub!(link.orgId)}>Open in Elevate</button>}
+        <span style={{ flex: 1 }} />
+        {!readOnly && <button type="button" style={small} onClick={() => { if (window.confirm(`Unlink ${orgName}’s books? The statement sheets will show #N/A until you link again.`)) commit({ ...wb, booksLink: undefined }, 'Unlink books'); }}>Unlink</button>}
+      </div>
+      <p style={{ margin: 0, color: C.muted }}>Entries, Stripe and bank feeds, period close and budgets are managed in Elevate’s Finance Hub. Here the statements read them live; nothing is stored in this document.</p>
+      {books && (<>
+        <div role="tablist" style={{ display: 'flex', gap: 4 }}>
+          {([['journal', 'Journal'], ['accounts', 'Accounts'], ['about', 'Audit']] as const).map(([k, t]) => (
+            <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} style={tab === k ? { ...small, background: C.soft, borderColor: '#D3BCE6', color: '#5A007F' } : small}>{t}</button>
+          ))}
+        </div>
+        {tab === 'journal' && (
+          <div style={{ display: 'grid', gap: 3 }}>
+            {[...books.entries].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 150).map(e => (
+              <div key={e.id} style={{ display: 'grid', gridTemplateColumns: '78px 1fr auto', gap: 8, padding: '4px 6px', borderBottom: `1px solid ${C.line}` }}>
+                <span style={{ color: C.muted, fontVariantNumeric: 'tabular-nums' }}>{e.date}</span>
+                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.memo}{e.source ? <span style={{ color: C.muted }}> · {e.source.kind.toLowerCase().replace(/_/g, ' ')}</span> : null}</span>
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmt(entryTotals(e).debit, books.entity.currency)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {tab === 'accounts' && <Accounts books={books} apply={() => 'Accounts are managed in Elevate.'} readOnly />}
+        {tab === 'about' && (
+          <div style={{ display: 'grid', gap: 6 }}>
+            <div>Elevate keeps journals append-only: corrections are reversals and every change is in the organization’s audit log.</div>
+            <div>These statements were computed from snapshot <code style={{ fontSize: 11 }}>{books.source?.fingerprint.slice(0, 32)}…</code>. Quote it with a report so anyone with access can confirm the books said the same thing.</div>
+          </div>
+        )}
+      </>)}
+    </div>
+  );
+}
+
 // ── Panel ────────────────────────────────────────────────────────────────────
 
 export function BooksPanel({ wb, commit, onClose, readOnly, canReopen, by }: { wb: Workbook; commit: Commit; onClose: () => void; readOnly?: boolean; canReopen: boolean; by?: string }) {
@@ -282,12 +370,12 @@ export function BooksPanel({ wb, commit, onClose, readOnly, canReopen, by }: { w
   return (
     <div style={panel} onKeyDown={stop} onPointerDown={e => e.stopPropagation()} data-testid="books-panel">
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10, gap: 8 }}>
-        <strong style={{ fontSize: 13.5 }}>{books ? books.entity.name : 'Books'}</strong>
-        {books && <span style={{ color: C.muted }}>{TEMPLATE_LABELS[books.entity.kind]} · {books.entity.currency}</span>}
+        <strong style={{ fontSize: 13.5 }}>{wb.booksLink ? `${wb.booksLink.orgName ?? 'Organization'} books` : books ? books.entity.name : 'Books'}</strong>
+        {books && !wb.booksLink && <span style={{ color: C.muted }}>{TEMPLATE_LABELS[books.entity.kind]} · {books.entity.currency}</span>}
         <span style={{ flex: 1 }} />
         <button type="button" aria-label="Close" onClick={onClose} style={{ border: 'none', background: 'transparent', fontSize: 16, color: C.muted, cursor: 'pointer' }}>×</button>
       </div>
-      {!books ? <Setup wb={wb} commit={commit} /> : (
+      {wb.booksLink ? <Linked wb={wb} commit={commit} readOnly={readOnly} /> : !books ? <Setup wb={wb} commit={commit} /> : (
         <>
           <div role="tablist" style={{ display: 'flex', gap: 4, marginBottom: 10 }}>
             {([['journal', 'Journal'], ['accounts', 'Accounts'], ['close', 'Close & audit']] as const).map(([k, t]) => (

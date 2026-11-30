@@ -6,6 +6,33 @@ import { createRoot } from 'react-dom/client';
 import TelaWorkbook, { type WorkbookCommit } from '../../components/tela/TelaWorkbook';
 import { idAt } from '../../services/tela/sheet/identity';
 import type { GridPeer } from '../../components/tela/grid/peers';
+import { registerOrgBooksSource } from '../../components/tela/grid/runtime';
+import { booksFromElevate, type ElevateJournal } from '../../services/books';
+
+// A pretend organization's Elevate Books (in the app this comes from Firestore with the viewer's access).
+registerOrgBooksSource({
+  listOrgs: async () => [{ id: 'lab_org', name: 'Grace Fellowship (sample)' }],
+  load: async () => {
+    await new Promise(r => setTimeout(r, 400));
+    const acct = (id: string, code: string, name: string, type: 'ASSET' | 'NET_ASSET' | 'REVENUE' | 'EXPENSE', subtype?: string) => ({ id, code, name, type, subtype, active: true });
+    const J = (id: string, date: string, memo: string, lines: ElevateJournal['lines'], kind: string): ElevateJournal => ({ id, date, memo, lines, status: 'POSTED', source: { kind }, createdAt: Date.parse(date) });
+    const journals: ElevateJournal[] = [J('o', '2026-01-01', 'Opening balance', [{ accountId: 'cash', debit: 18500, credit: 0 }, { accountId: 'naw', debit: 0, credit: 18500 }], 'OPENING')];
+    for (let m = 1; m <= 11; m++) {
+      const d = `2026-${String(m).padStart(2, '0')}`;
+      journals.push(J(`g${m}`, `${d}-08`, 'Online giving', [{ accountId: 'stripe', debit: 9200, credit: 0 }, { accountId: 'contrib', debit: 0, credit: 9200, fundId: 'general' }], 'CONTRIBUTION'));
+      journals.push(J(`b${m}`, `${d}-12`, 'Building fund gifts', [{ accountId: 'stripe', debit: 1500, credit: 0 }, { accountId: 'contrib', debit: 0, credit: 1500, fundId: 'building' }], 'CONTRIBUTION'));
+      journals.push(J(`f${m}`, `${d}-12`, 'Stripe fees', [{ accountId: 'fees', debit: 312.4, credit: 0 }, { accountId: 'stripe', debit: 0, credit: 312.4 }], 'FEE'));
+      journals.push(J(`p${m}`, `${d}-15`, 'Stripe payout', [{ accountId: 'cash', debit: 10387.6, credit: 0 }, { accountId: 'stripe', debit: 0, credit: 10387.6 }], 'PAYOUT'));
+      journals.push(J(`s${m}`, `${d}-20`, 'Staff payroll', [{ accountId: 'salaries', debit: 6800, credit: 0 }, { accountId: 'cash', debit: 0, credit: 6800 }], 'EXPENSE'));
+    }
+    journals.push(J('roof', '2026-10-02', 'Roof repair', [{ accountId: 'repairs', debit: 9000, credit: 0, fundId: 'building' }, { accountId: 'cash', debit: 0, credit: 9000 }], 'EXPENSE'));
+    return booksFromElevate({
+      accounts: [acct('cash', '1000', 'Operating Checking', 'ASSET', 'cash'), acct('stripe', '1050', 'Stripe Clearing', 'ASSET', 'clearing'), acct('naw', '3000', 'Net Assets — Without Donor Restrictions', 'NET_ASSET', 'unrestricted'), acct('nar', '3100', 'Net Assets — With Donor Restrictions', 'NET_ASSET', 'restricted'), acct('contrib', '4000', 'Contributions', 'REVENUE', 'giving'), acct('salaries', '5000', 'Salaries & Wages', 'EXPENSE'), acct('repairs', '5350', 'Building Repairs', 'EXPENSE'), acct('fees', '5900', 'Online Giving Fees', 'EXPENSE')],
+      journals, loadedAt: Date.now(),
+    }, { id: 'lab_org', name: 'Grace Fellowship (sample)', kind: 'church', funds: [{ id: 'general', name: 'General' }, { id: 'building', name: 'Building', restricted: true }] });
+  },
+  openFinanceHub: () => window.alert('In the app this opens the organization in Elevate.'),
+});
 import type { TelaGridDevice } from '../../types';
 import {
   addConditionalFormat, addSheet, createWorkbook, importXlsx, insertRows, renameSheet, setCellInputs, setNumberFormat, setStyle, freezePanes, type Workbook,

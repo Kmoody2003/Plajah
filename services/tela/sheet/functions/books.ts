@@ -22,7 +22,7 @@ import { toNum } from '../coerce';
 import { def } from './registry';
 import { N, NO, S, SC, omitted } from './helpers';
 
-const NO_BOOKS = new CellError('#N/A', 'This workbook has no Books. Set them up from the Books button.');
+const NO_BOOKS = new CellError('#N/A', 'No Books yet: set them up or link your organization from the Books button. Linked books load with your own access.');
 
 function booksOf(f: Frame): Books | CellError { return f.e.books() ?? NO_BOOKS; }
 
@@ -144,6 +144,9 @@ def('ACCT.BALANCE', 'financial', 1, 2, 'account, [as_of]', 'Balance of one accou
 
 def('BOOKS.VERIFY', 'financial', 0, 0, '', 'Checks the Books’ audit seal: every posted entry still matches its SHA-256 hash and chain link.', (_a, f) => {
   const b = booksOf(f); if (b instanceof CellError) return b;
+  // Linked organization books: Elevate keeps them append-only with its own audit log; report what
+  // these statements were computed from, so the figures can be confirmed later.
+  if (b.source) return `Live from ${b.source.orgName}'s Elevate Books: ${b.source.journals} journals · fingerprint ${b.source.fingerprint.slice(0, 16)}`;
   const r = verifyChain(b);
   if (r.ok) return `Verified: ${r.posted} posted entr${r.posted === 1 ? 'y' : 'ies'}, chain intact${r.concurrent.length ? ` (${r.concurrent.length} posted at the same moment)` : ''}`;
   return `NOT VERIFIED: ${r.altered.length} altered, ${r.broken.length} broken link${r.broken.length === 1 ? '' : 's'}`;

@@ -5,4 +5,5 @@ export * from './ledger';
 export * from './statements';
 export * from './schedules';
 export * from './templates';
+export * from './elevateAdapter';
 export { sha256Hex, canonicalJson } from './sha256';

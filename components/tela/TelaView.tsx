@@ -85,6 +85,7 @@ import { importXlsx as importXlsxWorkbook } from '../../services/tela/sheet';
 import { engineFor as gridEngineFor, legacyView as gridLegacyView } from './grid/runtime';
 import { docFromWire, docToWire } from './grid/workbookWire';
 import { cursorSelId, parseCursorSelId } from './grid/peers';
+import './grid/elevateBooksSource'; // Grids can link to an organization's Elevate Books
 import TelaBase from './TelaBase';
 import TelaForm from './TelaForm';
 import TelaVector, { TelaVectorObjectProps, objBounds, type VectorTool } from './TelaVector';

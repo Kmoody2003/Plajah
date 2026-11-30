@@ -100,4 +100,12 @@ export interface Books {
   accounts: Account[];
   entries: JournalEntry[];
   closes: PeriodClose[];
+  /**
+   * Present when these Books are a live, read-only view of an organization's Elevate ledger
+   * (elevateAdapter.ts). Never stored in a workbook: the workbook keeps only Workbook.booksLink.
+   */
+  source?: { kind: 'elevate'; orgId: string; orgName: string; loadedAt: number; journals: number; fingerprint: string; errors?: string[] };
 }
+
+/** A workbook's link to an organization's books (no figures are stored in the document). */
+export interface BooksLink { kind: 'elevate'; orgId: string; orgName?: string }

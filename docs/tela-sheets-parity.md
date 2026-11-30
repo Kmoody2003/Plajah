@@ -513,6 +513,26 @@ Verified in `tela-grid-lab.html` (port 3306), including at 150% canvas zoom. **N
 - **UI:** a Books button in the Grid. Setup from a template adds live Trial Balance, Activities/Income Statement, Balance Sheet and Cash Flow sheets. The Journal, Accounts and Close & audit tabs carry the Preview disclaimer.
 - **Exit test passes:** a church's year (giving, building fund, payroll with housing, utilities, a roof paid from restricted funds, equipment) gives a balanced trial balance and balance sheet, a statement of activities that ties to the balance sheet, a cash flow that ties to the bank accounts, and a verified chain that catches a one-cent edit and a deleted entry.
 
+**Tela Books ↔ Elevate Books (2026-11-29): connected.** Plajah already had a full organization ledger, Elevate Books (`services/acct*.ts`, `chmsFinance*.ts`, the Accounting Hub). It covers:
+- Stripe gift, fee, refund and payout postings, plus gift backfill
+- bank CSV import, matching and reconciliation
+- period close, budgets and Budget Pulse
+- spending approvals, restricted-fund guardrails and Form 990 worksheets
+
+So Tela no longer plans a second ledger or second feeds for organizations. Instead:
+- **Linking:** a Grid can link to an organization's books (`Workbook.booksLink`). The document stores only the link, never the figures.
+- **Live statements:** each viewer loads the org's journals with their own Elevate access (VIEW_ACCOUNTING / MANAGE_ACCOUNTING, and Firestore rules still apply). The same statement formulas (TRIAL.BALANCE, STATEMENT.ACTIVITIES, BALANCE.SHEET, CASH.FLOW, GL, ACCT.BALANCE) report from them live (`services/books/elevateAdapter.ts`, `components/tela/grid/elevateBooksSource.ts`). Restriction comes from each line's giving fund, as in Elevate's own reports.
+- **Fingerprint:** `BOOKS.VERIFY()` shows a fingerprint of the journals the statements were computed from.
+- **Panel:** the Books panel offers "Link" for each organization the person can see the books of. Linked books are read-only in Tela; entries, feeds, close and budgets stay in Elevate.
+- **Workbook ledger:** the in-workbook ledger remains for individuals, creators and small businesses without Elevate.
+- **Tests:** they cover Elevate-shaped data (dollars to the cent, fund-based restriction, Stripe clearing and payouts, a reversed gift) and the runtime link, including a viewer with no access.
+
+**A2, re-scoped:**
+- For organizations, feeds, bank matching and budgets are Elevate's and already exist.
+- For workbook ledgers (no org), Store sales and creator earnings feeds should reuse Elevate's posting rules (`acctPosting.ts`) and bank-statement parser (`acctBank.ts`) rather than new copies.
+- Multi-currency and consolidation are still open.
+- "Open in Elevate" currently opens the organization's Elevate home; a direct jump to its Finance Hub needs a small App.tsx route.
+
 **Still to do for A1/A2:**
 - the one-time Preview acknowledgement recorded on Plajah ID (§8.6)
 - feeds from Store/POS, split payouts, Elevate giving and payroll (A2)
