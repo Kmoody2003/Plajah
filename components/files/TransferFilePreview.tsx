@@ -8,6 +8,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Download, ChevronLeft, ChevronRight, FileText, Loader2, AlertTriangle } from 'lucide-react';
 import { formatBytes } from '../../services/drive/client';
+import { pdfAssetOptions } from '../../services/pdfjsAssets';
 
 export type PreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'docx' | 'sheet' | 'text' | 'none';
 
@@ -60,7 +61,7 @@ const PdfView: React.FC<{ url: string }> = ({ url }) => {
       try {
         const pdfjs: any = await import('pdfjs-dist');
         try { pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString(); } catch { /* set already */ }
-        const doc = await pdfjs.getDocument({ url, rangeChunkSize: 1 << 20 }).promise;
+        const doc = await pdfjs.getDocument({ ...pdfAssetOptions(), url, rangeChunkSize: 1 << 20 }).promise;
         if (!alive) return;
         docRef.current = doc;
         setState({ pages: doc.numPages, shown: Math.min(doc.numPages, 5) });

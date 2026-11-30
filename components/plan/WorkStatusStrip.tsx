@@ -26,7 +26,7 @@ export function WorkStatusStrip({ kind, id, title, pipeline = 'print', api }: {
 
   const load = useCallback(() => {
     if (!api) return;
-    api.work(kind, id).then(w => { setStage(w.stage); setLabel(w.label); setTasks(w.tasks); }).catch(() => {});
+    api.work(kind, id).then(w => { setStage(w?.stage ?? null); setLabel(w?.label ?? null); setTasks(Array.isArray(w?.tasks) ? w.tasks : []); }).catch(() => {});
   }, [api, kind, id]);
   useEffect(() => { load(); }, [load]);
   // signals from this device (e.g. a print just finished) update the strip at once

@@ -168,9 +168,12 @@ export function doneThisWeek(s: PlanState, now: Date): number {
 }
 
 // ── merge (last writer wins per document, by updatedAt) ─────────────────────────────────────────────
-export function mergeDocs<T extends { updatedAt: number }>(base: Record<string, T>, incoming: Iterable<T & { id: string }>): Record<string, T> {
+export function mergeDocs<T extends { updatedAt: number }>(base: Record<string, T>, incoming: Iterable<T & { id: string }> | null | undefined): Record<string, T> {
   const out = { ...base };
+  // A malformed server answer merges as nothing rather than crashing every screen that reads the plan.
+  if (!incoming || typeof (incoming as any)[Symbol.iterator] !== 'function') return out;
   for (const d of incoming) {
+    if (!d || typeof d.id !== 'string') continue;
     const cur = out[d.id];
     if (!cur || (d.updatedAt ?? 0) >= (cur.updatedAt ?? 0)) out[d.id] = d;
   }

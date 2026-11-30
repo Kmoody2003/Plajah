@@ -7,6 +7,7 @@
  * Turning a PDF into editable text is still available as a separate import.
  */
 import { loadPdfjs } from '../pdf/client';
+import { pdfAssetOptions } from '../../pdfjsAssets';
 
 export interface PdfPagePicture {
   index: number;
@@ -24,7 +25,7 @@ export const MAX_PDF_PAGES = 300;
 
 export async function pdfPageCount(bytes: Uint8Array): Promise<number> {
   const pdfjs = await loadPdfjs();
-  const pdf = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+  const pdf = await pdfjs.getDocument({ ...pdfAssetOptions(), data: bytes.slice() }).promise;
   try { return pdf.numPages; } finally { try { await pdf.destroy(); } catch { /* */ } }
 }
 
@@ -35,7 +36,7 @@ export async function renderPdfPages(
 ): Promise<PdfPagePicture[]> {
   const pdfjs = await loadPdfjs();
   // pdf.js takes ownership of (detaches) the buffer it is given, so hand it a copy.
-  const pdf = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+  const pdf = await pdfjs.getDocument({ ...pdfAssetOptions(), data: bytes.slice() }).promise;
   try {
     const total = pdf.numPages;
     if (total > MAX_PDF_PAGES) throw new Error(`This PDF has ${total} pages. Tela imports up to ${MAX_PDF_PAGES} at a time — open it in the PDF reader, or split it and import the parts.`);

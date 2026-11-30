@@ -32,6 +32,19 @@ import { TelaMotionTemplateCanvas, TelaMotionTemplateInspector } from './TelaMot
 import { TelaVisualizerCanvas, TelaVisualizerInspector, TelaFxLiveImage, TelaImageFxInspector } from './TelaVisualizer';
 import { objectToSvg } from '../../services/tela/geometry/serialize';
 import { TelaVisualFillLayer, TelaVisualFillPicker } from './TelaVisualFill';
+import { getTelaAssetUrl, peekTelaAssetUrl } from '../../services/tela/telaAssetStore';
+
+/** An <image> that draws this device's own copy first (offline, signed out) and the synced link otherwise. */
+function TelaLocalImage({ localKey, src, width, height }: { localKey?: string; src: string; width: number; height: number }) {
+  const [local, setLocal] = useState<string | null>(() => (localKey ? peekTelaAssetUrl(localKey) : null));
+  useEffect(() => {
+    if (!localKey) { setLocal(null); return; }
+    let live = true;
+    void getTelaAssetUrl(localKey).then(url => { if (live) setLocal(url); }).catch(() => {});
+    return () => { live = false; };
+  }, [localKey]);
+  return <image href={local || src} x={0} y={0} width={width} height={height} preserveAspectRatio="none" />;
+}
 
 export type VectorTool = 'select' | 'direct' | 'marquee' | 'rect' | 'ellipse' | 'line' | 'pen' | 'text' | 'ink';
 
@@ -340,7 +353,7 @@ export const ObjectEl: React.FC<{
     const c = o.sourceCrop;
     return decorate(<g transform={o.rotation ? `rotate(${o.rotation} ${cx} ${cy})` : undefined} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onContextMenu={onContextMenu} style={{ cursor: interactive ? 'move' : 'default', pointerEvents: 'auto', ...blendStyle }} opacity={o.opacity} {...finish}><svg x={o.x} y={o.y} width={o.w} height={o.h} viewBox={`${c.x} ${c.y} ${c.width} ${c.height}`} preserveAspectRatio="none" style={{ overflow: 'hidden' }}>{o.pixelsFx?.live && !staticRender
       ? <foreignObject x={0} y={0} width={c.sourceWidth} height={c.sourceHeight}><TelaFxLiveImage sourceSrc={o.sourceImageSrc} fx={o.pixelsFx} /></foreignObject>
-      : <image href={o.pixelsFx?.filteredSrc || o.sourceImageSrc} x={0} y={0} width={c.sourceWidth} height={c.sourceHeight} preserveAspectRatio="none" />}</svg></g>);
+      : <TelaLocalImage localKey={o.pixelsFx?.filteredSrc ? undefined : o.localMediaKey} src={o.pixelsFx?.filteredSrc || o.sourceImageSrc} width={c.sourceWidth} height={c.sourceHeight} />}</svg></g>);
   }
   if (o.kind === 'LOTTIE') {
     const L = o.lottie;

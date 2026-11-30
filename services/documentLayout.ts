@@ -1,3 +1,4 @@
+import { pdfAssetOptions } from './pdfjsAssets';
 // services/documentLayout.ts — reads how a document is laid out, not just its words, so the importer keeps
 // the structure of its questions. Output is plain text for the curriculum parser plus grid blocks:
 //
@@ -122,7 +123,7 @@ export async function pdfLayout(file: File): Promise<{ text: string; pages: Layo
   try {
     pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
   } catch { /* worker already configured by the bundler */ }
-  const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const pdf = await pdfjs.getDocument({ ...pdfAssetOptions(), data: new Uint8Array(await file.arrayBuffer()) }).promise;
   const texts: string[] = [];
   const pages: LayoutPage[] = [];
   try {

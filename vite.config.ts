@@ -40,6 +40,22 @@ export default defineConfig(({ mode }) => {
       plugins: [
         { name: 'pj-boot-version', transformIndexHtml: (html: string) => html.replace('__PJ_VERSION__', pjBootVersion()) },
         {
+          // pdf.js decoders (JPEG 2000 / colour wasm), standard fonts, CMaps and ICC profiles → dist/pdfjs.
+          // services/pdfjsAssets.ts points every PDF open here; without them scanned PDFs draw blank white.
+          // Same-origin and inside dist, so the web build and the desktop app's offline wwwroot both carry them.
+          name: 'pj-pdfjs-assets',
+          apply: 'build',
+          writeBundle(options) {
+            const outDir = options.dir || path.resolve(__dirname, 'dist');
+            const src = path.resolve(__dirname, 'node_modules/pdfjs-dist');
+            for (const sub of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
+              const from = path.join(src, sub);
+              if (fs.existsSync(from)) fs.cpSync(from, path.join(outDir, 'pdfjs', sub), { recursive: true });
+              else this.warn(`pdfjs-dist/${sub} missing — scanned PDFs will draw blank`);
+            }
+          },
+        },
+        {
           name: 'pj-dev-proxy',
           configureServer(server) {
             server.middlewares.use('/api/proxy', async (req, res, next) => {

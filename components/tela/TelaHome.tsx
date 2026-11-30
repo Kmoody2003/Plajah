@@ -881,6 +881,48 @@ export default function TelaHome({
       {/* ── Main Scroll Stage ──────────────────────────────────────────────── */}
       <main className="mx-auto max-w-[1440px] px-4 sm:px-8 pb-32 font-sans">
 
+        {/* START HERE — the two things everyone comes to Tela for, first and impossible to miss. */}
+        <section aria-label="Start here" className="pt-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <button
+              type="button"
+              onClick={() => onCreate('BLANK')}
+              className="group flex items-center gap-5 min-h-[112px] px-6 sm:px-8 rounded-[22px] text-left text-white shadow-2xl hover:brightness-110 active:scale-[.99] transition-all focus:outline-none focus-visible:ring-4 focus-visible:ring-white/60"
+              style={{ background: 'linear-gradient(135deg, #6B0099 0%, #D40055 60%, #FF8A00 100%)', boxShadow: '0 14px 44px rgba(212,0,85,.42)' }}
+            >
+              <span className="grid place-items-center w-16 h-16 shrink-0 rounded-[18px] bg-white/20 border border-white/30">
+                <FilePlus2 size={34} strokeWidth={2.4} />
+              </span>
+              <span className="min-w-0">
+                <span className="block font-sans font-black text-[clamp(1.5rem,2.6vw,2.15rem)] leading-tight tracking-tight">Start a new document</span>
+                <span className="block mt-1 text-[.95rem] font-semibold text-white/85">A blank page, ready to write, design or sign.</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onImport}
+              className="group flex items-center gap-5 min-h-[112px] px-6 sm:px-8 rounded-[22px] text-left text-white bg-white/[.07] border-2 border-white/30 shadow-2xl hover:bg-white/[.12] hover:border-white/50 active:scale-[.99] transition-all focus:outline-none focus-visible:ring-4 focus-visible:ring-white/60"
+            >
+              <span className="grid place-items-center w-16 h-16 shrink-0 rounded-[18px] bg-white/10 border border-white/25">
+                <Import size={34} strokeWidth={2.4} />
+              </span>
+              <span className="min-w-0">
+                <span className="block font-sans font-black text-[clamp(1.5rem,2.6vw,2.15rem)] leading-tight tracking-tight">Open a document</span>
+                <span className="block mt-1 text-[.95rem] font-semibold text-white/75">PDF, Word, Markdown, spreadsheets, Photoshop or .tela, from your computer.</span>
+              </span>
+            </button>
+          </div>
+          {recent.length > 0 && (
+            <button
+              type="button"
+              onClick={() => document.getElementById('tela-recent-documents')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              className="mt-3 text-[.9rem] font-bold text-white/70 hover:text-white underline underline-offset-4 decoration-white/30 hover:decoration-white"
+            >
+              Or pick up one of your recent documents ↓
+            </button>
+          )}
+        </section>
+
         {/* 1. HERO SECTION: Rotating Expressive Call to Action & Synchronized Live Showcase */}
         <section 
           className={`pt-8 pb-8 transition-all duration-1000 ease-out ${
@@ -1060,7 +1102,7 @@ export default function TelaHome({
         </section>
 
         {/* ── USER'S MOST RECENT DOCUMENTS & CREATIVE ACTIVITY (ELEVATED PROMINENTLY ABOVE ARCHETYPES) ── */}
-        <section className="my-8">
+        <section id="tela-recent-documents" className="my-8 scroll-mt-6">
           <ScrollReveal direction="up" distance={20}>
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div className="flex items-center gap-3">

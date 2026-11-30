@@ -54,6 +54,7 @@ import { auth, fetchUserProfile } from '../../services/backendService';
 import type { TelaClassworkContext, TelaReturnTarget } from './classwork/classworkTypes';
 import { extractDocument, isSupportedImport, escapeHtml, SUPPORTED_IMPORT_ACCEPT } from '../../services/documentImport';
 import { uploadTelaAsset, uploadTelaImage } from '../../services/telaAssets';
+import { putTelaAsset } from '../../services/tela/telaAssetStore';
 import { renderPdfPages } from '../../services/tela/import/pdfPages';
 import { isSheetFile, readSpreadsheet, SHEET_ACCEPT, type ImportedSheet } from '../../services/tela/import/sheetImport';
 import { isCadFileName, CAD_ACCEPT } from '../../services/cad/importer';
@@ -196,6 +197,7 @@ import { TelaPagesSidebar } from './TelaPagesSidebar';
 // reference-embed and the flying menu share one code path with the canvas.
 import { getPresetMeta } from './telaOps';
 import { WorkStatusStrip } from '../plan/WorkStatusStrip';
+import { announceWork } from '../plan/workLauncher';
 import { workStatusApi, reportStage } from '../plan/planClient';
 
 const CHROME_H = 30;
@@ -466,6 +468,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   const [doc, setDoc] = useState<TelaDoc | null>(null);
   const telaWorkApi = useMemo(() => workStatusApi(), []);
   useEffect(() => { if (doc) onDocumentChange?.(doc); }, [doc, onDocumentChange]);
+  useEffect(() => { announceWork('tela', doc?.id ?? null); }, [doc?.id]);   // the Plan companion follows the open doc
   const [showHome, setShowHome] = useState(!initialDocId);
   const [posture, setPosture] = useState<Posture>('STUDIO');
   const [studioDocView, setStudioDocView] = useState<'focus' | 'continuous'>('focus');
@@ -3069,6 +3072,30 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     return pages;
   }
 
+  /** Cloud copies of pictures already showing from this device, one at a time and never awaited by an import.
+   * Signed out or offline it simply waits: the page keeps drawing from this device. When a copy lands, the
+   * document's link points at it so other devices see the page too. */
+  const syncLocalPicturesToCloud = (items: { deviceId: string; objectId: string; file: File }[]) => {
+    if (!items.length) return;
+    void (async () => {
+      for (const it of items) {
+        if (!auth.currentUser || auth.currentUser.isAnonymous) return;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          await new Promise<void>(resolve => window.addEventListener('online', () => resolve(), { once: true }));
+        }
+        try {
+          const up = await uploadTelaImage(it.file);
+          if (up.sessionOnly) return;
+          const dev = docRef.current?.devices[it.deviceId];
+          if (dev?.type !== 'VECTOR' || !dev.objects.some(o => o.id === it.objectId)) continue; // page removed meanwhile
+          dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: it.deviceId, objectId: it.objectId, patch: { sourceImageSrc: up.src } });
+        } catch (err) {
+          console.warn('[tela] cloud copy of an imported page did not upload; it still shows from this device', err);
+        }
+      }
+    })();
+  };
+
   const importPdfAsPages = async (file: File) => {
     setImportError(null);
     setImportBusy(true);
@@ -3084,15 +3111,20 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       let y = last ? last.y + last.h + PAGE_GAP : (cur && cur.frames.length ? Math.max(...cur.frames.map(f => f.y + f.h)) + PAGE_GAP : 0);
       const frames: TelaFrame[] = [];
       const devices: Record<string, TelaDevice> = {};
+      const syncs: { deviceId: string; objectId: string; file: File }[] = [];
       for (const pic of pictures) {
         const label = pictures.length > 1 ? `${base} · p${pic.index + 1}` : base;
-        const up = await uploadTelaImage(new File([pic.png], `${label}.png`, { type: 'image/png' }));
+        // The page is read and drawn on this device and kept here (IndexedDB), so it shows at once, offline
+        // and signed out. Waiting on the cloud round trip first is what left pages blank white.
+        const { assetId: localMediaKey } = await putTelaAsset(pic.png, 'png');
+        const localSrc = URL.createObjectURL(pic.png);
         const { width: w, height: h } = pic;
         // Locked, so writing, signing and marking up on top of the page never drags the page itself.
-        const object: TelaVectorObject = { id: uid('obj'), kind: 'IMAGE', x: 0, y: 0, w, h, fill: 'none', stroke: 'none', strokeWidth: 0, rotation: 0, opacity: 1, sourceImageSrc: up.src, sourceCrop: { x: 0, y: 0, width: w, height: h, sourceWidth: w, sourceHeight: h }, objectLabel: `PDF page ${pic.index + 1}`, semanticRole: 'ARTWORK', locked: true };
+        const object: TelaVectorObject = { id: uid('obj'), kind: 'IMAGE', x: 0, y: 0, w, h, fill: 'none', stroke: 'none', strokeWidth: 0, rotation: 0, opacity: 1, sourceImageSrc: localSrc, localMediaKey, sourceCrop: { x: 0, y: 0, width: w, height: h, sourceWidth: w, sourceHeight: h }, objectLabel: `PDF page ${pic.index + 1}`, semanticRole: 'ARTWORK', locked: true };
         const dev: TelaVectorDevice = { id: uid('dev'), type: 'VECTOR', name: label, width: w, height: h, objects: [object] };
         devices[dev.id] = dev;
         frames.push({ id: uid('frame'), kind: 'PAPER', preset: 'FREE', x: startX, y, w, h, deviceIds: [dev.id], label });
+        syncs.push({ deviceId: dev.id, objectId: object.id, file: new File([pic.png], `${label}.png`, { type: 'image/png' }) });
         y += h + PAGE_GAP;
       }
       if (cur && cur.frames.length > 0 && !showHome) {
@@ -3104,6 +3136,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       }
       setActiveFrameId(frames[0].id);
       requestAnimationFrame(() => fitFrame(frames[0]));
+      syncLocalPicturesToCloud(syncs);
     } catch (e: any) {
       setImportError(e?.message || `Tela could not open ${file.name}.`);
     } finally {
@@ -3360,12 +3393,15 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     try {
       const r = await openSmartObject(assetId, name, p => setDesignImport(s => s && !s.report ? { ...s, ...p } : s));
       if ('imageBlob' in r) {
-        const up = await uploadTelaImage(new File([r.imageBlob], r.name, { type: r.imageBlob.type || 'image/png' }));
-        const image = await new Promise<HTMLImageElement>((resolve, reject) => { const el = new Image(); el.onload = () => resolve(el); el.onerror = reject; el.src = up.src; });
+        // Drawn from this device (no upload round trip, works offline); the cloud copy follows in the background.
+        const { assetId: localMediaKey } = await putTelaAsset(r.imageBlob, 'png');
+        const localSrc = URL.createObjectURL(r.imageBlob);
+        const image = await new Promise<HTMLImageElement>((resolve, reject) => { const el = new Image(); el.onload = () => resolve(el); el.onerror = reject; el.src = localSrc; });
         const w = image.naturalWidth, h = image.naturalHeight;
-        const object: TelaVectorObject = { id: uid('obj'), kind: 'IMAGE', x: 0, y: 0, w, h, fill: 'none', stroke: 'none', strokeWidth: 0, rotation: 0, opacity: 1, sourceImageSrc: up.src, sourceCrop: { x: 0, y: 0, width: w, height: h, sourceWidth: w, sourceHeight: h }, objectLabel: r.name, semanticRole: 'ARTWORK' };
+        const object: TelaVectorObject = { id: uid('obj'), kind: 'IMAGE', x: 0, y: 0, w, h, fill: 'none', stroke: 'none', strokeWidth: 0, rotation: 0, opacity: 1, sourceImageSrc: localSrc, localMediaKey, sourceCrop: { x: 0, y: 0, width: w, height: h, sourceWidth: w, sourceHeight: h }, objectLabel: r.name, semanticRole: 'ARTWORK' };
         const dev: TelaVectorDevice = { id: uid('dev'), type: 'VECTOR', name: r.name, width: w, height: h, objects: [object] };
         addFrame('BOARD', 'FREE', dev, r.name, { size: { w, h } }); setDesignImport(null);
+        syncLocalPicturesToCloud([{ deviceId: dev.id, objectId: object.id, file: new File([r.imageBlob], r.name, { type: r.imageBlob.type || 'image/png' }) }]);
       } else { addImportedDocument(r); setDesignImport({ name, report: r.report }); }
     } catch (error) { setDesignImport({ name, error: error instanceof Error ? error.message : 'The embedded file could not be opened.' }); }
   };

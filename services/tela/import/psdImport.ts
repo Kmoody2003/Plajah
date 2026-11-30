@@ -308,7 +308,7 @@ export async function importPsdDocument(bytes: Uint8Array, o: PsdImportOptions):
         (l as { rawData?: unknown }).rawData = it.ownMask || it.layer.mask ? l.rawData : undefined;
         const job = env.putImage(bm, l.name || 'Layer').then(put => {
           uploaded.set(l, { src: put.src, w: rect.w, h: rect.h, rect });
-          if (it.obj.kind === 'IMAGE') it.obj.sourceImageSrc = put.src;
+          if (it.obj.kind === 'IMAGE') { it.obj.sourceImageSrc = put.src; if (put.localMediaKey) it.obj.localMediaKey = put.localMediaKey; }
           else if (it.obj.kind === 'TEXT' && it.obj.geom?.textPreview) { const p = it.obj.geom.textPreview; p.src = put.src; p.dx = rect.x - it.obj.x; p.dy = rect.y - it.obj.y; p.w = rect.w; p.h = rect.h; p.base = { w: it.obj.w, h: it.obj.h }; }
         });
         pendingUploads.push(job);

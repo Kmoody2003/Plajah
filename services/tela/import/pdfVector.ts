@@ -20,6 +20,7 @@ import { pathBounds } from '../geometry/bezier';
 import { boolean as pathBoolean } from '../geometry/boolean';
 import { ReportBuilder, type ImportEnv, type ImportedDocument, type ImportedPage, type ResolvedFont, type RgbaImage } from './types';
 import type { StudioGroup } from '../studio/model';
+import { pdfAssetOptions } from '../../pdfjsAssets';
 
 type M = number[];
 const mul = (a: M, b: M): M => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
@@ -68,12 +69,12 @@ export interface PdfImportOptions { fileName: string; format: 'ai' | 'pdf'; env:
 
 export async function importPdfDocument(bytes: Uint8Array, o: PdfImportOptions): Promise<ImportedDocument & { emptyPages: boolean }> {
   const { env, pdfjs: P } = o; const OPS = P.OPS; const report = new ReportBuilder();
-  const doc = await P.getDocument({ data: bytes, disableFontFace: true, fontExtraProperties: true, useSystemFonts: false, verbosity: 0, isEvalSupported: false }).promise;
+  const doc = await P.getDocument({ ...pdfAssetOptions(), data: bytes, disableFontFace: true, fontExtraProperties: true, useSystemFonts: false, verbosity: 0, isEvalSupported: false }).promise;
   const ocg = await doc.getOptionalContentConfig();
   const pageCount = Math.min(doc.numPages, o.maxPages ?? 64);
   if (pageCount > 1) report.note(o.format === 'ai' ? 'Artboards' : 'Pages', 'live', 'each is its own page', pageCount);
   const pages: ImportedPage[] = []; const fontNames = new Set<string>(); const pendingText: Array<{ obj: TelaVectorObject; font: string; size: number }> = [];
-  const images = new Map<string, Promise<{ src: string }>>();
+  const images = new Map<string, Promise<{ src: string; localMediaKey?: string }>>();
   let totalOps = 0, totalObjects = 0;
 
   for (let pn = 1; pn <= pageCount; pn++) {
@@ -175,12 +176,12 @@ export async function importPdfDocument(bytes: Uint8Array, o: PdfImportOptions):
       const key = id ? `${id}|${fill || ''}` : null; const m = gs.ctm;
       const w = Math.hypot(m[0], m[1]), h = Math.hypot(m[2], m[3]); if (w < .01 || h < .01) return;
       const rect = pdfImageToRgba(data, fill); if (!rect) { report.note('Images in an unsupported encoding', 'dropped'); return; }
-      let put: Promise<{ src: string }> | undefined = key ? images.get(key) : undefined;
+      let put: Promise<{ src: string; localMediaKey?: string }> | undefined = key ? images.get(key) : undefined;
       if (!put) { put = env.putImage(rect, 'Illustrator image'); if (key) images.set(key, put); }
-      const { src } = await put;
+      const { src, localMediaKey } = await put;
       const cx = m[4] + (m[0] + m[2]) / 2, cy = m[5] + (m[1] + m[3]) / 2;
       const rotation = Math.atan2(m[1], m[0]) * 180 / Math.PI;
-      const obj: TelaVectorObject = { id: oid('aii'), kind: 'IMAGE', x: cx - w / 2, y: cy - h / 2, w, h, fill: 'none', stroke: 'none', strokeWidth: 0, rotation: Math.abs(rotation) < .01 ? 0 : rotation, opacity: gs.fa, sourceImageSrc: src, sourceCrop: { x: 0, y: 0, width: rect.width, height: rect.height, sourceWidth: rect.width, sourceHeight: rect.height }, objectLabel: 'Image', semanticRole: 'ARTWORK', geom: { v: 1, imported: { source: o.format, kind: 'image' }, clip: clipDef() } };
+      const obj: TelaVectorObject = { id: oid('aii'), kind: 'IMAGE', x: cx - w / 2, y: cy - h / 2, w, h, fill: 'none', stroke: 'none', strokeWidth: 0, rotation: Math.abs(rotation) < .01 ? 0 : rotation, opacity: gs.fa, sourceImageSrc: src, ...(localMediaKey ? { localMediaKey } : {}), sourceCrop: { x: 0, y: 0, width: rect.width, height: rect.height, sourceWidth: rect.width, sourceHeight: rect.height }, objectLabel: 'Image', semanticRole: 'ARTWORK', geom: { v: 1, imported: { source: o.format, kind: 'image' }, clip: clipDef() } };
       if (gs.blend) obj.blendMode = gs.blend;
       if (Math.abs(m[0] * m[2] + m[1] * m[3]) > 1e-3 * w * h) report.note('Skewed images', 'approx', 'placed with rotation only');
       stamp(obj); report.note('Images', 'live');

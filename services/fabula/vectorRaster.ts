@@ -1,3 +1,4 @@
+import { pdfAssetOptions } from '../pdfjsAssets';
 // vectorRaster — bring vector artwork into Fabula as crisp, alpha-preserving raster.
 //
 // SVG (fills, gradients, strokes) and Illustrator / PDF art are resolution-independent, but the
@@ -77,7 +78,7 @@ async function rasterizePdf(file: File): Promise<File | null> {
   } catch { /* worker already set / bundler resolved */ }
 
   const data = new Uint8Array(await file.arrayBuffer());
-  const pdf = await pdfjs.getDocument({ data }).promise;
+  const pdf = await pdfjs.getDocument({ ...pdfAssetOptions(), data }).promise;
   const page = await pdf.getPage(1);
   const base = page.getViewport({ scale: 1 });
   const fit = fitTarget(base.width, base.height);

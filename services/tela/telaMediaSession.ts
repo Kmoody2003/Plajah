@@ -63,8 +63,35 @@ export const releaseDocMediaToPublic = (doc: unknown) => release(JSON.stringify(
 /** Everyone in a chat can see the images in a document sent there. */
 export const releaseDocMediaToRoom = (doc: unknown, roomId: string) => release(JSON.stringify(doc), { roomId });
 
+const blobToDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.onerror = reject; r.readAsDataURL(blob); });
+
+/** Pictures kept on this device (imported PDF pages, PSD layers) are written in from that copy, so an export made
+ * offline, signed out, or before the cloud copy finished still carries them. */
+async function inlineLocalMedia<T>(doc: T): Promise<T> {
+  if (!JSON.stringify(doc).includes('"localMediaKey"')) return doc;
+  const { getTelaAssetBlob } = await import('./telaAssetStore');
+  const copy = JSON.parse(JSON.stringify(doc));
+  const cache = new Map<string, string | null>();
+  const visit = async (node: any): Promise<void> => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { for (const n of node) await visit(n); return; }
+    if (typeof node.localMediaKey === 'string' && typeof node.sourceImageSrc === 'string') {
+      if (!cache.has(node.localMediaKey)) {
+        const blob = await getTelaAssetBlob(node.localMediaKey).catch(() => null);
+        cache.set(node.localMediaKey, blob ? await blobToDataUrl(blob) : null);
+      }
+      const data = cache.get(node.localMediaKey);
+      if (data) node.sourceImageSrc = data;
+    }
+    for (const v of Object.values(node)) await visit(v);
+  };
+  await visit(copy);
+  return copy as T;
+}
+
 /** The document with its private media written inline, for a file that leaves the app (an exported HTML page). */
 export async function inlineTelaMedia<T>(doc: T): Promise<T> {
+  doc = await inlineLocalMedia(doc);
   let json = JSON.stringify(doc);
   const urls = [...new Set(json.match(/\/api\/tela-media\/[^"\\\s]+/g) || [])];
   if (!urls.length) return doc;

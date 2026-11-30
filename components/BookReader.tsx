@@ -54,12 +54,15 @@ import BuyPrintEdition from './pod/BuyPrintEdition';
 import { ReactReader, ReactReaderStyle } from 'react-reader';
 import { Rendition, Book as EPubBook } from 'epubjs';
 import { Document, Page, pdfjs } from 'react-pdf';
+import { pdfAssetOptions } from '../services/pdfjsAssets';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
 
 if (pdfjs && pdfjs.GlobalWorkerOptions) {
   pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
 }
+// One stable object: react-pdf reloads the document whenever `options` changes identity.
+const PDF_OPTIONS = pdfAssetOptions();
 
 class ReaderErrorBoundary extends React.Component<
   { resetKey: string; onError: (error: Error) => void; children: React.ReactNode },
@@ -1960,8 +1963,9 @@ const BookReaderInner: React.FC<BookReaderProps> = ({ book, onBack, currentUser,
                 className={`w-full h-full max-w-6xl xl:max-w-7xl rounded-2xl shadow-2xl relative overflow-y-auto no-scrollbar flex flex-col items-center p-3 lg:p-6 ${theme === 'LIGHT' ? 'bg-white' : 'bg-[#1a1a1a]'}`}
               >
                 {proxiedPdfUrl ? (
-                  <Document 
-                    file={proxiedPdfUrl} 
+                  <Document
+                    file={proxiedPdfUrl}
+                    options={PDF_OPTIONS}
                     onLoadSuccess={onDocumentLoadSuccess}
                     onLoadError={(error) => {
                       console.error('PDF load failed:', error);

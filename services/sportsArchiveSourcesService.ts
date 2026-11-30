@@ -1,3 +1,4 @@
+import { pdfAssetOptions } from './pdfjsAssets';
 // Plajah Sports Archive — non-ESPN data repositories, official league APIs,
 // and league PDF document sources.
 //
@@ -382,7 +383,7 @@ export async function extractPdfText(url: string, maxPages = 30): Promise<string
     if (!res.ok) return '';
     const buf = new Uint8Array(await res.arrayBuffer());
     const pdfjs: any = await import('pdfjs-dist/legacy/build/pdf.mjs');
-    const doc = await pdfjs.getDocument({ data: buf, useSystemFonts: true }).promise;
+    const doc = await pdfjs.getDocument({ ...pdfAssetOptions(), data: buf, useSystemFonts: true }).promise;
     const pages = Math.min(doc.numPages, maxPages);
     let text = '';
     for (let p = 1; p <= pages; p++) {

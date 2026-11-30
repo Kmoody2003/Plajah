@@ -23,7 +23,8 @@ export interface TextMetricsLite { width: number; inkLeft: number; inkAscent: nu
 
 export interface ImportEnv {
   /** Store pixels; returns a URL the document can keep. */
-  putImage(image: RgbaImage, name: string): Promise<{ src: string; storagePath?: string; sessionOnly?: boolean }>;
+  /** localMediaKey: this device's copy (telaAssetStore), which the canvas draws first. */
+  putImage(image: RgbaImage, name: string): Promise<{ src: string; storagePath?: string; sessionOnly?: boolean; localMediaKey?: string }>;
   /** Store original bytes (embedded smart objects, the source file). */
   putBlob?(bytes: Uint8Array, name: string, mime?: string): Promise<string>;
   resolveFonts?(names: string[]): Promise<Record<string, ResolvedFont>>;

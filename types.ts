@@ -8270,6 +8270,9 @@ export interface TelaVectorObject {
   assignmentFieldId?: string;
   /** Selectable crop retained for a semantically detected illustration/diagram. */
   sourceImageSrc?: string;
+  /** This device's own copy of the picture (services/tela/telaAssetStore asset id). Drawn first, so it shows offline and
+   * signed out; sourceImageSrc is the synced copy other devices use. */
+  localMediaKey?: string;
   sourceCrop?: { x: number; y: number; width: number; height: number; sourceWidth: number; sourceHeight: number };
   objectLabel?: string;
   // ── Slide-editor (Ambo) extras — all optional, ignored by other Tela surfaces ──

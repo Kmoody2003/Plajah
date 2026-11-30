@@ -37,8 +37,10 @@ export function createPlanApi(opts: { apiBase?: string; getToken: () => Promise<
       headers: { Authorization: `Bearer ${token}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(j.error ?? `HTTP ${r.status}`), { status: r.status });
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw Object.assign(new Error(j?.error ?? `HTTP ${r.status}`), { status: r.status });
+    // A 200 that isn't JSON (a web page from a server without the Plan routes) is not an empty plan.
+    if (!j || typeof j !== 'object') throw Object.assign(new Error('Plan is not available on this server.'), { status: 503 });
     return j as T;
   }
   return {

@@ -14,6 +14,7 @@
 //   • plainText     — a single newline-joined string for the screenplay parser (ScriptWritingStudio)
 
 import type { ScriptElement, ScriptElementType } from '../types';
+import { pdfAssetOptions } from './pdfjsAssets';
 
 export interface ImportedParagraph {
   /** Plain text of the paragraph (entities decoded, runs concatenated). */
@@ -183,7 +184,7 @@ async function extractPdf(file: File): Promise<ImportedParagraph[]> {
   } catch { /* worker already configured by the bundler */ }
 
   const data = new Uint8Array(await file.arrayBuffer());
-  const pdf = await pdfjs.getDocument({ data }).promise;
+  const pdf = await pdfjs.getDocument({ ...pdfAssetOptions(), data }).promise;
   const paras: ImportedParagraph[] = [];
   try {
     for (let p = 1; p <= pdf.numPages; p++) {
@@ -443,7 +444,7 @@ export async function ocrPdfFile(file: File, opts: { maxPages?: number; onProgre
     pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
   } catch { /* worker already configured by the bundler */ }
   const { withOcrWorker } = await import('./worksheetLocalVision');
-  const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const pdf = await pdfjs.getDocument({ ...pdfAssetOptions(), data: new Uint8Array(await file.arrayBuffer()) }).promise;
   const pages: string[] = [];
   try {
     const n = Math.min(pdf.numPages, opts.maxPages ?? 20);

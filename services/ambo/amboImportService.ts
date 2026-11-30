@@ -8,6 +8,7 @@
 
 import { unzipSync, strFromU8 } from 'fflate';
 import { newId, type Show, type Slide, type SlideLayer, type LayerContent } from './showModel';
+import { pdfAssetOptions } from '../pdfjsAssets';
 
 export interface ImportResult {
   success: boolean;
@@ -230,7 +231,7 @@ export async function parsePdfBuffer(buf: ArrayBuffer, filename = 'Document.pdf'
     }
 
     if (pdfjs && pdfjs.getDocument) {
-      const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buf) });
+      const loadingTask = pdfjs.getDocument({ ...pdfAssetOptions(), data: new Uint8Array(buf) });
       const pdf = await loadingTask.promise;
       const numPages = pdf.numPages || 1;
 

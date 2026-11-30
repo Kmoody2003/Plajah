@@ -27,29 +27,34 @@ function withTimeout<T>(promise: Promise<T>, ms: number, msg: string): Promise<T
   });
 }
 
-function blobToObjectUrlResult(blob: Blob): { src: string; storagePath: string; sessionOnly: boolean } {
-  // Store locally in OPFS/IDB in the background so reloads still find assets if available,
-  // while immediately returning a zero-latency blob URL so large PSDs never freeze waiting on Firebase.
-  void putTelaAsset(blob, 'png').catch(() => undefined);
-  return { src: URL.createObjectURL(blob), storagePath: '', sessionOnly: true };
+type PutResult = { src: string; storagePath?: string; sessionOnly?: boolean; localMediaKey?: string };
+
+function blobToObjectUrlResult(blob: Blob, localMediaKey?: string): PutResult {
+  // A zero-latency blob URL so large PSDs never freeze waiting on Firebase; the device copy (localMediaKey) is
+  // what draws after a reload.
+  return { src: URL.createObjectURL(blob), storagePath: '', sessionOnly: true, localMediaKey };
 }
 
-async function putPng(blob: Blob, name: string): Promise<{ src: string; storagePath?: string; sessionOnly?: boolean }> {
+/** Every layer is kept on this device first, so it draws offline and signed out (the canvas prefers
+ * localMediaKey). The cloud copy, when it uploads in time, is the link other devices use. */
+async function putPng(blob: Blob, name: string): Promise<PutResult> {
   const safe = `${name.replace(/[^\w.-]+/g, '_').slice(0, 48) || 'layer'}.png`;
+  const localMediaKey = await putTelaAsset(blob, 'png').then(r => r.assetId, () => undefined);
   const online = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
   if (!online || Date.now() < cloudUploadDegradedUntil) {
-    return blobToObjectUrlResult(blob);
+    return blobToObjectUrlResult(blob, localMediaKey);
   }
   try {
-    return await withTimeout(
+    const up = await withTimeout(
       uploadTelaImage(new File([blob], safe, { type: 'image/png' })),
       UPLOAD_TIMEOUT_MS,
       'Cloud upload timed out',
     );
+    return { ...up, localMediaKey };
   } catch {
     // Circuit breaker: skip waiting 3.5s on every remaining layer when Firebase/Storage is slow or unconfigured.
     cloudUploadDegradedUntil = Date.now() + DEGRADED_COOLDOWN_MS;
-    return blobToObjectUrlResult(blob);
+    return blobToObjectUrlResult(blob, localMediaKey);
   }
 }
 
@@ -169,11 +174,11 @@ function runPsdWorker(buffer: ArrayBuffer, fileName: string, onProgress?: (p: Im
         if (m.type === 'progress') onProgress?.({ stage: m.stage, done: m.done, total: m.total });
         else if (m.type === 'put') {
           const r = await putPng(m.blob, m.name);
-          reply({ src: r.src, storagePath: r.storagePath, sessionOnly: r.sessionOnly });
+          reply({ src: r.src, storagePath: r.storagePath, sessionOnly: r.sessionOnly, localMediaKey: r.localMediaKey });
         } else if (m.type === 'put-raw') {
           const blob = await rawRgbaToBlob(m.width, m.height, new Uint8ClampedArray(m.buffer));
           const r = await putPng(blob, m.name);
-          reply({ src: r.src, storagePath: r.storagePath, sessionOnly: r.sessionOnly });
+          reply({ src: r.src, storagePath: r.storagePath, sessionOnly: r.sessionOnly, localMediaKey: r.localMediaKey });
         } else if (m.type === 'blob') {
           reply((await putTelaAsset(new Blob([m.bytes]), String(m.name).split('.').pop() || 'bin')).assetId);
         } else if (m.type === 'fonts') {

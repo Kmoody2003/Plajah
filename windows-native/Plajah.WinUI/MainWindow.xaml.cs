@@ -3017,6 +3017,62 @@ public sealed partial class MainWindow : Window
         "Content-Length", "Content-Encoding", "Accept-Encoding",
     };
 
+    /// <summary>Apply one Set-Cookie header from a proxied /api response to the WebView's cookie store
+    /// (plajah.com host). Max-Age ≤ 0 or a past Expires deletes it, as a browser would.</summary>
+    private static void StoreProxyCookie(CoreWebView2 core, string header)
+    {
+        try
+        {
+            var parts = header.Split(';');
+            var eq = parts[0].IndexOf('=');
+            if (eq <= 0) return;
+            var name = parts[0][..eq].Trim();
+            var value = parts[0][(eq + 1)..].Trim();
+            string path = "/";
+            bool httpOnly = false, secure = false, remove = false;
+            DateTimeOffset? expires = null;
+            var sameSite = CoreWebView2CookieSameSiteKind.Lax;
+            foreach (var raw in parts.Skip(1))
+            {
+                var p = raw.Trim();
+                var i = p.IndexOf('=');
+                var k = (i < 0 ? p : p[..i]).Trim().ToLowerInvariant();
+                var v = i < 0 ? "" : p[(i + 1)..].Trim();
+                switch (k)
+                {
+                    case "path": if (v.StartsWith('/')) path = v; break;
+                    case "httponly": httpOnly = true; break;
+                    case "secure": secure = true; break;
+                    case "max-age":
+                        if (long.TryParse(v, out var secs)) { if (secs <= 0) remove = true; else expires = DateTimeOffset.UtcNow.AddSeconds(secs); }
+                        break;
+                    case "expires":
+                        if (expires == null && DateTimeOffset.TryParse(v, System.Globalization.CultureInfo.InvariantCulture,
+                                System.Globalization.DateTimeStyles.AssumeUniversal, out var at))
+                        { if (at <= DateTimeOffset.UtcNow) remove = true; else expires = at; }
+                        break;
+                    case "samesite":
+                        sameSite = v.ToLowerInvariant() switch
+                        {
+                            "strict" => CoreWebView2CookieSameSiteKind.Strict,
+                            "none" => CoreWebView2CookieSameSiteKind.None,
+                            _ => CoreWebView2CookieSameSiteKind.Lax,
+                        };
+                        break;
+                }
+            }
+            var cm = core.CookieManager;
+            if (remove) { cm.DeleteCookiesWithDomainAndPath(name, "plajah.com", path); return; }
+            var cookie = cm.CreateCookie(name, value, "plajah.com", path);
+            cookie.IsHttpOnly = httpOnly;
+            cookie.IsSecure = secure;
+            cookie.SameSite = sameSite;
+            if (expires is { } e) cookie.Expires = e.ToUnixTimeSeconds();
+            cm.AddOrUpdateCookie(cookie);
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[ApiProxy] Set-Cookie: {ex.Message}"); }
+    }
+
     /// <summary>Send a page's /api request to the live server (outside the WebView, so the virtual-host mapping
     /// doesn't swallow it) and hand the answer back. Runs on the UI thread's context — WebView2 objects require it.</summary>
     private async System.Threading.Tasks.Task ProxyApiRequestAsync(
@@ -3033,6 +3089,19 @@ public sealed partial class MainWindow : Window
                 if (h.Key.StartsWith("Content-", StringComparison.OrdinalIgnoreCase)) { contentHeaders.Add(h); continue; }
                 msg.Headers.TryAddWithoutValidation(h.Key, h.Value);
             }
+            // WebView2 hands WebResourceRequested the headers BEFORE its network stack adds cookies, so the page's
+            // HttpOnly cookies (the __session that lets an <img> load /api/tela-media) never reached the server:
+            // imported PDF pages and private images drew as blank white. Attach them from the WebView's own store.
+            if (!msg.Headers.Contains("Cookie"))
+            {
+                try
+                {
+                    var jar = await core.CookieManager.GetCookiesAsync(uri.GetLeftPart(UriPartial.Path));
+                    if (jar.Count > 0)
+                        msg.Headers.TryAddWithoutValidation("Cookie", string.Join("; ", jar.Select(c => $"{c.Name}={c.Value}")));
+                }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[ApiProxy] cookies in: {ex.Message}"); }
+            }
             if (req.Content != null && !req.Method.Equals("GET", StringComparison.OrdinalIgnoreCase)
                 && !req.Method.Equals("HEAD", StringComparison.OrdinalIgnoreCase))
             {
@@ -3044,6 +3113,9 @@ public sealed partial class MainWindow : Window
             }
 
             using var res = await s_apiProxy.SendAsync(msg, System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
+            // A Set-Cookie on a response we build ourselves is not reliably stored by WebView2, so store it explicitly.
+            if (res.Headers.TryGetValues("Set-Cookie", out var setCookies))
+                foreach (var sc in setCookies) StoreProxyCookie(core, sc);
             // Buffered: CreateWebResourceResponse needs a seekable stream. Streaming endpoints still work, the
             // chunks just arrive together when the server finishes.
             var buf = new MemoryStream();

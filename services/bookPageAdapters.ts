@@ -1,6 +1,7 @@
 import { unzipSync, strFromU8 } from 'fflate';
 import { pdfjs } from 'react-pdf';
 import type { ParsedChapter } from './bookContentService';
+import { pdfAssetOptions } from './pdfjsAssets';
 import {
   itemsToLines, orderColumns, stripRunningHeads, linesToParas, paginateFlow, figureAfterIndex, looksTextless,
   type FlowBlock, type PageData, type PageFigure, type PdfLine, type PdfTextItem,
@@ -177,7 +178,7 @@ const canvasToUrl = (c: HTMLCanvasElement, urls: string[], quality = 0.86): Prom
   new Promise((res, rej) => c.toBlob(b => { if (!b) return rej(new Error('canvas export failed')); const u = URL.createObjectURL(b); urls.push(u); res(u); }, 'image/jpeg', quality));
 
 export async function adaptPdf(buf: ArrayBuffer, opts: { onProgress?: (done: number, total: number) => void } = {}): Promise<FolioDoc> {
-  const pdf: any = await (pdfjs as any).getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
+  const pdf: any = await (pdfjs as any).getDocument({ ...pdfAssetOptions(), data: new Uint8Array(buf.slice(0)) }).promise;
   const n: number = pdf.numPages;
   const allLines: PdfLine[][] = []; const hasImage: boolean[] = []; let pageH = 792;
   for (let p = 1; p <= n; p++) {

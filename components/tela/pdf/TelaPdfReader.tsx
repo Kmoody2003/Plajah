@@ -21,6 +21,7 @@ import {
   type FillProfile, type PdfField, type PlanRow, type SearchHit, type TextRun, type ProfileKey,
 } from '../../../services/tela/pdf/smartFill';
 import { writePdf, type Markup, type Rect } from '../../../services/tela/pdf/pdfWrite';
+import { pdfAssetOptions } from '../../../services/pdfjsAssets';
 
 export interface PdfSource { name: string; bytes?: Uint8Array; url?: string }
 
@@ -366,7 +367,7 @@ export default function TelaPdfReader({ source, onClose, onSaveToTela, saveLabel
     (async () => {
       try {
         const P = await loadPdfjs(); if (!live) return; setPdfjs(P);
-        task = P.getDocument({ data: bytes.slice(), password: password || undefined, isEvalSupported: false, enableXfa: false });
+        task = P.getDocument({ ...pdfAssetOptions(), data: bytes.slice(), password: password || undefined, isEvalSupported: false, enableXfa: false });
         const doc = await task.promise; if (!live) { doc.destroy(); return; }
         setNeedPassword(null);
         const first = await doc.getPage(1); const vp = first.getViewport({ scale: 1 }); setBaseSize({ w: vp.width, h: vp.height });

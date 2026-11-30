@@ -119,6 +119,9 @@ export async function getTelaAssetUrl(assetId: string): Promise<string | null> {
   return url;
 }
 
+/** The object URL already made this session, without waiting (print renders need it on the first frame). */
+export const peekTelaAssetUrl = (assetId: string): string | null => urlCache.get(assetId) ?? null;
+
 export async function hasTelaAsset(assetId: string): Promise<boolean> { return !!(await getTelaAssetBlob(assetId)); }
 
 export async function deleteTelaAsset(assetId: string): Promise<void> {
