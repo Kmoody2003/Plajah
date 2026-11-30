@@ -22,7 +22,7 @@
 // Mounted in server.ts at /api/drive; OFF until DRIVE_ENABLED=1 (503 drive_off):
 //   app.use('/api/drive', express.json({ limit: '64kb' }), driveRouter)
 // Uses the same B2 env as routes/objectStore.ts (OBJECT_STORE_*). Server-only Firestore docs:
-//   driveAccounts/{uid}  { plan?, addOnSkus[] }       orgDrive/{orgId}  { plan?, poolSkus[], extraTb?, departmentCaps, memberCaps }
+//   driveAccounts/{uid}  { plan?, addOnSkus[] }       orgDrive/{orgId}  { plan?, extraLocations?, poolSkus[], extraTb?, departmentCaps, memberCaps }
 //   driveUsage/{u_uid|o_orgId}   driveUploads/{id}   driveFiles/{fileId}
 // These need deny-all client rules (server writes only) before the route is mounted.
 
@@ -118,7 +118,7 @@ const live: DriveRouteDeps = {
   personal: livePersonal,
   orgPool: async orgId => {
     const d = await fsGet(`orgDrive/${orgId}`);
-    return d ? { plan: d.plan, poolSkus: d.poolSkus || [], extraTb: d.extraTb || 0, departmentCaps: d.departmentCaps || {}, memberCaps: d.memberCaps || {} } : null;
+    return d ? { plan: d.plan, extraLocations: Number(d.extraLocations) || 0, poolSkus: d.poolSkus || [], extraTb: d.extraTb || 0, departmentCaps: d.departmentCaps || {}, memberCaps: d.memberCaps || {} } : null;
   },
   orgAccess: liveOrgAccess,
   inDepartment: liveInDepartment,

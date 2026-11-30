@@ -10,7 +10,7 @@
 //   • org admins split a pool with caps per department and per member. Caps are limits, not
 //     reservations, so they may add up to more than the pool (warned, not refused).
 
-import { B2_OBJECT_MAX, INCLUDED_BYTES, MAX_FILE_BYTES, addOnBySku, POOL_EXTRA_TB_USD, TiB, type DrivePlan } from './plans';
+import { B2_OBJECT_MAX, INCLUDED_BYTES, MAX_FILE_BYTES, ORG_LOCATION_BYTES, addOnBySku, POOL_EXTRA_TB_USD, TiB, type DrivePlan } from './plans';
 
 export const WARN_AT = 0.9;
 export const GRACE_DAYS = 14;
@@ -33,6 +33,8 @@ export interface OrgPool {
   poolSkus: string[];
   /** Extra TB beyond the largest pool SKU, billed at POOL_EXTRA_TB_USD each. */
   extraTb?: number;
+  /** Org plan only: locations beyond the first, each adding ORG_LOCATION_BYTES. */
+  extraLocations?: number;
   departmentCaps: Record<string, number>;
   memberCaps: Record<string, number>;
 }
@@ -43,7 +45,8 @@ export function orgPoolBytes(o: OrgPool): number {
     const add = addOnBySku(s);
     return t + (add?.scope === 'org' ? add.bytes : 0);
   }, 0);
-  return base + skus + Math.max(0, Math.floor(o.extraTb ?? 0)) * TiB;
+  const locations = o.plan === 'org' ? Math.max(0, Math.floor(o.extraLocations ?? 0)) * ORG_LOCATION_BYTES : 0;
+  return base + skus + locations + Math.max(0, Math.floor(o.extraTb ?? 0)) * TiB;
 }
 
 export const orgExtraCostUsd = (o: OrgPool) => Math.max(0, Math.floor(o.extraTb ?? 0)) * POOL_EXTRA_TB_USD;

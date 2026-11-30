@@ -226,16 +226,18 @@ export const readWindowsZipContents = (path: string) =>
     error?: string;
   }>('FILES_LIST_ZIP', 'FILES_LIST_ZIP_RESULT', { path });
 
+/** Download straight to disk; big files use parallel ranged connections. Pass progressId for live bytes. */
 export const downloadUrlToWindowsLocal = (
   url: string,
   targetPath: string,
   headers?: Record<string, string>,
+  progressId?: string,
 ) =>
-  fileOp<{ success: boolean; path?: string; size?: number; error?: string }>(
+  fileOp<{ success: boolean; path?: string; size?: number; error?: string; cancelled?: boolean }>(
     'FILES_DOWNLOAD_TO_LOCAL',
     'FILES_DOWNLOAD_TO_LOCAL_RESULT',
-    { url, targetPath, headers },
-    300_000,
+    { url, targetPath, headers, progressId },
+    24 * 3600_000,
   );
 
 export const uploadWindowsFileToSignedUrl = (
@@ -290,6 +292,8 @@ export async function invokeWindowsConnectorOp(
     newName?: string;
     localPath?: string;
     secret?: string | null;
+    /** Live byte progress for downloads/uploads (see onWindowsTransferProgress). */
+    progressId?: string;
   } = {},
 ): Promise<{
   success: boolean;
@@ -305,7 +309,8 @@ export async function invokeWindowsConnectorOp(
       op,
       ...params,
     },
-    120_000,
+    // Transfers can run for hours on a big file; listings and renames still answer fast.
+    op === 'download_to_local' || op === 'upload_from_local' ? 24 * 3600_000 : 120_000,
   );
 }
 
@@ -404,3 +409,29 @@ export function resolveDroppedFilePaths(files: File[]): Promise<string[]> {
     }
   });
 }
+
+// ── Fast transfers: disk ⇄ network in the app, live progress, cancel ─────────────────────────────
+
+let progressSeq = 0;
+export const newTransferProgressId = () => `xfer_${Date.now().toString(36)}_${(++progressSeq).toString(36)}`;
+
+/** Bytes moved so far for one native transfer (downloads, uploads, server copies). */
+export function onWindowsTransferProgress(progressId: string, cb: (done: number, total: number) => void): () => void {
+  return onNativeMessage((msg: any) => {
+    if (msg?.type === 'FILES_TRANSFER_PROGRESS' && msg.progressId === progressId) cb(Number(msg.done) || 0, Number(msg.total) || 0);
+  });
+}
+
+export const cancelWindowsTransfer = (progressId: string) =>
+  fileOp<{ success: boolean }>('FILES_TRANSFER_CANCEL', 'FILES_TRANSFER_CANCEL_RESULT', { progressId }).catch(() => ({ success: false }));
+
+/** PUT bytes [offset, offset+length) of a file on disk to a signed URL — one part of a multipart upload. */
+export const uploadWindowsFileRange = (
+  localPath: string, url: string, offset: number, length: number, headers?: Record<string, string>, progressId?: string,
+) =>
+  fileOp<{ success: boolean; status?: number; etag?: string; error?: string; cancelled?: boolean }>(
+    'FILES_UPLOAD_RANGE',
+    'FILES_UPLOAD_RANGE_RESULT',
+    { localPath, url, offset, length, headers, progressId },
+    6 * 3600_000,
+  );

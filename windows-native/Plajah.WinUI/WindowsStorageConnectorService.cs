@@ -26,6 +26,9 @@ namespace Plajah.WinUI;
 internal sealed class WindowsStorageConnectorService
 {
     private const string VaultResourcePrefix = "PlajahConnector:";
+
+    /// <summary>Byte progress for the transfer this op belongs to (flows into Task.Run with the op).</summary>
+    private static readonly System.Threading.AsyncLocal<FastTransferService.Progress?> CurrentProgress = new();
     private static readonly HttpClient DavClient = new() { Timeout = TimeSpan.FromSeconds(45) };
 
     public object ReadDefaultFileZillaXml()
@@ -116,8 +119,14 @@ internal sealed class WindowsStorageConnectorService
         string remotePath,
         string? newName,
         string? localPath,
-        string? secretOverride)
+        string? secretOverride,
+        string? progressId = null)
     {
+        CurrentProgress.Value = progressId != null && op is "download_to_local" or "upload_from_local"
+            ? new FastTransferService.Progress(progressId, 0)
+            : null;
+        if (CurrentProgress.Value != null && op == "upload_from_local" && File.Exists(localPath))
+            CurrentProgress.Value.Total = new FileInfo(localPath!).Length;
         var id = location.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
         var proto = (location.TryGetProperty("protocol", out var pEl) ? pEl.GetString() : "ftp")?.ToLowerInvariant() ?? "ftp";
         if (proto == "ftp-insecure") proto = "ftp";
@@ -233,14 +242,14 @@ internal sealed class WindowsStorageConnectorService
             {
                 var dir = Path.GetDirectoryName(localPath);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                File.Copy(unc, localPath, overwrite: true);
+                CopyFileWithProgress(unc, localPath);
                 return new { success = true, localPath };
             }
             if (op == "upload_from_local" && !string.IsNullOrWhiteSpace(localPath) && File.Exists(localPath))
             {
                 var dir = Path.GetDirectoryName(unc);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                File.Copy(localPath, unc, overwrite: true);
+                CopyFileWithProgress(localPath, unc);
                 return new { success = true };
             }
             return new { success = false, error = $"Unsupported SMB op: {op}" };
@@ -267,13 +276,14 @@ internal sealed class WindowsStorageConnectorService
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             await using var rs = await dlRes.Content.ReadAsStreamAsync();
             await using var fs = new FileStream(localPath, FileMode.Create, FileAccess.Write, FileShare.None);
-            await rs.CopyToAsync(fs);
+            if (CurrentProgress.Value is { } dp && dlRes.Content.Headers.ContentLength is long dl) dp.Total = dl;
+            await FastTransferService.CopyAsync(rs, fs, CurrentProgress.Value, default);
             return new { success = true, localPath };
         }
         if (op == "upload_from_local" && !string.IsNullOrWhiteSpace(localPath) && File.Exists(localPath))
         {
             await using var fs = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var upReq = new HttpRequestMessage(HttpMethod.Put, fullUrl) { Content = new StreamContent(fs) };
+            using var upReq = new HttpRequestMessage(HttpMethod.Put, fullUrl) { Content = new StreamContent(new ProgressReadStream(fs, CurrentProgress.Value), 1 << 20) };
             if (!string.IsNullOrEmpty(user) || !string.IsNullOrEmpty(secret))
                 upReq.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:{secret ?? ""}")));
             using var upRes = await DavClient.SendAsync(upReq);
@@ -580,7 +590,7 @@ internal sealed class WindowsStorageConnectorService
                 using (dataStream)
                 using (var fs = new FileStream(localPath, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
-                    dataStream.CopyTo(fs);
+                    FastTransferService.Copy(dataStream, fs, CurrentProgress.Value);
                 }
                 ReadFtpReply(reader);
                 return new { success = true, localPath };
@@ -602,7 +612,7 @@ internal sealed class WindowsStorageConnectorService
                 using (dataStream)
                 using (var fs = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 {
-                    fs.CopyTo(dataStream);
+                    FastTransferService.Copy(fs, dataStream, CurrentProgress.Value);
                 }
                 ReadFtpReply(reader);
                 return new { success = true };
@@ -658,21 +668,34 @@ internal sealed class WindowsStorageConnectorService
 
         if (op == "download_to_local" && !string.IsNullOrWhiteSpace(localPath))
         {
-            req.Method = WebRequestMethods.Ftp.DownloadFile;
-            using var dlRes = (FtpWebResponse)req.GetResponse();
             var dir = Path.GetDirectoryName(localPath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            long size = -1;
+            try
+            {
+                var sizeReq = NewFtpRequest(uri, useSsl, usePassive, user, secret, WebRequestMethods.Ftp.GetFileSize);
+                using var sr = (FtpWebResponse)sizeReq.GetResponse();
+                size = sr.ContentLength;
+            }
+            catch { /* SIZE not supported: plain download */ }
+            if (CurrentProgress.Value is { } fp && size > 0) fp.Total = size;
+            // Big files: several connections each fetch a slice (REST offset) — much faster on long-distance links.
+            if (size >= SegmentedFtpFromBytes && TrySegmentedFtpDownload(uri, useSsl, usePassive, user, secret, size, localPath!))
+                return new { success = true, localPath, segmented = true };
+            req.Method = WebRequestMethods.Ftp.DownloadFile;
+            using var dlRes = (FtpWebResponse)req.GetResponse();
             using var rs = dlRes.GetResponseStream() ?? Stream.Null;
-            using var fs = new FileStream(localPath, FileMode.Create, FileAccess.Write, FileShare.None);
-            rs.CopyTo(fs);
+            using var fs = new FileStream(localPath!, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+            FastTransferService.Copy(rs, fs, CurrentProgress.Value);
             return new { success = true, localPath };
         }
         if (op == "upload_from_local" && !string.IsNullOrWhiteSpace(localPath) && File.Exists(localPath))
         {
             req.Method = WebRequestMethods.Ftp.UploadFile;
-            using var fs = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var fs = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20);
+            req.ContentLength = fs.Length;
             using var reqStream = req.GetRequestStream();
-            fs.CopyTo(reqStream);
+            FastTransferService.Copy(fs, reqStream, CurrentProgress.Value);
             reqStream.Close();
             using var _ = (FtpWebResponse)req.GetResponse();
             return new { success = true };
@@ -876,4 +899,130 @@ internal sealed class WindowsStorageConnectorService
         if (op == "download_to_local") return File.Exists(localPath) ? (object)new { success = true, localPath } : new { success = false, error = stderr.Trim() is { Length: > 0 } e1 ? e1 : "SFTP download failed" };
         return proc.ExitCode == 0 ? (object)new { success = true } : new { success = false, error = stderr.Trim() is { Length: > 0 } e2 ? e2 : "SFTP command failed" };
     }
+
+    private const long SegmentedFtpFromBytes = 48L * 1024 * 1024;
+    private const int FtpSegments = 4;
+
+    private static void CopyFileWithProgress(string from, string to)
+    {
+        var dir = Path.GetDirectoryName(to);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        using var src = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20, FileOptions.SequentialScan);
+        if (CurrentProgress.Value is { } p) p.Total = src.Length;
+        using var dst = new FileStream(to, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+        FastTransferService.Copy(src, dst, CurrentProgress.Value);
+    }
+
+    /// <summary>Reports bytes as HttpClient pulls an upload body.</summary>
+    private sealed class ProgressReadStream : Stream
+    {
+        private readonly Stream _inner;
+        private readonly FastTransferService.Progress? _p;
+        public ProgressReadStream(Stream inner, FastTransferService.Progress? p) { _inner = inner; _p = p; }
+        public override bool CanRead => true;
+        public override bool CanSeek => _inner.CanSeek;
+        public override bool CanWrite => false;
+        public override long Length => _inner.Length;
+        public override long Position { get => _inner.Position; set => _inner.Position = value; }
+        public override int Read(byte[] b, int o, int c) { var n = _inner.Read(b, o, c); _p?.Add(n); return n; }
+        public override async ValueTask<int> ReadAsync(Memory<byte> b, System.Threading.CancellationToken ct = default)
+        { var n = await _inner.ReadAsync(b, ct).ConfigureAwait(false); _p?.Add(n); return n; }
+        public override void Flush() { }
+        public override long Seek(long o, SeekOrigin so) => _inner.Seek(o, so);
+        public override void SetLength(long v) => throw new NotSupportedException();
+        public override void Write(byte[] b, int o, int c) => throw new NotSupportedException();
+    }
+
+#pragma warning disable SYSLIB0014
+    private static FtpWebRequest NewFtpRequest(string uri, bool useSsl, bool usePassive, string user, string? secret, string method)
+    {
+        var r = (FtpWebRequest)WebRequest.Create(uri);
+        r.Method = method;
+        r.EnableSsl = useSsl;
+        r.UsePassive = usePassive;
+        r.UseBinary = true;
+        r.KeepAlive = false;
+        r.Timeout = 30_000;
+        r.ReadWriteTimeout = 10 * 60_000;
+        r.Credentials = new NetworkCredential(string.IsNullOrEmpty(user) ? "anonymous" : user, secret ?? string.Empty);
+        return r;
+    }
+
+    /// <summary>
+    /// Download one file over several FTP connections at once, each starting at its own offset (REST) and
+    /// writing its slice in place. Servers that cap connections per login just get fewer workers; if none
+    /// can connect, returns false and the caller does a normal single-connection download.
+    /// </summary>
+    private static bool TrySegmentedFtpDownload(string uri, bool useSsl, bool usePassive, string user, string? secret, long size, string localPath)
+    {
+        var part = localPath + ".plajahpart";
+        var progress = CurrentProgress.Value;
+        try
+        {
+            using (var pre = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.ReadWrite)) pre.SetLength(size);
+            using var handle = File.OpenHandle(part, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+            var segLen = (size + FtpSegments - 1) / FtpSegments;
+            var queue = new System.Collections.Concurrent.ConcurrentQueue<(long start, long len)>();
+            for (long s0 = 0; s0 < size; s0 += segLen) queue.Enqueue((s0, Math.Min(segLen, size - s0)));
+            var failed = 0;
+            var connected = 0;
+
+            void Worker()
+            {
+                var buf = new byte[1 << 20];
+                while (queue.TryDequeue(out var seg))
+                {
+                    long got = 0;
+                    FtpWebRequest? r = null;
+                    try
+                    {
+                        r = NewFtpRequest(uri, useSsl, usePassive, user, secret, WebRequestMethods.Ftp.DownloadFile);
+                        r.ContentOffset = seg.start;
+                        using var res = (FtpWebResponse)r.GetResponse();
+                        System.Threading.Interlocked.Increment(ref connected);
+                        using var rs = res.GetResponseStream();
+                        while (got < seg.len)
+                        {
+                            var n = rs.Read(buf, 0, (int)Math.Min(buf.Length, seg.len - got));
+                            if (n <= 0) break;
+                            RandomAccess.Write(handle, buf.AsSpan(0, n), seg.start + got);
+                            got += n;
+                            progress?.Add(n);
+                        }
+                        // Stop the server sending the rest of the file past this slice.
+                        try { r.Abort(); } catch { }
+                        if (got < seg.len) throw new IOException("Connection closed early");
+                    }
+                    catch
+                    {
+                        try { r?.Abort(); } catch { }
+                        progress?.Reset(got);
+                        queue.Enqueue((seg.start, seg.len)); // someone else (or the fallback) takes it
+                        System.Threading.Interlocked.Increment(ref failed);
+                        return; // this connection is refused or broken: stop using it
+                    }
+                }
+            }
+
+            var workers = Enumerable.Range(0, FtpSegments).Select(_ => Task.Run(Worker)).ToArray();
+            Task.WaitAll(workers);
+            if (!queue.IsEmpty)
+            {
+                // Some slices left (server allows fewer connections): finish them one at a time.
+                if (connected == 0) { handle.Dispose(); File.Delete(part); progress?.Reset(progress.Done); return false; }
+                Worker();
+                if (!queue.IsEmpty) throw new IOException("Server kept dropping the download");
+            }
+            handle.Dispose();
+            File.Move(part, localPath, overwrite: true);
+            return true;
+        }
+        catch
+        {
+            try { if (File.Exists(part)) File.Delete(part); } catch { }
+            if (progress != null) progress.Reset(progress.Done);
+            return false;
+        }
+    }
+#pragma warning restore SYSLIB0014
 }

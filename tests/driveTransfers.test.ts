@@ -238,13 +238,34 @@ test('allowance: free senders stop at 100 GB a month; each download charges the 
   assert.equal(a.limitBytes, 100 * GB);
 });
 
-test('allowance: paid plans are tracked but never blocked and carry no ads; staff are unlimited', async () => {
+test('allowance: paid plans get an ad-free pool, then an ad-supported overflow, then a hard stop; staff are unlimited', async () => {
   const { deps, storedSizes } = makeFakeDeps();
   const begun = await readySend(deps, storedSizes, 'u_glow', [{ name: 'a.mp4', size: 3_000_000 }]);
-  await deps.store.set(`driveSendUsage/u_glow_${monthKey(deps.now())}`, { bytes: 5 * 1024 * GB, emails: 0 });
+  const usageKey = `driveSendUsage/u_glow_${monthKey(deps.now())}`;
+
+  // Inside the 25 GB pool: no ad.
   const dl = await inspectTransferPublic(begun.transferId, { countDownload: true }, deps);
   assert.ok(dl.files[0].downloadUrl);
   assert.equal(dl.adSupported, false);
+  const a = await sendAllowance('u_glow', deps);
+  assert.equal(a.limitBytes, 25 * GB);
+  assert.equal(a.overflowBytes, 100 * GB);
+  assert.equal(a.ceilingBytes, 125 * GB);
+  assert.equal(a.hard, true);
+
+  // Pool used: downloads still work, with an ad on the page.
+  await deps.store.set(usageKey, { bytes: 30 * GB, emails: 0 });
+  const over = await inspectTransferPublic(begun.transferId, { countDownload: true }, deps);
+  assert.ok(over.files[0].downloadUrl);
+  assert.equal(over.adSupported, true);
+  assert.equal((await sendAllowance('u_glow', deps)).adSupported, true);
+
+  // Past pool + overflow: stopped.
+  await deps.store.set(usageKey, { bytes: 125 * GB - 1_000_000, emails: 0 });
+  await assert.rejects(
+    () => inspectTransferPublic(begun.transferId, { countDownload: true }, deps),
+    (e: any) => e.code === 'allowance_reached' && e.status === 402,
+  );
 
   const staffDeps = { ...deps, isStaff: async (uid: string) => uid === 'u_admin' };
   const s2 = await readySend(staffDeps, storedSizes, 'u_admin', [{ name: 'a.mp4', size: 3_000_000 }]);

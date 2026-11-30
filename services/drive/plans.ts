@@ -8,7 +8,7 @@
 export const GiB = 1024 ** 3;
 export const TiB = 1024 * GiB;
 
-export type DrivePlan = 'free' | 'spark' | 'glow' | 'nova' | 'all_access' | 'studio_max' | 'studio_team' | 'production_house';
+export type DrivePlan = 'free' | 'spark' | 'glow' | 'nova' | 'all_access' | 'studio_max' | 'studio_team' | 'production_house' | 'org';
 
 /** Storage included with the plan (team plans: one shared pool). */
 export const INCLUDED_BYTES: Record<DrivePlan, number> = {
@@ -20,7 +20,12 @@ export const INCLUDED_BYTES: Record<DrivePlan, number> = {
   studio_max: 1 * TiB,
   studio_team: 3 * TiB,
   production_house: 10 * TiB,
+  /** Org & business plan ($97/mo, owner 2026-11-28): one pool for the whole org. */
+  org: 1 * TiB,
 };
+
+/** Each extra location on the org plan (+$27/mo, Business +$29) adds this to the org pool. Owner 2026-11-30: 500 GB. */
+export const ORG_LOCATION_BYTES = 500 * GiB;
 
 /** Largest single file a plan may upload (B2 allows 10 TB per object via multipart). Owner 2026-11-29: raised. */
 export const MAX_FILE_BYTES: Record<DrivePlan, number> = {
@@ -32,6 +37,7 @@ export const MAX_FILE_BYTES: Record<DrivePlan, number> = {
   studio_max: 2 * TiB,
   studio_team: 2 * TiB,
   production_house: 5 * TiB,
+  org: 1 * TiB,
 };
 
 /** B2's ceiling for one object. Plajah staff skip plan limits, but nothing can pass this. */
@@ -40,18 +46,20 @@ export const B2_OBJECT_MAX = 10 * TiB;
 export interface AddOn { sku: string; bytes: number; priceUsd: number; scope: 'personal' | 'org' }
 
 export const ADD_ONS: AddOn[] = [
-  { sku: 'drive_250g', bytes: 250 * GiB, priceUsd: 2.99, scope: 'personal' },
-  { sku: 'drive_1t', bytes: 1 * TiB, priceUsd: 7.99, scope: 'personal' },
-  { sku: 'drive_2t', bytes: 2 * TiB, priceUsd: 13.99, scope: 'personal' },
-  { sku: 'drive_5t', bytes: 5 * TiB, priceUsd: 34.99, scope: 'personal' },
-  { sku: 'pool_1t', bytes: 1 * TiB, priceUsd: 9.99, scope: 'org' },
-  { sku: 'pool_5t', bytes: 5 * TiB, priceUsd: 39.99, scope: 'org' },
-  { sku: 'pool_10t', bytes: 10 * TiB, priceUsd: 69.99, scope: 'org' },
-  { sku: 'pool_25t', bytes: 25 * TiB, priceUsd: 149.99, scope: 'org' },
+  // Owner 2026-11-30: priced so a full add-on still keeps ≥20% (the old $7–8/TB lost money when full).
+  // Stripe prices for these live in services/payments/planCatalog.ts.
+  { sku: 'drive_250g', bytes: 250 * GiB, priceUsd: 3.49, scope: 'personal' },
+  { sku: 'drive_1t', bytes: 1 * TiB, priceUsd: 12.99, scope: 'personal' },
+  { sku: 'drive_2t', bytes: 2 * TiB, priceUsd: 24.99, scope: 'personal' },
+  { sku: 'drive_5t', bytes: 5 * TiB, priceUsd: 61.99, scope: 'personal' },
+  { sku: 'pool_1t', bytes: 1 * TiB, priceUsd: 12.99, scope: 'org' },
+  { sku: 'pool_5t', bytes: 5 * TiB, priceUsd: 61.99, scope: 'org' },
+  { sku: 'pool_10t', bytes: 10 * TiB, priceUsd: 121.99, scope: 'org' },
+  { sku: 'pool_25t', bytes: 25 * TiB, priceUsd: 309.99, scope: 'org' },
 ];
 
 /** Org pools past 25 TB: per extra TB per month. */
-export const POOL_EXTRA_TB_USD = 6.5;
+export const POOL_EXTRA_TB_USD = 12.5;
 
 export const addOnBySku = (sku: string) => ADD_ONS.find(a => a.sku === sku);
 

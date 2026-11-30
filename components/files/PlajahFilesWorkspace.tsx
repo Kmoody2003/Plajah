@@ -126,7 +126,7 @@ import { ConnectedLocationModal } from './ConnectedLocationModal';
 import { SyncFoldersPanel } from './SyncFoldersPanel';
 import { FileCommander } from './FileCommander';
 import { endFilesDrag, peekFilesDrag, readOsDrop, startFilesDrag, takeFilesDrag } from './filesDrag';
-import { createAdapter, previewItemFor, sourceDir, sourceLabel, transferTempDir, withRemotePreview, type PaneSource } from '../../services/files/fileSources';
+import { createAdapter, previewItemFor, sourceDir, sourceLabel, transferTempDir, uploadLocalFileToDrive, withRemotePreview, type PaneSource } from '../../services/files/fileSources';
 import { removeEntries, runTransfer, type TransferMode } from '../../services/files/transferEngine';
 
 type SidebarSection =
@@ -855,6 +855,7 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
         mode,
         conflict: (() => { try { return (localStorage.getItem('plajah:files-conflict') as any) || 'keepBoth'; } catch { return 'keepBoth'; } })(),
         getTempDir: transferTempDir,
+        parallelFiles: 4,
         onProgress: pr => {
           const pct = pr.bytesTotal > 0 ? ` ${Math.round((pr.bytesDone / pr.bytesTotal) * 100)}%` : '';
           setTransferToast(`${verb} ${pr.current || ''} (${Math.min(pr.filesDone + 1, Math.max(pr.filesTotal, 1))}/${Math.max(pr.filesTotal, 1)})${pct} → ${dstA.label}`);
@@ -980,13 +981,16 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
       const it = items[i];
       flash(`Uploading (${i + 1}/${items.length}): ${it.name}…`);
       try {
-        const file = await readStageItemAsFile(it);
-        const ctrl = new AbortController();
-        await driveApi.upload({ kind: 'u' }, file, null, pct => {
-          if (file.size > 0) {
-            flash(`Uploading ${it.name}: ${Math.min(100, Math.round((pct / file.size) * 100))}%`);
-          }
-        }, ctrl.signal);
+        const pct = (sent: number, total: number) => {
+          if (total > 0) setTransferToast(`Uploading ${it.name}: ${Math.min(100, Math.round((sent / total) * 100))}%`);
+        };
+        if (isWindowsApp() && it.fullPath) {
+          // Straight from disk in parallel parts (no loading the whole file into the page).
+          await uploadLocalFileToDrive(driveApi, { kind: 'u' }, it.fullPath, it.name, null, n => pct(n, it.size || 0), undefined, it.size);
+        } else {
+          const file = await readStageItemAsFile(it);
+          await driveApi.upload({ kind: 'u' }, file, null, n => pct(n, file.size), new AbortController().signal);
+        }
       } catch (err: any) {
         flash(`Failed uploading ${it.name}: ${err?.message || 'error'}`);
         return;

@@ -91,8 +91,12 @@ export interface SendAllowance {
   plan: string;
   staff: boolean;
   usedBytes: number;
-  /** null = unlimited (Plajah staff). */
+  /** null = unlimited (Plajah staff). Paid plans: the ad-free pool. */
   limitBytes: number | null;
+  /** Paid plans: more downloads allowed after the pool, with one ad on the page. */
+  overflowBytes?: number;
+  /** Pool + overflow: downloads stop here. null for staff. */
+  ceilingBytes?: number | null;
   hard: boolean;
   emailsUsed: number;
   emailsLimit: number | null;

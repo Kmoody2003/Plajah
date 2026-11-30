@@ -12,6 +12,7 @@
     "components/files/FileCommander.tsx",
     "components/media/useHlsAttach.ts",
     "components/media/usePlayableSource.ts",
-    "tests/transferEngine.test.ts"
+    "tests/transferEngine.test.ts",
+    "services/drive/client.ts"
   ]
 }

@@ -3,7 +3,7 @@
 
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { DrivePlan } from './plans';
-import { checkTransfer, planUpload, transferKey, MAX_PARTS, RETENTION_FOLDERS, TRANSFER_POLICY, usageMonth, nextMonthStart, cleanRecipients } from './transfers';
+import { checkTransfer, planUpload, transferKey, MAX_PARTS, RETENTION_FOLDERS, TRANSFER_POLICY, usageMonth, nextMonthStart, cleanRecipients, downloadCeiling, pageHasAd } from './transfers';
 import { renderEmail, escapeHtml, type RenderedEmail } from '../notify/emailNotifyCore';
 import { contentDisposition, signCdnUrl, type CdnConfig } from './cdnLinks';
 
@@ -435,11 +435,14 @@ export async function sendAllowance(uid: string, deps: TransferDeps) {
     plan, staff,
     usedBytes: u.bytes,
     limitBytes: staff ? null : policy.monthlyDownloadBytes,
+    /** Paid plans: extra bytes recipients can still download, with an ad on the page, after the pool. */
+    overflowBytes: staff ? 0 : policy.adOverflowBytes,
+    ceilingBytes: staff ? null : downloadCeiling(policy),
     hard: !staff && policy.allowanceHard,
     emailsUsed: u.emails,
     emailsLimit: staff ? null : policy.monthlyEmails,
     maxEmailRecipients: staff ? 500 : policy.maxEmailRecipients,
-    adSupported: !staff && policy.adSupported,
+    adSupported: !staff && pageHasAd(policy, u.bytes),
     resetsAt: nextMonthStart(deps.now()),
   };
 }
@@ -652,19 +655,23 @@ export async function inspectTransferPublic(
   if (!cfg) throw new TransferError('not_configured', 'Storage unavailable', 503);
 
   const owner = await ownerStanding(String(doc.ownerUid), deps);
-  const adSupported = !owner.staff && owner.policy.adSupported;
+  const ceiling = downloadCeiling(owner.policy);
+  const startUsage = owner.staff ? 0 : (await readUsage(String(doc.ownerUid), deps)).bytes;
+  const adSupported = !owner.staff && pageHasAd(owner.policy, startUsage);
+  const usedUpMessage = owner.policy.adOverflowBytes > 0
+    ? `This sender’s downloads for the month are used up. They reset on ${new Date(nextMonthStart(now)).toUTCString().slice(5, 16)}.`
+    : `This sender’s free monthly download allowance is used up. It resets on ${new Date(nextMonthStart(now)).toUTCString().slice(5, 16)}, or the sender can upgrade.`;
   const files: Doc[] = doc.files || [];
   const one = opts.fileId ? files.find(f => f.fileId === opts.fileId) : undefined;
   if (opts.fileId && !one) throw new TransferError('bad_file', 'That file isn’t in this transfer.', 404);
 
   let nextCount = downloadCount;
   if (opts.countDownload) {
-    // Each download charges the sender's monthly allowance (free: a hard stop; paid: tracked).
+    // Each download charges the sender's monthly allowance; past the pool + ad overflow it stops.
     const bytes = one ? Number(one.size || 0) : Number(doc.totalBytes || 0);
     const u = await readUsage(String(doc.ownerUid), deps);
-    if (!owner.staff && owner.policy.allowanceHard && u.bytes + bytes > owner.policy.monthlyDownloadBytes) {
-      throw new TransferError('allowance_reached',
-        `This sender’s free monthly download allowance is used up. It resets on ${new Date(nextMonthStart(now)).toUTCString().slice(5, 16)}, or the sender can upgrade.`, 402);
+    if (!owner.staff && owner.policy.allowanceHard && u.bytes + bytes > ceiling) {
+      throw new TransferError('allowance_reached', usedUpMessage, 402);
     }
     await deps.store.set(usagePath(String(doc.ownerUid), now), { uid: doc.ownerUid, month: usageMonth(now), bytes: u.bytes + bytes, emails: u.emails, updatedAt: now });
     nextCount = downloadCount + 1;
@@ -677,8 +684,8 @@ export async function inspectTransferPublic(
   if (opts.inline && !opts.countDownload && one && Number(one.size || 0) > PREVIEW_FREE_BYTES) {
     const u = await readUsage(String(doc.ownerUid), deps);
     const bytes = Number(one.size || 0);
-    if (!owner.staff && owner.policy.allowanceHard && u.bytes + bytes > owner.policy.monthlyDownloadBytes) {
-      throw new TransferError('allowance_reached', 'This sender’s free monthly allowance is used up, so big previews are paused until it resets.', 402);
+    if (!owner.staff && owner.policy.allowanceHard && u.bytes + bytes > ceiling) {
+      throw new TransferError('allowance_reached', 'This sender’s monthly downloads are used up, so big previews are paused until they reset.', 402);
     }
     await deps.store.set(usagePath(String(doc.ownerUid), now), { uid: doc.ownerUid, month: usageMonth(now), bytes: u.bytes + bytes, emails: u.emails, updatedAt: now });
   }

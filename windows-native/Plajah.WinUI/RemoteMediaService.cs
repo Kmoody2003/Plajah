@@ -40,7 +40,7 @@ internal static class RemoteMediaService
         public byte[]? Body;
     }
 
-    private const string Cors = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: *";
+    private const string Cors = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges";
 
     // A remote round trip costs far more than a disk seek, so each answer carries a bigger slice than local files do.
     private const long ChunkBytes = 4L * 1024 * 1024;

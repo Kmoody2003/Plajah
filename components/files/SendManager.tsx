@@ -202,7 +202,11 @@ export const SendManager: React.FC<{ api: Api; onCount?: (n: number) => void }> 
           <div className="text-[10px] text-white/40">
             Resets {new Date(allowance.resetsAt).toLocaleDateString()}
             {allowance.emailsLimit !== null ? ` · ${allowance.emailsUsed} of ${allowance.emailsLimit} emails used` : ''}
-            {allowance.adSupported ? ' · free links show one ad to recipients' : ''}
+            {allowance.overflowBytes
+              ? allowance.usedBytes >= (allowance.limitBytes ?? 0)
+                ? ` · ad-free downloads used: your links now show one ad, up to ${formatBytes(allowance.overflowBytes)} more`
+                : ` · after that, ${formatBytes(allowance.overflowBytes)} more with one ad on the page`
+              : allowance.adSupported ? ' · free links show one ad to recipients' : ''}
           </div>
         </div>
       )}

@@ -75,6 +75,7 @@ public sealed partial class MainWindow
     {
         var reqId = GetStr(root, "requestId");
         var responseType = $"{type}_RESULT";
+        FastTransferService.Post ??= (t, p) => PostNativeMessageOffThread(t, p);
 
         try
         {
@@ -197,10 +198,28 @@ public sealed partial class MainWindow
                     var url = GetStr(root, "url");
                     var targetPath = GetStr(root, "targetPath");
                     var headers = GetHeadersMap(root, "headers");
-                    var res = await _fileExplorer.DownloadUrlToLocalAsync(url, targetPath, headers);
+                    // Parallel ranged connections straight to disk, with live progress when the page asks for it.
+                    var res = await FastTransferService.DownloadAsync(url, targetPath, headers, GetStr(root, "progressId") is { Length: > 0 } pid ? pid : null);
                     PostBridgeResult(responseType, reqId, res);
                     return true;
                 }
+
+                case "FILES_UPLOAD_RANGE":
+                {
+                    // One part of a Drive multipart upload, read straight from disk (never through the page).
+                    var res = await FastTransferService.UploadRangeAsync(
+                        GetStr(root, "localPath"), GetStr(root, "url"),
+                        root.TryGetProperty("offset", out var offEl) && offEl.TryGetInt64(out var off) ? off : 0,
+                        root.TryGetProperty("length", out var lenEl) && lenEl.TryGetInt64(out var len) ? len : -1,
+                        GetHeadersMap(root, "headers"),
+                        GetStr(root, "progressId") is { Length: > 0 } upid ? upid : null);
+                    PostBridgeResult(responseType, reqId, res);
+                    return true;
+                }
+
+                case "FILES_TRANSFER_CANCEL":
+                    PostBridgeResult(responseType, reqId, FastTransferService.Cancel(GetStr(root, "progressId")));
+                    return true;
 
                 case "FILES_UPLOAD_SIGNED":
                 {
@@ -254,7 +273,8 @@ public sealed partial class MainWindow
                     var newName = root.TryGetProperty("newName", out var nn) ? nn.GetString() : null;
                     var localPath = root.TryGetProperty("localPath", out var lp) ? lp.GetString() : null;
                     var secretOverride = root.TryGetProperty("secret", out var sec) ? sec.GetString() : null;
-                    var res = await _connectors.InvokeOpAsync(locationCopy, op, remotePath, newName, localPath, secretOverride);
+                    var progressId = GetStr(root, "progressId") is { Length: > 0 } cpid ? cpid : null;
+                    var res = await _connectors.InvokeOpAsync(locationCopy, op, remotePath, newName, localPath, secretOverride, progressId);
                     PostBridgeResult(responseType, reqId, res);
                     return true;
                 }

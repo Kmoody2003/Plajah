@@ -32,7 +32,7 @@ test('allowance: plan + personal add-ons; org SKUs never count personally', () =
 test('org pool: team plan + pool SKUs + extra TB; allocation review warns, never refuses', () => {
   const o = { plan: 'studio_team' as const, poolSkus: ['pool_5t'], extraTb: 2, departmentCaps: { worship: 6 * TiB, youth: 6 * TiB }, memberCaps: { pastor: 7 * TiB } };
   assert.equal(orgPoolBytes(o), INCLUDED_BYTES.studio_team + 5 * TiB + 2 * TiB);
-  assert.equal(orgExtraCostUsd(o), 13);
+  assert.equal(orgExtraCostUsd(o), 25); // 2 extra TB × $12.50 (owner 2026-11-30)
   const w = reviewAllocation(o, { pastor: 'worship' });
   assert.ok(w.some(x => x.kind === 'departments_over_pool'));
   assert.ok(w.some(x => x.kind === 'member_over_department'));
@@ -68,13 +68,13 @@ test('transfers: per-plan limits and retention folder', () => {
   assert.equal(checkTransfer('free', { totalBytes: GiB, days: 7, password: true }).ok, false);
   assert.deepEqual(checkTransfer('glow', { totalBytes: 40 * GiB, days: 14, password: true }), { ok: true, folder: 30 });
   assert.equal(checkTransfer('glow', { totalBytes: GiB, days: 60 }).ok, false);
-  assert.deepEqual(checkTransfer('studio_max', { totalBytes: 200 * GiB, days: 200 }), { ok: true, folder: 365 });
+  assert.deepEqual(checkTransfer('studio_max', { totalBytes: 150 * GiB, days: 200 }), { ok: true, folder: 365 });
   // Each top plan sends its own largest file (owner 2026-11-29).
-  assert.equal(checkTransfer('all_access', { totalBytes: TiB, days: 7 }).ok, true);
-  assert.equal(checkTransfer('all_access', { totalBytes: TiB + GiB, days: 7 }).ok, false);
-  assert.equal(checkTransfer('studio_max', { totalBytes: 2 * TiB, days: 7 }).ok, true);
-  assert.equal(checkTransfer('production_house', { totalBytes: 5 * TiB, days: 7 }).ok, true);
-  assert.equal(checkTransfer('production_house', { totalBytes: 5 * TiB + GiB, days: 7 }).ok, false);
+  assert.equal(checkTransfer('all_access', { totalBytes: 100 * GiB, days: 7 }).ok, true);
+  assert.equal(checkTransfer('all_access', { totalBytes: 101 * GiB, days: 7 }).ok, false);
+  assert.equal(checkTransfer('studio_max', { totalBytes: 150 * GiB, days: 7 }).ok, true);
+  assert.equal(checkTransfer('production_house', { totalBytes: TiB, days: 7 }).ok, true);
+  assert.equal(checkTransfer('production_house', { totalBytes: TiB + GiB, days: 7 }).ok, false);
 });
 
 test('Plajah staff: send and upload limits are soft, never a block', () => {
@@ -111,6 +111,18 @@ test('multipart: small files single PUT, big files resumable parts under 10,000'
     assert.ok(p.partSize * p.parts >= 200 * GiB);
   }
   assert.throws(() => planUpload(0));
+});
+
+test('org plan: 1 TB pool + 500 GB per extra location; locations count only on the org plan', () => {
+  const base = { poolSkus: [], departmentCaps: {}, memberCaps: {} };
+  assert.equal(INCLUDED_BYTES.org, TiB);
+  assert.equal(orgPoolBytes({ ...base, plan: 'org' }), TiB);
+  assert.equal(orgPoolBytes({ ...base, plan: 'org', extraLocations: 2 }), TiB + 1000 * GiB);
+  assert.equal(orgPoolBytes({ ...base, plan: 'org', extraLocations: 1, poolSkus: ['pool_5t'] }), TiB + 500 * GiB + 5 * TiB);
+  assert.equal(orgPoolBytes({ ...base, plan: 'studio_team', extraLocations: 3 }), 3 * TiB);
+  // $97 after Stripe still covers a completely full pool with every location's storage.
+  assert.ok(monthlyCostUsd(TiB + 500 * GiB, 1) < afterStripe(97 + 27));
+  assert.equal(checkTransfer('org', { totalBytes: 100 * GiB, days: 90 }).ok, true);
 });
 
 test('send recipients: cleaned, deduped, capped; bad addresses reported', async () => {

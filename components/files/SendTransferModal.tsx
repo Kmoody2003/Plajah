@@ -321,13 +321,26 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
                     <span>resets {new Date(allowance.resetsAt).toLocaleDateString()}</span>
                   </div>
                 )}
-                {allowance?.hard && allowance.limitBytes !== null && allowance.usedBytes >= allowance.limitBytes * 0.8 && (
-                  <div className="text-[11px] text-amber-300">
-                    {allowance.usedBytes >= allowance.limitBytes
-                      ? 'Your free download allowance is used up: people can’t download your links until it resets. Upgrade to keep sending.'
-                      : 'You’ve used most of your free download allowance this month. Upgrade for 1 TB+ and no ads on your links.'}
-                  </div>
-                )}
+                {allowance?.hard && allowance.limitBytes !== null && (() => {
+                  const ceiling = allowance.ceilingBytes ?? allowance.limitBytes;
+                  const paid = Boolean(allowance.overflowBytes);
+                  if (allowance.usedBytes >= ceiling) return (
+                    <div className="text-[11px] text-amber-300">
+                      {paid
+                        ? 'This month’s downloads are used up: people can’t download your links until they reset.'
+                        : 'Your free download allowance is used up: people can’t download your links until it resets. Upgrade to keep sending.'}
+                    </div>
+                  );
+                  if (paid && allowance.usedBytes >= allowance.limitBytes) return (
+                    <div className="text-[11px] text-amber-300">Your ad-free downloads are used: your links now show one ad, up to {formatBytes(ceiling)} for the month.</div>
+                  );
+                  if (allowance.usedBytes >= ceiling * 0.8) return (
+                    <div className="text-[11px] text-amber-300">
+                      {paid ? 'You’ve used most of this month’s downloads.' : 'You’ve used most of your free download allowance this month. Upgrade for ad-free downloads and bigger sends.'}
+                    </div>
+                  );
+                  return null;
+                })()}
 
                 <div>
                   <label className="block text-[11px] text-white/55 mb-1">Note for recipient</label>

@@ -225,6 +225,75 @@ describe('runTransfer', () => {
   });
 });
 
+describe('parallel files', () => {
+  test('runs several files at once, keeps names stable and bytes exact', async () => {
+    const disk = new Map<string, string>();
+    const files: Record<string, string> = {};
+    for (let i = 1; i <= 9; i++) files[`/in/clip${i}.mov`] = 'x'.repeat(i * 10);
+    const src = new MemFs(files);
+    const dst = new MemFs({ '/out/clip1.mov': 'old' });
+    const A = serverAdapter(src, 'a', disk);
+    const B = serverAdapter(dst, 'b', disk);
+    let live = 0;
+    let peak = 0;
+    const slowPut = B.fromLocalFile!.bind(B);
+    B.fromLocalFile = async (lp, parent, name, onBytes) => {
+      live++; peak = Math.max(peak, live);
+      onBytes?.(5);
+      await new Promise(r => setTimeout(r, 15));
+      await slowPut(lp, parent, name);
+      live--;
+    };
+    const r = await runTransfer(A, B, src.children('/in').map(p => src.entry(p, 'connector')), '/out', {
+      mode: 'copy', conflict: 'keepBoth', getTempDir: async () => 'C:\stage', parallelFiles: 4,
+    });
+    assert.equal(r.filesDone, 9);
+    assert.equal(peak, 4);
+    assert.equal(r.bytesDone, r.bytesTotal);
+    assert.equal(dst.read('/out/clip1.mov'), 'old');
+    assert.equal(dst.read('/out/clip1 (2).mov'), 'x'.repeat(10));
+    assert.equal(dst.read('/out/clip9.mov'), 'x'.repeat(90));
+  });
+});
+
+describe('Drive multipart with a disk part sender', () => {
+  test('sends every byte range once, in parallel, and completes with ordered ETags', async () => {
+    const { runSignedUpload } = await import('../services/drive/client');
+    const size = 10 * 64 + 7;
+    const ranges: Array<[number, number]> = [];
+    let completed: Array<{ partNumber: number; etag: string }> | undefined;
+    let inFlight = 0;
+    let peak = 0;
+    const out = await runSignedUpload(
+      { mode: 'multipart', partSize: 64, parts: 11 },
+      { size },
+      {
+        signParts: async nums => nums.map(n => ({ partNumber: n, url: `https://b2.test/p${n}` })),
+        complete: async parts => { completed = parts; return 'done'; },
+        abort: async () => {},
+      },
+      () => {},
+      new AbortController().signal,
+      async (url, start, end, _h, onBytes) => {
+        inFlight++; peak = Math.max(peak, inFlight);
+        ranges.push([start, end]);
+        await new Promise(r => setTimeout(r, 5));
+        onBytes(end - start);
+        inFlight--;
+        return `"etag-${url.split('p').pop()}"`;
+      },
+      6,
+    );
+    assert.equal(out, 'done');
+    assert.equal(peak, 6);
+    const covered = ranges.sort((a, b) => a[0] - b[0]);
+    assert.equal(covered[0][0], 0);
+    assert.equal(covered[covered.length - 1][1], size);
+    for (let i = 1; i < covered.length; i++) assert.equal(covered[i][0], covered[i - 1][1]);
+    assert.deepEqual(completed!.map(p => p.partNumber), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+});
+
 describe('removeEntries', () => {
   test('reports failures without stopping the rest', async () => {
     const disk = new Map<string, string>();

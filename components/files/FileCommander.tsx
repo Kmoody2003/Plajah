@@ -88,6 +88,9 @@ interface TransferJob {
   to: string;
   state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
   progress?: TransferProgress;
+  /** Smoothed bytes per second and when the job started running. */
+  rate?: number;
+  startedAt?: number;
   error?: string;
   run: (isCancelled: () => boolean, onProgress: (p: TransferProgress) => void) => Promise<TransferProgress & { cancelled: boolean }>;
 }
@@ -96,6 +99,13 @@ interface TransferJob {
 const emptyPane = (source: PaneSource | null): PaneState => ({
   source, entries: [], loading: false, error: null, selected: new Set(), anchor: null, filter: '', sortBy: 'name', sortAsc: true,
 });
+
+function formatEta(sec: number): string {
+  if (!Number.isFinite(sec)) return '';
+  if (sec < 60) return `${Math.max(1, Math.round(sec))}s`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}m ${Math.round(sec % 60)}s`;
+  return `${Math.floor(sec / 3600)}h ${Math.round((sec % 3600) / 60)}m`;
+}
 
 const jobId = () => `t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 
@@ -349,6 +359,8 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
       to: sourceLabel(dst),
       run: (isCancelled, onProgress) => runTransfer(srcA, dstA, entries, dstDir, {
         mode, conflict, onProgress, isCancelled, getTempDir: transferTempDir,
+        // Several files in flight: many small files over FTP or to Drive finish far sooner.
+        parallelFiles: 4,
       }),
     });
   }, [adapterFor, conflict, enqueue, flash]);
@@ -360,9 +372,24 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
     const next = jobs.find(j => j.state === 'queued');
     if (!next) return;
     runningRef.current = true;
-    setJobs(js => js.map(j => (j.id === next.id ? { ...j, state: 'running' } : j)));
+    setJobs(js => js.map(j => (j.id === next.id ? { ...j, state: 'running', startedAt: Date.now() } : j)));
     const live = next;
-    void live.run(() => cancelled.current.has(live.id), p => setJobs(js => js.map(j => (j.id === live.id ? { ...j, progress: p } : j))))
+    // Speed: bytes over the last moment, smoothed so the number is readable.
+    let lastT = performance.now();
+    let lastB = 0;
+    let rate = 0;
+    const onProgress = (p: TransferProgress) => {
+      const t = performance.now();
+      const dt = (t - lastT) / 1000;
+      if (dt >= 0.5) {
+        const inst = Math.max(0, p.bytesDone - lastB) / dt;
+        rate = rate ? rate * 0.7 + inst * 0.3 : inst;
+        lastT = t;
+        lastB = p.bytesDone;
+      }
+      setJobs(js => js.map(j => (j.id === live.id ? { ...j, progress: p, rate } : j)));
+    };
+    void live.run(() => cancelled.current.has(live.id), onProgress)
       .then(r => {
         const failed = r.failed.length > 0 && r.filesDone === 0;
         setJobs(js => js.map(j => (j.id === live.id
@@ -836,6 +863,8 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
                       </div>
                       <span className="text-[10px] text-white/50 font-mono whitespace-nowrap">
                         {pr ? `${pr.filesDone}/${pr.filesTotal} · ${formatBytes(pr.bytesDone)} of ${formatBytes(pr.bytesTotal)}` : 'Starting…'}
+                        {j.rate && j.rate > 1024 ? ` · ${formatBytes(j.rate)}/s` : ''}
+                        {j.rate && j.rate > 1024 && pr && pr.bytesTotal > pr.bytesDone ? ` · ${formatEta((pr.bytesTotal - pr.bytesDone) / j.rate)} left` : ''}
                       </span>
                     </div>
                   )}

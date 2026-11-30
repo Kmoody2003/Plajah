@@ -8,12 +8,11 @@
 // Also resolves how a file previews from where it lives: local files stream from disk, server files stream
 // through the Windows app's localmedia.plajah/__remote proxy (no download), Drive files from a signed URL.
 
-import type { DriveApi, DriveItem } from '../drive/client';
+import type { DriveApi, DriveItem, PartSender } from '../drive/client';
 import {
   classifyMediaKind,
   guessMimeType,
   joinUnifiedPath,
-  parentUnifiedPath,
   type ConnectedLocationMeta,
   type StageMediaItem,
   type StorageRoot,
@@ -24,8 +23,13 @@ import {
   createWindowsFolder,
   deleteWindowsEntries,
   getWindowsTransferTempDir,
+  cancelWindowsTransfer,
+  downloadUrlToWindowsLocal,
   invokeWindowsConnectorOp,
   listWindowsDirectory,
+  newTransferProgressId,
+  onWindowsTransferProgress,
+  uploadWindowsFileRange,
   moveWindowsEntries,
   registerWindowsConnectorStream,
   renameWindowsEntry,
@@ -40,7 +44,7 @@ import {
   moveAndroidEntries,
   renameAndroidEntry,
 } from './androidFilesBridge';
-import { readStageItemAsFile, saveRemoteUrlToLocal } from './nativeFileBridges';
+import { readStageItemAsFile } from './nativeFileBridges';
 import { listWebDavBrowser, resolveConnectorSecret } from '../storageConnectors/connectorRegistry';
 import { isWindowsApp } from '../windowsBridgeService';
 import type { SourceAdapter } from './transferEngine';
@@ -76,6 +80,69 @@ const ensure = <T extends { success?: boolean; error?: string }>(r: T, what: str
 };
 
 const baseName = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+
+/** Run a native transfer with live byte progress; the listener is removed when it settles. */
+async function withNativeProgress<T>(onBytes: ((n: number) => void) | undefined, run: (progressId?: string) => Promise<T>): Promise<T> {
+  if (!onBytes || !isWindowsApp()) return run(undefined);
+  const id = newTransferProgressId();
+  const off = onWindowsTransferProgress(id, done => onBytes(done));
+  try {
+    return await run(id);
+  } finally {
+    off();
+  }
+}
+
+/**
+ * Drive part sender for files on this PC: the Windows app reads each byte range from disk and PUTs it,
+ * so a 50 GB file uploads in parallel parts without ever being loaded into the page.
+ */
+export function diskPartSender(localPath: string): PartSender {
+  return (url, start, end, headers, onBytes, signal) => withNativeProgress(onBytes, async progressId => {
+    const onAbort = () => { if (progressId) void cancelWindowsTransfer(progressId); };
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      const r = await uploadWindowsFileRange(localPath, url, start, end - start, headers, progressId);
+      if (r.cancelled || signal.aborted) throw new DOMException('Upload cancelled', 'AbortError');
+      if (!r.success) throw new Error(r.error || `Upload failed (${r.status ?? 'network'})`);
+      if (!r.etag) throw Object.assign(new Error('Storage didn’t confirm a part.'), { code: 'no_etag' });
+      return r.etag;
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  });
+}
+
+/** Upload a file on this PC to Drive the fast way when the app can, else through the page. */
+export async function uploadLocalFileToDrive(
+  api: DriveApi, scope: Parameters<DriveApi['upload']>[0], localPath: string, name: string,
+  parentId: string | null, onBytes?: (n: number) => void, signal: AbortSignal = new AbortController().signal,
+  knownSize?: number,
+): Promise<DriveItem> {
+  if (isWindowsApp() && api.uploadFromDisk) {
+    const size = knownSize !== undefined && knownSize > 0 ? knownSize : await localFileSize(localPath);
+    if (size !== null) {
+      return api.uploadFromDisk(scope, { name, size, mime: guessMimeType(name) }, parentId, diskPartSender(localPath), n => onBytes?.(n), signal);
+    }
+  }
+  const file = await readStageItemAsFile({
+    name, fullPath: localPath, url: `https://localmedia.plajah/${encodeURIComponent(name)}?path=${encodeURIComponent(localPath)}`,
+  });
+  return api.upload(scope, file, parentId, n => onBytes?.(n), signal);
+}
+
+/** Size of a file on this PC, from a one-byte ranged read of the local media route (doesn't read the file). */
+async function localFileSize(localPath: string): Promise<number | null> {
+  try {
+    const r = await fetch(`https://localmedia.plajah/f?path=${encodeURIComponent(localPath)}`, { headers: { Range: 'bytes=0-0' } });
+    const cr = r.headers.get('Content-Range');
+    const total = cr ? Number(cr.split('/')[1]) : Number(r.headers.get('Content-Length'));
+    await r.body?.cancel().catch(() => {});
+    return Number.isFinite(total) && total >= 0 ? total : null;
+  } catch {
+    return null;
+  }
+}
 
 // ── Remote preview tokens (one per location per run) ──────────────────────────────────────────────
 
@@ -263,10 +330,12 @@ function connectorAdapter(loc: ConnectedLocationMeta): SourceAdapter {
   const op = async (
     name: Parameters<typeof invokeWindowsConnectorOp>[1],
     params: Parameters<typeof invokeWindowsConnectorOp>[2],
+    onBytes?: (n: number) => void,
   ) => {
     if (!win) throw new Error(`${loc.protocol.toUpperCase()} changes run in the Plajah app for Windows.`);
     const secret = await resolveConnectorSecret(loc.id);
-    return ensure(await invokeWindowsConnectorOp(loc, name, { ...params, secret }), name);
+    return withNativeProgress(onBytes, async progressId =>
+      ensure(await invokeWindowsConnectorOp(loc, name, { ...params, secret, progressId }), name));
   };
   const remoteJoin = (parent: string, name: string) => `${(parent || '/').replace(/\/+$/, '')}/${name}`;
   const isWebDav = loc.protocol === 'webdav' || loc.protocol === 'webdavs';
@@ -316,12 +385,12 @@ function connectorAdapter(loc: ConnectedLocationMeta): SourceAdapter {
       // A full path as the new name moves it between folders on the same server.
       await op('rename', { remotePath: entry.path, newName: remoteJoin(dstParent, newName) });
     },
-    async toLocalFile(entry, wantedPath) {
-      const r = await op('download_to_local', { remotePath: entry.path, localPath: wantedPath });
+    async toLocalFile(entry, wantedPath, onBytes) {
+      const r = await op('download_to_local', { remotePath: entry.path, localPath: wantedPath }, onBytes);
       return { localPath: r.localPath || wantedPath || '', temp: true };
     },
-    async fromLocalFile(localPath, dstParent, name) {
-      await op('upload_from_local', { localPath, remotePath: remoteJoin(dstParent, name) });
+    async fromLocalFile(localPath, dstParent, name, onBytes) {
+      await op('upload_from_local', { localPath, remotePath: remoteJoin(dstParent, name) }, onBytes);
     },
     async toBlob(entry) {
       const urls = await remotePreviewUrls(loc, entry.path, entry.name);
@@ -365,22 +434,20 @@ function driveAdapter(src: Extract<PaneSource, { kind: 'drive' }>, api: DriveApi
     // Drive → PC/server: the Windows app downloads the signed URL straight to disk (no browser memory).
     ...(isWindowsApp()
       ? {
-          async toLocalFile(entry: UnifiedEntry, wantedPath?: string) {
+          async toLocalFile(entry: UnifiedEntry, wantedPath?: string, onBytes?: (n: number) => void) {
             const url = await api.downloadUrl(org, entry.path);
             const target = wantedPath || `${(await getWindowsTransferTempDir()).path}\\${entry.name}`;
-            const r = await saveRemoteUrlToLocal(url, parentUnifiedPath(target), baseName(target));
+            // Parallel ranged connections straight to disk, with live bytes.
+            const r = await withNativeProgress(onBytes, id => downloadUrlToWindowsLocal(url, target, undefined, id));
             if (!r.success) throw new Error(r.error || 'Download failed');
             return { localPath: r.path || target, temp: !wantedPath };
           },
           async cleanupTemp(localPath: string) {
             await deleteWindowsEntries([localPath], false).catch(() => {});
           },
-          async fromLocalFile(localPath: string, dstParent: string, name: string, onBytes?: (n: number) => void) {
-            const file = await readStageItemAsFile({
-              name, fullPath: localPath,
-              url: `https://localmedia.plajah/${encodeURIComponent(name)}?path=${encodeURIComponent(localPath)}`,
-            });
-            await api.upload(scope, file, dstParent || null, n => onBytes?.(n), new AbortController().signal);
+          async fromLocalFile(localPath: string, dstParent: string, name: string, onBytes?: (n: number) => void, size?: number) {
+            // Parts read straight off the disk by the app, several in parallel — never loaded into the page.
+            await uploadLocalFileToDrive(api, scope, localPath, name, dstParent || null, onBytes, undefined, size);
           },
         }
       : {}),

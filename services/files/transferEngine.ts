@@ -43,8 +43,9 @@ export interface SourceAdapter {
   /** Disk → same disk: copy/move these entries (files or whole folders) into dstDir. */
   copyLocalInto?(entries: UnifiedEntry[], dstDir: string, mode: TransferMode): Promise<void>;
   /** Put this file on disk; `wantedPath` is the final spot when the destination is this PC. */
-  toLocalFile?(entry: UnifiedEntry, wantedPath?: string): Promise<LocalFileHandle>;
-  fromLocalFile?(localPath: string, dstParent: string, name: string, onBytes?: (sent: number) => void): Promise<void>;
+  toLocalFile?(entry: UnifiedEntry, wantedPath?: string, onBytes?: (moved: number) => void): Promise<LocalFileHandle>;
+  /** `size` is the file's size when the engine knows it (saves a lookup before a Drive upload). */
+  fromLocalFile?(localPath: string, dstParent: string, name: string, onBytes?: (sent: number) => void, size?: number): Promise<void>;
   toBlob?(entry: UnifiedEntry): Promise<Blob>;
   fromBlob?(blob: Blob, dstParent: string, name: string, onBytes?: (sent: number) => void): Promise<void>;
   /** Remove a staging file made by toLocalFile. */
@@ -76,6 +77,8 @@ export interface TransferOptions {
   isCancelled?: () => boolean;
   /** Needed for disk staging when neither side is this PC (server → server, server → Drive). */
   getTempDir?: () => Promise<string>;
+  /** Files sent at once (default 1). Many small files over FTP / to Drive go far faster with 3–4. */
+  parallelFiles?: number;
 }
 
 export interface TransferResult extends TransferProgress {
@@ -253,50 +256,91 @@ export async function runTransfer(
     return tempDir;
   };
 
-  const sendFile = async (e: UnifiedEntry, dir: string): Promise<boolean> => {
-    const settled = await resolveName(dir, e.name, false);
-    if (!settled) { progress.skipped++; progress.bytesDone += e.size || 0; report(); return false; }
-    progress.current = e.name;
+  // Bytes: finished files + whatever each in-flight file has moved so far (several run at once).
+  let settledBytes = 0;
+  const inflight = new Map<UnifiedEntry, number>();
+  const syncBytes = () => {
+    let sum = settledBytes;
+    for (const v of inflight.values()) sum += v;
+    progress.bytesDone = Math.min(sum, Math.max(progress.bytesTotal, sum));
     report();
-    const base = progress.bytesDone;
-    const onBytes = (n: number) => { progress.bytesDone = base + Math.min(n, e.size || n); report(); };
+  };
+
+  const sendFile = async (e: UnifiedEntry, dir: string): Promise<boolean> => {
+    const size = e.size || 0;
+    const settled = await resolveName(dir, e.name, false);
+    if (!settled) { progress.skipped++; settledBytes += size; syncBytes(); return false; }
+    progress.current = e.name;
+    inflight.set(e, 0);
+    // A file staged through this PC crosses the wire twice; each hop counts for half of its size.
+    const hop = (share: number, offset: number) => (n: number) => {
+      inflight.set(e, offset + Math.min(n, size || n) * share);
+      syncBytes();
+    };
     try {
       if (settled.replace) await dst.remove(settled.replace).catch(() => {});
       if (route === 'viaDisk') {
         // Disk destination: land the file straight in its final spot. Otherwise stage it in a temp folder.
         const finalSpot = dst.onDisk ? dst.childPath(dir, settled.name) : undefined;
+        const twoHops = !src.onDisk && !dst.onDisk;
         const wanted = finalSpot ?? (src.onDisk ? undefined : `${await ensureTemp()}\\${settled.name}`);
-        const staged = await src.toLocalFile!(e, wanted);
+        const staged = await src.toLocalFile!(e, wanted, src.onDisk ? undefined : hop(twoHops ? 0.5 : 1, 0));
         const placed = Boolean(staged.placed) || (finalSpot !== undefined && samePath(staged.localPath, finalSpot));
         try {
-          if (!placed) await dst.fromLocalFile!(staged.localPath, dir, settled.name, onBytes);
+          if (!placed) await dst.fromLocalFile!(staged.localPath, dir, settled.name, hop(twoHops ? 0.5 : 1, twoHops ? size / 2 : 0), size || undefined);
         } finally {
           if (staged.temp && !placed) await src.cleanupTemp?.(staged.localPath).catch(() => {});
         }
       } else {
         const blob = await src.toBlob!(e);
-        await dst.fromBlob!(blob, dir, settled.name, onBytes);
+        await dst.fromBlob!(blob, dir, settled.name, hop(1, 0));
       }
       progress.filesDone++;
-      progress.bytesDone = base + (e.size || 0);
-      report();
       return true;
     } catch (err: any) {
       progress.failed.push({ name: e.name, error: err?.message || String(err) });
-      progress.bytesDone = base + (e.size || 0);
-      report();
       return false;
+    } finally {
+      inflight.delete(e);
+      settledBytes += size;
+      syncBytes();
     }
   };
 
-  /** Returns true when everything under `e` arrived (so a move may delete the source). */
-  const sendEntry = async (e: UnifiedEntry, dir: string): Promise<boolean> => {
+  const sendOneFile = async (e: UnifiedEntry, dir: string): Promise<boolean> => {
+    const ok = await sendFile(e, dir);
+    if (ok && opts.mode === 'move') await src.remove(e).catch(err => progress.failed.push({ name: e.name, error: `copied, but not removed: ${err?.message || err}` }));
+    return ok;
+  };
+
+  /**
+   * Send a folder's worth of items: files several at a time (opts.parallelFiles), sub-folders one after another.
+   * Returns true when everything arrived (so a move may delete the source).
+   */
+  const sendList = async (items: UnifiedEntry[], dir: string): Promise<boolean> => {
+    const files = items.filter(x => !x.isDirectory);
+    const folders = items.filter(x => x.isDirectory);
+    let all = true;
+    const width = Math.max(1, Math.min(opts.parallelFiles || 1, files.length));
+    let next = 0;
+    // Settle names up front, in order, so "keep both" numbering is the same however the uploads finish.
+    await loadDst(dir);
+    const lane = async () => {
+      while (next < files.length && !cancelled()) {
+        const f = files[next++];
+        if (!(await sendOneFile(f, dir))) all = false;
+      }
+    };
+    await Promise.all(Array.from({ length: width }, lane));
     if (cancelled()) return false;
-    if (!e.isDirectory) {
-      const ok = await sendFile(e, dir);
-      if (ok && opts.mode === 'move') await src.remove(e).catch(err => progress.failed.push({ name: e.name, error: `copied, but not removed: ${err?.message || err}` }));
-      return ok;
+    for (const f of folders) {
+      if (cancelled()) return false;
+      if (!(await sendFolder(f, dir))) all = false;
     }
+    return all;
+  };
+
+  const sendFolder = async (e: UnifiedEntry, dir: string): Promise<boolean> => {
     const settled = await resolveName(dir, e.name, true);
     if (!settled) { progress.skipped++; return false; }
     let childDir: string;
@@ -311,19 +355,12 @@ export async function runTransfer(
       existingCache.set(childDir, new Map());
       takenCache.set(childDir, new Set());
     }
-    let all = true;
-    for (const child of await src.list(e.path)) {
-      if (cancelled()) return false;
-      if (!(await sendEntry(child, childDir))) all = false;
-    }
+    const all = await sendList(await src.list(e.path), childDir);
     if (all && opts.mode === 'move') await src.remove(e).catch(() => {});
     return all;
   };
 
-  for (const e of entries) {
-    if (cancelled()) break;
-    await sendEntry(e, dstDir);
-  }
+  await sendList(entries, dstDir);
   progress.current = undefined;
   report();
   return { ...progress, cancelled: cancelled() };
