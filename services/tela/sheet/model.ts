@@ -11,9 +11,10 @@
 // indexes from this on load.
 
 import { MAX_COLS, MAX_ROWS, parseA1, toA1 } from './address';
-import type { StoredScalar } from './values';
+import type { StoredRich, StoredScalar } from './values';
 
-export type CellInput = number | string | boolean;
+/** A typed literal. StoredRich is money, a quantity with units, or a value ± uncertainty (rich.ts). */
+export type CellInput = number | string | boolean | StoredRich;
 
 export interface Cell {
   /** Typed literal input. Strings are never formulas (those live in `f`). */

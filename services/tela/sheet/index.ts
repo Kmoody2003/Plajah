@@ -18,3 +18,4 @@ export * from './clipboard';
 export * from './csv';
 export { importXlsx, exportXlsx, exportFormula, type XlsxImportResult, type XlsxExportOptions } from './xlsx';
 export * from './tela';
+export { Money, Quantity, Uncertain, Unit, parseUnit, parseRichInput, minorDigits, KNOWN_CURRENCIES } from './rich';

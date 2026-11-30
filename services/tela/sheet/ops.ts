@@ -15,7 +15,7 @@ import { parseFormula } from './parser';
 import { adjustForMove, adjustForStructural, deleteSheetRefs, renameSheetRefs, shiftRelative, toFormula, transformFormula, type StructuralEdit } from './serialize';
 import { mapNode } from './ast';
 import type { Scalar } from './values';
-import { CellError } from './values';
+import { CellError, Rich } from './values';
 
 // ── Patches ──────────────────────────────────────────────────────────────────
 
@@ -155,6 +155,7 @@ export function setCellInputs(wb: Workbook, sheetId: string, inputs: [Addr, stri
       case 'error': next = { ...base, f: g.code }; break;
       case 'bool': next = { ...base, v: g.value }; break;
       case 'text': next = { ...base, v: g.value }; break;
+      case 'rich': next = { ...base, v: g.value }; break;
       case 'number': {
         next = { ...base, v: g.value };
         if (g.numFmt && (!fmt || /^general$/i.test(fmt))) {
@@ -177,6 +178,7 @@ export function setCellValues(wb: Workbook, sheetId: string, values: [Addr, Scal
     const base = shell(getCell(sh.cells, a.row, a.col));
     if (v === null) return [a1, base];
     if (v instanceof CellError) return [a1, { ...(base ?? {}), f: v.code }];
+    if (v instanceof Rich) return [a1, { ...(base ?? {}), v: v.stored() }];
     if (typeof v === 'object') return [a1, { ...(base ?? {}), f: v.formula.replace(/^=/, '') }];
     return [a1, { ...(base ?? {}), v }];
   });
@@ -537,6 +539,8 @@ export function copyRange(wb: Workbook, sheetId: string, src: RangeLike, destShe
       const v = opts.valueAt ? opts.valueAt(srcSheet.id, sr, sc) : sCell?.f !== undefined ? (sCell.c as Scalar ?? null) : sCell?.v ?? null;
       next = { ...(shell(cur) ?? {}) };
       if (v instanceof CellError) next.f = v.code;
+      else if (v instanceof Rich) next.v = v.stored();
+      else if (v && typeof v === 'object' && '$' in (v as object)) next.v = v as unknown as Cell['v'];
       else if (v && typeof v === 'object' && 'e' in (v as object)) next.f = (v as unknown as { e: string }).e;
       else if (v !== null && v !== undefined) next.v = v as string | number | boolean;
     } else {

@@ -4,6 +4,7 @@ import { toA1 } from './address';
 import type { SheetEngine } from './engine';
 import { createWorkbook, usedRange, type Workbook } from './model';
 import { setCellInputs, type OpResult } from './ops';
+import { Rich, type CellError } from './values';
 
 /** Guess the delimiter from the first lines (tab, comma, semicolon, pipe). */
 export function sniffDelimiter(text: string): string {
@@ -48,7 +49,7 @@ export function exportDelimited(engine: SheetEngine, wb: Workbook, sheetId: stri
   for (let r = R.r1; r <= R.r2; r++) {
     const cells: string[] = [];
     for (let c = R.c1; c <= R.c2; c++) {
-      if (o.display === false) { const v = engine.getValue(sheetId, r, c); cells.push(quote(v === null ? '' : typeof v === 'object' ? v.code : typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : String(v), d)); }
+      if (o.display === false) { const v = engine.getValue(sheetId, r, c); cells.push(quote(v === null ? '' : v instanceof Rich ? v.text() : typeof v === 'object' ? (v as CellError).code : typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : String(v), d)); }
       else cells.push(quote(engine.getDisplay(sheetId, r, c, 255).text, d));
     }
     lines.push(cells.join(d));

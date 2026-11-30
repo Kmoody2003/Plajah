@@ -9,6 +9,7 @@ import './financial';
 import './info';
 import './engineering';
 import './database';
+import './rich'; // after math/stat: keeps money, units and ± through SUM/AVERAGE/MIN/MAX
 
 import { setBuiltinCheck } from '../parser';
 import { getFn as lookupFn } from './registry';

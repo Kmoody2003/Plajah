@@ -21,7 +21,7 @@ import {
   addSheet, clearRange, copyToClipboard, deleteCols, deleteRows, deleteSheet, exportXlsx, forEachCell, freezePanes, getCell,
   getStyleAt, insertCols, insertRows, mergeAt as sheetMergeAt, mergeCells, moveRange, numberToText, parseClipboard, parseRange,
   pasteClipboard, rangeToA1, renameSheet, setColWidths, setCellInput, setNumberFormat, setStyle, suggestFunctions, toA1,
-  unmergeCells, validateSheetName, evaluateConditionalFormats, CellError, engineSource, listOptions, validateValue, textToNumber,
+  unmergeCells, validateSheetName, evaluateConditionalFormats, CellError, fromStored, engineSource, listOptions, validateValue, textToNumber,
   setFilter, setRowHeights, setRowsHidden, setColsHidden, sortRange,
   type BorderSide, type Cell, type CfVisual, type FindMatch, type Scalar, type Sheet, type Workbook,
 } from '../../services/tela/sheet';
@@ -66,11 +66,12 @@ const NUM_FORMATS: { label: string; code: string }[] = [
 export function cellInputText(cell: Cell | undefined): string {
   if (!cell) return '';
   if (cell.f !== undefined && cell.f !== '') return `=${cell.f}`;
-  const v = cell.v as Scalar | { e: string } | undefined;
+  const v = cell.v as Scalar | { e: string } | { $: string } | undefined;
   if (v === null || v === undefined) return '';
   if (typeof v === 'number') return numberToText(v);
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
   if (v instanceof CellError) return v.code;
+  if (typeof v === 'object' && '$' in v) { const r = fromStored(v as never); return r instanceof CellError ? r.code : String(r); } // money, quantity, value ± σ
   if (typeof v === 'object' && 'e' in v) return v.e; // stored error literal
   return String(v);
 }

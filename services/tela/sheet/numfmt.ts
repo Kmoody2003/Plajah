@@ -10,7 +10,8 @@
 
 import { DAYS, MONTHS, parseDateTime, serialToHMS, serialToYMD, weekday0 } from './dates';
 import { numberToText } from './coerce';
-import { CellError, type Scalar } from './values';
+import { CellError, Rich, type Scalar, type StoredRich } from './values';
+import { parseRichInput } from './rich';
 
 export interface Formatted {
   text: string;
@@ -442,6 +443,15 @@ export function formatValue(v: Scalar, fmt?: string, maxChars = 11): Formatted {
   if (v === null) return { text: '', align: 'left' };
   if (v instanceof CellError) return { text: v.code, align: 'center' };
   if (typeof v === 'boolean') return { text: v ? 'TRUE' : 'FALSE', align: 'center' };
+  if (v instanceof Rich) {
+    // General shows the value in its own terms ($1,234.50 · 9.81 m/s^2 · 1.20 ± 0.05); a chosen
+    // number format applies to the amount (accounting, decimals), keeping the unit or currency.
+    if (!fmt || /^general$/i.test(fmt)) return { text: v.text(), align: 'right' };
+    const inner = formatValue(v.num(), fmt, maxChars);
+    if (v.kind === 'qty') return { ...inner, text: `${inner.text} ${v.text().replace(/^\S+\s/, '')}` };
+    if (v.kind === 'unc') return { ...inner, text: `${inner.text} ± ${v.text().split(' ± ')[1] ?? ''}` };
+    return inner;
+  }
   const c = compileFormat(fmt || 'General');
   if (typeof v === 'string') {
     const ts = c.sections[3] ?? c.sections.find(s => s.kind === 'text');
@@ -486,6 +496,7 @@ export function textFunction(v: Scalar, fmt: string): string {
 // ── Format guessing for typed input ──────────────────────────────────────────
 
 export type Guess =
+  | { kind: 'rich'; value: StoredRich }
   | { kind: 'number'; value: number; numFmt?: string }
   | { kind: 'bool'; value: boolean }
   | { kind: 'error'; code: string }
@@ -542,6 +553,9 @@ export function guessInput(raw: string, currentFmt?: string): Guess {
     const fmt = d.hasDate && d.hasTime ? 'm/d/yyyy h:mm' : d.kind.includes('AM/PM') ? d.kind.replace(/^.* (h:mm)/, '$1') : d.kind;
     return { kind: 'number', value: d.serial, numFmt: d.hasDate && !d.hasTime ? dateKindFmt(d.kind) : fmt };
   }
+  // Typed numbers, after dates and times ("10 am" is a time, not attometres): "12.50 USD",
+  // "1.20 ± 0.05", "9.81 m/s^2" (rich.ts). Anything that isn't a known unit stays text.
+  if (/[A-Za-z±µμΩ°]/.test(s) && /\d/.test(s)) { const r = parseRichInput(s); if (r) return { kind: 'rich', value: r.stored() }; }
   return { kind: 'text', value: raw };
 }
 function dateKindFmt(kind: string) {
