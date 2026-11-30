@@ -1,0 +1,233 @@
+// Plajah Plan — data model + pure helpers (dates, buckets, merge, sanitizing).
+// Spec: docs/plajah-plan.md. Phase 1 = personal Space only; org/department Spaces come in phase 2.
+// Shared by the client store (services/plan/store.ts) and the server route (routes/plan.ts).
+
+export type PlanStatus = 'next' | 'doing' | 'waiting' | 'done';
+export type PlanPriority = 'none' | 'low' | 'high' | 'urgent';
+export type PlanColor = 'magenta' | 'cyan' | 'purple' | 'orange' | 'lilac' | 'green';
+
+export const PLAN_STATUSES: PlanStatus[] = ['next', 'doing', 'waiting', 'done'];
+export const PLAN_STATUS_LABEL: Record<PlanStatus, string> = { next: 'Up next', doing: 'Doing', waiting: 'Waiting', done: 'Done' };
+export const PLAN_PRIORITIES: PlanPriority[] = ['none', 'low', 'high', 'urgent'];
+export const PLAN_COLORS: PlanColor[] = ['magenta', 'cyan', 'purple', 'orange', 'lilac', 'green'];
+
+/** Someone named on a task. uid is set when they were picked from Plajah people; typed-only names have none. */
+export interface PlanPerson { name: string; uid?: string; photoURL?: string }
+export interface PlanCheckItem { id: string; text: string; done: boolean }
+/** Where a task came from (a meeting, a Tela doc, a Stage run-of-show…). Phase 1 only fills 'quick-add'. */
+export interface PlanSource { kind: string; label: string; url?: string; id?: string }
+/** Latest stage the linked work reported ("Sent to printer", "Delivered"). See services/plan/signals.ts. */
+export interface PlanProgress { stage: string; label: string; at: number; proofUrl?: string }
+
+export interface PlanProject {
+  id: string;
+  ownerUid: string;
+  spaceId: string;            // 'u_<uid>' in phase 1
+  name: string;
+  color: PlanColor;
+  dueDate: string | null;     // local 'YYYY-MM-DD'
+  archived: boolean;
+  order: number;
+  createdAt: number;
+  updatedAt: number;
+  deleted?: boolean;          // tombstone so other devices learn about deletes
+}
+
+export interface PlanTask {
+  id: string;
+  ownerUid: string;
+  spaceId: string;
+  projectId: string | null;
+  title: string;
+  notes: string;
+  status: PlanStatus;
+  priority: PlanPriority;
+  dueDate: string | null;     // local 'YYYY-MM-DD'
+  dueTime: string | null;     // 'HH:MM' 24h
+  people: PlanPerson[];
+  checklist: PlanCheckItem[];
+  source: PlanSource | null;
+  /** The linked work's latest reported stage. */
+  progress: PlanProgress | null;
+  /** Stage of the linked work that finishes this task by itself (e.g. 'delivered'). */
+  doneWhen: string | null;
+  order: number;              // position inside a board column / list (fractional)
+  doneAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  deleted?: boolean;
+}
+
+export interface PlanState { tasks: Record<string, PlanTask>; projects: Record<string, PlanProject> }
+export const emptyPlanState = (): PlanState => ({ tasks: {}, projects: {} });
+
+export type PlanOp = { kind: 'task'; doc: PlanTask } | { kind: 'project'; doc: PlanProject };
+
+// ── ids ──────────────────────────────────────────────────────────────────────────────────────────────
+const ID_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+export function newPlanId(prefix = ''): string {
+  let s = '';
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  for (const b of bytes) s += ID_CHARS[b % ID_CHARS.length];
+  return prefix + s;
+}
+export const PLAN_ID_RE = /^[A-Za-z0-9_-]{8,40}$/;
+
+// ── dates (all local-calendar, no time zones stored) ────────────────────────────────────────────────
+export const pad2 = (n: number) => String(n).padStart(2, '0');
+export const toYmd = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+export function fromYmd(s: string): Date { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }
+export function addDays(d: Date, n: number): Date { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() + n); return x; }
+export function daysBetween(fromYmdStr: string, toYmdStr: string): number {
+  return Math.round((fromYmd(toYmdStr).getTime() - fromYmd(fromYmdStr).getTime()) / 86_400_000);
+}
+/** Monday 00:00 of the week containing `now` (the Momentum ring resets then). */
+export function weekStart(now: Date): Date { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate()); const back = (d.getDay() + 6) % 7; d.setDate(d.getDate() - back); return d; }
+
+export type PlanBucket = 'overdue' | 'today' | 'week' | 'later' | 'someday';
+export const PLAN_BUCKET_LABEL: Record<PlanBucket, string> = {
+  overdue: 'Needs a new date', today: 'Today', week: 'This week', later: 'Later', someday: 'Someday',
+};
+export function bucketFor(task: Pick<PlanTask, 'dueDate'>, today: Date): PlanBucket {
+  if (!task.dueDate) return 'someday';
+  const diff = daysBetween(toYmd(today), task.dueDate);
+  if (diff < 0) return 'overdue';
+  if (diff === 0) return 'today';
+  if (diff < 7) return 'week';
+  return 'later';
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function formatTime(hhmm: string): string {
+  const [h, m] = hhmm.split(':').map(Number);
+  const ap = h >= 12 ? 'pm' : 'am';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return m ? `${h12}:${pad2(m)}${ap}` : `${h12}${ap}`;
+}
+/** "Today", "Tomorrow", "Fri", "Dec 12", "Yesterday", "3 days late" (+ " · 3pm"). */
+export function dueLabel(dueDate: string | null, today: Date, dueTime?: string | null): string {
+  if (!dueDate) return 'No date';
+  const diff = daysBetween(toYmd(today), dueDate);
+  let s: string;
+  if (diff === 0) s = 'Today';
+  else if (diff === 1) s = 'Tomorrow';
+  else if (diff === -1) s = 'Yesterday';
+  else if (diff < -1) s = `${-diff} days late`;
+  else if (diff < 7) s = WEEKDAYS[fromYmd(dueDate).getDay()];
+  else { const d = fromYmd(dueDate); s = `${MONTHS[d.getMonth()]} ${d.getDate()}`; if (d.getFullYear() !== today.getFullYear()) s += `, ${d.getFullYear()}`; }
+  return dueTime ? `${s} · ${formatTime(dueTime)}` : s;
+}
+
+// ── ordering / sorting ───────────────────────────────────────────────────────────────────────────────
+const PRIORITY_RANK: Record<PlanPriority, number> = { urgent: 0, high: 1, none: 2, low: 3 };
+/** Today-view order: date, then time, then priority, then manual order. */
+export function compareTasks(a: PlanTask, b: PlanTask): number {
+  const ad = a.dueDate ?? '9999-12-31', bd = b.dueDate ?? '9999-12-31';
+  if (ad !== bd) return ad < bd ? -1 : 1;
+  const at = a.dueTime ?? '99:99', bt = b.dueTime ?? '99:99';
+  if (at !== bt) return at < bt ? -1 : 1;
+  const ap = PRIORITY_RANK[a.priority], bp = PRIORITY_RANK[b.priority];
+  if (ap !== bp) return ap - bp;
+  return a.order - b.order || a.createdAt - b.createdAt;
+}
+/** Order value that drops an item between two neighbours (either may be missing). */
+export function orderBetween(before: number | undefined, after: number | undefined): number {
+  if (before === undefined && after === undefined) return Date.now();
+  if (before === undefined) return (after as number) - 1024;
+  if (after === undefined) return before + 1024;
+  return (before + after) / 2;
+}
+
+export const liveTasks = (s: PlanState) => Object.values(s.tasks).filter(t => !t.deleted);
+export const liveProjects = (s: PlanState) => Object.values(s.projects).filter(p => !p.deleted).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+
+/** Things finished since Monday — the Momentum ring. */
+export function doneThisWeek(s: PlanState, now: Date): number {
+  const since = weekStart(now).getTime();
+  return liveTasks(s).filter(t => t.status === 'done' && (t.doneAt ?? 0) >= since).length;
+}
+
+// ── merge (last writer wins per document, by updatedAt) ─────────────────────────────────────────────
+export function mergeDocs<T extends { updatedAt: number }>(base: Record<string, T>, incoming: Iterable<T & { id: string }>): Record<string, T> {
+  const out = { ...base };
+  for (const d of incoming) {
+    const cur = out[d.id];
+    if (!cur || (d.updatedAt ?? 0) >= (cur.updatedAt ?? 0)) out[d.id] = d;
+  }
+  return out;
+}
+
+// ── sanitizing (server trusts nothing; client uses the same shape) ──────────────────────────────────
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
+const ymd = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+const hhmm = (v: unknown) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null);
+const num = (v: unknown, dflt: number) => (typeof v === 'number' && Number.isFinite(v) ? v : dflt);
+const pick = <T extends string>(v: unknown, list: readonly T[], dflt: T): T => (list.includes(v as T) ? (v as T) : dflt);
+
+export function sanitizeTask(raw: any, ownerUid: string, now = Date.now()): PlanTask | null {
+  if (!raw || typeof raw !== 'object' || !PLAN_ID_RE.test(String(raw.id))) return null;
+  const status = pick(raw.status, PLAN_STATUSES, 'next');
+  const people: PlanPerson[] = (Array.isArray(raw.people) ? raw.people : []).slice(0, 12)
+    .map((p: any) => ({ name: str(p?.name, 80).trim(), ...(typeof p?.uid === 'string' && p.uid ? { uid: str(p.uid, 128) } : {}), ...(typeof p?.photoURL === 'string' && /^https:\/\//.test(p.photoURL) ? { photoURL: str(p.photoURL, 600) } : {}) }))
+    .filter((p: PlanPerson) => p.name);
+  const checklist: PlanCheckItem[] = (Array.isArray(raw.checklist) ? raw.checklist : []).slice(0, 50)
+    .map((c: any) => ({ id: PLAN_ID_RE.test(String(c?.id)) ? String(c.id) : newPlanId(), text: str(c?.text, 300), done: c?.done === true }))
+    .filter((c: PlanCheckItem) => c.text.trim());
+  const src = raw.source && typeof raw.source === 'object'
+    ? { kind: str(raw.source.kind, 40) || 'other', label: str(raw.source.label, 160), ...(typeof raw.source.id === 'string' && raw.source.id ? { id: str(raw.source.id, 200) } : {}), ...(typeof raw.source.url === 'string' && /^(https:\/\/|\/)/.test(raw.source.url) ? { url: str(raw.source.url, 600) } : {}) }
+    : null;
+  return {
+    id: String(raw.id),
+    ownerUid,
+    spaceId: `u_${ownerUid}`,
+    projectId: raw.projectId && PLAN_ID_RE.test(String(raw.projectId)) ? String(raw.projectId) : null,
+    title: str(raw.title, 300).trim() || 'Untitled task',
+    notes: str(raw.notes, 10_000),
+    status,
+    priority: pick(raw.priority, PLAN_PRIORITIES, 'none'),
+    dueDate: ymd(raw.dueDate),
+    dueTime: hhmm(raw.dueTime),
+    people,
+    checklist,
+    source: src,
+    progress: raw.progress && typeof raw.progress === 'object' && typeof raw.progress.stage === 'string'
+      ? { stage: str(raw.progress.stage, 40), label: str(raw.progress.label, 160), at: num(raw.progress.at, now), ...(typeof raw.progress.proofUrl === 'string' && /^(https:\/\/|\/)/.test(raw.progress.proofUrl) ? { proofUrl: str(raw.progress.proofUrl, 600) } : {}) }
+      : null,
+    doneWhen: typeof raw.doneWhen === 'string' && raw.doneWhen ? str(raw.doneWhen, 40) : null,
+    order: num(raw.order, now),
+    doneAt: status === 'done' ? num(raw.doneAt, now) : null,
+    createdAt: num(raw.createdAt, now),
+    updatedAt: Math.min(num(raw.updatedAt, now), now + 60_000),   // a skewed clock can't win every future merge
+    ...(raw.deleted === true ? { deleted: true } : {}),
+  };
+}
+
+export function sanitizeProject(raw: any, ownerUid: string, now = Date.now()): PlanProject | null {
+  if (!raw || typeof raw !== 'object' || !PLAN_ID_RE.test(String(raw.id))) return null;
+  return {
+    id: String(raw.id),
+    ownerUid,
+    spaceId: `u_${ownerUid}`,
+    name: str(raw.name, 120).trim() || 'Untitled project',
+    color: pick(raw.color, PLAN_COLORS, 'magenta'),
+    dueDate: ymd(raw.dueDate),
+    archived: raw.archived === true,
+    order: num(raw.order, now),
+    createdAt: num(raw.createdAt, now),
+    updatedAt: Math.min(num(raw.updatedAt, now), now + 60_000),
+    ...(raw.deleted === true ? { deleted: true } : {}),
+  };
+}
+
+export function blankTask(ownerUid: string, patch: Partial<PlanTask> = {}, now = Date.now()): PlanTask {
+  return {
+    id: newPlanId('t'), ownerUid, spaceId: `u_${ownerUid}`, projectId: null, title: '', notes: '', status: 'next', priority: 'none',
+    dueDate: null, dueTime: null, people: [], checklist: [], source: null, progress: null, doneWhen: null, order: now, doneAt: null, createdAt: now, updatedAt: now,
+    ...patch,
+  };
+}
+export function blankProject(ownerUid: string, patch: Partial<PlanProject> = {}, now = Date.now()): PlanProject {
+  return { id: newPlanId('p'), ownerUid, spaceId: `u_${ownerUid}`, name: '', color: 'magenta', dueDate: null, archived: false, order: now, createdAt: now, updatedAt: now, ...patch };
+}

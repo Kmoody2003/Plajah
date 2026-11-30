@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "incremental": false
+  },
+  "include": [
+    "services/plan/*.ts",
+    "components/plan/PlanView.tsx",
+    "components/plan/PlanWorkspace.tsx",
+    "components/plan/QuickAdd.tsx",
+    "components/plan/TaskDrawer.tsx",
+    "components/plan/PersonAvatar.tsx",
+    "components/plan/celebrate.ts",
+    "routes/plan.ts",
+    "labs/plan/main.tsx",
+    "tests/plan.test.ts"
+  ]
+}

@@ -141,6 +141,7 @@ import { createGamerSocialRouter } from './routes/gamerSocial';
 import { createGamerTogether } from './routes/gamerTogether';
 import { fsQuery as gamerFsQuery } from './services/firebaseAdminRest';
 import { driveRouter } from './routes/drive';
+import { planRouter } from './routes/plan';
 import { driveTransfersRouter } from './routes/driveTransfers';
 import { createBunnyStreamRouter, bunnyWebhookHandler, finishedDocPatch, type HostedVideoRecord } from './routes/bunnyStream';
 import { bunnyStreamConfig, type BunnyStreamConfig } from './services/bunnyStream/core';
@@ -15581,6 +15582,8 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   // Plajah Drive (B2 + Bunny). Answers 503 drive_off until DRIVE_ENABLED=1.
   app.use('/api/drive/transfers', rateLimit({ windowMs: 60 * 1000, max: 180, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '64kb' }), driveTransfersRouter);
   app.use('/api/drive', rateLimit({ windowMs: 60 * 1000, max: 300, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '64kb' }), driveRouter);
+  // Plajah Plan (routes/plan.ts): personal tasks + projects, last-writer-wins sync. Server-only planTasks/planProjects.
+  app.use('/api/plan', rateLimit({ windowMs: 60 * 1000, max: 240, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '1mb' }), planRouter);
   // Plajah cloud generation (routes/genCloud.ts): white-label image/video/voice on Plajah's provider accounts,
   // paid in credits (monthly Plajah+ allowance granted lazily + bonus grants). 503 gencloud_off until GENCLOUD_ENABLED=1.
   {

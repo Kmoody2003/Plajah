@@ -4348,7 +4348,9 @@ export type AppView = 'LANDING' | 'DASHBOARD' | 'CREATOR' | 'PLAYER' | 'PREVIEW'
   // Plajah Drive — personal + org file storage (B2 + Bunny); owner preview until DRIVE_ENABLED
   | 'PLAJAH_DRIVE'
   // Plajah Phone — default dialer + SMS app on Android (components/phone/PhoneHub)
-  | 'PHONE_HUB';
+  | 'PHONE_HUB'
+  // Plajah Plan — personal planner: Today / List / Board (components/plan, docs/plajah-plan.md)
+  | 'PLAN';
 
 const APP_VIEW_RUNTIME_ALIASES: Record<string, AppView> = {
   TELA_STUDIO: 'TELA',

@@ -499,6 +499,7 @@ const PlajahPixelsView = retryLazy(() => import('./components/PlajahPixelsView')
 const LightingDesigner = retryLazy(() => import('./components/LightingDesigner'));
 const PlajahBuildHub = retryLazy(() => import('./components/build/PlajahBuildHub'));
 const PlajahDriveView = retryLazy(() => import('./components/drive/PlajahDriveView'));
+const PlanView = retryLazy(() => import('./components/plan/PlanView'));
 const TeleprompterApp = retryLazy(() => import('./components/teleprompter/TeleprompterApp'));
 const SpatialMixer = retryLazy(() => import('./components/spatialMixer/SpatialMixer'));
 const ChoraStudioMixer = retryLazy(() => import('./components/chora/ChoraStudioMixer'));
@@ -6940,6 +6941,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                         { id: 'CREATOR', icon: Settings, label: 'Settings' },
                         { id: 'NOTIFICATIONS', icon: Bell, label: 'Alerts', action: () => setNotifDrawerTrigger({ tab: 'ALERTS', ts: Date.now() }) },
                         { id: 'PLAJAH_DRIVE', icon: HardDrive, label: 'Files' },
+                        { id: 'PLAN', icon: ClipboardList, label: 'Plan' },
                         { id: 'HELP_CENTER', icon: HelpCircle, label: 'Help' },
                       ];
                       const seen = new Set<string>(quick.map(t => t.id));
@@ -8542,6 +8544,11 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             {view === 'PHONE_HUB' && (
               <Suspense fallback={<div className="fixed inset-0 grid place-items-center bg-zinc-950"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
                 <PhoneHub onBack={() => setView('CHAT')} onOpenChat={(roomId) => { setSelectedChatRoomId(roomId); setView('CHAT'); }} />
+              </Suspense>
+            )}
+            {view === 'PLAN' && (
+              <Suspense fallback={<div className="fixed inset-0 grid place-items-center bg-zinc-950"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
+                <PlanView onBack={() => setView('DASHBOARD')} />
               </Suspense>
             )}
             {view === 'PLAJAH_DRIVE' && !tvBlocked && (

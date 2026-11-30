@@ -1,0 +1,357 @@
+<title>Plajah Plan</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600&display=swap">
+<style>
+/* Layout: Plajah app shell — Today column + side rail of glass cards; Board swaps into the main column.
+   Tokens follow docs/PLAJAH_DESIGN_SYSTEM.md + styles/plajah-ds.css (brand invariant, surfaces re-theme). Dark-first. */
+:root{
+  /* brand — theme-invariant */
+  --pj-purple:#6B0099; --pj-magenta:#D40055; --pj-orange:#FF8C00; --pj-cyan:#00DAF3; --pj-lilac:#D0BCFF;
+  --pj-success:#06D6A0; --pj-warning:#F59E0B;
+  --pj-grad-brand:linear-gradient(135deg,var(--pj-purple) 0%,var(--pj-magenta) 100%);
+  --pj-grad-warm:linear-gradient(135deg,var(--pj-purple) 0%,var(--pj-magenta) 55%,var(--pj-orange) 100%);
+  --pj-glow-brand:0 6px 22px rgba(212,0,85,.34);
+  --pj-radius-sm:12px; --pj-radius-md:16px; --pj-radius-lg:24px; --pj-radius-xl:28px; --pj-radius-full:999px;
+  --pj-ease:cubic-bezier(.2,0,0,1);
+  --font-display:"Outfit","Space Grotesk",system-ui,sans-serif;
+  --font-label:"Outfit","Manrope",system-ui,sans-serif;
+  --font-body:"Inter","Manrope",system-ui,sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+  /* surfaces — default (dark) theme */
+  --bg-color:#020202; --text-primary:#FFFFFF; --text-secondary:#FF8C00; --on-surface-variant:rgba(255,255,255,.6);
+  --border-color:rgba(255,255,255,.07); --border-strong:rgba(255,255,255,.14);
+  --glass-1:rgba(255,255,255,.04); --glass-2:rgba(255,255,255,.07); --glass-3:rgba(255,255,255,.10);
+  --elev-1:0 1px 2px rgba(0,0,0,.30); --elev-2:0 4px 12px rgba(0,0,0,.35); --elev-3:0 10px 28px rgba(0,0,0,.45);
+  --orange-soft:rgba(255,140,0,.14); --success-soft:rgba(6,214,160,.14);
+  --p-easter:color-mix(in srgb,var(--pj-magenta) 70%,#fff); --p-youth:var(--pj-cyan); --p-film:var(--pj-lilac); --p-me:var(--pj-orange);
+  --ambient:radial-gradient(900px 420px at 85% -10%,rgba(107,0,153,.28),transparent 60%),radial-gradient(700px 360px at -10% 10%,rgba(212,0,85,.14),transparent 60%);
+  color-scheme:dark;
+}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]){
+  --bg-color:#F8FAFC; --text-primary:#0F172A; --text-secondary:#C25E00; --on-surface-variant:#475569;
+  --border-color:rgba(15,23,42,.08); --border-strong:rgba(15,23,42,.16);
+  --glass-1:rgba(255,255,255,.7); --glass-2:rgba(255,255,255,.85); --glass-3:#FFFFFF;
+  --elev-1:0 1px 2px rgba(0,0,0,.08); --elev-2:0 4px 12px rgba(0,0,0,.10); --elev-3:0 10px 28px rgba(0,0,0,.14);
+  --orange-soft:rgba(255,140,0,.14); --success-soft:rgba(6,214,160,.16);
+  --p-easter:var(--pj-magenta); --p-youth:#0089A0; --p-film:var(--pj-purple); --p-me:#C25E00;
+  --ambient:radial-gradient(900px 420px at 85% -10%,rgba(107,0,153,.10),transparent 60%),radial-gradient(700px 360px at -10% 10%,rgba(212,0,85,.06),transparent 60%);
+  color-scheme:light}}
+:root[data-theme="light"]{
+  --bg-color:#F8FAFC; --text-primary:#0F172A; --text-secondary:#C25E00; --on-surface-variant:#475569;
+  --border-color:rgba(15,23,42,.08); --border-strong:rgba(15,23,42,.16);
+  --glass-1:rgba(255,255,255,.7); --glass-2:rgba(255,255,255,.85); --glass-3:#FFFFFF;
+  --elev-1:0 1px 2px rgba(0,0,0,.08); --elev-2:0 4px 12px rgba(0,0,0,.10); --elev-3:0 10px 28px rgba(0,0,0,.14);
+  --orange-soft:rgba(255,140,0,.14); --success-soft:rgba(6,214,160,.16);
+  --p-easter:var(--pj-magenta); --p-youth:#0089A0; --p-film:var(--pj-purple); --p-me:#C25E00;
+  --ambient:radial-gradient(900px 420px at 85% -10%,rgba(107,0,153,.10),transparent 60%),radial-gradient(700px 360px at -10% 10%,rgba(212,0,85,.06),transparent 60%);
+  color-scheme:light}
+*{box-sizing:border-box}
+body{background:var(--ambient),var(--bg-color);background-attachment:fixed;color:var(--text-primary);font-family:var(--font-body);font-size:15px;line-height:1.5}
+.wrap{max-width:1180px;margin:0 auto;padding-block:22px 56px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.eyebrow{font:800 11px var(--font-label);letter-spacing:.28em;text-transform:uppercase;color:var(--text-secondary)}
+.example{font:700 11px var(--font-label);letter-spacing:.12em;text-transform:uppercase;color:var(--on-surface-variant);border:1px solid var(--border-color);border-radius:var(--pj-radius-full);padding:5px 12px}
+header.top{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+.brand{font:800 32px var(--font-display);letter-spacing:-.02em;display:flex;align-items:center;gap:12px}
+.brand .dot{width:30px;height:30px;border-radius:10px;background:var(--pj-grad-warm);box-shadow:var(--pj-glow-brand);display:grid;place-items:center}
+.brand .dot svg{width:16px;height:16px}
+.tabs{display:flex;gap:4px;background:var(--glass-1);border:1px solid var(--border-color);padding:4px;border-radius:var(--pj-radius-full);margin-left:auto}
+.tabs button{border:0;background:transparent;color:var(--on-surface-variant);font:700 12px var(--font-label);letter-spacing:.08em;text-transform:uppercase;height:34px;padding:0 16px;border-radius:var(--pj-radius-full);cursor:pointer;transition:all .2s var(--pj-ease)}
+.tabs button[aria-selected="true"]{background:var(--glass-3);color:var(--text-primary);box-shadow:var(--elev-1)}
+button:focus-visible,input:focus-visible{outline:none;box-shadow:0 0 0 2px var(--bg-color),0 0 0 4px var(--pj-orange),0 0 18px rgba(255,140,0,.35)}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px;align-items:start}
+@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.surface{background:var(--glass-1);border:1px solid var(--border-color);border-radius:var(--pj-radius-lg);box-shadow:var(--elev-1);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.brief{padding:22px 24px;margin-bottom:16px;display:flex;flex-direction:column;gap:6px}
+.brief h1{font:700 clamp(24px,3.2vw,32px)/1.15 var(--font-display);margin:0;letter-spacing:-.015em;text-wrap:balance}
+.brief p{margin:0;color:var(--on-surface-variant);max-width:62ch}
+.brief b{color:var(--text-primary);font-weight:600}
+.add{display:flex;flex-direction:column;gap:10px;padding:10px 10px 12px 18px;margin-bottom:26px;border-radius:var(--pj-radius-xl)}
+.add:focus-within{border-color:color-mix(in srgb,var(--pj-orange) 60%,transparent)}
+.add-row{display:flex;gap:8px;align-items:center}
+.add input{flex:1;min-width:0;border:0;background:transparent;color:var(--text-primary);font:500 15px var(--font-body);height:42px;outline:none;box-shadow:none!important}
+.add input::placeholder{color:var(--on-surface-variant)}
+.pj-btn{border:0;height:42px;padding:0 18px;border-radius:var(--pj-radius-full);font:700 14px var(--font-label);cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:transform .12s var(--pj-ease),filter .2s var(--pj-ease),background-color .2s var(--pj-ease)}
+.pj-btn:active{transform:scale(.97)}
+.pj-btn--primary{background-image:var(--pj-grad-brand);color:#fff;box-shadow:var(--pj-glow-brand)}
+.pj-btn--primary:hover{filter:brightness(1.12)}
+.pj-btn--secondary{background:var(--glass-2);color:var(--text-primary);border:1px solid var(--border-color);height:34px;padding:0 14px;font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+.pj-btn--secondary:hover{background:var(--glass-3);border-color:var(--border-strong)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;min-height:28px;align-items:center}
+.chip{height:28px;display:inline-flex;align-items:center;gap:4px;font:600 12px var(--font-label);padding:0 12px;border-radius:var(--pj-radius-full);background:var(--glass-2);color:var(--on-surface-variant)}
+.chip.on{background:var(--orange-soft);color:var(--text-secondary)}
+.hint{font-size:12.5px;color:var(--on-surface-variant)}
+section.group{margin-bottom:26px}
+.group h2{margin:0 0 10px;display:flex;gap:10px;align-items:center}
+.group h2 .n{font:600 11px var(--font-mono);letter-spacing:0;color:var(--on-surface-variant);background:var(--glass-2);border-radius:var(--pj-radius-full);padding:2px 9px}
+.group.overdue h2 .eyebrow{color:var(--pj-warning)}
+.list{display:flex;flex-direction:column;gap:8px}
+.task{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:14px 16px 14px 16px;border-radius:var(--pj-radius-lg);transition:transform .35s cubic-bezier(.2,.9,.3,1.3),opacity .35s,max-height .4s,padding .4s,margin .4s,background-color .2s,box-shadow .25s var(--pj-ease);max-height:140px}
+.task:hover{background:var(--glass-2);box-shadow:var(--elev-2)}
+.task::before{content:"";position:absolute;left:0;top:16px;bottom:16px;width:3px;border-radius:0 3px 3px 0;background:var(--pc)}
+.check{width:28px;height:28px;border-radius:50%;border:2px solid var(--border-strong);background:transparent;cursor:pointer;display:grid;place-items:center;transition:all .2s var(--pj-ease);flex:none}
+.check:hover{border-color:var(--pc);background:color-mix(in srgb,var(--pc) 16%,transparent)}
+.check svg{width:14px;height:14px;opacity:0;transform:scale(.4);transition:all .25s cubic-bezier(.2,.9,.3,1.6)}
+.task.done .check{background:var(--pc);border-color:var(--pc);box-shadow:0 0 18px color-mix(in srgb,var(--pc) 55%,transparent)}
+.task.done .check svg{opacity:1;transform:scale(1)}
+.task.done .title{text-decoration:line-through;color:var(--on-surface-variant)}
+.task.leaving{opacity:0;transform:translateX(30px) scale(.97);max-height:0;padding-block:0;margin:0}
+.title{font:600 15.5px var(--font-body);overflow-wrap:anywhere}
+.meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;font-size:12.5px;color:var(--on-surface-variant);align-items:center}
+.proj{color:var(--pc);font:700 12px var(--font-label);letter-spacing:.02em}
+.due{font:500 11.5px var(--font-mono)}
+.due.late{color:var(--pj-warning)}
+.src{background:var(--glass-2);border-radius:var(--pj-radius-full);padding:2px 9px;font-size:12px}
+.auto{background:var(--success-soft);color:var(--pj-success);border-radius:var(--pj-radius-full);padding:2px 9px;font:700 11.5px var(--font-label)}
+:root:not([data-theme="dark"]) .auto{color:#04946E}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .auto{color:var(--pj-success)}}
+.people{display:flex}
+.av{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font:800 11px var(--font-label);color:#fff;border:2px solid var(--bg-color);margin-left:-9px}
+.av:first-child{margin-left:0}
+.cheer{border:0;background:transparent;cursor:pointer;font-size:13px;color:var(--on-surface-variant);height:34px;min-width:34px;padding:0 8px;border-radius:var(--pj-radius-full)}
+.cheer:hover{background:var(--glass-2)}
+.side{display:flex;flex-direction:column;gap:16px}
+.card{padding:20px;display:flex;flex-direction:column;gap:6px}
+.card h3{font:700 19px var(--font-display);margin:0;letter-spacing:-.01em}
+.card p{margin:0;color:var(--on-surface-variant);font-size:13.5px}
+.ring-wrap{display:flex;gap:16px;align-items:center}
+.ring{width:100px;height:100px;flex:none}
+.ring circle{fill:none;stroke-width:9}
+.ring .track{stroke:var(--glass-3)}
+.ring .fill{stroke:url(#warm);stroke-linecap:round;transition:stroke-dashoffset .8s var(--pj-ease)}
+.ring text{fill:var(--text-primary);font:800 26px var(--font-display)}
+.ms-bar{height:8px;border-radius:var(--pj-radius-full);background:var(--glass-3);overflow:hidden;margin:10px 0 4px}
+.ms-bar i{display:block;height:100%;background:var(--pj-grad-warm);border-radius:var(--pj-radius-full);transition:width .6s var(--pj-ease)}
+.ms-steps{font-size:12.5px;color:var(--on-surface-variant);display:flex;flex-direction:column;gap:4px;margin-top:6px}
+.ms-steps .ok{color:var(--pj-success)}
+.cover{height:84px;border-radius:var(--pj-radius-md);margin-bottom:8px;background:var(--pj-grad-warm);position:relative;overflow:hidden}
+.cover::after{content:"";position:absolute;inset:0;background:radial-gradient(circle at 80% 30%,rgba(255,255,255,.35),transparent 40%),radial-gradient(circle at 15% 110%,rgba(0,218,243,.35),transparent 45%)}
+.cover span{position:absolute;left:14px;bottom:10px;z-index:1;color:#fff;font:800 10px var(--font-label);letter-spacing:.28em;text-transform:uppercase}
+.cover.party{animation:pulse 1.2s ease}
+@keyframes pulse{30%{transform:scale(1.03);filter:brightness(1.2)}}
+.plajah{border:1px solid color-mix(in srgb,var(--pj-cyan) 35%,transparent);background:linear-gradient(160deg,rgba(0,218,243,.08),rgba(107,0,153,.10)),var(--glass-1)}
+.plajah .eyebrow{color:var(--pj-cyan)}
+:root:not([data-theme="dark"]) .plajah .eyebrow{color:#007E92}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .plajah .eyebrow{color:var(--pj-cyan)}}
+.plajah .pj-btn{margin-top:10px;align-self:flex-start}
+.settings{display:flex;gap:16px;flex-wrap:wrap;font-size:13.5px;color:var(--on-surface-variant);margin-top:4px}
+.settings label{display:flex;gap:8px;align-items:center;cursor:pointer}
+.settings input{accent-color:var(--pj-orange)}
+/* board */
+.board{display:grid;grid-template-columns:repeat(4,minmax(220px,1fr));gap:14px;overflow-x:auto;padding-bottom:6px}
+.col{background:var(--glass-1);border:1px solid var(--border-color);border-radius:var(--pj-radius-lg);padding:14px;min-height:260px;display:flex;flex-direction:column;gap:8px}
+.col.over{border-color:var(--pj-orange);box-shadow:0 0 0 1px var(--pj-orange) inset}
+.col h4{margin:0 0 6px;display:flex;justify-content:space-between;align-items:center}
+.col h4 span:last-child{font:600 11px var(--font-mono);color:var(--on-surface-variant)}
+.bcard{position:relative;background:var(--glass-2);border:1px solid var(--border-color);border-radius:var(--pj-radius-md);padding:12px 12px 12px 16px;box-shadow:var(--elev-1);cursor:grab;font:600 14px var(--font-body);transition:box-shadow .25s var(--pj-ease),transform .25s var(--pj-ease)}
+.bcard:hover{box-shadow:var(--elev-3);transform:translateY(-2px)}
+.bcard::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:0 3px 3px 0;background:var(--pc)}
+.bcard .meta{font-weight:400}
+.bcard.dragging{opacity:.4}
+/* toast + confetti */
+.toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translate(-50%,40px);opacity:0;background:var(--glass-3);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);border:1px solid var(--border-strong);color:var(--text-primary);box-shadow:var(--elev-3);padding:12px 20px;border-radius:var(--pj-radius-full);font:600 14px var(--font-label);transition:all .35s cubic-bezier(.2,.9,.3,1.3);z-index:50;max-width:calc(100% - 32px)}
+.toast.show{transform:translate(-50%,0);opacity:1}
+.bit{position:fixed;width:8px;height:8px;border-radius:2px;pointer-events:none;z-index:60}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div class="brand"><span class="dot"><svg viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></svg></span>Plan</div>
+    <span class="example">Concept · example data</span>
+    <div class="tabs" role="tablist">
+      <button id="tab-today" role="tab" aria-selected="true">Today</button>
+      <button id="tab-board" role="tab" aria-selected="false">Board</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <main>
+      <div class="brief surface">
+        <span class="eyebrow">Today · Aria's brief</span>
+        <h1 id="greet">Good morning, Kenne.</h1>
+        <p id="briefText"></p>
+      </div>
+
+      <form class="add surface" id="addForm" autocomplete="off">
+        <div class="add-row">
+          <input id="quick" placeholder="Add a task… try: Print programs by Fri @Dana #easter !high" aria-label="Add a task">
+          <button class="pj-btn pj-btn--primary" type="submit">Add</button>
+        </div>
+        <div class="chips" id="chips"><span class="hint">Type naturally. Dates, @people, #projects and !priority turn into chips.</span></div>
+      </form>
+
+      <div id="todayView"></div>
+      <div id="boardView" hidden></div>
+    </main>
+
+    <aside class="side">
+      <div class="card surface">
+        <div class="ring-wrap">
+          <svg class="ring" viewBox="0 0 100 100" aria-label="Weekly momentum"><defs><linearGradient id="warm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6B0099"/><stop offset=".55" stop-color="#D40055"/><stop offset="1" stop-color="#FF8C00"/></linearGradient></defs>
+            <circle class="track" cx="50" cy="50" r="40"></circle>
+            <circle class="fill" id="ringFill" cx="50" cy="50" r="40" transform="rotate(-90 50 50)" stroke-dasharray="251.3" stroke-dashoffset="251.3"></circle>
+            <text id="ringText" x="50" y="59" text-anchor="middle">0</text>
+          </svg>
+          <div style="display:flex;flex-direction:column;gap:4px"><span class="eyebrow">This week</span><h3>Momentum</h3><p>Things you finished this week. Fills up, resets Monday. Missing a day costs nothing.</p></div>
+        </div>
+      </div>
+
+      <div class="card surface">
+        <div class="cover" id="cover"><span>Great Faith · Worship</span></div>
+        <span class="eyebrow">Project</span>
+        <h3>Easter 2027</h3>
+        <p>Milestone: <b>Rehearsal ready</b> · Mar 21</p>
+        <div class="ms-bar"><i id="msBar" style="width:0"></i></div>
+        <div class="ms-steps" id="msSteps"></div>
+      </div>
+
+      <div class="card surface plajah">
+        <span class="eyebrow">Only on Plajah</span>
+        <h3>Tasks that finish themselves</h3>
+        <p>"Publish the Easter promo" is linked to Reello. When the video goes live, the task finishes itself with the link as proof. Nobody has to remember to check it off.</p>
+        <button class="pj-btn pj-btn--secondary" id="simulate" type="button">Simulate: promo goes live</button>
+      </div>
+
+      <div class="card surface">
+        <span class="eyebrow">Settings</span>
+        <h3>Sound and celebration</h3>
+        <div class="settings">
+          <label><input type="checkbox" id="optSound" checked> Sounds</label>
+          <label><input type="checkbox" id="optParty" checked> Celebrations</label>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+const PROJ={easter:{name:"Easter 2027",c:"--p-easter"},youth:{name:"Youth Retreat",c:"--p-youth"},film:{name:"Revelation II",c:"--p-film"},me:{name:"Personal",c:"--p-me"}};
+const PEOPLE={K:{n:"Kenne",c:"linear-gradient(135deg,#6B0099,#D40055)"},D:{n:"Dana",c:"linear-gradient(135deg,#007E92,#00B4CC)"},M:{n:"Marcus",c:"linear-gradient(135deg,#4B0070,#8A3FD1)"},S:{n:"Keisha",c:"linear-gradient(135deg,#D40055,#FF8C00)"}};
+let id=0;const T=(o)=>({id:++id,status:"next",cheers:0,...o});
+let tasks=[
+ T({t:"Confirm sound tech for Easter rehearsal",p:"easter",due:-1,who:["K","M"],ms:true,src:"Huddle · Tue staff meeting"}),
+ T({t:"Send final cut to Pastor for review",p:"film",due:-1,who:["K"],src:"Fabula · Act 2 timeline",status:"doing"}),
+ T({t:"Print 400 Easter programs",p:"easter",due:0,who:["K","D"],ms:true,src:"Tela · Easter program"}),
+ T({t:"Publish the Easter promo",p:"easter",due:0,who:["K"],src:"Reello · Easter promo (scheduled)",auto:"Reello"}),
+ T({t:"Choir run-through slides loaded in Stage",p:"easter",due:0,who:["S"],ms:true,src:"Stage · Easter run-of-show",status:"doing"}),
+ T({t:"Book the cabins for youth retreat",p:"youth",due:2,who:["D"],src:"Chat · #youth-team",status:"waiting"}),
+ T({t:"Grocery run",p:"me",due:3,who:["K"]}),
+ T({t:"Color pass on scene 14",p:"film",due:4,who:["M"],src:"Fabula · Deliver queue"}),
+ T({t:"Permission slips for retreat",p:"youth",due:9,who:["D","S"],src:"Drive · Retreat folder"}),
+];
+let done=3; // example: already finished earlier this week
+const DAYS=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const dueLabel=(d)=>d<0?(d===-1?"Yesterday":`${-d} days late`):d===0?"Today":d===1?"Tomorrow":d<7?DAYS[(new Date().getDay()+d)%7]:`In ${d} days`;
+const bucket=(d)=>d<0?"overdue":d===0?"today":d<7?"week":"later";
+const LABEL={overdue:"Needs a new date",today:"Today",week:"This week",later:"Later"};
+const esc=(s)=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const av=(w)=>`<span class="av" title="${PEOPLE[w].n}" style="background:${PEOPLE[w].c}">${PEOPLE[w].n[0]}</span>`;
+const CHECK=`<svg viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></svg>`;
+
+function taskHTML(x){
+  return `<div class="task surface${x.status==="done"?" done":""}" data-id="${x.id}" style="--pc:var(${PROJ[x.p].c})">
+    <button class="check" aria-label="Finish ${esc(x.t)}">${CHECK}</button>
+    <div style="min-width:0"><div class="title">${esc(x.t)}</div>
+      <div class="meta"><span class="proj">${PROJ[x.p].name}</span><span class="due${x.due<0?" late":""}">${dueLabel(x.due)}</span>
+      ${x.src?`<span class="src">${esc(x.src)}</span>`:""}${x.autoDone?`<span class="auto">Finished by ${x.auto} ✓</span>`:x.auto?`<span class="auto">Auto-completes from ${x.auto}</span>`:""}
+      ${x.status==="waiting"?`<span class="src">Waiting</span>`:""}</div></div>
+    <div style="display:flex;align-items:center;gap:6px"><button class="cheer" aria-label="Cheer">👏${x.cheers?` ${x.cheers}`:""}</button><span class="people">${x.who.map(av).join("")}</span></div>
+  </div>`;
+}
+function renderToday(){
+  const open=tasks.filter(x=>x.status!=="done");
+  const html=["overdue","today","week","later"].map(b=>{
+    const items=open.filter(x=>bucket(x.due)===b);if(!items.length)return"";
+    return `<section class="group ${b}"><h2><span class="eyebrow">${LABEL[b]}</span><span class="n">${items.length}</span></h2><div class="list">${items.map(taskHTML).join("")}</div></section>`;
+  }).join("");
+  todayView.innerHTML=html||`<div class="brief surface"><h1>All clear.</h1><p>Nothing left on your plate. Enjoy it.</p></div>`;
+}
+function renderBoard(){
+  const cols=[["next","Up next"],["doing","Doing"],["waiting","Waiting"],["done","Done"]];
+  boardView.innerHTML=`<div class="board">${cols.map(([k,l])=>{const items=tasks.filter(x=>x.status===k);
+    return `<div class="col" data-status="${k}"><h4><span class="eyebrow">${l}</span><span>${items.length}</span></h4>${items.map(x=>`<div class="bcard" draggable="true" data-id="${x.id}" style="--pc:var(${PROJ[x.p].c})">${esc(x.t)}<div class="meta"><span class="proj">${PROJ[x.p].name}</span><span>${dueLabel(x.due)}</span><span class="people">${x.who.map(av).join("")}</span></div></div>`).join("")}</div>`}).join("")}</div>`;
+}
+function renderSide(){
+  const pct=Math.min(done/12,1);ringFill.style.strokeDashoffset=251.3*(1-pct);ringText.textContent=done;
+  const ms=tasks.filter(x=>x.ms);const ok=ms.filter(x=>x.status==="done").length;
+  msBar.style.width=(ok/ms.length*100)+"%";
+  msSteps.innerHTML=ms.map(x=>`<span class="${x.status==="done"?"ok":""}">${x.status==="done"?"✓":"○"} ${esc(x.t)}</span>`).join("");
+  const open=tasks.filter(x=>x.status!=="done");const late=open.filter(x=>x.due<0).length,today=open.filter(x=>x.due===0).length;
+  briefText.innerHTML=open.length?`You have <b>${today} thing${today===1?"":"s"} today</b>${late?` and <b>${late}</b> that need a new date`:""}. Easter rehearsal is ${ms.length-ok?`<b>${ms.length-ok} task${ms.length-ok===1?"":"s"}</b> away`:"<b>ready</b>"}. Dana is waiting on the cabin deposit.`:`Everything's done. Easter rehearsal is <b>ready</b>.`;
+}
+function render(){renderToday();if(!boardView.hidden)renderBoard();renderSide()}
+const h=new Date().getHours();greet.textContent=`Good ${h<12?"morning":h<18?"afternoon":"evening"}, Kenne.`;
+
+/* sound + confetti */
+let ac;function chime(big){if(!optSound.checked)return;try{ac=ac||new AudioContext();const now=ac.currentTime;
+  (big?[659,784,988,1319]:[784,1175]).forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain();o.type="sine";o.frequency.value=f;
+  g.gain.setValueAtTime(0,now+i*.07);g.gain.linearRampToValueAtTime(.12,now+i*.07+.01);g.gain.exponentialRampToValueAtTime(.001,now+i*.07+.5);
+  o.connect(g).connect(ac.destination);o.start(now+i*.07);o.stop(now+i*.07+.55)})}catch(e){}}
+const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+function burst(x,y,n,color){if(!optParty.checked||reduce)return;const cols=[color,"#FF8C00","#D40055","#00DAF3","#D0BCFF"];
+  for(let i=0;i<n;i++){const b=document.createElement("span");b.className="bit";b.style.background=cols[i%5];b.style.left=x+"px";b.style.top=y+"px";document.body.appendChild(b);
+  const a=Math.random()*Math.PI*2,v=40+Math.random()*(n>20?160:70);
+  b.animate([{transform:"translate(0,0) rotate(0)",opacity:1},{transform:`translate(${Math.cos(a)*v}px,${Math.sin(a)*v+40}px) rotate(${Math.random()*540}deg)`,opacity:0}],{duration:700+Math.random()*500,easing:"cubic-bezier(.2,.8,.3,1)"}).onfinish=()=>b.remove()}}
+function toast(msg){toast_.textContent=msg;toast_.classList.add("show");clearTimeout(toast_.t);toast_.t=setTimeout(()=>toast_.classList.remove("show"),2600)}
+const toast_=document.getElementById("toast");
+
+function finish(x,el,how){
+  if(x.status==="done")return;
+  const msBefore=tasks.filter(t=>t.ms&&t.status!=="done").length;
+  x.status="done";done++;
+  if(how)x.autoDone=true;
+  const card=el||document.querySelector(`.task[data-id="${x.id}"]`);
+  const color=getComputedStyle(document.documentElement).getPropertyValue(PROJ[x.p].c).trim();
+  if(card){card.classList.add("done");const r=card.querySelector(".check").getBoundingClientRect();burst(r.left+13,r.top+13,14,color);
+    if(how){card.querySelector(".meta").insertAdjacentHTML("beforeend",`<span class="auto">Finished by ${how} ✓</span>`)}
+    setTimeout(()=>card.classList.add("leaving"),reduce?0:520);setTimeout(render,reduce?0:950)}else render();
+  chime(false);renderSide();
+  if(x.ms&&msBefore===1){setTimeout(()=>{chime(true);cover.classList.remove("party");void cover.offsetWidth;cover.classList.add("party");
+    const r=cover.getBoundingClientRect();burst(r.left+r.width/2,r.top+r.height/2,40,color);toast("Milestone landed: Rehearsal ready 🎉 Your team has been told.")},450)}
+  else toast(how?`${how} published the promo, so the task finished itself.`:`Done. ${pick()}`);
+}
+const CHEERS=["Nice work.","One less thing.","That's momentum.","Crossed off.","Good one."];
+const pick=()=>CHEERS[Math.floor(Math.random()*CHEERS.length)];
+
+todayView.addEventListener("click",e=>{const t=e.target.closest(".task");if(!t)return;const x=tasks.find(y=>y.id==t.dataset.id);
+  if(e.target.closest(".check"))finish(x,t);
+  else if(e.target.closest(".cheer")){x.cheers++;e.target.closest(".cheer").textContent=`👏 ${x.cheers}`;const r=e.target.getBoundingClientRect();burst(r.left+10,r.top+8,6,"#FF8C00")}});
+simulate.addEventListener("click",()=>{const x=tasks.find(t=>t.auto);if(x.status==="done"){toast("Already finished by Reello.");return}
+  if(!boardView.hidden)showTab("today");setTimeout(()=>finish(x,null,"Reello"),50)});
+
+/* quick add parser */
+const DAYMAP={sun:0,mon:1,tue:2,wed:3,thu:4,fri:5,sat:6};
+function parse(s){const out={t:s,due:null,who:[],p:null,pri:null};
+  let m=s.match(/\b(by\s+)?(today|tomorrow|tonight|mon|tue|wed|thu|fri|sat|sun)[a-z]*\b/i);
+  if(m){const w=m[2].toLowerCase();out.due=w==="today"||w==="tonight"?0:w==="tomorrow"?1:((DAYMAP[w.slice(0,3)]-new Date().getDay()+7)%7||7);out.dueText=m[0];out.t=out.t.replace(m[0],"")}
+  out.t=out.t.replace(/@(\w+)/g,(_,n)=>{const k=Object.keys(PEOPLE).find(k=>PEOPLE[k].n.toLowerCase().startsWith(n.toLowerCase()));if(k)out.who.push(k);return""});
+  out.t=out.t.replace(/#(\w+)/g,(_,n)=>{const k=Object.keys(PROJ).find(k=>k.startsWith(n.toLowerCase())||PROJ[k].name.toLowerCase().startsWith(n.toLowerCase()));if(k)out.p=k;return""});
+  out.t=out.t.replace(/!(high|urgent|low)/i,(_,n)=>{out.pri=n.toLowerCase();return""});
+  out.t=out.t.replace(/\s{2,}/g," ").trim();return out}
+quick.addEventListener("input",()=>{const v=quick.value.trim();if(!v){chips.innerHTML=`<span class="hint">Type naturally. Dates, @people, #projects and !priority turn into chips.</span>`;return}
+  const p=parse(v);chips.innerHTML=[`<span class="chip">${esc(p.t||"…")}</span>`,
+   `<span class="chip${p.due!=null?" on":""}">📅 ${p.due!=null?dueLabel(p.due):"No date"}</span>`,
+   `<span class="chip${p.who.length?" on":""}">👤 ${p.who.length?p.who.map(w=>PEOPLE[w].n).join(", "):"You"}</span>`,
+   `<span class="chip${p.p?" on":""}"># ${p.p?PROJ[p.p].name:"Personal"}</span>`,
+   p.pri?`<span class="chip on">! ${p.pri}</span>`:""].join("")});
+addForm.addEventListener("submit",e=>{e.preventDefault();const v=quick.value.trim();if(!v)return;const p=parse(v);
+  tasks.push(T({t:p.t||v,p:p.p||"me",due:p.due??0,who:p.who.length?p.who:["K"],src:"Quick add"}));
+  quick.value="";quick.dispatchEvent(new Event("input"));render();toast("Added. It's on your plan.");chime(false)});
+
+/* tabs + board drag */
+function showTab(k){tab_today.setAttribute("aria-selected",k==="today");tab_board.setAttribute("aria-selected",k==="board");
+  todayView.hidden=k!=="today";boardView.hidden=k!=="board";addForm.hidden=false;render()}
+const tab_today=document.getElementById("tab-today"),tab_board=document.getElementById("tab-board");
+tab_today.onclick=()=>showTab("today");tab_board.onclick=()=>showTab("board");
+let dragId=null;
+boardView.addEventListener("dragstart",e=>{const c=e.target.closest(".bcard");if(!c)return;dragId=+c.dataset.id;c.classList.add("dragging");e.dataTransfer.effectAllowed="move"});
+boardView.addEventListener("dragend",e=>{e.target.closest(".bcard")?.classList.remove("dragging")});
+boardView.addEventListener("dragover",e=>{const col=e.target.closest(".col");if(!col)return;e.preventDefault();document.querySelectorAll(".col.over").forEach(c=>c!==col&&c.classList.remove("over"));col.classList.add("over")});
+boardView.addEventListener("dragleave",e=>{const col=e.target.closest(".col");if(col&&!col.contains(e.relatedTarget))col.classList.remove("over")});
+boardView.addEventListener("drop",e=>{const col=e.target.closest(".col");if(!col)return;e.preventDefault();col.classList.remove("over");const x=tasks.find(t=>t.id===dragId);if(!x)return;
+  const to=col.dataset.status;if(to==="done"){const r=col.getBoundingClientRect();finish(x,null);burst(e.clientX||r.left+r.width/2,e.clientY||r.top+60,14,getComputedStyle(document.documentElement).getPropertyValue(PROJ[x.p].c).trim());}
+  else{if(x.status==="done")done--;x.status=to;x.autoDone=false}render()});
+render();
+</script>

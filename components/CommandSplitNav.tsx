@@ -22,7 +22,7 @@ import {
   Mail, Rss, Sparkles, Clapperboard, MonitorPlay, Cctv, Search, HelpCircle, Monitor, Factory, Building2,
   Briefcase, MapPin, TrendingUp, Ticket, Home, LayoutPanelTop, Megaphone,
   Compass, Palette, Trophy, Bell, ChevronLeft,
-  ChevronRight, LogOut, RotateCcw, X, Disc3, Grid3x3, Lightbulb, CalendarDays, HardDrive,
+  ChevronRight, LogOut, RotateCcw, X, Disc3, Grid3x3, Lightbulb, CalendarDays, HardDrive, ListChecks,
 } from 'lucide-react';
 import UniversalCommandResults from './UniversalCommandResults';
 import AriaMark from './aria/AriaMark';
@@ -126,6 +126,7 @@ export const NAV_SECTIONS: NavSection[] = [
     { id: 'TERRA', label: 'Terra', icon: MapPin, requiresUser: true },
     { id: 'CHAT', label: 'Chat', icon: MessageSquare },
     { id: 'TELA', label: 'Tela', icon: LayoutPanelTop },
+    { id: 'PLAN', label: 'Plan', icon: ListChecks, requiresUser: true },
   ]},
   { key: 'Platform', icon: Factory, items: [
     { id: 'PLAJAH_HOME', label: 'Plajah Home', icon: Home },
