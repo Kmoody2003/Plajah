@@ -16,7 +16,7 @@
 //   POST   /api/tela-media/session    an <img> can't send a Bearer token, so a signed-in browser holds a short HttpOnly cookie
 //   DELETE /api/tela-media/session
 //   POST   /api/tela-media/release    { pid, public? | roomId? }   let a chat room or the public see a document's media
-//   GET    /api/tela-media/:pid/user/:uid/:file  and  /:pid/org/:orgId/:uid/:file
+//   GET    /api/tela-media/:pid/user/:uid/:file  and  /:pid/org/:orgId/:uid/:file   (?k=<link token> for link viewers)
 //
 // Access is checked on every byte request, so revoking takes effect at once. The cookie is named __session because
 // Firebase Hosting strips every other cookie before Cloud Run.
@@ -34,6 +34,7 @@ import {
   canManageAccess, canReadProjectAsset, canReadTelaMedia, canReleaseMedia, expiredMembers, isClientAuditAction, nextExpiryOf,
   orgInviteDecision, parseCoeditAssetPath, parseTelaMediaPath, safeMediaHeaders,
 } from '../services/telaDocPolicy';
+import { linkMediaPidsFor } from './docLinks';
 
 const BUCKET = process.env.STORAGE_BUCKET || 'gen-lang-client-0665118474.firebasestorage.app';
 const ROLES = ['editor', 'commenter', 'viewer'];
@@ -384,7 +385,9 @@ async function serveMedia(req: Request, res: Response, path: string) {
   const orgId = project?.orgId || (media.scope === 'org' ? media.orgId : undefined);
   const org = await orgOf(orgId);
   const seated = !project && media.scope === 'org' && !!uid && !!orgId ? await isActiveMember(orgId, uid) : false;
-  if (!canReadTelaMedia({ uid, media, project: project as any, org, isActiveOrgMember: seated, release: release as any })) return res.status(uid ? 403 : 401).json({ error: 'Forbidden' });
+  // ?k=<token>: a live "anyone with the link" document that refers to this media (routes/docLinks.ts).
+  const linkMediaPids = req.query.k ? await linkMediaPidsFor(String(req.query.k)) : null;
+  if (!canReadTelaMedia({ uid, media, project: project as any, org, isActiveOrgMember: seated, release: release as any, linkMediaPids })) return res.status(uid ? 403 : 401).json({ error: 'Forbidden' });
   return streamObject(req, res, path, media.file);
 }
 

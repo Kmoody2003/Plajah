@@ -20,6 +20,9 @@ import { logDocEvent } from '../../../services/coedit/audit';
 import { cleanAndReport } from '../../../services/tela/telaSecurity';
 import { canOpenEditor, effectiveMode, readTelaShareLink, type TelaResponseSheet, type TelaShareMode } from '../../../services/tela/share/shareModes';
 import { listResponses, sendResponse } from '../../../services/tela/share/responsesClient';
+import type { DocLinkOpen } from '../../../services/tela/share/docLinks';
+import { joinDocLink, openDocLink } from '../../../services/tela/share/docLinksClient';
+import { saveTelaDoc, telaDocFromStoredJson } from '../../../services/telaStore';
 import { renderDevice, buildRenderMaps, type RenderDeviceCtx } from '../renderDevice';
 import TelaForm from '../TelaForm';
 import { flyingStripInline } from '../TelaFlyingMenu';
@@ -35,7 +38,9 @@ type Phase =
   | { k: 'loading' }
   | { k: 'signin' }
   | { k: 'denied'; msg: string }
-  | { k: 'ready'; project: CoProject; doc: TelaDoc; role: string };
+  | { k: 'ready'; project: CoProject; doc: TelaDoc; role: string }
+  /** Opened through an "anyone with the link" link by someone who isn't on the document (maybe signed out). */
+  | { k: 'link'; open: DocLinkOpen; doc: TelaDoc };
 
 export interface TelaSharedViewerProps {
   /** Defaults to the page URL. */
@@ -43,17 +48,36 @@ export interface TelaSharedViewerProps {
   mode?: TelaShareMode;
 }
 
+const parseLinkDoc = (open: DocLinkOpen): TelaDoc | null => {
+  try { return cleanAndReport({ ...(JSON.parse(open.json) as TelaDoc), id: open.localId }); } catch { return null; }
+};
+
 export default function TelaSharedViewer(props: TelaSharedViewerProps) {
-  const link = useMemo(() => (props.localId ? { localId: props.localId, mode: props.mode ?? 'view' } : readTelaShareLink(window.location.search)), [props.localId, props.mode]);
+  const link = useMemo(() => (props.localId ? { localId: props.localId, mode: props.mode ?? 'view', key: undefined as string | undefined } : readTelaShareLink(window.location.search)), [props.localId, props.mode]);
   const [user, setUser] = useState<User | null>(auth.currentUser);
   const [authReady, setAuthReady] = useState(!!auth.currentUser);
   const [phase, setPhase] = useState<Phase>({ k: 'loading' });
   const [mode, setMode] = useState<TelaShareMode>('view');
+  const [joining, setJoining] = useState<string | null>(null);
 
   useEffect(() => onAuthStateChanged(auth, (u) => { setUser(u); setAuthReady(true); }), []);
 
   const load = useCallback(async () => {
     if (!link) return;
+    let linkOpen: DocLinkOpen | null = null;
+    if (link.key) {
+      // Anyone with the link: the server hands over the owner's cloud copy, signed in or not.
+      setPhase({ k: 'loading' });
+      try { linkOpen = await openDocLink(link.key); } catch (e: any) { setPhase({ k: 'denied', msg: e?.message || 'This link couldn’t be opened.' }); return; }
+      const linkDoc = parseLinkDoc(linkOpen);
+      if (!linkDoc) { setPhase({ k: 'denied', msg: 'This document couldn’t be read. Ask its owner to open it once, then try again.' }); return; }
+      if (!auth.currentUser || !linkOpen.member) { setPhase({ k: 'link', open: linkOpen, doc: linkDoc }); return; }
+      if (!(await getCoProject(linkOpen.pid))) {
+        // The owner, on a document nobody has been invited to: their own reader, and their own editor a click away.
+        setPhase({ k: 'link', open: linkOpen, doc: linkDoc });
+        return;
+      }
+    }
     if (!auth.currentUser) { setPhase({ k: 'signin' }); return; }
     setPhase({ k: 'loading' });
     const pid = coProjectId(TELA_CLOUD_KIND, link.localId);
@@ -65,10 +89,11 @@ export default function TelaSharedViewer(props: TelaSharedViewerProps) {
       return;
     }
     if (accessExpired(project, uid)) { setPhase({ k: 'denied', msg: 'Your access to this document has ended.' }); return; }
-    const raw = await loadSharedDoc<TelaDoc>(pid);
+    // A document opened by link may have no live snapshot yet (nobody has edited it together): use the link's copy.
+    const raw = (await loadSharedDoc<TelaDoc>(pid)) ?? (linkOpen ? parseLinkDoc(linkOpen) : null);
     if (!raw) { setPhase({ k: 'denied', msg: 'This document couldn’t be loaded. Check your connection and try again.' }); return; }
     const role = project.members[uid];
-    setMode(effectiveMode(role, link.mode));
+    setMode(effectiveMode(role, linkOpen?.access === 'edit' ? 'edit' : link.mode));
     setPhase({ k: 'ready', project, doc: cleanAndReport(raw), role });
     void logDocEvent({ pid, ownerId: project.ownerId, ...(project.orgId ? { orgId: project.orgId } : {}) }, 'opened', link.mode === 'edit' && !canOpenEditor(role) ? 'Shared viewer (editor link, viewer access)' : 'Shared viewer');
   }, [link]);
@@ -94,6 +119,38 @@ export default function TelaSharedViewer(props: TelaSharedViewerProps) {
   }
   if (phase.k === 'denied') return <Frame><Problem msg={phase.msg} /></Frame>;
 
+  if (phase.k === 'link' && mode !== 'edit') {
+    const { open, doc } = phase;
+    const isOwner = !!user && open.member;
+    const pseudo = { id: open.pid, kind: open.kind, localId: open.localId, title: open.title, ownerId: '', members: {}, memberIds: [], names: { '': open.ownerName } } as unknown as CoProject;
+    const startEditing = async () => {
+      if (isOwner) { setMode('edit'); return; }
+      if (!user || !link?.key) return;
+      setJoining('…');
+      try {
+        await joinDocLink(link.key);
+        // Keep this device's copy so the editor opens at once; it becomes the shared copy if nobody has one yet.
+        const local = await telaDocFromStoredJson(open.json).catch(() => doc);
+        await saveTelaDoc({ ...local, id: open.localId });
+        setJoining(null);
+        await load();
+      } catch (e: any) {
+        setJoining(e?.message || 'Could not open the editor.');
+      }
+    };
+    return (
+      <>
+        <TelaShareReader project={pseudo} doc={doc} role="viewer" linkMode
+          onOpenEditor={open.access === 'edit' || isOwner ? (user ? () => void startEditing() : () => setPhase({ k: 'signin' })) : undefined} />
+        {joining && (
+          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#14121c] border border-white/10 text-[12px] text-white/80 flex items-center gap-2" role="status">
+            {joining === '…' ? <><Loader2 size={13} className="animate-spin" /> Opening the editor…</> : <><AlertTriangle size={13} className="text-amber-300" /> {joining}</>}
+          </div>
+        )}
+      </>
+    );
+  }
+
   if (mode === 'edit') {
     return (
       <div className="fixed inset-0 bg-[#0d0c13] flex flex-col" data-testid="tela-share-editor">
@@ -103,12 +160,13 @@ export default function TelaSharedViewer(props: TelaSharedViewerProps) {
       </div>
     );
   }
+  if (phase.k !== 'ready') return null;
   return <TelaShareReader project={phase.project} doc={phase.doc} role={phase.role} onOpenEditor={canOpenEditor(phase.role as any) ? () => setMode('edit') : undefined} />;
 }
 
 // ── The streamlined reader ──────────────────────────────────────────────────
 
-export function TelaShareReader({ project, doc, role, onOpenEditor }: { project: CoProject; doc: TelaDoc; role: string; onOpenEditor?: () => void }) {
+export function TelaShareReader({ project, doc, role, onOpenEditor, linkMode = false }: { project: CoProject; doc: TelaDoc; role: string; onOpenEditor?: () => void; /** Opened by an "anyone with the link" link: nothing to send back. */ linkMode?: boolean }) {
   const scroller = useRef<HTMLDivElement>(null);
   const pageEls = useRef<Array<HTMLDivElement | null>>([]);
   const [width, setWidth] = useState(1000);
@@ -141,7 +199,7 @@ export function TelaShareReader({ project, doc, role, onOpenEditor }: { project:
   }, [frames.length, scale]);
 
   const refreshSheets = useCallback(() => listResponses(project.id).then((r) => setSheets(r.sheets)).catch(() => {}), [project.id]);
-  useEffect(() => { void refreshSheets(); }, [refreshSheets]);
+  useEffect(() => { if (!linkMode) void refreshSheets(); }, [refreshSheets, linkMode]);
   const mine = sheets.find((s) => s.uid === uid);
 
   const step = (dir: 1 | -1) => setZoom(() => {
@@ -167,6 +225,7 @@ export function TelaShareReader({ project, doc, role, onOpenEditor }: { project:
   const interactive = frames.some((f) => f.deviceIds.some((id) => doc.devices[id]?.type === 'FORM'));
 
   const submitFor = (formId: string, baseId: string | undefined) => async (values: Record<string, string>, _g?: unknown, audit?: { openedAt?: number }) => {
+    if (linkMode) throw new Error('This link is for reading. To send answers or sign, ask the owner to invite you.');
     if (!baseId) throw new Error('This form isn’t connected to anything yet. Let the owner know.');
     const { sheet } = await sendResponse(project.id, { id: rid('resp'), formDeviceId: formId, baseDeviceId: baseId, values, ...(audit?.openedAt ? { openedAt: audit.openedAt } : {}) });
     setSheets((all) => [...all.filter((s) => s.uid !== sheet.uid), sheet]);
@@ -219,10 +278,10 @@ export function TelaShareReader({ project, doc, role, onOpenEditor }: { project:
           <span>/ {frames.length}</span>
         </div>
         {onOpenEditor && (
-          <button type="button" className={`${btn} ml-2 bg-cyan-400/15 text-cyan-100`} onClick={onOpenEditor} data-testid="tela-share-open-editor"><PenSquare size={14} /><span className="hidden sm:inline">Open in editor</span></button>
+          <button type="button" className={`${btn} ml-2 bg-cyan-400/15 text-cyan-100`} onClick={onOpenEditor} data-testid="tela-share-open-editor"><PenSquare size={14} /><span className="hidden sm:inline">{linkMode && !auth.currentUser ? 'Sign in to edit' : linkMode ? 'Edit' : 'Open in editor'}</span></button>
         )}
       </header>
-      {interactive && (
+      {interactive && !linkMode && (
         <div className="shrink-0 px-4 py-1.5 text-[11.5px] bg-amber-300/10 text-amber-100/90 border-b border-amber-200/10 flex items-center gap-2" data-testid="tela-share-fill-note">
           {mine?.responses?.length
             ? <><Check size={13} className="text-emerald-300" /> You sent {mine.responses.length === 1 ? 'a response' : `${mine.responses.length} responses`}, last on {new Date(Math.max(...mine.responses.map((r) => r.submittedAt))).toLocaleString()}. {role !== 'owner' ? 'The owner sees it in the document.' : ''}</>

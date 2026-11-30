@@ -8,6 +8,7 @@ import { addMembers, CoAccessError, personColor, removeMember, revokeMember, ROL
 import type { Presence } from '../../services/coedit/session';
 import type { UserProfile } from '../../types';
 import { ago, btn, btnPrimary, card, initials, input, lbl } from './collabUi';
+import { TelaLinkShare } from '../tela/share/TelaLinkShare';
 import { TELA_DEFAULT_SHARE_ROLE, TELA_SHARE_ROLES, TELA_SHARE_ROLE_LABEL, telaShareLink, type TelaShareMode } from '../../services/tela/share/shareModes';
 
 type ShareRole = Exclude<CoRole, 'owner'>;
@@ -37,7 +38,9 @@ export const CollabPeople: React.FC<{
   inCall: Set<string>;
   /** Tela: Viewer/Editor roles, Viewer by default, and links that open each mode. */
   shareModes?: boolean;
-}> = ({ project, presence, me, onShare, signedIn, inCall, shareModes = false }) => {
+  /** Tela: the document's id, for "Anyone with the link" (shown even before anyone is invited). */
+  linkLocalId?: string | null;
+}> = ({ project, presence, me, onShare, signedIn, inCall, shareModes = false, linkLocalId }) => {
   const uid = auth.currentUser?.uid;
   const isOwner = !!project && project.ownerId === uid;
   const [sharing, setSharing] = useState(false);
@@ -76,6 +79,7 @@ export const CollabPeople: React.FC<{
             {sharing ? <Loader2 size={12} className="animate-spin" /> : <UserPlus size={12} />} {signedIn ? 'Share & invite' : 'Sign in to share'}
           </button>
         </div>
+        {shareModes && linkLocalId && <TelaLinkShare localId={linkLocalId} signedIn={signedIn} canManage />}
       </div>
     );
   }
@@ -118,6 +122,7 @@ export const CollabPeople: React.FC<{
       </section>
 
       {isOwner && <Invite project={project} shareModes={shareModes} />}
+      {shareModes && linkLocalId && <TelaLinkShare localId={linkLocalId} signedIn={signedIn} canManage={isOwner} />}
       {shareModes && <ShareLinks project={project} isEditor={isOwner || project.members[uid || ''] === 'editor'} />}
     </div>
   );
@@ -287,7 +292,7 @@ const ShareLinks: React.FC<{ project: CoProject; isEditor: boolean }> = ({ proje
   );
   return (
     <section className={`${card} p-2.5 flex flex-col gap-1.5`}>
-      <div className={`${lbl} flex items-center gap-1`}><Link2 size={11} /> Links</div>
+      <div className={`${lbl} flex items-center gap-1`}><Link2 size={11} /> Links for people on this document</div>
       {row('view', <Eye size={13} />, 'Copy viewer link', 'Opens the reader: zoom, pages, signing and answers')}
       {isEditor && row('edit', <PenSquare size={13} />, 'Copy editor link', 'Opens full Tela for editors; viewers still get the reader')}
       <p className="text-[.58rem] text-white/35 leading-relaxed">Only people on this document can open a link.</p>

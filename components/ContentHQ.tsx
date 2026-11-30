@@ -5,6 +5,7 @@ import {
   Sparkles, Eye, Layers, KeyRound, ExternalLink, LayoutTemplate, BookOpen, Send,
   MoreHorizontal, ShoppingBag, PackagePlus, Newspaper, Download,
 } from 'lucide-react';
+import { CreativeProjectsPanel } from './creative/CreativeProjectsPanel';
 import { HqThumb, HqActionMenu, HqAddToProductSheet, resolveHqSeller, hqPhotoToProductUrl, hqAssetFile, isHqImage, type HqMenuItem, type HqSeller } from './hq/HqAssetActions';
 import type { StoreProduct } from '../types';
 const ProductEditor = React.lazy(() => import('./inventory/ProductEditor'));
@@ -76,7 +77,7 @@ function assetIcon(kind: OrgAsset['kind'], cls = 'w-5 h-5') {
 }
 
 const ContentHQ: React.FC<Props> = ({ scope, canEdit, canViewAnswerKey, mediaOwnerUid, onEditAlbum, onClose }) => {
-  const [tab, setTab] = useState<'FILES' | 'MEDIA' | 'TEMPLATES' | 'SECURITY'>('FILES');
+  const [tab, setTab] = useState<'FILES' | 'PROJECTS' | 'MEDIA' | 'TEMPLATES' | 'SECURITY'>('FILES');
   const allowAnswerKeys = canViewAnswerKey ?? canEdit;
   // The server decides who this tab is for. Everyone else never sees it, and a badge means something is new.
   const [securityAccess, setSecurityAccess] = useState(false);
@@ -115,7 +116,7 @@ const ContentHQ: React.FC<Props> = ({ scope, canEdit, canViewAnswerKey, mediaOwn
           >
             <BookOpen className="w-3.5 h-3.5" /> Lesson Library
           </button>}
-          {([['FILES', 'Files & Docs', FolderOpen], ...(showPersonalMedia ? [['MEDIA', 'Media Library', Library]] as const : []), ...(isBusiness ? [] : [['TEMPLATES', 'Templates', LayoutTemplate]] as const)] as const).map(([id, label, Icon]) => (
+          {([['FILES', 'Files & Docs', FolderOpen], ...(showPersonalMedia ? [['PROJECTS', 'Projects', Sparkles], ['MEDIA', 'Media Library', Library]] as const : []), ...(isBusiness ? [] : [['TEMPLATES', 'Templates', LayoutTemplate]] as const)] as const).map(([id, label, Icon]) => (
             <button key={id} onClick={() => setTab(id)}
               className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-black uppercase tracking-widest transition-colors ${
                 tab === id ? 'bg-white text-black' : 'bg-white/5 text-white/50 hover:text-white'
@@ -138,6 +139,8 @@ const ContentHQ: React.FC<Props> = ({ scope, canEdit, canViewAnswerKey, mediaOwn
       <div className="flex-1 min-h-0 overflow-hidden px-6 lg:px-8 pb-6">
         {tab === 'SECURITY'
           ? <HqSecurityAlerts scope={scope} onSeen={() => setNewAlerts(0)} onOpenFile={id => { setTab('FILES'); openHqAsset(id); }} />
+          : tab === 'PROJECTS' && showPersonalMedia
+          ? <div className="h-full overflow-y-auto custom-scrollbar pr-1"><CreativeProjectsPanel title="Your projects" /></div>
           : tab === 'FILES'
           ? <HqFilesTab scope={scope} canEdit={canEdit} canViewAnswerKey={allowAnswerKeys} />
           : tab === 'TEMPLATES'

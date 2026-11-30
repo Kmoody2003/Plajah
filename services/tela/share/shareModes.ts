@@ -32,11 +32,13 @@ export function telaShareLink(origin: string, localId: string, mode: TelaShareMo
   return `${origin.replace(/\/+$/, '')}/?view=tela&doc=${encodeURIComponent(localId)}&mode=${mode}`;
 }
 
-export function readTelaShareLink(search: string): { localId: string; mode: TelaShareMode } | null {
+export function readTelaShareLink(search: string): { localId: string; mode: TelaShareMode; key?: string } | null {
   const q = new URLSearchParams(search);
   const localId = q.get('doc') || '';
   if (q.get('view') !== 'tela' || !localId || localId.length > 200 || /[/\\]/.test(localId)) return null;
-  return { localId, mode: q.get('mode') === 'edit' ? 'edit' : 'view' };
+  // k: an "anyone with the link" token (services/tela/share/docLinks.ts).
+  const key = q.get('k') || '';
+  return { localId, mode: q.get('mode') === 'edit' ? 'edit' : 'view', ...(/^[A-Za-z0-9_-]{22,64}$/.test(key) ? { key } : {}) };
 }
 
 // ── Responses ───────────────────────────────────────────────────────────────

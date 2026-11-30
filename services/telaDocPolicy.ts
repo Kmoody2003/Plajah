@@ -61,10 +61,13 @@ export function canReadTelaMedia(input: {
   org: DocOrg | null;
   isActiveOrgMember: boolean;
   release: MediaRelease | null;
+  /** The media pids a live "anyone with the link" document refers to, when the request carries that link's key. */
+  linkMediaPids?: string[] | null;
   now?: number;
 }): boolean {
   const { uid, media, project, org, isActiveOrgMember, release, now } = input;
   if (release?.public) return true;
+  if (input.linkMediaPids?.includes(media.pid)) return true;
   if (uid && (release?.uids || []).includes(uid)) return true;
   if (project) {
     if (uid && isLiveMember(uid, project, now)) return true;

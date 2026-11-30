@@ -58,6 +58,7 @@ import { elevateAccountsRouter } from './routes/elevateAccounts';
 import { elevateAccessRouter } from './routes/elevateAccess';
 import { enrollmentsRouter } from './routes/enrollments';
 import { coeditRouter, telaMediaRouter } from './routes/coeditSecurity';
+import { docLinksRouter } from './routes/docLinks';
 import { hqSecurityRouter } from './routes/hqSecurity';
 import { hqFileRouter } from './routes/hqFile';
 import { mediaTrashRouter, sweepMediaTrash } from './routes/mediaTrash';
@@ -15400,6 +15401,8 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   // Shared documents: membership, paper trail, delete, and media behind a member check.
   app.use('/api/coedit', apiLimiter, express.json({ limit: '64kb' }), coeditRouter);
   app.use('/api/tela-media', apiLimiter, express.json({ limit: '8kb' }), telaMediaRouter);
+  // "Anyone with the link" for Tela documents: owner turns it on; the reader opens signed in or not. routes/docLinks.ts
+  app.use('/api/doc-links', apiLimiter, express.json({ limit: '8kb' }), docLinksRouter);
   // Content HQ's security view: the only way to the audit log. Owner and IT Admin only. routes/hqSecurity.ts
   app.use('/api/hq/security', apiLimiter, express.json({ limit: '8kb' }), hqSecurityRouter);
   // One file's record, text and thread, checked against its department on every read. routes/hqFile.ts

@@ -11,7 +11,7 @@
 // an in-memory fake.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowDownAZ, ArrowLeft, Award, Check, ChevronDown, ChevronRight, Clock, CloudUpload, Download, Eye, Folder, FolderInput, FolderPlus, FolderUp, HardDrive, Info, LayoutGrid, List, Loader2, MoreHorizontal, Palette, Pencil, RotateCcw, Search, Share2, ShieldAlert, Star, Tag, Trash2, Users, X, ClipboardCheck, BadgeCheck, Inbox, Plus } from 'lucide-react';
+import { AlertTriangle, ArrowDownAZ, ArrowLeft, Award, Check, ChevronDown, ChevronRight, Clock, CloudUpload, Download, Eye, Folder, FolderInput, FolderPlus, FolderUp, HardDrive, Info, LayoutGrid, List, Loader2, MoreHorizontal, Palette, Pencil, RotateCcw, Search, Share2, ShieldAlert, Star, Tag, Trash2, Users, X, ClipboardCheck, BadgeCheck, Inbox, Plus, Sparkles } from 'lucide-react';
 import {
   ASSET_STATUSES, ASSET_STATUS_LABEL, formatBytes,
   type DriveApi, type DriveItem, type DriveItemPatch, type DriveScope, type DriveShare, type DriveUsage, type DriveViewQuery,
@@ -19,6 +19,7 @@ import {
 import { TransferPreviewModal, canPreview, type PreviewFile } from '../files/TransferFilePreview';
 import DriveShareDialog from './DriveShareDialog';
 import DriveDetailsPanel from './DriveDetailsPanel';
+import { CreativeProjectsPanel } from '../creative/CreativeProjectsPanel';
 import { DAY, StatusChip, Thumb, iconFor, isImage, when } from './driveUi';
 
 export interface DriveOrg { id: string; name: string }
@@ -29,7 +30,7 @@ interface Props {
   onBack?: () => void;
   onAddStorage?: (org?: string) => void;
   /** Open on a place other than My Drive (e.g. 'shared' from a share email). */
-  initialPlace?: 'shared' | 'recent' | 'starred' | 'assets';
+  initialPlace?: 'shared' | 'recent' | 'starred' | 'assets' | 'projects';
 }
 
 type Upload = { key: string; name: string; size: number; sent: number; status: 'up' | 'done' | 'error' | 'cancelled'; error?: string; ctrl: AbortController };
@@ -43,7 +44,9 @@ type Place =
   | { k: 'search' }
   | { k: 'assets'; shelf: Shelf }
   | { k: 'shared' }
-  | { k: 'sharedIn'; shareId: string; name: string };
+  | { k: 'sharedIn'; shareId: string; name: string }
+  /** Every Tela doc, Chora Studio project, Fabula film… the person owns (components/creative/CreativeProjectsPanel). */
+  | { k: 'projects' };
 
 type Shelf = 'all' | 'brand' | 'review' | 'approved' | 'expiring';
 const SHELVES: Array<{ id: Shelf; label: string; icon: any; q: Partial<DriveViewQuery> }> = [
@@ -140,6 +143,7 @@ export default function PlajahDrive({ api, orgs = [], onBack, onAddStorage, init
 
   const load = useCallback(async () => {
     const seq = ++reqSeq.current;
+    if (place.k === 'projects') { setLoading(false); setError(null); return; }
     setLoading(true); setError(null);
     try {
       let res: { items: DriveItem[]; path: Array<{ id: string; name: string }> };
@@ -437,6 +441,7 @@ export default function PlajahDrive({ api, orgs = [], onBack, onAddStorage, init
       </div>
       <nav className="pd-rail-nav">
         {railItem('me', !org && isFolder, HardDrive, 'My Drive', () => go(undefined), !org && (isFolder || flat) ? { id: null, name: 'My Drive' } : undefined)}
+        {railItem('projects', place.k === 'projects', Sparkles, 'Projects', () => go(undefined, { k: 'projects' }))}
         {hasViews && railItem('recent', place.k === 'recent', Clock, 'Recent', () => go(org, { k: 'recent' }))}
         {hasViews && railItem('starred', place.k === 'starred', Star, 'Starred', () => go(org, { k: 'starred' }))}
         {hasSharing && railItem('shared', isShared, Inbox, 'Shared with me', () => go(undefined, { k: 'shared' }))}
@@ -567,6 +572,7 @@ export default function PlajahDrive({ api, orgs = [], onBack, onAddStorage, init
     : place.k === 'search' ? [{ id: null, name: `Search ${driveName}` }]
     : place.k === 'assets' ? [{ id: null, name: SHELVES.find(s => s.id === place.shelf)!.label }]
     : place.k === 'shared' ? [{ id: null, name: 'Shared with me' }]
+    : place.k === 'projects' ? [{ id: null, name: 'Projects' }]
     : place.k === 'sharedIn' ? [{ id: null, name: 'Shared with me', click: () => go(undefined, { k: 'shared' }) }, ...path.map((p, i) => ({ ...p, click: () => openFolder(i === 0 ? null : p.id) }))]
     : [{ id: null, name: driveName }, ...path];
 
@@ -587,7 +593,9 @@ export default function PlajahDrive({ api, orgs = [], onBack, onAddStorage, init
       <button className="pd-btn is-primary" onClick={() => fileInput.current?.click()}><CloudUpload size={16} />Upload files</button></>;
   };
 
-  const body = closed ? (
+  const body = place.k === 'projects' ? (
+    <div className="px-2 pb-6"><CreativeProjectsPanel /></div>
+  ) : closed ? (
     <div className="pd-empty">
       <HardDrive size={40} className="text-[#D0BCFF]/85" />
       <h2>Drive is almost here</h2>
@@ -749,7 +757,10 @@ export default function PlajahDrive({ api, orgs = [], onBack, onAddStorage, init
 
         <div className="pd-content">
           <div className="pd-body-wrap">
-            <section className="pd-body">{body}</section>
+            <section className="pd-body">
+              {isFolder && !org && !parent && <div className="px-2 pt-1" onClick={e => e.stopPropagation()}><CreativeProjectsPanel compact limit={5} onSeeAll={() => go(undefined, { k: 'projects' })} /></div>}
+              {body}
+            </section>
             {selItems.length > 0 && (
               <div className="pd-bulk" onClick={e => e.stopPropagation()} role="toolbar" aria-label="Selected items">
                 <button className="pd-icon-btn" onClick={() => setSelected(new Set())} aria-label="Clear selection"><X size={16} /></button>

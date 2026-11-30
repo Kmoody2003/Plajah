@@ -108,7 +108,7 @@ import TelaImage, { TelaImageLayerControls, ImageLayerRow, makeImageLayer } from
 import { PRESETS, applyTelaOp, type TelaOp } from './telaOps';
 import { emptyHistory, recordOp, recordReplace, undo as historyUndo, redo as historyRedo, sealStep, isNativeUndoTarget, type TelaHistory } from './telaHistory';
 import { renderDevice as renderTelaDevice, type GridCursor, type GridPeer, type RenderDeviceCtx } from './renderDevice';
-import { Presentation as PresentIcon, Clapperboard as ShowIcon } from 'lucide-react';
+import { Presentation as PresentIcon, Clapperboard as ShowIcon, Share2 as ShareIcon } from 'lucide-react';
 import { TelaPresenter, TELA_EDIT_SHOW, makeShowDoc, showDevice, telaShowRef, docHasShow } from './TelaShow';
 import { openShowStudio } from '../../services/slideshow/showStudioBus';
 import TelaFlyingMenu, { resolveFlyingTarget, type FlyingRef } from './TelaFlyingMenu';
@@ -4121,6 +4121,11 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           {docThreats.length ? <ShieldAlert size={14} className="text-amber-300" /> : <ShieldCheck size={14} />}
         </button>
         {securityOpen && <TelaSecurityPanel doc={doc} co={co} threats={docThreats} onClose={() => setSecurityOpen(false)} onClean={(clean, found) => { setDoc(clean); docRef.current = clean; scheduleSave(); setThreatsByDoc(all => ({ ...all, [clean.id]: [...(all[clean.id] || []), ...found] })); void logDocEvent({ pid: coProjectId(TELA_CLOUD_KIND, clean.id), ownerId: clean.ownerId, ...(clean.orgOrigin?.orgId ? { orgId: clean.orgOrigin.orgId } : {}) }, 'threat_blocked', found.map(t => t.kind).join(', ')); }} />}
+
+        {/* Share: invite people, or copy a link anyone can open (opens the People panel) */}
+        <button className={topBtn} onClick={() => setCollabOpen(true)} title="Share: invite people or copy a link" aria-label="Share" data-testid="tela-share-button">
+          <ShareIcon size={14} />
+        </button>
 
         {/* People, team chat + call, shared history */}
         <CollabDock
