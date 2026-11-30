@@ -2,6 +2,8 @@
 // Spec: docs/plajah-plan.md. Phase 1 = personal Space only; org/department Spaces come in phase 2.
 // Shared by the client store (services/plan/store.ts) and the server route (routes/plan.ts).
 
+import { parseSpace, personalSpaceId } from './spaces';
+
 export type PlanStatus = 'next' | 'doing' | 'waiting' | 'done';
 export type PlanPriority = 'none' | 'low' | 'high' | 'urgent';
 export type PlanColor = 'magenta' | 'cyan' | 'purple' | 'orange' | 'lilac' | 'green';
@@ -19,10 +21,17 @@ export interface PlanSource { kind: string; label: string; url?: string; id?: st
 /** Latest stage the linked work reported ("Sent to printer", "Delivered"). See services/plan/signals.ts. */
 export interface PlanProgress { stage: string; label: string; at: number; proofUrl?: string }
 
+/** Someone a project is shared with (beyond its Space). */
+export interface PlanMember { uid: string; name: string; role: 'viewer' | 'editor'; photoURL?: string }
+
 export interface PlanProject {
   id: string;
-  ownerUid: string;
-  spaceId: string;            // 'u_<uid>' in phase 1
+  ownerUid: string;           // who created it
+  spaceId: string;            // 'u_<uid>' personal | 'o:<orgId>' | 'd:<orgId>:<deptId>' (services/plan/spaces.ts)
+  /** People it is shared with directly (they may be outside the Space or the org). */
+  members: PlanMember[];
+  /** Derived from members, for queries. */
+  memberUids: string[];
   name: string;
   color: PlanColor;
   dueDate: string | null;     // local 'YYYY-MM-DD'
@@ -52,6 +61,11 @@ export interface PlanTask {
   /** Stage of the linked work that finishes this task by itself (e.g. 'delivered'). */
   doneWhen: string | null;
   order: number;              // position inside a board column / list (fractional)
+  /** Derived from people[].uid: assigned people see the task on their own Today. */
+  assigneeUids: string[];
+  /** Who cheered the finished task. */
+  cheerUids: string[];
+  commentCount: number;
   doneAt: number | null;
   createdAt: number;
   updatedAt: number;
@@ -62,6 +76,8 @@ export interface PlanState { tasks: Record<string, PlanTask>; projects: Record<s
 export const emptyPlanState = (): PlanState => ({ tasks: {}, projects: {} });
 
 export type PlanOp = { kind: 'task'; doc: PlanTask } | { kind: 'project'; doc: PlanProject };
+
+export interface PlanComment { id: string; taskId: string; spaceId: string; authorUid: string; authorName: string; authorPhoto?: string; text: string; createdAt: number }
 
 // ── ids ──────────────────────────────────────────────────────────────────────────────────────────────
 const ID_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -166,6 +182,10 @@ const hhmm = (v: unknown) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d
 const num = (v: unknown, dflt: number) => (typeof v === 'number' && Number.isFinite(v) ? v : dflt);
 const pick = <T extends string>(v: unknown, list: readonly T[], dflt: T): T => (list.includes(v as T) ? (v as T) : dflt);
 
+const uidList = (v: unknown, max = 50) => (Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(x)))].slice(0, max) as string[] : []);
+/** The Space a doc claims, if it is well-formed; otherwise the owner's personal Space. */
+const spaceOf = (raw: any, ownerUid: string) => (parseSpace(raw?.spaceId) ? String(raw.spaceId) : personalSpaceId(ownerUid));
+
 export function sanitizeTask(raw: any, ownerUid: string, now = Date.now()): PlanTask | null {
   if (!raw || typeof raw !== 'object' || !PLAN_ID_RE.test(String(raw.id))) return null;
   const status = pick(raw.status, PLAN_STATUSES, 'next');
@@ -181,7 +201,7 @@ export function sanitizeTask(raw: any, ownerUid: string, now = Date.now()): Plan
   return {
     id: String(raw.id),
     ownerUid,
-    spaceId: `u_${ownerUid}`,
+    spaceId: spaceOf(raw, ownerUid),
     projectId: raw.projectId && PLAN_ID_RE.test(String(raw.projectId)) ? String(raw.projectId) : null,
     title: str(raw.title, 300).trim() || 'Untitled task',
     notes: str(raw.notes, 10_000),
@@ -197,6 +217,9 @@ export function sanitizeTask(raw: any, ownerUid: string, now = Date.now()): Plan
       : null,
     doneWhen: typeof raw.doneWhen === 'string' && raw.doneWhen ? str(raw.doneWhen, 40) : null,
     order: num(raw.order, now),
+    assigneeUids: uidList(people.map(p => p.uid)),
+    cheerUids: uidList(raw.cheerUids, 200),
+    commentCount: Math.max(0, Math.floor(num(raw.commentCount, 0))),
     doneAt: status === 'done' ? num(raw.doneAt, now) : null,
     createdAt: num(raw.createdAt, now),
     updatedAt: Math.min(num(raw.updatedAt, now), now + 60_000),   // a skewed clock can't win every future merge
@@ -206,10 +229,16 @@ export function sanitizeTask(raw: any, ownerUid: string, now = Date.now()): Plan
 
 export function sanitizeProject(raw: any, ownerUid: string, now = Date.now()): PlanProject | null {
   if (!raw || typeof raw !== 'object' || !PLAN_ID_RE.test(String(raw.id))) return null;
+  const members: PlanMember[] = (Array.isArray(raw.members) ? raw.members : []).slice(0, 100)
+    .filter((m: any) => typeof m?.uid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(m.uid))
+    .map((m: any) => ({ uid: String(m.uid), name: str(m.name, 80).trim() || 'Someone', role: m.role === 'editor' ? 'editor' : 'viewer', ...(typeof m.photoURL === 'string' && /^https:\/\//.test(m.photoURL) ? { photoURL: str(m.photoURL, 600) } : {}) }))
+    .filter((m: PlanMember, i: number, all: PlanMember[]) => all.findIndex(x => x.uid === m.uid) === i);
   return {
     id: String(raw.id),
     ownerUid,
-    spaceId: `u_${ownerUid}`,
+    spaceId: spaceOf(raw, ownerUid),
+    members,
+    memberUids: members.map(m => m.uid),
     name: str(raw.name, 120).trim() || 'Untitled project',
     color: pick(raw.color, PLAN_COLORS, 'magenta'),
     dueDate: ymd(raw.dueDate),
@@ -223,11 +252,12 @@ export function sanitizeProject(raw: any, ownerUid: string, now = Date.now()): P
 
 export function blankTask(ownerUid: string, patch: Partial<PlanTask> = {}, now = Date.now()): PlanTask {
   return {
-    id: newPlanId('t'), ownerUid, spaceId: `u_${ownerUid}`, projectId: null, title: '', notes: '', status: 'next', priority: 'none',
-    dueDate: null, dueTime: null, people: [], checklist: [], source: null, progress: null, doneWhen: null, order: now, doneAt: null, createdAt: now, updatedAt: now,
+    id: newPlanId('t'), ownerUid, spaceId: personalSpaceId(ownerUid), projectId: null, title: '', notes: '', status: 'next', priority: 'none',
+    dueDate: null, dueTime: null, people: [], checklist: [], source: null, progress: null, doneWhen: null, order: now,
+    assigneeUids: [], cheerUids: [], commentCount: 0, doneAt: null, createdAt: now, updatedAt: now,
     ...patch,
   };
 }
 export function blankProject(ownerUid: string, patch: Partial<PlanProject> = {}, now = Date.now()): PlanProject {
-  return { id: newPlanId('p'), ownerUid, spaceId: `u_${ownerUid}`, name: '', color: 'magenta', dueDate: null, archived: false, order: now, createdAt: now, updatedAt: now, ...patch };
+  return { id: newPlanId('p'), ownerUid, spaceId: personalSpaceId(ownerUid), members: [], memberUids: [], name: '', color: 'magenta', dueDate: null, archived: false, order: now, createdAt: now, updatedAt: now, ...patch };
 }

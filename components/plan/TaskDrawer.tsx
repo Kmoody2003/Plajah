@@ -18,9 +18,15 @@ export interface TaskDrawerProps {
   onFinish: () => void;
   onDelete: () => void;
   onClose: () => void;
+  /** Assigned but not in the Space: only progress (status, checklist) can change. */
+  limited?: boolean;
+  /** Where the task lives ("Great Faith · Youth"). */
+  spaceName?: string;
+  /** Comments + cheer (components/plan/Collab.tsx). */
+  talk?: React.ReactNode;
 }
 
-export function TaskDrawer({ task, projects, onChange, onFinish, onDelete, onClose }: TaskDrawerProps) {
+export function TaskDrawer({ task, projects, onChange, onFinish, onDelete, onClose, limited, spaceName, talk }: TaskDrawerProps) {
   const [title, setTitle] = useState(task.title);
   const [notes, setNotes] = useState(task.notes);
   const [newItem, setNewItem] = useState('');
@@ -50,10 +56,12 @@ export function TaskDrawer({ task, projects, onChange, onFinish, onDelete, onClo
           <button type="button" className={`pl-check pc-${projects.find(p => p.id === task.projectId)?.color ?? 'magenta'}${task.status === 'done' ? ' on' : ''}`} aria-label={task.status === 'done' ? 'Mark not done' : 'Finish task'}
             onClick={() => (task.status === 'done' ? onChange({ status: 'next', doneAt: null }) : onFinish())}>{CHECK}</button>
           <span className="pl-eyebrow">{task.status === 'done' ? 'Finished' : PLAN_STATUS_LABEL[task.status]}</span>
+          {spaceName && <span className="pl-pill" style={{ marginLeft: 4 }}>{spaceName}</span>}
           <button type="button" className="pl-iconbtn" style={{ marginLeft: 'auto' }} aria-label="Close" onClick={onClose}><X size={16} /></button>
         </div>
 
-        <textarea className="ttl" id="plan-task-title" rows={2} value={title} aria-label="Title"
+        {limited && <p className="pl-hint" style={{ margin: 0 }}>You’re on this task, so you can update its progress and checklist and talk about it.</p>}
+        <textarea className="ttl" id="plan-task-title" rows={2} value={title} aria-label="Title" readOnly={limited}
           onChange={e => setTitle(e.target.value)} onBlur={saveTitle}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLTextAreaElement).blur(); } }} />
 
@@ -79,11 +87,11 @@ export function TaskDrawer({ task, projects, onChange, onFinish, onDelete, onClo
         <div className="pl-field-row">
           <div className="pl-field">
             <label htmlFor="plan-task-date">Due</label>
-            <input type="date" id="plan-task-date" value={task.dueDate ?? ''} onChange={e => onChange({ dueDate: e.target.value || null })} />
+            <input type="date" id="plan-task-date" disabled={limited} value={task.dueDate ?? ''} onChange={e => onChange({ dueDate: e.target.value || null })} />
           </div>
           <div className="pl-field">
             <label htmlFor="plan-task-time">Time</label>
-            <input type="time" id="plan-task-time" value={task.dueTime ?? ''} onChange={e => onChange({ dueTime: e.target.value || null, ...(e.target.value && !task.dueDate ? { dueDate: toYmd(new Date()) } : {}) })} />
+            <input type="time" id="plan-task-time" disabled={limited} value={task.dueTime ?? ''} onChange={e => onChange({ dueTime: e.target.value || null, ...(e.target.value && !task.dueDate ? { dueDate: toYmd(new Date()) } : {}) })} />
           </div>
         </div>
 
@@ -100,14 +108,14 @@ export function TaskDrawer({ task, projects, onChange, onFinish, onDelete, onClo
         <div className="pl-field-row">
           <div className="pl-field">
             <label htmlFor="plan-task-project">Project</label>
-            <select id="plan-task-project" value={task.projectId ?? ''} onChange={e => onChange({ projectId: e.target.value || null })}>
+            <select id="plan-task-project" disabled={limited} value={task.projectId ?? ''} onChange={e => onChange({ projectId: e.target.value || null })}>
               <option value="">No project</option>
               {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
           <div className="pl-field">
             <label htmlFor="plan-task-priority">Priority</label>
-            <select id="plan-task-priority" value={task.priority} onChange={e => onChange({ priority: e.target.value as PlanPriority })}>
+            <select id="plan-task-priority" disabled={limited} value={task.priority} onChange={e => onChange({ priority: e.target.value as PlanPriority })}>
               {(['none', 'low', 'high', 'urgent'] as PlanPriority[]).map(p => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}
             </select>
           </div>
@@ -119,13 +127,13 @@ export function TaskDrawer({ task, projects, onChange, onFinish, onDelete, onClo
             {task.people.map(p => (
               <span key={p.uid || p.name} className="pl-chip" style={{ paddingLeft: 3 }}>
                 <PersonAvatar person={p} size={22} /> {p.name}
-                <button type="button" aria-label={`Remove ${p.name}`} style={{ border: 0, background: 'none', cursor: 'pointer', padding: 0, display: 'grid' }}
-                  onClick={() => onChange({ people: task.people.filter(x => x !== p) })}><X size={12} /></button>
+                {!limited && <button type="button" aria-label={`Remove ${p.name}`} style={{ border: 0, background: 'none', cursor: 'pointer', padding: 0, display: 'grid' }}
+                  onClick={() => onChange({ people: task.people.filter(x => x !== p) })}><X size={12} /></button>}
               </span>
             ))}
-            <form onSubmit={e => { e.preventDefault(); const n = newPerson.trim().replace(/^@/, ''); if (n) { onChange({ people: [...task.people, { name: n } as PlanPerson] }); setNewPerson(''); } }} style={{ flex: 1, minWidth: 140 }}>
+            {!limited && <form onSubmit={e => { e.preventDefault(); const n = newPerson.trim().replace(/^@/, ''); if (n) { onChange({ people: [...task.people, { name: n } as PlanPerson] }); setNewPerson(''); } }} style={{ flex: 1, minWidth: 140 }}>
               <input type="text" id="plan-task-person" placeholder="Add a name" value={newPerson} onChange={e => setNewPerson(e.target.value)} />
-            </form>
+            </form>}
           </div>
         </div>
 
@@ -149,10 +157,12 @@ export function TaskDrawer({ task, projects, onChange, onFinish, onDelete, onClo
 
         <div className="pl-field">
           <label htmlFor="plan-task-notes">Notes</label>
-          <textarea id="plan-task-notes" rows={5} value={notes} placeholder="Anything worth remembering" onChange={e => setNotes(e.target.value)} onBlur={saveNotes} />
+          <textarea id="plan-task-notes" rows={5} readOnly={limited} value={notes} placeholder="Anything worth remembering" onChange={e => setNotes(e.target.value)} onBlur={saveNotes} />
         </div>
 
-        <div style={{ display: 'flex', gap: 8, marginTop: 'auto', paddingTop: 8 }}>
+        {talk}
+
+        {!limited && <div style={{ display: 'flex', gap: 8, marginTop: 'auto', paddingTop: 8 }}>
           {!confirmDelete
             ? <button type="button" className="pl-ghost pl-danger" onClick={() => setConfirmDelete(true)}><Trash2 size={13} style={{ verticalAlign: -2, marginRight: 6 }} />Delete task</button>
             : <>
@@ -160,7 +170,7 @@ export function TaskDrawer({ task, projects, onChange, onFinish, onDelete, onClo
                 <button type="button" className="pl-ghost" onClick={() => setConfirmDelete(false)}>Keep</button>
                 <button type="button" className="pl-secondary pl-danger" onClick={onDelete}>Delete</button>
               </>}
-        </div>
+        </div>}
       </div>
     </>
   );

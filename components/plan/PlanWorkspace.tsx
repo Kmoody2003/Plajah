@@ -3,7 +3,7 @@
 // the finish moment (check, chime, burst), swipe to finish/snooze on touch, and a task drawer.
 // Saves to the cloud through /api/plan; works offline and catches up when back online.
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeft, Menu, Plus, Sun, ListChecks, Columns3, Settings2 } from 'lucide-react';
+import { ArrowLeft, Menu, Plus, Sun, ListChecks, Columns3, Settings2, CalendarDays, ChevronLeft, ChevronRight, Share2, User, Building2, Users } from 'lucide-react';
 import './plan.css';
 import {
   addDays, blankProject, blankTask, bucketFor, compareTasks, doneThisWeek, dueLabel, liveProjects, liveTasks, orderBetween,
@@ -16,8 +16,10 @@ import { burst, chime, pickCheer } from './celebrate';
 import { QuickAdd } from './QuickAdd';
 import { TaskDrawer } from './TaskDrawer';
 import { PersonAvatar } from './PersonAvatar';
+import { ShareDialog, TaskTalk } from './Collab';
+import type { PlanSpace } from '../../services/plan/spaces';
 
-type View = 'today' | 'list' | 'board';
+type View = 'today' | 'list' | 'board' | 'calendar';
 export interface PlanWorkspaceProps {
   store: PlanStore;
   /** First name for the greeting. */
@@ -38,11 +40,15 @@ function usePlanState(store: PlanStore) {
   const sub = useCallback((fn: () => void) => store.subscribe(fn), [store]);
   const state = useSyncExternalStore(sub, () => store.state);
   const status = useSyncExternalStore(sub, () => store.status);
-  return { state, status };
+  const spaces = useSyncExternalStore(sub, () => store.spaces);
+  return { state, status, spaces };
 }
 
 export default function PlanWorkspace({ store, firstName, searchPeople, onBack }: PlanWorkspaceProps) {
-  const { state, status } = usePlanState(store);
+  const { state, status, spaces } = usePlanState(store);
+  const personalId = `u_${store.uid}`;
+  const [spaceId, setSpaceId] = useState<string>(() => { try { return sessionStorage.getItem(`pjplan:space:${store.uid}`) || personalId; } catch { return personalId; } });
+  const [sharing, setSharing] = useState(false);
   const [view, setView] = useState<View>(() => (sessionStorage.getItem('pjplan:view') as View) || 'today');
   const [scope, setScope] = useState<string | null>(null);          // project id or null = everything
   const [openId, setOpenId] = useState<string | null>(null);
@@ -56,6 +62,8 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
 
   useEffect(() => store.start(), [store]);
   useEffect(() => { try { sessionStorage.setItem('pjplan:view', view); } catch { /* ignore */ } }, [view]);
+  useEffect(() => { try { sessionStorage.setItem(`pjplan:space:${store.uid}`, spaceId); } catch { /* ignore */ } }, [spaceId, store.uid]);
+  useEffect(() => { if (!spaces.some(s => s.id === spaceId)) setSpaceId(personalId); }, [spaces, spaceId, personalId]);
   useEffect(() => { try { localStorage.setItem('pjplan:prefs', JSON.stringify(prefs)); } catch { /* ignore */ } }, [prefs]);
 
   const showToast = useCallback((msg: string, undo?: () => void) => {
@@ -73,7 +81,21 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
   const tasks = useMemo(() => liveTasks(state), [state]);
   const projects = useMemo(() => liveProjects(state).filter(p => !p.archived), [state]);
   const projById = useMemo(() => Object.fromEntries(projects.map(p => [p.id, p])), [projects]);
-  const scoped = useMemo(() => (scope ? tasks.filter(t => t.projectId === scope) : tasks), [tasks, scope]);
+  const spaceById = useMemo(() => Object.fromEntries(spaces.map(s => [s.id, s])), [spaces]);
+  const inPersonal = spaceId === personalId;
+  const space: PlanSpace = spaceById[spaceId] ?? spaces[0];
+  // Projects shared with me directly (their Space isn't one of mine) live under My plan.
+  const sharedProjects = useMemo(() => projects.filter(p => !spaceById[p.spaceId]), [projects, spaceById]);
+  const spaceProjects = useMemo(() => projects.filter(p => p.spaceId === spaceId), [projects, spaceId]);
+  const pickable = inPersonal ? [...spaceProjects, ...sharedProjects] : spaceProjects;
+  // My plan = my own tasks + anything assigned to me + tasks in projects shared with me. A shared Space = its tasks.
+  const spaceTasks = useMemo(() => (inPersonal
+    ? tasks.filter(t => t.spaceId === personalId || t.assigneeUids?.includes(store.uid) || (t.projectId && sharedProjects.some(p => p.id === t.projectId)))
+    : tasks.filter(t => t.spaceId === spaceId)), [tasks, inPersonal, personalId, spaceId, sharedProjects, store.uid]);
+  const scoped = useMemo(() => (scope ? tasks.filter(t => t.projectId === scope) : spaceTasks), [tasks, scope, spaceTasks]);
+  const spaceLabel = (id: string) => { const s = spaceById[id]; return !s ? 'Shared with you' : s.kind === 'personal' ? 'My plan' : s.kind === 'org' ? s.name : `${s.orgName} · ${s.name}`; };
+  /** Full edit when the task's Space is mine or it sits in a project shared with me as editor; otherwise only progress. */
+  const canEditFully = (t: PlanTask) => !!spaceById[t.spaceId] || !!(t.projectId && projById[t.projectId]?.members?.some(m => m.uid === store.uid && m.role === 'editor'));
   const scopeProject = scope ? projById[scope] ?? null : null;
   useEffect(() => { if (scope && !projById[scope]) setScope(null); }, [scope, projById]);
 
@@ -98,13 +120,14 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
     const uid = store.uid;
     let projectId = p.projectId;
     if (!projectId && p.projectName) {
-      const proj = blankProject(uid, { name: p.projectName, color: PLAN_COLORS[projects.length % PLAN_COLORS.length], order: Date.now() });
+      const proj = blankProject(uid, { name: p.projectName, spaceId: space?.id ?? personalId, color: PLAN_COLORS[projects.length % PLAN_COLORS.length], order: Date.now() });
       store.putProject(proj);
       projectId = proj.id;
     }
     const t = blankTask(uid, {
       title: p.title, dueDate: p.dueDate ?? (view === 'today' && !scope ? toYmd(today) : null), dueTime: p.dueTime, people: p.people, priority: p.priority,
       projectId, source: { kind: 'quick-add', label: 'Quick add' }, order: Date.now(),
+      spaceId: (projectId && (projById[projectId]?.spaceId)) || space?.id || personalId,
     });
     store.putTask(t);
     if (prefs.sound) chime('small');
@@ -145,7 +168,7 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
   function createProject() {
     const name = newProj.trim();
     if (!name) return;
-    const p = blankProject(store.uid, { name, color: PLAN_COLORS[projects.length % PLAN_COLORS.length], order: Date.now() });
+    const p = blankProject(store.uid, { name, spaceId: space?.id ?? personalId, color: PLAN_COLORS[projects.length % PLAN_COLORS.length], order: Date.now() });
     store.putProject(p);
     setNewProj('');
     setScope(p.id);
@@ -162,15 +185,30 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
             {onBack && <button type="button" className="pl-iconbtn" aria-label="Back" onClick={onBack}><ArrowLeft size={16} /></button>}
             <span className="pl-mark">{CHECK}</span>Plan
           </div>
-          <nav className="pl-nav">
-            <p className="pl-eyebrow" style={{ padding: '0 12px 6px' }}>My plan</p>
-            <button type="button" className="pl-nav-item" aria-current={!scope} onClick={() => { setScope(null); setRailOpen(false); }}>
-              <Sun size={16} /> Everything <span className="pl-count">{tasks.filter(t => t.status !== 'done').length}</span>
-            </button>
+          <nav className="pl-nav" aria-label="Spaces">
+            <p className="pl-eyebrow" style={{ padding: '0 12px 6px' }}>Spaces</p>
+            {spaces.map((s, i) => (
+              <React.Fragment key={s.id}>
+                {s.kind === 'org' && i > 0 && <p className="pl-space-org">{s.orgName}</p>}
+                <button type="button" className={`pl-nav-item${s.kind === 'dept' ? ' sub' : ''}`} aria-current={spaceId === s.id && !scope}
+                  onClick={() => { setSpaceId(s.id); setScope(null); setRailOpen(false); }}>
+                  {s.kind === 'personal' ? <User size={16} /> : s.kind === 'org' ? <Building2 size={16} /> : <Users size={15} />}
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.kind === 'org' ? 'Everyone' : s.name}</span>
+                  <span className="pl-count">{s.id === personalId ? tasks.filter(t => t.status !== 'done' && (t.spaceId === personalId || t.assigneeUids?.includes(store.uid))).length : tasks.filter(t => t.spaceId === s.id && t.status !== 'done').length}</span>
+                </button>
+              </React.Fragment>
+            ))}
           </nav>
           <nav className="pl-nav">
-            <p className="pl-eyebrow" style={{ padding: '0 12px 6px' }}>Projects</p>
-            {projects.map(p => (
+            <p className="pl-eyebrow" style={{ padding: '0 12px 6px' }}>Projects{inPersonal ? '' : ` · ${space?.name ?? ''}`}</p>
+            {spaceProjects.map(p => (
+              <button type="button" key={p.id} className={`pl-nav-item pc-${p.color}`} aria-current={scope === p.id} onClick={() => { setScope(p.id); setRailOpen(false); }}>
+                <span className="pl-dot" /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
+                <span className="pl-count">{tasks.filter(t => t.projectId === p.id && t.status !== 'done').length}</span>
+              </button>
+            ))}
+            {inPersonal && sharedProjects.length > 0 && <p className="pl-eyebrow" style={{ padding: '10px 12px 6px' }}>Shared with you</p>}
+            {inPersonal && sharedProjects.map(p => (
               <button type="button" key={p.id} className={`pl-nav-item pc-${p.color}`} aria-current={scope === p.id} onClick={() => { setScope(p.id); setRailOpen(false); }}>
                 <span className="pl-dot" /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
                 <span className="pl-count">{tasks.filter(t => t.projectId === p.id && t.status !== 'done').length}</span>
@@ -193,10 +231,15 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
         <main className="pl-main">
           <div className="pl-top">
             <button type="button" className="pl-iconbtn pl-menu-btn" aria-label="Projects" onClick={() => setRailOpen(o => !o)}><Menu size={16} /></button>
-            {scopeProject ? <h1 className={`pc-${scopeProject.color}`}><span className="pl-dot" style={{ display: 'inline-block', marginRight: 10, verticalAlign: 4 }} />{scopeProject.name}</h1> : <h1>Plan</h1>}
+            {scopeProject ? <h1 className={`pc-${scopeProject.color}`}><span className="pl-dot" style={{ display: 'inline-block', marginRight: 10, verticalAlign: 4 }} />{scopeProject.name}</h1>
+              : <h1>{inPersonal ? 'Plan' : spaceLabel(spaceId)}</h1>}
+            {scopeProject && (scopeProject.members?.length ?? 0) > 0 && <span className="pl-people">{scopeProject.members.slice(0, 4).map(m => <PersonAvatar key={m.uid} person={m} size={26} />)}</span>}
+            {scopeProject && !!spaceById[scopeProject.spaceId] && status !== 'local-only' && (
+              <button type="button" className="pl-secondary" id="plan-share" onClick={() => setSharing(true)}><Share2 size={12} style={{ verticalAlign: -1, marginRight: 6 }} />Share</button>
+            )}
             <span className={`pl-sync ${status}`} title={store.lastError ?? undefined}><i />{SYNC_TEXT[status]}</span>
             <div className="pl-tabs" role="tablist" aria-label="View">
-              {([['today', 'Today', Sun], ['list', 'List', ListChecks], ['board', 'Board', Columns3]] as const).map(([k, l, Icon]) => (
+              {([['today', 'Today', Sun], ['list', 'List', ListChecks], ['board', 'Board', Columns3], ['calendar', 'Calendar', CalendarDays]] as const).map(([k, l, Icon]) => (
                 <button type="button" key={k} role="tab" aria-selected={view === k} onClick={() => setView(k)}><Icon size={13} style={{ verticalAlign: -2, marginRight: 6 }} />{l}</button>
               ))}
             </div>
@@ -209,9 +252,9 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
           {view === 'today' && (
             <div className="pl-hero pl-glass">
               <div>
-                <p className="pl-eyebrow">{scopeProject ? 'Project' : 'Today'}</p>
+                <p className="pl-eyebrow">{scopeProject ? spaceLabel(scopeProject.spaceId) : inPersonal ? 'Today' : spaceLabel(spaceId)}</p>
                 <h2 style={{ margin: '4px 0 0', font: '700 clamp(22px,2.8vw,28px)/1.2 var(--pl-display)', letterSpacing: '-.015em' }}>
-                  {scopeProject ? scopeProject.name : `${greet}${firstName ? `, ${firstName}` : ''}.`}
+                  {scopeProject ? scopeProject.name : inPersonal ? `${greet}${firstName ? `, ${firstName}` : ''}.` : `What ${space?.kind === 'org' ? 'everyone' : 'the team'} is working on`}
                 </h2>
                 <p>{briefLine(open, counts)}</p>
               </div>
@@ -227,7 +270,7 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
             </div>
           )}
 
-          <QuickAdd projects={projects} recentPeople={recentPeople} searchPeople={searchPeople} defaultProject={scopeProject} onAdd={addFromQuick} autoFocus={false} />
+          <QuickAdd projects={pickable} recentPeople={recentPeople} searchPeople={searchPeople} defaultProject={scopeProject} onAdd={addFromQuick} autoFocus={false} />
 
           {view === 'today' && (
             <TodayView tasks={scoped} leaving={leaving} today={today} projById={projById} colorFor={colorFor}
@@ -235,6 +278,10 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
               onMoveAllToToday={ids => { for (const id of ids) store.updateTask(id, { dueDate: toYmd(today) }); showToast(`Moved ${ids.length} to today.`); }} />
           )}
           {view === 'list' && <ListView tasks={scoped} today={today} projById={projById} colorFor={colorFor} onOpen={setOpenId} onFinish={finish} onReopen={t => store.updateTask(t.id, { status: 'next', doneAt: null })} />}
+          {view === 'calendar' && (
+            <CalendarView tasks={scoped} today={today} projById={projById} colorFor={colorFor} onOpen={setOpenId}
+              onMoveDate={(t, ymd) => { store.updateTask(t.id, { dueDate: ymd }); showToast(`Moved to ${dueLabel(ymd, today)}.`); }} />
+          )}
           {view === 'board' && (
             <BoardView tasks={scoped} today={today} projById={projById} colorFor={colorFor} onOpen={setOpenId}
               onMove={(t, status, order) => {
@@ -246,11 +293,19 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
       </div>
 
       {openTask && !openTask.deleted && (
-        <TaskDrawer task={openTask} projects={projects}
+        <TaskDrawer task={openTask} projects={canEditFully(openTask) ? projects.filter(p => p.spaceId === openTask.spaceId) : projects}
+          limited={!canEditFully(openTask)}
+          spaceName={openTask.spaceId === personalId ? undefined : spaceLabel(openTask.spaceId)}
+          talk={<TaskTalk task={openTask} store={store} online={status !== 'local-only'} />}
           onChange={patch => store.updateTask(openTask.id, patch)}
           onFinish={() => finish(openTask)}
           onDelete={() => { const id = openTask.id; store.deleteTask(id); setOpenId(null); showToast('Task deleted.', () => store.updateTask(id, { deleted: false })); }}
           onClose={() => setOpenId(null)} />
+      )}
+
+      {sharing && scopeProject && (
+        <ShareDialog project={scopeProject} recentPeople={recentPeople} searchPeople={searchPeople} onClose={() => setSharing(false)}
+          onSave={members => { store.updateProject(scopeProject.id, { members, memberUids: members.map(m => m.uid) }); showToast(members.length ? `Shared with ${members.length} ${members.length === 1 ? 'person' : 'people'}.` : 'Sharing updated.'); }} />
       )}
 
       <div className={`pl-toast${toast ? ' show' : ''}`} role="status" aria-live="polite">
@@ -287,6 +342,8 @@ function TaskMeta({ t, projById, today }: { t: PlanTask; projById: Record<string
       {t.status === 'doing' && <span className="pl-pill">Doing</span>}
       {t.checklist.length > 0 && <span className="pl-pill">{done}/{t.checklist.length}</span>}
       {t.progress && <span className="pl-pill ok">{t.progress.label}</span>}
+      {t.commentCount > 0 && <span className="pl-pill" title="Comments">💬 {t.commentCount}</span>}
+      {t.cheerUids?.length > 0 && <span className="pl-pill" title="Cheers">👏 {t.cheerUids.length}</span>}
       {t.source && t.source.kind !== 'quick-add' && !t.progress && <span className="pl-pill">{t.source.label}</span>}
     </div>
   );
@@ -470,6 +527,68 @@ function BoardView({ tasks, onMove, ...c }: RowCommon & { tasks: PlanTask[]; onM
           {!items.length && !dragId && <p className="pl-hint" style={{ margin: '8px 4px' }}>{s === 'done' ? 'Finished this week shows here.' : 'Drag tasks here.'}</p>}
         </div>
       ))}
+    </div>
+  );
+}
+
+// ── Calendar ──────────────────────────────────────────────────────────────────────────────────────────
+const WEEK_HEAD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function CalendarView({ tasks, onMoveDate, ...c }: RowCommon & { tasks: PlanTask[]; onMoveDate: (t: PlanTask, ymd: string) => void }) {
+  const [month, setMonth] = useState(() => new Date(c.today.getFullYear(), c.today.getMonth(), 1));
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overDay, setOverDay] = useState<string | null>(null);
+  const first = new Date(month.getFullYear(), month.getMonth(), 1);
+  const start = addDays(first, -((first.getDay() + 6) % 7));          // Monday on or before the 1st
+  const days = Array.from({ length: 42 }, (_, i) => addDays(start, i));
+  const weeks = days[35].getMonth() !== month.getMonth() ? 5 : 6;
+  const byDay = new Map<string, PlanTask[]>();
+  for (const t of tasks) if (t.dueDate && t.status !== 'done') { const a = byDay.get(t.dueDate) ?? []; a.push(t); byDay.set(t.dueDate, a); }
+  for (const a of byDay.values()) a.sort(compareTasks);
+  const undated = tasks.filter(t => !t.dueDate && t.status !== 'done').sort(compareTasks);
+  const todayYmd = toYmd(c.today);
+  const drop = (ymd: string) => { const t = tasks.find(x => x.id === dragId); setDragId(null); setOverDay(null); if (t && t.dueDate !== ymd) onMoveDate(t, ymd); };
+  const chip = (t: PlanTask) => (
+    <button type="button" key={t.id} draggable data-task={t.id} className={`pl-cal-chip pc-${c.colorFor(t)}${dragId === t.id ? ' dragging' : ''}`}
+      onDragStart={e => { setDragId(t.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.id); }}
+      onDragEnd={() => { setDragId(null); setOverDay(null); }}
+      onClick={() => c.onOpen(t.id)} title={t.title}>
+      {t.dueTime && <span className="pl-due">{t.dueTime}</span>} {t.title}
+    </button>
+  );
+  return (
+    <div className="pl-cal-wrap">
+      <div className="pl-cal pl-glass">
+        <div className="pl-cal-top">
+          <h2>{MONTH_NAMES[month.getMonth()]} <span>{month.getFullYear()}</span></h2>
+          <button type="button" className="pl-iconbtn" aria-label="Previous month" onClick={() => setMonth(m => new Date(m.getFullYear(), m.getMonth() - 1, 1))}><ChevronLeft size={16} /></button>
+          <button type="button" className="pl-secondary" onClick={() => setMonth(new Date(c.today.getFullYear(), c.today.getMonth(), 1))}>Today</button>
+          <button type="button" className="pl-iconbtn" aria-label="Next month" onClick={() => setMonth(m => new Date(m.getFullYear(), m.getMonth() + 1, 1))}><ChevronRight size={16} /></button>
+        </div>
+        <div className="pl-cal-grid" role="grid" aria-label="Month">
+          {WEEK_HEAD.map(d => <div key={d} className="pl-cal-head" role="columnheader">{d}</div>)}
+          {days.slice(0, weeks * 7).map(d => {
+            const ymd = toYmd(d); const items = byDay.get(ymd) ?? [];
+            const out = d.getMonth() !== month.getMonth();
+            return (
+              <div key={ymd} role="gridcell" aria-label={ymd} data-day={ymd}
+                className={`pl-cal-day${out ? ' out' : ''}${ymd === todayYmd ? ' today' : ''}${overDay === ymd ? ' over' : ''}`}
+                onDragOver={e => { if (dragId) { e.preventDefault(); setOverDay(ymd); } }}
+                onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOverDay(o => (o === ymd ? null : o)); }}
+                onDrop={e => { e.preventDefault(); drop(ymd); }}>
+                <span className="pl-cal-num">{d.getDate()}</span>
+                {items.slice(0, 3).map(chip)}
+                {items.length > 3 && <span className="pl-hint" style={{ fontSize: 11 }}>+{items.length - 3} more</span>}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <aside className="pl-cal-side pl-glass">
+        <p className="pl-eyebrow">No date</p>
+        <p className="pl-hint" style={{ margin: '4px 0 10px' }}>Drag onto a day to schedule.</p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{undated.length ? undated.map(chip) : <span className="pl-hint">Everything has a date.</span>}</div>
+      </aside>
     </div>
   );
 }

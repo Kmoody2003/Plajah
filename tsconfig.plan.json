@@ -13,6 +13,7 @@
     "components/plan/TaskDrawer.tsx",
     "components/plan/PersonAvatar.tsx",
     "components/plan/celebrate.ts",
+    "components/plan/Collab.tsx",
     "routes/plan.ts",
     "labs/plan/main.tsx",
     "tests/plan.test.ts"

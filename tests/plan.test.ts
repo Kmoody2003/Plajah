@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import { activeTrigger, completeTrigger, parseQuickAdd, rankNames } from '../services/plan/quickAdd';
 import { blankTask, bucketFor, dueLabel, doneThisWeek, emptyPlanState, sanitizeTask, toYmd, type PlanTask } from '../services/plan/model';
 import { applySignal } from '../services/plan/signals';
-import { applyPlanOps, loadPlanState, type PlanStorage } from '../services/plan/sync';
+import { addComment, applyPlanOps, deleteComment, listComments, loadPlanState, toggleCheer, type PlanOrgLookup, type PlanStorage } from '../services/plan/sync';
+import { blankProject } from '../services/plan/model';
+import { canUseSpace, deptSpaceId, orgSpaceId, parseSpace } from '../services/plan/spaces';
 import { PlanStore, type PlanApi } from '../services/plan/store';
 
 const WED = new Date(2026, 11, 2); // Wed 2 Dec 2026
@@ -117,27 +119,49 @@ function memStore(): PlanStorage & { m: Map<string, any> } {
     m,
     get: async p => m.get(p) ?? null,
     set: async (p, d) => { m.set(p, JSON.parse(JSON.stringify(d))); return true; },
-    listByOwner: async (c, uid) => [...m.entries()].filter(([k, v]) => k.startsWith(c + '/') && v.ownerUid === uid).map(([, v]) => v),
+    remove: async p => m.delete(p),
+    query: async (c, field, value, op = 'EQUAL') => [...m.entries()]
+      .filter(([k, v]) => k.startsWith(c + '/') && (op === 'ARRAY_CONTAINS' ? (v[field] || []).includes(value) : v[field] === value)).map(([, v]) => v),
   };
 }
+const noOrgs: PlanOrgLookup = { org: async () => null, membership: async () => null, orgsOf: async () => [] };
+
+// Great Faith: owner Kenne; Dana is staff in Youth; Mo is an active member with no department;
+// Fi is in Finance; Ada is an org admin; Zed is outside the org.
+const ORG = {
+  id: 'gf', name: 'Great Faith', creatorId: 'kenne', admins: ['ada'], staffUids: ['dana'], itAdminUids: ['kenne'],
+  ministries: [{ id: 'youth', name: 'Youth', kind: 'DEPARTMENT', headUids: ['dana'] }, { id: 'fin', name: 'Finance', kind: 'DEPARTMENT', headUids: ['fi'] }],
+  departmentUids: { youth: ['dana'], fin: ['fi'] },
+};
+const MEMBERS: Record<string, any> = {
+  dana: { status: 'ACTIVE', userId: 'dana', ministryIds: ['youth'] },
+  mo: { status: 'ACTIVE', userId: 'mo', ministryIds: [] },
+  fi: { status: 'ACTIVE', userId: 'fi', ministryIds: ['fin'] },
+  ada: { status: 'ACTIVE', userId: 'ada', ministryIds: [] },
+};
+const gfOrgs: PlanOrgLookup = {
+  org: async id => (id === 'gf' ? ORG : null),
+  membership: async (_o, uid) => MEMBERS[uid] ?? null,
+  orgsOf: async uid => (MEMBERS[uid] || uid === 'kenne' ? ['gf'] : []),
+};
 
 test('server sync: last writer wins, cannot overwrite another person', async () => {
   const st = memStore();
   const t = blankTask('alice', { id: 'shared0001', title: 'v2', updatedAt: 200 });
-  assert.equal((await applyPlanOps('alice', [{ kind: 'task', doc: t }], st, 1e6)).applied, 1);
-  const older = await applyPlanOps('alice', [{ kind: 'task', doc: { ...t, title: 'v1', updatedAt: 100 } }], st, 1e6);
+  assert.equal((await applyPlanOps('alice', [{ kind: 'task', doc: t }], st, noOrgs, 1e6)).applied, 1);
+  const older = await applyPlanOps('alice', [{ kind: 'task', doc: { ...t, title: 'v1', updatedAt: 100 } }], st, noOrgs, 1e6);
   assert.equal(older.skipped[0].reason, 'older');
-  const hijack = await applyPlanOps('mallory', [{ kind: 'task', doc: { ...t, title: 'mine', updatedAt: 999 } }], st, 1e6);
+  const hijack = await applyPlanOps('mallory', [{ kind: 'task', doc: { ...t, title: 'mine', updatedAt: 999 } }], st, noOrgs, 1e6);
   assert.equal(hijack.skipped[0].reason, 'not_yours');
-  const s = await loadPlanState('alice', st);
+  const s = await loadPlanState('alice', st, noOrgs);
   assert.equal(s.tasks[0].title, 'v2');
-  assert.equal((await loadPlanState('mallory', st)).tasks.length, 0);
+  assert.equal((await loadPlanState('mallory', st, noOrgs)).tasks.length, 0);
 });
 
 function fakeApi(st: PlanStorage, uid: string, fail = { on: false }): PlanApi {
   return {
-    state: async () => { if (fail.on) throw new Error('down'); return loadPlanState(uid, st); },
-    sync: async ops => { if (fail.on) throw new Error('down'); await applyPlanOps(uid, ops, st); return loadPlanState(uid, st); },
+    state: async () => { if (fail.on) throw new Error('down'); return loadPlanState(uid, st, noOrgs); },
+    sync: async ops => { if (fail.on) throw new Error('down'); await applyPlanOps(uid, ops, st, noOrgs); return loadPlanState(uid, st, noOrgs); },
   };
 }
 
@@ -167,7 +191,7 @@ test('store: offline edits stay on device, then reach a second device', async ()
 test('store: pending local edit beats an older server copy', async () => {
   const server = memStore();
   const s = new PlanStore('k', fakeApi(server, 'k'), { flushDelayMs: 10_000 });
-  await applyPlanOps('k', [{ kind: 'task', doc: blankTask('k', { id: 'racetask01', title: 'server', updatedAt: 1 }) }], server);
+  await applyPlanOps('k', [{ kind: 'task', doc: blankTask('k', { id: 'racetask01', title: 'server', updatedAt: 1 }) }], server, noOrgs);
   s.putTask(blankTask('k', { id: 'racetask01', title: 'local' }));
   await s.pull();
   assert.equal(s.state.tasks.racetask01.title, 'local');
@@ -175,3 +199,109 @@ test('store: pending local edit beats an older server copy', async () => {
 });
 
 test('toYmd is local calendar', () => { assert.equal(toYmd(new Date(2026, 0, 5, 23, 59)), '2026-01-05'); });
+
+// ── phase 2: Spaces, sharing, assignees, comments, cheers ──
+
+test('spaces: parse ids', () => {
+  assert.deepEqual(parseSpace('u_abc'), { kind: 'personal', uid: 'abc' });
+  assert.deepEqual(parseSpace('o:gf'), { kind: 'org', orgId: 'gf' });
+  assert.deepEqual(parseSpace('d:gf:youth'), { kind: 'dept', orgId: 'gf', deptId: 'youth' });
+  assert.equal(parseSpace('d:gf'), null);
+  assert.equal(parseSpace('../x'), null);
+});
+
+test('spaces: org + department access follows the org permission model', () => {
+  const youth = parseSpace(deptSpaceId('gf', 'youth'))!, fin = parseSpace(deptSpaceId('gf', 'fin'))!, org = parseSpace(orgSpaceId('gf'))!;
+  assert.equal(canUseSpace('mo', org, ORG, MEMBERS.mo), true);          // members plan together org-wide
+  assert.equal(canUseSpace('zed', org, ORG, null), false);              // outsiders don't
+  assert.equal(canUseSpace('dana', youth, ORG, MEMBERS.dana), true);    // department member
+  assert.equal(canUseSpace('mo', youth, ORG, MEMBERS.mo), false);       // not in Youth
+  assert.equal(canUseSpace('ada', youth, ORG, MEMBERS.ada), true);      // org admin sees departments…
+  assert.equal(canUseSpace('ada', fin, ORG, MEMBERS.ada), false);       // …except Finance
+  assert.equal(canUseSpace('fi', fin, ORG, MEMBERS.fi), true);
+  assert.equal(canUseSpace('kenne', fin, ORG, null), true);             // owner / IT Admin sees all
+});
+
+test('shared spaces: members write, outsiders cannot; state lists spaces', async () => {
+  const st = memStore();
+  const t = blankTask('dana', { id: 'youthtask1', title: 'Cabins', spaceId: deptSpaceId('gf', 'youth') });
+  assert.equal((await applyPlanOps('dana', [{ kind: 'task', doc: t }], st, gfOrgs)).applied, 1);
+  assert.equal((await applyPlanOps('mo', [{ kind: 'task', doc: { ...t, title: 'hijack', updatedAt: t.updatedAt + 5 } }], st, gfOrgs)).skipped[0].reason, 'not_yours');
+  assert.equal((await applyPlanOps('zed', [{ kind: 'task', doc: blankTask('zed', { id: 'zedtask001', spaceId: orgSpaceId('gf') }) }], st, gfOrgs)).skipped[0].reason, 'not_yours');
+  const adaState = await loadPlanState('ada', st, gfOrgs);
+  assert.ok(adaState.tasks.some(x => x.id === 'youthtask1'));
+  assert.deepEqual(adaState.spaces.map(s => s.id), ['u_ada', 'o:gf', 'd:gf:youth']);
+  assert.equal((await loadPlanState('mo', st, gfOrgs)).tasks.length, 0);
+  // ownerUid stays the creator when someone else edits
+  await applyPlanOps('ada', [{ kind: 'task', doc: { ...t, title: 'Cabins booked', updatedAt: t.updatedAt + 10 } }], st, gfOrgs);
+  assert.equal(st.m.get('planTasks/youthtask1').ownerUid, 'dana');
+});
+
+test('assignees see the task and may only change its progress', async () => {
+  const st = memStore();
+  const t = blankTask('kenne', { id: 'assigned01', title: 'Print programs', people: [{ name: 'Zed', uid: 'zed' }] });
+  await applyPlanOps('kenne', [{ kind: 'task', doc: t }], st, gfOrgs);
+  const zed = await loadPlanState('zed', st, gfOrgs);
+  assert.equal(zed.tasks.length, 1);
+  await applyPlanOps('zed', [{ kind: 'task', doc: { ...zed.tasks[0], title: 'renamed', status: 'done', doneAt: 5, updatedAt: t.updatedAt + 9 } }], st, gfOrgs);
+  const saved = st.m.get('planTasks/assigned01');
+  assert.equal(saved.status, 'done');
+  assert.equal(saved.title, 'Print programs');
+});
+
+test('project sharing: viewers read, editors edit, neither re-shares', async () => {
+  const st = memStore();
+  const p = blankProject('kenne', { id: 'shareproj1', name: 'Easter', members: [{ uid: 'zed', name: 'Zed', role: 'viewer' }, { uid: 'eve', name: 'Eve', role: 'editor' }] });
+  const t = blankTask('kenne', { id: 'sharetask1', title: 'Flowers', projectId: p.id });
+  await applyPlanOps('kenne', [{ kind: 'project', doc: p }, { kind: 'task', doc: t }], st, gfOrgs);
+  assert.deepEqual(st.m.get('planProjects/shareproj1').memberUids, ['zed', 'eve']);
+  const z = await loadPlanState('zed', st, gfOrgs);
+  assert.equal(z.projects.length, 1); assert.equal(z.tasks.length, 1);
+  assert.equal((await applyPlanOps('zed', [{ kind: 'task', doc: { ...t, title: 'nope', updatedAt: t.updatedAt + 3 } }], st, gfOrgs)).skipped[0].reason, 'not_yours');
+  assert.equal((await applyPlanOps('eve', [{ kind: 'task', doc: { ...t, title: 'Lilies', updatedAt: t.updatedAt + 4 } }], st, gfOrgs)).applied, 1);
+  await applyPlanOps('eve', [{ kind: 'project', doc: { ...p, name: 'Easter 2027', members: [], updatedAt: p.updatedAt + 4 } }], st, gfOrgs);
+  const sp = st.m.get('planProjects/shareproj1');
+  assert.equal(sp.name, 'Easter 2027');
+  assert.equal(sp.members.length, 2);      // editors can't change who it's shared with
+  // an editor can't move a task out to a Space they don't have
+  assert.equal((await applyPlanOps('eve', [{ kind: 'task', doc: { ...t, spaceId: 'u_eve', updatedAt: t.updatedAt + 8 } }], st, gfOrgs)).skipped[0].reason, 'not_yours');
+});
+
+test('comments and cheers', async () => {
+  const st = memStore();
+  const t = blankTask('kenne', { id: 'chattask01', title: 'Choir', people: [{ name: 'Dana', uid: 'dana' }] });
+  await applyPlanOps('kenne', [{ kind: 'task', doc: t }], st, gfOrgs);
+  const c = await addComment('dana', { name: 'Dana Moore' }, t.id, '  Slides are loaded  ', st, gfOrgs);
+  assert.equal(c.text, 'Slides are loaded');
+  assert.equal(st.m.get('planTasks/chattask01').commentCount, 1);
+  assert.equal((await listComments('kenne', t.id, st, gfOrgs)).length, 1);
+  await assert.rejects(listComments('zed', t.id, st, gfOrgs));
+  await assert.rejects(deleteComment('zed', c.id, st, gfOrgs));
+  assert.deepEqual(await toggleCheer('kenne', t.id, st, gfOrgs), ['kenne']);
+  assert.deepEqual(await toggleCheer('kenne', t.id, st, gfOrgs), []);
+  await deleteComment('dana', c.id, st, gfOrgs);
+  assert.equal(st.m.get('planTasks/chattask01').commentCount, 0);
+  // a later full-doc sync from the owner doesn't wipe server-owned counts
+  await toggleCheer('dana', t.id, st, gfOrgs);
+  await applyPlanOps('kenne', [{ kind: 'task', doc: { ...t, title: 'Choir slides', cheerUids: [], updatedAt: Date.now() + 50_000 } }], st, gfOrgs);
+  assert.deepEqual(st.m.get('planTasks/chattask01').cheerUids, ['dana']);
+});
+
+test('store: losing access drops shared docs, keeps personal ones', async () => {
+  const server = memStore();
+  const api: PlanApi = {
+    state: async () => loadPlanState('mo', server, gfOrgs),
+    sync: async ops => { await applyPlanOps('mo', ops, server, gfOrgs); return loadPlanState('mo', server, gfOrgs); },
+  };
+  await applyPlanOps('kenne', [{ kind: 'task', doc: blankTask('kenne', { id: 'orgtask001', spaceId: orgSpaceId('gf') }) }], server, gfOrgs);
+  const s = new PlanStore('mo', api, { flushDelayMs: 10_000 });
+  s.putTask(blankTask('mo', { id: 'mytask0001', title: 'mine' }));
+  await s.flush();
+  assert.ok(s.state.tasks.orgtask001);
+  MEMBERS.mo.status = 'BANNED';
+  await s.pull();
+  MEMBERS.mo.status = 'ACTIVE';
+  assert.equal(s.state.tasks.orgtask001, undefined);
+  assert.ok(s.state.tasks.mytask0001);
+  s.stop();
+});

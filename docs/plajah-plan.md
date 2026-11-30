@@ -281,6 +281,8 @@ Semester / unit plan · Moving house · Wedding.
 | **3 · Connected** | "+ Plan" in every tool, meeting action items, Chat, Drive, Tela embeds, templates, Tela living status (print, email to printer, print partner API). | Tasks arrive from other tools without retyping. |
 | **4 · Aria + Timeline** | Break-it-down, morning brief, slipping alerts, balance, Timeline with dependencies, weekly wrap, seasons. | A leader plans a full season from one prompt and adjusts on the timeline. |
 
+_Status 2026-11-29: phase 1 done; phase 2 done except the daily digest and assignment notifications. Space ids: `u_<uid>`, `o:<orgId>`, `d:<orgId>:<deptId>` (services/plan/spaces.ts)._
+
 ## 15. Open questions for Kenne
 
 1. Name: keep **Plan**, or something with more personality?

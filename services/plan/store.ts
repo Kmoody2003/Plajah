@@ -7,13 +7,19 @@
 // Signed out ("guest") plans stay on this device only, and the UI says so.
 
 import {
-  emptyPlanState, mergeDocs, type PlanOp, type PlanProject, type PlanState, type PlanTask,
+  emptyPlanState, mergeDocs, type PlanComment, type PlanOp, type PlanProject, type PlanState, type PlanTask,
 } from './model';
+import type { PlanSpace } from './spaces';
 import { applySignal, PLAN_SIGNAL_EVENT, type PlanSignal } from './signals';
 
+export interface PlanServerState { tasks: PlanTask[]; projects: PlanProject[]; spaces?: PlanSpace[] }
 export interface PlanApi {
-  state(): Promise<{ tasks: PlanTask[]; projects: PlanProject[] }>;
-  sync(ops: PlanOp[]): Promise<{ tasks: PlanTask[]; projects: PlanProject[] }>;
+  state(): Promise<PlanServerState>;
+  sync(ops: PlanOp[]): Promise<PlanServerState>;
+  comments?(taskId: string): Promise<{ comments: PlanComment[] }>;
+  addComment?(taskId: string, text: string): Promise<{ comment: PlanComment }>;
+  deleteComment?(commentId: string): Promise<unknown>;
+  cheer?(taskId: string): Promise<{ cheerUids: string[] }>;
 }
 
 export function createPlanApi(opts: { apiBase?: string; getToken: () => Promise<string | null> }): PlanApi {
@@ -30,7 +36,14 @@ export function createPlanApi(opts: { apiBase?: string; getToken: () => Promise<
     if (!r.ok) throw Object.assign(new Error(j.error ?? `HTTP ${r.status}`), { status: r.status });
     return j as T;
   }
-  return { state: () => call('GET', '/state'), sync: ops => call('POST', '/sync', { ops }) };
+  return {
+    state: () => call('GET', '/state'),
+    sync: ops => call('POST', '/sync', { ops }),
+    comments: id => call('GET', `/tasks/${encodeURIComponent(id)}/comments`),
+    addComment: (id, text) => call('POST', `/tasks/${encodeURIComponent(id)}/comments`, { text }),
+    deleteComment: id => call('DELETE', `/comments/${encodeURIComponent(id)}`),
+    cheer: id => call('POST', `/tasks/${encodeURIComponent(id)}/cheer`, {}),
+  };
 }
 
 export type PlanSyncStatus = 'local-only' | 'saved' | 'saving' | 'offline' | 'error';
@@ -46,6 +59,8 @@ const opKey = (op: PlanOp) => `${op.kind}:${op.doc.id}`;
 
 export class PlanStore {
   state: PlanState = emptyPlanState();
+  /** Spaces this person can plan in (personal first). Signed out: just the personal one. */
+  spaces: PlanSpace[];
   status: PlanSyncStatus;
   lastError: string | null = null;
   private pending = new Map<string, PlanOp>();
@@ -63,6 +78,7 @@ export class PlanStore {
     this.key = `pjplan:v1:${uid}`;
     this.flushDelay = opts.flushDelayMs ?? 600;
     this.status = api ? 'saved' : 'local-only';
+    this.spaces = [{ id: `u_${uid}`, kind: 'personal', name: 'My plan' }];
     this.loadLocal();
   }
   private readonly flushDelay: number;
@@ -80,11 +96,12 @@ export class PlanStore {
       if (!raw) return;
       const j = JSON.parse(raw);
       this.state = { tasks: j.tasks ?? {}, projects: j.projects ?? {} };
+      if (Array.isArray(j.spaces) && j.spaces.length) this.spaces = j.spaces;
       for (const op of (j.pending ?? []) as PlanOp[]) this.pending.set(opKey(op), op);
     } catch { /* corrupt cache: start clean, the server copy fills in */ }
   }
   private saveLocal() {
-    try { this.kv.setItem(this.key, JSON.stringify({ tasks: this.state.tasks, projects: this.state.projects, pending: [...this.pending.values()] })); }
+    try { this.kv.setItem(this.key, JSON.stringify({ tasks: this.state.tasks, projects: this.state.projects, spaces: this.spaces, pending: [...this.pending.values()] })); }
     catch { /* quota or blocked: the server copy still has everything once flushed */ }
   }
 
@@ -108,6 +125,43 @@ export class PlanStore {
     this.scheduleFlush();
   }
 
+  // ── comments + cheers (need a connection; the server owns these counts) ──
+  async comments(taskId: string): Promise<PlanComment[]> {
+    if (!this.api?.comments) return [];
+    return (await this.api.comments(taskId)).comments;
+  }
+  async addComment(taskId: string, text: string): Promise<PlanComment> {
+    if (!this.api?.addComment) throw new Error('Sign in to comment.');
+    const { comment } = await this.api.addComment(taskId, text);
+    const t = this.state.tasks[taskId];
+    if (t) this.state = { ...this.state, tasks: { ...this.state.tasks, [taskId]: { ...t, commentCount: (t.commentCount || 0) + 1 } } };
+    this.emit();
+    return comment;
+  }
+  async deleteComment(taskId: string, commentId: string): Promise<void> {
+    if (!this.api?.deleteComment) return;
+    await this.api.deleteComment(commentId);
+    const t = this.state.tasks[taskId];
+    if (t) this.state = { ...this.state, tasks: { ...this.state.tasks, [taskId]: { ...t, commentCount: Math.max(0, (t.commentCount || 0) - 1) } } };
+    this.emit();
+  }
+  async cheer(taskId: string): Promise<string[]> {
+    const t = this.state.tasks[taskId];
+    const mine = t?.cheerUids?.includes(this.uid);
+    const optimistic = t ? (mine ? t.cheerUids.filter(x => x !== this.uid) : [...(t.cheerUids || []), this.uid]) : [];
+    if (t) { this.state = { ...this.state, tasks: { ...this.state.tasks, [taskId]: { ...t, cheerUids: optimistic } } }; this.emit(); }
+    if (!this.api?.cheer) return optimistic;
+    try {
+      const { cheerUids } = await this.api.cheer(taskId);
+      const now = this.state.tasks[taskId];
+      if (now) { this.state = { ...this.state, tasks: { ...this.state.tasks, [taskId]: { ...now, cheerUids } } }; this.emit(); }
+      return cheerUids;
+    } catch (e) {
+      if (t) { this.state = { ...this.state, tasks: { ...this.state.tasks, [taskId]: t } }; this.emit(); }
+      throw e;
+    }
+  }
+
   /** A work signal from another tool (see signals.ts). Returns the tasks it finished. */
   applySignal(sig: PlanSignal): PlanTask[] {
     const { changed, finished } = applySignal(this.state, sig);
@@ -124,9 +178,19 @@ export class PlanStore {
     this.flushTimer = setTimeout(() => { void this.flush(); }, this.flushDelay);
   }
 
-  private mergeServer(server: { tasks: PlanTask[]; projects: PlanProject[] }) {
-    let tasks = mergeDocs(this.state.tasks, server.tasks ?? []);
-    let projects = mergeDocs(this.state.projects, server.projects ?? []);
+  /** `answered`: ops the server just ruled on — its copy wins for those, even if the local one is newer. */
+  private mergeServer(server: PlanServerState, answered: Set<string> = new Set()) {
+    if (Array.isArray(server.spaces) && server.spaces.length) this.spaces = server.spaces;
+    // The server sends everything this person can see. Shared docs that stopped coming (access removed)
+    // are dropped; personal ones stay (they are this person's own and may just be unsynced).
+    const seenT = new Set((server.tasks ?? []).map(t => t.id)), seenP = new Set((server.projects ?? []).map(p => p.id));
+    const own = `u_${this.uid}`;
+    const keepT = Object.fromEntries(Object.entries(this.state.tasks).filter(([id, t]) => seenT.has(id) || t.spaceId === own || this.pending.has(`task:${id}`)));
+    const keepP = Object.fromEntries(Object.entries(this.state.projects).filter(([id, p]) => seenP.has(id) || p.spaceId === own || this.pending.has(`project:${id}`)));
+    let tasks = mergeDocs(keepT, server.tasks ?? []);
+    let projects = mergeDocs(keepP, server.projects ?? []);
+    for (const t of server.tasks ?? []) if (answered.has(`task:${t.id}`)) tasks[t.id] = t;
+    for (const p of server.projects ?? []) if (answered.has(`project:${p.id}`)) projects[p.id] = p;
     // anything still waiting to be sent stays as the person left it
     for (const op of this.pending.values()) {
       if (op.kind === 'task') tasks = { ...tasks, [op.doc.id]: op.doc };
@@ -145,8 +209,9 @@ export class PlanStore {
     try {
       const res = await this.api.sync(batch);
       // drop only ops that weren't edited again while the request was in flight
-      for (const op of batch) { const cur = this.pending.get(opKey(op)); if (cur && cur.doc.updatedAt === op.doc.updatedAt) this.pending.delete(opKey(op)); }
-      this.mergeServer(res);
+      const answered = new Set<string>();
+      for (const op of batch) { const cur = this.pending.get(opKey(op)); if (cur && cur.doc.updatedAt === op.doc.updatedAt) { this.pending.delete(opKey(op)); answered.add(opKey(op)); } }
+      this.mergeServer(res, answered);
       this.lastError = null;
       this.saveLocal();
       this.setStatus(this.pending.size ? 'saving' : 'saved');

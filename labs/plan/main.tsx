@@ -7,7 +7,8 @@ import { createRoot } from 'react-dom/client';
 import '../../index.css';
 import PlanWorkspace from '../../components/plan/PlanWorkspace';
 import { PlanStore, type PlanApi } from '../../services/plan/store';
-import { applyPlanOps, loadPlanState, type PlanStorage } from '../../services/plan/sync';
+import { addComment, applyPlanOps, deleteComment, listComments, loadPlanState, toggleCheer, type PlanOrgLookup, type PlanStorage } from '../../services/plan/sync';
+import { deptSpaceId, orgSpaceId } from '../../services/plan/spaces';
 import { addDays, blankProject, blankTask, toYmd, type PlanPerson } from '../../services/plan/model';
 import { emitPlanSignal } from '../../services/plan/signals';
 
@@ -16,13 +17,30 @@ const mem = new Map<string, any>();
 const server: PlanStorage = {
   get: async p => mem.get(p) ?? null,
   set: async (p, d) => { mem.set(p, JSON.parse(JSON.stringify(d))); return true; },
-  listByOwner: async (c, uid) => [...mem.entries()].filter(([k, v]) => k.startsWith(c + '/') && v.ownerUid === uid).map(([, v]) => v),
+  remove: async p => mem.delete(p),
+  query: async (c, field, value, op = 'EQUAL') => [...mem.entries()]
+    .filter(([k, v]) => k.startsWith(c + '/') && (op === 'ARRAY_CONTAINS' ? (v[field] || []).includes(value) : v[field] === value)).map(([, v]) => v),
+};
+// Example org: Great Faith (Kenne owns it) with Youth and Finance departments.
+const ORG = {
+  name: 'Great Faith', creatorId: UID, itAdminUids: [UID], admins: [], staffUids: ['uDana'],
+  ministries: [{ id: 'youth', name: 'Youth', kind: 'DEPARTMENT', headUids: ['uDana'] }, { id: 'worship', name: 'Worship', kind: 'DEPARTMENT', headUids: ['uKeisha'] }, { id: 'fin', name: 'Finance', kind: 'DEPARTMENT', headUids: [] }],
+  departmentUids: { youth: ['uDana'] },
+};
+const orgs: PlanOrgLookup = {
+  org: async id => (id === 'gfLab' ? ORG : null),
+  membership: async (_o, uid) => (uid === UID ? { status: 'ACTIVE', userId: UID, ministryIds: [] } : null),
+  orgsOf: async uid => (uid === UID ? ['gfLab'] : []),
 };
 let offline = false;
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 const api: PlanApi = {
-  state: async () => { await wait(120); if (offline) throw new Error('offline'); return loadPlanState(UID, server); },
-  sync: async ops => { await wait(220); if (offline) throw new Error('offline'); await applyPlanOps(UID, ops, server); return loadPlanState(UID, server); },
+  state: async () => { await wait(120); if (offline) throw new Error('offline'); return loadPlanState(UID, server, orgs); },
+  sync: async ops => { await wait(220); if (offline) throw new Error('offline'); await applyPlanOps(UID, ops, server, orgs); return loadPlanState(UID, server, orgs); },
+  comments: async id => { await wait(80); return { comments: await listComments(UID, id, server, orgs) }; },
+  addComment: async (id, text) => { await wait(120); return { comment: await addComment(UID, { name: 'Kenne' }, id, text, server, orgs) }; },
+  deleteComment: async id => { await wait(80); await deleteComment(UID, id, server, orgs); return {}; },
+  cheer: async id => { await wait(80); return { cheerUids: await toggleCheer(UID, id, server, orgs) }; },
 };
 
 // ── example plan ──
@@ -49,6 +67,21 @@ const seed = [
   blankTask(UID, { id: 'tLab000000009', title: 'Write the Advent devotional', dueDate: null }),
   blankTask(UID, { id: 'tLab000000010', title: 'Rent the projector', projectId: youth.id, status: 'done', doneAt: now - 86400e3 }),
 ];
+// Shared Spaces: the whole church and the Youth department, a task Dana assigned to Kenne from her own plan,
+// and a project a guest speaker's team shared with Kenne.
+const youthSpace = deptSpaceId('gfLab', 'youth'), churchSpace = orgSpaceId('gfLab');
+const advent = blankProject('uDana', { id: 'pAdventLab01', name: 'Advent series', color: 'lilac', spaceId: churchSpace, order: 4 });
+const lockIn = blankProject('uDana', { id: 'pLockInLab01', name: 'Youth lock-in', color: 'cyan', spaceId: youthSpace, order: 5 });
+const guest = blankProject('uGuest', { id: 'pGuestLab001', name: 'Guest speaker visit', color: 'orange', spaceId: 'u_uGuest', members: [{ uid: UID, name: 'Kenne', role: 'editor' }], memberUids: [UID], order: 6 });
+seed.push(
+  blankTask('uDana', { id: 'tLab000000011', title: 'Pick Advent candle readers', projectId: advent.id, spaceId: churchSpace, dueDate: d(1), people: [P('Keisha Grant', 'uKeisha')], commentCount: 2, cheerUids: ['uKeisha'] }),
+  blankTask('uDana', { id: 'tLab000000012', title: 'Order pizza for the lock-in', projectId: lockIn.id, spaceId: youthSpace, dueDate: d(5), people: [P('Dana Moore', 'uDana')] }),
+  blankTask('uDana', { id: 'tLab000000013', title: 'Approve the lock-in permission form', spaceId: 'u_uDana', dueDate: d(0), people: [P('Kenne', UID)], assigneeUids: [UID] }),
+  blankTask('uGuest', { id: 'tLab000000014', title: 'Send hotel details to the speaker', projectId: guest.id, spaceId: 'u_uGuest', dueDate: d(2) }),
+);
+mem.set('planComments/cLabComment01', { id: 'cLabComment01', taskId: 'tLab000000011', spaceId: churchSpace, authorUid: 'uKeisha', authorName: 'Keisha Grant', text: 'I can ask the Johnson family for week one.', createdAt: now - 3 * 3600e3 });
+mem.set('planComments/cLabComment02', { id: 'cLabComment02', taskId: 'tLab000000011', spaceId: churchSpace, authorUid: 'uDana', authorName: 'Dana Moore', text: 'Perfect. Youth can take week three.', createdAt: now - 2 * 3600e3 });
+for (const p of [advent, lockIn, guest]) mem.set(`planProjects/${p.id}`, p);
 seed.forEach((t, i) => { t.order = i * 1024; });
 for (const p of [easter, youth, film]) mem.set(`planProjects/${p.id}`, p);
 for (const t of seed) mem.set(`planTasks/${t.id}`, t);
