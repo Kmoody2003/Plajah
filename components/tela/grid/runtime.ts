@@ -21,6 +21,7 @@ import {
   CellError, type ExternalResolver, type ExternalSheet, type Scalar, type Workbook,
 } from '../../../services/tela/sheet';
 import type { Books } from '../../../services/books';
+import { booksLinkKey } from '../../../services/books/model';
 import { fromSync, isSyncWorkbook } from '../../../services/tela/sheet/syncForm';
 
 /** Base as the formula engine sees it (fields + rows). */
@@ -209,6 +210,17 @@ let orgBooksSource: OrgBooksSource | null = null;
 export function registerOrgBooksSource(src: OrgBooksSource | null) { orgBooksSource = src; }
 export const getOrgBooksSource = () => orgBooksSource;
 
+/** Film production books (services/film): the productions this person is a member of, loaded as read-only
+ *  Books. App side: components/film/filmBooksSource.ts. Linked under the key "film:<productionId>". */
+export interface FilmBooksSource {
+  listProductions(): Promise<{ id: string; title: string; owner?: string }[]>;
+  load(productionId: string): Promise<Books>;
+  openProduction?(productionId: string): void;
+}
+let filmBooksSource: FilmBooksSource | null = null;
+export function registerFilmBooksSource(src: FilmBooksSource | null) { filmBooksSource = src; }
+export const getFilmBooksSource = () => filmBooksSource;
+
 interface LinkedState { books?: Books; error?: string; loading?: Promise<void>; at: number }
 const linkedBooks = new Map<string, LinkedState>();
 const STALE_MS = 5 * 60 * 1000;
@@ -220,19 +232,21 @@ export function linkedBooksStatus(orgId: string): { books?: Books; error?: strin
   return { books: s?.books, error: s?.error, loading: !!s?.loading, at: s?.at ?? 0 };
 }
 
-/** (Re)load an org's books and hand them to every engine linked to it. */
-export function refreshLinkedBooks(orgId: string): Promise<void> {
-  const cur = linkedBooks.get(orgId);
+/** (Re)load linked books (key = org id, or "film:<productionId>") and hand them to every engine linked to them. */
+export function refreshLinkedBooks(key: string): Promise<void> {
+  const orgId = key;   // kept for the loop below
+  const cur = linkedBooks.get(key);
   if (cur?.loading) return cur.loading;
-  const src = orgBooksSource;
+  const film = key.startsWith('film:') ? key.slice(5) : null;
+  const load = film ? filmBooksSource && (() => filmBooksSource!.load(film)) : orgBooksSource && (() => orgBooksSource!.load(key));
   const state: LinkedState = { ...(cur ?? { at: 0 }) };
-  if (!src) { state.error = 'Organization books aren’t available here.'; linkedBooks.set(orgId, state); return Promise.resolve(); }
-  state.loading = src.load(orgId).then(
+  if (!load) { state.error = film ? 'Film production books aren’t available here.' : 'Organization books aren’t available here.'; linkedBooks.set(key, state); return Promise.resolve(); }
+  state.loading = load().then(
     b => { state.books = b; state.error = undefined; },
-    (e: unknown) => { state.error = e instanceof Error ? e.message : String(e || 'Could not load the organization’s books.'); },
+    (e: unknown) => { state.error = e instanceof Error ? e.message : String(e || 'Could not load those books.'); },
   ).finally(() => {
     state.loading = undefined; state.at = Date.now();
-    for (const en of registry.values()) if (en.wb.booksLink?.orgId === orgId) { en.engine.setLinkedBooks(state.books ?? null); for (const l of en.listeners) l(); }
+    for (const en of registry.values()) if (en.wb.booksLink && booksLinkKey(en.wb.booksLink) === orgId) { en.engine.setLinkedBooks(state.books ?? null); for (const l of en.listeners) l(); }
     for (const l of linkListeners) l();
   });
   linkedBooks.set(orgId, state);
@@ -243,9 +257,10 @@ export function refreshLinkedBooks(orgId: string): Promise<void> {
 function applyLink(e: Entry) {
   const link = e.wb.booksLink;
   if (!link) { if (e.engine.linkedBooks) e.engine.setLinkedBooks(null); return; }
-  const st = linkedBooks.get(link.orgId);
+  const key = booksLinkKey(link);
+  const st = linkedBooks.get(key);
   if (st?.books) e.engine.setLinkedBooks(st.books);
-  if (!st || (!st.loading && Date.now() - st.at > STALE_MS)) void refreshLinkedBooks(link.orgId);
+  if (!st || (!st.loading && Date.now() - st.at > STALE_MS)) void refreshLinkedBooks(key);
 }
 
 /** Keep an engine resident while a Grid view is mounted. Returns the release fn. */

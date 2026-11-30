@@ -3,7 +3,7 @@
 // get a budget-only view. Everything posts through services/acctService.ts (idempotent, period-locked, audited).
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { loadOrgFinance, mergeOrgFinance } from '../../../../services/orgFinance';
-import { ArrowLeft, BarChart3, BookOpen, Calculator, CalendarCheck, Clapperboard, Landmark, ListTree, Loader2, PiggyBank, RefreshCw, Settings as Cog, ScrollText } from 'lucide-react';
+import { ArrowLeft, BarChart3, BookOpen, Calculator, CalendarCheck, Landmark, ListTree, Loader2, PiggyBank, RefreshCw, Settings as Cog, ScrollText } from 'lucide-react';
 import type { Organization, OrgMembership } from '../../../../types';
 import { elevateCan } from '../../../../services/elevateRoles';
 import { auth } from '../../../../services/firebase';
@@ -20,7 +20,6 @@ const ReportsTab = lazy(() => import('./ReportsTab'));
 const BudgetsTab = lazy(() => import('./BudgetsTab'));
 const CloseTab = lazy(() => import('./CloseTab'));
 const SetupTab = lazy(() => import('./SetupTab'));
-const ProductionTab = lazy(() => import('./ProductionTab'));
 const DeptBudgetView = lazy(() => import('./DeptBudgetView'));
 
 export interface AccountingHubProps {
@@ -93,8 +92,6 @@ const AccountingHub: React.FC<AccountingHubProps> = ({ org: initialOrg, myMember
     { key: 'reports' as const, label: 'Reports', icon: BookOpen, show: true },
     { key: 'budgets' as const, label: 'Budgets', icon: PiggyBank, show: true },
     { key: 'close' as const, label: 'Period Close', icon: CalendarCheck, show: true },
-    // Film Production Books (budget, cost report, spend) — docs/film-production-books.md
-    { key: 'production' as const, label: 'Production', icon: Clapperboard, show: true },
     { key: 'setup' as const, label: 'Setup', icon: Cog, show: canManage },
   ]).filter(t => t.show), [simple, canManage]);
 
@@ -148,7 +145,6 @@ const AccountingHub: React.FC<AccountingHubProps> = ({ org: initialOrg, myMember
             {tab === 'reports' && <ReportsTab />}
             {tab === 'budgets' && <BudgetsTab />}
             {tab === 'close' && <CloseTab />}
-            {tab === 'production' && <ProductionTab />}
             {tab === 'setup' && canManage && <SetupTab />}
           </Suspense>
         </BooksProvider>

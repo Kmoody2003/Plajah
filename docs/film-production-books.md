@@ -1,7 +1,7 @@
 # Film Production Books — spec
 
 **Status:** draft for owner approval · 2026-11-29
-**Owner:** Kenne · **Lives in:** Elevate Books (org ledger) + a Production workspace; Tela Grid reads it through `FILM.*` formulas
+**Owner:** Kenne · **Lives in:** Plajah Film (the production's workspace, beside footage, Fabula edits and Plan) and Tela Books (a Grid links to the same production books). **Not** Elevate Books — decided 2026-11-30.
 **Out of scope here:** pricing of the Film Production plan (settled in the plans/checkout session). This spec only assumes the plan unlocks the "Production" workspace for an org.
 
 ---
@@ -19,11 +19,11 @@ What an indie typically stitches together today, and what replaces each:
 | Paper PO log, petty-cash envelopes, receipt shoebox | **Spend** — POs, PC envelopes, receipt capture, approvals — §4 |
 | Payroll company timecard portal + manual journal | **Timecards → payroll export → posted register** — §4.4 |
 | Investor spreadsheet, waterfall model in Excel | **Financing** — sources, incentives, waterfall — §5 |
-| Small-business accounting app + accountant's workbook | **Elevate Books** ledger, close, wrap, audit export — §6 |
+| Small-business accounting app + accountant's workbook | the production's own **sealed ledger** (Tela Books format), close, wrap, audit export — §6 |
 
 ## 1. Ground rules (carried from existing decisions)
 
-1. **One ledger per org.** A production is an org (or a project inside one). Its books are the org's Elevate Books (`services/acct*.ts`): append-only journals, reversals not edits, period locks, idempotent journal ids. The film layer never creates a second ledger. (Same rule as the Tela Grid link, fcefcda7.)
+1. **One set of books per production, owned by a person or a business — never an Elevate org.** The books use the Tela Books engine (`services/books`): film chart template, integer cents, balanced entries, reversals not edits, period close, SHA-256 seal chain. Two entry points open the *same* books: the **Plajah Film workspace** (what the Plajah Film plan pays for; unlimited crew, no seats) and **Tela Books** (a Grid links to the production, like it links to an org's Elevate Books). Nothing is copied into a workbook.
 2. **Plajah never holds money.** Every payment goes straight from the production's own bank/card/payroll company/collection account to the party. Plajah *records, computes and prepares*; it does not custody investor funds, run a collection account, or pay crew. Waterfall distributions are statements + payment instructions, not transfers by Plajah.
 3. **No Stripe Tax, US first, no certification.** Incentive figures are **estimates** with their source and "last checked" date shown on every screen; Plajah does not file with a film office or certify a cost report. Tools ship as **Preview** with the acknowledged disclaimer (tela-sheets-parity §8.6).
 4. **No vendor-proprietary charts.** Plajah ships its own chart that follows the common industry convention (thousand-series: above-the-line, production, post, other). Productions coming from another budgeting app import by **mapping** their account numbers onto ours (§2.6); we never ship another vendor's list.
@@ -148,7 +148,7 @@ Each source is a record + the journal it posts when money actually lands in the 
 | **Equity investor** | investor, committed, received (tranches), premium % (e.g. 120 % recoup), backend points, pari passu group | Dr Bank / Cr Investor Equity (on receipt) |
 | **Loan** (senior, gap, bridge, mezz) | lender, principal, rate, fees, collateral (pre-sales / tax credit), maturity | Dr Bank / Cr Loans Payable; interest accrues to 4000 financing costs |
 | **Pre-sale / MG** | territory, buyer, MG amount, deposit %, balance on delivery | deposit Dr Bank / Cr Pre-sale Deposits (deferred), recognised on delivery |
-| **Grant** | funder, amount, restrictions, reporting dates | fund-tagged (reuses Elevate restricted-fund logic) |
+| **Grant** | funder, amount, restrictions, reporting dates | Cr 4100 Grants, with the line's `fund` tag for restricted grants |
 | **Tax incentive** | state, estimate, status (estimate → certified → received / sold) | Dr Tax Credit Receivable / Cr reduction of film costs when certified (ASC 926 style); cash on sale/refund |
 | **Deferments** | person, amount, position in waterfall | memo only until paid |
 
@@ -173,31 +173,35 @@ Estimator input = the budget's qualified spend by category (resident/non-residen
 
 ## 6. Bookkeeping
 
-### 6.1 How production spend ties into Elevate Books
-- **GL** stays the org chart. A film template adds these GL accounts (codes chosen to avoid the existing church/nonprofit chart): `1150 Tax Credit Receivable`, `1400 Film Costs — In Production` (capitalised), `1410 Petty Cash Floats`, `1420 Deposits`, `2150 Payroll Clearing`, `2300 Loans Payable`, `2400 Pre-sale Deposits`, `3200 Investor Equity`, `4500 Film Revenue`, `6100 Financing Costs`.
-- **Cost-report coding is a second dimension**, not more GL accounts: each `AcctJournalLine` gains optional `filmAcct` (e.g. `"2700"`), `phase`, and uses the existing `projectId` = production id. Film cost codes 1000–5000 would collide with GL codes, so they never become GL accounts.
-- Posting builders in a new pure module `services/film/posting.ts` (same contract as `acctPosting.ts`: balanced, deterministic `key`, honours period locks via `postJournal`).
-- Indie default: costs capitalised to `1400` during production (ASC 926 style), with the film-account dimension carrying the detail. A "simple expense" option for micro-budgets posts to expense instead.
+### 6.1 The production's ledger
+- **Chart:** Tela Books template `film` (`services/books/templates.ts`): `1000 Production bank account`, `1020 Petty cash`, `1150 Tax credit receivable`, `1400 Film costs — in production` (capitalised), `1410 Petty cash floats (crew)`, `1420 Deposits`, `2000 Accounts payable`, `2150 Payroll clearing`, `2300 Credit card`, `2400 Pre-sale deposits`, `2500 Loans payable`, `3000 Investor equity`, `3100 Producer contributions`, `4000 Film revenue`, `4100 Grants`, `6100 Financing costs`, `6200 Film production costs (expensed)`. Editable like any Tela Books chart.
+- **Cost-report coding is a tag, not more accounts:** each ledger line can carry `film: { acct: "2700", phase, po }`. The tag is part of the seal (added only when present, so seals made before film tags still verify). Reversals copy it, so a reversed cost nets to zero in the cost report.
+- **Posting** (`services/film/posting.ts`, pure): `filmSpendEntry` builds the draft (Dr 1400 or 6200 with the tag / Cr what paid: bank, petty cash, card, payable, crew floats); `sealFilmEntry` validates (accounts, balance, closed periods) and seals after the chain head. `store.postFilmEntry` runs that in one Firestore transaction that also advances the head, so two people posting at once can't fork the chain; rules require each entry to advance the head in the same write.
+- Indie default: costs capitalised to `1400` during production (ASC 926 style). A "simple expense" option for micro-budgets posts to `6200`.
 
 ### 6.2 Close and wrap
-- Weekly close = freeze cost-report snapshot + lock the week's period (existing `CloseTab` period lock).
+- Weekly close = freeze the cost-report snapshot, and close the ledger through a date (Tela Books period close: nothing posts on or before it).
 - **Wrap checklist**: all POs closed or cancelled · all floats returned · final payroll register posted · deposits recovered · asset sales/returns logged · incentive expenditure report generated · final cost report locked · books period closed.
 
 ### 6.3 Audit-ready export (one ZIP)
-General ledger detail (CSV), trial balance, final cost report (PDF + XLSX), budget vs final by account, PO register, petty-cash register with receipt images, payroll register summaries, vendor list with 1099 flags, financing schedule, waterfall statements, and a **fingerprint** of the journals included (SHA-256, as `BOOKS.VERIFY` does) so the auditor can tell the export wasn't altered. Export is audit-logged (`auditExport`).
+General ledger detail (CSV), trial balance, final cost report (PDF + XLSX), budget vs final by account, PO register, petty-cash register with receipt images, payroll register summaries, vendor list with 1099 flags, financing schedule, waterfall statements, and a **fingerprint** of the journals included (SHA-256, as `BOOKS.VERIFY` does) so the auditor can tell the export wasn't altered. The fingerprint and chain head come from the production's seal chain (`verifyChain`).
 
 ## 7. Roles and access
 
 | Role | Can |
 |---|---|
-| Producer / org owner | everything; approves above threshold; financing + waterfall |
+| Owner (the person, or the business owner) | everything, plus adding/removing people and roles |
+| Producer | everything except membership; approves above threshold; financing + waterfall |
 | Line producer / UPM | budget edits, transfers from contingency, approve all spend |
-| Production accountant | post, pay, close, ETC, exports (Elevate MANAGE_ACCOUNTING) |
+| Production accountant | post, reverse, close periods, ETC, exports |
 | Department head | own department: submit, approve, view its accounts' cost report rows |
 | Crew | own timecards, own PC envelopes, own receipts |
-| Investor (read-only link) | their own statements + summary cost report if the producer shares it |
+| View only | read the books (investors, bond company, auditors the producer adds) |
 
-Firestore rules reuse Elevate roles; new collections stay small to respect the rules-size limit (one `filmProductions/{id}` doc + subcollections `budgets`, `pos`, `envelopes`, `timecards`, `financing`, `snapshots`).
+**Ownership and storage** (plajah-ops database, rules in `firestore.ops.rules` — not deployed):
+- `filmProductions/{id}`: `owner { kind: USER | BUSINESS, id, name }` (a business id is its owner's uid, so the business owner creates it), `roles { uid: role }`, `memberUids`, budget, transfers, ETC, ledger meta (chart, closes, chain head). Read = members; edit = Owner/Producer/Line producer/Accountant; membership changes = Owner only; owner and creator never change; no deletes.
+- Subcollections: `entries` (sealed, append-only; each create must advance the head in the same write), `pos` (commitments; only status/close/memo change), `snapshots` (frozen weeks). Later: `envelopes`, `timecards`, `financing`.
+- Rules are per production, not per org, so they stay small for the rules-size limit.
 
 ## 8. Data model (pure types, `services/film/model.ts`)
 
@@ -210,14 +214,14 @@ interface BudgetVersion { id: string; name: string; status: 'DRAFT'|'LOCKED'; li
 interface SpendEntry { id: string; date: string; acct: string; phase: Phase; amountCents: number; kind: 'ACTUAL'|'PO'|'PO_RELIEF'; vendor?: string; journalId?: string }
 interface CostReportRow { acct: string; budget: number; actualPeriod: number; actualToDate: number; committed: number; costToDate: number; etc: number; etcAuto: boolean; efc: number; variance: number }
 ```
-In the app `SpendEntry` is derived from tagged journal lines + POs; in the lab it is entered directly.
+In the app `SpendEntry` is derived from tagged ledger lines (`spendFromBooks`) + POs; in the lab it is entered directly or (Ledger mode) sealed into an in-memory production ledger.
 
 ## 9. Slices
 
 | Slice | What ships | Done when |
 |---|---|---|
 | **F1** (this session) | `services/film/` pure model + Plajah Feature Chart + fringes/contingency/bond math + cost-report engine; **lab page** (desktop + phone) with a sample feature: top sheet, detail editing, enter spend/POs/ETC → cost report updates; unit tests | lab works, tests pass, committed, not pushed |
-| F2 | Persistence + Elevate wiring: `filmAcct`/`phase` on journal lines, film GL template, posting builders, Production tab inside AccountingHub, cost report from real journals, weekly snapshots | a posted expense in Elevate moves the cost report |
+| F2 | Persistence + the production's own ledger: film Books template, film tags on lines, sealed posting, Film workspace + Tela Grid link, cost report from the ledger, weekly snapshots, crew roles | spend posted in the Film workspace moves the cost report and shows in a linked Grid |
 | F3 | POs, petty-cash floats/envelopes, receipt capture on phone, approval chain with budget impact | full spend loop on phone |
 | F4 | Deal memos, timecards, payroll export/import, labour accrual | weekly payroll round-trip posts |
 | F5 | Financing sources, incentive estimator (GA/CA/MI data with sources), waterfall + statements | gap and waterfall views |
@@ -225,12 +229,13 @@ In the app `SpendEntry` is derived from tagged journal lines + POs; in the lab i
 
 ### Status
 - **F1 done** (d240d45d): pure engine, workspace, lab, tests.
-- **F2 done**: journal lines carry `filmAcct` / `filmPhase` / `filmPoId` (+ `projectId` = production); film GL accounts seeded next to the org chart (`services/film/posting.ts` `FILM_GL_CHART`); `filmSpendEntry` posts through `acctService.postJournal` (period locks, idempotent `film:<production>:<id>` keys); the cost report reads actuals from the org's journals (`spendFromJournals`, reversals net out). New ops collections `filmProductions`, `filmCommitments` (POs), `filmSnapshots` (frozen weeks) with rules in `firestore.ops.rules`. **Production** tab in the Elevate Books hub: start a production (blank chart or example budget, capitalise vs expense), edit and lock the budget, post spend with "Paid from" (cash, Accounts Payable, Petty Cash Floats), POs, contingency draws, ETC, freeze week + week-over-week movement, view-only for VIEW_ACCOUNTING. Lab "Ledger mode" drives the same actions against an in-memory ledger.
-- F2 not yet: tab is shown to every Books user (Film plan gating belongs to the pricing work); rules not deployed or emulator-tested; not tried in the signed-in app.
+- **F2, first cut** (01af154a) put productions inside Elevate Books. **Owner decision 2026-11-30: wrong home.** Reworked:
+- **F2 done (rework)**: Production tab, hub entries and `AcctJournalLine` film fields removed from Elevate. Productions are owned by a person or a business with per-person roles (`services/film/store.ts`). Each production keeps its own Tela Books-format ledger: `film` template, `film` tag on lines (sealed), transaction-sealed posting, reversals, period close, chain check. Entry points: `components/film/FilmWorkspace.tsx` (Plajah Film: budget, cost report, spend, ledger, crew access, start a production as yourself or your business) and Tela Grid → Books → **Film production** link (`filmBooksSource.ts`, `BooksLink { kind: 'film' }`; `BOOKS.VERIFY` checks the production's chain). Lab Ledger mode uses the same seal.
+- Not yet: the Film workspace shell (where `FilmWorkspace` mounts, App wiring for `plajah:open-film-production`, people search for adding crew), plan gating, rules deploy + emulator tests, a signed-in run.
 
 ## 10. Open questions for the owner
 
-1. **Production = its own org, or a project inside an existing org?** Recommendation: allow both; a production company org can hold several productions (projectId), and a one-off film can be its own org.
+1. ~~Production = its own org?~~ Decided 2026-11-30: a production is owned by a person or a business, never an Elevate org.
 2. **Capitalise vs expense default** — recommend capitalise (`1400`) for features, expense for shorts/micro-budget.
 3. **Investor portal** in F5 or later? (Read-only statements via share link is cheap; a full investor login is more.)
 4. **Payroll company exports** — which providers first? Recommend a generic CSV map first, named presets later.

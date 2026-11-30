@@ -16,8 +16,8 @@ export const OPS_COLLECTIONS: ReadonlySet<string> = new Set([
   // Accounting
   'acctAccounts', 'acctAlerts', 'acctBankAccounts', 'acctBankTxns', 'acctBudgets', 'acctExpenses',
   'acctJournals', 'acctPeriods', 'acctProjects', 'acctVendors',
-  // Film Production Books (services/film/store.ts)
-  'filmProductions', 'filmCommitments', 'filmSnapshots',
+  // Film Production Books (services/film/store.ts) — entries/pos/snapshots are its subcollections
+  'filmProductions',
   // Billing / invoicing
   'billingCounters', 'billingCustomers', 'billingEstimates', 'billingInvoices', 'billingItems',
   'billingPaymentLinks', 'billingSettings', 'posReceipts',

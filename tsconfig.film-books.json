@@ -7,10 +7,14 @@
   },
   "include": [
     "services/film/*.ts",
+    "services/books/*.ts",
     "components/film/*.tsx",
+    "components/film/*.ts",
     "labs/film-books/main.tsx",
     "tests/filmBooks.test.ts",
-    "components/elevate/chms/accounting/ProductionTab.tsx",
+    "components/tela/grid/BooksPanel.tsx",
+    "components/tela/grid/runtime.ts",
+    "services/tela/sheet/engine.ts",
     "components/elevate/chms/accounting/AccountingHub.tsx"
   ]
 }

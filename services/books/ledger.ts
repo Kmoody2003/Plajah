@@ -93,7 +93,8 @@ export function deleteDraft(b: Books, id: string): Result<Books> {
 function sealContent(e: JournalEntry) {
   return {
     id: e.id, date: e.date, memo: e.memo, ref: e.ref ?? null, reverses: e.reverses ?? null, source: e.source ?? null,
-    lines: e.lines.map(l => ({ id: l.id, account: l.account, debit: l.debit, credit: l.credit, memo: l.memo ?? null, restricted: l.restricted ?? null, fund: l.fund ?? null })),
+    // `film` is only added when present, so seals made before film tags existed still verify.
+    lines: e.lines.map(l => ({ id: l.id, account: l.account, debit: l.debit, credit: l.credit, memo: l.memo ?? null, restricted: l.restricted ?? null, fund: l.fund ?? null, ...(l.film ? { film: { acct: l.film.acct, phase: l.film.phase, po: l.film.po ?? null } } : {}) })),
     seq: e.seq, postedAt: e.postedAt, postedBy: e.postedBy ?? null, prevHash: e.prevHash ?? '',
   };
 }

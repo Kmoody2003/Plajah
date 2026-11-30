@@ -3288,9 +3288,6 @@ export interface AcctJournalLine {
   fundId?: string; deptId?: string; memo?: string;
   /** Budget Pulse: tag a line to a project/campaign (AcctProject.id) — additive, optional. */
   projectId?: string;
-  /** Film Production Books (services/film): cost-report account code ("2700"), phase and PO, with
-   *  projectId = the production id. A dimension only — never a GL account (codes would collide). */
-  filmAcct?: string; filmPhase?: 'DEV' | 'PREP' | 'SHOOT' | 'POST' | 'DIST'; filmPoId?: string;
 }
 
 export interface AcctJournal {

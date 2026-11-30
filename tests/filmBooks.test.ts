@@ -2,11 +2,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   costReport, lineFringe, lineSubtotal, sampleProduction, sampleSpend, spendImpact, topSheet, CONTINGENCY,
-  filmSpendEntry, spendFromJournals, commitmentsToSpend, FILM_GL_CHART,
-  type BudgetLine, type FringeSet, type Production, type FilmCommitment,
+  filmSpendEntry, spendFromBooks, commitmentsToSpend, newFilmLedger, payFromOptions, sealFilmEntry, filmReversal, booksOf,
+  type BudgetLine, type FringeSet, type Production, type FilmCommitment, type FilmLedgerMeta,
 } from '../services/film';
-import { DEFAULT_CHART, isBalanced, reversalOf } from '../services/acctPosting';
-import type { AcctJournal } from '../types';
+import { TEMPLATE_LABELS, booksFromTemplate, findAccount, postNew, verifyChain, type JournalEntry } from '../services/books';
 
 const sets: FringeSet[] = [{ id: 'f', name: 'f', parts: [{ name: 'FICA', pct: 7.65 }, { name: 'FUTA', pct: 0.6, capCents: 7_000_00 }] }];
 const line = (o: Partial<BudgetLine>): BudgetLine => ({ id: 'l', acct: '2700', desc: '', qty: 1, unit: 'flat', rateCents: 0, x: 1, phase: 'SHOOT', ...o });
@@ -97,43 +96,66 @@ describe('cost report', () => {
   });
 });
 
-describe('ledger bridge (F2)', () => {
-  const sys = { orgId: 'org1', productionId: 'fp_1', costing: 'CAPITALIZE' as const };
-  const mk = (id: string, filmAcct: string, amountCents: number, extra: Partial<Parameters<typeof filmSpendEntry>[0]> = {}) =>
-    filmSpendEntry({ ...sys, id, date: '2026-09-18', filmAcct, phase: 'SHOOT', amountCents, creditAccountId: 'a_org1_1000', ...extra });
-  const asJournal = (d: ReturnType<typeof mk>, id: string): AcctJournal => ({ ...d, id, orgId: 'org1', status: 'POSTED', createdBy: 'u', createdAt: 1 });
+describe('production ledger (Tela Books format, no org)', () => {
+  const post = (meta: FilmLedgerMeta, entries: JournalEntry[], draft: JournalEntry, t = 1_700_000_000_000) => {
+    const r = sealFilmEntry(meta, draft, 'u1', t);
+    if (!r.ok) throw new Error(r.error);
+    return { meta: { ...meta, head: r.value.head }, entries: [...entries, r.value.entry] };
+  };
+  const spend = (meta: FilmLedgerMeta, id: string, filmAcct: string, amountCents: number, extra: Partial<Parameters<typeof filmSpendEntry>[1]> = {}) =>
+    filmSpendEntry(meta, { id, costing: 'CAPITALIZE', date: '2026-09-18', filmAcct, phase: 'SHOOT', amountCents, creditAccountId: 'a1000', ...extra }, 'u1');
 
-  it('spend entry is balanced, tagged and idempotent', () => {
-    const d = mk('s1', '2700', 1_234_56, { poId: 'PO-101', vendor: 'Camera house' });
-    assert.equal(isBalanced(d.lines), true);
-    assert.equal(d.key, 'film:fp_1:s1');
-    assert.equal(d.lines[0].accountId, 'a_org1_1400');
-    assert.equal(d.lines[0].debit, 1234.56);
-    assert.deepEqual([d.lines[0].projectId, d.lines[0].filmAcct, d.lines[0].filmPhase, d.lines[0].filmPoId], ['fp_1', '2700', 'SHOOT', 'PO-101']);
-    assert.equal(d.lines[1].filmAcct, undefined, 'the cash side carries no film account');
-    assert.equal(mk('s2', '2700', 100, { costing: 'EXPENSE' }).lines[0].accountId, 'a_org1_6200');
-    assert.throws(() => mk('s3', '27', 100));
-    assert.throws(() => mk('s4', '2700', 0));
+  it('film template: own chart, film-cost accounts, pay-from choices', () => {
+    const m = newFilmLedger('Northbound');
+    const nums = m.accounts.map(a => a.number);
+    for (const n of ['1000', '1400', '1410', '2000', '3000', '6200']) assert.ok(nums.includes(n), n);
+    assert.equal(TEMPLATE_LABELS.film, 'Film production');
+    const pay = payFromOptions(m);
+    assert.ok(pay.some(p => p.id === 'a1000') && pay.some(p => p.bill) && pay.some(p => p.id === 'a1410'));
+    assert.equal(pay.some(p => p.id === 'a1400'), false, 'film costs is never a pay-from account');
   });
-  it('journals → cost-report actuals; reversals and other productions net out', () => {
-    const j1 = asJournal(mk('s1', '2700', 50_000_00, { poId: 'PO-101' }), 'j1');
-    const j2 = asJournal(mk('s2', '2940', 9_000_00), 'j2');
-    const rev = asJournal(reversalOf(j2, '2026-09-19') as any, 'j3');
-    const other = asJournal(filmSpendEntry({ ...sys, productionId: 'fp_other', id: 'x', date: '2026-09-18', filmAcct: '2700', phase: 'SHOOT', amountCents: 7_00, creditAccountId: 'c' }), 'j4');
-    const spend = spendFromJournals([j1, j2, rev, other], 'fp_1');
-    assert.equal(spend.filter(s => s.acct === '2940').reduce((a, s) => a + s.amountCents, 0), 0);
-    assert.equal(spend.filter(s => s.acct === '2700').length, 1);
-    const pos: FilmCommitment[] = [{ id: 'c1', orgId: 'org1', productionId: 'fp_1', number: 'PO-101', acct: '2700', phase: 'SHOOT', vendor: 'Camera house', amountCents: 60_000_00, date: '2026-09-01', status: 'OPEN', createdBy: 'u', createdAt: 1 }];
-    const rep = costReport({ production: sampleProduction(), spend: [...spend, ...commitmentsToSpend(pos)] });
-    const cam = rep.rows.find(r => r.acct === '2700')!;
-    assert.equal(cam.actualToDate, 50_000_00);
-    assert.equal(cam.committed, 10_000_00);
-    assert.equal(rep.rows.find(r => r.acct === '2940')!.actualToDate, 0);
+  it('spend entry: balanced, tagged on the cost side only, stable id', () => {
+    const m = newFilmLedger('x');
+    const d = spend(m, 's1', '2700', 1_234_56, { poId: 'PO-101', vendor: 'Camera house' });
+    assert.equal(d.id, 'je_s1');
+    assert.equal(d.lines[0].account, 'a1400');
+    assert.equal(d.lines[0].debit, 1_234_56);
+    assert.deepEqual(d.lines[0].film, { acct: '2700', phase: 'SHOOT', po: 'PO-101' });
+    assert.equal(d.lines[1].film, undefined);
+    assert.equal(spend(m, 's2', '2700', 100, { costing: 'EXPENSE' }).lines[0].account, 'a6200');
+    assert.throws(() => spend(m, 's3', '27', 100));
+    assert.throws(() => spend(m, 's4', '2700', 0));
+    assert.throws(() => spend(m, 's5', '2700', 100, { creditAccountId: 'nope' }));
+  });
+  it('sealing chains entries; reversals net out; the chain verifies and catches edits', () => {
+    let lb = { meta: newFilmLedger('Northbound'), entries: [] as JournalEntry[] };
+    lb = post(lb.meta, lb.entries, spend(lb.meta, 's1', '2700', 50_000_00, { poId: 'PO-101' }));
+    lb = post(lb.meta, lb.entries, spend(lb.meta, 's2', '2940', 9_000_00), 1_700_000_001_000);
+    lb = post(lb.meta, lb.entries, filmReversal(lb.entries[1], '2026-09-19', 'u1'), 1_700_000_002_000);
+    assert.deepEqual(lb.entries.map(e => e.seq), [1, 2, 3]);
+    assert.equal(lb.meta.head.hash, lb.entries[2].hash);
+    const books = booksOf('Northbound', lb.meta, lb.entries);
+    assert.equal(verifyChain(books).ok, true);
+    const tampered = { ...books, entries: books.entries.map((e, i) => (i === 0 ? { ...e, lines: e.lines.map(l => (l.film ? { ...l, film: { ...l.film, acct: '2800' } } : l)) } : e)) };
+    assert.equal(verifyChain(tampered).ok, false, 'changing a film tag breaks the seal');
+    const actual = spendFromBooks(lb.entries);
+    assert.equal(actual.filter(x => x.acct === '2940').reduce((a, x) => a + x.amountCents, 0), 0);
+    const pos: FilmCommitment[] = [{ id: 'c1', number: 'PO-101', acct: '2700', phase: 'SHOOT', vendor: 'Camera house', amountCents: 60_000_00, date: '2026-09-01', status: 'OPEN', createdBy: 'u', createdAt: 1 }];
+    const rep = costReport({ production: sampleProduction(), spend: [...actual, ...commitmentsToSpend(pos)] });
+    assert.equal(rep.rows.find(r => r.acct === '2700')!.actualToDate, 50_000_00);
+    assert.equal(rep.rows.find(r => r.acct === '2700')!.committed, 10_000_00);
     pos[0].status = 'CLOSED';
-    assert.equal(costReport({ production: sampleProduction(), spend: [...spend, ...commitmentsToSpend(pos)] }).rows.find(r => r.acct === '2700')!.committed, 0);
+    assert.equal(costReport({ production: sampleProduction(), spend: [...actual, ...commitmentsToSpend(pos)] }).rows.find(r => r.acct === '2700')!.committed, 0);
   });
-  it('film GL codes never collide with the default org chart', () => {
-    const base = new Set(DEFAULT_CHART.map(a => a.code));
-    for (const a of FILM_GL_CHART) assert.equal(base.has(a.code), false, a.code);
+  it('closed periods refuse posting; untagged older seals still verify', () => {
+    const m = { ...newFilmLedger('x'), closes: [{ id: 'c', through: '2026-09-30', at: 1 }] };
+    const r = sealFilmEntry(m, spend(m, 's1', '2700', 100), 'u1');
+    assert.equal(r.ok, false);
+    assert.match(r.error!, /closed through 2026-09-30/);
+    // A workbook ledger entry with no film tag hashes exactly as before film tags existed.
+    let b = booksFromTemplate('business', 'Shop');
+    const res = postNew(b, { date: '2026-01-02', memo: 'Sale', lines: [{ id: 'l1', account: 'a1000', debit: 500, credit: 0 }, { id: 'l2', account: findAccount(b, '4000')!.id, debit: 0, credit: 500 }] }, 'u', 1);
+    assert.equal(res.ok, true); b = res.value!;
+    assert.equal(verifyChain(b).ok, true);
   });
 });

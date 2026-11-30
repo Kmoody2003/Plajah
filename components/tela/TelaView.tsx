@@ -86,6 +86,7 @@ import { engineFor as gridEngineFor, legacyView as gridLegacyView } from './grid
 import { docFromWire, docToWire } from './grid/workbookWire';
 import { cursorSelId, parseCursorSelId } from './grid/peers';
 import './grid/elevateBooksSource'; // Grids can link to an organization's Elevate Books
+import '../film/filmBooksSource'; // …or to a film production's books (Plajah Film)
 import TelaBase from './TelaBase';
 import TelaForm from './TelaForm';
 import TelaVector, { TelaVectorObjectProps, objBounds, type VectorTool } from './TelaVector';

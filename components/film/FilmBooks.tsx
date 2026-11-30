@@ -1,6 +1,6 @@
 // Film Production Books workspace (spec docs/film-production-books.md, slice F1):
 // Top sheet · Budget detail · Cost report · Spend. Controlled component — the host owns the state
-// (lab: in memory; F2: Firestore + Elevate journals). Switches to phone layout under 720px of its own width.
+// (lab: in memory; app: the production's own sealed ledger via FilmWorkspace). Switches to phone layout under 720px of its own width.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './filmBooks.css';
@@ -16,7 +16,7 @@ export interface FilmBooksState {
   etc: Record<string, number>;
   period: { from: string; to: string };
 }
-/** Host hooks. Without them (the lab) everything edits `state` in memory; with them (Elevate Books) spend
+/** Host hooks. Without them (the lab) everything edits `state` in memory; with them (the Film workspace) spend
  *  posts to the ledger, POs save as commitments and weeks can be frozen. */
 export interface FilmBooksActions {
   postSpend?: (e: { date: string; acct: string; phase: Phase; amountCents: number; vendor?: string; poId?: string; payFrom: string }) => Promise<void>;
@@ -29,7 +29,9 @@ export interface FilmBooksActions {
   /** VIEW_ACCOUNTING: nothing editable. */
   readOnly?: boolean;
 }
-type Tab = 'top' | 'budget' | 'cost' | 'spend';
+type Tab = 'top' | 'budget' | 'cost' | 'spend' | string;
+/** Host-supplied tabs after the built-in four (the Film workspace adds Ledger and Crew). */
+export interface FilmBooksExtraTab { id: string; label: string; render: (ctx: { compact: boolean; rep: CostReport }) => React.ReactNode }
 const TABS: { id: Tab; label: string }[] = [{ id: 'top', label: 'Top sheet' }, { id: 'budget', label: 'Budget' }, { id: 'cost', label: 'Cost report' }, { id: 'spend', label: 'Spend' }];
 const UNITS: Unit[] = ['day', 'week', 'month', 'hour', 'flat', 'allow'];
 const $ = (c: number) => usdCents(c);
@@ -48,7 +50,7 @@ function useCompact(ref: React.RefObject<HTMLElement | null>, at = 720) {
   return compact;
 }
 
-export default function FilmBooks({ state, onChange, initialTab = 'top', actions, headerRight }: { state: FilmBooksState; onChange: (next: FilmBooksState) => void; initialTab?: Tab; actions?: FilmBooksActions; headerRight?: React.ReactNode }) {
+export default function FilmBooks({ state, onChange, initialTab = 'top', actions, headerRight, extraTabs = [] }: { state: FilmBooksState; onChange: (next: FilmBooksState) => void; initialTab?: Tab; actions?: FilmBooksActions; headerRight?: React.ReactNode; extraTabs?: FilmBooksExtraTab[] }) {
   const root = useRef<HTMLDivElement>(null);
   const compact = useCompact(root);
   const [tab, setTab] = useState<Tab>(initialTab);
@@ -71,7 +73,7 @@ export default function FilmBooks({ state, onChange, initialTab = 'top', actions
         {headerRight}
       </div>
       <div className="fb-tabs" role="tablist">
-        {TABS.map(t => <button key={t.id} role="tab" className="fb-tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>)}
+        {[...TABS, ...extraTabs].map(t => <button key={t.id} role="tab" className="fb-tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>)}
       </div>
       <div className="fb-body">
         {tab === 'cost' && <CostReportView state={state} rep={rep} compact={compact} onChange={onChange} actions={actions} />}
@@ -80,6 +82,7 @@ export default function FilmBooks({ state, onChange, initialTab = 'top', actions
           {tab === 'budget' && <BudgetView p={p} compact={compact} onProduction={setProduction} />}
           {tab === 'spend' && <SpendView state={state} rep={rep} onChange={onChange} actions={actions} />}
         </fieldset>
+        {extraTabs.find(t => t.id === tab)?.render({ compact, rep })}
       </div>
     </div>
   );
@@ -481,8 +484,8 @@ function SpendView({ state, rep, onChange, actions }: { state: FilmBooksState; r
             <button className="fb-btn cta" disabled={cents <= 0 || busy} onClick={post}>{busy ? 'Saving…' : kind === 'PO' ? `Add ${nextPo}` : actions?.postSpend ? 'Post to the books' : 'Post spend'}</button>
           </div>
           <p className="fb-note">{actions?.postSpend
-            ? "Posts a journal entry to your organization's Books, tagged to this production and account. Purchase orders only count as committed; they are not ledger entries. Plajah never holds the money; you pay the vendor directly."
-            : "The lab posts straight to the cost report. In the app this posts to the org's Elevate Books (department-head and line-producer approval come in a later slice). Plajah never holds the money; you pay the vendor directly."}</p>
+            ? "Posts a sealed entry to this production's books, tagged to the account and phase. Purchase orders only count as committed; they are not ledger entries. Plajah never holds the money; you pay the vendor directly."
+            : "The lab posts straight to the cost report. In the app this posts a sealed entry to the production's own books (department-head and line-producer approval come in a later slice). Plajah never holds the money; you pay the vendor directly."}</p>
         </div>
         <div className="fb-card fb-pad">
           <h3 style={{ fontSize: 15, marginBottom: 8 }}>Draw on contingency</h3>

@@ -61,6 +61,7 @@ select.fb-in { padding-right: 4px; }
 .fb-bar.over > i { background: var(--pj-danger); }
 
 .fb-grid2 { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; }
+.fb-grid2.fb-wide-left { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 .fb-pad { padding: 14px; }
 .fb-row { display: flex; align-items: center; gap: 8px; }
 .fb-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -94,7 +95,7 @@ select.fb-in { padding-right: 4px; }
   .fb-body { padding: 12px 12px 24px; }
   .fb-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .fb-kpi .v { font-size: 18px; }
-  .fb-grid2 { grid-template-columns: 1fr; }
+  .fb-grid2, .fb-grid2.fb-wide-left { grid-template-columns: 1fr; }
   .fb-phase { grid-template-columns: 96px 1fr 76px; }
   .fb-title h1 { font-size: 18px; }
 }

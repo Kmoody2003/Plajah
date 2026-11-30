@@ -17,6 +17,7 @@
 // and Base aggregates (SUM(Orders.price), COUNT(Orders)).
 
 import { MAX_COLS, MAX_ROWS, parseA1, toA1, lettersToCol } from './address';
+import { booksLinkKey } from '../../books/model';
 import { walk, type Node } from './ast';
 import { broadcast, compareScalars, isMulti, matchKey, numberToText, scalarOf, toMatrix, toNum, toStr, type EngineAccess, type Frame } from './coerce';
 import { jsDateToSerial } from './dates';
@@ -283,7 +284,7 @@ export class SheetEngine {
         this.markDirty(seeds);
       }
     });
-    if (next.books !== prev.books || next.booksLink?.orgId !== prev.booksLink?.orgId) {
+    if (next.books !== prev.books || (next.booksLink ? booksLinkKey(next.booksLink) : '') !== (prev.booksLink ? booksLinkKey(prev.booksLink) : '')) {
       const seeds: FCell[] = [];
       for (const s of this.sheets) for (const fc of s.formulas.values()) if (fc.usesBooks) seeds.push(fc);
       this.markDirty(seeds);

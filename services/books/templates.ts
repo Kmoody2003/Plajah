@@ -141,13 +141,37 @@ const CREATOR: T[] = [
   ['6800', 'Depreciation', 'expense', 'depreciation_expense'],
 ];
 
-const TEMPLATES: Record<BooksKind, T[]> = { church: CHURCH, nonprofit: NONPROFIT, business: BUSINESS, creator: CREATOR };
+// Film production (docs/film-production-books.md §6.1). Costs build up in 1400 while the film is made (or post
+// to 6200 for shorts that expense as they go); the detail lives on each line's film tag, not in more accounts.
+const FILM: T[] = [
+  ['1000', 'Production bank account', 'asset', 'cash'],
+  ['1020', 'Petty cash', 'asset', 'cash'],
+  ['1100', 'Accounts receivable', 'asset', 'receivable'],
+  ['1150', 'Tax credit receivable', 'asset', 'receivable'],
+  ['1400', 'Film costs — in production', 'asset', 'other_asset'],
+  ['1410', 'Petty cash floats (crew)', 'asset', 'current_asset'],
+  ['1420', 'Deposits', 'asset', 'current_asset'],
+  ['2000', 'Accounts payable', 'liability', 'payable'],
+  ['2150', 'Payroll clearing', 'liability', 'current_liability'],
+  ['2300', 'Credit card', 'liability', 'current_liability'],
+  ['2400', 'Pre-sale deposits', 'liability', 'current_liability'],
+  ['2500', 'Loans payable', 'liability', 'long_term_liability'],
+  ['3000', 'Investor equity', 'equity', 'equity'],
+  ['3100', 'Producer contributions', 'equity', 'equity'],
+  ['4000', 'Film revenue', 'income', 'revenue'],
+  ['4100', 'Grants', 'income', 'contributions'],
+  ['6100', 'Financing costs', 'expense', 'other_expense'],
+  ['6200', 'Film production costs (expensed)', 'expense', 'expense'],
+];
+
+const TEMPLATES: Record<BooksKind, T[]> = { church: CHURCH, nonprofit: NONPROFIT, business: BUSINESS, creator: CREATOR, film: FILM };
 
 export const TEMPLATE_LABELS: Record<BooksKind, string> = {
   church: 'Church or ministry',
   nonprofit: 'Nonprofit',
   business: 'Small business',
   creator: 'Creator',
+  film: 'Film production',
 };
 
 /** New books with a starter chart of accounts. Ids are the account numbers, so they're readable and stable. */

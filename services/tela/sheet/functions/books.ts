@@ -146,8 +146,10 @@ def('BOOKS.VERIFY', 'financial', 0, 0, '', 'Checks the Books’ audit seal: ever
   const b = booksOf(f); if (b instanceof CellError) return b;
   // Linked organization books: Elevate keeps them append-only with its own audit log; report what
   // these statements were computed from, so the figures can be confirmed later.
-  if (b.source) return `Live from ${b.source.orgName}'s Elevate Books: ${b.source.journals} journals · fingerprint ${b.source.fingerprint.slice(0, 16)}`;
+  if (b.source?.kind === 'elevate') return `Live from ${b.source.orgName}'s Elevate Books: ${b.source.journals} journals · fingerprint ${b.source.fingerprint.slice(0, 16)}`;
+  // Film production books carry their own seal chain (services/film), so check it like workbook books.
   const r = verifyChain(b);
+  if (r.ok && b.source?.kind === 'film') return `Verified ${b.source.title}: ${r.posted} posted entr${r.posted === 1 ? 'y' : 'ies'}, chain intact`;
   if (r.ok) return `Verified: ${r.posted} posted entr${r.posted === 1 ? 'y' : 'ies'}, chain intact${r.concurrent.length ? ` (${r.concurrent.length} posted at the same moment)` : ''}`;
   return `NOT VERIFIED: ${r.altered.length} altered, ${r.broken.length} broken link${r.broken.length === 1 ? '' : 's'}`;
 }, { usesBooks: true });

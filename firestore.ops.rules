@@ -605,24 +605,44 @@ service cloud.firestore {
       allow create, update: if acctWrite(request.resource.data.orgId);
       allow delete: if false;
     }
-    // Film Production Books (services/film/store.ts): productions + budgets, purchase-order commitments, frozen weekly
-    // cost reports. Same people as the org's Books; spend itself posts to acctJournals. Never deleted (wrap = status).
+    // Film Production Books (services/film/store.ts, docs/film-production-books.md). A production is owned by a person
+    // or a business (a business id is its owner's uid) — never an Elevate org. Members + roles live on the doc; its
+    // ledger entries are sealed and append-only, and each one must advance the chain head in the same write.
+    function filmP(id) { return get(/databases/$(database)/documents/filmProductions/$(id)).data; }
+    function filmPAfter(id) { return getAfter(/databases/$(database)/documents/filmProductions/$(id)).data; }
+    function filmRole(d) { return d.roles.get(request.auth.uid, ''); }
+    function filmEditor(d) { return isAuthenticated() && filmRole(d) in ['OWNER', 'PRODUCER', 'LINE_PRODUCER', 'ACCOUNTANT']; }
+    function filmMember(d) { return isAuthenticated() && request.auth.uid in d.memberUids; }
     match /filmProductions/{id} {
-      allow read: if acctRead(resource.data.orgId);
-      allow create: if acctWrite(request.resource.data.orgId) && request.resource.data.createdBy == request.auth.uid;
-      allow update: if acctWrite(resource.data.orgId) && request.resource.data.orgId == resource.data.orgId && request.resource.data.createdBy == resource.data.createdBy;
+      allow read: if filmMember(resource.data);
+      allow create: if isAuthenticated() && request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.owner.id == request.auth.uid && request.resource.data.owner.kind in ['USER', 'BUSINESS'] &&
+        (request.resource.data.owner.kind == 'USER' || exists(/databases/$(database)/documents/businesses/$(request.auth.uid))) &&
+        request.resource.data.roles.keys().hasOnly([request.auth.uid]) && request.resource.data.roles[request.auth.uid] == 'OWNER' &&
+        request.resource.data.memberUids == [request.auth.uid] && request.resource.data.ledger.head.seq == 0;
+      allow update: if filmEditor(resource.data) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['owner', 'createdBy', 'createdAt']) &&
+        request.resource.data.roles.get(resource.data.owner.id, '') == 'OWNER' &&
+        (filmRole(resource.data) == 'OWNER' || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['roles', 'memberUids', 'memberNames']));
       allow delete: if false;
-    }
-    match /filmCommitments/{id} {
-      allow read: if acctRead(resource.data.orgId);
-      allow create: if acctWrite(request.resource.data.orgId);
-      allow update: if acctWrite(resource.data.orgId) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt', 'memo']);
-      allow delete: if false;
-    }
-    match /filmSnapshots/{id} {
-      allow read: if acctRead(resource.data.orgId);
-      allow create, update: if acctWrite(request.resource.data.orgId) && (resource == null || resource.data.orgId == request.resource.data.orgId);
-      allow delete: if false;
+      match /entries/{eid} {
+        allow read: if filmMember(filmP(id));
+        allow create: if filmEditor(filmP(id)) && request.resource.data.id == eid && request.resource.data.status == 'posted' &&
+          request.resource.data.seq == filmP(id).ledger.head.seq + 1 &&
+          filmPAfter(id).ledger.head.seq == request.resource.data.seq && filmPAfter(id).ledger.head.hash == request.resource.data.hash;
+        allow update, delete: if false;
+      }
+      match /pos/{pid} {
+        allow read: if filmMember(filmP(id));
+        allow create: if filmEditor(filmP(id)) && request.resource.data.status == 'OPEN';
+        allow update: if filmEditor(filmP(id)) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt', 'memo']);
+        allow delete: if false;
+      }
+      match /snapshots/{wk} {
+        allow read: if filmMember(filmP(id));
+        allow create, update: if filmEditor(filmP(id));
+        allow delete: if false;
+      }
     }
     // Budget Pulse alerts: created by the server sweep (admin token) or finance clients; readers may only acknowledge/snooze.
     // Department heads read the alerts addressed to them via audienceUids (denormalised at creation).

@@ -10,7 +10,8 @@ import {
   type AccountType, type Books, type BooksKind, type JournalEntry, type JournalLine,
 } from '../../../services/books';
 import { addSheet, setCellInputs, minorDigits, Money, type Workbook } from '../../../services/tela/sheet';
-import { getOrgBooksSource, linkedBooksStatus, onLinkedBooks, refreshLinkedBooks } from './runtime';
+import { getFilmBooksSource, getOrgBooksSource, linkedBooksStatus, onLinkedBooks, refreshLinkedBooks } from './runtime';
+import { booksLinkKey, booksLinkName } from '../../../services/books/model';
 
 type Commit = (next: Workbook, label: string) => void;
 
@@ -85,6 +86,35 @@ function LinkOrg({ wb, commit }: { wb: Workbook; commit: Commit }) {
   );
 }
 
+/** Link the workbook to a film production's books (docs/film-production-books.md): the same books the
+ *  production's Film workspace keeps. Nothing is copied; each viewer sees them only as a production member. */
+function LinkFilm({ wb, commit }: { wb: Workbook; commit: Commit }) {
+  const src = getFilmBooksSource();
+  const [list, setList] = useState<{ id: string; title: string; owner?: string }[] | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    if (!src) return;
+    let live = true;
+    src.listProductions().then(p => { if (live) setList(p); }, e => { if (live) { setList([]); setErr(e instanceof Error ? e.message : 'Couldn’t list your productions.'); } });
+    return () => { live = false; };
+  }, [src]);
+  if (!src) return null;
+  return (
+    <div style={{ display: 'grid', gap: 6, padding: 10, border: `1px solid ${C.line}`, borderRadius: 8, background: '#FCFBFE' }} data-testid="books-link-film">
+      <span style={label}>Film production</span>
+      <p style={{ margin: 0, color: C.muted }}>A production’s budget, cost report and ledger live in its Film workspace. Link this workbook to build reports from the same books.</p>
+      {list === null ? <span style={{ color: C.muted }}>Looking for your productions…</span>
+        : list.length === 0 ? <span style={{ color: C.muted }}>{err || 'You aren’t on any production yet. Start one in Plajah Film, or ask its producer to add you.'}</span>
+        : list.map(p => (
+          <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ flex: 1 }}>{p.title}{p.owner ? <span style={{ color: C.muted }}> · {p.owner}</span> : null}</span>
+            <button type="button" style={primary} onClick={() => { void refreshLinkedBooks(`film:${p.id}`); commit(withStatementSheets({ ...wb, books: undefined, booksLink: { kind: 'film', productionId: p.id, title: p.title } }, false), `Link ${p.title} books`); }}>Link</button>
+          </div>
+        ))}
+    </div>
+  );
+}
+
 function Setup({ wb, commit }: { wb: Workbook; commit: Commit }) {
   const [name, setName] = useState('');
   const [kind, setKind] = useState<BooksKind>('church');
@@ -97,6 +127,7 @@ function Setup({ wb, commit }: { wb: Workbook; commit: Commit }) {
   return (
     <div style={{ display: 'grid', gap: 8 }}>
       <LinkOrg wb={wb} commit={commit} />
+      <LinkFilm wb={wb} commit={commit} />
       <span style={label}>Or keep books in this workbook</span>
       <p style={{ margin: 0, color: C.muted }}>For yourself, a creator business or a small business without Elevate. Books keep a real double-entry ledger in this workbook: entries must balance, posted entries are sealed against tampering, and statements stay live as you post.</p>
       <span style={label}>Organization</span>
@@ -311,27 +342,33 @@ function CloseAudit({ books, apply, canReopen, by }: { books: Books; apply: (b: 
 
 function Linked({ wb, commit, readOnly }: { wb: Workbook; commit: Commit; readOnly?: boolean }) {
   const link = wb.booksLink!;
+  const key = booksLinkKey(link);
+  const film = link.kind === 'film' ? link : null;
   const [, tick] = useState(0);
   useEffect(() => onLinkedBooks(() => tick(n => n + 1)), []);
-  const st = linkedBooksStatus(link.orgId);
+  const st = linkedBooksStatus(key);
   const books = st.books;
   const [tab, setTab] = useState<'journal' | 'accounts' | 'about'>('journal');
   const src = getOrgBooksSource();
-  const orgName = link.orgName ?? 'the organization';
+  const fsrc = getFilmBooksSource();
+  const orgName = booksLinkName(link) ?? (film ? 'the production' : 'the organization');
   return (
     <div style={{ display: 'grid', gap: 8 }} data-testid="books-linked">
       <div style={{ padding: '8px 10px', borderRadius: 8, background: st.error ? '#FBE4E2' : C.soft, color: st.error ? C.bad : '#3B2252' }}>
         {st.error ? st.error
           : st.loading && !books ? `Loading ${orgName}’s books…`
-          : books ? <>Live from Elevate Books · {books.source?.journals ?? books.entries.length} journals · loaded {new Date(st.at).toLocaleTimeString()}{st.loading ? ' · refreshing…' : ''}</> : 'Not loaded yet.'}
+          : books ? <>Live from {film ? 'the production’s books' : 'Elevate Books'} · {books.source?.journals ?? books.entries.length} journals · loaded {new Date(st.at).toLocaleTimeString()}{st.loading ? ' · refreshing…' : ''}</> : 'Not loaded yet.'}
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        <button type="button" style={small} onClick={() => void refreshLinkedBooks(link.orgId)} data-testid="books-refresh">Refresh</button>
-        {src?.openFinanceHub && <button type="button" style={small} onClick={() => src.openFinanceHub!(link.orgId)}>Open in Elevate</button>}
+        <button type="button" style={small} onClick={() => void refreshLinkedBooks(key)} data-testid="books-refresh">Refresh</button>
+        {!film && src?.openFinanceHub && <button type="button" style={small} onClick={() => src.openFinanceHub!(key)}>Open in Elevate</button>}
+        {film && fsrc?.openProduction && <button type="button" style={small} onClick={() => fsrc.openProduction!(film.productionId)}>Open production</button>}
         <span style={{ flex: 1 }} />
         {!readOnly && <button type="button" style={small} onClick={() => { if (window.confirm(`Unlink ${orgName}’s books? The statement sheets will show #N/A until you link again.`)) commit({ ...wb, booksLink: undefined }, 'Unlink books'); }}>Unlink</button>}
       </div>
-      <p style={{ margin: 0, color: C.muted }}>Entries, Stripe and bank feeds, period close and budgets are managed in Elevate’s Finance Hub. Here the statements read them live; nothing is stored in this document.</p>
+      <p style={{ margin: 0, color: C.muted }}>{film
+        ? 'Budget, spend, purchase orders and period close are managed in the production’s Film workspace. Here the statements read its ledger live; nothing is stored in this document.'
+        : 'Entries, Stripe and bank feeds, period close and budgets are managed in Elevate’s Finance Hub. Here the statements read them live; nothing is stored in this document.'}</p>
       {books && (<>
         <div role="tablist" style={{ display: 'flex', gap: 4 }}>
           {([['journal', 'Journal'], ['accounts', 'Accounts'], ['about', 'Audit']] as const).map(([k, t]) => (
@@ -370,7 +407,7 @@ export function BooksPanel({ wb, commit, onClose, readOnly, canReopen, by }: { w
   return (
     <div style={panel} onKeyDown={stop} onPointerDown={e => e.stopPropagation()} data-testid="books-panel">
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10, gap: 8 }}>
-        <strong style={{ fontSize: 13.5 }}>{wb.booksLink ? `${wb.booksLink.orgName ?? 'Organization'} books` : books ? books.entity.name : 'Books'}</strong>
+        <strong style={{ fontSize: 13.5 }}>{wb.booksLink ? `${booksLinkName(wb.booksLink) ?? (wb.booksLink.kind === 'film' ? 'Production' : 'Organization')} books` : books ? books.entity.name : 'Books'}</strong>
         {books && !wb.booksLink && <span style={{ color: C.muted }}>{TEMPLATE_LABELS[books.entity.kind]} · {books.entity.currency}</span>}
         <span style={{ flex: 1 }} />
         <button type="button" aria-label="Close" onClick={onClose} style={{ border: 'none', background: 'transparent', fontSize: 16, color: C.muted, cursor: 'pointer' }}>×</button>

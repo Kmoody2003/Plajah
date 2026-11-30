@@ -50,6 +50,9 @@ export interface JournalLine {
   restricted?: boolean;
   /** Fund, class or department tag for reports. */
   fund?: string;
+  /** Film production books (services/film): the cost-report account ("2700"), phase and purchase order.
+   *  A reporting dimension on top of the chart, never an account itself. Sealed with the line when set. */
+  film?: { acct: string; phase: 'DEV' | 'PREP' | 'SHOOT' | 'POST' | 'DIST'; po?: string };
 }
 
 export type EntryStatus = 'draft' | 'posted';
@@ -85,7 +88,7 @@ export interface PeriodClose {
   at: number;
 }
 
-export type BooksKind = 'business' | 'nonprofit' | 'church' | 'creator';
+export type BooksKind = 'business' | 'nonprofit' | 'church' | 'creator' | 'film';
 
 export interface Books {
   version: 1;
@@ -104,8 +107,13 @@ export interface Books {
    * Present when these Books are a live, read-only view of an organization's Elevate ledger
    * (elevateAdapter.ts). Never stored in a workbook: the workbook keeps only Workbook.booksLink.
    */
-  source?: { kind: 'elevate'; orgId: string; orgName: string; loadedAt: number; journals: number; fingerprint: string; errors?: string[] };
+  source?: { kind: 'elevate'; orgId: string; orgName: string; loadedAt: number; journals: number; fingerprint: string; errors?: string[] }
+    | { kind: 'film'; productionId: string; title: string; loadedAt: number; journals: number; fingerprint: string; errors?: string[] };
 }
 
-/** A workbook's link to an organization's books (no figures are stored in the document). */
-export interface BooksLink { kind: 'elevate'; orgId: string; orgName?: string }
+/** A workbook's link to books kept elsewhere (no figures are stored in the document): an organization's
+ *  Elevate Books, or a film production's books (services/film). */
+export type BooksLink = { kind: 'elevate'; orgId: string; orgName?: string } | { kind: 'film'; productionId: string; title?: string };
+/** Registry key for a link: an org id as before, or "film:<productionId>". */
+export const booksLinkKey = (l: BooksLink): string => (l.kind === 'film' ? `film:${l.productionId}` : l.orgId);
+export const booksLinkName = (l: BooksLink): string | undefined => (l.kind === 'film' ? l.title : l.orgName);
