@@ -10,9 +10,10 @@ export interface PlanPrefs {
   digestHour: number;          // local hour, 0–23 (default 7)
   timeZone: string;            // IANA zone from the person's device
   assignAlerts: boolean;       // tell me when someone puts me on a task (default true)
+  autoSetup: boolean;          // set up the work calendar events/meetings imply (Tela, Fabula, Chora…) by itself (default true)
   lastDigestYmd?: string;      // local date of the last digest sent
 }
-export const DEFAULT_PLAN_PREFS: PlanPrefs = { digest: 'app', digestHour: 7, timeZone: 'America/Detroit', assignAlerts: true };
+export const DEFAULT_PLAN_PREFS: PlanPrefs = { digest: 'app', digestHour: 7, timeZone: 'America/Detroit', assignAlerts: true, autoSetup: true };
 
 export function sanitizePrefs(raw: any, base: PlanPrefs = DEFAULT_PLAN_PREFS): PlanPrefs {
   const tz = typeof raw?.timeZone === 'string' && isValidZone(raw.timeZone) ? raw.timeZone : base.timeZone;
@@ -22,6 +23,7 @@ export function sanitizePrefs(raw: any, base: PlanPrefs = DEFAULT_PLAN_PREFS): P
     digestHour: Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : base.digestHour,
     timeZone: tz,
     assignAlerts: typeof raw?.assignAlerts === 'boolean' ? raw.assignAlerts : base.assignAlerts,
+    autoSetup: typeof raw?.autoSetup === 'boolean' ? raw.autoSetup : (base.autoSetup ?? true),
     ...(typeof raw?.lastDigestYmd === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.lastDigestYmd) ? { lastDigestYmd: raw.lastDigestYmd } : base.lastDigestYmd ? { lastDigestYmd: base.lastDigestYmd } : {}),
   };
 }

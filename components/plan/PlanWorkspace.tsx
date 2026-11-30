@@ -22,6 +22,8 @@ import { TemplatesDialog, ReuseDialog } from './TemplatesDialog';
 import { instantiateTemplate, reuseProject } from '../../services/plan/templates';
 import type { PlanSpace } from '../../services/plan/spaces';
 import type { PlanPrefs } from '../../services/plan/digest';
+import type { PlanLink } from '../../services/plan/model';
+import type { PlanCalChip } from '../../services/plan/calendarBridge';
 
 type View = 'today' | 'list' | 'board' | 'calendar';
 export interface PlanWorkspaceProps {
@@ -30,6 +32,16 @@ export interface PlanWorkspaceProps {
   firstName?: string | null;
   searchPeople?: (q: string) => Promise<PlanPerson[]>;
   onBack?: () => void;
+  /** Post Man calendar events to draw (read-only) on the Calendar view. */
+  calendarChips?: PlanCalChip[];
+  /** Tapping one: set up its work, or open it in the Post Man. */
+  onCalendarChip?: (chip: PlanCalChip) => void;
+  /** Which chips mean work Plan can start (shown with a spark). */
+  chipIsWork?: (chip: PlanCalChip) => boolean;
+  /** Open a project's linked work (Tela script, Fabula project, Chora album…). */
+  onOpenLink?: (l: PlanLink) => void;
+  /** Open straight to a task or project (from the Post Man, the companion panel…). */
+  focus?: { taskId?: string | null; projectId?: string | null; at: number } | null;
 }
 
 const CHECK = <svg viewBox="0 0 16 16" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 8.5l3.2 3L13 4.5" /></svg>;
@@ -48,7 +60,7 @@ function usePlanState(store: PlanStore) {
   return { state, status, spaces };
 }
 
-export default function PlanWorkspace({ store, firstName, searchPeople, onBack }: PlanWorkspaceProps) {
+export default function PlanWorkspace({ store, firstName, searchPeople, onBack, calendarChips, onCalendarChip, chipIsWork, onOpenLink, focus }: PlanWorkspaceProps) {
   const { state, status, spaces } = usePlanState(store);
   const personalId = `u_${store.uid}`;
   const [spaceId, setSpaceId] = useState<string>(() => { try { return sessionStorage.getItem(`pjplan:space:${store.uid}`) || personalId; } catch { return personalId; } });
@@ -76,6 +88,11 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
     store.savePrefs(patch).then(p => p && setCloudPrefs(p)).catch(() => { setCloudPrefs(cloudPrefs); showToast('That setting didn’t save. Try again when you’re online.'); });
   };
   useEffect(() => { try { sessionStorage.setItem('pjplan:view', view); } catch { /* ignore */ } }, [view]);
+  useEffect(() => {
+    if (!focus) return;
+    if (focus.projectId) { setScope(focus.projectId); setView('list'); }
+    if (focus.taskId) setOpenId(focus.taskId);
+  }, [focus?.at]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { try { sessionStorage.setItem(`pjplan:space:${store.uid}`, spaceId); } catch { /* ignore */ } }, [spaceId, store.uid]);
   useEffect(() => { if (!spaces.some(s => s.id === spaceId)) setSpaceId(personalId); }, [spaces, spaceId, personalId]);
   useEffect(() => { try { localStorage.setItem('pjplan:prefs', JSON.stringify(prefs)); } catch { /* ignore */ } }, [prefs]);
@@ -244,6 +261,7 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
               {cloudPrefs && (
                 <>
                   <label><input type="checkbox" id="plan-pref-assign" checked={cloudPrefs.assignAlerts} onChange={e => changePrefs({ assignAlerts: e.target.checked })} /> Tell me when I’m put on a task</label>
+                  <label><input type="checkbox" id="plan-pref-auto" checked={cloudPrefs.autoSetup !== false} onChange={e => changePrefs({ autoSetup: e.target.checked })} /> Start the work my calendar and meetings call for (a story opens a Tela script + Fabula project, a song opens Chora)</label>
                   <div className="pl-digest">
                     <span>Daily digest</span>
                     <select id="plan-pref-digest" aria-label="Daily digest" value={cloudPrefs.digest} onChange={e => changePrefs({ digest: e.target.value as PlanPrefs['digest'] })}>
@@ -308,6 +326,18 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
             </div>
           )}
 
+          {scopeProject && (scopeProject.links?.length ?? 0) > 0 && (
+            <div className="pl-worklinks pl-glass" aria-label="This project’s work in other apps">
+              <span className="pl-eyebrow">The work</span>
+              {scopeProject.links!.map(l => (
+                <button type="button" key={`${l.app}:${l.id}`} className="pl-worklink" onClick={() => onOpenLink?.(l)} disabled={!onOpenLink}>
+                  <span className="pl-worklink-app">{APP_NAME[l.app] ?? l.app}</span>{l.label}
+                </button>
+              ))}
+              {scopeProject.source?.label && <span className="pl-hint">from “{scopeProject.source.label}”</span>}
+            </div>
+          )}
+
           <QuickAdd projects={pickable} recentPeople={recentPeople} searchPeople={searchPeople} defaultProject={scopeProject} onAdd={addFromQuick} autoFocus={false} />
 
           {view === 'today' && (
@@ -317,7 +347,7 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack }
           )}
           {view === 'list' && <ListView tasks={scoped} today={today} projById={projById} colorFor={colorFor} onOpen={setOpenId} onFinish={finish} onReopen={t => store.updateTask(t.id, { status: 'next', doneAt: null })} />}
           {view === 'calendar' && (
-            <CalendarView tasks={scoped} today={today} projById={projById} colorFor={colorFor} onOpen={setOpenId}
+            <CalendarView tasks={scoped} chips={calendarChips ?? []} onChip={onCalendarChip} chipIsWork={chipIsWork} today={today} projById={projById} colorFor={colorFor} onOpen={setOpenId}
               onMoveDate={(t, ymd) => { store.updateTask(t.id, { dueDate: ymd }); showToast(`Moved to ${dueLabel(ymd, today)}.`); }} />
           )}
           {view === 'board' && (
@@ -590,7 +620,11 @@ function BoardView({ tasks, onMove, ...c }: RowCommon & { tasks: PlanTask[]; onM
 // ── Calendar ──────────────────────────────────────────────────────────────────────────────────────────
 const WEEK_HEAD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-function CalendarView({ tasks, onMoveDate, ...c }: RowCommon & { tasks: PlanTask[]; onMoveDate: (t: PlanTask, ymd: string) => void }) {
+const APP_NAME: Record<string, string> = { tela: 'Tela', fabula: 'Fabula', chora: 'Chora', build: 'Build', academia: 'Academia', business: 'Business', stage: 'Stage' };
+
+function CalendarView({ tasks, chips, onChip, chipIsWork, onMoveDate, ...c }: RowCommon & {
+  tasks: PlanTask[]; chips: PlanCalChip[]; onChip?: (chip: PlanCalChip) => void; chipIsWork?: (chip: PlanCalChip) => boolean; onMoveDate: (t: PlanTask, ymd: string) => void;
+}) {
   const [month, setMonth] = useState(() => new Date(c.today.getFullYear(), c.today.getMonth(), 1));
   const [dragId, setDragId] = useState<string | null>(null);
   const [overDay, setOverDay] = useState<string | null>(null);
@@ -601,6 +635,17 @@ function CalendarView({ tasks, onMoveDate, ...c }: RowCommon & { tasks: PlanTask
   const byDay = new Map<string, PlanTask[]>();
   for (const t of tasks) if (t.dueDate && t.status !== 'done') { const a = byDay.get(t.dueDate) ?? []; a.push(t); byDay.set(t.dueDate, a); }
   for (const a of byDay.values()) a.sort(compareTasks);
+  const chipsByDay = new Map<string, PlanCalChip[]>();
+  for (const e of chips) { const a = chipsByDay.get(e.ymd) ?? []; a.push(e); chipsByDay.set(e.ymd, a); }
+  const evChip = (e: PlanCalChip) => {
+    const work = chipIsWork?.(e) ?? false;
+    return (
+      <button type="button" key={`ev:${e.id}:${e.start}`} className={`pl-cal-ev${work ? ' is-work' : ''}`} onClick={() => onChip?.(e)}
+        title={work ? `${e.title} — start the work` : `${e.title} (calendar)`}>
+        {work && <span aria-hidden="true">✦ </span>}{e.time && <span className="pl-due">{e.time}</span>} {e.title}
+      </button>
+    );
+  };
   const undated = tasks.filter(t => !t.dueDate && t.status !== 'done').sort(compareTasks);
   const todayYmd = toYmd(c.today);
   const drop = (ymd: string) => { const t = tasks.find(x => x.id === dragId); setDragId(null); setOverDay(null); if (t && t.dueDate !== ymd) onMoveDate(t, ymd); };
@@ -624,7 +669,7 @@ function CalendarView({ tasks, onMoveDate, ...c }: RowCommon & { tasks: PlanTask
         <div className="pl-cal-grid" role="grid" aria-label="Month">
           {WEEK_HEAD.map(d => <div key={d} className="pl-cal-head" role="columnheader">{d}</div>)}
           {days.slice(0, weeks * 7).map(d => {
-            const ymd = toYmd(d); const items = byDay.get(ymd) ?? [];
+            const ymd = toYmd(d); const items = byDay.get(ymd) ?? []; const evs = chipsByDay.get(ymd) ?? [];
             const out = d.getMonth() !== month.getMonth();
             return (
               <div key={ymd} role="gridcell" aria-label={ymd} data-day={ymd}
@@ -633,8 +678,9 @@ function CalendarView({ tasks, onMoveDate, ...c }: RowCommon & { tasks: PlanTask
                 onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOverDay(o => (o === ymd ? null : o)); }}
                 onDrop={e => { e.preventDefault(); drop(ymd); }}>
                 <span className="pl-cal-num">{d.getDate()}</span>
-                {items.slice(0, 3).map(chip)}
-                {items.length > 3 && <span className="pl-hint" style={{ fontSize: 11 }}>+{items.length - 3} more</span>}
+                {evs.slice(0, 2).map(evChip)}
+                {items.slice(0, 3 - Math.min(evs.length, 2)).map(chip)}
+                {(() => { const hidden = items.length + evs.length - Math.min(evs.length, 2) - Math.min(items.length, 3 - Math.min(evs.length, 2)); return hidden > 0 && <span className="pl-hint" style={{ fontSize: 11 }}>+{hidden} more</span>; })()}
               </div>
             );
           })}

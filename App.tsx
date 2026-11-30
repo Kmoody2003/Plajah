@@ -501,6 +501,9 @@ const LightingDesigner = retryLazy(() => import('./components/LightingDesigner')
 const PlajahBuildHub = retryLazy(() => import('./components/build/PlajahBuildHub'));
 const PlajahDriveView = retryLazy(() => import('./components/drive/PlajahDriveView'));
 const PlanView = retryLazy(() => import('./components/plan/PlanView'));
+// Plan everywhere: the scout sets up the work calendar events/meetings imply; the companion rides on each app.
+const PlanScoutHost = retryLazy(() => import('./components/plan/PlanScoutHost'));
+const PlanCompanionHost = retryLazy(() => import('./components/plan/PlanCompanion').then(m => ({ default: m.PlanCompanionHost })));
 const TeleprompterApp = retryLazy(() => import('./components/teleprompter/TeleprompterApp'));
 const SpatialMixer = retryLazy(() => import('./components/spatialMixer/SpatialMixer'));
 const ChoraStudioMixer = retryLazy(() => import('./components/chora/ChoraStudioMixer'));
@@ -1179,7 +1182,12 @@ const App: React.FC = () => {
 
   // "Open Plan" from any tool (components/plan/planClient.ts openPlan()).
   useEffect(() => {
-    const h = () => setView('PLAN');
+    const h = (e: Event) => {
+      // { taskId } / { projectId } — PlanView opens straight to it (components/plan/PlanView.tsx)
+      const d = (e as CustomEvent).detail;
+      if (d && (d.taskId || d.projectId)) { try { sessionStorage.setItem('plajah:planFocus', JSON.stringify({ taskId: d.taskId ?? null, projectId: d.projectId ?? null })); } catch { /* private mode */ } }
+      setView('PLAN');
+    };
     window.addEventListener('plajah:openPlan', h);
     return () => window.removeEventListener('plajah:openPlan', h);
   }, [setView]);
@@ -3118,6 +3126,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   const handleGlobalNavigate = async (target: string, params?: any) => {
     if (target !== 'PLAYER') {
       setIsMediaPlajahMode(false);
+    }
+    if (target === 'PLAN') {
+      window.dispatchEvent(new CustomEvent('plajah:openPlan', { detail: { taskId: params?.taskId, projectId: params?.projectId } }));
+      return;
     }
     if (target === 'LIBRARY') {
       if (!user) {
@@ -9869,6 +9881,14 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             setView('MELOS');
           }}
         />
+      )}
+
+      {/* Plajah Plan everywhere — scout (sets up work from the calendar) + the project companion over each app */}
+      {user && !user.isAnonymous && (
+        <Suspense fallback={null}>
+          <PlanScoutHost />
+          <PlanCompanionHost view={view} />
+        </Suspense>
       )}
 
       {/* Global Admin Visual WYSIWYG Site Editor, Pre-Wired Creative Tools, Councils & Live Telemetry HUD */}

@@ -18,6 +18,10 @@ import {
   startOfDay, startOfWeek, zoneAbbrev, type Recurrence,
 } from '../../../services/postman/calendarTime';
 import { listenCorrespondences } from '../../../services/postman/lettersService';
+import { planTasksToCalEvents } from '../../../services/plan/calendarBridge';
+import { planApi } from '../../plan/planClient';
+import { PLAN_CHANGED_EVENT } from '../../plan/workLauncher';
+import { inferWorkKit } from '../../../services/plan/intent';
 
 /**
  * Calendar — the Post Man's Schedule room.
@@ -54,6 +58,7 @@ const CalendarRoom: React.FC<Props> = ({ onNotice, onConnectGoogle, googleAccoun
   const [platform, setPlatform] = useState<CalendarEvent[]>([]);
   const [google, setGoogle] = useState<CalendarEvent[]>([]);
   const [letterEvents, setLetterEvents] = useState<CalendarEvent[]>([]);
+  const [planEvents, setPlanEvents] = useState<CalendarEvent[]>([]);
   const [needsConsent, setNeedsConsent] = useState<string[]>([]);
   const [loadingFeed, setLoadingFeed] = useState(true);
   const [quick, setQuick] = useState('');
@@ -80,6 +85,22 @@ const CalendarRoom: React.FC<Props> = ({ onNotice, onConnectGoogle, googleAccoun
       source: 'letter' as const, readOnly: true, kindLabel: 'Letters', open: { kind: 'letter' as const, correspondenceId: c.roomId },
     })));
   }), []);
+
+  // Plajah Plan: dated tasks are a layer here, refreshed when Plan changes anywhere in the app.
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      const api = planApi();
+      if (!api) { setPlanEvents([]); return; }
+      void api.state().then((st) => {
+        if (alive) setPlanEvents(planTasksToCalEvents(st.tasks, st.projects, auth.currentUser?.uid) as unknown as CalendarEvent[]);
+      }).catch(() => {});
+    };
+    load();
+    const t = window.setInterval(load, 60_000);
+    window.addEventListener(PLAN_CHANGED_EVENT, load);
+    return () => { alive = false; window.clearInterval(t); window.removeEventListener(PLAN_CHANGED_EVENT, load); };
+  }, []);
 
   // Visible range — a little wider than the grid so paging feels instant.
   const range = useMemo(() => {
@@ -119,9 +140,10 @@ const CalendarRoom: React.FC<Props> = ({ onNotice, onConnectGoogle, googleAccoun
       ...platform.filter((e) => !keptKeys.has(e.sourceKey ?? '') && !hiddenKeys.has(e.sourceKey ?? e.id) && !(e.byUid && muted.has(e.byUid))),
       ...google,
       ...letterEvents,
+      ...planEvents,
     ].filter((e) => !hidden.has(e.layer));
     return all.flatMap((e) => expandOccurrences(e, range.from - DAY, range.to + DAY)).sort((a, b) => a.start - b.start || Number(b.allDay) - Number(a.allDay));
-  }, [mine, platform, google, letterEvents, prefs, keptKeys, range]);
+  }, [mine, platform, google, letterEvents, planEvents, prefs, keptKeys, range]);
 
   const byDay = useMemo(() => {
     const m = new Map<string, Occ[]>();
@@ -680,6 +702,40 @@ const Sheet: React.FC<{ title: string; onClose: () => void; children: React.Reac
   );
 };
 
+/* ── Plajah Plan on an event ───────────────────────────────────────────────── */
+
+/** Plan tasks: open / done. Your own events that mean work: "Set up in Plan" starts the project + apps. */
+const PlanActions: React.FC<{ o: Occ; onNotice: Props['onNotice']; onClose: () => void }> = ({ o, onNotice, onClose }) => {
+  const [busy, setBusy] = useState(false);
+  if (o.layer === 'plan') {
+    const taskId = o.id.replace(/^plan:/, '');
+    return (
+      <>
+        <Button variant="accent" size="sm" icon={<ExternalLink />} onClick={() => { window.dispatchEvent(new CustomEvent('plajah:openPlan', { detail: { taskId } })); onClose(); }}>Open in Plan</Button>
+        <Button variant="secondary" size="sm" loading={busy} onClick={() => {
+          setBusy(true);
+          void import('../../plan/workLauncher').then((m) => m.markPlanTaskDone(taskId))
+            .then(() => { onNotice({ kind: 'ok', text: 'Done — nice.' }); onClose(); })
+            .catch((e) => onNotice({ kind: 'error', text: e instanceof Error ? e.message : 'That did not work.' }))
+            .finally(() => setBusy(false));
+        }}>Mark done</Button>
+      </>
+    );
+  }
+  if (!(o.layer === 'mine' || o.layer === 'google' || o.layer === 'learning')) return null;
+  const kit = inferWorkKit({ title: o.title, notes: o.notes });
+  if (!kit) return null;
+  return (
+    <Button variant="accent" size="sm" loading={busy} title={kit.why} onClick={() => {
+      setBusy(true);
+      void import('../../plan/workLauncher').then((m) => m.setUpFromCalendarEvent(o, { open: true }))
+        .then((r) => { onNotice({ kind: 'ok', text: r ? `Set up “${r.project.name}”: ${r.opened.join(', ') || 'Plan project'}.` : 'Already set up in Plan.' }); onClose(); })
+        .catch((e) => onNotice({ kind: 'error', text: e instanceof Error ? e.message : 'That did not work.' }))
+        .finally(() => setBusy(false));
+    }}>Start the work · {kit.why.toLowerCase()}</Button>
+  );
+};
+
 /* ── Event detail ──────────────────────────────────────────────────────────── */
 
 const EventDetail: React.FC<{
@@ -748,8 +804,9 @@ const EventDetail: React.FC<{
       {o.notes && <p className="text-sm whitespace-pre-wrap mb-3" style={{ color: 'var(--on-surface-variant)' }}>{o.notes}</p>}
 
       <div className="flex flex-wrap gap-2 mt-4">
-        {o.open && <Button variant="secondary" size="sm" icon={<ExternalLink />} onClick={openIt}>Open</Button>}
-        {o.source === 'platform' && o.readOnly && !kept && (
+        {o.open && o.layer !== 'plan' && <Button variant="secondary" size="sm" icon={<ExternalLink />} onClick={openIt}>Open</Button>}
+        <PlanActions o={o} onNotice={onNotice} onClose={onClose} />
+        {o.source === 'platform' && o.readOnly && !kept && o.layer !== 'plan' && (
           <Button variant="accent" size="sm" icon={<Pin />} loading={busy === 'keep'} onClick={() => void run('keep', () => keepPlatformItem(o), 'Kept on your calendar.')}>Keep</Button>
         )}
         {editable && <Button variant="secondary" size="sm" icon={<Pencil />} onClick={onEdit}>Edit</Button>}
@@ -762,7 +819,7 @@ const EventDetail: React.FC<{
         <Button variant="ghost" size="sm" icon={<Download />} onClick={() => downloadIcs(ics)}>.ics</Button>
       </div>
 
-      {(o.source === 'platform' && o.readOnly) && (
+      {(o.source === 'platform' && o.readOnly && o.layer !== 'plan') && (
         <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-theme">
           <Button variant="ghost" size="xs" icon={<EyeOff />} onClick={onHide}>Not for me</Button>
           {o.byUid && <Button variant="ghost" size="xs" icon={<BellOff />} onClick={onMute}>Mute {o.byName ?? 'this creator'} on my calendar</Button>}

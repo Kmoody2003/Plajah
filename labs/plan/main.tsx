@@ -16,6 +16,11 @@ import { WorkStatusStrip } from '../../components/plan/WorkStatusStrip';
 import { AddToPlanButton } from '../../components/plan/AddToPlanButton';
 import { addToPlan } from '../../services/plan/addToPlan';
 import { applyWorkSignal, getWorkStatus } from '../../services/plan/sync';
+import { calEventsToChips, type CalEventLike, type PlanCalChip } from '../../services/plan/calendarBridge';
+import { inferWorkKit } from '../../services/plan/intent';
+import { planDocsFor, scout } from '../../services/plan/scout';
+import { CompanionCard } from '../../components/plan/PlanCompanionCard';
+import type { PlanLink, PlanProject } from '../../services/plan/model';
 
 const UID = 'lab-kenne';
 const mem = new Map<string, any>();
@@ -135,9 +140,64 @@ function LabTelaBar() {
   );
 }
 
+// ── Post Man calendar stand-in: the scout reads these and sets up the work (lab adapters fake the app ids) ──
+const at = (n: number, h: number) => { const x = addDays(today, n); x.setHours(h, 0, 0, 0); return x.getTime(); };
+const POSTMAN: CalEventLike[] = [
+  { id: 'evStory', title: 'Write the screenplay "Night Harbor" + develop characters', notes: 'characters: Mara, Eli and Warden', start: at(4, 19), end: at(4, 21), allDay: false, layer: 'mine' },
+  { id: 'evAlbum', title: 'Album session: Kingdom Come', notes: 'songs: Rise, Undertow, Glass House, Morning Light', start: at(9, 13), end: at(9, 17), allDay: false, layer: 'google' },
+  { id: 'evSong', title: 'Co-write "Glass House" in D minor, 84 bpm', start: at(2, 15), end: at(2, 17), allDay: false, layer: 'mine' },
+  { id: 'evDentist', title: 'Dentist', start: at(1, 9), end: at(1, 10), allDay: false, layer: 'mine' },
+  { id: 'evRehearsal', title: 'Choir rehearsal', start: at(3, 18), end: at(3, 20), allDay: false, layer: 'worship' },
+];
+const LAB_APPS: Record<string, [string, string]> = {
+  'tela-screenplay': ['tela', 'Script'], 'tela-characters': ['tela', 'Characters'], 'tela-manuscript': ['tela', 'Manuscript'], 'fabula-project': ['fabula', 'Fabula project'],
+  'chora-song': ['chora', 'Song · staff pad'], 'chora-album': ['chora', 'Album'],
+};
+const labLink = (kind: string, n: number): PlanLink => ({ app: LAB_APPS[kind]?.[0] ?? 'tela', kind, id: `lab_${kind}_${n}`, label: LAB_APPS[kind]?.[1] ?? kind, createdAt: Date.now() });
+let opened: PlanLink | null = null;
+function setUpLab(evId: string): string | null {
+  const finds = scout({ events: POSTMAN.filter(e => e.id === evId), state: store.state, now: new Date(), uid: UID });
+  const find = finds.find(f => f.key === `cal:${evId}`);
+  if (!find) return null;
+  const { project, tasks } = planDocsFor(find, UID, store.state);
+  project.links = find.kit.launches.map((l, i) => labLink(l.kind, i));
+  store.putProject(project);
+  tasks.forEach(t => store.putTask(t));
+  return project.id;
+}
+(window as any).__plan.setUp = setUpLab;
+(window as any).__plan.scout = () => scout({ events: POSTMAN, state: store.state, now: new Date(), uid: UID });
+
+function LabApp() {
+  const [focus, setFocus] = useState<{ projectId?: string | null; at: number } | null>(null);
+  const [companion, setCompanion] = useState<string | null>(null);
+  const [open, setOpen] = useState(true);
+  const [, bump] = useState(0);
+  React.useEffect(() => store.subscribe(() => bump(n => n + 1)), []);
+  const chips = calEventsToChips(POSTMAN);
+  const byId = new Map(POSTMAN.map(e => [e.id, e]));
+  const isWork = (c: PlanCalChip) => (c.layer === 'mine' || c.layer === 'google') && !!inferWorkKit({ title: c.title, notes: byId.get(c.id)?.notes });
+  const proj: PlanProject | undefined = companion ? store.state.projects[companion] : undefined;
+  return (
+    <>
+      <PlanWorkspace store={store} firstName="Kenne" searchPeople={searchPeople} calendarChips={chips} chipIsWork={isWork}
+        onCalendarChip={c => { const id = setUpLab(c.id); if (id) { setFocus({ projectId: id, at: Date.now() }); setCompanion(id); } }}
+        onOpenLink={l => { opened = l; (window as any).__plan.opened = l; }} focus={focus} />
+      {proj && !proj.deleted && (
+        <div id="lab-companion">
+          <CompanionCard project={proj} tasks={Object.values(store.state.tasks).filter(t => t.projectId === proj.id && !t.deleted)} app="tela" open={open} setOpen={setOpen}
+            onClose={() => setCompanion(null)} onToggle={async t => store.updateTask(t.id, t.status === 'done' ? { status: 'next', doneAt: null } : { status: 'done', doneAt: Date.now() })}
+            onOpenLink={l => { opened = l; (window as any).__plan.opened = l; }} onOpenPlan={id => setFocus({ projectId: id, at: Date.now() })} />
+        </div>
+      )}
+    </>
+  );
+}
+void opened;
+
 createRoot(document.getElementById('root')!).render(
   <>
-    <PlanWorkspace store={store} firstName="Kenne" searchPeople={searchPeople} />
+    <LabApp />
     <LabPanel />
     <LabTelaBar />
   </>,

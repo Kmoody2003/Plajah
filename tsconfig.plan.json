@@ -19,6 +19,10 @@
     "components/plan/AddToPlanButton.tsx",
     "components/plan/WorkStatusStrip.tsx",
     "components/plan/planClient.ts",
+    "components/plan/PlanCompanion.tsx",
+    "components/plan/PlanScoutHost.tsx",
+    "components/plan/workLauncher.ts",
+    "tests/planIntent.test.ts",
     "routes/plan.ts",
     "labs/plan/main.tsx",
     "tests/plan.test.ts"

@@ -18,7 +18,7 @@
     "test:lexicon-game": "tsx --test tests/lexiconKit.test.ts",
     "typecheck:apex": "node ./node_modules/typescript/bin/tsc -p games/apex/tsconfig.json --noEmit",
     "test:files-transfer": "npx tsx --test tests/transferEngine.test.ts",
-    "test:plan": "npx tsx --test tests/plan.test.ts && tsc -p tsconfig.plan.json",
+    "test:plan": "npx tsx --test tests/plan.test.ts tests/planIntent.test.ts && tsc -p tsconfig.plan.json",
     "test:crossover": "npx tsx --test tests/crossoverCaptions.test.ts tests/crossoverRecipes.test.ts tests/mpeg2Captions.test.ts",
     "test:kith": "tsx --test tests/kithParty.test.ts",
     "test:quest": "tsx --test tests/kithQuest.test.ts",

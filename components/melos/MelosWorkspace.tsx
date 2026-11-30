@@ -62,6 +62,7 @@ import BoardRoom from './BoardRoom';
 const BeatsRoom = React.lazy(() => import('./beats/BeatsRoom'));
 import { coProjectId, listSharedWithMe, type CoProject } from '../../services/coedit/project';
 import type { SharedMasterRef } from './beats/project/useMasterProject';
+import { announceWork } from '../plan/workLauncher';
 const ProjectView = React.lazy(() =>
   import('./beats/project/ProjectView').then((m) => ({ default: m.ProjectView })),
 );
@@ -487,6 +488,7 @@ const MelosWorkspace: React.FC<Props> = ({ currentUser, initialProductionId, ini
   const [productions, setProductions] = useState<MelosProduction[]>([]);
   const [prodId, setProdId] = useState<string>(initialProductionId || '');
   const [room, setRoom] = useState<MelosRoom>(initialRoom || 'pad');
+  useEffect(() => { announceWork('chora', prodId || null); }, [prodId]);   // the Plan companion follows the open production
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
   const [activeArrangementId, setActiveArrangementId] = useState<string | null>(null);
   const [requestedPadMode, setRequestedPadMode] = useState<ChoraPadMode | null>(null);

@@ -1,0 +1,58 @@
+/* Plajah Plan companion panel — floats over Tela, Fabula, Chora, Build, Academia… Plajah design language:
+   #020202 glass, purple→magenta CTA, Outfit labels. Uses platform tokens with fallbacks. */
+.pjc {
+  --c-bg: color-mix(in srgb, var(--bg-color, #020202) 86%, transparent);
+  --c-line: var(--pj-border-strong, rgba(255,255,255,.14));
+  --c-sub: var(--on-surface-variant, rgba(255,255,255,.62));
+  --c-grad: var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055));
+  position: fixed; left: 16px; bottom: 16px; z-index: 60; width: min(340px, calc(100vw - 32px));
+  color: var(--text-primary, #fff); font: 14px/1.45 var(--font-body, "Inter", system-ui, sans-serif);
+  background: var(--c-bg); border: 1px solid var(--c-line); border-radius: 18px;
+  box-shadow: var(--pj-elev-3, 0 10px 28px rgba(0,0,0,.45)); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  animation: pjc-in .28s cubic-bezier(.2,0,0,1);
+}
+.pjc:not(.is-open) { width: auto; max-width: min(340px, calc(100vw - 32px)); }
+@keyframes pjc-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .pjc { animation: none; } }
+.pjc button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.pjc button:focus-visible { outline: none; box-shadow: var(--pj-focus-ring, 0 0 0 2px #020202, 0 0 0 4px #FF8C00); border-radius: 10px; }
+.pjc-pill { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; text-align: left; }
+.pjc-pill-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.pjc-eyebrow { font: 800 10px var(--font-label, "Outfit", system-ui, sans-serif); letter-spacing: .26em; text-transform: uppercase; color: var(--text-secondary, #FF8C00); margin: 0; }
+.pjc-name { font: 700 15px var(--font-display, "Outfit", system-ui, sans-serif); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pjc-next { font-size: 12px; color: var(--c-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pjc-ring { --p: 0%; width: 36px; height: 36px; border-radius: 50%; flex: none; display: grid; place-items: center;
+  background: conic-gradient(#D40055 var(--p), rgba(255,255,255,.1) 0); }
+.pjc-ring > span { width: 28px; height: 28px; border-radius: 50%; background: #020202; display: grid; place-items: center; font: 700 11px var(--font-label, "Outfit", sans-serif); }
+.pjc-body { padding: 0 14px 14px; max-height: min(62vh, 520px); overflow-y: auto; }
+.pjc-bar { height: 4px; border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; }
+.pjc-bar > span { display: block; height: 100%; background: var(--c-grad); transition: width .4s cubic-bezier(.2,0,0,1); }
+.pjc-meta { font-size: 12px; color: var(--c-sub); margin: 8px 0 10px; }
+.pjc-tasks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.pjc-tasks li { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-radius: 10px; }
+.pjc-tasks li:hover { background: rgba(255,255,255,.04); }
+.pjc-tasks li.is-done .pjc-title { color: var(--c-sub); text-decoration: line-through; }
+.pjc-check { display: grid; place-items: center; color: var(--c-sub); flex: none; }
+.pjc-tasks li.is-done .pjc-check { color: var(--pj-success, #06D6A0); }
+.pjc-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pjc-due { font-size: 11px; color: var(--c-sub); flex: none; }
+.pjc-app { font: 700 10px var(--font-label, "Outfit", sans-serif); letter-spacing: .06em; text-transform: uppercase; padding: 2px 6px; border-radius: 6px;
+  background: rgba(208,188,255,.12); color: var(--pj-lilac, #D0BCFF); flex: none; }
+.pjc-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pjc-link { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--c-line) !important; font-size: 12.5px; }
+.pjc-link:hover { background: rgba(255,255,255,.06); }
+.pjc-link.is-here { opacity: .7; }
+.pjc-foot { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.pjc-cta { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 14px; border-radius: 999px;
+  background: var(--c-grad) !important; font-weight: 700; box-shadow: var(--pj-glow-brand, 0 6px 22px rgba(212,0,85,.34)); }
+.pjc-ghost { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--c-line) !important; color: var(--c-sub); }
+@media (max-width: 640px) { .pjc { left: 8px; right: 8px; bottom: calc(72px + env(safe-area-inset-bottom)); width: auto; } }
+
+/* setup toast — "Set up Night Harbor: Tela script, Fabula, characters · Undo" */
+.pjc-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 80; display: flex; align-items: center; gap: 12px;
+  max-width: min(560px, calc(100vw - 24px)); padding: 12px 14px 12px 16px; border-radius: 16px; color: #fff;
+  background: color-mix(in srgb, #020202 88%, transparent); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 10px 28px rgba(0,0,0,.45);
+  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); font: 14px/1.4 var(--font-body, "Inter", system-ui, sans-serif); animation: pjc-in .28s cubic-bezier(.2,0,0,1); }
+.pjc-toast b { font-family: var(--font-display, "Outfit", sans-serif); }
+.pjc-toast button { font: inherit; font-weight: 700; color: #fff; background: none; border: 1px solid rgba(255,255,255,.18); border-radius: 999px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+.pjc-toast button.go { background: linear-gradient(135deg,#6B0099,#D40055); border-color: transparent; }

@@ -288,3 +288,14 @@
 .pl-settings input { accent-color: var(--pl-orange); }
 
 @media (prefers-reduced-motion: reduce) { .pjplan *, .pl-toast, .pl-drawer { transition: none !important; animation: none !important; } }
+
+/* Post Man calendar events on Plan's calendar (read-only) + a project's linked work */
+.pl-cal-ev { display: block; width: 100%; text-align: left; border: 1px dashed var(--pl-line-2); background: transparent; cursor: pointer; padding: 2px 7px; border-radius: 8px;
+  font: 500 11.5px var(--pl-body); color: var(--pl-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px; }
+.pl-cal-ev:hover { background: var(--pl-g2); color: var(--pl-fg); }
+.pl-cal-ev.is-work { border-style: solid; border-color: color-mix(in srgb, var(--pl-magenta) 55%, transparent); color: var(--pl-fg); }
+.pl-cal-ev.is-work > span:first-child { color: var(--pl-magenta); }
+.pl-worklinks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 16px; margin: 0 0 14px; }
+.pl-worklink { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--pl-line-2); background: var(--pl-g1); cursor: pointer; font: 600 13px var(--pl-body); }
+.pl-worklink:hover { background: var(--pl-g3); }
+.pl-worklink-app { font: 800 10px var(--pl-label); letter-spacing: .08em; text-transform: uppercase; padding: 2px 6px; border-radius: 6px; background: var(--pl-grad); color: #fff; }

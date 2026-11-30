@@ -162,6 +162,7 @@ import { coProjectId, listSharedWithMe } from "../../services/coedit/project";
 import { loadSharedDoc } from "../../services/coedit/session";
 import { onBeforeSignOut, scopedKey, whenAuthKnown } from "../../services/userScope";
 import { listCloudProjects } from "../../services/creativeCloud/cloudStore";
+import { announceWork } from "../plan/workLauncher";
 import { adoptCloudListedProductions, studioKey, portableProduction, portableJson, overlayLocalMedia, mergeThreeWay, reconcile as reconcileProd, markPending, clearPending, listPending, getBase, setBase, dropSyncState, withTimeout, fabulaLabeler, deviceOnlyAssets } from "../../services/fabula/fabulaSync";
 // Film Production (Development → Release pipeline) lives as a page inside the editor; lazy so the
 // editor boot doesn't pay for the production suite until the tab is opened.
@@ -686,6 +687,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   const [landingTab, setLandingTab] = useState("productions"); // landing page tabs: productions | film
   const [index, setIndex] = useState([]);
   const [prod, setProd] = useState(null);
+  useEffect(() => { announceWork("fabula", prod?.id ?? null); }, [prod?.id]); // the Plan companion follows the open production
   const [syncGrants, setSyncGrants] = useState(() => new Set()); // "trackId::editId" keys the buyer holds
   const [sceneSel, setSceneSel] = useState(null); // {actId, sceneId}
   const [prodTab, setProdTab] = useState("structure"); // structure | cast | world | design | media

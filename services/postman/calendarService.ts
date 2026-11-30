@@ -37,10 +37,11 @@ import { DAY, HOUR, MIN, addDays, localZone, startOfDay, type Recurrence } from 
 /* ── Types ─────────────────────────────────────────────────────────────────── */
 
 export type CalLayer =
-  | 'mine' | 'releases' | 'events' | 'live' | 'learning' | 'sports' | 'worship' | 'letters' | 'google';
+  | 'mine' | 'plan' | 'releases' | 'events' | 'live' | 'learning' | 'sports' | 'worship' | 'letters' | 'google';
 
 export const CAL_LAYERS: { id: CalLayer; label: string; color: string; hint: string }[] = [
   { id: 'mine',     label: 'My calendar',   color: 'var(--pj-orange)', hint: 'What you wrote down and what you kept.' },
+  { id: 'plan',     label: 'Plan',          color: '#d946ef',          hint: 'Tasks with a date from Plajah Plan — tap one to open it in Plan.' },
   { id: 'releases', label: 'Releases',      color: '#c084fc',          hint: 'Albums, books, films and chapters from people you follow.' },
   { id: 'events',   label: 'Events & tickets', color: '#38bdf8',       hint: 'Tickets you hold, events you RSVP\'d to, club and Backstage events.' },
   { id: 'live',     label: 'Premieres & live', color: '#f43f5e',       hint: 'Premieres and pay-per-view from people you follow.' },

@@ -21,6 +21,9 @@ export interface PlanSource { kind: string; label: string; url?: string; id?: st
 /** Latest stage the linked work reported ("Sent to printer", "Delivered"). See services/plan/signals.ts. */
 export interface PlanProgress { stage: string; label: string; at: number; proofUrl?: string }
 
+/** A real piece of work in another Plajah app that belongs to a project (a Tela script, a Fabula edit, a Chora album). */
+export interface PlanLink { app: string; kind: string; id: string; label: string; /** where to open it: a NAVIGATE target + params */ view?: string; params?: Record<string, string>; createdAt: number }
+
 /** Someone a project is shared with (beyond its Space). */
 export interface PlanMember { uid: string; name: string; role: 'viewer' | 'editor'; photoURL?: string }
 
@@ -37,6 +40,11 @@ export interface PlanProject {
   dueDate: string | null;     // local 'YYYY-MM-DD'
   archived: boolean;
   order: number;
+  /** What started it (a calendar event, a meeting) — `${kind}:${id}` in sourceKey, so it is only set up once. */
+  source?: PlanSource | null;
+  sourceKey?: string | null;
+  /** The work in other apps that belongs to it. */
+  links?: PlanLink[];
   createdAt: number;
   updatedAt: number;
   deleted?: boolean;          // tombstone so other devices learn about deletes
@@ -191,6 +199,25 @@ const uidList = (v: unknown, max = 50) => (Array.isArray(v) ? [...new Set(v.filt
 /** The Space a doc claims, if it is well-formed; otherwise the owner's personal Space. */
 const spaceOf = (raw: any, ownerUid: string) => (parseSpace(raw?.spaceId) ? String(raw.spaceId) : personalSpaceId(ownerUid));
 
+function sanitizeSource(v: any): PlanSource | null {
+  return v && typeof v === 'object'
+    ? { kind: str(v.kind, 40) || 'other', label: str(v.label, 160), ...(typeof v.id === 'string' && v.id ? { id: str(v.id, 200) } : {}), ...(typeof v.url === 'string' && /^(https:\/\/|\/)/.test(v.url) ? { url: str(v.url, 600) } : {}) }
+    : null;
+}
+const KEYISH = /^[A-Za-z0-9_:.-]{1,200}$/;
+function sanitizeLinks(v: unknown, now: number): PlanLink[] {
+  if (!Array.isArray(v)) return [];
+  const out: PlanLink[] = [];
+  for (const l of v.slice(0, 40) as any[]) {
+    if (!l || typeof l !== 'object' || !KEYISH.test(String(l.app)) || !KEYISH.test(String(l.kind)) || !KEYISH.test(String(l.id))) continue;
+    const params: Record<string, string> = {};
+    if (l.params && typeof l.params === 'object') for (const [k, val] of Object.entries(l.params).slice(0, 8)) if (/^[A-Za-z0-9_]{1,40}$/.test(k) && (typeof val === 'string' || typeof val === 'number')) params[k] = String(val).slice(0, 200);
+    if (out.some(x => x.app === l.app && x.id === l.id)) continue;
+    out.push({ app: String(l.app), kind: String(l.kind), id: String(l.id), label: str(l.label, 160) || String(l.kind), ...(typeof l.view === 'string' && /^[A-Z0-9_]{2,40}$/.test(l.view) ? { view: l.view } : {}), ...(Object.keys(params).length ? { params } : {}), createdAt: num(l.createdAt, now) });
+  }
+  return out;
+}
+
 export function sanitizeTask(raw: any, ownerUid: string, now = Date.now()): PlanTask | null {
   if (!raw || typeof raw !== 'object' || !PLAN_ID_RE.test(String(raw.id))) return null;
   const status = pick(raw.status, PLAN_STATUSES, 'next');
@@ -200,9 +227,7 @@ export function sanitizeTask(raw: any, ownerUid: string, now = Date.now()): Plan
   const checklist: PlanCheckItem[] = (Array.isArray(raw.checklist) ? raw.checklist : []).slice(0, 50)
     .map((c: any) => ({ id: PLAN_ID_RE.test(String(c?.id)) ? String(c.id) : newPlanId(), text: str(c?.text, 300), done: c?.done === true }))
     .filter((c: PlanCheckItem) => c.text.trim());
-  const src = raw.source && typeof raw.source === 'object'
-    ? { kind: str(raw.source.kind, 40) || 'other', label: str(raw.source.label, 160), ...(typeof raw.source.id === 'string' && raw.source.id ? { id: str(raw.source.id, 200) } : {}), ...(typeof raw.source.url === 'string' && /^(https:\/\/|\/)/.test(raw.source.url) ? { url: str(raw.source.url, 600) } : {}) }
-    : null;
+  const src = sanitizeSource(raw.source);
   return {
     id: String(raw.id),
     ownerUid,
@@ -250,6 +275,8 @@ export function sanitizeProject(raw: any, ownerUid: string, now = Date.now()): P
     dueDate: ymd(raw.dueDate),
     archived: raw.archived === true,
     order: num(raw.order, now),
+    ...(() => { const src = sanitizeSource(raw.source); return src ? { source: src, sourceKey: src.id ? `${src.kind}:${src.id}` : null } : {}; })(),
+    ...(Array.isArray(raw.links) && raw.links.length ? { links: sanitizeLinks(raw.links, now) } : {}),
     createdAt: num(raw.createdAt, now),
     updatedAt: Math.min(num(raw.updatedAt, now), now + 60_000),
     ...(raw.deleted === true ? { deleted: true } : {}),
