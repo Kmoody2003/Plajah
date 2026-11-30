@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true, "skipLibCheck": true, "incremental": false },
+  "include": ["services/film/*.ts", "components/film/*.tsx", "labs/film-books/main.tsx", "tests/filmBooks.test.ts"]
+}
