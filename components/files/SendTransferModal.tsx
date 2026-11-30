@@ -9,13 +9,14 @@ import {
   Link2,
   Lock,
   Send,
-  Trash2,
   X,
 } from 'lucide-react';
 import { auth } from '../../services/backendService';
 import { formatBytes } from '../../services/drive/client';
 import { createTransfersApi, type SendTransferSummary, type SendStats, type SendAllowance } from '../../services/drive/transfersClient';
 import { formatRate, formatEta } from '../../services/drive/sendEngine';
+import { startSend } from '../../services/drive/activeSends';
+import SendManager from './SendManager';
 import { readStageItemAsFile } from '../../services/files/nativeFileBridges';
 import type { StageMediaItem } from '../../services/files/unifiedVfs';
 
@@ -45,7 +46,8 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
   const [stats, setStats] = useState<SendStats | null>(null);
   const [emailTo, setEmailTo] = useState('');
   const [allowance, setAllowance] = useState<SendAllowance | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const stopRef = useRef<(() => void) | null>(null);
+  const [linkCount, setLinkCount] = useState(0);
   const [createdUrl, setCreatedUrl] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -87,26 +89,33 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
     setError(null);
     setSending(true);
     setStats(null);
-    const ctl = new AbortController();
-    abortRef.current = ctl;
+    let stopped = false;
     try {
       setProgress({ pct: 2, label: 'Preparing local files…' });
       const resolvedFromStage = await Promise.all(pendingStageItems.map(item => readStageItemAsFile(item)));
       const allFiles = [...resolvedFromStage, ...selectedFiles];
       if (allFiles.length === 0) throw new Error('Pick at least one file to send.');
+      const recipients = emailTo.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
 
-      const res = await transfersApi.sendFiles({
-        files: allFiles,
-        title: title.trim() || undefined,
-        message: message.trim() || undefined,
-        days,
-        password: password || undefined,
-        maxDownloads: maxDownloads ? Math.max(1, parseInt(maxDownloads, 10) || 1) : undefined,
-        onProgress: (pct, label) => setProgress({ pct, label }),
-        onStats: setStats,
-        signal: ctl.signal,
-        recipients: emailTo.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean),
-      });
+      // Runs in the background store: it keeps going (and shows under Manage) if this window closes.
+      const job = startSend(
+        { title: title.trim() || (allFiles.length === 1 ? allFiles[0].name : `${allFiles.length} files`), fileCount: allFiles.length, totalBytes: allFiles.reduce((t, f) => t + f.size, 0) },
+        cb => transfersApi.sendFiles({
+          files: allFiles,
+          title: title.trim() || undefined,
+          message: message.trim() || undefined,
+          days,
+          password: password || undefined,
+          maxDownloads: maxDownloads ? Math.max(1, parseInt(maxDownloads, 10) || 1) : undefined,
+          onProgress: (pct, label) => { cb.onProgress(pct, label); setProgress({ pct, label }); },
+          onStats: st => { cb.onStats(st); setStats(st); },
+          onTransferId: cb.onTransferId,
+          signal: cb.signal,
+          recipients,
+        }),
+      );
+      stopRef.current = () => { stopped = true; job.stop(); };
+      const res = await job.done;
 
       setCreatedUrl(res.shareUrl);
       setSelectedFiles([]);
@@ -114,21 +123,12 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
       setEmailTo('');
       refreshHistory();
     } catch (err: any) {
-      setError(ctl.signal.aborted
-        ? 'Send stopped. Pick the same files again to carry on from where it stopped.'
-        : `${err?.message || 'Transfer failed.'} Pick the same files again to carry on from where it stopped.`);
+      setError(stopped
+        ? 'Send stopped. Resume it any time from Manage links: pick the same files and only the rest goes up.'
+        : `${err?.message || 'Transfer failed.'} You can resume it from Manage links.`);
     } finally {
-      abortRef.current = null;
+      stopRef.current = null;
       setSending(false);
-    }
-  };
-
-  const handleRevoke = async (id: string) => {
-    try {
-      await transfersApi.revoke(id);
-      setHistory(h => h.filter(x => x.id !== id));
-    } catch (err: any) {
-      setError(err?.message || 'Could not revoke transfer.');
     }
   };
 
@@ -136,7 +136,7 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[140] bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="w-full max-w-xl rounded-3xl border border-white/15 bg-[#10121b] text-white shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className={`w-full ${tab === 'history' ? 'max-w-3xl' : 'max-w-xl'} rounded-3xl border border-white/15 bg-[#10121b] text-white shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transition-[max-width]`}>
         <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
@@ -161,7 +161,7 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
                 tab === t ? 'border-amber-400 text-amber-300' : 'border-transparent text-white/55 hover:text-white'
               }`}
             >
-              {t === 'new' ? 'New Transfer' : `Sent Links (${history.length})`}
+              {t === 'new' ? 'New Transfer' : `Manage links${linkCount ? ` (${linkCount})` : ''}`}
             </button>
           ))}
         </div>
@@ -369,7 +369,7 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
                 {sending && (
                   <button
                     type="button"
-                    onClick={() => abortRef.current?.abort()}
+                    onClick={() => stopRef.current?.()}
                     className="w-full py-2 rounded-xl border border-white/15 hover:border-white/35 text-white/70 text-xs cursor-pointer"
                   >
                     Stop send
@@ -378,46 +378,7 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
               </form>
             )
           ) : (
-            <div className="space-y-2.5">
-              {loadingHistory ? (
-                <div className="py-8 text-center text-xs text-white/50">Loading active links…</div>
-              ) : history.length === 0 ? (
-                <div className="py-8 text-center text-xs text-white/50">No active Send links yet.</div>
-              ) : (
-                history.map(t => {
-                  const link = `${typeof window !== 'undefined' ? window.location.origin : 'https://plajah.com'}/?view=transfer&id=${encodeURIComponent(t.id)}`;
-                  return (
-                    <div key={t.id} className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold flex items-center gap-1.5">
-                          <span className="truncate">{t.title || t.files[0]?.name || 'Transfer'}</span>
-                          {t.passwordProtected && <Lock size={11} className="text-amber-300 shrink-0" />}
-                        </div>
-                        <div className="text-[10px] text-white/50 font-mono">
-                          {t.files.length} file(s) • {formatBytes(t.totalBytes)} • {t.downloadCount} dl • exp {new Date(t.expiresAt).toLocaleDateString()}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          onClick={() => handleCopy(link, t.id)}
-                          className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] flex items-center gap-1 cursor-pointer"
-                        >
-                          {copiedId === t.id ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
-                          Copy
-                        </button>
-                        <button
-                          onClick={() => handleRevoke(t.id)}
-                          className="p-1.5 rounded-lg hover:bg-red-500/20 text-white/50 hover:text-red-300 cursor-pointer"
-                          title="Revoke and purge"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
+            <SendManager api={transfersApi} onCount={setLinkCount} />
           )}
         </div>
       </div>

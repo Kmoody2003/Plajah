@@ -15,6 +15,7 @@ import {
   deleteObjectServer,
   getUrl,
   headSize,
+  listParts,
   partUrl,
   putUrl,
   type S3Config,
@@ -385,7 +386,7 @@ export async function completeTransfer(
       throw new TransferError('missing_object', `File "${f.name}" has not finished uploading`, 400);
     }
     verifiedTotal += actual;
-    updatedFiles.push({ fileId: f.fileId, name: f.name, mime: f.mime, size: actual, key: f.key, ...(f.disp ? { disp: true } : {}) });
+    updatedFiles.push({ fileId: f.fileId, name: f.name, mime: f.mime, size: actual, key: f.key, mode: f.mode, ...(f.disp ? { disp: true } : {}) });
   }
 
   const readyDoc = {
@@ -506,11 +507,15 @@ export async function listMyTransfers(uid: string, deps: TransferDeps) {
       maxDownloads: r.data.maxDownloads ?? null,
       downloadCount: Number(r.data.downloadCount || 0),
       passwordProtected: Boolean(r.data.passwordProtected),
+      lastDownloadAt: Number(r.data.lastDownloadAt || 0) || null,
+      emailedTo: Array.isArray(r.data.emailedTo) ? r.data.emailedTo : [],
+      recipients: Array.isArray(r.data.recipients) ? r.data.recipients : [],
       files: (r.data.files || []).map((f: Doc) => ({
         fileId: f.fileId,
         name: f.name,
         size: Number(f.size || 0),
         mime: f.mime,
+        mode: f.mode,
       })),
     }));
 }
@@ -534,6 +539,61 @@ export async function revokeTransfer(uid: string, transferId: string, deps: Tran
 
 /** CDN download links last long enough for a big file and a resumed download. */
 const CDN_LINK_MS = 6 * 3600_000;
+/** Previews up to this size are free; bigger ones (films, long recordings) count as a download. */
+export const PREVIEW_FREE_BYTES = 50 * 1024 * 1024;
+
+/** Every file stays listed; only the ones with links get a downloadUrl. A counted single-file
+ *  download returns just that file (what the page asked for). */
+function mergeLinks(all: Doc[], linked: Array<{ fileId: string; downloadUrl: string }>, onlyLinked: boolean) {
+  const byId = new Map(linked.map(l => [l.fileId, l.downloadUrl]));
+  const rows = all.map(f => ({ fileId: f.fileId, name: f.name, size: Number(f.size || 0), mime: f.mime, ...(byId.has(f.fileId) ? { downloadUrl: byId.get(f.fileId) } : {}) }));
+  return onlyLinked ? rows.filter(r => r.downloadUrl) : rows;
+}
+
+/** Owner's own link to a file in their send: preview (inline) or download. Never counted. */
+export async function ownerFileLink(uid: string, transferId: string, fileId: string, mode: 'inline' | 'download', deps: TransferDeps) {
+  if (!ID_RE.test(transferId) || !ID_RE.test(fileId)) throw new TransferError('bad_id', 'Invalid transfer id');
+  const doc = await deps.store.get(`driveTransfers/${transferId}`);
+  if (!doc || doc.ownerUid !== uid) throw new TransferError('forbidden', 'Transfer not found', 404);
+  if (doc.status !== 'ready') throw new TransferError('not_ready', 'This file is still uploading.', 409);
+  const f = (doc.files || []).find((x: Doc) => x.fileId === fileId);
+  if (!f) throw new TransferError('bad_file', 'That file isn’t in this transfer.', 404);
+  const cfg = deps.s3();
+  if (!cfg) throw new TransferError('not_configured', 'Storage unavailable', 503);
+  const now = deps.now();
+  const [link] = buildSignedDownloads(cfg, [f], now, mode === 'inline');
+  return { url: link.downloadUrl, expiresAt: now + 600_000 };
+}
+
+/**
+ * What an unfinished send already has in storage, read from B2 itself (so a resume works after a
+ * reload, a crash or on another computer): finished parts with their ETags, and finished single files.
+ */
+export async function uploadProgress(uid: string, transferId: string, deps: TransferDeps) {
+  if (!ID_RE.test(transferId)) throw new TransferError('bad_id', 'Invalid transfer id');
+  const doc = await deps.store.get(`driveTransfers/${transferId}`);
+  if (!doc || doc.ownerUid !== uid) throw new TransferError('forbidden', 'Transfer not found', 404);
+  if (doc.status !== 'uploading') throw new TransferError('bad_state', 'This send already finished.', 409);
+  const cfg = deps.s3();
+  if (!cfg) throw new TransferError('not_configured', 'Storage unavailable', 503);
+  const files = await Promise.all((doc.files || []).map(async (f: Doc) => {
+    const base = { fileId: f.fileId, name: f.name, size: Number(f.size || 0), mime: f.mime, mode: f.mode as 'single' | 'multipart', partSize: f.partSize, parts: f.parts };
+    if (f.mode === 'multipart' && f.uploadId) {
+      const parts = await listParts(cfg, f.key, f.uploadId, deps.fetch).catch(() => []);
+      const done: Record<number, string> = {};
+      let bytes = 0;
+      for (const p of parts) { done[p.partNumber] = p.etag; bytes += p.size; }
+      return { ...base, done, doneBytes: bytes };
+    }
+    const have = await headSize(cfg, f.key, deps.fetch).catch(() => null);
+    const complete = have !== null && have === Number(f.size);
+    return { ...base, done: complete ? { 1: 'single' } : {}, doneBytes: complete ? Number(f.size) : 0 };
+  }));
+  return {
+    transferId, title: doc.title || '', createdAt: Number(doc.createdAt || 0), expiresAt: Number(doc.expiresAt || 0),
+    totalBytes: Number(doc.totalBytes || 0), doneBytes: files.reduce((t, f) => t + f.doneBytes, 0), files,
+  };
+}
 
 function buildSignedDownloads(cfg: S3Config, files: Doc[], now: number, inline = false, cdn: CdnConfig | null = null, linkUntil = now + CDN_LINK_MS) {
   return files.map(f => ({
@@ -612,8 +672,18 @@ export async function inspectTransferPublic(
   }
   // Download links go out only when a download is counted (or for inline previews), so the
   // allowance and download limit can't be skipped by reading the page's first response.
+  // Previews: one file at a time; anything past PREVIEW_FREE_BYTES (a film, a long recording)
+  // charges the allowance like a download. Without a file id only small files get preview links.
+  if (opts.inline && !opts.countDownload && one && Number(one.size || 0) > PREVIEW_FREE_BYTES) {
+    const u = await readUsage(String(doc.ownerUid), deps);
+    const bytes = Number(one.size || 0);
+    if (!owner.staff && owner.policy.allowanceHard && u.bytes + bytes > owner.policy.monthlyDownloadBytes) {
+      throw new TransferError('allowance_reached', 'This sender’s free monthly allowance is used up, so big previews are paused until it resets.', 402);
+    }
+    await deps.store.set(usagePath(String(doc.ownerUid), now), { uid: doc.ownerUid, month: usageMonth(now), bytes: u.bytes + bytes, emails: u.emails, updatedAt: now });
+  }
   const withLinks = Boolean(opts.countDownload || opts.inline);
-  const shown = one && opts.countDownload ? [one] : files;
+  const shown = one ? [one] : opts.inline && !opts.countDownload ? files.filter(f => Number(f.size || 0) <= PREVIEW_FREE_BYTES) : files;
 
   return {
     id: transferId,
@@ -627,7 +697,7 @@ export async function inspectTransferPublic(
     maxDownloads: doc.maxDownloads ?? null,
     adSupported,
     files: withLinks
-      ? buildSignedDownloads(cfg, shown, now, Boolean(opts.inline), deps.cdn?.() ?? null, Math.min(Number(doc.expiresAt), now + CDN_LINK_MS))
+      ? mergeLinks(files, buildSignedDownloads(cfg, shown, now, Boolean(opts.inline), deps.cdn?.() ?? null, Math.min(Number(doc.expiresAt), now + CDN_LINK_MS)), Boolean(one && opts.countDownload))
       : files.map(f => ({ fileId: f.fileId, name: f.name, size: Number(f.size || 0), mime: f.mime })),
   };
 }

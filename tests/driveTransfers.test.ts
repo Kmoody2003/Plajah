@@ -12,6 +12,9 @@ import {
   revokeTransfer,
   signTransferParts,
   sendAllowance,
+  ownerFileLink,
+  uploadProgress,
+  PREVIEW_FREE_BYTES,
   unlockTransferWithPassword,
   type TransferDeps,
 } from '../services/drive/transfersService';
@@ -278,4 +281,92 @@ test('email: the link is emailed once the upload finishes; bad or too many addre
   assert.equal((await sendAllowance('u_free', mailDeps)).emailsUsed, 2);
   await completeTransfer('u_free', begun.transferId, {}, mailDeps);
   assert.equal(sent.length, 2, 'completing again never re-sends');
+});
+
+test('resume: progress comes from B2 itself (paged ListParts + HEAD for single files)', async () => {
+  const { deps, storedSizes } = makeFakeDeps();
+  const MB = 1024 * 1024;
+  const id = 'tr_resumeAbcdefgh';
+  await deps.store.set(`driveTransfers/${id}`, {
+    id, ownerUid: 'u_glow', status: 'uploading', title: 'Footage', createdAt: deps.now(), expiresAt: deps.now() + 86_400_000, totalBytes: 300 * MB + 5,
+    files: [
+      { fileId: 'f_bigAbcdefgh', name: 'a.mov', mime: 'video/quicktime', size: 300 * MB, key: 'transfers/30d/tr_resumeAbcdefgh/f_bigAbcdefgh', mode: 'multipart', uploadId: 'UP1', partSize: 64 * MB, parts: 5 },
+      { fileId: 'f_smlAbcdefgh', name: 'b.txt', mime: 'text/plain', size: 5, key: 'transfers/30d/tr_resumeAbcdefgh/f_smlAbcdefgh', mode: 'single' },
+    ],
+  });
+  storedSizes.set('transfers/30d/tr_resumeAbcdefgh/f_smlAbcdefgh', 5);
+  const pages: string[] = [
+    '<ListPartsResult><IsTruncated>true</IsTruncated><NextPartNumberMarker>1</NextPartNumberMarker><Part><PartNumber>1</PartNumber><ETag>&quot;e1&quot;</ETag><Size>67108864</Size></Part></ListPartsResult>',
+    '<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>3</PartNumber><ETag>"e3"</ETag><Size>67108864</Size></Part></ListPartsResult>',
+  ];
+  const baseFetch = deps.fetch!;
+  const seen: string[] = [];
+  const pdeps = {
+    ...deps,
+    fetch: (async (input: any, init: any) => {
+      const url = String(input);
+      if ((init?.method || 'GET') === 'GET' && url.includes('uploadId=UP1')) {
+        seen.push(new URL(url).searchParams.get('part-number-marker') || '0');
+        return new Response(pages.shift() || '<ListPartsResult/>', { status: 200 });
+      }
+      return baseFetch(input, init);
+    }) as typeof fetch,
+  };
+  const pr = await uploadProgress('u_glow', id, pdeps);
+  assert.deepEqual(seen, ['0', '1'], 'second page asked from the marker');
+  const big = pr.files.find(f => f.fileId === 'f_bigAbcdefgh')!;
+  assert.deepEqual(big.done, { 1: '"e1"', 3: '"e3"' });
+  assert.equal(big.doneBytes, 2 * 64 * MB);
+  assert.deepEqual(pr.files.find(f => f.fileId === 'f_smlAbcdefgh')!.done, { 1: 'single' });
+  assert.equal(pr.doneBytes, 2 * 64 * MB + 5);
+  await assert.rejects(() => uploadProgress('u_free', id, pdeps), (e: any) => e.status === 404, 'only the owner');
+});
+
+test('manager: owner preview/download links are not counted; list shows who it was emailed to', async () => {
+  const { deps, storedSizes } = makeFakeDeps();
+  const begun = await readySend(deps, storedSizes, 'u_free', [{ name: 'clip.mp4', size: 3_000_000 }]);
+  const inline = await ownerFileLink('u_free', begun.transferId, begun.files[0].fileId, 'inline', deps);
+  assert.ok(inline.url.includes('inline'));
+  const dl = await ownerFileLink('u_free', begun.transferId, begun.files[0].fileId, 'download', deps);
+  assert.ok(dl.url.includes('attachment'));
+  await assert.rejects(() => ownerFileLink('u_glow', begun.transferId, begun.files[0].fileId, 'inline', deps), (e: any) => e.status === 404);
+  assert.equal((await sendAllowance('u_free', deps)).usedBytes, 0);
+  const pub = await inspectTransferPublic(begun.transferId, {}, deps);
+  assert.equal(pub.downloadCount, 0);
+});
+
+test('previews: small files free, big previews charge the allowance, no-file previews only list small files', async () => {
+  const { deps } = makeFakeDeps();
+  const id = 'tr_previewAbcdefgh';
+  const big = PREVIEW_FREE_BYTES + 1;
+  await deps.store.set(`driveTransfers/${id}`, {
+    id, ownerUid: 'u_free', status: 'ready', expiresAt: deps.now() + 86_400_000, totalBytes: big + 10, downloadCount: 0,
+    files: [
+      { fileId: 'f_filmAbcdefgh', name: 'film.mp4', mime: 'video/mp4', size: big, key: 'transfers/7d/tr_previewAbcdefgh/f_filmAbcdefgh', disp: true },
+      { fileId: 'f_noteAbcdefgh', name: 'note.txt', mime: 'text/plain', size: 10, key: 'transfers/7d/tr_previewAbcdefgh/f_noteAbcdefgh', disp: true },
+    ],
+  });
+  const embed = await inspectTransferPublic(id, { inline: true }, deps);
+  assert.equal(embed.files.length, 2, 'every file stays listed');
+  assert.equal(embed.files.find(f => f.fileId === 'f_filmAbcdefgh')!.downloadUrl, undefined, 'no link for the big file without asking for it');
+  assert.ok(embed.files.find(f => f.fileId === 'f_noteAbcdefgh')!.downloadUrl);
+
+  await inspectTransferPublic(id, { inline: true, fileId: 'f_noteAbcdefgh' }, deps);
+  assert.equal((await sendAllowance('u_free', deps)).usedBytes, 0, 'small preview is free');
+  const film = await inspectTransferPublic(id, { inline: true, fileId: 'f_filmAbcdefgh' }, deps);
+  assert.ok(film.files.find(f => f.fileId === 'f_filmAbcdefgh')!.downloadUrl);
+  assert.equal((await sendAllowance('u_free', deps)).usedBytes, big, 'playing a big file counts');
+  assert.equal(film.downloadCount, 0, 'a preview is not a download');
+});
+
+test('list: rows carry emailedTo, last download and file mode for the manager', async () => {
+  const { deps, storedSizes } = makeFakeDeps();
+  const mailDeps = { ...deps, mailer: { send: async () => true, sender: async () => ({ name: 'K' }) } };
+  const begun = await readySend(mailDeps, storedSizes, 'u_free', [{ name: 'a.mp4', size: 1000 }], { recipients: ['x@example.com'] });
+  await inspectTransferPublic(begun.transferId, { countDownload: true }, deps);
+  const rows = await listMyTransfers('u_free', deps);
+  const row = rows.find(r => r.id === begun.transferId)!;
+  assert.deepEqual(row.emailedTo, ['x@example.com']);
+  assert.ok(row.lastDownloadAt);
+  assert.equal(row.files[0].mode, 'single');
 });

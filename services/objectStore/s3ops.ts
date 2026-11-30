@@ -69,3 +69,25 @@ export async function headSize(cfg: S3Config, key: string, f: Fetch = fetch): Pr
 export async function deleteObjectServer(cfg: S3Config, key: string, f: Fetch = fetch): Promise<void> {
   await f(signed(cfg, 'DELETE', key, 120), { method: 'DELETE' }).catch(() => {});
 }
+
+/** Parts B2 already holds for an unfinished multipart upload (pages through 1000 at a time). */
+export async function listParts(cfg: S3Config, key: string, uploadId: string, f: Fetch = fetch): Promise<Array<{ partNumber: number; etag: string; size: number }>> {
+  const out: Array<{ partNumber: number; etag: string; size: number }> = [];
+  let marker = 0;
+  for (let page = 0; page < 20; page++) {
+    const q: Record<string, string> = { uploadId, 'max-parts': '1000', ...(marker ? { 'part-number-marker': String(marker) } : {}) };
+    const res = await f(signed(cfg, 'GET', key, 120, q), { method: 'GET' });
+    const body = await res.text();
+    if (res.status === 404) return out;
+    if (!res.ok) throw new Error(`list parts ${res.status}: ${body.slice(0, 200)}`);
+    for (const m of body.matchAll(/<Part>([\s\S]*?)<\/Part>/g)) {
+      const n = Number(xmlTag(m[1], 'PartNumber'));
+      const etag = (xmlTag(m[1], 'ETag') || '').replace(/&quot;/g, '"');
+      if (n > 0 && etag) out.push({ partNumber: n, etag, size: Number(xmlTag(m[1], 'Size') || 0) });
+    }
+    if (xmlTag(body, 'IsTruncated') !== 'true') break;
+    marker = Number(xmlTag(body, 'NextPartNumberMarker') || 0);
+    if (!marker) break;
+  }
+  return out;
+}

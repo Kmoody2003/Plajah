@@ -2,10 +2,11 @@
 // Plajah Drive "Send" links (?view=transfer&id=... or /transfer/:id).
 
 import React, { useEffect, useState } from 'react';
-import { Download, FileText, Lock, ShieldCheck, Clock, AlertTriangle } from 'lucide-react';
+import { Download, FileText, Lock, ShieldCheck, Clock, AlertTriangle, Eye, Play } from 'lucide-react';
 import { createTransfersApi, type PublicTransferInfo } from '../../services/drive/transfersClient';
 import { formatBytes } from '../../services/drive/client';
 import NetworkAdSlot from '../ads/NetworkAdSlot';
+import { TransferPreviewModal, canPreview, previewKind } from './TransferFilePreview';
 import { useNetworkAds } from '../../services/ads/useNetworkAds';
 import { railUnitFor } from '../../services/ads/networkAds';
 
@@ -39,6 +40,7 @@ export const PublicTransferPage: React.FC<{ transferId: string }> = ({ transferI
   const [loading, setLoading] = useState(true);
   const [unlocking, setUnlocking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -173,6 +175,16 @@ export const PublicTransferPage: React.FC<{ transferId: string }> = ({ transferI
                         <div className="text-[11px] text-white/50 font-mono">{formatBytes(f.size)}</div>
                       </div>
                     </div>
+                    {canPreview(f.name, f.mime) && (
+                      <button
+                        onClick={() => setPreviewId(f.fileId)}
+                        className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs flex items-center gap-1.5 shrink-0 cursor-pointer"
+                      >
+                        {previewKind(f.name, f.mime) === 'video' || previewKind(f.name, f.mime) === 'audio'
+                          ? <><Play size={13} /> Play</>
+                          : <><Eye size={13} /> Preview</>}
+                      </button>
+                    )}
                     <button
                       onClick={() => handleDownload(f.fileId)}
                       className="px-3 py-1.5 rounded-xl bg-amber-500 text-black font-semibold text-xs hover:bg-amber-400 flex items-center gap-1.5 shrink-0 cursor-pointer"
@@ -187,6 +199,21 @@ export const PublicTransferPage: React.FC<{ transferId: string }> = ({ transferI
         )}
 
         {!loading && info?.adSupported && !info.locked && <DownloadPageAd />}
+
+        {previewId && info && !info.locked && (
+          <TransferPreviewModal
+            files={info.files.filter(f => canPreview(f.name, f.mime))}
+            startId={previewId}
+            getUrl={async f => {
+              const r = await publicApi.inspectPublic(transferId, { token: unlockToken, inline: true, fileId: f.fileId });
+              const u = r.files.find(x => x.fileId === f.fileId)?.downloadUrl;
+              if (!u) throw new Error('Preview unavailable.');
+              return u;
+            }}
+            onDownload={f => handleDownload(f.fileId)}
+            onClose={() => setPreviewId(null)}
+          />
+        )}
 
         <div className="pt-2 border-t border-white/10 flex items-center justify-between text-xs text-white/45">
           <span>Powered by Plajah Drive</span>

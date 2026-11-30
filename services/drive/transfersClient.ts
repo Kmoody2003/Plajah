@@ -3,7 +3,7 @@
 import { formatBytes } from './client';
 import {
   runSend, defaultConcurrency, loadResume, saveResume, fileSig, formatRate, formatEta, SendAbortError,
-  type SendStats, type SignedPart,
+  type SendStats, type SignedPart, type SendPlanFile, type ResumeRecord,
 } from './sendEngine';
 
 export type { SendStats } from './sendEngine';
@@ -53,7 +53,22 @@ export interface SendTransferSummary {
   maxDownloads: number | null;
   downloadCount: number;
   passwordProtected: boolean;
-  files: Array<{ fileId: string; name: string; size: number; mime: string }>;
+  lastDownloadAt?: number | null;
+  /** Addresses the link was emailed to (and the ones asked for). */
+  emailedTo?: string[];
+  recipients?: string[];
+  files: Array<{ fileId: string; name: string; size: number; mime: string; mode?: 'single' | 'multipart' }>;
+}
+
+/** What an unfinished send already has in storage (read from B2), for Resume. */
+export interface SendProgress {
+  transferId: string;
+  title: string;
+  createdAt: number;
+  expiresAt: number;
+  totalBytes: number;
+  doneBytes: number;
+  files: Array<SendPlanFile & { name: string; mime: string; done: Record<number, string>; doneBytes: number }>;
 }
 
 export interface PublicTransferInfo {
@@ -102,7 +117,98 @@ export function createTransfersApi(getToken: () => Promise<string | null>, baseU
     return data as T;
   }
 
+  type RunCallbacks = {
+    onProgress?: (pct: number, label: string) => void;
+    onStats?: (s: SendStats) => void;
+    signal?: AbortSignal;
+    concurrency?: number;
+  };
+
+  /** Upload what's left of a send record with the parallel engine; resolves with the ETags to complete. */
+  function runRecord(r: ResumeRecord, bodies: Blob[], presigned: Record<string, SignedPart>, cb: RunCallbacks, persist: () => void) {
+    const totalAll = Math.max(1, r.files.reduce((t, f) => t + f.size, 0));
+    return runSend({
+      files: r.files,
+      bodies,
+      done: r.done,
+      presigned,
+      signal: cb.signal,
+      concurrency: cb.concurrency ?? defaultConcurrency(typeof navigator !== 'undefined' ? navigator as any : undefined),
+      onPartDone: (fileId, n, etag) => { (r.done[fileId] ||= {})[n] = etag; persist(); },
+      onStats: s => {
+        cb.onStats?.(s);
+        const pct = 5 + Math.round((s.sentBytes / totalAll) * 90);
+        const label = s.waitingForNetwork
+          ? 'Waiting for the connection to come back…'
+          : `Sending ${formatBytes(s.sentBytes)} of ${formatBytes(s.totalBytes)} · ${formatRate(s.bytesPerSec)} · ${formatEta(s.etaSec)}`;
+        cb.onProgress?.(Math.min(95, pct), label);
+      },
+    }, {
+      put: xhrPut,
+      sign: async (fileId, partNumbers) => (await call<{ urls: SignedPart[] }>(
+        `/${encodeURIComponent(r.transferId)}/parts`,
+        { method: 'POST', body: JSON.stringify({ fileId, partNumbers }) },
+        true,
+      )).urls.map(u => ({ ...u, headers: u.headers ? safeHeaders(u.headers) : undefined })),
+      isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
+      waitOnline: sig2 => new Promise<void>((resolve, reject) => {
+        if (typeof window === 'undefined') return resolve();
+        const on = () => { cleanup(); resolve(); };
+        const ab = () => { cleanup(); reject(new SendAbortError()); };
+        const cleanup = () => { window.removeEventListener('online', on); sig2.removeEventListener('abort', ab); };
+        window.addEventListener('online', on);
+        sig2.addEventListener('abort', ab, { once: true });
+      }),
+    });
+  }
+
+  const shareUrlFor = (transferId: string) =>
+    `${typeof window !== 'undefined' ? window.location.origin : 'https://plajah.com'}/?view=transfer&id=${encodeURIComponent(transferId)}`;
+
   const api = {
+    /** What an unfinished send already has in storage. */
+    progress(transferId: string): Promise<SendProgress> {
+      return call(`/${encodeURIComponent(transferId)}/progress`, {}, true);
+    },
+
+    /** Owner's own preview (inline) or download link for a file in their send. Not counted. */
+    fileLink(transferId: string, fileId: string, mode: 'inline' | 'download' = 'inline'): Promise<{ url: string; expiresAt: number }> {
+      return call(`/${encodeURIComponent(transferId)}/files/${encodeURIComponent(fileId)}/link?mode=${mode}`, {}, true);
+    },
+
+    /**
+     * Finish a send that stopped (reload, crash, closed laptop, another computer): the person picks
+     * the same files again; parts B2 already has are skipped, the rest go up, then the link is made.
+     */
+    async resume(transferId: string, picked: File[], cb: RunCallbacks = {}): Promise<{ transferId: string; shareUrl: string; expiresAt: number; skippedBytes: number }> {
+      cb.onProgress?.(2, 'Checking what already arrived…');
+      const prog = await api.progress(transferId);
+      // Match each file in the send to a picked file with the same name and size.
+      const pool = [...picked];
+      const bodies: File[] = [];
+      const missing: string[] = [];
+      for (const f of prog.files) {
+        const i = pool.findIndex(p => p.name === f.name && p.size === f.size);
+        if (i < 0) { if (Object.keys(f.done).length < (f.mode === 'single' ? 1 : (f.parts || 1))) missing.push(f.name); bodies.push(new File([], f.name)); continue; }
+        bodies.push(pool.splice(i, 1)[0]);
+      }
+      if (missing.length) throw new Error(`Pick these files too (same name and size): ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? '…' : ''}`);
+      const store = typeof localStorage !== 'undefined' ? localStorage : null;
+      const r: ResumeRecord = {
+        transferId, shareExpiresAt: prog.expiresAt, savedAt: Date.now(), sig: bodies.map(fileSig), optsKey: `resume:${transferId}`,
+        files: prog.files.map(f => ({ fileId: f.fileId, size: f.size, mode: f.mode, partSize: f.partSize, parts: f.parts })),
+        done: Object.fromEntries(prog.files.map(f => [f.fileId, { ...f.done }])),
+      };
+      let lastSave = 0;
+      const persist = () => { const t = Date.now(); if (t - lastSave > 2000) { lastSave = t; saveResume(store, { ...r, savedAt: t }); } };
+      const multiparts = await runRecord(r, bodies, {}, cb, persist);
+      cb.onProgress?.(97, 'Finishing the link…');
+      await call(`/${encodeURIComponent(transferId)}/complete`, { method: 'POST', body: JSON.stringify({ multiparts }) }, true);
+      saveResume(store, null);
+      cb.onProgress?.(100, 'Link ready');
+      return { transferId, shareUrl: shareUrlFor(transferId), expiresAt: prog.expiresAt, skippedBytes: prog.doneBytes };
+    },
+
     listMine(): Promise<{ transfers: SendTransferSummary[]; allowance?: SendAllowance }> {
       return call('/', {}, true);
     },
@@ -125,6 +231,8 @@ export function createTransfersApi(getToken: () => Promise<string | null>, baseU
       concurrency?: number;
       /** Email the link to these addresses when the upload finishes. */
       recipients?: string[];
+      /** Called once the server has made the transfer (so the manager can tie this upload to it). */
+      onTransferId?: (id: string) => void;
     }): Promise<{ transferId: string; shareUrl: string; expiresAt: number; resumed: boolean }> {
       const { files, title, message, days = 7, password, maxDownloads, onProgress, onStats, signal, recipients } = opts;
       if (!files.length) throw new Error('Select at least one file to send.');
@@ -162,7 +270,7 @@ export function createTransfersApi(getToken: () => Promise<string | null>, baseU
         onProgress?.(3, 'Picking up where the send stopped…');
       }
       const r = rec;
-      const totalAll = Math.max(1, files.reduce((t, f) => t + f.size, 0));
+      opts.onTransferId?.(r.transferId);
 
       // Remember finished parts, at most every 2 s (and always on a stop).
       let lastSave = 0;
@@ -173,39 +281,7 @@ export function createTransfersApi(getToken: () => Promise<string | null>, baseU
 
       let multiparts: Record<string, Array<{ partNumber: number; etag: string }>>;
       try {
-        multiparts = await runSend({
-          files: r.files,
-          bodies: files,
-          done: r.done,
-          presigned,
-          signal,
-          concurrency: opts.concurrency ?? defaultConcurrency(typeof navigator !== 'undefined' ? navigator as any : undefined),
-          onPartDone: (fileId, n, etag) => { (r.done[fileId] ||= {})[n] = etag; persist(); },
-          onStats: s => {
-            onStats?.(s);
-            const pct = 5 + Math.round((s.sentBytes / totalAll) * 90);
-            const label = s.waitingForNetwork
-              ? 'Waiting for the connection to come back…'
-              : `Sending ${formatBytes(s.sentBytes)} of ${formatBytes(s.totalBytes)} · ${formatRate(s.bytesPerSec)} · ${formatEta(s.etaSec)}`;
-            onProgress?.(Math.min(95, pct), label);
-          },
-        }, {
-          put: xhrPut,
-          sign: async (fileId, partNumbers) => (await call<{ urls: SignedPart[] }>(
-            `/${encodeURIComponent(r.transferId)}/parts`,
-            { method: 'POST', body: JSON.stringify({ fileId, partNumbers }) },
-            true,
-          )).urls.map(u => ({ ...u, headers: u.headers ? safeHeaders(u.headers) : undefined })),
-          isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
-          waitOnline: sig2 => new Promise<void>((resolve, reject) => {
-            if (typeof window === 'undefined') return resolve();
-            const on = () => { cleanup(); resolve(); };
-            const ab = () => { cleanup(); reject(new SendAbortError()); };
-            const cleanup = () => { window.removeEventListener('online', on); sig2.removeEventListener('abort', ab); };
-            window.addEventListener('online', on);
-            sig2.addEventListener('abort', ab, { once: true });
-          }),
-        });
+        multiparts = await runRecord(r, files, presigned, { onProgress, onStats, signal, concurrency: opts.concurrency }, persist);
       } catch (e: any) {
         persist(true);
         // A resumed send the server no longer knows (finished, revoked, expired) starts over.

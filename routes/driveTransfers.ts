@@ -13,6 +13,8 @@ import {
   completeTransfer,
   inspectTransferPublic,
   listMyTransfers,
+  ownerFileLink,
+  uploadProgress,
   sendAllowance,
   revokeTransfer,
   signTransferParts,
@@ -113,6 +115,29 @@ export function createDriveTransfersRouter(deps: DriveTransferRouteDeps = live) 
       if (!uid) return;
       const out = await beginTransfer(uid, req.body || {}, deps);
       res.json(out);
+    } catch (e) {
+      handleErr(res, e);
+    }
+  });
+
+  // Owner: what an unfinished send already has in storage (for Resume)
+  r.get('/:id/progress', async (req, res) => {
+    try {
+      const uid = await requireAuth(req, res);
+      if (!uid) return;
+      res.json(await uploadProgress(uid, String(req.params.id), deps));
+    } catch (e) {
+      handleErr(res, e);
+    }
+  });
+
+  // Owner: preview or download a file in their own send (not counted)
+  r.get('/:id/files/:fileId/link', async (req, res) => {
+    try {
+      const uid = await requireAuth(req, res);
+      if (!uid) return;
+      const mode = req.query.mode === 'download' ? 'download' : 'inline';
+      res.json(await ownerFileLink(uid, String(req.params.id), String(req.params.fileId), mode, deps));
     } catch (e) {
       handleErr(res, e);
     }
