@@ -10,6 +10,13 @@
 //   PATCH  /items/:id               { org?, name?, parentId? }             → rename / move
 //   POST   /items/:id/trash | /restore | DELETE /items/:id (forever, trash only)
 //   GET    /items/:id/download?org=&inline=1                               → signed link (10 min)
+//   GET    /items?view=recent|starred|search|assets&q=&tag=&status=&type=&brandKit=1&expiring=1  → flat list + all tags
+//   PATCH  /items/:id               { tags?, description?, status?, rights?, brandKit? } → asset fields (Content HQ vocabulary)
+//   POST   /items/:id/star          { org?, on }
+//   GET    /items/:id/shares?org=   POST /items/:id/shares { org?, type: user|link, emails?, expiresAt?, password?, allowDownload?, message? }
+//   DELETE /shares/:shareId?org=
+//   GET    /shared                  GET /shared/:shareId/items?parent=   GET /shared/:shareId/files/:fileId/download?inline=1
+//   GET    /public/:token?parent=   GET /public/:token/files/:fileId/download?inline=1   (no sign-in; x-share-password header)
 // scope = { kind: 'u' } (personal Drive) | { kind: 'o', orgId, departmentId? } (org pool)
 //
 // Mounted in server.ts at /api/drive; OFF until DRIVE_ENABLED=1 (503 drive_off):
@@ -21,22 +28,29 @@
 
 import { Router, type Request, type Response } from 'express';
 import { randomBytes } from 'node:crypto';
-import { verifyIdTokenDetailed, fsGet, fsSet, fsQuery, fsDelete } from '../services/firebaseAdminRest';
+import { verifyIdTokenDetailed, fsGet, fsSet, fsQuery, fsDelete, hashPassword, verifyPassword } from '../services/firebaseAdminRest';
+import { lookupUidByEmail, sendViaResend } from '../services/notify/emailNotifyServer';
+import { renderEmail, escapeHtml } from '../services/notify/emailNotifyCore';
 import { objectStoreConfigFromEnv } from './objectStore';
 import {
   abortUpload, beginUpload, completeUpload, DriveError, signParts, usageSummary, type Scope, type UploadDeps, type OrgAccess,
 } from '../services/drive/uploads';
 import type { DrivePlan } from '../services/drive/plans';
 import {
-  createFolder, deleteForever, downloadLink, listFolder, restoreItem, trashItem, updateItem, type LibraryDeps,
+  createFolder, deleteForever, downloadLink, listFolder, restoreItem, trashItem, updateItem, starItem, listView,
+  createShare, listShares, revokeShare, sharedWithMe, listSharedWithMe, sharedDownload, openLink, linkDownload,
+  type ShareDeps, type DriveView,
 } from '../services/drive/library';
 
-export interface DriveRouteDeps extends LibraryDeps {
+export interface DriveRouteDeps extends ShareDeps {
   callerUid: (req: Request) => Promise<string | null>;
+  /** The caller's verified sign-in address (lower-cased), for shares sent to an email before they had an account. */
+  callerEmail?: (req: Request) => Promise<string | undefined>;
   enabled: () => boolean;
 }
 
 const newId = () => randomBytes(12).toString('base64url');
+const APP_URL = (process.env.APP_URL || 'https://plajah.com').replace(/\/+$/, '');
 
 /** Plajah+ tier → Drive plan. New tiers (All Access, Studio Max, team plans) map here when they exist. */
 const TIER_PLAN: Record<number, DrivePlan> = { 1: 'spark', 2: 'glow', 3: 'nova' };
@@ -73,7 +87,30 @@ const live: DriveRouteDeps = {
   callerUid: async req => {
     const h = req.headers.authorization;
     const t = h?.startsWith('Bearer ') ? await verifyIdTokenDetailed(h.slice(7)) : null;
+    if (t?.email && t.emailVerified) (req as any).driveEmail = t.email.toLowerCase();
     return t && !t.isAnonymous ? t.uid : null;
+  },
+  callerEmail: async req => (req as any).driveEmail,
+  uidForEmail: lookupUidByEmail,
+  hashPassword,
+  verifyPassword,
+  newSecret: () => randomBytes(24).toString('base64url'),
+  notify: async (to, info) => {
+    if (!process.env.RESEND_API_KEY) return;
+    const u = await fsGet(`users/${info.fromUid}`).catch(() => null);
+    const name = String(u?.displayName || u?.name || u?.username || 'Someone on Plajah').slice(0, 80);
+    const what = info.itemKind === 'folder' ? `the folder “${info.itemName}”` : `“${info.itemName}”`;
+    await sendViaResend(to.email, renderEmail({
+      subject: `${name} shared ${info.itemKind === 'folder' ? 'a folder' : 'a file'} with you`,
+      heading: `${name} shared ${what} with you`,
+      lines: [
+        info.message ? `“${info.message}”` : '',
+        to.uid ? 'Open Plajah Files, then Plajah Drive → Shared with me.' : 'Sign up on Plajah with this email address to open it.',
+      ],
+      ctaLabel: 'Open in Plajah',
+      ctaUrl: `${APP_URL}/?drive=shared`,
+      footerNote: `You got this because ${escapeHtml(name)} shared something with you in Plajah Drive.`,
+    }));
   },
   enabled: () => process.env.DRIVE_ENABLED === '1',
   store: { get: fsGet, set: fsSet },
@@ -101,14 +138,6 @@ function parseScope(s: any): Scope | null {
 export function createDriveRouter(deps: DriveRouteDeps = live) {
   const router = Router();
 
-  router.use(async (req: Request, res: Response, next) => {
-    if (!deps.enabled()) return res.status(503).json({ error: 'Drive isn’t open yet.', code: 'drive_off' });
-    const uid = await deps.callerUid(req).catch(() => null);
-    if (!uid) return res.status(401).json({ error: 'Sign in to use Drive.' });
-    (req as any).uid = uid;
-    next();
-  });
-
   const handle = (fn: (req: Request) => Promise<unknown>) => async (req: Request, res: Response) => {
     try { res.json(await fn(req)); }
     catch (e: any) {
@@ -117,6 +146,23 @@ export function createDriveRouter(deps: DriveRouteDeps = live) {
       res.status(502).json({ error: 'Storage is having trouble. Please try again.', code: 'storage_error' });
     }
   };
+
+  // Share links open without signing in. The token is the secret; a passworded link sends the
+  // password in a header so it never sits in a URL or a log.
+  const sharePw = (req: Request) => { const v = req.headers['x-share-password']; return typeof v === 'string' && v ? v.slice(0, 200) : undefined; };
+  const parentQ = (req: Request) => (typeof req.query.parent === 'string' && req.query.parent ? req.query.parent : null);
+  const open = (req: Request, res: Response, next: () => void) => (deps.enabled() ? next() : res.status(503).json({ error: 'Drive isn’t open yet.', code: 'drive_off' }));
+  router.get('/public/:token', open, handle(async req => openLink(String(req.params.token), sharePw(req), parentQ(req), deps)));
+  router.get('/public/:token/files/:fileId/download', open,
+    handle(async req => linkDownload(String(req.params.token), sharePw(req), String(req.params.fileId), req.query.inline === '1', deps)));
+
+  router.use(async (req: Request, res: Response, next) => {
+    if (!deps.enabled()) return res.status(503).json({ error: 'Drive isn’t open yet.', code: 'drive_off' });
+    const uid = await deps.callerUid(req).catch(() => null);
+    if (!uid) return res.status(401).json({ error: 'Sign in to use Drive.' });
+    (req as any).uid = uid;
+    next();
+  });
 
   router.post('/uploads', handle(async req => {
     const b = req.body || {};
@@ -139,7 +185,15 @@ export function createDriveRouter(deps: DriveRouteDeps = live) {
   const orgScope = (v: unknown): Scope => (typeof v === 'string' && v ? { kind: 'o', orgId: v } : { kind: 'u' });
   const id = (req: Request) => String(req.params.id);
 
+  const VIEWS: DriveView[] = ['recent', 'starred', 'search', 'assets'];
   router.get('/items', handle(async req => {
+    const view = String(req.query.view ?? '') as DriveView;
+    if (VIEWS.includes(view)) {
+      const s = (k: string) => (typeof req.query[k] === 'string' ? String(req.query[k]) : undefined);
+      return listView((req as any).uid, orgScope(req.query.org), {
+        view, q: s('q'), tag: s('tag'), status: s('status'), type: s('type'), brandKit: req.query.brandKit === '1', rightsExpiring: req.query.expiring === '1',
+      }, deps);
+    }
     const parent = typeof req.query.parent === 'string' && req.query.parent ? req.query.parent : null;
     return listFolder((req as any).uid, orgScope(req.query.org), parent, { trash: req.query.trash === '1' }, deps);
   }));
@@ -151,10 +205,26 @@ export function createDriveRouter(deps: DriveRouteDeps = live) {
 
   router.patch('/items/:id', handle(async req => {
     const b = req.body || {};
-    return { item: await updateItem((req as any).uid, orgScope(b.org), id(req), {
-      ...(b.name !== undefined ? { name: b.name } : {}), ...(b.parentId !== undefined ? { parentId: b.parentId } : {}),
+    const patch: Record<string, unknown> = {};
+    for (const k of ['name', 'parentId', 'tags', 'description', 'status', 'rights', 'brandKit']) if (b[k] !== undefined) patch[k] = b[k];
+    return { item: await updateItem((req as any).uid, orgScope(b.org), id(req), patch, deps) };
+  }));
+
+  router.post('/items/:id/star', handle(async req => ({ item: await starItem((req as any).uid, orgScope(req.body?.org), id(req), req.body?.on !== false, deps) })));
+  router.get('/items/:id/shares', handle(async req => ({ shares: await listShares((req as any).uid, orgScope(req.query.org), id(req), deps) })));
+  router.post('/items/:id/shares', handle(async req => {
+    const b = req.body || {};
+    return { shares: await createShare((req as any).uid, orgScope(b.org), id(req), {
+      type: b.type, emails: b.emails, expiresAt: b.expiresAt, password: b.password, allowDownload: b.allowDownload, message: b.message,
     }, deps) };
   }));
+  router.delete('/shares/:shareId', handle(async req => revokeShare((req as any).uid, orgScope(req.query.org), String(req.params.shareId), deps)));
+
+  const email = async (req: Request) => (deps.callerEmail ? deps.callerEmail(req).catch(() => undefined) : undefined);
+  router.get('/shared', handle(async req => ({ shares: await sharedWithMe((req as any).uid, await email(req), deps) })));
+  router.get('/shared/:shareId/items', handle(async req => listSharedWithMe((req as any).uid, await email(req), String(req.params.shareId), parentQ(req), deps)));
+  router.get('/shared/:shareId/files/:fileId/download', handle(async req =>
+    sharedDownload((req as any).uid, await email(req), String(req.params.shareId), String(req.params.fileId), req.query.inline === '1', deps)));
 
   router.post('/items/:id/trash', handle(async req => trashItem((req as any).uid, orgScope(req.body?.org), id(req), deps)));
   router.post('/items/:id/restore', handle(async req => restoreItem((req as any).uid, orgScope(req.body?.org), id(req), deps)));

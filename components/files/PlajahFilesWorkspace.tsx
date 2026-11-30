@@ -1347,6 +1347,7 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
               <PlajahDrive
                 api={driveApi}
                 orgs={orgs}
+                initialPlace={new URLSearchParams(window.location.search).get('drive') === 'shared' ? 'shared' : undefined}
                 onAddStorage={() => {
                   setEditingConnector(null);
                   setConnectorModalOpen(true);

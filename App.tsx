@@ -1170,6 +1170,8 @@ const App: React.FC = () => {
   // sessionStorage 'plajah:pending-files-target'; Files opens there.
   useEffect(() => {
     const h = () => setView('PLAJAH_DRIVE');
+    // A Drive share email links to ?drive=shared: open Files on "Shared with me".
+    if (new URLSearchParams(window.location.search).get('drive') === 'shared') h();
     window.addEventListener('plajah:openFiles', h);
     return () => window.removeEventListener('plajah:openFiles', h);
   }, [setView]);

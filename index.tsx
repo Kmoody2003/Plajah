@@ -59,6 +59,9 @@ const searchParams = new URLSearchParams(window.location.search);
 const publicTransferId =
   transferMatch?.[1] ||
   (searchParams.get('view') === 'transfer' ? searchParams.get('id') || '' : '');
+// Plajah Drive share link /d/:token — account-free, no platform shell.
+const DriveSharePage = React.lazy(() => import('./components/drive/DriveSharePage'));
+const driveShareMatch = window.location.pathname.match(/^\/d\/([A-Za-z0-9_-]{16,64})\/?$/);
 // Plajah Evites guest page /i/:id — account-free, its own light entry (no platform shell, no auth gate).
 const inviteMatch = window.location.pathname.match(/^\/i\/([a-z0-9]{6,14})\/?$/);
 const EviteGuestPage = React.lazy(() => import('./components/evite/EviteGuestPage'));
@@ -446,6 +449,14 @@ if (isProgramOut) {
           <EventPoolView poolId={poolMatch[1]} onBack={() => location.assign('/')} onRequestSignIn={() => location.assign('/')} />
         </React.Suspense>
       </ErrorBoundary>
+  );
+} else if (driveShareMatch) {
+  root.render(
+    <ErrorBoundary>
+      <React.Suspense fallback={<div style={{ width: '100vw', height: '100vh', background: '#0b0d12' }} />}>
+        <DriveSharePage token={driveShareMatch[1]} />
+      </React.Suspense>
+    </ErrorBoundary>
   );
 } else if (publicTransferId) {
   root.render(

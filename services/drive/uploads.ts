@@ -56,6 +56,16 @@ const BAD_NAME = /[\u0000-\u001f\u007f/\\]/;
 
 export type Scope = { kind: 'u' } | { kind: 'o'; orgId: string; departmentId?: string };
 
+/** Plajah staff with no paid Drive plan get the top personal plan's space (owner 2026-11-29: staff have no hard limits). */
+export const STAFF_PLAN: DrivePlan = 'production_house';
+
+/** The caller's personal account, lifted to STAFF_PLAN for Plajah staff when that is more space. */
+export async function personalAccountFor(uid: string, deps: UploadDeps): Promise<PersonalAccount & { staff: boolean }> {
+  const [acct, staff] = await Promise.all([deps.personal(uid), deps.isStaff ? deps.isStaff(uid).catch(() => false) : Promise.resolve(false)]);
+  if (staff && personalAllowance(acct) < personalAllowance({ plan: STAFF_PLAN, addOnSkus: [] })) return { ...acct, plan: STAFF_PLAN, staff };
+  return { ...acct, staff };
+}
+
 interface UsageDoc extends Usage {
   reservations?: Record<string, { bytes: number; at: number; uid: string; dept?: string }>;
   members?: Record<string, number>;
@@ -78,7 +88,7 @@ interface Resolved {
 
 async function resolve(uid: string, scope: Scope, deps: UploadDeps): Promise<Resolved> {
   if (scope.kind === 'u') {
-    const acct = await deps.personal(uid);
+    const acct = await personalAccountFor(uid, deps);
     return { owner: { kind: 'u', id: uid }, plan: acct.plan, allowance: personalAllowance(acct) };
   }
   if (!ID_RE.test(scope.orgId)) throw new DriveError('bad_scope', 'Unknown organization');
@@ -216,7 +226,7 @@ export async function completeUpload(uid: string, uploadId: string, parts: Array
     throw new DriveError('verify_failed', 'The upload didn’t arrive complete. Please try again.', 422);
   }
   const allowance = up.owner.kind === 'u'
-    ? personalAllowance(await deps.personal(uid))
+    ? personalAllowance(await personalAccountFor(uid, deps))
     : orgPoolBytes((await deps.orgPool(up.owner.id)) ?? { poolSkus: [], departmentCaps: {}, memberCaps: {} });
   await releaseReservation(up.owner, uploadId, deps, { bytes: size, uid, dept: up.departmentId ?? undefined, allowance });
   const now = deps.now();
@@ -243,21 +253,22 @@ export async function abortUpload(uid: string, uploadId: string, deps: UploadDep
 }
 
 export async function usageSummary(uid: string, scope: Scope, deps: UploadDeps) {
-  let r: { owner: { kind: 'u' | 'o'; id: string }; allowance: number };
+  let r: { owner: { kind: 'u' | 'o'; id: string }; allowance: number; plan?: DrivePlan; staff?: boolean };
   if (scope.kind === 'u') {
-    r = { owner: { kind: 'u', id: uid }, allowance: personalAllowance(await deps.personal(uid)) };
+    const acct = await personalAccountFor(uid, deps);
+    r = { owner: { kind: 'u', id: uid }, allowance: personalAllowance(acct), plan: acct.plan, staff: acct.staff };
   } else {
     // Anyone with org access (staff included, any department) may SEE the org's usage.
     if (!ID_RE.test(scope.orgId) || !(await deps.orgAccess(uid, scope.orgId))) throw new DriveError('forbidden', 'You can’t view this organization’s Drive.', 403);
     const pool = await deps.orgPool(scope.orgId);
     if (!pool) throw new DriveError('no_pool', 'This organization has no Drive storage yet.', 402);
-    r = { owner: { kind: 'o', id: scope.orgId }, allowance: orgPoolBytes(pool) };
+    r = { owner: { kind: 'o', id: scope.orgId }, allowance: orgPoolBytes(pool), plan: pool.plan };
   }
   const now = deps.now();
   const u = ((await deps.store.get(usagePath(r.owner))) ?? { liveBytes: 0, trashBytes: 0 }) as UsageDoc;
   const reserved = liveReservations(u, now).reduce((t, [, x]) => t + x.bytes, 0);
   return {
     allowance: r.allowance, liveBytes: u.liveBytes, trashBytes: u.trashBytes, reservedBytes: reserved,
-    state: quotaState(u, r.allowance, now),
+    state: quotaState(u, r.allowance, now), plan: r.plan ?? null, staff: !!r.staff,
   };
 }

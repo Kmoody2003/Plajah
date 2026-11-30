@@ -5,22 +5,60 @@
 
 export type DriveScope = { kind: 'u' } | { kind: 'o'; orgId: string; departmentId?: string };
 
+/** Content HQ's review vocabulary — Drive files and HQ assets read the same. */
+export const ASSET_STATUSES = ['DRAFT', 'IN_REVIEW', 'CHANGES_REQUESTED', 'APPROVED', 'DELIVERED', 'ARCHIVED'] as const;
+export type AssetStatus = typeof ASSET_STATUSES[number];
+export const ASSET_STATUS_LABEL: Record<AssetStatus, string> = {
+  DRAFT: 'Draft', IN_REVIEW: 'In review', CHANGES_REQUESTED: 'Changes requested', APPROVED: 'Approved', DELIVERED: 'Delivered', ARCHIVED: 'Archived',
+};
+export interface AssetRights { owner?: string; license?: string; expiresAt?: number; territory?: string; credits?: string }
+
 export interface DriveItem {
   id: string; kind: 'file' | 'folder'; name: string; parentId: string | null; departmentId: string | null;
   size: number; mime: string | null; createdAt: number; updatedAt: number; trashedAt: number | null;
   purgeAt: number | null; uploadedBy: string | null; scan: string | null;
+  /** Asset fields (older servers leave them out). */
+  tags?: string[]; description?: string; status?: AssetStatus | null; rights?: AssetRights | null; brandKit?: boolean;
+  starred?: boolean; shared?: number; where?: string;
 }
 
 export interface DriveUsage {
   allowance: number; liveBytes: number; trashBytes: number; reservedBytes: number;
   state: { state: 'ok' | 'warn' | 'grace' | 'blocked'; used?: number; graceEndsAt?: number } | string;
+  plan?: string | null; staff?: boolean;
 }
+
+export type DriveView = 'recent' | 'starred' | 'search' | 'assets';
+export interface DriveViewQuery { view: DriveView; q?: string; tag?: string; status?: string; type?: string; brandKit?: boolean; expiring?: boolean }
+export interface DriveItemPatch {
+  name?: string; parentId?: string | null;
+  tags?: string[]; description?: string; status?: AssetStatus | null; rights?: AssetRights | null; brandKit?: boolean;
+}
+
+export interface DriveShare {
+  id: string; type: 'user' | 'link'; role: 'viewer'; itemId: string; itemKind: 'file' | 'folder'; itemName: string;
+  granteeEmail: string | null; expiresAt: number | null; hasPassword: boolean; allowDownload: boolean; createdAt: number;
+}
+export interface NewShare { type: 'user' | 'link'; emails?: string[]; expiresAt?: number | null; password?: string; allowDownload?: boolean; message?: string }
+export interface SharedListing { share: DriveShare; root: DriveItem; items: DriveItem[]; path: Array<{ id: string; name: string }> }
+
+/** Where a share link opens. */
+export const shareLinkUrl = (token: string, origin = typeof location !== 'undefined' ? location.origin : 'https://plajah.com') => `${origin}/d/${token}`;
 
 export interface DriveApi {
   usage(org?: string): Promise<DriveUsage>;
   list(org: string | undefined, parent: string | null, trash?: boolean): Promise<{ items: DriveItem[]; path: Array<{ id: string; name: string }> }>;
   createFolder(org: string | undefined, name: string, parentId: string | null): Promise<DriveItem>;
-  update(org: string | undefined, id: string, patch: { name?: string; parentId?: string | null }): Promise<DriveItem>;
+  update(org: string | undefined, id: string, patch: DriveItemPatch): Promise<DriveItem>;
+  /** Flat lists across the Drive: recent, starred, search, asset library filters. */
+  view?(org: string | undefined, q: DriveViewQuery): Promise<{ items: DriveItem[]; tags: string[] }>;
+  star?(org: string | undefined, id: string, on: boolean): Promise<DriveItem>;
+  shares?(org: string | undefined, id: string): Promise<DriveShare[]>;
+  share?(org: string | undefined, id: string, s: NewShare): Promise<DriveShare[]>;
+  unshare?(org: string | undefined, shareId: string): Promise<unknown>;
+  sharedWithMe?(): Promise<Array<DriveShare & { item: DriveItem }>>;
+  openShared?(shareId: string, parent: string | null): Promise<SharedListing>;
+  sharedDownloadUrl?(shareId: string, fileId: string, inline?: boolean): Promise<string>;
   trash(org: string | undefined, id: string): Promise<{ count: number; bytes: number }>;
   restore(org: string | undefined, id: string): Promise<{ count: number; bytes: number }>;
   deleteForever(org: string | undefined, id: string): Promise<{ count: number; bytes: number }>;
@@ -130,6 +168,14 @@ export function createDriveApi(opts: { apiBase?: string; getToken: () => Promise
     restore: (org, id) => call('POST', `/items/${id}/restore`, { org }),
     deleteForever: (org, id) => call('DELETE', `/items/${id}${q({ org })}`),
     downloadUrl: async (org, id, inline) => (await call<{ url: string }>('GET', `/items/${id}/download${q({ org, inline: inline ? '1' : null })}`)).url,
+    view: (org, v) => call('GET', `/items${q({ org, view: v.view, q: v.q, tag: v.tag, status: v.status, type: v.type, brandKit: v.brandKit ? '1' : null, expiring: v.expiring ? '1' : null })}`),
+    star: async (org, id, on) => (await call<{ item: DriveItem }>('POST', `/items/${id}/star`, { org, on })).item,
+    shares: async (org, id) => (await call<{ shares: DriveShare[] }>('GET', `/items/${id}/shares${q({ org })}`)).shares,
+    share: async (org, id, s) => (await call<{ shares: DriveShare[] }>('POST', `/items/${id}/shares`, { org, ...s })).shares,
+    unshare: (org, shareId) => call('DELETE', `/shares/${shareId}${q({ org })}`),
+    sharedWithMe: async () => (await call<{ shares: Array<DriveShare & { item: DriveItem }> }>('GET', '/shared')).shares,
+    openShared: (shareId, parent) => call('GET', `/shared/${shareId}/items${q({ parent })}`),
+    sharedDownloadUrl: async (shareId, fileId, inline) => (await call<{ url: string }>('GET', `/shared/${shareId}/files/${fileId}/download${q({ inline: inline ? '1' : null })}`)).url,
 
     async upload(scope, file, parentId, onProgress, signal) {
       const begin = await call<any>('POST', '/uploads', {
