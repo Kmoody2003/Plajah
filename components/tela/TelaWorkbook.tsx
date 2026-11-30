@@ -26,6 +26,7 @@ import {
   type BorderSide, type Cell, type CfVisual, type FindMatch, type Scalar, type Sheet, type Workbook,
 } from '../../services/tela/sheet';
 import { FindPanel, NamesPanel, CfPanel, DvPanel, FilterMenu, ContextMenu, type MenuItem } from './grid/WorkbookPanels';
+import { BooksPanel } from './grid/BooksPanel';
 import { Axis } from './grid/axis';
 import { idAt, indexOfId } from '../../services/tela/sheet/identity';
 import type { GridCursor, GridPeer } from './grid/peers';
@@ -135,7 +136,7 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
   const [rowGhost, setRowGhost] = useState<{ row: number; h: number } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string; error?: string } | null>(null);
   const [acIndex, setAcIndex] = useState(0);
-  const [panel, setPanel] = useState<null | 'find' | 'replace' | 'names' | 'cf' | 'dv'>(null);
+  const [panel, setPanel] = useState<null | 'find' | 'replace' | 'names' | 'cf' | 'dv' | 'books'>(null);
   const [findHits, setFindHits] = useState<FindMatch[]>([]);
   const [filterMenu, setFilterMenu] = useState<{ col: number; x: number; y: number } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; kind: 'cells' | 'rows' | 'cols' } | null>(null);
@@ -913,6 +914,8 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
           <button type="button" title="Named ranges" style={panel === 'names' ? btnOn : btn} onClick={() => setPanel(p => (p === 'names' ? null : 'names'))}>Names</button>
           <button type="button" title="Conditional formatting" style={panel === 'cf' ? btnOn : btn} onClick={() => setPanel(p => (p === 'cf' ? null : 'cf'))}>Rules</button>
           <button type="button" title="Data validation" style={panel === 'dv' ? btnOn : btn} onClick={() => setPanel(p => (p === 'dv' ? null : 'dv'))}>Validation</button>
+          {sep}
+          <button type="button" title="Books: journal, accounts, statements and audit" data-testid="tela-wb-books" style={panel === 'books' ? btnOn : btn} onClick={() => setPanel(p => (p === 'books' ? null : 'books'))}>Books</button>
           <span style={{ flex: 1 }} />
           <button type="button" title="Download as Excel (.xlsx)" style={btn} onClick={exportFile} data-testid="tela-wb-export">Export .xlsx</button>
         </div>
@@ -1031,6 +1034,7 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
             onClose={() => { setPanel(null); focusRef.current?.focus(); }} />
         )}
         {panel === 'cf' && !readOnly && <CfPanel wb={wb} sheet={sheet} ranges={ranges} commit={guardedCommit} onClose={() => { setPanel(null); focusRef.current?.focus(); }} />}
+        {panel === 'books' && <BooksPanel wb={wb} commit={commit} readOnly={readOnly} canReopen={canUnprotect} onClose={() => { setPanel(null); focusRef.current?.focus(); }} />}
         {panel === 'dv' && !readOnly && <DvPanel wb={wb} sheet={sheet} ranges={ranges} commit={guardedCommit} onClose={() => { setPanel(null); focusRef.current?.focus(); }} />}
       </div>
 

@@ -189,6 +189,8 @@ export interface Workbook {
   activeSheet: string;
   calc?: CalcSettings;
   date1904?: boolean;
+  /** Accounting ledger attached to this workbook (Books, services/books). Statements read it. */
+  books?: import('../../books/model').Books;
 }
 
 export const DEFAULT_COL_WIDTH = 88;

@@ -82,6 +82,7 @@ interface FCell {
   volatile: boolean;
   external: boolean;
   usesHidden: boolean;
+  usesBooks: boolean;
   isSubtotal: boolean;
   circular: boolean;
   cellRegs: [number, number][];  // [sheet, key]
@@ -168,6 +169,7 @@ export class SheetEngine {
       usedExtent: s => { const sh = self.sheets[s]; return sh ? { r2: sh.maxRow, c2: sh.maxCol } : { r2: -1, c2: -1 }; },
       parseRef: (text, a1, f) => self.parseRefText(text, a1, f),
       now: () => self.nowSerial || self.currentNow(),
+      books: () => self.wb.books,
       random: () => (self.opts.random ?? Math.random)(),
       lookupIndex: (src) => self.lookupIndex(src),
     };
@@ -281,6 +283,11 @@ export class SheetEngine {
         this.markDirty(seeds);
       }
     });
+    if (next.books !== prev.books) {
+      const seeds: FCell[] = [];
+      for (const s of this.sheets) for (const fc of s.formulas.values()) if (fc.usesBooks) seeds.push(fc);
+      this.markDirty(seeds);
+    }
     if (next.calc?.manual) return this.lastStats;
     return this.recalc();
   }
@@ -329,7 +336,7 @@ export class SheetEngine {
       sheet, row, col, key: keyOf(row, col), formula, ast: null, fn: () => ERR.NAME,
       value: cell?.c !== undefined ? fromStored(cell.c) : 0,
       spill: null, spillArea: null, wantArea: null, state: CLEAN, waiting: false,
-      volatile: false, external: false, usesHidden: false, isSubtotal: false, circular: false, cellRegs: [], rangeRegs: [],
+      volatile: false, external: false, usesHidden: false, usesBooks: false, isSubtotal: false, circular: false, cellRegs: [], rangeRegs: [],
     };
     try {
       fc.ast = parseFormula(formula);
@@ -383,6 +390,7 @@ export class SheetEngine {
             }
             if (d.volatile || d.dynamicRefs) fc.volatile = true;
             if (d.usesHidden) fc.usesHidden = true;
+            if (d.usesBooks) fc.usesBooks = true;
             return;
           }
         }

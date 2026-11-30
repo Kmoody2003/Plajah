@@ -13,6 +13,8 @@
     "services/tela/sheet/syncForm.ts",
     "services/tela/sheet/identity.ts",
     "services/coedit/crdt.ts",
-    "tests/sheetSync.test.ts"
+    "tests/sheetSync.test.ts",
+    "services/books/*.ts",
+    "tests/booksLedger.test.ts"
   ]
 }

@@ -493,6 +493,32 @@ Verified in `tela-grid-lab.html` (port 3306), including at 150% canvas zoom. **N
 
 **Not yet verified:** two people editing one workbook in the signed-in app. The merge logic is covered by tests; the lab simulates one collaborator.
 
+**A1 Books status (2026-11-29): core built and tested, not shipped.** `services/books/` attaches a double-entry ledger to a Grid workbook (`Workbook.books`), so undo, co-editing, cloud save and history cover it. Built:
+- **Starter charts of accounts:**
+  - church, nonprofit, small business and creator
+  - nonprofit and church charts carry donor-restriction defaults and Form 990 line tags
+  - the church chart includes a pastor housing allowance account
+- **Journals:**
+  - amounts are exact minor units
+  - an entry posts only when debits equal credits, with a live "off by" check in the entry form
+  - posted entries can't be edited; reversal is the correction
+  - period close and reopen (owner only)
+- **Audit seal:** every posted entry gets a SHA-256 hash chained to the previous one (a pure TypeScript SHA-256, checked against the FIPS vectors). `BOOKS.VERIFY()` and the Close & audit tab catch altered or removed entries. Entries posted at the same moment by two people are noted, not flagged as broken.
+- **Statements as live spill formulas:**
+  - TRIAL.BALANCE, INCOME.STATEMENT, BALANCE.SHEET (net assets by donor restriction for nonprofits)
+  - STATEMENT.ACTIVITIES (with and without donor restrictions, plus releases)
+  - CASH.FLOW (direct method), GL, ACCT.BALANCE
+  - all recalculate whenever the ledger changes
+- **Schedules:** DEPR.SCHEDULE (SL, DDB, SYD, MACRS from IRS Pub 946 Table A-1), AMORT.SCHEDULE, LEASE.SCHEDULE (ASC 842 operating lease).
+- **UI:** a Books button in the Grid. Setup from a template adds live Trial Balance, Activities/Income Statement, Balance Sheet and Cash Flow sheets. The Journal, Accounts and Close & audit tabs carry the Preview disclaimer.
+- **Exit test passes:** a church's year (giving, building fund, payroll with housing, utilities, a roof paid from restricted funds, equipment) gives a balanced trial balance and balance sheet, a statement of activities that ties to the balance sheet, a cash flow that ties to the bank accounts, and a verified chain that catches a one-cent edit and a deleted entry.
+
+**Still to do for A1/A2:**
+- the one-time Preview acknowledgement recorded on Plajah ID (§8.6)
+- feeds from Store/POS, split payouts, Elevate giving and payroll (A2)
+- multi-currency, budgets and consolidation (A2)
+- the statement sheets' column layout is basic
+
 There are three tracks after the shared foundation. Estimates are for one strong engineer per track. With two or three engineers, tracks A, M and L run in parallel after S2.
 
 | Phase | Scope | Exit test | Est. |

@@ -40,6 +40,8 @@ export interface EngineAccess {
   parseRef(text: string, a1: boolean, f: Frame): Ref | CellError;
   /** Serial date-time "now" (wall clock, injectable for tests). */
   now(): number;
+  /** The workbook's Books ledger, if it has one. */
+  books(): import('../../books/model').Books | undefined;
   random(): number;
   /** Cached exact-match index for lookups (value key → first position). */
   lookupIndex(ref: Ref | Matrix, byCol: boolean, key: string): Map<string, number> | null;
