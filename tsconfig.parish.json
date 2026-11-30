@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true, "skipLibCheck": true, "incremental": false },
+  "include": [
+    "services/faithTraditions.ts",
+    "services/liturgicalCalendar.ts",
+    "services/memorialsCore.ts",
+    "services/massIntentionsCore.ts",
+    "services/sacramentsCore.ts",
+    "services/elevateTemplates.ts",
+    "components/elevate/faith/LiturgyPanels.tsx",
+    "components/elevate/faith/FaithToolsHub.tsx",
+    "components/elevate/faith/FaithTemplateGallery.tsx",
+    "components/elevate/ElevateSetupWizard.tsx",
+    "tests/parishTools.test.ts",
+    "tests/faithTools.test.ts"
+  ]
+}

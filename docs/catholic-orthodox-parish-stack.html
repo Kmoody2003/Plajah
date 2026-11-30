@@ -1,0 +1,173 @@
+<title>Parish Stack</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800;900&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: one dark glass column, a two-tradition split, then tables that scroll on phones. Plajah design language, single dark look on purpose. */
+:root {
+  --bg: #020202; --glass: rgba(255,255,255,0.035); --line: rgba(255,255,255,0.09);
+  --ink: #f4f1f8; --muted: rgba(244,241,248,0.62); --faint: rgba(244,241,248,0.4);
+  --purple: #6B0099; --magenta: #D40055; --lilac: #D0BCFF; --gold: #E6C36A; --cyan: #00DAF3;
+  --grad: linear-gradient(135deg, var(--purple) 0%, var(--magenta) 100%);
+  --display: 'Outfit', system-ui, sans-serif; --mono: 'JetBrains Mono', ui-monospace, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font-family: var(--display); font-size: 16px; line-height: 1.6; }
+.wrap { max-width: 1040px; margin: 0 auto; padding-block: 48px 80px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 56px; }
+.glow { position: fixed; inset: -20% -10% auto auto; width: 60vw; height: 60vw; background: radial-gradient(closest-side, rgba(107,0,153,0.28), transparent); pointer-events: none; z-index: 0; }
+.wrap > * { position: relative; z-index: 1; min-width: 0; }
+.eyebrow { font-size: 11px; font-weight: 800; letter-spacing: 0.18em; text-transform: uppercase; color: var(--lilac); }
+h1 { font-size: clamp(2.4rem, 6vw, 4.2rem); font-weight: 900; line-height: 1.02; letter-spacing: -0.02em; margin: 10px 0 18px; text-wrap: balance; }
+h1 em { font-style: normal; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+h2 { font-size: clamp(1.5rem, 3.4vw, 2.1rem); font-weight: 800; letter-spacing: -0.01em; margin: 6px 0 14px; text-wrap: balance; }
+h3 { font-size: 1.1rem; font-weight: 800; margin: 0 0 8px; }
+p { margin: 0 0 12px; max-width: 68ch; color: var(--muted); }
+.lede { font-size: 1.15rem; color: var(--ink); opacity: 0.85; }
+.status { display: inline-flex; gap: 8px; align-items: center; font-family: var(--mono); font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; background: var(--glass); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); }
+.split { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.card { background: var(--glass); border: 1px solid var(--line); border-radius: 28px; padding: 24px; backdrop-filter: blur(14px); min-width: 0; }
+.card.cath { border-top: 2px solid var(--gold); }
+.card.orth { border-top: 2px solid var(--cyan); }
+.stat { font-size: 2.4rem; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
+.stat small { font-size: 0.9rem; font-weight: 400; color: var(--faint); margin-left: 6px; }
+.facts { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; }
+.facts li { color: var(--muted); font-size: 0.95rem; padding-left: 16px; position: relative; }
+.facts li::before { content: ""; position: absolute; left: 0; top: 0.65em; width: 6px; height: 6px; border-radius: 50%; background: var(--lilac); opacity: 0.6; }
+.promise { background: var(--grad); border-radius: 32px; padding: 32px; }
+.promise p { color: rgba(255,255,255,0.9); font-size: 1.15rem; max-width: 60ch; }
+.promise h2 { color: #fff; }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 22px; background: var(--glass); }
+table { border-collapse: collapse; width: 100%; min-width: 720px; font-size: 0.92rem; }
+th, td { text-align: left; vertical-align: top; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+th { font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--faint); font-weight: 800; }
+td:first-child { font-weight: 600; color: var(--ink); width: 20%; }
+td { color: var(--muted); }
+tr:last-child td { border-bottom: 0; }
+.tag { font-family: var(--mono); font-size: 11px; color: var(--lilac); }
+.canon { font-family: var(--mono); font-size: 0.85em; color: var(--gold); white-space: nowrap; }
+.phases { display: grid; gap: 12px; }
+.phase { display: grid; grid-template-columns: 110px 1fr; gap: 16px; align-items: start; padding: 18px 20px; border: 1px solid var(--line); border-radius: 22px; background: var(--glass); }
+.phase .when { font-family: var(--mono); font-size: 12px; color: var(--faint); }
+.phase b { display: block; color: var(--ink); margin-bottom: 4px; }
+.phase.live { border-color: rgba(212,0,85,0.5); }
+.phase.live .when { color: var(--magenta); }
+.pill { display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; background: rgba(212,0,85,0.18); color: #ff7aa8; margin-left: 8px; vertical-align: middle; }
+.risks { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.risk { border-left: 2px solid var(--gold); padding: 4px 0 4px 14px; color: var(--muted); font-size: 0.95rem; }
+.sources { font-size: 0.85rem; color: var(--faint); display: grid; gap: 4px; }
+.sources a { color: var(--lilac); text-decoration: none; overflow-wrap: anywhere; }
+.sources a:hover, .sources a:focus-visible { text-decoration: underline; }
+a:focus-visible { outline: 2px solid var(--lilac); outline-offset: 2px; }
+.note { font-size: 0.85rem; color: var(--faint); }
+@media (max-width: 520px) { .phase { grid-template-columns: 1fr; gap: 6px; } .promise, .card { padding: 20px; } }
+</style>
+
+<div class="glow" aria-hidden="true"></div>
+<main class="wrap">
+
+<header>
+  <span class="eyebrow">Plajah Elevate · Market + product spec</span>
+  <h1>One account from the <em>chancery to the pew</em>.</h1>
+  <p class="lede">Catholic and Orthodox parishes run on older database tools that cover the parish office and stop there. Plajah can give them the whole parish, and the diocese above it, in one place.</p>
+  <span class="status"><span class="dot"></span>Draft · 30 Nov 2026 · Phase 1 in build</span>
+</header>
+
+<section>
+  <span class="eyebrow">The market</span>
+  <h2>Two traditions, both overlooked</h2>
+  <div class="split">
+    <article class="card cath">
+      <h3>Catholic</h3>
+      <div class="stat">~16,500<small>US parishes</small></div>
+      <ul class="facts">
+        <li>About 195 dioceses and eparchies. Down from 19,705 parishes in 1988.</li>
+        <li>About 3,500 parishes have no resident priest, so staff and clergy are shared.</li>
+        <li>The diocese picks census and accounting, often for every parish. The parish picks web, messaging, giving and livestream.</li>
+        <li>Leader: ParishSOFT (9,000+ parishes, 185+ dioceses). Also PDS, MinistryPlatform, Camino, Sacramentum.</li>
+      </ul>
+    </article>
+    <article class="card orth">
+      <h3>Orthodox</h3>
+      <div class="stat">~2,370<small>US parishes (2010)</small></div>
+      <ul class="facts">
+        <li>About 20 jurisdictions: Greek, OCA, Antiochian, Serbian, Romanian, Russian, Coptic, Ethiopian, Armenian.</li>
+        <li>Small parishes, volunteer offices, many languages, two calendars.</li>
+        <li>The parish festival is often the year's biggest income.</li>
+        <li>Options: PDS with an Orthodox setup, an app built by Serbian priests, spreadsheets.</li>
+      </ul>
+    </article>
+  </div>
+  <p class="note" style="margin-top:14px">No independent study measures how underserved these churches are. The evidence is the vendor landscape, and priests building their own software.</p>
+</section>
+
+<section class="promise">
+  <span class="eyebrow" style="color:rgba(255,255,255,0.8)">The promise</span>
+  <h2>The diocese sees its parishes. Each parish keeps its own life. Every family keeps one ID for life.</h2>
+  <p>A family's sacramental history follows them from parish to parish, carried by their Plajah ID, instead of by letters in the mail.</p>
+</section>
+
+<section>
+  <span class="eyebrow">What only Plajah can do</span>
+  <h2>The whole parish stack</h2>
+  <div class="scroll" role="region" aria-label="Parish needs by tradition" tabindex="0">
+    <table>
+      <thead><tr><th>Need</th><th>Catholic</th><th>Orthodox</th><th>Built on</th></tr></thead>
+      <tbody>
+        <tr><td>Sacramental register that follows the person</td><td>Marriage, orders and nullity are sent back as notations to the baptism parish <span class="canon">c. 535 §2</span>. Paper and mail today.</td><td>Baptism, chrismation, marriage, ordination, with jurisdiction certificates</td><td><span class="tag">Plajah ID · sacramentsCore</span></td></tr>
+        <tr><td>Diocese + parish in one account</td><td>Census, accounting, assessments, annual appeal rolled up</td><td>Metropolis and archdiocese reporting and commitments</td><td><span class="tag">Org permissions · Finance Hub</span></td></tr>
+        <tr><td>Liturgical calendar</td><td>Seasons, solemnities, holy days of obligation</td><td>Old and Revised Julian calendars, Pascha, fasting, name days</td><td><span class="tag">liturgicalCalendar</span></td></tr>
+        <tr><td>Mass intentions</td><td>Schedule and stipend ledger with the one-stipend-per-Mass rule <span class="canon">c. 945–958</span></td><td>Commemoration lists for the living and the departed</td><td><span class="tag">massIntentionsCore</span></td></tr>
+        <tr><td>Memorials</td><td>Anniversary Masses, All Souls book</td><td>3rd, 9th and 40th day, yearly memorials, Soul Saturdays</td><td><span class="tag">memorialsCore</span></td></tr>
+        <tr><td>Volunteers + safe environment</td><td>Lectors, ministers, servers; diocesan training and background checks</td><td>Servers, readers, chanters; safe-church policies</td><td><span class="tag">Huddles · People</span></td></tr>
+        <tr><td>Languages</td><td>Spanish, Vietnamese, Tagalog, Polish, Arabic</td><td>Greek, Slavonic, Arabic, Romanian, Serbian, Ge'ez, Armenian</td><td><span class="tag">Verse · Ambo · Stage</span></td></tr>
+        <tr><td>Festivals + giving</td><td>Festivals, fish fries, raffles, appeal pledges</td><td>The parish festival, stewardship pledges</td><td><span class="tag">Fundraising · Dues · Giver Care</span></td></tr>
+        <tr><td>Music + livestream</td><td>Choir, hymn licensing, Mass and funeral streams</td><td>Byzantine and Slavic chant, Divine Liturgy streams</td><td><span class="tag">Chora · Livewire</span></td></tr>
+        <tr><td>Beyond the parish</td><td>Cemetery plots, property, schools, diocesan paper, Catholic Charities</td><td>Monasteries, camps</td><td><span class="tag">Terra · Build · Academia · Journalism</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <span class="eyebrow">Plan</span>
+  <h2>How it gets built</h2>
+  <div class="phases">
+    <div class="phase live"><span class="when">Phase 1 · Nov 30</span><div><b>Foundations <span class="pill">In build</span></b>Catholic and Orthodox templates with their own words, departments and funds. Setup asks which tradition. Both liturgical calendars, fasting days, memorial dates, Mass intention rules, sacramental notations.</div></div>
+    <div class="phase"><span class="when">Phase 2 · Dec 1–7</span><div><b>The parish office</b>Register and intentions saved and role-locked, certificates, memorial give button, bulletin builder, liturgical minister schedule, safe-environment tracker, jurisdiction presets.</div></div>
+    <div class="phase"><span class="when">Phase 3 · December</span><div><b>The diocese</b>Roll-up for dioceses and metropolises, assessments and appeal, free imports from ParishSOFT, PDS and spreadsheets, cemetery plots, annual reports.</div></div>
+    <div class="phase"><span class="when">Phase 4 · After licences</span><div><b>Liturgy</b>Licensed readings, chant library, multilingual services with captions and translation.</div></div>
+  </div>
+</section>
+
+<section>
+  <span class="eyebrow">Go to market</span>
+  <h2>Detroit first</h2>
+  <p>The Archdiocese of Detroit regrouped its parishes into Families of Parishes that share clergy and staff. That shared office is the pitch. The metro also has the Chaldean Catholic eparchy, Ukrainian Catholic parishes, and Greek, Antiochian, Romanian, Serbian, Coptic and Ethiopian Orthodox parishes.</p>
+  <p>Start with two or three Orthodox parishes for a fast reference, and one Family of Parishes as a pilot. Diocesan deals take 12–24 months.</p>
+</section>
+
+<section>
+  <span class="eyebrow">Risks</span>
+  <h2>What to watch</h2>
+  <div class="risks">
+    <div class="risk">Long diocesan sales cycles and migrations off ParishSOFT.</div>
+    <div class="risk">Canon law varies by diocese. Every rule is a setting, reviewed by a canonist before launch.</div>
+    <div class="risk">Licences for Mass readings (USCCB NABRE), hymns and Orthodox translations.</div>
+    <div class="risk">Sacramental records are deeply sensitive: role-locked, audited, never public.</div>
+  </div>
+</section>
+
+<footer class="sources">
+  <span class="eyebrow">Sources</span>
+  <a href="https://parishsoft.com/about">ParishSOFT, about</a>
+  <a href="https://www.parishsoft.com/blog/why-dioceses-choose-parishsoft">ParishSOFT, why dioceses choose it</a>
+  <a href="https://www.acstechnologies.com/parish-data/ministries/greek-orthodox/">PDS, Greek Orthodox</a>
+  <a href="https://l100.org/news/9j1g0wksvriyuivomiro8p66vwxguz">Leadership 100, Orthodox Software Initiative</a>
+  <a href="https://easterndiocese.org/news/2973/parish-operations-platform-a-visionary-project/">Parish Operations Platform</a>
+  <a href="https://cara.georgetown.edu/faqs">CARA, church statistics</a>
+  <a href="https://www.pewresearch.org/short-reads/2014/11/06/the-number-of-u-s-catholics-has-grown-so-why-are-there-fewer-parishes/">Pew, fewer parishes</a>
+  <a href="https://www.assemblyofbishops.org/news/2011/atlas-american-orthodox-christian-churches">Atlas of American Orthodox Christian Churches</a>
+</footer>
+
+</main>

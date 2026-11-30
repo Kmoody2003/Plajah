@@ -3,7 +3,7 @@
 // Faith Tools › Tradition for existing orgs. Patterns are abstract geometry only: Plajah draws no sacred imagery.
 import React from 'react';
 import { Check } from 'lucide-react';
-import { FAITH_TRADITIONS, type FaithDesign, type FaithTradition, type FaithTraditionKey, type FaithPageSection } from '../../../services/faithTraditions';
+import { FAITH_TRADITIONS, isChristianFamily, type FaithDesign, type FaithTradition, type FaithTraditionKey, type FaithPageSection } from '../../../services/faithTraditions';
 
 export const FaithPattern: React.FC<{ d: FaithDesign; id: string; opacity?: number }> = ({ d, id, opacity = 0.22 }) => {
   const c = d.accent2;
@@ -64,8 +64,8 @@ export const FaithTemplatePreview: React.FC<{ t: FaithTradition; name?: string; 
   );
 };
 
-const FaithTemplateGallery: React.FC<{ value?: FaithTraditionKey; onPick: (k: FaithTraditionKey) => void; name?: string; include?: 'all' | 'nonChristian' }> = ({ value, onPick, name, include = 'all' }) => {
-  const list = FAITH_TRADITIONS.filter(t => include === 'all' || t.key !== 'christian');
+const FaithTemplateGallery: React.FC<{ value?: FaithTraditionKey; onPick: (k: FaithTraditionKey) => void; name?: string; include?: 'all' | 'nonChristian' | 'christianFamily' }> = ({ value, onPick, name, include = 'all' }) => {
+  const list = FAITH_TRADITIONS.filter(t => include === 'all' || (include === 'christianFamily' ? isChristianFamily(t.key) : !isChristianFamily(t.key)));
   return (
     <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
       {list.map(t => {

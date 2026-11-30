@@ -74,11 +74,13 @@ import { autoFormatTelaAssignment, type TelaAutoFormatReport } from '../../servi
 import { downloadTelaHtml } from '../../services/telaHtmlExport';
 import { downloadTelaBoard, downloadTelaPage, downloadTelaVectorPng, downloadTelaVectorSvg, telaVectorPngBlob } from '../../services/telaPageExport';
 import { saveImageAsTheme } from '../../services/themeLibrary';
-import { hydrateTelaDomainDoc, syncTelaBaseCellToDomain, syncTelaNotesToDomain, syncTelaWriterToDomain } from '../../services/telaDomainAdapters';
+import { hydrateTelaDomainDoc, syncTelaBaseCellToDomain, syncTelaBaseRowsToDomain, syncTelaNotesToDomain, syncTelaWriterToDomain } from '../../services/telaDomainAdapters';
 import { consolidateTelaTraceObjects, traceBitmapToTela, type TelaTracePreset } from '../../services/telaImageTrace';
 import { isTelaDocumentModelInstalled, rebuildDocumentIntelligently, refineDocumentRegionMask, TELA_SEGMENT_MODEL, type TelaDetectedResponseField, type TelaModelProgress } from '../../services/telaDocumentIntelligence';
 import TelaWriter, { makeBlock, newBlockId, type TelaWriterSelection } from './TelaWriter';
-import { storyFromBlocks } from '../../services/text/document';
+import { storyFromBlocks, deriveBlocks, blocksHash, documentEnv, ensureDocumentResources, layoutDocument } from '../../services/text/document';
+import { importDocumentFile, exportDocument, EXPORT_FORMATS, isDocumentFile, DOCUMENT_ACCEPT, type DocFormat } from '../../services/text/formats';
+import { splitDocumentIntoPages, joinPagesIntoDocument } from './import/documentPages';
 import { useAriaSurface } from '../../services/aria/useAriaSurface';
 import { normalizeDesignReferenceStudy, studyToTelaTemplate } from '../../services/aria/designReferenceStudy';
 import TelaGrid, { cellKey, type TelaBaseLite, type TelaFormulaContext } from './TelaGrid';
@@ -177,6 +179,7 @@ const WorkspaceShell = React.lazy(() => import('../workspace/WorkspaceShell'));
 const PrepressPanel = React.lazy(() => import('./print/PrepressPanel'));
 const LocalCreativeStudio = React.lazy(() => import('../Fabula/LocalCreativeStudio').then(m => ({ default: m.LocalCreativeStudio })));
 const TelaWritingStudio = React.lazy(() => import('./TelaWritingStudio').then(m => ({ default: m.TelaWritingStudio })));
+const TelaScriptMode = React.lazy(() => import('./script/TelaScriptMode'));
 import {
   useTelaComicVariant2Controller,
   comicRailItems,
@@ -198,6 +201,8 @@ import { TelaPagesSidebar } from './TelaPagesSidebar';
 import { getPresetMeta } from './telaOps';
 import { WorkStatusStrip } from '../plan/WorkStatusStrip';
 import { announceWork } from '../plan/workLauncher';
+import { isScriptWriter } from '../../services/script/screenplay';
+import { writerCoalesce } from './writer/writerModel';
 import { workStatusApi, reportStage } from '../plan/planClient';
 
 const CHROME_H = 30;
@@ -681,6 +686,8 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   const [colorCurves, setColorCurves] = useState<ColorCurvesState>(DEFAULT_CURVES);
   const [writingStudioOpen, setWritingStudioOpen] = useState(false);
   const [writingStudioTab, setWritingStudioTab] = useState<'SCRIPT' | 'DESK'>('SCRIPT');
+  // A Lorea screenplay opens in Tela's script mode (components/tela/script/TelaScriptMode.tsx); "All tools" opens the full canvas.
+  const [scriptAllTools, setScriptAllTools] = useState<string | null>(null);   // doc id the person opened all tools on
   const [typographyStudioOpen, setTypographyStudioOpen] = useState(false);
   // Type tool: the typography the next text layer is born with, and caret hand-off to TelaVector.
   const [typeDefaults, setTypeDefaults] = useState<TelaTypeDefaults>(DEFAULT_TYPE);
@@ -901,6 +908,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       if (!prev || prev === device) continue;
       if (device.type === 'WRITER' && prev.type === 'WRITER') syncTelaWriterToDomain(prev, device.blocks);
       if (device.type === 'NOTES' && prev.type === 'NOTES') syncTelaNotesToDomain(prev, device);
+      if (device.type === 'BASE' && prev.type === 'BASE') syncTelaBaseRowsToDomain(prev, device);
     }
   };
   // Set once the live-collaboration hook below is up; undo in a shared doc only reverts YOUR edits.
@@ -955,6 +963,10 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       // (and history records the true "before" of each).
       const next = stampEditor(applyTelaOp(current, op), auth.currentUser?.uid);
       if (next !== current) setHistory(recordOp(historyRef.current, current, op));
+      if (op.type === 'ADD_BASE_ROW' || op.type === 'DELETE_BASE_ROW') {
+        const before = current.devices[op.deviceId], after = next.devices[op.deviceId];
+        if (before?.type === 'BASE' && after?.type === 'BASE') syncTelaBaseRowsToDomain(before, after);
+      }
       if (op.type === 'WRITER_EDIT') {
         const before = current.devices[op.deviceId], after = next.devices[op.deviceId];
         if (before?.type === 'WRITER' && after?.type === 'WRITER' && after.blocks !== before.blocks) syncTelaWriterToDomain(before, after.blocks);
@@ -965,6 +977,23 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     scheduleSave();
   }, []);
 
+
+  // A Plajah Plan project's doc: when Plan changes (or someone on the project does), its bound devices
+  // (brief + tasks) arrive here live. Taken without an undo step; saved like any edit. See components/plan/planTela.ts.
+  useEffect(() => {
+    const onPlan = (e: Event) => {
+      const detail = (e as CustomEvent<{ docId: string; devices: TelaDoc['devices']; handled?: boolean }>).detail;
+      const cur = docRef.current;
+      if (!detail || !cur || cur.id !== detail.docId) return;
+      detail.handled = true;
+      const next = { ...cur, devices: { ...cur.devices, ...detail.devices }, updatedAt: Date.now() };
+      docRef.current = next;
+      setDoc(next);
+      scheduleSave();
+    };
+    window.addEventListener('plan:tela-refresh', onPlan);
+    return () => window.removeEventListener('plan:tela-refresh', onPlan);
+  }, [scheduleSave]);
 
   // Flush on unmount.
   useEffect(() => () => {
@@ -1859,20 +1888,24 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       if (f) { setActiveFrameId(f.id); requestAnimationFrame(() => fitFrame(f)); }
     },
   } : null;
-  const insertScriptFrame = (script: { title: string; blocks: TelaBlock[] }) => {
+  // A screenplay from Lorea's screenwriter: a Writer bound to the script (services/script/screenplay.ts), so
+  // Tela and the screenwriter edit the same lines. If this doc already shows that script, refresh it in place.
+  const insertScriptFrame = (script: { title: string; scriptId: string; device: TelaWriterDevice }) => {
+    const cur = docRef.current;
+    const existing = cur && Object.values(cur.devices).find(d => isScriptWriter(d) && d.domainBinding?.recordId === script.scriptId);
+    if (cur && existing) {
+      const refreshed = { ...existing, blocks: script.device.blocks, domainBinding: script.device.domainBinding } as TelaWriterDevice;
+      openDoc({ ...cur, devices: { ...cur.devices, [existing.id]: refreshed }, updatedAt: Date.now() });
+      setPosture('PAGE');
+      return;
+    }
     const paperFrames = (docRef.current?.frames || []).filter(f => f.kind === 'PAPER');
     const lastPaper = paperFrames[paperFrames.length - 1];
     const PAGE_GAP = 54;
     const pos = lastPaper
       ? { x: lastPaper.x, y: lastPaper.y + lastPaper.h + PAGE_GAP }
       : { x: 0, y: 0 };
-    const writerDev: TelaWriterDevice = {
-      id: uid('dev'),
-      type: 'WRITER',
-      blocks: script.blocks,
-      story: storyFromBlocks(script.blocks),
-    };
-    addFrame('PAPER', 'LETTER', writerDev, script.title || 'Screenplay Draft', { pos });
+    addFrame('PAPER', 'LETTER', script.device, script.title || 'Screenplay Draft', { pos });
     setPosture('PAGE');
   };
   const addGridSheet = () => {
@@ -3144,6 +3177,70 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     }
   };
 
+  /** A document file → Writer pages that keep its page size, styles, lists, tables, pictures and notes. */
+  const importRichDocument = async (file: File) => {
+    const result = importDocumentFile(file.name, new Uint8Array(await file.arrayBuffer()));
+    const wdoc = result.doc;
+    wdoc.source = { format: result.format, fileName: file.name, importedAt: Date.now(), ...(result.warnings.length ? { warnings: result.warnings } : {}) };
+    // Page breaks where the real paginator puts them; a measured estimate if the engine can't load.
+    let pageOf: Map<string, number> | undefined;
+    try {
+      const sys = await getSharedTextSystem();
+      const env = documentEnv(sys, wdoc);
+      await ensureDocumentResources(env, wdoc);
+      pageOf = layoutDocument(env, wdoc).paragraphPage;
+    } catch (e) { console.warn('[tela] paginator unavailable for import; estimating pages', e); }
+    const pages = splitDocumentIntoPages(wdoc, pageOf);
+    const PAGE_GAP = 54;
+    const cur = docRef.current;
+    const appending = !!(cur && cur.frames.length > 0 && !showHome);
+    const papers = appending ? cur!.frames.filter(f => f.kind === 'PAPER') : [];
+    const last = papers[papers.length - 1];
+    let y = appending ? (last ? last.y + last.h + PAGE_GAP : Math.max(0, ...cur!.frames.map(f => f.y + f.h)) + PAGE_GAP) : 0;
+    const x = last ? last.x : 0;
+    const frames: TelaFrame[] = [];
+    const devices: Record<string, TelaDevice> = {};
+    pages.forEach((page, idx) => {
+      const { story, ...parts } = page;
+      const blocks = deriveBlocks(story);
+      const dev: TelaWriterDevice = { id: uid('dev'), type: 'WRITER', blocks, story, document: { ...parts, blocksHash: blocksHash(blocks) } };
+      const setup = parts.sections[0].setup;
+      const w = Math.round(setup.width), h = Math.round(setup.height);
+      devices[dev.id] = dev;
+      frames.push({ id: uid('frame'), kind: 'PAPER', preset: setup.size === 'letter' && setup.orientation === 'portrait' ? 'LETTER' : 'FREE', x, y, w, h, deviceIds: [dev.id], label: `Page ${papers.length + idx + 1}` });
+      y += h + PAGE_GAP;
+    });
+    if (appending) frames.forEach(frame => dispatchOp({ type: 'ADD_FRAME', frame, devices: frame.deviceIds.map(id => devices[id]) }));
+    else {
+      const now = Date.now();
+      openDoc({ id: newTelaId(), ownerId: auth.currentUser?.uid || 'local', title: wdoc.properties?.title || file.name.replace(/\.[^.]+$/, ''), frames, devices, bindings: [], createdAt: now, updatedAt: now });
+      setShowHome(false);
+      setPosture('PAGE');
+    }
+    setActiveFrameId(frames[0].id);
+    requestAnimationFrame(() => fitFrame(frames[0]));
+    if (result.warnings.length) setImportError(`Opened ${file.name}. ${result.warnings.join(' ')}`);
+  };
+
+  /** The canvas's document pages → one Word / OpenDocument / RTF / web / Markdown / text file. */
+  const exportWriterDocument = async (format: DocFormat) => {
+    const cur = docRef.current;
+    if (!cur) return;
+    const wdoc = joinPagesIntoDocument(cur);
+    if (!wdoc) { setImportError('This canvas has no document pages to export. Word, OpenDocument, RTF, Markdown and text export the document (Writer) pages.'); return; }
+    try {
+      const resolveMedia = async (m: { src: string }) => { try { const r = await fetch(m.src); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; } catch { return null; } };
+      const out = await exportDocument(wdoc, format, { title: cur.title || wdoc.properties?.title, resolveMedia });
+      const url = URL.createObjectURL(new Blob([out.bytes], { type: out.mime }));
+      const a = document.createElement('a');
+      a.href = url; a.download = out.fileName; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      logTelaExport(cur, EXPORT_FORMATS.find(f => f.format === format)?.label || format);
+    } catch (e: any) {
+      setImportError(e?.message || `Tela could not export this document as .${format}.`);
+    }
+  };
+
   const handleImportFile = async (file: File) => {
     if (isDesignFile(file.name)) { await importDesignFiles([file]); return; }
     if (isCadFileName(file.name) && !/\.(glb|gltf)$/i.test(file.name)) { setCadOpen({ file: { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) } }); return; }
@@ -3207,6 +3304,10 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           addFrame('BOARD', 'FREE', grid, sheets.length > 1 ? `${base} · ${sheet.name}` : base);
         });
         if (truncated) setImportError(`Imported the first 5,000 rows and 200 columns of each sheet in ${file.name}.`);
+      } else if (isDocumentFile(file.name) && ext !== 'fountain') {
+        // Word, OpenDocument, RTF, HTML/web archive, Markdown and text: the full document model
+        // (styles, lists, tables, pictures, notes, page setup) — services/text/formats.
+        await importRichDocument(file);
       } else if (isSupportedImport(file.name)) {
         const extracted = await extractDocument(file);
         const rawBlocks: TelaBlock[] = extracted.paragraphs.map(p => {
@@ -3771,6 +3872,30 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     </React.Suspense>;
   }
 
+  // ── Script mode: a Lorea screenplay doc gets the focused writing workspace, not the whole canvas ──
+  const scriptWriterDevice = Object.values(doc.devices).find(isScriptWriter);
+  if (scriptWriterDevice && doc.id.startsWith('tela_script_') && scriptAllTools !== doc.id && !showHome && !writingStudioOpen) {
+    return (
+      <React.Suspense fallback={<div className="fixed inset-0 grid place-items-center bg-[#020202] text-white/60">Opening your screenplay…</div>}>
+        <TelaScriptMode
+          doc={doc}
+          writer={scriptWriterDevice}
+          saveLabel={saveLabel}
+          canUndo={!!historyDepth.past && !doc.locked}
+          canRedo={!!historyDepth.future && !doc.locked}
+          onUndo={() => stepHistory('undo')}
+          onRedo={() => stepHistory('redo')}
+          onTitle={title => dispatchOp({ type: 'SET_TITLE', title })}
+          onWriterEdit={ops => dispatchOp({ type: 'WRITER_EDIT', deviceId: scriptWriterDevice.id, ops, coalesce: writerCoalesce(ops) ?? undefined })}
+          onChangeBlocks={blocks => dispatchOp({ type: 'SET_WRITER_BLOCKS', deviceId: scriptWriterDevice.id, blocks })}
+          onBack={returnTo ? returnTo.onReturn : onBack}
+          backLabel={returnTo?.label}
+          onAllTools={() => { setScriptAllTools(doc.id); setPosture('PAGE'); }}
+        />
+      </React.Suspense>
+    );
+  }
+
   const workspaceOpen = bioOpen ? 'biology' : elecOpen ? 'electronics' : cadOpen ? 'architecture' : sewOpen ? 'sewing' : null;
   if (workspaceOpen) {
     const toGrid = (rows: string[][]): TelaGridDevice => {
@@ -3875,7 +4000,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
 
   if (showHome) {
     return <>
-      <input ref={fileRef} type="file" accept={`${SUPPORTED_IMPORT_ACCEPT},.csv,${SHEET_ACCEPT},.tela,.psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx,.abr,.csh,.ase,.aco,.pat,${CAD_ACCEPT}`} className="hidden" onChange={e => { const file=e.target.files?.[0]; if(file)void handleImportFile(file); e.target.value=''; }}/>
+      <input ref={fileRef} type="file" accept={`${SUPPORTED_IMPORT_ACCEPT},${DOCUMENT_ACCEPT},.csv,${SHEET_ACCEPT},.tela,.psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx,.abr,.csh,.ase,.aco,.pat,${CAD_ACCEPT}`} className="hidden" onChange={e => { const file=e.target.files?.[0]; if(file)void handleImportFile(file); e.target.value=''; }}/>
       {designImport && <React.Suspense fallback={null}><DesignImportDialog state={designImport} onClose={() => setDesignImport(null)} onOpenSmart={(id, name) => void openImportedSmartObject(id, name)}/></React.Suspense>}
       {libraryPanel && <React.Suspense fallback={null}><TelaLibraryPanel initialTab={libraryPanel.tab} note={libraryPanel.note} onClose={() => setLibraryPanel(null)} onPlaceShape={placeLibraryShape} onUseColor={useLibraryColor} onUsePattern={p => void useLibraryPattern(p)} onUseBrush={useLibraryBrush}/></React.Suspense>}
       {accessEndedNote && <div role="alert" className="fixed top-4 left-1/2 -translate-x-1/2 z-[9000] max-w-[min(560px,calc(100vw-32px))] flex items-start gap-3 rounded-xl border border-amber-300/30 bg-[#1b1710] px-4 py-3 text-xs text-amber-100"><span className="flex-1">{accessEndedNote}</span><button className="font-bold text-white/70 hover:text-white" onClick={() => setAccessEndedNote('')}>Dismiss</button></div>}
@@ -4066,7 +4191,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         <input
           ref={fileRef}
           type="file"
-          accept={`${SUPPORTED_IMPORT_ACCEPT},.csv,${SHEET_ACCEPT},.tela,.psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx,.abr,.csh,.ase,.aco,.pat,${CAD_ACCEPT}`}
+          accept={`${SUPPORTED_IMPORT_ACCEPT},${DOCUMENT_ACCEPT},.csv,${SHEET_ACCEPT},.tela,.psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx,.abr,.csh,.ase,.aco,.pat,${CAD_ACCEPT}`}
           className="hidden"
           onChange={e => { const f = e.target.files?.[0]; if (f) void handleImportFile(f); e.target.value = ''; }}
         />
@@ -4423,6 +4548,8 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
               <button className={menuBarItem} onClick={() => { exportPdf(); setAppMenuOpen(null); }} disabled={!activeFrame}><FileDown size={14}/>Export page as PDF</button>
               <button className={menuBarItem} onClick={() => { if (activeFrame) downloadTelaHtml(doc, activeFrame.id); setAppMenuOpen(null); }} disabled={!activeFrame}><Monitor size={14}/>Export page as HTML</button>
               <button className={menuBarItem} onClick={() => { if (activeFrame) downloadTelaPage(doc, activeFrame); setAppMenuOpen(null); }} disabled={!activeFrame}><FileDown size={14}/>Export editable page data<span className="ml-auto text-[9px] text-white/25">JSON</span></button>
+              <div className="px-3 pt-2 pb-1 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Whole document</div>
+              {EXPORT_FORMATS.map(f => <button key={f.format} className={menuBarItem} onClick={() => { void exportWriterDocument(f.format); setAppMenuOpen(null); }}><FileDown size={14}/>{f.label}<span className="ml-auto text-[9px] text-white/25">.{f.ext}</span></button>)}
               {activeVectorDevice() && <><button className={menuBarItem} onClick={() => { const vector = activeVectorDevice(); if (vector) { logTelaExport(doc, 'Vector SVG'); downloadTelaVectorSvg(vector, activeFrame?.label || doc.title); } setAppMenuOpen(null); }}><Shapes size={14}/>Export vector page<span className="ml-auto text-[9px] text-white/25">SVG</span></button><button className={menuBarItem} onClick={() => { const vector = activeVectorDevice(); if (vector) logTelaExport(doc, 'Rendered page (PNG)'); void downloadTelaVectorPng(vector, activeFrame?.label || doc.title); setAppMenuOpen(null); }}><ImageIcon size={14}/>Export rendered page<span className="ml-auto text-[9px] text-white/25">PNG</span></button><button className={menuBarItem} onClick={() => { setThemeSave({ title: activeFrame?.label || doc.title || '', busy: false, msg: null }); setAppMenuOpen(null); }}><Palette size={14}/>Save page as theme<span className="ml-auto text-[9px] text-white/25">My Themes</span></button></>}
               <div className="h-px my-1 bg-white/[.07]"/>
               <button className={menuBarItem} onClick={() => { downloadTelaBoard(doc); setAppMenuOpen(null); }}><LayoutPanelTop size={14}/>Export whole Tela board<span className="ml-auto text-[9px] text-white/25">.tela</span></button>
@@ -6320,6 +6447,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
             onClose={() => setWritingStudioOpen(false)}
             user={auth.currentUser}
             initialTab={writingStudioTab}
+            scriptId={doc ? Object.values(doc.devices).find(isScriptWriter)?.domainBinding?.recordId : undefined}
             onInsertScriptToCanvas={(script) => {
               insertScriptFrame(script);
               setWritingStudioOpen(false);

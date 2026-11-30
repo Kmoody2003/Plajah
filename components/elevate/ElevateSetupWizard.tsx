@@ -91,7 +91,7 @@ const ElevateSetupWizard: React.FC<Props> = ({ user, onCancel, onCreated, initia
         denomination: orgType === 'CHURCH' || orgType === 'RELIGIOUS' ? (kindLabel.trim() || undefined) : undefined,
         orgKindLabel: kindLabel.trim() || undefined,
         logoUrl: logo, coverUrl: cover, linkAccount: link, ministries,
-        tradition: orgType === 'CHURCH' ? 'christian' : orgType === 'RELIGIOUS' ? (tradition || 'interfaith') : undefined,
+        tradition: orgType === 'CHURCH' ? (tradition || 'christian') : orgType === 'RELIGIOUS' ? (tradition || 'interfaith') : undefined,
       });
       if (!org) { setErr('Could not create the organization. Please sign in and try again.'); setBusy(false); return; }
       setCreated(org);
@@ -131,12 +131,19 @@ const ElevateSetupWizard: React.FC<Props> = ({ user, onCancel, onCreated, initia
       {step === 0 && (
         <div className="grid sm:grid-cols-2 gap-3">
           {ELEVATE_ORG_KINDS.map(k => (
-            <button key={k.orgType} onClick={() => { setOrgType(k.orgType); if (k.orgType === 'CHURCH') setTradition('christian'); if (k.orgType !== 'RELIGIOUS') setStep(1); else setTradition(undefined); }}
+            <button key={k.orgType} onClick={() => { setOrgType(k.orgType); if (k.orgType === 'CHURCH') setTradition('christian'); else if (k.orgType === 'RELIGIOUS') setTradition(undefined); if (k.orgType !== 'RELIGIOUS' && k.orgType !== 'CHURCH') setStep(1); }}
               className={`p-5 rounded-3xl border text-left transition-all ${orgType === k.orgType ? 'bg-white text-black border-white' : 'bg-white/5 border-white/10 text-white hover:bg-white/10'}`}>
               <span className="text-sm font-black uppercase tracking-widest block mb-1">{k.label}</span>
               <span className={`text-xs ${orgType === k.orgType ? 'text-black/60' : 'text-white/40'}`}>{k.blurb}</span>
             </button>
           ))}
+          {orgType === 'CHURCH' && (
+            <div className="sm:col-span-2 mt-4">
+              <p className="text-sm font-black text-white mb-1">Which tradition?</p>
+              <p className="text-xs text-white/45 mb-4">Catholic and Orthodox parishes get their own words, departments, funds, calendar and sacramental tools. You can rename everything later.</p>
+              <FaithTemplateGallery include="christianFamily" value={tradition} onPick={k => { setTradition(k); const t = traditionByKey(k); if (t && !kindLabel && k !== 'christian') setKindLabel(t.short); setStep(1); }} />
+            </div>
+          )}
           {orgType === 'RELIGIOUS' && (
             <div className="sm:col-span-2 mt-4">
               <p className="text-sm font-black text-white mb-1">Choose your tradition</p>

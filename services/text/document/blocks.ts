@@ -16,6 +16,7 @@ import type { TelaBlock, TelaBlockKind } from '../../../types';
 import { type Paragraph, type Run, type TextStory, newId, normalizeRuns, paragraphText } from '../model';
 import { escapeHtml, htmlToParagraphs } from '../convert';
 import { hashString } from '../layout/paragraph';
+import { SCREENPLAY_STYLE_FOR, SCREENPLAY_TYPE_FOR, SCRIPT_KIND_PREFIX } from './defaults';
 
 const LSEP = String.fromCharCode(0x2028);
 const OBJ = String.fromCharCode(0xfffc);
@@ -24,6 +25,12 @@ const KIND_STYLE: Record<TelaBlockKind, string | undefined> = { h1: 'h1', h2: 'h
 const ROW = '::r';
 
 export type BlockMeta = Omit<TelaBlock, 'id' | 'kind' | 'text'>;
+
+/** Screenplay element a block carries ('SCRIPT:DIALOGUE' → its Tela style), or undefined. */
+function scriptStyleOf(b: Pick<TelaBlock, 'domainBlockKind'>): string | undefined {
+  const k = b.domainBlockKind;
+  return k && k.startsWith(SCRIPT_KIND_PREFIX) ? SCREENPLAY_STYLE_FOR[k.slice(SCRIPT_KIND_PREFIX.length)] : undefined;
+}
 
 /** Extra (non-content) fields of a block → paragraph meta. */
 export function blockMeta(b: TelaBlock): BlockMeta | undefined {
@@ -37,7 +44,7 @@ export function blockToParagraph(b: TelaBlock): Paragraph {
   const parsed = htmlToParagraphs(`<p>${b.text || ''}</p>`);
   const runs = normalizeRuns(parsed.flatMap((p, k) => (k ? [{ text: LSEP }, ...p.runs] : p.runs)));
   const meta = blockMeta(b);
-  return { id: b.id, styleId: KIND_STYLE[b.kind] ?? undefined, runs, ...(meta ? { meta: meta as Record<string, unknown> } : {}) };
+  return { id: b.id, styleId: scriptStyleOf(b) ?? KIND_STYLE[b.kind] ?? undefined, runs, ...(meta ? { meta: meta as Record<string, unknown> } : {}) };
 }
 
 /** Legacy blocks → story (block ids become paragraph ids, so selections, assignments and
@@ -50,6 +57,7 @@ export function storyFromBlocks(blocks: TelaBlock[], storyId = newId('s')): Text
 function kindOf(p: Paragraph): TelaBlockKind {
   const s = p.styleId;
   if (s === 'h1' || s === 'title') return 'h1';
+  if (s === 'script-scene' || s === 'script-section') return 'h2';   // scenes outline like headings for every block reader
   if (s === 'h2' || s === 'h3' || s === 'h4' || s === 'h5' || s === 'h6' || s === 'subtitle') return 'h2';
   if (p.attrs?.list || s === 'list' || s === 'list-number') return 'li';
   return 'p';
@@ -93,7 +101,9 @@ export function paragraphBlocks(p: Paragraph): TelaBlock[] {
       text: row.cells.filter(c => !c.vMerged).map(c => c.story.paragraphs.map(q => runsToInlineHtml(q.runs)).join(' ')).join('\t'),
     }));
   } else {
-    out = [{ ...((p.meta ?? {}) as BlockMeta), id: p.id, kind: kindOf(p), text: runsToInlineHtml(p.runs) }];
+    // A screenplay paragraph's style is its element type: the block reports it, whatever the meta copied on Enter says.
+    const scriptType = p.styleId ? SCREENPLAY_TYPE_FOR[p.styleId] : undefined;
+    out = [{ ...((p.meta ?? {}) as BlockMeta), ...(scriptType ? { domainBlockKind: SCRIPT_KIND_PREFIX + scriptType } : {}), id: p.id, kind: kindOf(p), text: runsToInlineHtml(p.runs) }];
   }
   derived.set(p, out);
   return out;
@@ -151,13 +161,15 @@ export function reconcileStory(story: TextStory, blocks: TelaBlock[]): TextStory
     if (cur && src && !src.table && sameContent(cur, b)) {
       const meta = blockMeta(b) as Record<string, unknown> | undefined;
       const same = JSON.stringify(meta ?? null) === JSON.stringify(src.meta ?? null);
-      out.push(same ? src : { ...src, meta });
+      const style = scriptStyleOf(b);                 // a screenplay line whose element type changed elsewhere (Lorea)
+      const restyle = style && style !== src.styleId;
+      out.push(same && !restyle ? src : { ...src, meta, ...(restyle ? { styleId: style } : {}) });
       continue;
     }
     const fresh = blockToParagraph(b);
     // Keep the paragraph's own formatting when only the block kind is the same and the text was
     // rewritten (Aria rewrite, flying menu): the style follows the block kind.
-    if (src && !src.table && cur?.kind === b.kind && src.styleId) fresh.styleId = src.styleId;
+    if (src && !src.table && cur?.kind === b.kind && src.styleId && !scriptStyleOf(b)) fresh.styleId = src.styleId;
     out.push(fresh);
   }
   if (!out.length) out.push({ id: newId(), runs: [{ text: '' }] });

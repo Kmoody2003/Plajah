@@ -148,6 +148,9 @@ export interface WriterDocumentParts {
   blocksHash?: string;
   /** Document properties (docx core.xml). */
   properties?: { title?: string; subject?: string; creator?: string; description?: string; keywords?: string };
+  /** Where this document came from (services/text/formats). Present = the page is drawn at its
+   *  own page size with its own stylesheet, like a themed page, so an imported file looks as it did. */
+  source?: { format: string; fileName: string; importedAt: number; warnings?: string[] };
 }
 
 export interface WriterDocument extends WriterDocumentParts { story: TextStory }

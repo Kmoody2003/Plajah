@@ -1,6 +1,6 @@
 // Giving lab: Giver Care / Donor Retention on generated example data, plus the faith template gallery, a masjid
 // prayer strip and the zakat calculator. Example data only; Firestore calls fail quietly here (no sign-in).
-//   npx vite --config giving-lab.vite.config.mjs -> http://127.0.0.1:3266/giving-lab.html  (?view=faith for the faith tools)
+//   npx vite --config giving-lab.vite.config.mjs -> http://127.0.0.1:3266/giving-lab.html  (?view=faith for the faith tools, ?view=parish for Catholic/Orthodox)
 import React, { useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../index.css';
@@ -8,6 +8,7 @@ import RetentionTab from '../../components/elevate/chms/finance/RetentionTab';
 import FaithTemplateGallery from '../../components/elevate/faith/FaithTemplateGallery';
 import { PrayerTimesStrip } from '../../components/elevate/faith/PrayerTimesBoard';
 import ZakatCalculator from '../../components/elevate/faith/ZakatCalculator';
+import { LiturgyPanel, MemorialsPanel, IntentionsPanel, LiturgyToday } from '../../components/elevate/faith/LiturgyPanels';
 import { indexPeople } from '../../services/chmsFinanceReports';
 import type { Organization, ChmsPerson, ChmsHousehold } from '../../types';
 import type { FaithTraditionKey } from '../../services/faithTraditions';
@@ -56,7 +57,7 @@ const Lab: React.FC = () => {
   const snap: any = { ledger: data.ledger, people: data.people, households: data.households, idx: indexPeople(data.people, data.households), careFlags: [], contributions: [], batches: [], pledges: [], donations: [], meta: [], transfers: [], payouts: [], recurring: [], statementLogs: [], stripePayouts: [], payoutLines: [], usersById: {}, loadedAt: 0, errors: [], onlineMerged: 0, onlineDuplicates: 0 };
   return (
     <div className="min-h-screen text-white p-4 md:p-8 max-w-[1280px] mx-auto">
-      {view === 'retention' ? (
+      {view === 'parish' ? <ParishView /> : view === 'retention' ? (
         <>
           <div className="flex gap-2 mb-5">{(['faith', 'nonprofit'] as const).map(m => <button key={m} onClick={() => setMode(m)} className={`px-4 py-2 rounded-full text-[11px] font-black uppercase tracking-widest ${mode === m ? 'bg-white text-black' : 'bg-white/10'}`}>{m === 'faith' ? 'Church (Giver Care)' : 'Nonprofit (Donor Retention)'}</button>)}</div>
           <RetentionTab key={mode} org={org} snap={snap} reload={async () => {}} canManage setOrg={() => {}} uid="lab" />
@@ -69,6 +70,27 @@ const Lab: React.FC = () => {
           <FaithTemplateGallery value={pick} onPick={setPick} include="all" />
         </div>
       )}
+    </div>
+  );
+};
+
+const ParishView: React.FC = () => {
+  const [trad, setTrad] = useState<'catholic' | 'orthodox'>('orthodox');
+  const [org, setOrg] = useState<Organization>(() => ({ ...baseOrg('CHURCH', 'orthodox'), name: 'St. Nicholas Orthodox Church', faithSettings: { tradition: 'orthodox', orthodoxCalendar: 'new' } } as Organization));
+  const switchTo = (k: 'catholic' | 'orthodox') => { setTrad(k); setOrg(o => ({ ...o, name: k === 'catholic' ? 'St. Hedwig Parish' : 'St. Nicholas Orthodox Church', faithSettings: { tradition: k } } as Organization)); };
+  // Saving goes to Firestore in the app; here it only updates local state.
+  const onOrgChange = (o: Organization) => setOrg(o);
+  const local = { ...org, id: 'lab-local' } as Organization;
+  const set = (patch: any) => setOrg(o => ({ ...o, faithSettings: { ...(o.faithSettings || {}), ...patch } } as Organization));
+  return (
+    <div className="space-y-6">
+      <div className="flex gap-2">{(['orthodox', 'catholic'] as const).map(k => <button key={k} onClick={() => switchTo(k)} className={`px-4 py-2 rounded-full text-[11px] font-black uppercase tracking-widest ${trad === k ? 'bg-white text-black' : 'bg-white/10'}`}>{k}</button>)}
+        {trad === 'orthodox' && <button onClick={() => set({ orthodoxCalendar: org.faithSettings?.orthodoxCalendar === 'old' ? 'new' : 'old' })} className="px-4 py-2 rounded-full text-[11px] font-black uppercase tracking-widest bg-white/10">Calendar: {org.faithSettings?.orthodoxCalendar || 'new'}</button>}
+      </div>
+      <div className="ev-panel p-5 rounded-[2rem] bg-white/[0.03] border border-white/10"><p className="text-xl font-black">{org.name}</p><LiturgyToday org={local} /></div>
+      <LiturgyPanel org={local} onOrgChange={onOrgChange} canEdit={false} />
+      <MemorialsPanel org={local} onOrgChange={onOrgChange} canEdit={false} />
+      <IntentionsPanel org={local} />
     </div>
   );
 };

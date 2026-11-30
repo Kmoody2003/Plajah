@@ -6,12 +6,23 @@ import { auth } from '../../services/firebase';
 import { createPlanApi, PlanStore } from '../../services/plan/store';
 import type { PlanPerson } from '../../services/plan/model';
 import { searchUserProfilesSafe } from '../../services/searchUsersSafe';
-import PlanWorkspace from './PlanWorkspace';
+import PlanWorkspace, { type PlanTelaHooks } from './PlanWorkspace';
 import { PlanAvatarContext, type AvatarRenderer } from './PersonAvatar';
 import { UserAvatar } from '../avatar/UserAvatar';
 import { calEventsToChips, type CalEventLike, type PlanCalChip } from '../../services/plan/calendarBridge';
 import { inferWorkKit } from '../../services/plan/intent';
 import { openPlanLink, PLAN_CHANGED_EVENT, setUpFromCalendarEvent } from './workLauncher';
+
+// Every project is a Tela document (services/plan/telaProject.ts). The bridge loads with Tela's store only when used.
+const bridge = () => import('./planTela');
+const PLAN_TELA: PlanTelaHooks = {
+  open: projectId => { void bridge().then(m => m.openPlanProjectInTela(projectId)).then(ok => { if (ok === false) window.alert('Sign in to open this project in Tela.'); }); },
+  sync: store => {
+    let stop: (() => void) | null = null, dead = false;
+    void bridge().then(m => { if (!dead) stop = m.syncPlanToTela(store); });
+    return () => { dead = true; stop?.(); };
+  },
+};
 
 function takeFocus(): { taskId?: string | null; projectId?: string | null; at: number } | null {
   try {
@@ -87,7 +98,7 @@ export default function PlanView({ onBack, apiBase = '' }: { onBack?: () => void
   return (
     <PlanAvatarContext.Provider value={renderAvatar}>
       <PlanWorkspace key={store.uid} store={store} firstName={first} searchPeople={signedIn ? searchPeople : undefined} onBack={onBack}
-        calendarChips={chips} chipIsWork={chipIsWork} onCalendarChip={onChip} onOpenLink={openPlanLink} focus={focus} />
+        calendarChips={chips} chipIsWork={chipIsWork} onCalendarChip={onChip} onOpenLink={openPlanLink} focus={focus} tela={signedIn ? PLAN_TELA : undefined} />
     </PlanAvatarContext.Provider>
   );
 }

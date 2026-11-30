@@ -19,9 +19,28 @@ import type { TelaBlock, TelaBlockKind, TelaTextSemanticKind, TelaWriterDevice }
 import TextSurface from '../text/TextSurface';
 import { createTextSystem, type TextSystem, type TextStory, type TextOp, type TextFrame, type TextRange, storyText, sliceStory } from '../../services/text';
 import { writerDocumentOf, applyWriterEdit, applyLegacyBlocks, writerCoalesce } from './writer/writerModel';
+import DocumentPageView, { documentNeedsPageView } from './writer/DocumentPageView';
 import { deriveBlocks, documentEnv, pageFlourishSvg, readTheme, styleFlourishSvg, themedMargins } from '../../services/text/document';
 import { ensureStoryResources, layoutStory, type StoryLayout } from '../../services/text/layout/flow';
 import type { WriterOp } from '../../services/text/document/ops';
+import { setParagraphStyle } from '../../services/text/model';
+import { SCREENPLAY_STYLE_FOR, SCREENPLAY_TYPE_FOR } from '../../services/text/document/defaults';
+import { cycleType } from '../../services/script/loreaScript';
+import type { ScriptElementType, } from '../../types';
+
+/** Ask a script Writer to put the caret on a line and bring it into view (Tela script mode's scene list). */
+export const WRITER_REVEAL_EVENT = 'tela:writer-reveal';
+
+/** Screenplay elements on a script page's toolbar (Writer bound to a Lorea script — services/script/screenplay.ts). */
+const SCRIPT_BAR: Array<[style: string, label: string, title: string]> = [
+  ['script-scene', 'Scene', 'Scene heading — INT./EXT. PLACE - TIME'],
+  ['script-action', 'Action', 'Action'],
+  ['script-character', 'Character', 'Character name (Enter goes to dialogue)'],
+  ['script-parenthetical', 'Paren', 'Parenthetical — (beat)'],
+  ['script-dialogue', 'Dialogue', 'Dialogue'],
+  ['script-transition', 'Transition', 'Transition — CUT TO:'],
+  ['script-shot', 'Shot', 'Shot — CLOSE ON'],
+];
 
 export const newBlockId = () => `blk_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
@@ -132,6 +151,8 @@ function placeCaret(el: HTMLElement, atEnd: boolean) {
 // ── The device ────────────────────────────────────────────────────────────────
 
 interface TelaWriterProps {
+  /** Script pages: the paragraph the caret is on (Tela script mode follows it). */
+  onCaretParagraph?: (paragraphId: string | null) => void;
   device: TelaWriterDevice;
   /** Ops-shaped block-list replacement — the whole ordered id list at once. */
   onChangeBlocks: (blocks: TelaBlock[]) => void;
@@ -157,7 +178,7 @@ export function getSharedTextSystem(): Promise<TextSystem> {
   return sharedTextSystemPromise;
 }
 
-const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWriterEdit, readOnly, onSelectionChange, onTurnSelectionInto }) => {
+const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWriterEdit, readOnly, onSelectionChange, onTurnSelectionInto, onCaretParagraph }) => {
   const [engineMode, setEngineMode] = useState<'platform' | 'blocks'>('platform');
   const [system, setSystem] = useState<TextSystem | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -180,22 +201,44 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
   }, []);
 
   const doc = useMemo(() => writerDocumentOf(device), [device]);
+  const isScript = device.domainBinding?.provider === 'LOREA' && device.domainBinding.entity === 'SCRIPT';
+  const [caretParagraph, setCaretParagraph] = useState<string | null>(null);
+  const [scriptSel, setScriptSel] = useState<TextRange | undefined>(undefined);   // script pages: controlled so a scene can be revealed
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => { if (isScript) onCaretParagraph?.(caretParagraph); }, [isScript, caretParagraph, onCaretParagraph]);
+  useEffect(() => {
+    if (!isScript) return;
+    const h = (e: Event) => {
+      const d = (e as CustomEvent<{ deviceId: string; paragraphId: string }>).detail;
+      if (!d || d.deviceId !== device.id) return;
+      const pos = { paragraphId: d.paragraphId, offset: 0 };
+      setScriptSel({ anchor: pos, focus: pos });
+      setCaretParagraph(d.paragraphId);
+      // the engine's input sits at the caret: focusing it scrolls the line into view
+      setTimeout(() => { const ta = pageRef.current?.querySelector('textarea'); if (ta) { ta.focus({ preventScroll: true }); ta.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }, 60);
+    };
+    window.addEventListener(WRITER_REVEAL_EVENT, h);
+    return () => window.removeEventListener(WRITER_REVEAL_EVENT, h);
+  }, [isScript, device.id]);
 
   // A themed page (services/tela/docTemplates) is drawn at true page size with the document's
   // own stylesheet, page setup (margins, columns) and flourishes. Plain pages keep the classic
   // fixed text block, so documents made before themes look exactly as they did.
   const theme = useMemo(() => readTheme(doc.theme), [doc.theme]);
+  // Imported documents (services/text/formats) also draw at their own page size and stylesheet.
+  const ownPage = !!theme || !!doc.source;
+  const [editImported, setEditImported] = useState(false);
   const themedSystem = useMemo<TextSystem | null>(() => {
-    if (!system || !theme) return null;
+    if (!system || !ownPage) return null;
     const env = documentEnv(system, doc);
     return { ...system, env, sheet: doc.styles, ensure: story => ensureStoryResources(env, story), layout: (story, fr, o) => layoutStory(env, story, fr, o) };
-  }, [system, doc.styles, !!theme]);
+  }, [system, doc.styles, ownPage]);
   const setup = doc.sections[0]?.setup;
   const pageBox = useMemo(() => {
-    if (!theme || !setup) return null;
-    const m = themedMargins(theme, setup.margins);
+    if (!ownPage || !setup) return null;
+    const m = theme ? themedMargins(theme, setup.margins) : setup.margins;
     return { width: setup.width, height: setup.height, content: { x: m.left + (setup.margins.gutter || 0), y: m.top, width: setup.width - m.left - m.right - (setup.margins.gutter || 0), height: setup.height - m.top - m.bottom } };
-  }, [theme, setup]);
+  }, [theme, setup, ownPage]);
   const [themedLayout, setThemedLayout] = useState<StoryLayout | null>(null);
   const pageArt = useMemo(() => (theme && pageBox ? pageFlourishSvg(theme, pageBox) : ''), [theme, pageBox]);
   const wordArt = useMemo(() => (theme && themedLayout ? styleFlourishSvg(theme, themedLayout, doc.story, doc.styles.defaultParagraph) : ''), [theme, themedLayout, doc.story, doc.styles]);
@@ -321,6 +364,23 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
     onChangeBlocks(next);
   }, [focusedId, onChangeBlocks]);
 
+  // Script pages: the element of the caret's line is its paragraph style (Lorea gets the type from it).
+  const caretStyle = isScript ? doc.story.paragraphs.find(p => p.id === caretParagraph)?.styleId : undefined;
+  // Lorea's keys: Tab cycles the line's element (Action → Character → Paren → Transition → Scene), Shift+Tab goes back.
+  const onScriptKey = (e: React.KeyboardEvent) => {
+    if (!isScript || readOnly || e.key !== 'Tab' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const cur = (caretStyle && SCREENPLAY_TYPE_FOR[caretStyle]) as ScriptElementType | undefined;
+    e.preventDefault(); e.stopPropagation();
+    const next = SCREENPLAY_STYLE_FOR[cycleType(cur ?? 'ACTION', e.shiftKey)];
+    if (next) setScriptElement(next);
+  };
+  const setScriptElement = (styleId: string) => {
+    const id = caretParagraph ?? doc.story.paragraphs[doc.story.paragraphs.length - 1]?.id;
+    if (!id || readOnly) return;
+    const op: TextOp = { type: 'setParagraphStyle', paragraphIds: [id], styleId };
+    handleEngineChange(setParagraphStyle(doc.story, [id], styleId), [op]);
+  };
+
   const exec = useCallback((cmd: 'bold' | 'italic') => {
     document.execCommand(cmd);
     const id = focusedId;
@@ -402,10 +462,17 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
             {engineMode === 'platform' ? 'Wave 2 Engine' : 'Classic Blocks'}
           </button>
           <span style={{ width: 1, height: 16, background: '#E3DEEA', margin: '0 2px' }} />
-          <button title="Heading 1 (# )" style={toolBtn(focusedKind === 'h1')} onClick={() => setKind('h1')}><Heading1 size={14} /></button>
-          <button title="Heading 2 (## )" style={toolBtn(focusedKind === 'h2')} onClick={() => setKind('h2')}><Heading2 size={14} /></button>
-          <button title="Paragraph" style={toolBtn(focusedKind === 'p')} onClick={() => setKind('p')}><Pilcrow size={14} /></button>
-          <button title="List item (- )" style={toolBtn(focusedKind === 'li')} onClick={() => setKind('li')}><List size={14} /></button>
+          {isScript && engineMode === 'platform' ? SCRIPT_BAR.map(([style, label, title]) => (
+            <button key={style} title={title} data-script-element={SCREENPLAY_TYPE_FOR[style]} onMouseDown={e => e.preventDefault()} onClick={() => setScriptElement(style)}
+              style={{ ...toolBtn(caretStyle === style), width: 'auto', padding: '0 7px', font: '700 10.5px "Courier Prime", ui-monospace, monospace' }}>{label}</button>
+          )) : (
+            <>
+              <button title="Heading 1 (# )" style={toolBtn(focusedKind === 'h1')} onClick={() => setKind('h1')}><Heading1 size={14} /></button>
+              <button title="Heading 2 (## )" style={toolBtn(focusedKind === 'h2')} onClick={() => setKind('h2')}><Heading2 size={14} /></button>
+              <button title="Paragraph" style={toolBtn(focusedKind === 'p')} onClick={() => setKind('p')}><Pilcrow size={14} /></button>
+              <button title="List item (- )" style={toolBtn(focusedKind === 'li')} onClick={() => setKind('li')}><List size={14} /></button>
+            </>
+          )}
           <span style={{ width: 1, height: 16, background: '#E3DEEA', margin: '0 2px' }} />
           <button title="Bold (Ctrl B)" style={toolBtn(false)} onClick={() => exec('bold')}><Bold size={14} /></button>
           <button title="Italic (Ctrl I)" style={toolBtn(false)} onClick={() => exec('italic')}><Italic size={14} /></button>
@@ -413,8 +480,12 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
       )}
 
       {/* The text layer: opaque paper, serifed, no transform / will-change at rest. */}
-      {engineMode === 'platform' && system ? (
+      {engineMode === 'platform' && system && !editImported && documentNeedsPageView(doc) ? (
+        <DocumentPageView system={system} doc={doc} onEdit={readOnly ? undefined : () => setEditImported(true)} />
+      ) : engineMode === 'platform' && system ? (
         <div
+          ref={pageRef}
+          onKeyDownCapture={isScript ? onScriptKey : undefined}
           className="tela-writer-page tela-writer-page-engine"
           style={{
             height: '100%',
@@ -422,7 +493,7 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
             background: theme ? theme.palette.paper : '#FFFFFF',
             color: '#1B1523',
             cursor: readOnly ? 'default' : 'text',
-            padding: theme ? 0 : '24px 32px',
+            padding: ownPage ? 0 : '24px 32px',
           }}
           data-doc-theme={theme?.id}
         >
@@ -432,6 +503,8 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
             frames={frames}
             readOnly={readOnly}
             onChange={handleEngineChange}
+            selection={isScript ? scriptSel : undefined}
+            onSelectionChange={isScript ? r => { setScriptSel(r); setCaretParagraph(r.focus.paragraphId); } : undefined}
             showFrames={false}
             style={{ minHeight: '100%' }}
             viewBox={pageBox ? [0, 0, pageBox.width, pageBox.height] : undefined}

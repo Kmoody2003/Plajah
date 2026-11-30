@@ -61,25 +61,25 @@ function telaBody(kind: WorkLaunch['kind'], s: WorkSeed): Row[] {
   }
 }
 
-/** A script page in screenplay order. Tela's Writer has h1/h2/p/li, so headings carry scene headings and names. */
-function screenplayRows(s: WorkSeed): Row[] {
-  const cast = (s.characters?.length ? s.characters : ['HERO']).map(c => c.toUpperCase());
-  return [
-    ['h1', s.workTitle],
-    ['p', s.notes ? `From the calendar: ${s.notes}` : 'Logline: protagonist, pursuit, obstacle, stakes.'],
-    ['h2', 'INT. LOCATION — DAY'],
-    ['p', `We meet ${cast[0]}.`],
-    ['p', cast[0]], ['p', 'First line.'],
-    ...(cast[1] ? [['p', cast[1]], ['p', 'Reply.']] as Row[] : []),
-    ['p', 'CUT TO:'],
-  ];
+/** A screenplay is one Lorea script (scripts/{id}) with a Tela page bound to it — both edit the same lines. */
+async function makeScreenplay(l: WorkLaunch): Promise<PlanLink> {
+  const [{ starterScript }, { createScript }, { openLoreaScriptInTela, scriptTelaDocId }] = await Promise.all([
+    import('../../services/script/screenplay'), import('../../services/script/scriptStore'), import('../../services/telaDomainAdapters'),
+  ]);
+  const uid = await uidNow();
+  if (uid === 'local') throw new Error('Sign in to start a screenplay.');
+  const script = await createScript(starterScript({ title: l.seed.workTitle, ownerId: uid, characters: l.seed.characters, notes: l.seed.notes }));
+  await openLoreaScriptInTela(script, uid);
+  const docId = scriptTelaDocId(script.id);
+  return link('tela', l.kind, docId, 'Script', { params: { docId, scriptId: script.id } });
 }
 
 async function makeTela(l: WorkLaunch): Promise<PlanLink> {
+  if (l.kind === 'tela-screenplay') return makeScreenplay(l);
   const [{ makeBlock }, { storyFromBlocks }, { saveTelaDoc, newTelaId }, { PRESETS }] = await Promise.all([
     import('../tela/TelaWriter'), import('../../services/text/document/blocks'), import('../../services/telaStore'), import('../tela/telaOps'),
   ]);
-  const rows = l.kind === 'tela-screenplay' ? screenplayRows(l.seed) : telaBody(l.kind, l.seed);
+  const rows = telaBody(l.kind, l.seed);
   const blocks: TelaBlock[] = rows.map(r => (Array.isArray(r) ? makeBlock(r[0], esc(r[1])) : r));
   const wid = `dev_${Math.random().toString(36).slice(2, 10)}`;
   const writer: TelaWriterDevice = { id: wid, type: 'WRITER', blocks, story: storyFromBlocks(blocks) };
@@ -92,7 +92,7 @@ async function makeTela(l: WorkLaunch): Promise<PlanLink> {
   };
   const r = await saveTelaDoc(doc);
   if (!r.ok) throw new Error('Tela could not save on this device.');
-  const label = l.kind === 'tela-screenplay' ? 'Script' : l.kind === 'tela-characters' ? 'Characters' : l.kind === 'tela-manuscript' ? 'Manuscript' : 'Tela doc';
+  const label = l.kind === 'tela-characters' ? 'Characters' : l.kind === 'tela-manuscript' ? 'Manuscript' : 'Tela doc';
   return link('tela', l.kind, doc.id, label, { params: { docId: doc.id } });
 }
 

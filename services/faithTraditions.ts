@@ -10,10 +10,15 @@
 import type { GivingFund, Ministry, OrgType } from '../types';
 
 export type FaithTraditionKey =
-  | 'christian' | 'jewish' | 'muslim' | 'hindu' | 'sikh' | 'buddhist' | 'bahai' | 'unitarian' | 'jain' | 'interfaith';
+  | 'christian' | 'catholic' | 'orthodox' | 'jewish' | 'muslim' | 'hindu' | 'sikh' | 'buddhist' | 'bahai' | 'unitarian' | 'jain' | 'interfaith';
+
+/** Christian traditions: orgType CHURCH. 'christian' keeps the original church seeds (Protestant / non-denominational). */
+export const CHRISTIAN_FAMILY: FaithTraditionKey[] = ['christian', 'catholic', 'orthodox'];
+export const isChristianFamily = (k?: string | null): boolean => !!k && (CHRISTIAN_FAMILY as string[]).includes(k);
 
 /** Tools a tradition turns on. Each maps to a panel in components/elevate/faith/FaithToolsHub. */
-export type FaithTool = 'prayerTimes' | 'hijri' | 'zakat' | 'ramadan' | 'yahrzeit' | 'hebrewDates' | 'shabbatMode' | 'dues' | 'serviceBookings' | 'festivals';
+export type FaithTool = 'prayerTimes' | 'hijri' | 'zakat' | 'ramadan' | 'yahrzeit' | 'hebrewDates' | 'shabbatMode' | 'dues' | 'serviceBookings' | 'festivals'
+  | 'liturgicalYear' | 'orthodoxCalendar' | 'memorials' | 'massIntentions' | 'sacraments';
 
 /** Sections the public page shows, in order (rendered by OrgHub / the template preview). */
 export type FaithPageSection = 'hero' | 'prayerTimes' | 'gatherings' | 'give' | 'school' | 'calendar' | 'memorial' | 'feed' | 'leaders' | 'visit';
@@ -86,6 +91,61 @@ export const FAITH_TRADITIONS: FaithTradition[] = [
     page: ['hero', 'gatherings', 'give', 'feed', 'school', 'leaders', 'calendar', 'visit'],
     giveButtons: [],
     design: { bg: '#0b0214', surface: '#160a24', accent: '#D40055', accent2: '#FF8C00', ink: '#ffffff', pattern: 'rays', heroLine: 'A church family for every season.' },
+  },
+  {
+    key: 'catholic', label: 'Catholic — parish', short: 'Parish', orgType: 'CHURCH',
+    blurb: 'Pastor and deacons, Mass schedule and intentions, sacramental register, faith formation and OCIA, the liturgical year.',
+    vocab: { house: 'parish', leader: 'Pastor', leaderPlural: 'Clergy', assistant: 'Parochial Vicar', gathering: 'Mass', school: 'Faith Formation', departments: 'Ministries', giving: 'offertory', giveCta: 'Give', members: 'parish family', sermons: 'Homilies', prayerWall: 'Prayer intentions', text: 'Bible' },
+    departments: [
+      d('parish-office', 'Parish Office & Sacraments', '📜', 'DEPARTMENT', 'Sacramental register, certificates, baptism and wedding preparation.', { isInternal: true }),
+      finance('Finance Council', 'Offertory, budgets, assessments and the diocesan annual appeal.'),
+      d('pastoral-council', 'Pastoral Council', '🧭', 'DEPARTMENT', 'Advises the pastor on parish life and planning.', { isInternal: true }),
+      d('liturgy', 'Liturgy', '🕯️', 'DEPARTMENT', 'Mass schedule, intentions, lectors, extraordinary ministers, servers and sacristans.'),
+      d('music', 'Music Ministry', '🎶', 'MINISTRY', 'Choirs, cantors and instrumentalists.'),
+      d('education', 'Faith Formation & OCIA', '🎓', 'MINISTRY', 'Religious education, First Communion, Confirmation and OCIA.'),
+      d('youth', 'Youth Ministry', '🔥', 'MINISTRY', 'Middle school, high school and young adults.'),
+      d('svdp', 'St. Vincent de Paul', '🤲', 'MINISTRY', 'Home visits, food pantry and help with bills.'),
+      d('societies', 'Knights & Altar Society', '🛡️', 'MINISTRY', 'Parish societies, fish fries and fellowship.'),
+      d('safe-environment', 'Safe Environment', '🛡️', 'DEPARTMENT', 'Diocesan training and background checks for staff and volunteers.', { isInternal: true }),
+      d('bereavement', 'Bereavement & Funerals', '🕊️', 'DEPARTMENT', 'Funeral planning, receptions and grief support.', { isInternal: true }),
+      d('cemetery', 'Cemetery', '🌿', 'DEPARTMENT', 'Plots, burials and records.', { isInternal: true }),
+      d('facilities', 'Facilities', '🛠️', 'DEPARTMENT', 'Church, hall, rectory and grounds.'),
+      media('Livestream of Mass, bulletin, website and social.'),
+    ],
+    funds: [f('Offertory', 'Weekly parish support'), f('Second Collections', 'National and diocesan second collections'), f('Diocesan Annual Appeal', 'Passed to the diocese', { restricted: true }), f('Mass Intentions', 'Stipends for Masses offered for your intention', { restricted: true }), f('St. Vincent de Paul', 'Help for neighbors in need', { restricted: true }), f('Capital Campaign', 'Building and restoration'), f('Faith Formation', 'Religious education fees'), f('School Tuition', 'Parish school tuition and fees')],
+    roleTitles: { SENIOR_PASTOR: 'Pastor', PASTOR: 'Parochial Vicar', MINISTER: 'Deacon', ELDER: 'Pastoral Council', DEACON: 'Deacon', PRAYER_WARRIOR: 'Prayer Ministry', INSTRUCTOR: 'Catechist', MEMBER: 'Parishioner' },
+    tools: ['liturgicalYear', 'massIntentions', 'sacraments', 'memorials', 'dues', 'festivals'],
+    page: ['hero', 'gatherings', 'calendar', 'give', 'school', 'feed', 'memorial', 'leaders', 'visit'],
+    giveButtons: [{ label: 'Request a Mass', fund: 'Mass Intentions' }, { label: 'St. Vincent de Paul', fund: 'St. Vincent de Paul' }, { label: 'Annual Appeal', fund: 'Diocesan Annual Appeal' }],
+    design: { bg: '#0a0710', surface: '#17111f', accent: '#e6c36a', accent2: '#b91c3c', ink: '#ffffff', pattern: 'arches', heroLine: 'Welcome home to your parish.' },
+    notes: ['Mass Intentions is a restricted fund. One stipend per Mass; collective Masses only when every donor agrees, as your diocese allows.', 'Sacramental records are visible only to the pastor and parish office roles.'],
+  },
+  {
+    key: 'orthodox', label: 'Orthodox — parish', short: 'Orthodox Parish', orgType: 'CHURCH',
+    blurb: 'Priest and parish council, Divine Liturgy, old or new calendar, fasting, memorials, stewardship and the festival.',
+    vocab: { house: 'parish', leader: 'Priest', leaderPlural: 'Clergy', assistant: 'Deacon', gathering: 'Divine Liturgy', school: 'Church School', departments: 'Ministries', giving: 'stewardship', giveCta: 'Give', members: 'parish family', sermons: 'Homilies', prayerWall: 'Names for commemoration', text: 'Bible' },
+    departments: [
+      d('parish-council', 'Parish Council', '🧭', 'DEPARTMENT', 'Parish governance with the priest.', { isInternal: true }),
+      finance('Stewardship & Finance', 'Stewardship pledges, budget and the metropolis commitment.'),
+      d('liturgy', 'Liturgy & Altar', '🕯️', 'DEPARTMENT', 'Services, altar servers, readers and the parish calendar.'),
+      d('choir', 'Choir & Chanters', '🎶', 'MINISTRY', 'Choir, chanters and the music for each service.'),
+      d('education', 'Church School', '🎓', 'MINISTRY', 'Sunday church school, catechumens and adult classes.'),
+      d('philanthropy', 'Philoptochos / Ladies\' Society', '🤲', 'MINISTRY', 'Charity, hospitality and care.'),
+      d('youth', 'Youth', '🔥', 'MINISTRY', 'Youth group, camp and young adults.'),
+      d('festival', 'Festival', '🎪', 'DEPARTMENT', 'The parish festival: food, booths, sponsors and volunteers.'),
+      d('prosphora', 'Prosphora & Coffee Hour', '🍞', 'DEPARTMENT', 'Prosphora bakers and the coffee hour schedule.'),
+      d('memorials', 'Memorials & Bereavement', '🕊️', 'DEPARTMENT', 'Funerals, memorial services and koliva.', { isInternal: true }),
+      d('safe-church', 'Safe Church', '🛡️', 'DEPARTMENT', 'Training and screening for clergy, staff and volunteers.', { isInternal: true }),
+      d('facilities', 'Facilities', '🛠️', 'DEPARTMENT', 'Church, hall and grounds.'),
+      media('Livestream of services, bulletin, website and social.'),
+    ],
+    funds: [f('Stewardship', 'Your pledge to the parish'), f('Festival', 'Festival sponsorships and proceeds'), f('Candle & Icon Offerings', 'Candles and offerings'), f('Memorial Offerings', 'Gifts in memory of loved ones'), f('Philoptochos', 'Charity and care', { restricted: true }), f('Metropolis Commitment', 'Passed to the metropolis or archdiocese', { restricted: true }), f('Building Fund', 'Church and hall')],
+    roleTitles: { SENIOR_PASTOR: 'Priest', PASTOR: 'Assistant Priest', MINISTER: 'Deacon', ELDER: 'Parish Council', DEACON: 'Deacon', PRAYER_WARRIOR: 'Prayer Ministry', INSTRUCTOR: 'Church School Teacher', MEMBER: 'Parishioner' },
+    tools: ['orthodoxCalendar', 'memorials', 'massIntentions', 'sacraments', 'dues', 'festivals'],
+    page: ['hero', 'gatherings', 'calendar', 'give', 'school', 'memorial', 'feed', 'leaders', 'visit'],
+    giveButtons: [{ label: 'Stewardship', fund: 'Stewardship' }, { label: 'Offer a memorial', fund: 'Memorial Offerings' }, { label: 'Light a candle', fund: 'Candle & Icon Offerings' }],
+    design: { bg: '#040a14', surface: '#0d1828', accent: '#e6c36a', accent2: '#7dd3fc', ink: '#ffffff', pattern: 'dots', heroLine: 'Come and see.' },
+    notes: ['Choose New (Revised Julian) or Old (Julian) calendar in Faith Tools; Pascha is the same for both.', 'Commemoration lists hold names for the living and the departed, read by the priest.'],
   },
   {
     key: 'jewish', label: 'Jewish — synagogue / temple', short: 'Synagogue', orgType: 'RELIGIOUS',
@@ -301,10 +361,16 @@ export const traditionByKey = (k?: string | null): FaithTradition | undefined =>
 
 /** Best guess from an older org that predates the tradition field (orgKindLabel "Mosque", denomination "Reform"…). */
 export function guessTradition(org: { orgType?: OrgType; orgKindLabel?: string; denomination?: string; name?: string }): FaithTraditionKey | undefined {
-  if (org.orgType === 'CHURCH') return 'christian';
-  if (org.orgType !== 'RELIGIOUS') return undefined;
   const s = `${org.orgKindLabel || ''} ${org.denomination || ''} ${org.name || ''}`.toLowerCase();
   const has = (...w: string[]) => w.some(x => s.includes(x));
+  if (org.orgType === 'CHURCH' || org.orgType === 'RELIGIOUS') {
+    // "Orthodox" alone also names a Jewish movement, so it needs a Christian word or an Orthodox church family beside it.
+    if (has('orthodox') && (org.orgType === 'CHURCH' || has('church', 'christian', 'cathedral', 'greek', 'serbian', 'romanian', 'russian', 'ukrainian', 'bulgarian', 'georgian', 'albanian', 'carpatho', 'oca'))) return 'orthodox';
+    if (has('theotokos', 'antiochian', 'coptic', 'ethiopian tewahedo', 'armenian apostolic')) return 'orthodox';
+    if (has('catholic', 'basilica', 'archdiocese', 'diocese', 'eparchy', 'our lady', 'sacred heart', 'immaculate', 'blessed sacrament')) return 'catholic';
+  }
+  if (org.orgType === 'CHURCH') return 'christian';
+  if (org.orgType !== 'RELIGIOUS') return undefined;
   if (has('mosque', 'masjid', 'islamic', 'muslim', 'jamia', 'jame')) return 'muslim';
   if (has('synagogue', 'shul', 'jewish', 'congregation beth', 'temple beth', 'temple israel', 'chabad', 'reform', 'conservative judaism', 'orthodox jewish', 'kehilla', 'b\'nai', 'bnai')) return 'jewish';
   if (has('gurdwara', 'gurudwara', 'sikh', 'singh sabha')) return 'sikh';
@@ -376,5 +442,13 @@ export interface FaithSettings {
   zakat?: { nisabBasis?: 'silver' | 'gold'; goldPerGram?: number; silverPerGram?: number; fitrPerPerson?: number; pricesUpdatedAt?: number };
   /** Bahá'í: give page asks donors to confirm membership. */
   membersOnlyGiving?: boolean;
+  /** Orthodox: 'new' = Revised Julian (fixed feasts on civil dates), 'old' = Julian (fixed feasts 13 days later). */
+  orthodoxCalendar?: 'new' | 'old';
+  /** Catholic (US): Ascension kept on Thursday or moved to the 7th Sunday of Easter, per province. */
+  ascensionThursday?: boolean;
+  /** Memorials: move a memorial to the nearest 'saturday' or 'sunday', or keep the exact day. */
+  memorialDay?: 'exact' | 'saturday' | 'sunday';
+  /** Diocesan Mass stipend in cents (a setting; dioceses set their own). */
+  massStipendCents?: number;
   updatedAt?: number;
 }

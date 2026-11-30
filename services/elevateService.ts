@@ -83,7 +83,7 @@ export async function setupElevateOrg(opts: SetupElevateOptions): Promise<Organi
   const tradition = opts.tradition || (opts.orgType === 'CHURCH' ? 'christian' : opts.orgType === 'RELIGIOUS' ? 'interfaith' : undefined);
   if (tradition) {
     patch.faithSettings = { tradition, updatedAt: Date.now() };
-    if (opts.orgType === 'RELIGIOUS') patch.givingFunds = traditionFunds(tradition);
+    if (opts.orgType === 'RELIGIOUS' || tradition !== 'christian') patch.givingFunds = traditionFunds(tradition);
   }
   await updateOrganization(org.id, patch);
   Object.assign(org, patch, { ministries });

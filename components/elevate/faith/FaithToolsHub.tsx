@@ -12,6 +12,7 @@ import { formatHebrewDate, hebrewFromIso, nextYahrzeit, hebrewDeathDate, upcomin
 import FaithTemplateGallery, { FaithTemplatePreview } from './FaithTemplateGallery';
 import { PrayerTimesStrip, PrayerTimesScreen } from './PrayerTimesBoard';
 import ZakatCalculator from './ZakatCalculator';
+import { LiturgyPanel, MemorialsPanel, IntentionsPanel, LiturgyToday } from './LiturgyPanels';
 
 const field = 'w-full bg-black/40 border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#FF8C00]/60 transition-all placeholder:text-white/25';
 const lbl = 'text-[9px] font-black uppercase tracking-widest text-white/40 mb-1.5 block';
@@ -20,7 +21,7 @@ const btn = 'px-4 py-2.5 rounded-full bg-white text-black text-[10px] font-black
 const ghost = 'px-4 py-2.5 rounded-full bg-white/[0.06] border border-white/10 text-white/75 text-[10px] font-black uppercase tracking-widest disabled:opacity-30 inline-flex items-center gap-1.5';
 const today = () => new Date().toISOString().slice(0, 10);
 
-type Tab = 'today' | 'tradition' | 'prayer' | 'zakat' | 'yahrzeit' | 'shabbat';
+type Tab = 'today' | 'tradition' | 'prayer' | 'zakat' | 'yahrzeit' | 'shabbat' | 'liturgy' | 'memorials' | 'intentions';
 
 interface Props { org: Organization; onOrgChange: (o: Organization) => void; canManage: boolean; canFinance: boolean; canPeople: boolean }
 
@@ -34,6 +35,9 @@ const FaithToolsHub: React.FC<Props> = ({ org, onOrgChange, canManage, canFinanc
     { k: 'zakat', l: 'Zakat', show: tools.has('zakat') },
     { k: 'yahrzeit', l: 'Yahrzeit', show: tools.has('yahrzeit') && canPeople },
     { k: 'shabbat', l: 'Shabbat mode', show: tools.has('shabbatMode') && canManage },
+    { k: 'liturgy', l: 'Liturgical year', show: tools.has('liturgicalYear') || tools.has('orthodoxCalendar') },
+    { k: 'memorials', l: 'Memorials', show: tools.has('memorials') },
+    { k: 'intentions', l: t?.key === 'orthodox' ? 'Commemorations' : 'Mass intentions', show: tools.has('massIntentions') },
   ];
   const [tab, setTab] = useState<Tab>('today');
   return (
@@ -47,6 +51,9 @@ const FaithToolsHub: React.FC<Props> = ({ org, onOrgChange, canManage, canFinanc
       {tab === 'zakat' && <ZakatPanel org={org} onOrgChange={onOrgChange} canEdit={canFinance || canManage} />}
       {tab === 'yahrzeit' && <YahrzeitPanel org={org} />}
       {tab === 'shabbat' && <ShabbatPanel org={org} onOrgChange={onOrgChange} />}
+      {tab === 'liturgy' && <LiturgyPanel org={org} onOrgChange={onOrgChange} canEdit={canManage} />}
+      {tab === 'memorials' && <MemorialsPanel org={org} onOrgChange={onOrgChange} canEdit={canManage} />}
+      {tab === 'intentions' && <IntentionsPanel org={org} />}
     </div>
   );
 };
@@ -69,13 +76,15 @@ const TodayPanel: React.FC<{ org: Organization }> = ({ org }) => {
         <p className="text-2xl font-black text-white" style={{ fontFamily: 'Outfit, sans-serif' }}>{new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</p>
         {t?.key === 'jewish' && <p className="text-sm text-white/70 mt-1">{formatHebrewDate(hebrewFromIso(d))}</p>}
         {t?.key === 'muslim' && <p className="text-sm text-white/70 mt-1">{formatHijri(hijri)}</p>}
+        {(t?.key === 'catholic' || t?.key === 'orthodox') && <LiturgyToday org={org} />}
         {t && <p className="text-[11px] text-white/45 mt-3">Template: {t.label}</p>}
       </div>
       <div className={panel}>
         <p className={lbl}><CalendarDays size={10} className="inline mr-1" />Coming up</p>
         {t?.key === 'jewish' && <ul className="space-y-1.5">{upcomingJewishHolidays(d, 6).map(h => <li key={h.key + h.iso} className="flex justify-between text-sm"><span className="text-white">{h.name}</span><span className="text-white/50 tabular-nums">{new Date(h.iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}{h.days > 1 ? ` · ${h.days} days` : ''}</span></li>)}</ul>}
         {t?.key === 'muslim' && <><ul className="space-y-1.5">{islamicDays.map(h => <li key={h.label + h.iso} className="flex justify-between text-sm"><span className="text-white">{h.label}</span><span className="text-white/50 tabular-nums">≈ {new Date(h.iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span></li>)}</ul><p className="text-[10px] text-white/35 mt-2">Calculated dates. Your community's moon sighting decides; adjust the Hijri offset in Prayer times.</p></>}
-        {t && t.key !== 'jewish' && t.key !== 'muslim' && <p className="text-xs text-white/50">Add your festivals and holy days to the Calendar. Plajah computes Hebrew and Hijri dates; lunisolar calendars like the Hindu panchang are set by your priests, so they're entered by hand.</p>}
+        {(t?.key === 'catholic' || t?.key === 'orthodox') && <LiturgyToday org={org} upcomingOnly />}
+        {t && t.key !== 'jewish' && t.key !== 'muslim' && t.key !== 'catholic' && t.key !== 'orthodox' && <p className="text-xs text-white/50">Add your festivals and holy days to the Calendar. Plajah computes Hebrew and Hijri dates; lunisolar calendars like the Hindu panchang are set by your priests, so they're entered by hand.</p>}
       </div>
       {t?.key === 'muslim' && <div className="md:col-span-2"><PrayerTimesStrip org={org} /></div>}
     </div>
@@ -109,7 +118,7 @@ const TraditionPanel: React.FC<{ org: Organization; onOrgChange: (o: Organizatio
   };
   return (
     <div className="space-y-5">
-      <FaithTemplateGallery value={pick} onPick={setPick} name={org.name} include={org.orgType === 'CHURCH' ? 'all' : 'nonChristian'} />
+      <FaithTemplateGallery value={pick} onPick={setPick} name={org.name} include={org.orgType === 'CHURCH' ? 'christianFamily' : 'nonChristian'} />
       {t && (
         <div className={`${panel} grid md:grid-cols-[auto,1fr] gap-6 items-start`}>
           <FaithTemplatePreview t={t} name={org.name} />

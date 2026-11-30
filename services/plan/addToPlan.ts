@@ -32,6 +32,8 @@ export interface AddToPlanInput {
 let active: PlanStore | null = null;
 /** Plan's open workspace registers its store so "+ Plan" lands in it live. */
 export function setActivePlanStore(s: PlanStore | null): void { active = s; }
+/** The open Plan workspace's store, if any (Tela edits to a project's doc land in it live). */
+export function activePlanStore(): PlanStore | null { return active; }
 
 export function buildPlanTask(uid: string, input: AddToPlanInput, now = new Date()): PlanTask {
   let { title } = input;

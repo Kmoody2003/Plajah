@@ -97,7 +97,8 @@ const WritersPitchDoc = retryLazy(() => import('./components/SegmentLandingWrite
 // Book Authoring Studio
 const BookAuthoringStudio = retryLazy(() => import('./components/BookAuthoringStudio'));
 // Script Writing Studio — film, TV, stage
-const ScriptWritingStudio = retryLazy(() => import('./components/ScriptWritingStudio'));
+// Screenplays are written in Tela (script mode); Lorea's script routes hand off to it.
+const ScreenplayToTela = retryLazy(() => import('./components/lorea/ScreenplayToTela'));
 // Pitch Deck Studio + Viewer
 const PitchDeckStudio  = retryLazy(() => import('./components/PitchDeckStudio'));
 const PitchDeckViewer  = retryLazy(() => import('./components/PitchDeckViewer'));
@@ -944,7 +945,7 @@ const App: React.FC = () => {
   const [shareResolving, setShareResolving] = useState<boolean>(hasDeepLink && !channelShareOnLoad);
   const [telaRequestedDocId, setTelaRequestedDocId] = useState<string | null>(null);
   /** Where Tela was opened from (a class, the Education hub, My Desk): drives Tela's "Back to …" button. */
-  const [telaReturnTo, setTelaReturnTo] = useState<{ label: string; programId?: string } | null>(null);
+  const [telaReturnTo, setTelaReturnTo] = useState<{ label: string; programId?: string; view?: AppView } | null>(null);
   const [telaClasswork, setTelaClasswork] = useState<TelaClassworkContext | null>(null);
   // Which role the Demos corridor opened the tour at, so it skips its own role picker.
   const [demoRole, setDemoRole] = useState<'teacher' | 'parent' | 'student' | undefined>(undefined);
@@ -1159,7 +1160,7 @@ const App: React.FC = () => {
       setTelaClasswork(cw || null);
       setTelaReturnTo(
         detail.returnTo
-          ? { label: String(detail.returnTo.label || 'Back'), programId: detail.returnTo.programId }
+          ? { label: String(detail.returnTo.label || 'Back'), programId: detail.returnTo.programId, ...(typeof detail.returnTo.view === 'string' ? { view: detail.returnTo.view as AppView } : {}) }
           : cw
             ? { label: cw.programName || 'Christian Education', programId: cw.programId }
             : null
@@ -1592,6 +1593,12 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     return () => window.removeEventListener('plajah:open-party', onOpen);
   }, []);
   const [selectedScriptId, setSelectedScriptId] = useState<string | undefined>(undefined);
+  // Open a Lorea screenplay from anywhere (Plan, Worlds…): { scriptId } — it opens in Tela's script mode.
+  useEffect(() => {
+    const h = (e: Event) => { const id = (e as CustomEvent<{ scriptId?: string }>).detail?.scriptId; setSelectedScriptId(id || undefined); setView('SCRIPT_STUDIO'); };
+    window.addEventListener('plajah:openScript', h);
+    return () => window.removeEventListener('plajah:openScript', h);
+  }, [setView]);
 
   const [selectedGame, setSelectedGame] = useState<Game | null>(null);
   const [selectedPoolId, setSelectedPoolId] = useState<string | null>(null);
@@ -8373,12 +8380,11 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               </Suspense>
             )}
             {view === 'SCRIPT_STUDIO' && (
-              <Suspense fallback={<div className="flex-1 flex items-center justify-center text-white/20 text-sm">Loading Script Studio…</div>}>
-                <ScriptWritingStudio
+              <Suspense fallback={<div className="flex-1 flex items-center justify-center text-white/20 text-sm">Opening your screenplay…</div>}>
+                <ScreenplayToTela
                   scriptId={selectedScriptId}
                   onBack={() => { setSelectedScriptId(undefined); setView('BOOKS'); }}
-                  user={user}
-                  onNavigate={(v) => setView(v as any)}
+                  onOpened={id => setSelectedScriptId(id)}
                 />
               </Suspense>
             )}
@@ -8881,9 +8887,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                     label: telaReturnTo.label,
                     onReturn: () => {
                       try { if (telaReturnTo.programId) sessionStorage.setItem('plajah:eduReturnClass', telaReturnTo.programId); } catch { /* storage blocked */ }
+                      const back = telaReturnTo.view ?? 'CREATOR_HUB';
                       setTelaReturnTo(null);
                       setTelaClasswork(null);
-                      goBack('CREATOR_HUB');
+                      goBack(back);
                     },
                   } : null}
                 />

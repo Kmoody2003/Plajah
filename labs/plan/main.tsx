@@ -21,6 +21,7 @@ import { inferWorkKit } from '../../services/plan/intent';
 import { planDocsFor, scout } from '../../services/plan/scout';
 import { CompanionCard } from '../../components/plan/PlanCompanionCard';
 import type { PlanLink, PlanProject } from '../../services/plan/model';
+import { LabTelaPanel } from './telaPanel';
 
 const UID = 'lab-kenne';
 const mem = new Map<string, any>();
@@ -172,6 +173,8 @@ function LabApp() {
   const [focus, setFocus] = useState<{ projectId?: string | null; at: number } | null>(null);
   const [companion, setCompanion] = useState<string | null>(null);
   const [open, setOpen] = useState(true);
+  const [telaFor, setTelaFor] = useState<string | null>(null);
+  const tela = React.useMemo(() => ({ open: (id: string) => setTelaFor(id) }), []);
   const [, bump] = useState(0);
   React.useEffect(() => store.subscribe(() => bump(n => n + 1)), []);
   const chips = calEventsToChips(POSTMAN);
@@ -182,7 +185,8 @@ function LabApp() {
     <>
       <PlanWorkspace store={store} firstName="Kenne" searchPeople={searchPeople} calendarChips={chips} chipIsWork={isWork}
         onCalendarChip={c => { const id = setUpLab(c.id); if (id) { setFocus({ projectId: id, at: Date.now() }); setCompanion(id); } }}
-        onOpenLink={l => { opened = l; (window as any).__plan.opened = l; }} focus={focus} />
+        onOpenLink={l => { opened = l; (window as any).__plan.opened = l; }} focus={focus} tela={tela} />
+      {telaFor && <LabTelaPanel store={store} projectId={telaFor} onClose={() => setTelaFor(null)} />}
       {proj && !proj.deleted && (
         <div id="lab-companion">
           <CompanionCard project={proj} tasks={Object.values(store.state.tasks).filter(t => t.projectId === proj.id && !t.deleted)} app="tela" open={open} setOpen={setOpen}

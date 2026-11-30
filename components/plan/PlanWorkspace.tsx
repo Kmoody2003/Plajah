@@ -3,7 +3,7 @@
 // the finish moment (check, chime, burst), swipe to finish/snooze on touch, and a task drawer.
 // Saves to the cloud through /api/plan; works offline and catches up when back online.
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeft, Menu, Plus, Sun, ListChecks, Columns3, Settings2, CalendarDays, ChevronLeft, ChevronRight, Share2, User, Building2, Users } from 'lucide-react';
+import { ArrowLeft, Menu, Plus, Sun, ListChecks, Columns3, Settings2, CalendarDays, ChevronLeft, ChevronRight, Share2, User, Building2, Users, FileText } from 'lucide-react';
 import './plan.css';
 import {
   addDays, blankProject, blankTask, bucketFor, compareTasks, doneThisWeek, dueLabel, liveProjects, liveTasks, orderBetween,
@@ -42,6 +42,13 @@ export interface PlanWorkspaceProps {
   onOpenLink?: (l: PlanLink) => void;
   /** Open straight to a task or project (from the Post Man, the companion panel…). */
   focus?: { taskId?: string | null; projectId?: string | null; at: number } | null;
+  /** Each project is a Tela document (services/plan/telaProject.ts): open it there, and keep every project's doc current. */
+  tela?: PlanTelaHooks;
+}
+export interface PlanTelaHooks {
+  open: (projectId: string) => void;
+  /** Start keeping the projects' Tela docs in step with this store; returns a stop function. */
+  sync?: (store: PlanStore) => () => void;
 }
 
 const CHECK = <svg viewBox="0 0 16 16" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 8.5l3.2 3L13 4.5" /></svg>;
@@ -60,7 +67,7 @@ function usePlanState(store: PlanStore) {
   return { state, status, spaces };
 }
 
-export default function PlanWorkspace({ store, firstName, searchPeople, onBack, calendarChips, onCalendarChip, chipIsWork, onOpenLink, focus }: PlanWorkspaceProps) {
+export default function PlanWorkspace({ store, firstName, searchPeople, onBack, calendarChips, onCalendarChip, chipIsWork, onOpenLink, focus, tela }: PlanWorkspaceProps) {
   const { state, status, spaces } = usePlanState(store);
   const personalId = `u_${store.uid}`;
   const [spaceId, setSpaceId] = useState<string>(() => { try { return sessionStorage.getItem(`pjplan:space:${store.uid}`) || personalId; } catch { return personalId; } });
@@ -80,6 +87,8 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack, 
   const today = new Date();
 
   useEffect(() => { setActivePlanStore(store); const stop = store.start(); return () => { setActivePlanStore(null); stop(); }; }, [store]);
+  const telaSync = tela?.sync;
+  useEffect(() => (telaSync ? telaSync(store) : undefined), [store, telaSync]);
   useEffect(() => { let live = true; store.prefs().then(p => { if (live) setCloudPrefs(p); }).catch(() => {}); return () => { live = false; }; }, [store]);
   const changePrefs = (patch: Partial<PlanPrefs>) => {
     if (!cloudPrefs) return;
@@ -287,6 +296,10 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack, 
             {scopeProject ? <h1 className={`pc-${scopeProject.color}`}><span className="pl-dot" style={{ display: 'inline-block', marginRight: 10, verticalAlign: 4 }} />{scopeProject.name}</h1>
               : <h1>{inPersonal ? 'Plan' : spaceLabel(spaceId)}</h1>}
             {scopeProject && (scopeProject.members?.length ?? 0) > 0 && <span className="pl-people">{scopeProject.members.slice(0, 4).map(m => <PersonAvatar key={m.uid} person={m} size={26} />)}</span>}
+            {scopeProject && tela && (
+              <button type="button" className="pl-secondary" id="plan-open-tela" title="This project is a Tela document: write its brief, print or export it, and edit its tasks there"
+                onClick={() => tela.open(scopeProject.id)}><FileText size={12} style={{ verticalAlign: -1, marginRight: 6 }} />Open in Tela</button>
+            )}
             {scopeProject && !!spaceById[scopeProject.spaceId] && (
               <button type="button" className="pl-ghost" id="plan-reuse" onClick={() => setReuseOpen(true)}>Run again</button>
             )}
@@ -325,6 +338,16 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack, 
               </div>
             </div>
           )}
+
+          {scopeProject && tela && (() => {
+            const lines = (scopeProject.brief ?? []).filter(b => b.kind !== 'h1').map(b => b.text.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim()).filter(Boolean);
+            return (
+              <button type="button" className="pl-brief pl-glass" id="plan-brief" onClick={() => tela.open(scopeProject.id)} aria-label="Open the brief in Tela">
+                <span className="pl-eyebrow">Brief · Tela</span>
+                <span className="pl-brief-text">{lines.length ? lines.slice(0, 3).join(' · ') : 'No brief yet. Write what this project is for in Tela; everyone on it reads the same page.'}</span>
+              </button>
+            );
+          })()}
 
           {scopeProject && (scopeProject.links?.length ?? 0) > 0 && (
             <div className="pl-worklinks pl-glass" aria-label="This project’s work in other apps">

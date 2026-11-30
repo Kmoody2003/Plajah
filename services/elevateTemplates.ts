@@ -97,7 +97,8 @@ const newId = () => Math.random().toString(36).slice(2, 10);
  *  DEPARTMENT-only; everything else is org-wide. Chat rooms per department are seeded by orgChatService. */
 export function defaultMinistries(orgType: OrgType, tradition?: FaithTraditionKey): Ministry[] {
   // Non-Christian faith communities get their own tradition's departments (services/faithTraditions).
-  if (orgType === 'RELIGIOUS') {
+  // Catholic and Orthodox parishes are CHURCH orgs with their own departments (parish office, liturgy, council …).
+  if (orgType === 'RELIGIOUS' || (orgType === 'CHURCH' && tradition && tradition !== 'christian')) {
     const own = traditionMinistries(tradition || 'interfaith', newId);
     if (own) return own.map(m => ({ ...m, threadAudience: feedAudienceFor(m) }));
   }
@@ -115,6 +116,9 @@ export function ensureChurchMusicAndEducationDepartments(org: Pick<Organization,
   if (!isFaithOrg(org.orgType || 'CHURCH')) return existing;
   // Only churches: a masjid, synagogue or temple must never be topped up with Christian Education or Worship Teams.
   if (org.orgType === 'RELIGIOUS' && traditionOf(org)?.key !== 'christian') return existing;
+  // Catholic and Orthodox parishes have their own music and formation departments; no Worship Teams or Band top-up.
+  const tk = traditionOf(org)?.key;
+  if (tk === 'catholic' || tk === 'orthodox') return existing;
 
   const requiredKeys = [
     'education',

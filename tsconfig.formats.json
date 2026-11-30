@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "incremental": false
+  },
+  "include": [
+    "services/text/formats/*.ts",
+    "components/tela/import/documentPages.ts",
+    "components/tela/writer/DocumentPageView.tsx",
+    "components/tela/TelaWriter.tsx",
+    "tests/documentFormats.test.ts",
+    "services/telaStore.ts",
+    "routes/docLinks.ts"
+  ]
+}

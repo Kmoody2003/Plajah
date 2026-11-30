@@ -14,6 +14,45 @@ export const HEADING_FONT = 'Source Sans 3';
 /** The style gallery, in gallery order. */
 export const GALLERY_STYLES = ['body', 'no-spacing', 'title', 'subtitle', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'quote', 'intense-quote', 'caption', 'list-paragraph', 'code'];
 
+// ── Screenplay ────────────────────────────────────────────────────────────────────────────────────
+// One screenplay model for Plajah: Lorea's screenwriter (components/ScriptWritingStudio.tsx, ScriptData in
+// Firestore scripts/{id}) and Tela's Writer share these element types. In Tela each element is a paragraph
+// style; the block carries `domainBlockKind: 'SCRIPT:<TYPE>'` (services/text/document/blocks.ts) so the
+// script round-trips to Lorea (services/script/screenplay.ts). Industry layout on a page with 1.5" left and
+// 1" right margins: Courier 12, character 2.2" in, parenthetical 1.6", dialogue 1" in / 1.5" from the right.
+
+export const SCRIPT_KIND_PREFIX = 'SCRIPT:';
+/** Lorea ScriptElementType → Tela paragraph style. */
+export const SCREENPLAY_STYLE_FOR: Record<string, string> = {
+  SCENE_HEADING: 'script-scene', ACTION: 'script-action', CHARACTER: 'script-character', DIALOGUE: 'script-dialogue',
+  PARENTHETICAL: 'script-parenthetical', TRANSITION: 'script-transition', SHOT: 'script-shot', SECTION: 'script-section', NOTE: 'script-note',
+};
+/** Tela paragraph style → Lorea ScriptElementType. */
+export const SCREENPLAY_TYPE_FOR: Record<string, string> = Object.fromEntries(Object.entries(SCREENPLAY_STYLE_FOR).map(([t, s]) => [s, t]));
+/** Gallery order for the Screenplay style set (Tela shows it when a Writer is a script). */
+export const SCREENPLAY_GALLERY = ['script-scene', 'script-action', 'script-character', 'script-parenthetical', 'script-dialogue', 'script-transition', 'script-shot', 'script-section', 'script-note'];
+export const SCREENPLAY_FONT = 'Courier Prime';
+/** Page margins for a screenplay page (binding side 1.5"). */
+export const SCREENPLAY_MARGINS = { top: INCH, right: INCH, bottom: INCH, left: 1.5 * INCH, header: 0.5 * INCH, footer: 0.5 * INCH, gutter: 0 };
+
+function screenplayStyles(): Record<string, ParagraphStyle> {
+  const mono: CharAttrs = { fontFamily: SCREENPLAY_FONT, fontSize: 12 * PT, color: '#111111' };
+  const line = { leading: { kind: 'multiple' as const, value: 1 }, hyphenation: { enabled: false }, widows: 2, orphans: 2 };
+  const s = (id: string, name: string, para: ParagraphStyle['para'], char: CharAttrs, next: string): ParagraphStyle =>
+    ({ id, name, para: { ...line, ...para }, char: { ...mono, ...char }, basedOn: 'body', next });
+  return {
+    'script-scene': s('script-scene', 'Scene Heading', { spaceBefore: 12 * PT, spaceAfter: 12 * PT, keepWithNext: true }, { caps: 'all-caps', fontWeight: 700 }, 'script-action'),
+    'script-action': s('script-action', 'Action', { spaceAfter: 12 * PT }, {}, 'script-action'),
+    'script-character': s('script-character', 'Character', { indentStart: 2.2 * INCH, spaceAfter: 0, keepWithNext: true }, { caps: 'all-caps' }, 'script-dialogue'),
+    'script-parenthetical': s('script-parenthetical', 'Parenthetical', { indentStart: 1.6 * INCH, indentEnd: 2 * INCH, spaceAfter: 0, keepWithNext: true }, {}, 'script-dialogue'),
+    'script-dialogue': s('script-dialogue', 'Dialogue', { indentStart: 1 * INCH, indentEnd: 1.5 * INCH, spaceAfter: 12 * PT }, {}, 'script-character'),   // Lorea's order: dialogue → next speaker
+    'script-transition': s('script-transition', 'Transition', { align: 'right', spaceBefore: 12 * PT, spaceAfter: 12 * PT }, { caps: 'all-caps' }, 'script-scene'),
+    'script-shot': s('script-shot', 'Shot', { spaceBefore: 12 * PT, spaceAfter: 12 * PT, keepWithNext: true }, { caps: 'all-caps' }, 'script-action'),
+    'script-section': s('script-section', 'Section', { spaceBefore: 18 * PT, spaceAfter: 6 * PT, keepWithNext: true }, { fontWeight: 700, color: '#6B0099' }, 'script-scene'),
+    'script-note': s('script-note', 'Script Note', { spaceAfter: 12 * PT }, { fontStyle: 'italic', color: '#6B5B95' }, 'script-action'),
+  };
+}
+
 /** A Word-like document stylesheet. `body` is "Normal". */
 export function writerStyleSheet(over: { bodyFont?: string; headingFont?: string; bodySize?: number } = {}): StyleSheet {
   const body = over.bodyFont ?? BODY_FONT;
@@ -51,6 +90,7 @@ export function writerStyleSheet(over: { bodyFont?: string; headingFont?: string
       header: ps('header', 'Header', { spaceAfter: 0, leading: { kind: 'multiple', value: 1 }, tabs: [{ position: 3.25 * INCH, align: 'center' }, { position: 6.5 * INCH, align: 'right' }] }, { fontSize: 9 * PT, color: '#5b5470' }, 'body', 'header'),
       footer: ps('footer', 'Footer', { spaceAfter: 0, leading: { kind: 'multiple', value: 1 }, tabs: [{ position: 3.25 * INCH, align: 'center' }, { position: 6.5 * INCH, align: 'right' }] }, { fontSize: 9 * PT, color: '#5b5470' }, 'body', 'footer'),
       'table-text': ps('table-text', 'Table Text', { spaceAfter: 0, leading: { kind: 'multiple', value: 1.1 }, widows: 1, orphans: 1 }, { fontSize: 10.5 * PT }, 'body', 'table-text'),
+      ...screenplayStyles(),
     },
     character: {
       strong: { id: 'strong', name: 'Strong', char: { fontWeight: 700 } },

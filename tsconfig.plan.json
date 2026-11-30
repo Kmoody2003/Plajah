@@ -25,6 +25,9 @@
     "tests/planIntent.test.ts",
     "routes/plan.ts",
     "labs/plan/main.tsx",
-    "tests/plan.test.ts"
+    "tests/plan.test.ts",
+    "tests/planTela.test.ts",
+    "components/plan/planTela.ts",
+    "components/tela/TelaBase.tsx"
   ]
 }

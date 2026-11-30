@@ -1,112 +1,20 @@
 import React, { useState } from 'react';
 import { PenLine, BookOpen, X, Film, BookMarked, Sparkles, Headphones } from 'lucide-react';
 import { TelaAudiobookStudio } from './TelaAudiobookStudio';
-import type { ScriptElement } from '../../types';
-import type { TelaBlock } from '../../types';
-import { makeBlock, newBlockId } from './TelaWriter';
-import ScriptWritingStudio from '../ScriptWritingStudio';
+import type { TelaWriterDevice } from '../../types';
+import { loreaScriptWriter } from '../../services/telaDomainAdapters';
+import ScriptShelf from '../lorea/ScriptShelf';
 import WritersDesk from '../lorea/WritersDesk';
 
 export interface TelaWritingStudioProps {
   isOpen: boolean;
   onClose: () => void;
   user?: any;
-  onInsertScriptToCanvas: (script: { title: string; blocks: TelaBlock[] }) => void;
+  /** A Writer bound to the Lorea script (services/script/screenplay.ts) — not a copy. */
+  onInsertScriptToCanvas: (script: { title: string; scriptId: string; device: TelaWriterDevice }) => void;
+  /** The script this Tela doc already holds, so the screenwriter reopens it instead of starting a new one. */
+  scriptId?: string;
   initialTab?: 'SCRIPT' | 'DESK' | 'AUDIOBOOK';
-}
-
-/**
- * Converts Screenplay ScriptElements into TelaBlocks formatted for Tela Canvas Writer frames.
- */
-export function scriptElementsToTelaBlocks(elements: ScriptElement[]): TelaBlock[] {
-  const blocks: TelaBlock[] = [];
-
-  for (const el of elements) {
-    const text = el.text.trim();
-    if (!text && el.type !== 'SCENE_HEADING') continue;
-
-    switch (el.type) {
-      case 'SCENE_HEADING':
-        blocks.push({
-          ...makeBlock('h2', text.toUpperCase()),
-          id: newBlockId(),
-          textRole: 'HEADING',
-          semanticLabel: 'Scene Heading',
-        });
-        break;
-
-      case 'CHARACTER':
-        blocks.push({
-          ...makeBlock('h3', text.toUpperCase()),
-          id: newBlockId(),
-          textRole: 'CHARACTER',
-          semanticLabel: 'Character Name',
-        });
-        break;
-
-      case 'DIALOGUE':
-        blocks.push({
-          ...makeBlock('quote', text),
-          id: newBlockId(),
-          textRole: 'DIALOGUE',
-          semanticLabel: 'Dialogue',
-        });
-        break;
-
-      case 'PARENTHETICAL':
-        blocks.push({
-          ...makeBlock('p', text.startsWith('(') ? text : `(${text})`),
-          id: newBlockId(),
-          textRole: 'PARENTHETICAL',
-          semanticLabel: 'Parenthetical',
-        });
-        break;
-
-      case 'TRANSITION':
-        blocks.push({
-          ...makeBlock('p', text.toUpperCase()),
-          id: newBlockId(),
-          textRole: 'TRANSITION',
-          semanticLabel: 'Transition',
-        });
-        break;
-
-      case 'SECTION':
-        blocks.push({
-          ...makeBlock('callout', text),
-          id: newBlockId(),
-          textRole: 'SECTION',
-          semanticLabel: 'Act / Section',
-        });
-        break;
-
-      case 'NOTE':
-        blocks.push({
-          ...makeBlock('callout', text),
-          id: newBlockId(),
-          textRole: 'NOTE',
-          semanticLabel: 'Author Note',
-        });
-        break;
-
-      case 'ACTION':
-      case 'SHOT':
-      default:
-        blocks.push({
-          ...makeBlock('p', text),
-          id: newBlockId(),
-          textRole: 'ACTION',
-          semanticLabel: el.type === 'SHOT' ? 'Camera Shot' : 'Action',
-        });
-        break;
-    }
-  }
-
-  if (blocks.length === 0) {
-    blocks.push(makeBlock('p', ''));
-  }
-
-  return blocks;
 }
 
 /**
@@ -118,6 +26,7 @@ export const TelaWritingStudio: React.FC<TelaWritingStudioProps> = ({
   onClose,
   user,
   onInsertScriptToCanvas,
+  scriptId,
   initialTab = 'SCRIPT',
 }) => {
   const [tab, setTab] = useState<'SCRIPT' | 'DESK' | 'AUDIOBOOK'>(initialTab);
@@ -174,7 +83,7 @@ export const TelaWritingStudio: React.FC<TelaWritingStudioProps> = ({
               }`}
             >
               <Film size={13} />
-              <span>Screenplay Studio</span>
+              <span>Screenplays</span>
             </button>
             <button
               onClick={() => setTab('DESK')}
@@ -215,14 +124,10 @@ export const TelaWritingStudio: React.FC<TelaWritingStudioProps> = ({
       {/* Main Studio Viewport */}
       <div className="flex-1 min-h-0 overflow-hidden relative">
         {tab === 'SCRIPT' ? (
-          <ScriptWritingStudio
-            onBack={onClose}
-            user={user}
-            onSendToTela={({ title, elements }) => {
-              const blocks = scriptElementsToTelaBlocks(elements);
-              onInsertScriptToCanvas({ title, blocks });
-              onClose();
-            }}
+          // Screenplays are written in Tela's script mode; this is Lorea's shelf to start or pick one up.
+          <ScriptShelf
+            onClose={onClose}
+            onAddToCanvas={script => onInsertScriptToCanvas({ title: script.titlePage?.title || 'Screenplay', scriptId: script.id, device: loreaScriptWriter(script) })}
           />
         ) : tab === 'DESK' ? (
           <WritersDesk

@@ -8,6 +8,9 @@ import {
 import { deleteEntry as deleteNotebookEntry, loadNotebook, putEntry, type SyncableEntry } from './notebookService';
 import { deleteEntry as deleteOraEntry, listEntries as listOraEntries, saveEntry as saveOraEntry } from './oraService';
 import { loadTelaDoc, saveTelaDoc } from './telaStore';
+import { blocksToScriptElements, isScriptWriter, scriptToTelaWriter } from './script/screenplay';
+import { fetchScript, saveScriptElements } from './script/scriptStore';
+import type { ScriptData, ScriptElement } from '../types';
 
 const id = (prefix: string) => `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 const validLyricKinds = new Set(BLOCK_KINDS.map(kind => kind.key));
@@ -289,6 +292,51 @@ export async function openOraJournalInTela(entries: OraEntry[], ownerId: string)
   await saveTelaDoc(doc); window.dispatchEvent(new CustomEvent('plajah:openTela', { detail: { docId } })); return doc;
 }
 
+// ── Lorea screenplays ────────────────────────────────────────────────────────────────────────────
+// The script itself lives in Lorea (scripts/{id}); these Tela docs are views onto it.
+const scriptLines = new Map<string, ScriptElement[]>();   // last known lines per script, so ids/revisions/notes survive Tela edits
+export const scriptTelaDocId = (scriptId: string) => `tela_script_${scriptId}`.replace(/[^a-z0-9_-]/gi, '_');
+
+/** The Tela doc for a Lorea script (created or refreshed). `open` jumps into Tela. */
+export async function openLoreaScriptInTela(script: ScriptData, ownerId: string, opts: { open?: boolean } = {}): Promise<TelaDoc> {
+  scriptLines.set(script.id, script.elements ?? []);
+  const docId = scriptTelaDocId(script.id);
+  const prior = await loadTelaDoc(docId);
+  const priorWriter = prior ? Object.values(prior.devices).find(isScriptWriter) : undefined;
+  const writer = scriptToTelaWriter(script, priorWriter);
+  const now = Date.now();
+  const title = script.titlePage?.title || 'Untitled screenplay';
+  const doc: TelaDoc = prior
+    ? { ...prior, title: prior.title || title, devices: { ...prior.devices, [writer.id]: writer }, updatedAt: now }
+    : {
+      id: docId, ownerId, title, createdAt: now, updatedAt: now, bindings: [],
+      frames: [{ id: id('frame'), kind: 'PAPER', preset: 'LETTER', orientation: 'PORTRAIT', x: 0, y: 0, w: 816, h: 1056, deviceIds: [writer.id], label: `${title} · screenplay` }],
+      devices: { [writer.id]: writer },
+    };
+  await saveTelaDoc(doc);
+  if (opts.open) window.dispatchEvent(new CustomEvent('plajah:openTela', { detail: { docId } }));
+  return doc;
+}
+
+/** The script's lines as Lorea last had them (notes, revision colours, character links ride on these). */
+export async function scriptLinesFor(scriptId: string): Promise<ScriptElement[]> {
+  return scriptLines.get(scriptId) ?? (await fetchScript(scriptId))?.elements ?? [];
+}
+
+/** Change Lorea-only parts of lines (scene notes, revision colour) — Tela's paragraphs don't carry them. */
+export async function patchScriptLines(scriptId: string, patch: (lines: ScriptElement[]) => ScriptElement[]): Promise<ScriptElement[]> {
+  const next = patch(await scriptLinesFor(scriptId));
+  scriptLines.set(scriptId, next);
+  await saveScriptElements(scriptId, next);
+  return next;
+}
+
+/** A Writer frame bound to a script, for putting into a doc that is already open (Tela Writing Studio). */
+export function loreaScriptWriter(script: ScriptData): TelaWriterDevice {
+  scriptLines.set(script.id, script.elements ?? []);
+  return scriptToTelaWriter(script);
+}
+
 /** Refresh domain-bound components when a Tela document opens. */
 export async function hydrateTelaDomainDoc(doc: TelaDoc): Promise<TelaDoc> {
   const devices = { ...doc.devices }; let changed = false;
@@ -302,22 +350,51 @@ export async function hydrateTelaDomainDoc(doc: TelaDoc): Promise<TelaDoc> {
       if (device.type === 'BASE' && binding.entity === 'TRACKLIST') { devices[deviceId] = melosSongsToTelaTracklist(binding.productionId, songs, device.id); changed = true; }
       if (device.type === 'NOTES' && binding.entity === 'SONG') { const song = songs.find(item => item.id === binding.recordId); if (song) { devices[deviceId] = songNotesDevice(binding.productionId, song, device.id); changed = true; } }
     }
+    if (binding.provider === 'LOREA' && binding.entity === 'SCRIPT' && binding.recordId && device.type === 'WRITER') {
+      const script = await fetchScript(binding.recordId);   // offline / signed out → keep the copy on this device
+      if (script) { scriptLines.set(script.id, script.elements ?? []); devices[deviceId] = scriptToTelaWriter(script, device); changed = true; }
+    }
     if (binding.provider === 'NOTEBOOK' && device.type === 'NOTES' && binding.storageKey) { devices[deviceId] = notebookEntriesToTelaDevice(binding.storageKey, await loadNotebook(binding.storageKey), device.name, device.id); changed = true; }
     if (binding.provider === 'PLAJAH' && binding.entity === 'JOURNAL' && device.type === 'NOTES') { devices[deviceId] = oraEntriesToTelaDevice(await listOraEntries(100), binding.recordId || doc.ownerId, device.id); changed = true; }
   }
-  return changed ? { ...doc, devices, updatedAt: Math.max(doc.updatedAt, Date.now()) } : doc;
+  const out = changed ? { ...doc, devices, updatedAt: Math.max(doc.updatedAt, Date.now()) } : doc;
+  // A Plajah Plan project's document: its brief and tasks come from Plan (components/plan/planTela.ts).
+  if (hasPlanBinding(out)) return (await planTela()).hydratePlanTelaDoc(out).catch(() => out);
+  return out;
+}
+
+// Plan is loaded only when a Plan-bound device is touched.
+const planTela = () => import('../components/plan/planTela');
+const hasPlanBinding = (doc: TelaDoc) => Object.values(doc.devices).some(d => d && 'domainBinding' in d && d.domainBinding?.provider === 'PLAN');
+
+/** Rows added/removed in a Base (and undo/redo of a Base): only Plan-bound tasks Bases sync rows. */
+export function syncTelaBaseRowsToDomain(before: TelaBaseDevice, after: TelaBaseDevice) {
+  if (after.domainBinding?.provider !== 'PLAN') return;
+  void planTela().then(m => m.planTelaRowsChanged(before, after));
 }
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 function queue(key: string, work: () => void | Promise<void>) { const current = timers.get(key); if (current) clearTimeout(current); timers.set(key, setTimeout(() => { timers.delete(key); void work(); }, 550)); }
 
 export function syncTelaWriterToDomain(writer: TelaWriterDevice, blocks: TelaBlock[]) {
+  if (isScriptWriter(writer)) {
+    const scriptId = writer.domainBinding!.recordId!;
+    queue(`script:${scriptId}`, async () => {
+      const prior = scriptLines.get(scriptId) ?? (await fetchScript(scriptId))?.elements ?? [];
+      const elements = blocksToScriptElements(blocks, prior);
+      scriptLines.set(scriptId, elements);
+      await saveScriptElements(scriptId, elements).catch(e => console.warn('[tela] script save', e));
+    });
+    return;
+  }
+  if (writer.domainBinding?.provider === 'PLAN') { void planTela().then(m => m.planTelaBriefEdit(writer, blocks)); return; }
   const binding = writer.domainBinding; if (!binding || binding.provider !== 'MELOS' || !binding.productionId || !binding.recordId) return;
   const next = { ...writer, blocks };
   queue(`writer:${writer.id}`, () => patchSong(binding.productionId!, binding.recordId!, binding.field === 'lyrics' ? { lyrics: telaWriterToMelosLyrics(next) } : { notes: blocks.map(block => plain(block.text)).join('\n\n') }));
 }
 
 export function syncTelaBaseCellToDomain(base: TelaBaseDevice, rowId: string, fieldId: string, value: string) {
+  if (base.domainBinding?.provider === 'PLAN') { queue(`plan:${base.id}:${rowId}:${fieldId}`, () => planTela().then(m => m.planTelaCellEdit(base, rowId, fieldId, value))); return; }
   const binding = base.domainBinding; const field = base.fields.find(item => item.id === fieldId); if (!binding || binding.provider !== 'MELOS' || binding.entity !== 'TRACKLIST' || !binding.productionId || !field?.domainField) return;
   const numeric = ['love', 'confidence', 'durationSec', 'order'].includes(field.domainField);
   queue(`base:${base.id}:${rowId}:${fieldId}`, () => patchSong(binding.productionId!, rowId, { [field.domainField!]: numeric ? Number(value || 0) : value }));

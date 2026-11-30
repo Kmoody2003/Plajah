@@ -7743,8 +7743,10 @@ export interface TelaSemanticSpan {
  * surface. The adapter hydrates from the source and writes changes back.
  */
 export interface TelaDomainBinding {
-  provider: 'MELOS' | 'NOTEBOOK' | 'PLAJAH';
-  entity: 'SONG' | 'TRACKLIST' | 'NOTEBOOK' | 'JOURNAL' | 'PROFILE_NOTES';
+  /** LOREA + SCRIPT: a Writer bound to Lorea's screenwriter (Firestore scripts/{recordId}); see services/script/screenplay.ts. */
+  /** PLAN: a Plajah Plan project's document — its brief (Writer) and its tasks (Base); see services/plan/telaProject.ts. */
+  provider: 'MELOS' | 'NOTEBOOK' | 'PLAJAH' | 'LOREA' | 'PLAN';
+  entity: 'SONG' | 'TRACKLIST' | 'NOTEBOOK' | 'JOURNAL' | 'PROFILE_NOTES' | 'SCRIPT' | 'PLAN_BRIEF' | 'PLAN_TASKS';
   direction: 'BIDIRECTIONAL';
   productionId?: string;
   recordId?: string;

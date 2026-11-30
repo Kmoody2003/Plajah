@@ -12,7 +12,10 @@ test('every tradition has its own words, a finance department, a default fund an
   for (const t of FAITH_TRADITIONS) {
     assert.ok(!keys.has(t.key)); keys.add(t.key);
     assert.ok(t.funds.length >= 1, t.key);
-    if (t.key !== 'christian') {
+    if (t.key === 'catholic' || t.key === 'orthodox') {
+      assert.ok(t.departments.some(d => d.templateKey === 'finance'), `${t.key} finance`);
+      assert.equal(t.orgType, 'CHURCH');
+    } else if (t.key !== 'christian') {
       assert.ok(t.departments.some(d => d.templateKey === 'finance'), `${t.key} finance`);
       assert.equal(t.orgType, 'RELIGIOUS');
       // No church words leak into another tradition's template.

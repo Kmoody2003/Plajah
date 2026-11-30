@@ -63,6 +63,25 @@ async function readHeadJson(head: Record<string, any>): Promise<string | null> {
   try { return (gz ? gunzipSync(buf, { maxOutputLength: MAX_DOC_BYTES * 4 }) : buf).toString('utf8'); } catch { return null; }
 }
 
+/**
+ * A link reader gets the document as collaborators see it: the owner's private Notes (stored
+ * scrambled, not encrypted — the key is built from fields inside the same JSON) never leave the
+ * server. Mirrors forShare() in components/tela/telaCoedit.ts.
+ */
+function withoutPrivateDevices(json: string): string {
+  let doc: any;
+  try { doc = JSON.parse(json); } catch { return json; }
+  const devices = doc && typeof doc === 'object' ? doc.devices : null;
+  if (!devices || typeof devices !== 'object') return json;
+  let removed = false;
+  for (const [id, d] of Object.entries<any>(devices)) {
+    if (d?.type === 'NOTES' && d?.domainBinding?.encryptedAtRest) { delete devices[id]; removed = true; }
+  }
+  if (!removed) return json;
+  if (Array.isArray(doc.frames)) doc.frames = doc.frames.map((f: any) => (Array.isArray(f?.deviceIds) ? { ...f, deviceIds: f.deviceIds.filter((id: string) => id in devices) } : f));
+  return JSON.stringify(doc);
+}
+
 const docCache = new Map<string, { at: number; rev: number; json: string; mediaPids: string[] }>();
 async function linkedDoc(link: DocLink): Promise<{ head: Record<string, any>; json: string; mediaPids: string[] } | null> {
   const head = await fsGet(`creativeProjects/${link.pid}`);
@@ -70,8 +89,9 @@ async function linkedDoc(link: DocLink): Promise<{ head: Record<string, any>; js
   if (!head || head.ownerId !== link.ownerId) return null;
   const hit = docCache.get(link.token);
   if (hit && hit.rev === Number(head.rev) && Date.now() - hit.at < 60_000) return { head, json: hit.json, mediaPids: hit.mediaPids };
-  const json = await readHeadJson(head);
-  if (json == null) return null;
+  const raw = await readHeadJson(head);
+  if (raw == null) return null;
+  const json = withoutPrivateDevices(raw);
   const mediaPids = mediaPidsIn(json);
   docCache.set(link.token, { at: Date.now(), rev: Number(head.rev), json, mediaPids });
   if (docCache.size > 200) docCache.delete(docCache.keys().next().value as string);

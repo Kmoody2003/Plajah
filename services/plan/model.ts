@@ -24,6 +24,9 @@ export interface PlanProgress { stage: string; label: string; at: number; proofU
 /** A real piece of work in another Plajah app that belongs to a project (a Tela script, a Fabula edit, a Chora album). */
 export interface PlanLink { app: string; kind: string; id: string; label: string; /** where to open it: a NAVIGATE target + params */ view?: string; params?: Record<string, string>; createdAt: number }
 
+/** One block of a project's brief — the same shape as a Tela Writer block (types.ts TelaBlock), inline HTML limited to strong/em/br/code. */
+export interface PlanBriefBlock { id: string; kind: 'h1' | 'h2' | 'p' | 'li'; text: string }
+
 /** Someone a project is shared with (beyond its Space). */
 export interface PlanMember { uid: string; name: string; role: 'viewer' | 'editor'; photoURL?: string }
 
@@ -45,6 +48,9 @@ export interface PlanProject {
   sourceKey?: string | null;
   /** The work in other apps that belongs to it. */
   links?: PlanLink[];
+  /** The project's brief: the Writer blocks of its Tela document (services/plan/telaProject.ts). Kept here so everyone on
+   *  the project reads the same brief; the Tela doc is where it is written, printed and exported. */
+  brief?: PlanBriefBlock[];
   createdAt: number;
   updatedAt: number;
   deleted?: boolean;          // tombstone so other devices learn about deletes
@@ -218,6 +224,28 @@ function sanitizeLinks(v: unknown, now: number): PlanLink[] {
   return out;
 }
 
+const BRIEF_KINDS = ['h1', 'h2', 'p', 'li'] as const;
+/** Keep only Tela's inline tags (strong/em/br/code), without attributes. */
+export function cleanInlineHtml(v: unknown, max = 4000): string {
+  return str(v, max * 2)
+    .replace(/<(?!\/?(?:strong|em|br|code)\b)[^>]*>/gi, '')
+    .replace(/<(\/?)(strong|em|br|code)\b[^>]*>/gi, '<$1$2>')
+    .slice(0, max);
+}
+export function sanitizeBrief(v: unknown): PlanBriefBlock[] {
+  if (!Array.isArray(v)) return [];
+  // A brief is a page or two; the whole project doc must stay well under Firestore's 1 MB.
+  let room = 120_000;
+  const out: PlanBriefBlock[] = [];
+  for (const b of v.slice(0, 300) as any[]) {
+    if (!b || typeof b !== 'object' || room <= 0) continue;
+    const text = cleanInlineHtml(b.text).slice(0, room);
+    room -= text.length;
+    out.push({ id: KEYISH.test(String(b.id)) ? String(b.id) : newPlanId('b'), kind: pick(b.kind, BRIEF_KINDS, 'p'), text });
+  }
+  return out;
+}
+
 export function sanitizeTask(raw: any, ownerUid: string, now = Date.now()): PlanTask | null {
   if (!raw || typeof raw !== 'object' || !PLAN_ID_RE.test(String(raw.id))) return null;
   const status = pick(raw.status, PLAN_STATUSES, 'next');
@@ -277,6 +305,7 @@ export function sanitizeProject(raw: any, ownerUid: string, now = Date.now()): P
     order: num(raw.order, now),
     ...(() => { const src = sanitizeSource(raw.source); return src ? { source: src, sourceKey: src.id ? `${src.kind}:${src.id}` : null } : {}; })(),
     ...(Array.isArray(raw.links) && raw.links.length ? { links: sanitizeLinks(raw.links, now) } : {}),
+    ...(Array.isArray(raw.brief) && raw.brief.length ? { brief: sanitizeBrief(raw.brief) } : {}),
     createdAt: num(raw.createdAt, now),
     updatedAt: Math.min(num(raw.updatedAt, now), now + 60_000),
     ...(raw.deleted === true ? { deleted: true } : {}),

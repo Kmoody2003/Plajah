@@ -258,11 +258,20 @@ export async function saveTelaDoc(doc: TelaDoc): Promise<{ ok: boolean; synced: 
   // your manifest and personal cloud copy are for docs you own.
   const uid = auth.currentUser?.uid;
   const sharedFromOthers = !!uid && !!doc.ownerId && doc.ownerId !== 'local' && doc.ownerId !== uid;
-  const synced = ok && !sharedFromOthers ? await upsertManifest(doc) : false;
+  // Local first: the device copy is committed, so announce it and queue the cloud copy (IndexedDB
+  // outbox, survives offline and tab close) BEFORE any network wait.
   if (ok) {
     emitDocChanged({ docId: doc.id, versionId: doc.currentVersionId, kind: 'save' });
     // Cloud copy + version history (throttled; sensitive Notes are already scrambled in `json`).
     if (!sharedFromOthers) scheduleCreativeSync({ kind: TELA_CLOUD_KIND, localId: doc.id, title: doc.title || 'Untitled canvas', json });
+  }
+  // Firestore's setDoc resolves only when the server acknowledges it, which never happens offline
+  // (or on a dead connection that still reports online). The write is queued by the SDK either way;
+  // the save itself never waits on it for more than a moment.
+  let synced = false;
+  if (ok && !sharedFromOthers) {
+    const manifest = upsertManifest(doc);
+    synced = await Promise.race([manifest, new Promise<boolean>(r => setTimeout(() => r(false), 2500))]);
   }
   return { ok, synced };
 }
