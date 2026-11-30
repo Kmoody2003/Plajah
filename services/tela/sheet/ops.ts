@@ -9,7 +9,7 @@
 import { shiftIds } from './identity';
 import { MAX_COLS, MAX_ROWS, parseA1, parseRange, rangeToA1, toA1, type CellAddr, type RangeAddr } from './address';
 import type { Node } from './ast';
-import { cellsInRange, clean, createSheet, forEachCell, getCell, internStyle, mergeStyle, newId, usedRange, withCells, type Cell, type CellGrid, type CellStyle, type ConditionalFormat, type DataValidation, type DefinedName, type Sheet, type Workbook } from './model';
+import { cellsInRange, clean, createSheet, forEachCell, getCell, internStyle, mergeStyle, newId, usedRange, withCells, type Cell, type CellGrid, type CellStyle, type ConditionalFormat, type DataValidation, type DefinedName, type Sheet, type SheetProtection, type Workbook } from './model';
 import { guessInput } from './numfmt';
 import { parseFormula } from './parser';
 import { adjustForMove, adjustForStructural, deleteSheetRefs, renameSheetRefs, shiftRelative, toFormula, transformFormula, type StructuralEdit } from './serialize';
@@ -293,6 +293,10 @@ export function setColsHidden(wb: Workbook, sheetId: string, cols: number[], hid
 }
 export const setSheetProps = (wb: Workbook, sheetId: string, props: Partial<Pick<Sheet, 'tabColor' | 'hidden' | 'showGridLines' | 'rowCount' | 'colCount' | 'defaultColWidth' | 'defaultRowHeight'>>) =>
   sheetOp(wb, sheetId, 'Sheet properties', s => ({ ...s, ...props }));
+
+/** Protect a sheet (null unprotects). `allow` lists A1 ranges that stay editable. */
+export const setProtection = (wb: Workbook, sheetId: string, protection: SheetProtection | null) =>
+  sheetOp(wb, sheetId, protection ? 'Protect sheet' : 'Unprotect sheet', s => { const n = { ...s }; if (protection) n.protection = protection; else delete n.protection; return n; });
 
 // ── Merges ───────────────────────────────────────────────────────────────────
 

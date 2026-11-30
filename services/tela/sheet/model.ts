@@ -153,6 +153,20 @@ export interface Sheet {
   colIds?: string[];
   rowIdBase?: number;
   colIdBase?: number;
+  /** Present = protected: edits are refused outside `allow` until an owner unprotects. */
+  protection?: SheetProtection;
+}
+
+/**
+ * Sheet protection, as in Excel and Sheets: it prevents accidental edits, it is not access
+ * control (document roles are). Only a document owner can turn it off.
+ */
+export interface SheetProtection {
+  /** Space-separated A1 ranges that stay editable ("B2:B20 D5"). */
+  allow?: string;
+  /** Who protected it (uid or display name) and when. */
+  by?: string;
+  at?: number;
 }
 
 export interface DefinedName {

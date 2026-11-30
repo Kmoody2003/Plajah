@@ -22,11 +22,13 @@ import {
   getStyleAt, insertCols, insertRows, mergeAt as sheetMergeAt, mergeCells, moveRange, numberToText, parseClipboard, parseRange,
   pasteClipboard, rangeToA1, renameSheet, setColWidths, setCellInput, setNumberFormat, setStyle, suggestFunctions, toA1,
   unmergeCells, validateSheetName, evaluateConditionalFormats, CellError, fromStored, engineSource, listOptions, validateValue, textToNumber,
-  setFilter, setRowHeights, setRowsHidden, setColsHidden, sortRange,
+  setFilter, setRowHeights, setRowsHidden, setColsHidden, sortRange, setProtection, writeCells,
   type BorderSide, type Cell, type CfVisual, type FindMatch, type Scalar, type Sheet, type Workbook,
 } from '../../services/tela/sheet';
 import { FindPanel, NamesPanel, CfPanel, DvPanel, FilterMenu, ContextMenu, type MenuItem } from './grid/WorkbookPanels';
 import { Axis } from './grid/axis';
+import { idAt, indexOfId } from '../../services/tela/sheet/identity';
+import type { GridCursor, GridPeer } from './grid/peers';
 import { paintGrid, geometry, rangeRect, type CellReader, type Overlay } from './grid/paint';
 import {
   addRange, currentRegion, extendTo, lastRange, navigate, selectAll, selectCell, selectCols, selectRows, single,
@@ -44,6 +46,12 @@ interface Props {
   formulaContext?: GridLinkContext;
   /** One call per user edit: the new workbook plus the refreshed legacy view. */
   onWorkbook?: (wb: Workbook, commit: WorkbookCommit) => void;
+  /** Collaborators' cursors on this Grid (stable row/col ids). */
+  peers?: GridPeer[];
+  /** Report this person's cursor to collaborators. */
+  onCursor?: (c: GridCursor | null) => void;
+  /** Document owners (and solo documents) can unprotect sheets. */
+  canUnprotect?: boolean;
 }
 
 const HEADER_W = 46, HEADER_H = 22, DEF_COL = 100, DEF_ROW = 22;
@@ -103,7 +111,7 @@ type Drag =
 
 interface EditState { row: number; col: number; text: string; source: 'cell' | 'bar'; caret?: number }
 
-const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWorkbook }) => {
+const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWorkbook, peers, onCursor, canUnprotect = true }) => {
   const wb = deviceWorkbook(device);
   const [sheetId, setSheetId] = useState<string>(() => activeSheetOf(wb).id);
   const sheet = activeSheetOf(wb, sheetId);
@@ -133,6 +141,8 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
   const [menu, setMenu] = useState<{ x: number; y: number; kind: 'cells' | 'rows' | 'cols' } | null>(null);
   const [dvOpen, setDvOpen] = useState(false);
   const [notice, setNotice] = useState<{ title: string; message: string; tone: 'error' | 'info' } | null>(null);
+  const [noteEdit, setNoteEdit] = useState<{ row: number; col: number; text: string } | null>(null);
+  const [hoverNote, setHoverNote] = useState<{ row: number; col: number } | null>(null);
   const autoScrollRef = useRef<{ timer: number; dx: number; dy: number; x: number; y: number } | null>(null);
 
   const hostRef = useRef<HTMLDivElement>(null);
@@ -217,7 +227,10 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
     const spillAnchor = info.spillAnchor ?? (info.spill ? sel.active : null);
     const spillArea = spillAnchor ? engine.getCellInfo(sheetIndex, spillAnchor.row, spillAnchor.col).spill ?? null : null;
     const overlay: Overlay = {
-      refs: editRefs.filter(s => s.range).map(s => ({ range: s.range!, color: s.color, sheetMatch: !s.sheet || s.sheet.toLowerCase() === sheet.name.toLowerCase() })),
+      refs: [
+        ...editRefs.filter(s => s.range).map(s => ({ range: s.range!, color: s.color, sheetMatch: !s.sheet || s.sheet.toLowerCase() === sheet.name.toLowerCase() })),
+        ...peerCells.map(p => ({ range: { r1: p.row, c1: p.col, r2: p.row, c2: p.col }, color: p.color, sheetMatch: true })),
+      ],
       spill: spillArea ? { r1: spillArea.r1, c1: spillArea.c1, r2: spillArea.r2, c2: spillArea.c2 } : null,
       copy: copyRect && copyRect.sheetId === sheet.id ? copyRect.rect : null,
       fillPreview,
@@ -249,6 +262,36 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
   }, [frozenRows, frozenCols, rows, cols, scroll]);
 
   const selRect = lastRange(sel);
+
+  // Sheet protection (Excel semantics: guards against accidental edits; roles are the real access control).
+  const allowRects = useMemo(() => (sheet.protection?.allow ?? '').split(/\s+/).map(r => parseRange(r)).filter((r): r is Rect => !!r), [sheet.protection]);
+  const canEditRects = useCallback((touched?: Rect[] | 'any') => {
+    if (!sheet.protection || touched === 'any') return true;
+    return !!touched && touched.length > 0 && touched.every(r => allowRects.some(a => r.r1 >= a.r1 && r.r2 <= a.r2 && r.c1 >= a.c1 && r.c2 <= a.c2));
+  }, [sheet.protection, allowRects]);
+  const tellProtected = useCallback(() => setNotice({
+    title: 'This sheet is protected',
+    message: canUnprotect ? 'Unprotect it from the right-click menu to change it.' + (allowRects.length ? ' The unlocked cells can still be edited.' : '') : 'Only the document owner can unprotect it.' + (allowRects.length ? ' You can edit the unlocked cells.' : ''),
+    tone: 'info',
+  }), [canUnprotect, allowRects.length]);
+
+  // ── Collaborators ──────────────────────────────────────────────────────────
+  // Report my cursor by stable ids, so it stays on the right cell while others insert rows.
+  const cursorKey = `${sheet.id}:${idAt(sheet, 'row', sel.active.row)}:${idAt(sheet, 'col', sel.active.col)}`;
+  const onCursorRef = useRef(onCursor);
+  onCursorRef.current = onCursor;
+  // Only after the person moves in this grid: several grids on one canvas shouldn't all claim the cursor.
+  const firstCursor = useRef(true);
+  useEffect(() => {
+    if (firstCursor.current) { firstCursor.current = false; return; }
+    const [sid, rowId, colId] = cursorKey.split(':');
+    onCursorRef.current?.({ deviceId: device.id, sheetId: sid, rowId, colId });
+  }, [cursorKey, device.id]);
+  useEffect(() => () => onCursorRef.current?.(null), []);
+  const peerCells = useMemo(() => (peers ?? []).filter(p => p.sheetId === sheet.id).map(p => {
+    const row = indexOfId(sheet, 'row', p.rowId), col = indexOfId(sheet, 'col', p.colId);
+    return row < 0 || col < 0 ? null : { ...p, row, col };
+  }).filter((p): p is NonNullable<typeof p> => !!p), [peers, sheet]);
   const selScreen = rangeRect(geo, rows, cols, selRect);
   const fillHandleAt = { x: selScreen.x + selScreen.w, y: selScreen.y + selScreen.h };
 
@@ -275,10 +318,11 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
   const activeInput = cellInputText(activeCell);
   const beginEdit = useCallback((text?: string, source: 'cell' | 'bar' = 'cell') => {
     if (readOnly) return;
+    if (!canEditRects([{ r1: sel.active.row, c1: sel.active.col, r2: sel.active.row, c2: sel.active.col }])) { tellProtected(); return; }
     const t = text ?? cellInputText(getCell(sheet.cells, sel.active.row, sel.active.col));
     setEdit({ row: sel.active.row, col: sel.active.col, text: t, source, caret: t.length });
     setAcIndex(0);
-  }, [readOnly, sheet.cells, sel.active]);
+  }, [readOnly, sheet.cells, sel.active, canEditRects, tellProtected]);
 
   useEffect(() => {
     if (!edit) return;
@@ -367,19 +411,22 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
 
   // ── Range helpers ──────────────────────────────────────────────────────────
   const ranges = sel.ranges.map(r => rangeToA1(r));
-  const applyOp = useCallback((fn: (w: Workbook) => { workbook: Workbook } | Workbook, label: string) => {
+  /** `touched`: the cells an op changes (protected sheets allow edits only inside unlocked ranges); 'any' skips the check. */
+  const applyOp = useCallback((fn: (w: Workbook) => { workbook: Workbook } | Workbook, label: string, touched?: Rect[] | 'any') => {
     if (readOnly) return;
+    if (!canEditRects(touched)) { tellProtected(); return; }
     try { const out = fn(wb); commit('sheets' in out && 'styles' in out ? (out as Workbook) : (out as { workbook: Workbook }).workbook, label); } catch (err) { console.warn('[TelaWorkbook]', label, err); }
-  }, [readOnly, wb, commit]);
+  }, [readOnly, wb, commit, canEditRects, tellProtected]);
+  const guardedCommit = useCallback((next: Workbook, label: string) => { if (sheet.protection) { tellProtected(); return; } commit(next, label); }, [sheet.protection, commit, tellProtected]);
 
   const activeStyle = getStyleAt(wb, sheet.id, sel.active);
   // Style patches deep-merge (null removes a key), so each control patches only its own property.
-  const toggleFont = (k: 'bold' | 'italic' | 'underline' | 'strike') => applyOp(w => setStyle(w, sheet.id, ranges, { font: { [k]: activeStyle.font?.[k] ? null : true } }), 'Format cells');
-  const setAlign = (h: 'left' | 'center' | 'right') => applyOp(w => setStyle(w, sheet.id, ranges, { align: { h: activeStyle.align?.h === h ? null : h } }), 'Align');
-  const toggleWrap = () => applyOp(w => setStyle(w, sheet.id, ranges, { align: { wrap: activeStyle.align?.wrap ? null : true } }), 'Wrap text');
-  const setFill = (color: string | null) => applyOp(w => setStyle(w, sheet.id, ranges, { fill: color ? { color } : null }), 'Fill colour');
-  const setTextColor = (color: string) => applyOp(w => setStyle(w, sheet.id, ranges, { font: { color } }), 'Text colour');
-  const setFontSize = (size: number) => applyOp(w => setStyle(w, sheet.id, ranges, { font: { size } }), 'Font size');
+  const toggleFont = (k: 'bold' | 'italic' | 'underline' | 'strike') => applyOp(w => setStyle(w, sheet.id, ranges, { font: { [k]: activeStyle.font?.[k] ? null : true } }), 'Format cells', sel.ranges);
+  const setAlign = (h: 'left' | 'center' | 'right') => applyOp(w => setStyle(w, sheet.id, ranges, { align: { h: activeStyle.align?.h === h ? null : h } }), 'Align', sel.ranges);
+  const toggleWrap = () => applyOp(w => setStyle(w, sheet.id, ranges, { align: { wrap: activeStyle.align?.wrap ? null : true } }), 'Wrap text', sel.ranges);
+  const setFill = (color: string | null) => applyOp(w => setStyle(w, sheet.id, ranges, { fill: color ? { color } : null }), 'Fill colour', sel.ranges);
+  const setTextColor = (color: string) => applyOp(w => setStyle(w, sheet.id, ranges, { font: { color } }), 'Text colour', sel.ranges);
+  const setFontSize = (size: number) => applyOp(w => setStyle(w, sheet.id, ranges, { font: { size } }), 'Font size', sel.ranges);
   const setBorders = (mode: string) => {
     const thin: BorderSide = { style: 'thin', color: '#5E5470' };
     const thick: BorderSide = { style: 'medium', color: '#1B1523' };
@@ -396,9 +443,9 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
         if (mode === 'outside') { edge({ ...r, c2: r.c1 }, 'left', thin); edge({ ...r, c1: r.c2 }, 'right', thin); }
       }
       return out;
-    }, 'Borders');
+    }, 'Borders', sel.ranges);
   };
-  const setFmt = (code: string) => applyOp(w => setNumberFormat(w, sheet.id, ranges, code), 'Number format');
+  const setFmt = (code: string) => applyOp(w => setNumberFormat(w, sheet.id, ranges, code), 'Number format', sel.ranges);
   const mergedHere = sheetMergeAt(sheet, sel.active.row, sel.active.col);
   const toggleMerge = () => applyOp(w => (mergedHere ? unmergeCells(w, sheet.id, rangeToA1(mergedHere)) : mergeCells(w, sheet.id, rangeToA1(selRect))), mergedHere ? 'Unmerge' : 'Merge cells');
   const setFreeze = (mode: string) => {
@@ -409,7 +456,7 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
   const delRows = () => applyOp(w => deleteRows(w, sheet.id, selRect.r1, selRect.r2 - selRect.r1 + 1), 'Delete rows');
   const insCols = (right: boolean) => applyOp(w => insertCols(w, sheet.id, right ? selRect.c2 + 1 : selRect.c1, selRect.c2 - selRect.c1 + 1), 'Insert columns');
   const delCols = () => applyOp(w => deleteCols(w, sheet.id, selRect.c1, selRect.c2 - selRect.c1 + 1), 'Delete columns');
-  const clearSel = (what: 'contents' | 'formats' | 'all' = 'contents') => applyOp(w => sel.ranges.reduce((acc, r) => clearRange(acc, sheet.id, rangeToA1(r), what).workbook, w), what === 'formats' ? 'Clear formats' : 'Clear');
+  const clearSel = (what: 'contents' | 'formats' | 'all' = 'contents') => applyOp(w => sel.ranges.reduce((acc, r) => clearRange(acc, sheet.id, rangeToA1(r), what).workbook, w), what === 'formats' ? 'Clear formats' : 'Clear', sel.ranges);
   const src = useMemo(() => engineSource(engine), [engine]);
   /** The block a sort / filter acts on: the selection, or the data region around a single cell (Excel). */
   const workRange = (): Rect => (sel.ranges.length === 1 && (selRect.r1 !== selRect.r2 || selRect.c1 !== selRect.c2) ? selRect : currentRegion(sel.active, navCtx));
@@ -440,16 +487,18 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
     const r = hidden ? selRect : { ...selRect, c1: Math.max(0, selRect.c1 - 1), c2: selRect.c2 + 1 };
     applyOp(w => setColsHidden(w, sheet.id, colsOf(r), hidden), hidden ? 'Hide columns' : 'Unhide columns');
   };
+  /** The block a paste writes, for the protection check. */
+  const pasteRect = (clip: { rows: unknown[][] }): Rect => ({ r1: sel.active.row, c1: sel.active.col, r2: sel.active.row + Math.max(1, clip.rows.length) - 1, c2: sel.active.col + Math.max(1, ...clip.rows.map(r => r.length)) - 1 });
   const pasteFromSystem = async () => {
     try {
       const text = await navigator.clipboard.readText();
       const clip = parseClipboard({ text }, sel.active);
-      applyOp(w => pasteClipboard(w, sheet.id, sel.active, clip, 'all'), 'Paste');
+      applyOp(w => pasteClipboard(w, sheet.id, sel.active, clip, 'all'), 'Paste', [pasteRect(clip)]);
     } catch { setNotice({ title: 'Paste from the menu isn’t available here', message: 'Press Ctrl+V to paste.', tone: 'info' }); }
   };
   const copyViaMenu = (cut: boolean) => { focusRef.current?.focus(); const ok = document.execCommand(cut ? 'cut' : 'copy'); if (!ok) setNotice({ title: 'Copy from the menu isn’t available here', message: `Press Ctrl+${cut ? 'X' : 'C'}.`, tone: 'info' }); };
   const dvOptions = !readOnly ? listOptions(engine, wb, sheet.id, sel.active.row, sel.active.col) : null;
-  const pickOption = (v: string) => { setDvOpen(false); applyOp(w => setCellInput(w, sheet.id, sel.active, v), 'Choose from list'); focusRef.current?.focus(); };
+  const pickOption = (v: string) => { setDvOpen(false); applyOp(w => setCellInput(w, sheet.id, sel.active, v), 'Choose from list', [single(sel.active.row, sel.active.col).ranges[0]]); focusRef.current?.focus(); };
 
   const exportFile = () => {
     try {
@@ -497,12 +546,12 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
     if (edit || readOnly) return;
     e.preventDefault();
     if (copyRect?.cut) {
-      applyOp(w => moveRange(w, copyRect.sheetId, rangeToA1(copyRect.rect), sheet.id, sel.active), 'Move');
+      applyOp(w => moveRange(w, copyRect.sheetId, rangeToA1(copyRect.rect), sheet.id, sel.active), 'Move', copyRect.sheetId === sheet.id ? [copyRect.rect, { r1: sel.active.row, c1: sel.active.col, r2: sel.active.row + copyRect.rect.r2 - copyRect.rect.r1, c2: sel.active.col + copyRect.rect.c2 - copyRect.rect.c1 }] : undefined);
       setCopyRect(null);
       return;
     }
     const clip = parseClipboard({ html: e.clipboardData.getData('text/html') || undefined, text: e.clipboardData.getData('text/plain') }, sel.active);
-    applyOp(w => pasteClipboard(w, sheet.id, sel.active, clip, 'all'), 'Paste');
+    applyOp(w => pasteClipboard(w, sheet.id, sel.active, clip, 'all'), 'Paste', [pasteRect(clip)]);
   };
 
   // ── Pointer ────────────────────────────────────────────────────────────────
@@ -628,6 +677,8 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
       // Cursor hints: resize edges, fill handle, filter buttons.
       if (!hostRef.current) return;
       const h = hit(e.clientX, e.clientY);
+      const noted = !h.inColHeader && !h.inRowHeader && getCell(sheet.cells, h.row, h.col)?.note ? { row: h.row, col: h.col } : null;
+      if ((noted?.row ?? -1) !== (hoverNote?.row ?? -1) || (noted?.col ?? -1) !== (hoverNote?.col ?? -1)) setHoverNote(noted);
       const cur = !readOnly && h.inColHeader && !h.inRowHeader && colEdgeAt(h.x) !== null ? 'col-resize'
         : !readOnly && h.inRowHeader && !h.inColHeader && rowEdgeAt(h.y) !== null ? 'row-resize'
         : filterButtonAt(h) !== null ? 'pointer'
@@ -658,7 +709,7 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
       setFillPreview(null);
       if (d.plan.kind === 'none') return;
       const plan = d.plan;
-      applyOp(w => applyFill(w, sheet.id, plan, e.ctrlKey ? 'copy' : 'series'), 'Fill');
+      applyOp(w => applyFill(w, sheet.id, plan, e.ctrlKey ? 'copy' : 'series'), 'Fill', [plan.kind === 'extend' ? plan.target : plan.source]);
       const area = plan.kind === 'extend' ? plan.target : plan.keep;
       setSel({ ranges: [area], active: sel.active, anchor: { row: area.r1, col: area.c1 } });
       void filledArea;
@@ -669,6 +720,7 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
     const h = hit(e.clientX, e.clientY);
     if (h.inColHeader || h.inRowHeader || readOnly || filterButtonAt(h) !== null) return;
     setSel(selectCell(h.row, h.col, navCtx));
+    if (!canEditRects([{ r1: h.row, c1: h.col, r2: h.row, c2: h.col }])) { tellProtected(); return; }
     setEdit({ row: h.row, col: h.col, text: cellInputText(getCell(sheet.cells, h.row, h.col)), source: 'cell' });
   };
 
@@ -687,6 +739,21 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
     setMenu({ x: Math.max(4, Math.min(size.w - 220, h.x)), y: Math.max(4, Math.min(size.h - 220, h.y)), kind });
     focusRef.current?.focus();
   };
+
+  // ── Notes + protection ─────────────────────────────────────────────────────
+  const activeNote = getCell(sheet.cells, sel.active.row, sel.active.col)?.note;
+  const openNote = () => { if (readOnly) return; setNoteEdit({ row: sel.active.row, col: sel.active.col, text: activeNote ?? '' }); };
+  const saveNote = (row: number, col: number, text: string) => {
+    const t = text.trim();
+    applyOp(w => {
+      const sh = w.sheets.find(x => x.id === sheet.id)!;
+      const next: Cell = { ...(getCell(sh.cells, row, col) ?? {}) };
+      if (t) next.note = t; else delete next.note;
+      return writeCells(w, sheet.id, [[toA1(row, col), Object.keys(next).length ? next : undefined]], t ? 'Note' : 'Delete note');
+    }, t ? 'Note' : 'Delete note', [{ r1: row, c1: col, r2: row, c2: col }]);
+  };
+  const protect = (exceptSelection: boolean) => applyOp(w => setProtection(w, sheet.id, { ...(exceptSelection ? { allow: ranges.join(' ') } : {}), at: Date.now() }), 'Protect sheet', 'any');
+  const unprotect = () => (canUnprotect ? applyOp(w => setProtection(w, sheet.id, null), 'Unprotect sheet', 'any') : tellProtected());
 
   const menuItems = (kind: 'cells' | 'rows' | 'cols'): MenuItem[] => {
     const ro = !!readOnly;
@@ -716,6 +783,13 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
       { label: 'Data validation…', onSelect: () => setPanel('dv'), disabled: ro },
       { label: 'Define name…', onSelect: () => setPanel('names'), disabled: ro },
     );
+    if (kind === 'cells') {
+      items.push({ label: '', separator: true }, { label: activeNote ? 'Edit note…' : 'Add note…', onSelect: openNote, disabled: ro });
+      if (activeNote) items.push({ label: 'Delete note', onSelect: () => saveNote(sel.active.row, sel.active.col, ''), disabled: ro });
+    }
+    items.push({ label: '', separator: true });
+    if (sheet.protection) items.push({ label: 'Unprotect sheet', onSelect: unprotect, disabled: ro || !canUnprotect, hint: canUnprotect ? undefined : 'Owner only' });
+    else items.push({ label: 'Protect sheet', onSelect: () => protect(false), disabled: ro }, { label: 'Protect sheet except selection', onSelect: () => protect(true), disabled: ro });
     return items;
   };
 
@@ -735,14 +809,14 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
     if (!cur || name === cur.name || !name) { setRenaming(null); return; }
     const err = validateSheetName(wb, name, renaming.id);
     if (err) { setRenaming({ ...renaming, error: err }); return; }
-    applyOp(w => renameSheet(w, renaming.id, name), 'Rename sheet');
+    applyOp(w => renameSheet(w, renaming.id, name), 'Rename sheet', 'any');
     setRenaming(null);
   };
   const removeSheet = (id: string) => {
     if (readOnly || wb.sheets.length < 2) return;
     const name = wb.sheets.find(s => s.id === id)?.name ?? 'this sheet';
     if (!window.confirm(`Delete ${name}? Undo brings it back.`)) return;
-    applyOp(w => deleteSheet(w, id), 'Delete sheet');
+    applyOp(w => deleteSheet(w, id), 'Delete sheet', 'any');
     if (id === sheet.id) setSheetId(wb.sheets.find(s => s.id !== id)!.id);
   };
 
@@ -863,7 +937,7 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
           tabIndex={0} role="grid" aria-label={`${sheet.name}, ${toA1(sel.active.row, sel.active.col)}: ${activeInput || 'empty'}`} aria-rowcount={rowCount} aria-colcount={colCount}
           onKeyDown={onGridKey} onCopy={e => onCopy(e)} onCut={e => onCopy(e, true)} onPaste={onPaste}
           onScroll={e => { const t = e.currentTarget; setScroll({ x: t.scrollLeft, y: t.scrollTop }); }}
-          onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}
+          onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} onPointerLeave={() => setHoverNote(null)}
           style={{ position: 'absolute', inset: 0, overflow: 'auto', cursor: 'cell', outline: 'none' }}>
           <div style={{ width: totalW, height: totalH }} />
         </div>
@@ -898,6 +972,32 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
             </>
           );
         })()}
+        {peerCells.map(p => {
+          const r = rangeRect(geo, rows, cols, { r1: p.row, c1: p.col, r2: p.row, c2: p.col });
+          if (r.x + r.w < HEADER_W || r.y + r.h < HEADER_H || r.x > size.w || r.y > size.h) return null;
+          return <div key={p.key} data-testid="tela-wb-peer" style={{ position: 'absolute', zIndex: 14, left: r.x, top: Math.max(0, r.y - 15), padding: '0 5px', height: 14, lineHeight: '14px', borderRadius: '3px 3px 3px 0', background: p.color, color: '#FFFFFF', fontSize: 10, fontWeight: 700, pointerEvents: 'none', whiteSpace: 'nowrap' }}>{p.name.split(' ')[0]}</div>;
+        })}
+        {hoverNote && !noteEdit && (() => {
+          const note = getCell(sheet.cells, hoverNote.row, hoverNote.col)?.note; if (!note) return null;
+          const r = rangeRect(geo, rows, cols, { r1: hoverNote.row, c1: hoverNote.col, r2: hoverNote.row, c2: hoverNote.col });
+          return <div role="note" data-testid="tela-wb-note" style={{ position: 'absolute', zIndex: 42, left: Math.min(size.w - 230, r.x + r.w + 6), top: Math.max(4, r.y), width: 220, padding: '8px 10px', background: '#FFFBE6', border: '1px solid #E8D98A', borderRadius: 6, boxShadow: '0 6px 18px rgba(40,20,60,0.14)', fontSize: 12, color: '#1B1523', whiteSpace: 'pre-wrap', pointerEvents: 'none' }}>{note}</div>;
+        })()}
+        {noteEdit && (() => {
+          const r = rangeRect(geo, rows, cols, { r1: noteEdit.row, c1: noteEdit.col, r2: noteEdit.row, c2: noteEdit.col });
+          const close = () => { setNoteEdit(null); focusRef.current?.focus(); };
+          return (
+            <div role="dialog" aria-label={`Note on ${toA1(noteEdit.row, noteEdit.col)}`} data-testid="tela-wb-noteedit" onPointerDown={e => e.stopPropagation()}
+              style={{ position: 'absolute', zIndex: 44, left: Math.max(4, Math.min(size.w - 250, r.x + r.w + 6)), top: Math.max(4, Math.min(size.h - 160, r.y)), width: 240, padding: 8, background: '#FFFBE6', border: '1px solid #E8D98A', borderRadius: 8, boxShadow: '0 10px 28px rgba(40,20,60,0.18)' }}>
+              <textarea autoFocus data-tela-undo="native" aria-label="Note" value={noteEdit.text} onChange={e => setNoteEdit({ ...noteEdit, text: e.target.value })}
+                onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') close(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { saveNote(noteEdit.row, noteEdit.col, noteEdit.text); close(); } }}
+                style={{ width: '100%', boxSizing: 'border-box', height: 84, resize: 'vertical', border: '1px solid #E8D98A', borderRadius: 5, padding: 6, fontSize: 12, fontFamily: 'inherit', background: '#FFFFFF', color: '#1B1523', userSelect: 'text' }} />
+              <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', marginTop: 6 }}>
+                <button type="button" style={btn} onClick={close}>Cancel</button>
+                <button type="button" style={btnOn} onClick={() => { saveNote(noteEdit.row, noteEdit.col, noteEdit.text); close(); }}>Save note</button>
+              </div>
+            </div>
+          );
+        })()}
         {notice && (
           <div role={notice.tone === 'error' ? 'alert' : 'status'} data-testid="tela-wb-notice"
             style={{ position: 'absolute', zIndex: 46, left: 12, bottom: 12, maxWidth: 360, padding: '10px 12px', borderRadius: 8, background: notice.tone === 'error' ? '#FDECEC' : '#F1E8F8', border: `1px solid ${notice.tone === 'error' ? '#F2B8B5' : '#DCCDE9'}`, color: '#1B1523', fontSize: 12, boxShadow: '0 6px 18px rgba(40,20,60,0.12)' }}>
@@ -908,7 +1008,7 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
           </div>
         )}
         {filterMenu && sheet.filter && (
-          <FilterMenu key={`${sheet.id}:${filterMenu.col}`} wb={wb} engine={engine} sheet={sheet} col={filterMenu.col} x={filterMenu.x} y={filterMenu.y} commit={commit} onClose={() => { setFilterMenu(null); focusRef.current?.focus(); }} />
+          <FilterMenu key={`${sheet.id}:${filterMenu.col}`} wb={wb} engine={engine} sheet={sheet} col={filterMenu.col} x={filterMenu.x} y={filterMenu.y} commit={guardedCommit} onClose={() => { setFilterMenu(null); focusRef.current?.focus(); }} />
         )}
         {menu && <ContextMenu x={menu.x} y={menu.y} maxHeight={Math.max(160, size.h - menu.y - 8)} items={menuItems(menu.kind)} onClose={() => { setMenu(null); focusRef.current?.focus(); }} />}
         {(panel === 'find' || panel === 'replace') && (
@@ -930,8 +1030,8 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
             }}
             onClose={() => { setPanel(null); focusRef.current?.focus(); }} />
         )}
-        {panel === 'cf' && !readOnly && <CfPanel wb={wb} sheet={sheet} ranges={ranges} commit={commit} onClose={() => { setPanel(null); focusRef.current?.focus(); }} />}
-        {panel === 'dv' && !readOnly && <DvPanel wb={wb} sheet={sheet} ranges={ranges} commit={commit} onClose={() => { setPanel(null); focusRef.current?.focus(); }} />}
+        {panel === 'cf' && !readOnly && <CfPanel wb={wb} sheet={sheet} ranges={ranges} commit={guardedCommit} onClose={() => { setPanel(null); focusRef.current?.focus(); }} />}
+        {panel === 'dv' && !readOnly && <DvPanel wb={wb} sheet={sheet} ranges={ranges} commit={guardedCommit} onClose={() => { setPanel(null); focusRef.current?.focus(); }} />}
       </div>
 
       <div role="tablist" aria-label="Sheets" style={{ display: 'flex', alignItems: 'center', gap: 2, height: 30, padding: '0 6px', borderTop: '1px solid #E6E1EC', background: '#FAF8FC', overflowX: 'auto' }}>
@@ -951,6 +1051,7 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
             <span key={s.id} role="tab" aria-selected={on} onClick={() => switchSheet(s.id)} onDoubleClick={() => !readOnly && setRenaming({ id: s.id, name: s.name })}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 4, height: 24, padding: '0 10px', borderRadius: 6, cursor: 'pointer', fontWeight: on ? 700 : 500, color: on ? '#5A007F' : '#5E5470', background: on ? '#FFFFFF' : 'transparent', borderTop: `1px solid ${on ? '#DCCDE9' : 'transparent'}`, borderLeft: `1px solid ${on ? '#DCCDE9' : 'transparent'}`, borderRight: `1px solid ${on ? '#DCCDE9' : 'transparent'}`, borderBottom: s.tabColor ? `3px solid ${s.tabColor}` : `1px solid ${on ? '#DCCDE9' : 'transparent'}`, whiteSpace: 'nowrap' }}>
               {s.name}
+              {s.protection && <span title="Protected sheet" aria-label="Protected" style={{ fontSize: 10 }}>🔒</span>}
               {on && !readOnly && wb.sheets.length > 1 && <button type="button" aria-label={`Delete ${s.name}`} title="Delete sheet" onClick={ev => { ev.stopPropagation(); removeSheet(s.id); }} style={{ border: 'none', background: 'transparent', color: '#9A8FAA', cursor: 'pointer', fontSize: 12, padding: 0 }}>×</button>}
             </span>
           );

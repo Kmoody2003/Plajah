@@ -12,6 +12,7 @@ import TelaWriter, { type TelaWriterSelection } from './TelaWriter';
 import { writerCoalesce } from './writer/writerModel';
 import TelaGrid from './TelaGrid';
 import TelaWorkbook from './TelaWorkbook';
+import type { GridCursor, GridPeer } from './grid/peers';
 import TelaBase from './TelaBase';
 import TelaForm from './TelaForm';
 import TelaVector from './TelaVector';
@@ -55,7 +56,15 @@ export interface RenderDeviceCtx {
   onVectorTypeAt?: (deviceId: string) => void;
   /** Put the caret in this TEXT object (whichever vector device holds it). */
   vectorEditRequest?: { id: string; nonce: number } | null;
+  /** Collaborators' cursors in Grid workbooks (stable row/col ids, see grid/workbookWire). */
+  gridPeers?: GridPeer[];
+  /** This person's Grid cursor, for collaborators. */
+  onGridCursor?: (c: GridCursor | null) => void;
+  /** Document role: only owners can unprotect a sheet. Absent = a solo document (you own it). */
+  gridRole?: 'owner' | 'editor' | 'viewer' | 'commenter' | null;
 }
+
+export type { GridCursor, GridPeer };
 
 /**
  * Render a single device. When `readOnly`, editing chrome is suppressed and the
@@ -174,6 +183,9 @@ export function renderDevice(device: TelaDevice, ctx: RenderDeviceCtx, readOnly 
         readOnly={readOnly}
         formulaContext={formulaContext}
         onWorkbook={(workbook, c) => dispatchOp({ type: 'GRID_WORKBOOK', deviceId: device.id, workbook, cells: c.cells, rows: c.rows, cols: c.cols, label: c.label })}
+        peers={ctx.gridPeers?.filter(p => p.deviceId === device.id)}
+        onCursor={ctx.onGridCursor}
+        canUnprotect={!ctx.gridRole || ctx.gridRole === 'owner'}
       />
     );
   }

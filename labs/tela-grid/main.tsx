@@ -4,9 +4,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import TelaWorkbook, { type WorkbookCommit } from '../../components/tela/TelaWorkbook';
+import { idAt } from '../../services/tela/sheet/identity';
+import type { GridPeer } from '../../components/tela/grid/peers';
 import type { TelaGridDevice } from '../../types';
 import {
-  addConditionalFormat, addSheet, createWorkbook, importXlsx, renameSheet, setCellInputs, setNumberFormat, setStyle, freezePanes, type Workbook,
+  addConditionalFormat, addSheet, createWorkbook, importXlsx, insertRows, renameSheet, setCellInputs, setNumberFormat, setStyle, freezePanes, type Workbook,
 } from '../../services/tela/sheet';
 
 function sampleWorkbook(): Workbook {
@@ -52,6 +54,12 @@ const Lab: React.FC = () => {
   const [log, setLog] = useState<string[]>([]);
   // The Tela canvas zooms frames with a CSS transform; the lab can do the same to test hit-testing.
   const [zoom, setZoom] = useState(1);
+  // A pretend collaborator parked on Budget!C6 (Music, Q2), addressed by stable ids like real presence.
+  const [peer] = useState<GridPeer>(() => {
+    const sh = device.workbook!.sheets[0];
+    return { key: 'ada', name: 'Ada Lovelace', color: '#0E9F6E', deviceId: 'lab_grid', sheetId: sh.id, rowId: idAt(sh, 'row', 5), colId: idAt(sh, 'col', 2) };
+  });
+  const [myCursor, setMyCursor] = useState('');
 
   const onWorkbook = useCallback((wb: Workbook, c: WorkbookCommit) => {
     setDevice(d => { past.current.push(d.workbook!); future.current = []; return { ...d, workbook: wb, cells: c.cells, rows: c.rows, cols: c.cols }; });
@@ -90,11 +98,12 @@ const Lab: React.FC = () => {
         <strong style={{ color: '#3B2252' }}>Tela workbook lab</strong>
         <label style={{ fontSize: 12 }}>Open .xlsx <input data-testid="lab-xlsx" type="file" accept=".xlsx,.xlsm" onChange={e => { const f = e.target.files?.[0]; if (f) void onFile(f); }} /></label>
         <label style={{ fontSize: 12 }}>Canvas zoom <select data-testid="lab-zoom" value={zoom} onChange={e => setZoom(Number(e.target.value))}>{[0.6, 0.8, 1, 1.25, 1.5].map(z => <option key={z} value={z}>{Math.round(z * 100)}%</option>)}</select></label>
-        <span style={{ fontSize: 12, color: '#6E6480' }}>Ctrl+Z / Ctrl+Y undo and redo workbook edits.</span>
+        <button type="button" data-testid="lab-peer-insert" onClick={() => { const wb = device.workbook!; const out = insertRows(wb, wb.sheets[0].id, 3, 2); onWorkbook(out.workbook, { label: 'Ada inserted 2 rows', cells: device.cells, rows: device.rows, cols: device.cols }); }}>Ada inserts 2 rows above her</button>
+        <span data-testid="lab-cursor" style={{ fontSize: 11, color: '#6E6480', fontFamily: 'ui-monospace, Consolas, monospace' }}>{myCursor}</span>
       </header>
       <main style={{ margin: '0 14px', border: '1px solid #D8CFE3', borderRadius: 10, overflow: 'hidden', background: '#fff', minHeight: 0 }}>
         <div style={{ width: `${100 / zoom}%`, height: `${100 / zoom}%`, transform: `scale(${zoom})`, transformOrigin: '0 0' }}>
-          <TelaWorkbook device={device} onWorkbook={onWorkbook} />
+          <TelaWorkbook device={device} onWorkbook={onWorkbook} peers={[peer]} onCursor={c => setMyCursor(c ? `me: ${c.sheetId.slice(0, 6)} ${c.rowId}/${c.colId}` : '')} />
         </div>
       </main>
       <footer data-testid="lab-log" style={{ padding: '6px 14px', fontSize: 11.5, color: '#5E5470', fontFamily: 'ui-monospace, Consolas, monospace' }}>{log.join('  |  ') || 'No edits yet.'}</footer>

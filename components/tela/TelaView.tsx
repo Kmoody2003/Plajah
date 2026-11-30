@@ -84,6 +84,7 @@ import TelaGrid, { cellKey, type TelaBaseLite, type TelaFormulaContext } from '.
 import { importXlsx as importXlsxWorkbook } from '../../services/tela/sheet';
 import { engineFor as gridEngineFor, legacyView as gridLegacyView } from './grid/runtime';
 import { docFromWire, docToWire } from './grid/workbookWire';
+import { cursorSelId, parseCursorSelId } from './grid/peers';
 import TelaBase from './TelaBase';
 import TelaForm from './TelaForm';
 import TelaVector, { TelaVectorObjectProps, objBounds, type VectorTool } from './TelaVector';
@@ -103,7 +104,7 @@ import { isLottieFileName } from '../../services/tela/telaLottie';
 import TelaImage, { TelaImageLayerControls, ImageLayerRow, makeImageLayer } from './TelaImage';
 import { PRESETS, applyTelaOp, type TelaOp } from './telaOps';
 import { emptyHistory, recordOp, recordReplace, undo as historyUndo, redo as historyRedo, sealStep, isNativeUndoTarget, type TelaHistory } from './telaHistory';
-import { renderDevice as renderTelaDevice, type RenderDeviceCtx } from './renderDevice';
+import { renderDevice as renderTelaDevice, type GridCursor, type GridPeer, type RenderDeviceCtx } from './renderDevice';
 import { Presentation as PresentIcon, Clapperboard as ShowIcon } from 'lucide-react';
 import { TelaPresenter, TELA_EDIT_SHOW, makeShowDoc, showDevice, telaShowRef, docHasShow } from './TelaShow';
 import { openShowStudio } from '../../services/slideshow/showStudioBus';
@@ -1096,11 +1097,25 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   const collabAnchorRef = useRef<HTMLElement | null>(null);
   const [collabOpen, setCollabOpen] = useState(false);
   // Tell collaborators what you have selected and which page you're on.
+  // Grid cursors ride along as "grid:<device>:<sheet>:<rowId>:<colId>" (stable ids survive inserts).
+  const [gridCursor, setGridCursor] = useState<GridCursor | null>(null);
   useEffect(() => {
     const s = co.session;
     if (!s) return;
-    s.setSelection(studioSelIds, activeFrameId ? s.describe(['frames', `#${activeFrameId}`]) : undefined);
-  }, [co.session, studioSelIds, activeFrameId]);
+    const sel = gridCursor ? [...studioSelIds, cursorSelId(gridCursor)] : studioSelIds;
+    s.setSelection(sel, activeFrameId ? s.describe(['frames', `#${activeFrameId}`]) : undefined);
+  }, [co.session, studioSelIds, activeFrameId, gridCursor]);
+  const gridPeers = useMemo<GridPeer[]>(() => {
+    const out: GridPeer[] = [];
+    for (const p of co.snap?.presence ?? []) {
+      if (p.mode === 'draft') continue;
+      for (const id of p.sel ?? []) {
+        const c = parseCursorSelId(id);
+        if (c) out.push({ ...c, key: p.key, name: p.name, color: p.color });
+      }
+    }
+    return out;
+  }, [co.snap?.presence]);
 
   // ── The binding graph ──────────────────────────────────────────────────────
 
@@ -3605,7 +3620,10 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     onSelectVectorIds: setStudioSelection,
     selectedImageLayerId: studioSel,
     onSelectImageLayer: setStudioSel,
-  }), [doc?.devices, dispatchOp, writerTexts, writerList, baseList, formulaContext, handleWriterInteraction, studioTool, studioSel, studioSelIds, setStudioSel, setStudioSelection, textEditRequest]);
+    gridPeers,
+    onGridCursor: setGridCursor,
+    gridRole: co.isShared ? (co.role as RenderDeviceCtx['gridRole']) : null,
+  }), [doc?.devices, dispatchOp, writerTexts, writerList, baseList, formulaContext, handleWriterInteraction, studioTool, studioSel, studioSelIds, setStudioSel, setStudioSelection, textEditRequest, gridPeers, co.isShared, co.role]);
 
   const renderDevice = (device: TelaDevice, readOnly = false, overlay = false) => renderTelaDevice(device, renderCtx, readOnly, overlay);
 

@@ -465,6 +465,34 @@ Verified in `tela-grid-lab.html` (port 3306), including at 150% canvas zoom. **N
 - Find searches cell contents but not spilled results
 - the right-click Paste reads plain text only; Ctrl+V keeps formulas and formats
 
+**S2 status (2026-11-29): built and tested, not shipped.**
+- **Co-editing merges by identity.** Rows and columns have stable ids (`services/tela/sheet/identity.ts`). Every Grid workbook travels on the co-editing wire in a sync form keyed by those ids, with formula references stored by id (`syncForm.ts`, `components/tela/grid/workbookWire.ts`). Covered by tests:
+  - a cell or formula typed while someone inserts or deletes rows lands where its author meant
+  - two inserts at the same place both survive
+  - a reference to a deleted row becomes #REF!
+  - cross-sheet refs survive a concurrent rename
+  - the CRDT never splices a formula or cell text (one whole value wins)
+
+  Conversion costs about 20 ms per edit on a 60,000-cell sheet.
+- **Value types** (`rich.ts`, `functions/rich.ts`):
+  - **Money:** exact minor units with an ISO 4217 code and per-currency rounding. Mixing currencies without a rate gives #CURRENCY!.
+  - **Quantities with units:** SI algebra with prefixes, US customary units, and °C/°F conversion. Adding mismatched dimensions gives #UNIT!.
+  - **Values with uncertainty (±):** propagated by the GUM first-order rules.
+  - **Typed input:** "12.50 EUR", "9.81 m/s^2", "1.2 ± 0.1".
+  - **Functions:** MONEY, QUANTITY, UNIT.CONVERT/OF/VALUE, UNC, UNC.VALUE/SIGMA. SUM, AVERAGE, MIN and MAX keep the type.
+  - **Compatibility:** every other function sees the plain number. xlsx export writes money as numbers and the rest as text.
+- **Presence:** collaborators' cursors show as coloured cell boxes with name tags. They ride the existing presence channel by stable ids, so a box follows its cell through inserts.
+- **Cell notes:** add, edit and delete, with a hover bubble.
+- **Sheet protection:** protect the whole sheet or all but the selected cells. Edits elsewhere are refused with a message, and only the document owner can unprotect. Like Excel's, this guards against accidents; document roles remain the access control.
+- **Version history:** the existing document-level history and restore (CollabHistory) covers workbooks. Versions in sync form render through the runtime.
+
+**Re-scoped in S2:**
+- **Chunked Drive storage was not needed yet.** Tela documents already save to the device (OPFS) and to Firebase Storage as gzipped files, and co-editing snapshots are already chunked, so no 1 MB document limit applies. Moving big workbooks into Plajah Drive stays the plan if measured sizes call for it.
+- **Threaded comments with @mentions** need the notification system; single notes ship now.
+- **"Who changed this cell"** labels in history are still to do.
+
+**Not yet verified:** two people editing one workbook in the signed-in app. The merge logic is covered by tests; the lab simulates one collaborator.
+
 There are three tracks after the shared foundation. Estimates are for one strong engineer per track. With two or three engineers, tracks A, M and L run in parallel after S2.
 
 | Phase | Scope | Exit test | Est. |
