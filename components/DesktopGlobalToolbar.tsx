@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useGlobalPlayerState } from '../contexts/GlobalPlayerContext';
 import { TopBarTicker, useTopBarSignals, glowStyle, type TopBarNotice } from './TopBarTicker';
-import { isWindowsApp, startWindowDrag, minimizeWindow, maximizeWindow, closeWindow, requestWindowState } from '../services/windowsBridgeService';
+import { isWindowsApp, startWindowDrag, minimizeWindow, maximizeWindow, closeWindow, requestWindowState, setWebWindowControls } from '../services/windowsBridgeService';
 
 export interface DesktopGlobalToolbarProps {
   view: string;
@@ -103,6 +103,13 @@ export const DesktopGlobalToolbar: React.FC<DesktopGlobalToolbarProps> = ({
     root.classList.add('pj-has-toolbar');
     return () => root.classList.remove('pj-has-toolbar');
   }, []);
+
+  // This toolbar draws the window buttons, so the Windows app hides its own (one set, never over the page).
+  useEffect(() => {
+    if (!isWindowsNative && !isWindowsApp()) return;
+    setWebWindowControls(true);
+    return () => setWebWindowControls(false);
+  }, [isWindowsNative]);
 
   useEffect(() => {
     if (!isWindowsNative && !isWindowsApp()) return;

@@ -89,13 +89,9 @@ public sealed partial class MainWindow : Window
         RestoreWindowBounds();
         _appWindow?.Show(true);
 
-        this.SizeChanged += (s, e) =>
-        {
-            if (_appWindow?.TitleBar != null)
-            {
-                _appWindow.TitleBar.SetDragRectangles(Array.Empty<Windows.Graphics.RectInt32>());
-            }
-        };
+        this.SizeChanged += (s, e) => ApplyWindowChrome();
+        // Until the web toolbar says it is up, show the system caption in its own strip (never over the page).
+        ApplyWindowChrome();
 
         _studioBridge = new PlajahStudioBridgeService(this);
         _studioBridge.HardwareJogReceived += (jog) =>
@@ -122,6 +118,8 @@ public sealed partial class MainWindow : Window
         {
             _appWindow.Changed += (_, e) =>
             {
+                // Leaving full screen hands us a fresh presenter: re-apply the caption choice to it.
+                if (e.DidPresenterChange) ApplyWindowChrome();
                 if (e.DidPresenterChange || e.DidVisibilityChange || e.DidSizeChange)
                 {
                     UpdatePowerMode();
@@ -141,6 +139,47 @@ public sealed partial class MainWindow : Window
     }
 
     private int _shuttingDown;
+
+    /// <summary>True while the web app's toolbar (with its own minimize / maximize / close) is on screen.</summary>
+    private bool _webHasWindowControls;
+
+    /// <summary>
+    /// One set of window buttons, never on top of the page. The window extends content into the title
+    /// bar, and Windows' caption buttons used to stay on as a transparent overlay — drawn over whatever
+    /// the page put in the top-right corner, next to the toolbar's own buttons. Now: while the web
+    /// toolbar is up the system title bar is hidden (resize border kept); otherwise (full-screen
+    /// experiences, narrow windows) the system buttons get their own draggable strip above the page.
+    /// </summary>
+    private void ApplyWindowChrome()
+    {
+        try
+        {
+            if (_appWindow == null) return;
+            bool fullScreen = _appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
+            bool systemCaption = !_webHasWindowControls && !fullScreen;
+            if (_appWindow.Presenter is OverlappedPresenter op) op.SetBorderAndTitleBar(true, systemCaption);
+            double scale = Content?.XamlRoot?.RasterizationScale ?? 1.0;
+            if (scale <= 0) scale = 1.0;
+            int capPx = _appWindow.TitleBar?.Height > 0 ? _appWindow.TitleBar.Height : (int)Math.Round(32 * scale);
+            double capDip = capPx / scale;
+            if (Web != null) Web.Margin = new Thickness(0, systemCaption ? capDip : 0, 0, 0);
+            if (_appWindow.TitleBar != null)
+            {
+                if (systemCaption)
+                {
+                    int right = Math.Max(0, _appWindow.TitleBar.RightInset);
+                    int width = Math.Max(0, _appWindow.Size.Width - right);
+                    _appWindow.TitleBar.SetDragRectangles(new[] { new Windows.Graphics.RectInt32(0, 0, width, capPx) });
+                }
+                else
+                {
+                    // No strip: the WebView receives every click (the toolbar drags via WINDOW_DRAG).
+                    _appWindow.TitleBar.SetDragRectangles(Array.Empty<Windows.Graphics.RectInt32>());
+                }
+            }
+        }
+        catch { /* chrome is cosmetic; never take the window down over it */ }
+    }
 
     /// <summary>
     /// Ends the process whatever happens. The watchdog starts FIRST, on its own thread: every cleanup
@@ -831,6 +870,11 @@ public sealed partial class MainWindow : Window
                 var hwnd = WindowNative.GetWindowHandle(this);
                 ReleaseCapture();
                 SendMessage(hwnd, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+            }
+            else if (type == "WINDOW_WEB_CONTROLS")
+            {
+                _webHasWindowControls = root.TryGetProperty("visible", out var vis) && vis.ValueKind == JsonValueKind.True;
+                ApplyWindowChrome();
             }
             else if (type == "WINDOW_MINIMIZE")
             {

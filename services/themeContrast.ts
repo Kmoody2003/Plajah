@@ -286,7 +286,8 @@ const ink = (dark: boolean, muted: boolean) =>
 const SURFACE_SELECTOR = 'div,section,aside,main,header,footer,nav,article,ul,form,table,dialog,[role="dialog"],[role="menu"],[role="listbox"],input,textarea,select';
 // .pj-dark-stage = a card with its own fixed dark artwork (rail ads, heroes); theme-system.css keeps its text
 // light in every theme, so the guard must neither frost its panels nor re-ink its text.
-const KEEP_DARK = '[data-keep-dark],.pj-keep-dark,.pj-dark-stage,.ev-leaf,#universal-background,video,canvas,iframe';
+// .pj-own-theme = a component that styles itself for every theme (Plajah Files' glass lists): no frosting, no re-inking.
+const KEEP_DARK = '[data-keep-dark],.pj-keep-dark,.pj-dark-stage,.pj-own-theme,.ev-leaf,#universal-background,video,canvas,iframe';
 const surfaceSig = new WeakMap<Element, string>();
 let surfaceList: HTMLElement[] = [];
 
@@ -299,6 +300,23 @@ function darkFill(cs: CSSStyleDeclaration): boolean {
   const gi = gradientInfo(cs.backgroundImage);
   if (gi && gi.avg.a >= 0.4 && gi.lum < 0.14 && gi.maxLum < 0.2) return true;
   return false;
+}
+
+/**
+ * A freshly tagged panel with a CSS `transition` (Tailwind's `transition` class covers background)
+ * would still report its OLD dark colour to getComputedStyle for the next ~150 ms. The text pass runs
+ * right after tagging, judged every label on that panel against "dark", inked them white and cached
+ * the fix — then the panel finished fading to light glass: white text on white (Files' FTP/NAS lists,
+ * which re-render as the listing arrives). Jump the panel's colour transitions to their end so the
+ * text pass sees the surface as it will actually look.
+ */
+function settleSurface(el: HTMLElement) {
+  if (typeof el.getAnimations !== 'function') return;
+  void getComputedStyle(el).backgroundColor; // start any transition now so it can be finished
+  for (const a of el.getAnimations()) {
+    const prop = (a as any).transitionProperty as string | undefined;
+    if (prop && /background|color|border/.test(prop)) { try { a.finish(); } catch { /* infinite / detached */ } }
+  }
 }
 
 export function unadaptSurfaces() {
@@ -340,6 +358,7 @@ export function adaptSurfaces(): number {
       }
     }
     el.setAttribute('data-pj-surface', '1');
+    settleSurface(el);
     surfaceSig.set(el, sig);
     surfaceList.push(el);
     n++;
@@ -382,7 +401,7 @@ export function runContrastGuard(root: ParentNode = document.body): number {
     seen.add(el);
     visited++;
     // Dark stages own their (light) text colours — see KEEP_DARK.
-    if (el.closest('.pj-dark-stage')) { if (el.hasAttribute('data-pj-contrast')) unfix(el); continue; }
+    if (el.closest('.pj-dark-stage,.pj-own-theme')) { if (el.hasAttribute('data-pj-contrast')) unfix(el); continue; }
     const cls = typeof el.className === 'string' ? el.className : '';
     // Already corrected for exactly this state — leave it alone (this is what stops the flicker).
     // React rewriting an inline `color` (a menu opening, a tab selecting) silently drops our

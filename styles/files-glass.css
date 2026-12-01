@@ -1,0 +1,86 @@
+/* Plajah Files — frosted glass file lists (single pane, Dual Pane, FTP/SFTP/WebDAV/NAS).
+   The lists style themselves for every theme (.pj-own-theme), so the light-theme contrast guard
+   in services/themeContrast.ts neither frosts nor re-inks them — that guard once left FTP/NAS
+   names white on white. Rows: hover = brand-gradient name text, selected = brand-gradient glass
+   with white text. */
+
+.pj-files-glass {
+  background: linear-gradient(180deg, rgba(28, 22, 44, 0.55), rgba(12, 10, 20, 0.62));
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.9);
+}
+.pj-files-glass thead,
+.pj-files-glass .pj-files-head {
+  background: rgba(16, 12, 26, 0.72) !important;
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.pj-file-row { transition: background-color 120ms ease, box-shadow 120ms ease; }
+.pj-file-row td:first-child { border-top-left-radius: 10px; border-bottom-left-radius: 10px; }
+.pj-file-row td:last-child { border-top-right-radius: 10px; border-bottom-right-radius: 10px; }
+.pj-file-row:hover { background: rgba(255, 255, 255, 0.05); }
+
+/* Hover: the name picks up the brand gradient (light ends so it reads on dark glass). */
+.pj-file-row:hover .pj-file-name:not(input) {
+  background: linear-gradient(90deg, var(--pj-lilac, #D0BCFF) 0%, #FF7AB6 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Selected: brand-gradient glass, white text. Specific enough to beat theme class remaps. */
+html body .pj-files-glass .pj-file-row[data-selected="1"] {
+  background: linear-gradient(90deg, rgba(107, 0, 153, 0.55) 0%, rgba(212, 0, 85, 0.42) 100%);
+  box-shadow: inset 3px 0 0 #FF4D9A, inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+html body .pj-files-glass .pj-file-row[data-selected="1"] :is(span, div, td) { color: #fff !important; }
+html body .pj-files-glass .pj-file-row[data-selected="1"] .pj-file-meta { color: rgba(255, 255, 255, 0.72) !important; }
+html body .pj-files-glass .pj-file-row[data-selected="1"] .pj-file-name:not(input) {
+  background: none; -webkit-background-clip: border-box; background-clip: border-box;
+  color: #fff !important;
+}
+/* Inactive pane keeps the selection, quieter. */
+html body .pj-files-glass[data-active="0"] .pj-file-row[data-selected="1"] {
+  background: linear-gradient(90deg, rgba(107, 0, 153, 0.28) 0%, rgba(212, 0, 85, 0.2) 100%);
+  box-shadow: inset 3px 0 0 rgba(255, 77, 154, 0.5);
+}
+/* Drop target folder. */
+html body .pj-files-glass .pj-file-row[data-drop="1"] {
+  background: linear-gradient(90deg, rgba(107, 0, 153, 0.4), rgba(255, 140, 0, 0.3));
+  box-shadow: inset 0 0 0 1px rgba(255, 180, 90, 0.75);
+}
+
+.pj-file-name { cursor: default; }
+.pj-file-rename {
+  min-width: 0; flex: 1; padding: 1px 6px; border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55); color: #fff;
+  border: 1px solid transparent;
+  border-image: linear-gradient(90deg, #6B0099, #D40055) 1;
+  outline: none; font: inherit;
+}
+
+/* ── Light themes: frosted white glass, dark ink, the gradient goes into the text. ── */
+html body:is(.theme-light, .theme-pastel) .pj-files-glass {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(246, 244, 252, 0.6));
+  border-color: rgba(15, 23, 42, 0.1);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  color: #0f172a;
+}
+html body:is(.theme-light, .theme-pastel) .pj-files-glass thead,
+html body:is(.theme-light, .theme-pastel) .pj-files-glass .pj-files-head {
+  background: rgba(255, 255, 255, 0.82) !important;
+  color: rgba(15, 23, 42, 0.55);
+}
+html body:is(.theme-light, .theme-pastel) .pj-files-glass :is(td, span, div, th) { color: #0f172a; }
+html body:is(.theme-light, .theme-pastel) .pj-files-glass .pj-file-meta { color: rgba(15, 23, 42, 0.55) !important; }
+html body:is(.theme-light, .theme-pastel) .pj-files-glass .pj-file-row:hover { background: rgba(107, 0, 153, 0.06); }
+html body:is(.theme-light, .theme-pastel) .pj-files-glass .pj-file-row:hover .pj-file-name:not(input) {
+  background: linear-gradient(90deg, #6B0099 0%, #D40055 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent !important;
+}
+html body:is(.theme-light, .theme-pastel) .pj-file-rename { background: #fff; color: #0f172a; }

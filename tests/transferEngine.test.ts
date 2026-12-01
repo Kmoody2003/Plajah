@@ -179,6 +179,24 @@ describe('runTransfer', () => {
     }
   });
 
+  test('resume: finished files are skipped, a broken partial is sent again, missing ones are sent', async () => {
+    const disk = new Map<string, string>();
+    const src = new MemFs({ '/show/done.mpg': 'DONEDONE', '/show/partial.mpg': 'PARTIAL!', '/show/todo.mpg': 'TODO' });
+    // A dropped connection left one file complete, one cut short, one never started.
+    const dst = new MemFs({ '/t/show/done.mpg': 'DONEDONE', '/t/show/partial.mpg': 'PAR' });
+    const calls: string[] = [];
+    const r = await runTransfer(serverAdapter(src, 'a', disk), serverAdapter(dst, 'b', disk, calls), [src.entry('/show', 'connector')], '/t', {
+      mode: 'copy', conflict: 'resume', getTempDir: async () => 'C:\\stage',
+    });
+    assert.equal(r.failed.length, 0);
+    assert.equal(r.skipped, 1, 'the complete file is not sent again');
+    assert.equal(r.filesDone, 2);
+    assert.equal(dst.read('/t/show/partial.mpg'), 'PARTIAL!');
+    assert.equal(dst.read('/t/show/todo.mpg'), 'TODO');
+    assert.equal(dst.nodes.has('/t/show/partial (2).mpg'), false, 'no duplicate copies');
+    assert.ok(!calls.some(c => c.includes('done.mpg')), 'done.mpg untouched');
+  });
+
   test('a folder dropped onto a same-named folder merges', async () => {
     const disk = new Map<string, string>();
     const src = new MemFs({ '/Photos/new.jpg': 'N' });

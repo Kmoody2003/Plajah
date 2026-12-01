@@ -16,6 +16,8 @@
 @import "./styles/plajah-ds.css";
 /* Ora — personal productivity & wellbeing. Consumes DS tokens, defines no colours. */
 @import "./styles/ora.css";
+/* Plajah Files — frosted glass file lists (own light/dark styling, skipped by the contrast guard). */
+@import "./styles/files-glass.css";
 
 @import "./styles/melos.css";
 

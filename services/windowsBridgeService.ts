@@ -41,6 +41,15 @@ export function startWindowDrag(): void {
   postToNative({ type: 'WINDOW_DRAG' });
 }
 
+/**
+ * Tell the Windows app whether the web toolbar's own minimize / maximize / close buttons are showing.
+ * While they are, the app hides Windows' caption buttons (they used to float over the page); when they
+ * aren't, the app gives the system buttons their own strip above the page.
+ */
+export function setWebWindowControls(visible: boolean): void {
+  postToNative({ type: 'WINDOW_WEB_CONTROLS', visible });
+}
+
 /** Minimize native window */
 export function minimizeWindow(): void {
   postToNative({ type: 'WINDOW_MINIMIZE' });

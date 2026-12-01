@@ -791,25 +791,64 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
   };
 
   const handleCommitRename = async () => {
-    if (!renameTarget || !renameDraft.trim()) {
-      setRenameTarget(null);
-      return;
+    const target = renameTarget;
+    const next = renameDraft.trim();
+    setRenameTarget(null); // first, so the input's blur after Enter doesn't rename twice
+    if (!target || !next || next === target.name) return;
+    if (/[\\/:*?"<>|]/.test(next)) { flash('A name can’t contain \\ / : * ? " < > |'); return; }
+    if (!target.isDirectory) {
+      const ext = (n: string) => { const d = n.lastIndexOf('.'); return d > 0 ? n.slice(d).toLowerCase() : ''; };
+      const before = ext(target.name), after = ext(next);
+      if (before !== after && !window.confirm(`Change the extension from “${before || 'none'}” to “${after || 'none'}”?\nThe file may not open the same way.`)) return;
     }
-    if (active.kind === 'local') {
-      if (isWindowsApp()) await renameWindowsEntry(renameTarget.path, renameDraft.trim());
-      else if (isAndroidFilesAvailable()) await renameAndroidEntry(renameTarget.path, renameDraft.trim());
-      refreshCurrentDir();
-    } else if (active.kind === 'connector' && isWindowsApp()) {
-      const secret = await resolveConnectorSecret(active.location.id);
-      await invokeWindowsConnectorOp(active.location, 'rename', {
-        remotePath: renameTarget.path,
-        newName: renameDraft.trim(),
-        secret,
-      });
-      refreshCurrentDir();
+    try {
+      if (active.kind === 'local') {
+        if (isWindowsApp()) await renameWindowsEntry(target.path, next);
+        else if (isAndroidFilesAvailable()) await renameAndroidEntry(target.path, next);
+      } else if (active.kind === 'connector' && isWindowsApp()) {
+        const secret = await resolveConnectorSecret(active.location.id);
+        await invokeWindowsConnectorOp(active.location, 'rename', { remotePath: target.path, newName: next, secret });
+      } else if (currentSource) {
+        await createAdapter(currentSource, { driveApi }).rename(target, next);
+      }
+    } catch (err: any) {
+      flash(err?.message || `Could not rename ${target.name}`);
     }
-    setRenameTarget(null);
+    refreshCurrentDir();
   };
+
+  // Explorer's slow second click on the name of the only selected item = rename (a double-click still opens).
+  const slowRenameTimer = useRef<number | undefined>(undefined);
+  const cancelSlowRename = () => { window.clearTimeout(slowRenameTimer.current); slowRenameTimer.current = undefined; };
+  useEffect(() => cancelSlowRename, []);
+  const onNameClick = (entry: UnifiedEntry, ev: React.MouseEvent) => {
+    const wasOnly = selectedIds.size === 1 && selectedIds.has(entry.id);
+    if (!wasOnly || ev.shiftKey || ev.ctrlKey || ev.metaKey) return;
+    cancelSlowRename();
+    slowRenameTimer.current = window.setTimeout(() => { setRenameTarget(entry); setRenameDraft(entry.name); }, 520);
+  };
+  const renderRenameInput = (entry: UnifiedEntry) => (
+    <input
+      autoFocus
+      value={renameDraft}
+      onChange={ev => setRenameDraft(ev.target.value)}
+      onKeyDown={ev => {
+        ev.stopPropagation();
+        if (ev.key === 'Enter') void handleCommitRename();
+        else if (ev.key === 'Escape') setRenameTarget(null);
+      }}
+      onBlur={() => void handleCommitRename()}
+      onClick={ev => ev.stopPropagation()}
+      onDoubleClick={ev => ev.stopPropagation()}
+      onFocus={ev => {
+        const dot = entry.name.lastIndexOf('.');
+        ev.currentTarget.setSelectionRange(0, !entry.isDirectory && dot > 0 ? dot : entry.name.length);
+      }}
+      spellCheck={false}
+      aria-label={`Rename ${entry.name}`}
+      className="pj-file-rename pj-file-name"
+    />
+  );
 
   const handleDeleteSelected = async () => {
     const targets = selectedEntries.map(e => e.path);
@@ -1667,25 +1706,6 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                 </div>
               </div>
 
-              {/* Rename Inline Bar */}
-              {renameTarget && (
-                <div className="px-3 py-2 bg-amber-500/15 border-b border-amber-500/30 flex items-center gap-2 text-xs">
-                  <span>Rename <strong>{renameTarget.name}</strong> to:</span>
-                  <input
-                    autoFocus
-                    value={renameDraft}
-                    onChange={e => setRenameDraft(e.target.value)}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter') handleCommitRename();
-                      else if (e.key === 'Escape') setRenameTarget(null);
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-black/60 border border-white/20 text-white"
-                  />
-                  <button onClick={handleCommitRename} className="px-3 py-1 rounded-lg bg-amber-500 text-black font-bold cursor-pointer">Save</button>
-                  <button onClick={() => setRenameTarget(null)} className="px-2 py-1 rounded-lg bg-white/10 cursor-pointer">Cancel</button>
-                </div>
-              )}
-
               {/* Android Storage Permission Prompt */}
               {androidNeedsPerm && active.kind === 'local' && (
                 <div className="m-3 p-3.5 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-between gap-3 text-xs">
@@ -1739,7 +1759,8 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                 onDragOver={ev => allowDrop(ev, 'list', currentSource)}
                 onDragLeave={ev => { if (!ev.currentTarget.contains(ev.relatedTarget as Node)) setDropTarget(null); }}
                 onDrop={ev => { if (currentSource) void dropInto(ev, currentSource, sourceDir(currentSource)); }}
-                className={`flex-1 min-h-0 overflow-y-auto p-2.5 ${dropTarget === 'list' ? 'ring-2 ring-inset ring-amber-400/60 bg-amber-500/[0.04]' : ''}`}
+                data-active="1"
+                className={`pj-own-theme pj-files-glass flex-1 min-h-0 overflow-y-auto p-2.5 m-2 mt-1.5 rounded-2xl ${dropTarget === 'list' ? 'ring-2 ring-inset ring-fuchsia-400/60' : ''}`}
               >
                 {visibleEntries.length === 0 && !loading ? (
                   <div className="h-48 flex flex-col items-center justify-center text-white/40 text-xs">
@@ -1771,11 +1792,10 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                             setSelectedIds(new Set([entry.id]));
                             if (!entry.isDirectory && !songsGoToPlayer(entry)) setPreviewItem(toStageMediaItem(entry));
                           }}
-                          onDoubleClick={() => handleOpenEntry(entry)}
-                          className={`group rounded-2xl p-2.5 border transition cursor-pointer flex flex-col gap-2 ${
-                            dropTarget === `row:${entry.id}` ? 'bg-amber-500/25 border-amber-300'
-                              : sel ? 'bg-amber-500/18 border-amber-400/60' : 'bg-white/[0.03] border-white/8 hover:bg-white/[0.07]'
-                          }`}
+                          onDoubleClick={() => { cancelSlowRename(); handleOpenEntry(entry); }}
+                          data-selected={sel ? '1' : undefined}
+                          data-drop={dropTarget === `row:${entry.id}` ? '1' : undefined}
+                          className="pj-file-row group rounded-2xl p-2.5 border border-white/8 cursor-pointer flex flex-col gap-2"
                         >
                           <div className="aspect-[4/3] rounded-xl bg-black/45 flex items-center justify-center overflow-hidden relative">
                             {entry.isDirectory ? (
@@ -1791,10 +1811,12 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                             )}
                           </div>
                           <div className="min-w-0">
-                            <div className="text-xs font-medium truncate">{entry.name}</div>
+                            {renameTarget?.id === entry.id ? renderRenameInput(entry) : (
+                              <div className="pj-file-name text-xs font-medium truncate" title="Click again to rename" onClick={ev => onNameClick(entry, ev)}>{entry.name}</div>
+                            )}
                             <div className="mt-1 flex items-center justify-between gap-1">
                               {renderKindBadge(entry)}
-                              <span className="text-[10px] text-white/45 font-mono">
+                              <span className="pj-file-meta text-[10px] text-white/45 font-mono">
                                 {entry.isDirectory ? '—' : formatBytes(entry.size)}
                               </span>
                             </div>
@@ -1805,7 +1827,7 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                   </div>
                 ) : (
                   <table className="w-full text-left text-xs border-collapse">
-                    <thead className="sticky top-0 bg-[#0d1018] text-[10px] uppercase tracking-wider text-white/45 border-b border-white/10">
+                    <thead className="sticky top-0 z-10 text-[10px] uppercase tracking-wider border-b border-white/10">
                       <tr>
                         <th className="py-2 pl-2 w-7">
                           <button
@@ -1848,7 +1870,7 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                         </th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-white/[0.04]">
+                    <tbody>
                       {visibleEntries.map(entry => {
                         const sel = selectedIds.has(entry.id);
                         const isRowHovered = hoveredEntryState?.entry.id === entry.id;
@@ -1874,11 +1896,10 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                               setSelectedIds(new Set([entry.id]));
                               if (!entry.isDirectory && !songsGoToPlayer(entry)) setPreviewItem(toStageMediaItem(entry));
                             }}
-                            onDoubleClick={() => handleOpenEntry(entry)}
-                            className={`cursor-pointer transition ${
-                              dropTarget === `row:${entry.id}` ? 'bg-amber-500/25 outline outline-1 outline-amber-400/70 text-white'
-                                : sel ? 'bg-amber-500/15 text-white' : 'hover:bg-white/[0.04] text-white/85'
-                            }`}
+                            onDoubleClick={() => { cancelSlowRename(); handleOpenEntry(entry); }}
+                            data-selected={sel ? '1' : undefined}
+                            data-drop={dropTarget === `row:${entry.id}` ? '1' : undefined}
+                            className="pj-file-row cursor-pointer"
                           >
                             <td
                               className="py-2 pl-2"
@@ -1909,16 +1930,18 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                                     iconFallback={rowIconFallback}
                                   />
                                 )}
-                                <span className="truncate font-medium">{entry.name}</span>
+                                {renameTarget?.id === entry.id ? renderRenameInput(entry) : (
+                                  <span className="pj-file-name truncate font-medium" title="Click again to rename" onClick={ev => onNameClick(entry, ev)}>{entry.name}</span>
+                                )}
                               </div>
                             </td>
-                            <td className="py-2 px-2 text-white/50 font-mono text-[11px] hidden sm:table-cell">
+                            <td className="pj-file-meta py-2 px-2 text-white/50 font-mono text-[11px] hidden sm:table-cell">
                               {entry.lastModified ? new Date(entry.lastModified).toLocaleDateString() : '—'}
                             </td>
                             <td className="py-2 px-2">
                               {renderKindBadge(entry)}
                             </td>
-                            <td className="py-2 pr-3 text-right font-mono text-white/60 text-[11px]">
+                            <td className="pj-file-meta py-2 pr-3 text-right font-mono text-white/60 text-[11px]">
                               {entry.isDirectory ? '—' : formatBytes(entry.size)}
                             </td>
                           </tr>

@@ -14,6 +14,7 @@ import {
   ArrowRight,
   ArrowUp,
   CheckCircle2,
+  Download,
   ChevronDown,
   Cloud,
   Copy,
@@ -27,9 +28,11 @@ import {
   Music,
   Pencil,
   RefreshCw,
+  RotateCw,
   Scissors,
   Server,
   Trash2,
+  Upload,
   X,
   XCircle,
 } from 'lucide-react';
@@ -80,13 +83,26 @@ interface PaneState {
   sortAsc: boolean;
 }
 
+/** What to send where — kept so a broken transfer can be resumed (also after the app restarts). */
+interface TransferSpec {
+  src: PaneSource;
+  entries: UnifiedEntry[];
+  dst: PaneSource;
+  dstDir: string;
+  mode: TransferMode;
+}
+
 interface TransferJob {
   id: string;
   mode: TransferMode;
   label: string;
   from: string;
   to: string;
-  state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+  /** 'interrupted' = the app closed or the connection dropped mid-way; Resume picks it up. */
+  state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted';
+  spec?: TransferSpec;
+  /** Automatic reconnect attempts made so far. */
+  attempt?: number;
   progress?: TransferProgress;
   /** Smoothed bytes per second and when the job started running. */
   rate?: number;
@@ -105,6 +121,25 @@ function formatEta(sec: number): string {
   if (sec < 60) return `${Math.max(1, Math.round(sec))}s`;
   if (sec < 3600) return `${Math.floor(sec / 60)}m ${Math.round(sec % 60)}s`;
   return `${Math.floor(sec / 3600)}h ${Math.round((sec % 3600) / 60)}m`;
+}
+
+const UNFINISHED_KEY = 'plajah:files-unfinished-transfers';
+type SavedJob = { id: string; label: string; from: string; to: string; spec: TransferSpec };
+function loadUnfinished(): SavedJob[] {
+  try { const v = JSON.parse(localStorage.getItem(UNFINISHED_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+function saveUnfinished(list: SavedJob[]) {
+  try { if (list.length) localStorage.setItem(UNFINISHED_KEY, JSON.stringify(list.slice(-20))); else localStorage.removeItem(UNFINISHED_KEY); } catch { /* quota */ }
+}
+/** Errors that mean the link dropped (worth reconnecting and resuming), not "this file is bad". */
+export function isConnectionError(msg: string | undefined): boolean {
+  return !!msg && /timed? ?out|timeout|connection|socket|reset|closed|network|ECONN|EPIPE|refused|unreachable|abort|broken pipe|\b42[156]\b|transport|disconnect/i.test(msg);
+}
+/** "Clip.final.mp4" → [0, 10]: the part Explorer pre-selects when renaming (name, not extension). */
+export function stemRange(name: string, isDirectory: boolean): [number, number] {
+  if (isDirectory) return [0, name.length];
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? [0, dot] : [0, name.length];
 }
 
 const jobId = () => `t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -177,7 +212,11 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
     try { return (localStorage.getItem('plajah:files-conflict') as ConflictPolicy) || 'keepBoth'; } catch { return 'keepBoth'; }
   });
   useEffect(() => { try { localStorage.setItem('plajah:files-conflict', conflict); } catch { /* ignore */ } }, [conflict]);
-  const [jobs, setJobs] = useState<TransferJob[]>([]);
+  const [jobs, setJobs] = useState<TransferJob[]>(() => loadUnfinished().map(sj => ({
+    id: sj.id, mode: sj.spec.mode, label: sj.label, from: sj.from, to: sj.to, spec: sj.spec,
+    state: 'interrupted' as const, error: 'Stopped before it finished (the app closed or the connection dropped).',
+    run: async () => { throw new Error('Press Resume to continue this transfer.'); },
+  })));
   const [renaming, setRenaming] = useState<{ pane: PaneId; id: string; draft: string } | null>(null);
   const [dropHint, setDropHint] = useState<{ pane: PaneId; folderId?: string; move: boolean } | null>(null);
 
@@ -215,7 +254,17 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
     const seq = ++loadSeq.current[id];
     patchPane(id, { loading: true, error: null });
     try {
-      const entries = await adapterFor(src).list(sourceDir(src));
+      let entries: UnifiedEntry[];
+      try {
+        entries = await adapterFor(src).list(sourceDir(src));
+      } catch (err: any) {
+        // A dropped server link: reconnect once with a fresh adapter before showing an error.
+        if (src.kind !== 'connector' || !isConnectionError(err?.message)) throw err;
+        adapters.current.delete(sourceKey(src));
+        await new Promise(r => setTimeout(r, 1200));
+        if (seq !== loadSeq.current[id]) return;
+        entries = await adapterFor(src).list(sourceDir(src));
+      }
       if (seq !== loadSeq.current[id]) return;
       patchPane(id, p => ({ entries, loading: false, selected: new Set([...p.selected].filter(x => entries.some(e => e.id === x))) }));
     } catch (err: any) {
@@ -340,6 +389,14 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
     setJobs(j => [...j, { ...job, id: jobId(), state: 'queued' }]);
   }, []);
 
+  /** The job body for a spec. Adapters are looked up when it RUNS, so a resume gets a fresh connection. */
+  const makeRun = useCallback((spec: TransferSpec, policy: ConflictPolicy): TransferJob['run'] =>
+    (isCancelled, onProgress) => runTransfer(adapterFor(spec.src), adapterFor(spec.dst), spec.entries, spec.dstDir, {
+      mode: spec.mode, conflict: policy, onProgress, isCancelled, getTempDir: transferTempDir,
+      // Several files in flight: many small files over FTP or to Drive finish far sooner.
+      parallelFiles: 4,
+    }), [adapterFor]);
+
   const transfer = useCallback((
     src: PaneSource, entries: UnifiedEntry[], dst: PaneSource, dstDir: string, mode: TransferMode,
   ) => {
@@ -352,18 +409,29 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
     }
     if (srcA.placeId === dstA.placeId && sourceDir(src) === dstDir && mode === 'move') return; // dropped where it was
     const what = entries.length === 1 ? entries[0].name : `${entries.length} items`;
-    enqueue({
-      mode,
-      label: what,
-      from: sourceLabel(src),
-      to: sourceLabel(dst),
-      run: (isCancelled, onProgress) => runTransfer(srcA, dstA, entries, dstDir, {
-        mode, conflict, onProgress, isCancelled, getTempDir: transferTempDir,
-        // Several files in flight: many small files over FTP or to Drive finish far sooner.
-        parallelFiles: 4,
-      }),
-    });
-  }, [adapterFor, conflict, enqueue, flash]);
+    const spec: TransferSpec = { src, entries, dst, dstDir, mode };
+    enqueue({ mode, label: what, from: sourceLabel(src), to: sourceLabel(dst), spec, attempt: 0, run: makeRun(spec, conflict) });
+  }, [adapterFor, conflict, enqueue, flash, makeRun]);
+
+  /** Pick a broken / stopped transfer back up: files already across are skipped, partial ones re-sent. */
+  const resumeJob = useCallback((id: string, auto = false) => {
+    setJobs(js => js.map(j => {
+      if (j.id !== id || !j.spec) return j;
+      cancelled.current.delete(id);
+      // Fresh connections for both ends — the old ones may be dead.
+      adapters.current.delete(sourceKey(j.spec.src));
+      adapters.current.delete(sourceKey(j.spec.dst));
+      return { ...j, state: 'queued', error: undefined, progress: undefined, rate: undefined, attempt: auto ? (j.attempt || 0) + 1 : 0, run: makeRun(j.spec, 'resume') };
+    }));
+  }, [makeRun]);
+
+  // Unfinished transfers survive a restart (or a crash) so they can be resumed.
+  useEffect(() => {
+    saveUnfinished(jobs
+      .filter(j => j.spec && (j.state === 'queued' || j.state === 'running' || j.state === 'interrupted'))
+      .filter(j => j.spec!.entries.length <= 500)
+      .map(j => ({ id: j.id, label: j.label, from: j.from, to: j.to, spec: j.spec! })));
+  }, [jobs]);
 
   // One transfer at a time, in order: servers and Drive both prefer that, and the progress bar stays honest.
   const runningRef = useRef(false);
@@ -389,11 +457,21 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
       }
       setJobs(js => js.map(j => (j.id === live.id ? { ...j, progress: p, rate } : j)));
     };
+    const MAX_AUTO = 3;
+    const autoRetry = (why: string | undefined) => {
+      if (!live.spec || !isConnectionError(why) || (live.attempt || 0) >= MAX_AUTO || cancelled.current.has(live.id)) return false;
+      const n = (live.attempt || 0) + 1;
+      setJobs(js => js.map(j => (j.id === live.id ? { ...j, state: 'interrupted', error: `Connection dropped — reconnecting (try ${n} of ${MAX_AUTO})…` } : j)));
+      window.setTimeout(() => resumeJob(live.id, true), 1500 * n);
+      return true;
+    };
     void live.run(() => cancelled.current.has(live.id), onProgress)
       .then(r => {
         const failed = r.failed.length > 0 && r.filesDone === 0;
+        const brokenErr = r.cancelled ? undefined : r.failed.find(f => isConnectionError(f.error))?.error;
+        if (brokenErr && autoRetry(brokenErr)) return;
         setJobs(js => js.map(j => (j.id === live.id
-          ? { ...j, progress: r, state: r.cancelled ? 'cancelled' : failed ? 'failed' : 'done', error: r.failed[0] ? `${r.failed[0].name}: ${r.failed[0].error}` : undefined }
+          ? { ...j, progress: r, state: r.cancelled ? 'cancelled' : brokenErr && live.spec ? 'interrupted' : failed ? 'failed' : 'done', error: r.failed[0] ? `${r.failed[0].name}: ${r.failed[0].error}` : undefined }
           : j)));
         const verb = live.mode === 'move' ? 'Moved' : 'Copied';
         flash(r.cancelled ? `Stopped — ${r.filesDone} of ${r.filesTotal} file(s) done`
@@ -401,7 +479,9 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
           : `${verb} ${live.label} to ${live.to}${r.skipped ? ` (${r.skipped} skipped)` : ''}`);
       })
       .catch((err: any) => {
-        setJobs(js => js.map(j => (j.id === live.id ? { ...j, state: 'failed', error: err?.message || String(err) } : j)));
+        if (autoRetry(err?.message)) return;
+        const msg = err?.message || String(err);
+        setJobs(js => js.map(j => (j.id === live.id ? { ...j, state: live.spec && isConnectionError(msg) ? 'interrupted' : 'failed', error: msg } : j)));
         flash(err?.message || 'Transfer failed');
       })
       .finally(() => {
@@ -452,6 +532,15 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
     void refresh(id);
   };
 
+  const slowRenameTimer = useRef<number | undefined>(undefined);
+  const cancelSlowRename = () => { window.clearTimeout(slowRenameTimer.current); slowRenameTimer.current = undefined; };
+  const armSlowRename = (pane: PaneId, e: UnifiedEntry) => {
+    cancelSlowRename();
+    // Longer than a double-click, so double-click still opens.
+    slowRenameTimer.current = window.setTimeout(() => setRenaming({ pane, id: e.id, draft: e.name }), 520);
+  };
+  useEffect(() => cancelSlowRename, []);
+
   const commitRename = async () => {
     if (!renaming) return;
     const { pane, id, draft } = renaming;
@@ -459,6 +548,12 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
     const s = panes[pane].source;
     const e = panes[pane].entries.find(x => x.id === id);
     if (!s || !e || !draft.trim() || draft.trim() === e.name) return;
+    if (/[\\/:*?"<>|]/.test(draft.trim())) { flash('A name can’t contain \\ / : * ? " < > |'); return; }
+    if (!e.isDirectory) {
+      const ext = (n: string) => { const d = n.lastIndexOf('.'); return d > 0 ? n.slice(d).toLowerCase() : ''; };
+      const before = ext(e.name), after = ext(draft.trim());
+      if (before !== after && !window.confirm(`Change the extension from “${before || 'none'}” to “${after || 'none'}”?\nThe file may not open the same way.`)) return;
+    }
     try {
       await adapterFor(s).rename(e, draft.trim());
       void refresh(pane);
@@ -590,8 +685,9 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
         tabIndex={0}
         onFocus={() => setActivePane(id)}
         onKeyDown={ev => onPaneKey(id, ev)}
-        className={`flex-1 min-w-0 min-h-0 flex flex-col rounded-xl border outline-none transition ${
-          isActive ? 'border-amber-400/40 bg-[#0c0e15]' : 'border-white/10 bg-[#0a0b11]'
+        data-active={isActive ? '1' : '0'}
+        className={`pj-own-theme pj-files-glass flex-1 min-w-0 min-h-0 flex flex-col rounded-2xl outline-none ${
+          isActive ? 'ring-1 ring-fuchsia-400/40' : ''
         }`}
       >
         {/* Place picker + path */}
@@ -680,7 +776,7 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
             </div>
           )}
           <table className="w-full text-xs border-collapse">
-            <thead className="sticky top-0 z-10 bg-[#0d1018] text-[10px] uppercase tracking-wider text-white/45">
+            <thead className="sticky top-0 z-10 text-[10px] uppercase tracking-wider">
               <tr>
                 {(['name', 'modified', 'size'] as const).map(col => (
                   <th
@@ -714,11 +810,10 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
                     onDragOver={e.isDirectory ? ev => onDragOver(id, ev, e) : undefined}
                     onDrop={e.isDirectory ? ev => onDrop(id, ev, e) : undefined}
                     onClick={ev => clickRow(id, e, ev)}
-                    onDoubleClick={() => (e.isDirectory ? openFolder(id, e) : void preview(id, e, true))}
-                    className={`cursor-default select-none ${
-                      folderHint ? 'bg-amber-500/25 outline outline-1 outline-amber-400/70'
-                        : sel ? (isActive ? 'bg-amber-500/20' : 'bg-white/10') : 'hover:bg-white/[0.04]'
-                    }`}
+                    onDoubleClick={() => { cancelSlowRename(); if (e.isDirectory) openFolder(id, e); else void preview(id, e, true); }}
+                    data-selected={sel ? '1' : undefined}
+                    data-drop={folderHint ? '1' : undefined}
+                    className="pj-file-row cursor-default select-none"
                   >
                     <td className="py-1 px-2">
                       <div className="flex items-center gap-2 min-w-0">
@@ -735,17 +830,31 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
                             }}
                             onBlur={() => void commitRename()}
                             onClick={ev => ev.stopPropagation()}
-                            className="flex-1 min-w-0 px-1.5 py-0.5 rounded bg-black/70 border border-amber-400/60 text-white"
+                            onDoubleClick={ev => ev.stopPropagation()}
+                            // Like Explorer: the name is selected, the extension is not (it can still be edited).
+                            onFocus={ev => { const [a, b] = stemRange(e.name, e.isDirectory); ev.currentTarget.setSelectionRange(a, b); }}
+                            spellCheck={false}
+                            aria-label={`Rename ${e.name}`}
+                            className="pj-file-rename pj-file-name"
                           />
                         ) : (
-                          <span className="truncate">{e.name}</span>
+                          <span
+                            className="pj-file-name truncate"
+                            title="Click again to rename"
+                            onClick={ev => {
+                              // Explorer's slow second click: clicking the name of the item that is already the only
+                              // selection (in the focused pane) starts a rename, unless a double-click follows.
+                              const wasOnly = isActive && p.selected.size === 1 && p.selected.has(e.id);
+                              if (wasOnly && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey) armSlowRename(id, e);
+                            }}
+                          >{e.name}</span>
                         )}
                       </div>
                     </td>
-                    <td className="py-1 px-2 text-white/45 font-mono text-[10px] hidden xl:table-cell whitespace-nowrap">
+                    <td className="pj-file-meta py-1 px-2 text-white/45 font-mono text-[10px] hidden xl:table-cell whitespace-nowrap">
                       {e.lastModified ? new Date(e.lastModified).toLocaleDateString() : ''}
                     </td>
-                    <td className="py-1 px-2 text-right text-white/55 font-mono text-[10px] whitespace-nowrap">
+                    <td className="pj-file-meta py-1 px-2 text-right text-white/55 font-mono text-[10px] whitespace-nowrap">
                       {e.isDirectory ? '' : formatBytes(e.size)}
                     </td>
                   </tr>
@@ -779,6 +888,12 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
   const activeJobs = jobs.filter(j => j.state === 'queued' || j.state === 'running');
   const sel = selectedOf(activePane);
   const dir = activePane === 'L' ? '→' : '←';
+  // What the transfer button does, in plain words: up to a server / Drive, down to this PC, or across.
+  const fromS = panes[activePane].source;
+  const toS = panes[other(activePane)].source;
+  const xferVerb = fromS?.kind === 'local' && toS && toS.kind !== 'local' ? 'Upload'
+    : fromS && fromS.kind !== 'local' && toS?.kind === 'local' ? 'Download' : 'Transfer';
+  const XferIcon = xferVerb === 'Upload' ? Upload : xferVerb === 'Download' ? Download : Copy;
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -788,9 +903,9 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
           onClick={() => sendSelection(activePane, 'copy')}
           disabled={!sel.length}
           className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 disabled:opacity-35 flex items-center gap-1 cursor-pointer"
-          title="Copy the selection to the other side (F5)"
+          title={`${xferVerb} the selection to ${toS ? sourceLabel(toS) : 'the other side'} — keeps the originals (F5). Or drag files onto the other side.`}
         >
-          <Copy size={12} /> Copy {dir} <span className="text-white/40 font-mono">F5</span>
+          <XferIcon size={12} /> {xferVerb} {dir} <span className="text-white/40 font-mono">F5</span>
         </button>
         <button
           onClick={() => sendSelection(activePane, 'move')}
@@ -839,7 +954,7 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
         <div className="border-t border-white/10 bg-[#0b0d14] max-h-44 overflow-y-auto shrink-0">
           <div className="px-3 py-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-white/45 sticky top-0 bg-[#0b0d14]">
             <span>Transfers {activeJobs.length ? `· ${activeJobs.length} active` : ''}</span>
-            <button onClick={() => setJobs(js => js.filter(j => j.state === 'queued' || j.state === 'running'))} className="hover:text-white cursor-pointer">Clear finished</button>
+            <button onClick={() => setJobs(js => js.filter(j => j.state === 'queued' || j.state === 'running' || j.state === 'interrupted'))} className="hover:text-white cursor-pointer">Clear finished</button>
           </div>
           {jobs.slice().reverse().map(j => {
             const pr = j.progress;
@@ -850,6 +965,7 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
                 {j.state === 'running' ? <Loader2 size={13} className="animate-spin text-amber-300 shrink-0" />
                   : j.state === 'done' ? <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />
                   : j.state === 'queued' ? <Loader2 size={13} className="text-white/30 shrink-0" />
+                  : j.state === 'interrupted' ? <RotateCw size={13} className="text-amber-300 shrink-0" />
                   : <XCircle size={13} className="text-red-400 shrink-0" />}
                 <div className="min-w-0 flex-1">
                   <div className="truncate">
@@ -869,8 +985,23 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
                     </div>
                   )}
                   {j.state === 'running' && pr?.current && <div className="text-[10px] text-white/40 truncate">{pr.current}</div>}
-                  {j.error && j.state !== 'running' && <div className="text-[10px] text-red-300 truncate">{j.error}</div>}
+                  {j.error && j.state !== 'running' && <div className={`text-[10px] truncate ${j.state === 'interrupted' ? 'text-amber-200' : 'text-red-300'}`}>{j.error}</div>}
                 </div>
+                {j.spec && (j.state === 'interrupted' || j.state === 'failed' || j.state === 'cancelled') && (
+                  <button
+                    onClick={() => resumeJob(j.id)}
+                    className="px-2 py-0.5 rounded-md text-white text-[10px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                    style={{ background: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))' }}
+                    title="Pick up where it stopped: files already there are skipped, unfinished ones are sent again"
+                  >
+                    <RotateCw size={11} /> Resume
+                  </button>
+                )}
+                {(j.state === 'interrupted' || j.state === 'failed' || j.state === 'cancelled' || j.state === 'done') && (
+                  <button onClick={() => setJobs(js => js.filter(x => x.id !== j.id))} className="p-1 rounded hover:bg-white/10 text-white/50 cursor-pointer" title="Dismiss">
+                    <X size={12} />
+                  </button>
+                )}
                 {(j.state === 'running' || j.state === 'queued') && (
                   <button onClick={() => cancelJob(j.id)} className="p-1 rounded hover:bg-white/10 text-white/60 cursor-pointer" title="Stop after the current file">
                     <X size={12} />

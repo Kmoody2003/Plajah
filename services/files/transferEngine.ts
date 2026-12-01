@@ -13,7 +13,11 @@
 
 import type { UnifiedEntry } from './unifiedVfs';
 
-export type ConflictPolicy = 'keepBoth' | 'replace' | 'skip';
+/**
+ * 'resume' = pick up an interrupted transfer: a file already at the destination with the same size is
+ * done (skipped), a shorter/different one is a broken partial and is sent again (replaced).
+ */
+export type ConflictPolicy = 'keepBoth' | 'replace' | 'skip' | 'resume';
 export type TransferMode = 'copy' | 'move';
 
 export interface LocalFileHandle {
@@ -177,13 +181,18 @@ export async function runTransfer(
   };
 
   /** Settle the destination name for one item; null = skip it. */
-  const resolveName = async (dir: string, name: string, isDir: boolean): Promise<{ name: string; replace?: UnifiedEntry; merge?: UnifiedEntry } | null> => {
+  const resolveName = async (dir: string, name: string, isDir: boolean, size?: number): Promise<{ name: string; replace?: UnifiedEntry; merge?: UnifiedEntry } | null> => {
     const { existing, taken } = await loadDst(dir);
     const clash = existing.get(name.toLowerCase());
     if (!clash) { taken.add(name.toLowerCase()); return { name }; }
     // Folder onto folder of the same name: merge contents (what every file manager does).
     if (isDir && clash.isDirectory) return { name, merge: clash };
     if (opts.conflict === 'skip') return null;
+    if (opts.conflict === 'resume') {
+      // Same size = it already made it across. Unknown sizes (0) are re-sent: better twice than half a file.
+      if (!isDir && !clash.isDirectory && size && (clash.size || 0) === size) return null;
+      return { name, replace: clash };
+    }
     if (opts.conflict === 'replace') return { name, replace: clash };
     const fresh = uniqueName(name, taken);
     taken.add(fresh.toLowerCase());
@@ -201,7 +210,7 @@ export async function runTransfer(
       if (cancelled()) break;
       // The OS copy already keeps both on a clash ("name (2).ext"), so keep-both needs no renaming here.
       if (route === 'localCopy' && opts.conflict === 'keepBoth') { plain.push(e); continue; }
-      const settled = await resolveName(dstDir, e.name, e.isDirectory);
+      const settled = await resolveName(dstDir, e.name, e.isDirectory, e.size);
       if (!settled) { progress.skipped++; continue; }
       try {
         if (settled.replace) await dst.remove(settled.replace);
@@ -268,7 +277,7 @@ export async function runTransfer(
 
   const sendFile = async (e: UnifiedEntry, dir: string): Promise<boolean> => {
     const size = e.size || 0;
-    const settled = await resolveName(dir, e.name, false);
+    const settled = await resolveName(dir, e.name, false, size);
     if (!settled) { progress.skipped++; settledBytes += size; syncBytes(); return false; }
     progress.current = e.name;
     inflight.set(e, 0);
