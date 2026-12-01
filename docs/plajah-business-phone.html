@@ -1,0 +1,386 @@
+<title>Plajah Business Phone</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;700;800;900&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a single reading column (Plajah dark shell) with full-width tables, spec sections as cards, Plajah orange as the action color; blue = personal line, orange = business line, cyan = work layer */
+:root {
+  --bg: #020202;
+  --card: rgba(255,255,255,0.03);
+  --card-2: rgba(255,255,255,0.06);
+  --border: rgba(255,255,255,0.07);
+  --border-strong: rgba(255,255,255,0.14);
+  --fg: #f4f2f7;
+  --fg-2: rgba(244,242,247,0.70);
+  --fg-3: rgba(244,242,247,0.42);
+  --orange: #FF8C00;
+  --orange-soft: rgba(255,140,0,0.12);
+  --purple: #6B0099;
+  --magenta: #D40055;
+  --magenta-soft: rgba(212,0,85,0.14);
+  --cyan: #00DAF3;
+  --cyan-soft: rgba(0,218,243,0.10);
+  --blue: #5B8DEF;
+  --blue-soft: rgba(91,141,239,0.12);
+  --success: #06D6A0;
+  --success-soft: rgba(6,214,160,0.12);
+  --warning: #F59E0B;
+  --warning-soft: rgba(245,158,11,0.13);
+  --code-bg: rgba(255,255,255,0.04);
+  --grad-warm: linear-gradient(120deg, #6B0099 0%, #D40055 55%, #FF8C00 100%);
+  --font-display: "Outfit", "Space Grotesk", system-ui, sans-serif;
+  --font-body: "Inter", "Manrope", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  --r-card: 24px;
+  --r-sm: 12px;
+  --r-full: 9999px;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #f8fafc; --card: #ffffff; --card-2: #f1f0f5; --border: rgba(20,10,30,0.09); --border-strong: rgba(20,10,30,0.18);
+    --fg: #14101a; --fg-2: rgba(20,16,26,0.72); --fg-3: rgba(20,16,26,0.48);
+    --orange: #C25E00; --orange-soft: rgba(255,140,0,0.12); --magenta: #B00048; --magenta-soft: rgba(212,0,85,0.09);
+    --cyan: #00799A; --cyan-soft: rgba(0,170,200,0.10); --blue: #2F5FC4; --blue-soft: rgba(91,141,239,0.12);
+    --success: #038A66; --success-soft: rgba(6,214,160,0.12); --warning: #A86400; --warning-soft: rgba(245,158,11,0.14);
+    --code-bg: #f1f0f5; color-scheme: light;
+  }
+}
+:root[data-theme="light"] {
+  --bg: #f8fafc; --card: #ffffff; --card-2: #f1f0f5; --border: rgba(20,10,30,0.09); --border-strong: rgba(20,10,30,0.18);
+  --fg: #14101a; --fg-2: rgba(20,16,26,0.72); --fg-3: rgba(20,16,26,0.48);
+  --orange: #C25E00; --orange-soft: rgba(255,140,0,0.12); --magenta: #B00048; --magenta-soft: rgba(212,0,85,0.09);
+  --cyan: #00799A; --cyan-soft: rgba(0,170,200,0.10); --blue: #2F5FC4; --blue-soft: rgba(91,141,239,0.12);
+  --success: #038A66; --success-soft: rgba(6,214,160,0.12); --warning: #A86400; --warning-soft: rgba(245,158,11,0.14);
+  --code-bg: #f1f0f5; color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+.wrap { max-width: 980px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 0 72px; }
+
+/* hero */
+.hero { margin-top: calc(-1 * env(safe-area-inset-top, 0px)); padding-top: calc(env(safe-area-inset-top, 0px) + 56px); padding-bottom: 40px; position: relative; }
+.hero::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--grad-warm); }
+.eyebrow { font-family: var(--font-display); font-weight: 800; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--orange); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.eyebrow .dot { width: 4px; height: 4px; border-radius: 50%; background: var(--fg-3); }
+.eyebrow .muted { color: var(--fg-3); }
+h1 { font-family: var(--font-display); font-weight: 900; font-size: clamp(2.25rem, 7vw, 3.6rem); line-height: 1.02; letter-spacing: -0.025em; margin: 14px 0 16px; text-wrap: balance; }
+.lede { font-size: 1.075rem; color: var(--fg-2); max-width: 64ch; margin: 0; }
+.notice { margin-top: 22px; display: inline-flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: var(--r-sm); background: var(--warning-soft); color: var(--fg); font-size: 13px; max-width: 70ch; }
+.notice b { color: var(--warning); font-family: var(--font-display); letter-spacing: 0.06em; text-transform: uppercase; font-size: 11px; white-space: nowrap; padding-top: 2px; }
+
+/* nav */
+.toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 36px; }
+.toc a { font-family: var(--font-display); font-weight: 700; font-size: 12px; letter-spacing: 0.02em; color: var(--fg-2); text-decoration: none; padding: 6px 12px; border-radius: var(--r-full); border: 1px solid var(--border); background: var(--card); }
+.toc a:hover, .toc a:focus-visible { color: var(--fg); border-color: var(--orange); outline: none; }
+
+/* sections */
+section { margin-top: 48px; scroll-margin-top: 24px; }
+.sec-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.sec-num { font-family: var(--font-mono); font-size: 12px; color: var(--fg-3); }
+h2 { font-family: var(--font-display); font-weight: 800; font-size: clamp(1.4rem, 4vw, 1.75rem); letter-spacing: -0.01em; line-height: 1.15; margin: 0; text-wrap: balance; }
+h3 { font-family: var(--font-display); font-weight: 700; font-size: 1.05rem; margin: 26px 0 10px; }
+p { margin: 0 0 12px; max-width: 72ch; }
+.sub { color: var(--fg-2); }
+ul.clean, ol.clean { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; max-width: 74ch; }
+ul.clean li::marker { color: var(--orange); }
+ol.clean li::marker { color: var(--orange); font-family: var(--font-mono); font-size: 13px; }
+code { font-family: var(--font-mono); font-size: 0.86em; background: var(--code-bg); padding: 1px 6px; border-radius: 6px; }
+
+/* card + grids */
+.card { background: var(--card); border: 1px solid var(--border); border-radius: var(--r-card); padding: 22px; min-width: 0; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+@media (max-width: 760px) { .grid3, .grid2 { grid-template-columns: 1fr; } }
+.lane-label { font-family: var(--font-display); font-weight: 800; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 8px; display: block; }
+.lane-plajah .lane-label { color: var(--orange); }
+.lane-partner .lane-label { color: var(--cyan); }
+.lane-person .lane-label { color: var(--blue); }
+.lane-plajah { border-top: 3px solid var(--orange); }
+.lane-partner { border-top: 3px solid var(--cyan); }
+.lane-person { border-top: 3px solid var(--blue); }
+.card p:last-child, .card ul:last-child { margin-bottom: 0; }
+.card .small { font-size: 14px; color: var(--fg-2); }
+
+/* rules */
+.rules { display: grid; gap: 10px; counter-reset: r; }
+.rule { display: grid; grid-template-columns: 34px 1fr; gap: 14px; align-items: start; padding: 16px 18px; border-radius: 18px; background: var(--card); border: 1px solid var(--border); }
+.rule .n { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--orange-soft); color: var(--orange); font-family: var(--font-display); font-weight: 900; }
+.rule h4 { margin: 4px 0 4px; font-family: var(--font-display); font-weight: 800; font-size: 1rem; }
+.rule p { margin: 0; color: var(--fg-2); font-size: 14px; }
+
+/* pills */
+.pill { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-display); font-weight: 800; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 9px; border-radius: var(--r-full); white-space: nowrap; vertical-align: 2px; }
+.pill.gate { background: var(--magenta-soft); color: var(--magenta); }
+.pill.pending { background: var(--warning-soft); color: var(--warning); }
+.pill.ok { background: var(--success-soft); color: var(--success); }
+
+/* tables */
+.tbl { overflow-x: auto; border: 1px solid var(--border); border-radius: 18px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 560px; }
+th { text-align: left; font-family: var(--font-display); font-weight: 800; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--fg-3); padding: 12px 14px; border-bottom: 1px solid var(--border-strong); background: var(--card-2); }
+td { padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: top; color: var(--fg-2); }
+td:first-child { color: var(--fg); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+td.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--fg); white-space: nowrap; }
+.cite { font-family: var(--font-mono); font-size: 12px; color: var(--fg-3); white-space: nowrap; }
+
+/* lifecycle */
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; }
+.st { font-family: var(--font-mono); font-size: 12.5px; padding: 6px 11px; border-radius: var(--r-full); border: 1px solid var(--border-strong); background: var(--card-2); color: var(--fg); white-space: nowrap; }
+.st.hot { border-color: var(--orange); color: var(--orange); background: var(--orange-soft); }
+.st.end { border-color: var(--success); color: var(--success); background: var(--success-soft); }
+.st.stop { border-color: var(--magenta); color: var(--magenta); background: var(--magenta-soft); }
+.arr { color: var(--fg-3); font-size: 13px; padding: 0 2px; }
+.flow-note { margin-top: 14px; font-size: 13.5px; color: var(--fg-2); }
+.map { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin-top: 16px; }
+.map div { font-size: 13px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--card-2); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.map code { background: none; padding: 0; }
+.map .resos { color: var(--blue); font-family: var(--font-mono); font-size: 12px; }
+
+/* code block */
+pre.block { margin: 0; overflow-x: auto; background: var(--code-bg); border: 1px solid var(--border); border-radius: 18px; padding: 18px 20px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.65; color: var(--fg); }
+pre.block .c { color: var(--fg-3); }
+pre.block .k { color: var(--orange); }
+pre.block .t { color: var(--cyan); }
+
+/* money flow */
+.money { display: grid; gap: 8px; }
+.mrow { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); gap: 10px; align-items: center; }
+.node { padding: 10px 14px; border-radius: var(--r-sm); background: var(--card-2); border: 1px solid var(--border); font-weight: 600; font-size: 14px; }
+.node.escrow { border-color: var(--cyan); color: var(--cyan); background: var(--cyan-soft); }
+.node.pj { border-color: var(--orange); color: var(--orange); background: var(--orange-soft); }
+.edge { font-family: var(--font-mono); font-size: 11.5px; color: var(--fg-3); text-align: center; white-space: nowrap; }
+.edge::after { content: " →"; color: var(--fg-2); }
+@media (max-width: 560px) { .mrow { grid-template-columns: 1fr; } .edge { text-align: left; } .edge::after { content: " ↓"; } }
+
+/* build order */
+.steps { display: grid; gap: 8px; }
+.step { display: grid; grid-template-columns: 42px 1fr; gap: 12px; align-items: center; padding: 12px 16px; border-radius: 16px; background: var(--card); border: 1px solid var(--border); }
+.step .n { font-family: var(--font-display); font-weight: 900; font-size: 1.4rem; color: var(--orange); text-align: center; }
+.step b { font-family: var(--font-display); font-weight: 700; }
+.step span { color: var(--fg-2); font-size: 14px; }
+
+.foot { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--fg-3); font-size: 13px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.brand { font-family: var(--font-display); font-weight: 900; letter-spacing: 0.02em; background: var(--grad-warm); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; }
+a { color: var(--orange); }
+:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+html { scroll-behavior: smooth; }
+</style>
+
+<div class="wrap">
+  <header class="hero">
+    <div class="eyebrow">Plajah Phone <span class="dot"></span> <span class="muted">Product spec</span> <span class="dot"></span> <span class="muted">Draft · 1 Dec 2026</span> <span class="dot"></span> <span class="muted">US first · Detroit churches, nonprofits, small business</span></div>
+    <h1>Plajah Business Phone</h1>
+    <p class="lede">Your own phone on your PC, real business numbers that ring every staff member in the Plajah app, and every call and text landing on the CRM, in Plan and with Aria. Builds on Plajah Phone, the Android dialer and texting app that is already built.</p>
+    <div class="notice"><b>Not legal advice</b><span>Items marked <span class="pill gate">Counsel gate</span> need a telecom attorney's sign-off before launch. Prices are list rates gathered 1 Dec 2026; confirm in each vendor's console before budgeting.</span></div>
+  </header>
+
+  <nav class="toc" aria-label="Sections">
+    <a href="#goal">Goal</a><a href="#layers">Three layers</a><a href="#ownership">Who owns what</a><a href="#pair">Pair your phone</a><a href="#numbers">Business numbers</a><a href="#carriers">Carrier choice</a><a href="#work">CRM, Plan, Aria</a><a href="#compliance">Compliance</a><a href="#pricing">Pricing</a><a href="#data">Data model</a><a href="#phases">Phases</a><a href="#open">Open questions</a><a href="#sources">Sources</a>
+  </nav>
+
+  <section id="goal">
+    <div class="sec-head"><span class="sec-num">01</span><h2>One phone life, for the person and the organization</h2></div>
+    <p class="sub">Some popular tools can't be plugged into. This is what we build instead.</p>
+    <div class="tbl"><table>
+      <thead><tr><th>Not this</th><th>Why</th><th>Instead</th></tr></thead>
+      <tbody>
+        <tr><td>Microsoft Phone Link</td><td>No public API for other apps</td><td>Pair Plajah Android with Plajah Windows: we ship both ends</td></tr>
+        <tr><td>Google Voice</td><td>No public API; unofficial clients break and can get the number banned</td><td>Our own virtual numbers through a carrier API. A Google Voice number can be ported in.</td></tr>
+        <tr><td>Upload the personal phone book</td><td>Standing rule since Plajah Phone v1</td><td>Personal contacts stay on the phone; business contacts live in the CRM</td></tr>
+        <tr><td>Hold customers' money for usage</td><td>Plajah's no-held-money rule</td><td>Usage is a Plajah service at shown prices, or the org pays the carrier directly</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="layers">
+    <div class="sec-head"><span class="sec-num">02</span><h2>Three layers</h2></div>
+    <div class="grid3">
+      <div class="card lane-person"><span class="lane-label">Layer 1 · Personal</span><p class="small">Your SIM, your phone. Plajah Android is the default Phone and texting app, paired to Plajah on your PC. Data stays on your own devices, end-to-end encrypted between them.</p></div>
+      <div class="card lane-plajah"><span class="lane-label">Layer 2 · Business</span><p class="small">Org-owned numbers through a carrier API. Softphone in the browser, Windows and Android apps. Menu, ring groups, voicemail, hours, business texting. Cloud-synced and audited.</p></div>
+      <div class="card lane-partner"><span class="lane-label">Layer 3 · Work</span><p class="small">Caller pops up from the CRM, calls and texts on the contact's timeline, follow-ups as Plan tasks, Aria summaries, a shared team inbox in Chat, reports.</p></div>
+    </div>
+    <p class="flow-note">Layer 2 feeds Layer 3 by default, because the line belongs to the org. Layer 1 never feeds it automatically: a person can choose to log a personal call or text to a CRM contact with one tap, which copies a summary, not the thread.</p>
+  </section>
+
+  <section id="ownership">
+    <div class="sec-head"><span class="sec-num">03</span><h2>Who owns what</h2></div>
+    <div class="tbl"><table>
+      <thead><tr><th>Data</th><th>Owner</th><th>Where it lives</th><th>Synced</th></tr></thead>
+      <tbody>
+        <tr><td>Personal contacts, texts, call log</td><td>The person</td><td>On the Android phone</td><td>Only to the person's own paired devices, end-to-end encrypted. Plajah servers can't read it.</td></tr>
+        <tr><td>Business numbers, calls, texts, voicemail, recordings</td><td>The org or business</td><td>Server-side collections</td><td>Yes, to every staff seat with permission</td></tr>
+        <tr><td>CRM contacts</td><td>The org or business</td><td><code>crmContacts</code> (exists)</td><td>Yes</td></tr>
+      </tbody>
+    </table></div>
+    <p class="flow-note">The line between personal and business is the number a call or text arrived on.</p>
+  </section>
+
+  <section id="pair">
+    <div class="sec-head"><span class="sec-num">04</span><h2>Layer 1: pair your phone with your PC</h2></div>
+    <p>On the PC, Settings → Phone → <b>Pair a phone</b> shows a QR code. The Android app scans it and the two devices exchange keys. Messages travel through a Plajah relay as encrypted envelopes; on the same Wi-Fi a direct local link is tried first. Unpair from either side.</p>
+    <h3>Phase 1A: texts and calls from the PC, audio stays on the phone</h3>
+    <div class="tbl"><table>
+      <thead><tr><th>Feature</th><th>How it works</th></tr></thead>
+      <tbody>
+        <tr><td>Texts on the PC</td><td>The phone pushes new SMS, MMS and RCS-bridge messages; the PC keeps only an encrypted local cache</td></tr>
+        <tr><td>Reply from the PC</td><td>The PC asks the phone to send; the text goes out through the phone's own carrier</td></tr>
+        <tr><td>Call log and missed calls</td><td>The phone pushes call-log entries</td></tr>
+        <tr><td>Click-to-call</td><td>The PC asks the phone to dial; you talk on the phone or its Bluetooth headset</td></tr>
+        <tr><td>Incoming call alert</td><td>Caller shown on the PC (matched on the phone side) with Answer on phone, Decline, Reply with text</td></tr>
+      </tbody>
+    </table></div>
+    <h3>Phase 1B: call audio on the PC (later)</h3>
+    <p class="sub">Phone Link does this by acting as a Bluetooth hands-free headset. Windows supports it poorly for apps, so it needs native work and testing across Bluetooth adapters. Business calls already ring on the PC natively, which covers most work use. iPhone allows no access to texts or the call log, so iPhone users get Layer 2 only.</p>
+  </section>
+
+  <section id="numbers">
+    <div class="sec-head"><span class="sec-num">05</span><h2>Layer 2: business numbers</h2></div>
+    <ul class="clean">
+      <li><b>Numbers:</b> local or toll-free by area code, or port in existing numbers from a carrier, RingCentral or Google Voice with a guided authorization flow.</li>
+      <li><b>Ring anywhere:</b> browser, Windows app, Android app. On Android, business calls show up as normal calls and never collide with personal SIM calls.</li>
+      <li><b>Call flows:</b> business hours, holidays, a menu ("press 1 for the pastor's office"), ring groups at once or in order, forward to a cell, overflow to voicemail.</li>
+      <li><b>Staff extensions</b> from existing staff seats and org roles. A staff member's business line appears as a second line in their Plajah app.</li>
+      <li><b>Voicemail</b> with transcripts, per person and per group, delivered to the Plajah inbox.</li>
+      <li><b>Business texting</b> from the main number or a direct number. Bulk sends follow the consent rules.</li>
+      <li><b>Caller ID name</b> registered, and calls signed by the carrier so they aren't flagged as spam.</li>
+      <li><b>911</b> works from every device, with a registered address per user.</li>
+      <li><b>Dial in to Plajah rooms:</b> a phone number that joins a meeting, huddle or Prayer Call, through LiveKit's phone bridge on the existing meeting servers. Members who don't use apps can still join by phone.</li>
+    </ul>
+    <h3>How the audio travels</h3>
+    <p class="sub">The softphone connects straight to the carrier's WebRTC gateway, so call audio never passes through Plajah servers. Carrier webhooks tell Plajah's API what's happening, and it answers with the org's call flow. Recordings, when switched on, are copied into the org's own storage and deleted at the carrier.</p>
+    <h3>Already on another phone system</h3>
+    <p class="sub">Orgs on RingCentral, Zoom Phone or Dialpad keep their system and still get the CRM side, through those vendors' official APIs. Desk phones register over SIP in the same phase.</p>
+  </section>
+
+  <section id="carriers">
+    <div class="sec-head"><span class="sec-num">06</span><h2>Carrier choice</h2></div>
+    <div class="tbl"><table>
+      <thead><tr><th></th><th>Telnyx</th><th>Twilio</th><th>SignalWire</th><th>Bandwidth</th></tr></thead>
+      <tbody>
+        <tr><td>Local number / month</td><td class="num">~$1.00</td><td class="num">~$1.15</td><td class="num">$0.50</td><td class="num">~$0.50–1.50</td></tr>
+        <tr><td>Toll-free / month</td><td>listed separately</td><td class="num">~$2.15</td><td class="num">$0.80</td><td>contract</td></tr>
+        <tr><td>Incoming call / min</td><td class="num">~$0.0052</td><td class="num">~$0.0085</td><td class="num">$0.0066</td><td class="num">~$0.0055</td></tr>
+        <tr><td>Outgoing call / min</td><td class="num">~$0.007</td><td class="num">~$0.014</td><td class="num">$0.0080</td><td class="num">~$0.0035–0.010</td></tr>
+        <tr><td>Text / segment</td><td class="num">~$0.004</td><td class="num">~$0.0083</td><td class="num">~$0.0042</td><td class="num">~$0.006</td></tr>
+        <tr><td>One account per org</td><td>Managed Accounts, own billing (3,000 default cap)</td><td>Subaccounts</td><td>Projects</td><td>Sub-accounts, sales-led</td></tr>
+        <tr><td>Texting registration for customers</td><td>Partner API</td><td>ISV API</td><td>Yes</td><td>Yes, higher fees</td></tr>
+        <tr><td>Own network</td><td>Yes</td><td>No</td><td>No</td><td>Yes</td></tr>
+        <tr><td>Self-serve signup</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Mostly contract</td></tr>
+      </tbody>
+    </table></div>
+    <p class="flow-note">Carrier text surcharges of roughly $0.003–0.005 per segment apply on top, at every carrier.</p>
+    <div class="rules" style="margin-top:16px">
+      <div class="rule"><div class="n">✓</div><div><h4>Recommendation: Telnyx first, behind a carrier interface</h4><p>Low call and text rates, its own network, one Managed Account per Plajah org with separate billing, a partner API for texting registration, and self-serve signup. Twilio is the fallback: the highest prices but the deepest documentation. All carrier calls go through one Plajah carrier interface, so adding SignalWire or switching later means writing a driver, not a rewrite.</p></div></div>
+    </div>
+  </section>
+
+  <section id="work">
+    <div class="sec-head"><span class="sec-num">07</span><h2>Layer 3: CRM, Plan, Aria, Chat</h2></div>
+    <div class="tbl"><table>
+      <thead><tr><th>Where</th><th>What happens</th></tr></thead>
+      <tbody>
+        <tr><td>Caller pop-up</td><td>When a call rings, the number is matched against the org's CRM contacts and Elevate people. Shows name, pipeline stage, last activity, open tasks, giving or order summary (by permission). Unknown caller: Create contact.</td></tr>
+        <tr><td>CRM timeline</td><td>Every call is logged on the contact (the CRM already has a call activity type; text and voicemail types are added). Texts are grouped per conversation per day so the timeline doesn't flood.</td></tr>
+        <tr><td>Plan</td><td>Make a task from any call or text, linked to the contact. Missed calls with no callback in a set number of hours create a task automatically (org setting).</td></tr>
+        <tr><td>Aria</td><td>After a recorded call: summary, action items, a suggested CRM stage. Only runs on recordings that played the consent notice. Prayer requests on church lines go to the prayer team, not the sales pipeline.</td></tr>
+        <tr><td>Chat</td><td>A shared team inbox for the org's business texts, with assignment, internal notes and "claimed by". Personal texts keep the existing Texts tab.</td></tr>
+        <tr><td>Templates</td><td>CRM correspondence templates gain a text channel, sent from the business number.</td></tr>
+        <tr><td>Reports</td><td>Calls by hour, missed-call rate, average answer time, texts sent and received, per staff member and per number.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="compliance">
+    <div class="sec-head"><span class="sec-num">08</span><h2>Compliance</h2></div>
+    <div class="tbl"><table>
+      <thead><tr><th>Area</th><th>Rule</th><th>What we build</th></tr></thead>
+      <tbody>
+        <tr><td>Business texting registration (10DLC)</td><td>US carriers block unregistered business texting from local numbers. Each org registers a brand and a campaign.</td><td>Guided registration in onboarding through the carrier's API. Texting stays off until approved, with status shown plainly. Toll-free verification offered as an alternative.</td></tr>
+        <tr><td>Consent (TCPA)</td><td>Marketing texts need prior written consent; every message needs a way to opt out.</td><td>Consent record per contact per number; STOP and HELP handled automatically and synced to the CRM; bulk sends blocked without consent; quiet hours in the recipient's time zone.</td></tr>
+        <tr><td>Call recording</td><td>Most states need one party's consent; about a dozen need everyone's.</td><td>Off by default. When on, a spoken notice plays on every recorded call regardless of state, plus a per-call stop button.</td></tr>
+        <tr><td>911 (Kari's Law, RAY BAUM's Act)</td><td>Direct 911 dialing with no prefix, on-site notification, and a dispatchable location on every 911 call.</td><td>Registered address per user before the first call, re-confirmed on new networks; 911 calls notify the org's designated contact.</td></tr>
+        <tr><td>Robocall rules</td><td>Calls must be signed by the carrier; providers listed with the FCC.</td><td>Use the carrier's signing; verify each org's identity before outgoing calls so they get the highest trust level.</td></tr>
+        <tr><td>FCC and Universal Service Fund <span class="pill gate">Counsel gate</span></td><td>Reselling internet calling can make Plajah a provider that registers with USAC, files Form 499, contributes to the Universal Service Fund, and meets 911 and call-privacy rules.</td><td>Decide before launch: (a) Plajah registers as a reseller and passes regulatory fees through, or (b) each org contracts with the carrier directly and Plajah is software only. The spec assumes (a) unless counsel prefers (b).</td></tr>
+        <tr><td>Call record privacy (CPNI)</td><td>Call records are protected customer information.</td><td>Access by role only; every read is audited; never used for ads.</td></tr>
+        <tr><td>State telecom fees <span class="pill gate">Counsel gate</span></td><td>Internet calling carries state and local 911 and telecom fees.</td><td>Pick a tax engine (Stripe Tax was ruled out on 29 Nov); show fees as separate lines, never hidden.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="pricing">
+    <div class="sec-head"><span class="sec-num">09</span><h2>Pricing and money</h2></div>
+    <div class="grid2">
+      <div class="card lane-plajah"><span class="lane-label">Included with the org plan</span><p class="small">One local number, the softphone on every staff seat, CRM pop-up and timeline, voicemail, and a starter allowance of minutes and texts. The allowance is sized so the worst-case month still clears a 20% margin.</p></div>
+      <div class="card lane-plajah"><span class="lane-label">Add-ons</span><p class="small">Extra numbers, toll-free, minute and text packs, recording and transcripts, Aria call summaries. Shown as real amounts, such as "500 minutes of calls".</p></div>
+      <div class="card lane-partner"><span class="lane-label">Pass-through, shown separately</span><p class="small">Texting registration at cost: about $4.50 brand and $15 campaign review once, then about $10 a month per standard campaign. Carrier text surcharges and regulatory fees on their own lines.</p></div>
+      <div class="card lane-person"><span class="lane-label">Pair your own phone</span><p class="small">Free for everyone. The only cost to Plajah is relay bandwidth.</p></div>
+    </div>
+    <p class="flow-note">Plajah keeps no prepaid wallet of customer funds. Usage is charged on the org's subscription. If counsel chooses carrier-direct accounts, the org pays the carrier and Plajah charges only for the software.</p>
+  </section>
+
+  <section id="data">
+    <div class="sec-head"><span class="sec-num">10</span><h2>Data model</h2></div>
+    <p class="sub">All server-only, written by the telephony API, with no client database rules. That keeps the rules file under its size limit. Clients read through API routes that check the person's org role.</p>
+    <div class="tbl"><table>
+      <thead><tr><th>Collection</th><th>Key fields</th></tr></thead>
+      <tbody>
+        <tr><td><code>telNumbers/{e164}</code></td><td>owner, carrier, capabilities, label, call flow, status (active, porting, released), texting campaign</td></tr>
+        <tr><td><code>telFlows/{id}</code></td><td>owner, flow graph (hours, menu, ring group, forward, voicemail, play), version</td></tr>
+        <tr><td><code>telEndpoints/{uid__owner}</code></td><td>extension, ring settings, registered 911 address, devices</td></tr>
+        <tr><td><code>telCalls/{id}</code></td><td>number, direction, from, to, CRM contact, answered by, start, duration, outcome, recording, transcript, consent notice played</td></tr>
+        <tr><td><code>telMessages/{id}</code></td><td>conversation, direction, body, media, status, CRM contact, assigned to</td></tr>
+        <tr><td><code>telConsent/{owner__e164}</code></td><td>opted in or out, source, wording, time</td></tr>
+        <tr><td><code>tel10dlc/{owner}</code></td><td>brand, campaigns and their status and fees</td></tr>
+        <tr><td><code>telAudit/{id}</code></td><td>who read or exported call records, and when</td></tr>
+      </tbody>
+    </table></div>
+    <p class="flow-note">Layer 1 adds only a paired-devices list (public key, name, platform, last seen). Message content never touches the database.</p>
+  </section>
+
+  <section id="phases">
+    <div class="sec-head"><span class="sec-num">11</span><h2>Phases</h2></div>
+    <div class="steps">
+      <div class="step"><div class="n">0</div><div><b>Decisions.</b> <span>Counsel on reseller vs carrier-direct; Telnyx account with Managed Accounts; included minutes and texts per plan.</span></div></div>
+      <div class="step"><div class="n">1</div><div><b>Pair your phone.</b> <span>QR pairing, encrypted relay, texts and call log on PC and web, reply from the PC, click-to-call, incoming call alert.</span></div></div>
+      <div class="step"><div class="n">2</div><div><b>Business numbers.</b> <span>Buy a number, softphone in web, Windows and Android, hours → ring group → voicemail, transcripts, 911 address, caller ID name.</span></div></div>
+      <div class="step"><div class="n">3</div><div><b>CRM and Plan.</b> <span>Caller pop-up, timeline entries, tasks from calls, missed-call tasks, call reports.</span></div></div>
+      <div class="step"><div class="n">4</div><div><b>Texting.</b> <span>Registration onboarding, business texting, shared inbox in Chat, consent and STOP, text templates. Approval takes days to weeks.</span></div></div>
+      <div class="step"><div class="n">5</div><div><b>Call flows and porting.</b> <span>Visual flow builder with menus and holidays, port-in wizard, toll-free, multiple numbers.</span></div></div>
+      <div class="step"><div class="n">6</div><div><b>Recording and Aria.</b> <span>Consent notice, recordings in org storage, transcripts, Aria summaries, prayer routing.</span></div></div>
+      <div class="step"><div class="n">7</div><div><b>Dial-in and existing systems.</b> <span>Phone dial-in to meetings, huddles and Prayer Call; RingCentral, Zoom Phone and Dialpad connectors; desk phones.</span></div></div>
+      <div class="step"><div class="n">8</div><div><b>Call audio on the PC.</b> <span>Bluetooth hands-free for personal calls on Windows.</span></div></div>
+    </div>
+    <p class="flow-note"><b>First slice to demo:</b> phases 1 and 2 at minimum plus the caller pop-up from phase 3, shown to one Detroit church and one small business.</p>
+  </section>
+
+  <section id="open">
+    <div class="sec-head"><span class="sec-num">12</span><h2>Open questions</h2></div>
+    <ol class="clean">
+      <li>Plajah as a registered calling reseller, or carrier-direct accounts per org. <span class="pill gate">Counsel gate</span></li>
+      <li>Which engine calculates telecom taxes and fees, now that Stripe Tax is out. <span class="pill gate">Counsel gate</span></li>
+      <li>How many minutes and texts each org plan includes.</li>
+      <li>Whether individuals get a Plajah number (a second line like Google Voice). Recommended later, as a Plajah+ add-on, once business lines are proven.</li>
+      <li>Whether Elevate member households pop up on church lines by default, or only when the org opts in.</li>
+      <li>The Play Store declaration for texts and call log is still needed for the personal side; business calling needs none.</li>
+    </ol>
+  </section>
+
+  <section id="sources">
+    <div class="sec-head"><span class="sec-num">13</span><h2>Sources</h2></div>
+    <ul class="clean">
+      <li>SignalWire rate deck: <a href="https://signalwire.com/pricing/rates">signalwire.com/pricing/rates</a></li>
+      <li>Telnyx pricing summaries: <a href="https://www.cloudtalk.io/telnyx-pricing/">CloudTalk</a>, <a href="https://www.cekura.ai/blogs/telnyx-pricing">Cekura</a>, <a href="https://superdupr.com/blog/telnyx-pricing">Superdupr</a></li>
+      <li>Twilio pricing summaries: <a href="https://quiq.com/blog/twilio-voice-pricing/">Quiq</a>, <a href="https://superdupr.com/blog/twilio-pricing">Superdupr</a>, <a href="https://www.messagecentral.com/blog/twilio-sms-pricing-2026-what-a-us-text-really-costs">MessageCentral</a></li>
+      <li>Bandwidth comparisons: <a href="https://signalmash.com/post/twilio-competitors-in-the-cpaas-world">Signalmash</a></li>
+      <li>Texting registration fees: <a href="https://support.telnyx.com/en/articles/5634625-10dlc-fees-and-charges">Telnyx support</a>, <a href="https://textbolt.com/blog/10dlc-compliance/">TextBolt</a>, <a href="https://www.tychron.com/the-campaign-registry/">Tychron</a></li>
+      <li>Per-customer accounts: <a href="https://developers.telnyx.com/docs/messaging/10dlc/isv-reseller-onboarding">Telnyx ISV onboarding</a>, <a href="https://telnyx.com/resources/managed-account">Telnyx Managed Accounts</a>, <a href="https://www.twilio.com/docs/messaging/compliance/a2p-10dlc/onboarding-isv">Twilio ISV onboarding</a></li>
+      <li>Reseller obligations: <a href="https://www.usac.org/service-providers/contributing-to-the-usf/who-must-contribute/">USAC: who must contribute</a>, <a href="https://skyswitch.com/blog/fcc-compliance-for-voip-providers/">SkySwitch</a></li>
+    </ul>
+  </section>
+
+  <footer class="foot"><span><span class="brand">Plajah</span> · Business Phone spec · draft 1 Dec 2026</span><span>Source: docs/plajah-business-phone.md</span></footer>
+</div>

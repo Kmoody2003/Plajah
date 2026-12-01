@@ -1,0 +1,465 @@
+<title>Plajah Messaging Model</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;700;800;900&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a single reading column (Plajah dark shell) with full-width tables, spec sections as cards, Plajah orange as the action color; blue = personal line, orange = business line, cyan = work layer */
+:root {
+  --bg: #020202;
+  --card: rgba(255,255,255,0.03);
+  --card-2: rgba(255,255,255,0.06);
+  --border: rgba(255,255,255,0.07);
+  --border-strong: rgba(255,255,255,0.14);
+  --fg: #f4f2f7;
+  --fg-2: rgba(244,242,247,0.70);
+  --fg-3: rgba(244,242,247,0.42);
+  --orange: #FF8C00;
+  --orange-soft: rgba(255,140,0,0.12);
+  --purple: #6B0099;
+  --magenta: #D40055;
+  --magenta-soft: rgba(212,0,85,0.14);
+  --cyan: #00DAF3;
+  --cyan-soft: rgba(0,218,243,0.10);
+  --blue: #5B8DEF;
+  --blue-soft: rgba(91,141,239,0.12);
+  --success: #06D6A0;
+  --success-soft: rgba(6,214,160,0.12);
+  --warning: #F59E0B;
+  --warning-soft: rgba(245,158,11,0.13);
+  --code-bg: rgba(255,255,255,0.04);
+  --grad-warm: linear-gradient(120deg, #6B0099 0%, #D40055 55%, #FF8C00 100%);
+  --font-display: "Outfit", "Space Grotesk", system-ui, sans-serif;
+  --font-body: "Inter", "Manrope", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  --r-card: 24px;
+  --r-sm: 12px;
+  --r-full: 9999px;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #f8fafc; --card: #ffffff; --card-2: #f1f0f5; --border: rgba(20,10,30,0.09); --border-strong: rgba(20,10,30,0.18);
+    --fg: #14101a; --fg-2: rgba(20,16,26,0.72); --fg-3: rgba(20,16,26,0.48);
+    --orange: #C25E00; --orange-soft: rgba(255,140,0,0.12); --magenta: #B00048; --magenta-soft: rgba(212,0,85,0.09);
+    --cyan: #00799A; --cyan-soft: rgba(0,170,200,0.10); --blue: #2F5FC4; --blue-soft: rgba(91,141,239,0.12);
+    --success: #038A66; --success-soft: rgba(6,214,160,0.12); --warning: #A86400; --warning-soft: rgba(245,158,11,0.14);
+    --code-bg: #f1f0f5; color-scheme: light;
+  }
+}
+:root[data-theme="light"] {
+  --bg: #f8fafc; --card: #ffffff; --card-2: #f1f0f5; --border: rgba(20,10,30,0.09); --border-strong: rgba(20,10,30,0.18);
+  --fg: #14101a; --fg-2: rgba(20,16,26,0.72); --fg-3: rgba(20,16,26,0.48);
+  --orange: #C25E00; --orange-soft: rgba(255,140,0,0.12); --magenta: #B00048; --magenta-soft: rgba(212,0,85,0.09);
+  --cyan: #00799A; --cyan-soft: rgba(0,170,200,0.10); --blue: #2F5FC4; --blue-soft: rgba(91,141,239,0.12);
+  --success: #038A66; --success-soft: rgba(6,214,160,0.12); --warning: #A86400; --warning-soft: rgba(245,158,11,0.14);
+  --code-bg: #f1f0f5; color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+.wrap { max-width: 980px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 0 72px; }
+
+/* hero */
+.hero { margin-top: calc(-1 * env(safe-area-inset-top, 0px)); padding-top: calc(env(safe-area-inset-top, 0px) + 56px); padding-bottom: 40px; position: relative; }
+.hero::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--grad-warm); }
+.eyebrow { font-family: var(--font-display); font-weight: 800; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--orange); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.eyebrow .dot { width: 4px; height: 4px; border-radius: 50%; background: var(--fg-3); }
+.eyebrow .muted { color: var(--fg-3); }
+h1 { font-family: var(--font-display); font-weight: 900; font-size: clamp(2.25rem, 7vw, 3.6rem); line-height: 1.02; letter-spacing: -0.025em; margin: 14px 0 16px; text-wrap: balance; }
+.lede { font-size: 1.075rem; color: var(--fg-2); max-width: 64ch; margin: 0; }
+.notice { margin-top: 22px; display: inline-flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: var(--r-sm); background: var(--warning-soft); color: var(--fg); font-size: 13px; max-width: 70ch; }
+.notice b { color: var(--warning); font-family: var(--font-display); letter-spacing: 0.06em; text-transform: uppercase; font-size: 11px; white-space: nowrap; padding-top: 2px; }
+
+/* nav */
+.toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 36px; }
+.toc a { font-family: var(--font-display); font-weight: 700; font-size: 12px; letter-spacing: 0.02em; color: var(--fg-2); text-decoration: none; padding: 6px 12px; border-radius: var(--r-full); border: 1px solid var(--border); background: var(--card); }
+.toc a:hover, .toc a:focus-visible { color: var(--fg); border-color: var(--orange); outline: none; }
+
+/* sections */
+section { margin-top: 48px; scroll-margin-top: 24px; }
+.sec-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.sec-num { font-family: var(--font-mono); font-size: 12px; color: var(--fg-3); }
+h2 { font-family: var(--font-display); font-weight: 800; font-size: clamp(1.4rem, 4vw, 1.75rem); letter-spacing: -0.01em; line-height: 1.15; margin: 0; text-wrap: balance; }
+h3 { font-family: var(--font-display); font-weight: 700; font-size: 1.05rem; margin: 26px 0 10px; }
+p { margin: 0 0 12px; max-width: 72ch; }
+.sub { color: var(--fg-2); }
+ul.clean, ol.clean { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; max-width: 74ch; }
+ul.clean li::marker { color: var(--orange); }
+ol.clean li::marker { color: var(--orange); font-family: var(--font-mono); font-size: 13px; }
+code { font-family: var(--font-mono); font-size: 0.86em; background: var(--code-bg); padding: 1px 6px; border-radius: 6px; }
+
+/* card + grids */
+.card { background: var(--card); border: 1px solid var(--border); border-radius: var(--r-card); padding: 22px; min-width: 0; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+@media (max-width: 760px) { .grid3, .grid2 { grid-template-columns: 1fr; } }
+.lane-label { font-family: var(--font-display); font-weight: 800; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 8px; display: block; }
+.lane-plajah .lane-label { color: var(--orange); }
+.lane-partner .lane-label { color: var(--cyan); }
+.lane-person .lane-label { color: var(--blue); }
+.lane-plajah { border-top: 3px solid var(--orange); }
+.lane-partner { border-top: 3px solid var(--cyan); }
+.lane-person { border-top: 3px solid var(--blue); }
+.card p:last-child, .card ul:last-child { margin-bottom: 0; }
+.card .small { font-size: 14px; color: var(--fg-2); }
+
+/* rules */
+.rules { display: grid; gap: 10px; counter-reset: r; }
+.rule { display: grid; grid-template-columns: 34px 1fr; gap: 14px; align-items: start; padding: 16px 18px; border-radius: 18px; background: var(--card); border: 1px solid var(--border); }
+.rule .n { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--orange-soft); color: var(--orange); font-family: var(--font-display); font-weight: 900; }
+.rule h4 { margin: 4px 0 4px; font-family: var(--font-display); font-weight: 800; font-size: 1rem; }
+.rule p { margin: 0; color: var(--fg-2); font-size: 14px; }
+
+/* pills */
+.pill { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-display); font-weight: 800; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 9px; border-radius: var(--r-full); white-space: nowrap; vertical-align: 2px; }
+.pill.gate { background: var(--magenta-soft); color: var(--magenta); }
+.pill.pending { background: var(--warning-soft); color: var(--warning); }
+.pill.ok { background: var(--success-soft); color: var(--success); }
+
+/* tables */
+.tbl { overflow-x: auto; border: 1px solid var(--border); border-radius: 18px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 560px; }
+th { text-align: left; font-family: var(--font-display); font-weight: 800; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--fg-3); padding: 12px 14px; border-bottom: 1px solid var(--border-strong); background: var(--card-2); }
+td { padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: top; color: var(--fg-2); }
+td:first-child { color: var(--fg); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+td.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--fg); white-space: nowrap; }
+.cite { font-family: var(--font-mono); font-size: 12px; color: var(--fg-3); white-space: nowrap; }
+
+/* lifecycle */
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; }
+.st { font-family: var(--font-mono); font-size: 12.5px; padding: 6px 11px; border-radius: var(--r-full); border: 1px solid var(--border-strong); background: var(--card-2); color: var(--fg); white-space: nowrap; }
+.st.hot { border-color: var(--orange); color: var(--orange); background: var(--orange-soft); }
+.st.end { border-color: var(--success); color: var(--success); background: var(--success-soft); }
+.st.stop { border-color: var(--magenta); color: var(--magenta); background: var(--magenta-soft); }
+.arr { color: var(--fg-3); font-size: 13px; padding: 0 2px; }
+.flow-note { margin-top: 14px; font-size: 13.5px; color: var(--fg-2); }
+.map { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin-top: 16px; }
+.map div { font-size: 13px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--card-2); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.map code { background: none; padding: 0; }
+.map .resos { color: var(--blue); font-family: var(--font-mono); font-size: 12px; }
+
+/* code block */
+pre.block { margin: 0; overflow-x: auto; background: var(--code-bg); border: 1px solid var(--border); border-radius: 18px; padding: 18px 20px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.65; color: var(--fg); }
+pre.block .c { color: var(--fg-3); }
+pre.block .k { color: var(--orange); }
+pre.block .t { color: var(--cyan); }
+
+/* money flow */
+.money { display: grid; gap: 8px; }
+.mrow { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); gap: 10px; align-items: center; }
+.node { padding: 10px 14px; border-radius: var(--r-sm); background: var(--card-2); border: 1px solid var(--border); font-weight: 600; font-size: 14px; }
+.node.escrow { border-color: var(--cyan); color: var(--cyan); background: var(--cyan-soft); }
+.node.pj { border-color: var(--orange); color: var(--orange); background: var(--orange-soft); }
+.edge { font-family: var(--font-mono); font-size: 11.5px; color: var(--fg-3); text-align: center; white-space: nowrap; }
+.edge::after { content: " →"; color: var(--fg-2); }
+@media (max-width: 560px) { .mrow { grid-template-columns: 1fr; } .edge { text-align: left; } .edge::after { content: " ↓"; } }
+
+/* build order */
+.steps { display: grid; gap: 8px; }
+.step { display: grid; grid-template-columns: 42px 1fr; gap: 12px; align-items: center; padding: 12px 16px; border-radius: 16px; background: var(--card); border: 1px solid var(--border); }
+.step .n { font-family: var(--font-display); font-weight: 900; font-size: 1.4rem; color: var(--orange); text-align: center; }
+.step b { font-family: var(--font-display); font-weight: 700; }
+.step span { color: var(--fg-2); font-size: 14px; }
+
+.foot { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--fg-3); font-size: 13px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.brand { font-family: var(--font-display); font-weight: 900; letter-spacing: 0.02em; background: var(--grad-warm); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; }
+a { color: var(--orange); }
+:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+html { scroll-behavior: smooth; }
+</style>
+
+<div class="wrap">
+  <header class="hero">
+    <div class="eyebrow">Plajah Messaging <span class="dot"></span> <span class="muted">Business model</span> <span class="dot"></span> <span class="muted">Research and planning · not being built yet</span> <span class="dot"></span> <span class="muted">Companion to the Business Phone spec</span></div>
+    <h1>Plajah Messaging Model</h1>
+    <p class="lede">Plajah as the texting service, and later the phone service, for every org and business on the platform, running on Telnyx. What it unlocks, what it exposes us to, who pays whom, what goes into the plans that already exist, and the order to build it in.</p>
+    <div class="notice"><b>Not legal advice</b><span>Items marked <span class="pill gate">Counsel gate</span> need a telecom and TCPA attorney before launch. Costs are list rates gathered 1 Dec 2026, and the plan headroom figures are estimates to check against the internal cost sheet.</span></div>
+  </header>
+
+  <nav class="toc" aria-label="Sections">
+    <a href="#answer">Short answer</a><a href="#unlocks">What it unlocks</a><a href="#billing">Who pays whom</a><a href="#liability">Liability</a><a href="#regulation">Regulation</a><a href="#plans">In the plans</a><a href="#trust">Trust and abuse</a><a href="#build">What we build</a><a href="#phases">Phases</a><a href="#decide">Decisions</a><a href="#sources">Sources</a>
+  </nav>
+
+  <section id="answer">
+    <div class="sec-head"><span class="sec-num">01</span><h2>The short answer</h2></div>
+    <div class="rules">
+      <div class="rule"><div class="n">1</div><div><h4>Yes, Plajah can be everyone's texting service</h4><p>We charge a per-text price with a margin. Telnyx is built for this, with one Managed Account per customer and an API for registering each customer's texting.</p></div></div>
+      <div class="rule"><div class="n">2</div><div><h4>Texting: white label</h4><p>The org pays Plajah and Plajah pays Telnyx. It's the simplest for a church or corner store and has the best margin. Regulation is lighter than for calling.</p></div></div>
+      <div class="rule"><div class="n">3</div><div><h4>Calling: decide with counsel <span class="pill gate">Counsel gate</span></h4><p>The Telnyx setup is the same either way; only who gets billed changes. Reselling calls brings FCC and Universal Service Fund filings. Letting the org pay Telnyx directly avoids most of that.</p></div></div>
+      <div class="rule"><div class="n">4</div><div><h4>Big senders bring their own account</h4><p>Large orgs and developers connect their own Telnyx or Twilio account. Plajah charges for the software only.</p></div></div>
+      <div class="rule"><div class="n">5</div><div><h4>The main risk is texting-consent lawsuits</h4><p>That risk is bigger than the carrier bill. We manage it by making the org the sender, enforcing consent and STOP in code, and putting each org on its own Telnyx account.</p></div></div>
+    </div>
+  </section>
+
+  <section id="unlocks">
+    <div class="sec-head"><span class="sec-num">02</span><h2>What it unlocks for Plajah</h2></div>
+    <div class="grid3">
+      <div class="card lane-plajah"><span class="lane-label">Revenue</span><p class="small">A margin on every text, number and, later, minute, growing with each customer's own business. Texting built into the plans is a reason to choose them over separate tools.</p></div>
+      <div class="card lane-partner"><span class="lane-label">Stickiness</span><p class="small">An org's public number and its consent lists live on Plajah. Porting a number out stays easy: that's the law, and it's our pricing rule.</p></div>
+      <div class="card lane-person"><span class="lane-label">Reach</span><p class="small">Push only reaches people with the app. Texting reaches every member and customer, which matters most for older church members and walk-in customers.</p></div>
+    </div>
+    <h3>Things Plajah already does that end in "…and then tell the customer"</h3>
+    <div class="tbl"><table>
+      <thead><tr><th>Already on Plajah</th><th>What texting adds</th></tr></thead>
+      <tbody>
+        <tr><td>POS, store orders, kiosk</td><td>"Order #142 is ready", shipping updates, receipts</td></tr>
+        <tr><td>Offers and loyalty</td><td>Rewards earned, birthday offer, double-points weekend</td></tr>
+        <tr><td>Elevate giving</td><td>Text GIVE for a personal giving link; year-end statement ready</td></tr>
+        <tr><td>Events and Evite</td><td>RSVP confirmations, day-before reminders, "doors open"</td></tr>
+        <tr><td>Huddles, meetings, Prayer Call</td><td>"Starting now, tap to join", or dial in by phone</td></tr>
+        <tr><td>Plan</td><td>Task due and follow-up reminders to staff</td></tr>
+        <tr><td>Academia and classes</td><td>Class moved, assignment due, notices to parents</td></tr>
+        <tr><td>Live</td><td>"We're live now"</td></tr>
+        <tr><td>Elevate members</td><td>Prayer chain, service changes, weather closings</td></tr>
+        <tr><td>CRM correspondence</td><td>Texts as a template channel next to email, push and mail</td></tr>
+      </tbody>
+    </table></div>
+    <p class="flow-note">It also replaces tools orgs pay for today: church texting apps, small-business text marketing tools, loyalty-text add-ons, appointment reminders and separate business phone lines. Later, a public messaging API lets apps built on Plajah send texts through us.</p>
+    <h3>Illustrative economics (not a forecast)</h3>
+    <p class="sub">A text costs about $0.009 (Telnyx about $0.004 plus carrier fees of $0.003–0.005) and sells at about $0.018. A church sending 2,500 texts a month nets Plajah about $22. A shop sending 3,500 nets about $31. At 1,000 active orgs averaging 3,000 texts, that's about $27,000 a month in texting margin before support costs.</p>
+  </section>
+
+  <section id="billing">
+    <div class="sec-head"><span class="sec-num">03</span><h2>Who pays whom</h2></div>
+    <p class="sub">Every org gets its own Telnyx Managed Account under Plajah's master account, whichever way it's billed. Only the billing differs, so moving an org between models is a setting, not a migration. One org's bad traffic gets that org suspended, not all of Plajah.</p>
+    <div class="tbl"><table>
+      <thead><tr><th></th><th>A. White label</th><th>B. Org pays Telnyx</th><th>C. Bring your own carrier</th></tr></thead>
+      <tbody>
+        <tr><td>How</td><td>Org pays Plajah per text, number or minute on its Plajah bill; Plajah pays Telnyx</td><td>Org puts its own card on its Telnyx Managed Account; Plajah charges a software fee</td><td>Org connects its own Telnyx or Twilio account</td></tr>
+        <tr><td>Telnyx bills</td><td>Plajah</td><td>The org</td><td>The org</td></tr>
+        <tr><td>Plajah earns</td><td>Usage margin plus plan</td><td>Plan fee, optionally a per-message platform fee</td><td>Plan fee</td></tr>
+        <tr><td>For the org</td><td>One bill, simplest</td><td>Two bills, plus Telnyx's terms</td><td>For orgs that already have a carrier</td></tr>
+        <tr><td>Regulatory weight on Plajah</td><td>Highest</td><td>Lower (counsel to confirm)</td><td>Lowest</td></tr>
+        <tr><td>Unpaid-bill risk</td><td>Plajah's</td><td>The org's</td><td>The org's</td></tr>
+      </tbody>
+    </table></div>
+    <h3>Recommended mix</h3>
+    <div class="tbl"><table>
+      <thead><tr><th>What they're doing</th><th>Model</th></tr></thead>
+      <tbody>
+        <tr><td>Order and notification texts, rewards, text-to-give (most orgs)</td><td><span class="pill ok">A</span></td></tr>
+        <tr><td>Business phone numbers and calls</td><td><span class="pill ok">A</span> if counsel clears Plajah as a calling reseller, otherwise <span class="pill pending">B</span></td></tr>
+        <tr><td>Very high volume, short codes, regulated industries</td><td><span class="pill pending">C</span> or <span class="pill pending">B</span></td></tr>
+        <tr><td>Developers using the Plajah messaging API</td><td><span class="pill ok">A</span>, with prepaid text packs bought from Plajah</td></tr>
+      </tbody>
+    </table></div>
+    <h3>Money rules</h3>
+    <ul class="clean">
+      <li><b>No held money.</b> Model A sells a service. Text packs are usage that expires on a stated date, shown as "1,000 texts", not a cash balance. <span class="pill gate">Counsel gate</span> on packs versus stored value.</li>
+      <li><b>Text-to-give donations never touch Plajah.</b> The text carries a link, and the gift goes from donor to org through the existing Stripe flow. Charging gifts to the donor's phone bill is out of scope.</li>
+      <li><b>Honest pricing.</b> The per-text price is shown up front. Registration and carrier fees appear on their own lines at cost. Cancel in two taps. Numbers are released or ported on request.</li>
+      <li><b>Unpaid bills in model A.</b> Each org has a monthly usage cap by default and a card on file. Texting pauses, and nothing is deleted, when a bill is unpaid.</li>
+    </ul>
+  </section>
+
+  <section id="liability">
+    <div class="sec-head"><span class="sec-num">04</span><h2>Legal exposure and liability</h2></div>
+    <div class="tbl"><table>
+      <thead><tr><th>Exposure</th><th>Size</th><th>Who carries it</th><th>How we reduce it</th></tr></thead>
+      <tbody>
+        <tr><td>Texting-consent lawsuits (TCPA)</td><td>$500 per text, up to $1,500 if willful; class actions multiply it</td><td>The org as sender. A platform shares it if it's so involved it effectively sends the texts, or knowingly lets a customer break the law.</td><td>The org writes and sends its own messages. Plajah never texts an org's contacts on its own. Consent is required in code before marketing or bulk sends, and STOP is enforced everywhere. We suspend on notice. Our terms carry org warranties and indemnity, and we carry TCPA-specific insurance.</td></tr>
+        <tr><td>Carrier fines</td><td>T-Mobile charges per violation, for example about $2,000 for phishing and up to $10,000 for repeat violations</td><td>Plajah first, as the registered platform; recovered from the org under our terms</td><td>Screening for banned content, rate limits for new senders, a separate account per org, fines passed through in our terms</td></tr>
+        <tr><td>State texting laws</td><td>Florida, Oklahoma, Maryland, Washington, Texas and others: stricter consent, quiet hours ending as early as 8 p.m., limits like 3 texts a day on one subject</td><td>Sender, and the platform as above</td><td>Marketing texts default to 8 a.m.–8 p.m. in the recipient's time zone, with frequency caps</td></tr>
+        <tr><td>Suspension by Telnyx or carriers</td><td>Loss of all sending</td><td>Plajah</td><td>A separate account per org; opt-out and complaint monitoring; automatic pause when an org's rates spike</td></tr>
+        <tr><td>Data and privacy</td><td>Breach or misuse of contact lists</td><td>Plajah as processor, org as owner</td><td>Consent ledger, encryption, role-based access, retention limits, no use for ads</td></tr>
+        <tr><td>Law enforcement requests</td><td>Subpoenas for message logs</td><td>Plajah</td><td>A written request process, minimum retention, counsel review</td></tr>
+        <tr><td>Minors</td><td>Texting children; school notices</td><td>Org and platform</td><td>Academia texts go to parent or guardian numbers only</td></tr>
+        <tr><td>Charity registration for text-to-give</td><td>State rules on asking for donations</td><td>The org, same as online giving today</td><td>A note in onboarding</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="regulation">
+    <div class="sec-head"><span class="sec-num">05</span><h2>Regulatory weight by product</h2></div>
+    <div class="grid2">
+      <div class="card lane-plajah"><span class="lane-label">Texting only · light</span><p class="small">The FCC classed texts as information services in 2018, which keeps texting outside most phone-company rules. The rules that apply are the TCPA, the carriers' industry guidelines, texting registration and state laws. <span class="pill gate">Counsel gate</span> to confirm reselling texts needs no FCC registration.</p></div>
+      <div class="card lane-plajah"><span class="lane-label">Calling, model A · heavy</span><p class="small">Plajah becomes a calling reseller. That means FCC/USAC registration and filings and Universal Service Fund contributions (the proposed rate for late 2026 is 42% of the assessable interstate share, passed through as its own line). It also brings 911 duties, call-record privacy rules, lawful-intercept support through the carrier, robocall filings and state telecom taxes. <span class="pill gate">Counsel gate</span></p></div>
+      <div class="card lane-partner"><span class="lane-label">Calling, model B or C · lighter</span><p class="small">Telnyx or the org's own carrier is the provider of record, and Plajah is software. Counsel to confirm where the line sits for managed accounts.</p></div>
+      <div class="card lane-person"><span class="lane-label">Public messaging API · medium</span><p class="small">The same rules as texting, but Plajah sees less of who's sending, so it needs the strongest identity checks.</p></div>
+    </div>
+    <h3>Contracts and policies needed before launch</h3>
+    <ol class="clean">
+      <li>Messaging terms for orgs: they are the sender, warrant consent, indemnify Plajah, and carry any carrier fines; suspension rights; data processing terms.</li>
+      <li>An acceptable use policy that matches Telnyx's and the carriers' rules.</li>
+      <li>The Telnyx agreement as a platform with Managed Accounts: reseller clauses, fine pass-through, volume pricing.</li>
+      <li>A privacy policy update covering message data, consent records and retention.</li>
+      <li>Insurance: cyber cover, plus a policy that explicitly covers TCPA claims, which general liability usually excludes.</li>
+      <li>For calling under model A: FCC and USAC registrations, 911 notices to users, call-record privacy certification.</li>
+    </ol>
+  </section>
+
+  <section id="plans">
+    <div class="sec-head"><span class="sec-num">06</span><h2>What goes into the plans that already exist</h2></div>
+    <p class="sub">The plans: Non-Profits, Arts &amp; Culture &amp; Faith Institutions at $97 plus $27 per location, and Business at $119 plus $29 per location. The rule: every plan keeps at least a 20% margin in the worst month, with every allowance fully used and Stripe fees included.</p>
+    <h3>Room left today (estimate)</h3>
+    <div class="tbl"><table>
+      <thead><tr><th>Plan</th><th>Worst-case cost now</th><th>Price</th><th>Margin</th><th>Room before 20%</th></tr></thead>
+      <tbody>
+        <tr><td>Non-profit / faith</td><td class="num">~$77.50</td><td class="num">$97</td><td class="num">~20%</td><td><span class="pill gate">~$0</span></td></tr>
+        <tr><td>Business</td><td class="num">~$78.20</td><td class="num">$119</td><td class="num">~34%</td><td><span class="pill ok">~$17</span></td></tr>
+        <tr><td>Non-profit location</td><td class="num">~$20.30</td><td class="num">$27</td><td class="num">~25%</td><td class="num">~$1.30</td></tr>
+        <tr><td>Business location</td><td class="num">~$20.40</td><td class="num">$29</td><td class="num">~30%</td><td class="num">~$2.80</td></tr>
+      </tbody>
+    </table></div>
+    <p class="flow-note">The non-profit plan is already at the line, mostly because of its meetings allowance (about $30 in the worst case on hosted LiveKit). Running LiveKit ourselves, at about 1¢ per person-hour, would free about $27 there.</p>
+
+    <div class="rules" style="margin-top:18px">
+      <div class="rule"><div class="n">✓</div><div><h4>Texts paid with plan credits cost nothing extra</h4><p>Plan credits are already budgeted at their worst cost, about $0.0067 each. At <b>1 text = 2 credits</b>, a text costs at most $0.009, which is $0.0045 per credit, less than a credit's worst case. So spending credits on texts can't break the 20% rule on any plan, and no price changes. A picture text is 6 credits. On the non-profit plan, 2,500 credits cover up to 1,250 texts.</p></div></div>
+    </div>
+
+    <h3>Proposal</h3>
+    <div class="tbl"><table>
+      <thead><tr><th></th><th>Non-profit / faith $97</th><th>Business $119</th></tr></thead>
+      <tbody>
+        <tr><td>Push and in-app notifications, pair your own phone, CRM call logging</td><td>Included, unlimited</td><td>Included, unlimited</td></tr>
+        <tr><td>Texts paid with plan credits (2 per text, 6 per picture text)</td><td>Included</td><td>Included</td></tr>
+        <tr><td>Business phone number and texting registration</td><td><b>$4/month add-on</b> (cost ~$2.60), or included once self-hosted meetings free up room</td><td><b>Included</b> (cost ~$2.60)</td></tr>
+        <tr><td>Texts included on top of credits</td><td>Use credits</td><td><b>500 a month</b> (cost ~$4.50)</td></tr>
+        <tr><td>Each extra location</td><td>—</td><td>+1 number and +100 texts (cost ~$2)</td></tr>
+        <tr><td>Worst-case margin after this</td><td class="num">~20%, unchanged</td><td class="num">~28%</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>Text packs for heavier senders</h3>
+    <div class="tbl"><table>
+      <thead><tr><th>Pack</th><th>Price</th><th>Per text</th><th>Worst-case margin</th></tr></thead>
+      <tbody>
+        <tr><td>1,000 texts</td><td class="num">$15</td><td class="num">1.5¢</td><td class="num">~35%</td></tr>
+        <tr><td>5,000 texts</td><td class="num">$65</td><td class="num">1.3¢</td><td class="num">~27%</td></tr>
+        <tr><td>10,000 texts</td><td class="num">$120</td><td class="num">1.2¢</td><td class="num">~22%</td></tr>
+      </tbody>
+    </table></div>
+    <p class="flow-note">Orgs that outgrow the low-volume registration pay the standard registration (about $10 a month) at cost, on its own line. Calling minutes wait for voice: 300 minutes costs at most about $4.20 before regulatory fees, which the Business plan can absorb and the non-profit plan can't yet.</p>
+    <div class="card" style="margin-top:14px"><span class="lane-label" style="color:var(--fg-3)">How it reads on the plan page</span><p style="margin:0">"Texting built in: use your credits (1 text = 2 credits). Business adds a local number and 500 texts a month."</p></div>
+  </section>
+
+  <section id="trust">
+    <div class="sec-head"><span class="sec-num">07</span><h2>Trust and abuse prevention</h2></div>
+    <p class="sub">Most violations can be stopped before a text goes out, and most of the rest show up in an org's sending pattern within hours. Software can't prove consent an org says it collected offline. So the design makes the right way the easy way, checks what it can, and puts the remaining liability on the org by contract.</p>
+
+    <h3>Hard rules checked before every send</h3>
+    <ul class="clean">
+      <li><b>Consent per purpose.</b> Marketing needs a written opt-in on record. Order and notification texts need the customer relationship.</li>
+      <li><b>STOP is final.</b> An opted-out number is blocked for that org across every Plajah feature, until the person texts START.</li>
+      <li><b>Quiet hours</b> in the recipient's time zone, with the strictest common window (8 a.m.–8 p.m.) for marketing.</li>
+      <li><b>Frequency caps</b>, for example no more than 3 texts on one subject in 24 hours.</li>
+      <li><b>Purpose matches the registration.</b> A promo can't go out on a number registered only for order notifications.</li>
+      <li><b>Do Not Call check</b> for marketing sent without written consent.</li>
+      <li><b>Reassigned numbers check.</b> The FCC keeps a database of numbers that changed owner. Checking it before texting after a long gap gives a legal safe harbor.</li>
+      <li><b>Content screen.</b> Banned categories: phishing, illegal goods, hate content, unlicensed cannabis. Alcohol and firearms need an age gate. Links go only through a Plajah-branded shortener, because carriers filter public shorteners. Every message names the org, and marketing says "Reply STOP to opt out".</li>
+    </ul>
+
+    <h3>Watching how each org sends</h3>
+    <div class="grid2">
+      <div class="card"><span class="lane-label" style="color:var(--warning)">Warning signs</span><p class="small">A high opt-out rate on a campaign. Carrier blocks and spam-filter codes from Telnyx. Many undeliverable numbers, a sign of old or bought lists. Many recipients who never dealt with the org. Sudden volume spikes. Near-identical messages across many orgs (one spammer, several accounts). Links to domains already used by suspended orgs.</p></div>
+      <div class="card"><span class="lane-label" style="color:var(--success)">New orgs earn their limits</span><p class="small">Low daily caps at first, rising while delivery and opt-out numbers stay healthy. Verified orgs with a sending history get higher limits.</p></div>
+    </div>
+
+    <h3>Proving consent</h3>
+    <p class="sub">Where consent came from sets how much it's trusted.</p>
+    <div class="tbl"><table>
+      <thead><tr><th>Consent source</th><th>Trust</th><th>Marketing texts</th></tr></thead>
+      <tbody>
+        <tr><td>Captured on Plajah: sign-up form, QR code, POS or checkout checkbox, texting JOIN, membership, giving checkout</td><td><span class="pill ok">Full</span></td><td>Yes</td></tr>
+        <tr><td>Confirmed in the app by the Plajah user</td><td><span class="pill ok">Full</span></td><td>Yes</td></tr>
+        <tr><td>Plajah sign-up sheet, uploaded and read</td><td><span class="pill ok">High</span></td><td>Yes, once the numbers match the sheet</td></tr>
+        <tr><td>Other paper or digital records, uploaded and signed off by the org</td><td><span class="pill pending">Medium</span></td><td>Yes, after a small, watched test batch</td></tr>
+        <tr><td>Pasted list with no records</td><td><span class="pill gate">Low</span></td><td>No: order and notification texts only</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="grid3" style="margin-top:14px">
+      <div class="card lane-plajah"><span class="lane-label">Paper trail uploads</span><p class="small">A forged sheet is still possible, but forging hundreds of handwritten entries is real work, compared with pasting a list. The upload is the best evidence in a lawsuit. Numbers on the sheet are read and matched to the list, and anything unmatched is flagged. The sheet must say who will text, what kind of texts, and how to stop. Dates and near-identical handwriting are flagged. For larger imports, we pick a few numbers at random and the org shows those sign-ups.</p></div>
+      <div class="card lane-partner"><span class="lane-label">Plajah sign-up sheet</span><p class="small">A printable sheet with the correct wording, a unique sheet ID and a QR code to the same sign-up online. The wording is right by default, our system reads our own layout reliably, and most people scan the QR code, which records consent directly.</p></div>
+      <div class="card lane-person"><span class="lane-label">Matching Plajah accounts</span><p class="small">If an imported number belongs to a Plajah user with a verified number, they get an in-app notice: "Grace Church added you to text updates. Keep or Stop?" No text is sent, so there's no texting-law risk. Matched numbers already linked to the org (member, follower, buyer, giver) suggest a real list; matched numbers with no link are a red flag.</p></div>
+    </div>
+    <p class="flow-note">Account matching only ever raises trust. Early on, most customers won't be on Plajah, so a low match rate never counts against an org. Matching runs on the server. The org sees only a score and counts, such as "312 of 800 confirmed", never which numbers belong to Plajah users or who they are. Only verified account numbers are used, and the privacy policy says so.</p>
+
+    <h3>Escalation</h3>
+    <div class="card">
+      <div class="flow">
+        <span class="st end">allow</span><span class="arr">→</span><span class="st">warn the org</span><span class="arr">→</span><span class="st hot">hold for review</span><span class="arr">→</span><span class="st hot">throttle</span><span class="arr">→</span><span class="st stop">pause the campaign</span><span class="arr">→</span><span class="st stop">suspend texting</span>
+      </div>
+      <p class="flow-note">Each step says why and how to fix it, with an appeal. Holds and suspensions go to an admin review queue next to the existing Store alerts. Every send records the consent it relied on, the rules it passed and the message content. That record defends the org and Plajah in a dispute, and most texting tools don't give orgs that proof.</p>
+    </div>
+
+    <h3>What it can't solve</h3>
+    <ul class="clean">
+      <li><b>Forged records for people who aren't on Plajah.</b> High opt-out and complaint rates on the first test batch catch them later, and the liability stays with the org that signed off.</li>
+      <li><b>Carrier filtering</b> happens on its own: a text that passes every Plajah check can still be blocked.</li>
+      <li><b>Monitoring creates knowledge.</b> The FCC weighs whether a platform knowingly let unlawful sending continue. Once the system flags something, Plajah must act, so escalation has to be automatic and logged. <span class="pill gate">Counsel gate</span></li>
+    </ul>
+    <p class="flow-note"><b>When it lands:</b> hard rules, the consent ledger and send records come in phase 0. Behaviour monitoring, trust tiers and escalation are live before marketing opens in phase 2. Paper-trail uploads, the Plajah sign-up sheet and in-app confirmation also arrive in phase 2.</p>
+  </section>
+
+  <section id="build">
+    <div class="sec-head"><span class="sec-num">08</span><h2>What we build: one messaging service</h2></div>
+    <p class="sub">Every part of Plajah sends through one service, so the rules live in one place.</p>
+    <ul class="clean">
+      <li><b>One send call</b> tagged with its purpose: transactional, notification, marketing, giving or conversation.</li>
+      <li><b>Consent ledger</b> per contact, per org, per purpose: source, wording, time. STOP, HELP and START handled automatically and synced to the CRM.</li>
+      <li><b>Rules in code:</b> marketing blocked without written consent, quiet hours by the recipient's time zone, frequency caps, content screening, limits for new senders.</li>
+      <li><b>Push first:</b> people with the app get a push; a text goes only when push fails, or when the org marks a message "always text".</li>
+      <li><b>A Telnyx Managed Account per org</b>, created at onboarding, with texting registration through the API and its status shown plainly.</li>
+      <li><b>Metering and billing:</b> usage per org and purpose, credits, included texts, packs, caps, invoices with pass-through lines.</li>
+      <li><b>Monitoring:</b> opt-out and complaint rates per org, automatic pause thresholds, an admin console view.</li>
+    </ul>
+  </section>
+
+  <section id="phases">
+    <div class="sec-head"><span class="sec-num">09</span><h2>Phases</h2></div>
+    <div class="steps">
+      <div class="step"><div class="n">0</div><div><b>Foundation.</b> <span>Counsel review (terms, acceptable use, texting resale, packs versus stored value); Telnyx platform agreement; TCPA insurance quote; the messaging service with consent ledger, STOP, quiet hours and metering, internal only. Moves on when counsel signs off on texting under model A.</span></div></div>
+      <div class="step"><div class="n">1</div><div><b>Transactional and notifications.</b> <span>Low risk. Order ready, shipping, receipts, event reminders, "meeting starting now", org notices to members; push-first routing; credits and Business texts live. Moves on after 20 pilot orgs, opt-outs under 2%, and no carrier fines for 60 days.</span></div></div>
+      <div class="step"><div class="n">2</div><div><b>Marketing and rewards.</b> <span>Medium risk. Keyword opt-in (JOIN), sign-up at the POS, kiosk and pages, rewards and promos, CRM segments, scheduled campaigns behind consent checks, frequency caps, content screening.</span></div></div>
+      <div class="step"><div class="n">3</div><div><b>Giving and two-way texting.</b> <span>Text GIVE for a giving link, prayer chain, member broadcasts, a shared two-way inbox in Chat, CRM text templates. Piloted with a Detroit church.</span></div></div>
+      <div class="step"><div class="n">4</div><div><b>Calling.</b> <span>High regulatory weight. Business numbers and calls from the Business Phone spec, under model A or B as counsel decides, with 911 and call-record privacy in place.</span></div></div>
+      <div class="step"><div class="n">5</div><div><b>Scale and API.</b> <span>Toll-free numbers and short codes for big senders, bring your own carrier, a public messaging API with identity checks and prepaid packs.</span></div></div>
+    </div>
+
+    <h3>Launch approach: build it dark, then switch it on as a surprise benefit</h3>
+    <p class="sub">Build each phase fully, ship it switched off, and turn it on when there are enough customers. It arrives as a benefit added to the plans people already pay for, and they pay only for use beyond what's included.</p>
+    <div class="grid3">
+      <div class="card lane-plajah"><span class="lane-label">Why it works</span><p class="small">The included parts are already safe for margins. Texts paid with credits can't break the worst-case rule, and Business stays near 28%. Telnyx has no monthly minimum, and numbers and registrations are bought per org only when that org turns texting on, so a switched-off build costs nothing to keep. Counsel, insurance and the carrier agreement can review working software.</p></div>
+      <div class="card lane-partner"><span class="lane-label">How it stays off</span><p class="small">A server switch for each capability (texting, marketing, calling), the same pattern used for meetings and live: when off, nothing reaches Telnyx. Screens stay hidden behind the existing feature flags. An allow-list turns it on for the Plajah org and invited pilots only. Testing uses Telnyx's test numbers.</p></div>
+      <div class="card lane-person"><span class="lane-label">When to switch it on</span><p class="small">That phase's counsel gates are cleared, insurance is in place and the Telnyx agreement is signed. Pilots run clean for 60 days. Support articles and the review queue are ready. Then demand decides: a target number of paying orgs, or enough orgs asking for it. Kenne sets the number.</p></div>
+    </div>
+    <div class="rules" style="margin-top:14px">
+      <div class="rule"><div class="n">1</div><div><h4>Nothing is promised before it's on</h4><p>Plan pages, checkout and sales copy don't mention texting or phone until launch.</p></div></div>
+      <div class="rule"><div class="n">2</div><div><h4>Included parts are automatic; paid parts are opt-in</h4><p>At launch every eligible org gets the included benefit with no action needed. Anything that costs money (packs, extra numbers, higher-volume registration) starts only after someone with billing rights turns it on and sets a monthly cap. Existing subscriptions are never silently charged more. Changing what a subscriber pays needs their agreement under card-network rules and state auto-renewal laws.</p></div></div>
+      <div class="rule"><div class="n">3</div><div><h4>The lawyer signs off before it's switched on, not before it's built</h4><p>Each phase's counsel gates must be cleared before that phase goes live.</p></div></div>
+      <div class="rule"><div class="n">4</div><div><h4>Announce it plainly</h4><p>"New in your plan: texting and a business number, at no extra cost. You only pay if you go past what's included."</p></div></div>
+    </div>
+    <p class="flow-note">The risk of building early is that code left switched off falls behind the rest of Plajah. Its tests stay in the normal test run so it keeps working while off.</p>
+  </section>
+
+  <section id="decide">
+    <div class="sec-head"><span class="sec-num">10</span><h2>Decisions needed</h2></div>
+    <ol class="clean">
+      <li>Confirm reselling texts needs no FCC registration. <span class="pill gate">Counsel gate</span></li>
+      <li>Calling under model A (Plajah registers as a reseller) or model B (the org pays Telnyx). <span class="pill gate">Counsel gate</span></li>
+      <li>Prepaid text packs treated as service, not stored value. <span class="pill gate">Counsel gate</span></li>
+      <li>The plan proposal: 2 credits per text for everyone, number and 500 texts included in Business, a $4 number add-on for non-profits.</li>
+      <li>Whether to self-host LiveKit first, so the non-profit plan can include a number too.</li>
+      <li>Whether models B and C carry a per-message platform fee, or the plan fee only.</li>
+      <li>A budget for TCPA insurance.</li>
+      <li>How fast Plajah must act once monitoring flags an org, since flagging gives Plajah knowledge of the problem. <span class="pill gate">Counsel gate</span></li>
+      <li>Privacy policy wording for matching imported numbers against verified Plajah account numbers.</li>
+    </ol>
+  </section>
+
+  <section id="sources">
+    <div class="sec-head"><span class="sec-num">11</span><h2>Sources</h2></div>
+    <ul class="clean">
+      <li>Platform liability: <a href="https://docs.fcc.gov/public/attachments/da-16-1299a1.pdf">FCC Enforcement Advisory 2016-06</a>, <a href="https://www.kelleydrye.com/viewpoints/blogs/ad-law-access/fcc-reaffirms-potential-tcpa-liability-for-text-message-platforms">Kelley Drye</a>, <a href="https://www.henson-legal.com/newsroom/were-just-the-platform-a-court-explains-why-that-might-not-be-enough">Henson Legal</a>, <a href="https://www.wsgrdataadvisor.com/2015/09/fcc-issues-omnibus-tcpa-declaratory-ruling-and-order-addressing-numerous-issues-regarding-calling-and-texting-consumers/">WSGR on the 2015 order</a></li>
+      <li>Carrier fines: <a href="https://support.twilio.com/hc/en-us/articles/4410588996123-U-S-Carrier-Penalties-for-Non-Compliant-Messaging">Twilio</a>, <a href="https://api.support.vonage.com/hc/en-us/articles/4406837782548-10-DLC-Non-Compliance-Fines">Vonage</a>, <a href="https://support.twilio.com/hc/en-us/articles/44609260499995-T-Mobile-Messaging-Carrier-Fee-Changes-January-2026">T-Mobile fee changes, Jan 2026</a></li>
+      <li>State laws: <a href="https://www.bytebacklaw.com/2026/07/looking-back-on-the-last-year-of-state-level-tcpa-updates/">ByteBack Law 2026 roundup</a>, <a href="https://www.manatt.com/insights/newsletters/tcpa-connect/state-mini-tcpa-telemarketing-laws-continue-to-p">Manatt</a>, <a href="https://dwt.com/blogs/broadband-advisor/2023/05/telemarketing-tcpa-maryland-florida">DWT</a></li>
+      <li>Universal Service Fund rate: <a href="https://docs.fcc.gov/public/attachments/DA-26-946A1.pdf">FCC DA 26-946</a></li>
+      <li>Telnyx accounts and pricing, texting registration fees, reseller duties: see the sources in the Business Phone spec</li>
+    </ul>
+  </section>
+
+  <footer class="foot"><span><span class="brand">Plajah</span> · Messaging business model · draft 1 Dec 2026</span><span>Source: docs/plajah-messaging-business-model.md</span></footer>
+</div>
