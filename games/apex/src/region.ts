@@ -565,6 +565,7 @@ const edgeU = { value: new THREE.Vector2(8256, 4608) };
 let waterMesh: THREE.Mesh | null = null;
 let waterSurface: WaterSurface | null = null;
 let mapMode = false;
+let refLookExposure = 0;                                                                // a reference scene's locked exposure (applyRefLook); 0 in normal play
 let todKey = 'golden';
 let todMode: 'preset' | 'dynamic' | 'realtime' = 'preset';
 let cycleHour = 17.5;
@@ -3839,7 +3840,7 @@ function stepWeather(dt: number): void {
   const f = wx.flash;
   sun.intensity = curTod.sunInt * w.sun * (1 + f * 2.5);
   hemi.intensity = curTod.hemiInt * w.hemi * (1 + f * 1.6);
-  renderer.toneMappingExposure = curTod.exposure + w.exposure + f * 0.45;
+  renderer.toneMappingExposure = curTod.exposure + w.exposure + f * 0.45 + refLookExposure;
   scene.environmentIntensity = curTod.env * (0.45 + 0.55 * w.sun) * (1 + f);
   wetU.value = w.wet;
   const nkCloud = curTod.nightK;
@@ -7928,6 +7929,9 @@ async function boot(): Promise<void> {
   });
   mapEditor.load(userMap ?? { version: 1, features: [] });
   (window as any).refScenes = REF_SCENES;
+  // a reference scene's locked look (time of day + weather it is judged in), for photo mode, the cine and the shot scripts
+  (window as any).applyRefLook = (id: string): boolean => { const r = REF_SCENES.find((q) => q.id === id); if (!r?.look) return false; setTimeOfDay(r.look.tod); wx.setWeather(r.look.weather, false, true); refLookExposure = r.look.exposure ?? 0; return true; };
+  (window as any).clearRefLook = (): void => { refLookExposure = 0; };
   // Kenne's hero shots as camera spots in the world (src/heroScenes.ts): a point on a circuit's built line, or a landmark seen from the river
   (window as any).heroScenes = () => HERO_SCENES.map((h) => {
     const sp = h.spot;
@@ -8880,6 +8884,11 @@ function frame(now: number): void {
   }
   frameProfiler.beginRender();
   atmosphere?.update(scene, camera, sunDir, sun.color, wx.cur.fogGrey, wx.cur.sun, curTod.nightK, mapMode, now);
+  if (countryScenes?.mist) {                                                    // creek mist: wisps on a clear day, a blanket in fog and overcast
+    const m = countryScenes.mist.material as THREE.MeshLambertMaterial;
+    m.opacity = THREE.MathUtils.clamp(0.05 + wx.cur.fogGrey * 0.32, 0, 0.32) * (1 - curTod.nightK * 0.5);   // per sheet: up to three stack round the bridge
+    countryScenes.mist.visible = !mapMode && m.opacity > 0.02;
+  }
   if (USE_WEBGPU) {
     const wAny = window as unknown as { __webgpuErrLogged?: boolean; __webgpuPostDisabled?: boolean };
     try {

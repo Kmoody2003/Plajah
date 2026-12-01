@@ -1,7 +1,7 @@
 """
 Download one Tela 3D backend's weights into D:\\Plajah Models — on purpose, one at a time (the runtime never downloads).
 
-  python engines/tela-3d/fetch_weights.py sf3d | triposr | hunyuan_mini | rembg | sam2
+  python engines/tela-3d/fetch_weights.py sf3d | triposr | hunyuan_mini | hunyuan_mv | rembg | sam2
 
 sf3d is gated on Hugging Face: accept the license at https://huggingface.co/stabilityai/stable-fast-3d with the account
 whose token is in HF_HOME first.
@@ -41,6 +41,14 @@ def fetch_hunyuan_mini():
                                       for f in ("config.yaml", "model.fp16.safetensors")])
 
 
+def fetch_hunyuan_mv():
+    """Hunyuan3D-2mv turbo (multi-view shape: front/left/back/right images in) + the Hunyuan3D-2 turbo VAE it decodes with."""
+    snapshot_download("tencent/Hunyuan3D-2mv", local_dir=os.path.join(HF_ROOT, "hy3dgen", "tencent", "Hunyuan3D-2mv"),
+                      allow_patterns=[f"hunyuan3d-dit-v2-mv-turbo/{f}" for f in ("config.yaml", "model.fp16.safetensors")])
+    snapshot_download("tencent/Hunyuan3D-2", local_dir=os.path.join(HF_ROOT, "hy3dgen", "tencent", "Hunyuan3D-2"),
+                      allow_patterns=[f"hunyuan3d-vae-v2-0-turbo/{f}" for f in ("config.yaml", "model.fp16.safetensors")])
+
+
 def fetch_rembg():
     dst = os.path.join(MODELS_ROOT, "u2net")
     os.makedirs(dst, exist_ok=True)
@@ -56,7 +64,7 @@ def fetch_sam2():
                                os.path.join(dst, "sam2.1_hiera_small.pt"))
 
 
-FETCHERS = {"sf3d": fetch_sf3d, "triposr": fetch_triposr, "hunyuan_mini": fetch_hunyuan_mini, "rembg": fetch_rembg, "sam2": fetch_sam2}
+FETCHERS = {"sf3d": fetch_sf3d, "triposr": fetch_triposr, "hunyuan_mini": fetch_hunyuan_mini, "hunyuan_mv": fetch_hunyuan_mv, "rembg": fetch_rembg, "sam2": fetch_sam2}
 
 if __name__ == "__main__":
     if len(sys.argv) != 2 or sys.argv[1] not in FETCHERS:

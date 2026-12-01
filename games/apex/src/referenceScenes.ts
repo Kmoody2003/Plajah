@@ -15,7 +15,11 @@ import { HOLLOW, MILLBROOK, BRIDGE, type Pt } from './countryScenes';
  * autumnLeaf() gives the street trees on the autumn street and round the court their autumn leaf colour (src/ezforest.ts takes it per tree).
  * Plain geometry and instanced meshes (no new materials work: the look is the graphics lane's).
  */
-export interface RefScene { n: number; id: string; name: string; cam: [number, number, number]; at: [number, number, number]; /** heights above the ground there */ rel?: boolean }
+export interface RefScene {
+  n: number; id: string; name: string; cam: [number, number, number]; at: [number, number, number]; /** heights above the ground there */ rel?: boolean;
+  /** the locked look of the reference: time of day and weather the shot is judged in (window.applyRefLook(id) sets them) */
+  look?: { tod: string; weather: string; /** added to the tone-mapping exposure while the look is on */ exposure?: number };
+}
 
 /** the suburban straight lined with houses (Eastside), for scene 8; the cul-de-sac for scene 2 is beside it */
 const AUTUMN = { a: { x: 7600, z: 2050 }, b: { x: 7934, z: 2209 } };
@@ -37,7 +41,8 @@ export function autumnLeaf(x: number, z: number, r: number): number | undefined 
 }
 
 export const REF_SCENES: RefScene[] = [
-  { n: 1, id: 'covered-bridge', name: 'Covered bridge, misty river', cam: [BRIDGE.at.x - 38, 5, BRIDGE.at.z + 30], at: [BRIDGE.at.x, 4, BRIDGE.at.z], rel: true },
+  // the reference framing: downstream on the right bank, 7 m up, back up the creek at the bridge with the road leaving it to the right
+  { n: 1, id: 'covered-bridge', name: 'Covered bridge, misty river', cam: [BRIDGE.at.x + 29, 10, BRIDGE.at.z - 41], at: [BRIDGE.at.x, 3, BRIDGE.at.z], rel: true, look: { tod: 'morning', weather: 'overcast', exposure: 0.6 } },
   { n: 2, id: 'cul-de-sac', name: 'Suburban cul-de-sac', cam: [7225, 2.2, 1990], at: [7261, 0.5, 1960], rel: true },
   { n: 3, id: 'dune-coast-road', name: 'Dune coast road', cam: [-5339, 2.2, -144], at: [-5588, 1.5, 100], rel: true },
   { n: 4, id: 'lake-bridge', name: 'Long bridge over the lake', cam: [1780, 4, -4240], at: [2050, 5, LAKE_ROAD_Z] },

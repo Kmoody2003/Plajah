@@ -20,9 +20,14 @@ sys.dont_write_bytecode = True
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--car', choices=['corsair', 'vanguard', 'aurelia', 'ironhide', 'badlands'])
+    parser.add_argument('--car', choices=['corsair', 'vanguard', 'aurelia', 'ironhide', 'badlands', 'sovereign'])
     parser.add_argument('--frame', type=int, choices=range(8), default=0)
     parser.add_argument('--check', action='store_true')
+    parser.add_argument('--views', help='multi-view shell from cleaned frames, e.g. left=3,back=4,right=6 (Hunyuan3D-2mv)')
+    parser.add_argument('--tag', default='a', help='name suffix for a multi-view try (hunyuan_mv_<tag>.glb)')
+    parser.add_argument('--steps', type=int, default=10)
+    parser.add_argument('--octree', type=int, default=380)
+    parser.add_argument('--faces', type=int, default=150000)
     args = parser.parse_args()
     faulthandler.dump_traceback_later(60, repeat=True)
     repo = Path(__file__).resolve().parents[3]
@@ -51,6 +56,8 @@ def main():
     if readiness['vramFreeMb'] < 4800:
         raise RuntimeError('Hunyuan needs about 4.5 GB free VRAM; another GPU job may be resident')
     folder = Path(__file__).parent / args.car
+    if args.views:
+        return multiview(tela, folder, args)
     output = folder / f'hunyuan_f{args.frame}.glb'
     if output.exists():
         raise FileExistsError(f'Refusing to overwrite review shell: {output}')
@@ -78,6 +85,26 @@ def main():
         manifest['cleanedFrames'].append(args.frame)
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     print(f"Saved {output}: {result['faces']} faces. Assembly and visual approval are pending.", flush=True)
+    faulthandler.cancel_dump_traceback_later()
+
+
+def multiview(tela, folder, args):
+    """Shell from several cleaned turntable frames: the far side is seen, not guessed."""
+    if not tela.backend_available('hunyuan_mv'):
+        raise RuntimeError('Hunyuan3D-2mv is not installed: engines/tela-3d/fetch_weights.py hunyuan_mv')
+    pairs = dict(p.split('=') for p in args.views.split(','))
+    output = folder / f'hunyuan_mv_{args.tag}.glb'
+    if output.exists():
+        raise FileExistsError(f'Refusing to overwrite review shell: {output}')
+    views = {tag: 'data:image/png;base64,' + base64.b64encode((folder / 'views' / f'cut{int(i)}.png').read_bytes()).decode('ascii')
+             for tag, i in pairs.items()}
+    print(f'{args.car}: multi-view shell from {pairs}', flush=True)
+    result = tela.multiview_to_mesh({'views': views, 'options': {
+        'alreadyCut': True, 'steps': args.steps, 'octreeResolution': args.octree, 'faceLimit': args.faces}})
+    output.write_bytes(base64.b64decode(result.pop('glbBase64')))
+    result['frames'] = pairs
+    (folder / f'hunyuan_mv_{args.tag}.metrics.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
+    print(f"Saved {output}: {result['faces']} faces, {result['executionTimeMs']} ms, VRAM peak {result['vramPeakMb']} MB", flush=True)
     faulthandler.cancel_dump_traceback_later()
 
 

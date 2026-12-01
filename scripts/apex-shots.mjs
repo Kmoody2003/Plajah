@@ -1,7 +1,7 @@
 // Headless visual check for Plajah Motorsport: Apex: drives the running dev server (preview "apex", port 4332) in Playwright Chromium on the real GPU
 // (Direct3D 11 through ANGLE; --swiftshader falls back to software), puts the game's debug camera at each shot, lets streaming settle and screenshots it.
 // Also reports the frame time the page itself measures (requestAnimationFrame) at each shot.
-// usage: node scripts/apex-shots.mjs [outDir] [--swiftshader] [--only name,name] [--tod noon] [--w 1600 --h 900] [--shots extra.json ([[name,[x,y,z],[ax,ay,az]],...])]
+// usage: node scripts/apex-shots.mjs [outDir] [--swiftshader] [--only name,name] [--tod noon] [--weather clear] [--look covered-bridge] [--w 1600 --h 900] [--shots extra.json ([[name,[x,y,z],[ax,ay,az]],...])]
 import {chromium} from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -46,10 +46,15 @@ const page = await browser.newPage({viewport: {width: W, height: H}});
 const errors = []; page.on('pageerror', e => errors.push(String(e))); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); else if (process.env.APEX_LOG && new RegExp(process.env.APEX_LOG).test(m.text())) console.log('[page]', m.text()); });
 await page.goto((process.env.APEX_URL || 'http://127.0.0.1:4332') + '/region.html', {timeout: 120000});
 await page.waitForFunction(() => window.regionViewer && window.countryShots, null, {timeout: 300000, polling: 1000});
-await page.evaluate((tod) => {
-  document.querySelectorAll('#mapCards').forEach((e) => { const p = e.closest('div[id]'); if (p) p.style.display = 'none'; });
-  window.setTod?.(tod); window.regionViewer.wx.setWeather('clear', false, true);
-}, tod);
+await page.evaluate(([tod, weather, look]) => {
+  // leave the overview menu for the full world (cineJump drops map mode), then hide every overlay so only the canvas is shot
+  window.cineJump?.(0);
+  const c = window.regionViewer.renderer.domElement;
+  for (const el of document.body.querySelectorAll('body > *')) if (!el.contains(c)) el.style.visibility = 'hidden';
+  for (let p = c.parentElement; p && p !== document.body; p = p.parentElement) for (const s of p.children) if (!s.contains(c)) s.style.visibility = 'hidden';
+  window.setTod?.(tod); window.regionViewer.wx.setWeather(weather, false, true);
+  if (look) window.applyRefLook?.(look);                                                 // a reference scene's locked look wins over --tod/--weather
+}, [tod, flag('--weather', 'clear'), flag('--look', '')]);
 await page.waitForTimeout(+flag('--settle', 0) * 1000);                                    // optional: let the city and its batches finish loading first
 const report = [];
 for (const [name, pos, at, rel] of SHOTS) {

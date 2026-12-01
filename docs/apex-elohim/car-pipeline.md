@@ -30,6 +30,15 @@ are real pieces on the scan body.
    (nose +Z, ground at y = 0, 4.78 m) to `sov_base.glb`; the painted copy goes to `public/games/apex/car/`.
    Single-image meshes are guessed on the far side. Prefer a multi-view mesh when one is available.
 
+   **Multi-view shell (2026-12-01):** Tela 3D now has `hunyuan_mv` (Hunyuan3D-2mv turbo, weights via
+   `engines/tela-3d/fetch_weights.py hunyuan_mv`, route `POST /tela3d/multiview-to-mesh`). From cleaned frames:
+   `"D:\Plajah Runtime	ela3d-py\Scripts\python.exe" -u games/apex/car/run_tela_shell.py --car sovereign --views left=3,back=4,right=6 --tag a`
+   (defaults: 10 steps, octree 380, 150k faces; it refuses to overwrite a try). Hunyuan's view order is front, then the
+   camera turned 90° clockwise round the object (left), back, 270° (right); when unsure which side is which, generate both
+   mappings and let the score decide. Score any shell, old or new, with the same tool:
+   `python -I games/apex/car/score_shell.py games/apex/car/sovereign <shell.glb> 3,4,6` (best-yaw silhouette IoU per frame;
+   numbers from car.html's carScore() are a different measure and not comparable).
+
    **Which Plajah workflow:** the shape generator is **Tela 3D**, also used by Argilla's generated-geometry route
    (`services/tela/tela3dService.ts`, `services/argilla/understand/`). The desktop starts it through
    `TELA3D_ENSURE`; the dev server starts it with `POST /api/local-ai/tela3d/ensure` (`routes/localAi.ts`).

@@ -11,6 +11,8 @@ Backends (one resident at a time on the 8 GB 4070):
   triposr       TripoSR              vertex-coloured mesh, ~1 s. MIT.
   hunyuan_mini  Hunyuan3D-2mini      the most detailed geometry, untextured (its texture painter needs 12+ GB).
                 (turbo, shape only)  Tencent Hunyuan Community License: not licensed in the EU, UK or South Korea.
+  hunyuan_mv    Hunyuan3D-2mv        shape from several views (front/left/back/right): no guessed far side. Same licence.
+                (turbo, shape only)  POST /tela3d/multiview-to-mesh {views: {front?, left?, back?, right?}, options}
 
 Run:  "D:\\Plajah Runtime\\tela3d-py\\Scripts\\python.exe" engines/tela-3d/tela3d_runtime.py [--port 51124]
 """
@@ -64,6 +66,11 @@ BACKENDS = {
         "files": ("config.yaml", "model.fp16.safetensors"),
         "textured": False, "license": "Tencent Hunyuan Community License (not licensed in the EU, UK or South Korea)",
     },
+    "hunyuan_mv": {
+        "label": "Hunyuan3D-2mv (multi-view shape)", "dir": os.path.join("hy3dgen", "tencent", "Hunyuan3D-2mv", "hunyuan3d-dit-v2-mv-turbo"),
+        "files": ("config.yaml", "model.fp16.safetensors"), "multiview": True,
+        "textured": False, "license": "Tencent Hunyuan Community License (not licensed in the EU, UK or South Korea)",
+    },
 }
 AUTO_ORDER = {"fast": ["sf3d", "triposr", "hunyuan_mini"], "detail": ["hunyuan_mini", "sf3d", "triposr"]}
 
@@ -74,10 +81,13 @@ def backend_dir(bid):
 
 def backend_available(bid):
     root = backend_dir(bid)
-    # Hunyuan's turbo (FlashVDM) path swaps in its own VAE from a sibling folder.
-    vae_ok = bid != "hunyuan_mini" or os.path.isdir(os.path.join(os.path.dirname(root), "hunyuan3d-vae-v2-mini-turbo"))
-    return vae_ok and all(os.path.isfile(os.path.join(root, f)) for f in BACKENDS[bid]["files"]) and \
-        os.path.isdir(os.path.join(SRC_ROOT, {"sf3d": "stable-fast-3d", "triposr": "TripoSR", "hunyuan_mini": "Hunyuan3D-2"}[bid]))
+    # Hunyuan's turbo (FlashVDM) path swaps in its own VAE: mini's from a sibling folder, the multi-view DiT decodes
+    # with Hunyuan3D-2's turbo VAE (hy3dgen enable_flashvdm's own mapping)
+    vae_dir = {"hunyuan_mini": os.path.join(os.path.dirname(root), "hunyuan3d-vae-v2-mini-turbo"),
+               "hunyuan_mv": os.path.join(HF_ROOT, "hy3dgen", "tencent", "Hunyuan3D-2", "hunyuan3d-vae-v2-0-turbo")}.get(bid)
+    vae_ok = vae_dir is None or os.path.isdir(vae_dir)
+    src = {"sf3d": "stable-fast-3d", "triposr": "TripoSR", "hunyuan_mini": "Hunyuan3D-2", "hunyuan_mv": "Hunyuan3D-2"}[bid]
+    return vae_ok and all(os.path.isfile(os.path.join(root, f)) for f in BACKENDS[bid]["files"]) and os.path.isdir(os.path.join(SRC_ROOT, src))
 
 
 def rembg_available():
@@ -87,6 +97,8 @@ def rembg_available():
 def resolve_backend(requested, quality="fast"):
     rid = str(requested or "auto").lower()
     if rid in BACKENDS:
+        if BACKENDS[rid].get("multiview"):
+            raise RuntimeError(f"{BACKENDS[rid]['label']} takes several views: use /tela3d/multiview-to-mesh")
         if not backend_available(rid):
             raise RuntimeError(f"{BACKENDS[rid]['label']} weights are not installed under {backend_dir(rid)}")
         return rid
@@ -208,8 +220,9 @@ def get_model(bid):
         torch.set_default_dtype(torch.float16)
         try:
             with torch.device(DEVICE):
-                model = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
-                    "tencent/Hunyuan3D-2mini", subfolder="hunyuan3d-dit-v2-mini-turbo", use_safetensors=True, device=DEVICE)
+                repo, sub = (("tencent/Hunyuan3D-2mv", "hunyuan3d-dit-v2-mv-turbo") if bid == "hunyuan_mv"
+                             else ("tencent/Hunyuan3D-2mini", "hunyuan3d-dit-v2-mini-turbo"))
+                model = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(repo, subfolder=sub, use_safetensors=True, device=DEVICE)
         finally:
             torch.set_default_dtype(torch.float32)
             safetensors.torch.load_file = mapped
@@ -328,6 +341,70 @@ def run_hunyuan_mini(img, opts):
     mesh = FaceReducer()(mesh, max_facenum=int(opts.get("faceLimit") or 60000))
     _STEPS["reduce"] = round(time.time() - t0, 1)
     return mesh
+
+
+def _hunyuan_clean(mesh, opts):
+    from hy3dgen.shapegen import DegenerateFaceRemover, FaceReducer, FloaterRemover
+    t0 = time.time()
+    mesh = DegenerateFaceRemover()(FloaterRemover()(mesh))
+    mesh = FaceReducer()(mesh, max_facenum=int(opts.get("faceLimit") or 60000))
+    _STEPS["clean"] = round(time.time() - t0, 1)
+    return mesh
+
+
+def run_hunyuan_mv(views, opts):
+    """views: {"front"|"left"|"back"|"right": RGBA cut-out}. The pipeline frames each view itself (its MV processor)."""
+    t0 = time.time()
+    pipe = get_model("hunyuan_mv")
+    _STEPS["load"] = round(time.time() - t0, 1)
+    seed = int(opts.get("seed") or 0) or int(time.time() * 1000) % 2147483647
+    t0 = time.time()
+    with torch.no_grad():
+        mesh = pipe(image=views, num_inference_steps=int(opts.get("steps") or 10),
+                    octree_resolution=int(opts.get("octreeResolution") or 380), num_chunks=20000,
+                    generator=torch.manual_seed(seed), output_type="trimesh")[0]
+    _STEPS["generate"] = round(time.time() - t0, 1)
+    _STEPS["rawFaces"] = int(len(mesh.faces))
+    _STEPS["seed"] = seed
+    return _hunyuan_clean(mesh, opts)
+
+
+def multiview_to_mesh(task):
+    """task: {views: {front?, left?, back?, right?: data URL}, options?} -> GLB. Views follow Hunyuan's order:
+    front, then the camera turned 90° clockwise round the object (left), back, 270° (right)."""
+    t0 = time.time()
+    temp = gpu_temp()
+    if temp is not None and temp >= MAX_GPU_TEMP_C:
+        raise RuntimeError(f"GPU is at {temp} °C — let it cool below {MAX_GPU_TEMP_C} °C before generating")
+    if not backend_available("hunyuan_mv"):
+        raise RuntimeError(f"Hunyuan3D-2mv weights are not installed — run engines/tela-3d/fetch_weights.py hunyuan_mv")
+    opts = task.get("options") or {}
+    raw = task.get("views") or {}
+    bad = [k for k in raw if k not in ("front", "left", "back", "right")]
+    if bad or not raw:
+        raise ValueError(f"views must be some of front/left/back/right (got {list(raw) or 'none'})")
+    _STEPS.clear()
+    started = time.time()
+    views, cuts = {}, {}
+    for tag in ("front", "left", "back", "right"):
+        if tag in raw:
+            img = decode_image(raw[tag])
+            views[tag], cuts[tag] = (img, "given") if opts.get("alreadyCut") else cut_out(img)
+    _STEPS["cutOut"] = round(time.time() - started, 1)
+    mesh = run_hunyuan_mv(views, opts)
+    if isinstance(mesh, trimesh.Scene):
+        mesh = mesh.dump(concatenate=True)
+    if mesh.is_volume and mesh.volume < 0:
+        mesh.invert()
+    glb = mesh.export(file_type="glb")
+    peak = torch.cuda.max_memory_allocated() // 2 ** 20 if DEVICE == "cuda" else 0
+    return {
+        "success": True, "glbBase64": base64.b64encode(glb).decode("ascii"), "format": "glb",
+        "backendUsed": "hunyuan_mv", "backendLabel": BACKENDS["hunyuan_mv"]["label"], "textured": False,
+        "views": sorted(views), "cutout": cuts, "vertices": int(len(mesh.vertices)), "faces": int(len(mesh.faces)),
+        "executionTimeMs": int((time.time() - t0) * 1000), "steps": dict(_STEPS), "vramPeakMb": int(peak),
+        "gpuTempC": gpu_temp(), "hardwareBackend": "TELA3D_TORCH_CUDA" if DEVICE == "cuda" else "TELA3D_TORCH_CPU",
+    }
 
 
 RUNNERS = {"sf3d": run_sf3d, "triposr": run_triposr, "hunyuan_mini": run_hunyuan_mini}
@@ -548,7 +625,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length) or b"{}")
             routes = {"/tela3d/image-to-mesh": image_to_mesh, "/api/tela3d/image-to-mesh": image_to_mesh, "/tela3d/parts": find_parts,
-                      "/tela3d/paint-views": paint_views, "/tela3d/reshape-views": reshape_views, "/tela3d/release": release}
+                      "/tela3d/paint-views": paint_views, "/tela3d/multiview-to-mesh": multiview_to_mesh, "/tela3d/reshape-views": reshape_views, "/tela3d/release": release}
             if self.path not in routes:
                 return self._send(404, {"error": "not found"})
             # One job at a time: a queue of GPU jobs is what overheated the laptop before.

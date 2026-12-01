@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildCoveredBridge, coveredBridgeStone, metreUV } from './library/coveredBridge';
 import { GRID } from './grid';
 
 /**
@@ -265,6 +266,8 @@ export interface CountryScenes {
   pavedRuns: { line: Pt[]; ys: number[]; half: number; town: boolean }[];
   /** where each driveway meets its street */
   driveMouths: Pt[];
+  /** the mist lying on Millbrook Creek: set material.opacity from the weather (0 hides it) */
+  mist: THREE.Mesh | null;
 }
 
 /** a straight two-point run resampled every `step` metres (driveways: no spline overshoot) */
@@ -286,6 +289,7 @@ export function buildCountryScenes(o: {
   shoreline?: Shoreline;
 }): CountryScenes {
   const group = new THREE.Group(); group.name = 'country-scenes';
+  let mist: THREE.Mesh | null = null;
   const roads: THREE.Mesh[] = [];
   const asphalt = o.roadMaterial ?? new THREE.MeshStandardMaterial({ color: 0x2b2c2e, roughness: 0.85 });
   const asphalt4 = o.roadMaterial4Lane ?? asphalt;
@@ -804,12 +808,14 @@ export function buildCountryScenes(o: {
       const p = creekLine[i], a = creekLine[Math.max(0, i - 1)], b = creekLine[Math.min(n - 1, i + 1)];
       let dx = b.x - a.x, dz = b.z - a.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
       if (i > 0) dist += Math.hypot(p.x - creekLine[i - 1].x, p.z - creekLine[i - 1].z);
-      const y = p.water, w = CREEK_WATER_HALF * (0.85 + 0.3 * Math.sin(i * 0.37));
+      // the ribbon reaches past the waterline: the carved bank rises through the water there, so the terrain draws the shore
+      // (a ribbon that stops on the flat bed floats 1 m above it and shows as a slab edge)
+      const y = p.water, w = (8 + 0.2 * (CARVE_R - 8)) * (0.96 + 0.08 * Math.sin(i * 0.37));
       pos.push(p.x - dz * w, y, p.z + dx * w, p.x + dz * w, y, p.z - dx * w); uv.push(0, dist / 10, 1, dist / 10);
     }
     for (let i = 0; i < n - 1; i++) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
-    const wm = new THREE.MeshStandardMaterial({ color: 0x4f6b66, roughness: 0.12, metalness: 0.1, transparent: true, opacity: 0.82 });
+    const wm = new THREE.MeshStandardMaterial({ color: 0x3e524e, roughness: 0.08, metalness: 0.0, transparent: true, opacity: 0.9 });
     const mesh = new THREE.Mesh(g, wm); mesh.name = 'millbrook-creek'; mesh.renderOrder = 2;
     group.add(mesh);
     // boulders in and along the water, grey, in dozens of sizes
@@ -823,6 +829,34 @@ export function buildCountryScenes(o: {
       t.set(px, Math.max(o.ground(px, pz), c.water - 0.35) - sc * 0.15, pz); rocks.setMatrixAt(i, m4.compose(t, q, s));
     }
     rocks.castShadow = rocks.receiveShadow = true; group.add(rocks);
+    // river mist: soft sheets lying on the water, 1 draw (merged quads, one cloud texture); region.ts sets its strength from the weather
+    {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+      const cx = cv.getContext('2d')!, rm = rng(77);
+      for (let i = 0; i < 46; i++) {                                                 // overlapping soft blobs: a wispy cloud, transparent at the edge
+        const x = 64 + rm() * 128, y = 64 + rm() * 128, r = 20 + rm() * 46;
+        const gr = cx.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(255,255,255,${0.10 + rm() * 0.12})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+        cx.fillStyle = gr; cx.fillRect(0, 0, 256, 256);
+      }
+      const fade = cx.createRadialGradient(128, 128, 60, 128, 128, 128); fade.addColorStop(0, 'rgba(0,0,0,0)'); fade.addColorStop(1, 'rgba(0,0,0,1)');
+      cx.globalCompositeOperation = 'destination-out'; cx.fillStyle = fade; cx.fillRect(0, 0, 256, 256);
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+      const mp: number[] = [], mu: number[] = [], mi: number[] = []; let v = 0;
+      for (let i = 0; i < n; i += 2) {
+        const c = creekLine[i], near = Math.hypot(c.x - BRIDGE.at.x, c.z - BRIDGE.at.z);
+        const layers = near < 260 ? 3 : near < 700 ? 1 : (i % 6 === 0 ? 1 : 0);    // thick round the bridge, wisps elsewhere
+        for (let k = 0; k < layers; k++) {
+          const size = 16 + rm() * 22, ang = rm() * Math.PI, off = (rm() - 0.5) * 14, h = c.water + 0.5 + k * 1.1 + rm() * 0.8;
+          const ux = Math.cos(ang) * size / 2, uz = Math.sin(ang) * size / 2, px = c.x + off * 0.7, pz = c.z + off * 0.7;
+          mp.push(px - ux - uz, h, pz - uz + ux, px + ux - uz, h, pz + uz + ux, px + ux + uz, h, pz + uz - ux, px - ux + uz, h, pz - uz - ux);
+          mu.push(0, 0, 1, 0, 1, 1, 0, 1); mi.push(v, v + 1, v + 2, v, v + 2, v + 3); v += 4;
+        }
+      }
+      const mg = new THREE.BufferGeometry(); mg.setAttribute('position', new THREE.Float32BufferAttribute(mp, 3)); mg.setAttribute('uv', new THREE.Float32BufferAttribute(mu, 2)); mg.setIndex(mi);
+      // lit by the sky like the fog it is (an unlit sheet glows white in a dull scene)
+      mist = new THREE.Mesh(mg, new THREE.MeshLambertMaterial({ map: tex, color: 0xdfe3e6, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide, fog: true }));
+      mist.name = 'millbrook-mist'; mist.renderOrder = 3; mist.frustumCulled = true; group.add(mist);
+    }
   }
 
   // ---- covered bridge ----
@@ -833,32 +867,10 @@ export function buildCountryScenes(o: {
     const yaw = Math.atan2(q.x - p.x, q.z - p.z) - Math.PI / 2;      // local +x runs along the road
     B.position.set(p.x, mill.ys[a], p.z); B.rotation.y = yaw + Math.PI / 2 * 0 ;
     B.rotation.y = Math.atan2(-(q.z - p.z), q.x - p.x);
-    const wood = new THREE.MeshStandardMaterial({ map: noiseTex([82, 66, 52], 120, false, 3, 1), roughness: 0.96, color: 0x9a8a7a });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x1b1713, roughness: 1 });
-    const shingle = new THREE.MeshStandardMaterial({ map: noiseTex([64, 62, 60], 110, false, 4, 2), roughness: 0.95, color: 0x8d8985 });
-    const stone = new THREE.MeshStandardMaterial({ map: noiseTex([112, 108, 100], 140, false, 2, 1), roughness: 0.98 });
-    const L = BRIDGE.half * 2, W = 10.4, WH = 5.6;
-    const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number): THREE.Mesh => { const mm = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); mm.position.set(x, y, z); mm.castShadow = mm.receiveShadow = true; B.add(mm); return mm; };
-    // deck beams and planks, side walls with window slits, a gabled shingle roof, dark open ends
-    box(L, 0.5, W, wood, 0, -0.35, 0);
-    for (const s of [-1, 1]) {
-      box(L, 0.5, 0.3, wood, 0, 0.2, s * (W / 2));                                         // sill
-      for (let i = 0; i < 8; i++) { const x = -L / 2 + 2 + i * ((L - 4) / 7); box(0.5, WH, 0.34, wood, x, WH / 2, s * (W / 2)); }   // posts
-      box(L, 1.9, 0.26, wood, 0, 1.0, s * (W / 2 + 0.02));                                 // lower boards
-      box(L, 1.2, 0.26, wood, 0, WH - 0.55, s * (W / 2 + 0.02));                           // upper boards under the eaves
-      for (let i = 0; i < 4; i++) box(2.0, 0.9, 0.12, dark, -L / 2 + 5 + i * 6.8, 3.0, s * (W / 2 + 0.16));  // window slits
-    }
-    const roof = new THREE.Shape(); roof.moveTo(-W / 2 - 1.3, 0); roof.lineTo(0, 3.4); roof.lineTo(W / 2 + 1.3, 0); roof.closePath();
-    const rg = new THREE.ExtrudeGeometry(roof, { depth: L + 1.6, bevelEnabled: false });
-    const rm = new THREE.Mesh(rg, shingle); rm.rotation.y = Math.PI / 2; rm.position.set(-L / 2 - 0.8, WH - 0.1, 0); rm.castShadow = rm.receiveShadow = true; B.add(rm);
-    for (const s of [-1, 1]) { box(0.5, 0.7, W, wood, s * (L / 2 + 0.1), WH - 0.2, 0); }  // end beams
-    for (let i = 0; i < 5; i++) { box(0.35, 0.35, W, wood, -L / 2 + 3 + i * 6, WH - 0.9, 0); }   // tie beams
-    box(L, 0.2, W - 1, dark, 0, WH + 0.4, 0).visible = false;
-    // stone abutments each end and a stone pier skirt down to the banks
-    for (const s of [-1, 1]) {
-      const ab = box(7, 9, W + 2.6, stone, s * (L / 2 + 1.5), -4.6, 0);
-      ab.scale.set(1, 1, 1);
-    }
+    // the bridge itself is the library piece (src/library/coveredBridge.ts): board-and-batten walls, lattice truss, shingle roof, rubble abutments
+    const stone = coveredBridgeStone();
+    B.add(buildCoveredBridge({ length: BRIDGE.half * 2, width: 10.4, wallH: 5.4 }));
+    B.position.y -= 0.1;                                                            // deck top where the old deck sat, flush with the approaches
     group.add(B);
     // stone skirts and rails along the causeway so the deck is not floating over the sloped bank
     for (const side of [-1, 1]) {
@@ -866,6 +878,7 @@ export function buildCountryScenes(o: {
       const pos: number[] = [], idx: number[] = []; let v = 0;
       for (let i = Math.max(0, lo); i < Math.min(millLine.length - 1, hi); i++) {
         const pa = millLine[i], pb = millLine[i + 1];
+        if (Math.hypot((pa.x + pb.x) / 2 - BRIDGE.at.x, (pa.z + pb.z) / 2 - BRIDGE.at.z) < BRIDGE.half + 4) continue;   // the span: open over the creek, the abutments carry it
         let dx = pb.x - pa.x, dz = pb.z - pa.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
         const off = side * 4.4;
         const ax = pa.x - dz * off, az = pa.z + dx * off, bx = pb.x - dz * off, bz = pb.z + dx * off;
@@ -878,7 +891,7 @@ export function buildCountryScenes(o: {
         }
       }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-      const sk = new THREE.Mesh(g, stone); sk.castShadow = sk.receiveShadow = true; group.add(sk);
+      const sk = new THREE.Mesh(metreUV(g), stone); sk.castShadow = sk.receiveShadow = true; group.add(sk);
     }
   }
 
@@ -930,5 +943,5 @@ export function buildCountryScenes(o: {
     { name: 'Hollow barn and silo', cam: [BARN.x - 60, o.ground(BARN.x - 60, BARN.z + 45) + 5, BARN.z + 45], at: [BARN.x, o.ground(BARN.x, BARN.z) + 6, BARN.z] },
     { name: 'Millbrook hairpin from above', cam: [-380, o.ground(-380, -1440) + 120, -1250], at: [-450, o.ground(-450, -1450), -1450] },
   ];
-  return { group, roads, pavedNear: makeCorridor([...millLine.map((p) => ({ x: p.x, z: p.z, h: 5.8 })), ...netPaved, ...netShore]), dirtNear: makeCorridor([...hollowLine.map((p) => ({ x: p.x, z: p.z, h: 4.4 })), ...netDirt]), shots, pavedRuns, driveMouths };
+  return { group, roads, pavedNear: makeCorridor([...millLine.map((p) => ({ x: p.x, z: p.z, h: 5.8 })), ...netPaved, ...netShore]), dirtNear: makeCorridor([...hollowLine.map((p) => ({ x: p.x, z: p.z, h: 4.4 })), ...netDirt]), shots, pavedRuns, driveMouths, mist };
 }
