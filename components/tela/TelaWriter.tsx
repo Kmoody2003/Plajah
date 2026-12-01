@@ -211,7 +211,7 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
     const h = (e: Event) => {
       const d = (e as CustomEvent<{ deviceId: string; paragraphId: string; offset?: number }>).detail;
       if (!d || d.deviceId !== device.id) return;
-      const pos = { paragraphId: d.paragraphId, offset: 0 };
+      const pos = { paragraphId: d.paragraphId, offset: Math.max(0, d.offset ?? 0) };
       setScriptSel({ anchor: pos, focus: pos });
       setCaretParagraph(d.paragraphId);
       // the engine's input sits at the caret: focusing it scrolls the line into view
