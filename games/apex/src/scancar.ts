@@ -12,12 +12,17 @@ import { type Vtx, toTris, toGeometry, clipRegion, splitUnion, boxRegion, sideRe
 import { createApexCarPaintTslMaterial } from './tsl/carPaintTsl';
 import { sanitizeObjectForWebGPU } from './tsl/apexMaterialsTsl';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
+import { loadKtxOrPlain } from './ktx2';
 import sovSpec from '../car/sovereign/spec.json';
 import corsairSpec from '../car/corsair/spec.json';
 import vanguardSpec from '../car/vanguard/spec.json';
 
 export interface ScanSpec {
   id: string; glb: string; paint: string; accent?: string; body?: 'modelled'; cuts?: boolean; traffic?: boolean;
+  /** a textured, game-ready shell (car/game_ready.py): its own PBR maps, LODs by distance, real wheels. ?scanshell=1 forces the old repainted shell */
+  textured?: { dir: string; lods: [number, string][]; maxAnisotropy?: number; /** generated maps run too smooth (paint ~0.11): the roughness map is multiplied by this */ roughnessScale?: number };
+  /** the wheels measured on the old repainted shell, used when ?scanshell=1 forces it */
+  wheelsScan?: ScanSpec['wheels'];
   wheels: { frontZ: number; rearZ: number; frontX: number; rearX: number; scale: number; discardR: number; centreY: number; tyreR: number; rimR: number; style?: WheelStyle };
   panels: Record<string, { hinge: number[]; axis: number[]; open: number }>;
   panelBoxes?: { hood?: [number[], number[]]; trunk?: [number[], number[]]; roof?: [number[], number[]]; preserveRoof?: boolean; preserveHood?: boolean; preserveTrunk?: boolean };
@@ -909,6 +914,8 @@ function smoothNormals(geo: THREE.BufferGeometry): void {
 }
 
 export async function loadScanCar(spec: ScanSpec): Promise<CarRig> {
+  if (spec.textured && !location.search.includes('scanshell=1')) return loadTexturedScanCar(spec);
+  if (spec.textured && spec.wheelsScan) spec = { ...spec, wheels: spec.wheelsScan };          // the old shell keeps the wheels measured on it
   // body source: the clean modelled body (sovbody.ts, from the reference measurements) or, for an old scan car, a generated mesh
   const modelled = spec.body === 'modelled';
   const root: THREE.Object3D = modelled ? new THREE.Group() : (await new GLTFLoader().loadAsync(spec.glb)).scene;
@@ -1454,6 +1461,93 @@ export async function loadScanCar(spec: ScanSpec): Promise<CarRig> {
   };
 }
 
+/**
+ * The textured shell (car pipeline "game-ready step"): the generated body keeps its own base colour, normal and
+ * metal/roughness maps, so the grille, lamps, vents and glass are the design's, not shader boxes. The baked wheels were
+ * cut out offline, real wheels go in their place. One shared MeshStandardMaterial and no onBeforeCompile: the same on
+ * WebGL and WebGPU. Lean tiers skip the 150k LOD and use the 1024 maps. No paint changer or opening panels yet.
+ */
+async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
+  const T = spec.textured!;
+  const W = spec.wheels;
+  const lean = typeof window !== 'undefined' && (window as unknown as { perfTier?: string }).perfTier !== 'high' && !/showroom|garage|car\.html/i.test(location.pathname);
+  const texSize = lean ? 1024 : 2048;
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: T.roughnessScale ?? 1, metalness: 1, envMapIntensity: 1.0 });
+  mat.name = `${spec.id}-textured`;
+  // glTF UVs put v = 0 at the top of the image. KTX2 textures cannot be flipped on upload, so every map keeps
+  // flipY off and the flip happens in the texture transform instead: identical for KTX2 and JPG, WebGL and WebGPU.
+  const prep = (t: THREE.Texture, color: boolean): THREE.Texture => {
+    t.flipY = false; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.repeat.set(1, -1); t.offset.set(0, 1);
+    t.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = T.maxAnisotropy ?? 8; t.needsUpdate = true; return t;
+  };
+  const load = (name: string, color: boolean): Promise<THREE.Texture> => new Promise((res) => loadKtxOrPlain(`${T.dir}${name}_${texSize}.jpg`, (t) => res(prep(t, color))));
+  const lods = new THREE.LOD();
+  lods.name = `${spec.id}-body`;
+  const loader = new GLTFLoader();
+  const levels = lean ? T.lods.filter((_, i) => i > 0 || T.lods.length === 1) : T.lods;
+  const [geoms, map, nrm, mr] = await Promise.all([
+    Promise.all(levels.map(async ([dist, file]) => {
+      const g = await loader.loadAsync(`${T.dir}${file}.glb`);
+      let geo: THREE.BufferGeometry | null = null;
+      g.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !geo) { m.updateWorldMatrix(true, false); geo = m.geometry.clone().applyMatrix4(m.matrixWorld); } });
+      return [dist, geo!] as [number, THREE.BufferGeometry];
+    })),
+    load('base', true), load('nrm', false), load('mr', false),
+  ]);
+  mat.map = map; mat.normalMap = nrm; mat.roughnessMap = mr; mat.metalnessMap = mr;   // glTF packing: G = roughness, B = metalness
+  mat.needsUpdate = true;
+  for (const [dist, geo] of geoms) {
+    const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true;
+    lods.addLevel(m, lean ? Math.max(0, dist - (levels === T.lods ? 0 : levels[0][0])) : dist);
+  }
+  const g = new THREE.Group();
+  g.name = `scan-${spec.id}`;
+  const origin = new THREE.Vector3(0, 0, 0);                                       // game_ready.py writes the car frame: centred, wheels on y = 0
+  g.add(buildContactShadow(origin, W));
+  const lightPools = buildGroundLightPools(origin);
+  lightPools.group.visible = false;
+  g.add(lightPools.group);
+  const wl = [[true, true, W.frontX, W.frontZ], [true, false, -W.frontX, W.frontZ], [false, true, W.rearX, W.rearZ], [false, false, -W.rearX, W.rearZ]] as [boolean, boolean, number, number][];
+  const WH: { root: THREE.Group; baseY: number; spin: THREE.Group; steer: THREE.Group; discMat: THREE.MeshStandardMaterial; front: boolean; left: boolean }[] = [];
+  for (const [front, left, x, z] of wl) {
+    const baseY = W.centreY;
+    const w = wheel(front, left, W.style, lean);
+    w.root.position.set(x, baseY, z);
+    w.root.scale.setScalar(W.scale);
+    g.add(w.root);
+    WH.push({ root: w.root, baseY, spin: w.spin, steer: w.steer, discMat: w.discMat, front, left });
+  }
+  if (!location.search.includes('nobatch')) {
+    const st = batchStatic(g, [...WH.flatMap((w) => [w.root, w.spin, w.steer]), lightPools.group]);
+    (window as unknown as { carBatch: unknown }).carBatch = st;
+  }
+  g.add(lods);                                                                     // after batching: merging would fold the LOD levels into one mesh
+  if (getRegionTslContext()) sanitizeObjectForWebGPU(g);
+  let ang = 0, rotorHeat = 0;
+  return {
+    group: g,
+    update(speed: number, steer: number, dt: number, lights?: boolean, brake = 0, wetNight = 0, wheelComp?: readonly [number, number, number, number]) {
+      ang += (speed / (W.tyreR || 0.355)) * dt;
+      const heatTarget = brake > 0.15 && Math.abs(speed) > 8 ? Math.min(1, brake * Math.min(1, Math.abs(speed) / 42)) : 0;
+      rotorHeat += (heatTarget - rotorHeat) * Math.min(1, dt * (heatTarget > rotorHeat ? 2.4 : 0.65));
+      const glow = Math.max(0, (rotorHeat - 0.18) / 0.82) * 3.8;
+      const beamDrive = Math.max(wetNight, lights ? 0.9 : 0);
+      lightPools.group.visible = beamDrive > 0.06;
+      if (lightPools.group.visible) {
+        lightPools.rearMat.opacity = Math.min(0.58, (0.12 + brake * 0.32) * (0.25 + beamDrive * 1.05));
+        lightPools.frontMat.opacity = Math.min(0.32, Math.max(0, (beamDrive - 0.06) * 0.34));
+      }
+      for (let wi = 0; wi < WH.length; wi++) {
+        const w = WH[wi];
+        w.spin.rotation.x = w.left ? -ang : ang;
+        w.steer.rotation.y = w.front ? steer : 0;
+        w.discMat.emissiveIntensity = w.front ? glow : glow * 0.72;
+        if (wheelComp) w.root.position.y = w.baseY + Math.max(-0.15, Math.min(0.16, wheelComp[wi] ?? 0));
+      }
+    },
+  };
+}
+
 // Automatically discover every built vehicle spec in games/apex/car/<id>/spec.json
 // Must stay a literal `import.meta.glob(...)` call so Vite's AST transform expands it!
 const _autoSpecModules = import.meta.glob<ScanSpec>('../car/*/spec.json', { eager: true, import: 'default' });
@@ -1583,7 +1677,9 @@ async function getOpponentTemplate(id: string, quality: 'hero' | 'traffic'): Pro
   const key = `${quality}:${id}`;
   let prom = opponentTemplates.get(key);
   if (prom) return prom;
-  const spec = SCAN_SPECS[id] ?? SCAN_SPECS.kestrel;
+  const base = SCAN_SPECS[id] ?? SCAN_SPECS.kestrel;
+  // opponents still build the repainted scan shell: it needs the wheels measured on that shell, not the textured one's
+  const spec = base.wheelsScan ? { ...base, wheels: base.wheelsScan } : base;
   prom = (async () => {
     const root: THREE.Object3D = spec.body === 'modelled'
       ? (() => { const rg = new THREE.Group(); rg.add(new THREE.Mesh(buildBodyGeometry(), new THREE.MeshStandardMaterial())); return rg; })()

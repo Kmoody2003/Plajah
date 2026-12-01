@@ -185,6 +185,19 @@ export const JOB_KINDS: JobKind[] = [
     },
   },
   {
+    id: 'props.vehicleViews', title: 'Vehicle from turntable views (cloud)', room: 'props', gpu: false,
+    blurb: 'Send exact front, side, back and three-quarter views to the best 3D engines on fal at once, and keep every result for scoring.',
+    inputs: [
+      { key: 'views', label: 'Views folder', type: 'path', required: true, help: 'front_*.png, left_*.png, back_*.png, right_*.png (and left_front_ / right_front_), cut out.' },
+      { key: 'out', label: 'Results folder', type: 'path', required: true },
+      { key: 'engines', label: 'Engines', type: 'choices', options: ['hunyuan31pro', 'tripoh31', 'rodin2', 'trellismulti'], default: ['hunyuan31pro', 'tripoh31', 'rodin2', 'trellismulti'] },
+      { key: 'cap', label: 'Spend cap (USD)', type: 'number', default: 5, help: 'Nothing is sent when the estimate is over this.' },
+      { key: 'tag', label: 'Try name', type: 'id', default: 'r1' },
+    ],
+    command: (i, env) => tsx(env, 'scripts/gamestudio/vehicleBakeoff.ts', ['--views', i.views, '--out', i.out, '--engines', (i.engines ?? []).join(','), '--cap', String(i.cap ?? 5), '--tag', i.tag ?? 'r1']),
+    outputs: i => [{ label: 'Results folder', path: i.out }],
+  },
+  {
     id: 'props.cutPale', title: 'Cut a figure from a sheet', room: 'props', gpu: true,
     blurb: 'Cut one drawing out of a concept sheet with a clean edge, even pale wings and glow.',
     inputs: [

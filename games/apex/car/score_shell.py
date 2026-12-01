@@ -5,6 +5,11 @@ and its silhouette is compared with the cut-out mask by IoU after both are cropp
 into the same square. The best yaw per frame is reported, so the shell's own orientation does not matter.
 
   python -I score_shell.py <car folder> <shell.glb> [frames 3,4,6] [--elev 8]
+  python -I score_shell.py <car folder> <shell.glb> --views views/tt [--dims 4.78,1.98,1.37]
+
+--views scores against named exact turntable views (front_*.png, left_*.png, back_*.png, right_*.png) instead of
+cut<i>.png. --dims also checks proportions against the design (width/length and height/length): the outline alone
+missed a shell 13% too wide.
 
 The gate is 95 on every frame (docs/apex-elohim/car-pipeline.md). Score the old shell with the same tool before
 comparing: a number from a different scorer is not comparable.
@@ -54,17 +59,39 @@ def silhouette(v, f, yaw, elev, R=384):
     return fit(g)
 
 
+def load_mesh(path):
+    """trimesh refuses GLB chunks it does not know, such as the C2PA content credentials fal appends: read only JSON + BIN."""
+    import io, struct
+    b = Path(path).read_bytes()
+    if b[:4] == b'glTF':
+        o, keep = 12, []
+        while o + 8 <= len(b):
+            ln, ty = struct.unpack('<II', b[o:o + 8])
+            if ty in (0x4E4F534A, 0x004E4942):
+                keep.append(b[o:o + 8 + ln])
+            o += 8 + ln
+        body = b''.join(keep)
+        b = b[:4] + struct.pack('<II', 2, 12 + len(body)) + body
+        return trimesh.load(io.BytesIO(b), file_type='glb', force='mesh')
+    return trimesh.load(path, force='mesh')
+
+
 def main():
     folder, glb = Path(sys.argv[1]), Path(sys.argv[2])
     frames = [int(x) for x in (sys.argv[3] if len(sys.argv) > 3 and not sys.argv[3].startswith('--') else '3,4,6').split(',')]
     elev = math.radians(float(sys.argv[sys.argv.index('--elev') + 1]) if '--elev' in sys.argv else 8)
-    mesh = trimesh.load(glb, force='mesh')
+    mesh = load_mesh(glb)
     # vertices plus points spread over every face: a dense cloud whose splat, closed and hole-filled, is the silhouette
     pts, _ = trimesh.sample.sample_surface_even(mesh, 120000) if len(mesh.faces) else (mesh.vertices, None)
     v = np.vstack([np.asarray(mesh.vertices), np.asarray(pts)]) - mesh.bounds.mean(0)
     # glTF is y-up and both Hunyuan and orient.py write y-up; the flip loop below covers an upside-down shell
     f = np.asarray(mesh.faces)
-    refs = {i: mask_from_cut(folder / 'views' / f'cut{i}.png') for i in frames}
+    if '--views' in sys.argv:
+        vd = folder / sys.argv[sys.argv.index('--views') + 1]
+        refs = {p.stem: mask_from_cut(p) for p in sorted(vd.glob('*.png'))
+                if p.stem.split('_f')[0] in ('front', 'left', 'back', 'right')}
+    else:
+        refs = {f'frame{i}': mask_from_cut(folder / 'views' / f'cut{i}.png') for i in frames}
     out = {}
     for flip in (1, -1):                                                 # the shell may be upside down
         vv = v * np.array([1, flip, 1])
@@ -81,11 +108,20 @@ def main():
                 iou = (sil & ref).sum() / max(1, (sil | ref).sum())
                 if iou > best[0]:
                     best = (iou, d10 / 2)
-            key = f'frame{i}'
+            key = i
             if key not in out or best[0] * 100 > out[key]['score']:
                 out[key] = {'score': round(best[0] * 100, 1), 'yaw': best[1], 'flip': flip}
-    print(json.dumps({'shell': glb.name, 'faces': int(len(mesh.faces)), 'frames': out,
-                      'min': min(x['score'] for x in out.values())}, indent=1))
+    report = {'shell': glb.name, 'faces': int(len(mesh.faces)), 'frames': out, 'min': min(x['score'] for x in out.values())}
+    if '--dims' in sys.argv:
+        L, Wd, H = (float(x) for x in sys.argv[sys.argv.index('--dims') + 1].split(','))
+        ext = np.ptp(np.asarray(mesh.vertices), 0)
+        h = float(ext[1]); length, width = sorted((float(ext[0]), float(ext[2])), reverse=True)
+        w_err = abs(width / length - Wd / L) / (Wd / L) * 100
+        h_err = abs(h / length - H / L) / (H / L) * 100
+        report['proportions'] = {'width_err_pct': round(w_err, 1), 'height_err_pct': round(h_err, 1),
+                                 'score': round(max(0.0, 100 - w_err - h_err), 1)}
+        report['min'] = min(report['min'], report['proportions']['score'])
+    print(json.dumps(report, indent=1))
 
 
 if __name__ == '__main__':

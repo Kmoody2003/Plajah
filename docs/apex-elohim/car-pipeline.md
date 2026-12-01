@@ -23,6 +23,27 @@ are real pieces on the scan body.
 - Score against the reference from several angles and report each number; do not average a good view into a bad one.
   Gate is 95% silhouette on side, front, rear and top. The Sovereign is at 79.1% side (single-image mesh), so it is not at the gate.
 
+## Cloud bake-off (2026-12-01): the default route for a new shell
+
+No hand modelling. The quality comes from exact views and from letting the best engines compete:
+
+1. **Exact views from the turntable video, not evenly spaced frames.** Scan every 3rd frame, cut each out at low res,
+   and read the outline: the sides are where the car is longest, the ends where it is shortest and mirror-symmetric
+   (0.98), the rear is the end with the red tail lights. Sovereign (`Kestrel_Sovereign_GT-R_turntable*.mp4`, 360 frames):
+   front 351, left side 273 (nose right), back 192, right side 117 (nose left), front three-quarters 312 and 78.
+   Frame 39 is a generation glitch (ghosted car) — never use it. Cut-outs at 1024² in `views/tt/<tag>_f<frame>.png`.
+2. **Bake-off on fal** (Game Studio job `props.vehicleViews`, or
+   `npx tsx scripts/gamestudio/vehicleBakeoff.ts --views <car>/views/tt --out <car>/bakeoff --tag r1 --cap 5`):
+   Hunyuan3D v3.1 Pro (6 views, 800k faces, PBR), Tripo H3.1 multiview (detailed, PBR), Rodin Gen-2 (5 views,
+   500k triangles, PBR), TRELLIS multi (6 views, cheap baseline). Endpoints and fields: `services/genCloud/fal3d.ts`.
+   It refuses to send anything when the estimate is over the cap; every run is logged in `bakeoff/spend.jsonl`.
+3. **Score every result with the same tool**, against the exact views and the design's dimensions:
+   `python -I games/apex/car/score_shell.py games/apex/car/<car> <glb> --views views/tt --dims 4.78,1.98,1.37`.
+   Gate: every view and the proportions score ≥ 95. fal GLBs carry a C2PA content-credentials chunk; the scorer
+   skips it in memory and the file keeps it.
+4. Keep the best, then the usual steps below (orient, measure, spec, build, review).
+
+
 ## Steps
 1. **Intake.** Put the turntable video frames in `views/` (`frame0..7.png`). Cut the car out of each (`cutouts.py`, rembg) to `cut0..7.png`.
 2. **Profile fit.** `fit_profile.py` reads the side cut-outs and writes `fit.json` (roofline, ride height, wheel columns, front/rear widths).
@@ -67,6 +88,28 @@ are real pieces on the scan body.
    - Smooth normals by shared position (the generated mesh is lumpy and flat normals make the clearcoat blotchy).
 7. **Review.** `car.html?scan=1` has views, door/hood/trunk toggles, `?nodisc=1`, and `carScore()` for silhouette scoring.
 8. **Log the run** (see below).
+
+## Game-ready step (2026-12-01): the bake-off winner into the game
+
+`"D:\Plajah Runtime\tela3d-py\Scripts\python.exe" -I games/apex/car/game_ready.py games/apex/car/<car> <winner.glb> public/games/apex/car/<car>_hy --paint <spec paint hex>`
+writes `lod0/1/2.glb` (150k / 40k / 12k triangles, position + normal + uv only), `base|nrm|mr_{2048,1024}.jpg` with
+KTX2 twins, `wheels.json` and `report.json`. Then in `spec.json`: `"textured": {"dir", "lods": [[0,"lod0"],[14,"lod1"],[45,"lod2"]], "roughnessScale"}`
+and the measured `wheels` (the old shell's wheels move to `wheelsScan`, used by `?scanshell=1` and by opponents, which still build the old shell).
+`scancar.ts` `loadTexturedScanCar()` builds the body from the LODs with one shared MeshStandardMaterial (no onBeforeCompile:
+WebGL and WebGPU alike); lean tiers skip lod0 and load the 1024 maps.
+
+Lessons from the Sovereign:
+- **fal GLBs carry a C2PA chunk** (content credentials). trimesh refuses unknown chunks: read only JSON + BIN (`score_shell.load_mesh`, `game_ready.glb_parts`). The downloaded files keep it.
+- **Apply the node transform.** Hunyuan's node rotates +90° about X (z-up to y-up); raw accessor positions are sideways.
+- **Decimate on merged positions.** UV seams split vertices and quadric collapse treats them as boundaries (it stopped at 166k).
+  Merge by position, carry the seams in per-corner UVs, and give pymeshlab an OBJ + MTL (its constructor cannot set the
+  per-face texture index the texture-aware collapse needs).
+- **Wheels: circle fit for z, rim dish for radius.** The lowest points include splitter and diffuser (rear axle 9 cm off);
+  a free circle fit grows into the arch (r 0.45 cut 220k faces). Sovereign: front z 1.455 r 0.345, rear z -1.355 r 0.365, sides agree to 1 cm.
+  The old spec (1.37 / -1.59) was measured on the old, 13 % too wide shell.
+- **KTX2 cannot flip on upload:** every map keeps `flipY = false` and the v flip is in the texture transform (repeat y -1, offset 1).
+- **De-lit paint comes out dark** (red channel 2.2x under the design paint in linear light): `--paint` gains the paint pixels
+  toward the spec colour. **Generated roughness runs too smooth** (paint 0.11): `roughnessScale` 2.2.
 
 ## Making the tools learn
 - `car/_training/runs.jsonl`: one JSON line per build or correction, appended by hand or by `car/log_run.py`:

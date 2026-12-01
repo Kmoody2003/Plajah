@@ -1,0 +1,263 @@
+"""Make a generated, textured car shell game-ready (car pipeline, after the bake-off and its review).
+
+  python -I game_ready.py <car folder> <winner.glb> <out dir> [--dims 4.78,1.98,1.37] [--lods 150000,40000,12000]
+
+1. Orient and size: nose +Z, y up, wheels on y = 0, centred, scaled to the design's length/width/height
+   (finish_shell.py's nose finder; no mirroring: the textures carry lettering).
+2. Wheels: the baked wheels are found in the mesh (the low, outer clusters at each end), measured, and their
+   triangles removed, so the game's real spinning wheels go in their place. The measurements go to wheels.json.
+3. LODs: quadric edge collapse that keeps the UVs (pymeshlab), smooth normals averaged by position so UV seams
+   do not show as creases. Geometry-only GLBs (position, normal, uv): the game builds one shared PBR material.
+4. Textures: base colour, normal and metal/roughness at 2048 and 1024 as JPG, plus KTX2 twins
+   (UASTC for colour and normals, ETC1S for metal/roughness) when KTX-Software is installed (src/ktx2.ts loads them first).
+"""
+import io
+import json
+import os
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import trimesh
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).parent))
+from finish_shell import nose_axis  # noqa: E402
+
+KTX = os.environ.get('KTX_BIN', r'D:\Plajah Runtime\ktx\bin\ktx.exe')
+
+
+def glb_parts(path):
+    """mesh (positions, uvs, faces) and the material's images, read straight from the GLB (fal's C2PA chunk skipped)"""
+    b = Path(path).read_bytes()
+    o, js, binc = 12, None, None
+    while o + 8 <= len(b):
+        ln, ty = struct.unpack('<II', b[o:o + 8])
+        if ty == 0x4E4F534A:
+            js = json.loads(b[o + 8:o + 8 + ln])
+        elif ty == 0x004E4942:
+            binc = b[o + 8:o + 8 + ln]
+        o += 8 + ln
+
+    def acc(i):
+        a = js['accessors'][i]
+        bv = js['bufferViews'][a['bufferView']]
+        n = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
+        dt = {5126: np.float32, 5125: np.uint32, 5123: np.uint16}[a['componentType']]
+        off = bv.get('byteOffset', 0) + a.get('byteOffset', 0)
+        return np.frombuffer(binc, dtype=dt, count=a['count'] * n, offset=off).reshape(-1, n) if n > 1 else \
+            np.frombuffer(binc, dtype=dt, count=a['count'], offset=off)
+
+    prim = js['meshes'][0]['primitives'][0]
+    pos = acc(prim['attributes']['POSITION']).astype(np.float64)
+    node = next((n for n in js.get('nodes', []) if n.get('mesh') == 0), {})      # the node's own transform (Hunyuan: +90° about X, z-up -> y-up)
+    if 'matrix' in node:
+        M = np.array(node['matrix']).reshape(4, 4).T
+        pos = pos @ M[:3, :3].T + M[:3, 3]
+    else:
+        if 'rotation' in node:
+            x, y, z, w = node['rotation']
+            pos = pos @ trimesh.transformations.quaternion_matrix([w, x, y, z])[:3, :3].T
+        if 'scale' in node:
+            pos = pos * node['scale']
+        if 'translation' in node:
+            pos = pos + node['translation']
+    uv = acc(prim['attributes']['TEXCOORD_0']).astype(np.float64)
+    faces = acc(prim['indices']).reshape(-1, 3).astype(np.int64)
+    mat = js['materials'][prim.get('material', 0)]
+
+    def img(tex_ref):
+        if not tex_ref:
+            return None
+        src = js['textures'][tex_ref['index']]['source']
+        bv = js['bufferViews'][js['images'][src]['bufferView']]
+        return Image.open(io.BytesIO(binc[bv.get('byteOffset', 0):bv.get('byteOffset', 0) + bv['byteLength']])).convert('RGB')
+
+    pbr = mat.get('pbrMetallicRoughness', {})
+    return pos, uv, faces, {'base': img(pbr.get('baseColorTexture')), 'nrm': img(mat.get('normalTexture')),
+                            'mr': img(pbr.get('metallicRoughnessTexture'))}
+
+
+def find_wheels(v, dims):
+    """the baked wheels, by fitting the tyre circle in side projection: a tyre is a disc of radius r centred at height r.
+    Only the visible side surface counts (the outermost point per 1 cm z/y cell), beyond 0.80 m from the centreline where
+    the sidewalls stand proud of the body. Both sides are fitted and averaged; their disagreement is reported.
+    (The first version took the median of the lowest points: splitter and diffuser touch the ground too and dragged the
+    rear axle 9 cm forward.)"""
+    L, W, _ = dims
+    out, per_side = {}, {}
+    for side in (1, -1):
+        b = v[(v[:, 1] < 0.85) & (v[:, 0] * side > 0)]
+        cell = np.floor(b[:, [2, 1]] / 0.01).astype(np.int64)
+        key = cell[:, 0] * 1000 + cell[:, 1]
+        order = np.lexsort((-(b[:, 0] * side), key))
+        k = key[order]
+        surf = b[order][np.r_[True, k[1:] != k[:-1]]]
+        outer = surf[surf[:, 0] * side > W / 2 - 0.19]
+        for end, (zlo, zhi) in (('front', (0.5, L / 2 - 0.2)), ('rear', (-L / 2 + 0.2, -0.5))):
+            best = (-1e9, 0.0, 0.0, 0.0)
+            for zc in np.arange(zlo, zhi, 0.01):
+                near = outer[np.abs(outer[:, 2] - zc) < 0.5]
+                for r in np.arange(0.30, 0.45, 0.005):
+                    d = np.hypot(near[:, 2] - zc, near[:, 1] - r)
+                    sc = ((d > r * 0.9) & (d < r)).sum() + 0.3 * (d < r).sum() - 0.8 * ((d > r) & (d < r * 1.12) & (near[:, 1] > 0.05)).sum()
+                    if sc > best[0]:
+                        best = (sc, zc, r, float(np.median(np.abs(near[d < r][:, 0]))) if (d < r).any() else W / 2 - 0.12)
+            per_side[(end, side)] = best[1:]
+    for end in ('front', 'rear'):
+        a, b2 = per_side[(end, 1)], per_side[(end, -1)]
+        zc = (a[0] + b2[0]) / 2
+        # the circle fit finds the axle's z, but its radius grows into the wheel arch: take the radius from the hub instead.
+        # At the axle the side surface is deepest at the rim's dish, which sits at axle height, and a tyre on the ground has r = axle height.
+        hubs = []
+        for side in (1, -1):
+            col = v[(np.abs(v[:, 2] - zc) < 0.02) & (v[:, 0] * side > 0.6) & (v[:, 1] > 0.2) & (v[:, 1] < 0.5)]
+            hb = np.floor(col[:, 1] / 0.01).astype(int)
+            prof = {h: (col[hb == h, 0] * side).max() for h in np.unique(hb)}
+            hs = np.array(sorted(prof))
+            xs = np.convolve([prof[h] for h in hs], np.ones(5) / 5, mode='same')
+            hubs.append(hs[2:-2][np.argmin(xs[2:-2])] / 100 + 0.005)
+        out[end] = {'z': round(zc, 3), 'r': round(float(np.clip(np.mean(hubs), 0.30, 0.40)), 3), 'x': round((a[2] + b2[2]) / 2, 3),
+                    'sideDisagreeM': round(abs(a[0] - b2[0]), 3)}
+    return out
+
+
+def smooth_normals(v, f):
+    """vertex normals averaged over every vertex at the same position, so UV seams stay smooth"""
+    fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    key = np.round(v * 1e4).astype(np.int64)
+    _, inv = np.unique(key, axis=0, return_inverse=True)
+    acc = np.zeros((inv.max() + 1, 3))
+    for k in range(3):
+        np.add.at(acc, inv[f[:, k]], fn)
+    n = acc[inv]
+    return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+
+
+def export_glb(path, v, n, uv, f):
+    m = trimesh.Trimesh(vertices=v, faces=f, vertex_normals=n, process=False)
+    m.visual = trimesh.visual.TextureVisuals(uv=uv)
+    m.export(path, include_normals=True)
+
+
+def main():
+    folder, src, out = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+    dims = [float(x) for x in (sys.argv[sys.argv.index('--dims') + 1] if '--dims' in sys.argv else '4.78,1.98,1.37').split(',')]
+    lods = [int(x) for x in (sys.argv[sys.argv.index('--lods') + 1] if '--lods' in sys.argv else '150000,40000,12000').split(',')]
+    out.mkdir(parents=True, exist_ok=True)
+    pos, uv, faces, tex = glb_parts(src)
+    report = {'source': Path(src).name, 'rawFaces': int(len(faces))}
+
+    # 1. orient and size
+    fit = json.loads((folder / 'fit.json').read_text())
+    err, ax, sign = nose_axis(pos, fit)
+    if ax == 0:
+        R = trimesh.transformations.rotation_matrix(-np.pi / 2 * sign, [0, 1, 0])[:3, :3]
+        pos = pos @ R.T
+    elif sign < 0:
+        pos = pos * [-1, 1, -1]
+    lo, hi = pos.min(0), pos.max(0)
+    pos = pos - [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2]
+    ext = pos.max(0) - pos.min(0)
+    pos = pos * [dims[1] / ext[0], dims[2] / ext[1], dims[0] / ext[2]]
+    report['profileErr'] = round(err, 3)
+
+    # 2. wheels: measure, then cut the baked ones out
+    wh = find_wheels(pos, dims)
+    report['wheels'] = wh
+    cen = pos[faces].mean(1)
+    cut = np.zeros(len(faces), bool)
+    for w in wh.values():
+        d = np.hypot(cen[:, 2] - w['z'], cen[:, 1] - w['r'])
+        cut |= (d < w['r'] + 0.025) & (np.abs(cen[:, 0]) > dims[1] / 2 - 0.30)
+    faces = faces[~cut]
+    report['wheelFacesCut'] = int(cut.sum())
+
+    # 3. LODs (pymeshlab keeps the UVs through the collapse)
+    import pymeshlab
+    # one vertex per position (UV seams would otherwise be boundaries the collapse cannot cross); the seams live on in per-corner UVs
+    key = np.round(pos * 1e5).astype(np.int64)
+    upos_key, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    mv, mf = pos[first], inv[faces]
+    wuv = uv[faces].reshape(-1, 2)
+    keep = (mf[:, 0] != mf[:, 1]) & (mf[:, 1] != mf[:, 2]) & (mf[:, 0] != mf[:, 2])
+    mf, wuv = mf[keep], wuv.reshape(-1, 3, 2)[keep].reshape(-1, 2)
+    # pymeshlab needs a texture index on every face, which only its importers set: hand it an OBJ + MTL
+    tmp = out / '_work'
+    tmp.mkdir(exist_ok=True)
+    Image.new('RGB', (4, 4)).save(tmp / 'tex.png')
+    nl = chr(10)
+    (tmp / 'm.mtl').write_text('newmtl m' + nl + 'map_Kd tex.png' + nl)
+    obj = tmp / 'm.obj'
+    with open(obj, 'w') as fh:
+        fh.write('mtllib m.mtl' + nl + 'usemtl m' + nl)
+        np.savetxt(fh, mv, fmt='v %.6f %.6f %.6f')
+        np.savetxt(fh, wuv, fmt='vt %.6f %.6f')
+        c = np.arange(len(mf) * 3).reshape(-1, 3) + 1
+        np.savetxt(fh, np.stack([mf[:, 0] + 1, c[:, 0], mf[:, 1] + 1, c[:, 1], mf[:, 2] + 1, c[:, 2]], 1), fmt='f %d/%d %d/%d %d/%d')
+    for i, target in enumerate(lods):
+        ms = pymeshlab.MeshSet()
+        ms.load_new_mesh(str(obj))
+        if len(mf) > target:
+            ms.meshing_decimation_quadric_edge_collapse_with_texture(targetfacenum=target, qualitythr=0.6, preserveboundary=True, boundaryweight=2.0, planarquadric=True, extratcoordw=1.5)
+        m = ms.current_mesh()
+        v, f = m.vertex_matrix(), m.face_matrix()
+        # per-corner UVs back to per-vertex: split a vertex wherever its corners disagree
+        wt = m.wedge_tex_coord_matrix().reshape(-1, 2)
+        key2 = np.concatenate([f.reshape(-1, 1), np.round(wt * 1e5).astype(np.int64)], 1)
+        uniq, inv2 = np.unique(key2, axis=0, return_inverse=True)
+        nv, nuv, nf = v[uniq[:, 0]], uniq[:, 1:] / 1e5, inv2.reshape(-1, 3)
+        n = smooth_normals(nv, nf)
+        export_glb(out / f'lod{i}.glb', nv, n, nuv, nf)
+        report[f'lod{i}'] = {'faces': int(len(nf)), 'vertices': int(len(nv)), 'kb': round((out / f'lod{i}.glb').stat().st_size / 1024)}
+
+    # 4. textures. Paint match first: de-lighting leaves the body colour dark (Sovereign: red channel 2.2x under the
+    # design paint in linear light), so the paint pixels (by hue and saturation) are gained toward spec.json's paint,
+    # per channel in linear light, with a soft mask so the edges of the islands do not band. Detail is kept: it is a gain.
+    if '--paint' in sys.argv and tex.get('base') is not None:
+        hexv = int(sys.argv[sys.argv.index('--paint') + 1], 16)
+        target = np.array([(hexv >> 16) & 255, (hexv >> 8) & 255, hexv & 255]) / 255.0
+        a = np.asarray(tex['base']).astype(np.float64) / 255.0
+        lin = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
+        tl = np.where(target <= 0.04045, target / 12.92, ((target + 0.055) / 1.055) ** 2.4)
+        mx, mn = a.max(2), a.min(2)
+        sat = (mx - mn) / np.maximum(mx, 1e-6)
+        hue_ok = (a[:, :, 0] >= a[:, :, 1]) & (a[:, :, 1] >= a[:, :, 2] * 0.9)     # reds through oranges, like the target
+        from scipy import ndimage
+        mask = ndimage.gaussian_filter((hue_ok & (sat > 0.45) & (mx > 0.12)).astype(np.float64), 2.0)
+        core = mask > 0.6
+        gain = tl / np.maximum(lin[core].mean(0), 1e-6)
+        gain = np.clip(gain, 0.5, 3.0)
+        out_lin = lin * (1 + (gain - 1) * mask[:, :, None])
+        srgb = np.where(out_lin <= 0.0031308, out_lin * 12.92, 1.055 * np.clip(out_lin, 0, 1) ** (1 / 2.4) - 0.055)
+        tex['base'] = Image.fromarray((np.clip(srgb, 0, 1) * 255 + 0.5).astype(np.uint8))
+        report['paintMatch'] = {'target': f'{hexv:06x}', 'paintCover': round(float(core.mean()), 3), 'gain': [round(float(g), 2) for g in gain]}
+        for f in out.glob('base_*'):                                                   # the base maps change: rebuild them
+            f.unlink()
+    for name, im in tex.items():
+        if im is None:
+            continue
+        for size in (2048, 1024):
+            p = out / f'{name}_{size}.jpg'
+            if p.exists() and p.with_suffix('.ktx2').exists():
+                continue
+            im.resize((size, size), Image.LANCZOS).save(p, quality=92 if name == 'base' else 95)
+            if os.path.isfile(KTX):
+                k = p.with_suffix('.ktx2')
+                enc = ['--encode', 'basis-lz', '--clevel', '2', '--qlevel', '160'] if name == 'mr' else \
+                      ['--encode', 'uastc', '--uastc-quality', '2', '--uastc-rdo', '--zstd', '18']
+                cs = ['--assign-oetf', 'srgb', '--assign-primaries', 'bt709'] if name == 'base' else ['--assign-oetf', 'linear', '--assign-primaries', 'none']
+                r = subprocess.run([KTX, 'create', '--format', 'R8G8B8_SRGB' if name == 'base' else 'R8G8B8_UNORM', *cs, '--generate-mipmap', *enc, str(p), str(k)],
+                                   capture_output=True, text=True)
+                report.setdefault('ktx2', {})[k.name] = 'ok' if r.returncode == 0 else r.stderr.strip()[:200]
+    import shutil
+    shutil.rmtree(tmp, ignore_errors=True)
+    (out / 'wheels.json').write_text(json.dumps(wh, indent=1))
+    (out / 'report.json').write_text(json.dumps(report, indent=1))
+    print(json.dumps(report, indent=1))
+
+
+if __name__ == '__main__':
+    main()

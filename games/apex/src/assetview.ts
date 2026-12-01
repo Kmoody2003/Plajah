@@ -76,6 +76,8 @@ mk('PROPS', () => show('props', PROPS));
 mk('CARS', () => show('cars', CARS));
 for (let i = 0; i < PROPS.length; i += 4) mk(`props ${i + 1}-${i + 4}`, () => show('props', PROPS.slice(i, i + 4)));
 (window as any).assetShow = show;
+// scripted close-ups for review shots (scripts that judge generated models): camera position and target in world metres
+(window as any).assetCam = (p: [number, number, number], t: [number, number, number], fov = 30): void => { camera.fov = fov; camera.updateProjectionMatrix(); camera.position.set(...p); controls.target.set(...t); controls.update(); };
 const qs = new URLSearchParams(location.search);
 if (qs.get('glb')) { const g = qs.get('glb')!; const i = g.lastIndexOf('/'); show('cars', [g.slice(i + 1).replace(/\.glb$/, '')], g.slice(0, i + 1), '.glb'); }
 if (!new URLSearchParams(location.search).get('glb')) show('props', PROPS.slice(0, 4));

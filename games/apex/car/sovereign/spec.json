@@ -6,7 +6,10 @@
   "cuts": true,
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "the scan body is the shell (it matched the reference far better than the modelled body). Positions measured by ray cast on it. The jumbled texture atlas picture is never used as a reference.",
-  "wheels": { "frontZ": 1.37, "rearZ": -1.59, "frontX": 0.80, "rearX": 0.82, "scale": 1.14, "discardR": 0.385, "centreY": 0.35, "tyreR": 0.355, "rimR": 0.245 },
+  "textured": { "dir": "/games/apex/car/sovereign_hy/", "lods": [[0, "lod0"], [14, "lod1"], [45, "lod2"]], "roughnessScale": 2.2 },
+  "texturedFrom": "bakeoff 2026-12-01: Hunyuan3D v3.1 Pro from exact turntable views (front 351, left 273, back 192, right 117, front 3/4 312 + 78), car/game_ready.py; wheels measured on that shell (tyre circle fit for z, rim dish for radius)",
+  "wheels": { "frontZ": 1.455, "rearZ": -1.355, "frontX": 0.78, "rearX": 0.80, "scale": 1.0, "discardR": 0.385, "centreY": 0.355, "tyreR": 0.355, "rimR": 0.245 },
+  "wheelsScan": { "frontZ": 1.37, "rearZ": -1.59, "frontX": 0.80, "rearX": 0.82, "scale": 1.14, "discardR": 0.385, "centreY": 0.35, "tyreR": 0.355, "rimR": 0.245 },
   "panels": {
     "doorL": { "hinge": [0.93, 0.0, 0.9], "axis": [0, 1, 0], "open": -1.0 },
     "doorR": { "hinge": [-0.93, 0.0, 0.9], "axis": [0, 1, 0], "open": 1.0 },
