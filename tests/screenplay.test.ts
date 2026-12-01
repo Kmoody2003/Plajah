@@ -121,3 +121,40 @@ test('Lorea service: scenes, cast, Tab order, Aria lines, print', async () => {
   assert.match(html, /class="ch">MARA/);
   assert.match(L.assistPrompt('CONTINUE', { format: 'SHORT_FILM', title: 'T', elements: els, activeId: 'c' }), /Short Film/);
 });
+
+test('autocomplete: character names and extensions, scene heading prefix → place → time', async () => {
+  const { lineSuggestions } = await import('../services/script/loreaScript');
+  const pools = { names: ['Mara', 'MARCUS', 'Eli'], places: ['Harbor', 'HARBOR', 'Hall of Kings'] };
+  assert.deepEqual(lineSuggestions({ type: 'CHARACTER', text: 'MA' }, pools).map(s => s.text), ['MARA', 'MARCUS']);
+  assert.deepEqual(lineSuggestions({ type: 'CHARACTER', text: 'mara' }, pools).map(s => s.text), ['MARA (V.O.)', 'MARA (O.S.)', "MARA (CONT'D)"]);
+  assert.deepEqual(lineSuggestions({ type: 'CHARACTER', text: 'MARA (V.O.)' }, pools), []);
+  assert.deepEqual(lineSuggestions({ type: 'SCENE_HEADING', text: '' }, pools).map(s => s.text), ['INT. ', 'EXT. ', 'INT./EXT. ']);
+  assert.deepEqual(lineSuggestions({ type: 'SCENE_HEADING', text: 'ext' }, pools).map(s => s.text), ['EXT. ']);
+  const places = lineSuggestions({ type: 'SCENE_HEADING', text: 'INT. HA' }, pools);
+  assert.deepEqual(places.filter(s => s.kind === 'place').map(s => s.text), ['INT. HARBOR - ', 'INT. HALL OF KINGS - ']);
+  assert.equal(places.find(s => s.kind === 'time')!.text, 'INT. HA - DAY');
+  assert.deepEqual(lineSuggestions({ type: 'SCENE_HEADING', text: 'EXT. ROOF - N' }, pools).map(s => s.text), ['EXT. ROOF - NIGHT']);
+  assert.deepEqual(lineSuggestions({ type: 'ACTION', text: 'MA' }, pools), []);
+});
+
+test('table read: cues per scene with speakers, parentheticals, narrator; steady voices', async () => {
+  const L = await import('../services/script/loreaScript');
+  const els: ScriptElement[] = [
+    { id: 'h1', type: 'SCENE_HEADING', text: 'INT. HARBOR - NIGHT' }, { id: 'a1', type: 'ACTION', text: 'Fog.' },
+    { id: 'c1', type: 'CHARACTER', text: 'MARA (V.O.)' }, { id: 'p1', type: 'PARENTHETICAL', text: '(whispering)' }, { id: 'd1', type: 'DIALOGUE', text: 'Late [door slams] again.' },
+    { id: 'n1', type: 'NOTE', text: 'fix' }, { id: 'c2', type: 'CHARACTER', text: 'ELI' }, { id: 'd2', type: 'DIALOGUE', text: 'Sorry.' },
+    { id: 'h2', type: 'SCENE_HEADING', text: 'EXT. WALL - DAWN' }, { id: 'c3', type: 'CHARACTER', text: 'ELI' }, { id: 'd3', type: 'DIALOGUE', text: 'Run.' },
+  ];
+  const scene = L.readCues(els, { fromId: 'a1', scope: 'scene', narrator: true });
+  assert.deepEqual(scene.map(c => [c.speaker, c.text]), [['NARRATOR', 'Interior. Harbor. Night.'], ['NARRATOR', 'Fog.'], ['MARA', 'Late again.'], ['ELI', 'Sorry.']]);
+  assert.equal(scene[2].parenthetical, '(whispering)');
+  assert.equal(L.deliveryFor(scene[2].parenthetical).volume < 1, true);
+  const quiet = L.readCues(els, { fromId: 'd2', scope: 'script', narrator: false });
+  assert.deepEqual(quiet.map(c => [c.elementId, c.speaker]), [['d2', 'ELI'], ['d3', 'ELI']], 'a line read on its own keeps its speaker');
+  const v = L.assignVoices(['NARRATOR', 'MARA', 'ELI'], ['A', 'B', 'C']);
+  assert.equal(v.NARRATOR, 'A');
+  assert.notEqual(v.MARA, v.ELI);
+  assert.ok(v.MARA !== 'A' && v.ELI !== 'A');
+  assert.deepEqual(L.assignVoices(['NARRATOR', 'MARA', 'ELI'], ['A', 'B', 'C']), v, 'same voices every read');
+  assert.equal(L.assignVoices(['MARA'], ['A', 'B'], { MARA: 'A', NARRATOR: 'B' }).MARA, 'A', 'the writer’s pick wins');
+});

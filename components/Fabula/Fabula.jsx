@@ -117,7 +117,7 @@ import SmartSyncPanel from "./smartSync/SmartSyncPanel";
 import { buildTimeline as buildSmartSyncTimeline } from "../../services/fabula/smartSync/timeline";
 import GenGallery from "../gallery/GenGallery";
 import { galleryForUser } from "../../services/generatedGallery";
-import { directScene, motivationsFrom, continuesFrom, mapCoverage, addPlaceholdersForMissing, breakdownForScene, matchProductionScene, fileSheetResult, placeSuggestionInCut, pullScriptIntoProduction, pushSceneToScript, scoreCueRequest, voiceTagFor, shotRefs, reviewChecklist, reviewPrompt, normalizeReview } from "../../services/fabula/story";
+import { directScene, motivationsFrom, continuesFrom, mapCoverage, addPlaceholdersForMissing, breakdownForScene, matchProductionScene, fileSheetResult, placeSuggestionInCut, pullScriptIntoProduction, pushSceneToScript, scriptElementsFromScene, scoreCueRequest, voiceTagFor, shotRefs, reviewChecklist, reviewPrompt, normalizeReview } from "../../services/fabula/story";
 import RunwayPluginPanel from "./RunwayPluginPanel";
 import { LocalCreativeStudio } from "./LocalCreativeStudio";
 import { specFromShot, connectorById, placeResultInCut } from "../../services/fabula/genAgent";
@@ -3916,12 +3916,41 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     if (!prod.scriptId) throw new Error("Link a screenplay first.");
     const i = allScenes.findIndex((x) => x.scene.id === sceneId);
     if (i < 0) throw new Error("That scene is no longer in the production.");
-    const { ref, fs, data } = await storyScriptDoc(prod.scriptId);
+    const { data } = await storyScriptDoc(prod.scriptId);
     const prevLinked = allScenes.slice(0, i).reverse().find((x) => x.scene.scriptElementId)?.scene;
     const out = pushSceneToScript(data.elements || [], allScenes[i].scene, prevLinked, uid);
-    await fs.setDoc(ref, { elements: out.elements, updatedAt: Date.now() }, { merge: true });
+    // through Lorea's store, so the script's Tela page is refreshed instead of later writing its old lines back
+    const { replaceScriptLines } = await import("../../services/telaDomainAdapters");
+    await replaceScriptLines(prod.scriptId, out.elements);
     updateProd((p) => { for (const a of p.acts || []) for (const sc of a.scenes || []) if (sc.id === sceneId) { sc.scriptElementId = out.headingId; delete sc.notInScript; } });
     return out.replaced;
+  };
+  // The screenplay is written in Tela (Lorea is the service); "Back" returns here.
+  const storyOpenScript = async (scriptId) => {
+    const { openScreenplay } = await import("../../services/script/openScript");
+    await openScreenplay({ scriptId, returnTo: { label: "Fabula", view: "FABULA" } });
+  };
+  // A Lorea screenplay made from this production's scenes, linked both ways, then opened in Tela.
+  const storyNewScript = async () => {
+    const u = auth.currentUser;
+    if (!u || u.isAnonymous) throw new Error("Sign in to make a screenplay — it is saved to your account.");
+    const [{ blankScript }, { createScript }] = await Promise.all([import("../../services/script/screenplay"), import("../../services/script/scriptStore")]);
+    const links = new Map();
+    const elements = [];
+    for (const { scene } of allScenes) {
+      if (!(scene.script || "").trim() && !scene.slugline) continue;
+      const part = scriptElementsFromScene(scene, uid);
+      links.set(scene.id, part[0].id);
+      elements.push(...part);
+    }
+    const base = blankScript({ title: prod.title || "Untitled screenplay", ownerId: u.uid });
+    const script = await createScript({ ...base, elements: elements.length ? elements : base.elements, ...(prod.logline ? { logline: prod.logline } : {}) });
+    updateProd((p) => {
+      p.scriptId = script.id; p.scriptTitle = script.titlePage?.title || p.title;
+      for (const a of p.acts || []) for (const sc of a.scenes || []) if (links.has(sc.id)) { sc.scriptElementId = links.get(sc.id); delete sc.notInScript; }
+    });
+    await storyOpenScript(script.id);
+    return script.id;
   };
 
   // Story Intelligence direction for one shot: the performance each character plays at this point in
@@ -7901,6 +7930,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
           watchClip={storyWatchClip} onPlaceSuggestion={storyPlaceSuggestion}
           onSaveVoiceReference={storySaveVoiceReference} onSpeakLine={storySpeakLine} onScoreCue={storyScoreCue}
           listScripts={storyScripts} onPullScript={storyPullScript} onPushScene={storyPushScene}
+          onOpenScript={storyOpenScript} onNewScript={storyNewScript}
           onLogCheck={async (row) => {
             // Same log the hub's Continuity tab writes to, so the Script Supervisor sees generated-shot checks too.
             if (!filmProductionId) return;

@@ -331,6 +331,16 @@ export async function patchScriptLines(scriptId: string, patch: (lines: ScriptEl
   return next;
 }
 
+/** Replace a script's lines from another tool (Fabula pushing a scene). Saves to Lorea and refreshes the
+ *  script's Tela page, so the page doesn't later write its older lines back over the change. */
+export async function replaceScriptLines(scriptId: string, elements: ScriptElement[]): Promise<void> {
+  scriptLines.set(scriptId, elements);
+  await saveScriptElements(scriptId, elements);
+  const script = await fetchScript(scriptId);
+  const prior = script && (await loadTelaDoc(scriptTelaDocId(scriptId)));
+  if (script && prior) await openLoreaScriptInTela({ ...script, elements }, prior.ownerId || script.ownerId || '');
+}
+
 /** A Writer frame bound to a script, for putting into a doc that is already open (Tela Writing Studio). */
 export function loreaScriptWriter(script: ScriptData): TelaWriterDevice {
   scriptLines.set(script.id, script.elements ?? []);

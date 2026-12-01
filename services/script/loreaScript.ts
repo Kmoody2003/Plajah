@@ -187,3 +187,115 @@ p { margin: 0 0 12pt; white-space: pre-wrap; }
 ${body}
 </body></html>`;
 }
+
+// ── Autocomplete (carried over from Lorea's screenwriter) ─────────────────────────────────────────────
+// On a character cue: names from the page and the linked world, then extensions. On a scene heading:
+// INT./EXT., then places from the page and the world, then the time of day.
+export interface LineSuggestion { label: string; text: string; kind: 'prefix' | 'place' | 'time' | 'name' | 'ext' }
+export const HEADING_PREFIXES = ['INT.', 'EXT.', 'INT./EXT.'];
+export const HEADING_TIMES = ['DAY', 'NIGHT', 'DUSK', 'DAWN', 'CONTINUOUS', 'LATER', 'MOMENTS LATER'];
+const CUE_EXTENSIONS = ['(V.O.)', '(O.S.)', "(CONT'D)"];
+const uniq = (xs: string[]) => Array.from(new Set(xs.map(x => x.trim().toUpperCase()).filter(Boolean)));
+
+export function lineSuggestions(el: Pick<ScriptElement, 'type' | 'text'> | null, pools: { names: string[]; places: string[] }, max = 6): LineSuggestion[] {
+  if (!el) return [];
+  const text = (el.text || '').toUpperCase();
+  if (el.type === 'CHARACTER') {
+    const q = text.trim();
+    const names = uniq(pools.names);
+    if (q && names.includes(q)) return CUE_EXTENSIONS.map(x => ({ label: x, text: `${q} ${x}`, kind: 'ext' as const }));
+    if (/\(/.test(q)) return [];
+    return names.filter(n => n !== q && n.startsWith(q)).slice(0, max).map(n => ({ label: n, text: n, kind: 'name' as const }));
+  }
+  if (el.type !== 'SCENE_HEADING') return [];
+  const pre = text.match(/^(INT\.\/EXT\.|EXT\.\/INT\.|I\/E\.|INT\.|EXT\.|INT(?=\s)|EXT(?=\s))(\s+|$)/);   // 'EXT' alone is still being typed
+  if (!pre) {
+    const typed = text.trim();
+    return HEADING_PREFIXES.filter(p => !typed || p.startsWith(typed)).map(p => ({ label: p, text: `${p} `, kind: 'prefix' as const }));
+  }
+  const prefix = pre[1].endsWith('.') || pre[1].includes('/') ? pre[1] : `${pre[1]}.`;
+  const rest = text.slice(pre[0].length);
+  const dash = rest.match(/^(.*?)\s*[-–—]\s*(.*)$/);
+  if (!dash) {
+    const loc = rest.trim();
+    const places = uniq(pools.places).filter(p => p !== loc && p.startsWith(loc)).slice(0, max).map(p => ({ label: p, text: `${prefix} ${p} - `, kind: 'place' as const }));
+    const times = loc ? HEADING_TIMES.slice(0, 4).map(t => ({ label: t, text: `${prefix} ${loc} - ${t}`, kind: 'time' as const })) : [];
+    return [...places, ...times].slice(0, max + 2);
+  }
+  const [, loc, time] = dash;
+  const t = time.trim();
+  return HEADING_TIMES.filter(x => x !== t && x.startsWith(t)).slice(0, max).map(x => ({ label: x, text: `${prefix} ${loc.trim()} - ${x}`, kind: 'time' as const }));
+}
+
+// ── Table read ───────────────────────────────────────────────────────────────────────────────────────
+export interface ReadCue { elementId: string; kind: 'dialogue' | 'narration'; speaker: string; text: string; parenthetical?: string }
+export const NARRATOR = 'NARRATOR';
+export const cueName = (text: string) => text.replace(/\(.*?\)/g, '').trim().toUpperCase();
+const spokenHeading = (text: string) => {
+  const { intExt, location, time } = sceneLabel(text);
+  const ie = intExt.startsWith('INT') && intExt.includes('EXT') ? 'Interior, exterior' : intExt.startsWith('INT') ? 'Interior' : intExt.startsWith('EXT') ? 'Exterior' : '';
+  const title = (x: string) => x.toLowerCase().replace(/(^|[\s/-])([a-z])/g, (_, a, c) => a + c.toUpperCase());
+  return [ie, title(location), title(time)].filter(Boolean).join('. ') + '.';
+};
+
+/** The lines a table read speaks, from `fromId` to the end of its scene (`scene`) or of the script. */
+export function readCues(elements: ScriptElement[], opts: { fromId?: string | null; scope: 'scene' | 'script'; narrator: boolean }): ReadCue[] {
+  let start = Math.max(0, opts.fromId ? elements.findIndex(e => e.id === opts.fromId) : 0);
+  let end = elements.length;
+  if (opts.scope === 'scene') {
+    const sc = sceneAt(elements, elements[start]?.id ?? null) ?? scenesOf(elements)[0];
+    if (sc) { start = sc.index; end = sc.end; }
+  }
+  // a dialogue line read on its own still needs its speaker
+  let speaker = '', paren = '';
+  for (let i = start - 1; i >= 0 && !speaker; i--) { const e = elements[i]; if (e.type === 'CHARACTER') speaker = cueName(e.text); else if (e.type !== 'DIALOGUE' && e.type !== 'PARENTHETICAL') break; }
+  const out: ReadCue[] = [];
+  for (let i = start; i < end; i++) {
+    const e = elements[i];
+    const text = (e.text || '').trim();
+    if (e.type === 'CHARACTER') { speaker = cueName(text); paren = ''; continue; }
+    if (e.type === 'PARENTHETICAL') { paren = text; continue; }
+    if (!text) continue;
+    if (e.type === 'DIALOGUE') {
+      const spoken = text.replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
+      if (spoken) out.push({ elementId: e.id, kind: 'dialogue', speaker: speaker || 'SPEAKER', text: spoken, ...(paren ? { parenthetical: paren } : {}) });
+      paren = '';
+      continue;
+    }
+    speaker = ''; paren = '';
+    if (!opts.narrator || e.type === 'NOTE' || e.type === 'SECTION') continue;
+    out.push({ elementId: e.id, kind: 'narration', speaker: NARRATOR, text: e.type === 'SCENE_HEADING' ? spokenHeading(text) : text });
+  }
+  return out;
+}
+
+/** How a parenthetical colours the read (rate / pitch / volume, 1 = as written). */
+export function deliveryFor(parenthetical?: string): { rate: number; pitch: number; volume: number } {
+  const p = (parenthetical || '').toLowerCase();
+  if (/whisper|quiet|softly|under (his|her|their) breath|murmur/.test(p)) return { rate: 0.9, pitch: 1, volume: 0.55 };
+  if (/shout|yell|scream|furious|angr/.test(p)) return { rate: 1.08, pitch: 1.12, volume: 1 };
+  if (/sad|tear|crying|broken|grief/.test(p)) return { rate: 0.85, pitch: 0.92, volume: 0.85 };
+  if (/excit|laugh|bright|giddy/.test(p)) return { rate: 1.1, pitch: 1.1, volume: 1 };
+  if (/slow|beat|hesitat|pause/.test(p)) return { rate: 0.85, pitch: 1, volume: 0.95 };
+  return { rate: 1, pitch: 1, volume: 1 };
+}
+
+/** A voice for every speaker: the writer's picks first, then a steady spread over the voices the device has
+ *  (the same speaker gets the same voice every read). The narrator keeps its own voice when it can. */
+export function assignVoices(speakers: string[], voices: string[], picked: Record<string, string> = {}): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!voices.length) return out;
+  const narrator = picked[NARRATOR] && voices.includes(picked[NARRATOR]) ? picked[NARRATOR] : voices[0];
+  out[NARRATOR] = narrator;
+  const pool = voices.length > 1 ? voices.filter(v => v !== narrator) : voices;
+  const hash = (s: string) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
+  const used = new Set<string>();
+  for (const s of uniq(speakers)) {
+    if (s === NARRATOR) continue;
+    if (picked[s] && voices.includes(picked[s])) { out[s] = picked[s]; used.add(picked[s]); continue; }
+    let k = hash(s) % pool.length;
+    for (let n = 0; n < pool.length && used.has(pool[k]) && used.size < pool.length; n++) k = (k + 1) % pool.length;
+    out[s] = pool[k]; used.add(pool[k]);
+  }
+  return out;
+}

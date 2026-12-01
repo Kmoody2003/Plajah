@@ -1940,7 +1940,7 @@ export const FilmScriptTab: React.FC = () => {
           <div className="flex gap-1.5 flex-wrap">
             {drafts.map(d => <span key={d.id} className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold ${d.id === prod?.currentDraftId ? 'bg-white/10 text-white' : 'bg-white/5 text-white/40'}`}><span className="w-2.5 h-2.5 rounded-full" style={{ background: REVISION_HEX[d.revisionLabel] || '#888' }} /> {d.revisionLabel}</span>)}
           </div>
-          <p className="text-[10px] text-white/25 mt-2">Revisions publish from Script Studio's <span className="text-white/40 font-bold">Greenlight</span> action — each advances the colour ladder. Changed scenes carry a <span className="text-amber-400 font-black">*</span> mark; sides print from the locked current revision.</p>
+          <p className="text-[10px] text-white/25 mt-2">Revisions publish from the screenplay in Tela (Export → <span className="text-white/40 font-bold">Greenlight this draft</span>) — each advances the colour ladder. Changed scenes carry a <span className="text-amber-400 font-black">*</span> mark; sides print from the locked current revision.</p>
         </div>
       )}
       <div className="flex items-center justify-between">

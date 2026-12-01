@@ -10,21 +10,44 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, BookOpen, Check, ChevronLeft, Copy, Download, FileText, Film, Globe, Layers, LayoutGrid, List, MapPin, Plus,
-  Redo2, RefreshCw, Search, Sparkles, Star, Undo2, Upload, User, Users, Zap,
+  Mic, Redo2, RefreshCw, Search, Sparkles, Star, Undo2, Upload, User, Users, Zap,
 } from 'lucide-react';
 import TelaWriter, { WRITER_REVEAL_EVENT } from '../TelaWriter';
 import type { WriterOp } from '../../../services/text/document/ops';
 import type { RevisionColor, ScriptData, ScriptElement, ScriptElementType, ScriptFormat, TelaBlock, TelaDoc } from '../../../types';
 import { blockIdFor, blocksToScriptElements, classifyLine, newElementId, scriptElementsToBlocks, scriptToFountain, type ScriptWriter } from '../../../services/script/screenplay';
 import {
-  assistPrompt, beatsFor, castOf, ELEMENT_LABELS, estimatePages, FORMAT_LABELS, isEpisodic, linesFromText, REVISION_COLORS,
-  sceneAt, scenesOf, screenplayPrintHtml, SCRIPT_FORMATS, type ScriptAssist,
+  assistPrompt, beatsFor, castOf, ELEMENT_LABELS, estimatePages, FORMAT_LABELS, isEpisodic, lineSuggestions, linesFromText, REVISION_COLORS,
+  sceneAt, scenesOf, screenplayPrintHtml, SCRIPT_FORMATS, type LineSuggestion, type ScriptAssist,
 } from '../../../services/script/loreaScript';
 import { fetchScript, patchScript } from '../../../services/script/scriptStore';
 import { patchScriptLines, scriptLinesFor } from '../../../services/telaDomainAdapters';
 import { useAriaSurface } from '../../../services/aria/useAriaSurface';
 import { auth } from '../../../services/firebase';
 import './scriptMode.css';
+
+const TableRead = React.lazy(() => import('./TableRead'));
+type WorldPerson = { id: string; name: string; imageUrl?: string };
+type WorldPlace = { id: string; title: string };
+
+/** The linked world's characters and places (Cast, World, autocomplete). */
+function useWorld(worldId?: string): { characters: WorldPerson[]; places: WorldPlace[] } {
+  const [characters, setCharacters] = useState<WorldPerson[]>([]);
+  const [places, setPlaces] = useState<WorldPlace[]>([]);
+  useEffect(() => {
+    setCharacters([]); setPlaces([]);
+    if (!worldId) return;
+    let live = true;
+    void import('../../../services/backendService').then(async m => {
+      const [c, l] = await Promise.all([m.fetchWorldCharacters(worldId, false).catch(() => []), m.fetchWorldLore(worldId, false).catch(() => [])]);
+      if (!live) return;
+      setCharacters((c as any[]).map(x => ({ id: x.id, name: x.name, imageUrl: x.imageUrl })));
+      setPlaces((l as any[]).filter(x => x.type === 'LOCATION' || x.type === 'ENVIRONMENT').map(x => ({ id: x.id, title: x.title })));
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [worldId]);
+  return { characters, places };
+}
 
 type Meta = Pick<ScriptData, 'format' | 'titlePage' | 'logline' | 'synopsis' | 'beats' | 'linkedWorldId' | 'currentRevisionColor'>;
 const BLANK_META: Meta = { format: 'FEATURE_FILM', titlePage: { title: '', writtenBy: '', draftDate: '' }, logline: '', synopsis: '', beats: [], currentRevisionColor: 'WHITE' };
@@ -52,7 +75,7 @@ export default function TelaScriptMode(p: TelaScriptModeProps) {
   const [lorea, setLorea] = useState<ScriptElement[]>([]);          // Lorea-only parts of lines (notes, revisions)
   const [caretPid, setCaretPid] = useState<string | null>(null);
   const [left, setLeft] = useState<'SCENES' | 'BEATS' | 'CAST' | 'WORLD'>('SCENES');
-  const [right, setRight] = useState<'SCENE' | 'NOTES' | 'ARIA' | 'EXPORT'>('SCENE');
+  const [right, setRight] = useState<'SCENE' | 'READ' | 'NOTES' | 'ARIA' | 'EXPORT'>('SCENE');
 
   // ── Lorea: load the script's details; save changes shortly after they stop ──
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -85,12 +108,23 @@ export default function TelaScriptMode(p: TelaScriptModeProps) {
   const cast = useMemo(() => castOf(elements), [elements]);
   const pages = useMemo(() => estimatePages(elements), [elements]);
   const title = meta.titlePage.title || p.doc.title || 'Untitled screenplay';
+  const world = useWorld(meta.linkedWorldId);
+  // autocomplete for the line at the caret: names on a character cue, INT./EXT., places and times on a heading
+  const suggestions = useMemo(() => lineSuggestions(active, {
+    names: [...cast.map(c => c.name), ...world.characters.map(c => c.name)],
+    places: [...scenes.map(s => s.location), ...world.places.map(l => l.title)],
+  }), [active, cast, scenes, world]);
 
   const apply = useCallback((next: ScriptElement[]) => p.onChangeBlocks(scriptElementsToBlocks(next)), [p]);
   // element id → its paragraph is fixed (screenplay.ts), so a line added a moment ago can be revealed too
-  const reveal = useCallback((elementId: string) => {
-    window.dispatchEvent(new CustomEvent(WRITER_REVEAL_EVENT, { detail: { deviceId: p.writer.id, paragraphId: blockIdFor(elementId) } }));
+  const reveal = useCallback((elementId: string, offset?: number) => {
+    window.dispatchEvent(new CustomEvent(WRITER_REVEAL_EVENT, { detail: { deviceId: p.writer.id, paragraphId: blockIdFor(elementId), offset } }));
   }, [p.writer.id]);
+  const pickSuggestion = (s: LineSuggestion) => {
+    if (!active) return;
+    apply(elements.map(e => (e.id === active.id ? { ...e, text: s.text } : e)));
+    setTimeout(() => reveal(active.id, s.text.length), 140);   // after the page has the new text
+  };
   const insertAfter = useCallback((afterId: string | null, made: ScriptElement[]) => {
     const i = afterId ? elements.findIndex(e => e.id === afterId) : elements.length - 1;
     const next = [...elements.slice(0, i + 1), ...made, ...elements.slice(i + 1)];
@@ -160,22 +194,35 @@ export default function TelaScriptMode(p: TelaScriptModeProps) {
             {left === 'SCENES' && <ScenesPanel scenes={scenes} activeId={scene?.id ?? null} onJump={reveal}
               onNew={() => insertAfter(elements[elements.length - 1]?.id ?? null, [el('SCENE_HEADING')])} />}
             {left === 'BEATS' && <BeatsPanel meta={meta} scene={scene} onPatch={patchMeta} onJump={reveal} />}
-            {left === 'CAST' && <CastPanel cast={cast} worldId={meta.linkedWorldId} />}
-            {left === 'WORLD' && <WorldPanel scriptId={scriptId} meta={meta} onPatch={patchMeta} />}
+            {left === 'CAST' && <CastPanel cast={cast} world={world.characters} />}
+            {left === 'WORLD' && <WorldPanel scriptId={scriptId} meta={meta} onPatch={patchMeta} places={world.places} />}
           </div>
         </aside>
 
         <main className="tsm-desk">
+          {/* always there, so the page doesn't jump when suggestions come and go */}
+          <div className="tsm-suggest" role="listbox" aria-label={active?.type === 'CHARACTER' ? 'Characters' : 'Scene heading'}>
+            {suggestions.length ? (
+              <>
+                <span>{active?.type === 'CHARACTER' ? 'Character' : 'Heading'}</span>
+                {suggestions.map(s => (
+                  <button key={s.kind + s.text} type="button" role="option" aria-selected={false} className={`is-${s.kind}`}
+                    onMouseDown={e => e.preventDefault()} onClick={() => pickSuggestion(s)}>{s.label}</button>
+                ))}
+              </>
+            ) : <em>Names and places show here on a character cue or a scene heading.</em>}
+          </div>
           <PageFit>
             <TelaWriter device={p.writer} onWriterEdit={p.onWriterEdit} onChangeBlocks={p.onChangeBlocks} onCaretParagraph={setCaretPid} />
           </PageFit>
         </main>
 
         <aside className="tsm-rail tsm-rail-right" aria-label="Lorea">
-          <Tabs<typeof right> value={right} onChange={setRight} tabs={[['SCENE', 'Scene', MapPin], ['NOTES', 'Notes', BookOpen], ['ARIA', 'Aria', Sparkles], ['EXPORT', 'Export', Download]]} />
+          <Tabs<typeof right> value={right} onChange={setRight} tabs={[['SCENE', 'Scene', MapPin], ['READ', 'Read', Mic], ['NOTES', 'Notes', BookOpen], ['ARIA', 'Aria', Sparkles], ['EXPORT', 'Export', Download]]} />
           <div className="tsm-panel">
             {right === 'SCENE' && <ScenePanel scene={scene} heading={scene ? elements.find(e => e.id === scene.id) ?? null : null}
               onNote={note => scene && void markLorea(l => l.map(e => (e.id === scene.id ? { ...e, notes: note } : e)))} active={active} />}
+            {right === 'READ' && <React.Suspense fallback={<p className="tsm-hint">Loading…</p>}><TableRead scriptId={scriptId} elements={elements} activeId={active?.id ?? null} onReveal={reveal} /></React.Suspense>}
             {right === 'NOTES' && <NotesPanel meta={meta} onPatch={patchMeta} />}
             {right === 'ARIA' && <AriaPanel meta={meta} elements={elements} activeId={active?.id ?? null} scriptId={scriptId}
               onInsert={text => { const made = linesFromText(text, classifyLine, newElementId); if (made.length) insertAfter(active?.id ?? null, made); }} />}
@@ -259,12 +306,7 @@ function BeatsPanel({ meta, scene, onPatch, onJump }: { meta: Meta; scene: Retur
   );
 }
 
-function CastPanel({ cast, worldId }: { cast: ReturnType<typeof castOf>; worldId?: string }) {
-  const [world, setWorld] = useState<Array<{ id: string; name: string; imageUrl?: string }>>([]);
-  useEffect(() => {
-    if (!worldId) { setWorld([]); return; }
-    void import('../../../services/backendService').then(m => m.fetchWorldCharacters(worldId, false)).then(c => setWorld((c as any[]).map(x => ({ id: x.id, name: x.name, imageUrl: x.imageUrl })))).catch(() => {});
-  }, [worldId]);
+function CastPanel({ cast, world }: { cast: ReturnType<typeof castOf>; world: WorldPerson[] }) {
   const pic = (name: string) => world.find(w => w.name.toUpperCase() === name)?.imageUrl;
   return (
     <>
@@ -284,9 +326,8 @@ function CastPanel({ cast, worldId }: { cast: ReturnType<typeof castOf>; worldId
   );
 }
 
-function WorldPanel({ scriptId, meta, onPatch }: { scriptId: string; meta: Meta; onPatch: (p: Partial<Meta>) => void }) {
+function WorldPanel({ scriptId, meta, onPatch, places }: { scriptId: string; meta: Meta; onPatch: (p: Partial<Meta>) => void; places: WorldPlace[] }) {
   const [worlds, setWorlds] = useState<Array<{ id: string; name: string; coverImage?: string }>>([]);
-  const [places, setPlaces] = useState<Array<{ id: string; title: string }>>([]);
   const [year, setYear] = useState('');
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState('');
@@ -295,10 +336,6 @@ function WorldPanel({ scriptId, meta, onPatch }: { scriptId: string; meta: Meta;
     const uid = auth.currentUser?.uid; if (!uid) return;
     void import('../../../services/backendService').then(m => m.fetchUserWorlds(uid)).then(w => setWorlds(w as any[])).catch(() => {});
   }, []);
-  useEffect(() => {
-    if (!meta.linkedWorldId) { setPlaces([]); return; }
-    void import('../../../services/backendService').then(m => m.fetchWorldLore(meta.linkedWorldId!, false)).then(l => setPlaces((l as any[]).filter(x => x.type === 'LOCATION' || x.type === 'ENVIRONMENT'))).catch(() => {});
-  }, [meta.linkedWorldId]);
   const linked = worlds.find(w => w.id === meta.linkedWorldId);
   if (!meta.linkedWorldId) return (
     <>

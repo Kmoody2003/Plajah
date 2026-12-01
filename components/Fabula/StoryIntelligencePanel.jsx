@@ -100,7 +100,7 @@ const TABS = [["coverage", "COVERAGE", Film], ["characters", "CHARACTERS", Users
 export default function StoryIntelligencePanel({
   prod, clips, sceneId, aspect, callJson, updateProd, onGenerate, onAddSlots, onGotoScene, ping, onClose,
   filmHub, resolveFrame, onLogCheck,
-  watchClip, onPlaceSuggestion, onSaveVoiceReference, onSpeakLine, onScoreCue, listScripts, onPullScript, onPushScene,
+  watchClip, onPlaceSuggestion, onSaveVoiceReference, onSpeakLine, onScoreCue, listScripts, onPullScript, onPushScene, onOpenScript, onNewScript,
 }) {
   const [watching, setWatching] = useState("");  // progress text while clips are being watched
   const [scripts, setScripts] = useState(null);  // the user's screenplays, loaded on demand
@@ -253,6 +253,8 @@ export default function StoryIntelligencePanel({
     const r = await onPullScript(scriptPick);
     setScriptMsg(`Pulled ${r.total} scene${r.total === 1 ? "" : "s"}: ${r.added} new, ${r.updated} updated, ${r.unchanged} unchanged${r.flagged ? `, ${r.flagged} no longer in the script (kept, flagged)` : ""}.`);
   });
+  const openScript = (id) => act("open", async () => { await onOpenScript(id); });
+  const newScript = () => act("new", async () => { await onNewScript(); });
   const pushScene = (id) => act(`push:${id}`, async () => {
     const replaced = await onPushScene(id);
     setScriptMsg(replaced ? "Scene updated in the screenplay." : "Scene added to the screenplay, after the scene before it.");
@@ -601,7 +603,7 @@ export default function StoryIntelligencePanel({
                       ? <button className="si-btn" disabled={!!working} onClick={loadScripts}>{working === "scripts" ? "Loading…" : prod?.scriptId ? "Choose a different screenplay" : "Choose a screenplay"}</button>
                       : (
                         <select className="si-sel" value={scriptPick} onChange={(e) => setScriptPick(e.target.value)}>
-                          <option value="">{scripts.length ? "Choose a screenplay…" : "You have no screenplays yet — write one in the script editor"}</option>
+                          <option value="">{scripts.length ? "Choose a screenplay…" : "You have no screenplays yet — make one from this production"}</option>
                           {scripts.map((x) => <option key={x.id} value={x.id}>{x.title} · {x.scenes} scene{x.scenes === 1 ? "" : "s"}</option>)}
                         </select>
                       )}
@@ -609,6 +611,20 @@ export default function StoryIntelligencePanel({
                       {working === "pull" ? "Pulling…" : "Pull the latest script"}
                     </button>
                   </div>
+                  {(onOpenScript || onNewScript) && (
+                    <div className="si-row">
+                      {onOpenScript && (prod?.scriptId || scriptPick) && (
+                        <button className="si-btn" disabled={!!working} onClick={() => openScript(scriptPick || prod.scriptId)} title="The screenplay is written in Tela. Back returns you here.">
+                          {working === "open" ? "Opening…" : "Write it in Tela"}
+                        </button>
+                      )}
+                      {onNewScript && !prod?.scriptId && (
+                        <button className="si-btn" disabled={!!working} onClick={newScript} title="Makes a Lorea screenplay from this production's scenes, links each scene to it, and opens it in Tela.">
+                          {working === "new" ? "Making…" : "New screenplay from these scenes"}
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {scriptMsg && <div className="si-note">{scriptMsg}</div>}
                   {flatScenes.filter((x) => x.scene.scriptRevisedAt || x.scene.notInScript).slice(0, 8).map((x) => (
                     <div key={x.scene.id} className="si-row">

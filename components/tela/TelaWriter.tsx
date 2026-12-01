@@ -209,7 +209,7 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
   useEffect(() => {
     if (!isScript) return;
     const h = (e: Event) => {
-      const d = (e as CustomEvent<{ deviceId: string; paragraphId: string }>).detail;
+      const d = (e as CustomEvent<{ deviceId: string; paragraphId: string; offset?: number }>).detail;
       if (!d || d.deviceId !== device.id) return;
       const pos = { paragraphId: d.paragraphId, offset: 0 };
       setScriptSel({ anchor: pos, focus: pos });
