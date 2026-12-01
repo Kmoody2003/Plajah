@@ -227,3 +227,44 @@ Electric cars run on a motor model: full torque up to 30% of maximum rpm, then c
 | Cost per step | 13 µs | 18 µs | 24 µs |
 
 Lateral g still clusters (23–27 values), because cornering grip comes from `corneringGrip`, which is set per archetype. Giving each car its own tyre width and grip number from its real data is the next step for identity. Step-steer times sit within the test's 1/60 s frame resolution (0.18–0.27 s), so the harness needs a finer clock to separate cars there.
+
+## Step 5: tyre widths, a garage card per driving model, a finer clock (2026-12-01)
+
+**Tyre widths from each car's own data** (`tyreWidths` in `garage/catalog.ts`):
+
+- **Front width:** grows with weight and power. A 1,060 kg / 112 hp compact rides on 190 mm, a 2,350 kg pickup on 295 mm, and the Kestrel on 275 mm front and 315 mm rear.
+- **Wider rears:** rear-drive cars with a lot of power per tonne run a wider rear, and AWD cars a little wider.
+- **Dual rears:** commercial vehicles over 3.5 t run dual rear wheels.
+- **How width becomes grip:** each axle's nominal load follows its width (16 N per mm), and load sensitivity does the rest. A heavy car on narrow tyres loses grip, and a light car on wide tyres keeps it. A staggered rear also adds up to 10% rear grip.
+
+**The garage card is measured on the driving model you picked** (`measurePerformance(spec, model)`, with `currentDriveModel()` reading Settings or `?physics=`):
+
+- Classic is measured by driving the Classic step flat out.
+- Arcade and Simulation are measured on the tyre model with that preset's aids.
+- The card adds a "Measured on: Classic / Arcade / Simulation handling" row.
+
+On Classic, the card now matches what you drive exactly: the Kestrel shows 4.07 s and 253 km/h, the same as this test track. Measuring every Classic card takes about 1 s the first time.
+
+**Test-track clock:** step-steer time to 90% is interpolated between frames, so cars are no longer lumped into 1/60 s bins. Classic's handling results are unchanged: only its card numbers (`claimed0100`) moved, and they now equal the measured times.
+
+| Whole fleet (min / median / max, distinct values) | Arcade | Simulation | No aids |
+|---|---|---|---|
+| Lateral g at 100 km/h | 0.65 / 0.95 / 1.43 (33) | 0.49 / 0.82 / 1.25 (35) | 0.40 / 0.76 / 1.05 (32) |
+| 100–0 km/h, m | 23.2 / 37.4 / 53.0 (74) | 25.5 / 39.3 / 58.6 (77) | 30.7 / 47.3 / 70.6 (81) |
+| Step steer, time to 90% yaw rate, s | 0.165 / 0.193 / 0.217 (34) | 0.178 / 0.216 / 0.247 (36) | 0.110 / 0.126 / 0.157 |
+| Steady-corner tests that spun | 0 | 0 | 10 |
+
+Selected cars in Simulation:
+
+| Car | Lateral g | 100–0 m | Step t90 s |
+|---|---|---|---|
+| Kestrel | 1.04 | 31.4 | 0.212 |
+| Aurelia | 1.22 | 25.6 | 0.244 |
+| Corsair | 0.98 | 33.8 | 0.226 |
+| Compact | 0.82 | 41.1 | 0.194 |
+| Kodiak pickup | 0.75 | 42.2 | 0.190 |
+| City bus and semi | 0.49 | 58 | — |
+
+Heavy vehicles (4–6.4 t) corner at 0.49–0.54 g and stop in 51–59 m in Simulation, and at 0.65 g and 46–53 m in Arcade. Those are real bus and truck numbers.
+
+Still open: suspension loads into the tyres (kerbs, bumps and jumps), tyre temperature and wear, water depth per tyre in the wet, and AI and traffic on the tyre model.

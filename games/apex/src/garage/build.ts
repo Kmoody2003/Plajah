@@ -1,5 +1,5 @@
 // Turns an owned car (stock car + fitted parts + tune) into the physics spec the game drives with, and into the numbers the garage shows.
-import { measurePerformance } from '../vehicleDynamics';
+import { measurePerformance, type DriveModelId } from '../vehicleDynamics';
 import type { CarSpec } from '../manufacturers';
 import { resolveUpgradedSoundBank } from '../engineAudio';
 import { CAR_BY_ID, classFor, classLabel, stockSpec, type ClassLetter } from './catalog';
@@ -102,14 +102,12 @@ export function buildCar(c: OwnedCar): BuiltCar {
 
 export interface Ratings { speed: number; acceleration: number; handling: number; braking: number; offroad: number; launch: number; zeroTo100: number; topKmh: number; powerHp: number; massKg: number; powerToWeight: number }
 const clamp10 = (v: number): number => Math.min(10, Math.max(0, v));
-export function ratings(s: CarSpec): Ratings {
-  const kgPerHp = s.massKg / s.engine.peakHp;
-  const awd = s.drivetrain === 'AWD' ? 0.92 : 1;
-  const ev = s.engine.aspiration === 'Electric' ? 0.95 : 1;
-  // measured on the tyre model when the car has its identity (every garage car does); the old estimate otherwise
-  const measured = s.dyn ? measurePerformance(s) : null;
-  const zeroTo100 = measured?.zeroTo100 ?? Math.max(1.6, (0.4 + 1.55 * kgPerHp) * awd * ev / (1 + (s.corneringGrip - 1) * 0.35) * (s.finalDrive / 3.4) ** -0.18);
-  const topMps = measured ? measured.topKmh / 3.6 : s.topSpeedMps;
+/** a car's ratings; 0-100 and top speed are measured on a driving model (default: the one picked in Settings) */
+export function ratings(s: CarSpec, model?: DriveModelId): Ratings {
+  // measured by driving it, on the driving model the player picked (Classic, Arcade or Simulation)
+  const measured = measurePerformance(s, model);
+  const zeroTo100 = measured.zeroTo100;
+  const topMps = measured.topKmh / 3.6;
   const brakeG = Math.min(1.7, (s.brakes.maxTorqueNm / s.wheelRadius * 4 / (s.massKg * 9.81)) * 0.5 + s.corneringGrip * 0.45);
   return {
     speed: clamp10((topMps - 48) / 4.2),

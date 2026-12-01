@@ -1,4 +1,5 @@
 // The showroom and garage screens: buy cars, switch cars, fit and compare parts, tune, and follow objectives. DOM only; the 3D stage is in showroom.ts.
+import { DRIVE_MODEL_LABEL, currentDriveModel } from './vehicleDynamics';
 import { buildCar, ratings, type OwnedCar, type Ratings } from './garage/build';
 import { CAR_DEFS, CAR_BY_ID, CLASS_COLORS, classFor, stockSpec, type CarDef } from './garage/catalog';
 import { ACHIEVEMENTS, EVENT_IDS, EVENT_NAMES, OBJECTIVE_BY_ID } from './garage/objectives';
@@ -253,6 +254,7 @@ export class GarageUi {
       ['0–100 km/h', dl(cur.zeroTo100, nx.zeroTo100, (n) => `${n.toFixed(1)} s`, 'lo')],
       ['Top speed', dl(cur.topKmh, nx.topKmh, (n) => `${Math.round(n)} km/h`, 'hi')],
       ['Drivetrain', def.drivetrain], ['Engine', esc(def.engineText)],
+      ['Measured on', `${DRIVE_MODEL_LABEL[currentDriveModel()]} handling`],
     ].map(([k, v]) => `<div class="sg"><span>${k}</span><b>${v}</b></div>`).join('');
     const piBadge = next && nextPi !== curPi ? `${this.chip(classFor(curPi), curPi)} <span class="arrow">→</span> ${this.chip(classFor(nextPi), nextPi)}` : this.chip(classFor(curPi), curPi);
 

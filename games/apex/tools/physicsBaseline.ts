@@ -118,8 +118,10 @@ function stepSteer(spec: CarSpec, dt: number, amount = 0.3) {
   for (let t = 0; t < 4; t += dt) { step(s, spec, { ...NONE, ...cc(s, dt), steer: amount }, dt); ys.push(Math.abs(yawRate(s))); }
   const fin = ys.slice(-Math.round(0.5 / dt)).reduce((a, b) => a + b, 0) / Math.round(0.5 / dt);
   const i90 = ys.findIndex((y) => y >= fin * 0.9);
+  // the crossing interpolated between frames, so cars are not lumped into 1/60 s bins
+  const t90 = i90 < 0 ? null : i90 === 0 ? dt : (i90 + (fin * 0.9 - ys[i90 - 1]) / Math.max(1e-9, ys[i90] - ys[i90 - 1])) * dt;
   const peak = Math.max(...ys);
-  return { t90: i90 < 0 ? null : (i90 + 1) * dt, overshootPct: (peak / Math.max(1e-6, fin) - 1) * 100, finalDegS: (fin * 180) / Math.PI };
+  return { t90, overshootPct: (peak / Math.max(1e-6, fin) - 1) * 100, finalDegS: (fin * 180) / Math.PI };
 }
 
 /** a steady 100 km/h corner, then a change of pedal: lift-off (sim cars tuck in), floor it (RWD steps out), or the handbrake */

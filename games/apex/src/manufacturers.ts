@@ -61,6 +61,9 @@ export interface DynIdentity {
   steerRef: number;
   /** limited-slip strength 0 (open) .. 1 (near locked) */
   lsd: number;
+  /** tyre section widths, mm, front and rear: a tyre's nominal load grows with its width, so a heavy car on narrow tyres loses grip and a staggered rear holds more */
+  tyreWidthF: number;
+  tyreWidthR: number;
 }
 
 export interface CarSpec {

@@ -137,15 +137,27 @@ const IDENTITY: Record<Archetype, { tyre: TyreCompound; fw: number; ratios: numb
   commercial: { tyre: 'eco', fw: 0.5, ratios: EIGHT_AUTO, steer: 0.6, lsd: 0.15 },
 };
 
+/** tyre widths from the car's weight and power (a 1,060 kg 112 hp compact rides on ~190 mm, a 1,480 kg 760 hp GT on 270 front / 315 rear);
+ *  rear-drive and mid-engined cars with a lot of power per tonne run a wider rear; heavy commercial vehicles have dual rears (the rear width counts both) */
+export function tyreWidths(def: CarDef): { f: number; r: number } {
+  const f = Math.min(345, Math.max(175, 120 + 0.055 * def.kg + 0.09 * def.hp));
+  const pw = (def.hp / def.kg) * 1000;
+  const stagger = def.drivetrain === 'FWD' ? 0 : Math.min(0.18, Math.max(0, (pw - 150) / 1500)) * (def.drivetrain === 'AWD' ? 0.6 : 1);
+  // trucks, buses and big vans over 3.5 t run dual rear wheels: twice the rubber carrying the rear axle
+  const duals = def.archetype === 'commercial' && def.kg > 3500 ? 2 : 1;
+  return { f: Math.round(f / 5) * 5, r: Math.round((Math.min(355, f * (1 + stagger)) * duals) / 5) * 5 };
+}
+
 function identityFor(def: CarDef, spec: CarSpec): CarSpec['dyn'] {
-  if (def.id === 'kestrel') return designDyn(spec, { tyre: 'sport', frontWeight: 0.52, ratios: spec.gearRatios, steerMax: spec.steerMaxRad, lsd: 0.55, keepFinal: true });
-  if (def.id === 'aurelia') return designDyn(spec, { tyre: 'semiSlick', frontWeight: 0.43, ratios: spec.gearRatios, steerMax: 0.46, lsd: 0.7, keepFinal: true });
+  const w = tyreWidths(def);
+  if (def.id === 'kestrel') return designDyn(spec, { tyre: 'sport', frontWeight: 0.52, ratios: spec.gearRatios, steerMax: spec.steerMaxRad, lsd: 0.55, widthF: 275, widthR: 315, keepFinal: true });
+  if (def.id === 'aurelia') return designDyn(spec, { tyre: 'semiSlick', frontWeight: 0.43, ratios: spec.gearRatios, steerMax: 0.46, lsd: 0.7, widthF: 265, widthR: 325, keepFinal: true });
   const k = IDENTITY[def.archetype], ev = def.powertrain === 'ev';
   // front-drive cars carry their engine over the front wheels; a big engine in a heavy body adds a little more nose weight
   let fw = def.drivetrain === 'FWD' ? Math.max(0.6, k.fw) : def.drivetrain === 'AWD' && k.fw < 0.5 ? k.fw + 0.03 : k.fw;
   if (!ev) fw += Math.max(-0.02, Math.min(0.03, (def.hp / def.kg * 1000 - 220) * 0.00012));
   if (ev) fw = Math.min(fw, 0.5);                                            // battery in the floor
-  return designDyn(spec, { tyre: k.tyre, frontWeight: Math.round(fw * 1000) / 1000, ratios: ev ? [1] : k.ratios, steerMax: k.steer, lsd: def.drivetrain === 'FWD' ? Math.min(k.lsd, 0.35) : k.lsd });
+  return designDyn(spec, { tyre: k.tyre, frontWeight: Math.round(fw * 1000) / 1000, ratios: ev ? [1] : k.ratios, steerMax: k.steer, lsd: def.drivetrain === 'FWD' ? Math.min(k.lsd, 0.35) : k.lsd, widthF: w.f, widthR: w.r });
 }
 
 /** the stock physics spec of a car */

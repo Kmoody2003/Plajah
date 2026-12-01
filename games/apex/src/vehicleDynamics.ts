@@ -12,7 +12,7 @@
 //     front/rear roll-stiffness split (that split is most of a car's balance)
 // Everything runs in fixed substeps of at most 1/360 s, whatever the frame rate. Vertical motion, collisions and the body's
 // pitch/roll are shared with the arcade model (physics.ts stepChassisVertical).
-import { createCarState, stepChassisVertical, surfaceFactors, type CarInput, type CarState } from './physics';
+import { createCarState, stepCarPhysics, stepChassisVertical, surfaceFactors, type CarInput, type CarState } from './physics';
 import type { CarSpec, DynIdentity, TyreCompound } from './manufacturers';
 import type { BoxCollider, SurfaceType } from './world';
 
@@ -51,7 +51,7 @@ const SIM_HZ = 360;
 /** the physical car derived from a CarSpec (cached per spec object) */
 export interface DynCar {
   m: number; L: number; a: number; b: number; track: number; h: number; Iz: number; R: number; Iw: number;
-  mu: number; muX: number; rearGrip: number; alphaP: number; kappaP: number; sigma: number; loadSens: number; cy: number;
+  mu: number; muX: number; rearGrip: number; fz0F: number; fz0R: number; alphaP: number; kappaP: number; sigma: number; loadSens: number; cy: number;
   ClA: number; CdA: number; aeroFront: number; crr: number; rollFront: number;
   ratios: number[]; final: number; eta: number; idle: number; redline: number; peakT: number; curve: readonly number[]; peakPowerRpm: number;
   frontDrive: number; brakeTotal: number; brakeFront: number; handbrakeT: number; engineI: number;
@@ -100,9 +100,9 @@ function gearAndDrag(spec: CarSpec, ratios: number[], final?: number): { final: 
 }
 
 /** a car's tyre-model identity from its make-up (the garage calls this for every stock car). keepFinal: a hand-built spec keeps its own final drive */
-export function designDyn(spec: CarSpec, o: { tyre: TyreCompound; frontWeight: number; ratios: number[]; steerMax: number; lsd: number; keepFinal?: boolean }): DynIdentity {
+export function designDyn(spec: CarSpec, o: { tyre: TyreCompound; frontWeight: number; ratios: number[]; steerMax: number; lsd: number; widthF: number; widthR: number; keepFinal?: boolean }): DynIdentity {
   const g = gearAndDrag(spec, o.ratios, o.keepFinal ? spec.finalDrive : undefined);
-  return { tyre: o.tyre, frontWeight: o.frontWeight, ratios: [...o.ratios], finalScale: g.final / spec.finalDrive, cdA: Math.round(g.cdA * 1000) / 1000, aero0: spec.aeroDownforce, steerMax: o.steerMax, steerRef: spec.steerMaxRad, lsd: o.lsd };
+  return { tyre: o.tyre, frontWeight: o.frontWeight, ratios: [...o.ratios], finalScale: g.final / spec.finalDrive, cdA: Math.round(g.cdA * 1000) / 1000, aero0: spec.aeroDownforce, steerMax: o.steerMax, steerRef: spec.steerMaxRad, lsd: o.lsd, tyreWidthF: o.widthF, tyreWidthR: o.widthR };
 }
 
 export function dynCar(spec: CarSpec): DynCar {
@@ -133,7 +133,10 @@ export function dynCar(spec: CarSpec): DynCar {
   const d: DynCar = {
     m, L, a, b, track: spec.trackWidth, h, Iz: m * a * b * 1.05, R,
     Iw: 14 * R * R * Math.min(2.5, Math.max(0.7, m / 1500)),
-    mu: mu * tyre.mu, muX: 1.1, rearGrip: spec.drivetrain === 'RWD' ? 1.07 : spec.drivetrain === 'AWD' ? 1.03 : 0.99,
+    mu: mu * tyre.mu, muX: 1.1,
+    // the car's own tyres: each axle's nominal load follows its tyre width (about 16 N per mm), and a staggered rear adds its width to the rear's grip
+    rearGrip: id ? Math.min(1.1, Math.sqrt(id.tyreWidthR / id.tyreWidthF)) : spec.drivetrain === 'RWD' ? 1.07 : spec.drivetrain === 'AWD' ? 1.03 : 0.99,
+    fz0F: id ? 16 * id.tyreWidthF : (m * G) / 4, fz0R: id ? 16 * id.tyreWidthR : (m * G) / 4,
     alphaP: tyre.alphaP, kappaP: tyre.kappaP, sigma: tyre.sigma, loadSens: tyre.loadSens, cy: tyre.cy,
     ClA, CdA, aeroFront, crr,
     rollFront: spec.drivetrain === 'FWD' ? 0.66 : 0.6,                     // front-biased roll stiffness: understeer at the limit, as cars are built
@@ -216,7 +219,6 @@ export function stepCarDynamics(
   const pf = [c.a, c.a, -c.b, -c.b], pl = [halfT, -halfT, halfT, -halfT];
   const driveShare = [c.frontDrive / 2, c.frontDrive / 2, (1 - c.frontDrive) / 2, (1 - c.frontDrive) / 2];
   const brakeShare = [c.brakeFront / 2, c.brakeFront / 2, (1 - c.brakeFront) / 2, (1 - c.brakeFront) / 2];
-  const Fz0 = (c.m * G) / 4;
   let rpm = state.rpm, engineTorque = 0;
   const airborne = state.isAirborne;
 
@@ -239,7 +241,6 @@ export function stepCarDynamics(
       if (e > 0) { escBrake[r > 0 ? 1 : 0] = Math.min(0.35 * c.brakeTotal, 6000 * e); stmCut = Math.max(0.2, 1 - e * 3); }
       else if (Math.abs(rRef) > 0.05 && Math.abs(r) < Math.abs(rRef) - 0.08) escBrake[rRef > 0 ? 2 : 3] = Math.min(0.15 * c.brakeTotal, 3000 * (Math.abs(rRef) - Math.abs(r)));
     }
-    const uAbs = Math.abs(u);
     // loads: static + aero + transfer from the (lagged) accelerations
     const down = 0.5 * RHO * c.ClA * u * u;
     const lonT = (c.m * d.ax * c.h) / c.L / 2;
@@ -306,7 +307,7 @@ export function stepCarDynamics(
       const denom = Math.max(Math.abs(Vx), 2.5);
       wh.kappa = (wh.w * c.R - Vx) / denom;
       // combined slip, Magic Formula
-      const muE = c.mu * grip * (i >= 2 ? c.rearGrip : 1) * surf.grip * Math.max(0.6, Math.min(1.15, 1 - c.loadSens * (wh.Fz / Fz0 - 1)));
+      const muE = c.mu * grip * (i >= 2 ? c.rearGrip : 1) * surf.grip * Math.max(0.6, Math.min(1.15, 1 - c.loadSens * (wh.Fz / (i < 2 ? c.fz0F : c.fz0R) - 1)));
       const D = muE * wh.Fz;
       const sx = wh.kappa / c.kappaP, syN = wh.alpha / c.alphaP, sig = Math.hypot(sx, syN);
       let Fx = 0, Fy = 0, kSlope = 0;
@@ -400,35 +401,62 @@ export function stepCarDynamics(
   void engineTorque;
 }
 
-// ── measured performance (the garage card): what this spec really does on the tyre model, not a formula ──
+// ── measured performance (the garage card): what this spec really does on the chosen driving model, not a formula ──
+export type DriveModelId = 'classic' | 'arcade' | 'simulation';
+export const DRIVE_MODEL_LABEL: Record<DriveModelId, string> = { classic: 'Classic', arcade: 'Arcade', simulation: 'Simulation' };
+/** the driving model picked in Settings > Driving (Classic until the player picks; ?physics= overrides, as in the game) */
+export function currentDriveModel(): DriveModelId {
+  try {
+    const q = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('physics') : null;
+    if (q === 'sim' || q === 'simulation') return 'simulation';
+    if (q === 'arcade' || q === 'classic') return q;
+    const m = typeof localStorage !== 'undefined' ? (JSON.parse(localStorage.getItem('apex.assist') ?? 'null') as { model?: string } | null)?.model : undefined;
+    return m === 'arcade' || m === 'simulation' ? m : 'classic';
+  } catch { return 'classic'; }
+}
 const perfCache = new Map<string, { zeroTo100: number; topKmh: number }>();
-/** 0-100 km/h from a standing start on flat asphalt (Simulation assists, launch with traction control) and the top speed where power meets drag. Cached per spec. */
-export function measurePerformance(spec: CarSpec): { zeroTo100: number; topKmh: number } {
-  const key = JSON.stringify([spec.massKg, spec.engine.peakHp, spec.engine.peakTorqueNm, spec.engine.redlineRpm, spec.engine.torqueCurve, spec.engine.aspiration, spec.finalDrive, spec.gearRatios,
-    spec.topSpeedMps, spec.corneringGrip, spec.aeroDownforce, spec.drivetrain, spec.wheelRadius, spec.wheelbase, spec.cgHeightM, spec.suspension.rideHeightM, spec.dyn]);
+/** 0-100 km/h from a standing start on flat asphalt and the top speed, on a driving model (default: the one the player picked). Cached per spec and model. */
+export function measurePerformance(spec: CarSpec, model: DriveModelId = currentDriveModel()): { zeroTo100: number; topKmh: number } {
+  const key = model + JSON.stringify([spec.massKg, spec.engine.peakHp, spec.engine.peakTorqueNm, spec.engine.redlineRpm, spec.engine.torqueCurve, spec.engine.aspiration, spec.finalDrive, spec.gearRatios,
+    spec.topSpeedMps, spec.corneringGrip, spec.aeroDownforce, spec.drivetrain, spec.wheelRadius, spec.wheelbase, spec.cgHeightM, spec.suspension.rideHeightM, spec.brakes.maxTorqueNm, spec.dyn]);
   const hit = perfCache.get(key);
   if (hit) return hit;
-  const c = dynCar(spec);
-  // top speed: the highest speed at which some gear still has more power at the wheels than drag and rolling resistance take
-  let topMps = 0;
-  for (let v = 5; v < 140; v += 0.1) {
-    let pw = 0;
-    for (const g of c.ratios) {
-      const w = (v * g * c.final) / c.R, rpm = (w * 30) / Math.PI;
-      if (rpm > c.redline * 1.01 || rpm < c.idle) continue;
-      const t = c.ev ? Math.min(c.evT, c.evP / w) : c.peakT * sampleCurve(c.curve, (rpm - c.idle) / (c.redline - c.idle));
-      pw = Math.max(pw, t * w * c.eta);
-    }
-    const need = (0.5 * RHO * c.CdA * v * v + c.crr * (c.m * G + 0.5 * RHO * c.ClA * v * v)) * v;
-    if (pw >= need) topMps = v; else if (topMps > 0) break;
-  }
-  // 0-100: drive it
-  const s = createCarState(0, 0, 0, Math.PI / 2), dt = 1 / 120, flat = (): number => 0, asphalt = (): 'asphalt' => 'asphalt';
+  const flat = (): number => 0, asphalt = (): 'asphalt' => 'asphalt';
   const idle: CarInput = { throttle: 0, brake: 0, steer: 0, handbrake: false }, go: CarInput = { ...idle, throttle: 1 };
-  for (let t = 0; t < 0.5; t += dt) stepCarDynamics(s, spec, idle, dt, flat, asphalt, [], DRIVE_PRESETS.simulation);
-  let t = 0;
-  while (s.forwardSpeed < 100 / 3.6 && t < 40) { stepCarDynamics(s, spec, go, dt, flat, asphalt, [], DRIVE_PRESETS.simulation); t += dt; }
-  const r = { zeroTo100: Math.round(t * 100) / 100, topKmh: Math.round(topMps * 3.6) };
+  const s = createCarState(0, 0, 0, Math.PI / 2);
+  let r: { zeroTo100: number; topKmh: number };
+  if (model === 'classic') {
+    // Classic: drive it flat out until it stops gaining
+    const dt = 1 / 60, step = (i: CarInput): void => stepCarPhysics(s, spec, i, dt, flat, asphalt, []);
+    for (let t = 0; t < 0.5; t += dt) step(idle);
+    let t = 0, t100 = 40, last = 0;
+    for (; t < 150; t += dt) {
+      step(go);
+      if (t100 === 40 && s.forwardSpeed >= 100 / 3.6) t100 = t + dt;
+      if (Math.round(t / dt) % 180 === 0) { if (t > 10 && s.forwardSpeed - last < 0.01) break; last = s.forwardSpeed; }
+    }
+    r = { zeroTo100: Math.round(t100 * 100) / 100, topKmh: Math.round(s.forwardSpeed * 3.6) };
+  } else {
+    const c = dynCar(spec), assists = DRIVE_PRESETS[model];
+    // top speed: the highest speed at which some gear still has more power at the wheels than drag and rolling resistance take
+    let topMps = 0;
+    for (let v = 5; v < 140; v += 0.1) {
+      let pw = 0;
+      for (const g of c.ratios) {
+        const w = (v * g * c.final) / c.R, rpm = (w * 30) / Math.PI;
+        if (rpm > c.redline * 1.01 || rpm < c.idle) continue;
+        const t = c.ev ? Math.min(c.evT, c.evP / w) : c.peakT * sampleCurve(c.curve, (rpm - c.idle) / (c.redline - c.idle));
+        pw = Math.max(pw, t * w * c.eta);
+      }
+      const need = (0.5 * RHO * c.CdA * v * v + c.crr * (c.m * G + 0.5 * RHO * c.ClA * v * v)) * v;
+      if (pw >= need) topMps = v; else if (topMps > 0) break;
+    }
+    const dt = 1 / 120;
+    for (let t = 0; t < 0.5; t += dt) stepCarDynamics(s, spec, idle, dt, flat, asphalt, [], assists);
+    let t = 0;
+    while (s.forwardSpeed < 100 / 3.6 && t < 40) { stepCarDynamics(s, spec, go, dt, flat, asphalt, [], assists); t += dt; }
+    r = { zeroTo100: Math.round(t * 100) / 100, topKmh: Math.round(topMps * 3.6) };
+  }
   if (perfCache.size > 400) perfCache.clear();
   perfCache.set(key, r);
   return r;
