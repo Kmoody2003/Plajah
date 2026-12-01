@@ -1,0 +1,16 @@
+// components/make/realEngine.ts — the production engine: desktop GPU first, Plajah Cloud for the rest.
+import { genCloud, failed } from '../../services/genCloud/client';
+import { cloudExecutor, desktopExecutor, detectCaps, devicePlanner, uploadForCloud } from '../../services/make/executors';
+import { localHistory } from '../../services/make/history';
+import type { MakeEngine } from './engine';
+
+export function realMakeEngine(): MakeEngine {
+  return {
+    caps: detectCaps,
+    planner: devicePlanner,
+    executors: { local: desktopExecutor, cloud: cloudExecutor, upload: uploadForCloud },
+    history: localHistory(),
+    balance: async () => { const r = await genCloud.balance(); return failed(r) ? null : r.available; },
+    newId: () => `mk${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
+  };
+}
