@@ -709,7 +709,7 @@ import { PENDING_GIFT_KEY } from './services/stripeService';
 import type { ReturnInfo } from './components/SupportReturnModal';
 import { auth, fetchProjectFromCloud, fetchAllPublicAlbums, deleteCloudAlbum, checkCloudConnection, loginWithGoogle, loginWithTwitter, logout, onAuthUpdate, seedMockUsers, seedPublicDomainBooks, createChatRoom, updateGamePlayCount, fetchUserProfile, listenToUserProfile, listenToMyPayItForwardWins, simulateDailySelection, createDemoArticle, updateOnboardingStatus, updateTooltipSettings, updateUserProfile, createIPWorld, updateIPWorld, seedDemoWorlds, fetchThemePresetById, fetchFeaturedProfiles, fetchLatestAlbumForUser, loadUserAd, fetchSystemSettingsConfig, allocateChannelNumber, fetchAllLiveFeeds } from './services/backendService';
 import { initFeatureFlagListener } from './services/featureFlagService';
-import { HardDrive, Plus, Music2, Layers, Mic, Play, Pause, SkipBack, SkipForward, Maximize2, Trash2, User, Share2, Check, Box, Globe, ClipboardList, ShieldCheck, ShieldAlert, Shield, ShoppingBag, LogOut, LogIn, Search, Rss, Sun, Moon, Palette, Radio, Sparkles, Database, Tv, Gamepad2, MessageSquare, MessageCircle, GraduationCap, Ticket, Video as VideoIcon, BookOpen, ChevronLeft, ChevronRight, Camera, Settings, Heart, Pen, Newspaper, Megaphone, HelpCircle, ChevronDown, ChevronUp, Home, Film, Users, AppWindow, Mail, X as XIcon, Upload, Zap, Monitor, Briefcase, TrendingUp, FlaskConical, Clapperboard, AlignJustify, Pin, Activity, Repeat, Repeat1, Volume2, VolumeX, Headphones, RotateCcw, Bell, Compass, Landmark, Library, Cctv, Bug, AlertTriangle, MapPin, Cross, MonitorPlay, Factory } from 'lucide-react';
+import { HardDrive, Plus, Music2, Layers, Mic, Play, Pause, SkipBack, SkipForward, Maximize2, Trash2, User, Share2, Check, Box, Globe, ClipboardList, ShieldCheck, ShieldAlert, Shield, ShoppingBag, LogOut, LogIn, Search, Rss, Sun, Moon, Palette, Radio, Sparkles, Database, Tv, Gamepad2, MessageSquare, MessageCircle, GraduationCap, Ticket, Video as VideoIcon, BookOpen, ChevronLeft, ChevronRight, Camera, Settings, Heart, Pen, Newspaper, Megaphone, HelpCircle, ChevronDown, ChevronUp, Home, Film, Users, AppWindow, Mail, X as XIcon, Upload, Zap, Monitor, Briefcase, TrendingUp, FlaskConical, Clapperboard, AlignJustify, Pin, Activity, Repeat, Repeat1, Volume2, VolumeX, Headphones, RotateCcw, Bell, Compass, Landmark, Library, Cctv, Bug, AlertTriangle, MapPin, Cross, MonitorPlay, Factory, Phone as PhoneIcon } from 'lucide-react';
 import ErrorBoundary from './components/ErrorBoundary';
 
 class ErrorBlock extends React.Component<{ componentName: string, children: React.ReactNode }, { hasError: boolean }> {
@@ -807,6 +807,7 @@ import CommandPlayer from './components/CommandPlayer';
 import { ChoraNavBar, NavLayoutSwitcher, type NavPage } from './components/ChoraCompactNav';
 const DesktopGlobalToolbar = retryLazy(() => import('./components/DesktopGlobalToolbar'));
 import { onNativeMessage, requestWindowState, toggleNativeFullscreen } from './services/windowsBridgeService';
+import { isTelecomAvailable, getTelecomStatus } from './services/phone/telecom';
 
 const App: React.FC = () => {
   // Dedicated physical output window for secondary displays, video walls, and switcher feeds.
@@ -1288,6 +1289,15 @@ const App: React.FC = () => {
     window.addEventListener('plajah:openPhone', h as EventListener);
     return () => window.removeEventListener('plajah:openPhone', h as EventListener);
   }, [setView]);
+
+  // Phone tile in the More drawer: only in the Android app, on a device that can place calls (has a SIM/radio).
+  const [phoneTileOn, setPhoneTileOn] = useState(false);
+  useEffect(() => {
+    if (!isTelecomAvailable()) return;
+    let alive = true;
+    getTelecomStatus().then(s => { if (alive) setPhoneTileOn(!!s.hasTelephony); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
   // Open the Tela reference-embed demo (P2b) from anywhere.
   useEffect(() => {
@@ -6917,6 +6927,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                         { id: 'CREATOR', icon: Settings, label: 'Settings' },
                         { id: 'NOTIFICATIONS', icon: Bell, label: 'Alerts', action: () => setNotifDrawerTrigger({ tab: 'ALERTS', ts: Date.now() }) },
                         { id: 'PLAJAH_DRIVE', icon: HardDrive, label: 'Files' },
+                        ...(phoneTileOn ? [{ id: 'PHONE_HUB', icon: PhoneIcon, label: 'Phone' }] : []),
                         { id: 'PLAN', icon: ClipboardList, label: 'Plan' },
                         { id: 'HELP_CENTER', icon: HelpCircle, label: 'Help' },
                       ];
