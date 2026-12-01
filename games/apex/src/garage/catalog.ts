@@ -1,7 +1,8 @@
 // The 24-car roster: who they are, what they cost, how they are unlocked, and the physics spec each one drives with.
 // The Kestrel Sovereign and Aurelia Zephyr use their hand-built specs. The rest are generated from their published numbers (power, weight, drivetrain) on top of an
 // archetype (GT, muscle, rally, truck, ...), so all of them handle differently. Until a car has its own 3D body it drives with the Sovereign's (see `body`).
-import { CARS, type CarSpec } from '../manufacturers';
+import { CARS, type CarSpec, type TyreCompound } from '../manufacturers';
+import { designDyn } from '../vehicleDynamics';
 import { stockSoundBankFor } from '../engineAudio';
 import type { Powertrain, Unlock } from './parts';
 import { GENERAL_CAR_DEFS } from './generalFleet';
@@ -115,8 +116,46 @@ const ICE_CURVES: Record<string, CarSpec['engine']['torqueCurve']> = {
   Electric: [1.0, 1.0, 0.98, 0.92, 0.84, 0.74],
 };
 
+// What each kind of car is made of, for the tyre model (Classic handling never reads it): tyres, weight on the front axle, its own gearbox,
+// full steering lock and how strongly its differential locks. A car's own data (drivetrain, power, weight, motor) moves it within its kind.
+const SIX_AUTO = [3.6, 2.1, 1.4, 1.1, 0.89, 0.74];
+const EIGHT_AUTO = [4.7, 3.1, 2.1, 1.67, 1.29, 1.0, 0.84, 0.67];
+const IDENTITY: Record<Archetype, { tyre: TyreCompound; fw: number; ratios: number[]; steer: number; lsd: number }> = {
+  gt: { tyre: 'sport', fw: 0.52, ratios: [3.1, 2.2, 1.65, 1.3, 1.06, 0.88, 0.74], steer: 0.52, lsd: 0.55 },
+  track: { tyre: 'semiSlick', fw: 0.44, ratios: [3.0, 2.2, 1.72, 1.4, 1.17, 1.0, 0.86], steer: 0.46, lsd: 0.7 },
+  muscle: { tyre: 'sport', fw: 0.55, ratios: [2.66, 1.78, 1.3, 1.0, 0.8, 0.63], steer: 0.5, lsd: 0.5 },
+  touring: { tyre: 'semiSlick', fw: 0.62, ratios: [3.2, 2.3, 1.8, 1.45, 1.2, 1.0], steer: 0.5, lsd: 0.6 },
+  classic: { tyre: 'touring', fw: 0.54, ratios: [2.52, 1.88, 1.46, 1.0], steer: 0.5, lsd: 0.2 },
+  rally: { tyre: 'allTerrain', fw: 0.57, ratios: [3.3, 2.4, 1.85, 1.5, 1.25, 1.07], steer: 0.6, lsd: 0.75 },
+  buggy: { tyre: 'allTerrain', fw: 0.42, ratios: [3.2, 2.1, 1.5, 1.15, 0.9], steer: 0.55, lsd: 0.8 },
+  truck: { tyre: 'allTerrain', fw: 0.57, ratios: EIGHT_AUTO, steer: 0.55, lsd: 0.3 },
+  suv: { tyre: 'touring', fw: 0.55, ratios: EIGHT_AUTO, steer: 0.56, lsd: 0.3 },
+  ev: { tyre: 'sport', fw: 0.48, ratios: [1], steer: 0.52, lsd: 0.4 },
+  sedan: { tyre: 'touring', fw: 0.55, ratios: SIX_AUTO, steer: 0.6, lsd: 0.1 },
+  compact: { tyre: 'eco', fw: 0.62, ratios: [3.7, 2.1, 1.36, 1.03, 0.83, 0.69], steer: 0.62, lsd: 0.05 },
+  van: { tyre: 'eco', fw: 0.56, ratios: EIGHT_AUTO, steer: 0.58, lsd: 0.1 },
+  commercial: { tyre: 'eco', fw: 0.5, ratios: EIGHT_AUTO, steer: 0.6, lsd: 0.15 },
+};
+
+function identityFor(def: CarDef, spec: CarSpec): CarSpec['dyn'] {
+  if (def.id === 'kestrel') return designDyn(spec, { tyre: 'sport', frontWeight: 0.52, ratios: spec.gearRatios, steerMax: spec.steerMaxRad, lsd: 0.55, keepFinal: true });
+  if (def.id === 'aurelia') return designDyn(spec, { tyre: 'semiSlick', frontWeight: 0.43, ratios: spec.gearRatios, steerMax: 0.46, lsd: 0.7, keepFinal: true });
+  const k = IDENTITY[def.archetype], ev = def.powertrain === 'ev';
+  // front-drive cars carry their engine over the front wheels; a big engine in a heavy body adds a little more nose weight
+  let fw = def.drivetrain === 'FWD' ? Math.max(0.6, k.fw) : def.drivetrain === 'AWD' && k.fw < 0.5 ? k.fw + 0.03 : k.fw;
+  if (!ev) fw += Math.max(-0.02, Math.min(0.03, (def.hp / def.kg * 1000 - 220) * 0.00012));
+  if (ev) fw = Math.min(fw, 0.5);                                            // battery in the floor
+  return designDyn(spec, { tyre: k.tyre, frontWeight: Math.round(fw * 1000) / 1000, ratios: ev ? [1] : k.ratios, steerMax: k.steer, lsd: def.drivetrain === 'FWD' ? Math.min(k.lsd, 0.35) : k.lsd });
+}
+
 /** the stock physics spec of a car */
 export function stockSpec(def: CarDef): CarSpec {
+  const s = stockSpecBase(def);
+  s.dyn = identityFor(def, s);
+  return s;
+}
+
+function stockSpecBase(def: CarDef): CarSpec {
   // The physics was tuned on the Sovereign with the "sport" suspension (68 kN/m springs, 8.6 kN·s/m dampers: a damping ratio that settles the body without ringing).
   // Every car keeps that ratio, so a new car can never be badly underdamped.
   const SPORT = { springRateNm: 68000, damperNsM: 8600, antiRollFactor: 0.85, travelM: 0.13, rideHeightM: 0.12 };

@@ -179,3 +179,51 @@ On the test track, use `--model sim --preset arcade|simulation`. The results are
 Holding a drift, Kestrel, Arcade, traction control off: a handbrake flick at 80 km/h, then 75% throttle and half steer. It holds 10–40° for 3 s and straightens by itself on exit. The same inputs in Simulation with STM peak at 20°.
 
 The AI, police and traffic cars still drive Classic: their controllers are tuned to it.
+
+## Step 4: each car is itself, and the garage card is measured (2026-12-01)
+
+Every garage car now carries a tyre-model identity (`CarSpec.dyn`, built in `garage/catalog.ts` `identityFor`). Classic handling never reads it, and the test track confirms Classic results are unchanged. The identity sets:
+
+- **Tyre compound:**
+  - eco: compacts, vans, commercial vehicles
+  - touring: sedans, SUVs, classics
+  - sport: GTs, muscle cars, EVs
+  - semi-slick: track and touring race cars
+  - all-terrain: rally cars, buggies, trucks
+
+  Each compound has its own peak slip angle, falloff past the peak, relaxation length and load sensitivity.
+- **Weight distribution:**
+  - mid-engine track cars: 43–44% front
+  - FWD cars: 60–62% front
+  - EVs: under 50% front (battery in the floor)
+  - big engines in heavy bodies add a little nose weight
+- **Gearbox:**
+  - 4-speed classic
+  - close-ratio 6- and 7-speeds for touring, rally and track cars
+  - 8-speed automatics for trucks, SUVs and vans
+  - single-speed EVs
+  - the Kestrel and Aurelia keep their own ratios and final drive
+- **Steering lock and limited-slip strength:** an open diff for a compact, near-locked for a buggy or rally car.
+
+Tuning and parts now act on the physics:
+
+- The final-drive tune multiplies the tyre model's final drive.
+- Downforce adds drag.
+- The steering part scales the lock.
+- Power and weight act directly.
+
+Electric cars run on a motor model: full torque up to 30% of maximum rpm, then constant power, with no clutch. The Zephyr E-Motion's 0–100 went from 7.25 s to 3.05 s.
+
+**The garage card is measured.** `ratings()` now reads `measurePerformance(spec)`: a real 0–100 run on the tyre model (Simulation assists) and the top speed where power meets drag. The Speed and Acceleration ratings follow from those two numbers. Measuring all 81 cars takes 0.76 s the first time, and each card is cached after that.
+
+| Whole fleet (min / median / max, distinct values) | Arcade | Simulation | No aids |
+|---|---|---|---|
+| Lateral g at 100 km/h | 0.79 / 0.97 / 1.37 (24) | 0.65 / 0.84 / 1.20 (23) | 0.53 / 0.79 / 1.00 (27) |
+| 100–0 km/h, m | 24.0 / 37.3 / 45.3 (75) | 26.5 / 37.9 / 46.1 (72) | 32.9 / 45.2 / 55.9 (75) |
+| 0–100 km/h, s | 2.53 / 6.17 / 15.53 | 2.70 / 6.35 / 15.60 | 2.97 / 7.13 / 15.83 |
+| Top speed as a share of spec | 96–104%, median 97.5% | same | same |
+| Step-steer overshoot, % | 0–10 | 0–22 (eco tyres most) | 25–78 |
+| Steady-corner tests that spun | 0 | 0 | 10 |
+| Cost per step | 13 µs | 18 µs | 24 µs |
+
+Lateral g still clusters (23–27 values), because cornering grip comes from `corneringGrip`, which is set per archetype. Giving each car its own tyre width and grip number from its real data is the next step for identity. Step-steer times sit within the test's 1/60 s frame resolution (0.18–0.27 s), so the harness needs a finer clock to separate cars there.

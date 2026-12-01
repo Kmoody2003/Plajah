@@ -40,6 +40,29 @@ export interface BrakeSpec {
   coolingRate: number;
 }
 
+/** tyre families for the tyre model: where grip peaks, how sharply it falls past the peak, how fast it builds */
+export type TyreCompound = 'eco' | 'touring' | 'sport' | 'semiSlick' | 'allTerrain';
+
+/** what makes a car itself in the tyre model (vehicleDynamics.ts). Classic handling never reads it.
+ *  Tuning and parts still act through the usual spec fields: the final drive multiplies `finalScale`, aero adds drag, the steering part scales the lock. */
+export interface DynIdentity {
+  tyre: TyreCompound;
+  /** share of the weight on the front axle */
+  frontWeight: number;
+  /** this car's own gearbox (one ratio = a single-speed EV) */
+  ratios: number[];
+  /** tyre-model final drive = spec.finalDrive x finalScale (so the final-drive tune and parts still work) */
+  finalScale: number;
+  /** drag area at the stock aero, m^2, and the stock aeroDownforce it was set with */
+  cdA: number;
+  aero0: number;
+  /** full steering lock, rad, at the stock spec.steerMaxRad (steerRef) */
+  steerMax: number;
+  steerRef: number;
+  /** limited-slip strength 0 (open) .. 1 (near locked) */
+  lsd: number;
+}
+
 export interface CarSpec {
   id: string;
   /** extra grip off the tarmac (rally tyres, long-travel setups); the physics adds it to the off-road bonus */
@@ -72,6 +95,8 @@ export interface CarSpec {
   engine: EngineSpec;
   suspension: SuspensionSpec;
   brakes: BrakeSpec;
+  /** the tyre model's identity for this car (absent: derived from class and drivetrain) */
+  dyn?: DynIdentity;
 }
 
 export const CARS: Record<CarId, CarSpec> = {

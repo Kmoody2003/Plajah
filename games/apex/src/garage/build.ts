@@ -1,4 +1,5 @@
 // Turns an owned car (stock car + fitted parts + tune) into the physics spec the game drives with, and into the numbers the garage shows.
+import { measurePerformance } from '../vehicleDynamics';
 import type { CarSpec } from '../manufacturers';
 import { resolveUpgradedSoundBank } from '../engineAudio';
 import { CAR_BY_ID, classFor, classLabel, stockSpec, type ClassLetter } from './catalog';
@@ -105,15 +106,18 @@ export function ratings(s: CarSpec): Ratings {
   const kgPerHp = s.massKg / s.engine.peakHp;
   const awd = s.drivetrain === 'AWD' ? 0.92 : 1;
   const ev = s.engine.aspiration === 'Electric' ? 0.95 : 1;
-  const zeroTo100 = Math.max(1.6, (0.4 + 1.55 * kgPerHp) * awd * ev / (1 + (s.corneringGrip - 1) * 0.35) * (s.finalDrive / 3.4) ** -0.18);
+  // measured on the tyre model when the car has its identity (every garage car does); the old estimate otherwise
+  const measured = s.dyn ? measurePerformance(s) : null;
+  const zeroTo100 = measured?.zeroTo100 ?? Math.max(1.6, (0.4 + 1.55 * kgPerHp) * awd * ev / (1 + (s.corneringGrip - 1) * 0.35) * (s.finalDrive / 3.4) ** -0.18);
+  const topMps = measured ? measured.topKmh / 3.6 : s.topSpeedMps;
   const brakeG = Math.min(1.7, (s.brakes.maxTorqueNm / s.wheelRadius * 4 / (s.massKg * 9.81)) * 0.5 + s.corneringGrip * 0.45);
   return {
-    speed: clamp10((s.topSpeedMps - 48) / 4.2),
+    speed: clamp10((topMps - 48) / 4.2),
     acceleration: clamp10((8.5 - zeroTo100) * 1.5),
     handling: clamp10((s.corneringGrip - 0.75) * 13 + s.aeroDownforce * 0.35),
     braking: clamp10((brakeG - 0.8) * 8),
     offroad: clamp10(((s.suspension.travelM - 0.1) * 24) + (s.offroadGrip ?? 0) * 14 + (s.vehicleClass === 'truck' || s.vehicleClass === 'rally' || s.vehicleClass === 'buggy' ? 1.5 : 0)),
     launch: clamp10((s.drivetrain === 'AWD' ? 2 : 0) + s.corneringGrip * 3 + (s.engine.peakTorqueNm / s.massKg) * 2.2 - 3),
-    zeroTo100, topKmh: s.topSpeedMps * 3.6, powerHp: s.engine.peakHp, massKg: s.massKg, powerToWeight: s.engine.peakHp / s.massKg * 1000,
+    zeroTo100, topKmh: topMps * 3.6, powerHp: s.engine.peakHp, massKg: s.massKg, powerToWeight: s.engine.peakHp / s.massKg * 1000,
   };
 }

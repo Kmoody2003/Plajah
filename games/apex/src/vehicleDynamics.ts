@@ -12,8 +12,8 @@
 //     front/rear roll-stiffness split (that split is most of a car's balance)
 // Everything runs in fixed substeps of at most 1/360 s, whatever the frame rate. Vertical motion, collisions and the body's
 // pitch/roll are shared with the arcade model (physics.ts stepChassisVertical).
-import { stepChassisVertical, surfaceFactors, type CarInput, type CarState } from './physics';
-import type { CarSpec } from './manufacturers';
+import { createCarState, stepChassisVertical, surfaceFactors, type CarInput, type CarState } from './physics';
+import type { CarSpec, DynIdentity, TyreCompound } from './manufacturers';
 import type { BoxCollider, SurfaceType } from './world';
 
 export interface DynAssists {
@@ -51,11 +51,13 @@ const SIM_HZ = 360;
 /** the physical car derived from a CarSpec (cached per spec object) */
 export interface DynCar {
   m: number; L: number; a: number; b: number; track: number; h: number; Iz: number; R: number; Iw: number;
-  mu: number; muX: number; rearGrip: number; alphaP: number; kappaP: number; sigma: number; loadSens: number;
+  mu: number; muX: number; rearGrip: number; alphaP: number; kappaP: number; sigma: number; loadSens: number; cy: number;
   ClA: number; CdA: number; aeroFront: number; crr: number; rollFront: number;
   ratios: number[]; final: number; eta: number; idle: number; redline: number; peakT: number; curve: readonly number[]; peakPowerRpm: number;
   frontDrive: number; brakeTotal: number; brakeFront: number; handbrakeT: number; engineI: number;
   lsdPreload: number; lsdRamp: number; steerMax: number;
+  /** electric motor: full torque evT up to its base speed, then constant power evP (W) */
+  ev: boolean; evT: number; evP: number;
 }
 
 const derivedCache = new WeakMap<CarSpec, DynCar>();
@@ -64,50 +66,82 @@ const sampleCurve = (curve: readonly number[], f: number): number => {
   return curve[i] + (curve[i + 1] - curve[i]) * (x - i);
 };
 
-export function dynCar(spec: CarSpec): DynCar {
-  const hit = derivedCache.get(spec);
-  if (hit) return hit;
-  const m = spec.massKg, L = spec.wheelbase, cls = spec.vehicleClass;
-  const heavy = cls === 'truck';
-  // weight on the front axle: engine placement by drivetrain and class
-  const fw = spec.drivetrain === 'FWD' ? 0.6 : cls === 'track' ? 0.44 : heavy ? 0.56 : spec.drivetrain === 'AWD' ? 0.54 : 0.52;
-  const a = L * (1 - fw), b = L * fw;
-  const h = spec.cgHeightM ?? spec.suspension.rideHeightM + 0.36;
-  const R = spec.wheelRadius;
-  // engine: the torque curve rescaled so its peak power is the quoted power
+/** tyre families: peak slip angle (rad), Magic Formula C (higher = sharper peak and bigger drop past it), relaxation length (m), load sensitivity, grip x */
+const TYRES: Record<TyreCompound, { alphaP: number; cy: number; sigma: number; loadSens: number; mu: number; kappaP: number }> = {
+  eco: { alphaP: 0.15, cy: 1.2, sigma: 0.55, loadSens: 0.15, mu: 0.97, kappaP: 0.12 },
+  touring: { alphaP: 0.14, cy: 1.25, sigma: 0.5, loadSens: 0.13, mu: 1, kappaP: 0.11 },
+  sport: { alphaP: 0.125, cy: 1.3, sigma: 0.45, loadSens: 0.12, mu: 1, kappaP: 0.11 },
+  semiSlick: { alphaP: 0.1, cy: 1.42, sigma: 0.36, loadSens: 0.1, mu: 1.03, kappaP: 0.09 },
+  allTerrain: { alphaP: 0.17, cy: 1.15, sigma: 0.6, loadSens: 0.16, mu: 0.98, kappaP: 0.13 },
+};
+
+/** the engine rescaled so its peak power is the quoted power: the torque scale and the peak-power rpm */
+function enginePeak(spec: CarSpec): { peakT: number; bestRpm: number } {
   const idle = spec.engine.idleRpm, redline = spec.engine.redlineRpm, curve = spec.engine.torqueCurve;
   let bestP = 0, bestRpm = redline;
   for (let i = 0; i <= 100; i++) {
     const rpm = idle + ((redline - idle) * i) / 100, p = spec.engine.peakTorqueNm * sampleCurve(curve, i / 100) * (rpm * Math.PI / 30);
     if (p > bestP) { bestP = p; bestRpm = rpm; }
   }
-  const peakW = spec.engine.peakHp * 745.7;
-  const peakT = spec.engine.peakTorqueNm * (peakW / bestP);
+  return { peakT: spec.engine.peakTorqueNm * ((spec.engine.peakHp * 745.7) / bestP), bestRpm };
+}
+
+/** final drive and drag area that make a gearbox reach the spec's quoted top speed just past peak power */
+function gearAndDrag(spec: CarSpec, ratios: number[], final?: number): { final: number; cdA: number } {
+  const { peakT, bestRpm } = enginePeak(spec), R = spec.wheelRadius, vTop = spec.topSpeedMps, top = ratios[ratios.length - 1];
+  const ev = spec.engine.aspiration === 'Electric';
+  // an engine tops out just past peak power; a motor makes its full power from its base speed up, so it tops out near its maximum rpm
+  const fin = final ?? ((ev ? spec.engine.redlineRpm * 0.97 : bestRpm * 1.03) * Math.PI / 30) * R / (vTop * top);
+  const wTop = vTop * top * fin / R, rpmTop = Math.min(spec.engine.redlineRpm, wTop * 30 / Math.PI);
+  const pTop = (ev ? spec.engine.peakHp * 745.7 : peakT * sampleCurve(spec.engine.torqueCurve, (rpmTop - spec.engine.idleRpm) / (spec.engine.redlineRpm - spec.engine.idleRpm)) * (rpmTop * Math.PI / 30)) * 0.9;
+  const vAim = vTop * 1.02;                                     // (2% past: the last km/h of a top-speed run come asymptotically slowly)
+  const fDrag = pTop / vAim - 0.013 * (spec.massKg * G + 0.5 * RHO * spec.aeroDownforce * 0.25 * vAim * vAim);
+  return { final: fin, cdA: Math.min(1.8, Math.max(0.4, (2 * fDrag) / (RHO * vAim * vAim))) };
+}
+
+/** a car's tyre-model identity from its make-up (the garage calls this for every stock car). keepFinal: a hand-built spec keeps its own final drive */
+export function designDyn(spec: CarSpec, o: { tyre: TyreCompound; frontWeight: number; ratios: number[]; steerMax: number; lsd: number; keepFinal?: boolean }): DynIdentity {
+  const g = gearAndDrag(spec, o.ratios, o.keepFinal ? spec.finalDrive : undefined);
+  return { tyre: o.tyre, frontWeight: o.frontWeight, ratios: [...o.ratios], finalScale: g.final / spec.finalDrive, cdA: Math.round(g.cdA * 1000) / 1000, aero0: spec.aeroDownforce, steerMax: o.steerMax, steerRef: spec.steerMaxRad, lsd: o.lsd };
+}
+
+export function dynCar(spec: CarSpec): DynCar {
+  const hit = derivedCache.get(spec);
+  if (hit) return hit;
+  const m = spec.massKg, L = spec.wheelbase, cls = spec.vehicleClass;
+  const heavy = cls === 'truck';
+  const id = spec.dyn;
+  // weight on the front axle: the car's own, or engine placement by drivetrain and class
+  const fw = id?.frontWeight ?? (spec.drivetrain === 'FWD' ? 0.6 : cls === 'track' ? 0.44 : heavy ? 0.56 : spec.drivetrain === 'AWD' ? 0.54 : 0.52);
+  const a = L * (1 - fw), b = L * fw;
+  const h = spec.cgHeightM ?? spec.suspension.rideHeightM + 0.36;
+  const R = spec.wheelRadius;
+  const idle = spec.engine.idleRpm, redline = spec.engine.redlineRpm, curve = spec.engine.torqueCurve;
+  const { peakT, bestRpm } = enginePeak(spec);
   const eta = 0.9, crr = 0.013, aeroFront = 0.45;
   const ClA = spec.aeroDownforce * 0.25;
-  // gearing: the top gear puts the quoted top speed just past peak power
-  const ratios = spec.gearRatios, top = ratios[ratios.length - 1], vTop = spec.topSpeedMps;
-  const final = (bestRpm * 1.03 * Math.PI / 30) * R / (vTop * top);
-  // drag: at the top speed, the power at the wheels meets drag plus rolling resistance
-  const wTop = vTop * top * final / R, rpmTop = wTop * 30 / Math.PI;
-  const pTop = peakT * sampleCurve(curve, (rpmTop - idle) / (redline - idle)) * wTop * eta;
-  // (aimed 2% past the quoted speed: the last few km/h of a top-speed run come asymptotically slowly)
-  const vAim = vTop * 1.02;
-  const fDrag = pTop / vAim - crr * (m * G + 0.5 * RHO * ClA * vAim * vAim);
-  const CdA = Math.min(1.8, Math.max(0.4, (2 * fDrag) / (RHO * vAim * vAim)));
+  // gearing and drag: the car's own (tuning moves the final drive; more downforce adds drag), or derived so it reaches its quoted top speed
+  const ratios = id?.ratios ?? spec.gearRatios;
+  let final: number, CdA: number;
+  if (id) { final = spec.finalDrive * id.finalScale; CdA = id.cdA + 0.12 * 0.25 * (spec.aeroDownforce - id.aero0); }
+  else ({ final, cdA: CdA } = gearAndDrag(spec, ratios));
   const mu = spec.corneringGrip * 1.05;
   const brakeTotal = Math.max(spec.brakes.maxTorqueNm * 1.5, 1.3 * mu * m * G * R);
   const perf = cls === 'track' || cls === 'gt' || cls === 'muscle' || cls === 'rally' || cls === 'ev' || spec.engine.peakHp / m > 0.3;
+  const tyre = TYRES[id?.tyre ?? (cls === 'track' ? 'semiSlick' : heavy ? 'allTerrain' : 'sport')];
+  const lsd = id?.lsd ?? (perf ? 0.45 : 0.1);
   const d: DynCar = {
     m, L, a, b, track: spec.trackWidth, h, Iz: m * a * b * 1.05, R,
     Iw: 14 * R * R * Math.min(2.5, Math.max(0.7, m / 1500)),
-    mu, muX: 1.1, rearGrip: spec.drivetrain === 'RWD' ? 1.07 : spec.drivetrain === 'AWD' ? 1.03 : 0.99, alphaP: cls === 'track' ? 0.11 : heavy ? 0.16 : 0.135, kappaP: cls === 'track' ? 0.09 : 0.11, sigma: 0.45, loadSens: 0.12,
+    mu: mu * tyre.mu, muX: 1.1, rearGrip: spec.drivetrain === 'RWD' ? 1.07 : spec.drivetrain === 'AWD' ? 1.03 : 0.99,
+    alphaP: tyre.alphaP, kappaP: tyre.kappaP, sigma: tyre.sigma, loadSens: tyre.loadSens, cy: tyre.cy,
     ClA, CdA, aeroFront, crr,
     rollFront: spec.drivetrain === 'FWD' ? 0.66 : 0.6,                     // front-biased roll stiffness: understeer at the limit, as cars are built
     ratios, final, eta, idle, redline, peakT, curve, peakPowerRpm: bestRpm,
     frontDrive: spec.drivetrain === 'FWD' ? 1 : spec.drivetrain === 'AWD' ? 0.4 : 0,
-    brakeTotal, brakeFront: spec.brakes.frontBias, handbrakeT: 0.35 * mu * m * G * R, engineI: 0.22,
-    lsdPreload: perf ? 90 : 20, lsdRamp: perf ? 0.35 : 0.08, steerMax: spec.steerMaxRad,
+    brakeTotal, brakeFront: spec.brakes.frontBias, handbrakeT: 0.35 * mu * m * G * R, engineI: spec.engine.aspiration === 'Electric' ? 0.06 : 0.22,
+    lsdPreload: 20 + 160 * lsd, lsdRamp: 0.05 + 0.6 * lsd, steerMax: id ? id.steerMax * (spec.steerMaxRad / id.steerRef) : spec.steerMaxRad,
+    ev: spec.engine.aspiration === 'Electric', evP: spec.engine.peakHp * 745.7, evT: (spec.engine.peakHp * 745.7) / (0.3 * redline * Math.PI / 30),
   };
   derivedCache.set(spec, d);
   return d;
@@ -129,7 +163,7 @@ export function dynTelemetry(s: CarState): readonly Readonly<WheelDyn>[] | null 
 
 /** the Magic Formula shape normalised to peak 1 at slip 1 (C sets how far it falls past the peak) */
 const mfShape = (C: number, x: number): number => Math.sin(C * Math.atan(Math.tan(Math.PI / (2 * C)) * x));
-const CX = 1.5, CY = 1.3;
+const CX = 1.5;
 
 export function stepCarDynamics(
   state: CarState, spec: CarSpec, input: CarInput, dt: number,
@@ -224,13 +258,13 @@ export function stepCarDynamics(
       if (d.gear < c.ratios.length && rpmWheels > c.redline * 0.97) { d.gear++; d.shift = 0.12; state.backfireEvent = spec.engine.aspiration !== 'Electric'; }
       else if (d.gear > 1 && rpmWheels * (c.ratios[d.gear - 2] / c.ratios[d.gear - 1]) < c.redline * 0.7) { d.gear--; d.shift = 0.08; }
     }
-    const launchRpm = d.gear === 1 || rev ? c.idle + throttle * 0.5 * (c.redline - c.idle) : 0;
+    const launchRpm = spec.engine.aspiration === 'Electric' ? 0 : d.gear === 1 || rev ? c.idle + throttle * 0.5 * (c.redline - c.idle) : 0;   // a motor needs no clutch
     const clutchSlip = rpmWheels < launchRpm;
     rpm = Math.min(c.redline, Math.max(c.idle, clutchSlip ? launchRpm : rpmWheels));
     const frac = (rpm - c.idle) / (c.redline - c.idle);
     let Te = 0;
     if (d.shift === 0 && rpmWheels < c.redline * 1.01) {
-      Te = throttle * c.peakT * sampleCurve(c.curve, frac);
+      Te = c.ev ? throttle * Math.min(c.evT, c.evP / Math.max(1, rpm * Math.PI / 30)) : throttle * c.peakT * sampleCurve(c.curve, frac);
       if (throttle < 0.05 && !clutchSlip && rpmWheels > c.idle * 1.2) Te = -0.12 * c.peakT * frac;   // engine braking
     }
     engineTorque = Te;
@@ -277,7 +311,7 @@ export function stepCarDynamics(
       const sx = wh.kappa / c.kappaP, syN = wh.alpha / c.alphaP, sig = Math.hypot(sx, syN);
       let Fx = 0, Fy = 0, kSlope = 0;
       if (sig > 1e-9 && D > 0) {
-        const C = (CX * sx * sx + CY * syN * syN) / (sig * sig);
+        const C = (CX * sx * sx + c.cy * syN * syN) / (sig * sig);
         const f = mfShape(C, sig);
         Fx = (D * c.muX * f * sx) / sig; Fy = (-D * f * syN) / sig;
         kSlope = ((D * c.muX * CX * Math.tan(Math.PI / (2 * CX))) / c.kappaP / denom) * (sig < 1 ? 1 - 0.85 * sig : 0.08);
@@ -364,4 +398,38 @@ export function stepCarDynamics(
   const cool = spec.brakes.coolingRate * (0.35 + speedRatio * 1.85) * frame;
   for (let i = 0; i < 4; i++) state.brakeTemp[i] = Math.min(1, Math.max(0, state.brakeTemp[i] + work * (i < 2 ? c.brakeFront : 1 - c.brakeFront) * 2 - cool));
   void engineTorque;
+}
+
+// ── measured performance (the garage card): what this spec really does on the tyre model, not a formula ──
+const perfCache = new Map<string, { zeroTo100: number; topKmh: number }>();
+/** 0-100 km/h from a standing start on flat asphalt (Simulation assists, launch with traction control) and the top speed where power meets drag. Cached per spec. */
+export function measurePerformance(spec: CarSpec): { zeroTo100: number; topKmh: number } {
+  const key = JSON.stringify([spec.massKg, spec.engine.peakHp, spec.engine.peakTorqueNm, spec.engine.redlineRpm, spec.engine.torqueCurve, spec.engine.aspiration, spec.finalDrive, spec.gearRatios,
+    spec.topSpeedMps, spec.corneringGrip, spec.aeroDownforce, spec.drivetrain, spec.wheelRadius, spec.wheelbase, spec.cgHeightM, spec.suspension.rideHeightM, spec.dyn]);
+  const hit = perfCache.get(key);
+  if (hit) return hit;
+  const c = dynCar(spec);
+  // top speed: the highest speed at which some gear still has more power at the wheels than drag and rolling resistance take
+  let topMps = 0;
+  for (let v = 5; v < 140; v += 0.1) {
+    let pw = 0;
+    for (const g of c.ratios) {
+      const w = (v * g * c.final) / c.R, rpm = (w * 30) / Math.PI;
+      if (rpm > c.redline * 1.01 || rpm < c.idle) continue;
+      const t = c.ev ? Math.min(c.evT, c.evP / w) : c.peakT * sampleCurve(c.curve, (rpm - c.idle) / (c.redline - c.idle));
+      pw = Math.max(pw, t * w * c.eta);
+    }
+    const need = (0.5 * RHO * c.CdA * v * v + c.crr * (c.m * G + 0.5 * RHO * c.ClA * v * v)) * v;
+    if (pw >= need) topMps = v; else if (topMps > 0) break;
+  }
+  // 0-100: drive it
+  const s = createCarState(0, 0, 0, Math.PI / 2), dt = 1 / 120, flat = (): number => 0, asphalt = (): 'asphalt' => 'asphalt';
+  const idle: CarInput = { throttle: 0, brake: 0, steer: 0, handbrake: false }, go: CarInput = { ...idle, throttle: 1 };
+  for (let t = 0; t < 0.5; t += dt) stepCarDynamics(s, spec, idle, dt, flat, asphalt, [], DRIVE_PRESETS.simulation);
+  let t = 0;
+  while (s.forwardSpeed < 100 / 3.6 && t < 40) { stepCarDynamics(s, spec, go, dt, flat, asphalt, [], DRIVE_PRESETS.simulation); t += dt; }
+  const r = { zeroTo100: Math.round(t * 100) / 100, topKmh: Math.round(topMps * 3.6) };
+  if (perfCache.size > 400) perfCache.clear();
+  perfCache.set(key, r);
+  return r;
 }
