@@ -5573,7 +5573,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                               <p className="text-[6px] text-white/20 mt-0.5">platform: $4.00</p>
                             </div>
                           </div>
-                          <p className="text-[7.5px] text-white/40 leading-relaxed">75 GB · backs a creator · 80 AI credits/mo</p>
+                          <p className="text-[7.5px] text-white/40 leading-relaxed">75 GB · back up to 2 creators · 80 AI credits/mo</p>
                         </div>
 
                         {/* Nova (highest, at bottom) */}
@@ -5589,7 +5589,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                               <p className="text-[6px] text-white/20 mt-0.5">platform: $6.00</p>
                             </div>
                           </div>
-                          <p className="text-[7.5px] text-white/40 leading-relaxed">100 GB · backs a creator · 200 AI credits/mo</p>
+                          <p className="text-[7.5px] text-white/40 leading-relaxed">100 GB · back up to 3 creators · 200 AI credits/mo</p>
                         </div>
 
                         {/* CTA */}

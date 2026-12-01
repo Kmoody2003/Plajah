@@ -183,6 +183,17 @@ export async function updateOrganization(orgId: string, updates: Partial<Organiz
 }
 
 export async function deleteOrganization(orgId: string): Promise<void> {
+  // Stop the org's paid plans first (they end at the close of the paid period). If billing can't be stopped,
+  // nothing is deleted: a deleted org must never keep being charged.
+  const token = await auth.currentUser?.getIdToken().catch(() => null);
+  const res = await fetch('/api/store/plans/close-org', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ orgId }),
+  }).catch(() => null);
+  if (!res || (!res.ok && res.status !== 403)) {
+    const msg = res ? ((await res.json().catch(() => ({}))) as any)?.error : '';
+    throw new Error(msg || 'Couldn’t stop this organization’s billing, so it wasn’t deleted. Check your connection and try again.');
+  }
   await deleteDoc(doc(db, 'organizations', orgId));
   await refreshOpsMirror(orgId);
 }

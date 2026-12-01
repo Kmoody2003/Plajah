@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Loader2, Minus, Plus, Sparkles, X, Building2, Search, CreditCard } from 'lucide-react';
 import { storeSections, creditPackCards, yearlySaving, bytesLabel, type PlanCard } from '../../services/payments/planStoreCopy';
 import { formatCents, catalogItem, type Interval } from '../../services/payments/planCatalog';
+import { splitEvenly } from '../../services/payments/saleFees';
 import { planStore, type MyPlans } from '../../services/payments/planStoreClient';
 import { MAX_EXTRA_LOCATIONS, DISTRICT_MIN_STUDENTS, MAX_TOPUP_TB } from '../../services/payments/planGrants';
 import type { Organization, UserProfile } from '../../types';
@@ -263,7 +264,8 @@ function ConfirmSheet({ picked, interval: startInterval, orgs, orgId, setOrgId, 
   const [tb, setTb] = useState(1);
   const [creatorQ, setCreatorQ] = useState('');
   const [creators, setCreators] = useState<Awaited<ReturnType<NonNullable<PlajahPlansStoreProps['searchCreators']>>>>([]);
-  const [creator, setCreator] = useState<{ uid: string; name: string } | null>(null);
+  // Creators this member backs: the plan's creator share splits evenly across them (server: recordCreatorSale).
+  const [backed, setBacked] = useState<{ uid: string; name: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
@@ -297,12 +299,14 @@ function ConfirmSheet({ picked, interval: startInterval, orgs, orgId, setOrgId, 
     per = interval === 'year' && hasYearly ? 'a year' : 'a month';
   }
   const creatorShare = card?.kind === 'plus_plan' ? (card.creatorCents || 0) * (interval === 'year' ? 10 : 1) : 0;
+  const maxCreators = card?.kind === 'plus_plan' ? catalogItem(card.sku)?.maxCreators ?? 1 : 0;
+  const shares = backed.length ? splitEvenly(creatorShare, backed.length) : [];
 
   const go = async () => {
     setBusy(true); setErr('');
     let r: { ok: boolean; error?: string };
     if (isPack) r = await client.creditPack(picked.pack.id);
-    else if (card!.kind === 'plus_plan') r = await client.plus({ sku: card!.sku, interval, ...(creator ? { boundCreatorId: creator.uid } : {}) });
+    else if (card!.kind === 'plus_plan') r = await client.plus({ sku: card!.sku, interval, creatorIds: backed.map(c => c.uid) });
     else if (card!.kind === 'entity_plus') r = await client.entityPlus(orgId || '', interval);
     else r = await client.checkout({
       sku: card!.sku, interval: hasYearly ? interval : card!.kind === 'district' ? 'year' : 'month',
@@ -360,13 +364,23 @@ function ConfirmSheet({ picked, interval: startInterval, orgs, orgId, setOrgId, 
 
           {card?.kind === 'plus_plan' && (
             <div className="rounded-[16px] p-4" style={glass}>
-              <p className="text-sm font-bold">Creator you support <span className="text-[color:var(--pj-text-faint)] font-normal">({formatCents(creatorShare)} {interval === 'year' ? 'a year' : 'a month'})</span></p>
-              {creator ? (
-                <div className="mt-2 flex items-center justify-between text-sm">
-                  <span className="font-bold">{creator.name}</span>
-                  <button onClick={() => setCreator(null)} className="text-xs text-[color:var(--pj-text-faint)] hover:text-[color:var(--pj-text)]">Change</button>
-                </div>
-              ) : (
+              <p className="text-sm font-bold">
+                {maxCreators > 1 ? `Creators you support (up to ${maxCreators})` : 'Creator you support'}{' '}
+                <span className="text-[color:var(--pj-text-faint)] font-normal">({formatCents(creatorShare)} {interval === 'year' ? 'a year' : 'a month'}{maxCreators > 1 ? ', split evenly' : ''})</span>
+              </p>
+              {backed.length > 0 && (
+                <ul className="mt-2 space-y-1">
+                  {backed.map((c, i) => (
+                    <li key={c.uid} className="flex items-center justify-between gap-2 text-sm">
+                      <span className="font-bold truncate">{c.name}</span>
+                      <span className="ml-auto text-[color:var(--pj-text-muted)] tabular-nums">{formatCents(shares[i] || 0)}</span>
+                      <button onClick={() => setBacked(p => p.filter(x => x.uid !== c.uid))} aria-label={`Remove ${c.name}`}
+                        className="text-xs text-[color:var(--pj-text-faint)] hover:text-[color:var(--pj-text)]">Remove</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {backed.length < maxCreators && (
                 <>
                   <div className="mt-2 flex items-center gap-2 rounded-full px-3 h-[38px] bg-[color:var(--pj-surface)] border border-[color:var(--pj-edge)]">
                     <Search size={14} className="text-[color:var(--pj-text-faint)]" />
@@ -375,7 +389,7 @@ function ConfirmSheet({ picked, interval: startInterval, orgs, orgId, setOrgId, 
                   {creators.length > 0 && (
                     <ul className="mt-2 space-y-1">
                       {creators.map(u => (
-                        <li key={u.uid}><button onClick={() => { setCreator({ uid: u.uid, name: u.displayName || 'Creator' }); setCreatorQ(''); }}
+                        <li key={u.uid}><button onClick={() => { setBacked(p => (p.some(x => x.uid === u.uid) ? p : [...p, { uid: u.uid, name: u.displayName || 'Creator' }].slice(0, maxCreators))); setCreatorQ(''); }}
                           className="w-full text-left px-3 py-2 rounded-[12px] hover:bg-[color:var(--pj-surface-2)] text-sm flex items-center gap-2">
                           {u.photoURL ? <img src={u.photoURL} alt="" className="w-6 h-6 rounded-full object-cover" /> : <span className="w-6 h-6 rounded-full bg-[color:var(--pj-surface-2)]" />}
                           {u.displayName}
@@ -383,7 +397,7 @@ function ConfirmSheet({ picked, interval: startInterval, orgs, orgId, setOrgId, 
                       ))}
                     </ul>
                   )}
-                  <p className="mt-2 text-xs text-[color:var(--pj-text-faint)]">No creator picked? Then this share stays with Plajah. You can pick one later from a creator’s page.</p>
+                  {backed.length === 0 && <p className="mt-2 text-xs text-[color:var(--pj-text-faint)]">No creator picked? Then this share stays with Plajah.</p>}
                 </>
               )}
             </div>
@@ -408,7 +422,8 @@ function ConfirmSheet({ picked, interval: startInterval, orgs, orgId, setOrgId, 
             {recurring
               ? `Renews automatically ${per.replace('a ', 'every ')} until you cancel. Cancel any time from Manage billing; you keep the plan until the period ends.`
               : 'Charged once. Nothing renews.'}
-            {card?.kind === 'plus_plan' && creator ? ` ${formatCents(creatorShare)} of each payment goes straight to ${creator.name}.` : ''}
+            {card?.kind === 'plus_plan' && backed.length === 1 ? ` ${formatCents(creatorShare)} of each payment goes to ${backed[0].name}.` : ''}
+            {card?.kind === 'plus_plan' && backed.length > 1 ? ` ${formatCents(creatorShare)} of each payment is split evenly between ${backed.map(c => c.name).join(', ')}.` : ''}
           </p>
         </div>
 

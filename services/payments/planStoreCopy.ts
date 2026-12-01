@@ -62,10 +62,10 @@ function planLines(plan: DrivePlan & PlanId): string[] {
 
 const TAGLINE: Record<string, string> = {
   spark: 'Back a creator you love.',
-  glow: 'Back a creator, plus a little cloud AI.',
-  nova: 'Back a creator, with more cloud AI.',
-  all_access: 'Where cloud AI plans start. Backs a creator too.',
-  studio_max: 'For full-time creators. Backs a creator too.',
+  glow: 'Back up to two creators, plus a little cloud AI.',
+  nova: 'Back up to three creators, with more cloud AI.',
+  all_access: 'Where cloud AI plans start. Back up to three creators.',
+  studio_max: 'For full-time creators. Back up to five creators.',
   org: 'Non-profits, arts & culture and faith institutions. One shared pool for your team.',
   business: 'For businesses. Same tools, one shared pool for your team.',
   entity_plus: 'Your organization or business sells at 0% Plajah fee.',
@@ -80,9 +80,11 @@ export function cardFor(item: CatalogItem): PlanCard {
   switch (item.kind) {
     case 'plus_plan': {
       const plan = item.planId as DrivePlan & PlanId;
-      // One bound creator today (server.ts boundCreatorId). Splitting across several creators isn't built yet.
+      // Several creators split the share evenly (server.ts recordCreatorSale → one earning per creator).
+      const many = (item.maxCreators ?? 1) > 1;
       return { ...base, creatorCents: item.creatorCents, includes: [
-        `${formatCents(item.creatorCents || 0)} a month goes to the creator you pick`,
+        many ? `${formatCents(item.creatorCents || 0)} a month goes to the creators you pick, split evenly across up to ${item.maxCreators}`
+          : `${formatCents(item.creatorCents || 0)} a month goes to the creator you pick`,
         ...planLines(plan),
       ] };
     }
@@ -134,7 +136,7 @@ const cards = (skus: string[]) => skus.map(s => catalogItem(s)).filter(Boolean).
 
 export function storeSections(): StoreSection[] {
   return [
-    { id: 'plus', title: 'Plajah+ for you', blurb: 'Every plan backs the creator you pick. Chora Studio, Tela, Fabula, Stage, meetings and on-device AI come with all of them. Splitting your support across several creators is coming.', cards: cards(['spark', 'glow', 'nova', 'all_access', 'studio_max']) },
+    { id: 'plus', title: 'Plajah+ for you', blurb: 'Every plan backs the creator you pick. Chora Studio, Tela, Fabula, Stage, meetings and on-device AI come with all of them. Higher plans split your support across more creators.', cards: cards(['spark', 'glow', 'nova', 'all_access', 'studio_max']) },
     { id: 'org', title: 'Organizations & businesses', blurb: 'One plan for the whole team. Pick the organization at checkout.', cards: cards(['org', 'business', 'entity_plus']) },
     { id: 'film', title: 'Plajah Film', blurb: 'One flat price for the whole crew. Cheaper when you release on Plajah. Early access: storage and AI credits work right away, and the production tools are in active beta.', cards: cards(['film_anywhere', 'film_plajah', 'film_fabula']) },
     { id: 'storage', title: 'Storage', blurb: 'Add space any time. Cancel and the space goes back. Your files stay.', cards: cards(CATALOG.filter(i => i.kind === 'storage_addon').map(i => i.sku)) },

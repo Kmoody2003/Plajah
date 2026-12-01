@@ -40,8 +40,8 @@ export const planStore = {
   checkout: async (b: { sku: string; interval?: Interval; orgId?: string; quantity?: number; extraLocations?: number }) =>
     go(await call<{ url: string }>('POST', '/api/store/plans/checkout', b)),
   portal: async (orgId?: string) => go(await call<{ url: string }>('POST', '/api/store/plans/portal', orgId ? { orgId } : {})),
-  /** Plajah+ personal plans (existing route). No creator = the support share stays with Plajah. */
-  plus: async (b: { sku: string; interval: Interval; boundCreatorId?: string }) =>
+  /** Plajah+ personal plans (existing route). creatorIds split the creator share evenly; none = it stays with Plajah. */
+  plus: async (b: { sku: string; interval: Interval; creatorIds?: string[] }) =>
     go(await call<{ url: string }>('POST', '/api/stripe/create-checkout-session', { ...b, isMorph: false })),
   /** Plajah+ for an organization or business (existing route). */
   entityPlus: async (entityId: string, interval: Interval) =>

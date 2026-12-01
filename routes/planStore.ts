@@ -27,6 +27,10 @@ export interface PlanStoreDeps {
   plusRows?: (uid: string) => Promise<Record<string, any>[]>;
   /** Create a Stripe customer (an org's own billing customer, so it is never a staff member's personal one). */
   createCustomer?: (p: { name?: string; email?: string; metadata: Record<string, string> }) => Promise<string>;
+  /** End a subscription at the end of the paid period (no more charges, nothing refunded). */
+  endSubscription?: (subId: string) => Promise<void>;
+  /** End the org's Plajah+ (0% sales fee) subscriptions too, when the org is deleted. Returns how many. */
+  endEntityPlus?: (orgId: string) => Promise<number>;
   /** Stripe billing-portal configuration for store plans (cancel + card only), so buyers can't switch to arbitrary prices. */
   portalConfiguration?: string;
   origin: (req: any) => string;
@@ -182,11 +186,68 @@ export function createPlanStoreRouter(deps: PlanStoreDeps): Router {
     }
   });
 
+  /**
+   * The org is being deleted (the browser calls this first): end every store plan and Plajah+ it pays for at the end of
+   * the paid period, so a deleted org is never billed again. Deletion stops if this fails.
+   */
+  r.post('/close-org', async (req: any, res) => {
+    try {
+      const uid = String(req.uid || '');
+      const orgId = typeof req.body?.orgId === 'string' && ID_RE.test(req.body.orgId) ? req.body.orgId : '';
+      if (!uid || !orgId) return res.status(400).json({ error: 'Pick the organization.' });
+      const who = await deps.canBillOrg(uid, orgId);
+      if (who.ok === false) return res.status(who.status).json({ error: who.error });
+      if (!deps.endSubscription) return res.status(503).json({ error: 'Billing can’t be stopped right now. Try again.' });
+      const docs = await Promise.all([deps.store.get(pathFor('orgDrive', orgId)), deps.store.get(pathFor('academiaDistricts', orgId))]);
+      const live = docs.flatMap(d => liveEntries(d)).filter(e => !e.cancelAtPeriodEnd);
+      for (const e of live) await deps.endSubscription(e.subscriptionId);
+      const plus = deps.endEntityPlus ? await deps.endEntityPlus(orgId) : 0;
+      res.json({ ended: live.length + plus });
+    } catch (e: any) {
+      console.error('[planStore] close-org failed:', e?.message || e);
+      res.status(500).json({ error: 'Couldn’t stop this organization’s billing. Nothing was deleted. Try again.' });
+    }
+  });
+
   return r;
 }
 
 const strip = (e: { subscriptionId: string; lines: { sku: string; quantity: number }[]; interval?: string; cancelAtPeriodEnd?: boolean; currentPeriodEnd?: number; status: string }) =>
   ({ subscriptionId: e.subscriptionId, status: e.status, lines: e.lines, interval: e.interval || null, cancelAtPeriodEnd: !!e.cancelAtPeriodEnd, currentPeriodEnd: e.currentPeriodEnd || 0 });
+
+// ── Admin: store alerts (mounted at /api/admin/store-alerts behind authMiddleware + requireVerifiedAdmin) ─
+
+export interface PlanAlertsDeps {
+  list: () => Promise<{ id: string; data: Record<string, any> }[]>;
+  get: (path: string) => Promise<Record<string, any> | null>;
+  patch: (path: string, data: Record<string, unknown>) => Promise<boolean>;
+  now: () => number;
+}
+
+/** GET / → open alerts first, newest first (resolved ones after). POST /:id/resolve { note } marks one handled. */
+export function createPlanAlertsRouter(deps: PlanAlertsDeps): Router {
+  const r = Router();
+  r.get('/', async (_req, res) => {
+    try {
+      const rows = (await deps.list()).map(d => ({ id: d.id, ...d.data }));
+      rows.sort((a: any, b: any) => (Number(!!a.resolved) - Number(!!b.resolved)) || (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+      res.set('Cache-Control', 'private, no-store').json({ alerts: rows.slice(0, 300) });
+    } catch (e: any) {
+      console.error('[planStore] alerts list failed:', e?.message || e);
+      res.status(500).json({ error: 'Could not load store alerts.' });
+    }
+  });
+  r.post('/:id/resolve', async (req: any, res) => {
+    const id = String(req.params.id || '');
+    if (!/^[A-Za-z0-9_-]{4,200}$/.test(id)) return res.status(400).json({ error: 'Unknown alert.' });
+    if (!(await deps.get(`planStoreAlerts/${id}`))) return res.status(404).json({ error: 'Unknown alert.' });
+    const note = typeof req.body?.note === 'string' ? req.body.note.slice(0, 500) : '';
+    const ok = await deps.patch(`planStoreAlerts/${id}`, { resolved: true, resolvedAt: deps.now(), resolvedBy: String(req.uid || ''), note });
+    if (!ok) return res.status(503).json({ error: 'Could not save. Try again.' });
+    res.json({ ok: true });
+  });
+  return r;
+}
 
 // ── Webhook side (called from server.ts /api/stripe/webhook) ───────────────────────────────────────
 
@@ -209,6 +270,9 @@ export interface PlanWebhookDeps {
   cancelSubscription?: (subId: string) => Promise<void>;
   /** Something a person must look at (charged but not granted, duplicate refunded). Server-only collection. */
   alert?: (id: string, data: Record<string, unknown>) => Promise<void>;
+  /** Safety net: does the org still exist? A plan renewing for a deleted org is set to end. */
+  orgExists?: (orgId: string) => Promise<boolean>;
+  endSubscription?: (subId: string) => Promise<void>;
   now: () => number;
 }
 
@@ -276,6 +340,12 @@ export async function onPlanCatalogSubscription(event: StripeSubLike & { metadat
       return applySubscription(target, doc, sub.id, duplicate ? { ...entry, status: 'duplicate' } : entry);
     });
     if (!ok) throw new Error(`plan_catalog ${sub.id}: write ${path} failed`);
+  }
+  if (live && !entry.cancelAtPeriodEnd && meta.orgId && ID_RE.test(meta.orgId) && deps.orgExists && deps.endSubscription
+    && !(await deps.orgExists(meta.orgId).catch(() => true))) {
+    // The org was deleted without closing its billing (or before close-org existed): stop charging it.
+    await deps.endSubscription(sub.id);
+    await deps.alert?.(`orphan_${sub.id}`, { kind: 'deleted_org_plan_ended', subscriptionId: sub.id, orgId: meta.orgId });
   }
   if (duplicate) {
     // Billed twice for the same base plan (two tabs, two finance staff): cancel this one and refund it.

@@ -183,6 +183,7 @@ import AdminThreatProtection from './admin/AdminThreatProtection';
 import AdminOverview from './admin/AdminOverview';
 import AdminAdPlatform from './admin/AdminAdPlatform';
 const AdminGameTelemetry = React.lazy(() => import('./admin/AdminGameTelemetry'));
+const AdminStoreAlerts = React.lazy(() => import('./admin/AdminStoreAlerts'));
 
 /** The System Admin sections, grouped by what an admin is trying to do. One list drives the sidebar. */
 export const ADMIN_NAV: Array<{ title: string; items: Array<{ id: string; label: string; icon: React.ComponentType<{ size?: number }> }> }> = [
@@ -207,6 +208,7 @@ export const ADMIN_NAV: Array<{ title: string; items: Array<{ id: string; label:
   { title: 'Money & Growth', items: [
     { id: 'ADS', label: 'Ad Platform', icon: Megaphone },
     { id: 'BILLING_FLAGS', label: 'Billing flags', icon: BarChart3 },
+    { id: 'STORE_ALERTS', label: 'Store alerts', icon: AlertTriangle },
     { id: 'POD_FLAGS', label: 'Print launch', icon: BookOpen },
     { id: 'NOTIFY', label: 'Push Broadcast', icon: Bell },
   ] },
@@ -273,7 +275,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBack, onReadBook, cur
     }
   };
 
-  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'ASSETS' | 'LIBRARY' | 'ADS' | 'STAFF' | 'THEMES' | 'MAINTENANCE' | 'FEATURES' | 'UNIVERSE' | 'CURATED' | 'LIVE_FEEDS' | 'LANDING_BG' | 'CLUB_COVER_MEDIA' | 'SPORTS_HERO' | 'ACHIEVEMENTS' | 'ANALYTICS' | 'SPORTS_AGENTS' | 'SITE_HEALTH' | 'USER_HEALTH' | 'ERRORS' | 'UPLOAD_REPORTS' | 'NOTIFY' | 'CHORA_STREAMS' | 'MEDIA_HEALTH' | 'EXPERIENCES' | 'BILLING_FLAGS' | 'POD_FLAGS' | 'PLATFORM_MEDIA' | 'CHANNEL_NUMBERS' | 'ENDLESS_HOUR' | 'FILM_INGEST' | 'MUSIC_LAB' | 'THREAT_PROTECTION' | 'CONTENT_REPORTS' | 'PUBLISH_AS' | 'API_KEYS' | 'ARIA_HQ' | 'GAME_TELEMETRY'>('OVERVIEW');
+  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'ASSETS' | 'LIBRARY' | 'ADS' | 'STAFF' | 'THEMES' | 'MAINTENANCE' | 'FEATURES' | 'UNIVERSE' | 'CURATED' | 'LIVE_FEEDS' | 'LANDING_BG' | 'CLUB_COVER_MEDIA' | 'SPORTS_HERO' | 'ACHIEVEMENTS' | 'ANALYTICS' | 'SPORTS_AGENTS' | 'SITE_HEALTH' | 'USER_HEALTH' | 'ERRORS' | 'UPLOAD_REPORTS' | 'NOTIFY' | 'CHORA_STREAMS' | 'MEDIA_HEALTH' | 'EXPERIENCES' | 'BILLING_FLAGS' | 'POD_FLAGS' | 'PLATFORM_MEDIA' | 'CHANNEL_NUMBERS' | 'ENDLESS_HOUR' | 'FILM_INGEST' | 'MUSIC_LAB' | 'THREAT_PROTECTION' | 'CONTENT_REPORTS' | 'PUBLISH_AS' | 'API_KEYS' | 'ARIA_HQ' | 'GAME_TELEMETRY' | 'STORE_ALERTS'>('OVERVIEW');
   // The user the "Publish for User" tab opens on (set from the User Assets "Publish for this user" button).
   const [publishFor, setPublishFor] = useState<UserProfile | null>(null);
   const [navFilter, setNavFilter] = useState('');
@@ -1369,6 +1371,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBack, onReadBook, cur
             )}
 
             {activeTab === 'BILLING_FLAGS' && <BillingFlagsAdmin key="billingFlags" />}
+            {activeTab === 'STORE_ALERTS' && <React.Suspense fallback={null}><AdminStoreAlerts key="store-alerts" /></React.Suspense>}
             {activeTab === 'POD_FLAGS' && <PodFlagsAdmin key="podFlags" />}
 
             {activeTab === 'EXPERIENCES' && <AdminExperiences key="experiences" />}

@@ -116,12 +116,12 @@ import { createGeminiLane, geminiConfigured, geminiGenerate, laneModel } from '.
 import { systemText, toAnthropicResponse, toGeminiContents } from './services/ai/anthropicCompat';
 import { teacherPlayer, teacherSystem, teacherTurns } from './services/melos/beats/band/teacherPrompt';
 import { PLATFORM_CUT_PCT as BOOK_PLATFORM_CUT_PCT } from './services/bookmeta/pricing';
-import { plajahPlusBreakdown, saleBreakdown, type SaleBreakdown } from './services/payments/saleFees';
+import { plajahPlusBreakdown, saleBreakdown, splitEvenly, cleanCreatorPicks, type SaleBreakdown } from './services/payments/saleFees';
 import { checkSaleRoute, feesFromMeta, fixedCutBreakdown, paymentRouting, saleMeta, subscriptionRouting, type RouteCheck, type SaleRoute } from './services/payments/directRoute';
 import { catalogItem, tierForPrice, itemForLookupKey } from './services/payments/planCatalog';
 import { checkoutPriceFor, creatorCentsFor, priceForLookupKey } from './services/payments/catalogStripe';
-import { createPlanStoreRouter, onPlanCatalogCheckout, onPlanCatalogSubscription, onPlanCatalogRefund, makeCasUpdate, type PlanWebhookDeps } from './routes/planStore';
-import { fsGetVersioned, fsCommit } from './services/firebaseAdminRest';
+import { createPlanStoreRouter, createPlanAlertsRouter, onPlanCatalogCheckout, onPlanCatalogSubscription, onPlanCatalogRefund, makeCasUpdate, type PlanWebhookDeps } from './routes/planStore';
+import { fsGetVersioned, fsCommit, fsList as fsListDocs } from './services/firebaseAdminRest';
 import { planBaseBytes } from './services/drive/allocation';
 import { readRegistry as readEditionRegistry, licenceActive, entitledEditions, editionOf, type BookVersionStamp } from './services/bookEditions/policy';
 import { createLedgerRouter, appendLedger } from './routes/ledger';
@@ -2263,9 +2263,33 @@ async function prepareSale(sellerUid: string, category: string, grossCents: numb
  * Record one paid sale or renewal on the ledgers and pay what's owed. Safe to repeat for the same saleId.
  * Returns false when it couldn't be recorded, so the webhook can ask Stripe to send the event again.
  */
+/** A Plajah+ payment's creator share from its catalog sku + interval (undefined for legacy rows: tier default). */
+function plusCreatorCents(meta: Record<string, string>): number | undefined {
+  if (!meta.sku || !catalogItem(meta.sku)?.creatorCents) return undefined;
+  return creatorCentsFor(meta.sku, meta.interval === 'year' ? 'year' : 'month');
+}
+
 async function recordCreatorSale(sale: { saleId: string; meta: Record<string, string>; grossCents: number; paymentIntentId: string; renewal?: boolean }): Promise<boolean> {
   const { saleId: earningId, meta, grossCents, paymentIntentId } = sale;
   const now = Date.now();
+
+  // Plajah+ split across several creators: the creator share divides evenly, one earning per creator (each with its
+  // own collaborator splits), paid out by creatorPayouts. Same saleId suffixes, so repeats stay safe.
+  const splitIds = meta.type === 'plajahplus' && meta.isMorph !== 'true' ? String(meta.creatorIds || '').split(',').filter(Boolean).slice(0, 5) : [];
+  if (splitIds.length > 1 && !meta.shareCents) {
+    const creatorTotal = plajahPlusBreakdown(grossCents, Number(meta.tier) || 1, plusCreatorCents(meta)).sellerCents;
+    const shares = splitEvenly(creatorTotal, splitIds.length);
+    const grossParts = splitEvenly(grossCents, splitIds.length);
+    let ok = true;
+    for (let i = 0; i < splitIds.length; i++) {
+      ok = (await recordCreatorSale({
+        ...sale, saleId: `${earningId}_c${i}`, grossCents: grossParts[i],
+        meta: { ...meta, creatorIds: '', boundCreatorId: splitIds[i], route: '', shareCents: String(shares[i]) },
+      })) && ok;
+    }
+    return ok;
+  }
+
   const isDirect = DESTINATION_CHARGE_TYPES.has(meta.type) || meta.route === 'direct';
   const earningCategory = CREATOR_PAYMENT_TYPES[meta.type];
   // Never fall back to meta.uid — that is the buyer, not the creator.
@@ -2275,7 +2299,9 @@ async function recordCreatorSale(sale: { saleId: string; meta: Record<string, st
   if (!earningCategory || !recipientUid || !grossCents) return true;
 
   // Plajah+ pays a fixed amount by tier. Other sales record what their checkout stamped (services/payments/directRoute).
-  const fees = meta.type === 'plajahplus' ? plajahPlusBreakdown(grossCents, Number(meta.tier) || 1)
+  // Plajah+ pays the plan's creator share (yearly = 10 months, via the catalog sku+interval); a split part pays its share.
+  const fees = meta.type === 'plajahplus'
+    ? plajahPlusBreakdown(grossCents, Number(meta.tier) || 1, meta.shareCents ? Number(meta.shareCents) : plusCreatorCents(meta))
     : feesFromMeta(meta) ?? saleBreakdown(grossCents, await sellerHasPlajahPlus(recipientUid));
   const { feePct: platformFeePct, platformFeeCents } = fees;
   const netCents         = grossCents - platformFeeCents - fees.processingCents;
@@ -3135,6 +3161,8 @@ async function startServer() {
     },
     cancelSubscription: async subId => { await getStripe().subscriptions.cancel(subId); },
     alert: async (id, data) => { await fsSet(`planStoreAlerts/${id}`, { ...data, createdAt: Date.now(), resolved: false }); },
+    orgExists: async orgId => !!(await firestoreGetDeep('organizations', orgId)),
+    endSubscription: async subId => { await getStripe().subscriptions.update(subId, { cancel_at_period_end: true }); },
     now: () => Date.now(),
   };
 
@@ -3220,6 +3248,7 @@ async function startServer() {
               status: 'active',
               isMorph: meta.isMorph === 'true',
               boundCreatorId: meta.boundCreatorId || '',
+              creatorIds: meta.creatorIds ? String(meta.creatorIds).split(',').filter(Boolean) : (meta.boundCreatorId ? [meta.boundCreatorId] : []),
               morphCreatorIds: meta.morphCreatorIds || '',
               morphMode: meta.morphMode || 'SPLIT',
               currentPeriodEnd: sub.current_period_end * 1000,
@@ -5836,10 +5865,21 @@ async function startServer() {
       const successUrl = `${trustedRequestOrigin(req)}/?subscription=success`;
       const cancelUrl  = `${trustedRequestOrigin(req)}/?subscription=cancelled`;
 
+      // Creator picks: several (up to the plan's maxCreators) split the creator share evenly; each share is recorded
+      // as that creator's earning and paid out by creatorPayouts (Stripe's transfer_data allows one destination only).
+      const picks = cleanCreatorPicks(req.body?.creatorIds ?? (boundCreatorId ? [boundCreatorId] : []), plan.maxCreators ?? 1, uid);
+      if (!isMorph && picks.length > 1) {
+        for (const c of picks) {
+          const route = await saleRouteFor(c, 'plajahplus');
+          if (route.ok === false) return res.status(400).json({ error: route.error });
+        }
+      }
+      const soleCreator = !isMorph && picks.length === 1 ? picks[0] : '';
+
       // Bound to one creator, their share goes straight to them. Unbound and Morph dues are Plajah's own revenue.
       let creatorRouting: Record<string, unknown> = {}, routeMeta: Record<string, string> = {};
-      if (!isMorph && boundCreatorId) {
-        const route = await saleRouteFor(String(boundCreatorId), 'plajahplus');
+      if (soleCreator) {
+        const route = await saleRouteFor(soleCreator, 'plajahplus');
         if (route.ok === false) return res.status(400).json({ error: route.error });
         const gross = price.unitAmount;
         const creatorCents = price.source === 'legacy' ? undefined : creatorCentsFor(sku, interval);
@@ -5855,7 +5895,9 @@ async function startServer() {
         sku,
         interval,
         isMorph: String(!!isMorph),
-        boundCreatorId: boundCreatorId ?? '',
+        boundCreatorId: isMorph ? (boundCreatorId ?? '') : (picks[0] ?? ''),
+        // Two or more: the share is split evenly across these (recordCreatorSale), on every payment and renewal.
+        creatorIds: !isMorph && picks.length > 1 ? picks.join(',') : '',
         morphCreatorIds: Array.isArray(morphCreatorIds) ? morphCreatorIds.join(',') : '',
         morphMode: morphMode ?? 'SPLIT',
       };
@@ -12100,17 +12142,38 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     });
   });
 
+  // Store alerts (charged-not-granted, duplicate refunds, disputes, deleted orgs): verified platform admins only.
+  app.use('/api/admin/store-alerts', authMiddleware, requireVerifiedAdmin, express.json({ limit: '8kb' }), createPlanAlertsRouter({
+    list: () => fsListDocs('planStoreAlerts', { maxDocs: 500 }),
+    get: path => fsGet(path),
+    patch: (path, data) => fsPatch(path, data),
+    now: () => Date.now(),
+  }));
+
   // ── Plajah store: plans, storage and downloads (routes/planStore.ts) ─────────────────────────────
   app.use('/api/store/plans', authMiddleware, express.json({ limit: '16kb' }), createPlanStoreRouter({
     stripe: () => getStripe(),
     priceId: key => priceForLookupKey(getStripe(), key),
     store: { get: path => fsGet(path), patch: (path, data) => fsPatch(path, data) },
+    // Owner rule (2026-11-30): only the org's owner or its finance team buys, sees and manages its store plans.
+    // Stricter than assertOrgFinanceAccess on purpose — no IT admins, senior pastors or Plajah staff.
     canBillOrg: async (uid, orgId) => {
-      const gate: any = await assertOrgFinanceAccess(uid, orgId).catch(() => ({ error: 'Could not check access.', status: 503 }));
-      return gate && 'error' in gate ? { ok: false, status: gate.status || 403, error: gate.error } : { ok: true, name: String(gate.org?.name || '') };
+      const org = await orgWithFinance(orgId).catch(() => undefined);
+      if (org === undefined) return { ok: false, status: 503, error: 'Could not check access.' };
+      if (!org) return { ok: false, status: 404, error: 'Organization not found' };
+      const has = (k: string) => Array.isArray(org[k]) && org[k].includes(uid);
+      return org.creatorId === uid || has('financeUids') || has('accountingUids')
+        ? { ok: true, name: String(org.name || '') }
+        : { ok: false, status: 403, error: 'Only the organization’s owner or finance team can manage its plans.' };
     },
     plusRows: uid => plusRows(uid),
     portalConfiguration: process.env.STRIPE_PORTAL_CONFIG_STORE || undefined,
+    endSubscription: async subId => { await getStripe().subscriptions.update(subId, { cancel_at_period_end: true }); },
+    endEntityPlus: async orgId => {
+      const rows = (await plusRows(orgId)).filter(r => LIVE_PLUS.includes(String(r.status)) && !r.cancelAtPeriodEnd && String(r.stripeSubscriptionId || '').startsWith('sub_'));
+      for (const r of rows) await getStripe().subscriptions.update(String(r.stripeSubscriptionId), { cancel_at_period_end: true });
+      return rows.length;
+    },
     createCustomer: async ({ name, email, metadata }) => (await getStripe().customers.create({ ...(name ? { name } : {}), ...(email ? { email } : {}), metadata })).id,
     origin: req => trustedRequestOrigin(req),
     now: () => Date.now(),

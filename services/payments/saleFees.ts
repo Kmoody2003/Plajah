@@ -40,6 +40,23 @@ export function plajahPlusBreakdown(grossCents: number, tier: number, creatorCen
   return { feePct: gross ? Math.round(platformFeeCents / gross * 100) : 0, platformFeeCents, processingCents: 0, sellerCents, applicationFeeCents: platformFeeCents };
 }
 
+/**
+ * A Plajah+ creator share split evenly across the creators a member picked (Glow 2, Nova/All Access 3, Studio Max 5).
+ * Whole cents; the first creators get the leftover cents, so the parts always add up to exactly `totalCents`.
+ */
+export function splitEvenly(totalCents: number, n: number): number[] {
+  const total = Math.max(0, Math.round(totalCents)), k = Math.max(1, Math.floor(n));
+  const each = Math.floor(total / k), extra = total - each * k;
+  return Array.from({ length: k }, (_, i) => each + (i < extra ? 1 : 0));
+}
+
+/** Clean a member's creator picks: unique, non-empty uids, never themselves, at most `max`. */
+export function cleanCreatorPicks(raw: unknown, max: number, selfUid?: string): string[] {
+  const list = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : [])
+    .map(x => String(x || '').trim()).filter(x => /^[A-Za-z0-9_-]{6,128}$/.test(x) && x !== selfUid);
+  return [...new Set(list)].slice(0, Math.max(0, Math.floor(max)));
+}
+
 export interface SplitRecipient { creatorUid?: unknown; displayName?: unknown; percentage?: unknown }
 export interface SplitShare { creatorUid: string; displayName: string; percentage: number; amountCents: number }
 

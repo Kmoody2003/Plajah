@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import { applySubscription, planCheckout, targetsFor, addTopup, hasLiveKind, entryOf, liveEntries, TB } from '../services/payments/planGrants';
-import { createPlanStoreRouter, onPlanCatalogCheckout, onPlanCatalogSubscription, onPlanCatalogRefund, makeCasUpdate, type PlanStoreDeps } from '../routes/planStore';
+import { createPlanStoreRouter, createPlanAlertsRouter, onPlanCatalogCheckout, onPlanCatalogSubscription, onPlanCatalogRefund, makeCasUpdate, type PlanStoreDeps } from '../routes/planStore';
 import { planBaseBytes } from '../services/drive/allocation';
 import { storeSections, creditsInOutputs, cardFor } from '../services/payments/planStoreCopy';
 import { catalogItem, catalogPrice } from '../services/payments/planCatalog';
@@ -352,10 +352,87 @@ test('hardening: Content HQ counts plan storage (org 1 TB + locations, Film 5 TB
   assert.equal(planBaseBytes('nope'), 0);
 });
 
-test('hardening: copy never promises multi-creator splits or crew sharing, and states Film price conditions', () => {
+test('hardening: copy states splits as built, never crew sharing, and states Film price conditions', () => {
   const lines = storeSections().flatMap(s => [s.blurb, ...s.cards.flatMap(c => [c.tagline, ...c.includes, c.notice || ''])]).join(' | ');
-  assert.doesNotMatch(lines, /up to \d+ creators/i);
+  assert.match(cardFor(catalogItem('studio_max')!).includes[0], /split evenly across up to 5/);
+  assert.match(cardFor(catalogItem('spark')!).includes[0], /the creator you pick$/);
   assert.doesNotMatch(lines, /Unlimited people/i);
   assert.match(cardFor(catalogItem('film_plajah')!).includes.join(' '), /released on Plajah within 12 months of wrap/);
   assert.match(cardFor(catalogItem('film_fabula')!).includes.join(' '), /edited in Fabula/);
+});
+
+// ── Open items (2026-11-30): deleted orgs, billing access, admin alerts ───────────────────────────
+
+test('open items: deleting an org ends its store plans and Plajah+ at period end', async () => {
+  const store = memStore();
+  store.docs.set('orgDrive/org_ok', applySubscription('orgDrive', null, 'sub_o', entryOf(sub('sub_o', 'active', [['org', 1]]), 1)));
+  store.docs.set('academiaDistricts/org_ok', null as any);
+  const ended: string[] = [];
+  await withRouter({ store, endSubscription: async id => { ended.push(id); }, endEntityPlus: async () => 1 }, async call => {
+    const r = await call('/close-org', { orgId: 'org_ok' });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ended, 2);
+    assert.equal((await call('/close-org', { orgId: 'org_no' })).status, 403, 'only the owner or finance team');
+  });
+  assert.deepEqual(ended, ['sub_o']);
+  await withRouter({ store }, async call => {
+    assert.equal((await call('/close-org', { orgId: 'org_ok' })).status, 503, 'without a way to stop billing, refuse (so nothing is deleted)');
+  });
+});
+
+test('open items: a plan renewing for a deleted org is set to end, with an alert', async () => {
+  const store = memStore();
+  const s = sub('sub_x', 'active', [['org', 1]], { type: 'plan_catalog', orgId: 'org_gone', uid: 'uid_1' });
+  const ended: string[] = [], alerts: string[] = [];
+  const deps = { store, retrieveSubscription: async () => s, orgExists: async () => false, endSubscription: async (id: string) => { ended.push(id); }, alert: async (id: string) => { alerts.push(id); }, now: () => 1 };
+  await onPlanCatalogSubscription(s, deps);
+  assert.deepEqual(ended, ['sub_x']);
+  assert.deepEqual(alerts, ['orphan_sub_x']);
+  ended.length = 0;
+  await onPlanCatalogSubscription(s, { ...deps, orgExists: async () => true });
+  assert.deepEqual(ended, [], 'a living org is never touched');
+});
+
+test('open items: admin alerts list open first and can be resolved', async () => {
+  const docs = new Map<string, any>([
+    ['planStoreAlerts/a_old', { kind: 'duplicate_plan', createdAt: 1, resolved: true }],
+    ['planStoreAlerts/a_new', { kind: 'topup_amount_mismatch', createdAt: 3 }],
+    ['planStoreAlerts/a_mid', { kind: 'disputed_plan_cancelled', createdAt: 2 }],
+  ]);
+  const app = express();
+  app.use(express.json());
+  app.use((req: any, _res, next) => { req.uid = 'admin_1'; next(); });
+  app.use('/a', createPlanAlertsRouter({
+    list: async () => [...docs.entries()].map(([k, v]) => ({ id: k.split('/')[1], data: v })),
+    get: async p => docs.get(p) ?? null,
+    patch: async (p, d) => { docs.set(p, { ...docs.get(p), ...d }); return true; },
+    now: () => 9,
+  }));
+  const server = app.listen(0);
+  try {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/a`;
+    const list = await (await fetch(base)).json();
+    assert.deepEqual(list.alerts.map((a: any) => a.id), ['a_new', 'a_mid', 'a_old']);
+    const r = await fetch(`${base}/a_new/resolve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note: 'refunded' }) });
+    assert.equal(r.status, 200);
+    assert.equal(docs.get('planStoreAlerts/a_new').resolved, true);
+    assert.equal(docs.get('planStoreAlerts/a_new').resolvedBy, 'admin_1');
+    assert.equal((await fetch(`${base}/nope_x/resolve`, { method: 'POST' })).status, 404);
+  } finally { server.close(); }
+});
+
+// ── Creator splits (Plajah+ share across several creators) ───────────────────────────────────────
+test('splits: the creator share divides evenly to the cent and adds up exactly', async () => {
+  const { splitEvenly, cleanCreatorPicks, plajahPlusBreakdown } = await import('../services/payments/saleFees');
+  assert.deepEqual(splitEvenly(599, 2), [300, 299]);
+  assert.deepEqual(splitEvenly(999, 3), [333, 333, 333]);
+  assert.deepEqual(splitEvenly(2000, 5), [400, 400, 400, 400, 400]);
+  assert.deepEqual(splitEvenly(9990, 3), [3330, 3330, 3330], 'yearly Nova: 10 months of support');
+  for (const [t, n] of [[599, 2], [1001, 3], [7, 5]] as const) assert.equal(splitEvenly(t, n).reduce((a, b) => a + b, 0), t);
+  // Each creator part: Plajah keeps gross part − share; together the parts equal the single-creator breakdown.
+  const parts = splitEvenly(1599, 3).map((g, i) => plajahPlusBreakdown(g, 3, splitEvenly(999, 3)[i]));
+  assert.equal(parts.reduce((t, p) => t + p.sellerCents, 0), 999);
+  assert.equal(parts.reduce((t, p) => t + p.platformFeeCents, 0), 1599 - 999);
+  assert.deepEqual(cleanCreatorPicks(['creatorA1', 'creatorA1', 'me_uid_1', 'bad id', 'creatorB2', 'creatorC3'], 2, 'me_uid_1'), ['creatorA1', 'creatorB2']);
+  assert.deepEqual(cleanCreatorPicks('creatorA1,creatorB2', 1), ['creatorA1']);
 });
