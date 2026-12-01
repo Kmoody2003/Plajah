@@ -1,5 +1,5 @@
 /**
- * CreatorHub — the flagship "Creator Hub" landing (view id `CREATOR`).
+ * CreatorHub — the flagship "Plajah Create" hub landing (formerly "Creator Hub") (view id `CREATOR`).
  *
  * A blend of two directions: "The Marquee" (a cinematic triad-gradient hero +
  * per-studio feature panels) and "The Console" (an honest stat strip + a
@@ -693,7 +693,7 @@ export default function CreatorHub({
             transition={{ duration: 0.5, ease: EASE }}
             className="pj-eyebrow mb-4 !text-white/70"
           >
-            Creator Hub
+            Plajah Create
           </motion.p>
 
           {/* Greeting line — first-name when signed in, invite when guest */}
