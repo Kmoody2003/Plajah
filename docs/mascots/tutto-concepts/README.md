@@ -14,3 +14,16 @@ and stylus. Default expression is a soft, happy smile. No nickname.
 
 The procedural rig in `services/anima/plajahMascots.ts` is a placeholder that does not match this
 design and is hidden from the Anima picker until it is redrawn.
+
+## 3D model
+
+`public/models/mascots/v2/tutto.glb`, next to `chora.glb` and `reello.glb`.
+
+- Built in Magnific with Tripo H3.1 (detailed texture) from four straight views
+  (`tutto-3d-source-views.jpg`: front, right, back, left) generated from concept 4.
+- Optimised to match the other mascots: about 32k triangles, a 2048 px JPEG base-colour texture and
+  Draco compression (0.66 MB, down from 57 MB). Scaled to 1.175 units tall with its feet on y = 0,
+  centred, and facing +Z like `chora.glb`.
+- Checks: `tutto-3d-four-sides.png` (back, sides, front) and `tutto-3d-vs-chora.png`.
+- Not yet rigged: unlike Chora and Reello it has no skeleton or animation clips. It is a static,
+  seated pose, so it needs rigging before it can dance or emote.
