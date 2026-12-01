@@ -7,8 +7,8 @@ import { isPilotChannel, type PlajahPromo } from '../../services/promos/platform
  * PromoBillboard — one Plajah promo spot in the left ad panel.
  *
  * The spot is scaled to FIT the panel (nothing cropped); a blurred, darkened copy of the same video
- * fills the rest of the background. It plays muted and unmutes while the pointer is over it (a tap
- * toggles sound on touch screens). When the spot sells a pilot channel it offers Tune in now / Add to
+ * fills the rest of the background. It always plays muted; sound comes on only when the viewer taps
+ * the speaker (or the video) and goes off again with another tap. When the spot sells a pilot channel it offers Tune in now / Add to
  * watchlist for it.
  */
 
@@ -25,8 +25,7 @@ const PromoBillboard: React.FC<Props> = ({ promo, onTune, dotCount = 0, dotIdx =
   const [saved, setSaved] = useState(false);
   const ch = promo.channel && isPilotChannel({ plajahId: promo.channel.plajahId, name: promo.channel.name }) ? promo.channel : null;
 
-  // Sound follows the pointer. A browser may refuse to unmute before the viewer has interacted with
-  // the page; then the speaker stays crossed out and a click (below) tries again.
+  // Muted until the viewer asks for sound. If the browser still refuses, the speaker stays crossed out.
   useEffect(() => {
     const v = fg.current;
     if (!v) return;
@@ -37,8 +36,6 @@ const PromoBillboard: React.FC<Props> = ({ promo, onTune, dotCount = 0, dotIdx =
   return (
     <div
       className="absolute inset-0 overflow-hidden bg-black"
-      onMouseEnter={() => setSound(true)}
-      onMouseLeave={() => setSound(false)}
     >
       {/* blanking fill: the same spot, blown up, blurred and dimmed */}
       <video src={promo.url} autoPlay muted loop playsInline aria-hidden
@@ -51,9 +48,13 @@ const PromoBillboard: React.FC<Props> = ({ promo, onTune, dotCount = 0, dotIdx =
       <div className="absolute top-3 left-3 flex items-center gap-2 pointer-events-none">
         <span className="px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-[8px] font-black uppercase tracking-widest text-white/70 border border-white/15">Plajah</span>
       </div>
-      <div className="absolute top-3 right-3 w-7 h-7 rounded-full bg-black/55 backdrop-blur-sm grid place-items-center text-white/80 pointer-events-none" title={sound ? 'Sound on' : 'Hover for sound'}>
-        {sound ? <Volume2 size={14} /> : <VolumeX size={14} />}
-      </div>
+      <button
+        type="button" onClick={() => setSound(s => !s)} aria-pressed={sound}
+        aria-label={sound ? 'Mute' : 'Turn sound on'} title={sound ? 'Mute' : 'Tap for sound'}
+        className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/55 backdrop-blur-sm border border-white/15 grid place-items-center text-white/85 hover:bg-black/75 transition-colors"
+      >
+        {sound ? <Volume2 size={15} /> : <VolumeX size={15} />}
+      </button>
 
       {ch && (
         <div className="absolute inset-x-0 bottom-0 pt-10 pb-8 px-3 bg-gradient-to-t from-black/90 via-black/60 to-transparent">

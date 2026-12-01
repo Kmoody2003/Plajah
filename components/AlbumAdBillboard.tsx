@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { Volume2, Music2, Disc3 } from 'lucide-react';
+import { Volume2, VolumeX, Music2, Disc3 } from 'lucide-react';
 import { Album, UserProfile } from '../types';
 import { thumb, onThumbError, THUMB } from '../src/lib/imageThumb';
 
@@ -97,9 +97,20 @@ const AlbumAdBillboard: React.FC<AlbumAdBillboardProps> = ({
   return (
     <div
       className="relative w-full h-full overflow-hidden group"
-      onMouseEnter={startPreview}
-      onMouseLeave={stopPreview}
     >
+      {/* Sound starts only when the viewer taps the speaker — never on hover or by itself. */}
+      {playableTracks.length > 0 && (
+        <button
+          type="button"
+          onClick={() => (isPreviewing ? stopPreview() : startPreview())}
+          aria-pressed={isPreviewing}
+          aria-label={isPreviewing ? 'Mute preview' : 'Play preview with sound'}
+          title={isPreviewing ? 'Mute' : 'Tap for sound'}
+          className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-black/55 backdrop-blur-sm border border-white/15 grid place-items-center text-white/85 hover:bg-black/75 transition-colors"
+        >
+          {isPreviewing ? <Volume2 size={15} /> : <VolumeX size={15} />}
+        </button>
+      )}
       {/* Full-bleed blurred album art background */}
       {album.coverImage ? (
         <img
@@ -153,22 +164,14 @@ const AlbumAdBillboard: React.FC<AlbumAdBillboardProps> = ({
             </div>
           )}
 
-          {/* Speaker icon — appears on hover or while previewing */}
-          <div className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${isPreviewing ? 'bg-black/30' : 'bg-black/0 group-hover/thumb:bg-black/45'}`}>
-            <Volume2
-              size={36}
-              className={`text-white drop-shadow-[0_0_12px_rgba(255,140,0,0.8)] transition-all duration-300 ${isPreviewing ? 'opacity-100 scale-110' : 'opacity-0 group-hover/thumb:opacity-100 scale-90 group-hover/thumb:scale-100'}`}
-            />
-          </div>
-
-          {/* "Hover to Preview" / active track tag */}
-          <div className={`absolute bottom-0 left-0 right-0 flex justify-center pb-2.5 transition-opacity duration-300 ${isPreviewing || false ? 'opacity-100' : 'opacity-0 group-hover/thumb:opacity-100'}`}>
-            <span className={`px-2.5 py-1 rounded-full text-[7px] font-black uppercase tracking-[0.2em] text-white backdrop-blur-sm ${isPreviewing ? 'bg-small-orange/90' : 'bg-black/70'}`}>
-              {isPreviewing
-                ? `${activeTrackIdx + 1} / ${playableTracks.length} playing`
-                : 'Hover to Preview'}
-            </span>
-          </div>
+          {/* Active track tag — only while the viewer has the preview playing */}
+          {isPreviewing && (
+            <div className="absolute bottom-0 left-0 right-0 flex justify-center pb-2.5">
+              <span className="px-2.5 py-1 rounded-full text-[7px] font-black uppercase tracking-[0.2em] text-white backdrop-blur-sm bg-small-orange/90">
+                {`${activeTrackIdx + 1} / ${playableTracks.length} playing`}
+              </span>
+            </div>
+          )}
         </button>
 
         </div>
