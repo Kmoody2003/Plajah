@@ -17,14 +17,15 @@ import { isFeedLive } from '../../services/liveFeedLiveness';
 import { thumb as thumbUrl, onThumbError, THUMB } from '../../src/lib/imageThumb';
 import { isShortForm } from '../../services/reello/shortForm';
 import { UserAvatar } from '../avatar/UserAvatar';
+import { hostedThumbUrl, hostedAnimatedUrl } from '../../services/video/playback';
 
 const DAY = 24 * 60 * 60 * 1000;
 
 const muxId = (v?: any): string | undefined => v?.muxPlaybackId || undefined;
 const posterOf = (v: any, w = 640): string => {
   if (!v) return '';
-  const id = muxId(v);
-  if (id) return `https://image.mux.com/${id}/thumbnail.png?width=${w}&time=2`;
+  const hosted = hostedThumbUrl(v, `width=${w}&time=2`, null, 'png');
+  if (hosted) return hosted;
   return v.thumbnailUrl || v.coverImageUrl || v.coverImage || '';
 };
 // A Short by the one Reello rule (services/reello/shortForm): never a full-length landscape upload.
@@ -58,6 +59,7 @@ const LoopPreview: React.FC<{ video: any; width: number; vertical?: boolean; cla
   const directUrl: string | undefined = (vertical && video?.verticalVideoUrl) || (!id ? video?.url : undefined);
   const directIsFile = !!directUrl && !/\.m3u8(\?|$)/i.test(directUrl) && !directUrl.startsWith('livestream:');
   const poster = posterOf(video, Math.min(width, 640));
+  const animated = hostedAnimatedUrl(video, `width=${Math.min(width, 640)}&fps=12&start=1&end=9`);
 
   useEffect(() => {
     const v = vidRef.current;
@@ -68,9 +70,9 @@ const LoopPreview: React.FC<{ video: any; width: number; vertical?: boolean; cla
   return (
     <div ref={ref} className={`absolute inset-0 overflow-hidden bg-zinc-900 ${className}`}>
       {poster && <img src={thumbUrl(poster, THUMB.large) || poster} alt="" loading="lazy" decoding="async" onError={onThumbError(poster)} className="absolute inset-0 w-full h-full object-cover" />}
-      {onScreen && !still && id && !webpFailed && (
+      {onScreen && !still && animated && !webpFailed && (
         <img
-          src={`https://image.mux.com/${id}/animated.webp?width=${Math.min(width, 640)}&fps=12&start=1&end=9`}
+          src={animated}
           alt="" decoding="async" onError={() => setWebpFailed(true)}
           className="absolute inset-0 w-full h-full object-cover"
         />

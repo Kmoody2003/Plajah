@@ -1727,7 +1727,7 @@ export const postFieldsForAssetEmbed = async (
           title: d.title || assetEmbed.title || 'Reello Video',
           thumbnail: d.thumbnailUrl || d.coverImageUrl || assetEmbed.imageUrl,
           muxPlaybackId: pid,
-          url: pid ? `https://stream.mux.com/${pid}.m3u8` : (d.url || ''),
+          url: hostedStreamUrl({ ...d, muxPlaybackId: pid }),
         }];
       }
     } catch { /* keep the light reference card */ }
@@ -3073,6 +3073,7 @@ import {
   type DeepAction, type MediumAction, type BaseAction,
   type PostInteractions, type CreatorSignals,
 } from './feedScoreEngine';
+import { hostedStreamUrl, hostedThumbUrl } from './video/playback';
 
 type AnyAction = DeepAction | MediumAction | BaseAction;
 type ActionBucket = 'deep' | 'medium' | 'base';
@@ -8631,9 +8632,8 @@ export const addVideoToPlaylist = async (playlistId: string, video: Video | stri
     const patch: any = { videoIds: arrayUnion(videoId), updatedAt: Date.now() };
     // First video becomes the cover if none set yet.
     if (cur && (!cur.videoIds || cur.videoIds.length === 0) && !cur.thumbnailUrl && typeof video !== 'string') {
-      const thumb = (video as any).muxPlaybackId
-        ? `https://image.mux.com/${(video as any).muxPlaybackId}/thumbnail.png?width=640&height=360&time=5`
-        : video.thumbnailUrl || video.coverImageUrl || '';
+      const thumb = hostedThumbUrl(video as any, 'width=640&height=360&time=5', null, 'png')
+        || video.thumbnailUrl || video.coverImageUrl || '';
       if (thumb) patch.thumbnailUrl = thumb;
     }
     await updateDoc(ref, patch);
@@ -9487,7 +9487,7 @@ export const addReplayToFastChannel = async (uid: string, video: Partial<Video>)
       type: 'VIDEO',
       order: 0, // fixed below to the tail
       videoId: video.id,
-      videoUrl: (video as any).muxPlaybackId ? `https://stream.mux.com/${(video as any).muxPlaybackId}.m3u8` : (video.url || ''),
+      videoUrl: hostedStreamUrl(video as any),
       videoTitle: video.title || 'Live Replay',
       videoThumbnail: (video as any).thumbnailUrl || (video as any).coverImageUrl,
       videoDurationSeconds: durationSeconds,
@@ -9545,7 +9545,7 @@ export const addVideoToFastChannel = async (uid: string, video: Partial<Video>):
     await appendFastSlot(uid, {
       id: `v_${video.id}_${Date.now()}`, type: 'VIDEO', order: 0,
       videoId: video.id,
-      videoUrl: (video as any).muxPlaybackId ? `https://stream.mux.com/${(video as any).muxPlaybackId}.m3u8` : (video.url || ''),
+      videoUrl: hostedStreamUrl(video as any),
       videoTitle: video.title || 'Programme',
       videoThumbnail: (video as any).thumbnailUrl || (video as any).coverImageUrl,
       videoDurationSeconds: durationSeconds,
@@ -9719,7 +9719,7 @@ export const autoGenerateFastChannelSchedule = async (uid: string): Promise<Fast
       type: isPD ? 'PUBLIC_DOMAIN' : 'VIDEO',
       order,
       videoId: video.id,
-      videoUrl: (video as any).muxPlaybackId ? `https://stream.mux.com/${(video as any).muxPlaybackId}.m3u8` : video.url,
+      videoUrl: hostedStreamUrl(video as any) || video.url,
       videoTitle: video.title,
       videoThumbnail: video.thumbnailUrl || video.coverImageUrl,
       videoDurationSeconds: durationSec,

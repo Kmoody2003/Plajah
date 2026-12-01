@@ -71,6 +71,7 @@ import { HalloweenVaultChatAndFanRoom } from './taleo/HalloweenVaultChatAndFanRo
 import { MoonbreakerSoundtrackSection, HalloweenBookshelf } from './taleo/HalloweenSoundtrackAndBooks';
 import { HauntedCastleExhibition } from './taleo/HauntedCastleExhibition';
 import { RavencrestGameFrame } from './taleo/RavencrestGameFrame';
+import { hostedThumbUrl } from '../services/video/playback';
 
 interface MoviesTVViewProps {
   onBack: () => void;
@@ -2941,9 +2942,8 @@ const MoviesTVView: React.FC<MoviesTVViewProps> = ({ onBack, onSelectMovie, onNa
       identifier: v.id,
       title: v.title,
       genre: v.genre || '',
-      thumbnailUrl: (v as any).muxPlaybackId
-        ? `https://image.mux.com/${(v as any).muxPlaybackId}/thumbnail.png?width=400&height=600&time=5`
-        : (v as any).thumbnailUrl || (v as any).coverImageUrl || '',
+      thumbnailUrl: hostedThumbUrl(v as any, 'width=400&height=600&time=5', null, 'png')
+        || (v as any).thumbnailUrl || (v as any).coverImageUrl || '',
       coverImage: (v as any).coverImageUrl || (v as any).thumbnailUrl || '',
       description: (v as any).description || '',
       year: explicitYear,

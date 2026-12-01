@@ -12,7 +12,7 @@ import {
   webhookStatusState, DEFAULT_RESOLUTIONS, type BunnyStreamConfig,
 } from '../services/bunnyStream/core';
 import { tusUploadAuth, verifyWebhook, type BunnyVideo } from '../services/bunnyStream/server';
-import { resolvePlayback, bunnyDocFields } from '../services/video/playback';
+import { resolvePlayback, bunnyDocFields, hostedStreamUrl, hostedThumbUrl, hostedAnimatedUrl, bunnyStreamUrl } from '../services/video/playback';
 import { createBunnyStreamRouter, bunnyWebhookHandler, finishedDocPatch, type HostedVideoRecord } from '../routes/bunnyStream';
 import { isOnBunny, isBunnyUploadRef, bunnyGuidOfRef } from '../services/video/bunnyUpload';
 
@@ -231,4 +231,21 @@ test('webhook: bad signature 401; good one re-reads Bunny (never trusts the body
     const stranger = JSON.stringify({ VideoLibraryId: 123456, VideoGuid: '00000000-0000-0000-0000-000000000000', Status: 3 });
     assert.equal((await (await post(stranger, signed(stranger))).json()).ignored, 'unknown video');
   } finally { h.close(); }
+});
+
+test('hosted helpers: Bunny wins over Mux, Mux keeps the caller query, url/fallback last', () => {
+  const both = { bunnyVideoId: GUID, bunnyCdnHost: 'vz-test.b-cdn.net', muxPlaybackId: 'abcdefghij1234', url: 'https://x/old.mp4' };
+  assert.equal(hostedStreamUrl(both), bunnyHlsUrl('vz-test.b-cdn.net', GUID));
+  assert.equal(hostedThumbUrl(both, 'width=99'), bunnyThumbnailUrl('vz-test.b-cdn.net', GUID));
+  assert.match(hostedAnimatedUrl(both) || '', /preview\.webp$/);
+  const mux = { muxPlaybackId: 'abcdefghij1234', url: 'https://x/old.mp4' };
+  assert.equal(hostedStreamUrl(mux), 'https://stream.mux.com/abcdefghij1234.m3u8');
+  assert.equal(hostedThumbUrl(mux, 'width=99&time=2', null, 'png'), 'https://image.mux.com/abcdefghij1234/thumbnail.png?width=99&time=2');
+  assert.equal(hostedAnimatedUrl(mux, 'width=480'), 'https://image.mux.com/abcdefghij1234/animated.webp?width=480');
+  assert.equal(hostedStreamUrl({ url: 'https://x/a.mp4' }), 'https://x/a.mp4');
+  assert.equal(hostedStreamUrl(null), '');
+  assert.equal(bunnyStreamUrl(both), bunnyHlsUrl('vz-test.b-cdn.net', GUID));
+  assert.equal(bunnyStreamUrl(mux), '');
+  assert.equal(hostedThumbUrl({}, undefined, 'https://x/t.jpg'), 'https://x/t.jpg');
+  assert.equal(hostedThumbUrl({ bunnyVideoId: 'not-a-guid', bunnyCdnHost: 'h' }), undefined);
 });
