@@ -189,7 +189,7 @@ export class CoPilot {
     const app = (d: number, h: number) => ({ x: thr.x - s * d, y: runway.level + h, z: thr.z - c * d });
     this.path = [
       { ...app(2600, 160), v: 45 }, { ...app(1500, 70), v: 38 }, { ...app(300, 14), v: 32 }, { x: thr.x, y: runway.level + 1.2, z: thr.z, v: 28 },
-      { x: runway.x + s * (half - 180), y: runway.level + 1.1, z: runway.z + c * (half - 180), v: 6 }, { x: stand.x, y: runway.level + 1.1, z: stand.z, v: 0 },
+      { x: runway.x + s * (half - 180), y: runway.level + 1.1, z: runway.z + c * (half - 180), v: 14 }, { x: stand.x, y: runway.level + 1.1, z: stand.z, v: 7 },   // roll out and taxi at a brisk pace: the player waits for it
     ];
     this.speed = Math.max(30, startVel.length());
   }
@@ -200,9 +200,11 @@ export class CoPilot {
     const dx = t.x - p.x, dz = t.z - p.z, d = Math.hypot(dx, dz);
     const want = Math.atan2(dx, dz);
     let dh = want - heading; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
-    const rate = Math.max(-0.16, Math.min(0.16, dh * 0.8));
+    const turn = this.leg >= 4 ? 0.7 : 0.16;                                                   // nosewheel steering on the ground, a rate-one turn in the air
+    const rate = Math.max(-turn, Math.min(turn, dh * (this.leg >= 4 ? 2 : 0.8)));
     heading += rate * dt;
-    this.speed += (t.v - this.speed) * Math.min(1, dt * (this.leg >= 4 ? 0.6 : 0.25));
+    const vWant = this.leg >= 5 ? Math.min(t.v, 1 + d * 0.35) : t.v;                          // ease up to the stand
+    this.speed += (vWant - this.speed) * Math.min(1, dt * (this.leg >= 4 ? 0.6 : 0.25));
     const step = Math.max(0.5, this.speed) * dt;
     const along = Math.cos(dh) > 0 ? step : step * 0.3;
     p.x += Math.sin(heading) * along; p.z += Math.cos(heading) * along;

@@ -5313,7 +5313,7 @@ function buildFurniture(): void {
     surfGrid = null;
     airReady();
   }
-  (window as unknown as { apexWorld?: unknown }).apexWorld = { venues, wild, air, walker, satnav: () => satnavUi, openSatnav, startDrive };   // review hooks (scripts/apex-venue-shots.mjs)
+  (window as unknown as { apexWorld?: unknown }).apexWorld = { venues, wild, air, walker, satnav: () => satnavUi, openSatnav, startDrive, sim: () => simLayer };   // review hooks (scripts/apex-venue-shots.mjs)
 
   // countryside set pieces for the reference shots: creek, covered bridge, paved and dirt lanes, barn
   {
@@ -6574,6 +6574,7 @@ function venueWallHit(s: DriveState): boolean {
 const walker = new Walker();
 scene.add(walker.mesh);
 let pendingWalk = false, walkerJumpHeld = false;
+const otherCam = new THREE.Vector3(); let otherCamMode: 'foot' | 'air' | null = null;       // the on-foot / in-flight camera position (see the camera)
 function toggleWalker(): void {
   if (!driving) return;
   if (air?.flying) {                                                                    // climb out of the aircraft (stopped on the ground)
@@ -6612,7 +6613,7 @@ function stepWalker(dt: number): void {
     run: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake, jump: jump && !walkerJumpHeld,
   }, { ground: groundH, water: walkerWater, wall: venues ? (x, y, z) => venues!.wallHit(x, y, z) : undefined });
   walkerJumpHeld = jump;
-  if (insideBuilding(walker.pos.x, walker.pos.z, 0.3)) { walker.pos.x = px; walker.pos.z = pz; }
+  if (insideBuilding(walker.pos.x, walker.pos.z, 0.3) && !insideBuilding(px, pz, 0.3)) { walker.pos.x = px; walker.pos.z = pz; }   // walls stop you walking in; stepping out of a footprint is always allowed
   const d = Math.round(walker.pos.distanceTo(driving.car.position));
   msg.textContent = `ON FOOT · W walk · Shift run · Space jump · A/D turn · F ${d < 5 ? 'get in' : `back in (vehicle ${d} m)`}${walker.wade > 0.2 ? ' · wading' : ''}`;
 }
@@ -6620,7 +6621,7 @@ function airReady(): void {
   if (!air) return;
   addMenuCard('AIRFIELD', air.spec.name, 'Prop planes · helicopter · skydiving · fly the whole map', '#7fd1ff', () => {
     const a = air?.apron(); if (!a) return;
-    hideBrief(); freeSpawn = { p: [a.x, a.z], q: a.q }; nextVehicle = 'car'; pendingWalk = true; startDrive('free');
+    hideBrief(); freeSpawn = { p: [a.x, a.z], q: a.q }; nextVehicle = 'car'; startDrive('free'); pendingWalk = true;   // after startDrive: its teardown clears the flag
     showBanner('WALK TO A PLANE OR THE HELICOPTER AND PRESS F', '', 3200);
   });
 }
@@ -6725,8 +6726,8 @@ function openTrailsBrief(): void {
       hideBrief();
       freeSpawn = { p: t.start, q: t.ahead };
       nextVehicle = t.kind === 'moto' ? 'moto' : 'car';
-      pendingWalk = t.kind === 'hike' || t.kind === 'boardwalk';
       startDrive('free');
+      pendingWalk = t.kind === 'hike' || t.kind === 'boardwalk';                     // after startDrive: its teardown clears the flag
     };
   });
   (document.getElementById('briefBack') as HTMLElement).onclick = () => preset('overview');
@@ -7892,8 +7893,12 @@ function stepDrive(dt: number): void {
     const fovWant = FOV[view - 2] + 6 * Math.min(1, Math.abs(ps.speedMps) / 70);
     if (Math.abs(camera.fov - fovWant) > 0.05) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
   }
-  if (walker.active) { const at = walker.camera(dt, s.camPos, groundH, camYawOff, camPitchOff); camera.position.copy(s.camPos); camera.lookAt(at); }   // over the walker's shoulder
-  else if (air && (air.flying || air.diving)) { const at = air.camera(dt, s.camPos, groundH, camYawOff, camPitchOff); if (at) { camera.position.copy(s.camPos); camera.lookAt(at); } }   // behind the aircraft or the skydiver
+  // on foot and in the air the camera keeps its own position: s.camPos is pulled back behind the parked vehicle by the chase camera above every frame,
+  // and sharing it left the view stuck at the vehicle while the player walked or flew off
+  const footOrAir = walker.active ? 'foot' : air && (air.flying || air.diving) ? 'air' : null;
+  if (footOrAir !== otherCamMode) { otherCam.copy(camera.position); otherCamMode = footOrAir; }
+  if (footOrAir === 'foot') { const at = walker.camera(dt, otherCam, groundH, camYawOff, camPitchOff); camera.position.copy(otherCam); camera.lookAt(at); }   // over the walker's shoulder
+  else if (footOrAir === 'air') { const at = air!.camera(dt, otherCam, groundH, camYawOff, camPitchOff); if (at) { camera.position.copy(otherCam); camera.lookAt(at); } }   // behind the aircraft or the skydiver
   // Keep downtown lap tracker synced on ironport_grand_circuit, and build rich live POS + LAP/PROGRESS + TIMER HUD on EVERY race!
   if (s.circuitId === 'ironport_grand_circuit') lapStep(s.pos.x, s.pos.z, performance.now() / 1000);
   let lapTxt = '';
@@ -7929,7 +7934,10 @@ function stepDrive(dt: number): void {
       opponents.push({ x: r.pos.x, z: r.pos.z, isLeader: true });
     }
   }
-  racingHud.update(dt, { speed: ps.forwardSpeed, rpm: ps.rpm, redline: SOV_SPEC.engine.redlineRpm, gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear, gears: SOV_SPEC.gearRatios.length, shift: ps.shiftTimer > 0, x: ps.pos.x, z: ps.pos.z, yaw: ps.yaw, throttle: locked ? rawGas : input.throttle, brake: input.brake, rain: wx.cur.rain, wetness: roadWater.wetness, hydro, drift: ps.isDrifting, collision: s.hit > 0, assist: assistBrakeShown > 0.25, lapHtml: lapTxt, mode: VIEW_NAMES[s.camView], touch: driveInput.touchMode, opponents });
+  // on foot or flying: the minimap follows the player, not the parked vehicle, and the car's speedometer is put away (the flight line shows in the status bar)
+  const hudF = walker.active ? { pos: walker.pos, yaw: walker.yaw } : air?.focus() ?? null;
+  racingHud.setInstruments(!hudF);
+  racingHud.update(dt, { speed: ps.forwardSpeed, rpm: ps.rpm, redline: SOV_SPEC.engine.redlineRpm, gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear, gears: SOV_SPEC.gearRatios.length, shift: ps.shiftTimer > 0, x: hudF ? hudF.pos.x : ps.pos.x, z: hudF ? hudF.pos.z : ps.pos.z, yaw: hudF ? hudF.yaw : ps.yaw, throttle: locked ? rawGas : input.throttle, brake: input.brake, rain: wx.cur.rain, wetness: roadWater.wetness, hydro, drift: ps.isDrifting, collision: s.hit > 0, assist: assistBrakeShown > 0.25, lapHtml: lapTxt, mode: VIEW_NAMES[s.camView], touch: driveInput.touchMode, opponents });
 }
 addEventListener('keydown', (e) => {
   if (e.code === 'KeyK' && driving && !replay.active) { e.preventDefault(); photo.toggle(); return; }

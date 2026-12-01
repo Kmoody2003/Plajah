@@ -95,6 +95,11 @@ export class RacingHud {
     this.root.querySelector('.race-location')!.textContent = name;
     this.time = 0;
   }
+  /** the speedometer cluster: hidden while the player is on foot or flying */
+  setInstruments(on: boolean): void {
+    const el = this.root.querySelector<HTMLElement>('.race-instruments');
+    if (el && (el.style.display === 'none') === on) el.style.display = on ? '' : 'none';
+  }
   update(dt: number, data: HudTelemetry): void {
     this.sampleFrames++;
     const now = performance.now();

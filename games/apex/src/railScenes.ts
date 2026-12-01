@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { RailLine, RailNetwork, Train, TrainSim } from './sim/rail';
 import { type RailProfile, profileModeAt } from './sim/railProfile';
 import { mergeByMaterial, mergeStaticScenery } from './carBatch';
+import { locomotive as libLocomotive, wagon as libWagon, type WagonKind } from './library/industrial';
 
 /**
  * Railways in the world: ballast and rails laid on the carved ground, bridges on piers, tunnel portals, level crossings with flashing lights and gates,
@@ -67,6 +68,47 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
     for (let i = 0; i < i1 - i0; i++) { const q = base + i * 2; a.idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
     a.v += (i1 - i0 + 1) * 2;
   };
+  /** a strip whose two edges stand at different heights (the ballast shoulders) */
+  const slope = (P: RailProfile, i0: number, i1: number, lat0: number, y0: number, lat1: number, y1: number, a: Acc, uvLen: number, trackLat = 0): void => {
+    const base = a.v; let dist = 0;
+    for (let i = i0; i <= i1; i++) {
+      const f = frame(P, i), p = P.pts[i];
+      if (i > i0) dist += Math.hypot(p[0] - P.pts[i - 1][0], p[1] - P.pts[i - 1][1]);
+      a.pos.push(p[0] + f.nx * (trackLat + lat0), P.y[i] + y0, p[1] + f.nz * (trackLat + lat0), p[0] + f.nx * (trackLat + lat1), P.y[i] + y1, p[1] + f.nz * (trackLat + lat1));
+      a.uv.push(0, dist / uvLen, 1, dist / uvLen);
+    }
+    for (let i = 0; i < i1 - i0; i++) { const q = base + i * 2; a.idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
+    a.v += (i1 - i0 + 1) * 2;
+  };
+  // timber sleepers: real boxes every 0.65 m, instanced in 300 m pieces and drawn within ~450 m of the camera (the ballast texture's painted sleepers
+  // carry the look further out)
+  const sleeperGeo = new THREE.BoxGeometry(2.6, 0.16, 0.24), sleeperMat = new THREE.MeshStandardMaterial({ color: 0x4d4034, roughness: 0.95 });
+  const sleeperCull: { m: THREE.InstancedMesh; cx: number; cz: number }[] = [];
+  const sleepers = (P: RailProfile, i0: number, i1: number, trackLat: number): void => {
+    const mats: THREE.Matrix4[] = [];
+    const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+    const flush = (): void => {
+      if (!mats.length) return;
+      const im = new THREE.InstancedMesh(sleeperGeo, sleeperMat, mats.length);
+      let cx = 0, cz = 0; const v = new THREE.Vector3();
+      mats.forEach((m, k) => { im.setMatrixAt(k, m); v.setFromMatrixPosition(m); cx += v.x; cz += v.z; });
+      im.receiveShadow = true; im.castShadow = false; im.frustumCulled = true; im.computeBoundingSphere();
+      group.add(im); sleeperCull.push({ m: im, cx: cx / mats.length, cz: cz / mats.length }); mats.length = 0;
+    };
+    let carry = 0;
+    for (let i = i0; i < i1; i++) {
+      const a = P.pts[i], b = P.pts[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 1e-3) continue;
+      const f = frame(P, i);
+      q.setFromAxisAngle(up, Math.atan2(f.tx, f.tz));
+      for (let t = carry; t < L; t += 0.65) {
+        const k = t / L, y = P.y[i] + (P.y[i + 1] - P.y[i]) * k;
+        mats.push(new THREE.Matrix4().compose(new THREE.Vector3(a[0] + (b[0] - a[0]) * k + f.nx * trackLat, y - 0.21, a[1] + (b[1] - a[1]) * k + f.nz * trackLat), q, one));
+        if (mats.length >= 460) flush();                                               // about 300 m a piece
+      }
+      carry = ((carry - L) % 0.65 + 0.65) % 0.65;
+    }
+    flush();
+  };
   const wall = (P: RailProfile, i0: number, i1: number, lat: number, yLo: number, yHi: number, a: Acc): void => {
     const base = a.v;
     for (let i = i0; i <= i1; i++) { const f = frame(P, i), p = P.pts[i]; a.pos.push(p[0] + f.nx * lat, P.y[i] + yLo, p[1] + f.nz * lat, p[0] + f.nx * lat, P.y[i] + yHi, p[1] + f.nz * lat); a.uv.push(0, i * 0.2, 1, i * 0.2); }
@@ -76,7 +118,12 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
 
   const pillars: { x: number; z: number; yaw: number; w: number; y0: number; y1: number }[] = [];
   const corridor = new Map<number, number[]>();
-  const addCorr = (x: number, z: number): void => { const k = Math.floor(x / 24) * 8192 + Math.floor(z / 24); let a = corridor.get(k); if (!a) { a = []; corridor.set(k, a); } a.push(x, z); };
+  // the corridor: each track segment (x0, z0, x1, z1, extra half-width) filed under every 24 m cell it passes, so near() measures to the line itself, not to
+  // sample points (points 8 m apart left grass growing on the ballast between them)
+  const addCorr = (x0: number, z0: number, x1: number, z1: number, extra: number): void => {
+    const L = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.ceil(L / 12)), seen = new Set<number>();
+    for (let s = 0; s <= n; s++) { const x = x0 + (x1 - x0) * s / n, z = z0 + (z1 - z0) * s / n, k = Math.floor(x / 24) * 8192 + Math.floor(z / 24); if (seen.has(k)) continue; seen.add(k); let a = corridor.get(k); if (!a) { a = []; corridor.set(k, a); } a.push(x0, z0, x1, z1, extra); }
+  };
   const portals: { P: RailProfile; i: number; dir: 1 | -1; double: boolean }[] = [];
 
   for (const line of net.lines) {
@@ -88,13 +135,20 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
       let j = i; while (j + 1 < n && P.mode[j + 1] !== 'tunnel') j++;
       if (j > i) {
         for (const lat of lats) {
-          strip(P, i, j, -2.6, 2.6, -0.2, A.ballast, 6, lat);
-          for (const s of [-0.7175, 0.7175]) strip(P, i, j, s - 0.07, s + 0.07, 0.03, A.steel, 6, lat);
+          // the ballast bed (reference: Locomotives_and_railway_asset_sheet, straight ballasted track): a flat top the sleepers sit in, shoulders sloping away
+          strip(P, i, j, -1.5, 1.5, -0.17, A.ballast, 6, lat);                         // 8 cm above the graded ground (-0.25): no fighting with the terrain
+          slope(P, i, j, -2.45, -0.62, -1.5, -0.17, A.ballast, 6, lat); slope(P, i, j, 1.5, -0.17, 2.45, -0.62, A.ballast, 6, lat);
+          sleepers(P, i, j, lat);
+          // the rails: a 74 mm head on a web, standing on the sleepers (rail top at +0.03, where the wheels ride)
+          for (const s of [-0.7175, 0.7175]) {
+            strip(P, i, j, s - 0.037, s + 0.037, 0.03, A.steel, 6, lat);
+            wall(P, i, j, lat + s - 0.037, -0.13, 0.03, A.steel); wall(P, i, j, lat + s + 0.037, -0.13, 0.03, A.steel);
+          }
         }
       }
       i = j;
     }
-    for (let i = 0; i < n; i += 2) if (P.mode[i] !== 'tunnel') addCorr(P.pts[i][0], P.pts[i][1]);
+    for (let i = 0; i + 1 < n; i++) if (P.mode[i] !== 'tunnel' || P.mode[i + 1] !== 'tunnel') addCorr(P.pts[i][0], P.pts[i][1], P.pts[i + 1][0], P.pts[i + 1][1], dbl ? sp / 2 : 0);
     // bridges and viaducts
     for (const b of P.bridges) {
       const w = (dbl ? sp + 5.4 : 5.6), a = Math.max(0, b.from), e = Math.min(n - 1, b.to);
@@ -135,7 +189,7 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
 
   // ---- level crossings ----
   const levels = net.crossings.filter((c) => c.level);
-  const plank = acc();
+  const plank = acc(), xRail = acc(), xGroove = acc();
   const postGeo = new THREE.BoxGeometry(0.2, 3.4, 0.2), armGeo = new THREE.BoxGeometry(1, 0.13, 0.13); armGeo.translate(0.5, 0, 0);
   const lampGeo = new THREE.SphereGeometry(0.22, 8, 6);
   const armTex = canvasTex(64, 8, (g) => { for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#f4f4f0' : '#d22'; g.fillRect(i * 8, 0, 8, 8); } });
@@ -146,13 +200,43 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
   const lv = levels.map((c) => {
     const line = net.lines[c.line], P = line.profile, y = P.y[Math.max(0, Math.min(P.pts.length - 1, Math.round(c.s / 10)))];
     const span = line.tracks === 2 ? line.trackSpacing + 3 : 2.6, rx = c.rx, rz = c.rz, rgx = -rz, rgz = rx, d = span + 3.4;
-    // the paving across the tracks
-    const hw = c.half, hl = span + 1.4, v = plank.v;
-    for (const [a, b] of [[-hl, -hw], [hl, -hw], [-hl, hw], [hl, hw]] as [number, number][]) { plank.pos.push(c.x + rx * a + rgx * b, y + 0.14, c.z + rz * a + rgz * b); plank.uv.push(0, 0); }
-    plank.idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); plank.v += 4;
+    // the crossing surface: concrete panels flush with the rail heads across the road's width (it used to be an asphalt-dark plank laid over the rails,
+    // so the crossing read as plain road); the rails and their flangeway grooves run over it, and it sits just above the road ribbon so it shows
+    const hw = c.half + 0.6, hl = span + 1.4, py = Math.max(y + 0.02, o.ground(c.x, c.z) + 0.14);
+    { const v = plank.v; for (const [a, b] of [[-hl, -hw], [hl, -hw], [-hl, hw], [hl, hw]] as [number, number][]) { plank.pos.push(c.x + rx * a + rgx * b, py, c.z + rz * a + rgz * b); plank.uv.push(a / 2, b / 2); } plank.idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); plank.v += 4; }
+    const lineDir = { x: rx, z: rz };                                                  // rails sit apart along the road and run across it (the rg direction)
+    const trackLats = line.tracks === 2 ? [-line.trackSpacing / 2, line.trackSpacing / 2] : [0];
+    for (const tl of trackLats) for (const sgn of [-1, 1]) {
+      const off = tl + sgn * 0.7175;
+      for (const [w0, w1, yy, acc2] of [[off - 0.037, off + 0.037, py + 0.012, xRail], [off - sgn * 0.037 - sgn * 0.075, off - sgn * 0.037, py + 0.006, xGroove]] as [number, number, number, Acc][]) {
+        const v = acc2.v, aa = Math.min(w0, w1), bb = Math.max(w0, w1);
+        for (const [u, b] of [[aa, -hw], [bb, -hw], [aa, hw], [bb, hw]] as [number, number][]) { acc2.pos.push(c.x + lineDir.x * u + rgx * b, yy, c.z + lineDir.z * u + rgz * b); acc2.uv.push(0, 0); }
+        acc2.idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); acc2.v += 4;
+      }
+    }
     return { c, y, rx, rz, rgx, rgz, d, hw, prog: 0, line };
   });
-  if (plank.pos.length) { const m = accMesh(plank, new THREE.MeshStandardMaterial({ color: 0x2a2a2c, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }), true); if (m) group.add(m); }
+  if (plank.pos.length) {
+    const panelTex = canvasTex(128, 128, (g) => { const r = rng(17); g.fillStyle = '#9a9790'; g.fillRect(0, 0, 128, 128); for (let i = 0; i < 1400; i++) { const v = 120 + r() * 50; g.fillStyle = `rgba(${v},${v},${v - 5},0.45)`; g.fillRect(r() * 128, r() * 128, 1 + r() * 2, 1 + r() * 2); } g.fillStyle = '#5f5d58'; g.fillRect(0, 0, 128, 2); g.fillRect(0, 0, 2, 128); }, [1, 1]);
+    const m = accMesh(plank, new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }), true); if (m) group.add(m);
+    const g2 = accMesh(xGroove, new THREE.MeshStandardMaterial({ color: 0x1c1c1e, roughness: 1, polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -7 }), false); if (g2) group.add(g2);
+    const r2 = accMesh(xRail, new THREE.MeshStandardMaterial({ color: 0xb4b7ba, metalness: 0.9, roughness: 0.25, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 }), false); if (r2) group.add(r2);
+  }
+  // crossbucks (RAILROAD CROSSING) on the gate posts, as on the reference sheet
+  if (lv.length) {
+    const boardTex = (word: string): THREE.CanvasTexture => canvasTex(256, 48, (g) => { g.fillStyle = '#f4f4f0'; g.fillRect(0, 0, 256, 48); g.strokeStyle = '#111'; g.lineWidth = 4; g.strokeRect(2, 2, 252, 44); g.fillStyle = '#111'; g.font = '800 30px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(word, 128, 26); });
+    const mats2 = [new THREE.MeshStandardMaterial({ map: boardTex('RAILROAD'), roughness: 0.6 }), new THREE.MeshStandardMaterial({ map: boardTex('CROSSING'), roughness: 0.6 })];
+    const board = new THREE.PlaneGeometry(1.25, 0.23);
+    for (const L of lv) for (const s of [0, 1]) {
+      const sign = s ? 1 : -1, px = L.c.x + L.rx * L.d * sign + L.rgx * (L.hw + 1.6) * -sign, pz = L.c.z + L.rz * L.d * sign + L.rgz * (L.hw + 1.6) * -sign;
+      const face = Math.atan2(L.rx * -sign, L.rz * -sign);                         // facing the traffic coming toward the tracks
+      // each board is two faces back to back, so the words read the right way round from both directions (a double-sided plane mirrors them)
+      for (const k of [0, 1]) for (const back of [0, 1]) {
+        const b = new THREE.Mesh(board, mats2[k]); b.position.set(px - Math.sin(face) * 0.01 * (back ? 1 : -1), L.y + 3.25, pz - Math.cos(face) * 0.01 * (back ? 1 : -1));
+        b.rotation.set(0, face + (back ? Math.PI : 0), (k ? Math.PI / 4 : -Math.PI / 4) * (back ? -1 : 1), 'YXZ'); b.castShadow = !back; group.add(b);
+      }
+    }
+  }
   const m4 = new THREE.Matrix4(), q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), tp = new THREE.Vector3(), sc = new THREE.Vector3(), colr = new THREE.Color();
   lv.forEach((L, i) => {
     // post for traffic moving +road direction stands before the tracks on its right; the other mirrors it
@@ -282,32 +366,25 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
         }
         mesh = o2;
       } else if (k === 0) {
-        const o2 = new THREE.Group();
-        addBogies(o2, L);
-        const m = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.55, L), frtLoco);
-        m.position.y = 2.82;
-        o2.add(m);
-        const hood = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.05, L * 0.45), frtLoco);
-        hood.position.set(0, 4.72, -L * 0.2);
-        o2.add(hood);
-        for (const sx of [-0.85, 0.85]) {
-          const hl = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.42, 0.18), locoLightMat);
-          hl.position.set(sx, 2.38, L / 2 + 0.1);
-          o2.add(hl);
-        }
+        // the freight locomotive and wagons from the asset library (built from the Locomotives_and_railway_asset_sheet reference: a yellow-and-navy
+        // six-axle diesel, coal hoppers, tankers, boxcars and container flats); the locomotive is its real 22 m, the wagons 16 m
+        const o2 = new THREE.Group(), loco = libLocomotive(t.id + 1);
+        o2.add(loco);
+        for (const sx of [-0.85, 0.85]) { const hl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.12), locoLightMat); hl.position.set(sx, 2.55, 11.25); o2.add(hl); }
         mesh = o2;
       } else {
-        const kind = r() < 0.3 ? 'tank' : r() < 0.5 ? 'flat' : 'box', o2 = new THREE.Group();
-        addBogies(o2, L);
-        if (kind === 'tank') { const c = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.42, L - 1, 8), tankMat); c.rotation.x = Math.PI / 2; c.position.y = 2.50; o2.add(c); }
-        else if (kind === 'flat') { const b = new THREE.Mesh(new THREE.BoxGeometry(3, 0.38, L), tankMat); b.position.y = 1.22; o2.add(b); for (let c = 0; c < 2; c++) { const ct = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.6, L / 2 - 0.5), containerMats[Math.floor(r() * 4)]); ct.position.set(0, 2.70, (c - 0.5) * (L / 2)); o2.add(ct); } }
-        else { const b = new THREE.Mesh(new THREE.BoxGeometry(3.0, 3.45, L), frtCols[Math.floor(r() * frtCols.length)]); b.position.y = 2.78; o2.add(b); }
+        const kinds: WagonKind[] = ['hopper', 'hopper', 'tanker', 'boxcar', 'flatcar'], o2 = new THREE.Group();
+        const w = libWagon(kinds[Math.floor(r() * kinds.length)], t.id * 13 + k);
+        w.scale.z = L / 16;
+        o2.add(w);
         mesh = o2;
       }
       mesh.traverse((c) => { if ((c as THREE.Mesh).isMesh) { c.castShadow = false; c.receiveShadow = true; } });
       // Collapse 10-14 bogie/wheel/body/headlight sub-meshes per train car into 2-4 merged draws!
       mergeByMaterial(mesh);
-      g.add(mesh); cars.push({ mesh, back: k * t.carLen + t.carLen / 2, len: t.carLen });
+      // freight: the locomotive is 22 m long, so the wagons start 6 m further back
+      const len = t.kind !== 'passenger' && k === 0 ? 22 : t.carLen, back = t.kind !== 'passenger' ? (k === 0 ? 11 : 22 + (k - 1) * t.carLen + t.carLen / 2) : k * t.carLen + t.carLen / 2;
+      g.add(mesh); cars.push({ mesh, back, len });
     }
     trainGroup.add(g);
     return { g, cars };
@@ -326,6 +403,8 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
     } else {
       for (let i = 0; i < stationCullList.length; i++) stationCullList[i].m.visible = true;
     }
+    // sleepers: within ~450 m of the driving camera, none on the map overview
+    for (let i = 0; i < sleeperCull.length; i++) { const sc2 = sleeperCull[i]; sc2.m.visible = !!cam && (sc2.cx - cam.x) ** 2 + (sc2.cz - cam.z) ** 2 < 450 * 450; }
     // trains
     if (o.sim) for (const t of o.sim.trains) {
       let rec = meshes.get(t.id); if (!rec) { rec = makeTrain(t); meshes.set(t.id, rec); }
@@ -378,10 +457,18 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
   };
 
   const near = (x: number, z: number, r: number): boolean => {
-    const cx = Math.floor(x / 24), cz = Math.floor(z / 24), r2 = r * r;
-    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const a = corridor.get((cx + i) * 8192 + cz + j); if (!a) continue; for (let k = 0; k < a.length; k += 2) { const dx = a[k] - x, dz = a[k + 1] - z; if (dx * dx + dz * dz < r2) return true; } }
+    const cx = Math.floor(x / 24), cz = Math.floor(z / 24);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const a = corridor.get((cx + i) * 8192 + cz + j); if (!a) continue;
+      for (let k = 0; k < a.length; k += 5) {
+        const ax = a[k], az = a[k + 1], dx = a[k + 2] - ax, dz = a[k + 3] - az, l2 = dx * dx + dz * dz || 1;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)), ex = ax + dx * t - x, ez = az + dz * t - z, rr = r + a[k + 4];
+        if (ex * ex + ez * ez < rr * rr) return true;
+      }
+    }
     return false;
   };
+
   const shots: RailScenes['shots'] = [...stationShots];
   for (const line of net.lines) { const P = line.profile; for (const b of P.bridges) { const i = Math.round((b.from + b.to) / 2), f = frame(P, i); shots.push({ name: line.name + ': bridge', cam: [P.pts[i][0] + f.nx * 45, P.g[i] + 12, P.pts[i][1] + f.nz * 45], at: [P.pts[i][0], P.y[i], P.pts[i][1]] }); } }
   return { group, update, near, shots };

@@ -253,12 +253,49 @@ export class SignalSystem {
     return s;
   }
 
+  /** railroad pre-emption: signalised junctions within 90 m of a level crossing, and the signal group whose road runs over the tracks there (-2: the
+   *  railway runs through the junction itself, so every approach crosses it) */
+  private rail = new Map<Junction, { g: number; cross: { closed: boolean }[] }>();
+  /** hand the level crossings to the controller (their `closed` flags are kept live by the train sim); call once after the rail network is laid out */
+  attachRailCrossings(cs: { x: number; z: number; rx: number; rz: number; closed: boolean; edge?: number; twin?: number }[]): number {
+    for (const j of this.junctions) {
+      if (j.control !== 'signal') continue;
+      const near = cs.filter((c) => Math.hypot(c.x - j.x, c.z - j.z) < 90);
+      if (!near.length) continue;
+      if (near.some((c) => Math.hypot(c.x - j.x, c.z - j.z) < 18)) { this.rail.set(j, { g: -2, cross: near }); continue; }
+      // the group whose approach is the crossing's road (by its edge), else the one running along it
+      let best = -1, bd = 0;
+      for (const a of j.approaches) {
+        if (a.group < 0) continue;
+        const onEdge = near.some((c) => c.edge === a.edge || c.twin === a.edge || (a.edge >= 0 && this.g.edges[a.edge]?.twin === c.edge));
+        const k = onEdge ? 2 : Math.max(...near.map((c) => Math.abs(a.dx * c.rx + a.dz * c.rz)));
+        if (k > bd) { bd = k; best = a.group; }
+      }
+      if (best >= 0 && bd > 0.6) this.rail.set(j, { g: best, cross: near });
+    }
+    return this.rail.size;
+  }
+  /** a train is coming: this junction's group over the tracks must not be green (-2: no group may be; -1 when no pre-emption is on) */
+  preempted(j: Junction): number { const r = this.rail.get(j); return r && r.cross.some((c) => c.closed) ? r.g : -1; }
+
   /** advance the signals; call once per sim step, after `observe` has seen the cars */
   step(dt: number): void {
     for (const j of this.junctions) {
       if (j.control !== 'signal') continue;
       j.t += dt;
       const p = j.phase;
+      // railroad pre-emption: while the crossing's gates are down the road over the tracks goes amber then red and stays red; the other road keeps (or
+      // gets) its green, so nobody is held on the tracks and the cross traffic is not stopped for nothing
+      const pg = this.preempted(j);
+      if (pg === -2) {                                                                    // the railway crosses the junction itself: everything to red
+        if (p === 0 || p === 3) { j.phase = p + 1; j.t = 0; continue; }
+        if (p === 2 || p === 5) continue;                                                 // hold all-red until the gates lift
+      } else if (pg >= 0) {
+        const myGreen = pg === 0 ? 0 : 3, otherGreen = pg === 0 ? 3 : 0, intoMine = pg === 0 ? 5 : 2;
+        if (p === myGreen) { j.phase = p + 1; j.t = 0; continue; }                       // to amber now
+        if (p === otherGreen) continue;                                                   // rest in the other green
+        if (p === intoMine) { if (j.t >= ALL_RED) { j.phase = otherGreen; j.t = 0; } continue; }   // never into the green over the tracks
+      }
       if (p === 0 || p === 3) {
         const g = p === 0 ? 0 : 1, o = 1 - g;
         // rest in green until the other group has a car waiting; after the minimum green, change when this group's flow gaps out, or at the maximum

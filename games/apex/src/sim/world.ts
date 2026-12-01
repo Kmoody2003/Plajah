@@ -77,6 +77,7 @@ export class SimWorld {
       add(c.edge, c.edgeS); if (c.twin >= 0) add(c.twin, c.twinS);
     }
     for (const a of this.crossByEdge.values()) a.sort((p, q) => p.s - q.s);
+    if (input.rail) this.signals.attachRailCrossings(input.rail.crossings.filter((c) => c.level));   // railroad pre-emption at junctions beside a level crossing
   }
 
   setFocus(x: number, z: number): void { this.focus = [x, z]; }

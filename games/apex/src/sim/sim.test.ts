@@ -335,3 +335,44 @@ test('world: traffic stops behind the player car instead of driving through it',
   assert.equal(through, 0, 'no car overlaps the player');
   assert.ok(queued > 50, 'cars queue behind it: ' + queued);
 });
+
+test('signals: railroad pre-emption holds the road over the tracks at red while the crossing is closed, and gives it back after', () => {
+  // an avenue east-west crossed by a collector north-south; the railway crosses the collector 40 m north of the junction
+  const g = buildRoadGraph([line('ave', 'avenue', [[0, 0], [2000, 0]]), line('col', 'collector', [[500, -500], [500, 500]])]);
+  const sig = new SignalSystem(g);
+  const crossing = { x: 500, z: 40, rx: 0, rz: 1, closed: false };                  // rx, rz: the road's direction at the crossing (the collector)
+  assert.equal(sig.attachRailCrossings([crossing]), 1);
+  const J = sig.junctions.find((j) => Math.hypot(j.x - 500, j.z) < 3)!;
+  const col = J.approaches.find((a) => a.group >= 0 && Math.abs(a.dz) > 0.9)!, ave = J.approaches.find((a) => a.group >= 0 && Math.abs(a.dx) > 0.9)!;
+  // the collector has its green when the train comes
+  J.phase = col.group === 0 ? 0 : 3; J.t = 20;
+  assert.equal(sig.lamp(J, col), 'G');
+  crossing.closed = true;
+  const seen = new Set<string>();
+  for (let t = 0; t < 30; t += 1 / 30) { sig.beginStep(); sig.step(1 / 30); seen.add(sig.lamp(J, col)); }
+  assert.ok(seen.has('Y'), 'amber first');
+  assert.equal(sig.lamp(J, col), 'R', 'red over the tracks');
+  assert.equal(sig.lamp(J, ave), 'G', 'the avenue runs meanwhile');
+  // demand on the collector does not bring its green back while the gates are down
+  for (let t = 0; t < 90; t += 1 / 30) { sig.beginStep(); J.demand[col.group] = true; sig.step(1 / 30); assert.notEqual(sig.lamp(J, col), 'G'); }
+  // the train has gone: normal service, the collector gets its green on demand
+  crossing.closed = false;
+  let back = false;
+  for (let t = 0; t < 90 && !back; t += 1 / 30) { sig.beginStep(); J.demand[col.group] = true; sig.step(1 / 30); back = sig.lamp(J, col) === 'G'; }
+  assert.ok(back, 'green again after the train');
+});
+
+test('signals: a railway through the junction itself turns every approach red while the gates are down', () => {
+  const g = buildRoadGraph([line('ave', 'avenue', [[0, 0], [2000, 0]]), line('col', 'collector', [[500, -500], [500, 500]])]);
+  const sig = new SignalSystem(g);
+  const crossing = { x: 503, z: 2, rx: 1, rz: 0, closed: false };
+  sig.attachRailCrossings([crossing]);
+  const J = sig.junctions.find((j) => Math.hypot(j.x - 500, j.z) < 3)!;
+  J.phase = 0; J.t = 20; crossing.closed = true;
+  for (let t = 0; t < 30; t += 1 / 30) { sig.beginStep(); J.demand[0] = J.demand[1] = true; sig.step(1 / 30); }
+  for (const a of J.approaches.filter((a) => a.group >= 0)) assert.equal(sig.lamp(J, a), 'R');
+  crossing.closed = false;
+  let green = false;
+  for (let t = 0; t < 30 && !green; t += 1 / 30) { sig.beginStep(); J.demand[0] = J.demand[1] = true; sig.step(1 / 30); green = J.approaches.some((a) => a.group >= 0 && sig.lamp(J, a) === 'G'); }
+  assert.ok(green, 'service resumes');
+});
