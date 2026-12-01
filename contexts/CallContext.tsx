@@ -373,6 +373,11 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 };
 
+/** Like useCall, but null outside <CallProvider> (standalone labs, embeds) instead of throwing. */
+export function useOptionalCall(): CallContextType | null {
+  return useContext(CallContext) ?? null;
+}
+
 export function useCall(): CallContextType {
   const ctx = useContext(CallContext);
   if (!ctx) throw new Error('useCall must be used inside <CallProvider>');

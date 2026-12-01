@@ -24,7 +24,7 @@ import {
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-type EPS_Tab = 'dashboard' | 'setup' | 'setlist' | 'team' | 'tickets' | 'checkin' | 'merch' | 'stream' | 'marketing';
+type EPS_Tab = 'dashboard' | 'setup' | 'floorplan' | 'setlist' | 'team' | 'tickets' | 'checkin' | 'merch' | 'stream' | 'marketing';
 
 type EventType = 'CONCERT' | 'FESTIVAL' | 'INTIMATE_SHOW' | 'CLUB_NIGHT' | 'CORPORATE' | 'LISTENING_PARTY' | 'VIRTUAL' | 'HYBRID';
 type EventStatus = 'PLANNING' | 'TICKETS_LIVE' | 'SOLD_OUT' | 'LIVE' | 'COMPLETED';
@@ -1038,6 +1038,7 @@ const SetupTab: React.FC<{ setup: EventSetup; onUpdate: (s: EventSetup) => void 
 const EPS_TABS: { id: EPS_Tab; label: string; icon: React.ReactNode; color: string }[] = [
   { id: 'dashboard',  label: 'Dashboard',  icon: <BarChart2 size={12} />,    color: '#FF8C00' },
   { id: 'setup',      label: 'Setup',      icon: <Edit2 size={12} />,        color: '#6b7280' },
+  { id: 'floorplan',  label: 'Floor Plan', icon: <Layers size={12} />,       color: '#06D6A0' },
   { id: 'setlist',    label: 'Setlist',    icon: <Music2 size={12} />,       color: '#a855f7' },
   { id: 'team',       label: 'Team',       icon: <Users size={12} />,        color: '#3b82f6' },
   { id: 'tickets',    label: 'Tickets',    icon: <Ticket size={12} />,       color: '#10b981' },
@@ -1046,6 +1047,25 @@ const EPS_TABS: { id: EPS_Tab; label: string; icon: React.ReactNode; color: stri
   { id: 'stream',     label: 'Stream',     icon: <Radio size={12} />,        color: '#ef4444' },
   { id: 'marketing',  label: 'Marketing',  icon: <Megaphone size={12} />,    color: '#6366f1' },
 ];
+
+/** Floor plans for this event: open the builder seeded with the event's title, capacity and type. */
+const FloorPlanTab: React.FC<{ setup: EventSetup }> = ({ setup }) => {
+  const type = setup.type === 'CORPORATE' ? 'CORPORATE' : setup.type === 'LISTENING_PARTY' ? 'BIRTHDAY' : 'OTHER';
+  const style = ['CONCERT', 'FESTIVAL', 'CLUB_NIGHT'].includes(setup.type) ? 'COCKTAIL' : setup.type === 'CORPORATE' ? 'CABARET' : setup.type === 'INTIMATE_SHOW' ? 'THEATER' : 'RECEPTION';
+  const open = (start?: 'CAPTURE') => window.dispatchEvent(new CustomEvent('plajah:openFloorPlan', { detail: { start, back: 'EVENT_PRODUCTION_STUDIO', brief: { title: setup.title, guestCount: Math.max(10, Math.min(5000, setup.capacity || 100)), type, style, service: 'HEAVY_APPS', features: { stage: true, danceFloor: style !== 'THEATER', dj: false, band: setup.type !== 'CORPORATE', headTable: 'NONE', cakeTable: false, giftTable: false, registration: true, bars: undefined } } } }));
+  const card = 'flex flex-col items-start gap-2 p-5 bg-white/[0.03] border border-white/[0.08] rounded-2xl hover:border-[#06D6A0]/40 hover:bg-[#06D6A0]/5 transition-all text-left';
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
+      <h3 className="text-base font-black uppercase tracking-widest text-white">Floor Plan · {setup.venue || 'Venue'}</h3>
+      <p className="text-sm text-white/50 max-w-2xl">To-scale layout for {setup.capacity || '—'} guests with fire-code and accessibility checks, a rental list and budget that update as you move things, 3D walkthrough, AI décor renders, and a review thread with your venue and client.</p>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <button onClick={() => open()} className={card}><Layers size={20} className="text-[#06D6A0]" /><span className="text-sm font-black text-white">Build from a template</span><span className="text-xs text-white/40">Ballrooms, halls, lofts, tents — auto-laid out with pro clearances.</span></button>
+        <button onClick={() => open('CAPTURE')} className={card}><Camera size={20} className="text-[#06D6A0]" /><span className="text-sm font-black text-white">From venue photos or video</span><span className="text-xs text-white/40">Walk the room on your phone; we reconstruct it to scale.</span></button>
+        <button onClick={() => open('CAPTURE')} className={card}><Eye size={20} className="text-[#06D6A0]" /><span className="text-sm font-black text-white">Trace the venue's diagram</span><span className="text-xs text-white/40">Upload the PDF/image, set one known length, click the corners.</span></button>
+      </div>
+    </motion.div>
+  );
+};
 
 const EventProductionStudio: React.FC<Props> = ({ onBack, onOpenTicketDesigner, onOpenBoards }) => {
   const [productions, setProductions] = useState<EventProduction[]>(() => {
@@ -1073,6 +1093,7 @@ const EventProductionStudio: React.FC<Props> = ({ onBack, onOpenTicketDesigner, 
     switch (activeTab) {
       case 'dashboard':  return <DashboardTab prod={prod} onSwitchTab={setActiveTab} />;
       case 'setup':      return <SetupTab setup={prod.setup} onUpdate={updateSetup} />;
+      case 'floorplan':  return <FloorPlanTab setup={prod.setup} />;
       case 'setlist':    return <SetlistTab setlist={prod.setlist} setup={prod.setup} onUpdate={updateSetlist} />;
       case 'team':       return <TeamTab team={prod.team} setup={prod.setup} onUpdate={updateTeam} />;
       case 'tickets':    return (

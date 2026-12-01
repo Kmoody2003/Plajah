@@ -2554,6 +2554,32 @@ service cloud.firestore {
         isAdmin()
       );
       
+      // Floor Plan Builder review log (services/floorPlan/reviewService.ts): append-only versions, pinned comments
+      // and approvals for the plan discussed in this thread. Thread participants read; each writes only as
+      // themselves; nothing is edited or deleted, so the approval trail stays trustworthy.
+      match /floorPlanReviews/{entryId} {
+        function fpMember() {
+          return isAuthenticated() && request.auth.uid in get(/databases/$(database)/documents/chat_rooms/$(roomId)).data.participants;
+        }
+        allow read: if fpMember();
+        allow create: if fpMember() &&
+          request.resource.data.authorUid == request.auth.uid &&
+          request.resource.data.kind in ['VERSION', 'COMMENT', 'DECISION'] &&
+          request.resource.data.createdAt is number &&
+          request.resource.data.authorName is string && request.resource.data.authorName.size() <= 200 &&
+          (request.resource.data.kind != 'VERSION' || (
+            request.resource.data.keys().hasOnly(['kind', 'number', 'note', 'authorUid', 'authorName', 'createdAt', 'planJson']) &&
+            request.resource.data.number is int && request.resource.data.planJson is string && request.resource.data.planJson.size() <= 800000 &&
+            request.auth.uid == get(/databases/$(database)/documents/chat_rooms/$(roomId)).data.get('ownerId', ''))) &&
+          (request.resource.data.kind != 'COMMENT' || (
+            request.resource.data.keys().hasOnly(['kind', 'versionId', 'role', 'text', 'at', 'itemId', 'resolved', 'authorUid', 'authorName', 'createdAt']) &&
+            request.resource.data.text is string && request.resource.data.text.size() <= 2000)) &&
+          (request.resource.data.kind != 'DECISION' || (
+            request.resource.data.keys().hasOnly(['kind', 'versionId', 'role', 'decision', 'note', 'authorUid', 'authorName', 'createdAt']) &&
+            request.resource.data.decision in ['APPROVED', 'CHANGES_REQUESTED']));
+        allow update, delete: if false;
+      }
+
       match /messages/{messageId} {
         // Hardened read logic for messages:
         // 1. If the room is identified as a live chat via naming convention, allow reading (lax fallback)

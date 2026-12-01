@@ -528,6 +528,28 @@ export function transposeChordProLines(
 
 // ── Tela Stack Compounding Builders (Real Multi-Frame TelaDocs) ───────────────
 
+/**
+ * Room preset + expected attendance → an auto-laid-out floor plan (services/floorPlan), returned as TelaVector
+ * objects. Room size is estimated from the room's capacity at the preset's comfortable sq ft per guest (4:3).
+ */
+async function facilityPlanObjects(reservation: ElevateRoomReservation, room: ElevateFacilityRoom | undefined): Promise<TelaVectorObject[] | null> {
+  const [{ newPlan, rectRoom }, { autoLayout }, { planToTelaDoc }, { SQFT_PER_GUEST }] = await Promise.all([
+    import('./floorPlan/model'), import('./floorPlan/layout'), import('./floorPlan/export'), import('./floorPlan/knowledge'),
+  ]);
+  const style = ({ SANCTUARY_THEATER: 'THEATER', BANQUET_ROUNDS: 'BANQUET', CLASSROOM_ROWS: 'CLASSROOM', GALLERY_OPEN: 'COCKTAIL' } as const)[room?.floorplanPreset || 'BANQUET_ROUNDS'];
+  const cap = Math.max(20, room?.capacity || reservation.expectedAttendees || 100);
+  const area = cap * SQFT_PER_GUEST[style].ideal * 1.35; // + staging, service and aisles
+  const w = Math.round(Math.sqrt(area * 4 / 3)), d = Math.round(area / w);
+  const plan = autoLayout(newPlan(reservation.title, rectRoom(room?.name || 'Main Space', w, d), {
+    title: reservation.title, type: style === 'THEATER' ? 'CHURCH' : 'OTHER', style, guestCount: Math.max(1, Math.min(cap, reservation.expectedAttendees || cap)),
+    service: style === 'BANQUET' ? 'BUFFET' : 'NONE',
+    features: { stage: style === 'THEATER', podium: style !== 'COCKTAIL', danceFloor: false, dj: false, headTable: 'NONE', cakeTable: false, giftTable: false, registration: true, bars: 0 },
+  })).plan;
+  const doc = planToTelaDoc(plan, 'facility');
+  const vec = Object.values(doc.devices).find((x: any) => x.type === 'VECTOR') as TelaVectorDevice | undefined;
+  return vec?.objects?.length ? vec.objects : null;
+}
+
 function openTelaDocInStudio(docId: string) {
   window.dispatchEvent(new CustomEvent('plajah:openTela', { detail: { docId } }));
 }
@@ -620,13 +642,18 @@ export async function openFacilityBookingInTela(
     }
   }
 
+  // Real, to-scale layout from the Floor Plan Builder engine (seats, aisles, exits checked) replaces the
+  // placeholder zones above whenever it can be built; the placeholder stays as an offline fallback.
+  let planObjects = objects;
+  try { planObjects = await facilityPlanObjects(reservation, room) || objects; } catch { /* keep placeholder */ }
+
   const vectorDevice: TelaVectorDevice = {
     id: vectorId,
     type: 'VECTOR',
     name: `${room?.name || 'Facility'} Floorplan`,
     width: 800,
     height: 560,
-    objects,
+    objects: planObjects,
   };
 
   // Frame 2: Base Checklist for Equipment & Custodial

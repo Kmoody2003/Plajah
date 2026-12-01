@@ -94,6 +94,7 @@ import { createEnforcementRouter, requireCapability } from './routes/enforcement
 import { notifyEmailRouter } from './routes/notifyEmail';
 import { dispatchEmailNotification, createServerNotification, listAllUserIds, sendViaResend, lookupAuthUser } from './services/notify/emailNotifyServer';
 import { veoRouter } from './routes/veo';
+import { floorPlanRouter } from './routes/floorPlan';
 import { taleoRouter, enqueueIfReady as taleoEnqueueIfReady } from './routes/taleo';
 import { createMusicIntelRouter } from './routes/musicIntel';
 import { authMethodsRouter } from './routes/authMethods';
@@ -13800,6 +13801,8 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
 
   // Pixels Veo/Gemini proxy (browser code must never hold the key — see routes/veo.ts).
   app.use('/api/ai/veo', express.json({ limit: '48mb' }), veoRouter);
+  // Floor Plan Builder cloud lane: venue vision, planning agent, decor renders (routes/floorPlan.ts).
+  app.use('/api/floor-plan', apiLimiter, express.json({ limit: '24mb' }), floorPlanRouter);
 
   // Taleo Story Intelligence enqueue (worker poke; see routes/taleo.ts + worker/story/).
   app.use('/api/taleo', express.json({ limit: '16kb' }), taleoRouter);

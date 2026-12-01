@@ -657,9 +657,19 @@ export const ElevateTelaOperationsSuite: React.FC<ElevateTelaOperationsSuiteProp
                         {rm.building} · Cap {rm.capacity} · Buffer +{rm.defaultSetupMins}m / +{rm.defaultTeardownMins}m
                       </div>
                     </div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-[9px] font-black uppercase text-[#D0BCFF]">
-                      {rm.floorplanPreset.replace(/_/g, ' ')}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-[9px] font-black uppercase text-[#D0BCFF]">
+                        {rm.floorplanPreset.replace(/_/g, ' ')}
+                      </span>
+                      <button
+                        type="button"
+                        title="Open this room in the Floor Plan Builder (to scale, fire/ADA checks, rentals & budget)"
+                        onClick={() => window.dispatchEvent(new CustomEvent('plajah:openFloorPlan', { detail: { back: 'PLAJAH_ELEVATE', templateKey: rm.capacity > 300 ? 'ballroom_mid' : rm.capacity > 120 ? 'hall_small' : 'conference', brief: { title: `${rm.name} layout`, guestCount: rm.capacity, type: 'CHURCH', style: ({ SANCTUARY_THEATER: 'THEATER', BANQUET_ROUNDS: 'BANQUET', CLASSROOM_ROWS: 'CLASSROOM', GALLERY_OPEN: 'COCKTAIL' } as const)[rm.floorplanPreset], service: rm.floorplanPreset === 'BANQUET_ROUNDS' ? 'BUFFET' : 'NONE', features: { danceFloor: false, dj: false, headTable: 'NONE', cakeTable: false, giftTable: false, podium: true } } } }))}
+                        className="px-2 py-0.5 rounded-full border border-[#06D6A0]/40 text-[9px] font-black uppercase text-[#06D6A0] hover:bg-[#06D6A0]/10"
+                      >
+                        Floor plan
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

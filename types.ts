@@ -4182,6 +4182,8 @@ export type AppView = 'LANDING' | 'DASHBOARD' | 'CREATOR' | 'PLAYER' | 'PREVIEW'
   // Periodicals — Publication Studio (student / pro) and the Lorea issue reader (services/publication)
   | 'PUBLICATION_STUDIO'
   | 'ISSUE_READER'
+  // Floor Plan Builder — to-scale event floor plans, checks, materials/budget, review (components/floorPlan)
+  | 'FLOOR_PLAN_BUILDER'
   // Practice portfolio — virtual cash, real prices, reasoned journal
   | 'PAPER_TRADING'
   | 'PAPER_TRADING_CLASS'
