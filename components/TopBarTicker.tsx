@@ -9,12 +9,20 @@ export interface TopBarNotice {
   id: string;
   kind: 'network' | 'notification';
   text: string;
-  tone: 'info' | 'warning' | 'critical' | 'chat';
+  tone: 'good' | 'info' | 'warning' | 'critical' | 'chat';
   notif?: AppNotification;
+}
+
+/** Download speed for the pill: "4.2 Mbps", "86 Mbps", "1.2 Gbps"; "~" marks the browser's rough hint. */
+export function fmtSpeed(mbps: number | null | undefined, source?: string): string | null {
+  if (mbps == null || !Number.isFinite(mbps) || mbps <= 0) return null;
+  const s = mbps >= 1000 ? `${(mbps / 1000).toFixed(1)} Gbps` : mbps >= 10 ? `${Math.round(mbps)} Mbps` : `${mbps.toFixed(1)} Mbps`;
+  return source === 'estimate' ? `~${s}` : s;
 }
 
 /** Glow colours for the toolbar edge (rgb triplets so we can vary alpha). */
 const GLOW: Record<string, string> = {
+  good: '6,214,160',       // success green (pill tint only; no toolbar glow while healthy)
   info: '56,189,248',      // sky
   warning: '251,191,36',   // amber
   critical: '239,68,68',   // red
@@ -66,11 +74,19 @@ export function useTopBarSignals() {
   }, [head?.id]);
   const dismiss = useCallback(() => setQueue(q => q.slice(1)), []);
 
-  const netNotice: TopBarNotice | null = netTone ? {
-    id: `net-${level}`,
-    kind: 'network',
-    tone: netTone,
-    text: level === 'offline' ? "You're offline" : `Network ${networkLevelLabel(level).toLowerCase()}${net?.sample?.rttMs ? ` · ${Math.round(net.sample.rttMs)} ms` : ''}`,
+  // Standing pill: current download speed and ping. While healthy it's a quiet green pill; when the
+  // connection degrades it also names the problem and the toolbar glows.
+  const s = net?.sample;
+  const speed = fmtSpeed(s?.downMbps, s?.downSource);
+  const ping = s?.rttMs ? `${Math.round(s.rttMs)} ms` : null;
+  const stats = [speed, ping].filter(Boolean).join(' · ');
+  const netNotice: TopBarNotice | null = !s ? null : level === 'offline' ? {
+    id: 'net-offline', kind: 'network', tone: 'critical', text: "You're offline",
+  } : netTone ? {
+    id: `net-${level}`, kind: 'network', tone: netTone,
+    text: `Network ${networkLevelLabel(level).toLowerCase()}${stats ? ` · ${stats}` : ''}`,
+  } : stats ? {
+    id: 'net-good', kind: 'network', tone: 'good', text: stats,
   } : null;
 
   // Platform notices take the slot while they last; otherwise the standing network state shows.

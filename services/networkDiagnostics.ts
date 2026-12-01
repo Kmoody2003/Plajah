@@ -24,7 +24,9 @@ export interface NetworkSample {
   rttMs: number | null;    // median round-trip of the probe burst
   jitterMs: number | null; // variation between probes
   dropRate: number;        // 0..1 fraction of failed/timed-out probes in the burst
-  downMbps: number | null; // last measured download throughput (if run)
+  downMbps: number | null; // current download speed: best of the speed test and live traffic
+  /** Where downMbps came from: a speed test, real downloads in the app, or the browser's rough hint. */
+  downSource?: 'test' | 'live' | 'estimate';
   upMbps: number | null;   // last measured upload throughput (if run)
   // Passive Network Information API hints (when the browser exposes them).
   effectiveType?: string;
@@ -70,9 +72,12 @@ const DEFAULTS: NetworkMonitorConfig = {
   throughputIntervalMs: 240000, // 4 min — throughput is supplementary; latency drives alerts
   timeoutMs: 6000,
   burstSize: 4,
-  downloadBytes: 512 * 1024, // 512 KB — enough to estimate, small enough to be polite
-  uploadBytes: 256 * 1024,
+  downloadBytes: 2 * 1024 * 1024, // 2 MB (server cap) — 512 KB finished before a fast line got going
+  uploadBytes: 512 * 1024,
 };
+
+/** First speed test runs shortly after start (not 4 minutes in), once the app has finished loading. */
+const FIRST_THROUGHPUT_MS = 20000;
 
 const PREF_KEY = 'plajah_netdiag_prefs_v1';
 const SUMMARY_KEY = 'plajah_netdiag_summary_v1';
@@ -153,6 +158,62 @@ function classify(m: {
   return { level, reason };
 }
 
+// ─── Network-timed measurements ─────────────────────────────────────────────
+// Timing a fetch in JavaScript also counts however long the page was busy before it noticed the
+// reply, so a heavy screen read as a slow network ("Fair · 300 ms" on a fine line). The browser's
+// Resource Timing entries are stamped by the network stack itself, so we use those when we can.
+// The same observer watches real downloads in the app (videos, audio, images) for a live speed.
+const PROBE_MARK = '/api/netdiag/';
+const probeTimings = new Map<string, PerformanceResourceTiming>();
+const liveDown: { at: number; mbps: number }[] = [];
+const LIVE_WINDOW_MS = 120000;
+const LIVE_MIN_BYTES = 256 * 1024;   // smaller files finish before the line reaches speed
+const LIVE_MIN_BODY_MS = 40;         // too short to time reliably
+let observing = false;
+
+function ensureObserver() {
+  if (observing || typeof PerformanceObserver === 'undefined') return;
+  try {
+    const po = new PerformanceObserver(list => {
+      for (const e of list.getEntries() as PerformanceResourceTiming[]) {
+        if (e.name.includes(PROBE_MARK)) {
+          probeTimings.set(e.name, e);
+          if (probeTimings.size > 40) probeTimings.delete(probeTimings.keys().next().value as string);
+          continue;
+        }
+        // transferSize is 0 for cache hits and for other sites that don't share timing; skipped.
+        const bytes = e.transferSize || 0;
+        const bodyMs = e.responseEnd - e.responseStart;
+        if (bytes >= LIVE_MIN_BYTES && bodyMs >= LIVE_MIN_BODY_MS && e.responseStart > 0) {
+          liveDown.push({ at: Date.now(), mbps: (bytes * 8) / (bodyMs * 1000) });
+          if (liveDown.length > 60) liveDown.shift();
+        }
+      }
+    });
+    po.observe({ type: 'resource', buffered: false });
+    observing = true;
+  } catch { /* old browser: JS timing only */ }
+}
+
+/** The browser's own timing for a probe URL, if it arrives within a moment of the fetch finishing. */
+async function probeTiming(url: string): Promise<PerformanceResourceTiming | null> {
+  let abs = url;
+  try { abs = new URL(url, location.href).href; } catch { /* keep */ }
+  for (let i = 0; i < 12; i++) {
+    const t = probeTimings.get(abs);
+    if (t) { probeTimings.delete(abs); return t; }
+    await new Promise(r => setTimeout(r, 10));
+  }
+  return null;
+}
+
+/** Fastest real download in the app over the last two minutes (single files under-read the line). */
+function liveDownMbps(now = Date.now()): number | null {
+  while (liveDown.length && now - liveDown[0].at > LIVE_WINDOW_MS) liveDown.shift();
+  if (!liveDown.length) return null;
+  return Math.max(...liveDown.map(x => x.mbps));
+}
+
 // ─── Probes ─────────────────────────────────────────────────────────────────
 function bust(url: string): string {
   return url + (url.includes('?') ? '&' : '?') + '_n=' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -162,12 +223,17 @@ async function probeOnce(url: string, timeoutMs: number): Promise<number | null>
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const start = performance.now();
+  const u = bust(url);
   try {
-    const res = await fetch(bust(url), { method: 'GET', cache: 'no-store', signal: controller.signal });
+    const res = await fetch(u, { method: 'GET', cache: 'no-store', signal: controller.signal });
     // Drain a tiny bit so timing includes first-byte at least; ignore body.
     await res.arrayBuffer().catch(() => undefined);
     if (!res.ok && res.status !== 304) return null;
-    return performance.now() - start;
+    const jsMs = performance.now() - start;
+    const t = await probeTiming(u);
+    // Request sent → first byte back, as the network stack saw it (no page busy-time).
+    if (t && t.requestStart > 0 && t.responseStart >= t.requestStart) return t.responseStart - t.requestStart;
+    return jsMs;
   } catch {
     return null;
   } finally {
@@ -202,6 +268,8 @@ export class NetworkMonitor {
   private busy = false;
   private lastSample: NetworkSample | null = null;
   private lastDown: number | null = null;
+  private lastDownAt = 0;
+  private firstTimer: any = null;
   private lastUp: number | null = null;
   private lastNotifyAt = 0;
   private lastNotifiedLevel: NetworkLevel | null = null;
@@ -247,11 +315,13 @@ export class NetworkMonitor {
     if (this.running || !this.prefs.enabled) return;
     if (typeof window === 'undefined') return;
     this.running = true;
+    ensureObserver();
     window.addEventListener('online', this.handleOnlineChange);
     window.addEventListener('offline', this.handleOnlineChange);
     // Kick an immediate sample, then schedule.
     void this.sampleLatency();
     this.pingTimer = setInterval(() => { void this.sampleLatency(); }, this.cfg.pingIntervalMs);
+    this.firstTimer = setTimeout(() => { void this.runThroughput(); }, FIRST_THROUGHPUT_MS);
     if (this.cfg.throughputIntervalMs > 0) {
       this.throughputTimer = setInterval(() => { void this.runThroughput(); }, this.cfg.throughputIntervalMs);
     }
@@ -261,7 +331,8 @@ export class NetworkMonitor {
     this.running = false;
     if (this.pingTimer) clearInterval(this.pingTimer);
     if (this.throughputTimer) clearInterval(this.throughputTimer);
-    this.pingTimer = this.throughputTimer = null;
+    if (this.firstTimer) clearTimeout(this.firstTimer);
+    this.pingTimer = this.throughputTimer = this.firstTimer = null;
     window.removeEventListener('online', this.handleOnlineChange);
     window.removeEventListener('offline', this.handleOnlineChange);
   }
@@ -286,14 +357,33 @@ export class NetworkMonitor {
     const rttMs = median(rtts);
     const jitterMs = stddev(rtts);
 
+    // Quality is judged on the speed test only: one slow file server shouldn't flag the network.
     const { level } = classify({ online, rttMs, jitterMs, dropRate, downMbps: this.lastDown });
+    const down = this.currentDown();
     const sample: NetworkSample = {
       at: Date.now(), online, rttMs, jitterMs, dropRate,
-      downMbps: this.lastDown, upMbps: this.lastUp,
+      downMbps: down.mbps, downSource: down.source, upMbps: this.lastUp,
       effectiveType: conn.effectiveType, saveData: conn.saveData, level,
     };
     this.emit(sample);
     return sample;
+  }
+
+  /**
+   * The speed to show right now. A recent speed test wins (raised by live traffic if that ran
+   * faster); otherwise the fastest real download in the last two minutes; otherwise an older
+   * test; otherwise the browser's rough hint (Chrome caps that at 10 Mbps, so only below that).
+   */
+  private currentDown(): { mbps: number | null; source?: NetworkSample['downSource'] } {
+    const now = Date.now();
+    const live = liveDownMbps(now);
+    const testFresh = this.lastDown != null && now - this.lastDownAt < 5 * 60000;
+    if (testFresh) return live != null && live > this.lastDown! ? { mbps: live, source: 'live' } : { mbps: this.lastDown, source: 'test' };
+    if (live != null) return { mbps: live, source: 'live' };
+    if (this.lastDown != null) return { mbps: this.lastDown, source: 'test' };
+    const c = (navigator as any).connection;
+    if (c && typeof c.downlink === 'number' && c.downlink > 0 && c.downlink < 10) return { mbps: c.downlink, source: 'estimate' };
+    return { mbps: null };
   }
 
   /** Heavier download/upload measurement. Opt-in; skipped on metered links. */
@@ -308,7 +398,7 @@ export class NetworkMonitor {
     this.busy = true;
     try {
       const down = this.cfg.downloadUrl ? await this.measureDownload() : null;
-      if (down != null) this.lastDown = down;
+      if (down != null) { this.lastDown = down; this.lastDownAt = Date.now(); }
       const up = this.cfg.uploadUrl && this.prefs.throughputEnabled ? await this.measureUpload() : null;
       if (up != null) this.lastUp = up;
       return await this.sampleLatency(); // re-classify with fresh throughput
@@ -328,6 +418,11 @@ export class NetworkMonitor {
       const buf = await res.arrayBuffer();
       const secs = (performance.now() - start) / 1000;
       if (secs <= 0 || buf.byteLength === 0) return null;
+      // Time only the bytes arriving (first byte → last byte), as the network stack saw it; the
+      // old whole-request time also counted the server's reply delay and page busy-time.
+      const t = await probeTiming(url);
+      const bodyMs = t ? t.responseEnd - t.responseStart : 0;
+      if (t && t.responseStart > 0 && bodyMs >= 5) return (buf.byteLength * 8) / (bodyMs * 1000);
       return (buf.byteLength * 8) / (secs * 1e6); // Mbps
     } catch {
       return null;
@@ -349,8 +444,9 @@ export class NetworkMonitor {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.cfg.timeoutMs * 4);
     const start = performance.now();
+    const u = bust(this.cfg.uploadUrl!);
     try {
-      const res = await fetch(bust(this.cfg.uploadUrl!), {
+      const res = await fetch(u, {
         method: 'POST', cache: 'no-store', signal: controller.signal,
         headers: { 'content-type': 'application/octet-stream' },
         body: payload,
@@ -359,6 +455,11 @@ export class NetworkMonitor {
       await res.arrayBuffer().catch(() => undefined);
       const secs = (performance.now() - start) / 1000;
       if (secs <= 0) return null;
+      // Request sent → reply started, minus one round trip, is the time the body took to go up.
+      const t = await probeTiming(u);
+      const rtt = this.lastSample?.rttMs ?? 0;
+      const sendMs = t && t.requestStart > 0 ? t.responseStart - t.requestStart - rtt : 0;
+      if (sendMs >= 5) return (bytes * 8) / (sendMs * 1000);
       return (bytes * 8) / (secs * 1e6); // Mbps
     } catch {
       return null;
