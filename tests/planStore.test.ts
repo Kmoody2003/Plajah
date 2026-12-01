@@ -6,7 +6,7 @@ import { applySubscription, planCheckout, targetsFor, addTopup, hasLiveKind, ent
 import { createPlanStoreRouter, createPlanAlertsRouter, onPlanCatalogCheckout, onPlanCatalogSubscription, onPlanCatalogRefund, makeCasUpdate, type PlanStoreDeps } from '../routes/planStore';
 import { planBaseBytes } from '../services/drive/allocation';
 import { storeSections, creditsInOutputs, cardFor } from '../services/payments/planStoreCopy';
-import { catalogItem, catalogPrice } from '../services/payments/planCatalog';
+import { catalogItem, catalogPrice, itemForLookupKey } from '../services/payments/planCatalog';
 import { orgPoolBytes, personalAllowance } from '../services/drive/allocation';
 import { INCLUDED_BYTES, ORG_LOCATION_BYTES, TiB } from '../services/drive/plans';
 import { monthlyCreditsFor } from '../services/genCloud/tiers';
@@ -150,7 +150,7 @@ async function withRouter(deps: Partial<PlanStoreDeps>, run: (call: (path: strin
   const sessions: any[] = [];
   app.use('/p', createPlanStoreRouter({
     stripe: () => ({ checkout: { sessions: { create: async (s: any) => { sessions.push(s); return { url: 'https://checkout.example/s' }; } } }, billingPortal: { sessions: { create: async () => ({ url: 'https://portal.example' }) } } }) as any,
-    priceId: async key => ({ id: `price_${key}`, unitAmount: 1 }),
+    priceId: async key => ({ id: `price_${key}`, unitAmount: itemForLookupKey(key)?.price.unitAmountCents ?? 0 }),  // Stripe price = catalog price
     store: memStore(),
     canBillOrg: async (_u, orgId) => (orgId === 'org_ok' ? { ok: true } : { ok: false, status: 403, error: 'Finance access required' }),
     origin: () => 'https://plajah.test',
@@ -466,4 +466,12 @@ test('support links: ?support=<uid> is read safely and built back', async () => 
   assert.equal(supportFromUrl('?support=ab'), null, 'too short to be an account id');
   assert.equal(supportFromUrl(''), null);
   assert.equal(plusSupportUrl('creatorA1', 'https://plajah.com'), 'https://plajah.com/?view=store&store=plans&support=creatorA1');
+});
+
+test('route: a Stripe price that differs from the catalog is never charged', async () => {
+  await withRouter({ priceId: async key => ({ id: `price_${key}`, unitAmount: (itemForLookupKey(key)?.price.unitAmountCents ?? 0) + 100 }) }, async call => {
+    const r = await call('/checkout', { sku: 'drive_1t' });
+    assert.equal(r.status, 503);
+    assert.match(r.json.error, /isn’t on sale yet/);
+  });
 });
