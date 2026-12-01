@@ -122,7 +122,7 @@ export function buildOval(D: OvalDesign, ground: (x: number, z: number) => numbe
   for (let i = 0; i <= n; i++) {
     const k = i % n, v = (i * 2) / 8;
     rowsA.push(apron.row(AW.map((w) => { const p = at(k, w); return { x: p.x, y: p.y, z: p.z, u: w / 8, v, c: 0xd9d9d4 }; })));
-    rowsT.push(track.row(TW.map((w) => { const p = at(k, w); const groove = Math.abs(w + 2) < 4 ? 0x8c8c8c : 0xb4b4b4; return { x: p.x, y: p.y, z: p.z, u: w / 8, v, c: groove }; })));
+    rowsT.push(track.row(TW.map((w) => { const p = at(k, w); const groove = Math.abs(w + 2) < 4 ? 0xc4c4c4 : 0xececec; /* the rubbered groove a shade darker */ return { x: p.x, y: p.y, z: p.z, u: w / 8, v, c: groove }; })));
   }
   for (let i = 0; i < n; i++) { apron.join(rowsA[i], rowsA[i + 1], AW.length, true); track.join(rowsT[i], rowsT[i + 1], TW.length, true); }
   const apronMesh = apron.mesh(M.apron, 'oval apron'), trackMesh = track.mesh(M.asphalt, 'oval banking');

@@ -314,6 +314,7 @@ export class SpatialCuller {
       root.traverse((obj) => {
         const m = obj as THREE.Mesh;
         if (!m.isMesh || !m.geometry || (m as unknown as { isBatchedMesh?: boolean }).isBatchedMesh) return;
+        if (m.userData?.noCull) return;                                       // large flat surfaces (a venue's track, a marsh's water) that must stay drawn at any distance
         const isInst = (m as unknown as THREE.InstancedMesh).isInstancedMesh === true;
         if (isInst) {
           if (isDynamicTree(m)) return;

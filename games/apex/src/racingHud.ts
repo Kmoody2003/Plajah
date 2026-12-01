@@ -45,6 +45,10 @@ export class RacingHud {
   private route: Route = [];
   private roads: { points: Route; kind: MapRoadLayer['kind']; minX: number; minZ: number; maxX: number; maxZ: number }[] = [];
   private routeName = '';
+  /** the satnav's route in free roam (magenta) and its destination */
+  private gps: Route = [];
+  private gpsDest: { x: number; z: number } | null = null;
+  setGpsRoute(route: Route, dest: { x: number; z: number } | null): void { this.gps = route; this.gpsDest = dest; }
   private envImg: HTMLImageElement | HTMLCanvasElement | null = null;
   private envBounds: { ox: number; oz: number; w: number; h: number } | null = null;
   private landmarks: MapLandmark[] = [];
@@ -175,6 +179,17 @@ export class RacingHud {
     // 3. Active race circuit / route ribbon with dark casing + cyan glow
     line(this.route, 'rgba(7,14,22,0.9)', 8.2);
     line(this.route, '#68dbe4', 3.6);
+    // the satnav route (free roam): magenta, with a pin at the destination (held at the map's edge when it is further away)
+    if (this.gps.length > 1) {
+      line(this.gps, 'rgba(16,0,24,0.9)', 8.2);
+      line(this.gps, '#ff2d9a', 3.8);
+    }
+    if (this.gpsDest) {
+      let [dx, dy] = project(this.gpsDest);
+      dx = Math.max(10, Math.min(200, dx)); dy = Math.max(14, Math.min(200, dy));
+      c.fillStyle = '#ff2d9a'; c.beginPath(); c.moveTo(dx, dy); c.lineTo(dx - 6, dy - 10); c.arc(dx, dy - 13, 7, Math.PI * 0.8, Math.PI * 0.2); c.closePath(); c.fill();
+      c.fillStyle = '#fff'; c.beginPath(); c.arc(dx, dy - 13, 2.6, 0, Math.PI * 2); c.fill();
+    }
 
     // 4. Start / Finish checkered gate marker
     const start = this.route[0];

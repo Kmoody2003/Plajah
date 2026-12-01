@@ -21,6 +21,10 @@ export interface FestMapOpts {
   openSite: (id: string) => boolean;
   onOpen?: () => void;
   onClose?: () => void;
+  /** the satnav's route and destination, drawn over the map; a click on open ground offers to set a waypoint there */
+  route?: () => { x: number; z: number }[] | null;
+  waypoint?: () => { x: number; z: number; name: string } | null;
+  onWaypoint?: (x: number, z: number) => void;
 }
 
 const MPP = 8;              // base image resolution, metres per pixel
@@ -169,6 +173,21 @@ export function createFestMap(o: FestMapOpts): { open(): void; close(): void; to
       g.restore();
       hits.push({ x, y: y - 22 * kz, r: 16 * kz, site: s });
     }
+    // the satnav route: a dark casing with a bright line, and the destination pin
+    const rt = o.route?.();
+    if (rt && rt.length > 1) {
+      for (const [col, w] of [['rgba(10,0,20,.85)', 7], ['#ff2d9a', 3.5]] as [string, number][]) {
+        g.strokeStyle = col; g.lineWidth = w; g.lineJoin = 'round'; g.lineCap = 'round'; g.beginPath();
+        rt.forEach((q, i) => { const [x, y] = scr(...toPx(q.x, q.z)); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.stroke();
+      }
+    }
+    const wp = o.waypoint?.();
+    if (wp) {
+      const [x, y] = scr(...toPx(wp.x, wp.z));
+      g.fillStyle = '#ff2d9a'; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 9, y - 16); g.arc(x, y - 20, 10, Math.PI * 0.8, Math.PI * 0.2); g.closePath(); g.fill();
+      g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y - 20, 4, 0, Math.PI * 2); g.fill();
+      g.font = '700 12px Outfit'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = 'rgba(0,0,0,.6)'; g.fillText(wp.name, x + 1, y - 39); g.fillStyle = '#fff'; g.fillText(wp.name, x, y - 40);
+    }
     const p = o.player();
     if (p) {
       const [x, y] = scr(...toPx(p.x, p.z));
@@ -196,7 +215,16 @@ export function createFestMap(o: FestMapOpts): { open(): void; close(): void; to
     if (d && !d.moved) {
       const r = dpr(), x = e.clientX * r, y = e.clientY * r;
       const h = hits.find((q) => Math.hypot(q.x - x, q.y - y) < q.r + 6);
-      if (h?.site) showPop(h.site, e.clientX, e.clientY); else pop.style.display = 'none';
+      if (h?.site) showPop(h.site, e.clientX, e.clientY);
+      else if (o.onWaypoint) {
+        // open ground: offer a satnav waypoint here
+        const wx = o.bounds.minX + ((x - cv.width / 2) / sc + cx) * MPP, wz = o.bounds.minZ + ((y - cv.height / 2) / sc + cz) * MPP;
+        pop.innerHTML = '<div style="font:600 10px Outfit;letter-spacing:.22em;color:#ff7ab8">SATNAV</div><button data-a="wp">SET WAYPOINT HERE</button>';
+        const b = pop.querySelector('button') as HTMLButtonElement;
+        b.setAttribute('style', 'margin-top:6px;height:32px;padding:0 14px;border-radius:999px;border:1px solid #ff2d9a;background:rgba(255,45,154,.2);color:#fff;font:600 11px Outfit;letter-spacing:.12em;cursor:pointer');
+        b.onclick = () => { pop.style.display = 'none'; o.onWaypoint!(wx, wz); draw(); };
+        pop.style.left = Math.min(innerWidth - 240, e.clientX + 14) + 'px'; pop.style.top = Math.min(innerHeight - 100, e.clientY - 10) + 'px'; pop.style.display = 'block';
+      } else pop.style.display = 'none';
     }
   });
   cv.addEventListener('wheel', (e) => {

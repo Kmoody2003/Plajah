@@ -1,0 +1,17 @@
+{
+ "generatedBy": "tools/plan_airfield.py",
+ "id": "meadowbrook_airfield",
+ "name": "Meadowbrook Airfield",
+ "x": 1060,
+ "z": 420,
+ "heading": 0.8727,
+ "runway": {
+  "length": 900,
+  "width": 23
+ },
+ "level": 59.3,
+ "road": [
+  804.0,
+  60.0
+ ]
+}

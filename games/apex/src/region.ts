@@ -115,6 +115,13 @@ import { Venues, type VenueData, type VenueEvent } from './venues';
 import { DerbyGame } from './venues/derbyGame';
 import { TruckPull } from './venues/truckPull';
 import { makeWorldRig, worldVehicleSpec, VEHICLE_LABEL, type VehicleKind } from './worldVehicles';
+import { Wild, type WildData } from './wild';
+import { Walker } from './wild/onFoot';
+import { Air } from './air';
+import type { AirfieldSpec } from './air/airfield';
+import { Satnav } from './gps/gps';
+import { SatnavUi, type Place } from './gps/gpsUi';
+import type { RoadInput, RoadClass } from './sim/network';
 import { Vegetation } from './vegetation';
 import { buildIndustrialCircuit, buildJerseyBarrierRibbon, concreteBarrierMaterial, carveCourseFormation, carveIndustrialCutting, industrialProfile, type GradeFeature } from './industrialCircuit';
 import { quayCrane, shippingContainerMaterials } from './library/industrial';
@@ -2384,6 +2391,8 @@ function vegOk(x: number, z: number, extra = 0): boolean {
   if (townWalks && townWalks.near(x, z, extra)) return false;
   if (parkingLots && parkingLots.near(x, z, 3 + extra)) return false;
   if (venues && venues.near(x, z, 4 + extra)) return false;                            // no trees on a venue's site
+  if (wild && wild.treeBlocked(x, z, extra)) return false;                            // nor on a trail or in a marsh pool
+  if (air && air.footprint(x, z, 6 + extra)) return false;                            // nor on the airfield
   return true;
 }
 /** Tighter roadside clearance for low 3D grass, wildflowers & farm crops so lush verge grass hugs both shoulders right up to the asphalt without ever growing ON tarmac. */
@@ -2391,6 +2400,8 @@ function grassOk(x: number, z: number): boolean {
   if (hAt(x, z) <= 1.55) return false;
   if (paintedRoad(x, z, 0.45, true)) return false;
   if (venues && venues.surfaceAt(x, z)) return false;                                // nor grass on its track, floor or sand
+  if (wild && wild.grassBlocked(x, z, hAt(x, z))) return false;                       // on a motor trail's ruts or under marsh water
+  if (air && air.paving(x, z)) return false;
   if (onCourse(x, z, 1.1, TARMAC_CIRCUITS)) return false;
   if (countryScenes && (countryScenes.pavedNear(x, z, 1.05) || countryScenes.dirtNear(x, z, 0.35))) return false;
   if (insideBuilding(x, z, 1.0)) return false;
@@ -5287,6 +5298,22 @@ function buildFurniture(): void {
     for (const [id, c] of Object.entries(vb.circuits)) { meta.circuits[id] = c as typeof meta.circuits[string]; CLOSED_CIRCUITS.add(id); RUN_NAMES[id] = c.name; }
     venueEventsReady();
   }
+  if (wild) {
+    // the trails (draped on the drawn terrain), the marsh boardwalks (ridden like roads) and the marshes
+    const wb = wild.build((x, z) => meshH(x, z));
+    furnitureGroup.add(wb.group);
+    driveSurfaces.push(...wb.surfaces);
+    surfGrid = null;
+    trailsReady();
+  }
+  if (air) {
+    const ab = air.build((x, z) => meshH(x, z));
+    scene.add(ab.group);                                                               // aircraft move: not in the furniture the culler indexes as static
+    driveSurfaces.push(...ab.surfaces);
+    surfGrid = null;
+    airReady();
+  }
+  (window as unknown as { apexWorld?: unknown }).apexWorld = { venues, wild, air, walker };   // review hooks (scripts/apex-venue-shots.mjs)
 
   // countryside set pieces for the reference shots: creek, covered bridge, paved and dirt lanes, barn
   {
@@ -5591,6 +5618,10 @@ function buildFurniture(): void {
         // while driving, the map pauses the car, its sound and the weather
         onOpen: () => { play.coach.setHidden(true); if (driving) { gameAudio.setPaused(true); wx.setPaused(true); driveHud.style.display = 'none'; } },
         onClose: () => { play.coach.setHidden(false); if (driving) { gameAudio.setPaused(false); wx.setPaused(false); driveHud.style.display = 'block'; } },
+        // the satnav: its route and destination on the map, and a click on open ground sets a waypoint
+        route: () => satnavUi?.route?.pts ?? null,
+        waypoint: () => satnavUi?.route ? satnavUi.route.dest : null,
+        onWaypoint: (x, z) => { void ensureSatnav().then((ui) => ui?.setDestination(x, z, 'Waypoint')); },
       });
       addMenuCard('WORLD MAP', 'Navigation map', 'Festival sites · stunts · fast travel (M)', '#9fe8c8', () => festMap?.open());
       addEventListener('keydown', (e) => { if (e.code === 'KeyM' && !festMap?.isOpen() && !replay.active && !photo.active && !(e.target instanceof HTMLInputElement)) { keys.clear(); festMap?.open(); play.emit('map'); play.emit('map_open'); } });
@@ -5862,6 +5893,7 @@ function onCourse(x: number, z: number, extra = 0, only?: string[]): boolean {
     });
   }
   if (!only && venues?.near(x, z, extra)) return true;                               // a venue's whole site (stands, infield, paddock, dune field), not just its line
+  if (!only && air?.footprint(x, z, extra)) return true;                               // the airfield
   return courseTests.some((t) => (!only || only.includes(t.id)) && t.near(x, z, t.r + extra));
 }
 /** the yard and site-plan items that would stand on a course, left out; long fence runs are cut where they cross one */
@@ -5906,8 +5938,12 @@ let rallyNear: ((x: number, z: number, r: number) => boolean) | null = null;    
 let scenicPavedNear: ((x: number, z: number, r: number) => boolean) | null = null;   // paved scenic highways (Escarpment Circuit, Superior Range)
 let scenicGravelNear: ((x: number, z: number, r: number) => boolean) | null = null;  // gravel scenic passes
 let venues: Venues | null = null;                                                      // the speedway, derby bowls, Ironport Arena and motocross courses (region/venues.json)
+let air: Air | null = null;                                                            // Meadowbrook Airfield: prop planes, a helicopter, skydiving (region/airfield.json)
+let wild: Wild | null = null;                                                          // off-road trails (4x4, enduro, walking), marsh boardwalks and marshes (region/trails.json)
 function surfaceAtXZ(x: number, z: number): SurfaceType {
   { const vs = venues?.surfaceAt(x, z); if (vs) return vs; }                         // the venues set their own (oval asphalt, mud, dirt, sand)
+  { const ws = wild?.surfaceAt(x, z); if (ws) return ws; }                             // dirt on the motor trails, bog in the marshes
+  if (air?.paving(x, z)) return 'asphalt';                                             // the airfield's runway, taxiway and apron
   // roads and pavement from the baked street mask, the coastal highway and the city circuit corridor, beach sand near the water, grass elsewhere
   if (roadMask) {
     const u = (x - maskVec.x) / maskVec.z, v = (z - maskVec.y) / maskVec.w;
@@ -6354,6 +6390,9 @@ function teardownRun(): void {
   aiGroup.clear(); trafficGroup.clear();
   aiMeshes = []; trafficMeshes = [];
   endVenueRun();
+  walker.leave(); pendingWalk = false;
+  air?.abort(groundH);
+  satnavUi?.clear(); racingHud.setGpsRoute([], null);
 }
 
 // ---------- motorsport venues: their events, the world vehicle types, the derby and truck-pull minigames ----------
@@ -6528,6 +6567,169 @@ function venueWallHit(s: DriveState): boolean {
   }
   if (worst > 0) { wallPush(s, ux, uz, Math.min(worst, 1.5)); return true; }
   return false;
+}
+// ---------- on foot, and the trails ----------
+// F in free roam (stopped): get out and walk; F beside the vehicle: back in. The vehicle stays where it was left. The trails card fast-travels to a trailhead
+// with the vehicle the trail is for (a motorbike to the enduro single-track, your car to the 4x4 trails, on foot for the walks and boardwalks).
+const walker = new Walker();
+scene.add(walker.mesh);
+let pendingWalk = false, walkerJumpHeld = false;
+function toggleWalker(): void {
+  if (!driving) return;
+  if (air?.flying) {                                                                    // climb out of the aircraft (stopped on the ground)
+    const p = air.exit(groundH);
+    if (!p) { showBanner('LAND AND STOP FIRST', 'bad', 1200); return; }
+    walker.exit(p.x, p.y, p.z, 0, groundH); walker.pos.set(p.x, p.y, p.z);
+    return;
+  }
+  if (walker.active && air) {                                                           // an aircraft within reach: board it
+    const c = air.near(walker.pos);
+    if (c) { walker.leave(); air.board(c); showBanner(c.plane ? c.plane.type.name.toUpperCase() : c.heli!.type.name.toUpperCase(), '', 1200); return; }
+  }
+  if (walker.active) {
+    if (walker.pos.distanceTo(driving.car.position) < 4.5) { walker.leave(); showBanner('BACK IN', '', 900); }
+    else showBanner('WALK BACK TO YOUR VEHICLE TO GET IN', 'bad', 1600);
+    return;
+  }
+  if (driving.circuitId !== 'free' || venueRun || pursuitMode || delivery) return;
+  if (driving.ps.speedMps > 2.5) { showBanner('STOP FIRST', 'bad', 1000); return; }
+  walker.exit(driving.ps.pos.x, driving.ps.pos.y, driving.ps.pos.z, driving.ps.yaw, groundH);
+}
+function walkerWater(x: number, z: number): number | null {
+  const g = groundH(x, z), m = wild?.waterAt(x, z, g);
+  if (m !== null && m !== undefined) return m;
+  return hAt(x, z) < 1.0 ? 1.0 : null;                                                   // the lake and the river
+}
+function stepWalker(dt: number): void {
+  if (!driving) return;
+  if (pendingWalk) { if (driving.lock > 0) return; pendingWalk = false; toggleWalker(); }
+  if (!walker.active) return;
+  const pad = driveInput.axes, jump = keys.has('Space');
+  const px = walker.pos.x, pz = walker.pos.z;
+  walker.step(dt, {
+    fwd: Math.max(keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0, pad.throttle), back: Math.max(keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0, pad.brake),
+    turn: Math.abs(pad.steer) > 0.05 ? pad.steer : ((keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0)),
+    run: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake, jump: jump && !walkerJumpHeld,
+  }, { ground: groundH, water: walkerWater, wall: venues ? (x, y, z) => venues!.wallHit(x, y, z) : undefined });
+  walkerJumpHeld = jump;
+  if (insideBuilding(walker.pos.x, walker.pos.z, 0.3)) { walker.pos.x = px; walker.pos.z = pz; }
+  const d = Math.round(walker.pos.distanceTo(driving.car.position));
+  msg.textContent = `ON FOOT · W walk · Shift run · Space jump · A/D turn · F ${d < 5 ? 'get in' : `back in (vehicle ${d} m)`}${walker.wade > 0.2 ? ' · wading' : ''}`;
+}
+function airReady(): void {
+  if (!air) return;
+  addMenuCard('AIRFIELD', air.spec.name, 'Prop planes · helicopter · skydiving · fly the whole map', '#7fd1ff', () => {
+    const a = air?.apron(); if (!a) return;
+    hideBrief(); freeSpawn = { p: [a.x, a.z], q: a.q }; nextVehicle = 'car'; pendingWalk = true; startDrive('free');
+    showBanner('WALK TO A PLANE OR THE HELICOPTER AND PRESS F', '', 3200);
+  });
+}
+const AIR_KEYS = (): Parameters<Air['step']>[1] => {
+  const pad = driveInput.axes;
+  return { up: keys.has('KeyW'), down: keys.has('KeyS'), left: keys.has('KeyA'), right: keys.has('KeyD'), q: keys.has('KeyQ'), e: keys.has('KeyE'), arrowUp: keys.has('ArrowUp'), arrowDown: keys.has('ArrowDown'),
+    arrowLeft: keys.has('ArrowLeft'), arrowRight: keys.has('ArrowRight'), shift: keys.has('ShiftLeft') || keys.has('ShiftRight'), ctrl: keys.has('ControlLeft') || keys.has('ControlRight'), space: keys.has('Space'),
+    pad: { steer: pad.steer, throttle: pad.throttle, brake: pad.brake, lookY: pad.lookY } };
+};
+/** flying or skydiving: the aircraft and the skydiver; a crash or a landing puts the player back on foot */
+function stepAir(dt: number): void {
+  if (!air || !driving) return;
+  const end = air.step(dt, AIR_KEYS(), { ground: groundH, water: (x, z) => hAt(x, z) < 1.0 || !!(wild && wild.waterAt(x, z, groundH(x, z)) !== null) });
+  if (end === 'crash') {
+    const a = air.apron();
+    showBanner('CRASHED · BACK AT THE AIRFIELD', 'bad', 2600);
+    if (a) walker.exit(a.x, groundH(a.x, a.z), a.z, 0, groundH);
+  } else if (end === 'landed') {
+    showBanner('NICE LANDING', 'ok', 1800);
+    walker.exit(air.diver.pos.x, air.diver.pos.y, air.diver.pos.z, air.diver.yaw, groundH); walker.pos.copy(air.diver.pos);
+  }
+  if (air.flying || air.diving) msg.textContent = air.hud(groundH);
+}
+// ---------- satnav (free roam) ----------
+// N opens the destination search; a click on the world map (M) sets a waypoint. The road graph covers every drivable road (country and town roads, the city
+// streets, the scenic roads, the highways, the drives into the venues and the airfield); it is built the first time the satnav is used.
+let satnavUi: SatnavUi | null = null, satnavBuilding: Promise<SatnavUi | null> | null = null;
+const TOWN_STREETS = ['Main Street', 'Elm Street', 'Maple Avenue', 'Church Street', 'Mill Street', 'Oak Street', 'Lake Street', 'Pine Street', 'Cedar Lane', 'Park Avenue', 'Water Street', 'School Street', 'Walnut Street', 'Chestnut Street', 'Front Street', 'High Street'];
+function ensureSatnav(): Promise<SatnavUi | null> {
+  if (satnavUi) return Promise.resolve(satnavUi);
+  satnavBuilding ??= (async () => {
+    const roads: (RoadInput & { name?: string | null })[] = [];
+    const city = await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; n?: string; p: number[][] }[] | null;
+    let county = 0, town = 0;
+    (countryNet?.roads ?? []).forEach((r, i) => {
+      const rr = r as { kind: string; xz: number[][]; half?: number; trail?: boolean; town?: boolean };
+      if (rr.kind === 'drive' || rr.trail || rr.xz.length < 2) return;
+      const coast = rr.xz === meta.coastal_highway.xz, free = rr.xz === meta.freeway.xz;
+      const cls: RoadClass = free ? 'highway' : coast ? 'highway' : rr.kind === 'dirt' ? 'dirt' : rr.town ? 'street' : (rr.half ?? 4) >= 6 ? 'avenue' : 'collector';
+      const name = free ? 'the Ironport Freeway' : coast ? 'Lakeshore Highway' : rr.kind === 'dirt' ? null : rr.town ? TOWN_STREETS[(town++) % TOWN_STREETS.length] : `County Road ${++county}`;
+      roads.push({ id: 'c' + i, cls, pts: rr.xz.map((q) => [q[0], q[1]] as [number, number]), name });
+    });
+    (city ?? []).forEach((r, i) => {
+      if (r.p.length < 2) return;
+      const cls: RoadClass = r.c === 'freeway' ? 'highway' : r.c === 'ramp' ? 'ramp' : r.c === 'arterial' ? 'avenue' : 'street';
+      roads.push({ id: 's' + i, cls, pts: r.p.map((q) => [q[0], q[1]] as [number, number]), name: r.n && !/^S I |^I /.test(r.n) ? r.n.replace(/ St$/, ' Street').replace(/ Ave$/, ' Avenue').replace(/ Blvd$/, ' Boulevard').replace(/ Rd$/, ' Road') : null });
+    });
+    scenicData.forEach((r, i) => { if (r.xz.length > 1) roads.push({ id: 'sc' + i, cls: 'collector', pts: r.xz.map((q) => [q[0], q[1]] as [number, number]), name: r.name }); });
+    const nav = new Satnav(roads);
+    console.log('satnav graph', JSON.stringify(nav.graph.stats));
+    satnavUi = new SatnavUi(nav, satnavPlaces, () => (driving ? { x: driving.ps.pos.x, z: driving.ps.pos.z } : null), (on) => setMusicDuck(on ? 0.35 : 1));
+    return satnavUi;
+  })().catch((e) => { console.warn('satnav failed', e); return null; });
+  return satnavBuilding;
+}
+function satnavPlaces(): Place[] {
+  const out: Place[] = [];
+  for (const t of RURAL_TOWNS) out.push({ name: t.name, x: t.x, z: t.z, kind: 'town' });
+  for (const p of meta.places) out.push({ name: p.name, x: p.xz[0], z: p.xz[1], kind: 'place' });
+  for (const [n, x, z] of NORTH_PLACES) out.push({ name: n, x, z, kind: 'place' });
+  for (const st of festivalData?.sites ?? []) out.push({ name: st.name, x: st.x, z: st.z, kind: 'festival' });
+  for (const v of venues?.landmarks() ?? []) out.push({ name: v.name, x: v.x, z: v.z, kind: 'venue' });
+  for (const t of wild?.list() ?? []) out.push({ name: t.name + ' trailhead', x: t.start[0], z: t.start[1], kind: t.kind === 'boardwalk' ? 'marsh' : 'trail' });
+  if (air) out.push({ name: air.spec.name, x: air.spec.x, z: air.spec.z, kind: 'airfield' });
+  out.push({ name: 'Halcyon Intl Airport', x: -4750, z: 4150, kind: 'airport' });
+  return out;
+}
+function openSatnav(): void {
+  if (!driving || driving.circuitId !== 'free') { showBanner('THE SATNAV WORKS IN FREE ROAM', 'bad', 1400); return; }
+  keys.clear();
+  void ensureSatnav().then((ui) => ui?.openPicker(() => keys.clear()));
+}
+/** each frame in free roam: guidance, the voice, the HUD panel and the route on the minimap */
+function stepSatnav(dt: number): void {
+  if (!satnavUi || !driving) return;
+  const free = driving.circuitId === 'free', onFoot = walker.active || !!air?.flying || !!air?.diving;
+  const g = free ? satnavUi.update(dt, driving.ps.pos.x, driving.ps.pos.z, Math.max(0, driving.ps.forwardSpeed), !onFoot) : null;
+  const r = satnavUi.route;
+  racingHud.setGpsRoute(free && r ? r.pts.filter((_, i) => i % 2 === 0 || i === r.pts.length - 1) : [], free && r ? r.dest : null);
+  void g;
+}
+function trailsReady(): void {
+  if (!wild) return;
+  addMenuCard('TRAILS & MARSHES', 'Off-road and walking trails', `${wild.trails.filter((t) => t.spec.kind !== 'boardwalk').length} trails · ${wild.data.marshes.length} marshes with boardwalks · fast travel`, '#9be26b', openTrailsBrief);
+}
+function openTrailsBrief(): void {
+  if (!wild) return;
+  preset('overview', true);
+  const list = wild.list();
+  const kinds: [string, string][] = [['jeep', '4x4 TRAILS · your car'], ['moto', 'ENDURO SINGLE-TRACK · motorbike'], ['hike', 'WALKING TRAILS · on foot'], ['boardwalk', 'MARSH BOARDWALKS · on foot']];
+  briefEl.style.borderColor = '#9be26b88';
+  briefEl.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:#9be26b;box-shadow:0 0 10px #9be26b"></span><span style="font:600 10px Outfit,sans-serif;letter-spacing:.28em;color:#9be26b">THE WILD</span></div>
+    <div style="font:800 26px Outfit,sans-serif;margin:4px 0 6px">Trails &amp; marshes</div>
+    <div style="font:400 12px Inter,sans-serif;color:rgba(255,255,255,.7);margin-bottom:8px">Pick a trailhead. In free roam, F gets you out to walk (Shift runs, Space jumps) and F by the vehicle gets you back in.</div>
+    <div style="max-height:46vh;overflow:auto;padding-right:6px">${kinds.map(([k, title]) => `<div style="font:600 10px Outfit,sans-serif;letter-spacing:.22em;color:rgba(208,188,255,.85);margin:10px 0 4px">${title}</div>` + list.filter((t) => t.kind === k).map((t) => `<button class="tr" data-t="${t.id}" style="display:block;width:100%;text-align:left;margin:4px 0;padding:8px 14px;border-radius:16px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#fff;cursor:pointer"><b style="font:700 13px Outfit,sans-serif">${esc(t.name)}</b> <span style="font:500 11px Inter,sans-serif;color:${t.color}">${t.km.toFixed(1)} km${t.climb ? ` · ${t.climb} m climb` : ''}</span></button>`).join('')).join('')}</div>
+    <button id="briefBack" style="margin-top:10px;height:42px;padding:0 24px;background:rgba(255,255,255,.06);color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:999px;font:600 12px Outfit,sans-serif;letter-spacing:.18em;cursor:pointer">BACK</button>`;
+  briefEl.style.display = 'block';
+  briefEl.querySelectorAll<HTMLButtonElement>('.tr').forEach((b) => {
+    const t = list.find((x) => x.id === b.dataset.t)!;
+    b.onmouseenter = () => look(new THREE.Vector3(t.start[0] - 500, 900, t.start[1] + 800), new THREE.Vector3(t.start[0], 0, t.start[1]));
+    b.onclick = () => {
+      hideBrief();
+      freeSpawn = { p: t.start, q: t.ahead };
+      nextVehicle = t.kind === 'moto' ? 'moto' : 'car';
+      pendingWalk = t.kind === 'hike' || t.kind === 'boardwalk';
+      startDrive('free');
+    };
+  });
+  (document.getElementById('briefBack') as HTMLElement).onclick = () => preset('overview');
 }
 function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole?: PursuitRoleChoice): void {
   teardownRun();
@@ -6842,6 +7044,10 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   cineFade.style.opacity = '0';
   if (resolvedPursuitRole === 'cop') SOV_SPEC = createCopInterceptorSpec();
   else applyActiveCar();
+  driveVehicle = resolvedPursuitRole || courier ? 'car' : nextVehicle ?? (id === 'free' ? freeVehicle : 'car');
+  nextVehicle = null;
+  if (id !== 'free') pendingVenue = null;
+  if (resolvedPursuitRole !== 'cop' && driveVehicle !== 'car') SOV_SPEC = worldVehicleSpec(driveVehicle);
   setMapMode(false);
   // Explicitly hide menu/brief overlays even when startDrive is triggered from idle beauty mode (where mapMode was already false)
   menuEl.style.display = 'none';
@@ -6917,10 +7123,6 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
     readyStartedAt: performance.now(),
     gridCompiled: false,
     camDist: 5.8, camH: 1.6, camView: 0, circuitId: id,
-  driveVehicle = resolvedPursuitRole || courier ? 'car' : nextVehicle ?? (id === 'free' ? freeVehicle : 'car');
-  nextVehicle = null;
-  if (id !== 'free') pendingVenue = null;
-  if (resolvedPursuitRole !== 'cop' && driveVehicle !== 'car') SOV_SPEC = worldVehicleSpec(driveVehicle);
     pos: new THREE.Vector3(p[0], y, p[1]), yaw, sp: 0, lat: 0, steer: 0, car,
     startPos: new THREE.Vector3(p[0], y, p[1]), startYaw: yaw,
     camPos: new THREE.Vector3(p[0] - Math.sin(yaw) * 5.8, y + 1.6, p[1] - Math.cos(yaw) * 5.8),
@@ -7101,6 +7303,7 @@ function stepDrive(dt: number): void {
   pedalT += (thrWant - pedalT) * Math.min(1, dt * (thrWant > pedalT ? 3.4 : 8));
   pedalB += (brkWant - pedalB) * Math.min(1, dt * (brkWant > pedalB ? (assistBrake > 0 && brkWant === assistBrake ? 2.6 : 14) : 10));
   const input: CarInput = { throttle: (locked || inVictory) ? 0 : pedalT, brake: locked ? 1 : pedalB, steer: inVictory ? 0 : (() => { const p = Math.abs(pad.steer) > Math.abs(kSteer) ? pad.steer : kSteer; return Math.max(-1, Math.min(1, p + assistSteer * (1 - Math.abs(p)))); })(), handbrake: hand };
+  if (walker.active || air?.flying || air?.diving) { input.throttle = 0; input.brake = 1; input.steer = 0; input.handbrake = true; }   // parked while the player walks or flies
   if (!locked && !inVictory) {
     if (!playCoachTried) { playCoachTried = true; play.coach.start(); }            // first-timers: after the first GO
     if (play.coach.active) {
@@ -7189,7 +7392,7 @@ function stepDrive(dt: number): void {
     ps.angularVel += Math.max(-0.2, Math.min(0.2, splitDrag * ps.forwardSpeed * 0.1)) * dt;
   }
   // reverse: hold brake at a standstill and the car backs out right away (Forza style), with a sensible top speed in reverse
-  if (down && !up && !locked && !inVictory) {
+  if (down && !up && !locked && !inVictory && !walker.active && !air?.flying && !air?.diving) {
     if (ps.forwardSpeed < 1.5 && ps.forwardSpeed > -13) { const a = 5.2 * dt; ps.vel.x -= Math.sin(ps.yaw) * a; ps.vel.z -= Math.cos(ps.yaw) * a; }
     if (ps.forwardSpeed < -13) { const k = 13 / -ps.forwardSpeed; ps.vel.multiplyScalar(k); }
   }
@@ -7308,6 +7511,9 @@ function stepDrive(dt: number): void {
   // Sync rooftop police lightbar strobe cleanly with player Siren ON/OFF state (both Cop Pursuit & Free Roam Police Interceptor)
   {
   stepVenueRun(dt, ps, input.throttle, locked);                                  // the derby's cars, the pull's sled
+  if (walker.active || pendingWalk) stepWalker(dt);                              // on foot: the vehicle waits where it was left
+  if (air) stepAir(dt);                                                           // flying, skydiving, and the co-pilot bringing a plane home
+  stepSatnav(dt);                                                                 // turn-by-turn in free roam
     const pLights = s.car.userData.sirenLights as THREE.Mesh[] | undefined;
 // damage kit: a contact dents the side of the car that struck (opposite the velocity change), harder hits throw debris.
 // A fresh contact counts the closing speed; staying on the wall (a scrape) only counts the speed it actually loses.
@@ -7476,6 +7682,7 @@ function kitStep(dt: number, s: DriveState, bumped: boolean, v0x: number, v0z: n
   if ((s.circuitId === 'ironport_grand_circuit' || s.circuitId === IND || s.circuitId === HARB || s.circuitId === CIV || s.circuitId === 'great_lakes_cliff_raceway') && barrierCollide(s)) { s.hit = 0.4; bumped = true; }
   else if (s.circuitId !== 'ironport_grand_circuit' && s.circuitId !== IND && s.circuitId !== HARB && s.circuitId !== CIV && s.circuitId !== 'great_lakes_cliff_raceway' && freeRoamBarrierHit(s)) { s.hit = 0.4; bumped = true; }
   else if (scenicRailHit(s)) { s.hit = 0.4; bumped = true; }
+  else if (venueWallHit(s)) { s.hit = 0.4; bumped = true; }
   if (bumped) driveInput.rumble(0.9, 0.7, 220);
   else if (ps.isDrifting) driveInput.rumble(0.0, 0.25, 60);
   garageStep(dt, s, bumped);
@@ -7552,7 +7759,6 @@ function kitStep(dt: number, s: DriveState, bumped: boolean, v0x: number, v0z: n
     const hitImpact = bumped ? Math.min(1, Math.hypot(s.sp, s.lat) / 26) : 0;
     replay.record({
       t: (driveClock += dt),
-  else if (venueWallHit(s)) { s.hit = 0.4; bumped = true; }
       x: s.car.position.x,
       y: s.car.position.y,
       z: s.car.position.z,
@@ -7679,6 +7885,8 @@ function kitStep(dt: number, s: DriveState, bumped: boolean, v0x: number, v0z: n
     const fovWant = FOV[view - 2] + 6 * Math.min(1, Math.abs(ps.speedMps) / 70);
     if (Math.abs(camera.fov - fovWant) > 0.05) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
   }
+  if (walker.active) { const at = walker.camera(dt, s.camPos, groundH, camYawOff, camPitchOff); camera.position.copy(s.camPos); camera.lookAt(at); }   // over the walker's shoulder
+  else if (air && (air.flying || air.diving)) { const at = air.camera(dt, s.camPos, groundH, camYawOff, camPitchOff); if (at) { camera.position.copy(s.camPos); camera.lookAt(at); } }   // behind the aircraft or the skydiver
   // Keep downtown lap tracker synced on ironport_grand_circuit, and build rich live POS + LAP/PROGRESS + TIMER HUD on EVERY race!
   if (s.circuitId === 'ironport_grand_circuit') lapStep(s.pos.x, s.pos.z, performance.now() / 1000);
   let lapTxt = '';
@@ -7800,7 +8008,11 @@ async function boot(): Promise<void> {
   if (USE_WEBGPU) {
     setBootProgress(8, 'INITIALIZING WEBGPU & SNAPDRAGON PIPELINE');
     try {
-  if (e.code === 'KeyV' && driving && !replay.active) { e.preventDefault(); cycleVehicle(); return; }
+  if (e.code === 'KeyV' && driving && !replay.active && !walker.active) { e.preventDefault(); cycleVehicle(); return; }
+  if (e.code === 'KeyF' && driving && !pursuitMode && !replay.active) { e.preventDefault(); toggleWalker(); return; }
+  if (e.code === 'KeyN' && driving && !replay.active && !satnavUi?.open) { e.preventDefault(); openSatnav(); return; }
+  if (e.code === 'KeyJ' && driving && air?.flying) { e.preventDefault(); if (air.jump(groundH)) showBanner('JUMP! SPACE OPENS THE CANOPY', 'gold', 2200); else if (air.message) showBanner(air.message.toUpperCase(), 'bad', 1400); return; }
+  if (e.code === 'Space' && driving && air?.diving) { e.preventDefault(); air.openCanopy(); }
       await (renderer as unknown as THREE_GPU.WebGPURenderer).init();
       webgpuReady = true;
       // Probe real WebGPU GPUDevice.adapterInfo + Snapdragon/Adreno SoC + WebNN/Hexagon NPU + thermal headroom
@@ -8079,6 +8291,10 @@ async function boot(): Promise<void> {
       countryNet.roads.push(...acc.map((r) => ({ kind: r.kind, xz: r.xz, half: r.half })));
       console.log('venues', Object.keys(venues.circuitStubs()).join(', '), 'access roads', acc.length);
     }
+    const td = await fetch(BASE + 'trails.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as WildData | null;
+    if (td) { wild = new Wild(td); console.log('wild', td.trails.length, 'trails', td.marshes.length, 'marshes'); }
+    const af = await fetch(BASE + 'airfield.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as AirfieldSpec | null;
+    if (af) { air = new Air(af); if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push({ kind: 'paved', xz: air.accessRoad(), half: 4 }); console.log('airfield', af.name); }
   }
     const pads: Pad[] = [];
     for (const it of cj?.items ?? []) if (Math.max(it.w, it.d) >= 24) pads.push({ x: it.bx ?? it.x, z: it.bz ?? it.z, w: it.w, d: it.d, rot: it.rotY });   // w, d are the world footprint (as groundMin reads them)
@@ -8163,6 +8379,7 @@ async function boot(): Promise<void> {
     for (const r of countryNet?.roads ?? []) {
       const rr = r as { kind: string; xz: number[][]; half?: number; trail?: boolean; driveway?: boolean; town?: boolean };
     if (venues) pads.push(...venues.pads());                                           // the derby bowls' sites
+    if (air) pads.push(air.pad());                                                      // the airfield, graded flat
       const cls: GradeClass = rr.kind === 'drive' ? 'drive' : rr.kind === 'dirt' || rr.trail ? 'lane' : rr.half === 10 ? 'freeway' : rr.xz === meta.coastal_highway.xz ? 'highway' : rr.town ? 'street' : 'rural';
       roads.push({ xz: rr.xz, half: rr.half ?? 3.6, cls });
     }
@@ -8267,6 +8484,8 @@ async function boot(): Promise<void> {
               // Rural farmland & Michigan pinewoods (subtle farm parcel grid in farmland belt!)
   // the venues are designed on the graded ground and grade their own sites last (the speedway's infield and banking, the motocross formations)
   if (venues) console.log('venues carve', JSON.stringify(venues.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz })));
+  if (wild) console.log('marsh carve', JSON.stringify(wild.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz })));
+  if (air) air.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz }, hAt(air.spec.x, air.spec.z));
               const isFarm = wx > -4400 && wx < 2400 && wz > -2200 && wz < 4200 && h < 90;
               const parcel = isFarm && (((Math.floor(wx / 260) + Math.floor(wz / 210)) & 1) === 0) ? 1.09 : 0.96;
               r = Math.round((22 + elev * 24) * parcel * contour);
@@ -8299,6 +8518,15 @@ async function boot(): Promise<void> {
   // Stream the 8-layer 512x512 ground PBR array pack cleanly in background (groundArrays.ts yields 16 ms between layers,
   // so players who enter Drive City or Race right away ALWAYS get full ground PBR relief instead of bare satellite pixels)
     for (const v of venues?.landmarks() ?? []) lm.push({ name: v.name, x: v.x, z: v.z, kind: 'track' });
+    for (const v of wild?.landmarks() ?? []) lm.push({ name: v.name, x: v.x, z: v.z, kind: 'nature' });
+    if (air) lm.push({ name: air.spec.name, x: air.spec.x, z: air.spec.z, kind: 'airport' });
+    for (const sr of scenicData) {
+      const m = sr.xz[sr.xz.length >> 1];
+      if (m) lm.push({ name: sr.name, x: m[0], z: m[1], kind: 'track' });
+    }
+    if (portData?.cranes?.length) lm.push({ name: 'Container Port', x: portData.cranes[0].x, z: portData.cranes[0].z, kind: 'industrial' });
+    if (portData?.tanks?.length) lm.push({ name: 'Refinery Tanks', x: portData.tanks[0].x, z: portData.tanks[0].z, kind: 'industrial' });
+    for (const town of RURAL_TOWNS) lm.push({ name: town.name, x: town.x, z: town.z, kind: 'town' });
   buildCity()
     .catch((e) => {
       console.error('city failed', e);

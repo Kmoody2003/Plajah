@@ -25,11 +25,11 @@ export function venueMats(): Record<'asphalt' | 'apron' | 'dirt' | 'mud' | 'sand
   if (mats) return mats as ReturnType<typeof venueMats>;
   const m = (o: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial(o);
   mats = {
-    asphalt: m({ map: tex('asphalt_plain.jpg'), color: 0x9a9a9a, roughness: 0.86, vertexColors: true }),
+    asphalt: m({ map: tex('venue_asphalt.jpg'), color: 0xffffff, roughness: 0.86, vertexColors: true }),   // venue_*: neutral-toned copies (tools/make_venue_textures.py)
     apron: m({ map: tex('concrete.jpg'), color: 0xb8b8b2, roughness: 0.9, vertexColors: true }),
-    dirt: m({ map: tex('dirt.jpg'), color: 0xc9b39a, roughness: 0.97, vertexColors: true }),
-    mud: m({ map: tex('mud.jpg'), color: 0xa89480, roughness: 0.75, vertexColors: true }),
-    sand: m({ map: tex('sand.jpg'), color: 0xf0e2c2, roughness: 0.98, vertexColors: true }),
+    dirt: m({ map: tex('venue_dirt.jpg'), color: 0xffffff, roughness: 0.97, vertexColors: true }),
+    mud: m({ map: tex('mud.jpg'), color: 0xe0c8a8, roughness: 0.95, vertexColors: true }),          // churned, matte: a wet sheen read as a glowing plane at golden hour
+    sand: m({ map: tex('venue_sand.jpg'), color: 0xffffff, roughness: 0.98, vertexColors: true }),
     concrete: m({ map: tex('concrete.jpg'), color: 0xd8d8d2, roughness: 0.88 }),
     paint: m({ color: 0xffffff, roughness: 0.7, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     wall: m({ color: 0xeeeeea, roughness: 0.6, vertexColors: true }),
@@ -131,7 +131,10 @@ export function signBoard(text: string, w: number, h: number, bg = '#14001c', fg
   while (g.measureText(text).width > cv.width * 0.92 && size > 10) { size *= 0.92; g.font = `800 ${size}px Outfit, Arial, sans-serif`; }
   g.fillText(text, cv.width / 2, cv.height * 0.47);
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, roughness: 0.6, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.35, side: THREE.DoubleSide }));
+  // two faces back to back, so the sign reads the right way round from both sides (one double-sided plane shows its text mirrored from behind)
+  const mat = new THREE.MeshStandardMaterial({ map: t, roughness: 0.6, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.35 });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); back.rotation.y = Math.PI; back.position.z = -0.02; mesh.add(back);
   mesh.name = 'sign:' + text;
   return mesh;
 }

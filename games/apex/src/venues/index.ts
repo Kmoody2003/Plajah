@@ -152,6 +152,10 @@ export class Venues {
         group.add(b.group); surfaces.push(...b.surfaces); circuits[D.spec.id] = b.circuit;
       }
     }
+    // the drivable surfaces (track, floors, ribbons, dune sheet) stay drawn at any distance: they are cheap, and a venue seen from far off (an aerial, the
+    // map edge of a long view) must not lose its track. The details (stands, fences, markers) stay in their venue groups, culled by distance like circuits
+    const keep = new THREE.Group(); keep.name = 'venue-surfaces'; group.add(keep);
+    for (const m of surfaces) { m.updateMatrixWorld(true); keep.attach(m); m.userData.noCull = true; }
     return { group, surfaces, circuits };
   }
 

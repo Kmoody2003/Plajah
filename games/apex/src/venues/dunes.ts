@@ -50,15 +50,15 @@ export function buildDuneField(D: MotoDesign, meshH: (x: number, z: number) => n
     return Math.max(0, Math.min(1, t));
   };
   // along the course the dunes become rollers: the raw dune height along the line, smoothed and limited to a 30 % face
-  const along = limitGrade(smoothLoop(D.P.map((p) => rawDune(p.x, p.z) * env(p.x, p.z)), 3), 2, 0.3);
+  const along = limitGrade(smoothLoop(D.P.map((p) => { const e = env(p.x, p.z); return rawDune(p.x, p.z) * e * e; }), 3), 2, 0.3);
   const dune = (x: number, z: number): number => {
     const e = env(x, z); if (e <= 0) return 0;
-    let h = rawDune(x, z) * e;
+    let h = rawDune(x, z) * e * e;                                                  // the dunes die away toward the field's edge
     const c = D.hash.nearest(x, z, 16);
     if (c.i >= 0) { const w = Math.max(0, Math.min(1, (14 - c.d) / 9)); h = h + (along[c.i] + D.feat[c.i] - h) * w; }
     return h;
   };
-  const sheetY = (x: number, z: number): number => { const e = env(x, z); return meshH(x, z) + dune(x, z) + 0.12 - 0.7 * (1 - Math.min(1, e * 3)); };
+  const sheetY = (x: number, z: number): number => { const e = env(x, z); return meshH(x, z) + dune(x, z) + 0.12 - 1.2 * (1 - Math.min(1, e * 2.2)); };   // the edge sinks under the grass
   // the sheet: a 4 m grid
   const C = 4, nx = Math.ceil((x1 - x0) / C) + 1, nz = Math.ceil((z1 - z0) / C) + 1;
   const s = new Strip(), rows: number[] = [];
@@ -68,7 +68,7 @@ export function buildDuneField(D: MotoDesign, meshH: (x: number, z: number) => n
       const x = x0 + i * C, d = dune(x, z), y = sheetY(x, z);
       // sand colour: pale on the crests, warmer in the troughs, a little damp-dark at the field's edge
       const e = env(x, z), k = Math.min(1, d / 6);
-      const c = new THREE.Color(0xd8c39b).lerp(new THREE.Color(0xf1e4c6), k).lerp(new THREE.Color(0xa99877), Math.max(0, 0.6 - e) * 0.8);
+      const c = new THREE.Color(0xe6e0d4).lerp(new THREE.Color(0xffffff), k).lerp(new THREE.Color(0xb3ab98), Math.max(0, 0.6 - e) * 0.8);
       return { x, y, z, u: x / 9, v: z / 9, c: c.getHex() };
     })));
   }

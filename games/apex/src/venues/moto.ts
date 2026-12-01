@@ -110,8 +110,9 @@ export function buildMoto(D: MotoDesign, ground: (x: number, z: number) => numbe
       const cols = [-H - skirt, -H, -H * 0.5, 0, H * 0.5, H, H + skirt];
       rows.push(s.row(cols.map((off, c) => {
         const edge = c === 0 || c === cols.length - 1;
-        const p = edge ? at(i, off, Math.min(ground(P[i].x + P[i].nx * off, P[i].z + P[i].nz * off) - 0.15, D.base[i] - 0.15)) : at(i, off);
-        const shade = edge ? 0x9c8a72 : c === 3 ? 0xa48d70 : Math.abs(c - 3) === 1 ? 0xbca385 : 0xc9b394;
+        // the skirt's outer edge lies on the drawn terrain, so the ribbon runs down into the ground without a jagged seam
+        const p = edge ? at(i, off, ground(P[i].x + P[i].nx * off, P[i].z + P[i].nz * off) + 0.03) : at(i, off);
+        const shade = edge ? 0xbdb6a8 : c === 3 ? 0xd2cabe : Math.abs(c - 3) === 1 ? 0xeee8de : 0xf6f2ea;
         return { x: p.x, y: p.y, z: p.z, u: off / 6, v: P[i].s / 6, c: shade };
       })));
     }

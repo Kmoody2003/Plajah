@@ -40,7 +40,7 @@ export function buildBowl(D: BowlDesign, ground: (x: number, z: number) => numbe
   const rings = [0, 0.3, 0.6, 0.85, 1].map((k) => floor.row([...outline, outline[0]].map((p) => {
     const x = S.x + (p.x - S.x) * k, z = S.z + (p.z - S.z) * k;
     const churn = 0.88 + 0.12 * Math.sin(x * 0.7 + z * 0.3);
-    return { x, y: y0, z, u: x / 7, v: z / 7, c: new THREE.Color(0xb59b80).multiplyScalar(churn).getHex() };
+    return { x, y: y0, z, u: x / 7, v: z / 7, c: new THREE.Color(0xc9ad8e).multiplyScalar(churn).getHex() };
   })));
   for (let i = 0; i < rings.length - 1; i++) floor.join(rings[i], rings[i + 1], outline.length + 1, true);   // rings grow outward, columns run round: faces up
   {
