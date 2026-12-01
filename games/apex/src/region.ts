@@ -5313,7 +5313,7 @@ function buildFurniture(): void {
     surfGrid = null;
     airReady();
   }
-  (window as unknown as { apexWorld?: unknown }).apexWorld = { venues, wild, air, walker };   // review hooks (scripts/apex-venue-shots.mjs)
+  (window as unknown as { apexWorld?: unknown }).apexWorld = { venues, wild, air, walker, satnav: () => satnavUi, openSatnav, startDrive };   // review hooks (scripts/apex-venue-shots.mjs)
 
   // countryside set pieces for the reference shots: creek, covered bridge, paved and dirt lanes, barn
   {
@@ -7435,6 +7435,10 @@ function stepDrive(dt: number): void {
     const boostTgt = rawGas * Math.max(0, (ps.rpm - idle) / Math.max(1, red - idle));
     ps.turboBoost += (boostTgt - ps.turboBoost) * (1 - Math.exp(-7 * dt));
   }
+  stepVenueRun(dt, ps, input.throttle, locked);                                  // the derby's cars, the pull's sled
+  if (walker.active || pendingWalk) stepWalker(dt);                              // on foot: the vehicle waits where it was left
+  if (air) stepAir(dt);                                                           // flying, skydiving, and the co-pilot bringing a plane home
+  stepSatnav(dt);                                                                 // turn-by-turn in free roam
   gameAudio.update(ps, SOV_SPEC, locked ? rawGas : input.throttle);          // buildings and barriers are handled below on the real footprints
   const wetNightNow = Math.min(1, wx.cur.wet * 0.85 + (NIGHT_K[todKey] ?? 0) * 1.15);
   if (competition) {
@@ -7537,10 +7541,6 @@ function stepDrive(dt: number): void {
   }
   // Sync rooftop police lightbar strobe cleanly with player Siren ON/OFF state (both Cop Pursuit & Free Roam Police Interceptor)
   {
-  stepVenueRun(dt, ps, input.throttle, locked);                                  // the derby's cars, the pull's sled
-  if (walker.active || pendingWalk) stepWalker(dt);                              // on foot: the vehicle waits where it was left
-  if (air) stepAir(dt);                                                           // flying, skydiving, and the co-pilot bringing a plane home
-  stepSatnav(dt);                                                                 // turn-by-turn in free roam
     const pLights = s.car.userData.sirenLights as THREE.Mesh[] | undefined;
     if (pLights && pLights.length >= 2) {
       if (gameAudio.isSirenOn) {
@@ -7933,6 +7933,11 @@ function stepDrive(dt: number): void {
 }
 addEventListener('keydown', (e) => {
   if (e.code === 'KeyK' && driving && !replay.active) { e.preventDefault(); photo.toggle(); return; }
+  if (e.code === 'KeyV' && driving && !replay.active && !walker.active) { e.preventDefault(); cycleVehicle(); return; }
+  if (e.code === 'KeyF' && driving && !pursuitMode && !replay.active) { e.preventDefault(); toggleWalker(); return; }
+  if (e.code === 'KeyN' && driving && !replay.active && !satnavUi?.open) { e.preventDefault(); openSatnav(); return; }
+  if (e.code === 'KeyJ' && driving && air?.flying) { e.preventDefault(); if (air.jump(groundH)) showBanner('JUMP! SPACE OPENS THE CANOPY', 'gold', 2200); else if (air.message) showBanner(air.message.toUpperCase(), 'bad', 1400); return; }
+  if (e.code === 'Space' && driving && air?.diving) { e.preventDefault(); air.openCanopy(); }
   if (replay.active) {
     if (replay.key(e.code)) {
       e.preventDefault();
@@ -8013,11 +8018,6 @@ async function boot(): Promise<void> {
   if (USE_WEBGPU) {
     setBootProgress(8, 'INITIALIZING WEBGPU & SNAPDRAGON PIPELINE');
     try {
-  if (e.code === 'KeyV' && driving && !replay.active && !walker.active) { e.preventDefault(); cycleVehicle(); return; }
-  if (e.code === 'KeyF' && driving && !pursuitMode && !replay.active) { e.preventDefault(); toggleWalker(); return; }
-  if (e.code === 'KeyN' && driving && !replay.active && !satnavUi?.open) { e.preventDefault(); openSatnav(); return; }
-  if (e.code === 'KeyJ' && driving && air?.flying) { e.preventDefault(); if (air.jump(groundH)) showBanner('JUMP! SPACE OPENS THE CANOPY', 'gold', 2200); else if (air.message) showBanner(air.message.toUpperCase(), 'bad', 1400); return; }
-  if (e.code === 'Space' && driving && air?.diving) { e.preventDefault(); air.openCanopy(); }
       await (renderer as unknown as THREE_GPU.WebGPURenderer).init();
       webgpuReady = true;
       // Probe real WebGPU GPUDevice.adapterInfo + Snapdragon/Adreno SoC + WebNN/Hexagon NPU + thermal headroom
@@ -8303,6 +8303,8 @@ async function boot(): Promise<void> {
     // every Chora Fest stage has a gravel access track from the nearest road (tools/plan_festival.py); they join the country-road network
     if (festivalData?.access?.length) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...festivalData.access.map((r) => ({ kind: 'dirt' as const, xz: r.xz, half: r.half }))); }
     for (const st of festivalData?.sites ?? []) { const k = st.kind === 'main' ? 1.6 : 1; pads.push({ x: st.x, z: st.z, w: 70 * k, d: 70 * k, rot: 0 }); }   // a graded pad under every festival stage and its crowd area
+    if (venues) pads.push(...venues.pads());                                           // the derby bowls' sites
+    if (air) pads.push(air.pad());                                                      // the airfield, graded flat
     console.log('graded pads', carvePads(heights, meta.width, meta.height, meta.mpp, pads));
   }
   scenicData = ((await fetch(BASE + 'scenic_roads.json').then((x) => (x.ok ? x.json() : null)).catch(() => null)) as { roads: ScenicRoad[] } | null)?.roads ?? [];
@@ -8378,8 +8380,6 @@ async function boot(): Promise<void> {
     }
     for (const r of countryNet?.roads ?? []) {
       const rr = r as { kind: string; xz: number[][]; half?: number; trail?: boolean; driveway?: boolean; town?: boolean };
-    if (venues) pads.push(...venues.pads());                                           // the derby bowls' sites
-    if (air) pads.push(air.pad());                                                      // the airfield, graded flat
       const cls: GradeClass = rr.kind === 'drive' ? 'drive' : rr.kind === 'dirt' || rr.trail ? 'lane' : rr.half === 10 ? 'freeway' : rr.xz === meta.coastal_highway.xz ? 'highway' : rr.town ? 'street' : 'rural';
       roads.push({ xz: rr.xz, half: rr.half ?? 3.6, cls });
     }
@@ -8407,6 +8407,10 @@ async function boot(): Promise<void> {
     const cc = meta.circuits.great_lakes_cliff_raceway;
     if (cc) { cliffDesign = designCliffTrack(cc as { xz: number[][]; y?: number[]; tunnel?: { from: number; to: number } }); carveCliffRaceway(heights, meta.width, meta.height, meta.mpp, cliffDesign); cliffIx = indexTrack(cliffDesign); (window as unknown as { cliffDesign: unknown }).cliffDesign = cliffDesign; }
   }
+  // the venues are designed on the graded ground and grade their own sites last (the speedway's infield and banking, the motocross formations)
+  if (venues) console.log('venues carve', JSON.stringify(venues.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz })));
+  if (wild) console.log('marsh carve', JSON.stringify(wild.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz })));
+  if (air) air.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz }, hAt(air.spec.x, air.spec.z));
   setBootProgress(52, 'SCULPTING TERRAIN, WATER & ATMOSPHERE');
   buildTerrain();
   apexLighting.populateRegion(meta, hAt);
@@ -8438,6 +8442,9 @@ async function boot(): Promise<void> {
       lm.push({ name, x, z, kind });
     }
     for (const st of festivalData?.sites ?? []) lm.push({ name: st.name, x: st.x, z: st.z, kind: 'festival' });
+    for (const v of venues?.landmarks() ?? []) lm.push({ name: v.name, x: v.x, z: v.z, kind: 'track' });
+    for (const v of wild?.landmarks() ?? []) lm.push({ name: v.name, x: v.x, z: v.z, kind: 'nature' });
+    if (air) lm.push({ name: air.spec.name, x: air.spec.x, z: air.spec.z, kind: 'airport' });
     for (const sr of scenicData) {
       const m = sr.xz[sr.xz.length >> 1];
       if (m) lm.push({ name: sr.name, x: m[0], z: m[1], kind: 'track' });
@@ -8482,10 +8489,6 @@ async function boot(): Promise<void> {
               b = Math.round((42 + u * 16 + elev * 12) * contour);
             } else {
               // Rural farmland & Michigan pinewoods (subtle farm parcel grid in farmland belt!)
-  // the venues are designed on the graded ground and grade their own sites last (the speedway's infield and banking, the motocross formations)
-  if (venues) console.log('venues carve', JSON.stringify(venues.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz })));
-  if (wild) console.log('marsh carve', JSON.stringify(wild.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz })));
-  if (air) air.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz }, hAt(air.spec.x, air.spec.z));
               const isFarm = wx > -4400 && wx < 2400 && wz > -2200 && wz < 4200 && h < 90;
               const parcel = isFarm && (((Math.floor(wx / 260) + Math.floor(wz / 210)) & 1) === 0) ? 1.09 : 0.96;
               r = Math.round((22 + elev * 24) * parcel * contour);
@@ -8517,16 +8520,6 @@ async function boot(): Promise<void> {
   const trenchP = buildTrenchLayer().catch((e) => console.error('trench failed', e));
   // Stream the 8-layer 512x512 ground PBR array pack cleanly in background (groundArrays.ts yields 16 ms between layers,
   // so players who enter Drive City or Race right away ALWAYS get full ground PBR relief instead of bare satellite pixels)
-    for (const v of venues?.landmarks() ?? []) lm.push({ name: v.name, x: v.x, z: v.z, kind: 'track' });
-    for (const v of wild?.landmarks() ?? []) lm.push({ name: v.name, x: v.x, z: v.z, kind: 'nature' });
-    if (air) lm.push({ name: air.spec.name, x: air.spec.x, z: air.spec.z, kind: 'airport' });
-    for (const sr of scenicData) {
-      const m = sr.xz[sr.xz.length >> 1];
-      if (m) lm.push({ name: sr.name, x: m[0], z: m[1], kind: 'track' });
-    }
-    if (portData?.cranes?.length) lm.push({ name: 'Container Port', x: portData.cranes[0].x, z: portData.cranes[0].z, kind: 'industrial' });
-    if (portData?.tanks?.length) lm.push({ name: 'Refinery Tanks', x: portData.tanks[0].x, z: portData.tanks[0].z, kind: 'industrial' });
-    for (const town of RURAL_TOWNS) lm.push({ name: town.name, x: town.x, z: town.z, kind: 'town' });
   buildCity()
     .catch((e) => {
       console.error('city failed', e);

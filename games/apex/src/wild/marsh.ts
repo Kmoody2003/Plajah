@@ -71,7 +71,7 @@ export function buildMarsh(M: MarshSpec, ground: (x: number, z: number) => numbe
       idx.push(a, c, b, b, c, d);                                                    // faces up
     }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals(); geo.computeBoundingSphere();
-    const water = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x4a5a4c, roughness: 0.14, metalness: 0.15, envMapIntensity: 1.4 })   // tea-stained still water: dark, but it must still read as water from above);
+    const water = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x4a5a4c, roughness: 0.14, metalness: 0.15, envMapIntensity: 1.4 }));   // tea-stained still water: dark, but it must still read as water from above
     water.name = 'marsh water ' + M.id; water.receiveShadow = true; water.userData.noCull = true;
     group.add(water);
     waterMesh = water;
