@@ -56,6 +56,8 @@ export interface DynCar {
   ratios: number[]; final: number; eta: number; idle: number; redline: number; peakT: number; curve: readonly number[]; peakPowerRpm: number;
   frontDrive: number; brakeTotal: number; brakeFront: number; handbrakeT: number; engineI: number;
   lsdPreload: number; lsdRamp: number; steerMax: number;
+  /** suspension: sprung mass, pitch/roll inertia, wheel rate, damping, anti-roll per wheel (front/rear), travel, roll-centre height, anti-dive share */
+  ms: number; Ip: number; Ir: number; ks: number; cs: number; karbF: number; karbR: number; travel: number; hrc: number; antiPitch: number;
   /** electric motor: full torque evT up to its base speed, then constant power evP (W) */
   ev: boolean; evT: number; evP: number;
 }
@@ -144,6 +146,13 @@ export function dynCar(spec: CarSpec): DynCar {
     frontDrive: spec.drivetrain === 'FWD' ? 1 : spec.drivetrain === 'AWD' ? 0.4 : 0,
     brakeTotal, brakeFront: spec.brakes.frontBias, handbrakeT: 0.35 * mu * m * G * R, engineI: spec.engine.aspiration === 'Electric' ? 0.06 : 0.22,
     lsdPreload: 20 + 160 * lsd, lsdRamp: 0.05 + 0.6 * lsd, steerMax: id ? id.steerMax * (spec.steerMaxRad / id.steerRef) : spec.steerMaxRad,
+    ...(() => {
+      // the springs carry the sprung mass; anti-roll bars are sized so the front axle takes rollFront of the roll stiffness (front-biased: the car understeers at the limit)
+      const ms = m * 0.88, t = spec.trackWidth, ks = spec.suspension.springRateNm, rf = spec.drivetrain === 'FWD' ? 0.66 : 0.6;
+      const springRoll = ks * t * t / 2, total = 2 * springRoll * (1 + 0.8 * spec.suspension.antiRollFactor);
+      const kaF = Math.max(0, rf * total - springRoll), kaR = Math.max(0, (1 - rf) * total - springRoll);
+      return { ms, Ip: ms * a * b * 0.9, Ir: ms * 0.17 * t * t, ks, cs: spec.suspension.damperNsM, karbF: kaF / (t * t), karbR: kaR / (t * t), travel: spec.suspension.travelM, hrc: 0.3 * h, antiPitch: 0.25 };
+    })(),
     ev: spec.engine.aspiration === 'Electric', evP: spec.engine.peakHp * 745.7, evT: (spec.engine.peakHp * 745.7) / (0.3 * redline * Math.PI / 30),
   };
   derivedCache.set(spec, d);
@@ -151,12 +160,14 @@ export function dynCar(spec: CarSpec): DynCar {
 }
 
 interface WheelDyn { w: number; y: number; Fz: number; Fx: number; Fy: number; alpha: number; kappa: number; slide: number; /** combined slip over the peak (1 = at the limit) */ use: number }
-interface DynState { wheels: WheelDyn[]; u: number; v: number; r: number; ax: number; ay: number; gear: number; shift: number; reverseHold: number; tcs: number; lastVel: [number, number]; lastYawRate: number }
+interface DynState { wheels: WheelDyn[]; u: number; v: number; r: number; ax: number; ay: number; axR: number; ayR: number;
+  /** sprung body: height (m, relative to the static ride), pitch (nose down +), roll (right side down +) and their rates; per-corner compression and the road under each wheel (filtered by the tyre) */
+  bodyInit: boolean; yb: number; ybv: number; th: number; thv: number; ph: number; phv: number; comp: number[]; road: number[]; roadV: number[]; gear: number; shift: number; reverseHold: number; tcs: number; lastVel: [number, number]; lastYawRate: number }
 const dynStates = new WeakMap<CarState, DynState>();
 function dynOf(s: CarState): DynState {
   let d = dynStates.get(s);
   if (!d) {
-    d = { wheels: [0, 1, 2, 3].map(() => ({ w: 0, y: 0, Fz: 0, Fx: 0, Fy: 0, alpha: 0, kappa: 0, slide: 0, use: 0 })), u: 0, v: 0, r: 0, ax: 0, ay: 0, gear: 1, shift: 0, reverseHold: 0, tcs: 1, lastVel: [NaN, NaN], lastYawRate: NaN };
+    d = { wheels: [0, 1, 2, 3].map(() => ({ w: 0, y: 0, Fz: 0, Fx: 0, Fy: 0, alpha: 0, kappa: 0, slide: 0, use: 0 })), u: 0, v: 0, r: 0, ax: 0, ay: 0, axR: 0, ayR: 0, bodyInit: false, yb: 0, ybv: 0, th: 0, thv: 0, ph: 0, phv: 0, comp: [0, 0, 0, 0], road: [0, 0, 0, 0], roadV: [0, 0, 0, 0], gear: 1, shift: 0, reverseHold: 0, tcs: 1, lastVel: [NaN, NaN], lastYawRate: NaN };
     dynStates.set(s, d);
   }
   return d;
@@ -214,6 +225,19 @@ export function stepCarDynamics(
   const throttle = rev ? input.brake : input.throttle, brake = rev ? input.throttle : input.brake;
 
   const n = Math.max(1, Math.ceil(frame * SIM_HZ)), h = frame / n;
+  // the ground under each wheel this frame (end of the frame), against the plane the body sits on
+  {
+    const sy = Math.sin(state.yaw), cy = Math.cos(state.yaw), ht = spec.trackWidth / 2, px = state.pos.x + state.vel.x * frame, pz = state.pos.z + state.vel.z * frame;
+    const off = [[c.a, ht], [c.a, -ht], [-c.b, ht], [-c.b, -ht]];
+    const g = off.map(([f, l]) => terrainHeight(px + sy * f + cy * l, pz + cy * f - sy * l));
+    if (!d.bodyInit || g.some((x, i) => Math.abs(x - d.road[i]) > 1.5)) {        // first step, a respawn or a cliff: settle the body on the ground as it is
+      d.road = g.slice(); d.roadV = [0, 0, 0, 0]; d.comp = [0, 0, 0, 0];
+      const gm = (g[0] + g[1] + g[2] + g[3]) / 4;
+      d.yb = gm; d.ybv = 0; d.th = ((g[2] + g[3]) - (g[0] + g[1])) / 2 / c.L; d.thv = 0; d.ph = ((g[0] + g[2]) - (g[1] + g[3])) / 2 / c.track; d.phv = 0;
+      d.bodyInit = true;
+    }
+    for (let i = 0; i < 4; i++) d.roadV[i] = (g[i] - d.road[i]) / frame;       // the tyre's own spring and the unsprung mass smooth this (below)
+  }
   const halfT = c.track / 2;
   // wheel positions (forward, left) from the CG: FL, FR, RL, RR
   const pf = [c.a, c.a, -c.b, -c.b], pl = [halfT, -halfT, halfT, -halfT];
@@ -241,12 +265,47 @@ export function stepCarDynamics(
       if (e > 0) { escBrake[r > 0 ? 1 : 0] = Math.min(0.35 * c.brakeTotal, 6000 * e); stmCut = Math.max(0.2, 1 - e * 3); }
       else if (Math.abs(rRef) > 0.05 && Math.abs(r) < Math.abs(rRef) - 0.08) escBrake[rRef > 0 ? 2 : 3] = Math.min(0.15 * c.brakeTotal, 3000 * (Math.abs(rRef) - Math.abs(r)));
     }
-    // loads: static + aero + transfer from the (lagged) accelerations
+    // loads from the suspension: the sprung body heaves, pitches and rolls on four springs, dampers and two anti-roll bars.
+    // The road moves each corner; acceleration pitches and rolls the body through the CG height (less what the linkage carries
+    // straight to the tyres: the roll centre and anti-dive). Each tyre carries its corner's spring + damper + bar, the unsprung weight and that direct share.
     const down = 0.5 * RHO * c.ClA * u * u;
-    const lonT = (c.m * d.ax * c.h) / c.L / 2;
-    const latF = (c.rollFront * c.m * d.ay * c.h) / c.track, latR = ((1 - c.rollFront) * c.m * d.ay * c.h) / c.track;
-    const fzStatF = (c.m * G * c.b) / c.L / 2 + (down * c.aeroFront) / 2, fzStatR = (c.m * G * c.a) / c.L / 2 + (down * (1 - c.aeroFront)) / 2;
-    const fz = [fzStatF - lonT - latF, fzStatF - lonT + latF, fzStatR + lonT - latR, fzStatR + lonT + latR].map((x) => (airborne ? 0 : Math.max(0, x)));
+    const fz = [0, 0, 0, 0];
+    {
+      const tyreLag = 1 - Math.exp(-h / 0.012);                               // tyre and unsprung mass: the wheel follows the road in ~12 ms
+      const ms = c.ms, mu = c.m - c.ms;
+      const sF = (ms * G * c.b) / c.L / 2, sR = (ms * G * c.a) / c.L / 2;     // static sprung load per corner
+      const stat = [sF, sF, sR, sR];
+      const comp = d.comp, compV = [0, 0, 0, 0], F = [0, 0, 0, 0];
+      for (let i = 0; i < 4; i++) {
+        const target = d.road[i] + d.roadV[i] * h;
+        const rNew = d.road[i] + (target - d.road[i]) * tyreLag;
+        const rV = (rNew - d.road[i]) / h;
+        d.road[i] = rNew;
+        // corner height of the body (nose down lowers the front, right side down lowers the right)
+        const yc = d.yb - d.th * pf[i] + d.ph * pl[i];
+        const ycV = d.ybv - d.thv * pf[i] + d.phv * pl[i];
+        comp[i] = d.road[i] - yc; compV[i] = rV - ycV;
+      }
+      for (let i = 0; i < 4; i++) {
+        const o = i ^ 1, karb = i < 2 ? c.karbF : c.karbR;
+        let f = stat[i] + c.ks * comp[i] + c.cs * Math.max(-3, Math.min(3, compV[i])) + karb * (comp[i] - comp[o]);
+        if (comp[i] > c.travel) f += c.ks * 12 * (comp[i] - c.travel);         // bump stop
+        F[i] = airborne ? 0 : Math.max(0, f);
+      }
+      // the body: forces from the corners, gravity, downforce, and the inertial pitch/roll moments the linkage does not carry
+      const Fsum = F[0] + F[1] + F[2] + F[3];
+      const hb = c.h - c.hrc;
+      const Mp = -ms * d.axR * c.h * (1 - c.antiPitch) + down * (c.aeroFront - c.b / c.L) * c.L - (F[0] + F[1]) * c.a + (F[2] + F[3]) * c.b;
+      const Mr = ms * d.ayR * hb + (F[0] + F[2]) * (c.track / 2) - (F[1] + F[3]) * (c.track / 2);
+      d.ybv += ((Fsum - ms * G - down) / ms) * h; d.yb += d.ybv * h;
+      d.thv += (Mp / c.Ip) * h; d.th += d.thv * h;
+      d.phv += (Mr / c.Ir) * h; d.ph += d.phv * h;
+      // what goes to the tyres: the corner force, the unsprung weight, and the direct (linkage) transfer
+      const dirLon = (c.m * d.axR * c.h * c.antiPitch + mu * d.axR * c.R) / c.L / 2;
+      const dirLatF = ((c.m * c.b) / c.L) * d.ayR * c.hrc / c.track, dirLatR = ((c.m * c.a) / c.L) * d.ayR * c.hrc / c.track;
+      const dir = [-dirLon - dirLatF, -dirLon + dirLatF, dirLon - dirLatR, dirLon + dirLatR];
+      for (let i = 0; i < 4; i++) fz[i] = airborne || F[i] <= 0 ? 0 : Math.max(0, F[i] + (mu * G) / 4 + dir[i]);
+    }
 
     // engine and gearbox (the driven wheels' mean speed sets the revs)
     let wDriven = 0;
@@ -360,6 +419,7 @@ export function stepCarDynamics(
     }
     const lag = 1 - Math.exp(-h / 0.06);                                    // the body takes a moment to settle onto its springs
     d.ax += (ax - d.ax) * lag; d.ay += (ay - d.ay) * lag;
+    d.axR = ax; d.ayR = ay;
     state.yaw += d.r * h;
     const sy = Math.sin(state.yaw), cy = Math.cos(state.yaw);
     state.vel.x = sy * d.u + cy * d.v; state.vel.z = cy * d.u - sy * d.v;
@@ -379,6 +439,11 @@ export function stepCarDynamics(
   state.forwardSpeed = d.u;
   state.lateralSpeed = d.v;
   for (let i = 0; i < 4; i++) { state.wheelLoadN[i] = d.wheels[i].Fz; state.wheelSlip[i] = state.isAirborne ? 0 : d.wheels[i].slide; }
+  if (!state.isAirborne) {
+    for (let i = 0; i < 4; i++) state.wheelCompression[i] = Math.max(-c.travel, Math.min(c.travel, d.comp[i]));
+    state.pitch = Math.max(-0.095, Math.min(0.095, d.th - ((d.road[2] + d.road[3]) - (d.road[0] + d.road[1])) / 2 / c.L));
+    state.roll = Math.max(-0.11, Math.min(0.11, d.ph - ((d.road[0] + d.road[2]) - (d.road[1] + d.road[3])) / 2 / c.track));
+  }
   const spinW = c.frontDrive === 1 ? (d.wheels[0].w + d.wheels[1].w) / 2 : (d.wheels[2].w + d.wheels[3].w) / 2;
   state.wheelSpin += spinW * frame;
   const beta = state.speedMps > 3 ? Math.atan2(Math.abs(d.v), Math.abs(d.u)) : 0;

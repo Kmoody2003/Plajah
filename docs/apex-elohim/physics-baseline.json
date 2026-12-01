@@ -1,5 +1,5 @@
 {
- "at": "2026-12-01T15:23:18.139Z",
+ "at": "2026-12-01T15:32:19.937Z",
  "hz": 60,
  "physics": "games/apex/src/physics.ts (stepCarPhysics)",
  "cars": [
@@ -49,6 +49,23 @@
     "yawGainPct": 110.4772988472996,
     "sideslip0": 0,
     "sideslipPeak": 1.5475178878007414e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4079,
+     "loadMaxN": 4196,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -97,6 +114,23 @@
     "yawGainPct": 105.4251729279697,
     "sideslip0": 2.290836956372223e-15,
     "sideslipPeak": 1.5730861201815692e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 2809,
+     "loadMaxN": 2905,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.04,
+     "maxLoad": 1.06,
+     "airborne": false
+    }
    }
   },
   {
@@ -145,6 +179,23 @@
     "yawGainPct": 88.33950424390127,
     "sideslip0": 0,
     "sideslipPeak": 2.4977488892074235e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5982,
+     "loadMaxN": 6111,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -193,6 +244,23 @@
     "yawGainPct": 88.01072795093722,
     "sideslip0": 0,
     "sideslipPeak": 1.6628403245035622e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5812,
+     "loadMaxN": 5941,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -241,6 +309,23 @@
     "yawGainPct": 84.64919050789356,
     "sideslip0": 0,
     "sideslipPeak": 2.567933276760099e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5637,
+     "loadMaxN": 5766,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -289,6 +374,23 @@
     "yawGainPct": 61.52779517259628,
     "sideslip0": 4.582668572304947e-15,
     "sideslipPeak": 1.460546736315819e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3470,
+     "loadMaxN": 3574,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.05,
+     "airborne": false
+    }
    }
   },
   {
@@ -337,6 +439,23 @@
     "yawGainPct": 76.62198343589904,
     "sideslip0": 9.164912380077007e-15,
     "sideslipPeak": 2.315134707674819e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5131,
+     "loadMaxN": 5216,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.04,
+     "maxLoad": 1.05,
+     "airborne": false
+    }
    }
   },
   {
@@ -385,6 +504,23 @@
     "yawGainPct": 93.42357441034639,
     "sideslip0": 4.582096639427595e-15,
     "sideslipPeak": 9.847239139105726e-15
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4447,
+     "loadMaxN": 4585,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.1,
+     "maxLoad": 1.12,
+     "airborne": false
+    }
    }
   },
   {
@@ -433,6 +569,23 @@
     "yawGainPct": 64.16836771088177,
     "sideslip0": 4.582182439063411e-15,
     "sideslipPeak": 1.453681485536141e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3247,
+     "loadMaxN": 3411,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.17,
+     "maxLoad": 1.19,
+     "airborne": false
+    }
    }
   },
   {
@@ -481,6 +634,23 @@
     "yawGainPct": 88.52748718895312,
     "sideslip0": 0,
     "sideslipPeak": 2.4333543976546125e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4182,
+     "loadMaxN": 4353,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.11,
+     "maxLoad": 1.12,
+     "airborne": false
+    }
    }
   },
   {
@@ -529,6 +699,23 @@
     "yawGainPct": 59.09331452569939,
     "sideslip0": 0,
     "sideslipPeak": 8.944332590129416e-15
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4951,
+     "loadMaxN": 5077,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.15,
+     "maxLoad": 1.16,
+     "airborne": false
+    }
    }
   },
   {
@@ -577,6 +764,23 @@
     "yawGainPct": 87.61992905621294,
     "sideslip0": 0,
     "sideslipPeak": 9.672765845921866e-15
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3870,
+     "loadMaxN": 4049,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.21,
+     "maxLoad": 1.22,
+     "airborne": false
+    }
    }
   },
   {
@@ -625,6 +829,23 @@
     "yawGainPct": 62.564225326863095,
     "sideslip0": 0,
     "sideslipPeak": 1.2246798676800052e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3404,
+     "loadMaxN": 3504,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.07,
+     "maxLoad": 1.08,
+     "airborne": false
+    }
    }
   },
   {
@@ -673,6 +894,23 @@
     "yawGainPct": 61.92200524248002,
     "sideslip0": 0,
     "sideslipPeak": 1.9363403875697204e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3034,
+     "loadMaxN": 3137,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.07,
+     "maxLoad": 1.09,
+     "airborne": false
+    }
    }
   },
   {
@@ -721,6 +959,23 @@
     "yawGainPct": 87.81046401016806,
     "sideslip0": 0,
     "sideslipPeak": 9.09059169816778e-15
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3722,
+     "loadMaxN": 3886,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.21,
+     "maxLoad": 1.23,
+     "airborne": false
+    }
    }
   },
   {
@@ -769,6 +1024,23 @@
     "yawGainPct": 87.71611354185063,
     "sideslip0": 0,
     "sideslipPeak": 1.9475553484224633e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4012,
+     "loadMaxN": 4159,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.19,
+     "maxLoad": 1.2,
+     "airborne": false
+    }
    }
   },
   {
@@ -817,6 +1089,23 @@
     "yawGainPct": 59.1106213358737,
     "sideslip0": 0,
     "sideslipPeak": 8.938429454630064e-15
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4833,
+     "loadMaxN": 5009,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.15,
+     "maxLoad": 1.17,
+     "airborne": false
+    }
    }
   },
   {
@@ -865,6 +1154,23 @@
     "yawGainPct": 87.9683973098028,
     "sideslip0": 4.581495540031045e-15,
     "sideslipPeak": 1.3405685079577717e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3608,
+     "loadMaxN": 3761,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.22,
+     "maxLoad": 1.24,
+     "airborne": false
+    }
    }
   },
   {
@@ -913,6 +1219,23 @@
     "yawGainPct": 58.866966692209544,
     "sideslip0": 2.2912275371355404e-15,
     "sideslipPeak": 9.514160855200443e-15
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3664,
+     "loadMaxN": 3853,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.33,
+     "maxLoad": 1.36,
+     "airborne": false
+    }
    }
   },
   {
@@ -961,6 +1284,23 @@
     "yawGainPct": 87.89532718707409,
     "sideslip0": 2.290981480727094e-15,
     "sideslipPeak": 1.462605111801462e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3695,
+     "loadMaxN": 3861,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.38,
+     "maxLoad": 1.4,
+     "airborne": false
+    }
    }
   },
   {
@@ -1009,6 +1349,23 @@
     "yawGainPct": 59.01561770278807,
     "sideslip0": 4.588552412029742e-15,
     "sideslipPeak": 6.641566186476161e-15
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4520,
+     "loadMaxN": 4674,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.16,
+     "maxLoad": 1.18,
+     "airborne": false
+    }
    }
   },
   {
@@ -1057,6 +1414,23 @@
     "yawGainPct": 59.01863799492513,
     "sideslip0": 4.588226825234906e-15,
     "sideslipPeak": 9.022042179177258e-15
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4251,
+     "loadMaxN": 4404,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.17,
+     "maxLoad": 1.19,
+     "airborne": false
+    }
    }
   },
   {
@@ -1105,6 +1479,23 @@
     "yawGainPct": 59.023482738701816,
     "sideslip0": 4.587750868854933e-15,
     "sideslipPeak": 9.305152984238356e-15
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3838,
+     "loadMaxN": 3988,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.2,
+     "maxLoad": 1.22,
+     "airborne": false
+    }
    }
   },
   {
@@ -1153,6 +1544,23 @@
     "yawGainPct": 94.19013453594087,
     "sideslip0": 4.591784674323699e-15,
     "sideslipPeak": 1.7051495953491704e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 2641,
+     "loadMaxN": 2744,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.3
+    },
+    "crest": {
+     "minLoad": 1.04,
+     "maxLoad": 1.05,
+     "airborne": false
+    }
    }
   },
   {
@@ -1201,6 +1609,23 @@
     "yawGainPct": 92.9403787676303,
     "sideslip0": 2.2942279795954968e-15,
     "sideslipPeak": 1.4834284862786074e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3013,
+     "loadMaxN": 3113,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.05,
+     "airborne": false
+    }
    }
   },
   {
@@ -1249,6 +1674,23 @@
     "yawGainPct": 87.54095291775677,
     "sideslip0": 2.2917167861465205e-15,
     "sideslipPeak": 1.6600930778537354e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3337,
+     "loadMaxN": 3434,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -1297,6 +1739,23 @@
     "yawGainPct": 85.10169552544681,
     "sideslip0": 2.2914180091583198e-15,
     "sideslipPeak": 1.6737182765162213e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3629,
+     "loadMaxN": 3733,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -1345,6 +1804,23 @@
     "yawGainPct": 82.40639729263978,
     "sideslip0": 0,
     "sideslipPeak": 1.6385959858711416e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3775,
+     "loadMaxN": 3879,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -1393,6 +1869,23 @@
     "yawGainPct": 93.58050270396883,
     "sideslip0": 6.883000169101433e-15,
     "sideslipPeak": 2.651606330921357e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3596,
+     "loadMaxN": 3708,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1.04,
+     "maxLoad": 1.05,
+     "airborne": false
+    }
    }
   },
   {
@@ -1441,6 +1934,23 @@
     "yawGainPct": 92.29619599452256,
     "sideslip0": 0,
     "sideslipPeak": 1.7475828004083108e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 3796,
+     "loadMaxN": 3908,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1.04,
+     "maxLoad": 1.05,
+     "airborne": false
+    }
    }
   },
   {
@@ -1489,6 +1999,23 @@
     "yawGainPct": 90.2012861913775,
     "sideslip0": 0,
     "sideslipPeak": 1.6507593786465556e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4217,
+     "loadMaxN": 4320,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.05,
+     "airborne": false
+    }
    }
   },
   {
@@ -1537,6 +2064,23 @@
     "yawGainPct": 111.61368406972572,
     "sideslip0": 0,
     "sideslipPeak": 1.6129153122845873e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4531,
+     "loadMaxN": 4655,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -1585,6 +2129,23 @@
     "yawGainPct": 113.86001272447915,
     "sideslip0": 1.374657767151854e-14,
     "sideslipPeak": 2.4462281149249656e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4018,
+     "loadMaxN": 4191,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.2,
+     "maxLoad": 1.21,
+     "airborne": false
+    }
    }
   },
   {
@@ -1633,6 +2194,23 @@
     "yawGainPct": 121.1063250665891,
     "sideslip0": 0,
     "sideslipPeak": 1.9876441104801376e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4338,
+     "loadMaxN": 4443,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -1681,6 +2259,23 @@
     "yawGainPct": 85.372791095915,
     "sideslip0": 0,
     "sideslipPeak": 1.6132353680925197e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4780,
+     "loadMaxN": 4900,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -1729,6 +2324,23 @@
     "yawGainPct": 91.94352385530986,
     "sideslip0": 0,
     "sideslipPeak": 1.6969550531536098e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4856,
+     "loadMaxN": 5023,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1.01,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -1777,6 +2389,23 @@
     "yawGainPct": 125.67097927773054,
     "sideslip0": 0,
     "sideslipPeak": 1.786658696871467e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5490,
+     "loadMaxN": 5646,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1.01,
+     "maxLoad": 1.02,
+     "airborne": false
+    }
    }
   },
   {
@@ -1825,6 +2454,23 @@
     "yawGainPct": 125.43430581263367,
     "sideslip0": 4.591607528098909e-15,
     "sideslipPeak": 1.535591077168147e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5691,
+     "loadMaxN": 5867,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1.01,
+     "maxLoad": 1.02,
+     "airborne": false
+    }
    }
   },
   {
@@ -1873,6 +2519,23 @@
     "yawGainPct": 124.9907426721037,
     "sideslip0": 4.589445073914476e-15,
     "sideslipPeak": 2.398674326241898e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 6082,
+     "loadMaxN": 6227,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1.01,
+     "maxLoad": 1.02,
+     "airborne": false
+    }
    }
   },
   {
@@ -1921,6 +2584,23 @@
     "yawGainPct": 128.8333132095567,
     "sideslip0": 2.299945027007988e-15,
     "sideslipPeak": 1.5660815613613516e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5336,
+     "loadMaxN": 5529,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.3
+    },
+    "crest": {
+     "minLoad": 1.01,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -1969,6 +2649,23 @@
     "yawGainPct": 90.82669929603023,
     "sideslip0": 0,
     "sideslipPeak": 1.995180501578531e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4850,
+     "loadMaxN": 4975,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -2017,6 +2714,23 @@
     "yawGainPct": 92.02454587437019,
     "sideslip0": 2.292671959246795e-15,
     "sideslipPeak": 1.693302719915095e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5733,
+     "loadMaxN": 5856,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -2065,6 +2779,23 @@
     "yawGainPct": 92.23985903021708,
     "sideslip0": 2.292453361679258e-15,
     "sideslipPeak": 1.671250413520525e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5658,
+     "loadMaxN": 5783,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -2113,6 +2844,23 @@
     "yawGainPct": 89.69691936213924,
     "sideslip0": 4.5833515465188826e-15,
     "sideslipPeak": 3.122537601588783e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 7062,
+     "loadMaxN": 7186,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.01,
+     "maxLoad": 1.02,
+     "airborne": false
+    }
    }
   },
   {
@@ -2161,6 +2909,23 @@
     "yawGainPct": 92.64766506446898,
     "sideslip0": 0,
     "sideslipPeak": 2.2440678839564745e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 6613,
+     "loadMaxN": 6747,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -2209,6 +2974,23 @@
     "yawGainPct": 85.8910176105739,
     "sideslip0": 0,
     "sideslipPeak": 1.5762263725606857e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 6894,
+     "loadMaxN": 7017,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -2257,6 +3039,23 @@
     "yawGainPct": 90.3471409719616,
     "sideslip0": 0,
     "sideslipPeak": 2.2418696199466852e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4322,
+     "loadMaxN": 4460,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.05,
+     "airborne": false
+    }
    }
   },
   {
@@ -2305,6 +3104,23 @@
     "yawGainPct": 78.44400349894325,
     "sideslip0": 4.581640339639641e-15,
     "sideslipPeak": 2.9708330162103474e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5915,
+     "loadMaxN": 6032,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -2353,6 +3169,23 @@
     "yawGainPct": 77.17629603967924,
     "sideslip0": 0,
     "sideslipPeak": 1.0135495059348816e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 6062,
+     "loadMaxN": 6180,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -2401,6 +3234,23 @@
     "yawGainPct": 90.10414288769766,
     "sideslip0": 9.167466904270289e-15,
     "sideslipPeak": 1.6354281814456428e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5614,
+     "loadMaxN": 5733,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -2449,6 +3299,23 @@
     "yawGainPct": 92.54837084161866,
     "sideslip0": 4.58555777096752e-15,
     "sideslipPeak": 1.642851996631102e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5411,
+     "loadMaxN": 5541,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -2497,6 +3364,23 @@
     "yawGainPct": 84.63851195206385,
     "sideslip0": 4.581769697285513e-15,
     "sideslipPeak": 2.681726721754234e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5811,
+     "loadMaxN": 5942,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -2545,6 +3429,23 @@
     "yawGainPct": 84.35042737392769,
     "sideslip0": 0,
     "sideslipPeak": 2.4623442803782887e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5913,
+     "loadMaxN": 6040,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -2593,6 +3494,23 @@
     "yawGainPct": 82.02866117063348,
     "sideslip0": 4.581555722598716e-15,
     "sideslipPeak": 2.776744567991914e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4920,
+     "loadMaxN": 5058,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -2641,6 +3559,23 @@
     "yawGainPct": 90.34500804242253,
     "sideslip0": 4.5838783569441565e-15,
     "sideslipPeak": 2.145539360589264e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 6350,
+     "loadMaxN": 6477,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -2689,6 +3624,23 @@
     "yawGainPct": 83.24193149955221,
     "sideslip0": 4.581625509475049e-15,
     "sideslipPeak": 2.508570480457543e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5071,
+     "loadMaxN": 5207,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -2737,6 +3689,23 @@
     "yawGainPct": 88.26612683807026,
     "sideslip0": 0,
     "sideslipPeak": 2.6766217187329782e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5319,
+     "loadMaxN": 5440,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -2785,6 +3754,23 @@
     "yawGainPct": 90.68357354280498,
     "sideslip0": 4.585109316017757e-15,
     "sideslipPeak": 9.973955947047685e-15
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4177,
+     "loadMaxN": 4316,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.05,
+     "airborne": false
+    }
    }
   },
   {
@@ -2833,6 +3819,23 @@
     "yawGainPct": 92.22693444658606,
     "sideslip0": 4.585076561503143e-15,
     "sideslipPeak": 3.881503103654083e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5160,
+     "loadMaxN": 5304,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -2881,6 +3884,23 @@
     "yawGainPct": 92.88215454196511,
     "sideslip0": 4.586375158008381e-15,
     "sideslipPeak": 2.5743966163687223e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5261,
+     "loadMaxN": 5402,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -2929,6 +3949,23 @@
     "yawGainPct": 84.12914195040926,
     "sideslip0": 0,
     "sideslipPeak": 2.6492832974741002e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 6160,
+     "loadMaxN": 6281,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -2977,6 +4014,23 @@
     "yawGainPct": 90.54074584654256,
     "sideslip0": 4.5835669406222655e-15,
     "sideslipPeak": 2.42253785899914e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5565,
+     "loadMaxN": 5685,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -3025,6 +4079,23 @@
     "yawGainPct": 93.6857596376698,
     "sideslip0": 0,
     "sideslipPeak": 1.1053339111749303e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4623,
+     "loadMaxN": 4755,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -3073,6 +4144,23 @@
     "yawGainPct": 93.25794057948413,
     "sideslip0": 4.5865521175706444e-15,
     "sideslipPeak": 1.9064427874782645e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5359,
+     "loadMaxN": 5500,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -3121,6 +4209,23 @@
     "yawGainPct": 84.73843968602498,
     "sideslip0": 0,
     "sideslipPeak": 1.0581390460642139e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5119,
+     "loadMaxN": 5252,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -3169,6 +4274,23 @@
     "yawGainPct": 89.76912191226513,
     "sideslip0": 0,
     "sideslipPeak": 1.1037948128314916e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4200,
+     "loadMaxN": 4338,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.05,
+     "airborne": false
+    }
    }
   },
   {
@@ -3217,6 +4339,23 @@
     "yawGainPct": 92.52692155763651,
     "sideslip0": 0,
     "sideslipPeak": 2.0374919936856746e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4819,
+     "loadMaxN": 4952,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -3265,6 +4404,23 @@
     "yawGainPct": 90.33429979294696,
     "sideslip0": 4.584060977930193e-15,
     "sideslipPeak": 2.2110777869653072e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 6177,
+     "loadMaxN": 6306,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -3313,6 +4469,23 @@
     "yawGainPct": 81.13453958202581,
     "sideslip0": 4.582172835714154e-15,
     "sideslipPeak": 2.7452191986732728e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 4922,
+     "loadMaxN": 5057,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -3361,6 +4534,23 @@
     "yawGainPct": 83.31341794657024,
     "sideslip0": 4.582152889960768e-15,
     "sideslipPeak": 2.2310238103935564e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5761,
+     "loadMaxN": 5892,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -3409,6 +4599,23 @@
     "yawGainPct": 83.63692306277389,
     "sideslip0": 4.581758921535469e-15,
     "sideslipPeak": 3.3407914463915034e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5118,
+     "loadMaxN": 5259,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -3457,6 +4664,23 @@
     "yawGainPct": 84.45082098137122,
     "sideslip0": 0,
     "sideslipPeak": 1.6022605897024816e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 6009,
+     "loadMaxN": 6137,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -3505,6 +4729,23 @@
     "yawGainPct": 77.67082121538029,
     "sideslip0": 0,
     "sideslipPeak": 2.1195929329424024e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 5275,
+     "loadMaxN": 5397,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0
+    },
+    "crest": {
+     "minLoad": 1.03,
+     "maxLoad": 1.04,
+     "airborne": false
+    }
    }
   },
   {
@@ -3553,6 +4794,23 @@
     "yawGainPct": 86.68603083490342,
     "sideslip0": 4.582604055398263e-15,
     "sideslipPeak": 1.0414192775582536e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 6648,
+     "loadMaxN": 6772,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1.02,
+     "maxLoad": 1.03,
+     "airborne": false
+    }
    }
   },
   {
@@ -3601,6 +4859,23 @@
     "yawGainPct": 129.77861633762697,
     "sideslip0": 0,
     "sideslipPeak": 2.3098363608644046e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 9404,
+     "loadMaxN": 9670,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1,
+     "maxLoad": 1.02,
+     "airborne": false
+    }
    }
   },
   {
@@ -3649,6 +4924,23 @@
     "yawGainPct": 129.62302292495,
     "sideslip0": 5.744417174447856e-16,
     "sideslipPeak": 1.7601891601768496e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 10263,
+     "loadMaxN": 10524,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1,
+     "maxLoad": 1.02,
+     "airborne": false
+    }
    }
   },
   {
@@ -3697,6 +4989,23 @@
     "yawGainPct": 129.43495819711632,
     "sideslip0": 5.742028497965007e-16,
     "sideslipPeak": 1.768184842540963e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 11859,
+     "loadMaxN": 12128,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1,
+     "maxLoad": 1.02,
+     "airborne": false
+    }
    }
   },
   {
@@ -3745,6 +5054,23 @@
     "yawGainPct": 127.83747507904538,
     "sideslip0": 0,
     "sideslipPeak": 1.2402357543424994e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 10884,
+     "loadMaxN": 11116,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1,
+     "maxLoad": 1.02,
+     "airborne": false
+    }
    }
   },
   {
@@ -3793,6 +5119,23 @@
     "yawGainPct": 130.32134608436317,
     "sideslip0": 1.148180445951236e-15,
     "sideslipPeak": 1.5424290465584646e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 15170,
+     "loadMaxN": 15443,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1,
+     "maxLoad": 1.01,
+     "airborne": false
+    }
    }
   },
   {
@@ -3841,6 +5184,23 @@
     "yawGainPct": 129.94781749554818,
     "sideslip0": 0,
     "sideslipPeak": 1.2605497068005994e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 11245,
+     "loadMaxN": 11502,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.2
+    },
+    "crest": {
+     "minLoad": 1,
+     "maxLoad": 1.02,
+     "airborne": false
+    }
    }
   },
   {
@@ -3889,6 +5249,23 @@
     "yawGainPct": 127.04716874436568,
     "sideslip0": 1.7205231517531537e-15,
     "sideslipPeak": 1.2385526025410152e-14
+   },
+   "road": {
+    "kerb": {
+     "loadMinN": 15673,
+     "loadMaxN": 15917,
+     "yawKickDegS": 0,
+     "headingDeg": 0
+    },
+    "bump": {
+     "sideslipPeak": 0,
+     "yawSwingPct": 0.1
+    },
+    "crest": {
+     "minLoad": 1,
+     "maxLoad": 1.01,
+     "airborne": false
+    }
    }
   }
  ],
@@ -3941,5 +5318,5 @@
    }
   ]
  },
- "usPerStep": 2.8796345000000017
+ "usPerStep": 2.545059000000001
 }

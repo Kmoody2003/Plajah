@@ -268,3 +268,41 @@ Selected cars in Simulation:
 Heavy vehicles (4–6.4 t) corner at 0.49–0.54 g and stop in 51–59 m in Simulation, and at 0.65 g and 46–53 m in Arcade. Those are real bus and truck numbers.
 
 Still open: suspension loads into the tyres (kerbs, bumps and jumps), tyre temperature and wear, water depth per tyre in the wet, and AI and traffic on the tyre model.
+
+## Step 6: the suspension carries the tyres (2026-12-01)
+
+Tyre loads no longer come from a formula with a 60 ms lag. In the tyre model, the sprung body (88% of the mass) heaves, pitches and rolls on four corners. Each corner has:
+
+- the car's spring (wheel rate) and damper;
+- an anti-roll bar per axle, sized so the front axle takes 60% of the roll stiffness (66% on FWD), so the car understeers at the limit;
+- a bump stop at the end of its travel.
+
+What each tyre carries:
+
+- **Road input:** each wheel follows the ground under it through a 12 ms tyre and unsprung-mass lag, sampled from the game's terrain every frame.
+- **Body motion:** acceleration and cornering pitch and roll the body through the CG height. The linkage carries part straight to the tyres: a roll centre at 30% of CG height and 25% anti-dive/squat.
+- **Downforce** loads the body by its aero balance.
+- **The load itself:** each tyre carries its corner's spring, damper and bar force, plus its unsprung weight and that direct share.
+
+The body's pitch, roll and wheel compression drive what you see. Ride height, collisions and airborne detection are still the shared chassis step.
+
+The test track gains road tests: a 4 cm sawtooth kerb under the left wheels at 100 km/h, a 6 cm bump under the outside wheels in an 80 km/h corner, and a 0.8 m crest 60 m long at 130 km/h (about 0.6 g up and down, so ideal tyre loads are 0.4–1.6× static).
+
+| Whole fleet | Classic | Arcade | Simulation | No aids |
+|---|---|---|---|---|
+| Kerb: left-tyre load swing (max / min), fleet min and median | 1.02× and 1.03× | 1.6× and 2.9× | 1.6× and 2.9× | 1.6× and 2.9× |
+| Crest: total tyre load, lowest to highest | 1.00–1.40× (aero only) | 0.39–1.52× | 0.39–1.52× | 0.39–1.52× |
+| Mid-corner bump: largest slide it causes | 0° | 1.3° | 1.6° | 3.0° |
+| Lateral g at 100 km/h | 0.96 / 1.18 / 1.76 | 0.66 / 0.95 / 1.47 (37) | 0.51 / 0.82 / 1.29 (34) | 0.41 / 0.78 / 1.07 |
+| 100–0 km/h, m | 18.1 / 23.8 / 24.2 | 23.3 / 37.4 / 53.1 | 25.2 / 39.2 / 58.6 | 30.2 / 47.2 / 70.8 |
+| Steady-corner tests that spun | 0 | 0 | 0 | 8 |
+| Cost per step | 2.5 µs | 14 µs | 15 µs | 14 µs |
+
+For example, the Kestrel's left tyres swing between 1.5 and 6.1 kN on the kerb. The stiff Aurelia briefly unloads them almost completely (a track car skipping over a kerb), while the semi swings only 12 to 19 kN. In the mid-corner bump, yaw swings 18–41% and the car recovers. The Kestrel now corners at 1.05 g, inside its 1.05–1.15 g band.
+
+Still open:
+
+- springs and dampers come from the shared "sport" set, so suspension feel differs by archetype, not yet by car;
+- tyre temperature and wear;
+- water depth per tyre in the wet;
+- AI and traffic on the tyre model.

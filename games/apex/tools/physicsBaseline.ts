@@ -39,9 +39,11 @@ function fresh(spec: CarSpec, dt: number): CarState {
   for (let t = 0; t < 1; t += dt) step(s, spec, NONE, dt);   // settle on the springs
   return s;
 }
+/** the ground the tests drive on: flat unless a road test lays a kerb, a bump or a crest */
+let ground: (x: number, z: number) => number = flat;
 function step(s: CarState, spec: CarSpec, i: CarInput, dt: number): void {
-  if (MODEL === 'sim') stepCarDynamics(s, spec, i, dt, flat, asphalt, [], ASSISTS);
-  else stepCarPhysics(s, spec, i, dt, flat, asphalt, []);
+  if (MODEL === 'sim') stepCarDynamics(s, spec, i, dt, ground, asphalt, [], ASSISTS);
+  else stepCarPhysics(s, spec, i, dt, ground, asphalt, []);
 }
 const yawRate = (s: CarState): number => s.angularVel;
 const sideslipDeg = (s: CarState): number => (s.speedMps > 3 ? (Math.atan2(s.lateralSpeed, Math.abs(s.forwardSpeed)) * 180) / Math.PI : 0);
@@ -140,6 +142,58 @@ function transient(spec: CarSpec, dt: number, kind: 'lift' | 'power' | 'handbrak
   return { yawGainPct: (yPeak / Math.max(1e-6, y0) - 1) * 100, sideslip0: slip0, sideslipPeak: slipPeak };
 }
 
+/** road tests: what a kerb, a mid-corner bump and a crest do to the car (the car heads +x; its left is -z).
+ *  kerb: 100 km/h straight, the left wheels ride a 12 m sawtooth kerb (4 cm, 0.6 m pitch): load swing on the left tyres, yaw kick, heading change.
+ *  bump: a steady 80 km/h corner, a 6 cm x 1 m bump under the outside (right) wheels: the slide and yaw change it causes.
+ *  crest: 130 km/h straight over a 0.8 m crest 60 m long (about 0.6 g up and down at the road's curvature: ideal loads 0.4-1.6x): how far the tyres unload and load up. */
+function roadTests(spec: CarSpec, dt: number) {
+  const out: Record<string, unknown> = {};
+  const loads = (s: CarState): number[] => s.wheelLoadN.slice();
+  // kerb
+  {
+    const r = runUp(spec, dt, 100 * KMH), s = r.s, cc = cruise(100 * KMH);
+    for (let t = 0; t < 1; t += dt) step(s, spec, { ...NONE, ...cc(s, dt) }, dt);
+    const x0 = s.pos.x + 20, z0 = s.pos.z, y0 = s.yaw;
+    ground = (x, z) => (x > x0 && x < x0 + 12 && z < z0 - 0.3 ? 0.04 * (1 - (((x - x0) / 0.6) % 1)) : 0);
+    let fMin = Infinity, fMax = 0, rMax = 0;
+    for (let t = 0; t < 2; t += dt) {
+      step(s, spec, { ...NONE, ...cc(s, dt) }, dt);
+      if (s.pos.x > x0 - 2 && s.pos.x < x0 + 16) { const l = loads(s); fMin = Math.min(fMin, l[0], l[2]); fMax = Math.max(fMax, l[0], l[2]); rMax = Math.max(rMax, Math.abs(s.angularVel)); }
+    }
+    ground = flat;
+    out.kerb = { loadMinN: Math.round(fMin), loadMaxN: Math.round(fMax), yawKickDegS: +(rMax * 57.3).toFixed(2), headingDeg: +((s.yaw - y0) * 57.3).toFixed(2) };
+  }
+  // bump mid-corner (outside wheels of a left turn are on the right, +z)
+  {
+    const r = runUp(spec, dt, 80 * KMH), s = r.s, cc = cruise(80 * KMH);
+    for (let t = 0; t < 4; t += dt) step(s, spec, { ...NONE, ...cc(s, dt), steer: 0.4 }, dt);
+    const slip0 = Math.abs(sideslipDeg(s)), r0 = Math.abs(s.angularVel);
+    // a bump on the car's path 8 m ahead, under its right-hand wheels only
+    const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), lx = Math.cos(s.yaw), lz = -Math.sin(s.yaw);
+    const bx = s.pos.x + fx * 8, bz = s.pos.z + fz * 8;
+    ground = (x, z) => { const a = (x - bx) * fx + (z - bz) * fz, l = (x - bx) * lx + (z - bz) * lz; return Math.abs(a) < 0.5 && l < -0.2 && l > -3 ? 0.06 : 0; };
+    let slipPk = slip0, rPk = r0, rMin = r0;
+    for (let t = 0; t < 1.5; t += dt) { step(s, spec, { ...NONE, ...cc(s, dt), steer: 0.4 }, dt); slipPk = Math.max(slipPk, Math.abs(sideslipDeg(s))); rPk = Math.max(rPk, Math.abs(s.angularVel)); rMin = Math.min(rMin, Math.abs(s.angularVel)); }
+    ground = flat;
+    out.bump = { sideslipPeak: +slipPk.toFixed(2), yawSwingPct: +(((rPk - rMin) / Math.max(1e-6, r0)) * 100).toFixed(1) };
+  }
+  // crest
+  {
+    const r = runUp(spec, dt, 130 * KMH), s = r.s, cc = cruise(130 * KMH);
+    for (let t = 0; t < 0.5; t += dt) step(s, spec, { ...NONE, ...cc(s, dt) }, dt);
+    const x0 = s.pos.x + 30, stat = spec.massKg * G;
+    ground = (x) => (x > x0 && x < x0 + 60 ? 0.8 * Math.sin((Math.PI * (x - x0)) / 60) ** 2 : 0);
+    let minRatio = Infinity, maxRatio = 0, air = false;
+    for (let t = 0; t < 2.5; t += dt) {
+      step(s, spec, { ...NONE, ...cc(s, dt) }, dt);
+      if (s.pos.x > x0 - 5 && s.pos.x < x0 + 70) { const tot = loads(s).reduce((a, b) => a + b, 0) / stat; minRatio = Math.min(minRatio, tot); maxRatio = Math.max(maxRatio, tot); air ||= s.isAirborne; }
+    }
+    ground = flat;
+    out.crest = { minLoad: +minRatio.toFixed(2), maxLoad: +maxRatio.toFixed(2), airborne: air };
+  }
+  return out;
+}
+
 function carRow(def: CarDef) {
   const spec = stockSpec(def), dt = 1 / HZ;
   const st = straight(spec, dt);
@@ -156,6 +210,7 @@ function carRow(def: CarDef) {
     lift: transient(spec, dt, 'lift', 100, 0.5),
     power: transient(spec, dt, 'power', 60, 0.5),
     hand: transient(spec, dt, 'handbrake', 80, 0.5),
+    road: roadTests(spec, dt),
   };
 }
 
