@@ -118,6 +118,7 @@ import { teacherPlayer, teacherSystem, teacherTurns } from './services/melos/bea
 import { PLATFORM_CUT_PCT as BOOK_PLATFORM_CUT_PCT } from './services/bookmeta/pricing';
 import { plajahPlusBreakdown, saleBreakdown, splitEvenly, cleanCreatorPicks, storeOrderFees, type SaleBreakdown } from './services/payments/saleFees';
 import { planCreatorChange, currentCreators, creatorMetadata, CHANGE_FEE_CENTS } from './services/payments/creatorPicks';
+import { planPlusSplit, parsePlusSplitPlan, type PayableState, type PlusSplitPlan } from './services/payments/plusSplit';
 import { checkSaleRoute, feesFromMeta, fixedCutBreakdown, paymentRouting, saleMeta, subscriptionRouting, type RouteCheck, type SaleRoute } from './services/payments/directRoute';
 import { catalogItem, tierForPrice, itemForLookupKey, CATALOG as PLAN_CATALOG } from './services/payments/planCatalog';
 import { checkoutPriceFor, creatorCentsFor, priceForLookupKey } from './services/payments/catalogStripe';
@@ -2341,7 +2342,80 @@ function plusCreatorCents(meta: Record<string, string>): number | undefined {
   return creatorCentsFor(meta.sku, meta.interval === 'year' ? 'year' : 'month');
 }
 
-async function recordCreatorSale(sale: { saleId: string; meta: Record<string, string>; grossCents: number; paymentIntentId: string; renewal?: boolean }): Promise<boolean> {
+/**
+ * Can this Plajah+ creator (and every collaborator they split with) be paid right now? 'unknown' when a lookup
+ * failed: the caller keeps them in, so an outage never takes a creator's share away.
+ */
+async function plusCreatorPayable(uid: string): Promise<PayableState> {
+  const accountOf = async (u: string): Promise<string | undefined> => {
+    const url = `https://firestore.googleapis.com/v1/projects/gen-lang-client-0665118474/databases/${dbIdFor('users')}/documents/users/${encodeURIComponent(u)}?mask.fieldPaths=stripeConnectAccountId`;
+    const res = await fetch(url, { headers: await firestoreAuthHeaders() });
+    if (res.status === 404) return undefined;
+    if (!res.ok) throw new Error(`users read ${res.status}`);
+    return ((await res.json()) as any)?.fields?.stripeConnectAccountId?.stringValue || undefined;
+  };
+  const canReceive = async (account: string): Promise<boolean> => {
+    try { return !!(await getStripe().accounts.retrieve(account)).payouts_enabled; }
+    catch (e: any) {
+      if (e?.statusCode === 404 || e?.statusCode === 403 || e?.code === 'resource_missing' || e?.code === 'account_invalid') return false;
+      throw e;
+    }
+  };
+  try {
+    const splitDoc = await readCreatorSplits(uid);
+    const collaborators = activeRecipients(splitDoc?.fields?.recipients?.stringValue, splitDoc?.fields?.appliesTo?.stringValue, uid, 'plajahplus');
+    return (await checkSaleRoute({ accountOf, canReceive }, uid, collaborators)).ok ? 'yes' : 'no';
+  } catch (e: any) {
+    console.warn('[Plajah+] payout check failed, keeping creator in:', uid, e?.message || e);
+    return 'unknown';
+  }
+}
+
+/** Decide once per charge who is paid, and store it, so a re-sent webhook pays the same people the same amounts. */
+async function plusSplitPlanFor(earningId: string, ids: string[], creatorTotal: number, grossCents: number): Promise<PlusSplitPlan | null> {
+  const receipt = `plus_split_${earningId}`;
+  const stored = await firestoreRead('ledgerReceipts', receipt);
+  if (stored?.plan) return parsePlusSplitPlan(stored.plan);
+  const states = await Promise.all(ids.map(plusCreatorPayable));
+  const plan = planPlusSplit(ids, states, creatorTotal, grossCents);
+  const claimed = await firestoreCreateOnce('ledgerReceipts', receipt, { plan: JSON.stringify(plan), at: Date.now() });
+  if (claimed === 'error') return null;
+  if (claimed === 'exists') return parsePlusSplitPlan((await firestoreRead('ledgerReceipts', receipt))?.plan);
+  return plan;
+}
+
+/**
+ * Creators left out of a Plajah+ charge because they can't be paid: refund the member if nobody could be, drop those
+ * creators from the subscription, and tell the member and the creator. Safe to repeat.
+ */
+async function settleDroppedPlusCreators(earningId: string, plan: PlusSplitPlan, meta: Record<string, string>, paymentIntentId: string, subscriptionId?: string): Promise<boolean> {
+  let ok = true;
+  if (plan.refundCents > 0 && paymentIntentId) {
+    try {
+      await getStripe().refunds.create({ payment_intent: paymentIntentId, amount: plan.refundCents, metadata: { type: 'plus_split_unpayable', earningId } }, { idempotencyKey: `plus_split_refund_${earningId}` });
+    } catch (e: any) { console.error('[Plajah+] creator-share refund failed:', earningId, e?.message || e); ok = false; }
+  }
+  if ((await firestoreCreateOnce('ledgerReceipts', `plus_split_drop_${earningId}`, { at: Date.now() })) !== 'created') return ok;
+  const buyer = String(meta.uid || '');
+  const keep = plan.parts.map(p => p.uid);
+  if (buyer && subscriptionId) {
+    const res = await applyPlusCreators(buyer, subscriptionId, keep).catch((e: any) => ({ ok: false as const, error: String(e?.message || e) }));
+    if (res.ok === false) console.warn('[Plajah+] could not drop unpayable creators from', subscriptionId, res.error);
+  }
+  const note = (userId: string, title: string, message: string) => firestoreCreate('notifications', { userId, senderId: 'plajah-payments', senderName: 'Plajah Payments', senderPhoto: '', type: 'SYSTEM', title, message, link: 'SUBSCRIPTION', isRead: false, timestamp: Date.now() }).catch(() => {});
+  if (buyer) {
+    await note(buyer, 'A creator you support can’t be paid right now',
+      plan.refundCents > 0
+        ? `None of your Plajah+ creators can receive payments right now, so we refunded their $${(plan.refundCents / 100).toFixed(2)} share to you. Pick creators to support in Plajah+.`
+        : `${plan.dropped.length === 1 ? 'One of your creators' : `${plan.dropped.length} of your creators`} can’t receive payments right now, so their share went to your other creators. You can pick someone new in Plajah+.`);
+  }
+  for (const uid of plan.dropped) {
+    await note(uid, 'A Plajah+ supporter couldn’t pay you', 'A Plajah+ member supports you, but your payouts (or a collaborator’s) aren’t set up, so their share couldn’t reach you. Finish payout setup to be included again.');
+  }
+  return ok;
+}
+
+async function recordCreatorSale(sale: { saleId: string; meta: Record<string, string>; grossCents: number; paymentIntentId: string; renewal?: boolean; subscriptionId?: string }): Promise<boolean> {
   const { saleId: earningId, meta, grossCents, paymentIntentId } = sale;
   const now = Date.now();
 
@@ -2349,16 +2423,18 @@ async function recordCreatorSale(sale: { saleId: string; meta: Record<string, st
   // own collaborator splits), paid out by creatorPayouts. Same saleId suffixes, so repeats stay safe.
   const splitIds = meta.type === 'plajahplus' && meta.isMorph !== 'true' ? String(meta.creatorIds || '').split(',').filter(Boolean).slice(0, 5) : [];
   if (splitIds.length > 1 && !meta.shareCents) {
+    // Plajah never holds a share: only creators who can be paid right now are in this charge (services/payments/plusSplit.ts).
     const creatorTotal = plajahPlusBreakdown(grossCents, Number(meta.tier) || 1, plusCreatorCents(meta)).sellerCents;
-    const shares = splitEvenly(creatorTotal, splitIds.length);
-    const grossParts = splitEvenly(grossCents, splitIds.length);
+    const plan = await plusSplitPlanFor(earningId, splitIds, creatorTotal, grossCents);
+    if (!plan) return false;
     let ok = true;
-    for (let i = 0; i < splitIds.length; i++) {
+    for (const part of plan.parts) {
       ok = (await recordCreatorSale({
-        ...sale, saleId: `${earningId}_c${i}`, grossCents: grossParts[i],
-        meta: { ...meta, creatorIds: '', boundCreatorId: splitIds[i], route: '', shareCents: String(shares[i]) },
+        ...sale, saleId: `${earningId}_c${part.index}`, grossCents: part.grossCents,
+        meta: { ...meta, creatorIds: '', boundCreatorId: part.uid, route: '', shareCents: String(part.shareCents) },
       })) && ok;
     }
+    if (plan.dropped.length) ok = (await settleDroppedPlusCreators(earningId, plan, meta, paymentIntentId, sale.subscriptionId)) && ok;
     return ok;
   }
 
@@ -2442,7 +2518,7 @@ async function recordSubscriptionRenewal(invoice: any): Promise<boolean> {
     // Newer webhook payloads drop invoice.payment_intent; re-read through our pinned-version client.
     const full = invoice.payment_intent ? invoice : await stripe.invoices.retrieve(invoice.id);
     const paymentIntentId = idOf(full.payment_intent) || '';
-    return await recordCreatorSale({ saleId: `inv_${invoice.id}`, meta, grossCents: invoice.amount_paid, paymentIntentId, renewal: true });
+    return await recordCreatorSale({ saleId: `inv_${invoice.id}`, meta, grossCents: invoice.amount_paid, paymentIntentId, renewal: true, subscriptionId: subId });
   } catch (e: any) {
     console.error('[Payouts] renewal failed:', invoice?.id, e?.message || e);
     return false;
@@ -3273,7 +3349,7 @@ async function startServer() {
           try {
             const paymentIntentId = idOf(session.payment_intent)
               || (session.invoice ? idOf((await getStripe().invoices.retrieve(idOf(session.invoice))).payment_intent) || '' : '');
-            if (!(await recordCreatorSale({ saleId: `cs_${session.id}`, meta, grossCents: session.amount_total, paymentIntentId }))) needsRedelivery = true;
+            if (!(await recordCreatorSale({ saleId: `cs_${session.id}`, meta, grossCents: session.amount_total, paymentIntentId, subscriptionId: idOf(subId) || undefined }))) needsRedelivery = true;
           } catch (e: any) {
             console.error('[Payouts] sale not recorded:', session.id, e?.message || e);
             needsRedelivery = true;
@@ -5954,7 +6030,8 @@ async function startServer() {
       const cancelUrl  = `${trustedRequestOrigin(req)}/?subscription=cancelled`;
 
       // Creator picks: several (up to the plan's maxCreators) split the creator share evenly; each share is recorded
-      // as that creator's earning and paid out by creatorPayouts (Stripe's transfer_data allows one destination only).
+      // as that creator's earning and sent by transfer tied to the charge, at once (Stripe's transfer_data allows one
+      // destination only). Every pick must be payable now; a creator who later can't be paid is left out of that charge.
       const picks = cleanCreatorPicks(req.body?.creatorIds ?? (boundCreatorId ? [boundCreatorId] : []), plan.maxCreators ?? 1, uid);
       if (!isMorph && picks.length > 1) {
         for (const c of picks) {
