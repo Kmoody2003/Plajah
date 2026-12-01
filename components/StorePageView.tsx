@@ -19,6 +19,9 @@ import { availableFor, storefrontBadge, unitPriceCents, liveVariants } from '../
 import { joinWaitlist, leaveWaitlist, isOnWaitlist } from '../services/inventoryService';
 import { StoreProduct, StoreCartItem, StoreReview, StoreProductCategory } from '../types';
 import { uploadFile } from '../services/backendService';
+import SaveButton from './store/SaveButton';
+import { useShopper } from '../services/store/shopperClient';
+import type { CartLine } from '../services/store/shopperCore';
 import SupportWithPlusButton from './plus/SupportWithPlusButton';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -72,7 +75,6 @@ export const ProductCard: React.FC<{
   onAddToCart: () => void;
   layout?: 'grid' | 'list';
 }> = ({ product, onSelect, onAddToCart, layout = 'grid' }) => {
-  const [isWishlisted, setIsWishlisted] = useState(false);
   const badge = storefrontBadge(product);
   const hasOptions = !!product.variants?.length;
   const quickAdd = () => (hasOptions ? onSelect() : onAddToCart());       // options need a choice first
@@ -132,13 +134,9 @@ export const ProductCard: React.FC<{
         </div>
       )}
 
-      {/* Wishlist */}
-      <button
-        onClick={e => { e.stopPropagation(); setIsWishlisted(w => !w); }}
-        className="absolute top-2 right-2 z-10 p-1.5 bg-black/50 rounded-lg opacity-0 group-hover:opacity-100 transition-all"
-      >
-        <Heart size={13} className={isWishlisted ? 'text-red-400 fill-red-400' : 'text-white/50'} />
-      </button>
+      {/* Wishlist + lists (synced to the account) */}
+      <SaveButton size="sm" className="absolute top-2 right-2 z-10"
+        item={{ kind: 'product', refId: product.id, sellerId: product.sellerId, sellerName: product.sellerName, title: product.title, priceCents: unitPriceCents(product), image: product.images?.[0] }} />
 
       {/* Image */}
       <div className="aspect-square overflow-hidden bg-black/40 relative">
@@ -190,10 +188,13 @@ export const ProductCard: React.FC<{
 // ── Cart Sidebar ──────────────────────────────────────────────────────────────
 const cartKey = (i: { product: StoreProduct; variantId?: string }) => `${i.product.id}|${i.variantId || ''}`;
 const FREE_SHIP_OVER = 50, FLAT_SHIP = 5.99;     // mirrors the server (create-order): "$5.99, free over $50"
-const CART_STORE_KEY = 'plajah_store_cart_v1';
-const persistCart = (items: StoreCartItem[]) => {
-  try { localStorage.setItem(CART_STORE_KEY, JSON.stringify(items.map(i => ({ productId: i.product.id, variantId: i.variantId, quantity: i.quantity })))); } catch { /* private mode */ }
-};
+const CART_STORE_KEY = 'plajah_store_cart_v1';   // pre-account cart (ids only); read once, then the account cart takes over
+/** Cart lines for the account cart (services/store/shopperClient): a display snapshot, re-priced by the shop at checkout. */
+const toCartLine = (i: StoreCartItem): CartLine => ({
+  productId: i.product.id, ...(i.variantId ? { variantId: i.variantId } : {}), ...(i.variantName ? { variantName: i.variantName } : {}),
+  quantity: i.quantity, sellerId: i.product.sellerId || '', sellerName: i.product.sellerName, title: i.product.title,
+  priceCents: unitPriceCents(i.product, i.variantId), image: i.product.images?.[0], addedAt: Date.now(),
+});
 
 export const CartSidebar: React.FC<{
   items: StoreCartItem[];
@@ -329,7 +330,6 @@ interface StorePageViewProps {
 const StorePageView: React.FC<StorePageViewProps> = ({ onBack, onGarageSale, sellerId, embedded = false }) => {
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [featured, setFeatured] = useState<StoreProduct[]>([]);
-  const [cart, setCart] = useState<StoreCartItem[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<StoreProductCategory | 'ALL'>('ALL');
   const [sortBy, setSortBy] = useState('newest');
   const [searchQuery, setSearchQuery] = useState('');
@@ -360,59 +360,54 @@ const StorePageView: React.FC<StorePageViewProps> = ({ onBack, onGarageSale, sel
     return () => clearInterval(t);
   }, [featured.length]);
 
-  // Cart persists across reloads (just ids + qty; the live product is re-attached from the listener, so
-  // prices/stock in the cart are never stale). Quantities are re-clamped to what's actually available.
-  const hydrated = useRef(false);
+  // The cart IS the account cart (services/store/shopperClient): one copy for every shop page, tab and
+  // device. This page only shows the lines for products it has loaded, re-attached to the live product so
+  // prices and stock are never stale, and every edit goes straight to the shared cart (only the touched
+  // product is sent, so it can't overwrite another shop or another device).
+  const { doc: shopperDoc, ready: shopperReady, client: shopper } = useShopper();
   const [busySeller, setBusySeller] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState('');
+  const cart: StoreCartItem[] = React.useMemo(() => shopperDoc.cart.map(l => {
+    const p = products.find(x => x.id === l.productId);
+    if (!p) return null;
+    const quantity = Math.min(l.quantity, availableFor(p, l.variantId));
+    return quantity > 0 ? { product: p, variantId: l.variantId, variantName: l.variantName || p.variants?.find(v => v.id === l.variantId)?.name, quantity } : null;
+  }).filter(Boolean) as StoreCartItem[], [shopperDoc.cart, products]);
 
+  // One-time move of the old on-device cart (ids only, before carts were saved to the account).
+  const migrated = useRef(false);
   useEffect(() => {
-    if (!products.length) return;
-    setCart(prev => {
-      let base = prev;
-      if (!hydrated.current) {
-        hydrated.current = true;
-        try {
-          const saved: { productId: string; variantId?: string; quantity: number }[] = JSON.parse(localStorage.getItem(CART_STORE_KEY) || '[]');
-          if (!prev.length && saved.length) {
-            base = saved.map(sv => {
-              const p = products.find(x => x.id === sv.productId);
-              return p ? { product: p, variantId: sv.variantId, variantName: p.variants?.find(v => v.id === sv.variantId)?.name, quantity: sv.quantity } : null;
-            }).filter(Boolean) as StoreCartItem[];
-          }
-        } catch { /* corrupt saved cart — start fresh */ }
+    if (migrated.current || !shopperReady || !products.length) return;
+    migrated.current = true;
+    try {
+      const old: { productId: string; variantId?: string; quantity: number }[] = JSON.parse(localStorage.getItem(CART_STORE_KEY) || '[]');
+      localStorage.removeItem(CART_STORE_KEY);
+      for (const o of old) {
+        const p = products.find(x => x.id === o.productId);
+        if (p && !shopperDoc.cart.some(l => l.productId === o.productId && (l.variantId || '') === (o.variantId || '')))
+          void shopper.addLine(toCartLine({ product: p, variantId: o.variantId, variantName: p.variants?.find(v => v.id === o.variantId)?.name, quantity: Math.max(1, Math.min(o.quantity, availableFor(p, o.variantId))) }));
       }
-      return base.map(i => {
-        const live = products.find(p => p.id === i.product.id) || i.product;
-        return { ...i, product: live, quantity: Math.min(i.quantity, availableFor(live, i.variantId)) };
-      }).filter(i => i.quantity > 0);
-    });
-  }, [products]);
-  useEffect(() => { if (hydrated.current) persistCart(cart); }, [cart]);
+    } catch { /* corrupt old cart: nothing to move */ }
+  }, [shopperReady, products]);
 
   const addToCart = (product: StoreProduct, variantId?: string, quantity = 1) => {
     if (product.variants?.length && !variantId) { openProduct(product); return; }   // pick a size first
     const avail = availableFor(product, variantId);
-    if (avail <= 0) return;
+    if (avail <= 0 || !product.sellerId) return;
     const variant = product.variants?.find(v => v.id === variantId);
-    setCart(prev => {
-      const existing = prev.find(i => cartKey(i) === `${product.id}|${variantId || ''}`);
-      if (existing) {
-        return prev.map(i => cartKey(i) === cartKey(existing) ? { ...i, quantity: Math.min(avail, i.quantity + quantity) } : i);
-      }
-      return [...prev, { product, variantId, variantName: variant?.name, quantity: Math.min(avail, quantity) }];
-    });
+    const existing = cart.find(i => cartKey(i) === `${product.id}|${variantId || ''}`);
+    if (existing) void shopper.setQty(cartKey(existing), Math.min(avail, existing.quantity + quantity));
+    else void shopper.addLine(toCartLine({ product, variantId, variantName: variant?.name, quantity: Math.min(avail, quantity) }));
     setCheckoutError('');
   };
 
   const updateQty = (key: string, qty: number) => {
     if (qty < 1) return;
-    setCart(prev => prev.map(i => cartKey(i) === key ? { ...i, quantity: Math.min(qty, availableFor(i.product, i.variantId)) } : i));
+    const item = cart.find(i => cartKey(i) === key);
+    if (item) void shopper.setQty(key, Math.min(qty, availableFor(item.product, item.variantId)));
   };
 
-  const removeFromCart = (key: string) => {
-    setCart(prev => prev.filter(i => cartKey(i) !== key));
-  };
+  const removeFromCart = (key: string) => { void shopper.removeLine(key); };
 
   // Real checkout: the SERVER re-prices and stock-checks every line, then sends the buyer to Stripe Checkout
   // (funds go straight to the shop; shipping address collected there). Stock is only taken once it's paid.
@@ -435,8 +430,8 @@ const StorePageView: React.FC<StorePageViewProps> = ({ onBack, onGarageSale, sel
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.url) throw new Error(data.error || 'Could not start checkout. Try again.');
-      // Other shops stay in the saved cart; this shop's lines leave it as the buyer goes to pay.
-      persistCart(cart.filter(i => (i.product.sellerId || '') !== sellerId));
+      // These lines leave the cart only when the buyer comes back paid; cancelling keeps them.
+      shopper.markCheckout(group.map(i => ({ productId: i.product.id, variantId: i.variantId })));
       window.location.href = data.url;
     } catch (err: any) {
       setCheckoutError(err?.message || 'Checkout failed. Try again.');
@@ -490,6 +485,7 @@ const StorePageView: React.FC<StorePageViewProps> = ({ onBack, onGarageSale, sel
               <Gavel size={14} /> Garage Sale
             </button>
           )}
+
           {/* SupportWithPlus: back this shop's creator with Plajah+ (hidden for orgs and creators without payouts) */}
           {sellerId && !embedded && <SupportWithPlusButton creatorUid={sellerId} variant="compact" />}
 
@@ -679,7 +675,7 @@ const StorePageView: React.FC<StorePageViewProps> = ({ onBack, onGarageSale, sel
           cartCount={cart.reduce((n, i) => n + i.quantity, 0)}
           onOpenCart={() => setShowCart(true)}
           onAddToCart={addToCart}
-          onBuyNow={async (p, v, q) => { persistCart(cart); await startStoreCheckout(p.sellerId, [{ product: p, variantId: v, quantity: q || 1 }]); }}
+          onBuyNow={async (p, v, q) => { await startStoreCheckout(p.sellerId, [{ product: p, variantId: v, quantity: q || 1 }]); }}
           onOpenProduct={openProduct}
           onBack={route.close}
         />

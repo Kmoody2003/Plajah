@@ -14,7 +14,7 @@
  */
 import React, { useMemo, useRef } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { Sparkles, MessageSquare, Undo2, Sun, Moon, Clock } from 'lucide-react';
+import { Sparkles, MessageSquare, Sun, Moon, Clock } from 'lucide-react';
 import type { Album } from '../types';
 import type { ChoraNextMode } from '../hooks/useChoraNext';
 import { playHoverPreview, stopHoverPreview } from '../services/hoverPreview';
@@ -124,9 +124,6 @@ const ChoraNextMasthead: React.FC<ChoraNextMastheadProps> = ({
           </button>
           <button type="button" className="cn-pill cn-pill--brand" onClick={onFeedback}>
             <MessageSquare size={11} /> Give feedback
-          </button>
-          <button type="button" className="cn-pill" onClick={onExit} title="Return to the classic Chora UI">
-            <Undo2 size={11} /> Switch back
           </button>
         </div>
       </div>

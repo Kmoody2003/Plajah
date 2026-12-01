@@ -12,8 +12,18 @@ import { DEMO_STORE_ID } from '../data/demoShowcase';
 import { fetchUserOrganizations } from '../services/organizationService';
 
 const PlajahPlansStore = React.lazy(() => import('./store/PlajahPlansStore'));
+const ShopperCenter = React.lazy(() => import('./store/ShopperCenter'));
+const SharedListView = React.lazy(() => import('./store/ShopperCenter').then(m => ({ default: m.SharedListView })));
+const PurchaseHistory = React.lazy(() => import('./store/PurchaseHistory'));
+import SaveButton from './store/SaveButton';
+import { useShopper } from '../services/store/shopperClient';
 const loadOrgs = (uid: string) => fetchUserOrganizations(uid).then(list => list.map(o => ({ id: o.id, name: o.name })));
 const searchCreators = (q: string) => searchUsers(q).then(list => list.map(u => ({ uid: u.uid, displayName: u.displayName, photoURL: u.photoURL })));
+
+type StoreTab = 'shop' | 'plans' | 'saved' | 'orders';
+const STORE_TABS: { id: StoreTab; label: string }[] = [
+  { id: 'shop', label: 'Shop' }, { id: 'plans', label: 'Plans' }, { id: 'saved', label: 'Saved' }, { id: 'orders', label: 'Orders' },
+];
 
 interface StoreHubViewProps {
   onBack?: () => void;
@@ -43,7 +53,6 @@ const ItemCard: React.FC<{
   onVisitStore: () => void;
   size?: 'sm' | 'md' | 'lg';
 }> = ({ item, seller, onVisitStore, size = 'md' }) => {
-  const [liked, setLiked] = useState(false);
   const cat = CATEGORIES.find(c => c.id === item.category);
   const discount = item.salePrice ? Math.round((1 - item.salePrice / item.price) * 100) : 0;
   const displayPrice = item.salePrice ?? item.price;
@@ -79,13 +88,9 @@ const ItemCard: React.FC<{
           {item.category}
         </div>
 
-        {/* Wishlist */}
-        <button
-          onClick={e => { e.stopPropagation(); setLiked(l => !l); }}
-          className="absolute bottom-2 right-2 w-7 h-7 rounded-full bg-black/60 backdrop-blur flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all hover:scale-110"
-        >
-          <Heart size={13} className={liked ? 'fill-red-500 text-red-500' : 'text-white/60'} />
-        </button>
+        {/* Wishlist + lists (synced to the account) */}
+        <SaveButton size="sm" className="absolute bottom-2 right-2"
+          item={{ kind: 'merch', refId: item.id, sellerId: item.ownerId, sellerName: seller?.displayName, title: item.title, priceCents: Math.round(displayPrice * 100), image: item.imageUrl }} />
       </div>
 
       {/* Info */}
@@ -269,9 +274,18 @@ const StoreHubView: React.FC<StoreHubViewProps> = ({ onBack, onVisitStore, curre
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'NEW' | 'POPULAR' | 'PRICE_ASC' | 'PRICE_DESC'>('NEW');
-  // Shop = creators' merch; Plans = what Plajah itself sells (plans, storage, credits). ?store=plans opens Plans.
-  const [tab, setTab] = useState<'shop' | 'plans'>(() =>
-    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('store') === 'plans' ? 'plans' : 'shop');
+  // Shop = creators' merch; Plans = what Plajah itself sells (plans, storage, credits); Saved = wishlist,
+  // lists and cart; Orders = everything bought. ?store=plans|saved|cart|orders opens one; ?list=<token> a shared list.
+  const initial = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
+  const startTab = initial.get('store');
+  const [tab, setTab] = useState<StoreTab>(() =>
+    startTab === 'plans' ? 'plans' : startTab === 'saved' || startTab === 'cart' ? 'saved' : startTab === 'orders' ? 'orders' : 'shop');
+  const [savedSection, setSavedSection] = useState<'wishlist' | 'lists' | 'cart'>(startTab === 'cart' ? 'cart' : 'wishlist');
+  const [sharedToken, setSharedToken] = useState(() => (/^[a-f0-9]{32,64}$/.test(initial.get('list') || '') ? initial.get('list')! : ''));
+  const { doc: shopper } = useShopper();
+  const cartCount = shopper.cart.reduce((t, l) => t + l.quantity, 0);
+  const go = (t: StoreTab) => { setSharedToken(''); setTab(t); };
+  const openPlans = () => go('plans');
 
   useEffect(() => {
     const load = async () => {
@@ -335,8 +349,8 @@ const StoreHubView: React.FC<StoreHubViewProps> = ({ onBack, onVisitStore, curre
   return (
     <div className="min-h-screen bg-black text-white pb-20">
       {/* ── TOP BAR ───────────────────────────────────────────────────────── */}
-      <div className="sticky top-0 z-40 bg-black/80 backdrop-blur-xl border-b border-white/5 px-6 py-4">
-        <div className="max-w-6xl mx-auto flex items-center gap-4">
+      <div className="sticky top-0 z-40 bg-black/80 backdrop-blur-xl border-b border-white/5 px-4 sm:px-6 py-3 sm:py-4">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center gap-3 sm:gap-4">
           {onBack && (
             <button onClick={onBack} className="text-white/40 hover:text-white transition-all flex-shrink-0">
               <ChevronLeft size={20} />
@@ -347,12 +361,12 @@ const StoreHubView: React.FC<StoreHubViewProps> = ({ onBack, onVisitStore, curre
             <span className="font-black uppercase tracking-widest text-sm">Plajah Store</span>
           </div>
 
-          <div className="flex p-1 rounded-full bg-white/5 border border-white/10 flex-shrink-0" role="tablist" aria-label="Store section">
-            {(['shop', 'plans'] as const).map(t => (
-              <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-                className="h-[30px] px-4 rounded-full text-[11px] font-bold transition-all"
-                style={tab === t ? { background: 'var(--pj-grad-brand)', boxShadow: 'var(--pj-glow-brand)' } : { color: 'rgba(255,255,255,.6)' }}>
-                {t === 'shop' ? 'Shop' : 'Plans'}
+          <div className="flex p-1 rounded-full bg-white/5 border border-white/10 order-last w-full sm:order-none sm:w-auto overflow-x-auto" role="tablist" aria-label="Store section">
+            {STORE_TABS.map(t => (
+              <button key={t.id} role="tab" aria-selected={tab === t.id && !sharedToken} onClick={() => go(t.id)}
+                className="h-[30px] px-3 sm:px-4 rounded-full text-[11px] font-bold transition-all whitespace-nowrap"
+                style={tab === t.id && !sharedToken ? { background: 'var(--pj-grad-brand)', boxShadow: 'var(--pj-glow-brand)', color: '#fff' } : { color: 'var(--pj-text-muted, rgba(255,255,255,.6))' }}>
+                {t.label}
               </button>
             ))}
           </div>
@@ -392,7 +406,13 @@ const StoreHubView: React.FC<StoreHubViewProps> = ({ onBack, onVisitStore, curre
           </button>
 
           </>)}
-          {tab === 'plans' && <div className="flex-1" />}
+          {tab !== 'shop' && <div className="flex-1" />}
+
+          <button onClick={() => { setSavedSection('cart'); go('saved'); }} aria-label={`Cart, ${cartCount} item${cartCount === 1 ? '' : 's'}`}
+            className="relative w-9 h-9 rounded-xl grid place-items-center flex-shrink-0" style={{ background: 'var(--pj-surface)', border: '1px solid var(--pj-edge)' }}>
+            <ShoppingCart size={15} />
+            {cartCount > 0 && <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-black grid place-items-center text-white" style={{ background: 'var(--pj-grad-brand)' }}>{cartCount}</span>}
+          </button>
 
           {currentUserId && (
             <button
@@ -406,7 +426,21 @@ const StoreHubView: React.FC<StoreHubViewProps> = ({ onBack, onVisitStore, curre
         </div>
       </div>
 
-      {tab === 'plans' ? (
+      {sharedToken || tab === 'saved' || tab === 'orders' ? (
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6">
+          <React.Suspense fallback={<div className="py-24 text-center text-sm" style={{ color: 'var(--pj-text-faint)' }}>Loading…</div>}>
+            {sharedToken ? <SharedListView token={sharedToken} onVisitStore={onVisitStore} onOpenPlans={openPlans} />
+              : tab === 'saved' ? <ShopperCenter section={savedSection} onVisitStore={onVisitStore} onOpenPlans={openPlans} />
+              : (
+                <div>
+                  <h2 className="text-2xl font-black mb-1" style={{ fontFamily: 'Outfit, Inter, sans-serif', color: 'var(--pj-text)' }}>Your purchases</h2>
+                  <p className="text-xs mb-5" style={{ color: 'var(--pj-text-muted)' }}>Everything you’ve bought on Plajah: shop orders, merch, music, films and books, tickets, credits and plans.</p>
+                  <PurchaseHistory />
+                </div>
+              )}
+          </React.Suspense>
+        </div>
+      ) : tab === 'plans' ? (
         <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6">
           <React.Suspense fallback={<div className="py-24 text-center text-white/40 text-sm">Loading plans…</div>}>
             <PlajahPlansStore currentUserId={currentUserId} loadOrgs={loadOrgs} searchCreators={searchCreators} />

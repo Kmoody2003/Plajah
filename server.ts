@@ -116,13 +116,15 @@ import { createGeminiLane, geminiConfigured, geminiGenerate, laneModel } from '.
 import { systemText, toAnthropicResponse, toGeminiContents } from './services/ai/anthropicCompat';
 import { teacherPlayer, teacherSystem, teacherTurns } from './services/melos/beats/band/teacherPrompt';
 import { PLATFORM_CUT_PCT as BOOK_PLATFORM_CUT_PCT } from './services/bookmeta/pricing';
-import { plajahPlusBreakdown, saleBreakdown, splitEvenly, cleanCreatorPicks, type SaleBreakdown } from './services/payments/saleFees';
+import { plajahPlusBreakdown, saleBreakdown, splitEvenly, cleanCreatorPicks, storeOrderFees, type SaleBreakdown } from './services/payments/saleFees';
 import { planCreatorChange, currentCreators, creatorMetadata, CHANGE_FEE_CENTS } from './services/payments/creatorPicks';
 import { checkSaleRoute, feesFromMeta, fixedCutBreakdown, paymentRouting, saleMeta, subscriptionRouting, type RouteCheck, type SaleRoute } from './services/payments/directRoute';
 import { catalogItem, tierForPrice, itemForLookupKey } from './services/payments/planCatalog';
 import { checkoutPriceFor, creatorCentsFor, priceForLookupKey } from './services/payments/catalogStripe';
 import { createPlanStoreRouter, createPlanAlertsRouter, onPlanCatalogCheckout, onPlanCatalogSubscription, onPlanCatalogRefund, makeCasUpdate, type PlanWebhookDeps } from './routes/planStore';
 import { fsGetVersioned, fsCommit, fsList as fsListDocs } from './services/firebaseAdminRest';
+import { createShopperRouter, createSharedListRouter } from './routes/shopperAccount';
+import { fromCheckoutSession, fromInvoice, fromLicense, fromMerchOrder, fromStoreOrder, fromTicket, isOrgPurchase, ownCheckoutSession, type Purchase } from './services/store/shopperCore';
 import { planBaseBytes } from './services/drive/allocation';
 import { readRegistry as readEditionRegistry, licenceActive, entitledEditions, editionOf, type BookVersionStamp } from './services/bookEditions/policy';
 import { createLedgerRouter, appendLedger } from './routes/ledger';
@@ -202,7 +204,7 @@ import { matterRouter } from './routes/matterRoutes';
 import { localAiRouter } from './routes/localAi';
 import { homeHubRouter, HOME_HUB_ORIGINS, isLoopback, requireHubLocal, requireLan, startHomeHub } from './routes/homeHubRoutes';
 import { isPrivateLanIp, pinLockKeys, signConnectState, verifyConnectState } from './services/serverGuards';
-import { createCustomToken, fsGet, fsSet, fsPatch, fsDelete, fsQueryStrict, fsList, fsGetUser } from './services/firebaseAdminRest';
+import { createCustomToken, fsGet, fsGetStrict, fsSet, fsPatch, fsDelete, fsQueryStrict, fsList, fsGetUser } from './services/firebaseAdminRest';
 import { sweepReleaseAnnouncements } from './services/releases/releaseAnnouncer';
 import { createReleaseIo } from './routes/releaseAnnouncements';
 // Fabula generation agent — server-side only (these carry the user's provider API key).
@@ -11937,6 +11939,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       if (!businessUid || !Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'businessUid and items are required.' });
       }
+      const b = String(businessUid);
       // Resolve the business's connected Stripe account — the money goes straight to them.
       const acct = await shopPayoutAccount(b);
       if (!acct) return res.status(400).json({ error: STRIPE_TEST_MODE ? 'Stripe test mode: set STRIPE_TEST_DESTINATION (run scripts/stripeTestSetup.mjs).' : 'This shop has not connected Stripe payouts yet.' });
@@ -11964,7 +11967,9 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       if (onlineTaxCents > 0) lineItems.push({ price_data: { currency: 'usd', product_data: { name: 'Sales tax' }, unit_amount: onlineTaxCents }, quantity: 1 } as any);
       const orderId = `so_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
       const statusToken = nodeCrypto.randomBytes(24).toString('hex');
-      const fees = storeOrderFees({ merchandiseCents: q.merchandiseCents, shippingCents: q.shippingCents, totalCents: q.totalCents }, await shopHasPlajahPlus(b));
+      // Plajah's 5% (0% with Plajah+) is on merchandise + shipping, never on tax; Stripe processing passes through.
+      const fees = storeOrderFees({ merchandiseCents: subtotalCents, shippingCents, totalCents: subtotalCents + shippingCents + onlineTaxCents }, await shopHasPlajahPlus(b));
+      const appFee = fees.applicationFeeCents;
       const origin = trustedRequestOrigin(req);
       const session = await getStripe().checkout.sessions.create({
         mode: 'payment',
@@ -12250,7 +12255,9 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
   app.use('/api/store/plans', authMiddleware, express.json({ limit: '16kb' }), createPlanStoreRouter({
     stripe: () => getStripe(),
     priceId: key => priceForLookupKey(getStripe(), key),
-    store: { get: path => fsGet(path), patch: (path, data) => fsPatch(path, data) },
+    // Strict read: a failed read must surface as an error, never as "no plan" (Settings would tell a paying
+    // member they're on the free plan, and the one-plan guard at checkout would let them buy a second one).
+    store: { get: path => fsGetStrict(path), patch: (path, data) => fsPatch(path, data) },
     // Owner rule (2026-11-30): only the org's owner or its finance team buys, sees and manages its store plans.
     // Stricter than assertOrgFinanceAccess on purpose — no IT admins, senior pastors or Plajah staff.
     canBillOrg: async (uid, orgId) => {
@@ -12262,7 +12269,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
         ? { ok: true, name: String(org.name || '') }
         : { ok: false, status: 403, error: 'Only the organization’s owner or finance team can manage its plans.' };
     },
-    plusRows: uid => plusRows(uid),
+    plusRows: async uid => (await fsQueryStrict('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 10)).map(d => d.data),
     portalConfiguration: process.env.STRIPE_PORTAL_CONFIG_STORE || undefined,
     userName: async uid => { const u = await fsGet(`users/${uid}`); return String(u?.displayName || u?.username || 'Creator').slice(0, 80); },
     endSubscription: async subId => { await getStripe().subscriptions.update(subId, { cancel_at_period_end: true }); },
@@ -12275,6 +12282,55 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     origin: req => trustedRequestOrigin(req),
     now: () => Date.now(),
   }));
+
+  // ── Shopper account: wishlist, lists, cart, purchase history (routes/shopperAccount.ts) ──────────
+  {
+    const shopperStore = { get: (path: string) => fsGet(path), patch: (path: string, data: Record<string, unknown>) => fsPatch(path, data) };
+    // restCas (Firestore precondition writes) is declared further down this function; it only runs per request.
+    const shopperAccounts: CasStore = { get: id => restCas('shopperAccounts').get(id), put: (id, patch, v) => restCas('shopperAccounts').put(id, patch, v) };
+    const shopperName = async (uid: string) => String((await fsGetUser(uid))?.displayName || '');
+    const ownSession = ownCheckoutSession, orgBought = isOrgPurchase;
+    app.use('/api/store/me', authMiddleware, express.json({ limit: '128kb' }), createShopperRouter({
+      store: shopperStore,
+      accounts: shopperAccounts,
+      records: {
+        shop: async uid => (await fsQueryStrict('storeOrders', [{ field: 'buyerId', value: uid }], 200)).map(d => fromStoreOrder(d.id, d.data)),
+        merch: async uid => (await fsQueryStrict('merch_orders', [{ field: 'buyerUid', value: uid }], 100)).map(d => fromMerchOrder(d.id, d.data)),
+        tickets: async uid => (await fsQueryStrict('eventTickets', [{ field: 'holderUid', value: uid }], 100)).map(d => fromTicket(d.id, d.data)),
+        content: async uid => (await fsList(`users/${uid}/contentLicenses`, { maxDocs: 300, strict: true })).map(d => fromLicense(d.id, d.data, Date.now())),
+      },
+      stripePurchases: async (uid, email) => {
+        const stripe = getStripe();
+        const out: Purchase[] = [];
+        const customers = new Set<string>();
+        if (email) {
+          const list = await stripe.checkout.sessions.list({ customer_details: { email }, limit: 100, expand: ['data.payment_intent.latest_charge'] } as any);
+          for (const s of list.data as any[]) {
+            if (!ownSession(s, uid, email)) continue;
+            out.push(fromCheckoutSession(s));
+          }
+        }
+        // Invoices only for the person's own Stripe customers (their storage/Film subs and personal Plajah+),
+        // never a customer taken from a checkout, which can be an org's.
+        const drive = await fsGet(`driveAccounts/${uid}`).catch(() => null);
+        for (const e of Object.values((drive?.subs || {}) as Record<string, any>)) if (e?.customer) customers.add(String(e.customer));
+        for (const p of await plusRows(uid)) if (p?.stripeCustomerId) customers.add(String(p.stripeCustomerId));
+        for (const customer of [...customers].slice(0, 6)) {
+          const inv = await stripe.invoices.list({ customer, limit: 50, expand: ['data.charge'] });
+          for (const i of inv.data as any[]) {
+            if (orgBought(i.subscription_details?.metadata || i.parent?.subscription_details?.metadata)) continue;
+            const p = fromInvoice(i); if (p) out.push(p);
+          }
+        }
+        return out;
+      },
+      displayName: shopperName,
+      token: () => nodeCrypto.randomBytes(20).toString('hex'),
+      listId: () => `l_${nodeCrypto.randomBytes(6).toString('hex')}`,
+      now: () => Date.now(),
+    }));
+    app.use('/api/store/shared-lists', createSharedListRouter({ store: shopperStore, accounts: shopperAccounts, displayName: shopperName, now: () => Date.now() }));
+  }
 
   app.post('/api/plus/entity/:b/checkout', authMiddleware, async (req: any, res) => {
     try {

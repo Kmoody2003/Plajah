@@ -17,7 +17,7 @@ import {
   ListMusic, Sparkles, Clock, Zap, BookOpen, Headphones, VideoIcon, LayoutGrid,
   Filter, ArrowUpDown, Archive, History, Library, Search,
   Headphones as HeadphonesIcon, BarChart2, Flame, Plus, X, Trash2, ChevronDown, ChevronUp, Layers, Upload, Waves, Film,
-  Sun, Moon, MessageSquare, Undo2, ThumbsUp
+  Sun, Moon, MessageSquare, ThumbsUp
 } from 'lucide-react';
 import { listMyLikedTracks, type TrackReaction } from '../services/tasteService';
 import { motion, AnimatePresence } from 'motion/react';
@@ -1912,21 +1912,9 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                   <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('OPEN_BUG_REPORT', { detail: { context: 'chora-next' } }))} className="h-9 px-3 rounded-full flex items-center gap-1.5 text-white/75 hover:text-white hover:bg-white/[0.06] transition-colors">
                     <MessageSquare size={14} /> Feedback
                   </button>
-                  <button type="button" onClick={() => choraNext.setEnabled(false)} title="Return to the classic Chora UI" className="h-9 px-3 rounded-full flex items-center gap-1.5 text-white/55 hover:text-white hover:bg-white/[0.06] transition-colors">
-                    <Undo2 size={14} /> Classic
-                  </button>
                 </div>
-              ) : !isTvUi && (
-                <button
-                  type="button"
-                  onClick={() => choraNext.setEnabled(true)}
-                  className="h-9 px-3.5 rounded-full flex items-center gap-1.5 text-[13px] font-semibold text-white"
-                  style={{ background: 'linear-gradient(120deg, #6B0099, #00DAF3)' }}
-                  title="Preview the new Chora UI — switch back anytime"
-                >
-                  <Sparkles size={14} /> Try the new Chora
-                </button>
-              )}
+              ) : null}
+              {/* New look / classic switch lives in Settings → Early access & previews. */}
             </div>
             </KaijuGlobalSignal>
           </div>

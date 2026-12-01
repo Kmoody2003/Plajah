@@ -139,7 +139,8 @@ export function createPlanStoreRouter(deps: PlanStoreDeps): Router {
       const orgId = typeof req.query.orgId === 'string' && ID_RE.test(req.query.orgId) ? req.query.orgId : '';
       const [drive, plus, top] = await Promise.all([
         deps.store.get(pathFor('driveAccounts', uid)),
-        deps.plusRows ? deps.plusRows(uid).catch(() => []) : Promise.resolve([]),
+        // No catch: if Plajah+ can't be read, say so rather than show a paying member as having none.
+        deps.plusRows ? deps.plusRows(uid) : Promise.resolve([]),
         deps.store.get(`driveSendTopups/${uid}_${usageMonth(deps.now())}`),
       ]);
       let org: Record<string, unknown> | null = null;

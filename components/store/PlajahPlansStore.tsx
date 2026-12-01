@@ -9,6 +9,7 @@ import { formatCents, catalogItem, type Interval } from '../../services/payments
 import { splitEvenly } from '../../services/payments/saleFees';
 import { supportable, supportFromUrl, SUPPORT_EVENT, SUPPORT_PARAM } from '../../services/payments/plusSupport';
 import { planStore, type MyPlans } from '../../services/payments/planStoreClient';
+import SaveButton from './SaveButton';
 import { MAX_EXTRA_LOCATIONS, DISTRICT_MIN_STUDENTS, MAX_TOPUP_TB } from '../../services/payments/planGrants';
 import type { Organization, UserProfile } from '../../types';
 
@@ -185,7 +186,10 @@ export default function PlajahPlansStore({ currentUserId, loadOrgs, searchCreato
                 <h3 className="mt-2 text-lg font-black" style={display}>{p.name}{p.bonusPct ? <span className="ml-2 text-xs font-bold text-[color:var(--pj-cyan)]">+{p.bonusPct}% bonus</span> : null}</h3>
                 <p className="mt-1 text-2xl font-black" style={display}>{formatCents(p.priceCents)} <span className="text-xs font-bold text-[color:var(--pj-text-faint)]">one time</span></p>
                 <p className="mt-3 text-[13px] text-[color:var(--pj-text-muted)] flex-1">{p.line} Lasts 12 months.</p>
-                <button onClick={() => setPicked({ pack: p })} className="mt-4 h-[42px] rounded-full text-sm font-bold bg-[color:var(--pj-surface-2)] hover:bg-[color:var(--pj-surface-2)] transition-all">Buy credits</button>
+                <div className="mt-4 flex items-center gap-2">
+                  <button onClick={() => setPicked({ pack: p })} className="flex-1 h-[42px] rounded-full text-sm font-bold bg-[color:var(--pj-surface-2)] hover:bg-[color:var(--pj-surface-2)] transition-all">Buy credits</button>
+                  <SaveButton item={{ kind: 'plan', refId: `pack_${p.id}`, title: `${p.name} credit pack`, sellerName: 'Plajah', priceCents: p.priceCents, href: '/?view=store&store=plans' }} />
+                </div>
               </div>
             ))}
           </div>
@@ -230,12 +234,15 @@ function PlanTile({ card: c, interval, current, featured, onPick }: { card: Plan
           <li key={i} className="flex gap-2 text-[13px] text-[color:var(--pj-text-2)]"><Check size={14} className="mt-0.5 shrink-0 text-[color:var(--pj-success)]" /><span>{line}</span></li>
         ))}
       </ul>
-      <button disabled={c.comingSoon || current} onClick={onPick}
-        className="mt-5 h-[42px] rounded-full text-sm font-bold transition-all disabled:cursor-not-allowed"
-        style={c.comingSoon || current ? { background: 'var(--pj-surface)', color: 'var(--pj-text-faint)' }
-          : featured ? onBrand : { background: 'var(--pj-surface-2)' }}>
-        {c.comingSoon ? 'Not available yet' : current ? 'Current plan' : c.kind === 'storage_addon' ? 'Add storage' : c.kind === 'downloads_topup' ? 'Buy downloads' : 'Choose'}
-      </button>
+      <div className="mt-5 flex items-center gap-2">
+        <button disabled={c.comingSoon || current} onClick={onPick}
+          className="flex-1 h-[42px] rounded-full text-sm font-bold transition-all disabled:cursor-not-allowed"
+          style={c.comingSoon || current ? { background: 'var(--pj-surface)', color: 'var(--pj-text-faint)' }
+            : featured ? onBrand : { background: 'var(--pj-surface-2)' }}>
+          {c.comingSoon ? 'Not available yet' : current ? 'Current plan' : c.kind === 'storage_addon' ? 'Add storage' : c.kind === 'downloads_topup' ? 'Buy downloads' : 'Choose'}
+        </button>
+        <SaveButton item={{ kind: 'plan', refId: c.sku, title: c.name, sellerName: 'Plajah', priceCents: c.monthlyCents ?? c.oneTimeCents ?? c.yearlyCents, href: '/?view=store&store=plans' }} />
+      </div>
     </div>
   );
 }

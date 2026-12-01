@@ -293,6 +293,7 @@ export default function TelaHome({
 }) {
   const [promptText, setPromptText] = useState('');
   const [recentScope, setRecentScope] = useState<RecentScope>({ kind: 'mine' });
+  const [startFromOpen, setStartFromOpen] = useState(false);
   const orgs = useMemo(() => orgChoices(recent, viewerUid, memberOrgIds, orgNames), [recent, viewerUid, memberOrgIds, orgNames]);
   const sharedCount = useMemo(() => recent.filter(d => isSharedWithMe(d, viewerUid)).length, [recent, viewerUid]);
   const shown = useMemo(() => filterRecents(recent, recentScope, viewerUid, memberOrgIds), [recent, recentScope, viewerUid, memberOrgIds]);
@@ -749,119 +750,54 @@ export default function TelaHome({
         </div>
 
         <div className="ml-auto flex items-center gap-2 sm:gap-3">
-          {onCreateShow && (
-            <button
-              onClick={onCreateShow}
-              className="h-9 px-3.5 flex items-center gap-2 rounded-[10px] text-[.72rem] font-bold text-white/85 bg-white/[.05] border border-amber-300/30 hover:bg-amber-300/10 hover:text-white transition-all font-sans"
-              title="New photo show: make a Themed Show (Back Yard, Lantern Garden, Classic) and present it as a Tela document"
-              data-testid="tela-home-photo-show"
-            >
-              <span className="hidden sm:inline">Photo show</span>
-              <span className="sm:hidden">Show</span>
-            </button>
-          )}
-          {onOpenPdf && (
-            <button
-              onClick={onOpenPdf}
-              className="h-9 px-3.5 flex items-center gap-2 rounded-[10px] text-[.72rem] font-bold text-white/85 bg-white/[.05] border border-emerald-300/30 hover:bg-emerald-300/10 hover:text-white transition-all font-sans"
-              title="Read, search, highlight, sign and fill PDF forms. Smart Fill answers form questions from your profile"
-              data-testid="tela-home-pdf"
-            >
-              <span className="hidden sm:inline">PDF Reader</span>
-              <span className="sm:hidden">PDF</span>
-            </button>
-          )}
-          {onOpenBio && (
-            <button
-              onClick={onOpenBio}
-              className="h-9 px-3.5 flex items-center gap-2 rounded-[10px] text-[.72rem] font-bold text-white/85 bg-white/[.05] border border-teal-300/30 hover:bg-teal-300/10 hover:text-white transition-all font-sans"
-              title="Molecules from the PDB and AlphaFold, and pathway simulations you can play with"
-              data-testid="tela-home-bio"
-            >
-              <span className="hidden sm:inline">Biology Lab</span>
-              <span className="sm:hidden">Bio</span>
-            </button>
-          )}
-          {onOpenElec && (
-            <button
-              onClick={onOpenElec}
-              className="h-9 px-3.5 flex items-center gap-2 rounded-[10px] text-[.72rem] font-bold text-white/85 bg-white/[.05] border border-amber-300/30 hover:bg-amber-300/10 hover:text-white transition-all font-sans"
-              title="Draw circuits, simulate them, and check parts and regulations before you build"
-              data-testid="tela-home-elec"
-            >
-              <span className="hidden sm:inline">Electronics</span>
-              <span className="sm:hidden">Elec</span>
-            </button>
-          )}
-          {onOpenSew && (
-            <button
-              onClick={onOpenSew}
-              className="h-9 px-3.5 flex items-center gap-2 rounded-[10px] text-[.72rem] font-bold text-white/85 bg-white/[.05] border border-pink-300/30 hover:bg-pink-300/10 hover:text-white transition-all font-sans"
-              title="Plush, pillows, throws, bedding and clothing: patterns, tech packs and makers to sew them"
-              data-testid="tela-home-sew"
-            >
-              <span className="hidden sm:inline">Sewing</span>
-              <span className="sm:hidden">Sew</span>
-            </button>
-          )}
-          {onOpenCad && (
-            <button
-              onClick={onOpenCad}
-              className="h-9 px-3.5 flex items-center gap-2 rounded-[10px] text-[.72rem] font-bold text-white/85 bg-white/[.05] border border-sky-300/30 hover:bg-sky-300/10 hover:text-white transition-all font-sans"
-              title="Open DXF drawings, IFC buildings, STEP parts and 3MF prints"
-              data-testid="tela-home-cad"
-            >
-              <span className="hidden sm:inline">CAD &amp; BIM</span>
-              <span className="sm:hidden">CAD</span>
-            </button>
-          )}
-          {onOpenArgilla && (
-            <button
-              onClick={onOpenArgilla}
-              className="h-9 px-3.5 flex items-center gap-2 rounded-[10px] text-[.72rem] font-bold text-white/85 bg-white/[.05] border border-white/20 hover:bg-white/10 hover:text-white transition-all font-sans"
-              title="Describe a form, then sculpt it like clay"
-            >
-              <span className="hidden sm:inline">Sculpt in 3D</span>
-              <span className="sm:hidden">3D</span>
-            </button>
-          )}
-          {onOpenStoryIntel && (
-            <button
-              onClick={onOpenStoryIntel}
-              className="h-9 px-3.5 flex items-center gap-2 rounded-[10px] text-[.72rem] font-bold text-white/85 bg-white/[.05] border border-[#b9a4ff]/40 hover:bg-[#b9a4ff]/15 hover:text-white transition-all font-sans"
-              title="What Story Intelligence found in your videos: add people, places and moments to your Worlds"
-            >
-              <Sparkles size={13} className="text-[#b9a4ff]" />
-              <span className="hidden sm:inline">Story Intelligence</span>
-            </button>
-          )}
-          {onOpenMerch && (
-            <button
-              onClick={onOpenMerch}
-              className="h-9 px-3.5 flex items-center gap-2 rounded-[10px] text-[.72rem] font-bold text-white/85 bg-white/[.05] border border-[#ff5a8a]/40 hover:bg-[#ff5a8a]/15 hover:text-white transition-all font-sans"
-              title="Design merch, stage it in 3D and shoot product photos"
-            >
-              <Shirt size={13} className="text-[#ff5a8a]" />
-              <span className="hidden sm:inline">Merch Designer</span>
-            </button>
-          )}
+          {/* One "Start from…" menu replaces nine separate lab and studio buttons. */}
+          {(() => {
+            const starts = [
+              onCreateShow && { id: 'photo-show', label: 'Photo show', detail: 'A themed show you present as a document', run: onCreateShow },
+              onOpenPdf && { id: 'pdf', label: 'PDF reader', detail: 'Read, highlight, fill in forms and sign', run: onOpenPdf },
+              { id: 'lessons', label: 'Lesson library', detail: 'Lessons, assignments and exams', run: () => openLessonLibrary() },
+              onOpenStoryIntel && { id: 'story', label: 'Story Intelligence', detail: 'People, places and moments from your videos', run: onOpenStoryIntel },
+              onOpenMerch && { id: 'merch', label: 'Merch designer', detail: 'Design merch and shoot product photos', run: onOpenMerch },
+              onOpenArgilla && { id: '3d', label: 'Sculpt in 3D', detail: 'Describe a form, then sculpt it like clay', run: onOpenArgilla },
+              onOpenCad && { id: 'cad', label: 'CAD and BIM', detail: 'DXF drawings, IFC buildings, STEP parts', run: onOpenCad },
+              onOpenElec && { id: 'elec', label: 'Electronics', detail: 'Draw and simulate circuits', run: onOpenElec },
+              onOpenSew && { id: 'sew', label: 'Sewing', detail: 'Patterns, tech packs and makers', run: onOpenSew },
+              onOpenBio && { id: 'bio', label: 'Biology lab', detail: 'Molecules and pathway simulations', run: onOpenBio },
+            ].filter(Boolean) as { id: string; label: string; detail: string; run: () => void }[];
+            return (
+              <div className="relative" onMouseLeave={() => setStartFromOpen(false)}>
+                <button
+                  type="button"
+                  onClick={() => setStartFromOpen(o => !o)}
+                  aria-expanded={startFromOpen}
+                  data-testid="tela-home-start-from"
+                  className="h-9 px-3.5 flex items-center gap-2 rounded-[10px] text-[.72rem] font-bold text-white/85 bg-white/[.05] border border-white/[0.12] hover:bg-white/[.09] hover:text-white transition-all font-sans"
+                  title="Start from a studio or lab: PDF reader, lessons, 3D, CAD, electronics and more"
+                >
+                  <Sparkles size={13} className="text-[#D0BCFF]" />
+                  <span className="hidden sm:inline">Start from…</span>
+                </button>
+                {startFromOpen && (
+                  <div role="menu" className="absolute right-0 top-10 z-[60] w-[290px] p-1.5 rounded-[12px]" style={{ background: 'rgba(20,13,30,.985)', border: '1px solid rgba(255,255,255,.13)', boxShadow: '0 18px 55px rgba(0,0,0,.55)' }}>
+                    {starts.map(it => (
+                      <button key={it.id} role="menuitem" data-testid={`tela-home-${it.id}`} onClick={() => { setStartFromOpen(false); it.run(); }}
+                        className="w-full text-left px-3 py-2 rounded-[9px] hover:bg-white/[.07]">
+                        <span className="block text-[.78rem] font-bold text-white">{it.label}</span>
+                        <span className="block text-[.66rem] text-white/50">{it.detail}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
           <button 
             onClick={onImport} 
             className="h-9 px-3.5 flex items-center gap-2 rounded-[10px] text-[.72rem] font-bold text-white/75 bg-white/[.05] border border-white/[0.09] hover:bg-white/[.09] hover:text-white transition-all font-sans"
-            title="Import Word, PDF, Markdown, CSV, or .tela archives"
+            title="Open Word, PDF, Markdown, spreadsheets, Photoshop or .tela files"
           >
             <Import size={13} />
-            <span className="hidden sm:inline">Import Document</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openLessonLibrary()}
-            className="h-9 px-3.5 flex items-center gap-2 rounded-[10px] text-[.72rem] font-bold text-white/85 bg-white/[.05] border border-[#34e0d0]/40 hover:bg-[#34e0d0]/15 hover:text-white transition-all font-sans"
-            title="Lessons, assignments and exams: your organization's library, your own, and the platform's"
-          >
-            <BookOpen size={13} className="text-[#34e0d0]" />
-            <span className="hidden sm:inline">Lesson Library</span>
+            <span className="hidden sm:inline">Open</span>
           </button>
 
           <button 
@@ -873,7 +809,7 @@ export default function TelaHome({
             }}
           >
             <FilePlus2 size={14} />
-            <span>＋ New Document</span>
+            <span>New document</span>
           </button>
         </div>
       </header>
@@ -1180,7 +1116,7 @@ export default function TelaHome({
 
                     <span className="min-w-0 flex-1">
                       <strong className="block truncate text-[.82rem] font-bold text-white group-hover:text-fuchsia-200 transition-colors font-sans">
-                        {doc.title || 'Untitled canvas'}
+                        {doc.title || 'Untitled document'}
                       </strong>
                       <span className="mt-1 flex items-center gap-1.5 text-[9.5px] text-white/45 font-mono">
                         <Clock3 size={10} className="text-fuchsia-400" />

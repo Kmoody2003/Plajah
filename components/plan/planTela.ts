@@ -32,6 +32,7 @@ export function planStoreForTela(): PlanStore | null {
   const a = activePlanStore();
   if (a && a.uid === uid) return a;
   if (!quiet || quiet.uid !== uid) quiet = new PlanStore(uid, planApi(), { flushDelayMs: 400 });
+  else quiet.reloadLocal();   // Plan may have been open (and edited) since: never write back an old copy
   return quiet;
 }
 const withTimeout = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<void>(r => setTimeout(r, ms))]);

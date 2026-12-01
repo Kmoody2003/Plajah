@@ -116,31 +116,26 @@ const AlbumAdBillboard: React.FC<AlbumAdBillboardProps> = ({
       {/* Gradient scrims for legibility */}
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-black/60" />
 
-      {/* "New Release" badge */}
-      <div className="absolute top-4 left-0 right-0 flex justify-center z-10">
-        <span className="flex items-center gap-1.5 px-3 py-1 bg-black/55 backdrop-blur-md border border-white/10 rounded-full text-[7px] font-black uppercase tracking-[0.35em] text-white/50">
-          <Disc3 size={7} className="text-small-orange" /> New Release
-        </span>
-      </div>
+      {/* Badge, cover, copy and CTA share one column so nothing stacks on anything else in the
+          short rail cell (~320px); the cover shrinks to the space left. */}
+      <div className="absolute inset-0 flex flex-col items-center gap-2.5 px-5 pt-3.5 pb-10">
+        <div className="shrink-0 relative flex items-center justify-center">
+          <span className="flex items-center gap-1.5 px-3 py-1 bg-black/55 backdrop-blur-md border border-white/10 rounded-full text-[7px] font-black uppercase tracking-[0.35em] text-white/50">
+            <Disc3 size={7} className="text-small-orange" /> New Release
+          </span>
+          {/* Waveform pulse — beside the badge while previewing */}
+          <span className={`absolute left-full ml-2 flex items-end gap-[2px] h-4 transition-opacity duration-300 ${isPreviewing ? 'opacity-100' : 'opacity-0'}`} aria-hidden>
+            {[6, 10, 14, 9, 5, 12, 8].map((h, i) => (
+              <span key={i} className="w-[2px] bg-small-orange rounded-full" style={{ height: `${h}px`, animation: `pulse 0.6s ease-in-out ${i * 0.08}s infinite alternate` }} />
+            ))}
+          </span>
+        </div>
 
-      {/* Waveform pulse — visible when previewing */}
-      <div className={`absolute top-14 left-0 right-0 flex justify-center gap-[3px] transition-opacity duration-300 ${isPreviewing ? 'opacity-100' : 'opacity-0'}`}>
-        {[10, 16, 22, 14, 8, 18, 12].map((h, i) => (
-          <span
-            key={i}
-            className="w-[3px] bg-small-orange rounded-full"
-            style={{ height: `${h}px`, animation: `pulse 0.6s ease-in-out ${i * 0.08}s infinite alternate` }}
-          />
-        ))}
-      </div>
-
-      {/* Main body — vertically centered */}
-      <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6">
-
+        <div className="flex-1 min-h-0 w-full flex items-center justify-center">
         {/* Album art thumbnail */}
         <button
           onClick={() => onOpenAlbum(album)}
-          className="relative w-44 h-44 rounded-[1.75rem] overflow-hidden shadow-[0_8px_60px_rgba(0,0,0,0.85)] ring-2 ring-white/10 hover:ring-white/35 transition-all duration-300 hover:scale-[1.04] active:scale-95 group/thumb shrink-0"
+          className="relative h-full max-h-44 aspect-square rounded-[1.5rem] overflow-hidden shadow-[0_8px_60px_rgba(0,0,0,0.85)] ring-2 ring-white/10 hover:ring-white/35 transition-all duration-300 hover:scale-[1.04] active:scale-95 group/thumb shrink-0"
           aria-label={`Open ${album.title}`}
         >
           {album.coverImage ? (
@@ -176,23 +171,22 @@ const AlbumAdBillboard: React.FC<AlbumAdBillboardProps> = ({
           </div>
         </button>
 
+        </div>
+
         {/* Copy */}
-        <div className="text-center space-y-0.5">
-          <p className="text-[8px] text-white/35 font-bold uppercase tracking-[0.3em]">Listen To</p>
-          <p className="text-[17px] font-black text-white leading-tight drop-shadow-lg">
-            {profile.displayName || album.artist}
+        <div className="shrink-0 w-full text-center">
+          <p className="text-[8px] text-white/45 font-bold uppercase tracking-[0.25em] truncate">
+            Latest from {profile.displayName || album.artist}
           </p>
-          <p className="text-[8px] text-white/35 font-bold uppercase tracking-[0.3em]">latest release</p>
-          <p className="text-[19px] font-black uppercase tracking-tight leading-tight text-white drop-shadow-lg line-clamp-2">
+          <p className="mt-0.5 text-[16px] font-black uppercase tracking-tight leading-tight text-white drop-shadow-lg truncate" title={album.title}>
             {album.title}
           </p>
-          <p className="text-[9px] text-small-orange font-black uppercase tracking-[0.3em] pt-1">Right Now →</p>
         </div>
 
         {/* CTA button */}
         <button
           onClick={() => onOpenAlbum(album)}
-          className="px-6 py-2.5 bg-white/10 backdrop-blur-sm border border-white/20 hover:bg-white hover:text-black text-white rounded-full text-[9px] font-black uppercase tracking-widest transition-all duration-300 mt-0.5"
+          className="shrink-0 px-6 py-2 bg-white/10 backdrop-blur-sm border border-white/20 hover:bg-white hover:text-black text-white rounded-full text-[9px] font-black uppercase tracking-widest transition-all duration-300"
         >
           Open Album
         </button>

@@ -27,6 +27,7 @@ import {
   deleteCloudProject,
   getCloudHead,
   isCloudNewer,
+  hasPendingCreativeSync,
   listCloudProjects,
   loadCloudProject,
   nameCurrentVersion,
@@ -34,6 +35,7 @@ import {
   syncCreativeProject,
 } from './creativeCloud/cloudStore';
 import { cleanAndReport } from './tela/telaSecurity';
+import { migrateTelaDoc } from './tela/migrate';
 import { activeScopeUid, adoptOwnedValue, scopedKey, userScopedKey } from './userScope';
 
 /** Cloud copies (services/creativeCloud) are filed under this kind. */
@@ -203,7 +205,8 @@ async function protectSensitiveComponents(doc: TelaDoc): Promise<TelaDoc> {
   return clone;
 }
 
-async function restoreSensitiveComponents(doc: TelaDoc): Promise<TelaDoc> {
+async function restoreSensitiveComponents(stored: TelaDoc): Promise<TelaDoc> {
+  const doc = migrateTelaDoc<TelaDoc>(stored);
   let changed = false; const devices = { ...doc.devices };
   for (const [deviceId, source] of Object.entries(devices)) {
     if (source.type !== 'NOTES' || !source.domainBinding?.encryptedAtRest) continue;
@@ -263,7 +266,7 @@ export async function saveTelaDoc(doc: TelaDoc): Promise<{ ok: boolean; synced: 
   if (ok) {
     emitDocChanged({ docId: doc.id, versionId: doc.currentVersionId, kind: 'save' });
     // Cloud copy + version history (throttled; sensitive Notes are already scrambled in `json`).
-    if (!sharedFromOthers) scheduleCreativeSync({ kind: TELA_CLOUD_KIND, localId: doc.id, title: doc.title || 'Untitled canvas', json });
+    if (!sharedFromOthers) scheduleCreativeSync({ kind: TELA_CLOUD_KIND, localId: doc.id, title: doc.title || 'Untitled document', json });
   }
   // Firestore's setDoc resolves only when the server acknowledges it, which never happens offline
   // (or on a dead connection that still reports online). The write is queued by the SDK either way;
@@ -306,6 +309,10 @@ async function loadFromCloud(id: string): Promise<TelaDoc | null> {
  */
 export async function loadTelaDocFreshest(id: string): Promise<TelaDoc | null> {
   const local = await loadLocalTelaDoc(id);
+  // Unsent edits on this device: keep them. Taking the cloud copy here would also mark its revision
+  // as seen, and the queued upload would then replace the other device's work without merging.
+  // Left alone, the outbox sync sees the newer head, merges three-way and hands the editor the result.
+  if (local && await hasPendingCreativeSync(TELA_CLOUD_KIND, id)) return local;
   const head = await withTimeout(getCloudHead(TELA_CLOUD_KIND, id), 4000, null);
   if (head && (!local || isCloudNewer(head, local.updatedAt))) return (await loadFromCloud(id)) ?? local;
   return local;
@@ -393,7 +400,7 @@ function toMeta(d: TelaDoc): TelaDocMeta {
   return {
     id: d.id,
     ownerId: d.ownerId || '',
-    title: d.title || 'Untitled canvas',
+    title: !d.title || d.title === 'Untitled canvas' ? 'Untitled document' : d.title,
     createdAt: d.createdAt || 0,
     updatedAt: d.updatedAt || 0,
     ...(d.orgOrigin?.orgId ? { orgId: d.orgOrigin.orgId, orgName: d.orgOrigin.orgName } : {}),
@@ -412,7 +419,7 @@ async function upsertManifest(d: TelaDoc): Promise<boolean> {
     await setDoc(fsDoc(db, MANIFEST_COL, d.id), {
       id: d.id,
       ownerId: user.uid,
-      title: d.title || 'Untitled canvas',
+      title: d.title || 'Untitled document',
       createdAt: d.createdAt || Date.now(),
       updatedAt: d.updatedAt || Date.now(),
       // No undefined (Firestore rejects it) — omit when there's no version yet.
@@ -506,7 +513,7 @@ export async function publishTelaVersion(doc: TelaDoc, label?: string): Promise<
   // Pin the published edition in the cloud history too (never thinned, opens on any device).
   if (ok) {
     const json = JSON.stringify(await protectSensitiveComponents(stamped));
-    void syncCreativeProject({ kind: TELA_CLOUD_KIND, localId: doc.id, title: doc.title || 'Untitled canvas', json })
+    void syncCreativeProject({ kind: TELA_CLOUD_KIND, localId: doc.id, title: doc.title || 'Untitled document', json })
       .then((r) => (r.state === 'synced' ? nameCurrentVersion(TELA_CLOUD_KIND, doc.id, label || 'Published', 'publish') : null))
       .catch(() => {});
   }

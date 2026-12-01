@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true, "skipLibCheck": true, "incremental": false },
+  "include": [
+    "services/store/shopperCore.ts",
+    "services/store/shopperClient.ts",
+    "routes/shopperAccount.ts",
+    "components/store/SaveButton.tsx",
+    "components/store/ShopperCenter.tsx",
+    "components/store/PurchaseHistory.tsx",
+    "components/settings/PlansBillingPanel.tsx",
+    "components/store/PlajahPlansStore.tsx",
+    "components/StoreHubView.tsx",
+    "components/StorePageView.tsx",
+    "labs/shopper/main.tsx",
+    "labs/shopper/fixtures.ts",
+    "tests/shopperAccount.test.ts"
+  ]
+}

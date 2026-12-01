@@ -10,6 +10,7 @@ import {
   WrongProviderError, auth,
 } from '../services/backendService';
 import Logo from './Logo';
+import EarlyAccessNotice from './EarlyAccessNotice';
 import { GoogleIcon, FacebookIcon, MicrosoftIcon, XIcon } from './ui/ProviderIcons';
 
 // A beautiful email-first sign-up / sign-in experience that also showcases the platform's
@@ -188,9 +189,10 @@ const AuthExperience: React.FC<Props> = ({ onClose, initialMode = 'REGISTER', on
             <h3 className="text-2xl font-black uppercase tracking-tight text-white mb-1">
               {mode === 'REGISTER' ? 'Join Plajah' : mode === 'SIGN_IN' ? 'Welcome back' : 'Reset password'}
             </h3>
-            <p className="text-[11px] font-bold uppercase tracking-widest text-white/35 mb-6">
+            <p className="text-[11px] font-bold uppercase tracking-widest text-white/35 mb-4">
               {mode === 'REGISTER' ? 'Everything creators make. One place.' : mode === 'SIGN_IN' ? 'Pick up right where you left off.' : 'We’ll email you a reset link.'}
             </p>
+            {mode !== 'RESET' && <EarlyAccessNotice className="mb-5 !max-w-none" />}
 
             {resetSent ? (
               <div className="flex flex-col items-center text-center gap-3 py-6">

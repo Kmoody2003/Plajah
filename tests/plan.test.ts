@@ -188,6 +188,32 @@ test('store: offline edits stay on device, then reach a second device', async ()
   a2.stop(); b.stop(); a.stop();
 });
 
+test('store: two stores on one device (Plan + Tela) never write back an old copy', async () => {
+  const server = memStore();
+  const fail = { on: true };   // offline: nothing from the server can paper over a stale copy
+  const m = new Map<string, string>();
+  const kv = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); } };
+  const quiet = new PlanStore('kenne', fakeApi(server, 'kenne', fail), { kv, flushDelayMs: 10_000 });
+  quiet.putTask(blankTask('kenne', { id: 'shared0001', title: 'Send invites' }));
+  // Plan opens later and edits the same task
+  const plan = new PlanStore('kenne', fakeApi(server, 'kenne', fail), { kv, flushDelayMs: 10_000 });
+  plan.updateTask('shared0001', { title: 'Send invites by email', status: 'done' });
+  // Tela's idle store edits something else: its save must keep Plan's newer task
+  quiet.putTask(blankTask('kenne', { id: 'other00001', title: 'Confirm caterer' }));
+  assert.equal(quiet.state.tasks.shared0001.title, 'Send invites by email');
+  const after = new PlanStore('kenne', null, { kv });
+  assert.equal(after.state.tasks.shared0001.title, 'Send invites by email');
+  assert.equal(after.state.tasks.shared0001.status, 'done');
+  assert.ok(after.state.tasks.other00001);
+  // reloadLocal alone brings an idle store up to date, unsent edits included
+  const idle = new PlanStore('kenne', fakeApi(server, 'kenne', fail), { kv, flushDelayMs: 10_000 });
+  plan.updateTask('other00001', { title: 'Confirm the caterer' });
+  assert.equal(idle.reloadLocal(), true);
+  assert.equal(idle.state.tasks.other00001.title, 'Confirm the caterer');
+  assert.equal(idle.pendingCount, 2);
+  quiet.stop(); plan.stop(); idle.stop(); after.stop();
+});
+
 test('store: pending local edit beats an older server copy', async () => {
   const server = memStore();
   const s = new PlanStore('k', fakeApi(server, 'k'), { flushDelayMs: 10_000 });

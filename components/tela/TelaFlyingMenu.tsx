@@ -283,7 +283,7 @@ const TelaFlyingMenu: React.FC<TelaFlyingMenuProps> = ({
                 disabled={publishing}
                 style={{ width: '100%', height: 34, borderRadius: 10, border: 'none', cursor: publishing ? 'default' : 'pointer', opacity: publishing ? 0.6 : 1, color: '#fff', fontWeight: 800, fontSize: 12.5, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: 'var(--pj-grad-spatial, linear-gradient(135deg,#6B0099,#00DAF3))' }}
               >
-                <Lock size={14} /> {publishing ? 'Publishing…' : 'Lock & publish'}
+                <Lock size={14} /> {publishing ? 'Publishing…' : 'Publish version'}
               </button>
               <p style={{ fontSize: 10.5, color: 'var(--pj-faint,#6E6480)', textAlign: 'center', marginTop: 6, lineHeight: 1.4 }}>
                 Publishing updates every follow-latest embed. Sold copies stay on their version.

@@ -14,7 +14,7 @@
 import { sanitizeRichText } from '../../services/tela/telaSecurity';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bold, BookHeart, CircleHelp, Feather, Italic, Heading1, Heading2, List, Music2, Pilcrow, Sparkles, StickyNote, TextQuote } from 'lucide-react';
+import { Bold, BookHeart, CircleHelp, Feather, Italic, Heading1, Heading2, List, Music2, Pilcrow, StickyNote, TextQuote } from 'lucide-react';
 import type { TelaBlock, TelaBlockKind, TelaTextSemanticKind, TelaWriterDevice } from '../../types';
 import TextSurface from '../text/TextSurface';
 import { createTextSystem, type TextSystem, type TextStory, type TextOp, type TextFrame, type TextRange, storyText, sliceStory } from '../../services/text';
@@ -447,20 +447,6 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
             opacity: focusedId || engineMode === 'platform' ? 1 : 0.45, transition: 'opacity 160ms',
           }}
         >
-          <button
-            type="button"
-            title={engineMode === 'platform' ? 'Platform Text Engine (Wave 2) active — click to toggle to Classic Blocks' : 'Classic Blocks active — click to toggle to Platform Text Engine'}
-            onClick={() => setEngineMode(m => m === 'platform' ? 'blocks' : 'platform')}
-            style={{
-              display: 'inline-flex', alignItems: 'center', gap: 4, height: 24, padding: '0 8px',
-              borderRadius: 6, fontSize: 10, fontWeight: 800, border: 'none', cursor: 'pointer',
-              background: engineMode === 'platform' ? 'linear-gradient(135deg,#6B0099,#00DAF3)' : 'rgba(0,0,0,0.06)',
-              color: engineMode === 'platform' ? '#fff' : '#6E6480',
-            }}
-          >
-            <Sparkles size={11} />
-            {engineMode === 'platform' ? 'Wave 2 Engine' : 'Classic Blocks'}
-          </button>
           {editImported && documentNeedsPageView(doc) && (
             <button type="button" title="Back to the full page with its tables (click a cell to edit it)" onClick={() => setEditImported(false)}
               style={{ height: 24, padding: '0 8px', borderRadius: 6, fontSize: 10, fontWeight: 800, border: '1px solid #E3DEEA', cursor: 'pointer', background: '#fff', color: '#4a3d5c' }}>

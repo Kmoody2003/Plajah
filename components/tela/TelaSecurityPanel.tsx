@@ -94,7 +94,7 @@ export const TelaSecurityPanel: React.FC<{
       <div className="w-full max-w-[560px] max-h-[86vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#141418] p-5 space-y-5" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-2">
           {threats.length ? <ShieldAlert size={18} className="text-amber-300" /> : <ShieldCheck size={18} className="text-[#34e0d0]" />}
-          <h2 className="text-sm font-bold text-white flex-1 truncate">Security · {doc.title || 'Untitled canvas'}</h2>
+          <h2 className="text-sm font-bold text-white flex-1 truncate">Security · {doc.title || 'Untitled document'}</h2>
           <button className="text-white/50 hover:text-white" aria-label="Close" onClick={onClose}><X size={16} /></button>
         </div>
 

@@ -8654,6 +8654,8 @@ export interface TelaBinding {
 
 /** One Tela file = one canvas. Content bundle stored in OPFS; manifest synced. */
 export interface TelaDoc {
+  /** Stored shape version; services/tela/migrate upgrades older files on every load. Absent = 0. */
+  schemaVersion?: number;
   /** Present when this doc is an Academia lesson: base lesson id, theme and the order figures sit in. */
   lesson?: { lessonId: string; courseTitle?: string; theme?: string; figures: Array<{ deviceId: string; after: number; caption: string; credit?: string; sourceUrl?: string; alt?: string; layout?: string }> };
   /** Versioned template provenance and media recipes travel with editable copies. */

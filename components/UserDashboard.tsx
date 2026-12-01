@@ -70,6 +70,7 @@ import ArtistRadioBuilder from './ArtistRadioBuilder';
 import PodcastRssSettings from './PodcastRssSettings';
 import AudioHealthPanel from './AudioHealthPanel';
 import NetworkDiagnosticsPanel from './NetworkDiagnosticsPanel';
+import EarlyAccessPanel from './settings/EarlyAccessPanel';
 // Books Studio
 import BookCreatorWizard from './BookCreatorWizard';
 import SerialScheduler from './SerialScheduler';
@@ -84,6 +85,13 @@ import { MyPlajahIdCard } from './PlajahIdCard';
 const LazyContentSafetySettings = React.lazy(() => import('./safety/ContentSafetySettings'));
 const LazyNotificationSettings = React.lazy(() => import('./NotificationSettings'));
 const LazyPasskeysPanel = React.lazy(() => import('./settings/PasskeysPanel'));
+const LazyPlansBillingPanel = React.lazy(() => import('./settings/PlansBillingPanel'));
+const loadMyOrgs = (uid: string) => import('../services/organizationService').then(m => m.fetchUserOrganizations(uid)).then(l => l.map(o => ({ id: o.id, name: o.name })));
+// Settings → Plans & billing opens a store tab: the store reads ?store= when it mounts.
+const openStoreTab = (tab: 'plans' | 'saved' | 'orders' | 'cart') => {
+  try { window.history.pushState(null, '', `/?view=store&store=${tab}`); } catch { /* sandboxed */ }
+  window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: 'STORE_HUB' } }));
+};
 // Opt-in rights layer: the switch, plus every work that already has a record.
 const LazyRegistrySettings = React.lazy(() => import('./registry/RegistrySettings'));
 const LazyFediverseIdentityCard = React.lazy(() => import('./networks/FediverseIdentityCard'));
@@ -115,7 +123,7 @@ const UserDashboard: React.FC<UserDashboardProps> = ({ user, onBack, currentThem
     'MUSIC_STUDIO' | 'ARTIST_RADIO' | 'PODCAST_HUB' | 'AUDIO_HEALTH' |
     'BOOKS_STUDIO' | 'SERIAL_SCHEDULER' | 'BOOK_CLUBS' |
     'CLASSROOM_ANALYTICS' | 'CERTIFICATES' | 'SAFETY' | 'FAMILY' | 'RIGHTS_REGISTRY' |
-    'NETWORK_DIAGNOSTICS' | 'PROFILE' | 'APPEARANCE' | 'NOTIFICATIONS'
+    'NETWORK_DIAGNOSTICS' | 'PROFILE' | 'APPEARANCE' | 'NOTIFICATIONS' | 'PLANS_BILLING' | 'EARLY_ACCESS'
   >((initialTab as any) || 'ACCOUNT');
   // Phone-only settings shell: a touch-first drill-down replaces the sidebar. 'list' = the grouped
   // menu; 'detail' = one section full-screen with a back header. Deep-linked (initialTab) opens detail.
@@ -2239,6 +2247,15 @@ const UserDashboard: React.FC<UserDashboardProps> = ({ user, onBack, currentThem
             </motion.div>
           )}
 
+          {/* ── Plans & billing — Plajah+, store plans, credits, purchases (components/settings/PlansBillingPanel) ── */}
+          {activeTab === 'PLANS_BILLING' && (
+            <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
+              <React.Suspense fallback={<p className="text-[12px] text-[color:var(--pj-text-faint)]">Loading…</p>}>
+                <LazyPlansBillingPanel openStore={openStoreTab} uid={profile?.uid} loadOrgs={loadMyOrgs} />
+              </React.Suspense>
+            </motion.div>
+          )}
+
           {/* ── Passkeys — fingerprint, face, Windows Hello (routes/passkeys.ts) ── */}
           {activeTab === 'PASSKEYS' && (
             <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
@@ -2293,6 +2310,11 @@ const UserDashboard: React.FC<UserDashboardProps> = ({ user, onBack, currentThem
                 <p className="text-white/30 text-sm font-bold uppercase tracking-widest mt-2">Live connection quality · private to this device</p>
               </div>
               <NetworkDiagnosticsPanel />
+            </motion.div>
+          )}
+          {activeTab === 'EARLY_ACCESS' && (
+            <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}>
+              <EarlyAccessPanel />
             </motion.div>
           )}
 

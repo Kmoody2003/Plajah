@@ -163,7 +163,7 @@ async function loadAllProjects(uid: string): Promise<ProjectItem[]> {
         byId.set(m.id, {
           kind: 'TELA',
           id: m.id,
-          title: m.title || 'Untitled canvas',
+          title: m.title || 'Untitled document',
           updatedAt: m.updatedAt || 0,
           subtitle: 'Document',
         });

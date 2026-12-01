@@ -64,11 +64,11 @@ const OnAirBillboard: React.FC<Props> = ({ focus, onListen, dotCount = 0, dotIdx
       <div className="absolute inset-0 bg-gradient-to-t from-black via-black/55 to-transparent" />
 
       <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-[8px] font-black uppercase tracking-widest text-white/80 border border-white/15">
-          {live && <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />}
-          {kicker}
+        <span title={typeof kicker === 'string' ? kicker : undefined} className="min-w-0 flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-[8px] font-black uppercase tracking-widest text-white/80 border border-white/15">
+          {live && <span className="shrink-0 w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />}
+          <span className="truncate">{kicker}</span>
         </span>
-        <span title={p.account.disclosure} className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-[8px] font-black uppercase tracking-widest text-white/60 border border-white/15">
+        <span title={p.account.disclosure} className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-[8px] font-black uppercase tracking-widest text-white/60 border border-white/15">
           <Sparkles size={9} /> AI character
         </span>
       </div>

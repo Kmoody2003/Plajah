@@ -267,17 +267,17 @@ const PanoramaColumn: React.FC<{
 
       {/* top row: service chip + sound state */}
       <div className={`absolute top-3 left-3 right-3 flex items-center justify-between gap-2 transition-opacity duration-500 ${fading ? 'opacity-0' : 'opacity-100'}`}>
-        <span className="px-2.5 py-1 rounded-full bg-black/45 border border-white/20 text-[8px] font-black uppercase tracking-[0.18em] text-white/85 backdrop-blur-sm whitespace-nowrap overflow-hidden text-ellipsis">
+        <span className="min-w-0 px-2.5 py-1 rounded-full bg-black/45 border border-white/20 text-[8px] font-black uppercase tracking-[0.18em] text-white/85 backdrop-blur-sm whitespace-nowrap overflow-hidden text-ellipsis">
           {kicker}
         </span>
         {hasSound && (
-          <span className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/45 border backdrop-blur-sm text-[8px] font-black uppercase tracking-[0.14em] whitespace-nowrap transition-colors ${hovered ? 'border-small-orange/70 text-white' : 'border-white/15 text-white/50'}`}>
+          <span title={hovered ? 'Playing' : 'Muted'} className={`shrink-0 flex items-center px-2 py-1 rounded-full bg-black/45 border backdrop-blur-sm transition-colors ${hovered ? 'border-small-orange/70 text-white' : 'border-white/15 text-white/50'}`}>
             <span className="flex items-end gap-[2px] h-[10px]">
               {[0, 1, 2, 3].map(i => (
                 <i key={i} className={`w-[2.5px] rounded-sm ${hovered ? 'bg-small-orange pj-eq-bar' : 'bg-white/35'}`} style={{ height: hovered ? undefined : '30%', animationDelay: `${i * 0.11}s` }} />
               ))}
             </span>
-            {hovered ? 'Playing' : 'Muted'}
+            <span className="sr-only">{hovered ? 'Playing' : 'Muted'}</span>
           </span>
         )}
       </div>

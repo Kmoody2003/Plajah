@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import EarlyAccessNotice from './EarlyAccessNotice';
 import { motion, AnimatePresence } from 'motion/react';
 import { loginWithGoogle, loginWithTwitter, loginWithFacebook, loginWithMicrosoft, fetchRandomActiveUser, fetchLandingBgConfig, auth } from '../services/backendService';
 import { ArrowRight, Sparkles, Mail, GraduationCap, User as UserIcon, Rocket, Loader2, AlertCircle, LogIn, Church, HeartHandshake, KeyRound, Search, Briefcase, BadgeCheck, Clapperboard, Wand2, X } from 'lucide-react';
@@ -514,6 +515,7 @@ const LandingPage: React.FC<LandingPageProps> = ({ onEnter, onVisitUser, onEnter
               </p>
             </>
           )}
+          <EarlyAccessNotice />
           {authError && (
             <div className="w-full flex items-start gap-2 text-[11px] text-red-200 bg-red-500/12 border border-red-500/30 rounded-xl px-3 py-2.5 text-left">
               <AlertCircle size={14} className="shrink-0 mt-0.5" /><span>{authError}</span>

@@ -733,7 +733,6 @@ class ErrorBlock extends React.Component<{ componentName: string, children: Reac
   }
 }
 
-import SystemMessageBanner from './components/SystemMessageBanner';
 import { User as FirebaseUser } from 'firebase/auth';
 import PayItForwardModal from './components/PayItForwardModal';
 import PayItForwardNotification from './components/PayItForwardNotification';
@@ -5532,81 +5531,38 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_80%_55%,rgba(107,0,153,0.22)_0%,transparent_55%)]" />
                       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_40%_90%,rgba(212,0,85,0.22)_0%,transparent_50%)]" />
 
-                      {/* System message */}
-                      <div className="absolute top-0 left-0 right-0 z-20">
-                        <SystemMessageBanner />
-                      </div>
 
-                      {/* Plajah+ badge */}
-                      <div className="absolute top-4 left-0 right-0 flex justify-center z-10">
-                        <span className="flex items-center gap-1.5 px-3 py-1 bg-black/60 backdrop-blur-md border border-white/10 rounded-full text-[7px] font-black uppercase tracking-[0.35em] text-white/50">
+                      {/* Plajah+ — badge, wordmark, plan rows and CTA in one column sized for the short rail
+                          cell (~320px). The old absolute badge + centred stack overflowed: the wordmark was
+                          clipped off the top and the badge sat on the first plan card.
+                          Prices from services/payments/planCatalog.ts (2026-11-30). */}
+                      <div className="absolute inset-0 flex flex-col items-center px-4 pt-3.5 pb-10 gap-2">
+                        <span className="shrink-0 flex items-center gap-1.5 px-3 py-1 bg-black/60 backdrop-blur-md border border-white/10 rounded-full text-[7px] font-black uppercase tracking-[0.35em] text-white/50">
                           <Sparkles size={7} className="text-[#FF8C00]" /> Plajah+
                         </span>
-                      </div>
-
-                      {/* Main content — vertically centered */}
-                      <div className="absolute inset-0 flex flex-col items-center justify-center px-5 gap-3.5">
-
-                        {/* Wordmark */}
-                        <div className="text-center mb-1">
-                          <p className="text-[32px] font-black tracking-tight text-white leading-none">
+                        <div className="shrink-0 text-center">
+                          <p className="text-[24px] font-black tracking-tight text-white leading-none">
                             Plajah<span style={{ background: 'linear-gradient(90deg,#D40055,#FF8C00)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>+</span>
                           </p>
-                          <p className="text-[8px] text-white/35 font-semibold mt-2 max-w-[190px] mx-auto leading-[1.6] italic">
-                            every plan pays the creator you pick
-                          </p>
+                          <p className="text-[9px] text-white/45 font-semibold mt-1 italic">every plan pays the creator you pick</p>
                         </div>
-
-                        {/* Spark (least, at top) — prices from services/payments/planCatalog.ts (2026-11-30) */}
-                        <div className="w-full rounded-2xl border border-[#FF8C00]/25 bg-[#FF8C00]/8 p-3.5 group-hover:border-[#FF8C00]/40 transition-colors">
-                          <div className="flex items-start justify-between mb-1.5">
-                            <div>
-                              <p className="text-[8px] font-black uppercase tracking-[0.25em] text-[#FF8C00] mb-0.5">Spark</p>
-                              <p className="text-[22px] font-black text-white leading-none">$5.99<span className="text-[10px] font-medium text-white/35">/mo</span></p>
+                        <div className="w-full flex-1 min-h-0 flex flex-col justify-center gap-1.5">
+                          {([
+                            { name: 'Spark', price: '$5.99', creator: '$2.99', platform: '$3.00', color: '#FF8C00', border: 'border-[#FF8C00]/25 bg-[#FF8C00]/8' },
+                            { name: 'Glow', price: '$9.99', creator: '$5.99', platform: '$4.00', color: '#9B59B6', border: 'border-[#6B0099]/45 bg-[#6B0099]/12' },
+                            { name: 'Nova', price: '$15.99', creator: '$9.99', platform: '$6.00', color: '#D40055', border: 'border-[#D40055]/35 bg-[#D40055]/8' },
+                          ]).map(t => (
+                            <div key={t.name} className={`w-full rounded-xl border px-3 py-2 flex items-center gap-2 ${t.border}`}>
+                              <span className="w-10 shrink-0 text-[8px] font-black uppercase tracking-[0.2em]" style={{ color: t.color }}>{t.name}</span>
+                              <span className="flex-1 min-w-0 text-[15px] font-black text-white leading-none">{t.price}<span className="text-[9px] font-medium text-white/40">/mo</span></span>
+                              <span className="shrink-0 text-right leading-none">
+                                <span className="block text-[10px] font-black text-green-400">{t.creator} <span className="text-[6.5px] uppercase tracking-widest text-white/40">creator</span></span>
+                                <span className="block text-[8px] font-bold text-white/40 mt-0.5">{t.platform} <span className="text-[6.5px] uppercase tracking-widest">Plajah</span></span>
+                              </span>
                             </div>
-                            <div className="text-right pt-0.5">
-                              <p className="text-[6.5px] uppercase tracking-widest text-white/25 mb-0.5">creator gets</p>
-                              <p className="text-[13px] font-black text-green-400 leading-none">$2.99</p>
-                              <p className="text-[6px] text-white/20 mt-0.5">platform: $3.00</p>
-                            </div>
-                          </div>
-                          <p className="text-[7.5px] text-white/40 leading-relaxed">50 GB storage · backs a creator · on-device AI</p>
+                          ))}
                         </div>
-
-                        {/* Glow (mid) */}
-                        <div className="w-full rounded-2xl border border-[#6B0099]/45 bg-[#6B0099]/12 p-3.5 ring-1 ring-[#6B0099]/20 group-hover:border-[#6B0099]/60 transition-colors">
-                          <div className="flex items-start justify-between mb-1.5">
-                            <div>
-                              <p className="text-[8px] font-black uppercase tracking-[0.25em] text-[#9B59B6] mb-0.5">Glow</p>
-                              <p className="text-[22px] font-black text-white leading-none">$9.99<span className="text-[10px] font-medium text-white/35">/mo</span></p>
-                            </div>
-                            <div className="text-right pt-0.5">
-                              <p className="text-[6.5px] uppercase tracking-widest text-white/25 mb-0.5">creator gets</p>
-                              <p className="text-[13px] font-black text-green-400 leading-none">$5.99</p>
-                              <p className="text-[6px] text-white/20 mt-0.5">platform: $4.00</p>
-                            </div>
-                          </div>
-                          <p className="text-[7.5px] text-white/40 leading-relaxed">75 GB · back up to 2 creators · 80 AI credits/mo</p>
-                        </div>
-
-                        {/* Nova (highest, at bottom) */}
-                        <div className="w-full rounded-2xl border border-[#D40055]/35 bg-[#D40055]/8 p-3.5 group-hover:border-[#D40055]/55 transition-colors">
-                          <div className="flex items-start justify-between mb-1.5">
-                            <div>
-                              <p className="text-[8px] font-black uppercase tracking-[0.25em] text-[#D40055] mb-0.5">Nova</p>
-                              <p className="text-[22px] font-black text-white leading-none">$15.99<span className="text-[10px] font-medium text-white/35">/mo</span></p>
-                            </div>
-                            <div className="text-right pt-0.5">
-                              <p className="text-[6.5px] uppercase tracking-widest text-white/25 mb-0.5">creator gets</p>
-                              <p className="text-[13px] font-black text-green-400 leading-none">$9.99</p>
-                              <p className="text-[6px] text-white/20 mt-0.5">platform: $6.00</p>
-                            </div>
-                          </div>
-                          <p className="text-[7.5px] text-white/40 leading-relaxed">100 GB · back up to 3 creators · 200 AI credits/mo</p>
-                        </div>
-
-                        {/* CTA */}
-                        <div className="mt-1 px-7 py-2.5 rounded-full text-[9px] font-black uppercase tracking-widest text-white transition-all"
+                        <div className="shrink-0 px-7 py-2 rounded-full text-[9px] font-black uppercase tracking-widest text-white transition-all"
                           style={{ background: 'linear-gradient(90deg,#D40055,#6B0099,#FF8C00)', boxShadow: '0 0 20px rgba(212,0,85,0.35)' }}>
                           Subscribe →
                         </div>
@@ -5646,55 +5602,40 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                     <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-black/50" />
                     <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-transparent" />
 
-                    {/* Sponsored label — top-center */}
-                    <div className="absolute top-4 left-0 right-0 flex justify-center z-10">
-                      <span className="flex items-center gap-1.5 px-3 py-1 bg-black/50 backdrop-blur-md border border-white/10 rounded-full text-[7px] font-black uppercase tracking-[0.35em] text-white/45">
+                    {/* Label, avatar and name stack in one column so they never sit on top of each
+                        other — the rail cells are short (~320px) and the old absolute layers collided. */}
+                    <div className="absolute inset-0 flex flex-col items-center px-5 pt-3.5 pb-10 text-center">
+                      <span className="shrink-0 flex items-center gap-1.5 px-3 py-1 bg-black/50 backdrop-blur-md border border-white/10 rounded-full text-[7px] font-black uppercase tracking-[0.35em] text-white/45">
                         <Sparkles size={7} /> Featured Creator
                       </span>
-                    </div>
-
-                    {/* System message at very top */}
-                    <div className="absolute top-0 left-0 right-0 z-20">
-                      <SystemMessageBanner />
-                    </div>
-
-                    {/* Avatar — centered horizontally, sits at ~40% from top */}
-                    <div className="absolute inset-0 flex flex-col items-center" style={{ paddingTop: '38%' }}>
+                      <div className="flex-1 min-h-0 w-full flex flex-col items-center justify-center gap-1.5 overflow-hidden">
+                        <button
+                          onClick={() => handleVisitUser(profile.uid)}
+                          className="relative shrink-0 w-16 h-16 sm:w-20 sm:h-20 rounded-full overflow-hidden ring-[3px] ring-white/30 hover:ring-small-orange transition-all duration-300 shadow-[0_0_40px_rgba(0,0,0,0.8)] hover:scale-105 active:scale-95"
+                          title={`Visit ${profile.displayName}'s profile`}
+                        >
+                          <img src={profile.photoURL} alt={profile.displayName} className="w-full h-full object-cover" />
+                          <div className="absolute inset-0 rounded-full border border-white/20" />
+                        </button>
+                        <p className="mt-1 max-w-full truncate text-lg font-black uppercase tracking-tight text-white leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+                          {profile.displayName}
+                        </p>
+                        {profile.bio && (
+                          <p className="text-[10px] text-white/55 font-medium leading-snug line-clamp-2 max-w-[220px]">
+                            {profile.bio}
+                          </p>
+                        )}
+                        {profile.followerCount > 0 && (
+                          <p className="text-[9px] text-small-orange font-black uppercase tracking-[0.3em]">
+                            {profile.followerCount >= 1000
+                              ? `${(profile.followerCount / 1000).toFixed(1)}k`
+                              : profile.followerCount} followers
+                          </p>
+                        )}
+                      </div>
                       <button
                         onClick={() => handleVisitUser(profile.uid)}
-                        className="relative w-24 h-24 rounded-full overflow-hidden ring-[3px] ring-white/30 hover:ring-small-orange transition-all duration-300 shadow-[0_0_40px_rgba(0,0,0,0.8)] hover:scale-105 active:scale-95"
-                        title={`Visit ${profile.displayName}'s profile`}
-                      >
-                        <img
-                          src={profile.photoURL}
-                          alt={profile.displayName}
-                          className="w-full h-full object-cover"
-                        />
-                        {/* Subtle inner glow ring on hover */}
-                        <div className="absolute inset-0 rounded-full border border-white/20" />
-                      </button>
-                    </div>
-
-                    {/* Name, bio, follower count — anchored to bottom */}
-                    <div className="absolute bottom-0 left-0 right-0 px-6 pb-16 text-center">
-                      <p className="text-xl font-black uppercase tracking-tight text-white leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
-                        {profile.displayName}
-                      </p>
-                      {profile.bio && (
-                        <p className="text-[10px] text-white/45 font-medium mt-2 leading-relaxed line-clamp-3 max-w-[220px] mx-auto">
-                          {profile.bio}
-                        </p>
-                      )}
-                      {profile.followerCount > 0 && (
-                        <p className="text-[9px] text-small-orange font-black uppercase tracking-[0.3em] mt-3">
-                          {profile.followerCount >= 1000
-                            ? `${(profile.followerCount / 1000).toFixed(1)}k`
-                            : profile.followerCount} followers
-                        </p>
-                      )}
-                      <button
-                        onClick={() => handleVisitUser(profile.uid)}
-                        className="mt-4 px-6 py-2 bg-white/10 backdrop-blur-sm border border-white/20 hover:bg-white hover:text-black text-white rounded-full text-[9px] font-black uppercase tracking-widest transition-all duration-300"
+                        className="shrink-0 mt-2 px-6 py-2 bg-white/10 backdrop-blur-sm border border-white/20 hover:bg-white hover:text-black text-white rounded-full text-[9px] font-black uppercase tracking-widest transition-all duration-300"
                       >
                         View Profile
                       </button>
@@ -5793,17 +5734,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             />
           )}
 
-          {/* Early Access badge — pinned to the upper-left corner across EVERY shell (classic sidebar,
-              Command Split rail, top bar). Lives here as a fixed sibling so it can't go missing when the
-              nav chrome changes. pointer-events-none so it never blocks the logo/nav beneath it. */}
-          {!isPublicView && !getPlatformInfo().isTV && (
-            <div className="fixed z-[400] pointer-events-none select-none"
-                 style={{ top: 'calc(env(safe-area-inset-top) + 68px)', left: 'calc(env(safe-area-inset-left) + 8px)' }}>
-              <span className="inline-block bg-small-orange text-white text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full shadow-lg">
-                Early Access · Beta
-              </span>
-            </div>
-          )}
+          {/* Early Access notice lives on the landing / sign-in pages and in Settings → Early access &
+              previews — no longer pinned over the live UI (it sat on top of logos and mastheads). */}
 
           {(!isPublicView && !getPlatformInfo().isTV && !isMobile && theme !== 'PHONE' && !navLayout.isBar) && (
             shellNext.enabled ? (

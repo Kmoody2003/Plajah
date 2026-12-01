@@ -111,7 +111,38 @@ export class PlanStore {
       for (const op of (j.pending ?? []) as PlanOp[]) this.pending.set(opKey(op), op);
     } catch { /* corrupt cache: start clean, the server copy fills in */ }
   }
+  /**
+   * Take in what another store for this person saved on this device since (e.g. Plan was open while this one sat idle).
+   * Newer doc wins per task/project; their unsent edits are kept. Call before using a store that may have gone stale.
+   */
+  reloadLocal(): boolean {
+    let raw: string | null = null;
+    try { raw = this.kv.getItem(this.key); } catch { return false; }
+    if (!raw) return false;
+    let j: any; try { j = JSON.parse(raw); } catch { return false; }
+    let changed = false;
+    const merge = <T extends { id: string; updatedAt: number }>(mine: Record<string, T>, theirs: Record<string, T> | undefined) => {
+      let out = mine;
+      for (const [id, d] of Object.entries(theirs ?? {})) {
+        if (!d || (mine[id] && (mine[id].updatedAt ?? 0) >= (d.updatedAt ?? 0))) continue;
+        if (out === mine) out = { ...mine };
+        out[id] = d; changed = true;
+      }
+      return out;
+    };
+    const tasks = merge(this.state.tasks, j.tasks), projects = merge(this.state.projects, j.projects);
+    for (const op of (j.pending ?? []) as PlanOp[]) {
+      const k = opKey(op), have = this.pending.get(k);
+      if (!have || (have.doc.updatedAt ?? 0) < (op.doc.updatedAt ?? 0)) { this.pending.set(k, op); changed = true; }
+    }
+    if (!changed) return false;
+    this.state = { tasks, projects };
+    this.emit();
+    if (this.pending.size) this.scheduleFlush();
+    return true;
+  }
   private saveLocal() {
+    this.reloadLocal();   // two stores can share this device's copy (Plan + Tela's quiet one): never overwrite newer docs
     try { this.kv.setItem(this.key, JSON.stringify({ tasks: this.state.tasks, projects: this.state.projects, spaces: this.spaces, pending: [...this.pending.values()] })); }
     catch { /* quota or blocked: the server copy still has everything once flushed */ }
   }

@@ -50,11 +50,12 @@ import { loadSharedDoc } from '../../services/coedit/session';
 import { useFoldSharedResponses } from './share/useFoldSharedResponses';
 import { merge3Json } from '../../services/coedit/crdt';
 import { CREATIVE_SYNC_EVENT, type CreativeSyncDetail } from '../../services/creativeCloud/cloudStore';
+import { migrateTelaDoc, TELA_SCHEMA_VERSION } from '../../services/tela/migrate';
 import { auth, fetchUserProfile } from '../../services/backendService';
 import type { TelaClassworkContext, TelaReturnTarget } from './classwork/classworkTypes';
 import { extractDocument, isSupportedImport, escapeHtml, SUPPORTED_IMPORT_ACCEPT } from '../../services/documentImport';
 import { uploadTelaAsset, uploadTelaImage } from '../../services/telaAssets';
-import { putTelaAsset } from '../../services/tela/telaAssetStore';
+import { getTelaAssetBlob, putTelaAsset } from '../../services/tela/telaAssetStore';
 import { renderPdfPages } from '../../services/tela/import/pdfPages';
 import { isSheetFile, readSpreadsheet, SHEET_ACCEPT, type ImportedSheet } from '../../services/tela/import/sheetImport';
 import { isCadFileName, CAD_ACCEPT } from '../../services/cad/importer';
@@ -83,6 +84,9 @@ import { importDocumentFile, exportDocument, EXPORT_FORMATS, isDocumentFile, DOC
 import { splitDocumentIntoPages, joinPagesIntoDocument, rasterizeSvg } from './import/documentPages';
 import { liftGraphics, graphicsLayerDevice, type LiftedGraphic } from './import/graphicsLayer';
 import LayerTreePanel, { ImageLayerTree } from './layers/LayerTreePanel';
+import { PageTypeMenu, pageTypes, type PageTypeHandlers } from './shell/pageTypes';
+import ExportDialog, { type ExportActions } from './shell/ExportDialog';
+import { GenerateMenu, PdfOpenChoice, ShareMenu } from './shell/ShellMenus';
 import { layerCommand, type LayerCommand } from '../../services/tela/studio/linking';
 import { useAriaSurface } from '../../services/aria/useAriaSurface';
 import { normalizeDesignReferenceStudy, studyToTelaTemplate } from '../../services/aria/designReferenceStudy';
@@ -429,7 +433,7 @@ function makeNewDoc(ownerId: string): TelaDoc {
   };
   const now = Date.now();
   return {
-    id: newTelaId(), ownerId, title: 'Untitled canvas',
+    schemaVersion: TELA_SCHEMA_VERSION, id: newTelaId(), ownerId, title: 'Untitled document',
     frames: [frame], devices: { [writer.id]: writer }, bindings: [],
     createdAt: now, updatedAt: now,
   };
@@ -513,6 +517,12 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   const [saveState, setSaveState] = useState<SaveState>('clean');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
+  // Merged chrome (components/tela/shell): one Export dialog, one Generate menu, one Share menu, and
+  // the "how should this PDF open?" choice behind the one Open button.
+  const [exportOpen, setExportOpen] = useState<null | 'all' | 'page'>(null);
+  const [generateOpen, setGenerateOpen] = useState<null | 'header' | 'rail'>(null);
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const [pdfChoice, setPdfChoice] = useState<File | null>(null);
   const cloudSync = useCreativeSyncState(TELA_CLOUD_KIND, doc?.id);
   const [storageMode, setStorageMode] = useState<'opfs' | 'local'>('opfs');
   const [canvasList, setCanvasList] = useState<TelaDocMeta[] | null>(null);
@@ -522,7 +532,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   const [canvasesOpen, setCanvasesOpen] = useState(false);
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
   const [themeSave, setThemeSave] = useState<{ title: string; busy: boolean; msg: string | null } | null>(null);
-  const [appMenuOpen, setAppMenuOpen] = useState<'FILE' | 'INSERT' | 'DOCUMENT' | 'EDIT' | 'EXPORT' | 'ASSIGNMENT' | null>(null);
+  const [appMenuOpen, setAppMenuOpen] = useState<'FILE' | 'INSERT' | 'DOCUMENT' | 'EDIT' | 'SELECT' | 'ASSIGNMENT' | null>(null);
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [printFrameId, setPrintFrameId] = useState<string | null>(null);
@@ -755,7 +765,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       const requestedId = initialDocId || metas[0]?.id;
       if (initialDocId) setShowHome(false);
       if (requestedId) {
-        const d = (await loadTelaDocFreshest(requestedId)) ?? (initialDocId ? await loadSharedDoc<TelaDoc>(coProjectId(TELA_CLOUD_KIND, requestedId)).then(shared => shared && cleanAndReport(shared)) : null);
+        const d = (await loadTelaDocFreshest(requestedId)) ?? (initialDocId ? await loadSharedDoc<TelaDoc>(coProjectId(TELA_CLOUD_KIND, requestedId)).then(shared => shared && cleanAndReport(migrateTelaDoc<TelaDoc>(shared))) : null);
         if (!alive) return;
         if (d) { const hydrated = await hydrateTelaDomainDoc(d); if (!alive) return; openDoc(hydrated); if (hydrated !== d) void saveTelaDoc(hydrated); return; }
       }
@@ -896,6 +906,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     setSaveState('dirty');
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(async () => {
+      saveTimer.current = null;
       const cur = docRef.current;
       if (!cur) return;
       setSaveState('saving');
@@ -998,6 +1009,38 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     return () => window.removeEventListener('plan:tela-refresh', onPlan);
   }, [scheduleSave]);
 
+  // Never lose the last 900 ms: when the tab hides or closes, write a pending save now. If the window
+  // is closing while a save is still pending or in flight, the browser asks before leaving.
+  useEffect(() => {
+    let inFlight = 0;
+    const flush = () => {
+      if (!saveTimer.current) return;
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+      const cur = docRef.current;
+      if (!cur) return;
+      inFlight++;
+      setSaveState('saving');
+      void saveTelaDoc(cur)
+        .then(({ ok, synced }) => setSaveState(ok ? (synced ? 'synced' : 'saved') : 'dirty'))
+        .finally(() => { inFlight--; });
+    };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') flush(); };
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      const pending = !!saveTimer.current || inFlight > 0;
+      flush();
+      if (pending) { e.preventDefault(); e.returnValue = ''; }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
+  }, []);
+
   // Flush on unmount.
   useEffect(() => () => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -1026,7 +1069,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   const co = useCoedit<TelaDoc>({
     kind: TELA_CLOUD_KIND,
     localId: doc?.id,
-    title: doc?.title || 'Untitled canvas',
+    title: doc?.title || 'Untitled document',
     doc: sharedDoc,
     applyRemote: applyRemoteDoc,
     labeler: telaLabeler,
@@ -1872,7 +1915,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   // Aria in the call (components/collab): her live meeting notes are a normal Writer page in this
   // doc, written through the same ops as any edit, so co-editing, undo and history all apply.
   const ariaSink: AriaNotesSink | null = doc && !doc.locked ? {
-    title: doc.title || 'Untitled canvas',
+    title: doc.title || 'Untitled document',
     createPage: (blocks, label) => {
       const frames = docRef.current?.frames || [];
       const right = frames.reduce((m, f) => Math.max(m, f.x + f.w), 0);
@@ -2837,7 +2880,8 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     const have = new Set(mine.map(m => m.id));
     // Canvases other people shared with you open on any device, even before this one has a copy.
     const fromOthers: TelaDocMeta[] = shared.filter(p => !have.has(p.localId)).map(p => ({ id: p.localId, ownerId: p.ownerId, title: p.title, sharedBy: p.names?.[p.ownerId] || 'a collaborator', ...(p.orgId ? { orgId: p.orgId } : {}), createdAt: p.createdAt, updatedAt: p.updatedAt }));
-    setCanvasList([...mine, ...fromOthers].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)));
+    const pending = trashTimer.current?.id;
+    setCanvasList([...mine, ...fromOthers].filter(m => m.id !== pending).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)));
   };
 
   const createCanvas = async () => {
@@ -2852,7 +2896,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   const openCanvas = async (id: string) => {
     const cur = docRef.current;
     if (cur && cur.id !== id) await saveTelaDoc(cur);
-    const d = (await loadTelaDocFreshest(id)) ?? (await loadSharedDoc<TelaDoc>(coProjectId(TELA_CLOUD_KIND, id)).then(shared => shared && cleanAndReport(shared)));
+    const d = (await loadTelaDocFreshest(id)) ?? (await loadSharedDoc<TelaDoc>(coProjectId(TELA_CLOUD_KIND, id)).then(shared => shared && cleanAndReport(migrateTelaDoc<TelaDoc>(shared))));
     if (d) { const hydrated = await hydrateTelaDomainDoc(d); openDoc(hydrated); if (hydrated !== d) void saveTelaDoc(hydrated); }
     setShowHome(false);
     setCanvasesOpen(false);
@@ -3037,15 +3081,36 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     void bakePixelsFx(src, fx).then(filteredSrc => { if (filteredSrc) dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId, objectId, patch: { pixelsFx: { ...fx, filteredSrc } } }); });
   };
 
-  const removeCanvas = async (id: string) => {
+  // Delete waits 10 s with Undo before anything is removed (local copy, cloud copy, share).
+  const [trashNotice, setTrashNotice] = useState<{ id: string; title: string } | null>(null);
+  const trashTimer = useRef<{ id: string; t: ReturnType<typeof setTimeout> } | null>(null);
+  const finishTrash = async (id: string) => {
+    if (trashTimer.current?.id === id) { clearTimeout(trashTimer.current.t); trashTimer.current = null; }
+    setTrashNotice(n => (n?.id === id ? null : n));
     await deleteTelaDoc(id);
-    setConfirmDeleteId(null);
     await refreshList();
+  };
+  const removeCanvas = async (id: string) => {
+    if (trashTimer.current) void finishTrash(trashTimer.current.id);
+    setConfirmDeleteId(null);
+    const title = (canvasList || []).find(m => m.id === id)?.title || 'Untitled document';
+    setCanvasList(list => (list || []).filter(m => m.id !== id));
+    setTrashNotice({ id, title });
+    trashTimer.current = { id, t: setTimeout(() => { void finishTrash(id); }, 10_000) };
     if (docRef.current?.id === id) {
-      const metas = await listTelaDocs();
+      const metas = (await listTelaDocs()).filter(m => m.id !== id);
       if (metas.length) { const d = await loadTelaDoc(metas[0].id); if (d) { openDoc(d); return; } }
       openDoc(makeNewDoc(auth.currentUser?.uid || 'local'));
     }
+  };
+  const undoTrash = async () => {
+    const cur = trashTimer.current;
+    if (!cur) return;
+    clearTimeout(cur.t); trashTimer.current = null;
+    setTrashNotice(null);
+    await refreshList();
+    const d = await loadTelaDoc(cur.id);
+    if (d) openDoc(d);
   };
 
   // ── Import & Multi-page Pagination ─────────────────────────────────────────
@@ -3111,10 +3176,14 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   /** Cloud copies of pictures already showing from this device, one at a time and never awaited by an import.
    * Signed out or offline it simply waits: the page keeps drawing from this device. When a copy lands, the
    * document's link points at it so other devices see the page too. */
-  const syncLocalPicturesToCloud = (items: { deviceId: string; objectId: string; file: File }[]) => {
+  const pictureUploadsRef = useRef(new Set<string>());
+  const syncLocalPicturesToCloud = (all: { deviceId: string; objectId: string; file: File }[]) => {
+    // One upload per picture at a time; the document itself is the durable queue (see the resume effect below).
+    const items = all.filter(it => !pictureUploadsRef.current.has(it.objectId));
     if (!items.length) return;
+    items.forEach(it => pictureUploadsRef.current.add(it.objectId));
     void (async () => {
-      for (const it of items) {
+      try { for (const it of items) {
         if (!auth.currentUser || auth.currentUser.isAnonymous) return;
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
           await new Promise<void>(resolve => window.addEventListener('online', () => resolve(), { once: true }));
@@ -3128,9 +3197,40 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         } catch (err) {
           console.warn('[tela] cloud copy of an imported page did not upload; it still shows from this device', err);
         }
-      }
+      } } finally { items.forEach(it => pictureUploadsRef.current.delete(it.objectId)); }
     })();
   };
+
+  // Durable picture uploads: a picture kept on this device (localMediaKey) whose link is still a
+  // device-only blob: URL hasn't reached the cloud yet. Re-queue those whenever a document opens,
+  // the account signs in or the network returns, so a closed tab or crash never strands a picture.
+  const resumePictureUploads = useCallback(async () => {
+    const cur = docRef.current;
+    if (!cur || !auth.currentUser || auth.currentUser.isAnonymous) return;
+    const items: { deviceId: string; objectId: string; file: File }[] = [];
+    for (const dev of Object.values(cur.devices)) {
+      if (dev.type !== 'VECTOR') continue;
+      for (const o of dev.objects) {
+        if (o.kind !== 'IMAGE' || !o.localMediaKey || (o.sourceImageSrc && !o.sourceImageSrc.startsWith('blob:'))) continue;
+        if (pictureUploadsRef.current.has(o.id)) continue;
+        const blob = await getTelaAssetBlob(o.localMediaKey).catch(() => null);
+        if (blob) items.push({ deviceId: dev.id, objectId: o.id, file: new File([blob], `${o.objectLabel || 'picture'}.${(blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: blob.type || 'image/png' }) });
+      }
+    }
+    syncLocalPicturesToCloud(items);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!doc?.id) return;
+    const t = setTimeout(() => { void resumePictureUploads(); }, 1500);
+    return () => clearTimeout(t);
+  }, [doc?.id, resumePictureUploads]);
+  useEffect(() => {
+    const again = () => { void resumePictureUploads(); };
+    window.addEventListener('online', again);
+    const off = auth.onAuthStateChanged(u => { if (u) again(); });
+    return () => { window.removeEventListener('online', again); off(); };
+  }, [resumePictureUploads]);
 
   const importPdfAsPages = async (file: File) => {
     setImportError(null);
@@ -3274,17 +3374,17 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     const isPdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
     const pdfAsText = pdfAsTextRef.current; pdfAsTextRef.current = false;
     if (showHome && isPdf && !pdfAsText) { setPdfReader({ source: { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) } }); return; }
-    // Inside a canvas a PDF lands as pages that look exactly like the PDF (scans, images and layout
-    // included). Text-only conversion dropped everything but the words, so scans came in blank.
-    if (isPdf && !pdfAsText) { await importPdfAsPages(file); return; }
+    // Inside a document a PDF asks once: read and sign, editable pages (exactly as it looks, scans
+    // included) or text only (components/tela/shell/ShellMenus PdfOpenChoice).
+    if (isPdf && !pdfAsText) { setPdfChoice(file); return; }
     setImportError(null);
     setImportBusy(true);
     try {
       const ext = (file.name.toLowerCase().split('.').pop() || '').trim();
       if (ext === 'tela') {
         const bundle = JSON.parse(await file.text());
-        const imported = cleanAndReport(bundle?.format === 'plajah-tela' ? bundle.document : bundle);
-        if (!imported?.id || !Array.isArray(imported.frames) || !imported.devices) throw new Error('This is not a valid Tela board file.');
+        const imported = cleanAndReport(migrateTelaDoc<TelaDoc>(bundle?.format === 'plajah-tela' ? bundle.document : bundle));
+        if (!imported?.id || !Array.isArray(imported.frames) || !imported.devices) throw new Error('This is not a valid Tela document.');
         openDoc({ ...imported, id: newTelaId(), ownerId: auth.currentUser?.uid || 'local', title: imported.title || file.name.replace(/\.tela$/i, ''), createdAt: Date.now(), updatedAt: Date.now(), locked: false, currentVersionId: undefined });
       } else if (ext === 'csv') {
         const rows = parseCsv(await file.text());
@@ -3431,6 +3531,13 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     } finally {
       setImportBusy(false);
     }
+  };
+
+  /** The one Open button: several design files open together; anything else opens one by one. */
+  const openPickedFiles = async (files: File[]) => {
+    if (!files.length) return;
+    if (files.length > 1 && files.every(f => isDesignFile(f.name))) { await importDesignFiles(files); return; }
+    for (const f of files) await handleImportFile(f);
   };
 
   const mediaKindFor = (file: File): TelaMediaKind => {
@@ -3630,7 +3737,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   const saveAsCopy = async () => {
     const current = docRef.current; if (!current) return;
     const now = Date.now();
-    const copy: TelaDoc = { ...structuredClone(current), id: newTelaId(), title: `${current.title || 'Untitled canvas'} copy`, ownerId: auth.currentUser?.uid || 'local', createdAt: now, updatedAt: now, locked: false, currentVersionId: undefined };
+    const copy: TelaDoc = { ...structuredClone(current), id: newTelaId(), title: `${current.title || 'Untitled document'} copy`, ownerId: auth.currentUser?.uid || 'local', createdAt: now, updatedAt: now, locked: false, currentVersionId: undefined };
     await saveTelaDoc(copy); openDoc(copy); await refreshList(); setAppMenuOpen(null);
   };
 
@@ -3646,7 +3753,8 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       if (key === 's') { event.preventDefault(); const current = docRef.current; if (current) void saveTelaDoc(current).then(({ ok, synced }) => setSaveState(ok ? (synced ? 'synced' : 'saved') : 'dirty')); }
       if (key === 'o') { event.preventDefault(); fileRef.current?.click(); }
       if (key === 'n') { event.preventDefault(); void createCanvas(); }
-      if (key === 'p') { event.preventDefault(); const current = docRef.current; const target = current?.frames.find(frame => frame.id === activeFrameId) || current?.frames.find(frame => frame.kind === 'PAPER') || current?.frames[0]; if (target) setPrintFrameId(target.id); }
+      // Ctrl+P prints the whole document (single pages print from Export).
+      if (key === 'p') { event.preventDefault(); if (docRef.current?.frames.length) setPrintFrameId('ALL'); }
     };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
   }, [activeFrameId, stepHistory]);
@@ -3732,7 +3840,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   useEffect(() => {
     if (!printFrameId) return;
     // Plajah Plan: printing is a stage of this doc's print run; tasks that follow the doc move with it.
-    const docId = doc?.id, docTitle = doc?.title || 'Untitled canvas';
+    const docId = doc?.id, docTitle = doc?.title || 'Untitled document';
     if (docId) void reportStage({ sourceKind: 'tela', sourceId: docId, stage: 'printing', label: `Printing “${docTitle}”` });
     const done = () => {
       setPrintFrameId(null);
@@ -3744,7 +3852,11 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     return () => { clearTimeout(t); window.removeEventListener('afterprint', done); };
   }, [printFrameId]);
 
-  const printFrame = doc?.frames.find(f => f.id === printFrameId) || null;
+  // 'ALL' prints the whole document: every page in reading order, each at its own size.
+  const printFrames: TelaFrame[] = !doc || !printFrameId ? [] : printFrameId === 'ALL'
+    ? (() => { const papers = doc.frames.filter(f => f.kind === 'PAPER'); return (papers.length ? papers : doc.frames).slice().sort((a, b) => (Math.abs(a.y - b.y) > 4 ? a.y - b.y : a.x - b.x)); })()
+    : doc.frames.filter(f => f.id === printFrameId);
+  const printFrame = printFrames[0] || null;
 
   // One page at natural size (96 px = 1 in) — the print portal and Prepress both render through this.
   // Non-printing guides (wrap templates, dielines) are dropped here so they never reach paper.
@@ -3975,7 +4087,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         initial={workspaceOpen}
         getToken={getToken}
         onClose={closeRooms}
-        backLabel={showHome ? 'Tela' : (doc.title || 'Untitled canvas')}
+        backLabel={showHome ? 'Tela' : (doc.title || 'Untitled document')}
         roomProps={{
           architecture: { ...cadHooks, initialFile: cadOpen?.file ?? null, loadInitial: cadOpen?.cad ? () => fetchCadSource(cadOpen.cad!) : undefined },
           mechanical: cadHooks,
@@ -4062,6 +4174,28 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     </>;
   }
 
+  // One list of page types for every "new page" menu (components/tela/shell/pageTypes).
+  const pageTypeHandlers: PageTypeHandlers = {
+    document: addWriterPage, spreadsheet: addGridSheet, database: addBaseTable, form: addFormFrame, notes: () => addNotesFrame(false),
+    design: addVectorArtboard, image: addImageCanvas, comic: () => addComicPageFrame('action-4-grid'), chart: addChartFrame,
+    screen: addScreenFrame, lyrics: addSongwritingPage, poetry: addPoetryPage,
+  };
+  const openGenCloudForPage = () => openGenCloud({ source: 'tela', kinds: ['image', 'video', 'voice'], useLabel: 'Add to page', onUse: async outs => { const files = await Promise.all(outs.map((o, i) => outputToFile(o, `plajah-cloud-${Date.now()}-${i}`))); if (files.length) await insertAssetFiles(files); } });
+  const exportActions: ExportActions = {
+    pageLabel: activeFrame?.label || 'Page',
+    hasDocumentPages: doc.frames.some(f => f.deviceIds.some(id => doc.devices[id]?.type === 'WRITER')),
+    hasVectorPage: !!activeVectorDevice(),
+    printPage: exportPdf,
+    printAll: () => { logTelaExport(doc, 'PDF / print (all pages)'); setPrintFrameId('ALL'); },
+    documentAs: format => void exportWriterDocument(format),
+    pageHtml: () => { if (activeFrame) downloadTelaHtml(doc, activeFrame.id); },
+    pageSvg: () => { const v = activeVectorDevice(); if (v) { logTelaExport(doc, 'Vector SVG'); downloadTelaVectorSvg(v, activeFrame?.label || doc.title); } },
+    pagePng: () => { const v = activeVectorDevice(); if (v) { logTelaExport(doc, 'Rendered page (PNG)'); void downloadTelaVectorPng(v, activeFrame?.label || doc.title); } },
+    pageData: () => { if (activeFrame) downloadTelaPage(doc, activeFrame); },
+    telaFile: () => downloadTelaBoard(doc),
+    printProduction: () => setPrepressOpen(true),
+  };
+
   return (
     <div className="flex-1 w-full h-full min-h-0 flex flex-col overflow-hidden select-none" style={{ background: 'var(--bg-color, #070609)' }}>
       {presenting && <TelaPresenter doc={doc} startFrameId={activeFrameId} render={(d) => renderDevice(d, true)} onExit={() => setPresenting(false)} />}
@@ -4092,12 +4226,171 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         <input
           value={doc.title}
           onChange={e => dispatchOp({ type: 'SET_TITLE', title: e.target.value })}
-          placeholder="Untitled canvas"
+          placeholder="Untitled document"
           className="bg-transparent border border-transparent hover:border-white/[0.12] focus:border-white/[0.25] rounded-[8px] outline-none text-white text-[.85rem] font-semibold px-2 h-8 w-[170px] @max-[1500px]:w-[130px] @max-[1100px]:w-[100px] min-w-0 transition-colors"
         />
         {/* Plajah Plan: where this doc is (drafting → approved → sent to printer → printed → delivered) + tasks that follow it */}
-        <span className="shrink-0 @max-[1100px]:hidden"><WorkStatusStrip kind="tela" id={doc.id} title={doc.title || 'Untitled canvas'} api={telaWorkApi} /></span>
+        <span className="shrink-0 @max-[1100px]:hidden"><WorkStatusStrip kind="tela" id={doc.id} title={doc.title || 'Untitled document'} api={telaWorkApi} /></span>
 
+        {/* Menus live in the header: one row for File · Edit · Select · Insert · Document */}
+        <div className="flex items-center shrink-0" data-testid="header-menus">
+        {(['FILE','EDIT','SELECT','INSERT','DOCUMENT','ASSIGNMENT'] as const).filter(menu => menu !== 'ASSIGNMENT' || !simpleView || classwork || isEducator).map(menu => <div key={menu} className="relative">
+          <button onClick={() => setAppMenuOpen(open => open === menu ? null : menu)} className={menuBarButton} style={{ color: appMenuOpen === menu ? '#fff' : 'rgba(255,255,255,.58)', background: appMenuOpen === menu ? 'rgba(255,255,255,.09)' : 'transparent' }}>{menu[0] + menu.slice(1).toLowerCase()}</button>
+          {appMenuOpen === menu && <div role="menu" className="absolute z-[90] left-0 top-[31px] min-w-[265px] max-h-[calc(100vh-100px)] overflow-y-auto custom-scrollbar p-1.5 rounded-[11px]" style={{ background: 'rgba(20,13,30,.985)', border: '1px solid rgba(255,255,255,.13)', boxShadow: '0 18px 55px rgba(0,0,0,.55)' }} onMouseLeave={() => setAppMenuOpen(null)}>
+            {menu === 'FILE' && <>
+              <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Tela board · {doc.frames.length} pages</div>
+              <button className={menuBarItem} onClick={() => void createCanvas()}><FilePlus2 size={14}/>New document<span className="ml-auto text-[9px] text-white/25">Ctrl+N</span></button>
+              <button className={menuBarItem} onClick={() => { setTemplateMenu(null); setLibraryPanel(null); setDocTemplates('open'); setAppMenuOpen(null); }}><LayoutTemplate size={14}/>New from template…</button>
+              <button className={menuBarItem} onClick={renameBoard}><Type size={14}/>Rename document</button>
+              <button className={menuBarItem} onClick={renameActivePage} disabled={!activeFrame}><FileText size={14}/>Rename active page</button>
+              <button className={menuBarItem} onClick={() => { setCanvasesOpen(true); void refreshList(); setAppMenuOpen(null); }}><Folder size={14}/>Your documents</button>
+              <button className={menuBarItem} onClick={() => { fileRef.current?.click(); setAppMenuOpen(null); }}><FileUp size={14}/>Open…<span className="ml-auto text-[9px] text-white/25">Ctrl+O</span></button>
+              <div className="h-px my-1 bg-white/[.07]"/>
+              <button className={menuBarItem} onClick={() => { void saveTelaDoc(doc).then(({ok,synced}) => setSaveState(ok ? (synced ? 'synced' : 'saved') : 'dirty')); setAppMenuOpen(null); }}><CheckCircle2 size={14}/>Save<span className="ml-auto text-[9px] text-white/25">Ctrl+S</span></button>
+              <button className={menuBarItem} onClick={() => void saveAsCopy()}><CopyPlus size={14}/>Save a copy</button>
+              <button className={menuBarItem} onClick={() => { setHistoryOpen(true); setAppMenuOpen(null); }}><HistoryIcon size={14}/>Version history</button>
+              <div className="h-px my-1 bg-white/[.07]"/>
+              <button className={menuBarItem} onClick={() => { setPrintFrameId('ALL'); setAppMenuOpen(null); }}><Printer size={14}/>Print…<span className="ml-auto text-[9px] text-white/25">Ctrl+P</span></button>
+              <button className={menuBarItem} onClick={() => { setExportOpen('all'); setAppMenuOpen(null); }} data-testid="open-export"><FileDown size={14}/>Export…<span className="ml-auto text-[9px] text-white/25">PDF · Word · web</span></button>
+              <button className={menuBarItem} onClick={() => { void refreshList(); setShowHome(true); setAppMenuOpen(null); }}><X size={14}/>Close to Tela Home</button>
+            </>}
+            {menu === 'INSERT' && <>
+              <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Add to this Tela document</div>
+              <button className={menuBarItem} onClick={() => { assetFileRef.current?.click(); setAppMenuOpen(null); }}><ImagePlus size={14}/>Media &amp; files<span className="ml-auto text-[9px] text-white/25">multi-select</span></button>
+              <button className={menuBarItem} onClick={() => { setAppMenuOpen(null); setGenerateOpen('header'); }}><Wand2 size={14}/>Generate…<span className="ml-auto text-[9px] text-white/25">this computer · cloud</span></button>
+              <button className={menuBarItem} data-testid="tela-insert-photo-show" onClick={() => { setAppMenuOpen(null); void insertShow(); }}><ShowIcon size={14}/>Photo show<span className="ml-auto text-[9px] text-white/25">Themed Shows</span></button>
+              <button className={menuBarItem} data-testid="open-tela-plugins" onClick={() => { setPluginPanelOpen(true); setAppMenuOpen(null); }}><Wand2 size={14}/>Photoshop plug-ins<span className="ml-auto text-[9px] text-white/25">.8bf · desktop</span></button>
+              <button className={menuBarItem} data-testid="open-tela-library" onClick={() => { setLibraryPanel({}); setAppMenuOpen(null); }}><Brush size={14}/>Brushes, shapes, swatches, patterns<span className="ml-auto text-[9px] text-white/25">.abr .csh .ase</span></button>
+              <div className="h-px my-1 bg-white/[.07]"/>
+              <PageTypeMenu handlers={pageTypeHandlers} itemClass={menuBarItem} onPicked={() => setAppMenuOpen(null)} testIdPrefix="insert-page" />
+              <div className="h-px my-1 bg-white/[.07]"/>
+              <div className="px-3 py-1 text-[9px] font-extrabold uppercase tracking-[.12em] text-[#a78bfa]">Local AI Creative Suite</div>
+              <button className={menuBarItem} onClick={() => { setComicStudioOpen(true); setAppMenuOpen(null); }}><BookOpen size={14} color="#a78bfa"/>Comic & Storybook Studio<span className="ml-auto text-[9px] text-[#34d399]">Local GPU</span></button>
+              <button className={menuBarItem} onClick={() => { setMerchStudioOpen(true); setAppMenuOpen(null); }}><BoxIcon size={14} color="#ff5a8a"/>Merch Designer<span className="ml-auto text-[9px] text-[#34d399]">3D + GPU</span></button>
+              <button className={menuBarItem} onClick={() => { setArgillaOpen({}); setAppMenuOpen(null); }}><BoxIcon size={14} color="#a78bfa"/>Sculpt in 3D<span className="ml-auto text-[9px] text-[#34d399]">GPU</span></button>
+              <button className={menuBarItem} data-testid="open-tela-bio" onClick={() => { setBioOpen({}); setAppMenuOpen(null); }}><Dna size={14} color="#5eead4"/>Biology Lab<span className="ml-auto text-[9px] text-white/25">PDB · AlphaFold · SBML</span></button>
+              <button className={menuBarItem} data-testid="open-tela-sew" onClick={() => { setSewOpen(true); setAppMenuOpen(null); }}><Scissors size={14} color="#f472b6"/>Sewing &amp; Plush<span className="ml-auto text-[9px] text-white/25">patterns · tech packs · makers</span></button>
+              <button className={menuBarItem} data-testid="open-tela-elec" onClick={() => { setElecOpen({}); setAppMenuOpen(null); }}><CircuitBoard size={14} color="#fbbf24"/>Electronics Lab<span className="ml-auto text-[9px] text-white/25">schematic · simulate · checks</span></button>
+              <button className={menuBarItem} data-testid="open-tela-cad" onClick={() => { setCadOpen({}); setAppMenuOpen(null); }}><Ruler size={14} color="#38bdf8"/>CAD &amp; BIM file<span className="ml-auto text-[9px] text-white/25">.dxf .ifc .step .3mf</span></button>
+              <div className="px-3 py-2 text-[9px] leading-relaxed text-white/35">Images · audio · video · PDF · 3D · fonts · archives · other files</div>
+            </>}
+            {menu === 'DOCUMENT' && <>
+              <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">{activeFrame?.label || 'No active page'}</div>
+              <button className={menuBarItem} onClick={renameActivePage} disabled={!activeFrame}><Type size={14}/>Page name</button>
+              <div className="px-3 pt-2 pb-2 text-[.66rem] leading-relaxed text-white/45">Page size and orientation are set in the bar under the menus.</div>
+            </>}
+            {menu === 'EDIT' && <>
+              <button className={menuBarItem} onClick={() => { stepHistory('undo'); setAppMenuOpen(null); }} disabled={!historyDepth.past || !!doc.locked}><Undo2 size={14}/>Undo{historyRef.current.past.length ? ` ${historyRef.current.past[historyRef.current.past.length - 1].label.toLowerCase()}` : ''}<span className="ml-auto text-[9px] text-white/25">Ctrl+Z</span></button>
+              <button className={menuBarItem} onClick={() => { stepHistory('redo'); setAppMenuOpen(null); }} disabled={!historyDepth.future || !!doc.locked}><Redo2 size={14}/>Redo{historyRef.current.future.length ? ` ${historyRef.current.future[historyRef.current.future.length - 1].label.toLowerCase()}` : ''}<span className="ml-auto text-[9px] text-white/25">Ctrl+Shift+Z</span></button>
+              <div className="h-px my-1 bg-white/[.07]"/>
+              <button className={menuBarItem} disabled={!studioSelIds.length} onClick={() => {
+                const focus = studioFocus?.device; if (!focus) return;
+                if (focus.type === 'VECTOR') { const made = studioSelIds.map(id => focus.objects.find(object => object.id === id)).filter((object): object is TelaVectorObject => !!object).map(object => duplicateVectorObject(focus.id, object).id); setStudioSelection(made); }
+                else { const made = studioSelIds.map(id => focus.layers.find(layer => layer.id === id)).filter((layer): layer is TelaImageLayer => !!layer).map(layer => duplicateImageLayer(focus.id, layer).id); setStudioSelection(made); }
+                setAppMenuOpen(null);
+              }}><CopyPlus size={14}/>Duplicate selection</button>
+              <button className={menuBarItem} disabled={!studioSelIds.length} onClick={() => { const focus = studioFocus?.device; if (focus?.type === 'VECTOR') studioSelIds.forEach(objectId => dispatchOp({ type: 'DELETE_VECTOR_OBJECT', deviceId: focus.id, objectId })); if (focus?.type === 'IMAGE') studioSelIds.forEach(layerId => dispatchOp({ type: 'DELETE_IMAGE_LAYER', deviceId: focus.id, layerId })); setStudioSel(null); setAppMenuOpen(null); }} style={{ color: '#FF8FA8' }}><Trash2 size={14}/>Delete selection</button>
+            </>}
+            {menu === 'SELECT' && <>
+              <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Select</div>
+              <button className={menuBarItem} onClick={() => {
+                const focus = studioFocus?.device;
+                if (focus?.type === 'IMAGE') {
+                  setRasterSelection(selectAll(focus.width, focus.height));
+                } else {
+                  selectAllStudioItems();
+                }
+                setAppMenuOpen(null);
+              }}><Scan size={14}/>Select all<span className="ml-auto text-[9px] text-white/25">Ctrl+A</span></button>
+              <button className={menuBarItem} onClick={() => {
+                setRasterSelection(null);
+                setStudioSel(null);
+                setAppMenuOpen(null);
+              }}><X size={14}/>Deselect<span className="ml-auto text-[9px] text-white/25">Ctrl+D</span></button>
+              <button className={menuBarItem} onClick={() => {
+                const focus = studioFocus?.device;
+                if (focus?.type === 'IMAGE') {
+                  if (rasterSelection?.bounds) {
+                    setRasterSelection(invertSelection(rasterSelection));
+                  } else {
+                    setRasterSelection(selectAll(focus.width, focus.height));
+                  }
+                }
+                setAppMenuOpen(null);
+              }}><FlipHorizontal size={14} className="text-[#00DAF3]"/><strong className="text-white">Invert selection</strong><span className="ml-auto text-[9px] text-[#00DAF3]">Ctrl+Shift+I</span></button>
+              
+              <div className="h-px my-1 bg-white/[.07]"/>
+              <div className="px-3 py-1 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Adjust selection</div>
+              <button className={menuBarItem} disabled={!rasterSelection?.bounds} onClick={() => {
+                if (rasterSelection) setRasterSelection(featherSelection(rasterSelection, 10));
+                setAppMenuOpen(null);
+              }}><Sliders size={14}/>Feather edges by 10 px<span className="ml-auto text-[9px] text-white/25">Shift+F6</span></button>
+              <button className={menuBarItem} disabled={!rasterSelection?.bounds} onClick={() => {
+                if (rasterSelection) setRasterSelection(expandSelection(rasterSelection, 10));
+                setAppMenuOpen(null);
+              }}><Maximize2 size={14}/>Grow selection by 10 px</button>
+              <button className={menuBarItem} disabled={!rasterSelection?.bounds} onClick={() => {
+                if (rasterSelection) setRasterSelection(contractSelection(rasterSelection, 10));
+                setAppMenuOpen(null);
+              }}><Minimize2 size={14}/>Shrink selection by 10 px</button>
+              <button className={menuBarItem} disabled={!rasterSelection?.bounds} onClick={() => {
+                if (rasterSelection) setRasterSelection(smoothSelection(rasterSelection, 5));
+                setAppMenuOpen(null);
+              }}><Sparkles size={14}/>Smooth edges</button>
+              <button className={menuBarItem} disabled={!rasterSelection?.bounds} onClick={() => {
+                if (rasterSelection) setRasterSelection(borderSelection(rasterSelection, 10));
+                setAppMenuOpen(null);
+              }}><Square size={14}/>Select a 10 px border</button>
+
+              <div className="h-px my-1 bg-white/[.07]"/>
+              <div className="px-3 py-1 text-[9px] font-extrabold uppercase tracking-[.12em] text-[#a78bfa]">Fill and masks</div>
+              <button className={menuBarItem} onClick={() => {
+                setImageSelectionTool('brush_inpaint');
+                setAppMenuOpen(null);
+              }}><Paintbrush size={14} className="text-[#ef4444]"/>Generative fill brush<span className="ml-auto text-[9px] text-[#ef4444]">B</span></button>
+              <button className={menuBarItem} onClick={() => {
+                setImageSelectionTool('brush_erase');
+                setAppMenuOpen(null);
+              }}><Eraser size={14} className="text-white"/>Mask eraser<span className="ml-auto text-[9px] text-white/40">E</span></button>
+              <button className={menuBarItem} onClick={() => {
+                setImageSelectionTool('select_subject');
+                setAppMenuOpen(null);
+              }}><Wand2 size={14} className="text-purple-300"/>Select subject<span className="ml-auto text-[9px] text-[#34d399]">AI</span></button>
+              <button className={menuBarItem} disabled={!rasterSelection?.bounds} onClick={() => {
+                const focus = studioFocus?.device;
+                if (focus?.type === 'IMAGE' && studioSel) {
+                  const maskUrl = selectionToDataUrl(rasterSelection!, 'alpha');
+                  dispatchOp({ type: 'UPDATE_IMAGE_LAYER', deviceId: focus.id, layerId: studioSel, patch: { mask: { kind: 'ALPHA_IMAGE', enabled: true, src: maskUrl, invert: false } } });
+                }
+                setAppMenuOpen(null);
+              }}><Layers size={14}/>Create Layer Mask from Selection</button>
+              <button className={menuBarItem} disabled={!rasterSelection?.bounds} onClick={() => {
+                const focus = studioFocus?.device;
+                if (focus?.type === 'IMAGE' && studioSel) {
+                  const lyr = focus.layers.find(l => l.id === studioSel);
+                  if (lyr && rasterSelection) {
+                    void layerViaCopy(lyr, rasterSelection, focus.width, focus.height).then(copy => {
+                      if (copy) dispatchOp({ type: 'ADD_IMAGE_LAYER', deviceId: focus.id, layer: copy });
+                    });
+                  }
+                }
+                setAppMenuOpen(null);
+              }}><CopyPlus size={14}/>New Layer via Copy<span className="ml-auto text-[9px] text-white/25">Ctrl+J</span></button>
+            </>}
+            {menu === 'ASSIGNMENT' && <>
+              <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">{assignmentFields.length} interactive questions</div>
+              <button className={menuBarItem} onClick={runAssignmentAutoFormat} disabled={!activeFrame}><Sparkles size={14}/>Auto Format as Plajah Plus<span className="ml-auto text-[9px] text-white/25">align + build</span></button>
+              <button className={menuBarItem} onClick={undoAssignmentAutoFormat} disabled={!autoFormatUndo}><ChevronLeft size={14}/>Undo Auto Format</button>
+              <div className="h-px my-1 bg-white/[.07]"/>
+              <button className={menuBarItem} onClick={() => { openAssignmentBuilder(); setAppMenuOpen(null); }}><CircleHelp size={14}/>Turn selection into question</button>
+              <button className={menuBarItem} onClick={() => { const vector = studioFocus?.device.type === 'VECTOR' ? studioFocus.device : null; const source = vector?.objects.find(object => object.id === studioSel); if (vector && source) dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: vector.id, objectId: source.id, patch: { semanticRole: 'INSTRUCTION', objectLabel: `Instruction · ${source.text || source.objectLabel || 'Instructions'}`, fill: '#5A4769', fontWeight: 650 } }); setAppMenuOpen(null); }} disabled={studioFocus?.device.type !== 'VECTOR' || !studioSel}><TextQuote size={14}/>Mark selected text as instruction</button>
+              <button className={menuBarItem} onClick={() => { if (assignmentFields[0]) selectAssignmentField(assignmentFields[0].id); setAppMenuOpen(null); }} disabled={!assignmentFields.length}><CheckCircle2 size={14}/>Review assignment properties</button>
+              <div className="px-3 pt-2 pb-1 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Preview feedback as</div>
+              {(['STUDENT','TEACHER','PARENT'] as TelaAssignmentAudienceRole[]).map(role => <button key={role} className={menuBarItem} onClick={() => { setAssignmentFormsPreviewRole(role); setAppMenuOpen(null); }} style={{ color: assignmentPreviewRole === role ? '#8FF5FF' : undefined }}>{role[0] + role.slice(1).toLowerCase()}{assignmentPreviewRole === role && <CheckCircle2 size={12} className="ml-auto"/>}</button>)}
+            </>}
+          </div>}
+        </div>)}
+        </div>
         {/* Quick Undo / Redo */}
         <div className="flex items-center gap-0.5 shrink-0">
           <button
@@ -4120,17 +4413,18 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           </button>
         </div>
 
-        {/* View Mode Switch — Studio / Pages / Board */}
+        {/* View switch — Page / Scroll / Board (the one view control) */}
         <div className="flex items-center rounded-[10px] border border-white/[0.12] bg-white/[0.04] p-0.5 shrink-0">
           <button
-            onClick={() => switchPosture('STUDIO')}
+            onClick={() => { setStudioDocView('focus'); switchPosture('STUDIO'); }}
+            data-testid="view-page"
             className="h-7 px-3 rounded-[8px] text-[.7rem] font-bold tracking-wide transition-colors"
             style={posture === 'STUDIO' && studioDocView === 'focus'
               ? { background: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))', color: '#fff', boxShadow: 'var(--pj-glow-brand, 0 6px 22px rgba(212,0,85,.34))' }
               : { color: 'rgba(255,255,255,0.58)' }}
-            title="Studio Workspace — precision single-page canvas with rulers"
+            title="Page: one page at a time, with rulers and zoom"
           >
-            Studio
+            Page
           </button>
           <button
             onClick={() => switchPosture('PAGE')}
@@ -4138,9 +4432,9 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
             style={(posture === 'PAGE' || (posture === 'STUDIO' && studioDocView === 'continuous'))
               ? { background: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))', color: '#fff', boxShadow: 'var(--pj-glow-brand, 0 6px 22px rgba(212,0,85,.34))' }
               : { color: 'rgba(255,255,255,0.58)' }}
-            title="Continuous Multi-Page View"
+            title="Scroll: every page in one continuous view"
           >
-            Pages
+            Scroll
           </button>
           <button
             onClick={() => switchPosture('BOARD')}
@@ -4148,7 +4442,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
             style={posture === 'BOARD'
               ? { background: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))', color: '#fff', boxShadow: 'var(--pj-glow-brand, 0 6px 22px rgba(212,0,85,.34))' }
               : { color: 'rgba(255,255,255,0.58)' }}
-            title="Spatial Infinite Board"
+            title="Board: all pages laid out on an open canvas"
           >
             Board
           </button>
@@ -4156,52 +4450,29 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
 
         {/* ＋ Add Page / Device */}
         <div className="relative shrink-0">
-          <button className={topBtn} onClick={() => { setDeviceMenuOpen(o => !o); setPresetMenuOpen(false); setCanvasesOpen(false); }} title="Add Page or Device">
-            <Plus size={14} /> <span className={hdrLabel2}>Add</span> <ChevronDown size={12} className="opacity-60" />
+          <button className={topBtn} onClick={() => { setDeviceMenuOpen(o => !o); setPresetMenuOpen(false); setCanvasesOpen(false); }} title="Add a new page" data-testid="new-page-button">
+            <Plus size={14} /> <span className={hdrLabel2}>New page</span> <ChevronDown size={12} className="opacity-60" />
           </button>
           {deviceMenuOpen && (
             <div style={menuStyle} onMouseLeave={() => setDeviceMenuOpen(false)}>
-              <button className={menuItem} onClick={addWriterPage}><Type size={15} className="text-[var(--pj-lilac,#D0BCFF)]" /> Writer page<span className="ml-auto text-[.62rem] text-white/40">Letter</span></button>
-              <button className={menuItem} onClick={() => { addComicPageFrame('action-4-grid'); setDeviceMenuOpen(false); }}><BookOpen size={15} className="text-[#D0BCFF]" /> Comic Book page<span className="ml-auto text-[.62rem] text-white/40">6.625×10.25″</span></button>
-              <button className={menuItem} onClick={addSongwritingPage}><Music2 size={15} className="text-[var(--pj-orange,#FF8C00)]" /> Songwriting page<span className="ml-auto text-[.62rem] text-white/40">Lyrics</span></button>
-              <button className={menuItem} onClick={addPoetryPage}><Feather size={15} className="text-[var(--pj-magenta,#D40055)]" /> Poetry page</button>
-              <button className={menuItem} onClick={() => addNotesFrame(false)}><BookHeart size={15} className="text-[var(--pj-cyan,#00DAF3)]" /> Notes &amp; journals<span className="ml-auto text-[.62rem] text-white/40">Stack</span></button>
-              <button className={menuItem} onClick={addGridSheet}><Grid3X3 size={15} className="text-[var(--pj-cyan,#00DAF3)]" /> Grid sheet</button>
-              <button className={menuItem} onClick={addChartFrame}><BarChart3 size={15} className="text-[var(--pj-orange,#FF8C00)]" /> Data visualization<span className="ml-auto text-[.62rem] text-white/40">2D · 3D</span></button>
-              <button className={menuItem} onClick={addBaseTable}><Database size={15} className="text-[var(--pj-success,#06D6A0)]" /> Base table<span className="ml-auto text-[.62rem] text-white/40">Database</span></button>
-              <button className={menuItem} onClick={addFormFrame}><FormInput size={15} className="text-[var(--pj-magenta,#D40055)]" /> Form<span className="ml-auto text-[.62rem] text-white/40">→ Base</span></button>
-              <button className={menuItem} onClick={addVectorArtboard}><Shapes size={15} className="text-[var(--pj-lilac,#D0BCFF)]" /> Vector artboard<span className="ml-auto text-[.62rem] text-white/40">Studio</span></button>
-              <button className={menuItem} onClick={addImageCanvas}><ImageIcon size={15} className="text-[var(--pj-cyan,#00DAF3)]" /> Image canvas<span className="ml-auto text-[.62rem] text-white/40">Layers</span></button>
-              <button className={menuItem} onClick={addScreenFrame}><Monitor size={15} className="text-[var(--pj-orange,#FF8C00)]" /> Screen frame<span className="ml-auto text-[.62rem] text-white/40">1080×1920</span></button>
+              <PageTypeMenu handlers={pageTypeHandlers} itemClass={menuItem} onPicked={() => setDeviceMenuOpen(false)} />
             </div>
           )}
         </div>
 
         {/* Creative Suites Compact Pill Group — tucked in Simple view (still on the rail under More tools) */}
-        {!simpleView && <>
-        <button
-          onClick={() => setLocalStudioOpen(true)}
-          className="@max-[1360px]:hidden shrink-0 flex items-center gap-1 h-8 px-2.5 rounded-[8px] text-[.7rem] font-bold text-[#FF8C00] bg-[#D40055]/10 border border-[#D40055]/30 hover:bg-[#D40055]/20 transition-all"
-          title="Open Local Creative Studio (On-Device GPU)"
-        >
-          <Wand2 size={12} className="text-[#D40055]" />
-          <span>AI Studio</span>
-        </button>
-
-        <button
-          onClick={toggleInlineComicLayoutMode}
-          className="shrink-0 flex items-center gap-1 h-8 px-2.5 rounded-[8px] text-[.7rem] font-bold transition-all"
-          style={
-            comicLayoutMode
-              ? { background: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))', color: '#fff', boxShadow: 'var(--pj-glow-brand, 0 6px 22px rgba(212,0,85,.34))' }
-              : { color: '#d8b4fe', background: 'rgba(168,85,247,0.1)', border: '1px solid rgba(168,85,247,0.3)' }
-          }
-          title={comicLayoutMode ? 'Switch back from Comic Page' : 'Open a New Undoable Comic Book Page'}
-        >
-          <BookOpen size={12} className={comicLayoutMode ? 'text-white' : 'text-purple-300'} />
-          <span>Comic Page</span>
-        </button>
-        </>}
+        {/* Generate: one entry for AI images (this computer or Plajah Cloud) and past results. */}
+        {!simpleView && <div className="relative shrink-0">
+          <button
+            onClick={() => setGenerateOpen(o => (o === 'header' ? null : 'header'))}
+            className="@max-[1360px]:hidden shrink-0 flex items-center gap-1 h-8 px-2.5 rounded-[8px] text-[.7rem] font-bold text-[#FF8C00] bg-[#D40055]/10 border border-[#D40055]/30 hover:bg-[#D40055]/20 transition-all"
+            title="Generate pictures, video and voice" data-testid="generate-button" aria-expanded={generateOpen === 'header'}
+          >
+            <Wand2 size={12} className="text-[#D40055]" />
+            <span>Generate</span>
+          </button>
+          {generateOpen === 'header' && <GenerateMenu style={{ left: 0, top: 36 }} onClose={() => setGenerateOpen(null)} onLocal={() => { setLocalStudioOpen(true); setLocalStudioMinimized(false); }} onCloud={openGenCloudForPage} onCreations={() => setPaiGalleryOpen(true)} />}
+        </div>}
 
         {(classwork || isEducator) && (
           <button
@@ -4228,26 +4499,22 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
             <LayoutTemplate size={12} />
             <span className={hdrLabel}>Templates</span>
           </button>
-          {templateMenu === 'menu' && (
-            <div className="absolute right-0 top-9 z-[60] w-56 rounded-xl border border-white/15 bg-[#14111d] p-1.5 shadow-2xl">
-              <button disabled={!doc} onClick={() => setTemplateMenu('save')} className="w-full text-left px-3 py-2 rounded-lg text-[.75rem] text-white/85 hover:bg-white/10 disabled:opacity-40">Save as template…</button>
-              <button onClick={() => setTemplateMenu('library')} className="w-full text-left px-3 py-2 rounded-lg text-[.75rem] text-white/85 hover:bg-white/10">Template library</button>
-            </div>
-          )}
         </div>
 
         <div className="flex-1" />
 
         {/* Import / Export / Overflow */}
-        <button className={topBtn} onClick={() => fileRef.current?.click()} disabled={importBusy} title="Import pdf · docx · xls · xlsx · ods · csv · psd · ai · idml">
-          <FileUp size={14} /> <span className={hdrLabel2}>{importBusy ? 'Importing…' : 'Import'}</span>
+        {/* Open: the one way in for documents, sheets, PDFs, Photoshop/Illustrator/InDesign, CAD and presets. */}
+        <button className={topBtn} onClick={() => fileRef.current?.click()} disabled={importBusy} title="Open a document, sheet, PDF, design or CAD file (Ctrl+O)" data-testid="open-button">
+          <FileUp size={14} /> <span className={hdrLabel2}>{importBusy ? 'Opening…' : 'Open'}</span>
         </button>
         <input
           ref={fileRef}
           type="file"
+          multiple
           accept={`${SUPPORTED_IMPORT_ACCEPT},${DOCUMENT_ACCEPT},.csv,${SHEET_ACCEPT},.tela,.psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx,.abr,.csh,.ase,.aco,.pat,${CAD_ACCEPT}`}
           className="hidden"
-          onChange={e => { const f = e.target.files?.[0]; if (f) void handleImportFile(f); e.target.value = ''; }}
+          onChange={e => { const files = [...(e.target.files || [])]; e.target.value = ''; void openPickedFiles(files); }}
         />
         <input ref={assetFileRef} type="file" accept={TELA_ASSET_ACCEPT} multiple className="hidden" onChange={e => { const files = [...(e.target.files || [])]; if (files.length) void insertAssetFiles(files); e.target.value = ''; }}/>
         <input ref={designFileRef} type="file" accept=".psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx" multiple className="hidden" data-testid="design-file-input" onChange={e => { const files = [...(e.target.files || [])]; e.target.value = ''; if (files.length) void importDesignFiles(files); }}/>
@@ -4272,9 +4539,23 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           />
         </React.Suspense>}
 
-        <button className={topBtn} onClick={exportPdf} title="Export active page as PDF (Ctrl+P)">
-          <FileDown size={14} /> <span className={hdrLabel2}>Export PDF</span>
+        <button className={topBtn} onClick={() => setExportOpen('all')} title="Export the document or this page (PDF, Word, web page and more)" data-testid="export-button">
+          <FileDown size={14} /> <span className={hdrLabel2}>Export</span>
         </button>
+        {exportOpen && <ExportDialog actions={exportActions} initialScope={exportOpen} onClose={() => setExportOpen(null)} />}
+        {generateOpen === 'rail' && <div className="fixed z-[95]" style={{ left: 232, top: 140 }}><GenerateMenu style={{ left: 0, top: 0 }} onClose={() => setGenerateOpen(null)} onLocal={() => { setLocalStudioOpen(true); setLocalStudioMinimized(false); }} onCloud={openGenCloudForPage} onCreations={() => setPaiGalleryOpen(true)} /></div>}
+        {trashNotice && (
+          <div role="status" data-testid="trash-notice" className="fixed left-1/2 -translate-x-1/2 bottom-6 z-[320] flex items-center gap-3 pl-4 pr-2 h-11 rounded-[12px] text-[.78rem] text-white"
+            style={{ background: 'rgba(20,13,30,.97)', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 14px 40px rgba(0,0,0,.5)' }}>
+            <Trash2 size={14} className="text-white/60" />
+            <span className="max-w-[260px] truncate">“{trashNotice.title}” moved to Trash</span>
+            <button data-testid="trash-undo" onClick={() => void undoTrash()} className="h-8 px-3 rounded-[9px] font-bold text-[#8FF5FF] hover:bg-white/10">Undo</button>
+          </div>
+        )}
+        {pdfChoice && <PdfOpenChoice fileName={pdfChoice.name} onClose={() => setPdfChoice(null)}
+          onRead={() => { const f = pdfChoice; setPdfChoice(null); void f.arrayBuffer().then(b => setPdfReader({ source: { name: f.name, bytes: new Uint8Array(b) } })); }}
+          onPages={() => { const f = pdfChoice; setPdfChoice(null); void importPdfAsPages(f); }}
+          onText={() => { const f = pdfChoice; setPdfChoice(null); pdfAsTextRef.current = true; void handleImportFile(f); }} />}
 
         {(doc.docType === 'PRESENTATION' || docHasShow(doc)) && (
           <button className={topBtn} onClick={() => setPresenting(true)} title="Present full screen (→ / Space next shot, ← back, Esc to stop)" data-testid="tela-present">
@@ -4283,34 +4564,24 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         )}
         {showMsg && <span className="shrink-0 text-[.7rem] text-white/70 px-2" role="status">{showMsg}</span>}
 
-        <div className="relative shrink-0">
-          <button className={topBtn} title="More tools & exports" aria-label="More" aria-expanded={headerMoreOpen} onClick={() => setHeaderMoreOpen(o => !o)}><MoreHorizontal size={14} /></button>
-          {headerMoreOpen && (
-            <div style={{ ...menuStyle, left: 'auto', right: 0 }} onMouseLeave={() => setHeaderMoreOpen(false)}>
-              <button className={menuItem} onClick={() => { setLocalStudioOpen(true); setHeaderMoreOpen(false); }}><Wand2 size={14} className="text-[#D40055]" /> Local AI Studio</button>
-              <button className={menuItem} onClick={() => { setPaiGalleryOpen(true); setHeaderMoreOpen(false); }}><Sparkles size={14} className="text-sky-400" /> PAI Gallery</button>
-              <button className={menuItem} onClick={() => { designFileRef.current?.click(); setHeaderMoreOpen(false); }}><Layers size={14} /> Import Photoshop / AI / InDesign…</button>
-              <button className={menuItem} onClick={() => { if (doc) downloadTelaHtml(doc, activeFrameId || undefined); setHeaderMoreOpen(false); }}><Monitor size={14} /> Export HTML</button>
-              <button className={menuItem} onClick={() => { openEmbedDemo(); setHeaderMoreOpen(false); }}><Link2 size={14} /> Embed demo</button>
-            </div>
-          )}
-        </div>
-
         <button className={topBtn} onClick={() => setSecurityOpen(true)} title={docThreats.length ? 'Unsafe content was blocked in this document' : 'Security'} aria-label="Document security">
           {docThreats.length ? <ShieldAlert size={14} className="text-amber-300" /> : <ShieldCheck size={14} />}
         </button>
         {securityOpen && <TelaSecurityPanel doc={doc} co={co} threats={docThreats} onClose={() => setSecurityOpen(false)} onClean={(clean, found) => { setDoc(clean); docRef.current = clean; scheduleSave(); setThreatsByDoc(all => ({ ...all, [clean.id]: [...(all[clean.id] || []), ...found] })); void logDocEvent({ pid: coProjectId(TELA_CLOUD_KIND, clean.id), ownerId: clean.ownerId, ...(clean.orgOrigin?.orgId ? { orgId: clean.orgOrigin.orgId } : {}) }, 'threat_blocked', found.map(t => t.kind).join(', ')); }} />}
 
         {/* Share: invite people, or copy a link anyone can open (opens the People panel) */}
-        <button className={topBtn} onClick={() => setCollabOpen(true)} title="Share: invite people or copy a link" aria-label="Share" data-testid="tela-share-button">
-          <ShareIcon size={14} />
-        </button>
+        <div className="relative shrink-0">
+          <button className={topBtn} onClick={() => setShareMenuOpen(o => !o)} title="Share: people and links, embed, publish a version" aria-label="Share" aria-expanded={shareMenuOpen} data-testid="tela-share-button">
+            <ShareIcon size={14} />
+          </button>
+          {shareMenuOpen && <ShareMenu onClose={() => setShareMenuOpen(false)} onPeople={() => setCollabOpen(true)} onEmbed={openEmbedDemo} onPublish={() => void flyingLock()} canPublish={!doc.locked} />}
+        </div>
 
         {/* People, team chat + call, shared history */}
         <CollabDock
           co={co}
           kind={TELA_CLOUD_KIND}
-          title={doc.title || 'Untitled canvas'}
+          title={doc.title || 'Untitled document'}
           doc={doc}
           localId={doc.id}
           serialize={(d) => serializeTelaDocForStore(d)}
@@ -4328,25 +4599,32 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           ariaSink={ariaSink}
         />
 
-        {/* Save state — click for version history */}
-        <div className="relative">
+        {/* Save state is a quiet dot (words only while saving or unsaved); History has its own button. */}
+        <div className="relative flex items-center gap-1">
+          {(() => {
+            const tone = saveState === 'dirty' ? 'var(--pj-warning, #F59E0B)' : saveState === 'saving' ? 'var(--pj-cyan, #00DAF3)' : saveState === 'synced' || cloudSync === 'synced' ? 'var(--pj-success, #06D6A0)' : 'rgba(255,255,255,0.45)';
+            const loud = saveState === 'dirty' || saveState === 'saving';
+            return (
+              <span role="status" aria-live="polite" data-testid="tela-save-status" title={saveLabel}
+                className="inline-flex items-center gap-1.5 h-8 px-1.5 text-[.66rem] font-semibold whitespace-nowrap shrink-0" style={{ color: tone }}>
+                <span aria-hidden="true" className="w-2 h-2 rounded-full" style={{ background: tone, boxShadow: loud ? `0 0 0 3px color-mix(in srgb, ${tone} 22%, transparent)` : undefined }} />
+                {loud ? saveLabel : <span className="sr-only">{saveLabel}</span>}
+              </span>
+            );
+          })()}
           <button
-            className="text-[.66rem] font-semibold px-2 h-8 inline-flex items-center gap-1 rounded-[9px] border shrink-0 whitespace-nowrap"
-            style={{
-              color: saveState === 'dirty' ? 'var(--pj-warning, #F59E0B)' : saveState === 'synced' || cloudSync === 'synced' ? 'var(--pj-success, #06D6A0)' : 'rgba(255,255,255,0.55)',
-              borderColor: 'rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)',
-            }}
-            title="Version history"
+            className="grid place-items-center w-8 h-8 rounded-[9px] text-white/60 hover:text-white hover:bg-white/[.07] shrink-0"
+            title="Version history" aria-label="Version history" aria-expanded={historyOpen} data-testid="tela-history-button"
             onClick={() => setHistoryOpen(o => !o)}
           >
-            {saveLabel}<ChevronDown size={11} className="opacity-60" />
+            <HistoryIcon size={15} />
           </button>
           {historyOpen && doc && (
-            <div style={{ ...menuStyle, width: 320, padding: 12 }} className="flex flex-col gap-3 max-h-[70vh] overflow-y-auto custom-scrollbar">
+            <div style={{ ...menuStyle, left: 'auto', right: 0, width: 320, padding: 12 }} className="flex flex-col gap-3 max-h-[70vh] overflow-y-auto custom-scrollbar">
               <CreativeVersionHistory
                 kind={TELA_CLOUD_KIND}
                 localId={doc.id}
-                title={doc.title || 'Untitled canvas'}
+                title={doc.title || 'Untitled document'}
                 getCurrentJson={() => serializeTelaDocForStore(docRef.current ?? doc)}
                 onRestore={async (json) => {
                   const restored = await telaDocFromStoredJson(json);
@@ -4362,15 +4640,15 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           )}
         </div>
 
-        {/* My Canvases */}
+        {/* Your documents */}
         <div className="relative">
           <button className={topBtn} onClick={() => { setCanvasesOpen(o => !o); if (!canvasesOpen) void refreshList(); setDeviceMenuOpen(false); setPresetMenuOpen(false); }}>
-            <Folder size={14} /> <span className={hdrLabel2}>Canvases</span> <ChevronDown size={12} className="opacity-60" />
+            <Folder size={14} /> <span className={hdrLabel2}>Documents</span> <ChevronDown size={12} className="opacity-60" />
           </button>
           {canvasesOpen && (
             <div style={{ ...menuStyle, left: 'auto', right: 0, minWidth: 290 }}>
               <button className={menuItem} onClick={createCanvas}>
-                <FilePlus2 size={15} className="text-[var(--pj-orange,#FF8C00)]" /> New canvas
+                <FilePlus2 size={15} className="text-[var(--pj-orange,#FF8C00)]" /> New document
               </button>
               <div style={{ height: 1, background: 'rgba(255,255,255,0.08)', margin: '5px 4px' }} />
               <div className="max-h-[320px] overflow-y-auto custom-scrollbar">
@@ -4381,22 +4659,14 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                       onClick={() => void openCanvas(m.id)}
                       style={m.id === doc.id ? { color: 'var(--pj-cyan, #00DAF3)' } : undefined}
                     >
-                      <span className="truncate">{m.title || 'Untitled canvas'}{m.sharedBy ? ` · shared by ${m.sharedBy}` : ''}</span>
+                      <span className="truncate">{m.title || 'Untitled document'}{m.sharedBy ? ` · shared by ${m.sharedBy}` : ''}</span>
                       <span className="ml-auto shrink-0 text-[.6rem] text-white/35">{new Date(m.updatedAt).toLocaleDateString()}</span>
                     </button>
-                    {confirmDeleteId === m.id ? (
-                      <button
-                        className="shrink-0 h-8 px-2 rounded-[9px] text-[.62rem] font-bold text-white"
-                        style={{ background: 'var(--pj-danger, #EF4444)' }}
-                        onClick={() => void removeCanvas(m.id)}
-                      >
-                        Delete?
-                      </button>
-                    ) : (
+                    {(
                       <button
                         className="shrink-0 grid place-items-center w-8 h-8 rounded-[9px] text-white/40 hover:text-[var(--pj-danger,#EF4444)] hover:bg-white/[0.06]"
-                        onClick={() => setConfirmDeleteId(m.id)}
-                        title="Delete canvas"
+                        onClick={() => void removeCanvas(m.id)}
+                        title="Move to Trash (you can undo for 10 seconds)"
                       >
                         <Trash2 size={14} />
                       </button>
@@ -4404,7 +4674,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                   </div>
                 ))}
                 {canvasList && !canvasList.length && (
-                  <div className="px-3 py-3 text-[.72rem] text-white/40">No canvases yet.</div>
+                  <div className="px-3 py-3 text-[.72rem] text-white/40">No documents yet.</div>
                 )}
               </div>
             </div>
@@ -4412,216 +4682,8 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         </div>
       </header>
 
-      {/* Menu bar + integrated Page Size Presets & Custom W×H Fields */}
+      {/* Contextual bar: page size, "what are you making", simple/all tools (menus now live in the header) */}
       <nav className="shrink-0 flex items-center gap-1 px-3 h-10 relative z-[90]" style={{ background: '#0b0810', borderBottom: '1px solid rgba(255,255,255,.075)' }}>
-        {(['FILE','EDIT','SELECT','INSERT','DOCUMENT','EXPORT','ASSIGNMENT'] as const).filter(menu => menu !== 'ASSIGNMENT' || !simpleView || classwork || isEducator).map(menu => <div key={menu} className="relative">
-          <button onClick={() => setAppMenuOpen(open => open === menu ? null : menu)} className={menuBarButton} style={{ color: appMenuOpen === menu ? '#fff' : 'rgba(255,255,255,.58)', background: appMenuOpen === menu ? 'rgba(255,255,255,.09)' : 'transparent' }}>{menu[0] + menu.slice(1).toLowerCase()}</button>
-          {appMenuOpen === menu && <div role="menu" className="absolute z-[90] left-0 top-[31px] min-w-[265px] max-h-[calc(100vh-100px)] overflow-y-auto custom-scrollbar p-1.5 rounded-[11px]" style={{ background: 'rgba(20,13,30,.985)', border: '1px solid rgba(255,255,255,.13)', boxShadow: '0 18px 55px rgba(0,0,0,.55)' }} onMouseLeave={() => setAppMenuOpen(null)}>
-            {menu === 'FILE' && <>
-              <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Tela board · {doc.frames.length} pages</div>
-              <button className={menuBarItem} onClick={() => void createCanvas()}><FilePlus2 size={14}/>New Tela board<span className="ml-auto text-[9px] text-white/25">whole file</span></button>
-              <button className={menuBarItem} onClick={() => { setShowHome(true); setAppMenuOpen(null); }}><FilePlus2 size={14}/>New from template</button>
-              <button className={menuBarItem} onClick={renameBoard}><Type size={14}/>Rename board</button>
-              <button className={menuBarItem} onClick={renameActivePage} disabled={!activeFrame}><FileText size={14}/>Rename active page</button>
-              <button className={menuBarItem} onClick={() => { setCanvasesOpen(true); void refreshList(); setAppMenuOpen(null); }}><Folder size={14}/>Open My Canvases</button>
-              <button className={menuBarItem} onClick={() => { fileRef.current?.click(); setAppMenuOpen(null); }}><FileUp size={14}/>Open / import document<span className="ml-auto text-[9px] text-white/25">Ctrl+O</span></button>
-              <button className={menuBarItem} onClick={() => { pdfAsTextRef.current = true; fileRef.current?.click(); setAppMenuOpen(null); }}><FileText size={14}/>Import PDF as editable text</button>
-              <div className="h-px my-1 bg-white/[.07]"/>
-              <button className={menuBarItem} onClick={() => { void saveTelaDoc(doc).then(({ok,synced}) => setSaveState(ok ? (synced ? 'synced' : 'saved') : 'dirty')); setAppMenuOpen(null); }}><CheckCircle2 size={14}/>Save<span className="ml-auto text-[9px] text-white/25">Ctrl+S</span></button>
-              <button className={menuBarItem} onClick={() => void saveAsCopy()}><CopyPlus size={14}/>Save a copy</button>
-              <button className={menuBarItem} onClick={() => { setHistoryOpen(true); setAppMenuOpen(null); }}><HistoryIcon size={14}/>Version history</button>
-              <button className={menuBarItem} onClick={() => { downloadTelaBoard(doc); setAppMenuOpen(null); }}><FileDown size={14}/>Download Tela board<span className="ml-auto text-[9px] text-white/25">.tela</span></button>
-              <div className="h-px my-1 bg-white/[.07]"/>
-              <button className={menuBarItem} onClick={() => { exportPdf(); setAppMenuOpen(null); }} disabled={!activeFrame}><FileDown size={14}/>Print / save active page as PDF<span className="ml-auto text-[9px] text-white/25">Ctrl+P</span></button>
-              <button className={menuBarItem} onClick={() => { setPrepressOpen(true); setAppMenuOpen(null); }} data-testid="open-prepress"><Printer size={14} color="#8FF5FF"/>Prepress &amp; print production…<span className="ml-auto text-[9px] text-white/25">Press · home · wraps</span></button>
-              <button className={menuBarItem} onClick={() => { void refreshList(); setShowHome(true); setAppMenuOpen(null); }}><X size={14}/>Close to Tela Home</button>
-            </>}
-            {menu === 'INSERT' && <>
-              <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Add to this Tela document</div>
-              <button className={menuBarItem} onClick={() => { assetFileRef.current?.click(); setAppMenuOpen(null); }}><ImagePlus size={14}/>Media &amp; files<span className="ml-auto text-[9px] text-white/25">multi-select</span></button>
-              <button className={menuBarItem} onClick={() => { setAppMenuOpen(null); openGenCloud({ source: 'tela', kinds: ['image', 'video', 'voice'], useLabel: 'Add to page', onUse: async outs => { const files = await Promise.all(outs.map((o, i) => outputToFile(o, `plajah-cloud-${Date.now()}-${i}`))); if (files.length) await insertAssetFiles(files); } }); }}><Sparkles size={14}/>Generate with Plajah Cloud<span className="ml-auto text-[9px] text-white/25">credits</span></button>
-              <button className={menuBarItem} data-testid="tela-insert-photo-show" onClick={() => { setAppMenuOpen(null); void insertShow(); }}><ShowIcon size={14}/>Photo show<span className="ml-auto text-[9px] text-white/25">Themed Shows</span></button>
-              <button className={menuBarItem} onClick={() => { fileRef.current?.click(); setAppMenuOpen(null); }}><FileUp size={14}/>Import document, sheet, or board</button>
-              <button className={menuBarItem} data-testid="import-design-file" onClick={() => { designFileRef.current?.click(); setAppMenuOpen(null); }}><Layers size={14}/>Adobe Photoshop / Illustrator / InDesign<span className="ml-auto text-[9px] text-white/25">.psd .ai .idml</span></button>
-              <button className={menuBarItem} data-testid="open-tela-plugins" onClick={() => { setPluginPanelOpen(true); setAppMenuOpen(null); }}><Wand2 size={14}/>Photoshop plug-ins<span className="ml-auto text-[9px] text-white/25">.8bf · desktop</span></button>
-              <button className={menuBarItem} data-testid="open-tela-library" onClick={() => { setLibraryPanel({}); setAppMenuOpen(null); }}><Brush size={14}/>Brushes, shapes, swatches, patterns<span className="ml-auto text-[9px] text-white/25">.abr .csh .ase</span></button>
-              <div className="h-px my-1 bg-white/[.07]"/>
-              <button className={menuBarItem} onClick={() => { addWriterPage(); setAppMenuOpen(null); }}><Type size={14}/>Writer page</button>
-              <button className={menuBarItem} onClick={() => { addGridSheet(); setAppMenuOpen(null); }}><Grid3X3 size={14}/>Grid sheet</button>
-              <button className={menuBarItem} onClick={() => { addVectorArtboard(); setAppMenuOpen(null); }}><Shapes size={14}/>Vector artboard</button>
-              <button className={menuBarItem} onClick={() => { addImageCanvas(); setAppMenuOpen(null); }}><ImageIcon size={14}/>Image canvas</button>
-              <div className="h-px my-1 bg-white/[.07]"/>
-              <div className="px-3 py-1 text-[9px] font-extrabold uppercase tracking-[.12em] text-[#a78bfa]">Local AI Creative Suite</div>
-              <button className={menuBarItem} onClick={() => { setComicStudioOpen(true); setAppMenuOpen(null); }}><BookOpen size={14} color="#a78bfa"/>Comic & Storybook Studio<span className="ml-auto text-[9px] text-[#34d399]">Local GPU</span></button>
-              <button className={menuBarItem} onClick={() => { setMerchStudioOpen(true); setAppMenuOpen(null); }}><BoxIcon size={14} color="#ff5a8a"/>Merch Designer<span className="ml-auto text-[9px] text-[#34d399]">3D + GPU</span></button>
-              <button className={menuBarItem} onClick={() => { setArgillaOpen({}); setAppMenuOpen(null); }}><BoxIcon size={14} color="#a78bfa"/>Sculpt in 3D<span className="ml-auto text-[9px] text-[#34d399]">GPU</span></button>
-              <button className={menuBarItem} data-testid="open-tela-bio" onClick={() => { setBioOpen({}); setAppMenuOpen(null); }}><Dna size={14} color="#5eead4"/>Biology Lab<span className="ml-auto text-[9px] text-white/25">PDB · AlphaFold · SBML</span></button>
-              <button className={menuBarItem} data-testid="open-tela-sew" onClick={() => { setSewOpen(true); setAppMenuOpen(null); }}><Scissors size={14} color="#f472b6"/>Sewing &amp; Plush<span className="ml-auto text-[9px] text-white/25">patterns · tech packs · makers</span></button>
-              <button className={menuBarItem} data-testid="open-tela-elec" onClick={() => { setElecOpen({}); setAppMenuOpen(null); }}><CircuitBoard size={14} color="#fbbf24"/>Electronics Lab<span className="ml-auto text-[9px] text-white/25">schematic · simulate · checks</span></button>
-              <button className={menuBarItem} data-testid="open-tela-cad" onClick={() => { setCadOpen({}); setAppMenuOpen(null); }}><Ruler size={14} color="#38bdf8"/>CAD &amp; BIM file<span className="ml-auto text-[9px] text-white/25">.dxf .ifc .step .3mf</span></button>
-              <button className={menuBarItem} onClick={() => { setLocalStudioOpen(true); setAppMenuOpen(null); }}><Wand2 size={14} color="#f59e0b"/>Local Creative Studio<span className="ml-auto text-[9px] text-[#34d399]">Local GPU</span></button>
-              <div className="px-3 py-2 text-[9px] leading-relaxed text-white/35">Images · audio · video · PDF · 3D · fonts · archives · other files</div>
-            </>}
-            {menu === 'DOCUMENT' && <>
-              <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">{activeFrame?.label || 'No active page'}</div>
-              <button className={menuBarItem} onClick={renameActivePage} disabled={!activeFrame}><Type size={14}/>Page name</button>
-              <div className="px-3 pt-2 pb-1 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Page standard</div>
-              {([
-                'LETTER',
-                'A4',
-                'BOOKLET',
-                'COMIC_US',
-                'MANGA_TANKOBON_B6',
-                'POSTCARD_4X6',
-                'POSTER_18X24',
-                ...Object.keys(PRESETS).filter(k => k.startsWith('FILM_') || k.startsWith('FABULA_')).slice(0, 3),
-                ...Object.keys(PRESETS).filter(k => k.startsWith('BANNER_')).slice(0, 2),
-                'SIGNAGE_1080x1920',
-                'PHONE',
-                'SQUARE',
-                'FREE',
-              ] as TelaFramePreset[])
-                .filter((preset, idx, arr) => arr.indexOf(preset) === idx && (preset === 'FREE' || Boolean(PRESETS[preset])))
-                .map(preset => (
-                  <button
-                    key={preset}
-                    className={menuBarItem}
-                    disabled={!activeFrame}
-                    onClick={() => { if (activeFrame) dispatchOp({ type: 'SET_FRAME_PRESET', frameId: activeFrame.id, preset }); setAppMenuOpen(null); }}
-                    style={{ color: activeFrame?.preset === preset ? '#8FF5FF' : undefined }}
-                  >
-                    {getPresetMeta(preset, activeFrame).label}
-                    {activeFrame?.preset === preset && <CheckCircle2 size={12} className="ml-auto"/>}
-                  </button>
-                ))}
-              <div className="h-px my-1 bg-white/[.07]"/>
-              {(['PORTRAIT','LANDSCAPE'] as const).map(orientation => <button key={orientation} className={menuBarItem} disabled={!activeFrame} onClick={() => { if (activeFrame) dispatchOp({ type: 'SET_FRAME_ORIENTATION', frameId: activeFrame.id, orientation }); setAppMenuOpen(null); }} style={{ color: (activeFrame?.orientation || (activeFrame && activeFrame.h >= activeFrame.w ? 'PORTRAIT' : 'LANDSCAPE')) === orientation ? '#D0BCFF' : undefined }}><LayoutPanelTop size={14} style={{ transform: orientation === 'LANDSCAPE' ? 'rotate(90deg)' : undefined }}/>{orientation[0] + orientation.slice(1).toLowerCase()}</button>)}
-            </>}
-            {menu === 'EDIT' && <>
-              <button className={menuBarItem} onClick={() => { stepHistory('undo'); setAppMenuOpen(null); }} disabled={!historyDepth.past || !!doc.locked}><Undo2 size={14}/>Undo{historyRef.current.past.length ? ` ${historyRef.current.past[historyRef.current.past.length - 1].label.toLowerCase()}` : ''}<span className="ml-auto text-[9px] text-white/25">Ctrl+Z</span></button>
-              <button className={menuBarItem} onClick={() => { stepHistory('redo'); setAppMenuOpen(null); }} disabled={!historyDepth.future || !!doc.locked}><Redo2 size={14}/>Redo{historyRef.current.future.length ? ` ${historyRef.current.future[historyRef.current.future.length - 1].label.toLowerCase()}` : ''}<span className="ml-auto text-[9px] text-white/25">Ctrl+Shift+Z</span></button>
-              <div className="h-px my-1 bg-white/[.07]"/>
-              <button className={menuBarItem} onClick={selectAllStudioItems} disabled={!studioFocus}><Scan size={14}/>Select all objects/layers<span className="ml-auto text-[9px] text-white/25">Ctrl+A</span></button>
-              <div className="px-3 py-1 text-[9px] text-white/32">Hold Shift while clicking to add or remove items.</div>
-              <button className={menuBarItem} disabled={!studioSelIds.length} onClick={() => {
-                const focus = studioFocus?.device; if (!focus) return;
-                if (focus.type === 'VECTOR') { const made = studioSelIds.map(id => focus.objects.find(object => object.id === id)).filter((object): object is TelaVectorObject => !!object).map(object => duplicateVectorObject(focus.id, object).id); setStudioSelection(made); }
-                else { const made = studioSelIds.map(id => focus.layers.find(layer => layer.id === id)).filter((layer): layer is TelaImageLayer => !!layer).map(layer => duplicateImageLayer(focus.id, layer).id); setStudioSelection(made); }
-                setAppMenuOpen(null);
-              }}><CopyPlus size={14}/>Duplicate selection</button>
-              <button className={menuBarItem} disabled={!studioSelIds.length} onClick={() => { const focus = studioFocus?.device; if (focus?.type === 'VECTOR') studioSelIds.forEach(objectId => dispatchOp({ type: 'DELETE_VECTOR_OBJECT', deviceId: focus.id, objectId })); if (focus?.type === 'IMAGE') studioSelIds.forEach(layerId => dispatchOp({ type: 'DELETE_IMAGE_LAYER', deviceId: focus.id, layerId })); setStudioSel(null); setAppMenuOpen(null); }} style={{ color: '#FF8FA8' }}><Trash2 size={14}/>Delete selection</button>
-            </>}
-            {menu === 'SELECT' && <>
-              <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Selection Suite (Photoshop Standard)</div>
-              <button className={menuBarItem} onClick={() => {
-                const focus = studioFocus?.device;
-                if (focus?.type === 'IMAGE') {
-                  setRasterSelection(selectAll(focus.width, focus.height));
-                } else {
-                  selectAllStudioItems();
-                }
-                setAppMenuOpen(null);
-              }}><Scan size={14}/>Select All<span className="ml-auto text-[9px] text-white/25">Ctrl+A</span></button>
-              <button className={menuBarItem} onClick={() => {
-                setRasterSelection(null);
-                setStudioSel(null);
-                setAppMenuOpen(null);
-              }}><X size={14}/>Deselect<span className="ml-auto text-[9px] text-white/25">Ctrl+D</span></button>
-              <button className={menuBarItem} onClick={() => {
-                const focus = studioFocus?.device;
-                if (focus?.type === 'IMAGE') {
-                  if (rasterSelection?.bounds) {
-                    setRasterSelection(invertSelection(rasterSelection));
-                  } else {
-                    setRasterSelection(selectAll(focus.width, focus.height));
-                  }
-                }
-                setAppMenuOpen(null);
-              }}><FlipHorizontal size={14} className="text-[#00DAF3]"/><strong className="text-white">Inverse Selection</strong><span className="ml-auto text-[9px] text-[#00DAF3]">Ctrl+Shift+I</span></button>
-              
-              <div className="h-px my-1 bg-white/[.07]"/>
-              <div className="px-3 py-1 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Selection Modifiers</div>
-              <button className={menuBarItem} disabled={!rasterSelection?.bounds} onClick={() => {
-                if (rasterSelection) setRasterSelection(featherSelection(rasterSelection, 10));
-                setAppMenuOpen(null);
-              }}><Sliders size={14}/>Feather Selection (10px)…<span className="ml-auto text-[9px] text-white/25">Shift+F6</span></button>
-              <button className={menuBarItem} disabled={!rasterSelection?.bounds} onClick={() => {
-                if (rasterSelection) setRasterSelection(expandSelection(rasterSelection, 10));
-                setAppMenuOpen(null);
-              }}><Maximize2 size={14}/>Expand Selection (10px)…</button>
-              <button className={menuBarItem} disabled={!rasterSelection?.bounds} onClick={() => {
-                if (rasterSelection) setRasterSelection(contractSelection(rasterSelection, 10));
-                setAppMenuOpen(null);
-              }}><Minimize2 size={14}/>Contract Selection (10px)…</button>
-              <button className={menuBarItem} disabled={!rasterSelection?.bounds} onClick={() => {
-                if (rasterSelection) setRasterSelection(smoothSelection(rasterSelection, 5));
-                setAppMenuOpen(null);
-              }}><Sparkles size={14}/>Smooth Edges…</button>
-              <button className={menuBarItem} disabled={!rasterSelection?.bounds} onClick={() => {
-                if (rasterSelection) setRasterSelection(borderSelection(rasterSelection, 10));
-                setAppMenuOpen(null);
-              }}><Square size={14}/>Border Frame (10px)…</button>
-
-              <div className="h-px my-1 bg-white/[.07]"/>
-              <div className="px-3 py-1 text-[9px] font-extrabold uppercase tracking-[.12em] text-[#a78bfa]">AI & Layer Actions</div>
-              <button className={menuBarItem} onClick={() => {
-                setImageSelectionTool('brush_inpaint');
-                setAppMenuOpen(null);
-              }}><Paintbrush size={14} className="text-[#ef4444]"/>Generative Fill Inpaint Brush<span className="ml-auto text-[9px] text-[#ef4444]">B</span></button>
-              <button className={menuBarItem} onClick={() => {
-                setImageSelectionTool('brush_erase');
-                setAppMenuOpen(null);
-              }}><Eraser size={14} className="text-white"/>Mask Eraser<span className="ml-auto text-[9px] text-white/40">E</span></button>
-              <button className={menuBarItem} onClick={() => {
-                setImageSelectionTool('select_subject');
-                setAppMenuOpen(null);
-              }}><Wand2 size={14} className="text-purple-300"/>Select Subject (Meta SAM AI)<span className="ml-auto text-[9px] text-[#34d399]">AI</span></button>
-              <button className={menuBarItem} disabled={!rasterSelection?.bounds} onClick={() => {
-                const focus = studioFocus?.device;
-                if (focus?.type === 'IMAGE' && studioSel) {
-                  const maskUrl = selectionToDataUrl(rasterSelection!, 'alpha');
-                  dispatchOp({ type: 'UPDATE_IMAGE_LAYER', deviceId: focus.id, layerId: studioSel, patch: { mask: { kind: 'ALPHA_IMAGE', enabled: true, src: maskUrl, invert: false } } });
-                }
-                setAppMenuOpen(null);
-              }}><Layers size={14}/>Create Layer Mask from Selection</button>
-              <button className={menuBarItem} disabled={!rasterSelection?.bounds} onClick={() => {
-                const focus = studioFocus?.device;
-                if (focus?.type === 'IMAGE' && studioSel) {
-                  const lyr = focus.layers.find(l => l.id === studioSel);
-                  if (lyr && rasterSelection) {
-                    void layerViaCopy(lyr, rasterSelection, focus.width, focus.height).then(copy => {
-                      if (copy) dispatchOp({ type: 'ADD_IMAGE_LAYER', deviceId: focus.id, layer: copy });
-                    });
-                  }
-                }
-                setAppMenuOpen(null);
-              }}><CopyPlus size={14}/>New Layer via Copy<span className="ml-auto text-[9px] text-white/25">Ctrl+J</span></button>
-            </>}
-            {menu === 'EXPORT' && <>
-              <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Active page · {activeFrame?.label || 'none'}</div>
-              <button className={menuBarItem} onClick={() => { exportPdf(); setAppMenuOpen(null); }} disabled={!activeFrame}><FileDown size={14}/>Export page as PDF</button>
-              <button className={menuBarItem} onClick={() => { if (activeFrame) downloadTelaHtml(doc, activeFrame.id); setAppMenuOpen(null); }} disabled={!activeFrame}><Monitor size={14}/>Export page as HTML</button>
-              <button className={menuBarItem} onClick={() => { if (activeFrame) downloadTelaPage(doc, activeFrame); setAppMenuOpen(null); }} disabled={!activeFrame}><FileDown size={14}/>Export editable page data<span className="ml-auto text-[9px] text-white/25">JSON</span></button>
-              <div className="px-3 pt-2 pb-1 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Whole document</div>
-              {EXPORT_FORMATS.map(f => <button key={f.format} className={menuBarItem} onClick={() => { void exportWriterDocument(f.format); setAppMenuOpen(null); }}><FileDown size={14}/>{f.label}<span className="ml-auto text-[9px] text-white/25">.{f.ext}</span></button>)}
-              {activeVectorDevice() && <><button className={menuBarItem} onClick={() => { const vector = activeVectorDevice(); if (vector) { logTelaExport(doc, 'Vector SVG'); downloadTelaVectorSvg(vector, activeFrame?.label || doc.title); } setAppMenuOpen(null); }}><Shapes size={14}/>Export vector page<span className="ml-auto text-[9px] text-white/25">SVG</span></button><button className={menuBarItem} onClick={() => { const vector = activeVectorDevice(); if (vector) logTelaExport(doc, 'Rendered page (PNG)'); void downloadTelaVectorPng(vector, activeFrame?.label || doc.title); setAppMenuOpen(null); }}><ImageIcon size={14}/>Export rendered page<span className="ml-auto text-[9px] text-white/25">PNG</span></button><button className={menuBarItem} onClick={() => { setThemeSave({ title: activeFrame?.label || doc.title || '', busy: false, msg: null }); setAppMenuOpen(null); }}><Palette size={14}/>Save page as theme<span className="ml-auto text-[9px] text-white/25">My Themes</span></button></>}
-              <div className="h-px my-1 bg-white/[.07]"/>
-              <button className={menuBarItem} onClick={() => { downloadTelaBoard(doc); setAppMenuOpen(null); }}><LayoutPanelTop size={14}/>Export whole Tela board<span className="ml-auto text-[9px] text-white/25">.tela</span></button>
-            </>}
-            {menu === 'ASSIGNMENT' && <>
-              <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">{assignmentFields.length} interactive questions</div>
-              <button className={menuBarItem} onClick={runAssignmentAutoFormat} disabled={!activeFrame}><Sparkles size={14}/>Auto Format as Plajah Plus<span className="ml-auto text-[9px] text-white/25">align + build</span></button>
-              <button className={menuBarItem} onClick={undoAssignmentAutoFormat} disabled={!autoFormatUndo}><ChevronLeft size={14}/>Undo Auto Format</button>
-              <div className="h-px my-1 bg-white/[.07]"/>
-              <button className={menuBarItem} onClick={() => { openAssignmentBuilder(); setAppMenuOpen(null); }}><CircleHelp size={14}/>Turn selection into question</button>
-              <button className={menuBarItem} onClick={() => { const vector = studioFocus?.device.type === 'VECTOR' ? studioFocus.device : null; const source = vector?.objects.find(object => object.id === studioSel); if (vector && source) dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: vector.id, objectId: source.id, patch: { semanticRole: 'INSTRUCTION', objectLabel: `Instruction · ${source.text || source.objectLabel || 'Instructions'}`, fill: '#5A4769', fontWeight: 650 } }); setAppMenuOpen(null); }} disabled={studioFocus?.device.type !== 'VECTOR' || !studioSel}><TextQuote size={14}/>Mark selected text as instruction</button>
-              <button className={menuBarItem} onClick={() => { if (assignmentFields[0]) selectAssignmentField(assignmentFields[0].id); setAppMenuOpen(null); }} disabled={!assignmentFields.length}><CheckCircle2 size={14}/>Review assignment properties</button>
-              <div className="px-3 pt-2 pb-1 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Preview feedback as</div>
-              {(['STUDENT','TEACHER','PARENT'] as TelaAssignmentAudienceRole[]).map(role => <button key={role} className={menuBarItem} onClick={() => { setAssignmentFormsPreviewRole(role); setAppMenuOpen(null); }} style={{ color: assignmentPreviewRole === role ? '#8FF5FF' : undefined }}>{role[0] + role.slice(1).toLowerCase()}{assignmentPreviewRole === role && <CheckCircle2 size={12} className="ml-auto"/>}</button>)}
-            </>}
-          </div>}
-        </div>)}
-        <div className="h-4 w-px bg-white/10 mx-1.5 shrink-0" />
         <TelaPageSizeControl
           frame={activeFrame}
           onSelectPreset={preset => {
@@ -4786,7 +4848,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         const studioApi: StudioApi = {
           device: vec || ({} as any),
           objects: vec?.objects ?? [],
-          studio: vec?.studio ?? { groups: [], symbols: [], swatches: [], guides: studioGuides },
+          studio: vec?.studio ?? { v: 1, groups: {}, symbols: [], swatches: [], guides: studioGuides },
           readOnly: !!doc.locked,
           latest: () => ((docRef.current?.devices[vec?.id || ''] as TelaVectorDevice) ?? vec!),
           commit,
@@ -4896,22 +4958,19 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
 
         const railSections: TelaRailSection[] = [
           ...railToolSections,
+          // Same list and names as the header's New page menu (components/tela/shell/pageTypes).
           railSection('pages', [
-            { id: 'writer', icon: <FileText size={16} />, label: 'Document', desc: 'Add a page for writing prose.', onClick: addWriterPage },
-            { id: 'grid', icon: <Grid3X3 size={16} />, label: 'Spreadsheet', desc: 'Add a sheet with rows, columns, and formulas.', onClick: addGridSheet },
-            { id: 'base', icon: <Database size={16} />, label: 'Database', desc: 'Add a table of structured records.', onClick: addBaseTable },
-            { id: 'form', icon: <FormInput size={16} />, label: 'Form', desc: 'Add an interactive form people can fill in.', onClick: addFormFrame },
-            { id: 'notes', icon: <BookHeart size={16} />, label: 'Notes and journal', desc: 'Add a stack of note cards or journal entries.', onClick: () => addNotesFrame(false) },
+            ...pageTypes(pageTypeHandlers, 16).filter(p => p.core).map(p => ({ id: `page-${p.id}`, icon: p.icon, label: p.label, desc: p.desc, onClick: p.run })),
+            { id: 'page-more', icon: <Plus size={16} />, label: 'More page types', desc: 'Chart, form, notes, lyrics, poetry and screen pages.', onClick: () => setDeviceMenuOpen(true) },
           ]),
           railSection('studios', [
             { id: 'writing', icon: <Feather size={16} />, label: 'Writing studio', desc: 'Open the Lorea desk for long writing and screenplays.', active: writingStudioOpen, onClick: () => setWritingStudioOpen(true) },
-            { id: 'local', icon: <Cpu size={16} />, label: 'Local AI studio', desc: 'Create images with AI on your own graphics card.', active: localStudioOpen, onClick: () => { setLocalStudioOpen(true); setLocalStudioMinimized(false); } },
-            { id: 'gallery', icon: <Images size={16} />, label: 'My AI creations', desc: 'Browse the images you have generated.', active: paiGalleryOpen, onClick: () => setPaiGalleryOpen(true) },
-            { id: 'templates', icon: <LayoutTemplate size={16} />, label: 'Design templates', desc: 'Browse shapes and ready-made designs.', active: studioCreativeLibraryOpen, onClick: () => setStudioCreativeLibraryOpen(true) },
+            { id: 'generate', icon: <Wand2 size={16} />, label: 'Generate', desc: 'Pictures, video and voice: on this computer or in Plajah Cloud, plus your past creations.', active: generateOpen === 'rail' || localStudioOpen || paiGalleryOpen, onClick: () => setGenerateOpen(o => (o === 'rail' ? null : 'rail')) },
+            { id: 'templates', icon: <LayoutTemplate size={16} />, label: 'Templates', desc: 'Page themes, designs and your saved templates.', active: docTemplates === 'open', onClick: () => { setTemplateMenu(null); setLibraryPanel(null); setDocTemplates(st => (st === 'open' ? 'collapsed' : 'open')); } },
             { id: 'library', icon: <LibraryIcon size={16} />, label: 'Universal Library', desc: 'Find your assets and use them on this page.', active: ulOpen, onClick: () => setUlOpen(v => !v) },
           ]),
           railSection('comics', [
-            { id: 'layout', icon: <BookOpen size={16} />, label: 'Comic page', desc: 'Open a new undoable Comic Book page (or return to document).', active: comicLayoutMode, onClick: toggleInlineComicLayoutMode },
+            { id: 'layout', icon: <BookOpen size={16} />, label: 'New comic page', desc: 'Add a comic page with panels (Ctrl+Z removes it).', onClick: () => addComicPageFrame('action-4-grid') },
             ...comicRailItems(comicVariant2Ctrl, comicLayoutMode, () => {
               if (!activeFrame.isComicPage) addComicPageFrame('action-4-grid');
               else setStudioRightTab('comic');
@@ -4976,94 +5035,16 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                   </div>
                 </div>
               )}
-              {/* Studio workspace strip */}
-              <div className="shrink-0 flex items-center gap-2 px-3 h-9 overflow-x-auto custom-scrollbar select-none z-20" style={{ background: 'rgba(11,10,16,0.96)', borderBottom: '1px solid rgba(255,255,255,0.08)', backdropFilter: 'blur(8px)' }}>
-                <span className="text-[.72rem] font-bold text-white/90 truncate max-w-[140px]">
-                  {activeFrame.label || (activeFrame.isComicPage ? 'Comic Page' : isVec ? 'Artboard' : isImg ? 'Image' : isWriter ? 'Writer Page' : 'Page')}
-                </span>
-
-                {/* View Mode Toggle: Focus vs Scroll */}
-                <div className="flex items-center rounded-[8px] bg-white/[0.06] p-0.5 border border-white/10 shrink-0">
-                  <button
-                    onClick={() => { setStudioDocView('focus'); if (posture === 'PAGE') setPosture('STUDIO'); }}
-                    className={`px-2 py-0.5 rounded-[6px] text-[.62rem] font-bold transition-colors ${!isContinuousMode ? 'bg-[var(--pj-magenta,#D40055)] text-white shadow-sm' : 'text-white/60 hover:text-white'}`}
-                    title="Focus on this page in Studio canvas with precision rulers and zoom"
-                  >
-                    Focus
-                  </button>
-                  <button
-                    onClick={() => { setStudioDocView('continuous'); }}
-                    className={`px-2 py-0.5 rounded-[6px] text-[.62rem] font-bold transition-colors ${isContinuousMode ? 'bg-[var(--pj-magenta,#D40055)] text-white shadow-sm' : 'text-white/60 hover:text-white'}`}
-                    title="Continuous multi-page document view"
-                  >
-                    Scroll ({doc.frames.length})
-                  </button>
-                </div>
-
-                {isVec && (
-                  <button
-                    type="button"
-                    title={studioMode === 'pro' ? 'Pro Studio Vector Canvas active — click to toggle to Classic Vector' : 'Classic Vector active — click to toggle to Pro Studio Canvas'}
-                    onClick={() => setStudioMode(m => m === 'pro' ? 'classic' : 'pro')}
-                    className="h-7 px-2.5 rounded-[8px] text-[.64rem] font-extrabold flex items-center gap-1.5 transition-colors shrink-0"
-                    style={{
-                      background: studioMode === 'pro' ? 'linear-gradient(135deg,#6B0099,#00DAF3)' : 'rgba(255,255,255,0.06)',
-                      color: '#fff',
-                      border: studioMode === 'pro' ? '1px solid rgba(0,218,243,0.4)' : '1px solid rgba(255,255,255,0.1)',
-                    }}
-                  >
-                    <Sparkles size={11} />
-                    {studioMode === 'pro' ? 'Wave 2 Studio' : 'Classic Vector'}
-                  </button>
-                )}
-
-                <button onClick={() => setStudioSnap(value => !value)} className="h-7 px-2 rounded-[8px] text-[.62rem] font-extrabold shrink-0" style={{ color: studioSnap ? '#8ff5ff' : 'rgba(255,255,255,.42)', background: studioSnap ? 'rgba(0,218,243,.12)' : 'rgba(255,255,255,.045)', border: studioSnap ? '1px solid rgba(0,218,243,.35)' : '1px solid rgba(255,255,255,.08)' }}>Snap {studioSnap ? 'on' : 'off'}</button>
-                <select aria-label="Ruler unit" value={studioUnit} onChange={event => setStudioUnit(event.target.value as StudioUnit)} className="h-7 px-2 rounded-[8px] text-[.62rem] font-bold text-white/65 outline-none shrink-0" style={{ background: '#17131d', border: '1px solid rgba(255,255,255,.1)' }}><option value="PX">Pixels</option><option value="IN">Inches</option><option value="MM">Millimetres</option><option value="CM">Centimetres</option></select>
-                <select aria-label="Safe area guides" value={studioSafeArea} onChange={event => setStudioSafeArea(event.target.value as StudioSafeArea)} className="h-7 px-2 rounded-[8px] text-[.62rem] font-bold text-white/65 outline-none shrink-0" style={{ background: '#17131d', border: '1px solid rgba(255,255,255,.1)' }}><option value="NONE">No safe margins</option><option value="PRINT">Print safe</option><option value="VIDEO">Video safe</option><option value="BOTH">Print + video safe</option></select>
-
-                <div className="h-4 w-px bg-white/10 mx-1 shrink-0" />
-
-                <button
-                  onClick={() => {
-                    setImageSelectionTool('none');
-                    setStudioTool('select');
-                    addTextBoxToActiveFrame();
-                  }}
-                  className="h-7 px-2.5 rounded-[8px] text-[.64rem] font-bold text-white bg-[#FF8C00]/20 hover:bg-[#FF8C00]/35 border border-[#FF8C00]/40 flex items-center gap-1.5 transition-colors shrink-0 shadow-sm"
-                  title="Add Free-Float Text Box layer to the active page (double-click box to freely type & format)"
-                >
-                  <Type size={12} className="text-[#FF8C00]" /> ＋ Text Box
-                </button>
-
-                <button
-                  onClick={() => { setImageSelectionTool('none'); setStudioTool((isVec && studioMode === 'pro' && !isContinuousMode ? 'type' : 'text') as StudioTool); }}
-                  className={`h-7 px-2.5 rounded-[8px] text-[.64rem] font-bold text-white flex items-center gap-1.5 transition-colors shrink-0 shadow-sm ${
-                    isTypeTool
-                      ? 'bg-[var(--pj-magenta,#D40055)] text-white shadow-[0_0_14px_rgba(212,0,85,0.45)]'
-                      : 'bg-[var(--pj-magenta,#D40055)]/25 hover:bg-[var(--pj-magenta,#D40055)]/40 border border-[var(--pj-magenta,#D40055)]/40'
-                  }`}
-                  title="Type tool (T) — click a page or just start typing to make a text layer; its typography bar opens below"
-                >
-                  <Type size={12} className="text-[#D0BCFF]" /> Typography
-                </button>
-                <button
-                  onClick={() => addShapeToActiveFrame('RECT')}
-                  className="h-7 px-2.5 rounded-[8px] text-[.64rem] font-bold text-white/80 hover:text-white bg-white/[0.06] hover:bg-white/15 border border-white/10 flex items-center gap-1.5 transition-colors shrink-0"
-                  title="Add Vector Shape layer to the active document page"
-                >
-                  <Shapes size={12} className="text-[#00DAF3]" /> Shape
-                </button>
-
-                <div className="ml-auto flex items-center gap-1 shrink-0">
+              {/* Tool options — the secondary row for whichever tool is active (typography for Type) */}
+              <TelaToolOptionsBar
+                trailing={<>
+                  <button onClick={() => setStudioSnap(value => !value)} className="h-7 px-2 rounded-[8px] text-[.62rem] font-extrabold shrink-0" style={{ color: studioSnap ? '#8ff5ff' : 'rgba(255,255,255,.42)', background: studioSnap ? 'rgba(0,218,243,.12)' : 'rgba(255,255,255,.045)', border: studioSnap ? '1px solid rgba(0,218,243,.35)' : '1px solid rgba(255,255,255,.08)' }}>Snap {studioSnap ? 'on' : 'off'}</button>
+                  <select aria-label="Ruler unit" value={studioUnit} onChange={event => setStudioUnit(event.target.value as StudioUnit)} className="h-7 px-2 rounded-[8px] text-[.62rem] font-bold text-white/65 outline-none shrink-0" style={{ background: '#17131d', border: '1px solid rgba(255,255,255,.1)' }}><option value="PX">Pixels</option><option value="IN">Inches</option><option value="MM">Millimetres</option><option value="CM">Centimetres</option></select>
+                  <select aria-label="Safe area guides" value={studioSafeArea} onChange={event => setStudioSafeArea(event.target.value as StudioSafeArea)} className="h-7 px-2 rounded-[8px] text-[.62rem] font-bold text-white/65 outline-none shrink-0" style={{ background: '#17131d', border: '1px solid rgba(255,255,255,.1)' }}><option value="NONE">No safe margins</option><option value="PRINT">Print safe</option><option value="VIDEO">Video safe</option><option value="BOTH">Print + video safe</option></select>
                   <button onClick={() => setStudioZoom(value => Math.max(.1, value / 1.2))} className="w-7 h-7 rounded-[8px] text-white/60 bg-white/[.045] hover:bg-white/[.09]">−</button>
                   <button onClick={() => setStudioZoom(1)} className="min-w-[48px] h-7 px-1 rounded-[8px] text-[.62rem] font-extrabold text-white/65 bg-white/[.045] hover:bg-white/[.09]">{Math.round(studioZoom * 100)}%</button>
                   <button onClick={() => setStudioZoom(value => Math.min(4, value * 1.2))} className="w-7 h-7 rounded-[8px] text-white/60 bg-white/[.045] hover:bg-white/[.09]">+</button>
-                </div>
-
-              </div>
-
-              {/* Tool options — the secondary row for whichever tool is active (typography for Type) */}
-              <TelaToolOptionsBar
+                </>}
                 tool={studioTool as string}
                 proStudio={isVec && studioMode === 'pro' && !isContinuousMode}
                 selected={currentVecDev && studioSel && studioSelIds.length <= 1 ? currentVecDev.objects.find(o => o.id === studioSel) || null : null}
@@ -5252,31 +5233,27 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                     );
                   })}
 
-                  {/* ＋ Add Page Strip at the bottom of the document */}
-                  <div className="flex items-center gap-2.5 my-8 pb-16 flex-wrap justify-center">
-                    <button onClick={() => addTextBoxToActiveFrame()} className="flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[.75rem] font-bold text-white bg-[var(--pj-magenta,#D40055)]/20 border border-[var(--pj-magenta,#D40055)]/40 hover:bg-[var(--pj-magenta,#D40055)]/35 transition-all shadow-sm">
-                      <Type size={14} className="text-[#D0BCFF]" /> ＋ Text Box / Typography
+                  {/* Add strip at the end of the document: the same page types and names as every other menu. */}
+                  <div className="flex items-center gap-2.5 my-8 pb-16 flex-wrap justify-center" data-testid="add-page-strip">
+                    <button onClick={() => addTextBoxToActiveFrame()} className="flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[.75rem] font-bold text-white bg-white/5 border border-white/10 hover:bg-white/10 hover:border-white/20 transition-all shadow-sm">
+                      <Type size={14} className="text-[#D0BCFF]" /> ＋ Text
                     </button>
                     <button onClick={() => addShapeToActiveFrame('RECT')} className="flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[.75rem] font-bold text-white bg-white/5 border border-white/10 hover:bg-white/10 hover:border-white/20 transition-all shadow-sm">
-                      <Shapes size={14} className="text-[#00DAF3]" /> ＋ Shape Layer
+                      <Shapes size={14} className="text-[#00DAF3]" /> ＋ Shape
                     </button>
-                    <button onClick={addWriterPage} className="flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[.75rem] font-bold text-white bg-white/5 border border-white/10 hover:bg-white/10 hover:border-white/20 transition-all shadow-sm">
-                      <Type size={14} className="text-[#D0BCFF]" /> ＋ Add Writer Page
+                    {pageTypes(pageTypeHandlers, 14).filter(p => p.core).map(p => (
+                      <button key={p.id} onClick={p.run} className="flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[.75rem] font-bold text-white bg-white/5 border border-white/10 hover:bg-white/10 hover:border-white/20 transition-all shadow-sm">
+                        <span style={{ color: p.color, display: 'inline-flex' }}>{p.icon}</span> ＋ {p.label}
+                      </button>
+                    ))}
+                    <button onClick={() => setDeviceMenuOpen(true)} className="flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[.75rem] font-bold text-white bg-white/5 border border-white/10 hover:bg-white/10 hover:border-white/20 transition-all shadow-sm">
+                      <Plus size={14} /> More page types
                     </button>
-                    <button onClick={() => addComicPageFrame('action-4-grid')} className="flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[.75rem] font-bold text-[#D0BCFF] bg-purple-500/15 border border-purple-400/30 hover:bg-purple-500/25 transition-all shadow-sm">
-                      <BookOpen size={14} /> ＋ Add Comic Book Page
-                    </button>
-                    <button onClick={addGridSheet} className="flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[.75rem] font-bold text-white bg-white/5 border border-white/10 hover:bg-white/10 hover:border-white/20 transition-all shadow-sm">
-                      <Grid3X3 size={14} className="text-[#00DAF3]" /> ＋ Add Grid Sheet
-                    </button>
-                    <button onClick={addVectorArtboard} className="flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[.75rem] font-bold text-white bg-white/5 border border-white/10 hover:bg-white/10 hover:border-white/20 transition-all shadow-sm">
-                      <Shapes size={14} className="text-[#FF8C00]" /> ＋ Add Vector Page
-                    </button>
-                    <button onClick={() => setLocalStudioOpen(true)} className="flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[.75rem] font-bold text-[#f59e0b] bg-amber-500/10 border border-amber-500/25 hover:bg-amber-500/20 transition-all shadow-sm">
-                      <Wand2 size={14} /> ＋ Local AI Render
+                    <button onClick={() => setGenerateOpen('rail')} className="flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[.75rem] font-bold text-[#f59e0b] bg-amber-500/10 border border-amber-500/25 hover:bg-amber-500/20 transition-all shadow-sm">
+                      <Wand2 size={14} /> Generate
                     </button>
                     <button onClick={() => { setWritingStudioTab('SCRIPT'); setWritingStudioOpen(true); }} className="flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[.75rem] font-bold text-[#ec4899] bg-pink-500/10 border border-pink-500/25 hover:bg-pink-500/20 transition-all shadow-sm">
-                      <FileText size={14} /> ＋ Screenplay / Lorea Desk
+                      <FileText size={14} /> Screenplay
                     </button>
                   </div>
                 </div>
@@ -6581,8 +6558,9 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
               html, body { background: #fff !important; margin: 0 !important; }
             }
             @page { size: ${printPageSize}; margin: 0; }
+            ${printFrames.map((f, i) => `@page tp${i} { size: ${f.kind === 'PAPER' ? `${f.w / 96}in ${f.h / 96}in` : `${f.w}px ${f.h}px`}; margin: 0; } .tela-print-page-${i} { page: tp${i}; ${i < printFrames.length - 1 ? 'break-after: page;' : ''} }`).join('\n')}
           `}</style>
-          {renderFrameForPrint(printFrame)}
+          {printFrames.map((f, i) => <div key={f.id} className={`tela-print-page-${i}`}>{renderFrameForPrint(f)}</div>)}
         </div>,
         document.body,
       )}

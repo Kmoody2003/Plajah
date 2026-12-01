@@ -83,10 +83,13 @@ export interface TelaToolOptionsBarProps {
   onToggleTextArt: () => void;
   /** Rendered under the row (the Text Art Studio popover), outside the row's scroller so it is not clipped. */
   popover?: React.ReactNode;
+  /** Page and view controls at the end of the row (snap, units, guides, zoom): the bar is the one
+   *  contextual row under the header, so these live here instead of in a row of their own. */
+  trailing?: React.ReactNode;
 }
 
 export const TelaToolOptionsBar: React.FC<TelaToolOptionsBarProps> = ({
-  tool, proStudio, selected, onUpdateSelected, typeDefaults, onTypeDefaults, onAddTextLayer, onAddTextBox, textArtOpen, onToggleTextArt, popover,
+  tool, proStudio, selected, onUpdateSelected, typeDefaults, onTypeDefaults, onAddTextLayer, onAddTextBox, textArtOpen, onToggleTextArt, popover, trailing,
 }) => {
   const isType = tool === 'text' || tool === 'type';
   const selText = selected?.kind === 'TEXT' ? selected : null;
@@ -182,6 +185,7 @@ export const TelaToolOptionsBar: React.FC<TelaToolOptionsBarProps> = ({
         </> : (
           <span className="text-[.62rem] font-semibold text-white/45 shrink-0">{TOOL_HINTS[tool] || 'Pick a tool from the left rail'}</span>
         )}
+        {trailing && <div className="ml-auto flex items-center gap-1 shrink-0 pl-2">{trailing}</div>}
       </div>
       {popover}
     </div>

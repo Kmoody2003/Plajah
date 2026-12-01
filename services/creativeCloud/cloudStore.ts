@@ -404,6 +404,23 @@ async function runPending(key: string) {
   }
 }
 
+/**
+ * True while this device holds edits for the project that haven't reached the cloud (in memory or
+ * in the IndexedDB outbox). Openers must not replace the local copy with the cloud head then: the
+ * queued sync merges both sides against the last common base instead.
+ */
+export async function hasPendingCreativeSync(kind: string, localId: string): Promise<boolean> {
+  const key = cloudProjectId(kind, localId);
+  if (pending.has(key)) return true;
+  const uid = auth.currentUser?.uid;
+  if (!uid) return false;
+  try {
+    return (await idbGet(outboxKey(uid, key))) !== undefined || (await idbGet(OUTBOX + key)) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
 /** Re-queues saves left in IndexedDB by an earlier session (called once auth is known). */
 export async function resumeCreativeOutbox() {
   if (!auth.currentUser) return;

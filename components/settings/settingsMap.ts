@@ -3,7 +3,7 @@ import {
   User, KeyRound, Lock, Bell, Palette, Tv, CreditCard, Package, Wrench,
   Mail, Share2, Baby, Link2, Image as ImageIcon, Activity, Fingerprint, Globe, Notebook, Send,
   LayoutTemplate, LayoutGrid, DollarSign, Radio, Film, FileText, BarChart2, Music2, Rss,
-  BookOpen, CalendarClock, Users, CheckSquare, ShoppingBag, Building2, Video, Database, ShieldCheck, Sparkles,
+  BookOpen, CalendarClock, Users, CheckSquare, ShoppingBag, Building2, Video, Database, ShieldCheck, Sparkles, FlaskConical,
 } from 'lucide-react';
 
 // One list of every settings page, grouped by what a person is trying to do. The desktop sidebar and
@@ -52,13 +52,15 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     { id: 'APPEARANCE', label: 'Theme & background', desc: 'Interface theme, custom background, slideshow and help tooltips.', icon: Palette, keywords: 'dark light pastel background video tooltip' },
     { id: 'THEMES', label: 'Theme presets', desc: 'Saved looks with photos and videos.', icon: LayoutTemplate },
     { id: 'SIDEBAR', label: 'Sidebar layout', desc: 'Choose which pages appear in your sidebar.', icon: LayoutGrid, keywords: 'menu navigation' },
+    { id: 'EARLY_ACCESS', label: 'Early access & previews', desc: 'What early access means, and switches for the new Chora look, new navigation and the native app.', icon: FlaskConical, keywords: 'beta early access preview new look classic chora navigation nav native android app experimental' },
   ] },
   { id: 'media', title: 'Media & Devices', desc: 'Photos, audio and connection health.', icon: Tv, tint: '#fb923c', pages: [
     { id: 'PHOTOS', label: 'Photo gallery', desc: 'Your albums and uploads.', icon: ImageIcon },
     { id: 'AUDIO_HEALTH', label: 'Audio health', desc: 'Checks your uploads for clipping and gaps.', icon: Activity, cap: 'CREATE_MUSIC' },
     { id: 'NETWORK_DIAGNOSTICS', label: 'Network health', desc: 'Test your connection to Plajah.', icon: Activity, keywords: 'speed connection diagnostics' },
   ] },
-  { id: 'money', title: 'Money', desc: 'Payments, payouts and revenue.', icon: CreditCard, tint: '#34d399', pages: [
+  { id: 'money', title: 'Money', desc: 'Plans, purchases, payouts and revenue.', icon: CreditCard, tint: '#34d399', pages: [
+    { id: 'PLANS_BILLING', label: 'Plans & billing', desc: 'Your Plajah+ plan, storage, org plans, credits and downloads. Renew dates, receipts, manage or cancel.', icon: CreditCard, keywords: 'subscription plajah+ plus cancel renew invoice receipt purchases orders wishlist cart credits storage film billing portal' },
     { id: 'REVENUE', label: 'Revenue & payouts', desc: 'Sales, tips, subscriptions and payout setup.', icon: DollarSign, cap: 'MONETIZE', keywords: 'stripe payout earnings' },
   ] },
   { id: 'stuff', title: 'My Stuff', desc: 'Everything you have made or collected.', icon: Package, tint: '#fbbf24', pages: [

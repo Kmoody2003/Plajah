@@ -26,6 +26,7 @@ import { saveTelaDoc, telaDocFromStoredJson } from '../../../services/telaStore'
 import { renderDevice, buildRenderMaps, type RenderDeviceCtx } from '../renderDevice';
 import TelaForm from '../TelaForm';
 import { flyingStripInline } from '../TelaFlyingMenu';
+import { migrateTelaDoc } from '../../../services/tela/migrate';
 
 const TelaView = React.lazy(() => import('../TelaView'));
 
@@ -49,7 +50,7 @@ export interface TelaSharedViewerProps {
 }
 
 const parseLinkDoc = (open: DocLinkOpen): TelaDoc | null => {
-  try { return cleanAndReport({ ...(JSON.parse(open.json) as TelaDoc), id: open.localId }); } catch { return null; }
+  try { return cleanAndReport(migrateTelaDoc<TelaDoc>({ ...(JSON.parse(open.json) as TelaDoc), id: open.localId })); } catch { return null; }
 };
 
 export default function TelaSharedViewer(props: TelaSharedViewerProps) {
@@ -94,7 +95,7 @@ export default function TelaSharedViewer(props: TelaSharedViewerProps) {
     if (!raw) { setPhase({ k: 'denied', msg: 'This document couldn’t be loaded. Check your connection and try again.' }); return; }
     const role = project.members[uid];
     setMode(effectiveMode(role, linkOpen?.access === 'edit' ? 'edit' : link.mode));
-    setPhase({ k: 'ready', project, doc: cleanAndReport(raw), role });
+    setPhase({ k: 'ready', project, doc: cleanAndReport(migrateTelaDoc<TelaDoc>(raw)), role });
     void logDocEvent({ pid, ownerId: project.ownerId, ...(project.orgId ? { orgId: project.orgId } : {}) }, 'opened', link.mode === 'edit' && !canOpenEditor(role) ? 'Shared viewer (editor link, viewer access)' : 'Shared viewer');
   }, [link]);
 
