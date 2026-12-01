@@ -38,7 +38,7 @@ export function samplePurchases(now: number) {
 }
 
 /** The real router with in-memory storage and a header-based fake sign-in (x-lab-uid). */
-export function labApp(opts: { now?: () => number; store?: ReturnType<typeof memoryStore>; failSource?: string; failWrites?: () => boolean } = {}) {
+export function labApp(opts: { now?: () => number; store?: ReturnType<typeof memoryStore>; failSource?: string; failWrites?: () => boolean; stripePurchases?: ShopperDeps['stripePurchases'] } = {}) {
   const store = opts.store || memoryStore();
   // Account docs behind compare-and-swap; get() yields, so parallel requests really race (like two Cloud Run instances).
   const cas = memoryCasStore();
@@ -54,7 +54,7 @@ export function labApp(opts: { now?: () => number; store?: ReturnType<typeof mem
       tickets: async () => { if (opts.failSource === 'tickets') throw new Error('lab: tickets down'); return samplePurchases(now()).tickets; },
       content: async () => samplePurchases(now()).content,
     },
-    stripePurchases: async () => samplePurchases(now()).stripe,
+    stripePurchases: opts.stripePurchases || (async () => samplePurchases(now()).stripe),
     displayName: async () => 'Lab Owner',
     token: () => (++n).toString(16).padStart(40, 'c'),
     listId: () => `l_lab${(++n).toString(36).padStart(4, '0')}`,
@@ -65,7 +65,7 @@ export function labApp(opts: { now?: () => number; store?: ReturnType<typeof mem
   const fakeAuth = (req: any, res: any, next: any) => {
     const uid = String(req.headers['x-lab-uid'] || '');
     if (!uid) return res.status(401).json({ error: 'Sign in.' });
-    req.uid = uid; req.email = 'lab@example.test';
+    req.uid = uid; req.email = 'lab@example.test'; req.emailVerified = req.headers['x-lab-unverified'] !== '1';
     next();
   };
   app.use('/api/store/me', fakeAuth, createShopperRouter(deps));

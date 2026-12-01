@@ -29,6 +29,10 @@ const client: typeof planStore = {
   } : { ok: true, plus: [], personal: { plan: null, addOnSkus: [], subscriptions: [] }, downloadsTopupBytes: 0, org: null },
   checkout: rec('checkout') as any, portal: rec('portal') as any, plus: rec('plus') as any,
   entityPlus: rec('entityPlus') as any, creditPack: rec('creditPack') as any, plusPortal: rec('plusPortal') as any, changeCreators: rec('changeCreators') as any,
+  // ?sale=partial: only Spark/Glow monthly, org + locations monthly and 1 TB storage are live (the rest show Coming soon).
+  onSale: async () => params.get('sale') === 'partial'
+    ? { spark: ['month'], glow: ['month'], org: ['month'], org_location: ['month'], drive_1t: ['month'] }
+    : null,
 };
 
 createRoot(document.getElementById('root')!).render(

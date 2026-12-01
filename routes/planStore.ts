@@ -34,7 +34,7 @@ export interface PlanStoreDeps {
   /** End the org's Plajah+ (0% sales fee) subscriptions too, when the org is deleted. Returns how many. */
   endEntityPlus?: (orgId: string) => Promise<number>;
   /** Stripe billing-portal configuration for store plans (cancel + card only), so buyers can't switch to arbitrary prices. */
-  portalConfiguration?: string;
+  portalConfiguration?: string | (() => Promise<string | undefined>);
   origin: (req: any) => string;
   now: () => number;
 }
@@ -190,7 +190,8 @@ export function createPlanStoreRouter(deps: PlanStoreDeps): Router {
       const own = orgId && typeof docs[0]?.stripeCustomerId === 'string' && docs[0].stripeCustomerId.startsWith('cus_') ? docs[0].stripeCustomerId : undefined;
       const customer = own || docs.flatMap(d => liveEntries(d)).map(e => e.customer).find(Boolean);
       if (!customer) return res.status(404).json({ error: 'No store billing found.' });
-      const s = await deps.stripe().billingPortal.sessions.create({ customer, ...(deps.portalConfiguration ? { configuration: deps.portalConfiguration } : {}), return_url: `${deps.origin(req)}/?view=store&store=plans` });
+      const configuration = typeof deps.portalConfiguration === 'function' ? await deps.portalConfiguration() : deps.portalConfiguration;
+      const s = await deps.stripe().billingPortal.sessions.create({ customer, ...(configuration ? { configuration } : {}), return_url: `${deps.origin(req)}/?view=store&store=plans` });
       res.json({ url: s.url });
     } catch (e: any) {
       console.error('[planStore] portal failed:', e?.message || e);

@@ -8,7 +8,7 @@ import { storeSections, creditPackCards, yearlySaving, bytesLabel, type PlanCard
 import { formatCents, catalogItem, type Interval } from '../../services/payments/planCatalog';
 import { splitEvenly } from '../../services/payments/saleFees';
 import { supportable, supportFromUrl, SUPPORT_EVENT, SUPPORT_PARAM } from '../../services/payments/plusSupport';
-import { planStore, type MyPlans } from '../../services/payments/planStoreClient';
+import { planStore, cardOnSale, type MyPlans, type OnSale, type SalePeriod } from '../../services/payments/planStoreClient';
 import SaveButton from './SaveButton';
 import { MAX_EXTRA_LOCATIONS, DISTRICT_MIN_STUDENTS, MAX_TOPUP_TB } from '../../services/payments/planGrants';
 import type { Organization, UserProfile } from '../../types';
@@ -29,6 +29,10 @@ const display: React.CSSProperties = { fontFamily: 'Outfit, Inter, sans-serif' }
 const PLUS_SKU_BY_PLAN: Record<string, string> = { spark: 'spark', glow: 'glow', nova: 'nova', all_access: 'all_access', studio_max: 'studio_max' };
 const TIER_PLAN: Record<number, string> = { 1: 'spark', 2: 'glow', 3: 'nova' };
 
+/** Which billing period a card is sold in: one-time, yearly only (district), or the Monthly/Yearly toggle. */
+const periodOf = (c: PlanCard): SalePeriod =>
+  c.oneTimeCents !== undefined ? 'once' : c.kind === 'district' ? 'yearOnly' : (c.kind === 'storage_addon' || !c.yearlyCents) ? 'monthOnly' : 'recurring';
+
 function priceLabel(c: PlanCard, interval: Interval): { main: string; per: string } {
   if (c.oneTimeCents !== undefined) return { main: formatCents(c.oneTimeCents), per: c.unit ? `per ${c.unit}` : 'one time' };
   if (c.kind === 'district') return { main: formatCents(c.yearlyCents || 0), per: 'per student / year' };
@@ -43,6 +47,13 @@ export default function PlajahPlansStore({ currentUserId, loadOrgs, searchCreato
   const [orgs, setOrgs] = useState<Pick<Organization, 'id' | 'name'>[]>([]);
   const [orgId, setOrgId] = useState('');
   const [mine, setMine] = useState<MyPlans | null>(null);
+  // Which plans can really be bought now at the shown price (live Stripe price exists and matches the catalog).
+  const [onSale, setOnSale] = useState<OnSale | null>(null);
+  useEffect(() => {
+    let live = true;
+    (client.onSale ? client.onSale() : Promise.resolve(null)).then(r => { if (live) setOnSale(r); });
+    return () => { live = false; };
+  }, [client]);
   const [picked, setPicked] = useState<PlanCard | { pack: (typeof packs)[number] } | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'info'; text: string } | null>(null);
   // "Support with Plajah+" from a creator page/shop (?support=<uid> or the event): that creator starts picked.
@@ -177,7 +188,7 @@ export default function PlajahPlansStore({ currentUserId, loadOrgs, searchCreato
           <p className="mt-1 mb-5 text-sm text-[color:var(--pj-text-muted)] max-w-2xl">{s.blurb}</p>
           <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
             {s.cards.map(c => (
-              <PlanTile key={c.sku} card={c} interval={interval} current={isCurrent(c)} featured={c.sku === 'all_access' || c.sku === 'org'}
+              <PlanTile key={c.sku} card={c.comingSoon || cardOnSale(onSale, c.sku, interval, periodOf(c)) ? c : { ...c, comingSoon: true }} interval={interval} current={isCurrent(c)} featured={c.sku === 'all_access' || c.sku === 'org'}
                 onPick={() => setPicked(c)} />
             ))}
             {s.id === 'credits' && packs.map(p => (
@@ -202,7 +213,7 @@ export default function PlajahPlansStore({ currentUserId, loadOrgs, searchCreato
       </p>
 
       {picked && (
-        <ConfirmSheet picked={picked} interval={interval} orgs={orgs} orgId={orgId} setOrgId={setOrgId} supportCreator={supporting}
+        <ConfirmSheet picked={picked} interval={interval} onSale={onSale} orgs={orgs} orgId={orgId} setOrgId={setOrgId} supportCreator={supporting}
           signedIn={!!currentUserId} searchCreators={searchCreators} client={client} onClose={() => setPicked(null)} />
       )}
     </div>
@@ -407,10 +418,10 @@ function Stepper({ value, set, min, max, label, unit }: { value: number; set: (n
   );
 }
 
-function ConfirmSheet({ picked, interval: startInterval, orgs, orgId, setOrgId, signedIn, searchCreators, client, onClose, supportCreator }: {
+function ConfirmSheet({ picked, interval: startInterval, onSale, orgs, orgId, setOrgId, signedIn, searchCreators, client, onClose, supportCreator }: {
   picked: PlanCard | { pack: { id: string; name: string; priceCents: number; line: string } };
   supportCreator?: { uid: string; name: string } | null;
-  interval: Interval; orgs: Pick<Organization, 'id' | 'name'>[]; orgId: string; setOrgId: (id: string) => void; signedIn: boolean;
+  interval: Interval; onSale: OnSale | null; orgs: Pick<Organization, 'id' | 'name'>[]; orgId: string; setOrgId: (id: string) => void; signedIn: boolean;
   searchCreators?: PlajahPlansStoreProps['searchCreators']; client: typeof planStore; onClose: () => void;
 }) {
   const [interval, setInterval] = useState<Interval>(startInterval);
@@ -473,7 +484,9 @@ function ConfirmSheet({ picked, interval: startInterval, orgs, orgId, setOrgId, 
     if (r.ok === false) { setErr(r.error || 'Could not start checkout.'); setBusy(false); }
   };
 
-  const blocked = !signedIn || (needsOrg && !orgId) || (card?.kind === 'entity_plus' && !orgId);
+  // Switching Monthly/Yearly here can land on a period that isn't on sale yet.
+  const notOnSale = !!card && (!!card.comingSoon || !cardOnSale(onSale, card.sku, interval, periodOf(card)));
+  const blocked = !signedIn || notOnSale || (needsOrg && !orgId) || (card?.kind === 'entity_plus' && !orgId);
   // Portal to <body>: app containers use transforms, which would pin a fixed sheet to them instead of the screen.
   return createPortal(
     <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm" onClick={onClose}>
@@ -587,7 +600,7 @@ function ConfirmSheet({ picked, interval: startInterval, orgs, orgId, setOrgId, 
           className="mt-5 w-full h-[50px] rounded-full font-bold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-50"
           style={onBrand}>
           {busy ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
-          {!signedIn ? 'Sign in to continue' : 'Continue to secure checkout'}
+          {!signedIn ? 'Sign in to continue' : notOnSale ? `Not on sale yet${hasYearly ? ` — try ${interval === 'year' ? 'Monthly' : 'Yearly'}` : ''}` : 'Continue to secure checkout'}
         </button>
         <p className="mt-2 text-center text-[11px] text-[color:var(--pj-text-faint)]">Payment on Stripe’s secure page. You can review before paying.</p>
       </div>

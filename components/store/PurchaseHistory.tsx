@@ -30,7 +30,8 @@ export default function PurchaseHistory({ compact = false, limit, onOpen }: { co
     if (!ready) return;
     if (!signedIn) { setRows([]); return; }
     let live = true;
-    client.purchases().then(r => {
+    // Just back from Stripe Checkout: skip the server's one-minute cache so the new purchase shows.
+    client.purchases(/[?&](order|checkout)=success/.test(window.location.search)).then(r => {
       if (!live) return;
       if (r.ok === false) { setErr(r.error); setRows([]); return; }
       setRows(r.purchases);

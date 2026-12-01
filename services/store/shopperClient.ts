@@ -216,7 +216,8 @@ export function createShopperClient(t: ShopperTransport) {
       return api.setCartScope(productLines(lines, line.productId), [line.productId]);
     },
 
-    purchases: () => call<{ purchases: Purchase[]; sources: Record<string, 'ok' | 'failed'> }>('GET', '/api/store/me/purchases'),
+    /** The server caches history for a minute; fresh (e.g. just back from a checkout) asks for a new look. */
+    purchases: (fresh = false) => call<{ purchases: Purchase[]; sources: Record<string, 'ok' | 'failed'> }>('GET', `/api/store/me/purchases${fresh ? '?fresh=1' : ''}`),
     sharedList: async (token: string): Promise<Res<{ list: { name: string; ownerName: string; updatedAt: number; items: SavedItem[] } }>> => {
       try {
         const res = await t.fetch(`/api/store/shared-lists/${enc(token)}`, { method: 'GET' });

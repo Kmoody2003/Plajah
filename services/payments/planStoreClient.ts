@@ -34,7 +34,31 @@ const go = (r: Res<{ url: string }>): Res<{ url: string }> => {
   return r;
 };
 
+/** sku → the billing periods ('month' | 'year' | 'once') that can really be bought now, at the catalog price. */
+export type OnSale = Record<string, string[]>;
+
+/** Public (works signed out). null = couldn't check: the store then shows every plan and checkout is the backstop. */
+export async function plansOnSale(): Promise<OnSale | null> {
+  try {
+    const res = await fetch('/api/store/plan-prices');
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    return json && typeof json.onSale === 'object' ? json.onSale as OnSale : null;
+  } catch { return null; }
+}
+
+/** Can this card be bought for this billing period? Unknown (null) means yes: the server still refuses bad prices. */
+/** How a card is billed: one time, yearly only (district), monthly only (storage add-ons), or the Monthly/Yearly toggle. */
+export type SalePeriod = 'once' | 'yearOnly' | 'monthOnly' | 'recurring';
+
+export function cardOnSale(onSale: OnSale | null, sku: string, interval: Interval, period: SalePeriod): boolean {
+  if (!onSale) return true;
+  const ivs = onSale[sku] || [];
+  return ivs.includes(period === 'once' ? 'once' : period === 'yearOnly' ? 'year' : period === 'monthOnly' ? 'month' : interval);
+}
+
 export const planStore = {
+  onSale: plansOnSale,
   mine: (orgId?: string) => call<MyPlans>('GET', `/api/store/plans/mine${orgId ? `?orgId=${encodeURIComponent(orgId)}` : ''}`),
   /** Org/Business, Film, District, storage add-ons, downloads top-up. */
   checkout: async (b: { sku: string; interval?: Interval; orgId?: string; quantity?: number; extraLocations?: number }) =>

@@ -46,15 +46,15 @@ export interface ShopperDeps {
 
 const SHARE = (token: string) => `shopperListShares/${token}`;
 const TOKEN_RE = /^[a-f0-9]{32,64}$/;
-/** Purchase history per uid for a minute (per server instance). `?fresh=1` skips it, e.g. right after a checkout. */
+/** Purchase history per uid for a minute (per router, so per server instance). `?fresh=1` skips it, e.g. right after a checkout. */
 const PURCHASE_TTL_MS = 60_000;
-const purchaseCache = new Map<string, { at: number; body: unknown }>();
 const LIST_RE = /^l_[A-Za-z0-9]{4,32}$/;
 
 const view = (d: ShopperDoc) => ({ wishlist: d.wishlist, lists: d.lists, cart: d.cart, updatedAt: d.updatedAt });
 
 export function createShopperRouter(deps: ShopperDeps): Router {
   const r = Router();
+  const purchaseCache = new Map<string, { at: number; body: unknown }>();
 
   const load = async (uid: string) => parseShopper((await deps.accounts.get(uid))?.data ?? null, deps.now());
 

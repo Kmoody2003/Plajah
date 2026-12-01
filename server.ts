@@ -1676,6 +1676,27 @@ function getStripe(): any {
   return new (Stripe as any)(key, { apiVersion: '2024-12-18.acacia' });
 }
 
+/**
+ * The billing-portal setup every "Manage billing" button uses (scripts/stripePortalConfig.ts): cancel at period end,
+ * card and invoices only — no plan switching, so nobody can move to a price that skips Plajah's checks. Found by
+ * metadata.plajah = 'store_portal' (env STRIPE_PORTAL_CONFIG_STORE overrides). Cached; a miss is retried in a minute.
+ */
+let portalConfigCache: { id: string | undefined; at: number } | null = null;
+async function storePortalConfig(): Promise<string | undefined> {
+  if (process.env.STRIPE_PORTAL_CONFIG_STORE) return process.env.STRIPE_PORTAL_CONFIG_STORE;
+  if (portalConfigCache && Date.now() - portalConfigCache.at < (portalConfigCache.id ? 60 * 60_000 : 60_000)) return portalConfigCache.id;
+  try {
+    const list = await getStripe().billingPortal.configurations.list({ active: true, limit: 100 });
+    const id = (list.data as any[]).find(c => c?.metadata?.plajah === 'store_portal')?.id as string | undefined;
+    if (!id) console.error('[stripe] ALERT no billing-portal setup tagged store_portal — run scripts/stripePortalConfig.ts');
+    portalConfigCache = { id, at: Date.now() };
+    return id;
+  } catch (e: any) {
+    console.error('[stripe] portal setup lookup failed:', e?.message || e);
+    return undefined;
+  }
+}
+
 // Verify a Firebase ID token using Firebase Auth REST API
 // Firebase project id for ID-token claim checks — from the service account, then
 // env, then the known project (matches firebase-applet-config.json + Firestore).
@@ -5996,8 +6017,10 @@ async function startServer() {
       const customerId = subs.map(s => s.data.stripeCustomerId).find((c: any) => typeof c === 'string' && c.startsWith('cus_'));
       if (!customerId) return res.status(404).json({ error: 'No subscription found' });
 
+      const configuration = await storePortalConfig();
       const session = await stripe.billingPortal.sessions.create({
         customer: customerId,
+        ...(configuration ? { configuration } : {}),
         return_url: trustedRequestOrigin(req),   // never a client-supplied URL
       });
 
@@ -12328,7 +12351,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     // Owner rule (2026-11-30): only the org's owner or its finance team buys, sees and manages its store plans.
     canBillOrg: (uid, orgId) => orgOwnerFinanceGate(uid, orgId),
     plusRows: async uid => (await fsQueryStrict('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 10)).map(d => d.data),
-    portalConfiguration: process.env.STRIPE_PORTAL_CONFIG_STORE || undefined,
+    portalConfiguration: storePortalConfig,
     userName: async uid => { const u = await fsGet(`users/${uid}`); return String(u?.displayName || u?.username || 'Creator').slice(0, 80); },
     endSubscription: async subId => { await getStripe().subscriptions.update(subId, { cancel_at_period_end: true }); },
     endEntityPlus: async orgId => {
@@ -12420,7 +12443,8 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       if (who.ok === false) return res.status(who.status).json({ error: who.error });
       const customer = (await plusRows(who.key)).map(r => String(r.stripeCustomerId || '')).find(Boolean);
       if (!customer) return res.status(404).json({ error: 'No Plajah+ billing found.' });
-      const s = await getStripe().billingPortal.sessions.create({ customer, return_url: `${trustedRequestOrigin(req)}/` });
+      const configuration = await storePortalConfig();
+      const s = await getStripe().billingPortal.sessions.create({ customer, ...(configuration ? { configuration } : {}), return_url: `${trustedRequestOrigin(req)}/` });
       res.json({ url: s.url });
     } catch (err: any) { console.error('/api/plus/entity/portal', err?.message || err); res.status(500).json({ error: 'Could not open billing. Try again.' }); }
   });
