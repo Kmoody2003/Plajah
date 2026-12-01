@@ -125,3 +125,12 @@ test('sign route: checks the caller and the project before signing', async () =>
     server.close();
   }
 });
+
+test('sigv4: runs of spaces in a signed header sign the same as one space (file names with double spaces)', async () => {
+  const { presignUrl } = await import('../services/objectStore/sigv4');
+  const base = { method: 'POST' as const, endpoint: 'https://s3.us-east-005.backblazeb2.com', bucket: 'b', key: 'k', region: 'us-east-005',
+    accessKeyId: 'id', secretAccessKey: 'secret', expiresSec: 300, now: new Date('2026-12-01T00:00:00Z'), query: { uploads: '' } };
+  const a = presignUrl({ ...base, headers: { 'content-disposition': 'attachment; filename="Review  )  TRT.mp4"' } });
+  const b = presignUrl({ ...base, headers: { 'content-disposition': 'attachment; filename="Review ) TRT.mp4"' } });
+  assert.equal(a, b);
+});

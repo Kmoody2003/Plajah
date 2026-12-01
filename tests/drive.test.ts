@@ -131,3 +131,12 @@ test('send recipients: cleaned, deduped, capped; bad addresses reported', async 
   assert.equal(cleanRecipients(['a@x.com', 'b@x.com', 'c@x.com'], 2).overCap, true);
   assert.deepEqual(cleanRecipients(undefined, 5), { ok: [], bad: [], overCap: false });
 });
+
+test('send recipients: addresses pasted from mail apps (display names, angle brackets, quotes)', async () => {
+  const { cleanRecipients } = await import('../services/drive/transfers');
+  const ok = (raw: unknown) => cleanRecipients(raw, 10);
+  assert.deepEqual(ok('"dan@x.com" <dan@x.com>'), { ok: ['dan@x.com'], bad: [], overCap: false });
+  assert.deepEqual(ok(['"dan@x.com"', '<dan@x.com>']), { ok: ['dan@x.com'], bad: [], overCap: false });
+  assert.deepEqual(ok('"Garrison, Dan" <dan@x.com>; Amy Lee <amy@y.org>, bob@z.net'), { ok: ['dan@x.com', 'amy@y.org', 'bob@z.net'], bad: [], overCap: false });
+  assert.deepEqual(ok('mailto:Dan@X.com'), { ok: ['dan@x.com'], bad: [], overCap: false });
+});

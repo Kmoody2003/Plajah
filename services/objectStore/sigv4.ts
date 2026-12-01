@@ -42,7 +42,7 @@ export function presignUrl(p: PresignInput): string {
   const scope = `${day}/${p.region}/s3/aws4_request`;
 
   const headers: Record<string, string> = { host };
-  for (const [k, v] of Object.entries(p.headers ?? {})) headers[k.toLowerCase()] = String(v).trim();
+  for (const [k, v] of Object.entries(p.headers ?? {})) headers[k.toLowerCase()] = String(v).trim().replace(/\s+/g, ' '); // SigV4: runs of spaces count as one
   const names = Object.keys(headers).sort();
   const signedHeaders = names.join(';');
 
