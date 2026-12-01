@@ -6112,6 +6112,13 @@ function makeCar(carId?: string): THREE.Group {
     try { await compiled; } catch { /* compile errors surface on the first render, as before */ }
     if (holder.userData.cancelled) { holder.remove(r.group); return; }
     r.group.visible = true; holder.userData.update = r.update; holder.userData.panels = r.panels;
+    // moving-parts kit (carKit.ts): dials scaled to this car's engine; window.apexKit for testing in the console
+    const kit = r.group.userData.kit as CarKit | undefined;
+    if (kit) {
+      holder.userData.kit = kit;
+      kit.cockpit?.configure({ redlineRpm: SOV_SPEC.engine.redlineRpm, maxRpm: Math.ceil((SOV_SPEC.engine.redlineRpm + 800) / 1000) * 1000 });
+      (window as unknown as { apexKit?: CarKit }).apexKit = kit;
+    }
     // the stand-in is finished: stop drawing it and free its geometry
     // the scan car casts the sun's shadow (skip sub-28 cm interior/hardware parts to save >100k shadow tris), and keeps the stand-in's soft contact shadow under it
     r.group.traverse((o) => {
@@ -6132,13 +6139,6 @@ function makeCar(carId?: string): THREE.Group {
   });
   return holder;
 }
-    // moving-parts kit (carKit.ts): dials scaled to this car's engine; window.apexKit for testing in the console
-    const kit = r.group.userData.kit as CarKit | undefined;
-    if (kit) {
-      holder.userData.kit = kit;
-      kit.cockpit?.configure({ redlineRpm: SOV_SPEC.engine.redlineRpm, maxRpm: Math.ceil((SOV_SPEC.engine.redlineRpm + 800) / 1000) * 1000 });
-      (window as unknown as { apexKit?: CarKit }).apexKit = kit;
-    }
 
 // building collision: spatial hash of footprints
 const CELL = 60;
@@ -7226,6 +7226,33 @@ function stopDrive(): void {
   furnitureGroup.traverse((object) => { if (object instanceof THREE.Sprite) object.visible = true; });
   countEl.style.display = 'none';
 }
+// damage kit: a contact dents the side of the car that struck (opposite the velocity change), harder hits throw debris.
+// A fresh contact counts the closing speed; staying on the wall (a scrape) only counts the speed it actually loses.
+let kitDebris: Debris | null = null;
+let kitLastBump = -9;
+function kitStep(dt: number, s: DriveState, bumped: boolean, v0x: number, v0z: number): void {
+  if (kitDebris) kitDebris.update(dt, groundH);
+  const kit = s.car.userData.kit as CarKit | undefined;
+  if (!kit || !bumped) return;
+  const now = performance.now() / 1000;
+  const fresh = now - kitLastBump > 0.4;
+  kitLastBump = now;
+  const ps = s.ps;
+  const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
+  const toCar = (x: number, z: number): [number, number] => [x * cy - z * sy, x * sy + z * cy];   // world -> car frame (x left, z nose)
+  const [l0, f0] = toCar(v0x, v0z), [l1, f1] = toCar(ps.vel.x, ps.vel.z);
+  const dl = l1 - l0, df = f1 - f0, dvLen = Math.hypot(dl, df), v0 = Math.hypot(l0, f0);
+  const dv = fresh ? Math.max(dvLen, v0 * 0.5) : dvLen;
+  // the struck side faces the obstacle: opposite the push (the velocity change); a glancing stop falls back to the direction of travel
+  const [hx, hz] = dvLen > 0.8 ? [-dl, -df] : [l0, f0];
+  const hit = kit.damage.hit(hx, hz, dv);
+  if (!hit || dv < 6) return;
+  if (!kitDebris) { kitDebris = createDebris(); scene.add(kitDebris.group); }
+  const at = s.car.localToWorld(hit.point.clone());
+  const paint = garage.active?.paint ? new THREE.Color(garage.active.paint).getHex() : 0xb9531a;
+  kitDebris.spawn(at, ps.vel, Math.min(18, Math.round(dv * 1.2)), paint);
+}
+
 function stepDrive(dt: number): void {
   if (!driving) return;
   const s = driving;
@@ -7515,33 +7542,6 @@ function stepDrive(dt: number): void {
   if (air) stepAir(dt);                                                           // flying, skydiving, and the co-pilot bringing a plane home
   stepSatnav(dt);                                                                 // turn-by-turn in free roam
     const pLights = s.car.userData.sirenLights as THREE.Mesh[] | undefined;
-// damage kit: a contact dents the side of the car that struck (opposite the velocity change), harder hits throw debris.
-// A fresh contact counts the closing speed; staying on the wall (a scrape) only counts the speed it actually loses.
-let kitDebris: Debris | null = null;
-let kitLastBump = -9;
-function kitStep(dt: number, s: DriveState, bumped: boolean, v0x: number, v0z: number): void {
-  if (kitDebris) kitDebris.update(dt, groundH);
-  const kit = s.car.userData.kit as CarKit | undefined;
-  if (!kit || !bumped) return;
-  const now = performance.now() / 1000;
-  const fresh = now - kitLastBump > 0.4;
-  kitLastBump = now;
-  const ps = s.ps;
-  const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
-  const toCar = (x: number, z: number): [number, number] => [x * cy - z * sy, x * sy + z * cy];   // world -> car frame (x left, z nose)
-  const [l0, f0] = toCar(v0x, v0z), [l1, f1] = toCar(ps.vel.x, ps.vel.z);
-  const dl = l1 - l0, df = f1 - f0, dvLen = Math.hypot(dl, df), v0 = Math.hypot(l0, f0);
-  const dv = fresh ? Math.max(dvLen, v0 * 0.5) : dvLen;
-  // the struck side faces the obstacle: opposite the push (the velocity change); a glancing stop falls back to the direction of travel
-  const [hx, hz] = dvLen > 0.8 ? [-dl, -df] : [l0, f0];
-  const hit = kit.damage.hit(hx, hz, dv);
-  if (!hit || dv < 6) return;
-  if (!kitDebris) { kitDebris = createDebris(); scene.add(kitDebris.group); }
-  const at = s.car.localToWorld(hit.point.clone());
-  const paint = garage.active?.paint ? new THREE.Color(garage.active.paint).getHex() : 0xb9531a;
-  kitDebris.spawn(at, ps.vel, Math.min(18, Math.round(dv * 1.2)), paint);
-}
-
     if (pLights && pLights.length >= 2) {
       if (gameAudio.isSirenOn) {
         const flashMs = gameAudio.currentSirenMode === 'phaser' ? 80 : gameAudio.currentSirenMode === 'yelp' ? 115 : 165;
@@ -7653,6 +7653,7 @@ function kitStep(dt: number, s: DriveState, bumped: boolean, v0x: number, v0z: n
   s.pos.set(ps.pos.x, ps.pos.y, ps.pos.z);
   s.yaw = ps.yaw;
   s.sp = ps.forwardSpeed; s.lat = ps.lateralSpeed; s.steer = ps.steerInputSmoothed;
+  const kitV0x = ps.vel.x, kitV0z = ps.vel.z;                   // velocity before contact, for the damage kit
   let bumped = false;
   if (collide(s)) {
     gameAudio.playCollision('wall', Math.min(1, Math.max(0.32, Math.hypot(s.sp, s.lat) / 18)));
@@ -7685,6 +7686,7 @@ function kitStep(dt: number, s: DriveState, bumped: boolean, v0x: number, v0z: n
   else if (venueWallHit(s)) { s.hit = 0.4; bumped = true; }
   if (bumped) driveInput.rumble(0.9, 0.7, 220);
   else if (ps.isDrifting) driveInput.rumble(0.0, 0.25, 60);
+  kitStep(dt, s, bumped, kitV0x, kitV0z);
   garageStep(dt, s, bumped);
   s.hit = Math.max(0, s.hit - dt);
   const lim = meta.width * meta.mpp / 2 - 80, limz = meta.height * meta.mpp / 2 - 80;
@@ -7858,6 +7860,11 @@ function kitStep(dt: number, s: DriveState, bumped: boolean, v0x: number, v0z: n
   if (camera.near !== nearWant) { camera.near = nearWant; camera.updateProjectionMatrix(); }
   const driverObj = s.car.getObjectByName('driver');
   if (driverObj) driverObj.visible = view !== 4;                 // no helmet in front of the driver's own eyes
+  const cockpit = (s.car.userData.kit as CarKit | undefined)?.cockpit;
+  if (cockpit) {
+    cockpit.group.visible = view === 4;                          // Driver view (the Dash camera sits where the dash is); the opaque generated glass hides it from outside
+    if (cockpit.group.visible) cockpit.update({ steer: ps.steerAngle, rpm: ps.rpm, speedMps: ps.forwardSpeed, gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear });
+  }
   if (view < 2) {
     const ca = s.yaw + camYawOff;
     const cdist = s.camDist * camZoom;                           // fixed distance behind the car
@@ -7941,7 +7948,6 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyG' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.toggleSiren(); syncPoliceControlsUi(); return; }
   if (e.code === 'KeyT' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.cycleSirenMode(); syncPoliceControlsUi(); return; }
   if (e.code === 'KeyH' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.triggerAirHorn(); return; }
-  const kitV0x = ps.vel.x, kitV0z = ps.vel.z;                   // velocity before contact, for the damage kit
   if (e.code === 'KeyB') { lookBack = true; return; }
   if (e.code === 'KeyL') { assist.line = !assist.line; saveAssist(); const cb = document.getElementById('tLine') as HTMLInputElement | null; if (cb) cb.checked = assist.line; return; }
   if (e.code === 'Escape') { play.emit('quit', { where: 'drive' }); preset('overview'); return; }
@@ -7974,7 +7980,6 @@ function setBootProgress(pct: number, stage: string): void {
   if (fill) fill.style.width = `${clamped}%`;
   if (pctEl) pctEl.textContent = `${clamped}%`;
   if (stageEl) stageEl.textContent = stage;
-  kitStep(dt, s, bumped, kitV0x, kitV0z);
 }
 function dismissBootSplash(): void {
   if (bootDismissed) return;
@@ -8152,11 +8157,6 @@ async function boot(): Promise<void> {
     initKTX2(renderer, { workerLimit: mobileProfile.cpu.ktxWorkers });
     const silBadge = document.getElementById('siliconBadge');
     if (silBadge) silBadge.textContent = `${mobileProfile.label} · WebGL2`;
-  }
-  const cockpit = (s.car.userData.kit as CarKit | undefined)?.cockpit;
-  if (cockpit) {
-    cockpit.group.visible = view === 4;                          // Driver view (the Dash camera sits where the dash is); the opaque generated glass hides it from outside
-    if (cockpit.group.visible) cockpit.update({ steer: ps.steerAngle, rpm: ps.rpm, speedMps: ps.forwardSpeed, gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear });
   }
   setBootProgress(12, 'LOADING IRONPORT ELEVATION & CIRCUITS');
   const [m, buf] = await Promise.all([
