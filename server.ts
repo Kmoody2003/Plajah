@@ -117,6 +117,7 @@ import { systemText, toAnthropicResponse, toGeminiContents } from './services/ai
 import { teacherPlayer, teacherSystem, teacherTurns } from './services/melos/beats/band/teacherPrompt';
 import { PLATFORM_CUT_PCT as BOOK_PLATFORM_CUT_PCT } from './services/bookmeta/pricing';
 import { plajahPlusBreakdown, saleBreakdown, splitEvenly, cleanCreatorPicks, type SaleBreakdown } from './services/payments/saleFees';
+import { planCreatorChange, currentCreators, creatorMetadata, CHANGE_FEE_CENTS } from './services/payments/creatorPicks';
 import { checkSaleRoute, feesFromMeta, fixedCutBreakdown, paymentRouting, saleMeta, subscriptionRouting, type RouteCheck, type SaleRoute } from './services/payments/directRoute';
 import { catalogItem, tierForPrice, itemForLookupKey } from './services/payments/planCatalog';
 import { checkoutPriceFor, creatorCentsFor, priceForLookupKey } from './services/payments/catalogStripe';
@@ -201,7 +202,7 @@ import { matterRouter } from './routes/matterRoutes';
 import { localAiRouter } from './routes/localAi';
 import { homeHubRouter, HOME_HUB_ORIGINS, isLoopback, requireHubLocal, requireLan, startHomeHub } from './routes/homeHubRoutes';
 import { isPrivateLanIp, pinLockKeys, signConnectState, verifyConnectState } from './services/serverGuards';
-import { createCustomToken, fsGet, fsSet, fsPatch, fsDelete } from './services/firebaseAdminRest';
+import { createCustomToken, fsGet, fsSet, fsPatch, fsDelete, fsQueryStrict, fsList, fsGetUser } from './services/firebaseAdminRest';
 import { sweepReleaseAnnouncements } from './services/releases/releaseAnnouncer';
 import { createReleaseIo } from './routes/releaseAnnouncements';
 // Fabula generation agent — server-side only (these carry the user's provider API key).
@@ -2263,6 +2264,32 @@ async function prepareSale(sellerUid: string, category: string, grossCents: numb
  * Record one paid sale or renewal on the ledgers and pay what's owed. Safe to repeat for the same saleId.
  * Returns false when it couldn't be recorded, so the webhook can ask Stripe to send the event again.
  */
+/**
+ * Point a live Plajah+ subscription at a new set of creators. One payable creator keeps the direct route (Stripe sends
+ * their share by transfer_data); none or several clear it, and recordCreatorSale splits the share through the ledger.
+ */
+async function applyPlusCreators(uid: string, subId: string, next: string[]): Promise<{ ok: true } | { ok: false; error: string }> {
+  const stripe = getStripe();
+  const sub: any = await stripe.subscriptions.retrieve(subId);
+  if (sub.metadata?.uid && sub.metadata.uid !== uid) return { ok: false, error: 'That isn’t your subscription.' };
+  if (!['active', 'trialing', 'past_due'].includes(String(sub.status))) return { ok: false, error: 'This subscription has ended.' };
+  const meta = sub.metadata || {};
+  let direct = false;
+  let routing: Record<string, unknown> = { transfer_data: '', application_fee_percent: '' };
+  for (const c of next) {
+    const route = await saleRouteFor(c, 'plajahplus');
+    if (route.ok === false) return { ok: false, error: route.error };
+    if (next.length === 1 && route.route === 'direct') {
+      const gross = Number(sub.items?.data?.[0]?.price?.unit_amount) || 0;
+      routing = { ...routing, ...subscriptionRouting(route, gross, plajahPlusBreakdown(gross, Number(meta.tier) || 1, plusCreatorCents(meta))) };
+      direct = true;
+    }
+  }
+  await stripe.subscriptions.update(subId, { metadata: { ...meta, ...creatorMetadata(next, direct) }, ...routing } as any);
+  await firestoreWrite('plajahPlusSubscriptions', `${uid}_${subId}`, { boundCreatorId: next[0] ?? '', creatorIds: next, isMorph: false, updatedAt: Date.now() });
+  return { ok: true };
+}
+
 /** A Plajah+ payment's creator share from its catalog sku + interval (undefined for legacy rows: tier default). */
 function plusCreatorCents(meta: Record<string, string>): number | undefined {
   if (!meta.sku || !catalogItem(meta.sku)?.creatorCents) return undefined;
@@ -3220,6 +3247,22 @@ async function startServer() {
           if (meta.type === 'plan_catalog') {
             try { await onPlanCatalogCheckout(session, planWebhookDeps); }
             catch (e: any) { console.error('[planStore] not granted:', session.id, e?.message || e); needsRedelivery = true; }
+          }
+
+          // Plajah+ creator change fee paid: point the subscription at the new creators (refund if that can't happen).
+          // Setting the same creators again changes nothing, so this sits before the fulfilment gate and Stripe retries it.
+          if (mode === 'payment' && meta.type === 'plus_creators' && meta.uid && meta.subscriptionId) {
+            try {
+              const next = String(meta.creatorIds || '').split(',').filter(Boolean);
+              const r = await applyPlusCreators(String(meta.uid), String(meta.subscriptionId), next);
+              if (r.ok === false) {
+                console.error('[Plajah+] creator change refused, refunding fee:', meta.subscriptionId, r.error);
+                await getStripe().refunds.create({ payment_intent: idOf(session.payment_intent), metadata: { type: 'plus_creators_refused' } }, { idempotencyKey: `plus_creators_refund_${session.id}` });
+              }
+            } catch (e: any) {
+              console.error('[Plajah+] creator change failed:', meta.subscriptionId, e?.message || e);
+              needsRedelivery = true;
+            }
           }
 
           // Tickets, pledges, points and the rest below aren't safe to repeat, so a resent event skips them.
@@ -5980,6 +6023,46 @@ async function startServer() {
       res.json({ url: session.url });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ── Plajah+: change the creators a member backs (split plans: up to 2/3/5) ─────────────────────────
+  // Free: adding creators to empty slots, or replacing creators who can no longer be paid. Otherwise a one-time
+  // $2.99 (the published rebind fee), applied by the webhook after payment (type plus_creators).
+  app.post('/api/stripe/plus/creators', authMiddleware, express.json({ limit: '8kb' }), async (req: any, res) => {
+    try {
+      const uid: string = req.uid;
+      const subscriptionId = String(req.body?.subscriptionId || '');
+      if (!/^sub_[A-Za-z0-9]+$/.test(subscriptionId)) return res.status(400).json({ error: 'Pick a subscription.' });
+      const row = await firestoreRead('plajahPlusSubscriptions', `${uid}_${subscriptionId}`);
+      if (!row || !['active', 'trialing', 'past_due'].includes(String(row.status))) return res.status(404).json({ error: 'Active Plajah+ subscription not found.' });
+      const sku = catalogItem(row.planId)?.kind === 'plus_plan' ? String(row.planId) : ({ 1: 'spark', 2: 'glow', 3: 'nova' } as Record<number, string>)[Number(row.tier)] || 'spark';
+      const max = catalogItem(sku)?.maxCreators ?? 1;
+      const current = row.isMorph === true || row.isMorph === 'true' ? [] : currentCreators(row);
+      const asked = cleanCreatorPicks(req.body?.creatorIds, max, uid);
+      const payable = new Map<string, boolean>();
+      for (const c of new Set([...current, ...asked])) payable.set(c, (await saleRouteFor(c, 'plajahplus')).ok !== false);
+      const change = planCreatorChange(current, asked, max, uid, c => payable.get(c) === true);
+      if (change.unchanged) return res.json({ ok: true, changed: false });
+      if (change.added.some(c => !payable.get(c))) return res.status(400).json({ error: 'One of the creators you picked can’t receive support yet.' });
+      if (!change.feeCents) {
+        const r = await applyPlusCreators(uid, subscriptionId, change.next);
+        return r.ok ? res.json({ ok: true, changed: true }) : res.status(400).json({ error: r.error });
+      }
+      const origin = trustedRequestOrigin(req);
+      const session = await getStripe().checkout.sessions.create({
+        mode: 'payment',
+        payment_method_types: ['card'],
+        line_items: [{ price_data: { currency: 'usd', product_data: { name: 'Plajah+ creator change', description: 'Move your support to different creators' }, unit_amount: CHANGE_FEE_CENTS }, quantity: 1 }],
+        ...(req.email ? { customer_email: String(req.email) } : {}),
+        success_url: `${origin}/?view=store&store=plans&creators=changed`,
+        cancel_url: `${origin}/?view=store&store=plans`,
+        metadata: { type: 'plus_creators', uid, subscriptionId, creatorIds: change.next.join(',') },
+      });
+      res.json({ ok: true, url: session.url, feeCents: change.feeCents });
+    } catch (err: any) {
+      console.error('/api/stripe/plus/creators', err?.message || err);
+      res.status(500).json({ error: 'Could not change your creators. Try again.' });
     }
   });
 
@@ -12168,6 +12251,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     },
     plusRows: uid => plusRows(uid),
     portalConfiguration: process.env.STRIPE_PORTAL_CONFIG_STORE || undefined,
+    userName: async uid => { const u = await fsGet(`users/${uid}`); return String(u?.displayName || u?.username || 'Creator').slice(0, 80); },
     endSubscription: async subId => { await getStripe().subscriptions.update(subId, { cancel_at_period_end: true }); },
     endEntityPlus: async orgId => {
       const rows = (await plusRows(orgId)).filter(r => LIVE_PLUS.includes(String(r.status)) && !r.cancelAtPeriodEnd && String(r.stripeSubscriptionId || '').startsWith('sub_'));

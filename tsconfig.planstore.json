@@ -20,6 +20,9 @@
     "services/genCloud/client.ts",
     "services/drive/allocation.ts",
     "services/themeContrast.ts",
-    "services/firebaseAdminRest.ts"
+    "services/firebaseAdminRest.ts",
+    "services/payments/creatorPicks.ts",
+    "services/payments/saleFees.ts",
+    "labs/plans-store/main.tsx"
   ]
 }

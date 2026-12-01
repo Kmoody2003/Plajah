@@ -23,7 +23,7 @@ async function call<T>(method: string, url: string, body?: object): Promise<Res<
 
 export interface StoreSub { subscriptionId: string; status: string; lines: { sku: string; quantity: number }[]; interval: Interval | null; cancelAtPeriodEnd: boolean; currentPeriodEnd: number }
 export interface MyPlans {
-  plus: { planId: string | null; tier: number; interval: string; cancelAtPeriodEnd: boolean; currentPeriodEnd: number }[];
+  plus: { planId: string | null; tier: number; interval: string; cancelAtPeriodEnd: boolean; currentPeriodEnd: number; subscriptionId?: string; creators?: { uid: string; name: string }[] }[];
   personal: { plan: string | null; addOnSkus: string[]; subscriptions: StoreSub[] };
   downloadsTopupBytes: number;
   org: null | { orgId: string; plan: string | null; planSku: string | null; extraLocations: number; poolSkus: string[]; subscriptions: StoreSub[]; students: number };
@@ -48,6 +48,15 @@ export const planStore = {
     go(await call<{ url: string }>('POST', `/api/plus/entity/${encodeURIComponent(entityId)}/checkout`, { interval })),
   /** Credit packs (existing route). */
   creditPack: async (packId: string) => go(await call<{ url: string }>('POST', '/api/gen-cloud/packs/checkout', { packId })),
+  /**
+   * Change the creators a Plajah+ plan backs. Free changes apply at once ({ changed }); one that removes a creator who
+   * still gets paid sends you to a $2.99 checkout first (redirects).
+   */
+  changeCreators: async (subscriptionId: string, creatorIds: string[]) => {
+    const r = await call<{ changed?: boolean; url?: string; feeCents?: number }>('POST', '/api/stripe/plus/creators', { subscriptionId, creatorIds });
+    if (r.ok && r.url) window.location.href = r.url;
+    return r;
+  },
   /** Plajah+ billing portal (existing route). */
   plusPortal: async () => go(await call<{ url: string }>('POST', '/api/stripe/create-portal-session', {})),
 };

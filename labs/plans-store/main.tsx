@@ -17,13 +17,13 @@ const DAY = 86_400_000;
 const client: typeof planStore = {
   mine: async () => params.get('mine') ? {
     ok: true,
-    plus: [{ planId: 'all_access', tier: 3, interval: 'month', cancelAtPeriodEnd: false, currentPeriodEnd: Date.now() + 20 * DAY }],
+    plus: [{ planId: 'all_access', tier: 3, interval: 'month', cancelAtPeriodEnd: false, currentPeriodEnd: Date.now() + 20 * DAY, subscriptionId: 'sub_labplus', creators: [{ uid: 'c1', name: 'Moody Collective' }] }],
     personal: { plan: null, addOnSkus: ['drive_1t'], subscriptions: [{ subscriptionId: 'sub_lab1', status: 'active', lines: [{ sku: 'drive_1t', quantity: 1 }], interval: 'month', cancelAtPeriodEnd: false, currentPeriodEnd: Date.now() + 12 * DAY }] },
     downloadsTopupBytes: 1024 ** 4,
     org: { orgId: 'org_grace', plan: 'org', planSku: 'org', extraLocations: 2, poolSkus: [], subscriptions: [{ subscriptionId: 'sub_lab2', status: 'active', lines: [{ sku: 'org', quantity: 1 }, { sku: 'org_location', quantity: 2 }], interval: 'month', cancelAtPeriodEnd: false, currentPeriodEnd: Date.now() + 9 * DAY }], students: 0 },
   } : { ok: true, plus: [], personal: { plan: null, addOnSkus: [], subscriptions: [] }, downloadsTopupBytes: 0, org: null },
   checkout: rec('checkout') as any, portal: rec('portal') as any, plus: rec('plus') as any,
-  entityPlus: rec('entityPlus') as any, creditPack: rec('creditPack') as any, plusPortal: rec('plusPortal') as any,
+  entityPlus: rec('entityPlus') as any, creditPack: rec('creditPack') as any, plusPortal: rec('plusPortal') as any, changeCreators: rec('changeCreators') as any,
 };
 
 createRoot(document.getElementById('root')!).render(

@@ -436,3 +436,24 @@ test('splits: the creator share divides evenly to the cent and adds up exactly',
   assert.deepEqual(cleanCreatorPicks(['creatorA1', 'creatorA1', 'me_uid_1', 'bad id', 'creatorB2', 'creatorC3'], 2, 'me_uid_1'), ['creatorA1', 'creatorB2']);
   assert.deepEqual(cleanCreatorPicks('creatorA1,creatorB2', 1), ['creatorA1']);
 });
+
+// ── Changing split creators ─────────────────────────────────────────────────────────────────────────
+test('creator change: adding to empty spots is free; removing a payable creator costs $2.99; unpayable is free', async () => {
+  const { planCreatorChange, currentCreators, creatorMetadata, CHANGE_FEE_CENTS } = await import('../services/payments/creatorPicks');
+  const payable = (u: string) => u !== 'gone_creator';
+  const add = planCreatorChange(['creatorA1'], ['creatorA1', 'creatorB2'], 3, 'me_uid_1', payable);
+  assert.equal(add.feeCents, 0);
+  assert.deepEqual(add.added, ['creatorB2']);
+  const swap = planCreatorChange(['creatorA1', 'creatorB2'], ['creatorA1', 'creatorC3'], 3, 'me_uid_1', payable);
+  assert.equal(swap.feeCents, CHANGE_FEE_CENTS);
+  assert.deepEqual(swap.chargeableRemovals, ['creatorB2']);
+  const gone = planCreatorChange(['gone_creator'], ['creatorC3'], 1, 'me_uid_1', payable);
+  assert.equal(gone.feeCents, 0, 'replacing a creator who can no longer be paid is free (published promise)');
+  assert.ok(planCreatorChange(['creatorA1'], ['creatorA1'], 1, 'me_uid_1', payable).unchanged);
+  assert.deepEqual(planCreatorChange([], ['creatorA1', 'creatorB2', 'creatorC3'], 2, 'me_uid_1', payable).next, ['creatorA1', 'creatorB2'], 'plan limit');
+  assert.deepEqual(currentCreators({ creatorIds: ['x1x1x1', 'y2y2y2'] }), ['x1x1x1', 'y2y2y2']);
+  assert.deepEqual(currentCreators({ boundCreatorId: 'z3z3z3' }), ['z3z3z3']);
+  assert.deepEqual(creatorMetadata(['a1a1a1'], true), { boundCreatorId: 'a1a1a1', creatorIds: '', isMorph: 'false', route: 'direct' });
+  assert.deepEqual(creatorMetadata(['a1a1a1', 'b2b2b2'], true), { boundCreatorId: 'a1a1a1', creatorIds: 'a1a1a1,b2b2b2', isMorph: 'false', route: '' }, 'several = ledger split');
+  assert.deepEqual(creatorMetadata([], false), { boundCreatorId: '', creatorIds: '', isMorph: 'false', route: '' });
+});

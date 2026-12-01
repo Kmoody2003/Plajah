@@ -3,7 +3,7 @@
 // (services/payments/planStoreCopy.ts). Checkout always goes through a confirm sheet that says exactly what renews.
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Loader2, Minus, Plus, Sparkles, X, Building2, Search, CreditCard } from 'lucide-react';
+import { Check, ChevronDown, Loader2, Minus, Plus, Sparkles, X, Building2, Search, CreditCard, Heart } from 'lucide-react';
 import { storeSections, creditPackCards, yearlySaving, bytesLabel, type PlanCard } from '../../services/payments/planStoreCopy';
 import { formatCents, catalogItem, type Interval } from '../../services/payments/planCatalog';
 import { splitEvenly } from '../../services/payments/saleFees';
@@ -126,7 +126,8 @@ export default function PlajahPlansStore({ currentUserId, loadOrgs, searchCreato
         </div>
       )}
 
-      {mine && <YourPlans mine={mine} orgId={orgId} orgName={orgs.find(o => o.id === orgId)?.name} client={client} />}
+      {mine && <YourPlans mine={mine} orgId={orgId} orgName={orgs.find(o => o.id === orgId)?.name} client={client} searchCreators={searchCreators}
+        onCreatorsChanged={() => { client.mine(orgId || undefined).then(r => { if (r.ok) setMine(r); }); setNotice({ kind: 'ok', text: 'Your creators are updated. Your next payment supports them.' }); }} />}
 
       {sections.map(s => (
         <section key={s.id} id={`plans-${s.id}`} className="mb-12 scroll-mt-24">
@@ -199,14 +200,20 @@ function PlanTile({ card: c, interval, current, featured, onPick }: { card: Plan
   );
 }
 
-function YourPlans({ mine, orgId, orgName, client }: { mine: MyPlans; orgId: string; orgName?: string; client: typeof planStore }) {
+function YourPlans({ mine, orgId, orgName, client, searchCreators, onCreatorsChanged }: {
+  mine: MyPlans; orgId: string; orgName?: string; client: typeof planStore;
+  searchCreators?: PlajahPlansStoreProps['searchCreators']; onCreatorsChanged: () => void;
+}) {
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
-  const rows: { label: string; detail: string; manage?: () => Promise<any> }[] = [];
+  const [changing, setChanging] = useState(false);
+  const rows: { label: string; detail: string; manage?: () => Promise<any>; creators?: boolean }[] = [];
   const plus = mine.plus[0];
+  const plusSku = plus ? (plus.planId && PLUS_SKU_BY_PLAN[plus.planId]) || TIER_PLAN[plus.tier] : '';
   if (plus) {
-    const sku = (plus.planId && PLUS_SKU_BY_PLAN[plus.planId]) || TIER_PLAN[plus.tier];
-    rows.push({ label: catalogItem(sku)?.name || 'Plajah+', detail: `${plus.interval === 'year' ? 'Yearly' : 'Monthly'}${plus.cancelAtPeriodEnd ? ' · ends' : ' · renews'} ${plus.currentPeriodEnd ? new Date(plus.currentPeriodEnd).toLocaleDateString() : ''}`, manage: () => client.plusPortal() });
+    const backs = plus.creators?.length ? ` · backs ${plus.creators.map(c => c.name).join(', ')}` : ' · no creator picked (share stays with Plajah)';
+    rows.push({ label: catalogItem(plusSku)?.name || 'Plajah+', detail: `${plus.interval === 'year' ? 'Yearly' : 'Monthly'}${plus.cancelAtPeriodEnd ? ' · ends' : ' · renews'} ${plus.currentPeriodEnd ? new Date(plus.currentPeriodEnd).toLocaleDateString() : ''}${backs}`,
+      manage: () => client.plusPortal(), creators: !!plus.subscriptionId && !plus.cancelAtPeriodEnd });
   }
   for (const s of mine.personal.subscriptions) {
     rows.push({ label: s.lines.map(l => catalogItem(l.sku)?.name).filter(Boolean).join(' + '), detail: `${s.cancelAtPeriodEnd ? 'Ends' : 'Renews'} ${s.currentPeriodEnd ? new Date(s.currentPeriodEnd).toLocaleDateString() : ''}`, manage: () => client.portal() });
@@ -224,6 +231,11 @@ function YourPlans({ mine, orgId, orgName, client }: { mine: MyPlans; orgId: str
         {rows.map((r, i) => (
           <li key={i} className="py-3 flex flex-wrap items-center gap-3">
             <div className="flex-1 min-w-[12rem]"><p className="text-sm font-bold">{r.label}</p><p className="text-xs text-[color:var(--pj-text-faint)]">{r.detail}</p></div>
+            {r.creators && (
+              <button onClick={() => setChanging(true)} className="h-[34px] px-4 rounded-full text-xs font-bold bg-[color:var(--pj-surface-2)] inline-flex items-center gap-2">
+                <Heart size={12} /> Change creators
+              </button>
+            )}
             {r.manage && (
               <button disabled={!!busy} onClick={async () => { setBusy(String(i)); setErr(''); const res = await r.manage!(); if (res && res.ok === false) setErr(res.error); setBusy(''); }}
                 className="h-[34px] px-4 rounded-full text-xs font-bold bg-[color:var(--pj-surface-2)] hover:bg-[color:var(--pj-surface-2)] inline-flex items-center gap-2">
@@ -234,7 +246,91 @@ function YourPlans({ mine, orgId, orgName, client }: { mine: MyPlans; orgId: str
         ))}
       </ul>
       {err && <p className="mt-2 text-xs text-[color:var(--pj-danger)]">{err}</p>}
+      {changing && plus?.subscriptionId && (
+        <CreatorsSheet subscriptionId={plus.subscriptionId} current={plus.creators || []} max={catalogItem(plusSku)?.maxCreators ?? 1}
+          share={(catalogItem(plusSku)?.creatorCents || 0) * (plus.interval === 'year' ? 10 : 1)} perLabel={plus.interval === 'year' ? 'a year' : 'a month'}
+          searchCreators={searchCreators} client={client} onClose={() => setChanging(false)} onChanged={() => { setChanging(false); onCreatorsChanged(); }} />
+      )}
     </div>
+  );
+}
+
+/** Change which creators a Plajah+ plan backs. The fee rule is stated before anything is charged. */
+function CreatorsSheet({ subscriptionId, current, max, share, perLabel, searchCreators, client, onClose, onChanged }: {
+  subscriptionId: string; current: { uid: string; name: string }[]; max: number; share: number; perLabel: string;
+  searchCreators?: PlajahPlansStoreProps['searchCreators']; client: typeof planStore; onClose: () => void; onChanged: () => void;
+}) {
+  const [list, setList] = useState(current.slice(0, max));
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState<Awaited<ReturnType<NonNullable<PlajahPlansStoreProps['searchCreators']>>>>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    if (!searchCreators || q.trim().length < 2) { setFound([]); return; }
+    const t = setTimeout(() => searchCreators(q.trim()).then(r => setFound(r.slice(0, 5))).catch(() => setFound([])), 250);
+    return () => clearTimeout(t);
+  }, [q, searchCreators]);
+  const removing = current.filter(c => !list.some(x => x.uid === c.uid));
+  const unchanged = !removing.length && list.length === current.length;
+  const parts = list.length ? splitEvenly(share, list.length) : [];
+  const save = async () => {
+    setBusy(true); setErr('');
+    const r = await client.changeCreators(subscriptionId, list.map(c => c.uid));
+    if (r.ok === false) { setErr(r.error); setBusy(false); return; }
+    if (!r.url) onChanged();   // a fee redirects to checkout; free changes are done
+  };
+  return createPortal(
+    <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="Change creators" onClick={e => e.stopPropagation()}
+        className="w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] p-6"
+        style={{ background: 'color-mix(in srgb, var(--bg-color, #0e0a12) 97%, transparent)', color: 'var(--pj-text, #fff)', border: '1px solid var(--pj-edge)' }}>
+        <div className="flex items-start gap-3">
+          <div className="flex-1">
+            <p className={eyebrow}>Your Plajah+</p>
+            <h2 className="mt-2 text-2xl font-black tracking-[-0.02em]" style={display}>Creators you support</h2>
+            <p className="mt-1 text-sm text-[color:var(--pj-text-muted)]">{formatCents(share)} {perLabel}{max > 1 ? `, split evenly across up to ${max}` : ''}.</p>
+          </div>
+          <button onClick={onClose} aria-label="Close" className="w-[34px] h-[34px] rounded-full bg-[color:var(--pj-surface-2)] grid place-items-center"><X size={16} /></button>
+        </div>
+        <ul className="mt-4 space-y-1.5">
+          {list.map((c, i) => (
+            <li key={c.uid} className="flex items-center gap-2 text-sm rounded-[12px] px-3 py-2" style={glass}>
+              <span className="font-bold truncate">{c.name}</span>
+              <span className="ml-auto tabular-nums text-[color:var(--pj-text-muted)]">{formatCents(parts[i] || 0)}</span>
+              <button onClick={() => setList(l => l.filter(x => x.uid !== c.uid))} aria-label={`Remove ${c.name}`} className="text-xs text-[color:var(--pj-text-faint)] hover:text-[color:var(--pj-text)]">Remove</button>
+            </li>
+          ))}
+          {!list.length && <li className="text-xs text-[color:var(--pj-text-faint)]">No creators: your share stays with Plajah.</li>}
+        </ul>
+        {list.length < max && (
+          <div className="mt-3">
+            <div className="flex items-center gap-2 rounded-full px-3 h-[38px] bg-[color:var(--pj-surface)] border border-[color:var(--pj-edge)]">
+              <Search size={14} className="text-[color:var(--pj-text-faint)]" />
+              <input value={q} onChange={e => setQ(e.target.value)} placeholder="Add a creator" aria-label="Add a creator" className="flex-1 bg-transparent text-sm outline-none" />
+            </div>
+            {found.length > 0 && (
+              <ul className="mt-2 space-y-1">
+                {found.map(u => (
+                  <li key={u.uid}><button onClick={() => { setList(l => (l.some(x => x.uid === u.uid) ? l : [...l, { uid: u.uid, name: u.displayName || 'Creator' }].slice(0, max))); setQ(''); }}
+                    className="w-full text-left px-3 py-2 rounded-[12px] hover:bg-[color:var(--pj-surface-2)] text-sm">{u.displayName}</button></li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+        <p className="mt-4 rounded-[16px] px-4 py-3 text-[13px] leading-snug" style={{ background: 'var(--pj-surface)', border: '1px solid var(--pj-edge)' }}>
+          {removing.length
+            ? <>Removing {removing.map(c => c.name).join(', ')} costs a one-time <b>$2.99</b> (free if they can no longer receive support). You’ll confirm it on Stripe.</>
+            : 'Adding creators to an empty spot is free.'}
+        </p>
+        {err && <p className="mt-3 text-sm text-[color:var(--pj-danger)]" role="alert">{err}</p>}
+        <button onClick={save} disabled={busy || unchanged} className="mt-4 w-full h-[50px] rounded-full font-bold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-50" style={onBrand}>
+          {busy ? <Loader2 size={16} className="animate-spin" /> : <Heart size={16} />}
+          {removing.length ? 'Continue' : 'Save creators'}
+        </button>
+      </div>
+    </div>,
+    document.body,
   );
 }
 

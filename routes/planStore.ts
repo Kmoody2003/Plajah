@@ -27,6 +27,8 @@ export interface PlanStoreDeps {
   plusRows?: (uid: string) => Promise<Record<string, any>[]>;
   /** Create a Stripe customer (an org's own billing customer, so it is never a staff member's personal one). */
   createCustomer?: (p: { name?: string; email?: string; metadata: Record<string, string> }) => Promise<string>;
+  /** A creator's public display name (for "Your plans": who your Plajah+ backs). */
+  userName?: (uid: string) => Promise<string>;
   /** End a subscription at the end of the paid period (no more charges, nothing refunded). */
   endSubscription?: (subId: string) => Promise<void>;
   /** End the org's Plajah+ (0% sales fee) subscriptions too, when the org is deleted. Returns how many. */
@@ -151,7 +153,12 @@ export function createPlanStoreRouter(deps: PlanStoreDeps): Router {
       }
       const livePlus = plus.filter(p => ['active', 'trialing', 'past_due'].includes(String(p.status)));
       res.set('Cache-Control', 'private, no-store').json({
-        plus: livePlus.map(p => ({ planId: p.planId || null, tier: Number(p.tier) || 0, interval: p.billingInterval || 'month', cancelAtPeriodEnd: !!p.cancelAtPeriodEnd, currentPeriodEnd: Number(p.currentPeriodEnd) || 0 })),
+        plus: await Promise.all(livePlus.map(async p => {
+          const ids: string[] = p.isMorph === true ? [] : (Array.isArray(p.creatorIds) && p.creatorIds.length ? p.creatorIds : p.boundCreatorId ? [p.boundCreatorId] : []).map(String).slice(0, 5);
+          const creators = await Promise.all(ids.map(async uid => ({ uid, name: deps.userName ? await deps.userName(uid).catch(() => 'Creator') : 'Creator' })));
+          return { planId: p.planId || null, tier: Number(p.tier) || 0, interval: p.billingInterval || 'month', cancelAtPeriodEnd: !!p.cancelAtPeriodEnd,
+            currentPeriodEnd: Number(p.currentPeriodEnd) || 0, subscriptionId: String(p.stripeSubscriptionId || ''), creators };
+        })),
         personal: { plan: drive?.plan ?? null, addOnSkus: drive?.addOnSkus || [], subscriptions: liveEntries(drive).map(strip) },
         downloadsTopupBytes: Number(top?.topupBytes) || 0,
         org,
