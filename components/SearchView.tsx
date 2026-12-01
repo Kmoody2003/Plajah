@@ -176,7 +176,7 @@ const SearchView: React.FC<SearchViewProps> = ({ onBack, onVisitUser, currentUse
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`px-8 py-4 rounded-full font-black text-xs uppercase tracking-[0.2em] whitespace-nowrap transition-all ${
+            className={`shrink-0 px-5 sm:px-8 py-3 sm:py-4 rounded-full font-black text-xs uppercase tracking-[0.2em] whitespace-nowrap transition-all ${
               activeTab === tab.id
                 ? 'bg-small-orange text-black cursor-default shadow-lg shadow-small-orange/20'
                 : 'bg-white/5 text-white hover:bg-white/10 border border-white/5'
