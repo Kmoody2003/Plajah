@@ -47,6 +47,7 @@ import {
   type MelosProduction, type SongState, type Commitment, type ProductionStatus,
 } from '../services/melosService';
 import { isDemoMode, setDemoMode, subscribeDemoMode } from '../services/demoMode';
+import { MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 // ─── Storage helpers ────────────────────────────────────────────────────────────
 
@@ -1535,11 +1536,11 @@ const MusicDemoDetail: React.FC<{ onOpenMelos: () => void }> = ({ onOpenMelos })
 
       {/* CTA */}
       <div className="px-5 py-4 border-t border-white/[0.06] bg-white/[0.02] flex items-center justify-between gap-3 flex-wrap">
-        <p className="text-[10px] text-white/35">This is a sample record. Your own productions live in Melos.</p>
+        <p className="text-[10px] text-white/35">This is a sample record. Your own productions live in {MUSIC_ENGINE_BRAND}.</p>
         <button onClick={onOpenMelos}
           className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all hover:opacity-90"
           style={{ background: 'linear-gradient(120deg,#6B0099,#D40055)', color: '#fff', border: 0 }}>
-          <Disc3 size={13} /> Start your own in Melos
+          <Disc3 size={13} /> Start your own in {MUSIC_ENGINE_BRAND}
         </button>
       </div>
     </motion.div>
@@ -1593,7 +1594,7 @@ export const MelosLaunchTab: React.FC<{ currentUser?: UserProfile | null }> = ({
           className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest transition-all hover:opacity-90"
           style={{ background: 'linear-gradient(120deg,#6B0099,#D40055)', color: '#fff', border: 0 }}
         >
-          <Disc3 size={13} /> Open Melos
+          <Disc3 size={13} /> Open {MUSIC_ENGINE_BRAND}
         </button>
       </div>
 
@@ -1603,7 +1604,7 @@ export const MelosLaunchTab: React.FC<{ currentUser?: UserProfile | null }> = ({
         <>
           {productions.length === 0 && (
             <p className="text-xs text-white/35 max-w-md leading-relaxed">
-              You haven't started a record yet. Open the sample production below to see how Melos
+              You haven't started a record yet. Open the sample production below to see how {MUSIC_ENGINE_BRAND}
               tracks it — lyrics as blocks, honest song states, a running order, and a board for
               everything that caught your ear.
             </p>

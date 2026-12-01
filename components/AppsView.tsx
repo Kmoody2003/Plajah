@@ -39,7 +39,7 @@ import Logo from './Logo';
 import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
 import { FLUX_SCENES } from '../services/fabula/fluxNode';
-import { CANVAS_BRAND } from '../services/tela/telaBrand';
+import { CANVAS_BRAND, MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 interface AppsViewProps {
   onBack: () => void;
@@ -756,7 +756,7 @@ const AppsView: React.FC<AppsViewProps> = ({ onBack, currentUser, initialAppId, 
                     </div>
                   </div>
                   <div className="space-y-2 px-2">
-                    <h3 className="text-lg font-black uppercase tracking-tight text-white truncate">Melos Studio</h3>
+                    <h3 className="text-lg font-black uppercase tracking-tight text-white truncate">{MUSIC_ENGINE_BRAND} Studio</h3>
                     <p className="text-[10px] font-bold uppercase tracking-widest text-white/30">Pads · step sequencer · .dawproject</p>
                   </div>
                 </div>

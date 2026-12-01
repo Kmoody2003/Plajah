@@ -24,6 +24,7 @@ import {
   presetById, planSides, buildCueSheet, buildPqLog, ditherTpdf, toFrame, allCredits, creditsToText,
   type ReleaseDeskState, type TrackMeta, type CueTrack,
 } from './releaseDesk';
+import { MUSIC_ENGINE_BRAND } from '../../tela/telaBrand';
 
 /** One synced lyric line — the shape Chora's player reads (src/lib/captions.ts). Seconds. */
 export interface TimedLyric { time: number; text: string }
@@ -637,7 +638,7 @@ export async function exportAlbumZip(
       };
     }),
     markers: (project.markers ?? []).map((m) => ({ timeSec: +m.timeSec.toFixed(3), label: m.label })),
-    masteredIn: 'Melos · The Pressing',
+    masteredIn: `${MUSIC_ENGINE_BRAND} · The Pressing`,
     exportedAt: new Date().toISOString(),
   };
   entries['release.json'] = [strToU8(JSON.stringify(manifest, null, 2)), { level: 0 }];

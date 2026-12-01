@@ -31,3 +31,12 @@ export const CANVAS_TAGLINE = 'One canvas, every shape.';
 
 /** The engine credit shown on canvas-powered surfaces. */
 export const ENGINE_CREDIT = `Powered by the ${ENGINE_BRAND} Engine`;
+
+// ── Other Plajah brands that sit on the Telaio Engine ──────────────────────
+// (Kept here so every user-facing product name lives in one file.)
+
+/** The music engine — Melos, part of the Telaio Engine. */
+export const MUSIC_ENGINE_BRAND = `${ENGINE_BRAND} Melos`;
+
+/** The precision suite (CAD, fashion, electronics, BIM) — Italian for "exact". */
+export const BUILD_BRAND = 'Esatto';

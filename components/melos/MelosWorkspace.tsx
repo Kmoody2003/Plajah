@@ -54,6 +54,7 @@ import PadRoom from './PadRoom';
 import TracklistRoom from './TracklistRoom';
 import ArrangeRoom from './ArrangeRoom';
 import BoardRoom from './BoardRoom';
+import { MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 // Beats & Mastering Desk load on demand.
 const BeatsRoom = React.lazy(() => import('./beats/BeatsRoom'));
 const ProjectView = React.lazy(() =>
@@ -849,7 +850,7 @@ const MelosWorkspace: React.FC<Props> = ({ currentUser, initialProductionId, ini
           <Disc3 size={36} style={{ color: 'var(--mel-accent)' }} className="mx-auto mb-4 opacity-70" />
           <h1 className="text-2xl font-semibold m-0" style={{ color: 'var(--mel-ink)' }}>Chora Studio</h1>
           <p className="text-[10px] uppercase font-bold tracking-widest text-amber-400 mt-1">
-            Powered by Melos
+            Powered by {MUSIC_ENGINE_BRAND}
           </p>
           <p className="mt-2 text-sm" style={{ color: 'var(--mel-dim)' }}>
             Sign in to start a production.
@@ -876,7 +877,7 @@ const MelosWorkspace: React.FC<Props> = ({ currentUser, initialProductionId, ini
             Chora Studio
           </h1>
           <p className="text-[10px] uppercase font-bold tracking-widest text-amber-400 mt-1">
-            Powered by the Melos Intelligence Engine
+            Powered by the {MUSIC_ENGINE_BRAND} Intelligence Engine
           </p>
           <p className="mt-3 text-sm leading-relaxed" style={{ color: 'var(--mel-dim)' }}>
             The room where an album gets made, before it's an album. Write, sequence,
@@ -966,7 +967,7 @@ const MelosWorkspace: React.FC<Props> = ({ currentUser, initialProductionId, ini
 
           <div className="flex items-baseline gap-2 min-w-0">
             <span className="text-[12px] sm:text-[13px] font-bold tracking-[0.16em] uppercase shrink-0" style={{ color: 'var(--mel-accent)' }}>Chora Studio</span>
-            <span className="text-[9px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded border border-amber-500/30 text-amber-400/90 bg-amber-500/10 hidden md:inline-block shrink-0">Powered by Melos</span>
+            <span className="text-[9px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded border border-amber-500/30 text-amber-400/90 bg-amber-500/10 hidden md:inline-block shrink-0">Powered by {MUSIC_ENGINE_BRAND}</span>
             <span className="text-xs sm:text-sm font-semibold truncate" style={{ color: 'var(--mel-ink)' }}>{production.title}</span>
             {production.workingTitle && !vp.isPhone && (
               <span className="melos-hand text-[13px] hidden md:inline shrink-0">— {production.workingTitle}</span>

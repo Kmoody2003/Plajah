@@ -43,7 +43,7 @@ import { buildNotation, notationToMusicXML, type NInputNote } from '../../servic
 import type { Transcription } from '../../services/audioTranscription';
 import { isAudioFile } from './melosAudioImport';
 import { ChoraSovereignWorshipDeck } from './ChoraSovereignWorshipDeck';
-import { CANVAS_BRAND, ENGINE_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND, ENGINE_BRAND, MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 // ─── Helpers for Rhyme & Sheet Music ────────────────────────────────────────
 
@@ -1993,7 +1993,7 @@ const PadRoom: React.FC = () => {
                   Full-Song Block Breakdown & Preview
                 </h3>
                 <p className="text-[11px] m-0" style={{ color: 'var(--mel-faint)' }}>
-                  Paste your full lyrics on the left — Melos + {CANVAS_BRAND} automatically detect verses, hooks, bridges, and chords. Customize any block before applying.
+                  Paste your full lyrics on the left — {MUSIC_ENGINE_BRAND} + {CANVAS_BRAND} automatically detect verses, hooks, bridges, and chords. Customize any block before applying.
                 </p>
               </div>
             </div>

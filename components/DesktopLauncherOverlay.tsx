@@ -43,7 +43,7 @@ import { fetchUserAnalytics, type UserKPIs } from '../services/analyticsService'
 import { listProjectsCloud } from '../services/fabulaProjects';
 import { getContinueWatching, type WatchEntry } from '../services/watchHistoryService';
 import DesktopAuthModal from './DesktopAuthModal';
-import { CANVAS_BRAND } from '../services/tela/telaBrand';
+import { CANVAS_BRAND, MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 export type ActivityHorizon = 'ALL' | 'PRODUCTIVITY' | 'PLAY';
 export type ProductivitySubTab = 'WORK' | 'PERSONAL';
@@ -243,8 +243,8 @@ export const DesktopLauncherOverlay: React.FC<DesktopLauncherOverlayProps> = ({
       const alb = userAlbums[0];
       return {
         title: alb.title || 'Untitled Master Session',
-        subtitle: `${alb.tracks?.length || 0} tracks recorded • Melos Audio Stage`,
-        badge: 'Melos Spatial Audio',
+        subtitle: `${alb.tracks?.length || 0} tracks recorded • ${MUSIC_ENGINE_BRAND} Audio Stage`,
+        badge: `${MUSIC_ENGINE_BRAND} Spatial Audio`,
         time: 'Active Project',
         targetView: 'MELOS',
         icon: Music2,
@@ -275,7 +275,7 @@ export const DesktopLauncherOverlay: React.FC<DesktopLauncherOverlayProps> = ({
     }
     return {
       title: 'Plajah Creative Suites',
-      subtitle: `Open Melos for spatial music, Fabula for cinema, Lorea for screenplays, or ${CANVAS_BRAND} for unified documents.`,
+      subtitle: `Open ${MUSIC_ENGINE_BRAND} for spatial music, Fabula for cinema, Lorea for screenplays, or ${CANVAS_BRAND} for unified documents.`,
       badge: 'Creative Studio Hub',
       time: 'Ready to Create',
       targetView: 'CREATOR_HUB',
@@ -756,7 +756,7 @@ export const DesktopLauncherOverlay: React.FC<DesktopLauncherOverlayProps> = ({
                         <Music2 size={20} className="mx-auto text-white/30 group-hover:text-[#FF8C00] transition-colors mb-1.5" />
                         <div className="text-xs font-bold text-white/70">No Audio Sessions Yet</div>
                         <p className="text-[11px] text-white/40 mt-0.5">
-                          Open Melos to record multitrack audio & spatial mix
+                          Open {MUSIC_ENGINE_BRAND} to record multitrack audio & spatial mix
                         </p>
                       </div>
                     )}

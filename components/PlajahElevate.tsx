@@ -29,7 +29,7 @@ import {
   savePageVisualConfig,
   updateHeroArtSlot,
 } from '../services/siteVisualEditorService';
-import { CANVAS_BRAND } from '../services/tela/telaBrand';
+import { CANVAS_BRAND, MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 export type ElevateLayoutVariant = 'A_BUSINESS_DIRECTORY' | 'B_LOREA_STAGE' | 'C_PORTAL_CONCIERGE';
 
@@ -904,7 +904,7 @@ const PlajahElevate: React.FC<PlajahElevateProps> = ({ onOpenOrg, onCreate, onNa
                   <input
                     value={newCardDraft.subtitle}
                     onChange={e => setNewCardDraft({ ...newCardDraft, subtitle: e.target.value })}
-                    placeholder="Interactive study & Melos score"
+                    placeholder={`Interactive study & ${MUSIC_ENGINE_BRAND} score`}
                     className="w-full rounded-xl bg-black/50 border border-white/15 px-3 py-2 text-xs text-white"
                   />
                 </div>

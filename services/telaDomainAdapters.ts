@@ -8,7 +8,7 @@ import {
 import { deleteEntry as deleteNotebookEntry, loadNotebook, putEntry, type SyncableEntry } from './notebookService';
 import { deleteEntry as deleteOraEntry, listEntries as listOraEntries, saveEntry as saveOraEntry } from './oraService';
 import { loadTelaDoc, saveTelaDoc } from './telaStore';
-import { CANVAS_BRAND } from './tela/telaBrand';
+import { CANVAS_BRAND, MUSIC_ENGINE_BRAND } from './tela/telaBrand';
 
 const id = (prefix: string) => `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 const validLyricKinds = new Set(BLOCK_KINDS.map(kind => kind.key));
@@ -56,7 +56,7 @@ export function melosSongsToTelaTracklist(productionId: string, songs: MelosSong
   const field = (domainField: string, name: string, type: TelaField['type'], options?: string[]): TelaField => ({ id: `melos_${domainField}`, name, type, options, domainField });
   return {
     id: existingId || id('dev'), type: 'BASE', name: 'Melos tracklist',
-    domainBinding: domain('MELOS', 'TRACKLIST', { productionId, field: 'songs', label: 'Melos · live tracklist' }),
+    domainBinding: domain('MELOS', 'TRACKLIST', { productionId, field: 'songs', label: `${MUSIC_ENGINE_BRAND} · live tracklist` }),
     fields: [
       field('title', 'Song', 'TEXT'),
       field('state', 'Stage', 'SELECT', ['SPARK', 'WRITING', 'DEMO', 'TRACKING', 'MIXING', 'FINISHED']),
@@ -127,7 +127,7 @@ export async function openMelosSongInTela(productionId: string, song: MelosSong,
   const notes = songNotesDevice(productionId, song, prior?.frames.flatMap(frame => frame.deviceIds).map(deviceId => prior?.devices[deviceId]).find(device => device?.type === 'NOTES')?.id);
   const now = Date.now();
   const doc: TelaDoc = {
-    id: docId, ownerId, title: `${song.title} · Melos writing`, createdAt: prior?.createdAt || now, updatedAt: now, bindings: prior?.bindings || [],
+    id: docId, ownerId, title: `${song.title} · ${MUSIC_ENGINE_BRAND} writing`, createdAt: prior?.createdAt || now, updatedAt: now, bindings: prior?.bindings || [],
     frames: [
       { id: prior?.frames[0]?.id || id('frame'), kind: 'PAPER', preset: 'LETTER', orientation: 'PORTRAIT', x: 0, y: 0, w: 816, h: 1056, deviceIds: [writer.id], label: `${song.title} · lyrics` },
       { id: prior?.frames[1]?.id || id('frame'), kind: 'BOARD', preset: 'FREE', x: 912, y: 0, w: 760, h: 560, deviceIds: [tracklist.id], label: 'Tracklist' },
@@ -141,7 +141,7 @@ export async function openMelosSongInTela(productionId: string, song: MelosSong,
 
 export async function openMelosTracklistInTela(productionId: string, songs: MelosSong[], ownerId: string) {
   const docId = melosDocId(productionId, 'tracklist'); const prior = await loadTelaDoc(docId); const base = melosSongsToTelaTracklist(productionId, songs, prior?.frames[0]?.deviceIds.map(deviceId => prior.devices[deviceId]).find(device => device?.type === 'BASE')?.id); const now = Date.now();
-  const doc: TelaDoc = { id: docId, ownerId, title: 'Melos tracklist', createdAt: prior?.createdAt || now, updatedAt: now, bindings: [], frames: [{ id: prior?.frames[0]?.id || id('frame'), kind: 'BOARD', preset: 'FREE', x: 0, y: 0, w: 980, h: 620, deviceIds: [base.id], label: 'Tracklist' }], devices: { [base.id]: base } };
+  const doc: TelaDoc = { id: docId, ownerId, title: `${MUSIC_ENGINE_BRAND} tracklist`, createdAt: prior?.createdAt || now, updatedAt: now, bindings: [], frames: [{ id: prior?.frames[0]?.id || id('frame'), kind: 'BOARD', preset: 'FREE', x: 0, y: 0, w: 980, h: 620, deviceIds: [base.id], label: 'Tracklist' }], devices: { [base.id]: base } };
   await saveTelaDoc(doc); window.dispatchEvent(new CustomEvent('plajah:openTela', { detail: { docId } })); return doc;
 }
 
@@ -173,7 +173,7 @@ export async function syncMelosSongToTelaDoc(productionId: string, song: MelosSo
     const doc: TelaDoc = {
       id: docId,
       ownerId,
-      title: `${song.title} · Melos writing`,
+      title: `${song.title} · ${MUSIC_ENGINE_BRAND} writing`,
       createdAt: prior?.createdAt || now,
       updatedAt: now,
       bindings: prior?.bindings || [],

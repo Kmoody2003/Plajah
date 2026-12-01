@@ -26,7 +26,7 @@ import {
 import { db } from './firebase';
 import { isOrgOwner, permissionsForMember } from './orgPermissions';
 import type { ChatRoom, Organization, OrgMembership, Ministry, MinistryRoom } from '../types';
-import { CANVAS_BRAND } from './tela/telaBrand';
+import { CANVAS_BRAND, MUSIC_ENGINE_BRAND } from './tela/telaBrand';
 
 export type OrgChannelKind = NonNullable<ChatRoom['orgChannelKind']>;
 
@@ -66,7 +66,7 @@ export const DEFAULT_DEPARTMENT_ROOMS: Record<string, Omit<MinistryRoom, 'id'>[]
   'music-worship-teams': [{ name: 'Vocalists & Worship Leaders', audience: 'DEPARTMENT', description: 'Lead assignments, harmonies & altar flow.' }, { name: 'Leaders', audience: 'LEADERS' }],
   'music-band':          [{ name: 'Rhythm, Keys & Horns', audience: 'DEPARTMENT', description: 'Charts, stems, click tracks & soundcheck.' }, { name: 'Leaders', audience: 'LEADERS' }],
   'music-choir':         [{ name: 'SATB Sectionals', audience: 'DEPARTMENT', description: 'Soprano, Alto, Tenor & Bass parts + robes/call times.' }, { name: 'Leaders', audience: 'LEADERS' }],
-  'music-collective':    [{ name: 'Songwriters & Producers', audience: 'DEPARTMENT', description: `Melos sessions, Chora lyric blocks & ${CANVAS_BRAND} songwriting.` }, { name: 'Leaders', audience: 'LEADERS' }],
+  'music-collective':    [{ name: 'Songwriters & Producers', audience: 'DEPARTMENT', description: `${MUSIC_ENGINE_BRAND} sessions, Chora lyric blocks & ${CANVAS_BRAND} songwriting.` }, { name: 'Leaders', audience: 'LEADERS' }],
   usher:                 [{ name: 'Sunday schedule', audience: 'DEPARTMENT', description: 'Who is on the door this week.' }, { name: 'Leaders', audience: 'LEADERS' }],
   youth:                 [{ name: 'Leaders & volunteers', audience: 'LEADERS', description: 'Adult leaders only.' }, { name: 'Events', audience: 'DEPARTMENT' }],
   women:                 [{ name: 'Events', audience: 'DEPARTMENT' }, { name: 'Leaders', audience: 'LEADERS' }],

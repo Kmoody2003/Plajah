@@ -2,6 +2,7 @@
 // Every one is renamable ("Youth" → "Next Gen"); the templateKey keeps the behavior stable.
 
 import type { Ministry, Organization, OrgType } from '../types';
+import { MUSIC_ENGINE_BRAND } from './tela/telaBrand';
 
 type Seed = Omit<Ministry, 'id'> & { templateKey: string };
 
@@ -13,7 +14,7 @@ const CHURCH_SEEDS: Seed[] = [
   { templateKey: 'music-worship-teams',  name: 'Worship Teams',                kind: 'MINISTRY',   iconEmoji: '🎤', allowFollowers: true, threadAudience: 'ORG', description: 'Music Sub-Department · Frontline praise vocalists, worship leaders & altar ministry.' },
   { templateKey: 'music-band',           name: 'Band',                         kind: 'MINISTRY',   iconEmoji: '🎸', allowFollowers: true, threadAudience: 'ORG', description: 'Music Sub-Department · Keys, organ, guitars, bass, drums, horns & strings.' },
   { templateKey: 'music-choir',          name: 'Choir',                        kind: 'MINISTRY',   iconEmoji: '🎶', allowFollowers: true, threadAudience: 'ORG', description: 'Music Sub-Department · Sanctuary SATB Choir, Gospel Mass Choir & section rehearsals.' },
-  { templateKey: 'music-collective',     name: 'Collective Music Department',  kind: 'DEPARTMENT', iconEmoji: '🎼', allowFollowers: true, threadAudience: 'ORG', description: 'Music Sub-Department · Songwriting collective, Melos studio production & original liturgy.' },
+  { templateKey: 'music-collective',     name: 'Collective Music Department',  kind: 'DEPARTMENT', iconEmoji: '🎼', allowFollowers: true, threadAudience: 'ORG', description: `Music Sub-Department · Songwriting collective, ${MUSIC_ENGINE_BRAND} studio production & original liturgy.` },
   { templateKey: 'usher',                name: 'Ushers & Hospitality',         kind: 'DEPARTMENT', iconEmoji: '🤝', threadAudience: 'ORG',        description: 'Welcome teams, greeters and ushers.' },
   { templateKey: 'youth',                name: 'Youth',                        kind: 'MINISTRY',   iconEmoji: '🔥', allowFollowers: true, threadAudience: 'ORG', description: 'Middle & high school ministry.' },
   { templateKey: 'women',                name: "Women's Ministry",             kind: 'MINISTRY',   iconEmoji: '🌸', allowFollowers: true, threadAudience: 'ORG', description: 'Fellowship, study and service for women.' },

@@ -31,7 +31,7 @@ import { useViewport } from '../../hooks/useViewport';
 import {
   ingestMelosAudioFile, isAudioFile, isVideoFile, isImageFile, cleanMediaTitle,
 } from './melosAudioImport';
-import { CANVAS_BRAND, ENGINE_CREDIT } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND, ENGINE_CREDIT, MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 const SWATCHES = ['#4A3D5C', '#7A4A2E', '#2F4547', '#5E5544', '#6B0099', '#D40055', '#E9A85C', '#00DAF3'];
 const STICKY_COLORS = ['#FEF08A', '#FDE68A', '#A7F3D0', '#BFDBFE', '#DDD6FE', '#FBCFE8'];
@@ -338,7 +338,7 @@ const BoardRoom: React.FC = () => {
       state: p.url ? 'DEMO' : 'SPARK',
       grooveId: groove.id,
       durationSec: p.durationSec || 180,
-      notes: p.note || p.text || 'Promoted from the Melos Work Board',
+      notes: p.note || p.text || `Promoted from the ${MUSIC_ENGINE_BRAND} Work Board`,
       trackRef: p.url
         ? {
             title,

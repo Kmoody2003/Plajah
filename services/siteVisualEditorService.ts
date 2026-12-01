@@ -4,7 +4,7 @@ import { AppView } from '../types';
 import { COUNCIL_LIST } from './council/councilDirectors';
 import { WORSHIP_COUNCIL_BUILDS } from './ambo/worshipVisualizers/councilBuilds';
 import { COMPOSER_PERSONAS } from './living/composer/composerCouncil';
-import { CANVAS_BRAND } from './tela/telaBrand';
+import { CANVAS_BRAND, MUSIC_ENGINE_BRAND } from './tela/telaBrand';
 
 export type PlajahGradientPreset =
   | 'warm'
@@ -412,7 +412,7 @@ export function createPrewiredSection(
             id: `${id}_c1`,
             badge: 'LIVING BOOK · LOREA',
             title: 'Psalms of Ascent: Illuminated Edition',
-            body: 'Interactive annotated scripture with Melos Composer Council gentle accompaniment.',
+            body: `Interactive annotated scripture with Melos Composer Council gentle accompaniment.`,
             imageUrl: PRESET_HERO_PLATES[6].url,
             accentColor: '#D0BCFF',
             linkedTool: 'LIVING_BOOK',
@@ -445,7 +445,7 @@ export function createPrewiredSection(
         eyebrow: 'LOREA LIVING BOOK · INTERACTIVE EDITION',
         title: 'Author & Publish Living Books Directly Into Your Sanctuary',
         subtitle:
-          'Every page carries adaptive Melos scores, margin study fellowships, and tactile page-turn physics governed by the Composer Council.',
+          `Every page carries adaptive ${MUSIC_ENGINE_BRAND} scores, margin study fellowships, and tactile page-turn physics governed by the Composer Council.`,
         handwrittenCallout: 'scored by the Children’s-Song & Film Scorer seats',
         ctaPrimaryLabel: 'Launch Book Authoring Studio',
         ctaPrimaryTarget: AppView.BOOKS,

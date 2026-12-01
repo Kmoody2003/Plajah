@@ -12,6 +12,7 @@ import { set as idbSet, get as idbGet } from 'idb-keyval';
 import { putBytes as mediaPutBytes } from '../../fabula/mediaStore';
 import { renderGroove } from './render';
 import type { GrooveDoc } from './grooveDoc';
+import { MUSIC_ENGINE_BRAND } from '../../tela/telaBrand';
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
 
@@ -34,7 +35,7 @@ export async function sendGrooveToFabula(doc: GrooveDoc, buffers: [string, Audio
   };
   const clip = { id: uid(), trackId: 'a2', start: 0, duration: dur, kind: 'media', assetId, label: name, srcIn: 0 };
   const prod = {
-    id: prodId, title: name, type: 'film', description: 'From Melos Beats',
+    id: prodId, title: name, type: 'film', description: `From ${MUSIC_ENGINE_BRAND} Beats`,
     themes: '', world: '', cast: [], mediaPool: [asset],
     defaults: { style: '', aspect: '16:9', service: 'kling', stillTarget: 'mj_magnific', format: { preset: 'hd1080', label: 'HD 1080p', w: 1920, h: 1080, fps: 30, drop: false } },
     acts: [1, 2, 3].map((n) => ({ id: uid(), number: n, title: `ACT ${['I', 'II', 'III'][n - 1]}`, scenes: [] })),

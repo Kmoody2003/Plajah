@@ -1,4 +1,4 @@
-import { ENGINE_BRAND } from '../tela/telaBrand';
+import { ENGINE_BRAND, MUSIC_ENGINE_BRAND } from '../tela/telaBrand';
 // services/tutorial/tutorialRegistry.ts
 // Platform Self-Building Tutorial Engine — Feature Specifications & Markup Registry
 
@@ -91,8 +91,8 @@ export const TUTORIAL_REGISTRY: Record<string, FeatureTutorial> = {
 
   'melos-synth-sampler': {
     featureId: 'melos-synth-sampler',
-    featureName: 'Melos Pro Sound Studio: ONDA & KERA',
-    moduleName: 'Melos DAW',
+    featureName: `${MUSIC_ENGINE_BRAND} Pro Sound Studio: ONDA & KERA`,
+    moduleName: `${MUSIC_ENGINE_BRAND} DAW`,
     category: 'Audio DAW',
     estimatedTime: '3 min',
     summary: 'Design rich wavetable sounds with ONDA, load multisampled soundfonts with KERA, and sculpt master bus audio with Spectra EQ.',
@@ -101,7 +101,7 @@ export const TUTORIAL_REGISTRY: Record<string, FeatureTutorial> = {
         stepNumber: 1,
         id: 'step-1-add-instrument',
         title: 'Add an ONDA Wavetable Synth',
-        instruction: 'Click "+ Add Instrument" in the Melos timeline. Choose ONDA to instantiate the Rust/WASM wavetable synthesizer on a dedicated track.',
+        instruction: `Click "+ Add Instrument" in the ${MUSIC_ENGINE_BRAND} timeline. Choose ONDA to instantiate the Rust/WASM wavetable synthesizer on a dedicated track.`,
         targetSelector: '#melos-add-track-btn',
         actionType: 'click',
         badges: ['WASM DSP', 'Low Latency'],
@@ -126,7 +126,7 @@ export const TUTORIAL_REGISTRY: Record<string, FeatureTutorial> = {
         stepNumber: 3,
         id: 'step-3-send-fabula',
         title: 'Export Directly to Fabula Video NLE',
-        instruction: 'Once your groove is complete, click "→ Fabula". Melos renders a sample-cleared stem pass directly into your active Fabula video timeline.',
+        instruction: `Once your groove is complete, click "→ Fabula". ${MUSIC_ENGINE_BRAND} renders a sample-cleared stem pass directly into your active Fabula video timeline.`,
         targetSelector: '#melos-to-fabula-btn',
         actionType: 'click',
         badges: ['Instant Interop', 'Stems Synced'],

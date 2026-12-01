@@ -3,11 +3,11 @@
 // without signing into a specific studio. Not part of the shipped app shell.
 import React, { useState } from 'react';
 import { UniversalLibraryPanel } from './UniversalLibraryPanel';
-import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
+import { CANVAS_BRAND, MUSIC_ENGINE_BRAND } from '../../../services/tela/telaBrand';
 
 const APPS = [
   { id: 'fabula', name: 'Fabula', accent: '#D40055' },
-  { id: 'melos', name: 'Melos', accent: '#FF8C00' },
+  { id: 'melos', name: MUSIC_ENGINE_BRAND, accent: '#FF8C00' },
   { id: 'tela', name: CANVAS_BRAND, accent: '#8B5CFF' },
   { id: 'pixels', name: 'Pixels', accent: '#00DAF3' },
 ];

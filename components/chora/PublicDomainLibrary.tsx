@@ -31,6 +31,7 @@ import {
 } from '../../data/classicBookSoundtracks';
 import { useGlobalPlayer } from '../../contexts/GlobalPlayerContext';
 import type { Track, Album } from '../../types';
+import { MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 const ACCENT = '#E0A458';
 const BOOK_SOUNDTRACK_SHELF_ID = 'classic-book-soundtracks';
@@ -309,7 +310,7 @@ function buildClassicBookPdItems(): PDItem[] {
       rights: {
         basis: 'ITEM_LICENCE',
         label: 'Chora Original Literary Score · 6 Movements',
-        detail: `Composed & seeded in Melos Studio for ${album.bookTitle} (${album.author}).`,
+        detail: `Composed & seeded in ${MUSIC_ENGINE_BRAND} Studio for ${album.bookTitle} (${album.author}).`,
       },
       tracks: album.tracks.map(tr => ({
         id: `chora_book_${album.bookThemeId}_${tr.trackNumber}`,

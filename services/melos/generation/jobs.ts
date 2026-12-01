@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { musicEngineAccess, type MusicEngineId } from '../../musicEnginePolicy';
 import { runGeneration, runtimeConfigured, type AdapterResult, type EngineConfigs } from './adapters';
 import { validateGenerationRequest, type GenerationJob, type GenerationRequest } from './types';
+import { MUSIC_ENGINE_BRAND } from '../../tela/telaBrand';
 
 export class GenerationError extends Error { constructor(public status: number, message: string) { super(message); } }
 interface StoredJob extends GenerationJob { owner: string; controller: AbortController; audio?: Buffer }
@@ -69,7 +70,7 @@ export class MusicGenerationJobs {
     if (job.status === 'running') {
       job.status = 'cancelled';
       const ace = job.engine === 'ace-step' || job.engine === 'ace-step-2.5';
-      job.message = ace ? 'Cancelled in Melos. ACE-Step may finish its submitted task in the background.' : 'Generation cancelled';
+      job.message = ace ? `Cancelled in ${MUSIC_ENGINE_BRAND}. ACE-Step may finish its submitted task in the background.` : 'Generation cancelled';
       // ACE's API has no documented cancellation. Keep its GPU slot occupied until it finishes.
       if (!ace) job.controller.abort();
     }

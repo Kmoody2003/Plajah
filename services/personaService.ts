@@ -15,7 +15,7 @@ import {
   FlaskConical, Sparkles, BookOpen, ShieldCheck, Users,
   Heart, Flame, Compass, Film, FileText, Settings, Radio
 } from 'lucide-react';
-import { CANVAS_BRAND } from './tela/telaBrand';
+import { CANVAS_BRAND, MUSIC_ENGINE_BRAND } from './tela/telaBrand';
 
 export type PersonaKey = 'personal' | 'business' | 'academic' | 'elevate' | 'creative';
 
@@ -135,7 +135,7 @@ export const DEFAULT_PERSONAS: Record<PersonaKey, PersonaConfig> = {
     notificationCount: 3,
     tabs: [
       { id: 'CREATOR_HUB', label: 'Studios', icon: Sparkles },
-      { id: 'MUSIC', label: 'Melos', icon: Music2 },
+      { id: 'MUSIC', label: MUSIC_ENGINE_BRAND, icon: Music2 },
       { id: 'FABULA', label: 'Fabula', icon: Film },
       { id: 'TELA', label: CANVAS_BRAND, icon: FileText },
       { id: 'FEED', label: 'Network', icon: Users },

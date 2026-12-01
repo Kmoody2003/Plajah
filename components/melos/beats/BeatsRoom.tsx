@@ -85,6 +85,7 @@ import {
   seedAdminClassicBookProjects,
   getMasterBookScore,
 } from '../../../data/classicBookSoundtracks';
+import { MUSIC_ENGINE_BRAND } from '../../../services/tela/telaBrand';
 
 export interface BeatsLaunchPayload {
   grooveId?: string;
@@ -310,7 +311,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
     }));
     const end = Math.max(4, ...tracks.flatMap((t) => t.clips.map((c) => c.startBeats + c.lengthBeats)));
     const { meter } = songTime(doc);
-    const xml = exportMusicXml(parts, { title: doc.name || 'Melos', bpm: doc.bpm, meter, key: docKey(doc), lengthBeats: end });
+    const xml = exportMusicXml(parts, { title: doc.name || MUSIC_ENGINE_BRAND, bpm: doc.bpm, meter, key: docKey(doc), lengthBeats: end });
     downloadMusicXml(xml, doc.name || 'Melos');
     flash(`Score exported — ${parts.length} part${parts.length > 1 ? 's' : ''}`);
   }, [doc, flash]);
@@ -351,7 +352,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   const handleOpenMelosFile = useCallback(async (file: File) => {
     const opened = await importGrooveFile(file);
     if (opened) { replace(opened); setShowGrooves(false); flash(`Opened ${opened.name}`); }
-    else flash('That file could not be read as a Melos groove');
+    else flash(`That file could not be read as a ${MUSIC_ENGINE_BRAND} groove`);
   }, [replace, flash]);
   const handleSaveCopy = useCallback(() => {
     // Fork the current groove into a NEW one (fresh id) so the original is untouched; the autosave
@@ -1033,11 +1034,11 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
         { id: 'save', label: 'Save now', onSelect: () => { void saveNow(); } },
         { id: 'copy', label: 'Save a copy', onSelect: handleSaveCopy },
         'sep',
-        { id: 'open-melos', label: 'Open Melos Project…', hint: '.melos', onSelect: () => melosFileRef.current?.click() },
-        { id: 'save-melos', label: 'Save Melos Project', hint: '.melos + audio', onSelect: () => { void exportGrooveFile(doc); } },
+        { id: 'open-melos', label: `Open ${MUSIC_ENGINE_BRAND} Project…`, hint: '.melos', onSelect: () => melosFileRef.current?.click() },
+        { id: 'save-melos', label: `Save ${MUSIC_ENGINE_BRAND} Project`, hint: '.melos + audio', onSelect: () => { void exportGrooveFile(doc); } },
         'sep',
-        { id: 'import-song', label: 'Import Melos Song…', hint: '.dawproject', onSelect: () => dawFileRef.current?.click() },
-        { id: 'export-song', label: 'Export Melos Song', hint: '.dawproject', disabled: !!busy, onSelect: () => { void handleExportDawproject(); } },
+        { id: 'import-song', label: `Import ${MUSIC_ENGINE_BRAND} Song…`, hint: '.dawproject', onSelect: () => dawFileRef.current?.click() },
+        { id: 'export-song', label: `Export ${MUSIC_ENGINE_BRAND} Song`, hint: '.dawproject', disabled: !!busy, onSelect: () => { void handleExportDawproject(); } },
         { id: 'export-midi', label: 'Export MIDI', hint: '.mid', onSelect: () => downloadMidi(exportProjectMidi(doc), doc.name || 'Melos') },
         { id: 'import-xml', label: 'Import score…', hint: 'MusicXML / .mxl', onSelect: () => musicXmlRef.current?.click() },
         { id: 'export-xml', label: 'Export score', hint: 'MusicXML', onSelect: handleExportMusicXml },
@@ -1346,7 +1347,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
                         Chora DAW Showcase & Film Score Templates
                       </div>
                       <div className="text-[9px] text-white/45">
-                        ACE-Step 2.5 + YuE2 Orchestral Stems + 5 Melos MPE Synths (2:15–5:30 Min)
+                        ACE-Step 2.5 + YuE2 Orchestral Stems + 5 {MUSIC_ENGINE_BRAND} MPE Synths (2:15–5:30 Min)
                       </div>
                     </div>
                     <div className="flex gap-1 bg-white/[0.06] p-0.5 rounded-lg border border-white/10 shrink-0">

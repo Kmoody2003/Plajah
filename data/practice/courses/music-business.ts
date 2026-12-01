@@ -1,5 +1,6 @@
 import type { CourseModule } from '../courseModule';
 import type { Question } from '../types';
+import { MUSIC_ENGINE_BRAND } from '../../../services/tela/telaBrand';
 
 // mcq helper: pass the CORRECT choice first; choices are rotated (cyclic order kept) so the correct
 // answer lands on a spread-out index.
@@ -377,7 +378,7 @@ Keep copies of everything for as long as your accountant advises.`,
           {
             id: L19,
             title: 'Plajah Tools for the Music Business',
-            blurb: 'How Chora distribution, the licensing store, Melos and Artist Manager map to what you have learned.',
+            blurb: `How Chora distribution, the licensing store, ${MUSIC_ENGINE_BRAND} and Artist Manager map to what you have learned.`,
             minutes: 9,
             body: `This closing lesson connects the course to the tools on Plajah. As always, this is education, not legal or financial advice, and you should read Plajah's current terms and each tool's own screens for exact features, fees and payout rules, which can change.
 
@@ -385,11 +386,11 @@ Chora and the distribution hub are where you publish and sell your own music. Pl
 
 The music licensing store is a sync-style marketplace where filmmakers can license tracks for a project, or request a license and receive a price from the owner. It illustrates the master and sync clearance covered earlier: you can only offer what you control, so be certain of your chain of title and your co-writers' agreement.
 
-Melos is the place to create and produce music. Keep session files, stems, credits and split sheets organized as you go, because accurate credits feed registration.
+${MUSIC_ENGINE_BRAND} is the place to create and produce music. Keep session files, stems, credits and split sheets organized as you go, because accurate credits feed registration.
 
 Artist Manager is the business hub for contracts, invoices, payroll, tasks, vendors and venues. Use it to track commissions, show settlements and merch costs like the examples in this course.
 
-Worked example: you finish a track in Melos, sign a 60/40 split sheet, set a direct-sale price, enter the collaborator payout in Artist Manager, and register the work and recording with the proper collectors. Each step answers a lesson from this course.`,
+Worked example: you finish a track in ${MUSIC_ENGINE_BRAND}, sign a 60/40 split sheet, set a direct-sale price, enter the collaborator payout in Artist Manager, and register the work and recording with the proper collectors. Each step answers a lesson from this course.`,
           },
         ],
       },

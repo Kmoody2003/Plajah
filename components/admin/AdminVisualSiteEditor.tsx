@@ -37,7 +37,7 @@ import {
 import { uploadLandingBgAsset } from '../../services/backendService';
 import { COUNCIL_LIST } from '../../services/council/councilDirectors';
 import { WORSHIP_COUNCIL_BUILDS } from '../../services/ambo/worshipVisualizers/councilBuilds';
-import { CANVAS_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND, MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 interface AdminVisualSiteEditorProps {
   currentView: AppView | string;
@@ -1175,7 +1175,7 @@ export const AdminVisualSiteEditor: React.FC<AdminVisualSiteEditorProps> = ({
                     {
                       type: 'LIVING_BOOK_SPOTLIGHT' as PlajahSectionTemplateType,
                       title: 'Living Book & Scripture Spotlight',
-                      desc: 'Pre-wired with the Melos Composer Council and Graphic Novel 5-Rule Safe-Zone guard.',
+                      desc: `Pre-wired with the Melos Composer Council and Graphic Novel 5-Rule Safe-Zone guard.`,
                       badge: 'Lorea Studio',
                     },
                     {
@@ -1362,7 +1362,7 @@ export const AdminVisualSiteEditor: React.FC<AdminVisualSiteEditorProps> = ({
                   {[
                     {
                       title: 'Lorea · Living Book Authoring Studio',
-                      desc: 'Author interactive books with Melos adaptive scores, narration ducking, and Comic 5-Rule Safe-Zone panels.',
+                      desc: `Author interactive books with ${MUSIC_ENGINE_BRAND} adaptive scores, narration ducking, and Comic 5-Rule Safe-Zone panels.`,
                       badge: 'Living Books',
                       color: '#D0BCFF',
                       action: () => {

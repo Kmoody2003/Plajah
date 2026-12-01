@@ -38,7 +38,7 @@ import { isDemoMode, setDemoMode, subscribeDemoMode } from '../services/demoMode
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore — untyped JS module
 import { listProjectsCloud } from '../services/fabulaProjects';
-import { CANVAS_BRAND, CANVAS_TAGLINE } from '../services/tela/telaBrand';
+import { CANVAS_BRAND, CANVAS_TAGLINE, MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 export interface CreatorHubProps {
   user: any | null;
@@ -212,7 +212,7 @@ interface StudioDef {
   large?: boolean;         // Melos is the big tile
 }
 const STUDIOS: StudioDef[] = [
-  { key: 'Chora Studio',  tagline: 'Music & productions · Powered by Melos',      icon: Music2,         navId: 'MELOS',
+  { key: 'Chora Studio',  tagline: `Music & productions · Powered by ${MUSIC_ENGINE_BRAND}`,      icon: Music2,         navId: 'MELOS',
     kinds: ['MUSIC'],           grad: 'linear-gradient(135deg,#6B0099,#D40055)', glow: '212,0,85',  large: true },
   { key: 'Fabula', tagline: '5-Phase Studio OS & Film NLE',   icon: Film,           navId: 'FABULA',
     kinds: ['FILM'],            grad: 'linear-gradient(135deg,#0066FF,#00DAF3)', glow: '0,218,243' },

@@ -13,6 +13,7 @@ import {
 import { MidiActivityLight } from './MidiActivityLight';
 import { deviceLabel, deviceCapabilities } from '../../../../services/melos/midiMap';
 import { beginLearn, cancelLearn, isLearning, getBindings, clearBinding, clearAllBindings, subscribeLearn, type LearnTarget } from '../../../../services/melos/midiLearn';
+import { MUSIC_ENGINE_BRAND } from '../../../../services/tela/telaBrand';
 
 const CYAN = '#00DAF3';
 
@@ -114,7 +115,7 @@ export const MidiLearnPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
               </button>
             </div>
             {outs.length === 0
-              ? <p className="text-[11px] text-white/40">No outputs. Connect a synth or a virtual port and Melos plays it too.</p>
+              ? <p className="text-[11px] text-white/40">No outputs. Connect a synth or a virtual port and {MUSIC_ENGINE_BRAND} plays it too.</p>
               : (
                 <div className="space-y-1.5">
                   {outs.map((name, i) => (

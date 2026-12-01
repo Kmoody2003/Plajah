@@ -17,6 +17,7 @@ import {
   buildClassicBookTelaFlourishBundle,
   type OmniFlourishRecipe,
 } from '../services/tela/classicBookTelaFlourishes';
+import { MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 export interface ClassicPageTheme {
   id: string;
@@ -1682,7 +1683,7 @@ export const ClassicThemeViewerDrawer: React.FC<ClassicThemeViewerDrawerProps> =
                     <Volume2 size={11} />
                     <span>
                       {scoreMode === 'full-film-score'
-                        ? 'ACE-Step 2.5 Symphonic Stems + 5 Melos MPE Synths'
+                        ? `ACE-Step 2.5 Symphonic Stems + 5 ${MUSIC_ENGINE_BRAND} MPE Synths`
                         : 'Light Reading Chamber Cue (30s Loop)'}
                     </span>
                   </div>

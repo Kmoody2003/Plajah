@@ -12,6 +12,7 @@ import type { Curriculum } from './schoolChassis';
 import { ROSTER, LAW_ACCENT, INTL_ACCENT, MED_ACCENT, type LadderStage } from '../data/lawMedicineRoster';
 import type { ContentStatus } from './contentStatus';
 import { LAW_NOTICE, MEDICINE_NOTICE, MACHINES_NOTICE } from '../data/practice/courseKit';
+import { MUSIC_ENGINE_BRAND } from './tela/telaBrand';
 
 export type CourseKind = 'curriculum' | 'math' | 'context' | 'link';
 export interface Course {
@@ -352,7 +353,7 @@ export const THREADS: Thread[] = [
     { label: 'Music History', why: 'How recorded sound and the music business began.', courseId: 'chora-history' },
     { label: 'Small Business math', why: 'Tempo, ratios and break-even for a band.', courseId: 'ctx-g68' },
     { label: 'School of Money', why: 'Earning, saving and credit for a working musician.', courseId: 'money-school' },
-    { label: 'Make a track in Melos', why: 'Put it into practice.', view: 'MELOS' } ] },
+    { label: `Make a track in ${MUSIC_ENGINE_BRAND}`, why: 'Put it into practice.', view: 'MELOS' } ] },
   { id: 'make-a-film', title: 'Make a film', emoji: '🎬', accent: '#e23b6d', blurb: 'Story, craft, budget and an audience.', steps: [
     { label: 'Film School', why: 'Write, shoot and edit with the craft behind it.', courseId: 'film-school' },
     { label: 'Venture Math', why: 'Budgets, aspect ratios and margins for a production.', courseId: 'ctx-g912' },

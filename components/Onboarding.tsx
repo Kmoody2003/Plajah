@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import type { UserProfile } from '../types';
 import OnboardingFollowStep from './discovery/OnboardingFollowStep';
-import { CANVAS_BRAND, CANVAS_TAGLINE } from '../services/tela/telaBrand';
+import { CANVAS_BRAND, CANVAS_TAGLINE, MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 interface OnboardingProps {
   /** Called when the user finishes (or skips) — pass the AppView id of their chosen home. */
@@ -27,7 +27,7 @@ type Pick = { key: string; label: string; desc: string; icon: React.ComponentTyp
 
 const PICKS: Pick[] = [
   { key: 'everything', label: 'Everything', desc: 'All of Plajah, full blast — every home, every studio.', icon: LayoutGrid, color: '#FF8C00', home: 'DASHBOARD', badge: 'Recommended' },
-  { key: 'music', label: 'Music', desc: 'Open on Chora, with Melos ready to make.', icon: Music2, color: '#8B5CF6', home: 'MUSIC' },
+  { key: 'music', label: 'Music', desc: `Open on Chora, with ${MUSIC_ENGINE_BRAND} ready to make.`, icon: Music2, color: '#8B5CF6', home: 'MUSIC' },
   { key: 'film', label: 'Film & Video', desc: 'Cinema, Reello and the Fabula editor.', icon: Clapperboard, color: '#D40055', home: 'MOVIES_TV' },
   { key: 'books', label: 'Books & Writing', desc: `Read in Lorea, write in ${CANVAS_BRAND}.`, icon: BookOpen, color: '#FF9E2C', home: 'BOOKS' },
   { key: 'learn', label: 'Learning', desc: 'Academia — classrooms, courses, your record.', icon: GraduationCap, color: '#3FB98E', home: 'CLASSROOMS' },
@@ -40,7 +40,7 @@ type Row = { medium: string; apps: App[] };
 const ROWS: Row[] = [
   { medium: 'Music', apps: [
     { name: 'Chora', kind: 'Home', desc: 'Stream, release & build your music world.', icon: Music2, color: '#8B5CF6' },
-    { name: 'Melos', kind: 'Studio', desc: 'The full production room — beats, instruments, mixing.', icon: SlidersHorizontal, color: '#00DAF3' },
+    { name: MUSIC_ENGINE_BRAND, kind: 'Studio', desc: 'The full production room — beats, instruments, mixing.', icon: SlidersHorizontal, color: '#00DAF3' },
   ] },
   { medium: 'Film · Video', apps: [
     { name: 'Cinema', kind: 'Home', desc: 'Cinema-grade movies & series.', icon: Film, color: '#D40055' },
