@@ -23,6 +23,10 @@
  *    - Expression: Cat-dome head, slanted black brow wedges, focused gaze, dark purple slit-pupil eyes.
  *    - Motion: "The Harmonic Strut" on 2s with music book bob and frill spring resonance.
  *
+ * 3. 🎨 TUTTO — PLACEHOLDER RIG. The procedural drawing below is a first attempt that does NOT match
+ *    the approved design. The approved look is the vinyl-toy concept art in docs/mascots/tutto-concepts/
+ *    (concept 4 is the base for the turnaround). Redraw before exposing Tutto in any picker.
+ *
  * 3. 🎨 TUTTO — The Canvas & Creation Mascot
  *    - Domain: Tutto / the creative canvas ("One canvas, every shape.") / Design / Writing / Making —
  *      the artist who also runs the meeting: creative, warm and business-sharp.
