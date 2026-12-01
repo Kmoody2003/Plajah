@@ -2776,6 +2776,13 @@ let cityCoreReady = false;
 let resolveCityCore: (() => void) | null = null;
 const cityCorePromise = new Promise<void>((res) => { resolveCityCore = res; });
 let cityFullyBuilt = false;
+// Load focus: the start line of the circuit in focus on the map screen (focusCircuitLoad). buildCity loads the building groups nearest it first and draws them as soon
+// as they are in, so the grid is built before START; cityNearReady says every group within CITY_NEAR_R of the focus is placed and drawable.
+const CITY_NEAR_R = 650;
+let cityFocus: { x: number; z: number; id: string } | null = null;
+let cityFocusVersion = 0;
+let cityNearReady = false;
+let cityFocusChanged: (() => void) | null = null;          // set by buildCity while it is loading
 const cityGroup = new THREE.Group();
 cityGroup.name = 'city';
 scene.add(cityGroup);
@@ -3416,9 +3423,8 @@ async function buildCity(): Promise<void> {
     if (bestD < 2700) return 1;
     return 2;
   };
-  const allEntries = [...groups.entries()].map(([key, items]) => ({ key, items, pri: groupPri(key, items) }));
-  const wave0 = allEntries.filter((e) => e.pri === 0);
-  const wave12 = allEntries.filter((e) => e.pri > 0).sort((a, b) => a.pri - b.pri);
+  const allEntries = [...groups.entries()].map(([key, items]) => ({ key, items, pri: groupPri(key, items), xz: items.map((it) => [it.bx ?? it.x, it.bz ?? it.z] as [number, number]) }));
+  type CityEntry = (typeof allEntries)[number];
 
   let done = 0;
   const loadGroupInto = async (entry: { key: string; items: CityItem[] }, outParts: CityPart[]): Promise<void> => {
@@ -3589,19 +3595,106 @@ async function buildCity(): Promise<void> {
     catch (e) { groupFails++; if (groupFails <= 5) console.warn('city group skipped', entry.key, e); }
   };
   const wave0T0 = performance.now();
-  const wave0Parts: CityPart[] = [];
   const wave0Conc = mobileProfile.isMobile ? mobileProfile.cpu.assetFetchConcurrency : (DEFER_CITY_TEX ? 10 : 6);
-  await runWithConcurrency(wave0, wave0Conc, (entry) => loadGroupSafe(entry, wave0Parts));
-  try {
-    if (CITY_BATCH && cityBatches && wave0Parts.length) {
-      await cityBatches.appendPartsSliced(wave0Parts, mobileProfile.isMobile ? mobileProfile.cpu.bootSliceMs : 8);
-    } else if (CITY_CELLS && cityCellBatches && wave0Parts.length) {
-      const cellSz = mobileProfile.isMobile ? mobileProfile.memory.cityCellSizeM : 520;
-      const cellMaxV = mobileProfile.isMobile ? mobileProfile.memory.cityCellMaxVerts : 140000;
-      const bootSlice = mobileProfile.isMobile ? mobileProfile.cpu.bootSliceMs : 36;
-      await cityCellBatches.appendPartsSliced(wave0Parts, cellSz, cellMaxV, driving ? mobileProfile.cpu.liveSliceMs : bootSlice);
+  const wave1Conc = (USE_WEBGPU && perfTier !== 'high') ? 2 : (driving ? 4 : 6);
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+  // One queue for every building group, picked nearest-first: the groups within CITY_NEAR_R of the focused circuit's start line (cityFocus), then the rest of the
+  // downtown core (wave 0), then the outer city (waves 1-2). Batched parts are drawn in a few flushes (the start line's groups, the core, the rest) instead of all
+  // at once at the end of the core, which held every building back until the whole core was in: the grid stood empty until the player was well into the lap.
+  if (!cityFocus) {
+    const s = circuitStartXZ('ironport_grand_circuit');
+    if (s) { cityFocus = { x: s.p[0], z: s.p[1], id: 'ironport_grand_circuit' }; cityFocusVersion++; }
+  }
+  const queue = allEntries.slice();
+  const inFlight = new Set<CityEntry>();
+  let pending: { parts: CityPart[]; entries: CityEntry[] } = { parts: [], entries: [] };
+  const unflushed = new Set<CityEntry>();
+  let flushChain: Promise<void> = Promise.resolve();
+  const flushParts = (): Promise<void> => {
+    const batch = pending;
+    pending = { parts: [], entries: [] };
+    if (!batch.parts.length) { for (const e of batch.entries) unflushed.delete(e); return flushChain; }
+    flushChain = flushChain.then(async () => {
+      try {
+        if (CITY_BATCH && cityBatches) {
+          await cityBatches.appendPartsSliced(batch.parts, driving ? mobileProfile.cpu.liveSliceMs : (mobileProfile.isMobile ? mobileProfile.cpu.bootSliceMs : 8));
+        } else if (CITY_CELLS && cityCellBatches) {
+          const cellSz = mobileProfile.isMobile ? mobileProfile.memory.cityCellSizeM : 520;
+          const cellMaxV = mobileProfile.isMobile ? mobileProfile.memory.cityCellMaxVerts : 140000;
+          const bootSlice = mobileProfile.isMobile ? mobileProfile.cpu.bootSliceMs : 36;
+          await cityCellBatches.appendPartsSliced(batch.parts, cellSz, cellMaxV, driving ? mobileProfile.cpu.liveSliceMs : bootSlice);
+        }
+      } catch (e) { console.error('city batching failed', e); }
+      for (const e of batch.entries) unflushed.delete(e);
+    });
+    return flushChain;
+  };
+  // distance from the focus to a group's nearest building, cached per focus
+  let distVer = -1;
+  const distCache = new Map<CityEntry, number>();
+  const focusD = (e: CityEntry): number => {
+    if (distVer !== cityFocusVersion) { distCache.clear(); distVer = cityFocusVersion; }
+    let d = distCache.get(e);
+    if (d === undefined) {
+      const f = cityFocus;
+      let b = Infinity;
+      if (f) for (const [x, z] of e.xz) { const q = (x - f.x) * (x - f.x) + (z - f.z) * (z - f.z); if (q < b) b = q; }
+      d = Math.sqrt(b);
+      distCache.set(e, d);
     }
-  } catch (e) { console.error('city Wave 0 batching failed', e); }
+    return d;
+  };
+  const isNear = (e: CityEntry): boolean => focusD(e) < CITY_NEAR_R;
+  const nearLeft = (): boolean => queue.some(isNear) || [...inFlight].some(isNear);
+  const coreLeft = (): boolean => queue.some((e) => e.pri === 0) || [...inFlight].some((e) => e.pri === 0);
+  const checkNear = async (): Promise<void> => {
+    if (cityNearReady || !cityFocus || nearLeft()) return;
+    const v = cityFocusVersion;
+    if ([...unflushed].some(isNear)) await flushParts();
+    if (v === cityFocusVersion && !nearLeft() && !cityNearReady) {
+      cityNearReady = true;
+      console.log('city: start line of', cityFocus.id, 'ready in', Math.round(performance.now() - wave0T0), 'ms');
+    }
+  };
+  cityFocusChanged = () => { void checkNear(); };
+  const pickNext = (): CityEntry | undefined => {
+    let best: CityEntry | undefined, bk = Infinity;
+    for (const e of queue) {
+      const d = focusD(e);
+      const k = d < CITY_NEAR_R ? d : (e.pri + 1) * 1e6 + Math.min(d, 9e5);
+      if (k < bk) { bk = k; best = e; }
+    }
+    return best;
+  };
+  // the outer city waits while a race is on (mid/low WebGPU): its GLTF loads and pipeline compiles stuttered the lap. Groups near the focused start line never wait.
+  const outerHeld = (): boolean => USE_WEBGPU && perfTier !== 'high' && !!driving && (driving.lock > 0 || driving.circuitId !== 'free' || Math.hypot(driving.pos.x - DT_X, driving.pos.z - DT_Z) > 1650);
+  let coreDone: Promise<void> | null = null;
+  const worker = async (wi: number): Promise<void> => {
+    let paced = false;
+    for (;;) {
+      const e = pickNext();
+      if (!e) return;
+      const outer = e.pri > 0 && !isNear(e);
+      if (outer && wi >= wave1Conc) return;                                      // the outer waves run on fewer slots
+      if (outer && outerHeld()) { await sleep(400); continue; }
+      if (outer && USE_WEBGPU && perfTier !== 'high' && driving && !paced) { paced = true; await sleep(180); continue; }
+      paced = false;
+      const qi = queue.indexOf(e);
+      if (qi < 0) continue;
+      queue.splice(qi, 1);
+      inFlight.add(e);
+      const out: CityPart[] = [];
+      await loadGroupSafe(e, out);
+      pending.parts.push(...out);
+      pending.entries.push(e);
+      unflushed.add(e);
+      inFlight.delete(e);
+      await checkNear();
+      if (!coreDone && !coreLeft()) coreDone = onCore();
+    }
+  };
+  const onCore = async (): Promise<void> => {
+  await flushParts();
   if (mobileProfile.memory.flushThreeCacheAfterWaves) {
     THREE.Cache.clear();
   }
@@ -3629,33 +3722,16 @@ async function buildCity(): Promise<void> {
   // Immediately stream 2K BC7/JPG facade & normal textures into the ~20 shared materials + pre-warm WebGPU pipelines while on Map Overview!
   void streamCityTextures();
   void warmWebGpuCityPipelines();
-
-  // Wave 1 (single merged wave for all outer city parts): avoids creating 15+ duplicate BatchedMesh sets per material!
-  // On WebGPU mid/low iGPUs, gently pace Wave 1 while driving so background GLTF loads & WGSL compiles never stall the countdown or framerate!
-  const wave1Parts: CityPart[] = [];
-  const wave1Conc = (USE_WEBGPU && perfTier !== 'high') ? 2 : (driving ? 4 : 6);
-  await runWithConcurrency(wave12, wave1Conc, async (entry) => {
-    if (USE_WEBGPU && perfTier !== 'high' && driving) {
-      // Never allocate outer city GLTF/WebGPU buffers during closed-circuit races or while driving far from Downtown — eliminates mid-race stutters!
-      while (driving && (driving.lock > 0 || driving.circuitId !== 'free' || Math.hypot(driving.pos.x - DT_X, driving.pos.z - DT_Z) > 1650)) {
-        await new Promise((r) => setTimeout(r, 400));
-      }
-      await new Promise((r) => setTimeout(r, 180));
-    }
-    await loadGroupSafe(entry, wave1Parts);
-  });
+  };
+  await Promise.all(Array.from({ length: Math.max(wave0Conc, wave1Conc) }, (_, i) => worker(i)));
+  await (coreDone ?? onCore());
+  // the outer city's parts are drawn in one flush (one set of cells per material, not one per group); on mid/low WebGPU it waits for the race to end
   if (USE_WEBGPU && perfTier !== 'high' && driving && driving.circuitId !== 'free') {
-    while (driving && driving.circuitId !== 'free') {
-      await new Promise((r) => setTimeout(r, 500));
-    }
+    while (driving && driving.circuitId !== 'free') await sleep(500);
   }
-  if (CITY_BATCH && cityBatches && wave1Parts.length) {
-    await cityBatches.appendPartsSliced(wave1Parts, driving ? mobileProfile.cpu.liveSliceMs : 8);
-  } else if (CITY_CELLS && cityCellBatches && wave1Parts.length) {
-    const cellSz = mobileProfile.isMobile ? mobileProfile.memory.cityCellSizeM : 520;
-    const cellMaxV = mobileProfile.isMobile ? mobileProfile.memory.cityCellMaxVerts : 140000;
-    await cityCellBatches.appendPartsSliced(wave1Parts, cellSz, cellMaxV, driving ? mobileProfile.cpu.liveSliceMs : (mobileProfile.isMobile ? mobileProfile.cpu.bootSliceMs : 24));
-  }
+  await flushParts();
+  cityFocusChanged = () => { cityNearReady = true; };
+  cityNearReady = true;
   if (mobileProfile.memory.flushThreeCacheAfterWaves) {
     THREE.Cache.clear();
   }
@@ -4156,8 +4232,10 @@ for (const ev of MAP_EVENTS) {
   b.style.cssText = `flex:0 0 288px;scroll-snap-align:center;padding:14px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.10);background:rgba(26,0,38,.62);backdrop-filter:blur(14px);cursor:pointer;transition:transform .2s cubic-bezier(.2,0,0,1),border-color .2s,box-shadow .2s;box-shadow:0 10px 30px rgba(0,0,0,.35)`;
   const plan = WEATHER_PLAN[ev.id], worst = WEATHERS[worstOf(plan)];
   b.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:${ev.color};box-shadow:0 0 10px ${ev.color}"></span><span style="font:600 10px Outfit,sans-serif;letter-spacing:.28em;color:${ev.color}">${ev.tag}</span><span style="margin-left:auto;font:600 11px Outfit,sans-serif;letter-spacing:.08em;color:#D0BCFF">${worst.icon} ${worst.temp}&deg;C</span></div><div style="font:600 19px Outfit,sans-serif;margin:5px 0 3px">${ev.name}</div><div style="font:400 12px Inter,sans-serif;color:rgba(255,255,255,.62)">${ev.sub}</div><div style="font:500 11px Inter,sans-serif;color:rgba(208,188,255,.85);margin-top:6px;letter-spacing:.03em">Forecast: ${forecastText(plan)}</div>`;
-  b.onmouseenter = () => { if (wxOverride === 'auto') wx.setWeather(worstOf(WEATHER_PLAN[ev.id]), false, true); b.style.transform = 'translateY(-8px)'; b.style.borderColor = ev.color; b.style.boxShadow = `0 10px 34px rgba(0,0,0,.45),0 0 22px ${ev.color}55`; };
-  b.onmouseleave = () => { if (wxOverride === 'auto' && briefEl.style.display === 'none') wx.setWeather('partly', false, true); b.style.transform = ''; b.style.borderColor = 'rgba(255,255,255,.10)'; b.style.boxShadow = '0 10px 30px rgba(0,0,0,.35)'; };
+  let focusTimer = 0;
+  b.onmouseenter = () => { const drive = BRIEFS[ev.id]?.drive; if (drive) { clearTimeout(focusTimer); focusTimer = window.setTimeout(() => focusCircuitLoad(drive), 300); }      // a card held in focus starts its circuit loading
+    if (wxOverride === 'auto') wx.setWeather(worstOf(WEATHER_PLAN[ev.id]), false, true); b.style.transform = 'translateY(-8px)'; b.style.borderColor = ev.color; b.style.boxShadow = `0 10px 34px rgba(0,0,0,.45),0 0 22px ${ev.color}55`; };
+  b.onmouseleave = () => { clearTimeout(focusTimer); if (wxOverride === 'auto' && briefEl.style.display === 'none') wx.setWeather('partly', false, true); b.style.transform = ''; b.style.borderColor = 'rgba(255,255,255,.10)'; b.style.boxShadow = '0 10px 30px rgba(0,0,0,.35)'; };
   b.onclick = ev.act;
   cardsEl.appendChild(b);
 }
@@ -4804,6 +4882,7 @@ function openBrief(id: string): void {
   if (!b) return;
   if (wxOverride === 'auto' && WEATHER_PLAN[id]) wx.setWeather(worstOf(WEATHER_PLAN[id]), false, true);      // the map shows the race's worst weather as the forecast
   preset(b.view, true);       // stays on the map screen: dark backdrop, faded edges, no sky
+  focusCircuitLoad(b.drive);  // start loading this circuit's start line now, not at START
   const circ = id === 'free' ? null : meta.circuits[b.drive];
   const cc = id === 'free' ? new THREE.Vector3(-4600, 0, 1800) : (circ ? centroid(circ) : new THREE.Vector3(3800, 0, 300));
   const hh = id === 'city' ? 1500 : id === 'ind' || id === 'harb' || id === 'civ' ? 1300 : id === 'cliff' ? 5200 : id === 'rally' ? 6200 : id === 'superior' ? 9000 : id === 'escarpment' ? 5200 : 6800;
@@ -6443,6 +6522,10 @@ interface DriveIntroDrone {
   t: number;
   dur: number;
   startedAt: number;
+  /** wall-clock time of the previous swoop frame (ms) */
+  lastAt: number;
+  /** seconds of swoop actually shown: frame gaps are capped, so a compile stall on the first drive frame does not count as flight time */
+  wall: number;
   vegWarmed: boolean;
   p0: THREE.Vector3;
   p1: THREE.Vector3;
@@ -6502,6 +6585,34 @@ function attachPoliceLightbar(car: THREE.Group, roofY = 1.355, barZ = -0.34): vo
   car.userData.sirenLights = [redL, blueR];
 }
 
+/** where a circuit's race starts: the grid point p and a point q ahead of it along the start straight (free roam: the coastal highway spawn) */
+function circuitStartXZ(id: string): { p: number[]; q: number[] } | null {
+  if (id === 'free') { const hw = meta.coastal_highway.xz; return { p: hw[hw.length - 22], q: hw[hw.length - 26] }; }
+  const c = meta.circuits[id];
+  if (id === 'great_lakes_cliff_raceway' && cliffDesign) { const d = cliffDesign.pts; return { p: [d[2].x, d[2].z], q: [d[6].x, d[6].z] }; }     // the engineered line, not the raw survey points (up to 14 m off it)
+  const cp = cityPath, cn = cp.length;
+  if (id === 'ironport_grand_circuit' && cn > 8) return { p: [cp[cn - 8].x, cp[cn - 8].z], q: [cp[cn - 7].x, cp[cn - 7].z] };     // the grid, about 40 m behind the line
+  if (!c || c.xz.length < 5) return null;
+  return { p: c.xz[0], q: c.xz[4] };
+}
+/** True once the buildings around this circuit's start line are placed and drawable (always true once the whole city is in, or when there is no city). */
+function cityGridReady(id: string): boolean {
+  return cityFullyBuilt || (cityNearReady && cityFocus?.id === id);
+}
+/**
+ * A circuit came into focus on the map screen (its card hovered, its briefing opened) or a race is starting: load its start line first. buildCity re-sorts what is
+ * left of its queue around the new start line and draws those buildings as soon as they are in, so START does not wait for them.
+ */
+function focusCircuitLoad(id: string): void {
+  const s = circuitStartXZ(id);
+  if (!s) return;
+  if (cityFocus?.id !== id) {
+    cityFocus = { x: s.p[0], z: s.p[1], id };
+    cityFocusVersion++;
+    cityNearReady = false;
+    cityFocusChanged?.();
+  }
+}
 function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole?: PursuitRoleChoice): void {
   const playMode = pursuitRole ? 'race' : courier ? 'race' : id === 'free' ? 'free_roam' : 'race';
   play.emit('level_start', { level: id, mode: playMode });
@@ -6570,6 +6681,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   const y = Math.max((free ? hAt(p[0], p[1]) : city && cn > 8 ? cp[cn - 8].y : c!.y ? c!.y[0] : hAt(p[0], p[1])) * exag, groundH(p[0], p[1]) + 0.05);
   const scanReadyNow = !!car.userData.scanReady;
   const needCityAtGrid = id === 'ironport_grand_circuit' || id === CIV || id === HARB || id === IND;
+  focusCircuitLoad(id);                                                // a race started without its briefing (restart, quick-race buttons): its start line jumps the city queue
 
   // Seamless curved aerial drone fly-in from the live Map Overview / briefing camera straight into the rear chase camera behind the player's car!
   // Wall-clock timed in stepDrive() + high-altitude veg/shadow pause so the swoop stays silky-smooth and NEVER stalls!
@@ -6582,7 +6694,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
     const p1 = entryFromPos.clone().lerp(carTarget, 0.42);
     p1.y = Math.max(p1.y, y + Math.min(260, flyDist * 0.22));
     const p2 = new THREE.Vector3(p[0] - sy * 34 + lx * 14, Math.max(groundH(p[0] - sy * 34, p[1] - cy * 34) + 12, y + 16), p[1] - cy * 34 + lz * 14);
-    driveIntro = { active: true, t: 0, dur, startedAt: 0, vegWarmed: false, p0: entryFromPos, p1, p2, fromLook: entryFromLook, fromFov: entryFromFov, fromNear: Math.min(180, Math.max(1, entryFromNear)) };
+    driveIntro = { active: true, t: 0, dur, startedAt: 0, lastAt: 0, wall: 0, vegWarmed: false, p0: entryFromPos, p1, p2, fromLook: entryFromLook, fromFov: entryFromFov, fromNear: Math.min(180, Math.max(1, entryFromNear)) };
   } else {
     driveIntro = null;
   }
@@ -6590,7 +6702,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   (window as unknown as { __didDriveCull?: boolean }).__didDriveCull = false;
   driving = {
     lock: driveIntro ? Math.max(3.4, driveIntro.dur + 1.8) : 3.4,
-    readyHold: (!scanReadyNow || (needCityAtGrid && !cityCoreReady)) ? (needCityAtGrid ? 8.0 : 3.0) : 0,
+    readyHold: (!scanReadyNow || (needCityAtGrid && !cityGridReady(id))) ? (needCityAtGrid ? 8.0 : 3.0) : 0,
     readyStartedAt: performance.now(),
     gridCompiled: false,
     camDist: 5.8, camH: 1.6, camView: 0, circuitId: id,
@@ -6704,12 +6816,12 @@ function stepDrive(dt: number): void {
   if (inVictory && victoryCine) victoryCine.elapsed += dt;
   const needCity = s.circuitId === 'ironport_grand_circuit' || s.circuitId === CIV || s.circuitId === HARB || s.circuitId === IND;
   const readyElapsed = (performance.now() - s.readyStartedAt) * 0.001;
-  const preparing = !inVictory && s.readyHold > 0 && readyElapsed < s.readyHold && (!s.car.userData.scanReady || (needCity && !cityCoreReady));
+  const preparing = !inVictory && s.readyHold > 0 && readyElapsed < s.readyHold && (!s.car.userData.scanReady || (needCity && !cityGridReady(s.circuitId)));
   if (preparing) {
     // Keep boxy fallback hidden while real scan car & Downtown Lap-1 buildings finish loading/compiling (capped by wall-clock readyHold!)
     s.car.visible = !!s.car.userData.scanReady;
     countEl.style.display = 'block';
-    countEl.textContent = (needCity && !cityCoreReady) ? 'LOADING CITY' : 'GRID';
+    countEl.textContent = (needCity && !cityGridReady(s.circuitId)) ? 'LOADING CITY' : 'GRID';
   } else if (!s.gridCompiled) {
     s.car.visible = true;
     s.gridCompiled = true;
@@ -7241,10 +7353,12 @@ function stepDrive(dt: number): void {
       driveIntro.startedAt = nowMs;
     } else {
       driveIntro.t += Math.min(dt, 0.055);
-      // Safety ceiling so an unexpected background tab pause can never trap the camera forever
-      const elapsedS = (nowMs - driveIntro.startedAt) / 1000;
-      if (elapsedS > driveIntro.dur + 3.2) driveIntro.t = driveIntro.dur;
+      // Safety ceiling so a crawling frame rate can never trap the camera for long. It counts frame gaps capped at 0.25 s: the first drive-mode frame can stall
+      // for seconds while shaders compile, and counting that stall as flight time ended the swoop on the frame after it (the camera cut straight to the car).
+      driveIntro.wall += Math.min(0.25, (nowMs - driveIntro.lastAt) / 1000);
+      if (driveIntro.wall > driveIntro.dur + 3.2) driveIntro.t = driveIntro.dur;
     }
+    driveIntro.lastAt = nowMs;
     const u = Math.min(1, driveIntro.t / driveIntro.dur);
     if (!driveIntro.vegWarmed && u >= 0.72) {
       driveIntro.vegWarmed = true;
