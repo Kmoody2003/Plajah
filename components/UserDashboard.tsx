@@ -71,6 +71,7 @@ import PodcastRssSettings from './PodcastRssSettings';
 import AudioHealthPanel from './AudioHealthPanel';
 import NetworkDiagnosticsPanel from './NetworkDiagnosticsPanel';
 import EarlyAccessPanel from './settings/EarlyAccessPanel';
+import AppThemeSettings, { useThemePrefs } from './settings/AppThemeSettings';
 // Books Studio
 import BookCreatorWizard from './BookCreatorWizard';
 import SerialScheduler from './SerialScheduler';
@@ -128,6 +129,9 @@ const UserDashboard: React.FC<UserDashboardProps> = ({ user, onBack, currentThem
   // Phone-only settings shell: a touch-first drill-down replaces the sidebar. 'list' = the grouped
   // menu; 'detail' = one section full-screen with a back header. Deep-linked (initialTab) opens detail.
   const { breakpoint } = useViewport();
+  // The tile grid shows the person's own pick; with Match my device on, no tile is selected.
+  const { overall: themeOverall } = useThemePrefs();
+  const manualTheme = themeOverall === 'AUTO' ? null : themeOverall;
   const isPhone = breakpoint === 'phone';
   const [mobileNav, setMobileNav] = useState<'list' | 'detail'>(initialTab ? 'detail' : 'list');
   const [phoneGroup, setPhoneGroup] = useState<string | null>(null);   // phone: open group screen
@@ -1056,12 +1060,12 @@ const UserDashboard: React.FC<UserDashboardProps> = ({ user, onBack, currentThem
                           key={t.id}
                           type="button"
                           onClick={() => onSetTheme(t.id)}
-                          className={`group relative h-24 rounded-2xl overflow-hidden border-2 transition-all ${currentTheme === t.id ? 'border-small-orange scale-[1.03] shadow-[0_0_20px_rgba(255,140,0,0.3)]' : 'border-white/10 hover:border-white/30'}`}
+                          className={`group relative h-24 rounded-2xl overflow-hidden border-2 transition-all ${manualTheme === t.id ? 'border-small-orange scale-[1.03] shadow-[0_0_20px_rgba(255,140,0,0.3)]' : 'border-white/10 hover:border-white/30'}`}
                           style={{ background: t.bg }}
                         >
                           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1">
                             <span className="text-[9px] font-black uppercase tracking-widest" style={{ color: t.text }}>{t.label}</span>
-                            {currentTheme === t.id && (
+                            {manualTheme === t.id && (
                               <div className="w-4 h-4 rounded-full bg-small-orange flex items-center justify-center">
                                 <Check size={10} className="text-white" />
                               </div>
@@ -1073,6 +1077,7 @@ const UserDashboard: React.FC<UserDashboardProps> = ({ user, onBack, currentThem
                     <p className="mt-3 text-[9px] font-bold text-white/20 uppercase tracking-widest ml-2">Theme is saved to your account and persists across devices.</p>
                   </div>
                 )}
+                <AppThemeSettings uid={profile?.uid} uiSettings={(profile as any)?.uiSettings} onManualTheme={onSetTheme} />
 
                 <div className="p-8 bg-white/5 rounded-[2.5rem] border border-white/5">
                   <h3 className="text-xs font-black uppercase tracking-widest text-small-orange mb-2 flex items-center gap-2">

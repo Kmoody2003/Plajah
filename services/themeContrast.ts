@@ -36,6 +36,30 @@ const parseColor = (c: string): RGBA | null => {
     if (q.length < 3 || q.some(n => Number.isNaN(n))) return null;
     return { r: q[0] * 255, g: q[1] * 255, b: q[2] * 255, a: q.length > 3 ? q[3] : 1 };
   }
+  // Tailwind v4 computes opacity utilities (bg-[#0c0816]/92, bg-black/60…) to oklab()/oklch(). Unread,
+  // those panels looked transparent: dark bars were never given the light surface and their text was
+  // judged against the page, so it was inked dark-on-dark.
+  const ok = c.match(/^okl(ab|ch)\(([^)]+)\)/);
+  if (ok) {
+    const q = ok[2].split(/[\s/]+/).filter(Boolean);
+    const num = (v: string, pctScale = 1) => (v.endsWith('%') ? (parseFloat(v) / 100) * pctScale : parseFloat(v));
+    const L = num(q[0]);
+    let A: number, B: number;
+    if (ok[1] === 'ab') { A = num(q[1], 0.4); B = num(q[2], 0.4); }
+    else { const C = num(q[1], 0.4); const h = (parseFloat(q[2]) * Math.PI) / 180; A = C * Math.cos(h); B = C * Math.sin(h); }
+    const alpha = q.length > 3 ? num(q[3]) : 1;
+    if ([L, A, B, alpha].some(n => Number.isNaN(n))) return null;
+    const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3;
+    const m2 = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3;
+    const s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3;
+    const toS = (x: number) => 255 * Math.max(0, Math.min(1, x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055));
+    return {
+      r: toS(4.0767416621 * l - 3.3077115913 * m2 + 0.2309699292 * s),
+      g: toS(-1.2684380046 * l + 2.6097574011 * m2 - 0.3413193965 * s),
+      b: toS(-0.0041960863 * l - 0.7034186147 * m2 + 1.707614701 * s),
+      a: alpha,
+    };
+  }
   const m = c.match(/rgba?\(([^)]+)\)/);
   if (!m) return null;
   const p = m[1].split(/[,/ ]+/).filter(Boolean).map(parseFloat);
@@ -130,7 +154,7 @@ function pageBackdrop(): RGBA {
  */
 function gradientInfo(bgImage: string): { avg: RGBA; lum: number; maxLum: number; stops: number } | null {
   if (!bgImage.includes('gradient')) return null;
-  const cols = (bgImage.match(/rgba?\([^)]*\)/g) || []).map(parseColor).filter(Boolean) as RGBA[];
+  const cols = (bgImage.match(/(?:rgba?|okl(?:ab|ch)|color)\([^)]*\)/g) || []).map(parseColor).filter(Boolean) as RGBA[];
   if (!cols.length) return null;
   const visible = cols.filter(c => c.a >= 0.25);
   const wsum = cols.reduce((a, c) => a + c.a, 0);
@@ -222,7 +246,8 @@ function backdropFor(el: Element, page: RGBA, textRect?: DOMRect): Backdrop {
       continue;
     }
     const bg = parseColor(cs.backgroundColor);
-    if (bg && bg.a > 0) { acc = over(bg, acc); if (bg.a >= 0.85 && luminance(bg) < 0.12) confidentDark = true; if (bg.a >= 0.85 && luminance(bg) > 0.5) confidentDark = false; }
+    // 60%: badges and pills are commonly bg-black/60–80 and still read as dark chips.
+    if (bg && bg.a > 0) { acc = over(bg, acc); if (bg.a >= 0.6 && luminance(bg) < 0.12) confidentDark = true; if (bg.a >= 0.85 && luminance(bg) > 0.5) confidentDark = false; }
     // Gradient fills sit on top of the flat colour.
     const gi = gradientInfo(cs.backgroundImage);
     if (gi && gi.avg.a > 0.05) {
@@ -259,7 +284,9 @@ const ink = (dark: boolean, muted: boolean) =>
  * modal dimmers, or anything opted out with data-keep-dark / .pj-keep-dark.
  */
 const SURFACE_SELECTOR = 'div,section,aside,main,header,footer,nav,article,ul,form,table,dialog,[role="dialog"],[role="menu"],[role="listbox"],input,textarea,select';
-const KEEP_DARK = '[data-keep-dark],.pj-keep-dark,.ev-leaf,#universal-background,video,canvas,iframe';
+// .pj-dark-stage = a card with its own fixed dark artwork (rail ads, heroes); theme-system.css keeps its text
+// light in every theme, so the guard must neither frost its panels nor re-ink its text.
+const KEEP_DARK = '[data-keep-dark],.pj-keep-dark,.pj-dark-stage,.ev-leaf,#universal-background,video,canvas,iframe';
 const surfaceSig = new WeakMap<Element, string>();
 let surfaceList: HTMLElement[] = [];
 
@@ -354,6 +381,8 @@ export function runContrastGuard(root: ParentNode = document.body): number {
     if (!el || seen.has(el) || SKIP.has(el.tagName.toUpperCase())) continue;
     seen.add(el);
     visited++;
+    // Dark stages own their (light) text colours — see KEEP_DARK.
+    if (el.closest('.pj-dark-stage')) { if (el.hasAttribute('data-pj-contrast')) unfix(el); continue; }
     const cls = typeof el.className === 'string' ? el.className : '';
     // Already corrected for exactly this state — leave it alone (this is what stops the flicker).
     // React rewriting an inline `color` (a menu opening, a tab selecting) silently drops our

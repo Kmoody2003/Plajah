@@ -1781,6 +1781,10 @@ export interface UserProfile {
     chatIconPosition?: { x: number; y: number };
     isChatIconPinned?: boolean;
     lastTheme?: ThemeType;
+    /** 'auto' = follow the device's light/dark setting (lastTheme then holds the last manual pick). */
+    themeMode?: 'auto' | 'manual';
+    /** Per-app look overrides (services/theme/themePrefs.ts). Only explicit choices are stored. */
+    appThemes?: Partial<Record<'chora' | 'reello' | 'cinema' | 'stage' | 'fabula' | 'tela' | 'lorea', 'follow' | 'auto' | 'light' | 'dark'>>;
     isSpatialModeEnabled?: boolean;
     audiusEnabled?: boolean;
     syncedFolders?: { id: string; name: string }[];

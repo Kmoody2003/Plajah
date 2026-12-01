@@ -430,5 +430,8 @@ export function filterPurchases(list: Purchase[], f: { kind?: string; q?: string
     && (!q || `${p.title} ${p.detail || ''} ${p.seller || ''} ${KIND_LABEL[p.kind]}`.toLowerCase().includes(q)));
 }
 
-export const money = (c: number, currency = 'usd') =>
-  new Intl.NumberFormat('en-US', { style: 'currency', currency: currency.toUpperCase() || 'USD' }).format((c || 0) / 100);
+export const money = (c: number, currency = 'usd') => {
+  // One bad stored currency code must not blank the whole Orders page: fall back to USD.
+  try { return new Intl.NumberFormat('en-US', { style: 'currency', currency: String(currency || '').toUpperCase() || 'USD' }).format((c || 0) / 100); }
+  catch { return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format((c || 0) / 100); }
+};

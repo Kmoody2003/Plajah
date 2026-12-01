@@ -46,6 +46,9 @@ export interface ShopperDeps {
 
 const SHARE = (token: string) => `shopperListShares/${token}`;
 const TOKEN_RE = /^[a-f0-9]{32,64}$/;
+/** Purchase history per uid for a minute (per server instance). `?fresh=1` skips it, e.g. right after a checkout. */
+const PURCHASE_TTL_MS = 60_000;
+const purchaseCache = new Map<string, { at: number; body: unknown }>();
 const LIST_RE = /^l_[A-Za-z0-9]{4,32}$/;
 
 const view = (d: ShopperDoc) => ({ wishlist: d.wishlist, lists: d.lists, cart: d.cart, updatedAt: d.updatedAt });
@@ -145,6 +148,9 @@ export function createShopperRouter(deps: ShopperDeps): Router {
   r.get('/purchases', async (req: any, res) => {
     const uid = String(req.uid || '');
     if (!uid) return res.status(401).json({ error: 'Sign in.' });
+    // Each load lists Stripe sessions + invoices: serve a recent answer so a reload loop can't exhaust Stripe's rate limit.
+    const hit = purchaseCache.get(uid);
+    if (hit && deps.now() - hit.at < PURCHASE_TTL_MS && req.query?.fresh !== '1') return res.set('Cache-Control', 'private, no-store').json(hit.body);
     const sources: Record<string, 'ok' | 'failed'> = {};
     const records: Purchase[] = [];
     await Promise.all(Object.entries(deps.records).map(async ([name, fn]) => {
@@ -153,10 +159,16 @@ export function createShopperRouter(deps: ShopperDeps): Router {
     }));
     let stripe: Purchase[] = [];
     if (deps.stripePurchases) {
-      try { stripe = await deps.stripePurchases(uid, String(req.email || '')); sources.stripe = 'ok'; }
+      // Email matching only for a VERIFIED address: an unverified sign-up using someone else's email must not see their orders.
+      try { stripe = await deps.stripePurchases(uid, req.emailVerified === true ? String(req.email || '') : ''); sources.stripe = 'ok'; }
       catch (e: any) { sources.stripe = 'failed'; console.error('[shopper] purchases/stripe failed:', e?.message || e); }
     }
-    res.set('Cache-Control', 'private, no-store').json({ purchases: mergePurchases(records, stripe, deps.now()), sources });
+    const body = { purchases: mergePurchases(records, stripe, deps.now()), sources };
+    if (!Object.values(sources).includes('failed')) {
+      if (purchaseCache.size > 5000) purchaseCache.clear();
+      purchaseCache.set(uid, { at: deps.now(), body });
+    }
+    res.set('Cache-Control', 'private, no-store').json(body);
   });
 
   return r;

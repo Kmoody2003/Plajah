@@ -144,6 +144,7 @@ import InAppBrowserPrompt from './components/InAppBrowserPrompt';
 import AutoPlayCountdown from './components/AutoPlayCountdown';
 import TVNavigationLayer from './components/TVNavigationLayer';
 import { getPlatformInfo } from './hooks/usePlatform';
+import { resolveTheme, subscribeThemePrefs, setOverallChoice, setAppPrefs } from './services/theme/themePrefs';
 import PlatformBumperPlayer from './components/tv/PlatformBumperPlayer';
 import LiveFollowPills from './components/LiveFollowPills';
 import { useLiveAlertsPref } from './hooks/useLiveAlertsPref';
@@ -2105,6 +2106,16 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       window.innerWidth < 768
     );
   });
+
+  // ── Theme resolver ── one place decides the colour theme: TV → big screen; otherwise the
+  // overall choice (default Auto = follow the device's light/dark) with any per-app look
+  // (Chora, Reello, Cinema, Stage, Fabula, Tela, Lorea) applied. See services/theme/themePrefs.ts.
+  const [themePrefsTick, setThemePrefsTick] = useState(0);
+  useEffect(() => subscribeThemePrefs(() => setThemePrefsTick(t => t + 1)), []);
+  useEffect(() => {
+    const next = resolveTheme({ view, isMobile, isTV: getPlatformInfo().isTV }) as ThemeType;
+    setTheme(prev => (prev === next ? prev : next));
+  }, [view, isMobile, themePrefsTick]);
   const [isBottomSectionExpanded, setIsBottomSectionExpanded] = useState(false);
   const [drawerSearchFocused, setDrawerSearchFocused] = useState(false);
   const [houseAdSlots, setAdSlots] = useState<AdSlot[]>([]);
@@ -2798,20 +2809,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       const isTV = getPlatformInfo().isTV;
       setIsMobile(mobile && !isTV);
 
-      if (isTV) {
-        // Hard TV-first: on a television this is the only layout, at every size.
-        setTheme('BIG_SCREEN');
-      } else if (mobile) {
-        // Mobile LAYOUT is driven by `isMobile` (set above), so we no longer clobber the
-        // COLOR theme to PHONE/black on every navigation. Keep the user's chosen theme;
-        // fall back to PHONE only when they've never picked one.
-        const chosen = chosenThemeRef.current;
-        const wanted: ThemeType = (chosen && chosen !== 'BIG_SCREEN') ? chosen : 'PHONE';
-        setTheme(prev => prev === wanted ? prev : wanted);
-      } else {
-        // Resized back up to desktop → restore the desktop theme so the layout reflows.
-        setTheme(prev => prev === 'PHONE' ? lastDesktopThemeRef.current : prev);
-      }
+      // The colour theme (TV, phone, desktop, per-app) is decided by the theme resolver effect
+      // below from isMobile + view + saved preferences — not here.
     };
     checkDevice();
     window.addEventListener('resize', checkDevice);
@@ -3509,18 +3508,11 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             if (nextView === 'USER_PROFILE') {
               setViewedUserId(u.uid);
               setInitialProfileTab(undefined);
-              setTheme('PLAJAH');
               return 'USER_PROFILE';
             }
 
-            if (getPlatformInfo().isTV) {
-              setTheme('BIG_SCREEN');
-              return getTvHome();
-            }
-            if (isMobileDevice) {
-              setTheme('PHONE');
-              return 'MUSIC';
-            }
+            if (getPlatformInfo().isTV) return getTvHome();
+            if (isMobileDevice) return 'MUSIC';
             return 'DASHBOARD';
           }
           return prev;
@@ -3573,18 +3565,15 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           });
         }
 
-        if (p?.uiSettings?.lastTheme) {
-          // Restore the saved COLOR theme on every device. Mobile layout is driven by
-          // isMobile (not the theme), so this no longer risks the mobile layout — and it
-          // fixes the saved theme not coming back on a phone. Seed the choice ref + local
-          // store so the checkDevice effect keeps it across navigation instead of forcing PHONE.
-          const saved = p.uiSettings.lastTheme as ThemeType;
-          if (saved !== 'BIG_SCREEN') {
-            chosenThemeRef.current = saved;
-            try { localStorage.setItem('plajah:theme', saved); } catch { /* */ }
-            setTheme(saved);
-          }
+        // Restore saved theme preferences on this device (read-only: a saved choice is never rewritten).
+        // themeMode 'auto' = follow the device; otherwise the saved manual theme; nothing saved = Auto.
+        if (p?.uiSettings?.themeMode === 'auto') {
+          setOverallChoice('AUTO');
+        } else if (p?.uiSettings?.lastTheme && p.uiSettings.lastTheme !== 'BIG_SCREEN') {
+          chosenThemeRef.current = p.uiSettings.lastTheme as ThemeType;
+          setOverallChoice(p.uiSettings.lastTheme as ThemeType);
         }
+        if (p?.uiSettings?.appThemes) setAppPrefs(p.uiSettings.appThemes);
 
         seedDemoWorlds();
 
@@ -5007,14 +4996,14 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   }
 
   const handleSetTheme = (newTheme: ThemeType) => {
-    setTheme(newTheme);
     chosenThemeRef.current = newTheme;
-    try { localStorage.setItem('plajah:theme', newTheme); } catch { /* private mode */ }
+    setOverallChoice(newTheme); // the resolver effect applies it (respecting any per-app look)
     if (userProfile?.uid) {
       updateUserProfile(userProfile.uid, {
         uiSettings: {
           ...userProfile.uiSettings,
-          lastTheme: newTheme
+          lastTheme: newTheme,
+          themeMode: 'manual',
         }
       });
     }
@@ -5344,7 +5333,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               })(adSlots.length || 1).map((cell, cellN, cells) => (
               <div
                 key={cellN}
-                className={`absolute inset-x-0 overflow-hidden ${
+                // pj-dark-stage: every rail ad is full-bleed artwork, so its text stays light in Light/Pastel too.
+                className={`pj-dark-stage absolute inset-x-0 overflow-hidden ${
                   cells.length === 1 ? 'inset-y-0' : cellN === 0 ? 'top-0 h-1/2 border-b border-white/[0.06]' : 'bottom-0 h-1/2'
                 }`}
               >

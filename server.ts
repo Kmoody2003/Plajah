@@ -119,7 +119,7 @@ import { PLATFORM_CUT_PCT as BOOK_PLATFORM_CUT_PCT } from './services/bookmeta/p
 import { plajahPlusBreakdown, saleBreakdown, splitEvenly, cleanCreatorPicks, storeOrderFees, type SaleBreakdown } from './services/payments/saleFees';
 import { planCreatorChange, currentCreators, creatorMetadata, CHANGE_FEE_CENTS } from './services/payments/creatorPicks';
 import { checkSaleRoute, feesFromMeta, fixedCutBreakdown, paymentRouting, saleMeta, subscriptionRouting, type RouteCheck, type SaleRoute } from './services/payments/directRoute';
-import { catalogItem, tierForPrice, itemForLookupKey } from './services/payments/planCatalog';
+import { catalogItem, tierForPrice, itemForLookupKey, CATALOG as PLAN_CATALOG } from './services/payments/planCatalog';
 import { checkoutPriceFor, creatorCentsFor, priceForLookupKey } from './services/payments/catalogStripe';
 import { createPlanStoreRouter, createPlanAlertsRouter, onPlanCatalogCheckout, onPlanCatalogSubscription, onPlanCatalogRefund, makeCasUpdate, type PlanWebhookDeps } from './routes/planStore';
 import { fsGetVersioned, fsCommit, fsList as fsListDocs } from './services/firebaseAdminRest';
@@ -2146,7 +2146,29 @@ const creatorPayouts = createCreatorPayouts({
 });
 
 /** Mirror a Stripe subscription's status onto its Plajah+ row(s) (found by stripeSubscriptionId). */
+/**
+ * Does this org still exist? Only a definite "not found" counts as gone: a Firestore outage, 5xx or auth hiccup
+ * answers true, so a renewal webhook during a blip can never end a paying org's plan.
+ */
+async function orgStillExists(orgId: string): Promise<boolean> {
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/gen-lang-client-0665118474/databases/${dbIdFor('organizations')}/documents/organizations/${encodeURIComponent(orgId)}?mask.fieldPaths=name`;
+    const res = await fetch(url, { headers: await firestoreAuthHeaders() });
+    return res.status !== 404;
+  } catch { return true; }
+}
+
 async function syncPlajahPlusSubscription(sub: any, deleted: boolean): Promise<void> {
+  // Safety net (as for store plans): an org Plajah+ still renewing after its org was deleted is set to end.
+  const m = sub?.metadata || {};
+  if (!deleted && m.type === 'plajahplus_entity' && m.kind === 'ORG' && /^[A-Za-z0-9_-]{4,128}$/.test(String(m.entityId || ''))
+    && ['active', 'trialing', 'past_due'].includes(String(sub.status)) && !sub.cancel_at_period_end
+    && !(await orgStillExists(String(m.entityId)))) {
+    try {
+      await getStripe().subscriptions.update(String(sub.id), { cancel_at_period_end: true });
+      console.warn('[Plajah+] org deleted — set its Plajah+ to end at period end', sub.id, m.entityId);
+    } catch (e: any) { console.error('[Plajah+] could not end deleted org Plajah+', sub.id, e?.message || e); }
+  }
   try {
     const rows = await fsQueryDocs('plajahPlusSubscriptions', [{ field: 'stripeSubscriptionId', op: 'EQUAL', value: String(sub?.id || '') }], 5);
     for (const r of rows) {
@@ -3190,7 +3212,7 @@ async function startServer() {
     },
     cancelSubscription: async subId => { await getStripe().subscriptions.cancel(subId); },
     alert: async (id, data) => { await fsSet(`planStoreAlerts/${id}`, { ...data, createdAt: Date.now(), resolved: false }); },
-    orgExists: async orgId => !!(await firestoreGetDeep('organizations', orgId)),
+    orgExists: orgStillExists,
     endSubscription: async subId => { await getStripe().subscriptions.update(subId, { cancel_at_period_end: true }); },
     now: () => Date.now(),
   };
@@ -11983,11 +12005,11 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
         payment_intent_data: {
           ...(appFee > 0 ? { application_fee_amount: appFee } : {}),
           transfer_data: { destination: acct },   // DIRECT to the business — Plajah never holds the funds
-          metadata: { type: 'store_order', orderId, businessUid },
+          metadata: { type: 'store_order', orderId, businessUid, buyerUid: customerUid },
         },
         success_url: `${origin}/?order=success`,
         cancel_url: `${origin}/?order=cancelled`,
-        metadata: { type: 'store_order', orderId, businessUid },
+        metadata: { type: 'store_order', orderId, businessUid, buyerUid: customerUid },   // purchase history matches by id, not email
       });
       await firestoreWrite('storeOrders', orderId, {
         businessUid, customerUid,
@@ -12210,14 +12232,27 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     }
     res.set('Cache-Control', 'public, max-age=60').json({ settings: s, returnPolicy: returnPolicyText(s.returns), shippingPolicy: shippingPolicyText(s.shipping) });
   });
+  /**
+   * Who may buy, change or cancel what an org pays for: its owner or its finance/accounting team. Stricter than
+   * assertOrgFinanceAccess on purpose — no IT admins, senior pastors or Plajah staff. Store plans and org Plajah+ share it.
+   */
+  const orgOwnerFinanceGate = async (uid: string, orgId: string): Promise<{ ok: true; name: string } | { ok: false; status: number; error: string }> => {
+    const org = await orgWithFinance(orgId).catch(() => undefined);
+    if (org === undefined) return { ok: false, status: 503, error: 'Could not check access.' };
+    if (!org) return { ok: false, status: 404, error: 'Organization not found' };
+    const has = (k: string) => Array.isArray(org[k]) && org[k].includes(uid);
+    return uid && (org.creatorId === uid || has('financeUids') || has('accountingUids'))
+      ? { ok: true, name: String(org.name || '') }
+      : { ok: false, status: 403, error: 'Only the organization’s owner or finance team can manage its plans.' };
+  };
   // ── Plajah+ for organizations and businesses ─────────────────────────────────────────────────────
-  // Billing is the org's finance staff, or the business owner (a business id is the owner's uid).
+  // Billing is the org's owner or finance team, or the business owner (a business id is the owner's uid).
   const plusBilling = async (req: any, b: string): Promise<{ ok: true; kind: 'ORG' | 'BUSINESS'; key: string } | { ok: false; status: number; error: string }> => {
     if (!b) return { ok: false, status: 400, error: 'Missing shop.' };
     const ent = await plusEntityFor(b);
     if (ent.kind === 'ORG') {
-      const gate: any = await assertOrgFinanceAccess(req.uid, b).catch(() => ({ error: 'Could not check access.', status: 503 }));
-      if (gate && 'error' in gate) return { ok: false, status: gate.status || 403, error: gate.error };
+      const gate = await orgOwnerFinanceGate(String(req.uid || ''), b);
+      if (gate.ok === false) return { ok: false, status: gate.status, error: gate.error };
     } else if (req.uid !== b) return { ok: false, status: 403, error: 'Only the business owner can manage its Plajah+.' };
     return { ok: true, ...ent };
   };
@@ -12243,6 +12278,38 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     });
   });
 
+  // What the Plans store can really sell right now, at the price it shows: { onSale: { [sku]: ['month','year','once'] } }.
+  // Public (signed-out visitors see the store too). A plan with no live Stripe price, or one whose Stripe amount differs
+  // from the catalog, is shown as Coming soon, so nobody is sent to a checkout that fails or charges another amount.
+  let plansOnSaleCache: { at: number; body: { onSale: Record<string, string[]> } } | null = null;
+  app.get('/api/store/plan-prices', apiLimiter, async (_req: any, res) => {
+    try {
+      if (!plansOnSaleCache || Date.now() - plansOnSaleCache.at > 5 * 60_000) {
+        const stripe = getStripe();
+        const onSale: Record<string, string[]> = {};
+        await Promise.all(PLAN_CATALOG.flatMap(item => item.prices.map(async p => {
+          const iv = p.interval || 'once';
+          let found: { unitAmount: number } | null = null;
+          if (item.kind === 'plus_plan') found = await checkoutPriceFor(stripe, item.sku, (p.interval || 'month') as any).catch(() => null);
+          else if (item.kind === 'entity_plus') {
+            const envId = plusPrice('ORG');
+            found = envId ? await stripe.prices.retrieve(envId).then((x: any) => ({ unitAmount: Number(x.unit_amount) || 0 })).catch(() => null)
+              : await checkoutPriceFor(stripe, 'entity_plus', (p.interval || 'month') as any).catch(() => null);
+          } else found = await priceForLookupKey(stripe, p.lookupKey).catch(() => null);
+          if (found && found.unitAmount === p.unitAmountCents) (onSale[item.sku] ||= []).push(iv);
+        })));
+        // An org or business plan is only buyable when its extra-location price is too (checkout may add locations).
+        for (const [plan, loc] of [['org', 'org_location'], ['business', 'business_location']] as const)
+          if (onSale[plan]) onSale[plan] = onSale[plan].filter(iv => onSale[loc]?.includes(iv));
+        plansOnSaleCache = { at: Date.now(), body: { onSale } };
+      }
+      res.set('Cache-Control', 'public, max-age=60').json(plansOnSaleCache.body);
+    } catch (e: any) {
+      console.error('[planStore] plan-prices failed:', e?.message || e);
+      res.status(503).json({ error: 'Could not check plan prices.' });
+    }
+  });
+
   // Store alerts (charged-not-granted, duplicate refunds, disputes, deleted orgs): verified platform admins only.
   app.use('/api/admin/store-alerts', authMiddleware, requireVerifiedAdmin, express.json({ limit: '8kb' }), createPlanAlertsRouter({
     list: () => fsListDocs('planStoreAlerts', { maxDocs: 500 }),
@@ -12259,16 +12326,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     // member they're on the free plan, and the one-plan guard at checkout would let them buy a second one).
     store: { get: path => fsGetStrict(path), patch: (path, data) => fsPatch(path, data) },
     // Owner rule (2026-11-30): only the org's owner or its finance team buys, sees and manages its store plans.
-    // Stricter than assertOrgFinanceAccess on purpose — no IT admins, senior pastors or Plajah staff.
-    canBillOrg: async (uid, orgId) => {
-      const org = await orgWithFinance(orgId).catch(() => undefined);
-      if (org === undefined) return { ok: false, status: 503, error: 'Could not check access.' };
-      if (!org) return { ok: false, status: 404, error: 'Organization not found' };
-      const has = (k: string) => Array.isArray(org[k]) && org[k].includes(uid);
-      return org.creatorId === uid || has('financeUids') || has('accountingUids')
-        ? { ok: true, name: String(org.name || '') }
-        : { ok: false, status: 403, error: 'Only the organization’s owner or finance team can manage its plans.' };
-    },
+    canBillOrg: (uid, orgId) => orgOwnerFinanceGate(uid, orgId),
     plusRows: async uid => (await fsQueryStrict('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 10)).map(d => d.data),
     portalConfiguration: process.env.STRIPE_PORTAL_CONFIG_STORE || undefined,
     userName: async uid => { const u = await fsGet(`users/${uid}`); return String(u?.displayName || u?.username || 'Creator').slice(0, 80); },
@@ -12290,7 +12348,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     const shopperAccounts: CasStore = { get: id => restCas('shopperAccounts').get(id), put: (id, patch, v) => restCas('shopperAccounts').put(id, patch, v) };
     const shopperName = async (uid: string) => String((await fsGetUser(uid))?.displayName || '');
     const ownSession = ownCheckoutSession, orgBought = isOrgPurchase;
-    app.use('/api/store/me', authMiddleware, express.json({ limit: '128kb' }), createShopperRouter({
+    app.use('/api/store/me', authMiddleware, apiLimiter, express.json({ limit: '512kb' }), createShopperRouter({
       store: shopperStore,
       accounts: shopperAccounts,
       records: {
