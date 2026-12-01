@@ -65,7 +65,7 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
       a.pos.push(p[0] + f.nx * (trackLat + lat0), P.y[i] + y, p[1] + f.nz * (trackLat + lat0), p[0] + f.nx * (trackLat + lat1), P.y[i] + y, p[1] + f.nz * (trackLat + lat1));
       a.uv.push(0, dist / uvLen, 1, dist / uvLen);
     }
-    for (let i = 0; i < i1 - i0; i++) { const q = base + i * 2; a.idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
+    for (let i = 0; i < i1 - i0; i++) { const q = base + i * 2; a.idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); }   // wound to face up (the other way culled the bed and rail heads from above)
     a.v += (i1 - i0 + 1) * 2;
   };
   /** a strip whose two edges stand at different heights (the ballast shoulders) */
@@ -77,7 +77,7 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
       a.pos.push(p[0] + f.nx * (trackLat + lat0), P.y[i] + y0, p[1] + f.nz * (trackLat + lat0), p[0] + f.nx * (trackLat + lat1), P.y[i] + y1, p[1] + f.nz * (trackLat + lat1));
       a.uv.push(0, dist / uvLen, 1, dist / uvLen);
     }
-    for (let i = 0; i < i1 - i0; i++) { const q = base + i * 2; a.idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
+    for (let i = 0; i < i1 - i0; i++) { const q = base + i * 2; a.idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); }   // wound to face up (the other way culled the bed and rail heads from above)
     a.v += (i1 - i0 + 1) * 2;
   };
   // timber sleepers: real boxes every 0.65 m, instanced in 300 m pieces and drawn within ~450 m of the camera (the ballast texture's painted sleepers
@@ -109,10 +109,11 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
     }
     flush();
   };
-  const wall = (P: RailProfile, i0: number, i1: number, lat: number, yLo: number, yHi: number, a: Acc): void => {
+  /** a vertical face along the line, facing +normal (flip: facing -normal) */
+  const wall = (P: RailProfile, i0: number, i1: number, lat: number, yLo: number, yHi: number, a: Acc, flip = false): void => {
     const base = a.v;
     for (let i = i0; i <= i1; i++) { const f = frame(P, i), p = P.pts[i]; a.pos.push(p[0] + f.nx * lat, P.y[i] + yLo, p[1] + f.nz * lat, p[0] + f.nx * lat, P.y[i] + yHi, p[1] + f.nz * lat); a.uv.push(0, i * 0.2, 1, i * 0.2); }
-    for (let i = 0; i < i1 - i0; i++) { const q = base + i * 2; a.idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
+    for (let i = 0; i < i1 - i0; i++) { const q = base + i * 2; if (flip) a.idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); else a.idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
     a.v += (i1 - i0 + 1) * 2;
   };
 
@@ -142,7 +143,7 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
           // the rails: a 74 mm head on a web, standing on the sleepers (rail top at +0.03, where the wheels ride)
           for (const s of [-0.7175, 0.7175]) {
             strip(P, i, j, s - 0.037, s + 0.037, 0.03, A.steel, 6, lat);
-            wall(P, i, j, lat + s - 0.037, -0.13, 0.03, A.steel); wall(P, i, j, lat + s + 0.037, -0.13, 0.03, A.steel);
+            wall(P, i, j, lat + s - 0.037, -0.13, 0.03, A.steel, true); wall(P, i, j, lat + s + 0.037, -0.13, 0.03, A.steel);
           }
         }
       }

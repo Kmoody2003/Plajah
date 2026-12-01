@@ -8,7 +8,7 @@ const out = path.resolve(process.argv[2] || 'rail-shots'); fs.mkdirSync(out, {re
 const browser = await chromium.launch({args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist']});
 const page = await browser.newPage({viewport: {width: 1280, height: 720}});
 const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
-await page.goto('http://127.0.0.1:4333/region.html', {timeout: 120000});
+await page.goto(`http://127.0.0.1:${process.env.APEX_PORT || 4333}/region.html`, {timeout: 120000});
 await page.waitForFunction(() => window.regionViewer && window.apexWorld?.sim(), null, {timeout: 400000, polling: 1000});
 await page.waitForTimeout(6000);
 await page.evaluate(() => { window.cineJump?.(0); const c = window.regionViewer.renderer.domElement; for (const el of document.body.querySelectorAll('body > *')) if (!el.contains(c)) el.style.visibility = 'hidden'; for (let p = c.parentElement; p && p !== document.body; p = p.parentElement) for (const s of p.children) if (!s.contains(c)) s.style.visibility = 'hidden'; window.setTod?.('clear'); window.regionViewer.wx.setWeather('clear', false, true); });

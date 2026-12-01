@@ -35,7 +35,7 @@ const S = () => page.evaluate(() => {
     msg: document.getElementById('msg')?.textContent?.slice(0, 140) ?? '',
   };
 });
-await page.goto('http://127.0.0.1:4333/region.html', {timeout: 120000});
+await page.goto(`http://127.0.0.1:${process.env.APEX_PORT || 4333}/region.html`, {timeout: 120000});
 await page.waitForFunction(() => window.regionViewer && window.apexWorld, null, {timeout: 400000, polling: 1000});
 await wait(8000);
 await page.evaluate(() => {
