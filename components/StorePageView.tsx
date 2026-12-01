@@ -19,6 +19,7 @@ import { availableFor, storefrontBadge, unitPriceCents, liveVariants } from '../
 import { joinWaitlist, leaveWaitlist, isOnWaitlist } from '../services/inventoryService';
 import { StoreProduct, StoreCartItem, StoreReview, StoreProductCategory } from '../types';
 import { uploadFile } from '../services/backendService';
+import SupportWithPlusButton from './plus/SupportWithPlusButton';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const CATEGORIES: { id: StoreProductCategory | 'ALL'; label: string; emoji: string }[] = [
@@ -489,6 +490,8 @@ const StorePageView: React.FC<StorePageViewProps> = ({ onBack, onGarageSale, sel
               <Gavel size={14} /> Garage Sale
             </button>
           )}
+          {/* SupportWithPlus: back this shop's creator with Plajah+ (hidden for orgs and creators without payouts) */}
+          {sellerId && !embedded && <SupportWithPlusButton creatorUid={sellerId} variant="compact" />}
 
           <button
             onClick={() => setShowCart(true)}

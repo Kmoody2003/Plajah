@@ -457,3 +457,13 @@ test('creator change: adding to empty spots is free; removing a payable creator 
   assert.deepEqual(creatorMetadata(['a1a1a1', 'b2b2b2'], true), { boundCreatorId: 'a1a1a1', creatorIds: 'a1a1a1,b2b2b2', isMorph: 'false', route: '' }, 'several = ledger split');
   assert.deepEqual(creatorMetadata([], false), { boundCreatorId: '', creatorIds: '', isMorph: 'false', route: '' });
 });
+
+// ── Support with Plajah+ (creator pages and shops) ─────────────────────────────────────────────────
+test('support links: ?support=<uid> is read safely and built back', async () => {
+  const { supportFromUrl, plusSupportUrl } = await import('../services/payments/plusSupport');
+  assert.equal(supportFromUrl('?view=store&store=plans&support=creatorA1'), 'creatorA1');
+  assert.equal(supportFromUrl('?support=<script>'), null);
+  assert.equal(supportFromUrl('?support=ab'), null, 'too short to be an account id');
+  assert.equal(supportFromUrl(''), null);
+  assert.equal(plusSupportUrl('creatorA1', 'https://plajah.com'), 'https://plajah.com/?view=store&store=plans&support=creatorA1');
+});

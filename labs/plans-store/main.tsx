@@ -1,6 +1,6 @@
 // Plans store lab: the real Plans section of the Plajah Store on a fake client (no Firebase, no Stripe).
 //   npx vite --config plans-store-lab.vite.config.mjs -> http://127.0.0.1:3257/plans-store-lab.html
-// ?out=1 signed out · ?noorg=1 no organizations · ?mine=1 shows "Your plans" · ?checkout=success&sku=org banner.
+// ?out=1 signed out · ?noorg=1 no organizations · ?mine=1 shows "Your plans" · ?checkout=success&sku=org banner · ?support=c2xxxx backs a creator.
 // Checkout calls are recorded on window.__plans.calls instead of leaving the page.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -9,6 +9,11 @@ import PlajahPlansStore from '../../components/store/PlajahPlansStore';
 import type { planStore } from '../../services/payments/planStoreClient';
 
 const params = new URLSearchParams(location.search);
+// "Support with Plajah+" check: ?support=<uid> links resolve to a backable creator in the lab.
+const realFetch = window.fetch.bind(window);
+window.fetch = ((u: RequestInfo | URL, init?: RequestInit) => String(u).includes('/api/plus/supportable/')
+  ? Promise.resolve(new Response(JSON.stringify({ ok: true, name: 'Sheri Sings' }), { headers: { 'Content-Type': 'application/json' } }))
+  : realFetch(u, init)) as typeof fetch;
 const calls: { fn: string; args: unknown[] }[] = [];
 (window as any).__plans = { calls };
 const rec = (fn: string) => async (...args: unknown[]) => { calls.push({ fn, args }); return { ok: false as const, error: `Lab: ${fn} recorded (no Stripe here).`, status: 0 }; };

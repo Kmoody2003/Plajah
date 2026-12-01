@@ -7,6 +7,7 @@ import { Check, ChevronDown, Loader2, Minus, Plus, Sparkles, X, Building2, Searc
 import { storeSections, creditPackCards, yearlySaving, bytesLabel, type PlanCard } from '../../services/payments/planStoreCopy';
 import { formatCents, catalogItem, type Interval } from '../../services/payments/planCatalog';
 import { splitEvenly } from '../../services/payments/saleFees';
+import { supportable, supportFromUrl, SUPPORT_EVENT, SUPPORT_PARAM } from '../../services/payments/plusSupport';
 import { planStore, type MyPlans } from '../../services/payments/planStoreClient';
 import { MAX_EXTRA_LOCATIONS, DISTRICT_MIN_STUDENTS, MAX_TOPUP_TB } from '../../services/payments/planGrants';
 import type { Organization, UserProfile } from '../../types';
@@ -43,6 +44,28 @@ export default function PlajahPlansStore({ currentUserId, loadOrgs, searchCreato
   const [mine, setMine] = useState<MyPlans | null>(null);
   const [picked, setPicked] = useState<PlanCard | { pack: (typeof packs)[number] } | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'info'; text: string } | null>(null);
+  // "Support with Plajah+" from a creator page/shop (?support=<uid> or the event): that creator starts picked.
+  const [supporting, setSupporting] = useState<{ uid: string; name: string } | null>(null);
+  const [addRequest, setAddRequest] = useState<{ uid: string; name: string } | null>(null);
+  useEffect(() => {
+    const take = (uid: string | null) => {
+      if (!uid) return;
+      supportable(uid).then(r => {
+        if (!r.ok) { setNotice({ kind: 'info', text: 'That creator can’t receive Plajah+ support yet.' }); return; }
+        setSupporting({ uid, name: r.name || 'this creator' });
+        setTimeout(() => document.getElementById('plans-plus')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
+      });
+    };
+    take(supportFromUrl());
+    const onEvent = (e: Event) => take(String((e as CustomEvent).detail?.uid || '') || null);
+    window.addEventListener(SUPPORT_EVENT, onEvent);
+    return () => window.removeEventListener(SUPPORT_EVENT, onEvent);
+  }, []);
+  const stopSupporting = () => {
+    setSupporting(null);
+    const q = new URLSearchParams(window.location.search);
+    if (q.has(SUPPORT_PARAM)) { q.delete(SUPPORT_PARAM); window.history.replaceState(null, '', `${window.location.pathname}?${q}`); }
+  };
 
   // Back from Stripe Checkout: say what happened, then clean the URL.
   useEffect(() => {
@@ -117,6 +140,22 @@ export default function PlajahPlansStore({ currentUserId, loadOrgs, searchCreato
         </nav>
       </div>
 
+      {supporting && (
+        <div role="status" className="mb-6 flex flex-wrap items-center gap-3 rounded-[24px] p-4 text-sm"
+          style={{ ...glass, borderColor: 'rgba(212,0,85,.45)', background: 'var(--pj-magenta-soft, rgba(212,0,85,.12))' }}>
+          <Heart size={18} className="shrink-0 text-[color:var(--pj-magenta,#D40055)]" />
+          <span className="flex-1 min-w-[14rem]">
+            {mine?.plus[0]?.subscriptionId
+              ? <>Add <b>{supporting.name}</b> to the creators your Plajah+ backs.</>
+              : <>Supporting <b>{supporting.name}</b>: pick a Plajah+ plan below and they get the creator share every month.</>}
+          </span>
+          {mine?.plus[0]?.subscriptionId && (
+            <button onClick={() => setAddRequest(supporting)} className="h-[34px] px-4 rounded-full text-xs font-bold" style={onBrand}>Add {supporting.name}</button>
+          )}
+          <button onClick={stopSupporting} aria-label="Dismiss" className="text-[color:var(--pj-text-faint)] hover:text-[color:var(--pj-text)]"><X size={14} /></button>
+        </div>
+      )}
+
       {notice && (
         <div role="status" className="mb-6 flex items-start gap-3 rounded-[24px] p-4 text-sm"
           style={{ ...glass, borderColor: notice.kind === 'ok' ? 'rgba(6,214,160,.4)' : 'var(--pj-edge)' }}>
@@ -127,7 +166,8 @@ export default function PlajahPlansStore({ currentUserId, loadOrgs, searchCreato
       )}
 
       {mine && <YourPlans mine={mine} orgId={orgId} orgName={orgs.find(o => o.id === orgId)?.name} client={client} searchCreators={searchCreators}
-        onCreatorsChanged={() => { client.mine(orgId || undefined).then(r => { if (r.ok) setMine(r); }); setNotice({ kind: 'ok', text: 'Your creators are updated. Your next payment supports them.' }); }} />}
+        addRequest={addRequest} onAddHandled={() => setAddRequest(null)}
+        onCreatorsChanged={() => { stopSupporting(); client.mine(orgId || undefined).then(r => { if (r.ok) setMine(r); }); setNotice({ kind: 'ok', text: 'Your creators are updated. Your next payment supports them.' }); }} />}
 
       {sections.map(s => (
         <section key={s.id} id={`plans-${s.id}`} className="mb-12 scroll-mt-24">
@@ -158,7 +198,7 @@ export default function PlajahPlansStore({ currentUserId, loadOrgs, searchCreato
       </p>
 
       {picked && (
-        <ConfirmSheet picked={picked} interval={interval} orgs={orgs} orgId={orgId} setOrgId={setOrgId}
+        <ConfirmSheet picked={picked} interval={interval} orgs={orgs} orgId={orgId} setOrgId={setOrgId} supportCreator={supporting}
           signedIn={!!currentUserId} searchCreators={searchCreators} client={client} onClose={() => setPicked(null)} />
       )}
     </div>
@@ -200,13 +240,19 @@ function PlanTile({ card: c, interval, current, featured, onPick }: { card: Plan
   );
 }
 
-function YourPlans({ mine, orgId, orgName, client, searchCreators, onCreatorsChanged }: {
+function YourPlans({ mine, orgId, orgName, client, searchCreators, onCreatorsChanged, addRequest, onAddHandled }: {
   mine: MyPlans; orgId: string; orgName?: string; client: typeof planStore;
   searchCreators?: PlajahPlansStoreProps['searchCreators']; onCreatorsChanged: () => void;
+  addRequest?: { uid: string; name: string } | null; onAddHandled?: () => void;
 }) {
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const [changing, setChanging] = useState(false);
+  const [adding, setAdding] = useState<{ uid: string; name: string } | null>(null);
+  useEffect(() => {
+    if (!addRequest) return;
+    setAdding(addRequest); setChanging(true); onAddHandled?.();
+  }, [addRequest, onAddHandled]);
   const rows: { label: string; detail: string; manage?: () => Promise<any>; creators?: boolean }[] = [];
   const plus = mine.plus[0];
   const plusSku = plus ? (plus.planId && PLUS_SKU_BY_PLAN[plus.planId]) || TIER_PLAN[plus.tier] : '';
@@ -247,20 +293,25 @@ function YourPlans({ mine, orgId, orgName, client, searchCreators, onCreatorsCha
       </ul>
       {err && <p className="mt-2 text-xs text-[color:var(--pj-danger)]">{err}</p>}
       {changing && plus?.subscriptionId && (
-        <CreatorsSheet subscriptionId={plus.subscriptionId} current={plus.creators || []} max={catalogItem(plusSku)?.maxCreators ?? 1}
+        <CreatorsSheet subscriptionId={plus.subscriptionId} current={plus.creators || []} add={adding} max={catalogItem(plusSku)?.maxCreators ?? 1}
           share={(catalogItem(plusSku)?.creatorCents || 0) * (plus.interval === 'year' ? 10 : 1)} perLabel={plus.interval === 'year' ? 'a year' : 'a month'}
-          searchCreators={searchCreators} client={client} onClose={() => setChanging(false)} onChanged={() => { setChanging(false); onCreatorsChanged(); }} />
+          searchCreators={searchCreators} client={client} onClose={() => { setChanging(false); setAdding(null); }} onChanged={() => { setChanging(false); setAdding(null); onCreatorsChanged(); }} />
       )}
     </div>
   );
 }
 
 /** Change which creators a Plajah+ plan backs. The fee rule is stated before anything is charged. */
-function CreatorsSheet({ subscriptionId, current, max, share, perLabel, searchCreators, client, onClose, onChanged }: {
-  subscriptionId: string; current: { uid: string; name: string }[]; max: number; share: number; perLabel: string;
+function CreatorsSheet({ subscriptionId, current, add, max, share, perLabel, searchCreators, client, onClose, onChanged }: {
+  subscriptionId: string; current: { uid: string; name: string }[]; add?: { uid: string; name: string } | null; max: number; share: number; perLabel: string;
   searchCreators?: PlajahPlansStoreProps['searchCreators']; client: typeof planStore; onClose: () => void; onChanged: () => void;
 }) {
-  const [list, setList] = useState(current.slice(0, max));
+  // A creator added from their page joins the list; on a full plan they replace the last spot (the fee notice says so).
+  const [list, setList] = useState(() => {
+    const base = current.slice(0, max);
+    if (!add || base.some(c => c.uid === add.uid)) return base;
+    return base.length < max ? [...base, add] : [...base.slice(0, max - 1), add];
+  });
   const [q, setQ] = useState('');
   const [found, setFound] = useState<Awaited<ReturnType<NonNullable<PlajahPlansStoreProps['searchCreators']>>>>([]);
   const [busy, setBusy] = useState(false);
@@ -349,8 +400,9 @@ function Stepper({ value, set, min, max, label, unit }: { value: number; set: (n
   );
 }
 
-function ConfirmSheet({ picked, interval: startInterval, orgs, orgId, setOrgId, signedIn, searchCreators, client, onClose }: {
+function ConfirmSheet({ picked, interval: startInterval, orgs, orgId, setOrgId, signedIn, searchCreators, client, onClose, supportCreator }: {
   picked: PlanCard | { pack: { id: string; name: string; priceCents: number; line: string } };
+  supportCreator?: { uid: string; name: string } | null;
   interval: Interval; orgs: Pick<Organization, 'id' | 'name'>[]; orgId: string; setOrgId: (id: string) => void; signedIn: boolean;
   searchCreators?: PlajahPlansStoreProps['searchCreators']; client: typeof planStore; onClose: () => void;
 }) {
@@ -361,7 +413,7 @@ function ConfirmSheet({ picked, interval: startInterval, orgs, orgId, setOrgId, 
   const [creatorQ, setCreatorQ] = useState('');
   const [creators, setCreators] = useState<Awaited<ReturnType<NonNullable<PlajahPlansStoreProps['searchCreators']>>>>([]);
   // Creators this member backs: the plan's creator share splits evenly across them (server: recordCreatorSale).
-  const [backed, setBacked] = useState<{ uid: string; name: string }[]>([]);
+  const [backed, setBacked] = useState<{ uid: string; name: string }[]>(() => ('pack' in picked || picked.kind !== 'plus_plan' || !supportCreator ? [] : [supportCreator]));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 

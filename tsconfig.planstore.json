@@ -23,6 +23,8 @@
     "services/firebaseAdminRest.ts",
     "services/payments/creatorPicks.ts",
     "services/payments/saleFees.ts",
-    "labs/plans-store/main.tsx"
+    "labs/plans-store/main.tsx",
+    "services/payments/plusSupport.ts",
+    "components/plus/SupportWithPlusButton.tsx"
   ]
 }

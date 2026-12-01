@@ -1335,6 +1335,19 @@ const App: React.FC = () => {
     return () => window.removeEventListener('plajah:open-plajah-plus', openPlus);
   }, []);
 
+  // "Support with Plajah+" on a creator page or shop: the store's Plans tab with that creator picked
+  // (services/payments/plusSupport.ts). The URL becomes the shareable store link too.
+  useEffect(() => {
+    const openSupport = (e: Event) => {
+      const uid = String((e as CustomEvent).detail?.uid || '');
+      if (!/^[A-Za-z0-9_-]{6,128}$/.test(uid)) return;
+      window.history.pushState(null, '', `/?view=store&store=plans&support=${encodeURIComponent(uid)}`);
+      setView('STORE_HUB');
+    };
+    window.addEventListener('plajah:support-creator', openSupport);
+    return () => window.removeEventListener('plajah:support-creator', openSupport);
+  }, [setView]);
+
   // Open the Podcast Studio (from content-upload "Produce").
   useEffect(() => {
     const open = () => setView('PODCAST_STUDIO');

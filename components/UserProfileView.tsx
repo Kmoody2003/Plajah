@@ -163,6 +163,7 @@ import { UserAd } from '../types';
 import { useGlobalPlayerState } from '../contexts/GlobalPlayerContext';
 import { useShellNext } from '../hooks/useShellNext';
 import GlassDockProfileHeader from './GlassDockProfileHeader';
+import SupportWithPlusButton from './plus/SupportWithPlusButton';
 
 interface UserProfileViewProps {
   uid: string;
@@ -1088,6 +1089,7 @@ const UserProfileView: React.FC<UserProfileViewProps> = ({
               >
                 <Sparkles size={13} /> Stat Card
               </button>
+              {!isOwnProfile && isCreator && <SupportWithPlusButton creatorUid={profile.uid} />}
             </div>
           </div>
           

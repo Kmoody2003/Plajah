@@ -6026,6 +6026,19 @@ async function startServer() {
     }
   });
 
+  // ── Plajah+: can this account be backed right now? (drives the "Support with Plajah+" button) ─────────
+  // Public, read-only: true only for a person who can receive their share today (orgs and unpaid accounts hide it).
+  app.get('/api/plus/supportable/:uid', apiLimiter, async (req: any, res) => {
+    try {
+      const uid = String(req.params.uid || '');
+      if (!/^[A-Za-z0-9_-]{6,128}$/.test(uid)) return res.status(400).json({ ok: false });
+      const u = await fsGet(`users/${uid}`);
+      if (!u) return res.set('Cache-Control', 'public, max-age=300').json({ ok: false });
+      const route = await saleRouteFor(uid, 'plajahplus');
+      res.set('Cache-Control', 'public, max-age=300').json(route.ok === false ? { ok: false } : { ok: true, name: String(u.displayName || u.username || 'this creator').slice(0, 80) });
+    } catch { res.status(500).json({ ok: false }); }
+  });
+
   // ── Plajah+: change the creators a member backs (split plans: up to 2/3/5) ─────────────────────────
   // Free: adding creators to empty slots, or replacing creators who can no longer be paid. Otherwise a one-time
   // $2.99 (the published rebind fee), applied by the webhook after payment (type plus_creators).
