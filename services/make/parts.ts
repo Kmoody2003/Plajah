@@ -2,7 +2,7 @@
 // A request ("rune-etched bone dagger, 40 cm, Void Stalker tier") becomes a part recipe; the recipe is built on
 // this device (any browser, free, no model), checked, and exported as a GLB + manifest. Pure: no Firebase here
 // (saving is partStore.ts), so the planner, the tests and the server can all use it.
-import { buildPart, normalizeParams, type BuiltPart } from '../../playkit/parts/build';
+import { buildPart, normalizeParams, partName, type BuiltPart } from '../../playkit/parts/build';
 import { exportGlb, makeManifest, type PartManifest } from '../../playkit/parts/export';
 import { Hasher } from '../../playkit/parts/math';
 import { PALETTES } from '../../playkit/parts/materials';
@@ -103,7 +103,7 @@ export function parsePartRequest(text: string, opts: { seed?: number } = {}): Pa
     if (Math.abs(Number(normalized[key]) - asked) > 0.005) notes.push(`${Math.round(asked * 100)} cm is outside what the ${fam.label.toLowerCase()} generator makes, so it's ${Math.round(Number(normalized[key]) * 100)} cm.`);
   }
   const recipe: PartRecipe = { family: fam.id, params: normalized, seed: opts.seed ?? seedFor(text) };
-  const label = fam.name?.(normalized) ?? fam.label;
+  const label = partName(fam, normalized);
   return { recipe, family: fam, label, notes };
 }
 

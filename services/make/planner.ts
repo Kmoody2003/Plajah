@@ -5,7 +5,7 @@
 import { ENGINES, getEngine } from '../genCloud/catalog';
 import type { Aspect, MakeContext, MakePlan, MakeStep, StepKind } from './types';
 import { parsePartRequest, partCatalogLine, partStep, seedFor, wantsPart } from './parts';
-import { normalizeParams } from '../../playkit/parts/build';
+import { normalizeParams, partName } from '../../playkit/parts/build';
 import { getFamily } from '../../playkit/parts/registry';
 
 const KINDS: StepKind[] = ['image', 'edit', 'video', 'voice', 'music', 'place', 'part'];
@@ -275,7 +275,7 @@ export function revisePlan(plan: MakePlan, text: string): Revision {
       const key = ({ bow: 'span', pauldron: 'size', clasp: 'size', chest: 'width', lantern: 'height' } as Record<string, string>)[fam.id] ?? 'length';
       const m = Number(size[1]) / (size[2] === 'cm' ? 100 : size[2] === 'mm' ? 1000 : 1);
       s.part = { ...s.part, params: normalizeParams(fam, { ...s.part.params, [key]: m }) };
-      s.label = `Build ${(fam.name?.(s.part.params) ?? fam.label).toLowerCase()} from code · checked + GLB`;
+      s.label = `Build ${partName(fam, s.part.params).toLowerCase()} from code · checked + GLB`;
       understood = true; notes.push(`${Math.round(m * 100)} cm`);
     }
   }

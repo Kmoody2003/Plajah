@@ -75,10 +75,23 @@ syncs the record (recipe + manifest + file URLs) as creative project kind `game-
 Signed out: the part works in the page and nothing is saved. `addPartToStudioLibrary` puts it on the Game Studio
 shelf (pipeline `make-code`, recipe in settings); that shelf is still the admin machine's disk.
 
+## Viewing them: the parts shelf
+
+Photos › Made has a **3D parts** tab (`components/parts/PartsShelf.tsx`, mounted by `appMake.tsx` with
+`partsSource={cloudShelf}`). Saved parts are grouped **Weapons → Cosmetics → Props**, then by family (Blade,
+Hafted weapon, Bow, Focus, …), newest first, with counts on the filter chips and search over names, families and
+palettes (names carry the palette: "Bone dagger, 40 cm · Void Stalker"). Each card shows a cover rendered at save
+time (`playkit/parts/thumb.ts`, stored as `{id}.png` and the creative project's cover); parts without one get a
+thumbnail rendered in the page from the recipe. Picking a part opens the inspector: a 3D view (drag to turn,
+sockets / collision overlays), checks, triangles per LOD, draws, sockets, size, and Download GLB / Manifest /
+Copy recipe. The list is one query (`listCloudProjects('game-part')`; the family comes from the id), and a part
+is loaded only when opened. Grouping and search are pure (`services/make/partShelf.ts`, tested). Lab:
+`/parts-shelf.html` on the parts lab server, over a browser-local shelf the lab's "Save to shelf" fills.
+
 ## Not done yet
 
-- Make's thread shows a part as a card (name, triangles, checks, Download GLB); there is no 3D preview in the
-  thread yet: the lab has it.
+- Make's thread shows a part as a card (name, triangles, checks, Download GLB); the 3D view lives on the shelf.
+- The shelf has no delete or rename yet, and no "use in a game" action beyond copying the recipe.
 - No in-game consumer yet: Vesselbound's `loadouts.ts` still loads its sculpted GLBs. Next: a loot entry that names
   a recipe instead of a URL, built at load with `partObject` and instanced.
 - Item names and lore are placeholders. Vesselbound has no item tiers in canon; "Void Stalker tier" sets the

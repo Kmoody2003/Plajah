@@ -9,6 +9,7 @@ import MakeGallery from './MakeGallery';
 import { startFabulaProject, startTelaProject } from '../../services/make/handoff';
 import { outputToFile } from '../../services/genCloud/client';
 import type { MakeOutput } from '../../services/make/types';
+import { cloudShelf } from '../../services/make/partStore';
 
 let shared: MakeEngine | null = null;
 export const appMakeEngine = (): MakeEngine => (shared ??= realMakeEngine());
@@ -25,6 +26,7 @@ export function PhotosMade() {
       <div className="h-[calc(100vh-8rem)] min-h-[560px] rounded-2xl overflow-hidden border border-white/[0.08]">
         <MakeGallery
           targets={['tela', 'fabula']}
+          partsSource={cloudShelf}
           onStartProject={(target, o, run) => {
             if (target === 'tela') startTelaProject(o, run.title);
             else if (target === 'fabula') void startFabulaProject(o, run.title).catch(() => alert('Could not open this in Fabula. Try again.'));

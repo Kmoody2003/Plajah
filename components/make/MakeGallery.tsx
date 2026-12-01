@@ -9,8 +9,10 @@ import { fromLabel } from '../../services/make/history';
 import { creditsLine } from '../../services/make/money';
 import { getEngine } from '../../services/genCloud/catalog';
 import type { MakeContext, MakeOutput, MakeRun } from '../../services/make/types';
+import type { ShelfSource } from '../../services/make/partShelf';
+import PartsShelf from '../parts/PartsShelf';
 
-type Filter = 'all' | 'images' | 'motion' | 'starred' | 'rooms';
+type Filter = 'all' | 'images' | 'motion' | 'starred' | 'rooms' | 'parts';
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: 'All runs' }, { id: 'images', label: 'Images' }, { id: 'motion', label: 'Motion' }, { id: 'starred', label: 'Starred' }, { id: 'rooms', label: 'From other apps' },
 ];
@@ -32,7 +34,11 @@ const whereOf = (r: MakeRun) => {
   return w.has('cloud') && w.has('local') ? 'this PC + cloud' : w.has('cloud') ? 'cloud' : 'this PC';
 };
 
-export default function MakeGallery({ onStartProject, targets }: { onStartProject?: (target: ProjectTarget, o: MakeOutput, run: MakeRun) => void; targets?: ProjectTarget[] }) {
+export default function MakeGallery({ onStartProject, targets, partsSource }: {
+  onStartProject?: (target: ProjectTarget, o: MakeOutput, run: MakeRun) => void; targets?: ProjectTarget[];
+  /** Where saved game parts live; when given, a "3D parts" tab shows them on their own organised shelf. */
+  partsSource?: ShelfSource;
+}) {
   const engine = useMakeEngine();
   const [runs, setRuns] = useState<MakeRun[]>([]);
   const [filter, setFilter] = useState<Filter>('all');
@@ -61,7 +67,7 @@ export default function MakeGallery({ onStartProject, targets }: { onStartProjec
   const send = (t = text, by?: 'device' | 'browser') => { if (!t.trim()) return; s.send(t, by); setText(''); };
 
   return (
-    <div className="h-full w-full bg-[#020202] text-[#F5F3F7] grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px]" style={{ fontFamily: 'Outfit, system-ui, sans-serif' }}>
+    <div className={`h-full w-full bg-[#020202] text-[#F5F3F7] grid grid-cols-1 ${filter === 'parts' && partsSource ? '' : 'lg:grid-cols-[minmax(0,1fr)_340px]'}`} style={{ fontFamily: 'Outfit, system-ui, sans-serif' }}>
       <main className="flex flex-col min-w-0 min-h-0">
         <div className="px-5 lg:px-7 pt-5 pb-4 flex flex-col gap-3 border-b border-white/[0.08]">
           <form onSubmit={e => { e.preventDefault(); send(); }} className="min-h-[60px] rounded-[18px] bg-white/[0.05] border border-white/[0.12] flex items-center gap-2.5 pl-[18px] pr-2 py-2 flex-wrap">
@@ -77,13 +83,16 @@ export default function MakeGallery({ onStartProject, targets }: { onStartProjec
             <button type="submit" className="h-11 px-5 rounded-xl bg-[#8B5CF6] text-white text-sm font-semibold">Make</button>
           </form>
           <div role="group" aria-label="Filter" className="flex gap-2 flex-wrap">
-            {FILTERS.map(f => (
+            {[...FILTERS, ...(partsSource ? [{ id: 'parts' as Filter, label: '3D parts' }] : [])].map(f => (
               <button key={f.id} type="button" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}
                 className={`h-8 px-3.5 rounded-2xl text-[13px] ${filter === f.id ? 'bg-[#F5F3F7] text-black' : 'border border-white/[0.14] text-[#D6D1DD] hover:bg-white/5'}`}>{f.label}</button>
             ))}
           </div>
         </div>
 
+        {filter === 'parts' && partsSource ? (
+          <div className="flex-1 min-h-0"><PartsShelf source={partsSource} reloadKey={runs.length} /></div>
+        ) : (
         <div className="flex-1 overflow-auto px-5 lg:px-7 py-5 flex flex-col gap-7">
           {live && (liveRunning || s.busy) && (
             <section className="flex flex-col gap-2.5" aria-label="Making now">
@@ -117,9 +126,10 @@ export default function MakeGallery({ onStartProject, targets }: { onStartProjec
             );
           })}
         </div>
+        )}
       </main>
 
-      <aside aria-label="Selected result" className="hidden lg:flex flex-col gap-4 border-l border-white/[0.08] px-5 py-5 overflow-auto">
+      <aside aria-label="Selected result" className={`hidden ${filter === 'parts' && partsSource ? '' : 'lg:flex'} flex-col gap-4 border-l border-white/[0.08] px-5 py-5 overflow-auto`}>
         {!selOut || !selRun ? (
           <div className="m-auto text-center text-sm text-[#A9A3B3] max-w-[240px]">Pick a result to refine it or start a project from it.</div>
         ) : (

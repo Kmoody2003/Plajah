@@ -241,3 +241,26 @@ test('Make: "another take" re-seeds; "make it 60 cm" resizes', () => {
   assert.equal(b.plan.steps[0].part!.params.length, 0.6);
   assert.ok(b.understood);
 });
+
+test('shelf: grouped Weapons → Cosmetics → Props, families in order, newest first; search and filters', async () => {
+  const { groupShelf, shelfCounts, memoryShelf, shelfItem, familyOfId } = await import('../services/make/partShelf');
+  const mk = (text: string, t: number) => {
+    const req = parsePartRequest(text)!;
+    const p = buildPart(req.recipe);
+    return { ...shelfItem(`${p.family.id}-${p.hash.slice(0, 12)}`, p.name, t)!, recipe: p.recipe };
+  };
+  const items = [mk('hexagonal lantern 30 cm', 1), mk('bone dagger 40 cm 3d', 2), mk('greatsword 150 cm 3d', 5), mk('star amulet 3d', 3), mk('oak longbow 3d', 4)];
+  const g = groupShelf(items);
+  assert.deepEqual(g.map(x => x.label), ['Weapons', 'Cosmetics', 'Props']);
+  assert.deepEqual(g[0].families.map(f => f.family), ['blade', 'bow']);
+  assert.deepEqual(g[0].families[0].items.map(i => i.updatedAt), [5, 2], 'newest first');
+  assert.deepEqual(groupShelf(items, { text: 'dagger' }).flatMap(x => x.families.flatMap(f => f.items.map(i => i.name))), [items[1].name]);
+  assert.deepEqual(groupShelf(items, { category: 'prop' }).map(x => x.label), ['Props']);
+  assert.equal(groupShelf(items, { text: 'cosmetics' })[0].label, 'Cosmetics');
+  assert.deepEqual(shelfCounts(items).byCat, { all: 5, weapon: 3, prop: 1, cosmetic: 1 });
+  assert.equal(familyOfId('blade-0123456789ab'), 'blade');
+  assert.equal(shelfItem('spaceship-0123', 'x', 1), null, 'unknown families are left off the shelf');
+  const shelf = memoryShelf(items);
+  assert.equal((await shelf.list()).length, 5);
+  assert.deepEqual((await shelf.load(items[1].id))!.recipe, items[1].recipe);
+});

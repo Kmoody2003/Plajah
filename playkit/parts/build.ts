@@ -2,7 +2,7 @@
 // normals and box-projected UVs, merge per material, fit the draws to the GPU tier, and hash the result.
 import { BUDGETS, LOD_DETAIL, LOD_SHARE } from './budget';
 import { Hasher, frameQuat, seeded } from './math';
-import { linear, resolveMaterial, type PartMaterial } from './materials';
+import { PALETTES, linear, resolveMaterial, type PartMaterial } from './materials';
 import { getFamily } from './registry';
 import type { Bounds, BudgetClass, CollisionShape, GpuTier, LodLevel, MeshPrim, ParamValues, PartFamily, PartRecipe, Piece, Quat, Socket, V3 } from './types';
 
@@ -40,6 +40,13 @@ export function normalizeParams(fam: PartFamily, params: ParamValues = {}): Para
     else out[d.key] = typeof v === 'boolean' ? v : d.def;
   }
   return out;
+}
+
+/** Display name: the family's own ("Bone dagger, 40 cm") plus the palette when it has one ("· Void Stalker"). */
+export function partName(fam: PartFamily, params: ParamValues): string {
+  const base = fam.name?.(params) ?? fam.label;
+  const pal = PALETTES[String(params.palette)];
+  return pal && pal.id !== 'plain' ? `${base} · ${pal.label}` : base;
 }
 
 export function defaultRecipe(familyId: string, seed = 1): PartRecipe {
@@ -233,7 +240,7 @@ export function buildPart(recipe: PartRecipe, opts: { tier?: GpuTier } = {}): Bu
   return {
     recipe: { family: fam.id, params, seed },
     family: { id: fam.id, version: fam.version, label: fam.label, category: fam.category },
-    name: fam.name?.(params) ?? fam.label,
+    name: partName(fam, params),
     budgetClass, tier, lods, sockets, collision, materials, remaps, groups, bounds,
     hash: h.hex(),
     shells: runs.map(r => r.shells),

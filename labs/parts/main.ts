@@ -15,6 +15,8 @@ import { frameQuat } from '../../playkit/parts/math';
 import { partObject, collisionHelper, socketHelper, attachToSocket, setGroupAngle } from '../../playkit/parts/three';
 import { tslMaterial } from '../../playkit/parts/tsl';
 import { parsePartRequest } from '../../services/make/parts';
+import { localShelf } from '../../services/make/partShelf';
+import { partId } from '../../playkit/parts/export';
 import type { GpuTier, ParamValues, PartFamily, V3 } from '../../playkit/parts/types';
 
 type View = 'part' | 'character';
@@ -30,6 +32,7 @@ const h = (tag: string, attrs: Record<string, string> = {}, text?: string) => { 
 
 document.getElementById('app')!.innerHTML = `
   <header><div class="mark" aria-hidden="true"></div><h1>Parts Lab</h1><span class="sub">Game parts written as code · Vesselbound first</span><span class="grow"></span>
+    <button class="btn" id="save">Save to shelf</button><a class="btn" href="/parts-shelf.html" style="display:inline-flex;align-items:center;text-decoration:none">Open shelf</a>
     <button class="btn" id="dl-glb">Download GLB</button><button class="btn" id="dl-json">Download manifest</button></header>
   <aside id="left">
     <section class="panel"><h2>Describe it</h2>
@@ -294,6 +297,12 @@ $('#reseed').onclick = () => { state.seed = (state.seed + 1) >>> 0; renderParams
   renderFamilies(); renderParams(); rebuild();
 };
 const download = (name: string, data: BlobPart, type: string) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+const shelf = localShelf();
+$('#save').onclick = () => {
+  if (!part || !report?.ok) return;
+  shelf.put({ id: partId(part), name: part.name, family: part.family.id, category: part.family.category, updatedAt: Date.now(), recipe: part.recipe });
+  $('#save').textContent = 'Saved'; setTimeout(() => { $('#save').textContent = 'Save to shelf'; }, 1200);
+};
 $('#dl-glb').onclick = () => { if (!part || !report) return; const m = makeManifest(part, report); download(`${m.id}.glb`, exportGlb(part, m) as BlobPart, 'model/gltf-binary'); };
 $('#dl-json').onclick = () => { if (!part || !report) return; const m = makeManifest(part, report); download(`${m.id}.json`, JSON.stringify(m, null, 1), 'application/json'); };
 

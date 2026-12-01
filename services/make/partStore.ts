@@ -12,6 +12,7 @@ import { scheduleCreativeSync, listCloudProjects, loadCloudProject } from '../cr
 import type { PartManifest } from '../../playkit/parts/export';
 import type { PartRecipe } from '../../playkit/parts/types';
 import type { MadePart } from './parts';
+import { shelfItem, type ShelfSource } from './partShelf';
 
 export const PART_KIND = 'game-part';
 
@@ -22,15 +23,16 @@ export interface SavedPart {
   hash: string;
   glbUrl: string;
   manifestUrl: string;
+  thumbUrl?: string;
   manifest: PartManifest;
   savedAt: number;
 }
 
-async function putOnce(path: string, bytes: Uint8Array): Promise<string> {
+async function putOnce(path: string, bytes: Uint8Array, contentType = 'application/octet-stream'): Promise<string> {
   const r = ref(storage, path);
   try { await getMetadata(r); return await getDownloadURL(r); } catch { /* not there yet */ }
   // octet-stream: the owner path accepts it (storage.rules isOwnerPathType); model/gltf-binary isn't a listed media type
-  await uploadBytes(r, bytes, { contentType: 'application/octet-stream', customMetadata: { kind: PART_KIND } });
+  await uploadBytes(r, bytes, { contentType, customMetadata: { kind: PART_KIND } });
   return getDownloadURL(r);
 }
 
@@ -40,12 +42,15 @@ export async function savePart(made: MadePart): Promise<SavedPart | null> {
   if (!uid) return null;
   const { manifest } = made;
   const base = `users/${uid}/make/parts/${manifest.id}`;
-  const [glbUrl, manifestUrl] = await Promise.all([
+  // the shelf's cover picture; a failed render never blocks the save (the shelf renders one itself then)
+  const thumb = import('../../playkit/parts/thumb').then(m => m.renderThumb(made.part)).then(async b => putOnce(`${base}.png`, new Uint8Array(await b.arrayBuffer()), 'image/png')).catch(() => undefined);
+  const [glbUrl, manifestUrl, thumbUrl] = await Promise.all([
     putOnce(`${base}.glb`, made.glb),
     putOnce(`${base}.json`, new TextEncoder().encode(JSON.stringify(manifest, null, 1))),
+    thumb,
   ]);
-  const saved: SavedPart = { id: manifest.id, name: manifest.name, recipe: manifest.recipe, hash: manifest.hash, glbUrl, manifestUrl, manifest, savedAt: Date.now() };
-  scheduleCreativeSync({ kind: PART_KIND, localId: manifest.id, title: manifest.name, json: JSON.stringify(saved) });
+  const saved: SavedPart = { id: manifest.id, name: manifest.name, recipe: manifest.recipe, hash: manifest.hash, glbUrl, manifestUrl, thumbUrl, manifest, savedAt: Date.now() };
+  scheduleCreativeSync({ kind: PART_KIND, localId: manifest.id, title: manifest.name, json: JSON.stringify(saved), ...(thumbUrl ? { coverUrl: thumbUrl } : {}) });
   return saved;
 }
 
@@ -59,6 +64,19 @@ export async function loadSavedPart(id: string): Promise<SavedPart | null> {
   const p = await loadCloudProject(PART_KIND, id);
   return p ? JSON.parse(p.json) as SavedPart : null;
 }
+
+/** The shelf over the user's cloud parts: one list query (names, covers, families from the ids), one load on open. */
+export const cloudShelf: ShelfSource = {
+  where: 'Your account · every device',
+  async list() {
+    const heads = await listCloudProjects(PART_KIND);
+    return heads.map(h => shelfItem(h.localId, h.title, h.updatedAt, h.coverUrl ? { thumbUrl: h.coverUrl } : {})).filter((x): x is NonNullable<typeof x> => !!x);
+  },
+  async load(id) {
+    const p = await loadSavedPart(id);
+    return p ? { recipe: p.recipe, name: p.name, glbUrl: p.glbUrl, manifestUrl: p.manifestUrl } : null;
+  },
+};
 
 /**
  * Admins: put the part on the Game Studio library shelf too (a prop, pipeline `make-code`, its recipe in the

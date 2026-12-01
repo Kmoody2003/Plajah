@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "allowJs": false, "noEmit": true, "strict": true, "skipLibCheck": true, "types": ["vite/client", "node"] },
-  "include": ["playkit/parts/**/*.ts", "services/make/parts.ts", "services/make/planner.ts", "services/make/route.ts", "services/make/runner.ts", "services/make/types.ts", "labs/parts/*.ts", "tests/parts.test.ts"]
+  "include": ["playkit/parts/**/*.ts", "services/make/parts.ts", "services/make/planner.ts", "services/make/route.ts", "services/make/runner.ts", "services/make/types.ts", "labs/parts/*.ts", "labs/parts/*.tsx", "components/parts/*.tsx", "services/make/partShelf.ts", "tests/parts.test.ts"]
 }
