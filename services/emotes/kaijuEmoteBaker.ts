@@ -1,7 +1,7 @@
 // kaijuEmoteBaker — bakes a KaijuArt clip into a looping strip of square frames.
 //
 // The characters are ALWAYS drawn by the real canvas puppet (KaijuCanvasFigure over sprites baked from the
-// very SVG the stage uses), so an emote Lorik is the stage Lorik — one likeness everywhere. What this file
+// very SVG the stage uses), so an emote Chora is the stage Chora — one likeness everywhere. What this file
 // adds is the emote house look from emoteRig: a gel-coloured glow behind the character, a coloured rim on
 // the lower-right edge, a whisper of key light from the top-left, a soft contact shadow, and (bust only)
 // a soft fade where the crop cuts through the body, so the tile reads as a lit object rather than a crop.
@@ -18,8 +18,8 @@ import { KAIJU_FRAMES } from './packs/kaijuPack';   // the framing boxes live wi
 
 const FPS = 15, MAX_FRAMES = 24;
 const GEL: Record<KaijuWho, { glow: string; rim: string }> = {
-  lorik: { glow: '176,75,255', rim: '255,79,216' },    // purple aura, magenta rim (his crest / belly)
-  lumi: { glow: '255,138,42', rim: '255,170,80' },     // orange aura, warm rim (her eyes / belly)
+  chora: { glow: '176,75,255', rim: '255,79,216' },    // purple aura, magenta rim (his crest / belly)
+  reello: { glow: '255,138,42', rim: '255,170,80' },     // orange aura, warm rim (her eyes / belly)
 };
 
 // One sprite bake per character per resolution: it mounts the SVG puppet and rasterises a dozen parts, so a

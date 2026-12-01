@@ -7,7 +7,7 @@
 //
 // Art comes in three kinds:
 //   • svg   — vector art drawn under the shared light plot (services/emotes/emoteRig.ts)
-//   • kaiju — Lorik / Lumi performing a pose clip, baked from the real canvas puppet so the
+//   • kaiju — Chora / Reello performing a pose clip, baked from the real canvas puppet so the
 //             likeness never drifts (services/emotes/packs/kaijuPack.ts)
 //   • image — a creator's uploaded channel emote (PNG / GIF / WebP)
 
@@ -16,7 +16,7 @@ import type { SvgAnim } from './emoteAnimators';
 
 export type EmotePackId =
   | 'core'       // the classics: faces + icons, glossy amber under the house light plot
-  | 'kaiju'      // Lorik & Lumi, animated
+  | 'kaiju'      // Chora & Reello, animated
   | 'neon'       // The Futurist: light as the material
   | 'riso'       // The Rebellious Hand: misregistered riso stamps
   | 'gilded'     // The Classical Mind: gold leaf, laurels, proportion
@@ -49,7 +49,7 @@ export type ChorusEvolution =
   | 'shockwave'  // a giant stomp with a ring that rolls out to the edges
   | 'summon';    // kaiju only: the full-size character walks on and performs
 
-export type KaijuWho = 'lorik' | 'lumi';
+export type KaijuWho = 'chora' | 'reello';
 
 /** One character's performance inside a kaiju emote. */
 export interface KaijuActor {

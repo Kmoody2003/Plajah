@@ -105,7 +105,7 @@ export const EmoteStudioSheet: React.FC<EmoteStudioSheetProps> = ({ streamId, se
       <div className="flex-1 overflow-y-auto px-2 pb-4">
         <p className="px-3 pt-1 pb-1 text-[11px] uppercase tracking-wider text-white/40">On this stream</p>
         <Toggle on={s.chorus !== false} onChange={v => set({ chorus: v })} title="Chorus" hint="When lots of people send the same emote at once it grows — a wall, a storm, a firework." />
-        <Toggle on={s.summons !== false} onChange={v => set({ summons: v })} title="Kaiju summons" hint="A full chorus of a Lorik or Lumi emote brings the kaiju onto your stream." />
+        <Toggle on={s.summons !== false} onChange={v => set({ summons: v })} title="Kaiju summons" hint="A full chorus of a Chora or Reello emote brings the kaiju onto your stream." />
         <Toggle on={s.crowdLight !== false} onChange={v => set({ crowdLight: v })} title="Crowd Light" hint="The colours your chat sends glow around the edge of the stream." />
         <Toggle on={!!s.emoteOnly} onChange={v => set({ emoteOnly: v })} title="Emote-only chat" hint="Chat messages must be emotes. Good for hype moments and slowing a raid." />
         <Toggle on={!!s.bake} onChange={v => set({ bake: v })} title="Bake emotes into the stream" hint="Draws emotes into the video itself, so recordings and restreams keep them. Uses the effects engine (warmer phone)." />

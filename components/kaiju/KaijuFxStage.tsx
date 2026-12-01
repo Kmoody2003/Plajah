@@ -23,7 +23,7 @@ export const KAIJU_PRESETS: { name: string; style: KaijuStyle | 'auto'; clips?: 
   { name: 'Rock Headbang', style: 'rock', stage2d: true },
   { name: 'Ballet & Cinema', style: 'ballet', stage2d: true },
   { name: 'Kaiju Music Video (Clips)', style: 'auto', clips: true },
-  { name: 'Kaiju Disco 2D (Lorik & Lumi)', style: 'auto', stage2d: true },
+  { name: 'Kaiju Disco 2D (Chora & Reello)', style: 'auto', stage2d: true },
   { name: 'Kaiju Disco 3D (Chora & Reello)', style: 'auto', stage3d: true },
 ];
 

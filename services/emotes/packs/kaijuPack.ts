@@ -1,7 +1,7 @@
-// kaijuPack — Lorik & Lumi as animated emotes.
+// kaijuPack — Chora & Reello as animated emotes.
 //
 // Every emote is a pose clip for the REAL canvas puppet (kaijuEmoteBaker draws it with KaijuCanvasFigure),
-// so the likeness can't drift: Lorik (music — purple/magenta, mic + LORIK book) and Lumi (vision/light —
+// so the likeness can't drift: Chora (music — purple/magenta, mic + CHORA book) and Reello (vision/light —
 // navy → orange, glowing eyes, camera) look exactly as they do on stage. Faces reuse FACE_2D, the same
 // expression partials the stage's emotion director uses. Only the glyphs around them (hearts, zzz, notes,
 // steam, speed lines, "GG") are drawn here, in 0..128 emote space.
@@ -25,7 +25,7 @@ export const KAIJU_FRAMES = {
   full: { cx: 0, cy: -140, side: 320 },
 } as const;
 
-const LORIK = '#B04BFF', LORIK_HOT = '#D1287F', LUMI = '#FF8A2A';
+const CHORA = '#B04BFF', CHORA_HOT = '#D1287F', REELLO = '#FF8A2A';
 const NECK_Y = -112, HEAD_SCALE = 1.1;   // KaijuFigure geometry (duplicated: importing it would pull React into the registry)
 
 // ── clip math ────────────────────────────────────────────────────────────────────────────────────────
@@ -58,7 +58,7 @@ function mix(a: P, b: P, w: number): P {
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof Pose>) { const va = a[k] ?? REST[k], vb = b[k] ?? REST[k]; o[k] = va + (vb - va) * w; }
   return o as P;
 }
-/** Canonical (stage-left, Lorik-facing-right) pose → the partner on the right. */
+/** Canonical (stage-left, Chora-facing-right) pose → the partner on the right. */
 const mir = (p: P): P => mirrorPose(pose(p));
 
 // ── emote-space helpers for overlays ─────────────────────────────────────────────────────────────────
@@ -154,7 +154,7 @@ function def(code: string, name: string, gel: string, motion: EmoteMotion, tags:
 
 // ── the clips ────────────────────────────────────────────────────────────────────────────────────────
 
-// :roar: — Lorik rears back, then lunges into a frill-flared ROAR with claws up and a shaking head.
+// :roar: — Chora rears back, then lunges into a frill-flared ROAR with claws up and a shaking head.
 const roarP = (u: number): P => {
   const pre = kf(u, [[0, 0], [0.22, 1], [0.3, 0], [1, 0]]);
   const roar = kf(u, [[0, 0], [0.22, 0], [0.3, 1.12], [0.38, 1], [0.72, 1], [0.88, 0], [1, 0]]);
@@ -183,7 +183,7 @@ const roarO = (g: CanvasRenderingContext2D, u: number) => {
   g.restore();
 };
 
-// :rawr: — Lumi's tiny "scary" rawr: claws up, head tilt, pleased with herself.
+// :rawr: — Reello's tiny "scary" rawr: claws up, head tilt, pleased with herself.
 const rawrP = (u: number): P => {
   const up = kf(u, [[0, 0], [0.2, 1.1], [0.28, 1], [0.7, 1], [0.86, 0], [1, 0]]), w = up * osc(u, 4);
   return {
@@ -193,10 +193,10 @@ const rawrP = (u: number): P => {
 };
 const rawrO = (g: CanvasRenderingContext2D, u: number) => {
   const up = kf(u, [[0, 0], [0.24, 0], [0.32, 1.15], [0.38, 1], [0.7, 1], [0.84, 0], [1, 0]]);
-  word(g, 'rawr!', 100, 24, 17 * up, LUMI, Math.min(1, up * 1.4), 0.22);
+  word(g, 'rawr!', 100, 24, 17 * up, REELLO, Math.min(1, up * 1.4), 0.22);
 };
 
-// :kaijuhype: — Lorik squats, launches with arms up, lands in a squash. One big jump per loop.
+// :kaijuhype: — Chora squats, launches with arms up, lands in a squash. One big jump per loop.
 const hypeP = (u: number): P => {
   const crouch = kf(u, [[0, 0.3], [0.16, 1], [0.24, -0.2], [0.62, 0], [0.7, 1], [0.84, -0.1], [1, 0.3]]);
   const air = hump(u, 0.2, 0.66), up = kf(u, [[0, 0.2], [0.16, 0], [0.22, 1], [0.62, 1], [0.74, 0.3], [1, 0.2]]);
@@ -219,7 +219,7 @@ const hypeO = (g: CanvasRenderingContext2D, u: number) => {
   puff(g, 40 - land * 8, 116, 4 + land * 3, land * 0.8); puff(g, 88 + land * 8, 116, 4 + land * 3, land * 0.8);
 };
 
-// :kaijulove: — Lumi in love: heart eyes, swaying, hearts floating up.
+// :kaijulove: — Reello in love: heart eyes, swaying, hearts floating up.
 const loveP = (u: number): P => ({
   ...face('love'), headRot: 7 * osc(u), headX: 3 * osc(u), headY: -2 * Math.abs(osc(u, 2)), rot: 1.5 * osc(u),
   headScale: 1 + 0.03 * Math.abs(osc(u, 2)), armL: -32, armR: -32, mane: 0.25 + 0.15 * osc(u, 2), blush: 1, glow: 0.2,
@@ -231,7 +231,7 @@ const loveO = (g: CanvasRenderingContext2D, u: number) => {
   }
 };
 
-// :kaijulol: — Lorik cracking up: squeezed-shut laugh, head thrown back on every "HA", bouncing.
+// :kaijulol: — Chora cracking up: squeezed-shut laugh, head thrown back on every "HA", bouncing.
 const lolP = (u: number): P => {
   const ha = Math.pow(Math.abs(Math.sin(Math.PI * 3 * u)), 0.6);   // three HAs per loop
   return {
@@ -246,7 +246,7 @@ const lolO = (g: CanvasRenderingContext2D, u: number) => {
   word(g, 'HA', x, y - f * 6, 15 + 4 * f, '#FFD23A', a, r);
 };
 
-// :kaijucry: — Lumi sobbing, two comedic waterfalls of tears arcing out of her eyes.
+// :kaijucry: — Reello sobbing, two comedic waterfalls of tears arcing out of her eyes.
 const cryP = (u: number): P => {
   const sob = Math.pow(Math.abs(Math.sin(Math.PI * 2 * u)), 2);
   return {
@@ -272,7 +272,7 @@ const cryO = (g: CanvasRenderingContext2D, u: number) => {
   g.restore();
 };
 
-// :kaijusleep: — Lorik dozing: drooped head, slow breath, snore bubble mouth, Zzz drifting up.
+// :kaijusleep: — Chora dozing: drooped head, slow breath, snore bubble mouth, Zzz drifting up.
 const sleepP = (u: number): P => ({
   ...face('sleep'), headRot: 10 + 3 * osc(u), headY: 4 + 3 * osc(u), headX: 2 * osc(u), rot: 1.5, sy: 1 + 0.02 * osc(u, 1, 0.25),
   mouth: 0.08 + 0.12 * (0.5 + 0.5 * osc(u, 1, 0.25)), mouthW: 0.2, mane: -0.1, armL: 4, armR: 4, blush: 0.55,
@@ -284,7 +284,7 @@ const sleepO = (g: CanvasRenderingContext2D, u: number) => {
   }
 };
 
-// :kaijurage: — Lumi fuming: furious brows, trembling, steam blasting from both sides of her head.
+// :kaijurage: — Reello fuming: furious brows, trembling, steam blasting from both sides of her head.
 const rageP = (u: number): P => {
   const puffK = Math.pow(Math.abs(Math.sin(Math.PI * 2 * u)), 3), sh = osc(u, 16);
   return {
@@ -309,7 +309,7 @@ const rageO = (g: CanvasRenderingContext2D, u: number) => {
   g.stroke(); g.restore();
 };
 
-// :kaijushock: — Lumi jolts back: eyes huge, hands up, an "!" pops — then slowly recovers.
+// :kaijushock: — Reello jolts back: eyes huge, hands up, an "!" pops — then slowly recovers.
 const shockP = (u: number): P => {
   const j = kf(u, [[0, 0], [0.14, 0], [0.2, 1.15], [0.27, 1], [0.66, 1], [0.86, 0], [1, 0]]), tr = j * osc(u, 18);
   return {
@@ -323,7 +323,7 @@ const shockO = (g: CanvasRenderingContext2D, u: number) => {
   burst(g, 64, 50, 52, 62, 10, hump(u, 0.17, 0.4), '#FFF4E0', 3);
 };
 
-// :kaijusmug: — Lorik's eyebrow waggle: half-lidded, sly side-eye, head cocked.
+// :kaijusmug: — Chora's eyebrow waggle: half-lidded, sly side-eye, head cocked.
 const smugP = (u: number): P => {
   const wag = hump(u, 0.25, 0.65) * osc(u, 5);
   return {
@@ -333,7 +333,7 @@ const smugP = (u: number): P => {
 };
 const smugO = (g: CanvasRenderingContext2D, u: number) => spark(g, 92, 84, 6 * hump(u, 0.3, 0.6), hump(u, 0.3, 0.6) * 1.4, '#FFE680');
 
-// :kaijucool: — Lumi drops her shades, nods, a glint skates across the lenses.
+// :kaijucool: — Reello drops her shades, nods, a glint skates across the lenses.
 const coolP = (u: number): P => {
   const sh = kf(u, [[0, 0], [0.12, 0], [0.26, 1], [0.84, 1], [0.96, 0], [1, 0]]);
   return {
@@ -347,7 +347,7 @@ const coolO = (g: CanvasRenderingContext2D, u: number) => {
   spark(g, x, y, 9 * gl, gl, '#FFFFFF');
 };
 
-// :kaijuwink: — Lumi winks; a little star twinkles off the closed eye.
+// :kaijuwink: — Reello winks; a little star twinkles off the closed eye.
 const winkP = (u: number): P => {
   const w = kf(u, [[0, 0], [0.18, 0], [0.28, 1], [0.62, 1], [0.74, 0], [1, 0]]);
   return {
@@ -361,7 +361,7 @@ const winkO = (g: CanvasRenderingContext2D, u: number) => {
   spark(g, x + 16, y + 6 - s * 4, 4.5 * s, s, '#FFFFFF');
 };
 
-// :kaijuwave: — Lorik's friendly "hi!": paw up, waggling, big happy face.
+// :kaijuwave: — Chora's friendly "hi!": paw up, waggling, big happy face.
 const waveP = (u: number): P => {
   const up = kf(u, [[0, 0.75], [0.1, 1], [0.9, 1], [1, 0.75]]), w = osc(u, 3);
   return {
@@ -376,7 +376,7 @@ const waveO = (g: CanvasRenderingContext2D, u: number) => {
   word(g, 'hi!', 26, 22, 17, '#FFD23A', 1, -0.15 + 0.08 * osc(u, 3));
 };
 
-// :kaijuclap: — Lumi applauding, two claps per loop, bouncing on her toes.
+// :kaijuclap: — Reello applauding, two claps per loop, bouncing on her toes.
 const clapP = (u: number): P => {
   const c = Math.pow(0.5 + 0.5 * Math.cos(TAU * 2 * u), 1.6);   // 1 = hands together
   return {
@@ -391,7 +391,7 @@ const clapO = (g: CanvasRenderingContext2D, u: number) => {
   spark(g, x, y, 10 * hit, hit, '#FFFFFF');
 };
 
-// :headbang: — Lorik headbanging, horns up, frill flaring on every hit. Two hits per loop.
+// :headbang: — Chora headbanging, horns up, frill flaring on every hit. Two hits per loop.
 const bangP = (u: number): P => {
   const ph = wrap(u * 2), p = Math.exp(-ph * 4.5), alt = u < 0.5 ? 1 : -1;
   return {
@@ -407,7 +407,7 @@ const bangO = (g: CanvasRenderingContext2D, u: number) => {
   spark(g, 30, 18, 6 * p, p, '#FF8BF0');
 };
 
-// :flash: — Lumi lifts her camera… SNAP. Flash bloom off the lens, then a satisfied grin.
+// :flash: — Reello lifts her camera… SNAP. Flash bloom off the lens, then a satisfied grin.
 const flashP = (u: number): P => {
   const cam = kf(u, [[0, 0], [0.22, 1], [0.7, 1], [0.86, 0], [1, 0]]), snap = hump(u, 0.36, 0.5);
   return {
@@ -427,7 +427,7 @@ const flashO = (g: CanvasRenderingContext2D, u: number) => {
   spark(g, x, y, 22 * f, f, '#FFFFFF');
 };
 
-// :sing: — Lorik belting into his mic, swaying, notes streaming out.
+// :sing: — Chora belting into his mic, swaying, notes streaming out.
 const singP = (u: number): P => {
   const syl = Math.abs(Math.sin(Math.PI * 4 * u)), long = hump(u, 0.55, 0.95);
   return {
@@ -442,7 +442,7 @@ const singO = (g: CanvasRenderingContext2D, u: number) => {
   }
 };
 
-// :study: — Lorik reading his LORIK book… a lightbulb pops — EUREKA — then back to the page.
+// :study: — Chora reading his CHORA book… a lightbulb pops — EUREKA — then back to the page.
 const studyP = (u: number): P => {
   const idea = kf(u, [[0, 0], [0.44, 0], [0.5, 1.1], [0.56, 1], [0.8, 1], [0.9, 0], [1, 0]]), read = 1 - Math.min(1, idea);
   return {
@@ -465,7 +465,7 @@ const studyO = (g: CanvasRenderingContext2D, u: number) => {
   burst(g, x, y - 2, 15 * s, 21 * s, 8, Math.min(1, idea), '#FFE680', 2.4);
 };
 
-// :peek: — Lumi rises from below the edge, glowing eyes darting left… right… and ducks.
+// :peek: — Reello rises from below the edge, glowing eyes darting left… right… and ducks.
 const peekP = (u: number): P => ({
   ...face('calm'), smile: 0.1, eyeScale: 1.12,
   y: kf(u, [[0, 200], [0.1, 200], [0.28, 46], [0.33, 56], [0.38, 50], [0.76, 50], [0.92, 200], [1, 200]]),
@@ -481,7 +481,7 @@ const peekO = (g: CanvasRenderingContext2D, _u: number) => {
   g.restore();
 };
 
-// :kaijusweat: — Lumi nervous: worried brows, eyes darting, a gulp, sweat flying.
+// :kaijusweat: — Reello nervous: worried brows, eyes darting, a gulp, sweat flying.
 const sweatP = (u: number): P => {
   const gulp = hump(u, 0.45, 0.6);
   return {
@@ -496,7 +496,7 @@ const sweatO = (g: CanvasRenderingContext2D, u: number) => {
   }
 };
 
-// :dab: — Lorik winds up, then snaps into a dab (and holds it, very pleased).
+// :dab: — Chora winds up, then snaps into a dab (and holds it, very pleased).
 const dabP = (u: number): P => {
   const d = kf(u, [[0, 0], [0.22, -0.15], [0.3, 1.1], [0.36, 1], [0.76, 1], [0.9, 0], [1, 0]]), bob = (1 - Math.min(1, Math.max(0, d))) * Math.abs(osc(u, 2));
   return {
@@ -514,7 +514,7 @@ const dabO = (g: CanvasRenderingContext2D, u: number) => {
 // ── duos ─────────────────────────────────────────────────────────────────────────────────────────────
 const DUO_X = 76, DUO_S = 0.72;   // far enough apart that the frills only kiss, near enough for the high-five
 
-// :kaijugg: — Lorik and Lumi wind up and slap a high-five; "GG" drops in.
+// :kaijugg: — Chora and Reello wind up and slap a high-five; "GG" drops in.
 const ggP = (u: number): P => {
   const wind = kf(u, [[0, 0], [0.2, 1], [0.3, 0], [1, 0]]), hi = kf(u, [[0, 0], [0.22, 0], [0.32, 1.1], [0.38, 1], [0.66, 1], [0.86, 0], [1, 0]]);
   return {
@@ -545,7 +545,7 @@ const hugO = (g: CanvasRenderingContext2D, u: number) => {
   }
 };
 
-// :danceoff: — Lorik busts a pump-hop, then Lumi answers with a spin. Each watches (arms crossed) while the other goes.
+// :danceoff: — Chora busts a pump-hop, then Reello answers with a spin. Each watches (arms crossed) while the other goes.
 const goP = (v: number): P => {   // v ∈ 0..1 over this dancer's turn
   const on = hump(v, 0, 1), hop = Math.abs(Math.sin(Math.PI * 2 * v));
   return { ...mix(face('smug'), face('excited'), on), y: -26 * hop * on, armL: 30 + 135 * on * (0.5 + 0.5 * osc(v, 2)), armR: 30 + 135 * on * (0.5 - 0.5 * osc(v, 2)),
@@ -567,52 +567,52 @@ const danceO = (g: CanvasRenderingContext2D, u: number) => {
 
 // ── the pack ─────────────────────────────────────────────────────────────────────────────────────────
 export const KAIJU_EMOTES: EmoteDef[] = [
-  def('roar', 'Kaiju Roar', LORIK, 'stomp', ['lorik', 'roar', 'hype', 'loud', 'rawr'],
-    art(1.4, 'bust', [actor('lorik', 1.4, roarP)], roarO), 'summon'),
-  def('kaijuhype', 'Kaiju Hype', LORIK, 'bounce', ['lorik', 'hype', 'jump', 'letsgo', 'party'],
-    art(0.9, 'full', [actor('lorik', 0.9, hypeP, { scale: 0.9 })], hypeO), 'summon'),
-  def('kaijulove', 'Lumi Love', '#FF4F8B', 'float', ['lumi', 'love', 'heart', 'cute', 'crush'],
-    art(1.6, 'bust', [actor('lumi', 1.6, loveP)], loveO)),
-  def('kaijulol', 'Lorik LOL', LORIK, 'bounce', ['lorik', 'lol', 'laugh', 'funny', 'lmao'],
-    art(1.2, 'bust', [actor('lorik', 1.2, lolP)], lolO)),
-  def('kaijucry', 'Lumi Sob', '#5BB8FF', 'rain', ['lumi', 'cry', 'sad', 'tears', 'sob'],
-    art(1.2, 'bust', [actor('lumi', 1.2, cryP)], cryO)),
-  def('kaijusleep', 'Lorik Snooze', '#8A7BFF', 'float', ['lorik', 'sleep', 'tired', 'zzz', 'bored'],
-    art(1.6, 'bust', [actor('lorik', 1.6, sleepP)], sleepO)),
-  def('kaijurage', 'Lumi Fuming', '#FF3B2E', 'shake', ['lumi', 'rage', 'angry', 'mad', 'steam'],
-    art(1.0, 'bust', [actor('lumi', 1.0, rageP)], rageO)),
-  def('kaijushock', 'Lumi Shook', '#FFD23A', 'pop', ['lumi', 'shock', 'surprised', 'omg', 'wow'],
-    art(1.3, 'bust', [actor('lumi', 1.3, shockP)], shockO)),
-  def('kaijusmug', 'Lorik Smug', LORIK, 'pop', ['lorik', 'smug', 'sly', 'heh', 'sus'],
-    art(1.4, 'bust', [actor('lorik', 1.4, smugP)], smugO)),
-  def('kaijucool', 'Lumi Shades', LUMI, 'pop', ['lumi', 'cool', 'shades', 'deal with it', 'swag'],
-    art(1.4, 'bust', [actor('lumi', 1.4, coolP)], coolO)),
-  def('kaijuwink', 'Lumi Wink', LUMI, 'pop', ['lumi', 'wink', 'flirt', 'cute', 'tongue'],
-    art(1.2, 'bust', [actor('lumi', 1.2, winkP)], winkO)),
-  def('kaijuwave', 'Lorik Hi', LORIK, 'pop', ['lorik', 'wave', 'hi', 'hello', 'bye'],
-    art(1.0, 'bust', [actor('lorik', 1.0, waveP)], waveO)),
-  def('kaijuclap', 'Lumi Applause', LUMI, 'pulse', ['lumi', 'clap', 'applause', 'bravo', 'gg'],
-    art(0.8, 'full', [actor('lumi', 0.8, clapP, { scale: 1.12, y: 12 })], clapO)),
-  def('headbang', 'Lorik Headbang', LORIK_HOT, 'shake', ['lorik', 'headbang', 'rock', 'metal', 'music'],
-    art(0.8, 'bust', [actor('lorik', 0.8, bangP)], bangO), 'summon'),
-  def('flash', 'Lumi Snap', '#FFE9A8', 'pop', ['lumi', 'flash', 'camera', 'photo', 'clip', 'snap'],
-    art(1.4, 'bust', [actor('lumi', 1.4, flashP)], flashO), 'firework'),
-  def('sing', 'Lorik Sings', LORIK_HOT, 'float', ['lorik', 'sing', 'music', 'mic', 'karaoke'],
-    art(1.6, 'bust', [actor('lorik', 1.6, singP)], singO)),
-  def('study', 'Lorik Eureka', '#FFD23A', 'pop', ['lorik', 'study', 'read', 'book', 'idea', 'think'],
-    art(1.6, 'full', [actor('lorik', 1.6, studyP, { scale: 1.05, y: 8 })], studyO)),
-  def('peek', 'Lumi Peek', LUMI, 'pop', ['lumi', 'peek', 'lurk', 'hide', 'shy'],
-    art(1.6, 'bust', [actor('lumi', 1.6, peekP)], peekO)),
-  def('kaijusweat', 'Lumi Nervous', '#9FD8FF', 'shake', ['lumi', 'sweat', 'nervous', 'yikes', 'awkward'],
-    art(1.2, 'bust', [actor('lumi', 1.2, sweatP)], sweatO)),
-  def('dab', 'Lorik Dab', LORIK, 'pop', ['lorik', 'dab', 'flex', 'win', 'silly'],
-    art(1.2, 'full', [actor('lorik', 1.2, dabP, { scale: 1.05, y: 8 })], dabO)),
-  def('rawr', 'Lumi Rawr', LUMI, 'pop', ['lumi', 'rawr', 'roar', 'cute', 'scary'],
-    art(1.2, 'bust', [actor('lumi', 1.2, rawrP)], rawrO)),
+  def('roar', 'Kaiju Roar', CHORA, 'stomp', ['chora', 'roar', 'hype', 'loud', 'rawr'],
+    art(1.4, 'bust', [actor('chora', 1.4, roarP)], roarO), 'summon'),
+  def('kaijuhype', 'Kaiju Hype', CHORA, 'bounce', ['chora', 'hype', 'jump', 'letsgo', 'party'],
+    art(0.9, 'full', [actor('chora', 0.9, hypeP, { scale: 0.9 })], hypeO), 'summon'),
+  def('kaijulove', 'Reello Love', '#FF4F8B', 'float', ['reello', 'love', 'heart', 'cute', 'crush'],
+    art(1.6, 'bust', [actor('reello', 1.6, loveP)], loveO)),
+  def('kaijulol', 'Chora LOL', CHORA, 'bounce', ['chora', 'lol', 'laugh', 'funny', 'lmao'],
+    art(1.2, 'bust', [actor('chora', 1.2, lolP)], lolO)),
+  def('kaijucry', 'Reello Sob', '#5BB8FF', 'rain', ['reello', 'cry', 'sad', 'tears', 'sob'],
+    art(1.2, 'bust', [actor('reello', 1.2, cryP)], cryO)),
+  def('kaijusleep', 'Chora Snooze', '#8A7BFF', 'float', ['chora', 'sleep', 'tired', 'zzz', 'bored'],
+    art(1.6, 'bust', [actor('chora', 1.6, sleepP)], sleepO)),
+  def('kaijurage', 'Reello Fuming', '#FF3B2E', 'shake', ['reello', 'rage', 'angry', 'mad', 'steam'],
+    art(1.0, 'bust', [actor('reello', 1.0, rageP)], rageO)),
+  def('kaijushock', 'Reello Shook', '#FFD23A', 'pop', ['reello', 'shock', 'surprised', 'omg', 'wow'],
+    art(1.3, 'bust', [actor('reello', 1.3, shockP)], shockO)),
+  def('kaijusmug', 'Chora Smug', CHORA, 'pop', ['chora', 'smug', 'sly', 'heh', 'sus'],
+    art(1.4, 'bust', [actor('chora', 1.4, smugP)], smugO)),
+  def('kaijucool', 'Reello Shades', REELLO, 'pop', ['reello', 'cool', 'shades', 'deal with it', 'swag'],
+    art(1.4, 'bust', [actor('reello', 1.4, coolP)], coolO)),
+  def('kaijuwink', 'Reello Wink', REELLO, 'pop', ['reello', 'wink', 'flirt', 'cute', 'tongue'],
+    art(1.2, 'bust', [actor('reello', 1.2, winkP)], winkO)),
+  def('kaijuwave', 'Chora Hi', CHORA, 'pop', ['chora', 'wave', 'hi', 'hello', 'bye'],
+    art(1.0, 'bust', [actor('chora', 1.0, waveP)], waveO)),
+  def('kaijuclap', 'Reello Applause', REELLO, 'pulse', ['reello', 'clap', 'applause', 'bravo', 'gg'],
+    art(0.8, 'full', [actor('reello', 0.8, clapP, { scale: 1.12, y: 12 })], clapO)),
+  def('headbang', 'Chora Headbang', CHORA_HOT, 'shake', ['chora', 'headbang', 'rock', 'metal', 'music'],
+    art(0.8, 'bust', [actor('chora', 0.8, bangP)], bangO), 'summon'),
+  def('flash', 'Reello Snap', '#FFE9A8', 'pop', ['reello', 'flash', 'camera', 'photo', 'clip', 'snap'],
+    art(1.4, 'bust', [actor('reello', 1.4, flashP)], flashO), 'firework'),
+  def('sing', 'Chora Sings', CHORA_HOT, 'float', ['chora', 'sing', 'music', 'mic', 'karaoke'],
+    art(1.6, 'bust', [actor('chora', 1.6, singP)], singO)),
+  def('study', 'Chora Eureka', '#FFD23A', 'pop', ['chora', 'study', 'read', 'book', 'idea', 'think'],
+    art(1.6, 'full', [actor('chora', 1.6, studyP, { scale: 1.05, y: 8 })], studyO)),
+  def('peek', 'Reello Peek', REELLO, 'pop', ['reello', 'peek', 'lurk', 'hide', 'shy'],
+    art(1.6, 'bust', [actor('reello', 1.6, peekP)], peekO)),
+  def('kaijusweat', 'Reello Nervous', '#9FD8FF', 'shake', ['reello', 'sweat', 'nervous', 'yikes', 'awkward'],
+    art(1.2, 'bust', [actor('reello', 1.2, sweatP)], sweatO)),
+  def('dab', 'Chora Dab', CHORA, 'pop', ['chora', 'dab', 'flex', 'win', 'silly'],
+    art(1.2, 'full', [actor('chora', 1.2, dabP, { scale: 1.05, y: 8 })], dabO)),
+  def('rawr', 'Reello Rawr', REELLO, 'pop', ['reello', 'rawr', 'roar', 'cute', 'scary'],
+    art(1.2, 'bust', [actor('reello', 1.2, rawrP)], rawrO)),
   def('kaijugg', 'Kaiju High-Five', '#FFD23A', 'pop', ['duo', 'gg', 'highfive', 'win', 'teamwork'],
-    art(1.4, 'full', [actor('lorik', 1.4, ggP, { x: -DUO_X, scale: DUO_S }), actor('lumi', 1.4, u => mir(ggP(u)), { x: DUO_X, scale: DUO_S })], ggO), 'firework'),
+    art(1.4, 'full', [actor('chora', 1.4, ggP, { x: -DUO_X, scale: DUO_S }), actor('reello', 1.4, u => mir(ggP(u)), { x: DUO_X, scale: DUO_S })], ggO), 'firework'),
   def('kaijuhug', 'Kaiju Hug', '#FF4F8B', 'pulse', ['duo', 'hug', 'love', 'friends', 'wholesome'],
-    art(1.6, 'bust', [actor('lorik', 1.6, hugP, { x: -62, y: -40, scale: 0.8 }), actor('lumi', 1.6, u => mir(hugP(u)), { x: 62, y: -40, scale: 0.8 })], hugO)),
+    art(1.6, 'bust', [actor('chora', 1.6, hugP, { x: -62, y: -40, scale: 0.8 }), actor('reello', 1.6, u => mir(hugP(u)), { x: 62, y: -40, scale: 0.8 })], hugO)),
   def('danceoff', 'Dance-Off', '#FF4FD8', 'bounce', ['duo', 'dance', 'party', 'vs', 'battle', 'hype'],
-    art(1.6, 'full', [actor('lorik', 1.6, danceLorik, { x: -DUO_X, scale: DUO_S }), actor('lumi', 1.6, danceLumi, { x: DUO_X, scale: DUO_S })], danceO), 'summon'),
+    art(1.6, 'full', [actor('chora', 1.6, danceLorik, { x: -DUO_X, scale: DUO_S }), actor('reello', 1.6, danceLumi, { x: DUO_X, scale: DUO_S })], danceO), 'summon'),
 ];

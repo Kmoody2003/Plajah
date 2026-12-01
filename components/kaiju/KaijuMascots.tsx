@@ -1,13 +1,13 @@
-// KaijuMascots — Lorik & Lumi living in the Chora UI (outside the full visualizer).
+// KaijuMascots — Chora & Reello living in the Chora UI (outside the full visualizer).
 //
 //   <KaijuLogoDuo>      Header: the two kaiju flank the Plajah chevron next to the page title. They
 //                       breathe, blink and follow your cursor; when music plays they bop to the beat,
-//                       the logo pulses, Lorik mouths along to vocals and Lumi snaps the odd photo.
-//                       Hover = wave + blush, click = Lorik's note burst / Lumi's camera flash.
-//   <KaijuLoader>       "Tuning up…" — Lorik flips through his book while Lumi bounces.
-//   <KaijuEmptyState>   Lumi peers through her camera (or Lorik reads) with a friendly message.
+//                       the logo pulses, Chora mouths along to vocals and Reello snaps the odd photo.
+//                       Hover = wave + blush, click = Chora's note burst / Reello's camera flash.
+//   <KaijuLoader>       "Tuning up…" — Chora flips through his book while Reello bounces.
+//   <KaijuEmptyState>   Reello peers through her camera (or Chora reads) with a friendly message.
 //   <KaijuPeek>         A kaiju pops up over the edge of a card and bops while music plays.
-//   <KaijuSnapButton>   A like/save heart; Lumi leaps in and photographs the moment.
+//   <KaijuSnapButton>   A like/save heart; Reello leaps in and photographs the moment.
 //
 // Each piece drives KaijuFigure rigs from one requestAnimationFrame loop (no per-frame renders).
 
@@ -153,13 +153,13 @@ export const KaijuLogoDuo: React.FC<DuoProps> = ({ className = 'h-10 sm:h-14 md:
 
   const fig = (i: 0 | 1) => (
     <button
-      ref={boxes[i]} type="button" aria-label={i === 0 ? 'Say hi to Lorik' : 'Say hi to Lumi'}
+      ref={boxes[i]} type="button" aria-label={i === 0 ? 'Say hi to Chora' : 'Say hi to Reello'}
       onPointerEnter={() => { st.current.hover[i] = true; }} onPointerLeave={() => { st.current.hover[i] = false; }}
       onClick={() => poke(i)}
       className="h-full aspect-[4/5] shrink-0 bg-transparent border-0 p-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF8C00] rounded-2xl"
       style={{ marginInline: '-4%' }}
     >
-      <KaijuFigureSvg ref={rigs[i]} kind={i === 0 ? 'lorik' : 'lumi'} flipTail={i === 1} className="w-full h-full" />
+      <KaijuFigureSvg ref={rigs[i]} kind={i === 0 ? 'chora' : 'reello'} flipTail={i === 1} className="w-full h-full" />
     </button>
   );
 
@@ -189,8 +189,8 @@ export const KaijuLoader: React.FC<{ label?: string; className?: string; dark?: 
     <div className={`w-full h-full grid place-items-center ${className}`} role="status" aria-live="polite">
       <div className="flex flex-col items-center gap-2">
         <div className="flex items-end gap-1" style={{ height: 96 }}>
-          <KaijuFigureSvg ref={a} kind="lorik" style={{ height: 96, width: 80 }} />
-          <KaijuFigureSvg ref={b} kind="lumi" flipTail style={{ height: 96, width: 80 }} />
+          <KaijuFigureSvg ref={a} kind="chora" style={{ height: 96, width: 80 }} />
+          <KaijuFigureSvg ref={b} kind="reello" flipTail style={{ height: 96, width: 80 }} />
         </div>
         <span className={`text-[10px] font-black uppercase tracking-[0.25em] ${dark ? 'text-[#6B0099]' : 'text-white/60'}`}>{label}</span>
       </div>
@@ -201,23 +201,23 @@ export const KaijuLoader: React.FC<{ label?: string; className?: string; dark?: 
 // ── Empty state ──────────────────────────────────────────────────────────────────────────────────
 
 export const KaijuEmptyState: React.FC<{ kind?: KaijuKind; title: string; subtitle?: string; action?: React.ReactNode; className?: string }> = ({
-  kind = 'lumi', title, subtitle, action, className = '',
+  kind = 'reello', title, subtitle, action, className = '',
 }) => {
   const r = useRef<KaijuRig>(null);
   const bl = useRef(new Blinker());
   useLoop(t => {
     const scan = Math.sin(t * 0.8);
-    const p = kind === 'lumi'
-      // Lumi scans the room through her viewfinder, then lowers it to look at you.
+    const p = kind === 'reello'
+      // Reello scans the room through her viewfinder, then lowers it to look at you.
       ? (Math.sin(t * 0.35) > -0.2
         ? pose({ camUp: 1, armL: -158, armR: -158, rot: 6 * scan, headRot: 5 * scan, x: 8 * scan, y: -2 * Math.abs(Math.sin(t * 1.6)) })
         : pose({ headRot: 10, lookX: 0.6, lookY: 0.3, smile: 0.2, blush: 0.7, armL: 14, armR: 20 + 6 * Math.sin(t * 3), eyeOpen: bl.current.eye(t) }))
       : pose({ book: 1, armL: -22, armR: -44, headRot: 5 * Math.sin(t * 0.7), headY: 3, lookY: 1, lookX: 0.35 * scan, eyeOpen: 0.8 * bl.current.eye(t), smile: 0.2, tail: 8 * scan });
-    r.current?.apply(kind === 'lumi' ? mirrorPose(p) : p);
+    r.current?.apply(kind === 'reello' ? mirrorPose(p) : p);
   });
   return (
     <div className={`flex flex-col items-center text-center gap-3 py-10 ${className}`}>
-      <KaijuFigureSvg ref={r} kind={kind} flipTail={kind === 'lumi'} style={{ height: 150, width: 128 }} />
+      <KaijuFigureSvg ref={r} kind={kind} flipTail={kind === 'reello'} style={{ height: 150, width: 128 }} />
       <h4 className="text-lg font-black tracking-tight">{title}</h4>
       {subtitle && <p className="text-sm opacity-60 max-w-xs">{subtitle}</p>}
       {action}
@@ -228,7 +228,7 @@ export const KaijuEmptyState: React.FC<{ kind?: KaijuKind; title: string; subtit
 // ── Peek ─────────────────────────────────────────────────────────────────────────────────────────
 
 /** Drop inside a `relative` card. The kaiju rises above the top edge while music plays. */
-export const KaijuPeek: React.FC<{ kind?: KaijuKind; side?: 'left' | 'right'; size?: number; active?: boolean }> = ({ kind = 'lorik', side = 'right', size = 72, active }) => {
+export const KaijuPeek: React.FC<{ kind?: KaijuKind; side?: 'left' | 'right'; size?: number; active?: boolean }> = ({ kind = 'chora', side = 'right', size = 72, active }) => {
   const sig = usePlayerSignal();
   const on = active ?? sig.isPlaying;
   const r = useRef<KaijuRig>(null), wrap = useRef<HTMLDivElement>(null);
@@ -257,7 +257,7 @@ export const KaijuPeek: React.FC<{ kind?: KaijuKind; side?: 'left' | 'right'; si
 export const KaijuSnapButton: React.FC<{ liked?: boolean; onToggle?: (liked: boolean) => void; className?: string }> = ({ liked: likedProp, onToggle, className = '' }) => {
   const [likedState, setLiked] = useState(false);
   const liked = likedProp ?? likedState;
-  const r = useRef<KaijuRig>(null), btn = useRef<HTMLButtonElement>(null), lumiBox = useRef<HTMLDivElement>(null);
+  const r = useRef<KaijuRig>(null), btn = useRef<HTMLButtonElement>(null), reelloBox = useRef<HTMLDivElement>(null);
   const S = useRef({ at: -9, t: 0 });
   useLoop(t => {
     S.current.t = t;
@@ -266,7 +266,7 @@ export const KaijuSnapButton: React.FC<{ liked?: boolean; onToggle?: (liked: boo
     const cam = a > 0.25 && a < 1.2 ? 1 : 0;
     r.current?.apply(mirrorPose(pose({ camUp: cam, armL: cam ? -158 : 150, armR: cam ? -158 : 40, happy: cam ? 0 : 1, y: -10 * Math.sin(Math.PI * clamp(a / 0.3)) })),
       { flash: a > 0.55 && a < 0.85 ? 1 - (a - 0.55) / 0.3 : 0 });
-    if (lumiBox.current) { lumiBox.current.style.opacity = vis.toFixed(2); lumiBox.current.style.transform = `translate(-50%, ${((1 - vis) * 30).toFixed(1)}px) scale(${(0.7 + 0.3 * vis).toFixed(2)})`; }
+    if (reelloBox.current) { reelloBox.current.style.opacity = vis.toFixed(2); reelloBox.current.style.transform = `translate(-50%, ${((1 - vis) * 30).toFixed(1)}px) scale(${(0.7 + 0.3 * vis).toFixed(2)})`; }
   });
   const click = useCallback(() => {
     const next = !liked;
@@ -275,8 +275,8 @@ export const KaijuSnapButton: React.FC<{ liked?: boolean; onToggle?: (liked: boo
   }, [liked, onToggle]);
   return (
     <span className={`relative inline-flex ${className}`}>
-      <div ref={lumiBox} aria-hidden="true" className="absolute bottom-full left-1/2 pointer-events-none" style={{ width: 64, height: 76, opacity: 0 }}>
-        <KaijuFigureSvg ref={r} kind="lumi" flipTail style={{ width: '100%', height: '100%' }} />
+      <div ref={reelloBox} aria-hidden="true" className="absolute bottom-full left-1/2 pointer-events-none" style={{ width: 64, height: 76, opacity: 0 }}>
+        <KaijuFigureSvg ref={r} kind="reello" flipTail style={{ width: '100%', height: '100%' }} />
       </div>
       <button ref={btn} type="button" onClick={click} aria-pressed={liked} aria-label={liked ? 'Unlike' : 'Like'}
         className={`w-10 h-10 rounded-full grid place-items-center text-lg transition-all ${liked ? 'bg-[#D40055] text-white scale-110' : 'bg-black/5 text-[#6B0099] hover:bg-black/10'}`}>

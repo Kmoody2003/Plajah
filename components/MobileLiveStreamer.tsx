@@ -929,7 +929,7 @@ function MobileStreamer({ onClose, clubId, isPrivate }: { onClose: () => void; c
     } catch (e: any) { alert(e?.message || 'Could not load that character.'); setDemoId(null); }
     finally { setAvatarBuilding(false); }
   };
-  // Kaiju characters (Lorik / Lumi): ready-made face-tracked VTuber presets — no upload, full continuous face rig.
+  // Kaiju characters (Chora / Reello): ready-made face-tracked VTuber presets — no upload, full continuous face rig.
   const useKaijuPreset = async (preset: typeof KAIJU_VTUBER_PRESETS[number]) => {
     setAvatarBuilding(true); setBuildMsg(`Loading ${preset.name}…`); setDemoId(preset.id);
     try {

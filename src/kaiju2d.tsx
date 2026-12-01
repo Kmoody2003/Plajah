@@ -1,4 +1,4 @@
-// Dev-only: the 2D Kaiju disco (Lorik & Lumi, canvas sprites, mocap dances, camera + stage directors).
+// Dev-only: the 2D Kaiju disco (Chora & Reello, canvas sprites, mocap dances, camera + stage directors).
 //
 //   /kaiju-2d.html                    the 2D director stage with a demo synth (?quality=low|medium|high &section=quiet|groove|peak &hud=0)
 //   /kaiju-2d.html?parity=1           the sprite/canvas figure next to the SVG original + per-frame cost
@@ -14,12 +14,12 @@ import { EXPRESSIONS, type Expr } from '../components/kaiju/stage3d/kaijuFace';
 import { applyExpression } from '../components/kaiju/stage2d/kaijuExpression2D';
 import { KaijuAvatarDriver, type KaijuCharacter } from '../services/vtuber/kaijuAvatar';
 
-const wobble = (t: number, kind: 'lorik' | 'lumi'): Pose => pose({
+const wobble = (t: number, kind: 'chora' | 'reello'): Pose => pose({
   x: Math.sin(t * 2) * 14, y: -Math.abs(Math.sin(t * 3)) * 40, rot: Math.sin(t * 2) * 8, headRot: Math.sin(t * 3) * 10,
   armL: 90 + Math.sin(t * 4) * 70, armR: 90 + Math.cos(t * 4) * 70, legL: Math.sin(t * 3) * 25, legR: -Math.sin(t * 3) * 25,
   liftL: Math.min(0, Math.sin(t * 3)) * 18, liftR: Math.min(0, -Math.sin(t * 3)) * 18, tail: Math.sin(t * 5) * 25, mane: Math.abs(Math.sin(t * 2)),
   happy: Math.sin(t) > 0.3 ? 1 : 0, mouth: Math.max(0, Math.sin(t * 6)), glow: Math.abs(Math.sin(t)), blush: 0.6,
-  mic: kind === 'lorik' ? 1 : 0, book: kind === 'lorik' ? 0.8 : 0, camUp: kind === 'lumi' ? Math.max(0, Math.sin(t * 1.5)) : 0, shades: kind === 'lumi' && Math.sin(t * 0.7) > 0.6 ? 1 : 0,
+  mic: kind === 'chora' ? 1 : 0, book: kind === 'chora' ? 0.8 : 0, camUp: kind === 'reello' ? Math.max(0, Math.sin(t * 1.5)) : 0, shades: kind === 'reello' && Math.sin(t * 0.7) > 0.6 ? 1 : 0,
 });
 
 /** Stress A/B: N figure pairs animated flat out, either as SVG nodes or as canvas sprites; reports real rAF fps. */
@@ -33,16 +33,16 @@ function Parity() {
     let raf = 0, alive = true;
     (async () => {
       let A: KaijuCanvasFigure | null = null, B: KaijuCanvasFigure | null = null;
-      if (mode === 'canvas') { const [sa, sb] = await Promise.all([bakeKaijuSprites('lorik', false, 3), bakeKaijuSprites('lumi', true, 3)]); A = new KaijuCanvasFigure('lorik', sa); B = new KaijuCanvasFigure('lumi', sb); }
+      if (mode === 'canvas') { const [sa, sb] = await Promise.all([bakeKaijuSprites('chora', false, 3), bakeKaijuSprites('reello', true, 3)]); A = new KaijuCanvasFigure('chora', sa); B = new KaijuCanvasFigure('reello', sb); }
       let frames = 0, t0 = performance.now();
       const frame = () => {
         if (!alive) return; raf = requestAnimationFrame(frame);
         const t = performance.now() / 1000;
-        if (mode === 'svg') { for (let i = 0; i < N * 2; i++) refs.current[i]?.apply(wobble(t + i * 0.3, i % 2 ? 'lumi' : 'lorik')); }
+        if (mode === 'svg') { for (let i = 0; i < N * 2; i++) refs.current[i]?.apply(wobble(t + i * 0.3, i % 2 ? 'reello' : 'chora')); }
         else {
           const c = cv.current!, ctx = c.getContext('2d')!;
           ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-          for (let i = 0; i < N * 2; i++) { ctx.setTransform(0.9, 0, 0, 0.9, 80 + (i % 6) * 150, 230 + Math.floor(i / 6) * 230); (i % 2 ? B! : A!).draw(ctx, wobble(t + i * 0.3, i % 2 ? 'lumi' : 'lorik'), { flash: 0 }); }
+          for (let i = 0; i < N * 2; i++) { ctx.setTransform(0.9, 0, 0, 0.9, 80 + (i % 6) * 150, 230 + Math.floor(i / 6) * 230); (i % 2 ? B! : A!).draw(ctx, wobble(t + i * 0.3, i % 2 ? 'reello' : 'chora'), { flash: 0 }); }
         }
         frames++;
         if (performance.now() - t0 > 4000) { setInfo(`${mode.toUpperCase()} × ${N * 2} figures: ${(frames / ((performance.now() - t0) / 1000)).toFixed(1)} fps`); frames = 0; t0 = performance.now(); }
@@ -56,7 +56,7 @@ function Parity() {
       <div id="info" style={{ fontSize: 14, marginBottom: 8 }}>{info}</div>
       {mode === 'svg'
         ? <svg width={1000} height={560} viewBox="0 -300 1000 560">{Array.from({ length: N * 2 }, (_, i) => (
-          <g key={i} transform={`translate(${80 + (i % 6) * 150} ${(Math.floor(i / 6)) * 230 - 40}) scale(0.9)`}><KaijuFigure ref={(r: any) => { refs.current[i] = r; }} kind={i % 2 ? 'lumi' : 'lorik'} flipTail={i % 2 === 1} /></g>))}</svg>
+          <g key={i} transform={`translate(${80 + (i % 6) * 150} ${(Math.floor(i / 6)) * 230 - 40}) scale(0.9)`}><KaijuFigure ref={(r: any) => { refs.current[i] = r; }} kind={i % 2 ? 'reello' : 'chora'} flipTail={i % 2 === 1} /></g>))}</svg>
         : <canvas ref={cv} width={1000} height={560} />}
     </div>
   );
@@ -67,8 +67,8 @@ function Expressions() {
   const cv = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     (async () => {
-      const [sa, sb] = await Promise.all([bakeKaijuSprites('lorik', false, 4), bakeKaijuSprites('lumi', true, 4)]);
-      const figs = [new KaijuCanvasFigure('lorik', sa), new KaijuCanvasFigure('lumi', sb)];
+      const [sa, sb] = await Promise.all([bakeKaijuSprites('chora', false, 4), bakeKaijuSprites('reello', true, 4)]);
+      const figs = [new KaijuCanvasFigure('chora', sa), new KaijuCanvasFigure('reello', sb)];
       const q = new URLSearchParams(location.search), from = Number(q.get('from') || 0), n = Number(q.get('n') || 16), sc = Number(q.get('sc') || 0.72);
       const names = (Object.keys(EXPRESSIONS) as Expr[]).slice(from, from + n), c = cv.current!, ctx = c.getContext('2d')!;
       ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.font = '600 13px system-ui'; ctx.fillStyle = '#3B1A5C';
@@ -100,7 +100,7 @@ function VTuberSheet() {
   const cv = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     (async () => {
-      const [lo, lu] = await Promise.all((['lorik', 'lumi'] as KaijuCharacter[]).map(c => KaijuAvatarDriver.create(c, { size: 360 })));
+      const [lo, lu] = await Promise.all((['chora', 'reello'] as KaijuCharacter[]).map(c => KaijuAvatarDriver.create(c, { size: 360 })));
       const names = Object.keys(PRESETS), cols = 5, cell = 360, c = cv.current!, ctx = c.getContext('2d')!;
       c.width = cols * cell * 2; c.height = Math.ceil(names.length / cols) * (cell + 34);
       ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.font = '700 22px system-ui'; ctx.fillStyle = '#3B1A5C';
@@ -117,14 +117,14 @@ function VTuberSheet() {
 }
 
 function VTuber() {
-  const q = new URLSearchParams(location.search); const who = (q.get('who') as KaijuCharacter) || 'lorik';
+  const q = new URLSearchParams(location.search); const who = (q.get('who') as KaijuCharacter) || 'chora';
   const host = useRef<HTMLDivElement>(null); const state = useRef<Record<string, number>>({}); const head = useRef({ x: 0, y: 0, z: 0 });
   const [vals, setVals] = useState<Record<string, number>>({}); const [h, setH] = useState({ x: 0, y: 0, z: 0 });
   useEffect(() => { state.current = vals; head.current = h; }, [vals, h]);
   useEffect(() => {
     let alive = true, raf = 0; const mount = host.current!;
     (async () => {
-      const drivers = await Promise.all((['lorik', 'lumi'] as KaijuCharacter[]).map(c => KaijuAvatarDriver.create(c, { size: 420 })));
+      const drivers = await Promise.all((['chora', 'reello'] as KaijuCharacter[]).map(c => KaijuAvatarDriver.create(c, { size: 420 })));
       if (!alive) return; drivers.forEach(d => { d.canvas.style.cssText = 'width:420px;height:420px;background:repeating-conic-gradient(#e8e4ee 0 25%,#fff 0 50%) 0 0/24px 24px;border-radius:16px'; mount.appendChild(d.canvas); });
       const frame = () => { if (!alive) return; raf = requestAnimationFrame(frame);
         const b = state.current, e = { blinkLeft: b.blinkLeft ?? 0, blinkRight: b.blinkRight ?? 0, lookLeft: b.lookLeft ?? 0, lookRight: b.lookRight ?? 0, lookUp: b.lookUp ?? 0, lookDown: b.lookDown ?? 0 };

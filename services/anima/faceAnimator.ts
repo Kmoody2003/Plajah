@@ -287,7 +287,7 @@ export class CharacterFaceAnimator {
   }
 
   /**
-   * Retarget a performance frame onto a Plajah Kith Kaiju (Rello / Lumi & Chora / Lorik)
+   * Retarget a performance frame onto a Plajah Kith Kaiju (Reello & Chora)
    */
   public retargetToKaiju(frame: FacePerformanceFrame): KaijuPose {
     const out: KaijuPose = { ...REST };

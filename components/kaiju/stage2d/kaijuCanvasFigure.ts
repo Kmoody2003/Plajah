@@ -1,4 +1,4 @@
-// kaijuCanvasFigure — the SVG puppets (Lorik / Lumi, KaijuFigure.tsx) rendered on a <canvas>.
+// kaijuCanvasFigure — the SVG puppets (Chora / Reello, KaijuFigure.tsx) rendered on a <canvas>.
 //
 // Why: the SVG version re-rasterises dozens of gradient/pattern-filled paths on every animated frame and
 // pays DOM style/layout costs for ~40 transform writes per puppet per frame. Here every static part of
@@ -8,8 +8,8 @@
 // mouth, blush, shades, camera strap + flash, aura, shadow) stay vector and are drawn each frame, so the
 // face remains razor sharp at any camera zoom.
 //
-//   const sprites = await bakeKaijuSprites('lorik', false, pxPerUnit);
-//   const fig = new KaijuCanvasFigure('lorik', sprites);
+//   const sprites = await bakeKaijuSprites('chora', false, pxPerUnit);
+//   const fig = new KaijuCanvasFigure('chora', sprites);
 //   fig.draw(ctx, pose, { flash })        // ctx is in character space: feet at (0,0), ~252 units tall
 
 import React from 'react';
@@ -75,8 +75,8 @@ export async function bakeKaijuSprites(kind: KaijuKind, flipTail: boolean, pxPer
   const out: KaijuSprites = { kind, flipTail, pxPerUnit, parts: {} };
   try {
     for (const name of PARTS) {
-      if (name === 'cam' && kind === 'lorik') continue;
-      if (name === 'book' && kind === 'lumi') continue;
+      if (name === 'cam' && kind === 'chora') continue;
+      if (name === 'book' && kind === 'reello') continue;
       // 1) prune a copy and mount it so the browser can measure the surviving geometry
       const copy = live.cloneNode(true) as SVGSVGElement;
       copy.setAttribute('width', '600'); copy.setAttribute('height', '700');
@@ -127,7 +127,7 @@ export class KaijuCanvasFigure {
   sprites: KaijuSprites;
 
   constructor(readonly kind: KaijuKind, sprites: KaijuSprites) {
-    this.sprites = sprites; this.P = KAIJU_PALETTES[kind]; this.mic = kind === 'lorik' ? 'L' : 'R';
+    this.sprites = sprites; this.P = KAIJU_PALETTES[kind]; this.mic = kind === 'chora' ? 'L' : 'R';
   }
   setSprites(s: KaijuSprites) { this.sprites = s; }
 
@@ -185,7 +185,7 @@ export class KaijuCanvasFigure {
     ctx.restore();
     ctx.restore();
 
-    // Lumi's camera (raised to her face for a snap)
+    // Reello's camera (raised to her face for a snap)
     if (S.cam) {
       const u = clamp(p.camUp);
       ctx.save(); ctx.translate(0, -74 - 93 * u); ctx.scale(1 + 0.12 * u, 1 + 0.12 * u);
@@ -219,7 +219,7 @@ export class KaijuCanvasFigure {
 
   /** Dynamic face layers, in head-art space (after the HEAD_SCALE transform). */
   private face(ctx: CanvasRenderingContext2D, p: Pose, headTop: Sprite | undefined) {
-    const P = this.P, lorik = this.kind === 'lorik';
+    const P = this.P, chora = this.kind === 'chora';
     // blush
     ctx.fillStyle = P.blush; ctx.globalAlpha = clamp(0.35 + 0.55 * p.blush);
     ctx.beginPath(); ctx.ellipse(-43, -145, 7.5, 3.6, 0, 0, Math.PI * 2); ctx.ellipse(43, -145, 7.5, 3.6, 0, 0, Math.PI * 2); ctx.fill();
@@ -233,7 +233,7 @@ export class KaijuCanvasFigure {
         ctx.translate(0, cy); ctx.scale(p.eyeScale, open * p.eyeScale); ctx.translate(0, -cy);
         ctx.fillStyle = this.gEye; ctx.fill(side < 0 ? this.eyeL : this.eyeR);
         ctx.translate(gx, gy);
-        if (lorik) {
+        if (chora) {
           ctx.fillStyle = P.pupil; ctx.beginPath(); ctx.ellipse(side * 21, -159, 5.6, 7.6, 0, 0, Math.PI * 2); ctx.fill();
           ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(side < 0 ? -19.3 : 22.7, -162, 1.7, 0, Math.PI * 2); ctx.fill();
         } else {
@@ -294,7 +294,7 @@ export class KaijuCanvasFigure {
       ctx.fillStyle = '#FF6F91'; ctx.beginPath(); ctx.ellipse(1.5, my + 3 * k, 5.2, 2 + 6 * k, 0, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = 'rgba(160,30,70,0.55)'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(1.5, my + 1); ctx.lineTo(1.5, my + 3 + 5 * k); ctx.stroke();
     }
-    // sunglasses (Lumi's "cool" beat)
+    // sunglasses (Reello's "cool" beat)
     if (p.shades > 0.02) {
       ctx.save(); ctx.globalAlpha = clamp(p.shades); ctx.translate(0, -28 * (1 - p.shades));
       ctx.fillStyle = '#121218';

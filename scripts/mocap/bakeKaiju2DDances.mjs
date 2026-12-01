@@ -1,5 +1,5 @@
 // bakeKaiju2DDances — turn the same CMU mocap dances used by the 3D kaiju into a 2D "Pose" track
-// for the 2D puppets (Lorik & Lumi, components/kaiju/KaijuFigure.tsx).
+// for the 2D puppets (Chora & Reello, components/kaiju/KaijuFigure.tsx).
 //
 //   node scripts/mocap/bakeKaiju2DDances.mjs
 //

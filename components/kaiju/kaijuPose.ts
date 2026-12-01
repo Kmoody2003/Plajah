@@ -1,14 +1,14 @@
-// kaijuPose — the joint/expression vector that drives a Kaiju puppet (Lorik / Lumi).
+// kaijuPose — the joint/expression vector that drives a Kaiju puppet (Chora / Reello).
 //
 // Every number here maps to exactly one transform or opacity in KaijuFigure, so choreography is
 // plain arithmetic: moves return a Pose, the director blends Poses, the rig applies the result.
 //
-// Conventions (canonical = Lorik, standing on the LEFT of the stage):
+// Conventions (canonical = Chora, standing on the LEFT of the stage):
 //   • y is negative = up (character space, feet at 0).
 //   • armL / armR are "raise" degrees: 0 = hanging down, 90 = straight out, 170 = overhead,
 //     negative = swung across the body (e.g. -110 holds a mic under the chin).
 //   • legL / legR are outward swing degrees; liftL / liftR raise the foot (negative = up).
-//   • mirrorPose() turns a canonical pose into Lumi's (she stands on the right, so her "outer"
+//   • mirrorPose() turns a canonical pose into Reello's (she stands on the right, so her "outer"
 //     arm is R) — moves are written once and both kaiju dance them.
 
 export interface Pose {
@@ -65,7 +65,7 @@ export function damp(p: Pose, amt: number): Pose {
   return lerpPose(REST, p, amt);
 }
 
-/** Canonical (Lorik, stage-left) → stage-right partner. */
+/** Canonical (Chora, stage-left) → stage-right partner. */
 export function mirrorPose(p: Pose): Pose {
   return {
     ...p,

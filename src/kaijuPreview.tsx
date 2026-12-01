@@ -1,4 +1,4 @@
-// Dev-only: Lorik & Lumi — the Kaiju Dance Party visualizer + UI mascot concepts, no sign-in.
+// Dev-only: Chora & Reello — the Kaiju Dance Party visualizer + UI mascot concepts, no sign-in.
 //
 //   /kaiju-preview.html
 //
@@ -106,7 +106,7 @@ class Synth {
 }
 
 const DEMO_LYRICS = [
-  'Two little kaiju on a bright white stage', 'Lorik reads the lyrics, Lumi grabs the light', 'Hold that note up to the sky',
+  'Two little kaiju on a bright white stage', 'Chora reads the lyrics, Reello grabs the light', 'Hold that note up to the sky',
   '', 'Run it up and down the scale', 'Plajah pulsing with the beat', 'Sing it back to me tonight', '',
 ];
 
@@ -158,7 +158,7 @@ function App() {
           <div>
             <div className="text-[11px] font-black uppercase tracking-[0.3em] text-[#D40055]">Chora · FX Stage · new engine</div>
             <h1 className="text-4xl lg:text-5xl font-black tracking-tight">Kaiju Dance Party</h1>
-            <p className="text-sm opacity-70 mt-1">Lorik 🎵 & Lumi 📷 dance, sing, rap and riff to whatever's playing.</p>
+            <p className="text-sm opacity-70 mt-1">Chora 🎵 & Reello 📷 dance, sing, rap and riff to whatever's playing.</p>
           </div>
         </header>
 
@@ -224,18 +224,18 @@ function App() {
             </div>
             <div className="rounded-3xl bg-white border border-[#EADFF5] p-6">
               <div className="text-[10px] font-black uppercase tracking-[0.25em] opacity-40">3 · Empty state</div>
-              <KaijuEmptyState kind="lumi" title="Nothing in frame yet" subtitle="Like a track and Lumi will snap it into your library." className="py-4" />
+              <KaijuEmptyState kind="reello" title="Nothing in frame yet" subtitle="Like a track and Reello will snap it into your library." className="py-4" />
             </div>
             <div className="rounded-3xl bg-white border border-[#EADFF5] p-6">
               <div className="text-[10px] font-black uppercase tracking-[0.25em] opacity-40">3b · No lyrics</div>
-              <KaijuEmptyState kind="lorik" title="No lyrics for this one" subtitle="Lorik is still writing them down in his book." className="py-4" />
+              <KaijuEmptyState kind="chora" title="No lyrics for this one" subtitle="Chora is still writing them down in his book." className="py-4" />
             </div>
             <div className="rounded-3xl bg-white border border-[#EADFF5] p-6 flex flex-col gap-6">
               <div className="text-[10px] font-black uppercase tracking-[0.25em] opacity-40">4 · Peek + 5 · Snap-to-like</div>
               <div className="relative mt-14 rounded-2xl bg-[#1A1024] text-white p-4 flex items-center gap-3">
-                <KaijuPeek kind="lorik" side="right" active={playing} />
+                <KaijuPeek kind="chora" side="right" active={playing} />
                 <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#6B0099] via-[#D40055] to-[#FF8C00]" />
-                <div className="min-w-0 flex-1"><div className="font-bold text-sm truncate">Now playing</div><div className="text-xs opacity-60">Lorik pops up while music plays</div></div>
+                <div className="min-w-0 flex-1"><div className="font-bold text-sm truncate">Now playing</div><div className="text-xs opacity-60">Chora pops up while music plays</div></div>
               </div>
               <div className="mt-10 flex items-center justify-between rounded-2xl bg-[#F7F3FB] p-3">
                 <div className="text-sm font-bold">Midnight Kaiju (Demo)</div>
@@ -244,7 +244,7 @@ function App() {
             </div>
           </div>
         </section>
-        <footer className="px-6 lg:px-12 py-10 text-xs opacity-50">components/kaiju/* · Lorik &amp; Lumi are drawn entirely in SVG code from the character reference sheet.</footer>
+        <footer className="px-6 lg:px-12 py-10 text-xs opacity-50">components/kaiju/* · Chora &amp; Reello are drawn entirely in SVG code from the character reference sheet.</footer>
       </div>
     </KaijuSignalContext.Provider>
   );

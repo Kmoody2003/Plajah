@@ -1,4 +1,4 @@
-// KaijuFigure — Lorik (music) and Lumi (vision/light), the Plajah chibi kaiju, drawn entirely in SVG.
+// KaijuFigure — Chora (music) and Reello (vision/light), the Plajah chibi kaiju, drawn entirely in SVG.
 //
 // Geometry is measured off the front T-pose on the character reference sheet (1 unit ≈ 1/252 of
 // the figure's height, feet at y = 0, horn tips at y ≈ -253, crest tip ≈ -268):
@@ -7,11 +7,11 @@
 //     a dark leaf "gem" + teardrop spots on the forehead;
 //   • pale face mask with a dark V point dropping between the eyes, thick black slanted brow
 //     wedges, tall pupils tucked under the brows, tiny triangle nose, small frown, cheek blush;
-//   • compact body with a tall belly plate — Lorik: magenta, segmented; Lumi: orange→peach with a
+//   • compact body with a tall belly plate — Chora: magenta, segmented; Reello: orange→peach with a
 //     white flame — long tapering arms ending in coloured paws with little white claws, chunky legs
 //     with white toe claws, a spiked tail, and the sheet's thin dark outline.
-//   Lorik — speckled purple/lavender, magenta belly and paws, dark eyes, black "LORIK" music book.
-//   Lumi  — speckled navy fading to orange limbs, glowing orange eyes, camera on a strap.
+//   Chora — speckled purple/lavender, magenta belly and paws, dark eyes, black "CHORA" music book.
+//   Reello  — speckled navy fading to orange limbs, glowing orange eyes, camera on a strap.
 //
 // The figure is a puppet: every joint/expression is its own node and apply(pose) writes transforms
 // straight to the DOM (no React re-render per frame). Fits viewBox "-125 -292 250 307".
@@ -19,7 +19,7 @@
 import React, { forwardRef, useId, useImperativeHandle, useRef } from 'react';
 import { type Pose, clamp } from './kaijuPose';
 
-export type KaijuKind = 'lorik' | 'lumi';
+export type KaijuKind = 'chora' | 'reello';
 
 export interface KaijuRig {
   apply: (p: Pose, fx?: { flash?: number }) => void;
@@ -37,7 +37,7 @@ interface Palette {
 }
 
 export const KAIJU_PALETTES: Record<KaijuKind, Palette> = {
-  lorik: {
+  chora: {
     line: '#2A1F3F',
     hoodTop: '#2F3C72', hood: '#7A63BF', horn: '#1C2D4E', crestTip: '#D1287F', spotDark: '#1F2F55', spotLight: '#C8BEEB',
     mask: '#FDFDFF', maskEdge: '#D3D6E4', eyeTop: '#5B48A6', eyeBot: '#9C8AD6', pupil: '#0E0B18', blush: '#F2A3B5',
@@ -47,7 +47,7 @@ export const KAIJU_PALETTES: Record<KaijuKind, Palette> = {
     paw: '#C93590', claw: '#F4F1FA', legLow: '#9B3A9C', tail: '#7563B4', dorsal: '#D0337E',
     aura: '#B04BFF',
   },
-  lumi: {
+  reello: {
     line: '#1C2236',
     hoodTop: '#1F2B52', hood: '#3B4277', horn: '#18263F', crestTip: '#CC2A80', spotDark: '#16233F', spotLight: '#8A97BC',
     mask: '#FDFDFF', maskEdge: '#D3D6E4', eyeTop: '#FF4A12', eyeBot: '#FF8A2E', pupil: '#1A0602', blush: '#F59AA6',
@@ -126,13 +126,13 @@ export const BROW_R = 'M 55 -189 L 2 -169 L 3 -162.5 L 53 -183.5 Z';
 const NOSE = 'M -2.8 -149.5 L 2.8 -149.5 L 0 -146 Z';
 
 const BODY = 'M -34 -117 C -42 -108 -46 -92 -47 -72 C -48 -54 -48 -40 -45 -30 C -42 -22 -32 -20 -20 -20 L 20 -20 C 32 -20 42 -22 45 -30 C 48 -40 48 -54 47 -72 C 46 -92 42 -108 34 -117 Z';
-const BELLY_LORIK = 'M -21 -116 C -29 -102 -31 -64 -28 -44 C -26 -32 -14 -27 0 -27 C 14 -27 26 -32 28 -44 C 31 -64 29 -102 21 -116 Z';
-const BELLY_LUMI = 'M -26 -116 C -34 -100 -35 -62 -31 -44 C -28 -31 -15 -26 0 -26 C 15 -26 28 -31 31 -44 C 35 -62 34 -100 26 -116 Z';
+const BELLY_CHORA = 'M -21 -116 C -29 -102 -31 -64 -28 -44 C -26 -32 -14 -27 0 -27 C 14 -27 26 -32 28 -44 C 31 -64 29 -102 21 -116 Z';
+const BELLY_REELLO = 'M -26 -116 C -34 -100 -35 -62 -31 -44 C -28 -31 -15 -26 0 -26 C 15 -26 28 -31 31 -44 C 35 -62 34 -100 26 -116 Z';
 const BELLY_LINES = [-106, -97, -88, -79, -70, -61, -52, -43, -35].map(y => {
   const w = y > -50 ? 22 - (y + 50) * 0.55 : 26;
   return `M ${-w} ${y} Q 0 ${y + 3} ${w} ${y}`;
 }).join(' ');
-// Lorik's belly emblem: a beamed pair of eighth notes (♫), centred around (3, -72).
+// Chora's belly emblem: a beamed pair of eighth notes (♫), centred around (3, -72).
 const NOTE = [
   'M -13.1 -60 a 5.6 4.4 0 1 0 11.2 0 a 5.6 4.4 0 1 0 -11.2 0 Z',
   'M 3.4 -64.5 a 5.6 4.4 0 1 0 11.2 0 a 5.6 4.4 0 1 0 -11.2 0 Z',
@@ -145,7 +145,7 @@ const BODY_SPECKS: [number, number, number, number][] = [
   [41, -94, 3.4, 2.4], [44, -80, 2.4, 1.8], [40, -66, 4, 2.6], [45, -54, 2.6, 1.8], [41, -42, 3.4, 2.2], [36, -32, 2.2, 1.6],
 ];
 // The front T-pose shows no spikes on the body sides — the back ridge only reads from behind.
-// Tail: on the sheet only a short tapered tip peeks out from behind one leg (Lumi, lower right).
+// Tail: on the sheet only a short tapered tip peeks out from behind one leg (Reello, lower right).
 const TAIL = 'M -22 -50 C -40 -48 -56 -34 -70 -6 C -60 -10 -50 -14 -40 -17 C -34 -19 -28 -21 -22 -22 Z';
 const TAIL_SPIKES = 'M -46 -40 L -54 -50 L -56 -34 Z M -57 -26 L -68 -32 L -66 -15 Z';
 
@@ -188,7 +188,7 @@ const grainUrl = () => {
 
 interface FigureProps {
   kind: KaijuKind;
-  /** Lumi stands stage-right; mirror her tail so it trails away from Lorik. */
+  /** Reello stands stage-right; mirror her tail so it trails away from Chora. */
   flipTail?: boolean;
   /** Which arm holds the mic (outer arm reads best). */
   micSide?: 'L' | 'R';
@@ -200,8 +200,8 @@ export const KaijuFigure = forwardRef<KaijuRig, FigureProps>(({ kind, flipTail, 
   const id = (s: string) => `kj-${kind}-${s}-${uid}`;
   const url = (s: string) => `url(#${id(s)})`;
   const P = KAIJU_PALETTES[kind];
-  const mic = micSide ?? (kind === 'lorik' ? 'L' : 'R');
-  const isLorik = kind === 'lorik';
+  const mic = micSide ?? (kind === 'chora' ? 'L' : 'R');
+  const isChora = kind === 'chora';
   const LW = 0.6;   // outline width (char units) — barely there; the shading carries the form
   const GRAIN_OP = 0.6;
   /** Painterly overlays for one shape: volume shading (light from upper-left) + airbrush grain. */
@@ -295,7 +295,7 @@ export const KaijuFigure = forwardRef<KaijuRig, FigureProps>(({ kind, flipTail, 
     </g>
   );
 
-  const book = isLorik ? (
+  const book = isChora ? (
     <g ref={r.book} opacity={0} data-kj-part="book">
       <rect x={-29} y={-19} width={58} height={37} rx={3} fill="#162033" stroke={P.line} strokeWidth={1.2} />
       <path d="M -26 -16 L -1.5 -13 V 15 L -26 13 Z" fill="#FFFFFF" />
@@ -303,14 +303,14 @@ export const KaijuFigure = forwardRef<KaijuRig, FigureProps>(({ kind, flipTail, 
       <path d="M 0 -14 V 16" stroke="#C9C2DE" strokeWidth={1.2} />
       <text x={-14} y={6} fontSize={15} textAnchor="middle" fill="#E23D8E" fontWeight={900}>♪</text>
       <text x={13} y={6} fontSize={15} textAnchor="middle" fill="#E23D8E" fontWeight={900}>♫</text>
-      <text x={0} y={23.5} fontSize={5.5} textAnchor="middle" fill="#ffffff" fontWeight={900} letterSpacing={1.2}>LORIK</text>
+      <text x={0} y={23.5} fontSize={5.5} textAnchor="middle" fill="#ffffff" fontWeight={900} letterSpacing={1.2}>CHORA</text>
     </g>
   ) : null;
 
   const arm = (side: 'L' | 'R') => (
     <g ref={side === 'L' ? r.armL : r.armR} data-kj-part={side === 'L' ? 'armL' : 'armR'}>
       <path d={ARM} fill={url('arm')} />
-      {ARM_SPECKS.map(([x, y, rx, ry], i) => <ellipse key={i} cx={x} cy={y} rx={rx} ry={ry} fill={P.speck} opacity={isLorik ? 0.75 : 0.45} />)}
+      {ARM_SPECKS.map(([x, y, rx, ry], i) => <ellipse key={i} cx={x} cy={y} rx={rx} ry={ry} fill={P.speck} opacity={isChora ? 0.75 : 0.45} />)}
       {skin(ARM, 'volLimb')}
       <path d={ARM_OUT} fill="none" stroke={P.line} strokeWidth={LW} strokeLinejoin="round" />
       {[-5, 0, 5].map((x, i) => (
@@ -327,7 +327,7 @@ export const KaijuFigure = forwardRef<KaijuRig, FigureProps>(({ kind, flipTail, 
   const leg = (side: 'L' | 'R') => (
     <g ref={side === 'L' ? r.legL : r.legR} data-kj-part={side === 'L' ? 'legL' : 'legR'}>
       <path d={LEG} fill={url('leg')} />
-      {LEG_SPECKS.map(([x, y, rx, ry], i) => <ellipse key={i} cx={side === 'L' ? x : -x} cy={y} rx={rx} ry={ry} fill={isLorik ? P.speck : '#C9561F'} opacity={isLorik ? 0.75 : 0.55} />)}
+      {LEG_SPECKS.map(([x, y, rx, ry], i) => <ellipse key={i} cx={side === 'L' ? x : -x} cy={y} rx={rx} ry={ry} fill={isChora ? P.speck : '#C9561F'} opacity={isChora ? 0.75 : 0.55} />)}
       {skin(LEG, 'vol')}
       <path d={LEG_OUT} fill="none" stroke={P.line} strokeWidth={LW} strokeLinejoin="round" />
       {[-10, 0, 10].map((x, i) => (
@@ -378,8 +378,8 @@ export const KaijuFigure = forwardRef<KaijuRig, FigureProps>(({ kind, flipTail, 
           <stop offset="0.15" stopColor={P.hoodTop} /><stop offset="1" stopColor={P.hood} />
         </radialGradient>
         <radialGradient id={id('emblemGlow')} cx="0.5" cy="0.5" r="0.5">
-          <stop offset="0" stopColor={isLorik ? '#FFC25A' : '#FFF4C8'} stopOpacity={isLorik ? 0.55 : 0.85} />
-          <stop offset="1" stopColor={isLorik ? '#FF8A3A' : '#FFB25A'} stopOpacity={0} />
+          <stop offset="0" stopColor={isChora ? '#FFC25A' : '#FFF4C8'} stopOpacity={isChora ? 0.55 : 0.85} />
+          <stop offset="1" stopColor={isChora ? '#FF8A3A' : '#FFB25A'} stopOpacity={0} />
         </radialGradient>
         <radialGradient id={id('mask')} cx="0" cy="-172" r="74" gradientUnits="userSpaceOnUse">
           <stop offset="0.45" stopColor={P.mask} /><stop offset="1" stopColor={P.maskEdge} />
@@ -391,13 +391,13 @@ export const KaijuFigure = forwardRef<KaijuRig, FigureProps>(({ kind, flipTail, 
           <stop offset="0" stopColor={P.body} /><stop offset="1" stopColor={P.bodyLow} />
         </linearGradient>
         <linearGradient id={id('belly')} x1="0" y1="-116" x2="0" y2="-26" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor={P.belly1} /><stop offset={isLorik ? '0.5' : '0.35'} stopColor={P.belly2} /><stop offset="1" stopColor={P.belly3} />
+          <stop offset="0" stopColor={P.belly1} /><stop offset={isChora ? '0.5' : '0.35'} stopColor={P.belly2} /><stop offset="1" stopColor={P.belly3} />
         </linearGradient>
         <linearGradient id={id('arm')} x1="0" y1="0" x2="0" y2={ARM_LEN} gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor={P.body} /><stop offset={isLorik ? '0.45' : '0.3'} stopColor={P.body} /><stop offset="1" stopColor={P.paw} />
+          <stop offset="0" stopColor={P.body} /><stop offset={isChora ? '0.45' : '0.3'} stopColor={P.body} /><stop offset="1" stopColor={P.paw} />
         </linearGradient>
         <linearGradient id={id('leg')} x1="0" y1="-4" x2="0" y2="34" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor={P.bodyLow} /><stop offset={isLorik ? '0.6' : '0.3'} stopColor={isLorik ? P.bodyLow : '#6C4A5E'} /><stop offset="1" stopColor={P.legLow} />
+          <stop offset="0" stopColor={P.bodyLow} /><stop offset={isChora ? '0.6' : '0.3'} stopColor={isChora ? P.bodyLow : '#6C4A5E'} /><stop offset="1" stopColor={P.legLow} />
         </linearGradient>
         <radialGradient id={id('aura')} cx="0" cy="-150" r="140" gradientUnits="userSpaceOnUse">
           <stop offset="0" stopColor={P.aura} stopOpacity={0.55} /><stop offset="1" stopColor={P.aura} stopOpacity={0} />
@@ -427,10 +427,10 @@ export const KaijuFigure = forwardRef<KaijuRig, FigureProps>(({ kind, flipTail, 
 
         {/* body */}
         <path d={BODY} fill={url('body')} />
-        {BODY_SPECKS.map(([x, y, rx, ry], i) => <ellipse key={i} cx={x} cy={y} rx={rx} ry={ry} fill={P.speck} opacity={isLorik ? 0.8 : 0.7} />)}
-        {isLorik ? (
+        {BODY_SPECKS.map(([x, y, rx, ry], i) => <ellipse key={i} cx={x} cy={y} rx={rx} ry={ry} fill={P.speck} opacity={isChora ? 0.8 : 0.7} />)}
+        {isChora ? (
           <>
-            <path d={BELLY_LORIK} fill={url('belly')} />
+            <path d={BELLY_CHORA} fill={url('belly')} />
             <path d={BELLY_LINES} stroke={P.bellyLine} strokeOpacity={0.45} strokeWidth={1.2} fill="none" strokeLinecap="round" />
             {/* glowing music-note emblem (as in the videos) */}
             <ellipse cx={0} cy={-72} rx={22} ry={20} fill={url('emblemGlow')} />
@@ -439,7 +439,7 @@ export const KaijuFigure = forwardRef<KaijuRig, FigureProps>(({ kind, flipTail, 
           </>
         ) : (
           <>
-            <path d={BELLY_LUMI} fill={url('belly')} />
+            <path d={BELLY_REELLO} fill={url('belly')} />
             <ellipse cx={0} cy={-70} rx={24} ry={26} fill={url('emblemGlow')} />
             <path d={FLAME} fill="#FFFFFF" fillRule="evenodd" opacity={0.97} />
           </>
@@ -487,7 +487,7 @@ export const KaijuFigure = forwardRef<KaijuRig, FigureProps>(({ kind, flipTail, 
             <path d={EYE_L} fill={url('eye')} />
             <path d={EYE_R} fill={url('eye')} />
             <g ref={r.pupils}>
-              {isLorik ? (
+              {isChora ? (
                 <>
                   <ellipse cx={-21} cy={-159} rx={5.6} ry={7.6} fill={P.pupil} />
                   <ellipse cx={21} cy={-159} rx={5.6} ry={7.6} fill={P.pupil} />
@@ -535,8 +535,8 @@ export const KaijuFigure = forwardRef<KaijuRig, FigureProps>(({ kind, flipTail, 
           </g>
         </g>
 
-        {/* camera — Lumi's strap camera at the belly, raised to her face for snaps */}
-        {!isLorik && (
+        {/* camera — Reello's strap camera at the belly, raised to her face for snaps */}
+        {!isChora && (
           <g ref={r.cam} data-kj-part="cam">
             <path data-kj-dyn ref={r.strap} d="M -19 -10 L -30 -40 M 19 -10 L 30 -40" stroke="#15151B" strokeWidth={2.4} strokeLinecap="round" />
             <rect x={-21} y={-13} width={42} height={27} rx={5} fill="#1D1D23" stroke="#0A0A0E" strokeWidth={1.2} />
@@ -561,7 +561,7 @@ KaijuFigure.displayName = 'KaijuFigure';
 /** Standalone wrapper: a single kaiju in its own SVG, for UI placements. */
 export const KaijuFigureSvg = forwardRef<KaijuRig, FigureProps & { className?: string; style?: React.CSSProperties; title?: string }>(
   ({ className, style, title, ...rest }, ref) => (
-    <svg viewBox="-125 -292 250 307" className={className} style={{ overflow: 'visible', ...style }} role="img" aria-label={title ?? (rest.kind === 'lorik' ? 'Lorik the music kaiju' : 'Lumi the camera kaiju')}>
+    <svg viewBox="-125 -292 250 307" className={className} style={{ overflow: 'visible', ...style }} role="img" aria-label={title ?? (rest.kind === 'chora' ? 'Chora the music kaiju' : 'Reello the camera kaiju')}>
       <KaijuFigure ref={ref} {...rest} />
     </svg>
   ),

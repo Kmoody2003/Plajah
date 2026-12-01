@@ -1,4 +1,4 @@
-// KaijuDanceStage — Lorik & Lumi dance to whatever is playing, on white, in front of a Plajah logo
+// KaijuDanceStage — Chora & Reello dance to whatever is playing, on white, in front of a Plajah logo
 // that pulses to the beat.
 //
 // Director rules:
@@ -7,7 +7,7 @@
 //   • when vocals are detected, ONE kaiju performs (sing / rap / sustain / run) while the other keeps
 //     dancing and watches; turns swap on each new vocal phrase (or every two lyric lines when the
 //     track has time-coded lyrics); big choruses become a duet;
-//   • Lumi snaps photos (camera up + flash) on drops; Lorik reads lyrics from his LORIK book;
+//   • Reello snaps photos (camera up + flash) on drops; Chora reads lyrics from his CHORA book;
 //   • silence → idle breathing → dozing with z's.
 //
 // Pure component: give it an AnalyserNode and (optionally) a song clock + lyrics. KaijuFxStage wires
@@ -50,7 +50,7 @@ const NP = 96, NR = 7;
 
 type Particle = { on: boolean; x: number; y: number; vx: number; vy: number; g: number; life: number; max: number; r: number; vr: number; s: number; sway: number };
 
-const NAMES = ['Lorik', 'Lumi'] as const;
+const NAMES = ['Chora', 'Reello'] as const;
 const MODE_VERB: Record<VocalMode, string> = { none: 'dancing', sing: 'sings', rap: 'raps', sustain: 'holds the note', run: 'riffs' };
 
 export const KaijuDanceStage: React.FC<KaijuDanceStageProps> = (props) => {
@@ -154,9 +154,9 @@ export const KaijuDanceStage: React.FC<KaijuDanceStageProps> = (props) => {
       else { duetSince = -1; if (!vocalNow || f.intensity < 1.08) duet = false; }
       if (f.syllable) syl = 1; else syl *= Math.exp(-dt * 14);
 
-      // ── camera snaps (Lumi) ──
-      const lumiSinging = vocalNow && (duet || singer === 1);
-      if (!idle && !lumiSinging && f.style !== 'zen' && T - lastSnap > 5 &&
+      // ── camera snaps (Reello) ──
+      const reelloSinging = vocalNow && (duet || singer === 1);
+      if (!idle && !reelloSinging && f.style !== 'zen' && T - lastSnap > 5 &&
         ((f.kick > 0.9 && f.intensity > 1.3) || (f.beat && f.beatCount % 16 === 8 && Math.random() < 0.45))) { snapAt = T; lastSnap = T; }
       const sa = T - snapAt;
       const camUp = sa < 0.15 ? sa / 0.15 : sa < 0.6 ? 1 : sa < 0.9 ? 1 - (sa - 0.6) / 0.3 : 0;
@@ -170,7 +170,7 @@ export const KaijuDanceStage: React.FC<KaijuDanceStageProps> = (props) => {
       const amp = 0.55 + 0.45 * clamp(f.level);
       const ctx: MoveCtx = { t: T, B: f.beats, ph: f.beatPhase, amp, kick: f.kick, f };
       for (let i = 0; i < 2; i++) {
-        const kind = i === 0 ? 'lorik' : 'lumi';
+        const kind = i === 0 ? 'chora' : 'reello';
         let target: Pose;
         if (idle) target = idlePose(T, i, sleepy);
         else {
@@ -210,7 +210,7 @@ export const KaijuDanceStage: React.FC<KaijuDanceStageProps> = (props) => {
             emitAcc += dt * (2 + 10 * f.vocalEnv) * (f.vocalMode === 'run' ? 1.8 : 1);
             while (emitAcc > 1) {
               emitAcc -= 1;
-              const pal = KAIJU_PALETTES[i === 0 ? 'lorik' : 'lumi'];
+              const pal = KAIJU_PALETTES[i === 0 ? 'chora' : 'reello'];
               spawn(m.x + out * 26, m.y, pick(['♪', '♫', '♬', '♩']), pick([pal.frillTop, pal.frillBot, '#6B0099']),
                 { vx: out * rnd(30, 110), vy: rnd(-140, -70), max: 1.8, sway: rnd(1, 2.5), size: rnd(28, 44), r: rnd(-20, 20) });
             }
@@ -346,8 +346,8 @@ export const KaijuDanceStage: React.FC<KaijuDanceStageProps> = (props) => {
           </g>
 
           <g style={{ display: props.clips ? 'none' : undefined }}>
-            <g transform={`translate(${HOME[0].x} ${FLOOR}) scale(${SCALE})`}><KaijuFigure ref={rigA} kind="lorik" /></g>
-            <g transform={`translate(${HOME[1].x} ${FLOOR}) scale(${SCALE})`}><KaijuFigure ref={rigB} kind="lumi" flipTail /></g>
+            <g transform={`translate(${HOME[0].x} ${FLOOR}) scale(${SCALE})`}><KaijuFigure ref={rigA} kind="chora" /></g>
+            <g transform={`translate(${HOME[1].x} ${FLOOR}) scale(${SCALE})`}><KaijuFigure ref={rigB} kind="reello" flipTail /></g>
           </g>
 
           <g style={{ pointerEvents: 'none', display: props.clips ? 'none' : undefined }} fontFamily={FONT}>

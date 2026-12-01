@@ -1,4 +1,4 @@
-// KaijuStage2D — the 2D Kaiju disco ("director mode"): Lorik & Lumi dance to whatever is playing on a
+// KaijuStage2D — the 2D Kaiju disco ("director mode"): Chora & Reello dance to whatever is playing on a
 // light-up tile floor, with the same stage director (disco ball / moving heads / lasers / speakers when it
 // is loud, dim + follow-spot when it is quiet, confetti on drops) and a beat-cutting 2D camera director as
 // the 3D version — but drawn on ONE canvas from pre-baked sprites of the original SVG art, which is far
@@ -43,7 +43,7 @@ export interface KaijuStage2DProps {
 }
 
 const FLOOR_Y = 832, FIG = 1.5;
-const NAMES = ['Lorik', 'Lumi'] as const;
+const NAMES = ['Chora', 'Reello'] as const;
 const FONT = "'Outfit','Poppins','Nunito','Segoe UI',system-ui,sans-serif";
 const NP = 80;
 type Particle = { on: boolean; x: number; y: number; vx: number; vy: number; g: number; life: number; max: number; r: number; vr: number; sway: number; glyph: string; color: string; size: number };
@@ -95,12 +95,12 @@ export const KaijuStage2D: React.FC<KaijuStage2DProps> = (props) => {
       try {
         const figScale = Math.max(fit.s, 0.5) * FIG;
         const lo = Math.max(2.2, Math.min(6, figScale * 1.8)), hi = Math.max(lo * 1.8, Math.min(10, figScale * 4.2));
-        const [a, b] = await Promise.all([bakeKaijuSprites('lorik', false, lo), bakeKaijuSprites('lumi', true, lo)]);
+        const [a, b] = await Promise.all([bakeKaijuSprites('chora', false, lo), bakeKaijuSprites('reello', true, lo)]);
         if (!alive) return;
         lodLow[0] = a; lodLow[1] = b;
-        fig[0] = new KaijuCanvasFigure('lorik', a); fig[1] = new KaijuCanvasFigure('lumi', b); baseDone = true; setReady(true);
+        fig[0] = new KaijuCanvasFigure('chora', a); fig[1] = new KaijuCanvasFigure('reello', b); baseDone = true; setReady(true);
         // the close-up resolution arrives a moment later; it is swapped in whenever the camera is zoomed in
-        const [ah, bh] = await Promise.all([bakeKaijuSprites('lorik', false, hi), bakeKaijuSprites('lumi', true, hi)]);
+        const [ah, bh] = await Promise.all([bakeKaijuSprites('chora', false, hi), bakeKaijuSprites('reello', true, hi)]);
         if (!alive) return; lodHi[0] = ah; lodHi[1] = bh;
       } catch (e) { console.warn('kaiju 2D sprite bake failed', e); } finally { /* one attempt per mount */ }
     };
@@ -131,7 +131,7 @@ export const KaijuStage2D: React.FC<KaijuStage2DProps> = (props) => {
     const maxBand = new Float32Array(32).fill(0.2);
     let style: KaijuStyle | null = null, block = -1, singer = 1, wasVocal = false, vocalStart = 0, lastVocalEnd = -9, lyricIdx = -1;
     let hadDances = false, lastBpm = 0, snapAt = -9, lastSnap = -9, syl = 0, emitAcc = 0, wordIx = 0, ambientAcc = 0, zAcc = 0, hadDrop = false;
-    const emotions = [new EmotionDirector('chora', 1), new EmotionDirector('reello', 7)];   // Lorik = the music kaiju (warm), Lumi = the camera kaiju (cool)
+    const emotions = [new EmotionDirector('chora', 1), new EmotionDirector('reello', 7)];   // Chora = the music kaiju (warm), Reello = the camera kaiju (cool)
     const recent: string[][] = [[], []];
     let moveIx = [0, 1], switchedAt = -9;
     let caption = '', captionA = 0;
@@ -218,9 +218,9 @@ export const KaijuStage2D: React.FC<KaijuStage2DProps> = (props) => {
       if (idle) style = null;
       void hadDrop;
 
-      // ---- camera snaps (Lumi)
-      const lumiSinging = vocalNow && (duet || singer === 1);
-      if (!idle && !lumiSinging && f.style !== 'zen' && T - lastSnap > 5 && ((f.kick > 0.9 && f.intensity > 1.3) || (f.beat && f.beatCount % 16 === 8 && Math.random() < 0.45))) { snapAt = T; lastSnap = T; }
+      // ---- camera snaps (Reello)
+      const reelloSinging = vocalNow && (duet || singer === 1);
+      if (!idle && !reelloSinging && f.style !== 'zen' && T - lastSnap > 5 && ((f.kick > 0.9 && f.intensity > 1.3) || (f.beat && f.beatCount % 16 === 8 && Math.random() < 0.45))) { snapAt = T; lastSnap = T; }
       const sa = T - snapAt;
       const camUp = sa < 0.15 ? sa / 0.15 : sa < 0.6 ? 1 : sa < 0.9 ? 1 - (sa - 0.6) / 0.3 : 0;
       const flash = sa > 0.25 && sa < 0.55 ? 1 - (sa - 0.25) / 0.3 : 0;
@@ -239,7 +239,7 @@ export const KaijuStage2D: React.FC<KaijuStage2DProps> = (props) => {
       const amp = 0.55 + 0.45 * clamp(f.level);
       const ctxMove: MoveCtx = { t: T, B: f.beats, ph: f.beatPhase, amp, kick: f.kick, f };
       for (let i = 0; i < 2; i++) {
-        const kind = i === 0 ? 'lorik' : 'lumi';
+        const kind = i === 0 ? 'chora' : 'reello';
         let target: Pose;
         const performing = vocalNow && (duet || singer === i);
         if (idle) target = idlePose(T, i, sleepy);
@@ -275,7 +275,7 @@ export const KaijuStage2D: React.FC<KaijuStage2DProps> = (props) => {
             if (f.syllable) { const words = (ly.text || '').split(/\s+/).filter(Boolean); const g = words.length ? words[wordIx++ % words.length] : pick(['♪', 'yo', '♫', 'uh!']); spawn(m.x + out * 30, m.y, g, pick(['#FF5AA5', '#00C2FF', '#FFD400']), { vx: out * rnd(60, 160), vy: rnd(-120, -60), g: 40, max: 1.1, size: words.length ? 30 : 34, r: rnd(-0.25, 0.25), vr: rnd(-0.5, 0.5) }); }
           } else {
             emitAcc += dt * (2 + 10 * f.vocalEnv) * (f.vocalMode === 'run' ? 1.8 : 1);
-            while (emitAcc > 1) { emitAcc -= 1; spawn(m.x + out * 26, m.y, pick(['♪', '♫', '♬', '♩']), pick([KAIJU_PALETTES[i ? 'lumi' : 'lorik'].frillTop, '#FF5AA5', '#C99BFF']), { vx: out * rnd(30, 110), vy: rnd(-140, -70), max: 1.8, sway: rnd(1, 2.5), size: rnd(28, 44), r: rnd(-0.3, 0.3) }); }
+            while (emitAcc > 1) { emitAcc -= 1; spawn(m.x + out * 26, m.y, pick(['♪', '♫', '♬', '♩']), pick([KAIJU_PALETTES[i ? 'reello' : 'chora'].frillTop, '#FF5AA5', '#C99BFF']), { vx: out * rnd(30, 110), vy: rnd(-140, -70), max: 1.8, sway: rnd(1, 2.5), size: rnd(28, 44), r: rnd(-0.3, 0.3) }); }
           }
         }
       } else if (idle && sleepy > 0.5) {
@@ -365,7 +365,7 @@ export const KaijuStage2D: React.FC<KaijuStage2DProps> = (props) => {
   return (
     <div ref={hostRef} className={props.className ?? 'w-full h-full relative'} style={{ background: '#050309', overflow: 'hidden', position: 'relative', width: '100%', height: '100%' }}>
       <canvas ref={canvasRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block' }} />
-      {!ready && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,.55)', fontFamily: FONT, fontSize: 13, fontWeight: 700 }}>Lorik &amp; Lumi are getting ready…</div>}
+      {!ready && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,.55)', fontFamily: FONT, fontSize: 13, fontWeight: 700 }}>Chora &amp; Reello are getting ready…</div>}
       {props.showHud !== false && (
         <div style={{ position: 'absolute', left: 14, bottom: 14, right: 14, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', pointerEvents: 'none', fontFamily: FONT }}>
           <span style={{ background: 'rgba(255,255,255,.92)', border: '2px solid #6B0099', color: '#3B1A5C', borderRadius: 999, padding: '5px 12px', fontSize: 12, fontWeight: 800 }}>{meta.emoji} {meta.label}</span>

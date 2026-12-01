@@ -1,8 +1,8 @@
 // kaijuChoreo — the dance book. Four styles × several moves, plus vocal performance overlays.
 //
 // Every move is a pure function of the beat clock (B = beats as a float, ph = phase in the beat),
-// wall time t, and the music features, returning a canonical (Lorik / stage-left) Pose. The stage
-// mirrors it for Lumi, blends between moves, and layers the singer's performance on top.
+// wall time t, and the music features, returning a canonical (Chora / stage-left) Pose. The stage
+// mirrors it for Reello, blends between moves, and layers the singer's performance on top.
 
 import { type Pose, pose, damp, lerpPose, clamp, pulse, ease, TAU } from './kaijuPose';
 import type { KaijuFeatures, KaijuStyle, VocalMode } from './kaijuAudio';
@@ -190,10 +190,10 @@ export function performVocal(groove: Pose, mode: VocalMode, c: VocalCtx, kind: K
   switch (mode) {
     case 'sing': return {
       ...g, mic: 1, armL: micArm,
-      // Lorik reads the lyrics from his LORIK book; Lumi gestures with the melody.
-      armR: kind === 'lorik' ? -38 : 45 + 55 * c.pitch + 8 * S(c.t * 1.7), book: kind === 'lorik' ? 1 : 0,
+      // Chora reads the lyrics from his CHORA book; Reello gestures with the melody.
+      armR: kind === 'chora' ? -38 : 45 + 55 * c.pitch + 8 * S(c.t * 1.7), book: kind === 'chora' ? 1 : 0,
       headRot: g.headRot + 7 * S((c.B / 4) * TAU), mouth: 0.12 + 0.88 * env, mouthW: 0.55,
-      happy: env > 0.25 ? 0.55 : 0.2, closed: env > 0.75 ? 0.6 : 0, blush: 0.7, lookY: kind === 'lorik' ? 0.7 : 0, smile: 0.6,
+      happy: env > 0.25 ? 0.55 : 0.2, closed: env > 0.75 ? 0.6 : 0, blush: 0.7, lookY: kind === 'chora' ? 0.7 : 0, smile: 0.6,
     };
     case 'rap': {
       const p = pulse(c.ph, 5), alt = Math.floor(c.B) % 2 ? 1 : -1;

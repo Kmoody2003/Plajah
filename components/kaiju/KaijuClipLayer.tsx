@@ -1,4 +1,4 @@
-// KaijuClipLayer — plays the Kling reference videos of Lorik & Lumi as a beat-cut music video.
+// KaijuClipLayer — plays the Kling reference videos of Chora & Reello as a beat-cut music video.
 //
 // The four source clips (public/kaiju/clips) are cut into tagged segments by mood. A tiny director
 // reads the live KaijuFeatures each frame and, on bar boundaries, cuts to a segment that fits the

@@ -3,7 +3,7 @@
  * One preview audible at a time, volume ramped in/out. Used by the Global
  * Archive panorama wall and the Chora Next hero; adopt anywhere a pane
  * plays a sample on hover (never fork a second audio element).
- * The element is also registered as the kaiju's "side audio" (sideAudioSignal) so Lorik & Lumi nod to it.
+ * The element is also registered as the kaiju's "side audio" (sideAudioSignal) so Chora & Reello nod to it.
  */
 import { attachSideAudio, createSideAudio, detachSideAudio } from './sideAudioSignal';
 

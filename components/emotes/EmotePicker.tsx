@@ -1,5 +1,5 @@
 // EmotePicker — the full emote library as a bottom sheet: search, favourites + recents, a tab per
-// pack (Classics, Lorik & Lumi, the six council collections, the creator's channel emotes).
+// pack (Classics, Chora & Reello, the six council collections, the creator's channel emotes).
 // Tap = send (or insert into chat). Long-press / right-click = favourite. Locked emotes say why.
 
 import React, { useMemo, useRef, useState } from 'react';

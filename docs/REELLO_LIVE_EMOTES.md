@@ -6,7 +6,7 @@ Status: built 2026-10-07. Not yet verified on a real device or a real multi-view
 
 An emote system for live streams that covers everything Twitch, Kick, TikTok Live and YouTube viewers expect, plus three things they don't have:
 
-1. **Chorus.** When many *different* people send the same emote within 5 seconds, it grows. Tier 1 is a bigger burst. Tier 2 sends a marching wall across the stream with a banner. Tier 3 (a "full chorus") evolves into a storm, a firework, a shockwave or, for Lorik & Lumi emotes, a **summon**: the full-size kaiju walks on in a follow-spot and performs. One person holding the button can't trigger a chorus. Thresholds scale with the audience: 3/8/18 senders on a small stream, and 2/6/15% of the audience on a big one.
+1. **Chorus.** When many *different* people send the same emote within 5 seconds, it grows. Tier 1 is a bigger burst. Tier 2 sends a marching wall across the stream with a banner. Tier 3 (a "full chorus") evolves into a storm, a firework, a shockwave or, for Chora & Reello emotes, a **summon**: the full-size kaiju walks on in a follow-spot and performs. One person holding the button can't trigger a chorus. Thresholds scale with the audience: 3/8/18 senders on a small stream, and 2/6/15% of the audience on a big one.
 2. **Crowd Light.** Every emote has a *gel*, the colour of light it throws. The audience's gels mix into one light that rims the stream and lifts a footlight glow. It breathes rather than flickers: it can only move at a fixed attack/release rate, so it can't strobe. Optionally, **your chat lights your room**: the same colour drives the creator's Hue, Nanoleaf, Govee or Razer lights. Those update at most every 1.5 s, with brightness held between 35% and 85%, so the room never flashes and the creator's face never goes dark.
 3. **One light plot for the whole library.** The lighting designer's rule is one rig for every emote. The key light is warm and comes from the top-left. Each emote also has a coloured rim light from the lower-right, a bounce light from below and a soft contact shadow. Six art directions and two characters still read as one family on a busy stream.
 
@@ -25,7 +25,7 @@ An emote system for live streams that covers everything Twitch, Kick, TikTok Liv
 | Pack | Lens | What |
 |---|---|---|
 | Classics (`core`) | the house rig | 63: faces on a lit amber sphere built from an eyes × mouth × extras grammar, glossy icons, and chat-speak (GG, W, L, HYPE, CLIP IT…) |
-| Lorik & Lumi (`kaiju`) | the mascots | 24: Animated loops baked from the real canvas puppet, so there is one likeness everywhere. Summon on a full chorus |
+| Chora & Reello (`kaiju`) | the mascots | 24: Animated loops baked from the real canvas puppet, so there is one likeness everywhere. Summon on a full chorus |
 | Neon Signal (`neon`) | The Futurist | 12: Light as the material |
 | Riso Riot (`riso`) | The Rebellious Hand | 12: Misregistered two-ink stickers |
 | Gilded (`gilded`) | The Classical Mind | 12: Gold leaf, laurels, proportion |
@@ -50,7 +50,7 @@ services/emotes/
   emoteTypes.ts        EmoteDef, packs, motions, evolutions, events, settings
   emoteRig.ts          the light plot: Svg builder, litSphere / litPath / litText, colour maths
   packs/corePack.ts    Classics
-  packs/kaijuPack.ts   Lorik & Lumi (pose clips)
+  packs/kaijuPack.ts   Chora & Reello (pose clips)
   packs/councilPacks.ts  the six council collections
   kaijuEmoteBaker.ts   KaijuArt → looping frame strip via KaijuCanvasFigure
   emoteLibrary.ts      registry, lookup by id / code / unicode, search, channel registration

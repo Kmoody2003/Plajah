@@ -293,14 +293,14 @@ console.log('🧪 Starting Anima Comprehensive Test Suite...\n');
   console.log(`✅ 15. Platform Adaptive Performance (${profile.displayName}) verified`);
 }
 
-// 16. PLAJAH KAIJU MASCOTS (RELLO/LUMI & CHORA/LORIK)
+// 16. PLAJAH KAIJU MASCOTS (RELLO/REELLO & CHORA/CHORA)
 {
   const { PLAJAH_MASCOTS } = await import('../services/anima/plajahMascots.ts');
 
-  // Verify Rello (Lumi)
+  // Verify Rello (Reello)
   assert.ok(PLAJAH_MASCOTS.rello, 'Rello the Vision Kaiju must exist');
   assert.equal(PLAJAH_MASCOTS.rello.name, 'Rello');
-  assert.equal(PLAJAH_MASCOTS.rello.alias, 'Lumi');
+  assert.equal(PLAJAH_MASCOTS.rello.alias, 'Reello');
   assert.equal(PLAJAH_MASCOTS.rello.species, 'Kith Kaiju');
   assert.equal(PLAJAH_MASCOTS.rello.domain, 'Film & Vision');
   assert.equal(PLAJAH_MASCOTS.rello.accentColor, '#F2621C');
@@ -308,10 +308,10 @@ console.log('🧪 Starting Anima Comprehensive Test Suite...\n');
   assert.ok(PLAJAH_MASCOTS.rello.bones.length >= 8, 'Rello must have fully articulated skeleton');
   assert.ok(typeof PLAJAH_MASCOTS.rello.drawRoutine === 'function', 'Rello must have high-fidelity vector draw routine');
 
-  // Verify Chora (Lorik)
+  // Verify Chora
   assert.ok(PLAJAH_MASCOTS.chora, 'Chora the Sonic Kaiju must exist');
   assert.equal(PLAJAH_MASCOTS.chora.name, 'Chora');
-  assert.equal(PLAJAH_MASCOTS.chora.alias, 'Lorik');
+  assert.equal(PLAJAH_MASCOTS.chora.alias, 'Chora');
   assert.equal(PLAJAH_MASCOTS.chora.species, 'Kith Kaiju');
   assert.equal(PLAJAH_MASCOTS.chora.domain, 'Music & Sound');
   assert.equal(PLAJAH_MASCOTS.chora.primaryColor, '#7A66BC');
@@ -319,7 +319,7 @@ console.log('🧪 Starting Anima Comprehensive Test Suite...\n');
   assert.ok(PLAJAH_MASCOTS.chora.bones.length >= 8, 'Chora must have fully articulated skeleton');
   assert.ok(typeof PLAJAH_MASCOTS.chora.drawRoutine === 'function', 'Chora must have high-fidelity vector draw routine');
 
-  console.log('✅ 16. Plajah Kith Kaiju Mascots (Rello/Lumi & Chora/Lorik Articulated Rigs) verified');
+  console.log('✅ 16. Plajah Kith Kaiju Mascots (Rello/Reello & Chora/Chora Articulated Rigs) verified');
 }
 
 // 17. AUTHENTIC CLASSIC CARTOON MODEL SHEETS & RIGS
@@ -957,17 +957,17 @@ Frame Time: 0.0333333
     CANONICAL_VOICE_PRINTS,
   } = await import('../services/story/visualStoryIntelligence.ts');
 
-  // Test Visual Recognition of Reello (Lumi) Mascot
+  // Test Visual Recognition of Reello Mascot
   const recogRello = visualStoryIntelligence.recognizeCharacterInAsset('A curious Kaiju with camera flash and orange bandit mask', ['#F2621C']);
   assert.ok(recogRello.matchedCharacter);
-  assert.equal(recogRello.matchedCharacter.name, 'Reello (Lumi)');
+  assert.equal(recogRello.matchedCharacter.name, 'Reello');
   assert.ok(recogRello.confidence >= 0.9);
   assert.equal(recogRello.recommendedVoicePrintId, 'vp_rello');
 
-  // Test Visual Recognition of Chora (Lorik) Mascot
+  // Test Visual Recognition of Chora Mascot
   const recogChora = visualStoryIntelligence.recognizeCharacterInAsset('A musical purple kaiju with eighth note emblem and songbook', ['#7A66BC']);
   assert.ok(recogChora.matchedCharacter);
-  assert.equal(recogChora.matchedCharacter.name, 'Chora (Lorik)');
+  assert.equal(recogChora.matchedCharacter.name, 'Chora');
   assert.ok(recogChora.confidence >= 0.9);
 
   // Test Voice Print Registry

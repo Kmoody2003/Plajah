@@ -157,10 +157,10 @@
     <div class="flex items-center gap-2 overflow-x-auto text-xs pb-0.5">
       <span class="text-[10px] font-extrabold uppercase text-[#FF8C00] shrink-0">✨ Kith Mascots & Styles:</span>
       <button onclick="spawnClassic('rello')" id="pill-rello" class="px-2.5 py-0.5 rounded-full bg-[#F2621C]/25 hover:bg-[#F2621C]/40 border border-[#F2621C]/60 text-[#F2621C] font-black shrink-0 cursor-pointer flex items-center gap-1">
-        <span>📷</span> Reello (Lumi) · Vision
+        <span>📷</span> Reello · Vision
       </button>
       <button onclick="spawnClassic('chora')" id="pill-chora" class="px-2.5 py-0.5 rounded-full bg-[#7A66BC]/30 hover:bg-[#7A66BC]/45 border border-[#7A66BC]/60 text-[#D0BCFF] font-black shrink-0 cursor-pointer flex items-center gap-1">
-        <span>🎵</span> Chora (Lorik) · Music
+        <span>🎵</span> Chora · Music
       </button>
       <button onclick="spawnClassic('steamboat_willie')" class="px-2.5 py-0.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold shrink-0 cursor-pointer">
         🚢 Willie (1928)
@@ -186,7 +186,7 @@
     <div id="aria-status-card" class="bg-[#6B0099]/15 border border-[#6B0099]/30 rounded-lg p-2 flex items-center justify-between text-xs">
       <div class="flex items-center gap-2">
         <span class="font-black text-[#00DAF3]" id="aria-lens-tag">[The Vision Mascot · Kith Kaiju]:</span>
-        <span class="text-white font-medium" id="aria-headline">Reello (Lumi) Articulated Rig Active</span>
+        <span class="text-white font-medium" id="aria-headline">Reello Articulated Rig Active</span>
         <span class="text-white/50 text-[11px]" id="aria-summary">— Official vector artwork: Orange bandit mask, radiating frill fan, flame belly, vintage rangefinder camera on 2s</span>
       </div>
       <button onclick="document.getElementById('aria-status-card').classList.add('hidden')" class="text-white/40 hover:text-white cursor-pointer px-1">✕</button>
@@ -366,22 +366,22 @@
       <div id="rcontent-rigs" class="hidden flex flex-col gap-2.5">
         <div class="text-[11px] font-black uppercase text-[#FF8C00]">Plajah Mascots & Public Domain Rigs:</div>
         <div class="flex flex-col gap-2">
-          <!-- Reello (Lumi) Kaiju -->
+          <!-- Reello Kaiju -->
           <div onclick="spawnClassic('rello')" class="p-2.5 rounded-lg bg-[#F2621C]/15 hover:bg-[#F2621C]/25 border border-[#F2621C]/40 cursor-pointer">
             <div class="font-black text-xs text-[#F2621C] flex items-center justify-between">
-              <span>📷 Reello (Lumi) · Vision Kaiju</span>
+              <span>📷 Reello · Vision Kaiju</span>
               <span class="text-[9px] px-1.5 py-0.5 rounded bg-[#F2621C]/30 text-[#FFD700] font-bold">Kith Mascot · On 2s</span>
             </div>
             <div class="text-[11px] text-white/80 mt-1">Official vector artwork: Navy speckled body, orange bandit eye patches, radiating frill fan, belly flame mark, vintage camera flash on 2s.</div>
           </div>
 
-          <!-- Chora (Lorik) Kaiju -->
+          <!-- Chora Kaiju -->
           <div onclick="spawnClassic('chora')" class="p-2.5 rounded-lg bg-[#7A66BC]/25 hover:bg-[#7A66BC]/40 border border-[#C2257C]/40 cursor-pointer">
             <div class="font-black text-xs text-[#B04BFF] flex items-center justify-between">
-              <span>🎵 Chora (Lorik) · Music Kaiju</span>
+              <span>🎵 Chora · Music Kaiju</span>
               <span class="text-[9px] px-1.5 py-0.5 rounded bg-[#C2257C]/30 text-[#00DAF3] font-bold">Kith Mascot · On 2s</span>
             </div>
-            <div class="text-[11px] text-white/80 mt-1">Official vector artwork: Lavender body, purple bandit patches, segmented belly with gold music notes, cat-ear horns & "LORIK" songbook.</div>
+            <div class="text-[11px] text-white/80 mt-1">Official vector artwork: Lavender body, purple bandit patches, segmented belly with gold music notes, cat-ear horns & "CHORA" songbook.</div>
           </div>
 
           <!-- Steamboat Willie -->
@@ -703,8 +703,8 @@
           <div>
             <label class="text-[10px] text-white/50 font-bold block mb-1">STORY INTELLIGENCE DOSSIER:</label>
             <select id="ar-dossier" onchange="onAutoRigDossierChange(this.value)" class="w-full bg-[#181522] border border-white/15 rounded px-2 py-1 text-white text-[11px] outline-none">
-              <option value="rello">Reello (Lumi) · Mascot / Film Kaiju (140 kg)</option>
-              <option value="chora">Chora (Lorik) · Mascot / Music Kaiju (120 kg)</option>
+              <option value="rello">Reello · Mascot / Film Kaiju (140 kg)</option>
+              <option value="chora">Chora · Mascot / Music Kaiju (120 kg)</option>
               <option value="kael">Kael · Humanoid Operative (85 kg)</option>
               <option value="maya">Maya · Tech Specialist (62 kg)</option>
               <option value="custom">Custom Concept Artwork</option>
@@ -714,7 +714,7 @@
           <!-- Recognition Status -->
           <div class="p-2 rounded bg-[#00DAF3]/10 border border-[#00DAF3]/30 text-[10px] flex flex-col gap-1">
             <div class="flex justify-between font-bold text-[#00DAF3]">
-              <span id="ar-match-name">Matched: Reello (Lumi)</span>
+              <span id="ar-match-name">Matched: Reello</span>
               <span id="ar-match-conf">96% Confidence</span>
             </div>
             <div class="text-white/70" id="ar-match-traits">Anchors: Navy fur, bandit mask, radiating frill, camera strap</div>
@@ -841,8 +841,8 @@
             <select id="bgd-speaker" class="w-full bg-[#181522] border border-white/15 rounded px-2 py-1 text-white text-[11px] outline-none">
               <option value="Maya">Maya · Kokoro af_heart (Warm Soprano)</option>
               <option value="Kael">Kael · Kokoro am_fenrir (Gravelly Baritone)</option>
-              <option value="Reello">Reello (Lumi) · Kokoro bm_george (Playful Tenor)</option>
-              <option value="Chora">Chora (Lorik) · Kokoro bf_emma (Resonant Alto)</option>
+              <option value="Reello">Reello · Kokoro bm_george (Playful Tenor)</option>
+              <option value="Chora">Chora · Kokoro bf_emma (Resonant Alto)</option>
             </select>
           </div>
 
@@ -1301,16 +1301,16 @@
     function onAutoRigDossierChange(val) {
       if (val === 'rello') {
         document.getElementById('ar-prompt').value = 'Reello the Film Kaiju mascot, navy fur with flame crest';
-        document.getElementById('ar-match-name').textContent = 'Matched: Reello (Lumi)';
+        document.getElementById('ar-match-name').textContent = 'Matched: Reello';
         document.getElementById('ar-match-conf').textContent = '96% Confidence';
         document.getElementById('ar-match-traits').textContent = 'Anchors: Navy fur, bandit mask, radiating frill, camera strap';
         updateMassValue(140);
         setPreviewMorphology('mascot_creature');
       } else if (val === 'chora') {
         document.getElementById('ar-prompt').value = 'Chora the Sonic Kaiju mascot, lavender fur with music notes';
-        document.getElementById('ar-match-name').textContent = 'Matched: Chora (Lorik)';
+        document.getElementById('ar-match-name').textContent = 'Matched: Chora';
         document.getElementById('ar-match-conf').textContent = '94% Confidence';
-        document.getElementById('ar-match-traits').textContent = 'Anchors: Lavender fur, purple mask, gold eighth notes, LORIK book';
+        document.getElementById('ar-match-traits').textContent = 'Anchors: Lavender fur, purple mask, gold eighth notes, CHORA book';
         updateMassValue(120);
         setPreviewMorphology('mascot_creature');
       } else if (val === 'kael') {
@@ -1425,12 +1425,12 @@
 
       if (charKey === 'rello') {
         document.getElementById('aria-lens-tag').textContent = '[The Vision Mascot · Kith Kaiju]:';
-        document.getElementById('aria-headline').textContent = "Reello (Lumi) Articulated Rig Active";
+        document.getElementById('aria-headline').textContent = "Reello Articulated Rig Active";
         document.getElementById('aria-summary').textContent = '— Official vector artwork: Orange bandit mask, radiating frill fan, belly flame mark, vintage camera flash on 2s';
       } else if (charKey === 'chora') {
         document.getElementById('aria-lens-tag').textContent = '[The Sonic Mascot · Kith Kaiju]:';
-        document.getElementById('aria-headline').textContent = "Chora (Lorik) Articulated Rig Active";
-        document.getElementById('aria-summary').textContent = '— Official vector artwork: Lavender bandit mask, gold beamed eighth notes belly, cat-ear navy horns, "LORIK" songbook on 2s';
+        document.getElementById('aria-headline').textContent = "Chora Articulated Rig Active";
+        document.getElementById('aria-summary').textContent = '— Official vector artwork: Lavender bandit mask, gold beamed eighth notes belly, cat-ear navy horns, "CHORA" songbook on 2s';
       } else if (charKey === 'steamboat_willie') {
         document.getElementById('aria-lens-tag').textContent = '[Historic Disney / Iwerks 1928]:';
         document.getElementById('aria-headline').textContent = 'Steamboat Willie Rubber-Hose Rig';

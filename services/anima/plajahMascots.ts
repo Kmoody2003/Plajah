@@ -5,7 +5,7 @@
  *
  * Implements the authentic Kith Style Bible and character sheets for Plajah's two canonical mascots:
  *
- * 1. 📷 REELLO (aka LUMI) — The Vision & Film Mascot
+ * 1. 📷 REELLO — The Vision & Film Mascot
  *    - Domain: Reello / Film / Moving Image / Visual FX / Vision
  *    - Palette: Navy speckled body (#2B3A5E, #1F2B52), vibrant orange bandit eye patches (#F2621C),
  *      white pale face mask (#FDFDFF), orange/peach belly (#F07432, #F6B07A) with white flame mark (#FFFFFF),
@@ -14,12 +14,12 @@
  *    - Expression: Cat-dome head, slanted black brow wedges, grumpy default face, glowing amber/orange eyes.
  *    - Motion: "The Director's Walk" on 2s with camera sway and frill spring dynamics.
  *
- * 2. 🎵 CHORA (aka LORIK) — The Sonic & Music Mascot
+ * 2. 🎵 CHORA — The Sonic & Music Mascot
  *    - Domain: Chora / Melos / Audio / Harmonics / Sacred Sound
  *    - Palette: Lavender/purple speckled body (#7A66BC, #2F3C72), purple bandit eye patches (#7A63BF),
  *      white pale face mask (#FDFDFF), segmented magenta belly (#C2257C) with golden music notes mark (#F39A45),
  *      navy cat-ear horns (#1C2D4E) with magenta crest spike (#D1287F), orange/magenta frill fan (#F7873A -> #C2287C),
- *      and black "LORIK" music book.
+ *      and black "CHORA" music book.
  *    - Expression: Cat-dome head, slanted black brow wedges, focused gaze, dark purple slit-pupil eyes.
  *    - Motion: "The Harmonic Strut" on 2s with music book bob and frill spring resonance.
  */
@@ -50,7 +50,6 @@ export function getChoraSvgImage(): any {
 export interface PlajahMascotRig {
   id: 'rello' | 'chora';
   name: string;
-  alias: string;
   title: string;
   species: 'Kith Kaiju';
   domain: 'Film & Vision' | 'Music & Sound';
@@ -67,12 +66,11 @@ export interface PlajahMascotRig {
 
 export const PLAJAH_MASCOTS: Record<'rello' | 'chora', PlajahMascotRig> = {
   // ───────────────────────────────────────────────────────────────────────────
-  // 1. REELLO (LUMI) — THE VISION & FILM KAIJU
+  // 1. REELLO — THE VISION & FILM KAIJU
   // ─────────────────────────────────────────────────────────────────────────
   rello: {
     id: 'rello',
     name: 'Reello',
-    alias: 'Lumi',
     title: 'The Vision & Film Kaiju',
     species: 'Kith Kaiju',
     domain: 'Film & Vision',
@@ -507,12 +505,11 @@ export const PLAJAH_MASCOTS: Record<'rello' | 'chora', PlajahMascotRig> = {
   },
 
   // ───────────────────────────────────────────────────────────────────────────
-  // 2. CHORA (LORIK) — THE SONIC & MUSIC KAIJU
+  // 2. CHORA — THE SONIC & MUSIC KAIJU
   // ─────────────────────────────────────────────────────────────────────────
   chora: {
     id: 'chora',
     name: 'Chora',
-    alias: 'Lorik',
     title: 'The Sonic & Music Kaiju',
     species: 'Kith Kaiju',
     domain: 'Music & Sound',
@@ -874,7 +871,7 @@ export const PLAJAH_MASCOTS: Record<'rello' | 'chora', PlajahMascotRig> = {
       ctx.stroke();
       ctx.restore();
 
-      // 8. Chubby Arms & Black "LORIK" Music Book Prop
+      // 8. Chubby Arms & Black "CHORA" Music Book Prop
       ctx.save();
       // Left Arm
       ctx.fillStyle = '#7A66BC';
@@ -891,7 +888,7 @@ export const PLAJAH_MASCOTS: Record<'rello' | 'chora', PlajahMascotRig> = {
       ctx.fillRect(-38, -52, 3, 4);
       ctx.fillRect(-34, -52, 3, 4);
 
-      // Right Arm holding "LORIK" Music Book
+      // Right Arm holding "CHORA" Music Book
       ctx.fillStyle = '#7A66BC';
       ctx.beginPath();
       ctx.roundRect(28, -98, 16, 36, 8);
@@ -914,7 +911,7 @@ export const PLAJAH_MASCOTS: Record<'rello' | 'chora', PlajahMascotRig> = {
       ctx.fillRect(-16, -14, 5, 24);
       ctx.fillStyle = '#F39A45';
       ctx.font = 'bold 7px sans-serif';
-      ctx.fillText('LORIK', -7, 0);
+      ctx.fillText('CHORA', -7, 0);
 
       // Floating musical notes from book
       if (Math.sin(t * Math.PI * 3) > 0.4) {

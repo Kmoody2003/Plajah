@@ -1,4 +1,4 @@
-// kaijuAvatar — the Kaiju characters (Lorik & Lumi) as a live VTuber avatar.
+// kaijuAvatar — the Kaiju characters (Chora & Reello) as a live VTuber avatar.
 //
 // A KAIJU2D avatar is the same canvas puppet the Kaiju visualizer uses (components/kaiju/stage2d): the SVG
 // art baked once into sprites, drawn each frame under a Pose. Here the Pose's face comes from the person on
@@ -15,7 +15,7 @@ import type { KaijuKind } from '../../components/kaiju/KaijuFigure';
 import type { RetargetResult } from './retarget';
 import { kaijuPoseFromFace, neutralKaijuPose, type KaijuFaceOptions } from './kaijuFaceMap';
 
-export type KaijuCharacter = 'lorik' | 'lumi';
+export type KaijuCharacter = 'chora' | 'reello';
 export type KaijuFraming = 'bust' | 'full';
 export interface KaijuAvatarOptions extends KaijuFaceOptions { size?: number; framing?: KaijuFraming; props?: boolean }
 
@@ -45,7 +45,7 @@ export class KaijuAvatarDriver {
     const kind: KaijuKind = character;
     const size = opt.size ?? 720, framing = opt.framing ?? 'bust';
     const ppu = Math.max(2.2, Math.min(6, (size / (framing === 'bust' ? 270 : 310)) * 1.25));
-    const sprites = await bakeKaijuSprites(kind, kind === 'lumi', ppu);
+    const sprites = await bakeKaijuSprites(kind, kind === 'reello', ppu);
     return new KaijuAvatarDriver(character, new KaijuCanvasFigure(kind, sprites), opt);
   }
 
@@ -71,8 +71,8 @@ export class KaijuAvatarDriver {
     p.tail = 14 * Math.sin(this.tailPhase) - p.headRot * 0.6;
     p.armL = 12 + 3 * Math.sin(T * 1.3) + Math.max(0, -p.headRot) * 0.3; p.armR = 12 + 3 * Math.sin(T * 1.3 + 1) + Math.max(0, p.headRot) * 0.3;
     p.y = 2 * Math.sin(T * 2 * Math.PI / 3.4);
-    p.glow = 0; p.mic = this.opt.props && this.character === 'lorik' ? 1 : 0; p.book = 0; p.camUp = 0;
-    if (this.character === 'lumi') p.camUp = 0;
+    p.glow = 0; p.mic = this.opt.props && this.character === 'chora' ? 1 : 0; p.book = 0; p.camUp = 0;
+    if (this.character === 'reello') p.camUp = 0;
 
     const ctx = this.ctx, bust = (this.opt.framing ?? 'bust') === 'bust';
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);

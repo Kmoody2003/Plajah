@@ -7,7 +7,7 @@ import { COUNCIL_PACKS } from './packs/councilPacks';
 
 export const EMOTE_PACKS: EmotePack[] = [
   { id: 'core' as const, name: 'Classics', blurb: 'The essentials, lit like a stage.', icon: 'core.lol', emotes: CORE_EMOTES },
-  { id: 'kaiju' as const, name: 'Lorik & Lumi', blurb: 'The Plajah kaiju, live and animated. Send enough and they show up in person.', icon: KAIJU_EMOTES[0]?.id ?? 'core.heart', emotes: KAIJU_EMOTES },
+  { id: 'kaiju' as const, name: 'Chora & Reello', blurb: 'The Plajah kaiju, live and animated. Send enough and they show up in person.', icon: KAIJU_EMOTES[0]?.id ?? 'core.heart', emotes: KAIJU_EMOTES },
   ...COUNCIL_PACKS,
 ].filter(p => p.emotes.length > 0);
 
