@@ -517,7 +517,8 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
     if (playUrl.startsWith('/') || playUrl.startsWith('blob:') || playUrl.startsWith('data:') || playUrl.startsWith('file:')) {
       return true;
     }
-    if (playUrl.includes('stream.mux.com') || playUrl.includes('firebasestorage.googleapis.com')) {
+    // Bunny Stream sends Access-Control-Allow-Origin: * like Mux, so it gets the same treatment.
+    if (playUrl.includes('stream.mux.com') || /\.b-cdn\.net\//.test(playUrl) || playUrl.includes('firebasestorage.googleapis.com')) {
       return true;
     }
     if (typeof window !== 'undefined' && playUrl.startsWith(window.location.origin)) {
