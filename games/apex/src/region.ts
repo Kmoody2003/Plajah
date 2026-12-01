@@ -67,7 +67,7 @@ import {
 } from './broadcastReplay';
 import { createApexRegionBridge } from './tsl/regionWebGpuBridge';
 import { createCarState, stepCarPhysics, setWorldBounds, type CarState, type CarInput } from './physics';
-import { NO_ASSISTS, SIM_ASSISTS, stepCarDynamics } from './vehicleDynamics';
+import { DRIVE_PRESETS, NO_ASSISTS, stepCarDynamics, type DynAssists } from './vehicleDynamics';
 import { CARS, type CarSpec } from './manufacturers';
 import { GameAudio, type NearbyVehicleAudioSample } from './audio';
 import { Sky } from './sky';
@@ -153,11 +153,11 @@ import { InstanceVisibility, CityVisibility } from './instanceVisibility';
 import { Atmosphere } from './atmosphere';
 // Opt-in A/B experiment; default renderer and Gemini's performance controls are unchanged.
 const atmosphere = new URLSearchParams(location.search).get('atmosphere') === '1' ? new Atmosphere() : null;
-// driving model: ?physics=sim (or localStorage apex.physics = 'sim') drives the player's car with the tyre model (vehicleDynamics.ts); &assists=off turns
-// off ABS, traction control and the steering limit. Arcade (physics.ts) stays the default until the assist layer (step 3) lands.
-const PLAYER_PHYSICS: 'arcade' | 'sim' = (() => { try { return (new URLSearchParams(location.search).get('physics') ?? localStorage.getItem('apex.physics')) === 'sim' ? 'sim' : 'arcade'; } catch { return 'arcade'; } })();
-const PLAYER_ASSISTS = (() => { try { return (new URLSearchParams(location.search).get('assists') ?? localStorage.getItem('apex.assists')) === 'off' ? NO_ASSISTS : SIM_ASSISTS; } catch { return SIM_ASSISTS; } })();
-(window as unknown as { apexPhysics: unknown }).apexPhysics = { model: PLAYER_PHYSICS, assists: PLAYER_ASSISTS };
+// driving model for the player's car (Settings > Driving): Classic (the original arcade step, physics.ts), or the tyre model (vehicleDynamics.ts) as Arcade or
+// Simulation. ?physics=classic|arcade|sim overrides the setting for one session; &assists=off drives the tyre model with no help at all.
+type DriveModel = 'classic' | 'arcade' | 'simulation';
+const PHYSICS_URL: DriveModel | null = (() => { try { const q = new URLSearchParams(location.search).get('physics'); return q === 'sim' || q === 'simulation' ? 'simulation' : q === 'arcade' || q === 'classic' ? q : null; } catch { return null; } })();
+const ASSISTS_OFF_URL = (() => { try { return new URLSearchParams(location.search).get('assists') === 'off'; } catch { return false; } })();
 const cityVisibility = new CityVisibility();
 const lensRain = new LensRain();
 const roadWater = new WetRoad();
@@ -5579,7 +5579,21 @@ const keys = new Set<string>();
 interface DriveState { lock: number; readyHold: number; readyStartedAt: number; gridCompiled: boolean; camDist: number; camH: number; camView: number; circuitId: string; pos: THREE.Vector3; yaw: number; sp: number; lat: number; steer: number; car: THREE.Group; startPos: THREE.Vector3; startYaw: number; camPos: THREE.Vector3; hit: number; ps: CarState }
 let driving: DriveState | null = null;
 // racing line and assists (Settings > Driving)
-const assist = { line: true, brake: true, steer: true };
+const assist = { line: true, brake: true, steer: true, model: 'classic' as DriveModel, abs: true, tcs: true, stm: true, steering: 'assisted' as 'assisted' | 'simulation' };
+let driveAssistsKey = '', driveAssistsMemo: DynAssists = NO_ASSISTS;
+/** the player's driving model and the help it gets: the preset, then the ABS / TCS / STM / steering toggles on top */
+function playerDrive(): { model: DriveModel; assists: DynAssists } {
+  const model = PHYSICS_URL ?? assist.model;
+  const key = `${model}|${assist.abs}|${assist.tcs}|${assist.stm}|${assist.steering}|${ASSISTS_OFF_URL}`;
+  if (key !== driveAssistsKey && model !== 'classic') {
+    driveAssistsKey = key;
+    const p: DynAssists = { ...DRIVE_PRESETS[model], abs: assist.abs, tcs: assist.tcs, stm: model === 'simulation' && assist.stm };
+    if (assist.steering === 'simulation') { p.steerLimit = false; p.counterSteer = 0; }
+    driveAssistsMemo = ASSISTS_OFF_URL ? NO_ASSISTS : p;
+  }
+  return { model, assists: driveAssistsMemo };
+}
+(window as unknown as { apexPhysics: unknown }).apexPhysics = playerDrive;
 try { const a = JSON.parse(localStorage.getItem('apex.assist') ?? 'null'); if (a) Object.assign(assist, a); } catch { /* storage blocked */ }
 let racingLine: RacingLine | null = null, chevrons: ChevronLine | null = null, lineMesh: THREE.Mesh | null = null, assistBrakeShown = 0;
 function buildRacingLine(id: string): void {
@@ -6795,7 +6809,8 @@ function stepDrive(dt: number): void {
     // retaining walls, the overpass parapets): the car is held back instead of being lifted onto the street above or dropped into the cut
     const ox = ps.pos.x, oz = ps.pos.z, oy = ps.pos.y;
     groundYHint = oy;
-    if (PLAYER_PHYSICS === 'sim') stepCarDynamics(ps, wxGripSpec, input, dt, groundH, surfaceAtXZ, [], PLAYER_ASSISTS);
+    const drive = playerDrive();
+    if (drive.model !== 'classic') stepCarDynamics(ps, wxGripSpec, input, dt, groundH, surfaceAtXZ, [], drive.assists);
     else stepCarPhysics(ps, wxGripSpec, input, dt, groundH, surfaceAtXZ, []);
     if (trenchHole(ps.pos.x, ps.pos.z) !== trenchHole(ox, oz)) {
       const g = groundH(ps.pos.x, ps.pos.z);
@@ -8063,6 +8078,22 @@ if (dofCbEl) {
     cb.checked = assist[key];
     cb.addEventListener('change', () => { assist[key] = cb.checked; saveAssist(); });
   }
+  // driving model and the physics assists (the tyre model only: Classic keeps its own handling)
+  const modelSel = document.getElementById('driveModel') as HTMLSelectElement | null, steerSel = document.getElementById('driveSteering') as HTMLSelectElement | null;
+  const physRows = ['tAbs', 'tTcs', 'tStm', 'driveSteering'].map((id) => document.getElementById(id)?.closest('.sh-row') as HTMLElement | null);
+  const syncPhysRows = (): void => {
+    const m = PHYSICS_URL ?? assist.model;
+    physRows.forEach((r, i) => { if (r) r.style.display = m === 'classic' || (i === 2 && m !== 'simulation') ? 'none' : ''; });
+  };
+  if (modelSel) { modelSel.value = PHYSICS_URL ?? assist.model; modelSel.disabled = PHYSICS_URL !== null; modelSel.addEventListener('change', () => { assist.model = modelSel.value as DriveModel; saveAssist(); syncPhysRows(); }); }
+  if (steerSel) { steerSel.value = assist.steering; steerSel.addEventListener('change', () => { assist.steering = steerSel.value as 'assisted' | 'simulation'; saveAssist(); }); }
+  for (const [id, key] of [['tAbs', 'abs'], ['tTcs', 'tcs'], ['tStm', 'stm']] as const) {
+    const cb = document.getElementById(id) as HTMLInputElement | null;
+    if (!cb) continue;
+    cb.checked = assist[key];
+    cb.addEventListener('change', () => { assist[key] = cb.checked; saveAssist(); });
+  }
+  syncPhysRows();
   const rendererSel = document.getElementById('rendererSel') as HTMLSelectElement | null;
   const rendererBadge = document.getElementById('rendererBadge');
   if (rendererSel) {

@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createCarState, setWorldBounds, stepCarPhysics, type CarInput, type CarState } from '../src/physics';
-import { NO_ASSISTS, SIM_ASSISTS, stepCarDynamics } from '../src/vehicleDynamics';
+import { DRIVE_PRESETS, NO_ASSISTS, SIM_ASSISTS, stepCarDynamics, type DynAssists } from '../src/vehicleDynamics';
 import { CAR_DEFS, classFor, stockSpec, type CarDef } from '../src/garage/catalog';
 import { ratings } from '../src/garage/build';
 import type { CarSpec } from '../src/manufacturers';
@@ -20,8 +20,11 @@ const HZ = Number(flag('hz', '60'));
 const OUT = path.resolve(flag('out', 'docs/apex-elohim')!);
 const only = flag('cars')?.split(',');
 const MODEL = flag('model', 'arcade') as 'arcade' | 'sim';
-const ASSISTS = flag('assists', 'on') === 'off' ? NO_ASSISTS : SIM_ASSISTS;
-const FILE = flag('file', MODEL === 'arcade' ? 'physics-baseline.json' : `physics-sim${ASSISTS === NO_ASSISTS ? '-noassist' : ''}.json`)!;
+// --preset arcade|simulation (the in-game driving models) or --assists on|off (step 2's ABS+TCS+steer limit, or nothing)
+const PRESET = flag('preset') as keyof typeof DRIVE_PRESETS | undefined;
+const ASSISTS: DynAssists = PRESET ? DRIVE_PRESETS[PRESET] : flag('assists', 'on') === 'off' ? NO_ASSISTS : SIM_ASSISTS;
+const LABEL = PRESET ?? (ASSISTS === NO_ASSISTS ? 'assists off' : 'assists on');
+const FILE = flag('file', MODEL === 'arcade' ? 'physics-baseline.json' : PRESET ? `physics-${PRESET}.json` : `physics-sim${ASSISTS === NO_ASSISTS ? '-noassist' : ''}.json`)!;
 setWorldBounds(-1e7, 1e7, -1e7, 1e7);
 
 const KMH = 1 / 3.6;
@@ -176,6 +179,6 @@ const hero = CAR_DEFS.find((d) => d.id === 'kestrel')!;
 const rates = rateDependence(hero);
 const usPerStep = cost(hero);
 fs.mkdirSync(OUT, { recursive: true });
-const result = { at: new Date().toISOString(), hz: HZ, physics: MODEL === 'sim' ? `games/apex/src/vehicleDynamics.ts (assists ${ASSISTS === NO_ASSISTS ? 'off' : 'on'})` : 'games/apex/src/physics.ts (stepCarPhysics)', cars: rows, rateDependence: { car: 'kestrel', runs: rates }, usPerStep };
+const result = { at: new Date().toISOString(), hz: HZ, physics: MODEL === 'sim' ? `games/apex/src/vehicleDynamics.ts (${LABEL})` : 'games/apex/src/physics.ts (stepCarPhysics)', cars: rows, rateDependence: { car: 'kestrel', runs: rates }, usPerStep };
 fs.writeFileSync(path.join(OUT, FILE), JSON.stringify(result, null, 1));
 console.log(`${rows.length} cars in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${usPerStep.toFixed(2)} µs per step -> ${path.join(OUT, FILE)}`);

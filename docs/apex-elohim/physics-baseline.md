@@ -148,8 +148,34 @@ On the "assists off" step-steer row: without the steering limit the same 30% inp
 
 ### Still open (for the next steps)
 
-- **Assist layer (step 3).** An Arcade mode on the same tyres (grip and stability help, counter-steer and a drift-friendly balance), Forza-style toggles, a stability-control controller, and keyboard/pad steering filters. Until it exists, `?physics=sim` is opt-in, and the AI and police cars stay on arcade physics.
+- **Assist layer:** done in step 3 (below).
 - **Per-car identity.** Gearing, steering ratio, tyre compound, weight distribution and LSD come from class and drivetrain today, not from each car's own data. Step-steer times cluster at 0.22–0.30 s and lateral g gives only 20 distinct values.
 - **Garage card honesty.** `ratings().zeroTo100` is still a formula. It should read the harness's measured number.
 - **Suspension into the tyres.** Loads come from algebraic transfer with a 60 ms lag. The spring and damper solve still only moves the body for looks. Bumps, kerbs and jumps should change tyre load (step 4: the 4-corner suspension as a real model).
 - **Other fixes.** Tyre temperature and wear, wet-road water depth per tyre (region.ts still scales `corneringGrip` for the whole car), and a measured skidpad radius test.
+
+## Step 3: Arcade and Simulation on the same tyres (2026-12-01)
+
+**Settings > Driving > Driving model** has three choices:
+
+- **Classic:** the original handling. It is still the default until the new models have been driven.
+- **Arcade:** the tyre model with help. All tyres get 12% more grip. A stability moment pulls the yaw rate toward what the steering asks for, loosely while you drift on purpose, and holds any slide under 34°. Automatic counter-steer (65%) steers into slides. ABS, traction control and the steering limit stay on.
+- **Simulation:** the tyre as it is. It has stability control (STM), which brakes the outside front when the car over-rotates, the inside rear when it pushes wide, and trims power.
+
+Four toggles sit underneath: ABS, Traction control, Stability control (Simulation only) and Steering (Assisted or Simulation, where Simulation means full lock with no counter-steer). They are saved in `apex.assist`. `?physics=classic|arcade|sim` overrides the choice for one session. `&assists=off` removes every aid.
+
+On the test track, use `--model sim --preset arcade|simulation`. The results are in [`physics-arcade.json`](physics-arcade.json) and [`physics-simulation.json`](physics-simulation.json).
+
+| Whole fleet (min / median / max) | Classic | Arcade | Simulation (STM on) | Simulation, no aids |
+|---|---|---|---|---|
+| Lateral g at 100 km/h | 0.96 / 1.18 / 1.76 | 0.81 / 0.98 / 1.31 | 0.69 / 0.85 / 1.14 | 0.57 / 0.76 / 1.07 |
+| 100–0 km/h, m | 18.1 / 23.8 / 24.2 | 24.5 / 37.5 / 45.4 | 27.0 / 38.1 / 46.0 | 33.1 / 45.0 / 55.8 |
+| Sideslip in a steady corner, ° | 0 | 1.0 / 3.3 / 5.0 | 0.8 / 1.6 / 2.5 | 0.6 / 1.7 / 2.2 |
+| RWD over 500 hp floored mid-corner, ° | 0 | 0.9–3.6 | 1.3–4.2 | 5–74 |
+| Handbrake pull for 1 s at 80 km/h, ° | 0 | 37–53, recovers | 32–64 | 68–90 |
+| Steady-corner tests that spun | 0 | 0 | 0 | 8 |
+| Cost per step | 2.4 µs | 17 µs | 20 µs | 17 µs |
+
+Holding a drift, Kestrel, Arcade, traction control off: a handbrake flick at 80 km/h, then 75% throttle and half steer. It holds 10–40° for 3 s and straightens by itself on exit. The same inputs in Simulation with STM peak at 20°.
+
+The AI, police and traffic cars still drive Classic: their controllers are tuned to it.

@@ -248,6 +248,11 @@
     <label class="sh-row"><span>Racing line (L)</span><input type="checkbox" id="tLine" checked /></label>
     <label class="sh-row"><span>Braking assist</span><input type="checkbox" id="tBrkAssist" checked /></label>
     <label class="sh-row"><span>Steering assist</span><input type="checkbox" id="tStrAssist" checked /></label>
+    <label class="sh-row" title="Classic is the original handling. Arcade and Simulation drive the same tyre model: Arcade adds grip, stability that still lets you hold a drift, and counter-steer; Simulation is the tyre as it is."><span>Driving model</span><select id="driveModel"><option value="classic">Classic</option><option value="arcade">Arcade</option><option value="simulation">Simulation</option></select></label>
+    <label class="sh-row"><span>ABS (anti-lock brakes)</span><input type="checkbox" id="tAbs" checked /></label>
+    <label class="sh-row"><span>Traction control</span><input type="checkbox" id="tTcs" checked /></label>
+    <label class="sh-row"><span>Stability control (STM)</span><input type="checkbox" id="tStm" checked /></label>
+    <label class="sh-row" title="Assisted limits the steering lock to what the front tyres can use (pads and keys). Simulation gives full lock."><span>Steering</span><select id="driveSteering"><option value="assisted">Assisted</option><option value="simulation">Simulation</option></select></label>
     <div class="sh-group">Graphics</div>
     <label class="sh-row"><span>Render engine <b id="rendererBadge" style="font-family:var(--font-mono);color:#00DAF3;margin-left:4px">WebGPU</b></span><select id="rendererSel"><option value="webgpu">WebGPU + Playkit SSR</option><option value="webgl">WebGL2 (Legacy)</option></select></label>
     <div class="sh-row" id="siliconRow" style="font-size:11px"><span>Silicon &amp; NPU <b id="siliconBadge" style="font-family:var(--font-mono);color:#74e0bd;margin-left:4px">Probing…</b></span><button id="checkUpdateBtn" type="button" style="display:none">CHECK UPDATE</button></div>
