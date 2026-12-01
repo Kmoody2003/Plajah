@@ -184,6 +184,60 @@ def panel_of(c, n, panels):
     return part
 
 
+def cut_plane(v, n, uv, f, pn, d, region):
+    """split the faces inside region (a face mask) that cross the plane pn.x = d, so a panel's edge follows the plane and
+    not the face boundaries (lod0 edges came out jagged). New vertices are shared per cut edge; v / n / uv interpolate."""
+    s = v @ pn - d
+    pos = s[f] >= 0
+    cnt = pos.sum(1)
+    cross = region & (cnt > 0) & (cnt < 3)
+    if not cross.any():
+        return v, n, uv, f
+    fc = f[cross]
+    pc = pos[cross]
+    lone = np.where(pc.sum(1) == 1, np.argmax(pc, 1), np.argmin(pc, 1))      # the vertex alone on its side
+    rot = np.stack([lone, (lone + 1) % 3, (lone + 2) % 3], 1)
+    abc = np.take_along_axis(fc, rot, 1)                                       # cyclic: winding kept
+    ea = np.concatenate([abc[:, [0, 1]], abc[:, [0, 2]]])                      # edges a-b and a-c
+    key = np.sort(ea, 1)
+    uk, inv = np.unique(key, axis=0, return_inverse=True)
+    inv = inv.reshape(-1)
+    t = (s[uk[:, 0]] / (s[uk[:, 0]] - s[uk[:, 1]]))[:, None]
+    nv = v[uk[:, 0]] + t * (v[uk[:, 1]] - v[uk[:, 0]])
+    nn = n[uk[:, 0]] + t * (n[uk[:, 1]] - n[uk[:, 0]])
+    nn /= np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-12)
+    nuv = uv[uk[:, 0]] + t * (uv[uk[:, 1]] - uv[uk[:, 0]])
+    base = len(v)
+    k = len(abc)
+    pab, pac = base + inv[:k], base + inv[k:]
+    a, b, c = abc[:, 0], abc[:, 1], abc[:, 2]
+    new = np.concatenate([np.stack([a, pab, pac], 1), np.stack([pab, b, c], 1), np.stack([pab, c, pac], 1)])
+    return (np.concatenate([v, nv]), np.concatenate([n, nn]), np.concatenate([uv, nuv]), np.concatenate([f[~cross], new]))
+
+
+def cut_panels(v, n, uv, f, panels, margin=0.1):
+    """cut the mesh along every straight edge of the panel regions panel_of() tests, near that panel only"""
+    for pr in (panels or {}).values():
+        if 'box' in pr:
+            lo, hi = np.array(pr['box'][0], float), np.array(pr['box'][1], float)
+            planes = [(np.eye(3)[i], lim[i]) for i in range(3) for lim in (lo, hi)]
+        else:
+            sd, (z0, z1), (y0, y1) = pr['side'], pr['z'], pr['y']
+            x0, x1 = (pr['minAbsX'], 1.6) if sd > 0 else (-1.6, -pr['minAbsX'])
+            lo, hi = np.array([x0, y0, z0]), np.array([x1, y1, z1])
+            planes = [(np.array([0., 0, 1]), z0), (np.array([0., 0, 1]), z1), (np.array([0., 1, 0]), y0), (np.array([0., 1, 0]), y1),
+                      (np.array([1., 0, 0]), pr['minAbsX'] * sd)]
+            (pz0, py0), (pz1, py1) = pr['aPillar']
+            pn = np.array([0., -(pz1 - pz0), py1 - py0])                          # normal to the pillar line in the y-z plane
+            pn /= np.linalg.norm(pn)
+            planes.append((pn, float(pn @ np.array([0., py0, pz0]))))
+        for p, dd in planes:
+            c = v[f].mean(1)
+            region = np.all((c >= lo - margin) & (c <= hi + margin), 1)
+            v, n, uv, f = cut_plane(v, n, uv, f, p, dd, region)
+    return v, n, uv, f
+
+
 def split_paint(out, paint_hex, report, panels=None, keep=None):
     """5. Paint and trim. The body faces whose texels are paint (by hue/saturation on the matched base map) become their
     own primitive ('paint'), everything else ('trim': grille, lamps, glass, carbon, badges) keeps the base map. The game
@@ -200,6 +254,10 @@ def split_paint(out, paint_hex, report, panels=None, keep=None):
     # paint sits at hue 20-34 (orange copper); red lamps are 0-12, so they stay trim. Shadowed paint drops to sat ~0.25
     paint = (hue > 14) & (hue < 46) & (sat > 0.25) & (mx > 0.10)
     paint = ndimage.binary_closing(ndimage.binary_opening(paint, iterations=1), iterations=2)
+    # paint in deep shadow (low on the rear arches) keeps the hue but drops under mx 0.10: grow the paint into darker
+    # same-hue texels that touch it, so those slivers recolour too (black liner has no copper hue and stays trim)
+    dark = (hue > 14) & (hue < 46) & (sat > 0.3) & (mx > 0.035)
+    paint = ndimage.binary_propagation(paint, mask=paint | dark)
     target = srgb_to_lin(np.array([(paint_hex >> 16) & 255, (paint_hex >> 8) & 255, paint_hex & 255]) / 255.0)
     lw = np.array([0.2126, 0.7152, 0.0722])
     shade = (srgb_to_lin(a) @ lw) / max(float(target @ lw), 1e-6)
@@ -220,6 +278,8 @@ def split_paint(out, paint_hex, report, panels=None, keep=None):
         m = trimesh.load(src, force='mesh', process=False)
         v, f, uv = np.asarray(m.vertices), np.asarray(m.faces), np.asarray(m.visual.uv)
         n = np.asarray(m.vertex_normals)
+        nf0 = len(f)
+        v, n, uv, f = cut_panels(v, n, uv, f, panels)
         tri = uv[f]
         cen = tri.mean(1, keepdims=True)
         samples = np.concatenate([tri * 0.8 + cen * 0.2, cen], 1)                # three corners pulled in, plus the centre
@@ -241,7 +301,7 @@ def split_paint(out, paint_hex, report, panels=None, keep=None):
             mm.visual = trimesh.visual.TextureVisuals(uv=uv[used])
             sc.add_geometry(mm, node_name=name, geom_name=name)
         sc.export(lp, include_normals=True)
-        rep[lp.stem] = {'paint': round(float(is_paint.mean()), 3), **{k: int((part == k).sum()) for k in (panels or {})}}
+        rep[lp.stem] = {'paint': round(float(is_paint.mean()), 3), 'cutFaces': int(len(f) - nf0), **{k: int((part == k).sum()) for k in (panels or {})}}
     report['paintSplit'] = rep
 
 

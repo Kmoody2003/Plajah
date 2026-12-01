@@ -123,7 +123,13 @@ cabin and driver, engine and boot are built only while their panel is open. Lean
   A wider band turned the tail lamps blue with the paint.
 - **Pale rear haunches:** the generated maps make paint a mirror metal, and a full clearcoat reflected the bright sky white
   at grazing angles in the driving scene. Paint is metalness 0.36 with clearcoat 0.3 (roughness 0.1).
-- **The panel cut follows the region, not a shut line** (the generated texture has none): edges are face-jagged at lod0.
+- **The panel cut follows the region, not a shut line** (the generated texture has none). `cut_panels()` splits the faces
+  along every straight edge of each region (box faces; door z/y/x limits and the A-pillar line) before assigning them, so
+  the edges come out straight (+7.3k faces at lod0).
+- **Shadowed paint:** paint low on the rear arches is under the brightness cut; the mask grows into darker same-hue
+  texels that touch it (`binary_propagation`), so those slivers recolour too.
+- **Open-panel insides:** paint and trim draw front faces only; a dark lining material draws the back faces (door cards,
+  hood and boot liners), sharing the geometry so dents carry over. Viewer only: lean tiers have no panels or lining.
 - Wheels: `wheels.style: "forged-dark"`, the design sheet's gloss-black split ten-spoke with gold calipers.
 
 ## Making the tools learn

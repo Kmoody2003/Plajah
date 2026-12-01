@@ -1481,7 +1481,10 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   const texSize = lean ? 1024 : 2048;
   const panelSpecs = (lean ? {} : (T.panels ?? {})) as Record<string, TexturedPanel>;
   const pnames = Object.keys(panelSpecs);
-  const side = pnames.length ? THREE.DoubleSide : THREE.FrontSide;             // an open panel shows the shell's inside
+  const side = THREE.FrontSide;
+  // an open panel shows the shell's inside: a dark lining on the back faces (door cards, hood and boot liners), not the paint
+  const liningMat = new THREE.MeshStandardMaterial({ color: 0x232427, roughness: 0.82, metalness: 0.05, side: THREE.BackSide });
+  liningMat.name = `${spec.id}-lining`;
   const trimMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: T.roughnessScale ?? 1, metalness: 1, envMapIntensity: 1.0, side });
   trimMat.name = `${spec.id}-trim`;
   // paint: a clearcoat over a part-metallic base, like the scan cars' shader paint (generated maps make it a mirror metal,
@@ -1539,6 +1542,10 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
         if (hinge.lengthSq()) geo.translate(-hinge.x, -hinge.y, -hinge.z);
         const m = new THREE.Mesh(geo, paint ? paintMat : trimMat); m.castShadow = true; m.receiveShadow = true;
         lvl.add(m);
+        if (pnames.length) {                                                       // shares the geometry, so dents carry over
+          const ln = new THREE.Mesh(geo, liningMat); ln.receiveShadow = true; ln.userData.lining = true;
+          lvl.add(ln);
+        }
       }
       lod.addLevel(lvl, lean ? Math.max(0, dist - levels[0][0]) : dist);
     }
@@ -1594,9 +1601,9 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   // moving-parts kit (carKit.ts): suspension that follows the wheels, dents on the shell itself, the cockpit for the Dash / Driver views
   g.updateMatrixWorld(true);
   const bodyMeshes: THREE.Mesh[] = [];
-  g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.parent?.parent instanceof THREE.LOD) bodyMeshes.push(m); });
+  g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.lining && m.parent?.parent instanceof THREE.LOD) bodyMeshes.push(m); });
   const kitSpec = (spec as unknown as { kit?: { cockpit?: false | Record<string, number> } }).kit;
-  const kit = attachCarKit(g, { wheels: W, bodyMeshes, accent: Number(spec.accent ?? spec.paint), belt: (T.panels as Record<string, { beltY?: number }> | undefined)?.doorL?.beltY, cockpit: kitSpec?.cockpit });
+  const kit = attachCarKit(g, { wheels: W, bodyMeshes, accent: Number(spec.accent ?? spec.paint), belt: (T.panels as unknown as Record<string, { beltY?: number }> | undefined)?.doorL?.beltY, cockpit: kitSpec?.cockpit });
   g.userData.kit = kit;
   for (const i of inside) i.grp.visible = false;
   if (getRegionTslContext()) sanitizeObjectForWebGPU(g);
