@@ -67,6 +67,7 @@ import {
 } from './broadcastReplay';
 import { createApexRegionBridge } from './tsl/regionWebGpuBridge';
 import { createCarState, stepCarPhysics, setWorldBounds, type CarState, type CarInput } from './physics';
+import { NO_ASSISTS, SIM_ASSISTS, stepCarDynamics } from './vehicleDynamics';
 import { CARS, type CarSpec } from './manufacturers';
 import { GameAudio, type NearbyVehicleAudioSample } from './audio';
 import { Sky } from './sky';
@@ -152,6 +153,11 @@ import { InstanceVisibility, CityVisibility } from './instanceVisibility';
 import { Atmosphere } from './atmosphere';
 // Opt-in A/B experiment; default renderer and Gemini's performance controls are unchanged.
 const atmosphere = new URLSearchParams(location.search).get('atmosphere') === '1' ? new Atmosphere() : null;
+// driving model: ?physics=sim (or localStorage apex.physics = 'sim') drives the player's car with the tyre model (vehicleDynamics.ts); &assists=off turns
+// off ABS, traction control and the steering limit. Arcade (physics.ts) stays the default until the assist layer (step 3) lands.
+const PLAYER_PHYSICS: 'arcade' | 'sim' = (() => { try { return (new URLSearchParams(location.search).get('physics') ?? localStorage.getItem('apex.physics')) === 'sim' ? 'sim' : 'arcade'; } catch { return 'arcade'; } })();
+const PLAYER_ASSISTS = (() => { try { return (new URLSearchParams(location.search).get('assists') ?? localStorage.getItem('apex.assists')) === 'off' ? NO_ASSISTS : SIM_ASSISTS; } catch { return SIM_ASSISTS; } })();
+(window as unknown as { apexPhysics: unknown }).apexPhysics = { model: PLAYER_PHYSICS, assists: PLAYER_ASSISTS };
 const cityVisibility = new CityVisibility();
 const lensRain = new LensRain();
 const roadWater = new WetRoad();
@@ -6789,7 +6795,8 @@ function stepDrive(dt: number): void {
     // retaining walls, the overpass parapets): the car is held back instead of being lifted onto the street above or dropped into the cut
     const ox = ps.pos.x, oz = ps.pos.z, oy = ps.pos.y;
     groundYHint = oy;
-    stepCarPhysics(ps, wxGripSpec, input, dt, groundH, surfaceAtXZ, []);
+    if (PLAYER_PHYSICS === 'sim') stepCarDynamics(ps, wxGripSpec, input, dt, groundH, surfaceAtXZ, [], PLAYER_ASSISTS);
+    else stepCarPhysics(ps, wxGripSpec, input, dt, groundH, surfaceAtXZ, []);
     if (trenchHole(ps.pos.x, ps.pos.z) !== trenchHole(ox, oz)) {
       const g = groundH(ps.pos.x, ps.pos.z);
       if (Math.abs(g - oy) > 1.8) {

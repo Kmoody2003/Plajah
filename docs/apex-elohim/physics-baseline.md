@@ -1,0 +1,155 @@
+# Apex physics baseline (step 1), 2026-12-01
+
+These are measurements of today's car physics (`games/apex/src/physics.ts`, `stepCarPhysics`) taken before anything changes. Every one of the 81 garage cars drove the same standard tests:
+
+- **Setup:** headless, on a flat endless asphalt pad, at a fixed 60 Hz step, with stock specs (`stockSpec`).
+- **Harness:** [`games/apex/tools/physicsBaseline.ts`](../../games/apex/tools/physicsBaseline.ts).
+- **Raw numbers:** every car, every test, in [`physics-baseline.json`](physics-baseline.json).
+
+Run it again with:
+
+```
+npx tsx games/apex/tools/physicsBaseline.ts            # all cars, ~5 s
+npx tsx games/apex/tools/physicsBaseline.ts --cars kestrel,aurelia --hz 120 --out <dir>
+```
+
+The new model gets judged against these numbers ("before") and against the real-world bands below ("target").
+
+## Headline findings
+
+1. **The car cannot slide.** Every car shows a sideslip angle of 0.0° in every test: steady corners, lift-off, flooring it mid-corner, and the handbrake. Each step rebuilds the velocity along the car's new heading, and lateral speed only comes from collisions. "Drifting" is a flag that drives smoke and audio, not a motion. Without sideslip there is no slip angle, no tyre curve and no oversteer, so this is the single change everything else depends on.
+2. **Yaw is scripted, not produced by forces.**
+   - Turn rate is kinematic (`v / wheelbase × tan(steer)`), clamped by a grip ceiling.
+   - Step-steer response settles in 0.15–0.25 s with ~0% overshoot on every car. Real cars take about 0.25–0.45 s and overshoot a little, and that difference between cars is much of their "feel".
+   - Lift-off tuck-in is under 2% on every car. A real car rotates noticeably on lift.
+   - RWD power-on adds a fixed +11% yaw multiplier (`rwdPowerOversteer`) on every RWD car, from a 390 hp classic to a 760 hp GT.
+   - The handbrake adds a fixed 1.52× yaw multiplier (yaw +60–110%) but still no slide.
+3. **Grip is about 30–60% too high, and it rises with speed on every car.**
+
+   | Car | Lateral g at 100 km/h | Real-world (ballpark) |
+   |---|---|---|
+   | Kestrel Sovereign (road GT) | 1.41 | 1.05–1.15 |
+   | Aurelia Zephyr | 1.68 | — |
+   | Compact hatchback | 1.10 | 0.80–0.85 |
+   | 3.8 t e-cargo van | 0.96 | about 0.7 |
+
+   Lateral g climbs with speed on every car, including a van with almost no aero, because `aeroLoadFactor` is applied as grip, not as load. Grip comes from one number (`corneringGrip`) times an archetype, so 81 cars produce only 18 distinct cornering limits, and 30 cars share exactly 1.18 g.
+4. **Braking is the same for everyone, and too strong.**
+   - 100–0 km/h stops in 18–24 m with peak decelerations of 1.7–2.5 g, compared with 32–36 m for a real sports car and 40 m or more for trucks and vans.
+   - A 3,850 kg delivery van stops in 24.0 m, a 1,480 kg GT in 22.3 m.
+   - The brake force is capped at weight × grip × 1.58, so brake torque, tyres and load barely separate the cars.
+5. **Straight-line numbers don't match the garage card or the spec.**
+   - Every car tops out 25–50 km/h under its own `topSpeedMps`. The median shortfall is 33 km/h: the Kestrel reaches 253 against a spec of 293, and the Aurelia 262 against 310.
+   - The 0–100 times shown in the garage (`ratings().zeroTo100`) are optimistic by a median of 1.3 s: the Kestrel claims 3.32 s and runs 4.07 s, the Helios claims 1.60 s and runs 3.23 s.
+   - Everyday cars are far too slow: a 112 hp compact takes 18.4 s (real cars run about 11–12 s), and a 490 hp pickup takes 10.9 s (real ones run about 6 s). The power cap uses 82% of peak power at all speeds, and the traction cap is a flat weight × grip × 0.66, not a load-dependent tyre force.
+6. **Shared hardware hides car identity.** All 79 generated cars use the Kestrel's gear ratios, final drive and steering lock. Suspension changes only per archetype. Springs and dampers move the body for looks: wheel loads come from a weight-transfer formula (scaled by 0.55), and the tyres never see them.
+7. **Good news: the step rate is stable, and it's cheap.**
+   - The same car at 30, 60, 120 and 240 Hz gives the same 0–100 (4.06–4.07 s), the same lateral g (1.414) and a 100–0 within 0.6 m.
+   - One step costs about 2.4–3.1 µs, so even a 360 Hz tyre model with 50× the work would fit easily in a worker.
+
+## Hero cars
+
+All cars at 60 Hz with stock setup. Lateral g is the steady state at 100 km/h with full lock.
+
+| Car | Drive | hp / kg | 0–100 (garage claim) | ¼ mile | Top vs spec km/h | 100–0 m (peak g) | Lateral g |
+|---|---|---|---|---|---|---|---|
+| Kestrel Sovereign GT-R | RWD | 760 / 1480 | 4.07 (3.32) | 11.55 s | 253 / 293 | 22.3 (1.90) | 1.41 |
+| Aurelia Zephyr Apex | AWD | 820 / 1260 | 2.95 (2.32) | 10.38 s | 262 / 310 | 19.0 (2.33) | 1.68 |
+| Halcyon Helios X1 | AWD EV | 1450 / 1410 | 3.23 (1.60) | 9.85 s | 304 / 340 | 21.1 (2.03) | 1.51 |
+| Ironport Corsair RS | RWD | 640 / 1620 | 4.48 (4.29) | 12.40 s | 228 / 263 | 23.5 (1.77) | 1.30 |
+| Apex TCR Spec-2 | FWD | 380 / 1210 | 4.62 (5.18) | 13.15 s | 194 / 231 | 22.2 (1.89) | 1.39 |
+| Veloce Stratos WRC | AWD | 420 / 1190 | 4.22 (4.31) | 12.75 s | 197 / 235 | 23.2 (1.77) | 1.32 |
+| Meridian Continental 67 | RWD | 390 / 1640 | 7.63 (7.14) | 15.82 s | 164 / 189 | 23.7 (1.71) | 1.12 |
+| Meridian Kodiak 1500 | AWD | 490 / 2350 | 10.93 (7.41) | 17.85 s | 159 / 182 | 23.9 (1.69) | 1.13 |
+| Nexis City (compact) | FWD | 112 / 1060 | 18.35 (15.66) | — | 130 / 182 | 23.4 (1.73) | 1.10 |
+| Vectra eCargo (3.8 t) | RWD | 240 / 3850 | 36.22 (27.34) | — | 142 / 182 | 24.0 (1.67) | 0.96 |
+
+## Fleet spread (81 cars)
+
+| Measure | Min | Median | Max | Distinct values |
+|---|---|---|---|---|
+| 0–100 km/h, s | 2.95 | 9.93 | 39.67 | 78 |
+| Top speed reached, km/h | 130 | 159 | 304 | 81 |
+| Spec top speed, km/h | 182 | 182 | 340 | 22 |
+| 100–0 km/h, m | 18.1 | 23.8 | 24.2 | 79 (within 6 m) |
+| Lateral g, 60 km/h | 0.95 | 1.17 | 1.63 | 17 |
+| Lateral g, 100 km/h | 0.96 | 1.18 | 1.76 | 18 |
+| Lateral g, 150 km/h | 0.98 | 1.20 | 2.00 | 19 |
+| Max sideslip in any test, ° | 0 | 0 | 0 | 1 |
+
+## What the new model must show on this same track
+
+This test track becomes the regression suite: each later step re-runs it, and these become its pass marks.
+
+- **Sideslip exists.**
+  - Steady cornering at the limit shows 2–6° (road tyres).
+  - Lift-off at the limit raises yaw rate by 10–30%.
+  - A RWD car with over about 500 hp, floored at 60 km/h mid-corner, goes past 10° (Simulation, assists off). With Arcade assists on, the same car stays under about 8° and is caught.
+- **Grip in realistic bands, falling with load.**
+  - Road cars: 0.85–1.15 g.
+  - Track cars on semi-slicks: 1.2–1.4 g, plus real aero load at speed.
+  - Trucks and vans: 0.7–0.85 g.
+  - Arcade may add a grip multiplier, but it's a labelled assist and not part of the tyre.
+- **Braking from tyres and load.** 100–0 should be 30–36 m for sports cars and 38–48 m for trucks and vans, with ABS as a controller on top of the tyre and not a cap.
+- **The spec and the card are honest.** Measured top speed within 3% of `topSpeedMps`, and the garage 0–100 is the measured number from this harness, not a formula.
+- **Cars feel different because their parts differ.** Per-car gearing, steering ratio, spring and damper rates, and tyre compound should spread lateral g and step-steer time (0.25–0.45 s) across the fleet, not collapse into 18 values.
+- **The step rate stays stable.** The same results at 120–480 Hz within 1%, and under 50 µs per car step.
+
+## Step 2: the tyre model (2026-12-01)
+
+[`games/apex/src/vehicleDynamics.ts`](../../games/apex/src/vehicleDynamics.ts) is a force-based car:
+
+- **Body:** a planar rigid body (mass, yaw inertia, CG height, weight distribution), integrated in fixed substeps of 1/360 s.
+- **Tyres:** four of them, each with Magic Formula combined slip, load sensitivity, a 0.45 m relaxation length and wider rear rubber on RWD.
+- **Wheels:** each spins on its own, integrated implicitly so locks and burnouts are stable.
+- **Drivetrain:** a torque curve rescaled to the quoted power, a launch clutch, an auto gearbox with shift cut, a clutch LSD and a 40/60 AWD split.
+- **Speed and drag:** gearing and drag are set so the car reaches its quoted top speed.
+- **Load transfer:** through the CG and a front-biased roll-stiffness split.
+- **Assists:** ABS, traction control (it watches each driven tyre's whole grip budget) and a steering-lock limit are controllers on top of the tyres. The handbrake declutches.
+- **Shared code:** vertical motion, collisions and pitch/roll come from the arcade code (`stepChassisVertical`, split out of `physics.ts` with byte-identical arcade results).
+
+How to drive it:
+
+- In the game, add `?physics=sim` for the player car, and `&assists=off` to drive with no help. Arcade stays the default.
+- On this test track, use `--model sim [--assists off]`. The results are in [`physics-sim.json`](physics-sim.json) and [`physics-sim-noassist.json`](physics-sim-noassist.json).
+
+### Before and after, whole fleet
+
+The range columns read min / median / max, with the number of distinct values in brackets.
+
+| Measure | Arcade (before) | Sim, assists on | Sim, assists off | Target |
+|---|---|---|---|---|
+| Sideslip in a steady 100 km/h corner, ° | 0 / 0 / 0 (1) | 0.8 / 1.7 / 2.5 | 0.6 / 1.7 / 2.2 | 2–6 at the limit |
+| Lateral g at 100 km/h | 0.96 / 1.18 / 1.76 (16) | 0.69 / 0.85 / 1.14 (20) | 0.57 / 0.76 / 1.07 (24) | road 0.85–1.15, trucks/vans 0.7–0.85 |
+| 100–0 km/h, m | 18.1 / 23.8 / 24.2 | 27.0 / 38.1 / 46.0 | 33.1 / 45.0 / 55.8 (no ABS) | sports 30–36, trucks/vans 38–48 |
+| Top speed as a share of spec, median (min) | 84% (72%) | 97% (95%) | 97% (95%) | within 3% |
+| Lift-off yaw gain, median | +1% | +16% | +18% | +10–30% |
+| RWD over 500 hp floored mid-corner, sideslip ° | 0 | 1.3–4.1 (caught) | 5–74 (8 of 8 spin at 150) | over 10 off, under 8 on |
+| Step-steer time to 90% yaw rate, s | 0.15–0.25 | 0.22–0.30 | 0.12–0.17 | 0.25–0.45 |
+| 30 / 60 / 120 / 240 Hz, Kestrel 0–100 · 100–0 · lateral g | identical | 4.50 / 4.48 / 4.48 / 4.35 s · 32.2–32.3 m · 1.01 | same | within 1% |
+| Cost per step | 3 µs | 13–18 µs | 13–17 µs | under 50 µs |
+
+On the "assists off" step-steer row: without the steering limit the same 30% input is a far bigger wheel angle, so it is quicker and saturates the front tyres.
+
+### Hero cars, Simulation with assists on
+
+| Car | 0–100 s | ¼ mile s | Top / spec km/h | 100–0 m | Lateral g at 100 | Step t90 s | Lift-off yaw | Power-on slip ° |
+|---|---|---|---|---|---|---|---|---|
+| Kestrel Sovereign GT-R | 4.48 | 11.72 | 281 / 293 | 32.3 | 1.01 | 0.23 | +12% | 4.1 |
+| Aurelia Zephyr Apex | 2.62 | 9.95 | 300 / 310 | 28.3 | 1.13 | 0.23 | +16% | 2.0 |
+| Halcyon Helios X1 | 2.67 | 9.23 | 327 / 340 | 30.2 | 1.08 | 0.23 | +16% | 3.0 |
+| Ironport Corsair RS | 4.77 | 12.38 | 251 / 263 | 33.7 | 0.96 | 0.25 | +10% | 4.1 |
+| Veloce Stratos WRC | 3.57 | 11.68 | 228 / 235 | 32.8 | 0.94 | 0.25 | +8% | 2.4 |
+| Apex TCR Spec-2 | 5.52 | 13.45 | 222 / 231 | 33.1 | 1.01 | 0.25 | +5% | 0.9 |
+| Meridian Continental 67 | 5.95 | 14.13 | 183 / 189 | 38.4 | 0.86 | 0.23 | +8% | 4.0 |
+| Meridian Kodiak 1500 | 5.22 | 13.50 | 177 / 182 | 39.3 | 0.82 | 0.25 | +23% | 0.9 |
+| Nexis City (compact) | 11.22 | 17.97 | 177 / 182 | 40.4 | 0.82 | 0.25 | +2% | 0.6 |
+| Vectra eCargo (3.8 t) | 14.90 | 19.78 | 177 / 182 | 44.5 | 0.69 | 0.30 | +12% | 0.8 |
+
+### Still open (for the next steps)
+
+- **Assist layer (step 3).** An Arcade mode on the same tyres (grip and stability help, counter-steer and a drift-friendly balance), Forza-style toggles, a stability-control controller, and keyboard/pad steering filters. Until it exists, `?physics=sim` is opt-in, and the AI and police cars stay on arcade physics.
+- **Per-car identity.** Gearing, steering ratio, tyre compound, weight distribution and LSD come from class and drivetrain today, not from each car's own data. Step-steer times cluster at 0.22–0.30 s and lateral g gives only 20 distinct values.
+- **Garage card honesty.** `ratings().zeroTo100` is still a formula. It should read the harness's measured number.
+- **Suspension into the tyres.** Loads come from algebraic transfer with a 60 ms lag. The spring and damper solve still only moves the body for looks. Bumps, kerbs and jumps should change tyre load (step 4: the 4-corner suspension as a real model).
+- **Other fixes.** Tyre temperature and wear, wet-road water depth per tyre (region.ts still scales `corneringGrip` for the whole car), and a measured skidpad radius test.

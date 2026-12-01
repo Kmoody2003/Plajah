@@ -94,6 +94,24 @@ function sampleTorqueCurve(curve: readonly number[], rpmFrac: number): number {
 const WORLD_BOUNDS = { minX: -8550, maxX: 8750, minZ: -5550, maxZ: 5550 };
 export function setWorldBounds(minX: number, maxX: number, minZ: number, maxZ: number): void { Object.assign(WORLD_BOUNDS, { minX, maxX, minZ, maxZ }); }
 
+/** grip and rolling drag of the ground under a car (1 / 0 on asphalt); off-road specs (long travel, rally, buggy, truck) lose less off the tarmac */
+export function surfaceFactors(spec: CarSpec, surface: SurfaceType): { grip: number; drag: number } {
+  const isOffroadSpec = spec.suspension.travelM >= 0.22 || spec.vehicleClass === 'buggy' || spec.vehicleClass === 'rally' || spec.vehicleClass === 'truck';
+  const offroadBonus = (isOffroadSpec ? 0.16 : 0) + (spec.offroadGrip ?? 0);
+
+  const surfaceGrip =
+    surface === 'asphalt'
+      ? 1.0
+      : surface === 'grass'
+      ? 0.72 + offroadBonus * 0.5
+      : surface === 'gravel'
+      ? 0.8 + offroadBonus * 0.55                    // a packed rally road: loose, but a lot more grip than sand, and a rally car makes more of it
+      : 0.62 + offroadBonus;
+  const surfaceDrag =
+    surface === 'asphalt' ? 0.0 : surface === 'grass' ? 0.42 : surface === 'gravel' ? Math.max(0.06, 0.2 - offroadBonus * 0.5) : 0.68 - offroadBonus;
+  return { grip: surfaceGrip, drag: surfaceDrag };
+}
+
 export function stepCarPhysics(
   state: CarState,
   spec: CarSpec,
@@ -110,19 +128,7 @@ export function stepCarPhysics(
   state.backfireEvent = false;
   state.suspensionImpact = Math.max(0, state.suspensionImpact - safeDt * 4.5);
 
-  const isOffroadSpec = spec.suspension.travelM >= 0.22 || spec.vehicleClass === 'buggy' || spec.vehicleClass === 'rally' || spec.vehicleClass === 'truck';
-  const offroadBonus = (isOffroadSpec ? 0.16 : 0) + (spec.offroadGrip ?? 0);
-
-  const surfaceGrip =
-    state.surface === 'asphalt'
-      ? 1.0
-      : state.surface === 'grass'
-      ? 0.72 + offroadBonus * 0.5
-      : state.surface === 'gravel'
-      ? 0.8 + offroadBonus * 0.55                    // a packed rally road: loose, but a lot more grip than sand, and a rally car makes more of it
-      : 0.62 + offroadBonus;
-  const surfaceDrag =
-    state.surface === 'asphalt' ? 0.0 : state.surface === 'grass' ? 0.42 : state.surface === 'gravel' ? Math.max(0.06, 0.2 - offroadBonus * 0.5) : 0.68 - offroadBonus;
+  const { grip: surfaceGrip, drag: surfaceDrag } = surfaceFactors(spec, state.surface);
 
   const sinY = Math.sin(state.yaw);
   const cosY = Math.cos(state.yaw);
@@ -314,6 +320,68 @@ export function stepCarPhysics(
   state.pos.x += state.vel.x * safeDt;
   state.pos.z += state.vel.z * safeDt;
 
+  stepChassisVertical(state, spec, safeDt, longAccel, latAccel, aeroDownforceN, fwdX, fwdZ, rightX, rightZ, terrainHeight, colliders);
+
+  // Per-corner slip ratios (for tire smoke, gravel spray, & multi-band audio)
+  const latSlip = THREE.MathUtils.clamp(Math.abs(newVLat) / 7.5, 0, 1);
+  const rearSpinSlip = burnoutActive ? 1.0 : input.handbrake && state.speedMps > 4 ? 0.9 : 0;
+  state.wheelSlip[0] = state.isAirborne ? 0 : latSlip * 0.85;
+  state.wheelSlip[1] = state.isAirborne ? 0 : latSlip * 0.85;
+  state.wheelSlip[2] = state.isAirborne ? 0 : Math.max(latSlip, rearSpinSlip);
+  state.wheelSlip[3] = state.isAirborne ? 0 : Math.max(latSlip, rearSpinSlip);
+
+  // Wheel spin & Drift detection
+  const spinRate = burnoutActive ? 28.0 : newVFwd / spec.wheelRadius;
+  state.wheelSpin += spinRate * safeDt;
+  state.isDrifting =
+    !state.isAirborne &&
+    (burnoutActive ||
+      (state.speedMps > 11 &&
+        (Math.abs(newVLat) > 4.2 || (input.handbrake && Math.abs(state.steerAngle) > 0.06))));
+
+  // ── 6. Gearbox, Shift Cut & Rev-Limiter ──
+  if (newVFwd < -0.5) {
+    state.gear = -1;
+    state.rpm = THREE.MathUtils.clamp(
+      spec.engine.idleRpm + Math.abs(newVFwd) * 220,
+      spec.engine.idleRpm,
+      spec.engine.redlineRpm
+    );
+  } else if (state.speedMps < 0.4 && input.throttle < 0.05) {
+    state.gear = 0;
+    state.rpm = THREE.MathUtils.lerp(state.rpm, spec.engine.idleRpm, 1 - Math.exp(-8 * safeDt));
+  } else if (burnoutActive) {
+    state.gear = 1;
+    state.rpm = THREE.MathUtils.lerp(state.rpm, spec.engine.redlineRpm * 0.92, 1 - Math.exp(-10 * safeDt));
+  } else {
+    let g = THREE.MathUtils.clamp((state.prevGear || 1), 1, ratios.length);
+    while (g < ratios.length && absNewFwd > gearTopMps(g - 1) * 0.95) g++;
+    while (g > 1 && absNewFwd < gearTopMps(g - 2) * 0.74) g--;
+    if (g !== state.prevGear && state.prevGear > 0) {
+      state.shiftTimer = 0.095;
+      if (g > state.prevGear && spec.engine.aspiration !== 'Electric') {
+        state.backfireEvent = true;
+      }
+    }
+    state.prevGear = g;
+    state.gear = g;
+    const gTop = Math.max(8, gearTopMps(g - 1));
+    // Mechanical wheel-to-crank RPM ratio + authentic 1st-gear launch clutch slip when launching hard
+    const wheelRpmFrac = THREE.MathUtils.clamp(absNewFwd / gTop, 0, 1.02);
+    const launchSlip = g === 1 && absNewFwd < gTop * 0.42 ? input.throttle * (1 - absNewFwd / (gTop * 0.42)) * 0.34 : 0;
+    const revFrac = THREE.MathUtils.clamp(Math.max(wheelRpmFrac, launchSlip), 0, 1);
+    const targetRpm = spec.engine.idleRpm + revFrac * (spec.engine.redlineRpm - spec.engine.idleRpm);
+    state.rpm = THREE.MathUtils.lerp(state.rpm, targetRpm, 1 - Math.exp(-22 * safeDt));
+  }
+}
+
+/** world bounds, building collisions, the 4-corner spring/damper/anti-roll suspension, airborne state and body pitch/roll.
+ *  Shared by the arcade step and the tyre-model step (vehicleDynamics.ts); the accelerations drive the weight transfer the body shows. */
+export function stepChassisVertical(
+  state: CarState, spec: CarSpec, safeDt: number, longAccel: number, latAccel: number, aeroDownforceN: number,
+  fwdX: number, fwdZ: number, rightX: number, rightZ: number,
+  terrainHeight: (x: number, z: number) => number, colliders: BoxCollider[],
+): void {
   // World bounds (the macro region; the open-world region sets its own from the height grid, which grew north)
   const B = WORLD_BOUNDS;
   if (state.pos.x < B.minX) { state.pos.x = B.minX; state.vel.x = Math.max(0, state.vel.x * -0.3); }
@@ -472,58 +540,6 @@ export function stepCarPhysics(
   const targetRoll = THREE.MathUtils.clamp((rightCompAvg - leftCompAvg) / spec.trackWidth * 1.25, -0.11, 0.11);
   state.pitch = THREE.MathUtils.lerp(state.pitch, targetPitch, 1 - Math.exp(-16 * safeDt));
   state.roll = THREE.MathUtils.lerp(state.roll, targetRoll, 1 - Math.exp(-16 * safeDt));
-
-  // Per-corner slip ratios (for tire smoke, gravel spray, & multi-band audio)
-  const latSlip = THREE.MathUtils.clamp(Math.abs(newVLat) / 7.5, 0, 1);
-  const rearSpinSlip = burnoutActive ? 1.0 : input.handbrake && state.speedMps > 4 ? 0.9 : 0;
-  state.wheelSlip[0] = state.isAirborne ? 0 : latSlip * 0.85;
-  state.wheelSlip[1] = state.isAirborne ? 0 : latSlip * 0.85;
-  state.wheelSlip[2] = state.isAirborne ? 0 : Math.max(latSlip, rearSpinSlip);
-  state.wheelSlip[3] = state.isAirborne ? 0 : Math.max(latSlip, rearSpinSlip);
-
-  // Wheel spin & Drift detection
-  const spinRate = burnoutActive ? 28.0 : newVFwd / spec.wheelRadius;
-  state.wheelSpin += spinRate * safeDt;
-  state.isDrifting =
-    !state.isAirborne &&
-    (burnoutActive ||
-      (state.speedMps > 11 &&
-        (Math.abs(newVLat) > 4.2 || (input.handbrake && Math.abs(state.steerAngle) > 0.06))));
-
-  // ── 6. Gearbox, Shift Cut & Rev-Limiter ──
-  if (newVFwd < -0.5) {
-    state.gear = -1;
-    state.rpm = THREE.MathUtils.clamp(
-      spec.engine.idleRpm + Math.abs(newVFwd) * 220,
-      spec.engine.idleRpm,
-      spec.engine.redlineRpm
-    );
-  } else if (state.speedMps < 0.4 && input.throttle < 0.05) {
-    state.gear = 0;
-    state.rpm = THREE.MathUtils.lerp(state.rpm, spec.engine.idleRpm, 1 - Math.exp(-8 * safeDt));
-  } else if (burnoutActive) {
-    state.gear = 1;
-    state.rpm = THREE.MathUtils.lerp(state.rpm, spec.engine.redlineRpm * 0.92, 1 - Math.exp(-10 * safeDt));
-  } else {
-    let g = THREE.MathUtils.clamp((state.prevGear || 1), 1, ratios.length);
-    while (g < ratios.length && absNewFwd > gearTopMps(g - 1) * 0.95) g++;
-    while (g > 1 && absNewFwd < gearTopMps(g - 2) * 0.74) g--;
-    if (g !== state.prevGear && state.prevGear > 0) {
-      state.shiftTimer = 0.095;
-      if (g > state.prevGear && spec.engine.aspiration !== 'Electric') {
-        state.backfireEvent = true;
-      }
-    }
-    state.prevGear = g;
-    state.gear = g;
-    const gTop = Math.max(8, gearTopMps(g - 1));
-    // Mechanical wheel-to-crank RPM ratio + authentic 1st-gear launch clutch slip when launching hard
-    const wheelRpmFrac = THREE.MathUtils.clamp(absNewFwd / gTop, 0, 1.02);
-    const launchSlip = g === 1 && absNewFwd < gTop * 0.42 ? input.throttle * (1 - absNewFwd / (gTop * 0.42)) * 0.34 : 0;
-    const revFrac = THREE.MathUtils.clamp(Math.max(wheelRpmFrac, launchSlip), 0, 1);
-    const targetRpm = spec.engine.idleRpm + revFrac * (spec.engine.redlineRpm - spec.engine.idleRpm);
-    state.rpm = THREE.MathUtils.lerp(state.rpm, targetRpm, 1 - Math.exp(-22 * safeDt));
-  }
 }
 
 export interface AIRival {
