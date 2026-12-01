@@ -30,35 +30,39 @@ export const modeHint = (m: RunMode) => m === 'auto'
   : m === 'local' ? 'This PC: free and private. Some things can only be made in the cloud.' : 'Cloud: best quality, paid in credits. Always asks before spending.';
 
 // ── mic ───────────────────────────────────────────────────────────────────────────────────────
-export function MicButton({ onText, onPartial, deviceVoice, size = 44 }: { onText: (t: string, by: 'device' | 'browser') => void; onPartial?: (t: string) => void; deviceVoice?: boolean; size?: number }) {
+export function MicButton({ onText, onPartial, size = 44 }: { onText: (t: string, by: 'device' | 'browser') => void; onPartial?: (t: string) => void; deviceVoice?: boolean; size?: number }) {
   const [on, setOn] = useState(false);
   const [level, setLevel] = useState(0);
   const [err, setErr] = useState('');
+  const [status, setStatus] = useState('');
   const lis = useRef<Listening | null>(null);
-  const supported = !!voiceSupport();
+  const by = voiceSupport();
   const start = () => {
-    if (on) return;
+    if (on || status) return;
     setErr('');
-    lis.current = startListening({
-      onPartial, onLevel: setLevel,
-      onFinal: t => { setOn(false); setLevel(0); if (t) onText(t, deviceVoice ? 'device' : 'browser'); },
+    const l = startListening({
+      onPartial, onLevel: setLevel, onStatus: setStatus,
+      onFinal: t => { setOn(false); setLevel(0); if (t) onText(t, l?.by ?? 'device'); },
       onError: m => { setErr(m); setOn(false); },
     });
-    if (lis.current) setOn(true);
+    lis.current = l;
+    if (l) setOn(true);
   };
-  const stop = () => lis.current?.stop();
+  const stop = () => { lis.current?.stop(); setOn(false); };
+  const busy = !on && !!status;
   return (
     <div className="relative shrink-0">
-      <button type="button" aria-label={on ? 'Release to send' : 'Hold to talk'} aria-pressed={on}
-        disabled={!supported} title={supported ? 'Hold to talk (or click to start, click to stop)' : 'Voice needs the desktop app or a browser with speech recognition'}
+      <button type="button" aria-label={on ? 'Release to send' : busy ? status : 'Hold to talk'} aria-pressed={on}
+        disabled={!by || busy}
+        title={!by ? 'Voice needs a microphone' : by === 'device' ? 'Hold to talk. Turned into text on this device: private and free.' : 'Hold to talk. Your browser turns it into text.'}
         onPointerDown={e => { e.preventDefault(); start(); }} onPointerUp={stop} onPointerLeave={() => on && stop()}
         onKeyDown={e => { if ((e.key === ' ' || e.key === 'Enter') && !on) { e.preventDefault(); start(); } }}
         onKeyUp={e => { if (e.key === ' ' || e.key === 'Enter') stop(); }}
         className="rounded-full flex items-center justify-center text-white disabled:opacity-40"
         style={{ width: size, height: size, background: brandGrad, boxShadow: on ? `0 0 0 ${4 + level * 14}px rgba(224,64,251,0.25)` : undefined, transition: 'box-shadow 80ms' }}>
-        <Mic size={size * 0.4} />
+        {busy ? <Loader2 size={size * 0.4} className="animate-spin" /> : <Mic size={size * 0.4} />}
       </button>
-      {err && <div role="status" className="absolute right-0 bottom-full mb-2 w-60 rounded-lg bg-black/90 border border-white/10 p-2 text-xs text-[#E7E3EC]">{err}</div>}
+      {(status || err) && <div role="status" className="absolute right-0 bottom-full mb-2 w-60 rounded-lg bg-black/90 border border-white/10 p-2 text-xs text-[#E7E3EC]">{err || status}</div>}
     </div>
   );
 }

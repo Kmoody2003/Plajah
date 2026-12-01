@@ -127,6 +127,17 @@ to Drive (`creative_cloud_autosave`).
 4. History in Firestore + rules; start-a-project into the project index.
 5. Server planner route `/api/make/plan` (Pokee lane) for web users without a desktop model.
 
+### Status (2026-12-01)
+
+- Lab, engine, tests: done (d51853f5). App wiring — dock, Tela, Fabula, Photos › Made, Aria Halo: done (d8f24e64).
+- Chora (Melos Beats) registers key, tempo and song name; music results land on a new audio track (`components/melos/beats/useMakeRoom.ts`).
+- Music steps run on Chora's own engines (`services/make/musicExec.ts`: Magenta RT 2 / ACE-Step). Those are admin-only while in evaluation, so music is offered only where they run; no synthesizer fallback.
+- Voice: recorded and transcribed on the device with Ambo's Whisper engine (`services/ambo/asrEngine`); the browser recognizer only after on-device transcription has failed on that machine.
+- Desktop executor: a video step needs a starting frame and an edit needs an image (the engine otherwise quietly makes a still); this PC does upscale + relight, other edits route to the cloud (`services/make/editOp.ts`).
+- History: `users/{uid}/makeRuns/{runId}` with PC-made results uploaded to `users/{uid}/make/`, plus a device copy (`services/make/cloudHistory.ts`). **The `makeRuns` rule must be deployed** before cloud saves succeed.
+- Server planner: `POST /api/make/plan` (`routes/make.ts`), signed-in, 150/day, server-owned system prompt, cheap text lane. Order: on-device model → server planner → rules.
+- Still open: a run on a real desktop GPU; a signed-in click-through of Tela, Fabula, Photos › Made, Chora and the Halo.
+
 ## 8. Open questions for Kenne
 
 - Should local-only plans auto-run, or always show **Run it**? (Spec default: auto-run local.)

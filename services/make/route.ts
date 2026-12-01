@@ -6,6 +6,7 @@ import { getEngine } from '../genCloud/catalog';
 import { quote, QuoteError } from '../genCloud/pricing';
 import type { GenRequest } from '../genCloud/types';
 import type { LocalCaps, MakePlan, MakeStep, PricedPlan, RunMode, Where } from './types';
+import { editOp, LOCAL_EDIT_OPS } from './editOp';
 
 const KIND_WORD: Record<string, string> = { image: 'images', edit: 'image edits', video: 'video', voice: 'voices', music: 'music' };
 
@@ -40,10 +41,11 @@ function placeFor(step: MakeStep, mode: RunMode, caps: LocalCaps): { where?: Whe
   if (step.kind === 'place') return { where: 'room' };
   // parts are code: they build in any browser or the desktop app, free, so they always run here
   if (step.kind === 'part') return step.part ? { where: 'local' } : { blocked: 'This part step has no recipe.' };
-  const local = caps[step.kind as keyof LocalCaps] === true;
+  // The PC can only upscale and relight; other edits (variations, expand…) exist only on Plajah Cloud.
+  const local = caps[step.kind as keyof LocalCaps] === true && (step.kind !== 'edit' || LOCAL_EDIT_OPS.has(editOp(step)));
   const cloud = !!step.engine;
   if (step.kind === 'music') {
-    return local ? { where: 'local' } : { blocked: 'Music is made on your PC in the Plajah desktop app. Plajah Cloud has no music engine yet.' };
+    return local ? { where: 'local' } : { blocked: "Music generation is still in testing and isn't available on this account yet. Plajah Cloud has no music engine." };
   }
   if (mode === 'local') return local ? { where: 'local' } : { blocked: `This PC can't make ${KIND_WORD[step.kind]} yet. Switch to Auto or Cloud.` };
   if (mode === 'cloud') return cloud ? { where: 'cloud' } : local ? { where: 'local' } : { blocked: `Nothing can make ${KIND_WORD[step.kind]} here yet.` };

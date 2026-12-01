@@ -1,7 +1,7 @@
 // components/make/MakeDock.tsx — lives once in App. Rooms call openMake(); Alt+Space opens the Spark Bar
 // over whatever room registered the latest context. The bar's expand button opens the full Thread.
 import React, { useEffect, useRef, useState } from 'react';
-import { MAKE_OPEN_EVENT, MAKE_ROOM_EVENT, type MakeOpenRequest } from '../../services/make/open';
+import { MAKE_OPEN_EVENT, MAKE_ROOM_EVENT, makeDockReady, currentMakeRoom, type MakeOpenRequest } from '../../services/make/open';
 import MakeThread from './MakeThread';
 import SparkBar from './SparkBar';
 
@@ -10,7 +10,7 @@ let n = 0; // remount key per open
 export default function MakeDock({ fallback = { context: { source: 'app' } } }: { fallback?: MakeOpenRequest }) {
   const [req, setReq] = useState<(MakeOpenRequest & { n: number }) | null>(null);
   // The room the user is in (latest openMake / registerMakeRoom). A ref, so Alt+Space never sees a stale room.
-  const last = useRef<MakeOpenRequest>(fallback);
+  const last = useRef<MakeOpenRequest>(currentMakeRoom() ?? fallback);
 
   useEffect(() => {
     const open = (e: Event) => { const d = (e as CustomEvent<MakeOpenRequest>).detail; last.current = d; setReq({ ...d, n: ++n }); };
@@ -25,6 +25,8 @@ export default function MakeDock({ fallback = { context: { source: 'app' } } }: 
     window.addEventListener(MAKE_OPEN_EVENT, open);
     window.addEventListener(MAKE_ROOM_EVENT, room);
     window.addEventListener('keydown', key);
+    const early = makeDockReady();
+    if (early) { last.current = early; setReq({ ...early, n: ++n }); }
     return () => { window.removeEventListener(MAKE_OPEN_EVENT, open); window.removeEventListener(MAKE_ROOM_EVENT, room); window.removeEventListener('keydown', key); };
   }, []);
 

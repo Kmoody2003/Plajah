@@ -158,6 +158,7 @@ import { createBunnyStreamRouter, bunnyWebhookHandler, finishedDocPatch, type Ho
 import { bunnyStreamConfig, type BunnyStreamConfig } from './services/bunnyStream/core';
 import { createVideo as bunnyCreateVideo, getVideo as bunnyGetVideo, tusUploadAuth as bunnyTusUploadAuth, verifyWebhook as verifyBunnyWebhook, type BunnyVideo } from './services/bunnyStream/server';
 import { createGenCloudRouter, onPackCheckoutCompleted, onPackChargeRefunded, type PackWebhookDeps } from './routes/genCloud';
+import { createMakeRouter } from './routes/make';
 import { adaptersFromEnv as genCloudAdapters } from './services/genCloud/providers';
 import { ledgerStore as genCloudLedgerStore, jobStore as genCloudJobStore, LEDGER_COLLECTION as GENCLOUD_LEDGERS } from './services/genCloud/store';
 import { promptModerator as genCloudModerator, firstAvailable as genCloudFirstModerator, geminiModerator as genCloudGeminiModerator, pokeeModerator as genCloudPokeeModerator } from './services/genCloud/moderation';
@@ -16196,6 +16197,11 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
       },
       now: () => Date.now(),
       newId: () => nodeCrypto.randomBytes(12).toString('base64url'),
+    }));
+    // Plajah Make planner (routes/make.ts) for web users without an on-device model: cheap text lane, signed-in only.
+    app.use('/api/make', rateLimit({ windowMs: 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '16kb' }), createMakeRouter({
+      callerUid: async req => { const t = await genCloudToken(req); return t && !t.isAnonymous ? t.uid : null; },
+      generate: async (system, user) => (await geminiGenerate({ system, contents: user, json: true, maxTokens: 900, temperature: 0.2, timeoutMs: 20000 })).text,
     }));
   }
 

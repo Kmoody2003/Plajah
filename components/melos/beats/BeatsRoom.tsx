@@ -46,6 +46,7 @@ import { importDawproject } from '../../../services/melos/beats/dawproject/impor
 import { transcribeToPattern, addTranscribedPattern } from '../../../services/melos/beats/transcribeImport';
 import type { MelosSampleRef } from './melosSamples';
 import { useBeatsDoc } from './useBeatsDoc';
+import { useMakeRoom } from './useMakeRoom';
 import { useChoraCoedit } from './useChoraCoedit';
 import type { SongBrief } from '../../../services/melos/direct/songBrief';
 import { CollabDock } from '../../collab/CollabDock';
@@ -161,6 +162,8 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
     registerStudioDocMutator(mutate);
     return () => registerStudioDocMutator(null);
   }, [mutate]);
+  // Plajah Make: Alt+Space / Make with Aria plans in this song's key and tempo; music lands on a new track.
+  useMakeRoom(doc, mutate);
   // Live collaboration on this groove (inert until the owner shares it). Remote merges fold into
   // the live doc via applyRemote; while shared, Ctrl+Z is the session's selective undo (only YOUR
   // edits) instead of the whole-doc snapshot stack, which would also revert collaborators' work.

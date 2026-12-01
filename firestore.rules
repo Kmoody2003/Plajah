@@ -1911,6 +1911,11 @@ service cloud.firestore {
       allow read, delete: if isOwner(userId);
       allow create, update: if false;
     }
+    // Plajah Make history (services/make/cloudHistory.ts): the owner's own runs only.
+    match /users/{userId}/makeRuns/{runId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId) && request.resource.data.id == runId;
+    }
 
     // users/{uid}/mutes/{target} — private to the owner.
     // Meeting links (?meet=<id>): the id is the secret. Anyone signed in (guests sign in anonymously)

@@ -8,6 +8,10 @@ import { routePlan } from '../services/make/route';
 import { newRun, runPlan, RunError, pickedOutput, isPlajahStorage, remakeDue, type Executors } from '../services/make/runner';
 import { whatItMakes, creditsLine } from '../services/make/money';
 import { NO_LOCAL, type LocalCaps, type MakeContext } from '../services/make/types';
+import { editOp } from '../services/make/editOp';
+import { readPlanRequest, createMakeRouter } from '../routes/make';
+import express from 'express';
+import type { AddressInfo } from 'node:net';
 
 const FABULA: MakeContext = { source: 'fabula', aspect: '16:9', refImageUrl: '/clip14.jpg', refLabel: 'clip 14', placeTarget: 'V2 at 00:00' };
 const CHORA: MakeContext = { source: 'chora', key: 'D minor', bpm: 92, bars: 8, placeTarget: 'the pad track at bar 9' };
@@ -203,4 +207,49 @@ test('titles read like names', () => {
   assert.equal(ruleParse('add a soft pad under the intro, same key', CHORA).title, 'A soft pad under the intro');
   assert.equal(ruleParse('An opening shot for this cut: the harbor at night', FABULA).title, 'An opening shot for this cut');
   assert.equal(ruleParse('two posters of an easter sunrise over the empty tomb, lilies', PHOTOS).title, 'Two posters of an easter sunrise');
+});
+
+test('edits: this PC only upscales and relights; other edits go to the cloud', () => {
+  const sel = { ...PHOTOS, refImageUrl: '/p.png', refLabel: 'the poster' };
+  assert.equal(editOp(ruleParse('upscale this image', sel).steps[0]), 'upscale');
+  const up = routePlan(ruleParse('upscale this image', sel), 'auto', PC);
+  assert.equal(up.steps[0].where, 'local');
+  const vars = routePlan(ruleParse('variations of this image', sel), 'auto', PC);
+  assert.equal(vars.steps[0].where, 'cloud');
+  assert.ok(routePlan(ruleParse('expand this image', sel), 'local', PC).blocked);
+});
+
+test('music without an engine says so plainly', () => {
+  const r = routePlan(ruleParse('a soft pad', CHORA), 'auto', { ...PC, music: false });
+  assert.ok(r.blocked);
+  assert.match(r.steps[0].blocked!, /still in testing/);
+});
+
+test('server planner: only Make requests, cleaned, signed in, capped', async () => {
+  assert.equal(readPlanRequest('hello'), null);
+  assert.equal(readPlanRequest('Room: {"source":"hacker"}\nRequest: x'), null);
+  const ok = readPlanRequest('Room: {"source":"chora","key":"D minor","bpm":92.4,"refImageUrl":"https://evil/x","extra":1}\nRequest: a soft pad')!;
+  assert.deepEqual(ok, { text: 'a soft pad', ctx: { source: 'chora', refImageUrl: 'selected', key: 'D minor', bpm: 92 } });
+
+  const seen: string[] = [];
+  const app = express();
+  app.use(express.json());
+  app.use('/api/make', createMakeRouter({
+    callerUid: async req => (req.headers.authorization === 'Bearer t' ? 'u1' : null),
+    generate: async (system, user) => { seen.push(system.slice(0, 30), user); return '{"steps":[]}'; },
+    dailyLimit: 2,
+  }));
+  const server = app.listen(0);
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/make/plan`;
+  const post = (body: object, auth = 'Bearer t') => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await post({ user: 'Room: {"source":"aria"}\nRequest: a cat' }, '')).status, 401);
+    assert.equal((await post({ user: 'write me an essay' })).status, 400);
+    const r1 = await post({ user: 'Room: {"source":"aria"}\nRequest: a cat' });
+    assert.equal(r1.status, 200);
+    assert.equal((await r1.json()).text, '{"steps":[]}');
+    assert.match(seen[0], /You plan creative generation/); // system prompt is the server's own
+    assert.equal((await post({ user: 'Room: {"source":"aria"}\nRequest: a dog' })).status, 200);
+    assert.equal((await post({ user: 'Room: {"source":"aria"}\nRequest: a bird' })).status, 429);
+  } finally { server.close(); }
 });
