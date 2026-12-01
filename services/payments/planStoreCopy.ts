@@ -61,17 +61,17 @@ function planLines(plan: DrivePlan & PlanId): string[] {
 }
 
 const TAGLINE: Record<string, string> = {
-  spark: 'Back one creator directly.',
-  glow: 'Back up to two creators, plus a little cloud AI.',
-  nova: 'Back up to three creators, more cloud AI.',
-  all_access: 'Where cloud AI plans start. Back up to three creators.',
-  studio_max: 'For full-time creators. Back up to five creators.',
+  spark: 'Back a creator you love.',
+  glow: 'Back a creator, plus a little cloud AI.',
+  nova: 'Back a creator, with more cloud AI.',
+  all_access: 'Where cloud AI plans start. Backs a creator too.',
+  studio_max: 'For full-time creators. Backs a creator too.',
   org: 'Non-profits, arts & culture and faith institutions. One shared pool for your team.',
   business: 'For businesses. Same tools, one shared pool for your team.',
   entity_plus: 'Your organization or business sells at 0% Plajah fee.',
-  film_anywhere: 'Whole crew, every production, no seats. Release wherever you want.',
-  film_plajah: 'Release on Plajah within 12 months of wrap.',
-  film_fabula: 'Release on Plajah and cut in Fabula.',
+  film_anywhere: 'One flat price, no per-seat fees. Release wherever you want.',
+  film_plajah: 'Lower price when you release on Plajah.',
+  film_fabula: 'Lowest price: release on Plajah and cut in Fabula.',
   district: 'Free for students, teachers and families. Districts pay per student.',
 };
 
@@ -80,9 +80,9 @@ export function cardFor(item: CatalogItem): PlanCard {
   switch (item.kind) {
     case 'plus_plan': {
       const plan = item.planId as DrivePlan & PlanId;
-      const who = item.maxCreators && item.maxCreators > 1 ? `up to ${item.maxCreators} creators` : 'one creator';
+      // One bound creator today (server.ts boundCreatorId). Splitting across several creators isn't built yet.
       return { ...base, creatorCents: item.creatorCents, includes: [
-        `${formatCents(item.creatorCents || 0)} a month goes to the creator you pick (support for ${who})`,
+        `${formatCents(item.creatorCents || 0)} a month goes to the creator you pick`,
         ...planLines(plan),
       ] };
     }
@@ -97,13 +97,18 @@ export function cardFor(item: CatalogItem): PlanCard {
     case 'entity_plus':
       return { ...base, forOrg: true, includes: ['0% Plajah sales fee on your shop (5% without it)', 'Card processing is still charged by Stripe'] };
     case 'film':
-      return { ...base, badge: 'Early access', notice: FILM_NOTICE, includes: [...planLines('film'), 'Unlimited people and productions, no seats', 'AI past your credits: credit packs, $10 per 1,000'] };
+      return { ...base, badge: 'Early access', notice: FILM_NOTICE, includes: [
+        ...planLines('film'),
+        'No per-seat fees. Crew sharing is being built during early access',
+        'AI past your credits: credit packs, $10 per 1,000',
+        ...(FILM_CONDITION[item.sku] ? [FILM_CONDITION[item.sku]] : []),
+      ] };
     case 'district':
-      return { ...base, forOrg: true, includes: ['$5 per student a year, $1,000 minimum (200 students)', 'Teachers and staff included', 'Students, teachers and families are always free'] };
+      return { ...base, forOrg: true, comingSoon: true, includes: ['$5 per student a year, $1,000 minimum (200 students)', 'Teachers and staff included', 'Students, teachers and families are always free', 'District sign-up by invoice is coming. Not for sale here yet.'] };
     case 'storage_addon': {
       const a = addOnBySku(item.sku);
       return { ...base, forOrg: a?.scope === 'org', tagline: a?.scope === 'org' ? 'Adds to your organization’s shared pool.' : 'Adds to your own Drive.',
-        includes: [`+${bytesLabel(a?.bytes || 0)} storage`, 'Over your space, uploads pause. Nothing is deleted.'] };
+        includes: [`+${bytesLabel(a?.bytes || 0)} storage`, 'Over your space, uploads pause. Going over never deletes your files.'] };
     }
     case 'downloads_topup':
       return { ...base, tagline: 'More ad-free send downloads for the rest of this month.', includes: ['+1 TB per unit, this calendar month only', 'Doesn’t roll over'] };
@@ -115,6 +120,12 @@ export function cardFor(item: CatalogItem): PlanCard {
 }
 
 /** Owner 2026-11-30: say plainly that Film is early, while storage and credits work from day one. */
+/** The conditions behind the lower Film prices (owner 2026-11-29), stated before purchase. */
+const FILM_CONDITION: Record<string, string> = {
+  film_plajah: 'This price is for productions released on Plajah within 12 months of wrap. If that doesn’t happen, the regular $149 price applies from then on. Nothing already paid is taken back.',
+  film_fabula: 'This price is for productions edited in Fabula and released on Plajah within 12 months of wrap. If that doesn’t happen, the regular $149 price applies from then on. Nothing already paid is taken back.',
+};
+
 export const FILM_NOTICE = 'Plajah Film is in early, heavy development. Your storage and AI credits work right away, and the production tools are in active beta, so expect changes as we build.';
 
 export interface StoreSection { id: string; title: string; blurb: string; cards: PlanCard[] }
@@ -123,7 +134,7 @@ const cards = (skus: string[]) => skus.map(s => catalogItem(s)).filter(Boolean).
 
 export function storeSections(): StoreSection[] {
   return [
-    { id: 'plus', title: 'Plajah+ for you', blurb: 'Every plan backs creators directly. Chora Studio, Tela, Fabula, Stage, meetings and on-device AI come with all of them.', cards: cards(['spark', 'glow', 'nova', 'all_access', 'studio_max']) },
+    { id: 'plus', title: 'Plajah+ for you', blurb: 'Every plan backs the creator you pick. Chora Studio, Tela, Fabula, Stage, meetings and on-device AI come with all of them. Splitting your support across several creators is coming.', cards: cards(['spark', 'glow', 'nova', 'all_access', 'studio_max']) },
     { id: 'org', title: 'Organizations & businesses', blurb: 'One plan for the whole team. Pick the organization at checkout.', cards: cards(['org', 'business', 'entity_plus']) },
     { id: 'film', title: 'Plajah Film', blurb: 'One flat price for the whole crew. Cheaper when you release on Plajah. Early access: storage and AI credits work right away, and the production tools are in active beta.', cards: cards(['film_anywhere', 'film_plajah', 'film_fabula']) },
     { id: 'storage', title: 'Storage', blurb: 'Add space any time. Cancel and the space goes back. Your files stay.', cards: cards(CATALOG.filter(i => i.kind === 'storage_addon').map(i => i.sku)) },

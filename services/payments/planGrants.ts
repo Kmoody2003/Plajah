@@ -118,9 +118,10 @@ export function applySubscription(target: GrantTarget, doc: Doc | null, subId: s
   return { base, subs, ...derive(target, base, liveLines(subs)), updatedAt: entry.updatedAt };
 }
 
-/** True when the record already has a live subscription with a line of this kind (e.g. an org plan). */
-export function hasLiveKind(doc: Doc | null, kinds: string[]): boolean {
-  const subs: Record<string, SubEntry> = doc?.subs && typeof doc.subs === 'object' ? doc.subs : {};
+/** True when the record already has a live subscription with a line of this kind (e.g. an org plan), other than `exceptSubId`. */
+export function hasLiveKind(doc: Doc | null, kinds: string[], exceptSubId?: string): boolean {
+  const all: Record<string, SubEntry> = doc?.subs && typeof doc.subs === 'object' ? doc.subs : {};
+  const subs = exceptSubId ? Object.fromEntries(Object.entries(all).filter(([id]) => id !== exceptSubId)) : all;
   return liveLines(subs).some(l => kinds.includes(String(catalogItem(l.sku)?.kind)));
 }
 
@@ -141,13 +142,23 @@ export function addTopup(usage: Doc | null, sessionId: string, tb: number): Doc 
   return { topups, topupBytes: Object.values(topups).reduce((t, b) => t + (Number(b) || 0), 0) };
 }
 
+/** Usage-doc patch taking a refunded/disputed top-up back out. */
+export function removeTopup(usage: Doc | null, sessionId: string): Doc {
+  const topups: Record<string, number> = { ...(usage?.topups && typeof usage.topups === 'object' ? usage.topups : {}) };
+  delete topups[sessionId];
+  return { topups, topupBytes: Object.values(topups).reduce((t, b) => t + (Number(b) || 0), 0) };
+}
+
 // ── Checkout rules ─────────────────────────────────────────────────────────────────────────────────
 
 /** Store kinds that check out through /api/store/plans/checkout. Plajah+ plans, Plajah+ for orgs and credit packs keep their own routes. */
 export const STORE_CHECKOUT_KINDS = ['org_plan', 'film', 'district', 'storage_addon', 'downloads_topup'] as const;
 
-/** Not for sale yet (owner 2026-11-30: cloud GPU shows as Coming soon). */
-export const COMING_SOON_KINDS = ['gpu_hours'];
+/**
+ * Not for sale yet. Owner 2026-11-30: cloud GPU shows as Coming soon. District: nothing reads the district record
+ * yet (seats, admin console, rostering), so selling it would take money for nothing — invoice setup comes first.
+ */
+export const COMING_SOON_KINDS = ['gpu_hours', 'district'];
 
 export const MAX_EXTRA_LOCATIONS = 50;
 export const DISTRICT_MIN_STUDENTS = 200;   // $5 × 200 = the $1,000 minimum

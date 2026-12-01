@@ -49,6 +49,16 @@ export function orgPoolBytes(o: OrgPool): number {
   return base + skus + locations + Math.max(0, Math.floor(o.extraTb ?? 0)) * TiB;
 }
 
+/**
+ * Storage a paid plan includes, before add-ons/pools (Content HQ adds those separately via addOnBytes).
+ * Content HQ takes the larger of this and its own entitlement, so plans bought in the store count everywhere.
+ */
+export function planBaseBytes(plan: unknown, extraLocations = 0): number {
+  const p = String(plan || '') as DrivePlan;
+  if (!(p in INCLUDED_BYTES)) return 0;
+  return INCLUDED_BYTES[p] + (p === 'org' ? Math.max(0, Math.floor(Number(extraLocations) || 0)) * ORG_LOCATION_BYTES : 0);
+}
+
 export const orgExtraCostUsd = (o: OrgPool) => Math.max(0, Math.floor(o.extraTb ?? 0)) * POOL_EXTRA_TB_USD;
 
 export interface AllocationWarning { kind: 'departments_over_pool' | 'member_over_pool' | 'member_over_department'; detail: string }

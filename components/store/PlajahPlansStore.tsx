@@ -83,7 +83,7 @@ export default function PlajahPlansStore({ currentUserId, loadOrgs, searchCreato
         <h1 className="mt-3 text-3xl sm:text-5xl font-black tracking-[-0.03em] leading-[1.02]" style={display}>Pick a plan. See exactly what you get.</h1>
         <p className="mt-3 max-w-2xl text-sm sm:text-base text-[color:var(--pj-text-muted)]">
           Every price is the full price. Storage, credits and downloads are listed in real numbers, with what credits actually make.
-          Cancel any time from Manage billing. Go over your space and uploads pause. Nothing is ever deleted.
+          Cancel any time from Manage billing. Go over your space and uploads pause — going over never deletes your files.
         </p>
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <div className="inline-flex p-1 rounded-full" style={glass} role="tablist" aria-label="Billing period">
@@ -151,8 +151,8 @@ export default function PlajahPlansStore({ currentUserId, loadOrgs, searchCreato
       ))}
 
       <p className="text-xs text-[color:var(--pj-text-faint)] max-w-3xl">
-        Prices in US dollars. Sales tax isn’t added. Card processing is handled by Stripe. Plajah never holds your money: creator support goes
-        straight to the creator you pick. Yearly plans are 10× the monthly price, and creators get 10 months of support.
+        Prices in US dollars. Sales tax isn’t added. Card processing is handled by Stripe. When you pick a creator, their share of your plan goes to them.
+        If you don’t pick one, that share stays with Plajah. Yearly plans are 10× the monthly price, and creators get 10 months of support.
       </p>
 
       {picked && (

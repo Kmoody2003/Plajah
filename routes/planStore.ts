@@ -12,7 +12,7 @@ import { Router } from 'express';
 import type Stripe from 'stripe';
 import { catalogItem, catalogPrice } from '../services/payments/planCatalog';
 import {
-  addTopup, applySubscription, entryOf, hasLiveKind, liveEntries, planCheckout, targetsFor,
+  addTopup, removeTopup, applySubscription, entryOf, hasLiveKind, liveEntries, planCheckout, targetsFor, LIVE_STATUSES,
   type GrantTarget, type StripeSubLike,
 } from '../services/payments/planGrants';
 import { usageMonth } from '../services/drive/transfers';
@@ -25,11 +25,22 @@ export interface PlanStoreDeps {
   canBillOrg: (uid: string, orgId: string) => Promise<{ ok: true; name?: string } | { ok: false; status: number; error: string }>;
   /** Plajah+ rows for the caller (for "Your plans"). */
   plusRows?: (uid: string) => Promise<Record<string, any>[]>;
+  /** Create a Stripe customer (an org's own billing customer, so it is never a staff member's personal one). */
+  createCustomer?: (p: { name?: string; email?: string; metadata: Record<string, string> }) => Promise<string>;
+  /** Stripe billing-portal configuration for store plans (cancel + card only), so buyers can't switch to arbitrary prices. */
+  portalConfiguration?: string;
   origin: (req: any) => string;
   now: () => number;
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{4,128}$/;
+
+/** The Stripe customer behind any store subscription (live or ended) on these records. */
+function customerIn(docs: (Record<string, any> | null)[]): string | undefined {
+  for (const d of docs) for (const e of Object.values((d?.subs && typeof d.subs === 'object' ? d.subs : {}) as Record<string, any>))
+    if (typeof e?.customer === 'string' && e.customer.startsWith('cus_')) return e.customer;
+  return undefined;
+}
 const pathFor = (target: GrantTarget, key: string) => `${target}/${key}`;
 
 export function createPlanStoreRouter(deps: PlanStoreDeps): Router {
@@ -45,9 +56,11 @@ export function createPlanStoreRouter(deps: PlanStoreDeps): Router {
       if (plan.ok === false) return res.status(plan.status).json({ error: plan.error });
       const item = catalogItem(body.sku)!;
 
+      let orgName = '';
       if (plan.buyer === 'org') {
         const who = await deps.canBillOrg(uid, orgId!);
         if (who.ok === false) return res.status(who.status).json({ error: who.status === 403 ? 'Only the organization’s owner or finance team can buy plans for it.' : who.error });
+        orgName = who.name || '';
       }
 
       // One base plan per buyer: more locations or a different plan go through Manage billing.
@@ -66,6 +79,23 @@ export function createPlanStoreRouter(deps: PlanStoreDeps): Router {
         lineItems.push({ price: found.id, quantity: l.quantity });
       }
 
+      // One Stripe customer per buyer, so Manage billing shows every store subscription together. Org purchases reuse
+      // the org's own customer only (never the purchaser's personal one: other finance staff open that portal).
+      let customer: string | undefined;
+      if (plan.buyer === 'org') {
+        const od = await deps.store.get(pathFor('orgDrive', orgId!));
+        customer = (typeof od?.stripeCustomerId === 'string' && od.stripeCustomerId.startsWith('cus_') ? od.stripeCustomerId : undefined)
+          || customerIn([od, await deps.store.get(pathFor('academiaDistricts', orgId!))]);
+        if (!customer && deps.createCustomer) {
+          // The org's own customer: named for the org, receipts to the purchaser for now (they can change it in billing).
+          customer = await deps.createCustomer({ name: orgName || undefined, email: req.email ? String(req.email) : undefined, metadata: { orgId: orgId!, plajah: 'org_billing' } });
+          await deps.store.patch(pathFor('orgDrive', orgId!), { stripeCustomerId: customer });
+        }
+      } else {
+        customer = customerIn([await deps.store.get(pathFor('driveAccounts', uid))])
+          || (deps.plusRows ? (await deps.plusRows(uid).catch(() => [])).map(r => String(r.stripeCustomerId || '')).find(c => c.startsWith('cus_')) : undefined);
+      }
+
       const interval = plan.lines[0].interval || '';
       const meta: Record<string, string> = {
         type: 'plan_catalog', sku: item.sku, kind: item.kind, buyer: plan.buyer, uid,
@@ -74,16 +104,21 @@ export function createPlanStoreRouter(deps: PlanStoreDeps): Router {
         quantity: String(plan.lines.reduce((t, l) => (l.sku === item.sku ? l.quantity : t), 1)),
       };
       const origin = deps.origin(req);
-      const session = await deps.stripe().checkout.sessions.create({
+      const create = (cust?: string) => deps.stripe().checkout.sessions.create({
         mode: plan.mode,
         payment_method_types: ['card'],
         line_items: lineItems,
-        ...(req.email ? { customer_email: String(req.email) } : {}),
+        ...(cust ? { customer: cust } : req.email ? { customer_email: String(req.email) } : {}),
         success_url: `${origin}/?view=store&store=plans&checkout=success&sku=${encodeURIComponent(item.sku)}`,
         cancel_url: `${origin}/?view=store&store=plans&checkout=cancelled`,
         metadata: meta,
         ...(plan.mode === 'subscription' ? { subscription_data: { metadata: meta } } : { payment_intent_data: { metadata: meta } }),
       } as any);
+      // A stored customer from another Stripe mode/account (test-mode residue) or one deleted in Stripe: start fresh.
+      const session = await create(customer).catch((e: any) => {
+        if (customer && (e?.code === 'resource_missing' || /no such customer/i.test(String(e?.message)))) return create(undefined);
+        throw e;
+      });
       res.json({ url: session.url });
     } catch (e: any) {
       console.error('[planStore] checkout failed:', e?.message || e);
@@ -136,9 +171,10 @@ export function createPlanStoreRouter(deps: PlanStoreDeps): Router {
       } else {
         docs = [await deps.store.get(pathFor('driveAccounts', uid))];
       }
-      const customer = docs.flatMap(d => liveEntries(d)).map(e => e.customer).find(Boolean);
+      const own = orgId && typeof docs[0]?.stripeCustomerId === 'string' && docs[0].stripeCustomerId.startsWith('cus_') ? docs[0].stripeCustomerId : undefined;
+      const customer = own || docs.flatMap(d => liveEntries(d)).map(e => e.customer).find(Boolean);
       if (!customer) return res.status(404).json({ error: 'No store billing found.' });
-      const s = await deps.stripe().billingPortal.sessions.create({ customer, return_url: `${deps.origin(req)}/?view=store&store=plans` });
+      const s = await deps.stripe().billingPortal.sessions.create({ customer, ...(deps.portalConfiguration ? { configuration: deps.portalConfiguration } : {}), return_url: `${deps.origin(req)}/?view=store&store=plans` });
       res.json({ url: s.url });
     } catch (e: any) {
       console.error('[planStore] portal failed:', e?.message || e);
@@ -154,36 +190,104 @@ const strip = (e: { subscriptionId: string; lines: { sku: string; quantity: numb
 
 // ── Webhook side (called from server.ts /api/stripe/webhook) ───────────────────────────────────────
 
+type Doc = Record<string, any>;
+type Mutate = (doc: Doc | null) => Record<string, unknown> | null;
+
 export interface PlanWebhookDeps {
   store: PlanStoreDeps['store'];
+  /** Compare-and-set update (see makeCasUpdate). mutate returns the patch, or null to leave the doc alone. */
+  update?: (path: string, mutate: Mutate) => Promise<boolean>;
   retrieveSubscription: (id: string) => Promise<StripeSubLike & { metadata?: Record<string, string> }>;
   /** Fresh checkout session (pinned API version) when a webhook payload lacks fields. */
   retrieveSession?: (id: string) => Promise<Record<string, any>>;
+  /** Cancel a duplicate base-plan subscription now and refund what it charged. */
+  cancelDuplicate?: (subId: string) => Promise<void>;
+  /** The checkout session that took a payment intent (top-up refunds/disputes). */
+  sessionForPaymentIntent?: (paymentIntentId: string) => Promise<Record<string, any> | null>;
+  /** The subscription a charge paid for (via its invoice). */
+  subscriptionForCharge?: (chargeId: string) => Promise<string | null>;
+  cancelSubscription?: (subId: string) => Promise<void>;
+  /** Something a person must look at (charged but not granted, duplicate refunded). Server-only collection. */
+  alert?: (id: string, data: Record<string, unknown>) => Promise<void>;
   now: () => number;
 }
 
 /**
- * customer.subscription.created/updated/deleted (and checkout completion): recompute every record the
- * subscription grants into. Safe to repeat. Throws when a write fails so Stripe redelivers.
+ * Compare-and-set on one doc: read with its updateTime, write only if nobody wrote since, retry on conflict.
+ * Two webhooks for the same org or person (two add-ons cancelled at once) can no longer overwrite each other.
  */
-export async function onPlanCatalogSubscription(event: StripeSubLike & { metadata?: Record<string, string> | null }, deps: PlanWebhookDeps, fresh = false): Promise<'skip' | 'applied'> {
+export function makeCasUpdate(io: {
+  getVersioned: (path: string) => Promise<{ data: Doc; updateTime: string } | null>;
+  commit: (w: { path: string; data: Record<string, unknown>; mask: string[]; updateTime?: string; mustNotExist?: boolean }) => Promise<{ ok: boolean; conflict: boolean }>;
+}, tries = 6) {
+  return async (path: string, mutate: Mutate): Promise<boolean> => {
+    for (let i = 0; i < tries; i++) {
+      const cur = await io.getVersioned(path);
+      const patch = mutate(cur?.data ?? null);
+      if (!patch) return true;
+      const r = await io.commit({ path, data: patch, mask: Object.keys(patch), ...(cur ? { updateTime: cur.updateTime } : { mustNotExist: true }) });
+      if (r.ok) return true;
+      if (!r.conflict) return false;
+    }
+    return false;
+  };
+}
+
+async function updateDoc(deps: PlanWebhookDeps, path: string, mutate: Mutate): Promise<boolean> {
+  if (deps.update) return deps.update(path, mutate);
+  const doc = await deps.store.get(path);
+  const patch = mutate(doc);
+  return patch ? deps.store.patch(path, patch) : true;
+}
+
+/** One base plan per owner: a second live org plan or Film plan is a duplicate purchase. */
+const DUP_KIND: Partial<Record<GrantTarget, string>> = { orgDrive: 'org_plan', driveAccounts: 'film' };
+const idOf = (x: any): string => (typeof x === 'string' ? x : x?.id ? String(x.id) : '');
+
+/**
+ * customer.subscription.updated/deleted (and checkout completion): recompute every record the subscription
+ * grants into, including records it USED to grant into (a portal switch from Film to storage must take Film's
+ * credits back). Safe to repeat, in any order. Throws when a write fails so Stripe redelivers.
+ */
+export async function onPlanCatalogSubscription(event: StripeSubLike & { metadata?: Record<string, string> | null }, deps: PlanWebhookDeps, fresh = false): Promise<'skip' | 'applied' | 'duplicate'> {
   if ((event.metadata || {}).type !== 'plan_catalog') return 'skip';
   // Events can arrive out of order (a late "active" after "canceled"), so grant from Stripe's current state.
   const sub = fresh ? event : await deps.retrieveSubscription(event.id);
   const meta = sub.metadata || event.metadata || {};
   const entry = entryOf(sub, deps.now());
-  for (const target of targetsFor(entry.lines)) {
-    const key = target === 'orgDrive' || target === 'academiaDistricts' ? meta.orgId : meta.uid;
-    if (!key || !ID_RE.test(key)) throw new Error(`plan_catalog ${sub.id}: missing ${target} owner`);
+  const wanted = new Set(targetsFor(entry.lines));
+  const owners: [GrantTarget, string | undefined][] = [
+    ['driveAccounts', meta.uid], ['genCloudAccounts', meta.uid], ['orgDrive', meta.orgId], ['academiaDistricts', meta.orgId],
+  ];
+  for (const t of wanted) {
+    const key = owners.find(o => o[0] === t)?.[1];
+    if (!key || !ID_RE.test(key)) throw new Error(`plan_catalog ${sub.id}: missing ${t} owner`);
+  }
+  const live = LIVE_STATUSES.includes(entry.status);
+  let duplicate = false;
+  for (const [target, key] of owners) {
+    if (!key || !ID_RE.test(key)) continue;
     const path = pathFor(target, key);
-    const doc = await deps.store.get(path);
-    if (!(await deps.store.patch(path, applySubscription(target, doc, sub.id, entry)))) throw new Error(`plan_catalog ${sub.id}: write ${path} failed`);
+    const ok = await updateDoc(deps, path, doc => {
+      const known = !!(doc?.subs && typeof doc.subs === 'object' && doc.subs[sub.id]);
+      if (!wanted.has(target) && !known) return null;
+      const kind = DUP_KIND[target];
+      if (live && kind && entry.lines.some(l => catalogItem(l.sku)?.kind === kind) && hasLiveKind(doc, [kind], sub.id)) duplicate = true;
+      return applySubscription(target, doc, sub.id, duplicate ? { ...entry, status: 'duplicate' } : entry);
+    });
+    if (!ok) throw new Error(`plan_catalog ${sub.id}: write ${path} failed`);
+  }
+  if (duplicate) {
+    // Billed twice for the same base plan (two tabs, two finance staff): cancel this one and refund it.
+    await deps.alert?.(`duplicate_${sub.id}`, { kind: 'duplicate_plan', subscriptionId: sub.id, uid: meta.uid || '', orgId: meta.orgId || '', sku: meta.sku || '' });
+    if (deps.cancelDuplicate) await deps.cancelDuplicate(sub.id);
+    return 'duplicate';
   }
   return 'applied';
 }
 
 /** checkout.session.completed with metadata.type = 'plan_catalog'. */
-export async function onPlanCatalogCheckout(session: any, deps: PlanWebhookDeps): Promise<'skip' | 'applied'> {
+export async function onPlanCatalogCheckout(session: any, deps: PlanWebhookDeps): Promise<'skip' | 'applied' | 'duplicate'> {
   const meta = session?.metadata || {};
   if (meta.type !== 'plan_catalog') return 'skip';
   if (session.mode === 'subscription') {
@@ -191,7 +295,7 @@ export async function onPlanCatalogCheckout(session: any, deps: PlanWebhookDeps)
     if (!subId) throw new Error(`plan_catalog ${session.id}: no subscription`);
     return onPlanCatalogSubscription(await deps.retrieveSubscription(subId), deps, true);
   }
-  // One-time: extra send downloads. Credited to the month the buyer paid in, keyed by session.
+  // One-time: extra send downloads. Credited to the month the webhook lands in (about when it was paid), keyed by session.
   if (meta.sku !== 'downloads_tb') return 'skip';
   // Events rendered at an old API version (the Stripe CLI uses 2019-09-09) have no payment_status: ask Stripe.
   if (session.payment_status === undefined && deps.retrieveSession) session = { ...session, ...(await deps.retrieveSession(String(session.id))) };
@@ -202,14 +306,52 @@ export async function onPlanCatalogCheckout(session: any, deps: PlanWebhookDeps)
   const tb = Math.floor(Number(meta.quantity) || 0);
   const expected = (catalogPrice('downloads_tb')?.unitAmountCents || 0) * tb;
   if (!tb || Number(session.amount_total) !== expected) {
-    console.warn('[planStore] downloads top-up amount mismatch', session.id, session.amount_total, expected);
+    // Charged, but not the amount the catalog says (price drift, tax, discount): never drop it silently.
+    console.error('[planStore] ALERT downloads top-up amount mismatch', session.id, session.amount_total, expected);
+    await deps.alert?.(`topup_${session.id}`, { kind: 'topup_amount_mismatch', sessionId: String(session.id), uid: meta.uid || '', paidCents: Number(session.amount_total) || 0, expectedCents: expected, tb });
     return 'skip';
   }
   if (!meta.uid || !ID_RE.test(meta.uid)) throw new Error(`plan_catalog ${session.id}: no buyer`);
-  const paidAt = Number(session.created) ? Number(session.created) * 1000 : deps.now();
+  const paidAt = deps.now();
   const path = `driveSendTopups/${meta.uid}_${usageMonth(paidAt)}`;
-  const doc = await deps.store.get(path);
-  if (!(await deps.store.patch(path, { uid: meta.uid, month: usageMonth(paidAt), ...addTopup(doc, String(session.id), tb), updatedAt: deps.now() })))
-    throw new Error(`plan_catalog ${session.id}: write ${path} failed`);
+  const ok = await updateDoc(deps, path, doc => ({ uid: meta.uid, month: usageMonth(paidAt), ...addTopup(doc, String(session.id), tb), updatedAt: deps.now() }));
+  if (!ok) throw new Error(`plan_catalog ${session.id}: write ${path} failed`);
   return 'applied';
+}
+
+/**
+ * charge.refunded / charge.dispute.created. A fully refunded or disputed downloads top-up is taken back. A disputed
+ * store subscription payment cancels the subscription (its grants end through the deleted webhook). Partial refunds
+ * on subscriptions (prorations) change nothing.
+ */
+export async function onPlanCatalogRefund(charge: any, deps: PlanWebhookDeps, disputed = false): Promise<'skip' | 'revoked' | 'cancelled'> {
+  const pi = idOf(charge?.payment_intent);
+  if (pi && deps.sessionForPaymentIntent) {
+    const s = await deps.sessionForPaymentIntent(pi);
+    if (s?.metadata?.type === 'plan_catalog' && s.metadata.sku === 'downloads_tb') {
+      const full = disputed || Number(charge.amount_refunded) >= Number(charge.amount);
+      const uid = String(s.metadata.uid || '');
+      if (!full || !ID_RE.test(uid)) return 'skip';
+      const months = new Set([usageMonth(Number(s.created) * 1000 || deps.now()), usageMonth(deps.now())]);
+      for (const m of months) {
+        const path = `driveSendTopups/${uid}_${m}`;
+        const ok = await updateDoc(deps, path, doc => (doc?.topups && doc.topups[String(s.id)] !== undefined
+          ? { ...removeTopup(doc, String(s.id)), updatedAt: deps.now() } : null));
+        if (!ok) throw new Error(`plan_catalog refund ${s.id}: write ${path} failed`);
+      }
+      return 'revoked';
+    }
+  }
+  if (disputed && deps.subscriptionForCharge && deps.cancelSubscription && charge?.id) {
+    const subId = await deps.subscriptionForCharge(String(charge.id));
+    if (subId) {
+      const sub = await deps.retrieveSubscription(subId);
+      if (sub.metadata?.type === 'plan_catalog' && LIVE_STATUSES.includes(String(sub.status))) {
+        await deps.cancelSubscription(subId);
+        await deps.alert?.(`dispute_${subId}`, { kind: 'disputed_plan_cancelled', subscriptionId: subId, chargeId: String(charge.id) });
+        return 'cancelled';
+      }
+    }
+  }
+  return 'skip';
 }

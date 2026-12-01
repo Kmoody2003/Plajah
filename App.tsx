@@ -5540,7 +5540,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                             Plajah<span style={{ background: 'linear-gradient(90deg,#D40055,#FF8C00)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>+</span>
                           </p>
                           <p className="text-[8px] text-white/35 font-semibold mt-2 max-w-[190px] mx-auto leading-[1.6] italic">
-                            every plan pays the creator you pick, directly
+                            every plan pays the creator you pick
                           </p>
                         </div>
 
@@ -5557,7 +5557,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                               <p className="text-[6px] text-white/20 mt-0.5">platform: $3.00</p>
                             </div>
                           </div>
-                          <p className="text-[7.5px] text-white/40 leading-relaxed">50 GB storage · back 1 creator · on-device AI</p>
+                          <p className="text-[7.5px] text-white/40 leading-relaxed">50 GB storage · backs a creator · on-device AI</p>
                         </div>
 
                         {/* Glow (mid) */}
@@ -5573,7 +5573,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                               <p className="text-[6px] text-white/20 mt-0.5">platform: $4.00</p>
                             </div>
                           </div>
-                          <p className="text-[7.5px] text-white/40 leading-relaxed">75 GB · back up to 2 creators · 80 AI credits/mo</p>
+                          <p className="text-[7.5px] text-white/40 leading-relaxed">75 GB · backs a creator · 80 AI credits/mo</p>
                         </div>
 
                         {/* Nova (highest, at bottom) */}
@@ -5589,7 +5589,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                               <p className="text-[6px] text-white/20 mt-0.5">platform: $6.00</p>
                             </div>
                           </div>
-                          <p className="text-[7.5px] text-white/40 leading-relaxed">100 GB · back up to 3 creators · 200 AI credits/mo</p>
+                          <p className="text-[7.5px] text-white/40 leading-relaxed">100 GB · backs a creator · 200 AI credits/mo</p>
                         </div>
 
                         {/* CTA */}

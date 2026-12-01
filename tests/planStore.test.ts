@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import { applySubscription, planCheckout, targetsFor, addTopup, hasLiveKind, entryOf, liveEntries, TB } from '../services/payments/planGrants';
-import { createPlanStoreRouter, onPlanCatalogCheckout, onPlanCatalogSubscription, type PlanStoreDeps } from '../routes/planStore';
+import { createPlanStoreRouter, onPlanCatalogCheckout, onPlanCatalogSubscription, onPlanCatalogRefund, makeCasUpdate, type PlanStoreDeps } from '../routes/planStore';
+import { planBaseBytes } from '../services/drive/allocation';
 import { storeSections, creditsInOutputs, cardFor } from '../services/payments/planStoreCopy';
 import { catalogItem, catalogPrice } from '../services/payments/planCatalog';
 import { orgPoolBytes, personalAllowance } from '../services/drive/allocation';
@@ -35,10 +36,9 @@ test('planCheckout: GPU is coming soon, Plajah+ and unknown skus are refused her
   assert.equal(planCheckout({ sku: 'nope' }).ok, false);
 });
 
-test('planCheckout: district minimum, downloads top-up is one-time, storage is monthly', () => {
-  assert.equal(planCheckout({ sku: 'district', orgId: 'o', quantity: 199 }).ok, false);
-  const d = planCheckout({ sku: 'district', orgId: 'o', quantity: 300, interval: 'month' });
-  assert.deepEqual(d.ok && d.lines, [{ sku: 'district', interval: 'year', quantity: 300 }]);
+test('planCheckout: district is not for sale yet, downloads top-up is one-time, storage is monthly', () => {
+  const d = planCheckout({ sku: 'district', orgId: 'o', quantity: 300 });
+  assert.equal(d.ok === false ? d.status : 0, 403, 'nothing reads a district record yet, so it must not take money');
   const t = planCheckout({ sku: 'downloads_tb', quantity: 3 });
   assert.equal(t.ok && t.mode, 'payment');
   assert.equal(planCheckout({ sku: 'downloads_tb', quantity: 11 }).ok, false);
@@ -134,7 +134,7 @@ test('webhook: old-API-version payload without payment_status asks Stripe for th
   const store = memStore();
   const created = Date.UTC(2026, 10, 30) / 1000;
   const old = { id: 'cs_old', mode: 'payment', amount_total: 1299, created, metadata: { type: 'plan_catalog', sku: 'downloads_tb', quantity: '1', uid: 'uid_1' } };
-  const noFetch = { store, retrieveSubscription: async () => { throw new Error('no'); }, now: () => 1 };
+  const noFetch = { store, retrieveSubscription: async () => { throw new Error('no'); }, now: () => Date.UTC(2026, 10, 30) };
   assert.equal(await onPlanCatalogCheckout(old, noFetch), 'skip', 'without a fetcher it never assumes paid');
   const r = await onPlanCatalogCheckout(old, { ...noFetch, retrieveSession: async () => ({ payment_status: 'paid' }) });
   assert.equal(r, 'applied');
@@ -198,13 +198,32 @@ test('route: refuses a second org plan and a price missing from Stripe', async (
   });
 });
 
+test('route: reuses the buyer’s Stripe customer, and starts fresh when Stripe doesn’t know it', async () => {
+  const store = memStore();
+  store.docs.set('driveAccounts/u_1', applySubscription('driveAccounts', null, 'sub_old', entryOf(sub('sub_old', 'canceled', [['drive_250g', 1]]), 1)));
+  const made: any[] = [];
+  let failFirst = true;
+  const stripe = () => ({ checkout: { sessions: { create: async (s: any) => {
+    made.push(s);
+    if (s.customer && failFirst) { failFirst = false; const e: any = new Error('No such customer: cus_1'); e.code = 'resource_missing'; throw e; }
+    return { url: 'https://checkout.example/s' };
+  } } } }) as any;
+  await withRouter({ store, stripe }, async call => {
+    const r = await call('/checkout', { sku: 'drive_1t' });
+    assert.equal(r.status, 200);
+  });
+  assert.equal(made[0].customer, 'cus_1', 'reused the customer from the earlier store subscription');
+  assert.equal(made[1].customer, undefined);
+  assert.equal(made[1].customer_email, 'buyer@example.com', 'fell back to a fresh customer');
+});
+
 // ── Store copy ──────────────────────────────────────────────────────────────────────────────────────
 
 test('copy: every store card is priced, GPU shows Coming soon, credits read as real outputs', () => {
   const cards = storeSections().flatMap(s => s.cards);
   for (const c of cards) assert.ok((c.monthlyCents ?? c.yearlyCents ?? c.oneTimeCents) !== undefined, c.sku);
-  assert.ok(cards.filter(c => c.kind === 'gpu_hours').every(c => c.comingSoon));
-  assert.ok(cards.filter(c => c.kind !== 'gpu_hours').every(c => !c.comingSoon));
+  assert.ok(cards.filter(c => c.kind === 'gpu_hours' || c.kind === 'district').every(c => c.comingSoon));
+  assert.ok(cards.filter(c => c.kind !== 'gpu_hours' && c.kind !== 'district').every(c => !c.comingSoon));
   assert.equal(creditsInOutputs(800), '800 credits ≈ 200 quick images, or about 61 seconds of 720p video. Not both.');
   assert.ok(cardFor(catalogItem('film_anywhere')!).includes.some(l => l.startsWith('5 TB storage')));
   assert.ok(cardFor(catalogItem('org')!).includes.some(l => l.includes('2,500 credits')));
@@ -214,4 +233,129 @@ test('copy: every store card is priced, GPU shows Coming soon, credits read as r
     assert.match(c.notice || '', /early, heavy development.*storage and AI credits work right away.*active beta/);
   }
   assert.ok(!cardFor(catalogItem('org')!).notice, 'only Film carries the early-access notice');
+});
+
+// ── Hardening (review 2026-11-30) ─────────────────────────────────────────────────────────────────
+
+/** In-memory store with updateTime versions, for compare-and-set tests. */
+function versionedStore() {
+  const docs = new Map<string, { data: any; v: number }>();
+  let conflictsToInject = 0;
+  return {
+    docs,
+    injectConflicts: (n: number) => { conflictsToInject = n; },
+    getVersioned: async (p: string) => { const d = docs.get(p); return d ? { data: structuredClone(d.data), updateTime: String(d.v) } : null; },
+    commit: async (w: { path: string; data: any; mask: string[]; updateTime?: string; mustNotExist?: boolean }) => {
+      const cur = docs.get(w.path);
+      if (conflictsToInject > 0) { conflictsToInject--; docs.set(w.path, { data: cur?.data ?? {}, v: (cur?.v ?? 0) + 1 }); return { ok: false, conflict: true }; }
+      if (w.mustNotExist ? !!cur : String(cur?.v) !== w.updateTime) return { ok: false, conflict: true };
+      docs.set(w.path, { data: { ...(cur?.data || {}), ...w.data }, v: (cur?.v ?? 0) + 1 });
+      return { ok: true, conflict: false };
+    },
+  };
+}
+
+test('hardening: compare-and-set retries after a concurrent write instead of overwriting it', async () => {
+  const vs = versionedStore();
+  const update = makeCasUpdate(vs);
+  await update('orgDrive/org_1', doc => applySubscription('orgDrive', doc, 'sub_a', entryOf(sub('sub_a', 'active', [['pool_1t', 1]]), 1)));
+  vs.injectConflicts(2);
+  const ok = await update('orgDrive/org_1', doc => applySubscription('orgDrive', doc, 'sub_b', entryOf(sub('sub_b', 'active', [['pool_5t', 1]]), 2)));
+  assert.ok(ok);
+  assert.deepEqual(Object.keys(vs.docs.get('orgDrive/org_1')!.data.subs).sort(), ['sub_a', 'sub_b'], 'both subscriptions kept');
+});
+
+test('hardening: a portal switch from Film to storage takes Film credits back', async () => {
+  const store = memStore();
+  let live: any = sub('sub_f', 'active', [['film_plajah', 1]], { type: 'plan_catalog', uid: 'uid_1' });
+  const deps = { store, retrieveSubscription: async () => live, now: () => 1 };
+  await onPlanCatalogSubscription(live, deps);
+  assert.equal(store.docs.get('genCloudAccounts/uid_1').plan, 'film');
+  live = sub('sub_f', 'active', [['drive_1t', 1]], { type: 'plan_catalog', uid: 'uid_1' });
+  await onPlanCatalogSubscription(live, deps);
+  assert.equal(store.docs.get('genCloudAccounts/uid_1').plan, null, 'Film credits removed');
+  assert.equal(store.docs.get('driveAccounts/uid_1').plan, null);
+  assert.deepEqual(store.docs.get('driveAccounts/uid_1').addOnSkus, ['drive_1t']);
+});
+
+test('hardening: a second org plan is a duplicate: not granted, cancelled and refunded', async () => {
+  const store = memStore();
+  const subs: Record<string, any> = {
+    sub_1: sub('sub_1', 'active', [['org', 1]], { type: 'plan_catalog', orgId: 'org_1', uid: 'uid_1' }),
+    sub_2: sub('sub_2', 'active', [['business', 1], ['business_location', 3]], { type: 'plan_catalog', orgId: 'org_1', uid: 'uid_2' }),
+  };
+  const cancelled: string[] = [], alerts: string[] = [];
+  const deps = { store, retrieveSubscription: async (id: string) => subs[id], cancelDuplicate: async (id: string) => { cancelled.push(id); }, alert: async (id: string) => { alerts.push(id); }, now: () => 1 };
+  assert.equal(await onPlanCatalogSubscription(subs.sub_1, deps), 'applied');
+  assert.equal(await onPlanCatalogSubscription(subs.sub_2, deps), 'duplicate');
+  const d = store.docs.get('orgDrive/org_1');
+  assert.equal(d.planSku, 'org', 'the first plan stays');
+  assert.equal(d.extraLocations, 0, 'the duplicate locations are not granted');
+  assert.deepEqual(cancelled, ['sub_2']);
+  assert.deepEqual(alerts, ['duplicate_sub_2']);
+  assert.equal(await onPlanCatalogSubscription(subs.sub_1, deps), 'applied', 'repeating the first plan never flags it');
+});
+
+test('hardening: a refunded or disputed top-up is taken back; a partial refund is not', async () => {
+  const store = memStore();
+  const now = Date.UTC(2026, 11, 2);
+  store.docs.set('driveSendTopups/uid_1_202612', { ...addTopup(null, 'cs_t', 2) });
+  const session = { id: 'cs_t', created: now / 1000, metadata: { type: 'plan_catalog', sku: 'downloads_tb', uid: 'uid_1' } };
+  const deps = { store, retrieveSubscription: async () => { throw new Error('n/a'); }, sessionForPaymentIntent: async () => session, now: () => now };
+  assert.equal(await onPlanCatalogRefund({ payment_intent: 'pi_1', amount: 2598, amount_refunded: 1000 }, deps), 'skip');
+  assert.equal(store.docs.get('driveSendTopups/uid_1_202612').topupBytes, 2 * TB);
+  assert.equal(await onPlanCatalogRefund({ payment_intent: 'pi_1', amount: 2598, amount_refunded: 2598 }, deps), 'revoked');
+  assert.equal(store.docs.get('driveSendTopups/uid_1_202612').topupBytes, 0);
+});
+
+test('hardening: a disputed store subscription payment cancels the plan', async () => {
+  const cancelled: string[] = [];
+  const deps = {
+    store: memStore(), now: () => 1,
+    retrieveSubscription: async () => sub('sub_d', 'active', [['drive_5t', 1]], { type: 'plan_catalog', uid: 'uid_1' }),
+    sessionForPaymentIntent: async () => null,
+    subscriptionForCharge: async () => 'sub_d',
+    cancelSubscription: async (id: string) => { cancelled.push(id); },
+  };
+  assert.equal(await onPlanCatalogRefund({ id: 'ch_1', payment_intent: 'pi_9', amount: 6199, amount_refunded: 0 }, deps, true), 'cancelled');
+  assert.deepEqual(cancelled, ['sub_d']);
+  assert.equal(await onPlanCatalogRefund({ id: 'ch_1', payment_intent: 'pi_9', amount: 6199, amount_refunded: 0 }, deps, false), 'skip', 'a refund alone does not cancel');
+});
+
+test('hardening: a top-up charged at the wrong amount raises an alert instead of vanishing', async () => {
+  const alerts: any[] = [];
+  const deps = { store: memStore(), retrieveSubscription: async () => { throw new Error('n/a'); }, alert: async (id: string, d: any) => { alerts.push({ id, ...d }); }, now: () => 1 };
+  await onPlanCatalogCheckout({ id: 'cs_x', mode: 'payment', payment_status: 'paid', amount_total: 1500, metadata: { type: 'plan_catalog', sku: 'downloads_tb', quantity: '1', uid: 'uid_1' } }, deps);
+  assert.equal(alerts[0].id, 'topup_cs_x');
+  assert.equal(alerts[0].paidCents, 1500);
+});
+
+test('hardening: org purchases get the org own Stripe customer, created once', async () => {
+  const store = memStore();
+  const made: any[] = []; const customers: any[] = [];
+  const stripe = () => ({ checkout: { sessions: { create: async (s: any) => { made.push(s); return { url: 'u' }; } } } }) as any;
+  await withRouter({ store, stripe, canBillOrg: async () => ({ ok: true, name: 'Grace Church' }), createCustomer: async (p: any) => { customers.push(p); return 'cus_org'; } }, async call => {
+    assert.equal((await call('/checkout', { sku: 'pool_1t', orgId: 'org_ok' })).status, 200);
+    assert.equal((await call('/checkout', { sku: 'pool_5t', orgId: 'org_ok' })).status, 200);
+  });
+  assert.equal(customers.length, 1);
+  assert.equal(customers[0].name, 'Grace Church');
+  assert.equal(customers[0].metadata.orgId, 'org_ok');
+  assert.equal(store.docs.get('orgDrive/org_ok').stripeCustomerId, 'cus_org');
+  assert.deepEqual(made.map(s => s.customer), ['cus_org', 'cus_org']);
+});
+
+test('hardening: Content HQ counts plan storage (org 1 TB + locations, Film 5 TB, All Access 250 GB)', () => {
+  assert.equal(planBaseBytes('org', 2), INCLUDED_BYTES.org + 2 * ORG_LOCATION_BYTES);
+  assert.equal(planBaseBytes('film'), 5 * TiB);
+  assert.equal(planBaseBytes('all_access'), INCLUDED_BYTES.all_access);
+  assert.equal(planBaseBytes('nope'), 0);
+});
+
+test('hardening: copy never promises multi-creator splits or crew sharing, and states Film price conditions', () => {
+  const lines = storeSections().flatMap(s => [s.blurb, ...s.cards.flatMap(c => [c.tagline, ...c.includes, c.notice || ''])]).join(' | ');
+  assert.doesNotMatch(lines, /up to \d+ creators/i);
+  assert.doesNotMatch(lines, /Unlimited people/i);
+  assert.match(cardFor(catalogItem('film_plajah')!).includes.join(' '), /released on Plajah within 12 months of wrap/);
+  assert.match(cardFor(catalogItem('film_fabula')!).includes.join(' '), /edited in Fabula/);
 });

@@ -120,7 +120,9 @@ import { plajahPlusBreakdown, saleBreakdown, type SaleBreakdown } from './servic
 import { checkSaleRoute, feesFromMeta, fixedCutBreakdown, paymentRouting, saleMeta, subscriptionRouting, type RouteCheck, type SaleRoute } from './services/payments/directRoute';
 import { catalogItem, tierForPrice, itemForLookupKey } from './services/payments/planCatalog';
 import { checkoutPriceFor, creatorCentsFor, priceForLookupKey } from './services/payments/catalogStripe';
-import { createPlanStoreRouter, onPlanCatalogCheckout, onPlanCatalogSubscription, type PlanWebhookDeps } from './routes/planStore';
+import { createPlanStoreRouter, onPlanCatalogCheckout, onPlanCatalogSubscription, onPlanCatalogRefund, makeCasUpdate, type PlanWebhookDeps } from './routes/planStore';
+import { fsGetVersioned, fsCommit } from './services/firebaseAdminRest';
+import { planBaseBytes } from './services/drive/allocation';
 import { readRegistry as readEditionRegistry, licenceActive, entitledEditions, editionOf, type BookVersionStamp } from './services/bookEditions/policy';
 import { createLedgerRouter, appendLedger } from './routes/ledger';
 import { createChoraContribRouter } from './routes/choraContrib';
@@ -3115,8 +3117,24 @@ async function startServer() {
   // recomputed from the subscription's current state, so these handlers are safe to repeat.
   const planWebhookDeps: PlanWebhookDeps = {
     store: { get: path => fsGet(path), patch: (path, data) => fsPatch(path, data) },
+    // Compare-and-set so two webhooks for the same org/person can't overwrite each other's grants.
+    update: makeCasUpdate({ getVersioned: fsGetVersioned, commit: w => fsCommit([w]) }),
     retrieveSubscription: id => getStripe().subscriptions.retrieve(id) as any,
     retrieveSession: id => getStripe().checkout.sessions.retrieve(id) as any,
+    cancelDuplicate: async subId => {
+      const stripe = getStripe();
+      const sub: any = await stripe.subscriptions.retrieve(subId, { expand: ['latest_invoice'] });
+      if (!['canceled', 'incomplete_expired'].includes(String(sub.status))) await stripe.subscriptions.cancel(subId);
+      const pi = idOf(sub.latest_invoice?.payment_intent);
+      if (pi) await stripe.refunds.create({ payment_intent: pi, metadata: { type: 'plan_catalog_duplicate', subscriptionId: subId } }, { idempotencyKey: `plan_dup_refund_${subId}` });
+    },
+    sessionForPaymentIntent: async pi => (await getStripe().checkout.sessions.list({ payment_intent: pi, limit: 1 })).data[0] as any || null,
+    subscriptionForCharge: async chargeId => {
+      const c: any = await getStripe().charges.retrieve(chargeId, { expand: ['invoice'] });
+      return idOf(c.invoice?.subscription) || null;
+    },
+    cancelSubscription: async subId => { await getStripe().subscriptions.cancel(subId); },
+    alert: async (id, data) => { await fsSet(`planStoreAlerts/${id}`, { ...data, createdAt: Date.now(), resolved: false }); },
     now: () => Date.now(),
   };
 
@@ -3755,6 +3773,7 @@ async function startServer() {
           await revokeContentPurchase(event.data.object).catch((e: any) => console.error('[Content] refund revoke failed:', e?.message));
           await syncStoreRefund(event.data.object).catch((e: any) => console.error('[Store] refund sync failed:', e?.message));
           if (genCloudPackDeps) await onPackChargeRefunded(event.data.object, genCloudPackDeps).catch((e: any) => { console.error('[genCloud] refund revoke failed:', e?.message || e); needsRedelivery = true; });
+          await onPlanCatalogRefund(event.data.object, planWebhookDeps).catch((e: any) => { console.error('[planStore] refund revoke failed:', e?.message || e); needsRedelivery = true; });
           await creatorPayouts.applyRefund(idOf(event.data.object.payment_intent) || '', Number(event.data.object.amount_refunded) || 0, Number(event.data.object.amount) || 0)
             .catch((e: any) => { console.error('[Payouts] refund failed:', e?.message || e); needsRedelivery = true; });
           break;
@@ -3768,6 +3787,8 @@ async function startServer() {
             // A loss takes back the disputed money on top of anything already refunded.
             const lostCents = (Number(charge.amount_refunded) || 0) + (Number(dispute.amount) || 0);
             await creatorPayouts.applyDispute(idOf(charge.payment_intent) || '', String(dispute.status), lostCents, Number(charge.amount) || 0);
+            // Store plans: a disputed top-up is taken back; a disputed subscription payment cancels that plan.
+            if (event.type.endsWith('created')) await onPlanCatalogRefund(charge, planWebhookDeps, true);
           } catch (e: any) { console.error('[Payouts] dispute failed:', e?.message || e); needsRedelivery = true; }
           break;
         }
@@ -4470,7 +4491,9 @@ async function startServer() {
     if (scopeKind === 'org') {
       const org = await firestoreRead('organizations', scopeId);
       const ent = resolveContentHqEntitlements({ organization: { id: scopeId, orgType: org?.orgType, isBusinessPage: org?.isBusinessPage } as any });
-      return ent.storageLimitGb * 1024 ** 3;
+      // A paid org/Business plan (Plajah store) includes 1 TB + 500 GB per extra location; pools are added by addOnBytes.
+      const billing = await fsGet(`orgDrive/${scopeId}`).catch(() => null);
+      return Math.max(ent.storageLimitGb * 1024 ** 3, billing?.plan === 'org' ? planBaseBytes('org', billing.extraLocations) : 0);
     }
     // Anyone can open a business page, so a page brings no storage of its own: it uses its owner's plan.
     if (scopeKind === 'business') {
@@ -4485,7 +4508,10 @@ async function startServer() {
       subscription: activeSub ? { status: activeSub.status, storageLimitGb: Number(activeSub.storageLimitGb || 0) } as any : null,
       profile: profile ? { storageLimit: Number(profile.storageLimit || 0), tier: profile.tier } as any : null,
     });
-    return ent.storageLimitGb * 1024 ** 3;
+    // Plans bought in the store (All Access 250 GB, Studio Max 1 TB, Film 5 TB) must count here as they do in Drive.
+    const drive = await fsGet(`driveAccounts/${uid}`).catch(() => null);
+    const paidPlan = drive?.plan || activeSub?.planId || ({ 1: 'spark', 2: 'glow', 3: 'nova' } as Record<number, string>)[Number(activeSub?.tier)] || '';
+    return Math.max(ent.storageLimitGb * 1024 ** 3, planBaseBytes(paidPlan));
   }
 
   /** Where an HQ object's bytes live: B2 (`b2:` paths, services/hq/b2Store) or our Firebase bucket. */
@@ -12084,6 +12110,8 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       return gate && 'error' in gate ? { ok: false, status: gate.status || 403, error: gate.error } : { ok: true, name: String(gate.org?.name || '') };
     },
     plusRows: uid => plusRows(uid),
+    portalConfiguration: process.env.STRIPE_PORTAL_CONFIG_STORE || undefined,
+    createCustomer: async ({ name, email, metadata }) => (await getStripe().customers.create({ ...(name ? { name } : {}), ...(email ? { email } : {}), metadata })).id,
     origin: req => trustedRequestOrigin(req),
     now: () => Date.now(),
   }));

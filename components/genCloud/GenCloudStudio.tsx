@@ -8,8 +8,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Check, Coins, Download, Film, Image as ImageIcon, Loader2, Lock, Mic, Sparkles, X } from 'lucide-react';
-import { genCloud, failed, PLAN_LABEL, type BalanceView, type EngineView, type GenBody, type JobOutput, type JobView, type PackView } from '../../services/genCloud/client';
+import { genCloud, failed, setCreditsOrg, PLAN_LABEL, type BalanceView, type EngineView, type GenBody, type JobOutput, type JobView, type PackView } from '../../services/genCloud/client';
 import type { GenCloudOpenRequest } from '../../services/genCloud/open';
+import { auth } from '../../services/firebase';
+import { fetchUserOrganizations } from '../../services/organizationService';
 import type { GenKind, Resolution } from '../../services/genCloud/types';
 
 type Tab = 'create' | 'credits';
@@ -52,6 +54,24 @@ export default function GenCloudStudio({ request, notice, onClose }: GenCloudStu
   const [jobs, setJobs] = useState<JobView[]>([]);
   const [used, setUsed] = useState<Set<string>>(new Set());
   const [buying, setBuying] = useState('');
+  // Org & Business plans include shared credits: let staff spend the org's pool instead of their own.
+  const [orgs, setOrgs] = useState<{ id: string; name: string }[]>([]);
+  const [payer, setPayer] = useState('');   // '' = me, else org id
+  useEffect(() => {
+    const uid = auth.currentUser?.uid;
+    if (uid) fetchUserOrganizations(uid).then(l => setOrgs(l.map(o => ({ id: o.id, name: o.name })))).catch(() => setOrgs([]));
+    return () => setCreditsOrg(undefined);
+  }, []);
+  const choosePayer = useCallback(async (id: string) => {
+    setCreditsOrg(id || undefined);
+    const b = await genCloud.balance();
+    if (failed(b)) {
+      setCreditsOrg(payer || undefined);
+      setErr({ text: b.code === 'not_org_member' ? 'That organization has no plan with credits, or you’re not on its staff.' : b.error });
+      return;
+    }
+    setPayer(id); setBalance(b); setErr(null);
+  }, [payer]);
 
   const refreshBalance = useCallback(async () => {
     const b = await genCloud.balance();
@@ -311,6 +331,17 @@ export default function GenCloudStudio({ request, notice, onClose }: GenCloudStu
                     <span className="text-white/60">credits available</span>
                     <span className="ml-auto text-sm text-white/50">Plan: <span className="text-white/80">{PLAN_LABEL[balance.plan] || balance.plan}</span></span>
                   </div>
+                  {orgs.length > 0 && (
+                    <label className="mt-3 flex flex-wrap items-center gap-2 text-sm text-white/60">
+                      Use credits from
+                      <select value={payer} onChange={e => void choosePayer(e.target.value)} aria-label="Whose credits to use"
+                        className="rounded-full bg-white/10 border border-white/15 px-3 py-1.5 text-white outline-none">
+                        <option value="" className="bg-black">You</option>
+                        {orgs.map(o => <option key={o.id} value={o.id} className="bg-black">{o.name}</option>)}
+                      </select>
+                      {payer && <span className="text-xs text-white/45">Generations and credit packs use this organization’s pool.</span>}
+                    </label>
+                  )}
                   <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4 text-sm">
                     <Stat label="From your plan" value={balance.monthly} />
                     <Stat label="Bonus" value={balance.bonus} />

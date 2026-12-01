@@ -26,12 +26,19 @@ export interface GenBody {
   aspect?: '1:1' | '16:9' | '9:16' | '4:3' | '3:4'; text?: string; imageUrl?: string;
 }
 
+/**
+ * Whose credits the panel spends: undefined = your own; an org id = that org's shared plan credits (org/Business
+ * plan). The server checks the caller works for the org (routes/genCloud.ts accountFor, header x-plajah-org).
+ */
+let creditsOrg: string | undefined;
+export const setCreditsOrg = (orgId?: string) => { creditsOrg = orgId || undefined; };
+
 async function call<T>(method: string, path: string, body?: object): Promise<Res<T>> {
   try {
     const token = await auth.currentUser?.getIdToken().catch(() => null);
     if (!token) return { ok: false, error: 'Sign in to generate.', httpStatus: 401 };
     const res = await fetch(`${base()}${path}`, {
-      method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(creditsOrg ? { 'x-plajah-org': creditsOrg } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
     const json: any = await res.json().catch(() => ({}));

@@ -1,6 +1,10 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "noEmit": true, "skipLibCheck": true, "incremental": false },
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "incremental": false
+  },
   "include": [
     "services/payments/planGrants.ts",
     "services/payments/planStoreCopy.ts",
@@ -11,6 +15,11 @@
     "services/drive/transfersService.ts",
     "components/store/PlajahPlansStore.tsx",
     "components/StoreHubView.tsx",
-    "tests/planStore.test.ts"
+    "tests/planStore.test.ts",
+    "components/genCloud/GenCloudStudio.tsx",
+    "services/genCloud/client.ts",
+    "services/drive/allocation.ts",
+    "services/themeContrast.ts",
+    "services/firebaseAdminRest.ts"
   ]
 }

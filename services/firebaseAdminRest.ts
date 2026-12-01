@@ -263,6 +263,15 @@ export async function fsSet(path: string, data: Record<string, unknown>): Promis
   } catch { return false; }
 }
 
+/** A document plus its updateTime, for compare-and-set writes with fsCommit({ updateTime }). null if missing. */
+export async function fsGetVersioned(path: string): Promise<{ data: Record<string, any>; updateTime: string } | null> {
+  const res = await fetch(`${baseFor(path)}/${path}`, { headers: await authHeaders() });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`GET ${path} failed: HTTP ${res.status}`);
+  const d = await res.json() as any;
+  return { data: d.fields ? fromFields(d.fields) : {}, updateTime: String(d.updateTime || '') };
+}
+
 /** Patch specific fields only (updateMask), leaving others intact. */
 export async function fsPatch(path: string, data: Record<string, unknown>): Promise<boolean> {
   try {
@@ -355,7 +364,9 @@ export async function fsBatchWrite(docs: { path: string; data: Record<string, un
 
 /** One write in an atomic fsCommit. `mustNotExist` makes the whole commit fail if the doc is already there
  *  (how two racing requests can't both create the same thing); `mask` patches only those fields. */
-export interface CommitWrite { path: string; data: Record<string, unknown>; mustNotExist?: boolean; mask?: string[] }
+export interface CommitWrite { path: string; data: Record<string, unknown>; mustNotExist?: boolean; mask?: string[];
+  /** Optimistic concurrency: fail (conflict) unless the doc is still at this updateTime (from fsGetVersioned). */
+  updateTime?: string }
 
 /** All-or-nothing multi-document write (one database). `conflict` = a mustNotExist doc already existed. */
 export async function fsCommit(writes: CommitWrite[]): Promise<{ ok: boolean; conflict: boolean; status: number }> {
@@ -370,7 +381,7 @@ export async function fsCommit(writes: CommitWrite[]): Promise<{ ok: boolean; co
         writes: writes.map(w => ({
           update: { name: `${root}/${w.path}`, fields: toFields(w.data) },
           ...(w.mask ? { updateMask: { fieldPaths: w.mask } } : {}),
-          ...(w.mustNotExist ? { currentDocument: { exists: false } } : {}),
+          ...(w.mustNotExist ? { currentDocument: { exists: false } } : w.updateTime ? { currentDocument: { updateTime: w.updateTime } } : {}),
         })),
       }),
     });
