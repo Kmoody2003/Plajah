@@ -81,7 +81,11 @@ export function createPlanStoreRouter(deps: PlanStoreDeps): Router {
       for (const l of plan.lines) {
         const p = catalogPrice(l.sku, l.interval);
         const found = p ? await deps.priceId(p.lookupKey).catch(() => null) : null;
-        if (!found) return res.status(503).json({ error: `${catalogItem(l.sku)?.name || 'This plan'} isn’t on sale yet. Try again soon.` });
+        // Never charge a price other than the one the store shows (a stale or hand-made Stripe price under this key).
+        if (!found || found.unitAmount !== p!.unitAmountCents) {
+          if (found) console.error('[planStore] ALERT price mismatch', p!.lookupKey, found.unitAmount, p!.unitAmountCents);
+          return res.status(503).json({ error: `${catalogItem(l.sku)?.name || 'This plan'} isn’t on sale yet. Try again soon.` });
+        }
         lineItems.push({ price: found.id, quantity: l.quantity });
       }
 
