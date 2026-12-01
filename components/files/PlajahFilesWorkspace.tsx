@@ -1070,7 +1070,7 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
       <header className="h-12 px-3 sm:px-4 border-b border-white/10 bg-[#0b0d14] flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           {onBack && (
-            <button onClick={onBack} className="p-1.5 rounded-lg hover:bg-white/10 text-white/70 hover:text-white cursor-pointer" title="Back">
+            <button onClick={onBack} data-guest-ok className="p-1.5 rounded-lg hover:bg-white/10 text-white/70 hover:text-white cursor-pointer" title="Back">
               <ArrowLeft size={16} />
             </button>
           )}
