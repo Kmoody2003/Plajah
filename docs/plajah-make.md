@@ -74,6 +74,7 @@ request text/voice ─▶ planner ─▶ MakePlan ─▶ router (mode, local cap
 | voice | — (none on device yet) | voice / voice-studio |
 | music (pads, beds, loops) | Chora's own generators | — (no cloud engine; This PC only) |
 | place (put result in the room) | room's `onUse` | — |
+| part (code-built game part: weapon, cosmetic, prop) | always here, any device, free: `playkit/parts` via `withParts` (see `docs/plajah-parts.md`) | — (never cloud; nothing to charge) |
 
 ## 4. Room contracts
 

@@ -4,8 +4,11 @@
 
 import { ENGINES, getEngine } from '../genCloud/catalog';
 import type { Aspect, MakeContext, MakePlan, MakeStep, StepKind } from './types';
+import { parsePartRequest, partCatalogLine, partStep, seedFor, wantsPart } from './parts';
+import { normalizeParams } from '../../playkit/parts/build';
+import { getFamily } from '../../playkit/parts/registry';
 
-const KINDS: StepKind[] = ['image', 'edit', 'video', 'voice', 'music', 'place'];
+const KINDS: StepKind[] = ['image', 'edit', 'video', 'voice', 'music', 'place', 'part'];
 const ROOMS_THAT_PLACE = new Set(['fabula', 'chora', 'tela']);
 const NUM_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, a: 1, an: 1, single: 1, couple: 2, few: 3 };
 
@@ -60,6 +63,15 @@ const quoted = (text: string) => text.match(/["“](.+?)["”]/)?.[1];
 export function ruleParse(text: string, ctx: MakeContext): MakePlan {
   const raw = text.trim();
   const t = raw.toLowerCase();
+  // a game part ("rune-etched bone dagger, 40 cm") is written as code, not generated as a picture
+  if (wantsPart(raw, ctx.source)) {
+    const req = parsePartRequest(raw)!;
+    const notes = req.notes.length ? ` ${req.notes.join(' ')}` : '';
+    return {
+      title: req.label, steps: [partStep('s1', req)], plannedBy: 'rules',
+      reply: `I'll build the ${req.label.toLowerCase()} from code on this device: free, checked for holes, budget and sockets, then saved as a GLB.${notes}`,
+    };
+  }
   const aspect = aspectFrom(t, ctx);
   const steps: MakeStep[] = [];
   let n = 0;
@@ -134,6 +146,7 @@ export function plannerPrompt(text: string, ctx: MakeContext): { system: string;
     'You plan creative generation for Plajah. Reply with JSON only:',
     '{"title": string (≤6 words), "reply": string (one friendly sentence), "steps": [{"id":"s1","kind":"image|edit|video|voice|music|place","label": string (≤10 words),"prompt": string,"engine"?: string,"count"?: 1-4,"seconds"?: number,"resolution"?: "720p|1080p|4k","aspect"?: "1:1|16:9|9:16|4:3|3:4|4:5","move"?: "push_in|pull_out|pan_left|pan_right|orbit|static","fromStep"?: string}]}',
     `Engines: ${engines}. Music has no engine (made on the user's PC).`,
+    `Game parts (3D props, weapons, cosmetics) use kind "part" with "part": {"family","params"} and no engine. Families: ${partCatalogLine()}.`,
     'Prefer few steps. For a video, first make 4 stills to pick a frame, then animate the pick (fromStep), unless the user says otherwise.',
     'If the room can place results (fabula, chora, tela), end with a "place" step whose fromStep is the last step.',
     'Never invent prices. Never name model providers.',
@@ -155,6 +168,15 @@ export function parsePlanJson(reply: string, ctx: MakeContext): MakePlan | null 
     if (!s || !KINDS.includes(s.kind)) return null;
     const id = typeof s.id === 'string' && /^[\w-]{1,12}$/.test(s.id) && !seen.has(s.id) ? s.id : `s${i + 1}`;
     const step: MakeStep = { id, kind: s.kind, label: String(s.label || s.kind).slice(0, 80), prompt: String(s.prompt || '').slice(0, 2000) };
+    if (s.kind === 'part') {
+      const fam = getFamily(String(s.part?.family ?? ''));
+      if (!fam) return null;
+      const seed = Number.isFinite(Number(s.part?.seed)) ? Math.floor(Number(s.part.seed)) >>> 0 : seedFor(`${fam.id} ${step.label}`);
+      step.part = { family: fam.id, params: normalizeParams(fam, s.part?.params && typeof s.part.params === 'object' ? s.part.params : {}), seed };
+      seen.add(id);
+      steps.push(step);
+      continue;
+    }
     const engineKind = s.kind === 'edit' ? 'image' : s.kind;
     if (s.kind === 'edit') step.engine = 'edit-image';
     else if (s.kind !== 'music' && s.kind !== 'place') {
@@ -244,6 +266,18 @@ export function revisePlan(plan: MakePlan, text: string): Revision {
     const n = /^\d$/.test(cnt[1]) ? Number(cnt[1]) : NUM_WORDS[cnt[1]];
     const s = steps.find(x => x.kind === 'image' || x.kind === 'music');
     if (s && n >= 1 && n <= 4) { s.count = n; s.label = s.label.replace(/^\d+/, String(n)); understood = true; notes.push(`${n} options`); }
+  }
+  for (const s of steps) if (s.kind === 'part' && s.part) {
+    if (has(t, /\b((another|different|new) (one|take|version|variant)|reroll|re-roll)\b/)) { s.part = { ...s.part, seed: (s.part.seed + 1) >>> 0 }; understood = true; notes.push('New take'); }
+    const size = t.match(/(\d+(?:\.\d+)?)\s*(cm|mm|m)\b/);
+    const fam = getFamily(s.part.family);
+    if (size && fam) {
+      const key = ({ bow: 'span', pauldron: 'size', clasp: 'size', chest: 'width', lantern: 'height' } as Record<string, string>)[fam.id] ?? 'length';
+      const m = Number(size[1]) / (size[2] === 'cm' ? 100 : size[2] === 'mm' ? 1000 : 1);
+      s.part = { ...s.part, params: normalizeParams(fam, { ...s.part.params, [key]: m }) };
+      s.label = `Build ${(fam.name?.(s.part.params) ?? fam.label).toLowerCase()} from code · checked + GLB`;
+      understood = true; notes.push(`${Math.round(m * 100)} cm`);
+    }
   }
   if (has(t, /\b(on (my|this) (pc|computer|machine)|locally|local only|free only)\b/)) { mode = 'local'; understood = true; notes.push('This PC'); }
   else if (has(t, /\b(use (the )?cloud|in the cloud|best quality)\b/)) { mode = 'cloud'; understood = true; notes.push('Cloud'); }

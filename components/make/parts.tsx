@@ -114,6 +114,21 @@ export function OutputTile({ o, selected, onSelect, label, aspect }: { o: MakeOu
       </div>
     );
   }
+  if (o.part) {
+    // a code-built game part: what it is, what it costs, whether it passed, and the file
+    const passed = o.part.checks.filter(c => c.ok).length;
+    return (
+      <div role="group" aria-label={label} className={`rounded-xl bg-white/[0.04] p-3 flex flex-col gap-1.5 text-xs ${selected ? 'outline outline-2 outline-offset-2 outline-[#C4B5FD]' : ''}`}>
+        <div className="flex items-center justify-between text-white/90"><span className="font-medium">{o.part.name}</span><span className="text-white/60">This PC · free</span></div>
+        <div className="text-white/70">{o.part.triangles.join(' / ')} triangles · {passed}/{o.part.checks.length} checks passed</div>
+        <ul className="text-white/60 leading-5">{o.part.checks.map(c => <li key={c.label}>{c.ok ? '✓' : '✗'} {c.label}</li>)}</ul>
+        <div className="flex gap-2 pt-1">
+          <a href={o.url} download={`${o.part.id}.glb`} className="h-9 px-3 inline-flex items-center rounded-lg border border-white/[0.14] hover:bg-white/[0.06]">Download GLB</a>
+          {onSelect && <button type="button" aria-pressed={selected} onClick={onSelect} className="h-9 px-3 rounded-lg border border-white/[0.14] hover:bg-white/[0.06]">{selected ? 'Picked' : 'Pick this one'}</button>}
+        </div>
+      </div>
+    );
+  }
   const media = o.mime.startsWith('video') ? <video src={o.url} muted loop autoPlay playsInline className="w-full h-full object-cover" />
     : <img src={o.url} alt={label} className="w-full h-full object-cover" />;
   return (

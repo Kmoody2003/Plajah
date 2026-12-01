@@ -2,9 +2,12 @@
 // A request becomes a plan of steps; each step runs on this PC or in Plajah Cloud; nothing in the cloud
 // runs without the user's "Run it".
 
-export type MakeSource = 'photos' | 'fabula' | 'chora' | 'tela' | 'aria' | 'app';
+export type MakeSource = 'photos' | 'fabula' | 'chora' | 'tela' | 'aria' | 'app' | 'studio';
 export type RunMode = 'auto' | 'local' | 'cloud';
-export type StepKind = 'image' | 'edit' | 'video' | 'voice' | 'music' | 'place';
+export type StepKind = 'image' | 'edit' | 'video' | 'voice' | 'music' | 'place' | 'part';
+
+/** A code-built game part (playkit/parts): family + params + seed. Built on the device, free. */
+export interface PartRecipeRef { family: string; params: Record<string, number | string | boolean>; seed: number }
 export type Aspect = '1:1' | '16:9' | '9:16' | '4:3' | '3:4' | '4:5';
 export type Where = 'local' | 'cloud' | 'room';
 
@@ -41,6 +44,8 @@ export interface MakeStep {
   move?: 'push_in' | 'pull_out' | 'pan_left' | 'pan_right' | 'orbit' | 'static';
   /** Use the picked output of this earlier step as the input (first frame / source image). */
   fromStep?: string;
+  /** kind 'part': the recipe to build. */
+  part?: PartRecipeRef;
   /** Filled by the router. */
   where?: Where;
   credits?: number;
@@ -65,7 +70,11 @@ export interface PricedPlan extends MakePlan {
   blocked: boolean;
 }
 
-export interface MakeOutput { url: string; mime: string; stepId: string; where: Where; width?: number; height?: number; seconds?: number }
+export interface MakeOutput {
+  url: string; mime: string; stepId: string; where: Where; width?: number; height?: number; seconds?: number;
+  /** kind 'part': what was built (the recipe rebuilds it anywhere; the hash proves it's the same). */
+  part?: { id: string; name: string; hash: string; recipe: PartRecipeRef; triangles: number[]; checks: { label: string; ok: boolean; detail: string }[] };
+}
 
 export type StepStatus = 'waiting' | 'running' | 'done' | 'failed' | 'skipped';
 

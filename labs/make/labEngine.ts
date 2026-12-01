@@ -1,5 +1,6 @@
 // Lab engine: real cloud executor (real /api/gen-cloud router, fake providers) + in-browser "This PC" fakes.
 // Music is a real synthesized pad in the room's key so the Chora drop can be heard.
+import { withParts } from '../../services/make/parts';
 import { genCloud, failed } from '../../services/genCloud/client';
 import { cloudExecutor } from '../../services/make/executors';
 import type { MakeHistory } from '../../services/make/history';
@@ -91,7 +92,7 @@ export function labEngine(caps: LocalCaps, history: MakeHistory): MakeEngine {
     caps: async () => caps,
     planner: async () => undefined,
     executors: {
-      local: labLocal, cloud: cloudExecutor,
+      local: withParts(labLocal), cloud: cloudExecutor,
       // Lab stand-in for uploadForCloud: a storage-shaped URL the real router accepts (fake providers never fetch it).
       upload: async () => `https://firebasestorage.googleapis.com/v0/b/lab/o/make%2F${Date.now()}.png?alt=media`,
     },

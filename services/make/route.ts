@@ -12,7 +12,7 @@ const KIND_WORD: Record<string, string> = { image: 'images', edit: 'image edits'
 /** Rough wall-clock estimates (seconds). Local numbers are for a mid-range RTX laptop. */
 export function estimate(step: MakeStep, where: Where): number {
   const n = step.count ?? 1;
-  if (where === 'room') return 1;
+  if (where === 'room' || step.kind === 'part') return 1;
   if (where === 'local') return step.kind === 'image' ? 10 * n : step.kind === 'edit' ? 15 : step.kind === 'video' ? 150 : step.kind === 'music' ? 6 * n : 10;
   return step.kind === 'image' || step.kind === 'edit' ? 6 + 2 * n : step.kind === 'video' ? 20 + 8 * (step.seconds ?? 6) : 5;
 }
@@ -38,6 +38,8 @@ export function priceStep(step: MakeStep): { credits: number } | { error: string
 
 function placeFor(step: MakeStep, mode: RunMode, caps: LocalCaps): { where?: Where; blocked?: string } {
   if (step.kind === 'place') return { where: 'room' };
+  // parts are code: they build in any browser or the desktop app, free, so they always run here
+  if (step.kind === 'part') return step.part ? { where: 'local' } : { blocked: 'This part step has no recipe.' };
   const local = caps[step.kind as keyof LocalCaps] === true;
   const cloud = !!step.engine;
   if (step.kind === 'music') {
