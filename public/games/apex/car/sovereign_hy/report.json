@@ -43,6 +43,32 @@
  },
  "ktx2": {
   "base_2048.ktx2": "ok",
-  "base_1024.ktx2": "ok"
+  "base_1024.ktx2": "ok",
+  "paint_2048.ktx2": "ok",
+  "paint_1024.ktx2": "ok"
+ },
+ "paintSplit": {
+  "paintTexels": 0.444,
+  "lod0": {
+   "paint": 0.476,
+   "doorL": 7516,
+   "doorR": 8275,
+   "hood": 7781,
+   "trunk": 5634
+  },
+  "lod1": {
+   "paint": 0.453,
+   "doorL": 1611,
+   "doorR": 1900,
+   "hood": 1940,
+   "trunk": 1572
+  },
+  "lod2": {
+   "paint": 0.399,
+   "doorL": 415,
+   "doorR": 497,
+   "hood": 504,
+   "trunk": 394
+  }
  }
 }

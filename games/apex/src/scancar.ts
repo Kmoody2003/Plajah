@@ -3,6 +3,7 @@
 // The generated mesh is only the shell. Paint is one solid clearcoat colour, wheels / brakes / suspension / engine / exhaust / lamps /
 // trim are built from the spec, and the doors, hood and trunk are real separate panels that open.
 import * as THREE from 'three';
+import { attachCarKit } from './carKit';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { wheel, type CarRig, type WheelStyle } from './car';
 import { batchStatic, mergeByMaterial } from './carBatch';
@@ -13,6 +14,7 @@ import { createApexCarPaintTslMaterial } from './tsl/carPaintTsl';
 import { sanitizeObjectForWebGPU } from './tsl/apexMaterialsTsl';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
 import { loadKtxOrPlain } from './ktx2';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import sovSpec from '../car/sovereign/spec.json';
 import corsairSpec from '../car/corsair/spec.json';
 import vanguardSpec from '../car/vanguard/spec.json';
@@ -20,7 +22,8 @@ import vanguardSpec from '../car/vanguard/spec.json';
 export interface ScanSpec {
   id: string; glb: string; paint: string; accent?: string; body?: 'modelled'; cuts?: boolean; traffic?: boolean;
   /** a textured, game-ready shell (car/game_ready.py): its own PBR maps, LODs by distance, real wheels. ?scanshell=1 forces the old repainted shell */
-  textured?: { dir: string; lods: [number, string][]; maxAnisotropy?: number; /** generated maps run too smooth (paint ~0.11): the roughness map is multiplied by this */ roughnessScale?: number };
+  textured?: { dir: string; lods: [number, string][]; maxAnisotropy?: number; /** generated maps run too smooth (paint ~0.11): the roughness map is multiplied by this */ roughnessScale?: number;
+    /** opening panels on the textured shell: hinge and swing (game_ready.py also reads the regions that cut them out) */ panels?: Record<string, { hinge: number[]; axis: number[]; open: number }> };
   /** the wheels measured on the old repainted shell, used when ?scanshell=1 forces it */
   wheelsScan?: ScanSpec['wheels'];
   wheels: { frontZ: number; rearZ: number; frontX: number; rearX: number; scale: number; discardR: number; centreY: number; tyreR: number; rimR: number; style?: WheelStyle };
@@ -1464,16 +1467,30 @@ export async function loadScanCar(spec: ScanSpec): Promise<CarRig> {
 /**
  * The textured shell (car pipeline "game-ready step"): the generated body keeps its own base colour, normal and
  * metal/roughness maps, so the grille, lamps, vents and glass are the design's, not shader boxes. The baked wheels were
- * cut out offline, real wheels go in their place. One shared MeshStandardMaterial and no onBeforeCompile: the same on
- * WebGL and WebGPU. Lean tiers skip the 150k LOD and use the 1024 maps. No paint changer or opening panels yet.
+ * cut out offline, real wheels go in their place. game_ready.py splits every LOD into 'paint' and 'trim' primitives, per
+ * opening panel too ('doorL_paint', 'hood_trim', ...): paint gets a clearcoat material the player recolours (its map is
+ * the light and shade in grey, 0.5 = design paint), trim keeps the base map. Plain MeshStandard/Physical materials, no
+ * onBeforeCompile: the same on WebGL and WebGPU. Lean driving tiers skip the 150k LOD, use the 1024 maps and fold the
+ * panels into the body (no hinges, fewer draws).
  */
+type TexturedPanel = { hinge: number[]; axis: number[]; open: number };
 async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   const T = spec.textured!;
   const W = spec.wheels;
   const lean = typeof window !== 'undefined' && (window as unknown as { perfTier?: string }).perfTier !== 'high' && !/showroom|garage|car\.html/i.test(location.pathname);
   const texSize = lean ? 1024 : 2048;
-  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: T.roughnessScale ?? 1, metalness: 1, envMapIntensity: 1.0 });
-  mat.name = `${spec.id}-textured`;
+  const panelSpecs = (lean ? {} : (T.panels ?? {})) as Record<string, TexturedPanel>;
+  const pnames = Object.keys(panelSpecs);
+  const side = pnames.length ? THREE.DoubleSide : THREE.FrontSide;             // an open panel shows the shell's inside
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: T.roughnessScale ?? 1, metalness: 1, envMapIntensity: 1.0, side });
+  trimMat.name = `${spec.id}-trim`;
+  // paint: a clearcoat over a part-metallic base, like the scan cars' shader paint (generated maps make it a mirror metal,
+  // which washed out white at grazing angles). Clearcoat stays light: at 1 its grazing sky reflection whitewashed the
+  // rear haunches in the driving scene (0 there gave solid paint)
+  const paintMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.34, metalness: 0.36, clearcoat: 0.3, clearcoatRoughness: 0.1, envMapIntensity: 1.0, side });
+  paintMat.name = `${spec.id}-paint`;
+  const setPaintColor = (hex: number): void => { paintMat.color.setHex(hex).multiplyScalar(2); };
+  setPaintColor(Number(spec.paint));
   // glTF UVs put v = 0 at the top of the image. KTX2 textures cannot be flipped on upload, so every map keeps
   // flipY off and the flip happens in the texture transform instead: identical for KTX2 and JPG, WebGL and WebGPU.
   const prep = (t: THREE.Texture, color: boolean): THREE.Texture => {
@@ -1481,25 +1498,52 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     t.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = T.maxAnisotropy ?? 8; t.needsUpdate = true; return t;
   };
   const load = (name: string, color: boolean): Promise<THREE.Texture> => new Promise((res) => loadKtxOrPlain(`${T.dir}${name}_${texSize}.jpg`, (t) => res(prep(t, color))));
-  const lods = new THREE.LOD();
-  lods.name = `${spec.id}-body`;
   const loader = new GLTFLoader();
   const levels = lean ? T.lods.filter((_, i) => i > 0 || T.lods.length === 1) : T.lods;
-  const [geoms, map, nrm, mr] = await Promise.all([
+  // per LOD file: geometry by primitive name, in the car frame
+  const [files, map, nrm, mr, pmap] = await Promise.all([
     Promise.all(levels.map(async ([dist, file]) => {
-      const g = await loader.loadAsync(`${T.dir}${file}.glb`);
-      let geo: THREE.BufferGeometry | null = null;
-      g.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !geo) { m.updateWorldMatrix(true, false); geo = m.geometry.clone().applyMatrix4(m.matrixWorld); } });
-      return [dist, geo!] as [number, THREE.BufferGeometry];
+      const gl = await loader.loadAsync(`${T.dir}${file}.glb`);
+      const parts: Record<string, THREE.BufferGeometry> = {};
+      gl.scene.updateMatrixWorld(true);
+      gl.scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const key = (m.name || m.parent?.name || 'trim').replace(/\.\d+$/, '');
+        parts[parts[key] ? `${key}#${m.id}` : key] = m.geometry.clone().applyMatrix4(m.matrixWorld);
+      });
+      return [dist, parts] as [number, Record<string, THREE.BufferGeometry>];
     })),
-    load('base', true), load('nrm', false), load('mr', false),
+    load('base', true), load('nrm', false), load('mr', false), load('paint', true),
   ]);
-  mat.map = map; mat.normalMap = nrm; mat.roughnessMap = mr; mat.metalnessMap = mr;   // glTF packing: G = roughness, B = metalness
-  mat.needsUpdate = true;
-  for (const [dist, geo] of geoms) {
-    const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true;
-    lods.addLevel(m, lean ? Math.max(0, dist - (levels === T.lods ? 0 : levels[0][0])) : dist);
-  }
+  trimMat.map = map; trimMat.normalMap = nrm; trimMat.roughnessMap = mr; trimMat.metalnessMap = mr;   // glTF packing: G = roughness, B = metalness
+  paintMat.map = pmap; paintMat.normalMap = nrm;
+  trimMat.needsUpdate = paintMat.needsUpdate = true;
+  // which part a primitive belongs to: 'paint' / 'trim' are the body, '<panel>_paint' a panel (folded into the body when it has no hinge)
+  const partOf = (key: string): { part: string; paint: boolean } => {
+    const k = key.split('#')[0];
+    const i = k.lastIndexOf('_');
+    const part = i > 0 ? k.slice(0, i) : 'body', kind = i > 0 ? k.slice(i + 1) : k;
+    return { part: pnames.includes(part) ? part : 'body', paint: kind === 'paint' };
+  };
+  const lodFor = (part: string, hinge: THREE.Vector3): THREE.LOD => {
+    const lod = new THREE.LOD();
+    lod.name = `${spec.id}-${part}`;
+    for (const [dist, parts] of files) {
+      const lvl = new THREE.Group();
+      for (const paint of [true, false]) {
+        const geos = Object.entries(parts).filter(([k]) => { const p = partOf(k); return p.part === part && p.paint === paint; }).map(([, gg]) => gg);
+        if (!geos.length) continue;
+        const geo = geos.length === 1 ? geos[0] : mergeGeometries(geos);
+        if (!geo) continue;
+        if (hinge.lengthSq()) geo.translate(-hinge.x, -hinge.y, -hinge.z);
+        const m = new THREE.Mesh(geo, paint ? paintMat : trimMat); m.castShadow = true; m.receiveShadow = true;
+        lvl.add(m);
+      }
+      lod.addLevel(lvl, lean ? Math.max(0, dist - levels[0][0]) : dist);
+    }
+    return lod;
+  };
   const g = new THREE.Group();
   g.name = `scan-${spec.id}`;
   const origin = new THREE.Vector3(0, 0, 0);                                       // game_ready.py writes the car frame: centred, wheels on y = 0
@@ -1517,15 +1561,68 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     g.add(w.root);
     WH.push({ root: w.root, baseY, spin: w.spin, steer: w.steer, discMat: w.discMat, front, left });
   }
+  // what an open panel shows: cabin and driver behind the doors, the engine under the hood, the boot under the lid.
+  // Hidden while their panel is shut (nothing of them shows through the opaque generated glass).
+  const inside: { grp: THREE.Object3D; panels: string[] }[] = [];
+  if (pnames.length) {
+    const accent = Number(spec.accent ?? spec.paint);
+    const cab = new THREE.Group();
+    const cg = buildCabin(accent, spec.cabin, spec.trunk !== false);
+    cg.scale.x = 0.9;
+    cab.add(cg, buildDriver(accent, spec.cabin));
+    g.add(cab);
+    inside.push({ grp: cab, panels: pnames.filter((n) => n.startsWith('door')) });
+    if (spec.engine && panelSpecs.hood) { const e = buildDetailedEngine(spec.engine); g.add(e); inside.push({ grp: e, panels: ['hood'] }); }
+    if (panelSpecs.trunk) { const tb = buildTrunk(-2.22, 0.6, 1.0); g.add(tb); inside.push({ grp: tb, panels: ['trunk'] }); }
+  }
   if (!location.search.includes('nobatch')) {
-    const st = batchStatic(g, [...WH.flatMap((w) => [w.root, w.spin, w.steer]), lightPools.group]);
+    const st = batchStatic(g, [...WH.flatMap((w) => [w.root, w.spin, w.steer]), lightPools.group, ...inside.map((i) => i.grp)]);
     (window as unknown as { carBatch: unknown }).carBatch = st;
   }
-  g.add(lods);                                                                     // after batching: merging would fold the LOD levels into one mesh
+  g.add(lodFor('body', new THREE.Vector3()));                                      // after batching: merging would fold the LOD levels into one mesh
+  const pivots: Record<string, { pivot: THREE.Group; axis: THREE.Vector3; angle: number; t: number; target: number }> = {};
+  for (const name of pnames) {
+    const ps = panelSpecs[name];
+    const hinge = new THREE.Vector3(ps.hinge[0], ps.hinge[1], ps.hinge[2]);
+    const pivot = new THREE.Group();
+    pivot.name = `pivot-${name}`;
+    pivot.position.copy(hinge);
+    pivot.add(lodFor(name, hinge));
+    g.add(pivot);
+    pivots[name] = { pivot, axis: new THREE.Vector3(ps.axis[0], ps.axis[1], ps.axis[2]).normalize(), angle: ps.open, t: 0, target: 0 };
+  }
+  // moving-parts kit (carKit.ts): suspension that follows the wheels, dents on the shell itself, the cockpit for the Dash / Driver views
+  g.updateMatrixWorld(true);
+  const bodyMeshes: THREE.Mesh[] = [];
+  g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.parent?.parent instanceof THREE.LOD) bodyMeshes.push(m); });
+  const kitSpec = (spec as unknown as { kit?: { cockpit?: false | Record<string, number> } }).kit;
+  const kit = attachCarKit(g, { wheels: W, bodyMeshes, accent: Number(spec.accent ?? spec.paint), belt: (T.panels as Record<string, { beltY?: number }> | undefined)?.doorL?.beltY, cockpit: kitSpec?.cockpit });
+  g.userData.kit = kit;
+  for (const i of inside) i.grp.visible = false;
   if (getRegionTslContext()) sanitizeObjectForWebGPU(g);
   let ang = 0, rotorHeat = 0;
   return {
     group: g,
+    paint: {
+      set: (o) => {
+        if (o.color !== undefined) setPaintColor(o.color);
+        if (o.flake !== undefined) paintMat.metalness = 0.12 + Math.max(0, Math.min(1, o.flake)) * 0.8;
+        if (o.finish !== undefined) {
+          // 0 gloss, 1 satin, 2 matte, 3 chrome
+          const f = [[0.34, 0.3, 0.1], [0.5, 0.15, 0.35], [0.78, 0, 0.6], [0.06, 0, 0.05]][Math.max(0, Math.min(3, Math.round(o.finish)))];
+          paintMat.roughness = f[0]; paintMat.clearcoat = f[1]; paintMat.clearcoatRoughness = f[2];
+          if (o.finish === 3) paintMat.metalness = 1;
+        }
+        if (o.pearl !== undefined && (o.pearlAmount ?? 0) > 0) {                // a pearl shift reads as a sheen of the second colour
+          paintMat.sheen = Math.min(1, o.pearlAmount ?? 0); paintMat.sheenColor.setHex(o.pearl); paintMat.sheenRoughness = 0.4;
+        } else if (o.pearlAmount === 0) paintMat.sheen = 0;
+      },
+    },
+    panels: {
+      names: pnames,
+      toggle: (k) => { const p = pivots[k]; if (p) p.target = p.target > 0.5 ? 0 : 1; },
+      set: (k, t) => { const p = pivots[k]; if (p) p.target = t; },
+    },
     update(speed: number, steer: number, dt: number, lights?: boolean, brake = 0, wetNight = 0, wheelComp?: readonly [number, number, number, number]) {
       ang += (speed / (W.tyreR || 0.355)) * dt;
       const heatTarget = brake > 0.15 && Math.abs(speed) > 8 ? Math.min(1, brake * Math.min(1, Math.abs(speed) / 42)) : 0;
@@ -1544,6 +1641,13 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
         w.discMat.emissiveIntensity = w.front ? glow : glow * 0.72;
         if (wheelComp) w.root.position.y = w.baseY + Math.max(-0.15, Math.min(0.16, wheelComp[wi] ?? 0));
       }
+      kit.suspension.update(wheelComp, steer);
+      for (const k of pnames) {
+        const p = pivots[k];
+        p.t += (p.target - p.t) * Math.min(1, dt * 5);
+        p.pivot.quaternion.setFromAxisAngle(p.axis, p.angle * p.t);
+      }
+      for (const i of inside) i.grp.visible = i.panels.some((k) => (pivots[k]?.t ?? 0) > 0.01 || (pivots[k]?.target ?? 0) > 0.01);
     },
   };
 }

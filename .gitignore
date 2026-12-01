@@ -192,3 +192,7 @@ public/pkg-dev/
 
 # Terra Law Library: Michigan law source downloads (scripts/terra/ingestMichiganLaw.ts)
 .terra-law-src/
+
+# Apex car pipeline: unsplit LODs kept for game_ready.py --split-only, and fal bake-off downloads (large, regenerable)
+games/apex/car/*/_lods/
+games/apex/car/*/bakeoff/*.glb

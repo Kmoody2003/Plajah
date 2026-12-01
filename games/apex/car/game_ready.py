@@ -10,6 +10,8 @@
    do not show as creases. Geometry-only GLBs (position, normal, uv): the game builds one shared PBR material.
 4. Textures: base colour, normal and metal/roughness at 2048 and 1024 as JPG, plus KTX2 twins
    (UASTC for colour and normals, ETC1S for metal/roughness) when KTX-Software is installed (src/ktx2.ts loads them first).
+5. With --paint: paint match, then each LOD is split into a 'paint' and a 'trim' primitive and paint_<size> (grey light
+   and shade) is written, so the game can recolour the paint (split_paint). --split-only redoes just this on an output folder.
 """
 import io
 import json
@@ -142,8 +144,116 @@ def export_glb(path, v, n, uv, f):
     m.export(path, include_normals=True)
 
 
+def ktx_encode(p, color):
+    """KTX2 twin of a JPG (UASTC for colour/normals, ETC1S for metal/roughness); returns 'ok' or the error"""
+    if not os.path.isfile(KTX):
+        return 'no ktx'
+    k = p.with_suffix('.ktx2')
+    enc = ['--encode', 'basis-lz', '--clevel', '2', '--qlevel', '160'] if p.stem.startswith('mr') else \
+          ['--encode', 'uastc', '--uastc-quality', '2', '--uastc-rdo', '--zstd', '18']
+    cs = ['--assign-oetf', 'srgb', '--assign-primaries', 'bt709'] if color else ['--assign-oetf', 'linear', '--assign-primaries', 'none']
+    r = subprocess.run([KTX, 'create', '--format', 'R8G8B8_SRGB' if color else 'R8G8B8_UNORM', *cs, '--generate-mipmap', *enc, str(p), str(k)],
+                       capture_output=True, text=True)
+    return 'ok' if r.returncode == 0 else r.stderr.strip()[:200]
+
+
+def srgb_to_lin(a):
+    return np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
+
+
+def lin_to_srgb(a):
+    a = np.clip(a, 0, 1)
+    return np.where(a <= 0.0031308, a * 12.92, 1.055 * a ** (1 / 2.4) - 0.055)
+
+
+def panel_of(c, n, panels):
+    """which opening panel each face belongs to ('body' if none), by its centre and normal against spec.json textured.panels"""
+    part = np.array(['body'] * len(c), dtype=object)
+    for name, pr in (panels or {}).items():
+        if 'box' in pr:
+            lo, hi = np.array(pr['box'][0]), np.array(pr['box'][1])
+            sel = np.all((c >= lo) & (c <= hi), 1) & (n[:, 1] >= pr.get('minNy', -1))
+        else:
+            sd, (z0, z1), (y0, y1) = pr['side'], pr['z'], pr['y']
+            sel = (c[:, 0] * sd > pr['minAbsX']) & (c[:, 2] >= z0) & (c[:, 2] <= z1) & (c[:, 1] >= y0) & (c[:, 1] <= y1)
+            (pz0, py0), (pz1, py1) = pr['aPillar']                              # above the belt: side-facing skin and glass ahead of nothing past the A-pillar
+            pillar_z = pz0 + (c[:, 1] - py0) * (pz1 - pz0) / (py1 - py0)
+            upper = c[:, 1] > pr['beltY']
+            sel &= ~upper | ((n[:, 0] * sd > pr['upperMinNx']) & (c[:, 2] < pillar_z))
+        part[sel & (part == 'body')] = name
+    return part
+
+
+def split_paint(out, paint_hex, report, panels=None, keep=None):
+    """5. Paint and trim. The body faces whose texels are paint (by hue/saturation on the matched base map) become their
+    own primitive ('paint'), everything else ('trim': grille, lamps, glass, carbon, badges) keeps the base map. The game
+    gives 'paint' a clearcoat paint material the player can recolour. Its map is paint_<size>: the base map's light and
+    shade as grey, 0.5 = the design paint (the game multiplies by colour x 2). Generated maps bake paint as a mirror
+    metal; as a metal it washed out white at grazing angles (the pale rear haunches), the clearcoat material does not."""
+    a = np.asarray(Image.open(out / 'base_2048.jpg').convert('RGB')).astype(np.float64) / 255.0
+    N = a.shape[0] - 1
+    mx, mn = a.max(2), a.min(2)
+    sat = (mx - mn) / np.maximum(mx, 1e-6)
+    r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
+    hue = (np.degrees(np.arctan2(np.sqrt(3) * (g - b), 2 * r - g - b)) + 360) % 360
+    from scipy import ndimage
+    # paint sits at hue 20-34 (orange copper); red lamps are 0-12, so they stay trim. Shadowed paint drops to sat ~0.25
+    paint = (hue > 14) & (hue < 46) & (sat > 0.25) & (mx > 0.10)
+    paint = ndimage.binary_closing(ndimage.binary_opening(paint, iterations=1), iterations=2)
+    target = srgb_to_lin(np.array([(paint_hex >> 16) & 255, (paint_hex >> 8) & 255, paint_hex & 255]) / 255.0)
+    lw = np.array([0.2126, 0.7152, 0.0722])
+    shade = (srgb_to_lin(a) @ lw) / max(float(target @ lw), 1e-6)
+    shade = np.clip(shade, 0, 4) ** 0.85                                       # a little of the baked light flattened out
+    grey = (lin_to_srgb(shade / 2) * 255 + 0.5).astype(np.uint8)
+    im = Image.fromarray(np.repeat(grey[:, :, None], 3, 2))
+    for size in (2048, 1024):
+        p = out / f'paint_{size}.jpg'
+        im.resize((size, size), Image.LANCZOS).save(p, quality=92)
+        report.setdefault('ktx2', {})[p.with_suffix('.ktx2').name] = ktx_encode(p, True)
+    rep = {'paintTexels': round(float(paint.mean()), 3)}
+    for lp in sorted(out.glob('lod?.glb')):
+        keep.mkdir(exist_ok=True)
+        src = keep / lp.name                                                    # the unsplit LOD, kept out of public/ so this step can be redone
+        if not src.exists():
+            import shutil
+            shutil.copy(lp, src)
+        m = trimesh.load(src, force='mesh', process=False)
+        v, f, uv = np.asarray(m.vertices), np.asarray(m.faces), np.asarray(m.visual.uv)
+        n = np.asarray(m.vertex_normals)
+        tri = uv[f]
+        cen = tri.mean(1, keepdims=True)
+        samples = np.concatenate([tri * 0.8 + cen * 0.2, cen], 1)                # three corners pulled in, plus the centre
+        hit = paint[np.clip((samples[:, :, 1] * N).round().astype(int), 0, N), np.clip((samples[:, :, 0] * N).round().astype(int), 0, N)]
+        is_paint = hit.sum(1) >= 3
+        fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+        fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-12)
+        part = panel_of(v[f].mean(1), fn, panels)
+        sc = trimesh.Scene()
+        for pn in ['body'] + [k for k in (panels or {})]:
+          for kind, sel0 in (('paint', is_paint), ('trim', ~is_paint)):
+            sel = sel0 & (part == pn)
+            if not sel.any():
+                continue
+            name = kind if pn == 'body' else f'{pn}_{kind}'
+            ff = f[sel]
+            used, inv = np.unique(ff, return_inverse=True)
+            mm = trimesh.Trimesh(vertices=v[used], faces=inv.reshape(-1, 3), vertex_normals=n[used], process=False)
+            mm.visual = trimesh.visual.TextureVisuals(uv=uv[used])
+            sc.add_geometry(mm, node_name=name, geom_name=name)
+        sc.export(lp, include_normals=True)
+        rep[lp.stem] = {'paint': round(float(is_paint.mean()), 3), **{k: int((part == k).sum()) for k in (panels or {})}}
+    report['paintSplit'] = rep
+
+
 def main():
     folder, src, out = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+    if '--split-only' in sys.argv:                                               # redo step 5 on an existing output folder
+        report = json.loads((out / 'report.json').read_text())
+        panels = json.loads((folder / 'spec.json').read_text()).get('textured', {}).get('panels')
+        split_paint(out, int(sys.argv[sys.argv.index('--paint') + 1], 16), report, panels, folder / '_lods')
+        (out / 'report.json').write_text(json.dumps(report, indent=1))
+        print(json.dumps(report.get('paintSplit'), indent=1), report.get('ktx2'))
+        return
     dims = [float(x) for x in (sys.argv[sys.argv.index('--dims') + 1] if '--dims' in sys.argv else '4.78,1.98,1.37').split(',')]
     lods = [int(x) for x in (sys.argv[sys.argv.index('--lods') + 1] if '--lods' in sys.argv else '150000,40000,12000').split(',')]
     out.mkdir(parents=True, exist_ok=True)
@@ -244,16 +354,14 @@ def main():
             if p.exists() and p.with_suffix('.ktx2').exists():
                 continue
             im.resize((size, size), Image.LANCZOS).save(p, quality=92 if name == 'base' else 95)
-            if os.path.isfile(KTX):
-                k = p.with_suffix('.ktx2')
-                enc = ['--encode', 'basis-lz', '--clevel', '2', '--qlevel', '160'] if name == 'mr' else \
-                      ['--encode', 'uastc', '--uastc-quality', '2', '--uastc-rdo', '--zstd', '18']
-                cs = ['--assign-oetf', 'srgb', '--assign-primaries', 'bt709'] if name == 'base' else ['--assign-oetf', 'linear', '--assign-primaries', 'none']
-                r = subprocess.run([KTX, 'create', '--format', 'R8G8B8_SRGB' if name == 'base' else 'R8G8B8_UNORM', *cs, '--generate-mipmap', *enc, str(p), str(k)],
-                                   capture_output=True, text=True)
-                report.setdefault('ktx2', {})[k.name] = 'ok' if r.returncode == 0 else r.stderr.strip()[:200]
+            report.setdefault('ktx2', {})[p.with_suffix('.ktx2').name] = ktx_encode(p, name == 'base')
     import shutil
     shutil.rmtree(tmp, ignore_errors=True)
+    if '--paint' in sys.argv:
+        for f in (folder / '_lods').glob('lod?.glb'):                           # fresh LODs: drop stale unsplit copies
+            f.unlink()
+        panels = json.loads((folder / 'spec.json').read_text()).get('textured', {}).get('panels') if (folder / 'spec.json').exists() else None
+        split_paint(out, int(sys.argv[sys.argv.index('--paint') + 1], 16), report, panels, folder / '_lods')
     (out / 'wheels.json').write_text(json.dumps(wh, indent=1))
     (out / 'report.json').write_text(json.dumps(report, indent=1))
     print(json.dumps(report, indent=1))

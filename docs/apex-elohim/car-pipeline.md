@@ -111,6 +111,21 @@ Lessons from the Sovereign:
 - **De-lit paint comes out dark** (red channel 2.2x under the design paint in linear light): `--paint` gains the paint pixels
   toward the spec colour. **Generated roughness runs too smooth** (paint 0.11): `roughnessScale` 2.2.
 
+### Paint, panels and wheels (same day, step 5 of game_ready.py)
+With `--paint`, every LOD is split into named primitives: `paint` / `trim` for the body and `<panel>_paint` / `<panel>_trim`
+for each opening panel in `spec.json` `textured.panels` (door: side, z and y range, belt and A-pillar line; hood and trunk: a
+box and a minimum upward normal). `paint_{2048,1024}` holds the base map's light and shade in grey (0.5 = design paint).
+`--split-only` redoes just this step from the unsplit LODs kept in `<car>/_lods/` (not in public/, not committed).
+The game gives paint a clearcoat MeshPhysicalMaterial (`paint.set` recolours it, finish and flake change roughness,
+clearcoat and metalness), trim keeps the base/normal/metal-roughness maps. Panels hang on hinge pivots from the spec; the
+cabin and driver, engine and boot are built only while their panel is open. Lean driving tiers fold panels into the body.
+- **Paint is hue 20-34° on this texture, red lamps 0-12°:** the paint band is 14-46°, saturation over 0.25 (shadowed paint).
+  A wider band turned the tail lamps blue with the paint.
+- **Pale rear haunches:** the generated maps make paint a mirror metal, and a full clearcoat reflected the bright sky white
+  at grazing angles in the driving scene. Paint is metalness 0.36 with clearcoat 0.3 (roughness 0.1).
+- **The panel cut follows the region, not a shut line** (the generated texture has none): edges are face-jagged at lod0.
+- Wheels: `wheels.style: "forged-dark"`, the design sheet's gloss-black split ten-spoke with gold calipers.
+
 ## Making the tools learn
 - `car/_training/runs.jsonl`: one JSON line per build or correction, appended by hand or by `car/log_run.py`:
   `{ "car", "step", "date", "predicted": {...}, "measured": {...}, "score": {...}, "note": "what was wrong and the rule it produced" }`.

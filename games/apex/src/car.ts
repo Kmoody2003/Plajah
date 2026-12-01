@@ -84,13 +84,16 @@ function mat(color: number, rough: number, metal: number, extra: Partial<THREE.M
   return new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: metal, ...extra });
 }
 
-export type WheelStyle = 'forged' | 'classic' | 'offroad' | 'street' | 'heavy';
+/** forged-dark: the forged split-Y spokes in gloss black with a dark machined lip (Sovereign design sheet) */
+export type WheelStyle = 'forged' | 'forged-dark' | 'classic' | 'offroad' | 'street' | 'heavy';
 
 export function wheel(front: boolean, left: boolean, style: WheelStyle = 'forged', lean = false): { root: THREE.Group; steer: THREE.Group; spin: THREE.Group; discMat: THREE.MeshPhysicalMaterial } {
   const isOff = style === 'offroad';
   const isHeavy = style === 'heavy';
   const isClassic = style === 'classic';
   const isStreet = style === 'street';
+  const isDark = style === 'forged-dark';
+  const isForged = style === 'forged' || isDark;
   const R = front ? 0.352 : 0.358;
   const W = isOff ? 0.325 : isHeavy ? 0.295 : isStreet ? 0.235 : (front ? 0.285 : 0.315);
   const RIM = isOff ? 0.200 : isClassic ? 0.220 : isStreet ? 0.228 : isHeavy ? 0.224 : 0.255;
@@ -116,7 +119,9 @@ export function wheel(front: boolean, left: boolean, style: WheelStyle = 'forged
         ? mat(0xc8cdd4, 0.20, 0.96)
         : isStreet
           ? mat(0xb2b8c2, 0.24, 0.92)
-          : mat(0x6e6a64, 0.26, 0.94);
+          : isDark
+            ? mat(0x17181b, 0.32, 0.72)
+            : mat(0x6e6a64, 0.26, 0.94);
   const darkMetalMat = mat(isHeavy ? 0x5c626a : 0x202226, 0.44, 0.86, { side: THREE.DoubleSide });
   const barrel = new THREE.Mesh(new THREE.CylinderGeometry(RIM, RIM, W * 0.9, radSeg, 1, true), darkMetalMat);
   barrel.rotation.z = Math.PI / 2;
@@ -132,7 +137,7 @@ export function wheel(front: boolean, left: boolean, style: WheelStyle = 'forged
     me.rotation.x = Math.atan2(z1 - z0, y1 - y0);
     spin.add(me);
   };
-  const lipColor = isOff ? 0x2c2e34 : isClassic ? 0xd8dce2 : isStreet ? 0xbec4ce : 0xb2b6be;
+  const lipColor = isOff ? 0x2c2e34 : isDark ? 0x3a3c41 : isClassic ? 0xd8dce2 : isStreet ? 0xbec4ce : 0xb2b6be;
   const lipMat = mat(lipColor, isOff ? 0.42 : 0.18, 0.96);
   if (isOff) {
     // 6-spoke rugged beadlock off-road rim + 16 machined silver perimeter bolts
@@ -223,7 +228,7 @@ export function wheel(front: boolean, left: boolean, style: WheelStyle = 'forged
   hat.rotation.z = Math.PI / 2;
   hat.position.x = -outer * 0.045;
   spin.add(hat);
-  if (style === 'forged' && !lean) {
+  if (isForged && !lean) {
     const holeM = new THREE.MeshBasicMaterial({ color: 0x0a0a0c });
     for (let ring = 0; ring < 2; ring++) for (let i = 0; i < 24; i++) {
       const a3 = (i / 24) * Math.PI * 2 + ring * 0.13;
@@ -234,8 +239,8 @@ export function wheel(front: boolean, left: boolean, style: WheelStyle = 'forged
       spin.add(hole);
     }
   }
-  const calColor = style === 'forged' ? 0xd49a2b : isOff ? 0xb82424 : isStreet ? 0x626770 : isClassic ? 0x45484f : 0x2c2e32;
-  const calTopColor = style === 'forged' ? 0xb88224 : isOff ? 0x901c1c : 0x3c3f45;
+  const calColor = isForged ? 0xd49a2b : isOff ? 0xb82424 : isStreet ? 0x626770 : isClassic ? 0x45484f : 0x2c2e32;
+  const calTopColor = isForged ? 0xb88224 : isOff ? 0x901c1c : 0x3c3f45;
   const calScale = isStreet || isClassic || isHeavy ? 0.72 : 1.0;
   const calMat = mat(calColor, 0.34, 0.55);
   const cal = new THREE.Mesh(new THREE.BoxGeometry(0.075 * calScale, 0.12 * calScale, 0.25 * calScale), calMat);
