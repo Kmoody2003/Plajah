@@ -31,7 +31,7 @@ import type {
 } from '../types';
 import { Button, Surface, Eyebrow } from './ui';
 import { fetchMyProductions, greenlightScriptToProduction, type Production } from '../services/filmProductionService';
-import { TELA_BRAND } from '../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -1492,7 +1492,7 @@ export default function ScriptWritingStudio({
                     })}
                     className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-cyan-500 hover:brightness-110 text-white font-extrabold text-[9px] uppercase tracking-widest shadow transition-all"
                   >
-                    <PenLine size={12} /> Send Script to {TELA_BRAND} Canvas
+                    <PenLine size={12} /> Send Script to {CANVAS_BRAND} Canvas
                   </button>
                 )}
               </div>
@@ -1639,11 +1639,11 @@ export default function ScriptWritingStudio({
               elements,
               fountainText: toFountain({ id: scriptId, format, titlePage, elements, beats }),
             })}
-            title={`Insert this screenplay directly onto ${TELA_BRAND} Canvas as an editable Writer frame`}
+            title={`Insert this screenplay directly onto ${CANVAS_BRAND} Canvas as an editable Writer frame`}
             className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-gradient-to-r from-purple-600 to-cyan-500 hover:brightness-110 text-white font-extrabold text-[9px] uppercase tracking-wider transition-all shadow-md shrink-0"
           >
             <PenLine size={12} />
-            <span>Insert to {TELA_BRAND}</span>
+            <span>Insert to {CANVAS_BRAND}</span>
           </button>
         )}
 

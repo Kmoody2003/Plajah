@@ -58,7 +58,7 @@ import {
 } from '../../services/orgAssets';
 import { TelaDocumentPreviewModal } from './TelaDocumentPreviewModal';
 import { AssignToClassModal } from '../desk/AssignToClassModal';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export interface OrgLessonLibraryHubProps {
   orgId: string;
@@ -343,7 +343,7 @@ export const OrgLessonLibraryHub: React.FC<OrgLessonLibraryHubProps> = ({
                 </>
               ) : (
                 <>
-                  Every syllabus, assignment, reading packet, PDF, Word doc, and Google Doc/Form uploaded or extracted by education teachers, Department Admins, Department Heads, or course instructors is housed here and in <strong>Content HQ → {orgEducationFolderName}</strong> with both its <strong>Original Source Document</strong> and its <strong>Interactive {TELA_BRAND} Lesson</strong>.
+                  Every syllabus, assignment, reading packet, PDF, Word doc, and Google Doc/Form uploaded or extracted by education teachers, Department Admins, Department Heads, or course instructors is housed here and in <strong>Content HQ → {orgEducationFolderName}</strong> with both its <strong>Original Source Document</strong> and its <strong>Interactive {CANVAS_BRAND} Lesson</strong>.
                 </>
               )}
             </p>
@@ -576,7 +576,7 @@ export const OrgLessonLibraryHub: React.FC<OrgLessonLibraryHubProps> = ({
               {uploadMode === 'FILE' && (
                 <div className="space-y-2">
                   <p className="text-[11px] text-white/60">
-                    Upload a PDF (<code className="text-white/85">.pdf</code>), Word document (<code className="text-white/85">.docx</code>), worksheet image, or text file. Both the original file and the extracted interactive {TELA_BRAND} lesson will be saved.
+                    Upload a PDF (<code className="text-white/85">.pdf</code>), Word document (<code className="text-white/85">.docx</code>), worksheet image, or text file. Both the original file and the extracted interactive {CANVAS_BRAND} lesson will be saved.
                   </p>
                   <input
                     type="file"
@@ -595,7 +595,7 @@ export const OrgLessonLibraryHub: React.FC<OrgLessonLibraryHubProps> = ({
               {uploadMode === 'LINK' && (
                 <div className="space-y-2">
                   <p className="text-[11px] text-white/60">
-                    Paste a Google Docs link, Google Forms quiz link, or PDF URL to extract into an interactive {TELA_BRAND} unit and preserve the source link.
+                    Paste a Google Docs link, Google Forms quiz link, or PDF URL to extract into an interactive {CANVAS_BRAND} unit and preserve the source link.
                   </p>
                   <input
                     value={lessonUrl}
@@ -663,7 +663,7 @@ export const OrgLessonLibraryHub: React.FC<OrgLessonLibraryHubProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <span className="text-[11px] text-white/55">
-              Automatically saves Original Document + Interactive {TELA_BRAND} Document + Restricted Answer Key into Lesson Library &amp; Content HQ.
+              Automatically saves Original Document + Interactive {CANVAS_BRAND} Document + Restricted Answer Key into Lesson Library &amp; Content HQ.
             </span>
             <button
               type="submit"
@@ -839,7 +839,7 @@ export const OrgLessonLibraryHub: React.FC<OrgLessonLibraryHubProps> = ({
                     onClick={() => setTelaPreviewUnit(unit)}
                     className="flex-1 px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-[11px] font-black inline-flex items-center justify-center gap-1.5 transition"
                   >
-                    <Columns size={12} /> Open Interactive {TELA_BRAND} Lesson
+                    <Columns size={12} /> Open Interactive {CANVAS_BRAND} Lesson
                   </button>
                 </div>
 
@@ -966,7 +966,7 @@ export const OrgLessonLibraryHub: React.FC<OrgLessonLibraryHubProps> = ({
 
             <div className="px-5 py-3 border-t border-white/10 bg-black/40 flex items-center justify-between">
               <span className="text-[11px] text-white/55">
-                Both this Original Source Document and the Interactive {TELA_BRAND} Document are saved in {orgName}.
+                Both this Original Source Document and the Interactive {CANVAS_BRAND} Document are saved in {orgName}.
               </span>
               <button
                 type="button"
@@ -977,7 +977,7 @@ export const OrgLessonLibraryHub: React.FC<OrgLessonLibraryHubProps> = ({
                 }}
                 className="px-4 py-2 rounded-xl bg-emerald-400 text-black text-xs font-black inline-flex items-center gap-1.5"
               >
-                <Layers size={13} /> Open Split View (Original + Interactive {TELA_BRAND})
+                <Layers size={13} /> Open Split View (Original + Interactive {CANVAS_BRAND})
               </button>
             </div>
           </div>

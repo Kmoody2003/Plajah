@@ -33,7 +33,7 @@ import {
 } from 'lucide-react';
 import Logo from '../Logo';
 import { Button, IconButton, Surface, Actions, Eyebrow, Chip } from '../ui';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export interface ElevateOneSheetModalProps {
   isOpen: boolean;
@@ -81,7 +81,7 @@ const PILLAR_SPECS: PillarSpec[] = [
       {
         title: 'Petitions & Open Letters with 30s Voice/Video Testimonies',
         detail:
-          `Supporters attach 30-second voice or video stories; milestones trigger SeedRaiser sponsor matching grants and ${TELA_BRAND} Studio bound PDF dossiers.`,
+          `Supporters attach 30-second voice or video stories; milestones trigger SeedRaiser sponsor matching grants and ${CANVAS_BRAND} bound PDF dossiers.`,
       },
       {
         title: 'Distributed Chapter & Salon Hosting with Screening Rights',
@@ -214,7 +214,7 @@ const SIX_CLOSED_GAPS = [
     summary:
       'Collect verified signatures alongside 30-second voice or video testimonies, pledged volunteer hours, and SeedRaiser sponsor matching grant milestones.',
     plajahExclusive:
-      `1-click export to Plajah ${TELA_BRAND} Studio generates a typeset, print-ready bound PDF dossier with QR testimony links.`,
+      `1-click export to Plajah ${CANVAS_BRAND} generates a typeset, print-ready bound PDF dossier with QR testimony links.`,
   },
   {
     code: '05',
@@ -259,7 +259,7 @@ const STACK_CONSOLIDATION_ROWS = [
   {
     category: 'Petitions, Pledges & Advocacy Dossiers',
     legacyTools: 'ActionNetwork / Change.org / InDesign ($100–$400/mo)',
-    plajahElevate: `30s Voice/Video Covenants + SeedRaiser Match + ${TELA_BRAND} PDF Dossier`,
+    plajahElevate: `30s Voice/Video Covenants + SeedRaiser Match + ${CANVAS_BRAND} PDF Dossier`,
   },
   {
     category: 'Donations, Tithes & Campaign Contributions',
@@ -338,7 +338,7 @@ export const ElevateOneSheetModal: React.FC<ElevateOneSheetModalProps> = ({
       '1. Multi-Shift Scheduling & Automatic Waitlists: Role-based shift slots, automatic waitlist promotion, and QR / geofence check-in.',
       '2. Verified Service Records: every check-in is recorded — hours, roles and history — on the volunteer’s service record and in your ChMS.',
       '3. Distributed Chapter & Watch Party Hosting: Vetted members host neighborhood watch parties or salons with an official Community Screening License (Reello Live + Cinema Film + synced Stage mobile slides).',
-      `4. Petitions, Covenants & Open Letters with 30s Voice/Video Testimonies: Milestone sponsor matching grants (SeedRaiser) + 1-click print-ready bound PDF dossiers via ${TELA_BRAND} Studio.`,
+      `4. Petitions, Covenants & Open Letters with 30s Voice/Video Testimonies: Milestone sponsor matching grants (SeedRaiser) + 1-click print-ready bound PDF dossiers via ${CANVAS_BRAND}.`,
       '5. No-SMS Native Reminder Cadence + ARIA Loop: 72h Prep Brief, 24h 1-Tap Confirm, and 1h Doors Pass via Push, Post Man HTML Email & .ICS, followed by ARIA social/newsletter repurposing.',
       '6. Verified Impact Passports + CRM Bridge: Portable verified volunteer transcripts + 2-way CSV/webhook sync with Planning Center, Servant Keeper, Breeze, NGP VAN, EveryAction & Salesforce.',
       '',
@@ -690,7 +690,7 @@ export const ElevateOneSheetModal: React.FC<ElevateOneSheetModalProps> = ({
               <p className="text-xs sm:text-sm text-white/65 mt-1">
                 Because Plajah natively houses your audio (<b className="text-white">Chora</b>), film &amp;
                 broadcast (<b className="text-white">Cinema &amp; Reello</b>), sanctuary stage (
-                <b className="text-white">Stage</b>), publishing (<b className="text-white">Lorea &amp; {TELA_BRAND}</b>),
+                <b className="text-white">Stage</b>), publishing (<b className="text-white">Lorea &amp; {CANVAS_BRAND}</b>),
                 mail (<b className="text-white">Post Man</b>), and AI co-director (<b className="text-white">ARIA</b>),
                 volunteer action is woven directly into your cultural and spiritual output.
               </p>

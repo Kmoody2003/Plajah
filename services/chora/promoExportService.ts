@@ -9,7 +9,7 @@ import { promoCaption } from './promoGeneratorService';
 import { getTrackStream, pickStreamUrl } from '../choraStreamService';
 import { encodeAnimatedGif, type GifFrameInput } from './gifEncoder';
 import type { TelaVectorObject } from '../../types';
-import { TELA_BRAND } from '../tela/telaBrand';
+import { CANVAS_BRAND } from '../tela/telaBrand';
 
 /**
  * Resolves the lightweight Chora streaming URL (`choraStreams/{trackId}` progressive AAC stream)
@@ -458,7 +458,7 @@ export async function exportPromoBundle(release:PromoRelease,recipe:PromoRecipe,
   files['editable-promo-board.tela']=strToU8(JSON.stringify({format:'plajah-tela',version:1,document:doc}));
   files['caption.txt']=strToU8(promoCaption(recipe,directUrl));
   files['recipe.json']=strToU8(JSON.stringify(recipe,null,2));
-  files['README.txt']=strToU8(`Plajah Chora promo package\n12 full-resolution PNGs, 12 living animated SVGs, 1 looping Animated GIF, 1 interactive HTML card, and one native ${TELA_BRAND} board.\nEach QR links directly to the song on Plajah Chora.\n`);
+  files['README.txt']=strToU8(`Plajah Chora promo package\n12 full-resolution PNGs, 12 living animated SVGs, 1 looping Animated GIF, 1 interactive HTML card, and one native ${CANVAS_BRAND} board.\nEach QR links directly to the song on Plajah Chora.\n`);
   abortCheck(signal);onProgress('Packing your promo kit');
   return new Blob([zipSync(files,{level:0}) as BlobPart],{type:'application/zip'});
 }

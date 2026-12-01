@@ -12,7 +12,7 @@ import {
   Store, GraduationCap, Sparkles, BarChart3, Settings,
   Flame, Tv, Users, Camera
 } from 'lucide-react';
-import { TELA_BRAND } from '../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 interface MobileAppDrawerModalProps {
   isOpen: boolean;
@@ -35,7 +35,7 @@ const MODULES: DrawerModule[] = [
   { label: 'Chora Radio', desc: 'Lossless Streaming', icon: Radio, color: '#A855F7', targetView: 'RADIO' },
   { label: 'Cine Studio', desc: 'Cinema & Video', icon: Film, color: '#EC4899', targetView: 'MOVIES_TV' },
   { label: 'Plajah Photos', desc: 'Visual Signal Archive', icon: Camera, color: '#00DAF3', targetView: 'GLOBAL_PHOTOS' },
-  { label: `${TELA_BRAND} Canvas`, desc: 'Docs & Whiteboards', icon: FileText, color: '#3B82F6', targetView: 'TELA' },
+  { label: `${CANVAS_BRAND} Canvas`, desc: 'Docs & Whiteboards', icon: FileText, color: '#3B82F6', targetView: 'TELA' },
   { label: 'Horizon 3D', desc: 'Spatial Engine', icon: Box, color: '#06B6D4', targetView: 'WORLDS' },
   { label: 'Plajah Verse', desc: 'Scripture Study', icon: BookOpen, color: '#F59E0B', targetView: 'BIBLE' },
   { label: 'POS Terminal', desc: 'Storefront Register', icon: Store, color: '#10B981', targetView: 'BUSINESS_DASHBOARD' },

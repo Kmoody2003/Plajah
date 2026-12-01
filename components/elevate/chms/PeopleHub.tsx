@@ -13,7 +13,7 @@ import type { ChmsTask, ChmsShift } from '../../../services/chmsPeople';
 import { elevateCan } from '../../../services/elevateRoles';
 import { PeopleCtx, card } from './PeopleUI';
 import type { PeopleCtxValue } from './PeopleUI';
-import { TELA_BRAND } from '../../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 const PeopleDirectory = lazy(() => import('./PeopleDirectory'));
 const PeopleHouseholds = lazy(() => import('./PeopleHouseholds'));
@@ -75,7 +75,7 @@ const PeopleHub: React.FC<Props> = ({ org, myMembership, onClose }) => {
     { key: 'groups' as const, label: 'Groups', icon: Church, show: access.staff || !!access.ministryScope },
     { key: 'volunteers' as const, label: 'Volunteers', icon: HandHeart, show: access.staff },
     { key: 'care' as const, label: 'Care', icon: HeartHandshake, show: access.staff || access.pastoral },
-    { key: 'tela_workflows' as const, label: `Workflows, Matrix & Safety (${TELA_BRAND})`, icon: Sparkles, show: access.staff || access.pastoral },
+    { key: 'tela_workflows' as const, label: `Workflows, Matrix & Safety (${CANVAS_BRAND})`, icon: Sparkles, show: access.staff || access.pastoral },
     { key: 'comms' as const, label: 'Communications', icon: Mail, show: access.staff },
     { key: 'reports' as const, label: 'Reports', icon: BarChart3, show: access.staff || access.financeOnly },
     { key: 'import' as const, label: 'Import', icon: Upload, show: access.staff },

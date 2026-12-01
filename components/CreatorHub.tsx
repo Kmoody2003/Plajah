@@ -38,7 +38,7 @@ import { isDemoMode, setDemoMode, subscribeDemoMode } from '../services/demoMode
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore — untyped JS module
 import { listProjectsCloud } from '../services/fabulaProjects';
-import { TELA_BRAND } from '../services/tela/telaBrand';
+import { CANVAS_BRAND, CANVAS_TAGLINE } from '../services/tela/telaBrand';
 
 export interface CreatorHubProps {
   user: any | null;
@@ -216,7 +216,7 @@ const STUDIOS: StudioDef[] = [
     kinds: ['MUSIC'],           grad: 'linear-gradient(135deg,#6B0099,#D40055)', glow: '212,0,85',  large: true },
   { key: 'Fabula', tagline: '5-Phase Studio OS & Film NLE',   icon: Film,           navId: 'FABULA',
     kinds: ['FILM'],            grad: 'linear-gradient(135deg,#0066FF,#00DAF3)', glow: '0,218,243' },
-  { key: TELA_BRAND,   tagline: 'Docs, sheets & canvas', icon: LayoutPanelTop, navId: 'TELA',
+  { key: CANVAS_BRAND,   tagline: CANVAS_TAGLINE, icon: LayoutPanelTop, navId: 'TELA',
     kinds: ['TELA'],            grad: 'linear-gradient(135deg,#6B0099,#00DAF3)', glow: '0,218,243' },
   { key: 'Lorea',  tagline: 'The Writer’s Desk & Library',   icon: BookOpen,       navId: 'BOOKS',
     kinds: ['BOOK', 'SCRIPT'],  grad: 'linear-gradient(135deg,#FBBF24,#FF8C00)', glow: '255,140,0' },

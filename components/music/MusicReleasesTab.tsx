@@ -17,7 +17,7 @@ import {
 import { UserProfile, Album } from '../../types';
 import { fetchUserContent } from '../../services/backendService';
 import { ChoraPromoModal } from './ChoraPromoModal';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const askAria = (prompt: string) => window.dispatchEvent(new CustomEvent('OPEN_ARIA', { detail: { prompt } }));
 const navigate = (target: string, extra: object = {}) => window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target, ...extra } }));
@@ -158,7 +158,7 @@ const ReleaseCampaign: React.FC<{ album: Album }> = ({ album }) => {
               <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-white/80">3 ART COUNCIL SUITES</span>
             </div>
             <h4 className="text-sm font-black text-white font-['Outfit']">Instant Omnichannel Promo Packages</h4>
-            <p className="text-[11px] text-white/50">Auto-generated 15s motion bumpers, print-ready posters, scannable QR codes, and native {TELA_BRAND} presets.</p>
+            <p className="text-[11px] text-white/50">Auto-generated 15s motion bumpers, print-ready posters, scannable QR codes, and native {CANVAS_BRAND} presets.</p>
           </div>
         </div>
         <button

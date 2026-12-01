@@ -35,7 +35,7 @@ import {
   type SacredLibrarySupplement,
 } from './sacredLibraryCurriculumBridge';
 import { getDefaultLivingTemplateForUnit } from './council/livingDocumentTemplates';
-import { TELA_BRAND } from './tela/telaBrand';
+import { CANVAS_BRAND, ENGINE_CREDIT } from './tela/telaBrand';
 
 export type CurriculumSourceKind =
   | 'GOOGLE_FORM'
@@ -637,7 +637,7 @@ export async function extractGoogleForm(urlOrHtml: string): Promise<{
 
   return {
     title: 'Google Form Interactive Lesson',
-    description: `Extracted from Google Forms into ${TELA_BRAND}`,
+    description: `Extracted from Google Forms into ${CANVAS_BRAND}`,
     rawText: stripped,
     structuredQuestions: [],
   };
@@ -1259,7 +1259,7 @@ export function parseCurriculumAndBuildUnit(params: {
       id,
       title,
       description: passage
-        ? `Mastery of ${title} (${passage}) through interactive ${TELA_BRAND} practice and assessment.`
+        ? `Mastery of ${title} (${passage}) through interactive ${CANVAS_BRAND} practice and assessment.`
         : `Mastery of ${title} across lesson readings and auto-graded checks.`,
       standardCode: `MASTERY.${skillsMap.size + 1}`,
       scripturePassage: passage,
@@ -1326,8 +1326,8 @@ export function parseCurriculumAndBuildUnit(params: {
         title: wkTitle,
         passage: parsedRef ? formatRef(parsedRef) : passage || 'John 1:1-14',
         ...(parsedRef ? { refId: refId(parsedRef) } : {}),
-        note: lines[i + 1] && !/^\d+[.)]/.test(lines[i + 1]) ? lines[i + 1] : `Interactive ${TELA_BRAND} study for ${wkTitle}`,
-        worksheetPrompt: `Complete the ${wkTitle} interactive check in ${TELA_BRAND}.`,
+        note: lines[i + 1] && !/^\d+[.)]/.test(lines[i + 1]) ? lines[i + 1] : `Interactive ${CANVAS_BRAND} study for ${wkTitle}`,
+        worksheetPrompt: `Complete the ${wkTitle} interactive check in ${CANVAS_BRAND}.`,
       });
 
       lessonBlocks.push({
@@ -1570,8 +1570,8 @@ export function parseCurriculumAndBuildUnit(params: {
       title: detectedTitle || sourceLabel,
       passage: parsedRef ? formatRef(parsedRef) : firstPassage,
       ...(parsedRef ? { refId: refId(parsedRef) } : {}),
-      note: lessonBlocks.find(b => b.kind === 'p')?.text || `Interactive ${TELA_BRAND} unit imported from ${sourceLabel}.`,
-      worksheetPrompt: `Complete the ${questions.length}-question interactive ${TELA_BRAND} check.`,
+      note: lessonBlocks.find(b => b.kind === 'p')?.text || `Interactive ${CANVAS_BRAND} unit imported from ${sourceLabel}.`,
+      worksheetPrompt: `Complete the ${questions.length}-question interactive ${CANVAS_BRAND} check.`,
     });
   }
 
@@ -1634,7 +1634,7 @@ export function parseCurriculumAndBuildUnit(params: {
     title: finalTitle,
     subject: 'Curriculum & Mastery',
     gradeBand: 'All Ages',
-    instructions: `Complete the lesson reading and answer all ${questions.length} interactive items. Powered by ${TELA_BRAND}.`,
+    instructions: `Complete the lesson reading and answer all ${questions.length} interactive items. ${ENGINE_CREDIT}.`,
     sourceImageUrl: '',
     fields: wsFields,
     segments: wsSegments,
@@ -1727,7 +1727,7 @@ export function parseCurriculumAndBuildUnit(params: {
   const telaDoc: TelaDoc = {
     ...baseTelaDoc,
     id: `tela_${unitId}`,
-    title: `${finalTitle} (Interactive ${TELA_BRAND})`,
+    title: `${finalTitle} (Interactive ${CANVAS_BRAND})`,
     frames: [lessonFrame, ...baseTelaDoc.frames],
     devices: {
       ...baseTelaDoc.devices,

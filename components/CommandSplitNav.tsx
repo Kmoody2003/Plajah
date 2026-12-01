@@ -25,7 +25,7 @@ import {
   ChevronRight, LogOut, Command, RotateCcw, X, Disc3, Grid3x3, Lightbulb, CalendarDays,
 } from 'lucide-react';
 import UniversalCommandResults from './UniversalCommandResults';
-import { TELA_BRAND } from '../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 type ViewId = string;
 
@@ -82,7 +82,7 @@ export const NAV_SECTIONS: NavSection[] = [
     { id: 'PLAJAH_LABS', label: 'Museion', icon: FlaskConical },
     { id: 'DOSSIER', label: 'Exhibition Hall', icon: Landmark },
     { id: 'LOREA_EXHIBITS', label: 'Writer’s Craft', icon: BookOpen },
-    { id: 'TELA', label: TELA_BRAND, icon: LayoutPanelTop },
+    { id: 'TELA', label: CANVAS_BRAND, icon: LayoutPanelTop },
   ]},
   { key: 'Community', icon: UsersRound, items: [
     { id: 'EVENTS', label: 'Events', icon: CalendarDays },
@@ -103,7 +103,7 @@ export const NAV_SECTIONS: NavSection[] = [
     { id: 'PLAJAH_STUDIO', label: 'Marketing', icon: Megaphone, requiresUser: true },
     { id: 'PLAJAH_BUSINESS', label: 'Plajah Business', icon: Briefcase, requiresUser: true },
     { id: 'TERRA', label: 'Terra', icon: MapPin, requiresUser: true },
-    { id: 'TELA', label: TELA_BRAND, icon: LayoutPanelTop },
+    { id: 'TELA', label: CANVAS_BRAND, icon: LayoutPanelTop },
     { id: 'FABULA', label: 'Fabula', icon: Film },
     { id: 'DJ_CONSOLE', label: 'DJ Console', icon: Disc3 },
     { id: 'PLAJAH_PIXELS', label: 'Plajah Pixels', icon: Grid3x3 },
@@ -120,7 +120,7 @@ export const NAV_SECTIONS: NavSection[] = [
     { id: 'STORE_HUB', label: 'Plajah Store', icon: ShoppingBag },
     { id: 'TERRA', label: 'Terra', icon: MapPin, requiresUser: true },
     { id: 'CHAT', label: 'Chat', icon: MessageSquare },
-    { id: 'TELA', label: TELA_BRAND, icon: LayoutPanelTop },
+    { id: 'TELA', label: CANVAS_BRAND, icon: LayoutPanelTop },
   ]},
   { key: 'Platform', icon: Factory, items: [
     { id: 'PLAJAH_HOME', label: 'Plajah Home', icon: Home },

@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import type { BookChapter } from '../../types';
 import { bookFromAlbum, chaptersToAlbum } from '../../services/bookTela/upgrade';
 import BookTelaModal from './BookTelaModal';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 interface Props {
   albumId: string; ownerId: string; uid?: string;
@@ -20,7 +20,7 @@ export default function AlbumBookTela(p: Props) {
     <>
       <BookTelaModal book={book} uid={p.uid} album={{ id: p.albumId, ownerId: p.ownerId, price: p.price, bookLicense: p.bookLicense }}
         onChaptersChanged={chs => p.onChaptersChange(chaptersToAlbum(p.bookChapters, chs))} onClose={p.onClose} />
-      {unsupported.length > 0 && <p className="sr-only" role="note">{unsupported.length} file-based chapters (PDF/EPUB/comic pages) are not part of the {TELA_BRAND} edition: {unsupported.join(', ')}.</p>}
+      {unsupported.length > 0 && <p className="sr-only" role="note">{unsupported.length} file-based chapters (PDF/EPUB/comic pages) are not part of the {CANVAS_BRAND} edition: {unsupported.join(', ')}.</p>}
     </>
   );
 }

@@ -57,7 +57,7 @@ import {
   type LiteraryDiscipline,
   type LoreaPantheonMaster,
 } from '../data/loreaLiteraryPantheon';
-import { TELA_BRAND } from '../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 interface BookTabProps {
   onSelectBook: (book: any) => void;
@@ -3346,7 +3346,7 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
               onClick={() => setLoreaMode('WRITERS_DESK')}
             >
               <h3>Authors publish living books.</h3>
-              <p>Write, add animation and narration, then upgrade a book into a {TELA_BRAND} edition from the same studio.</p>
+              <p>Write, add animation and narration, then upgrade a book into a {CANVAS_BRAND} edition from the same studio.</p>
               <span className="hand">write it, then make it move</span>
             </article>
           </div>

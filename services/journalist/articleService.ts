@@ -23,7 +23,7 @@ import { appendNotice, classifyEdit } from './correctionLog';
 import { evaluatePublishGate, type GateResult } from './publishGate';
 import { isEmbargoed, effectiveStatus } from './embargo';
 import type { ArticleDisclosures, ArticleNotice, Claim, ImageRights, NoticeLabel } from './types';
-import { TELA_BRAND } from '../tela/telaBrand';
+import { CANVAS_BRAND } from '../tela/telaBrand';
 
 export const MAX_BUNDLE_BYTES = 900_000; // Firestore doc limit is 1 MiB; leave headroom
 
@@ -108,7 +108,7 @@ export async function publishArticle(input: PublishInput, existing?: Article | n
   let bodyText: string; let bodyHtml: string;
   if (source === 'tela') {
     const live = await loadTelaDoc(docId);
-    if (!live) return { ok: false, gate: { ...emptyGate, blockers: [`The ${TELA_BRAND} document for this article was not found on this device.`] }, error: 'tela doc missing' };
+    if (!live) return { ok: false, gate: { ...emptyGate, blockers: [`The ${CANVAS_BRAND} document for this article was not found on this device.`] }, error: 'tela doc missing' };
     telaDoc = live; bodyText = telaDocPlainText(live);
     bodyHtml = bodyText.split(/\n{2,}/).map(p => `<p>${p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`).join('\n');
   } else {
@@ -145,7 +145,7 @@ export async function publishArticle(input: PublishInput, existing?: Article | n
   // 4. Freeze a Tela version (local) and size-check the bundle we will copy to Firestore.
   const label = input.notice ? NOTICE_VERSION_LABEL[input.notice.label] : wasPublished ? 'Republished' : 'First publication';
   const { ok: vOk, version } = await publishTelaVersion({ ...telaDoc, title: input.title, updatedAt: Date.now() }, label);
-  if (!vOk) return { ok: false, gate, error: `Could not store the ${TELA_BRAND} version on this device.` };
+  if (!vOk) return { ok: false, gate, error: `Could not store the ${CANVAS_BRAND} version on this device.` };
   const bundleJson = JSON.stringify(version.bundle);
   if (bundleJson.length > MAX_BUNDLE_BYTES) return { ok: false, gate: { ...gate, canPublish: false, blockers: ['This article is too large to publish (embedded images?). Use uploaded image links instead of pasted image data.'] }, error: 'bundle too large' };
 

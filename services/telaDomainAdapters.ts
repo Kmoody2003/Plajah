@@ -8,7 +8,7 @@ import {
 import { deleteEntry as deleteNotebookEntry, loadNotebook, putEntry, type SyncableEntry } from './notebookService';
 import { deleteEntry as deleteOraEntry, listEntries as listOraEntries, saveEntry as saveOraEntry } from './oraService';
 import { loadTelaDoc, saveTelaDoc } from './telaStore';
-import { TELA_BRAND } from './tela/telaBrand';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 const id = (prefix: string) => `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 const validLyricKinds = new Set(BLOCK_KINDS.map(kind => kind.key));
@@ -263,7 +263,7 @@ export async function openMelosBoardInTela(productionId: string, pins: Inspirati
   const doc: TelaDoc = {
     id: docId,
     ownerId,
-    title: `Chora Work Board · ${TELA_BRAND} Canvas`,
+    title: `Chora Work Board · ${CANVAS_BRAND} Canvas`,
     createdAt: prior?.createdAt || now,
     updatedAt: now,
     bindings: prior?.bindings || [],

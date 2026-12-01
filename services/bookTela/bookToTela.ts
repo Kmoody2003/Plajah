@@ -16,7 +16,7 @@ import type { BookSource, BookSourceChapter, EnhancementInstance, UpgradeOptions
 import { enhancementFrame, isFrameLevel, BOOK_FRAME_W } from './enhancements';
 import { FIXED_PAGE_MARK } from './livingNotes';
 import { htmlToNodes, nodesToHtml, normalizeChapterHtml, stripTags, type ChapterNode } from './html';
-import { TELA_BRAND } from '../tela/telaBrand';
+import { CANVAS_BRAND } from '../tela/telaBrand';
 
 export const PAGE_MAX_H = 900;
 
@@ -249,7 +249,7 @@ export function telaDocToBook(doc: Pick<TelaDoc, 'id' | 'frames' | 'devices'>, b
         nodesBy.get(target)!.push({ type: 'image', src: d.src, alt: d.name || '', ...(f.label ? { caption: f.label } : {}) });
         blockIds[target].push(d.id);
       } else if (role.role === 'foreign') {
-        warnings.push(`Frame "${f.label || f.id}" holds a ${d.type} element that is not part of the book text, so it stays in ${TELA_BRAND} only.`);
+        warnings.push(`Frame "${f.label || f.id}" holds a ${d.type} element that is not part of the book text, so it stays in ${CANVAS_BRAND} only.`);
       }
     }
   }
@@ -261,7 +261,7 @@ export function telaDocToBook(doc: Pick<TelaDoc, 'id' | 'frames' | 'devices'>, b
     const html = nodesToHtml(nodesBy.get(cid)!);
     chapters.push({ id: cid, title, html, ...(b?.kind ? { kind: b.kind } : {}), included: b?.included ?? true, ...(b?.audioUrl ? { audioUrl: b.audioUrl } : {}) });
   }
-  for (const b of base.chapters) if (b.included !== false && !order.includes(b.id)) warnings.push(`Chapter "${b.title}" no longer exists in the ${TELA_BRAND} document and was not carried back.`);
+  for (const b of base.chapters) if (b.included !== false && !order.includes(b.id)) warnings.push(`Chapter "${b.title}" no longer exists in the ${CANVAS_BRAND} document and was not carried back.`);
   return { chapters, coverUrl, blockIds, warnings };
 }
 

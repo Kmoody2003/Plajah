@@ -19,7 +19,7 @@ import {
   GREAT_FAITH_MINISTRIES_NAME,
 } from './orgAssets';
 import { appendRecord } from './learningLedgerService';
-import { TELA_BRAND } from './tela/telaBrand';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 export type DeskContextDomain = 'CHRISTIAN_EDUCATION' | 'ACADEMIA' | 'ORG_TRAINING';
 
@@ -148,7 +148,7 @@ function buildStarterAcademiaUnits(): IngestedCurriculumUnit[] {
       programId: 'class-ela-honors',
       departmentFolder: 'Academia · Humanities & ELA',
       title: 'ELA Reading Quest: The Odyssey & Heroic Perseverance Worksheet',
-      subtitle: `Interactive ${TELA_BRAND} Literary Analysis · 3 Questions · 6 Pts · Paired with Lorea Classic Reader`,
+      subtitle: `Interactive ${CANVAS_BRAND} Literary Analysis · 3 Questions · 6 Pts · Paired with Lorea Classic Reader`,
       kind: 'ASSIGNMENT',
       sourceKind: 'GOOGLE_DOC',
       sourceLabel: 'The Odyssey Book IX Analytical Worksheet (Google Doc)',
@@ -226,7 +226,7 @@ function buildStarterAcademiaUnits(): IngestedCurriculumUnit[] {
       programId: 'class-stem-lab',
       departmentFolder: 'Academia · STEM & Quantitative Lab',
       title: 'STEM & Astronomy: Celestial Coordinates, Ratios & Proportional Reasoning',
-      subtitle: `Interactive ${TELA_BRAND} Lab Check · 3 Questions · 6 Pts · Celestial Astrolabe Template`,
+      subtitle: `Interactive ${CANVAS_BRAND} Lab Check · 3 Questions · 6 Pts · Celestial Astrolabe Template`,
       kind: 'QUIZ',
       sourceKind: 'GOOGLE_FORM',
       sourceLabel: 'STEM Celestial Navigation Formative Check (Google Form)',
@@ -350,7 +350,7 @@ export async function ensureUniversalStudentDeskSeeded(
       subtitle: unit.subtitle,
       instructions:
         unit.kind === 'QUIZ' || unit.kind === 'TEST'
-          ? `Complete all assessment prompts on your ${TELA_BRAND} Desk, review your Sacred Library primary sources, and click Turn In to auto-grade and update your Mastery Graph.`
+          ? `Complete all assessment prompts on your ${CANVAS_BRAND} Desk, review your Sacred Library primary sources, and click Turn In to auto-grade and update your Mastery Graph.`
           : 'Read the Frame 1 Scripture & Lesson guide, inspect the attached Lorea Sacred Library primary sources in your Desk Reference Drawer, fill out each worksheet prompt, and Turn In to your instructor.',
       unitKind: unit.kind,
       livingTemplateId: tpl.id,
@@ -393,7 +393,7 @@ export async function ensureUniversalStudentDeskSeeded(
       title: unit.title,
       subtitle: unit.subtitle,
       instructions:
-        `Complete the interactive ${TELA_BRAND} worksheet on your Student Desk. Use the Self-Check tool to verify your answers before turning in.`,
+        `Complete the interactive ${CANVAS_BRAND} worksheet on your Student Desk. Use the Self-Check tool to verify your answers before turning in.`,
       unitKind: unit.kind,
       livingTemplateId: unit.livingTemplateId || 'ws-celestial-astrolabe',
       assignedByUid: 'teacher_academia',
@@ -485,7 +485,7 @@ export function assignUnitToClassroomDesk(params: {
     subtitle: params.unit.subtitle,
     instructions:
       params.instructions?.trim() ||
-      `Read the lesson materials and Sacred Library primary sources, fill out each prompt on your ${TELA_BRAND} Student Desk, and click Turn In when finished.`,
+      `Read the lesson materials and Sacred Library primary sources, fill out each prompt on your ${CANVAS_BRAND} Student Desk, and click Turn In when finished.`,
     unitKind: params.unit.kind,
     livingTemplateId: tplId,
     assignedByUid: params.assignedByUid || 'instructor_great_faith',

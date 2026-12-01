@@ -11,7 +11,7 @@ import {
   getAvailableShowcaseComics,
 } from '../services/comic/comicStudioBridge';
 import '../styles/plajah-ds.css';
-import { TELA_BRAND } from '../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 const ComicMangaStudioLab: React.FC = () => {
   const [selectedStoryId, setSelectedStoryId] = useState<string>('obsidian-shroud');
@@ -131,7 +131,7 @@ const ComicMangaStudioLab: React.FC = () => {
           }}
           onInsertIntoTelaDoc={(page) => {
             console.log('[ComicMangaStudioLab] Inserted page into Tela document:', page);
-            alert(`Successfully compiled ${page.panels.length}-panel sequential page into ${TELA_BRAND} Scene Graph!`);
+            alert(`Successfully compiled ${page.panels.length}-panel sequential page into ${CANVAS_BRAND} Scene Graph!`);
           }}
         />
       </div>

@@ -1,17 +1,17 @@
 import type { TelaVectorObject } from '../types';
 import { traceBitmapToTela } from './telaImageTrace';
-import { TELA_BRAND } from './tela/telaBrand';
+import { ENGINE_BRAND } from './tela/telaBrand';
 
 export const TELA_DOCUMENT_MODEL = {
   id: 'onnx-community/Florence-2-base-ft',
-  label: `${TELA_BRAND} Document Intelligence`,
+  label: `${ENGINE_BRAND} Document Intelligence`,
   version: 'florence-2-base-ft/q4-mixed-v1',
   approximateBytes: 300 * 1024 * 1024,
   license: 'MIT',
 } as const;
 
 export const TELA_SEGMENT_MODEL = {
-  id: 'Xenova/slimsam-77-uniform', label: `${TELA_BRAND} Precision Segmentation`,
+  id: 'Xenova/slimsam-77-uniform', label: `${ENGINE_BRAND} Precision Segmentation`,
   version: 'slimsam-77-uniform/q8-v1', approximateBytes: 14 * 1024 * 1024, license: 'Apache-2.0',
 } as const;
 
@@ -40,10 +40,10 @@ async function ensureModelStorage(bytes: number) {
     const estimate = await navigator.storage?.estimate?.();
     if (estimate?.quota && estimate?.usage !== undefined && estimate.quota - estimate.usage < bytes * 1.15) {
       const freeMb = Math.max(0, Math.floor((estimate.quota - estimate.usage) / 1048576));
-      throw new Error(`This device has about ${freeMb} MB available for website data. ${TELA_BRAND} Document Intelligence needs approximately ${Math.ceil(bytes / 1048576)} MB. Free device storage or clear unused browser site data, then try again.`);
+      throw new Error(`This device has about ${freeMb} MB available for website data. ${ENGINE_BRAND} Document Intelligence needs approximately ${Math.ceil(bytes / 1048576)} MB. Free device storage or clear unused browser site data, then try again.`);
     }
   } catch (error) {
-    if (error instanceof Error && error.message.includes(`${TELA_BRAND} Document Intelligence needs`)) throw error;
+    if (error instanceof Error && error.message.includes(`${ENGINE_BRAND} Document Intelligence needs`)) throw error;
   }
 }
 
@@ -51,8 +51,8 @@ function readableModelError(error: unknown, backend: string) {
   const raw = error instanceof Error ? error.message : String(error || 'Unknown model error');
   if (/quota|storage|space|disk/i.test(raw)) return raw;
   if (/fetch|network|failed to load|404|403/i.test(raw)) return `The local model download was interrupted (${raw}). Check the connection and try again; completed model files remain cached.`;
-  if (/webgpu|adapter|shader|buffer|device lost/i.test(raw)) return `WebGPU could not initialize this model (${raw}). ${TELA_BRAND} will retry using its CPU/WASM fallback.`;
-  return `${TELA_BRAND} Document Intelligence could not start on ${backend}: ${raw}`;
+  if (/webgpu|adapter|shader|buffer|device lost/i.test(raw)) return `WebGPU could not initialize this model (${raw}). ${ENGINE_BRAND} will retry using its CPU/WASM fallback.`;
+  return `${ENGINE_BRAND} Document Intelligence could not start on ${backend}: ${raw}`;
 }
 
 export function isTelaDocumentModelInstalled() {

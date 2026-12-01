@@ -50,7 +50,7 @@ import { openMelosSongInTela, openMelosTracklistInTela } from '../../services/te
 import { saveChurchSong } from '../../services/ambo/songLibrary';
 import { orgRoomId } from '../../services/orgChatService';
 import { isDemoOrg } from '../../services/elevateTruth';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export { MUSIC_SUB_DEPARTMENTS, type MusicSubCategoryKey, type MusicSubDepartmentMeta };
 
@@ -190,7 +190,7 @@ export const ChurchMusicDepartmentHub: React.FC<ChurchMusicDepartmentHubProps> =
       bundle.songs.slice(0, 20),
       church.creatorId || 'elevate-music',
     );
-    triggerToast(`Opened "${song.title}" in ${TELA_BRAND} Songwriting Canvas!`);
+    triggerToast(`Opened "${song.title}" in ${CANVAS_BRAND} Songwriting Canvas!`);
   };
 
   const handleOpenTracklistInTela = async () => {
@@ -199,7 +199,7 @@ export const ChurchMusicDepartmentHub: React.FC<ChurchMusicDepartmentHubProps> =
       bundle.songs,
       church.creatorId || 'elevate-music',
     );
-    triggerToast(`Opened Music Department Tracklist in ${TELA_BRAND} Base!`);
+    triggerToast(`Opened Music Department Tracklist in ${CANVAS_BRAND} Base!`);
   };
 
   const handlePushSongToStageProjection = async (song: MelosSong) => {
@@ -417,7 +417,7 @@ export const ChurchMusicDepartmentHub: React.FC<ChurchMusicDepartmentHubProps> =
             onClick={() => { void handleOpenTracklistInTela(); }}
             className="px-3.5 py-2 rounded-xl border border-fuchsia-400/40 bg-fuchsia-500/15 hover:bg-fuchsia-500/25 text-fuchsia-200 text-xs font-black inline-flex items-center gap-1.5"
           >
-            <Layers size={13} /> Open Music Catalog in {TELA_BRAND} Base
+            <Layers size={13} /> Open Music Catalog in {CANVAS_BRAND} Base
           </button>
         </div>
 
@@ -433,7 +433,7 @@ export const ChurchMusicDepartmentHub: React.FC<ChurchMusicDepartmentHubProps> =
               </div>
               <h4 className="text-sm font-black text-white">Chora Writing Pad Environment</h4>
               <p className="text-xs text-white/60 leading-relaxed">
-                Write original worship &amp; ensemble songs in typed {TELA_BRAND}-backed lyric blocks, scan paper song sheets via OCR, and auto-detect rhyme &amp; syllable meter.
+                Write original worship &amp; ensemble songs in typed {CANVAS_BRAND}-backed lyric blocks, scan paper song sheets via OCR, and auto-detect rhyme &amp; syllable meter.
               </p>
             </div>
             <div className="flex flex-wrap gap-2 pt-1">
@@ -788,9 +788,9 @@ export const ChurchMusicDepartmentHub: React.FC<ChurchMusicDepartmentHubProps> =
                     type="button"
                     onClick={() => { void handleOpenSongInTela(song); }}
                     className="px-2.5 py-1.5 rounded-xl bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-400/35 text-[10px] font-bold inline-flex items-center gap-1"
-                    title={`Open in ${TELA_BRAND} Songwriting Canvas`}
+                    title={`Open in ${CANVAS_BRAND} Songwriting Canvas`}
                   >
-                    <FileText size={11} /> {TELA_BRAND}
+                    <FileText size={11} /> {CANVAS_BRAND}
                   </button>
                   <button
                     type="button"

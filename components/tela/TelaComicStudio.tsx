@@ -36,7 +36,7 @@ import { executePlajahNativeTask } from '../../services/localAi/plajahNativeRunn
 import { getLocalEngineStatus } from '../../services/localAi/localEngineDiscovery';
 import { comicMangaPageEngine, ComicMangaPage, PageLayoutId } from '../../services/comic/comicMangaPageEngine';
 import { ComicMangaCreatorStudio } from './studio/ComicMangaCreatorStudio';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 interface TelaComicStudioProps {
   onInsertPageIntoTela?: (pageSpec: ComicPageSpec) => void;
@@ -716,7 +716,7 @@ export const TelaComicStudio: React.FC<TelaComicStudioProps> = ({
               }}
             >
               <Layers size={16} />
-              <span>Insert as Editable Frames into {TELA_BRAND} Canvas</span>
+              <span>Insert as Editable Frames into {CANVAS_BRAND} Canvas</span>
             </button>
           )}
         </div>

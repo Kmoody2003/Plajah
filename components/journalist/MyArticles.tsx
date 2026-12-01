@@ -8,7 +8,7 @@ import { headlineToLowerThird, headlinesToTicker } from '../../services/journali
 import { buildEmailIssue, feedArticleFromRecord } from '../../services/journalist/feedGenerators';
 import { sendCampaign, sendTest } from '../../services/campaignService';
 import type { NoticeLabel } from '../../services/journalist/types';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const STATUS_COLOR: Record<MyArticleRow['status'], string> = { DRAFT: '#9C96B4', SCHEDULED: '#F59E0B', PUBLISHED: '#06D6A0', RETRACTED: '#FF5C6C' };
 
@@ -74,7 +74,7 @@ export const MyArticles: React.FC<Props> = ({ uid, onOpenArticle, onViewArticle,
               <div className="flex flex-wrap items-start gap-3">
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold break-words">{r.title}</p>
-                  <p className="text-[11px] opacity-60">{r.legacy ? `Original block article (shown through ${TELA_BRAND} read-only)` : `${TELA_BRAND} article`} · {r.notices} public notice{r.notices === 1 ? '' : 's'}{r.embargoUntil ? ` · embargo ${new Date(r.embargoUntil).toLocaleString()}` : ''}</p>
+                  <p className="text-[11px] opacity-60">{r.legacy ? `Original block article (shown through ${CANVAS_BRAND} read-only)` : `${CANVAS_BRAND} article`} · {r.notices} public notice{r.notices === 1 ? '' : 's'}{r.embargoUntil ? ` · embargo ${new Date(r.embargoUntil).toLocaleString()}` : ''}</p>
                 </div>
                 <Chip style={{ color: STATUS_COLOR[r.status] }}>{r.status === 'SCHEDULED' ? <><Clock size={11} /> SCHEDULED</> : r.status}</Chip>
               </div>

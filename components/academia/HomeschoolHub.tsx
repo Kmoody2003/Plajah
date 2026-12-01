@@ -11,7 +11,7 @@ import SchoolSetupSheet from './SchoolSetupSheet';
 import DailyScripture from './DailyScripture';
 import EduFeedPanel from './EduFeedPanel';
 import ParentalControlsPanel from '../ParentalControlsPanel';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 /**
  * Home school hub. For a family where the parent is the teacher: plan the week by child, log hours,
@@ -195,7 +195,7 @@ const HomeschoolHub: React.FC<Props> = ({ user, profile, onNavigate }) => {
                   <label className="grid gap-1 text-[11px] font-black text-white/60">Title<input value={pTitle} onChange={e => setPTitle(e.target.value)} placeholder="Volcano model, book report, science fair..." className={inputCls} /></label>
                   <label className="grid gap-1 text-[11px] font-black text-white/60">Subject<select value={pSubject} onChange={e => setPSubject(e.target.value)} className={inputCls}>{DEFAULT_SUBJECTS.map(s => <option key={s}>{s}</option>)}</select></label>
                   <label className="grid gap-1 text-[11px] font-black text-white/60 sm:col-span-2">Notes<input value={pNote} onChange={e => setPNote(e.target.value)} placeholder="What was learned, how it went" className={inputCls} /></label>
-                  <label className="grid gap-1 text-[11px] font-black text-white/60 sm:col-span-2">Link to the work (optional)<input value={pLink} onChange={e => setPLink(e.target.value)} placeholder={`A ${TELA_BRAND} document, video or photo link`} className={inputCls} /></label>
+                  <label className="grid gap-1 text-[11px] font-black text-white/60 sm:col-span-2">Link to the work (optional)<input value={pLink} onChange={e => setPLink(e.target.value)} placeholder={`A ${CANVAS_BRAND} document, video or photo link`} className={inputCls} /></label>
                   <button type="button" onClick={addPortfolio} className="rounded-full bg-[#3FB98E] text-black text-xs font-black px-5 py-2.5 sm:col-span-2 justify-self-start">Add to portfolio</button>
                 </div>
                 <div className="grid sm:grid-cols-2 gap-3">

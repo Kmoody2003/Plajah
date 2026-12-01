@@ -3,7 +3,7 @@ import { ref, uploadBytesResumable, deleteObject } from 'firebase/storage';
 import { db, opsDb, auth, storage } from './firebase';
 import type { Organization, Ministry, TelaDoc } from '../types';
 import { defaultMinistries, ensureChurchMusicAndEducationDepartments } from './elevateTemplates';
-import { TELA_BRAND } from './tela/telaBrand';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Org / per-account private Digital Asset Manager (Content HQ).
@@ -26,7 +26,7 @@ export const GREAT_FAITH_MINISTRIES_ORG: Organization = {
   handle: 'greatfaithministries',
   tagline: 'Walking by Faith, Teaching the Word, Equipping the Saints.',
   about:
-    `Great Faith Ministries — Official Plajah Elevate Organization Account, Christian Education Classrooms, Interactive ${TELA_BRAND} Curriculum Library, and Department Operations.`,
+    `Great Faith Ministries — Official Plajah Elevate Organization Account, Christian Education Classrooms, Interactive ${CANVAS_BRAND} Curriculum Library, and Department Operations.`,
   accentColor: '#8B5CF6',
   creatorId: 'great-faith-admin',
   admins: ['great-faith-admin'],
@@ -557,7 +557,7 @@ export async function copyCurriculumPairToOrgAssets(params: {
     scopeKind: targetScopeKind,
     scopeId: targetOrgId,
     uploadedByUid: uid,
-    name: `${params.unitTitle} (Interactive ${TELA_BRAND} Document).tela`,
+    name: `${params.unitTitle} (Interactive ${CANVAS_BRAND} Document).tela`,
     kind: 'doc',
     mimeType: 'application/vnd.plajah.tela+json',
     url: `/tela/${encodeURIComponent(params.telaDoc.id)}`,
@@ -572,7 +572,7 @@ export async function copyCurriculumPairToOrgAssets(params: {
     pairedAssetId: originalAssetId,
     sourceUrl: params.sourceUrl,
     rawContentText: params.rawCurriculumText,
-    tags: [departmentFolder, documentClassFolder, `Interactive ${TELA_BRAND} Document`, 'Mastery Enabled'],
+    tags: [departmentFolder, documentClassFolder, `Interactive ${CANVAS_BRAND} Document`, 'Mastery Enabled'],
     status: 'APPROVED',
     scanStatus: 'CLEAN',
     versionCount: 1,
@@ -840,7 +840,7 @@ export async function listHqAssets(scope: OwnerScope, includeTrash = false): Pro
               scopeKind: isUserScope ? 'user' : 'org',
               scopeId: scope.id,
               uploadedByUid: isUserScope ? scope.id : 'great-faith-admin',
-              name: `${u.title} (Interactive ${TELA_BRAND} Document).tela`,
+              name: `${u.title} (Interactive ${CANVAS_BRAND} Document).tela`,
               kind: 'doc',
               mimeType: 'application/vnd.plajah.tela+json',
               url: `/tela/${encodeURIComponent(u.telaDocId)}`,
@@ -855,7 +855,7 @@ export async function listHqAssets(scope: OwnerScope, includeTrash = false): Pro
               pairedAssetId: origId,
               sourceUrl: u.sourceUrl,
               rawContentText: u.rawCurriculumText,
-              tags: [primaryFolder, docClass, `Interactive ${TELA_BRAND} Document`, 'Mastery Enabled'],
+              tags: [primaryFolder, docClass, `Interactive ${CANVAS_BRAND} Document`, 'Mastery Enabled'],
               status: 'APPROVED',
               scanStatus: 'CLEAN',
               versionCount: 1,

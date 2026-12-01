@@ -3,7 +3,7 @@
 // JPG/TIFF (we accept JPG/PNG). Apple Books asks for at least 1400px wide, so the KDP-ideal size clears it.
 
 import type { CoverInfo, Finding } from './types';
-import { TELA_BRAND } from '../tela/telaBrand';
+import { CANVAS_BRAND } from '../tela/telaBrand';
 
 export const COVER_IDEAL = { width: 1600, height: 2560, ratio: 1.6 };
 export const COVER_MIN = { width: 625, height: 1000 };
@@ -25,7 +25,7 @@ export function evaluateCover(c: Pick<CoverInfo, 'width' | 'height' | 'bytes' | 
   if (!COVER_OK_MIME.includes(c.mime)) mk('format', 'error', `Cover is ${c.mime || 'an unknown type'}; use JPG or PNG.`, 'Export your cover as JPEG (smaller) or PNG.', 'KDP / Apple / Kobo');
   if (c.bytes > COVER_MAX_BYTES) mk('too_big', 'error', `Cover file is ${(c.bytes / 1048576).toFixed(1)} MB; the limit is 50 MB.`, 'Export as JPEG at quality ~85.', 'KDP');
   if (c.width < COVER_MIN.width || c.height < COVER_MIN.height)
-    mk('too_small', 'error', `Cover is ${c.width}x${c.height}px — below the ${COVER_MIN.width}x${COVER_MIN.height}px minimum.`, `Use a larger source, or re-make it in ${TELA_BRAND} at 1600x2560.`, 'KDP hard minimum');
+    mk('too_small', 'error', `Cover is ${c.width}x${c.height}px — below the ${COVER_MIN.width}x${COVER_MIN.height}px minimum.`, `Use a larger source, or re-make it in ${CANVAS_BRAND} at 1600x2560.`, 'KDP hard minimum');
   else if (c.width < COVER_IDEAL.width || c.height < COVER_IDEAL.height)
     mk('low_res', 'warning', `Cover is ${c.width}x${c.height}px; ${COVER_IDEAL.width}x${COVER_IDEAL.height}px is ideal and looks sharp on retina screens.`, 'Re-export at 1600x2560 or larger if you have the source.', 'KDP ideal');
   if (ratio && (ratio < 1.3 || ratio > 2.0)) mk('ratio_bad', 'error', `Cover ratio is ${ratio.toFixed(2)} (height/width). Book covers should be about 1.6.`, 'Use the crop helper to trim to 1.6 : 1.', 'KDP / Apple');

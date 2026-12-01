@@ -50,7 +50,7 @@ import {
 } from '../../services/sacredLibraryCurriculumBridge';
 import { pinResearchSource } from '../../services/sacredResearch';
 import { getOrgEducationFolderName } from '../../services/orgAssets';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export interface TelaDocumentPreviewProps {
   isOpen: boolean;
@@ -290,7 +290,7 @@ export const TelaDocumentPreviewModal: React.FC<TelaDocumentPreviewProps> = ({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[10px] font-black uppercase tracking-widest text-amber-300">
-                Living {TELA_BRAND} Document Preview · {activeTemplate.badgeLabel}
+                Living {CANVAS_BRAND} Document Preview · {activeTemplate.badgeLabel}
               </span>
               <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-black inline-flex items-center gap-1">
                 <FolderOpen size={10} /> {orgName} → {departmentFolder}
@@ -315,7 +315,7 @@ export const TelaDocumentPreviewModal: React.FC<TelaDocumentPreviewProps> = ({
                 viewMode === 'SPLIT' ? 'bg-amber-400 text-black' : 'text-white/70 hover:text-white'
               }`}
             >
-              <Columns size={12} /> Original + Living {TELA_BRAND} Split
+              <Columns size={12} /> Original + Living {CANVAS_BRAND} Split
             </button>
             <button
               type="button"
@@ -324,7 +324,7 @@ export const TelaDocumentPreviewModal: React.FC<TelaDocumentPreviewProps> = ({
                 viewMode === 'TELA_ONLY' ? 'bg-amber-400 text-black' : 'text-white/70 hover:text-white'
               }`}
             >
-              <Sparkles size={12} /> Living {TELA_BRAND} Paper Only
+              <Sparkles size={12} /> Living {CANVAS_BRAND} Paper Only
             </button>
             <button
               type="button"
@@ -383,7 +383,7 @@ export const TelaDocumentPreviewModal: React.FC<TelaDocumentPreviewProps> = ({
               }}
               className="px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-black text-[11px] font-black inline-flex items-center gap-1.5"
             >
-              <ExternalLink size={12} /> Open Full {TELA_BRAND} Canvas
+              <ExternalLink size={12} /> Open Full {CANVAS_BRAND} Canvas
             </button>
           )}
 
@@ -391,7 +391,7 @@ export const TelaDocumentPreviewModal: React.FC<TelaDocumentPreviewProps> = ({
             type="button"
             onClick={onClose}
             className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white/80 hover:text-white"
-            aria-label={`Close ${TELA_BRAND} preview`}
+            aria-label={`Close ${CANVAS_BRAND} preview`}
           >
             <X size={16} />
           </button>
@@ -565,7 +565,7 @@ export const TelaDocumentPreviewModal: React.FC<TelaDocumentPreviewProps> = ({
               <div className="flex items-center gap-2">
                 <Sparkles size={14} className="text-amber-400" />
                 <span className="text-xs font-black uppercase tracking-wider text-amber-300">
-                  Living Interactive {TELA_BRAND} Document · {activeTemplate.name}
+                  Living Interactive {CANVAS_BRAND} Document · {activeTemplate.name}
                 </span>
               </div>
 
@@ -1056,7 +1056,7 @@ export const TelaDocumentPreviewModal: React.FC<TelaDocumentPreviewProps> = ({
                                     onChange={(e) =>
                                       setPreviewResponses((prev) => ({ ...prev, [q.id]: e.target.value }))
                                     }
-                                    placeholder={`Type your response on this living ${TELA_BRAND} worksheet...`}
+                                    placeholder={`Type your response on this living ${CANVAS_BRAND} worksheet...`}
                                     className="w-full border rounded-xl px-3.5 py-2 text-xs outline-none transition"
                                     style={{
                                       backgroundColor: activeTemplate.paperBg,
@@ -1078,7 +1078,7 @@ export const TelaDocumentPreviewModal: React.FC<TelaDocumentPreviewProps> = ({
                                     >
                                       {q.correctAnswer && (
                                         <div>
-                                          <strong>Bound {TELA_BRAND} Answer Key:</strong> {q.correctAnswer}
+                                          <strong>Bound {CANVAS_BRAND} Answer Key:</strong> {q.correctAnswer}
                                         </div>
                                       )}
                                       {q.explanation && (
@@ -1104,7 +1104,7 @@ export const TelaDocumentPreviewModal: React.FC<TelaDocumentPreviewProps> = ({
                           <span>
                             {gradeSummary
                               ? `${activeTemplate.completionRewardLabel} · Score: ${gradeSummary.earned}/${gradeSummary.total} pts (${gradeSummary.pct}%)`
-                              : `Interactive ${TELA_BRAND} Base Table · ${questionsList.length} Auto-Graded Fields`}
+                              : `Interactive ${CANVAS_BRAND} Base Table · ${questionsList.length} Auto-Graded Fields`}
                           </span>
                         </div>
                         <button

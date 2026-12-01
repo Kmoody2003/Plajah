@@ -13,7 +13,7 @@ import { checkIsbn } from './isbn';
 import { isBisacShape } from './bisac';
 import { PRICE_CEILING, PRICE_FLOOR } from './pricing';
 import { stripTags } from './util';
-import { TELA_BRAND } from '../tela/telaBrand';
+import { CANVAS_BRAND } from '../tela/telaBrand';
 
 export type PreflightChapter = Pick<ManuscriptChapter, 'id' | 'title' | 'text' | 'wordCount' | 'kind' | 'included'>;
 
@@ -205,7 +205,7 @@ export function runPreflight(inp: PreflightInput): PreflightResult {
   }
 
   // ── Cover ──
-  if (!inp.cover) add(f('cover.missing', 'error', 'cover', 'A cover image is required.', `Upload one (ideal 1600x2560 JPG/PNG) or make one in ${TELA_BRAND}.`, 'KDP / Apple / Kobo'));
+  if (!inp.cover) add(f('cover.missing', 'error', 'cover', 'A cover image is required.', `Upload one (ideal 1600x2560 JPG/PNG) or make one in ${CANVAS_BRAND}.`, 'KDP / Apple / Kobo'));
   else for (const x of evaluateCover(inp.cover).findings) add(x);
 
   // ── Pricing ──

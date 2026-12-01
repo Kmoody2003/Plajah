@@ -25,7 +25,7 @@ import { measurePage, rasterizePage, rasterizeRegion, sampleMaxTac, settle, soft
 import WrapDesigner from './WrapDesigner';
 import type { RasterPage } from '../../../services/print/pressPdf';
 import type { ResolvedFont } from '../../../services/print/vector';
-import { TELA_BRAND } from '../../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 interface Props {
   doc: TelaDoc;
@@ -307,7 +307,7 @@ const PrepressPanel: React.FC<Props> = ({ doc, renderFrame, onSetSpec, onAddBlan
                   <div className="mb-2 flex items-center gap-2 text-[12px] text-white/70"><Eye size={14} className="text-[#8FF5FF]" /> Soft proof — {cond.label}{proof && cond.colorModel === 'CMYK' && <span className={proof.gamut > 2 ? 'text-amber-300' : 'text-emerald-300'}> · {proof.gamut.toFixed(1)}% of the page is outside what this press can print</span>}
                     <button onClick={() => { setProofId(null); setProof(null); }} className="ml-auto text-white/40 hover:text-white"><X size={14} /></button></div>
                   {proof ? <img src={proof.url} alt="Soft proof" className="max-h-[520px] bg-white" /> : <p className="text-[12px] text-white/40"><Loader2 size={12} className="mr-1 inline animate-spin" />Rendering proof…</p>}
-                  <p className="mt-2 text-[10.5px] text-white/35">Screen approximation using {TELA_BRAND}’s printer model, not a contract proof. Order a hard proof for colour-critical work.</p>
+                  <p className="mt-2 text-[10.5px] text-white/35">Screen approximation using {CANVAS_BRAND}’s printer model, not a contract proof. Order a hard proof for colour-critical work.</p>
                 </div>
               )}
             </main>

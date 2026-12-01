@@ -18,7 +18,7 @@ import {
 } from '../../../services/postman/lettersService';
 import { fmtRange, parseQuickAdd } from '../../../services/postman/calendarTime';
 import type { TelaDoc, UserProfile } from '../../../types';
-import { TELA_BRAND } from '../../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 const TelaEmbed = lazy(() => import('../../tela/TelaEmbed'));
 const TelaView = lazy(() => import('../../tela/TelaView'));
@@ -111,7 +111,7 @@ const LetterWriter: React.FC<LetterWriterProps> = ({ roomId: fixedRoom, toName, 
     const id = `letter_${Date.now().toString(36)}`;
     const doc = telaDoc ?? buildLetterDoc(content, { docId: id, ownerId: me?.uid ?? 'me' });
     const res = await saveTelaDoc({ ...doc, id: doc.id || id });
-    if (!res.ok) { setError(`${TELA_BRAND} could not open this letter on this device.`); return; }
+    if (!res.ok) { setError(`${CANVAS_BRAND} could not open this letter on this device.`); return; }
     setTelaEditingId(doc.id || id);
   }, [content, me?.uid, telaDoc]);
 
@@ -199,7 +199,7 @@ const LetterWriter: React.FC<LetterWriterProps> = ({ roomId: fixedRoom, toName, 
             {preview ? 'Keep writing' : 'See it as sent'}
           </Button>
           <Button variant="secondary" size="sm" icon={<Wand2 />} onClick={() => void finishInTela()}>
-            {telaDoc ? `Edit in ${TELA_BRAND}` : `Finish in ${TELA_BRAND}`}
+            {telaDoc ? `Edit in ${CANVAS_BRAND}` : `Finish in ${CANVAS_BRAND}`}
           </Button>
           <IconButton variant="ghost" size="sm" aria-label="Close" onClick={onClose}><X /></IconButton>
         </div>
@@ -298,7 +298,7 @@ const LetterWriter: React.FC<LetterWriterProps> = ({ roomId: fixedRoom, toName, 
                   />
                 </div>
                 {telaDoc && (
-                  <p className="pm-paper__note">This letter was finished in {TELA_BRAND} — what you see in “See it as sent” is what arrives.</p>
+                  <p className="pm-paper__note">This letter was finished in {CANVAS_BRAND} — what you see in “See it as sent” is what arrives.</p>
                 )}
               </div>
             )}
@@ -479,7 +479,7 @@ const LetterWriter: React.FC<LetterWriterProps> = ({ roomId: fixedRoom, toName, 
 
       {telaEditingId && createPortal(
         <div className="fixed inset-0 z-[400]" style={{ background: '#0a0a10' }}>
-          <Suspense fallback={<p className="p-8">Opening {TELA_BRAND}…</p>}>
+          <Suspense fallback={<p className="p-8">Opening {CANVAS_BRAND}…</p>}>
             <TelaView initialDocId={telaEditingId} onBack={() => void returnFromTela()} />
           </Suspense>
         </div>,

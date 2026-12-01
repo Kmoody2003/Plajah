@@ -1,16 +1,33 @@
-// telaBrand — the user-facing name (Telaio, Italian for "loom") of the Tela
-// document & creative engine.
+// telaBrand — the user-facing names for the Tela canvas and engine.
 //
-// "Tela" is the engine's internal code name (TelaDoc, TelaFrame, telaStore…)
-// and stays that way in code, stored data, IDs and logs. Everything a person
-// can SEE should read the product name from here, so the public brand can be
-// changed in this one line without touching engine code or saved documents.
+//   Plajah Create  → the hub where every creative tool lives
+//   Tutto          → the canvas people create on (CANVAS_BRAND)
+//   Telaio         → the engine underneath it (ENGINE_BRAND)
+//
+// "Tela" is the internal code name (TelaDoc, TelaFrame, telaStore…) and stays
+// that way in code, stored data, IDs and logs. Everything a person can SEE
+// reads its name from here, so either brand can change in one line without
+// touching engine code or saved documents.
 //
 // Rules:
-// - Use TELA_BRAND in UI text, buttons, tooltips, aria labels, prompts,
-//   toasts and user-facing error messages.
-// - Do NOT use it in IDs, keys, persisted values, category/filter values,
+// - CANVAS_BRAND for anything a person opens, makes, saves or shares:
+//   "Open in Tutto", "Tutto document", "your Tutto library".
+// - ENGINE_BRAND only for engine credits and capabilities:
+//   "Powered by Telaio", "Telaio Document Intelligence", print/PDF producer.
+// - Neither in IDs, keys, persisted values, category/filter values,
 //   analytics event names or console/log prefixes.
-// - In UI copy, say "document", never "TelaDoc"/"Tela Doc" — spoken aloud it
-//   sounds like Teladoc, the telehealth company.
-export const TELA_BRAND = 'Telaio';
+// - Say "document", never "Doc" after a brand ("TelaDoc" sounds like
+//   Teladoc, the telehealth company), and don't add "Studio" after the
+//   canvas name: Plajah already has dozens of "X Studio" surfaces.
+
+/** The canvas: Italian for "everything" — one canvas that becomes whatever you are making. */
+export const CANVAS_BRAND = 'Tutto';
+
+/** The engine: Italian for "loom" — the thing that weaves the canvas. */
+export const ENGINE_BRAND = 'Telaio';
+
+/** One line that says what the canvas is. */
+export const CANVAS_TAGLINE = 'One canvas, every shape.';
+
+/** The engine credit shown on canvas-powered surfaces. */
+export const ENGINE_CREDIT = `Powered by the ${ENGINE_BRAND} Engine`;

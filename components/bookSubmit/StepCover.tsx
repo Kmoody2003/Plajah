@@ -4,7 +4,7 @@ import type { BookDraft } from '../../services/bookmeta/types';
 import { evaluateCover, COVER_IDEAL } from '../../services/bookmeta/cover';
 import { cropToRatio, readImage, sniffImageMime, uploadCover } from '../../services/bookmeta/coverUpload';
 import { Card, FindingList, btnGhost } from './ui';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 interface Props {
   draft: BookDraft;
@@ -79,11 +79,11 @@ export default function StepCover({ draft, update, flush }: Props) {
             <div className="flex flex-wrap gap-2">
               <button type="button" className={btnGhost} onClick={() => input.current?.click()} disabled={busy}><ImagePlus size={14} /> {cover ? 'Replace cover' : 'Upload cover'}</button>
               <button type="button" className={btnGhost} onClick={cropCurrent} disabled={busy || !cover}><Crop size={14} /> Crop to 1.6 : 1</button>
-              <button type="button" className={btnGhost} onClick={openTela}><Palette size={14} /> Make a cover in {TELA_BRAND}</button>
+              <button type="button" className={btnGhost} onClick={openTela}><Palette size={14} /> Make a cover in {CANVAS_BRAND}</button>
               {cover && <button type="button" className={btnGhost} onClick={() => update({ cover: null })}><Trash2 size={14} /> Remove</button>}
             </div>
             <input ref={input} type="file" accept="image/jpeg,image/png" className="hidden" onChange={e => { void take(e.target.files?.[0]); e.target.value = ''; }} />
-            <p className="text-[11px] text-white/35 leading-snug">Making one in {TELA_BRAND} saves your draft first. Export it at 1600 x 2560, then come back through "My Books" and upload it here.</p>
+            <p className="text-[11px] text-white/35 leading-snug">Making one in {CANVAS_BRAND} saves your draft first. Export it at 1600 x 2560, then come back through "My Books" and upload it here.</p>
             {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
           </Card>
           {cover && report && (

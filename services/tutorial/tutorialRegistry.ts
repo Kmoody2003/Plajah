@@ -1,4 +1,4 @@
-import { TELA_BRAND } from '../tela/telaBrand';
+import { ENGINE_BRAND } from '../tela/telaBrand';
 // services/tutorial/tutorialRegistry.ts
 // Platform Self-Building Tutorial Engine — Feature Specifications & Markup Registry
 
@@ -361,7 +361,7 @@ export const TUTORIAL_REGISTRY: Record<string, FeatureTutorial> = {
         stepNumber: 1,
         id: 'step-1-upload-sheet',
         title: 'Scan or Upload Paper Worksheet',
-        instruction: `Upload a PDF or photo of any worksheet. ${TELA_BRAND} Document Intelligence auto-detects question fields, answer blanks, and diagrams.`,
+        instruction: `Upload a PDF or photo of any worksheet. ${ENGINE_BRAND} Document Intelligence auto-detects question fields, answer blanks, and diagrams.`,
         targetSelector: '#academia-worksheet-upload',
         actionType: 'click',
         badges: ['OCR & Vector Trace', 'Formula Detection'],

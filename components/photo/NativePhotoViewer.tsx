@@ -55,7 +55,7 @@ import {
 // mode needs it, so plain photo viewing stays light and opens fast.
 const SpatialMedia = React.lazy(() => import('../SpatialMedia'));
 import { useContextMenu } from '../ui/ContextMenu';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export interface NativePhotoViewerProps {
   initialFile: WindowsPickedFile;
@@ -612,7 +612,7 @@ export default function NativePhotoViewer({
     },
     {
       id: 'send_tela',
-      label: `Open in ${TELA_BRAND} Studio`,
+      label: `Open in ${CANVAS_BRAND}`,
       icon: <Layout size={14} className="text-amber-300" />,
       onSelect: (f) => onSendToTela?.(f),
     },
@@ -875,7 +875,7 @@ export default function NativePhotoViewer({
                     className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-white/80 hover:text-white hover:bg-white/10 text-left"
                   >
                     <Layout size={14} className="text-amber-300" />
-                    Open in {TELA_BRAND} Studio
+                    Open in {CANVAS_BRAND}
                   </button>
                 )}
                 {onSendToSalon && (

@@ -8,7 +8,7 @@ import { B, BO, I, IO, M, N, NO, firstErr, nums, numResult, omitted, pairs } fro
 import { invertMatrix } from './math';
 import { alias, def } from './registry';
 import * as st from './statcore';
-import { TELA_BRAND } from '../../telaBrand';
+import { CANVAS_BRAND } from '../../telaBrand';
 
 const L = { lift: 'all' as const };
 const nr = (x: number) => numResult(x);
@@ -148,7 +148,7 @@ def('MINIFS', 'stat', 3, 255, 'min_range, criteria_range1, criteria1, ...', 'Min
 }, { lift: [2, 4, 6, 8, 10, 12, 14, 16], future: true });
 
 def('AVERAGE', 'stat', 1, 255, 'number1, [number2], ...', 'Arithmetic mean.', (a, f) => { const xs = nums(a, f); if (isErr(xs)) return xs; return xs.length ? st.mean(xs) : ERR.DIV0; });
-alias('AVG', 'AVERAGE', { desc: `Legacy ${TELA_BRAND} alias of AVERAGE.`, category: 'compat' });
+alias('AVG', 'AVERAGE', { desc: `Legacy ${CANVAS_BRAND} alias of AVERAGE.`, category: 'compat' });
 def('AVERAGEA', 'stat', 1, 255, 'value1, ...', 'Mean counting text as 0 and logicals.', (a, f) => { const xs = nums(a, f, { aMode: true }); if (isErr(xs)) return xs; return xs.length ? st.mean(xs) : ERR.DIV0; });
 const maxOf = (xs: number[]) => { let m = -Infinity; for (const x of xs) if (x > m) m = x; return xs.length ? m : 0; };
 const minOf = (xs: number[]) => { let m = Infinity; for (const x of xs) if (x < m) m = x; return xs.length ? m : 0; };

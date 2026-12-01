@@ -21,7 +21,7 @@ import {
 import type { OraProfile, OraCheckin, OraEntry, OraGoal, OraRitual } from '../../types';
 import { openOraJournalInTela } from '../../services/telaDomainAdapters';
 import { auth } from '../../services/backendService';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 /**
  * Ora — the Room (Direction A behind the orb).
@@ -314,7 +314,7 @@ const LonghandTab: React.FC<{
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 'var(--pj-space-3)' }}>
           <Button variant="primary" size="lg" icon={<Plus />} onClick={() => setWriting(true)} fullWidth>Write today</Button>
-          <Button variant="outline" size="lg" icon={<LayoutPanelTop />} loading={openingTela} onClick={async () => { setOpeningTela(true); try { await onOpenTela(); } finally { setOpeningTela(false); } }}>Open in {TELA_BRAND}</Button>
+          <Button variant="outline" size="lg" icon={<LayoutPanelTop />} loading={openingTela} onClick={async () => { setOpeningTela(true); try { await onOpenTela(); } finally { setOpeningTela(false); } }}>Open in {CANVAS_BRAND}</Button>
         </div>
       )}
 

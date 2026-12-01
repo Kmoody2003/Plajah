@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { BookHeart, BookOpen, FileText, Hash, Pin, Plus, Search, Trash2 } from 'lucide-react';
 import type { TelaBlock, TelaNoteEntry, TelaNoteKind, TelaNotesDevice } from '../../types';
 import TelaWriter, { makeBlock } from './TelaWriter';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 interface TelaNotesProps {
   device: TelaNotesDevice;
@@ -65,7 +65,7 @@ const TelaNotes: React.FC<TelaNotesProps> = ({ device, readOnly, onChange }) => 
         <div className="p-3 border-b border-white/[.08]">
           <div className="flex items-center gap-2 mb-3">
             <span className="w-8 h-8 rounded-[10px] grid place-items-center" style={{ background: 'linear-gradient(135deg,#6B0099,#D40055)' }}><BookHeart size={15}/></span>
-            <div className="min-w-0"><strong className="block text-[12px] truncate">{device.name || `${TELA_BRAND} Notes`}</strong><span className="block text-[8px] uppercase tracking-[.14em] text-white/35">Notes · journals · ideas</span></div>
+            <div className="min-w-0"><strong className="block text-[12px] truncate">{device.name || `${CANVAS_BRAND} Notes`}</strong><span className="block text-[8px] uppercase tracking-[.14em] text-white/35">Notes · journals · ideas</span></div>
           </div>
           <label className="h-8 px-2.5 flex items-center gap-2 rounded-[9px] bg-white/[.06] border border-white/[.08]">
             <Search size={12} className="text-white/35"/><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search everything" className="min-w-0 flex-1 bg-transparent outline-none text-[10px] text-white placeholder:text-white/25"/>
@@ -86,7 +86,7 @@ const TelaNotes: React.FC<TelaNotesProps> = ({ device, readOnly, onChange }) => 
           })}
           {!filtered.length && <p className="px-3 py-5 text-center text-[9px] text-white/28">No notes found.</p>}
         </div>
-        {device.domainBinding && <div className="px-3 py-2 text-[8px] leading-relaxed text-white/32 border-t border-white/[.08]">↔ {device.domainBinding.label || device.domainBinding.entity}<br/>Bidirectional {TELA_BRAND} component</div>}
+        {device.domainBinding && <div className="px-3 py-2 text-[8px] leading-relaxed text-white/32 border-t border-white/[.08]">↔ {device.domainBinding.label || device.domainBinding.entity}<br/>Bidirectional {CANVAS_BRAND} component</div>}
       </aside>
 
       <main className="flex-1 min-w-0 flex flex-col">

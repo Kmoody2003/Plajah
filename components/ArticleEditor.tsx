@@ -31,7 +31,7 @@ import { loadArticleTemplates, prepareTelaDoc, saveDraft, workingCopy, type Arti
 import { makeVariants } from '../services/journalist/headlineTester';
 import { detectCheckableClaims } from '../services/journalist/factCheck';
 import type { Claim } from '../services/journalist/types';
-import { TELA_BRAND } from '../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 interface ArticleEditorProps {
   article?: Article;
@@ -119,7 +119,7 @@ const ArticleEditor: React.FC<ArticleEditorProps> = ({ article, onSave, onCancel
     surface: 'article-editor',
     domain: 'writing',
     title: `Editing article: ${title || 'Untitled'}`,
-    summary: `${blocks.length} block(s), ~${ariaWordCount} words${subtitle ? `; subtitle "${subtitle}"` : ''}. You are co-authoring with the writer — continue, tighten, or restructure the piece in their voice. This is a journalism tool: never invent facts, quotes or sources; you can propose headline variants, pick a ${TELA_BRAND} layout, and flag claims for the writer to fact-check (you cannot verify them).`,
+    summary: `${blocks.length} block(s), ~${ariaWordCount} words${subtitle ? `; subtitle "${subtitle}"` : ''}. You are co-authoring with the writer — continue, tighten, or restructure the piece in their voice. This is a journalism tool: never invent facts, quotes or sources; you can propose headline variants, pick a ${CANVAS_BRAND} layout, and flag claims for the writer to fact-check (you cannot verify them).`,
     documentText: ariaPlainText,
     data: {
       articleTitle: title,
@@ -150,8 +150,8 @@ const ArticleEditor: React.FC<ArticleEditorProps> = ({ article, onSave, onCancel
       { id: 'suggestHeadlines', label: 'Propose headline variants',
         description: 'Offer alternative headlines in the Headline tab. Use only facts stated in the article, sentence case, under 70 characters. The writer chooses; nothing is replaced.',
         params: { variants: 'headline alternatives, one per line' } },
-      { id: 'pickTemplate', label: `Choose the ${TELA_BRAND} layout template`,
-        description: `Select an article layout from the ${TELA_BRAND} template gallery by id or name. Use an empty string for the built-in masthead.`,
+      { id: 'pickTemplate', label: `Choose the ${CANVAS_BRAND} layout template`,
+        description: `Select an article layout from the ${CANVAS_BRAND} template gallery by id or name. Use an empty string for the built-in masthead.`,
         params: { template: 'template id or name' } },
       { id: 'flagClaims', label: 'Flag claims for fact-checking',
         description: 'Add sentences from the article to the fact-check list as UNVERIFIED. You can never mark a claim verified; only the human journalist can.',
@@ -199,7 +199,7 @@ const ArticleEditor: React.FC<ArticleEditorProps> = ({ article, onSave, onCancel
         const q = String(template ?? '').trim().toLowerCase();
         if (!q) { setTemplateId(''); return { ok: true, message: 'Using the built-in masthead.' }; }
         const hit = all.find(t => t.id.toLowerCase() === q || t.name.toLowerCase() === q) || all.find(t => t.name.toLowerCase().includes(q));
-        if (!hit) return { ok: false, message: all.length ? `No template matches. Available: ${all.slice(0, 12).map(t => t.name).join(', ')}.` : `There are no article templates in the ${TELA_BRAND} gallery yet.` };
+        if (!hit) return { ok: false, message: all.length ? `No template matches. Available: ${all.slice(0, 12).map(t => t.name).join(', ')}.` : `There are no article templates in the ${CANVAS_BRAND} gallery yet.` };
         setTemplateId(hit.id); return { ok: true, message: `Layout set to "${hit.name}".` };
       },
       flagClaims: ({ claims: list }) => {

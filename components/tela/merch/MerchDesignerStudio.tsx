@@ -27,7 +27,7 @@ import {
   type MerchProjectSummary, type MerchShot, type MerchShotSetup,
 } from '../../../services/merchStudio/types';
 import type { SculptBrushType, MatCapPreset } from '../../../services/tela/tela3dSculptEngine';
-import { TELA_BRAND } from '../../../services/tela/telaBrand';
+import { CANVAS_BRAND, ENGINE_BRAND } from '../../../services/tela/telaBrand';
 
 const Tela3DCanvas = React.lazy(() => import('../Tela3DCanvas'));
 
@@ -487,7 +487,7 @@ export default function MerchDesignerStudio({ onClose, initialProjectId }: Merch
     <div className="fixed inset-0 z-[9999] flex flex-col bg-[#0b0a0f] text-white font-sans" data-testid="merch-designer">
       {/* ── Top bar ── */}
       <header className="h-14 shrink-0 flex items-center gap-3 px-3 border-b border-white/[0.07] bg-[#0e0d13]">
-        <button onClick={onClose} className="grid place-items-center w-9 h-9 rounded-[10px] text-white/70 hover:text-white hover:bg-white/[0.07]" title={`Back to ${TELA_BRAND}`}><ArrowLeft size={17} /></button>
+        <button onClick={onClose} className="grid place-items-center w-9 h-9 rounded-[10px] text-white/70 hover:text-white hover:bg-white/[0.07]" title={`Back to ${CANVAS_BRAND}`}><ArrowLeft size={17} /></button>
         <div className="flex items-center gap-2">
           <div className="grid place-items-center w-8 h-8 rounded-[9px]" style={{ background: 'linear-gradient(135deg,#ff5a8a,#ff9a3c)' }}><Shirt size={16} /></div>
           <div className="leading-tight">
@@ -698,7 +698,7 @@ export default function MerchDesignerStudio({ onClose, initialProjectId }: Merch
               <textarea value={promptExtra} onChange={(e) => setPromptExtra(e.target.value)} rows={2} placeholder="Add details (e.g. 'eucalyptus sprigs, morning mist')" className="w-full mb-2 px-2 py-1.5 rounded-[8px] bg-black/30 border border-white/10 text-[12px] outline-none" />
               <Slider label="Freedom from the 3D render" value={strength ?? scene.genStrength} min={0.5} max={1} step={0.01} onChange={setStrength} />
               <button onClick={() => void generate()} disabled={!!busy || !engine?.online} className={`${btnPrimary} w-full`} style={{ background: 'linear-gradient(135deg,#ff5a8a,#a855f7)' }}><Sparkles size={15} /> Generate photo</button>
-              {!engine?.online && <div className="text-[10.5px] text-white/40 mt-2">Start the {TELA_BRAND} runtime (engines/tela-diffusion) or open Plajah's desktop app to generate. Rendered shots work without it.</div>}
+              {!engine?.online && <div className="text-[10.5px] text-white/40 mt-2">Start the {ENGINE_BRAND} runtime (engines/tela-diffusion) or open Plajah's desktop app to generate. Rendered shots work without it.</div>}
             </>
           )}
         </aside>

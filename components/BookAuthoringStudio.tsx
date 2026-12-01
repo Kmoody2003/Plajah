@@ -49,7 +49,7 @@ import {
   createEmptyBaseTemplateStudioPage,
   createEmptyBaseTemplateStudioBook,
 } from '../services/comic/comicStudioBridge';
-import { TELA_BRAND } from '../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 // ─── Typography CSS (injected once) ──────────────────────────────────────────
 
@@ -1342,7 +1342,7 @@ export default function BookAuthoringStudio({ onBack, initialBook }: Props) {
                   className="absolute right-0 top-full mt-2 w-48 bg-[#181818] border border-white/8 rounded-xl overflow-hidden shadow-2xl z-50">
                   {[
                     { label:'Publish & Protect', icon:<Globe size={12}/>, action:()=>setShowPublish(true) },
-                    { label:`${TELA_BRAND} edition`, icon:<Sparkles size={12}/>, action:()=>setBookTelaTab('upgrade') },
+                    { label:`${CANVAS_BRAND} edition`, icon:<Sparkles size={12}/>, action:()=>setBookTelaTab('upgrade') },
                     { label:'EPUB / PDF (open formats)', icon:<Download size={12}/>, action:()=>setBookTelaTab('export') },
                     { label:'Print / PDF', icon:<Printer size={12}/>, action:()=>window.print() },
                     { label:'HTML file', icon:<Download size={12}/>, action:()=>{ const h=buildHTML(book); const b=new Blob([h],{type:'text/html'}); const u=URL.createObjectURL(b); const a=document.createElement('a'); a.href=u; a.download=`${book.title}.html`; a.click(); URL.revokeObjectURL(u); } },

@@ -53,7 +53,7 @@ import {
 import { TelaDocumentPreviewModal } from '../church/TelaDocumentPreviewModal';
 import { launchChoraEnvironment, MUSIC_SUB_DEPARTMENTS } from '../../services/melosService';
 import { downloadCompleteOrgZeroLockInArchive } from '../../services/chmsExport';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND, ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 export type CompoundSuiteTab =
   | 'FACILITIES'
@@ -388,7 +388,7 @@ export const ElevateTelaOperationsSuite: React.FC<ElevateTelaOperationsSuiteProp
   };
 
   const TABS: Array<{ id: CompoundSuiteTab; label: string; sub: string; icon: React.FC<any> }> = [
-    { id: 'FACILITIES', label: 'Facilities & Rooms', sub: `Conflict Engine + Floorplan ${TELA_BRAND}`, icon: Building2 },
+    { id: 'FACILITIES', label: 'Facilities & Rooms', sub: `Conflict Engine + Floorplan ${CANVAS_BRAND}`, icon: Building2 },
     { id: 'MATRIX_SAFETY', label: 'Matrix & Blockouts', sub: 'Multi-Week Grid + BG Check Gate', icon: Calendar },
     { id: 'CHECKIN_RATIOS', label: 'Ratios & Paging', sub: '1:4 Child Safety + Thermal Labels', icon: ShieldCheck },
     { id: 'WORKFLOWS_FORMS', label: 'Workflows & TelaForms', sub: 'Automated Pipelines + Waivers', icon: GitBranch },
@@ -403,13 +403,13 @@ export const ElevateTelaOperationsSuite: React.FC<ElevateTelaOperationsSuiteProp
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5 max-w-2xl">
             <div className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.22em] text-[#FF8C00]">
-              <Sparkles size={12} /> Plajah Elevate × {TELA_BRAND} Stack Compound Engine
+              <Sparkles size={12} /> Plajah Elevate × {ENGINE_BRAND} Stack Compound Engine
             </div>
             <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white" style={{ fontFamily: 'Outfit, sans-serif' }}>
-              Universal Operations, Safety &amp; Live {TELA_BRAND} Studio
+              Universal Operations, Safety &amp; Live {CANVAS_BRAND}
             </h2>
             <p className="text-xs text-white/65 leading-relaxed">
-              Every module works for <b>Churches, Cultural Institutions, Nonprofits, Clubs &amp; Schools</b> and compiles directly into live, multi-frame <b>{TELA_BRAND} Documents</b> (Vector floorplans, Base tables, Form waivers, and Writer dossiers).
+              Every module works for <b>Churches, Cultural Institutions, Nonprofits, Clubs &amp; Schools</b> and compiles directly into live, multi-frame <b>{CANVAS_BRAND} Documents</b> (Vector floorplans, Base tables, Form waivers, and Writer dossiers).
             </p>
           </div>
 
@@ -448,7 +448,7 @@ export const ElevateTelaOperationsSuite: React.FC<ElevateTelaOperationsSuiteProp
                   const files = await downloadCompleteOrgZeroLockInArchive(org);
                   setBanner({
                     title: 'Zero-Lock-In Complete Org Archive Exported',
-                    detail: `Exported ${files.length} portable CSV & Master JSON files (People, Households, Giving, Pledges, Attendance, Groups, Departments, Chora Songs & ${TELA_BRAND} Operations).`,
+                    detail: `Exported ${files.length} portable CSV & Master JSON files (People, Households, Giving, Pledges, Attendance, Groups, Departments, Chora Songs & ${CANVAS_BRAND} Operations).`,
                     tone: 'emerald',
                   });
                 }}
@@ -638,7 +638,7 @@ export const ElevateTelaOperationsSuite: React.FC<ElevateTelaOperationsSuiteProp
                     disabled={!resDraft.title.trim()}
                     className={`${pillBtn} w-full justify-center bg-gradient-to-r from-[#6B0099] via-[#D40055] to-[#FF8C00] text-white py-3 disabled:opacity-40`}
                   >
-                    <Plus size={14} /> Reserve Space &amp; Generate Floorplan {TELA_BRAND}
+                    <Plus size={14} /> Reserve Space &amp; Generate Floorplan {CANVAS_BRAND}
                   </button>
                 )}
               </div>
@@ -676,7 +676,7 @@ export const ElevateTelaOperationsSuite: React.FC<ElevateTelaOperationsSuiteProp
                     Facility Master Schedule &amp; Approvals
                   </div>
                   <h3 className="text-base font-black text-white">
-                    Room Bookings + Interactive {TELA_BRAND} Floorplans ({bundle.reservations.length})
+                    Room Bookings + Interactive {CANVAS_BRAND} Floorplans ({bundle.reservations.length})
                   </h3>
                 </div>
               </div>
@@ -684,7 +684,7 @@ export const ElevateTelaOperationsSuite: React.FC<ElevateTelaOperationsSuiteProp
               <div className="space-y-3">
                 {bundle.reservations.length === 0 ? (
                   <p className="text-xs text-white/45 py-8 text-center">
-                    No facility reservations yet. Book a room on the left to generate its 3-frame {TELA_BRAND} Floorplan &amp; Equipment Checklist.
+                    No facility reservations yet. Book a room on the left to generate its 3-frame {CANVAS_BRAND} Floorplan &amp; Equipment Checklist.
                   </p>
                 ) : (
                   bundle.reservations.map(r => {
@@ -716,14 +716,14 @@ export const ElevateTelaOperationsSuite: React.FC<ElevateTelaOperationsSuiteProp
                               onClick={() => void handleOpenReservationTela(r, true)}
                               className={`${pillBtn} bg-amber-400/20 border border-amber-400/40 text-amber-200 hover:bg-amber-400/30`}
                             >
-                              <Layers size={12} /> Preview 3-Frame {TELA_BRAND}
+                              <Layers size={12} /> Preview 3-Frame {CANVAS_BRAND}
                             </button>
                             <button
                               type="button"
                               onClick={() => void handleOpenReservationTela(r, false)}
                               className={`${pillBtn} bg-white/10 border border-white/15 text-white hover:bg-white/20`}
                             >
-                              <ExternalLink size={12} /> Full {TELA_BRAND} Canvas
+                              <ExternalLink size={12} /> Full {CANVAS_BRAND} Canvas
                             </button>
                           </div>
                         </div>
@@ -769,7 +769,7 @@ export const ElevateTelaOperationsSuite: React.FC<ElevateTelaOperationsSuiteProp
                 }}
                 className={`${pillBtn} bg-gradient-to-r from-[#6B0099] via-[#D40055] to-[#FF8C00] text-white`}
               >
-                <Layers size={13} /> Open Matrix &amp; Call Sheet in {TELA_BRAND}
+                <Layers size={13} /> Open Matrix &amp; Call Sheet in {CANVAS_BRAND}
               </button>
             </div>
 
@@ -1158,7 +1158,7 @@ export const ElevateTelaOperationsSuite: React.FC<ElevateTelaOperationsSuiteProp
                   }}
                   className={`${pillBtn} bg-gradient-to-r from-[#6B0099] via-[#D40055] to-[#FF8C00] text-white`}
                 >
-                  <Layers size={13} /> Open TelaForm + Pipeline Base in {TELA_BRAND}
+                  <Layers size={13} /> Open TelaForm + Pipeline Base in {CANVAS_BRAND}
                 </button>
               </div>
 
@@ -1278,7 +1278,7 @@ export const ElevateTelaOperationsSuite: React.FC<ElevateTelaOperationsSuiteProp
                   }}
                   className={`${pillBtn} bg-gradient-to-r from-[#6B0099] via-[#D40055] to-[#FF8C00] text-white`}
                 >
-                  <Layers size={13} /> Open Cabin, Bus &amp; Medical Manifest in {TELA_BRAND}
+                  <Layers size={13} /> Open Cabin, Bus &amp; Medical Manifest in {CANVAS_BRAND}
                 </button>
               </div>
 
@@ -1723,7 +1723,7 @@ export const ElevateTelaOperationsSuite: React.FC<ElevateTelaOperationsSuiteProp
                   }}
                   className={`${pillBtn} w-full justify-center bg-[#06D6A0] text-black disabled:opacity-40`}
                 >
-                  <Plus size={13} /> Record Non-Cash Asset &amp; Issue IRS {TELA_BRAND} Receipt
+                  <Plus size={13} /> Record Non-Cash Asset &amp; Issue IRS {CANVAS_BRAND} Receipt
                 </button>
               </div>
 
@@ -1743,7 +1743,7 @@ export const ElevateTelaOperationsSuite: React.FC<ElevateTelaOperationsSuiteProp
                       }}
                       className={`${pillBtn} bg-white/10 hover:bg-white/20 text-white`}
                     >
-                      <Layers size={12} /> Open IRS Pub 1771 {TELA_BRAND} Receipt
+                      <Layers size={12} /> Open IRS Pub 1771 {CANVAS_BRAND} Receipt
                     </button>
                   </div>
                 ))}

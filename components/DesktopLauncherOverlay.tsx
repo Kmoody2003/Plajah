@@ -43,7 +43,7 @@ import { fetchUserAnalytics, type UserKPIs } from '../services/analyticsService'
 import { listProjectsCloud } from '../services/fabulaProjects';
 import { getContinueWatching, type WatchEntry } from '../services/watchHistoryService';
 import DesktopAuthModal from './DesktopAuthModal';
-import { TELA_BRAND } from '../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 export type ActivityHorizon = 'ALL' | 'PRODUCTIVITY' | 'PLAY';
 export type ProductivitySubTab = 'WORK' | 'PERSONAL';
@@ -264,9 +264,9 @@ export const DesktopLauncherOverlay: React.FC<DesktopLauncherOverlayProps> = ({
     if (telaDocs.length > 0) {
       const doc = telaDocs[0];
       return {
-        title: doc.title || `${TELA_BRAND} Canvas`,
+        title: doc.title || `${CANVAS_BRAND} Canvas`,
         subtitle: 'Unified Document Canvas • Notes, Writer, and Grids',
-        badge: `${TELA_BRAND} Document`,
+        badge: `${CANVAS_BRAND} Document`,
         time: doc.updatedAt ? new Date(doc.updatedAt).toLocaleDateString() : 'Recent Canvas',
         targetView: 'TELA',
         payload: { docId: doc.id },
@@ -275,7 +275,7 @@ export const DesktopLauncherOverlay: React.FC<DesktopLauncherOverlayProps> = ({
     }
     return {
       title: 'Plajah Creative Suites',
-      subtitle: `Open Melos for spatial music, Fabula for cinema, Lorea for screenplays, or ${TELA_BRAND} for unified documents.`,
+      subtitle: `Open Melos for spatial music, Fabula for cinema, Lorea for screenplays, or ${CANVAS_BRAND} for unified documents.`,
       badge: 'Creative Studio Hub',
       time: 'Ready to Create',
       targetView: 'CREATOR_HUB',
@@ -651,7 +651,7 @@ export const DesktopLauncherOverlay: React.FC<DesktopLauncherOverlayProps> = ({
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="text-xs font-bold text-white group-hover:text-cyan-300 transition-colors">
-                          Start a {TELA_BRAND} Canvas
+                          Start a {CANVAS_BRAND} Canvas
                         </div>
                         <div className="text-[11px] text-white/50 mt-0.5">
                           Unified notes, writing, grids & stage decks
@@ -916,7 +916,7 @@ export const DesktopLauncherOverlay: React.FC<DesktopLauncherOverlayProps> = ({
                   <div className="lg:col-span-2 space-y-3">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-bold text-white/50 uppercase tracking-wider font-mono">
-                        {TELA_BRAND} Unified Documents ({telaDocs.length})
+                        {CANVAS_BRAND} Unified Documents ({telaDocs.length})
                       </span>
                       <button
                         onClick={handleCreateNewDoc}
@@ -957,9 +957,9 @@ export const DesktopLauncherOverlay: React.FC<DesktopLauncherOverlayProps> = ({
                       <div className="p-6 rounded-2xl bg-black/35 border border-white/10 text-center space-y-3">
                         <FileText size={28} className="mx-auto text-[#00DAF3]/50" />
                         <div>
-                          <h4 className="text-sm font-bold text-white">No {TELA_BRAND} Documents Yet</h4>
+                          <h4 className="text-sm font-bold text-white">No {CANVAS_BRAND} Documents Yet</h4>
                           <p className="text-xs text-white/50 mt-1 max-w-md mx-auto">
-                            {TELA_BRAND} is Plajah&apos;s unified document canvas for writer blocks, spreadsheets, notes, vector diagrams, and stage presentations.
+                            {CANVAS_BRAND} is Plajah&apos;s unified document canvas for writer blocks, spreadsheets, notes, vector diagrams, and stage presentations.
                           </p>
                         </div>
                         <button

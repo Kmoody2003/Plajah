@@ -65,7 +65,7 @@ const VolunteerMemberManageHub = lazy(() => import('./VolunteerMemberManageHub')
 import { EV, EvKpiStrip } from './vellum';
 import { opsPresetForOrg } from '../../services/opsPresets';
 import type { MailRecipient } from '../../services/marketing/handoff';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const card = 'ev-panel';
 const SECTION_SUB: Partial<Record<SectionKey, string>> = {
@@ -76,11 +76,11 @@ const SECTION_SUB: Partial<Record<SectionKey, string>> = {
   events: 'Ticketing, RSVPs and check-in — built in.',
   prayer: 'Moderate requests, mark answered, keep private ones private.',
   team: 'Staff, volunteers and roles — grant access to the tools each needs.',
-  education: `Christian Education, Academia Teacher Dashboard, Google Forms/Docs & PDF → Interactive ${TELA_BRAND} & Mastery.`,
-  tela_ops: `Facilities & Room Floorplan ${TELA_BRAND}, Multi-Week Matrix & Blockouts, Child Ratios & Paging, Automated Workflows, Camp Logistics & Non-Cash IRS Receipts.`,
+  education: `Christian Education, Academia Teacher Dashboard, Google Forms/Docs & PDF → Interactive ${CANVAS_BRAND} & Mastery.`,
+  tela_ops: `Facilities & Room Floorplan ${CANVAS_BRAND}, Multi-Week Matrix & Blockouts, Child Ratios & Paging, Automated Workflows, Camp Logistics & Non-Cash IRS Receipts.`,
   grants: 'Find federal grants that fit, then let Aria fill in your applications — and learn the process in Grant School.',
   calendar: 'Centralized Organization Calendar built on Postman — detects cross-department timing conflicts and ranks weighted substitutes.',
-  content_hq: `Organization Asset Management — manage Christian Education assignments, Original Docs, Interactive ${TELA_BRAND} Documents, Answer Keys, and department uploads.`,
+  content_hq: `Organization Asset Management — manage Christian Education assignments, Original Docs, Interactive ${CANVAS_BRAND} Documents, Answer Keys, and department uploads.`,
 };
 const field = 'w-full bg-black/40 border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#FF8C00]/60 transition-all placeholder:text-white/25';
 
@@ -175,11 +175,11 @@ const ElevateOps: React.FC<Props> = ({ org: initialOrg, isOwner, onClose, onOrgC
     { key: 'my_settings' as const, label: 'My Settings, Giving & Uploads', icon: UserCog, show: !!myMembership || isOwner },
     { key: 'calendar' as const, label: 'Central Calendar & Sub AI', icon: Calendar, show: !!myMembership || isOwner },
     { key: 'identity' as const, label: 'Page & Hero Identity', icon: Palette, show: isOwner || can('MANAGE_CONTENT') || can('MANAGE_MEDIA') },
-    { key: 'tela_ops' as const, label: `Facilities, Matrix & ${TELA_BRAND} Ops`, icon: Calendar, show: !!myMembership || isOwner },
+    { key: 'tela_ops' as const, label: `Facilities, Matrix & ${CANVAS_BRAND} Ops`, icon: Calendar, show: !!myMembership || isOwner },
     { key: 'mobilize' as const, label: 'Action & Shifts', icon: Sparkles, show: !!myMembership || isOwner },
     { key: 'social' as const, label: 'Social & Feeds', icon: MessagesSquare, show: can('MODERATE_THREADS') || can('POST_AS_ORG') || isOwner },
     { key: 'ministries' as const, label: faith ? 'Ministries & Groups' : 'Departments & Groups', icon: Church, show: can('MANAGE_MINISTRIES') || isOwner },
-    { key: 'education' as const, label: faith ? `Christian Ed & ${TELA_BRAND}` : `Classes & ${TELA_BRAND}`, icon: GraduationCap, show: !!myMembership || isOwner },
+    { key: 'education' as const, label: faith ? `Christian Ed & ${CANVAS_BRAND}` : `Classes & ${CANVAS_BRAND}`, icon: GraduationCap, show: !!myMembership || isOwner },
     { key: 'music' as const, label: 'Music Department', icon: Music, show: faith && (!!myMembership || isOwner) },
     { key: 'people' as const, label: 'People & Roster', icon: Users, show: can('MANAGE_ROSTER') || can('ASSIGN_ROLES') || (!!uid && (org.ministries || []).some(m => m.headUids?.includes(uid))) },
     { key: 'giving' as const, label: 'Giving & Funds', icon: Gift, show: can('MANAGE_GIVING') || can('VIEW_GIVING') || can('MANAGE_ACCOUNTING') || can('VIEW_ACCOUNTING') },
@@ -407,9 +407,9 @@ const ElevateOps: React.FC<Props> = ({ org: initialOrg, isOwner, onClose, onOrgC
                       <div className="flex flex-wrap gap-2">
                         {quick('Content HQ · Assets', HardDrive, 'content_hq')}
                         {quick('Page & Hero Identity', Palette, 'identity')}
-                        {quick(`Facilities, Matrix & ${TELA_BRAND} Ops`, Calendar, 'tela_ops')}
+                        {quick(`Facilities, Matrix & ${CANVAS_BRAND} Ops`, Calendar, 'tela_ops')}
                         {quick('Social & Feeds', MessagesSquare, 'social')}
-                        {quick(`Christian Ed & ${TELA_BRAND}`, GraduationCap, 'education')}
+                        {quick(`Christian Ed & ${CANVAS_BRAND}`, GraduationCap, 'education')}
                         {quick('Serve & shifts', Sparkles, 'mobilize')}
                         {quick('Broadcast', Send, 'messages')}
                         {quick('Import people', Upload, 'people')}

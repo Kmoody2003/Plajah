@@ -9,7 +9,7 @@ import { createChurchClass } from './churchConsoleService';
 import { classChatRoomId } from './orgChatService';
 import type { Organization } from '../types';
 import { isDemoOrg } from './elevateTruth';
-import { TELA_BRAND } from './tela/telaBrand';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 export type ProgramKind = 'sunday-school' | 'bible-study' | 'youth' | 'adult' | 'confirmation' | 'vbs' | 'discipleship';
 export interface PlanWeek {
@@ -217,7 +217,7 @@ export const STARTERS: Array<{
     ageBand: 'Adults & Young Adults',
     meetingSchedule: 'Wednesdays · 7:00 PM · Fellowship Commons & Live Stream',
     leadInstructor: 'Minister Caleb Vance',
-    description: `Verse-by-verse Observation, Interpretation, and Application lab using ${TELA_BRAND} study sheets and scanned paper observation guides.`,
+    description: `Verse-by-verse Observation, Interpretation, and Application lab using ${CANVAS_BRAND} study sheets and scanned paper observation guides.`,
     courseIds: [],
     initialChat: [
       {
@@ -246,7 +246,7 @@ export const STARTERS: Array<{
       {
         senderName: 'Deaconess Hannah Okafor',
         senderRole: 'CATECHIST',
-        text: `Excited for Baptismal Sunday! Please complete your testimony reflection in ${TELA_BRAND} or upload your paper spiritual-gifts worksheet here.`,
+        text: `Excited for Baptismal Sunday! Please complete your testimony reflection in ${CANVAS_BRAND} or upload your paper spiritual-gifts worksheet here.`,
       },
     ],
     weeks: [

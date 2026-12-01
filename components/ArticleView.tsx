@@ -25,7 +25,7 @@ import PlajahPlusPill from './PlajahPlusPill';
 import { ArticleNotices, ArticleTelaBody, useLiveArticle } from './journalist/ArticleTelaBody';
 import { isRetracted } from '../services/journalist/correctionLog';
 import { getJournalistBadge } from '../services/journalist/newsroomStore';
-import { TELA_BRAND } from '../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 interface ArticleViewProps {
   article: Article;
@@ -182,7 +182,7 @@ const ArticleView: React.FC<ArticleViewProps> = ({ article: articleProp, onBack,
               {article.disclosures.conflictOfInterest && <p>Conflict of interest: {article.disclosures.conflictNote || 'the author disclosed a relationship relevant to this story.'}</p>}
             </aside>
           )}
-          <button type="button" onClick={toggleClassic} className="mt-6 text-[10px] uppercase tracking-widest opacity-30 hover:opacity-70 underline">{useTela ? 'Classic view' : `${TELA_BRAND} view`}</button>
+          <button type="button" onClick={toggleClassic} className="mt-6 text-[10px] uppercase tracking-widest opacity-30 hover:opacity-70 underline">{useTela ? 'Classic view' : `${CANVAS_BRAND} view`}</button>
 
           {/* Content Blocks (classic view) */}
           <div className={useTela ? 'hidden' : 'space-y-12'}>

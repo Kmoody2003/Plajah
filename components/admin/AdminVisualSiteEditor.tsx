@@ -37,7 +37,7 @@ import {
 import { uploadLandingBgAsset } from '../../services/backendService';
 import { COUNCIL_LIST } from '../../services/council/councilDirectors';
 import { WORSHIP_COUNCIL_BUILDS } from '../../services/ambo/worshipVisualizers/councilBuilds';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 interface AdminVisualSiteEditorProps {
   currentView: AppView | string;
@@ -1355,7 +1355,7 @@ export const AdminVisualSiteEditor: React.FC<AdminVisualSiteEditorProps> = ({
             {activeTab === 'CAROUSELS' && (
               <div className="space-y-4">
                 <p className="text-xs text-white/65 leading-relaxed">
-                  Launch any of Plajah’s creative studios pre-wired for admins—author Living Books, build Curated Shelves, design in {TELA_BRAND}, or paint hero backgrounds in Plajah Pixels.
+                  Launch any of Plajah’s creative studios pre-wired for admins—author Living Books, build Curated Shelves, design in {CANVAS_BRAND}, or paint hero backgrounds in Plajah Pixels.
                 </p>
 
                 <div className="grid grid-cols-1 gap-2.5">
@@ -1371,9 +1371,9 @@ export const AdminVisualSiteEditor: React.FC<AdminVisualSiteEditorProps> = ({
                       },
                     },
                     {
-                      title: `${TELA_BRAND} · Publication & Graphic Studio`,
+                      title: `${CANVAS_BRAND} · Publication & Graphic Studio`,
                       desc: 'Design sanctuary bulletins, book covers, sermon slides, and carousel artwork.',
-                      badge: `${TELA_BRAND} Studio`,
+                      badge: CANVAS_BRAND,
                       color: '#FF8C00',
                       action: () => onNavigate(AppView.TELA_STUDIO),
                     },

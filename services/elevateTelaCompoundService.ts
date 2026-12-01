@@ -24,7 +24,7 @@ import type {
 } from '../types';
 import { loadTelaDoc, saveTelaDoc } from './telaStore';
 import { isDemoOrg } from './elevateTruth';
-import { TELA_BRAND } from './tela/telaBrand';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 const uid = (prefix: string) => `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 const escHtml = (s: string) =>
@@ -710,7 +710,7 @@ export async function openFacilityBookingInTela(
   const doc: TelaDoc = {
     id: docId,
     ownerId,
-    title: `${reservation.title} · Facility & Floorplan ${TELA_BRAND}`,
+    title: `${reservation.title} · Facility & Floorplan ${CANVAS_BRAND}`,
     createdAt: prior?.createdAt || now,
     updatedAt: now,
     bindings: [],
@@ -951,7 +951,7 @@ export async function openWorkflowFormInTela(
   const doc: TelaDoc = {
     id: docId,
     ownerId,
-    title: `${workflow.title} · ${TELA_BRAND} Form & Pipeline`,
+    title: `${workflow.title} · ${CANVAS_BRAND} Form & Pipeline`,
     createdAt: prior?.createdAt || now,
     updatedAt: now,
     bindings: [],
@@ -1232,7 +1232,7 @@ export function createDefaultCompoundBundle(org: Organization): ElevateCompoundB
       defaultSetupMins: 15,
       defaultTeardownMins: 15,
       requiresApproval: false,
-      amenities: ['Check-In Kiosk Printer', `Interactive ${TELA_BRAND} Wall`, 'Child Safety Lock'],
+      amenities: ['Check-In Kiosk Printer', `Interactive ${CANVAS_BRAND} Wall`, 'Child Safety Lock'],
       floorplanPreset: 'CLASSROOM_ROWS',
     },
   ];
@@ -1279,7 +1279,7 @@ export function createDefaultCompoundBundle(org: Organization): ElevateCompoundB
             { resourceId: 'res_av_mobile', quantity: 1 },
           ],
           approvalStatus: 'APPROVED',
-          notes: `9 round tables + welcome packet ${TELA_BRAND} QR at each table.`,
+          notes: `9 round tables + welcome packet ${CANVAS_BRAND} QR at each table.`,
         },
       ]
     : [];

@@ -22,7 +22,7 @@ import { getTrackStream, pickStreamUrl, prefetchTrackStreams } from '../../servi
 import { buildShareUrl, type ShareAsset } from '../../services/deepLinkService';
 import { auth, createPost, fetchProjectFromCloud, updateAlbum, uploadFile } from '../../services/backendService';
 import { cleanDescription } from '../../utils/description';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export interface ChoraPromoModalProps {
   album: Album;
@@ -723,7 +723,7 @@ export const ChoraPromoModal: React.FC<ChoraPromoModalProps> = ({
       }
       onClose();
     } catch (e: any) {
-      alert(`Could not launch ${TELA_BRAND} Canvas: ${e?.message}`);
+      alert(`Could not launch ${CANVAS_BRAND} Canvas: ${e?.message}`);
     }
   };
 
@@ -1398,7 +1398,7 @@ export const ChoraPromoModal: React.FC<ChoraPromoModalProps> = ({
                     className="py-2.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 text-white border border-white/10 text-xs font-bold font-['Outfit'] flex items-center justify-center gap-1.5 transition-all"
                   >
                     <Layers size={13} className="text-[#00daf3]" />
-                    Edit in {TELA_BRAND} Canvas
+                    Edit in {CANVAS_BRAND} Canvas
                   </button>
 
                   <button

@@ -8,7 +8,7 @@
 
 import { db } from './firebase';
 import { doc, setDoc } from 'firebase/firestore';
-import { TELA_BRAND } from './tela/telaBrand';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 export type ClassroomContextKind = 'ACADEMIA' | 'CHRISTIAN_EDUCATION';
 
@@ -135,7 +135,7 @@ export function loadClassroomPosts(
           authorUid: 'student_1',
           authorName: 'Maya Lin',
           authorRole: 'STUDENT',
-          text: `Excited for today’s interactive ${TELA_BRAND} lesson and live whiteboard session!`,
+          text: `Excited for today’s interactive ${CANVAS_BRAND} lesson and live whiteboard session!`,
           createdAt: Date.now() - 1800_000,
         },
       ],

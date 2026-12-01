@@ -4,7 +4,7 @@ import { Button, IconButton, Surface, Eyebrow, Textarea, Chip } from '../ui';
 import { listNotes, saveNote, removeNote, searchNotes, tagCloud, parseTags, oraNotesStorageKey, type OraNote } from '../../services/oraNotes';
 import { openNotebookInTela } from '../../services/telaDomainAdapters';
 import { auth } from '../../services/backendService';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 /**
  * Ora — Commonplace. The notes surface.
@@ -54,7 +54,7 @@ export const Commonplace: React.FC = () => {
       <div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--pj-space-3)' }}>
           <Eyebrow style={{ marginRight: 'auto' }}>Commonplace</Eyebrow>
-          <Button variant="outline" size="sm" icon={<LayoutPanelTop />} loading={openingTela} onClick={async () => { setOpeningTela(true); try { await openNotebookInTela(oraNotesStorageKey(), notes, auth.currentUser?.uid || 'local', 'Ora Commonplace'); } finally { setOpeningTela(false); } }}>Open in {TELA_BRAND}</Button>
+          <Button variant="outline" size="sm" icon={<LayoutPanelTop />} loading={openingTela} onClick={async () => { setOpeningTela(true); try { await openNotebookInTela(oraNotesStorageKey(), notes, auth.currentUser?.uid || 'local', 'Ora Commonplace'); } finally { setOpeningTela(false); } }}>Open in {CANVAS_BRAND}</Button>
         </div>
         <p className="type-body-sm" style={{ margin: 'var(--pj-space-2) 0 0', color: 'var(--on-surface-variant)', lineHeight: 1.6 }}>
           Anything worth keeping. Write <code>#tag</code> anywhere in a note and it files itself.

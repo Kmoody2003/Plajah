@@ -35,7 +35,7 @@ import type { Organization, OrgMembership } from '../../types';
 import { auth, listenToMessages, sendMessage } from '../../services/backendService';
 import { memberDepartmentIds, ROLE_LABELS, getMemberEffectiveRoleKeys } from '../../services/elevateRoles';
 import type { ChurchProgram } from '../../services/churchEducationService';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const ChatSystem = lazy(() => import('../ChatSystem'));
 
@@ -50,7 +50,7 @@ export type DiscussionFlair =
   | 'Testimony & Prayer';
 
 /** Display label for a stored flair value (the stored value keeps the engine name). */
-const flairLabel = (f: DiscussionFlair): string => (f === 'Homework & Tela' ? `Homework & ${TELA_BRAND}` : f);
+const flairLabel = (f: DiscussionFlair): string => (f === 'Homework & Tela' ? `Homework & ${CANVAS_BRAND}` : f);
 
 export interface DiscussionReplyItem {
   id: string;
@@ -146,7 +146,7 @@ function seedDefaultThreads(
       classId: primaryClassBoard.classId,
       ministryId: primaryClassBoard.ministryId,
       title: 'Welcome to our Classroom Discussion Forum! Post your weekly Scripture questions & study notes here',
-      body: `Use this Reddit-style forum for deep thread discussions on our weekly Verse passages and interactive ${TELA_BRAND} worksheets. Upvote helpful explanations from fellow students and instructors!`,
+      body: `Use this Reddit-style forum for deep thread discussions on our weekly Verse passages and interactive ${CANVAS_BRAND} worksheets. Upvote helpful explanations from fellow students and instructors!`,
       flair: 'Announcement',
       authorUid: 'instructor_seed',
       authorName: 'Lead Class Instructor',
@@ -177,7 +177,7 @@ function seedDefaultThreads(
       orgId: org.id,
       classId: primaryClassBoard.classId,
       ministryId: primaryClassBoard.ministryId,
-      title: `Key takeaways from Romans 8 & how it connects to this week’s ${TELA_BRAND} reflection prompt`,
+      title: `Key takeaways from Romans 8 & how it connects to this week’s ${CANVAS_BRAND} reflection prompt`,
       body: 'What stood out to everyone in verses 26–28? Drop your thoughts below before Sunday’s class session so we can discuss them together.',
       flair: 'Scripture Study',
       authorUid: 'instructor_seed',

@@ -59,7 +59,7 @@ import {
   type RaisedHandEntry,
   type WhiteboardStroke,
 } from '../../services/sharedClassroomService';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export interface SharedClassroomClubHubProps {
   classId: string;
@@ -868,10 +868,10 @@ export const SharedClassroomClubHub: React.FC<SharedClassroomClubHubProps> = ({
                           <MonitorUp size={26} />
                         </div>
                         <h4 className="text-base font-black text-white" style={{ fontFamily: "'Outfit', sans-serif" }}>
-                          Classroom Screen Share &amp; {TELA_BRAND} Presentation Stage
+                          Classroom Screen Share &amp; {CANVAS_BRAND} Presentation Stage
                         </h4>
                         <p className="text-xs text-white/60 leading-relaxed">
-                          Share your desktop window, slide deck, or interactive {TELA_BRAND} document with the entire classroom. Students who raise their hand can also be invited on camera/mic while you share your screen.
+                          Share your desktop window, slide deck, or interactive {CANVAS_BRAND} document with the entire classroom. Students who raise their hand can also be invited on camera/mic while you share your screen.
                         </p>
                         <button
                           type="button"
@@ -1388,7 +1388,7 @@ export const SharedClassroomClubHub: React.FC<SharedClassroomClubHubProps> = ({
             <UniversalPostComposer
               currentUser={auth.currentUser}
               compact
-              placeholder={`Post an announcement, question, study note, or ${TELA_BRAND} assignment to ${className}...`}
+              placeholder={`Post an announcement, question, study note, or ${CANVAS_BRAND} assignment to ${className}...`}
               submitLabel="Post to Class"
               onPost={handleCreateSocialPost}
             />
@@ -1473,7 +1473,7 @@ export const SharedClassroomClubHub: React.FC<SharedClassroomClubHubProps> = ({
                         <div className="flex items-center gap-2">
                           <Sparkles size={15} className="text-amber-300" />
                           <span className="text-xs font-bold text-white">
-                            Interactive {TELA_BRAND} Document: {post.telaTitle || post.telaDocId}
+                            Interactive {CANVAS_BRAND} Document: {post.telaTitle || post.telaDocId}
                           </span>
                         </div>
                         <button
@@ -1485,7 +1485,7 @@ export const SharedClassroomClubHub: React.FC<SharedClassroomClubHubProps> = ({
                           }
                           className="px-3 py-1.5 rounded-xl bg-amber-400 text-black text-[11px] font-black inline-flex items-center gap-1"
                         >
-                          <ExternalLink size={11} /> Open in {TELA_BRAND}
+                          <ExternalLink size={11} /> Open in {CANVAS_BRAND}
                         </button>
                       </div>
                     )}

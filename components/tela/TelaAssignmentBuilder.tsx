@@ -9,7 +9,7 @@ import {
   recommendAssignmentAssets, TELA_EXTERNAL_VIDEO_PROVIDERS,
   TELA_NATIVE_RECORDING_LIMIT_SECONDS, type TelaQuestionDraft,
 } from '../../services/telaAssignmentEngine';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const RESPONSE_TYPES: { id: TelaResponseType; label: string; icon: React.ReactNode; detail: string }[] = [
   { id: 'SHORT_TEXT', label: 'Text', icon: <TextCursorInput size={15}/>, detail: 'One line or short phrase' },
@@ -92,7 +92,7 @@ const TelaAssignmentBuilder: React.FC<TelaAssignmentBuilderProps> = props => {
       <div className="w-full max-w-[1240px] h-[min(900px,94vh)] overflow-hidden rounded-[22px] flex flex-col" style={{ background: 'linear-gradient(155deg,#191220,#0d0a12)', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 30px 100px rgba(0,0,0,.72)' }}>
         <header className="shrink-0 flex items-center gap-3 px-4 sm:px-6 h-16" style={{ borderBottom: '1px solid rgba(255,255,255,.09)' }}>
           <span className="grid place-items-center w-10 h-10 rounded-[12px] text-white" style={{ background: 'linear-gradient(135deg,#6B0099,#D40055 55%,#FF8A00)' }}><CircleHelp size={18}/></span>
-          <div className="min-w-0"><div className="font-display italic text-white text-[1.1rem]">{TELA_BRAND} Assignment Builder</div><div className="text-[.64rem] text-white/42 truncate">{props.sourceLabel || 'Interactive document'} · question data stays connected to the page layout</div></div>
+          <div className="min-w-0"><div className="font-display italic text-white text-[1.1rem]">{CANVAS_BRAND} Assignment Builder</div><div className="text-[.64rem] text-white/42 truncate">{props.sourceLabel || 'Interactive document'} · question data stays connected to the page layout</div></div>
           <div className="ml-auto hidden sm:flex items-center gap-1 rounded-[10px] p-1 bg-white/[.045]">
             {(['STUDENT','TEACHER','PARENT'] as TelaAssignmentAudienceRole[]).map(role => <button key={role} onClick={() => props.onPreviewRoleChange(role)} className="h-7 px-2.5 rounded-[7px] text-[9px] font-extrabold" style={{ color: props.previewRole === role ? '#fff' : 'rgba(255,255,255,.38)', background: props.previewRole === role ? 'rgba(107,0,153,.55)' : 'transparent' }}>{role}</button>)}
           </div>

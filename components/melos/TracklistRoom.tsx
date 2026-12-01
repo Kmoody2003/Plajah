@@ -24,7 +24,7 @@ import { openMelosTracklistInTela } from '../../services/telaDomainAdapters';
 import { importBulkWorshipChartsAndStems } from '../../services/choraSovereignWorshipService';
 import { auth } from '../../services/firebase';
 import { useViewport } from '../../hooks/useViewport';
-import { TELA_BRAND } from '../../services/tela/telaBrand';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 type Filter = 'ALL' | 'ON_RECORD' | 'AUDIO_FILES' | 'DAW_PROJECTS' | 'WRITTEN' | Commitment;
 
@@ -283,9 +283,9 @@ const TracklistRoom: React.FC = () => {
             }}
             className="px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-[0.12em] flex items-center gap-1.5"
             style={{ background: 'linear-gradient(135deg,#6B0099,#D40055)', color: '#fff', border: 0 }}
-            title={`Edit this live tracklist as a bidirectional ${TELA_BRAND} Base`}
+            title={`Edit this live tracklist as a bidirectional ${CANVAS_BRAND} Base`}
           >
-            <LayoutPanelTop size={11} />{openingTela ? 'Opening…' : `Open in ${TELA_BRAND}`}
+            <LayoutPanelTop size={11} />{openingTela ? 'Opening…' : `Open in ${CANVAS_BRAND}`}
           </button>
         </div>
       </div>
