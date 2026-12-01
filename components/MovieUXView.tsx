@@ -69,6 +69,7 @@ import {
 import { getHalloweenStoryIntelBundle } from '../data/halloweenStoryIntel';
 import { consumeAutoplay } from '../services/filmAutoplay';
 import { filmDistributionOf, filmOffers } from '../services/filmPricing';
+import { bunnyStreamUrl } from '../services/video/playback';
 
 // Universal Video Player (Pixels & CrossOver DSP)
 const ReelloUniversalVideoPlayer = React.lazy(() => import('./reello/ReelloUniversalVideoPlayer'));
@@ -206,7 +207,9 @@ const CinemaPlayer: React.FC<CinemaPlayerProps> = ({
     return () => unsub();
   }, [liveVideo.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const rawUrl = liveVideo.url || '';
+  // A Bunny copy plays first; its Mux id (kept on migrated docs) is the fallback when Bunny fails.
+  const bunnySrc = bunnyStreamUrl(liveVideo as any);
+  const rawUrl = bunnySrc || liveVideo.url || '';
   const rawUrlIsEmbed =
     rawUrl.includes('youtube.com') ||
     rawUrl.includes('youtu.be') ||
@@ -226,6 +229,7 @@ const CinemaPlayer: React.FC<CinemaPlayerProps> = ({
 
   const strategy: CinemaStrategy =
     processing                              ? 'processing' :
+    (bunnySrc && !directFailed)             ? 'hls' :
     (liveVideo.muxPlaybackId && !muxFailed) ? 'mux' :
     hasHlsUrl                               ? 'hls' :
     hasDirectUrl                            ? 'direct' :

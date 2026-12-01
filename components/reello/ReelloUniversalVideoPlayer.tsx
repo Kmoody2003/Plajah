@@ -27,6 +27,7 @@ import { useParty } from '../../hooks/useParty';
 import type { LensId } from '../../services/lenses/lensEngine';
 
 import UpNextOverlay, { type UpNextConfig } from '../taleo/UpNextOverlay';
+import { hostedStreamUrl, bunnyStreamUrl } from '../../services/video/playback';
 export type PlayerContext = 'REELLO' | 'TALEO' | 'LOCAL' | 'ASSET_HQ';
 
 export type PixelsLook =
@@ -405,7 +406,7 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
       const toItem = (v: Video): VideoPlaylistItem => ({
         id: v.id,
         title: v.title || 'Reello Video',
-        url: v.muxPlaybackId ? `https://stream.mux.com/${v.muxPlaybackId}.m3u8` : (v.url || ''),
+        url: hostedStreamUrl(v),
         video: v,
         thumbnailUrl: v.thumbnailUrl,
         subtitle: v.ownerName || 'Creator',
@@ -417,7 +418,7 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
       setPlaylist([{
         id: currentVideo.id,
         title: currentVideo.title || 'Reello Video',
-        url: currentVideo.muxPlaybackId ? `https://stream.mux.com/${currentVideo.muxPlaybackId}.m3u8` : (currentVideo.url || ''),
+        url: hostedStreamUrl(currentVideo),
         video: currentVideo,
         thumbnailUrl: currentVideo.thumbnailUrl,
         subtitle: currentVideo.ownerName || 'Creator',
@@ -445,6 +446,9 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
     if (useProxyFallback && (resolvedProxyUrl || cleanArchiveId)) {
       return resolvedProxyUrl || `/api/admin/film-ingest/proxy-stream/${encodeURIComponent(cleanArchiveId)}`;
     }
+    // Bunny copy first (Mux is being retired); the Mux id stays as the fallback below.
+    const bunnySrc = bunnyStreamUrl(currentVideo as any) || bunnyStreamUrl(album?.tracks?.[0] as any);
+    if (bunnySrc) return bunnySrc;
     if (effectiveMuxPlaybackId) {
       return `https://stream.mux.com/${effectiveMuxPlaybackId}.m3u8`;
     }
@@ -1218,7 +1222,7 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
                     text: `🎬 ${activeVideo.title}`,
                     media: [{
                       type: 'VIDEO',
-                      url: pid ? `https://stream.mux.com/${pid}.m3u8` : (activeVideo.url || ''),
+                      url: bunnyStreamUrl(activeVideo as any) || (pid ? `https://stream.mux.com/${pid}.m3u8` : (activeVideo.url || '')),
                       id: activeVideo.id,
                       title: activeVideo.title,
                       thumbnail: activeVideo.thumbnailUrl || (activeVideo as any).coverImageUrl,

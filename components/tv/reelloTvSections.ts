@@ -14,6 +14,7 @@ import {
 } from '../../services/backendService';
 import { blendRelloFeed, computeTrending } from '../../services/relloFeedService';
 import { getContinueWatching, type WatchEntry } from '../../services/watchHistoryService';
+import { hostedThumbUrl } from '../../services/video/playback';
 
 /**
  * What each Reello section shows on television.
@@ -52,9 +53,8 @@ export interface TvVideoRail { id: string; title: string; items: TvVideoItem[] }
  * different order here would mean the same video showed a different frame on TV than on the phone.
  */
 export const videoThumb = (v: Video): string | undefined =>
-  (v as any).muxPlaybackId
-    ? `https://image.mux.com/${(v as any).muxPlaybackId}/thumbnail.jpg?width=480&time=5`
-    : v.thumbnailUrl || (v as any).coverImageUrl || (v as any).coverImage;
+  hostedThumbUrl(v as any, 'width=480&time=5')
+    || v.thumbnailUrl || (v as any).coverImageUrl || (v as any).coverImage;
 
 const views = (n?: number) => {
   if (!n) return '';

@@ -58,6 +58,50 @@ export function resolvePlayback(v: HostedVideoFields | null | undefined): Resolv
   return null;
 }
 
+function bunnyOf(v: HostedVideoFields | null | undefined): { host: string; guid: string } | null {
+  if (!v || !isBunnyGuid(v.bunnyVideoId) || !v.bunnyCdnHost || !BUNNY_HOST.test(v.bunnyCdnHost)) return null;
+  return { host: v.bunnyCdnHost, guid: v.bunnyVideoId };
+}
+
+/** Bunny HLS playlist when the video has a Bunny copy, else ''. For players that keep their own Mux path as fallback. */
+export function bunnyStreamUrl(v: HostedVideoFields | null | undefined): string {
+  const b = bunnyOf(v);
+  return b ? bunnyHlsUrl(b.host, b.guid) : '';
+}
+
+/**
+ * Drop-in for the old `v.muxPlaybackId ? stream.mux.com/<id>.m3u8 : v.url` pattern.
+ * Bunny first, then Mux, then the doc's own url/videoUrl. Returns '' when nothing plays.
+ */
+export function hostedStreamUrl(v: HostedVideoFields | null | undefined): string {
+  return resolvePlayback(v)?.src || '';
+}
+
+/**
+ * Drop-in for `image.mux.com/<id>/thumbnail.*?<query>`: Bunny's thumbnail for Bunny videos,
+ * otherwise the Mux still with the caller's size/time query, otherwise `fallback`.
+ * Bunny wins over Mux so a migrated video keeps its poster if Mux stops serving.
+ */
+export function hostedThumbUrl(
+  v: HostedVideoFields | null | undefined,
+  muxQuery = 'width=640&time=5',
+  fallback?: string | null,
+  ext: 'jpg' | 'png' | 'webp' = 'jpg',
+): string | undefined {
+  const b = bunnyOf(v);
+  if (b) return bunnyThumbnailUrl(b.host, b.guid);
+  if (v?.muxPlaybackId && MUX_ID.test(v.muxPlaybackId)) return `https://image.mux.com/${v.muxPlaybackId}/thumbnail.${ext}?${muxQuery}`;
+  return fallback || undefined;
+}
+
+/** Animated hover loop: Bunny preview.webp, else Mux animated.webp with the caller's query. */
+export function hostedAnimatedUrl(v: HostedVideoFields | null | undefined, muxQuery = 'width=320'): string | undefined {
+  const b = bunnyOf(v);
+  if (b) return bunnyPreviewUrl(b.host, b.guid);
+  if (v?.muxPlaybackId && MUX_ID.test(v.muxPlaybackId)) return `https://image.mux.com/${v.muxPlaybackId}/animated.webp?${muxQuery}`;
+  return undefined;
+}
+
 /** Fields to write onto a video doc once a Bunny upload is ready (url/thumbnailUrl keep old players working). */
 export function bunnyDocFields(guid: string, cdnHost: string) {
   return {

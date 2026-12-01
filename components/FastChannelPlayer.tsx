@@ -12,6 +12,7 @@ import AdBreakBumper from './tv/AdBreakBumper';
 import ChannelQrBug from './tv/ChannelQrBug';
 import { buildShareUrl } from '../services/deepLinkService';
 import type { UpNextItem } from './tv/ComingUpNextBumper';
+import { hostedStreamUrl, hostedThumbUrl, bunnyStreamUrl } from '../services/video/playback';
 
 interface FastChannelPlayerProps {
   profile: UserProfile;
@@ -106,7 +107,7 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
       built = built.map(s => {
         if ((s.type === 'VIDEO' || s.type === 'PUBLIC_DOMAIN') && s.videoId && vById.has(s.videoId)) {
           const v = vById.get(s.videoId);
-          const resolved = v.muxPlaybackId ? `https://stream.mux.com/${v.muxPlaybackId}.m3u8` : (v.url || '');
+          const resolved = hostedStreamUrl(v);
           const needsUrl = !s.videoUrl || (!/\.m3u8|stream\.mux\.com/.test(s.videoUrl) && v.muxPlaybackId);
           // Restore the REAL length when the stored slot duration is missing or poisoned (≤1s) — fixes
           // the "every asset the same time" schedules built before the duration-writer bug was fixed.
@@ -201,7 +202,7 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
       const m = resolveSlotMedia(s);
       out.push({
         title: m.title,
-        thumbnail: m.thumbnail || (m.muxPlaybackId ? `https://image.mux.com/${m.muxPlaybackId}/thumbnail.jpg?width=320&time=5` : undefined),
+        thumbnail: m.thumbnail || hostedThumbUrl(m as any, 'width=320&time=5'),
         badge: s.isReplay ? 'Replay' : s.type === 'LIVE_INTERRUPT' ? 'Live' : s.type === 'PUBLIC_DOMAIN' ? 'Public Domain' : undefined,
       });
     }
@@ -211,7 +212,7 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
   // so it honors the app's per-panel rendition cap (capLevelsToPanel) on the TV instead of letting a
   // web component authorise a 4K rendition on a 1080p Mali GPU. Mux ids become their master .m3u8.
   const hlsSrc = media?.kind === 'MEDIA'
-    ? (media.muxPlaybackId ? `https://stream.mux.com/${media.muxPlaybackId}.m3u8` : (media.isHls ? media.url : undefined))
+    ? (bunnyStreamUrl(media as any) || (media.muxPlaybackId ? `https://stream.mux.com/${media.muxPlaybackId}.m3u8` : (media.isHls ? media.url : undefined)))
     : undefined;
   const mp4Src = media?.kind === 'MEDIA' && !hlsSrc ? media.url : undefined;
   const isHlsMedia = Boolean(hlsSrc);
@@ -560,7 +561,7 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
           muted={isMuted}
           playsInline
           preload="auto"
-          poster={media?.thumbnail || (media?.muxPlaybackId ? `https://image.mux.com/${media.muxPlaybackId}/thumbnail.jpg?width=640&time=5` : undefined)}
+          poster={media?.thumbnail || hostedThumbUrl(media as any, 'width=640&time=5')}
           onTimeUpdate={e => setCurrentTime(e.currentTarget.currentTime)}
           onLoadedMetadata={e => {
             const el = e.currentTarget;

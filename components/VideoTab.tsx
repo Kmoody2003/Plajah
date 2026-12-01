@@ -56,6 +56,7 @@ import ChipRail from './ui/ChipRail';
 import { isShortForm } from '../services/reello/shortForm';
 import { UserAvatar } from './avatar/UserAvatar';
 import { useShellNext } from '../hooks/useShellNext';
+import { hostedThumbUrl, hostedAnimatedUrl } from '../services/video/playback';
 
 interface VideoTabProps {
   profile: UserProfile | null;
@@ -110,10 +111,9 @@ const VideoCard: React.FC<{
   onOpenSound?: (trackId: string) => void;
 }> = ({ video, onPlay, size = 'default', showChannel = true, currentUser, onAssignWorld, onShareToClub, onSave, onOpenSound }) => {
   const [isHovered, setIsHovered] = React.useState(false);
-  const muxId = (video as any).muxPlaybackId as string | undefined;
-  const thumb = muxId
-    ? `https://image.mux.com/${muxId}/thumbnail.png?width=640&time=5`
-    : ((video as any).thumbnailUrl || (video as any).coverImage || `https://picsum.photos/seed/${video.id}/800/450`);
+  const thumb = hostedThumbUrl(video as any, 'width=640&time=5', null, 'png')
+    || ((video as any).thumbnailUrl || (video as any).coverImage || `https://picsum.photos/seed/${video.id}/800/450`);
+  const animated = hostedAnimatedUrl(video as any, 'width=480&fps=12');
   // A Video is always a recording — never on air. Saved live replays carry genre 'Live'; they get a Replay tag, not the red LIVE bug.
   const isLive = false;
   const isReplay = (video as any).genre === 'Live' || !!(video as any).isLiveRecording;
@@ -170,9 +170,9 @@ const VideoCard: React.FC<{
           alt={video.title}
         />
         {/* Mux animated preview on hover */}
-        {muxId && isHovered && (
+        {animated && isHovered && (
           <MediaThumb
-            src={`https://image.mux.com/${muxId}/animated.webp?width=480&fps=12`}
+            src={animated}
             alt=""
             loading="lazy"
           />
@@ -882,9 +882,8 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
     if (!shareClubId || !shareToClubVideo) return;
     setShareSubmitting(true);
     try {
-      const thumb = (shareToClubVideo as any).muxPlaybackId
-        ? `https://image.mux.com/${(shareToClubVideo as any).muxPlaybackId}/thumbnail.png?width=400&height=225&time=5`
-        : (shareToClubVideo as any).thumbnailUrl || (shareToClubVideo as any).coverImage || '';
+      const thumb = hostedThumbUrl(shareToClubVideo as any, 'width=400&height=225&time=5', null, 'png')
+        || (shareToClubVideo as any).thumbnailUrl || (shareToClubVideo as any).coverImage || '';
       await createClubPost({
         clubId: shareClubId,
         content: shareMessage || `Check out "${shareToClubVideo.title}" on Reelo!`,
@@ -1038,7 +1037,7 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
     }
     const bannerV: any = userVideos[0];
     const banner = bannerV
-      ? (bannerV.muxPlaybackId ? `https://image.mux.com/${bannerV.muxPlaybackId}/thumbnail.png?width=1280&height=480&time=5` : (bannerV.thumbnailUrl || bannerV.coverImage))
+      ? (hostedThumbUrl(bannerV, 'width=1280&height=480&time=5', null, 'png') || bannerV.thumbnailUrl || bannerV.coverImage)
       : me.backgroundSlideshow?.items?.find(i => i.type === 'PHOTO')?.url;
     const fast = me.tvChannel;
     return (
@@ -1278,9 +1277,8 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
                   : heroVideo;
                 if (!heroItem) return null;
                 const heroMuxId = (heroItem as any).muxPlaybackId as string | undefined;
-                const thumb = heroMuxId
-                  ? `https://image.mux.com/${heroMuxId}/thumbnail.png?width=1280&height=720&time=5`
-                  : (heroItem.thumbnailUrl || heroItem.coverImage || `https://picsum.photos/seed/${heroItem.id}/1280/720`);
+                const thumb = hostedThumbUrl(heroItem as any, 'width=1280&height=720&time=5', null, 'png')
+                  || (heroItem.thumbnailUrl || heroItem.coverImage || `https://picsum.photos/seed/${heroItem.id}/1280/720`);
                 const creator = heroItem.artist || heroItem.ownerName || 'Creator';
                 const genre = heroItem.genre || heroItem.subType?.replace('_', ' ') || 'Video';
                 return (
@@ -2308,9 +2306,8 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
               <div className="flex items-center gap-3 p-3 bg-white/[0.04] border border-white/[0.07] rounded-2xl">
                 <div className="relative w-16 h-10 rounded-xl overflow-hidden bg-white/5 shrink-0">
                   {(() => {
-                    const thumb = (shareToClubVideo as any).muxPlaybackId
-                      ? `https://image.mux.com/${(shareToClubVideo as any).muxPlaybackId}/thumbnail.png?width=300&time=5`
-                      : (shareToClubVideo as any).thumbnailUrl || (shareToClubVideo as any).coverImage || '';
+                    const thumb = hostedThumbUrl(shareToClubVideo as any, 'width=300&time=5', null, 'png')
+                      || (shareToClubVideo as any).thumbnailUrl || (shareToClubVideo as any).coverImage || '';
                     return thumb ? <MediaThumb src={thumbUrl(thumb, THUMB.micro)} loading="lazy" decoding="async" onError={onThumbError(thumb)} alt="" /> : null;
                   })()}
                 </div>
@@ -2686,7 +2683,7 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
               videoCount={userVideos.length}
               bannerUrl={(() => {
                 const v: any = userVideos[0];
-                if (v) return v.muxPlaybackId ? `https://image.mux.com/${v.muxPlaybackId}/thumbnail.png?width=1280&height=480&time=5` : (v.thumbnailUrl || v.coverImage);
+                if (v) return hostedThumbUrl(v, 'width=1280&height=480&time=5', null, 'png') || v.thumbnailUrl || v.coverImage;
                 return profile.backgroundSlideshow?.items?.find(i => i.type === 'PHOTO')?.url;
               })()}
               isFollowing={followedIds.has(profile.uid)}

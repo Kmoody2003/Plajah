@@ -22,6 +22,7 @@ import ReelloUniversalVideoPlayer from './reello/ReelloUniversalVideoPlayer';
 import ReelloLivePremierePlayer from './reello/ReelloLivePremierePlayer';
 import ReelloPremiereSchedulerModal from './reello/ReelloPremiereSchedulerModal';
 import { isShortForm } from '../services/reello/shortForm';
+import { bunnyStreamUrl } from '../services/video/playback';
 
 /**
  * Vertical-first: a creator may supply a pre-rendered 9:16 master. It isn't on the `Video`
@@ -199,7 +200,7 @@ const RelloView: React.FC<RelloViewProps> = ({ onBack, currentUser, initialVideo
     (async () => {
       try {
         if (pid || clipStream) {
-          const streamUrl = clipStream || `https://stream.mux.com/${pid}.m3u8`;
+          const streamUrl = clipStream || bunnyStreamUrl(current as any) || `https://stream.mux.com/${pid}.m3u8`;
           if (v.canPlayType('application/vnd.apple.mpegurl')) {
             v.src = streamUrl;
             v.play?.().catch(() => {
@@ -733,7 +734,7 @@ const RelloView: React.FC<RelloViewProps> = ({ onBack, currentUser, initialVideo
                                 text: `🎬 ${current.title}`,
                                 media: [{
                                   type: 'VIDEO',
-                                  url: pid ? `https://stream.mux.com/${pid}.m3u8` : (current.url || ''),
+                                  url: bunnyStreamUrl(current as any) || (pid ? `https://stream.mux.com/${pid}.m3u8` : (current.url || '')),
                                   id: current.id,
                                   title: current.title,
                                   thumbnail: current.thumbnailUrl || current.coverImageUrl,
@@ -964,7 +965,7 @@ const RelloView: React.FC<RelloViewProps> = ({ onBack, currentUser, initialVideo
                               text: `🎬 ${current.title}`,
                               media: [{
                                 type: 'VIDEO',
-                                url: pid ? `https://stream.mux.com/${pid}.m3u8` : (current.url || ''),
+                                url: bunnyStreamUrl(current as any) || (pid ? `https://stream.mux.com/${pid}.m3u8` : (current.url || '')),
                                 id: current.id,
                                 title: current.title,
                                 thumbnail: current.thumbnailUrl || current.coverImageUrl,

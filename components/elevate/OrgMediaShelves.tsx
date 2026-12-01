@@ -3,6 +3,7 @@ import { Film, Disc3, Link2, Loader2, X } from 'lucide-react';
 import type { Album, Organization, Video } from '../../types';
 import MediaThumb from '../ui/MediaThumb';
 import { orgMediaUids, setOrgContentUids, invalidateOrgMediaCache, useOrgMedia, type OrgRelease } from '../../services/orgMedia';
+import { hostedThumbUrl } from '../../services/video/playback';
 
 /**
  * "Recent videos" + "Releases" shelves on an org's public page — platform content published by the
@@ -36,7 +37,7 @@ const dur = (sec?: number): string => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
 };
 const vidThumb = (v: Video): string | undefined =>
-  v.thumbnailUrl || v.coverImageUrl || (v.muxPlaybackId ? `https://image.mux.com/${v.muxPlaybackId}/thumbnail.jpg?time=2` : undefined);
+  v.thumbnailUrl || v.coverImageUrl || hostedThumbUrl(v as any, 'time=2');
 const tsOf = (n: any): number => (typeof n === 'number' ? n : n?.toMillis?.() || (n?.seconds ? n.seconds * 1000 : 0));
 
 const SkeletonRow: React.FC = () => (
