@@ -1145,3 +1145,11 @@ html body:is(.has-custom-background, .has-theme-bg) .pj-settings-root {
   -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
 }
 html body.theme-light:is(.has-custom-background, .has-theme-bg) .pj-settings-root { background-color: rgba(236, 240, 246, calc(.5 * var(--pj-ui-alpha, 1))) !important; }
+
+/* Light themes: the bottom tab bar and mini player sit over photos and video, so 60% glass let
+   bright art wash out the dark labels. Near-solid light glass keeps labels readable (and gives
+   the contrast guard a light backdrop to measure against). */
+html body:is(.theme-light, .theme-pastel) .glass-nav {
+  background: color-mix(in srgb, var(--bg-color) 92%, transparent);
+  border-top-color: rgba(15, 23, 42, 0.08);
+}
