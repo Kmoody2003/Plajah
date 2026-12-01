@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Check, ChevronRight, Inbox, Loader2, Send, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { captureContext, supportClient, type SupportClient } from '../../services/support/supportClient';
 import type { AriaReply, TicketMessage, TicketView } from '../../services/support/supportTypes';
+import { RepairHistory, RepairOfferCard } from './RepairCard';
 
 const glass: React.CSSProperties = { background: 'var(--pj-surface)', border: '1px solid var(--pj-edge)', backdropFilter: 'blur(var(--pj-glass-blur, 18px)) saturate(160%)' };
 const onBrand: React.CSSProperties = { background: 'var(--pj-grad-brand)', boxShadow: 'var(--pj-glow-brand)', color: '#fff' };
@@ -184,7 +185,14 @@ export default function AriaSupportChat({ client = supportClient, signedIn, curr
                   <span className="inline-flex gap-1" aria-label="Aria is typing"><Dot d={0} /><Dot d={150} /><Dot d={300} /></span>
                 </div>
               )}
-              {lastReply?.askResolved && ticket?.status !== 'resolved' && !busy && (
+              {ticket?.repairs?.length ? (
+                <RepairHistory client={client} ticketId={ticket.id} repairs={ticket.repairs} onTicket={t => { showTicket(t); setLastReply(null); }} onError={setErr} />
+              ) : null}
+              {ticket?.repairOffer && ticket.status !== 'closed' && !busy && (
+                <RepairOfferCard key={`${ticket.repairOffer.repairId}-${ticket.repairOffer.at}`} client={client} ticketId={ticket.id} offer={ticket.repairOffer}
+                  onTicket={showTicket} onError={setErr} onApplied={() => setLastReply({ text: '', by: 'rules', cites: [], askResolved: true })} />
+              )}
+              {lastReply?.askResolved && !ticket?.repairOffer && ticket?.status !== 'resolved' && !busy && (
                 <div className="flex flex-wrap gap-2 pl-8">
                   <button type="button" onClick={markSolved} className="h-8 px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5" style={onBrand}><Check size={13} /> That fixed it</button>
                   <button type="button" onClick={() => send('That didn’t fix it.')} className="h-8 px-3 rounded-full text-[12px] font-semibold" style={{ ...glass, color: 'var(--pj-text)' }}>Still not working</button>

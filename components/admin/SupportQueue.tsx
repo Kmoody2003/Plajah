@@ -2,8 +2,8 @@
 // the queue (owner work first), one ticket with the app activity attached, replies and internal notes,
 // earlier bug reports / login failures to turn into tickets, and the help articles Aria answers from.
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Bot, Check, ChevronDown, Inbox, Loader2, Lock, Plus, RefreshCw, Save, Send, Trash2, User } from 'lucide-react';
-import { supportClient, type IntakeItem, type QueueCounts, type Result, type SupportClient } from '../../services/support/supportClient';
+import { AlertTriangle, ArrowLeft, Bot, Check, ChevronDown, Inbox, Loader2, Lock, Plus, RefreshCw, RotateCcw, Save, Send, Trash2, User, Wrench } from 'lucide-react';
+import { supportClient, type IntakeItem, type QueueCounts, type RepairAuditEntry, type Result, type SupportClient } from '../../services/support/supportClient';
 import type { HelpArticle, SupportTicket, TicketCategory, TicketPriority, TicketStatus } from '../../services/support/supportTypes';
 
 const card = 'bg-white/[0.03] border border-white/10 rounded-2xl';
@@ -12,7 +12,7 @@ const STATUS_LABEL: Record<TicketStatus, string> = { open: 'Aria on it', waiting
 const CATEGORIES: TicketCategory[] = ['bug', 'login', 'account', 'billing', 'content', 'safety', 'copyright', 'feature', 'question', 'other'];
 const ago = (t: number) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
 
-type Tab = 'queue' | 'done' | 'intake' | 'kb';
+type Tab = 'queue' | 'done' | 'intake' | 'repairs' | 'kb';
 
 export default function SupportQueue({ client = supportClient }: { client?: SupportClient }) {
   const [tab, setTab] = useState<Tab>('queue');
@@ -52,7 +52,7 @@ export default function SupportQueue({ client = supportClient }: { client?: Supp
       )}
 
       <div className="flex gap-1.5 flex-wrap">
-        {([['queue', 'Queue'], ['done', 'Resolved'], ['intake', 'Earlier reports'], ['kb', 'Help articles']] as [Tab, string][]).map(([id, label]) => (
+        {([['queue', 'Queue'], ['done', 'Resolved'], ['intake', 'Earlier reports'], ['repairs', 'Repairs'], ['kb', 'Help articles']] as [Tab, string][]).map(([id, label]) => (
           <button key={id} type="button" onClick={() => { setTab(id); setOpenId(null); }}
             className={`h-8 px-3.5 rounded-full text-[11px] font-bold ${tab === id ? 'bg-white text-black' : 'bg-white/[0.06] text-white/60 hover:text-white'}`}>{label}</button>
         ))}
@@ -83,6 +83,7 @@ export default function SupportQueue({ client = supportClient }: { client?: Supp
       ))}
 
       {tab === 'intake' && <Intake client={client} onTicket={id => { setTab('queue'); setOpenId(id); }} />}
+      {tab === 'repairs' && <RepairLog client={client} onTicket={id => { setTab('queue'); setOpenId(id); }} />}
       {tab === 'kb' && <Articles client={client} />}
     </div>
   );
@@ -191,6 +192,28 @@ function TicketDetail({ client, id, onBack }: { client: SupportClient; id: strin
             </div>
           </Field>
         </div>
+        {!!t.repairs?.length && (
+          <div className={`${card} p-4 text-[12px] space-y-2.5`}>
+            <p className="text-[10px] uppercase tracking-widest text-white/40 font-bold inline-flex items-center gap-1.5"><Wrench size={11} /> Fixer repairs</p>
+            {t.repairs.map(r => (
+              <div key={r.id} className="space-y-1">
+                <p className={`font-semibold ${r.status === 'undone' ? 'line-through text-white/40' : ''}`}>{r.title}</p>
+                <p className="text-white/70">{r.result}</p>
+                {r.changes.map((c, i) => <p key={i} className="text-white/45 text-[11px]">• {c}</p>)}
+                <p className="text-white/35 text-[10.5px]">
+                  {new Date(r.appliedAt).toLocaleString()} · {r.status === 'undone' ? `undone by ${r.undoneBy === 'owner' ? 'you' : 'the person'}${r.undoResult ? ` — ${r.undoResult}` : ''}` : 'applied'}
+                </p>
+                {r.status === 'applied' && (
+                  <button type="button" disabled={busy} onClick={() => act(client.adminRepairUndo(id, r.id))}
+                    className="h-7 px-2.5 rounded-full text-[11px] font-bold bg-white/[0.08] disabled:opacity-40 inline-flex items-center gap-1.5"><RotateCcw size={11} /> Undo</button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        {t.repairOffer && (
+          <p className={`${card} p-3 text-[11.5px] text-white/60`}>Aria offered: <b className="text-white/80">{t.repairOffer.title}</b> — waiting for the person to confirm.</p>
+        )}
         <div className={`${card} p-4 text-[12px] space-y-1.5`}>
           <p className="text-[10px] uppercase tracking-widest text-white/40 font-bold mb-1">Person</p>
           <p>{t.name || '—'}</p>
@@ -215,6 +238,30 @@ function TicketDetail({ client, id, onBack }: { client: SupportClient; id: strin
           )}
           {!t.context.view && !t.context.traceText && <p className="text-white/40">Nothing attached.</p>}
         </div>
+      </div>
+    </div>
+  );
+}
+
+function RepairLog({ client, onTicket }: { client: SupportClient; onTicket: (id: string) => void }) {
+  const [rows, setRows] = useState<RepairAuditEntry[] | null>(null);
+  const [on, setOn] = useState(true);
+  const [err, setErr] = useState('');
+  useEffect(() => { client.repairLog().then(r => { if (r.ok) { setRows(r.entries); setOn(r.on); } else { setRows([]); setErr(r.error); } }); }, [client]);
+  return (
+    <div className="space-y-3">
+      <p className="text-[12px] text-white/45">
+        Every change the Fixer made on someone’s own data, newest first. Each one was shown to the person as a dry run and ran only when they tapped Fix it. Open the ticket to undo.
+        {!on && ' Repairs are switched off on this server.'}
+      </p>
+      <div className={`${card} divide-y divide-white/5`}>
+        {rows === null ? <Spinner /> : rows.length === 0 ? <p className="p-6 text-sm text-white/45">{err || 'No repairs yet.'}</p> : rows.map(e => (
+          <button key={e.id} type="button" onClick={() => onTicket(e.ticketId)} className="w-full text-left px-4 py-3 hover:bg-white/[0.03]">
+            <p className="text-sm font-semibold">{e.action === 'undo' ? <span className="text-amber-300/90">Undo · </span> : null}{e.title}</p>
+            <p className="text-[12px] text-white/60">{e.result}</p>
+            <p className="text-[11px] text-white/35">{e.ref} · {e.action === 'undo' ? `by ${e.by === 'owner' ? 'you' : 'the person'}` : 'confirmed by the person'} · {new Date(e.at).toLocaleString()}</p>
+          </button>
+        ))}
       </div>
     </div>
   );

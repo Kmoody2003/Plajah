@@ -4,6 +4,7 @@
 import express from 'express';
 import { createSupportRouter, type SupportDeps } from '../../routes/support';
 import { createTicket, ownerReply, ticketDoc, addMessage, message, setStatus } from '../../services/support/ticketCore';
+import { repairEnvFor, seedRepairWorld } from './repairWorld';
 
 const HOUR = 3_600_000;
 
@@ -33,6 +34,9 @@ export function labApp(opts: { model?: SupportDeps['model'] } = {}) {
   docs.set('errorReports/er_1', { source: 'user-report', userMessage: 'Upload stuck at 99% on my sermon video', userName: 'Pastor James', userId: 'u_james', createdAt: now - 5 * HOUR, currentView: 'VIDEO_MANAGER', traceText: 'net PUT /upload 504' });
   docs.set('loginIssues/li_1', { provider: 'google', code: 'auth/popup-blocked', email: 'dee@example.com', createdAt: now - 7 * HOUR });
 
+  // The Fixer: lab_user has two files in their Drive trash and a Film plan that says canceled while "Stripe" says active.
+  // Try: "I deleted my Easter sermon from my drive, can I get it back?" or "I upgraded to the film plan but it still shows canceled".
+  seedRepairWorld(docs, 'lab_user', now);
   const notices: string[] = [];
   const app = express();
   app.use('/api/support', express.json(), createSupportRouter({
@@ -44,6 +48,7 @@ export function labApp(opts: { model?: SupportDeps['model'] } = {}) {
     },
     isAdmin: async req => req.headers.authorization === 'Bearer kenne',
     model: opts.model ?? null,
+    repairEnv: repairEnvFor(docs, 'lab_user', () => Date.now()),
     alertOwner: t => { notices.push(`owner alert ${t.ref}`); },
     notifyUser: (uid, t) => { notices.push(`notify ${uid} ${t.ref}`); },
     store: {

@@ -1,11 +1,15 @@
 // Browser-side wrappers for /api/support/* (routes/support.ts).
 import { auth } from '../firebase';
 import { getTrace, formatTrace } from '../sessionTrace';
-import type { AriaReply, HelpArticle, SupportTicket, TicketContext, TicketView } from './supportTypes';
+import type { AriaReply, HelpArticle, RepairId, RepairPreview, SupportTicket, TicketContext, TicketView } from './supportTypes';
 
 declare const __PJ_VERSION__: string | undefined; // injected by vite
 
 export interface QueueCounts { active: number; withOwner: number; urgent: number; unread: number; withAria: number }
+export interface RepairAuditEntry {
+  id: string; at: number; action: 'apply' | 'undo'; by: 'user' | 'owner'; ticketId: string; ref: string; uid: string;
+  repairId: RepairId; title: string; target?: string; changes: string[]; result?: string;
+}
 export interface IntakeItem { kind: 'error' | 'login'; id: string; at: number; text: string; who: string; view: string; feature: string }
 // `error`/`status` exist (undefined) on success too, so callers can read them without narrowing —
 // this repo's tsconfig isn't strict, and `r.ok` alone doesn't narrow there.
@@ -67,6 +71,13 @@ export const supportClient = {
   mine: () => call<{ tickets: TicketView[] }>('GET', 'mine'),
   ticket: (id: string) => call<{ ticket: TicketView }>('GET', `mine/${encodeURIComponent(id)}`),
   resolve: (id: string) => call<{ ticket: TicketView }>('POST', `mine/${encodeURIComponent(id)}/resolve`, { solved: true }),
+  repairPreview: (id: string, repairId: RepairId, target?: string) =>
+    call<{ ticket: TicketView; preview: RepairPreview }>('POST', `mine/${encodeURIComponent(id)}/repairs/preview`, { repairId, target }),
+  /** `changes` = the preview lines the person saw. A 409 means something moved; show the new preview. */
+  repairApply: (id: string, repairId: RepairId, changes: string[], target?: string) =>
+    call<{ ticket: TicketView; result: string; askResolved: boolean }>('POST', `mine/${encodeURIComponent(id)}/repairs/apply`, { repairId, target, changes }),
+  repairDismiss: (id: string) => call<{ ticket: TicketView }>('POST', `mine/${encodeURIComponent(id)}/repairs/dismiss`, {}),
+  repairUndo: (id: string, rid: string) => call<{ ticket: TicketView }>('POST', `mine/${encodeURIComponent(id)}/repairs/${encodeURIComponent(rid)}/undo`, {}),
   guest: (email: string, text: string, name?: string, context?: TicketContext) =>
     call<{ ref: string; reply: AriaReply }>('POST', 'guest', { email, text, name, context }, false),
   // Owner / platform admins
@@ -77,6 +88,8 @@ export const supportClient = {
     call<{ ticket: SupportTicket }>('POST', `admin/tickets/${encodeURIComponent(id)}/reply`, body),
   adminUpdate: (id: string, body: { status?: string; priority?: string; category?: string; holder?: 'aria' | 'owner' }) =>
     call<{ ticket: SupportTicket }>('POST', `admin/tickets/${encodeURIComponent(id)}/update`, body),
+  adminRepairUndo: (id: string, rid: string) => call<{ ticket: SupportTicket }>('POST', `admin/tickets/${encodeURIComponent(id)}/repairs/${encodeURIComponent(rid)}/undo`, {}),
+  repairLog: () => call<{ entries: RepairAuditEntry[]; on: boolean }>('GET', 'admin/repairs'),
   kb: () => call<{ articles: HelpArticle[]; isDefault: boolean }>('GET', 'admin/kb'),
   saveKb: (articles: HelpArticle[]) => call<{ articles: HelpArticle[]; isDefault: boolean }>('PUT', 'admin/kb', { articles }),
   intake: () => call<{ items: IntakeItem[] }>('GET', 'admin/intake'),

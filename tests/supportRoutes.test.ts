@@ -6,11 +6,12 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import { createSupportRouter, type SupportDeps } from '../routes/support';
+import { seedRepairWorld, repairEnvFor } from '../labs/support/repairWorld';
 
 type Doc = Record<string, any>;
 const NOW = Date.UTC(2026, 11, 1, 15);
 
-function world(model: SupportDeps['model'] = null) {
+function world(model: SupportDeps['model'] = null, opts: { repairs?: boolean } = {}) {
   const docs = new Map<string, Doc>([
     ['errorReports/e1', { source: 'user-report', userMessage: 'Tela lost my page', userId: 'u1', userEmail: 'ann@x.co', createdAt: NOW - 5000, traceText: 'view TELA' }],
     ['errorReports/e2', { source: 'window', message: 'TypeError', createdAt: NOW - 4000 }],
@@ -19,7 +20,10 @@ function world(model: SupportDeps['model'] = null) {
   const alerts: string[] = [];
   const notified: string[] = [];
   let t = NOW;
+  const clock = () => (t += 1000);
+  if (opts.repairs) seedRepairWorld(docs, 'u1', NOW);
   const deps: SupportDeps = {
+    repairEnv: opts.repairs ? repairEnvFor(docs, 'u1', clock) : undefined,
     caller: async req => {
       const h = req.headers.authorization;
       if (!h) return null;
@@ -27,7 +31,7 @@ function world(model: SupportDeps['model'] = null) {
       return { uid, email: `${uid}@x.co`, name: uid.toUpperCase(), anonymous: uid.startsWith('anon') };
     },
     isAdmin: async req => req.headers.authorization === 'Bearer kenne',
-    now: () => (t += 1000),
+    now: clock,
     model,
     alertOwner: tk => { alerts.push(tk.ref); },
     notifyUser: uid => { notified.push(uid); },
@@ -167,4 +171,95 @@ test('intake lists untracked user reports + login failures and turns one into a 
   assert.equal((await call(deps, 'POST', 'admin/intake/ticket', 'kenne', { kind: 'error', id: 'e1' })).status, 409);
   // The person now sees it in their tickets.
   assert.equal((await call(deps, 'GET', 'mine', 'u1')).body.tickets.length, 1);
+});
+
+test('Fixer end to end: offer with a dry run, confirm, apply, person undo — logged and limited to the owner of the ticket', async () => {
+  const { deps, docs } = world(null, { repairs: true });
+  const open = await call(deps, 'POST', 'chat', 'u1', { text: 'I deleted a video from my drive by accident, can I get it back?' });
+  assert.equal(open.status, 200);
+  const offer = open.body.reply.repairOffer;
+  assert.equal(offer?.repairId, 'drive_trash_restore');
+  assert.equal(offer.preview.targets.length, 2);
+  assert.equal(open.body.ticket.repairOffer.repairId, 'drive_trash_restore');
+  const id = open.body.ticket.id;
+  assert.equal(docs.get('driveFiles/file_easter001')!.trashedAt > 0, true, 'nothing changes on an offer');
+
+  // Someone else can't preview, apply or undo on this ticket.
+  assert.equal((await call(deps, 'POST', `mine/${id}/repairs/preview`, 'u2', { repairId: 'drive_trash_restore' })).status, 404);
+  assert.equal((await call(deps, 'POST', `mine/${id}/repairs/apply`, 'u2', { repairId: 'drive_trash_restore', target: 'file_easter001', changes: [] })).status, 404);
+
+  const pv = await call(deps, 'POST', `mine/${id}/repairs/preview`, 'u1', { repairId: 'drive_trash_restore', target: 'file_easter001' });
+  assert.equal(pv.status, 200);
+  assert.match(pv.body.preview.changes[0], /Easter sermon/);
+  // Confirming something other than what the dry run says now is refused and shows the fresh one.
+  const stale = await call(deps, 'POST', `mine/${id}/repairs/apply`, 'u1', { repairId: 'drive_trash_restore', target: 'file_easter001', changes: ['something else'] });
+  assert.equal(stale.status, 409);
+  assert.deepEqual(stale.body.preview.changes, pv.body.preview.changes);
+  assert.ok(docs.get('driveFiles/file_easter001')!.trashedAt, 'still in the trash');
+  // A repair from the wrong category is refused.
+  assert.equal((await call(deps, 'POST', `mine/${id}/repairs/apply`, 'u1', { repairId: 'plan_resync', changes: [] })).status, 409);
+
+  const ap = await call(deps, 'POST', `mine/${id}/repairs/apply`, 'u1', { repairId: 'drive_trash_restore', target: 'file_easter001', changes: pv.body.preview.changes });
+  assert.equal(ap.status, 200);
+  assert.equal(docs.get('driveFiles/file_easter001')!.trashedAt, null);
+  assert.equal(ap.body.ticket.repairs.length, 1);
+  assert.equal(ap.body.ticket.repairs[0].canUndo, true);
+  assert.equal(ap.body.ticket.repairs[0].undo, undefined, 'undo data stays server-side');
+  assert.equal(ap.body.ticket.repairOffer, undefined);
+  assert.equal(ap.body.ticket.status, 'waiting_on_you');
+  const saved = docs.get(`supportTickets/${id}`)!;
+  assert.equal(saved.repairs[0].undo.itemId, 'file_easter001');
+  const audits = [...docs.keys()].filter(k => k.startsWith('supportRepairAudit/'));
+  assert.equal(audits.length, 1);
+  assert.equal(docs.get(audits[0])!.undo.itemId, 'file_easter001');
+  assert.equal(docs.get('supportRepairUsage/u1')!.applies, 1);
+  assert.equal(docs.get('supportDesk/repairUsage')!.applies, 1);
+
+  const rid = ap.body.ticket.repairs[0].id;
+  assert.equal((await call(deps, 'POST', `mine/${id}/repairs/${rid}/undo`, 'u2')).status, 404);
+  const un = await call(deps, 'POST', `mine/${id}/repairs/${rid}/undo`, 'u1');
+  assert.equal(un.status, 200);
+  assert.equal(un.body.ticket.repairs[0].status, 'undone');
+  assert.ok(docs.get('driveFiles/file_easter001')!.trashedAt, 'back in the trash');
+  assert.equal((await call(deps, 'POST', `mine/${id}/repairs/${rid}/undo`, 'u1')).status, 409, 'undo once');
+  assert.equal([...docs.keys()].filter(k => k.startsWith('supportRepairAudit/')).length, 2);
+});
+
+test('Fixer: escalated tickets never repair; daily limit; owner undo + repair log are admin-only', async () => {
+  const { deps, docs } = world(null, { repairs: true });
+  const esc = await call(deps, 'POST', 'chat', 'u1', { text: 'I deleted a video from my drive, I want to talk to a real person' });
+  assert.equal(esc.body.reply.repairOffer, undefined);
+  assert.equal((await call(deps, 'POST', `mine/${esc.body.ticket.id}/repairs/preview`, 'u1', { repairId: 'drive_trash_restore' })).status, 409);
+
+  const plan = await call(deps, 'POST', 'chat', 'u1', { text: 'I upgraded to the film plan but it still shows canceled' });
+  assert.equal(plan.body.reply.repairOffer?.repairId, 'plan_resync');
+  const id = plan.body.ticket.id;
+  const changes = plan.body.reply.repairOffer.preview.changes;
+  // At the daily limit nothing runs.
+  docs.set('supportRepairUsage/u1', { day: new Date(NOW).toISOString().slice(0, 10), applies: 5 });
+  assert.equal((await call(deps, 'POST', `mine/${id}/repairs/apply`, 'u1', { repairId: 'plan_resync', changes })).status, 409);
+  docs.delete('supportRepairUsage/u1');
+  const ap = await call(deps, 'POST', `mine/${id}/repairs/apply`, 'u1', { repairId: 'plan_resync', changes });
+  assert.equal(ap.status, 200);
+  assert.equal(docs.get('driveAccounts/u1')!.subs.sub_lab_film1.status, 'active');
+  const rid = ap.body.ticket.repairs[0].id;
+
+  assert.equal((await call(deps, 'GET', 'admin/repairs', 'u1')).status, 403);
+  assert.equal((await call(deps, 'POST', `admin/tickets/${id}/repairs/${rid}/undo`, 'u1')).status, 403);
+  const log = await call(deps, 'GET', 'admin/repairs', 'kenne');
+  assert.equal(log.status, 200);
+  assert.equal(log.body.entries[0].repairId, 'plan_resync');
+  const adminView = await call(deps, 'GET', `admin/tickets/${id}`, 'kenne');
+  assert.ok(adminView.body.ticket.repairs[0].undo.records, 'the owner sees undo data');
+  const un = await call(deps, 'POST', `admin/tickets/${id}/repairs/${rid}/undo`, 'kenne');
+  assert.equal(un.status, 200);
+  assert.equal(un.body.ticket.repairs[0].undoneBy, 'owner');
+  assert.equal(docs.get('driveAccounts/u1')!.subs.sub_lab_film1.status, 'canceled');
+});
+
+test('Fixer: no repair env means no offers and no repair routes', async () => {
+  const { deps } = world();
+  const r = await call(deps, 'POST', 'chat', 'u1', { text: 'I deleted a video from my drive by accident, can I get it back?' });
+  assert.equal(r.body.reply.repairOffer, undefined);
+  assert.equal((await call(deps, 'POST', `mine/${r.body.ticket.id}/repairs/preview`, 'u1', { repairId: 'drive_trash_restore' })).status, 503);
 });

@@ -151,7 +151,7 @@ import { createLivePartyRouter } from './routes/liveParty';
 import { createGamerSocialRouter } from './routes/gamerSocial';
 import { createGamerTogether } from './routes/gamerTogether';
 import { fsQuery as gamerFsQuery } from './services/firebaseAdminRest';
-import { driveRouter } from './routes/drive';
+import { driveRouter, liveDriveDeps } from './routes/drive';
 import { planRouter } from './routes/plan';
 import { driveTransfersRouter } from './routes/driveTransfers';
 import { createBunnyStreamRouter, bunnyWebhookHandler, finishedDocPatch, type HostedVideoRecord } from './routes/bunnyStream';
@@ -15806,8 +15806,19 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   // Plajah Support: Aria answers people, Support Desk files/triages tickets, anything about money, safety,
   // legal, account takeovers or deletion goes to the owner. /admin needs authMiddleware's verified facts.
   app.use('/api/support/admin', authMiddleware);
+  // The Fixer's repairs (services/support/repairs.ts): Drive trash restore when Drive is on, and a store-plan
+  // re-sync that only READS Stripe (retrieve + list) — the reader below has no way to charge, cancel or refund.
   app.use('/api/support', apiLimiter, express.json({ limit: '96kb' }), createSupportRouter({
     isAdmin: isPlatformAdminReq,
+    repairEnv: {
+      store: { get: fsGet, patch: fsPatch },
+      drive: process.env.DRIVE_ENABLED === '1' ? liveDriveDeps : null,
+      stripe: process.env.STRIPE_SECRET_KEY ? {
+        retrieve: async id => { try { return await getStripe().subscriptions.retrieve(id) as any; } catch { return null; } },
+        listForCustomer: async customer => ((await getStripe().subscriptions.list({ customer, status: 'all', limit: 20 })).data || []) as any,
+      } : null,
+      now: () => Date.now(),
+    },
     alertOwner: async t => {
       const { OWNER_EMAIL } = await import('./services/platformAdmin');
       const { lookupUidByEmail, appUrl } = await import('./services/notify/emailNotifyServer');

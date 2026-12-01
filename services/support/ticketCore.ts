@@ -4,8 +4,15 @@
  */
 import { escalationLine, maxPriority, refineCategory, triage, type Triage } from './triage';
 import type {
-  EscalationReason, MessageFrom, SupportTicket, TicketContext, TicketMessage, TicketStatus, TicketView,
+  EscalationReason, MessageFrom, SupportTicket, TicketContext, TicketMessage, TicketRepair, TicketRepairView, TicketStatus, TicketView,
 } from './supportTypes';
+
+/** How long the person may undo a Fixer repair themselves (repairs.ts REPAIR_LIMITS.undoWindowMs). */
+export const REPAIR_UNDO_WINDOW_MS = 30 * 86_400_000;
+export function repairView(r: TicketRepair, now: number): TicketRepairView {
+  const { undo, ...rest } = r;
+  return { ...rest, canUndo: r.status === 'applied' && now - r.appliedAt < REPAIR_UNDO_WINDOW_MS };
+}
 
 export const MAX_MESSAGES = 120;
 export const MAX_MESSAGE_CHARS = 4000;
@@ -86,6 +93,7 @@ export function createTicket(o: {
 export function escalate(t: SupportTicket, reason: EscalationReason, now: number, note = ''): void {
   if (!t.escalation) t.escalation = { reason, at: now, note: cleanText(note, 500) };
   t.holder = 'owner';
+  delete t.repairOffer; // a person holds it now: the Fixer changes nothing on its own
   t.unreadForOwner = true;
   if (['self_harm', 'child_safety', 'account_takeover'].includes(reason)) t.priority = 'urgent';
   else if (['safety', 'money', 'legal', 'copyright'].includes(reason)) t.priority = maxPriority(t.priority, 'high');
@@ -141,11 +149,13 @@ export function whereLine(t: SupportTicket): string {
 }
 
 /** What the person may see: no internal notes, no trace, no contact fields. */
-export function toView(t: SupportTicket): TicketView {
+export function toView(t: SupportTicket, now: number = Date.now()): TicketView {
   return {
     id: t.id, ref: t.ref, subject: t.subject, category: t.category, status: t.status, holder: t.holder,
     messages: t.messages.filter(m => !m.internal).map(({ internal, ...m }) => m),
     unread: t.unreadForUser, createdAt: t.createdAt, updatedAt: t.updatedAt, where: whereLine(t),
+    ...(t.repairOffer && t.holder === 'aria' && t.active ? { repairOffer: t.repairOffer } : {}),
+    ...(t.repairs?.length ? { repairs: t.repairs.map(r => repairView(r, now)) } : {}),
   };
 }
 
@@ -167,6 +177,8 @@ export function normalizeTicket(id: string, raw: Record<string, any> | null | un
     createdAt: Number(raw.createdAt) || 0, updatedAt: Number(raw.updatedAt) || 0,
     firstResponseAt: raw.firstResponseAt || undefined, resolvedAt: raw.resolvedAt || undefined,
     source: raw.source === 'guest' || raw.source === 'intake' ? raw.source : 'chat', intakeRef: raw.intakeRef || undefined,
+    repairOffer: raw.repairOffer && typeof raw.repairOffer === 'object' && raw.repairOffer.repairId ? raw.repairOffer : undefined,
+    repairs: Array.isArray(raw.repairs) ? raw.repairs.filter((r: any) => r && r.id && r.repairId).slice(-20) : undefined,
   };
 }
 

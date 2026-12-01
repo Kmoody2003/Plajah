@@ -8,6 +8,7 @@
     "routes/support.ts",
     "components/support/AriaSupportChat.tsx",
     "components/support/MyTicketsPanel.tsx",
+    "components/support/RepairCard.tsx",
     "components/admin/SupportQueue.tsx",
     "components/BugReportButton.tsx",
     "components/settings/settingsMap.ts",

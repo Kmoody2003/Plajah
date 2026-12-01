@@ -5,6 +5,11 @@
 //   GET  /mine                                               your tickets, newest first
 //   GET  /mine/:id                                           one ticket (marks Aria's/owner's replies read)
 //   POST /mine/:id/resolve     {solved: true}                you confirm it's fixed
+// Fixer repairs on your own data (services/support/repairs.ts) — nothing changes until you confirm:
+//   POST /mine/:id/repairs/preview {repairId, target?}       dry run: exactly what would change
+//   POST /mine/:id/repairs/apply   {repairId, target?, changes} apply; `changes` must match a fresh dry run
+//   POST /mine/:id/repairs/dismiss                           "no thanks" to Aria's offer
+//   POST /mine/:id/repairs/:rid/undo                         undo a repair (30 days)
 // Signed out (rate-limited):
 //   POST /guest                {email, name?, text, context?} a ticket from someone who can't sign in → {ref, reply}
 // Owner / platform admins:
@@ -15,9 +20,11 @@
 //   GET  /admin/kb · PUT /admin/kb {articles}                help articles Aria answers from
 //   GET  /admin/intake                                       user bug reports + login failures not yet ticketed
 //   POST /admin/intake/ticket  {kind: 'error'|'login', id}   make a ticket from one
+//   GET  /admin/repairs                                      Fixer audit log, newest first
+//   POST /admin/tickets/:id/repairs/:rid/undo                the owner undoes a repair (any time)
 //
-// State: `supportTickets/{id}`, `supportDesk/kb`, `supportDesk/usage` — server-only docs (no client rule
-// matches them). Every Aria action goes through crewPolicy.checkAction('support_desk', …).
+// State: `supportTickets/{id}`, `supportDesk/kb`, `supportDesk/usage`, `supportDesk/repairUsage`,
+// `supportRepairUsage/{uid}`, `supportRepairAudit/{id}` — server-only docs (no client rule matches them). Every Aria action goes through crewPolicy.checkAction('support_desk', …).
 //
 // Mounted in server.ts as: app.use('/api/support', apiLimiter, express.json({ limit: '96kb' }), createSupportRouter({...}))
 import { Router, type Request, type Response } from 'express';
@@ -31,7 +38,10 @@ import {
   ownerReply, setStatus, ticketDoc, toView, userReply,
 } from '../services/support/ticketCore';
 import { priorityRank } from '../services/support/triage';
-import type { HelpArticle, SupportTicket, TicketCategory, TicketPriority, TicketStatus } from '../services/support/supportTypes';
+import {
+  bumpUsage, findOffer, newRepairRecord, offerLine, personCanUndo, repairById, repairPolicy, RepairError, type RepairEnv,
+} from '../services/support/repairs';
+import type { HelpArticle, SupportTicket, TicketCategory, TicketPriority, TicketRepair, TicketStatus } from '../services/support/supportTypes';
 
 export interface SupportStore {
   get(path: string): Promise<Record<string, any> | null>;
@@ -56,6 +66,8 @@ export interface SupportDeps {
   notifyUser?: (uid: string, t: SupportTicket) => Promise<void> | void;
   now?: () => number;
   rand?: () => number;
+  /** What Fixer repairs may touch (Drive, read-only Stripe). null/absent = Aria never offers repairs. */
+  repairEnv?: RepairEnv | null;
 }
 
 const SUPPORT_MODEL_ENV = 'SUPPORT_AI_MODEL';
@@ -108,6 +120,7 @@ export function createSupportRouter(deps: SupportDeps = {}): Router {
   const ipOf = (req: Request) => String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
   const fire = (p: unknown) => { Promise.resolve(p).catch(() => {}); };
 
+  const repairEnv = deps.repairEnv || null;
   const loadTicket = async (id: string) => (badId(id) ? null : normalizeTicket(id, await store.get(`supportTickets/${id}`)));
   const saveTicket = (t: SupportTicket) => store.set(`supportTickets/${t.id}`, ticketDoc(t));
 
@@ -167,8 +180,18 @@ export function createSupportRouter(deps: SupportDeps = {}): Router {
       if (t.holder === 'owner' && deps.alertOwner) fire(deps.alertOwner(t));
     }
     const reply = await answer(t, text);
+    // The Fixer: if a reversible repair fits and its dry run finds something to change, Aria offers it.
+    // Rules decide this, never the model; it applies only when the person taps Fix it.
+    if (repairEnv && t.holder === 'aria' && !who.anonymous) {
+      const offer = await findOffer(t, text, who.uid, repairEnv).catch(() => null);
+      if (offer) {
+        t.repairOffer = offer;
+        addMessage(t, message('aria', offerLine(offer), now(), { by: 'rules' }));
+        reply.repairOffer = offer;
+      }
+    }
     if (!(await saveTicket(t))) return fail(res, 502, 'I couldn’t save that — please try again.');
-    res.json({ ticket: toView(t), reply });
+    res.json({ ticket: toView(t, now()), reply });
   });
 
   r.get('/mine', async (req, res) => {
@@ -203,6 +226,136 @@ export function createSupportRouter(deps: SupportDeps = {}): Router {
       if (!(await saveTicket(t))) return fail(res, 502, 'Could not save. Try again.');
     }
     res.json({ ticket: toView(t) });
+  });
+
+  // ── Fixer repairs ─────────────────────────────────────────────────────────
+
+  const REPAIR_USER = (uid: string) => `supportRepairUsage/${uid}`;
+  const REPAIR_GLOBAL = 'supportDesk/repairUsage';
+  const sameLines = (a: unknown, b: string[]) => Array.isArray(a) && a.length === b.length && a.every((x, i) => String(x) === b[i]);
+
+  /** Every repair and undo is written here first, with its undo data, so nothing is lost if the ticket save fails. */
+  async function audit(t: SupportTicket, rec: TicketRepair, action: 'apply' | 'undo', by: 'user' | 'owner', byUid: string) {
+    const at = now();
+    await store.set(`supportRepairAudit/${at.toString(36)}_${rec.id}_${action}`, JSON.parse(JSON.stringify({
+      at, action, by, byUid, ticketId: t.id, ref: t.ref, uid: t.uid, repairId: rec.repairId, title: rec.title, repairRecordId: rec.id,
+      target: rec.target, changes: rec.changes, result: action === 'apply' ? rec.result : rec.undoResult, undo: rec.undo,
+    }))).catch(() => false);
+  }
+
+  /** Load the caller's own ticket for a repair call, or answer the error. */
+  async function ownTicket(req: Request, res: Response): Promise<{ who: Caller; t: SupportTicket } | null> {
+    const who = await caller(req);
+    if (!who) { fail(res, 401, 'Sign in first.'); return null; }
+    if (!repairEnv) { fail(res, 503, 'Repairs aren’t switched on here.'); return null; }
+    const t = await loadTicket(String(req.params.id));
+    if (!t || t.uid !== who.uid) { fail(res, 404, 'Ticket not found.'); return null; }
+    if (!perUser(who.uid, now())) { fail(res, 429, 'That’s a lot in a short time — give it a few minutes.'); return null; }
+    return { who, t };
+  }
+
+  r.post('/mine/:id/repairs/preview', async (req, res) => {
+    const o = await ownTicket(req, res);
+    if (!o) return;
+    const { who, t } = o;
+    const repair = repairById(String(req.body?.repairId || ''));
+    const ok = repairPolicy({ ticket: t, uid: who.uid, anonymous: who.anonymous, repair, env: repairEnv! });
+    if (!ok.ok) return fail(res, 409, ok.reason!);
+    const target = req.body?.target ? cleanText(req.body.target, 128) : undefined;
+    const preview = await repair!.preview(who.uid, repairEnv!, target).catch(() => null);
+    if (!preview) return fail(res, 502, 'I couldn’t check that just now — try again in a minute.');
+    t.repairOffer = { repairId: repair!.id, title: repair!.title, preview, at: now() };
+    await saveTicket(t);
+    res.json({ ticket: toView(t, now()), preview });
+  });
+
+  r.post('/mine/:id/repairs/dismiss', async (req, res) => {
+    const o = await ownTicket(req, res);
+    if (!o) return;
+    const { t } = o;
+    if (t.repairOffer) {
+      delete t.repairOffer;
+      addMessage(t, message('aria', 'No problem — I won’t change anything. Tell me more about what you’re seeing and I’ll keep helping.', now(), { by: 'rules' }));
+      t.unreadForUser = false;
+      await saveTicket(t);
+    }
+    res.json({ ticket: toView(t, now()) });
+  });
+
+  r.post('/mine/:id/repairs/apply', async (req, res) => {
+    const o = await ownTicket(req, res);
+    if (!o) return;
+    const { who, t } = o;
+    const repair = repairById(String(req.body?.repairId || ''));
+    const [user, global] = await Promise.all([store.get(REPAIR_USER(who.uid)).catch(() => null), store.get(REPAIR_GLOBAL).catch(() => null)]);
+    const ok = repairPolicy({ ticket: t, uid: who.uid, anonymous: who.anonymous, repair, env: repairEnv!, usage: { user, global } });
+    if (!ok.ok) return fail(res, 409, ok.reason!);
+    const target = req.body?.target ? cleanText(req.body.target, 128) : undefined;
+    // The person confirms what they SAW. Run the dry run again; if anything moved, show them the new one first.
+    const fresh = await repair!.preview(who.uid, repairEnv!, target).catch(() => null);
+    if (!fresh) return fail(res, 502, 'I couldn’t check that just now — nothing was changed.');
+    if (!fresh.ok) return fail(res, 409, fresh.reason || 'There’s nothing to change any more.');
+    if (fresh.targets && !fresh.target) return fail(res, 400, 'Pick what to bring back first.');
+    if (!sameLines(req.body?.changes, fresh.changes)) {
+      t.repairOffer = { repairId: repair!.id, title: repair!.title, preview: fresh, at: now() };
+      await saveTicket(t);
+      return res.status(409).json({ error: 'Something changed since you looked — here’s what it would do now.', preview: fresh, ticket: toView(t, now()) });
+    }
+    let done: { result: string; undo: Record<string, unknown> };
+    try {
+      done = await repair!.apply(who.uid, repairEnv!, target);
+    } catch (e: any) {
+      const msg = e instanceof RepairError ? e.message : 'I couldn’t finish that repair.';
+      if (!(e instanceof RepairError)) {
+        // Unknown failure mid-repair: a person checks the account rather than anyone guessing.
+        escalate(t, 'not_sure', now(), `Repair ${repair!.id} failed: ${String(e?.message || e).slice(0, 300)}`);
+        addMessage(t, message('aria', `${msg} I’ve handed this to Plajah’s owner to check your account, with everything you’ve told me.`, now(), { by: 'rules' }));
+        await saveTicket(t);
+        if (deps.alertOwner) fire(deps.alertOwner(t));
+        return res.status(502).json({ error: msg, ticket: toView(t, now()) });
+      }
+      return fail(res, e.status || 409, msg);
+    }
+    const rec = newRepairRecord({ repair: repair!, target, changes: fresh.changes, result: done.result, undo: done.undo, now: now() });
+    await audit(t, rec, 'apply', 'user', who.uid);
+    await Promise.all([store.patch(REPAIR_USER(who.uid), bumpUsage(user, now()) as any), store.patch(REPAIR_GLOBAL, bumpUsage(global, now()) as any)]).catch(() => {});
+    t.repairs = [...(t.repairs || []), rec];
+    delete t.repairOffer;
+    addMessage(t, message('system', `Fixer: ${done.result}`, now()));
+    addMessage(t, message('aria', `Done — ${done.result} Did that fix it? If not, tell me what you see. You can undo this from this ticket for the next 30 days.`, now(), { by: 'rules' }));
+    t.unreadForUser = false;
+    setStatus(t, 'waiting_on_you', now());
+    if (!(await saveTicket(t))) return fail(res, 502, 'The repair ran, but I couldn’t update your ticket. Plajah’s owner can see it in the repair log.');
+    res.json({ ticket: toView(t, now()), result: done.result, askResolved: true });
+  });
+
+  async function undoRepair(t: SupportTicket, rid: string, by: 'user' | 'owner', byUid: string): Promise<{ status: number; error?: string }> {
+    const rec = (t.repairs || []).find(x => x.id === rid);
+    if (!rec) return { status: 404, error: 'Repair not found.' };
+    if (rec.status !== 'applied') return { status: 409, error: 'This repair was already undone.' };
+    if (by === 'user' && !personCanUndo(rec, now())) return { status: 409, error: 'It’s been more than 30 days, so a person needs to undo this. Reply here and I’ll pass it on.' };
+    const def = repairById(rec.repairId);
+    if (!def || !repairEnv || !t.uid) return { status: 503, error: 'Repairs aren’t switched on here.' };
+    let out: { result: string };
+    try { out = await def.undo(t.uid, repairEnv, rec.undo); }
+    catch (e: any) { return { status: e instanceof RepairError ? e.status : 502, error: e instanceof RepairError ? e.message : 'I couldn’t undo that just now — nothing was changed.' }; }
+    rec.status = 'undone'; rec.undoneAt = now(); rec.undoneBy = by; rec.undoResult = out.result;
+    await audit(t, rec, 'undo', by, byUid);
+    addMessage(t, message('system', `${by === 'owner' ? 'Plajah’s owner undid a repair' : 'You undid a repair'}: ${out.result}`, now()));
+    if (by === 'user') t.unreadForUser = false;
+    if (!t.active) setStatus(t, by === 'owner' ? 'waiting_on_you' : 'open', now());
+    return (await saveTicket(t)) ? { status: 200 } : { status: 502, error: 'Undone, but I couldn’t update the ticket.' };
+  }
+
+  r.post('/mine/:id/repairs/:rid/undo', async (req, res) => {
+    const who = await caller(req);
+    if (!who) return fail(res, 401, 'Sign in first.');
+    const t = await loadTicket(String(req.params.id));
+    if (!t || t.uid !== who.uid) return fail(res, 404, 'Ticket not found.');
+    if (!perUser(who.uid, now())) return fail(res, 429, 'That’s a lot in a short time — give it a few minutes.');
+    const u = await undoRepair(t, cleanText(req.params.rid, 64), 'user', who.uid);
+    if (u.error) return fail(res, u.status, u.error);
+    res.json({ ticket: toView(t, now()) });
   });
 
   r.post('/guest', async (req, res) => {
@@ -287,6 +440,23 @@ export function createSupportRouter(deps: SupportDeps = {}): Router {
     t.updatedAt = now();
     if (!(await saveTicket(t))) return fail(res, 502, 'Could not save. Try again.');
     res.json({ ticket: t });
+  });
+
+  r.post('/admin/tickets/:id/repairs/:rid/undo', async (req, res) => {
+    const who = await adminGuard(req, res);
+    if (!who) return;
+    const t = await loadTicket(String(req.params.id));
+    if (!t) return fail(res, 404, 'Ticket not found.');
+    const u = await undoRepair(t, cleanText(req.params.rid, 64), 'owner', who.uid);
+    if (u.error) return fail(res, u.status, u.error);
+    if (t.uid && deps.notifyUser) fire(deps.notifyUser(t.uid, t));
+    res.json({ ticket: t });
+  });
+
+  r.get('/admin/repairs', async (req, res) => {
+    if (!(await adminGuard(req, res))) return;
+    const rows = await store.query('supportRepairAudit', [{ field: 'at', value: now() + 60_000, op: 'LESS_THAN_OR_EQUAL' }], 100, { field: 'at', direction: 'DESCENDING' }).catch(() => []);
+    res.json({ entries: rows.map(r => ({ id: r.id, ...r.data })).sort((a: any, b: any) => b.at - a.at), on: !!repairEnv });
   });
 
   r.get('/admin/kb', async (req, res) => {

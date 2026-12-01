@@ -136,11 +136,12 @@ export const HQ_CREW: CrewCharter[] = [
   {
     id: 'fixer', audience: 'hq', name: 'Fixer',
     role: 'Fixes what it safely can: small reversible repairs on a person’s own data, and code fixes as pull requests.',
-    promise: 'Every repair shows what it will change, is logged and can be undone. Code fixes come with a failing test and wait for you to merge — nothing reaches production without you.',
+    promise: 'Every repair shows exactly what it will change, runs only when the person taps Fix it, is logged and can be undone. Today: bring a file back from your Drive trash, and match a store plan to what Stripe says (read-only toward Stripe). Code fixes as pull requests come later and will wait for you to merge.',
+    // draft_fix (phase 3) is not built yet; nothing calls it.
     can: ['read_tickets', 'run_repair', 'draft_fix'],
-    never: ['Merges or deploys', 'Touches money', 'Deletes anything'],
-    approval: 'person_approves', model: 'cloud', dailyModelCalls: 50, status: 'planned',
-    home: 'Admin → Support',
+    never: ['Merges or deploys', 'Touches money (never charges, cancels or refunds)', 'Deletes anything', 'Repairs an escalated ticket', 'Acts on anyone’s data but the person asking'],
+    approval: 'person_approves', model: 'none', dailyModelCalls: 0, status: 'live',
+    home: 'Help (Aria chat) · Admin → Support → Repairs',
   },
 ];
 

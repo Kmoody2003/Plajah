@@ -132,6 +132,9 @@ const live: DriveRouteDeps = {
   remove: fsDelete,
 };
 
+/** The live Drive deps, for the support Fixer's trash restore (routes/support.ts repairEnv). */
+export const liveDriveDeps = live;
+
 function parseScope(s: any): Scope | null {
   if (s?.kind === 'u') return { kind: 'u' };
   if (s?.kind === 'o' && typeof s.orgId === 'string') return { kind: 'o', orgId: s.orgId, ...(typeof s.departmentId === 'string' ? { departmentId: s.departmentId } : {}) };

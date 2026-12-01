@@ -99,7 +99,54 @@ export interface SupportTicket {
   source: 'chat' | 'guest' | 'intake';
   /** errorReports / loginIssues doc this ticket was made from (intake). */
   intakeRef?: string;
+  /** Fixer repairs offered on this ticket and not yet taken (newest last). */
+  repairOffer?: RepairOffer;
+  /** Fixer repairs run on this ticket, with what it takes to undo each one. Owner sees undo data; the person doesn't. */
+  repairs?: TicketRepair[];
 }
+
+/** Fixer (phase 2): allow-listed, reversible repairs on the person's own data. See services/support/repairs.ts. */
+export type RepairId = 'drive_trash_restore' | 'plan_resync';
+
+/** One thing a repair could act on (a file in the trash), for the person to pick. */
+export interface RepairTarget { id: string; label: string; detail?: string }
+
+/** A dry run: exactly what would change. Nothing is written to make one. */
+export interface RepairPreview {
+  repairId: RepairId;
+  title: string;
+  /** false = nothing to do, or not allowed; `reason` says why in plain words. */
+  ok: boolean;
+  reason?: string;
+  /** One line per change, in plain words ("Restore “Sermon.mp4” (120 MB) to Sermons"). */
+  changes: string[];
+  /** Set when the person must pick what to act on before it can apply. */
+  targets?: RepairTarget[];
+  target?: string;
+}
+
+export interface RepairOffer { repairId: RepairId; title: string; preview: RepairPreview; at: number }
+
+export interface TicketRepair {
+  id: string;
+  repairId: RepairId;
+  title: string;
+  target?: string;
+  /** The preview's change lines the person confirmed. */
+  changes: string[];
+  /** What actually happened, in plain words. */
+  result: string;
+  status: 'applied' | 'undone';
+  appliedAt: number;
+  /** Owner-only: what undo needs. Stripped from the person's view. */
+  undo: Record<string, unknown>;
+  undoneAt?: number;
+  undoneBy?: 'user' | 'owner';
+  undoResult?: string;
+}
+
+/** What the person sees of a repair: no undo data. */
+export type TicketRepairView = Omit<TicketRepair, 'undo'> & { canUndo: boolean };
 
 /** A help article Aria may answer from. Editable by the owner in the admin queue. */
 export interface HelpArticle {
@@ -128,6 +175,9 @@ export interface TicketView {
   updatedAt: number;
   /** Plain-words line about where it is ("With Plajah's owner — usually a day or two"). */
   where: string;
+  /** A repair Aria offered, waiting for the person to confirm. */
+  repairOffer?: RepairOffer;
+  repairs?: TicketRepairView[];
 }
 
 /** Aria's reply to one message. */
@@ -141,4 +191,6 @@ export interface AriaReply {
   escalated?: EscalationReason;
   /** Aria thinks it is solved and asks the person to confirm. */
   askResolved?: boolean;
+  /** A Fixer repair Aria offers, with its dry run. Applies only when the person confirms. */
+  repairOffer?: RepairOffer;
 }
