@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true, "skipLibCheck": true, "incremental": false },
+  "include": [
+    "services/support/*.ts",
+    "services/crew/crewTypes.ts",
+    "services/crew/crewRoster.ts",
+    "routes/support.ts",
+    "components/support/AriaSupportChat.tsx",
+    "components/support/MyTicketsPanel.tsx",
+    "components/admin/SupportQueue.tsx",
+    "components/BugReportButton.tsx",
+    "components/settings/settingsMap.ts",
+    "labs/support/*.ts",
+    "labs/support/*.tsx",
+    "tests/support.test.ts",
+    "tests/supportRoutes.test.ts"
+  ]
+}

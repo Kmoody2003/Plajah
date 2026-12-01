@@ -87,6 +87,7 @@ const LazyContentSafetySettings = React.lazy(() => import('./safety/ContentSafet
 const LazyNotificationSettings = React.lazy(() => import('./NotificationSettings'));
 const LazyPasskeysPanel = React.lazy(() => import('./settings/PasskeysPanel'));
 const LazyPlansBillingPanel = React.lazy(() => import('./settings/PlansBillingPanel'));
+const LazySupportPanel = React.lazy(() => import('./support/MyTicketsPanel'));
 const loadMyOrgs = (uid: string) => import('../services/organizationService').then(m => m.fetchUserOrganizations(uid)).then(l => l.map(o => ({ id: o.id, name: o.name })));
 // Settings → Plans & billing opens a store tab: the store reads ?store= when it mounts.
 const openStoreTab = (tab: 'plans' | 'saved' | 'orders' | 'cart') => {
@@ -124,7 +125,7 @@ const UserDashboard: React.FC<UserDashboardProps> = ({ user, onBack, currentThem
     'MUSIC_STUDIO' | 'ARTIST_RADIO' | 'PODCAST_HUB' | 'AUDIO_HEALTH' |
     'BOOKS_STUDIO' | 'SERIAL_SCHEDULER' | 'BOOK_CLUBS' |
     'CLASSROOM_ANALYTICS' | 'CERTIFICATES' | 'SAFETY' | 'FAMILY' | 'RIGHTS_REGISTRY' |
-    'NETWORK_DIAGNOSTICS' | 'PROFILE' | 'APPEARANCE' | 'NOTIFICATIONS' | 'PLANS_BILLING' | 'EARLY_ACCESS'
+    'NETWORK_DIAGNOSTICS' | 'PROFILE' | 'APPEARANCE' | 'NOTIFICATIONS' | 'PLANS_BILLING' | 'SUPPORT' | 'EARLY_ACCESS'
   >((initialTab as any) || 'ACCOUNT');
   // Phone-only settings shell: a touch-first drill-down replaces the sidebar. 'list' = the grouped
   // menu; 'detail' = one section full-screen with a back header. Deep-linked (initialTab) opens detail.
@@ -2257,6 +2258,15 @@ const UserDashboard: React.FC<UserDashboardProps> = ({ user, onBack, currentThem
             <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
               <React.Suspense fallback={<p className="text-[12px] text-[color:var(--pj-text-faint)]">Loading…</p>}>
                 <LazyPlansBillingPanel openStore={openStoreTab} uid={profile?.uid} loadOrgs={loadMyOrgs} />
+              </React.Suspense>
+            </motion.div>
+          )}
+
+          {/* ── Help & support — Aria chat + the person's tickets (components/support/MyTicketsPanel) ── */}
+          {activeTab === 'SUPPORT' && (
+            <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
+              <React.Suspense fallback={<p className="text-[12px] text-[color:var(--pj-text-faint)]">Loading…</p>}>
+                <LazySupportPanel />
               </React.Suspense>
             </motion.div>
           )}

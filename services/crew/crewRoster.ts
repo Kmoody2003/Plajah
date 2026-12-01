@@ -124,6 +124,24 @@ export const HQ_CREW: CrewCharter[] = [
     approval: 'person_approves', model: 'cloud', dailyModelCalls: 10, status: 'planned',
     home: 'Admin · Aria HQ',
   },
+  {
+    id: 'support_desk', audience: 'hq', name: 'Support Desk',
+    role: 'Answers people who need help, files their tickets and hands the hard ones to you.',
+    promise: 'Aria replies in seconds from your help articles, attaches the app’s recent activity, and sends anything about money, safety, legal matters, account takeovers or deletion straight to you — with the whole conversation.',
+    can: ['answer_users', 'file_ticket', 'read_tickets'],
+    never: ['Claims to be a person', 'Refunds, deletes or changes settings', 'States a fact that is not in a help article'],
+    approval: 'none', model: 'cloud', dailyModelCalls: 2000, status: 'live',
+    home: 'Help (More menu) · Settings → Help & support · Admin → Support',
+  },
+  {
+    id: 'fixer', audience: 'hq', name: 'Fixer',
+    role: 'Fixes what it safely can: small reversible repairs on a person’s own data, and code fixes as pull requests.',
+    promise: 'Every repair shows what it will change, is logged and can be undone. Code fixes come with a failing test and wait for you to merge — nothing reaches production without you.',
+    can: ['read_tickets', 'run_repair', 'draft_fix'],
+    never: ['Merges or deploys', 'Touches money', 'Deletes anything'],
+    approval: 'person_approves', model: 'cloud', dailyModelCalls: 50, status: 'planned',
+    home: 'Admin → Support',
+  },
 ];
 
 export const ALL_CREW: CrewCharter[] = [...ORG_CREW, ...HQ_CREW];

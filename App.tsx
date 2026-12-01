@@ -4562,6 +4562,19 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       return;
     }
 
+    // Support (routes/support.ts): `support-ticket:<id>` opens the person's ticket in the Aria Support chat;
+    // `support-queue` opens Admin → Support for the owner.
+    if (link.startsWith('support-ticket:')) {
+      window.dispatchEvent(new CustomEvent('OPEN_BUG_REPORT', { detail: { ticketId: link.slice('support-ticket:'.length) } }));
+      return;
+    }
+    if (link === 'support-queue') {
+      try { sessionStorage.setItem('pj_admin_tab', 'SUPPORT'); } catch { /* private mode */ }
+      setView('ADMIN_DASHBOARD');
+      window.dispatchEvent(new CustomEvent('PJ_ADMIN_TAB', { detail: 'SUPPORT' }));
+      return;
+    }
+
     // Party invites (routes/gamerTogether.ts): `game-party:<id>` opens the party dock with Accept / Not now.
     if (link.startsWith('game-party:')) {
       const { openPartyLink } = await import('./services/gamerNet/togetherClient');
@@ -6293,7 +6306,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                               className="flex items-center gap-2.5 px-3 py-2 mt-1 pt-3 border-t border-white/5 rounded-xl text-white/50 hover:text-white hover:bg-white/5 transition-all duration-200"
                             >
                               <Bug size={15} className="text-[#EF4444]" />
-                              <span className="text-[10px] font-black uppercase tracking-widest whitespace-nowrap">Report a bug</span>
+                              <span className="text-[10px] font-black uppercase tracking-widest whitespace-nowrap">Help &amp; report a problem</span>
                             </button>
                           </div>
                         </div>

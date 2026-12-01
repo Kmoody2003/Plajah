@@ -61,6 +61,7 @@ import {
   HeartPulse,
   Clapperboard,
   LayoutDashboard,
+  LifeBuoy,
 } from 'lucide-react';
 
 /**
@@ -184,12 +185,14 @@ import AdminOverview from './admin/AdminOverview';
 import AdminAdPlatform from './admin/AdminAdPlatform';
 const AdminGameTelemetry = React.lazy(() => import('./admin/AdminGameTelemetry'));
 const AdminStoreAlerts = React.lazy(() => import('./admin/AdminStoreAlerts'));
+const SupportQueue = React.lazy(() => import('./admin/SupportQueue'));
 
 /** The System Admin sections, grouped by what an admin is trying to do. One list drives the sidebar. */
 export const ADMIN_NAV: Array<{ title: string; items: Array<{ id: string; label: string; icon: React.ComponentType<{ size?: number }> }> }> = [
   { title: 'Command', items: [
     { id: 'OVERVIEW', label: 'Overview', icon: LayoutDashboard },
     { id: 'ARIA_HQ', label: 'Aria HQ', icon: Activity },
+    { id: 'SUPPORT', label: 'Support', icon: LifeBuoy },
   ] },
   { title: 'Insights', items: [
     { id: 'ANALYTICS', label: 'Analytics', icon: BarChart3 },
@@ -275,7 +278,16 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBack, onReadBook, cur
     }
   };
 
-  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'ASSETS' | 'LIBRARY' | 'ADS' | 'STAFF' | 'THEMES' | 'MAINTENANCE' | 'FEATURES' | 'UNIVERSE' | 'CURATED' | 'LIVE_FEEDS' | 'LANDING_BG' | 'CLUB_COVER_MEDIA' | 'SPORTS_HERO' | 'ACHIEVEMENTS' | 'ANALYTICS' | 'SPORTS_AGENTS' | 'SITE_HEALTH' | 'USER_HEALTH' | 'ERRORS' | 'UPLOAD_REPORTS' | 'NOTIFY' | 'CHORA_STREAMS' | 'MEDIA_HEALTH' | 'EXPERIENCES' | 'BILLING_FLAGS' | 'POD_FLAGS' | 'PLATFORM_MEDIA' | 'CHANNEL_NUMBERS' | 'ENDLESS_HOUR' | 'FILM_INGEST' | 'MUSIC_LAB' | 'THREAT_PROTECTION' | 'CONTENT_REPORTS' | 'PUBLISH_AS' | 'API_KEYS' | 'ARIA_HQ' | 'GAME_TELEMETRY' | 'STORE_ALERTS'>('OVERVIEW');
+  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'ASSETS' | 'LIBRARY' | 'ADS' | 'STAFF' | 'THEMES' | 'MAINTENANCE' | 'FEATURES' | 'UNIVERSE' | 'CURATED' | 'LIVE_FEEDS' | 'LANDING_BG' | 'CLUB_COVER_MEDIA' | 'SPORTS_HERO' | 'ACHIEVEMENTS' | 'ANALYTICS' | 'SPORTS_AGENTS' | 'SITE_HEALTH' | 'USER_HEALTH' | 'ERRORS' | 'UPLOAD_REPORTS' | 'NOTIFY' | 'CHORA_STREAMS' | 'MEDIA_HEALTH' | 'EXPERIENCES' | 'BILLING_FLAGS' | 'POD_FLAGS' | 'PLATFORM_MEDIA' | 'CHANNEL_NUMBERS' | 'ENDLESS_HOUR' | 'FILM_INGEST' | 'MUSIC_LAB' | 'THREAT_PROTECTION' | 'CONTENT_REPORTS' | 'PUBLISH_AS' | 'API_KEYS' | 'ARIA_HQ' | 'GAME_TELEMETRY' | 'STORE_ALERTS' | 'SUPPORT'>(() => {
+    // A support notification opens straight onto Support (App.tsx sets this before switching view).
+    try { const t = sessionStorage.getItem('pj_admin_tab'); if (t === 'SUPPORT') { sessionStorage.removeItem('pj_admin_tab'); return 'SUPPORT'; } } catch { /* private mode */ }
+    return 'OVERVIEW';
+  });
+  useEffect(() => {
+    const h = (e: Event) => { if ((e as CustomEvent).detail === 'SUPPORT') { setActiveTab('SUPPORT'); try { sessionStorage.removeItem('pj_admin_tab'); } catch { /* */ } } };
+    window.addEventListener('PJ_ADMIN_TAB', h);
+    return () => window.removeEventListener('PJ_ADMIN_TAB', h);
+  }, []);
   // The user the "Publish for User" tab opens on (set from the User Assets "Publish for this user" button).
   const [publishFor, setPublishFor] = useState<UserProfile | null>(null);
   const [navFilter, setNavFilter] = useState('');
@@ -1353,6 +1365,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBack, onReadBook, cur
             {activeTab === 'MUSIC_LAB' && <AdminMusicLab key="musicLab" />}
             {activeTab === 'API_KEYS' && <AdminKeyRotation key="apiKeys" />}
             {activeTab === 'ARIA_HQ' && <AriaHqBriefing key="ariaHq" />}
+            {activeTab === 'SUPPORT' && <React.Suspense fallback={null}><SupportQueue key="support" /></React.Suspense>}
             {activeTab === 'PUBLISH_AS' && <AdminPublishForUser key="publishAs" users={users} initialUser={publishFor} />}
             {activeTab === 'CHORA_STREAMS' && (
               <AdminChoraStreams key="choraStreams" />

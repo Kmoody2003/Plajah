@@ -3,7 +3,7 @@ import {
   User, KeyRound, Lock, Bell, Palette, Tv, CreditCard, Package, Wrench,
   Mail, Share2, Baby, Link2, Image as ImageIcon, Activity, Fingerprint, Globe, Notebook, Send,
   LayoutTemplate, LayoutGrid, DollarSign, Radio, Film, FileText, BarChart2, Music2, Rss,
-  BookOpen, CalendarClock, Users, CheckSquare, ShoppingBag, Building2, Video, Database, ShieldCheck, Sparkles, FlaskConical,
+  BookOpen, CalendarClock, Users, CheckSquare, ShoppingBag, Building2, Video, Database, ShieldCheck, Sparkles, FlaskConical, LifeBuoy,
 } from 'lucide-react';
 
 // One list of every settings page, grouped by what a person is trying to do. The desktop sidebar and
@@ -87,6 +87,9 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     { id: 'CERTIFICATES', label: 'Certificates', desc: 'Issue course certificates.', icon: CheckSquare, cap: 'TEACH' },
     { id: 'STORE_MANAGEMENT', label: 'Store management', desc: 'Merchandise and digital sales.', icon: ShoppingBag, cap: 'SELL_MERCH', keywords: 'merch shop' },
     { id: 'ORG_HUB', label: 'Brands & orgs', desc: 'Pages for your brand, label or organization.', icon: Building2, cap: 'MONETIZE', navigate: 'ORG_HUB' },
+  ] },
+  { id: 'help', title: 'Help & support', desc: 'Ask Aria, report a problem, and follow your tickets.', icon: LifeBuoy, tint: '#D0BCFF', pages: [
+    { id: 'SUPPORT', label: 'Help & support', desc: 'Chat with Aria (AI support), see your tickets and replies from a person.', icon: LifeBuoy, keywords: 'help support ticket report bug problem contact aria customer service issue' },
   ] },
 ];
 

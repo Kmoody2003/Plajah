@@ -16,7 +16,9 @@ export type CrewMemberId =
   // Org + small-business crew
   | 'front_desk' | 'follow_up' | 'shopkeeper' | 'promoter' | 'grants_scout' | 'moderator' | 'watchman'
   // Plajah HQ crew (runs Plajah itself; platform admins only)
-  | 'hq_security' | 'growth_analyst' | 'strategist' | 'counsel' | 'vision_keeper';
+  | 'hq_security' | 'growth_analyst' | 'strategist' | 'counsel' | 'vision_keeper'
+  // Plajah HQ support (people who use Plajah talk to Aria; these work the tickets behind her)
+  | 'support_desk' | 'fixer';
 
 /**
  * Everything a crew member could ever touch. A charter lists the ones it may use; anything else is
@@ -35,7 +37,12 @@ export type CrewCapability =
   | 'read_security_signals' // login / access-change signals for the org or the platform
   | 'read_platform_metrics' // HQ: signups, activity counts
   | 'read_findings'         // HQ: security council findings and briefs
-  | 'write_briefing';       // HQ: compose the daily briefing for the owner
+  | 'write_briefing'        // HQ: compose the daily briefing for the owner
+  | 'answer_users'          // Support: reply to a person on their own ticket, from help articles only
+  | 'file_ticket'           // Support: open, triage and hand a ticket to a person
+  | 'read_tickets'          // Support: read tickets and the app activity attached to them
+  | 'run_repair'            // Support (phase 2): an allow-listed, reversible repair on the person's own data
+  | 'draft_fix';            // Support (phase 3): a code fix as a pull request for the owner to merge
 
 /**
  * Things no crew member may ever do, whatever its charter says. These mirror the owner's standing rules:

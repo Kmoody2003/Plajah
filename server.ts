@@ -109,6 +109,7 @@ import { createAdminKeysRouter } from './routes/adminKeys';
 import { createAdminPlatformRouter } from './routes/adminPlatform';
 import { createAdPlatformRouter } from './routes/adPlatform';
 import { createCrewRouter } from './routes/crew';
+import { createSupportRouter } from './routes/support';
 import { createOnAirRouter } from './routes/onair';
 import { createLexiconRouter } from './routes/lexicon';
 import { createVoicer as createOnAirVoicer } from './services/onair/voice';
@@ -15802,6 +15803,33 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   // verified token facts authMiddleware sets, so it runs in front of /hq only; the router re-checks admin.
   app.use('/api/crew/hq', authMiddleware);
   app.use('/api/crew', apiLimiter, express.json({ limit: '64kb' }), createCrewRouter({ isAdmin: isPlatformAdminReq }));
+  // Plajah Support: Aria answers people, Support Desk files/triages tickets, anything about money, safety,
+  // legal, account takeovers or deletion goes to the owner. /admin needs authMiddleware's verified facts.
+  app.use('/api/support/admin', authMiddleware);
+  app.use('/api/support', apiLimiter, express.json({ limit: '96kb' }), createSupportRouter({
+    isAdmin: isPlatformAdminReq,
+    alertOwner: async t => {
+      const { OWNER_EMAIL } = await import('./services/platformAdmin');
+      const { lookupUidByEmail, appUrl } = await import('./services/notify/emailNotifyServer');
+      const { renderEmail } = await import('./services/notify/emailNotifyCore');
+      const why = t.escalation?.reason?.replace(/_/g, ' ') || 'needs a person';
+      const title = `${t.priority === 'urgent' ? 'URGENT · ' : ''}Support ${t.ref}: ${why}`;
+      const ownerUid = await lookupUidByEmail(OWNER_EMAIL).catch(() => null);
+      if (ownerUid) await createServerNotification(ownerUid, { title, message: t.subject, link: 'support-queue', type: 'support' }).catch(() => {});
+      // Email only for what can't wait for the next time the queue is opened.
+      if (t.priority === 'urgent' || t.priority === 'high') {
+        await sendViaResend(OWNER_EMAIL, renderEmail({
+          subject: title, heading: title,
+          lines: [`Category: ${t.category} · priority ${t.priority}`, `“${t.messages[0]?.text.slice(0, 400) || t.subject}”`, t.uid ? '' : `Signed out — reply to ${t.email}`],
+          ctaLabel: 'Open the support queue', ctaUrl: `${appUrl()}/admin?tab=SUPPORT`,
+          footerNote: 'Sent because Aria handed a support ticket to you.',
+        })).catch(() => false);
+      }
+    },
+    notifyUser: async (uid, t) => {
+      await createServerNotification(uid, { title: `Reply on your support ticket ${t.ref}`, message: t.subject, link: `support-ticket:${t.id}`, type: 'support' }).catch(() => {});
+    },
+  }));
   // Plajah FM virtual hosts: who is on air, the roster cards, and each host line written once for every listener.
   // ONAIR_VOICE=1 voices each line once in the host's picked ElevenLabs voice (services/onair/elevenVoices.json).
   const onAirVoicer = process.env.ONAIR_VOICE === '1' && process.env.ELEVENLABS_API_KEY
