@@ -80,7 +80,10 @@ import { isTelaDocumentModelInstalled, rebuildDocumentIntelligently, refineDocum
 import TelaWriter, { makeBlock, newBlockId, type TelaWriterSelection } from './TelaWriter';
 import { storyFromBlocks, deriveBlocks, blocksHash, documentEnv, ensureDocumentResources, layoutDocument } from '../../services/text/document';
 import { importDocumentFile, exportDocument, EXPORT_FORMATS, isDocumentFile, DOCUMENT_ACCEPT, type DocFormat } from '../../services/text/formats';
-import { splitDocumentIntoPages, joinPagesIntoDocument } from './import/documentPages';
+import { splitDocumentIntoPages, joinPagesIntoDocument, rasterizeSvg } from './import/documentPages';
+import { liftGraphics, graphicsLayerDevice, type LiftedGraphic } from './import/graphicsLayer';
+import LayerTreePanel, { ImageLayerTree } from './layers/LayerTreePanel';
+import { layerCommand, type LayerCommand } from '../../services/tela/studio/linking';
 import { useAriaSurface } from '../../services/aria/useAriaSurface';
 import { normalizeDesignReferenceStudy, studyToTelaTemplate } from '../../services/aria/designReferenceStudy';
 import TelaGrid, { cellKey, type TelaBaseLite, type TelaFormulaContext } from './TelaGrid';
@@ -3180,17 +3183,31 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   /** A document file → Writer pages that keep its page size, styles, lists, tables, pictures and notes. */
   const importRichDocument = async (file: File) => {
     const result = importDocumentFile(file.name, new Uint8Array(await file.arrayBuffer()));
-    const wdoc = result.doc;
+    let wdoc = result.doc;
     wdoc.source = { format: result.format, fileName: file.name, importedAt: Date.now(), ...(result.warnings.length ? { warnings: result.warnings } : {}) };
     // Page breaks where the real paginator puts them; a measured estimate if the engine can't load.
+    // Charts, SmartArt, drawings and standalone pictures move to a layer above the text (graphicsLayer).
     let pageOf: Map<string, number> | undefined;
+    let lifted: LiftedGraphic[] = [];
     try {
       const sys = await getSharedTextSystem();
       const env = documentEnv(sys, wdoc);
       await ensureDocumentResources(env, wdoc);
-      pageOf = layoutDocument(env, wdoc).paragraphPage;
+      const layout = layoutDocument(env, wdoc);
+      pageOf = new Map(layout.paragraphPage);
+      // A Tela page can't continue a table onto the next frame: a table the paginator split across
+      // pages starts the next page instead, when it fits on one.
+      const frags = new Map<string, { pages: Set<number>; h: number }>();
+      layout.pages.forEach((pg, i) => pg.tables.forEach(t => { const f = frags.get(t.tableId) ?? { pages: new Set<number>(), h: 0 }; f.pages.add(i); f.h += t.box.height; frags.set(t.tableId, f); }));
+      for (const [id, f] of frags) {
+        const first = Math.min(...f.pages), pg = layout.pages[first];
+        if (f.pages.size > 1 && pg && f.h <= pg.content.height) pageOf.set(id, first + 1);
+      }
+      ({ doc: wdoc, lifted } = liftGraphics(env, wdoc, layout));
     } catch (e) { console.warn('[tela] paginator unavailable for import; estimating pages', e); }
     const pages = splitDocumentIntoPages(wdoc, pageOf);
+    // Which paginator page each Tela page starts on, so lifted graphics land on the right page.
+    const pageStart = pages.map((pg, i) => pageOf?.get(pg.story.paragraphs[0]?.id) ?? i);
     const PAGE_GAP = 54;
     const cur = docRef.current;
     const appending = !!(cur && cur.frames.length > 0 && !showHome);
@@ -3207,7 +3224,15 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       const setup = parts.sections[0].setup;
       const w = Math.round(setup.width), h = Math.round(setup.height);
       devices[dev.id] = dev;
-      frames.push({ id: uid('frame'), kind: 'PAPER', preset: setup.size === 'letter' && setup.orientation === 'portrait' ? 'LETTER' : 'FREE', x, y, w, h, deviceIds: [dev.id], label: `Page ${papers.length + idx + 1}` });
+      const deviceIds = [dev.id];
+      const onPage = lifted.filter(g => (idx === pages.length - 1 ? g.page >= pageStart[idx] : g.page >= pageStart[idx] && g.page < pageStart[idx + 1]) || (idx === 0 && g.page < pageStart[0]));
+      if (onPage.length) {
+        // The graphics layer: free objects over the page, each with Tela's own tools.
+        const layer = graphicsLayerDevice(w, h, onPage, uid);
+        devices[layer.id] = layer;
+        deviceIds.push(layer.id);
+      }
+      frames.push({ id: uid('frame'), kind: 'PAPER', preset: setup.size === 'letter' && setup.orientation === 'portrait' ? 'LETTER' : 'FREE', x, y, w, h, deviceIds, label: `Page ${papers.length + idx + 1}` });
       y += h + PAGE_GAP;
     });
     if (appending) frames.forEach(frame => dispatchOp({ type: 'ADD_FRAME', frame, devices: frame.deviceIds.map(id => devices[id]) }));
@@ -3230,7 +3255,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     if (!wdoc) { setImportError('This canvas has no document pages to export. Word, OpenDocument, RTF, Markdown and text export the document (Writer) pages.'); return; }
     try {
       const resolveMedia = async (m: { src: string }) => { try { const r = await fetch(m.src); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; } catch { return null; } };
-      const out = await exportDocument(wdoc, format, { title: cur.title || wdoc.properties?.title, resolveMedia });
+      const out = await exportDocument(wdoc, format, { title: cur.title || wdoc.properties?.title, resolveMedia, rasterize: rasterizeSvg });
       const url = URL.createObjectURL(new Blob([out.bytes], { type: out.mime }));
       const a = document.createElement('a');
       a.href = url; a.download = out.fileName; document.body.appendChild(a); a.click(); a.remove();
@@ -3625,6 +3650,35 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
   }, [activeFrameId, stepHistory]);
+
+  // Layer shortcuts (Photoshop / Illustrator): Ctrl+G group, Ctrl+Shift+G ungroup, Ctrl+7 clipping
+  // mask, Ctrl+Alt+7 release, Ctrl+Alt+D linked copy. They act on the selected vector layers.
+  const layerSelRef = useRef<string[]>([]);
+  layerSelRef.current = studioSelIds;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const t = event.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      const k = event.key.toLowerCase();
+      const cmd: LayerCommand | null = k === 'g' ? (event.shiftKey ? 'ungroup' : 'group')
+        : (k === '7' || event.code === 'Digit7') ? (event.altKey ? 'release' : 'clip')
+        : k === 'd' && event.altKey ? 'copy' : null;
+      if (!cmd) return;
+      const ids = layerSelRef.current;
+      const current = docRef.current;
+      if (!ids.length || !current) return;
+      const device = Object.values(current.devices).find((d): d is TelaVectorDevice => d.type === 'VECTOR' && d.objects.some(o => ids.includes(o.id)));
+      if (!device) return;
+      const r = layerCommand(cmd, device.objects, device.studio, ids);
+      if (!r) return;
+      event.preventDefault();
+      dispatchOp({ type: 'EDIT_VECTOR_DEVICE', deviceId: device.id, objects: r.objects, studio: r.studio, label: r.label });
+      if (r.select) setStudioSelection(r.select);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [dispatchOp, setStudioSelection]);
 
   // A finished gesture (drag, slider scrub) seals its undo step.
   useEffect(() => {
@@ -5615,70 +5669,30 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                       )}
 
                       {/* Vector / Free-Float Text Box / Typography Overlay Layers */}
-                      {currentVecDev && vecObjects.map((o, idx) => ({ o, idx })).reverse().map(({ o, idx }) => {
-                        const isText = o.kind === 'TEXT';
-                        const bound = isText && o.boundWriterDeviceId;
-                        const sw = o.fill !== 'none' ? o.fill : (o.stroke !== 'none' ? o.stroke : '#888');
-                        const displayLabel = isText
-                          ? (o.objectLabel || (o.blocks?.[0]?.text ? blockPlainText(o.blocks[0]) : o.text) || 'Text Box')
-                          : (o.objectLabel || o.kind[0] + o.kind.slice(1).toLowerCase());
-                        return (
-                          <div
-                            key={o.id}
-                            {...vectorContextMenu.bind({ deviceId: currentVecDev.id, object: o })}
-                            onClick={event => setStudioSelection((event.shiftKey || event.ctrlKey || event.metaKey) ? (studioSelIds.includes(o.id) ? studioSelIds.filter(id => id !== o.id) : [...studioSelIds, o.id]) : [o.id])}
-                            className="flex items-center gap-1.5 px-2 py-1.5 rounded-[8px] cursor-pointer transition-colors"
-                            style={{
-                              background: studioSelIds.includes(o.id) ? 'rgba(255,255,255,0.09)' : 'transparent',
-                              border: studioSelIds.includes(o.id) ? `1px solid ${o.id === studioSel ? 'rgba(212,0,85,.55)' : 'rgba(0,218,243,.28)'}` : '1px solid transparent',
-                              opacity: o.hidden ? 0.45 : 1,
-                            }}
-                          >
-                            {isText ? (
-                              <span className="w-4 h-4 rounded-[4px] shrink-0 grid place-items-center bg-[#FF8C00]/20 border border-[#FF8C00]/45">
-                                <Type size={10} className="text-[#FF8C00]" />
-                              </span>
-                            ) : (
-                              <span className="w-4 h-4 rounded-[4px] shrink-0" style={{ background: sw, border: '1px solid rgba(255,255,255,0.2)' }} />
-                            )}
-                            <span className="flex-1 min-w-0 text-[.73rem] text-white/90 truncate font-medium">{displayLabel}</span>
-                            {isText && <span className="shrink-0 text-[8px] font-bold uppercase px-1 py-0.5 rounded bg-white/[0.06] text-white/45">Text</span>}
-                            {o.reconstructionLayer && <span className="shrink-0 text-[7px] font-extrabold tracking-[.08em] text-white/32">{o.reconstructionLayer}</span>}
-                            {bound && <Link2 size={11} className="shrink-0 text-[var(--pj-cyan,#00DAF3)]" />}
-                            <button
-                              title={o.hidden ? 'Show layer' : 'Hide layer'}
-                              onClick={e => { e.stopPropagation(); dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: currentVecDev.id, objectId: o.id, patch: { hidden: !o.hidden } }); }}
-                              className="grid place-items-center w-4 h-5 text-white/45 hover:text-white"
-                            >
-                              {o.hidden ? <EyeOff size={11} /> : <Eye size={11} />}
-                            </button>
-                            <button
-                              title="Bring forward"
-                              onClick={e => { e.stopPropagation(); dispatchOp({ type: 'REORDER_VECTOR_OBJECT', deviceId: currentVecDev.id, objectId: o.id, toIndex: idx + 1 }); }}
-                              className="grid place-items-center w-4 h-5 text-white/45 hover:text-white"
-                            >
-                              <Plus size={11} />
-                            </button>
-                            <button
-                              title="Send backward"
-                              onClick={e => { e.stopPropagation(); dispatchOp({ type: 'REORDER_VECTOR_OBJECT', deviceId: currentVecDev.id, objectId: o.id, toIndex: Math.max(0, idx - 1) }); }}
-                              className="grid place-items-center w-4 h-5 text-white/45 hover:text-white"
-                            >
-                              <Minus size={11} />
-                            </button>
-                            <button
-                              title="Delete layer"
-                              onClick={e => { e.stopPropagation(); dispatchOp({ type: 'DELETE_VECTOR_OBJECT', deviceId: currentVecDev.id, objectId: o.id }); if (studioSel === o.id) setStudioSel(null); }}
-                              className="grid place-items-center w-4 h-5 text-white/35 hover:text-[var(--pj-danger,#EF4444)]"
-                            >
-                              <Trash2 size={11} />
-                            </button>
-                          </div>
-                        );
-                      })}
+                      {/* Vector / text-box / graphics layers: folders, clipping masks, linked layers, linked copies */}
+                      {currentVecDev && vecObjects.length > 0 && (
+                        <LayerTreePanel
+                          device={currentVecDev}
+                          selectedIds={studioSelIds}
+                          primaryId={studioSel}
+                          onSelect={setStudioSelection}
+                          onEdit={edit => { dispatchOp({ type: 'EDIT_VECTOR_DEVICE', deviceId: currentVecDev.id, objects: edit.objects, studio: edit.studio, label: edit.label }); if (edit.select) setStudioSelection(edit.select); }}
+                          onUpdate={(objectId, patch) => dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: currentVecDev.id, objectId, patch })}
+                          onDelete={objectId => { dispatchOp({ type: 'DELETE_VECTOR_OBJECT', deviceId: currentVecDev.id, objectId }); if (studioSel === objectId) setStudioSel(null); }}
+                          onReorder={(objectId, toIndex) => dispatchOp({ type: 'REORDER_VECTOR_OBJECT', deviceId: currentVecDev.id, objectId, toIndex })}
+                          bindContextMenu={object => vectorContextMenu.bind({ deviceId: currentVecDev.id, object })}
+                        />
+                      )}
 
                       {/* Image Raster Layers */}
-                      {img && [...img.layers].map((l, idx) => ({ l, idx })).reverse().map(({ l, idx }) => (
+                      {img && img.layers.length > 0 && (
+                        <ImageLayerTree
+                          img={img}
+                          selectedIds={studioSelIds}
+                          onLayerToFolder={(layerId, groupId) => dispatchOp({ type: 'UPDATE_IMAGE_LAYER', deviceId: img.id, layerId, patch: { groupId: groupId ?? undefined } })}
+                          onFolderPatch={(groupId, patch) => dispatchOp({ type: 'UPDATE_IMAGE_GROUP', deviceId: img.id, groupId, patch })}
+                          onNewFolder={layerIds => { const groupId = uid('group'); dispatchOp({ type: 'BATCH', label: 'New folder', ops: [{ type: 'ADD_IMAGE_GROUP', deviceId: img.id, group: { id: groupId, name: `Folder ${(img.groups?.length || 0) + 1}`, visible: true, opacity: 1, blend: 'normal' } }, ...layerIds.map(layerId => ({ type: 'UPDATE_IMAGE_LAYER' as const, deviceId: img.id, layerId, patch: { groupId } }))] }); }}
+                          renderLayer={(l, idx) => (
                         <ImageLayerRow
                           key={l.id} layer={l} selected={studioSel === l.id}
                           onSelect={event => setStudioSelection((event.shiftKey || event.ctrlKey || event.metaKey) ? (studioSelIds.includes(l.id) ? studioSelIds.filter(id => id !== l.id) : [...studioSelIds, l.id]) : [l.id])}
@@ -5688,7 +5702,9 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                           onBack={() => dispatchOp({ type: 'REORDER_IMAGE_LAYER', deviceId: img.id, layerId: l.id, toIndex: idx - 1 })}
                           onDelete={() => { dispatchOp({ type: 'DELETE_IMAGE_LAYER', deviceId: img.id, layerId: l.id }); if (studioSel === l.id) setStudioSel(null); }}
                         />
-                      ))}
+                          )}
+                        />
+                      )}
 
                       {/* Base Productivity Layer Row (Writer / Grid / Base / Form / Notes) */}
                       {isProductivity && (

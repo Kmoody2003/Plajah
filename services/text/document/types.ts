@@ -85,7 +85,14 @@ export interface WriterComment {
   quote?: string;
 }
 
-export interface WriterMedia { id: string; src: string; width: number; height: number; alt?: string; mime?: string; storagePath?: string }
+/** A shape drawn by an imported graphic (SmartArt), in the picture's own px box. */
+export interface MediaShape { prst: string; x: number; y: number; w: number; h: number; fill: string; stroke: string; rot?: number; text?: string; fontSize?: number; color?: string }
+export interface WriterMedia {
+  id: string; src: string; width: number; height: number; alt?: string; mime?: string; storagePath?: string;
+  /** What an imported picture was: a chart, SmartArt, a drawing (metafile) or a photo. Lets Tela lift
+   *  graphics onto a movable layer and rebuild SmartArt as editable shapes. */
+  origin?: { kind: 'chart' | 'smartart' | 'drawing' | 'picture'; shapes?: MediaShape[] };
+}
 
 export type WrapMode = 'square' | 'tight' | 'topBottom' | 'behind' | 'front';
 export interface WriterFloat {

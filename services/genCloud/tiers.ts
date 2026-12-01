@@ -8,7 +8,7 @@
 
 import type { Engine, Lane } from './types';
 
-export type PlanId = 'free' | 'spark' | 'glow' | 'nova' | 'all_access' | 'studio_max' | 'studio_team' | 'production_house' | 'org';
+export type PlanId = 'free' | 'spark' | 'glow' | 'nova' | 'all_access' | 'studio_max' | 'studio_team' | 'production_house' | 'org' | 'film';
 
 export interface PlanGrant {
   monthlyCredits: number;
@@ -32,6 +32,8 @@ export const PLAN_GRANTS: Record<PlanId, PlanGrant> = {
   // Org & business plan ($97/mo, owner 2026-11-28): one shared pool for the org's admins and staff.
   // Owner 2026-11-30: 2,500 (was 1,000). Business ($119) shares this plan id.
   org:              { monthlyCredits: 2500,  rolloverMonths: 1, lanes: ['standard', 'premium'], seats: 1 },
+  // Plajah Film (owner 2026-11-29): 2,000 credits on every Film price, AI past that $10 per 1,000 (credit packs).
+  film:             { monthlyCredits: 2000,  rolloverMonths: 1, lanes: ['standard', 'premium'], seats: 1 },
 };
 
 /** Each extra location on the org plan (+$27/mo, Business +$29) adds this many monthly credits. Owner 2026-11-30: 500. */

@@ -18,6 +18,7 @@ import type { TelaImageRasterPreview } from '../../types';
 import { mirrorLegacyAdd, mirrorLegacyDelete, mirrorLegacyUpdate } from './image/rasterLegacyBridge';
 import { setCellInput as gridSetCellInput, type Workbook as GridWorkbook } from '../../services/tela/sheet';
 import { TELA_PAGE_SIZE_CATALOG } from '../../services/tela/pagePresets';
+import { reconcileVectorEdit } from '../../services/tela/studio/linking';
 
 // ── Presets ───────────────────────────────────────────────────────────────────
 // CSS px at 96dpi, so 816px prints as exactly 8.5in via @page.
@@ -363,7 +364,10 @@ export function applyTelaOp(doc: TelaDoc, op: TelaOp): TelaDoc {
     case 'UPDATE_VECTOR_OBJECT': {
       const d = doc.devices[op.deviceId];
       if (!d || d.type !== 'VECTOR') return doc;
-      return { ...doc, devices: { ...doc.devices, [op.deviceId]: { ...d, objects: d.objects.map(o => o.id === op.objectId ? { ...o, ...op.patch } : o) } }, updatedAt: now };
+      const objects = d.objects.map(o => o.id === op.objectId ? { ...o, ...op.patch } : o);
+      // Linked layers follow; linked copies move or update together (services/tela/studio/linking).
+      const r = reconcileVectorEdit(d.objects, objects, [op.objectId], d.studio);
+      return { ...doc, devices: { ...doc.devices, [op.deviceId]: { ...d, objects: r.objects, ...(r.studio ? { studio: r.studio } : {}) } }, updatedAt: now };
     }
     case 'DELETE_VECTOR_OBJECT': {
       const d = doc.devices[op.deviceId];
@@ -380,7 +384,12 @@ export function applyTelaOp(doc: TelaDoc, op: TelaOp): TelaDoc {
       if (!d || d.type !== 'VECTOR') return doc;
       let objects = op.objects ?? d.objects;
       if (op.patches) { const P = op.patches; objects = objects.map(o => P[o.id] ? { ...o, ...P[o.id] } : o); }
-      const next = { ...d, objects, ...(op.studio ? { studio: op.studio } : {}), ...(op.size ? { width: op.size.width, height: op.size.height } : {}) };
+      const prevById = new Map(d.objects.map(o => [o.id, o]));
+      const changed = objects.filter(o => prevById.has(o.id) && prevById.get(o.id) !== o).map(o => o.id);
+      const r = reconcileVectorEdit(d.objects, objects, changed, op.studio ?? d.studio);
+      objects = r.objects;
+      const studio = r.studio ?? op.studio;
+      const next = { ...d, objects, ...(studio ? { studio } : {}), ...(op.size ? { width: op.size.width, height: op.size.height } : {}) };
       return { ...doc, devices: { ...doc.devices, [op.deviceId]: next }, updatedAt: now };
     }
     case 'REPLACE_VECTOR_OBJECTS': {

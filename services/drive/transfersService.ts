@@ -420,19 +420,26 @@ async function readUsage(uid: string, deps: TransferDeps): Promise<SendUsage> {
   return { uid, month: usageMonth(now), bytes: Number(d?.bytes || 0), emails: Number(d?.emails || 0), updatedAt: Number(d?.updatedAt || 0) };
 }
 
+/** Downloads top-ups bought this month (Plajah store, $12.99/TB): their own doc, so usage writes never clobber them. */
+export const topupPath = (uid: string, now: number) => `driveSendTopups/${uid}_${usageMonth(now)}`;
+
 async function ownerStanding(uid: string, deps: TransferDeps) {
-  const [plan, staff] = await Promise.all([
+  const [plan, staff, top] = await Promise.all([
     deps.planOf(uid).catch(() => 'free' as DrivePlan),
     deps.isStaff ? deps.isStaff(uid).catch(() => false) : Promise.resolve(false),
+    deps.store.get(topupPath(uid, deps.now())).catch(() => null),
   ]);
-  return { plan, staff, policy: TRANSFER_POLICY[plan] };
+  const topupBytes = Math.max(0, Number(top?.topupBytes) || 0);
+  const base = TRANSFER_POLICY[plan];
+  // A top-up adds ad-free downloads on top of the plan's pool (paid, so no ad for it).
+  return { plan, staff, topupBytes, policy: topupBytes ? { ...base, monthlyDownloadBytes: base.monthlyDownloadBytes + topupBytes } : base };
 }
 
 /** What the Send window shows: this month's recipient downloads against the plan's allowance. */
 export async function sendAllowance(uid: string, deps: TransferDeps) {
-  const [{ plan, staff, policy }, u] = await Promise.all([ownerStanding(uid, deps), readUsage(uid, deps)]);
+  const [{ plan, staff, policy, topupBytes }, u] = await Promise.all([ownerStanding(uid, deps), readUsage(uid, deps)]);
   return {
-    plan, staff,
+    plan, staff, topupBytes,
     usedBytes: u.bytes,
     limitBytes: staff ? null : policy.monthlyDownloadBytes,
     /** Paid plans: extra bytes recipients can still download, with an ad on the page, after the pool. */

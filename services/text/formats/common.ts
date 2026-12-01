@@ -3,6 +3,7 @@
 
 import { type CharAttrs, type Paragraph, type Run, type TextStory, newId, normalizeRuns } from '../model';
 import type { WriterDocument, WriterMedia } from '../document/types';
+import { metafileToSvg } from './metafile';
 
 export type DocFormat = 'docx' | 'odt' | 'rtf' | 'html' | 'md' | 'txt';
 
@@ -14,6 +15,8 @@ export interface ImportResult {
 }
 
 export interface ExportOptions {
+  /** SVG → PNG for formats that need a bitmap beside or instead of an SVG (Word's fallback, RTF). */
+  rasterize?: (svg: Uint8Array, width: number, height: number) => Promise<Uint8Array | null>;
   /** Bytes for a media item whose `src` is not a data: URL (blob:, https:, local asset). */
   resolveMedia?: (m: WriterMedia) => Promise<Uint8Array | null>;
   /** Author name for comments/revisions that carry none. */
@@ -136,8 +139,14 @@ export function parseDataUrl(src: string): { mime: string; bytes: Uint8Array } |
 }
 
 export function newMedia(bytes: Uint8Array, mime: string, width: number, height: number, alt?: string): WriterMedia {
-  const real = sniffImageMime(bytes, mime);
-  return clean({ id: newId('m'), src: dataUrl(bytes, real), width: round2(width), height: round2(height), alt: alt || undefined, mime: real });
+  let real = sniffImageMime(bytes, mime);
+  let origin: WriterMedia['origin'] = { kind: 'picture' };
+  // Windows metafiles (EMF/WMF) don't draw in browsers: convert them to SVG once, on import.
+  if (real === 'image/emf' || real === 'image/wmf') {
+    const svg = metafileToSvg(bytes);
+    if (svg) { bytes = svg; real = 'image/svg+xml'; origin = { kind: 'drawing' }; }
+  }
+  return clean({ id: newId('m'), src: dataUrl(bytes, real), width: round2(width), height: round2(height), alt: alt || undefined, mime: real, origin });
 }
 
 /** Media bytes for a writer: data: URLs decode here; anything else goes to the host's resolver. */

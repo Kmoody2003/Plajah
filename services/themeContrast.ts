@@ -28,6 +28,14 @@ const parseColor = (c: string): RGBA | null => {
     if (Number.isNaN(n)) return null;
     return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: h.length === 8 ? parseInt(h.slice(6), 16) / 255 : 1 };
   }
+  // color-mix() computes to `color(srgb 0.0078 0.0078 0.0078 / 0.88)` (channels 0–1). Unreadable, it made dark
+  // glass toasts look transparent, so their white text was forced navy on light themes.
+  const srgb = c.match(/^color\(srgb\s+([^)]+)\)/);
+  if (srgb) {
+    const q = srgb[1].split(/[\s/]+/).filter(Boolean).map(v => (v.endsWith('%') ? parseFloat(v) / 100 : parseFloat(v)));
+    if (q.length < 3 || q.some(n => Number.isNaN(n))) return null;
+    return { r: q[0] * 255, g: q[1] * 255, b: q[2] * 255, a: q.length > 3 ? q[3] : 1 };
+  }
   const m = c.match(/rgba?\(([^)]+)\)/);
   if (!m) return null;
   const p = m[1].split(/[,/ ]+/).filter(Boolean).map(parseFloat);

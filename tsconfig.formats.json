@@ -12,6 +12,11 @@
     "components/tela/TelaWriter.tsx",
     "tests/documentFormats.test.ts",
     "services/telaStore.ts",
-    "routes/docLinks.ts"
+    "routes/docLinks.ts",
+    "components/tela/import/graphicsLayer.ts",
+    "services/tela/studio/linking.ts",
+    "components/tela/telaOps.ts",
+    "components/tela/layers/LayerTreePanel.tsx",
+    "tests/layerLinking.test.ts"
   ]
 }

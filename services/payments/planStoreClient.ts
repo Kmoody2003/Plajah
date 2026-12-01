@@ -1,0 +1,53 @@
+// services/payments/planStoreClient.ts — browser calls behind the Plajah store's Plans section.
+// Non-throwing: every call resolves to { ok, ... } so the store shows a message instead of breaking.
+import { auth } from '../firebase';
+import type { Interval } from './planCatalog';
+
+export type Res<T> = ({ ok: true } & T) | { ok: false; error: string; status: number };
+
+async function call<T>(method: string, url: string, body?: object): Promise<Res<T>> {
+  try {
+    const token = await auth.currentUser?.getIdToken().catch(() => null);
+    if (!token) return { ok: false, error: 'Sign in to buy a plan.', status: 401 };
+    const res = await fetch(url, {
+      method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const json: any = await res.json().catch(() => ({}));
+    if (!res.ok) return { ok: false, error: json?.error || `Request failed (${res.status})`, status: res.status };
+    return { ok: true, ...(json as T) };
+  } catch {
+    return { ok: false, error: 'Connection lost. Try again.', status: 0 };
+  }
+}
+
+export interface StoreSub { subscriptionId: string; status: string; lines: { sku: string; quantity: number }[]; interval: Interval | null; cancelAtPeriodEnd: boolean; currentPeriodEnd: number }
+export interface MyPlans {
+  plus: { planId: string | null; tier: number; interval: string; cancelAtPeriodEnd: boolean; currentPeriodEnd: number }[];
+  personal: { plan: string | null; addOnSkus: string[]; subscriptions: StoreSub[] };
+  downloadsTopupBytes: number;
+  org: null | { orgId: string; plan: string | null; planSku: string | null; extraLocations: number; poolSkus: string[]; subscriptions: StoreSub[]; students: number };
+}
+
+const go = (r: Res<{ url: string }>): Res<{ url: string }> => {
+  if (r.ok && r.url) window.location.href = r.url;
+  return r;
+};
+
+export const planStore = {
+  mine: (orgId?: string) => call<MyPlans>('GET', `/api/store/plans/mine${orgId ? `?orgId=${encodeURIComponent(orgId)}` : ''}`),
+  /** Org/Business, Film, District, storage add-ons, downloads top-up. */
+  checkout: async (b: { sku: string; interval?: Interval; orgId?: string; quantity?: number; extraLocations?: number }) =>
+    go(await call<{ url: string }>('POST', '/api/store/plans/checkout', b)),
+  portal: async (orgId?: string) => go(await call<{ url: string }>('POST', '/api/store/plans/portal', orgId ? { orgId } : {})),
+  /** Plajah+ personal plans (existing route). No creator = the support share stays with Plajah. */
+  plus: async (b: { sku: string; interval: Interval; boundCreatorId?: string }) =>
+    go(await call<{ url: string }>('POST', '/api/stripe/create-checkout-session', { ...b, isMorph: false })),
+  /** Plajah+ for an organization or business (existing route). */
+  entityPlus: async (entityId: string, interval: Interval) =>
+    go(await call<{ url: string }>('POST', `/api/plus/entity/${encodeURIComponent(entityId)}/checkout`, { interval })),
+  /** Credit packs (existing route). */
+  creditPack: async (packId: string) => go(await call<{ url: string }>('POST', '/api/gen-cloud/packs/checkout', { packId })),
+  /** Plajah+ billing portal (existing route). */
+  plusPortal: async () => go(await call<{ url: string }>('POST', '/api/stripe/create-portal-session', {})),
+};

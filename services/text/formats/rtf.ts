@@ -233,15 +233,18 @@ export function importRtf(input: string | Uint8Array, opts: { title?: string } =
   function addPicture() {
     if (!pict) return;
     const hex = pict.hex.replace(/[^0-9a-fA-F]/g, '');
-    if (pict.type === 'png' || pict.type === 'jpeg') {
+    const known = pict.type === 'png' || pict.type === 'jpeg' || pict.type === 'emfblip' || pict.type === 'wmetafile';
+    if (known) {
       const bytes = new Uint8Array(hex.length >> 1);
       for (let b = 0; b < bytes.length; b++) bytes[b] = parseInt(hex.substr(b * 2, 2), 16);
       const w = twipToPx(pict.goalW ?? (pict.w ?? 4800) * 15) * (pict.scaleX ?? 100) / 100;
       const h = twipToPx(pict.goalH ?? (pict.h ?? 3600) * 15) * (pict.scaleY ?? 100) / 100;
-      const m = newMedia(bytes, pict.type === 'png' ? 'image/png' : 'image/jpeg', w, h);
+      // Metafiles become SVG inside newMedia; one that draws nothing is reported.
+      const m = newMedia(bytes, pict.type === 'png' ? 'image/png' : pict.type === 'jpeg' ? 'image/jpeg' : pict.type === 'emfblip' ? 'image/emf' : 'image/wmf', w, h);
+      if (m.mime === 'image/emf' || m.mime === 'image/wmf') warnings.add('A Windows metafile picture could not be drawn; re-insert it as PNG or JPEG.');
       media[m.id] = m;
       runs.push(imageRun(m.id, w, h));
-    } else warnings.add('Some pictures are Windows metafiles or device bitmaps; re-insert them as PNG or JPEG.');
+    } else warnings.add('Some pictures are device-dependent bitmaps; re-insert them as PNG or JPEG.');
     pict = null;
   }
 
@@ -475,6 +478,11 @@ export async function exportRtf(doc: WriterDocument, opts: ExportOptions = {}): 
   const media: Record<string, { hex: string; type: string } | null> = {};
   for (const m of Object.values(doc.media || {})) {
     const b = await mediaBytes(m, opts);
+    // RTF carries PNG/JPEG; an SVG (charts, converted metafiles) goes as a PNG when the host can draw one.
+    if (b && b.mime === 'image/svg+xml' && opts.rasterize) {
+      const png = await opts.rasterize(b.bytes, m.width, m.height).catch(() => null);
+      if (png) { b.bytes = png; b.mime = 'image/png'; }
+    }
     if (!b || !/png|jpeg/.test(b.mime)) { media[m.id] = null; continue; }
     let hex = '';
     for (let i = 0; i < b.bytes.length; i++) { hex += b.bytes[i].toString(16).padStart(2, '0'); if (i % 64 === 63) hex += '\n'; }

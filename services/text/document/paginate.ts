@@ -19,8 +19,8 @@
 //    After an edit every paragraph before it hits; after it, the first paragraph that starts in
 //    the same state hits and so does everything after — typing re-composes one paragraph.
 
-import { type LaidLine, type DecorationRect, type StoryLayout, type GlyphRun, type Slot, type TextFrame, commitLine, addDropCap, decorate, firstBaselineOffset, snap, layoutStory } from '../layout/flow';
-import { composeParagraph, lineLeading, prepareParagraph, runSpecFor, type LayoutEnv, type PreparedParagraph } from '../layout/paragraph';
+import { type LaidLine, type DecorationRect, type StoryLayout, type GlyphRun, type Slot, type TextFrame, commitLine, addDropCap, decorate, firstBaselineOffset, firstLineOffset, snap, layoutStory } from '../layout/flow';
+import { composeParagraph, lineLeading, lineLeadingFor, prepareParagraph, runSpecFor, type LayoutEnv, type PreparedParagraph } from '../layout/paragraph';
 import { freeIntervals, type Exclusion } from '../layout/geometry';
 import type { EngineParagraph } from '../engine/wasm';
 import { type Paragraph, type Position, type TableBlock, type TableCell, type TextStory, type BorderSpec, paragraphLength } from '../model';
@@ -346,7 +346,7 @@ function runPass(env: LayoutEnv, doc: WriterDocument, markup: Markup, prev: DocL
         const f: TextFrame = { id: 'p', x: g.x, y: g.top, width: g.width, height: g.bottom - g.top };
         if (jumps.has(line) && !firstInSlot) { s = nextSlot(s); y = s.y; first = true; firstInSlot = true; continue; }
         const lead = leadings[line] ?? prep.nominal.leading;
-        let baseline = first ? y + firstBaselineOffset(f, prep.nominal) : prevBaseline + lead;
+        let baseline = first ? y + firstLineOffset(f, prep.nominal, lead, prep.nominal.leading) : prevBaseline + lead;
         if (para.baselineGrid) baseline = snap(f, { frame: 0, column: 0, x: g.x, top: g.top, bottom: g.bottom, width: g.width, contentTop: g.top }, baseline);
         if (baseline + prep.nominal.descent > g.bottom + 0.01 && !(firstInSlot && g.bottom - g.top < lead * 1.5 && s.atTop)) {
           s = nextSlot(s); y = s.y; first = true; firstInSlot = true;
@@ -378,14 +378,14 @@ function runPass(env: LayoutEnv, doc: WriterDocument, markup: Markup, prev: DocL
       for (let iter = 0; iter < 4; iter++) {
         entries = buildEntries(from, Math.max(estimate, leadings.length + 2), leadings, jumps);
         comp = composeParagraph(env, prep, entries.map(e => e.width));
-        const actual = comp.lines.map(l => lineLeading(para.leading, para.justification.autoLeading, Math.max(l.maxSize, 0.01)));
+        const actual = comp.lines.map(l => lineLeadingFor(para.leading, para.justification.autoLeading, l, prep));
         const needMore = comp.lines.length > entries.length;
         const diff = actual.some((v, i) => Math.abs(v - (leadings[i] ?? prep.nominal.leading)) > 0.25);
         if (!needMore && !diff) break;
         leadings = actual;
         estimate = comp.lines.length + 2;
       }
-      const leads = comp!.lines.map(l => lineLeading(para.leading, para.justification.autoLeading, Math.max(l.maxSize, 0.01)));
+      const leads = comp!.lines.map(l => lineLeadingFor(para.leading, para.justification.autoLeading, l, prep));
       return { entries: entries.slice(0, comp!.lines.length), comp: comp!, leadings: leads };
     };
 

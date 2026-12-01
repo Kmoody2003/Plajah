@@ -119,7 +119,8 @@ import { PLATFORM_CUT_PCT as BOOK_PLATFORM_CUT_PCT } from './services/bookmeta/p
 import { plajahPlusBreakdown, saleBreakdown, type SaleBreakdown } from './services/payments/saleFees';
 import { checkSaleRoute, feesFromMeta, fixedCutBreakdown, paymentRouting, saleMeta, subscriptionRouting, type RouteCheck, type SaleRoute } from './services/payments/directRoute';
 import { catalogItem, tierForPrice, itemForLookupKey } from './services/payments/planCatalog';
-import { checkoutPriceFor, creatorCentsFor } from './services/payments/catalogStripe';
+import { checkoutPriceFor, creatorCentsFor, priceForLookupKey } from './services/payments/catalogStripe';
+import { createPlanStoreRouter, onPlanCatalogCheckout, onPlanCatalogSubscription, type PlanWebhookDeps } from './routes/planStore';
 import { readRegistry as readEditionRegistry, licenceActive, entitledEditions, editionOf, type BookVersionStamp } from './services/bookEditions/policy';
 import { createLedgerRouter, appendLedger } from './routes/ledger';
 import { createChoraContribRouter } from './routes/choraContrib';
@@ -3110,6 +3111,15 @@ async function startServer() {
   // Cloud-generation credit packs: set where /api/gen-cloud is mounted (below); used by the webhook.
   let genCloudPackDeps: PackWebhookDeps | null = null;
 
+  // Plajah store plans (org/Business, Film, District, storage, downloads): routes/planStore.ts. Every grant is
+  // recomputed from the subscription's current state, so these handlers are safe to repeat.
+  const planWebhookDeps: PlanWebhookDeps = {
+    store: { get: path => fsGet(path), patch: (path, data) => fsPatch(path, data) },
+    retrieveSubscription: id => getStripe().subscriptions.retrieve(id) as any,
+    retrieveSession: id => getStripe().checkout.sessions.retrieve(id) as any,
+    now: () => Date.now(),
+  };
+
   // ── Stripe Webhook — MUST be raw body BEFORE express.json() ──────────────
   app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
     const sig = req.headers['stripe-signature'] as string;
@@ -3158,6 +3168,12 @@ async function startServer() {
               if (!genCloudPackDeps) throw new Error('gen-cloud not mounted');
               await onPackCheckoutCompleted(session, genCloudPackDeps);
             } catch (e: any) { console.error('[genCloud] pack not granted:', session.id, e?.message || e); needsRedelivery = true; }
+          }
+
+          // Store plans: org/Business, Film, District, storage add-ons, downloads top-ups (idempotent).
+          if (meta.type === 'plan_catalog') {
+            try { await onPlanCatalogCheckout(session, planWebhookDeps); }
+            catch (e: any) { console.error('[planStore] not granted:', session.id, e?.message || e); needsRedelivery = true; }
           }
 
           // Tickets, pledges, points and the rest below aren't safe to repeat, so a resent event skips them.
@@ -3709,6 +3725,7 @@ async function startServer() {
           const sub = event.data.object;
           await syncSanctuarySubscription(sub, false).catch((e: any) => console.error('[Sanctuary] sub.updated failed:', e?.message));
           await syncPlajahPlusSubscription(sub, false);
+          await onPlanCatalogSubscription(sub, planWebhookDeps).catch((e: any) => { console.error('[planStore] sub.updated failed:', sub.id, e?.message || e); needsRedelivery = true; });
           break;
         }
 
@@ -3716,6 +3733,7 @@ async function startServer() {
           const sub = event.data.object;
           await syncSanctuarySubscription(sub, true).catch((e: any) => console.error('[Sanctuary] sub.deleted failed:', e?.message));
           await syncPlajahPlusSubscription(sub, true);
+          await onPlanCatalogSubscription(sub, planWebhookDeps).catch((e: any) => { console.error('[planStore] sub.deleted failed:', sub.id, e?.message || e); needsRedelivery = true; });
           console.log('Subscription cancelled:', sub.id);
           break;
         }
@@ -12056,6 +12074,20 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     });
   });
 
+  // ── Plajah store: plans, storage and downloads (routes/planStore.ts) ─────────────────────────────
+  app.use('/api/store/plans', authMiddleware, express.json({ limit: '16kb' }), createPlanStoreRouter({
+    stripe: () => getStripe(),
+    priceId: key => priceForLookupKey(getStripe(), key),
+    store: { get: path => fsGet(path), patch: (path, data) => fsPatch(path, data) },
+    canBillOrg: async (uid, orgId) => {
+      const gate: any = await assertOrgFinanceAccess(uid, orgId).catch(() => ({ error: 'Could not check access.', status: 503 }));
+      return gate && 'error' in gate ? { ok: false, status: gate.status || 403, error: gate.error } : { ok: true, name: String(gate.org?.name || '') };
+    },
+    plusRows: uid => plusRows(uid),
+    origin: req => trustedRequestOrigin(req),
+    now: () => Date.now(),
+  }));
+
   app.post('/api/plus/entity/:b/checkout', authMiddleware, async (req: any, res) => {
     try {
       const b = String(req.params.b || '');
@@ -15647,7 +15679,7 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   // paid in credits (monthly Plajah+ allowance granted lazily + bonus grants). 503 gencloud_off until GENCLOUD_ENABLED=1.
   {
     const GENCLOUD_TIER: Record<number, GenCloudPlanId> = { 1: 'spark', 2: 'glow', 3: 'nova' };
-    const GENCLOUD_PLANS = new Set<GenCloudPlanId>(['free', 'spark', 'glow', 'nova', 'all_access', 'studio_max', 'studio_team', 'production_house']);
+    const GENCLOUD_PLANS = new Set<GenCloudPlanId>(['free', 'spark', 'glow', 'nova', 'all_access', 'studio_max', 'studio_team', 'production_house', 'film']);
     const genCloudToken = async (req: any) => {
       const h = String(req.headers.authorization || '');
       return h.startsWith('Bearer ') ? verifyIdTokenDetailed(h.slice(7)).catch(() => null) : null;

@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true, "skipLibCheck": true, "incremental": false },
+  "include": [
+    "services/payments/planGrants.ts",
+    "services/payments/planStoreCopy.ts",
+    "services/payments/planStoreClient.ts",
+    "routes/planStore.ts",
+    "routes/drive.ts",
+    "routes/driveTransfers.ts",
+    "services/drive/transfersService.ts",
+    "components/store/PlajahPlansStore.tsx",
+    "components/StoreHubView.tsx",
+    "tests/planStore.test.ts"
+  ]
+}

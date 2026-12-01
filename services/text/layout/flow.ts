@@ -14,7 +14,7 @@
 import { LINE, type EngineLine, type EngineParagraph } from '../engine/wasm';
 import { type Paragraph, type Position, type ResolvedChar, type TextStory, paragraphLength, resolveParagraph, resolveRun } from '../model';
 import { ensureHyphenation } from '../hyphenation';
-import { composeParagraph, lineLeading, prepareParagraph, runSpecFor, type LayoutEnv, type PreparedParagraph } from './paragraph';
+import { composeParagraph, lineLeading, lineLeadingFor, prepareParagraph, runSpecFor, type LayoutEnv, type PreparedParagraph } from './paragraph';
 import { freeIntervals, type Exclusion } from './geometry';
 
 export interface TextFrame {
@@ -156,6 +156,13 @@ export async function ensureStoryResources(env: LayoutEnv, story: TextStory): Pr
   if (hyphAdded || env.fonts.generation !== before) env.fonts.generation++;
 }
 
+/** First baseline of a paragraph's first line in a frame or column: a line grown for a tall inline
+ *  object (see lineLeadingFor) drops its baseline so the object starts below the line's top. */
+export function firstLineOffset(f: TextFrame, n: PreparedParagraph['nominal'], lead: number, nominalLead: number): number {
+  const off = firstBaselineOffset(f, n);
+  return lead > nominalLead * 1.3 ? Math.max(off, lead - Math.max(n.descent, n.size * 0.25) - n.size * 0.15) : off;
+}
+
 export function firstBaselineOffset(f: TextFrame, n: PreparedParagraph['nominal']): number {
   const fb = f.firstBaseline ?? { kind: 'ascent' };
   let v: number;
@@ -252,14 +259,14 @@ export function layoutStory(env: LayoutEnv, story: TextStory, frames: TextFrame[
         entries = buildEntries(startSlot, startY + (top ? 0 : spaceBefore), top, Math.max(estimate, leadings.length + 2), leadings, nominalLead, jumps);
         comp = composeParagraph(env, prep, entries.map(e => e.width));
         const lines = comp.lines;
-        const actual = lines.map(l => lineLeading(para.leading, para.justification.autoLeading, Math.max(l.maxSize, 0.01)));
+        const actual = lines.map(l => lineLeadingFor(para.leading, para.justification.autoLeading, l, prep));
         const needMore = lines.length > entries.length;
         const leadDiff = actual.some((v, i) => Math.abs(v - (leadings[i] ?? nominalLead)) > 0.25);
         if (!needMore && !leadDiff) break;
         leadings = actual;
         estimate = lines.length + 2;
       }
-      return { entries: entries.slice(0, comp!.lines.length), comp: comp!, leadings: comp!.lines.map(l => lineLeading(para.leading, para.justification.autoLeading, Math.max(l.maxSize, 0.01))) };
+      return { entries: entries.slice(0, comp!.lines.length), comp: comp!, leadings: comp!.lines.map(l => lineLeadingFor(para.leading, para.justification.autoLeading, l, prep)) };
     };
 
     const buildEntries = (startSlot: number, startY: number, top: boolean, count: number, leadings: number[], nominalLead: number, jumps: Set<number>): Entry[] => {
@@ -279,7 +286,7 @@ export function layoutStory(env: LayoutEnv, story: TextStory, frames: TextFrame[
         const f = frames[slot.frame];
         if (jumps.has(line) && !first) { si++; if (si < slots.length) { y = slots[si].top; first = true; } continue; }
         const lead = leadings[line] ?? nominalLead;
-        let baseline = first ? y + firstBaselineOffset(f, prep.nominal) : prevBaseline + lead;
+        let baseline = first ? y + firstLineOffset(f, prep.nominal, lead, nominalLead) : prevBaseline + lead;
         if (para.baselineGrid) baseline = snap(f, slot, baseline);
         if (baseline + prep.nominal.descent > slot.bottom + 0.01 && !(first && slot.bottom - slot.top < lead)) {
           si++;

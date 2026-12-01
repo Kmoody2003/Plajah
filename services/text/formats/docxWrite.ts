@@ -44,7 +44,7 @@ interface W {
   opts: ExportOptions;
   rels: { id: string; type: string; target: string; external?: boolean }[];
   media: { name: string; bytes: Uint8Array; ext: string }[];
-  mediaRel: Map<string, { rid: string; m: WriterMedia }>;
+  mediaRel: Map<string, { rid: string; m: WriterMedia; svgRid?: string }>;
   numIds: Map<string, number>;
   bookmarkIds: Map<string, number>;
   commentIds: Map<string, number>;
@@ -68,6 +68,15 @@ export async function exportDocx(doc: WriterDocument, opts: ExportOptions = {}):
   for (const m of Object.values(doc.media || {})) {
     const got = await mediaBytes(m, opts);
     if (!got) continue;
+    if (got.mime === 'image/svg+xml') {
+      // Word shows the SVG (Office 2016+) and keeps a PNG for older readers, as Word itself writes it.
+      const png = (opts.rasterize ? await opts.rasterize(got.bytes, m.width, m.height).catch(() => null) : null) || TRANSPARENT_PNG;
+      const k = n++;
+      w.media.push({ name: `image${k}.png`, bytes: png, ext: 'png' }, { name: `image${k}.svg`, bytes: got.bytes, ext: 'svg' });
+      w.rels.push({ id: `rIdImg${k}`, type: `${REL}/image`, target: `media/image${k}.png` }, { id: `rIdSvg${k}`, type: `${REL}/image`, target: `media/image${k}.svg` });
+      w.mediaRel.set(m.id, { rid: `rIdImg${k}`, svgRid: `rIdSvg${k}`, m });
+      continue;
+    }
     const ext = extForMime(got.mime);
     const name = `image${n++}.${ext}`;
     w.media.push({ name, bytes: got.bytes, ext });
@@ -155,13 +164,18 @@ function partWithRels(w: W, name: string, build: () => string): ZipEntry[] {
 }
 
 /** Relationship id for a picture in the part being written. */
-function imageRid(w: W, mediaId: string): { rid: string; m: WriterMedia } | undefined {
+function imageRid(w: W, mediaId: string): { rid: string; m: WriterMedia; svgRid?: string } | undefined {
   const ref = w.mediaRel.get(mediaId);
   if (!ref || !w.partRels) return ref;
-  const target = w.rels.find(r => r.id === ref.rid)?.target;
-  let r = w.partRels.find(x => x.target === target);
-  if (!r && target) { r = { id: `rIdP${w.partRels.length + 1}`, type: `${REL}/image`, target }; w.partRels.push(r); }
-  return r ? { rid: r.id, m: ref.m } : undefined;
+  const local = (rid: string | undefined) => {
+    const target = rid ? w.rels.find(r => r.id === rid)?.target : undefined;
+    if (!target) return undefined;
+    let r = w.partRels!.find(x => x.target === target);
+    if (!r) { r = { id: `rIdP${w.partRels!.length + 1}`, type: `${REL}/image`, target }; w.partRels!.push(r); }
+    return r.id;
+  };
+  const rid = local(ref.rid);
+  return rid ? { rid, m: ref.m, svgRid: local(ref.svgRid) } : undefined;
 }
 
 function nsAttrs() {
@@ -517,8 +531,13 @@ function runXml(w: W, r: Run): string {
   return inner ? `<w:r>${rPr}${inner}</w:r>` : '';
 }
 
-function picXml(w: W, rid: string, m: WriterMedia, cx: number, cy: number, id: number): string {
-  return `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${t(m.alt || `Picture ${id}`)}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>`;
+const TRANSPARENT_PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
+
+function picXml(w: W, rid: string, m: WriterMedia, cx: number, cy: number, id: number, svgRid?: string): string {
+  const blip = svgRid
+    ? `<a:blip r:embed="${rid}"><a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="${svgRid}"/></a:ext></a:extLst></a:blip>`
+    : `<a:blip r:embed="${rid}"/>`;
+  return `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${t(m.alt || `Picture ${id}`)}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill>${blip}<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>`;
 }
 
 function inlineImageXml(w: W, mediaId: string, width: number, height: number): string {
@@ -526,7 +545,7 @@ function inlineImageXml(w: W, mediaId: string, width: number, height: number): s
   if (!ref) return '';
   const id = w.drawingId++;
   const cx = pxToEmu(width || ref.m.width), cy = pxToEmu(height || ref.m.height);
-  return `<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}"${ref.m.alt ? ` descr="${t(ref.m.alt)}"` : ''}/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>${picXml(w, ref.rid, ref.m, cx, cy, id)}</wp:inline></w:drawing>`;
+  return `<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}"${ref.m.alt ? ` descr="${t(ref.m.alt)}"` : ''}/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>${picXml(w, ref.rid, ref.m, cx, cy, id, ref.svgRid)}</wp:inline></w:drawing>`;
 }
 
 function floatXml(w: W, floatId: string): string {
@@ -538,7 +557,7 @@ function floatXml(w: W, floatId: string): string {
   const rel = f.relativeTo === 'page' ? 'page' : 'margin';
   const d = pxToEmu(f.distance ?? 9);
   const wrap = f.wrap === 'topBottom' ? '<wp:wrapTopAndBottom/>' : f.wrap === 'behind' || f.wrap === 'front' ? '<wp:wrapNone/>' : f.wrap === 'tight' ? '<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>' : '<wp:wrapSquare wrapText="bothSides"/>';
-  return `<w:r><w:drawing><wp:anchor distT="${d}" distB="${d}" distL="${d}" distR="${d}" simplePos="0" relativeHeight="${251658240 + id}" behindDoc="${f.wrap === 'behind' ? 1 : 0}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="${rel}"><wp:posOffset>${pxToEmu(f.x)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="${rel === 'page' ? 'page' : 'paragraph'}"><wp:posOffset>${pxToEmu(f.y)}</wp:posOffset></wp:positionV><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>${wrap}<wp:docPr id="${id}" name="Picture ${id}"/><wp:cNvGraphicFramePr/>${picXml(w, ref.rid, ref.m, cx, cy, id)}</wp:anchor></w:drawing></w:r>`;
+  return `<w:r><w:drawing><wp:anchor distT="${d}" distB="${d}" distL="${d}" distR="${d}" simplePos="0" relativeHeight="${251658240 + id}" behindDoc="${f.wrap === 'behind' ? 1 : 0}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="${rel}"><wp:posOffset>${pxToEmu(f.x)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="${rel === 'page' ? 'page' : 'paragraph'}"><wp:posOffset>${pxToEmu(f.y)}</wp:posOffset></wp:positionV><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>${wrap}<wp:docPr id="${id}" name="Picture ${id}"/><wp:cNvGraphicFramePr/>${picXml(w, ref.rid, ref.m, cx, cy, id, ref.svgRid)}</wp:anchor></w:drawing></w:r>`;
 }
 
 // ── Tables ────────────────────────────────────────────────────────────────────────────────────

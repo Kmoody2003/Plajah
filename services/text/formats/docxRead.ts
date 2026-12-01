@@ -15,10 +15,11 @@ import {
 import type { DocSection, ListDefinition, ListLevel, NumberFormat, PageSetup, WriterComment, WriterDocument, WriterFloat, WriterMedia, WriterNote } from '../document/types';
 import { PAGE_SIZES } from '../document/types';
 import { documentParts, writerStyleSheet, newSection } from '../document/defaults';
-import { type XmlElement, find, isEl, kid, kids, local, parseXml, textOf } from './xml';
+import { type XmlElement, escapeXml, find, isEl, kid, kids, local, parseXml, textOf } from './xml';
 import { type ZipPackage, readZip } from './zip';
+import { type ThemeColors, chartToSvg, readThemeColors, shapesToSvg, smartArtShapes, smartArtText } from './officeChart';
 import {
-  type ImportResult, LSEP, WORD_HIGHLIGHT, clean, emuToPx, fieldRun, halfPtToPx, imageRun, isEmptyObj, mimeForExt, newMedia,
+  type ImportResult, LSEP, OBJ, WORD_HIGHLIGHT, clean, emuToPx, fieldRun, halfPtToPx, imageRun, isEmptyObj, mimeForExt, newMedia,
   noteNumberRun, noteRefRun, normHex, para, round2, story, twipToPx,
 } from './common';
 
@@ -52,6 +53,7 @@ interface Ctx {
   paraStyleNum: Record<string, { numId: string; ilvl: number }>;
   tableStyleBorders: Record<string, TableBorders>;
   themeFonts: { major?: string; minor?: string };
+  themeColors?: ThemeColors;
   nums: Record<string, { listId: string; levels: ListLevel[] }>;
   media: Record<string, WriterMedia>;
   floats: Record<string, WriterFloat>;
@@ -693,6 +695,51 @@ function mediaFor(ctx: Ctx, rid: string | undefined, w: number, h: number, alt?:
   return m;
 }
 
+/** A chart or SmartArt in a drawing → an SVG picture made from its saved data. */
+function drawnGraphic(ctx: Ctx, holder: XmlElement, w: number, h: number, alt?: string): WriterMedia | null {
+  const gd = find(holder, 'a:graphicData')[0];
+  const uri = gd?.attrs.uri || '';
+  const theme = ctx.themeColors ??= readThemeColors(themeXml(ctx.zip, ctx.partDir));
+  const width = w || 480, height = h || 288;
+  let svg: string | null = null;
+  let origin: WriterMedia['origin'];
+  if (/\/chart$/.test(uri)) {
+    origin = { kind: 'chart' };
+    const rid = find(gd, 'c:chart')[0]?.attrs['r:id'];
+    const path = rid ? ctx.rels[rid]?.target : undefined;
+    const xml = path ? ctx.zip.text(path) : null;
+    svg = xml ? chartToSvg(xml, width, height, theme) : null;
+    if (!svg) ctx.warnings.add('A chart had no saved values and could not be drawn.');
+  } else if (/\/diagram$/.test(uri)) {
+    const ids = find(gd, 'dgm:relIds')[0];
+    const dataPath = ids?.attrs['r:dm'] ? ctx.rels[ids.attrs['r:dm']]?.target : undefined;
+    const dataXml = dataPath ? ctx.zip.text(dataPath) : null;
+    const drawingRel = dataXml?.match(/dataModelExt[^>]*relId="([^"]+)"/)?.[1];
+    const drawingPath = (drawingRel && ctx.rels[drawingRel]?.target) || Object.values(ctx.rels).find(r => /diagramDrawing$/.test(r.type))?.target;
+    const drawingXml = drawingPath ? ctx.zip.text(drawingPath) : null;
+    // SmartArt keeps its shapes so Tela can rebuild it as editable shapes on a layer.
+    const shapes = drawingXml ? smartArtShapes(drawingXml, width, height, theme) : [];
+    svg = shapes.length ? shapesToSvg(shapes, width, height) : null;
+    origin = { kind: 'smartart', ...(shapes.length ? { shapes } : {}) };
+    if (!svg && dataXml) {
+      const items = smartArtText(dataXml);
+      if (items.length) {
+        const lh = Math.min(28, height / items.length);
+        svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="Calibri, Arial, sans-serif">${items.map((t, i) => `<rect x="4" y="${4 + i * lh}" width="${width - 8}" height="${lh - 4}" rx="4" fill="#${theme.accent1}"/><text x="${width / 2}" y="${4 + i * lh + lh / 2 + 3}" text-anchor="middle" font-size="${Math.max(9, lh * 0.45)}" fill="#ffffff">${escapeXml(t)}</text>`).join('')}</svg>`;
+      }
+    }
+  }
+  if (!svg) return null;
+  const m: WriterMedia = { ...newMedia(new TextEncoder().encode(svg), 'image/svg+xml', width, height, alt), origin };
+  ctx.media[m.id] = m;
+  return m;
+}
+
+function themeXml(zip: ZipPackage, dir: string): string | null {
+  const name = zip.names.find(n => n.toLowerCase().startsWith(`${dir}theme/`.toLowerCase()) && n.endsWith('.xml'));
+  return name ? zip.text(name) : null;
+}
+
 function readDrawing(ctx: Ctx, d: XmlElement, segs: Seg[], attrs: CharAttrs) {
   const holder = kid(d, 'wp:inline') || kid(d, 'wp:anchor');
   if (!holder) return;
@@ -701,15 +748,21 @@ function readDrawing(ctx: Ctx, d: XmlElement, segs: Seg[], attrs: CharAttrs) {
   const docPr = kid(holder, 'wp:docPr');
   const alt = docPr?.attrs.descr || docPr?.attrs.title || undefined;
   const blip = find(holder, 'a:blip')[0];
-  const rid = blip?.attrs['r:embed'];
-  if (!rid) {
-    // Shapes, charts, SmartArt, text boxes: keep any text they hold.
-    const txt = find(holder, 'w:txbxContent')[0];
-    if (txt) { for (const p of kids(txt, 'w:p')) readInline(ctx, p, segs, attrs); ctx.warnings.add('Text boxes come in as inline text.'); }
-    else ctx.warnings.add('Charts, SmartArt and drawn shapes are not imported yet (their space is dropped).');
-    return;
+  // Word keeps an SVG beside a PNG fallback (asvg:svgBlip); the SVG stays sharp at any size.
+  const svgRid = blip ? find(blip, 'asvg:svgBlip')[0]?.attrs['r:embed'] : undefined;
+  const rid = (svgRid && ctx.rels[svgRid] ? svgRid : undefined) ?? blip?.attrs['r:embed'];
+  let m: WriterMedia | null = null;
+  if (rid) m = mediaFor(ctx, rid, w, h, alt);
+  else {
+    // Charts and SmartArt are drawn from the data Word saved with them; text boxes keep their text.
+    m = drawnGraphic(ctx, holder, w, h, alt);
+    if (!m) {
+      const txt = find(holder, 'w:txbxContent')[0];
+      if (txt) { for (const p of kids(txt, 'w:p')) readInline(ctx, p, segs, attrs); ctx.warnings.add('Text boxes come in as inline text.'); }
+      else ctx.warnings.add('Some drawn shapes (not pictures, charts or SmartArt) were not imported.');
+      return;
+    }
   }
-  const m = mediaFor(ctx, rid, w, h, alt);
   if (!m) return;
   if (holder.name === 'wp:inline') { segs[segs.length - 1].runs.push(imageRun(m.id, w || m.width, h || m.height, linkOnly(attrs))); return; }
   // Floating picture: anchor to the paragraph being built.
@@ -723,7 +776,8 @@ function readDrawing(ctx: Ctx, d: XmlElement, segs: Seg[], attrs: CharAttrs) {
     : wrapEl?.name === 'wp:wrapNone' ? 'front' : 'square';
   const id = newId('fl');
   // The anchor paragraph id is set after the paragraph exists (placeholder run carries it).
-  segs[segs.length - 1].runs.push({ text: '', attrs: { object: { id: `float:${id}`, width: 0, ascent: 0, descent: 0 } } } as Run);
+  // A placeholder object marks the anchor paragraph (removed again in finaliseSections).
+  segs[segs.length - 1].runs.push({ text: OBJ, attrs: { object: { id: `float:${id}`, width: 0, ascent: 0, descent: 0 } } } as Run);
   ctx.floats[id] = { id, mediaId: m.id, anchorParagraphId: '', relativeTo: relTo, x: round2(ox), y: round2(oy), width: round2(w), height: round2(h), wrap, distance: 9 };
 }
 const linkOnly = (a: CharAttrs): CharAttrs => (a.href ? { href: a.href } : {});

@@ -8,7 +8,7 @@
 export const GiB = 1024 ** 3;
 export const TiB = 1024 * GiB;
 
-export type DrivePlan = 'free' | 'spark' | 'glow' | 'nova' | 'all_access' | 'studio_max' | 'studio_team' | 'production_house' | 'org';
+export type DrivePlan = 'free' | 'spark' | 'glow' | 'nova' | 'all_access' | 'studio_max' | 'studio_team' | 'production_house' | 'org' | 'film';
 
 /** Storage included with the plan (team plans: one shared pool). */
 export const INCLUDED_BYTES: Record<DrivePlan, number> = {
@@ -22,6 +22,8 @@ export const INCLUDED_BYTES: Record<DrivePlan, number> = {
   production_house: 10 * TiB,
   /** Org & business plan ($97/mo, owner 2026-11-28): one pool for the whole org. */
   org: 1 * TiB,
+  /** Plajah Film (owner 2026-11-29): whole crew, no seats, 5 TB on every Film price. */
+  film: 5 * TiB,
 };
 
 /** Each extra location on the org plan (+$27/mo, Business +$29) adds this to the org pool. Owner 2026-11-30: 500 GB. */
@@ -38,6 +40,7 @@ export const MAX_FILE_BYTES: Record<DrivePlan, number> = {
   studio_team: 2 * TiB,
   production_house: 5 * TiB,
   org: 1 * TiB,
+  film: 2 * TiB,
 };
 
 /** B2's ceiling for one object. Plajah staff skip plan limits, but nothing can pass this. */

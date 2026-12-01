@@ -57,11 +57,13 @@ const PRO: TransferPolicy = { maxBytes: 100 * GiB, maxDays: 365, password: true,
 const ORG: TransferPolicy = { ...PRO, monthlyDownloadBytes: 90 * GiB };
 const STUDIO: TransferPolicy = { ...PRO, maxBytes: 150 * GiB, monthlyDownloadBytes: 75 * GiB };
 const TEAM: TransferPolicy = { ...STUDIO, maxBytes: 250 * GiB, monthlyDownloadBytes: 200 * GiB };
+/** Plajah Film: 2 TB of recipient downloads a month (dailies, cuts, deliverables). */
+const FILM: TransferPolicy = { ...STUDIO, maxBytes: 1 * TiB, monthlyDownloadBytes: 2 * TiB };
 const HOUSE: TransferPolicy = { ...PRO, maxBytes: 1 * TiB, monthlyDownloadBytes: 1 * TiB };
 
 export const TRANSFER_POLICY: Record<DrivePlan, TransferPolicy> = {
   free: FREE, spark: PLUS, glow: PLUS, nova: PLUS,
-  all_access: PRO, studio_max: STUDIO, studio_team: TEAM, production_house: HOUSE, org: ORG,
+  all_access: PRO, studio_max: STUDIO, studio_team: TEAM, production_house: HOUSE, org: ORG, film: FILM,
 };
 
 /** Everything a sender's recipients may download this month: the pool plus any ad-supported overflow. */

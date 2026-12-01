@@ -15,7 +15,8 @@ import type { Rect, Vec } from '../../../services/tela/geometry/vec';
 import { ObjectEl, TelaTypographyToolbar } from '../TelaVector';
 import { useStudio, type StudioTool } from './studioContext';
 import { boundsOf, pathOf, isPathish, isEngineText, transformObject, translateObject, objectMatrix, unionBounds, withPath } from '../../../services/tela/studio/objectGeom';
-import { selectionUnit, expandUnits, groupChain, groupsOf, duplicateObjects } from '../../../services/tela/studio/structure';
+import { groupChain, groupsOf, duplicateObjects } from '../../../services/tela/studio/structure';
+import { expandSelection } from '../../../services/tela/studio/linking';
 import { HANDLES, handlePoint, scaleMatrix, rotateMatrix, skewMatrix, matrixAttr, type Handle } from '../../../services/tela/studio/transform';
 import { penStart, penDown, penDrag, penUp, penFinish, penPath, penPreview, penContinue, penUndoAnchor, type PenState } from '../../../services/tela/studio/pen';
 import { moveAnchors, dragHandle, toggleAnchor, pullHandles, addAnchorAt, deleteAnchorAt, cutAt, endAt, segmentAt, bendSegment, uOnSubpath, refKey, type AnchorRef } from '../../../services/tela/studio/direct';
@@ -248,7 +249,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({ onObjectContextMenu,
     return null;
   }, [byId, objects, tol, isoMembers]);
 
-  const unitOf = useCallback((id: string) => selectionUnit(objects, id, groups, api.isolation), [objects, groups, api.isolation]);
+  const unitOf = useCallback((id: string) => expandSelection(objects, [id], groups, { iso: api.isolation }), [objects, groups, api.isolation]);
 
   // ── Preview helpers ────────────────────────────────────────────────────────────────
   const nodesOf = (ids: string[]) => { const svg = svgRef.current; if (!svg) return []; const set = new Set(ids); return [...svg.querySelectorAll<SVGGElement>('[data-oid]')].filter(n => set.has(n.getAttribute('data-oid')!)); };
@@ -755,7 +756,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({ onObjectContextMenu,
           return;
         }
         const hits = objects.filter(o => !o.hidden && !o.locked && (!isoMembers || isoMembers.has(o.id)) && intersects(boundsOf(o), r)).map(o => o.id);
-        const units = expandUnits(objects, hits, groups, api.isolation);
+        const units = expandSelection(objects, hits, groups, { iso: api.isolation });
         api.setSelection(g.add ? [...new Set([...selection, ...units])] : units);
         return;
       }

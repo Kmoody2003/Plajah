@@ -461,6 +461,12 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
             <Sparkles size={11} />
             {engineMode === 'platform' ? 'Wave 2 Engine' : 'Classic Blocks'}
           </button>
+          {editImported && documentNeedsPageView(doc) && (
+            <button type="button" title="Back to the full page with its tables (click a cell to edit it)" onClick={() => setEditImported(false)}
+              style={{ height: 24, padding: '0 8px', borderRadius: 6, fontSize: 10, fontWeight: 800, border: '1px solid #E3DEEA', cursor: 'pointer', background: '#fff', color: '#4a3d5c' }}>
+              Show tables
+            </button>
+          )}
           <span style={{ width: 1, height: 16, background: '#E3DEEA', margin: '0 2px' }} />
           {isScript && engineMode === 'platform' ? SCRIPT_BAR.map(([style, label, title]) => (
             <button key={style} title={title} data-script-element={SCREENPLAY_TYPE_FOR[style]} onMouseDown={e => e.preventDefault()} onClick={() => setScriptElement(style)}
@@ -481,7 +487,7 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
 
       {/* The text layer: opaque paper, serifed, no transform / will-change at rest. */}
       {engineMode === 'platform' && system && !editImported && documentNeedsPageView(doc) ? (
-        <DocumentPageView system={system} doc={doc} onEdit={readOnly ? undefined : () => setEditImported(true)} />
+        <DocumentPageView system={system} doc={doc} readOnly={readOnly} onWriterEdit={onWriterEdit} onEdit={readOnly ? undefined : () => setEditImported(true)} />
       ) : engineMode === 'platform' && system ? (
         <div
           ref={pageRef}

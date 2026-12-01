@@ -33,6 +33,7 @@ import { TelaVisualizerCanvas, TelaVisualizerInspector, TelaFxLiveImage, TelaIma
 import { objectToSvg } from '../../services/tela/geometry/serialize';
 import { TelaVisualFillLayer, TelaVisualFillPicker } from './TelaVisualFill';
 import { getTelaAssetUrl, peekTelaAssetUrl } from '../../services/tela/telaAssetStore';
+import { expandSelection } from '../../services/tela/studio/linking';
 
 /** An <image> that draws this device's own copy first (offline, signed out) and the synced link otherwise. */
 function TelaLocalImage({ localKey, src, width, height }: { localKey?: string; src: string; width: number; height: number }) {
@@ -1494,9 +1495,12 @@ const TelaVector: React.FC<TelaVectorProps> = (props) => {
     if (tool !== 'select' && tool !== 'direct') return; // let the bg handle creation tools
     e.stopPropagation();
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    // A click selects the object's whole folder and its linked layers; Edit points (direct) or
+    // Alt-click reaches one object inside a folder (services/tela/studio/linking).
+    const unit = expandSelection(device.objects, [id], device.studio?.groups ?? {}, { direct: tool === 'direct' || e.altKey });
     const nextIds = (e.shiftKey || e.ctrlKey || e.metaKey)
-      ? (selectedIds.includes(id) ? selectedIds.filter(item => item !== id) : [...selectedIds, id])
-      : (selectedIds.includes(id) && selectedIds.length > 1 ? selectedIds : [id]);
+      ? (selectedIds.includes(id) ? selectedIds.filter(item => !unit.includes(item)) : [...new Set([...selectedIds, ...unit])])
+      : (selectedIds.includes(id) && selectedIds.length > 1 ? selectedIds : unit);
     selectMany(nextIds);
     if (!nextIds.includes(id)) return;
     const o = device.objects.find(x => x.id === id);

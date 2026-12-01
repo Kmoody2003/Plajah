@@ -71,9 +71,9 @@ export const CATALOG: CatalogItem[] = [
   { sku: 'entity_plus', name: 'Plajah+ for your organization or business', kind: 'entity_plus', prices: monthlyYearly('entity_plus', 1999) },
 
   // ── Film (no seats) ─────────────────────────────────────────────────────────────────────────────
-  { sku: 'film_anywhere', name: 'Plajah Film — release anywhere', kind: 'film', prices: monthlyYearly('film_anywhere', 14900) },
-  { sku: 'film_plajah', name: 'Plajah Film — release on Plajah', kind: 'film', prices: monthlyYearly('film_plajah', 11900) },
-  { sku: 'film_fabula', name: 'Plajah Film — release on Plajah + cut in Fabula', kind: 'film', prices: monthlyYearly('film_fabula', 9900) },
+  { sku: 'film_anywhere', name: 'Plajah Film — release anywhere', kind: 'film', planId: 'film', prices: monthlyYearly('film_anywhere', 14900) },
+  { sku: 'film_plajah', name: 'Plajah Film — release on Plajah', kind: 'film', planId: 'film', prices: monthlyYearly('film_plajah', 11900) },
+  { sku: 'film_fabula', name: 'Plajah Film — release on Plajah + cut in Fabula', kind: 'film', planId: 'film', prices: monthlyYearly('film_fabula', 9900) },
 
   // ── Schools & districts (students, teachers and families are free) ─────────────────────────────
   { sku: 'district', name: 'Plajah Academia — District', kind: 'district', prices: [{ lookupKey: 'plajah_district_student_yearly_v2', unitAmountCents: 500, interval: 'year', unit: 'student' }] },

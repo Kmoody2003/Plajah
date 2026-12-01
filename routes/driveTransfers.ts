@@ -29,6 +29,9 @@ export interface DriveTransferRouteDeps extends TransferDeps {
 }
 
 const TIER_PLAN: Record<number, DrivePlan> = { 1: 'spark', 2: 'glow', 3: 'nova' };
+/** Catalog subscriptions store planId (all_access, studio_max…); older rows only have a tier. */
+const subPlan = (d: Record<string, any>): DrivePlan =>
+  (['spark', 'glow', 'nova', 'all_access', 'studio_max'].includes(String(d.planId)) ? d.planId : TIER_PLAN[Number(d.tier)] ?? 'spark') as DrivePlan;
 
 async function livePlanOf(uid: string): Promise<DrivePlan> {
   const [acct, subs] = await Promise.all([
@@ -36,7 +39,7 @@ async function livePlanOf(uid: string): Promise<DrivePlan> {
     fsQuery('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 20).catch(() => []),
   ]);
   const active = subs.find(r => r.data.status === 'active' || r.data.status === 'trialing');
-  return (acct?.plan as DrivePlan) || (active ? TIER_PLAN[Number(active.data.tier)] ?? 'spark' : 'free');
+  return (acct?.plan as DrivePlan) || (active ? subPlan(active.data) : 'free');
 }
 
 const live: DriveTransferRouteDeps = {

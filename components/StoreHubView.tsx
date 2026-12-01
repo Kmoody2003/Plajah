@@ -9,6 +9,11 @@ import {
 import { MerchItem, UserProfile } from '../types';
 import { fetchMerchItems, searchUsers } from '../services/backendService';
 import { DEMO_STORE_ID } from '../data/demoShowcase';
+import { fetchUserOrganizations } from '../services/organizationService';
+
+const PlajahPlansStore = React.lazy(() => import('./store/PlajahPlansStore'));
+const loadOrgs = (uid: string) => fetchUserOrganizations(uid).then(list => list.map(o => ({ id: o.id, name: o.name })));
+const searchCreators = (q: string) => searchUsers(q).then(list => list.map(u => ({ uid: u.uid, displayName: u.displayName, photoURL: u.photoURL })));
 
 interface StoreHubViewProps {
   onBack?: () => void;
@@ -264,6 +269,9 @@ const StoreHubView: React.FC<StoreHubViewProps> = ({ onBack, onVisitStore, curre
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'NEW' | 'POPULAR' | 'PRICE_ASC' | 'PRICE_DESC'>('NEW');
+  // Shop = creators' merch; Plans = what Plajah itself sells (plans, storage, credits). ?store=plans opens Plans.
+  const [tab, setTab] = useState<'shop' | 'plans'>(() =>
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('store') === 'plans' ? 'plans' : 'shop');
 
   useEffect(() => {
     const load = async () => {
@@ -339,6 +347,17 @@ const StoreHubView: React.FC<StoreHubViewProps> = ({ onBack, onVisitStore, curre
             <span className="font-black uppercase tracking-widest text-sm">Plajah Store</span>
           </div>
 
+          <div className="flex p-1 rounded-full bg-white/5 border border-white/10 flex-shrink-0" role="tablist" aria-label="Store section">
+            {(['shop', 'plans'] as const).map(t => (
+              <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+                className="h-[30px] px-4 rounded-full text-[11px] font-bold transition-all"
+                style={tab === t ? { background: 'var(--pj-grad-brand)', boxShadow: 'var(--pj-glow-brand)' } : { color: 'rgba(255,255,255,.6)' }}>
+                {t === 'shop' ? 'Shop' : 'Plans'}
+              </button>
+            ))}
+          </div>
+
+          {tab === 'shop' && (<>
           {/* Search */}
           <div className="flex-1 flex items-center gap-2 bg-white/5 border border-white/10 rounded-xl px-3 py-2 focus-within:border-orange-500/40 transition-all max-w-lg">
             <Search size={14} className="text-white/30 flex-shrink-0" />
@@ -372,6 +391,9 @@ const StoreHubView: React.FC<StoreHubViewProps> = ({ onBack, onVisitStore, curre
             <Sparkles size={13} /> Demo Store
           </button>
 
+          </>)}
+          {tab === 'plans' && <div className="flex-1" />}
+
           {currentUserId && (
             <button
               onClick={() => onVisitStore(currentUserId)}
@@ -384,6 +406,13 @@ const StoreHubView: React.FC<StoreHubViewProps> = ({ onBack, onVisitStore, curre
         </div>
       </div>
 
+      {tab === 'plans' ? (
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6">
+          <React.Suspense fallback={<div className="py-24 text-center text-white/40 text-sm">Loading plans…</div>}>
+            <PlajahPlansStore currentUserId={currentUserId} loadOrgs={loadOrgs} searchCreators={searchCreators} />
+          </React.Suspense>
+        </div>
+      ) : (
       <div className="max-w-6xl mx-auto px-6 pt-8">
         {/* ── HERO CAROUSEL ─────────────────────────────────────────────── */}
         <HeroCarousel onShop={(badge) => {
@@ -545,6 +574,7 @@ const StoreHubView: React.FC<StoreHubViewProps> = ({ onBack, onVisitStore, curre
           </div>
         </section>
       </div>
+      )}
     </div>
   );
 };

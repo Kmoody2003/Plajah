@@ -7,10 +7,10 @@
 //    headers it uses, so a 40-page file doesn't store its pictures 40 times.
 //  • joinPagesIntoDocument: Tela's Writer pages → one document for export, in reading order.
 
-import type { TelaDoc, TelaFrame, TelaWriterDevice } from '../../../types';
+import type { TelaDoc, TelaFrame, TelaVectorObject, TelaWriterDevice } from '../../../types';
 import type { Paragraph, TextStory } from '../../../services/text/model';
 import { paragraphText } from '../../../services/text/model';
-import type { DocSection, WriterDocument } from '../../../services/text/document/types';
+import type { DocSection, WriterDocument, WriterFloat, WriterMedia } from '../../../services/text/document/types';
 import { documentParts, newSection } from '../../../services/text/document/defaults';
 import { writerDocumentOf } from '../writer/writerModel';
 
@@ -119,7 +119,8 @@ export function joinPagesIntoDocument(tela: TelaDoc, onlyFrameIds?: string[]): W
     .filter(f => (!onlyFrameIds || onlyFrameIds.includes(f.id)) && f.deviceIds.some(id => tela.devices[id]?.type === 'WRITER'))
     .sort((a, b) => (Math.abs(a.y - b.y) > 4 ? a.y - b.y : a.x - b.x));
   if (!frames.length) return null;
-  const docs = frames.flatMap(f => f.deviceIds.map(id => tela.devices[id]).filter((d): d is TelaWriterDevice => d?.type === 'WRITER').map(d => writerDocumentOf(d)));
+  const pages = frames.flatMap(f => f.deviceIds.map(id => tela.devices[id]).filter((d): d is TelaWriterDevice => d?.type === 'WRITER').map(d => ({ frame: f, doc: writerDocumentOf(d) })));
+  const docs = pages.map(p => p.doc);
   const first = docs[0];
   const out: WriterDocument = { ...documentParts(), ...first, story: { id: first.story.id, paragraphs: [] }, sections: [], media: {}, notes: {}, floats: {}, headerFooters: {}, comments: {}, lists: { ...first.lists } };
   let prevSetupKey = '';
@@ -136,10 +137,94 @@ export function joinPagesIntoDocument(tela: TelaDoc, onlyFrameIds?: string[]): W
     out.story.paragraphs.push(...(!startsSection && first && !first.table ? [{ ...first, attrs: { ...(first.attrs || {}), startOn: 'next-frame' as const } }, ...ps.slice(1)] : ps));
     Object.assign(out.media, d.media); Object.assign(out.notes, d.notes); Object.assign(out.floats, d.floats);
     Object.assign(out.headerFooters, d.headerFooters); Object.assign(out.comments, d.comments);
+    // The page's graphics layer goes back in as floating pictures where it sits on the page.
+    const anchor = ps.find(p => !p.table) ?? ps[0];
+    if (anchor) for (const id of pages[i].frame.deviceIds) {
+      const layer = tela.devices[id];
+      if (layer?.type !== 'VECTOR') continue;
+      for (const { media, float } of layerToFloats(layer.objects, anchor.id)) { out.media[media.id] = media; out.floats[float.id] = float; }
+    }
     for (const [k, v] of Object.entries(d.lists)) if (!out.lists[k]) out.lists[k] = v;
     for (const [k, v] of Object.entries(d.styles.paragraph)) if (!out.styles.paragraph[k]) out.styles.paragraph[k] = v;
   });
   out.properties = { ...(first.properties || {}), title: tela.title || first.properties?.title };
   delete out.source; delete out.theme; delete out.blocksHash;
+  return out;
+}
+
+/** SVG → PNG in the browser (Word's fallback bitmap beside an SVG; RTF pictures). 2× for print. */
+export async function rasterizeSvg(svg: Uint8Array, width: number, height: number): Promise<Uint8Array | null> {
+  if (typeof document === 'undefined') return null;
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    await new Promise<void>((ok, fail) => { img.onload = () => ok(); img.onerror = () => fail(new Error('svg')); img.src = url; });
+    const scale = 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/png'));
+    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+const escSvg = (s: string) => s.replace(/[&<>"]/g, c => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;'));
+
+/**
+ * A page's layer objects → floating pictures for export. Pictures stay pictures; shapes and text
+ * boxes (SmartArt pieces, drawn shapes, text layers) are drawn together as one SVG picture.
+ */
+export function layerToFloats(objects: TelaVectorObject[], anchorParagraphId: string): { media: WriterMedia; float: WriterFloat }[] {
+  const out: { media: WriterMedia; float: WriterFloat }[] = [];
+  let n = 0;
+  const add = (src: string, x: number, y: number, w: number, h: number, mime: string, alt?: string) => {
+    const id = `lyr_${anchorParagraphId}_${n++}`;
+    out.push({
+      media: { id, src, width: w, height: h, mime, ...(alt ? { alt } : {}) },
+      float: { id: `fl_${id}`, mediaId: id, anchorParagraphId, relativeTo: 'page', x, y, width: w, height: h, wrap: 'front' },
+    });
+  };
+  const shapes: TelaVectorObject[] = [];
+  for (const o of objects) {
+    if ((o as { hidden?: boolean }).hidden) continue;
+    if (o.kind === 'IMAGE' && o.sourceImageSrc) {
+      const mime = o.sourceImageSrc.match(/^data:([^;,]+)/)?.[1] || 'image/png';
+      add(o.sourceImageSrc, o.x, o.y, o.w, o.h, mime, o.objectLabel);
+    } else if (['RECT', 'ELLIPSE', 'PATH', 'TEXT', 'LINE'].includes(o.kind)) shapes.push(o);
+  }
+  if (shapes.length) {
+    const b = shapes.reduce((a, o) => ({ x0: Math.min(a.x0, o.x), y0: Math.min(a.y0, o.y), x1: Math.max(a.x1, o.x + o.w), y1: Math.max(a.y1, o.y + o.h) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+    const w = Math.max(1, b.x1 - b.x0), h = Math.max(1, b.y1 - b.y0);
+    const parts = shapes.map(o => {
+      const paint = `fill="${escSvg(o.fill || 'none')}" stroke="${escSvg(o.stroke || 'none')}" stroke-width="${o.strokeWidth || 0}" opacity="${o.opacity ?? 1}"`;
+      const rot = o.rotation ? ` transform="rotate(${o.rotation} ${o.x + o.w / 2} ${o.y + o.h / 2})"` : '';
+      if (o.kind === 'RECT') return `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" rx="${(o as { rx?: number }).rx || 0}" ${paint}${rot}/>`;
+      if (o.kind === 'ELLIPSE') return `<ellipse cx="${o.x + o.w / 2}" cy="${o.y + o.h / 2}" rx="${o.w / 2}" ry="${o.h / 2}" ${paint}${rot}/>`;
+      if (o.kind === 'PATH' && o.svgPathData) {
+        const ox = o.pathOriginX ?? o.x, oy = o.pathOriginY ?? o.y;
+        const sx = o.w / Math.max(1, o.pathOriginW ?? o.w), sy = o.h / Math.max(1, o.pathOriginH ?? o.h);
+        return `<g${rot}><path d="${escSvg(o.svgPathData)}" ${paint} transform="translate(${o.x} ${o.y}) scale(${sx} ${sy}) translate(${-ox} ${-oy})"/></g>`;
+      }
+      if ((o.kind === 'LINE' || o.kind === 'PATH') && o.points?.length) return `<polyline points="${o.points.join(' ')}" fill="none" stroke="${escSvg(o.stroke || '#000')}" stroke-width="${o.strokeWidth || 1}"/>`;
+      if (o.kind === 'TEXT' && o.text) {
+        const size = o.fontSize || 14, lh = size * (o.lineHeight || 1.22);
+        const anchor = o.textAlign === 'center' ? 'middle' : o.textAlign === 'right' ? 'end' : 'start';
+        const tx = o.textAlign === 'center' ? o.x + o.w / 2 : o.textAlign === 'right' ? o.x + o.w : o.x;
+        return `<g${rot}>${o.text.split('\n').map((l, k) => `<text x="${tx}" y="${o.y + size * 0.9 + k * lh}" font-family="${escSvg(o.fontFamily || 'Calibri')}, Arial, sans-serif" font-size="${size}" font-weight="${o.fontWeight || 400}" text-anchor="${anchor}" fill="${escSvg(o.fill || '#000')}">${escSvg(l)}</text>`).join('')}</g>`;
+      }
+      return '';
+    }).join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${b.x0} ${b.y0} ${w} ${h}" width="${w}" height="${h}">${parts}</svg>`;
+    const b64 = typeof btoa === 'function' ? btoa(unescape(encodeURIComponent(svg))) : Buffer.from(svg).toString('base64');
+    add(`data:image/svg+xml;base64,${b64}`, b.x0, b.y0, w, h, 'image/svg+xml', 'Shapes');
+  }
   return out;
 }

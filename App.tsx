@@ -897,6 +897,7 @@ const App: React.FC = () => {
     pitchParam === 'pitch-music'  ? 'PITCH_MUSIC'        :
     pitchParam === 'pitch-film'   ? 'PITCH_FILM'         :
     pitchParam === 'pitch-writer' ? 'PITCH_WRITER'       :
+    pitchParam === 'store'        ? 'STORE_HUB'          :   // ?view=store&store=plans (plan checkout returns here)
     // research manifesto — admin only (kmoody2003@gmail.com or role=admin)
     pitchParam === 'research'     ? 'RESEARCH_MANIFESTO' :
     pitchParam === 'firstlight'   ? 'PROJECT_FIRSTLIGHT' :
@@ -5539,31 +5540,31 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                             Plajah<span style={{ background: 'linear-gradient(90deg,#D40055,#FF8C00)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>+</span>
                           </p>
                           <p className="text-[8px] text-white/35 font-semibold mt-2 max-w-[190px] mx-auto leading-[1.6] italic">
-                            "the only subscription service where the creators get more than the platform"
+                            every plan pays the creator you pick, directly
                           </p>
                         </div>
 
-                        {/* Tier 1 — Starter (least, at top) */}
+                        {/* Spark (least, at top) — prices from services/payments/planCatalog.ts (2026-11-30) */}
                         <div className="w-full rounded-2xl border border-[#FF8C00]/25 bg-[#FF8C00]/8 p-3.5 group-hover:border-[#FF8C00]/40 transition-colors">
                           <div className="flex items-start justify-between mb-1.5">
                             <div>
-                              <p className="text-[8px] font-black uppercase tracking-[0.25em] text-[#FF8C00] mb-0.5">Starter</p>
-                              <p className="text-[22px] font-black text-white leading-none">$4.99<span className="text-[10px] font-medium text-white/35">/mo</span></p>
+                              <p className="text-[8px] font-black uppercase tracking-[0.25em] text-[#FF8C00] mb-0.5">Spark</p>
+                              <p className="text-[22px] font-black text-white leading-none">$5.99<span className="text-[10px] font-medium text-white/35">/mo</span></p>
                             </div>
                             <div className="text-right pt-0.5">
                               <p className="text-[6.5px] uppercase tracking-widest text-white/25 mb-0.5">creator gets</p>
                               <p className="text-[13px] font-black text-green-400 leading-none">$2.99</p>
-                              <p className="text-[6px] text-white/20 mt-0.5">platform: $2.00</p>
+                              <p className="text-[6px] text-white/20 mt-0.5">platform: $3.00</p>
                             </div>
                           </div>
-                          <p className="text-[7.5px] text-white/40 leading-relaxed">50 GB storage · 100 pts/mo · 10% off everything</p>
+                          <p className="text-[7.5px] text-white/40 leading-relaxed">50 GB storage · back 1 creator · on-device AI</p>
                         </div>
 
-                        {/* Tier 2 — Pro (mid) */}
+                        {/* Glow (mid) */}
                         <div className="w-full rounded-2xl border border-[#6B0099]/45 bg-[#6B0099]/12 p-3.5 ring-1 ring-[#6B0099]/20 group-hover:border-[#6B0099]/60 transition-colors">
                           <div className="flex items-start justify-between mb-1.5">
                             <div>
-                              <p className="text-[8px] font-black uppercase tracking-[0.25em] text-[#9B59B6] mb-0.5">Pro</p>
+                              <p className="text-[8px] font-black uppercase tracking-[0.25em] text-[#9B59B6] mb-0.5">Glow</p>
                               <p className="text-[22px] font-black text-white leading-none">$9.99<span className="text-[10px] font-medium text-white/35">/mo</span></p>
                             </div>
                             <div className="text-right pt-0.5">
@@ -5572,23 +5573,23 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                               <p className="text-[6px] text-white/20 mt-0.5">platform: $4.00</p>
                             </div>
                           </div>
-                          <p className="text-[7.5px] text-white/40 leading-relaxed">75 GB · 300 pts/mo · 15% off · TV & Pay-Per-View</p>
+                          <p className="text-[7.5px] text-white/40 leading-relaxed">75 GB · back up to 2 creators · 80 AI credits/mo</p>
                         </div>
 
-                        {/* Tier 3 — Elite (highest, at bottom) */}
+                        {/* Nova (highest, at bottom) */}
                         <div className="w-full rounded-2xl border border-[#D40055]/35 bg-[#D40055]/8 p-3.5 group-hover:border-[#D40055]/55 transition-colors">
                           <div className="flex items-start justify-between mb-1.5">
                             <div>
-                              <p className="text-[8px] font-black uppercase tracking-[0.25em] text-[#D40055] mb-0.5">Elite</p>
-                              <p className="text-[22px] font-black text-white leading-none">$14.99<span className="text-[10px] font-medium text-white/35">/mo</span></p>
+                              <p className="text-[8px] font-black uppercase tracking-[0.25em] text-[#D40055] mb-0.5">Nova</p>
+                              <p className="text-[22px] font-black text-white leading-none">$15.99<span className="text-[10px] font-medium text-white/35">/mo</span></p>
                             </div>
                             <div className="text-right pt-0.5">
                               <p className="text-[6.5px] uppercase tracking-widest text-white/25 mb-0.5">creator gets</p>
                               <p className="text-[13px] font-black text-green-400 leading-none">$9.99</p>
-                              <p className="text-[6px] text-white/20 mt-0.5">platform: $5.00</p>
+                              <p className="text-[6px] text-white/20 mt-0.5">platform: $6.00</p>
                             </div>
                           </div>
-                          <p className="text-[7.5px] text-white/40 leading-relaxed">100 GB · 1,000 pts/mo · 20% off · Max promo boost</p>
+                          <p className="text-[7.5px] text-white/40 leading-relaxed">100 GB · back up to 3 creators · 200 AI credits/mo</p>
                         </div>
 
                         {/* CTA */}

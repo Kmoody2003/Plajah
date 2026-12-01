@@ -8292,6 +8292,8 @@ export interface TelaVectorObject {
   locked?: boolean;
   /** Objects sharing a groupId select and move together. */
   groupId?: string;
+  /** Linked layers (Photoshop "Link Layers"): objects sharing a linkId move together but stay separate layers. */
+  linkId?: string;
   /** Raw passthrough of an Ambo layer this object stands for (kept verbatim; see services/ambo/telaSlide.ts). */
   amboLayer?: unknown;
   /** Exact SVG outline fallback when no compatible open font can reproduce the glyphs. */

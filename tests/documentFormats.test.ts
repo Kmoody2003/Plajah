@@ -2,7 +2,13 @@
 // Run: npm run test:formats   (Word-made fixtures + Word verification: scripts/tela/formats/*.ps1)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { strToU8, zipSync } from 'fflate';
+import { readFileSync } from 'node:fs';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { SAMPLE_COLUMN_CHART, SAMPLE_PIE_CHART, SAMPLE_SMARTART } from '../scripts/tela/formats/graphicsSamples';
+import { emfToSvg, metafileToSvg } from '../services/text/formats/metafile';
+import { chartToSvg, smartArtToSvg } from '../services/text/formats/officeChart';
+import { applyWriterOps } from '../services/text/document/ops';
+import { cellPos, insertRow } from '../services/text/document/tables';
 import { createWriterDocument, pageSetup, newSection } from '../services/text/document/defaults';
 import type { WriterDocument } from '../services/text/document/types';
 import { type Paragraph, type TextStory, newId, paragraphText } from '../services/text/model';
@@ -235,4 +241,113 @@ test('large documents import quickly', async () => {
   const ms = performance.now() - t0;
   assert.equal(back.story.paragraphs.length, 5000);
   assert.ok(ms < 4000, `5,000 paragraphs imported in ${Math.round(ms)} ms`);
+});
+
+// ── Graphics: charts, SmartArt, metafiles, SVG in Word exports ────────────────────────────────
+
+/** A minimal Word package: one paragraph per drawing, with the parts and relationships Word writes. */
+function docxWith(drawings: { xml: string; parts: Record<string, string | Uint8Array>; rels: string }[]): Uint8Array {
+  const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"';
+  const body = drawings.map(d => `<w:p><w:r>${d.xml}</w:r></w:p>`).join('');
+  const files: Record<string, Uint8Array> = {
+    '[Content_Types].xml': strToU8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>'),
+    '_rels/.rels': strToU8('<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
+    'word/document.xml': strToU8(`<?xml version="1.0"?><w:document ${NS}><w:body>${body}<w:sectPr/></w:body></w:document>`),
+    'word/_rels/document.xml.rels': strToU8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${drawings.map(d => d.rels).join('')}</Relationships>`),
+  };
+  for (const d of drawings) for (const [k, v] of Object.entries(d.parts)) files[k] = typeof v === 'string' ? strToU8(v) : v;
+  return zipSync(files);
+}
+const inline = (graphic: string, cx = 4572000, cy = 2743200) => `<w:drawing><wp:inline><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="1" name="g"/><a:graphic>${graphic}</a:graphic></wp:inline></w:drawing>`;
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const svgOf = (src: string) => new TextDecoder().decode(Uint8Array.from(atob(src.split(',')[1]), c => c.charCodeAt(0)));
+
+test('charts draw from the values Word saves with them', () => {
+  const col = chartToSvg(SAMPLE_COLUMN_CHART, 480, 288)!;
+  assert.match(col, /Quarterly giving/);
+  assert.equal((col.match(/<rect x=/g) || []).length, 8 + 2, '8 bars + 2 legend keys');
+  const pie = chartToSvg(SAMPLE_PIE_CHART, 400, 288)!;
+  assert.equal((pie.match(/<path /g) || []).length, 4);
+  assert.match(pie, /59%/);
+  const bytes = docxWith([{ xml: inline('<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rIdC1"/></a:graphicData>'), parts: { 'word/charts/chart1.xml': SAMPLE_COLUMN_CHART }, rels: `<Relationship Id="rIdC1" Type="${REL}/chart" Target="charts/chart1.xml"/>` }]);
+  const d = importDocumentFile('chart.docx', bytes).doc;
+  const media = Object.values(d.media);
+  assert.equal(media.length, 1);
+  assert.equal(media[0].mime, 'image/svg+xml');
+  assert.match(svgOf(media[0].src), /Quarterly giving/);
+  assert.ok(d.story.paragraphs[0].runs.some(r => r.attrs?.object?.id === media[0].id), 'chart sits inline where Word had it');
+});
+
+test('SmartArt draws from its saved layout', () => {
+  const svg = smartArtToSvg(SAMPLE_SMARTART, 480, 200)!;
+  for (const w of ['Plan', 'Build', 'Launch', 'Measure', 'Improve']) assert.ok(svg.includes(`>${w}<`), w);
+  const data = '<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram"><dgm:ptLst><dgm:pt modelId="1"><dgm:t><a:p><a:r><a:t>Plan</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst><dgm:extLst><a:ext uri="x"><dsp:dataModelExt relId="rIdD5" minVer="x"/></a:ext></dgm:extLst></dgm:dataModel>';
+  const bytes = docxWith([{ xml: inline('<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds r:dm="rIdD1" r:lo="rIdD2" r:qs="rIdD3" r:cs="rIdD4"/></a:graphicData>', 4572000, 1905000), parts: { 'word/diagrams/data1.xml': data, 'word/diagrams/drawing1.xml': SAMPLE_SMARTART }, rels: `<Relationship Id="rIdD1" Type="${REL}/diagramData" Target="diagrams/data1.xml"/><Relationship Id="rIdD5" Type="http://schemas.microsoft.com/office/2007/relationships/diagramDrawing" Target="diagrams/drawing1.xml"/>` }]);
+  const m = Object.values(importDocumentFile('smartart.docx', bytes).doc.media)[0];
+  assert.ok(m && svgOf(m.src).includes('>Improve<'));
+});
+
+test('EMF pictures become SVG (shapes and text)', () => {
+  const emf = new Uint8Array(readFileSync(new URL('./fixtures/shapes.emf', import.meta.url)));
+  const r = emfToSvg(emf)!;
+  assert.ok(r.width > 250 && r.height > 120, `size ${r.width}x${r.height}`);
+  assert.match(r.svg, />EMF</);
+  assert.match(r.svg, /fill="#4682b4"/i, 'steel-blue rectangle');
+  assert.match(r.svg, /stroke="#006400"/i, 'dark-green line');
+  assert.equal(newMedia(emf, 'image/emf', 300, 160).mime, 'image/svg+xml', 'converted on import');
+  assert.equal(metafileToSvg(PNG), null, 'not a metafile');
+});
+
+test('Word export keeps SVG pictures with a PNG fallback (svgBlip)', async () => {
+  const m = newMedia(new TextEncoder().encode(chartToSvg(SAMPLE_PIE_CHART, 400, 288)!), 'image/svg+xml', 400, 288);
+  const doc = createWriterDocument(S([{ id: newId(), runs: [{ text: 'Chart: ' }, imageRun(m.id, 400, 288)] }]), { media: { [m.id]: m } });
+  const bytes = (await exportDocument(doc, 'docx')).bytes;
+  const files = unzipSync(bytes);
+  const names = Object.keys(files);
+  assert.ok(names.some(n => n.endsWith('.svg')) && names.some(n => /media\/image\d+\.png$/.test(n)));
+  assert.match(strFromU8(files['word/document.xml']), /asvg:svgBlip/);
+  assert.match(strFromU8(files['[Content_Types].xml']), /Extension="svg" ContentType="image\/svg\+xml"/);
+  assert.equal(Object.keys(importDocumentFile('x.docx', bytes).doc.media).length >= 1, true);
+});
+
+test('floating pictures keep their anchor and position through Word', async () => {
+  const m = newMedia(PNG, 'image/png', 120, 80);
+  const pid = newId();
+  const doc = createWriterDocument(S([{ id: pid, runs: [{ text: 'Anchor paragraph' }] }, P('Next')]), {
+    media: { [m.id]: m },
+    floats: { f1: { id: 'f1', mediaId: m.id, anchorParagraphId: pid, relativeTo: 'page', x: 300, y: 200, width: 120, height: 80, wrap: 'square' } },
+  });
+  const back = importDocumentFile('x.docx', (await exportDocument(doc, 'docx')).bytes).doc;
+  const floats = Object.values(back.floats);
+  assert.equal(floats.length, 1);
+  assert.equal(floats[0].anchorParagraphId, back.story.paragraphs[0].id);
+  assert.ok(Math.abs(floats[0].x - 300) < 1 && Math.abs(floats[0].y - 200) < 1, `at ${floats[0].x},${floats[0].y}`);
+  assert.equal(paragraphText(back.story.paragraphs[0]), 'Anchor paragraph', 'placeholder removed');
+});
+
+test('a page graphics layer exports as floating pictures (shapes drawn as one SVG)', async () => {
+  const { layerToFloats } = await import('../components/tela/import/documentPages');
+  const objs = [
+    { id: 'a', kind: 'IMAGE', x: 50, y: 60, w: 120, h: 80, fill: 'none', stroke: 'none', strokeWidth: 0, rotation: 0, opacity: 1, sourceImageSrc: `data:image/png;base64,${btoa(String.fromCharCode(...PNG))}` },
+    { id: 'b', kind: 'RECT', x: 100, y: 300, w: 80, h: 40, fill: '#4472c4', stroke: 'none', strokeWidth: 0, rotation: 0, opacity: 1 },
+    { id: 'c', kind: 'TEXT', x: 104, y: 310, w: 72, h: 20, fill: '#ffffff', stroke: 'none', strokeWidth: 0, rotation: 0, opacity: 1, text: 'Plan', fontSize: 14, textAlign: 'center' },
+  ] as any[];
+  const out = layerToFloats(objs, 'p1');
+  assert.equal(out.length, 2);
+  assert.equal(out[1].media.mime, 'image/svg+xml');
+  assert.match(svgOf(out[1].media.src), />Plan</);
+  assert.deepEqual([out[1].float.x, out[1].float.y], [100, 300]);
+});
+
+test('table cells edit as their own stories; rows insert as one paragraph op', () => {
+  const doc = richDoc();
+  const tp = doc.story.paragraphs.find(p => p.table)!;
+  const t = tp.table!;
+  const cell = t.rows[1].cells[0];
+  let next = applyWriterOps(doc, [{ type: 'text', target: { kind: 'cell', tableId: tp.id, rowId: t.rows[1].id, cellId: cell.id }, ops: [{ type: 'insertText', at: { paragraphId: cell.story.paragraphs[0].id, offset: 3 }, text: ' Lovelace' }] }]);
+  const tbl = () => next.story.paragraphs.find(p => p.id === tp.id)!.table!;
+  assert.equal(paragraphText(tbl().rows[1].cells[0].story.paragraphs[0]), 'Ada Lovelace');
+  const pos = cellPos(tbl(), cell.id)!;
+  next = applyWriterOps(next, [{ type: 'text', target: { kind: 'body' }, ops: [{ type: 'replaceParagraph', paragraph: { ...tp, table: insertRow(tbl(), pos.row, true) } }] }]);
+  assert.equal(tbl().rows.length, 4);
 });

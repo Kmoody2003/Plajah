@@ -100,6 +100,24 @@ export function lineLeading(lead: Leading, autoPct: number, size: number): numbe
   }
 }
 
+/**
+ * A composed line's leading: the paragraph's leading, grown to fit an inline object (a picture,
+ * chart or equation taller than the text) the way word processors do. Exact ("fixed") leading
+ * is kept, as Word clips there too. Lines of plain text are unchanged.
+ */
+export function lineLeadingFor(lead: Leading, autoPct: number, line: { maxSize: number; ascent: number; descent: number; start?: number; end?: number }, prep?: Pick<PreparedParagraph, 'runs'>): number {
+  const base = lineLeading(lead, autoPct, Math.max(line.maxSize, 0.01));
+  if (lead.kind === 'fixed' || !prep || line.start === undefined || line.end === undefined) return base;
+  // The tallest inline object whose run falls on this line (engine offsets).
+  let obj = 0;
+  for (const r of prep.runs) {
+    if (!r.object || r.end <= line.start || r.start >= line.end) continue;
+    obj = Math.max(obj, r.object.ascent);
+  }
+  if (!obj) return base;
+  return Math.max(base, obj + Math.max(line.descent, line.maxSize * 0.25) + line.maxSize * 0.15);
+}
+
 export function runSpecFor(env: LayoutEnv, c: ResolvedChar, start: number, end: number, text: string, para: ResolvedPara): RunSpec {
   const size = c.fontSize;
   const primary = resolveInstance(env, c, size);

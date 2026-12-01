@@ -781,7 +781,11 @@ const TelaImage: React.FC<TelaImageProps> = (props) => {
         <div style={{ position: 'absolute', inset: 0, backgroundImage: 'linear-gradient(45deg,#eee 25%,transparent 25%),linear-gradient(-45deg,#eee 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#eee 75%),linear-gradient(-45deg,transparent 75%,#eee 75%)', backgroundSize: '20px 20px', backgroundPosition: '0 0,0 10px,10px -10px,-10px 0', opacity: 0.5 }} onPointerDown={() => select(null)} />
       )}
 
-      {device.layers.map(l => { const group = l.groupId ? device.groups?.find(item => item.id === l.groupId) : undefined; if (!l.visible || group?.visible === false) return null;
+      {device.layers.map(l => { const group = l.groupId ? device.groups?.find(item => item.id === l.groupId) : undefined;
+        // Nested folders: a hidden folder anywhere up the chain hides the layer; opacities multiply.
+        let groupOpacity = 1, groupHidden = false;
+        for (let g = group, guard = 0; g && guard < 32; g = g.parentGroupId ? device.groups?.find(item => item.id === g!.parentGroupId) : undefined, guard++) { if (g.visible === false) groupHidden = true; groupOpacity *= g.opacity ?? 1; }
+        if (!l.visible || groupHidden) return null;
         let computedFilter = imageFilter(l.adjust);
         if (softProofing) {
           computedFilter += ' sepia(0.06) contrast(0.96) brightness(0.97)';
@@ -799,7 +803,7 @@ const TelaImage: React.FC<TelaImageProps> = (props) => {
         const layerStyle: React.CSSProperties = {
              position: 'absolute', left: l.x, top: l.y,
              transform: `rotate(${l.rotation || 0}deg) scale(${l.scale})`, transformOrigin: 'top left',
-             opacity: l.opacity * (group?.opacity ?? 1), mixBlendMode: (group?.blend && group.blend !== 'normal' ? group.blend : l.blend) as any, filter: computedFilter,
+             opacity: l.opacity * groupOpacity, mixBlendMode: (group?.blend && group.blend !== 'normal' ? group.blend : l.blend) as any, filter: computedFilter,
              ...imageMaskStyle(l.mask || group?.mask),
              maxWidth: 'none', cursor: readOnly ? 'default' : eyedropperActive ? 'crosshair' : 'move',
              outline: !readOnly && selectedIds.includes(l.id) ? `2px solid ${l.id === selectedId ? 'var(--pj-magenta,#D40055)' : 'var(--pj-cyan,#00DAF3)'}` : 'none',
