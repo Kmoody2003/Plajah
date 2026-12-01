@@ -1,10 +1,10 @@
 // ShellMenus — small merged entry points for Tela's chrome:
 //  • PdfOpenChoice: one Open button; a PDF asks once how it should open.
-//  • GenerateMenu: one Generate entry for AI images (on this computer or Plajah Cloud) and past results.
+//  • GenerateMenu: one Generate entry: Make with Aria (Plajah Make), the local studio, and past results.
 //  • ShareMenu: one Share button for links and people, embedding, and publishing a version.
 
 import React, { useEffect } from 'react';
-import { BookOpenCheck, Cloud, Code2, Cpu, FileText, Images, Layers, Link2, Lock, Users, X } from 'lucide-react';
+import { BookOpenCheck, Code2, Sparkles, Cpu, FileText, Images, Layers, Link2, Lock, Users, X } from 'lucide-react';
 
 const panel: React.CSSProperties = { background: 'rgba(20,13,30,.985)', border: '1px solid rgba(255,255,255,.13)', boxShadow: '0 18px 55px rgba(0,0,0,.55)' };
 
@@ -44,13 +44,13 @@ export const PdfOpenChoice: React.FC<{ fileName: string; onRead: () => void; onP
   );
 };
 
-export const GenerateMenu: React.FC<{ onLocal: () => void; onCloud: () => void; onCreations: () => void; onClose: () => void; style?: React.CSSProperties }> = ({ onLocal, onCloud, onCreations, onClose, style }) => {
+export const GenerateMenu: React.FC<{ onLocal: () => void; onMake: () => void; onCreations: () => void; onClose: () => void; style?: React.CSSProperties }> = ({ onLocal, onMake, onCreations, onClose, style }) => {
   useEscape(onClose);
   return (
     <div role="menu" aria-label="Generate" className="absolute z-[95] w-[300px] p-1.5 rounded-[12px]" style={{ ...panel, ...style }} onMouseLeave={onClose}>
       <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/30">Generate</div>
-      <Choice testId="generate-local" icon={<Cpu size={15} />} title="On this computer" detail="Uses your graphics card. Private, free, works offline." onClick={() => { onLocal(); onClose(); }} />
-      <Choice testId="generate-cloud" icon={<Cloud size={15} />} title="Plajah Cloud" detail="Images, video and voice from cloud models." onClick={() => { onCloud(); onClose(); }} />
+      <Choice testId="generate-make" icon={<Sparkles size={15} />} title="Make with Aria" detail="Say what you want. Free on this PC when it can; asks before using credits." onClick={() => { onMake(); onClose(); }} />
+      <Choice testId="generate-local" icon={<Cpu size={15} />} title="Studio on this computer" detail="Full controls on your graphics card. Private, free, works offline." onClick={() => { onLocal(); onClose(); }} />
       <Choice testId="generate-creations" icon={<Images size={15} />} title="My creations" detail="Everything you've generated, ready to place." onClick={() => { onCreations(); onClose(); }} />
     </div>
   );

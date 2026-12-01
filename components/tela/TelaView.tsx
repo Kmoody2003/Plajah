@@ -170,7 +170,8 @@ const TelaPdfReader = React.lazy(() => import('./pdf/TelaPdfReader'));   // PDF 
 const ComposeWithCouncil = React.lazy(() => import('../living/ComposeWithCouncil'));   // Composer Council panel (services/living/composer)
 const TelaBehaviorsPanel = React.lazy(() => import('./TelaBehaviorsPanel'));   // Live authoring: behaviours, sounds, music (services/living)
 import { OPEN_STORY_INTEL_EVENT, takePendingStoryIntel, type StoryIntelRequest } from '../../services/storyIntel/open';
-import { openGenCloud } from '../../services/genCloud/open';
+import { openMake, registerMakeRoom } from '../../services/make/open';
+import { takeTelaHandoff, TELA_HANDOFF_EVENT, type TelaHandoff } from '../../services/make/handoff';
 import { outputToFile } from '../../services/genCloud/client';
 const TelaComicStudio = React.lazy(() => import('./TelaComicStudio').then(m => ({ default: m.TelaComicStudio })));
 const TelaClassworkStudio = React.lazy(() => import('./classwork/TelaClassworkStudio'));
@@ -762,6 +763,9 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       if (!alive) return;
       setCanvasList(metas);
       void refreshList();
+      // Photos › Made "Start a project": a new doc with the result on it.
+      const handoff = initialDocId ? null : takeTelaHandoff();
+      if (handoff) { makeHandoff.current = handoff; setShowHome(false); openDoc(makeNewDoc(auth.currentUser?.uid || 'local')); return; }
       const requestedId = initialDocId || metas[0]?.id;
       if (initialDocId) setShowHome(false);
       if (requestedId) {
@@ -774,6 +778,21 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialDocId]);
+
+  // Plajah Make handoff (services/make/handoff.ts): placed once the new doc is open.
+  const makeHandoff = useRef<TelaHandoff | null>(null);
+  useEffect(() => {
+    const take = () => { const h = takeTelaHandoff(); if (!h) return; makeHandoff.current = h; void createCanvasRef.current(); };
+    window.addEventListener(TELA_HANDOFF_EVENT, take);
+    return () => window.removeEventListener(TELA_HANDOFF_EVENT, take);
+  }, []);
+  useEffect(() => {
+    const h = makeHandoff.current;
+    if (!h || !doc) return;
+    makeHandoff.current = null;
+    void outputToFile({ url: h.url, mime: h.mime }, `plajah-make-${Date.now()}`).then(f => insertAssetFiles([f])).catch(() => alert('Could not place the image on this page.'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc?.id]);
 
   useEffect(() => onBeforeSignOut(async () => {
     if (saveTimer.current && docRef.current) await saveTelaDoc(docRef.current);
@@ -2893,6 +2912,8 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     void refreshList();
   };
 
+  const createCanvasRef = useRef(createCanvas); createCanvasRef.current = createCanvas;
+
   const openCanvas = async (id: string) => {
     const cur = docRef.current;
     if (cur && cur.id !== id) await saveTelaDoc(cur);
@@ -4136,6 +4157,16 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     </React.Suspense>;
   }
 
+  // Plajah Make: say what you want; Aria plans it (free on this PC when it can, asks before using credits).
+  const makeRequest = () => ({
+    context: { source: 'tela' as const, label: `Tela · ${doc?.title || 'Untitled document'}`, placeTarget: 'the page' },
+    useLabel: 'Add to page',
+    onUse: async (outs: { url: string; mime: string }[]) => { const files = await Promise.all(outs.map((o, k) => outputToFile(o, `plajah-make-${Date.now()}-${k}`))); if (files.length) await insertAssetFiles(files); },
+  });
+  const openMakeForPage = () => openMake({ ...makeRequest(), surface: 'thread' });
+  const makeRequestRef = useRef(makeRequest); makeRequestRef.current = makeRequest;
+  useEffect(() => { registerMakeRoom({ ...makeRequestRef.current(), surface: 'bar', onUse: (o, m) => makeRequestRef.current().onUse(o) }); }, [doc?.id, doc?.title]);
+
   if (argillaOpen) {
     return <React.Suspense fallback={<div className="fixed inset-0 grid place-items-center bg-[#0b0a0f] text-white/60">Loading Plajah 3D…</div>}>
       <ArgillaStudio
@@ -4180,7 +4211,6 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     design: addVectorArtboard, image: addImageCanvas, comic: () => addComicPageFrame('action-4-grid'), chart: addChartFrame,
     screen: addScreenFrame, lyrics: addSongwritingPage, poetry: addPoetryPage,
   };
-  const openGenCloudForPage = () => openGenCloud({ source: 'tela', kinds: ['image', 'video', 'voice'], useLabel: 'Add to page', onUse: async outs => { const files = await Promise.all(outs.map((o, i) => outputToFile(o, `plajah-cloud-${Date.now()}-${i}`))); if (files.length) await insertAssetFiles(files); } });
   const exportActions: ExportActions = {
     pageLabel: activeFrame?.label || 'Page',
     hasDocumentPages: doc.frames.some(f => f.deviceIds.some(id => doc.devices[id]?.type === 'WRITER')),
@@ -4471,7 +4501,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
             <Wand2 size={12} className="text-[#D40055]" />
             <span>Generate</span>
           </button>
-          {generateOpen === 'header' && <GenerateMenu style={{ left: 0, top: 36 }} onClose={() => setGenerateOpen(null)} onLocal={() => { setLocalStudioOpen(true); setLocalStudioMinimized(false); }} onCloud={openGenCloudForPage} onCreations={() => setPaiGalleryOpen(true)} />}
+          {generateOpen === 'header' && <GenerateMenu style={{ left: 0, top: 36 }} onClose={() => setGenerateOpen(null)} onLocal={() => { setLocalStudioOpen(true); setLocalStudioMinimized(false); }} onMake={openMakeForPage} onCreations={() => setPaiGalleryOpen(true)} />}
         </div>}
 
         {(classwork || isEducator) && (
@@ -4543,7 +4573,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           <FileDown size={14} /> <span className={hdrLabel2}>Export</span>
         </button>
         {exportOpen && <ExportDialog actions={exportActions} initialScope={exportOpen} onClose={() => setExportOpen(null)} />}
-        {generateOpen === 'rail' && <div className="fixed z-[95]" style={{ left: 232, top: 140 }}><GenerateMenu style={{ left: 0, top: 0 }} onClose={() => setGenerateOpen(null)} onLocal={() => { setLocalStudioOpen(true); setLocalStudioMinimized(false); }} onCloud={openGenCloudForPage} onCreations={() => setPaiGalleryOpen(true)} /></div>}
+        {generateOpen === 'rail' && <div className="fixed z-[95]" style={{ left: 232, top: 140 }}><GenerateMenu style={{ left: 0, top: 0 }} onClose={() => setGenerateOpen(null)} onLocal={() => { setLocalStudioOpen(true); setLocalStudioMinimized(false); }} onMake={openMakeForPage} onCreations={() => setPaiGalleryOpen(true)} /></div>}
         {trashNotice && (
           <div role="status" data-testid="trash-notice" className="fixed left-1/2 -translate-x-1/2 bottom-6 z-[320] flex items-center gap-3 pl-4 pr-2 h-11 rounded-[12px] text-[.78rem] text-white"
             style={{ background: 'rgba(20,13,30,.97)', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 14px 40px rgba(0,0,0,.5)' }}>

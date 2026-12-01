@@ -757,6 +757,8 @@ import AchievementListView from './components/AchievementListView';
 import UploadManager from './components/UploadManager';
 import ReelloUploadDock, { openReelloUploader } from './components/reello/upload/ReelloUploadDock';
 import GenCloudDock from './components/genCloud/GenCloudDock';
+// Plajah Make (docs/plajah-make.md): one generation engine every room opens with openMake(). Lazy: off the main bundle.
+const AppMakeDock = retryLazy(() => import('./components/make/appMake'));
 import LessonLibraryOverlay from './components/library/LessonLibraryOverlay';
 import { PublishQueueProvider } from './contexts/PublishQueueContext';
 import PublishTray from './components/PublishTray';
@@ -9503,6 +9505,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       />
       <ReelloUploadDock />
       <GenCloudDock />
+      <Suspense fallback={null}><AppMakeDock /></Suspense>
       <LessonLibraryOverlay />
       <PublishTray />
       <ProjectTray

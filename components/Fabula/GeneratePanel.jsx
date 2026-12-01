@@ -19,7 +19,7 @@ import {
   listConnectors, listJobs, submitJob, pollJob, connectAccount, health,
   assetTypeForMime, compileHandoff, compileShotPrompt, refsForConnector, saveProviderKey, revokeProvider,
 } from "../../services/fabula/genAgent";
-import { openGenCloud } from "../../services/genCloud/open";
+import { openMake } from "../../services/make/open";
 import { canRetry, correctedSpec, MAX_ATTEMPTS } from "../../services/fabula/story/reviewTake";
 
 const WALLET_LABEL = {
@@ -219,16 +219,20 @@ export default function GeneratePanel({ projectId, bins = [], defaultBin, onClos
             <Sparkles size={15} /> GENERATE
             {context?.title && <span className="gp-ctx">{context.title}</span>}
           </div>
-          <button className="gp-hbtn gp-cloud" title="Generate on Plajah's own engines, paid with your Plajah credits"
-            onClick={() => openGenCloud({
-              source: "fabula", kinds: kind === "image" ? ["image", "video", "voice"] : ["video", "image", "voice"],
-              prompt, aspect: ["1:1", "16:9", "9:16", "4:3", "3:4"].includes(aspect) ? aspect : "16:9", useLabel: "Add to bin",
+          <button className="gp-hbtn gp-cloud" title="Say what you want. Aria plans it: free on this PC when it can, asks before using credits."
+            onClick={() => openMake({
+              context: {
+                source: "fabula", label: `Fabula · ${context?.title || "this project"}`,
+                aspect: ["1:1", "16:9", "9:16", "4:3", "3:4", "4:5"].includes(aspect) ? aspect : "16:9",
+                placeTarget: `the ${bin || defaultBin || "Made"} bin`,
+              },
+              surface: "thread", text: prompt?.trim() || undefined, useLabel: "Add to bin",
               onUse: (outs) => importResults?.(
-                outs.map((o, i) => ({ url: o.url, mime: o.mime, name: `plajah-cloud-${i + 1}`, type: assetTypeForMime(o.mime) })),
+                outs.map((o, i) => ({ url: o.url, mime: o.mime, name: `plajah-make-${i + 1}`, type: assetTypeForMime(o.mime) })),
                 bin || defaultBin, { spec },
               ),
             })}>
-            <Sparkles size={11} /> Plajah Cloud
+            <Sparkles size={11} /> Make with Aria
           </button>
           <button className="gp-x" onClick={onClose}><X size={16} /></button>
         </div>

@@ -11,10 +11,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { CornerDownLeft } from 'lucide-react';
+import { CornerDownLeft, Sparkles } from 'lucide-react';
+import { openMake } from '../../services/make/open';
 import AriaMark from './AriaMark';
 
-interface Suggestion { label: string; prompt: string; }
+interface Suggestion { label: string; prompt: string; /** Opens Plajah Make instead of Aria's panel. */ make?: boolean }
 
 const VIEW_LABEL: Record<string, string> = {
   MUSIC: 'Chora', VIDEOS: 'Reello', MOVIES_TV: 'Cinema', BOOKS: 'Lorea',
@@ -76,8 +77,12 @@ const AriaHalo: React.FC<Props> = ({ isOpen, onClose, currentView, onSubmit }) =
   }, [isOpen, onClose]);
 
   const submit = (prompt: string) => { const p = prompt.trim(); if (!p) return; onSubmit(p); onClose(); };
+  // Plajah Make: the same Aria, making images, video, music or voice with a plan before anything spends credits.
+  const make = (prompt: string) => { onClose(); openMake({ context: { source: 'aria', label: 'Aria' }, surface: 'thread', text: prompt.trim() || undefined }); };
 
-  const rows: Suggestion[] = q.trim() ? [{ label: `Ask Aria: “${q.trim()}”`, prompt: q.trim() }] : suggestions;
+  const rows: Suggestion[] = q.trim()
+    ? [{ label: `Ask Aria: “${q.trim()}”`, prompt: q.trim() }, { label: `Make it: “${q.trim()}”`, prompt: q.trim(), make: true }]
+    : [...suggestions, { label: 'Make something — images, video, music or a voice', prompt: '', make: true }];
 
   return createPortal(
     <AnimatePresence>
@@ -107,7 +112,7 @@ const AriaHalo: React.FC<Props> = ({ isOpen, onClose, currentView, onSubmit }) =
               <AriaMark size={30} thinking={!!q.trim()} />
               <input
                 ref={inputRef} value={q} onChange={e => setQ(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter') submit(q); }}
+                onKeyDown={e => { if (e.key === 'Enter') (e.shiftKey ? make(q) : submit(q)); }}
                 placeholder="Ask Aria anything…" aria-label="Ask Aria"
                 className="flex-1 bg-transparent text-[15px] text-white outline-none placeholder:text-white/35"
               />
@@ -124,13 +129,13 @@ const AriaHalo: React.FC<Props> = ({ isOpen, onClose, currentView, onSubmit }) =
 
             <div className="border-t border-white/[0.06]">
               <div className="text-[9px] font-black uppercase tracking-[0.2em] text-white/35 px-4 pt-3 pb-1.5">
-                {q.trim() ? 'Press ↵ to ask' : 'Aria suggests'}
+                {q.trim() ? 'Press ↵ to ask · Shift+↵ to make it' : 'Aria suggests'}
               </div>
               <div className="px-2 pb-2.5">
                 {rows.map((s, i) => (
-                  <button key={i} onClick={() => submit(s.prompt)}
+                  <button key={i} onClick={() => (s.make ? make(s.prompt) : submit(s.prompt))}
                     className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] transition-colors text-left group">
-                    <AriaMark size={22} petals={false} />
+                    {s.make ? <span className="w-[22px] h-[22px] grid place-items-center rounded-full text-white" style={{ background: 'linear-gradient(135deg,#8B5CF6,#E040FB)' }}><Sparkles size={12} /></span> : <AriaMark size={22} petals={false} />}
                     <span className="text-[13.5px] text-white/85 flex-1">{s.label}</span>
                     <CornerDownLeft size={13} className="text-white/25 group-hover:text-white/50" />
                   </button>

@@ -32,7 +32,7 @@ const whereOf = (r: MakeRun) => {
   return w.has('cloud') && w.has('local') ? 'this PC + cloud' : w.has('cloud') ? 'cloud' : 'this PC';
 };
 
-export default function MakeGallery({ onStartProject }: { onStartProject?: (target: ProjectTarget, o: MakeOutput, run: MakeRun) => void }) {
+export default function MakeGallery({ onStartProject, targets }: { onStartProject?: (target: ProjectTarget, o: MakeOutput, run: MakeRun) => void; targets?: ProjectTarget[] }) {
   const engine = useMakeEngine();
   const [runs, setRuns] = useState<MakeRun[]>([]);
   const [filter, setFilter] = useState<Filter>('all');
@@ -142,7 +142,7 @@ export default function MakeGallery({ onStartProject }: { onStartProject?: (targ
             <div className="h-px bg-white/[0.08]" />
             <div className="flex flex-col gap-2">
               <div className="text-xs text-[#A9A3B3] uppercase tracking-[0.08em]">Start a project from this</div>
-              {TARGETS.map((t, i) => (
+              {TARGETS.filter(t => !targets || targets.includes(t.id)).map((t, i) => (
                 <button key={t.id} type="button" onClick={() => onStartProject?.(t.id, selOut, selRun)}
                   className={`h-12 rounded-xl px-3.5 text-left text-sm ${i === 0 ? 'bg-[#8B5CF6]/[0.16] border border-[#8B5CF6]/40' : 'bg-white/[0.04] border border-white/[0.12]'} hover:bg-white/[0.08]`}>{t.label(selOut)}</button>
               ))}
