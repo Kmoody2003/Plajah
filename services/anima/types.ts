@@ -182,6 +182,7 @@ export interface AnimaEffect {
 export type AnimaRigId =
   | 'rello'
   | 'chora'
+  | 'tutto'
   | 'steamboat_willie'
   | 'felix_the_cat'
   | 'fleischer_flapper'

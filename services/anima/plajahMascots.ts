@@ -3,7 +3,7 @@
  *
  * Official Plajah Kith Mascot Kaijus — Fully Articulated Vector Rigs & Animation Cycles
  *
- * Implements the authentic Kith Style Bible and character sheets for Plajah's two canonical mascots:
+ * Implements the authentic Kith Style Bible and character sheets for Plajah's three canonical mascots:
  *
  * 1. 📷 REELLO (aka LUMI) — The Vision & Film Mascot
  *    - Domain: Reello / Film / Moving Image / Visual FX / Vision
@@ -22,6 +22,21 @@
  *      and black "LORIK" music book.
  *    - Expression: Cat-dome head, slanted black brow wedges, focused gaze, dark purple slit-pupil eyes.
  *    - Motion: "The Harmonic Strut" on 2s with music book bob and frill spring resonance.
+ *
+ * 3. 🎨 TUTTO — The Canvas & Creation Mascot
+ *    - Domain: Tutto / the creative canvas ("One canvas, every shape.") / Design / Writing / Making —
+ *      the artist who also runs the meeting: creative, warm and business-sharp.
+ *    - Species: Phoenix x dragon Kith Kaiju. Dragon-strut wings with phoenix-feather membranes, stegosaurus-like
+ *      rounded diamond back plates tipped with ember, and a phoenix flame plume at the tail tip.
+ *    - Palette: Crimson speckled body (#C8213A, #8E1430), deep magenta bandit eye patches (#A0145E),
+ *      white pale face mask (#FDFDFF), segmented magenta belly (#B3176A) with ember-gold flame "T" mark (#FFB23E),
+ *      dark magenta swept dragon horns (#5E0F3A), three-plume phoenix crest and frill fan (#C8213A -> #FFB23E),
+ *      ember-gold glow (#FF9F1C).
+ *    - Outfit & prop: Black mock-turtleneck (keynote-presenter style, ribbed collar, cropped over the belly) and a
+ *      slim drawing tablet with a glowing canvas screen, plus a stylus in the other paw.
+ *    - Expression: Cat-dome head, slanted black brow wedges, confident half-smile, ember-gold slit-pupil eyes.
+ *    - Motion: "The Keynote Glide" on 2s — a calm presenter stride with the tablet held up, wing flutter and
+ *      plate/frill spring follow-through.
  */
 
 import type { AnimaBone } from './types';
@@ -47,25 +62,27 @@ export function getChoraSvgImage(): any {
   return choraSvgImg;
 }
 
+export type PlajahMascotId = 'rello' | 'chora' | 'tutto';
+
 export interface PlajahMascotRig {
-  id: 'rello' | 'chora';
+  id: PlajahMascotId;
   name: string;
   alias: string;
   title: string;
   species: 'Kith Kaiju';
-  domain: 'Film & Vision' | 'Music & Sound';
+  domain: 'Film & Vision' | 'Music & Sound' | 'Canvas & Creation';
   primaryColor: string;
   accentColor: string;
   bellyColor: string;
   glowColor: string;
-  prop: 'camera' | 'book';
+  prop: 'camera' | 'book' | 'tablet';
   svgPath: string;
   svgViewBox: string;
   bones: AnimaBone[];
   drawRoutine: (ctx: CanvasRenderingContext2D, t: number, frame: number, scale?: number) => void;
 }
 
-export const PLAJAH_MASCOTS: Record<'rello' | 'chora', PlajahMascotRig> = {
+export const PLAJAH_MASCOTS: Record<PlajahMascotId, PlajahMascotRig> = {
   // ───────────────────────────────────────────────────────────────────────────
   // 1. REELLO (LUMI) — THE VISION & FILM KAIJU
   // ─────────────────────────────────────────────────────────────────────────
@@ -928,6 +945,542 @@ export const PLAJAH_MASCOTS: Record<'rello' | 'chora', PlajahMascotRig> = {
       ctx.fillStyle = '#C93590';
       ctx.beginPath();
       ctx.arc(36, -60, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.restore();
+    },
+  },
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 3. TUTTO — THE CANVAS & CREATION KAIJU (phoenix x dragon)
+  // ─────────────────────────────────────────────────────────────────────────
+  // Fully procedural: there is no canonical SVG yet, so this draws the whole rig
+  // with canvas paths and needs no asset. svgPath names where artwork would go.
+  tutto: {
+    id: 'tutto',
+    name: 'Tutto',
+    title: 'The Canvas & Creation Kaiju',
+    species: 'Kith Kaiju',
+    domain: 'Canvas & Creation',
+    primaryColor: '#C8213A',
+    accentColor: '#A0145E',
+    bellyColor: '#B3176A',
+    glowColor: '#FF9F1C',
+    prop: 'tablet',
+    svgPath: '/kith-party/characters/tutto.svg',
+    svgViewBox: '-40 -64 480 510',
+    bones: [
+      { id: 'tut_root', name: 'Root Pelvis', parentId: null, length: 0, baseAngle: 0, pivot: [0, 0, 0] },
+      { id: 'tut_body', name: 'Torso, Turtleneck & Belly', parentId: 'tut_root', length: 50, baseAngle: -90, pivot: [0, -30, 0] },
+      { id: 'tut_neck', name: 'Neck Pivot & Ribbed Collar', parentId: 'tut_body', length: 30, baseAngle: -90, pivot: [0, -112, 0] },
+      { id: 'tut_head', name: 'Cat-Dome Head', parentId: 'tut_neck', length: 45, baseAngle: 0, pivot: [0, -175, 0] },
+      { id: 'tut_frill', name: 'Phoenix Feather Frill Fan', parentId: 'tut_head', length: 50, baseAngle: 0, pivot: [0, -180, 0] },
+      { id: 'tut_horns', name: 'Dragon Horns & Phoenix Crest', parentId: 'tut_head', length: 35, baseAngle: -90, pivot: [0, -238, 0] },
+      { id: 'tut_plates', name: 'Stegosaur Back Plates', parentId: 'tut_body', length: 40, baseAngle: -90, pivot: [0, -118, 0] },
+      { id: 'tut_wing_l', name: 'Left Phoenix-Dragon Wing', parentId: 'tut_body', length: 70, baseAngle: -150, pivot: [-34, -112, 0] },
+      { id: 'tut_wing_r', name: 'Right Phoenix-Dragon Wing', parentId: 'tut_body', length: 70, baseAngle: -30, pivot: [34, -112, 0] },
+      { id: 'tut_arm_l', name: 'Left Arm & Stylus', parentId: 'tut_body', length: 48, baseAngle: 75, pivot: [-40, -103, 0] },
+      { id: 'tut_arm_r', name: 'Right Arm & Tablet', parentId: 'tut_body', length: 48, baseAngle: 75, pivot: [40, -103, 0] },
+      { id: 'tut_leg_l', name: 'Left Leg & Claws', parentId: 'tut_root', length: 35, baseAngle: 90, pivot: [-24, -32, 0] },
+      { id: 'tut_leg_r', name: 'Right Leg & Claws', parentId: 'tut_root', length: 35, baseAngle: 90, pivot: [24, -32, 0] },
+      { id: 'tut_tail', name: 'Dragon Tail & Flame Plume', parentId: 'tut_root', length: 65, baseAngle: 155, pivot: [-22, -22, 0] },
+    ],
+    drawRoutine: (ctx, t, frame, scale = 1.0) => {
+      ctx.save();
+      ctx.scale(scale, scale);
+
+      // Kith Character Space: Feet at (0, 0), Top of Crest at ~-280
+      // "The Keynote Glide": a calmer presenter stride than Reello/Chora.
+      const walk = t * Math.PI * 2 * 0.75;
+      const bob = Math.abs(Math.sin(walk)) * 5;
+      const lean = Math.sin(walk) * 1.5;
+      const legStride = Math.sin(walk) * 12;
+      const tailSway = Math.sin(walk - 0.5) * 14;
+      const wingFlap = Math.sin(walk * 2) * 9;           // flutter on 2s
+      const plateSpring = Math.sin(walk - 0.8) * 3;      // follow-through, lags the step
+      const blink = Math.sin(t * 2.9 + 2) > 0.93;
+      const glowPulse = 0.55 + 0.45 * Math.sin(t * Math.PI * 2);
+
+      const CRIMSON = '#C8213A', CRIMSON_DK = '#8E1430', CRIMSON_LT = '#E0414F';
+      const MAGENTA = '#A0145E', BELLY = '#B3176A', BELLY_RIDGE = '#7E0F4A';
+      const EMBER = '#FFB23E', EMBER_HOT = '#FF9F1C', EMBER_LT = '#FFD27A';
+      const HORN = '#5E0F3A', INK = '#0E0B12', KNIT = '#16141A', KNIT_LT = '#2A2630';
+
+      const speckle = (pts: number[][], r = 2.2) => {
+        ctx.fillStyle = 'rgba(70, 6, 22, 0.45)';
+        ctx.beginPath();
+        for (const [x, y] of pts) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2); }
+        ctx.fill();
+      };
+
+      ctx.translate(0, -bob);
+      ctx.rotate((lean * Math.PI) / 180);
+
+      // 1. Ground Drop Shadow
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.beginPath();
+      ctx.ellipse(0, 4 + bob * 0.4, 78, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 2. Phoenix-Dragon Wings (behind everything): dragon finger struts, feather membranes
+      const drawWing = (side: 1 | -1) => {
+        ctx.save();
+        ctx.translate(34 * side, -112);
+        ctx.scale(side * 0.82, 0.82);
+        ctx.rotate(((-12 - wingFlap) * Math.PI) / 180);
+        // feather membrane panels between struts
+        const struts = [[62, -58], [80, -18], [70, 22]];
+        for (let i = 0; i < struts.length; i++) {
+          const [ex, ey] = struts[i];
+          const [px, py] = i === 0 ? [20, -70] : struts[i - 1];
+          const g = ctx.createLinearGradient(0, 0, ex, ey);
+          g.addColorStop(0, CRIMSON_DK);
+          g.addColorStop(0.55, CRIMSON);
+          g.addColorStop(1, EMBER);
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(px, py);
+          ctx.quadraticCurveTo((px + ex) / 2 + 10, (py + ey) / 2 + 4, ex, ey);
+          ctx.closePath();
+          ctx.fill();
+          // feather tip scallop
+          ctx.fillStyle = EMBER_LT;
+          ctx.beginPath();
+          ctx.ellipse(ex, ey, 7, 4, Math.atan2(ey, ex), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // dragon bone struts
+        ctx.strokeStyle = HORN;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(0, 0); ctx.lineTo(20, -70);
+        for (const [ex, ey] of struts) { ctx.moveTo(4, -10); ctx.lineTo(ex, ey); }
+        ctx.stroke();
+        // wing claw thumb
+        ctx.fillStyle = '#F4F1F7';
+        ctx.beginPath();
+        ctx.moveTo(20, -70); ctx.lineTo(26, -80); ctx.lineTo(24, -68); ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+      drawWing(-1);
+      drawWing(1);
+
+      // 3. Dragon Tail with Phoenix Flame Plume (trailing behind left)
+      ctx.save();
+      ctx.translate(-22, -22);
+      ctx.rotate(((tailSway - 15) * Math.PI) / 180);
+      ctx.fillStyle = CRIMSON;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(-25, -2, -45, 12, -60, 26);
+      ctx.bezierCurveTo(-45, 20, -25, 12, 0, 8);
+      ctx.closePath();
+      ctx.fill();
+      // tail plates (mini stego plates)
+      ctx.fillStyle = MAGENTA;
+      ctx.beginPath();
+      ctx.moveTo(-22, 1); ctx.lineTo(-28, -9); ctx.lineTo(-34, 3); ctx.closePath();
+      ctx.moveTo(-40, 9); ctx.lineTo(-47, 0); ctx.lineTo(-50, 14); ctx.closePath();
+      ctx.fill();
+      // phoenix flame plume at the tip
+      for (const [a, len, col] of [[-30, 26, CRIMSON_LT], [0, 30, EMBER_HOT], [30, 24, EMBER]] as [number, number, string][]) {
+        ctx.save();
+        ctx.translate(-60, 26);
+        ctx.rotate(((200 + a + Math.sin(walk * 2 + a) * 6) * Math.PI) / 180);
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(0, -5);
+        ctx.quadraticCurveTo(len * 0.6, -9, len, 0);
+        ctx.quadraticCurveTo(len * 0.6, 9, 0, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+
+      // 4. Stegosaur Back Plates (rounded diamonds fanned behind the shoulders, ember-tipped)
+      ctx.save();
+      // Plates ride the shoulders on both sides of the head so they read in a front view.
+      ctx.translate(0, -100);
+      ctx.rotate((plateSpring * Math.PI) / 180);
+      const plates: [number, number, number][] = [[-102, 30, 0.85], [-76, 40, 1], [-52, 46, 1.05], [52, 46, 1.05], [76, 40, 1], [102, 30, 0.85]];
+      for (const [ang, h, k] of plates) {
+        ctx.save();
+        ctx.rotate((ang * Math.PI) / 180);
+        ctx.translate(0, -36);
+        const g = ctx.createLinearGradient(0, 0, 0, -h);
+        g.addColorStop(0, MAGENTA);
+        g.addColorStop(0.65, CRIMSON_LT);
+        g.addColorStop(1, EMBER);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(0, 6);
+        ctx.quadraticCurveTo(-15 * k, -h * 0.45, 0, -h);
+        ctx.quadraticCurveTo(15 * k, -h * 0.45, 0, 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = HORN;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(94, 15, 58, 0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(0, 2); ctx.lineTo(0, -h * 0.8);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+
+      // 5. Phoenix Feather Frill Fan (radiating crown behind head)
+      ctx.save();
+      ctx.translate(0, -175);
+      ctx.rotate(((Math.cos(walk * 1.5) * 2 + plateSpring * 0.5) * Math.PI) / 180);
+      for (const ang of [-114, -70, -26, 26, 70, 114]) {
+        ctx.save();
+        ctx.rotate((ang * Math.PI) / 180);
+        const isUpper = Math.abs(ang) < 80;
+        const grad = ctx.createLinearGradient(0, 10, 0, -82);
+        if (isUpper) {
+          grad.addColorStop(0, CRIMSON_DK);
+          grad.addColorStop(0.5, CRIMSON);
+          grad.addColorStop(1, EMBER);
+        } else {
+          grad.addColorStop(0, '#5A0A35');
+          grad.addColorStop(0.5, MAGENTA);
+          grad.addColorStop(1, '#D23A86');
+        }
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(-30, 10);
+        ctx.lineTo(-4, -78);
+        ctx.quadraticCurveTo(0, -86, 4, -78);
+        ctx.lineTo(30, 10);
+        ctx.closePath();
+        ctx.fill();
+        // feather barb facet
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.beginPath();
+        ctx.moveTo(4, -78); ctx.lineTo(30, 10); ctx.lineTo(2, 10); ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+
+      // 6. Chunky Pear-Shaped Body (crimson speckled)
+      ctx.save();
+      const bodyGrad = ctx.createLinearGradient(0, -120, 0, -20);
+      bodyGrad.addColorStop(0, CRIMSON_DK);
+      bodyGrad.addColorStop(0.6, CRIMSON);
+      bodyGrad.addColorStop(1, '#B01C33');
+      ctx.fillStyle = bodyGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, -68, 48, 54, 0, 0, Math.PI * 2);
+      ctx.fill();
+      speckle([[-36, -40], [-40, -58], [36, -44], [40, -60], [-30, -28], [30, -30]]);
+
+      // 7. Segmented Magenta Belly Plate with Ember Flame "T" mark (shows below the cropped turtleneck)
+      ctx.fillStyle = BELLY;
+      ctx.beginPath();
+      ctx.ellipse(0, -56, 28, 32, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = BELLY_RIDGE;
+      ctx.lineWidth = 2;
+      for (let y = -66; y <= -32; y += 8) {
+        const w = 20 - Math.abs(y + 52) * 0.35;
+        ctx.beginPath();
+        ctx.moveTo(-w, y);
+        ctx.quadraticCurveTo(0, y + 2, w, y);
+        ctx.stroke();
+      }
+      // flame "T" brushstroke
+      ctx.fillStyle = EMBER;
+      ctx.beginPath();
+      ctx.moveTo(-11, -62); ctx.quadraticCurveTo(0, -66, 11, -63); ctx.lineTo(10, -59);
+      ctx.quadraticCurveTo(0, -61, -10, -58); ctx.closePath();
+      ctx.moveTo(-2.5, -60); ctx.lineTo(2.5, -60); ctx.quadraticCurveTo(4, -48, 0, -38);
+      ctx.quadraticCurveTo(-4, -48, -2.5, -60); ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = EMBER_LT;
+      ctx.beginPath();
+      ctx.ellipse(0, -44, 1.6, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 8. Black Mock-Turtleneck (keynote-presenter style), cropped above the belly
+      const knit = ctx.createLinearGradient(0, -122, 0, -72);
+      knit.addColorStop(0, KNIT_LT);
+      knit.addColorStop(1, KNIT);
+      ctx.fillStyle = knit;
+      ctx.beginPath();
+      ctx.moveTo(-40, -98);
+      ctx.quadraticCurveTo(-48, -86, -46, -74);
+      ctx.quadraticCurveTo(0, -64, 46, -74);
+      ctx.quadraticCurveTo(48, -86, 40, -98);
+      ctx.quadraticCurveTo(26, -118, 0, -120);
+      ctx.quadraticCurveTo(-26, -118, -40, -98);
+      ctx.closePath();
+      ctx.fill();
+      // ribbed hem
+      ctx.strokeStyle = '#3A3542';
+      ctx.lineWidth = 1.2;
+      for (let x = -40; x <= 40; x += 6) {
+        ctx.beginPath();
+        ctx.moveTo(x, -76 + Math.abs(x) * 0.05);
+        ctx.lineTo(x, -71 + Math.abs(x) * 0.05);
+        ctx.stroke();
+      }
+      // ribbed mock collar
+      ctx.fillStyle = KNIT;
+      ctx.beginPath();
+      ctx.roundRect(-24, -128, 48, 14, 6);
+      ctx.fill();
+      ctx.strokeStyle = '#34303C';
+      for (let x = -20; x <= 20; x += 5) {
+        ctx.beginPath();
+        ctx.moveTo(x, -126); ctx.lineTo(x, -116);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // 9. Chubby Legs & Paws with White Claws
+      ctx.save();
+      for (const [x, stride] of [[-36, legStride], [12, -legStride]] as [number, number][]) {
+        ctx.fillStyle = '#B01C33';
+        ctx.beginPath();
+        ctx.roundRect(x + stride * 0.5, -34, 24, 34, 10);
+        ctx.fill();
+        ctx.fillStyle = '#F4F1F7';
+        ctx.beginPath();
+        for (const dx of [4, 12, 20]) { ctx.moveTo(x + dx + 4 + stride * 0.5, 0); ctx.arc(x + dx + stride * 0.5, 0, 4, 0, Math.PI * 2); }
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // 10. Cat-Dome Head, Face Mask, Eyes, Dragon Horns & Phoenix Crest
+      ctx.save();
+      ctx.translate(0, -175);
+      ctx.rotate((Math.sin(walk) * 1.5 * Math.PI) / 180);
+
+      // Swept-back dragon horns
+      ctx.fillStyle = HORN;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(44 * side, -30);
+        ctx.bezierCurveTo(60 * side, -52, 66 * side, -76, 58 * side, -98);
+        ctx.bezierCurveTo(46 * side, -80, 30 * side, -60, 16 * side, -40);
+        ctx.closePath();
+        ctx.fill();
+        // horn ridges
+        ctx.strokeStyle = 'rgba(255, 210, 122, 0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(40 * side, -46); ctx.lineTo(50 * side, -50);
+        ctx.moveTo(46 * side, -62); ctx.lineTo(56 * side, -66);
+        ctx.stroke();
+      }
+
+      // Three-plume phoenix crest (glows softly)
+      ctx.save();
+      ctx.shadowColor = EMBER_HOT;
+      ctx.shadowBlur = 10 * glowPulse;
+      for (const [a, len, col] of [[-18, 40, CRIMSON_LT], [0, 54, EMBER_HOT], [18, 40, CRIMSON_LT]] as [number, number, string][]) {
+        ctx.save();
+        ctx.translate(0, -52);
+        ctx.rotate(((a + Math.sin(walk * 2 + a) * 3) * Math.PI) / 180);
+        const g = ctx.createLinearGradient(0, 0, 0, -len);
+        g.addColorStop(0, MAGENTA);
+        g.addColorStop(0.5, col);
+        g.addColorStop(1, EMBER_LT);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(-7, 0);
+        ctx.quadraticCurveTo(-9, -len * 0.6, 0, -len);
+        ctx.quadraticCurveTo(9, -len * 0.6, 7, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+
+      // Head Hood (crimson dome)
+      const hoodGrad = ctx.createLinearGradient(0, -70, 0, 20);
+      hoodGrad.addColorStop(0, '#6E0F27');
+      hoodGrad.addColorStop(0.5, CRIMSON);
+      hoodGrad.addColorStop(1, CRIMSON_DK);
+      ctx.fillStyle = hoodGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, -10, 64, 56, 0, 0, Math.PI * 2);
+      ctx.fill();
+      speckle([[-40, -34], [40, -34], [-52, -14], [52, -14], [-20, -52], [20, -52]], 2.4);
+
+      // Forehead scales
+      ctx.fillStyle = '#6E0F27';
+      for (const [sx, sy] of [[-14, -42], [14, -42], [-28, -32], [28, -32]]) {
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, 4, 7, (sx > 0 ? 25 : -25) * Math.PI / 180, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // White Face Mask Opening
+      ctx.fillStyle = '#FDFDFF';
+      ctx.beginPath();
+      ctx.ellipse(0, 4, 54, 42, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Forehead V-point
+      ctx.fillStyle = '#6E0F27';
+      ctx.beginPath();
+      ctx.moveTo(-14, -28); ctx.lineTo(14, -28); ctx.lineTo(0, -10); ctx.closePath();
+      ctx.fill();
+
+      // Tutto's deep magenta bandit eye patches
+      ctx.fillStyle = MAGENTA;
+      ctx.beginPath();
+      ctx.ellipse(-26, 2, 22, 17, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(26, 2, 22, 17, 0.15, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Cheek blush (warm coral)
+      ctx.fillStyle = 'rgba(255, 140, 120, 0.65)';
+      ctx.beginPath();
+      ctx.ellipse(-38, 16, 9, 5, 0, 0, Math.PI * 2);
+      ctx.ellipse(38, 16, 9, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Slanted black brow wedges (a touch softer: confident, not grumpy)
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.moveTo(-44, -6); ctx.lineTo(-9, 2); ctx.lineTo(-11, 8); ctx.lineTo(-43, 0); ctx.closePath();
+      ctx.moveTo(44, -6); ctx.lineTo(9, 2); ctx.lineTo(11, 8); ctx.lineTo(43, 0); ctx.closePath();
+      ctx.fill();
+
+      // Ember-gold slit-pupil eyes
+      if (!blink) {
+        ctx.fillStyle = '#C7550F';
+        ctx.beginPath();
+        ctx.ellipse(-24, 5, 10, 13, -0.05, 0, Math.PI * 2);
+        ctx.ellipse(24, 5, 10, 13, 0.05, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = EMBER;
+        ctx.beginPath();
+        ctx.ellipse(-24, 6, 7, 9.5, 0, 0, Math.PI * 2);
+        ctx.ellipse(24, 6, 7, 9.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = INK;
+        ctx.beginPath();
+        ctx.ellipse(-24, 6, 2.6, 8.5, 0, 0, Math.PI * 2);
+        ctx.ellipse(24, 6, 2.6, 8.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(-26, 2, 2.5, 0, Math.PI * 2);
+        ctx.arc(22, 2, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(-34, 6); ctx.quadraticCurveTo(-24, 12, -14, 6);
+        ctx.moveTo(14, 6); ctx.quadraticCurveTo(24, 12, 34, 6);
+        ctx.stroke();
+      }
+
+      // Small triangle nose & confident half-smile
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.moveTo(-2.5, 14); ctx.lineTo(2.5, 14); ctx.lineTo(0, 17); ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-8, 23);
+      ctx.quadraticCurveTo(0, 30, 10, 21);
+      ctx.stroke();
+      ctx.restore();
+
+      // 11. Arms in turtleneck sleeves: stylus (left) and drawing tablet (right, held up)
+      ctx.save();
+      const present = Math.sin(walk) * 1.5;            // tablet sways gently with the stride
+      // Left sleeve + crimson paw + stylus
+      ctx.fillStyle = KNIT;
+      ctx.beginPath();
+      ctx.roundRect(-46, -104, 16, 40, 8);
+      ctx.fill();
+      ctx.fillStyle = CRIMSON;
+      ctx.beginPath();
+      ctx.arc(-38, -62, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.save();
+      ctx.translate(-36, -64);
+      ctx.rotate((-35 * Math.PI) / 180);
+      ctx.fillStyle = '#E9E6EE';
+      ctx.fillRect(-2, -26, 4, 28);
+      ctx.fillStyle = EMBER_HOT;
+      ctx.beginPath();
+      ctx.moveTo(-2, -26); ctx.lineTo(2, -26); ctx.lineTo(0, -32); ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = '#F4F1FA';
+      ctx.fillRect(-42, -56, 3, 4);
+      ctx.fillRect(-38, -56, 3, 4);
+      ctx.fillRect(-34, -56, 3, 4);
+
+      // Right sleeve raised, holding the tablet at chest height
+      ctx.fillStyle = KNIT;
+      ctx.beginPath();
+      ctx.roundRect(28, -104, 16, 34, 8);
+      ctx.fill();
+
+      ctx.save();
+      ctx.translate(30, -98);
+      ctx.rotate(((-8 + present) * Math.PI) / 180);
+      // tablet body
+      ctx.fillStyle = '#121016';
+      ctx.strokeStyle = '#3A3542';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(-24, -30, 46, 34, 5);
+      ctx.fill();
+      ctx.stroke();
+      // glowing canvas screen with a brushstroke being drawn
+      const scr = ctx.createLinearGradient(-20, -26, 18, 0);
+      scr.addColorStop(0, '#FFF6EC');
+      scr.addColorStop(1, '#FFE2C2');
+      ctx.fillStyle = scr;
+      ctx.beginPath();
+      ctx.roundRect(-20, -26, 38, 26, 3);
+      ctx.fill();
+      const progress = (Math.sin(t * Math.PI) * 0.5 + 0.5);
+      ctx.strokeStyle = CRIMSON;
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-14, -8);
+      ctx.bezierCurveTo(-8, -22, 0, -2, 6 * progress + 4 * (1 - progress), -18 * progress - 8 * (1 - progress));
+      ctx.stroke();
+      ctx.fillStyle = MAGENTA;
+      ctx.beginPath();
+      ctx.arc(10, -8, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      // screen glow
+      ctx.fillStyle = `rgba(255, 178, 62, ${0.12 + 0.12 * glowPulse})`;
+      ctx.beginPath();
+      ctx.roundRect(-26, -32, 50, 38, 7);
+      ctx.fill();
+      ctx.restore();
+
+      // Right crimson paw gripping the tablet edge
+      ctx.fillStyle = CRIMSON;
+      ctx.beginPath();
+      ctx.arc(36, -70, 7.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 

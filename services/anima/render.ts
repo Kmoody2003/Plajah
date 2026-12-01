@@ -23,7 +23,7 @@ type EffectSim =
   | { kind: 'hair'; hs: HairSystem }
   | { kind: 'smoke'; fluid: FluidSimulator; small: HTMLCanvasElement };
 
-const RIG_TIME_SCALE: Partial<Record<AnimaRigId, number>> = { rello: 0.75, chora: 0.85 };
+const RIG_TIME_SCALE: Partial<Record<AnimaRigId, number>> = { rello: 0.75, chora: 0.85, tutto: 0.8 };
 
 /** Per-stage state that isn't part of the document: loaded media, live sims, the FX brush. */
 export class AnimaRenderRuntime {
@@ -456,8 +456,9 @@ export function renderAnimaFrame(ctx: CanvasRenderingContext2D, project: AnimaPr
     ctx.globalAlpha = st.opacity;
 
     if (layer.type === 'character' && layer.rigId) {
-      const rig = layer.rigId === 'rello' || layer.rigId === 'chora' ? PLAJAH_MASCOTS[layer.rigId] : CLASSIC_CHARACTERS[layer.rigId]?.rig;
-      const k = layer.rigId === 'rello' || layer.rigId === 'chora' ? 1.3 : 1.1;
+      const isMascot = layer.rigId === 'rello' || layer.rigId === 'chora' || layer.rigId === 'tutto';
+      const rig = isMascot ? PLAJAH_MASCOTS[layer.rigId as keyof typeof PLAJAH_MASCOTS] : CLASSIC_CHARACTERS[layer.rigId]?.rig;
+      const k = isMascot ? 1.3 : 1.1;
       rig?.drawRoutine(ctx, t * (RIG_TIME_SCALE[layer.rigId] ?? 0.8), frame, k);
     } else if (layer.type === 'plate') {
       const plate = layer.plate;
