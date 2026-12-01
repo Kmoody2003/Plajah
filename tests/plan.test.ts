@@ -207,6 +207,7 @@ test('store: two stores on one device (Plan + Tela) never write back an old copy
   assert.ok(after.state.tasks.other00001);
   // reloadLocal alone brings an idle store up to date, unsent edits included
   const idle = new PlanStore('kenne', fakeApi(server, 'kenne', fail), { kv, flushDelayMs: 10_000 });
+  plan.reloadLocal();
   plan.updateTask('other00001', { title: 'Confirm the caterer' });
   assert.equal(idle.reloadLocal(), true);
   assert.equal(idle.state.tasks.other00001.title, 'Confirm the caterer');

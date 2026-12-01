@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Car kit lab · suspension, damage, cockpit</title>
+  <style>
+    html, body { margin:0; height:100%; background:#020202; overflow:hidden; font-family:Outfit,'Segoe UI',system-ui,sans-serif; color:#eef3fa; }
+    #view { position:fixed; inset:0; }
+    #view canvas { display:block; width:100%; height:100%; }
+    #panel { position:fixed; top:12px; left:12px; padding:12px; background:rgba(12,10,18,.78); backdrop-filter:blur(10px); border:1px solid rgba(255,255,255,.12); border-radius:12px; font-size:12px; width:280px; }
+    #panel b { background:linear-gradient(90deg,#8b5cf6,#e0249a); -webkit-background-clip:text; background-clip:text; color:transparent; letter-spacing:.04em; }
+    button { background:#16131f; color:#eef3fa; border:1px solid rgba(255,255,255,.14); border-radius:8px; padding:4px 9px; cursor:pointer; font:inherit; margin:2px; }
+    button.on { border-color:#e0249a; }
+    label { display:flex; align-items:center; gap:6px; margin:4px 0; }
+    label span { width:74px; color:#b8b2c8; }
+    input[type=range] { flex:1; accent-color:#c026d3; }
+    #stat { margin-top:6px; color:#b8b2c8; white-space:pre-wrap; }
+  </style>
+</head>
+<body>
+  <div id="view"></div>
+  <div id="panel">
+    <b>CAR KIT LAB</b> · Sovereign GT-R<br />
+    <div><button data-v="orbit" class="on">Orbit</button><button data-v="dash">Dash</button><button data-v="driver">Driver</button><button data-v="arch">Wheel arch</button></div>
+    <label><span>Heave</span><input id="heave" type="range" min="-0.15" max="0.16" step="0.005" value="0" /></label>
+    <label><span>Roll</span><input id="roll" type="range" min="-0.12" max="0.12" step="0.005" value="0" /></label>
+    <label><span>Steer</span><input id="steer" type="range" min="-0.5" max="0.5" step="0.01" value="0" /></label>
+    <label><span>RPM</span><input id="rpm" type="range" min="900" max="9000" step="50" value="2400" /></label>
+    <label><span>Speed mph</span><input id="mph" type="range" min="0" max="220" step="1" value="60" /></label>
+    <div><button id="wave">Bump wave</button><button id="hitF">Hit nose</button><button id="hitL">Hit left</button><button id="hitR">Hit right</button><button id="hitB">Hit tail</button><button id="repair">Repair</button></div>
+    <div><button id="body">Hide body</button></div>
+    <div id="stat"></div>
+  </div>
+  <script type="module" src="/src/kitLab.ts"></script>
+</body>
+</html>

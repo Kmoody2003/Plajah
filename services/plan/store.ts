@@ -101,6 +101,12 @@ export class PlanStore {
   get pendingCount() { return this.pending.size; }
 
   // ── local buffer ──
+  /** Newest version of each doc this store has held (kept after a doc is dropped, so an old local copy can't bring it back). */
+  private seen = new Map<string, number>();
+  private noteSeen() {
+    for (const t of Object.values(this.state.tasks)) this.seen.set(`task:${t.id}`, Math.max(this.seen.get(`task:${t.id}`) ?? 0, t.updatedAt ?? 0));
+    for (const p of Object.values(this.state.projects)) this.seen.set(`project:${p.id}`, Math.max(this.seen.get(`project:${p.id}`) ?? 0, p.updatedAt ?? 0));
+  }
   private loadLocal() {
     try {
       const raw = this.kv.getItem(this.key);
@@ -109,40 +115,46 @@ export class PlanStore {
       this.state = { tasks: j.tasks ?? {}, projects: j.projects ?? {} };
       if (Array.isArray(j.spaces) && j.spaces.length) this.spaces = j.spaces;
       for (const op of (j.pending ?? []) as PlanOp[]) this.pending.set(opKey(op), op);
+      this.noteSeen();
     } catch { /* corrupt cache: start clean, the server copy fills in */ }
   }
   /**
    * Take in what another store for this person saved on this device since (e.g. Plan was open while this one sat idle).
-   * Newer doc wins per task/project; their unsent edits are kept. Call before using a store that may have gone stale.
+   * Only versions newer than any this store has held come in — with their unsent edits — so edits this store already
+   * sent, or docs it dropped, never come back. Call before using a store that may have gone stale.
    */
   reloadLocal(): boolean {
     let raw: string | null = null;
     try { raw = this.kv.getItem(this.key); } catch { return false; }
     if (!raw) return false;
     let j: any; try { j = JSON.parse(raw); } catch { return false; }
+    this.noteSeen();
+    const bar = (kind: string, id: string) => this.seen.get(`${kind}:${id}`) ?? 0;
     let changed = false;
-    const merge = <T extends { id: string; updatedAt: number }>(mine: Record<string, T>, theirs: Record<string, T> | undefined) => {
+    const merge = <T extends { id: string; updatedAt: number }>(kind: string, mine: Record<string, T>, theirs: Record<string, T> | undefined) => {
       let out = mine;
       for (const [id, d] of Object.entries(theirs ?? {})) {
-        if (!d || (mine[id] && (mine[id].updatedAt ?? 0) >= (d.updatedAt ?? 0))) continue;
+        if (!d || (d.updatedAt ?? 0) <= bar(kind, id)) continue;
         if (out === mine) out = { ...mine };
         out[id] = d; changed = true;
       }
       return out;
     };
-    const tasks = merge(this.state.tasks, j.tasks), projects = merge(this.state.projects, j.projects);
+    const tasks = merge('task', this.state.tasks, j.tasks), projects = merge('project', this.state.projects, j.projects);
     for (const op of (j.pending ?? []) as PlanOp[]) {
-      const k = opKey(op), have = this.pending.get(k);
-      if (!have || (have.doc.updatedAt ?? 0) < (op.doc.updatedAt ?? 0)) { this.pending.set(k, op); changed = true; }
+      if (!this.api || (op.doc.updatedAt ?? 0) <= bar(op.kind, op.doc.id)) continue;
+      this.pending.set(opKey(op), op); changed = true;
     }
     if (!changed) return false;
     this.state = { tasks, projects };
+    this.noteSeen();
     this.emit();
     if (this.pending.size) this.scheduleFlush();
     return true;
   }
   private saveLocal() {
     this.reloadLocal();   // two stores can share this device's copy (Plan + Tela's quiet one): never overwrite newer docs
+    this.noteSeen();
     try { this.kv.setItem(this.key, JSON.stringify({ tasks: this.state.tasks, projects: this.state.projects, spaces: this.spaces, pending: [...this.pending.values()] })); }
     catch { /* quota or blocked: the server copy still has everything once flushed */ }
   }

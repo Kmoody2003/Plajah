@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/carKit.ts", "tests/carKit.test.ts"],
+  "exclude": [],
+  "compilerOptions": { "types": ["@webgpu/types", "node"] }
+}

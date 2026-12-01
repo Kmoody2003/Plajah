@@ -58,6 +58,7 @@ import { smoothClosedPath } from './circuitSmooth';
 import { PhotoMode } from './photo';
 import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { hasScanCar, loadScanCarById, loadScanOpponentCar, RACE_OPPONENT_SCAN_IDS, TRAFFIC_SCAN_IDS } from './scancar';
+import { createDebris, type CarKit, type Debris } from './carKit';
 import {
   Replay,
   REPLAY_FLAG_AIRBORNE,
@@ -110,6 +111,10 @@ import { RealtimeClient } from '../../../services/realtime/client';
 import { SpatialCuller, runWithConcurrency, populateTiledTerrain, populateTerrainLOD, detectInitialTier, detectWebGpuTierAsync, TIER_CONFIGS, tierConfigForProfile, type PerfTier } from './enginePerf';
 import { harborDetail } from './harborDetail';
 import { duneDetail } from './duneDetail';
+import { Venues, type VenueData, type VenueEvent } from './venues';
+import { DerbyGame } from './venues/derbyGame';
+import { TruckPull } from './venues/truckPull';
+import { makeWorldRig, worldVehicleSpec, VEHICLE_LABEL, type VehicleKind } from './worldVehicles';
 import { Vegetation } from './vegetation';
 import { buildIndustrialCircuit, buildJerseyBarrierRibbon, concreteBarrierMaterial, carveCourseFormation, carveIndustrialCutting, industrialProfile, type GradeFeature } from './industrialCircuit';
 import { quayCrane, shippingContainerMaterials } from './library/industrial';
@@ -2378,12 +2383,14 @@ function vegOk(x: number, z: number, extra = 0): boolean {
   if (simLayer && simLayer.near(x, z, 7 + extra)) return false;
   if (townWalks && townWalks.near(x, z, extra)) return false;
   if (parkingLots && parkingLots.near(x, z, 3 + extra)) return false;
+  if (venues && venues.near(x, z, 4 + extra)) return false;                            // no trees on a venue's site
   return true;
 }
 /** Tighter roadside clearance for low 3D grass, wildflowers & farm crops so lush verge grass hugs both shoulders right up to the asphalt without ever growing ON tarmac. */
 function grassOk(x: number, z: number): boolean {
   if (hAt(x, z) <= 1.55) return false;
   if (paintedRoad(x, z, 0.45, true)) return false;
+  if (venues && venues.surfaceAt(x, z)) return false;                                // nor grass on its track, floor or sand
   if (onCourse(x, z, 1.1, TARMAC_CIRCUITS)) return false;
   if (countryScenes && (countryScenes.pavedNear(x, z, 1.05) || countryScenes.dirtNear(x, z, 0.35))) return false;
   if (insideBuilding(x, z, 1.0)) return false;
@@ -2979,6 +2986,7 @@ async function buildCity(): Promise<void> {
   // the new Ironworks runs through the old yards: a building whose footprint (w x d, the world footprint) touches its course is left out (downtown and the
   // other circuits are not touched)
   cityItems = ((await res.json()) as { items: CityItem[] }).items.filter((it) => {
+    if (venues?.data.arena.replacesSlug && it.slug === venues.data.arena.replacesSlug) return false;   // Ironport Arena is now the enterable venue (venues/arena.ts)
     const cx = it.bx ?? it.x, cz = it.bz ?? it.z, c = Math.cos(it.rotY), sn = Math.sin(it.rotY);
     for (const [u, v] of [[0, 0], [-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5], [0, -0.5], [0, 0.5], [-0.5, 0], [0.5, 0]]) {
       const lx = u * it.w, lz = v * it.d;
@@ -5270,6 +5278,15 @@ function buildFurniture(): void {
     cliffPathPts = builtCliff.path;
     cliffTunnelNear = builtCliff.tunnelPath.length ? makeCorridor(builtCliff.tunnelPath) : null;
   }
+  if (venues) {
+    // the venues: their surfaces ride like roads, their circuits (now with heights) replace the stubs
+    const vb = venues.build((x, z) => meshH(x, z));
+    furnitureGroup.add(vb.group);
+    driveSurfaces.push(...vb.surfaces);
+    surfGrid = null;
+    for (const [id, c] of Object.entries(vb.circuits)) { meta.circuits[id] = c as typeof meta.circuits[string]; CLOSED_CIRCUITS.add(id); RUN_NAMES[id] = c.name; }
+    venueEventsReady();
+  }
 
   // countryside set pieces for the reference shots: creek, covered bridge, paved and dirt lanes, barn
   {
@@ -5844,6 +5861,7 @@ function onCourse(x: number, z: number, extra = 0, only?: string[]): boolean {
       return { id, near: makeCorridor(pts), r: COURSE_R[id] ?? 6.5 };
     });
   }
+  if (!only && venues?.near(x, z, extra)) return true;                               // a venue's whole site (stands, infield, paddock, dune field), not just its line
   return courseTests.some((t) => (!only || only.includes(t.id)) && t.near(x, z, t.r + extra));
 }
 /** the yard and site-plan items that would stand on a course, left out; long fence runs are cut where they cross one */
@@ -5887,7 +5905,9 @@ let countryScenes: CountryScenes | null = null;                                 
 let rallyNear: ((x: number, z: number, r: number) => boolean) | null = null;         // the rally stage's gravel road
 let scenicPavedNear: ((x: number, z: number, r: number) => boolean) | null = null;   // paved scenic highways (Escarpment Circuit, Superior Range)
 let scenicGravelNear: ((x: number, z: number, r: number) => boolean) | null = null;  // gravel scenic passes
+let venues: Venues | null = null;                                                      // the speedway, derby bowls, Ironport Arena and motocross courses (region/venues.json)
 function surfaceAtXZ(x: number, z: number): SurfaceType {
+  { const vs = venues?.surfaceAt(x, z); if (vs) return vs; }                         // the venues set their own (oval asphalt, mud, dirt, sand)
   // roads and pavement from the baked street mask, the coastal highway and the city circuit corridor, beach sand near the water, grass elsewhere
   if (roadMask) {
     const u = (x - maskVec.x) / maskVec.z, v = (z - maskVec.y) / maskVec.w;
@@ -6024,6 +6044,7 @@ function activeCarId(): string {
 
 function makeCar(carId?: string): THREE.Group {
   const id = carId ?? activeCarId();
+  if (id.startsWith('world:')) return makeWorldCar(id);
   const qOverride = new URLSearchParams(location.search).get('car');
   const holder = new THREE.Group();
   holder.name = 'player-car';
@@ -6075,6 +6096,13 @@ function makeCar(carId?: string): THREE.Group {
   });
   return holder;
 }
+    // moving-parts kit (carKit.ts): dials scaled to this car's engine; window.apexKit for testing in the console
+    const kit = r.group.userData.kit as CarKit | undefined;
+    if (kit) {
+      holder.userData.kit = kit;
+      kit.cockpit?.configure({ redlineRpm: SOV_SPEC.engine.redlineRpm, maxRpm: Math.ceil((SOV_SPEC.engine.redlineRpm + 800) / 1000) * 1000 });
+      (window as unknown as { apexKit?: CarKit }).apexKit = kit;
+    }
 
 // building collision: spatial hash of footprints
 const CELL = 60;
@@ -6325,6 +6353,181 @@ function teardownRun(): void {
   competition = null; trafficMgr = null; challengeMgr = null;
   aiGroup.clear(); trafficGroup.clear();
   aiMeshes = []; trafficMeshes = [];
+  endVenueRun();
+}
+
+// ---------- motorsport venues: their events, the world vehicle types, the derby and truck-pull minigames ----------
+// free roam drives the vehicle type picked on the map (or with V at a standstill); venue events bring their own (motorbikes to motocross and supercross,
+// the monster truck to the pull, a garage car to the oval and the derby)
+let freeVehicle: VehicleKind = ((): VehicleKind => { try { const v = localStorage.getItem('apex.vehicle'); return v === 'moto' || v === 'monster' ? v : 'car'; } catch { return 'car'; } })();
+let driveVehicle: VehicleKind = 'car';
+let nextVehicle: VehicleKind | null = null;                                          // set by a venue event for the drive it starts
+let pendingVenue: { ev: VenueEvent; derby?: DerbyGame } | null = null;
+interface VenueRun { ev: VenueEvent; derby?: DerbyGame; meshes: THREE.Group[]; pull?: TruckPull; done: boolean; doneAt: number }
+let venueRun: VenueRun | null = null;
+const venueHud = document.createElement('div');
+venueHud.style.cssText = 'position:fixed;left:50%;top:18px;transform:translateX(-50%);display:none;padding:10px 20px;border-radius:999px;background:rgba(20,0,28,.72);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.14);color:#fff;font:600 13px Outfit,sans-serif;letter-spacing:.08em;pointer-events:none;z-index:30;white-space:nowrap';
+document.body.appendChild(venueHud);
+let vehicleCardSub: HTMLElement | null = null;
+function setFreeVehicle(v: VehicleKind): void {
+  freeVehicle = v;
+  try { localStorage.setItem('apex.vehicle', v); } catch { /* storage blocked */ }
+  if (vehicleCardSub) vehicleCardSub.textContent = `Free roam in: ${VEHICLE_LABEL[v]} · click to change · V while stopped`;
+}
+/** the venue event cards on the map screen (after the venues are built) */
+function venueEventsReady(): void {
+  if (!venues) return;
+  vehicleCardSub = addMenuCard('VEHICLE TYPE', 'Car · Motorbike · Monster truck', '', '#b18cff', () => { const order: VehicleKind[] = ['car', 'moto', 'monster']; setFreeVehicle(order[(order.indexOf(freeVehicle) + 1) % 3]); });
+  setFreeVehicle(freeVehicle);
+  for (const ev of venues.events()) addMenuCard(ev.tag, ev.name, ev.sub, ev.color, () => openVenueBrief(ev));
+}
+function openVenueBrief(ev: VenueEvent): void {
+  preset('overview', true);
+  const c = ev.circuit ? meta.circuits[ev.circuit] : null;
+  const at = c ? centroid(c) : new THREE.Vector3(ev.at.x, 0, ev.at.z);
+  const hh = c ? (ev.vehicle === 'moto' && ev.kind === 'race' && !ev.circuit?.endsWith('_sx') ? 1600 : ev.circuit?.endsWith('_sx') ? 700 : 2600) : 700;
+  look(new THREE.Vector3(at.x - hh * 0.3, hh, at.z + hh * 0.62), at);
+  briefEl.style.borderColor = ev.color + '88';
+  briefEl.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:${ev.color};box-shadow:0 0 10px ${ev.color}"></span><span style="font:600 10px Outfit,sans-serif;letter-spacing:.28em;color:${ev.color}">${ev.tag}</span></div>
+    <div style="font:800 26px Outfit,sans-serif;margin:4px 0 12px">${esc(ev.name)}</div>
+    ${ev.lines.map((l) => `<div style="font:400 13px Inter,sans-serif;color:rgba(255,255,255,.78);margin:4px 0">${esc(l)}</div>`).join('')}
+    <div style="font:600 12px Inter,sans-serif;color:${ev.color};margin:10px 0 0">Vehicle: ${VEHICLE_LABEL[ev.vehicle]}</div>
+    <div style="font:400 12px Inter,sans-serif;color:rgba(208,188,255,.8);margin:10px 0 18px">${esc(ev.blurb)}</div>
+    <div style="display:flex;gap:10px"><button id="briefGo" style="height:50px;padding:0 32px;background:#FF8C00;color:#14001c;border:0;border-radius:999px;font:800 14px Outfit,sans-serif;letter-spacing:.2em;cursor:pointer;box-shadow:0 0 24px rgba(255,140,0,.45)">START</button>
+    <button id="briefBack" style="height:50px;padding:0 24px;background:rgba(255,255,255,.06);color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:999px;font:600 12px Outfit,sans-serif;letter-spacing:.18em;cursor:pointer">BACK</button></div>`;
+  briefEl.style.display = 'block';
+  (document.getElementById('briefGo') as HTMLElement).onclick = () => { hideBrief(); startVenueEvent(ev); };
+  (document.getElementById('briefBack') as HTMLElement).onclick = () => preset('overview');
+}
+function startVenueEvent(ev: VenueEvent): void {
+  if (!venues) return;
+  nextVehicle = ev.vehicle;
+  if (ev.kind === 'race' && ev.circuit) { startDrive(ev.circuit); return; }
+  if (ev.kind === 'derby') {
+    const D = venues.bowl(ev.venue); if (!D) return;
+    const g = new DerbyGame({ cx: D.spec.x, cz: D.spec.z, rot: D.spec.rot, hw: D.hw, hd: D.hd, r: D.r }, 7, (Date.now() % 100000) + 1);
+    const me = g.player;
+    freeSpawn = { p: [me.x, me.z], q: [me.x + Math.sin(me.yaw) * 5, me.z + Math.cos(me.yaw) * 5] };
+    pendingVenue = { ev, derby: g };
+  } else {
+    const s = venues.pullStart(); if (!s) return;
+    freeSpawn = { p: [s.x, s.z], q: [s.x + s.dir.x * 5, s.z + s.dir.z * 5] };
+    pendingVenue = { ev };
+  }
+  startDrive('free');
+}
+/** a world vehicle (motorbike, monster truck) as the player's car */
+function makeWorldCar(id: string): THREE.Group {
+  const kind = id.slice(6) as Exclude<VehicleKind, 'car'>;
+  const holder = new THREE.Group(); holder.name = 'player-car';
+  const rig = makeWorldRig(kind, kind === 'moto' ? 0xff6a00 : 0x2a8f3a);
+  holder.add(rig.group);
+  holder.userData.carId = id; holder.userData.scanReady = true; holder.userData.update = rig.update;
+  return holder;
+}
+/** V at a standstill in free roam: the next vehicle type, swapped in where the car stands */
+function cycleVehicle(): void {
+  if (!driving || driving.circuitId !== 'free' || venueRun || pursuitMode || delivery || driving.ps.speedMps > 3) return;
+  const order: VehicleKind[] = ['car', 'moto', 'monster'];
+  setFreeVehicle(order[(order.indexOf(driveVehicle) + 1) % 3]);
+  driveVehicle = freeVehicle;
+  applyActiveCar();
+  if (driveVehicle !== 'car') SOV_SPEC = worldVehicleSpec(driveVehicle);
+  scene.remove(driving.car);
+  const car = makeCar(driveVehicle !== 'car' ? 'world:' + driveVehicle : activeCarId());
+  scene.add(car); driving.car = car;
+  const ps = driving.ps; driving.ps = createCarState(ps.pos.x, ps.pos.y + 0.3, ps.pos.z, ps.yaw);
+  showBanner(VEHICLE_LABEL[driveVehicle].toUpperCase(), '', 1400);
+}
+function startVenueRun(): void {
+  const pv = pendingVenue; pendingVenue = null;
+  if (!pv || !venues || !driving) return;
+  venueRun = { ev: pv.ev, meshes: [], done: false, doneAt: 0 };
+  if (pv.derby) {
+    venueRun.derby = pv.derby;
+    venues.derbyAt = pv.ev.venue;
+    pv.derby.cars.slice(1).forEach((c, k) => {
+      const m = makeTrafficOrAiCarMesh(c.paint, k % 3 === 0 ? 'exotic-wedge' : 'sport-coupe');
+      m.position.set(c.x, groundH(c.x, c.z), c.z); m.rotation.y = c.yaw;
+      aiGroup.add(m); venueRun!.meshes.push(m);
+    });
+  } else if (pv.ev.kind === 'pull') {
+    venueRun.pull = new TruckPull(100);
+  }
+  venueHud.style.display = 'block';
+}
+function endVenueRun(): void {
+  if (venues) venues.derbyAt = null;
+  if (venues?.sled && venues.arena) { const p = venues.arena.pull; venues.sled.position.set(p.start.x, venues.arena.level + 0.05, p.start.z); venues.sled.rotation.y = p.yaw; const w = venues.sled.getObjectByName('weight'); if (w) w.position.z = -3; }
+  venueRun = null;
+  venueHud.style.display = 'none';
+}
+const VEN_P = new THREE.Vector3(), VEN_V = new THREE.Vector3();
+/** the derby's AI and damage, the pull's sled: called each frame after the car physics */
+function stepVenueRun(dt: number, ps: DriveState['ps'], throttle: number, locked: boolean): void {
+  const R = venueRun; if (!R || !driving) return;
+  const bar = (k: number): string => `<span style="display:inline-block;width:90px;height:7px;border-radius:9px;background:rgba(255,255,255,.15);vertical-align:middle;overflow:hidden"><i style="display:block;height:100%;width:${Math.round(Math.max(0, Math.min(1, k)) * 100)}%;background:${k > 0.5 ? '#2ecc71' : k > 0.25 ? '#f2c200' : '#ff3b30'}"></i></span>`;
+  if (R.derby) {
+    const g = R.derby;
+    if (!locked && !g.over) {
+      g.step(dt, { x: ps.pos.x, z: ps.pos.z, yaw: ps.yaw, v: ps.forwardSpeed });
+      g.cars.forEach((c, j) => {
+        if (c.player) return;
+        VEN_P.set(c.x, ps.pos.y, c.z); VEN_V.set(Math.sin(c.yaw) * c.v, 0, Math.cos(c.yaw) * c.v);
+        const px = ps.pos.x, pz = ps.pos.z;
+        const rel = carHit(ps, VEN_P, c.yaw, VEN_V, c.alive ? 1.1 : 3);
+        if (rel > 0.8) { const dx = c.x - px, dz = c.z - pz, L = Math.hypot(dx, dz) || 1; g.playerHit(j, rel, (c.x + px) / 2, (c.z + pz) / 2, dx / L, dz / L); s2hit(rel); }
+      });
+    }
+    g.cars.forEach((c, j) => {
+      if (c.player) return;
+      const m = R.meshes[j - 1]; if (!m) return;
+      m.position.set(c.x, groundH(c.x, c.z) + 0.02, c.z); m.rotation.y = c.yaw;
+      if (!c.alive && !m.userData.wrecked) { m.userData.wrecked = true; m.rotation.z = 0.06; m.traverse((o) => { const mm = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (mm?.color) { const k = mm.clone(); k.color.multiplyScalar(0.35); (o as THREE.Mesh).material = k; } }); }
+      (m.userData.update as ((sp: number, st: number, dt: number) => void) | undefined)?.(c.v, 0, dt);
+    });
+    const left = g.alive, me = g.player;
+    venueHud.innerHTML = `DEMOLITION DERBY &nbsp;·&nbsp; RUNNING ${left}/${g.cars.length} &nbsp;·&nbsp; YOUR CAR ${bar(me.hp / 100)} ${Math.round(me.hp)}% &nbsp;·&nbsp; KOs ${me.kills} &nbsp;·&nbsp; ${Math.max(0, Math.ceil(g.limit - g.time))} s`;
+    if (g.over && !R.done && g.result) {
+      R.done = true; R.doneAt = performance.now();
+      const r = g.result, credits = (r.placement === 1 ? 12000 : r.placement === 2 ? 7000 : r.placement === 3 ? 4000 : 1500) + r.kills * 1000;
+      garage.grant(credits, 200 + r.kills * 60);
+      showBanner(r.won ? `LAST CAR RUNNING! +${credits.toLocaleString()} cr` : `${r.placement}${r.placement === 2 ? 'ND' : r.placement === 3 ? 'RD' : 'TH'} OF ${g.cars.length} · ${r.kills} KOs · +${credits.toLocaleString()} cr`, r.won ? 'gold' : r.placement <= 3 ? 'ok' : 'bad', 5200);
+      if (venues) venues.derbyAt = null;                                              // the gate opens: drive out when you like
+    }
+  } else if (R.pull) {
+    const p = R.pull, A = venues?.arena, sled = venues?.sled;
+    if (!locked) {
+      const decel = p.step(dt, ps.forwardSpeed, throttle);
+      if (decel > 0 && ps.forwardSpeed > 0) { const dv = Math.min(ps.forwardSpeed, decel * dt); ps.vel.x -= Math.sin(ps.yaw) * dv; ps.vel.z -= Math.cos(ps.yaw) * dv; }
+    }
+    if (sled && A && p.state !== 'done') {
+      const back = 7.5;
+      sled.position.set(ps.pos.x - Math.sin(ps.yaw) * back, A.level + 0.05, ps.pos.z - Math.cos(ps.yaw) * back); sled.rotation.y = ps.yaw;
+      const w = sled.getObjectByName('weight'); if (w) w.position.z = -3 + 6 * p.weightAt;
+    }
+    venueHud.innerHTML = `TRUCK PULL &nbsp;·&nbsp; ${p.distance.toFixed(1)} m / ${p.length} &nbsp;·&nbsp; SLED DRAG ${bar(Math.min(1, p.dragDecel() / 12))}${p.state === 'hitched' ? ' &nbsp;·&nbsp; EASE ON THE THROTTLE' : ''}`;
+    if (p.state === 'done' && !R.done && p.result) {
+      R.done = true; R.doneAt = performance.now();
+      const r = p.result, credits = (r.medal === 'gold' ? 9000 : r.medal === 'silver' ? 5000 : r.medal === 'bronze' ? 2500 : 800) + (r.full ? 5000 : 0);
+      garage.grant(credits, 150);
+      showBanner(r.full ? `FULL PULL! 100 m · +${credits.toLocaleString()} cr` : `${r.distance.toFixed(2)} m${r.medal ? ' · ' + r.medal.toUpperCase() : ''} · +${credits.toLocaleString()} cr`, r.full || r.medal === 'gold' ? 'gold' : r.medal ? 'ok' : 'bad', 5200);
+    }
+  }
+  if (R.done && performance.now() - R.doneAt > 7000) venueHud.style.display = 'none';
+}
+function s2hit(rel: number): void { if (driving) driving.hit = Math.max(driving.hit, Math.min(0.6, rel / 20)); driveInput.rumble(Math.min(1, rel / 12), Math.min(1, rel / 16), 160); }
+/** the venues' walls (the speedway's outer wall, the bowls' barriers, the arena) against the car's four corners */
+function venueWallHit(s: DriveState): boolean {
+  if (!venues) return false;
+  const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
+  let worst = 0, ux = 0, uz = 0;
+  for (const [lx, lz] of [[CAR_HW, CAR_HL], [-CAR_HW, CAR_HL], [CAR_HW, -CAR_HL], [-CAR_HW, -CAR_HL]]) {
+    const r = venues.wallHit(s.pos.x + cy * lx + sy * lz, s.ps.pos.y, s.pos.z - sy * lx + cy * lz);
+    if (r.d > worst) { worst = r.d; ux = r.ux; uz = r.uz; }
+  }
+  if (worst > 0) { wallPush(s, ux, uz, Math.min(worst, 1.5)); return true; }
+  return false;
 }
 function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole?: PursuitRoleChoice): void {
   teardownRun();
@@ -6342,6 +6545,7 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
     return;
   }
   if (courier) { delivery = new DeliveryGame(courier, deliverySpots(), scene, groundH, () => preset('overview')); return; }
+  if (id === 'free' && pendingVenue) { startVenueRun(); return; }                   // a derby or a truck pull: no traffic, no challenges
   if (id === 'free') {
     const hwPts = meta.coastal_highway.xz.map((p) => new THREE.Vector3(p[0], hAt(p[0], p[1]) * exag, p[1]));
     const subPts = streetRuns.slice(0, 12).flatMap((r) => r.p.map((p) => new THREE.Vector3(p[0], hAt(p[0], p[1]) * exag, p[1])));
@@ -6385,9 +6589,16 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
   competition.createGrid(vecPts, [CARS.kestrel, CARS.aurelia], groundH, { totalLaps: isClosed ? 3 : 1, includePlayer: true, totalCars: leanAiGrid ? 6 : 12 });
   const aiVariants: RivalCarVariant[] = ['gt-track', 'exotic-wedge', 'gt-track', 'sport-coupe'];
   let aiVarIdx = 0;
+  const bikeField = meta.circuits[id]?.kind === 'motocross' || meta.circuits[id]?.kind === 'supercross';   // the venues' motocross and supercross: a field of riders
   for (const r of competition.racers) {
     if (r.isPlayer) continue;
     const idx = aiVarIdx++;
+    if (bikeField) {
+      const rig = makeWorldRig('moto', new THREE.Color(r.paintHex).getHex()), m = new THREE.Group();
+      m.add(rig.group); m.userData.update = rig.update; m.position.copy(r.state.pos); m.rotation.y = r.state.yaw;
+      aiGroup.add(m); aiMeshes.push(m);
+      continue;
+    }
     const oppCarId = RACE_OPPONENT_SCAN_IDS[idx % RACE_OPPONENT_SCAN_IDS.length];
     const m = makeTrafficOrAiCarMesh(r.paintHex, aiVariants[idx % aiVariants.length]);
     m.position.copy(r.state.pos);
@@ -6652,7 +6863,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   else if (id === 'great_lakes_cliff_raceway' && cliffDesign) { const d = cliffDesign.pts; p = [d[2].x, d[2].z]; q = [d[6].x, d[6].z]; }     // the engineered line, not the raw survey points (up to 14 m off it)
   else { p = city && cn > 8 ? [cp[cn - 8].x, cp[cn - 8].z] : c!.xz[0]; q = city && cn > 8 ? [cp[cn - 7].x, cp[cn - 7].z] : c!.xz[4]; }
   const yaw = Math.atan2(q[0] - p[0], q[1] - p[1]);
-  const wantCarId = resolvedPursuitRole === 'cop' ? 'vernon_police' : activeCarId();
+  const wantCarId = resolvedPursuitRole === 'cop' ? 'vernon_police' : driveVehicle !== 'car' ? 'world:' + driveVehicle : activeCarId();
   let car: THREE.Group;
   if (driving?.car && driving.car.userData.carId === wantCarId) {
     car = driving.car;
@@ -6706,6 +6917,10 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
     readyStartedAt: performance.now(),
     gridCompiled: false,
     camDist: 5.8, camH: 1.6, camView: 0, circuitId: id,
+  driveVehicle = resolvedPursuitRole || courier ? 'car' : nextVehicle ?? (id === 'free' ? freeVehicle : 'car');
+  nextVehicle = null;
+  if (id !== 'free') pendingVenue = null;
+  if (resolvedPursuitRole !== 'cop' && driveVehicle !== 'car') SOV_SPEC = worldVehicleSpec(driveVehicle);
     pos: new THREE.Vector3(p[0], y, p[1]), yaw, sp: 0, lat: 0, steer: 0, car,
     startPos: new THREE.Vector3(p[0], y, p[1]), startYaw: yaw,
     camPos: new THREE.Vector3(p[0] - Math.sin(yaw) * 5.8, y + 1.6, p[1] - Math.cos(yaw) * 5.8),
@@ -6913,7 +7128,9 @@ function stepDrive(dt: number): void {
     waterDrag += contact.drag / 4; splitDrag += contact.drag * Math.sign(ox) / 4;
   });
   hydro += (hydroTarget - hydro) * (1 - Math.exp(-dt * (hydroTarget > hydro ? 6 : 3.5)));
-  const grip = SOV_SPEC.corneringGrip * Math.min(contactGrip, (1 - 0.24 * (SOV_SPEC.wetSensitivity ?? 1) * roadWater.wetness) * (1 - 0.82 * hydro));
+  // the speedway's banking holds the car into the turn: more grip the steeper it is (a 24 degree turn about 1.5 times the flat)
+  const vBank = venues ? venues.bankAt(ps.pos.x, ps.pos.z) : 0;
+  const grip = SOV_SPEC.corneringGrip * Math.min(contactGrip, (1 - 0.24 * (SOV_SPEC.wetSensitivity ?? 1) * roadWater.wetness) * (1 - 0.82 * hydro)) * (1 + 1.2 * Math.sin(vBank));
   if (!wxGripSpec || Math.abs(wxGripSpec.corneringGrip - grip) > 0.001 || wxGripSpec.suspension !== SOV_SPEC.suspension) wxGripSpec = { ...SOV_SPEC, corneringGrip: grip };
   if (hydro > 0.3) driveInput.rumble(0, Math.min(0.4, hydro * 0.4), 60);
   {
@@ -6941,7 +7158,7 @@ function stepDrive(dt: number): void {
     const gMag = Math.hypot(gx, gz);
     const onAsph = surfaceAtXZ(ps.pos.x, ps.pos.z) === 'asphalt';
     const bankThresh = onAsph ? 0.36 : 0.32;
-    if (gMag > bankThresh) {
+    if (gMag > bankThresh && vBank === 0) {                                        // never on the speedway's banking: it is built to be driven
       const ux = gx / gMag, uz = gz / gMag;
       const upDot = ps.vel.x * ux + ps.vel.z * uz;
       if (upDot > 0) {
@@ -7090,7 +7307,35 @@ function stepDrive(dt: number): void {
   }
   // Sync rooftop police lightbar strobe cleanly with player Siren ON/OFF state (both Cop Pursuit & Free Roam Police Interceptor)
   {
+  stepVenueRun(dt, ps, input.throttle, locked);                                  // the derby's cars, the pull's sled
     const pLights = s.car.userData.sirenLights as THREE.Mesh[] | undefined;
+// damage kit: a contact dents the side of the car that struck (opposite the velocity change), harder hits throw debris.
+// A fresh contact counts the closing speed; staying on the wall (a scrape) only counts the speed it actually loses.
+let kitDebris: Debris | null = null;
+let kitLastBump = -9;
+function kitStep(dt: number, s: DriveState, bumped: boolean, v0x: number, v0z: number): void {
+  if (kitDebris) kitDebris.update(dt, groundH);
+  const kit = s.car.userData.kit as CarKit | undefined;
+  if (!kit || !bumped) return;
+  const now = performance.now() / 1000;
+  const fresh = now - kitLastBump > 0.4;
+  kitLastBump = now;
+  const ps = s.ps;
+  const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
+  const toCar = (x: number, z: number): [number, number] => [x * cy - z * sy, x * sy + z * cy];   // world -> car frame (x left, z nose)
+  const [l0, f0] = toCar(v0x, v0z), [l1, f1] = toCar(ps.vel.x, ps.vel.z);
+  const dl = l1 - l0, df = f1 - f0, dvLen = Math.hypot(dl, df), v0 = Math.hypot(l0, f0);
+  const dv = fresh ? Math.max(dvLen, v0 * 0.5) : dvLen;
+  // the struck side faces the obstacle: opposite the push (the velocity change); a glancing stop falls back to the direction of travel
+  const [hx, hz] = dvLen > 0.8 ? [-dl, -df] : [l0, f0];
+  const hit = kit.damage.hit(hx, hz, dv);
+  if (!hit || dv < 6) return;
+  if (!kitDebris) { kitDebris = createDebris(); scene.add(kitDebris.group); }
+  const at = s.car.localToWorld(hit.point.clone());
+  const paint = garage.active?.paint ? new THREE.Color(garage.active.paint).getHex() : 0xb9531a;
+  kitDebris.spawn(at, ps.vel, Math.min(18, Math.round(dv * 1.2)), paint);
+}
+
     if (pLights && pLights.length >= 2) {
       if (gameAudio.isSirenOn) {
         const flashMs = gameAudio.currentSirenMode === 'phaser' ? 80 : gameAudio.currentSirenMode === 'yelp' ? 115 : 165;
@@ -7258,7 +7503,7 @@ function stepDrive(dt: number): void {
   const cFL = clampEdge(gFL), cFR = clampEdge(gFR), cRL = clampEdge(gRL), cRR = clampEdge(gRR);
   const mean = (cFL + cFR + cRL + cRR) / 4;
   const onPavedBank = surfaceAtXZ(s.pos.x, s.pos.z) === 'asphalt';
-  const maxBankRoll = onPavedBank ? 0.25 : 0.29;
+  const maxBankRoll = Math.max(onPavedBank ? 0.25 : 0.29, vBank + 0.08);              // the speedway's turns are banked 24 degrees: the car leans with them
   const slopeP = Math.max(-0.36, Math.min(0.36, ((cFL + cFR) - (cRL + cRR)) / 2 / (2 * HW)));
   const slopeR = Math.max(-maxBankRoll, Math.min(maxBankRoll, ((cFL + cRL) - (cFR + cRR)) / 2 / (2 * HT)));
   const lift = Math.max(0, cFL - (mean + slopeP * HW + slopeR * HT), cFR - (mean + slopeP * HW - slopeR * HT), cRL - (mean - slopeP * HW + slopeR * HT), cRR - (mean - slopeP * HW - slopeR * HT));
@@ -7307,6 +7552,7 @@ function stepDrive(dt: number): void {
     const hitImpact = bumped ? Math.min(1, Math.hypot(s.sp, s.lat) / 26) : 0;
     replay.record({
       t: (driveClock += dt),
+  else if (venueWallHit(s)) { s.hit = 0.4; bumped = true; }
       x: s.car.position.x,
       y: s.car.position.y,
       z: s.car.position.z,
@@ -7487,10 +7733,11 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyG' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.toggleSiren(); syncPoliceControlsUi(); return; }
   if (e.code === 'KeyT' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.cycleSirenMode(); syncPoliceControlsUi(); return; }
   if (e.code === 'KeyH' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.triggerAirHorn(); return; }
+  const kitV0x = ps.vel.x, kitV0z = ps.vel.z;                   // velocity before contact, for the damage kit
   if (e.code === 'KeyB') { lookBack = true; return; }
   if (e.code === 'KeyL') { assist.line = !assist.line; saveAssist(); const cb = document.getElementById('tLine') as HTMLInputElement | null; if (cb) cb.checked = assist.line; return; }
   if (e.code === 'Escape') { play.emit('quit', { where: 'drive' }); preset('overview'); return; }
-  if (e.code === 'KeyR') { play.emit('reset'); play.emit('car_reset'); driving.pos.copy(driving.startPos); driving.yaw = driving.startYaw; driving.sp = 0; driving.lat = 0; driving.ps = createCarState(driving.startPos.x, driving.startPos.y, driving.startPos.z, driving.startYaw); lapReset(); replay.markDiscontinuity(); return; }
+  if (e.code === 'KeyR') { (driving.car.userData.kit as CarKit | undefined)?.damage.repair(); play.emit('reset'); play.emit('car_reset'); driving.pos.copy(driving.startPos); driving.yaw = driving.startYaw; driving.sp = 0; driving.lat = 0; driving.ps = createCarState(driving.startPos.x, driving.startPos.y, driving.startPos.z, driving.startYaw); lapReset(); replay.markDiscontinuity(); return; }
   if (e.code === 'KeyC' || /^Digit[1-5]$/.test(e.code)) {
     const V = [[5.8, 1.6], [8.6, 2.6]];
     driving.camView = e.code === 'KeyC' ? (driving.camView + 1) % 5 : Number(e.code.slice(5)) - 1;
@@ -7519,6 +7766,7 @@ function setBootProgress(pct: number, stage: string): void {
   if (fill) fill.style.width = `${clamped}%`;
   if (pctEl) pctEl.textContent = `${clamped}%`;
   if (stageEl) stageEl.textContent = stage;
+  kitStep(dt, s, bumped, kitV0x, kitV0z);
 }
 function dismissBootSplash(): void {
   if (bootDismissed) return;
@@ -7552,6 +7800,7 @@ async function boot(): Promise<void> {
   if (USE_WEBGPU) {
     setBootProgress(8, 'INITIALIZING WEBGPU & SNAPDRAGON PIPELINE');
     try {
+  if (e.code === 'KeyV' && driving && !replay.active) { e.preventDefault(); cycleVehicle(); return; }
       await (renderer as unknown as THREE_GPU.WebGPURenderer).init();
       webgpuReady = true;
       // Probe real WebGPU GPUDevice.adapterInfo + Snapdragon/Adreno SoC + WebNN/Hexagon NPU + thermal headroom
@@ -7692,6 +7941,11 @@ async function boot(): Promise<void> {
     const silBadge = document.getElementById('siliconBadge');
     if (silBadge) silBadge.textContent = `${mobileProfile.label} · WebGL2`;
   }
+  const cockpit = (s.car.userData.kit as CarKit | undefined)?.cockpit;
+  if (cockpit) {
+    cockpit.group.visible = view === 4;                          // Driver view (the Dash camera sits where the dash is); the opaque generated glass hides it from outside
+    if (cockpit.group.visible) cockpit.update({ steer: ps.steerAngle, rpm: ps.rpm, speedMps: ps.forwardSpeed, gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear });
+  }
   setBootProgress(12, 'LOADING IRONPORT ELEVATION & CIRCUITS');
   const [m, buf] = await Promise.all([
     fetch(BASE + 'region.json').then((r) => r.json()) as Promise<RegionMeta>,
@@ -7810,6 +8064,22 @@ async function boot(): Promise<void> {
   {
     // flat graded pads under every large building and parking lot (pads.ts); houses sit on their small lots as the ground lies
     const cj = await fetch(BASE + 'city.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { items: CityItem[] } | null;
+  {
+    // the motorsport venues (tools/plan_venues.py): their circuits' lines join meta.circuits now (their heights come after the grading), and each venue
+    // gets a drive in from the nearest road of the network before the network is graded
+    const vd = await fetch(BASE + 'venues.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as VenueData | null;
+    if (vd) {
+      venues = new Venues(vd);
+      for (const [id, c] of Object.entries(venues.circuitStubs())) meta.circuits[id] = c as typeof meta.circuits[string];
+      if (!countryNet) countryNet = { roads: [] };
+      // the drive in may join a country road, a city street (the arena) or a scenic road (the mountain course)
+      const cityRuns = await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null;
+      const scenic = await fetch(BASE + 'scenic_roads.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { roads: { xz: number[][] }[] } | null;
+      const acc = venues.accessRoads([...countryNet.roads as { xz: number[][]; kind?: string }[], ...(cityRuns ?? []).filter((r) => r.c !== 'freeway' && r.c !== 'ramp').map((r) => ({ xz: r.p })), ...(scenic?.roads ?? [])]);
+      countryNet.roads.push(...acc.map((r) => ({ kind: r.kind, xz: r.xz, half: r.half })));
+      console.log('venues', Object.keys(venues.circuitStubs()).join(', '), 'access roads', acc.length);
+    }
+  }
     const pads: Pad[] = [];
     for (const it of cj?.items ?? []) if (Math.max(it.w, it.d) >= 24) pads.push({ x: it.bx ?? it.x, z: it.bz ?? it.z, w: it.w, d: it.d, rot: it.rotY });   // w, d are the world footprint (as groundMin reads them)
     for (const l of (parkingData ?? []) as number[][]) pads.push({ x: l[0], z: l[1], w: l[2], d: l[3], rot: l[4] });
@@ -7892,6 +8162,7 @@ async function boot(): Promise<void> {
     }
     for (const r of countryNet?.roads ?? []) {
       const rr = r as { kind: string; xz: number[][]; half?: number; trail?: boolean; driveway?: boolean; town?: boolean };
+    if (venues) pads.push(...venues.pads());                                           // the derby bowls' sites
       const cls: GradeClass = rr.kind === 'drive' ? 'drive' : rr.kind === 'dirt' || rr.trail ? 'lane' : rr.half === 10 ? 'freeway' : rr.xz === meta.coastal_highway.xz ? 'highway' : rr.town ? 'street' : 'rural';
       roads.push({ xz: rr.xz, half: rr.half ?? 3.6, cls });
     }
@@ -7994,6 +8265,8 @@ async function boot(): Promise<void> {
               b = Math.round((42 + u * 16 + elev * 12) * contour);
             } else {
               // Rural farmland & Michigan pinewoods (subtle farm parcel grid in farmland belt!)
+  // the venues are designed on the graded ground and grade their own sites last (the speedway's infield and banking, the motocross formations)
+  if (venues) console.log('venues carve', JSON.stringify(venues.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz })));
               const isFarm = wx > -4400 && wx < 2400 && wz > -2200 && wz < 4200 && h < 90;
               const parcel = isFarm && (((Math.floor(wx / 260) + Math.floor(wz / 210)) & 1) === 0) ? 1.09 : 0.96;
               r = Math.round((22 + elev * 24) * parcel * contour);
@@ -8025,6 +8298,7 @@ async function boot(): Promise<void> {
   const trenchP = buildTrenchLayer().catch((e) => console.error('trench failed', e));
   // Stream the 8-layer 512x512 ground PBR array pack cleanly in background (groundArrays.ts yields 16 ms between layers,
   // so players who enter Drive City or Race right away ALWAYS get full ground PBR relief instead of bare satellite pixels)
+    for (const v of venues?.landmarks() ?? []) lm.push({ name: v.name, x: v.x, z: v.z, kind: 'track' });
   buildCity()
     .catch((e) => {
       console.error('city failed', e);
