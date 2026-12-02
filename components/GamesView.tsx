@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Gamepad2, Play, Users, Trophy, TrendingUp, ChevronLeft, Search, Globe, Library, ExternalLink, Cpu, Smartphone, ShieldCheck, Tv, Sparkles, UserPlus, Radio } from 'lucide-react';
 import PageHeader from './PageHeader';
 import { motion, AnimatePresence } from 'motion/react';
@@ -7,6 +7,7 @@ import { fetchGames, updateGamePlayCount, fetchUserProfile, auth } from '../serv
 import ChipRail from './ui/ChipRail';
 import { ERA_CLASH_GAME } from '../packages/first-party-games/games/era-clash/registry';
 import { PLAJAH_GAMES_CATALOG, getPlajahGameById, type PlajahGameEntry } from '../data/plajahGamesCatalog';
+import { takePendingPlayGame, PLAY_GAME_EVENT } from './ads/GameRailCard';
 import type { GameId as KithGameId } from './kithParty/catalog';
 import { gamer, failed, isSignedIn, type GamerProfile } from '../services/gamerNet/client';
 const KithParty = React.lazy(() => import('./kithParty/KithParty'));
@@ -168,6 +169,17 @@ const GamesView: React.FC<GamesViewProps> = ({ onBack, onSelectGame, onLaunchFse
     } catch { /* no URL access */ }
   }, []);
 
+  // "Play now" on a game card in the side-pillar ad rotation launches the game itself. The request
+  // waits in sessionStorage if Games isn't open yet; the event covers a Games page already open.
+  const launchRef = useRef<(e: PlajahGameEntry) => void>(() => {});
+  useEffect(() => {
+    const play = (id: string | null) => { const g = id ? getPlajahGameById(id) : undefined; if (g) launchRef.current(g); };
+    play(takePendingPlayGame());
+    const onReq = () => play(takePendingPlayGame());
+    window.addEventListener(PLAY_GAME_EVENT, onReq);
+    return () => window.removeEventListener(PLAY_GAME_EVENT, onReq);
+  }, []);
+
   const launchCatalogGame = (entry: PlajahGameEntry) => {
     logPlay(entry);
     switch (entry.launch.type) {
@@ -182,6 +194,7 @@ const GamesView: React.FC<GamesViewProps> = ({ onBack, onSelectGame, onLaunchFse
       case 'live-game': setLiveGameKind(entry.launch.kind); break;
     }
   };
+  launchRef.current = launchCatalogGame;
 
   const handleLaunchGame = async (game: Game) => {
     if (isTicTacToe(game)) { setShowTtt(true); return; }

@@ -601,6 +601,7 @@ import { reportAdEvent } from './services/adEvents';
 import OnAirBillboard from './components/ads/OnAirBillboard';
 import { panelPromos } from './services/promos/platformPromos';
 import NetworkAdSlot from './components/ads/NetworkAdSlot';
+import GameRailCard, { railGames, requestPlayGame } from './components/ads/GameRailCard';
 import { useNetworkAds, setAdAudience } from './services/ads/useNetworkAds';
 import { adAudienceFor, interleaveNetworkSlots, railUnitFor } from './services/ads/networkAds';
 
@@ -614,6 +615,8 @@ type AdSlot =
   | { kind: 'product'; product: import('./data/demoShowcase').DemoProduct }
   | { kind: 'store'; product: import('./types').StoreProduct }
   | { kind: 'promo'; promo: import('./services/promos/platformPromos').PlajahPromo }
+  /** One Plajah game (early-development warning + Play now). */
+  | { kind: 'game'; game: import('./data/plajahGamesCatalog').PlajahGameEntry }
   | { kind: 'onair'; focus: 'show' | string }
   | { kind: 'live'; profile: import('./types').UserProfile };
 
@@ -623,6 +626,7 @@ const adSlotIdentity = (s: AdSlot): { id: string; kind: import('./services/adEve
     case 'custom_ad': return { id: s.ad.id, kind: 'userAd' };
     case 'album': return { id: s.album.id, kind: 'album' };
     case 'promo': return { id: s.promo.id, kind: 'promo' };
+    case 'game': return { id: `game-${s.game.id}`, kind: 'promo' };
     case 'onair': return { id: `onair-${s.focus}`, kind: 'onair' };
     case 'store': return { id: (s.product as any).id || 'store', kind: 'store' };
     case 'product': return { id: (s.product as any).id || 'product', kind: 'product' };
@@ -647,6 +651,7 @@ const AdBeacon: React.FC<{ slot: AdSlot }> = ({ slot }) => {
 
 const AD_DURATION: Record<AdSlot['kind'], number> = {
   promo:     30000,
+  game:      20000,
   onair:     20000,
   plus:      25000,
   profile:   15000,
@@ -4928,6 +4933,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       slots.splice(Math.min(slots.length, 5), 0, { kind: 'onair', focus: artistIds[seed % artistIds.length] });
       // Plajah's own promo spots lead the rotation and come round again every few slots.
       const promos = panelPromos();
+      let rotation: AdSlot[] = slots;
       if (promos.length) {
         const withPromos: AdSlot[] = [];
         let p = 0;
@@ -4936,8 +4942,24 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           withPromos.push(s);
         });
         if (!withPromos.some(s => s.kind === 'promo')) withPromos.push({ kind: 'promo', promo: promos[0] });
-        setAdSlots(withPromos);
-      } else setAdSlots(slots);
+        rotation = withPromos;
+      }
+      // Plajah Games: one game every few slots, each its own card (early-dev warning + Play now).
+      // At most one game per 4 slots, so games stay a share of the rail rather than taking it over;
+      // the list starts at a different game each day, so every game gets airtime over the week.
+      const games = railGames(seed);
+      if (games.length) {
+        const GAME_EVERY = 4;
+        const withGames: AdSlot[] = [];
+        let g = 0;
+        rotation.forEach((s, i) => {
+          withGames.push(s);
+          if (i % GAME_EVERY === GAME_EVERY - 1 && g < games.length) withGames.push({ kind: 'game', game: games[g++] });
+        });
+        if (g === 0) withGames.push({ kind: 'game', game: games[0] });
+        rotation = withGames;
+      }
+      setAdSlots(rotation);
     }).catch(() => {});
   }, []);
 
@@ -5384,6 +5406,16 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                       dotCount={dotTotal}
                       dotIdx={dotActive}
                       onTune={ch => { setLiveChannelFocus({ plajahId: ch.plajahId, ownerId: ch.ownerId }); setView('LIVE_HUB' as AppView); }}
+                    />
+                  );
+                } else if (currentSlot.kind === 'game') {
+                  slotContent = (
+                    <GameRailCard
+                      key={`game-${currentSlot.game.id}-${adSlotIdx}`}
+                      game={currentSlot.game}
+                      dotCount={dotTotal}
+                      dotIdx={dotActive}
+                      onPlay={g => { requestPlayGame(g.id); setView('GAMES'); }}
                     />
                   );
                 } else if (currentSlot.kind === 'onair') {
