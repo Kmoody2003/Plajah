@@ -20,6 +20,20 @@ test('the Skylark rolls down the runway at full throttle, lifts off inside 700 m
   assert.ok(p.pos.y > 60, `climbed to ${p.pos.y.toFixed(0)} m`);
 });
 
+for (const id of ['swift', 'pelican'] as const) test(`the ${PLANES[id].name} takes off from the runway and climbs`, () => {
+  const T = PLANES[id], p = new Plane(T);
+  p.place(0, 10, 0, 0);
+  let liftoff = -1;
+  for (let t = 0; t < 60; t += 1 / 60) {
+    const fast = p.airspeed > T.rotateSpeed;
+    p.step(1 / 60, C({ throttle: 1, pitch: fast && p.pos.y < 80 ? 0.45 : 0 }), flat);   // the aerobatic wing holds no climb by itself: keep the stick back
+    if (liftoff < 0 && !p.onGround && p.pos.y > 12) liftoff = p.pos.z;
+    assert.ok(!p.crashed, `no crash (t ${t.toFixed(1)})`);
+  }
+  assert.ok(liftoff > 0 && liftoff < 800, `lift-off at ${liftoff.toFixed(0)} m`);   // the runway is 900 m
+  assert.ok(p.pos.y > 60, `climbed to ${p.pos.y.toFixed(0)} m`);
+});
+
 test('pulling back hard at low speed stalls the wing', () => {
   const p = new Plane(PLANES.skylark);
   p.place(0, 600, 0, 0); p.vel.set(0, 0, 40); p.onGround = false;

@@ -16,6 +16,8 @@ export const PLANES: Record<string, PlaneType> = {
   skylark: { id: 'skylark', name: 'Kestrel Skylark', mass: 1050, wingArea: 16.2, thrust: 3300, vMax: 72, cl0: 0.32, clAlpha: 5.0, stall: 0.27, cd0: 0.032, k: 0.055, rollRate: 1.7, pitchRate: 1.0, yawRate: 0.45, gear: 1.1, rotateSpeed: 27, seats: 4, skydive: true },
   // a two-seat low-wing aerobatic plane: quick in roll, fast, no jumps
   swift: { id: 'swift', name: 'Aurelia Swift 300', mass: 820, wingArea: 11.5, thrust: 5200, vMax: 105, cl0: 0.12, clAlpha: 4.8, stall: 0.3, cd0: 0.024, k: 0.06, rollRate: 3.6, pitchRate: 1.6, yawRate: 0.6, gear: 1.0, rotateSpeed: 33, seats: 2, skydive: false },
+  // the STOL jump plane: a big wing for its weight (it lifts off short and climbs with ten jumpers aboard)
+  pelican: { id: 'pelican', name: 'Kestrel Pelican', mass: 2600, wingArea: 30, thrust: 9000, vMax: 85, cl0: 0.36, clAlpha: 5.0, stall: 0.27, cd0: 0.036, k: 0.05, rollRate: 1.2, pitchRate: 0.8, yawRate: 0.38, gear: 1.45, rotateSpeed: 31, seats: 10, skydive: true },
 };
 export interface HeliType { id: string; name: string; mass: number; maxLift: number; tilt: number; yawRate: number; drag: number; skid: number }
 export const HELIS: Record<string, HeliType> = { heron: { id: 'heron', name: 'Ironhide Heron', mass: 1150, maxLift: 2.1, tilt: 0.38, yawRate: 1.3, drag: 0.32, skid: 0.0 } };

@@ -8,7 +8,7 @@ import { Strip, frameAt, signBoard, venueMats } from '../venues/kit';
 // along the runway (heading), local x across it, toward the apron side (the side the road comes from).
 
 export interface AirfieldSpec { id: string; name: string; x: number; z: number; heading: number; runway: { length: number; width: number }; level: number; road: [number, number] }
-export interface ParkSpot { kind: 'skylark' | 'swift' | 'heron'; x: number; z: number; heading: number }
+export interface ParkSpot { kind: 'skylark' | 'swift' | 'pelican' | 'heron'; x: number; z: number; heading: number }
 export interface AirfieldDesign { spec: AirfieldSpec; side: 1 | -1; level: number; spots: ParkSpot[]; stand: P2; apronEdge: P2; L: (lx: number, lz: number) => P2 }
 
 const TAXI = 38, APRON = 78, APRON_HALF_Z = 70;
@@ -21,7 +21,7 @@ export function designAirfield(spec: AirfieldSpec, level: number): AirfieldDesig
   const L = (lx: number, lz: number): P2 => rectPt(spec.x, spec.z, rot, lx * side, lz);
   const face = rot + (side > 0 ? -Math.PI / 2 : Math.PI / 2);                          // parked aircraft face the runway
   const spot = (kind: ParkSpot['kind'], lx: number, lz: number, h = face): ParkSpot => { const p = L(lx, lz); return { kind, x: p.x, z: p.z, heading: h }; };
-  const spots = [spot('skylark', APRON + 8, -40), spot('skylark', APRON + 8, -12), spot('swift', APRON + 8, 16), spot('heron', APRON + 20, 58), spot('heron', APRON + 20, -66)];
+  const spots = [spot('skylark', APRON + 8, -40), spot('pelican', APRON + 10, -10), spot('swift', APRON + 8, 16), spot('heron', APRON + 20, 58), spot('heron', APRON + 20, -66)];
   return { spec, side, level, spots, stand: L(APRON + 8, -40), apronEdge: L(APRON + 32, 0), L };
 }
 

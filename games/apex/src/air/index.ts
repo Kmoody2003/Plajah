@@ -53,7 +53,7 @@ export class Air {
   }
   private pose(c: Craft, dt: number, ctl?: FlightControls): void {
     const g = c.rig.group;
-    if (c.plane) { g.position.copy(c.plane.pos).addScaledVector(c.plane.up, -c.plane.type.gear); g.quaternion.copy(c.plane.quat); c.rig.update(dt, c.plane.throttle, ctl); }
+    if (c.plane) { g.position.copy(c.plane.pos).addScaledVector(c.plane.up, -c.plane.type.gear); g.quaternion.copy(c.plane.quat); c.rig.update(dt, c.plane.throttle, ctl, c.plane.onGround); }
     else if (c.heli) { g.position.copy(c.heli.pos); g.quaternion.copy(c.heli.quat); c.rig.update(dt, c.state === 'parked' ? 0 : Math.max(0.05, c.heli.collective)); }
   }
 
