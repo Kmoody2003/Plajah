@@ -15,11 +15,18 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { SLIDERS, type SliderValues } from '../../../playkit/avatar/bodyContract';
 import { BODY_PRESETS } from '../../../playkit/avatar/presets';
 import { AVATAR_STORAGE_KEY, applyBodyShape, normaliseAvatar, type AvatarConfig } from '../../../playkit/avatar/bodyKit';
+import { fitSkeleton, type BoneDeltas } from '../../../playkit/avatar/skeletonFit';
+import { AvatarDresser } from '../../../playkit/avatar/wardrobe/dress';
+import { TEMPLATES, type Slot } from '../../../playkit/avatar/wardrobe/garments';
+import { HAIR_STYLES, HAIR_COLORS, BEARD_STYLES, BROW_STYLES } from '../../../playkit/avatar/wardrobe/hair';
+import { GARMENTS, ACCESSORIES, LOOKS, GARMENT_BY_ID, ACCESSORY_BY_ID, LOOK_BY_ID, DEFAULT_OUTFIT, type Look, type OutfitSelection } from '../../../playkit/avatar/wardrobe/catalog';
 
 // ── state ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-type Tab = 'body' | 'face' | 'skin' | 'hair' | 'outfit' | 'gear';
+type Tab = 'looks' | 'body' | 'face' | 'skin' | 'hair' | 'outfit' | 'gear';
 const state = {
-  tab: 'body' as Tab,
+  tab: 'looks' as Tab,
+  look: 'race-day' as string,
+  outfit: { ...DEFAULT_OUTFIT, gear: [...DEFAULT_OUTFIT.gear] } as OutfitSelection,
   sliders: Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])) as Record<string, number>,
   preset: '' as string,
   skin: '#c68a64',
@@ -44,6 +51,7 @@ const EXPRESSIONS: Record<string, Record<string, number>> = {
 
 // ── layout ────────────────────────────────────────────────────────────────────────────────────────────────────────
 const ICONS: Record<Tab, string> = {
+  looks: '<path d="M12 3l2.2 5.3L20 9l-4.4 3.8L17 18.5 12 15.6 7 18.5l1.4-5.7L4 9l5.8-.7z"/>',
   body: '<circle cx="12" cy="4.5" r="2.2"/><path d="M8 9.5h8l-1 6h-2l-.6 6h-.8l-.6-6H9z"/>',
   face: '<circle cx="12" cy="12" r="8.5"/><path d="M8.6 14.2c1.8 2 5 2 6.8 0"/><path d="M9 9.6h.01M15 9.6h.01"/>',
   skin: '<path d="M12 3c3.5 4.2 6 7.4 6 10.4A6 6 0 0 1 6 13.4C6 10.4 8.5 7.2 12 3z"/>',
@@ -51,7 +59,7 @@ const ICONS: Record<Tab, string> = {
   outfit: '<path d="M8.5 3.5 12 6l3.5-2.5L20 7l-2.2 3.6L16 9.6V20.5H8V9.6l-1.8 1L4 7z"/>',
   gear: '<circle cx="7.5" cy="14" r="3.2"/><circle cx="16.5" cy="14" r="3.2"/><path d="M10.7 14h2.6M4.3 13l1.5-4h12.4l1.5 4"/>',
 };
-const TAB_LABEL: Record<Tab, string> = { body: 'Body', face: 'Face', skin: 'Skin', hair: 'Hair', outfit: 'Outfit', gear: 'Gear' };
+const TAB_LABEL: Record<Tab, string> = { looks: 'Looks', body: 'Body', face: 'Face', skin: 'Skin', hair: 'Hair', outfit: 'Outfit', gear: 'Gear' };
 const FIGURE = '<svg viewBox="0 0 40 80"><circle cx="20" cy="9" r="7"/><path d="M9 20h22l-3 26h-4l-1.5 30h-5L16 46h-4z"/></svg>';
 
 const app = document.getElementById('app')!;
@@ -104,7 +112,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x020202);
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.55;
+scene.environmentIntensity = 0.7;
 
 const key = new THREE.DirectionalLight(0xfff1e6, 2.4);
 key.position.set(1.6, 3.2, 2.4);
@@ -113,8 +121,8 @@ key.shadow.mapSize.set(2048, 2048);
 key.shadow.camera.left = -1.2; key.shadow.camera.right = 1.2; key.shadow.camera.top = 2.2; key.shadow.camera.bottom = -0.2;
 key.shadow.bias = -0.0004; key.shadow.radius = 4;
 scene.add(key);
-const rimL = new THREE.DirectionalLight(0xb44ad9, 2.2); rimL.position.set(-2.5, 2.2, -2.2); scene.add(rimL);
-const rimR = new THREE.DirectionalLight(0xff2f7d, 1.4); rimR.position.set(2.6, 1.4, -2.4); scene.add(rimR);
+const rimL = new THREE.DirectionalLight(0xb44ad9, 1.3); rimL.position.set(-2.5, 2.2, -2.2); scene.add(rimL);
+const rimR = new THREE.DirectionalLight(0xff2f7d, 0.8); rimR.position.set(2.6, 1.4, -2.4); scene.add(rimR);
 
 // floor: a soft spotlit disc and a thin brand ring
 const floorTex = (() => {
@@ -161,26 +169,40 @@ function resize() {
 window.addEventListener('resize', resize);
 
 // ── the body ─────────────────────────────────────────────────────────────────────────────────────────────────────
-let morphMeshes: THREE.Mesh[] = [];
+let sceneRoot: THREE.Object3D | null = null;
+let dresser: AvatarDresser | null = null;
+let boneDeltas: BoneDeltas | null = null;
 let eyeMeshes: THREE.Mesh[] = [];
 let skinMat: THREE.MeshPhysicalMaterial | null = null;
 let shapeNames: string[] = [];
 const faceNow: Record<string, number> = {};
 let blinkT = 0, nextBlink = 2.5;
 
+const morphMeshes = (): THREE.Mesh[] => (dresser ? dresser.morphMeshes() : []);
 function setMorph(name: string, v: number) {
-  for (const m of morphMeshes) {
+  for (const m of morphMeshes()) {
     const i = m.morphTargetDictionary![name];
     if (i !== undefined) m.morphTargetInfluences![i] = v;
   }
 }
 
+/** Sliders: blend shapes move at once (clothes follow, they carry the same shapes); the skeleton, hair and gear are
+ *  rebuilt for the new body a moment after the slider stops. */
 function applyBody() {
-  applyBodyShape(morphMeshes as any, state.sliders);   // playkit/avatar/bodyKit: the same mapping the games use
+  applyBodyShape(morphMeshes() as any, state.sliders);   // playkit/avatar/bodyKit: the same mapping the games use
+  scheduleRedress();
+}
+let redressTimer = 0;
+function scheduleRedress(delay = 160) { clearTimeout(redressTimer); redressTimer = window.setTimeout(redress, delay); }
+function redress() {
+  if (!sceneRoot || !dresser) return;
+  fitSkeleton(sceneRoot, state.sliders, boneDeltas);
+  dresser.apply(state.outfit, state.skin);
+  applyBodyShape(dresser.morphMeshes() as any, state.sliders);
+  updateStat();
 }
 
-/** Eye height of the body as it is now shaped. The sliders are blend shapes and the bones stay at the neutral body,
- *  so measure the (morphed, skinned) eyeball itself rather than the eye bone. */
+/** Eye height of the body as it is now shaped (measured on the morphed eyeball). */
 function headHeight() {
   const eye = eyeMeshes[0] as THREE.SkinnedMesh | undefined;
   if (!eye) return 1.6;
@@ -192,10 +214,7 @@ function headHeight() {
   return sum.y - 0.02;
 }
 
-function applySkin() {
-  skinMat?.color.set(state.skin);
-  skinMat?.sheenColor.set(state.skin).offsetHSL(0, 0.1, 0.12);
-}
+function applySkin() { if (dresser?.map) dresser.paintSkin(dresser.map, state.skin); }
 
 function applyIris() {
   const c = new THREE.Color(state.iris);
@@ -211,6 +230,12 @@ function applyIris() {
   }
 }
 
+function updateStat() {
+  const meshes = morphMeshes();
+  const verts = meshes.reduce((a, m) => a + m.geometry.getAttribute('position').count, 0);
+  $('stat').textContent = `${verts.toLocaleString()} vertices · ${GARMENTS.length} garments · ${HAIR_STYLES.length} hairstyles · ${ACCESSORIES.length} gear · ${LOOKS.length} looks`;
+}
+
 async function loadBody() {
   const kit = await (await fetch('/__kit/kit.json')).json();
   const gltf = await new GLTFLoader().loadAsync(`/__kit/${kit.body}`);
@@ -223,29 +248,37 @@ async function loadBody() {
       if (col) { o.userData.origColor = Float32Array.from(col.array as ArrayLike<number>); eyeMeshes.push(o); }
       o.material = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.05 });
     } else {
-      skinMat ??= new THREE.MeshPhysicalMaterial({ color: state.skin, roughness: 0.5, sheen: 0.35, sheenRoughness: 0.6, specularIntensity: 0.45 });
+      skinMat ??= new THREE.MeshPhysicalMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.5, sheen: 0.35, sheenRoughness: 0.6, specularIntensity: 0.45 });
       o.material = skinMat;
     }
-    if (o.morphTargetDictionary) { o.morphTargetInfluences.fill(0); morphMeshes.push(o); }
+    if (o.morphTargetDictionary) o.morphTargetInfluences.fill(0);
   });
   scene.add(root);
+  sceneRoot = root;
   shapeNames = kit.shapes;
-  applyBody(); applySkin(); applyIris();
+  boneDeltas = kit.bones ?? null;
+  dresser = new AvatarDresser(root);
+  applyBodyShape(dresser.morphMeshes() as any, state.sliders);
+  redress();
+  applyIris();
   root.updateMatrixWorld(true);
-  const verts = morphMeshes.reduce((a, m) => a + m.geometry.getAttribute('position').count, 0);
-  const faceCount = Object.keys(morphMeshes[0]?.morphTargetDictionary ?? {}).filter((n) => !n.startsWith('body_')).length;
-  $('stat').textContent = `${verts.toLocaleString()} vertices · ${shapeNames.length} body shapes · ${faceCount} face shapes`;
+  void shapeNames;
   $('loading').remove();
 }
 
 // ── panels ────────────────────────────────────────────────────────────────────────────────────────────────────────
 let refs: string[] = [];
-const REF_GROUPS: Record<'hair' | 'outfit' | 'gear', { re: RegExp; title: string; blurb: string }> = {
-  hair: { re: /hair|haircut|dread|braid|updo|bob|shag|lob|afro|ponytail|crew|beard/i, title: 'Hair', blurb: 'Cuts, curls, locs, braids and beards from your reference sheets.' },
-  outfit: { re: /tops|bottom|pants|trouser|outerwear|jacket|coat|footwear|formal|activewear|workwear|wardrobe/i, title: 'Outfit', blurb: 'Tops, bottoms, outerwear, footwear and race-day wear.' },
-  gear: { re: /accessor|eyewear|jewel|bag|headwear/i, title: 'Gear', blurb: 'Glasses, jewellery, hats and bags — they attach to the body contract sockets.' },
+const REF_GROUPS: Record<'hair' | 'outfit' | 'gear', RegExp> = {
+  hair: /hair|haircut|dread|braid|updo|bob|shag|lob|afro|ponytail|crew|beard/i,
+  outfit: /tops|bottom|pants|trouser|outerwear|jacket|coat|footwear|formal|activewear|workwear|wardrobe/i,
+  gear: /accessor|eyewear|jewel|bag|headwear/i,
 };
 const nice = (f: string) => f.replace(/_[0-9a-f]{8}\.(jpg|png)$/i, '').replace(/…/g, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+const sources = (t: 'hair' | 'outfit' | 'gear') => {
+  const list = refs.filter((f) => REF_GROUPS[t].test(f));
+  return list.length ? `<div class="ad-eyebrow">Built from · ${list.length} reference sheets</div><div class="ad-library">${list.map((f) =>
+    `<div class="ad-ref"><img loading="lazy" src="/__refs/${encodeURIComponent(f)}" alt=""/><span>${nice(f)}</span></div>`).join('')}</div>` : '';
+};
 
 function slider(id: string, label: string, min: number, max: number, step: number, value: number, fmt: (v: number) => string, ends: [string, string]) {
   const fill = ((value - min) / (max - min)) * 100;
@@ -254,11 +287,25 @@ function slider(id: string, label: string, min: number, max: number, step: numbe
     <div class="ad-ends"><span>${ends[0]}</span><span>${ends[1]}</span></div></div>`;
 }
 const pct = (v: number) => `${Math.round(v * 100)}`;
+const dot = (c: string) => `<i class="ad-dot" style="background:${c}"></i>`;
+const chip = (attrs: string, label: string, on: boolean, color?: string) => `<button class="ad-chip" ${attrs} aria-pressed="${on}">${color ? dot(color) : ''}${label}</button>`;
+const SLOT_LABEL: Record<Slot, string> = { full: 'One-piece', top: 'Tops', outer: 'Outerwear', bottom: 'Bottoms', feet: 'Footwear', hands: 'Gloves' };
+const GEAR_LABEL: Record<string, string> = { eyes: 'Eyewear', head: 'Headwear & helmets', wrist: 'Wrist', neck: 'Neck', ears: 'Ears', waist: 'Waist', back: 'Bags' };
+
+function lookSwatches(l: Look) {
+  const ids = [l.outfit.full, l.outfit.top, l.outfit.outer, l.outfit.bottom, l.outfit.feet].filter(Boolean) as string[];
+  return [l.skin, l.outfit.hairColor, ...ids.map((id) => GARMENT_BY_ID.get(id)?.fabric.color ?? '#333')].map((c) => `<i style="background:${c}"></i>`).join('');
+}
 
 function renderPanel() {
   const ph = $('ph'), pb = $('pb');
   const t = state.tab;
-  if (t === 'body') {
+  if (t === 'looks') {
+    ph.innerHTML = `<h2>Looks</h2><p>${LOOKS.length} complete characters from the reference sheets. Pick one, then make it yours.</p>`;
+    pb.innerHTML = `<div class="ad-looks">${LOOKS.map((l) => `<button class="ad-look" data-look="${l.id}" aria-pressed="${state.look === l.id}">
+      <span class="ad-look-sw">${lookSwatches(l)}</span><b>${l.name}</b><small>${l.role ?? ''}</small></button>`).join('')}</div>
+      <div class="ad-note"><b>Also the city's people.</b> Every look here walks the streets of Apex as a local.</div>`;
+  } else if (t === 'body') {
     ph.innerHTML = '<h2>Body</h2><p>Start from a base, then shape it. Every body fits the same clothes, hair and car seat.</p>';
     const fm = (v: number) => (v < 0.34 ? 'Feminine' : v > 0.66 ? 'Masculine' : 'Between');
     pb.innerHTML = `<div class="ad-eyebrow">Start from</div><div class="ad-presets">${BODY_PRESETS.map((p) => {
@@ -277,40 +324,86 @@ function renderPanel() {
     ${slider('blendA', 'Feature blend A', 0, 1, 0.01, state.sliders.blendA, pct, ['', ''])}
     ${slider('blendB', 'Feature blend B', 0, 1, 0.01, state.sliders.blendB, pct, ['', ''])}
     ${slider('blendC', 'Feature blend C', 0, 1, 0.01, state.sliders.blendC, pct, ['', ''])}
-    <div class="ad-note"><b>Live preview.</b> Sliders blend between measured bodies in real time; Save builds your exact body on the Plajah body contract.</div>`;
+    <div class="ad-note"><b>Everything refits.</b> Clothes, hair and gear are rebuilt for the body as you shape it.</div>`;
   } else if (t === 'face') {
-    ph.innerHTML = '<h2>Face</h2><p>Your avatar\'s face is fully rigged — the same 52-channel face drives meetings and streams.</p>';
+    ph.innerHTML = '<h2>Face</h2><p>Your avatar\'s face is fully rigged — the same face drives meetings and streams.</p>';
     pb.innerHTML = `<div class="ad-eyebrow">Try an expression</div><div class="ad-chips">${Object.keys(EXPRESSIONS).map((e) =>
-      `<button class="ad-chip" data-expr="${e}" aria-pressed="${state.expression === e}">${e[0].toUpperCase()}${e.slice(1)}</button>`).join('')}</div>
+      chip(`data-expr="${e}"`, `${e[0].toUpperCase()}${e.slice(1)}`, state.expression === e)).join('')}</div>
     <div class="ad-eyebrow">Eyes</div><div class="ad-swatches">${IRIS.map((c) =>
       `<button class="ad-swatch" data-iris="${c}" style="background:radial-gradient(circle,#050505 22%,${c} 24%,${c} 62%,#eee 64%)" aria-pressed="${state.iris === c}" aria-label="Eye colour ${c}"></button>`).join('')}</div>
-    <div class="ad-note"><b>Coming next:</b> face sculpt (jaw, cheeks, nose, brows) and "copy my face" from your camera.</div>`;
+    <div class="ad-eyebrow">Brows</div><div class="ad-chips">${BROW_STYLES.map((b) => chip(`data-brows="${b.id}"`, b.name, state.outfit.brows === b.id)).join('')}</div>`;
   } else if (t === 'skin') {
-    ph.innerHTML = '<h2>Skin</h2><p>Pick a tone. Freckles, texture and makeup layers come with the skin painter.</p>';
+    ph.innerHTML = '<h2>Skin</h2><p>Pick a tone. Lips, nails and teeth follow it.</p>';
     pb.innerHTML = `<div class="ad-eyebrow">Tone</div><div class="ad-swatches">${SKIN_TONES.map((c) =>
       `<button class="ad-swatch" data-skin="${c}" style="background:${c}" aria-pressed="${state.skin === c}" aria-label="Skin tone ${c}"></button>`).join('')}</div>`;
+  } else if (t === 'hair') {
+    ph.innerHTML = `<h2>Hair</h2><p>${HAIR_STYLES.length} styles grown on your own scalp, plus beards and brows.</p>`;
+    const groups = [...new Set(HAIR_STYLES.map((h) => h.group))];
+    pb.innerHTML = groups.map((gname) => `<div class="ad-eyebrow">${gname}</div><div class="ad-chips">${HAIR_STYLES.filter((h) => h.group === gname).map((h) =>
+      chip(`data-hair="${h.id}"`, h.name, state.outfit.hair === h.id)).join('')}</div>`).join('')
+      + `<div class="ad-eyebrow">Colour</div><div class="ad-swatches">${HAIR_COLORS.map(([n, c]) =>
+        `<button class="ad-swatch" data-haircolor="${c}" style="background:${c}" title="${n}" aria-pressed="${state.outfit.hairColor === c}" aria-label="${n}"></button>`).join('')}</div>
+      <div class="ad-eyebrow">Facial hair</div><div class="ad-chips">${BEARD_STYLES.map((b) => chip(`data-beard="${b.id}"`, b.name, state.outfit.beard === b.id)).join('')}</div>
+      ${sources('hair')}`;
+  } else if (t === 'outfit') {
+    ph.innerHTML = `<h2>Outfit</h2><p>${GARMENTS.length} pieces from your wardrobe sheets — every one fits every body.</p>`;
+    const slots: Slot[] = ['full', 'top', 'outer', 'bottom', 'feet', 'hands'];
+    pb.innerHTML = slots.map((slot) => {
+      const items = GARMENTS.filter((it) => TEMPLATES[it.template]?.slot === slot);
+      const cur = state.outfit[slot];
+      return `<div class="ad-eyebrow">${SLOT_LABEL[slot]}</div><div class="ad-chips">${chip(`data-garment="" data-slot="${slot}"`, 'None', !cur)}${items.map((it) =>
+        chip(`data-garment="${it.id}" data-slot="${slot}"`, it.name, cur === it.id, it.fabric.color)).join('')}</div>`;
+    }).join('') + sources('outfit');
   } else {
-    const g = REF_GROUPS[t];
-    const list = refs.filter((f) => g.re.test(f));
-    ph.innerHTML = `<h2>${g.title}</h2><p>${g.blurb}</p>`;
-    pb.innerHTML = `<div class="ad-eyebrow">Library · ${list.length} reference sheets</div><div class="ad-library">${list.map((f) =>
-      `<div class="ad-ref"><img loading="lazy" src="/__refs/${encodeURIComponent(f)}" alt=""/><em>Modelling next</em><span>${nice(f)}</span></div>`).join('')}</div>
-    <div class="ad-note"><b>Being built:</b> each sheet becomes wearable pieces fitted to the body contract, so they suit every body shape.</div>`;
+    ph.innerHTML = `<h2>Gear</h2><p>${ACCESSORIES.length} pieces: eyewear, hats, helmets, watches, jewellery, belts and bags.</p>`;
+    const slots = [...new Set(ACCESSORIES.map((a) => a.slot))];
+    pb.innerHTML = slots.map((slot) => `<div class="ad-eyebrow">${GEAR_LABEL[slot] ?? slot}</div><div class="ad-chips">${ACCESSORIES.filter((a) => a.slot === slot).map((a) =>
+      chip(`data-gear="${a.id}"`, a.name, state.outfit.gear.includes(a.id), a.color)).join('')}</div>`).join('') + sources('gear');
   }
+}
+
+function wearLook(id: string) {
+  const l = LOOK_BY_ID.get(id);
+  if (!l) return;
+  state.look = l.id; state.preset = '';
+  state.sliders = { ...Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])), ...l.body };
+  state.skin = l.skin; if (l.iris) state.iris = l.iris;
+  state.outfit = { ...l.outfit, gear: [...l.outfit.gear] };
+  applyBodyShape(morphMeshes() as any, state.sliders);
+  redress(); applyIris();
 }
 
 app.addEventListener('click', (e) => {
   const el = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null;
   if (!el) return;
   const d = el.dataset;
+  const outfitChanged = () => { state.look = ''; redress(); renderPanel(); };
   if (d.tab) { state.tab = d.tab as Tab; document.querySelectorAll('.ad-tab').forEach((b) => b.setAttribute('aria-selected', String((b as HTMLElement).dataset.tab === d.tab))); renderPanel(); }
   else if (d.view) setView(d.view as keyof typeof VIEWS);
+  else if (d.look) { wearLook(d.look); renderPanel(); }
   else if (d.preset) {
     const p = BODY_PRESETS.find((x) => x.id === d.preset)!;
     state.preset = p.id;
     state.sliders = { ...Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])), ...(p.sliders as Record<string, number>) };
     applyBody(); renderPanel();
-  } else if (d.expr) { state.expression = d.expr; renderPanel(); if (state.view === 'full') setView('face'); }
+  } else if (d.slot !== undefined) {
+    const slot = d.slot as Slot, id = d.garment || undefined;
+    state.outfit[slot] = id;
+    if (slot === 'full' && id) { state.outfit.top = undefined; state.outfit.bottom = undefined; }
+    if ((slot === 'top' || slot === 'bottom') && id) state.outfit.full = undefined;
+    outfitChanged();
+  } else if (d.hair) { state.outfit.hair = d.hair; outfitChanged(); }
+  else if (d.haircolor) { state.outfit.hairColor = d.haircolor; outfitChanged(); }
+  else if (d.beard) { state.outfit.beard = d.beard; outfitChanged(); }
+  else if (d.brows) { state.outfit.brows = d.brows; outfitChanged(); }
+  else if (d.gear) {
+    const item = ACCESSORY_BY_ID.get(d.gear);
+    const on = state.outfit.gear.includes(d.gear);
+    state.outfit.gear = state.outfit.gear.filter((g) => g !== d.gear && ACCESSORY_BY_ID.get(g)?.slot !== item?.slot);
+    if (!on) state.outfit.gear.push(d.gear);
+    outfitChanged();
+  }
+  else if (d.expr) { state.expression = d.expr; renderPanel(); if (state.view === 'full') setView('face'); }
   else if (d.skin) { state.skin = d.skin; applySkin(); renderPanel(); }
   else if (d.iris) { state.iris = d.iris; applyIris(); renderPanel(); }
   else if (el.id === 'save') void save().then((ok) => toast(ok ? `Saved ${currentConfig().name}. Apex will use this character next time it loads.` : 'Saved to this device.'));
@@ -324,16 +417,15 @@ app.addEventListener('input', (e) => {
   state.sliders[id] = v; state.preset = '';
   el.style.setProperty('--fill', `${((v - parseFloat(el.min)) / (parseFloat(el.max) - parseFloat(el.min))) * 100}%`);
   const out = document.getElementById(`o-${id}`);
-  const s = SLIDERS.find((x) => x.id === id)!;
   if (out) out.textContent = id === 'age' ? `${Math.round(v)} yrs` : id === 'sex' ? (v < 0.34 ? 'Feminine' : v > 0.66 ? 'Masculine' : 'Between') : `${Math.round(v * 100)}`;
   document.querySelectorAll('.ad-preset').forEach((b) => b.setAttribute('aria-pressed', 'false'));
-  void s;
   applyBody();
 });
 
 // ── save ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 function currentConfig(): AvatarConfig {
-  return normaliseAvatar({ version: 1, name: ($('name') as HTMLInputElement).value, sliders: state.sliders, skin: state.skin, iris: state.iris, preset: state.preset || undefined });
+  return normaliseAvatar({ version: 1, name: ($('name') as HTMLInputElement).value, sliders: state.sliders, skin: state.skin, iris: state.iris,
+    preset: state.preset || undefined, look: state.look || undefined, outfit: state.outfit });
 }
 async function save(): Promise<boolean> {
   const cfg = currentConfig();
@@ -346,6 +438,7 @@ function restore() {
     if (!raw) return false;
     const cfg = normaliseAvatar(JSON.parse(raw));
     Object.assign(state.sliders, cfg.sliders); state.skin = cfg.skin; state.iris = cfg.iris; state.preset = cfg.preset ?? '';
+    state.look = cfg.look ?? ''; state.outfit = cfg.outfit;
     ($('name') as HTMLInputElement).value = cfg.name;
     return true;
   } catch { return false; }
@@ -375,6 +468,7 @@ function frame() {
     faceNow[n] = next;
     setMorph(n, next);
   }
+  dresser?.update(dt);                       // spring-bone hair, cloth skirts
   controls.update();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -382,8 +476,8 @@ function frame() {
 
 // Open on the saved character, else a real body (the first preset) rather than the in-between neutral of the kit.
 if (!restore()) {
-  state.preset = BODY_PRESETS[0].id;
-  Object.assign(state.sliders, BODY_PRESETS[0].sliders);
+  const l = LOOK_BY_ID.get('race-day')!;
+  Object.assign(state.sliders, l.body); state.skin = l.skin;
 }
 resize();
 setView('full', true);
@@ -391,4 +485,4 @@ renderPanel();
 fetch('/__refs/').then((r) => r.json()).then((list: string[]) => { refs = list; if (['hair', 'outfit', 'gear'].includes(state.tab)) renderPanel(); }).catch(() => {});
 loadBody().catch((e) => { $('loading').textContent = `Could not load the body kit: ${e?.message ?? e}`; });
 requestAnimationFrame(frame);
-(window as any).designer = { state, setView, applyBody, renderPanel, headHeight, camera, controls, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };
+(window as any).designer = { state, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };

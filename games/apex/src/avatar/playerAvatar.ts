@@ -11,9 +11,12 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { AVATAR_STORAGE_KEY, DEFAULT_AVATAR, applyBodyShape, normaliseAvatar, type AvatarConfig } from '../../../../playkit/avatar/bodyKit';
 import { ContractPoser, type SeatTargets, type WalkState } from '../../../../playkit/avatar/avatarPoser';
+import { fitSkeleton, type BoneDeltas } from '../../../../playkit/avatar/skeletonFit';
+import { AvatarDresser } from '../../../../playkit/avatar/wardrobe/dress';
 
 const BODY_URL = '/games/apex/avatar/body.glb';
 const CONFIG_URL = '/games/apex/avatar/player.json';
+const KIT_URL = '/games/apex/avatar/kit.json';
 
 export interface PlayerAvatar {
   root: THREE.Group;
@@ -27,7 +30,7 @@ export interface PlayerAvatar {
   tick: (dt: number) => void;
 }
 
-let template: Promise<{ scene: THREE.Group; config: AvatarConfig } | null> | null = null;
+let template: Promise<{ scene: THREE.Group; config: AvatarConfig; bones: BoneDeltas | null } | null> | null = null;
 
 async function loadConfig(): Promise<AvatarConfig> {
   try {
@@ -43,7 +46,8 @@ async function loadConfig(): Promise<AvatarConfig> {
 
 function loadTemplate() {
   template ??= (async () => {
-    const [config, gltf] = await Promise.all([loadConfig(), new GLTFLoader().loadAsync(BODY_URL)]);
+    const [config, gltf, kit] = await Promise.all([loadConfig(), new GLTFLoader().loadAsync(BODY_URL),
+      fetch(KIT_URL).then((r) => (r.ok ? r.json() : null)).catch(() => null)]);
     const skin = new THREE.MeshPhysicalMaterial({ color: config.skin, roughness: 0.5, sheen: 0.35, sheenRoughness: 0.6, specularIntensity: 0.45 });
     skin.sheenColor.set(config.skin).offsetHSL(0, 0.1, 0.12);
     const iris = new THREE.Color(config.iris);
@@ -61,7 +65,7 @@ function loadTemplate() {
       } else m.material = skin;
       if (m.morphTargetInfluences) m.morphTargetInfluences.fill(0);
     });
-    return { scene: gltf.scene as THREE.Group, config };
+    return { scene: gltf.scene as THREE.Group, config, bones: (kit?.bones ?? null) as BoneDeltas | null };
   })().catch((e) => { console.warn('[avatar] could not load the player avatar:', e); return null; });
   return template;
 }
@@ -80,6 +84,14 @@ export async function createPlayerAvatar(): Promise<PlayerAvatar | null> {
     }
   });
   applyBodyShape(meshes, t.config.sliders);
+  // the skeleton follows the shape, then the outfit is built for this exact body
+  fitSkeleton(scene, t.config.sliders, t.bones);
+  let dresser: AvatarDresser | null = null;
+  try {
+    dresser = new AvatarDresser(scene);
+    dresser.apply(t.config.outfit, t.config.skin);
+    for (const m of dresser.morphMeshes()) if (!meshes.includes(m)) meshes.push(m);
+  } catch (e) { console.warn('[avatar] could not dress the avatar:', e); }
   const root = new THREE.Group();
   root.name = 'playerAvatar';
   root.add(scene);
@@ -101,6 +113,7 @@ export async function createPlayerAvatar(): Promise<PlayerAvatar | null> {
       const b = ph > 0 ? Math.sin(ph * Math.PI) : 0;
       if (ph >= 1) { blinkT = 0; next = 2 + Math.random() * 3.5; }
       setFace({ eyeBlinkLeft: b, eyeBlinkRight: b });
+      dresser?.update(dt);                     // spring-bone hair, cloth skirts (after the pose)
     },
   };
 }

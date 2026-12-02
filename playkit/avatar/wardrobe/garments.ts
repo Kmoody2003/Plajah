@@ -1,0 +1,328 @@
+/**
+ * garments.ts — clothes built from the body itself. A garment is a fitted layer cut out of the body surface by rules
+ * (trunk height, sleeve length, leg length, neckline, open front), pushed out along the normals by its thickness. It
+ * keeps the body's skin weights and body-shape blend shapes, so it fits every body, follows every slider and moves
+ * with every pose. Skirts and collars are extra geometry on top.
+ */
+import * as THREE from 'three';
+import { REGION, type BodyMap } from './bodyMap';
+import { fabricMaterial, type FabricSpec } from './fabrics';
+
+export type Slot = 'full' | 'top' | 'outer' | 'bottom' | 'feet' | 'hands';
+
+export interface CutRule {
+  /** trunk band covered, as torsoH (0 crotch … 1 neck base); omit = trunk not covered */
+  torso?: [number, number];
+  /** sleeves to this far along the arm (0 shoulder … 1 wrist); omit / 0 = sleeveless */
+  arms?: number;
+  /** legs covered from…to along the leg (0 hip … 1 ankle) */
+  legs?: [number, number];
+  feet?: boolean;
+  /** up the shin from the ankle, for boots (legT from this to 1 is covered) */
+  shaft?: number;
+  hands?: boolean;
+  neck?: boolean;
+  /** neckline: 'crew' (default), 'v' or 'scoop', depth in torsoH */
+  neckline?: { kind: 'crew' | 'v' | 'scoop' | 'mock'; depth?: number };
+  /** an open front (jackets, open shirts): half-width of the opening at the chest, metres */
+  open?: number;
+}
+
+export interface GarmentTemplate {
+  id: string;
+  slot: Slot;
+  cut: CutRule;
+  /** how far the layer stands off the skin, metres */
+  offset: number;
+  /** extra geometry */
+  skirt?: { length: number; flare: number };
+  collar?: 'shirt' | 'polo' | 'hood' | 'turtle';
+  /** shoes: a flat sole of this thickness, and its colour */
+  sole?: number;
+  soleColor?: string;
+}
+
+export interface GarmentItem {
+  id: string;
+  name: string;
+  template: string;
+  fabric: FabricSpec;
+  /** where it came from (reference sheet) */
+  source?: string;
+  tags?: string[];
+}
+
+export const TEMPLATES: Record<string, GarmentTemplate> = {
+  // tops
+  tee: { id: 'tee', slot: 'top', offset: 0.005, cut: { torso: [0.3, 1.0], arms: 0.42 } },
+  vtee: { id: 'vtee', slot: 'top', offset: 0.005, cut: { torso: [0.3, 1.0], arms: 0.42, neckline: { kind: 'v', depth: 0.16 } } },
+  polo: { id: 'polo', slot: 'top', offset: 0.006, cut: { torso: [0.3, 1.0], arms: 0.4 }, collar: 'polo' },
+  longsleeve: { id: 'longsleeve', slot: 'top', offset: 0.006, cut: { torso: [0.3, 1.0], arms: 0.97 } },
+  henley: { id: 'henley', slot: 'top', offset: 0.006, cut: { torso: [0.3, 1.0], arms: 0.97, neckline: { kind: 'v', depth: 0.07 } } },
+  shirt: { id: 'shirt', slot: 'top', offset: 0.007, cut: { torso: [0.26, 1.0], arms: 0.97 }, collar: 'shirt' },
+  shirtRolled: { id: 'shirtRolled', slot: 'top', offset: 0.007, cut: { torso: [0.26, 1.0], arms: 0.68 }, collar: 'shirt' },
+  shirtOpen: { id: 'shirtOpen', slot: 'outer', offset: 0.011, cut: { torso: [0.24, 1.0], arms: 0.7, open: 0.07 }, collar: 'shirt' },
+  blouse: { id: 'blouse', slot: 'top', offset: 0.007, cut: { torso: [0.32, 1.0], arms: 0.55, neckline: { kind: 'v', depth: 0.1 } } },
+  sweater: { id: 'sweater', slot: 'top', offset: 0.009, cut: { torso: [0.3, 1.0], arms: 0.97 } },
+  turtleneck: { id: 'turtleneck', slot: 'top', offset: 0.008, cut: { torso: [0.32, 1.0], arms: 0.97, neck: true }, collar: 'turtle' },
+  tank: { id: 'tank', slot: 'top', offset: 0.005, cut: { torso: [0.3, 1.0], neckline: { kind: 'scoop', depth: 0.12 } } },
+  sportsBra: { id: 'sportsBra', slot: 'top', offset: 0.004, cut: { torso: [0.6, 1.0], neckline: { kind: 'scoop', depth: 0.1 } } },
+  jersey: { id: 'jersey', slot: 'top', offset: 0.008, cut: { torso: [0.24, 1.0], arms: 0.4, neckline: { kind: 'v', depth: 0.1 } } },
+  hoodie: { id: 'hoodie', slot: 'top', offset: 0.012, cut: { torso: [0.22, 1.0], arms: 0.98 }, collar: 'hood' },
+  croppedHoodie: { id: 'croppedHoodie', slot: 'top', offset: 0.012, cut: { torso: [0.5, 1.0], arms: 0.98 }, collar: 'hood' },
+  // outerwear
+  jacket: { id: 'jacket', slot: 'outer', offset: 0.016, cut: { torso: [0.3, 1.0], arms: 0.99, open: 0.05 }, collar: 'shirt' },
+  zipJacket: { id: 'zipJacket', slot: 'outer', offset: 0.015, cut: { torso: [0.28, 1.0], arms: 0.99 }, collar: 'turtle' },
+  blazer: { id: 'blazer', slot: 'outer', offset: 0.015, cut: { torso: [0.2, 1.0], arms: 0.99, open: 0.06 }, collar: 'shirt' },
+  coat: { id: 'coat', slot: 'outer', offset: 0.018, cut: { torso: [-0.2, 1.0], arms: 0.99, legs: [0, 0.38], open: 0.05 }, collar: 'shirt' },
+  vest: { id: 'vest', slot: 'outer', offset: 0.016, cut: { torso: [0.28, 0.98], open: 0.04 } },
+  apron: { id: 'apron', slot: 'outer', offset: 0.02, cut: { torso: [-0.1, 0.9], legs: [0, 0.45] } },
+  // bottoms
+  jeans: { id: 'jeans', slot: 'bottom', offset: 0.006, cut: { torso: [-1, 0.4], legs: [0, 1.05] } },
+  trousers: { id: 'trousers', slot: 'bottom', offset: 0.008, cut: { torso: [-1, 0.42], legs: [0, 1.06] } },
+  cargo: { id: 'cargo', slot: 'bottom', offset: 0.011, cut: { torso: [-1, 0.4], legs: [0, 1.05] } },
+  joggers: { id: 'joggers', slot: 'bottom', offset: 0.009, cut: { torso: [-1, 0.42], legs: [0, 0.97] } },
+  leggings: { id: 'leggings', slot: 'bottom', offset: 0.003, cut: { torso: [-1, 0.44], legs: [0, 0.99] } },
+  shorts: { id: 'shorts', slot: 'bottom', offset: 0.008, cut: { torso: [-1, 0.4], legs: [0, 0.42] } },
+  denimShorts: { id: 'denimShorts', slot: 'bottom', offset: 0.006, cut: { torso: [-1, 0.38], legs: [0, 0.22] } },
+  skirtMini: { id: 'skirtMini', slot: 'bottom', offset: 0.007, cut: { torso: [-1, 0.42], legs: [0, 0.12] }, skirt: { length: 0.36, flare: 0.07 } },
+  skirtMidi: { id: 'skirtMidi', slot: 'bottom', offset: 0.007, cut: { torso: [-1, 0.42], legs: [0, 0.12] }, skirt: { length: 0.7, flare: 0.16 } },
+  // one-piece
+  raceSuit: { id: 'raceSuit', slot: 'full', offset: 0.008, cut: { torso: [-1, 1.0], arms: 0.98, legs: [0, 0.99], neck: true }, collar: 'turtle' },
+  coverall: { id: 'coverall', slot: 'full', offset: 0.011, cut: { torso: [-1, 1.0], arms: 0.97, legs: [0, 1.0] }, collar: 'shirt' },
+  // feet / hands
+  sneaker: { id: 'sneaker', slot: 'feet', offset: 0.009, cut: { feet: true }, sole: 0.022, soleColor: '#f1f0ec' },
+  hightop: { id: 'hightop', slot: 'feet', offset: 0.009, cut: { feet: true, shaft: 0.9 }, sole: 0.022, soleColor: '#f1f0ec' },
+  boot: { id: 'boot', slot: 'feet', offset: 0.011, cut: { feet: true, shaft: 0.82 }, sole: 0.028, soleColor: '#1c1a18' },
+  tallBoot: { id: 'tallBoot', slot: 'feet', offset: 0.011, cut: { feet: true, shaft: 0.6 }, sole: 0.03, soleColor: '#1c1a18' },
+  loafer: { id: 'loafer', slot: 'feet', offset: 0.007, cut: { feet: true }, sole: 0.014, soleColor: '#2a1c14' },
+  heel: { id: 'heel', slot: 'feet', offset: 0.006, cut: { feet: true }, sole: 0.012, soleColor: '#141414' },
+  sandal: { id: 'sandal', slot: 'feet', offset: 0.004, cut: { feet: true }, sole: 0.02, soleColor: '#5a4632' },
+  raceBoot: { id: 'raceBoot', slot: 'feet', offset: 0.009, cut: { feet: true, shaft: 0.86 }, sole: 0.012, soleColor: '#1a1a1a' },
+  gloves: { id: 'gloves', slot: 'hands', offset: 0.004, cut: { hands: true } },
+};
+
+/** Which body vertices does a cut rule cover? */
+export function coverMask(map: BodyMap, cut: CutRule): Uint8Array {
+  const m = new Uint8Array(map.count);
+  const { region: R, torsoH: H, armT: A, legT: L, pos } = map;
+  const chestZ = map.joints.upperChest?.z ?? 0;
+  for (let i = 0; i < map.count; i++) {
+    const r = R[i];
+    let on = false;
+    if ((r === REGION.torso || r === REGION.pelvis) && cut.torso) on = H[i] >= cut.torso[0] && H[i] <= cut.torso[1];
+    else if (r === REGION.neck) on = !!cut.neck && H[i] <= 1.12;
+    else if (r === REGION.upperArm || r === REGION.forearm) {
+      on = !!cut.arms && A[i] <= cut.arms;
+      if (!on && cut.torso && r === REGION.upperArm && A[i] < 0.08) on = H[i] >= cut.torso[0] && H[i] <= cut.torso[1];   // the shoulder cap
+    } else if (r === REGION.hand) on = !!cut.hands || (!!cut.arms && cut.arms >= 0.99 && A[i] <= 1.03);
+    else if (r === REGION.thigh || r === REGION.shin) {
+      on = !!cut.legs && L[i] >= cut.legs[0] && L[i] <= cut.legs[1];
+      if (!on && cut.shaft !== undefined) on = L[i] >= cut.shaft;
+      if (!on && r === REGION.thigh && cut.torso && cut.torso[0] < 0 && L[i] < 0.06) on = true;      // the seat
+    } else if (r === REGION.foot) on = !!cut.feet;
+    else if (r === REGION.nails) on = (!!cut.hands && A[i] > 0.9) || (!!cut.feet && L[i] > 0.9);
+    if (!on) continue;
+    const x = pos[i * 3], y = H[i], front = pos[i * 3 + 2] - chestZ > 0;
+    if (cut.neckline && cut.neckline.kind !== 'crew' && cut.neckline.kind !== 'mock' && front && (r === REGION.torso || r === REGION.neck)) {
+      const d = cut.neckline.depth ?? 0.12;
+      const w = cut.neckline.kind === 'v' ? Math.max(0, 1 - Math.abs(x) / 0.075) : Math.max(0, 1 - (x / 0.1) ** 2);
+      if (y > 1 - d * w) on = false;
+    }
+    if (cut.open && front && r === REGION.torso && Math.abs(x) < cut.open * (0.6 + 0.6 * Math.min(1, Math.max(0, y)))) on = false;
+    m[i] = on ? 1 : 0;
+  }
+  return m;
+}
+
+/** Cut the covered triangles out of the body into a new skinned layer, offset along the normals. */
+export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpec): THREE.SkinnedMesh {
+  const body = map.body, g = body.geometry;
+  const mask = coverMask(map, t.cut);
+  const idx = map.index;
+  const remap = new Int32Array(map.count).fill(-1);
+  const keep: number[] = [];
+  const tris: number[] = [];
+  for (let k = 0; k < idx.length; k += 3) {
+    const a = idx[k], b = idx[k + 1], c = idx[k + 2];
+    if (!(mask[a] && mask[b] && mask[c])) continue;
+    for (const v of [a, b, c]) if (remap[v] < 0) { remap[v] = keep.length; keep.push(v); }
+    tris.push(remap[a], remap[b], remap[c]);
+  }
+  const n = keep.length;
+  const geo = new THREE.BufferGeometry();
+  const P = g.getAttribute('position') as THREE.BufferAttribute, N = g.getAttribute('normal') as THREE.BufferAttribute;
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
+  // the sole: the lowest part of the foot
+  let footMin = Infinity;
+  if (t.sole) for (const v of keep) if (map.region[v] === REGION.foot) footMin = Math.min(footMin, P.getY(v));
+  for (let j = 0; j < n; j++) {
+    const v = keep[j];
+    let off = t.offset;
+    // looser at the hem and the cuffs, snug at the shoulders and waist band
+    if (t.slot === 'outer' || t.slot === 'top') off *= 1 + 0.4 * Math.max(0, 0.6 - map.torsoH[v]);
+    pos[j * 3] = P.getX(v) + N.getX(v) * off;
+    pos[j * 3 + 1] = P.getY(v) + N.getY(v) * off;
+    pos[j * 3 + 2] = P.getZ(v) + N.getZ(v) * off;
+    if (t.sole && map.region[v] === REGION.foot && P.getY(v) < footMin + 0.025) {
+      pos[j * 3 + 1] = Math.min(pos[j * 3 + 1], footMin - t.sole * 0.35);
+      pos[j * 3] += Math.sign(P.getX(v) - (map.joints[P.getX(v) >= 0 ? 'leftFoot' : 'rightFoot']?.x ?? 0)) * 0.004;
+    }
+    nor[j * 3] = N.getX(v); nor[j * 3 + 1] = N.getY(v); nor[j * 3 + 2] = N.getZ(v);
+  }
+  if (t.slot === 'feet') smoothShoe(pos, tris, n, keep, map);
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  if (t.sole) {
+    // the sole: the bottom band takes the sole colour. The material is white and the vertex colours carry the colour
+    // (with a pattern texture the upper stays white so the texture shows).
+    const col = new Float32Array(n * 3), sc = new THREE.Color(t.soleColor ?? '#1c1a18');
+    const upper = fabric.pattern && fabric.pattern !== 'plain' ? new THREE.Color(1, 1, 1) : new THREE.Color(fabric.color);
+    for (let j = 0; j < n; j++) {
+      const c = pos[j * 3 + 1] < footMin + t.sole * 0.75 ? sc : upper;
+      col[j * 3] = c.r; col[j * 3 + 1] = c.g; col[j * 3 + 2] = c.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  }
+  for (const name of ['uv', 'skinIndex', 'skinWeight'] as const) {
+    const src = g.getAttribute(name) as THREE.BufferAttribute | undefined;
+    if (!src) continue;
+    const Arr = (src.array as any).constructor;
+    const out = new Arr(n * src.itemSize);
+    for (let j = 0; j < n; j++) for (let c = 0; c < src.itemSize; c++) out[j * src.itemSize + c] = src.array[keep[j] * src.itemSize + c];
+    geo.setAttribute(name, new THREE.BufferAttribute(out, src.itemSize, src.normalized));
+  }
+  // body-shape blend shapes only (the face's are not needed on clothes)
+  const dict = body.morphTargetDictionary ?? {};
+  const names = Object.keys(dict).filter((k) => k.startsWith('body_'));
+  geo.morphAttributes.position = names.map((name) => {
+    const src = g.morphAttributes.position![dict[name]] as THREE.BufferAttribute;
+    const out = new Float32Array(n * 3);
+    for (let j = 0; j < n; j++) for (let c = 0; c < 3; c++) out[j * 3 + c] = src.array[keep[j] * 3 + c];
+    return new THREE.BufferAttribute(out, 3);
+  });
+  geo.morphTargetsRelative = true;
+  geo.setIndex(tris);
+  const mat = fabricMaterial(fabric);
+  if (t.sole) { mat.vertexColors = true; mat.color.set(0xffffff); }
+  const mesh = new THREE.SkinnedMesh(geo, mat);
+  mesh.name = `garment:${t.id}`;
+  mesh.morphTargetDictionary = Object.fromEntries(names.map((k, i) => [k, i]));
+  mesh.morphTargetInfluences = names.map((k) => body.morphTargetInfluences?.[dict[k]] ?? 0);
+  mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false;
+  mesh.bind(body.skeleton, body.bindMatrix);
+  mesh.userData.mask = mask;
+  // extras: skirt, collar
+  if (t.skirt) mesh.add(buildSkirt(map, t, fabric));
+  if (t.collar) { const c = buildCollar(map, t.collar, fabric, t.offset); if (c) mesh.add(c); }
+  return mesh;
+}
+
+/** Shoes: smooth the foot shell into a shoe (no toes), keeping the sole flat and the opening where it is. */
+function smoothShoe(pos: Float32Array, tris: number[], n: number, keep: number[], map: BodyMap): void {
+  const nb: Array<Set<number>> = Array.from({ length: n }, () => new Set());
+  for (let k = 0; k < tris.length; k += 3) { const [a, b, c] = [tris[k], tris[k + 1], tris[k + 2]]; nb[a].add(b).add(c); nb[b].add(a).add(c); nb[c].add(a).add(b); }
+  // only the front of the foot (toes, ball) is smoothed; the heel and the opening keep their shape
+  const toesZ = (s: number) => (map.joints[s > 0 ? 'leftToes' : 'rightToes']?.z ?? 0.1) - 0.05;
+  const move = keep.map((v, j) => map.region[v] === REGION.foot && pos[j * 3 + 2] > toesZ(pos[j * 3]) - 0.03);
+  const tmp = new Float32Array(pos.length);
+  for (let it = 0; it < 14; it++) {
+    tmp.set(pos);
+    for (let j = 0; j < n; j++) {
+      if (!move[j] || !nb[j].size) continue;
+      let x = 0, y = 0, z = 0;
+      for (const q of nb[j]) { x += pos[q * 3]; y += pos[q * 3 + 1]; z += pos[q * 3 + 2]; }
+      const k = nb[j].size;
+      tmp[j * 3] = pos[j * 3] * 0.4 + (x / k) * 0.6;
+      tmp[j * 3 + 1] = Math.max(pos[j * 3 + 1], pos[j * 3 + 1] * 0.4 + (y / k) * 0.6);     // never pushes the sole down
+      tmp[j * 3 + 2] = Math.max(pos[j * 3 + 2], pos[j * 3 + 2] * 0.4 + (z / k) * 0.6);     // keeps the toe box length
+    }
+    pos.set(tmp);
+  }
+}
+
+/** rigid helper geometry skinned to one bone of the body's skeleton */
+function rigid(map: BodyMap, geo: THREE.BufferGeometry, bone: string, mat: THREE.Material, name: string): THREE.SkinnedMesh {
+  const n = geo.getAttribute('position').count;
+  const bi = Math.max(0, map.boneIndex(bone));
+  const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) { si[i * 4] = bi; sw[i * 4] = 1; }
+  geo.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
+  geo.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+  const m = new THREE.SkinnedMesh(geo, mat);
+  m.name = name; m.castShadow = true; m.frustumCulled = false;
+  m.bind(map.body.skeleton, map.body.bindMatrix);
+  return m;
+}
+export { rigid as rigidPart };
+
+function buildSkirt(map: BodyMap, t: GarmentTemplate, fabric: FabricSpec): THREE.SkinnedMesh {
+  // a flared tube from the waist band: its top ring is the body's girth there
+  const hips = map.joints.hips, waistH = t.cut.torso?.[1] ?? 0.4;
+  let rx = 0.15, rz = 0.11, wy = hips.y;
+  { let mx = 0, mz = 0, sy = 0, k = 0;
+    for (let i = 0; i < map.count; i++) {
+      if (map.region[i] !== REGION.pelvis && map.region[i] !== REGION.torso) continue;
+      if (Math.abs(map.torsoH[i] - waistH * 0.6) > 0.04) continue;
+      mx = Math.max(mx, Math.abs(map.pos[i * 3])); mz = Math.max(mz, Math.abs(map.pos[i * 3 + 2] - hips.z)); sy += map.pos[i * 3 + 1]; k++;
+    }
+    if (k) { rx = mx + 0.012; rz = mz + 0.015; wy = sy / k; } }
+  const seg = 48, rows = 10, L = t.skirt!.length, F = t.skirt!.flare;
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  for (let r = 0; r <= rows; r++) {
+    const v = r / rows, y = wy - v * L, grow = 1 + (F / Math.max(rx, rz)) * Math.pow(v, 0.8) + 0.25 * v;
+    for (let s = 0; s <= seg; s++) {
+      const a = (s / seg) * Math.PI * 2, wave = 1 + 0.025 * Math.sin(a * 9) * v;
+      pos.push(hips.x + Math.sin(a) * rx * grow * wave, y, hips.z + Math.cos(a) * rz * grow * wave);
+      uv.push(s / seg * 3, v * 2);
+    }
+  }
+  for (let r = 0; r < rows; r++) for (let s = 0; s < seg; s++) { const a = r * (seg + 1) + s, b = a + seg + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx); geo.computeVertexNormals();
+  const mat = fabricMaterial(fabric);
+  mat.name = `cloth:skirt:${t.id}`;
+  const mesh = rigid(map, geo, 'hips', mat, `skirt:${t.id}`);
+  // the same tube as a cloth grid (no seam column): the waist band is sewn on, the hem swings (playkit ClothSim)
+  const points: number[] = [], pin: number[] = [], maxDist: number[] = [];
+  for (let r = 0; r <= rows; r++) for (let sI = 0; sI < seg; sI++) {
+    const k = (r * (seg + 1) + sI) * 3;
+    points.push(pos[k], pos[k + 1], pos[k + 2]);
+    pin.push(r === 0 ? 1 : 0);
+    maxDist.push(0.02 + 0.22 * (r / rows));
+  }
+  mesh.userData.cloth = { name: `skirt:${t.id}`, material: mat.name, cols: seg, rows: rows + 1, wrapU: true, points, pin, maxDist,
+    drive: 2.5, stretch: 2e-6, bend: 4e-4, damping: 1.2, radius: 0.01 };
+  return mesh;
+}
+
+function buildCollar(map: BodyMap, kind: NonNullable<GarmentTemplate['collar']>, fabric: FabricSpec, offset: number): THREE.SkinnedMesh | null {
+  const neck = map.joints.neck, chest = map.joints.upperChest;
+  if (!neck || !chest) return null;
+  // neck girth at the base
+  let rx = 0.06, rz = 0.06;
+  { let mx = 0, mz = 0, k = 0;
+    for (let i = 0; i < map.count; i++) if (map.region[i] === REGION.neck && Math.abs(map.pos[i * 3 + 1] - neck.y) < 0.02) { mx = Math.max(mx, Math.abs(map.pos[i * 3] - neck.x)); mz = Math.max(mz, Math.abs(map.pos[i * 3 + 2] - neck.z)); k++; }
+    if (k) { rx = mx; rz = mz; } }
+  const geo = new THREE.BufferGeometry();
+  const pos: number[] = [], idx: number[] = [];
+  const seg = 40;
+  const ring = (h: number, grow: number, from = 0, to = 1) => { for (let s = 0; s <= seg; s++) { const a = (from + (to - from) * s / seg) * Math.PI * 2; pos.push(neck.x + Math.sin(a) * (rx + offset + grow), neck.y + h, neck.z + Math.cos(a) * (rz + offset + grow)); } };
+  if (kind === 'turtle') { ring(-0.015, 0.002); ring(0.032, 0.0); }
+  else if (kind === 'hood') {
+    // the hood lying down: a soft roll around the back and sides of the neck
+    ring(-0.03, 0.03, 0.18, 0.82); ring(0.0, 0.065, 0.18, 0.82); ring(0.04, 0.05, 0.18, 0.82); ring(0.05, 0.02, 0.18, 0.82);
+  } else {
+    // shirt / polo: stand at the back, open in front, falling over at the top
+    const open = kind === 'polo' ? 0.1 : 0.12;
+    ring(-0.015, 0.003, open, 1 - open); ring(0.03, 0.006, open, 1 - open); ring(0.015, 0.03, open, 1 - open);
+  }
+  const rows = pos.length / 3 / (seg + 1);
+  for (let r = 0; r < rows - 1; r++) for (let s = 0; s < seg; s++) { const a = r * (seg + 1) + s, b = a + seg + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Array((pos.length / 3) * 2).fill(0).map((_, i) => (i % 2 ? 0.5 : (i / 2) / (seg + 1))), 2));
+  geo.setIndex(idx); geo.computeVertexNormals();
+  return rigid(map, geo, 'neck', fabricMaterial(fabric), `collar:${kind}`);
+}

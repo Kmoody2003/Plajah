@@ -1,0 +1,184 @@
+/**
+ * dress.ts — put an outfit on a body: garments (cut from the body), hair, beard, brows and gear, built for the body as
+ * it is shaped now; skin hidden where opaque clothes cover it (no poke-through); skin, lips, teeth and tongue painted.
+ * Call apply() again after the body shape changes.
+ */
+import * as THREE from 'three';
+import { buildBodyMap, REGION, type BodyMap } from './bodyMap';
+import { buildGarment, coverMask, TEMPLATES } from './garments';
+import { buildShoes } from './shoes';
+import { buildHair, buildBeard, buildBrows, HAIR_STYLES, BEARD_STYLES, BROW_STYLES } from './hair';
+import { buildAccessory } from './accessories';
+import { buildArgillaHair, argillaHandles } from './argillaHair';
+import { SpringBones, type CapsuleSpec, type SpringChainSpec } from '../../character/springBones';
+import { ClothSim, type ClothSimSpec } from '../../character/clothSim';
+import { GARMENT_BY_ID, ACCESSORY_BY_ID, type OutfitSelection } from './catalog';
+
+export class AvatarDresser {
+  readonly body: THREE.SkinnedMesh;
+  private fullIndex: THREE.BufferAttribute;
+  private items: THREE.Object3D[] = [];
+  private addedBones: THREE.Bone[] = [];
+  /** hair (ponytails, long hair) on spring bones: step it with update(dt) */
+  springs: SpringBones | null = null;
+  /** skirts as simulated cloth */
+  cloth: ClothSim | null = null;
+  map: BodyMap | null = null;
+
+  constructor(readonly scene: THREE.Object3D) {
+    let body: THREE.SkinnedMesh | null = null;
+    scene.traverse((o) => {
+      const m = o as THREE.SkinnedMesh;
+      if (m.isSkinnedMesh && (m.geometry.getAttribute('_region') || m.geometry.getAttribute('_REGION'))) body = m;
+    });
+    if (!body) throw new Error('AvatarDresser: no body with body regions (re-export the kit body)');
+    this.body = body;
+    // its own geometry: clones of one avatar share geometry, and dressing rewrites the index (hidden skin) and colours
+    this.body.geometry = this.body.geometry.clone();
+    this.fullIndex = (this.body.geometry.getIndex() as THREE.BufferAttribute).clone();
+  }
+
+  /** every mesh carrying body_* blend shapes (body + garments), for applyBodyShape */
+  morphMeshes(): THREE.Mesh[] {
+    // the body, the eyeballs (they carry the body shapes too) and every garment
+    const out: THREE.Mesh[] = [];
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m.morphTargetDictionary && Object.keys(m.morphTargetDictionary).some((k) => k.startsWith('body_'))) out.push(m);
+    });
+    return out;
+  }
+
+  clear(): void {
+    for (const it of this.items) {
+      it.removeFromParent();
+      it.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); } });
+    }
+    this.items = [];
+    for (const b of this.addedBones) b.removeFromParent();
+    this.addedBones = [];
+    this.springs = null;
+    this.cloth = null;                         // its render mesh sits beside the skirt, so it left with the garment
+    this.body.geometry.setIndex(this.fullIndex.clone());
+  }
+
+  /** step the simulations (spring-bone hair); call once a frame after the pose is set */
+  update(dt: number): void { this.springs?.update(dt); this.cloth?.update(dt); }
+
+  apply(sel: OutfitSelection, skin: string): void {
+    this.clear();
+    const map = this.map = buildBodyMap(this.body);
+    const parent = this.body.parent ?? this.scene;
+    const hide = new Uint8Array(map.count);
+    const wear = (id: string | undefined) => {
+      if (!id) return;
+      const item = GARMENT_BY_ID.get(id);
+      const t = item && TEMPLATES[item.template];
+      if (!item || !t) return;
+      const mesh = t.slot === 'feet' ? buildShoes(map, t, item.fabric) : buildGarment(map, t, item.fabric);
+      parent.add(mesh); this.items.push(mesh);
+      if (t.id !== 'sandal' && t.id !== 'sportsBra') {
+        const m = (mesh.userData.mask as Uint8Array | undefined) ?? coverMask(map, t.cut);
+        for (let i = 0; i < map.count; i++) if (m[i]) hide[i] = 1;
+      }
+    };
+    if (sel.full) wear(sel.full); else { wear(sel.top); wear(sel.bottom); }
+    wear(sel.outer); wear(sel.feet); wear(sel.hands);
+
+    // skin under opaque clothes is not drawn (keeps it from poking through when posed)
+    const idx = this.fullIndex.array;
+    const keep: number[] = [];
+    for (let k = 0; k < idx.length; k += 3) {
+      const a = idx[k], b = idx[k + 1], c = idx[k + 2];
+      if (hide[a] && hide[b] && hide[c]) continue;
+      keep.push(a, b, c);
+    }
+    this.body.geometry.setIndex(keep);
+
+    // head: hair (flattened under hats / gone under a helmet), beard, brows, gear
+    const gear = sel.gear.map((g) => ACCESSORY_BY_ID.get(g)).filter((g): g is NonNullable<typeof g> => !!g);
+    const hat = gear.find((g) => g.slot === 'head');
+    const style = HAIR_STYLES.find((h) => h.id === sel.hair) ?? HAIR_STYLES[0];
+    const springs: SpringChainSpec[] = [];
+    if (hat?.kind !== 'helmet') {
+      // the real hair system (Argilla strand cards, locs, braids, spring ponytails) where it covers the style, over a
+      // short scalp shell; the shell-only styles (crops, fades, afros) come from hair.ts
+      const argilla = argillaHandles(style) ? buildArgillaHair(map, style, sel.hairColor) : null;
+      const hair = buildHair(map, argilla ? { ...style, strands: undefined, ponytail: undefined } : style, sel.hairColor);
+      if (argilla) {
+        for (const m of argilla.meshes) hair.add(m);                       // braids, locs, ponytails and long hair hang below hats
+        this.addedBones.push(...argilla.bones);
+        springs.push(...argilla.springs);
+      }
+      // under a hat only hanging hair shows (and a ponytail through the back of a cap)
+      if (hat) for (const c of hair.children) if (c.name === 'hair:shell' || c.name === 'hair:bun') c.visible = false;
+      parent.add(hair); this.items.push(hair);
+    }
+    const beard = buildBeard(map, BEARD_STYLES.find((b) => b.id === sel.beard) ?? BEARD_STYLES[0], sel.hairColor);
+    parent.add(beard); this.items.push(beard);
+    const brows = buildBrows(map, BROW_STYLES.find((b) => b.id === sel.brows) ?? BROW_STYLES[0], sel.hairColor);
+    parent.add(brows); this.items.push(brows);
+    for (const g of gear) { const a = buildAccessory(map, g); parent.add(a); this.items.push(a); }
+
+    this.paintSkin(map, skin);
+    const caps = this.capsules(map);
+    if (springs.length) this.springs = new SpringBones(this.scene, springs, caps);
+    const cloth: ClothSimSpec[] = [];
+    for (const it of this.items) it.traverse((o) => { if (o.userData.cloth) cloth.push(o.userData.cloth as ClothSimSpec); });
+    if (cloth.length) {
+      try { this.cloth = new ClothSim(this.scene, cloth, [...caps, ...this.legCapsules(map)]); }
+      catch (e) { console.warn('[wardrobe] cloth sim unavailable:', e); }
+    }
+  }
+
+  /** hips and thighs, for skirts */
+  private legCapsules(map: BodyMap): CapsuleSpec[] {
+    const bones = new Map(this.body.skeleton.bones.map((b) => [b.name, b] as const));
+    const local = (bone: string, p: THREE.Vector3): [number, number, number] => {
+      const b = bones.get(bone)!; b.updateMatrixWorld(true);
+      const v = b.worldToLocal(this.body.localToWorld(p.clone())); return [v.x, v.y, v.z];
+    };
+    const J = map.joints, out: CapsuleSpec[] = [];
+    if (bones.get('hips')) out.push({ bone: 'hips', a: local('hips', J.leftUpperLeg.clone().setX(J.leftUpperLeg.x * 0.6)), b: local('hips', J.rightUpperLeg.clone().setX(J.rightUpperLeg.x * 0.6)), r: 0.13 });
+    for (const s of ['left', 'right']) if (bones.get(`${s}UpperLeg`)) out.push({ bone: `${s}UpperLeg`, a: local(`${s}UpperLeg`, J[`${s}UpperLeg`]), b: local(`${s}UpperLeg`, J[`${s}LowerLeg`]), r: 0.075 });
+    return out;
+  }
+
+  /** collision capsules for hair and cloth: head, neck, shoulders (in each bone's own space) */
+  private capsules(map: BodyMap): CapsuleSpec[] {
+    const bones = new Map(this.body.skeleton.bones.map((b) => [b.name, b] as const));
+    const out: CapsuleSpec[] = [];
+    const local = (bone: string, p: THREE.Vector3): [number, number, number] => {
+      const b = bones.get(bone)!; b.updateMatrixWorld(true);
+      const v = b.worldToLocal(this.body.localToWorld(p.clone())); return [v.x, v.y, v.z];
+    };
+    const H = map.head, J = map.joints;
+    if (bones.get('head')) out.push({ bone: 'head', a: local('head', H.centre.clone().add(new THREE.Vector3(0, 0.02, 0))), b: local('head', H.centre.clone().add(new THREE.Vector3(0, -0.04, 0.01))), r: H.radius * 0.95 });
+    if (bones.get('neck')) out.push({ bone: 'neck', a: local('neck', J.neck), b: local('neck', J.head), r: 0.055 });
+    if (bones.get('upperChest')) out.push({ bone: 'upperChest', a: local('upperChest', J.leftUpperArm.clone().setY(J.neck.y - 0.05)), b: local('upperChest', J.rightUpperArm.clone().setY(J.neck.y - 0.05)), r: 0.09 });
+    return out;
+  }
+
+  /** skin tone with natural lips, nails, teeth and tongue (vertex colours on the body) */
+  paintSkin(map: BodyMap, skin: string): void {
+    const g = this.body.geometry;
+    const base = new THREE.Color(skin);
+    const lips = base.clone().lerp(new THREE.Color('#9a4a4a'), 0.35).multiplyScalar(0.92);
+    const nails = base.clone().lerp(new THREE.Color('#f2d6cc'), 0.45);
+    const teeth = new THREE.Color('#e9e3d2'), tongue = new THREE.Color('#b0505a');
+    const scalp = base.clone().multiplyScalar(0.93);
+    const col = new Float32Array(map.count * 3);
+    for (let i = 0; i < map.count; i++) {
+      const r = map.region[i];
+      const c = r === REGION.lips ? lips : r === REGION.nails ? nails : r === REGION.teeth ? teeth : r === REGION.tongue ? tongue : r === REGION.scalp ? scalp : base;
+      col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const mat = this.body.material as THREE.MeshPhysicalMaterial;
+    if (!mat.vertexColors || !mat.color.equals(new THREE.Color(1, 1, 1))) {
+      mat.vertexColors = true; mat.color.set(0xffffff);
+      if ('sheenColor' in mat) mat.sheenColor.set(skin).offsetHSL(0, 0.1, 0.12);
+      mat.needsUpdate = true;
+    }
+  }
+}

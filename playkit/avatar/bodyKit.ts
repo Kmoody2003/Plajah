@@ -6,6 +6,7 @@
  * No three.js import: meshes are passed in duck-typed.
  */
 import { SLIDERS } from './bodyContract';
+import { DEFAULT_OUTFIT, LOOK_BY_ID, type OutfitSelection } from './wardrobe/catalog';
 
 export interface AvatarConfig {
   version: 1;
@@ -15,6 +16,10 @@ export interface AvatarConfig {
   iris: string;
   /** the preset the body started from, if the sliders haven't moved since */
   preset?: string;
+  /** the look it started from (wardrobe/catalog LOOKS) */
+  look?: string;
+  /** what the character wears: clothes, hair, beard, brows, gear */
+  outfit: OutfitSelection;
 }
 
 export const DEFAULT_AVATAR: AvatarConfig = {
@@ -24,6 +29,8 @@ export const DEFAULT_AVATAR: AvatarConfig = {
   skin: '#c68a64',
   iris: '#5a3a22',
   preset: 'f-adult',
+  look: 'race-day',
+  outfit: DEFAULT_OUTFIT,
 };
 
 /** Where a saved avatar lives on this device until Plajah ID sync carries it everywhere. */
@@ -44,6 +51,21 @@ export function normaliseAvatar(raw: unknown): AvatarConfig {
     skin: hex(r.skin, DEFAULT_AVATAR.skin),
     iris: hex(r.iris, DEFAULT_AVATAR.iris),
     preset: typeof r.preset === 'string' ? r.preset : undefined,
+    look: typeof r.look === 'string' ? r.look : undefined,
+    outfit: normaliseOutfit(r.outfit, typeof r.look === 'string' ? r.look : undefined),
+  };
+}
+
+function normaliseOutfit(raw: unknown, look?: string): OutfitSelection {
+  const base = (look && LOOK_BY_ID.get(look)?.outfit) || DEFAULT_OUTFIT;
+  if (!raw || typeof raw !== 'object') return { ...base, gear: [...base.gear] };
+  const r = raw as Partial<OutfitSelection>;
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+  return {
+    full: str(r.full), top: str(r.top), outer: str(r.outer), bottom: str(r.bottom), feet: str(r.feet), hands: str(r.hands),
+    hair: str(r.hair) ?? base.hair, hairColor: typeof r.hairColor === 'string' && /^#[0-9a-f]{6}$/i.test(r.hairColor) ? r.hairColor : base.hairColor,
+    beard: str(r.beard) ?? 'none', brows: str(r.brows) ?? 'natural',
+    gear: Array.isArray(r.gear) ? r.gear.filter((g): g is string => typeof g === 'string').slice(0, 8) : [],
   };
 }
 

@@ -3,15 +3,28 @@
  "name": "Driver",
  "sliders": {
   "sex": 1,
-  "age": 30,
+  "age": 29,
   "height": 0.5,
-  "mass": 0.45,
-  "muscle": 0.65,
+  "mass": 0.5,
+  "muscle": 0.6,
   "proportions": 0.5,
   "blendA": 0.3333333333333333,
   "blendB": 0.3333333333333333,
   "blendC": 0.3333333333333333
  },
- "skin": "#c68a64",
- "iris": "#5a3a22"
+ "skin": "#a86d4a",
+ "iris": "#5a3a22",
+ "look": "race-day",
+ "outfit": {
+  "full": "race-plajah",
+  "feet": "raceboot-black",
+  "hands": "gloves-race",
+  "hair": "lowfade",
+  "hairColor": "#15110e",
+  "beard": "boxed",
+  "brows": "natural",
+  "gear": [
+   "watch-steel"
+  ]
+ }
 }

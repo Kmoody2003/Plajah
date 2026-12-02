@@ -476,6 +476,42 @@ def add_shape_kit(mesh_obj, eyeballs, arm_obj, kit: dict):
                 v.co = v.co + d
 
 
+# ── body regions: what an outfit / hair / mouth paint keys on (glTF custom attribute _region) ─────────────────────
+# Codes are fixed (playkit/avatar/outfits.ts REGION): skin 0, scalp 1, torso 2, pelvis 3, upper arm 4, forearm 5,
+# hand 6, thigh 7, shin 8, foot 9, lips 10, nails 11, teeth 12, tongue 13, neck 14.
+REGION_BY_BONE = [
+    (('upperChest', 'chest', 'spine'), 2), (('hips',), 3), (('Shoulder', 'UpperArm'), 4), (('LowerArm',), 5),
+    (('Hand', 'Thumb', 'Index', 'Middle', 'Ring', 'Little'), 6), (('UpperLeg',), 7), (('LowerLeg',), 8),
+    (('Foot', 'Toes'), 9), (('neck',), 14),
+]
+REGION_BY_GROUP = [('scalp', 1), ('lips', 10), ('fingernails', 11), ('toenails', 11),
+                   ('helper-upper-teeth', 12), ('helper-lower-teeth', 12), ('helper-tongue', 13)]
+
+
+def add_regions(mesh_obj, arm_obj):
+    bones = {b.name for b in arm_obj.data.bones}
+    gname = {g.index: g.name for g in mesh_obj.vertex_groups}
+    def bone_region(name):
+        for keys, code in REGION_BY_BONE:
+            if any(name == k or name.endswith(k) or (k[0].isupper() and k in name) for k in keys):
+                return code
+        return 0
+    attr = mesh_obj.data.attributes.new('_region', 'FLOAT', 'POINT')
+    vals = []
+    for v in mesh_obj.data.vertices:
+        groups = {gname.get(e.group): e.weight for e in v.groups}
+        code = None
+        for g, c in REGION_BY_GROUP:
+            if groups.get(g, 0) > 0.5:
+                code = c
+                break
+        if code is None:
+            best = max(((w, n) for n, w in groups.items() if n in bones), default=(0, None))
+            code = bone_region(best[1]) if best[1] else 0
+        vals.append(float(code))
+    attr.data.foreach_set('value', vals)
+
+
 def main():
     job = json.load(open(sys.argv[-1]))
     out = job['outDir']
@@ -492,6 +528,7 @@ def main():
     t_pose(mesh_obj, arm_obj)
     ground_and_centre(mesh_obj, arm_obj)
     face = add_expression_shapes(mesh_obj, job['makehuman'])
+    add_regions(mesh_obj, arm_obj)
     eyeballs = add_eyeballs(arm_obj, eye_r, job.get('irisColor', [0.29, 0.18, 0.1]))
     if job.get('shapeKit'):
         add_shape_kit(mesh_obj, eyeballs, arm_obj, job['shapeKit'])
@@ -507,7 +544,7 @@ def main():
     glb = os.path.join(out, 'body.glb')
     bpy.ops.export_scene.gltf(filepath=glb, export_format='GLB', use_selection=True, export_skins=True,
                               export_yup=True, export_animations=False, export_extras=True, export_morph=True,
-                              export_morph_normal=False, export_vertex_color='ACTIVE')
+                              export_morph_normal=False, export_vertex_color='ACTIVE', export_attributes=True)
     write_sample(mesh_obj, arm_obj, os.path.join(out, 'body.sample.json'))
     json.dump({'id': job['id'], 'glb': glb, 'vertices': len(mesh_obj.data.vertices),
                'bones': len(arm_obj.data.bones), 'face': face, 'warnings': warnings}, open(os.path.join(out, 'export.json'), 'w'), indent=1)

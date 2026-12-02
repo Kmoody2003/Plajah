@@ -1,0 +1,255 @@
+/**
+ * catalog.ts — the avatar library, built from the reference folder (D:\plajah game assets deign from promtps\racer\
+ * Game Avatars & NPCs): every tee, polo, shirt, jacket, trouser, skirt, shoe, hat, pair of glasses and work piece on
+ * the sheets, with its colour and fabric; plus the race-day kit for Apex; plus LOOKS — complete characters matching
+ * the turnaround sheets (they double as the city's people).
+ */
+import type { GarmentItem } from './garments';
+import type { AccessoryItem } from './accessories';
+
+const g = (id: string, name: string, template: string, color: string, pattern?: GarmentItem['fabric']['pattern'], source?: string, extra: Partial<GarmentItem['fabric']> = {}): GarmentItem =>
+  ({ id, name, template, fabric: { color, pattern, ...extra }, source });
+
+const TOPS_SHEET = 'Game asset sheet of tops';
+const BOTTOMS_SHEET = 'Character wardrobe: bottoms';
+const JACKETS_SHEET = 'Jacket and coat asset sheet';
+const SHOES_SHEET = 'Game character footwear wardrobe';
+const ACTIVE_SHEET = 'Character wardrobe: activewear';
+const WORK_SHEET = 'Workwear and utility accessories';
+
+export const GARMENTS: GarmentItem[] = [
+  // ── tops (tops sheet, row by row) ──
+  g('tee-white', 'White tee', 'tee', '#f2f1ee', 'knit', TOPS_SHEET),
+  g('vtee-navy', 'Navy V-neck tee', 'vtee', '#1d2638', 'knit', TOPS_SHEET),
+  g('tee-heather', 'Heather grey tee', 'tee', '#9a9c9f', 'knit', TOPS_SHEET),
+  g('tee-olive', 'Olive pocket tee', 'tee', '#6b7552', 'knit', TOPS_SHEET),
+  g('tee-grey', 'Grey pocket tee', 'tee', '#8f9296', 'knit', TOPS_SHEET),
+  g('tee-charcoal', 'Charcoal tee', 'tee', '#55585c', 'knit', TOPS_SHEET),
+  g('polo-navy', 'Navy polo', 'polo', '#1f2a44', 'knit', TOPS_SHEET),
+  g('polo-burgundy', 'Burgundy polo', 'polo', '#6e1f2a', 'knit', TOPS_SHEET),
+  g('polo-green', 'Forest polo', 'polo', '#1f5a32', 'knit', TOPS_SHEET),
+  g('polo-white', 'White polo', 'polo', '#f3f2ef', 'knit', TOPS_SHEET),
+  g('polo-red', 'Red polo', 'polo', '#c42127', 'knit', TOPS_SHEET),
+  g('polo-maroon', 'Maroon pocket polo', 'polo', '#5a1d2a', 'knit', TOPS_SHEET),
+  g('blouse-linen', 'White linen popover', 'blouse', '#f1efe8', 'canvas', TOPS_SHEET),
+  g('shirt-oxford', 'Light blue oxford', 'shirtRolled', '#a9c4e3', 'canvas', TOPS_SHEET),
+  g('blouse-floral', 'Navy floral blouse', 'blouse', '#1c2540', 'floral', TOPS_SHEET, { color2: '#e7a3a8', color3: '#f3efe2' }),
+  g('shirt-utility', 'Sage utility shirt', 'shirtRolled', '#8ea183', 'canvas', TOPS_SHEET),
+  g('shirt-chambray', 'Chambray shirt', 'shirt', '#9fb7d6', 'denim', TOPS_SHEET),
+  g('ls-black', 'Black long sleeve', 'longsleeve', '#1a1a1c', 'knit', TOPS_SHEET),
+  g('henley-charcoal', 'Charcoal henley', 'henley', '#4a4c50', 'knit', TOPS_SHEET),
+  g('waffle-oat', 'Oatmeal waffle knit', 'longsleeve', '#d9cdb4', 'knit', TOPS_SHEET),
+  g('breton', 'Breton stripe', 'longsleeve', '#f4f2ec', 'stripes', TOPS_SHEET, { color2: '#1d2742' }),
+  g('tee-mustard', 'Mustard boxy tee', 'tee', '#d4a82c', 'knit', TOPS_SHEET),
+  g('cardigan-navy', 'Navy cardigan', 'shirtOpen', '#22346a', 'knit', TOPS_SHEET),
+  g('vtee-terracotta', 'Terracotta V-neck', 'vtee', '#c4664c', 'knit', TOPS_SHEET),
+  // from the people sheets
+  g('turtle-charcoal', 'Charcoal mock-neck sweater', 'turtleneck', '#35373b', 'knit', 'East Asian female turnaround'),
+  g('shirt-denim', 'Denim work shirt', 'shirtRolled', '#46648c', 'denim', 'Elderly male craftsman turnaround'),
+  g('shirt-white', 'White dress shirt', 'shirt', '#f6f6f4', 'canvas', 'Female business executive turnaround'),
+  g('flannel-red', 'Red flannel (open)', 'shirtOpen', '#8e2a2a', 'plaid', 'Male worker turnaround', { color2: '#1a1414', color3: '#c04a3a' }),
+  g('tee-crew-cream', 'Cream crew tee', 'tee', '#efe6d2', 'knit', 'Female avatar turnaround'),
+  // ── activewear ──
+  g('hoodie-grey', 'Grey zip hoodie', 'hoodie', '#5b5d61', 'knit', 'Athletic male turnaround'),
+  g('hoodie-pink', 'Pink cropped hoodie', 'croppedHoodie', '#f2b6c6', 'knit', ACTIVE_SHEET),
+  g('hoodie-black', 'Black graphic hoodie', 'hoodie', '#141416', 'knit', ACTIVE_SHEET),
+  g('sportsbra-black', 'Black sports bra', 'sportsBra', '#151517', 'knit', ACTIVE_SHEET),
+  g('sportsbra-lilac', 'Lilac sports bra', 'sportsBra', '#9b86c6', 'knit', ACTIVE_SHEET),
+  g('jersey-basket', 'Blue basketball jersey', 'tank', '#2448a8', 'knit', ACTIVE_SHEET),
+  g('jersey-football', 'Navy football shirt', 'jersey', '#1d2d6a', 'knit', ACTIVE_SHEET),
+  g('jersey-baseball', 'Pinstripe baseball shirt', 'jersey', '#f3f3f3', 'pinstripe', ACTIVE_SHEET, { color2: '#1d2742' }),
+  // ── outerwear (jackets sheet) ──
+  g('jk-biker', 'Black leather biker', 'jacket', '#17171a', 'leather', JACKETS_SHEET),
+  g('jk-bomber', 'Brown leather bomber', 'jacket', '#3a2a22', 'leather', JACKETS_SHEET),
+  g('jk-trench', 'Leather trench', 'coat', '#2e211c', 'leather', JACKETS_SHEET),
+  g('jk-suede', 'Suede trucker', 'jacket', '#5a4530', 'suede', JACKETS_SHEET),
+  g('jk-denim', 'Denim jacket', 'jacket', '#36557e', 'denim', JACKETS_SHEET),
+  g('jk-denim-light', 'Washed denim jacket', 'jacket', '#9db3c4', 'denim', JACKETS_SHEET),
+  g('jk-denim-black', 'Black denim jacket', 'jacket', '#2b2d31', 'denim', JACKETS_SHEET),
+  g('jk-sherpa', 'Sherpa denim jacket', 'jacket', '#25395e', 'denim', JACKETS_SHEET),
+  g('blazer-navy', 'Navy blazer', 'blazer', '#1e2a46', 'plain', JACKETS_SHEET),
+  g('blazer-grey', 'Grey tweed blazer', 'blazer', '#6c6c6a', 'tweed', JACKETS_SHEET, { color2: '#3c3c3a' }),
+  g('blazer-black', 'Black blazer', 'blazer', '#151517', 'plain', JACKETS_SHEET),
+  g('blazer-check', 'Check blazer', 'blazer', '#6e5c46', 'plaid', JACKETS_SHEET, { color2: '#3d3226', color3: '#8c7a62' }),
+  g('jk-field', 'Olive field jacket', 'jacket', '#5f6847', 'canvas', 'Female avatar turnaround'),
+  g('trk-navy', 'Navy track jacket', 'zipJacket', '#1e2a5a', 'plain', ACTIVE_SHEET),
+  g('trk-green', 'Charcoal & lime track jacket', 'zipJacket', '#2b3330', 'plain', ACTIVE_SHEET),
+  g('windbreaker-red', 'Red windbreaker', 'zipJacket', '#e3452f', 'plain', ACTIVE_SHEET),
+  g('vest-utility', 'Olive utility vest', 'vest', '#5c6142', 'canvas', WORK_SHEET),
+  g('vest-hiviz', 'Reflective safety vest', 'vest', '#ff7a1a', 'hiviz', WORK_SHEET),
+  g('apron-canvas', 'Canvas shop apron', 'apron', '#5a4632', 'canvas', WORK_SHEET),
+  g('apron-denim', 'Denim work apron', 'apron', '#24344e', 'denim', WORK_SHEET),
+  // ── bottoms (bottoms sheet) ──
+  g('jeans-mid', 'Natural wear jeans', 'jeans', '#4a6d96', 'denim', BOTTOMS_SHEET),
+  g('jeans-dark', 'Dark rinse jeans', 'jeans', '#1f2c4a', 'denim', BOTTOMS_SHEET),
+  g('jeans-black', 'Black jeans', 'jeans', '#1c1c1f', 'denim', BOTTOMS_SHEET),
+  g('cargo-olive', 'Olive cargo pants', 'cargo', '#5b6340', 'canvas', BOTTOMS_SHEET),
+  g('cargo-khaki', 'Desert khaki cargos', 'cargo', '#c7b38a', 'canvas', BOTTOMS_SHEET),
+  g('cargo-camo', 'Camo cargos', 'cargo', '#4a4f3a', 'camo', BOTTOMS_SHEET, { color2: '#2a2c22', color3: '#7b7a5c' }),
+  g('trousers-wool', 'Grey wool trousers', 'trousers', '#6a6b6d', 'tweed', BOTTOMS_SHEET, { color2: '#55565a' }),
+  g('chinos-khaki', 'Khaki chinos', 'trousers', '#c4ad86', 'canvas', BOTTOMS_SHEET),
+  g('trousers-navy', 'Navy trousers', 'trousers', '#1e2945', 'plain', BOTTOMS_SHEET),
+  g('trousers-olive', 'Olive pleated trousers', 'trousers', '#6b7555', 'canvas', 'East Asian female turnaround'),
+  g('work-pants', 'Brown work pants', 'cargo', '#5a5246', 'canvas', 'Elderly male craftsman turnaround'),
+  g('shorts-denim', 'Frayed denim shorts', 'denimShorts', '#5e82ad', 'denim', BOTTOMS_SHEET),
+  g('shorts-run', 'Black running shorts', 'shorts', '#17171a', 'plain', BOTTOMS_SHEET),
+  g('shorts-cargo', 'Khaki cargo shorts', 'shorts', '#b49c72', 'canvas', BOTTOMS_SHEET),
+  g('shorts-print', 'Tropical print shorts', 'shorts', '#2e6b6e', 'floral', BOTTOMS_SHEET, { color2: '#e86a3a', color3: '#f2d16b' }),
+  g('skirt-plaid', 'Plaid pleated skirt', 'skirtMini', '#8e1f24', 'plaid', BOTTOMS_SHEET, { color2: '#1a1414', color3: '#e0c060' }),
+  g('skirt-black', 'Black button skirt', 'skirtMini', '#151517', 'plain', BOTTOMS_SHEET),
+  g('skirt-denim', 'Denim mini skirt', 'skirtMini', '#4f73a0', 'denim', BOTTOMS_SHEET),
+  g('skirt-floral', 'Floral midi skirt', 'skirtMidi', '#f1e2cf', 'floral', BOTTOMS_SHEET, { color2: '#d86a7a', color3: '#6a9a6a' }),
+  g('joggers-grey', 'Charcoal joggers', 'joggers', '#2f3134', 'knit', 'Athletic male turnaround'),
+  g('trk-pants-navy', 'Navy track pants', 'joggers', '#1e2a5a', 'plain', ACTIVE_SHEET),
+  g('leggings-black', 'Black leggings', 'leggings', '#141416', 'plain', ACTIVE_SHEET),
+  g('leggings-camo', 'Neon camo leggings', 'leggings', '#e84a8a', 'camo', ACTIVE_SHEET, { color2: '#3ac0e0', color3: '#f2d83a' }),
+  g('leggings-ombre', 'Lilac leggings', 'leggings', '#6a5a9a', 'plain', ACTIVE_SHEET),
+  // ── one-piece ──
+  g('race-plajah', 'Plajah race suit', 'raceSuit', '#5a1488', 'plain', 'Apex race day'),
+  g('race-midnight', 'Midnight race suit', 'raceSuit', '#1a0f24', 'plain', 'Apex race day'),
+  g('race-magenta', 'Magenta race suit', 'raceSuit', '#b8004a', 'plain', 'Apex race day'),
+  g('race-white', 'White race suit', 'raceSuit', '#efeff2', 'plain', 'Apex race day'),
+  g('race-orange', 'Copper race suit', 'raceSuit', '#c45a1a', 'plain', 'Apex race day'),
+  g('coverall-navy', 'Navy mechanic coverall', 'coverall', '#24314f', 'canvas', 'Apex pit crew'),
+  // ── footwear (footwear sheet) ──
+  g('hightop-red', 'Red high-top canvas', 'hightop', '#c4222a', 'canvas', SHOES_SHEET),
+  g('sneaker-neon', 'Neon sci-fi sneaker', 'sneaker', '#1f2a2c', 'plain', SHOES_SHEET),
+  g('lowtop-yellow', 'Yellow low-top', 'sneaker', '#e4c22a', 'canvas', SHOES_SHEET),
+  g('lowtop-blue', 'Blue low-top', 'sneaker', '#2a58b0', 'canvas', SHOES_SHEET),
+  g('boot-combat', 'Heavy combat boot', 'boot', '#2a2a2c', 'leather', SHOES_SHEET),
+  g('boot-adventure', 'Adventurer boot', 'tallBoot', '#5a3622', 'leather', SHOES_SHEET),
+  g('boot-chelsea', 'Chelsea boot', 'boot', '#6a4128', 'suede', SHOES_SHEET),
+  g('loafer-brown', 'Classic leather loafer', 'loafer', '#4a2a1c', 'leather', SHOES_SHEET),
+  g('slipon-navy', 'Casual slip-on', 'loafer', '#2a3a66', 'canvas', SHOES_SHEET),
+  g('loafer-black', 'Dress loafer', 'loafer', '#141416', 'leather', SHOES_SHEET),
+  g('sandal-outdoor', 'Rugged sandal', 'sandal', '#3a2a22', 'leather', SHOES_SHEET),
+  g('slide-cork', 'Casual slide', 'sandal', '#8a8a74', 'canvas', SHOES_SHEET),
+  g('flipflop', 'Thong flip-flop', 'sandal', '#3a5a5a', 'plain', SHOES_SHEET),
+  g('runner-lime', 'Performance runner', 'sneaker', '#9be22a', 'canvas', SHOES_SHEET),
+  g('hightop-orange', 'Chunky high-top (orange)', 'hightop', '#e4622a', 'leather', SHOES_SHEET),
+  g('trail-camo', 'Trail runner', 'sneaker', '#5a5a3a', 'camo', SHOES_SHEET, { color2: '#3a3a2a', color3: '#8a7a4a' }),
+  g('sneaker-white', 'White leather sneaker', 'sneaker', '#f2f2f0', 'leather', 'East Asian female turnaround'),
+  g('boot-work', 'Brown work boot', 'boot', '#6a4a2e', 'leather', 'Male worker turnaround'),
+  g('heel-black', 'Black pump', 'heel', '#16161a', 'leather', 'Female business executive turnaround'),
+  g('trainer-grey', 'Grey trainer', 'sneaker', '#4a4c50', 'canvas', 'Athletic male turnaround'),
+  g('raceboot-black', 'Race boots', 'raceBoot', '#121214', 'leather', 'Apex race day'),
+  // ── hands ──
+  g('gloves-race', 'Race gloves', 'gloves', '#141416', 'leather', 'Apex race day'),
+  g('gloves-work', 'Leather work gloves', 'gloves', '#8a7a5a', 'suede', WORK_SHEET),
+  g('gloves-grip', 'Utility grip gloves', 'gloves', '#7a7c80', 'knit', WORK_SHEET),
+];
+
+const a = (id: string, name: string, kind: AccessoryItem['kind'], slot: AccessoryItem['slot'], color: string, extra: Partial<AccessoryItem> = {}): AccessoryItem =>
+  ({ id, name, kind, slot, color, ...extra });
+const EYE = 'Eyewear product sheet', HATS = 'Headwear asset sheet';
+
+export const ACCESSORIES: AccessoryItem[] = [
+  // eyewear sheet EYW-01 … 12
+  a('eyw-aviator', 'Gold aviators', 'sunglasses', 'eyes', '#c8a85a', { frame: 'aviator', metal: true, color2: '#2a3a2a', source: EYE }),
+  a('eyw-tortoise', 'Tortoise frames', 'glasses', 'eyes', '#5a3a22', { frame: 'wayfarer', source: EYE }),
+  a('eyw-sport', 'Sport shield', 'sport', 'eyes', '#141416', { frame: 'wrap', color2: '#4a3a8a', source: EYE }),
+  a('eyw-clear', 'Clear frames', 'glasses', 'eyes', '#e8ecef', { frame: 'square', source: EYE }),
+  a('eyw-wayfarer', 'Black wayfarer sunglasses', 'sunglasses', 'eyes', '#111113', { frame: 'wayfarer', color2: '#1a2a1a', source: EYE }),
+  a('eyw-browline', 'Browline frames', 'glasses', 'eyes', '#4a2e1c', { frame: 'clubmaster', source: EYE }),
+  a('eyw-round-rose', 'Rose gold round', 'glasses', 'eyes', '#c9907a', { frame: 'round', metal: true, source: EYE }),
+  a('eyw-cateye', 'Tortoise cat-eye sunglasses', 'sunglasses', 'eyes', '#5a3a22', { frame: 'cateye', color2: '#3a2414', source: EYE }),
+  a('eyw-navy', 'Navy rectangle frames', 'glasses', 'eyes', '#22325a', { frame: 'square', source: EYE }),
+  a('eyw-octagon', 'Silver octagon', 'glasses', 'eyes', '#c0c2c6', { frame: 'octagon', metal: true, source: EYE }),
+  a('eyw-pilot', 'Tortoise pilot sunglasses', 'sunglasses', 'eyes', '#5a3a22', { frame: 'square', color2: '#3a2a14', source: EYE }),
+  a('eyw-round-black', 'Black round wire', 'glasses', 'eyes', '#18181a', { frame: 'round', metal: true, source: EYE }),
+  // headwear sheet
+  a('cap-denim', 'Washed denim cap', 'cap', 'head', '#5d7fa8', { pattern: 'denim', source: HATS }),
+  a('cap-camo', 'Camo trucker', 'cap', 'head', '#5a6040', { pattern: 'camo', color2: '#2a2c22', source: HATS }),
+  a('cap-navy', 'Navy cap', 'cap', 'head', '#1f2a48', { source: HATS }),
+  a('cap-red', 'Faded red cap', 'cap', 'head', '#b44a4a', { source: HATS }),
+  a('beanie-charcoal', 'Charcoal cuff beanie', 'beanie', 'head', '#3a3c40', { source: HATS }),
+  a('beanie-olive', 'Olive beanie', 'beanie', 'head', '#5d6644', { source: HATS }),
+  a('beanie-orange', 'Orange pom beanie', 'beanie', 'head', '#e8641e', { color2: '#f07a2a', source: HATS }),
+  a('beanie-cream', 'Cream waffle beanie', 'beanie', 'head', '#ece6d8', { source: HATS }),
+  a('hat-straw', 'Straw sun hat', 'sunhat', 'head', '#d9c59a', { color2: '#1a1a1a', source: HATS }),
+  a('hat-bucket-khaki', 'Khaki boonie', 'bucket', 'head', '#c4b28c', { source: HATS }),
+  a('hat-panama', 'Panama', 'fedora', 'head', '#dccaa0', { color2: '#1a1a1a', source: HATS }),
+  a('hat-bucket-olive', 'Olive bucket hat', 'bucket', 'head', '#6a7250', { source: HATS }),
+  a('hat-fedora-brown', 'Brown fedora', 'fedora', 'head', '#4a3022', { color2: '#6a4a32', source: HATS }),
+  a('hat-fedora-black', 'Black fedora', 'fedora', 'head', '#161618', { color2: '#0a0a0a', source: HATS }),
+  a('hat-straw-fedora', 'Straw fedora', 'fedora', 'head', '#e0cfa6', { color2: '#8a7a6a', source: HATS }),
+  a('hat-fedora-grey', 'Grey fedora', 'fedora', 'head', '#4a4c50', { color2: '#222', source: HATS }),
+  // race day
+  a('helmet-plajah', 'Plajah race helmet', 'helmet', 'head', '#f2f2f4', { color2: '#d40055', source: 'Apex race day' }),
+  a('helmet-black', 'Matte black helmet', 'helmet', 'head', '#18181a', { color2: '#ff8c00', source: 'Apex race day' }),
+  // jewellery / bags / work
+  a('watch-steel', 'Steel watch', 'watch', 'wrist', '#c4c6ca', { source: 'Jewelry and accessories asset sheet' }),
+  a('watch-black', 'Black sport watch', 'watch', 'wrist', '#1a1a1c', { pattern: 'leather', color2: '#2a2a2e', source: 'East Asian female turnaround' }),
+  a('watch-gold', 'Gold watch', 'watch', 'wrist', '#c8a85a', { color2: '#f2e6c8', source: 'Jewelry and accessories asset sheet' }),
+  a('chain-gold', 'Gold chain', 'chain', 'neck', '#d4af5a', { source: 'Jewelry and accessories asset sheet' }),
+  a('chain-silver', 'Silver chain', 'chain', 'neck', '#c8cacc', { source: 'Jewelry and accessories asset sheet' }),
+  a('earrings-gold', 'Gold studs', 'earrings', 'ears', '#d4af5a', { source: 'Jewelry and accessories asset sheet' }),
+  a('earrings-pearl', 'Pearl studs', 'earrings', 'ears', '#f2eee4', { source: 'Jewelry and accessories asset sheet' }),
+  a('belt-brown', 'Brown leather belt', 'belt', 'waist', '#4a2e1c', { source: 'Formalwear and accessories flat lay' }),
+  a('belt-black', 'Black leather belt', 'belt', 'waist', '#141416', { source: 'Formalwear and accessories flat lay' }),
+  a('toolbelt', 'Leather tool belt', 'toolbelt', 'waist', '#4a3424', { source: WORK_SHEET }),
+  a('backpack-black', 'Black backpack', 'backpack', 'back', '#1c1c1e', { source: 'Game asset sheet for bags' }),
+  a('backpack-blue', 'Blue duffel pack', 'backpack', 'back', '#24489a', { source: 'Game asset sheet for bags' }),
+  a('lanyard', 'ID lanyard', 'lanyard', 'neck', '#22325a', { source: 'Doctor turnaround' }),
+  a('stethoscope', 'Stethoscope', 'stethoscope', 'neck', '#1a1a1a', { source: 'Doctor turnaround' }),
+];
+
+/** What a character wears. Every slot optional; `full` replaces top + bottom. */
+export interface OutfitSelection {
+  full?: string; top?: string; outer?: string; bottom?: string; feet?: string; hands?: string;
+  hair: string; hairColor: string; beard: string; brows: string;
+  gear: string[];
+}
+
+export interface Look {
+  id: string;
+  name: string;
+  /** the reference sheet it recreates */
+  source?: string;
+  role?: string;
+  body: Record<string, number>;
+  skin: string;
+  iris?: string;
+  outfit: OutfitSelection;
+}
+
+const o = (x: Partial<OutfitSelection>): OutfitSelection => ({ hair: 'crew', hairColor: '#241b16', beard: 'none', brows: 'natural', gear: [], ...x });
+const L = (id: string, name: string, source: string, role: string, body: Record<string, number>, skin: string, outfit: Partial<OutfitSelection>, iris?: string): Look =>
+  ({ id, name, source, role, body, skin, outfit: o(outfit), iris });
+
+export const LOOKS: Look[] = [
+  // Apex race day first
+  L('race-day', 'Race day', 'Apex', 'Driver', { sex: 1, age: 29, muscle: 0.6 }, '#a86d4a', { full: 'race-plajah', feet: 'raceboot-black', hands: 'gloves-race', hair: 'lowfade', hairColor: '#15110e', beard: 'boxed', gear: ['watch-steel'] }),
+  L('race-day-f', 'Race day', 'Apex', 'Driver', { sex: 0, age: 27, muscle: 0.55 }, '#c68a64', { full: 'race-magenta', feet: 'raceboot-black', hands: 'gloves-race', hair: 'lowpony', hairColor: '#3b2619', gear: ['watch-black'] }),
+  L('pit-crew', 'Pit crew', 'Apex', 'Mechanic', { sex: 1, age: 38, mass: 0.6, muscle: 0.6 }, '#8d5638', { full: 'coverall-navy', feet: 'boot-work', hands: 'gloves-grip', hair: 'buzz', hairColor: '#15110e', beard: 'stubble', gear: ['cap-navy'] }),
+  // the turnaround sheets
+  L('athletic-casual', 'Athletic casual', 'Athletic male game avatar turnaround', 'Runner', { sex: 1, age: 27, muscle: 0.7, mass: 0.42 }, '#c99a76', { top: 'hoodie-grey', bottom: 'joggers-grey', feet: 'trainer-grey', hair: 'lowfade', hairColor: '#15110e', beard: 'stubble' }),
+  L('field-jacket', 'Field jacket', 'Female avatar turnaround views', 'Photographer', { sex: 0, age: 26 }, '#6e3f27', { top: 'tee-crew-cream', outer: 'jk-field', bottom: 'jeans-dark', feet: 'boot-chelsea', hair: 'afropuff', hairColor: '#15110e', gear: ['watch-black'] }),
+  L('doctor', 'Doctor', 'Doctor turnaround views', 'Doctor', { sex: 1, age: 34 }, '#a86d4a', { top: 'polo-navy', bottom: 'chinos-khaki', feet: 'loafer-brown', hair: 'sidepart', hairColor: '#15110e', beard: 'boxed', gear: ['belt-brown', 'lanyard', 'stethoscope'] }),
+  L('executive', 'Business executive', 'Female business executive turnaround', 'Executive', { sex: 0, age: 46 }, '#eac3a6', { top: 'shirt-white', outer: 'blazer-navy', bottom: 'trousers-navy', feet: 'heel-black', hair: 'bob', hairColor: '#8a6a4a', gear: ['watch-steel'] }, '#3a5f7d'),
+  L('craftsman', 'Craftsman', 'Elderly male craftsman turnaround', 'Carpenter', { sex: 1, age: 68, muscle: 0.45 }, '#dba987', { top: 'shirt-denim', bottom: 'work-pants', feet: 'boot-work', hair: 'ivy', hairColor: '#c8c6c2', beard: 'boxed', gear: ['belt-brown', 'toolbelt'] }, '#6f8fa8'),
+  L('worker', 'Worker', 'Male worker character turnaround', 'Builder', { sex: 1, age: 33, muscle: 0.7, mass: 0.55 }, '#c68a64', { top: 'tee-charcoal', outer: 'flannel-red', bottom: 'jeans-mid', feet: 'boot-work', hair: 'crew', hairColor: '#15110e', beard: 'stubble', gear: ['belt-brown'] }),
+  L('minimal', 'Minimal', 'East Asian female character turnaround', 'Designer', { sex: 0, age: 32, blendA: 0.15, blendB: 0.75, blendC: 0.1 }, '#eac3a6', { top: 'turtle-charcoal', bottom: 'trousers-olive', feet: 'sneaker-white', hair: 'lob', hairColor: '#15110e', gear: ['watch-black'] }),
+  L('architect', 'Architect', 'Female architect turnaround views', 'Architect', { sex: 0, age: 38 }, '#a86d4a', { top: 'ls-black', outer: 'blazer-grey', bottom: 'trousers-wool', feet: 'loafer-black', hair: 'pixie', hairColor: '#241b16', gear: ['eyw-round-black'] }),
+  L('artist', 'Artist', 'Female artist character turnaround', 'Painter', { sex: 0, age: 29 }, '#8d5638', { top: 'breton', bottom: 'cargo-khaki', feet: 'hightop-red', hair: 'locsLong', hairColor: '#241b16', gear: ['earrings-gold'] }),
+  L('elder-gent', 'Neighbour', 'Elderly man character turnarounds', 'Retiree', { sex: 1, age: 76, mass: 0.55 }, '#eac3a6', { top: 'cardigan-navy', bottom: 'chinos-khaki', feet: 'loafer-brown', hair: 'crew', hairColor: '#c8c6c2', beard: 'mustache', gear: ['eyw-browline', 'hat-fedora-grey'] }),
+  L('young-male', 'Street', 'Young male avatar turnaround views', 'Student', { sex: 1, age: 19, mass: 0.4 }, '#6e3f27', { top: 'tee-white', outer: 'jk-denim', bottom: 'jeans-black', feet: 'hightop-orange', hair: 'highfade', hairColor: '#15110e', gear: ['chain-silver'] }),
+  L('runner-f', 'Athletic', 'Athletic female avatar turnaround', 'Athlete', { sex: 0, age: 25, muscle: 0.75, mass: 0.38 }, '#a86d4a', { top: 'sportsbra-black', outer: 'windbreaker-red', bottom: 'leggings-black', feet: 'runner-lime', hair: 'ponytail', hairColor: '#15110e', gear: ['watch-black'] }),
+  L('athletic-woman', 'Gym', 'Athletic woman turnaround views', 'Coach', { sex: 0, age: 31, muscle: 0.7 }, '#c68a64', { top: 'hoodie-pink', bottom: 'leggings-ombre', feet: 'trainer-grey', hair: 'bun', hairColor: '#5a3b24' }),
+  L('biker', 'Biker', 'Male character turnaround views', 'Rider', { sex: 1, age: 36, muscle: 0.62 }, '#dba987', { top: 'tee-white', outer: 'jk-biker', bottom: 'jeans-dark', feet: 'boot-combat', hair: 'quiff', hairColor: '#3b2619', beard: 'stubble', gear: ['eyw-aviator', 'belt-black'] }),
+  L('smart-casual', 'Smart casual', 'Man character turnaround views', 'Manager', { sex: 1, age: 41, mass: 0.55 }, '#c99a76', { top: 'shirt-oxford', outer: 'blazer-check', bottom: 'chinos-khaki', feet: 'loafer-brown', hair: 'sidepart', hairColor: '#5a3b24', gear: ['watch-gold', 'belt-brown'] }),
+  L('weekend', 'Weekend', 'Man turnaround views for game', 'Neighbour', { sex: 1, age: 30 }, '#8d5638', { top: 'polo-green', bottom: 'shorts-cargo', feet: 'slide-cork', hair: 'curlytop', hairColor: '#241b16', beard: 'goatee', gear: ['cap-red'] }),
+  L('city-woman', 'City', 'Woman turnaround views for game', 'Commuter', { sex: 0, age: 34 }, '#dba987', { top: 'blouse-floral', bottom: 'jeans-mid', feet: 'boot-chelsea', hair: 'longWavy', hairColor: '#7a4a2a', gear: ['eyw-cateye', 'earrings-pearl'] }),
+  L('character-woman', 'Boho', 'Character turnaround views of woman', 'Musician', { sex: 0, age: 27 }, '#55301e', { top: 'tee-mustard', bottom: 'skirt-floral', feet: 'sandal-outdoor', hair: 'boxbraids', hairColor: '#15110e', gear: ['earrings-gold', 'hat-straw'] }),
+  L('character-f1', 'Preppy', 'Female character turnaround views', 'Teacher', { sex: 0, age: 29 }, '#f6dccb', { top: 'polo-white', outer: 'cardigan-navy', bottom: 'skirt-plaid', feet: 'loafer-black', hair: 'shag', hairColor: '#c9a66b' }, '#3a5f7d'),
+  L('character-f2', 'Off duty', 'Female character turnaround views (2)', 'Barista', { sex: 0, age: 24 }, '#c68a64', { top: 'tee-heather', outer: 'jk-denim-light', bottom: 'shorts-denim', feet: 'lowtop-yellow', hair: 'curls', hairColor: '#3b2619', gear: ['beanie-cream'] }),
+  L('character-m1', 'Utility', 'Male character turnaround views (2)', 'Courier', { sex: 1, age: 28, muscle: 0.6 }, '#a86d4a', { top: 'tee-olive', outer: 'vest-utility', bottom: 'cargo-olive', feet: 'boot-combat', hair: 'locsTied', hairColor: '#15110e', beard: 'full', gear: ['backpack-black'] }),
+  L('character-sheet', 'Tracksuit', 'Character sheet for game avatar', 'Footballer', { sex: 1, age: 22, muscle: 0.7 }, '#6e3f27', { top: 'tee-white', outer: 'trk-navy', bottom: 'trk-pants-navy', feet: 'runner-lime', hair: 'waves', hairColor: '#15110e' }),
+  L('asset-sheet', 'Hi-vis', 'Character asset sheet turnaround', 'Road crew', { sex: 1, age: 45, mass: 0.6 }, '#dba987', { top: 'tee-grey', outer: 'vest-hiviz', bottom: 'cargo-khaki', feet: 'boot-work', hands: 'gloves-work', hair: 'buzz', hairColor: '#5a3b24', beard: 'full', gear: ['cap-navy', 'eyw-clear'] }),
+  L('game-avatar', 'Chef', 'Game avatar turnaround views', 'Chef', { sex: 0, age: 36, mass: 0.6 }, '#8d5638', { top: 'tee-white', outer: 'apron-denim', bottom: 'jeans-black', feet: 'slipon-navy', hair: 'braidedUpdo', hairColor: '#15110e' }),
+];
+
+export const GARMENT_BY_ID = new Map(GARMENTS.map((x) => [x.id, x]));
+export const ACCESSORY_BY_ID = new Map(ACCESSORIES.map((x) => [x.id, x]));
+export const LOOK_BY_ID = new Map(LOOKS.map((x) => [x.id, x]));
+export const DEFAULT_OUTFIT: OutfitSelection = LOOKS[0].outfit;

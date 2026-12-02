@@ -8,7 +8,7 @@
  *   npx tsx scripts/avatar/makeShapeKit.ts            # → D:\Plajah Runtime\avatar\kit\neutral\body.glb + kit.json
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SLIDERS, slidersToMakeHuman, type SliderValues } from '../../playkit/avatar/bodyContract';
 
@@ -45,11 +45,27 @@ for (const e of extremes) {
   const sample = join(OUT, e.name, 'body.sample.json');
   kit[e.name] = neutralOnly && existsSync(sample) ? sample : exportBody(e.name, e.sliders);
 }
-exportBody('neutral', {}, { shapeKit: kit });
+const neutralSample = exportBody('neutral', {}, { shapeKit: kit });
+// How each extreme moves the joints (bone heads, contract axes): the avatar loader moves the skeleton with the shape.
+const heads = (path: string) => JSON.parse(readFileSync(path, 'utf8')).boneHeads as Record<string, [number, number, number]>;
+const base = heads(neutralSample);
+const bones: Record<string, Record<string, [number, number, number]>> = {};
+for (const e of extremes) {
+  const h = heads(kit[e.name]);
+  const d: Record<string, [number, number, number]> = {};
+  for (const [b, p] of Object.entries(h)) {
+    const q = base[b];
+    if (!q) continue;
+    const v = [p[0] - q[0], p[1] - q[1], p[2] - q[2]].map((x) => Math.round(x * 1e5) / 1e5) as [number, number, number];
+    if (Math.hypot(...v) > 1e-4) d[b] = v;
+  }
+  bones[`body_${e.name}`] = d;
+}
 writeFileSync(join(OUT, 'kit.json'), JSON.stringify({
   contract: 1,
   body: 'neutral/body.glb',
   sliders: SLIDERS.map((s) => ({ id: s.id, label: s.label, min: s.min, max: s.max, default: s.default })),
   shapes: extremes.map((e) => `body_${e.name}`),
-}, null, 1));
+  bones,
+}));
 console.log(`kit: ${extremes.length} shapes → ${OUT}/neutral/body.glb`);

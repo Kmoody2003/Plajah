@@ -107,3 +107,15 @@ button { font: inherit; color: inherit; }
   border: 1px solid var(--ad-line); font-size: 13px; color: var(--ad-text); backdrop-filter: blur(18px); opacity: 0; transition: opacity 0.25s; pointer-events: none; max-width: 520px; text-align: center; }
 .ad-toast.show { opacity: 1; }
 .ad-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ad-dim); font-size: 14px; letter-spacing: 0.04em; }
+
+/* wardrobe pickers */
+.ad-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px; vertical-align: -1px; box-shadow: 0 0 0 1px rgba(255,255,255,0.25); }
+.ad-chips .ad-chip { height: 32px; font-size: 12.5px; padding: 0 12px; }
+.ad-looks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ad-look { text-align: left; padding: 10px 12px; border-radius: 16px; border: 1px solid var(--ad-line); background: rgba(255, 255, 255, 0.03); cursor: pointer; color: var(--ad-text); display: flex; flex-direction: column; gap: 3px; }
+.ad-look b { font-size: 13.5px; font-weight: 700; }
+.ad-look small { font-size: 11.5px; color: var(--ad-faint); }
+.ad-look:hover { border-color: rgba(255, 255, 255, 0.22); }
+.ad-look[aria-pressed='true'] { background: linear-gradient(var(--ad-bg), var(--ad-bg)) padding-box, var(--pj-grad-brand) border-box; border: 1.5px solid transparent; }
+.ad-look-sw { display: flex; gap: 3px; margin-bottom: 5px; }
+.ad-look-sw i { width: 16px; height: 16px; border-radius: 5px; box-shadow: 0 0 0 1px rgba(255,255,255,0.15); }
