@@ -3,7 +3,8 @@
 // or, when the GPU is too weak for a second live view, a still image of the same posed avatar, rendered once.
 
 import * as THREE from 'three';
-import { ROSTER, loadRosterAvatar, onPickedAvatar, pickedAvatar, setPickedAvatar, type AvatarId, type RosterAvatar } from './avatar/roster';
+import { ROSTER, isUnlocked, loadRosterAvatar, onPickedAvatar, pickedAvatar, setPickedAvatar, unlocksReady, type AvatarId, type RosterAvatar } from './avatar/roster';
+import { onUnlocks } from './avatar/unlocks';
 
 export interface MenuAvatar {
   /** the overlay; append it inside the menu so it shows and hides with it */
@@ -119,6 +120,7 @@ export function createMenuAvatar(opts: {
 
   async function start(): Promise<void> {
     started = true;
+    await unlocksReady;                                                           // what this player may wear, before the first load
     await show(pickedAvatar());
     if (!av) return;
     if (opts.weakGpu()) { setTimeout(toStill, 1800); return; }
@@ -157,10 +159,10 @@ export function createMenuAvatar(opts: {
     picker.innerHTML = '<div style="display:flex;align-items:center;gap:8px;padding:2px 4px 6px"><span style="font:600 10px Outfit,sans-serif;letter-spacing:.28em;color:#D0BCFF">CHOOSE YOUR AVATAR</span><button data-x style="margin-left:auto;width:28px;height:28px;border-radius:50%;border:1px solid rgba(255,255,255,.16);background:transparent;color:#fff;cursor:pointer;font:600 14px Outfit,sans-serif">&times;</button></div>';
     for (const r of ROSTER) {
       const c = document.createElement('div');
-      const on = r.id === cur, ready = !!r.url;
-      c.style.cssText = `display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:18px;border:1px solid ${on ? r.accent : 'rgba(255,255,255,.08)'};background:${on ? r.accent + '22' : 'rgba(255,255,255,.03)'};cursor:${ready ? 'pointer' : 'default'};opacity:${ready ? 1 : 0.5};transition:transform .15s,border-color .15s`;
-      c.innerHTML = `<span style="width:9px;height:9px;border-radius:50%;flex:none;background:${r.accent};box-shadow:0 0 10px ${r.accent}"></span><span style="display:flex;flex-direction:column;gap:2px;min-width:0"><span style="font:600 15px Outfit,sans-serif;color:#fff">${r.name}</span><span style="font:600 9px Outfit,sans-serif;letter-spacing:.2em;color:${r.accent}">${r.from.toUpperCase()}${r.abilities.includes('glide') ? ' · GLIDES' : ''}${ready ? '' : ' · MODEL COMING'}</span></span>${on ? '<span style="margin-left:auto;font:700 10px Outfit,sans-serif;letter-spacing:.2em;color:#fff">ON</span>' : ''}`;
-      if (ready) {
+      const on = r.id === cur, ready = !!r.url, open = isUnlocked(r.id), locked = ready && !open;
+      c.style.cssText = `display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:18px;border:1px solid ${on ? r.accent : 'rgba(255,255,255,.08)'};background:${on ? r.accent + '22' : 'rgba(255,255,255,.03)'};cursor:${open ? 'pointer' : 'default'};opacity:${open ? 1 : ready ? 0.62 : 0.5};transition:transform .15s,border-color .15s`;
+      c.innerHTML = `<span style="width:9px;height:9px;border-radius:50%;flex:none;background:${r.accent};box-shadow:0 0 10px ${r.accent}"></span><span style="display:flex;flex-direction:column;gap:2px;min-width:0"><span style="font:600 15px Outfit,sans-serif;color:#fff">${r.name}</span><span style="font:600 9px Outfit,sans-serif;letter-spacing:.2em;color:${r.accent}">${r.from.toUpperCase()}${r.abilities.includes('glide') ? ' · GLIDES' : ''}${ready ? '' : ' · MODEL COMING'}</span>${locked ? `<span style="font:600 9px Outfit,sans-serif;letter-spacing:.16em;color:rgba(255,255,255,.7)">${r.unlock?.hint ?? 'LOCKED'}</span>` : ''}</span>${on ? '<span style="margin-left:auto;font:700 10px Outfit,sans-serif;letter-spacing:.2em;color:#fff">ON</span>' : locked ? '<svg style="margin-left:auto;flex:none" width="14" height="16" viewBox="0 0 14 16" aria-label="Locked"><rect x="1" y="7" width="12" height="8" rx="2" fill="none" stroke="rgba(255,255,255,.75)" stroke-width="1.6"/><path d="M4 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="rgba(255,255,255,.75)" stroke-width="1.6"/></svg>' : ''}`;
+      if (open) {
         c.onmouseenter = () => { c.style.transform = 'translateX(-4px)'; c.style.borderColor = r.accent; };
         c.onmouseleave = () => { c.style.transform = ''; c.style.borderColor = on ? r.accent : 'rgba(255,255,255,.08)'; };
         c.onclick = () => { setPickedAvatar(r.id); renderPicker(); };
@@ -174,6 +176,7 @@ export function createMenuAvatar(opts: {
     picker.appendChild(design);
     (picker.querySelector('[data-x]') as HTMLElement).onclick = () => { picker.style.display = 'none'; };
   }
+  onUnlocks(() => { if (picker.style.display === 'flex') renderPicker(); });
   function togglePicker(): void {
     const open = picker.style.display !== 'flex';
     if (open) renderPicker();

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import * as THREE_GPU from 'three/webgpu';
 import {
-  clamp, float, instancedBufferAttribute, length, mix, positionView, smoothstep, uniform, uv, vec2,
+  clamp, float, instancedBufferAttribute, length, max, mix, positionView, pow, smoothstep, uniform, uv, vec2, vec3,
 } from 'three/tsl';
 import { isRegionWebGpuActive } from './tsl/webgpuRuntime';
 
@@ -51,11 +51,14 @@ const FRAG = `
   void main() {
     vec2 c = gl_PointCoord - 0.5;
     float d = length(c) * 2.0;
-    // small points (droplets) are crisp, big ones (mist) are soft
+    // small points (droplets) are crisp beads of water: dark-edged, lit through, with a sky glint; big ones (mist) are soft and faint
+    float drop = 1.0 - smoothstep(4.0, 26.0, vS);
     float a = (1.0 - smoothstep(mix(0.55, 0.05, clamp(vS / 45.0, 0.0, 1.0)), 1.0, d)) * vA;
     a *= mix(0.38, 1.0, smoothstep(5.0, 28.0, vS));
     if (a < 0.004) discard;
-    gl_FragColor = vec4(uTint, a);
+    float glint = pow(max(0.0, 1.0 - length(c - vec2(-0.14, -0.14)) * 3.4), 3.0);
+    vec3 col = uTint * mix(1.0, 0.62 + 0.5 * (1.0 - d), drop) + vec3(1.4) * glint * drop;
+    gl_FragColor = vec4(col, min(1.0, a * mix(1.0, 1.25, drop)));
   }`;
 
 const N = 1400;
@@ -78,6 +81,8 @@ export class SprayFx {
   private posAttr: THREE.BufferAttribute;
   private sizeAttr: THREE.BufferAttribute;
   private alphaAttr: THREE.BufferAttribute;
+  /** the wind, m/s (x, z): mist drifts with it, droplets are pushed a little */
+  wind = new THREE.Vector2();
 
   constructor(scene: THREE.Scene) {
     if (isRegionWebGpuActive()) {
@@ -98,7 +103,10 @@ export class SprayFx {
       const d = length(uv().sub(vec2(0.5, 0.5))).mul(2.0);
       const nearFade = smoothstep(float(0.8), float(3.5), positionView.z.negate());
       const soft = float(1.0).sub(smoothstep(float(0.18), float(1.0), d));
-      mat.colorNode = uTint;
+      // beads of water (small sprites): darker rim, lit core and a sky glint; mist (big sprites) stays a flat faint tint
+      const dropK = float(1.0).sub(smoothstep(float(0.12), float(0.5), aSize));
+      const glint = pow(max(float(0.0), float(1.0).sub(length(uv().sub(vec2(0.36, 0.64))).mul(3.4))), float(3.0));
+      mat.colorNode = uTint.mul(mix(float(1.0), float(0.62).add(float(1.0).sub(d).mul(0.5)), dropK)).add(vec3(1.4, 1.4, 1.4).mul(glint).mul(dropK));
       mat.opacityNode = clamp(soft.mul(aAlpha).mul(nearFade), 0.0, 1.0);
       const sprite = new THREE.Sprite(mat as unknown as THREE.SpriteMaterial);
       (sprite as unknown as { count: number }).count = N;
@@ -147,19 +155,45 @@ export class SprayFx {
       this.emit(x + (Math.random() - 0.5) * 0.25, y + 0.05, z + (Math.random() - 0.5) * 0.25,
         vx * (0.25 + Math.random() * 0.2) - dx * sp * 0.3 - dz * side, up * (0.7 + big * 0.5), vz * (0.25 + Math.random() * 0.2) - dz * sp * 0.3 + dx * side,
         0.03 + Math.random() * 0.06 * (0.6 + big), 0.45 + Math.random() * 0.6, 0.5 + 0.3 * k, 9.0);
-      // the finer mist that hangs behind: faint and wispy, not blobs
-      if (Math.random() < 0.18 * (0.4 + big)) this.emit(x, y + 0.3, z, vx * 0.3 + (Math.random() - 0.5) * 1.5, 0.6 + Math.random() * 1.2, vz * 0.3 + (Math.random() - 0.5) * 1.5, 0.5 + Math.random() * 0.7, 1.2 + Math.random() * 1.1, 0.045 + 0.04 * k, 0.15);
+      // the finer mist that hangs behind at speed: faint and wispy, never a fog bank (a road film atomises only above ~70 km/h)
+      if (speed > 16 && Math.random() < 0.12 * (0.4 + big)) this.emit(x, y + 0.3, z, vx * 0.3 + (Math.random() - 0.5) * 1.5, 0.6 + Math.random() * 1.2, vz * 0.3 + (Math.random() - 0.5) * 1.5, 0.45 + Math.random() * 0.6, 0.9 + Math.random() * 0.9, (0.016 + 0.02 * k) * Math.min(1, (speed - 16) / 20), 0.15);
     }
+  }
+
+  /**
+   * A tyre ploughing through standing water: the bow wave breaks into a fan of water thrown out to both sides and forward (a crown of
+   * sheets and beads), heavy and fast, falling back in well under a second. depth 0..1, speed m/s, vx/vz the car's velocity.
+   */
+  splash(dt: number, x: number, y: number, z: number, vx: number, vz: number, speed: number, depth: number): void {
+    if (depth < 0.08 || speed < 3) return;
+    const k = depth * Math.min(1.4, speed / 22);
+    let n = k * 260 * dt; let c = Math.floor(n) + (Math.random() < n - Math.floor(n) ? 1 : 0);
+    const inv = 1 / Math.max(speed, 1), dx = vx * inv, dz = vz * inv;
+    while (c-- > 0) {
+      const side = Math.random() < 0.5 ? -1 : 1, out = speed * (0.12 + Math.random() * 0.22) * (0.6 + depth);
+      const fwd = speed * (0.35 + Math.random() * 0.45);
+      const up = 1.2 + Math.random() * (1.5 + speed * 0.11) * (0.5 + depth);
+      const clump = Math.random() < 0.22;                                        // torn sheets of water read as bigger, brighter blobs
+      this.emit(x + (Math.random() - 0.5) * 0.3, y + 0.04, z + (Math.random() - 0.5) * 0.3,
+        dx * fwd - dz * side * out, up, dz * fwd + dx * side * out,
+        clump ? 0.07 + Math.random() * 0.09 : 0.025 + Math.random() * 0.045, 0.35 + Math.random() * 0.45, 0.75 + 0.2 * Math.min(1, k), 9.8);
+    }
+    // a little spray mist off the crown at speed
+    if (speed > 12 && Math.random() < k * dt * 30) this.emit(x, y + 0.25, z, vx * 0.35, 0.8 + Math.random(), vz * 0.35, 0.6 + Math.random() * 0.6, 0.8 + Math.random() * 0.6, 0.03 * Math.min(1, k), 0.12);
   }
 
   update(dt: number): void {
     const decay = Math.exp(-dt * 0.9);
+    const wx = this.wind.x, wz = this.wind.y;
     for (let i = 0; i < N; i++) {
       if (this.life[i] <= 0) { this.alpha[i] = 0; this.size[i] = 0; continue; }
       this.life[i] -= dt;
       const t = Math.max(0, this.life[i] / this.maxLife[i]);
       this.vel[i * 3 + 1] -= this.grav[i] * dt;
       this.vel[i * 3] *= decay; this.vel[i * 3 + 2] *= decay;
+      // the wind carries the mist off downwind and nudges the droplets
+      const carry = this.grav[i] < 1 ? 0.9 : 0.12;
+      this.vel[i * 3] += (wx - this.vel[i * 3]) * carry * dt; this.vel[i * 3 + 2] += (wz - this.vel[i * 3 + 2]) * carry * dt;
       this.pos[i * 3] += this.vel[i * 3] * dt; this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt; this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
       // droplets that hit the road vanish; mist grows and fades
       this.alpha[i] = this.alpha0[i] * Math.min(1, t * 2.2) * (1 - (1 - t) * 0.3);
@@ -223,6 +257,11 @@ export class DustFx {
   private shadeAttr: THREE.BufferAttribute;
   /** wind on the dust, m/s (x, z) */
   wind = new THREE.Vector2(0.6, 0.2);
+  /** the sprite rooster tail of clods; off when surfaceFx.ts throws real debris instead */
+  clods = true;
+  /** emission scale (tier budget) */
+  rate = 1;
+  private floor = new Float32Array(DN);
 
   constructor(scene: THREE.Scene) {
     if (isRegionWebGpuActive()) {
@@ -282,7 +321,12 @@ export class DustFx {
     const i = this.head; this.head = (this.head + 1) % DN;
     this.pos[i * 3] = x; this.pos[i * 3 + 1] = y; this.pos[i * 3 + 2] = z;
     this.vel[i * 3] = vx; this.vel[i * 3 + 1] = vy; this.vel[i * 3 + 2] = vz;
-    this.life[i] = this.maxLife[i] = life; this.size0[i] = size; this.alpha0[i] = alpha; this.grav[i] = grav; this.shade[i] = shade;
+    this.life[i] = this.maxLife[i] = life; this.size0[i] = size; this.alpha0[i] = alpha; this.grav[i] = grav; this.shade[i] = shade; this.floor[i] = y - 0.1;
+  }
+
+  /** a soft puff where something burst or landed (a clod breaking, dirt shed off a tyre on the road) */
+  puff(x: number, y: number, z: number, vx: number, vz: number, size: number, alpha: number): void {
+    this.emit(x, y + 0.05, z, vx + (Math.random() - 0.5) * 0.8, 0.3 + Math.random() * 0.6, vz + (Math.random() - 0.5) * 0.8, size, 1.4 + Math.random() * 1.6, alpha, 0.05, 0.95 + Math.random() * 0.15);
   }
 
   /**
@@ -293,7 +337,7 @@ export class DustFx {
     if (amount < 0.05 || speed < 2.5) return;
     const k = amount * Math.min(1, (speed - 2.5) / 26) * (1 + 1.6 * Math.min(1.5, slip));
     const inv = 1 / Math.max(speed, 1), dx = vx * inv, dz = vz * inv;
-    let n = k * (70 + big * 90) * dt;
+    let n = k * (70 + big * 90) * dt * this.rate;
     let c = Math.floor(n) + (Math.random() < n - Math.floor(n) ? 1 : 0);
     while (c-- > 0) {
       // the cloud: a soft puff left where the tyre was, rolling backwards and up, growing as it spreads and hanging for seconds
@@ -303,7 +347,7 @@ export class DustFx {
         0.9 + Math.random() * 1.2 + big * 0.5, 2.2 + Math.random() * 2.4, Math.min(0.26, 0.08 + 0.13 * k), 0.05, 0.9 + Math.random() * 0.2);
     }
     // the rooster tail: clods and gravel thrown up and back, dark and fast, falling in a few tenths of a second
-    n = k * (46 + big * 120) * dt;
+    n = this.clods ? k * (46 + big * 120) * dt * this.rate : 0;
     c = Math.floor(n) + (Math.random() < n - Math.floor(n) ? 1 : 0);
     while (c-- > 0) {
       const spread = (Math.random() - 0.5) * 3.2;
@@ -323,9 +367,13 @@ export class DustFx {
       const t = Math.max(0, this.life[i] / this.maxLife[i]);
       const dust = this.grav[i] < 1;
       this.vel[i * 3 + 1] -= this.grav[i] * dt;
-      if (dust) { this.vel[i * 3] += (this.wind.x - this.vel[i * 3]) * dt * 0.35; this.vel[i * 3 + 2] += (this.wind.y - this.vel[i * 3 + 2]) * dt * 0.35; this.vel[i * 3 + 1] *= Math.exp(-dt * 0.8); }
+      if (dust) {
+        this.vel[i * 3] += (this.wind.x - this.vel[i * 3]) * dt * 0.35; this.vel[i * 3 + 2] += (this.wind.y - this.vel[i * 3 + 2]) * dt * 0.35; this.vel[i * 3 + 1] *= Math.exp(-dt * 0.8);
+        if (t < 0.6) this.vel[i * 3 + 1] -= dt * 0.22;                                                       // the heavier grains settle out as the cloud ages
+      }
       else { this.vel[i * 3] *= drag; this.vel[i * 3 + 2] *= drag; }
       this.pos[i * 3] += this.vel[i * 3] * dt; this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt; this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
+      if (dust) { const fl = this.floor[i] + this.size0[i] * 0.35; if (this.pos[i * 3 + 1] < fl) { this.pos[i * 3 + 1] = fl; if (this.vel[i * 3 + 1] < 0) this.vel[i * 3 + 1] = 0; } }   // settled dust rolls along the ground
       // dust grows and thins; clods keep their size and vanish when they land
       this.alpha[i] = this.alpha0[i] * Math.min(1, (1 - t) * 6 + 0.25) * (dust ? t : Math.min(1, t * 3));
       this.size[i] = this.size0[i] * (dust ? 1 + (1 - t) * 3.2 : 1);

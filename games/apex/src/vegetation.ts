@@ -4,6 +4,7 @@ import { buildCurvedBladeClusterGeo, STRAND_WIND_TRAMPLE_GLSL } from '../../../s
 import { createApexGrassStrandTslMaterial, createApexVegClusterTslMaterial, liveFadeVec } from './tsl/worldTsl';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
 import { getDerivedLeafPbrMaps, getMeadowWildflowerPbr, getWoodlandFernPbr } from './botanicalTextures';
+import { nearRuralTown } from './ruralTownPlan';
 
 /**
  * Vegetation for the whole map: grass, shrubs and rocks that cost the same wherever the camera is.
@@ -443,11 +444,8 @@ export class Vegetation {
     const isPopulatedZone = (x: number, z: number): boolean => {
       // Greater Ironport urban/suburban metro footprint + immediate town blocks of all 4 rural towns (exact RURAL_TOWNS coords!)
       if (x > 2150 && x < 8400 && z > -2450 && z < 3450) return true;
-      // Kettle Crossing (-1460, 1490), Section Corners (1360, -340), Maple Ridge (-2250, 2920), Cedar Creek (620, -4050)
-      if ((x + 1460) ** 2 + (z - 1490) ** 2 < 320 * 320) return true;
-      if ((x - 1360) ** 2 + (z + 340) ** 2 < 260 * 260) return true;
-      if ((x + 2250) ** 2 + (z - 2920) ** 2 < 260 * 260) return true;
-      if ((x - 620) ** 2 + (z + 4050) ** 2 < 260 * 260) return true;
+      // Kettle Crossing, Section Corners, Maple Ridge, Cedar Creek: their street grids and lots (ruralTownPlan.ts)
+      if (nearRuralTown(x, z, 60)) return true;
       // Halcyon Airport terminal/apron vicinity
       if ((x + 4750) ** 2 + (z - 4150) ** 2 < 520 * 520) return true;
       return false;

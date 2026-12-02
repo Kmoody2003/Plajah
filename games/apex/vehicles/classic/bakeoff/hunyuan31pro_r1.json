@@ -1,0 +1,43 @@
+{
+ "model_glb": {
+  "url": "https://v3b.fal.media/files/b/0ab4c324/lrv8aOl0wzAnEiBiQQro0_model.glb",
+  "content_type": "model/gltf-binary",
+  "file_name": "model.glb",
+  "file_size": 64373032
+ },
+ "thumbnail": {
+  "url": "https://v3b.fal.media/files/b/0ab4c324/0hUZdzAvoJUtuW5WrIL3z_preview.png",
+  "content_type": "image/png",
+  "file_name": "preview.png",
+  "file_size": 83757
+ },
+ "model_urls": {
+  "glb": {
+   "url": "https://v3b.fal.media/files/b/0ab4c324/lrv8aOl0wzAnEiBiQQro0_model.glb",
+   "content_type": "model/gltf-binary",
+   "file_name": "model.glb",
+   "file_size": 64373032
+  },
+  "fbx": null,
+  "obj": {
+   "url": "https://v3b.fal.media/files/b/0ab4c323/cOvB_PUbVEpuxDcdFZLhN_429dc0c412c272a4a64bc8fafe059c09.obj",
+   "content_type": "model/obj",
+   "file_name": "429dc0c412c272a4a64bc8fafe059c09.obj",
+   "file_size": 56995036
+  },
+  "mtl": {
+   "url": "https://v3b.fal.media/files/b/0ab4c323/pfYHIa6xHSDw_X1wyQquZ_material.mtl",
+   "content_type": "text/plain",
+   "file_name": "material.mtl",
+   "file_size": 245
+  },
+  "texture": {
+   "url": "https://v3b.fal.media/files/b/0ab4c323/5v8eEffwG4ab0JKBpkeNh_texture_pbr_20250901.png",
+   "content_type": "image/png",
+   "file_name": "texture_pbr_20250901.png",
+   "file_size": 21025208
+  },
+  "usdz": null
+ },
+ "seed": null
+}

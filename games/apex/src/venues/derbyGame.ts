@@ -4,12 +4,18 @@
 // sides and least on the rear (x0.55). Experienced drivers back into the others; the AI does too once it has taken a few hits. A car is out when its
 // health reaches zero. A car that is not hitting anyone for too long takes a slow "no-contact" penalty, as real derbies disqualify sandbaggers.
 
+import { DerbyPhysics, TICK, type PhysOpts } from '../destruction/derbyPhysics';
+
 export interface DerbyArena { cx: number; cz: number; rot: number; hw: number; hd: number; r: number }
 export interface DerbyCar {
   id: number; player: boolean; x: number; z: number; yaw: number; v: number; hp: number; alive: boolean;
   target: number; mode: 'charge' | 'backoff' | 'reverseRam' | 'aim'; modeT: number; stuck: number; lastHitBy: number; kills: number; idle: number; paint: number;
 }
 export interface DerbyHit { a: number; b: number; severity: number; x: number; z: number }
+/** the player's car as the game's own physics left it this frame (physics mode reads its velocity and yaw rate too) */
+export interface DerbyPlayerIn { x: number; z: number; yaw: number; v: number; vx?: number; vz?: number; w?: number }
+/** what the derby's contacts did to the player's car this frame (physics mode) */
+export interface DerbyPlayerOut { x: number; z: number; yaw: number; vx: number; vz: number; w: number; heaveV: number; roll: number; pitch: number }
 export interface DerbyResult { placement: number; kills: number; survived: number; won: boolean; /** laser tag: the player's points and, in teams, each team's */ score?: number; teamScores?: [number, number] }
 
 const CAR_R = 2.0, MAX_V = 16, MAX_REV = -9, ACC = 7.5, IDLE_LIMIT = 25;
@@ -20,7 +26,12 @@ export class DerbyGame {
   time = 0; readonly limit: number; over = false; result: DerbyResult | null = null;
   protected seed: number;
   protected order: number[] = [];                                                     // car ids in the order they went out
-  constructor(readonly arena: DerbyArena, aiCount: number, seed = 1, limit = 240) {
+  /** physics mode: rigid-body cars, crush and shrapnel (destruction/derbyPhysics.ts); null on the old kinematic path (laser tag) */
+  phys: DerbyPhysics | null = null;
+  /** physics mode: the player's car after this frame's contacts, when a contact touched it */
+  playerOut: DerbyPlayerOut | null = null;
+  private acc = 0;
+  constructor(readonly arena: DerbyArena, aiCount: number, seed = 1, limit = 240, physics: PhysOpts | null = null) {
     this.seed = seed; this.limit = limit;
     const n = aiCount + 1;
     for (let i = 0; i < n; i++) {
@@ -29,6 +40,7 @@ export class DerbyGame {
       const p = this.toWorld(lx, lz);
       this.cars.push({ id: i, player: i === 0, x: p.x, z: p.z, yaw: Math.atan2(arena.cx - p.x, arena.cz - p.z), v: 0, hp: 100, alive: true, target: -1, mode: 'charge', modeT: 0, stuck: 0, lastHitBy: -1, kills: 0, idle: 0, paint: PAINTS[i % PAINTS.length] });
     }
+    if (physics) this.phys = new DerbyPhysics(this.cars, this.cars.map((c) => c.paint), (x, z) => this.wallPen(x, z, 0), physics, seed);
   }
   protected rnd(): number { this.seed = (this.seed * 16807) % 2147483647; return this.seed / 2147483647; }
   toWorld(lx: number, lz: number): { x: number; z: number } { const c = Math.cos(this.arena.rot), s = Math.sin(this.arena.rot); return { x: this.arena.cx + lx * c + lz * s, z: this.arena.cz - lx * s + lz * c }; }
@@ -69,7 +81,8 @@ export class DerbyGame {
 
   /** the player's state in, the AI moved, collisions between AI cars resolved; returns the hits this step (the player's own contacts are resolved by
    *  the game's car physics and reported back with `playerHit`) */
-  step(dt: number, p: { x: number; z: number; yaw: number; v: number }): DerbyHit[] {
+  step(dt: number, p: DerbyPlayerIn): DerbyHit[] {
+    if (this.phys) return this.stepPhysics(dt, p);
     const hits: DerbyHit[] = [];
     if (this.over) return hits;
     this.time += dt;
@@ -86,6 +99,62 @@ export class DerbyGame {
       const h = this.collide(this.cars[i], this.cars[j]); if (h) hits.push(h);
     }
     this.checkOver();
+    return hits;
+  }
+
+  /**
+   * physics mode: the frame's time in fixed ticks. The player's car is an external body: rewound to where it stood at the start of the frame
+   * and carried along its velocity through the ticks, so contacts meet it where it really was; if any contact touched it, `playerOut` has the
+   * position and velocities to hand back to its own physics.
+   */
+  protected stepPhysics(dt: number, p: DerbyPlayerIn): DerbyHit[] {
+    const hits: DerbyHit[] = [], P = this.phys!;
+    this.playerOut = null;
+    const pb = P.bodies[0];
+    const vx = p.vx ?? Math.sin(p.yaw) * p.v, vz = p.vz ?? Math.cos(p.yaw) * p.v, w = p.w ?? 0;
+    const span = Math.min(0.25, dt + this.acc);
+    pb.x = p.x - vx * span; pb.z = p.z - vz * span; pb.yaw = p.yaw - w * span; pb.vx = vx; pb.vz = vz; pb.w = w;
+    P.playerTouched = false;
+    this.acc = Math.min(0.25, this.acc + dt);
+    while (this.acc >= TICK) {
+      this.acc -= TICK;
+      if (!this.over) this.time += TICK;
+      const me = this.player;
+      for (const c of this.cars) {
+        if (c.player) continue;
+        if (this.over) { const b = P.bodies[c.id]; b.throttle = 0; b.steer = 0; b.brake = 0.4; continue; }   // the result is in: everyone brakes
+        if (!c.alive) { this.advance(c, TICK, 0); continue; }
+        c.idle += TICK;
+        if (c.idle > IDLE_LIMIT) this.hurt(c, -1, 4 * TICK);
+        this.think(c, TICK);
+      }
+      if (!this.over && me.alive) { me.idle += TICK; if (me.idle > IDLE_LIMIT) this.hurt(me, -1, 4 * TICK); }
+      for (const imp of P.tick()) {
+        if (imp.closing < 0.8) continue;
+        if (imp.b < 0) {
+          const c = this.cars[imp.a];
+          if (imp.closing > 3 && c.alive && !this.over) this.hurt(c, c.lastHitBy, imp.closing * 0.35);
+          continue;
+        }
+        const a = this.cars[imp.a], b = this.cars[imp.b];
+        if (!this.over) {
+          this.hurt(a, b.id, DerbyGame.damageFor(a, imp.x, imp.z, imp.closing));
+          this.hurt(b, a.id, DerbyGame.damageFor(b, imp.x, imp.z, imp.closing));
+          for (const c of [a, b]) if (!c.player && c.alive && c.mode === 'charge' && imp.closing > 2 && this.rnd() < 0.6) { c.mode = 'backoff'; c.modeT = 0.7 + this.rnd() * 0.7; }
+        }
+        hits.push({ a: a.id, b: b.id, severity: imp.closing, x: imp.x, z: imp.z });
+      }
+      for (const c of this.cars) {
+        const b = P.bodies[c.id];
+        c.x = b.x; c.z = b.z; c.yaw = b.yaw; c.v = b.vx * Math.sin(b.yaw) + b.vz * Math.cos(b.yaw);
+      }
+      this.checkOver();
+    }
+    // carry the external body over the leftover fraction so it ends the frame where the player's car is drawn
+    pb.x += pb.vx * this.acc; pb.z += pb.vz * this.acc; pb.yaw += pb.w * this.acc;
+    if (P.playerTouched) this.playerOut = { x: pb.x, z: pb.z, yaw: pb.yaw, vx: pb.vx, vz: pb.vz, w: pb.w, heaveV: pb.heaveV, roll: pb.roll, pitch: pb.pitch };
+    const me = this.player; Object.assign(me, { x: p.x, z: p.z, yaw: p.yaw, v: p.v });
+    if (this.playerOut) Object.assign(me, { x: pb.x, z: pb.z, yaw: pb.yaw });
     return hits;
   }
 
@@ -140,6 +209,12 @@ export class DerbyGame {
   }
 
   protected advance(c: DerbyCar, dt: number, throttle: number, steer = 0): void {
+    if (this.phys) {
+      // physics mode: the controls go to the rigid body; the tyres, the engine and the contacts move it
+      const b = this.phys.bodies[c.id];
+      b.dead = !c.alive; b.throttle = throttle * (c.hp > 30 ? 1 : 0.6); b.steer = steer; b.brake = 0;
+      return;
+    }
     const target = throttle >= 0 ? throttle * MAX_V : -throttle * MAX_REV;
     const acc = throttle === 0 ? -Math.sign(c.v) * Math.min(Math.abs(c.v) / dt, 3) : Math.sign(target - c.v) * Math.min(Math.abs(target - c.v) / dt, ACC * (c.hp > 30 ? 1 : 0.6));
     c.v += acc * dt;

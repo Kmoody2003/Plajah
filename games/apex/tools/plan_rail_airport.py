@@ -61,6 +61,40 @@ for id, kind, name, (x, z) in [
 ]:
     F.append(feat(id, "station", kind, name, [(x, z)]))
 
+# ---- the newer lines (tools/route_rail_v2.py): the scenic railway to the fjords and the ski lift, the canyon line, the downtown crosstown -------------
+scenic, canyon, cross = routes.get("scenic"), routes.get("canyon"), routes.get("crosstown")
+if scenic:
+    F.append(feat("rail-scenic", "rail", "single", "Superior Scenic Railway", scenic, service="mixed", scenic=True,
+        note="Kettle Hills up the river valley, along Finger Lake, over the escarpment plain and along the Great Lake shelf past the fjords to the ski lift base."))
+    for id, kind, name, (x, z) in [
+        ("st-river", "halt", "River Valley", nearest(scenic, -2800, -2700)),
+        ("st-fingerlake", "station", "Finger Lake", nearest(scenic, 840, -5900)),
+        ("st-escarpment", "halt", "Escarpment", nearest(scenic, -2250, -8900)),
+        ("st-timber", "freight", "Timber Yard", nearest(scenic, -4550, -9000)),
+        ("st-fjord", "halt", "Fjord View", nearest(scenic, -6420, -10150)),
+        ("st-glacier", "station", "Glacier Base", scenic[-1]),
+    ]:
+        F.append(feat(id, "station", kind, name, [(x, z)]))
+if canyon:
+    F.append(feat("rail-canyon", "rail", "single", "Finger Lake & Canyon Railway", canyon, service="passenger", scenic=True,
+        note="Finger Lake across the lake on a low viaduct, up the east shore, through the Escarpment spiral tunnel and over the Great Canyon viaduct."))
+    for id, kind, name, (x, z) in [
+        ("st-lakehead", "halt", "Lake Head", nearest(canyon, 1990, -7100)),
+        ("st-canyonrim", "station", "Canyon Rim", nearest(canyon, 2700, -10400)),
+        ("st-canyonnorth", "halt", "Canyon North", canyon[-1]),
+    ]:
+        F.append(feat(id, "station", kind, name, [(x, z)]))
+if cross:
+    F.append(feat("rail-crosstown", "rail", "double", "Ironport Crosstown", cross, service="passenger", city=True,
+        note="Downtown line: under the core in cut-and-cover from Ironport Central to Civic Center, then up onto a steel viaduct over the streets to Northgate."))
+    for id, kind, name, (x, z) in [
+        ("st-lafayette", "station", "Lafayette", nearest(cross, 5500, 2050)),
+        ("st-civic", "station", "Civic Center", nearest(cross, 5900, 1050)),
+        ("st-midtown", "station", "Midtown", nearest(cross, 6650, 300)),
+        ("st-northgate", "station", "Northgate", cross[-1]),
+    ]:
+        F.append(feat(id, "station", kind, name, [(x, z)]))
+
 # ---- airport (west end first: landings come in over the lake) -----------------------------------------------------------------------------
 RZ = 4380
 F.append(feat("ap-runway", "airport", "runway", "Runway 09/27", [(-6500, RZ), (-3900, RZ)], note="2.6 km; arrivals over the lake, planes taxi to the apron on the inland side."))

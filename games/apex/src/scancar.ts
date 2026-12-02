@@ -1482,6 +1482,23 @@ export async function loadScanCar(spec: ScanSpec): Promise<CarRig> {
  * panels into the body (no hinges, fewer draws).
  */
 type TexturedPanel = { hinge: number[]; axis: number[]; open: number };
+/** the RGBA pixels of an image (for sorting a textured shell's triangles by colour); null when it cannot be read */
+function loadPixels(url: string): Promise<{ d: Uint8ClampedArray; w: number; h: number } | null> {
+  if (typeof document === 'undefined') return Promise.resolve(null);
+  return new Promise((res) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+        const x = c.getContext('2d', { willReadFrequently: true })!; x.drawImage(img, 0, 0);
+        res({ d: x.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height });
+      } catch { res(null); }
+    };
+    img.onerror = () => res(null);
+    img.src = url;
+  });
+}
 async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   const T = spec.textured!;
   const W = spec.wheels;
@@ -1528,6 +1545,51 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     load('base', true), load('nrm', false), load('mr', false), load('paint', true),
   ]);
   trimMat.map = map; trimMat.normalMap = nrm; trimMat.roughnessMap = mr; trimMat.metalnessMap = mr;   // glTF packing: G = roughness, B = metalness
+  // The generator painted the turntable's reflections into the windows and drew the tail lamps as plain red texels, so the glass showed the
+  // same sky whatever was around it and the lamps never lit. Trim triangles are re-sorted by the base map under them and where they sit:
+  // dark greenhouse texels become real glass (no albedo, live environment reflections with Fresnel), red rear texels become lamp lenses
+  // whose glow follows the brake and the running lights.
+  const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x06090d, roughness: 0.025, metalness: 0, ior: 1.52, specularIntensity: 1, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.35, normalMap: nrm, normalScale: new THREE.Vector2(0.08, 0.08), side });
+  glassMat.name = `${spec.id}-glass`;
+  glassMat.userData.allowCarProbe = true;
+  const tailMat = new THREE.MeshPhysicalMaterial({ color: 0x5a0306, map, roughness: 0.08, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04, emissive: 0xff1a12, emissiveMap: map, emissiveIntensity: 0.15, envMapIntensity: 1.1, side });
+  tailMat.name = `${spec.id}-taillamp`;
+  const basePx = await loadPixels(`${T.dir}base_1024.jpg`);
+  const triClass = (geo: THREE.BufferGeometry): Uint8Array | null => {
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute | undefined, uvA = geo.getAttribute('uv') as THREE.BufferAttribute | undefined;
+    if (!basePx || !pos || !uvA) return null;
+    const idx = geo.index ? geo.index.array : null;
+    const nTri = (idx ? idx.length : pos.count) / 3;
+    const out = new Uint8Array(nTri);
+    const belt = (T.panels as Record<string, { beltY?: number }> | undefined)?.doorL?.beltY ?? 0.95;
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), e = new THREE.Vector3();
+    for (let t = 0; t < nTri; t++) {
+      const i0 = idx ? idx[t * 3] : t * 3, i1 = idx ? idx[t * 3 + 1] : t * 3 + 1, i2 = idx ? idx[t * 3 + 2] : t * 3 + 2;
+      a.fromBufferAttribute(pos, i0); b.fromBufferAttribute(pos, i1); c.fromBufferAttribute(pos, i2);
+      n.subVectors(b, a).cross(e.subVectors(c, a)); const len = n.length(); if (len < 1e-10) continue; n.divideScalar(len);
+      const cy = (a.y + b.y + c.y) / 3, cz = (a.z + b.z + c.z) / 3;
+      const u = (uvA.getX(i0) + uvA.getX(i1) + uvA.getX(i2)) / 3, v = (uvA.getY(i0) + uvA.getY(i1) + uvA.getY(i2)) / 3;
+      // the maps are flipped in the texture transform (repeat -1, offset 1): image row from the top = (1 - v)
+      const px = Math.min(basePx.w - 1, Math.max(0, Math.floor(u * basePx.w))), py = Math.min(basePx.h - 1, Math.max(0, Math.floor((1 - v) * basePx.h)));
+      const o = (py * basePx.w + px) * 4, r = basePx.d[o] / 255, g = basePx.d[o + 1] / 255, bl = basePx.d[o + 2] / 255;
+      const mx = Math.max(r, g, bl), mn = Math.min(r, g, bl);
+      if (cz < -1.7 && n.z < -0.15 && r > 0.28 && r > g * 1.7 && r > bl * 1.7) out[t] = 2;                     // a red lens on the tail
+      else if (cy > belt - 0.02 && cy < 1.6 && cz > -1.95 && cz < 1.05 && n.y > -0.35 && mx < 0.34 && mx - mn < 0.13) out[t] = 1;   // dark greenhouse = glass
+    }
+    return out;
+  };
+  /** the triangles of `geo` whose class is `k`, as a geometry that shares its vertex buffers (null when there are none) */
+  const subset = (geo: THREE.BufferGeometry, cls: Uint8Array, k: number): THREE.BufferGeometry | null => {
+    const idx = geo.index ? geo.index.array : null;
+    const list: number[] = [];
+    for (let t = 0; t < cls.length; t++) if (cls[t] === k) { if (idx) list.push(idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]); else list.push(t * 3, t * 3 + 1, t * 3 + 2); }
+    if (!list.length) return null;
+    const sub = new THREE.BufferGeometry();
+    for (const [name, attr] of Object.entries(geo.attributes)) sub.setAttribute(name, attr);
+    const count = geo.getAttribute('position').count;
+    sub.setIndex(count > 65535 ? new THREE.Uint32BufferAttribute(list, 1) : new THREE.Uint16BufferAttribute(list, 1));
+    return sub;
+  };
   paintMat.map = pmap; paintMat.normalMap = nrm;
   trimMat.needsUpdate = paintMat.needsUpdate = true;
   // which part a primitive belongs to: 'paint' / 'trim' are the body, '<panel>_paint' a panel (folded into the body when it has no hinge)
@@ -1548,7 +1610,20 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
         const geo = geos.length === 1 ? geos[0] : mergeGeometries(geos);
         if (!geo) continue;
         if (hinge.lengthSq()) geo.translate(-hinge.x, -hinge.y, -hinge.z);
-        const m = new THREE.Mesh(geo, paint ? paintMat : trimMat); m.castShadow = true; m.receiveShadow = true;
+        let base = geo;
+        const cls = paint ? null : triClass(geo);
+        if (cls && cls.some((k) => k > 0)) {
+          // the rest stays trim; glass and lamps share its vertex buffers (so a dent moves them too) and stay out of the dent list
+          const rest = subset(geo, cls, 0);
+          for (const [k, mat] of [[1, glassMat], [2, tailMat]] as [number, THREE.Material][]) {
+            const sub = subset(geo, cls, k);
+            if (!sub) continue;
+            const sm = new THREE.Mesh(sub, mat); sm.castShadow = k === 1; sm.receiveShadow = true; sm.userData.sharedShell = true;
+            lvl.add(sm);
+          }
+          if (rest) base = rest;
+        }
+        const m = new THREE.Mesh(base, paint ? paintMat : trimMat); m.castShadow = true; m.receiveShadow = true;
         lvl.add(m);
         if (pnames.length) {                                                       // shares the geometry, so dents carry over
           const ln = new THREE.Mesh(geo, liningMat); ln.receiveShadow = true; ln.userData.lining = true;
@@ -1617,13 +1692,13 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   // moving-parts kit (carKit.ts): suspension that follows the wheels, dents on the shell itself, the cockpit for the Dash / Driver views
   g.updateMatrixWorld(true);
   const bodyMeshes: THREE.Mesh[] = [];
-  g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.lining && m.parent?.parent instanceof THREE.LOD) bodyMeshes.push(m); });
+  g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.lining && !m.userData.sharedShell && m.parent?.parent instanceof THREE.LOD) bodyMeshes.push(m); });
   const kitSpec = (spec as unknown as { kit?: { cockpit?: false | Record<string, number> } }).kit;
   const kit = attachCarKit(g, { wheels: W, bodyMeshes, accent: Number(spec.accent ?? spec.paint), belt: (T.panels as unknown as Record<string, { beltY?: number }> | undefined)?.doorL?.beltY, cockpit: kitSpec?.cockpit });
   g.userData.kit = kit;
   for (const i of inside) i.grp.visible = false;
   if (getRegionTslContext()) sanitizeObjectForWebGPU(g);
-  let ang = 0, rotorHeat = 0;
+  let ang = 0, rotorHeat = 0, tailGlow = 0.12;
   return {
     group: g,
     paint: {
@@ -1652,9 +1727,13 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
       rotorHeat += (heatTarget - rotorHeat) * Math.min(1, dt * (heatTarget > rotorHeat ? 2.4 : 0.65));
       const glow = Math.max(0, (rotorHeat - 0.18) / 0.82) * 3.8;
       const beamDrive = Math.max(wetNight, lights ? 0.9 : 0);
-      lightPools.group.visible = beamDrive > 0.06;
+      // tail lamps: a dim running glow with the lights on, full brake glow on the pedal (an LED lights in ~1/20 s, fades as fast)
+      const tailWant = 0.12 + beamDrive * 1.1 + Math.min(1, brake * 1.6) * 5.2;
+      tailGlow += (tailWant - tailGlow) * Math.min(1, dt * 22);
+      tailMat.emissiveIntensity = tailGlow;
+      lightPools.group.visible = beamDrive > 0.06 || brake > 0.08;
       if (lightPools.group.visible) {
-        lightPools.rearMat.opacity = Math.min(0.58, (0.12 + brake * 0.32) * (0.25 + beamDrive * 1.05));
+        lightPools.rearMat.opacity = Math.min(0.58, (0.12 + brake * 0.32) * (0.25 + Math.max(beamDrive, brake * 0.5) * 1.05));
         lightPools.frontMat.opacity = Math.min(0.32, Math.max(0, (beamDrive - 0.06) * 0.34));
       }
       for (let wi = 0; wi < WH.length; wi++) {

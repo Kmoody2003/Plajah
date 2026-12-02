@@ -1,0 +1,29 @@
+{
+  "success": true,
+  "format": "glb",
+  "backendUsed": "hunyuan_mv",
+  "backendLabel": "Hunyuan3D-2mv (multi-view shape)",
+  "textured": false,
+  "views": [
+    "left",
+    "right"
+  ],
+  "cutout": {
+    "left": "given",
+    "right": "given"
+  },
+  "vertices": 74986,
+  "faces": 150000,
+  "executionTimeMs": 76664,
+  "steps": {
+    "cutOut": 0.1,
+    "load": 33.6,
+    "generate": 16.1,
+    "rawFaces": 631460,
+    "seed": 880160395,
+    "clean": 26.4
+  },
+  "vramPeakMb": 5653,
+  "gpuTempC": 76,
+  "hardwareBackend": "TELA3D_TORCH_CUDA"
+}

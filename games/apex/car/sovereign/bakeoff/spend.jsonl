@@ -1,0 +1,4 @@
+{"at":"2026-12-01T08:11:10.151Z","engine":"trellismulti","endpoint":"fal-ai/trellis/multi","tag":"r1","estUsd":0.05,"ok":true}
+{"at":"2026-12-01T08:13:45.449Z","engine":"hunyuan31pro","endpoint":"fal-ai/hunyuan-3d/v3.1/pro/image-to-3d","tag":"r1","estUsd":0.7,"ok":true}
+{"at":"2026-12-01T08:15:04.223Z","engine":"tripoh31","endpoint":"tripo3d/h3.1/multiview-to-3d","tag":"r1","estUsd":0.6,"ok":true}
+{"at":"2026-12-01T08:15:09.879Z","engine":"rodin2","endpoint":"fal-ai/hyper3d/rodin/v2","tag":"r1","estUsd":0.6,"ok":true}

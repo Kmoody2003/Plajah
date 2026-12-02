@@ -196,3 +196,9 @@ public/pkg-dev/
 # Apex car pipeline: unsplit LODs kept for game_ready.py --split-only, and fal bake-off downloads (large, regenerable)
 games/apex/car/*/_lods/
 games/apex/car/*/bakeoff/*.glb
+games/apex/car/*/bakeoff/**/*.glb
+games/apex/vehicles/*/bakeoff/*.glb
+# Untextured Hunyuan3D-2mv shape passes (regenerable; the .metrics.json beside each is kept)
+games/apex/**/hunyuan_mv*.glb
+games/apex/car/*/sov_mv_base.glb
+games/apex/aircraft/*/_old/

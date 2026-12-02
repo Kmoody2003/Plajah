@@ -1,15 +1,18 @@
 import * as THREE from 'three';
 import type { RosterAvatar } from '../avatar/roster';
+import { FootMotor } from '../../../../playkit/character/footMotor';
 
 // On foot: the player gets out of the vehicle (F in free roam) and walks, runs and jumps; the vehicle stays where it was left. W walks, Shift runs, S steps
 // back, A / D turn, Space jumps. Steeper than about 45 degrees cannot be climbed; water slows a wade and the walker stops at swimming depth. The figure is
 // a jointed body whose legs and arms swing with the stride, its pace matched to the speed. When the player's chosen avatar
 // (avatar/roster.ts: their Plajah avatar, a kaiju, or a character from another Plajah game) has loaded, the walker wears it.
 //
-// Walking about uses Vesselbound's scheme (`vessel: true`): the mouse (pointer lock) or right stick turns the camera,
-// WASD / the left stick move relative to the camera, and the body turns to face where it travels (it faces the camera's
-// way in first person). V switches first and third person. Space jumps, and again in the air for a double jump. An
-// avatar that can glide (Void Stalker) opens its wings at a sprint and glides while jump is held in the air.
+// Walking about (`vessel: true`) is the Plajah action games' own on-foot system, not a vehicle's: the shared foot motor
+// (playkit/character/footMotor.ts: Ravencrest's walk / run, linear acceleration, turning and lean, Vesselbound's jump
+// buffer, double jump and air control), Vesselbound's Glide (games/rift-realm/src/glide.ts) for the winged, and
+// Ravencrest's follow camera (an eased pivot at the head, the camera exactly on its boom, settling in behind when the
+// mouse rests). The mouse (pointer lock) or right stick turns the camera, WASD / the left stick move relative to it,
+// Shift runs, V switches first and third person, Space jumps and again in the air; hold it to glide.
 // Activities with their own controls (hunting, hoops, interiors, fishing) still pass the older tank-style input.
 
 export interface WalkInput {
@@ -22,15 +25,8 @@ export interface WalkInput {
   jumpHeld?: boolean;
 }
 
-/** Vesselbound movement numbers (m/s, rad/s, s) */
-export const VESSEL_WALK = {
-  jog: 4.4, sprint: 7.6, back: 3.2,
-  turn: 16,                         // how fast the body turns to face travel
-  accel: 10, decel: 12, airControl: 3,
-  jumpV: 5.2, doubleJumpV: 4.6,
-  glide: { holdAfter: 0.18, sink: 2.3, sinkRate: 3.2, speed: 11.5, speedRate: 0.7, minSpeed: 7, turnRate: 1.6, bankPerTurn: 0.38, maxBank: 0.62, wingsAt: 6.5, wingsFold: 4.2 },
-  boom: 3.8, shoulder: 0.45, camHeight: 1.6,
-};
+/** the on-foot camera (Ravencrest's follow camera; Vesselbound's glide pull-back) */
+export const FOOT_CAM = { boom: 3.4, pivotH: 1.55, lead: 0.12, leadMax: 0.8, pivotRate: 16, glideBack: 1.2 };
 export interface WalkWorld {
   ground: (x: number, z: number) => number;
   /** the water surface over a point, if there is any (sea, river, a marsh pool) */
@@ -68,8 +64,13 @@ export class Walker {
   /** camera heading and pitch on foot (vessel scheme), and the view */
   camYaw = 0; camPitch = 0.18; firstPerson = false;
   gliding = false; bank = 0;
-  private airT = 0; private jumpsLeft = 1; private glideAbility = false; private wingsOut = false;
-  private vx = 0; private vz = 0;
+  /** the shared foot motor (velocity, jumps, glide, facing) */
+  readonly motor = new FootMotor();
+  private t = 0; private lastLook = -10; private lastMx = 0; private lastMz = 0;
+  private pivotS = new THREE.Vector3(); private pivotInit = false; private boomS = FOOT_CAM.boom; private glideCam = 0;
+  private glidePitch = 0;
+  private rig = { root: new THREE.Group() as THREE.Object3D, wings: null as unknown, glidePose: { w: 0, pitch: 0 }, poseLayerW: 0, setPoseLayer(_n: string) { /* no pose clips here */ } };
+  private glideMod: Promise<typeof import('../../../rift-realm/src/glide')> | null = null;
   constructor(shirt = 0x2a5aa8) {
     const skin = new THREE.MeshStandardMaterial({ color: 0xc89a7a, roughness: 0.6 }), top = new THREE.MeshStandardMaterial({ color: shirt, roughness: 0.75 });
     const jeans = new THREE.MeshStandardMaterial({ color: 0x2b3446, roughness: 0.85 }), boot = new THREE.MeshStandardMaterial({ color: 0x3a2a1e, roughness: 0.7 }), hair = new THREE.MeshStandardMaterial({ color: 0x2a1c14, roughness: 0.9 });
@@ -91,12 +92,18 @@ export class Walker {
             if (!av) return;
             if (this.avatar) this.mesh.remove(this.avatar.root);
             this.avatar = av;
-            this.glideAbility = !!m.ROSTER_BY_ID.get(id)?.abilities.includes('glide');
+            this.motor.gait = av.gait;
+            this.motor.glide = null;
+            if (m.ROSTER_BY_ID.get(id)?.abilities.includes('glide') && av.wings) {
+              // Vesselbound's own glide: wings open on the run, hold jump in the air to glide
+              this.glideMod ??= import('../../../rift-realm/src/glide');
+              void this.glideMod.then((g) => { if (this.avatar === av) this.motor.glide = new g.Glide(); }).catch((e) => console.warn('[walker] glide:', e));
+            }
             this.hips.visible = false;                                                // the capsule figure stays as the fallback
             this.mesh.add(av.root);
           });
         };
-        wear(m.pickedAvatar());
+        void m.unlocksReady.then(() => wear(m.pickedAvatar()));                 // what this player may wear, before the first load
         m.onPickedAvatar(wear);
       }).catch(() => { /* keep the capsule figure */ });
     }
@@ -104,6 +111,7 @@ export class Walker {
 
   /** mouse / right-stick look (radians), vessel scheme */
   look(dYaw: number, dPitch: number): void {
+    if (dYaw || dPitch) this.lastLook = this.t;
     this.camYaw += dYaw;
     this.camPitch = Math.max(-1.2, Math.min(1.25, this.camPitch + dPitch));
   }
@@ -114,12 +122,14 @@ export class Walker {
     const lx = Math.cos(yaw), lz = -Math.sin(yaw);
     this.pos.set(x + lx * 1.9, 0, z + lz * 1.9); this.pos.y = ground(this.pos.x, this.pos.z);
     this.yaw = yaw; this.speed = 0; this.vy = 0; this.grounded = true; this.active = true; this.mesh.visible = true;
-    this.camYaw = yaw; this.camPitch = 0.18; this.vx = this.vz = 0; this.gliding = false; this.jumpsLeft = 1;
+    this.camYaw = yaw; this.camPitch = 0.18; this.gliding = false; this.motor.reset(yaw); this.pivotInit = false;
   }
   leave(): void { this.active = false; this.mesh.visible = false; this.gliding = false; if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock(); }
 
   step(dt: number, inp: WalkInput, w: WalkWorld): void {
     if (!this.active) return;
+    this.t += dt;
+    if (inp.vessel && !this.vessel) this.motor.reset(this.yaw);                    // back from an activity's own controls
     this.vessel = !!inp.vessel;
     if (inp.vessel) { this.stepVessel(dt, inp, w); return; }
     this.gliding = false;
@@ -153,71 +163,54 @@ export class Walker {
     this.pose(dt);
   }
 
-  /** Vesselbound movement: camera-relative, the body turns to face travel, double jump, glide */
+  /** the shared foot motor: camera-relative, Ravencrest's walk and run, Vesselbound's jumps and glide */
   private stepVessel(dt: number, inp: WalkInput, w: WalkWorld): void {
-    const V = VESSEL_WALK, G = V.glide;
+    const M = this.motor;
     const mx = inp.strafe ?? 0, mz = inp.fwd - inp.back;
-    const mag = Math.min(1, Math.hypot(mx, mz));
-    const sprint = inp.run && this.stamina > 0.05 && mag > 0.1;
+    this.lastMx = mx; this.lastMz = mz;
     const water = w.water(this.pos.x, this.pos.z), g0 = w.ground(this.pos.x, this.pos.z);
     this.wade = water !== null ? Math.max(0, water - g0) : 0;
-    const wadeK = 1 - 0.65 * Math.min(1, this.wade / 0.9);
-    // the wanted velocity: the stick, turned by the camera's heading (+Z is forward at yaw 0, as the walker faces)
+    // the wish: the stick turned by the camera's heading (+Z is forward at yaw 0, as the body faces)
     const sy = Math.sin(this.camYaw), cy = Math.cos(this.camYaw);
-    const dirX = mz * sy - mx * cy, dirZ = mz * cy + mx * sy;
-    const top = (mz < -0.1 && Math.abs(mx) < 0.3 && this.firstPerson ? V.back : sprint ? V.sprint : V.jog) * wadeK;
-    const wantX = mag > 0.05 ? dirX / Math.max(1e-3, Math.hypot(dirX, dirZ)) * top * mag : 0;
-    const wantZ = mag > 0.05 ? dirZ / Math.max(1e-3, Math.hypot(dirX, dirZ)) * top * mag : 0;
-    if (this.gliding) {
-      // the glide: carry forward along the body's heading, turning gently toward the stick (or the camera)
-      const want = mag > 0.05 ? Math.atan2(wantX, wantZ) : this.camYaw;
-      let d = want - this.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
-      const turn = THREE.MathUtils.clamp(d * 2, -G.turnRate, G.turnRate);
-      this.yaw += turn * dt;
-      this.bank = THREE.MathUtils.damp(this.bank, THREE.MathUtils.clamp(-turn * G.bankPerTurn, -G.maxBank, G.maxBank), 4, dt);
-      const sp = Math.max(G.minSpeed, THREE.MathUtils.damp(Math.hypot(this.vx, this.vz), G.speed, G.speedRate, dt));
-      this.vx = Math.sin(this.yaw) * sp; this.vz = Math.cos(this.yaw) * sp;
-      this.vy = THREE.MathUtils.damp(this.vy, -G.sink, G.sinkRate, dt);
-    } else {
-      const k = this.grounded ? (mag > 0.05 ? V.accel : V.decel) : V.airControl;
-      this.vx = THREE.MathUtils.damp(this.vx, wantX, k, dt);
-      this.vz = THREE.MathUtils.damp(this.vz, wantZ, k, dt);
-      this.bank = THREE.MathUtils.damp(this.bank, 0, 6, dt);
-      // the body faces travel; in first person it faces where the camera looks
-      const face = this.firstPerson ? this.camYaw : Math.hypot(this.vx, this.vz) > 0.4 ? Math.atan2(this.vx, this.vz) : this.yaw;
-      let d = face - this.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
-      this.yaw += THREE.MathUtils.clamp(d, -V.turn * dt, V.turn * dt);
-    }
-    this.speed = Math.hypot(this.vx, this.vz);
-    this.stamina = Math.max(0, Math.min(1, this.stamina + (sprint && this.speed > 5 ? -dt / 14 : dt / 6)));
-    let nx = this.pos.x + this.vx * dt, nz = this.pos.z + this.vz * dt;
+    const sprint = inp.run;                                                            // no stamina gate: Ravencrest and Vesselbound run as long as Shift is held
+    M.step(dt, {
+      wishX: mz * sy - mx * cy, wishZ: mz * cy + mx * sy,
+      run: sprint, jumpPressed: inp.jump, jumpHeld: !!inp.jumpHeld,
+      backing: mz < -0.1 && Math.abs(mx) < 0.3,
+      face: this.firstPerson ? this.camYaw : null,
+      speedK: 1 - 0.65 * Math.min(1, this.wade / 0.9), noJump: this.wade > 0.5,
+    }, this.pos, this.pos.y - g0);
+    this.stamina = Math.min(1, this.stamina + dt / 6);
+
+    // move: too steep (over about 45 degrees) or too deep to go on stops the feet; walls push back
+    let nx = this.pos.x + M.vel.x * dt, nz = this.pos.z + M.vel.z * dt;
     const g1 = w.ground(nx, nz), stepLen = Math.hypot(nx - this.pos.x, nz - this.pos.z);
     const wat1 = w.water(nx, nz), deep = wat1 !== null && wat1 - g1 > 1.25;
-    if ((stepLen > 1e-4 && (g1 - g0) / stepLen > 1.0 && this.grounded) || (deep && !this.gliding)) { nx = this.pos.x; nz = this.pos.z; this.vx *= 0.3; this.vz *= 0.3; }
+    if ((stepLen > 1e-4 && (g1 - g0) / stepLen > 1.0 && M.onGround) || (deep && !M.gliding)) { nx = this.pos.x; nz = this.pos.z; M.vel.multiplyScalar(0.3); }
     this.pos.x = nx; this.pos.z = nz;
     if (w.wall) {
       const h = w.wall(this.pos.x, this.pos.y + 0.9, this.pos.z);
       if (h.d > 0) { this.pos.x -= h.ux * h.d; this.pos.z -= h.uz * h.d; }
     }
     const g = w.ground(this.pos.x, this.pos.z);
-    // jump, then a double jump in the air
-    if (inp.jump && this.wade < 0.5) {
-      if (this.grounded) { this.vy = V.jumpV; this.grounded = false; this.jumpsLeft = 1; this.airT = 0; }
-      else if (this.jumpsLeft > 0 && !this.gliding) { this.vy = V.doubleJumpV; this.jumpsLeft--; }
+    if (!M.onGround) {
+      this.pos.y += M.vy * dt;
+      if (this.pos.y <= g && M.vy <= 0) { this.pos.y = g; M.land(); }
+    } else if (g < this.pos.y - 0.6) M.leaveGround();                               // walked off a ledge
+    else this.pos.y = g;
+
+    // the camera settles in behind when the mouse rests (Ravencrest): fast running straight, gently on diagonals,
+    // never on a sidestep or backing up; standing still, after a moment
+    if (!this.firstPerson) {
+      const idle = this.t - this.lastLook, moving = M.speed > 0.5;
+      const sidestep = moving && Math.abs(mz) < 0.3 && Math.abs(mx) > 0.3, backing = moving && mz < -0.3;
+      if (idle > 0.45 && !sidestep && !backing) {
+        const rate = !moving ? (idle > 0.9 ? 2.4 : 0) : Math.abs(mx) < 0.3 ? 4.2 : 1.8;
+        const d = Math.atan2(Math.sin(M.yaw - this.camYaw), Math.cos(M.yaw - this.camYaw));
+        this.camYaw += d * Math.min(1, dt * rate);
+      }
     }
-    if (!this.grounded) {
-      this.airT += dt;
-      // hold jump in the air to glide (avatars with wings)
-      if (this.glideAbility && inp.jumpHeld && this.airT > G.holdAfter && this.vy < 1.5) this.gliding = true;
-      if (this.gliding && !inp.jumpHeld) this.gliding = false;
-      if (!this.gliding) this.vy -= 9.81 * dt;
-      this.pos.y += this.vy * dt;
-      if (this.pos.y <= g) { this.pos.y = g; this.vy = 0; this.grounded = true; this.gliding = false; this.jumpsLeft = 1; }
-    } else if (g < this.pos.y - 0.6) {                                              // walked off a ledge
-      this.grounded = false; this.vy = 0; this.airT = 0;
-    } else this.pos.y = g;
-    // wings: out at a sprint and while gliding, folded on landing and at a walk
-    if (this.glideAbility) this.wingsOut = this.gliding || (this.wingsOut ? this.speed > G.wingsFold : this.speed > G.wingsAt);
+    this.yaw = M.yaw; this.speed = M.speed; this.vy = M.vy; this.grounded = M.onGround; this.gliding = M.gliding; this.bank = M.lean;
     this.pose(dt);
   }
 
@@ -241,12 +234,22 @@ export class Walker {
     this.hips.position.y = 0.95 + bob;
     if (this.avatar) {
       this.clock += dt;
-      this.avatar.update(dt, this.gliding ? 0 : this.speed, !this.grounded);
-      this.avatar.root.position.y = this.avatar.poser ? bob - 0.02 : 0;              // clip-driven bodies bob in their own clips
-      this.avatar.root.visible = !(this.vessel && this.firstPerson);                 // first person: no body in front of the lens
-      this.avatar.root.rotation.z = this.bank;
-      const wings = this.avatar.wings;
-      if (wings) { wings.target.open = this.wingsOut ? 1 : 0; wings.target.sweep = this.gliding ? 0.25 : this.grounded ? 1 : 0.5; wings.update(dt); }
+      const av = this.avatar, fp = this.vessel && this.firstPerson;
+      av.update(dt, this.gliding ? 0 : this.speed, !this.grounded);
+      // Vesselbound's glide poses the wings and asks for the prone glide posture; the wings simulate every frame
+      const glide = this.motor.glide as (import('../../../rift-realm/src/glide').Glide | null);
+      if (glide && av.wings) {
+        this.rig.root = av.root; this.rig.wings = av.wings;
+        glide.pose(this.rig as never, { firstPerson: fp, yaw: this.yaw + Math.PI });   // its headings face -Z
+      }
+      if (av.wings) av.wings.update(dt);
+      const pitchT = this.rig.glidePose.w * this.rig.glidePose.pitch * (glide && av.wings ? 1 : 0);
+      this.glidePitch += (pitchT - this.glidePitch) * (1 - Math.exp(-dt * 6));
+      // prone about the body's middle, so gliding lays him level without dropping him through the ground
+      const c = (av.height || 1.75) * 0.55, p = this.glidePitch;
+      av.root.rotation.set(p, 0, this.bank);
+      av.root.position.set(0, (av.poser ? bob - 0.02 : 0) + c - c * Math.cos(p), -c * Math.sin(p));   // clip-driven bodies bob in their own clips
+      av.root.visible = !fp;                                                          // first person: no body in front of the lens
     }
     this.mesh.position.copy(this.pos);
     this.mesh.rotation.y = this.yaw;
@@ -262,23 +265,34 @@ export class Walker {
     return new THREE.Vector3(this.pos.x + Math.sin(this.yaw) * 2, this.pos.y + 1.45, this.pos.z + Math.cos(this.yaw) * 2);
   }
 
-  /** Vesselbound camera: first person at the eyes, or a boom over the right shoulder that the mouse swings */
+  /** Ravencrest's follow camera (first person: at the eyes). The pivot eases after the head with a little look-ahead,
+   *  the camera sits exactly on its boom from the pivot (the body stays centred however it turns), the ground pulls the
+   *  boom in at once and it eases back out; gliding, it eases back so the whole wingspan shows (Vesselbound). */
   private vesselCamera(dt: number, cam: THREE.Vector3, ground: (x: number, z: number) => number): THREE.Vector3 {
-    const V = VESSEL_WALK, h = this.avatar?.height || 1.75;
-    const fx = Math.sin(this.camYaw), fz = Math.cos(this.camYaw), cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch);
-    const look = new THREE.Vector3(fx * cp, -sp, fz * cp);                              // pitch > 0 looks down
+    const C = FOOT_CAM, h = this.avatar?.height || 1.75, hs = THREE.MathUtils.clamp(h / 1.8, 0.85, 1.2);
+    const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch);
+    const look = new THREE.Vector3(Math.sin(this.camYaw) * cp, -sp, Math.cos(this.camYaw) * cp);   // pitch > 0 looks down
     if (this.firstPerson) {
       const eye = new THREE.Vector3();
       if (this.avatar?.head) { this.avatar.head.getWorldPosition(eye); eye.addScaledVector(look, 0.12); }
       else eye.set(this.pos.x, this.pos.y + h * 0.93, this.pos.z);
-      cam.copy(eye);                                                                      // no lag: the view is the head
+      cam.copy(eye); this.pivotInit = false;                                             // no lag: the view is the head
       return eye.clone().addScaledVector(look, 10);
     }
-    const pivot = new THREE.Vector3(this.pos.x, this.pos.y + h * (V.camHeight / 1.75), this.pos.z);
-    const rx = -fz, rz = fx;                                                              // the camera's right
-    const want = pivot.clone().addScaledVector(look, -V.boom * (h / 1.75)).add(new THREE.Vector3(rx * V.shoulder, 0, rz * V.shoulder));
-    cam.lerp(want, Math.min(1, dt * 14));                                                 // eased, but close behind (no rubber band)
-    const gy = ground(cam.x, cam.z) + 0.4; if (cam.y < gy) cam.y = gy;
-    return pivot.clone().add(new THREE.Vector3(rx * V.shoulder, 0, rz * V.shoulder)).addScaledVector(look, 8);
+    const lead = new THREE.Vector3(this.motor.vel.x, 0, this.motor.vel.z).multiplyScalar(C.lead);
+    if (lead.length() > C.leadMax) lead.setLength(C.leadMax);
+    const want = new THREE.Vector3(this.pos.x, this.pos.y + C.pivotH * (h / 1.8), this.pos.z).add(lead);
+    if (!this.pivotInit || this.pivotS.distanceTo(want) > 2.5) { this.pivotS.copy(want); this.pivotInit = true; this.boomS = C.boom * hs; }
+    else this.pivotS.lerp(want, 1 - Math.exp(-dt * C.pivotRate));
+    this.glideCam += ((this.gliding ? 1 : 0) - this.glideCam) * (1 - Math.exp(-dt * 3.5));
+    let boomWant = C.boom * hs + this.glideCam * C.glideBack;
+    for (let i = 1; i <= 6; i++) {                                                       // a hill behind pulls the boom in
+      const d = (boomWant * i) / 6, x = this.pivotS.x - look.x * d, z = this.pivotS.z - look.z * d;
+      if (ground(x, z) + 0.35 > this.pivotS.y - look.y * d) { boomWant = Math.max(0.8, d - boomWant / 6); break; }
+    }
+    if (boomWant < this.boomS) this.boomS = boomWant;
+    else this.boomS += (boomWant - this.boomS) * (1 - Math.exp(-dt * 3));
+    cam.copy(this.pivotS).addScaledVector(look, -this.boomS);
+    return this.pivotS.clone().addScaledVector(look, 10);
   }
 }

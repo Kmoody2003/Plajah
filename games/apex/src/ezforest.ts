@@ -118,6 +118,28 @@ function makeVariants(): Variant[] {
 }
 
 const LEAF_GREEN: Record<string, number> = { pine: 0x265c28, oak: 0x347222, ash: 0x3c7d26, aspen: 0x4e892a };
+
+// One card/3D hand-over ring shared by EVERY tree field. The sprite cards (forest and street trees share card materials and one uNearR) dissolve inside
+// the ring, so the ring must never reach past what ANY field has actually drawn in 3D: it is the smallest drawn envelope of all fields, minus a lag buffer
+// for the distance the camera covers between instance refreshes. Before this, only the forest field set the ring; in the city the street-tree field hit its
+// instance cap well inside it, so street trees between the two radii had neither a card nor a 3D tree and blinked in and out as the cap shifted.
+const ENV_BAND = 26;           // width of the dithered cross-fade (card band uNearR-12..uNearR+14, 3D band E-26..E)
+const ENV_LAG = 12;            // camera travel allowed between instance refreshes (update() refreshes at least every 10 m)
+const ENV_MIN = 60;
+const liveFields = new Set<EzTreeField>();
+let envelope = NEAR_R;
+function syncEnvelope(): void {
+  let target = Infinity;
+  for (const f of liveFields) target = Math.min(target, f.coverR);
+  if (!Number.isFinite(target)) return;
+  target = Math.max(ENV_MIN, target);
+  // shrink at once (never leave a hole), grow gently (no visible jump of the hand-over ring)
+  envelope = target < envelope ? target : envelope + (target - envelope) * 0.35;
+  cardLodUniforms.uNearR.value = envelope - 14;
+  const tslCtx = getRegionTslContext();
+  if (tslCtx) tslCtx.foliage.uNearR.value = envelope - 14;
+  for (const f of liveFields) f.setFade(envelope - ENV_BAND, envelope);
+}
 /** leaf: an optional per-tree leaf colour (hex), e.g. a street in autumn; it multiplies the leaf material like the usual tint */
 interface Pt { x: number; z: number; conifer: boolean; k: number; s: number; leaf?: number }
 
@@ -139,7 +161,8 @@ export class EzTreeField {
   private effRadius = NEAR_R;
   private effCap = 360;
   private effTotalCap = 720;
-  private syncCardLod: boolean;
+  /** radius inside which this field is guaranteed to have every tree drawn in 3D (minus the lag buffer); read by syncEnvelope */
+  coverR = NEAR_R - ENV_LAG;
   private conIndices: number[] = [];
   private broIndices: number[] = [];
   private _fill: number[] = [];
@@ -152,7 +175,9 @@ export class EzTreeField {
   private _sc = new THREE.Vector3();
 
   constructor(pts: number[][], private hAt: (x: number, z: number) => number, private exag: () => number, syncCardLod = true) {
-    this.syncCardLod = syncCardLod;
+    void syncCardLod;             // every field now takes part in the shared card hand-over ring (syncEnvelope)
+    // these instances move with the camera: the static SpatialCuller / chunkInstanced must never index them (a stale bounding sphere hid whole tree sets)
+    this.group.userData.dynamicInstanced = true;
     const variants = makeVariants();
     if (!variants.length) throw new Error('no tree variants');
     for (const p of pts) {
@@ -269,7 +294,7 @@ export class EzTreeField {
         barkMatByType.set(v.barkType, bm);
       }
       const meshes: THREE.InstancedMesh[] = [];
-      const mkim = (g: THREE.BufferGeometry, m: THREE.Material): THREE.InstancedMesh => { const im = new THREE.InstancedMesh(g, m, this.cap); im.count = 0; im.visible = false; im.frustumCulled = false; im.castShadow = false; this.group.add(im); meshes.push(im); return im; };
+      const mkim = (g: THREE.BufferGeometry, m: THREE.Material): THREE.InstancedMesh => { const im = new THREE.InstancedMesh(g, m, this.cap); im.count = 0; im.visible = false; im.frustumCulled = false; im.castShadow = false; im.userData.dynamicInstanced = true; this.group.add(im); meshes.push(im); return im; };
       mkim(v.bark, bm);
       if (v.leaves) {
         let lm = leafMatByType.get(v.leafType);
@@ -316,6 +341,14 @@ export class EzTreeField {
     }
     this._fill = this.sets.map(() => 0);
     this.group.frustumCulled = false;
+    liveFields.add(this);
+  }
+
+  /** 3D trees: full inside `start`, dithered out by `end` (the complement of the card band) */
+  setFade(start: number, end: number): void {
+    const s = Math.max(0, start);
+    this.uFadeStart.value = s; this.uFadeEnd.value = end;
+    if (this.tslU) { this.tslU.uFadeStart.value = s; this.tslU.uFadeEnd.value = end; }
   }
 
   setWind(w: number): void {
@@ -328,17 +361,14 @@ export class EzTreeField {
     // Global 3D tree budget across active variants (cards seamlessly fill beyond nr): lush nearby groves & street trees under iGPU triangle budget!
     const totalCap = s >= 0.90 ? 640 : Math.max(105, Math.round(70 + 220 * s));
     const nc = Math.min(this.cap, Math.max(24, Math.ceil(totalCap * 0.36)));
-    this.uFadeEnd.value = nr;
-    this.uFadeStart.value = Math.max(60, nr - 24);
-    if (this.tslU) { this.tslU.uFadeEnd.value = nr; this.tslU.uFadeStart.value = Math.max(60, nr - 24); }
-    cardLodUniforms.uNearR.value = Math.max(55, nr - 18);
-    const tslCtx = getRegionTslContext();
-    if (tslCtx) tslCtx.foliage.uNearR.value = Math.max(55, nr - 18);
     if (Math.abs(nr - this.effRadius) > 4 || Math.abs(nc - this.effCap) > 12 || Math.abs(totalCap - this.effTotalCap) > 20) {
       this.effRadius = nr;
       this.effCap = nc;
       this.effTotalCap = totalCap;
       this.last.set(1e9, 1e9);
+      // the next update() measures the real drawn envelope; until then never claim more than the new radius
+      this.coverR = Math.min(this.coverR, nr - ENV_LAG);
+      syncEnvelope();
     }
   }
 
@@ -347,8 +377,9 @@ export class EzTreeField {
     if (this.tslU) this.tslU.uTime.value = this.uTime.value;
     this.accT += dt;
     const moved = Math.hypot(cam.x - this.last.x, cam.z - this.last.y);
-    // Update immediately on first frame, then smoothly every 6.0 m / 280 ms (prevents WebGPU 54-mesh matrix upload stutter!)
-    if (this.last.x < 1e8 && (this.accT < 0.28 || moved < 6.0)) return;
+    // Update immediately on first frame, then every 6.0 m / 280 ms (prevents WebGPU 54-mesh matrix upload stutter), and at least every 10 m of travel so
+    // the instance set never lags the hand-over ring by more than ENV_LAG at speed
+    if (this.last.x < 1e8 && moved < 10.0 && (this.accT < 0.28 || moved < 6.0)) return;
     this.accT = 0; this.last.set(cam.x, cam.z);
     const R = this.effRadius, R2 = R * R, c0 = Math.floor((cam.x - R) / this.cell), c1 = Math.floor((cam.x + R) / this.cell), d0 = Math.floor((cam.z - R) / this.cell), d1 = Math.floor((cam.z + R) / this.cell);
     const con = this.conIndices, bro = this.broIndices;
@@ -396,23 +427,11 @@ export class EzTreeField {
       this.sets[si].meshes.forEach((im, mi) => { im.setMatrixAt(idx, m4); im.setColorAt(idx, mi > 0 && t.leaf !== undefined ? col.setHex(t.leaf).multiplyScalar(tint) : col.setScalar(tint)); });
       fill[si]++; total++;
     }
-    // Keep the outer dither cross-fade band locked cleanly to the true drawn envelope (zero growing, zero empty gap)
-    const actualR = cappedOut ? Math.max(120, Math.min(R, Math.sqrt(farthestDrawnD2))) : R;
-    if (this.syncCardLod) {
-      const targetCardR = actualR - 14;
-      cardLodUniforms.uNearR.value = cardLodUniforms.uNearR.value * 0.72 + targetCardR * 0.28;
-    }
-    const syncR = this.syncCardLod ? actualR : Math.min(actualR, cardLodUniforms.uNearR.value + 14);
-    this.uFadeEnd.value = syncR;
-    this.uFadeStart.value = Math.max(85, syncR - 26);
-    if (this.tslU) {
-      this.tslU.uFadeEnd.value = this.uFadeEnd.value;
-      this.tslU.uFadeStart.value = this.uFadeStart.value;
-    }
-    if (this.syncCardLod) {
-      const tslCtx = getRegionTslContext();
-      if (tslCtx) tslCtx.foliage.uNearR.value = cardLodUniforms.uNearR.value;
-    }
+    // The true drawn envelope: every tree closer than the first one the caps skipped is in 3D. No 120 m floor (that claimed coverage the caps never drew,
+    // leaving card-less, tree-less holes). The shared ring (syncEnvelope) takes the smallest envelope of all fields and drives cards + 3D fades together.
+    const actualR = cappedOut ? Math.min(R, Math.sqrt(farthestDrawnD2)) : R;
+    this.coverR = actualR - ENV_LAG;
+    syncEnvelope();
     for (let i = 0; i < this.sets.length; i++) {
       const c = fill[i];
       for (const im of this.sets[i].meshes) {

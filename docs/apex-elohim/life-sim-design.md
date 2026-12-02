@@ -69,6 +69,15 @@ A new mode in `venues/derbyGame.ts`, next to the classic last-car-running mode.
 6. Stadium: watch a simulated game, then Project Freshlight.
 7. **Hunting, climbing, skiing**: BUILT 2026-12-01. Hunting (`src/hunting/`): deer, elk, turkey, mallard, cottontail with hearing / sight / scent and wind, tracks and blood trails, rifle / bow ballistics, Michigan seasons, photo hunting; H on foot. Climbing (`src/mountain/climb.ts`): any face over 45 degrees, holds found on the rock, stamina and rests; E facing the rock. Skiing (`ski.ts`): resort on the 694 m summit, 3 pathfound runs, gondola, carving physics, timed runs, a snow blanket over the high ground; E at the bottom station. Tests: hunting, mountain.
 
+## Skate parks (Kenne, 2026-12-02): BUILT as a foundation
+
+Nine concrete parks, each on the nearest flat open ground to its spot (off the roads, out of buildings and water): four in the city (Downtown Plaza,
+1st Park, Russell Street Bowl, Far Bank DIY), Dune Line by the dunes, Riverfront Skate Plaza, Summit Village by the ski resort, Millbrook and
+Kettle Lakes (`src/skate/`: park.ts layouts with quarter pipes, funbox, flat bar, stair set and handrail, manual pad, bank to ledge, bowls in the big
+ones; skate.ts the skater with ramps and coping air, ollie, five flips, five grabs, spins, five grinds, manuals, combos and bails; skateFx.ts the
+meshes, the board and the HUD with the controls; `tests/skate.test.ts`). E in a park steps on the board. Still to do: map markers / satnav for
+them (with the waypoints item below), a better skater pose, and the feel once it runs at a real frame rate.
+
 ## Next when we pick this back up (Kenne, 2026-12-01)
 
 1. **Controls mapped for every mini game.** Keyboard and gamepad bindings for fishing, pickup basketball, hunting, climbing, skiing, laser tag
@@ -84,3 +93,33 @@ A new mode in `venues/derbyGame.ts`, next to the classic last-car-running mode.
 1. ~~Fishing sim~~: none exists; we build it (2026-12-01).
 2. **Project Freshlight:** is this the football game's title, and does it already exist somewhere?
 3. **Shared vs. private city:** does the population run as one shared persistent city for everyone, or one per player (or per party)?
+
+## Hidden roads, secret tunnels, the salt mine (Kenne, 2026-12-02): BUILT as a foundation
+
+- **Hidden roads** (`games/apex/src/secrets/`). The surveyor (`routeWay`) finds the cheapest line across the land on a 16 m grid: steep slopes cost a lot, so the road winds round hills and switches back up slopes instead of going straight over. Five roads are planned:
+  - Smugglers' Road (coast to Glacier Pass)
+  - Hermit's Track (to the Hermit's Lookout)
+  - Old Quarry Road
+  - Miners' Road (with an 860 m tunnel where it goes under a ridge)
+  - Moonshine Run (a woods lane in the countryside)
+- **Shortcut tunnels.** `findTunnelShortcut` adds a straight tunnel where a road goes the long way round a hill. So far that gives Smugglers' Tunnel (560 m) and Hermit's Tunnel (460 m).
+- **How tunnels are built.** The terrain is cut down to road level in a trench, a rock lid is laid back over it, and a concrete headwall with an arch frames each end. The tunnel inside is lined and lit with lamps.
+- **Map and satnav.** A hidden road stays off the map, satnav and minimap until the player drives on it ("DISCOVERED" banner, saved in the journal). The first drive into each tunnel also counts as a discovery. A road found mid-session shows on the satnav only after it is rebuilt (on the next load).
+- **The salt mine** (`games/apex/src/mine/`), 366 m (1,200 ft) under the city. The shaft head (headframe, hoist house, decline portal) sits in the Ironworks, near (3400, 700); driving into the portal takes you down. Inside:
+  - room-and-pillar workings, with unused drifts closed off by rubble berms
+  - the lagoon cavern with its waterfall
+  - the crystal grotto: halite, glowing iridescent crystals that shimmer, geodes
+  - the haul yard: dump trucks, loaders, a continuous miner, a roof bolter, a fuel bowser, light towers, an overhead conveyor
+  - hazards: falling salt, brine puddles, washboard ruts, a hump, a haul truck that pulls out across a corner, rubble
+  - mostly dirt, paved on the start straight and in the haul yard
+  - a 1.1 km lap, 3 laps with a countdown, checkpoint gates and wrong-way detection; the best lap is saved
+  - the cage at the shaft station takes you back up
+- **Tests:** `tests/hiddenRoads.test.ts` and `tests/saltMine.test.ts` pass (14 with skate).
+- **Not seen live yet.**
+
+### Next for these
+- a satnav rebuild when a road is found
+- a map marker for the shaft head once it is discovered
+- mine rivals (AI)
+- turning the weather off underground
+- an eye-check of tunnel portals and lids on the real hills

@@ -13,6 +13,9 @@ import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { createPlayerAvatar } from './playerAvatar';
+import { FOOT, footLocomotion, type FootGait } from '../../../../playkit/character/footMotor';
+import { unlocks, onUnlocks, unlocksReady } from './unlocks';
+export { unlocksReady };
 
 export type AvatarId = 'plajah' | 'chora' | 'reello' | 'tutto' | 'void_stalker' | 'jack' | 'elise' | 'scribe';
 export type Ability = 'glide';
@@ -28,28 +31,48 @@ export interface RosterEntry {
   abilities: Ability[];
   /** null: the model is not in the project yet */
   url: string | null;
+  /** on-foot walk / run speeds (m/s); default the shared foot motor's (Ravencrest 2.0 / 5.6) */
+  gait?: FootGait;
+  /** played any of these games (catalog ids, data/plajahGamesCatalog.ts) to wear this character; absent: always yours */
+  unlock?: { games: readonly string[]; hint: string };
 }
+
+const KITH_GAMES = ['kith-circuit', 'kith-tennis', 'kith-kombat', 'kith-crystals', 'kith-rhythm', 'kith-quest'] as const;
+const PLAY = (games: readonly string[], game: string) => ({ games, hint: `PLAY ${game} TO UNLOCK` });
 
 export const ROSTER: RosterEntry[] = [
   { id: 'plajah', name: 'Your avatar', from: 'Character Designer', accent: '#b18cff', height: 0, abilities: [], url: '/games/apex/avatar/body.glb' },
-  { id: 'void_stalker', name: 'Void Stalker', from: 'Vesselbound', accent: '#8a5cff', height: 1.86, abilities: ['glide'], url: '/games/rift-realm/assets/characters/void_stalker.glb' },
-  { id: 'jack', name: 'Jack Thorne', from: 'Ravencrest', accent: '#e0a040', height: 1.82, abilities: [], url: '/games/ravencrest/assets/characters/jack_thorne.glb' },
-  { id: 'elise', name: 'Elise Carter', from: 'Ravencrest', accent: '#d94a6a', height: 1.68, abilities: [], url: '/games/ravencrest/assets/characters/elise.glb' },
-  { id: 'scribe', name: 'The Scribe', from: 'Lexicon', accent: '#e8c35a', height: 1.8, abilities: [], url: '/games/lexicon/assets/characters/scribe.glb' },
-  { id: 'chora', name: 'Chora', from: 'Plajah kaiju', accent: '#ff2d9a', height: 1.55, abilities: [], url: '/models/mascots/v2/chora.glb' },
-  { id: 'reello', name: 'Reello', from: 'Plajah kaiju', accent: '#ff8c00', height: 1.55, abilities: [], url: '/models/mascots/v2/reello.glb' },
-  { id: 'tutto', name: 'Tutto', from: 'Plajah kaiju', accent: '#00daf3', height: 1.55, abilities: [], url: null },
+  { id: 'void_stalker', name: 'Void Stalker', from: 'Vesselbound', accent: '#8a5cff', height: 1.86, abilities: ['glide'], url: '/games/rift-realm/assets/characters/void_stalker.glb', gait: { walk: 2.2, run: 7.4 }, unlock: PLAY(['rift-realm'], 'VESSELBOUND') },
+  { id: 'jack', name: 'Jack Thorne', from: 'Ravencrest', accent: '#e0a040', height: 1.82, abilities: [], url: '/games/ravencrest/assets/characters/jack_thorne.glb', unlock: PLAY(['ravencrest'], 'RAVENCREST') },
+  { id: 'elise', name: 'Elise Carter', from: 'Ravencrest', accent: '#d94a6a', height: 1.68, abilities: [], url: '/games/ravencrest/assets/characters/elise.glb', unlock: PLAY(['ravencrest'], 'RAVENCREST') },
+  { id: 'scribe', name: 'The Scribe', from: 'Lexicon', accent: '#e8c35a', height: 1.8, abilities: [], url: '/games/lexicon/assets/characters/scribe.glb', unlock: PLAY(['lexicon'], 'LEXICON') },
+  { id: 'chora', name: 'Chora', from: 'Kith', accent: '#ff2d9a', height: 1.55, abilities: [], url: '/models/mascots/v2/chora.glb', gait: { walk: 1.6, run: 4.4 }, unlock: PLAY(KITH_GAMES, 'ANY KITH GAME') },
+  { id: 'reello', name: 'Reello', from: 'Kith', accent: '#ff8c00', height: 1.55, abilities: [], url: '/models/mascots/v2/reello.glb', gait: { walk: 1.6, run: 4.4 }, unlock: PLAY(KITH_GAMES, 'ANY KITH GAME') },
+  { id: 'tutto', name: 'Tutto', from: 'Kith', accent: '#00daf3', height: 1.55, abilities: [], url: null, gait: { walk: 1.6, run: 4.4 }, unlock: PLAY(KITH_GAMES, 'ANY KITH GAME') },
 ];
 export const ROSTER_BY_ID = new Map(ROSTER.map((r) => [r.id, r]));
 
+/** this player may wear it: admins all; otherwise its game has been played (their own avatar always) */
+export function isUnlocked(id: AvatarId): boolean {
+  const e = ROSTER_BY_ID.get(id);
+  if (!e?.url) return false;
+  const u = unlocks();
+  return !e.unlock || u.admin || e.unlock.games.some((g) => u.played.has(g));
+}
+
 const PICK_KEY = 'apex.avatar.pick';
+/** the pick, if it is unlocked (a locked pick, e.g. saved on a shared device, falls back to the Plajah avatar) */
 export function pickedAvatar(): AvatarId {
-  try { const v = localStorage.getItem(PICK_KEY) as AvatarId | null; if (v && ROSTER_BY_ID.get(v)?.url) return v; } catch { /* storage blocked */ }
+  try { const v = localStorage.getItem(PICK_KEY) as AvatarId | null; if (v && isUnlocked(v)) return v; } catch { /* storage blocked */ }
   return 'plajah';
 }
 const listeners = new Set<(id: AvatarId) => void>();
+// the unlocks arrived (or changed): whoever wears the pick reloads if what may be worn changed
+let lastWorn: AvatarId | null = null;
+onUnlocks(() => { const id = pickedAvatar(); const was = lastWorn; lastWorn = id; if (was !== null && id !== was) for (const f of listeners) f(id); });   // the first answer: the wearers load after unlocksReady
 export function setPickedAvatar(id: AvatarId): void {
-  if (!ROSTER_BY_ID.get(id)?.url) return;
+  if (!isUnlocked(id)) return;
+  lastWorn = id;
   try { localStorage.setItem(PICK_KEY, id); } catch { /* storage blocked */ }
   for (const f of listeners) f(id);
 }
@@ -61,6 +84,8 @@ export interface RosterAvatar {
   height: number;
   /** speed: ground speed in m/s; air: airborne (jumping, falling, gliding) */
   update(dt: number, speed: number, air?: boolean): void;
+  /** walk / run speeds for this body (the foot motor's gait) */
+  gait: FootGait;
   /** the head bone, for the first-person camera (null: use the height) */
   head: THREE.Object3D | null;
   /** the Plajah avatar's procedural poser, for extra turns after update (the menu's idle) */
@@ -103,25 +128,23 @@ function standUp(model: THREE.Object3D, height: number): { root: THREE.Group; sc
   return { root, scale: k };
 }
 
-/** idle / walk / run actions weighted by speed; walk and run play at a rate matched to the speed */
-function locomotion(mixer: THREE.AnimationMixer, clips: { idle: THREE.AnimationClip; walk: THREE.AnimationClip; run: THREE.AnimationClip; air?: THREE.AnimationClip }, gait: { walk: number; run: number }) {
+/** idle / walk / run weighted as Ravencrest and Era Clash weigh them (playkit footLocomotion), with an air clip faded over them */
+function locomotion(mixer: THREE.AnimationMixer, clips: { idle: THREE.AnimationClip; walk: THREE.AnimationClip; run: THREE.AnimationClip; air?: THREE.AnimationClip }, gait: FootGait, natural?: { walk: number; run: number }) {
   const act = {
     idle: mixer.clipAction(clips.idle), walk: mixer.clipAction(clips.walk), run: mixer.clipAction(clips.run),
     air: clips.air ? mixer.clipAction(clips.air) : null,
   };
   for (const a of Object.values(act)) if (a) { a.play(); a.setEffectiveWeight(0); }
   act.idle.setEffectiveWeight(1);
+  const blend = footLocomotion(act, natural);
   let airW = 0;
   return (dt: number, speed: number, air = false): void => {
-    const s = Math.abs(speed);
-    const w = THREE.MathUtils.clamp(s / gait.walk, 0, 1), r = THREE.MathUtils.clamp((s - gait.walk) / (gait.run - gait.walk), 0, 1);
-    airW = THREE.MathUtils.damp(airW, air && act.air ? 1 : 0, 10, dt);
-    act.idle.setEffectiveWeight((1 - w) * (1 - airW));
-    act.walk.setEffectiveWeight(w * (1 - r) * (1 - airW));
-    act.run.setEffectiveWeight(w * r * (1 - airW));
+    const w = blend(dt, Math.abs(speed), gait);
+    airW += ((air && act.air ? 1 : 0) - airW) * (1 - Math.exp(-dt * 10));
+    act.idle.setEffectiveWeight(w.idle * (1 - airW));
+    if (act.walk === act.run) act.walk.setEffectiveWeight((w.walk + w.run) * (1 - airW));
+    else { act.walk.setEffectiveWeight(w.walk * (1 - airW)); act.run.setEffectiveWeight(w.run * (1 - airW)); }
     if (act.air) act.air.setEffectiveWeight(airW);
-    act.walk.timeScale = THREE.MathUtils.clamp(s / gait.walk, 0.5, 1.6);
-    act.run.timeScale = THREE.MathUtils.clamp(s / gait.run, 0.7, 1.5);
     mixer.update(dt);
   };
 }
@@ -142,10 +165,10 @@ export async function loadRosterAvatar(id: AvatarId): Promise<RosterAvatar | nul
       if (!av) return null;
       let phase = 0, t = 0;
       return {
-        id, root: av.root, height: 1.75, head: headOf(av.root), poser: av.poser,
+        id, root: av.root, height: 1.75, head: headOf(av.root), poser: av.poser, gait: entry.gait ?? { walk: FOOT.walk, run: FOOT.run },
         update: (dt, speed, air = false) => {
           t += dt;
-          const s = Math.abs(speed), run = s > 4;
+          const s = Math.abs(speed), run = s > (FOOT.walk + FOOT.run) / 2;
           phase += dt * (run ? 2.6 : 1.9) * Math.min(1.6, s / (run ? 4 : 1.4)) * Math.PI;
           av.walk({ phase, amp: Math.min(1, s / 1.4) * (run ? 0.75 : 0.45), run, air: air ? 1 : 0, speed: s, t });
           av.tick(dt);
@@ -164,28 +187,29 @@ export async function loadRosterAvatar(id: AvatarId): Promise<RosterAvatar | nul
     const mixer = new THREE.AnimationMixer(model);
     const { root } = standUp(model, entry.height);
     let step: (dt: number, speed: number, air?: boolean) => void;
+    const gait = entry.gait ?? { walk: FOOT.walk, run: FOOT.run };
 
     if (id === 'elise') {
       const get = (n: string) => src.animations.find((c) => c.name === n)!;
-      step = locomotion(mixer, { idle: get('idle'), walk: get('walk'), run: get('run') }, { walk: 1.5, run: 4.5 });
+      step = locomotion(mixer, { idle: get('idle'), walk: get('walk'), run: get('run') }, gait);
     } else if (id === 'jack') {
       const { retarget, SOLDIER_TO_JACK } = await import('../../../era-clash-3d/src/core/character');
       const soldier = await loadGltf(SOLDIER_URL);
       const clip = (n: string) => retarget(model, soldier, soldier.animations.find((c) => c.name === n)!, n.toLowerCase(), SOLDIER_TO_JACK);
-      step = locomotion(mixer, { idle: clip('Idle'), walk: clip('Walk'), run: clip('Run') }, { walk: 1.5, run: 4.5 });
+      step = locomotion(mixer, { idle: clip('Idle'), walk: clip('Walk'), run: clip('Run') }, gait);
     } else if (id === 'void_stalker' || id === 'scribe') {
       const [{ retarget, CMU_TO_CONTRACT }, mo] = await Promise.all([import('../../../era-clash-3d/src/core/character'), loadCmu()]);
       const walk = retarget(model, mo.walk, mo.walk.animations[0], 'walk', CMU_TO_CONTRACT);
       const run = retarget(model, mo.run, mo.run.animations[0], 'run', CMU_TO_CONTRACT);
       const idle = THREE.AnimationUtils.subclip(walk, 'idle', 0, 8, 30);            // the capture's standing start, as Lexicon does
-      step = locomotion(mixer, { idle, walk, run }, { walk: 1.5, run: 4.5 });
+      step = locomotion(mixer, { idle, walk, run }, gait);
     } else {
       // the kaiju: they hop to get about (their own hop clip, quicker as they speed up)
       const get = (n: string) => src.animations.find((c) => c.name === n);
       const idle = get('idle') ?? src.animations[0], hop = get('hop') ?? idle;
-      step = locomotion(mixer, { idle, walk: hop, run: hop, air: hop }, { walk: 1.2, run: 3.8 });
+      step = locomotion(mixer, { idle, walk: hop, run: hop, air: hop }, gait, { walk: 1.2, run: 3.2 });
     }
-    return { id, root, height: entry.height, head: headOf(model), update: step, wings };
+    return { id, root, height: entry.height, head: headOf(model), update: step, wings, gait };
   } catch (e) {
     console.warn('[avatar] could not load', id, e);
     return null;

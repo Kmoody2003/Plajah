@@ -72,6 +72,8 @@ export const scheduled = (run: number): number => Math.ceil((run * 1.08 + 20) / 
 /** minutes between departures from each end, by hour: more at the peaks, fewer at night; freight runs round the clock and a bit more at night */
 export function headwayMin(line: RailLine, kind: TrainKind, hour: number): number {
   const peak = (hour >= 7 && hour < 9.5) || (hour >= 16 && hour < 19), night = hour < 5 || hour >= 23;
+  // the mountain lines run like tourist railways: hourly trains (two-hourly freight), which single track with passing at the stations can keep to time
+  if (line.scenic) return kind === 'freight' ? 120 : night ? 120 : 60;
   if (kind === 'freight') return night ? 45 : 60;
   const base = line.kind === 'double' ? 15 : 30;
   return night ? base * 2 : peak ? Math.max(10, base * 0.67) : base;

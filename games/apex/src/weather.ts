@@ -61,11 +61,20 @@ export class WeatherRig {
   private lastCamera = new THREE.Vector3();
   private cameraVelocity = new THREE.Vector3();
   private rainInitialized = false;
+  /** the wind at ground level, m/s on world x / z, gusts included: rain, spray, dust and the lens drops all drift with it */
+  readonly windVec = new THREE.Vector2();
+  /** 0..1, how strong the current gust is (a gust front leans the rain over and drives it at the glass) */
+  gust = 0;
+  private windDir = Math.random() * Math.PI * 2;
+  private gustT = 0; private gustPeak = 0; private gustLen = 0; private nextGust = 4;
+  private dropVar: Float32Array;
 
   constructor(scene: THREE.Scene) {
     this.off = new Float32Array(this.N * 3);
     for (let i = 0; i < this.N; i++) { this.off[i * 3] = (Math.random() - 0.5) * 80; this.off[i * 3 + 1] = Math.random() * 45; this.off[i * 3 + 2] = (Math.random() - 0.5) * 80; }
     this.rainPos = new Float32Array(this.N * 6);
+    this.dropVar = new Float32Array(this.N);                     // per drop: size class (big drops fall faster and drift less)
+    for (let i = 0; i < this.N; i++) this.dropVar[i] = Math.random();
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3));
     const nrm = new Float32Array(this.N * 6);
@@ -164,6 +173,7 @@ export class WeatherRig {
     const k = 1 - Math.exp(-dt / (this.fast ? 0.9 : 7));
     const c = this.cur as unknown as Record<string, number>, tg = this.target as unknown as Record<string, number>;
     for (const key of Object.keys(c)) c[key] += (tg[key] - c[key]) * k;
+    this.stepWind(dt);
     // lightning: bright flashes with thunder a moment later
     this.flash = Math.max(0, this.flash - dt * 6);
     if (WEATHERS[this.name].storm && this.cur.rain > 0.8) {
@@ -191,31 +201,59 @@ export class WeatherRig {
         material.uniforms.uOp.value = 0.10 + rain * 0.17;
         (material.uniforms.uCol.value as THREE.Color).setScalar(0.48 + this.flash * 1.5);
       }
-      const wind = this.cur.wind * (3.5 + Math.sin(this.t * 0.6) * 1.2), windZ = this.cur.wind * Math.sin(this.t * 0.27) * 2;
+      const wx = this.windVec.x, wz = this.windVec.y;
       const count = Math.floor(this.N * rain);
       this.rain.geometry.setDrawRange(0, count * 2);
+      const cvx = this.cameraVelocity.x, cvy = this.cameraVelocity.y, cvz = this.cameraVelocity.z;
       for (let i = 0; i < count; i++) {
-        const fall = 9 + (i % 17) / 17 * 5;
-        let x = this.off[i * 3] + wind * dt, y = this.off[i * 3 + 1] - fall * dt, z = this.off[i * 3 + 2] + windZ * dt;
+        const big = this.dropVar[i];
+        // terminal speed of a 1-4 mm drop is ~4-9 m/s; drops are carried by the wind (small ones nearly fully), with a little eddy wobble each
+        const fall = 5.2 + big * 3.8;
+        const carry = 0.95 - big * 0.25, wob = Math.sin(this.t * (1.3 + big) + i) * (0.4 + this.gust * 1.2);
+        const vx = wx * carry + wob * 0.6, vz = wz * carry - wob * 0.4;
+        let x = this.off[i * 3] + vx * dt, y = this.off[i * 3 + 1] - fall * dt, z = this.off[i * 3 + 2] + vz * dt;
         if (teleported || Math.abs(x - cam.x) > 40 || Math.abs(z - cam.z) > 40 || y < cam.y - 8 || y > cam.y + 42) {
-          x = cam.x + (Math.random() - 0.5) * 80; z = cam.z + (Math.random() - 0.5) * 80;
+          // respawn upwind so a strong crosswind doesn't leave a dry patch on the lee side of the box
+          x = cam.x + (Math.random() - 0.5) * 80 - wx * 0.6; z = cam.z + (Math.random() - 0.5) * 80 - wz * 0.6;
           y = cam.y + (teleported ? Math.random() * 48 - 6 : 32 + Math.random() * 8);
         }
         this.off[i * 3] = x; this.off[i * 3 + 1] = y; this.off[i * 3 + 2] = z;
-        const j = i * 6, shutter = 0.012 + (i % 7) * 0.001;
+        // the streak is the drop's path relative to the camera over a 1/50 s shutter: slanted by the wind, raked back by the car's own speed
+        const j = i * 6, shutter = 0.016 + (i % 7) * 0.0012;
         this.rainPos[j] = x; this.rainPos[j + 1] = y; this.rainPos[j + 2] = z;
-        this.rainPos[j + 3] = x - (wind - this.cameraVelocity.x) * shutter;
-        this.rainPos[j + 4] = y + (fall + this.cameraVelocity.y) * shutter;
-        this.rainPos[j + 5] = z - (windZ - this.cameraVelocity.z) * shutter;
+        this.rainPos[j + 3] = x - (vx - cvx) * shutter;
+        this.rainPos[j + 4] = y + (fall + cvy) * shutter;
+        this.rainPos[j + 5] = z - (vz - cvz) * shutter;
       }
       this.rainInitialized = true;
       (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
-    if (this.rainGain && this.actx) this.rainGain.gain.setTargetAtTime(muted ? 0 : rain * 0.07 * this.level, this.actx.currentTime, 0.3);
+    if (this.rainGain && this.actx) this.rainGain.gain.setTargetAtTime(muted ? 0 : rain * 0.07 * (1 + this.gust * 0.6) * this.level, this.actx.currentTime, 0.3);
     // map overlay
     const show = mapMode && (rain > 0.03 || this.cur.fogGrey > 0.3 || this.flash > 0.02);
     this.overlay.style.display = show ? 'block' : 'none';
     if (show) this.drawOverlay(dt);
+  }
+
+  /**
+   * Wind: a mean speed from the weather (a breeze in clear weather, ~11-13 m/s in a storm), a direction that wanders slowly, turbulence, and
+   * gust fronts (a ~1 s rise, a few seconds held, a slow fade) that come more often and harder the rougher the weather.
+   */
+  private stepWind(dt: number): void {
+    const w = this.cur.wind;
+    this.windDir += (Math.sin(this.t * 0.031) * 0.02 + Math.sin(this.t * 0.0071 + 1.3) * 0.012) * dt * (1 + w);
+    this.nextGust -= dt;
+    if (this.nextGust <= 0 && w > 0.12) {
+      this.gustT = 0; this.gustLen = 2.5 + Math.random() * 4.5; this.gustPeak = (0.35 + Math.random() * 0.65) * Math.min(1, w * 1.3);
+      this.nextGust = this.gustLen + (3 + Math.random() * 10) * (1.4 - Math.min(1, w));
+    }
+    this.gustT += dt;
+    const g = this.gustT < this.gustLen ? this.gustPeak * Math.min(1, this.gustT / 1.1) * Math.min(1, (this.gustLen - this.gustT) / 1.8 + 0.2) : 0;
+    this.gust += (g - this.gust) * Math.min(1, dt * 3);
+    const turb = 1 + (Math.sin(this.t * 1.7) * 0.5 + Math.sin(this.t * 2.9 + 0.7) * 0.3 + Math.sin(this.t * 0.53) * 0.4) * 0.12 * (0.5 + w);
+    const speed = (0.6 + w * 13.5) * turb * (1 + this.gust * 0.75);
+    const dir = this.windDir + this.gust * 0.25 * Math.sin(this.t * 0.4);         // a gust veers the wind a little
+    this.windVec.set(Math.sin(dir) * speed, Math.cos(dir) * speed);
   }
 
   private drawOverlay(dt: number): void {
@@ -233,7 +271,7 @@ export class WeatherRig {
       ctx.strokeStyle = `rgba(210,222,240,${0.18 + rain * 0.3})`;
       ctx.lineWidth = 1.2;
       const n = Math.floor(this.streaks.length * rain);
-      const slant = 0.12 + this.cur.wind * 0.18;
+      const slant = 0.12 + this.windVec.length() * 0.035;
       ctx.beginPath();
       for (let i = 0; i < n; i++) {
         const s = this.streaks[i];

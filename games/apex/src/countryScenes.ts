@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildCoveredBridge, coveredBridgeStone, metreUV } from './library/coveredBridge';
 import { GRID } from './grid';
+import { crossSlopes, roadBed, SURFACE_LIFT } from '../../../services/civil/grade';
 
 /**
  * Countryside set pieces for the reference shots (docs/apex-elohim/reference-scenes.md):
@@ -41,6 +42,31 @@ function catmull(pts: Pt[], step: number): Pt[] {
     }
   }
   out.push({ ...pts[pts.length - 1] });
+  return out;
+}
+
+/**
+ * A road's centreline every `step` metres: the polyline resampled evenly, then lightly smoothed (three passes of a 1-2-1 average, the
+ * ends held). Unlike a Catmull-Rom spline it cannot overshoot: a short segment between two long ones (where traced roads meet, or a
+ * kept corner) made the spline loop tens of metres off the road, and the pavement read its profile from the wrong place.
+ */
+function evenLine(pts: Pt[], step: number): Pt[] {
+  if (pts.length < 2) return pts.slice();
+  const out: Pt[] = [{ ...pts[0] }];
+  let carry = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], L = Math.hypot(b.x - a.x, b.z - a.z);
+    let d = step - carry;
+    while (d < L) { out.push({ x: a.x + (b.x - a.x) * (d / L), z: a.z + (b.z - a.z) * (d / L) }); d += step; }
+    carry = L - (d - step);
+  }
+  const last = pts[pts.length - 1], q = out[out.length - 1];
+  if (Math.hypot(last.x - q.x, last.z - q.z) < step * 0.4 && out.length > 1) out[out.length - 1] = { ...last }; else out.push({ ...last });
+  for (let pass = 0; pass < 3; pass++) for (let i = 1, prev = { ...out[0] }; i < out.length - 1; i++) {
+    const cur = { ...out[i] };
+    out[i] = { x: (prev.x + 2 * cur.x + out[i + 1].x) / 4, z: (prev.z + 2 * cur.z + out[i + 1].z) / 4 };
+    prev = cur;
+  }
   return out;
 }
 
@@ -263,11 +289,13 @@ export interface CountryScenes {
   /** world-space spots to photograph from: name, camera position, target */
   shots: { name: string; cam: [number, number, number]; at: [number, number, number] }[];
   /** every paved road as drawn (the smoothed line, its surface height, half width), for the curbs and sidewalks (src/townStreets.ts) */
-  pavedRuns: { line: Pt[]; ys: number[]; half: number; town: boolean }[];
+  pavedRuns: { line: Pt[]; ys: number[]; half: number; town: boolean; /** laid on a designed profile */ design?: boolean }[];
   /** where each driveway meets its street */
   driveMouths: Pt[];
   /** the mist lying on Millbrook Creek: set material.opacity from the weather (0 hides it) */
   mist: THREE.Mesh | null;
+  /** the retaining walls and guardrails beside the country roads, as boxes for the car physics (centre, half width, half length, yaw) */
+  barriers: { x: number; z: number; hw: number; hd: number; rot: number }[];
 }
 
 /** a straight two-point run resampled every `step` metres (driveways: no spline overshoot) */
@@ -278,7 +306,28 @@ function straight(xz: number[][], step: number): Pt[] {
   return out;
 }
 
-export interface RoadNetwork { roads: { kind: 'paved' | 'dirt' | 'drive'; xz: number[][]; half?: number; /** a town street (user_streets.json): it gets curbs and sidewalks */ town?: boolean }[] }
+export interface RoadNetwork { roads: { kind: 'paved' | 'dirt' | 'drive'; xz: number[][]; half?: number; /** a town street (user_streets.json): it gets curbs and sidewalks */ town?: boolean;
+  /** the designed surface from the road grade pass (roadGrade.ts): [x, z, y] every 6 m; the pavement is laid on it */ prof?: Float32Array }[] }
+
+/** height of a designed profile under each point of a line (nearest profile segment, walked along with the line) */
+function profileHeights(line: Pt[], prof: Float32Array): { y: number[]; off: number[] } {
+  const m = prof.length / 3, y: number[] = [], off: number[] = [];
+  const seg = (k: number, p: Pt): { d: number; v: number } => {
+    const ax = prof[k * 3], az = prof[k * 3 + 1], bx = prof[k * 3 + 3], bz = prof[k * 3 + 4];
+    const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((p.x - ax) * dx + (p.z - az) * dz) / L2));
+    return { d: Math.hypot(p.x - ax - dx * t, p.z - az - dz * t), v: prof[k * 3 + 2] + (prof[k * 3 + 5] - prof[k * 3 + 2]) * t };
+  };
+  if (m < 2) return { y: line.map(() => (m ? prof[2] : 0)), off: line.map(() => (m ? 0 : 1e9)) };
+  let cur = 0, best = 1e18;
+  for (let k = 0; k < m - 1; k++) { const r = seg(k, line[0]); if (r.d < best) { best = r.d; cur = k; } }
+  for (const p of line) {
+    let bk = cur, br = seg(cur, p);
+    for (let k = Math.max(0, cur - 1); k <= Math.min(m - 2, cur + 12); k++) { const r = seg(k, p); if (r.d < br.d - 0.05) { br = r; bk = k; } }   // forward along the profile (never back onto a segment already passed)
+    if (br.d > 12) for (let k = 0; k < m - 1; k++) { const r = seg(k, p); if (r.d < br.d) { br = r; bk = k; } }   // a piece cut out of a longer road: find its place
+    cur = bk; y.push(br.v); off.push(br.d);
+  }
+  return { y, off };
+}
 
 export function buildCountryScenes(o: {
   ground: (x: number, z: number) => number;
@@ -287,6 +336,8 @@ export function buildCountryScenes(o: {
   plainRoadMaterial?: THREE.Material;
   network?: RoadNetwork;
   shoreline?: Shoreline;
+  /** 0..1 at a point: a level railway crossing, where the pavement's crown and banking run out so the road lies flat in the rail plane */
+  flatAt?: (x: number, z: number) => number;
 }): CountryScenes {
   const group = new THREE.Group(); group.name = 'country-scenes';
   let mist: THREE.Mesh | null = null;
@@ -351,12 +402,94 @@ export function buildCountryScenes(o: {
   const netPaved: (Pt & { h: number })[] = [], netDirt: (Pt & { h: number })[] = [];
   const bridgeRuns: { line: Pt[]; i0: number; i1: number; half: number; ys: number[]; gy: number[] }[] = [];
   const pavedRuns: CountryScenes['pavedRuns'] = [], driveMouths: Pt[] = [];
+  // ---- beside the designed country roads: a retaining wall where a cut face is still left beside the shoulder (the 12 m terrain mesh,
+  // or a corridor the grade pass may not touch), a guardrail where the ground drops away steeper than a recoverable slope ----
+  const wallPos: number[] = [], wallUv: number[] = [], wallIdx: number[] = [];
+  const railPos: number[] = [], railIdx: number[] = [], posts: { x: number; y: number; z: number }[] = [];
+  const barriers: CountryScenes['barriers'] = [];
+  const quad = (P: number[], U: number[] | null, I: number[], a: number[], b: number[], c: number[], d: number[], ua?: number[]) => {
+    const q = P.length / 3; P.push(...a, ...b, ...c, ...d); if (U && ua) U.push(...ua); I.push(q, q + 1, q + 2, q, q + 2, q + 3);
+  };
+  const barrier = (ax: number, az: number, bx: number, bz: number, hw: number) => {
+    const L = Math.hypot(bx - ax, bz - az); if (L < 0.5) return;
+    barriers.push({ x: (ax + bx) / 2, z: (az + bz) / 2, hw, hd: L / 2, rot: Math.atan2(bx - ax, bz - az) });
+  };
+  const runsOf = (flag: boolean[], minLen: number): [number, number][] => {
+    const out: [number, number][] = []; let i = 0;
+    while (i < flag.length) { if (!flag[i]) { i++; continue; } let j = i; while (j + 1 < flag.length && flag[j + 1]) j++; if (j - i + 1 >= minLen) out.push([i, j]); i = j + 1; }
+    return out;
+  };
+  const sideWorks = (line: Pt[], ys: number[], yPos: Float32Array, yNeg: Float32Array, gy: number[], half: number): void => {
+    const n = line.length, sw = half >= 6.8 ? 2.15 : 1.75;
+    const dir = line.map((p, i) => { const a = line[Math.max(0, i - 1)], b = line[Math.min(n - 1, i + 1)]; const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1; return { dx: dx / l, dz: dz / l }; });
+    for (const sg of [1, -1]) {
+      const edge = sg > 0 ? yPos : yNeg;
+      const at = (i: number, off: number) => ({ x: line[i].x - dir[i].dz * sg * off, z: line[i].z + dir[i].dx * sg * off });
+      const g = (i: number, off: number) => { const q = at(i, off); return o.ground(q.x, q.z); };
+      const wallOff = half + sw + 0.4, railOff = half + sw - 0.35;
+      const cutH = new Array<number>(n).fill(0), cut: boolean[] = [], drop: boolean[] = [];
+      for (let i = 0; i < n; i++) {
+        const dry = gy[i] >= 2.5 && Math.abs(ys[i] - gy[i]) < 1.2;
+        const up = Math.max(g(i, wallOff + 0.5), g(i, wallOff + 2)) - edge[i];
+        cutH[i] = up; cut.push(dry && up > 1.2);
+        const d2 = edge[i] - g(i, half + sw + 2), d8 = edge[i] - g(i, half + sw + 8);
+        drop.push(gy[i] >= 2.5 && (d8 > 3 || d2 > 1.6));
+      }
+      // retaining walls: board-formed concrete on a buried footing, a coping along the top, the ends stepped down into the slope
+      for (const [i0, i1] of runsOf(cut, 2)) {
+        const a0 = Math.max(0, i0 - 2), a1 = Math.min(n - 1, i1 + 2);
+        const foot: number[] = [], top: number[] = [], P: { x: number; z: number }[] = [];
+        for (let i = a0; i <= a1; i++) {
+          const f = edge[i] - 0.12 * sw - 0.45;
+          const full = edge[i] + Math.max(1.2, cutH[i]) + 0.35;
+          const k = i < i0 ? (i0 - i) / 3 : i > i1 ? (i - i1) / 3 : 0;
+          foot.push(f); top.push(f + 0.45 + (full - f - 0.45) * (1 - k)); P.push(at(i, wallOff));
+        }
+        let u = 0;
+        for (let k = 0; k < P.length - 1; k++) {
+          const p = P[k], q = P[k + 1], L = Math.hypot(q.x - p.x, q.z - p.z), i = a0 + k;
+          // the face battered back 1:12, the coping 0.45 m deep and 0.2 m proud of the top
+          const bx = -dir[i].dz * sg / 12, bz = dir[i].dx * sg / 12, ox = -dir[i].dz * sg * 0.45, oz = dir[i].dx * sg * 0.45;
+          const h0 = top[k] - foot[k], h1 = top[k + 1] - foot[k + 1];
+          quad(wallPos, wallUv, wallIdx, [p.x, foot[k], p.z], [q.x, foot[k + 1], q.z], [q.x + bx * h1, top[k + 1], q.z + bz * h1], [p.x + bx * h0, top[k], p.z + bz * h0], [u / 3, 0, (u + L) / 3, 0, (u + L) / 3, h1 / 3, u / 3, h0 / 3]);
+          const t0 = top[k] + 0.2, t1 = top[k + 1] + 0.2, px = p.x + bx * h0 - dir[i].dz * sg * -0.06, pz = p.z + bz * h0 + dir[i].dx * sg * -0.06, qx = q.x + bx * h1 - dir[i].dz * sg * -0.06, qz = q.z + bz * h1 + dir[i].dx * sg * -0.06;
+          quad(wallPos, wallUv, wallIdx, [px, top[k] - 0.02, pz], [qx, top[k + 1] - 0.02, qz], [qx, t1, qz], [px, t0, pz], [u / 3, 0, (u + L) / 3, 0, (u + L) / 3, 0.07, u / 3, 0.07]);
+          quad(wallPos, wallUv, wallIdx, [px, t0, pz], [qx, t1, qz], [qx + ox, t1, qz + oz], [px + ox, t0, pz + oz], [u / 3, 0, (u + L) / 3, 0, (u + L) / 3, 0.15, u / 3, 0.15]);
+          barrier(p.x, p.z, q.x, q.z, 0.3);
+          u += L;
+        }
+        for (const [k, i] of [[0, a0], [P.length - 1, a1]] as const) {           // the end faces, closed
+          const p = P[k], ox = -dir[i].dz * sg * 0.45, oz = dir[i].dx * sg * 0.45;
+          quad(wallPos, wallUv, wallIdx, [p.x, foot[k], p.z], [p.x + ox, foot[k], p.z + oz], [p.x + ox, top[k] + 0.2, p.z + oz], [p.x, top[k] + 0.2, p.z], [0, 0, 0.15, 0, 0.15, (top[k] - foot[k]) / 3, 0, (top[k] - foot[k]) / 3]);
+        }
+      }
+      // guardrails: a W-beam on posts at the shoulder's outer edge, run on 10 m past the drop at each end and turned down into the ground there
+      for (const [i0, i1] of runsOf(drop, 3)) {
+        const a0 = Math.max(0, i0 - 2), a1 = Math.min(n - 1, i1 + 2);
+        const R: { x: number; z: number; y: number; h: number }[] = [];
+        for (let i = a0; i <= a1; i++) {
+          const k = i < i0 ? (i0 - i) / 2 : i > i1 ? (i - i1) / 2 : 0;          // 0 on the run, 1 at the buried terminal
+          const flare = 0.9 * k * k, q = at(i, railOff + flare);
+          R.push({ x: q.x, z: q.z, y: edge[i] - 0.12 * (sw - 0.35), h: 1 - k });
+        }
+        for (let k = 0; k < R.length - 1; k++) {
+          const p = R[k], q = R[k + 1];
+          const pt = p.y + 0.3 + 0.48 * p.h, qt = q.y + 0.3 + 0.48 * q.h, pb = pt - 0.31 * Math.max(0.35, p.h), qb = qt - 0.31 * Math.max(0.35, q.h);
+          quad(railPos, null, railIdx, [p.x, pb - (1 - p.h) * 0.35, p.z], [q.x, qb - (1 - q.h) * 0.35, q.z], [q.x, qt - (1 - q.h) * 0.35, q.z], [p.x, pt - (1 - p.h) * 0.35, p.z]);
+          for (const t of [0, 0.5]) if (Math.max(p.h, q.h) > 0.3) posts.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, z: p.z + (q.z - p.z) * t });
+          if (p.h > 0.5 && q.h > 0.5) barrier(p.x, p.z, q.x, q.z, 0.2);
+        }
+      }
+    }
+  };
   if (o.network) {
     const mk = (): { pos: number[]; uv: number[]; idx: number[]; v: number } => ({ pos: [], uv: [], idx: [], v: 0 });
     const acc = { paved2: mk(), paved4: mk(), dirt: mk(), drive: mk() };
     const shAcc = mk();
     for (const r of o.network.roads) {
-      const line = r.kind === 'drive' ? straight(r.xz, 3) : catmull(r.xz.map(([x, z]) => ({ x, z })), r.kind === 'paved' ? 5 : 7);
+      // (points closer than 1.5 m dropped first: a spline through a cluster of them overshoots and loops back on itself)
+      const pts = r.kind === 'drive' ? [] : r.xz.reduce((acc: Pt[], [x, z], k) => { const q = acc[acc.length - 1]; if (!q || Math.hypot(x - q.x, z - q.z) >= 1.5) acc.push({ x, z }); else if (k === r.xz.length - 1 && acc.length > 1) acc[acc.length - 1] = { x, z }; return acc; }, []);
+      const line = r.kind === 'drive' ? straight(r.xz, 3) : evenLine(pts, r.kind === 'paved' ? 5 : 7);
       if (line.length < 2) continue;
       const half = r.half ?? (r.kind === 'paved' ? 3.6 : 2.6);
       const bucket = r.kind === 'paved' ? (half >= 6.8 ? 'paved4' : 'paved2') : r.kind;
@@ -365,41 +498,92 @@ export function buildCountryScenes(o: {
       const gy = line.map((p) => o.ground(p.x, p.z));
       // heights: lift road deck cleanly over terrain mesh crests (+0.18 m for paved/dirt) so terrain triangle diagonals never poke through asphalt!
       const baseLift = r.kind === 'drive' ? 0.11 : 0.18;
-      const ys = gy.map((g) => g + baseLift);
+      // a designed road (roadGrade.ts gave it a profile): the pavement lies on the design profile, smooth vertical curves and all, not on the
+      // 12 m terrain mesh (whose facets put a small kink in the road at every triangle edge); the ground under it is its graded bed
+      const design = r.kind !== 'drive' && r.prof && r.prof.length >= 6 ? profileHeights(line, r.prof) : null;
+      const ys = design ? design.y.slice() : gy.map((g) => g + baseLift);
+      if (design) {
+        // a piece of road with no profile beside it eases back onto the ground; where the road runs well above the ground (a gully carved
+        // after the grade pass, a stream bed) it stays on its profile and is bridged (below)
+        for (let i = 0; i < ys.length; i++) {
+          const w = Math.max(0, Math.min(1, (design.off[i] - 6) / 6)), ws = w * w * (3 - 2 * w);
+          if (ws > 0) ys[i] = ys[i] * (1 - ws) + (gy[i] + baseLift) * ws;
+        }
+      }
+      // spans: water, and on a designed road anywhere it runs more than 1.5 m over the ground (a culvert bridge over a gully)
+      const bedAll = roadBed(half) + SURFACE_LIFT;
+      const span = gy.map((g, i) => g < 2.5 || (!!design && ys[i] - (g + bedAll) > 1.5));
       {
-        const WATER = 2.5, RAMP = 6;
+        const RAMP = 6;
         let i = 0;
         while (i < gy.length) {
-          if (gy[i] >= WATER) { i++; continue; }
-          let j = i; while (j + 1 < gy.length && gy[j + 1] < WATER) j++;
+          if (!span[i]) { i++; continue; }
+          let j = i; while (j + 1 < gy.length && span[j + 1]) j++;
           // Only construct a bridge deck when BOTH sides connect to dry land banks (never build dead-end bridges over open water!)
           if (i === 0 || j === gy.length - 1) {
-            for (let k = i; k <= j; k++) ys[k] = Math.max(gy[k], 2.2) + 0.14;
+            if (!design) for (let k = i; k <= j; k++) ys[k] = Math.max(gy[k], 2.2) + 0.14;
             i = j + 1;
             continue;
           }
-          const lo = Math.max(0, i - 1), hi = Math.min(gy.length - 1, j + 1);
-          const deck = Math.max(gy[lo], gy[hi], 3.2) + 1.2;
-          for (let k = Math.max(0, i - RAMP); k <= Math.min(gy.length - 1, j + RAMP); k++) {
-            if (k >= i && k <= j) { ys[k] = deck + 0.14; continue; }
-            const t = k < i ? (k - (i - RAMP)) / RAMP : ((j + RAMP) - k) / RAMP, sm = t * t * (3 - 2 * t);
-            ys[k] = (deck > gy[k] ? gy[k] + (deck - gy[k]) * sm : gy[k]) + baseLift;
+          if (!design) {
+            const lo = Math.max(0, i - 1), hi = Math.min(gy.length - 1, j + 1);
+            const deck = Math.max(gy[lo], gy[hi], 3.2) + 1.2;
+            for (let k = Math.max(0, i - RAMP); k <= Math.min(gy.length - 1, j + RAMP); k++) {
+              if (k >= i && k <= j) { ys[k] = deck + 0.14; continue; }
+              const t = k < i ? (k - (i - RAMP)) / RAMP : ((j + RAMP) - k) / RAMP, sm = t * t * (3 - 2 * t);
+              ys[k] = (deck > gy[k] ? gy[k] + (deck - gy[k]) * sm : gy[k]) + baseLift;
+            }
           }
           if ((j - i + 1) * 5 >= 10) bridgeRuns.push({ line, i0: Math.max(0, i - 1), i1: Math.min(gy.length - 1, j + 1), half, ys, gy });
-          i = j + 1 + RAMP;
+          i = j + 1 + (design ? 0 : RAMP);
         }
       }
       // Compute guaranteed terrain-clearing left/right deck heights per sample (samples full cross-section + mid-chord crests so green terrain NEVER pokes through!)
       const maxCross = Math.min(0.32, half * 0.065);
       const yLeft = new Float32Array(line.length);
       const yRight = new Float32Array(line.length);
-      for (let i = 0; i < line.length; i++) {
+      const yMid = new Float32Array(line.length);
+      if (design) {
+        // the cross-section: a crown on the tangents, superelevation on the curves (rotated about the centreline), from the designed
+        // alignment; town streets keep a plain crown, lanes a steeper gravel crown. ("left" here is the +normal side, the right of travel.)
+        const v = r.town ? 0 : r.kind === 'dirt' ? 40 : half >= 9 ? 110 : half >= 6.8 ? 90 : 80;
+        const cs = crossSlopes(line, { v, crown: r.kind === 'dirt' ? 0.03 : 0.02, emax: Math.min(0.06, (roadBed(half) + 0.01) / half) });
+        if (o.flatAt) for (let i = 0; i < line.length; i++) { const w = o.flatAt(line[i].x, line[i].z); if (w > 0) { cs.l[i] *= 1 - w; cs.r[i] *= 1 - w; } }
+        // where the 12 m terrain mesh still rises into the pavement (a cut on a crest, a sidehill), lift the whole section just clear,
+        // the lift run along the road (a short ramp, never a step)
+        const need = new Float32Array(line.length);
+        for (let i = 0; i < line.length; i++) {
+          const p = line[i], pa = line[Math.max(0, i - 1)], pb = line[Math.min(line.length - 1, i + 1)];
+          let dx = pb.x - pa.x, dz = pb.z - pa.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+          if (span[i]) continue;
+          let nd = 0;
+          for (const f of [-1, -0.5, 0.5, 1]) {
+            const sl = f > 0 ? cs.r[i] : cs.l[i];
+            const g = o.ground(p.x - dz * half * f, p.z + dx * half * f) + 0.03;
+            nd = Math.max(nd, g - (ys[i] + sl * half * Math.abs(f)));
+          }
+          need[i] = Math.max(nd, gy[i] + 0.03 - ys[i]);
+        }
+        // (at most 0.4 m: a bigger poke is a terrain spike, not a reason to hump the road; the envelope is then box-smoothed so its
+        // corners never put a kink in the profile)
+        const R = 12, B = 6, nL = line.length, env = new Float32Array(nL);
+        for (let i = 0; i < nL; i++) { let mx = 0; for (let k = Math.max(0, i - R); k <= Math.min(nL - 1, i + R); k++) { const t = 1 - Math.abs(k - i) / (R + 1); mx = Math.max(mx, Math.min(0.4, need[k]) * t * t * (3 - 2 * t)); } env[i] = mx; }
+        const box = (src: Float32Array): Float32Array => { const out = new Float32Array(nL); for (let i = 0; i < nL; i++) { let sm = 0, c = 0; for (let k = Math.max(0, i - B); k <= Math.min(nL - 1, i + B); k++) { sm += src[k]; c++; } out[i] = sm / c; } return out; };
+        const lift = box(box(env));
+        for (let i = 0; i < line.length; i++) {
+          ys[i] += lift[i];
+          yLeft[i] = ys[i] + cs.r[i] * half;
+          yRight[i] = ys[i] + cs.l[i] * half;
+          yMid[i] = ys[i];
+        }
+      } else for (let i = 0; i < line.length; i++) {
         const p = line[i], pa = line[Math.max(0, i - 1)], pb = line[Math.min(line.length - 1, i + 1)];
         let dx = pb.x - pa.x, dz = pb.z - pa.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
         const onGround = Math.abs(ys[i] - gy[i] - baseLift) < 0.05;
         if (!onGround) {
           yLeft[i] = ys[i];
           yRight[i] = ys[i];
+          yMid[i] = ys[i];
           continue;
         }
         const xl = p.x - dz * half, zl = p.z + dx * half, xr = p.x + dz * half, zr = p.z - dx * half;
@@ -422,22 +606,26 @@ export function buildCountryScenes(o: {
         ys[i] = yBase;
         yLeft[i] = yBase + el;
         yRight[i] = yBase + er;
+        yMid[i] = yBase + (el + er) * 0.5;
       }
-      if (r.kind === 'paved') pavedRuns.push({ line, ys, half, town: !!r.town });
+      if (r.kind === 'paved') pavedRuns.push({ line, ys, half, town: !!r.town, design: !!design });
       else if (r.kind === 'drive') driveMouths.push(line[0], line[line.length - 1]);
+      if (design && r.kind === 'paved' && !r.town) sideWorks(line, ys, yLeft, yRight, gy, half);
       let dist = 0;
       const base = a.v;
+      // three vertices across: edge, crown line, edge (the crown and the banking need the centre line)
       for (let i = 0; i < line.length; i++) {
         const p = line[i], pa = line[Math.max(0, i - 1)], pb = line[Math.min(line.length - 1, i + 1)];
         let dx = pb.x - pa.x, dz = pb.z - pa.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
         if (i > 0) dist += Math.hypot(p.x - line[i - 1].x, p.z - line[i - 1].z);
         const xl = p.x - dz * half, zl = p.z + dx * half, xr = p.x + dz * half, zr = p.z - dx * half;
-        a.pos.push(xl, yLeft[i], zl, xr, yRight[i], zr);
-        if (r.kind === 'drive') a.uv.push(0, dist / (half * 2), 1, dist / (half * 2)); else a.uv.push(0, dist / 8, 1, dist / 8);
+        a.pos.push(xl, yLeft[i], zl, p.x, yMid[i], p.z, xr, yRight[i], zr);
+        const vv = r.kind === 'drive' ? dist / (half * 2) : dist / 8;
+        a.uv.push(0, vv, 0.5, vv, 1, vv);
         (r.kind === 'dirt' ? netDirt : netPaved).push({ x: p.x, z: p.z, h: half });
       }
-      for (let i = 0; i < line.length - 1; i++) { const q = base + i * 2; a.idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
-      a.v += line.length * 2;
+      for (let i = 0; i < line.length - 1; i++) { const q = base + i * 3; a.idx.push(q, q + 3, q + 1, q + 1, q + 3, q + 4, q + 1, q + 4, q + 2, q + 2, q + 4, q + 5); }
+      a.v += line.length * 3;
       // Add feathered crushed-limestone gravel & dirt roadside shoulders along every rural paved road (blending asphalt -> gravel -> grass!)
       if (r.kind === 'paved') {
         const skBase = a.v;
@@ -478,10 +666,13 @@ export function buildCountryScenes(o: {
             const xro = p.x + dz * outOff, zro = p.z - dx * outOff;
             // Tuck slightly below bridge deck when spanning water so shoulders never float off bridge sides
             const yDrop = onGround ? 0 : -2.5;
+            // the shoulder falls from the edge line at a shoulder's slope: where the ground beside it is higher or lower (a cut face, a drop) the
+            // strip keeps its slope (at most 12 % down, 3 % up) instead of standing up into a wall; the wall or guardrail there is sideWorks()
+            const sw = outOff - inOff;
             const yli = yLeft[i] + 0.012 + yDrop;
-            const ylo = o.ground(xlo, zlo) + 0.04 + yDrop;
+            const ylo = Math.max(yli - 0.12 * sw, Math.min(yli + 0.03 * sw, o.ground(xlo, zlo) + 0.04 + yDrop));
             const yri = yRight[i] + 0.012 + yDrop;
-            const yro = o.ground(xro, zro) + 0.04 + yDrop;
+            const yro = Math.max(yri - 0.12 * sw, Math.min(yri + 0.03 * sw, o.ground(xro, zro) + 0.04 + yDrop));
             const vCoord = shDist / 7.5;
             shAcc.pos.push(xli, yli, zli, xlo, ylo, zlo, xri, yri, zri, xro, yro, zro);
             shAcc.uv.push(0, vCoord, 1, vCoord, 0, vCoord, 1, vCoord);
@@ -558,6 +749,22 @@ export function buildCountryScenes(o: {
         polygonOffsetUnits: -10,
       });
       emitRoadCells(shAcc.pos, shAcc.uv, shAcc.idx, shMat, 'country-gravel-shoulders', 900, false, 1);
+    }
+    if (wallIdx.length) {
+      const tl = new THREE.TextureLoader(), T = '/games/apex/tex/';
+      const t = (f: string, srgb: boolean): THREE.Texture => { const x = tl.load(T + f); x.wrapS = x.wrapT = THREE.RepeatWrapping; x.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; x.anisotropy = 4; return x; };
+      const wm = new THREE.MeshStandardMaterial({ map: t('tex-shared-15-concrete-boardformed_base.png', true), normalMap: t('tex-shared-15-concrete-boardformed_normal.png', false), roughnessMap: t('tex-shared-15-concrete-boardformed_roughness.png', false), color: 0xc9c5bc, roughness: 0.92, side: THREE.DoubleSide });
+      const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3)); wg.setAttribute('uv', new THREE.Float32BufferAttribute(wallUv, 2)); wg.setIndex(wallIdx); wg.computeVertexNormals();
+      const w = new THREE.Mesh(wg, wm); w.name = 'country-retaining-walls'; w.castShadow = true; w.receiveShadow = true; group.add(w);
+    }
+    if (railIdx.length) {
+      const steel = new THREE.MeshStandardMaterial({ color: 0xb4b9bd, metalness: 0.75, roughness: 0.38, side: THREE.DoubleSide });
+      const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(railPos, 3)); rg.setIndex(railIdx); rg.computeVertexNormals();
+      const rm = new THREE.Mesh(rg, steel); rm.name = 'country-guardrail'; rm.castShadow = true; group.add(rm);
+      const im = new THREE.InstancedMesh(new THREE.BoxGeometry(0.15, 1.15, 0.15), new THREE.MeshStandardMaterial({ color: 0x8e9397, metalness: 0.6, roughness: 0.5 }), posts.length);
+      const m4 = new THREE.Matrix4();
+      posts.forEach((p, i) => { m4.makeTranslation(p.x, p.y + 0.22, p.z); im.setMatrixAt(i, m4); });
+      im.name = 'country-guardrail-posts'; im.castShadow = true; group.add(im);
     }
     // ---- Clean US road cross-section / intersection aprons (plain asphalt pads over every junction so double-yellow lines never clash in an X!) ----
     if (pavedRuns.length > 1) {
@@ -943,5 +1150,5 @@ export function buildCountryScenes(o: {
     { name: 'Hollow barn and silo', cam: [BARN.x - 60, o.ground(BARN.x - 60, BARN.z + 45) + 5, BARN.z + 45], at: [BARN.x, o.ground(BARN.x, BARN.z) + 6, BARN.z] },
     { name: 'Millbrook hairpin from above', cam: [-380, o.ground(-380, -1440) + 120, -1250], at: [-450, o.ground(-450, -1450), -1450] },
   ];
-  return { group, roads, pavedNear: makeCorridor([...millLine.map((p) => ({ x: p.x, z: p.z, h: 5.8 })), ...netPaved, ...netShore]), dirtNear: makeCorridor([...hollowLine.map((p) => ({ x: p.x, z: p.z, h: 4.4 })), ...netDirt]), shots, pavedRuns, driveMouths, mist };
+  return { group, roads, pavedNear: makeCorridor([...millLine.map((p) => ({ x: p.x, z: p.z, h: 5.8 })), ...netPaved, ...netShore]), dirtNear: makeCorridor([...hollowLine.map((p) => ({ x: p.x, z: p.z, h: 4.4 })), ...netDirt]), shots, pavedRuns, driveMouths, mist, barriers };
 }

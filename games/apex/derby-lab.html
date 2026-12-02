@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Derby destruction lab · rigid bodies, crush, shrapnel</title>
+  <style>
+    html, body { margin:0; height:100%; background:#020202; overflow:hidden; font-family:Outfit,'Segoe UI',system-ui,sans-serif; color:#eef3fa; }
+    #view { position:fixed; inset:0; }
+    #view canvas { display:block; width:100%; height:100%; }
+    #panel { position:fixed; top:12px; left:12px; padding:12px; background:rgba(12,10,18,.78); backdrop-filter:blur(10px); border:1px solid rgba(255,255,255,.12); border-radius:12px; font-size:12px; width:300px; }
+    #panel b { background:linear-gradient(90deg,#8b5cf6,#e0249a); -webkit-background-clip:text; background-clip:text; color:transparent; letter-spacing:.04em; }
+    button { background:#16131f; color:#eef3fa; border:1px solid rgba(255,255,255,.14); border-radius:8px; padding:4px 9px; cursor:pointer; font:inherit; margin:2px; }
+    button.on { border-color:#e0249a; }
+    #stat { margin-top:6px; color:#b8b2c8; white-space:pre-wrap; font-variant-numeric:tabular-nums; }
+  </style>
+</head>
+<body>
+  <div id="view"></div>
+  <div id="panel">
+    <b>DERBY DESTRUCTION LAB</b> · 8 derby cars, physics on<br />
+    <div><button data-c="follow" class="on">Follow the action</button><button data-c="orbit">Orbit</button><button id="pause">Pause</button><button id="restart">Restart</button></div>
+    <div id="stat">loading the derby car…</div>
+  </div>
+  <script type="module" src="/src/destruction/derbyLab.ts"></script>
+</body>
+</html>

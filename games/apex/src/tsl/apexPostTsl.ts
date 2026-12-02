@@ -14,16 +14,15 @@
 
 import * as THREE from 'three/webgpu';
 import {
-  abs, clamp, dot, exp, float, fract, length, luminance, max, min, mix, normalize,
-  perspectiveDepthToViewZ, pow, refract, rtt, sin, smoothstep, sqrt, step, uniform,
-  uniformArray, uv, vec2, vec3, vec4,
+  abs, clamp, dot, exp, float, fract, getViewPosition, length, luminance, max, min, mix, normalize,
+  perspectiveDepthToViewZ, pow, rtt, sin, smoothstep, sqrt, step, texture, uniform,
+  uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import { CINEMATIC_LUTS, type CinematicLut } from '../../../../services/color/cinematicLutLibrary';
 import type { GameLens } from '../grade';
 import type { LensRain } from '../lensRain';
 import type { PlaykitStylizeContext } from '../../../../playkit/render/manuscriptLook';
 
-const MAX_DROPS = 2;
 const LENS_MODE_INDEX: Record<GameLens, number> = {
   none: 0,
   silent: 1,
@@ -75,6 +74,8 @@ export interface ApexPostStageHandle {
     aspect: number;
     lens?: GameLens;
     lensRain?: LensRain | null;
+    /** the lens's dust film and splats (surfaceFx.ts LensDirt): rgb albedo, a coverage */
+    lensDirt?: { texture: THREE.Texture; amount: number } | null;
     vibrance?: number;
     grain?: number;
     hazeOn?: boolean;
@@ -91,6 +92,19 @@ export interface ApexPostStageHandle {
     invWidth?: number;
     invHeight?: number;
     sharpness?: number;
+    /** the render camera: per-pixel camera motion blur reprojects every pixel into last frame's view */
+    camera?: THREE.Camera;
+    /** the player car's world matrix: pixels inside its box move with the camera and stay sharp (null = no car) */
+    carMatrix?: THREE.Matrix4 | null;
+    /** fraction of a frame the shutter is open (0 = no motion blur, 0.5 = a 180-degree film shutter) */
+    motion?: number;
+    /** near depth of field: everything closer than `dofNear` m goes soft (the dash in the Driver view), by `dofNearStrength` 0..1 */
+    dofNear?: number;
+    dofNearStrength?: number;
+    /** widest blur, pixels at the internal resolution */
+    dofMaxPx?: number;
+    /** the camera cut (replay shot change, view change): no motion blur on this frame */
+    cut?: boolean;
   }): void;
 }
 
@@ -122,9 +136,30 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
   const uCamNear = uniform(0.5);
   const uCamFar = uniform(24000);
 
-  const dropVecs = Array.from({ length: MAX_DROPS }, () => new THREE.Vector4(0, 0, 0, 0));
-  const uLensDrops = uniformArray(dropVecs, 'vec4');
-  const uLensCount = uniform(0);
+  // water on the lens / windscreen (lensRain.ts): rg = drop normal, a = coverage
+  const waterBlank = new THREE.DataTexture(new Uint8Array([128, 128, 0, 0]), 1, 1);
+  waterBlank.needsUpdate = true;
+  const waterTex = texture(waterBlank);
+  const uWaterOn = uniform(0);
+  const uWaterRefr = uniform(0.05);
+  const uWaterBlur = uniform(0.006);
+  // camera motion blur (depth reprojection) and focus-distance depth of field
+  const uInvProj = uniform(new THREE.Matrix4());
+  const uCamWorld = uniform(new THREE.Matrix4());
+  const uPrevViewProj = uniform(new THREE.Matrix4());
+  const uCarInv = uniform(new THREE.Matrix4());
+  const uCarOn = uniform(0);
+  const uMotion = uniform(0);
+  const uDofNear = uniform(0);
+  const uDofNearStr = uniform(0);
+  const uDofMaxPx = uniform(2.5);
+  const prevViewProj = new THREE.Matrix4(), curViewProj = new THREE.Matrix4(), viewInv = new THREE.Matrix4();
+  const prevCamPos = new THREE.Vector3(), prevCamDir = new THREE.Vector3(), camPos = new THREE.Vector3(), camDir = new THREE.Vector3();
+  let havePrev = false;
+  const dirtBlank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
+  dirtBlank.needsUpdate = true;
+  const dirtTex = texture(dirtBlank);
+  const uLensDirtOn = uniform(0);
 
   let elapsed = 0;
 
@@ -171,6 +206,15 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
         const luma = luminance(col);
         const sat = max(col.r, max(col.g, col.b)).sub(min(col.r, min(col.g, col.b)));
         col = mix(vec3(luma, luma, luma), col, float(1.0).add(uVibrance.mul(float(1.0).sub(clamp(sat.mul(1.4), 0.0, 1.0)))));
+        {
+          // lens water, one refracted tap (no sheet blur on the lean path)
+          const w = waterTex.sample(uv0);
+          const n2 = w.rg.sub(0.5);
+          const ruv = clamp(uv0.sub(vec2(n2.x, n2.y.negate()).mul(uWaterRefr)), 0.002, 0.998);
+          const curve = clamp(length(n2).mul(2.2), 0.0, 1.0);
+          const wc = srcTex.sample(ruv).rgb.mul(float(1.0).sub(smoothstep(float(0.55), float(1.0), curve).mul(0.32)));
+          col = mix(col, wc, clamp(w.a, 0.0, 1.0).mul(uWaterOn));
+        }
         return vec4(col, float(1.0));
       }
 
@@ -202,21 +246,49 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
         sharp0 = mix(sharp0, sharp0.mul(vec3(1.05, 1.0, 0.88)), smoothstep(float(0.10), float(0.65), sl).mul(0.04));
       }
 
-      // 1. Ultra-lean 1-tap radial speed blur + zero-extra-tap high-speed peripheral chromatic aberration (reuses CAS cE/cW!)
-      const amt = uSpeed.mul(0.040).mul(smoothstep(float(0.16), float(0.78), rd));
+      // 1. Camera motion blur: every pixel is put back where it was a frame ago (its depth, this frame's camera, last frame's camera) and
+      // smeared along that path over the open shutter. The player car (and the cockpit inside it) rides with the camera, so pixels inside
+      // its box are left sharp. Five taps centred on the pixel; capped so a hard turn never smears the frame into mush.
+      const viewP = getViewPosition(uv0, rawZ, uInvProj);
+      const worldP = uCamWorld.mul(vec4(viewP, float(1.0)));
+      const prevClip = uPrevViewProj.mul(vec4(worldP.xyz, float(1.0)));
+      const pw = max(prevClip.w, float(1e-4));
+      const prevUv = vec2(prevClip.x.div(pw).mul(0.5).add(0.5), float(1.0).sub(prevClip.y.div(pw).mul(0.5).add(0.5)));
+      const carL = uCarInv.mul(vec4(worldP.xyz, float(1.0)));
+      const inCar = step(abs(carL.x), float(1.15)).mul(step(abs(carL.z), float(2.6))).mul(step(carL.y, float(1.7))).mul(step(float(-0.4), carL.y)).mul(uCarOn);
+      const velRaw = uv0.sub(prevUv).mul(uMotion).mul(float(1.0).sub(inCar)).mul(step(float(0.0), prevClip.w));
+      const velLen = length(vec2(velRaw.x.mul(uAspect), velRaw.y));
+      const vel = velRaw.mul(min(float(1.0), float(0.032).div(max(velLen, float(1e-5)))));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let mbAcc: any = s0.mul(0.2);
+      for (const t of [-0.5, -0.25, 0.25, 0.5]) mbAcc = mbAcc.add(srcTex.sample(clamp(uv0.add(vel.mul(t)), 0.001, 0.999)).rgb.mul(0.2));
+      const mbMix = smoothstep(float(0.0006), float(0.004), min(velLen, float(0.032)));
+      const sharpMb = mix(sharp0, mbAcc, mbMix);
+      // 1b. The vanishing-point speed streak at the edges of a chase view + high-speed peripheral chromatic aberration (reuses CAS cE/cW)
+      const amt = uSpeed.mul(0.026).mul(smoothstep(float(0.2), float(0.8), rd));
       const ca = uSpeed.mul(0.0012).mul(rd);
       const s1 = srcTex.sample(clamp(uv0.sub(delta.mul(amt)), 0.001, 0.999)).rgb;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const blurRgb: any = mix(sharp0, s0.mul(0.55).add(s1.mul(0.45)), smoothstep(float(0.0008), float(0.007), amt));
+      const blurRgb: any = mix(sharpMb, sharpMb.mul(0.55).add(s1.mul(0.45)), smoothstep(float(0.0008), float(0.007), amt));
 
       const caMix = smoothstep(float(0.0004), float(0.002), ca).mul(0.28);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let col: any = vec3(mix(blurRgb.r, cE.r, caMix), blurRgb.g, mix(blurRgb.b, cW.b, caMix));
 
-      // 1b. Zero-extra-tap Far-Horizon Optical Softening (0..240 m stays 100% CAS tack-sharp; reuses 5-tap cross beyond 240 m!)
-      const farCoc = smoothstep(uDofFarStart, uDofFarStart.mul(4.0), linDist).mul(uDofStrength).mul(float(1.0).sub(isSky));
-      const dofAvg = col.mul(0.36).add(cN.add(cS).add(cE).add(cW).mul(0.16));
-      col = mix(col, dofAvg, clamp(farCoc.mul(0.85), 0.0, 0.42));
+      // 1c. Depth of field: a circle of confusion from the focus distance. Beyond `uDofFarStart` the background softens toward a few
+      // pixels (a long lens on the car in a replay, the far city behind a chase car); nearer than `uDofNear` goes soft too (the dash and
+      // pillars when the eye is on the road). Six taps on a golden-angle disc sized by the pixel's own blur.
+      const farCoc = smoothstep(uDofFarStart, uDofFarStart.mul(3.5), linDist).mul(float(1.0).sub(isSky.mul(0.4)));
+      const nearCoc = float(1.0).sub(smoothstep(uDofNear.mul(0.45), uDofNear, linDist)).mul(uDofNearStr).mul(step(float(0.01), uDofNear));
+      const coc = clamp(max(farCoc.mul(uDofStrength.mul(3.0)), nearCoc), 0.0, 1.0);
+      const rad = vec2(uInvRes.x, uInvRes.y).mul(coc.mul(uDofMaxPx));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let dAcc: any = vec3(0.0, 0.0, 0.0);
+      for (let k = 0; k < 6; k++) {
+        const a = k * 2.39996 + 0.4, r = Math.sqrt((k + 0.5) / 6);
+        dAcc = dAcc.add(srcTex.sample(clamp(uv0.add(rad.mul(vec2(Math.cos(a) * r, Math.sin(a) * r))), 0.001, 0.999)).rgb);
+      }
+      col = mix(col, dAcc.div(6.0), smoothstep(float(0.04), float(0.45), coc));
 
       // 1c. Subtle Far-Horizon Rayleigh Aerial Perspective (starts beyond 380 m so 0..380 m stays rich & contrasty, never double-fogging scene.fog!)
       const distEff = max(float(0.0), linDist.sub(380.0));
@@ -226,27 +298,34 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
       const hazeAmt = clamp(hazeOpt.mul(0.36), 0.0, 0.38).mul(float(1.0).sub(isSky)).mul(uHazeOn);
       col = mix(col, mistCol, hazeAmt);
 
-      // 2. LensRain: 6 unrolled spherical refractive water droplets (IOR 1.333) with rim shade & sparkle
-      const lightDir = normalize(vec3(-0.45, 0.65, 1.0));
-      for (let i = 0; i < MAX_DROPS; i++) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const drop: any = uLensDrops.element(i);
-        const active = uLensCount.greaterThan(i).and(drop.z.greaterThan(0.0001)).and(drop.w.greaterThan(0.001));
-        const dRaw = uv0.sub(drop.xy);
-        const dAsp = vec2(dRaw.x.mul(uAspect), dRaw.y);
-        const p = dAsp.div(max(drop.z, float(0.0001)));
-        const rr = dot(p, p);
-        const inside = active.and(rr.lessThan(1.0));
-        const n = normalize(vec3(p.mul(0.82), sqrt(max(float(0.001), float(1.0).sub(rr)))));
-        const ray = refract(vec3(0.0, 0.0, -1.0), n, float(1.0 / 1.333));
-        const refUv = clamp(uv0.add(vec2(ray.x.div(uAspect), ray.y).mul(drop.z).mul(1.45)), 0.002, 0.998);
-        const dropMask = float(1.0).sub(smoothstep(float(0.86), float(1.0), rr)).mul(drop.w);
-        const dropShade = float(1.0).sub(smoothstep(float(0.52), float(0.99), rr).mul(0.24));
-        const sparkle = pow(max(float(0.0), dot(n, lightDir)), float(64.0)).mul(0.30);
-        const refCol = srcTex.sample(refUv).rgb.mul(dropShade).add(vec3(sparkle, sparkle, sparkle));
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const blendDrop: any = inside.select(clamp(dropMask, 0.0, 1.0), float(0.0));
-        col = mix(col, refCol, blendDrop);
+      // 2. Water on the lens / windscreen (lensRain.ts): one tap of the water layer; where there is water the scene is refracted through the
+      // drop's surface (an inverted, squeezed view in each bead), a flat sheet blurs it, rims darken and each drop catches a glint.
+      {
+        const w = waterTex.sample(uv0);
+        const n2 = w.rg.sub(0.5);
+        const curve = clamp(length(n2).mul(2.2), 0.0, 1.0);
+        const ruv = clamp(uv0.sub(vec2(n2.x, n2.y.negate()).mul(uWaterRefr)), 0.002, 0.998);
+        const refr = srcTex.sample(ruv).rgb;
+        const b = uWaterBlur.mul(float(1.0).sub(curve.mul(0.6)));
+        const bl = srcTex.sample(clamp(ruv.add(vec2(b, b.mul(0.6))), 0.002, 0.998)).rgb
+          .add(srcTex.sample(clamp(ruv.sub(vec2(b, b.mul(0.6))), 0.002, 0.998)).rgb)
+          .add(srcTex.sample(clamp(ruv.add(vec2(b.mul(-0.6), b)), 0.002, 0.998)).rgb)
+          .add(srcTex.sample(clamp(ruv.add(vec2(b.mul(0.6), b.negate())), 0.002, 0.998)).rgb).mul(0.25);
+        const lumW = luminance(col);
+        const glint = pow(max(float(0.0), dot(normalize(vec3(n2.x.mul(2.0), n2.y.mul(2.0), float(0.6))), normalize(vec3(-0.35, 0.6, 0.7)))), float(40.0))
+          .mul(float(0.25).add(min(lumW, float(1.5)).mul(0.5)));
+        const wc = mix(refr, bl, float(1.0).sub(curve).mul(0.85)).mul(float(1.0).sub(smoothstep(float(0.55), float(1.0), curve).mul(0.32))).add(vec3(glint, glint, glint));
+        col = mix(col, wc, clamp(w.a, 0.0, 1.0).mul(uWaterOn));
+      }
+
+      // 2b. Lens dirt (surfaceFx.ts): one tap. Dirt on the glass is lit by the scene behind it; bright light scatters through a dust film.
+      {
+        const dd = dirtTex.sample(uv0);
+        const dl = luminance(col);
+        const pale = smoothstep(float(0.28), float(0.5), max(dd.r, max(dd.g, dd.b)));
+        const lit = dd.rgb.mul(mix(float(0.35).add(min(dl, float(2.0)).mul(0.35)), float(0.3).add(min(dl, float(2.0)).mul(1.15)), pale));
+        const da = clamp(dd.a, 0.0, 1.0).mul(uLensDirtOn);
+        col = mix(col, lit, da).add(dd.rgb.mul(da).mul(smoothstep(float(0.7), float(2.2), dl)).mul(0.45));
       }
 
       // 3. Photographic clarity micro-vibrance + fine dynamic film grain
@@ -318,16 +397,32 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
       }
       if (opts.sharpness !== undefined) uSharpness.value = opts.sharpness;
 
-      if (opts.lensRain) {
-        uLensCount.value = opts.lensRain.uniforms.uLensCount.value;
-        const srcDrops = opts.lensRain.uniforms.uLensDrops.value;
-        for (let i = 0; i < MAX_DROPS; i++) {
-          if (srcDrops[i]) dropVecs[i].copy(srcDrops[i]);
-          else dropVecs[i].set(0, 0, 0, 0);
-        }
-      } else {
-        uLensCount.value = 0;
-      }
+      if (opts.lensRain && opts.lensRain.amount > 0) {
+        waterTex.value = opts.lensRain.texture; uWaterOn.value = 1;
+        uWaterRefr.value = opts.lensRain.uniforms.uLensRefr.value; uWaterBlur.value = opts.lensRain.uniforms.uLensBlur.value;
+      } else uWaterOn.value = 0;
+      if (opts.dofNear !== undefined) uDofNear.value = opts.dofNear;
+      if (opts.dofNearStrength !== undefined) uDofNearStr.value = opts.dofNearStrength;
+      if (opts.dofMaxPx !== undefined) uDofMaxPx.value = opts.dofMaxPx;
+      if (opts.carMatrix) { uCarInv.value.copy(opts.carMatrix).invert(); uCarOn.value = 1; } else uCarOn.value = 0;
+      const cam = opts.camera as THREE.PerspectiveCamera | undefined;
+      if (cam) {
+        cam.updateMatrixWorld();
+        viewInv.copy(cam.matrixWorld).invert();
+        curViewProj.multiplyMatrices(cam.projectionMatrix, viewInv);
+        uInvProj.value.copy(cam.projectionMatrixInverse);
+        uCamWorld.value.copy(cam.matrixWorld);
+        camPos.setFromMatrixPosition(cam.matrixWorld);
+        camDir.set(0, 0, -1).transformDirection(cam.matrixWorld);
+        // a cut (or a teleport, or a snap of the view) has no "last frame" to blur from
+        const cut = !havePrev || !!opts.cut || camPos.distanceToSquared(prevCamPos) > 12 * 12 || camDir.dot(prevCamDir) < 0.82;
+        uPrevViewProj.value.copy(cut ? curViewProj : prevViewProj);
+        // a frame at 30 fps covers twice the motion of one at 60: blur by shutter time, not by frame
+        uMotion.value = Math.max(0, opts.motion ?? 0) * Math.min(1.6, (1 / 60) / Math.max(1 / 240, opts.dt || 1 / 60));
+        prevViewProj.copy(curViewProj); prevCamPos.copy(camPos); prevCamDir.copy(camDir); havePrev = true;
+      } else uMotion.value = 0;
+      if (opts.lensDirt && opts.lensDirt.amount > 0) { dirtTex.value = opts.lensDirt.texture; uLensDirtOn.value = 1; }
+      else uLensDirtOn.value = 0;
     },
   };
 }

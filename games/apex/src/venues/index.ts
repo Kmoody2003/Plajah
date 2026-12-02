@@ -191,6 +191,9 @@ export class Venues {
     return null;
   }
 
+  /** the derby bowls' floors are mud (surfaceFx: slung mud, spatter on the cars) */
+  mudAt(x: number, z: number): boolean { for (const b of this.bowls) if (inBowl(b, x, z, 1.5)) return true; return false; }
+
   /** the speedway's banking under a point (radians) */
   bankAt(x: number, z: number): number { return this.oval && this.inBox(this.oval, x, z, 20) ? ovalBankAt(this.oval, x, z) : 0; }
 

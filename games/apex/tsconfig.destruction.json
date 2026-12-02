@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/destruction/*.ts", "src/venues/derbyGame.ts", "tests/destruction.test.ts"],
+  "exclude": [],
+  "compilerOptions": { "types": ["@webgpu/types", "node"] }
+}

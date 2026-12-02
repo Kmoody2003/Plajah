@@ -140,6 +140,8 @@ export interface ReplayDeps {
   /** Live opponent / traffic car meshes to record alongside the player car and animate during replay. */
   opponents?: () => ReplayOpponentSource[];
   hAt: (x: number, z: number) => number;
+  /** Optional: the lowest y a car body may sit at (x, z, yaw): the road under its four wheels. Replay poses are clamped to it so a car never sinks into a crest. */
+  floorAt?: (x: number, z: number, yaw: number) => number;
   exag: () => number;
   blocked: (x: number, z: number) => boolean;
   /** Optional 3D building rooftop height oracle at (x, z) expanded by `margin` m (returns -Infinity when clear). */
@@ -762,7 +764,8 @@ export class Replay {
   private applyLivePose(s: ReplaySample, stepDt: number): void {
     const car = this.d.car();
     if (car) {
-      car.position.set(s.x, s.y, s.z);
+      const fl = this.d.floorAt ? this.d.floorAt(s.x, s.z, s.yaw) : -Infinity;
+      car.position.set(s.x, Number.isFinite(fl) ? Math.max(s.y, fl) : s.y, s.z);
       car.rotation.order = 'YXZ';
       car.rotation.set(s.pitch, s.yaw, s.roll);
       const upd = car.userData.update as
@@ -802,7 +805,8 @@ export class Replay {
           const brk = snap ? (useB ? this.oppData[ob + 8] : this.oppData[oa + 8]) : this.oppData[oa + 8] + (this.oppData[ob + 8] - this.oppData[oa + 8]) * f;
           const wn = snap ? (useB ? this.oppData[ob + 9] : this.oppData[oa + 9]) : this.oppData[oa + 9] + (this.oppData[ob + 9] - this.oppData[oa + 9]) * f;
           const m = opps[i].mesh;
-          m.position.set(x, y, z);
+          const ofl = this.d.floorAt ? this.d.floorAt(x, z, yaw) : -Infinity;
+          m.position.set(x, Number.isFinite(ofl) ? Math.max(y, ofl) : y, z);
           m.rotation.order = 'YXZ';
           m.rotation.set(pitch, yaw, roll);
           const upd = m.userData.update as
@@ -849,11 +853,13 @@ export class Replay {
       this.sRoll = rawS.roll;
       this.poseSmoothReady = true;
     } else if (!this.paused) {
+      // x/z follow the (already C1-smooth) Hermite path exactly: low-passing them made the car cut the chord of every crest and
+      // corner, which sank it into the road on rises. Only the height is filtered, and it snaps up so it never lags into a slope.
       const kPos = 1 - Math.exp(-playDt * 34);
       const kAng = 1 - Math.exp(-playDt * 20);
-      this.sPos.x += (rawS.x - this.sPos.x) * kPos;
-      this.sPos.y += (rawS.y - this.sPos.y) * kPos;
-      this.sPos.z += (rawS.z - this.sPos.z) * kPos;
+      this.sPos.x = rawS.x;
+      this.sPos.y = rawS.y > this.sPos.y ? rawS.y : this.sPos.y + (rawS.y - this.sPos.y) * kPos;
+      this.sPos.z = rawS.z;
       this.sYaw = lerpAngle(this.sYaw, rawS.yaw, kAng);
       this.sPitch += (rawS.pitch - this.sPitch) * kAng;
       this.sRoll += (rawS.roll - this.sRoll) * kAng;

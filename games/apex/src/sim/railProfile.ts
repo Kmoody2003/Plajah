@@ -19,7 +19,16 @@ export interface RailProfile {
   tunnels: { from: number; to: number }[];
   /** the speed limit from the curve radius, m/s, at each point */
   vmax: number[];
+  /** 1 where a forced section holds the mode (a city viaduct or subway): stations may stand there */
+  forced: Uint8Array;
 }
+
+/** a stretch the line must take as a viaduct (rail at least `clear` m over the ground) or a subway (at least `clear` m under it), from s `from` to `to` */
+export interface ForcedSection { from: number; to: number; mode: 'viaduct' | 'subway'; clear?: number }
+/** the rail-head height within `half` m of arc length s must be at least minY or at most maxY (a road it crosses) */
+export interface HeightLimit { s: number; half: number; minY?: number; maxY?: number }
+/** clearances: a street under a viaduct (6 m headroom plus a 1.5 m girder), a cut-and-cover box under the street (7.5 m roof and fill) */
+export const VIADUCT_CLEAR = 7.5, SUBWAY_DEPTH = 11;
 
 export const MAX_GRADE = 0.025;
 /** deepest cutting and highest embankment before the line goes into a tunnel or onto a viaduct */
@@ -64,7 +73,7 @@ function gauss(a: number[], radius: number): number[] {
   return a.map((_, i) => { let s = 0, w = 0; for (let j = -half; j <= half; j++) { const q = i + j; if (q < 0 || q >= a.length) continue; s += a[q] * k[j + half]; w += k[j + half]; } return s / (w || sum); });
 }
 
-export function railProfile(drawn: P2[], ground: (x: number, z: number) => number, opts: { maxGrade?: number; smoothM?: number } = {}): RailProfile {
+export function railProfile(drawn: P2[], ground: (x: number, z: number) => number, opts: { maxGrade?: number; smoothM?: number; /** water at least this wide goes under in a tunnel (default 250 m: the shipping river); Infinity bridges every lake */ tunnelWater?: number; forced?: ForcedSection[]; limits?: HeightLimit[] } = {}): RailProfile {
   const pts = smoothPath(drawn), n = pts.length, cum = cumLen(pts);
   const gr = (opts.maxGrade ?? MAX_GRADE) * STEP;
   const g = pts.map((p) => ground(p[0], p[1]));
@@ -79,7 +88,7 @@ export function railProfile(drawn: P2[], ground: (x: number, z: number) => numbe
   for (const sp of spans) {
     const spanLen = (sp.b - sp.a + 1) * STEP;
     const bankA = g[Math.max(0, sp.a - 1)], bankB = g[Math.min(n - 1, sp.b + 1)];
-    if (spanLen < TUNNEL_MIN_SPAN) {
+    if (spanLen < (opts.tunnelWater ?? TUNNEL_MIN_SPAN)) {
       // creeks and narrow channels: a bridge
       const deck = Math.max(bankA, bankB, 1) + BRIDGE_CLEAR;
       for (let i = 0; i < n; i++) { const d = i < sp.a ? sp.a - i : i > sp.b ? i - sp.b : 0; lb[i] = Math.max(lb[i], deck - gr * d); }
@@ -89,6 +98,28 @@ export function railProfile(drawn: P2[], ground: (x: number, z: number) => numbe
       let bed = 1e9; for (let i = sp.a; i <= sp.b; i++) bed = Math.min(bed, g[i]);
       const floor = bed - TUNNEL_COVER;
       for (let i = 0; i < n; i++) { const d = i < sp.a ? sp.a - i : i > sp.b ? i - sp.b : 0; ub[i] = Math.min(ub[i], floor + gr * d); }
+    }
+  }
+  // forced sections: the bounds over the stretch, eased out at the ruling grade either side so the line ramps up to the viaduct or down to the portal
+  const forcedMode = new Array<RailMode | null>(n).fill(null), forced = new Uint8Array(n);
+  for (const f of opts.forced ?? []) {
+    const a = Math.max(0, Math.round(f.from / STEP)), b = Math.min(n - 1, Math.round(f.to / STEP));
+    if (b <= a) continue;
+    const viaduct = f.mode === 'viaduct', c = f.clear ?? (viaduct ? VIADUCT_CLEAR : SUBWAY_DEPTH);
+    for (let i = a; i <= b; i++) { forcedMode[i] = viaduct ? 'bridge' : 'tunnel'; forced[i] = 1; }
+    for (let i = 0; i < n; i++) {
+      const d = i < a ? a - i : i > b ? i - b : 0;
+      // inside the stretch the bound follows the ground point by point; outside it eases off from the end's value
+      const at = d ? (i < a ? a : b) : i;
+      if (viaduct) lb[i] = Math.max(lb[i], g[at] + c - gr * d); else ub[i] = Math.min(ub[i], g[at] - c + gr * d);
+    }
+  }
+  for (const L of opts.limits ?? []) {
+    const a = Math.max(0, Math.floor((L.s - L.half) / STEP)), b = Math.min(n - 1, Math.ceil((L.s + L.half) / STEP));
+    for (let i = 0; i < n; i++) {
+      const d = i < a ? a - i : i > b ? i - b : 0;
+      if (L.minY !== undefined) lb[i] = Math.max(lb[i], L.minY - gr * d);
+      if (L.maxY !== undefined) ub[i] = Math.min(ub[i], L.maxY + gr * d);
     }
   }
   // grade-limit, keeping to the bounds
@@ -102,12 +133,16 @@ export function railProfile(drawn: P2[], ground: (x: number, z: number) => numbe
   const mode: RailMode[] = y.map((v, i) => (v > g[i] + FILL_MAX * 0.5 && (water[i] || bridges.some((b) => i >= b.from && i <= b.to)) ? 'bridge' : v < g[i] - CUT_MAX || (water[i] && v < g[i]) ? 'tunnel' : v > g[i] + FILL_MAX ? 'bridge' : 'ground'));
   // a ground point with water under it has to be a bridge
   for (let i = 0; i < n; i++) if (water[i] && mode[i] === 'ground') mode[i] = 'bridge';
+  for (let i = 0; i < n; i++) if (forcedMode[i]) mode[i] = forcedMode[i]!;
+  // a viaduct carries on down its ramp until the rail is within 2.5 m of the ground (no bank across the streets at its foot): the abutment is there
+  for (let i = 1; i < n; i++) if (forcedMode[i - 1] === 'bridge' || (mode[i - 1] === 'bridge' && forced[i - 1])) { let j = i; while (j < n && !forcedMode[j] && y[j] > g[j] + 2.5) { mode[j] = 'bridge'; forced[j] = 1; j++; } }
+  for (let i = n - 2; i >= 0; i--) if (forcedMode[i + 1] === 'bridge' || (mode[i + 1] === 'bridge' && forced[i + 1])) { let j = i; while (j >= 0 && !forcedMode[j] && y[j] > g[j] + 2.5) { mode[j] = 'bridge'; forced[j] = 1; j--; } }
   const runs = (m: RailMode): { from: number; to: number }[] => { const out: { from: number; to: number }[] = []; for (let i = 0; i < n; i++) if (mode[i] === m) { let j = i; while (j + 1 < n && mode[j + 1] === m) j++; out.push({ from: i, to: j }); i = j; } return out; };
   const bridgeRuns = runs('bridge').filter((r) => r.to - r.from >= 1).map((r) => ({ ...r, water: water.slice(r.from, r.to + 1).some(Boolean)}));
   const tunnelRuns = runs('tunnel').filter((r) => r.to - r.from >= 2);
-  // short bridge/tunnel slivers go back to ground
-  for (let i = 0; i < n; i++) if (mode[i] === 'bridge' && !bridgeRuns.some((r) => i >= r.from && i <= r.to)) mode[i] = 'ground';
-  for (let i = 0; i < n; i++) if (mode[i] === 'tunnel' && !tunnelRuns.some((r) => i >= r.from && i <= r.to)) mode[i] = 'ground';
+  // short bridge/tunnel slivers go back to ground (a forced span never does)
+  for (let i = 0; i < n; i++) if (!forced[i] && mode[i] === 'bridge' && !bridgeRuns.some((r) => i >= r.from && i <= r.to)) mode[i] = 'ground';
+  for (let i = 0; i < n; i++) if (!forced[i] && mode[i] === 'tunnel' && !tunnelRuns.some((r) => i >= r.from && i <= r.to)) mode[i] = 'ground';
   // curve speed limit: v = sqrt(a_lat R), a_lat 0.9 m/s2
   const vmax = pts.map((_, i) => {
     if (i < 3 || i > n - 4) return 40;
@@ -118,7 +153,7 @@ export function railProfile(drawn: P2[], ground: (x: number, z: number) => numbe
     return Math.max(8, Math.min(40, Math.sqrt(0.9 * R)));
   });
   const vm = gauss(vmax, 3).map((v, i) => Math.min(v, vmax[i] * 1.15));
-  return { pts, cum, len: cum[n - 1], y, g, mode, bridges: bridgeRuns, tunnels: tunnelRuns, vmax: vm };
+  return { pts, cum, len: cum[n - 1], y, g, mode, bridges: bridgeRuns, tunnels: tunnelRuns, vmax: vm, forced };
 }
 
 /** height at arc length s along a profile */

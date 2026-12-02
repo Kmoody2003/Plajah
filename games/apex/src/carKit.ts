@@ -609,6 +609,8 @@ export interface CarKit {
   cockpit: Cockpit | null;
   /** the zone boxes (car frame) */
   zones: Record<DamageZone, THREE.Box3>;
+  /** the body meshes the kit dents (the derby's crush folds them too) */
+  bodyMeshes: THREE.Mesh[];
 }
 
 export interface KitOptions {
@@ -656,5 +658,5 @@ export function attachCarKit(g: THREE.Group, o: KitOptions): CarKit {
   if (typeof location !== 'undefined' && location.search.includes('kitdebug')) {
     for (const b of Object.values(zones)) g.add(new THREE.Box3Helper(b, 0xff3bd0));
   }
-  return { suspension, damage, cockpit, zones };
+  return { suspension, damage, cockpit, zones, bodyMeshes: o.bodyMeshes };
 }

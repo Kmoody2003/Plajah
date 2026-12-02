@@ -19,7 +19,10 @@ for (const l of net.lines) {
     console.log(`  ${kind}: ${day.filter((x) => x.kind === kind).length} trips/day; ${t.serviceNo} ${t.name}: ` + t.calls.map((c, k) => `${l.stops[c].name} ${clockText(k ? t.arr[k] : t.dep[k])}`).join(' → '));
   }
 }
-for (let i = 0; i < 1800; i++) sim.step(1);
+let worst = 0, worstWho = '';
+for (let i = 0; i < 4 * 3600; i++) { sim.step(1); for (const t of sim.trains) if (t.delay > worst) { worst = t.delay; worstWho = `${t.serviceNo} on ${net.lines[t.line].name}`; } }
+console.log(`
+worst delay over 4 h: ${Math.round(worst)} s (${worstWho})`);
 console.log(`\nat ${clockText(sim.now)}: ${sim.trains.length} trains running`);
 const st = process.argv[3] ?? sim.stations().find((s) => s.kind === 'station')!.id;
 console.log(`departures from ${st}:`);

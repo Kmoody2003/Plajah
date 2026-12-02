@@ -185,7 +185,7 @@ export class TreeField {
         m = wm;
       }
       const im = new THREE.InstancedMesh(g, m, this.cap);
-      im.count = 0; im.frustumCulled = false; im.castShadow = false;
+      im.count = 0; im.frustumCulled = false; im.castShadow = false; im.userData.dynamicInstanced = true;   // camera-following: never statically culled
       this.group.add(im); this.meshes.push(im);
       return im;
     };
@@ -195,6 +195,7 @@ export class TreeField {
     bs.forEach((m, i) => this.variants.push({ mesh: m, conifer: false, slot: i }));
     this._buckets = this.variants.map(() => 0);
     this.group.frustumCulled = false;
+    this.group.userData.dynamicInstanced = true;
   }
 
   setWind(w: number): void { this.uWind.value = w; }

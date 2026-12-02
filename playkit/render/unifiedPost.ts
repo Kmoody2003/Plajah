@@ -82,6 +82,12 @@ export interface PlaykitPostHandle {
   setBloom(strength: number): void;
   setLut(preset: PlaykitLutPreset, strength?: number): void;
   setInternalScale(scale: number): void;
+  /**
+   * Build, in the background where the backend allows, the pipelines the scene pass needs to draw `scene` from `camera`. The scene pass draws into its own
+   * target (its own format, samples and MRT), so pipelines compiled for the canvas do not serve it and its first real frame compiles everything again.
+   * The renderer's target is restored before this returns (compileAsync gathers its render list synchronously), so frames drawn meanwhile are unaffected.
+   */
+  warm(scene: THREE.Object3D, camera: THREE.Camera): Promise<void>;
   readonly activePasses: ReadonlyArray<string>;
 }
 
@@ -391,6 +397,32 @@ export function createPlaykitPostPipeline(
       },
       setInternalScale: (scale: number) => {
         scenePass.setResolutionScale(Math.max(0.4, Math.min(1, scale)));
+      },
+      warm: (sc: THREE.Object3D, cam: THREE.Camera): Promise<void> => {
+        // the target format PassNode.setup() gives it on the pass's first render: the pipeline is keyed on it, and the pass may not have rendered yet
+        const rt = scenePass.renderTarget;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const passOpts = (scenePass as any).options as { samples?: number } | undefined;
+        rt.samples = passOpts?.samples === undefined ? renderer.samples : passOpts.samples;
+        rt.texture.type = renderer.getOutputBufferType();
+        const prevTarget = renderer.getRenderTarget(), prevMrt = renderer.getMRT();
+        renderer.setRenderTarget(rt);
+        renderer.setMRT(scenePass.getMRT());
+        // three keys every shader on its render context's id, and contexts are per call depth: the scene pass draws nested inside pipeline.render() (depth 1),
+        // while compileAsync always takes the depth-0 context. Shaders built at depth 0 are never reused by the pass, so point compileAsync at depth 1.
+        // (three r184 internals: Renderer._renderContexts.get(renderTarget, mrt, callDepth))
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const contexts = (renderer as any)._renderContexts as { get: (rt: unknown, mrt: unknown, depth?: number) => unknown } | undefined;
+        const ownGet = contexts && Object.prototype.hasOwnProperty.call(contexts, 'get') ? contexts.get : null;
+        const baseGet = contexts?.get;
+        if (contexts && baseGet) contexts.get = function (this: unknown, target: unknown, mrtNode: unknown, depth = 0) { return baseGet.call(this, target, mrtNode, depth === 0 ? 1 : depth); };
+        try {
+          return renderer.compileAsync(sc, cam, sc as THREE.Scene);
+        } finally {
+          if (contexts) { if (ownGet) contexts.get = ownGet; else delete (contexts as { get?: unknown }).get; }
+          renderer.setRenderTarget(prevTarget);
+          renderer.setMRT(prevMrt);
+        }
       },
       activePasses,
     };
