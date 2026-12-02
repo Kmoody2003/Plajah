@@ -3,6 +3,7 @@ import type { RailLine, RailNetwork, Train, TrainSim } from './sim/rail';
 import { type RailProfile, profileModeAt } from './sim/railProfile';
 import { clockText } from './sim/timetable';
 import { mergeByMaterial, mergeStaticScenery } from './carBatch';
+import { buildRailStructures, planRailStructures } from './structures/railStructures';
 import { locomotive as libLocomotive, wagon as libWagon, type WagonKind } from './library/industrial';
 
 /**
@@ -118,7 +119,6 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
     a.v += (i1 - i0 + 1) * 2;
   };
 
-  const pillars: { x: number; z: number; yaw: number; w: number; y0: number; y1: number }[] = [];
   const corridor = new Map<number, number[]>();
   // the corridor: each track segment (x0, z0, x1, z1, extra half-width) filed under every 24 m cell it passes, so near() measures to the line itself, not to
   // sample points (points 8 m apart left grass growing on the ballast between them)
@@ -126,7 +126,6 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
     const L = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.ceil(L / 12)), seen = new Set<number>();
     for (let s = 0; s <= n; s++) { const x = x0 + (x1 - x0) * s / n, z = z0 + (z1 - z0) * s / n, k = Math.floor(x / 24) * 8192 + Math.floor(z / 24); if (seen.has(k)) continue; seen.add(k); let a = corridor.get(k); if (!a) { a = []; corridor.set(k, a); } a.push(x0, z0, x1, z1, extra); }
   };
-  const portals: { P: RailProfile; i: number; dir: 1 | -1; double: boolean }[] = [];
 
   for (const line of net.lines) {
     const P = line.profile, n = P.pts.length, dbl = line.tracks === 2, sp = line.trackSpacing;
@@ -157,10 +156,8 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
       strip(P, a, e, -w / 2, w / 2, -1.95, A.deck, 4);
       wall(P, a, e, -w / 2, -1.95, -0.1, A.wall); wall(P, a, e, w / 2, -1.95, -0.1, A.wall);
       wall(P, a, e, -w / 2, -0.1, 0.55, A.wall); wall(P, a, e, w / 2, -0.1, 0.55, A.wall);                 // ballast retaining walls
-      for (let i = a + 2; i < e - 1; i += 4) { const f = frame(P, i); pillars.push({ x: P.pts[i][0], z: P.pts[i][1], yaw: Math.atan2(f.tx, f.tz), w: w * 0.78, y0: Math.min(P.g[i], P.y[i] - 3) - 3, y1: P.y[i] - 1.9 }); }
     }
     for (const t of P.tunnels) {
-      portals.push({ P, i: t.from, dir: 1, double: dbl }, { P, i: t.to, dir: -1, double: dbl });
       // a little lining at each mouth
       const ow = dbl ? 6.4 : 3.6, oh = 6.2;
       for (const [i0, i1] of [[t.from, Math.min(t.to, t.from + 6)], [Math.max(t.from, t.to - 6), t.to]] as [number, number][]) {
@@ -170,25 +167,11 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
   }
   for (const m of [accMesh(A.ballast, ballast), accMesh(A.steel, steel, false), accMesh(A.deck, concrete), accMesh(A.wall, concrete), accMesh(A.lining, dark)]) if (m) group.add(m);
 
-  // bridge piers
-  if (pillars.length) {
-    const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), concrete, pillars.length), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), tp = new THREE.Vector3();
-    pillars.forEach((p, k) => { q.setFromAxisAngle(up, p.yaw); const h = Math.max(1, p.y1 - p.y0); im.setMatrixAt(k, m4.compose(tp.set(p.x, p.y0 + h / 2, p.z), q, sc.set(p.w, h, 2.4))); });
-    im.castShadow = im.receiveShadow = true; group.add(im);
-  }
+  // the civil structures: piers, city columns, arch spans, the deep-gorge truss, abutments, tunnel portals with wing walls, road-bridge abutments (structures/railStructures.ts)
+  const structPlan = planRailStructures(net);
+  group.add(buildRailStructures(structPlan, { concrete, steel }));
   // tunnel portals & stations in a dedicated static group so mergeStaticScenery collapses ~220 boxes into ~15 cell draws!
   const stationsGroup = new THREE.Group(); stationsGroup.name = 'rail-stations'; group.add(stationsGroup);
-  // tunnel portals: a concrete face with an arched opening
-  for (const pt of portals) {
-    const { P, i } = pt, f = frame(P, i), x = P.pts[i][0], z = P.pts[i][1], y = P.y[i];
-    const ow = pt.double ? 6.4 : 3.6, oh = 6.2, W2 = ow + 7, shape = new THREE.Shape();
-    shape.moveTo(-W2, -2.5); shape.lineTo(W2, -2.5); shape.lineTo(W2, oh + 4.5); shape.lineTo(-W2, oh + 4.5); shape.closePath();
-    const hole = new THREE.Path(); hole.moveTo(-ow, 0); hole.lineTo(ow, 0); hole.lineTo(ow, oh - ow * 0.6); hole.absarc(0, oh - ow * 0.6, ow, 0, Math.PI, false); hole.lineTo(-ow, 0); shape.holes.push(hole);
-    const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 3, bevelEnabled: false }), concrete);
-    mesh.rotation.y = Math.atan2(f.tx, f.tz); const back = pt.dir === 1 ? -3 : 0;
-    mesh.position.set(x + f.tx * back, y, z + f.tz * back); mesh.castShadow = mesh.receiveShadow = true; stationsGroup.add(mesh);
-  }
-
   // ---- level crossings ----
   const levels = net.crossings.filter((c) => c.level);
   const postGeo = new THREE.BoxGeometry(0.2, 3.4, 0.2), armGeo = new THREE.BoxGeometry(1, 0.13, 0.13); armGeo.translate(0.5, 0, 0);
@@ -641,7 +624,9 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
   };
 
   const shots: RailScenes['shots'] = [...stationShots];
-  for (const line of net.lines) { const P = line.profile; for (const b of P.bridges) { const i = Math.round((b.from + b.to) / 2), f = frame(P, i); shots.push({ name: line.name + ': bridge', cam: [P.pts[i][0] + f.nx * 45, P.g[i] + 12, P.pts[i][1] + f.nz * 45], at: [P.pts[i][0], P.y[i], P.pts[i][1]] }); } }
+  // a shot of each bridge from the side, further out and lower for the big ones (the arch and truss viaducts are the scenic lines' set pieces)
+  const NAMES = { girder: 'bridge', city: 'viaduct', arch: 'arch viaduct', truss: 'truss viaduct' } as const;
+  for (const br of structPlan.bridges) { const line = net.lines[br.line], P = line.profile, i = Math.round((br.from + br.to) / 2), f = frame(P, i), far = 45 + Math.min(260, br.height * 2.2); shots.push({ name: `${line.name}: ${NAMES[br.type]}`, cam: [P.pts[i][0] + f.nx * far, Math.max(P.g[i], P.y[i] - br.height * 0.6) + 12, P.pts[i][1] + f.nz * far], at: [P.pts[i][0], P.y[i] - br.height * 0.3, P.pts[i][1]] }); }
   return { group, update, near, shots };
 }
 
