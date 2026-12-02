@@ -391,3 +391,86 @@ describe('cloud renders route through GenCloud', () => {
     for (const id of [decorEngineFor(true), decorEngineFor(false)]) assert.ok(ENGINES.some((e: any) => e.id === id && e.kind === 'image'), id);
   });
 });
+
+// ── Live feed (evite + ticketing) and vendor quote requests ───────────────────────────────────────────────────
+import { computeLiveMetrics, guestsFromFeed, needsResync, type EviteSnapshot, type TicketSnapshot } from '../services/floorPlan/liveFeed';
+import { artistBookVendors, buildQuoteRequest, categoriesNeeded, categoryForLine, mailtoFor, quoteRequestCsv, quoteRequestText } from '../services/floorPlan/vendors';
+
+const EVITE: EviteSnapshot = {
+  id: 'ev1', title: 'Harper & Lee', startsAt: Date.UTC(2027, 5, 12, 22), venueName: 'The Grand', address: '1 Main St, Atlanta, GA', capacity: null,
+  questions: [{ id: 'q1', label: 'Meal choice' }, { id: 'q2', label: 'Dietary restrictions' }],
+  rsvps: [
+    { id: 'r1', name: 'Ava Harper', status: 'yes', adults: 2, kids: 1, answers: { q1: 'Beef', q2: 'Gluten-free' } },
+    { id: 'r2', name: 'Liam Lee', status: 'yes', adults: 1, kids: 0, answers: { q1: 'Fish', q2: 'None' }, note: 'uses a wheelchair' },
+    { id: 'r3', name: 'Zoe Brooks', status: 'maybe', adults: 2, kids: 0 },
+    { id: 'r4', name: 'Jake Moore', status: 'no', adults: 1, kids: 0 },
+  ],
+};
+const TICKETS: TicketSnapshot = {
+  id: 't1', title: 'Gala', totalSold: 3, capacity: 200,
+  tiers: [{ id: 'vip', name: 'VIP Table', quantity: 20, sold: 2, priceCents: 25000 }, { id: 'ga', name: 'General', quantity: 180, sold: 1, priceCents: 9000 }],
+  attendees: [{ id: 'a1', name: 'Omar Diaz', tierName: 'VIP Table', quantity: 2, status: 'USED', checkedInAt: 1 }, { id: 'a2', name: 'Lily Chen', tierName: 'General', quantity: 1, status: 'VALID' }],
+};
+
+describe('live feed', () => {
+  test('applies planner rules: yes counts kids, maybes at 50%, no-shows, buffer', () => {
+    const m = computeLiveMetrics(ballroom(60), EVITE, TICKETS);
+    assert.equal(m.confirmed, 4 + 3);
+    assert.equal(m.maybes, 2); assert.equal(m.declined, 1); assert.equal(m.kids, 1);
+    assert.equal(m.expected, Math.round(4 * 0.88 + 2 * 0.5 * 0.88 + 3 * 0.95));
+    assert.ok(m.seatTarget >= m.expected + 2 && m.seatTarget >= m.ticketsSold);
+    assert.equal(m.checkedIn, 2);
+    assert.deepEqual(m.meals, { Beef: 2, Fish: 1 });
+    assert.deepEqual(m.dietary, { 'Gluten-free': 1 });
+    assert.equal(m.byTier[0].sold, 2);
+  });
+  test('only resyncs on a real drift', () => {
+    const p = ballroom(60);
+    assert.equal(needsResync(computeLiveMetrics(p, EVITE, null), p), true);
+    const near = { ...p, brief: { ...p.brief, guestCount: computeLiveMetrics(p, EVITE, null).seatTarget + 1 } };
+    assert.equal(needsResync(computeLiveMetrics(near, EVITE, null), near), false);
+  });
+  test('guests for seating keep parties, flag VIP tiers, kids and access needs', () => {
+    const g = guestsFromFeed(EVITE, TICKETS);
+    assert.equal(g.filter(x => x.party === 'e_r1').length, 3);
+    assert.ok(g.find(x => x.party === 'e_r1' && x.child));
+    assert.ok(g.find(x => x.name === 'Liam Lee')!.accessible);
+    assert.ok(g.filter(x => x.party === 't_a1').every(x => x.vip));
+    assert.equal(g.length, 4 + 3);
+    const r = solveSeating(ballroom(60), g);
+    assert.equal(r.unseated.length, 0);
+  });
+});
+
+describe('vendor quote requests', () => {
+  const plan = ballroom(150);
+  const facts = { title: 'Harper & Lee', startsAt: EVITE.startsAt, venueName: 'The Grand', address: '1 Main St, Atlanta, GA', plannerName: 'Plan Co' };
+  test('every priced line belongs to a vendor category (fees aside)', () => {
+    const bom = buildBom(plan);
+    for (const l of bom.lines) if (l.category !== 'FEES') assert.ok(categoryForLine(l), l.name);
+    const cats = categoriesNeeded(plan).map(c => c.category);
+    for (const c of ['RENTALS', 'LINEN', 'FLORAL', 'CATERING'] as const) assert.ok(cats.includes(c), c);
+  });
+  test('linen RFQ carries exact sizes, counts, colour and the plan fingerprint', () => {
+    const q = buildQuoteRequest(plan, 'LINEN', facts);
+    const rounds = plan.items.filter(i => i.fixtureId === 'round_60').length;
+    assert.ok(q.lines.some(l => /120" round/.test(l.item) && l.qty === rounds + 1));
+    assert.ok(q.lines.some(l => /napkin/i.test(l.item)));
+    const text = quoteRequestText(q, 'BBJ Linen');
+    assert.match(text, /Guests: 150/); assert.match(text, /The Grand, 1 Main St/); assert.match(text, new RegExp(`#${planFingerprintOf(plan)}`));
+    assert.match(quoteRequestCsv(q), /^Qty,Unit,Item/);
+    assert.match(mailtoFor(q, { name: 'BBJ', email: 'quotes@example.com' })!, /^mailto:quotes%40example\.com\?subject=Quote%20request/);
+    assert.equal(mailtoFor(q, { name: 'No email' }), null);
+  });
+  test('reply-by lands before the event; load-in earlier for staging', () => {
+    const now = Date.UTC(2027, 0, 1);
+    const q = buildQuoteRequest(plan, 'STAGING_AV', facts, buildBom(plan), now);
+    assert.ok(new Date(q.facts.replyBy).getTime() < facts.startsAt!);
+  });
+  test('the music-artist vendor book feeds the planner (incl. new event categories)', () => {
+    const v = artistBookVendors(JSON.stringify([{ id: '1', name: 'Soundworks', category: 'SOUND', email: 'a@b.co', rating: 5 }, { id: '2', name: 'Linen Lux', category: 'LINEN' }, { name: '' }]));
+    assert.deepEqual(v.map(x => x.category), ['STAGING_AV', 'LINEN']);
+    assert.equal(v[0].source, 'ARTIST_BOOK');
+    assert.deepEqual(artistBookVendors('not json'), []);
+  });
+});

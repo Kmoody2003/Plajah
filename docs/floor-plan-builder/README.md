@@ -61,35 +61,36 @@ services/floorPlan/
   units.ts        Lengths, precision (1/16"), tolerances; ft-in / metric parse + format
   integrity.ts    normalizePlan (validate + repair every incoming plan), planFingerprintOf, reconcile
   cad.ts          DXF export (feet, AIA layers) and DXF import (units, polylines, chained lines, columns, door arcs)
-services/ai/falLane.ts   fal.ai image edit / text-to-image, server-held FAL_KEY, fal-CDN-only result fetch
-services/ai/localLane.ts localVision(): images to a multimodal on-device Gemma via the desktop app
-routes/floorPlan.ts   /api/floor-plan/{analyze,agent,decorate,providers} (Gemini + fal, auth-gated, hourly allowances)
+  liveFeed.ts     Evite RSVPs + ticket sales/check-ins → seat target, meals, dietary, room fill; guests for seating
+  liveFeedClient.ts  host-only fetches (/api/evite/*, /api/events/*)
+  vendors.ts      Vendor book (shared with the artist Vendors tab), RFQs prefilled from the materials list
+routes/floorPlan.ts   /api/floor-plan/{analyze,agent,vendors/search} (Gemini, Google Places; auth-gated, hourly caps)
+Renders: services/genCloud (master) — /api/gen-cloud jobs on the 'edit-image' / 'pro-image' engines
 components/floorPlan/ Builder shell, 2D canvas, 3D view, panels
 ```
 
 Firestore: `chat_rooms/{room}/floorPlanReviews/{entry}` — participants read; members append as themselves;
 versions only by the thread owner; no updates or deletes.
 
-Server env (see `.env.example`): `FAL_KEY`, `FAL_IMAGE_EDIT_MODEL` (default `fal-ai/flux-pro/kontext`),
-`FAL_IMAGE_MODEL` (default `fal-ai/flux/dev`), `FAL_PRICE_PER_IMAGE`, `FLOORPLAN_IMAGE_MODEL` (default
-`gemini-2.5-flash-image`), `FLOORPLAN_VISION_MODEL`, `FLOORPLAN_AGENT_MODEL`, and the per-user hourly allowances
-`FLOORPLAN_RENDERS_PER_HOUR` / `_ANALYSES_PER_HOUR` / `_AGENT_CALLS_PER_HOUR` (the hook for AI plan tiers).
+Server env (see `.env.example`): `FLOORPLAN_VISION_MODEL`, `FLOORPLAN_AGENT_MODEL`, `GOOGLE_PLACES_API_KEY`
+(falls back to `GOOGLE_MAPS_API_KEY`; needs Places API (New) enabled), and hourly caps
+`FLOORPLAN_ANALYSES_PER_HOUR` / `_AGENT_CALLS_PER_HOUR` / `_VENDOR_SEARCHES_PER_HOUR`. Renders need GenCloud on
+(`GENCLOUD_ENABLED=1` and its provider keys, already configured on master).
 
 ## Model stack
 
 | Job | On-device (private, $0) | Cloud |
 |---|---|---|
-| Chat edits | Desktop LLM (Gemma 4 / Gemma 3 / Qwen…) | Gemini |
-| Venue photos / video → rooms | **Gemma 3/4 vision** (LLamaSharp mtmd + the model's `mmproj` file) | Gemini vision |
-| Décor renders | Plajah GPU sidecar img2img from the 3D snapshot | **fal** (FLUX Kontext edit keeps the layout) or Gemini image |
+| Chat edits | Desktop LLM (Gemma 4 / Qwen…) | Gemini |
+| Venue photos / video → rooms | **Gemma 4 vision** (desktop app `nativeLlmLook`, model + mmproj downloadable in the app) | Gemini vision |
+| Décor renders | Plajah GPU sidecar img2img from the 3D snapshot (free) | **GenCloud** `edit-image` (Kontext on fal, keeps the layout) or `pro-image`; credits held and charged only on success, Plajah+ tiers + Stripe credit packs |
 | Offline | Rule parser, trace / photo rectification, DXF import | — |
 
 Auto = on-device first, then cloud. Every model's output goes through the same validators (`sanitizeOps`,
 `sanitizeVision`, `normalizePlan`), so a result means the same thing whichever model produced it.
 
-On-device vision setup: put a Gemma 3 (4B+) or Gemma 4 GGUF **and its `mmproj` GGUF** (same Hugging Face repo) in
-`%LOCALAPPDATA%\Plajah\Models\llm` or `D:\Plajah Models\llm`. `LOCAL_LLM_STATUS` reports `vision: true` when
-the pair is found.
+On-device vision: the desktop app downloads Gemma 4 E4B and its vision projector (~6 GB) from its AI settings;
+`LOCAL_LLM_STATUS` reports `vision: true` once both are on disk.
 
 ## Consistency & accuracy
 
@@ -119,11 +120,43 @@ credits system. Allowances are env-driven until plan tiers exist.
 
 - AI vision estimates are estimates; the UI shows confidence and clues and asks for one tape measurement.
   It is not photogrammetry/LiDAR. Precise capture is the trace/rectify path.
-- On-device vision is written against LLamaSharp 0.30's mtmd API (signatures checked against the 0.30.0 package
-  and its official example) but has not been compiled or run on Windows from this environment — build and smoke-test
-  the desktop app with a Gemma 3/4 + mmproj pair before release.
-- fal and Gemini model ids are configuration; check them against the current catalogues when deploying.
+- On-device vision reads one photo per look (master's `nativeLlmLook`); the floor plan sends up to three and keeps
+  the most confident room.
+- Tier-2 vendor connectors (rental platforms with APIs) are not built yet — see below.
 - IFC export (BIM) is not built; DXF + GLB cover CAD and 3D handoff today.
 - Life-safety checks use model-code defaults and flag problems; they do not certify compliance.
 - Prices are planning estimates from 2025-2026 US rental price lists × a regional index, not quotes.
 - Importing Prismm / Social Tables files is not built yet (their export formats need samples).
+
+
+## Live feed (Evites + ticketing)
+
+Link a plan to the host's Plajah invitation and/or ticketed event (Live tab). Every minute it reads RSVPs (adults,
+kids, +1s, maybes, waitlist, meal and dietary answers) and ticket sales by tier plus check-ins, then:
+- **Seat target** = yes × 88% + maybe × 50% × 88% + tickets × 95% + a 2% / 2-seat buffer (never below paid tickets).
+- Shows the drift against seats on the plan; **Plan for N** re-lays out (locked / hand-placed items stay);
+  **Auto-sync** does it whenever the drift is ≥ 4 seats or 3%.
+- **Seat these guests** turns RSVPs and ticket holders into seating guests (parties kept together, VIP tiers up
+  front, kids flagged, access notes respected).
+- Event day: checked-in tickets vs seats = live room fill.
+- Event date, venue and address flow into vendor quote requests.
+
+## Vendors & quote requests
+
+- One vendor book: the music-artist Vendors tab (now with Rentals, Linen, Décor, Florals and Tents categories),
+  vendors saved on the plan, and **Find nearby** (Google Places text search near the venue).
+- **Quote requests are prefilled from the live materials list** per category (rentals, linen, florals, décor,
+  staging/AV, lighting, catering staff): exact quantities, cloth sizes for the chosen drop, colours, fabric, event
+  date, venue, guest count, load-in / strike windows, reply-by date and the plan fingerprint (APEX ESG field set).
+- Send with **Plajah Send** (Drive transfers: emails the vendor a 30-day link to the quote sheet, item CSV with
+  price/availability columns, and the to-scale floor plan), a prefilled email, or copy into a vendor's web form.
+- Sent requests are tracked; if the plan changes afterwards the list flags them for re-sending.
+
+### Vendor APIs researched (Dec 2026)
+
+No linen supplier, The Knot / WeddingWire, Bark or PartySlate publishes an API. Platforms where a vendor can paste
+their own key so a request lands directly in their system — the next connectors to build:
+Rentman (`POST /projectrequests`, an RFQ inbox), Current RMS (opportunities), Booqable (draft orders),
+InflatableOffice (leads), Tripleseat (public-key lead form, venues & caterers), Flex (beta). Partner-only:
+Point of Rental, Goodshuffle, TapGoods, Cvent Supplier Network, Thumbtack. Discovery alternatives: Yelp Fusion
+(paid). Field names for these were gathered from search results and must be confirmed against each vendor's docs.

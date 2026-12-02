@@ -168,6 +168,11 @@ export interface FloorPlan {
   attachments?: import('./review').PlanAttachment[];
   /** Review thread (chat room) this plan is discussed and approved in. */
   reviewRoomId?: string;
+  /** Live sources (evite / ticketed event) the headcount, meals and arrivals come from. */
+  links?: import('./liveFeed').PlanLinks & { facts?: import('./vendors').EventFacts };
+  /** Vendors chosen for this event and the quote requests sent to them. */
+  vendors?: import('./vendors').PlanVendor[];
+  quoteRequests?: import('./vendors').QuoteRequestRecord[];
 }
 
 let seq = 0;

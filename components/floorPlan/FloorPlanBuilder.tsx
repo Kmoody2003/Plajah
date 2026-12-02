@@ -5,13 +5,15 @@
  * across Plajah's model stack, and client review (thread, meeting, files, versions, approvals) on Plajah chat.
  */
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Undo2, Redo2, Box, Square, Eye, MousePointer2, Ruler, MessageSquarePlus, Layers, Printer, Download, FileText, Sparkles, Lock, Unlock, Trash2, RotateCw, Wand2, ShieldCheck, Receipt, Users, MessagesSquare, Camera, LayoutGrid, Library, Palette } from 'lucide-react';
+import { ArrowLeft, Undo2, Redo2, Box, Square, Eye, MousePointer2, Ruler, MessageSquarePlus, Layers, Printer, Download, FileText, Sparkles, Lock, Unlock, Trash2, RotateCw, Wand2, ShieldCheck, Receipt, Users, MessagesSquare, Camera, LayoutGrid, Library, Palette, Radio, Truck } from 'lucide-react';
 import PlanCanvas2D, { type Tool } from './PlanCanvas2D';
 import BriefPanel from './BriefPanel';
 import CapturePanel from './CapturePanel';
 import { LibraryPanel, CheckPanel, MaterialsPanel, SeatingPanel } from './InsightPanels';
 import { AssistantPanel, DecoratePanel } from './AssistantPanel';
 import ReviewPanel from './ReviewPanel';
+import { LivePanel, VendorsPanel } from './OpsPanels';
+import { solveSeating } from '../../services/floorPlan/seating';
 import { Btn, download, usd } from './ui';
 import { autoLayout } from '../../services/floorPlan/layout';
 import { checkPlan, type Issue } from '../../services/floorPlan/validate';
@@ -31,7 +33,7 @@ import { useCallOptional } from '../../contexts/CallContext';
 const PlanView3D = lazy(() => import('./PlanView3D'));
 
 type LeftTab = 'EVENT' | 'LIBRARY' | 'CAPTURE';
-type RightTab = 'CHECK' | 'MATERIALS' | 'SEATING' | 'ASSISTANT' | 'DECORATE' | 'REVIEW';
+type RightTab = 'CHECK' | 'LIVE' | 'MATERIALS' | 'VENDORS' | 'SEATING' | 'ASSISTANT' | 'DECORATE' | 'REVIEW';
 type ViewMode = '2D' | '3D' | 'EYE';
 
 export interface FloorPlanBuilderProps {
@@ -146,7 +148,9 @@ export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, in
   const LEFT: { key: LeftTab; label: string; icon: React.ReactNode }[] = [{ key: 'EVENT', label: 'Event', icon: <LayoutGrid size={13} /> }, { key: 'LIBRARY', label: 'Library', icon: <Library size={13} /> }, { key: 'CAPTURE', label: 'Capture', icon: <Camera size={13} /> }];
   const RIGHT: { key: RightTab; label: string; icon: React.ReactNode; badge?: string }[] = [
     { key: 'CHECK', label: 'Check', icon: <ShieldCheck size={13} />, badge: errors ? String(errors) : undefined },
+    { key: 'LIVE', label: 'Live', icon: <Radio size={13} />, badge: plan.links?.eviteId || plan.links?.eventId ? '•' : undefined },
     { key: 'MATERIALS', label: 'Materials', icon: <Receipt size={13} /> },
+    { key: 'VENDORS', label: 'Vendors', icon: <Truck size={13} /> },
     { key: 'SEATING', label: 'Seating', icon: <Users size={13} /> },
     { key: 'ASSISTANT', label: 'Assistant', icon: <Sparkles size={13} /> },
     { key: 'DECORATE', label: 'Decorate', icon: <Palette size={13} /> },
@@ -216,9 +220,11 @@ export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, in
 
         {/* Right */}
         <aside className="order-3 flex max-h-[60vh] w-full flex-col border-white/[0.07] lg:max-h-none lg:w-[360px] lg:border-l">
-          <nav className="grid grid-cols-6 gap-0.5 border-b border-white/[0.07] p-1.5">{RIGHT.map(t => <button key={t.key} type="button" onClick={() => setRight(t.key)} title={t.label} className={`relative flex flex-col items-center gap-0.5 rounded-md py-1.5 text-[9px] font-bold ${right === t.key ? 'bg-white/10 text-white' : 'text-white/45 hover:text-white'}`}>{t.icon}{t.label}{t.badge && <span className="absolute right-1 top-0.5 rounded-full bg-red-500 px-1 text-[8px] text-white">{t.badge}</span>}</button>)}</nav>
+          <nav className="grid grid-cols-4 gap-0.5 border-b border-white/[0.07] p-1.5">{RIGHT.map(t => <button key={t.key} type="button" onClick={() => setRight(t.key)} title={t.label} className={`relative flex flex-col items-center gap-0.5 rounded-md py-1.5 text-[9px] font-bold ${right === t.key ? 'bg-white/10 text-white' : 'text-white/45 hover:text-white'}`}>{t.icon}{t.label}{t.badge && <span className="absolute right-1 top-0.5 rounded-full bg-red-500 px-1 text-[8px] text-white">{t.badge}</span>}</button>)}</nav>
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
             {right === 'CHECK' && <CheckPanel report={report} onFocus={focusIssue} consistency={{ fingerprint, mismatches: reconcile(plan), repairs: integrity.repairs, errors: integrity.errors }} />}
+            {right === 'LIVE' && <LivePanel plan={plan} onChange={onChange} signedIn={signedIn} onGuests={g => { setGuests(g); setSeating(g.length ? solveSeating(plan, g) : null); setRight('SEATING'); }} />}
+            {right === 'VENDORS' && <VendorsPanel plan={plan} onChange={onChange} signedIn={signedIn} />}
             {right === 'MATERIALS' && <MaterialsPanel plan={plan} onChange={onChange} onHighlight={setHighlight} />}
             {right === 'SEATING' && <SeatingPanel plan={plan} guests={guests} setGuests={setGuests} result={seating} setResult={setSeating} />}
             {right === 'ASSISTANT' && <AssistantPanel plan={plan} onChange={onChange} onDecorate={ask => { setDecorAsk(ask); setRight('DECORATE'); if (view === '2D') setView('EYE'); }} />}
