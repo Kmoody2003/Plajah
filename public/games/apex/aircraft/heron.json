@@ -1,0 +1,25 @@
+{
+ "id": "heron",
+ "faces": 46286,
+ "bounds": [
+  [
+   -1.687,
+   -0.0,
+   -6.146
+  ],
+  [
+   1.922,
+   2.961,
+   4.7
+  ]
+ ],
+ "span": 3.609,
+ "height": 2.961,
+ "length": 10.93,
+ "noseZ": 4.7,
+ "rotor": {
+  "y": 2.918,
+  "hubY": 3.448
+ },
+ "source": "Hunyuan3D-2mv from the sheet elevations (air_shell.py)"
+}

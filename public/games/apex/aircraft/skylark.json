@@ -1,0 +1,26 @@
+{
+ "id": "skylark",
+ "faces": 58492,
+ "bounds": [
+  [
+   -5.435,
+   0.0,
+   -3.91
+  ],
+  [
+   5.435,
+   2.696,
+   3.45
+  ]
+ ],
+ "span": 10.87,
+ "height": 2.696,
+ "length": 7.36,
+ "noseZ": 3.45,
+ "prop": {
+  "axisX": -0.008,
+  "axisY": 1.21,
+  "z": 3.303
+ },
+ "source": "Hunyuan3D-2mv from the sheet elevations (air_shell.py)"
+}

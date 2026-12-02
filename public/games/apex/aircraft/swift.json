@@ -1,0 +1,26 @@
+{
+ "id": "swift",
+ "faces": 59713,
+ "bounds": [
+  [
+   -4.199,
+   -0.0,
+   -3.15
+  ],
+  [
+   4.2,
+   2.851,
+   3.55
+  ]
+ ],
+ "span": 8.399,
+ "height": 2.851,
+ "length": 6.7,
+ "noseZ": 3.55,
+ "prop": {
+  "axisX": -0.01,
+  "axisY": 1.558,
+  "z": 3.416
+ },
+ "source": "Hunyuan3D-2mv from the sheet elevations (air_shell.py)"
+}

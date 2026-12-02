@@ -48,8 +48,10 @@ function shot(obj: THREE.Object3D, view: View, side: 1 | -1, sil: boolean): stri
 
 const out: Record<string, Record<string, string>> = {};
 const rows = document.getElementById('rows')!;
-for (const sp of SPECS) {
-  const rig = sp.make(); rig.update(0, 0, undefined, true);
+const rigs = SPECS.map((sp) => sp.make());
+await new Promise((r) => setTimeout(r, 5000));                                            // the sheet-built models load (models.ts swaps them in)
+for (const [si, sp] of SPECS.entries()) {
+  const rig = rigs[si]; rig.update(0, 0, undefined, true);
   const rotor = rig.group.userData.rotor as THREE.Object3D | undefined;
   const r: Record<string, string> = {};
   for (const v of ['side', 'top', 'front', 'three'] as View[]) {

@@ -1,0 +1,26 @@
+{
+ "id": "pelican",
+ "faces": 56274,
+ "bounds": [
+  [
+   -7.951,
+   0.0,
+   -6.35
+  ],
+  [
+   7.951,
+   4.425,
+   6.35
+  ]
+ ],
+ "span": 15.901,
+ "height": 4.425,
+ "length": 12.7,
+ "noseZ": 6.35,
+ "prop": {
+  "axisX": 0.04,
+  "axisY": 1.433,
+  "z": 6.096
+ },
+ "source": "Hunyuan3D-2mv from the sheet elevations (air_shell.py)"
+}

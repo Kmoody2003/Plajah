@@ -262,6 +262,38 @@ function mount(g: THREE.Object3D, a: Airframe): void {
   g.add(a.body, ...a.wing, ...a.stab, a.elev, a.rud, ...a.ail); if (a.fin) g.add(a.fin);
 }
 
+// ---------- the sheet-built models (games/apex/aircraft: the car shell pipeline on the sheet elevations, public/games/apex/aircraft/<id>.glb) ----------
+// Each aircraft is built in code first (above: it shows at once, and stays if the model fails to load); when its model arrives it replaces the
+// code-built airframe. The spinning parts stay code-built (the model's own were cut out): `keep` are left showing, `place` moves them onto the
+// model's measured spots (the propeller axis, the rotor hub).
+interface SheetInfo { prop?: { axisX: number; axisY: number; z: number }; rotor?: { y: number; hubY: number }; span: number; height: number }
+const sheetCache = new Map<string, Promise<{ scene: THREE.Group; info: SheetInfo } | null>>();
+function loadSheetModel(id: string): Promise<{ scene: THREE.Group; info: SheetInfo } | null> {
+  if (typeof document === 'undefined') return Promise.resolve(null);
+  let p = sheetCache.get(id);
+  if (!p) {
+    p = (async () => {
+      try {
+        const [{ GLTFLoader }, info] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), fetch(`/games/apex/aircraft/${id}.json`).then((r) => (r.ok ? r.json() : null))]);
+        if (!info) return null;
+        const gl = await new GLTFLoader().loadAsync(`/games/apex/aircraft/${id}.glb`);
+        gl.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; const mm = m.material as THREE.MeshStandardMaterial; mm.roughness = 0.42; mm.metalness = 0.1; } });
+        return { scene: gl.scene, info: info as SheetInfo };
+      } catch (err) { console.warn('aircraft model', id, 'failed', err); return null; }
+    })();
+    sheetCache.set(id, p);
+  }
+  return p;
+}
+function useSheetModel(id: string, holder: THREE.Object3D, keep: THREE.Object3D[], place?: (info: SheetInfo, model: THREE.Object3D) => void): void {
+  void loadSheetModel(id).then((r) => {
+    if (!r) return;
+    const model = r.scene.clone(true); model.name = 'sheet-model:' + id;
+    for (const c of [...holder.children]) if (!keep.includes(c)) c.visible = false;
+    holder.add(model); place?.(r.info, model);
+  });
+}
+
 /** control surfaces and the propeller, shared by the planes */
 function planeRig(g: THREE.Group, prop: { group: THREE.Group; disc: THREE.Mesh }, ail: THREE.Group[], elev: THREE.Group, rud: THREE.Group, rpmIdle = 8, rpmMax = 160): AircraftRig {
   let spin = 0;
@@ -303,6 +335,7 @@ function makeSkylark(): AircraftRig {
   rod(g, V(0, A.bot(2.4) + 0.05, 2.4), V(0, 0.32, 2.5), 0.04, mat(0xb0b4ba, 0.3, 0.8)); wheel(g, 0, 0.26, 2.52, 0.26, 0.12); spat(g, 0, 0.26, 2.52, 0.27, 0.64, CREAM, RED);
   add(g, new THREE.CylinderGeometry(0.035, 0.035, 0.3, 8), mat(0x9a9da2, 0.3, 0.8), -0.22, A.bot(2.05) + 0.02, 2.05, Math.PI / 2 - 0.4, 0, 0);
   for (const sd of [1, -1] as const) decal(g, 'KS-172', 1.1, 0.22, sd * (A.hw(-2.35) + 0.01), (A.top(-2.35) + A.bot(-2.35)) / 2, -2.35, sd, '#1a2e40');
+  useSheetModel('skylark', g, [prop.group], (i) => { if (i.prop) prop.group.position.set(i.prop.axisX, i.prop.axisY, i.prop.z + 0.12); });
   return planeRig(g, prop, A.ail, A.elev, A.rud);
 }
 
@@ -347,6 +380,7 @@ function makePelican(): AircraftRig {
     const zt = sd > 0 ? -3.55 : -3.6; decal(g, 'SKYDIVING\nDROP ZONE', 1.9, 0.62, sd * (A.hw(zt) + 0.01), (A.top(zt) + A.bot(zt)) / 2, zt, sd, '#1c2a4a');
     decal(g, 'PZ-N22A', 1.1, 0.2, sd * (A.hw(-5.05) + 0.01), (A.top(-5.05) + A.bot(-5.05)) / 2 + 0.05, -5.05, sd, '#1c2a4a');
   }
+  useSheetModel('pelican', g, [prop.group], (i) => { if (i.prop) prop.group.position.set(i.prop.axisX, i.prop.axisY, i.prop.z + 0.2); });
   return planeRig(g, prop, A.ail, A.elev, A.rud, 6, 120);
 }
 
@@ -400,6 +434,10 @@ function makeSwift(): AircraftRig {
   const py = 0.3, tyreY = tb - 0.47 - 0.09, dz = mz - tz;
   const sitPitch = Math.max(0, Math.atan2(tyreY - 0.0 - 0.0 - (py - 0.3) * 0, dz) - 0.0);
   body.position.set(0, py, mz); body.children.forEach((c) => { c.position.y -= py; c.position.z -= mz; });
+  // the sheet draws it sitting on its tailwheel, so the model already has its ground pose: on the ground it stays as drawn, and in the air it
+  // pitches nose-down about the main axle (the body's origin) by the sitting angle, to fly level
+  let sheet = false;
+  useSheetModel('swift', body, [prop.group], (i, m) => { m.position.set(0, -py, -mz); sheet = true; if (i.prop) prop.group.position.set(i.prop.axisX, i.prop.axisY - py, i.prop.z + 0.1 - mz); });
   let spin = 0, sitK = 1;
   return {
     group: g,
@@ -408,7 +446,7 @@ function makeSwift(): AircraftRig {
       (prop.disc.material as THREE.MeshBasicMaterial).opacity = Math.min(0.32, throttle * 0.45);
       if (c) { A.ail[0].rotation.x = c.roll * 0.32; A.ail[1].rotation.x = -c.roll * 0.32; A.elev.rotation.x = -c.pitch * 0.4; A.rud.rotation.y = c.yaw * 0.4; }
       sitK = lerp(sitK, onGround === false ? 0 : 1, dt * 1.6);
-      body.rotation.x = -sitPitch * sitK;
+      body.rotation.x = sheet ? 0.1 * (1 - sitK) : -sitPitch * sitK;
     },
   };
 }
@@ -459,6 +497,7 @@ export function makeHeliRig(): AircraftRig {
   const mdisc = add(main, new THREE.CircleGeometry(5.35, 40), new THREE.MeshBasicMaterial({ color: 0x1a1a1a, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }), 0, 0.03, 0, -Math.PI / 2, 0, 0);
   mdisc.castShadow = false;
   g.userData.rotor = main;
+  useSheetModel('heron', g, [main], (i) => { if (i.rotor) main.position.y = i.rotor.y + 0.06; });   // the model's own tail rotor stays (static)
   let spin = 0, rpm = 0;
   return {
     group: g,
