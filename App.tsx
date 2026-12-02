@@ -581,6 +581,7 @@ const Fabula = retryLazy(() => import('./components/Fabula/Fabula'));
 const ArtistBoards = retryLazy(() => import('./components/ArtistBoards'));
 const EventProductionStudio = retryLazy(() => import('./components/EventProductionStudio'));
 const FloorPlanBuilder = retryLazy(() => import('./components/floorPlan/FloorPlanBuilder'));
+const EventWorkspaceView = retryLazy(() => import('./components/eventWorkspace/EventWorkspaceView'));
 const TicketDesigner = retryLazy(() => import('./components/TicketDesigner'));
 const LiveEventsGallery = retryLazy(() => import('./components/LiveEventsGallery'));
 const EventsHome = retryLazy(() => import('./components/events/EventsHome'));
@@ -1210,6 +1211,18 @@ const App: React.FC = () => {
     };
     window.addEventListener('plajah:openFloorPlan', h as EventListener);
     return () => window.removeEventListener('plajah:openFloorPlan', h as EventListener);
+  }, [setView]);
+
+  // Event Workspace from anywhere: window.dispatchEvent(new CustomEvent('plajah:openEventWorkspace', { detail: { id?, seed?, back? } }))
+  const [workspaceCtx, setWorkspaceCtx] = useState<{ id?: string; seed?: any; back?: AppView } | null>(null);
+  useEffect(() => {
+    const h = (event: Event) => {
+      const d = (event as CustomEvent)?.detail || {};
+      setWorkspaceCtx({ id: d.id, seed: d.seed, back: d.back });
+      setView('EVENT_WORKSPACE');
+    };
+    window.addEventListener('plajah:openEventWorkspace', h as EventListener);
+    return () => window.removeEventListener('plajah:openEventWorkspace', h as EventListener);
   }, [setView]);
 
   // Create an event from anywhere: profile, org, business, school, teacher (components/events/CreateEventButton.tsx)
@@ -8691,6 +8704,13 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                   <h1 className="mb-1 font-serif text-3xl font-black">Publication Studio</h1>
                   <p className="mb-6 text-sm text-white/50">{publicationTier === 'student' ? 'Run your class newspaper or magazine — adviser-approved issues, printed and on Lorea.' : 'Run a periodical: masthead, issues, layout in Tela, print-ready files and Lorea distribution.'}</p>
                   <PublicationStudio tier={publicationTier} user={user} isTeacher={(userProfile as any)?.accountType === 'TEACHER' || !!(userProfile as any)?.isTeacher || roleLens === 'teacher'} />
+                </div>
+              </Suspense>
+            )}
+            {view === 'EVENT_WORKSPACE' && (
+              <Suspense fallback={<div className="flex items-center justify-center h-full"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
+                <div className="h-full min-h-[calc(100vh-64px)]">
+                  <EventWorkspaceView key={workspaceCtx?.id || 'list'} openId={workspaceCtx?.id} seed={workspaceCtx?.seed} onBack={() => goBack(workspaceCtx?.back || 'EVENTS')} />
                 </div>
               </Suspense>
             )}

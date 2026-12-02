@@ -45,9 +45,14 @@ export interface FloorPlanBuilderProps {
   /** Opens a specific panel first (e.g. 'CAPTURE' from "build from photos"). */
   startLeft?: LeftTab;
   startRight?: RightTab;
+  /**
+   * Workspace mode: the plan belongs to an Event Workspace and autosaves there (Firestore, revision-guarded) instead
+   * of only this browser. `revision` is the saved revision the plan was loaded at (0 for a new plan).
+   */
+  workspace?: { id: string; revision: number; onSaved?: (plan: FloorPlan, revision: number) => void };
 }
 
-export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, initialPlan, startLeft = 'EVENT', startRight = 'CHECK' }: FloorPlanBuilderProps) {
+export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, initialPlan, startLeft = 'EVENT', startRight = 'CHECK', workspace }: FloorPlanBuilderProps) {
   // Every plan that enters — saved, passed in, or freshly generated — goes through the same integrity guard.
   const [plan, setPlan] = useState<FloorPlan>(() => normalizePlan(initialPlan || (initialBrief ? null : listPlans()[0]) || starterPlan(templateKey, initialBrief)).plan);
   const [integrity, setIntegrity] = useState<{ repairs: string[]; errors: string[] }>({ repairs: [], errors: [] });
@@ -80,6 +85,24 @@ export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, in
 
   // Autosave (debounced) so the planner can close the tab on site and pick up later, even offline.
   useEffect(() => { const t = setTimeout(() => savePlan(plan), 400); return () => clearTimeout(t); }, [plan]);
+  // Workspace mode: save to the event in the cloud (every device, every planner), refusing to overwrite newer saves.
+  const wsRev = useRef(workspace?.revision ?? 0);
+  const [cloud, setCloud] = useState<'saved' | 'saving' | 'stale' | 'error' | null>(workspace ? 'saved' : null);
+  const firstSave = useRef(true);
+  useEffect(() => {
+    if (!workspace) return;
+    if (firstSave.current && workspace.revision > 0) { firstSave.current = false; return; }
+    firstSave.current = false;
+    setCloud('saving');
+    const t = setTimeout(async () => {
+      try {
+        const { saveWorkspacePlan, StaleWriteError } = await import('../../services/eventWorkspace/store');
+        try { wsRev.current = await saveWorkspacePlan(workspace.id, plan, wsRev.current); setCloud('saved'); workspace.onSaved?.(plan, wsRev.current); }
+        catch (e) { setCloud(e instanceof StaleWriteError ? 'stale' : 'error'); }
+      } catch { setCloud('error'); }
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [plan, workspace?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(''), 2600); return () => clearTimeout(t); } }, [toast]);
 
   const onChange = useCallback((p: FloorPlan, _label?: string) => {
@@ -215,6 +238,9 @@ export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, in
               <button type="button" title="Delete" aria-label="Delete" onClick={() => { onChange({ ...plan, items: plan.items.filter(i => i.id !== one.id) }, 'Delete'); setSelected([]); }} className="p-1 text-white/60 hover:text-red-300"><Trash2 size={13} /></button>
             </div>
           )}
+          {cloud && cloud !== 'saved' && <div role="status" className={`absolute left-3 top-3 rounded-full px-3 py-1 text-[11px] font-bold ${cloud === 'saving' ? 'bg-white/10 text-white/70' : 'bg-amber-400 text-black'}`}>
+            {cloud === 'saving' ? 'Saving to the event…' : cloud === 'stale' ? <>Another planner saved this plan. <button type="button" className="underline" onClick={async () => { const { loadWorkspacePlan } = await import('../../services/eventWorkspace/store'); const r = workspace && await loadWorkspacePlan(workspace.id, plan.id); if (r) { wsRev.current = r.revision; firstSave.current = true; setPlan(r.plan); setCloud('saved'); } }}>Load their version</button></> : 'Not saved to the event — check your connection (kept on this device).'}
+          </div>}
           {toast && <div role="status" className="absolute bottom-3 right-3 max-w-xs rounded-xl bg-white px-3 py-2 text-[11px] font-semibold text-black shadow-2xl">{toast}</div>}
         </main>
 

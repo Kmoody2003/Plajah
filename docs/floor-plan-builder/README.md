@@ -160,3 +160,26 @@ Rentman (`POST /projectrequests`, an RFQ inbox), Current RMS (opportunities), Bo
 InflatableOffice (leads), Tripleseat (public-key lead form, venues & caterers), Flex (beta). Partner-only:
 Point of Rental, Goodshuffle, TapGoods, Cvent Supplier Network, Thumbtack. Discovery alternatives: Yelp Fusion
 (paid). Field names for these were gathered from search results and must be confirmed against each vendor's docs.
+
+## Event Workspace (one place per event)
+
+`components/eventWorkspace/EventWorkspaceView.tsx`, `services/eventWorkspace/*` — open from Events → "Plan the
+whole event" (or "Plan it" on the next invitation), Event Production → Floor Plan → "Open the event workspace", or
+`window.dispatchEvent(new CustomEvent('plajah:openEventWorkspace', { detail: { id?, seed? } }))`.
+
+- **One record, links not copies**: `eventWorkspaces/{id}` links the invitation, ticketed event, Event Production
+  project, Elevate booking, review thread and (next) Tela Sign contracts. Date, venue and headcount resolve from the
+  links (tickets › invitation › production › workspace).
+- **Floor plans saved in the event** (`eventWorkspaces/{id}/plans`), on every device; saves are revision-guarded, so a
+  second planner gets "load their version" instead of a silent overwrite.
+- **Scale-aware timeline**: personal events get the friendly checklist; professional events get planner milestones
+  (venue contract, vendor quotes, contracts, insurance, approvals, final count, seating, run of show) plus the event
+  type's musts. Tasks marked "auto" tick themselves from the systems (invite live, tickets on sale, plan created /
+  approved / passing checks, quotes sent, seating done, contracts signed).
+- **Budget with actuals**: estimate → contract → paid → next due per line; the floor plan's materials estimate is a
+  live line; over-budget and next payment surface on the overview.
+- **Readiness score + "what's missing"**, countdown, this-week / overdue, run of show anchored to the start time.
+- **Team & roles**: owner, planners (edit), client (view + budget), venue / vendor / crew (view). Firestore rules:
+  members read, owner + planners write one revision at a time, the owner can't be changed or removed.
+
+Next: contracts and deposits through Tela Sign (envelopes from the workspace; signed amounts flow into the budget).

@@ -3,6 +3,9 @@
   "compilerOptions": { "noEmit": true, "strict": true, "noUnusedLocals": true },
   "include": [
     "services/floorPlan/**/*.ts",
+    "services/eventWorkspace/**/*.ts",
+    "components/eventWorkspace/**/*.tsx",
+    "tests/eventWorkspace.test.ts",
     "components/floorPlan/**/*.tsx",
     "routes/floorPlan.ts",
     "tests/floorPlan.test.ts",

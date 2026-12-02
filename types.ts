@@ -4294,6 +4294,8 @@ export type AppView = 'LANDING' | 'DASHBOARD' | 'CREATOR' | 'PLAYER' | 'PREVIEW'
   | 'ISSUE_READER'
   // Floor Plan Builder — to-scale event floor plans, checks, materials/budget, review (components/floorPlan)
   | 'FLOOR_PLAN_BUILDER'
+  // Event Workspace — one place per event (components/eventWorkspace)
+  | 'EVENT_WORKSPACE'
   // Practice portfolio — virtual cash, real prices, reasoned journal
   | 'PAPER_TRADING'
   | 'PAPER_TRADING_CLASS'

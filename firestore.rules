@@ -2360,6 +2360,38 @@ service cloud.firestore {
           !(a.get('workspaceType', '') in ['ORGANIZATION', 'PRODUCTION', 'CLASSROOM_MEETING']) &&
           a.get('nibblesConsent', {}).keys().hasAll(a.participants)));
     }
+    // Event Workspace (services/eventWorkspace/store.ts): one record per event linking evites, tickets, production,
+    // floor plans, vendors, contracts, budget and timeline. Members read; owner + planners (editorUids) write, one
+    // revision at a time; the owner can never be changed or removed. Body is a JSON string (≤ 900 KB).
+    match /eventWorkspaces/{wsId} {
+      function wsValid(d) {
+        return d.keys().hasOnly(['ownerUid', 'memberUids', 'editorUids', 'title', 'startsAt', 'status', 'updatedAt', 'revision', 'json']) &&
+          d.ownerUid is string && d.memberUids is list && d.memberUids.size() <= 50 && d.ownerUid in d.memberUids &&
+          d.editorUids is list && d.editorUids.size() <= 50 && d.ownerUid in d.editorUids &&
+          d.title is string && d.title.size() <= 200 && d.revision is int && d.json is string && d.json.size() <= 900000;
+      }
+      allow read: if isAuthenticated() && request.auth.uid in resource.data.memberUids;
+      allow create: if isAuthenticated() && wsValid(request.resource.data) &&
+        request.resource.data.ownerUid == request.auth.uid && request.resource.data.revision == 1;
+      allow update: if isAuthenticated() && request.auth.uid in resource.data.editorUids && wsValid(request.resource.data) &&
+        request.resource.data.ownerUid == resource.data.ownerUid &&
+        request.resource.data.revision == resource.data.revision + 1 &&
+        // Only the owner changes who the editors are.
+        (request.auth.uid == resource.data.ownerUid || request.resource.data.editorUids == resource.data.editorUids);
+      allow delete: if isAuthenticated() && request.auth.uid == resource.data.ownerUid;
+
+      match /plans/{planId} {
+        function wsDoc() { return get(/databases/$(database)/documents/eventWorkspaces/$(wsId)).data; }
+        allow read: if isAuthenticated() && request.auth.uid in wsDoc().memberUids;
+        allow create, update: if isAuthenticated() && request.auth.uid in wsDoc().editorUids &&
+          request.resource.data.keys().hasOnly(['planJson', 'fingerprint', 'revision', 'updatedAt', 'updatedBy', 'name']) &&
+          request.resource.data.planJson is string && request.resource.data.planJson.size() <= 900000 &&
+          request.resource.data.updatedBy == request.auth.uid &&
+          request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1);
+        allow delete: if isAuthenticated() && request.auth.uid in wsDoc().editorUids;
+      }
+    }
+
     match /chat_rooms/{roomId} {
       function meetingMember() {
         return isAuthenticated() && request.auth.uid in get(/databases/$(database)/documents/chat_rooms/$(roomId)).data.participants &&
