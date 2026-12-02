@@ -37,6 +37,8 @@ export interface DriveAxes {
   handbrake: boolean;
   lookX: number;
   lookY: number;
+  /** left stick Y, + pushed forward (live driving only): the flight stick's pitch, the helicopter's cyclic, a skydiver's track */
+  stickY: number;
   mapOrbitX: number;
   mapOrbitY: number;
   mapZoom: number;
@@ -73,7 +75,7 @@ function isElementVisible(el: HTMLElement): boolean {
 export class DriveInput {
   readonly axes: DriveAxes = {
     throttle: 0, brake: 0, steer: 0, handbrake: false,
-    lookX: 0, lookY: 0, mapOrbitX: 0, mapOrbitY: 0, mapZoom: 0,
+    lookX: 0, lookY: 0, stickY: 0, mapOrbitX: 0, mapOrbitY: 0, mapZoom: 0,
     recenterCam: false, active: false, connected: false, padName: '',
   };
   private prev: boolean[] = [];
@@ -336,7 +338,7 @@ export class DriveInput {
     const isSettings = this.settingsOpen();
     const live = (isDriving || isReplay) && !isSettings;
 
-    let t = 0, b = 0, s = 0, hand = false, lx = 0, ly = 0;
+    let t = 0, b = 0, s = 0, hand = false, lx = 0, ly = 0, sy = 0;
     let mapOrbitX = 0, mapOrbitY = 0, mapZoom = 0, recenterCam = false, active = false;
 
     const pad = this.pickActiveGamepad();
@@ -446,6 +448,7 @@ export class DriveInput {
         // ── LIVE DRIVING & COP PURSUIT MODE ──
         this.clearFocus();
         s = -lsX;
+        sy = -lsY;
         hand = down(0);
 
         // Discrete & hold driving actions
@@ -500,6 +503,7 @@ export class DriveInput {
     ax.handbrake = hand;
     ax.lookX = lx;
     ax.lookY = ly;
+    ax.stickY = sy;
     ax.mapOrbitX = mapOrbitX;
     ax.mapOrbitY = mapOrbitY;
     ax.mapZoom = mapZoom;

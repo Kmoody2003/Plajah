@@ -7,11 +7,21 @@ import { makeHeliRig, makePlaneRig, makeSkydiverRig, type AircraftRig } from './
 // The airfield in play: its aircraft parked on the apron; the player walks up and boards one (F), flies it, and climbs out once it is stopped on the
 // ground (F). From the Skylark above 400 m the player can jump (J): the co-pilot takes the plane home and lands it while the player skydives, opens the
 // canopy (Space) and lands on foot. A crash puts the player back on the apron on foot and the aircraft back on its stand.
+//
+// The controls follow the car's: W / RT is the throttle (it moves the throttle lever; the first push starts the engine), S / LT pulls it back and, at idle
+// on the ground, brakes; A / D / the left stick steers (the nose wheel on the ground, a banked turn in the air); Space / A is the wheel brake. The flight
+// stick is the arrow keys or the left stick's up and down (back pulls the nose up); Q / E is the rudder. The helicopter: W / S / RT / LT climb and descend
+// (let go and it hovers), A / D / the left stick the pedals, the arrows or the left stick's up and down the cyclic.
 
-export interface AirKeys { up: boolean; down: boolean; left: boolean; right: boolean; q: boolean; e: boolean; arrowUp: boolean; arrowDown: boolean; arrowLeft: boolean; arrowRight: boolean; shift: boolean; ctrl: boolean; space: boolean; pad: { steer: number; throttle: number; brake: number; lookY: number } }
+export interface AirKeys { up: boolean; down: boolean; left: boolean; right: boolean; q: boolean; e: boolean; arrowUp: boolean; arrowDown: boolean; arrowLeft: boolean; arrowRight: boolean; space: boolean; pad: { steer: number; throttle: number; brake: number; stickY: number; hand: boolean } }
+/** what the flight HUD shows */
+export interface AirTelemetry {
+  kind: 'plane' | 'heli' | 'diver'; name: string; engine: 'off' | 'starting' | 'on'; throttle: number; airspeedKt: number; agl: number; heading: number; vsi: number;
+  onGround: boolean; stalled: boolean; brake: boolean; rotateKt: number; canJump: boolean; canExit: boolean; canopy: boolean; message: string;
+}
 export interface AirWorld { ground: (x: number, z: number) => number; water: (x: number, z: number) => boolean }
 
-interface Craft { spot: ParkSpot; rig: AircraftRig; plane?: Plane; heli?: Heli; state: 'parked' | 'player' | 'copilot'; copilot?: CoPilot; throttle: number }
+interface Craft { spot: ParkSpot; rig: AircraftRig; plane?: Plane; heli?: Heli; state: 'parked' | 'player' | 'copilot'; copilot?: CoPilot; throttle: number; engine: 'off' | 'starting' | 'on'; engineT: number }
 
 export class Air {
   design: AirfieldDesign | null = null;
@@ -36,7 +46,7 @@ export class Air {
     this.group.add(b.group);
     for (const s of this.design.spots) {
       const rig = s.kind === 'heron' ? makeHeliRig() : makePlaneRig(s.kind);
-      const c: Craft = { spot: s, rig, state: 'parked', throttle: 0 };
+      const c: Craft = { spot: s, rig, state: 'parked', throttle: 0, engine: 'off', engineT: 0 };
       if (s.kind === 'heron') c.heli = new Heli(HELIS.heron); else c.plane = new Plane(PLANES[s.kind]);
       this.group.add(rig.group);
       this.crafts.push(c);
@@ -48,12 +58,12 @@ export class Air {
   private park(c: Craft, ground: (x: number, z: number) => number): void {
     const s = c.spot, y = ground(s.x, s.z);
     c.plane?.place(s.x, y, s.z, s.heading); c.heli?.place(s.x, y, s.z, s.heading);
-    c.state = 'parked'; c.copilot = undefined; c.throttle = 0;
+    c.state = 'parked'; c.copilot = undefined; c.throttle = 0; c.engine = 'off'; c.engineT = 0;
     this.pose(c, 0);
   }
   private pose(c: Craft, dt: number, ctl?: FlightControls): void {
     const g = c.rig.group;
-    if (c.plane) { g.position.copy(c.plane.pos).addScaledVector(c.plane.up, -c.plane.type.gear); g.quaternion.copy(c.plane.quat); c.rig.update(dt, c.plane.throttle, ctl, c.plane.onGround); }
+    if (c.plane) { g.position.copy(c.plane.pos).addScaledVector(c.plane.up, -c.plane.type.gear); g.quaternion.copy(c.plane.quat); c.rig.update(dt, c.state === 'copilot' ? c.plane.throttle : c.engine === 'off' ? 0 : Math.max(c.engine === 'starting' ? 0.06 : 0.12, c.plane.throttle), ctl, c.plane.onGround); }
     else if (c.heli) { g.position.copy(c.heli.pos); g.quaternion.copy(c.heli.quat); c.rig.update(dt, c.state === 'parked' ? 0 : Math.max(0.05, c.heli.collective)); }
   }
 
@@ -63,7 +73,16 @@ export class Air {
     for (const c of this.crafts) { if (c.state !== 'parked') continue; const q = c.plane?.pos ?? c.heli!.pos, d = Math.hypot(q.x - p.x, q.z - p.z); if (d < bd) { bd = d; best = c; } }
     return best;
   }
-  board(c: Craft): void { this.flying = c; c.state = 'player'; c.throttle = 0; this.message = ''; }
+  /** the closest parked aircraft and how far it is, for the on-foot prompt at the airfield */
+  nearest(p: THREE.Vector3): { name: string; dist: number; bearing: number } | null {
+    let best: Craft | null = null, bd = Infinity;
+    for (const c of this.crafts) { if (c.state !== 'parked') continue; const q = c.plane?.pos ?? c.heli!.pos, d = Math.hypot(q.x - p.x, q.z - p.z); if (d < bd) { bd = d; best = c; } }
+    if (!best) return null;
+    const q = best.plane?.pos ?? best.heli!.pos;
+    return { name: Air.craftName(best), dist: bd, bearing: Math.atan2(q.x - p.x, q.z - p.z) };
+  }
+  static craftName(c: Craft): string { return c.plane ? c.plane.type.name : c.heli!.type.name; }
+  board(c: Craft): void { this.flying = c; c.state = 'player'; c.throttle = 0; c.engine = 'off'; c.engineT = 0; this.message = ''; }
   /** stopped on the ground: climb out. Returns where the player stands, or null if not possible now */
   exit(ground: (x: number, z: number) => number): THREE.Vector3 | null {
     const c = this.flying; if (!c) return null;
@@ -104,22 +123,45 @@ export class Air {
     }
     const c = this.flying;
     if (c) {
-      const pad = k.pad;
+      const pad = k.pad, clamp = (v: number): number => Math.max(-1, Math.min(1, v));
+      const lever = (k.up ? 1 : 0) - (k.down ? 1 : 0) + pad.throttle - pad.brake;        // W / RT push the throttle up, S / LT pull it back (as the car's pedals)
+      const steer = clamp((k.left ? 1 : 0) - (k.right ? 1 : 0) + (Math.abs(pad.steer) > 0.05 ? pad.steer : 0));   // A / D / left stick, + to the left
+      const stick = ((k.arrowDown ? 1 : 0) - (k.arrowUp ? 1 : 0)) * 0.5 - (Math.abs(pad.stickY) > 0.05 ? pad.stickY : 0);   // back (down arrow, stick pulled) = nose up; a key is half the stick (full back is the stall)
+      // the engine: the first push on the throttle starts it (a couple of seconds to catch); until then there is no power
+      if (c.engine === 'off' && lever > 0.2) { c.engine = 'starting'; c.engineT = 0; }
+      if (c.engine === 'starting') { c.engineT += dt; if (c.engineT > (c.heli ? 1.2 : 1.8)) c.engine = 'on'; }
       if (c.plane) {
-        c.throttle = Math.max(0, Math.min(1, c.throttle + ((k.shift ? 1 : 0) - (k.ctrl ? 1 : 0) + pad.throttle - pad.brake) * dt * 0.6));
+        if (c.engine === 'on') c.throttle = Math.max(0, Math.min(1, c.throttle + lever * dt * 0.6));
+        const ground = c.plane.onGround;
+        const brake = k.space || pad.hand || (ground && c.throttle < 0.02 && (k.down || pad.brake > 0.3));   // Space / A, or S / LT at idle on the ground
+        // in the air A / D / the stick bank the wings like a steering wheel: hold for a 35 degree turn, let go and the wings come level. The left / right
+        // arrows are the raw aileron (a held roll, for aerobatics)
+        const rawRoll = (k.arrowLeft ? 1 : 0) - (k.arrowRight ? 1 : 0);
+        const bank = -Math.asin(Math.max(-1, Math.min(1, c.plane.left.y)));               // + banked to the left
+        const level = c.plane.up.y < 0 ? Math.sign(bank || 1) * 1.5 : bank;               // upside down: keep rolling the short way upright
+        const roll = ground ? 0 : rawRoll !== 0 ? rawRoll : clamp((steer * 0.62 - level) * 2.2);
         const ctl: FlightControls = {
-          pitch: (k.down || k.arrowDown ? 1 : 0) - (k.up || k.arrowUp ? 1 : 0) - pad.lookY,          // S / down pulls the nose up, W / up pushes it down (a stick)
-          roll: (k.left || k.arrowLeft ? 1 : 0) - (k.right || k.arrowRight ? 1 : 0) + (Math.abs(pad.steer) > 0.05 ? pad.steer : 0),
-          yaw: (k.q ? 1 : 0) - (k.e ? 1 : 0), throttle: c.throttle, brake: k.space,
+          pitch: clamp(stick + (ground || rawRoll !== 0 ? 0 : Math.abs(Math.sin(bank)) * 0.35)),   // a little back pressure holds the height in a banked turn
+          roll,
+          yaw: clamp((k.q ? 1 : 0) - (k.e ? 1 : 0) + steer * (ground ? 1 : 0.3)),                         // on the ground they steer the nose wheel; aloft a touch of rudder keeps the turn clean
+          throttle: c.engine === 'on' ? c.throttle : 0, brake,
         };
         c.plane.step(dt, ctl, gw); this.last = ctl;
         this.pose(c, dt, ctl);
         if (c.plane.crashed) ended = 'crash';
       } else if (c.heli) {
-        c.throttle = Math.max(0, Math.min(1, c.throttle + ((k.up ? 1 : 0) - (k.down ? 1 : 0) + pad.throttle - pad.brake) * dt * 0.45));
+        // the collective holds the height for the player: W / RT climb (up to 7 m/s), S / LT descend (up to 5 m/s), let go and it hovers. On the ground
+        // with nothing pressed it sits at idle; the rotor needs its spool-up before it lifts
+        const h = c.heli, climb = Math.max(-1, Math.min(1, lever));
+        if (c.engine !== 'on' || (h.onGround && climb <= 0.05)) c.throttle = Math.max(0, c.throttle - dt * 0.8);
+        else {
+          const want = climb > 0 ? climb * 7 : climb * 5;
+          const hover = 0.5 / Math.max(0.25, h.rotor);                                    // half collective carries the weight with the rotor at speed
+          c.throttle = Math.max(0, Math.min(1, hover + (want - h.vel.y) * 0.06));
+        }
         const ctl: FlightControls = {
-          pitch: (k.arrowUp ? 1 : 0) - (k.arrowDown ? 1 : 0) - pad.lookY, roll: (k.arrowLeft ? 1 : 0) - (k.arrowRight ? 1 : 0),
-          yaw: (k.left ? 1 : 0) - (k.right ? 1 : 0) + (Math.abs(pad.steer) > 0.05 ? pad.steer : 0), throttle: c.throttle, brake: false,
+          pitch: (k.arrowUp ? 1 : 0) - (k.arrowDown ? 1 : 0) + (Math.abs(pad.stickY) > 0.05 ? pad.stickY : 0), roll: (k.arrowLeft ? 1 : 0) - (k.arrowRight ? 1 : 0),
+          yaw: steer, throttle: c.throttle, brake: false,
         };
         c.heli.step(dt, ctl, gw); this.last = ctl;
         this.pose(c, dt, ctl);
@@ -128,7 +170,7 @@ export class Air {
       if (ended === 'crash') { this.park(c, w.ground); this.flying = null; }
     }
     if (this.diving) {
-      const ctl: FlightControls = { pitch: (k.up ? 1 : 0) - (k.down ? 1 : 0), roll: 0, yaw: (k.left ? 1 : 0) - (k.right ? 1 : 0), throttle: 0, brake: false };
+      const ctl: FlightControls = { pitch: (k.up ? 1 : 0) - (k.down ? 1 : 0) + k.pad.throttle - k.pad.brake + k.pad.stickY, roll: 0, yaw: (k.left ? 1 : 0) - (k.right ? 1 : 0) + k.pad.steer, throttle: 0, brake: false };
       this.diver.step(dt, ctl, gw);
       if (this.diver.canopy) this.canopyOpen = Math.min(1, this.canopyOpen + dt / 2.2);
       const g = this.diverRig.group; g.position.copy(this.diver.pos); g.rotation.set(0, this.diver.yaw, 0); this.diverRig.update(this.canopyOpen);
@@ -151,18 +193,26 @@ export class Air {
     const gy = ground(cam.x, cam.z) + 1.5; if (cam.y < gy) cam.y = gy;
     return new THREE.Vector3(f.pos.x + Math.sin(f.yaw) * 20, f.pos.y + 1, f.pos.z + Math.cos(f.yaw) * 20);
   }
-  /** the flight HUD line */
-  hud(ground: (x: number, z: number) => number): string {
+  /** what the flight HUD panel shows: the aircraft (or the skydiver), its engine, speed, height and what the player can do right now */
+  telemetry(ground: (x: number, z: number) => number): AirTelemetry | null {
     if (this.diving) {
       const d = this.diver, agl = d.pos.y - ground(d.pos.x, d.pos.z);
-      return `SKYDIVING · ${Math.round(agl)} m · ${Math.round(-d.vel.y * 3.6)} km/h down · ${d.canopy ? 'CANOPY OPEN · A/D steer · S flare' : 'SPACE open canopy · A/D turn · W track'}${!d.canopy && agl < 250 ? ' · PULL NOW' : ''}`;
+      return { kind: 'diver', name: 'Skydiving', engine: 'off', throttle: 0, airspeedKt: Math.hypot(d.vel.x, d.vel.z) * 1.944, agl, heading: d.yaw, vsi: d.vel.y, onGround: false, stalled: false, brake: false, rotateKt: 0, canJump: false, canExit: false, canopy: d.canopy, message: !d.canopy && agl < 250 ? 'PULL NOW' : '' };
     }
-    const c = this.flying; if (!c) return '';
-    const sim = c.plane ?? c.heli!, agl = sim.pos.y - ground(sim.pos.x, sim.pos.z), hdg = ((Math.round(sim.heading * 180 / Math.PI) % 360) + 360) % 360;
-    const name = c.plane ? c.plane.type.name : c.heli!.type.name;
-    const ctl = c.plane ? `Shift/Ctrl throttle ${Math.round(c.throttle * 100)}% · W/S pitch · A/D roll · Q/E rudder · Space brakes${c.plane.type.skydive ? ' · J jump' : ''}` : `W/S collective ${Math.round(c.throttle * 100)}% · arrows cyclic · A/D pedals`;
-    const warn = c.plane?.stalled && !c.plane.onGround ? ' · STALL' : '';
-    return `${name.toUpperCase()} · ${Math.round(sim.airspeed * 1.944)} kt · ${Math.round(agl)} m · HDG ${String(hdg).padStart(3, '0')}${warn} · ${ctl} · F get out when stopped${this.message ? ' · ' + this.message : ''}`;
+    const c = this.flying; if (!c) return null;
+    const sim = c.plane ?? c.heli!, agl = sim.pos.y - ground(sim.pos.x, sim.pos.z);
+    return {
+      kind: c.plane ? 'plane' : 'heli', name: Air.craftName(c), engine: c.engine, throttle: c.throttle, airspeedKt: sim.airspeed * 1.944, agl: Math.max(0, agl - (c.plane ? c.plane.type.gear : 0)), heading: sim.heading, vsi: sim.vel.y,
+      onGround: sim.onGround, stalled: !!c.plane?.stalled && !c.plane.onGround, brake: this.last.brake, rotateKt: c.plane ? Math.round(c.plane.type.rotateSpeed * 1.944) : 0, canJump: !!c.plane?.type.skydive, canExit: sim.onGround && sim.vel.length() <= 2, canopy: false, message: this.message,
+    };
+  }
+  /** the one-line flight status (the bottom line); the controls themselves are on the flight HUD panel */
+  hud(ground: (x: number, z: number) => number): string {
+    const t = this.telemetry(ground); if (!t) return '';
+    if (t.kind === 'diver') return `SKYDIVING · ${Math.round(t.agl)} m · ${Math.round(-t.vsi * 3.6)} km/h down · ${t.canopy ? 'canopy open · A/D steer · S flare' : 'SPACE opens the canopy'}${t.message ? ' · ' + t.message : ''}`;
+    const start = t.engine === 'off' ? (t.kind === 'heli' ? 'HOLD W / RT TO START THE ROTOR AND LIFT' : 'HOLD W / RT TO START THE ENGINE') : t.engine === 'starting' ? 'ENGINE STARTING…' : '';
+    const hint = start || (t.kind === 'plane' && t.onGround ? (t.throttle < 0.5 && t.airspeedKt < 10 ? 'W / RT throttle up to roll' : t.airspeedKt < t.rotateKt + 15 ? `at ${t.rotateKt} kt pull back (↓ / stick back) to lift off` : '') : '');
+    return `${t.name.toUpperCase()} · ${Math.round(t.airspeedKt)} kt · ${Math.round(t.agl)} m${t.stalled ? ' · STALL: nose down, throttle up' : ''}${hint ? ' · ' + hint : ''}${t.canExit ? ' · F get out' : ''}${t.message ? ' · ' + t.message : ''}`;
   }
   /** the drive in: from the nearest road to the apron's outer edge (laid out before the network is graded) */
   accessRoad(): number[][] {

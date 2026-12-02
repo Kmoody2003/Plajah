@@ -132,6 +132,7 @@ import { Wild, type WildData } from './wild';
 import { Walker } from './wild/onFoot';
 import { updatePlayerDriver } from './avatar/playerAvatar';
 import { Air } from './air';
+import { FlightHud } from './air/flightHud';
 import type { AirfieldSpec } from './air/airfield';
 import { Satnav } from './gps/gps';
 import { SatnavUi, type Place } from './gps/gpsUi';
@@ -5639,6 +5640,8 @@ const driveHud = document.createElement('div');
 driveHud.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);padding:10px 22px;background:rgba(26,0,38,.72);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.14);border-radius:20px;font:700 15px JetBrains Mono,monospace;color:#fff;display:none;text-align:center;pointer-events:none';
 document.body.appendChild(driveHud);
 const racingHud = new RacingHud(driveHud);
+const flightHud = new FlightHud(driveHud);                                         // flying / skydiving: instruments and controls where the speedometer sits
+let flightPadLabels = false;                                                        // label the flight controls for the controller once it is used, the keyboard once a key is
 
 // ---------- photo mode: freeze the car, take the camera, open the doors, shoot (src/photo.ts) ----------
 let bokeh: BokehPass | null = null;
@@ -6289,6 +6292,7 @@ function teardownRun(): void {
   endVenueRun();
   fishing.stop(); interiors?.exit(); hoops?.stop(); mountainsInst?.stop(); if (hunt.active) { hunt.setAiming(false, camera, huntFovBase || camera.fov); hunt.stop(); } walker.mesh.scale.y = 1; walker.leave(); pendingWalk = false;
   air?.abort(groundH);
+  msg.style.display = 'none'; msg.textContent = ''; flightHud.update(null, false);
   satnavUi?.clear(); racingHud.setGpsRoute([], null);
 }
 
@@ -6670,7 +6674,7 @@ function toggleWalker(): void {
   }
   if (walker.active && air) {                                                           // an aircraft within reach: board it
     const c = air.near(walker.pos);
-    if (c) { walker.leave(); air.board(c); showBanner(c.plane ? c.plane.type.name.toUpperCase() : c.heli!.type.name.toUpperCase(), '', 1200); return; }
+    if (c) { walker.leave(); air.board(c); showBanner(Air.craftName(c).toUpperCase(), flightPadLabels ? 'HOLD RT TO START THE ENGINE' : 'HOLD W TO START THE ENGINE', 2600); return; }
   }
   if (walker.active && interiors?.active) { showBanner('GO OUTSIDE FIRST · E AT THE FRONT DOOR', 'bad', 1500); return; }
   if (walker.active && mountainsInst?.busy) { showBanner('FINISH UP ON THE MOUNTAIN FIRST', 'bad', 1500); return; }
@@ -6769,6 +6773,8 @@ function stepWalker(dt: number): void {
   if (insideBuilding(walker.pos.x, walker.pos.z, 0.3) && !insideBuilding(px, pz, 0.3)) { walker.pos.x = px; walker.pos.z = pz; }   // walls stop you walking in; stepping out of a footprint is always allowed
   const d = Math.round(walker.pos.distanceTo(driving.car.position));
   const who = lifeUi?.nearestName(walker.pos);
+  const craft = air?.nearest(walker.pos);
+  if (!who && craft && craft.dist < 160) { msg.textContent = craft.dist < 7 ? `${craft.name.toUpperCase()} · F (D-pad ←) get in` : `AIRFIELD · ${craft.name} ${Math.round(craft.dist)} m · walk to it, F (D-pad ←) to get in · W walk · Shift run`; return; }
   msg.textContent = who ? who : `ON FOOT · W walk · Shift run · Space jump · A/D turn · E look around · F ${d < 5 ? 'get in' : `back in (vehicle ${d} m)`}${walker.wade > 0.2 ? ' · wading' : ''}`;
 }
 function airReady(): void {
@@ -6776,14 +6782,14 @@ function airReady(): void {
   addMenuCard('AIRFIELD', air.spec.name, 'Prop planes · helicopter · skydiving · fly the whole map', '#7fd1ff', () => {
     const a = air?.apron(); if (!a) return;
     hideBrief(); freeSpawn = { p: [a.x, a.z], q: a.q }; nextVehicle = 'car'; startDrive('free'); pendingWalk = true;   // after startDrive: its teardown clears the flag
-    showBanner('WALK TO A PLANE OR THE HELICOPTER AND PRESS F', '', 3200);
+    showBanner('WALK TO A PLANE OR THE HELICOPTER', 'PRESS F (D-PAD ←) TO GET IN', 3200);
   });
 }
 const AIR_KEYS = (): Parameters<Air['step']>[1] => {
   const pad = driveInput.axes;
   return { up: keys.has('KeyW'), down: keys.has('KeyS'), left: keys.has('KeyA'), right: keys.has('KeyD'), q: keys.has('KeyQ'), e: keys.has('KeyE'), arrowUp: keys.has('ArrowUp'), arrowDown: keys.has('ArrowDown'),
-    arrowLeft: keys.has('ArrowLeft'), arrowRight: keys.has('ArrowRight'), shift: keys.has('ShiftLeft') || keys.has('ShiftRight'), ctrl: keys.has('ControlLeft') || keys.has('ControlRight'), space: keys.has('Space'),
-    pad: { steer: pad.steer, throttle: pad.throttle, brake: pad.brake, lookY: pad.lookY } };
+    arrowLeft: keys.has('ArrowLeft'), arrowRight: keys.has('ArrowRight'), space: keys.has('Space'),
+    pad: { steer: pad.steer, throttle: pad.throttle, brake: pad.brake, stickY: pad.stickY, hand: pad.handbrake } };
 };
 /** flying or skydiving: the aircraft and the skydiver; a crash or a landing puts the player back on foot */
 function stepAir(dt: number): void {
@@ -6798,6 +6804,8 @@ function stepAir(dt: number): void {
     walker.exit(air.diver.pos.x, air.diver.pos.y, air.diver.pos.z, air.diver.yaw, groundH); walker.pos.copy(air.diver.pos);
   }
   if (air.flying || air.diving) msg.textContent = air.hud(groundH);
+  { const ax = driveInput.axes; if (!driveInput.touchMode && ax.connected && ax.throttle + ax.brake + Math.abs(ax.steer) + Math.abs(ax.stickY) > 0.3) flightPadLabels = true; }   // a stick or a trigger really moved (a held button is not enough: a stuck D-pad kept the labels on the pad)
+  flightHud.update(air.telemetry(groundH), flightPadLabels);
 }
 // ---------- satnav (free roam) ----------
 // N opens the destination search; a click on the world map (M) sets a waypoint. The road graph covers every drivable road (country and town roads, the city
@@ -7593,6 +7601,7 @@ function stepDrive(dt: number): void {
   stepVenueRun(dt, ps, input.throttle, locked);                                  // the derby's cars, the pull's sled
   if (walker.active || pendingWalk) stepWalker(dt); else lifeUi?.step(dt, walker.pos, false);   // in a vehicle: no residents drawn                              // on foot: the vehicle waits where it was left
   if (air) stepAir(dt);                                                           // flying, skydiving, and the co-pilot bringing a plane home
+  { const life = (walker.active || !!air?.flying || !!air?.diving) && !!msg.textContent && driveHud.style.display !== 'none'; if ((msg.style.display === 'block') !== life) msg.style.display = life ? 'block' : 'none'; }   // the status line: on foot and in the air only
   stepSatnav(dt);                                                                 // turn-by-turn in free roam
   gameAudio.update(ps, SOV_SPEC, locked ? rawGas : input.throttle);          // buildings and barriers are handled below on the real footprints
   const wetNightNow = Math.min(1, wx.cur.wet * 0.85 + (NIGHT_K[todKey] ?? 0) * 1.15);
@@ -8097,6 +8106,8 @@ function stepDrive(dt: number): void {
   racingHud.update(dt, { speed: ps.forwardSpeed, rpm: ps.rpm, redline: SOV_SPEC.engine.redlineRpm, gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear, gears: SOV_SPEC.gearRatios.length, shift: ps.shiftTimer > 0, x: hudF ? hudF.pos.x : ps.pos.x, z: hudF ? hudF.pos.z : ps.pos.z, yaw: hudF ? hudF.yaw : ps.yaw, throttle: locked ? rawGas : input.throttle, brake: input.brake, rain: wx.cur.rain, wetness: roadWater.wetness, hydro, drift: ps.isDrifting, collision: s.hit > 0, assist: assistBrakeShown > 0.25, lapHtml: lapTxt, mode: VIEW_NAMES[s.camView], touch: driveInput.touchMode, opponents });
 }
 addEventListener('keydown', (e) => {
+  if (e.isTrusted) flightPadLabels = false;                                           // a real key: keyboard labels (the controller's presses arrive as synthetic keys)
+  if (e.code === 'KeyG' && driving && !pursuitMode && !replay.active && (walker.active || air?.flying || !isPlayerPoliceCar())) { e.preventDefault(); toggleWalker(); return; }   // D-pad left: in and out (F on the keyboard)
   if (e.code === 'KeyK' && driving && !replay.active) { e.preventDefault(); photo.toggle(); return; }
   if (e.code === 'KeyV' && driving && !replay.active && !walker.active) { e.preventDefault(); cycleVehicle(); return; }
   if (e.code === 'KeyF' && driving && !pursuitMode && !replay.active) { e.preventDefault(); toggleWalker(); return; }
@@ -8126,7 +8137,7 @@ addEventListener('keydown', (e) => {
     if (e.code === 'KeyJ') { e.preventDefault(); fishing.toggleBook(); return; }
   }
   if (e.code === 'KeyN' && driving && !replay.active && !satnavUi?.open) { e.preventDefault(); openSatnav(); return; }
-  if (e.code === 'KeyJ' && driving && air?.flying) { e.preventDefault(); if (air.jump(groundH)) showBanner('JUMP! SPACE OPENS THE CANOPY', 'gold', 2200); else if (air.message) showBanner(air.message.toUpperCase(), 'bad', 1400); return; }
+  if ((e.code === 'KeyJ' || e.code === 'KeyT') && driving && air?.flying) { e.preventDefault(); if (air.jump(groundH)) showBanner('JUMP! SPACE OPENS THE CANOPY', 'gold', 2200); else if (air.message) showBanner(air.message.toUpperCase(), 'bad', 1400); return; }
   if (e.code === 'Space' && driving && air?.diving) { e.preventDefault(); air.openCanopy(); }
   if (replay.active) {
     if (replay.key(e.code)) {
@@ -8618,7 +8629,7 @@ async function boot(): Promise<void> {
   setTimeOfDay(initTod);
   const todElInit = document.getElementById('tod') as HTMLSelectElement | null;
   if (todElInit) todElInit.value = initTod;
-  msg.remove();
+  msg.textContent = ''; msg.style.cssText = 'position:fixed;left:50%;top:auto;bottom:max(96px,calc(env(safe-area-inset-bottom) + 76px));transform:translateX(-50%);max-width:min(860px,calc(100vw - 720px));min-width:280px;padding:7px 16px;border-radius:12px;background:rgba(8,17,27,.72);border:1px solid rgba(112,220,230,.22);backdrop-filter:blur(8px);font:700 11px Outfit,system-ui,sans-serif;letter-spacing:.08em;color:#e8f2f6;text-align:center;z-index:13;pointer-events:none;display:none';   // from here on: the status line for walking, the mini games and flying
   setBootProgress(78, 'POPULATING DOWNTOWN SKYLINE & MENU');
   // Configure the heading-up minimap with live regional terrain/water imagery & named landmarks
   {

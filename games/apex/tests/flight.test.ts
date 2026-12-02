@@ -77,3 +77,73 @@ test('the co-pilot flies the plane round, lands on the runway and taxis to its s
   assert.ok(Math.hypot(p.x - stand.x, p.z - stand.z) < 6, 'at its stand');
   assert.ok(lowest > 0, 'never under the ground off the runway');
 });
+
+// ---- the player's controls (Air.step): the car's keys fly the plane ----
+import { Air, type AirKeys } from '../src/air/index';
+const NOKEYS = (): AirKeys => ({ up: false, down: false, left: false, right: false, q: false, e: false, arrowUp: false, arrowDown: false, arrowLeft: false, arrowRight: false, space: false, pad: { steer: 0, throttle: 0, brake: 0, stickY: 0, hand: false } });
+function airWith(kind: 'skylark' | 'heron'): Air {
+  const air = new Air({ name: 'Test Field', x: 0, z: 0, heading: 0, level: 10, runway: { length: 900 }, road: [0, -500] } as unknown as ConstructorParameters<typeof Air>[0]);
+  const rig = { group: new THREE.Group(), update: () => {} };
+  const c = { spot: { kind, x: 0, z: 0, heading: 0 }, rig, state: 'parked', throttle: 0, engine: 'off', engineT: 0, plane: kind === 'heron' ? undefined : new Plane(PLANES[kind]), heli: kind === 'heron' ? new Heli(HELIS.heron) : undefined };
+  (c.plane ?? c.heli!).place(0, 10, 0, 0);
+  (air.crafts as unknown[]).push(c);
+  return air;
+}
+const world = { ground: () => 10, water: () => false };
+
+test('with the car keys: board, W starts the engine and rolls, ↓ lifts off, D banks and the wings level on release, S and ↑ bring it down, it stops and the pilot gets out', () => {
+  const air = airWith('skylark'), dt = 1 / 60;
+  const c = air.near(new THREE.Vector3(3, 0, 0));
+  assert.ok(c, 'a parked plane within reach');
+  air.board(c!);
+  assert.equal(air.telemetry(world.ground)!.engine, 'off', 'boards with the engine off');
+  const run = (secs: number, keys: (t: NonNullable<ReturnType<Air['telemetry']>>) => Partial<AirKeys>): void => {
+    for (let t = 0; t < secs; t += dt) { const tel = air.telemetry(world.ground)!; const r = air.step(dt, { ...NOKEYS(), ...keys(tel) }, world); assert.notEqual(r, 'crash', `no crash (${JSON.stringify([Math.round(tel.airspeedKt), Math.round(tel.agl), tel.onGround])})`); }
+  };
+  run(0.5, () => ({}));
+  assert.equal(air.flying!.plane!.airspeed, 0, 'no engine, no movement');
+  run(45, (t) => ({ up: true, arrowDown: t.airspeedKt >= t.rotateKt && t.agl < 90 }));       // W: start and full power; at rotate speed pull back and climb
+  const tel = air.telemetry(world.ground)!;
+  assert.equal(tel.engine, 'on');
+  assert.ok(tel.agl > 60, `climbed to ${tel.agl.toFixed(0)} m`);
+  const p = air.flying!.plane!, bank = (): number => -Math.asin(p.left.y) * 180 / Math.PI, h0 = p.heading, y0 = p.pos.y;
+  run(6, () => ({ right: true }));                                                           // D: a right turn
+  assert.ok(bank() < -25 && bank() > -50, `holds a right bank (${bank().toFixed(0)}°)`);
+  assert.ok(Math.abs(p.pos.y - y0) < 40, `holds its height in the turn (${(p.pos.y - y0).toFixed(0)} m)`);
+  const turned = Math.atan2(Math.sin(p.heading - h0), Math.cos(p.heading - h0)) * 180 / Math.PI;
+  assert.ok(turned < -30, `turned right ${(-turned).toFixed(0)}°`);
+  run(4, () => ({}));
+  assert.ok(Math.abs(bank()) < 5, `wings level when D is let go (${bank().toFixed(0)}°)`);
+  run(2, () => ({ down: true }));                                                            // S: throttle back
+  // the approach: ↑ to hold about 3 m/s down, ease the descent near the ground, then S and Space on the ground until stopped
+  for (let t = 0; t < 120 && !air.telemetry(world.ground)!.canExit; t += dt) {
+    const s = air.telemetry(world.ground)!;
+    const k: Partial<AirKeys> = s.onGround ? { down: true, space: true } : s.agl > 15 ? { arrowUp: s.vsi > -3 } : { arrowDown: s.vsi < -1.5 };
+    assert.notEqual(air.step(dt, { ...NOKEYS(), ...k }, world), 'crash', `landed without a crash (${Math.round(s.vsi)} m/s down)`);
+  }
+  assert.ok(air.telemetry(world.ground)!.canExit, 'stopped on the ground');
+  const out = air.exit(world.ground);
+  assert.ok(out && !air.flying, 'climbed out');
+});
+
+test('the helicopter: W starts the rotor and lifts, A turns, the left stick flies it forward', () => {
+  const air = airWith('heron'), dt = 1 / 60;
+  air.board(air.near(new THREE.Vector3(2, 0, 0))!);
+  for (let t = 0; t < 4; t += dt) air.step(dt, { ...NOKEYS(), up: true }, world);
+  const h = air.flying!.heli!;
+  assert.ok(h.pos.y > 14, `lifted to ${(h.pos.y - 10).toFixed(1)} m`);
+  const y0 = h.yaw;
+  for (let t = 0; t < 1; t += dt) air.step(dt, { ...NOKEYS(), left: true }, world);
+  assert.ok(h.yaw - y0 > 0.5, 'A turns it left');
+  for (let t = 0; t < 3; t += dt) air.step(dt, { ...NOKEYS(), pad: { steer: 0, throttle: 0, brake: 0, stickY: 1, hand: false } }, world);
+  assert.ok(h.vel.length() > 3, `the stick moves it (${h.vel.length().toFixed(1)} m/s)`);
+  for (let t = 0; t < 4; t += dt) air.step(dt, NOKEYS(), world);                         // hands off: it settles into a hover
+  const y1 = h.pos.y;
+  for (let t = 0; t < 3; t += dt) air.step(dt, NOKEYS(), world);
+  assert.ok(Math.abs(h.pos.y - y1) < 2.5, `holds its height hands off (moved ${(h.pos.y - y1).toFixed(1)} m)`);
+  let landed = false;
+  for (let t = 0; t < 40 && !landed; t += dt) { assert.notEqual(air.step(dt, { ...NOKEYS(), down: true }, world), 'crash', 'S brings it down without a crash'); landed = h.onGround; }
+  assert.ok(landed, 'S lands it');
+  for (let t = 0; t < 1; t += dt) air.step(dt, NOKEYS(), world);
+  assert.ok(air.exit(world.ground), 'climbs out once down');
+});
