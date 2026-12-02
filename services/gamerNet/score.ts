@@ -43,15 +43,20 @@ export interface GamerFold {
   liveDayKey?: string;
   liveDayCount?: number;
   livePlays?: number;
+  /** Every game this player has played (any LOCAL_PLAY, MATCH_RESULT or LIVE_GAME), first seen first. Apex unlocks a
+   *  game's characters from it. Absent on profiles folded before it existed: /unlocks backfills it from the chain. */
+  played?: string[];
 }
 
-export const emptyFold = (): GamerFold => ({ events: 0, play: 0, achievements: 0, external: 0, games: {}, pairDay: {}, pairDayKey: '', achievementIds: [], localPlays: 0, externalHours: 0, platforms: [], extGames: {} });
+export const emptyFold = (): GamerFold => ({ events: 0, play: 0, achievements: 0, external: 0, games: {}, pairDay: {}, pairDayKey: '', achievementIds: [], localPlays: 0, externalHours: 0, platforms: [], extGames: {}, played: [] });
 export const emptyStats = (): GameStats => ({ rating: START_RATING, rated: 0, wins: 0, losses: 0, draws: 0, streak: 0, best: 0 });
 const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 
 export function applyEvent(prev: GamerFold, e: GamerEntry): GamerFold {
   const f: GamerFold = { ...prev, games: { ...prev.games }, pairDay: { ...prev.pairDay }, achievementIds: [...prev.achievementIds], platforms: [...prev.platforms], extGames: { ...(prev.extGames ?? {}) }, events: prev.events + 1 };
   const trust = SOURCE_TRUST[e.source] ?? 0;
+  // games played (only once the list exists, so a profile from before it never loses its history: /unlocks backfills it)
+  if (prev.played && e.game && (e.event === 'LOCAL_PLAY' || e.event === 'MATCH_RESULT' || e.event === 'LIVE_GAME') && !prev.played.includes(e.game)) f.played = [...prev.played, e.game];
   switch (e.event) {
     case 'MATCH_RESULT': {
       if (!e.game || !e.result) break;

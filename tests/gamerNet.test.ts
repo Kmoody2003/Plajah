@@ -116,6 +116,7 @@ async function harness() {
     store, now: () => clock,
     verify: async t => (t.startsWith('tok-') ? t.slice(4) : null),
     userCard: async uid => ({ name: uid === 'kid' ? 'Real Kid Name' : `Gamer ${uid}`, isChild: uid === 'kid' }),
+    isAdmin: async uid => uid === 'boss',
   }));
   const server = app.listen(0);
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/gamer`;
@@ -205,6 +206,27 @@ test('router: child accounts stay anonymous and off the leaderboard', async () =
     assert.equal(p.localPlays, 1); assert.equal(p.score, 0, 'local play is history only');
     const lb = (await h.call(null, 'GET', '/leaderboard')).json.players;
     assert.equal(lb.some((x: any) => x.uid === 'kid'), false);
+  } finally { h.close(); }
+});
+
+test('router: /unlocks lists the games played (backfilled for an older profile) and the admin flag', async () => {
+  const h = await harness();
+  try {
+    assert.equal((await h.call(null, 'GET', '/unlocks')).status, 401);
+    const fresh = (await h.call('ann', 'GET', '/unlocks')).json;
+    assert.deepEqual(fresh, { admin: false, played: [] });
+    await h.call('ann', 'POST', '/local', { game: 'rift-realm', vs: 'local' });
+    await h.call('ann', 'POST', '/local', { game: 'kith-tennis', vs: 'local' });
+    await h.call('ann', 'POST', '/local', { game: 'rift-realm', vs: 'local' });
+    assert.deepEqual((await h.call('ann', 'GET', '/unlocks')).json.played, ['rift-realm', 'kith-tennis']);
+    // a profile folded before fold.played existed: the list comes back from its own chain, then stays current
+    const cas = h.store.cas('gamerProfiles'); const cur = (await cas.get('ann'))!;
+    const { played: _drop, ...old } = cur.data.fold; await cas.put('ann', { fold: old }, cur.version);
+    assert.equal((await cas.get('ann'))!.data.fold.played, undefined);
+    assert.deepEqual((await h.call('ann', 'GET', '/unlocks')).json.played.sort(), ['kith-tennis', 'rift-realm']);
+    await h.call('ann', 'POST', '/local', { game: 'lexicon', vs: 'local' });
+    assert.deepEqual((await h.call('ann', 'GET', '/unlocks')).json.played.sort(), ['kith-tennis', 'lexicon', 'rift-realm']);
+    assert.equal((await h.call('boss', 'GET', '/unlocks')).json.admin, true);
   } finally { h.close(); }
 });
 

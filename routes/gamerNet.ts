@@ -48,6 +48,8 @@ export interface GamerDeps {
   store: GamerStore;
   verify(idToken: string): Promise<string | null>;
   userCard(uid: string): Promise<UserCard | null>;
+  /** Platform admin (unlocks everything gated on play, e.g. Apex's characters from other games). Absent: nobody is. */
+  isAdmin?(uid: string): Promise<boolean>;
   now?: () => number;
   /** Platform linking. Without apiKey the Steam link answers 503 (never mock data on real accounts). */
   steam?: { apiKey?: string; fetch?: Steam.Fetch; loginBase?: string };
@@ -156,6 +158,28 @@ export function createGamerRouter(deps: GamerDeps): Router & { appendEvent: Game
     const uid = await needUid(req, res); if (!uid) return;
     const p = await ensureProfile(uid); if (!p) { res.status(503).json({ error: 'Profile store unavailable' }); return; }
     res.json({ profile: publicProfile(p), public: p.public !== false });
+  });
+
+  // What a game may unlock for this player: whether they are a platform admin, and every game they have played
+  // (Apex: each character from another Plajah game unlocks once that game is played). Profiles folded before
+  // fold.played existed get it backfilled once from their own chain.
+  r.get('/unlocks', async (req, res) => {
+    const uid = await needUid(req, res); if (!uid) return;
+    const admin = await (deps.isAdmin?.(uid) ?? Promise.resolve(false)).catch(() => false);
+    const profiles = store.cas(PROFILES);
+    let played: string[] = [];
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const cur = await profiles.get(uid);
+      if (!cur) { if (!(await ensureProfile(uid))) break; continue; }
+      const fold: GamerFold = cur.data.fold ?? emptyFold();
+      if (Array.isArray(fold.played)) { played = fold.played; break; }
+      const top = Number(cur.data.ledgerSeq) || 0;
+      const seen = new Set<string>();
+      for (const e of await readChain(uid, 1, top)) if (e.game && (e.event === 'LOCAL_PLAY' || e.event === 'MATCH_RESULT' || e.event === 'LIVE_GAME')) seen.add(e.game);
+      played = [...seen];
+      if ((await profiles.put(uid, { fold: { ...fold, played } }, cur.version)) !== 'conflict') break;
+    }
+    res.json({ admin, played });
   });
 
   r.get('/profile/:uid', async (req, res) => {

@@ -6,6 +6,7 @@ import type { GameId as KithGameId } from '../kithParty/catalog';
 import { useTvGrid } from '../../hooks/useTvGrid';
 import { useTvShellFocus } from '../../hooks/useTvShellFocus';
 import { auth } from '../../services/firebase';
+import { gamer, isSignedIn } from '../../services/gamerNet/client';
 import { tvCardRing, RAIL_GUTTER, TV_ACCENT } from './tvFocusRing';
 
 const KithParty = React.lazy(() => import('../kithParty/KithParty'));
@@ -39,6 +40,9 @@ type Playing =
   | { kind: 'table'; gameId: string; title: string }
   | { kind: 'kith'; gameId?: KithGameId; title: string }
   | { kind: 'live'; liveKind: any; title: string };
+
+/** launch and log it on the player's gamer ledger, as the Games page does (logPlay): "Jump back in", and play-gated unlocks (Apex's characters) */
+const launchLogged = (g: PlajahGameEntry): Playing => { if (isSignedIn()) void gamer.local(g.id, undefined, 'local'); return launchOf(g); };
 
 const launchOf = (g: PlajahGameEntry): Playing => {
   switch (g.launch.type) {
@@ -143,7 +147,7 @@ const GamesTvView: React.FC<{ userProfile: UserProfile | null }> = ({ userProfil
       return;
     }
     const game = groupsRef.current.find(g => g.id === rowId)?.games[p.col];
-    if (game) setPlaying(launchOf(game));
+    if (game) setPlaying(launchLogged(game));
   }, []);
 
   const grid = useTvGrid({
@@ -196,7 +200,7 @@ const GamesTvView: React.FC<{ userProfile: UserProfile | null }> = ({ userProfil
             g.setZone('CONTENT');
           } else {
             const target = groupsRef.current[g.pos.row]?.games[g.pos.col];
-            if (target) setPlaying(launchOf(target));
+            if (target) setPlaying(launchLogged(target));
           }
           lastAction = ts + 140;
           break;
@@ -433,7 +437,7 @@ const GamesTvView: React.FC<{ userProfile: UserProfile | null }> = ({ userProfil
                       ref={el => { if (el) cardRefs.current.set(g.id, el); }}
                       onClick={() => {
                         grid.setPos(r, c);
-                        setPlaying(launchOf(g));
+                        setPlaying(launchLogged(g));
                       }}
                       className="relative shrink-0 w-[340px] text-left rounded-2xl overflow-hidden bg-[#100B1C] outline-none transition-transform duration-100"
                       style={{

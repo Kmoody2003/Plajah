@@ -143,6 +143,7 @@ import { makerBuildRouter } from './routes/makerBuild';
 import { terraNoticeRouter } from './routes/terraNotice';
 import { telaPdfRouter } from './routes/telaPdf';
 import { createGamerRouter } from './routes/gamerNet';
+import { OWNER_EMAILS } from './services/roleLens';
 import { createGameTelemetryRouter } from './routes/gameTelemetry';
 import { liveGamerStore } from './services/gamerNet/liveStore';
 import { verifyIdToken as verifyGamerToken, verifyIdTokenDetailed, fsGetUser as gamerUserDoc } from './services/firebaseAdminRest';
@@ -16068,6 +16069,12 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
     steam: { apiKey: process.env.STEAM_WEB_API_KEY || '' },
     publicOrigin: (process.env.VITE_APP_URL || 'https://plajah.com').replace(/\/+$/, ''),
     userCard: async uid => { const u = await gamerUserDoc(uid); return u ? { name: String(u.displayName || u.username || 'Player'), photo: String(u.photoURL || u.avatarUrl || ''), isChild: u.isChild === true || u.accountType === 'CHILD' } : null; },
+    // platform admin, as the app decides it (services/roleLens isPlatformAdmin) plus the admins collection billing uses
+    isAdmin: async uid => {
+      if (await fetchFirebaseDoc('admins', uid).catch(() => null)) return true;
+      const u = await gamerUserDoc(uid).catch(() => null);
+      return u?.role === 'admin' || (!!u?.email && OWNER_EMAILS.includes(String(u.email)));
+    },
     // Realtime games (WebSocket rooms on the plajah-realtime service, services/realtime/). Server-only secrets; off until all three are set.
     realtime: process.env.GAMER_RT_TICKET_SECRET && process.env.GAMER_RT_RESULT_SECRET && process.env.GAMER_RT_URLS
       ? { ticketSecret: process.env.GAMER_RT_TICKET_SECRET, resultSecret: process.env.GAMER_RT_RESULT_SECRET, urls: process.env.GAMER_RT_URLS.split(',').map(u => u.trim()).filter(Boolean) }

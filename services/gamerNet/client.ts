@@ -47,6 +47,8 @@ async function call<T>(method: string, path: string, body?: object): Promise<Res
 
 export const gamer = {
   me: () => call<{ profile: GamerProfile; public: boolean }>('GET', '/me'),
+  /** admin + every game played: what play-gated content (Apex's characters) may unlock */
+  unlocks: () => call<{ admin: boolean; played: string[] }>('GET', '/unlocks'),
   profile: (uid: string) => call<{ profile: GamerProfile }>('GET', `/profile/${encodeURIComponent(uid)}`),
   history: (uid: string, limit = 30) => call<{ entries: GamerEntry[] }>('GET', `/history/${encodeURIComponent(uid)}?limit=${limit}`),
   verify: (uid: string) => call<{ chain: { ok: boolean; length: number; problem?: string }; scoreMatches: boolean; recomputed: ScoreCard }>('GET', `/verify/${encodeURIComponent(uid)}`),
