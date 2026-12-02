@@ -438,18 +438,22 @@ export class SpatialCuller {
             const d2 = dx * dx + dy * dy + dz * dz;
             const maxR = e.radius;
             const effMaxD = e.maxDist < maxViewDist ? e.maxDist : maxViewDist;
-            const effMaxD2 = effMaxD * effMaxD;
-            if (d2 > effMaxD2 + maxR * maxR) {
+            // by the NEAREST EDGE (centre distance less the radius): the old d^2 > D^2 + r^2 hid a 500-800 m merged cell while its near side was
+            // only 116-165 m from a low-tier camera, so whole blocks of scenery popped out in plain view
+            const reach = effMaxD + maxR;
+            if (d2 > reach * reach) {
               e.obj.visible = false;
               continue;
             }
             this.tmpSphere.center.copy(e.center);
             this.tmpSphere.radius = maxR;
             const inFrustum = this.frustum.intersectsSphere(this.tmpSphere);
-            e.obj.visible = inFrustum;
-            if (e.baseCastShadow) {
-              e.obj.castShadow = inFrustum && d2 < shadD2 + maxR * maxR;
-            }
+            // a caster just off-screen still throws its shadow into the frame: keep it drawn (three's own frustum test keeps it out of the main
+            // pass; the shadow pass uses the light's) and casting while it is inside the shadow range
+            const shadowReach = Math.sqrt(shadD2) + maxR;
+            const inShadowRange = e.baseCastShadow && d2 < shadowReach * shadowReach;
+            e.obj.visible = inFrustum || inShadowRange;
+            if (e.baseCastShadow) e.obj.castShadow = inShadowRange;
           }
         }
       }

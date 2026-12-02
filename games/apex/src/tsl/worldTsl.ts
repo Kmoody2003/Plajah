@@ -519,6 +519,15 @@ export interface ApexFoliageUniforms {
   uTrails: any;
 }
 
+/** one Vector4 per vegetation species' fade bands, shared by its material (GLSL or TSL) and by Vegetation, which moves the fade-out end in to
+ *  wherever the species really stops (its instance cap, its quality-scaled radius), so the last plants dissolve instead of ending in a hard edge */
+const liveFades = new WeakMap<readonly number[], THREE.Vector4>();
+export function liveFadeVec(fade: readonly number[]): THREE.Vector4 {
+  let v = liveFades.get(fade);
+  if (!v) { v = new THREE.Vector4(fade[0], fade[1], fade[2], fade[3]); liveFades.set(fade, v); }
+  return v;
+}
+
 export function createApexFoliageUniforms(nearR = 181): ApexFoliageUniforms {
   const trailVecs = Array.from({ length: 4 }, () => new THREE.Vector4(0, 0, 0, 0));
   return {
@@ -769,7 +778,7 @@ export function createApexGrassStrandTslMaterial(
   const aCol: any = attribute('aCol', 'vec3');
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const aBlade: any = attribute('aBlade', 'vec4');
-  const uFade = uniform(new THREE.Vector4(...fade));
+  const uFade = uniform(liveFadeVec(fade));
   const uSpread = float(xzSpread);
 
   const vd = length(aPos.xz.sub(fU.uCam.xz));
@@ -913,7 +922,7 @@ export function createApexVegClusterTslMaterial(opts: {
   const aRS: any = attribute('aRS', 'vec2');
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const aCol: any = attribute('aCol', 'vec3');
-  const uFade = uniform(new THREE.Vector4(...opts.fade));
+  const uFade = uniform(liveFadeVec(opts.fade));
   const uWindAmt = float(opts.wind);
 
   const vd = length(aPos.xz.sub(opts.fU.uCam.xz));

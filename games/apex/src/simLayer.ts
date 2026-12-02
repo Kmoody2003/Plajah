@@ -52,6 +52,7 @@ export class SimLayer {
   private stepAcc = 0;
   private hiddenSkip = 0;
   private _m4 = new THREE.Matrix4();
+  private _near: number[] = [];
   private _q = new THREE.Quaternion();
   private _up = new THREE.Vector3(0, 1, 0);
   private _sc = new THREE.Vector3(1, 1, 1);
@@ -166,11 +167,18 @@ export class SimLayer {
     const counts = new Map<LibraryVehicleRole, number>();
     for (const role of this.carBuckets.keys()) counts.set(role, 0);
 
-    const list = this.world.cars;
-    for (let i = 0; i < list.length && i < 320; i++) {
+    // nearest first: when a model's instance slots or the 320-car budget run out, it is the farthest cars that go (the sim's own list order
+    // dropped cars right beside the player, and they blinked as others crossed the radius)
+    const list = this.world.cars, near = this._near;
+    near.length = 0;
+    for (let i = 0; i < list.length; i++) {
+      const dx = list[i].x - cam.x, dz = list[i].z - cam.z, d2 = dx * dx + dz * dz;
+      if (d2 <= maxVisDist2 && i < 4096) near.push(Math.floor(d2) * 4096 + i);         // packed: whole m^2, then the car's index (its model stays its own)
+    }
+    near.sort((a, b) => a - b);
+    for (let n = 0; n < near.length && n < 320; n++) {
+      const i = near[n] % 4096;
       const c = list[i];
-      const dx = c.x - cam.x, dz = c.z - cam.z;
-      if (dx * dx + dz * dz > maxVisDist2) continue;
       const heavyPool: LibraryVehicleRole[] = ['truck', 'semi', 'bus', 'tow', 'hauler', 'carrier', 'tactical'].filter((r) => this.carBuckets.has(r as LibraryVehicleRole)) as LibraryVehicleRole[];
       const role: LibraryVehicleRole = c.kind === 'truck'
         ? (heavyPool[i % Math.max(1, heavyPool.length)] ?? 'pickup')

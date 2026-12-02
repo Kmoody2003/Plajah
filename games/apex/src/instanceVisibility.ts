@@ -97,7 +97,7 @@ export class InstanceVisibility {
         this.mesh.visible = false;
         return 0;
       }
-      if (!sphereInFrustum(viewFrustum, this.bx, this.by, this.bz, this.br)) {
+      if (!sphereInFrustum(viewFrustum, this.bx, this.by, this.bz, this.br + 4 + Math.sqrt(bdx * bdx + bdy * bdy + bdz * bdz) * 0.12)) {   // padded: see below
         // Also ensure aggregate sphere intersects at least one shadow frustum if close enough to cast
         let inAnyShadow = false;
         if (effShad > 0 && bdx * bdx + bdy * bdy + bdz * bdz <= (effShad + this.br) * (effShad + this.br)) {
@@ -142,7 +142,9 @@ export class InstanceVisibility {
         const near = effShad > 0 && d2 < shadR * shadR;
         if (d2 >= limR * limR && !near) continue;
 
-        if (sphereInFrustum(viewFrustum, cx, cy, cz, r)) {
+        // a batch is re-tested only every 3rd frame (region.ts slices them): pad the view test by the angle a fast camera turn covers in
+        // those frames (~7 deg, plus 4 m), so a building at the screen edge is already in when it comes into view, instead of popping in late
+        if (sphereInFrustum(viewFrustum, cx, cy, cz, r + 4 + Math.sqrt(d2) * 0.12)) {
           if (d2 >= limR * limR) continue;
         } else {
           if (!near) continue;

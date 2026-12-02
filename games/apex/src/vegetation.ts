@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GRID } from './grid';
 import { buildCurvedBladeClusterGeo, STRAND_WIND_TRAMPLE_GLSL } from '../../../services/realtimeSim/strandFurEngine';
-import { createApexGrassStrandTslMaterial, createApexVegClusterTslMaterial } from './tsl/worldTsl';
+import { createApexGrassStrandTslMaterial, createApexVegClusterTslMaterial, liveFadeVec } from './tsl/worldTsl';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
 import { getDerivedLeafPbrMaps, getMeadowWildflowerPbr, getWoodlandFernPbr } from './botanicalTextures';
 
@@ -58,6 +58,7 @@ interface Species {
   geoI?: THREE.InstancedBufferGeometry;
   cells: Map<number, Float32Array>;
   total: number;
+  fadeStart?: number; fadeEnd?: number;   // where the fade-out band should be now (rebuild), eased toward in update
   dirty?: boolean;
 }
 
@@ -162,6 +163,10 @@ export class Vegetation {
   private enabled = true;
   private quality = 1.0;
 
+  /** for review scripts: each species' live fade-out band and drawn instance count */
+  fadeReport(): { name: string; fadeOut: [number, number]; base: [number, number]; drawn: number; cap: number }[] {
+    return this.species.map((sp) => { const v = liveFadeVec(sp.fade); return { name: sp.name, fadeOut: [Math.round(v.z), Math.round(v.w)], base: [sp.fade[2], sp.fade[3]], drawn: sp.total, cap: Math.round(sp.cap * this.quality) }; });
+  }
   setQuality(q: number, allowGrassShadows = true): void {
     const next = Math.max(0.08, Math.min(1.0, q));
     if (Math.abs(next - this.quality) < 0.03) return;
@@ -186,6 +191,7 @@ export class Vegetation {
 
   constructor(private o: VegetationOpts) {
     this.group.name = 'vegetation';
+    this.group.userData.veg = this;                                                    // review scripts read the live fade bands and stats
     const load = (url: string): Promise<{ w: number; h: number; d: Uint8ClampedArray }> => new Promise((res, rej) => {
       const img = new Image();
       img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(img, 0, 0); res({ w: c.width, h: c.height, d: g.getImageData(0, 0, c.width, c.height).data }); };
@@ -251,7 +257,7 @@ export class Vegetation {
       sh.uniforms.uWind = this.uWind;
       sh.uniforms.uWet = this.uWet;
       sh.uniforms.uCam = this.uCam;
-      sh.uniforms.uFade = { value: new THREE.Vector4(...fade) };
+      sh.uniforms.uFade = { value: liveFadeVec(fade) };
       sh.uniforms.uSpread = { value: xzSpread };
       sh.uniforms.uTrails = this.uTrails;
       sh.uniforms.uCarVel = this.uCarVel;
@@ -363,7 +369,7 @@ export class Vegetation {
     const fade = sp.fade, wind = opts.wind;
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = this.uTime; sh.uniforms.uWind = this.uWind; sh.uniforms.uCam = this.uCam;
-      sh.uniforms.uFade = { value: new THREE.Vector4(...fade) };
+      sh.uniforms.uFade = { value: liveFadeVec(fade) };
       sh.uniforms.uWindAmt = { value: wind };
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', `#include <common>
@@ -688,8 +694,13 @@ export class Vegetation {
     const dx = cx - cam.x, dz = cz - cam.z;
     const d = Math.hypot(dx, dz);
     const dot = dx * this.fwdX + dz * this.fwdZ;
-    // Prioritize cells inside the forward viewing cone first so 100% of visible ground in frame is carpeted before behind-camera cells!
-    return dot > -CELL * 1.4 ? d * 0.40 : d + 900;
+    // Nearest first inside the view cone (within ~55 deg of the camera's heading: the chase camera's frame); outside it a cell counts more the
+    // further round it is (2.4x at the side, 4.6x behind), and the cells around the car itself always count as near. So the instance cap is spent
+    // on what is in frame and always cuts at the FAR edge of it, where the live fade band (rebuild) dissolves the end. The old order (ahead x0.4,
+    // behind +900, sides as ahead) spent the cap on the sides and cut 35-115 m away in full view, and dropped cells beside the car.
+    if (d < CELL * 0.75) return d;                                                   // the ground right around the car: always
+    const cos = dot / d;
+    return cos > 0.57 ? d : d * (1 + (0.57 - cos) * 2.3);
   }
 
   /** Synchronously pre-populate vegetation around a drive spawn / fast-travel point so grass & crops are ALREADY carpeted before the camera arrives (zero popping!). */
@@ -727,11 +738,16 @@ export class Vegetation {
       if (trails[i].w > 0) trails[i].w = Math.max(0, trails[i].w - dt * 0.85);
     }
     if (!this.enabled || !this.cls || !this.alb) return;
+    for (const sp of this.species) {                                                  // a band that may grow back out eases there (more plants arrived)
+      if (sp.fadeEnd === undefined) continue;
+      const lv = liveFadeVec(sp.fade), k = Math.min(1, dt * 1.5);
+      if (sp.fadeEnd > lv.w) { lv.w += (sp.fadeEnd - lv.w) * k; lv.z += (sp.fadeStart! - lv.z) * k; }
+    }
     this.sinceRebuild += dt;
     const leanMode = this.quality < 0.35;
     const moveThresh = leanMode ? 11.0 : 4.5;
     const moved = Math.hypot(cam.x - this.lastCam.x, cam.z - this.lastCam.y);
-    const turned = (this.fwdX * this.lastFwdX + this.fwdZ * this.lastFwdZ) < (leanMode ? 0.72 : 0.84);
+    const turned = (this.fwdX * this.lastFwdX + this.fwdZ * this.lastFwdZ) < (leanMode ? 0.84 : 0.94);   // ~33 / 20 deg: the cap follows the view cone (cellPriority)
     if (moved < moveThresh && !turned && !this.pending && !this.dirty) return;
     // which cells should exist, and make the nearest in-frustum missing ones inside a responsive time budget
     const t0 = performance.now();
@@ -836,11 +852,21 @@ export class Vegetation {
         return { data, prio: this.cellPriority((ci + 0.5) * CELL, (cj + 0.5) * CELL, cam) };
       }).sort((a, b) => a.prio - b.prio);
       const effCap = Math.max(180, Math.round(sp.cap * this.quality));
-      let n = 0;
+      let n = 0, cutD = Infinity;
       for (const c of list) {
         const m = c.data.length / 8;
+        if (n + m > effCap && cutD === Infinity) cutD = c.prio;                         // the first cell not drawn in full: the species ends there
         for (let q = 0; q < m && n < effCap; q++, n++) { const o = n * 8, p = q * 8; arr[o] = c.data[p]; arr[o + 1] = c.data[p + 1]; arr[o + 2] = c.data[p + 2]; arr[o + 3] = c.data[p + 3]; arr[o + 4] = c.data[p + 4]; arr[o + 5] = c.data[p + 5]; arr[o + 6] = c.data[p + 6]; arr[o + 7] = c.data[p + 7]; }
       }
+      // the species ends at the nearer of its quality-scaled radius and the cap's cut: move the fade-out band in to end there (less a cell's
+      // half width), keeping the band's own width, so the edge dissolves; a band only ever shrinks at once and grows back eased (update)
+      const rScale = leanMode ? (0.42 + 0.58 * this.quality) : (this.quality >= 0.95 ? 1.0 : (0.62 + 0.38 * this.quality));
+      const endAt = Math.min(sp.fade[3], sp.radius * rScale, cutD - CELL * 0.6);
+      const span = Math.max(8, sp.fade[3] - sp.fade[2]);
+      sp.fadeEnd = Math.max(sp.fade[1] + 6, endAt);
+      sp.fadeStart = Math.max(sp.fade[1] + 2, Math.min(sp.fade[2], sp.fadeEnd - span));
+      const lv = liveFadeVec(sp.fade);
+      if (sp.fadeEnd < lv.w) { lv.w = sp.fadeEnd; lv.z = sp.fadeStart; }
       sp.total = n;
       sp.geoI!.instanceCount = n;
       sp.buf!.needsUpdate = true;
