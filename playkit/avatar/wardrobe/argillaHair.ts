@@ -37,7 +37,7 @@ function strandTexture(): THREE.DataTexture {
 export function strandMaterial(color: string): THREE.MeshPhysicalMaterial {
   return new THREE.MeshPhysicalMaterial({
     color, map: strandTexture(), alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.42,
-    anisotropy: 0.8, anisotropyRotation: Math.PI / 2, sheen: 0.4, sheenRoughness: 0.5, sheenColor: new THREE.Color(color).offsetHSL(0, 0, 0.15),
+    anisotropy: 0.8, anisotropyRotation: Math.PI / 2, sheen: 0.15, sheenRoughness: 0.6, sheenColor: new THREE.Color(color),
   });
 }
 const tubeMaterial = (color: string) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.55, sheen: 0.5, sheenRoughness: 0.5, sheenColor: new THREE.Color(color).offsetHSL(0, 0, 0.12) });
@@ -80,44 +80,54 @@ function scalpOf(map: BodyMap): { scalp: Scalp; snap: (p: V3, lift: number) => {
   return { scalp, snap };
 }
 
-/** long / bob / lob / shag / wavy: strand-card guides from roots over the back and sides, falling with gravity */
+/**
+ * long / bob / lob / shag / wavy: strand-card guides that lie along the scalp from the root (a few millimetres above
+ * it, layered) down to below the ear line, then hang with gravity, close to the head and the shoulders.
+ */
 function cardGuides(map: BodyMap, style: HairStyle, scalp: Scalp, snap: (p: V3, l: number) => { p: V3; n: V3 }): Guide[] {
   const o = style.strands!;
   const H = map.head, guides: Guide[] = [];
   const count = Math.round(o.count * 1.4);
   let r = 23; const rand = () => { r = (r * 16807) % 2147483647; return r / 2147483647; };
-  const steps = Math.max(8, Math.round(o.length / 0.02) + 4);
+  const onScalp = (a: number, e: number, lift: number): V3 => {
+    const d: V3 = [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)];
+    return snap([scalp.centre[0] + d[0] * scalp.radii[0], scalp.centre[1] + d[1] * scalp.radii[1], scalp.centre[2] + d[2] * scalp.radii[2]], lift).p;
+  };
   for (let k = 0; k < count; k++) {
     const a = k * 2.39996 + rand() * 0.3;                       // golden-angle spiral of roots
     const front = Math.cos(a);
-    if (front > 0.55 && !o.bangs) continue;                     // keep the face clear
-    const e = 0.25 + (Math.PI / 2 - 0.25) * Math.sqrt((k + 0.5) / count);
-    const d: V3 = [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)];
-    let p: V3 = [scalp.centre[0] + d[0] * scalp.radii[0], scalp.centre[1] + d[1] * scalp.radii[1], scalp.centre[2] + d[2] * scalp.radii[2]];
-    p = snap(p, 0.004).p;
-    const out: V3 = [Math.sin(a), 0, front > 0 ? -0.3 : Math.cos(a)];
-    const len = (o.length + (H.crown - p[1]) * 0.6) * (0.85 + rand() * 0.3);
+    if (front > 0.6 && !o.bangs) continue;                      // keep the face clear
+    const e0 = 0.35 + (Math.PI / 2 - 0.4) * Math.sqrt((k + 0.5) / count);
+    const layer = 0.004 + 0.006 * (1 - (k + 0.5) / count);      // later (lower) roots lie under earlier ones
+    // where the hair leaves the head: below the ears at the sides, at the nape behind; sweep back from the face
+    const eHang = -0.35 - 0.25 * Math.max(0, -front);
+    const aHang = front > 0 ? a + Math.sign(Math.sin(a) || 1) * 0.35 * front : a;
     const points: V3[] = [], facing: V3[] = [], bones: string[] = [];
-    let dir: V3 = [d[0] * 0.5 + out[0] * 0.3, d[1] * 0.5, d[2] * 0.5 + out[2] * 0.3];
-    for (let i = 0; i <= steps; i++) {
-      points.push(p); bones.push('head');
-      const nrm = Math.hypot(p[0] - scalp.centre[0], p[1] - scalp.centre[1], p[2] - scalp.centre[2]) || 1;
-      facing.push([(p[0] - scalp.centre[0]) / nrm, (p[1] - scalp.centre[1]) / nrm, (p[2] - scalp.centre[2]) / nrm]);
-      const t = i / steps;
-      // over the scalp first, then gravity takes it; waves swing it side to side
-      dir = [dir[0] * 0.7 + out[0] * 0.05, dir[1] * 0.7 - (0.15 + 0.5 * t) * 0.3, dir[2] * 0.7 + out[2] * 0.05];
-      if (o.wave) { const w = Math.sin(t * 9 + k) * 0.08 * o.wave; dir[0] += -out[2] * w; dir[2] += out[0] * w; }
-      const dl = Math.hypot(...dir) || 1;
-      let q: V3 = [p[0] + dir[0] / dl * len / steps, p[1] + dir[1] / dl * len / steps, p[2] + dir[2] / dl * len / steps];
-      // stay outside the head (ellipsoid + a lift that grows down the strand)
-      const c = [q[0] - scalp.centre[0], q[1] - scalp.centre[1], q[2] - scalp.centre[2]];
-      const lift = 1.06 + 0.04 * t;
-      const s = (c[0] / scalp.radii[0]) ** 2 + (c[1] / scalp.radii[1]) ** 2 + (c[2] / scalp.radii[2]) ** 2;
-      if (s < lift * lift && q[1] > H.chinY - 0.02) { const f = lift / Math.sqrt(s); q = [scalp.centre[0] + c[0] * f, scalp.centre[1] + c[1] * f, scalp.centre[2] + c[2] * f]; }
-      if (i < 2) q = snap(q, 0.005 + i * 0.002).p;
-      p = q;
+    const push = (p: V3) => {
+      const n = [p[0] - scalp.centre[0], p[1] - scalp.centre[1], p[2] - scalp.centre[2]];
+      const l = Math.hypot(n[0], n[1], n[2]) || 1;
+      points.push(p); facing.push([n[0] / l, n[1] / l, n[2] / l]); bones.push('head');
+    };
+    // 1) along the scalp, from the root down to the hang point
+    const over = 6;
+    for (let i = 0; i <= over; i++) {
+      const t = i / over;
+      push(onScalp(a + (aHang - a) * t, e0 + (eHang - e0) * t, layer + 0.002 * t));
     }
-    guides.push({ points, facing, width: o.width * 1.6, bones });
+    // 2) hang: down with gravity, a little out so it clears the neck and shoulders; waves swing it side to side
+    const last = points[points.length - 1];
+    const outX = Math.sin(aHang), outZ = Math.cos(aHang);
+    const len = o.length * (0.85 + rand() * 0.3) + 0.04;
+    const steps = Math.max(5, Math.round(len / 0.025));
+    let p: V3 = [...last];
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const wave = o.wave ? Math.sin(t * 8 + k) * 0.012 * o.wave : 0;
+      const out = 0.004 + (p[1] < H.chinY - 0.03 ? 0.006 : 0);  // over the shoulders the hair stands off a little more
+      p = [p[0] + outX * out + -outZ * wave, p[1] - len / steps, p[2] + outZ * out * (outZ < 0 ? 1 : 0.4) + outX * wave];
+      push(p);
+    }
+    guides.push({ points, facing, width: o.width * 1.7, bones });
   }
   return guides;
 }

@@ -89,7 +89,7 @@ export async function createPlayerAvatar(): Promise<PlayerAvatar | null> {
   let dresser: AvatarDresser | null = null;
   try {
     dresser = new AvatarDresser(scene);
-    dresser.apply(t.config.outfit, t.config.skin);
+    dresser.apply(t.config.outfit, t.config.skin, t.config.sliders);
     for (const m of dresser.morphMeshes()) if (!meshes.includes(m)) meshes.push(m);
   } catch (e) { console.warn('[avatar] could not dress the avatar:', e); }
   const root = new THREE.Group();

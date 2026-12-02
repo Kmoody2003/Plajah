@@ -16,6 +16,7 @@ import { SLIDERS, type SliderValues } from '../../../playkit/avatar/bodyContract
 import { BODY_PRESETS } from '../../../playkit/avatar/presets';
 import { AVATAR_STORAGE_KEY, applyBodyShape, normaliseAvatar, type AvatarConfig } from '../../../playkit/avatar/bodyKit';
 import { fitSkeleton, type BoneDeltas } from '../../../playkit/avatar/skeletonFit';
+import { ContractPoser } from '../../../playkit/avatar/avatarPoser';
 import { AvatarDresser } from '../../../playkit/avatar/wardrobe/dress';
 import { TEMPLATES, type Slot } from '../../../playkit/avatar/wardrobe/garments';
 import { HAIR_STYLES, HAIR_COLORS, BEARD_STYLES, BROW_STYLES } from '../../../playkit/avatar/wardrobe/hair';
@@ -81,6 +82,8 @@ app.innerHTML = `
   <div class="ad-bottom">
     <div class="ad-views">${[['full', 'Full body'], ['face', 'Face'], ['driver', 'Driver']].map(([v, l]) =>
       `<button class="ad-view" data-view="${v}" aria-pressed="${v === state.view}">${l}</button>`).join('')}</div>
+    <div class="ad-views" title="See hair springs, cloth and soft body move">${[['still', 'Still'], ['walk', 'Walk'], ['run', 'Run'], ['jump', 'Jump']].map(([v, l]) =>
+      `<button class="ad-view" data-motion="${v}" aria-pressed="${v === 'still'}">${l}</button>`).join('')}</div>
     <div class="ad-spacer"></div><span class="ad-stat" id="stat"></span>
   </div>
   <div class="ad-cta">
@@ -112,7 +115,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x020202);
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.7;
+scene.environmentIntensity = 0.95;
 
 const key = new THREE.DirectionalLight(0xfff1e6, 2.4);
 key.position.set(1.6, 3.2, 2.4);
@@ -121,8 +124,8 @@ key.shadow.mapSize.set(2048, 2048);
 key.shadow.camera.left = -1.2; key.shadow.camera.right = 1.2; key.shadow.camera.top = 2.2; key.shadow.camera.bottom = -0.2;
 key.shadow.bias = -0.0004; key.shadow.radius = 4;
 scene.add(key);
-const rimL = new THREE.DirectionalLight(0xb44ad9, 1.3); rimL.position.set(-2.5, 2.2, -2.2); scene.add(rimL);
-const rimR = new THREE.DirectionalLight(0xff2f7d, 0.8); rimR.position.set(2.6, 1.4, -2.4); scene.add(rimR);
+const rimL = new THREE.DirectionalLight(0xb44ad9, 0.55); rimL.position.set(-2.5, 2.2, -2.2); scene.add(rimL);
+const rimR = new THREE.DirectionalLight(0xff2f7d, 0.35); rimR.position.set(2.6, 1.4, -2.4); scene.add(rimR);
 
 // floor: a soft spotlit disc and a thin brand ring
 const floorTex = (() => {
@@ -194,10 +197,34 @@ function applyBody() {
 }
 let redressTimer = 0;
 function scheduleRedress(delay = 160) { clearTimeout(redressTimer); redressTimer = window.setTimeout(redress, delay); }
+// ── motion preview: the same procedural walk the games use, in place, so hair springs, cloth and soft body move ──
+let poser: ContractPoser | null = null;
+let motion: 'still' | 'walk' | 'run' | 'jump' = 'still';
+let mPhase = 0, mClock = 0, mAir = 0, mVy = 0;
+function setMotion(m: typeof motion) {
+  motion = m;
+  document.querySelectorAll<HTMLButtonElement>('[data-motion]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.motion === m)));
+  if (m === 'still' && poser && sceneRoot) { poser.begin(); sceneRoot.position.y = 0; }
+}
+function stepMotion(dt: number) {
+  if (!poser || !sceneRoot || motion === 'still') return;
+  mClock += dt;
+  const run = motion === 'run', speed = motion === 'walk' ? 1.6 : motion === 'run' ? 5.5 : 0;
+  mPhase += dt * (speed > 0.05 ? (run ? 1.55 : 1.9) * Math.sqrt(speed) * Math.PI : 0);
+  if (motion === 'jump') {                 // hop every 1.4 s
+    if (mAir === 0 && mClock % 1.4 < dt) { mVy = 3.6; mAir = 1; }
+    if (mAir) { mVy -= 9.81 * dt; sceneRoot.position.y += mVy * dt; if (sceneRoot.position.y <= 0) { sceneRoot.position.y = 0; mAir = 0; dresser?.soft?.impulse(new THREE.Vector3(0, 0.25, 0)); } }
+  }
+  const amp = Math.min(1, speed / 2) * (run ? 0.95 : 0.55);
+  poser.walk({ phase: mPhase, amp, run, air: mAir, speed, t: mClock });
+  if (motion !== 'jump') sceneRoot.position.y = Math.abs(Math.cos(mPhase)) * 0.04 * Math.min(1, speed);
+}
+
 function redress() {
+  if (poser) poser.begin();                // the skeleton is fitted and the clothes built in the rest pose
   if (!sceneRoot || !dresser) return;
   fitSkeleton(sceneRoot, state.sliders, boneDeltas);
-  dresser.apply(state.outfit, state.skin);
+  dresser.apply(state.outfit, state.skin, state.sliders);
   applyBodyShape(dresser.morphMeshes() as any, state.sliders);
   updateStat();
 }
@@ -255,6 +282,7 @@ async function loadBody() {
   });
   scene.add(root);
   sceneRoot = root;
+  poser = new ContractPoser(root);
   shapeNames = kit.shapes;
   boneDeltas = kit.bones ?? null;
   dresser = new AvatarDresser(root);
@@ -380,6 +408,7 @@ app.addEventListener('click', (e) => {
   const outfitChanged = () => { state.look = ''; redress(); renderPanel(); };
   if (d.tab) { state.tab = d.tab as Tab; document.querySelectorAll('.ad-tab').forEach((b) => b.setAttribute('aria-selected', String((b as HTMLElement).dataset.tab === d.tab))); renderPanel(); }
   else if (d.view) setView(d.view as keyof typeof VIEWS);
+  else if (d.motion) setMotion(d.motion as typeof motion);
   else if (d.look) { wearLook(d.look); renderPanel(); }
   else if (d.preset) {
     const p = BODY_PRESETS.find((x) => x.id === d.preset)!;
@@ -468,7 +497,8 @@ function frame() {
     faceNow[n] = next;
     setMorph(n, next);
   }
-  dresser?.update(dt);                       // spring-bone hair, cloth skirts
+  stepMotion(dt);
+  dresser?.update(dt);                       // spring-bone hair, cloth skirts, soft body
   controls.update();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -485,4 +515,4 @@ renderPanel();
 fetch('/__refs/').then((r) => r.json()).then((list: string[]) => { refs = list; if (['hair', 'outfit', 'gear'].includes(state.tab)) renderPanel(); }).catch(() => {});
 loadBody().catch((e) => { $('loading').textContent = `Could not load the body kit: ${e?.message ?? e}`; });
 requestAnimationFrame(frame);
-(window as any).designer = { state, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };
+(window as any).designer = { setMotion, get poser() { return poser; }, state, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };

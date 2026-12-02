@@ -212,6 +212,7 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
   mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false;
   mesh.bind(body.skeleton, body.bindMatrix);
   mesh.userData.mask = mask;
+  mesh.userData.src = Int32Array.from(keep);              // its body vertex per vertex (soft-body morphs follow through)
   // extras: skirt, collar
   if (t.skirt) mesh.add(buildSkirt(map, t, fabric));
   if (t.collar) { const c = buildCollar(map, t.collar, fabric, t.offset); if (c) mesh.add(c); }

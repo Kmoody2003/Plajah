@@ -12,6 +12,8 @@ import { buildAccessory } from './accessories';
 import { buildArgillaHair, argillaHandles } from './argillaHair';
 import { SpringBones, type CapsuleSpec, type SpringChainSpec } from '../../character/springBones';
 import { ClothSim, type ClothSimSpec } from '../../character/clothSim';
+import { rigHangingHair } from './hairSprings';
+import { SoftBody, stripSoftMorphs } from '../softBody';
 import { GARMENT_BY_ID, ACCESSORY_BY_ID, type OutfitSelection } from './catalog';
 
 export class AvatarDresser {
@@ -21,6 +23,9 @@ export class AvatarDresser {
   private addedBones: THREE.Bone[] = [];
   /** hair (ponytails, long hair) on spring bones: step it with update(dt) */
   springs: SpringBones | null = null;
+  /** soft-body jiggle (chest, belly, glutes, arms, thighs) */
+  soft: SoftBody | null = null;
+  private baseMorphs = 0;
   /** skirts as simulated cloth */
   cloth: ClothSim | null = null;
   map: BodyMap | null = null;
@@ -36,6 +41,7 @@ export class AvatarDresser {
     // its own geometry: clones of one avatar share geometry, and dressing rewrites the index (hidden skin) and colours
     this.body.geometry = this.body.geometry.clone();
     this.fullIndex = (this.body.geometry.getIndex() as THREE.BufferAttribute).clone();
+    this.baseMorphs = this.body.geometry.morphAttributes.position?.length ?? 0;
   }
 
   /** every mesh carrying body_* blend shapes (body + garments), for applyBodyShape */
@@ -59,13 +65,15 @@ export class AvatarDresser {
     this.addedBones = [];
     this.springs = null;
     this.cloth = null;                         // its render mesh sits beside the skirt, so it left with the garment
+    this.soft = null;
+    stripSoftMorphs(this.body, this.baseMorphs);
     this.body.geometry.setIndex(this.fullIndex.clone());
   }
 
   /** step the simulations (spring-bone hair); call once a frame after the pose is set */
-  update(dt: number): void { this.springs?.update(dt); this.cloth?.update(dt); }
+  update(dt: number): void { this.soft?.update(dt); this.springs?.update(dt); this.cloth?.update(dt); }
 
-  apply(sel: OutfitSelection, skin: string): void {
+  apply(sel: OutfitSelection, skin: string, sliders: Record<string, number> = {}): void {
     this.clear();
     const map = this.map = buildBodyMap(this.body);
     const parent = this.body.parent ?? this.scene;
@@ -107,6 +115,10 @@ export class AvatarDresser {
       const hair = buildHair(map, argilla ? { ...style, strands: undefined, ponytail: undefined } : style, sel.hairColor);
       if (argilla) {
         for (const m of argilla.meshes) hair.add(m);                       // braids, locs, ponytails and long hair hang below hats
+        // long hair, locs and braids hang on spring chains (the ponytail brings its own)
+        const hanging = argilla.meshes.filter((m) => m.name !== 'hair:ponytail' && (m as THREE.SkinnedMesh).isSkinnedMesh) as THREE.SkinnedMesh[];
+        const rig = rigHangingHair(map, hanging, style.strands?.kind === 'loc' ? 0.7 : style.strands?.kind === 'braid' || style.id === 'cornrows' ? 0.6 : 0.3);
+        if (rig) { this.addedBones.push(...rig.bones); springs.push(...rig.springs); }
         this.addedBones.push(...argilla.bones);
         springs.push(...argilla.springs);
       }
@@ -121,6 +133,10 @@ export class AvatarDresser {
     for (const g of gear) { const a = buildAccessory(map, g); parent.add(a); this.items.push(a); }
 
     this.paintSkin(map, skin);
+    // soft body over the skin and whatever was cut from it
+    const softMeshes: Array<{ mesh: THREE.Mesh; src: ArrayLike<number> | null }> = [{ mesh: this.body, src: null }];
+    for (const it of this.items) it.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.userData.src) softMeshes.push({ mesh: o as THREE.Mesh, src: o.userData.src as Int32Array }); });
+    try { this.soft = new SoftBody(map, softMeshes, sliders); } catch (e) { console.warn('[wardrobe] soft body unavailable:', e); }
     const caps = this.capsules(map);
     if (springs.length) this.springs = new SpringBones(this.scene, springs, caps);
     const cloth: ClothSimSpec[] = [];
