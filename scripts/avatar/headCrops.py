@@ -16,6 +16,8 @@ from PIL import Image
 
 os.environ.setdefault("U2NET_HOME", r"D:\Plajah Models\u2net")
 import rembg  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from upscale import upscale4  # noqa: E402
 
 sheet, out_dir, look = sys.argv[1], sys.argv[2], sys.argv[3]
 os.makedirs(out_dir, exist_ok=True)
@@ -49,7 +51,11 @@ def head(fig, name):
     cx = (xs.min() + xs.max()) / 2
     side = max(bottom - top, xs.max() - xs.min()) * 1.12
     box = (int(cx - side / 2), int(top - side * 0.06), int(cx + side / 2), int(top - side * 0.06 + side))
-    crop = cut.crop(box).resize((640, 640), Image.LANCZOS)
+    # 4x more pixels (RealESRGAN, on this PC), then cut out on the sharp copy
+    big = upscale4(img.crop(box))
+    if name == 'front':
+        big.save(os.path.join(out_dir, f"{look}-face.png"))           # the sharp face, with its backdrop, for landmarks
+    crop = rembg.remove(big, session=session).resize((640, 640), Image.LANCZOS)
     canvas = Image.new("RGBA", (768, 768), (0, 0, 0, 0))
     canvas.paste(crop, (64, 64), crop)
     canvas.save(os.path.join(out_dir, f"{look}-{name}.png"))

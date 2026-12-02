@@ -255,7 +255,7 @@ async function fitLikeness(target: P2[], start?: Map<number, THREE.Vector3>): Pr
       const fade = Math.min(1, wmax * 2);                                         // fades out away from the face
       const mx = (wx / ws) / pxPerM * fade * 0.8, my = -(wy / ws) / pxPerM * fade * 0.8;
       const cur = acc.get(i) ?? new THREE.Vector3();
-      cur.x = Math.max(-0.006, Math.min(0.006, cur.x + mx)); cur.y = Math.max(-0.006, Math.min(0.006, cur.y + my));
+      cur.x = Math.max(-0.03, Math.min(0.03, cur.x + mx)); cur.y = Math.max(-0.03, Math.min(0.03, cur.y + my));
       acc.set(i, cur);
     }
     const enc = encode(acc);
@@ -426,14 +426,10 @@ async function fitHead(lookId: string): Promise<{ depth: Map<number, THREE.Vecto
       const de = Math.min(p.distanceTo(H.eyeL), p.distanceTo(H.eyeR));
       if (de < 0.022 || r === REGION.lips || Math.hypot((p.x - H.centre.x) / 1.4, p.y - H.mouthY) < 0.02) continue;
       n.set(map.normal[i * 3], map.normal[i * 3 + 1], map.normal[i * 3 + 2]).normalize();
-      let best: THREE.Vector3 | null = null;
-      for (const dir of [n, n.clone().negate()]) {
-        rc.set(p.clone().addScaledVector(dir, -0.0005), dir); rc.far = 0.025;
-        const h = rc.intersectObject(head, false)[0];
-        if (h && (!best || h.distance < best.distanceTo(p))) best = h.point.clone();
-      }
-      if (!best) continue;
-      const dv = best.sub(p);
+      // the nearest point on the rebuilt head (all three directions: the real structure, not just depth)
+      const cp = (hgeo as any).boundsTree.closestPointToPoint(p, {}) as { point: THREE.Vector3; distance: number } | null;
+      if (!cp || cp.distance > 0.03) continue;
+      const dv = cp.point.clone().sub(p);
       // a beard's volume is in the head mesh's jaw: don't grow the jaw outward under it
       if (beard && p.y < H.mouthY + 0.01 && dv.dot(n) > 0) dv.addScaledVector(n, -Math.min(dv.dot(n), 0.006));
       delta.set(i, dv);
@@ -462,8 +458,7 @@ async function fitHead(lookId: string): Promise<{ depth: Map<number, THREE.Vecto
       for (const [i, v] of next) delta.set(i, v);
     }
     for (const [i, v] of delta) v.multiplyScalar(zoneW.get(i) ?? 0);
-    // keep only the depth (front-to-back) part: the photo's landmarks set the front proportions
-    for (const v of delta.values()) { v.x = 0; v.y = 0; }
+    // the whole shape is kept; the photo's landmarks refine it on top
     (window as any).__headFit = { eyes: (d.dresser as any)?.eyes?.length, eyeNames: [] as string[], rms: +rms.toFixed(4), scale: +new THREE.Vector3().setFromMatrixScale(M).x.toFixed(4), verts: delta.size };
     // ── hair volume: how far the rebuilt head stands out from our scalp, along its normals ──
     // (the alignment's own offset is taken out using the forehead just under the hairline, which is skin on both)
@@ -502,7 +497,28 @@ async function fitHead(lookId: string): Promise<{ depth: Map<number, THREE.Vecto
   }
 }
 
+/** the same point stored twice (UV seams) must move together, or the mesh cracks */
+let weldGroups: number[][] | null = null;
+function weld(acc: Map<number, THREE.Vector3>): void {
+  const map = D().fit.map;
+  if (!weldGroups) {
+    const byKey = new Map<string, number[]>();
+    for (let i = 0; i < map.count; i++) {
+      const k = `${Math.round(map.pos[i * 3] * 2e4)},${Math.round(map.pos[i * 3 + 1] * 2e4)},${Math.round(map.pos[i * 3 + 2] * 2e4)}`;
+      (byKey.get(k) ?? byKey.set(k, []).get(k)!).push(i);
+    }
+    weldGroups = [...byKey.values()].filter((g) => g.length > 1);
+  }
+  for (const g of weldGroups) {
+    const vs = g.map((i) => acc.get(i)).filter((v): v is THREE.Vector3 => !!v);
+    if (!vs.length) continue;
+    const m = vs.reduce((a, v) => a.add(v), new THREE.Vector3()).divideScalar(g.length);
+    for (const i of g) acc.set(i, m.clone());
+  }
+}
+
 function encode(acc: Map<number, THREE.Vector3>): { v: number[]; d: string } | null {
+  weld(acc);
   const v: number[] = [], b: number[] = [];
   for (const [i, x] of acc) { const q = [x.x, x.y, x.z].map((c) => Math.max(-127, Math.min(127, Math.round(c / 0.00025)))); if (q.every((c) => c === 0)) continue; v.push(i); b.push(...q.map((c) => (c + 256) % 256)); }
   if (!v.length) return null;
@@ -589,7 +605,14 @@ export async function fitLook(lookId: string, file: string): Promise<Record<stri
   for (let y = ref.y0; y < ref.y0 + fh * 0.08; y++) for (let x = ref.x0; x <= ref.x1; x++) if (ref.mask[y * ref.W + x]) { hx += x; hn++; }
   const fcx = hn ? hx / hn : (ref.x0 + ref.x1) / 2;
   let refFace: HTMLCanvasElement | null = null, rl: any = null;
-  for (const [sc, dy] of [[0.16, -0.1], [0.2, -0.12], [0.13, -0.05], [0.24, -0.15], [0.11, 0]] as const) {
+  // the sharp copy (RealESRGAN x4, scripts/avatar/headCrops.py) when there is one
+  try {
+    const up = new Image(); up.src = `/__bases/heads/${lookId}-face.png`; await up.decode();
+    const c = snapshot(up, -up.naturalWidth * 0.15, -up.naturalHeight * 0.15, up.naturalWidth * 1.3, up.naturalHeight * 1.3, 384);
+    const r = (await faceLandmarker()).detect(c)?.faceLandmarks?.[0];
+    if (r) { refFace = c; rl = r; }
+  } catch { /* no sharp copy: crop the sheet */ }
+  for (const [sc, dy] of (rl ? [] : [[0.16, -0.1], [0.2, -0.12], [0.13, -0.05], [0.24, -0.15], [0.11, 0]]) as Array<[number, number]>) {
     const head = fh * sc;
     const c = snapshot(ref.full, fcx - head * 0.75, ref.y0 + head * dy, head * 1.5, head * 1.5, 384);
     const r = (await faceLandmarker()).detect(c)?.faceLandmarks?.[0];
@@ -600,10 +623,10 @@ export async function fitLook(lookId: string, file: string): Promise<Record<stri
     const target = normalise(rl, 384, 384);
     setHelpersVisible(false);
     // landmark distance + a pull toward the neutral face (a 70 px face can't justify extreme sculpting)
-    const reg = () => SCULPT.reduce((t, c) => t + (st.sculpt[c.id] ?? 0) ** 2, 0) * 0.00004;
+    const reg = () => SCULPT.reduce((t, c) => t + (st.sculpt[c.id] ?? 0) ** 2, 0) * 0.00001;
     const faceLoss = async () => { d.fit.applyShapeOnly(); const s = await faceShot(); return s ? loss(normalise(s.lm, 384, 384), target) + reg() : 9; };
     const params = [
-      ...SCULPT.filter((c) => c.face && !c.id.startsWith('ear') && c.id !== 'headFat').map((c) => ({ get: () => st.sculpt[c.id] ?? 0, set: (v: number) => { st.sculpt[c.id] = v; }, lo: -0.7, hi: 0.7 })),
+      ...SCULPT.filter((c) => c.face && !c.id.startsWith('ear') && c.id !== 'headFat').map((c) => ({ get: () => st.sculpt[c.id] ?? 0, set: (v: number) => { st.sculpt[c.id] = v; }, lo: -1, hi: 1 })),
     ];
     const before = await faceLoss();
     const after = await coordinateDescent(params, faceLoss, [0.3, 0.15, 0.08]);
@@ -614,7 +637,7 @@ export async function fitLook(lookId: string, file: string): Promise<Record<stri
     // depth from the reconstructed head (scripts/avatar/headMeshes.ts), then the front proportions from the photo
     const head = await fitHead(lookId);
     const likeness = await fitLikeness(target, head?.depth);
-    report.likenessFrom = head ? `head depth (align ${head.align}) + landmarks` : 'landmarks';
+    report.likenessFrom = head ? `head shape (align ${head.align}) + landmarks` : 'landmarks';
     (report as any).__hair = head?.hairShape ?? null;
     (report as any).__likeness = likeness;
     report.likenessVerts = likeness?.v.length ?? 0;
@@ -674,6 +697,27 @@ export async function fitLook(lookId: string, file: string): Promise<Record<stri
   const b1 = await coordinateDescent(bodyParams, bodyLoss, [0.25, 0.12, 0.06]);
   report.bodyLoss = [+b0.toFixed(5), +b1.toFixed(5)];
   report.refWidths = refW.map((w) => +w.toFixed(3));
+
+  // ── proof: the geometry alone (grey clay, no skin, no hair), front and three-quarter ──
+  {
+    const scene = d.scene as THREE.Scene, cam = d.camera as THREE.PerspectiveCamera, ctl = d.controls, H = d.fit.map.head;
+    setHelpersVisible(false);
+    scene.overrideMaterial = new THREE.MeshStandardMaterial({ color: 0xc8c0b8, roughness: 0.7 });
+    const out = document.createElement('canvas'); out.width = 768; out.height = 384;
+    const og = out.getContext('2d')!;
+    const c0 = new THREE.Vector3(0, H.eyeL.y - 0.03, H.centre.z);
+    for (const [k, dir] of [[0, new THREE.Vector3(0, 0, 1)], [1, new THREE.Vector3(0.75, 0, 0.66).normalize()]] as const) {
+      cam.clearViewOffset(); cam.fov = 20; cam.updateProjectionMatrix();
+      ctl.target.copy(c0); cam.position.copy(c0).addScaledVector(dir, 0.85); ctl.update();
+      await raf();
+      const src = canvas(), sz = Math.min(src.width, src.height) * 0.7;
+      og.drawImage(src, (src.width - sz) / 2, (src.height - sz) / 2, sz, sz, k * 384, 0, 384, 384);
+    }
+    scene.overrideMaterial = null;
+    setHelpersVisible(true);
+    const blob = await new Promise<Blob>((r) => out.toBlob((b) => r(b!), 'image/jpeg', 0.9));
+    await fetch(`/__bases/fit/${lookId}-geo.jpg`, { method: 'POST', body: blob });
+  }
 
   // ── result ──
   d.fit.redress();

@@ -58,9 +58,12 @@ export class AvatarDresser {
       if (l) {
         const ep = e.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
         const c = new THREE.Vector3(); for (let k = 0; k < ep.count; k++) c.add(new THREE.Vector3().fromBufferAttribute(ep, k)); c.divideScalar(ep.count);
+        let r = 0; for (let k = 0; k < ep.count; k++) r = Math.max(r, c.distanceTo(new THREE.Vector3().fromBufferAttribute(ep, k)));
+        // the lids: body vertices around the eyeball's front, just outside its radius (the eyeball sits where they do)
         const m = new THREE.Vector3(); let cnt = 0;
         for (let vi = 0; vi < bp.count; vi++) {
-          if (Math.hypot(bp.getX(vi) - c.x, bp.getY(vi) - c.y, bp.getZ(vi) - c.z) > 0.016) continue;
+          const dd = Math.hypot(bp.getX(vi) - c.x, bp.getY(vi) - c.y, bp.getZ(vi) - c.z);
+          if (dd < r * 0.95 || dd > r * 1.45 || bp.getZ(vi) < c.z) continue;
           m.x += attr.array[vi * 3]; m.y += attr.array[vi * 3 + 1]; m.z += attr.array[vi * 3 + 2]; cnt++;
         }
         if (cnt) { m.divideScalar(cnt); for (let k = 0; k < ep.count; k++) ea.setXYZ(k, m.x, m.y, m.z); }
