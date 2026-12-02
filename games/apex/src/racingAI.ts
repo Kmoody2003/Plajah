@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import type { CarSpec } from './manufacturers';
-import { createCarState, stepCarPhysics, type CarInput, type CarState } from './physics';
+import { createCarState, type CarInput, type CarState } from './physics';
+import { aiAssists, aiLimits, currentDriveModel, stepAiCar, type DriveModelId, type DynAssists } from './vehicleDynamics';
 import type { BoxCollider, SurfaceType } from './world';
 import type { PlaykitNpuRuntime } from '../../../playkit/platform/npuRuntime';
 
@@ -85,6 +86,18 @@ export class CompetitionEngine {
   private _npuTick = 0;
   private _npuPending = false;
   private goElapsed = 0;
+  /** the driving model the rivals race on: the one the player picked when the grid formed, so the race is fair */
+  public driveModel: DriveModelId = 'classic';
+  private aiAid: DynAssists | null = null;
+  /** on the tyre model the car takes a moment to build slip and turn: look this many seconds further ahead to turn in on time */
+  private leadS = 0;
+  private limits = new WeakMap<CarSpec, { latAccel: number; brakeDecel: number }>();
+  private limitsFor(spec: CarSpec): { latAccel: number; brakeDecel: number } | null {
+    if (!this.aiAid) return null;
+    let l = this.limits.get(spec);
+    if (!l) { l = aiLimits(spec, this.aiAid); this.limits.set(spec, l); }
+    return l;
+  }
   private _sampleA: SplineSample = { t: 0, pos: new THREE.Vector3(), tanX: 0, tanZ: 1, rightX: 1, rightZ: 0, cumLen: 0 };
   private _sampleB: SplineSample = { t: 0, pos: new THREE.Vector3(), tanX: 0, tanZ: 1, rightX: 1, rightZ: 0, cumLen: 0 };
   private _sampleC: SplineSample = { t: 0, pos: new THREE.Vector3(), tanX: 0, tanZ: 1, rightX: 1, rightZ: 0, cumLen: 0 };
@@ -100,7 +113,7 @@ export class CompetitionEngine {
     circuitPts: THREE.Vector3[],
     specs: CarSpec[],
     ground: (x: number, z: number) => number,
-    options?: { totalLaps?: number; includePlayer?: boolean; totalCars?: number }
+    options?: { totalLaps?: number; includePlayer?: boolean; totalCars?: number; driveModel?: DriveModelId }
   ): RacerEntry[] {
     if (circuitPts.length < 3) {
       throw new Error('CompetitionEngine.createGrid requires at least 3 circuit points.');
@@ -110,6 +123,11 @@ export class CompetitionEngine {
     }
 
     this.totalLaps = options?.totalLaps ?? 3;
+    this.driveModel = options?.driveModel ?? currentDriveModel();
+    this.aiAid = aiAssists(this.driveModel);
+    this.leadS = this.aiAid ? 0.08 : 0;
+    this.limits = new WeakMap();
+    for (const sp of specs) this.limitsFor(sp);                        // measure each car once, before the lights
     const includePlayer = options?.includePlayer ?? true;
 
     this.curve = new THREE.CatmullRomCurve3(circuitPts, true, 'centripetal', 0.5);
@@ -251,7 +269,7 @@ export class CompetitionEngine {
 
       const input = this.computeAIInput(entry, i, safeDt);
       entry.brakeAmt = input.brake;
-      stepCarPhysics(entry.state, entry.spec, input, safeDt, terrainHeight, surfaceAt, colliders);
+      stepAiCar(entry.state, entry.spec, input, safeDt, terrainHeight, surfaceAt, colliders, this.aiAid);
 
       // Slipstream draft bonus when within 14m directly behind another car
       this.applySlipstreamDraft(entry, i, safeDt);
@@ -453,7 +471,7 @@ export class CompetitionEngine {
     const cornerSpeedLimit = this.computeLookaheadCornerSpeed(entry.splineT, spec, entry.basePace);
     const inTightBend = cornerSpeedLimit < 32;
     const lookaheadM = THREE.MathUtils.clamp(
-      (inTightBend ? 8.5 : 11.0) + state.speedMps * (inTightBend ? 0.22 : 0.30),
+      (inTightBend ? 8.5 : 11.0) + state.speedMps * ((inTightBend ? 0.22 : 0.30) + this.leadS),
       8.5,
       25
     );
@@ -466,7 +484,8 @@ export class CompetitionEngine {
 
     const desiredYaw = Math.atan2(tx - state.pos.x, tz - state.pos.z);
     const yawErr = wrapAngle(desiredYaw - state.yaw);
-    const steer = THREE.MathUtils.clamp(yawErr * 2.5 - state.angularVel * 0.22, -1, 1);
+    // on the tyre model the car answers the wheel a beat later (slip has to build), so the driver steers more firmly
+    const steer = THREE.MathUtils.clamp(yawErr * (this.aiAid ? 3.5 : 2.5) - state.angularVel * 0.22, -1, 1);
 
     // ── C. Kinematic braking-distance speed control ──
     const topPaceSpeed = spec.topSpeedMps * entry.basePace;
@@ -477,7 +496,8 @@ export class CompetitionEngine {
     const speedExcess = state.speedMps - targetSpeed;
 
     if (speedExcess > 1.4 && state.speedMps > 11.0) {
-      brake = THREE.MathUtils.clamp(speedExcess / 9.5, 0.22, 1.0);
+      // on the tyre model, brake firmly as soon as the car is over its plan: the plan assumes the measured stopping power from the start
+      brake = this.aiAid ? THREE.MathUtils.clamp(speedExcess / 2.5, 0.35, 1.0) : THREE.MathUtils.clamp(speedExcess / 9.5, 0.22, 1.0);
       throttle = 0;
     } else if (speedExcess > -1.2 && state.speedMps > 11.0) {
       throttle = 0.30 * trafficThrottleCap;
@@ -504,8 +524,10 @@ export class CompetitionEngine {
   private computeLookaheadCornerSpeed(splineT: number, spec: CarSpec, basePace: number): number {
     // True kinematic braking envelope across 8..175 m ahead so 180 mph supercars brake smoothly for 90-deg hairpins
     const checkDistances = [8, 16, 26, 40, 56, 76, 100, 130, 165];
-    const maxLatAccel = spec.corneringGrip * 9.81 * 0.78;
-    const aiBrakeDecel = 13.0; // m/s^2 conservative braking budget (stays clean even on wet tarmac)
+    // Classic: the old grip guess. On the tyre model: what this car measurably does, with a driver's margin (80% of peak cornering, 80% of full braking)
+    const lim = this.limitsFor(spec);
+    const maxLatAccel = lim ? lim.latAccel * 0.8 : spec.corneringGrip * 9.81 * 0.78;
+    const aiBrakeDecel = lim ? Math.min(13, lim.brakeDecel * 0.8) : 13.0; // m/s^2 conservative braking budget (stays clean even on wet tarmac)
     let allowedSpeed = spec.topSpeedMps * basePace;
 
     for (const distM of checkDistances) {

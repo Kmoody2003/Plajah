@@ -13,7 +13,8 @@
  */
 
 import * as THREE from 'three';
-import { createCarState, stepCarPhysics, type CarInput, type CarState } from './physics';
+import { createCarState, type CarInput, type CarState } from './physics';
+import { aiAssists, currentDriveModel, stepAiCar, type DynAssists } from './vehicleDynamics';
 import { CARS, type CarSpec } from './manufacturers';
 import { hasScanCar, loadScanOpponentCar } from './scancar';
 import { mergeByMaterial } from './carBatch';
@@ -240,6 +241,8 @@ export class CopsAndRobbersMode {
   private crewRunners: { mesh: THREE.Group; pos: THREE.Vector3; boarded: boolean }[] = [];
   private hideoutBeacon: THREE.Mesh;
   private sirenClock = 0;
+  /** the police and getaway cars drive the model the player picked when the chase began (with an AI driver's aids) */
+  private aiAid: DynAssists | null = aiAssists(currentDriveModel());
 
   constructor(
     choice: PursuitRoleChoice,
@@ -529,7 +532,7 @@ export class CopsAndRobbersMode {
           steer: THREE.MathUtils.clamp(diff * 1.8, -1, 1),
           handbrake: false,
         };
-        stepCarPhysics(cop.carState, cop.spec, aiInput, dt, ground, surfaceAt, []);
+        stepAiCar(cop.carState, cop.spec, aiInput, dt, ground, surfaceAt, [], this.aiAid);
         cop.mesh.position.copy(cop.carState.pos);
         cop.mesh.rotation.y = cop.carState.yaw;
         (cop.mesh.userData.update as ((sp: number, st: number, dt: number, lights?: boolean, brake?: number) => void) | undefined)?.(cop.carState.forwardSpeed, cop.carState.steerAngle, dt, true, aiInput.brake);
@@ -572,7 +575,7 @@ export class CopsAndRobbersMode {
         let diff = desiredYaw - cop.carState.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        stepCarPhysics(
+        stepAiCar(
           cop.carState,
           cop.spec,
           {
@@ -584,7 +587,8 @@ export class CopsAndRobbersMode {
           dt,
           ground,
           surfaceAt,
-          []
+          [],
+          this.aiAid
         );
         cop.mesh.position.copy(cop.carState.pos);
         cop.mesh.rotation.y = cop.carState.yaw;
@@ -600,7 +604,7 @@ export class CopsAndRobbersMode {
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
 
-        stepCarPhysics(
+        stepAiCar(
           rob.carState,
           rob.spec,
           {
@@ -612,7 +616,8 @@ export class CopsAndRobbersMode {
           dt,
           ground,
           surfaceAt,
-          []
+          [],
+          this.aiAid
         );
         rob.mesh.position.copy(rob.carState.pos);
         rob.mesh.rotation.y = rob.carState.yaw;

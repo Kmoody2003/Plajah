@@ -544,3 +544,58 @@ export function measurePerformance(spec: CarSpec, model: DriveModelId = currentD
   perfCache.set(key, r);
   return r;
 }
+
+// ── AI drivers on the tyre model ─────────────────────────────────────────────────────────────────────────────
+// Race rivals and pursuit cars drive the same model the player picked, so a race is fair on every model. An AI driver never
+// switches its aids off: it gets the model's preset plus stability management and a driver's catch when the tail steps out.
+
+/** the aids an AI driver uses on a model (null: Classic, the old arcade step) */
+export function aiAssists(model: DriveModelId): DynAssists | null {
+  if (model === 'classic') return null;
+  const p = DRIVE_PRESETS[model];
+  return { ...p, stm: true, counterSteer: Math.max(p.counterSteer, 0.6) };
+}
+
+/** one AI step on its model: Classic, or the tyre model with the AI's aids */
+export function stepAiCar(
+  state: CarState, spec: CarSpec, input: CarInput, dt: number,
+  terrainHeight: (x: number, z: number) => number, surfaceAt: (x: number, z: number) => SurfaceType, colliders: BoxCollider[],
+  assists: DynAssists | null,
+): void {
+  if (assists) stepCarDynamics(state, spec, input, dt, terrainHeight, surfaceAt, colliders, assists);
+  else stepCarPhysics(state, spec, input, dt, terrainHeight, surfaceAt, colliders);
+}
+
+const limitCache = new Map<string, { latAccel: number; brakeDecel: number }>();
+/** what an AI driver can plan on, measured on the tyre model rather than guessed: peak cornering acceleration at 90 km/h
+ *  (a slow steering ramp at held speed) and the mean deceleration of a full stop from 100 km/h, flat asphalt, m/s². Cached per spec and aids. */
+export function aiLimits(spec: CarSpec, assists: DynAssists): { latAccel: number; brakeDecel: number } {
+  const key = JSON.stringify([assists, spec.massKg, spec.engine.peakHp, spec.corneringGrip, spec.aeroDownforce, spec.drivetrain, spec.wheelbase, spec.trackWidth,
+    spec.cgHeightM, spec.suspension, spec.brakes.maxTorqueNm, spec.brakes.frontBias, spec.dyn]);
+  const hit = limitCache.get(key);
+  if (hit) return hit;
+  const flat = (): number => 0, asphalt = (): 'asphalt' => 'asphalt', dt = 1 / 120;
+  const launch = (v: number): CarState => {
+    const s = createCarState(0, 0, 0, 0);
+    for (let t = 0; t < 0.3; t += dt) stepCarDynamics(s, spec, { throttle: 0, brake: 0, steer: 0, handbrake: false }, dt, flat, asphalt, [], assists);
+    s.vel.set(Math.sin(s.yaw) * v, 0, Math.cos(s.yaw) * v);                    // a jump in velocity: the wheels are spun up to match
+    return s;
+  };
+  // cornering: hold 25 m/s and wind the steering on over 5 s; the peak of a 0.25 s average of v·yaw rate
+  const vHold = 25, s = launch(vHold);
+  let lat = 0, avg = 0;
+  for (let t = 0; t < 5; t += dt) {
+    const throttle = Math.max(0, Math.min(1, (vHold - s.speedMps) * 0.4 + 0.15));
+    stepCarDynamics(s, spec, { throttle, brake: 0, steer: Math.min(1, t / 4.5), handbrake: false }, dt, flat, asphalt, [], assists);
+    avg += (Math.abs(s.speedMps * s.angularVel) - avg) * (dt / 0.25);
+    if (s.speedMps > vHold * 0.85) lat = Math.max(lat, avg);
+  }
+  // braking: 100 km/h to 3 m/s, mean deceleration from the distance it took
+  const b = launch(100 / 3.6), x0 = b.pos.x, z0 = b.pos.z;
+  for (let t = 0; t < 12 && (t < 0.05 || b.speedMps > 3); t += dt) stepCarDynamics(b, spec, { throttle: 0, brake: 1, steer: 0, handbrake: false }, dt, flat, asphalt, [], assists);
+  const dist = Math.max(1, Math.hypot(b.pos.x - x0, b.pos.z - z0));
+  const r = { latAccel: Math.max(4, lat), brakeDecel: Math.max(4, ((100 / 3.6) ** 2 - b.speedMps ** 2) / (2 * dist)) };
+  if (limitCache.size > 200) limitCache.clear();
+  limitCache.set(key, r);
+  return r;
+}

@@ -349,3 +349,35 @@ Still open:
 - Tyre temperature and wear.
 - Water depth per tyre in the wet.
 - AI and traffic on the tyre model.
+
+## Step 8: AI drivers on the tyre model
+
+Race rivals and the pursuit cars (police and the getaway car) now drive the model the player picked: Classic, Arcade or Simulation. The model is read when the grid forms or the chase starts, so a race is fair on every model.
+
+- **The AI drives with aids on.** It uses the model's preset plus stability management and a driver's catch when the tail steps out (`aiAssists`). One step goes through `stepAiCar`.
+- **The AI plans on measured numbers, not guessed ones.** `aiLimits` measures each car's peak cornering at 90 km/h and its full stop from 100 km/h on the tyre model, once per car before the lights. The AI then plans corners at 80% of that grip and braking at 80% of that stopping power. These match the test track within 2–5%:
+
+  | Car | Cornering, AI / test track | Braking, AI / test track |
+  |---|---|---|
+  | Kestrel | 1.04 / 1.05 g | 1.28 / 1.32 g |
+  | Continental | 0.86 / 0.86 g | 1.04 / 1.08 g |
+
+- **On the tyre model the AI driver steers more firmly and brakes as soon as it is over its plan.** The car takes a beat to build slip, so the AI also looks 0.08 s further ahead.
+- **Traffic is unchanged.** Traffic cars follow their lanes kinematically and never ran car physics.
+
+New headless test: `games/apex/tools/aiRace.ts` runs 8 rivals for 2 laps of a 2.3 km test circuit (straights, sweeper, 90° corner, chicane, hairpin) on each model.
+
+| Model | Finished | Slides past 25° | Barrier hits | Best laps (Aurelia … Continental) | Cost per car per frame |
+|---|---|---|---|---|---|
+| Classic | 8/8 | 0 | 0 | 50.6 … 67.7 s (unchanged) | 17 µs |
+| Arcade | 8/8 | 0 | 0 | 51.3 … 65.7 s | 38 µs |
+| Simulation | 8/8 | 0 | 0 | 54.2 … 69.9 s | 27 µs |
+
+Simulation laps are about 6% slower than Classic, because the cars carry real grip limits. The order of the field stays the same. Before the tuning, Simulation rivals touched the chicane wall 7–11 times per race. Half of that was a bug: the braking measurement ended on its first step, so the AI fell back to a fixed 13 m/s² and over-braked heavy cars in its plans.
+
+Still open:
+
+- Tyre temperature and wear.
+- Water depth per tyre in the wet.
+- A rear anti-roll-bar part in the garage.
+- Rivals don't yet adapt their pace to the wet on the tyre model. Their measured limits are taken on dry asphalt; the tyre model itself still lowers grip in the rain.
