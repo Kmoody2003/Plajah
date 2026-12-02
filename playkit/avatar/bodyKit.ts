@@ -25,6 +25,8 @@ export interface AvatarConfig {
   sculpt?: Record<string, number>;
   /** wear this look's fitted face colouring (catalog LOOKS faceTint) */
   faceLook?: string;
+  /** the player's own face shape (Face tab: Match to photo + brushes), in the likeness format; replaces the look's */
+  faceShape?: { v: number[]; d: string };
 }
 
 export const DEFAULT_AVATAR: AvatarConfig = {
@@ -40,6 +42,15 @@ export const DEFAULT_AVATAR: AvatarConfig = {
 
 /** Where a saved avatar lives on this device until Plajah ID sync carries it everywhere. */
 export const AVATAR_STORAGE_KEY = 'plajah.avatar.v1';
+
+/** a likeness: vertex ids and 3 bytes each (base64) */
+function validFaceShape(f: unknown): { v: number[]; d: string } | undefined {
+  const o = f as { v?: unknown; d?: unknown } | null | undefined;
+  if (!o || !Array.isArray(o.v) || typeof o.d !== 'string' || o.v.length > 40000) return undefined;
+  if (!o.v.every((n) => Number.isInteger(n) && n >= 0)) return undefined;
+  try { if (atob(o.d).length !== o.v.length * 3) return undefined; } catch { return undefined; }
+  return { v: o.v as number[], d: o.d };
+}
 
 export function normaliseAvatar(raw: unknown): AvatarConfig {
   const r = (raw ?? {}) as Partial<AvatarConfig>;
@@ -60,6 +71,7 @@ export function normaliseAvatar(raw: unknown): AvatarConfig {
     outfit: normaliseOutfit(r.outfit, typeof r.look === 'string' ? r.look : undefined),
     sculpt: normaliseSculpt(r.sculpt),
     faceLook: typeof r.faceLook === 'string' ? r.faceLook : undefined,
+    faceShape: validFaceShape(r.faceShape),
   };
 }
 

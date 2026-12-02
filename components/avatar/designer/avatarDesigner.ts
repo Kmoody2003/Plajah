@@ -23,6 +23,7 @@ import { TEMPLATES, type Slot } from '../../../playkit/avatar/wardrobe/garments'
 import { HAIR_STYLES, HAIR_COLORS, BEARD_STYLES, BROW_STYLES } from '../../../playkit/avatar/wardrobe/hair';
 import { SCULPT } from '../../../playkit/avatar/sculpt';
 import { contextFromUrl, applyContextTheme } from './context';
+import { FaceTools } from './faceTab';
 import { GARMENTS, ACCESSORIES, LOOKS, GARMENT_BY_ID, ACCESSORY_BY_ID, LOOK_BY_ID, DEFAULT_OUTFIT, type Look, type OutfitSelection } from '../../../playkit/avatar/wardrobe/catalog';
 
 // ── state ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -33,6 +34,8 @@ const state = {
   outfit: { ...DEFAULT_OUTFIT, gear: [...DEFAULT_OUTFIT.gear] } as OutfitSelection,
   sculpt: {} as Record<string, number>,
   faceLook: '' as string,
+  /** the player's own face shape (Face tab), over the look's */
+  faceShape: null as { v: number[]; d: string } | null,
   sliders: Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])) as Record<string, number>,
   preset: '' as string,
   skin: '#c68a64',
@@ -200,6 +203,7 @@ function setMorph(name: string, v: number) {
  *  rebuilt for the new body a moment after the slider stops. */
 let pendingLikeness: { v: number[]; d: string } | null = null;
 let pendingHair: { hair: string; v: number[]; t: string } | null = null;
+const likenessNow = () => pendingLikeness ?? state.faceShape ?? (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.likeness ?? null : null);
 const faceTintNow = () => (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.faceTint ?? null : null);
 
 function applyBody() {
@@ -233,7 +237,7 @@ function stepMotion(dt: number) {
 
 function redress() {
   if (poser) poser.begin();
-  dresser?.setLikeness(state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.likeness ?? (pendingLikeness) : pendingLikeness);
+  dresser?.setLikeness(likenessNow());
   if (dresser) dresser.hairShape = pendingHair ?? (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.hairShape ?? null : null);                // the skeleton is fitted and the clothes built in the rest pose
   if (!sceneRoot || !dresser) return;
   fitSkeleton(sceneRoot, state.sliders, boneDeltas);
@@ -380,7 +384,8 @@ function renderPanel() {
     <div class="ad-eyebrow">Eyes</div><div class="ad-swatches">${IRIS.map((c) =>
       `<button class="ad-swatch" data-iris="${c}" style="background:radial-gradient(circle,#050505 22%,${c} 24%,${c} 62%,#eee 64%)" aria-pressed="${state.iris === c}" aria-label="Eye colour ${c}"></button>`).join('')}</div>
     <div class="ad-eyebrow">Brows</div><div class="ad-chips">${BROW_STYLES.map((b) => chip(`data-brows="${b.id}"`, b.name, state.outfit.brows === b.id)).join('')}</div>
-    <div class="ad-eyebrow">Sculpt</div><div class="ad-chips"><button class="ad-chip" data-sculpt-reset>Reset face</button></div>
+    ${faceTools.html()}
+    <div class="ad-eyebrow">Features</div><div class="ad-chips"><button class="ad-chip" data-sculpt-reset>Reset face</button></div>
     ${sculptSliders(true)}`;
   } else if (t === 'skin') {
     ph.innerHTML = '<h2>Skin</h2><p>Pick a tone. Lips, nails and teeth follow it.</p>';
@@ -420,7 +425,7 @@ function wearLook(id: string) {
   state.skin = l.skin; if (l.iris) state.iris = l.iris;
   state.outfit = { ...l.outfit, gear: [...l.outfit.gear] };
   state.sculpt = { ...(l.sculpt ?? {}) };
-  state.faceLook = l.faceTint || l.likeness || l.hairShape ? l.id : ''; pendingLikeness = null; pendingHair = null;
+  state.faceLook = l.faceTint || l.likeness || l.hairShape ? l.id : ''; pendingLikeness = null; pendingHair = null; state.faceShape = null; faceTools.invalidate();
   applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);
   redress(); applyIris();
 }
@@ -429,6 +434,7 @@ app.addEventListener('click', (e) => {
   const el = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null;
   if (!el) return;
   const d = el.dataset;
+  if (faceTools.click(el)) return;
   const outfitChanged = () => { state.look = ''; redress(); renderPanel(); };
   if (d.tab) { state.tab = d.tab as Tab; document.querySelectorAll('.ad-tab').forEach((b) => b.setAttribute('aria-selected', String((b as HTMLElement).dataset.tab === d.tab))); renderPanel(); }
   else if (d.view) setView(d.view as keyof typeof VIEWS);
@@ -465,6 +471,7 @@ app.addEventListener('click', (e) => {
 });
 app.addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement;
+  if (faceTools.input(el)) return;
   const id = el.dataset.slider;
   if (!id) return;
   const v = parseFloat(el.value);
@@ -486,7 +493,7 @@ app.addEventListener('input', (e) => {
 // ── save ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 function currentConfig(): AvatarConfig {
   return normaliseAvatar({ version: 1, name: ($('name') as HTMLInputElement).value, sliders: state.sliders, skin: state.skin, iris: state.iris,
-    preset: state.preset || undefined, look: state.look || undefined, outfit: state.outfit, sculpt: state.sculpt, faceLook: state.faceLook || undefined });
+    preset: state.preset || undefined, look: state.look || undefined, outfit: state.outfit, sculpt: state.sculpt, faceLook: state.faceLook || undefined, faceShape: state.faceShape ?? undefined });
 }
 async function save(): Promise<boolean> {
   const cfg = currentConfig();
@@ -499,7 +506,7 @@ function restore() {
     if (!raw) return false;
     const cfg = normaliseAvatar(JSON.parse(raw));
     Object.assign(state.sliders, cfg.sliders); state.skin = cfg.skin; state.iris = cfg.iris; state.preset = cfg.preset ?? '';
-    state.look = cfg.look ?? ''; state.outfit = cfg.outfit; state.sculpt = { ...(cfg.sculpt ?? {}) }; state.faceLook = cfg.faceLook ?? '';
+    state.look = cfg.look ?? ''; state.outfit = cfg.outfit; state.sculpt = { ...(cfg.sculpt ?? {}) }; state.faceLook = cfg.faceLook ?? ''; state.faceShape = cfg.faceShape ?? null;
     ($('name') as HTMLInputElement).value = cfg.name;
     return true;
   } catch { return false; }
@@ -542,6 +549,23 @@ if (!restore()) {
   Object.assign(state.sliders, l.body); state.skin = l.skin;
 }
 resize();
+// ── Face tab tools: photo overlay, Match to photo, sculpt brushes (components/avatar/designer/faceTab.ts) ──
+let faceRedress = 0;
+const faceTools = new FaceTools({
+  renderer, camera, controls, scene,
+  body: () => dresser?.body ?? null,
+  map: () => dresser?.map ?? null,
+  likeness: () => likenessNow(),
+  commit: (l) => {
+    state.faceShape = l; pendingLikeness = null;
+    dresser?.setLikeness(likenessNow());
+    clearTimeout(faceRedress); faceRedress = window.setTimeout(redress, 700);   // hair and brows refit to the new face
+  },
+  headHeight: () => headHeight(),
+  faceView: () => setView('face'),
+  holdCamera: () => { camGoal = null; },
+  helpers: (on) => scene.traverse((o: any) => { if (o.isMesh && /^(hair|beard|brow|lashes|gear|skirt|collar)/.test(o.name)) o.visible = on; if (o.isGroup && /^(hair:|beard:|brows|gear:)/.test(o.name)) o.visible = on; }),
+}, vp, ctx.role, () => { if (state.tab === 'face') renderPanel(); });
 setView('full', true);
 renderPanel();
 fetch('/__refs/').then((r) => r.json()).then((list: string[]) => { refs = list; if (['hair', 'outfit', 'gear'].includes(state.tab)) renderPanel(); }).catch(() => {});
@@ -561,4 +585,4 @@ const fitHooks = {
   get root() { return sceneRoot; },
   renderPanel: () => renderPanel(),
 };
-(window as any).designer = { fit: fitHooks, setMotion, get poser() { return poser; }, state, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };
+(window as any).designer = { fit: fitHooks, faceTools, setMotion, get poser() { return poser; }, state, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };
