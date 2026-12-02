@@ -119,6 +119,11 @@ import { Fishing } from './fishing/fishingFx';
 import { loadLife, dayIndex, type LifeSim } from './life';
 import { LifeUi } from './life/lifeUi';
 import { Interiors } from './interiors/interiorFx';
+import { Hoops, type Roster } from './sports/basketballFx';
+import { COURT as HOOP_COURT } from './sports/basketball';
+import { HuntFx } from './hunting/huntFx';
+import { Mountains } from './mountain/mountainFx';
+import type { Habitat as HuntHabitat } from './hunting/hunt';
 import type { Habitat } from './fishing/species';
 import { TruckPull } from './venues/truckPull';
 import { makeWorldRig, worldVehicleSpec, VEHICLE_LABEL, type VehicleKind } from './worldVehicles';
@@ -6280,7 +6285,7 @@ function teardownRun(): void {
   aiGroup.clear(); trafficGroup.clear();
   aiMeshes = []; trafficMeshes = [];
   endVenueRun();
-  fishing.stop(); interiors?.exit(); walker.leave(); pendingWalk = false;
+  fishing.stop(); interiors?.exit(); hoops?.stop(); mountainsInst?.stop(); if (hunt.active) { hunt.setAiming(false, camera, huntFovBase || camera.fov); hunt.stop(); } walker.mesh.scale.y = 1; walker.leave(); pendingWalk = false;
   air?.abort(groundH);
   satnavUi?.clear(); racingHud.setGpsRoute([], null);
 }
@@ -6531,12 +6536,53 @@ const fishing = new Fishing({
   bookExtra: () => lifeUi?.bookHtml() ?? '',
 });
 scene.add(fishing.group);
+// ---------- the life layer: hunting (src/hunting) ----------
+// the wild country is where the animals are: off the roads, out of the towns and the built zones; woods in the north lands and in patches elsewhere
+function huntHabitat(x: number, z: number): HuntHabitat {
+  if (fishWater(x, z) !== null) return 'water';
+  if (hAt(x, z) < 1.2 || roadDist(x, z) < 14 || insideBuilding(x, z, 3) || inBuiltZone(x, z)) return 'blocked';
+  const n = Math.sin(x * 0.004) + Math.sin(z * 0.0035 + 1.7) + Math.sin((x + z) * 0.002);
+  return z < -4600 || n > 0.6 ? 'forest' : 'field';
+}
+const hunt = new HuntFx({
+  scene, ground: groundH, habitat: huntHabitat, banner: (t, k, ms) => showBanner(t, k, ms), grant: (c, xp) => garage.grant(c, xp),
+  discover: (k) => fishing.journal.discover(k), month: () => new Date().getMonth() + 1, rain: () => Math.min(1, wx.cur.wet),
+});
+let huntFovBase = 0;
+// ---------- the life layer: the mountains (src/mountain): climbing any steep face, the ski resort on the highest summit ----------
+let mountainsInst: Mountains | null = null;
+function mountains(): Mountains {
+  if (!mountainsInst) mountainsInst = new Mountains({ scene, ground: groundH, banner: (t, k, ms) => showBanner(t, k, ms), grant: (c, xp) => garage.grant(c, xp), discover: (k) => fishing.journal.discover(k) }, [-4308, -12096]);
+  return mountainsInst;
+}
 // ---------- the life layer: the population (src/life) ----------
 // every address has its households, every resident a day; the register is built in a worker from the same data files the server uses. The clock is
 // today's real date with the game's time of day. On foot you see who is out and about, and E at a door shows who lives or works there.
 let lifeUi: LifeUi | null = null;
 let interiors: Interiors | null = null, interiorSnap = false;
+let hoops: Hoops | null = null;
 function lifeClock(): { day: number; minute: number } { const d = new Date(); return { day: dayIndex(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())), minute: fishHour() * 60 }; }
+/** E on a city court: a pickup game against whoever is on it (as many a side as there are players, up to 3 on 3) */
+function startPickup(): boolean {
+  if (!hoops || !lifeUi || !interiors) return false;
+  const life = interiors.life, w = walker.pos;
+  const court = life.placesNear(w.x, w.z, 30).find((p) => p.use === 'court' && Math.abs(p.x - w.x) < HOOP_COURT.hw + 2 && Math.abs(p.z - w.z) < HOOP_COURT.hd + 2);
+  if (!court) return false;
+  const { day, minute } = lifeClock();
+  const skillOf = (pid: number): number => { const p = life.people[pid]; return Math.max(0.25, Math.min(0.95, 0.4 + (p.traits & 1 ? 0.25 : 0) + Math.max(0, 0.25 - Math.abs(p.age - 24) / 80))); };
+  let pool = life.at(court.id, day, minute).map((x) => x.person.id).filter((pid) => life.people[pid].age >= 12);
+  if (pool.length < 2) pool = [...pool, ...life.reg.households.filter((h) => h.haunts.court === court.id).flatMap((h) => h.members).filter((pid) => life.people[pid].age >= 14 && life.people[pid].age <= 45 && (life.people[pid].traits & 1)).slice(0, 6)];
+  const n = Math.max(1, Math.min(3, Math.floor((pool.length + 1) / 2)));
+  const ro = (pid: number): Roster => ({ pid, name: `${life.people[pid].first} ${life.people[pid].last}`, skill: skillOf(pid) });
+  const opps = pool.slice(0, n).map(ro), mates = pool.slice(n, n + n - 1).map(ro);
+  if (!opps.length) { showBanner('NOBODY ON THE COURT RIGHT NOW · COME BACK LATER', 'bad', 1800); return true; }
+  fishing.stop(); lifeUi.closeCard();
+  if (fishing.journal.discover('basketball')) showBanner('DISCOVERED · PICKUP BASKETBALL', 'gold', 2400);
+  hoops.start(court.x, court.z, mates, opps, { name: 'You', skill: 0.7 });
+  const [sx, sz] = hoops.world(HOOP_COURT.rimX - 8.2, 0);
+  walker.pos.set(sx, hoops.floor, sz); walker.yaw = Math.PI / 2;
+  return true;
+}
 /** E again at a door whose card is open: step inside (the walker goes into the interior set below the world) */
 function enterInterior(id: number): void {
   if (!interiors || !lifeUi) return;
@@ -6578,11 +6624,12 @@ setTimeout(() => {
     snapLifePlaces(life);
     lifeUi = new LifeUi(life, { ground: groundH, clock: lifeClock, banner: (t, k, ms) => showBanner(t, k, ms), discover: (k) => fishing.journal.discover(k), known: () => fishing.journal.data.discovered, enterable: (id) => !!interiors?.enterable(life.places[id]) });
     scene.add(lifeUi.group);
+    hoops = new Hoops({ scene, ground: groundH, banner: (t, k, ms) => showBanner(t, k, ms), grant: (c, xp) => garage.grant(c, xp), figure: (pid) => lifeUi!.spawnFigure(pid) });
     interiors = new Interiors(life, { scene, clock: lifeClock, banner: (t, k, ms) => showBanner(t, k, ms), figure: (pid) => lifeUi!.spawnFigure(pid), discover: (k) => fishing.journal.discover(k) });
     console.log(`life: ${life.reg.people.length} residents in ${life.reg.households.length} households`);
     // review hook on the dev server only: stand the walker at a point (on foot, beside your vehicle) to look at the residents, a door or the water
     if (import.meta.env.DEV) (window as unknown as { apexLife: unknown }).apexLife = {
-      life, ui: lifeUi, fishing, water: fishWater, interiors, enter: (id: number) => enterInterior(id),
+      life, ui: lifeUi, fishing, water: fishWater, hunt, huntHabitat, mountains: () => mountains(), ground: groundH, interiors, enter: (id: number) => enterInterior(id), hoops, pickup: () => startPickup(),
       standAt: (x: number, z: number, yaw = 0): void => { walker.pos.set(x, interiors?.active ? interiors.ground(x, z) : groundH(x, z), z); walker.yaw = yaw; walker.vy = 0; },
       walker: () => ({ x: walker.pos.x, z: walker.pos.z, yaw: walker.yaw, active: walker.active }),
     };
@@ -6604,8 +6651,9 @@ function toggleWalker(): void {
     if (c) { walker.leave(); air.board(c); showBanner(c.plane ? c.plane.type.name.toUpperCase() : c.heli!.type.name.toUpperCase(), '', 1200); return; }
   }
   if (walker.active && interiors?.active) { showBanner('GO OUTSIDE FIRST · E AT THE FRONT DOOR', 'bad', 1500); return; }
+  if (walker.active && mountainsInst?.busy) { showBanner('FINISH UP ON THE MOUNTAIN FIRST', 'bad', 1500); return; }
   if (walker.active) {
-    if (walker.pos.distanceTo(driving.car.position) < 4.5) { fishing.stop(); walker.leave(); showBanner('BACK IN', '', 900); }
+    if (walker.pos.distanceTo(driving.car.position) < 4.5) { fishing.stop(); if (hunt.active) { hunt.setAiming(false, camera, huntFovBase || camera.fov); hunt.stop(); } walker.mesh.scale.y = 1; walker.leave(); showBanner('BACK IN', '', 900); }
     else showBanner('WALK BACK TO YOUR VEHICLE TO GET IN', 'bad', 1600);
     return;
   }
@@ -6631,6 +6679,51 @@ function stepWalker(dt: number): void {
       run: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake, jump: false,
     }, { ground: interiors.ground, water: () => null, wall: interiors.wall });
     msg.textContent = interiors.step(dt, walker.pos, camera.position);
+    walkerJumpHeld = jump;
+    return;
+  }
+  if (hoops?.active) {                                                                 // a pickup game: SPACE shoots (and contests), Q passes / steals
+    lifeUi?.step(dt, walker.pos, false);
+    walker.step(dt, {
+      fwd: Math.max(keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0, pad.throttle), back: Math.max(keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0, pad.brake),
+      turn: Math.abs(pad.steer) > 0.05 ? pad.steer : ((keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0)),
+      run: keys.has('ShiftLeft') || keys.has('ShiftRight'), jump: false,
+    }, { ground: () => hoops!.floor, water: () => null });
+    const up = hoops.step(dt, { x: walker.pos.x, z: walker.pos.z, yaw: walker.yaw }, { shoot: jump || pad.handbrake, pass: keys.has('KeyQ') });
+    walker.mesh.position.y += up;
+    msg.textContent = 'PICKUP · W/A/D move · Shift sprint · hold SPACE, let go at the mark to shoot (SPACE on defence: contest) · Q pass / steal · E walk off';
+    const [lx, lz] = hoops.local(walker.pos.x, walker.pos.z);
+    if (lx < -6 || lx > HOOP_COURT.hw + 6 || Math.abs(lz) > HOOP_COURT.hd + 6) { hoops.stop(); showBanner('YOU WALKED OFF THE COURT', '', 1200); }
+    walkerJumpHeld = jump;
+    return;
+  }
+  const M = mountainsInst ?? (Math.hypot(walker.pos.x + 4308, walker.pos.z + 12096) < 6000 ? mountains() : null);   // the resort is laid out the first time you are near the mountains
+  if (M) {
+    const res = M.step(dt, walker.pos, { w: keys.has('KeyW') || keys.has('ArrowUp') || pad.throttle > 0.5, a: keys.has('KeyA') || keys.has('ArrowLeft') || pad.steer > 0.4, s: keys.has('KeyS') || keys.has('ArrowDown') || pad.brake > 0.5, d: keys.has('KeyD') || keys.has('ArrowRight') || pad.steer < -0.4, space: jump, spacePress: jump && !walkerJumpHeld });
+    M.wearSkis(walker.mesh);
+    if (res) {                                                                          // climbing, riding the gondola, at the summit or skiing
+      walker.pos.set(res.x, res.y, res.z); walker.yaw = res.yaw; walker.speed = 0;
+      walker.mesh.position.copy(walker.pos); walker.mesh.rotation.set(0, res.yaw, 0);
+      msg.textContent = res.line;
+      lifeUi?.step(dt, walker.pos, false);
+      walkerJumpHeld = jump;
+      return;
+    }
+  }
+  if (hunt.active) {                                                                   // hunting: crouch, aim, fire (E), tag
+    const turnIn = Math.abs(pad.steer) > 0.05 ? pad.steer : ((keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0));
+    const fwdIn = Math.max(keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0, pad.throttle), backIn = Math.max(keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0, pad.brake);
+    if (!hunt.aiming && jump) huntFovBase = camera.fov;
+    hunt.setAiming(jump, camera, huntFovBase || camera.fov);
+    if (hunt.aiming) {
+      walker.yaw += turnIn * 0.45 * dt; hunt.pitch = Math.max(-0.5, Math.min(0.6, hunt.pitch + (fwdIn - backIn) * 0.3 * dt));
+      walker.step(dt, { fwd: 0, back: 0, turn: 0, run: false, jump: false }, { ground: groundH, water: walkerWater });
+    } else {
+      walker.step(dt, { fwd: fwdIn * (hunt.crouch ? 0.45 : 1), back: backIn, turn: turnIn, run: !hunt.crouch && (keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake), jump: false }, { ground: groundH, water: walkerWater, wall: venues ? (x, y, z) => venues!.wallHit(x, y, z) : undefined });
+    }
+    walker.mesh.scale.y = hunt.crouch ? 0.7 : 1;
+    msg.textContent = hunt.step(dt, walker.pos, walker.yaw, walker.speed, walker.yaw + camYawOff);
+    lifeUi?.step(dt, walker.pos, true);
     walkerJumpHeld = jump;
     return;
   }
@@ -7936,7 +8029,8 @@ function stepDrive(dt: number): void {
   // and sharing it left the view stuck at the vehicle while the player walked or flew off
   const footOrAir = walker.active ? 'foot' : air && (air.flying || air.diving) ? 'air' : null;
   if (footOrAir !== otherCamMode) { otherCam.copy(camera.position); otherCamMode = footOrAir; }
-  if (footOrAir === 'foot' && interiors?.active) { const at = interiors.camera(walker.pos, camYawOff, otherCam, dt, interiorSnap); interiorSnap = false; camera.position.copy(otherCam); camera.lookAt(at); }   // the dollhouse view inside
+  if (footOrAir === 'foot' && hunt.active && hunt.aiming) { hunt.aimCamera(camera, new THREE.Vector3(walker.pos.x, walker.pos.y + (hunt.crouch ? 1.1 : 1.55), walker.pos.z), walker.yaw, huntFovBase || 60); }   // through the scope
+  else if (footOrAir === 'foot' && interiors?.active) { const at = interiors.camera(walker.pos, camYawOff, otherCam, dt, interiorSnap); interiorSnap = false; camera.position.copy(otherCam); camera.lookAt(at); }   // the dollhouse view inside
   else if (footOrAir === 'foot') { const at = walker.camera(dt, otherCam, groundH, camYawOff, camPitchOff); camera.position.copy(otherCam); camera.lookAt(at); }   // over the walker's shoulder
   else if (footOrAir === 'air') { const at = air!.camera(dt, otherCam, groundH, camYawOff, camPitchOff); if (at) { camera.position.copy(otherCam); camera.lookAt(at); } }   // behind the aircraft or the skydiver
   // Keep downtown lap tracker synced on ironport_grand_circuit, and build rich live POS + LAP/PROGRESS + TIMER HUD on EVERY race!
@@ -7984,11 +8078,24 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyV' && driving && !replay.active && !walker.active) { e.preventDefault(); cycleVehicle(); return; }
   if (e.code === 'KeyF' && driving && !pursuitMode && !replay.active) { e.preventDefault(); toggleWalker(); return; }
   if (driving && walker.active && !replay.active) {                                    // on foot: fishing and the Journal
+    if (e.code === 'KeyH' && !interiors?.active && !hoops?.active && !fishing.active) { e.preventDefault(); hunt.toggle(); if (!hunt.active) { walker.mesh.scale.y = 1; hunt.setAiming(false, camera, huntFovBase || camera.fov); } return; }
+    if (mountainsInst?.busy) {
+      if (e.code === 'KeyE') { e.preventDefault(); mountainsInst.act(); return; }
+      if (e.code === 'KeyQ') { e.preventDefault(); mountainsInst.cycleRun(); return; }
+    }
+    if (hunt.active) {
+      if (e.code === 'KeyQ') { e.preventDefault(); hunt.cycle(); return; }
+      if (e.code === 'KeyC') { e.preventDefault(); hunt.crouch = !hunt.crouch; return; }
+      if (e.code === 'KeyE') { e.preventDefault(); hunt.act(new THREE.Vector3(walker.pos.x, walker.pos.y + (hunt.crouch ? 1.1 : 1.55), walker.pos.z), walker.yaw, walker.pos); return; }
+    }
     if (e.code === 'KeyE') {
       e.preventDefault();
       if (interiors?.active) { if (interiors.atFrontDoor(walker.pos)) leaveInterior(); else showBanner('THE WAY OUT IS THE FRONT DOOR', '', 1200); return; }
+      if (hoops?.active) { hoops.stop(); showBanner('YOU WALKED OFF', '', 1000); return; }
       const cp = lifeUi?.cardPlace;
       if (cp !== null && cp !== undefined && interiors?.enterable(interiors.life.places[cp])) { enterInterior(cp); return; }   // E again at a door: go in
+      if (!fishing.active && cp == null && startPickup()) return;                         // on a court: a pickup game
+      if (!fishing.active && cp == null && !fishing.waterAhead() && mountains().tryStart(walker.pos, walker.yaw)) return;   // steep rock ahead: climb; the gondola station: ride
       if (fishing.active || fishing.waterAhead() || !lifeUi?.inspect(walker.pos)) fishing.toggle();   // the water first, then a door
       return;
     }

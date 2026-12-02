@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { LifeSim, Whereabouts } from './lifeSim';
 import { h01 } from './rng';
 import { DOW_NAME, dow } from './schedule';
+import { COURT, courtFloor } from '../sports/basketball';
 
 // The population sim in the world, on foot: the residents who are out of doors near you (walking between places, at the courts and parks, fishing, at a
 // yard sale) drawn as simple figures; E at a building's door shows who lives or works there and what they are doing right now. Everyone you have met
@@ -89,7 +90,8 @@ export class LifeUi {
       const sp = Math.min(d, (onCourt ? 4.2 : 1.4) * dt * (d > 6 && !onCourt ? 4 : 1));
       if (d > 0.05) { f.x += dx / d * sp; f.z += dz / d * sp; f.yaw = Math.atan2(dx, dz); f.walk += sp * 3.2; }
       else if (w.seg.act === 'fishing') f.yaw = a + Math.PI;                             // facing out over the water
-      f.g.position.set(f.x, this.host.ground(f.x, f.z), f.z); f.g.rotation.y = f.yaw;
+      const onSlab = this.life.places[w.seg.place].use === 'court' && w.seg.act !== 'travel';
+      f.g.position.set(f.x, onSlab ? this.floorOf(w.seg.place) : this.host.ground(f.x, f.z), f.z); f.g.rotation.y = f.yaw;
       const sw = d > 0.05 ? Math.sin(f.walk) * 0.5 : 0;
       f.legs[0].rotation.x = sw; f.legs[1].rotation.x = -sw;
       f.arms[0].rotation.x = -sw * 0.8; f.arms[1].rotation.x = sw * 0.8;
@@ -98,12 +100,15 @@ export class LifeUi {
   }
 
   private courts = new Map<number, THREE.Group>();
+  private floors = new Map<number, number>();
+  private floorOf(id: number): number { let y = this.floors.get(id); if (y === undefined) { const p = this.life.places[id]; y = courtFloor(this.host.ground, p.x, p.z); this.floors.set(id, y); } return y; }
   /** a basketball court where the population puts one: slab, lines, two hoops (built when you come near, kept after) */
   private court(id: number): void {
     if (this.courts.has(id)) return;
-    const pl = this.life.places[id], g = new THREE.Group(), y = this.host.ground(pl.x, pl.z);
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(COURT_W + 2, 0.12, COURT_D + 2), new THREE.MeshStandardMaterial({ color: 0x2f5d50, roughness: 0.85 }));
-    slab.position.y = 0.02; g.add(slab);
+    const pl = this.life.places[id], g = new THREE.Group(), y = this.floorOf(id);
+    // the slab's top is the court floor; it runs 2.5 m down so sloping ground never shows a gap under its edge
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(COURT_W + 2, 2.5, COURT_D + 2), new THREE.MeshStandardMaterial({ color: 0x2f5d50, roughness: 0.85 }));
+    slab.position.y = -1.25; g.add(slab);
     // painted lines as flat 8 cm strips (1-pixel lines vanish at any distance)
     const L: number[] = [], hw = COURT_W / 2, hd = COURT_D / 2, lw = 0.04;
     const seg = (a: number[], b: number[]): void => {
@@ -112,15 +117,25 @@ export class LifeUi {
     };
     seg([-hw, -hd], [hw, -hd]); seg([hw, -hd], [hw, hd]); seg([hw, hd], [-hw, hd]); seg([-hw, hd], [-hw, -hd]); seg([0, -hd], [0, hd]);
     for (let k = 0; k < 24; k++) { const a0 = (k / 24) * Math.PI * 2, a1 = ((k + 1) / 24) * Math.PI * 2; seg([Math.cos(a0) * 1.8, Math.sin(a0) * 1.8], [Math.cos(a1) * 1.8, Math.sin(a1) * 1.8]); }
-    for (const sx of [-1, 1]) for (let k = 0; k < 16; k++) { const a0 = -Math.PI / 2 + (k / 16) * Math.PI, a1 = -Math.PI / 2 + ((k + 1) / 16) * Math.PI; seg([sx * (hw - 1.6 - Math.cos(a0) * 6.7), Math.sin(a0) * 6.7], [sx * (hw - 1.6 - Math.cos(a1) * 6.7), Math.sin(a1) * 6.7]); }
+    // the three-point line (the 2 in a pickup game): an arc of 6.75 m round each rim, straight down to the baseline in the corners; the lane
+    for (const sx of [-1, 1]) {
+      const rx = hw - COURT.hw + COURT.rimX, A = Math.asin(6.6 / COURT.arc);
+      for (let k = 0; k < 24; k++) { const a0 = -A + (k / 24) * 2 * A, a1 = -A + ((k + 1) / 24) * 2 * A; seg([sx * (rx - Math.cos(a0) * COURT.arc), Math.sin(a0) * COURT.arc], [sx * (rx - Math.cos(a1) * COURT.arc), Math.sin(a1) * COURT.arc]); }
+      const cx = rx - Math.cos(A) * COURT.arc;
+      seg([sx * cx, -6.6], [sx * hw, -6.6]); seg([sx * cx, 6.6], [sx * hw, 6.6]);
+      seg([sx * (hw - 5.8), -2.45], [sx * hw, -2.45]); seg([sx * (hw - 5.8), 2.45], [sx * hw, 2.45]); seg([sx * (hw - 5.8), -2.45], [sx * (hw - 5.8), 2.45]);
+    }
     const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(L, 3));
     g.add(new THREE.Mesh(lg, new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.7, side: THREE.DoubleSide })));
     const metal = new THREE.MeshStandardMaterial({ color: 0x6b7178, metalness: 0.6, roughness: 0.4 }), board = new THREE.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.6 }), rim = new THREE.MeshStandardMaterial({ color: 0xff5a1f, roughness: 0.5 });
     for (const sx of [-1, 1]) {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.6, 8), metal); pole.position.set(sx * (hw + 0.6), 1.8, 0); g.add(pole);
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.1, 0.1), metal); arm.position.set(sx * (hw + 0.15), 3.3, 0); g.add(arm);
-      const bb = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.05, 1.8), board); bb.position.set(sx * (hw - 0.3), 3.35, 0); g.add(bb);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.02, 6, 16), rim); ring.rotation.x = Math.PI / 2; ring.position.set(sx * (hw - 0.6), 3.05, 0); g.add(ring);
+      // the hoop where the game (sports/basketball.ts) expects it: rim 1.575 m in from the baseline at 3.05 m, the board 1.2 m in
+      const off = hw - COURT.hw;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.9, 8), metal); pole.position.set(sx * (hw + 0.5), 1.95, 0); g.add(pole);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.1, 0.1), metal); arm.position.set(sx * (off + COURT.boardX + 0.85), 3.45, 0); g.add(arm);
+      const bb = new THREE.Mesh(new THREE.BoxGeometry(0.05, COURT.boardY1 - COURT.boardY0, COURT.boardHalfW * 2), board); bb.position.set(sx * (off + COURT.boardX + 0.025), (COURT.boardY0 + COURT.boardY1) / 2, 0); g.add(bb);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(COURT.rimR, 0.02, 6, 16), rim); ring.rotation.x = Math.PI / 2; ring.position.set(sx * (off + COURT.rimX), COURT.rimY, 0); g.add(ring);
+      const net = new THREE.Mesh(new THREE.CylinderGeometry(COURT.rimR, COURT.rimR * 0.6, 0.42, 12, 1, true), new THREE.MeshStandardMaterial({ color: 0xf4f4f4, transparent: true, opacity: 0.55, side: THREE.DoubleSide })); net.position.set(sx * (off + COURT.rimX), COURT.rimY - 0.21, 0); g.add(net);
     }
     g.position.set(pl.x, y, pl.z);
     this.group.add(g); this.courts.set(id, g);
