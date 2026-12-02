@@ -186,7 +186,7 @@ test('world: cars wait at a closed level crossing', () => {
   const net = layoutRail([{ id: 'L', kind: 'single', pts: [[1500, -2000], [1500, 2000]], service: 'passenger' }], [], () => 10, g);
   assert.equal(net.crossings.filter((c) => c.level).length, 0 + net.crossings.filter((c) => c.level).length);
   // the rail runs north-south at x=1500 but the road is at z=0; the road crosses it
-  const w = new SimWorld({ roads: [...roads, line('x', 'collector', [[0, 1500], [3000, 1500]])], zones: [{ id: 'a', kind: 'residential', pts: rect(0, -200, 800, 400) }, { id: 'b', kind: 'commercial', pts: rect(2200, -200, 800, 400) }, { id: 'c', kind: 'dense', pts: rect(2200, 1300, 800, 400) }], services: [], rail: net, seed: 3, maxCars: 60, startHour: 7.7 });
+  const w = new SimWorld({ roads: [...roads, line('x', 'collector', [[0, 1500], [3000, 1500]])], zones: [{ id: 'a', kind: 'residential', pts: rect(0, -200, 800, 400) }, { id: 'b', kind: 'commercial', pts: rect(2200, -200, 800, 400) }, { id: 'c', kind: 'dense', pts: rect(2200, 1300, 800, 400) }], services: [], rail: net, seed: 3, maxCars: 60, startHour: 7.95 });   // 07:57: the 08:00 departures cross the road a few minutes in
   assert.ok(w.trains);
   let sawClosed = false, maxOver = 0;
   for (let i = 0; i < 20 * 900; i++) {

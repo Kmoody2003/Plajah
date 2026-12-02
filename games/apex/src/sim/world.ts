@@ -64,7 +64,7 @@ export class SimWorld {
     if (input.rail) for (const l of input.rail.lines) for (const st of l.stops) if (st.kind !== 'terminus') { const sm = sampleAt(l.profile.pts, l.profile.cum, st.s); stations.push([sm.x, sm.z]); }
     const ap = input.airport ? ([(input.airport.a[0] + input.airport.b[0]) / 2, (input.airport.a[1] + input.airport.b[1]) / 2] as P2) : null;
     this.zones = new ZoneSim(input.zones, input.services, this.graph, { stations, airport: ap, water: input.water ?? (() => false) });
-    this.trains = input.rail && input.rail.lines.length ? new TrainSim(input.rail, input.seed ?? 1) : null;
+    this.trains = input.rail && input.rail.lines.length ? new TrainSim(input.rail, input.seed ?? 1, (input.startHour ?? 7.6) * 3600) : null;
     this.air = input.airport ? new AirportSim(input.airport, input.seed ?? 3) : null;
     this.maxCars = input.maxCars ?? 260;
     this.dayLength = input.dayLength ?? 600;

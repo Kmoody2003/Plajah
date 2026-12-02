@@ -1,6 +1,7 @@
 import { type P2, project, sampleAt, segIntersect } from './geom';
 import { ROAD_CLASS, type RoadClass, type RoadGraph } from './network';
 import { type RailProfile, railProfile, profileModeAt } from './railProfile';
+import { ACCEL, CONSIST, CRUISE, DAY, DECEL, LineRuns, PREP, type TrainKind, type Trip, curveLimit, dayTrips, runAt, stopFront, trainLen } from './timetable';
 
 /**
  * Railways: lines (single or double track) laid on the ground, stations on them, level crossings where they meet roads,
@@ -96,10 +97,10 @@ export function levelCrossingPatches(net: RailNetwork, ground: (x: number, z: nu
   return out;
 }
 
-export type TrainKind = 'passenger' | 'freight';
+export type { TrainKind } from './timetable';
 export interface Train {
   id: number; line: number; kind: TrainKind; dir: 1 | -1;
-  /** Real scheduled transit service identifier & display name */
+  /** the headcode and the name of the service it is running (the trip's) */
   serviceNo: string;
   serviceName: string;
   /** arc length of the front of the train */
@@ -113,6 +114,14 @@ export interface Train {
   lane: number;
   /** inside a tunnel (not drawn) */
   hidden: boolean;
+  /** the timetabled trip it is working, and which of its calls it is at or last left */
+  trip: Trip | null; k: number;
+  /** seconds behind the timetable at its last arrival or departure (negative: early) */
+  delay: number;
+  /** finished its trip and waiting at the terminus for the next one (or to go to the sidings) */
+  layover: number;
+  /** driven by the player (the Train Driver game): the sim does not move it, only keeps its blocks and crossings */
+  manual?: boolean;
 }
 
 export interface TrainScheduleRow {
@@ -127,72 +136,117 @@ export interface TrainScheduleRow {
   speedKmh: number;
   x: number;
   z: number;
+  /** where it is going, the clock time it is due at the next stop (absolute s), and how late it is */
+  dest: string;
+  due: number;
+  delaySec: number;
 }
 
-const PAX_SERVICES: [string, string][] = [
-  ['AM-101', 'Lakeshore Express'],
-  ['AM-104', 'Ironport Commuter'],
-  ['AM-202', 'Halcyon Beach Flyer'],
-  ['AM-108', 'Airport Rail Link'],
-  ['AM-112', 'Kettle Valley Local'],
-  ['AM-206', 'Coastal Limited'],
-];
-const FRT_SERVICES: [string, string][] = [
-  ['FR-402', 'Ironworks Ore Freight'],
-  ['FR-418', 'Great Lakes Intermodal'],
-  ['FR-435', 'Heartland Grain Manifest'],
-  ['FR-451', 'Port Yards Container'],
-  ['FR-468', 'Superior Timber Haul'],
-];
-
-const ACCEL = { passenger: 0.85, freight: 0.38 }, DECEL = { passenger: 0.95, freight: 0.52 }, CRUISE = { passenger: 38, freight: 22 };
+/** one line on a departure board */
+export interface Departure {
+  trip: Trip; lineName: string; serviceNo: string; dest: string; kind: TrainKind;
+  /** timetabled and expected departure (absolute seconds) */
+  time: number; expected: number;
+  status: 'on time' | 'late' | 'boarding' | 'due';
+  /** the train working it, once there is one */
+  train: Train | null;
+  /** the call index of this stop in the trip, and which side of a double line it uses */
+  call: number; platform: number;
+}
 
 export class TrainSim {
   trains: Train[] = [];
+  /** railway time, absolute seconds (day d starts at d * 86400) */
+  now: number;
   private owner: Map<string, number> = new Map();         // "line:block" -> train id
-  private time = 0;
-  constructor(readonly net: RailNetwork, seed = 1) {
-    let id = 0;
-    let paxIdx = 0, frtIdx = 0;
-    for (const line of net.lines) {
-      const L = line.profile.len;
-      if (L < 400 || line.stops.length < 2) continue;
-      const n = Math.max(line.kind === 'double' ? 4 : 2, Math.min(line.kind === 'double' ? 5 : 3, Math.round(L / 2600)));
-      for (let k = 0; k < n; k++) {
-        const kind: TrainKind = line.service === 'freight' ? 'freight' : line.service === 'passenger' ? 'passenger' : k % 2 ? 'freight' : 'passenger';
-        const cars = kind === 'passenger' ? 5 : 11, carLen = kind === 'passenger' ? 24 : 16;
-        const dir: 1 | -1 = line.kind === 'double' ? (k % 2 ? -1 : 1) : 1;
-        const s = L * ((k + 0.45 + ((seed * 7 + k * 3) % 5) * 0.03) / n);
-        const [serviceNo, serviceName] = kind === 'passenger'
-          ? PAX_SERVICES[paxIdx++ % PAX_SERVICES.length]
-          : FRT_SERVICES[frtIdx++ % FRT_SERVICES.length];
-        const t: Train = { id: id++, line: line.index, kind, dir, serviceNo, serviceName, s: 0, v: 0, cars, carLen, len: cars * carLen, state: 'run', at: 0, to: 0, dwell: 0, blocks: [], lane: 0, hidden: false };
-        // start between two stops, already moving
-        let behind = 0; for (let i = 0; i < line.stops.length; i++) if (line.stops[i].s <= s) behind = i;
-        const ahead = dir > 0 ? behind + 1 : behind;
-        const atIdx = dir > 0 ? behind : Math.min(line.stops.length - 1, behind + 1);
-        t.at = atIdx; t.to = this.nextStop(line, t, atIdx);
-        if (t.to === atIdx || (dir > 0 && ahead >= line.stops.length)) { t.dir = dir > 0 ? -1 : 1; t.to = this.nextStop(line, t, atIdx); }
-        t.s = s; t.v = 0.6 * CRUISE[kind];
-        if (line.kind === 'single' && !this.reserve(line, t)) continue;
-        t.lane = line.kind === 'double' ? t.dir * line.trackSpacing / 2 : 0;
-        this.trains.push(t);
-      }
-    }
+  private runs: LineRuns[];
+  private days = new Map<number, Trip[]>();
+  private working = new Map<number, Train>();              // trip id -> the train working it
+  private done = new Set<number>();                        // trips that have run (or were missed when the clock jumped)
+  private pool: Train[] = [];
+  private nextId = 0;
+  private spawnAcc = 0;
+  constructor(readonly net: RailNetwork, readonly seed = 1, startSec = 8 * 3600) {
+    this.runs = net.lines.map((l) => new LineRuns(l));
+    this.now = startSec;
+    this.jumpTo(startSec);
   }
 
-  /** the next stop in the train's direction at which it actually stops */
-  private nextStop(line: RailLine, t: Train, from: number): number {
-    let i = from;
-    for (;;) {
-      const j = i + t.dir;
-      if (j < 0 || j >= line.stops.length) return i;
-      i = j;
-      const st = line.stops[i];
-      if (t.kind === 'passenger' ? st.kind !== 'freight' : (st.kind === 'freight' || st.kind === 'terminus')) return i;
-      if (i === 0 || i === line.stops.length - 1) return i;
+  get hour(): number { return (((this.now % DAY) + DAY) % DAY) / 3600; }
+
+  /** the timetable for one day (all lines), made on first use */
+  tripsOn(day: number): Trip[] {
+    let t = this.days.get(day);
+    if (!t) {
+      t = [];
+      for (const line of this.net.lines) if (line.profile.len >= 400 && line.stops.length >= 2) t.push(...dayTrips(line, this.runs[line.index], day, (day + 10) * 100000 + line.index * 5000));
+      this.days.set(day, t);
+      for (const k of this.days.keys()) if (k < day - 2 || k > day + 2) this.days.delete(k);
     }
+    return t;
   }
+  /** trips that are running, or start or end, between two times */
+  tripsBetween(a: number, b: number): Trip[] {
+    const out: Trip[] = [];
+    for (let d = Math.floor(a / DAY) - 1; d <= Math.floor(b / DAY); d++) for (const t of this.tripsOn(d)) if (t.arr[0] <= b && t.arr[t.arr.length - 1] >= a) out.push(t);
+    return out;
+  }
+
+  private newTrain(trip: Trip): Train {
+    const c = CONSIST[trip.kind];
+    let t = this.pool.findIndex((p) => p.kind === trip.kind) >= 0 ? this.pool.splice(this.pool.findIndex((p) => p.kind === trip.kind), 1)[0] : null;
+    if (!t) t = { id: this.nextId++, line: 0, kind: trip.kind, dir: 1, serviceNo: '', serviceName: '', s: 0, v: 0, cars: c.cars, carLen: c.carLen, len: c.cars * c.carLen, state: 'dwell', at: 0, to: 0, dwell: 0, blocks: [], lane: 0, hidden: false, trip: null, k: 0, delay: 0, layover: 0 };
+    return t;
+  }
+  private assign(t: Train, trip: Trip, k: number): void {
+    const line = this.net.lines[trip.line];
+    t.line = trip.line; t.trip = trip; t.k = k; t.dir = trip.dir; t.serviceNo = trip.serviceNo; t.serviceName = trip.name;
+    t.at = trip.calls[k]; t.to = trip.calls[Math.min(k + 1, trip.calls.length - 1)];
+    t.lane = line.kind === 'double' ? t.dir * line.trackSpacing / 2 : 0;
+    t.layover = 0; t.blocks.length = 0;
+    this.working.set(trip.id, t);
+  }
+  private retire(t: Train): void {
+    this.release(this.net.lines[t.line], t);
+    if (t.trip) { this.working.delete(t.trip.id); this.done.add(t.trip.id); }
+    t.trip = null; t.state = 'dwell'; t.v = 0;
+    const i = this.trains.indexOf(t); if (i >= 0) this.trains.splice(i, 1);
+    this.pool.push(t);
+  }
+
+  /** put a train where the timetable says this trip is at time `now` (or nothing, if the trip is not under way then) */
+  private placeOnTrip(trip: Trip, now: number): Train | null {
+    const line = this.net.lines[trip.line], R = this.runs[trip.line].get(trip.kind, trip.dir); if (!R) return null;
+    const n = trip.calls.length, len = trainLen(trip.kind), st = line.stops;
+    if (now < trip.arr[0] || now >= trip.arr[n - 1]) return null;
+    const t = this.newTrain(trip);
+    let k = 0; while (k + 1 < n && trip.arr[k + 1] <= now) k++;
+    this.assign(t, trip, k);
+    if (now < trip.dep[k]) {                                                     // standing at call k
+      t.state = 'dwell'; t.dwell = trip.dep[k] - now; t.v = 0;
+      t.s = k === 0 ? stopFront(st[trip.calls[0]], trip.dir, len) : stopFront(st[trip.calls[k]], trip.dir, len);
+    } else {                                                                     // between call k and k + 1
+      const run = R.runs[k], f = (now - trip.dep[k]) / R.sched[k], at = runAt(run, f * run.T);
+      t.state = 'run'; t.s = stopFront(st[trip.calls[k]], trip.dir, len) + trip.dir * at.d; t.v = at.v;
+      if (line.kind === 'single' && !this.reserve(line, t)) { this.working.delete(trip.id); this.pool.push(t); t.trip = null; return null; }
+    }
+    t.delay = 0;
+    this.trains.push(t);
+    return t;
+  }
+
+  /** the clock jumped (time set on the menu, "wait for the train", load): every train goes to where the timetable has it now */
+  jumpTo(sec: number): void {
+    for (const t of [...this.trains]) if (!t.manual) this.retire(t);
+    this.owner.clear();
+    for (const t of this.trains) this.reserveHeld(t);
+    this.now = sec; this.done.clear();
+    for (const trip of this.tripsBetween(sec - 1, sec + 1)) if (!this.working.has(trip.id)) this.placeOnTrip(trip, sec);
+    for (const trip of this.tripsBetween(sec - DAY, sec)) if (trip.dep[0] < sec && !this.working.has(trip.id)) this.done.add(trip.id);
+  }
+  /** keep railway time on the world clock: small differences are absorbed, a big one is a jump */
+  sync(sec: number): void { if (Math.abs(sec - this.now) > 90) this.jumpTo(sec); else this.now = sec; }
+
   private blockKeys(line: RailLine, t: Train): string[] {
     const a = Math.min(t.at, t.to), b = Math.max(t.at, t.to), out: string[] = [];
     for (let i = a; i < b; i++) out.push(line.index + ':' + i);
@@ -204,38 +258,80 @@ export class TrainSim {
     keys.forEach((k, i) => { this.owner.set(k, t.id); t.blocks[i] = 1; });
     return true;
   }
+  private reserveHeld(t: Train): void { const line = this.net.lines[t.line]; if (line.kind === 'single' && t.state === 'run') this.reserve(line, t); }
   private release(line: RailLine, t: Train): void {
     for (const [k, o] of this.owner) if (o === t.id) this.owner.delete(k);
     t.blocks.length = 0; void line;
   }
 
+  /** a train for the player to drive (Train Driver): it works this trip; the sim keeps its blocks but leaves the moving to the player */
+  takeManual(trip: Trip): Train | null {
+    let t = this.working.get(trip.id) ?? null;
+    if (!t) t = this.placeOnTrip(trip, Math.max(this.now, trip.arr[0]));
+    if (t) t.manual = true;
+    return t;
+  }
+  /** the player's train: it has arrived at its next call (or left one), for the timetable and the blocks */
+  manualArrive(t: Train): void { this.arrive(this.net.lines[t.line], t); }
+  manualDepart(t: Train): boolean { const line = this.net.lines[t.line]; if (line.kind === 'single' && !this.reserve(line, t)) return false; t.state = 'run'; if (t.trip) t.delay = this.now - t.trip.dep[t.k]; return true; }
+  release1(t: Train): void { t.manual = false; this.retire(t); }
+
+  private arrive(line: RailLine, t: Train): void {
+    const trip = t.trip!;
+    t.v = 0; t.k++; t.at = t.to; t.state = 'dwell';
+    t.delay = this.now - trip.arr[t.k];
+    if (line.kind === 'single') this.release(line, t);
+    if (t.k >= trip.calls.length - 1) {                                          // the end of the trip: turn round and look for the next working
+      this.working.delete(trip.id); this.done.add(trip.id);
+      t.s -= t.dir * t.len;                                                       // the rear is now the front
+      t.dir = (t.dir > 0 ? -1 : 1);
+      t.layover = 90;
+      const next = this.tripsBetween(this.now, this.now + 1800).filter((x) => x.line === trip.line && x.kind === trip.kind && x.dir === t.dir && x.calls[0] === t.at && !this.working.has(x.id) && !this.done.has(x.id) && x.dep[0] >= this.now + 60).sort((a, b) => a.dep[0] - b.dep[0])[0];
+      if (next) { this.assign(t, next, 0); t.dwell = next.dep[0] - this.now; t.layover = 0; }
+      else t.dwell = t.layover;
+      return;
+    }
+    t.to = trip.calls[t.k + 1];
+    t.dwell = Math.max(trip.kind === 'passenger' ? 20 : 60, trip.dep[t.k] - this.now);
+  }
+
   step(dt: number): void {
-    this.time += dt;
-    for (const t of this.trains) {
+    this.now += dt;
+    // new trips: a train comes out of the sidings to the origin platform a few minutes before departure
+    this.spawnAcc += dt;
+    if (this.spawnAcc >= 1) {
+      this.spawnAcc = 0;
+      for (const trip of this.tripsBetween(this.now, this.now + PREP)) {
+        if (this.working.has(trip.id) || this.done.has(trip.id) || this.now < trip.arr[0] || this.now >= trip.dep[0]) continue;
+        // the platform must be free of another train in the same direction
+        const line = this.net.lines[trip.line], st = line.stops[trip.calls[0]];
+        if (this.trains.some((o) => o.line === trip.line && o.dir === trip.dir && Math.abs(o.s - st.s) < 260)) continue;
+        this.placeOnTrip(trip, this.now);
+      }
+    }
+    for (const t of [...this.trains]) {
+      if (t.manual) { t.hidden = profileModeAt(this.net.lines[t.line].profile, Math.max(0, Math.min(this.net.lines[t.line].profile.len, t.s))) === 'tunnel'; continue; }
       const line = this.net.lines[t.line], P = line.profile, a = ACCEL[t.kind], d = DECEL[t.kind];
       if (t.state === 'dwell') {
         t.dwell -= dt; t.v = 0;
         if (t.dwell <= 0) {
-          // at a terminus the train turns round
-          if (t.at === 0 && t.dir < 0) t.dir = 1; else if (t.at === line.stops.length - 1 && t.dir > 0) t.dir = -1;
-          t.to = this.nextStop(line, t, t.at); t.state = 'hold';
-          if (line.kind === 'double') t.lane = t.dir * line.trackSpacing / 2;
+          if (!t.trip) { this.retire(t); continue; }                              // no working: off to the sidings
+          if (t.layover > 0) { this.retire(t); continue; }
+          t.state = 'hold';
         }
         continue;
       }
       if (t.state === 'hold') {
         t.v = 0;
-        if (t.to === t.at) { t.dir = (t.dir > 0 ? -1 : 1); t.to = this.nextStop(line, t, t.at); }
-        if (line.kind === 'single' ? this.reserve(line, t) : true) t.state = 'run';
+        if (line.kind === 'single' ? this.reserve(line, t) : true) { t.state = 'run'; if (t.trip) t.delay = this.now - t.trip.dep[t.k]; }
         continue;
       }
       // running
       const stop = line.stops[t.to];
-      const stopFront = stop.s + t.dir * Math.min(t.len, 120) * 0.5;            // the train stands centred on the platform
-      const dRem = (stopFront - t.s) * t.dir;
+      const stopF = stopFront(stop, t.dir, t.len);
+      const dRem = (stopF - t.s) * t.dir;
       let vt = CRUISE[t.kind];
-      // curve limit looking 160 m ahead
-      for (let q = 0; q <= 160; q += 40) vt = Math.min(vt, P.vmax[Math.max(0, Math.min(P.pts.length - 1, Math.round((t.s + t.dir * q) / 10)))] * (t.kind === 'freight' ? 0.7 : 1));
+      for (let q = 0; q <= 160; q += 40) vt = Math.min(vt, curveLimit(P, t.s + t.dir * q, t.kind));
       vt = Math.min(vt, Math.sqrt(2 * d * Math.max(0, dRem - 3)) + 0.3);
       // headway: the nearest train ahead on the same line and direction
       for (const o of this.trains) {
@@ -246,11 +342,7 @@ export class TrainSim {
       t.v += Math.max(-d * 1.3 * dt, Math.min(a * dt, vt - t.v));
       if (t.v < 0) t.v = 0;
       t.s += t.dir * t.v * dt;
-      if (dRem < 0.4 || (dRem < 6 && t.v < 0.5)) {
-        t.s = stopFront; t.v = 0; t.at = t.to; t.state = 'dwell';
-        t.dwell = (t.at === 0 || t.at === line.stops.length - 1 ? 50 : t.kind === 'passenger' ? 26 : 45) + (t.id % 5) * 3;
-        if (line.kind === 'single') this.release(line, t);
-      }
+      if (dRem < 0.4 || (dRem < 6 && t.v < 0.5)) { t.s = stopF; this.arrive(line, t); }
       t.hidden = profileModeAt(P, Math.max(0, Math.min(P.len, t.s))) === 'tunnel';
     }
     // level crossings: closed while a train is coming or on it
@@ -280,29 +372,50 @@ export class TrainSim {
     return out;
   }
 
+  /** the trains due to leave a station (by its id, on every line that calls there), soonest first */
+  departures(stationId: string, n = 8, kinds: TrainKind[] = ['passenger']): Departure[] {
+    const out: Departure[] = [];
+    for (const trip of this.tripsBetween(this.now - 600, this.now + 4 * 3600)) {
+      if (!kinds.includes(trip.kind) || this.done.has(trip.id)) continue;
+      const line = this.net.lines[trip.line];
+      const call = trip.calls.findIndex((ci) => line.stops[ci].id === stationId);
+      if (call < 0 || call === trip.calls.length - 1) continue;                    // not calling here, or terminating here
+      const train = this.working.get(trip.id) ?? null;
+      if (train && (train.k > call || (train.k === call && train.state === 'run'))) continue;   // gone
+      const delay = Math.max(0, train?.delay ?? 0), expected = trip.dep[call] + delay;
+      if (!train && trip.dep[call] < this.now) continue;
+      const boarding = !!train && train.k === call && (train.state === 'dwell' || train.state === 'hold') && !train.layover;
+      out.push({ trip, lineName: line.name, serviceNo: trip.serviceNo, dest: trip.dest, kind: trip.kind, time: trip.dep[call], expected, status: boarding ? 'boarding' : delay >= 120 ? 'late' : expected - this.now < 120 ? 'due' : 'on time', train, call, platform: line.kind === 'double' ? (trip.dir > 0 ? 1 : 2) : 1 });
+    }
+    out.sort((a, b) => a.expected - b.expected);
+    return out.slice(0, n);
+  }
+
+  /** the stations on the network: id, name, position, the lines calling */
+  stations(): { id: string; name: string; kind: Stop['kind']; x: number; z: number; lines: number[] }[] {
+    const m = new Map<string, { id: string; name: string; kind: Stop['kind']; x: number; z: number; lines: number[] }>();
+    for (const line of this.net.lines) for (const st of line.stops) {
+      const p = sampleAt(line.profile.pts, line.profile.cum, st.s);
+      const e = m.get(st.id); if (e) { if (!e.lines.includes(line.index)) e.lines.push(line.index); continue; }
+      m.set(st.id, { id: st.id, name: st.name, kind: st.kind, x: p.x, z: p.z, lines: [line.index] });
+    }
+    return [...m.values()];
+  }
+
   /** Live operating timetable snapshot for UI schedule board (passenger & freight). */
   schedule(): TrainScheduleRow[] {
     const tmp = { x: 0, z: 0, yaw: 0, y: 0 };
-    return this.trains.map((t) => {
-      const line = this.net.lines[t.line];
-      const targetStop = line.stops[t.state === 'dwell' ? t.at : t.to] ?? line.stops[0];
-      const dRem = Math.abs((targetStop?.s ?? t.s) - t.s);
-      const etaSec = t.state === 'dwell'
-        ? Math.max(0, Math.round(t.dwell))
-        : Math.round(dRem / Math.max(8, t.v || CRUISE[t.kind] * 0.75));
+    return this.trains.filter((t) => t.trip).map((t) => {
+      const line = this.net.lines[t.line], trip = t.trip!;
+      const dwelling = t.state !== 'run';
+      const target = line.stops[dwelling ? t.at : t.to] ?? line.stops[0];
+      const due = dwelling ? trip.dep[t.k] : trip.arr[Math.min(t.k + 1, trip.arr.length - 1)];
+      const delay = Math.max(0, t.delay);
       this.place(t, 0, tmp);
       return {
-        id: t.id,
-        serviceNo: t.serviceNo,
-        serviceName: t.serviceName,
-        kind: t.kind,
-        lineName: line.name,
-        state: t.state,
-        nextStop: targetStop?.name ?? line.name,
-        etaSec,
-        speedKmh: Math.round(t.v * 3.6),
-        x: tmp.x,
-        z: tmp.z,
+        id: t.id, serviceNo: t.serviceNo, serviceName: t.serviceName, kind: t.kind, lineName: line.name, state: t.state,
+        nextStop: target.name, etaSec: Math.max(0, Math.round(due + delay - this.now)), speedKmh: Math.round(t.v * 3.6), x: tmp.x, z: tmp.z,
+        dest: trip.dest, due, delaySec: Math.round(t.delay),
       };
     });
   }

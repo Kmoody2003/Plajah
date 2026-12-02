@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { RailLine, RailNetwork, Train, TrainSim } from './sim/rail';
 import { type RailProfile, profileModeAt } from './sim/railProfile';
+import { clockText } from './sim/timetable';
 import { mergeByMaterial, mergeStaticScenery } from './carBatch';
 import { locomotive as libLocomotive, wagon as libWagon, type WagonKind } from './library/industrial';
 
@@ -241,6 +242,31 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
   const shedMat = new THREE.MeshStandardMaterial({ map: canvasTex(64, 64, (g) => { g.fillStyle = '#7e8a93'; g.fillRect(0, 0, 64, 64); g.fillStyle = '#6a757d'; for (let x = 0; x < 64; x += 6) g.fillRect(x, 0, 2, 64); }, [10, 1]), roughness: 0.6, metalness: 0.5 });
   const containerMats = [0xb5453a, 0x2f6aa5, 0xd9a21b, 0x4d7a4c, 0x8a8f96].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, metalness: 0.2 }));
   const stationShots: RailScenes['shots'] = [];
+  const depGroup = new THREE.Group(); depGroup.name = 'rail-departure-boards'; group.add(depGroup);
+  const depBoards: { id: string; name: string; x: number; z: number; cv: HTMLCanvasElement; tx: THREE.CanvasTexture; drawn: number }[] = [];
+  const drawBoard = (b: (typeof depBoards)[number]): void => {
+    const sim = o.sim; if (!sim) return;
+    const g = b.cv.getContext('2d')!, W = 512, H = 288;
+    g.fillStyle = '#071326'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#ffb000'; g.font = '700 26px "JetBrains Mono", Consolas, monospace'; g.textAlign = 'left'; g.fillText('DEPARTURES', 16, 34);
+    g.textAlign = 'right'; g.fillText(clockText(sim.now), W - 16, 34);
+    g.fillStyle = '#9fb3cc'; g.font = '600 17px Outfit, Arial, sans-serif'; g.textAlign = 'left'; g.fillText(b.name.toUpperCase(), 16, 58);
+    const rows = sim.departures(b.id, 5);
+    g.font = '700 22px "JetBrains Mono", Consolas, monospace';
+    rows.forEach((d, i) => {
+      const y = 98 + i * 38;
+      g.fillStyle = '#ffd24a'; g.textAlign = 'left'; g.fillText(clockText(d.time), 16, y);
+      g.fillStyle = '#ffffff'; g.font = '600 21px Outfit, Arial, sans-serif'; g.fillText(d.dest.length > 18 ? d.dest.slice(0, 17) + '…' : d.dest, 104, y);
+      g.font = '700 20px "JetBrains Mono", Consolas, monospace'; g.textAlign = 'right';
+      g.fillStyle = d.status === 'boarding' ? '#3dff8a' : d.status === 'late' ? '#ff6b5e' : '#ffd24a';
+      g.fillText(d.status === 'boarding' ? 'BOARDING' : d.status === 'late' ? 'EXP ' + clockText(d.expected) : d.status === 'due' ? 'DUE' : 'ON TIME', W - 16, y);
+      g.fillStyle = '#7f93ad'; g.textAlign = 'left'; g.font = '600 15px Outfit, Arial, sans-serif'; g.fillText(`${d.serviceNo} · platform ${d.platform}`, 104, y + 17);
+      g.font = '700 22px "JetBrains Mono", Consolas, monospace';
+    });
+    if (!rows.length) { g.fillStyle = '#9fb3cc'; g.textAlign = 'left'; g.font = '600 20px Outfit, Arial, sans-serif'; g.fillText('No more departures today', 16, 110); }
+    b.tx.needsUpdate = true;
+  };
+  let boardClock = 0;
   for (const line of net.lines) {
     const P = line.profile;
     for (const st of line.stops) {
@@ -280,6 +306,18 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
       g.fillStyle = '#10243d'; g.fillRect(0, 0, 512, 96); g.strokeStyle = '#fff'; g.lineWidth = 6; g.strokeRect(5, 5, 502, 86); g.fillStyle = '#fff'; g.font = '700 46px Outfit, Arial, sans-serif'; g.textAlign = 'center'; g.fillText(st.name, 256, 62);
       const tx = new THREE.CanvasTexture(cv); tx.colorSpace = THREE.SRGBColorSpace;
       const board = add(new THREE.PlaneGeometry(9, 1.7), new THREE.MeshBasicMaterial({ map: tx, side: THREE.DoubleSide }), 0, 6.4, 0); board.castShadow = false; board.rotation.y = Math.PI / 2;
+      // the departure board on the platform: clock times from the timetable, redrawn while the camera is near
+      if (len && o.sim) {
+        const cvd = document.createElement('canvas'); cvd.width = 512; cvd.height = 288;
+        const txd = new THREE.CanvasTexture(cvd); txd.colorSpace = THREE.SRGBColorSpace;
+        const G2 = new THREE.Group(); G2.position.copy(G.position); G2.rotation.copy(G.rotation); depGroup.add(G2);
+        const px = sides[0] * ((dbl ? line.trackSpacing / 2 : 0) + 1.7 + 2.1);
+        const scr = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.8), new THREE.MeshBasicMaterial({ map: txd, side: THREE.DoubleSide, toneMapped: false }));
+        scr.position.set(px, 2.75, 12); scr.rotation.y = Math.PI / 2; G2.add(scr);
+        const frameM = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.0, 3.4), steel); frameM.position.set(px + sides[0] * 0.1, 2.75, 12); G2.add(frameM);
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.9, 0.14), steel); post.position.set(px + sides[0] * 0.1, 0.9, 12); G2.add(post);
+        depBoards.push({ id: st.id, name: st.name, x, z, cv: cvd, tx: txd, drawn: -1 });
+      }
       stationShots.push({ name: 'Station: ' + st.name, cam: [x - f.nx * 40 + f.tx * 70, y + 14, z - f.nz * 40 + f.tz * 70], at: [x, y + 2, z] });
     }
   }
@@ -326,7 +364,7 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
     o2.add(under);
   };
   type CarMesh = { mesh: THREE.Object3D; back: number; len: number };
-  const meshes = new Map<number, { g: THREE.Group; cars: CarMesh[] }>();
+  const meshes = new Map<number, { g: THREE.Group; cars: CarMesh[]; seen?: boolean }>();
   // the rolling stock built from Kenne's railroad sheets (games/apex/rail: the sheet-to-shell pipeline, public/games/apex/rail/<id>.glb), each
   // facing +Z, centred, wheels on the rail top; until they load (or if they fail) the trains use the library and box cars below. Trains made
   // before they arrive are rebuilt with them.
@@ -529,9 +567,17 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
     }
     // sleepers: within ~450 m of the driving camera, none on the map overview
     for (let i = 0; i < sleeperCull.length; i++) { const sc2 = sleeperCull[i]; sc2.m.visible = !!cam && (sc2.cx - cam.x) ** 2 + (sc2.cz - cam.z) ** 2 < 450 * 450; }
-    // trains
+    // departure boards: redrawn every few seconds while the camera is within 180 m (on the overview, not at all)
+    if (o.sim && cam && now - boardClock > 4) {
+      boardClock = now;
+      for (const b of depBoards) if ((b.x - cam.x) ** 2 + (b.z - cam.z) ** 2 < 180 * 180) drawBoard(b);
+    }
+    depGroup.visible = !!cam;
+    // trains (a train that has gone to the sidings is no longer in the sim: its meshes are hidden until the train is used again)
+    for (const rec of meshes.values()) rec.seen = false;
     if (o.sim) for (const t of o.sim.trains) {
       let rec = meshes.get(t.id); if (!rec) { rec = makeTrain(t); meshes.set(t.id, rec); }
+      rec.seen = true;
       if (cam) {
         o.sim.place(t, (t.cars * t.carLen) * 0.5, place);
         const dx = place.x - cam.x, dz = place.z - cam.z;
@@ -552,6 +598,7 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
         c.mesh.rotation.x = -Math.atan2(pf.y - pr.y, Math.hypot(pf.x - pr.x, pf.z - pr.z) || 1);
       }
     }
+    for (const rec of meshes.values()) if (!rec.seen) rec.g.visible = false;
     // crossings: skip per-frame matrix & GPU upload when no level crossing is near the driving camera!
     let anyCrossingNear = !crossingInit || !cam;
     if (cam && crossingInit) {

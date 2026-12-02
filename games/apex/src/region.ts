@@ -163,6 +163,7 @@ import { loadCarLibraryModels } from './carLibraryInstancer';
 import { denseArea } from './sim/signals';
 import { featuresToSim, type UserMapData } from './sim/data';
 import { levelCrossingPatches } from './sim/rail';
+import { clockText } from './sim/timetable';
 import { layoutAirport } from './sim/airport';
 import { airportKeepOut, blocksAirfield, keepOut, routeAround, sdBox, type KeepBox, type KeepOut } from './sim/airfieldClear';
 import { designAirfield } from './air/airfield';
@@ -613,6 +614,16 @@ let refLookExposure = 0;                                                        
 let todKey = 'golden';
 let todMode: 'preset' | 'dynamic' | 'realtime' = 'preset';
 let cycleHour = 17.5;
+/** the world clock, absolute seconds (day 0 from load): railway time and the city sim run on it, 1:1 with real time, except in the 24H showcase where it follows the fast sky */
+let worldSec = cycleHour * 3600;
+const worldHour = (): number => (((worldSec / 3600) % 24) + 24) % 24;
+function setWorldHour(h: number): void { worldSec = Math.floor(worldSec / 86400) * 86400 + (((h % 24) + 24) % 24) * 3600; }
+function tickWorldClock(dt: number): void {
+  if (todMode === 'preset') { worldSec += dt; syncTodClockUi(); return; }
+  const day = Math.floor(worldSec / 86400) * 86400, h = todMode === 'realtime' ? localRealHour() : cycleHour;
+  let s = day + h * 3600; if (s < worldSec - 43200) s += 86400;
+  worldSec = s;
+}
 let lastIblSkyName = '';
 let lastClockUiMs = 0;
 let lastCycleApplyMs = 0;
@@ -668,7 +679,7 @@ function syncTodClockUi(force = false): void {
   const clk = document.getElementById('todClock');
   const rng = document.getElementById('todHour') as HTMLInputElement | null;
   const tag = todMode === 'realtime' ? ' · LOCAL' : todMode === 'dynamic' ? ' · 24H' : '';
-  if (clk) clk.textContent = fmtClock24(cycleHour) + tag;
+  if (clk) clk.textContent = fmtClock24(todMode === 'preset' ? worldHour() : cycleHour) + tag;
   if (rng && document.activeElement !== rng) rng.value = (((cycleHour % 24) + 24) % 24).toFixed(1);
 }
 function applySolarHour(hour24: number, forcePresetPose = false): void {
@@ -748,6 +759,7 @@ function applySolarHour(hour24: number, forcePresetPose = false): void {
   syncTodClockUi();
 }
 function stepDayNight(dt: number): void {
+  tickWorldClock(dt);
   if (cineOn) return;
   if (todMode === 'dynamic') {
     // Full 24h cycle in 12 real minutes (smooth sunrise -> noon -> golden -> sunset -> dusk -> starry night!)
@@ -782,6 +794,7 @@ function setTimeOfDay(key: string): void {
   todKey = key;
   todMode = 'preset';
   cycleHour = PRESET_HOURS[key] ?? 17.5;
+  setWorldHour(cycleHour);
   curTod.sunCol.setHex(t.sun);
   curTod.hemiSky.setHex(t.hemiSky);
   curTod.hemiGround.setHex(t.hemiGround);
@@ -4334,28 +4347,49 @@ transitPanel.innerHTML = `
     <button id="tJumpKettle" type="button" style="padding:6px 11px;border-radius:999px;background:linear-gradient(90deg,#D40055,#FF8C00);color:#fff;border:0;font:800 10px Outfit,sans-serif;letter-spacing:.1em;cursor:pointer">WATCH RAIL TOWN</button>
     <button id="tDriveKettle" type="button" style="padding:6px 11px;border-radius:999px;background:rgba(255,140,0,.14);color:#FF8C00;border:1px solid rgba(255,140,0,.4);font:700 10px Outfit,sans-serif;cursor:pointer">DRIVE KETTLE CROSSING</button>
   </div>
+  <div style="display:flex;align-items:center;gap:8px;margin:2px 0 10px"><span style="font:800 10px 'JetBrains Mono',monospace;letter-spacing:.16em;color:#ffd24a">STATION</span><select id="tStation" style="flex:1;padding:5px 8px;border-radius:10px;background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.18);font:600 12px Outfit,sans-serif"></select></div>
   <div id="transitTables"></div>`;
 document.body.appendChild(transitBtn);
 document.body.appendChild(transitPanel);
 const transitTablesEl = transitPanel.querySelector('#transitTables') as HTMLElement;
 let transitOpen = false;
 let lastTransitRenderMs = 0;
+const transitStationEl = transitPanel.querySelector('#tStation') as HTMLSelectElement;
+transitStationEl.onchange = () => { lastTransitRenderMs = 0; renderTransitBoard(); };
+transitStationEl.onclick = (e) => e.stopPropagation();
 function renderTransitBoard(): void {
   if (!transitOpen) return;
   const flights = simLayer?.world.air?.schedule() ?? [];
-  const trains = simLayer?.world.trains?.schedule() ?? [];
+  const T = simLayer?.world.trains ?? null;
+  const trains = T?.schedule() ?? [];
   const fmtEta = (s: number): string => s <= 2 ? 'NOW' : s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+  // railway time: clock times, except in the 24H showcase (the sky runs 120x, the trains 1:1), where the boards count down
+  const clockOn = todMode !== 'dynamic';
+  const when = (abs: number): string => clockOn ? clockText(abs) : fmtEta(Math.max(0, Math.round(abs - (T?.now ?? 0))));
+  // the station list (passenger stops), the nearest one to the camera chosen the first time
+  if (T && !transitStationEl.options.length) {
+    const sts = T.stations().filter((x) => x.kind === 'station' || x.kind === 'halt');
+    let best = '', bd = Infinity;
+    for (const st of sts) { const o = document.createElement('option'); o.value = st.id; o.textContent = st.name; transitStationEl.appendChild(o); const d = Math.hypot(st.x - camera.position.x, st.z - camera.position.z); if (d < bd) { bd = d; best = st.id; } }
+    transitStationEl.value = best;
+  }
+  const deps = T && transitStationEl.value ? T.departures(transitStationEl.value, 8) : [];
+  const depRows = deps.length
+    ? deps.map((d) => `<tr style="border-bottom:1px solid rgba(255,255,255,.07)"><td style="padding:5px 4px;font:700 12px 'JetBrains Mono',monospace;color:#ffd24a">${when(d.time)}</td><td style="padding:5px 4px">${d.dest}<div style="font-size:10px;opacity:.6">${d.serviceNo} · ${d.lineName}</div></td><td style="padding:5px 4px;text-align:center;font:700 11px 'JetBrains Mono',monospace">${d.platform}</td><td style="padding:5px 4px;text-align:right;font:700 10px 'JetBrains Mono',monospace;color:${d.status === 'boarding' ? '#3dff8a' : d.status === 'late' ? '#ff7b8a' : '#e0d6ff'}">${d.status === 'boarding' ? 'BOARDING' : d.status === 'late' ? 'EXP ' + when(d.expected) : d.status === 'due' ? 'DUE' : 'ON TIME'}</td></tr>`).join('')
+    : `<tr><td colspan="4" style="padding:8px;opacity:.6">${T ? 'No more departures today' : 'Rail timetable initializing…'}</td></tr>`;
   const flightRows = flights.length
     ? flights.map((f) => `<tr style="border-bottom:1px solid rgba(255,255,255,.07)"><td style="padding:5px 4px;font:700 11px 'JetBrains Mono',monospace;color:${f.direction === 'ARR' ? '#00DAF3' : '#FF8C00'}">${f.flightNo}</td><td style="padding:5px 4px">${f.city}</td><td style="padding:5px 4px;font:700 10px 'JetBrains Mono',monospace">${f.gateLabel}</td><td style="padding:5px 4px;font:700 10px 'JetBrains Mono',monospace;color:#ffd166">${f.status}</td><td style="padding:5px 4px;text-align:right;font:600 11px 'JetBrains Mono',monospace">${fmtEta(f.etaSec)}</td></tr>`).join('')
     : '<tr><td colspan="5" style="padding:8px;opacity:.6">Airport initializing…</td></tr>';
   const trainRows = trains.length
-    ? trains.map((t) => `<tr style="border-bottom:1px solid rgba(255,255,255,.07)"><td style="padding:5px 4px;font:700 11px 'JetBrains Mono',monospace;color:${t.kind === 'passenger' ? '#68f2ff' : '#ffb86c'}">${t.serviceNo}</td><td style="padding:5px 4px">${t.serviceName}</td><td style="padding:5px 4px">${t.nextStop}</td><td style="padding:5px 4px;font:700 10px 'JetBrains Mono',monospace;color:${t.state === 'dwell' ? '#00f5d4' : t.state === 'hold' ? '#ff7b8a' : '#e0d6ff'}">${t.state === 'dwell' ? 'BOARDING' : t.state === 'hold' ? 'HOLD' : `${t.speedKmh} km/h`}</td><td style="padding:5px 4px;text-align:right;font:600 11px 'JetBrains Mono',monospace">${fmtEta(t.etaSec)}</td></tr>`).join('')
-    : '<tr><td colspan="5" style="padding:8px;opacity:.6">Rail timetable initializing…</td></tr>';
+    ? trains.map((t) => `<tr style="border-bottom:1px solid rgba(255,255,255,.07)"><td style="padding:5px 4px;font:700 11px 'JetBrains Mono',monospace;color:${t.kind === 'passenger' ? '#68f2ff' : '#ffb86c'}">${t.serviceNo}</td><td style="padding:5px 4px">${t.dest}<div style="font-size:10px;opacity:.6">next ${t.nextStop}</div></td><td style="padding:5px 4px;font:700 10px 'JetBrains Mono',monospace;color:${t.state === 'dwell' ? '#00f5d4' : t.delaySec >= 120 ? '#ff7b8a' : '#e0d6ff'}">${t.state === 'dwell' ? 'AT STATION' : t.state === 'hold' ? 'SIGNAL' : `${t.speedKmh} km/h`}${t.delaySec >= 120 ? ` · +${Math.round(t.delaySec / 60)}m` : ''}</td><td style="padding:5px 4px;text-align:right;font:600 11px 'JetBrains Mono',monospace">${when(t.due + Math.max(0, t.delaySec))}</td></tr>`).join('')
+    : '<tr><td colspan="4" style="padding:8px;opacity:.6">No trains running</td></tr>';
   transitTablesEl.innerHTML = `
     <div style="font:800 10px 'JetBrains Mono',monospace;letter-spacing:.16em;color:#FF8C00;margin:6px 0 4px">HALCYON INTL AIRPORT (KIPT · RWY 09/27) — LIVE FLIGHTS</div>
     <table style="width:100%;border-collapse:collapse;margin-bottom:12px;font-size:11px"><thead><tr style="color:#9db0c8;text-align:left;border-bottom:1px solid rgba(255,255,255,.14)"><th>FLT</th><th>ROUTE</th><th>GATE</th><th>STATUS</th><th style="text-align:right">ETA</th></tr></thead><tbody>${flightRows}</tbody></table>
-    <div style="font:800 10px 'JetBrains Mono',monospace;letter-spacing:.16em;color:#00DAF3;margin:6px 0 4px">IRONPORT REGIONAL RAIL — PASSENGER &amp; FREIGHT</div>
-    <table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr style="color:#9db0c8;text-align:left;border-bottom:1px solid rgba(255,255,255,.14)"><th>TRAIN</th><th>SERVICE</th><th>NEXT STOP</th><th>STATE</th><th style="text-align:right">ETA</th></tr></thead><tbody>${trainRows}</tbody></table>`;
+    <div style="font:800 10px 'JetBrains Mono',monospace;letter-spacing:.16em;color:#ffd24a;margin:6px 0 4px">DEPARTURES — ${transitStationEl.selectedOptions[0]?.textContent ?? ''} · ${clockOn && T ? clockText(T.now) : 'COUNTDOWN (24H SKY)'}</div>
+    <table style="width:100%;border-collapse:collapse;margin-bottom:12px;font-size:11px"><thead><tr style="color:#9db0c8;text-align:left;border-bottom:1px solid rgba(255,255,255,.14)"><th>TIME</th><th>TO</th><th style="text-align:center">PLAT</th><th style="text-align:right">STATUS</th></tr></thead><tbody>${depRows}</tbody></table>
+    <div style="font:800 10px 'JetBrains Mono',monospace;letter-spacing:.16em;color:#00DAF3;margin:6px 0 4px">IRONPORT REGIONAL RAIL — TRAINS RUNNING</div>
+    <table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr style="color:#9db0c8;text-align:left;border-bottom:1px solid rgba(255,255,255,.14)"><th>TRAIN</th><th>TO</th><th>STATE</th><th style="text-align:right">NEXT</th></tr></thead><tbody>${trainRows}</tbody></table>`;
 }
 (transitPanel.querySelector('#transitClose') as HTMLButtonElement).onclick = (e) => { e.stopPropagation(); transitOpen = false; transitPanel.style.display = 'none'; };
 (transitPanel.querySelector('#tJumpAirport') as HTMLButtonElement).onclick = (e) => { e.stopPropagation(); preset('airport'); };
@@ -8936,6 +8970,7 @@ if (todHourEl) {
     if (!Number.isFinite(h)) return;
     todMode = 'preset';
     applySolarHour(h, false);
+    setWorldHour(h);
     syncTodClockUi(true);
   });
 }
@@ -9469,6 +9504,9 @@ function frame(now: number): void {
       simLayer.setPublicTraffic(!driving || driving.circuitId === 'free');
       simLayer.update(dt, camera.position);
     }
+    // railway time and the city sim follow the world clock (in the 24H showcase the trains keep 1:1 time and the boards count down)
+    if (todMode !== 'dynamic') simLayer.world.trains?.sync(worldSec);
+    simLayer.world.hour = worldHour();
   }
   if (transitOpen && now - lastTransitRenderMs > 900) {
     lastTransitRenderMs = now;
