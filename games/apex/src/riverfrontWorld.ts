@@ -10,13 +10,14 @@
  *   - Continuous paved brick/limestone riverwalk promenades, railings, warm lamps, bollards & trees
  *   - West Bank Waterfront Lofts, riverfront cafes, public piers & a 24-slip West Bank Yacht Marina
  *   - East Bank Downtown Waterfront ferry piers, terraced viewing plazas & marina fingers
- *   - South Halcyon & North Riverfront working cargo wharves, gantry cranes, corrugated ISO containers,
- *     bulk silos, brick warehouses & moored Great Lakes river barges/freighters
+ *   - South Halcyon & North Riverfront working cargo wharves from the asset library (src/library): quay cranes,
+ *     container blocks, bulk warehouses with silos & moored cargo barges
  */
 
 import * as THREE from 'three';
 import { buildRuralArchPbrMaterial } from './library/kit';
-import { shippingContainerMaterials } from './library/industrial';
+import { bulkWarehouse, containerBlock, quayCrane } from './library/industrial';
+import { cargoBarge } from './library/port';
 import { buildNurbsYachtHullMesh } from '../../../playkit/world/architecturalForms';
 
 export interface RiverfrontSolidBox { x: number; z: number; hw: number; hd: number; rot: number; kind: 'pillar' | 'building' | 'container' }
@@ -100,6 +101,7 @@ export function buildRiverfrontWorld(opts: RiverfrontWorldOptions): RiverfrontWo
   mapProxy.name = 'RiverfrontMapProxy';
   const solids: RiverfrontSolidBox[] = [];
   const breakables: RiverfrontBreakable[] = [];
+  const wharves = new THREE.Group(); wharves.name = 'riverfront-wharves'; group.add(wharves);   // library pieces: the caller merges them by material
   const counts: Record<string, number> = {
     seawalls: 0, promenadeSegs: 0, piers: 0, yachts: 0,
     lofts: 0, warehouses: 0, cranes: 0, containers: 0, barges: 0, lamps: 0, bollards: 0,
@@ -152,17 +154,11 @@ export function buildRiverfrontWorld(opts: RiverfrontWorldOptions): RiverfrontWo
   const paverMat = pbrMat('tex-shared-06-granite', 4, 2, 0.85, 0.04);
   const timberMat = pbrMat('tex-shared-18-timber-siding', 3, 1, 0.86, 0.02);
   const brickMat = pbrMat('tex-shared-01-red-brick', 3, 3, 0.86, 0.03);
-  const orangeBrickMat = pbrMat('tex-shared-03-orange-brick', 3, 2, 0.88, 0.03);
-  const corrSteelMat = pbrMat('tex-shared-21-corrugated-steel', 3, 2, 0.46, 0.78);
   const glassMat = pbrMat('tex-shared-07-glass-curtain-blue', 3, 4, 0.16, 0.75);
-  const craneYellowMat = new THREE.MeshStandardMaterial({ color: 0xd99b26, roughness: 0.42, metalness: 0.62 });
   const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x242c34, roughness: 0.44, metalness: 0.78 });
-  const hullRedMat = new THREE.MeshStandardMaterial({ color: 0x7b231d, roughness: 0.62, metalness: 0.18 });
-  const hullSlateMat = new THREE.MeshStandardMaterial({ color: 0x2d3a46, roughness: 0.56, metalness: 0.35 });
   const yachtMat = new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.25, metalness: 0.14 });
   const warmLampMat = new THREE.MeshStandardMaterial({ color: 0xfff1c9, emissive: 0xffc660, emissiveIntensity: 2.0, roughness: 0.25 });
   const foliageMat = new THREE.MeshStandardMaterial({ color: 0x3b6630, roughness: 0.88 });
-  const containerMats = shippingContainerMaterials();
 
   // Instance buckets
   const seawallM: THREE.Matrix4[] = [];
@@ -180,16 +176,6 @@ export function buildRiverfrontWorld(opts: RiverfrontWorldOptions): RiverfrontWo
   const loftPodiumM: THREE.Matrix4[] = [];
   const loftBrickM: THREE.Matrix4[] = [];
   const loftGlassM: THREE.Matrix4[] = [];
-  const whBrickM: THREE.Matrix4[] = [];
-  const whSteelM: THREE.Matrix4[] = [];
-  const siloM: THREE.Matrix4[] = [];
-  const craneYellowM: THREE.Matrix4[] = [];
-  const craneDarkM: THREE.Matrix4[] = [];
-  const containerM: THREE.Matrix4[] = [];
-  const containerCol: number[] = [];
-  const bargeHullM: THREE.Matrix4[] = [];
-  const bargeBootM: THREE.Matrix4[] = [];
-  const bargeCabM: THREE.Matrix4[] = [];
   const proxyWallM: THREE.Matrix4[] = [];
   const proxyBldgM: THREE.Matrix4[] = [];
 
@@ -222,7 +208,6 @@ export function buildRiverfrontWorld(opts: RiverfrontWorldOptions): RiverfrontWo
   };
 
   // ── 2. Continuous Seawalls, Riverwalk Promenades, Lamps, Bollards & District Ensembles ──
-  const contPalette = [0x2f6fb0, 0xc9482e, 0x3e9a5a, 0xd8a52a, 0x8a8f96, 0xb5b9c0];
 
   const populateBank = (bank: BankPt[]): void => {
     for (let i = 0; i < bank.length - 1; i++) {
@@ -334,70 +319,40 @@ export function buildRiverfrontWorld(opts: RiverfrontWorldOptions): RiverfrontWo
         }
       }
 
-      // ── 2C. Working Industrial & Halcyon Riverfront Wharves, Cranes, Containers, Warehouses & Barges ──
+      // ── 2C. Working Industrial & Halcyon Riverfront Wharves: library warehouses, container blocks, quay cranes and barges (src/library) ──
       if (isIndustrial && i % 4 === 1) {
         const wx = mx + a.nx * 30, wz = mz + a.nz * 30;
         const wRot = Math.atan2(-a.nx, -a.nz);
         if (canPlace(wx, wz, 22)) {
           const wy = opts.ground(wx, wz);
-          lotM.makeTranslation(wx, wy, wz).multiply(m4.makeRotationY(wRot));
+          const lot = new THREE.Group(); lot.position.set(wx, wy, wz); lot.rotation.y = wRot; wharves.add(lot);
           if (i % 8 === 1) {
-            // Brick + corrugated steel waterfront warehouse & twin bulk silos
-            pushLocal(whBrickM, -6, 2.2, 0, 0, 0, 0, 26, 4.8, 16);
-            pushLocal(whSteelM, -6, 7.6, 0, 0, 0, 0, 26, 6.2, 16);
-            pushLocal(siloM, 12, 8.5, -3.5, 0, 0, 0, 3.4, 17, 3.4);
-            pushLocal(siloM, 12, 8.5, 4.0, 0, 0, 0, 3.4, 17, 3.4);
+            // a bulk warehouse with its silo on the gable end
+            const wh = bulkWarehouse(500 + i, 26, 16, 11); wh.position.x = -2; lot.add(wh);
             pushBox(proxyBldgM, wx, wy + 5.5, wz, wRot, 30, 11, 18);
             solids.push({ x: wx, z: wz, hw: 16, hd: 9, rot: wRot, kind: 'building' });
             counts.warehouses++;
           } else {
-            // Corrugated ISO shipping container stack yard (3×2 bays, 2–3 high)
-            for (let cx = -1; cx <= 1; cx++) {
-              for (let cz = -1; cz <= 0; cz++) {
-                const tiers = 1 + ((i + cx + 3) % 3);
-                for (let t = 0; t < tiers; t++) {
-                  const lx = cx * 13.0, lz = cz * 3.4;
-                  pushLocal(containerM, lx, 1.3 + t * 2.62, lz, 0, 0, 0, 12.2, 2.6, 2.5);
-                  containerCol.push(contPalette[(i * 3 + cx + t + 9) % contPalette.length]);
-                  counts.containers++;
-                }
-              }
-            }
+            // a block of 40 ft containers (3 bays by 2 rows, up to 3 high)
+            const cb = containerBlock(700 + i, 3, 2, 3); cb.position.z = -1.7; lot.add(cb);
+            counts.containers += 6;
             solids.push({ x: wx, z: wz, hw: 19, hd: 5, rot: wRot, kind: 'container' });
           }
           placedStructures.push({ x: wx, z: wz, r: 22 });
         }
 
-        // Dockside yellow gantry crane every ~260 m along industrial riverfront
+        // a ship-to-shore crane every ~260 m along the industrial riverfront, its boom out over the barge berth
         if (i % 8 === 5 && !opts.blocked(mx + a.nx * 10, mz + a.nz * 10, 9)) {
-          const cy = Math.max(opts.ground(mx + a.nx * 10, mz + a.nz * 10), 1.8);
-          lotM.makeTranslation(mx + a.nx * 10, cy, mz + a.nz * 10).multiply(m4.makeRotationY(wRot));
-          for (const lx of [-6.5, 6.5]) {
-            for (const lz of [-5.5, 5.5]) pushLocal(craneYellowM, lx, 12, lz, 0, 0, 0, 1.2, 24, 1.2);
-            pushLocal(craneYellowM, lx, 24, 0, 0, 0, 0, 1.2, 1.4, 12.5);
-          }
-          // Long overhanging crane boom stretching over the river barge berth
-          pushLocal(craneYellowM, 0, 25.5, 11, 0, 0, 0, 3.2, 2.2, 42);
-          pushLocal(craneDarkM, 0, 29.5, -2, 0, 0, 0, 2.2, 8.5, 2.2);
-          pushLocal(craneDarkM, 0, 16, 20, 0, 0, 0, 3.0, 0.8, 12.2);
-          pushBox(proxyBldgM, mx + a.nx * 10, cy + 14, mz + a.nz * 10, wRot, 14, 28, 14);
-          solids.push({ x: mx + a.nx * 10, z: mz + a.nz * 10, hw: 7, hd: 6, rot: wRot, kind: 'pillar' });
+          const cx = mx + a.nx * 10, cz = mz + a.nz * 10, cy = Math.max(opts.ground(cx, cz), 1.8);
+          const crane = quayCrane(40 + i); crane.position.set(cx, cy, cz); crane.rotation.y = wRot; wharves.add(crane);
+          pushBox(proxyBldgM, cx, cy + 21, cz, wRot, 18, 42, 30);
+          solids.push({ x: cx, z: cz, hw: 9, hd: 14, rot: wRot, kind: 'pillar' });
           counts.cranes++;
 
-          // Moored Great Lakes river freighter / cargo barge directly off the crane wharf
+          // a cargo barge moored off the crane wharf
           const bx = mx - a.nx * 16, bz = mz - a.nz * 16;
           if (opts.rawGround(bx, bz) < -1.0) {
-            lotM.makeTranslation(bx, 0.0, bz).multiply(m4.makeRotationY(ry));
-            pushLocal(bargeBootM, 0, 0.6, 0, 0, 0, 0, 13.5, 2.8, 62);
-            pushLocal(bargeHullM, 0, 3.4, 0, 0, 0, 0, 13.8, 3.2, 60);
-            pushLocal(bargeCabM, 0, 8.4, -22, 0, 0, 0, 11.2, 7.2, 10.5);
-            // Deck cargo containers on barge
-            for (let cz = -8; cz <= 18; cz += 13) {
-              for (const cx of [-3.2, 3.2]) {
-                pushLocal(containerM, cx, 6.3, cz, 0, Math.PI * 0.5, 0, 12.2, 2.6, 2.5);
-                containerCol.push(contPalette[(i + cz + 20) % contPalette.length]);
-              }
-            }
+            const barge = cargoBarge(60 + i, 62, 13.8); barge.position.set(bx, 0, bz); barge.rotation.y = ry; wharves.add(barge);
             counts.barges++;
           }
         }
@@ -443,15 +398,6 @@ export function buildRiverfrontWorld(opts: RiverfrontWorldOptions): RiverfrontWo
   emit(group, unitBox, loftPodiumM, stoneCapMat, true, true);
   emit(group, unitBox, loftBrickM, brickMat, true, true);
   emit(group, unitBox, loftGlassM, glassMat, false, true);
-  emit(group, unitBox, whBrickM, orangeBrickMat, true, true);
-  emit(group, unitBox, whSteelM, corrSteelMat, true, true);
-  emit(group, unitCyl, siloM, corrSteelMat, true, true);
-  emit(group, unitBox, craneYellowM, craneYellowMat, true, true);
-  emit(group, unitBox, craneDarkM, darkSteelMat, true, false);
-  emit(group, unitBox, containerM, containerMats, true, true, containerCol);
-  emit(group, unitBox, bargeBootM, hullRedMat, true, true);
-  emit(group, unitBox, bargeHullM, hullSlateMat, true, true);
-  emit(group, unitBox, bargeCabM, stoneCapMat, true, true);
 
   // Lightweight 2-draw-call Map Overview riverfront proxy
   emit(mapProxy, unitBox, proxyWallM, seawallMat, false, false);

@@ -161,14 +161,14 @@ export function hortonSphere(seed = 1, r = 8): THREE.Group {
   return k.g;
 }
 
-/** a domed (or floating-roof) vertical storage tank in its bund wall */
-export function storageTank(seed = 1, r = 14, h = 15, domed = true): THREE.Group {
+/** a domed (or floating-roof) vertical storage tank in its bund wall (`bund` false: the tank alone, for a farm that shares one bund) */
+export function storageTank(seed = 1, r = 14, h = 15, domed = true, bund = true): THREE.Group {
   const k = new Kit('lib:storage-tank'), white = mat(PAL.tankWhite, 0.5, 0.25);
   k.cyl(0, 0, 0, r, h, white, 32);
   if (domed) k.dome(0, h, 0, r, r * 0.22, white); else k.cyl(0, h - 0.6, 0, r - 0.3, 0.3, mat(0x9a9890, 0.6, 0.3), 32);
   k.slab(r + 0.3, 0, 0, 0.5, h, 1, mat(PAL.safetyYellow, 0.6, 0.3));
   const bw = r * 2 + 12;
-  for (const s of [-1, 1]) { k.slab(0, 0, s * bw / 2, bw, 1.1, 0.7, mat(PAL.concrete)); k.slab(s * bw / 2, 0, 0, 0.7, 1.1, bw, mat(PAL.concrete)); }
+  if (bund) for (const s of [-1, 1]) { k.slab(0, 0, s * bw / 2, bw, 1.1, 0.7, mat(PAL.concrete)); k.slab(s * bw / 2, 0, 0, 0.7, 1.1, bw, mat(PAL.concrete)); }
   return k.g;
 }
 

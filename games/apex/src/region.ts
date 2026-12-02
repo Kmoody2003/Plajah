@@ -124,7 +124,8 @@ import { SatnavUi, type Place } from './gps/gpsUi';
 import type { RoadInput, RoadClass } from './sim/network';
 import { Vegetation } from './vegetation';
 import { buildIndustrialCircuit, buildJerseyBarrierRibbon, concreteBarrierMaterial, carveCourseFormation, carveIndustrialCutting, industrialProfile, type GradeFeature } from './industrialCircuit';
-import { quayCrane, shippingContainerMaterials } from './library/industrial';
+import { bulkWarehouse, containerBlock, logisticsCentre, quayCrane, railTrack, storageTank, wagon } from './library/industrial';
+import { cargoShip, floodMast, fuseInstances, mooringBollard, reachStacker, rtgCrane, straddleCarrier, tugboat, yardTractor } from './library/port';
 import { WorldCollisionAndBreakables } from './worldPhysicsProps';
 import { buildIronworksDistrict } from './ironworksDistrict';
 import { preloadModelledPieces } from './library/modelled';
@@ -1666,70 +1667,18 @@ function box(w: number, h: number, d: number, color: number, x: number, y: numbe
   parent.add(m);
   return m;
 }
-let craneSeed = 1;
-function craneGroup(): THREE.Group {
-  // Plajah Industrial Library ship-to-shore A-frame container gantry crane (portal legs, stay cables, trolley cab & boom)
-  return quayCrane(craneSeed++);
-}
-function shipGroup(type: string, len: number, beam: number): THREE.Group {
-  // local +x is the bow: flared hull with crimson anti-fouling boot-top, bridge wings, tinted navigation windows, radar mast & corrugated ISO containers
-  const g = new THREE.Group();
-  const shape = new THREE.Shape();
-  shape.moveTo(-len / 2, -beam / 2);
-  shape.lineTo(len * 0.28, -beam / 2);
-  shape.quadraticCurveTo(len * 0.46, -beam * 0.35, len / 2, 0);
-  shape.quadraticCurveTo(len * 0.46, beam * 0.35, len * 0.28, beam / 2);
-  shape.lineTo(-len / 2, beam / 2);
-  shape.closePath();
-  const lowGeo = new THREE.ExtrudeGeometry(shape, { depth: 7.5, bevelEnabled: false });
-  lowGeo.rotateX(-Math.PI / 2);
-  const lowHull = new THREE.Mesh(lowGeo, stdMat(0x7a1e18, 0.72, 0.12));
-  lowHull.position.y = -8;
-  g.add(lowHull);
-  const upGeo = new THREE.ExtrudeGeometry(shape, { depth: 8.5, bevelEnabled: false });
-  upGeo.rotateX(-Math.PI / 2);
-  const upHull = new THREE.Mesh(upGeo, stdMat(type === 'container' ? 0x22384e : 0x2f4a6b, 0.68, 0.22));
-  upHull.position.y = -0.5;
-  g.add(upHull);
-  box(len * 0.96, 0.7, beam * 0.96, 0x4b5056, 0, 8.2, 0, g, 0.15);
-  // Multi-tier accommodation block + cantilevered bridge wings + panoramic dark windows + radar mast
-  const bx = -len / 2 + 20;
-  box(16, 20, beam * 0.72, 0xe8eaee, bx, 18.5, 0, g);
-  box(10, 4.0, beam * 1.02, 0xe8eaee, bx + 2, 27.5, 0, g);
-  box(10.3, 1.8, beam * 0.94, 0x101c28, bx + 2.4, 27.8, 0, g, 0.65);
-  box(5, 8.5, 5, 0xc23b2b, bx - 6, 32, 0, g, 0.2);
-  box(0.55, 11, 0.55, 0x9aa2aa, bx + 2, 35, 0, g, 0.55);
-  if (type === 'container') {
-    const cols = [0x2f6fb0, 0xc9482e, 0x3e9a5a, 0xd8a52a, 0x8a8f96, 0x5b3f8a];
-    const bays = Math.floor((len * 0.62) / 12.6);
-    const across = Math.floor((beam - 6) / 2.7);
-    const geo = new THREE.BoxGeometry(12.2, 2.6, 2.5);
-    const im = new THREE.InstancedMesh(geo, shippingContainerMaterials(), bays * across * 4);
-    const m4 = new THREE.Matrix4(), col = new THREE.Color();
-    let n = 0;
-    for (let b = 0; b < bays; b++) for (let a = 0; a < across; a++) {
-      const tiers = 1 + ((b * 7 + a * 3) % 4);
-      for (let t = 0; t < tiers; t++) {
-        m4.makeTranslation(-len / 2 + 44 + b * 12.6 + 6, 9.7 + t * 2.62, (a - (across - 1) / 2) * 2.7);
-        im.setMatrixAt(n, m4);
-        im.setColorAt(n, col.setHex(cols[(b * 5 + a * 3 + t) % cols.length]));
-        n++;
-      }
-    }
-    im.count = n;
-    g.add(im);
-  } else {
-    for (let i = 0; i < 5; i++) box(24, 3.2, beam * 0.68, 0x5c6058, -len / 2 + 50 + i * 30, 9.8, 0, g, 0.2);
-  }
-  return g;
-}
-
 function buildHarbor(): void {
   if (!harbor) return;
   harborGroup.clear();
-  const h = harbor, ex = [Math.cos(h.heading), Math.sin(h.heading)], phi = -h.heading;
-  const m4 = new THREE.Matrix4();
-  // quay walls, coping, bollards, light poles
+  // everything on the quays and in the yards is a piece from the asset library (src/library/industrial.ts, src/library/port.ts); the plan only places them.
+  // The library builds along local z (bow, cab, boom forward); the plan's x runs along the quay (ex), so a piece turned phi + Q faces along the quay
+  const h = harbor, ex = [Math.cos(h.heading), Math.sin(h.heading)], ey = [-ex[1], ex[0]], phi = -h.heading, Q = Math.PI / 2;
+  const gy = (x: number, z: number): number => Math.max(hAt(x, z), 1.6) * exag;
+  const land = (x: number, z: number): boolean => hAt(x, z) >= 1.3;
+  const at = (cx: number, cz: number, lx: number, lz: number): [number, number] => [cx + ex[0] * lx + ey[0] * lz, cz + ex[1] * lx + ey[1] * lz];
+  const put = (g: THREE.Group, x: number, y: number, z: number, rot = 0): THREE.Group => { g.position.set(x, y, z); g.rotation.y = rot; harborGroup.add(g); return g; };
+  let seed = 1;
+  // quay walls and coping; library mooring bollards and high-mast floodlights along them
   const wallPos: number[] = [], wallIdx: number[] = [];
   const bol: number[][] = [], poles: number[][] = [];
   for (const q of h.quays) {
@@ -1746,147 +1695,79 @@ function buildHarbor(): void {
     }
     harborGroup.add(ribbon(q.pts, q.pts.map((p) => Math.max(hAt(p[0], p[1]), 1.6) + 0.45), 2.6, 0x77797c, 0.06));
   }
-  const wg = new THREE.BufferGeometry();
-  wg.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
-  wg.setIndex(wallIdx);
-  wg.computeVertexNormals();
-  harborGroup.add(new THREE.Mesh(wg, new THREE.MeshStandardMaterial({ color: 0x8e9093, roughness: 0.95, side: THREE.DoubleSide })));
-  const bIm = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.6, 1.0, 8), stdMat(0x23262b), Math.max(bol.length, 1));
-  bol.forEach((b, i) => { m4.makeTranslation(b[0], b[1] + 0.5, b[2]); bIm.setMatrixAt(i, m4); worldPhys.addBreakable(b[0], b[1], b[2], 'bollard', 0.65); });
-  harborGroup.add(bIm);
-  const pIm = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.28, 0.4, 24, 6), stdMat(0x40454c), Math.max(poles.length, 1));
-  const hIm = new THREE.InstancedMesh(new THREE.BoxGeometry(4, 0.8, 1.2), new THREE.MeshBasicMaterial({ color: 0xfff1c4 }), Math.max(poles.length, 1));
-  poles.forEach((b, i) => { m4.makeTranslation(b[0], b[1] + 12, b[2]); pIm.setMatrixAt(i, m4); m4.makeTranslation(b[0], b[1] + 24.3, b[2]); hIm.setMatrixAt(i, m4); });
-  harborGroup.add(pIm, hIm);
+  if (wallPos.length) {
+    const wg = new THREE.BufferGeometry();
+    wg.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
+    wg.setIndex(wallIdx);
+    wg.computeVertexNormals();
+    harborGroup.add(new THREE.Mesh(wg, new THREE.MeshStandardMaterial({ color: 0x8e9093, roughness: 0.95, side: THREE.DoubleSide })));
+  }
+  for (const b of bol) { put(mooringBollard(), b[0], b[1], b[2], phi); worldPhys.addBreakable(b[0], b[1], b[2], 'bollard', 0.65); }
+  for (const b of poles) put(floodMast(24), b[0], b[1], b[2]);
 
-  // container stacks
-  const palette = [0x2f6fb0, 0xc9482e, 0x3e9a5a, 0xd8a52a, 0x8a8f96, 0x5b3f8a, 0xb5b9c0];
-  const cells: { x: number; y: number; z: number; c: number }[] = [];
+  // container yards: library container blocks (10 bays by 6 rows) on a grid square to the quay with lanes between, kept on land; a rubber-tyred gantry
+  // over some blocks, a reach stacker at the end of others, a straddle carrier in the lanes
+  const BW = 10 * 12.6 + 12.6, BD = 6 * 2.7 + 3.2;
   for (const t of h.terminals) {
-    const ey = [-ex[1], ex[0]];
-    const nx = Math.floor((t.w - 8) / 12.6), nz = Math.floor((t.d - 8) / 2.8);
-    for (let j = 0; j < nz; j++) {
-      if (j % 7 === 6) continue;
-      for (let i = 0; i < nx; i++) {
-        if (i % 11 === 10) continue;
-        const h0 = ((i * 13 + j * 7 + (i ^ j)) % 5);
-        if (h0 === 0) continue;
-        const lx = (i - (nx - 1) / 2) * 12.6, lz = (j - (nz - 1) / 2) * 2.8;
-        const x = t.c[0] + ex[0] * lx + ey[0] * lz, z = t.c[1] + ex[1] * lx + ey[1] * lz;
-        if (hAt(x, z) < 1.3) continue;               // stacks stay on land
-        const gy = Math.max(hAt(x, z), 1.6) * exag;
-        for (let k = 0; k < h0; k++) cells.push({ x, y: gy + 1.3 + k * 2.62, z, c: palette[(i * 3 + j * 5 + k) % palette.length] });
-      }
+    const nx = Math.floor((t.w - 8) / BW), nz = Math.floor((t.d - 8) / BD);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const lx = (i - (nx - 1) / 2) * BW, lz = (j - (nz - 1) / 2) * BD;
+      const [x, z] = at(t.c[0], t.c[1], lx, lz);
+      if (![[-64, -9], [64, -9], [-64, 9], [64, 9], [0, 0]].every(([dx, dz]) => { const [px, pz] = at(t.c[0], t.c[1], lx + dx, lz + dz); return land(px, pz); })) continue;
+      const y = gy(x, z), k = seed++;
+      put(containerBlock(k, 10, 6, 4), x, y, z, phi);
+      if (k % 4 === 1) { const [rx, rz] = at(t.c[0], t.c[1], lx + ((k * 37) % 80) - 40, lz); put(rtgCrane(k, 21.6), rx, y, rz, phi + Q); }
+      if (k % 4 === 3) { const [sx, sz] = at(t.c[0], t.c[1], lx + 72, lz); if (land(sx, sz)) put(reachStacker(k), sx, gy(sx, sz), sz, phi - Q); }
+      if (k % 6 === 2) { const [sx, sz] = at(t.c[0], t.c[1], lx - 72, lz); if (land(sx, sz)) put(straddleCarrier(k), sx, gy(sx, sz), sz, phi + Q); }
     }
   }
-  const cIm = new THREE.InstancedMesh(new THREE.BoxGeometry(12.2, 2.6, 2.5), shippingContainerMaterials(), Math.max(cells.length, 1));
-  const col = new THREE.Color(), rq = new THREE.Matrix4().makeRotationY(phi);
-  cells.forEach((c, i) => { m4.makeTranslation(c.x, c.y, c.z).multiply(rq); cIm.setMatrixAt(i, m4); cIm.setColorAt(i, col.setHex(c.c)); });
-  cIm.castShadow = cIm.receiveShadow = true;
-  cIm.frustumCulled = false;
-  harborGroup.add(cIm);
 
-  // transit sheds and warehouses: textured corrugated steel siding + weathered steel roof trim instead of plain untextured boxes
-  const shedTex = new THREE.TextureLoader().load('/games/apex/ironport/textures-v3/shared/tex-shared-21-corrugated-steel_base.jpg');
-  shedTex.colorSpace = THREE.SRGBColorSpace; shedTex.wrapS = shedTex.wrapT = THREE.RepeatWrapping; shedTex.repeat.set(8, 2); shedTex.anisotropy = 4;
-  const shedNrm = new THREE.TextureLoader().load('/games/apex/ironport/textures-v3/shared/tex-shared-21-corrugated-steel_nrm.jpg');
-  shedNrm.wrapS = shedNrm.wrapT = THREE.RepeatWrapping; shedNrm.repeat.set(8, 2); shedNrm.anisotropy = 4;
-  const shedWallMat = new THREE.MeshStandardMaterial({ map: shedTex, normalMap: shedNrm, normalScale: new THREE.Vector2(1.8, 1.8), color: 0x8a9096, roughness: 0.72, metalness: 0.38 });
-  const shedRoofMat = new THREE.MeshStandardMaterial({ color: 0x3b4856, roughness: 0.65, metalness: 0.45 });
+  // transit sheds (library bulk warehouses, long ones end-on to the quay) and warehouses (library logistics centres)
   for (const s of h.sheds) {
-    const gy = Math.max(hAt(s.c[0], s.c[1]), 1.6) * exag;
-    const wMesh = new THREE.Mesh(new THREE.BoxGeometry(s.w, 11, s.d), shedWallMat);
-    wMesh.position.set(s.c[0], gy + 5.5, s.c[1]); wMesh.rotation.y = phi; wMesh.castShadow = wMesh.receiveShadow = true;
-    harborGroup.add(wMesh);
-    const rMesh = new THREE.Mesh(new THREE.BoxGeometry(s.w * 1.02, 0.8, s.d * 1.02), shedRoofMat);
-    rMesh.position.set(s.c[0], gy + 11.3, s.c[1]); rMesh.rotation.y = phi; rMesh.castShadow = rMesh.receiveShadow = true;
-    harborGroup.add(rMesh);
+    const x = s.c[0], z = s.c[1], y = gy(x, z), long = Math.max(s.w, s.d), short = Math.min(s.w, s.d);
+    if (long / short >= 2.5) put(bulkWarehouse(seed++, short, long, 11), x, y, z, s.w >= s.d ? phi + Q : phi);
+    else put(logisticsCentre(seed++, long, short, 12), x, y, z, s.w >= s.d ? phi : phi + Q);
   }
-  // tank farm
-  const tIm = new THREE.InstancedMesh(new THREE.CylinderGeometry(9, 9, 16, 20), stdMat(0xd7d9dc, 0.6, 0.2), Math.max(h.tanks.length, 1));
-  h.tanks.forEach((t, i) => { m4.makeTranslation(t[0], Math.max(hAt(t[0], t[1]), 1.6) * exag + 8, t[1]); tIm.setMatrixAt(i, m4); worldPhys.addSolidCylinder(t[0], t[1], 9.2, 'pillar'); });
-  harborGroup.add(tIm);
-  // gantry cranes
+  // tank farm: library domed storage tanks in their bunds
+  for (const t of h.tanks) { put(storageTank(seed++, 9, 16, true), t[0], gy(t[0], t[1]), t[1]); worldPhys.addSolidCylinder(t[0], t[1], 9.2, 'pillar'); }
+  // ship-to-shore cranes, each with a terminal tractor and a loaded chassis under it
   for (const c of h.cranes) {
-    const g = craneGroup();
-    g.position.set(c.c[0], Math.max(hAt(c.c[0], c.c[1]), 1.6) * exag, c.c[1]);
-    g.rotation.y = phi + (c.dir < 0 ? Math.PI : 0);
-    harborGroup.add(g);
+    const g = put(quayCrane(seed++), c.c[0], gy(c.c[0], c.c[1]), c.c[1], phi + (c.dir < 0 ? Math.PI : 0));
+    if (seed % 2) { const tr = yardTractor(seed); tr.position.set(0, 0, -3); tr.rotation.y = Q; g.add(tr); }
     worldPhys.addSolidBox(c.c[0], c.c[1], 8.5, 14, g.rotation.y, 'pillar');
   }
-  // ships
+  // ships at the berths (library cargo ships), each with a tug standing off the bow
   for (const b of h.berths) {
-    const g = shipGroup(b.type, b.len, b.beam);
-    g.position.set(b.c[0], 0, b.c[1]);
-    g.rotation.y = phi;
-    harborGroup.add(g);
-    // Escort harbor tugboat berthed right off each ship's bow/quarter
-    const tug = new THREE.Group();
-    tug.position.set(b.c[0] + ex[0] * (b.len * 0.42), 0, b.c[1] + ex[1] * (b.len * 0.42) + 28);
-    tug.rotation.y = phi + 0.25;
-    box(22, 3.0, 8.2, 0x7a1e18, 0, -0.6, 0, tug, 0.12);
-    box(23, 2.2, 8.6, 0x1e262e, 0, 1.8, 0, tug, 0.25);
-    box(10, 4.0, 6.0, 0xb82e24, -1.5, 4.6, 0, tug, 0.18);
-    box(6.0, 3.4, 5.2, 0xeaece8, 0.5, 8.2, 0, tug, 0.08);
-    box(1.4, 4.6, 1.4, 0xc83c24, -4.0, 8.4, 0, tug, 0.22);
-    harborGroup.add(tug);
+    put(cargoShip(seed++, b.len, b.beam, b.type === 'bulk' ? 'bulk' : 'container'), b.c[0], 0, b.c[1], phi + Q);
+    put(tugboat(seed++), b.c[0] + ex[0] * (b.len * 0.42), 0, b.c[1] + ex[1] * (b.len * 0.42) + 28, phi + 0.25 + Q);
   }
-  // Additional moored Great Lakes shipping vessels along deepwater harbor approach + working yard RTG straddle cranes & reach stackers
-  {
-    const extraBerths: [number, number, 'container' | 'bulk', number, number, number][] = [
-      [5840, -1620, 'container', 210, 32, phi],
-      [5480, -1040, 'bulk', 185, 28, phi + 0.12],
-      [6020, -1480, 'container', 195, 30, phi],
-    ];
-    for (const [sx, sz, stype, slen, sbeam, srot] of extraBerths) {
-      if (hAt(sx, sz) < -0.5) {
-        const sg = shipGroup(stype, slen, sbeam);
-        sg.position.set(sx, 0, sz);
-        sg.rotation.y = srot;
-        harborGroup.add(sg);
-      }
-    }
-    const rtgY = stdMat(0xe0a21c, 0.45, 0.55), rtgR = stdMat(0xc23526, 0.48, 0.45), rtgD = stdMat(0x23262b, 0.85, 0.25);
-    for (const t of h.terminals) {
-      const ey = [-ex[1], ex[0]];
-      for (const frac of [-0.28, 0.22]) {
-        const rx = t.c[0] + ex[0] * t.w * frac, rz = t.c[1] + ex[1] * t.w * frac;
-        if (hAt(rx, rz) < 1.3) continue;
-        const gy = Math.max(hAt(rx, rz), 1.6) * exag;
-        const rtg = new THREE.Group();
-        rtg.position.set(rx, gy, rz);
-        rtg.rotation.y = phi;
-        const span = 22;
-        for (const sx of [-4.4, 4.4]) {
-          for (const sz of [-span * 0.5, span * 0.5]) {
-            const leg = new THREE.Mesh(new THREE.BoxGeometry(1.1, 16, 1.1), rtgY); leg.position.set(sx, 8, sz); rtg.add(leg);
-            const bog = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.5, 1.6), rtgD); bog.position.set(sx, 0.8, sz); rtg.add(bog);
-          }
-          const beam = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.3, span + 1.2), rtgR); beam.position.set(sx, 16.3, 0); rtg.add(beam);
-        }
-        const spr = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.9, 2.5), rtgR); spr.position.set(0, 12.0, 0); rtg.add(spr);
-        harborGroup.add(rtg);
-        // Reach stacker & yard tractor staged beside terminal aisle
-        const rsx = rx + ey[0] * (span * 0.65), rsz = rz + ey[1] * (span * 0.65);
-        if (hAt(rsx, rsz) >= 1.3) {
-          const rs = new THREE.Group(); rs.position.set(rsx, gy, rsz); rs.rotation.y = phi + 0.35;
-          box(6.5, 2.0, 3.0, 0xc23526, 0, 1.5, 0, rs, 0.35);
-          const bm = box(8.0, 0.8, 0.9, 0x262b30, 2.1, 4.3, 0, rs, 0.6); bm.rotation.z = 0.48;
-          box(4.6, 0.45, 2.4, 0xe0a21c, 5.5, 6.2, 0, rs, 0.45);
-          harborGroup.add(rs);
-        }
-      }
-    }
-  }
+  // more ships moored along the deepwater approach
+  const extraBerths: [number, number, 'container' | 'bulk', number, number, number][] = [
+    [5840, -1620, 'container', 210, 32, phi],
+    [5480, -1040, 'bulk', 185, 28, phi + 0.12],
+    [6020, -1480, 'container', 195, 30, phi],
+  ];
+  for (const [sx, sz, stype, slen, sbeam, srot] of extraBerths) if (hAt(sx, sz) < -0.5) put(cargoShip(seed++, slen, sbeam, stype), sx, 0, sz, srot + Q);
   harborGroup.add(harborDetail(h, (x, z) => Math.max(hAt(x, z), 1.6) * exag));
-  // rail yard
-  for (const r of h.rail) {
-    const pts: number[][] = [];
-    for (let i = 0; i <= 30; i++) pts.push([r[0][0] + (r[1][0] - r[0][0]) * i / 30, r[0][1] + (r[1][1] - r[0][1]) * i / 30]);
-    harborGroup.add(ribbon(pts, null, 3.2, 0x57534d, 0.4));
-    harborGroup.add(ribbon(pts, null, 0.35, 0xb8b2a6, 0.5));
-  }
-  mergeStaticScenery(harborGroup, 600);
+  // rail spurs: library ballasted track in 40 m lengths following the ground, a rake of wagons on every other spur
+  h.rail.forEach((r, ri) => {
+    const a = r[0], b = r[r.length - 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (L < 1) return;
+    const n = Math.max(1, Math.round(L / 40)), seg = L / n, yaw = Math.atan2(b[0] - a[0], b[1] - a[1]);
+    for (let i = 0; i < n; i++) {
+      const x0 = a[0] + (b[0] - a[0]) * i / n, z0 = a[1] + (b[1] - a[1]) * i / n, x1 = a[0] + (b[0] - a[0]) * (i + 1) / n, z1 = a[1] + (b[1] - a[1]) * (i + 1) / n;
+      const y0 = gy(x0, z0), y1 = gy(x1, z1), tr = railTrack(seg);
+      tr.position.set((x0 + x1) / 2, (y0 + y1) / 2 - 0.05, (z0 + z1) / 2); tr.rotation.set(-Math.asin(Math.max(-1, Math.min(1, (y1 - y0) / seg))), yaw, 0, 'YXZ');
+      harborGroup.add(tr);
+    }
+    if (ri % 2 === 0) for (let w = 0; w < 8; w++) {
+      const d = 30 + w * 16.6; if (d > L - 10) break;
+      const x = a[0] + (b[0] - a[0]) * d / L, z = a[1] + (b[1] - a[1]) * d / L;
+      put(wagon((['hopper', 'tanker', 'boxcar', 'flatcar'] as const)[(ri + w) % 4], seed++), x, gy(x, z) + 0.45, z, yaw);
+    }
+  });
+  fuseInstances(harborGroup, 600);
+  mergeByMaterial(harborGroup, 600);
   apexLighting.registerHarborLights(h, hAt);
   scheduleCullerReindex();
 }
@@ -5452,7 +5333,8 @@ function buildFurniture(): void {
     const portGrp = portBuilt.group;
     for (const sol of portBuilt.solids) worldPhys.addSolidBox(sol.x, sol.z, sol.hw, sol.hd, sol.rot, sol.kind);
     for (const t of portOff.tanks) worldPhys.addSolidCylinder(t.x, t.z, t.r + 0.5, 'pillar');
-    mergeStaticScenery(portGrp, 500);
+    fuseInstances(portGrp, 500);
+    mergeByMaterial(portGrp, 500);                                                   // the library pieces share materials: one draw per material per cell
     furnitureGroup.add(portGrp);
   }
 
@@ -5498,6 +5380,7 @@ function buildFurniture(): void {
       blocked: (x, z, r) => onCourse(x, z, r) || paintedRoad(x, z, r) || insideBuilding(x, z, r),
     });
     rfBuilt.group.name = 'riverfront-world';
+    { const wh = rfBuilt.group.getObjectByName('riverfront-wharves'); if (wh) { fuseInstances(wh, 500); mergeByMaterial(wh, 500); } }   // the library wharf pieces
     furnitureGroup.add(rfBuilt.group);
     mapWorldProxyGroup.add(rfBuilt.mapProxy);
     for (const sol of rfBuilt.solids) worldPhys.addSolidBox(sol.x, sol.z, sol.hw, sol.hd, sol.rot, sol.kind);
