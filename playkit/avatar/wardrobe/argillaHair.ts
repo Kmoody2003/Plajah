@@ -13,6 +13,7 @@ import { MeshBuilder } from '../../../services/argilla/creature/wardrobe';
 import { REGION, type BodyMap } from './bodyMap';
 import type { HairStyle } from './hair';
 import type { SpringChainSpec } from '../../character/springBones';
+import { fineStrandAtlas } from './furShells';
 
 type V3 = [number, number, number];
 
@@ -24,19 +25,22 @@ export interface ArgillaHairResult {
 }
 
 let atlas: THREE.DataTexture | null = null;
+/** the fine strand atlas (8 clump columns of 70–120 tapered strands each); Argilla's 512² atlas is the fallback */
 function strandTexture(): THREE.DataTexture {
   if (atlas) return atlas;
-  const px = strandAtlas(512, 4);
-  atlas = new THREE.DataTexture(px, 512, 512, THREE.RGBAFormat);
-  atlas.wrapS = atlas.wrapT = THREE.ClampToEdgeWrapping;
-  atlas.magFilter = THREE.LinearFilter; atlas.minFilter = THREE.LinearMipmapLinearFilter; atlas.generateMipmaps = true;
-  atlas.needsUpdate = true;
+  try { atlas = fineStrandAtlas(1024, 8); } catch {
+    const px = strandAtlas(512, 4);
+    atlas = new THREE.DataTexture(px, 512, 512, THREE.RGBAFormat);
+    atlas.wrapS = atlas.wrapT = THREE.ClampToEdgeWrapping;
+    atlas.magFilter = THREE.LinearFilter; atlas.minFilter = THREE.LinearMipmapLinearFilter; atlas.generateMipmaps = true;
+    atlas.needsUpdate = true;
+  }
   return atlas;
 }
 
 export function strandMaterial(color: string): THREE.MeshPhysicalMaterial {
   return new THREE.MeshPhysicalMaterial({
-    color, map: strandTexture(), alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.42,
+    color, map: strandTexture(), alphaTest: 0.3, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.42,
     anisotropy: 0.8, anisotropyRotation: Math.PI / 2, sheen: 0.15, sheenRoughness: 0.6, sheenColor: new THREE.Color(color),
   });
 }
@@ -87,7 +91,7 @@ function scalpOf(map: BodyMap): { scalp: Scalp; snap: (p: V3, lift: number) => {
 function cardGuides(map: BodyMap, style: HairStyle, scalp: Scalp, snap: (p: V3, l: number) => { p: V3; n: V3 }): Guide[] {
   const o = style.strands!;
   const H = map.head, guides: Guide[] = [];
-  const count = Math.round(o.count * 1.4);
+  const count = Math.round(o.count * 2.2);
   let r = 23; const rand = () => { r = (r * 16807) % 2147483647; return r / 2147483647; };
   const onScalp = (a: number, e: number, lift: number): V3 => {
     const d: V3 = [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)];
@@ -127,7 +131,7 @@ function cardGuides(map: BodyMap, style: HairStyle, scalp: Scalp, snap: (p: V3, 
       p = [p[0] + outX * out + -outZ * wave, p[1] - len / steps, p[2] + outZ * out * (outZ < 0 ? 1 : 0.4) + outX * wave];
       push(p);
     }
-    guides.push({ points, facing, width: o.width * 1.7, bones });
+    guides.push({ points, facing, width: o.width * 1.35, bones });
   }
   return guides;
 }
@@ -184,7 +188,7 @@ export function buildArgillaHair(map: BodyMap, style: HairStyle, color: string):
   const opts = { headBone: 'head', snap };
   if (kind === 'cards') {
     const mb = new MeshBuilder();
-    cards(mb, cardGuides(map, style, scalp, snap), 4);
+    cards(mb, cardGuides(map, style, scalp, snap), 8);
     return { meshes: [skinnedByName(map, mb, strandMaterial(color), [], 'hair:cards')], bones: [], springs: [] };
   }
   const res = kind === 'ponytail'

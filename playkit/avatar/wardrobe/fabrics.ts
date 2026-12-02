@@ -132,11 +132,48 @@ export function fabricTexture(f: FabricSpec): THREE.Texture | null {
   return t;
 }
 
+const weaveCache = new Map<string, THREE.Texture>();
+/**
+ * The cloth's own surface: a normal map of its weave — denim's diagonal twill, a knit's rows of stitches, the
+ * pebbled grain of leather, a plain weave for shirting and canvas — so light catches the threads, not a smooth plastic.
+ */
+export function weaveNormal(kind: 'twill' | 'knit' | 'grain' | 'plain' | 'nap'): THREE.Texture {
+  const hit = weaveCache.get(kind);
+  if (hit) return hit;
+  const N = 256, h = new Float32Array(N * N);
+  let sd = 13; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    let v = 0;
+    if (kind === 'twill') { const d = ((x + y) % 8) / 8; v = Math.sin(d * Math.PI * 2) * 0.6 + Math.sin(x * Math.PI / 2) * 0.25; }
+    else if (kind === 'knit') { const cx = (x % 8) - 4, cy = (y % 12) - 6; v = Math.cos(cx / 4 * Math.PI * 0.5) * (1 - Math.abs(cy + (cx > 0 ? -2 : 2) * (cx / 4)) / 6); }
+    else if (kind === 'plain') v = Math.sin(x * Math.PI / 2) * Math.sin(y * Math.PI / 2) * 0.5;
+    else if (kind === 'nap') v = (r() - 0.5) * 0.6;
+    h[y * N + x] = v + (r() - 0.5) * 0.15;
+  }
+  if (kind === 'grain') {                               // leather: soft cells
+    for (let i = 0; i < 900; i++) { const cx = r() * N, cy = r() * N, rad = 2 + r() * 4;
+      for (let y = Math.floor(cy - rad); y <= cy + rad; y++) for (let x = Math.floor(cx - rad); x <= cx + rad; x++) {
+        const k = Math.hypot(x - cx, y - cy) / rad; if (k < 1) h[((y + N) % N) * N + ((x + N) % N)] += (1 - k * k) * 0.8; } }
+  }
+  const c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d')!, img = g.createImageData(N, N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const hx = h[y * N + ((x + 1) % N)] - h[y * N + ((x - 1 + N) % N)], hy = h[((y + 1) % N) * N + x] - h[((y - 1 + N) % N) * N + x];
+    const l = Math.hypot(hx, hy, 1), i = (y * N + x) * 4;
+    img.data[i] = Math.round((-hx / l * 0.5 + 0.5) * 255); img.data[i + 1] = Math.round((-hy / l * 0.5 + 0.5) * 255); img.data[i + 2] = Math.round((1 / l * 0.5 + 0.5) * 255); img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace; t.anisotropy = 8;
+  weaveCache.set(kind, t);
+  return t;
+}
+
 export function fabricMaterial(f: FabricSpec): THREE.MeshPhysicalMaterial {
   const pat = f.pattern ?? 'plain';
   const map = fabricTexture(f);
   const leather = pat === 'leather';
-  return new THREE.MeshPhysicalMaterial({
+  const mat = new THREE.MeshPhysicalMaterial({
     color: map ? 0xffffff : f.color,
     map,
     roughness: f.roughness ?? (leather ? 0.42 : pat === 'denim' ? 0.85 : 0.78),
@@ -147,4 +184,13 @@ export function fabricMaterial(f: FabricSpec): THREE.MeshPhysicalMaterial {
     clearcoat: leather ? 0.35 : 0,
     side: THREE.DoubleSide,
   });
+  mat.setValues((() => {
+    // the weave, at the scale of real thread (body UVs: ~1 unit ≈ 45 cm, so 90 repeats of 256 px ≈ 0.02 mm/px)
+    const kind = pat === 'denim' || pat === 'camo' || pat === 'tweed' ? 'twill' : pat === 'knit' ? 'knit' : pat === 'leather' ? 'grain' : pat === 'suede' ? 'nap' : 'plain';
+    const n = weaveNormal(kind).clone(); n.needsUpdate = true;
+    const rep = kind === 'knit' ? 70 : kind === 'grain' ? 40 : 110;
+    n.repeat.set(rep, rep);
+    return { normalMap: n, normalScale: new THREE.Vector2(kind === 'grain' ? 0.35 : 0.55, kind === 'grain' ? 0.35 : 0.55) };
+  })());
+  return mat;
 }

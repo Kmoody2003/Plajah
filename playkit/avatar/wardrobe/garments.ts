@@ -171,6 +171,7 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
     nor[j * 3] = N.getX(v); nor[j * 3 + 1] = N.getY(v); nor[j * 3 + 2] = N.getZ(v);
   }
   if (t.slot === 'feet') smoothShoe(pos, tris, n, keep, map);
+  else drape(pos, tris, n, keep, map, P, N, t);
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   if (t.sole) {
@@ -195,10 +196,16 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
   // body-shape blend shapes only (the face's are not needed on clothes)
   const dict = body.morphTargetDictionary ?? {};
   const names = Object.keys(dict).filter((k) => k.startsWith('body_'));
+  // the shapes' small detail (bust points, navel) is smoothed on the trunk only: arms and legs are thin enough that
+  // averaging opposite sides would shrink them, and they carry no such detail
+  const partNb = partNeighbours(map, tris, n, keep);
+  const torsoNb = partNb.map((list, j) => (partOf(map, keep[j]) === 0 ? list : []));
   geo.morphAttributes.position = names.map((name) => {
     const src = g.morphAttributes.position![dict[name]] as THREE.BufferAttribute;
     const out = new Float32Array(n * 3);
     for (let j = 0; j < n; j++) for (let c = 0; c < 3; c++) out[j * 3 + c] = src.array[keep[j] * 3 + c];
+    // cloth over a shape doesn't follow its small detail either (the bust's nipples, the navel): relax the shape too
+    if (t.slot !== 'feet' && t.slot !== 'hands') smoothField(out, torsoNb, n, 140);
     return new THREE.BufferAttribute(out, 3);
   });
   geo.morphTargetsRelative = true;
@@ -217,6 +224,116 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
   if (t.skirt) mesh.add(buildSkirt(map, t, fabric));
   if (t.collar) { const c = buildCollar(map, t.collar, fabric, t.offset); if (c) mesh.add(c); }
   return mesh;
+}
+
+/**
+ * Cloth bridges, it doesn't cling: relax the garment shell (Laplacian smoothing) so it spans the hollows between chest,
+ * belly and hips and stops showing nipples, navel, ribs and the crotch, then push any vertex that sank into the body
+ * back out to a minimum standoff. Fitted pieces (leggings, sports bras) barely relax; jackets and coats relax the most.
+ * The relaxed shape is the rest pose; the body-shape blend shapes and skinning still apply on top.
+ */
+function drape(pos: Float32Array, tris: number[], n: number, keep: number[], map: BodyMap, P: THREE.BufferAttribute, N: THREE.BufferAttribute, t: GarmentTemplate): void {
+  const loose = t.id === 'leggings' || t.id === 'sportsBra' || t.id === 'gloves' ? 2 : t.slot === 'outer' ? 14 : t.slot === 'full' ? 8 : 10;
+  const nb = partNeighbours(map, tris, n, keep);
+  // boundary vertices (hems, cuffs, necklines) keep their place: the opening must stay where the cut put it
+  const edge = new Map<number, number>(), key = (a: number, b: number) => (a < b ? a * 1e6 + b : b * 1e6 + a);
+  for (let k = 0; k < tris.length; k += 3) for (let q = 0; q < 3; q++) { const e = key(tris[k + q], tris[k + (q + 1) % 3]); edge.set(e, (edge.get(e) ?? 0) + 1); }
+  // edge vertices smooth only along the edge (straight hems and openings, not the zigzag of a triangle cut)
+  const isEdge = new Uint8Array(n), enb: number[][] = Array.from({ length: n }, () => []);
+  for (const [e, c] of edge) if (c === 1) { const a = Math.floor(e / 1e6), b = e % 1e6; isEdge[a] = isEdge[b] = 1; enb[a].push(b); enb[b].push(a); }
+  // the reference surface: the body under the garment, smoothed the same way (cloth rests on the smoothed body,
+  // so nipples, navel and other small detail don't print through; the covered skin itself is not drawn)
+  const ref = new Float32Array(n * 3), rn = new Float32Array(n * 3);
+  for (let j = 0; j < n; j++) { const v = keep[j]; ref[j * 3] = P.getX(v); ref[j * 3 + 1] = P.getY(v); ref[j * 3 + 2] = P.getZ(v); rn[j * 3] = N.getX(v); rn[j * 3 + 1] = N.getY(v); rn[j * 3 + 2] = N.getZ(v); }
+  const relax = (arr: Float32Array, iters: number, edges: boolean, taubin = false) => {
+    const tmp = new Float32Array(arr.length);
+    for (let it = 0; it < iters; it++) {
+      // Taubin: alternate a smoothing step and a slightly larger un-shrinking step (tubes keep their radius)
+      const lam = taubin ? (it % 2 === 0 ? 0.5 : -0.53) : 0.5;
+      tmp.set(arr);
+      for (let j = 0; j < n; j++) {
+        const list = isEdge[j] ? (edges ? enb[j] : []) : nb[j];
+        if (!list.length) continue;
+        let x = 0, y = 0, z = 0;
+        for (const q of list) { x += arr[q * 3]; y += arr[q * 3 + 1]; z += arr[q * 3 + 2]; }
+        const k = list.length;
+        tmp[j * 3] = arr[j * 3] + (x / k - arr[j * 3]) * lam; tmp[j * 3 + 1] = arr[j * 3 + 1] + (y / k - arr[j * 3 + 1]) * lam; tmp[j * 3 + 2] = arr[j * 3 + 2] + (z / k - arr[j * 3 + 2]) * lam;
+      }
+      arr.set(tmp);
+    }
+  };
+  // the same reference for every layer (so layers stay in order); smoothing stays inside each body part
+  relax(ref, 100, false, true);
+  relax(rn, 50, false);
+  // each layer keeps to its own band above the (smoothed) body, so layers never cross: base layers up to 1.3 cm,
+  // outerwear from 1.4 cm out
+  const outer = t.slot === 'outer';
+  const minOff = outer ? Math.max(0.014, t.offset * 0.9) : t.offset * 0.8;
+  const maxOff = outer ? 0.05 : Math.min(0.013, t.offset * 2.5);
+  const iters = loose * 5, edgeIters = Math.ceil(loose / 3);
+  for (let it = 0; it < iters; it++) {
+    relax(pos, 1, it < edgeIters);
+    for (let j = 0; j < n; j++) {
+      let nx = rn[j * 3], ny = rn[j * 3 + 1], nz = rn[j * 3 + 2]; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+      const d = (pos[j * 3] - ref[j * 3]) * nx + (pos[j * 3 + 1] - ref[j * 3 + 1]) * ny + (pos[j * 3 + 2] - ref[j * 3 + 2]) * nz;
+      const want = Math.min(maxOff, Math.max(minOff, d));
+      if (want !== d) { const f = want - d; pos[j * 3] += nx * f; pos[j * 3 + 1] += ny * f; pos[j * 3 + 2] += nz * f; }
+    }
+  }
+}
+
+/** body part of a vertex for smoothing: trunk, left arm, right arm, left leg, right leg (smoothing never crosses) */
+function partOf(map: BodyMap, v: number): number {
+  const r = map.region[v], side = map.pos[v * 3] >= 0 ? 0 : 1;
+  if (r === REGION.upperArm || r === REGION.forearm || r === REGION.hand || r === REGION.nails) return 1 + side;
+  if (r === REGION.thigh || r === REGION.shin || r === REGION.foot) return 3 + side;
+  return 0;
+}
+function partNeighbours(map: BodyMap, tris: number[], n: number, keep: number[]): number[][] {
+  const nb: number[][] = Array.from({ length: n }, () => []);
+  for (let k = 0; k < tris.length; k += 3) for (let q = 0; q < 3; q++) {
+    const a = tris[k + q], b = tris[k + (q + 1) % 3];
+    if (partOf(map, keep[a]) !== partOf(map, keep[b])) continue;
+    nb[a].push(b); nb[b].push(a);
+  }
+  return nb;
+}
+
+/**
+ * Smooth only how far a blend shape moves each point out from the body (its normal part), not which way: averaging
+ * whole vectors on a thin limb cancels opposite sides and shrinks it. The sliding part along the surface is kept.
+ */
+function smoothNormalPart(f: Float32Array, nb: number[][], n: number, iters: number, keep: number[], N: THREE.BufferAttribute): void {
+  const s = new Float32Array(n), nx = new Float32Array(n), ny = new Float32Array(n), nz = new Float32Array(n);
+  for (let j = 0; j < n; j++) {
+    const v = keep[j]; let x = N.getX(v), y = N.getY(v), z = N.getZ(v); const l = Math.hypot(x, y, z) || 1; x /= l; y /= l; z /= l;
+    nx[j] = x; ny[j] = y; nz[j] = z;
+    s[j] = f[j * 3] * x + f[j * 3 + 1] * y + f[j * 3 + 2] * z;
+  }
+  const sm = Float32Array.from(s), tmp = new Float32Array(n);
+  for (let it = 0; it < iters; it++) {
+    tmp.set(sm);
+    for (let j = 0; j < n; j++) { if (!nb[j].length) continue; let a = 0; for (const q of nb[j]) a += sm[q]; tmp[j] = sm[j] * 0.5 + (a / nb[j].length) * 0.5; }
+    sm.set(tmp);
+  }
+  for (let j = 0; j < n; j++) { const d = sm[j] - s[j]; f[j * 3] += nx[j] * d; f[j * 3 + 1] += ny[j] * d; f[j * 3 + 2] += nz[j] * d; }
+}
+
+/** Laplacian-smooth a per-vertex vec3 field over the garment's triangles, within each body part. */
+function smoothField(f: Float32Array, nb: number[][], n: number, iters: number): void {
+  const tmp = new Float32Array(f.length);
+  for (let it = 0; it < iters; it++) {
+    tmp.set(f);
+    for (let j = 0; j < n; j++) {
+      if (!nb[j].length) continue;
+      let x = 0, y = 0, z = 0;
+      for (const q of nb[j]) { x += f[q * 3]; y += f[q * 3 + 1]; z += f[q * 3 + 2]; }
+      const k = nb[j].length;
+      const lam = it % 2 === 0 ? 0.5 : -0.53;            // Taubin: no shrinking
+      tmp[j * 3] = f[j * 3] + (x / k - f[j * 3]) * lam; tmp[j * 3 + 1] = f[j * 3 + 1] + (y / k - f[j * 3 + 1]) * lam; tmp[j * 3 + 2] = f[j * 3 + 2] + (z / k - f[j * 3 + 2]) * lam;
+    }
+    f.set(tmp);
+  }
 }
 
 /** Shoes: smooth the foot shell into a shoe (no toes), keeping the sole flat and the opening where it is. */

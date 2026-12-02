@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { buildBodyMap, REGION, type BodyMap } from './bodyMap';
 import { buildGarment, coverMask, TEMPLATES } from './garments';
 import { buildShoes } from './shoes';
-import { buildHair, buildBeard, buildBrows, HAIR_STYLES, BEARD_STYLES, BROW_STYLES } from './hair';
+import { buildHair, buildBeard, buildBrows, buildLashes, HAIR_STYLES, BEARD_STYLES, BROW_STYLES } from './hair';
 import { buildAccessory } from './accessories';
 import { buildArgillaHair, argillaHandles } from './argillaHair';
 import { SpringBones, type CapsuleSpec, type SpringChainSpec } from '../../character/springBones';
@@ -15,6 +15,12 @@ import { ClothSim, type ClothSimSpec } from '../../character/clothSim';
 import { rigHangingHair } from './hairSprings';
 import { SoftBody, stripSoftMorphs } from '../softBody';
 import { GARMENT_BY_ID, ACCESSORY_BY_ID, type OutfitSelection } from './catalog';
+
+/** base layers added for modesty (not in the catalogue) */
+const TEMPLATES_EXTRA = {
+  briefs: { id: 'briefs', slot: 'bottom', offset: 0.002, cut: { torso: [-1, 0.2] as [number, number], legs: [0, 0.07] as [number, number] } },
+  bra: { id: 'bra', slot: 'top', offset: 0.002, cut: { torso: [0.6, 0.86] as [number, number], neckline: { kind: 'scoop' as const, depth: 0.1 } } },
+} satisfies Record<string, import('./garments').GarmentTemplate>;
 
 export class AvatarDresser {
   readonly body: THREE.SkinnedMesh;
@@ -78,6 +84,12 @@ export class AvatarDresser {
     const map = this.map = buildBodyMap(this.body);
     const parent = this.body.parent ?? this.scene;
     const hide = new Uint8Array(map.count);
+    const wearItem = (item: { fabric: import('./fabrics').FabricSpec }, t: import('./garments').GarmentTemplate) => {
+      const mesh = buildGarment(map, t, item.fabric);
+      parent.add(mesh); this.items.push(mesh);
+      const m = mesh.userData.mask as Uint8Array;
+      for (let i = 0; i < map.count; i++) if (m[i]) hide[i] = 1;
+    };
     const wear = (id: string | undefined) => {
       if (!id) return;
       const item = GARMENT_BY_ID.get(id);
@@ -90,6 +102,9 @@ export class AvatarDresser {
         for (let i = 0; i < map.count; i++) if (m[i]) hide[i] = 1;
       }
     };
+    // modesty: plain underwear under any outfit that leaves it bare (the skin textures are real skin)
+    if (!sel.full && !sel.bottom) wearItem({ fabric: { color: '#2a2a2e', pattern: 'knit' } }, TEMPLATES_EXTRA.briefs);
+    if (!sel.full && !sel.top && (sliders.sex ?? 0.5) < 0.5) wearItem({ fabric: { color: '#2a2a2e', pattern: 'knit' } }, TEMPLATES_EXTRA.bra);
     if (sel.full) wear(sel.full); else { wear(sel.top); wear(sel.bottom); }
     wear(sel.outer); wear(sel.feet); wear(sel.hands);
 
@@ -130,6 +145,8 @@ export class AvatarDresser {
     parent.add(beard); this.items.push(beard);
     const brows = buildBrows(map, BROW_STYLES.find((b) => b.id === sel.brows) ?? BROW_STYLES[0], sel.hairColor);
     parent.add(brows); this.items.push(brows);
+    const lashes = buildLashes(map);
+    if (lashes) { parent.add(lashes); this.items.push(lashes); }
     for (const g of gear) { const a = buildAccessory(map, g); parent.add(a); this.items.push(a); }
 
     this.paintSkin(map, skin);

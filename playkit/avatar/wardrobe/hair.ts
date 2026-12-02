@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { REGION, type BodyMap } from './bodyMap';
 import { rigidPart } from './garments';
+import { furShells } from './furShells';
 
 export interface HairStyle {
   id: string;
@@ -115,6 +116,47 @@ function patch(map: BodyMap, keepV: (i: number) => boolean): Patch {
   return { verts, tris };
 }
 
+/** neighbours of every body vertex (cached per body) */
+const adjCache = new WeakMap<object, number[][]>();
+function adjacency(map: BodyMap): number[][] {
+  let a = adjCache.get(map.body.geometry);
+  if (!a) {
+    a = Array.from({ length: map.count }, () => [] as number[]);
+    for (let k = 0; k < map.index.length; k += 3) {
+      const t = [map.index[k], map.index[k + 1], map.index[k + 2]];
+      for (let q = 0; q < 3; q++) { a[t[q]].push(t[(q + 1) % 3]); a[t[q]].push(t[(q + 2) % 3]); }
+    }
+    adjCache.set(map.body.geometry, a);
+  }
+  return a;
+}
+
+/**
+ * A soft zone: the yes/no zone blurred over the mesh into a 0…1 weight (so beards and brows fade out, not stop at a
+ * triangle edge), and the patch of triangles the weight touches.
+ */
+function softPatch(map: BodyMap, inZone: (i: number) => boolean, blur = 3, allow: (i: number) => boolean = () => true): Patch & { w: Float32Array } {
+  const adj = adjacency(map);
+  let w = new Float32Array(map.count);
+  for (let i = 0; i < map.count; i++) w[i] = inZone(i) ? 1 : 0;
+  for (let it = 0; it < blur; it++) {
+    const n = new Float32Array(map.count);
+    for (let i = 0; i < map.count; i++) {
+      if (!allow(i)) continue;
+      let s = w[i] * 2, c = 2;
+      for (const j of adj[i]) { s += w[j]; c++; }
+      n[i] = s / c;
+    }
+    w = n;
+  }
+  // sharpen the middle back to full, keep a soft rim
+  for (let i = 0; i < map.count; i++) w[i] = Math.min(1, w[i] * 1.6);
+  const p = patch(map, (i) => w[i] > 0.04);
+  const local = new Float32Array(p.verts.length);
+  p.verts.forEach((v, j) => { local[j] = w[v]; });
+  return { ...p, w: local };
+}
+
 function shellGeometry(map: BodyMap, p: Patch, thick: (i: number, pos: THREE.Vector3, n: THREE.Vector3) => number): THREE.BufferGeometry {
   const pos = new Float32Array(p.verts.length * 3);
   const P = new THREE.Vector3(), N = new THREE.Vector3();
@@ -213,7 +255,20 @@ export function buildHair(map: BodyMap, style: HairStyle, color: string): THREE.
     void N;
     return Math.max(0.0008, t);
   };
-  if (scalp.verts.length) grp.add(rigidPart(map, shellGeometry(map, scalp, thick), 'head', mat, 'hair:shell'));
+  // fur shells: strands stacked out of the scalp, combed back and down (curly styles clump and stand)
+  if (scalp.verts.length) {
+    const P = new THREE.Vector3(), N = new THREE.Vector3();
+    const curly = style.group === 'Curly & coily' || (sh.noise ?? 0) > 0.7;
+    const fur = furShells(map, scalp.verts, scalp.tris, (v) => {
+      P.set(map.pos[v * 3], map.pos[v * 3 + 1], map.pos[v * 3 + 2]); N.set(map.normal[v * 3], map.normal[v * 3 + 1], map.normal[v * 3 + 2]);
+      return Math.max(0.0015, thick(v, P, N));
+    }, color, {
+      comb: curly ? undefined : new THREE.Vector3(0, -0.45, -0.9).normalize(), combAmount: 0.9,
+      curl: curly ? 1 : 0, coverage: (sh.top ?? 0) < 0.005 ? 0.55 : 0.9, density: curly ? 4 : 5, edgeFade: 2,
+    }, 'hair:shell');
+    grp.add(fur);
+  }
+  void mat;
   if (style.strands) {
     const roots: Array<{ p: THREE.Vector3; n: THREE.Vector3 }> = [];
     const step = Math.max(1, Math.floor(scalp.verts.length / style.strands.count));
@@ -257,29 +312,39 @@ export function buildBeard(map: BodyMap, style: FacialHairStyle, color: string):
   const grp = new THREE.Group(); grp.name = `beard:${style.id}`;
   if (style.zone === 'none') return grp;
   const H = map.head, noseY = H.eyeL.y - 0.045, earZ = H.centre.z + 0.0;
-  const inZone = (i: number) => {
+  // soft beard zones from the face's landmarks: each line fades over a few millimetres (not at a triangle edge)
+  const sm = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const weight = (i: number) => {
     const r = map.region[i];
-    if (r !== REGION.skin && r !== REGION.neck) return false;
-    const x = map.pos[i * 3], y = map.pos[i * 3 + 1], z = map.pos[i * 3 + 2];
-    if (z < earZ - 0.01 || y > noseY - 0.004) return false;
-    const mouthDist = Math.hypot(x / 1.5, (y - H.mouthY) * 1.2);
-    const nearMouth = mouthDist < 0.022;
-    const underChin = y < H.chinY - 0.005;
+    if (r !== REGION.skin && r !== REGION.neck) return 0;
+    const X = Math.abs(map.pos[i * 3] - H.centre.x), y = map.pos[i * 3 + 1], z = map.pos[i * 3 + 2];
+    const front = sm(earZ - 0.012, earZ + 0.008, z);
+    const cheekTop = noseY - 0.008 + 0.016 * Math.min(1, X / 0.06);            // the cheek line rises toward the sideburns
+    const top = sm(cheekTop + 0.008, cheekTop - 0.01, y);
+    const mouth = sm(0.017, 0.025, Math.hypot(X / 1.5, (y - H.mouthY) * 1.2));
     switch (style.zone) {
-      case 'mustache': return y > H.mouthY + 0.004 && y < noseY - 0.006 && Math.abs(x) < 0.03;
-      case 'goatee': return Math.abs(x) < 0.028 && y > H.chinY - 0.03 && !nearMouth && (y < H.mouthY - 0.006 || (y > H.mouthY + 0.004 && Math.abs(x) < 0.025));
-      case 'chinstrap': return (y < H.chinY + 0.012 && y > H.chinY - 0.045) || (Math.abs(x) > 0.05 && y < H.mouthY + 0.02);
-      case 'boxed': case 'stubble': return !nearMouth && y > H.chinY - 0.045 && (Math.abs(x) > 0.012 || y < H.mouthY + 0.02) && (!underChin || z > earZ + 0.02 || style.zone === 'stubble');
-      case 'full': return !nearMouth && y > H.chinY - 0.06;
+      case 'mustache': return sm(0.032, 0.024, X) * sm(H.mouthY + 0.002, H.mouthY + 0.007, y) * sm(noseY - 0.004, noseY - 0.009, y) * front;
+      case 'goatee': return sm(0.032, 0.022, X) * sm(H.chinY - 0.034, H.chinY - 0.024, y) * sm(noseY - 0.004, noseY - 0.009, y) * sm(0.015, 0.021, Math.hypot(X / 1.5, (y - H.mouthY) * 1.2)) * front;
+      case 'chinstrap': return front * sm(H.chinY - 0.05, H.chinY - 0.04, y) * Math.max(sm(H.chinY + 0.016, H.chinY + 0.006, y), sm(0.045, 0.055, X)) * top;
+      case 'boxed': case 'stubble': {
+        const gap = Math.max(sm(0.007, 0.016, X), sm(H.mouthY + 0.024, H.mouthY + 0.014, y));   // the gap under the nose
+        return front * top * mouth * gap * sm(H.chinY - 0.05, H.chinY - 0.036, y);
+      }
+      case 'full': return front * top * mouth * sm(H.chinY - 0.075, H.chinY - 0.055, y);
     }
-    return false;
+    return 0;
   };
-  const p = patch(map, (i) => inZone(i));
+  const W = new Float32Array(map.count);
+  for (let i = 0; i < map.count; i++) W[i] = weight(i);
+  const p0 = patch(map, (i) => W[i] > 0.04);
+  const p = { ...p0, w: Float32Array.from(p0.verts, (v) => W[v]) };
   if (!p.verts.length) return grp;
-  const geo = shellGeometry(map, p, (_i, P) => style.thickness * (style.zone === 'full' ? 1 + 1.2 * Math.max(0, (H.mouthY - P.y) / 0.08) : 1) * (0.8 + 0.4 * vnoise(P.x * 300, P.y * 300, P.z * 300)));
-  const mat = hairMaterial(color);
-  if (style.zone === 'stubble') { mat.transparent = true; mat.opacity = 0.55; mat.depthWrite = false; }
-  grp.add(rigidPart(map, geo, 'head', mat, 'beard'));
+  // fur shells combed down the jaw; stubble is short and sparse; the soft weight thins it out at the beard line
+  const fur = furShells(map, p.verts, p.tris, (v) => {
+    const y = map.pos[v * 3 + 1];
+    return Math.max(0.0012, style.thickness * (style.zone === 'full' ? 1 + 1.2 * Math.max(0, (H.mouthY - y) / 0.08) : 1));
+  }, color, { comb: new THREE.Vector3(0, -1, 0.15).normalize(), combAmount: 0.7, coverage: style.zone === 'stubble' ? 0.4 : 0.85, density: 6, layers: style.zone === 'stubble' ? 4 : undefined, solidBase: false, alpha: p.w }, 'beard');
+  grp.add(fur);
   return grp;
 }
 
@@ -288,16 +353,115 @@ export function buildBrows(map: BodyMap, style: { thick: number; width: number }
   const grp = new THREE.Group(); grp.name = 'brows';
   if (!style.thick) return grp;
   for (const eye of [map.head.eyeL, map.head.eyeR]) {
-    const p = patch(map, (i) => {
-      if (map.region[i] !== REGION.skin && map.region[i] !== REGION.scalp) return false;
+    // a soft brow: across the arch a gaussian ~3 mm wide, tapering toward the tail; strands fade out at both ends
+    const sm = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+    const Wb = new Float32Array(map.count);
+    for (let i = 0; i < map.count; i++) {
+      if (map.region[i] !== REGION.skin && map.region[i] !== REGION.scalp) continue;
       const x = map.pos[i * 3] - eye.x, y = map.pos[i * 3 + 1] - eye.y, z = map.pos[i * 3 + 2];
-      if (z < eye.z - 0.02) return false;
+      if (z < eye.z - 0.02) continue;
       const t = x / (0.028 * style.width) * Math.sign(eye.x || 1);     // −1 inner … +1 outer
-      if (t < -1 || t > 1.05) return false;
-      const arch = 0.022 + 0.005 * (1 - (t - 0.2) ** 2);
-      return y > arch - 0.004 && y < arch + 0.006 * (1 - 0.4 * Math.max(0, t));
-    });
-    if (p.verts.length) grp.add(rigidPart(map, shellGeometry(map, p, () => style.thick * 0.35), 'head', hairMaterial(color), 'brow'));
+      const arch = 0.021 + 0.005 * (1 - (t - 0.2) ** 2);
+      const half = 0.0042 * (1 - 0.35 * Math.max(0, t));
+      Wb[i] = Math.exp(-(((y - arch) / half) ** 2)) * sm(-1.1, -0.85, t) * sm(1.12, 0.9, t);
+    }
+    const p0 = patch(map, (i) => Wb[i] > 0.05);
+    const p = { ...p0, w: Float32Array.from(p0.verts, (v) => Wb[v]) };
+    // brow hairs lie outward along the brow, toward the temple
+    if (p.verts.length) grp.add(furShells(map, p.verts, p.tris, () => style.thick * 0.4, color, { comb: new THREE.Vector3(Math.sign(eye.x || 1), 0.25, 0).normalize(), combAmount: 1.4, coverage: 0.8, density: 8, layers: 6, solidBase: false, alpha: p.w }, 'brow'));
   }
   return grp;
+}
+
+// ── eyelashes ────────────────────────────────────────────────────────────────────────────────────────────────────
+let lashTex: THREE.CanvasTexture | null = null;
+/** a strip of curved, tapered lashes (alpha), drawn once */
+function lashTexture(): THREE.CanvasTexture {
+  if (lashTex) return lashTex;
+  const W = 512, Hh = 128, c = document.createElement('canvas'); c.width = W; c.height = Hh;
+  const g = c.getContext('2d')!;
+  let s = 5; const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  g.lineCap = 'round';
+  for (let i = 0; i < 150; i++) {
+    const x = (i / 150) * W + (rnd() - 0.5) * 4, len = Hh * (0.55 + 0.45 * rnd()) * (0.6 + 0.4 * Math.sin((i / 150) * Math.PI));
+    const bend = 8 + rnd() * 10, w = 1.2 + rnd() * 1.4;
+    g.strokeStyle = `rgba(0,0,0,${0.75 + 0.25 * rnd()})`;
+    g.beginPath(); g.moveTo(x, Hh);
+    for (let t = 0.1; t <= 1.001; t += 0.1) { g.lineWidth = w * (1 - 0.8 * t); g.lineTo(x + bend * t * t, Hh - len * t); g.stroke(); g.beginPath(); g.moveTo(x + bend * t * t, Hh - len * t); }
+  }
+  lashTex = new THREE.CanvasTexture(c); lashTex.colorSpace = THREE.SRGBColorSpace;
+  return lashTex;
+}
+
+/**
+ * Lashes along each eye's lid rim (the body mesh's eye openings): upper lashes long and curled up and out, lower ones
+ * short. Each card's vertices take the skin weights and every blend shape (blink, squint, body shape) of the lid
+ * vertex they grow from, so they close with the lids and follow the face.
+ */
+export function buildLashes(map: BodyMap, color = '#1a1412'): THREE.SkinnedMesh | null {
+  const idx = map.index, body = map.body, g = body.geometry;
+  // boundary edges of the body mesh (edges used by one triangle) near the eyes
+  const edges = new Map<number, number>();
+  const key = (a: number, b: number) => (a < b ? a * 1e6 + b : b * 1e6 + a);
+  for (let k = 0; k < idx.length; k += 3) for (const [a, b] of [[idx[k], idx[k + 1]], [idx[k + 1], idx[k + 2]], [idx[k + 2], idx[k]]]) { const e = key(a, b); edges.set(e, (edges.get(e) ?? 0) + 1); }
+  const pos: number[] = [], uv: number[] = [], tris: number[] = [], src: number[] = [];
+  for (const eye of [map.head.eyeL, map.head.eyeR]) {
+    const rim: Array<[number, number]> = [];
+    for (const [e, n] of edges) {
+      if (n !== 1) continue;
+      const a = Math.floor(e / 1e6), b = e % 1e6;
+      const near = (v: number) => Math.hypot(map.pos[v * 3] - eye.x, map.pos[v * 3 + 1] - eye.y, map.pos[v * 3 + 2] - eye.z) < 0.03;
+      if (near(a) && near(b)) rim.push([a, b]);
+    }
+    for (const [a, b] of rim) {
+      const ya = map.pos[a * 3 + 1], yb = map.pos[b * 3 + 1];
+      const upper = (ya + yb) / 2 > eye.y - 0.001;
+      const out = (v: number) => {
+        const dx = map.pos[v * 3] - eye.x, dy = map.pos[v * 3 + 1] - eye.y;
+        const l = Math.hypot(dx, dy) || 1;
+        // up (or down) and out from the eye, and forward; curled at the tip
+        return new THREE.Vector3(dx / l * 0.5, (upper ? 1 : -1) * 0.75 + dy / l * 0.2, 0.55).normalize();
+      };
+      const lenOf = (v: number) => {
+        const side = Math.abs(map.pos[v * 3] - eye.x) / 0.016;           // shorter toward the corners
+        return (upper ? 0.0095 : 0.0045) * (1 - 0.45 * Math.min(1, side * side));
+      };
+      const base = pos.length / 3;
+      const P0 = g.getAttribute('position') as THREE.BufferAttribute;
+      for (const [v, u] of [[a, 0], [b, 1]] as const) {
+        // the unshaped position: the copied blend shapes (body shape, blink) put it where the lid is now
+        const p = new THREE.Vector3(P0.getX(v), P0.getY(v), P0.getZ(v));
+        const d = out(v), L = lenOf(v);
+        pos.push(p.x, p.y, p.z + 0.0005); uv.push(u, 0); src.push(v);
+        const t = p.clone().addScaledVector(d, L);
+        pos.push(t.x, t.y, t.z); uv.push(u, upper ? 1 : 0.6); src.push(v);
+      }
+      tris.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+    }
+  }
+  if (!tris.length) return null;
+  const n = pos.length / 3, geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  for (const name of ['skinIndex', 'skinWeight'] as const) {
+    const s = g.getAttribute(name) as THREE.BufferAttribute; const Arr = (s.array as any).constructor; const out = new Arr(n * 4);
+    for (let j = 0; j < n; j++) for (let c = 0; c < 4; c++) out[j * 4 + c] = s.array[src[j] * 4 + c];
+    geo.setAttribute(name, new THREE.BufferAttribute(out, 4, s.normalized));
+  }
+  // every blend shape of the lid vertex (blink, squint, body shape); not the soft-body ones
+  const dict = body.morphTargetDictionary ?? {}, names = Object.keys(dict).filter((k) => !k.startsWith('soft_'));
+  geo.morphAttributes.position = names.map((nm) => {
+    const m = g.morphAttributes.position![dict[nm]] as THREE.BufferAttribute, out = new Float32Array(n * 3);
+    for (let j = 0; j < n; j++) for (let c = 0; c < 3; c++) out[j * 3 + c] = m.array[src[j] * 3 + c];
+    return new THREE.BufferAttribute(out, 3);
+  });
+  geo.morphTargetsRelative = true;
+  geo.setIndex(tris); geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ color, map: lashTexture(), alphaTest: 0.3, transparent: false, side: THREE.DoubleSide, roughness: 0.6 });
+  const mesh = new THREE.SkinnedMesh(geo, mat);
+  mesh.name = 'lashes'; mesh.frustumCulled = false;
+  mesh.morphTargetDictionary = Object.fromEntries(names.map((k, i) => [k, i]));
+  mesh.morphTargetInfluences = names.map((k) => body.morphTargetInfluences?.[dict[k]] ?? 0);
+  mesh.bind(body.skeleton, body.bindMatrix);
+  return mesh;
 }

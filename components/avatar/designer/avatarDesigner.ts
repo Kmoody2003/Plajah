@@ -17,6 +17,7 @@ import { BODY_PRESETS } from '../../../playkit/avatar/presets';
 import { AVATAR_STORAGE_KEY, applyBodyShape, normaliseAvatar, type AvatarConfig } from '../../../playkit/avatar/bodyKit';
 import { fitSkeleton, type BoneDeltas } from '../../../playkit/avatar/skeletonFit';
 import { ContractPoser } from '../../../playkit/avatar/avatarPoser';
+import { applySkinTexture } from '../../../playkit/avatar/skinMaterial';
 import { AvatarDresser } from '../../../playkit/avatar/wardrobe/dress';
 import { TEMPLATES, type Slot } from '../../../playkit/avatar/wardrobe/garments';
 import { HAIR_STYLES, HAIR_COLORS, BEARD_STYLES, BROW_STYLES } from '../../../playkit/avatar/wardrobe/hair';
@@ -106,7 +107,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffe
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+renderer.toneMappingExposure = 0.9;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 vp.prepend(renderer.domElement);
@@ -115,9 +116,9 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x020202);
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.95;
+scene.environmentIntensity = 0.35;
 
-const key = new THREE.DirectionalLight(0xfff1e6, 2.4);
+const key = new THREE.DirectionalLight(0xfff1e6, 1.9);
 key.position.set(1.6, 3.2, 2.4);
 key.castShadow = true;
 key.shadow.mapSize.set(2048, 2048);
@@ -225,6 +226,7 @@ function redress() {
   if (!sceneRoot || !dresser) return;
   fitSkeleton(sceneRoot, state.sliders, boneDeltas);
   dresser.apply(state.outfit, state.skin, state.sliders);
+  void applySkinTexture(dresser.map!, state.sliders, state.skin).catch((e) => console.warn('[skin]', e));
   applyBodyShape(dresser.morphMeshes() as any, state.sliders);
   updateStat();
 }
@@ -241,7 +243,7 @@ function headHeight() {
   return sum.y - 0.02;
 }
 
-function applySkin() { if (dresser?.map) dresser.paintSkin(dresser.map, state.skin); }
+function applySkin() { if (dresser?.map) void applySkinTexture(dresser.map, state.sliders, state.skin).catch((e) => console.warn('[skin]', e)); }
 
 function applyIris() {
   const c = new THREE.Color(state.iris);
