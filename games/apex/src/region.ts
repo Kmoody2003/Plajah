@@ -278,10 +278,12 @@ let webgpuPost: PlaykitPostHandle | null = null;
 let webgpuReady = !USE_WEBGPU;
 let webgpuTerrainHandle: ApexIronportTerrainTslHandle | null = null;
 let webgpuActiveLens: GameLens = 'none';
-let webgpuActiveLut = 'none';
-let webgpuLutAmt = 1;
+// the default look (Kenne's pick, 2026-12-02): ARRI LogC to Rec709 at 55%, a filmic realism lift. A player's own choice, "none" included, wins.
+const DEFAULT_LUT = 'arri_logc_rec709', DEFAULT_LUT_AMT = 0.55;
+let webgpuActiveLut = DEFAULT_LUT;
+let webgpuLutAmt = DEFAULT_LUT_AMT;
 try {
-  webgpuActiveLut = localStorage.getItem('apex.lut') ?? 'none';
+  webgpuActiveLut = localStorage.getItem('apex.lut') ?? DEFAULT_LUT;
   webgpuActiveLens = (localStorage.getItem('apex.lens') as GameLens) ?? 'none';
   const a = parseFloat(localStorage.getItem('apex.lutAmt') ?? '');
   if (!Number.isNaN(a)) webgpuLutAmt = a;
@@ -1396,7 +1398,8 @@ if (!USE_WEBGPU) try {
   composer.addPass(outputPass);
   // colour grade (the platform's cinematic LUTs) and film/tape lenses, after tone mapping; options in Settings > Graphics
   gradePass = new GradePass(innerWidth, innerHeight);
-  try { gradePass.lut = localStorage.getItem('apex.lut') ?? 'none'; gradePass.lens = (localStorage.getItem('apex.lens') as GameLens) ?? 'none'; const a = parseFloat(localStorage.getItem('apex.lutAmt') ?? ''); if (!Number.isNaN(a)) gradePass.lutAmount = a; } catch { /* storage blocked */ }
+  gradePass.lut = DEFAULT_LUT; gradePass.lutAmount = DEFAULT_LUT_AMT;
+  try { gradePass.lut = localStorage.getItem('apex.lut') ?? DEFAULT_LUT; gradePass.lens = (localStorage.getItem('apex.lens') as GameLens) ?? 'none'; const a = parseFloat(localStorage.getItem('apex.lutAmt') ?? ''); if (!Number.isNaN(a)) gradePass.lutAmount = a; } catch { /* storage blocked */ }
   composer.addPass(gradePass);
   // Single-pass Luma FXAA (replaces 3 full-res SMAA passes & 2 full-res buffers for ~3x faster edge AA; ?aa=smaa restores SMAA)
   if (USE_SMAA) {
@@ -4580,7 +4583,7 @@ function startCine(): void {
   // Apply Plajah AgX warm cinema LUT during idle showcase, restoring user's choice cleanly on exit
   if (gradePass) {
     cineSavedLut = { lut: gradePass.lut, amt: gradePass.lutAmount };
-    if (gradePass.lut === 'none') { gradePass.lut = 'fable-warm'; gradePass.lutAmount = 0.55; }
+    if (gradePass.lut === 'none') { gradePass.lut = DEFAULT_LUT; gradePass.lutAmount = DEFAULT_LUT_AMT; }   // (it asked for 'fable-warm', which is not in the library)
   }
   applyCineShotMood(cineShots[0]);
   menuEl.style.display = 'none'; backBtn.style.display = 'none';
