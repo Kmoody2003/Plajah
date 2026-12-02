@@ -74,7 +74,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
   // Hidden on non-music phone views. `transportForced` (set below via the context) can
   // override this at the usage site to reveal the bar (double-tap Chora / swipe-up pill).
   const hideTransportOnPhone = isPhoneSized && !MUSIC_TRANSPORT_VIEWS.includes(view || '');
-  const { isCasting, activeDevice } = useUnifiedCasting();
+  const { isCasting, activeDevice, stopCasting } = useUnifiedCasting();
   const [isCastModalOpen, setIsCastModalOpen] = useState(false);
   const { 
     currentTrack, 
@@ -222,6 +222,21 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
   const [isPlaylistExpanded, setIsPlaylistExpanded] = useState(false);
   const [isEssentialMode, setIsEssentialMode] = useState(false);
   const [pulse, setPulse] = useState(1);
+  // Phones: publish how much of the screen bottom the fixed transport (and the tab bar under it)
+  // covers, as --pj-phone-bottom-chrome, so full-height surfaces (the album player's tab dock)
+  // can stop exactly above it instead of sliding underneath and needing a second page scroll.
+  const transportBarRef = useRef<HTMLDivElement>(null);
+  const publishPhoneChrome = React.useCallback(() => {
+    const root = document.documentElement;
+    const el = transportBarRef.current;
+    if (!isPhoneMode || !el || el.getClientRects().length === 0) {
+      root.style.removeProperty('--pj-phone-bottom-chrome');
+      return;
+    }
+    const gap = Math.max(0, Math.round(window.innerHeight - el.getBoundingClientRect().top));
+    root.style.setProperty('--pj-phone-bottom-chrome', `${gap}px`);
+  }, [isPhoneMode]);
+
   const [isMobileSlideshowOpen, setIsMobileSlideshowOpen] = useState(false);
   const [showVolume, setShowVolume] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -413,6 +428,22 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
   // bug. isTVMode from context exists for exactly this but is dead (settable,
   // never re-read) — call getPlatformInfo().isTV directly, same as every other
   // TV gate in App.tsx, so this can't drift out of sync again.
+  useEffect(() => {
+    publishPhoneChrome();
+    const el = transportBarRef.current;
+    const ro = el && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => publishPhoneChrome()) : null;
+    if (el) ro?.observe(el);
+    window.addEventListener('resize', publishPhoneChrome);
+    // The minimize slide is a transform (no resize event) — re-measure once it settles.
+    const t = window.setTimeout(publishPhoneChrome, 450);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', publishPhoneChrome);
+      window.clearTimeout(t);
+      document.documentElement.style.removeProperty('--pj-phone-bottom-chrome');
+    };
+  }, [publishPhoneChrome, isMinimized, isShrunk, isLandscape, view, transportForced, !!currentTrack, !!currentVideo, isPlaying]);
+
   if (shellNextGP.enabled && !isPhoneMode && !getPlatformInfo().isTV) {
     if (!currentTrack && !currentVideo && !isPlaying) return null;
     const cp = (variant: 'full' | 'nano') => (
@@ -1046,6 +1077,8 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
       )}
 
       <motion.div
+        ref={transportBarRef}
+        onAnimationComplete={publishPhoneChrome}
         initial={{ y: 100 }}
         animate={{ y: isMinimized ? (isBigScreen ? 120 : (isPhoneMode ? (isLandscape ? 60 : 40) : 60)) : 0 }}
         className={`fixed left-0 right-0 z-[1000] w-full glass-nav shadow-[0_-8px_40px_rgba(0,0,0,0.6)] transition-all ${isPhoneMode ? (isShrunk ? 'px-4 pt-0.5' : (isLandscape ? 'px-4 py-0.5' : 'px-4 pt-2')) : (isShrunk ? 'px-6 py-1' : (isBigScreen ? 'px-12 py-3' : 'px-4 lg:px-6 py-2'))}`}
@@ -1238,9 +1271,10 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
                       </button>
 
                       {/* Cast (if available) */}
-                      {isCastAvailable && (
+                      {/* Was wired to undefined castTrack/isCastAvailable (threw on open) — use the cast picker. */}
+                      {(
                         <button
-                          onClick={() => { isCasting ? stopCasting() : (currentTrack && castTrack(currentTrack)); setIsSpillOverOpen(false); }}
+                          onClick={() => { if (isCasting) void stopCasting(); else setIsCastModalOpen(true); setIsSpillOverOpen(false); }}
                           className={`flex flex-col items-center gap-2 p-4 rounded-2xl transition-all ${isCasting ? 'bg-small-orange/20 text-small-orange' : 'bg-white/5 text-white/40'}`}
                         >
                           <Cast size={18} />
@@ -1762,9 +1796,9 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
                       </AnimatePresence>
                     </div>
 
-                    {isCastAvailable && (
+                    {(
                       <button 
-                        onClick={() => isCasting ? stopCasting() : castTrack(currentTrack!)}
+                        onClick={() => { if (isCasting) void stopCasting(); else setIsCastModalOpen(true); }}
                         className={`p-2 rounded-xl transition-all border ${isCasting ? 'text-small-orange bg-small-orange/10 border-small-orange/30' : 'text-white/40 hover:text-white bg-white/5 border-white/5'}`}
                         title={isCasting ? "Stop Casting" : "Cast to Device"}
                       >

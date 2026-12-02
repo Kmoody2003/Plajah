@@ -1820,6 +1820,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   // touch tablets, split pillars as an opt-in. See hooks/useNavLayout.
   const navLayout = useNavLayout();
   const shellNext = useShellNext();
+  // Phone album player (PlayerView's mobile layout) — pinned to the screen with its own single
+  // scroll surface; the shell must not scroll around it. Mixes use their own view and keep the old flow.
+  const isPhoneAlbumStage = (isMobile || theme === 'PHONE') && (view === 'PLAYER' || view === 'PREVIEW')
+    && !!selectedAlbum && selectedAlbum.subType !== 'MIX' && !getPlatformInfo().isTV;
   const tvLineup = useTvLineup();
   // Lineup rail's live inset (it slides away while you browse) — see useTvSpineInset.
   const tvSpineInset = useTvSpineInset(getPlatformInfo().isTV && tvLineup.enabled);
@@ -6211,7 +6215,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           )}
 
           {/* Workstation view detection (Tela, Ambo Pro, Pixels) — keeps full screen chrome pinned without parent scrolling away */}
-          <SpatialUIRoot className={(view === 'TELA' || view === 'TELA_EMBED_DEMO' || view === 'AMBO_PRO' || view === 'PLAJAH_PIXELS')
+          {/* The phone album player owns its own single scroll surface (and pins its tab dock above
+              the transport), so the shell must not scroll around it — otherwise the page had TWO
+              vertical scrollers and dragging on the dock moved the whole player instead of the list. */}
+          <SpatialUIRoot className={(view === 'TELA' || view === 'TELA_EMBED_DEMO' || view === 'AMBO_PRO' || view === 'PLAJAH_PIXELS' || isPhoneAlbumStage)
             ? 'flex-1 flex flex-col w-full h-full min-h-0 overflow-hidden'
             : `flex-1 flex flex-col w-full overflow-y-auto overflow-x-hidden custom-scrollbar ${navLayout.isBar && !navLayout.isPhone ? (shellNext.enabled ? 'pt-[100px]' : 'pt-16') : ''} ${(isMobile || theme === 'PHONE') ? (isShrunk ? (isLandscape ? 'pt-2 pb-20 transition-all duration-500' : 'pt-2 pb-40 transition-all duration-500') : (isLandscape ? 'pt-2 pb-24 transition-all duration-500' : 'pt-2 pb-64 transition-all duration-500')) : 'pb-40 lg:pb-0'}`}>
             {/* World Cup temporary banner — mobile only, expires 2026-07-29 (epoch 1753747200000) */}
