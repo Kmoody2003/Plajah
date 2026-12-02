@@ -1426,14 +1426,17 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
               </div>
 
               {/* Balanced Controls Hub at Bottom */}
-              <div className={`flex items-center justify-between ${isLandscape ? 'flex-1 gap-2' : 'w-full'} ${isShrunk ? 'px-1 gap-2' : (isLandscape ? 'px-0' : 'px-3 gap-2')}`}>
-                {/* Left Side: shuffle + repeat toggles always visible in portrait.
-                    flex-1 (matching the right side) so the center Play pill stays dead-centered
-                    regardless of how many buttons each side happens to show. */}
-                <div className={`flex items-center justify-start flex-1 ${isLandscape ? 'hidden' : ''}`}>
+              {/* Portrait: a 1fr | auto | 1fr grid, so the Prev/Play/Next pill sits on the exact
+                  center of the screen no matter how wide either side's buttons are (with flex-1
+                  sides, a wider right group pushed the pill off-center to the right). */}
+              <div className={isLandscape
+                ? 'flex items-center justify-between flex-1 gap-2 px-0'
+                : `w-full grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1`}>
+                {/* Left Side: shuffle + repeat toggles always visible in portrait. */}
+                <div className={`flex items-center justify-start min-w-0 ${isLandscape ? 'hidden' : ''}`}>
                   <button
                     onClick={() => setIsShuffle(!isShuffle)}
-                    className={`p-2 transition-all rounded-full android-press ${isShuffle ? 'text-green-400' : 'text-white/20'}`}
+                    className={`p-2 transition-all rounded-full android-press ${isShuffle ? 'text-green-400' : 'text-white/70'}`}
                     style={{ minWidth: 36, minHeight: 36 }}
                     title={isShuffle ? 'Shuffle On' : 'Shuffle Off'}
                   >
@@ -1445,7 +1448,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
                       else if (repeatMode === 'ALL') setRepeatMode('ONE');
                       else setRepeatMode('OFF');
                     }}
-                    className={`p-2 transition-all rounded-full android-press ${repeatMode !== 'OFF' ? 'text-small-orange' : 'text-white/20'}`}
+                    className={`p-2 transition-all rounded-full android-press ${repeatMode !== 'OFF' ? 'text-small-orange' : 'text-white/70'}`}
                     style={{ minWidth: 36, minHeight: 36 }}
                     title="Repeat Mode"
                   >
@@ -1455,7 +1458,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
 
                 {/* Center Block: Prev / Play / Next pill */}
               <div className={`flex items-center justify-center gap-1 glass rounded-m3-full ${isLandscape ? 'px-1 py-0.5' : 'px-3 py-2'}`}>
-                  <button onClick={prev} className={`p-2 text-white/40 active:text-white android-press transition-colors ${isLandscape ? 'hidden' : 'block'}`} style={{ minWidth: 36, minHeight: 36 }}><SkipBack size={18} /></button>
+                  <button onClick={prev} className={`p-2 text-white/85 active:text-white android-press transition-colors ${isLandscape ? 'hidden' : 'block'}`} style={{ minWidth: 36, minHeight: 36 }}><SkipBack size={18} /></button>
 
                   <button
                     onClick={isPlaying ? pause : resume}
@@ -1464,36 +1467,20 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
                     {isPlaying ? <Pause size={isLandscape ? 12 : 20} fill="white" /> : <Play size={isLandscape ? 12 : 20} className={isLandscape ? 'ml-0.5' : 'ml-1'} fill="white" />}
                   </button>
 
-                  <button onClick={next} className={`p-2 text-white/40 active:text-white android-press transition-colors ${isLandscape ? 'hidden' : 'block'}`} style={{ minWidth: 36, minHeight: 36 }}><SkipForward size={18} /></button>
+                  <button onClick={next} className={`p-2 text-white/85 active:text-white android-press transition-colors ${isLandscape ? 'hidden' : 'block'}`} style={{ minWidth: 36, minHeight: 36 }}><SkipForward size={18} /></button>
               </div>
 
-                {/* Right Side: aria + share + music video + queue buttons */}
-                <div className={`flex items-center justify-end gap-1 flex-1 ${isLandscape ? 'hidden' : ''}`}>
-                  {onOpenAria && (
-                    <button
-                      onClick={onOpenAria}
-                      className="p-2 android-press transition-all rounded-full"
-                      style={{ minWidth: 36, minHeight: 36 }}
-                      title="Ask Aria"
-                    >
-                      <AriaMark size={18} petals={false} />
-                    </button>
-                  )}
+                {/* Right Side: cast + music video. Aria and Share already live in the info strip
+                    just above, so they're not repeated here — that keeps both sides the same
+                    width and the controls visually balanced. */}
+                <div className={`flex items-center justify-end min-w-0 ${isLandscape ? 'hidden' : ''}`}>
                   <button
                     onClick={() => setIsCastModalOpen(true)}
-                    className={`p-2 android-press transition-all rounded-full ${isCasting ? 'text-[#00F0FF] bg-[#00F0FF]/15 shadow-[0_0_12px_rgba(0,240,255,0.4)]' : 'text-white/30 hover:text-white'}`}
+                    className={`p-2 android-press transition-all rounded-full ${isCasting ? 'text-[#00F0FF] bg-[#00F0FF]/15 shadow-[0_0_12px_rgba(0,240,255,0.4)]' : 'text-white/70 hover:text-white'}`}
                     style={{ minWidth: 36, minHeight: 36 }}
                     title={isCasting ? `Casting to ${activeDevice?.name || 'Device'}` : 'Cast to Device'}
                   >
                     <Cast size={16} />
-                  </button>
-                  <button
-                    onClick={handleShare}
-                    className="p-2 android-press transition-all rounded-full text-white/30 hover:text-white"
-                    style={{ minWidth: 36, minHeight: 36 }}
-                    title="Share"
-                  >
-                    <Share2 size={16} />
                   </button>
                   {currentTrack?.videoUrl && isPlatformVideoUrl(currentTrack.videoUrl) && (
                     <button
