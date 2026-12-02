@@ -40,10 +40,31 @@ const basesBridge = {
   },
 };
 
+// Read-only: the designer's live body kit, and the reference sheets it shows in the wardrobe / hair libraries.
+const KIT = process.env.AVATAR_KIT_DIR ?? 'D:/Plajah Runtime/avatar/kit';
+const REFS = process.env.AVATAR_REFS_DIR ?? 'D:/plajah game assets deign from promtps/racer/Game Avatars & NPCs';
+const readOnly = (route, dir, allow) => ({
+  name: `avatar-lab-${route}`,
+  configureServer(server) {
+    server.middlewares.use(`/__${route}`, async (req, res) => {
+      const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '');
+      const fs = await import('node:fs');
+      if (rel === '' && route === 'refs') {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify(fs.readdirSync(dir).filter((f) => /\.(jpg|png)$/i.test(f))));
+        return;
+      }
+      if (rel.includes('..') || !allow.test(rel) || !fs.existsSync(`${dir}/${rel}`)) { res.statusCode = 404; res.end(); return; }
+      res.setHeader('Content-Type', rel.endsWith('.json') ? 'application/json' : rel.endsWith('.jpg') ? 'image/jpeg' : 'application/octet-stream');
+      res.end(fs.readFileSync(`${dir}/${rel}`));
+    });
+  },
+});
+
 export default defineConfig({
   cacheDir: 'node_modules/.vite-avatar-lab',
-  plugins: [serveLabAtRoot, basesBridge],
-  optimizeDeps: { entries: ['avatar-lab.html'] },
+  plugins: [serveLabAtRoot, basesBridge, readOnly('kit', KIT, /^[a-z0-9_/-]+\.(glb|json)$/), readOnly('refs', REFS, /^[^/]+\.(jpg|png)$/i)],
+  optimizeDeps: { entries: ['avatar-lab.html', 'avatar-designer.html'] },
   // No watcher: parallel sessions edit files across the repo. Restart to pick up changes.
   server: { host: '127.0.0.1', port: 4397, strictPort: true, hmr: false, watch: null },
 });

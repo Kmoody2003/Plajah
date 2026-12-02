@@ -279,7 +279,8 @@ def write_sample(mesh_obj, arm_obj, path):
     with open(path, 'w') as f:
         json.dump({'positions': positions, 'vertexBone': vbone, 'boneNames': bones, 'boneHeads': heads,
                    'boneParents': parents,
-                   'faceChannels': [k.name for k in mesh_obj.data.shape_keys.key_blocks[1:]] if mesh_obj.data.shape_keys else []}, f)
+                   'faceChannels': [k.name for k in mesh_obj.data.shape_keys.key_blocks[1:] if not k.name.startswith('body_')]
+                   if mesh_obj.data.shape_keys else []}, f)
 
 
 # â”€â”€ face: ARKit shapes from MakeHuman's expression units â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -446,6 +447,35 @@ def add_eyeballs(arm_obj, r: float, iris_rgb) -> list:
     return out
 
 
+def add_shape_kit(mesh_obj, eyeballs, arm_obj, kit: dict):
+    """Body-shape blend shapes for the live Character Designer: for each slider extreme, the difference between that
+    body (same MakeHuman topology, exported earlier: its body.sample.json) and this neutral body. The eyeballs get the
+    matching move of their eye bone. Named body_<slider>_<min|max>; faceChannels skips them."""
+    me = mesh_obj.data
+    if me.shape_keys is None:
+        mesh_obj.shape_key_add(name='Basis', from_mix=False)
+    to_b = lambda g: Vector((g[0], -g[2], g[1]))  # contract / glTF axes → Blender
+    for eye in eyeballs:
+        if eye.data.shape_keys is None:
+            eye.shape_key_add(name='Basis', from_mix=False)
+    mine = {b.name: arm_obj.matrix_world @ b.head_local for b in arm_obj.data.bones}
+    for name, path in kit.items():
+        smp = json.load(open(path))
+        pos = smp['positions']
+        if len(pos) != len(me.vertices) * 3:
+            warnings.append(f'shape kit {name}: {len(pos) // 3} vertices, body has {len(me.vertices)}: skipped')
+            continue
+        key = mesh_obj.shape_key_add(name=f'body_{name}', from_mix=False)
+        inv = mesh_obj.matrix_world.inverted()
+        for i in range(len(me.vertices)):
+            key.data[i].co = inv @ to_b(pos[i * 3:i * 3 + 3])
+        for eye, bone in zip(eyeballs, ('leftEye', 'rightEye')):
+            d = to_b(smp['boneHeads'][bone]) - mine[bone]
+            ek = eye.shape_key_add(name=f'body_{name}', from_mix=False)
+            for v in ek.data:
+                v.co = v.co + d
+
+
 def main():
     job = json.load(open(sys.argv[-1]))
     out = job['outDir']
@@ -463,8 +493,14 @@ def main():
     ground_and_centre(mesh_obj, arm_obj)
     face = add_expression_shapes(mesh_obj, job['makehuman'])
     eyeballs = add_eyeballs(arm_obj, eye_r, job.get('irisColor', [0.29, 0.18, 0.1]))
+    if job.get('shapeKit'):
+        add_shape_kit(mesh_obj, eyeballs, arm_obj, job['shapeKit'])
     mesh_obj.name, arm_obj.name = 'Body', 'Armature'
 
+    # Every blend shape starts at weight 0 in the file (glTF mesh.weights come from the shape key values).
+    for o in (mesh_obj, *eyeballs):
+        for k in (o.data.shape_keys.key_blocks[1:] if o.data.shape_keys else []):
+            k.value = 0.0
     bpy.ops.object.select_all(action='DESELECT')
     for o in (mesh_obj, arm_obj, *eyeballs):
         o.select_set(True)

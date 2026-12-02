@@ -13,21 +13,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { slidersToMakeHuman, type SliderValues } from '../../playkit/avatar/bodyContract';
 import { bodyExtras, validateBody, type BodySample } from '../../playkit/avatar/bodyMeasure';
+import { BODY_PRESETS } from '../../playkit/avatar/presets';
 
 const OUT = process.env.AVATAR_BASES_DIR ?? 'D:/Plajah Runtime/avatar/bases';
 const PY = process.env.BLENDER_PYTHON ?? 'python';
 
-/** The starter set: enough spread in sex, age and build to fit clothes and hair against. */
-export const PRESETS: Record<string, SliderValues> = {
-  'f-adult': { sex: 0, age: 28 },
-  'm-adult': { sex: 1, age: 28 },
-  'f-athletic': { sex: 0, age: 26, muscle: 0.75, mass: 0.4 },
-  'm-athletic': { sex: 1, age: 26, muscle: 0.75, mass: 0.45 },
-  'f-full': { sex: 0, age: 40, mass: 0.8, muscle: 0.4 },
-  'm-full': { sex: 1, age: 40, mass: 0.8, muscle: 0.45 },
-  'f-elder': { sex: 0, age: 70, muscle: 0.35 },
-  'm-elder': { sex: 1, age: 70, muscle: 0.35 },
-};
+/** The starter set: enough spread in sex, age and build to fit clothes and hair against (playkit/avatar/presets.ts). */
+export const PRESETS: Record<string, SliderValues> = Object.fromEntries(BODY_PRESETS.map((p) => [p.id, p.sliders]));
 
 function run(id: string, sliders: SliderValues, checkOnly: boolean) {
   const dir = join(OUT, id);
