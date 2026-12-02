@@ -241,6 +241,8 @@ export interface Look {
   faceTint?: { v: number[]; c: string };
   /** the face geometry fitted to the reference (a relative blend shape) and its landmark-space source */
   likeness?: { v: number[]; d: string; lm?: number[] };
+  /** hair volume measured from the rebuilt head */
+  hairShape?: { hair: string; v: number[]; t: string };
 }
 
 const o = (x: Partial<OutfitSelection>): OutfitSelection => ({ hair: 'crew', hairColor: '#241b16', beard: 'none', brows: 'natural', gear: [], ...x });
@@ -283,7 +285,7 @@ export const GARMENT_BY_ID = new Map(GARMENTS.map((x) => [x.id, x]));
 export const ACCESSORY_BY_ID = new Map(ACCESSORIES.map((x) => [x.id, x]));
 // fitted to their reference sheets (scripts/avatar/fitLooks.ts): body, face and body sculpt, skin tone, hair colour
 for (const l of LOOKS) {
-  const f = (lookFits as unknown as Record<string, { body?: Record<string, number>; sculpt?: Record<string, number>; skin?: string; iris?: string; hairColor?: string; likeness?: { v: number[]; d: string; lm?: number[] } | null; faceTint?: { v: number[]; c: string } }>)[l.id];
+  const f = (lookFits as unknown as Record<string, { body?: Record<string, number>; sculpt?: Record<string, number>; skin?: string; iris?: string; hairColor?: string; likeness?: { v: number[]; d: string; lm?: number[] } | null; hairShape?: { hair: string; v: number[]; t: string }; faceTint?: { v: number[]; c: string } }>)[l.id];
   if (!f) continue;
   if (f.body) l.body = { ...l.body, ...f.body };
   if (f.sculpt) l.sculpt = f.sculpt;
@@ -292,6 +294,7 @@ for (const l of LOOKS) {
   if (f.faceTint) l.faceTint = f.faceTint;
   if (f.iris) l.iris = f.iris;
   if (f.likeness) l.likeness = f.likeness;
+  if (f.hairShape) l.hairShape = f.hairShape;
 }
 
 export const LOOK_BY_ID = new Map(LOOKS.map((x) => [x.id, x]));

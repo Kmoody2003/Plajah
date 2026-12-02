@@ -15,6 +15,7 @@ const FIT_DIR = 'D:/Plajah Runtime/avatar/bases/fit';
 const OUT = 'playkit/avatar/wardrobe/lookFits.json';
 
 import { LOOK_REFS } from './lookRefs';
+const NO_FRONT = new Set(['field-jacket']);
 
 const only = process.argv.slice(2);
 const server = await createServer({ configFile: 'avatar-lab.vite.config.mjs', logLevel: 'warn', server: { port: PORT, strictPort: true } });
@@ -36,9 +37,11 @@ try {
     const t0 = Date.now();
     const r: any = await page.evaluate(([l, f]) => (window as any).lookFitter.fitLook(l, f), [look, file] as const);
     console.log(`${look}: face ${JSON.stringify(r.faceLoss)}→${r.faceLossAfterLikeness} (${r.likenessVerts} verts, ${r.likenessFrom}) body ${JSON.stringify(r.bodyLoss)} skin ${r.skin} hair ${r.hairColor} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
-    console.log('  head', JSON.stringify(await page.evaluate(`window.__headFit ?? null`)));
+    console.log('  head', JSON.stringify(await page.evaluate(`window.__headFit ?? null`)), 'hair', JSON.stringify(await page.evaluate(`window.__hairFit ?? null`)));
     const j = JSON.parse(readFileSync(`${FIT_DIR}/${look}.json`, 'utf8'));
     delete j.report;
+    // sheets without a front view: their "face" is a profile, so nothing face-related is kept
+    if (NO_FRONT.has(look)) { delete j.likeness; delete j.faceTint; delete j.sculpt; delete j.hairShape; delete j.iris; }
     delete j.skin; delete j.hairColor;              // the photo's highlights read too light: the looks keep their hand-set colours
     fits[look] = j;
     for (let tries = 0; ; tries++) {                // Windows sometimes holds the file a moment (an editor or watcher)

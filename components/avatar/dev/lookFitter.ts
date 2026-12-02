@@ -340,7 +340,7 @@ function similarity(a: THREE.Vector3[], b: THREE.Vector3[]): THREE.Matrix4 {
  * around the eye and mouth openings (the eyeballs and teeth stay where they are), and where a beard adds volume.
  * Smoothed over the mesh; the result is the likeness blend shape.
  */
-async function fitHead(lookId: string): Promise<{ depth: Map<number, THREE.Vector3>; align: string } | null> {
+async function fitHead(lookId: string): Promise<{ depth: Map<number, THREE.Vector3>; align: string; hairShape?: { hair: string; v: number[]; t: string } } | null> {
   const d = D(), st = d.state, map = d.fit.map;
   if (!map) return null;
   const res = await fetch(`/__bases/heads/${lookId}.glb`);
@@ -352,7 +352,8 @@ async function fitHead(lookId: string): Promise<{ depth: Map<number, THREE.Vecto
   if (!geos.length) return null;
   const hgeo = geos[0]; hgeo.computeVertexNormals();
   (hgeo as any).boundsTree = new MeshBVH(hgeo);
-  const grey = new THREE.MeshStandardMaterial({ color: 0xb8a89a, roughness: 0.8 });
+  // double-sided: rays cast from inside the head (outward to the hair, outward to a fuller face) must hit too
+  const grey = new THREE.MeshStandardMaterial({ color: 0xb8a89a, roughness: 0.8, side: THREE.DoubleSide });
   const head = new THREE.Mesh(hgeo, grey); head.raycast = acceleratedRaycast as any;
   d.scene.add(head);
   // ours: a static copy of the shaped body (no skinning) for landmarks and rays
@@ -405,6 +406,7 @@ async function fitHead(lookId: string): Promise<{ depth: Map<number, THREE.Vecto
     const beard = st.outfit.beard && st.outfit.beard !== 'none';
     const rc = new THREE.Raycaster(); (rc as any).firstHitOnly = true;
     const sm = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+    grey.side = THREE.FrontSide;          // the face wrap: never out into a beard or hair from inside
     const delta = new Map<number, THREE.Vector3>();
     const zoneW = new Map<number, number>();
     const p = new THREE.Vector3(), n = new THREE.Vector3();
@@ -463,7 +465,38 @@ async function fitHead(lookId: string): Promise<{ depth: Map<number, THREE.Vecto
     // keep only the depth (front-to-back) part: the photo's landmarks set the front proportions
     for (const v of delta.values()) { v.x = 0; v.y = 0; }
     (window as any).__headFit = { eyes: (d.dresser as any)?.eyes?.length, eyeNames: [] as string[], rms: +rms.toFixed(4), scale: +new THREE.Vector3().setFromMatrixScale(M).x.toFixed(4), verts: delta.size };
-    return { depth: delta, align: `${(rms * 1000).toFixed(1)} mm` };
+    // ── hair volume: how far the rebuilt head stands out from our scalp, along its normals ──
+    // (the alignment's own offset is taken out using the forehead just under the hairline, which is skin on both)
+    let bias = 0, bn = 0;
+    for (const [i, v] of delta) {
+      const y = map.pos[i * 3 + 1];
+      if (y > H.eyeL.y + 0.03 && y < H.eyeL.y + 0.05 && Math.abs(map.pos[i * 3] - H.centre.x) < 0.04) {
+        n.set(map.normal[i * 3], map.normal[i * 3 + 1], map.normal[i * 3 + 2]).normalize(); bias += v.z * n.z; bn++;
+      }
+    }
+    bias = bn ? bias / bn : 0;
+    grey.side = THREE.DoubleSide;          // hair: from inside the scalp out to the hair's surface
+    const hair = new Map<number, number>();
+    for (let i = 0; i < map.count; i++) {
+      if (map.region[i] !== REGION.scalp) continue;
+      p.set(map.pos[i * 3], map.pos[i * 3 + 1], map.pos[i * 3 + 2]);
+      n.set(map.normal[i * 3], map.normal[i * 3 + 1], map.normal[i * 3 + 2]).normalize();
+      rc.set(p.clone().addScaledVector(n, -0.01), n); rc.far = 0.11;
+      const h = rc.intersectObject(head, false)[0];
+      hair.set(i, h ? Math.max(0, Math.min(0.1, h.distance - 0.01 - bias)) : 0);
+    }
+    for (let it = 0; it < 2; it++) {
+      const next = new Map<number, number>();
+      for (const [i, t] of hair) { let s2 = t * 2, c = 2; for (const j of adj[i]) { const u = hair.get(j); if (u !== undefined) { s2 += u; c++; } } next.set(i, s2 / c); }
+      for (const [i, t] of next) hair.set(i, t);
+    }
+    const hv: number[] = [], hbytes: number[] = [];
+    for (const [i, t] of hair) { hv.push(i); hbytes.push(Math.min(255, Math.round(t * 1000))); }
+    let hstr = ''; for (const c of hbytes) hstr += String.fromCharCode(c);
+    const hairShape = { hair: st.outfit.hair, v: hv, t: btoa(hstr) };
+    const avg = [...hair.values()].reduce((a, b) => a + b, 0) / Math.max(1, hair.size);
+    (window as any).__hairFit = { bias: +(bias * 1000).toFixed(1), meanMm: +(avg * 1000).toFixed(1), maxMm: +(Math.max(...hair.values()) * 1000).toFixed(1) };
+    return { depth: delta, align: `${(rms * 1000).toFixed(1)} mm`, hairShape };
   } finally {
     d.scene.remove(head); d.scene.remove(ours);
   }
@@ -582,9 +615,11 @@ export async function fitLook(lookId: string, file: string): Promise<Record<stri
     const head = await fitHead(lookId);
     const likeness = await fitLikeness(target, head?.depth);
     report.likenessFrom = head ? `head depth (align ${head.align}) + landmarks` : 'landmarks';
+    (report as any).__hair = head?.hairShape ?? null;
     (report as any).__likeness = likeness;
     report.likenessVerts = likeness?.v.length ?? 0;
     report.faceLossAfterLikeness = +(await faceLoss()).toFixed(5);
+    if ((report as any).__hair) d.fit.setHairShape((report as any).__hair);    // the measured hair goes on after the face is scored
     // eye colour from the reference irises
     const iris = pixel(refFace, rl[468]?.x ? rl[468].x * 384 : (rl[33].x + rl[133].x) * 192, rl[468]?.y ? rl[468].y * 384 : (rl[159].y + rl[145].y) * 192, 2);
     { const l = iris.getHSL({ h: 0, s: 0, l: 0 }).l; if (l > 0.03 && l < 0.45) { st.iris = `#${iris.clone().multiplyScalar(1.1).getHexString()}`; d.fit.applyIris?.(); } }
@@ -658,9 +693,9 @@ export async function fitLook(lookId: string, file: string): Promise<Record<stri
   g.fillStyle = '#fff'; g.font = '16px sans-serif'; g.fillText(`${lookId} — reference | avatar`, 20, 632);
   const blob = await new Promise<Blob>((r) => out.toBlob((b) => r(b!), 'image/jpeg', 0.9));
   await fetch(`/__bases/fit/${lookId}.jpg`, { method: 'POST', body: blob });
-  const fit = { likeness: (report as any).__likeness, iris: st.iris, faceTint: (report as any).__tint, body: { ...st.sliders }, sculpt: Object.fromEntries(Object.entries(st.sculpt as Record<string, number>).filter(([, v]) => Math.abs(v) > 0.01).map(([k2, v]) => [k2, +v.toFixed(3)])), skin: st.skin, hairColor: st.outfit.hairColor };
+  const fit = { hairShape: (report as any).__hair, likeness: (report as any).__likeness, iris: st.iris, faceTint: (report as any).__tint, body: { ...st.sliders }, sculpt: Object.fromEntries(Object.entries(st.sculpt as Record<string, number>).filter(([, v]) => Math.abs(v) > 0.01).map(([k2, v]) => [k2, +v.toFixed(3)])), skin: st.skin, hairColor: st.outfit.hairColor };
   for (const k2 of Object.keys(fit.body)) fit.body[k2] = +(+fit.body[k2]).toFixed(3);
-  delete (report as any).__tint; delete (report as any).__likeness;
+  delete (report as any).__tint; delete (report as any).__likeness; delete (report as any).__hair;
   await fetch(`/__bases/fit/${lookId}.json`, { method: 'POST', body: JSON.stringify({ ...fit, report }, null, 1) });
   d.fit.freezeFace(false);
   return { ...report, fit };

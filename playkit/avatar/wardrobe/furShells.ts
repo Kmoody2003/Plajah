@@ -29,6 +29,10 @@ export interface FurOpts {
   edgeFade?: number;
   /** per patch-vertex density 0…1 (a soft zone), multiplied in */
   alpha?: ArrayLike<number>;
+  /** full volume: nearly every strand runs the whole length (measured hair masses — buns, quiffs, afros) */
+  fill?: boolean;
+  /** layers below this fraction of the thickness are solid hair colour (the mass); strands only above it */
+  core?: number;
 }
 
 let seed = 1;
@@ -36,8 +40,8 @@ const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647
 const texCache = new Map<string, THREE.DataTexture>();
 
 /** strand cross-sections: each cell holds one strand whose length (0…1) is its alpha; empty cells are 0 */
-function strandTexture(coverage: number, curl: number, variation: number): THREE.DataTexture {
-  const key = `${coverage.toFixed(2)}|${curl.toFixed(2)}|${variation.toFixed(2)}`;
+function strandTexture(coverage: number, curl: number, variation: number, fill = false): THREE.DataTexture {
+  const key = `${coverage.toFixed(2)}|${curl.toFixed(2)}|${variation.toFixed(2)}|${fill}`;
   const hit = texCache.get(key);
   if (hit) return hit;
   const N = 256, px = new Uint8Array(N * N * 4);
@@ -49,7 +53,7 @@ function strandTexture(coverage: number, curl: number, variation: number): THREE
     const clump = curl > 0 ? (Math.sin(cx * 12.9898 + cy * 78.233) * 43758.5453) % 1 : 0;
     const r = rnd();
     const on = r < coverage;
-    const len = on ? Math.min(1, 0.35 + 0.65 * (curl > 0 ? 0.6 * Math.abs(clump) + 0.4 * rnd() : rnd() ** 0.6)) : 0;
+    const len = on ? (fill ? 0.86 + 0.14 * rnd() : Math.min(1, 0.35 + 0.65 * (curl > 0 ? 0.6 * Math.abs(clump) + 0.4 * rnd() : rnd() ** 0.6))) : 0;
     const shade = 1 - variation * rnd();
     px[i] = px[i + 1] = px[i + 2] = Math.round(255 * shade);
     px[i + 3] = Math.round(255 * len);
@@ -72,7 +76,8 @@ export function furShells(map: BodyMap, verts: number[], tris: number[], thick: 
   const maxT = verts.reduce((m, v) => Math.max(m, thick(v)), 0);
   if (!verts.length || maxT <= 0) return grp;
   const L = o.layers ?? Math.max(8, Math.min(24, Math.round(maxT / 0.0012)));
-  const tex = strandTexture(o.coverage ?? 0.85, o.curl ?? 0, o.variation ?? 0.35);
+  void L;
+  const tex = strandTexture(o.coverage ?? 0.85, o.curl ?? 0, o.variation ?? 0.35, !!o.fill);
   // body UV: about 44 cm of head per unit, so ~5 repeats of the 256² strand texture ≈ 0.35 mm per strand cell
   const rep = o.density ?? 5;
   const uvA = map.body.geometry.getAttribute('uv') as THREE.BufferAttribute | undefined;
@@ -120,6 +125,8 @@ export function furShells(map: BodyMap, verts: number[], tris: number[], thick: 
       roughness: 0.55, sheen: 0.35 * t, sheenRoughness: 0.4, sheenColor: base.clone().offsetHSL(0, 0, 0.1), specularIntensity: 0.35 + 0.3 * t,
     });
     mat.vertexColors = true;
+    // the core: solid, but with the strands' own shade variation as grain (alpha comes from the vertex edge fade only)
+    if (o.core && t < o.core) { mat.alphaTest = 0; mat.transparent = false; mat.alphaMap = null; mat.color.copy(base).multiplyScalar(0.55 + 0.35 * t); mat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>', ''); }; mat.customProgramCacheKey = () => 'furcore'; }
     if (k === 1 && o.solidBase !== false) { mat.alphaTest = 0.08; mat.map = null; mat.color.copy(base).multiplyScalar(0.4); }   // the base layer: hair colour on the scalp (soft at the hairline)
     else if (k === 1) { mat.alphaTest = 0.08; }
     const m = rigidPart(map, geo, 'head', mat, `${name}:${k}`);

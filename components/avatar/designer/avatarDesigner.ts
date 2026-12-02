@@ -199,6 +199,7 @@ function setMorph(name: string, v: number) {
 /** Sliders: blend shapes move at once (clothes follow, they carry the same shapes); the skeleton, hair and gear are
  *  rebuilt for the new body a moment after the slider stops. */
 let pendingLikeness: { v: number[]; d: string } | null = null;
+let pendingHair: { hair: string; v: number[]; t: string } | null = null;
 const faceTintNow = () => (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.faceTint ?? null : null);
 
 function applyBody() {
@@ -232,7 +233,8 @@ function stepMotion(dt: number) {
 
 function redress() {
   if (poser) poser.begin();
-  dresser?.setLikeness(state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.likeness ?? (pendingLikeness) : pendingLikeness);                // the skeleton is fitted and the clothes built in the rest pose
+  dresser?.setLikeness(state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.likeness ?? (pendingLikeness) : pendingLikeness);
+  if (dresser) dresser.hairShape = pendingHair ?? (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.hairShape ?? null : null);                // the skeleton is fitted and the clothes built in the rest pose
   if (!sceneRoot || !dresser) return;
   fitSkeleton(sceneRoot, state.sliders, boneDeltas);
   dresser.apply(state.outfit, state.skin, state.sliders);
@@ -418,7 +420,7 @@ function wearLook(id: string) {
   state.skin = l.skin; if (l.iris) state.iris = l.iris;
   state.outfit = { ...l.outfit, gear: [...l.outfit.gear] };
   state.sculpt = { ...(l.sculpt ?? {}) };
-  state.faceLook = l.faceTint || l.likeness ? l.id : ''; pendingLikeness = null;
+  state.faceLook = l.faceTint || l.likeness || l.hairShape ? l.id : ''; pendingLikeness = null; pendingHair = null;
   applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);
   redress(); applyIris();
 }
@@ -554,6 +556,7 @@ const fitHooks = {
   get map() { return dresser?.map; },
   applyIris: () => applyIris(),
   setLikeness: (l: { v: number[]; d: string } | null) => { pendingLikeness = l; redress(); },
+  setHairShape: (h: { hair: string; v: number[]; t: string } | null) => { pendingHair = h; redress(); },
   freezeFace: (on: boolean) => { noBlink = on; blinkT = 0; for (const k of Object.keys(faceNow)) { faceNow[k] = 0; setMorph(k, 0); } state.expression = 'neutral'; },
   get root() { return sceneRoot; },
   renderPanel: () => renderPanel(),

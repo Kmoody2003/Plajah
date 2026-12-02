@@ -239,7 +239,15 @@ function blob(centre: THREE.Vector3, r: number, squash = 1, lumpy = 0.15): THREE
 }
 
 /** Build a hair style on this body: a group of rigid-to-head skinned meshes. */
-export function buildHair(map: BodyMap, style: HairStyle, color: string): THREE.Group {
+/** Hair thickness over the scalp measured from a rebuilt head (lookFitter): body vertex ids + mm. */
+export interface HairShape { hair: string; v: number[]; t: string }
+export function decodeHairShape(s: HairShape): Map<number, number> {
+  const bin = atob(s.t), m = new Map<number, number>();
+  s.v.forEach((vi, k) => m.set(vi, bin.charCodeAt(k) / 1000));
+  return m;
+}
+
+export function buildHair(map: BodyMap, style: HairStyle, color: string, shape?: Map<number, number> | null): THREE.Group {
   const grp = new THREE.Group(); grp.name = `hair:${style.id}`;
   if (style.id === 'bald') return grp;
   const H = map.head, mat = hairMaterial(color), smat = hairMaterial(color, true);
@@ -261,9 +269,12 @@ export function buildHair(map: BodyMap, style: HairStyle, color: string): THREE.
     const curly = style.group === 'Curly & coily' || (sh.noise ?? 0) > 0.7;
     const fur = furShells(map, scalp.verts, scalp.tris, (v) => {
       P.set(map.pos[v * 3], map.pos[v * 3 + 1], map.pos[v * 3 + 2]); N.set(map.normal[v * 3], map.normal[v * 3 + 1], map.normal[v * 3 + 2]);
-      return Math.max(0.0015, thick(v, P, N));
+      // the reference's own hair volume where it was measured; the style's shell elsewhere
+      const measured = shape?.get(v);
+      return Math.max(0.0015, measured !== undefined ? Math.max(measured, thick(v, P, N) * 0.5) : thick(v, P, N));
     }, color, {
-      comb: curly ? undefined : new THREE.Vector3(0, -0.45, -0.9).normalize(), combAmount: 0.9,
+      comb: curly ? undefined : new THREE.Vector3(0, -0.45, -0.9).normalize(), combAmount: shape ? 0.35 : 0.9,
+      layers: shape ? 32 : undefined, fill: !!shape, core: shape ? 0.8 : undefined,
       curl: curly ? 1 : 0, coverage: (sh.top ?? 0) < 0.005 ? 0.55 : 0.9, density: curly ? 4 : 5, edgeFade: 2,
     }, 'hair:shell');
     grp.add(fur);
@@ -282,7 +293,7 @@ export function buildHair(map: BodyMap, style: HairStyle, color: string): THREE.
     }
     grp.add(rigidPart(map, strandsGeometry(map, roots, style.strands, sh.top), 'head', smat, 'hair:strands'));
   }
-  if (style.bun) {
+  if (style.bun && !shape) {
     const at = style.bun.at === 'crown' ? new THREE.Vector3(H.centre.x, H.crown + style.bun.size * 0.3, H.centre.z - 0.03)
       : style.bun.at === 'top' ? new THREE.Vector3(H.centre.x, H.crown + style.bun.size * 0.5, H.centre.z + 0.01)
         : new THREE.Vector3(H.centre.x, H.eyeL.y - 0.03, H.centre.z - H.radius - style.bun.size * 0.4);

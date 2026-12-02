@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { buildBodyMap, REGION, type BodyMap } from './bodyMap';
 import { buildGarment, coverMask, TEMPLATES } from './garments';
 import { buildShoes } from './shoes';
-import { buildHair, buildBeard, buildBrows, buildLashes, HAIR_STYLES, BEARD_STYLES, BROW_STYLES } from './hair';
+import { buildHair, buildBeard, buildBrows, buildLashes, decodeHairShape, HAIR_STYLES, BEARD_STYLES, BROW_STYLES, type HairShape } from './hair';
 import { buildAccessory } from './accessories';
 import { buildArgillaHair, argillaHandles } from './argillaHair';
 import { SpringBones, type CapsuleSpec, type SpringChainSpec } from '../../character/springBones';
@@ -34,6 +34,8 @@ export class AvatarDresser {
   private baseMorphs = 0;
   private likenessIndex = 0;
   private eyes: Array<{ mesh: THREE.Mesh; idx: number }> = [];
+  /** the reference's measured hair volume, worn when the outfit's hairstyle is the one it was measured with */
+  hairShape: HairShape | null = null;
 
   /** Wear a fitted face (lookFitter Likeness: body vertex ids + deltas in 0.25 mm units), or none. Call before apply(). */
   setLikeness(l: { v: number[]; d: string } | null | undefined): void {
@@ -184,7 +186,8 @@ export class AvatarDresser {
       // the real hair system (Argilla strand cards, locs, braids, spring ponytails) where it covers the style, over a
       // short scalp shell; the shell-only styles (crops, fades, afros) come from hair.ts
       const argilla = argillaHandles(style) ? buildArgillaHair(map, style, sel.hairColor) : null;
-      const hair = buildHair(map, argilla ? { ...style, strands: undefined, ponytail: undefined } : style, sel.hairColor);
+      const shape = this.hairShape && this.hairShape.hair === style.id ? decodeHairShape(this.hairShape) : null;
+      const hair = buildHair(map, argilla ? { ...style, strands: undefined, ponytail: undefined } : style, sel.hairColor, shape);
       if (argilla) {
         for (const m of argilla.meshes) hair.add(m);                       // braids, locs, ponytails and long hair hang below hats
         // long hair, locs and braids hang on spring chains (the ponytail brings its own)
