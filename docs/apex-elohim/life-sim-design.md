@@ -69,6 +69,16 @@ A new mode in `venues/derbyGame.ts`, next to the classic last-car-running mode.
 6. Stadium: watch a simulated game, then Project Freshlight.
 7. **Hunting, climbing, skiing**: BUILT 2026-12-01. Hunting (`src/hunting/`): deer, elk, turkey, mallard, cottontail with hearing / sight / scent and wind, tracks and blood trails, rifle / bow ballistics, Michigan seasons, photo hunting; H on foot. Climbing (`src/mountain/climb.ts`): any face over 45 degrees, holds found on the rock, stamina and rests; E facing the rock. Skiing (`ski.ts`): resort on the 694 m summit, 3 pathfound runs, gondola, carving physics, timed runs, a snow blanket over the high ground; E at the bottom station. Tests: hunting, mountain.
 
+## Next when we pick this back up (Kenne, 2026-12-01)
+
+1. **Controls mapped for every mini game.** Keyboard and gamepad bindings for fishing, pickup basketball, hunting, climbing, skiing, laser tag
+   and the interiors, set in one place (not scattered key checks in region.ts), shown on the HUD while each game is running, plus a controls page.
+   Tune the feel once the game runs on the NVIDIA GPU at a real frame rate.
+2. **Locations and waypoints for the real places.** Map markers and satnav (N) destinations so players can find and drive to them: parks and
+   their basketball courts, fishing spots by kind of water, the ski resort's gondola station, hunting grounds, climbing crags, gas stations and
+   shops you can walk into. Discovered places get added as you find them (the life layer stays hidden until found).
+3. Still to start: stadium football ("Project Freshlight"), house buying, derby capture the flag.
+
 ## Open questions
 
 1. ~~Fishing sim~~: none exists; we build it (2026-12-01).
