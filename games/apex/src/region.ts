@@ -78,7 +78,7 @@ import { TrackKit } from './trackkit';
 import { buildPinewoodRallyCircuit } from './circuits/pinewoodRally';
 import { buildCliffRacewayCircuit } from './circuits/cliffRaceway';
 import { carveCliffRaceway, designCliffTrack, indexTrack, cliffSurface, type TrackDesign, type TrackIndex } from './circuits/cliffTrack';
-import { buildCountryScenes, carveCreek, type CountryScenes, type RoadNetwork, type Shoreline, carveShoreline } from './countryScenes';
+import { buildCountryScenes, carveCreek, creekLine, CREEK_WATER_HALF, type CountryScenes, type RoadNetwork, type Shoreline, carveShoreline } from './countryScenes';
 import { buildRuralOpenWorldDetail } from './ruralDetail';
 import { activateRuralOmniTextures } from './library/kit';
 import { buildCityExpansion } from './cityExpansion';
@@ -113,6 +113,13 @@ import { harborDetail } from './harborDetail';
 import { duneDetail } from './duneDetail';
 import { Venues, type VenueData, type VenueEvent } from './venues';
 import { DerbyGame } from './venues/derbyGame';
+import { LaserTagGame, JAM_T } from './venues/laserTag';
+import { LaserFx } from './venues/laserFx';
+import { Fishing } from './fishing/fishingFx';
+import { loadLife, dayIndex, type LifeSim } from './life';
+import { LifeUi } from './life/lifeUi';
+import { Interiors } from './interiors/interiorFx';
+import type { Habitat } from './fishing/species';
 import { TruckPull } from './venues/truckPull';
 import { makeWorldRig, worldVehicleSpec, VEHICLE_LABEL, type VehicleKind } from './worldVehicles';
 import { Wild, type WildData } from './wild';
@@ -6273,7 +6280,7 @@ function teardownRun(): void {
   aiGroup.clear(); trafficGroup.clear();
   aiMeshes = []; trafficMeshes = [];
   endVenueRun();
-  walker.leave(); pendingWalk = false;
+  fishing.stop(); interiors?.exit(); walker.leave(); pendingWalk = false;
   air?.abort(groundH);
   satnavUi?.clear(); racingHud.setGpsRoute([], null);
 }
@@ -6285,7 +6292,7 @@ let freeVehicle: VehicleKind = ((): VehicleKind => { try { const v = localStorag
 let driveVehicle: VehicleKind = 'car';
 let nextVehicle: VehicleKind | null = null;                                          // set by a venue event for the drive it starts
 let pendingVenue: { ev: VenueEvent; derby?: DerbyGame } | null = null;
-interface VenueRun { ev: VenueEvent; derby?: DerbyGame; meshes: THREE.Group[]; pull?: TruckPull; done: boolean; doneAt: number }
+interface VenueRun { ev: VenueEvent; derby?: DerbyGame; meshes: THREE.Group[]; pull?: TruckPull; done: boolean; doneAt: number; laser?: LaserFx }
 let venueRun: VenueRun | null = null;
 const venueHud = document.createElement('div');
 venueHud.style.cssText = 'position:fixed;left:50%;top:18px;transform:translateX(-50%);display:none;padding:10px 20px;border-radius:999px;background:rgba(20,0,28,.72);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.14);color:#fff;font:600 13px Outfit,sans-serif;letter-spacing:.08em;pointer-events:none;z-index:30;white-space:nowrap';
@@ -6327,7 +6334,8 @@ function startVenueEvent(ev: VenueEvent): void {
   if (ev.kind === 'race' && ev.circuit) { startDrive(ev.circuit); return; }
   if (ev.kind === 'derby') {
     const D = venues.bowl(ev.venue); if (!D) return;
-    const g = new DerbyGame({ cx: D.spec.x, cz: D.spec.z, rot: D.spec.rot, hw: D.hw, hd: D.hd, r: D.r }, 7, (Date.now() % 100000) + 1);
+    const arena = { cx: D.spec.x, cz: D.spec.z, rot: D.spec.rot, hw: D.hw, hd: D.hd, r: D.r }, seed = (Date.now() % 100000) + 1;
+    const g = ev.derbyMode ? new LaserTagGame(arena, 7, seed, { teams: ev.derbyMode === 'laserTeams' }) : new DerbyGame(arena, 7, seed);
     const me = g.player;
     freeSpawn = { p: [me.x, me.z], q: [me.x + Math.sin(me.yaw) * 5, me.z + Math.cos(me.yaw) * 5] };
     pendingVenue = { ev, derby: g };
@@ -6373,12 +6381,17 @@ function startVenueRun(): void {
       m.position.set(c.x, groundH(c.x, c.z), c.z); m.rotation.y = c.yaw;
       aiGroup.add(m); venueRun!.meshes.push(m);
     });
+    if (pv.derby instanceof LaserTagGame) {
+      venueRun.laser = new LaserFx(pv.derby, [driving.car, ...venueRun.meshes], groundH);
+      scene.add(venueRun.laser.group);
+    }
   } else if (pv.ev.kind === 'pull') {
     venueRun.pull = new TruckPull(100);
   }
   venueHud.style.display = 'block';
 }
 function endVenueRun(): void {
+  venueRun?.laser?.dispose();
   if (venues) venues.derbyAt = null;
   if (venues?.sled && venues.arena) { const p = venues.arena.pull; venues.sled.position.set(p.start.x, venues.arena.level + 0.05, p.start.z); venues.sled.rotation.y = p.yaw; const w = venues.sled.getObjectByName('weight'); if (w) w.position.z = -3; }
   venueRun = null;
@@ -6408,9 +6421,42 @@ function stepVenueRun(dt: number, ps: DriveState['ps'], throttle: number, locked
       if (!c.alive && !m.userData.wrecked) { m.userData.wrecked = true; m.rotation.z = 0.06; m.traverse((o) => { const mm = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (mm?.color) { const k = mm.clone(); k.color.multiplyScalar(0.35); (o as THREE.Mesh).material = k; } }); }
       (m.userData.update as ((sp: number, st: number, dt: number) => void) | undefined)?.(c.v, 0, dt);
     });
+    const L = g instanceof LaserTagGame ? g : null;
+    if (L && R.laser) {
+      R.laser.update(dt);
+      for (const e of L.drain()) {
+        if (e.kind === 'tag') {
+          R.laser.flash(e.by, e.on);
+          if (e.by === 0) { showBanner(`TAG +${e.points}${e.rear ? ' · FROM BEHIND' : ''}${e.ram ? ' · RAM' : ''}`, 'ok', 700); driveInput.rumble(0.2, 0.5, 90); }
+          else if (e.on === 0) { showBanner('TAGGED · JAMMED 3 S', 'bad', 900); driveInput.rumble(0.5, 0.2, 200); }
+        } else if (e.kind === 'blocked' && e.on === 0) showBanner('SHIELD BLOCKED A TAG', 'ok', 900);
+        else if (e.kind === 'disabled' && e.on === 0) showBanner('DISABLED · 4 S', 'bad', 1100);
+        else if (e.kind === 'disabled' && e.by === 0) showBanner('CAR DISABLED · +3', 'gold', 1000);
+        else if (e.kind === 'pickup' && e.id === 0) {
+          showBanner(e.what === 'emp' ? 'EMP!' : e.what.toUpperCase(), 'ok', 900);
+          if (e.what === 'boost') { ps.vel.x += Math.sin(ps.yaw) * 9; ps.vel.z += Math.cos(ps.yaw) * 9; }
+        } else if (e.kind === 'emp' && e.jammed.includes(0)) showBanner('HIT BY AN EMP · JAMMED', 'bad', 1000);
+      }
+      if (L.tag[0].jam > JAM_T) { const k = Math.exp(-dt * 2.5); ps.vel.x *= k; ps.vel.z *= k; }   // disabled: the car loses drive
+    }
     const left = g.alive, me = g.player;
-    venueHud.innerHTML = `DEMOLITION DERBY &nbsp;·&nbsp; RUNNING ${left}/${g.cars.length} &nbsp;·&nbsp; YOUR CAR ${bar(me.hp / 100)} ${Math.round(me.hp)}% &nbsp;·&nbsp; KOs ${me.kills} &nbsp;·&nbsp; ${Math.max(0, Math.ceil(g.limit - g.time))} s`;
-    if (g.over && !R.done && g.result) {
+    if (L) {
+      const S = L.tag[0], status = S.jam > 0 ? ' &nbsp;·&nbsp; <span style="color:#ff3b30">JAMMED</span>' : S.shield > 0 ? ' &nbsp;·&nbsp; <span style="color:#3fa9ff">SHIELD</span>' : S.rapid > 0 ? ' &nbsp;·&nbsp; <span style="color:#ffd400">RAPID</span>' : '';
+      const [ra, rb] = L.teamScores();
+      const standing = L.teams ? `<span style="color:#ff5a5a">RED ${ra}</span> &nbsp;<span style="color:#5a9bff">BLUE ${rb}</span>` : `P${L.rank(0)}/${g.cars.length}`;
+      venueHud.innerHTML = `LASER TAG &nbsp;·&nbsp; SCORE ${S.score} &nbsp;·&nbsp; ${standing} &nbsp;·&nbsp; ARMOUR ${bar(me.hp / 100)}${status} &nbsp;·&nbsp; ${Math.max(0, Math.ceil(g.limit - g.time))} s`;
+    } else venueHud.innerHTML = `DEMOLITION DERBY &nbsp;·&nbsp; RUNNING ${left}/${g.cars.length} &nbsp;·&nbsp; YOUR CAR ${bar(me.hp / 100)} ${Math.round(me.hp)}% &nbsp;·&nbsp; KOs ${me.kills} &nbsp;·&nbsp; ${Math.max(0, Math.ceil(g.limit - g.time))} s`;
+    if (L && g.over && !R.done && g.result) {
+      R.done = true; R.doneAt = performance.now();
+      const r = g.result, sc = r.score ?? 0;
+      const credits = (L.teams ? (r.won ? 9000 : 3000) : r.placement === 1 ? 12000 : r.placement === 2 ? 7000 : r.placement === 3 ? 4000 : 1500) + sc * 250;
+      garage.grant(credits, 150 + sc * 15);
+      const head = L.teams ? (r.won ? `${r.teamScores![0] === r.teamScores![1] ? 'DRAW' : 'RED TEAM WINS'} ${r.teamScores![0]}–${r.teamScores![1]}` : `BLUE TEAM WINS ${r.teamScores![1]}–${r.teamScores![0]}`)
+        : r.won ? 'TOP SCORE!' : `${r.placement}${r.placement === 2 ? 'ND' : r.placement === 3 ? 'RD' : 'TH'} OF ${g.cars.length}`;
+      showBanner(`${head} · ${sc} PTS · ${r.kills} TAGS · +${credits.toLocaleString()} cr`, r.won ? 'gold' : r.placement <= 3 ? 'ok' : 'bad', 5200);
+      if (venues) venues.derbyAt = null;
+    }
+    if (!L && g.over && !R.done && g.result) {
       R.done = true; R.doneAt = performance.now();
       const r = g.result, credits = (r.placement === 1 ? 12000 : r.placement === 2 ? 7000 : r.placement === 3 ? 4000 : 1500) + r.kills * 1000;
       garage.grant(credits, 200 + r.kills * 60);
@@ -6455,6 +6501,93 @@ function venueWallHit(s: DriveState): boolean {
 // F in free roam (stopped): get out and walk; F beside the vehicle: back in. The vehicle stays where it was left. The trails card fast-travels to a trailhead
 // with the vehicle the trail is for (a motorbike to the enduro single-track, your car to the 4x4 trails, on foot for the walks and boardwalks).
 const walker = new Walker();
+// ---------- the life layer: fishing (src/fishing) ----------
+// every waterway is a fishing spot: the lake and the river (the height map under water level), the marsh pools, Millbrook Creek. The harbour and the dune
+// surf are named places; everything else is told apart by the shape of the water (fishing/habitat.ts).
+let creekHash: Map<number, number[]> | null = null;
+function creekWater(x: number, z: number): number | null {
+  if (!creekLine.length) return null;
+  if (!creekHash) { creekHash = new Map(); creekLine.forEach((p, i) => { const k = Math.floor(p.x / 24) * 8192 + Math.floor(p.z / 24); const a = creekHash!.get(k) ?? []; a.push(i); creekHash!.set(k, a); }); }
+  const cx = Math.floor(x / 24), cz = Math.floor(z / 24);
+  let best = CREEK_WATER_HALF, w: number | null = null;
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const i of creekHash.get((cx + a) * 8192 + cz + b) ?? []) { const d = Math.hypot(creekLine[i].x - x, creekLine[i].z - z); if (d < best) { best = d; w = creekLine[i].water; } }
+  return w;
+}
+function fishWater(x: number, z: number): number | null { return walkerWater(x, z) ?? creekWater(x, z); }
+let harborPts: [number, number][] | null = null;
+function fishPlace(x: number, z: number): Habitat | null {
+  if (wild?.marshAt(x, z)) return 'marsh';
+  if (!harborPts) { harborPts = [...(portData?.piers.map((p): [number, number] => [p.x, p.z]) ?? []), ...((meta.circuits[HARB]?.xz ?? []).filter((_, i) => i % 6 === 0).map((q): [number, number] => [q[0], q[1]]))]; }
+  for (const [hx, hz] of harborPts) if (Math.abs(hx - x) < 220 && Math.abs(hz - z) < 220) return 'harbor';
+  // the dune coast (west shore): within 60 m of the beach the lake is surf
+  if (x < -4200 && hAt(x, z) < 1.0) for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; if (hAt(x + Math.sin(a) * 60, z + Math.cos(a) * 60) >= 1.0) return 'surf'; }
+  return null;
+}
+function fishHour(): number { return todMode === 'realtime' ? localRealHour() : todMode === 'dynamic' ? ((cycleHour % 24) + 24) % 24 : PRESET_HOURS[todKey] ?? 12; }
+const fishing = new Fishing({
+  walker, water: { water: fishWater, ground: groundH, place: fishPlace },
+  conditions: () => ({ hour: fishHour(), month: new Date().getMonth() + 1, rain: Math.min(1, wx.cur.wet) }),
+  grant: (c, xp) => garage.grant(c, xp), banner: (t, k, ms) => showBanner(t, k, ms), rumble: (a, b, ms) => driveInput.rumble(a, b, ms),
+  bookExtra: () => lifeUi?.bookHtml() ?? '',
+});
+scene.add(fishing.group);
+// ---------- the life layer: the population (src/life) ----------
+// every address has its households, every resident a day; the register is built in a worker from the same data files the server uses. The clock is
+// today's real date with the game's time of day. On foot you see who is out and about, and E at a door shows who lives or works there.
+let lifeUi: LifeUi | null = null;
+let interiors: Interiors | null = null, interiorSnap = false;
+function lifeClock(): { day: number; minute: number } { const d = new Date(); return { day: dayIndex(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())), minute: fishHour() * 60 }; }
+/** E again at a door whose card is open: step inside (the walker goes into the interior set below the world) */
+function enterInterior(id: number): void {
+  if (!interiors || !lifeUi) return;
+  const p = interiors.life.places[id], sp = interiors.enter(p, walker.pos, walker.yaw);
+  if (!sp) return;
+  lifeUi.closeCard();
+  walker.pos.set(sp.x, sp.y, sp.z); walker.yaw = sp.yaw; interiorSnap = true;
+}
+function leaveInterior(): void {
+  const o = interiors?.exit(); if (!o) return;
+  walker.pos.set(o.x, groundH(o.x, o.z), o.z); walker.yaw = o.yaw;
+}
+/** the data-file positions of the outdoor places are close but not exact: in the drawn world, fishing spots move to the nearest water's edge and parks
+ *  or courts that landed in water or on a road move to the nearest open dry ground (place ids are unchanged, so the server's view still matches) */
+function snapLifePlaces(life: LifeSim): void {
+  const ring = (x: number, z: number, max: number, ok: (x: number, z: number) => boolean): [number, number] | null => {
+    if (ok(x, z)) return [x, z];
+    for (let r = 4; r <= max; r += 4) for (let k = 0; k < 24; k++) { const a = (k / 24) * Math.PI * 2, px = x + Math.sin(a) * r, pz = z + Math.cos(a) * r; if (ok(px, pz)) return [px, pz]; }
+    return null;
+  };
+  let fish = 0, moved = 0;
+  for (const p of life.places) {
+    if (p.use === 'fishing') {
+      const w = ring(p.x, p.z, 300, (x, z) => fishWater(x, z) !== null);
+      if (!w) continue;
+      // walk back from the water toward where the spot was until the ground is dry: that is the bank
+      let bx = w[0], bz = w[1]; const dx = p.x - w[0], dz = p.z - w[1], L = Math.hypot(dx, dz) || 1;
+      for (let t = 0; t < 80 && fishWater(bx, bz) !== null; t += 1) { bx = w[0] + (L > 1 ? dx / L : 1) * t; bz = w[1] + (L > 1 ? dz / L : 0) * t; }
+      p.x = bx; p.z = bz; p.door = [bx, bz]; fish++;
+    } else if (p.use === 'park' || p.use === 'court') {
+      const d = ring(p.x, p.z, 120, (x, z) => fishWater(x, z) === null && roadDist(x, z) > 7 && !insideBuilding(x, z, 2));
+      if (d && (d[0] !== p.x || d[1] !== p.z)) { p.x = d[0]; p.z = d[1]; p.door = [d[0], d[1]]; moved++; }
+    }
+  }
+  console.log(`life places: ${fish} fishing spots on the bank, ${moved} parks/courts moved off water or roads`);
+}
+setTimeout(() => {
+  void loadLife(BASE).then((life) => {
+    snapLifePlaces(life);
+    lifeUi = new LifeUi(life, { ground: groundH, clock: lifeClock, banner: (t, k, ms) => showBanner(t, k, ms), discover: (k) => fishing.journal.discover(k), known: () => fishing.journal.data.discovered, enterable: (id) => !!interiors?.enterable(life.places[id]) });
+    scene.add(lifeUi.group);
+    interiors = new Interiors(life, { scene, clock: lifeClock, banner: (t, k, ms) => showBanner(t, k, ms), figure: (pid) => lifeUi!.spawnFigure(pid), discover: (k) => fishing.journal.discover(k) });
+    console.log(`life: ${life.reg.people.length} residents in ${life.reg.households.length} households`);
+    // review hook on the dev server only: stand the walker at a point (on foot, beside your vehicle) to look at the residents, a door or the water
+    if (import.meta.env.DEV) (window as unknown as { apexLife: unknown }).apexLife = {
+      life, ui: lifeUi, fishing, water: fishWater, interiors, enter: (id: number) => enterInterior(id),
+      standAt: (x: number, z: number, yaw = 0): void => { walker.pos.set(x, interiors?.active ? interiors.ground(x, z) : groundH(x, z), z); walker.yaw = yaw; walker.vy = 0; },
+      walker: () => ({ x: walker.pos.x, z: walker.pos.z, yaw: walker.yaw, active: walker.active }),
+    };
+  }).catch((e) => console.warn('life sim failed', e));
+}, 6000);
 scene.add(walker.mesh);
 let pendingWalk = false, walkerJumpHeld = false;
 const otherCam = new THREE.Vector3(); let otherCamMode: 'foot' | 'air' | null = null;       // the on-foot / in-flight camera position (see the camera)
@@ -6470,8 +6603,9 @@ function toggleWalker(): void {
     const c = air.near(walker.pos);
     if (c) { walker.leave(); air.board(c); showBanner(c.plane ? c.plane.type.name.toUpperCase() : c.heli!.type.name.toUpperCase(), '', 1200); return; }
   }
+  if (walker.active && interiors?.active) { showBanner('GO OUTSIDE FIRST · E AT THE FRONT DOOR', 'bad', 1500); return; }
   if (walker.active) {
-    if (walker.pos.distanceTo(driving.car.position) < 4.5) { walker.leave(); showBanner('BACK IN', '', 900); }
+    if (walker.pos.distanceTo(driving.car.position) < 4.5) { fishing.stop(); walker.leave(); showBanner('BACK IN', '', 900); }
     else showBanner('WALK BACK TO YOUR VEHICLE TO GET IN', 'bad', 1600);
     return;
   }
@@ -6487,9 +6621,30 @@ function walkerWater(x: number, z: number): number | null {
 function stepWalker(dt: number): void {
   if (!driving) return;
   if (pendingWalk) { if (driving.lock > 0) return; pendingWalk = false; toggleWalker(); }
-  if (!walker.active) return;
+  if (!walker.active) { lifeUi?.step(dt, walker.pos, false); return; }
   const pad = driveInput.axes, jump = keys.has('Space');
+  if (interiors?.active) {                                                              // inside a building: its own floor, walls and stairs
+    lifeUi?.step(dt, walker.pos, false);
+    walker.step(dt, {
+      fwd: Math.max(keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0, pad.throttle), back: Math.max(keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0, pad.brake),
+      turn: Math.abs(pad.steer) > 0.05 ? pad.steer : ((keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0)),
+      run: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake, jump: false,
+    }, { ground: interiors.ground, water: () => null, wall: interiors.wall });
+    msg.textContent = interiors.step(dt, walker.pos, camera.position);
+    walkerJumpHeld = jump;
+    return;
+  }
+  lifeUi?.step(dt, walker.pos, true);
   const px = walker.pos.x, pz = walker.pos.z;
+  if (fishing.active) {                                                                // rod out: stand at the water, turn to aim, the session runs
+    const turn = !fishing.canAim ? 0 : Math.abs(pad.steer) > 0.05 ? pad.steer : ((keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0));
+    walker.step(dt, { fwd: 0, back: 0, turn: turn * 0.5, run: false, jump: false }, { ground: groundH, water: walkerWater });
+    const line = fishing.step(dt, { space: jump || pad.handbrake, reel: Math.max(keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0, pad.throttle) });
+    if (line) msg.textContent = line;
+    walkerJumpHeld = jump;
+    return;
+  }
+  fishing.step(dt, { space: false, reel: 0 });                                         // the rod is away: watch for the first sight of water (discovery)
   walker.step(dt, {
     fwd: Math.max(keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0, pad.throttle), back: Math.max(keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0, pad.brake),
     turn: Math.abs(pad.steer) > 0.05 ? pad.steer : ((keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0)),
@@ -6498,7 +6653,8 @@ function stepWalker(dt: number): void {
   walkerJumpHeld = jump;
   if (insideBuilding(walker.pos.x, walker.pos.z, 0.3) && !insideBuilding(px, pz, 0.3)) { walker.pos.x = px; walker.pos.z = pz; }   // walls stop you walking in; stepping out of a footprint is always allowed
   const d = Math.round(walker.pos.distanceTo(driving.car.position));
-  msg.textContent = `ON FOOT · W walk · Shift run · Space jump · A/D turn · F ${d < 5 ? 'get in' : `back in (vehicle ${d} m)`}${walker.wade > 0.2 ? ' · wading' : ''}`;
+  const who = lifeUi?.nearestName(walker.pos);
+  msg.textContent = who ? who : `ON FOOT · W walk · Shift run · Space jump · A/D turn · E look around · F ${d < 5 ? 'get in' : `back in (vehicle ${d} m)`}${walker.wade > 0.2 ? ' · wading' : ''}`;
 }
 function airReady(): void {
   if (!air) return;
@@ -7320,7 +7476,7 @@ function stepDrive(dt: number): void {
     ps.turboBoost += (boostTgt - ps.turboBoost) * (1 - Math.exp(-7 * dt));
   }
   stepVenueRun(dt, ps, input.throttle, locked);                                  // the derby's cars, the pull's sled
-  if (walker.active || pendingWalk) stepWalker(dt);                              // on foot: the vehicle waits where it was left
+  if (walker.active || pendingWalk) stepWalker(dt); else lifeUi?.step(dt, walker.pos, false);   // in a vehicle: no residents drawn                              // on foot: the vehicle waits where it was left
   if (air) stepAir(dt);                                                           // flying, skydiving, and the co-pilot bringing a plane home
   stepSatnav(dt);                                                                 // turn-by-turn in free roam
   gameAudio.update(ps, SOV_SPEC, locked ? rawGas : input.throttle);          // buildings and barriers are handled below on the real footprints
@@ -7780,7 +7936,8 @@ function stepDrive(dt: number): void {
   // and sharing it left the view stuck at the vehicle while the player walked or flew off
   const footOrAir = walker.active ? 'foot' : air && (air.flying || air.diving) ? 'air' : null;
   if (footOrAir !== otherCamMode) { otherCam.copy(camera.position); otherCamMode = footOrAir; }
-  if (footOrAir === 'foot') { const at = walker.camera(dt, otherCam, groundH, camYawOff, camPitchOff); camera.position.copy(otherCam); camera.lookAt(at); }   // over the walker's shoulder
+  if (footOrAir === 'foot' && interiors?.active) { const at = interiors.camera(walker.pos, camYawOff, otherCam, dt, interiorSnap); interiorSnap = false; camera.position.copy(otherCam); camera.lookAt(at); }   // the dollhouse view inside
+  else if (footOrAir === 'foot') { const at = walker.camera(dt, otherCam, groundH, camYawOff, camPitchOff); camera.position.copy(otherCam); camera.lookAt(at); }   // over the walker's shoulder
   else if (footOrAir === 'air') { const at = air!.camera(dt, otherCam, groundH, camYawOff, camPitchOff); if (at) { camera.position.copy(otherCam); camera.lookAt(at); } }   // behind the aircraft or the skydiver
   // Keep downtown lap tracker synced on ironport_grand_circuit, and build rich live POS + LAP/PROGRESS + TIMER HUD on EVERY race!
   if (s.circuitId === 'ironport_grand_circuit') lapStep(s.pos.x, s.pos.z, performance.now() / 1000);
@@ -7826,6 +7983,18 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyK' && driving && !replay.active) { e.preventDefault(); photo.toggle(); return; }
   if (e.code === 'KeyV' && driving && !replay.active && !walker.active) { e.preventDefault(); cycleVehicle(); return; }
   if (e.code === 'KeyF' && driving && !pursuitMode && !replay.active) { e.preventDefault(); toggleWalker(); return; }
+  if (driving && walker.active && !replay.active) {                                    // on foot: fishing and the Journal
+    if (e.code === 'KeyE') {
+      e.preventDefault();
+      if (interiors?.active) { if (interiors.atFrontDoor(walker.pos)) leaveInterior(); else showBanner('THE WAY OUT IS THE FRONT DOOR', '', 1200); return; }
+      const cp = lifeUi?.cardPlace;
+      if (cp !== null && cp !== undefined && interiors?.enterable(interiors.life.places[cp])) { enterInterior(cp); return; }   // E again at a door: go in
+      if (fishing.active || fishing.waterAhead() || !lifeUi?.inspect(walker.pos)) fishing.toggle();   // the water first, then a door
+      return;
+    }
+    if (e.code === 'KeyQ' && fishing.active) { e.preventDefault(); fishing.cycleLure(); return; }
+    if (e.code === 'KeyJ') { e.preventDefault(); fishing.toggleBook(); return; }
+  }
   if (e.code === 'KeyN' && driving && !replay.active && !satnavUi?.open) { e.preventDefault(); openSatnav(); return; }
   if (e.code === 'KeyJ' && driving && air?.flying) { e.preventDefault(); if (air.jump(groundH)) showBanner('JUMP! SPACE OPENS THE CANOPY', 'gold', 2200); else if (air.message) showBanner(air.message.toUpperCase(), 'bad', 1400); return; }
   if (e.code === 'Space' && driving && air?.diving) { e.preventDefault(); air.openCanopy(); }

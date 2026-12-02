@@ -7,19 +7,19 @@
 export interface DerbyArena { cx: number; cz: number; rot: number; hw: number; hd: number; r: number }
 export interface DerbyCar {
   id: number; player: boolean; x: number; z: number; yaw: number; v: number; hp: number; alive: boolean;
-  target: number; mode: 'charge' | 'backoff' | 'reverseRam'; modeT: number; stuck: number; lastHitBy: number; kills: number; idle: number; paint: number;
+  target: number; mode: 'charge' | 'backoff' | 'reverseRam' | 'aim'; modeT: number; stuck: number; lastHitBy: number; kills: number; idle: number; paint: number;
 }
 export interface DerbyHit { a: number; b: number; severity: number; x: number; z: number }
-export interface DerbyResult { placement: number; kills: number; survived: number; won: boolean }
+export interface DerbyResult { placement: number; kills: number; survived: number; won: boolean; /** laser tag: the player's points and, in teams, each team's */ score?: number; teamScores?: [number, number] }
 
 const CAR_R = 2.0, MAX_V = 16, MAX_REV = -9, ACC = 7.5, IDLE_LIMIT = 25;
-const PAINTS = [0xd7262e, 0x2a5aa8, 0xf2c200, 0x3aa35b, 0xff7a1a, 0x8e44ad, 0xf2f2f2, 0x1d1d22, 0x14b8a6, 0xe0457b];
+export const PAINTS = [0xd7262e, 0x2a5aa8, 0xf2c200, 0x3aa35b, 0xff7a1a, 0x8e44ad, 0xf2f2f2, 0x1d1d22, 0x14b8a6, 0xe0457b];
 
 export class DerbyGame {
   readonly cars: DerbyCar[] = [];
   time = 0; readonly limit: number; over = false; result: DerbyResult | null = null;
-  private seed: number;
-  private order: number[] = [];                                                     // car ids in the order they went out
+  protected seed: number;
+  protected order: number[] = [];                                                     // car ids in the order they went out
   constructor(readonly arena: DerbyArena, aiCount: number, seed = 1, limit = 240) {
     this.seed = seed; this.limit = limit;
     const n = aiCount + 1;
@@ -30,7 +30,7 @@ export class DerbyGame {
       this.cars.push({ id: i, player: i === 0, x: p.x, z: p.z, yaw: Math.atan2(arena.cx - p.x, arena.cz - p.z), v: 0, hp: 100, alive: true, target: -1, mode: 'charge', modeT: 0, stuck: 0, lastHitBy: -1, kills: 0, idle: 0, paint: PAINTS[i % PAINTS.length] });
     }
   }
-  private rnd(): number { this.seed = (this.seed * 16807) % 2147483647; return this.seed / 2147483647; }
+  protected rnd(): number { this.seed = (this.seed * 16807) % 2147483647; return this.seed / 2147483647; }
   toWorld(lx: number, lz: number): { x: number; z: number } { const c = Math.cos(this.arena.rot), s = Math.sin(this.arena.rot); return { x: this.arena.cx + lx * c + lz * s, z: this.arena.cz - lx * s + lz * c }; }
   toLocal(x: number, z: number): { lx: number; lz: number } { const dx = x - this.arena.cx, dz = z - this.arena.cz, c = Math.cos(this.arena.rot), s = Math.sin(this.arena.rot); return { lx: dx * c - dz * s, lz: dx * s + dz * c }; }
   get alive(): number { return this.cars.filter((c) => c.alive).length; }
@@ -104,7 +104,7 @@ export class DerbyGame {
     this.checkOver();
   }
 
-  private think(c: DerbyCar, dt: number): void {
+  protected think(c: DerbyCar, dt: number): void {
     // pick a target now and then: the nearest running car, the player more often than not (it is a show)
     if (c.target < 0 || !this.cars[c.target].alive || this.rnd() < dt * 0.25) {
       let best = -1, bd = 1e9;
@@ -139,7 +139,7 @@ export class DerbyGame {
     this.advance(c, dt, throttle, steer);
   }
 
-  private advance(c: DerbyCar, dt: number, throttle: number, steer = 0): void {
+  protected advance(c: DerbyCar, dt: number, throttle: number, steer = 0): void {
     const target = throttle >= 0 ? throttle * MAX_V : -throttle * MAX_REV;
     const acc = throttle === 0 ? -Math.sign(c.v) * Math.min(Math.abs(c.v) / dt, 3) : Math.sign(target - c.v) * Math.min(Math.abs(target - c.v) / dt, ACC * (c.hp > 30 ? 1 : 0.6));
     c.v += acc * dt;
@@ -154,7 +154,7 @@ export class DerbyGame {
     }
   }
 
-  private collide(a: DerbyCar, b: DerbyCar): DerbyHit | null {
+  protected collide(a: DerbyCar, b: DerbyCar): DerbyHit | null {
     if (Math.hypot(a.x - b.x, a.z - b.z) > 7) return null;
     let worst: DerbyHit | null = null;
     for (const ka of [1.3, -1.3]) for (const kb of [1.3, -1.3]) {
@@ -181,7 +181,7 @@ export class DerbyGame {
     return worst;
   }
 
-  private checkOver(): void {
+  protected checkOver(): void {
     if (this.over) return;
     const me = this.player, others = this.cars.filter((c) => !c.player && c.alive).length;
     if (!me.alive || others === 0 || this.time >= this.limit) {

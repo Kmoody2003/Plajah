@@ -17,6 +17,8 @@ export interface CircuitStub { name: string; kind: string; xz: number[][]; y?: n
 export interface VenueEvent {
   id: string; kind: 'race' | 'derby' | 'pull'; tag: string; name: string; sub: string; color: string; vehicle: VehicleKind;
   lines: string[]; blurb: string; circuit?: string; venue: string; at: P2;
+  /** a derby variant: laser tag (free-for-all or red vs blue) */
+  derbyMode?: 'laser' | 'laserTeams';
 }
 
 export class Venues {
@@ -218,6 +220,12 @@ export class Venues {
         color: '#ff5a1f', vehicle: 'car', venue: b.id, at: { x: b.x, z: b.z },
         lines: ['8 cars in a walled mud bowl  ·  4 minutes', 'Your nose is your engine: back into the others to protect the radiator', 'Keep hitting: a car that sits out too long is penalised'],
         blurb: 'Last car running wins. Hits on the nose hurt most, the tail least; every car you finish off counts.' })),
+      ...this.data.derby.map((b, i): VenueEvent => ({
+        id: 'v_' + b.id + '_laser', kind: 'derby', derbyMode: i % 2 === 0 ? 'laser' : 'laserTeams', tag: 'DERBY LASER TAG', name: b.name + (i % 2 === 0 ? ' Laser Tag' : ' Laser Tag · Teams'),
+        sub: i % 2 === 0 ? '8 cars · roof lasers · 3 minutes, top score wins' : 'Red vs blue · 4 a side · roof lasers · 3 minutes',
+        color: '#22e6ff', vehicle: 'car', venue: b.id, at: { x: b.x, z: b.z },
+        lines: ['Hold a rival in your nose cone for a moment to tag it  ·  from behind scores double', 'Ram with your nose for a 2-point tag  ·  run a car down for 3', 'Tagged cars are jammed for 3 s  ·  grab SHIELD, RAPID, EMP and BOOST on the pads'],
+        blurb: i % 2 === 0 ? 'Nobody goes out: every car stays in for the full three minutes. Line up shots, steal pickups, keep moving.' : 'Two teams of four, no friendly fire. Highest team total when the clock runs out wins.' })),
       { id: 'v_' + this.sxId, kind: 'race', tag: 'SUPERCROSS · INDOOR', name: a.name + ' Supercross', sub: 'Motorbikes · whoops, triples and berms under the roof', color: '#ff2d9a', vehicle: 'moto', circuit: this.sxId, venue: a.id, at: { x: a.x, z: a.z },
         lines: ['Indoor dirt track in the downtown arena  ·  3 laps', 'Rhythm sections, whoops, a step-up and a long tabletop', 'Full house, lights down, the scoreboard over the floor'],
         blurb: 'Short, tight and all about the jumps. Stay on the gas over the whoops and land the tabletops smooth.' },
