@@ -306,3 +306,46 @@ Still open:
 - tyre temperature and wear;
 - water depth per tyre in the wet;
 - AI and traffic on the tyre model.
+
+## Step 7: each car's own springs and dampers
+
+Before this step, every car's suspension came from its kind's shared spring set (68 kN/m on the Sovereign, 54 kN/m on an SUV and so on). It did not follow the car's weight, so a 2.4 t SUV and a 1.2 t touring car sat on very different bounce frequencies for no reason. Now each car has its own ride (`DynIdentity.ride`, from `rideFor` in `garage/catalog.ts`):
+
+- **Bounce frequency, front and rear.** For example, a classic cruiser rides at about 1.0 Hz, a GT at 1.8 Hz and a touring car at 2.4 Hz. The rear runs 4–25% higher so the car pitches less over bumps. Spring rates come from each corner's own sprung weight, so heavy cars get stiffer springs at the same frequency.
+- **Damping ratio and bump/rebound split.** Soft and floaty is 0.23; track-tight is 0.58. Rebound is 1.3–1.7 times stronger than bump, so the wheel soaks up a kerb and the body settles back slowly.
+- **Roll per g and the front's share of roll stiffness.** The anti-roll bars top the springs up to the target roll. If one axle's springs alone already exceed that axle's share, the total rises so the front/rear balance still holds. The balance decides understeer against oversteer, so it wins over the roll angle. Every car keeps at least a light front bar. Front-drive cars get at least 66% of roll stiffness at the front; powerful rear-drive cars get 3% more at the front.
+- **Within a kind, how hard the car is built moves the numbers.** Performance index and power per tonne stiffen it, by −10% to +14%.
+- **Garage parts still work.** Springs, dampers and bars scale from the stock values the identity recorded (`springRef`, `damperRef` and `arbRef`).
+- **Classic handling is unchanged.** It never reads `dyn`.
+
+| Car | Weight | Ride Hz F/R | Damping | Springs kN/m F/R | Actual roll °/g | Front roll share |
+|---|---|---|---|---|---|---|
+| Kestrel Sovereign | 1480 kg | 1.80 / 1.95 | 0.40 | 43 / 47 | 1.45 | 0.62 |
+| Aurelia (track) | 1260 kg | 2.70 / 2.80 | 0.58 | 69 / 98 | 0.62 | 0.56 |
+| Continental 67 | 1640 kg | 1.03 / 1.14 | 0.23 | 16 / 17 | 5.54 | 0.60 |
+| Apex TCR (FWD) | 1210 kg | 2.36 / 2.48 | 0.51 | 74 / 48 | 1.12 | 0.66 |
+| Overland 4x4 | 2410 kg | 1.21 / 1.35 | 0.29 | 34 / 35 | 4.57 | 0.62 |
+| DuneRunner buggy | 1390 kg | 1.20 / 1.25 | 0.35 | 17 / 20 | 4.33 | 0.55 |
+| Zephyr E-Motion | 1860 kg | 1.68 / 1.81 | 0.36 | 46 / 53 | 1.70 | 0.60 |
+
+Fleet results, before → after (Simulation preset: min / median / max, with the number of distinct values in brackets):
+
+| Test | Step 6 | Step 7 |
+|---|---|---|
+| Kerb load swing, max/min tyre load | 1.62 / 2.92 / 5781 (68) | 1.40 / 1.66 / 4.52 (46) |
+| Mid-corner bump, yaw swing % | 8.2 / 18.0 / 32.4 | 5.6 / 7.9 / 24.5 |
+| Crest, lightest load (share of static) | 0.39 / 0.52 / 0.71 | 0.24 / 0.39 / 0.67 |
+| Lateral g at 100 km/h | 0.51 / 0.82 / 1.29 | 0.51 / 0.82 / 1.30 |
+| Spins (Simulation / no assists) | 0 / 8 | 0 / 9 (Badlands XT added) |
+
+- **No tyre leaves the road on the kerb any more.** Before, the stiff shared springs let the TCR and Aurelia fully unload a tyre; that is the 5,781 swing.
+- **A soft car now floats more over a crest.** The Continental and the SUVs drop to about a quarter of their load, and a track car stays planted.
+- **Bumps upset the car about half as much.**
+- **Steady-state grip and step-steer time barely move.** Those are set by the tyres, as they should be. Where the suspension shows is in how each car rides kerbs, bumps and crests, and in its balance.
+
+Still open:
+
+- On most cars the springs alone carry the rear's roll share, so the garage anti-roll part mainly stiffens the front bar (more understeer). A separate rear-bar part would let the player push the balance the other way.
+- Tyre temperature and wear.
+- Water depth per tyre in the wet.
+- AI and traffic on the tyre model.

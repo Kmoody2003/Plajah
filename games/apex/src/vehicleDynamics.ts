@@ -13,7 +13,7 @@
 // Everything runs in fixed substeps of at most 1/360 s, whatever the frame rate. Vertical motion, collisions and the body's
 // pitch/roll are shared with the arcade model (physics.ts stepChassisVertical).
 import { createCarState, stepCarPhysics, stepChassisVertical, surfaceFactors, type CarInput, type CarState } from './physics';
-import type { CarSpec, DynIdentity, TyreCompound } from './manufacturers';
+import type { CarSpec, DynIdentity, RideIdentity, TyreCompound } from './manufacturers';
 import type { BoxCollider, SurfaceType } from './world';
 
 export interface DynAssists {
@@ -57,7 +57,7 @@ export interface DynCar {
   frontDrive: number; brakeTotal: number; brakeFront: number; handbrakeT: number; engineI: number;
   lsdPreload: number; lsdRamp: number; steerMax: number;
   /** suspension: sprung mass, pitch/roll inertia, wheel rate, damping, anti-roll per wheel (front/rear), travel, roll-centre height, anti-dive share */
-  ms: number; Ip: number; Ir: number; ks: number; cs: number; karbF: number; karbR: number; travel: number; hrc: number; antiPitch: number;
+  ms: number; Ip: number; Ir: number; ksF: number; ksR: number; csF: number; csR: number; rebound: number; karbF: number; karbR: number; travel: number; hrc: number; antiPitch: number;
   /** electric motor: full torque evT up to its base speed, then constant power evP (W) */
   ev: boolean; evT: number; evP: number;
 }
@@ -102,9 +102,9 @@ function gearAndDrag(spec: CarSpec, ratios: number[], final?: number): { final: 
 }
 
 /** a car's tyre-model identity from its make-up (the garage calls this for every stock car). keepFinal: a hand-built spec keeps its own final drive */
-export function designDyn(spec: CarSpec, o: { tyre: TyreCompound; frontWeight: number; ratios: number[]; steerMax: number; lsd: number; widthF: number; widthR: number; keepFinal?: boolean }): DynIdentity {
+export function designDyn(spec: CarSpec, o: { tyre: TyreCompound; frontWeight: number; ratios: number[]; steerMax: number; lsd: number; widthF: number; widthR: number; keepFinal?: boolean; ride?: RideIdentity }): DynIdentity {
   const g = gearAndDrag(spec, o.ratios, o.keepFinal ? spec.finalDrive : undefined);
-  return { tyre: o.tyre, frontWeight: o.frontWeight, ratios: [...o.ratios], finalScale: g.final / spec.finalDrive, cdA: Math.round(g.cdA * 1000) / 1000, aero0: spec.aeroDownforce, steerMax: o.steerMax, steerRef: spec.steerMaxRad, lsd: o.lsd, tyreWidthF: o.widthF, tyreWidthR: o.widthR };
+  return { tyre: o.tyre, frontWeight: o.frontWeight, ratios: [...o.ratios], finalScale: g.final / spec.finalDrive, cdA: Math.round(g.cdA * 1000) / 1000, aero0: spec.aeroDownforce, steerMax: o.steerMax, steerRef: spec.steerMaxRad, lsd: o.lsd, tyreWidthF: o.widthF, tyreWidthR: o.widthR, ...(o.ride ? { ride: o.ride } : {}) };
 }
 
 export function dynCar(spec: CarSpec): DynCar {
@@ -141,17 +141,33 @@ export function dynCar(spec: CarSpec): DynCar {
     fz0F: id ? 16 * id.tyreWidthF : (m * G) / 4, fz0R: id ? 16 * id.tyreWidthR : (m * G) / 4,
     alphaP: tyre.alphaP, kappaP: tyre.kappaP, sigma: tyre.sigma, loadSens: tyre.loadSens, cy: tyre.cy,
     ClA, CdA, aeroFront, crr,
-    rollFront: spec.drivetrain === 'FWD' ? 0.66 : 0.6,                     // front-biased roll stiffness: understeer at the limit, as cars are built
     ratios, final, eta, idle, redline, peakT, curve, peakPowerRpm: bestRpm,
     frontDrive: spec.drivetrain === 'FWD' ? 1 : spec.drivetrain === 'AWD' ? 0.4 : 0,
     brakeTotal, brakeFront: spec.brakes.frontBias, handbrakeT: 0.35 * mu * m * G * R, engineI: spec.engine.aspiration === 'Electric' ? 0.06 : 0.22,
     lsdPreload: 20 + 160 * lsd, lsdRamp: 0.05 + 0.6 * lsd, steerMax: id ? id.steerMax * (spec.steerMaxRad / id.steerRef) : spec.steerMaxRad,
     ...(() => {
       // the springs carry the sprung mass; anti-roll bars are sized so the front axle takes rollFront of the roll stiffness (front-biased: the car understeers at the limit)
-      const ms = m * 0.88, t = spec.trackWidth, ks = spec.suspension.springRateNm, rf = spec.drivetrain === 'FWD' ? 0.66 : 0.6;
-      const springRoll = ks * t * t / 2, total = 2 * springRoll * (1 + 0.8 * spec.suspension.antiRollFactor);
-      const kaF = Math.max(0, rf * total - springRoll), kaR = Math.max(0, (1 - rf) * total - springRoll);
-      return { ms, Ip: ms * a * b * 0.9, Ir: ms * 0.17 * t * t, ks, cs: spec.suspension.damperNsM, karbF: kaF / (t * t), karbR: kaR / (t * t), travel: spec.suspension.travelM, hrc: 0.3 * h, antiPitch: 0.25 };
+      const ms = m * 0.88, t = spec.trackWidth, sp = spec.suspension, hrc = 0.3 * h;
+      const shared = { ms, Ip: ms * a * b * 0.9, Ir: ms * 0.17 * t * t, travel: sp.travelM, hrc, antiPitch: 0.25 };
+      const r = id?.ride;
+      if (!r) {
+        const ks = sp.springRateNm, rf = spec.drivetrain === 'FWD' ? 0.66 : 0.6;
+        const springRoll = ks * t * t / 2, total = 2 * springRoll * (1 + 0.8 * sp.antiRollFactor);
+        const kaF = Math.max(0, rf * total - springRoll), kaR = Math.max(0, (1 - rf) * total - springRoll);
+        return { ...shared, ksF: ks, ksR: ks, csF: sp.damperNsM, csR: sp.damperNsM, rebound: 1, karbF: kaF / (t * t), karbR: kaR / (t * t), rollFront: rf };
+      }
+      // the car's own suspension: each corner's spring gives its sprung weight the chosen bounce frequency, the dampers the chosen damping ratio,
+      // and the bars top the springs' roll stiffness up to the chosen roll per g, split front/rear. Garage parts scale all three from the stock values.
+      const kS = sp.springRateNm / r.springRef, kD = sp.damperNsM / r.damperRef, kA = sp.antiRollFactor / r.arbRef;
+      const mF = (ms * fw) / 2, mR = (ms * (1 - fw)) / 2;
+      const ksF = mF * (2 * Math.PI * r.hzF) ** 2 * kS, ksR = mR * (2 * Math.PI * r.hzR) ** 2 * kS;
+      const csF = 2 * r.zeta * Math.sqrt(ksF * mF) * kD, csR = 2 * r.zeta * Math.sqrt(ksR * mR) * kD;
+      // roll stiffness for that roll per g; if one axle's springs alone already exceed its share, the total rises so the front/rear balance
+      // still holds (the balance decides understeer vs oversteer, so it wins over the roll angle), and every car keeps at least a light front bar
+      const sF = ksF * t * t / 2, sR = ksR * t * t / 2;
+      const K = Math.max((ms * G * Math.max(0.05, h - hrc)) / (r.rollGrad * Math.PI / 180), sR / (1 - r.rollFront), (1.1 * sF) / r.rollFront);
+      const kaF = Math.max(0, r.rollFront * K - sF) * kA, kaR = Math.max(0, (1 - r.rollFront) * K - sR) * kA;
+      return { ...shared, ksF, ksR, csF, csR, rebound: r.rebound, karbF: kaF / (t * t), karbR: kaR / (t * t), rollFront: r.rollFront };
     })(),
     ev: spec.engine.aspiration === 'Electric', evP: spec.engine.peakHp * 745.7, evT: (spec.engine.peakHp * 745.7) / (0.3 * redline * Math.PI / 30),
   };
@@ -287,9 +303,11 @@ export function stepCarDynamics(
         comp[i] = d.road[i] - yc; compV[i] = rV - ycV;
       }
       for (let i = 0; i < 4; i++) {
-        const o = i ^ 1, karb = i < 2 ? c.karbF : c.karbR;
-        let f = stat[i] + c.ks * comp[i] + c.cs * Math.max(-3, Math.min(3, compV[i])) + karb * (comp[i] - comp[o]);
-        if (comp[i] > c.travel) f += c.ks * 12 * (comp[i] - c.travel);         // bump stop
+        const o = i ^ 1, front = i < 2, karb = front ? c.karbF : c.karbR, ks = front ? c.ksF : c.ksR;
+        // dampers: softer in bump (compressing), firmer in rebound, so the wheel soaks a kerb and the body settles back slowly
+        const v = Math.max(-3, Math.min(3, compV[i])), cs = (front ? c.csF : c.csR) * (v > 0 ? 2 / (1 + c.rebound) : (2 * c.rebound) / (1 + c.rebound));
+        let f = stat[i] + ks * comp[i] + cs * v + karb * (comp[i] - comp[o]);
+        if (comp[i] > c.travel) f += ks * 12 * (comp[i] - c.travel);           // bump stop
         F[i] = airborne ? 0 : Math.max(0, f);
       }
       // the body: forces from the corners, gravity, downforce, and the inertial pitch/roll moments the linkage does not carry

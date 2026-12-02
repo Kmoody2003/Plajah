@@ -1,7 +1,7 @@
 // The 24-car roster: who they are, what they cost, how they are unlocked, and the physics spec each one drives with.
 // The Kestrel Sovereign and Aurelia Zephyr use their hand-built specs. The rest are generated from their published numbers (power, weight, drivetrain) on top of an
 // archetype (GT, muscle, rally, truck, ...), so all of them handle differently. Until a car has its own 3D body it drives with the Sovereign's (see `body`).
-import { CARS, type CarSpec, type TyreCompound } from '../manufacturers';
+import { CARS, type CarSpec, type RideIdentity, type TyreCompound } from '../manufacturers';
 import { designDyn } from '../vehicleDynamics';
 import { stockSoundBankFor } from '../engineAudio';
 import type { Powertrain, Unlock } from './parts';
@@ -148,16 +148,55 @@ export function tyreWidths(def: CarDef): { f: number; r: number } {
   return { f: Math.round(f / 5) * 5, r: Math.round((Math.min(355, f * (1 + stagger)) * duals) / 5) * 5 };
 }
 
+// How each kind of car rides, for the tyre model: bounce frequency front (rear runs a little higher so the car pitches less over bumps),
+// damping ratio, rebound vs bump, roll per g and the front's share of roll stiffness. Real-world ballparks: a luxury saloon ~1.1 Hz and ~5°/g,
+// a sports car ~1.8 Hz and ~2.5°/g, a race car without big aero ~2.6 Hz and ~1.4°/g.
+const RIDE: Record<Archetype, { hz: number; rear: number; zeta: number; rebound: number; roll: number; front: number }> = {
+  gt: { hz: 1.75, rear: 1.08, zeta: 0.38, rebound: 1.5, roll: 2.6, front: 0.6 },
+  track: { hz: 2.6, rear: 1.04, zeta: 0.55, rebound: 1.4, roll: 1.4, front: 0.56 },
+  muscle: { hz: 1.45, rear: 1.1, zeta: 0.32, rebound: 1.6, roll: 3.6, front: 0.62 },
+  touring: { hz: 2.3, rear: 1.05, zeta: 0.5, rebound: 1.4, roll: 1.8, front: 0.62 },
+  classic: { hz: 1.15, rear: 1.1, zeta: 0.24, rebound: 1.7, roll: 5.5, front: 0.6 },
+  rally: { hz: 1.5, rear: 1.05, zeta: 0.38, rebound: 1.4, roll: 3.2, front: 0.56 },
+  buggy: { hz: 1.15, rear: 1.05, zeta: 0.34, rebound: 1.3, roll: 4.5, front: 0.55 },
+  truck: { hz: 1.4, rear: 1.2, zeta: 0.3, rebound: 1.6, roll: 5.5, front: 0.6 },
+  suv: { hz: 1.3, rear: 1.12, zeta: 0.3, rebound: 1.6, roll: 5.2, front: 0.62 },
+  ev: { hz: 1.6, rear: 1.08, zeta: 0.35, rebound: 1.5, roll: 3.0, front: 0.6 },
+  sedan: { hz: 1.25, rear: 1.1, zeta: 0.28, rebound: 1.6, roll: 4.6, front: 0.62 },
+  compact: { hz: 1.4, rear: 1.12, zeta: 0.3, rebound: 1.6, roll: 4.4, front: 0.66 },
+  van: { hz: 1.45, rear: 1.25, zeta: 0.28, rebound: 1.6, roll: 5.4, front: 0.6 },
+  commercial: { hz: 1.6, rear: 1.25, zeta: 0.26, rebound: 1.6, roll: 4.8, front: 0.58 },
+};
+
+/** a car's own ride: its kind's numbers, moved by how hard it is built (performance index and power per tonne stiffen it, drivetrain sets the roll split) */
+export function rideFor(def: Pick<CarDef, 'archetype' | 'pi' | 'hp' | 'kg' | 'drivetrain'>, spec: CarSpec): RideIdentity {
+  const k = RIDE[def.archetype];
+  const pw = (def.hp / def.kg) * 1000;
+  const stiff = Math.min(1.14, Math.max(0.9, 1 + (def.pi - 700) / 2200 + (pw - 300) / 4000));
+  let front = k.front;
+  if (def.drivetrain === 'FWD') front = Math.max(front, 0.66);                 // nose-heavy: more front roll stiffness keeps it from tucking in
+  else if (def.drivetrain === 'RWD' && pw > 350) front = Math.min(front + 0.03, 0.66); // a lot of power at the rear: a stiffer front settles the rear on exit
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  return {
+    hzF: r2(k.hz * stiff), hzR: r2(k.hz * k.rear * stiff), zeta: r2(k.zeta * Math.sqrt(stiff)), rebound: k.rebound,
+    rollGrad: r2(k.roll / stiff), rollFront: r2(front),
+    springRef: spec.suspension.springRateNm, damperRef: spec.suspension.damperNsM, arbRef: spec.suspension.antiRollFactor,
+  };
+}
+
 function identityFor(def: CarDef, spec: CarSpec): CarSpec['dyn'] {
   const w = tyreWidths(def);
-  if (def.id === 'kestrel') return designDyn(spec, { tyre: 'sport', frontWeight: 0.52, ratios: spec.gearRatios, steerMax: spec.steerMaxRad, lsd: 0.55, widthF: 275, widthR: 315, keepFinal: true });
-  if (def.id === 'aurelia') return designDyn(spec, { tyre: 'semiSlick', frontWeight: 0.43, ratios: spec.gearRatios, steerMax: 0.46, lsd: 0.7, widthF: 265, widthR: 325, keepFinal: true });
+  const refs = { springRef: spec.suspension.springRateNm, damperRef: spec.suspension.damperNsM, arbRef: spec.suspension.antiRollFactor };
+  if (def.id === 'kestrel') return designDyn(spec, { tyre: 'sport', frontWeight: 0.52, ratios: spec.gearRatios, steerMax: spec.steerMaxRad, lsd: 0.55, widthF: 275, widthR: 315, keepFinal: true,
+    ride: { hzF: 1.8, hzR: 1.95, zeta: 0.4, rebound: 1.5, rollGrad: 2.4, rollFront: 0.62, ...refs } });
+  if (def.id === 'aurelia') return designDyn(spec, { tyre: 'semiSlick', frontWeight: 0.43, ratios: spec.gearRatios, steerMax: 0.46, lsd: 0.7, widthF: 265, widthR: 325, keepFinal: true,
+    ride: { hzF: 2.7, hzR: 2.8, zeta: 0.58, rebound: 1.4, rollGrad: 1.3, rollFront: 0.56, ...refs } });
   const k = IDENTITY[def.archetype], ev = def.powertrain === 'ev';
   // front-drive cars carry their engine over the front wheels; a big engine in a heavy body adds a little more nose weight
   let fw = def.drivetrain === 'FWD' ? Math.max(0.6, k.fw) : def.drivetrain === 'AWD' && k.fw < 0.5 ? k.fw + 0.03 : k.fw;
   if (!ev) fw += Math.max(-0.02, Math.min(0.03, (def.hp / def.kg * 1000 - 220) * 0.00012));
   if (ev) fw = Math.min(fw, 0.5);                                            // battery in the floor
-  return designDyn(spec, { tyre: k.tyre, frontWeight: Math.round(fw * 1000) / 1000, ratios: ev ? [1] : k.ratios, steerMax: k.steer, lsd: def.drivetrain === 'FWD' ? Math.min(k.lsd, 0.35) : k.lsd, widthF: w.f, widthR: w.r });
+  return designDyn(spec, { tyre: k.tyre, frontWeight: Math.round(fw * 1000) / 1000, ratios: ev ? [1] : k.ratios, steerMax: k.steer, lsd: def.drivetrain === 'FWD' ? Math.min(k.lsd, 0.35) : k.lsd, widthF: w.f, widthR: w.r, ride: rideFor(def, spec) });
 }
 
 /** the stock physics spec of a car */

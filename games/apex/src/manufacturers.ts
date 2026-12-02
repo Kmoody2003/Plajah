@@ -64,6 +64,25 @@ export interface DynIdentity {
   /** tyre section widths, mm, front and rear: a tyre's nominal load grows with its width, so a heavy car on narrow tyres loses grip and a staggered rear holds more */
   tyreWidthF: number;
   tyreWidthR: number;
+  /** this car's own suspension (optional: absent = the shared spring set). Spring and bar rates come from these and the car's own sprung weight. */
+  ride?: RideIdentity;
+}
+
+export interface RideIdentity {
+  /** body bounce frequency on the springs, Hz, front and rear (a limo ~1.1, a sports car ~1.8, a race car without big aero ~2.6) */
+  hzF: number;
+  hzR: number;
+  /** damping ratio (0.25 soft and floaty .. 0.6 track-tight) and how much stronger rebound is than bump */
+  zeta: number;
+  rebound: number;
+  /** body roll per g of cornering, degrees (a race car ~1.4, a sports car ~2.5, an SUV ~5) */
+  rollGrad: number;
+  /** front axle's share of the roll stiffness (more front = more understeer at the limit) */
+  rollFront: number;
+  /** stock spring / damper / anti-roll values these were set at, so garage tuning (which scales spec.suspension) still moves them */
+  springRef: number;
+  damperRef: number;
+  arbRef: number;
 }
 
 export interface CarSpec {
