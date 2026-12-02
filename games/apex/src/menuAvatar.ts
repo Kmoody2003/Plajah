@@ -3,7 +3,7 @@
 // or, when the GPU is too weak for a second live view, a still image of the same posed avatar, rendered once.
 
 import * as THREE from 'three';
-import { createPlayerAvatar, type PlayerAvatar } from './avatar/playerAvatar';
+import { ROSTER, loadRosterAvatar, onPickedAvatar, pickedAvatar, setPickedAvatar, type AvatarId, type RosterAvatar } from './avatar/roster';
 
 export interface MenuAvatar {
   /** the overlay; append it inside the menu so it shows and hides with it */
@@ -12,6 +12,8 @@ export interface MenuAvatar {
   panel: HTMLElement;
   /** 'live' (3D), 'still' (image), or '' while it loads / if the avatar could not be made */
   mode(): 'live' | 'still' | '';
+  /** open or close the avatar picker beside the avatar */
+  togglePicker(): void;
 }
 
 const W = 300, H = 400;
@@ -24,6 +26,8 @@ export function createMenuAvatar(opts: {
   visible: () => boolean;
   /** keep the live view even when the page runs slow (?avatar=live, for testing) */
   keepLive?: boolean;
+  /** open the Character Designer (the picker's "Design your own") */
+  openDesigner: () => void;
 }): MenuAvatar {
   const el = document.createElement('div');
   el.id = 'menuAvatar';
@@ -46,11 +50,10 @@ export function createMenuAvatar(opts: {
   let mode: 'live' | 'still' | '' = '';
   let started = false;
   let renderer: THREE.WebGLRenderer | null = null;
-  let av: PlayerAvatar | null = null;
+  let av: RosterAvatar | null = null;
+  let loading = 0;                                                              // a newer pick cancels an older load
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(24, W / H, 0.1, 50);
-  camera.position.set(0, 1.02, 4.75);
-  camera.lookAt(0, 0.9, 0);
   // three-point studio lighting, fixed to the camera while the avatar turns under it:
   // key (warm, high, front-left) shapes the face; fill (cool, low, front-right, half strength) opens the shadows;
   // back light (brand magenta, high behind) cuts the silhouette off the map. A faint purple bounce keeps the blacks lifted.
@@ -59,63 +62,124 @@ export function createMenuAvatar(opts: {
   const fillL = new THREE.SpotLight(0xbfd4ff, 10, 12, 0.7, 0.9, 1.6); fillL.position.set(2.2, 1.3, 2.4); fillL.target.position.set(0, 1.0, 0);
   const backL = new THREE.SpotLight(0xff2d9a, 30, 12, 0.45, 0.5, 1.6); backL.position.set(0.6, 3.3, -2.6); backL.target.position.set(0, 1.2, 0);
   for (const l of [keyL, fillL, backL]) scene.add(l, l.target);
+  /** frame a standing figure of height h: full body, a little headroom */
+  function frame(h: number): void {
+    camera.position.set(0, h * 0.58, h * 2.72);
+    camera.lookAt(0, h * 0.51, 0);
+  }
+  frame(1.75);
 
-  function pose(t: number): void {
+  const Y = new THREE.Vector3(0, 1, 0);
+  function pose(t: number, dt: number): void {
     if (!av) return;
-    av.walk({ phase: 0, amp: 0, run: false, air: 0, speed: 0, t });              // standing: breathing, arms relaxed
-    av.poser.turn('leftUpperArm', Z, -0.16); av.poser.turn('rightUpperArm', Z, 0.16);   // arms in closer to the body than the walk's swing room
+    av.update(dt, 0);                                                            // standing: its idle
     av.root.rotation.y = -0.3 + Math.sin(t * (Math.PI * 2 / 14)) * 0.42;          // a slow turntable sway, ±24° about three-quarter, 14 s a cycle
-    av.poser.turn('head', new THREE.Vector3(0, 1, 0), -Math.sin(t * (Math.PI * 2 / 14)) * 0.18 + Math.sin(t * 0.27) * 0.05);   // the head lags the turn a little, so it reads alive
+    if (av.poser) {                                                              // the Plajah avatar's idle is procedural: arms in, the head lags the turn
+      av.poser.turn('leftUpperArm', Z, -0.16); av.poser.turn('rightUpperArm', Z, 0.16);
+      av.poser.turn('head', Y, -Math.sin(t * (Math.PI * 2 / 14)) * 0.18 + Math.sin(t * 0.27) * 0.05);
+    }
   }
 
+  function makeRenderer(target: HTMLCanvasElement = canvas): THREE.WebGLRenderer | null {
+    try {
+      const r = new THREE.WebGLRenderer({ canvas: target, alpha: true, antialias: true, powerPreference: 'low-power', preserveDrawingBuffer: false });
+      r.setPixelRatio(Math.min(devicePixelRatio, opts.weakGpu() ? 1.5 : 2));
+      r.setSize(W, H, false);
+      r.setClearColor(0x000000, 0);
+      r.outputColorSpace = THREE.SRGBColorSpace;
+      r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.0;
+      return r;
+    } catch (e) { console.warn('[menu avatar] no WebGL for the avatar stage:', e); return null; }
+  }
+
+  /** render one posed frame into the image and let the GPU go */
   function toStill(): void {
-    if (!renderer || !av) return;
-    pose(1.2); av.tick(0);
-    av.setFace({ eyeBlinkLeft: 0, eyeBlinkRight: 0 });
-    renderer.render(scene, camera);
-    img.src = renderer.domElement.toDataURL('image/png');                         // read in the same task as the render
+    const r = renderer ?? makeRenderer(document.createElement('canvas'));        // a fresh canvas: a context we let go can't be taken back
+    if (!r || !av) return;
+    pose(1.2, 0.5);
+    r.render(scene, camera);
+    img.src = r.domElement.toDataURL('image/png');                               // read in the same task as the render
     img.style.display = 'block'; requestAnimationFrame(() => { img.style.opacity = '1'; });
     canvas.style.display = 'none';
-    renderer.dispose(); renderer.forceContextLoss(); renderer = null;
+    r.dispose(); r.forceContextLoss(); renderer = null;
     mode = 'still';
+  }
+
+  /** load `id` and put it on the stage, replacing the one there */
+  async function show(id: AvatarId): Promise<void> {
+    const ticket = ++loading;
+    const next = await loadRosterAvatar(id);
+    if (ticket !== loading || !next) return;
+    if (av) scene.remove(av.root);
+    av = next;
+    scene.add(av.root);
+    frame(av.height);
+    if (mode === 'still') setTimeout(() => { if (ticket === loading) toStill(); }, 1500);   // the textures settle first
   }
 
   async function start(): Promise<void> {
     started = true;
-    try {
-      renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' });
-    } catch (e) { console.warn('[menu avatar] no WebGL for the avatar stage:', e); return; }
-    renderer.setPixelRatio(Math.min(devicePixelRatio, opts.weakGpu() ? 1.5 : 2));
-    renderer.setSize(W, H, false);
-    renderer.setClearColor(0x000000, 0);
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
-    av = await createPlayerAvatar();
-    if (!av) { renderer.dispose(); renderer = null; return; }
-    scene.add(av.root);
-    if (opts.weakGpu()) { setTimeout(toStill, 1800); return; }                     // the skin texture and outfit settle first
+    await show(pickedAvatar());
+    if (!av) return;
+    if (opts.weakGpu()) { setTimeout(toStill, 1800); return; }
+    renderer = makeRenderer();
+    if (!renderer) { toStill(); return; }
     mode = 'live';
     canvas.style.opacity = '1';
     let last = performance.now(), t = 0, acc = 0, slowFor = 0;
-    const frame = (now: number): void => {
-      if (mode !== 'live' || !renderer || !av) return;
-      requestAnimationFrame(frame);
+    const tick = (now: number): void => {
+      if (mode !== 'live' || !renderer) return;
+      requestAnimationFrame(tick);
       const dt = Math.min(0.1, (now - last) / 1000); last = now;
-      if (!opts.visible()) return;
+      if (!opts.visible() || !av) return;
       // the whole page is struggling (the map plus this stage): drop to the still image and stay there
       slowFor = dt > 0.05 ? slowFor + dt : Math.max(0, slowFor - dt * 2);
       if ((slowFor > 3 && !opts.keepLive) || opts.weakGpu()) { toStill(); return; }
       acc += dt;
       if (acc < 1 / 30) return;                                                   // 30 fps is plenty for an idle pose
-      t += acc; pose(t); av.tick(acc); acc = 0;
+      t += acc; pose(t, acc); acc = 0;
       renderer.render(scene, camera);
     };
-    requestAnimationFrame(frame);
+    requestAnimationFrame(tick);
   }
+  onPickedAvatar((id) => { if (started) void show(id); });
 
   // start once the menu first shows (not during the world's boot)
   const poll = (): void => { if (started) return; if (opts.visible()) void start(); else setTimeout(poll, 500); };
   poll();
 
-  return { el, panel, mode: () => mode };
+  // ---- the picker: every roster avatar as a card, beside the avatar ----
+  const picker = document.createElement('div');
+  picker.style.cssText = 'position:absolute;right:calc(100% + 16px);bottom:0;width:280px;max-height:min(640px,calc(100vh - 140px));display:none;flex-direction:column;gap:8px;padding:14px;border-radius:24px;border:1px solid rgba(255,255,255,.10);background:rgba(26,0,38,.72);backdrop-filter:blur(16px);box-shadow:0 18px 44px rgba(0,0,0,.5);pointer-events:auto;overflow-y:auto;scrollbar-width:none';
+  el.appendChild(picker);
+  function renderPicker(): void {
+    const cur = pickedAvatar();
+    picker.innerHTML = '<div style="display:flex;align-items:center;gap:8px;padding:2px 4px 6px"><span style="font:600 10px Outfit,sans-serif;letter-spacing:.28em;color:#D0BCFF">CHOOSE YOUR AVATAR</span><button data-x style="margin-left:auto;width:28px;height:28px;border-radius:50%;border:1px solid rgba(255,255,255,.16);background:transparent;color:#fff;cursor:pointer;font:600 14px Outfit,sans-serif">&times;</button></div>';
+    for (const r of ROSTER) {
+      const c = document.createElement('div');
+      const on = r.id === cur, ready = !!r.url;
+      c.style.cssText = `display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:18px;border:1px solid ${on ? r.accent : 'rgba(255,255,255,.08)'};background:${on ? r.accent + '22' : 'rgba(255,255,255,.03)'};cursor:${ready ? 'pointer' : 'default'};opacity:${ready ? 1 : 0.5};transition:transform .15s,border-color .15s`;
+      c.innerHTML = `<span style="width:9px;height:9px;border-radius:50%;flex:none;background:${r.accent};box-shadow:0 0 10px ${r.accent}"></span><span style="display:flex;flex-direction:column;gap:2px;min-width:0"><span style="font:600 15px Outfit,sans-serif;color:#fff">${r.name}</span><span style="font:600 9px Outfit,sans-serif;letter-spacing:.2em;color:${r.accent}">${r.from.toUpperCase()}${r.abilities.includes('glide') ? ' · GLIDES' : ''}${ready ? '' : ' · MODEL COMING'}</span></span>${on ? '<span style="margin-left:auto;font:700 10px Outfit,sans-serif;letter-spacing:.2em;color:#fff">ON</span>' : ''}`;
+      if (ready) {
+        c.onmouseenter = () => { c.style.transform = 'translateX(-4px)'; c.style.borderColor = r.accent; };
+        c.onmouseleave = () => { c.style.transform = ''; c.style.borderColor = on ? r.accent : 'rgba(255,255,255,.08)'; };
+        c.onclick = () => { setPickedAvatar(r.id); renderPicker(); };
+      }
+      picker.appendChild(c);
+    }
+    const design = document.createElement('button');
+    design.textContent = 'DESIGN YOUR OWN';
+    design.style.cssText = 'margin-top:4px;height:40px;border-radius:999px;border:1px solid rgba(177,140,255,.55);background:rgba(255,255,255,.06);color:#fff;font:700 11px Outfit,sans-serif;letter-spacing:.18em;cursor:pointer';
+    design.onclick = opts.openDesigner;
+    picker.appendChild(design);
+    (picker.querySelector('[data-x]') as HTMLElement).onclick = () => { picker.style.display = 'none'; };
+  }
+  function togglePicker(): void {
+    const open = picker.style.display !== 'flex';
+    if (open) renderPicker();
+    picker.style.display = open ? 'flex' : 'none';
+  }
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && picker.style.display === 'flex') { picker.style.display = 'none'; e.stopImmediatePropagation(); } }, true);
+
+  return { el, panel, mode: () => mode, togglePicker };
 }

@@ -4801,6 +4801,8 @@ const menuAvatar = createMenuAvatar({
   weakGpu: () => AVATAR_MODE === 'still' || (AVATAR_MODE !== 'live' && perfTier === 'low'),
   visible: () => menuEl.style.display === 'block' && !cineOn,
   keepLive: AVATAR_MODE === 'live',
+  // the Character Designer is served by the avatar lab in dev (:4397), and from the site root once it ships
+  openDesigner: () => { location.href = (import.meta.env.DEV ? `${location.protocol}//${location.hostname}:4397` : '') + '/avatar-designer.html?context=apex&role=player'; },
 });
 menuEl.appendChild(menuAvatar.el);
 menuAvatar.panel.appendChild(walletEl);
@@ -4818,8 +4820,7 @@ menuAvatar.panel.appendChild(walletEl);
   const garageBtn = pill('GARAGE', '#ffd166', '#14001c', 'rgba(255,209,102,.6)');
   garageBtn.onclick = () => { location.href = 'showroom.html'; };
   const lookBtn = pill('CUSTOMIZE', 'rgba(255,255,255,.06)', '#fff', 'rgba(177,140,255,.55)');
-  // the Character Designer is served by the avatar lab in dev (:4397), and from the site root once it ships
-  lookBtn.onclick = () => { location.href = (import.meta.env.DEV ? `${location.protocol}//${location.hostname}:4397` : '') + '/avatar-designer.html?context=apex&role=player'; };
+  lookBtn.onclick = () => menuAvatar.togglePicker();                          // choose an avatar; Design your own is in the list
   row.append(garageBtn, lookBtn);
   menuAvatar.panel.appendChild(row);
 }
@@ -6043,7 +6044,10 @@ const replay = new Replay({
 apexBridge.setReplayDiagnostics(() => replay.getDiagnostics());
 (window as any).replay = replay;
 renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+// on foot the mouse turns the camera (Vesselbound): click the view to lock the pointer, Esc frees it; a held drag works unlocked too
+renderer.domElement.addEventListener('click', () => { if (walker.active && document.pointerLockElement !== renderer.domElement) void renderer.domElement.requestPointerLock?.(); });
 renderer.domElement.addEventListener('pointermove', (e) => {
+  if (walker.active && walker.vessel && (document.pointerLockElement === renderer.domElement || (e.buttons & 3))) { walker.look(-e.movementX * 0.0024, e.movementY * 0.0022); return; }
   if (!driving || replay.active || !(e.buttons & 3)) return;
   camYawOff -= e.movementX * 0.006;
   camPitchOff = Math.max(-0.12, Math.min(1.1, camPitchOff + e.movementY * 0.004));
@@ -6849,10 +6853,13 @@ function stepWalker(dt: number): void {
     return;
   }
   fishing.step(dt, { space: false, reel: 0 });                                         // the rod is away: watch for the first sight of water (discovery)
+  // walking about: Vesselbound's scheme (camera-relative moves, the mouse / right stick turn the camera, V first/third person)
+  if (Math.abs(pad.lookX) > 0.08 || Math.abs(pad.lookY) > 0.08) walker.look(-pad.lookX * dt * 2.6, pad.lookY * dt * 1.8);
   walker.step(dt, {
+    vessel: true,
     fwd: Math.max(keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0, pad.throttle), back: Math.max(keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0, pad.brake),
-    turn: Math.abs(pad.steer) > 0.05 ? pad.steer : ((keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0)),
-    run: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake, jump: jump && !walkerJumpHeld,
+    strafe: Math.abs(pad.steer) > 0.08 ? -pad.steer : ((keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)),
+    turn: 0, run: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake, jump: jump && !walkerJumpHeld, jumpHeld: jump,
   }, { ground: groundH, water: walkerWater, wall: venues ? (x, y, z) => venues!.wallHit(x, y, z) : undefined });
   walkerJumpHeld = jump;
   if (insideBuilding(walker.pos.x, walker.pos.z, 0.3) && !insideBuilding(px, pz, 0.3)) { walker.pos.x = px; walker.pos.z = pz; }   // walls stop you walking in; stepping out of a footprint is always allowed
@@ -6860,7 +6867,7 @@ function stepWalker(dt: number): void {
   const who = lifeUi?.nearestName(walker.pos);
   const craft = air?.nearest(walker.pos);
   if (!who && craft && craft.dist < 160) { msg.textContent = craft.dist < 7 ? `${craft.name.toUpperCase()} · F (D-pad ←) get in` : `AIRFIELD · ${craft.name} ${Math.round(craft.dist)} m · walk to it, F (D-pad ←) to get in · W walk · Shift run`; return; }
-  msg.textContent = who ? who : `ON FOOT · W walk · Shift run · Space jump · A/D turn · E look around · F ${d < 5 ? 'get in' : `back in (vehicle ${d} m)`}${walker.wade > 0.2 ? ' · wading' : ''}`;
+  msg.textContent = who ? who : `ON FOOT · WASD move · mouse look (click to lock) · Shift sprint · Space jump, again to double jump${walker.gliding ? ' · GLIDING' : ''} · V ${walker.firstPerson ? 'third' : 'first'} person · F ${d < 5 ? 'get in' : `back in (vehicle ${d} m)`}${walker.wade > 0.2 ? ' · wading' : ''}`;
 }
 function airReady(): void {
   if (!air) return;
@@ -8199,6 +8206,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyG' && driving && !pursuitMode && !replay.active && (walker.active || air?.flying || !isPlayerPoliceCar())) { e.preventDefault(); toggleWalker(); return; }   // D-pad left: in and out (F on the keyboard)
   if (e.code === 'KeyK' && driving && !replay.active) { e.preventDefault(); photo.toggle(); return; }
   if (e.code === 'KeyV' && driving && !replay.active && !walker.active) { e.preventDefault(); cycleVehicle(); return; }
+  if (e.code === 'KeyV' && walker.active && !e.repeat) { e.preventDefault(); walker.toggleView(); return; }   // on foot: first / third person (Vesselbound's V)
   if (e.code === 'KeyF' && driving && !pursuitMode && !replay.active) { e.preventDefault(); toggleWalker(); return; }
   if (driving && walker.active && !replay.active) {                                    // on foot: fishing and the Journal
     if (e.code === 'KeyH' && !interiors?.active && !hoops?.active && !fishing.active) { e.preventDefault(); hunt.toggle(); if (!hunt.active) { walker.mesh.scale.y = 1; hunt.setAiming(false, camera, huntFovBase || camera.fov); } return; }
