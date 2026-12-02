@@ -4,6 +4,7 @@ import { FIXTURES, PRICES_ASOF, type FixtureCategory } from '../../services/floo
 import { buildBom, budgetContext, budgetSwaps, bomCsv, type BomCategory } from '../../services/floorPlan/materials';
 import { escortCards, mealCounts, parseGuestCsv, solveSeating, type Guest, type SeatingResult } from '../../services/floorPlan/seating';
 import type { CheckReport, Issue } from '../../services/floorPlan/validate';
+import type { Mismatch } from '../../services/floorPlan/integrity';
 import type { FloorPlan } from '../../services/floorPlan/model';
 import { Btn, Empty, Section, Stat, download, inputCls, usd } from './ui';
 
@@ -45,10 +46,22 @@ export function LibraryPanel({ armed, onArm }: { armed: string | null; onArm: (i
 
 const SEV_ICON = { ERROR: <XCircle size={13} className="text-red-400 shrink-0" />, WARN: <AlertTriangle size={13} className="text-amber-400 shrink-0" />, INFO: <Info size={13} className="text-sky-300 shrink-0" />, PASS: <CheckCircle2 size={13} className="text-emerald-400 shrink-0" /> };
 
-export function CheckPanel({ report, onFocus }: { report: CheckReport; onFocus: (i: Issue) => void }) {
+export interface Consistency { fingerprint: string; mismatches: Mismatch[]; repairs: string[]; errors: string[] }
+
+export function CheckPanel({ report, onFocus, consistency }: { report: CheckReport; onFocus: (i: Issue) => void; consistency?: Consistency }) {
   const s = report.stats;
   return (
     <div className="space-y-4">
+      {consistency && (
+        <Section title="Consistency" right={<span className="font-mono text-[10px] text-white/40" title="Plan fingerprint — versions, exports and renders carry it">#{consistency.fingerprint}</span>}>
+          <div className={`rounded-xl border p-2.5 text-[11px] ${consistency.mismatches.length || consistency.errors.length ? 'border-red-500/30 bg-red-500/5 text-red-200' : 'border-emerald-500/30 bg-emerald-500/5 text-emerald-200'}`}>
+            {consistency.mismatches.length === 0 && consistency.errors.length === 0
+              ? 'One source of truth: crew sheet, materials list, Tela document and 3D all match the plan.'
+              : <ul className="space-y-0.5">{consistency.errors.map((e, k) => <li key={`e${k}`}>{e}</li>)}{consistency.mismatches.map((m, k) => <li key={k}>{m.artifact}: {m.detail} ({m.found} vs {m.expected})</li>)}</ul>}
+          </div>
+          {consistency.repairs.length > 0 && <p className="text-[10px] text-white/45">Auto-repaired on the last change: {consistency.repairs.slice(0, 3).join(' · ')}</p>}
+        </Section>
+      )}
       <div className="grid grid-cols-3 gap-2">
         <Stat label="Plan score" value={report.score} tone={report.score >= 90 ? 'good' : report.score >= 70 ? 'warn' : 'bad'} />
         <Stat label="Seats / guests" value={`${s.seats}/${s.guests}`} tone={s.seats >= s.guests ? 'good' : 'bad'} />

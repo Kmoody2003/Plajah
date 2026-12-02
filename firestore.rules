@@ -2568,7 +2568,7 @@ service cloud.firestore {
           request.resource.data.createdAt is number &&
           request.resource.data.authorName is string && request.resource.data.authorName.size() <= 200 &&
           (request.resource.data.kind != 'VERSION' || (
-            request.resource.data.keys().hasOnly(['kind', 'number', 'note', 'authorUid', 'authorName', 'createdAt', 'planJson']) &&
+            request.resource.data.keys().hasOnly(['kind', 'number', 'note', 'authorUid', 'authorName', 'createdAt', 'planJson', 'fingerprint']) &&
             request.resource.data.number is int && request.resource.data.planJson is string && request.resource.data.planJson.size() <= 800000 &&
             request.auth.uid == get(/databases/$(database)/documents/chat_rooms/$(roomId)).data.get('ownerId', ''))) &&
           (request.resource.data.kind != 'COMMENT' || (

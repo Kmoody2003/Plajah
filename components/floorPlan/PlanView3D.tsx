@@ -14,6 +14,8 @@ import { linenFor, fabric } from '../../services/floorPlan/fabrics';
 import type { FloorPlan, PlacedItem, Room } from '../../services/floorPlan/model';
 
 export type Snapshot = (w?: number) => string;
+/** Binary glTF of the scene (walls, floor, furniture, chairs) in feet — Blender, Unreal, Vectorworks, AR viewers. */
+export type GlbExport = () => Promise<Blob>;
 
 function Walls({ room }: { room: Room }) {
   const segs = useMemo(() => {
@@ -53,7 +55,8 @@ function Table({ plan, it }: { plan: FloorPlan; it: PlacedItem }) {
   const spec = f.top ? linenFor(f, it.linen?.drop ?? plan.brief.linenDrop, it.linen?.fabric ?? plan.brief.linenFabric) : null;
   const sheen = fabric(it.linen?.fabric ?? plan.brief.linenFabric).sheen;
   const h = f.h, drop = spec && spec.kind !== 'NONE' ? Math.min(h, spec.dropIn / 12) : 0;
-  const mat = <meshStandardMaterial color={fill} roughness={1 - sheen * 0.7} metalness={sheen > 0.8 ? 0.4 : 0} />;
+  // Physical fabric: sheen (velvet / satin / lamour) from the fabric library, like the merch studio's textile material.
+  const mat = <meshPhysicalMaterial color={fill} roughness={1 - sheen * 0.6} metalness={sheen > 0.8 ? 0.35 : 0} sheen={Math.min(1, 0.25 + sheen)} sheenRoughness={1 - sheen * 0.5} sheenColor={fill} />;
   if (f.shape === 'ROUND') {
     const r = f.w / 2;
     return <group position={[it.x, 0, it.y]}>
@@ -129,13 +132,19 @@ function Item({ plan, it }: { plan: FloorPlan; it: PlacedItem }) {
   </mesh>;
 }
 
-function SnapshotBridge({ onReady }: { onReady?: (s: Snapshot) => void }) {
+function SnapshotBridge({ onReady }: { onReady?: (s: Snapshot, g: GlbExport) => void }) {
   const { gl, scene, camera } = useThree();
-  useEffect(() => { onReady?.((w = 1280) => { gl.render(scene, camera); const c = gl.domElement; if (!w || c.width <= w) return c.toDataURL('image/jpeg', 0.9); const t = document.createElement('canvas'); t.width = w; t.height = Math.round((c.height * w) / c.width); t.getContext('2d')!.drawImage(c, 0, 0, t.width, t.height); return t.toDataURL('image/jpeg', 0.9); }); }, [gl, scene, camera, onReady]);
+  // Same exporter and options pattern as Tela 3D (components/tela/Tela3DCanvas.tsx exportSculptGLB).
+  const glb: GlbExport = async () => {
+    const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
+    const out = await new GLTFExporter().parseAsync(scene, { binary: true, onlyVisible: true });
+    return new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' });
+  };
+  useEffect(() => { onReady?.((w = 1280) => { gl.render(scene, camera); const c = gl.domElement; if (!w || c.width <= w) return c.toDataURL('image/jpeg', 0.9); const t = document.createElement('canvas'); t.width = w; t.height = Math.round((c.height * w) / c.width); t.getContext('2d')!.drawImage(c, 0, 0, t.width, t.height); return t.toDataURL('image/jpeg', 0.9); }, glb); }, [gl, scene, camera, onReady]);
   return null;
 }
 
-export default function PlanView3D({ plan, onReady, eyeLevel }: { plan: FloorPlan; onReady?: (s: Snapshot) => void; eyeLevel?: boolean }) {
+export default function PlanView3D({ plan, onReady, eyeLevel }: { plan: FloorPlan; onReady?: (s: Snapshot, g: GlbExport) => void; eyeLevel?: boolean }) {
   const box = venueBox(plan);
   const cx = (box.minX + box.maxX) / 2, cz = (box.minY + box.maxY) / 2, span = Math.max(box.w, box.h);
   const room = plan.rooms.find(r => r.id === plan.primaryRoomId) || plan.rooms[0];

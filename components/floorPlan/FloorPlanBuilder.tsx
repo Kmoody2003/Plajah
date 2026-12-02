@@ -19,6 +19,8 @@ import { buildBom, bomCsv } from '../../services/floorPlan/materials';
 import { planToSvg, planToTelaDoc, printableHtml } from '../../services/floorPlan/export';
 import { fixture } from '../../services/floorPlan/fixtures';
 import { History, listPlans, savePlan, starterPlan } from '../../services/floorPlan/store';
+import { normalizePlan, planFingerprintOf, reconcile } from '../../services/floorPlan/integrity';
+import { planToDxf } from '../../services/floorPlan/cad';
 import type { EventBrief, FloorPlan, Pt } from '../../services/floorPlan/model';
 import type { Guest, SeatingResult } from '../../services/floorPlan/seating';
 import type { ReviewEntry, PlanAttachment } from '../../services/floorPlan/review';
@@ -44,7 +46,9 @@ export interface FloorPlanBuilderProps {
 }
 
 export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, initialPlan, startLeft = 'EVENT', startRight = 'CHECK' }: FloorPlanBuilderProps) {
-  const [plan, setPlan] = useState<FloorPlan>(() => initialPlan || (initialBrief ? null : listPlans()[0]) || starterPlan(templateKey, initialBrief));
+  // Every plan that enters — saved, passed in, or freshly generated — goes through the same integrity guard.
+  const [plan, setPlan] = useState<FloorPlan>(() => normalizePlan(initialPlan || (initialBrief ? null : listPlans()[0]) || starterPlan(templateKey, initialBrief)).plan);
+  const [integrity, setIntegrity] = useState<{ repairs: string[]; errors: string[] }>({ repairs: [], errors: [] });
   const hist = useRef(new History());
   const [, force] = useState(0);
   const [selected, setSelected] = useState<string[]>([]);
@@ -63,6 +67,7 @@ export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, in
   const [toast, setToast] = useState('');
   const [signedIn, setSignedIn] = useState(false);
   const snap = useRef<Snapshot | null>(null);
+  const glb = useRef<(() => Promise<Blob>) | null>(null);
   const call = useOptionalCall();
 
   useEffect(() => {
@@ -76,7 +81,11 @@ export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, in
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(''), 2600); return () => clearTimeout(t); } }, [toast]);
 
   const onChange = useCallback((p: FloorPlan, _label?: string) => {
-    setPlan(cur => { hist.current.push(cur); return { ...p, updatedAt: Date.now() }; });
+    // Single source of truth: edits from the canvas, the assistant (any model), capture, CAD import and restored
+    // versions are all validated + repaired here before they become the plan.
+    const n = normalizePlan(p);
+    setIntegrity({ repairs: n.repairs, errors: n.errors });
+    setPlan(cur => { hist.current.push(cur); return { ...n.plan, updatedAt: Date.now() }; });
     force(n => n + 1);
   }, []);
   const undo = () => { const p = hist.current.undo(plan); if (p) { setPlan(p); force(n => n + 1); } };
@@ -89,6 +98,8 @@ export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, in
   const relayout = () => { const r = autoLayout(plan); onChange(r.plan, 'Re-layout'); setToast(r.capacityShortfall ? r.notes[0] : `Laid out ${r.seated} seats with pro clearances.`); };
 
   const report = useMemo(() => checkPlan(plan), [plan]);
+  const fingerprint = useMemo(() => planFingerprintOf(plan), [plan]);
+  // Cross-artifact reconciliation is heavier (re-derives sheet, BOM, Tela) — only while the Check panel is open.
   const total = useMemo(() => buildBom(plan).total, [plan]);
   const guestNames = useMemo(() => { const m: Record<string, string[]> = {}; if (seating) for (const g of guests) { const t = seating.assign[g.id]; if (t) (m[t] ||= []).push(g.name); } return m; }, [guests, seating]);
   const errors = report.issues.filter(i => i.severity === 'ERROR').length, warns = report.issues.filter(i => i.severity === 'WARN').length;
@@ -165,6 +176,8 @@ export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, in
         <Btn onClick={relayout} title="Rebuild the layout with pro planning rules"><Wand2 size={12} /> Auto-layout</Btn>
         <Btn onClick={printPacket} title="Crew diagram, materials list and rule check"><Printer size={12} /> Print packet</Btn>
         <Btn onClick={() => download(`${slug(plan)}.svg`, planToSvg(plan, { width: 2000 }), 'image/svg+xml')} title="To-scale diagram"><Download size={12} /> SVG</Btn>
+        <Btn onClick={() => download(`${slug(plan)}.dxf`, planToDxf(plan), 'application/dxf')} title="CAD drawing (DXF, feet, AIA layers) for AutoCAD / Vectorworks / Vivien"><Download size={12} /> DXF</Btn>
+        {view !== '2D' && <Btn onClick={async () => { try { if (glb.current) download(`${slug(plan)}.glb`, await glb.current(), 'model/gltf-binary'); } catch (e: any) { setToast(e?.message || 'GLB export failed.'); } }} title="3D model (glTF binary) for Blender, Unreal, Vectorworks, AR"><Download size={12} /> GLB</Btn>}
         <Btn onClick={openInTela} title="Open as a Tela document"><FileText size={12} /> Tela</Btn>
         <button type="button" onClick={() => setRight('CHECK')} className={`rounded-full px-2.5 py-1 text-[10px] font-black ${errors ? 'bg-red-500/20 text-red-300' : warns ? 'bg-amber-500/15 text-amber-300' : 'bg-emerald-500/15 text-emerald-300'}`}>{errors ? `${errors} issue${errors > 1 ? 's' : ''}` : warns ? `${warns} warning${warns > 1 ? 's' : ''}` : 'All checks pass'}</button>
       </header>
@@ -184,7 +197,7 @@ export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, in
         <main className="relative order-1 min-h-[420px] flex-1 lg:order-2">
           {view === '2D'
             ? <PlanCanvas2D plan={plan} onChange={onChange} selected={[...selected, ...highlight]} onSelect={setSelected} issues={report.issues} comments={entries.filter((e): e is any => e.kind === 'COMMENT') as any} tool={tool} onComment={(at, itemId) => { setPin({ at, itemId }); setRight('REVIEW'); }} showZones={zones} dropFixture={armed} onDropped={() => setArmed(null)} guestNames={guestNames} />
-            : <Suspense fallback={<div className="grid h-full place-items-center text-[12px] text-white/50">Loading 3D…</div>}><PlanView3D plan={plan} eyeLevel={view === 'EYE'} onReady={s => { snap.current = s; }} /></Suspense>}
+            : <Suspense fallback={<div className="grid h-full place-items-center text-[12px] text-white/50">Loading 3D…</div>}><PlanView3D plan={plan} eyeLevel={view === 'EYE'} onReady={(s, g) => { snap.current = s; glb.current = g; }} /></Suspense>}
           {armed && <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full bg-[#FF8C00] px-3 py-1 text-[11px] font-bold text-black">Click the plan to place {fixture(armed).name} · Esc to cancel</div>}
           {pin && <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full bg-white px-3 py-1 text-[11px] font-bold text-black">Pin placed — write the comment in Review</div>}
           {one && view === '2D' && (
@@ -205,11 +218,11 @@ export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, in
         <aside className="order-3 flex max-h-[60vh] w-full flex-col border-white/[0.07] lg:max-h-none lg:w-[360px] lg:border-l">
           <nav className="grid grid-cols-6 gap-0.5 border-b border-white/[0.07] p-1.5">{RIGHT.map(t => <button key={t.key} type="button" onClick={() => setRight(t.key)} title={t.label} className={`relative flex flex-col items-center gap-0.5 rounded-md py-1.5 text-[9px] font-bold ${right === t.key ? 'bg-white/10 text-white' : 'text-white/45 hover:text-white'}`}>{t.icon}{t.label}{t.badge && <span className="absolute right-1 top-0.5 rounded-full bg-red-500 px-1 text-[8px] text-white">{t.badge}</span>}</button>)}</nav>
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            {right === 'CHECK' && <CheckPanel report={report} onFocus={focusIssue} />}
+            {right === 'CHECK' && <CheckPanel report={report} onFocus={focusIssue} consistency={{ fingerprint, mismatches: reconcile(plan), repairs: integrity.repairs, errors: integrity.errors }} />}
             {right === 'MATERIALS' && <MaterialsPanel plan={plan} onChange={onChange} onHighlight={setHighlight} />}
             {right === 'SEATING' && <SeatingPanel plan={plan} guests={guests} setGuests={setGuests} result={seating} setResult={setSeating} />}
             {right === 'ASSISTANT' && <AssistantPanel plan={plan} onChange={onChange} onDecorate={ask => { setDecorAsk(ask); setRight('DECORATE'); if (view === '2D') setView('EYE'); }} />}
-            {right === 'DECORATE' && <DecoratePanel plan={plan} initialAsk={decorAsk} snapshot={view !== '2D' ? () => snap.current?.(1280) || null : null} need3D={() => setView('EYE')} onSaveRender={signedIn ? r => void saveRender(r, false) : undefined} onShareRender={signedIn ? r => void saveRender(r, true) : undefined} />}
+            {right === 'DECORATE' && <DecoratePanel plan={plan} fingerprint={fingerprint} initialAsk={decorAsk} snapshot={view !== '2D' ? () => snap.current?.(1280) || null : null} need3D={() => setView('EYE')} onSaveRender={signedIn ? r => void saveRender(r, false) : undefined} onShareRender={signedIn ? r => void saveRender(r, true) : undefined} />}
             {right === 'REVIEW' && <ReviewPanel plan={plan} onChange={onChange} signedIn={signedIn} onStartMeeting={startMeeting} pendingPin={pin} clearPin={() => { setPin(null); setTool('SELECT'); }} entries={entries} setEntries={setEntries} exportsFor={exportsFor} />}
           </div>
         </aside>

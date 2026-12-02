@@ -9,6 +9,8 @@ import { fixture } from '../../services/floorPlan/fixtures';
 import { footprint, obbCorners, openingFrame, venueBox } from '../../services/floorPlan/geometry';
 import { chairPositions, itemFill, feetInches, roomPath } from '../../services/floorPlan/export';
 import { keepPad, nearestFree } from '../../services/floorPlan/layout';
+import { snapPoint } from '../../services/tela/geometry/hittest';
+import { SNAP_FT } from '../../services/floorPlan/units';
 import type { FloorPlan, PlacedItem, Pt } from '../../services/floorPlan/model';
 import type { Issue } from '../../services/floorPlan/validate';
 import type { PlanComment } from '../../services/floorPlan/review';
@@ -38,6 +40,7 @@ export default function PlanCanvas2D({ plan, onChange, selected, onSelect, issue
   const [view, setView] = useState(() => ({ x: box.minX - 6, y: box.minY - 6, w: box.w + 12, h: box.h + 12 }));
   const [drag, setDrag] = useState<null | { kind: 'PAN' | 'MOVE'; start: Pt; orig: { x: number; y: number }; items?: { id: string; x: number; y: number }[] }>(null);
   const [ghost, setGhost] = useState<Record<string, Pt>>({});
+  const [guides, setGuides] = useState<{ axis: 'x' | 'y'; at: number }[]>([]);
   const [measure, setMeasure] = useState<Pt[]>([]);
   const [hover, setHover] = useState<Pt | null>(null);
   const pointers = useRef(new Map<number, Pt>());
@@ -108,9 +111,19 @@ export default function PlanCanvas2D({ plan, onChange, selected, onSelect, issue
       setView(v => ({ ...v, x: drag.orig.x - (e.clientX - drag.start.x) * s, y: drag.orig.y - (e.clientY - drag.start.y) * s }));
     } else if (drag.items?.length) {
       const dx = p.x - drag.start.x, dy = p.y - drag.start.y;
-      // 0.25 ft grid while dragging.
-      const snap = (v: number) => Math.round(v * 4) / 4;
-      setGhost(Object.fromEntries(drag.items.map(i => [i.id, { x: snap(i.x + dx), y: snap(i.y + dy) }])));
+      if (drag.items.length === 1) {
+        // CAD-style snapping (Tela's geometry kernel): align with other items' centres and the room's corners,
+        // otherwise the 3" grid. Guides show what it locked to.
+        const it = drag.items[0];
+        const others = plan.items.filter(o => o.id !== it.id && fixture(o.fixtureId).category !== 'CHAIR' && o.fixtureId !== 'uplight');
+        const corners = plan.rooms.flatMap(r => r.polygon);
+        const r = snapPoint({ x: it.x + dx, y: it.y + dy }, { tol: 0.6, grid: SNAP_FT, targets: { xs: [...others.map(o => o.x), ...corners.map(c => c.x)], ys: [...others.map(o => o.y), ...corners.map(c => c.y)] } });
+        setGuides(r.guides.map(g => ({ axis: g.axis, at: g.at })));
+        setGhost({ [it.id]: r.p });
+      } else {
+        const snap = (v: number) => Math.round(v / SNAP_FT) * SNAP_FT;
+        setGhost(Object.fromEntries(drag.items.map(i => [i.id, { x: snap(i.x + dx), y: snap(i.y + dy) }])));
+      }
     }
   };
 
@@ -127,7 +140,7 @@ export default function PlanCanvas2D({ plan, onChange, selected, onSelect, issue
       }
       onChange(next, 'Move');
     }
-    setGhost({}); setDrag(null);
+    setGhost({}); setGuides([]); setDrag(null);
   };
 
   const onWheel = (e: React.WheelEvent) => {
@@ -214,6 +227,9 @@ export default function PlanCanvas2D({ plan, onChange, selected, onSelect, issue
           <title>{`${c.authorName}: ${c.text}`}</title>
         </g>
       ))}
+      {guides.map((g, k) => g.axis === 'x'
+        ? <line key={`g${k}`} x1={g.at} y1={view.y} x2={g.at} y2={view.y + view.h} stroke="#22d3ee" strokeWidth={0.06} strokeDasharray="0.5 0.4" pointerEvents="none" />
+        : <line key={`g${k}`} x1={view.x} y1={g.at} x2={view.x + view.w} y2={g.at} stroke="#22d3ee" strokeWidth={0.06} strokeDasharray="0.5 0.4" pointerEvents="none" />)}
       {measure.length > 0 && (
         <g pointerEvents="none">
           {measure.map((m, k) => <circle key={k} cx={m.x} cy={m.y} r={0.35} fill="#22d3ee" />)}

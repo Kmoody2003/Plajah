@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using LLama;
 using LLama.Common;
+using LLama.Native;
 using LLama.Sampling;
 
 namespace Plajah.WinUI;
@@ -35,6 +36,8 @@ public static class NativeLlmService
     private static readonly ModelSpec[] Catalog =
     {
         new("gemma-4", "Gemma 4", new[] { "gemma-4*.gguf", "gemma4*.gguf" }, null, 1_000_000_000, 8192, 0),
+        // Gemma 3 (4B and up) is multimodal like Gemma 4: with its mmproj file beside it, it reads images.
+        new("gemma-3", "Gemma 3", new[] { "gemma-3-*.gguf", "gemma3-*.gguf" }, null, 1_000_000_000, 8192, 0),
         new("qwen-7b", "Qwen 2.5 7B", new[] { "Qwen2.5-7B-Instruct-Q4_K_M.gguf", "qwen2.5-7b-instruct-q4_k_m.gguf" },
             "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf", 4_500_000_000, 8192, 1),
         new("nemotron-4b", "Nemotron Mini 4B", new[] { "Nemotron-Mini-4B-Instruct-Q4_K_M.gguf" },
@@ -65,6 +68,7 @@ public static class NativeLlmService
                 foreach (var path in Directory.EnumerateFiles(dir, pattern))
                 {
                     if (!path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (IsProjector(path)) continue;   // the vision projector is not the language model
                     try { if (new FileInfo(path).Length >= spec.MinBytes) return path; } catch { /* unreadable */ }
                 }
             }
@@ -72,16 +76,45 @@ public static class NativeLlmService
         return null;
     }
 
-    public sealed record ModelStatus(string key, string label, bool present, string? path, bool downloadable, bool loaded);
+    private static bool IsProjector(string path) =>
+        Path.GetFileName(path).Contains("mmproj", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The vision projector (mmproj GGUF) for a multimodal model — Gemma 3/4 publish one next to the model
+    /// (e.g. "mmproj-gemma-4-...-f16.gguf"). Looked up beside the model first, then in the model folders;
+    /// a projector whose name shares the model family wins over a generic "mmproj-model-f16.gguf".
+    /// </summary>
+    public static string? FindProjector(ModelSpec spec, string? modelPath)
+    {
+        var family = spec.Key.Replace("-", "");                    // "gemma4", "gemma3"
+        var dirs = new List<string>();
+        if (modelPath != null && Path.GetDirectoryName(modelPath) is { } md) dirs.Add(md);
+        dirs.AddRange(SearchDirs());
+        string? generic = null;
+        foreach (var dir in dirs.Distinct())
+        {
+            if (!Directory.Exists(dir)) continue;
+            foreach (var path in Directory.EnumerateFiles(dir, "*mmproj*.gguf"))
+            {
+                var name = Path.GetFileName(path).Replace("-", "").Replace("_", "");
+                if (name.Contains(family, StringComparison.OrdinalIgnoreCase)) return path;
+                // A generic projector only counts when it sits beside this exact model file.
+                if (generic == null && modelPath != null && Path.GetDirectoryName(path) == Path.GetDirectoryName(modelPath)) generic = path;
+            }
+        }
+        return generic;
+    }
+
+    public sealed record ModelStatus(string key, string label, bool present, string? path, bool downloadable, bool loaded, bool vision);
 
     public static object Status()
     {
         var models = Catalog.OrderBy(m => m.Rank).Select(m =>
         {
             var path = FindModel(m);
-            return new ModelStatus(m.Key, m.Label, path != null, path, m.Url != null, _loadedKey == m.Key);
+            return new ModelStatus(m.Key, m.Label, path != null, path, m.Url != null, _loadedKey == m.Key, path != null && FindProjector(m, path) != null);
         }).ToList();
-        return new { models, backend = _backend, gpu = GpuName(), modelDir = AppModelDir, ready = models.Any(m => m.present) };
+        return new { models, backend = _backend, gpu = GpuName(), modelDir = AppModelDir, ready = models.Any(m => m.present), vision = models.Any(m => m.present && m.vision) };
     }
 
     // ── the resident model ────────────────────────────────────────────────────
@@ -95,6 +128,8 @@ public static class NativeLlmService
     // One context lives as long as the model: building one per request (StatelessExecutor) cost
     // ~6 s on every call (KV cache allocation + GPU pipeline setup). It is cleared between requests.
     private static LLamaContext? _context;
+    // Vision projector for multimodal models (Gemma 3/4), loaded on the first request that carries images.
+    private static MtmdWeights? _mtmd;
     private static string? _loadedKey;
     private static string _backend = "not loaded";
     private static Timer? _idleTimer;
@@ -162,14 +197,26 @@ public static class NativeLlmService
         try { return GpuNameProvider(); } catch { return ""; }
     }
 
-    private static ModelSpec? Pick(string? requested)
+    private static ModelSpec? Pick(string? requested, bool needVision = false)
     {
+        bool usable(ModelSpec m) { var p = FindModel(m); return p != null && (!needVision || FindProjector(m, p) != null); }
         if (!string.IsNullOrWhiteSpace(requested))
         {
             var exact = Catalog.FirstOrDefault(m => m.Key.Equals(requested, StringComparison.OrdinalIgnoreCase));
-            if (exact != null && FindModel(exact) != null) return exact;
+            if (exact != null && usable(exact)) return exact;
         }
-        return Catalog.OrderBy(m => m.Rank).FirstOrDefault(m => FindModel(m) != null);
+        return Catalog.OrderBy(m => m.Rank).FirstOrDefault(usable);
+    }
+
+    /// <summary>Load the resident model's vision projector if it isn't already (GPU when the backend has one).</summary>
+    private static void EnsureVision(ModelSpec spec)
+    {
+        if (_mtmd != null) return;
+        var projector = FindProjector(spec, FindModel(spec)) ?? throw new FileNotFoundException($"{spec.Label} has no vision projector (mmproj) on this PC");
+        var mp = MtmdContextParams.Default();
+        mp.UseGpu = _backend == "vulkan";
+        _mtmd = MtmdWeights.LoadFromFile(projector, _weights!, mp);
+        if (!_mtmd.SupportsVision) { _mtmd.Dispose(); _mtmd = null; throw new InvalidOperationException($"{Path.GetFileName(projector)} does not support images"); }
     }
 
     private static void EnsureLoaded(ModelSpec spec)
@@ -190,6 +237,8 @@ public static class NativeLlmService
 
     private static void Unload()
     {
+        _mtmd?.Dispose();
+        _mtmd = null;
         _context?.Dispose();
         _context = null;
         _weights?.Dispose();
@@ -211,7 +260,8 @@ public static class NativeLlmService
     /// <summary>Seconds the last request spent loading the model (0 when it was already resident).</summary>
     public static double LastLoadSeconds { get; private set; }
 
-    public sealed record ChatMessage(string role, string content);
+    /// <summary>A chat turn. `images` (JPEG/PNG bytes) are read by multimodal models (Gemma 3/4 + mmproj).</summary>
+    public sealed record ChatMessage(string role, string content, IReadOnlyList<byte[]>? images = null);
 
     public sealed record GenerateResult(bool success, string text, string model, string backend, int tokens, double seconds, string? error);
 
@@ -223,9 +273,12 @@ public static class NativeLlmService
         var started = DateTime.UtcNow;
         try
         {
-            var spec = Pick(model);
-            if (spec == null) return new GenerateResult(false, "", "", _backend, 0, 0, "No language model is installed on this PC yet");
-            await Task.Run(() => EnsureLoaded(spec), ct);
+            var images = messages.SelectMany(m => m.images ?? Array.Empty<byte[]>()).ToList();
+            var spec = Pick(model, needVision: images.Count > 0);
+            if (spec == null) return new GenerateResult(false, "", "", _backend, 0, 0, images.Count > 0
+                ? "No on-device model with vision is installed (add Gemma 3/4 and its mmproj file to the model folder)"
+                : "No language model is installed on this PC yet");
+            await Task.Run(() => { EnsureLoaded(spec); if (images.Count > 0) EnsureVision(spec); }, ct);
             var genStarted = DateTime.UtcNow;
 
             // The model's own chat template (stored in the GGUF) — no per-model prompt formats here.
@@ -235,10 +288,13 @@ public static class NativeLlmService
             var turns = messages.Where(m => m.role != "system").ToList();
             var template = new LLamaTemplate(_weights!) { AddAssistant = true };
             var first = true;
+            // One media marker per image, ahead of the turn's text (mtmd swaps each marker for that image's embedding).
+            var marker = images.Count > 0 ? (MtmdContextParams.Default().MediaMarker ?? NativeApi.MtmdDefaultMarker() ?? "<__media__>") : "";
             foreach (var m in turns)
             {
                 var role = m.role == "assistant" ? "assistant" : "user";
-                var content = first && role == "user" && system.Length > 0 ? $"{system}\n\n{m.content}" : m.content;
+                var media = role == "user" && m.images is { Count: > 0 } ? string.Concat(Enumerable.Repeat(marker + "\n", m.images.Count)) : "";
+                var content = media + (first && role == "user" && system.Length > 0 ? $"{system}\n\n{m.content}" : m.content);
                 template.Add(role, content);
                 if (role == "user") first = false;
             }
@@ -246,7 +302,9 @@ public static class NativeLlmService
             var prompt = Encoding.UTF8.GetString(template.Apply());
 
             _context!.NativeHandle.MemoryClear(true);   // a fresh conversation in the resident context
-            var executor = new InteractiveExecutor(_context);
+            var executor = images.Count > 0 ? new InteractiveExecutor(_context, _mtmd!) : new InteractiveExecutor(_context);
+            // Embeddings in the same order as the markers in the prompt.
+            foreach (var img in images) executor.Embeds.Add(_mtmd!.LoadMedia(img));
             var inference = new InferenceParams
             {
                 MaxTokens = Math.Clamp(maxTokens, 1, 4096),
@@ -259,8 +317,11 @@ public static class NativeLlmService
                 sb.Append(piece);
                 tokens++;
             }
+            foreach (var e in executor.Embeds) e.Dispose();
+            executor.Embeds.Clear();
+            _mtmd?.ClearMedia();
             LastLoadSeconds = (genStarted - started).TotalSeconds;
-            return new GenerateResult(true, sb.ToString().Trim(), spec.Label, _backend, tokens, (DateTime.UtcNow - genStarted).TotalSeconds, null);
+            return new GenerateResult(true, sb.ToString().Trim(), spec.Label + (images.Count > 0 ? " (vision)" : ""), _backend, tokens, (DateTime.UtcNow - genStarted).TotalSeconds, null);
         }
         catch (OperationCanceledException)
         {

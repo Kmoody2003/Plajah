@@ -9,9 +9,10 @@
  * Every lane's output goes through sanitizeOps / sanitizeVision before it touches the plan.
  */
 import { agentSystemPrompt, agentUserPrompt, parseAgentJson, parseCommand, type AgentTurn, type PlanOp } from './agent';
-import { pickKeyframes, sharpness, type VisionResult } from './capture';
+import { pickKeyframes, sanitizeVision, sharpness, VISION_SYSTEM, type VisionResult } from './capture';
 import { decorEditPrompt, decorPrompt, type DecorTurn } from './decor';
 import type { FloorPlan } from './model';
+import { planFingerprintOf } from './integrity';
 
 export type Lane = 'RULES' | 'LOCAL' | 'CLOUD';
 export interface Img { mimeType: string; data: string }
@@ -112,21 +113,47 @@ export async function videoKeyframes(file: Blob, n = 8, every = 0.5, onProgress?
   } finally { URL.revokeObjectURL(url); }
 }
 
+/** What the server offers (no sign-in needed): which cloud generators are configured, prices, hourly limits. */
+export interface Providers { gemini: boolean; fal: boolean; renderDefault: 'FAL' | 'GEMINI' | null; falPricePerImage: number; limitsPerHour: { render: number; analysis: number; agent: number } }
+let providersCache: Promise<Providers | null> | null = null;
+export function cloudProviders(): Promise<Providers | null> {
+  providersCache ||= fetch('/api/floor-plan/providers').then(r => (r.ok ? r.json() : null)).catch(() => null);
+  return providersCache;
+}
+
 /**
- * AI vision runs on the cloud lane: the desktop LLM bridge (windowsBridgeService.nativeLlmChat) is text-only today.
- * Offline / private capture uses the trace and photo-rectification tools (capture.ts roomFromTrace), no model.
+ * Venue photos → rooms. Local first: a multimodal on-device model (Gemma 3/4 with its mmproj projector, through the
+ * desktop app) reads the photos on the user's GPU and nothing leaves the PC. Falls back to the cloud (Gemini vision)
+ * when no vision model is installed or the local answer has no usable room. Both answers go through sanitizeVision.
  */
-export async function analyzeVenue(imgs: Img[], opts: { source?: 'PHOTOS' | 'VIDEO'; hint?: string } = {}): Promise<VisionResult & { lane: Lane }> {
+export async function analyzeVenue(imgs: Img[], opts: { source?: 'PHOTOS' | 'VIDEO'; hint?: string; prefer?: Lane } = {}): Promise<VisionResult & { lane: Lane; model?: string }> {
+  const source = opts.source === 'VIDEO' ? 'VIDEO' : 'AI_VISION';
+  let localErr = '';
+  if (opts.prefer !== 'CLOUD') {
+    try {
+      const { localVision } = await import('../ai/localLane');
+      // Local GPUs: 4 frames keep a 4-8 GB card responsive; the projector encodes each image into ~256 tokens.
+      const head = `${opts.source === 'VIDEO' ? 'These are keyframes from one walkthrough video, in order.' : 'These are photos of one venue.'}${opts.hint ? ` Planner notes: ${opts.hint}` : ''}`;
+      const r = await localVision(VISION_SYSTEM, head, imgs.slice(0, 4).map(imgUrl), { maxTokens: 2500 });
+      const parsed = sanitizeVision(JSON.parse(r.text.match(/\{[\s\S]*\}/)?.[0] || '{}'), source);
+      if (parsed.rooms.length) return { ...parsed, lane: 'LOCAL', model: r.model };
+      localErr = 'The on-device model returned no room.';
+    } catch (e: any) { localErr = e?.message || String(e); }
+    if (opts.prefer === 'LOCAL') throw new Error(`${localErr} Switch to Cloud, or use the trace tools.`);
+  }
   // The server already sanitises (capture.ts sanitizeVision); rooms arrive validated and clamped.
-  const r = await api<VisionResult>('analyze', { images: imgs, hint: opts.hint, source: opts.source });
-  return { ...r, lane: 'CLOUD' };
+  const r = await api<VisionResult & { usage?: { model?: string } }>('analyze', { images: imgs, hint: opts.hint, source: opts.source });
+  return { ...r, lane: 'CLOUD', model: r.usage?.model };
 }
 
 // ── Decor renders ──────────────────────────────────────────────────────────────────────────────────────────
 
-export interface Render { id: string; img?: Img; url?: string; prompt: string; ask: string; lane: Lane; at: number; model?: string }
+export type CloudProvider = 'AUTO' | 'FAL' | 'GEMINI';
+export interface Render { id: string; img?: Img; url?: string; prompt: string; ask: string; lane: Lane; at: number; model?: string; provider?: 'FAL' | 'GEMINI' | 'LOCAL'; estUsd?: number | null; planFingerprint?: string }
 
-export async function renderDecor(plan: FloorPlan, ask: string, opts: { reference?: Img; history?: Render[]; prefer?: Lane; view?: 'WIDE' | 'TABLESCAPE' | 'FOCAL' | 'ENTRANCE' } = {}): Promise<Render> {
+export async function renderDecor(plan: FloorPlan, ask: string, opts: { reference?: Img; history?: Render[]; prefer?: Lane; provider?: CloudProvider; view?: 'WIDE' | 'TABLESCAPE' | 'FOCAL' | 'ENTRANCE' } = {}): Promise<Render> {
+  // Every render is stamped with the plan it was made from, so a client never approves a picture of an older layout.
+  const planFingerprint = planFingerprintOf(plan);
   const prev = opts.history?.[opts.history.length - 1];
   const editing = !!prev?.img && !!opts.history?.length;
   const prompt = editing ? decorEditPrompt(plan, ask) : decorPrompt(plan, ask, { view: opts.view, withReference: !!opts.reference });
@@ -143,15 +170,15 @@ export async function renderDecor(plan: FloorPlan, ask: string, opts: { referenc
           try {
             const r = await fetch(ep, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
             const j = await r.json();
-            if (j?.success && j.mediaUrl) return { id, url: j.mediaUrl, prompt, ask, lane, at: Date.now(), model: j.model || 'local' };
+            if (j?.success && j.mediaUrl) return { id, url: j.mediaUrl, prompt, ask, lane, at: Date.now(), model: j.model || 'local', provider: 'LOCAL', estUsd: 0, planFingerprint };
             lastErr = j?.error || 'Local generator returned nothing.';
           } catch (e: any) { lastErr = e?.message || 'Local generator not running.'; }
         }
         continue;
       }
       const history: DecorTurn[] = (opts.history || []).slice(-2).flatMap(h => [{ role: 'user' as const, text: h.ask }, ...(h.img ? [{ role: 'model' as const, text: 'Render', image: h.img }] : [])]);
-      const r = await api<{ image: Img; model: string }>('decorate', { prompt, reference: editing ? undefined : opts.reference, history: editing ? history : [] });
-      return { id, img: r.image, prompt, ask, lane, at: Date.now(), model: r.model };
+      const r = await api<{ image: Img; model: string; provider: 'FAL' | 'GEMINI'; estUsd: number | null }>('decorate', { prompt, reference: editing ? undefined : opts.reference, history: editing ? history : [], provider: opts.provider || 'AUTO' });
+      return { id, img: r.image, prompt, ask, lane, at: Date.now(), model: r.model, provider: r.provider, estUsd: r.estUsd, planFingerprint };
     } catch (e: any) { lastErr = e?.message || String(e); }
   }
   throw new Error(`Couldn't render (${lastErr}). Start the Plajah desktop GPU runtime for local renders, or sign in for cloud renders.`);

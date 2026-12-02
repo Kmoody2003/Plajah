@@ -4,6 +4,7 @@
  */
 import type { FloorPlan, Opening, PlacedItem, Pt, Room } from './model';
 import { fixture } from './fixtures';
+import { homographyFromQuads } from '../tela/raster/transform';
 
 export const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -131,24 +132,23 @@ export const roomOf = (plan: FloorPlan, id: string) => plan.rooms.find(r => r.id
 // point they click on the floor (room corners, door jambs, columns) to true plan coordinates. This is the same
 // planar-perspective model magicplan-style apps use, with no ML in the loop, so it works offline.
 
-/** Solve H (row-major, h33 = 1) with H·src_i ∝ dst_i for four correspondences (DLT, Gaussian elimination). */
+/**
+ * Solve H (row-major, h33 = 1) with H·src_i ∝ dst_i for four correspondences. The solve is Tela's single
+ * implementation (services/tela/raster/transform.ts homographyFromQuads, also used by the Tela perspective tools);
+ * this wrapper adds the degeneracy check planners need — three clicks on one line give a meaningless result.
+ */
 export function homography(src: Pt[], dst: Pt[]): number[] {
   if (src.length !== 4 || dst.length !== 4) throw new Error('Homography needs exactly four point pairs.');
-  const A: number[][] = [];
-  for (let i = 0; i < 4; i++) {
-    const { x, y } = src[i], { x: u, y: v } = dst[i];
-    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u]);
-    A.push([0, 0, 0, x, y, 1, -v * x, -v * y, v]);
+  for (const quad of [src, dst]) {
+    const scale = Math.max(1, ...quad.map(p => Math.abs(p.x) + Math.abs(p.y)));
+    for (let i = 0; i < 4; i++) {
+      const [a, b, c] = [quad[i], quad[(i + 1) % 4], quad[(i + 2) % 4]];
+      if (Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) < 1e-9 * scale * scale) {
+        throw new Error('These four points are collinear — pick the corners of a rectangle on the floor.');
+      }
+    }
   }
-  const n = 8;
-  for (let c = 0; c < n; c++) {
-    let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
-    if (Math.abs(A[p][c]) < 1e-12) throw new Error('These four points are collinear — pick the corners of a rectangle on the floor.');
-    [A[c], A[p]] = [A[p], A[c]];
-    for (let r = 0; r < n; r++) if (r !== c) { const k = A[r][c] / A[c][c]; for (let j = c; j <= n; j++) A[r][j] -= k * A[c][j]; }
-  }
-  const h = A.map((row, i) => row[n] / row[i]);
-  return [...h, 1];
+  return homographyFromQuads(src.map(p => [p.x, p.y]), dst.map(p => [p.x, p.y]));
 }
 
 export function applyHomography(H: number[], p: Pt): Pt {

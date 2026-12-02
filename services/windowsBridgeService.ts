@@ -355,13 +355,14 @@ export function invokeNativeLlm(prompt: string, systemPrompt?: string): Promise<
 // PC's GPU (Vulkan: NVIDIA RTX / AMD / Intel) with GGUF models on disk. Browsers fall back to
 // in-browser models only when this isn't available.
 
-export interface NativeChatMessage { role: 'system' | 'user' | 'assistant'; content: string }
+/** `images`: base64 or data: URLs (JPEG/PNG) for multimodal on-device models (Gemma 3/4 with their mmproj file). */
+export interface NativeChatMessage { role: 'system' | 'user' | 'assistant'; content: string; images?: string[] }
 export interface NativeLlmReply {
   requestId: string; success: boolean; text: string; model: string; backend: string;
   tokensUsed: number; seconds: number; error?: string | null;
 }
-export interface NativeLlmModel { key: string; label: string; present: boolean; path?: string | null; downloadable: boolean; loaded: boolean }
-export interface NativeLlmStatus { models: NativeLlmModel[]; backend: string; gpu: string; modelDir: string; ready: boolean }
+export interface NativeLlmModel { key: string; label: string; present: boolean; path?: string | null; downloadable: boolean; loaded: boolean; /** Has its vision projector on disk. */ vision?: boolean }
+export interface NativeLlmStatus { models: NativeLlmModel[]; backend: string; gpu: string; modelDir: string; ready: boolean; /** Any installed model can read images. */ vision?: boolean }
 
 let nativeLlmSeq = 0;
 

@@ -58,22 +58,72 @@ services/floorPlan/
   reviewService.ts  Firestore/Storage/chat: thread, versions, comments, decisions, files
   client.ts       Browser lanes: agent, venue analysis, video keyframes, renders
   store.ts        Local autosave + undo
-routes/floorPlan.ts   /api/floor-plan/{analyze,agent,decorate} (Gemini, server-held key, auth-gated)
+  units.ts        Lengths, precision (1/16"), tolerances; ft-in / metric parse + format
+  integrity.ts    normalizePlan (validate + repair every incoming plan), planFingerprintOf, reconcile
+  cad.ts          DXF export (feet, AIA layers) and DXF import (units, polylines, chained lines, columns, door arcs)
+services/ai/falLane.ts   fal.ai image edit / text-to-image, server-held FAL_KEY, fal-CDN-only result fetch
+services/ai/localLane.ts localVision(): images to a multimodal on-device Gemma via the desktop app
+routes/floorPlan.ts   /api/floor-plan/{analyze,agent,decorate,providers} (Gemini + fal, auth-gated, hourly allowances)
 components/floorPlan/ Builder shell, 2D canvas, 3D view, panels
 ```
 
 Firestore: `chat_rooms/{room}/floorPlanReviews/{entry}` — participants read; members append as themselves;
 versions only by the thread owner; no updates or deletes.
 
-Server env: `FLOORPLAN_IMAGE_MODEL` (default `gemini-2.5-flash-image`), `FLOORPLAN_VISION_MODEL`,
-`FLOORPLAN_AGENT_MODEL` (default: the platform lane model).
+Server env (see `.env.example`): `FAL_KEY`, `FAL_IMAGE_EDIT_MODEL` (default `fal-ai/flux-pro/kontext`),
+`FAL_IMAGE_MODEL` (default `fal-ai/flux/dev`), `FAL_PRICE_PER_IMAGE`, `FLOORPLAN_IMAGE_MODEL` (default
+`gemini-2.5-flash-image`), `FLOORPLAN_VISION_MODEL`, `FLOORPLAN_AGENT_MODEL`, and the per-user hourly allowances
+`FLOORPLAN_RENDERS_PER_HOUR` / `_ANALYSES_PER_HOUR` / `_AGENT_CALLS_PER_HOUR` (the hook for AI plan tiers).
+
+## Model stack
+
+| Job | On-device (private, $0) | Cloud |
+|---|---|---|
+| Chat edits | Desktop LLM (Gemma 4 / Gemma 3 / Qwen…) | Gemini |
+| Venue photos / video → rooms | **Gemma 3/4 vision** (LLamaSharp mtmd + the model's `mmproj` file) | Gemini vision |
+| Décor renders | Plajah GPU sidecar img2img from the 3D snapshot | **fal** (FLUX Kontext edit keeps the layout) or Gemini image |
+| Offline | Rule parser, trace / photo rectification, DXF import | — |
+
+Auto = on-device first, then cloud. Every model's output goes through the same validators (`sanitizeOps`,
+`sanitizeVision`, `normalizePlan`), so a result means the same thing whichever model produced it.
+
+On-device vision setup: put a Gemma 3 (4B+) or Gemma 4 GGUF **and its `mmproj` GGUF** (same Hugging Face repo) in
+`%LOCALAPPDATA%\Plajah\Models\llm` or `D:\Plajah Models\llm`. `LOCAL_LLM_STATUS` reports `vision: true` when
+the pair is found.
+
+## Consistency & accuracy
+
+- **One source of truth.** The `FloorPlan` is the only thing anyone edits. Checker, materials, crew sheet, DXF,
+  GLB, Tela, seating and renders are derived from it.
+- **One gate in.** Model ops, AI vision, DXF import, restored versions, storage and shared Tela snapshots all pass
+  `normalizePlan()`: finite numbers, unique ids and table numbers, known fixtures, items in real rooms, doors on
+  their walls, seats a table can hold, 1/16" rounding, crossing outlines reported.
+- **One set of units.** `units.ts` for every length shown, typed or exported; one homography (Tela's solver).
+- **Traceability.** `planFingerprintOf()` is stamped on review versions, posted in the thread, and carried by every
+  render. The Decorate panel warns when a render is from an older plan.
+- **Reconciliation.** `reconcile()` re-derives each artifact and checks they agree (chairs ordered = seats + spares,
+  cloths = dressed tables + spares, printed table numbers = numbered tables, Tela shapes = items, drawn chairs =
+  seats). Shown in Check → Consistency and asserted in tests for every layout style.
+- **Deterministic engine, AI at the edges.** Models never write coordinates; they emit validated ops, and layout,
+  checks and pricing are deterministic code with tests.
+
+## Reused from the platform
+
+Tela geometry kernel (`snapPoint` alignment snapping and guides in the 2D editor), Tela's homography solver,
+the Tela 3D GLB export pattern (`GLTFExporter`), physical-material fabric sheen (as in the merch studio), the AI
+lanes (`geminiLane`, `localLane`, `aiLane` cost model), the GPU sidecar / Tela diffusion runtime, chat, meetings,
+Storage and Tela documents. Not present in the codebase to reuse: IFC/BIM, DWG, a constraint solver, or an AI plan /
+credits system. Allowances are env-driven until plan tiers exist.
 
 ## Honest limits
 
 - AI vision estimates are estimates; the UI shows confidence and clues and asks for one tape measurement.
   It is not photogrammetry/LiDAR. Precise capture is the trace/rectify path.
-- The desktop on-device LLM bridge is text-only today, so on-device vision is not offered; on-device is used
-  for the agent and for decor renders (GPU sidecar).
+- On-device vision is written against LLamaSharp 0.30's mtmd API (signatures checked against the 0.30.0 package
+  and its official example) but has not been compiled or run on Windows from this environment — build and smoke-test
+  the desktop app with a Gemma 3/4 + mmproj pair before release.
+- fal and Gemini model ids are configuration; check them against the current catalogues when deploying.
+- IFC export (BIM) is not built; DXF + GLB cover CAD and 3D handoff today.
 - Life-safety checks use model-code defaults and flag problems; they do not certify compliance.
 - Prices are planning estimates from 2025-2026 US rental price lists × a regional index, not quotes.
 - Importing Prismm / Social Tables files is not built yet (their export formats need samples).

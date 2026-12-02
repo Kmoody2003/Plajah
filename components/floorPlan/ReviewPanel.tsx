@@ -109,7 +109,7 @@ export default function ReviewPanel({ plan, onChange, signedIn, onStartMeeting, 
                 const d = prev ? diffPlans(prev.plan, v.plan) : null;
                 return (
                   <li key={v.id} className="rounded-lg border border-white/[0.07] bg-white/[0.03] p-2 text-[11px]">
-                    <div className="flex justify-between"><b className="text-white/85">v{v.number}</b><span className="text-white/35">{new Date(v.createdAt).toLocaleString()}</span></div>
+                    <div className="flex justify-between"><b className="text-white/85">v{v.number}{v.fingerprint ? <span className="ml-1 font-mono text-[10px] font-normal text-white/35">#{v.fingerprint}</span> : null}</b><span className="text-white/35">{new Date(v.createdAt).toLocaleString()}</span></div>
                     {v.note && <div className="text-white/65">{v.note}</div>}
                     {d && <div className="text-[10px] text-white/40">{d.lines.slice(0, 6).join(' · ') || 'No changes'}</div>}
                     <button type="button" className="mt-1 text-[10px] font-bold text-[#FF8C00]" onClick={() => onChange({ ...v.plan, reviewRoomId: roomId, attachments: plan.attachments }, `Restore v${v.number}`)}>Restore this version</button>

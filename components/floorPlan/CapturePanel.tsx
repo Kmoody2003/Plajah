@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { Camera, Film, Ruler, Sparkles, Link2, Loader2, MousePointerClick, Check } from 'lucide-react';
-import { analyzeVenue, fileToImg, imgUrl, videoKeyframes, type Img } from '../../services/floorPlan/client';
+import { analyzeVenue, fileToImg, imgUrl, videoKeyframes, type Img, type Lane } from '../../services/floorPlan/client';
+import { dxfToRoom } from '../../services/floorPlan/cad';
+import { formatArea } from '../../services/floorPlan/units';
 import { rescaleRoom, roomFromTrace, type TraceInput } from '../../services/floorPlan/capture';
 import { polygonArea, stitchRooms } from '../../services/floorPlan/geometry';
 import type { FloorPlan, OpeningKind, Pt, Room } from '../../services/floorPlan/model';
@@ -13,7 +15,9 @@ export default function CapturePanel({ plan, onChange, onAttach }: { plan: Floor
   const [busy, setBusy] = useState(''); const [err, setErr] = useState('');
   const [frames, setFrames] = useState<Img[]>([]);
   const [source, setSource] = useState<'PHOTOS' | 'VIDEO'>('PHOTOS');
-  const [vision, setVision] = useState<VisionResult | null>(null);
+  const [vision, setVision] = useState<(VisionResult & { lane?: Lane; model?: string }) | null>(null);
+  const [visionLane, setVisionLane] = useState<'AUTO' | 'LOCAL' | 'CLOUD'>('AUTO');
+  const [dxfNote, setDxfNote] = useState('');
   const [hint, setHint] = useState('');
   // Trace state
   const [traceImg, setTraceImg] = useState<string | null>(null);
@@ -37,7 +41,7 @@ export default function CapturePanel({ plan, onChange, onAttach }: { plan: Floor
     onAttach?.(file, 'VIDEO');
     setSource('VIDEO'); setFrames(await videoKeyframes(file, 8, 0.5, p => setBusy(`Scanning walkthrough… ${Math.round(p * 100)}%`)));
   });
-  const analyze = () => run('Reconstructing the venue…', async () => { setVision(await analyzeVenue(frames, { source, hint })); });
+  const analyze = () => run('Reconstructing the venue…', async () => { setVision(await analyzeVenue(frames, { source, hint, prefer: visionLane === 'AUTO' ? undefined : visionLane })); });
 
   const useRooms = (replace: boolean) => {
     if (!vision?.rooms.length) return;
@@ -80,10 +84,15 @@ export default function CapturePanel({ plan, onChange, onAttach }: { plan: Floor
         {frames.length > 0 && <>
           <div className="grid grid-cols-4 gap-1">{frames.map((f, k) => <img key={k} src={imgUrl(f)} alt={`Frame ${k + 1}`} className="aspect-video w-full rounded object-cover" />)}</div>
           <input className={inputCls} placeholder="Notes for the surveyor (e.g. 'the long wall is about 90 ft')" value={hint} onChange={e => setHint(e.target.value)} />
+          <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="Vision model">
+            {([['AUTO', 'Auto (on-device first)'], ['LOCAL', 'On-device Gemma'], ['CLOUD', 'Cloud']] as const).map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={visionLane === k} onClick={() => setVisionLane(k)} className={`rounded-md px-2 py-1 text-[10px] font-bold ${visionLane === k ? 'bg-white text-black' : 'bg-white/[0.06] text-white/55'}`}>{l}</button>)}
+          </div>
+          <p className="text-[10px] text-white/35">On-device uses a multimodal Gemma 3/4 in the Plajah desktop app (its mmproj file beside the model); photos never leave your PC. Auto falls back to the cloud when none is installed.</p>
           <Btn kind="primary" className="w-full" disabled={!!busy} onClick={analyze}><Sparkles size={12} /> Reconstruct floor plan</Btn>
         </>}
         {vision && (
           <div className="space-y-2 rounded-xl border border-[#FF8C00]/30 bg-[#FF8C00]/5 p-2.5">
+            <div className="text-[10px] text-white/45">Read by {vision.lane === 'LOCAL' ? `your PC (${vision.model || 'on-device model'}) — nothing uploaded` : `the cloud (${vision.model || 'Gemini'})`}</div>
             {vision.rooms.map(r => <div key={r.id} className="text-[11px] text-white/80"><b>{r.name}</b> — {Math.round(polygonArea(r.polygon)).toLocaleString()} sq ft, {r.ceilingFt} ft ceiling, {r.openings.length} openings, {r.features.length} features · confidence {Math.round((r.source?.confidence ?? 0) * 100)}%</div>)}
             {vision.clues.length > 0 && <div className="text-[10px] text-white/45">Scale clues: {vision.clues.slice(0, 4).join(' · ')}</div>}
             {vision.existing.length > 0 && <div className="text-[10px] text-white/45">Already there: {vision.existing.map(e => `${e.count} ${e.type}`).join(', ')}</div>}
@@ -91,6 +100,16 @@ export default function CapturePanel({ plan, onChange, onAttach }: { plan: Floor
             <div className="flex gap-2"><Btn kind="primary" onClick={() => useRooms(true)}><Check size={12} /> Use as venue</Btn><Btn onClick={() => useRooms(false)}>Add as extra room</Btn></div>
           </div>
         )}
+      </Section>
+
+      <Section title="Import the venue's CAD drawing (DXF)">
+        <p className="text-[11px] leading-relaxed text-white/50">Exact geometry from the venue's or production company's AutoCAD / Vectorworks / Vivien file: walls (closed polylines or lines), columns, and door swings. Units come from the file; save DWG as DXF first.</p>
+        <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-white/15 p-2.5 text-[11px] font-semibold text-white/75 hover:bg-white/[0.04]"><Ruler size={13} /> Choose .dxf<input type="file" accept=".dxf,application/dxf,image/vnd.dxf" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) void run('Reading CAD drawing…', async () => {
+          const r = dxfToRoom(await f.text(), { name: f.name.replace(/\.dxf$/i, '') });
+          onChange({ ...plan, rooms: [r.room], primaryRoomId: r.room.id, items: [] }, 'Venue from CAD');
+          setDxfNote(`${r.room.name}: ${formatArea(polygonArea(r.room.polygon))}, ${r.stats.doors} door(s), ${r.stats.columns} column(s). ${r.unitsNote}.${r.stats.doors === 0 ? ' No door swings found — add the entrance and exits in Event → Room.' : ''}`);
+        }); }} /></label>
+        {dxfNote && <p className="text-[11px] text-emerald-200">{dxfNote}</p>}
       </Section>
 
       <Section title="Trace a diagram or photo (exact, offline)">

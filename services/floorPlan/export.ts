@@ -14,6 +14,7 @@ import { footprint, obbCorners, openingFrame, venueBox } from './geometry';
 import { seatsAt } from './layout';
 import { buildBom } from './materials';
 import { checkPlan } from './validate';
+import { formatLength, type UnitSystem } from './units';
 import type { FloorPlan, PlacedItem, Room } from './model';
 import type { TelaBlock, TelaDoc, TelaField, TelaRow, TelaVectorObject } from '../../types';
 
@@ -144,7 +145,8 @@ export function planToSvg(plan: FloorPlan, o: SvgOpts = {}): string {
 }
 
 function isDark(hex: string) { const m = hex.match(/^#?([0-9a-f]{6})$/i); if (!m) return false; const n = parseInt(m[1], 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 < 120; }
-export function feetInches(ft: number) { const whole = Math.floor(ft), inch = Math.round((ft - whole) * 12); return inch === 12 ? `${whole + 1}'` : inch ? `${whole}' ${inch}"` : `${whole}'`; }
+/** Lengths on sheets and in the editor go through the shared formatter (units.ts) so every surface agrees. */
+export function feetInches(ft: number, system: UnitSystem = 'IMPERIAL') { return formatLength(ft, system); }
 
 /** Printable HTML (one page per sheet): crew diagram, materials list, setup notes. Opens the print dialog. */
 export function printableHtml(plan: FloorPlan): string {

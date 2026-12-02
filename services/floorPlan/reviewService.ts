@@ -14,6 +14,7 @@ import { auth, db, storage } from '../firebase';
 import { sendMessage } from '../backendService';
 import { encryptText } from '../cryptoService';
 import { planToTelaDoc } from './export';
+import { normalizePlan, planFingerprintOf } from './integrity';
 import { diffPlans, type PlanAttachment, type PlanComment, type PlanDecision, type PlanVersion, type ReviewEntry, type ReviewRole } from './review';
 import type { FloorPlan } from './model';
 
@@ -50,10 +51,11 @@ export async function publishVersion(roomId: string, plan: FloorPlan, note: stri
   const { attachments: _drop, ...planData } = plan;
   const json = JSON.stringify(planData);
   if (json.length > 800_000) throw new Error('This plan is too large to version (over 800 KB). Remove loose chairs or split rooms.');
-  const entry = { kind: 'VERSION', number, note: note.slice(0, 500), authorUid: u.uid, authorName: u.displayName || 'Planner', createdAt: Date.now(), planJson: json };
+  const fingerprint = planFingerprintOf(plan);
+  const entry = { kind: 'VERSION', number, note: note.slice(0, 500), authorUid: u.uid, authorName: u.displayName || 'Planner', createdAt: Date.now(), planJson: json, fingerprint };
   const r = await addDoc(reviews(roomId), entry);
   const changes = previous ? diffPlans(previous.plan, plan).lines.slice(0, 12) : [];
-  const text = `📐 v${number} of ${plan.brief.title}${note ? ` — ${note}` : ''}${changes.length ? `\nChanges: ${changes.join(' · ')}` : ''}`;
+  const text = `📐 v${number} of ${plan.brief.title} (#${fingerprint})${note ? ` — ${note}` : ''}${changes.length ? `\nChanges: ${changes.join(' · ')}` : ''}`;
   const tela = planToTelaDoc(plan, u.uid);
   const telaJson = JSON.stringify(tela);
   await sendMessage(roomId, {
@@ -61,7 +63,7 @@ export async function publishVersion(roomId: string, plan: FloorPlan, note: stri
     text: await encryptText(text.slice(0, 1800), roomId),
     ...(telaJson.length < 600_000 ? { telaDocument: await encryptText(telaJson, roomId) } : {}),
   } as any);
-  return { id: r.id, number, note, authorUid: u.uid, authorName: entry.authorName, createdAt: entry.createdAt, plan };
+  return { id: r.id, number, note, authorUid: u.uid, authorName: entry.authorName, createdAt: entry.createdAt, plan, fingerprint };
 }
 
 export async function addComment(roomId: string, c: Omit<PlanComment, 'id' | 'authorUid' | 'authorName' | 'createdAt'>): Promise<void> {
@@ -77,7 +79,8 @@ export async function decide(roomId: string, d: { versionId: string; role: Revie
 
 /** Entries arrive with planJson; inflate versions for the UI. */
 export function inflate(entries: any[]): ReviewEntry[] {
-  return entries.map(e => (e.kind === 'VERSION' && e.planJson ? { ...e, plan: JSON.parse(e.planJson) } : e));
+  // Versions read back from the thread go through the same integrity guard as every other plan source.
+  return entries.map(e => (e.kind === 'VERSION' && e.planJson ? { ...e, plan: normalizePlan(JSON.parse(e.planJson)).plan } : e));
 }
 
 // ── Files ──────────────────────────────────────────────────────────────────────────────────────────────────

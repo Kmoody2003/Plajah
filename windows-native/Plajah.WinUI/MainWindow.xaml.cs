@@ -970,7 +970,21 @@ public sealed partial class MainWindow : Window
                     {
                         var role = m.TryGetProperty("role", out var r) ? r.GetString() ?? "user" : "user";
                         var content = m.TryGetProperty("content", out var c) ? c.GetString() ?? string.Empty : string.Empty;
-                        messages.Add(new NativeLlmService.ChatMessage(role, content));
+                        // Optional images for multimodal models: base64 or data: URLs, at most 8 × 8 MB per turn.
+                        List<byte[]>? images = null;
+                        if (m.TryGetProperty("images", out var imgs) && imgs.ValueKind == System.Text.Json.JsonValueKind.Array)
+                        {
+                            images = new List<byte[]>();
+                            foreach (var im in imgs.EnumerateArray().Take(8))
+                            {
+                                var b64 = im.GetString() ?? string.Empty;
+                                var comma = b64.StartsWith("data:", StringComparison.Ordinal) ? b64.IndexOf(',') : -1;
+                                if (comma >= 0) b64 = b64[(comma + 1)..];
+                                if (b64.Length == 0 || b64.Length > 11_000_000) continue;
+                                try { images.Add(Convert.FromBase64String(b64)); } catch (FormatException) { /* skip a bad image */ }
+                            }
+                        }
+                        messages.Add(new NativeLlmService.ChatMessage(role, content, images));
                     }
                 }
                 else

@@ -12,7 +12,7 @@ import type { FloorPlan, Pt } from './model';
 
 export type ReviewRole = 'PLANNER' | 'CLIENT' | 'VENUE' | 'VENDOR' | 'CREW';
 
-export interface PlanVersion { id: string; number: number; note: string; authorUid: string; authorName: string; createdAt: number; plan: FloorPlan }
+export interface PlanVersion { id: string; number: number; note: string; authorUid: string; authorName: string; createdAt: number; plan: FloorPlan; /** integrity.planFingerprintOf at publish time. */ fingerprint?: string }
 export interface PlanComment { id: string; versionId: string; authorUid: string; authorName: string; role: ReviewRole; text: string; at?: Pt; itemId?: string; createdAt: number; resolved?: boolean }
 export interface PlanDecision { id: string; versionId: string; authorUid: string; authorName: string; role: ReviewRole; decision: 'APPROVED' | 'CHANGES_REQUESTED'; note?: string; createdAt: number }
 

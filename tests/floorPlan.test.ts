@@ -298,3 +298,110 @@ describe('exports & decor', () => {
   });
   test('defaults are sane', () => { assert.equal(defaultBrief().linenDrop, 'FLOOR'); });
 });
+
+// ── Consistency, CAD interchange and generation lanes ─────────────────────────────────────────────────────────
+import { parseLength, formatLength } from '../services/floorPlan/units';
+import { normalizePlan, planFingerprintOf, reconcile, selfIntersects } from '../services/floorPlan/integrity';
+import { planToDxf, dxfToRoom } from '../services/floorPlan/cad';
+import { falEditImage } from '../services/ai/falLane';
+
+describe('units', () => {
+  test('parses what planners type', () => {
+    const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
+    near(parseLength(`12' 6"`), 12.5); near(parseLength(`12'6`), 12.5); near(parseLength('12 ft 6 in'), 12.5); near(parseLength('150"'), 12.5);
+    near(parseLength('12-6'), 12.5); near(parseLength('3.81 m'), 3.81 / 0.3048); near(parseLength('381cm'), 3.81 / 0.3048); near(parseLength('12.5'), 12.5);
+    near(parseLength('4', 'METRIC'), 4 / 0.3048); assert.ok(Number.isNaN(parseLength('tall')));
+  });
+  test('formats to the half inch / centimetre', () => {
+    assert.equal(formatLength(12.5), `12' 6"`); assert.equal(formatLength(6.29), `6' 3½"`); assert.equal(formatLength(80), `80'`);
+    assert.equal(formatLength(12.5, 'METRIC'), '3.81 m');
+  });
+});
+
+describe('integrity: one source of truth', () => {
+  test('every artifact reconciles with the plan, for every layout style', () => {
+    for (const style of ['RECEPTION', 'BANQUET', 'BANQUET_LONG', 'CABARET', 'THEATER', 'CEREMONY', 'CLASSROOM', 'CONFERENCE_U', 'BOARDROOM', 'HOLLOW_SQUARE', 'COCKTAIL'] as const) {
+      const p = autoLayout(newPlan('S', rectRoom('Hall', 80, 60), { style, guestCount: style === 'BOARDROOM' ? 16 : 120 })).plan;
+      assert.deepEqual(reconcile(p), [], style);
+    }
+  });
+  test('reconcile catches a drifted artifact', () => {
+    const p = autoLayout(newPlan('K', rectRoom('Hall', 80, 60), { style: 'BANQUET_LONG', guestCount: 80, tableFixtureId: 'king_8' })).plan;
+    const t = p.items.find(i => i.fixtureId === 'king_8' && i.tableNumber)!;
+    const drifted = { ...p, items: p.items.map(i => (i.id === t.id ? { ...i, seats: 14 } : i)) };
+    // 14 at an 8' king can't be drawn (4 a side + ends): the crew sheet would disagree with the chair order.
+    assert.ok(reconcile(drifted).some(m => m.artifact === 'Crew sheet / 3D'));
+    assert.equal(normalizePlan(drifted).plan.items.find(i => i.id === t.id)!.seats, fixture(t.fixtureId).maxSeats);
+  });
+  test('normalizePlan repairs bad input from models/files and is idempotent', () => {
+    const p = ballroom(60);
+    const bad = { ...p, primaryRoomId: 'nope', items: [...p.items, { ...p.items[0] }, { id: 'z', fixtureId: 'teleporter', roomId: 'x', x: 1, y: 1, rot: 0 }, { id: 'n', fixtureId: 'round_60', roomId: 'ghost', x: NaN, y: 3, rot: 0 }] } as FloorPlan;
+    bad.rooms = [{ ...p.rooms[0], openings: [...p.rooms[0].openings, { id: 'o', kind: 'DOOR', wall: 9, offset: 3, width: 3 }, { id: 'o2', kind: 'EXIT', wall: 0, offset: 500, width: 3 }] }];
+    const n = normalizePlan(bad);
+    assert.equal(n.plan.primaryRoomId, p.rooms[0].id);
+    assert.equal(new Set(n.plan.items.map(i => i.id)).size, n.plan.items.length);
+    assert.ok(!n.plan.items.some(i => i.fixtureId === 'teleporter' || Number.isNaN(i.x)));
+    assert.ok(n.plan.rooms[0].openings.every(o => o.wall < 4 && o.offset <= 80));
+    assert.ok(n.repairs.length >= 4);
+    const again = normalizePlan(n.plan);
+    assert.deepEqual(again.repairs, []); assert.equal(planFingerprintOf(again.plan), planFingerprintOf(n.plan));
+  });
+  test('a self-crossing room outline is reported, not silently accepted', () => {
+    assert.ok(selfIntersects([{ x: 0, y: 0 }, { x: 10, y: 10 }, { x: 10, y: 0 }, { x: 0, y: 10 }]));
+    const p = ballroom(40);
+    const r = normalizePlan({ ...p, rooms: [{ ...p.rooms[0], polygon: [{ x: 0, y: 0 }, { x: 60, y: 40 }, { x: 60, y: 0 }, { x: 0, y: 30 }] }] });
+    assert.ok(r.errors.some(e => /crosses itself/.test(e)));
+  });
+  test('fingerprint ignores timestamps and files, changes with what gets set up', () => {
+    const p = ballroom(80), f = planFingerprintOf(p);
+    assert.equal(planFingerprintOf({ ...p, updatedAt: 1, attachments: [], reviewRoomId: 'r' }), f);
+    assert.notEqual(planFingerprintOf({ ...p, items: p.items.map((i, k) => (k === 0 ? { ...i, x: i.x + 0.5 } : i)) }), f);
+    assert.notEqual(planFingerprintOf({ ...p, brief: { ...p.brief, linenColor: '#000000' } }), f);
+  });
+});
+
+describe('CAD interchange (DXF)', () => {
+  test('plan → DXF → room round-trips geometry, doors, exits and columns exactly', () => {
+    const room = rectRoom('Ballroom', 80, 60); room.features.push({ id: 'c', kind: 'COLUMN', x: 20, y: 20, w: 2, d: 2 });
+    const p = autoLayout(newPlan('R', room, { guestCount: 120 })).plan;
+    const dxf = planToDxf(p);
+    assert.match(dxf, /\$INSUNITS\n70\n2/); assert.match(dxf, /A-WALL/); assert.match(dxf, /I-FURN-TABL/);
+    const r = dxfToRoom(dxf).room;
+    assert.equal(polygonArea(r.polygon), 4800);
+    const key = (o: { kind: string; wall: number; offset: number; width: number }) => `${o.kind}:${o.wall}:${o.offset}:${o.width}`;
+    assert.deepEqual(r.openings.map(key).sort(), p.rooms[0].openings.map(key).sort());
+    assert.equal(r.features.length, 1, 'tables on furniture layers are not mistaken for columns');
+  });
+  test('reads millimetre drawings and chained LINE walls', () => {
+    const L = (x1: number, y1: number, x2: number, y2: number) => `0\nLINE\n8\nWALLS\n10\n${x1}\n20\n${y1}\n11\n${x2}\n21\n${y2}\n`;
+    const dxf = `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n${L(0, 0, 12192, 0)}${L(12192, 0, 12192, 9144)}${L(0, 9144, 12192, 9144)}${L(0, 9144, 0, 0)}0\nENDSEC\n0\nEOF\n`;
+    const r = dxfToRoom(dxf);
+    assert.ok(Math.abs(polygonArea(r.room.polygon) - 40 * 30) < 0.5, String(polygonArea(r.room.polygon)));
+    assert.match(r.unitsNote, /millimetres/);
+  });
+  test('a file with no closed outline gives a planner-readable error', () => {
+    assert.throws(() => dxfToRoom('0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n'), /No closed room outline/);
+  });
+});
+
+describe('fal lane', () => {
+  test('edits with the image as a data URI, fetches only from fal hosts', async () => {
+    const realFetch = globalThis.fetch; const prev = process.env.FAL_KEY;
+    process.env.FAL_KEY = 'test-key';
+    const calls: { url: string; init?: any }[] = [];
+    globalThis.fetch = (async (url: any, init?: any) => {
+      calls.push({ url: String(url), init });
+      if (String(url).startsWith('https://fal.run/')) return new Response(JSON.stringify({ images: [{ url: 'https://v3.fal.media/files/x.jpg', content_type: 'image/jpeg', width: 10, height: 10 }] }), { status: 200 });
+      return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'content-type': 'image/jpeg' } });
+    }) as any;
+    try {
+      const r = await falEditImage('ivory linens', { mimeType: 'image/jpeg', data: 'AAAA' }, { model: 'fal-ai/flux-pro/kontext' });
+      assert.equal(calls[0].url, 'https://fal.run/fal-ai/flux-pro/kontext');
+      assert.equal(calls[0].init.headers.Authorization, 'Key test-key');
+      assert.equal(JSON.parse(calls[0].init.body).image_url, 'data:image/jpeg;base64,AAAA');
+      assert.equal(r.image.data, Buffer.from([1, 2, 3]).toString('base64'));
+      globalThis.fetch = (async (url: any) => (String(url).startsWith('https://fal.run/') ? new Response(JSON.stringify({ images: [{ url: 'https://evil.example/x.jpg' }] }), { status: 200 }) : new Response('x'))) as any;
+      await assert.rejects(falEditImage('x', { mimeType: 'image/jpeg', data: 'AAAA' }), /Unexpected image host/);
+    } finally { globalThis.fetch = realFetch; if (prev === undefined) delete process.env.FAL_KEY; else process.env.FAL_KEY = prev; }
+  });
+});
