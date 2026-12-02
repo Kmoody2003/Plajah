@@ -26,6 +26,8 @@ export interface TierEnv {
   deviceMemoryGb?: number;
   /** ?q= override */
   q?: string | null;
+  /** Edge on Xbox (playkit detectXboxBrowser): console budgets instead of the TV clamp */
+  xbox?: 'series-x' | 'series-s' | 'one' | 'unknown' | null;
 }
 
 export interface TierChoice {
@@ -47,7 +49,7 @@ function isCapableMobileSilicon(env: TierEnv): boolean {
 }
 
 export function pickTier(env: TierEnv): TierChoice {
-  const slow = env.isMobile || env.isTv;
+  const slow = env.isMobile || env.isTv || Boolean(env.xbox);
   let tier: DeliveryTier = 'web';
   // a package is only used on the platform it was built for: a PC package never drives a phone and vice versa
   if (env.packageTier === 'native-pc' && env.inDesktopApp && !slow) tier = 'native-pc';
@@ -58,6 +60,7 @@ export function pickTier(env: TierEnv): TierChoice {
   let quality: Quality =
     tier === 'native-pc' ? (env.integrated ? 'high' : 'ultra')
       : tier === 'native-mobile' ? 'medium'
+        : env.xbox ? (env.xbox === 'one' ? 'low' : 'medium')
         : env.isTv ? 'low'
           : env.isMobile ? (strongMobile ? 'medium' : 'low')
             : env.inDesktopApp ? 'ultra'
@@ -68,6 +71,7 @@ export function pickTier(env: TierEnv): TierChoice {
   // The HQ surfaces are in the package; the web deployment ships the 1k/KTX2 set (a 2k request falls back to 1k per file).
   const textures = tier !== 'web' || quality === 'high' || quality === 'ultra' ? '2k' : '1k';
   // Mobile-first 60 FPS standard (gpu-budgets.md §4): capable phones target 60 FPS (16.7 ms) via dynamic resolution + TBDR budgets; TVs hold 30 FPS.
-  const frameTargetMs = env.isTv ? 33.3 : 16.7;
+  // Xbox Series X|S aims for 60 in Edge; Xbox One holds 30.
+  const frameTargetMs = env.xbox ? (env.xbox === 'one' ? 33.3 : 16.7) : env.isTv ? 33.3 : 16.7;
   return { tier, quality, textures, frameTargetMs };
 }

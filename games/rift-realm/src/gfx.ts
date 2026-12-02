@@ -14,7 +14,7 @@
 import * as THREE from 'three/webgpu';
 import type { Tier } from './shrine';
 import { simplifyIndex } from './batching';
-import { classifySiliconProfile, readInjectedAndroidHardware } from '../../../playkit/platform/mobileStandard';
+import { classifySiliconProfile, detectXboxBrowser, installXboxBrowserStandard, readInjectedAndroidHardware } from '../../../playkit/platform/mobileStandard';
 
 export type GfxProfile = 'low' | 'intel' | 'high';
 
@@ -33,6 +33,7 @@ export interface Gfx {
 
 export function isMobileClient(): boolean {
   if (typeof navigator === 'undefined') return false;
+  if (detectXboxBrowser()) return false;   // Edge on Xbox gets the console profile, not the phone path
   const ua = navigator.userAgent ?? '';
   if (/Android|iPhone|iPad|iPod|Mobile|Silk/i.test(ua)) return true;
   return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
@@ -53,6 +54,7 @@ export function pickGfx(adapter: { vendor?: string; architecture?: string; descr
   const mobile = isMobileClient();
   const qs = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
   const target = Number(qs.get('fps')) || 60;
+  installXboxBrowserStandard();   // html.tv/.xbox + controller to the Gamepad API (no-op off Xbox)
   const silicon = classifySiliconProfile({
     gpuString: `${adapter.description ?? ''} ${adapter.vendor ?? ''} ${adapter.architecture ?? ''}`.trim(),
     vendor: adapter.vendor,

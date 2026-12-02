@@ -108,7 +108,8 @@ const strongMobile = siliconProfile.perfTier !== 'low';
 // 'medium' (the main target); discrete Nvidia/AMD in a browser → 'high'.
 // After a graphics-card reset (device lost, usually out of video memory) the game reloads once a tier lower.
 const lostTier = (() => { try { return sessionStorage.getItem('ravencrest.lostTier'); } catch { return null; } })();
-const quality = (params.get('q') ?? lostTier ?? (isMobile ? (strongMobile ? 'medium' : 'low') : inDesktopApp ? 'ultra' : integrated ? 'medium' : 'high')) as 'low' | 'medium' | 'high' | 'ultra';
+// Edge on Xbox: Series X|S → medium, Xbox One → low (the classifier reads the console from the UA / ?xbox=).
+const quality = (params.get('q') ?? lostTier ?? (siliconProfile.xbox ? (siliconProfile.perfTier === 'low' ? 'low' : 'medium') : isMobile ? (strongMobile ? 'medium' : 'low') : inDesktopApp ? 'ultra' : integrated ? 'medium' : 'high')) as 'low' | 'medium' | 'high' | 'ultra';
 /** Frame-time target for the dynamic resolution (ms): 60 FPS mobile-first standard (16.7 ms) across desktop & capable phones! */
 const frameTarget = siliconProfile.thermal.targetFrameMs;
 const Q = {

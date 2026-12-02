@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   classifySiliconProfile,
   computeBudgetedPixelRatio,
+  detectXboxBrowser,
   ThermalFrameGovernor,
   thermalLevelToPressure,
 } from '../playkit/platform/mobileStandard';
@@ -175,4 +176,42 @@ test('Apex Android mobile on-demand package config is structurally valid', () =>
   assert.equal(cfg.tier, 'native-mobile');
   assert.ok(cfg.groups.some((g: { id: string; required?: boolean }) => g.id === 'core' && g.required));
   assert.ok(cfg.groups.some((g: { id: string }) => g.id === 'region:ironport-astc'));
+});
+
+test('Edge on Xbox: detection from the UA and ?xbox=, console budgets instead of the TV clamp', () => {
+  const edge = (dev: string) => `Mozilla/5.0 (Windows NT 10.0; Win64; x64; Xbox; ${dev}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0`;
+  assert.equal(detectXboxBrowser(edge('Xbox Series X'), ''), 'series-x');
+  assert.equal(detectXboxBrowser(edge('Xbox Series S'), ''), 'series-s');
+  assert.equal(detectXboxBrowser(edge('Xbox One'), ''), 'one');
+  assert.equal(detectXboxBrowser('Mozilla/5.0 (Windows NT 10.0; Win64; x64; Xbox) Edg/130', ''), 'unknown');
+  assert.equal(detectXboxBrowser('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130 Edg/130', ''), null);
+  // a PC can play-test the console profile; ?xbox=0 turns it off on a console
+  assert.equal(detectXboxBrowser('Mozilla/5.0 (Windows NT 10.0)', '?xbox=series-s'), 'series-s');
+  assert.equal(detectXboxBrowser(edge('Xbox Series X'), '?xbox=0'), null);
+
+  const sx = classifySiliconProfile({ xbox: 'series-x', gpuString: 'ANGLE (AMD, AMD Radeon Graphics Direct3D11)', hasWebGpu: false });
+  assert.equal(sx.siliconClass, 'console-xbox-series');
+  assert.equal(sx.perfTier, 'mid');
+  assert.equal(sx.isTv, true);
+  assert.equal(sx.isMobile, false);
+  assert.equal(sx.thermal.targetFps, 60);
+  assert.equal(sx.gpu.maxRenderPixels, 2_073_600);   // 1080p, not the 720p TV clamp
+
+  const ss = classifySiliconProfile({ xbox: 'series-s' });
+  assert.ok(ss.gpu.maxRenderPixels < sx.gpu.maxRenderPixels);
+
+  const one = classifySiliconProfile({ xbox: 'one' });
+  assert.equal(one.siliconClass, 'console-xbox-one');
+  assert.equal(one.perfTier, 'low');
+  assert.equal(one.thermal.targetFps, 30);
+
+  // a real TV still gets the clamp; xbox: null is not a console
+  const tv = classifySiliconProfile({ isTv: true, xbox: null, gpuString: 'NVIDIA GeForce RTX 4070' });
+  assert.equal(tv.perfTier, 'low');
+  assert.equal(tv.xbox, null);
+
+  const base = { isMobile: false, isTv: true, integrated: false, inDesktopApp: false };
+  assert.deepEqual([pickTier({ ...base, xbox: 'series-x' }).quality, pickTier({ ...base, xbox: 'series-x' }).frameTargetMs], ['medium', 16.7]);
+  assert.deepEqual([pickTier({ ...base, xbox: 'one' }).quality, pickTier({ ...base, xbox: 'one' }).frameTargetMs], ['low', 33.3]);
+  assert.equal(pickTier({ ...base, xbox: 'series-s', q: 'high' }).quality, 'high');
 });

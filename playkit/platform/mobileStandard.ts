@@ -37,7 +37,50 @@ export type SiliconClass =
   | 'mobile-apple'
   | 'mobile-mid'
   | 'mobile-low'
+  | 'console-xbox-series'
+  | 'console-xbox-one'
   | 'software';
+
+/** Which Xbox the Edge browser is running on. `unknown` = the UA says Xbox but not which one. */
+export type XboxModel = 'series-x' | 'series-s' | 'one' | 'unknown';
+
+/**
+ * Microsoft Edge (Chromium) on Xbox Series X|S and Xbox One.
+ * The UA carries "Xbox; Xbox Series X" / "Xbox; Xbox One". `?xbox=series-x|series-s|one` forces it
+ * (play-test the console profile from a PC), `?xbox=0` turns detection off.
+ */
+export function detectXboxBrowser(ua?: string, search?: string): XboxModel | null {
+  let q: string | null = null;
+  try {
+    const s = search ?? (typeof location !== 'undefined' ? location.search : '');
+    q = new URLSearchParams(s).get('xbox');
+  } catch { /* ignore */ }
+  if (q === '0') return null;
+  if (q === 'series-x' || q === 'series-s' || q === 'one' || q === 'unknown') return q;
+  if (q === '1') return 'unknown';
+  const u = ua ?? (typeof navigator !== 'undefined' ? navigator.userAgent || '' : '');
+  if (/Xbox Series S/i.test(u)) return 'series-s';
+  if (/Xbox Series X/i.test(u)) return 'series-x';
+  if (/Xbox One/i.test(u)) return 'one';
+  if (/\bXbox\b/i.test(u)) return 'unknown';
+  return null;
+}
+
+/**
+ * Couch setup for Edge on Xbox: the `tv` + `xbox` classes on <html> (10-foot UI rules key off `html.tv`)
+ * and the controller delivered to the Gamepad API rather than driving Edge's mouse cursor.
+ * Safe to call more than once; does nothing off Xbox.
+ */
+export function installXboxBrowserStandard(model: XboxModel | null = detectXboxBrowser()): XboxModel | null {
+  if (!model || typeof document === 'undefined') return model;
+  const root = document.documentElement;
+  root.classList.add('tv', 'xbox', `xbox-${model}`);
+  try {
+    // Edge on Xbox: 'gamepad' hands the controller to the page instead of the mouse-cursor emulation.
+    (navigator as Navigator & { gamepadInputEmulation?: string }).gamepadInputEmulation = 'gamepad';
+  } catch { /* read-only or absent */ }
+  return model;
+}
 
 export type ThermalLevel = 'none' | 'light' | 'moderate' | 'severe' | 'critical';
 export type TbdrPostMode = 'full' | 'single-pass-lut' | 'direct';
@@ -83,6 +126,8 @@ export interface SiliconProbeInput {
   logicalCores?: number;
   deviceMemoryGb?: number;
   androidHw?: AndroidHardwareSnapshot | null;
+  /** Edge on Xbox. Omitted = read from the UA / `?xbox=`; `null` = not an Xbox. */
+  xbox?: XboxModel | null;
 }
 
 export interface MobileFirstProfile {
@@ -90,6 +135,7 @@ export interface MobileFirstProfile {
   label: string;
   isMobile: boolean;
   isTv: boolean;
+  xbox: XboxModel | null;
   isAndroidApp: boolean;
   isQualcomm: boolean;
   isAdreno: boolean;
@@ -176,12 +222,14 @@ export function thermalLevelToPressure(level: ThermalLevel, headroom = -1): numb
   return base;
 }
 
-export function detectMobileBrowserClient(): { isMobile: boolean; isTv: boolean; isAndroidApp: boolean } {
-  if (typeof navigator === 'undefined') return { isMobile: false, isTv: false, isAndroidApp: false };
+export function detectMobileBrowserClient(): { isMobile: boolean; isTv: boolean; isAndroidApp: boolean; xbox: XboxModel | null } {
+  if (typeof navigator === 'undefined') return { isMobile: false, isTv: false, isAndroidApp: false, xbox: null };
   const ua = navigator.userAgent || '';
   const win = typeof window !== 'undefined' ? (window as unknown as Record<string, unknown>) : {};
   const isAndroidApp = Boolean(win.Capacitor) || Boolean(win.__plajahAndroidHardware) || /Plajah\/[\d.]+\s+Android|;\s*wv\)/i.test(ua);
-  const isTv = /PlajahTV|Android TV|AFTM|AFTB|AFTS|AFTT|BRAVIA|SmartTV|Smart-TV|Tizen|CrKey|GoogleTV|HbbTV/i.test(ua);
+  const xbox = detectXboxBrowser(ua);
+  // an Xbox is a couch device: controller first, 10-foot UI
+  const isTv = Boolean(xbox) || /PlajahTV|Android TV|AFTM|AFTB|AFTS|AFTT|BRAVIA|SmartTV|Smart-TV|Tizen|CrKey|GoogleTV|HbbTV/i.test(ua);
   let forcedPhone: boolean | null = null;
   try {
     if (typeof location !== 'undefined') {
@@ -195,7 +243,7 @@ export function detectMobileBrowserClient(): { isMobile: boolean; isTv: boolean;
     && !matchMedia('(any-pointer: fine)').matches;
   const uaMobile = /Android|iPhone|iPad|iPod|Mobile|Silk/i.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1);
   const isMobile = forcedPhone !== null ? forcedPhone : (!isTv && (isAndroidApp || uaMobile || touchOnly));
-  return { isMobile, isTv, isAndroidApp };
+  return { isMobile, isTv, isAndroidApp, xbox };
 }
 
 export function readInjectedAndroidHardware(): AndroidHardwareSnapshot | null {
@@ -262,9 +310,12 @@ function classifyQualcommTier(combined: string, socModel: string, ramGb: number)
  */
 export function classifySiliconProfile(input: SiliconProbeInput = {}): MobileFirstProfile {
   const hw = input.androidHw ?? null;
-  const isTv = Boolean(input.isTv);
+  const xbox = input.xbox === undefined ? detectXboxBrowser() : input.xbox;
+  const isTv = Boolean(input.isTv) || Boolean(xbox);
+  // TVs get the blanket low/30 FPS clamp; an Xbox has its own console budgets instead.
+  const tvClamp = isTv && !xbox;
   const isAndroidApp = Boolean(input.isAndroidApp || hw?.platform === 'android');
-  const isMobile = Boolean(input.isMobile || (isAndroidApp && !isTv));
+  const isMobile = !xbox && Boolean(input.isMobile || (isAndroidApp && !isTv));
   const hasWebGpu = Boolean(input.hasWebGpu);
 
   const feats = new Set<string>();
@@ -296,7 +347,9 @@ export function classifySiliconProfile(input: SiliconProbeInput = {}): MobileFir
   const isAdreno = /adreno/.test(s) || (isQualcomm && isMobile);
 
   let siliconClass: SiliconClass;
-  if (/swiftshader|llvmpipe|softpipe|microsoft basic/.test(s)) {
+  if (xbox) {
+    siliconClass = xbox === 'one' ? 'console-xbox-one' : 'console-xbox-series';
+  } else if (/swiftshader|llvmpipe|softpipe|microsoft basic/.test(s)) {
     siliconClass = 'software';
   } else if (/\b(gb10|blackwell|nvidia spark)\b/.test(s)) {
     siliconClass = 'desktop-spark-gb10';
@@ -549,6 +602,32 @@ export function classifySiliconProfile(input: SiliconProbeInput = {}): MobileFir
       cityCellMaxVerts: 24_000, cityCellSizeM: 560, maxParkedCars: 12, maxTrafficCars: 6,
       vegetationQuality: 0.28, treeQuality: 0.48, grassQuality: 0.45,
     },
+    // Edge on Xbox runs as an app, not a game: it gets a slice of the console's GPU and memory,
+    // so these sit well under what a native title gets. Dynamic resolution carries the rest.
+    'console-xbox-series': {
+      label: xbox === 'series-s' ? 'Xbox Series S · Edge' : xbox === 'series-x' ? 'Xbox Series X · Edge' : 'Xbox Series X|S · Edge',
+      perfTier: 'mid', qualityTier: 'medium',
+      maxPixelRatio: 1.0, maxRenderPixels: xbox === 'series-s' ? 1_200_000 : 2_073_600,
+      internalScaleStart: xbox === 'series-s' ? 0.72 : 0.85, internalScaleMin: 0.6, internalScaleMax: 1.0,
+      shadowMapSize: 1024, shadowCascades: 1, shadowStride: 1,
+      maxAnisotropy: 4, maxDrawCalls: 220, maxTriangles: 600_000,
+      tbdrPostMode: 'single-pass-lut', leanShaders: true, allowNormalMaps: true, allowV4Buildings: xbox !== 'series-s',
+      vramBudgetMb: 1024, targetFps: 60, sustainedGpuBudgetMs: 15.0,
+      cityCellMaxVerts: 56_000, cityCellSizeM: 420, maxParkedCars: 48, maxTrafficCars: 14,
+      vegetationQuality: 0.5, treeQuality: 0.7, grassQuality: 0.7,
+    },
+    'console-xbox-one': {
+      label: 'Xbox One · Edge',
+      perfTier: 'low', qualityTier: 'low',
+      maxPixelRatio: 1.0, maxRenderPixels: 921_600,
+      internalScaleStart: 0.7, internalScaleMin: 0.5, internalScaleMax: 0.85,
+      shadowMapSize: 512, shadowCascades: 1, shadowStride: 2,
+      maxAnisotropy: 2, maxDrawCalls: 110, maxTriangles: 220_000,
+      tbdrPostMode: 'direct', leanShaders: true, allowNormalMaps: false, allowV4Buildings: false,
+      vramBudgetMb: 512, targetFps: 30, sustainedGpuBudgetMs: 28.0,
+      cityCellMaxVerts: 24_000, cityCellSizeM: 560, maxParkedCars: 12, maxTrafficCars: 6,
+      vegetationQuality: 0.28, treeQuality: 0.48, grassQuality: 0.45,
+    },
     software: {
       label: 'Software Rasterizer',
       perfTier: 'low', qualityTier: 'low',
@@ -564,7 +643,7 @@ export function classifySiliconProfile(input: SiliconProbeInput = {}): MobileFir
   };
 
   const p = presets[siliconClass];
-  const targetFps: 60 | 30 = isTv ? 30 : p.targetFps;
+  const targetFps: 60 | 30 = tvClamp ? 30 : p.targetFps;
   const targetFrameMs = targetFps === 60 ? 16.67 : 33.33;
 
   return {
@@ -572,12 +651,13 @@ export function classifySiliconProfile(input: SiliconProbeInput = {}): MobileFir
     label: p.label,
     isMobile,
     isTv,
+    xbox,
     isAndroidApp,
     isQualcomm,
     isAdreno,
     isTbdr,
-    perfTier: isTv ? 'low' : p.perfTier,
-    qualityTier: isTv ? 'low' : p.qualityTier,
+    perfTier: tvClamp ? 'low' : p.perfTier,
+    qualityTier: tvClamp ? 'low' : p.qualityTier,
     gpu: {
       rawString: rawGpu || p.label,
       hasWebGpu,
@@ -588,21 +668,21 @@ export function classifySiliconProfile(input: SiliconProbeInput = {}): MobileFir
       hasTimestampQuery,
       hasSubgroups,
       preferredTextureFormat,
-      maxPixelRatio: isTv ? 1.0 : p.maxPixelRatio,
-      maxRenderPixels: isTv ? 921_600 : p.maxRenderPixels,
-      internalScaleStart: isTv ? 0.72 : p.internalScaleStart,
+      maxPixelRatio: tvClamp ? 1.0 : p.maxPixelRatio,
+      maxRenderPixels: tvClamp ? 921_600 : p.maxRenderPixels,
+      internalScaleStart: tvClamp ? 0.72 : p.internalScaleStart,
       internalScaleMin: p.internalScaleMin,
       internalScaleMax: p.internalScaleMax,
-      shadowMapSize: isTv ? 512 : p.shadowMapSize,
-      shadowCascades: isTv ? 1 : p.shadowCascades,
-      shadowStride: isTv ? 2 : p.shadowStride,
-      maxAnisotropy: isTv ? 2 : p.maxAnisotropy,
-      maxDrawCalls: isTv ? 110 : p.maxDrawCalls,
-      maxTriangles: isTv ? 220_000 : p.maxTriangles,
-      tbdrPostMode: isTv ? 'direct' : p.tbdrPostMode,
-      leanShaders: isTv ? true : p.leanShaders,
-      allowNormalMaps: isTv ? false : p.allowNormalMaps,
-      allowV4Buildings: isTv ? false : p.allowV4Buildings,
+      shadowMapSize: tvClamp ? 512 : p.shadowMapSize,
+      shadowCascades: tvClamp ? 1 : p.shadowCascades,
+      shadowStride: tvClamp ? 2 : p.shadowStride,
+      maxAnisotropy: tvClamp ? 2 : p.maxAnisotropy,
+      maxDrawCalls: tvClamp ? 110 : p.maxDrawCalls,
+      maxTriangles: tvClamp ? 220_000 : p.maxTriangles,
+      tbdrPostMode: tvClamp ? 'direct' : p.tbdrPostMode,
+      leanShaders: tvClamp ? true : p.leanShaders,
+      allowNormalMaps: tvClamp ? false : p.allowNormalMaps,
+      allowV4Buildings: tvClamp ? false : p.allowV4Buildings,
     },
     cpu: {
       logicalCores,
@@ -631,7 +711,7 @@ export function classifySiliconProfile(input: SiliconProbeInput = {}): MobileFir
     thermal: {
       targetFps,
       targetFrameMs,
-      sustainedGpuBudgetMs: isTv ? 28.0 : p.sustainedGpuBudgetMs,
+      sustainedGpuBudgetMs: tvClamp ? 28.0 : p.sustainedGpuBudgetMs,
       initialStatus: thermalStatus,
       initialHeadroom: thermalHeadroom,
     },
@@ -1049,6 +1129,10 @@ export function installMobileViewportStandard(opts?: {
   const client = detectMobileBrowserClient();
   document.documentElement.dataset.plajahMobile = client.isMobile ? '1' : '0';
   document.documentElement.dataset.plajahAndroidApp = client.isAndroidApp ? '1' : '0';
+  if (client.xbox) {
+    installXboxBrowserStandard(client.xbox);
+    document.documentElement.dataset.plajahXbox = client.xbox;
+  }
 
   // 3. Wire Android native thermal & memory-pressure events into the shared governor
   const onThermal = (ev: Event): void => {

@@ -11,7 +11,7 @@ import { initKTX2 } from './core/ktx2';
 import { setTextureTier, setReflectEnabled } from './core/materials';
 import { findPackage, makeResolver, installResolver } from '../../../services/gamePackages/assetResolver';
 import { pickTier } from '../../../services/gamePackages/tiers';
-import { installMobileViewportStandard, readInjectedAndroidHardware } from '../../../playkit/platform/mobileStandard';
+import { detectXboxBrowser, installMobileViewportStandard, readInjectedAndroidHardware } from '../../../playkit/platform/mobileStandard';
 import { CollisionWorld } from './core/collision';
 import { PlayerController } from './core/player';
 import { loadJack, prefetchHero, type Character, type CombatMove } from './core/character';
@@ -69,7 +69,9 @@ const integrated = !adapterInfo || /intel|qualcomm|apple|arm/i.test(adapterInfo.
 const inDesktopApp = (() => { const has = (w: Window | null) => { try { return !!(w as unknown as { chrome?: { webview?: unknown } })?.chrome?.webview; } catch { return false; } }; return has(window) || has(window.top); })();
 const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches);
 // Television (Android TV, Fire TV, Tizen, Chromecast): ?tv=1 from the Plajah TV app, or the platform's own user-agent tokens.
-const isTv = params.get('tv') === '1' || /Android TV|AFTM|AFTB|AFTS|AFTT|BRAVIA|SmartTV|Smart-TV|Tizen|CrKey|GoogleTV|HbbTV/i.test(navigator.userAgent);
+// Edge on Xbox Series X|S / One is a couch device too (10-foot UI), with console budgets in pickTier.
+const xbox = detectXboxBrowser();
+const isTv = Boolean(xbox) || params.get('tv') === '1' || /Android TV|AFTM|AFTB|AFTS|AFTT|BRAVIA|SmartTV|Smart-TV|Tizen|CrKey|GoogleTV|HbbTV/i.test(navigator.userAgent);
 document.documentElement.classList.toggle('tv', isTv);
 const tierChoice = pickTier({
   packageTier: resolver?.tier,
@@ -81,6 +83,7 @@ const tierChoice = pickTier({
   hasWebGpu: typeof navigator !== 'undefined' && 'gpu' in navigator,
   deviceMemoryGb: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
   q: params.get('q'),
+  xbox,
 });
 installMobileViewportStandard({ gameId: 'era-clash', lockLandscapeInApp: true });
 const quality = tierChoice.quality;

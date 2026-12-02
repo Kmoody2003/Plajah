@@ -24,6 +24,7 @@ import type { EffectComposer } from 'three/addons/postprocessing/EffectComposer.
 import {
   classifySiliconProfile,
   detectMobileBrowserClient,
+  detectXboxBrowser,
   probeMobileRuntimeAsync,
   readInjectedAndroidHardware,
   type MobileFirstProfile,
@@ -171,6 +172,9 @@ export function detectInitialTier(renderer: THREE.WebGLRenderer | any, tvMode: b
     if (q === 'low' || q === 'mid' || q === 'high') return q;
   } catch { /* ignore storage restrictions */ }
   if (tvMode) return 'low';
+  // Edge on Xbox: the console profile (Series X|S → mid, One → low), whatever the GPU string says
+  const xbox = detectXboxBrowser();
+  if (xbox) return classifySiliconProfile({ xbox, hasWebGpu: Boolean(renderer?.isWebGPURenderer) }).perfTier;
   const client = detectMobileBrowserClient();
   const androidHw = readInjectedAndroidHardware();
   if (renderer?.isWebGPURenderer) {
