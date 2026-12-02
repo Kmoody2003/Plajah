@@ -33,6 +33,7 @@ export class AvatarDresser {
   soft: SoftBody | null = null;
   private baseMorphs = 0;
   private likenessIndex = 0;
+  private eyes: Array<{ mesh: THREE.Mesh; idx: number }> = [];
 
   /** Wear a fitted face (lookFitter Likeness: body vertex ids + deltas in 0.25 mm units), or none. Call before apply(). */
   setLikeness(l: { v: number[]; d: string } | null | undefined): void {
@@ -47,6 +48,25 @@ export class AvatarDresser {
     attr.needsUpdate = true;
     this.body.morphTargetInfluences![this.likenessIndex] = l ? 1 : 0;
     this.body.geometry.dispose();                     // morph textures are rebuilt from the new values
+    // eyeballs: the mean move of the socket around each (body vertices within 1.6 cm of the eyeball's centre)
+    const bp = this.body.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (const e of this.eyes) {
+      const ea = e.mesh.geometry.morphAttributes.position![e.idx] as THREE.BufferAttribute;
+      (ea.array as Float32Array).fill(0);
+      if (l) {
+        const ep = e.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const c = new THREE.Vector3(); for (let k = 0; k < ep.count; k++) c.add(new THREE.Vector3().fromBufferAttribute(ep, k)); c.divideScalar(ep.count);
+        const m = new THREE.Vector3(); let cnt = 0;
+        for (let vi = 0; vi < bp.count; vi++) {
+          if (Math.hypot(bp.getX(vi) - c.x, bp.getY(vi) - c.y, bp.getZ(vi) - c.z) > 0.016) continue;
+          m.x += attr.array[vi * 3]; m.y += attr.array[vi * 3 + 1]; m.z += attr.array[vi * 3 + 2]; cnt++;
+        }
+        if (cnt) { m.divideScalar(cnt); for (let k = 0; k < ep.count; k++) ea.setXYZ(k, m.x, m.y, m.z); }
+      }
+      ea.needsUpdate = true;
+      e.mesh.morphTargetInfluences![e.idx] = l ? 1 : 0;
+      e.mesh.geometry.dispose();
+    }
   }
   /** skirts as simulated cloth */
   cloth: ClothSim | null = null;
@@ -71,6 +91,19 @@ export class AvatarDresser {
     g.morphTargetsRelative = true;
     this.body.morphTargetDictionary = { ...(this.body.morphTargetDictionary ?? {}), likeness: this.likenessIndex };
     this.body.morphTargetInfluences = [...(this.body.morphTargetInfluences ?? []), 0];
+    // the eyeballs get a likeness slot too: they follow their socket
+    scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || m === this.body || !/^Eye/.test(m.name + (m.parent?.name ?? ''))) return;
+      const eg = m.geometry = m.geometry.clone(), en = eg.getAttribute('position').count;
+      eg.morphAttributes.position ??= [];
+      const idx = eg.morphAttributes.position.length;
+      eg.morphAttributes.position.push(new THREE.BufferAttribute(new Float32Array(en * 3), 3));
+      eg.morphTargetsRelative = true;
+      m.morphTargetDictionary = { ...(m.morphTargetDictionary ?? {}), likeness: idx };
+      m.morphTargetInfluences = [...(m.morphTargetInfluences ?? []), 0];
+      this.eyes.push({ mesh: m, idx });
+    });
     this.baseMorphs = this.body.geometry.morphAttributes.position?.length ?? 0;
   }
 

@@ -404,15 +404,17 @@ def iris_colours(obj, forward: Vector, iris_rgb):
     centre = sum((v.co for v in me.vertices), Vector()) / len(me.vertices)
     for v in me.vertices:
         a = math.degrees((v.co - centre).angle(forward, 0))
-        if a < 9:
+        # a human iris spans about 11.7 of the eyeball's 24 mm: ~29 degrees from the axis
+        if a < 11:
             c = (0.02, 0.02, 0.02, 1)
-        elif a < 24:
-            k = 0.7 + 0.5 * (a - 9) / 15
+        elif a < 29:
+            k = 0.7 + 0.5 * (a - 11) / 18
             c = (iris_rgb[0] * k, iris_rgb[1] * k, iris_rgb[2] * k, 1)
-        elif a < 27:
+        elif a < 32:
             c = (0.12, 0.09, 0.08, 1)  # limbal ring
         else:
-            c = (0.93, 0.91, 0.88, 1)
+            k = min(1.0, (a - 32) / 40)
+            c = (0.80 - 0.08 * k, 0.76 - 0.1 * k, 0.72 - 0.1 * k, 1)  # warm sclera, darker toward the corners
         col.data[v.index].color = c
     me.color_attributes.active_color = col
 

@@ -283,7 +283,7 @@ export const GARMENT_BY_ID = new Map(GARMENTS.map((x) => [x.id, x]));
 export const ACCESSORY_BY_ID = new Map(ACCESSORIES.map((x) => [x.id, x]));
 // fitted to their reference sheets (scripts/avatar/fitLooks.ts): body, face and body sculpt, skin tone, hair colour
 for (const l of LOOKS) {
-  const f = (lookFits as Record<string, { body?: Record<string, number>; sculpt?: Record<string, number>; skin?: string; iris?: string; hairColor?: string; likeness?: { v: number[]; d: string; lm?: number[] }; faceTint?: { v: number[]; c: string } }>)[l.id];
+  const f = (lookFits as unknown as Record<string, { body?: Record<string, number>; sculpt?: Record<string, number>; skin?: string; iris?: string; hairColor?: string; likeness?: { v: number[]; d: string; lm?: number[] } | null; faceTint?: { v: number[]; c: string } }>)[l.id];
   if (!f) continue;
   if (f.body) l.body = { ...l.body, ...f.body };
   if (f.sculpt) l.sculpt = f.sculpt;

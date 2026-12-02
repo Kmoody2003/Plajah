@@ -14,15 +14,7 @@ const PORT = Number(process.env.AVATAR_LAB_PORT ?? 4399);
 const FIT_DIR = 'D:/Plajah Runtime/avatar/bases/fit';
 const OUT = 'playkit/avatar/wardrobe/lookFits.json';
 
-/** look → reference sheet (by the sheet's hash suffix) */
-export const LOOK_REFS: Record<string, string> = {
-  'runner-f': 'd1e78802', 'athletic-casual': '6308f246', 'athletic-woman': '2a20397e', 'asset-sheet': 'cf2ebe50',
-  'character-sheet': 'd65b2688', 'character-woman': '7e3b758b', doctor: 'c016487d', minimal: 'c6e4d06f',
-  craftsman: '9b3dca05', 'elder-gent': 'ba7c77b7', architect: 'f369020e', artist: '1ef0f4c7', 'field-jacket': '45a94060',
-  executive: '8edec53c', 'character-f1': '70bed6e4', 'character-f2': '7fb1c6ec', 'game-avatar': 'fe04ed91',
-  biker: '03a9e11a', 'character-m1': '8e3a9835', worker: '9ada3bbd', 'smart-casual': '407b14f3', weekend: '42832bc3',
-  'city-woman': '09ba7897', 'young-male': 'f1b1f00e',
-};
+import { LOOK_REFS } from './lookRefs';
 
 const only = process.argv.slice(2);
 const server = await createServer({ configFile: 'avatar-lab.vite.config.mjs', logLevel: 'warn', server: { port: PORT, strictPort: true } });
@@ -43,12 +35,16 @@ try {
     if (!file) { console.log(`skip ${look}: no sheet ${hash}`); continue; }
     const t0 = Date.now();
     const r: any = await page.evaluate(([l, f]) => (window as any).lookFitter.fitLook(l, f), [look, file] as const);
-    console.log(`${look}: face ${JSON.stringify(r.faceLoss)}→${r.faceLossAfterLikeness} (${r.likenessVerts} verts) body ${JSON.stringify(r.bodyLoss)} skin ${r.skin} hair ${r.hairColor} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+    console.log(`${look}: face ${JSON.stringify(r.faceLoss)}→${r.faceLossAfterLikeness} (${r.likenessVerts} verts, ${r.likenessFrom}) body ${JSON.stringify(r.bodyLoss)} skin ${r.skin} hair ${r.hairColor} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+    console.log('  head', JSON.stringify(await page.evaluate(`window.__headFit ?? null`)));
     const j = JSON.parse(readFileSync(`${FIT_DIR}/${look}.json`, 'utf8'));
     delete j.report;
     delete j.skin; delete j.hairColor;              // the photo's highlights read too light: the looks keep their hand-set colours
     fits[look] = j;
-    writeFileSync(OUT, JSON.stringify(fits, null, 1) + '\n');
+    for (let tries = 0; ; tries++) {                // Windows sometimes holds the file a moment (an editor or watcher)
+      try { writeFileSync(OUT, `${JSON.stringify(fits, null, 1)}\n`); break; }
+      catch (e) { if (tries > 40) throw e; await new Promise((r) => setTimeout(r, 500)); }
+    }
   }
 } finally {
   await browser.close();

@@ -328,7 +328,8 @@ export function buildBeard(map: BodyMap, style: FacialHairStyle, color: string):
       case 'chinstrap': return front * sm(H.chinY - 0.05, H.chinY - 0.04, y) * Math.max(sm(H.chinY + 0.016, H.chinY + 0.006, y), sm(0.045, 0.055, X)) * top;
       case 'boxed': case 'stubble': {
         const gap = Math.max(sm(0.007, 0.016, X), sm(H.mouthY + 0.024, H.mouthY + 0.014, y));   // the gap under the nose
-        return front * top * mouth * gap * sm(H.chinY - 0.05, H.chinY - 0.036, y);
+        // short beards stop just under the jaw line (not down the neck)
+        return front * top * mouth * gap * sm(H.chinY - 0.026, H.chinY - 0.014, y);
       }
       case 'full': return front * top * mouth * sm(H.chinY - 0.075, H.chinY - 0.055, y);
     }
@@ -368,7 +369,7 @@ export function buildBrows(map: BodyMap, style: { thick: number; width: number }
     const p0 = patch(map, (i) => Wb[i] > 0.05);
     const p = { ...p0, w: Float32Array.from(p0.verts, (v) => Wb[v]) };
     // brow hairs lie outward along the brow, toward the temple
-    if (p.verts.length) grp.add(furShells(map, p.verts, p.tris, () => style.thick * 0.4, color, { comb: new THREE.Vector3(Math.sign(eye.x || 1), 0.25, 0).normalize(), combAmount: 1.4, coverage: 0.8, density: 8, layers: 6, solidBase: false, alpha: p.w }, 'brow'));
+    if (p.verts.length) grp.add(furShells(map, p.verts, p.tris, () => style.thick * 0.4, color, { comb: new THREE.Vector3(Math.sign(eye.x || 1), 0.12, 0.2).normalize(), combAmount: 2.2, coverage: 0.6, density: 16, layers: 5, solidBase: false, alpha: p.w }, 'brow'));
   }
   return grp;
 }
