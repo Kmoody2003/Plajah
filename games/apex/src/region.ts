@@ -131,6 +131,7 @@ import { loadVehicleModel, type VehicleModel } from './vehicleModels';
 import { Wild, type WildData } from './wild';
 import { Walker } from './wild/onFoot';
 import { updatePlayerDriver } from './avatar/playerAvatar';
+import { speedFeel } from './speedFeel';
 import { Air } from './air';
 import { FlightHud } from './air/flightHud';
 import type { AirfieldSpec } from './air/airfield';
@@ -8032,11 +8033,14 @@ function stepDrive(dt: number): void {
   }
   if (view < 2) {
     const ca = s.yaw + camYawOff;
-    const cdist = s.camDist * camZoom;                           // fixed distance behind the car
-    const want = new THREE.Vector3(s.pos.x - Math.sin(ca) * cdist * Math.cos(camPitchOff), s.car.position.y + s.camH * camZoom + Math.sin(camPitchOff) * cdist, s.pos.z - Math.cos(ca) * cdist * Math.cos(camPitchOff));
+    // the sense of speed (speedFeel.ts): at speed the chase camera tucks in and drops toward the road, the view widens, and past ~100 mph the
+    // road and the wind start to shake it
+    const sf = speedFeel(ps.speedMps);
+    const cdist = s.camDist * camZoom * sf.camDist;              // distance behind the car
+    const want = new THREE.Vector3(s.pos.x - Math.sin(ca) * cdist * Math.cos(camPitchOff), s.car.position.y + s.camH * camZoom * sf.camH + Math.sin(camPitchOff) * cdist, s.pos.z - Math.cos(ca) * cdist * Math.cos(camPitchOff));
     s.camPos.x = want.x; s.camPos.z = want.z;
     s.camPos.y += (want.y - s.camPos.y) * Math.min(1, dt * 10);
-    const fovWant = 54 + 16 * Math.min(1, Math.abs(ps.speedMps) / 70);
+    const fovWant = sf.fov;
     if (Math.abs(camera.fov - fovWant) > 0.05) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
     const ch = groundH(s.camPos.x, s.camPos.z) + 0.9;
     if (s.camPos.y < ch) s.camPos.y = ch;
@@ -8054,7 +8058,8 @@ function stepDrive(dt: number): void {
     const flip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);          // the car faces +z, a camera looks down -z
     const free = new THREE.Quaternion().setFromEuler(new THREE.Euler(-camPitchOff * 0.8 - 0.04, camYawOff, 0, 'YXZ'));
     camera.quaternion.copy(s.car.quaternion).multiply(flip).multiply(free);
-    const fovWant = FOV[view - 2] + 6 * Math.min(1, Math.abs(ps.speedMps) / 70);
+    const sfIn = speedFeel(ps.speedMps);
+    const fovWant = FOV[view - 2] + 12 * sfIn.fx + 6 * sfIn.danger;
     if (Math.abs(camera.fov - fovWant) > 0.05) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
   }
   // on foot and in the air the camera keeps its own position: s.camPos is pulled back behind the parked vehicle by the chase camera above every frame,
@@ -8438,6 +8443,11 @@ async function boot(): Promise<void> {
       }
       if (pcs.length > 1) for (let q = 0; q < pcs.length; q++) {                     // grade the joining curves like the approaches (5 %, cut and embankment)
         if (q > 0) gradeFromFoot(heights, meta.width, meta.height, meta.mpp, pcs[q], r.half ?? 10);
+    if (sf.shake > 0 && !inVictory) {                                                   // buffeting: two incommensurate wobbles and a little noise
+      const t = performance.now() / 1000;
+      camera.position.x += sf.shake * (Math.sin(t * 37.1) * 0.6 + (Math.random() - 0.5) * 0.8);
+      camera.position.y += sf.shake * (Math.sin(t * 29.3 + 1.7) * 0.7 + (Math.random() - 0.5) * 0.6);
+    }
         if (q < pcs.length - 1) gradeFromFoot(heights, meta.width, meta.height, meta.mpp, [...pcs[q]].reverse(), r.half ?? 10);
       } countryNet.roads.splice(fw, 1, ...pcs.map((xz) => ({ ...r, xz }))); }
   }
@@ -9512,7 +9522,7 @@ function frame(now: number): void {
     u.uAspect.value = Math.max(0.25, innerWidth / Math.max(1, innerHeight));
     const kmh = driving && !replay.active && Number.isFinite(driving.ps.speedMps) ? Math.abs(driving.ps.speedMps) : 0;
     const prevSpeed = Number.isFinite(u.uSpeed.value) ? u.uSpeed.value : 0;
-    u.uSpeed.value = prevSpeed + (Math.min(1, Math.max(0, (kmh - 18) / 62)) - prevSpeed) * Math.min(1, dt * 4);
+    u.uSpeed.value = prevSpeed + (speedFeel(kmh).fx - prevSpeed) * Math.min(1, dt * 4);   // (kmh holds m/s: speedFeel takes m/s)
     // where the sun is on screen, and how much of it is there to shine through (a low sun in a clear sky; none under overcast or at night)
     const sv = tmpSun.copy(camera.position).addScaledVector(sunDir, 20000).project(camera);
     const svFinite = Number.isFinite(sv.x) && Number.isFinite(sv.y) && Number.isFinite(sv.z);
@@ -9598,7 +9608,7 @@ function frame(now: number): void {
   }
   if (USE_WEBGPU && apexPostStage) {
     const kmh = driving && !replay.active && Number.isFinite(driving.ps.speedMps) ? Math.abs(driving.ps.speedMps) : 0;
-    const speed01 = Math.min(1, Math.max(0, (kmh - 18) / 62));
+    const speed01 = speedFeel(kmh).fx;                                                    // (kmh holds m/s: speedFeel takes m/s)
     const w = wx.cur;
     const fm = apexLighting.controller.fogMod;
     const fogC = scene.fog instanceof THREE.Fog ? scene.fog.color.clone() : skyFog.clone();

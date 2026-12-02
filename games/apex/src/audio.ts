@@ -1,4 +1,5 @@
 import type { PersonaSheet } from '../../../services/onair/types';
+import { speedFeel } from './speedFeel';
 import { HOSTS } from '../../../services/onair/hosts';
 import type { CarSpec } from './manufacturers';
 import type { CarState } from './physics';
@@ -33,6 +34,8 @@ export class GameAudio {
   private screechGain: GainNode | null = null;
   private gravelGain: GainNode | null = null;
   private brakeGain: GainNode | null = null;
+  private windGain: GainNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
   private musicGain: GainNode | null = null;
   // Player & AI Police Siren + Air Horn synthesizer
   private sirenOscA: OscillatorNode | null = null;
@@ -248,6 +251,24 @@ export class GameAudio {
     brakeGain.connect(sfxBus);
     brakeSrc.start();
     this.brakeGain = brakeGain;
+
+    // Wind and road roar: it grows with the square of speed (speedFeel.ts) and brightens as it does, so a highway sounds fast and 150 mph
+    // sounds violent
+    const windSrc = ctx.createBufferSource();
+    windSrc.buffer = noiseBuf;
+    windSrc.loop = true;
+    windSrc.playbackRate.value = 0.83;                                                   // not in step with the other noise layers
+    const windFilter = ctx.createBiquadFilter();
+    windFilter.type = 'lowpass';
+    windFilter.frequency.value = 400;
+    windFilter.Q.value = 0.7;
+    const windGain = ctx.createGain();
+    windGain.gain.value = 0;
+    windSrc.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(sfxBus);
+    windSrc.start();
+    this.windGain = windGain; this.windFilter = windFilter;
 
     // Music bus
     const musicGain = ctx.createGain();
@@ -539,6 +560,13 @@ export class GameAudio {
       this.gravelGain.gain.setTargetAtTime(this.gravelSampleGain ? offroadFactor * 0.025 : offroadFactor * 0.11, now, 0.05);
     }
     this.gravelSampleGain?.gain.setTargetAtTime(offroadFactor * 0.34, now, 0.05);
+
+    // Wind and road roar
+    if (this.windGain && this.windFilter) {
+      const sf = speedFeel(state.speedMps);
+      this.windGain.gain.setTargetAtTime(sf.wind * 0.085 + sf.danger * 0.03, now, 0.12);
+      this.windFilter.frequency.setTargetAtTime(380 + 2200 * sf.wind + 1400 * sf.danger, now, 0.12);
+    }
 
     // Brake rotor thermal pad hiss
     const maxHeat = Math.max(state.brakeTemp[0], state.brakeTemp[1], state.brakeTemp[2], state.brakeTemp[3]);

@@ -23,6 +23,13 @@ export interface HudTelemetry {
 type Route = { x: number; z: number }[];
 const TAU = Math.PI * 2;
 const clamp = (n: number): number => Math.max(0, Math.min(1, n));
+/** the speedometer's units: mph unless the player chose metric (localStorage apex.units = 'metric'); read at most every 2 s */
+let unitsCache: { at: number; metric: boolean } | null = null;
+function speedUnitsMetric(): boolean {
+  const now = Date.now();
+  if (!unitsCache || now - unitsCache.at > 2000) { let m = false; try { m = localStorage.getItem('apex.units') === 'metric'; } catch { /* storage blocked */ } unitsCache = { at: now, metric: m }; }
+  return unitsCache.metric;
+}
 
 const LANDMARK_COLOR: Record<NonNullable<MapLandmark['kind']>, string> = {
   city: '#ffd166',
@@ -277,17 +284,19 @@ export class RacingHud {
     arc(radius + 11, start, start + sweep, 'rgba(194,210,222,.18)', 6);
     arc(radius + 11, start, start + sweep * clamp(data.rpm / data.redline), data.rpm > data.redline * 0.9 ? '#ff654f' : '#6edce7', 6);
     arc(radius + 11, start + sweep * 0.9, start + sweep, '#f35b49', 2);
-    for (let speed = 0; speed <= 320; speed += 10) {
-      const angle = start + sweep * speed / 320, major = speed % 40 === 0;
+    // mph by default (the satnav speaks miles; localStorage apex.units = 'metric' for km/h): a 200 mph dial, or the 320 km/h one
+    const metric = speedUnitsMetric(), top = metric ? 320 : 200, majorEvery = metric ? 40 : 20;
+    for (let speed = 0; speed <= top; speed += 10) {
+      const angle = start + sweep * speed / top, major = speed % majorEvery === 0;
       c.strokeStyle = major ? '#d4dfe6' : '#6c7b88'; c.lineWidth = major ? 1.7 : 1;
       c.beginPath(); c.moveTo(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius); c.lineTo(x + Math.cos(angle) * (radius - (major ? 10 : 5)), y + Math.sin(angle) * (radius - (major ? 10 : 5))); c.stroke();
       if (major) { c.fillStyle = '#c0cdd6'; c.font = '10px JetBrains Mono,monospace'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(speed), x + Math.cos(angle) * 72, y + Math.sin(angle) * 72); }
     }
-    const speed = Math.abs(data.speed) * 3.6, angle = start + sweep * clamp(speed / 320);
+    const speed = Math.abs(data.speed) * (metric ? 3.6 : 2.23694), angle = start + sweep * clamp(speed / top);
     c.strokeStyle = '#ff8650'; c.lineWidth = 2.4; c.beginPath(); c.moveTo(x - Math.cos(angle) * 13, y - Math.sin(angle) * 13); c.lineTo(x + Math.cos(angle) * 84, y + Math.sin(angle) * 84); c.stroke();
     c.fillStyle = '#f4f7fa'; c.beginPath(); c.arc(x, y, 4, 0, TAU); c.fill();
     c.fillStyle = '#fff'; c.font = '700 42px Outfit,sans-serif'; c.textAlign = 'center'; c.fillText(String(Math.round(speed)).padStart(3, '0'), x, y + 31);
-    c.fillStyle = '#a4b5c2'; c.font = '10px Inter,sans-serif'; c.fillText('KM/H', x, y + 57);
+    c.fillStyle = '#a4b5c2'; c.font = '10px Inter,sans-serif'; c.fillText(metric ? 'KM/H' : 'MPH', x, y + 57);
     c.font = '10px JetBrains Mono,monospace'; c.fillText(`${Math.round(data.rpm)} RPM`, x, 244);
     for (let i = 0; i < 10; i++) { c.fillStyle = data.rpm / data.redline > 0.45 + i * 0.052 ? (i > 7 ? '#ff6652' : i > 4 ? '#f9cb67' : '#70e3bb') : '#25333c'; c.fillRect(141 + i * 13, 10, 9, 4); }
     c.fillStyle = 'rgba(8,15,23,.9)'; c.fillRect(14, 105, 64, 76);
