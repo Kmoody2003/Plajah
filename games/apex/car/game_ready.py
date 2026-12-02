@@ -1,6 +1,6 @@
 """Make a generated, textured car shell game-ready (car pipeline, after the bake-off and its review).
 
-  python -I game_ready.py <car folder> <winner.glb> <out dir> [--dims 4.78,1.98,1.37] [--lods 150000,40000,12000]
+  python -I game_ready.py <car folder> <winner.glb> <out dir> [--dims 4.78,1.98,1.37] [--lods 150000,40000,12000] [--wheel-scale 1 --wheel-margin m --wheel-inner x]
 
 1. Orient and size: nose +Z, y up, wheels on y = 0, centred, scaled to the design's length/width/height
    (finish_shell.py's nose finder; no mirroring: the textures carry lettering).
@@ -82,31 +82,32 @@ def glb_parts(path):
                             'mr': img(pbr.get('metallicRoughnessTexture'))}
 
 
-def find_wheels(v, dims):
+def find_wheels(v, dims, ws=1.0):
     """the baked wheels, by fitting the tyre circle in side projection: a tyre is a disc of radius r centred at height r.
     Only the visible side surface counts (the outermost point per 1 cm z/y cell), beyond 0.80 m from the centreline where
     the sidewalls stand proud of the body. Both sides are fitted and averaged; their disagreement is reported.
     (The first version took the median of the lowest points: splitter and diffuser touch the ground too and dragged the
-    rear axle 9 cm forward.)"""
+    rear axle 9 cm forward.)
+    ws scales the car-sized windows (tyre radius 0.30-0.45 m, heights, sidewall depth) for bigger wheels: a monster truck's 66" tyres are ~2.3."""
     L, W, _ = dims
     out, per_side = {}, {}
     for side in (1, -1):
-        b = v[(v[:, 1] < 0.85) & (v[:, 0] * side > 0)]
+        b = v[(v[:, 1] < 0.85 * ws) & (v[:, 0] * side > 0)]
         cell = np.floor(b[:, [2, 1]] / 0.01).astype(np.int64)
         key = cell[:, 0] * 1000 + cell[:, 1]
         order = np.lexsort((-(b[:, 0] * side), key))
         k = key[order]
         surf = b[order][np.r_[True, k[1:] != k[:-1]]]
-        outer = surf[surf[:, 0] * side > W / 2 - 0.19]
-        for end, (zlo, zhi) in (('front', (0.5, L / 2 - 0.2)), ('rear', (-L / 2 + 0.2, -0.5))):
+        outer = surf[surf[:, 0] * side > W / 2 - 0.19 * ws]
+        for end, (zlo, zhi) in (('front', (0.5 * ws, L / 2 - 0.2)), ('rear', (-L / 2 + 0.2, -0.5 * ws))):
             best = (-1e9, 0.0, 0.0, 0.0)
             for zc in np.arange(zlo, zhi, 0.01):
-                near = outer[np.abs(outer[:, 2] - zc) < 0.5]
-                for r in np.arange(0.30, 0.45, 0.005):
+                near = outer[np.abs(outer[:, 2] - zc) < 0.5 * ws]
+                for r in np.arange(0.30 * ws, 0.45 * ws, 0.005 * ws):
                     d = np.hypot(near[:, 2] - zc, near[:, 1] - r)
                     sc = ((d > r * 0.9) & (d < r)).sum() + 0.3 * (d < r).sum() - 0.8 * ((d > r) & (d < r * 1.12) & (near[:, 1] > 0.05)).sum()
                     if sc > best[0]:
-                        best = (sc, zc, r, float(np.median(np.abs(near[d < r][:, 0]))) if (d < r).any() else W / 2 - 0.12)
+                        best = (sc, zc, r, float(np.median(np.abs(near[d < r][:, 0]))) if (d < r).any() else W / 2 - 0.12 * ws)
             per_side[(end, side)] = best[1:]
     for end in ('front', 'rear'):
         a, b2 = per_side[(end, 1)], per_side[(end, -1)]
@@ -115,13 +116,13 @@ def find_wheels(v, dims):
         # At the axle the side surface is deepest at the rim's dish, which sits at axle height, and a tyre on the ground has r = axle height.
         hubs = []
         for side in (1, -1):
-            col = v[(np.abs(v[:, 2] - zc) < 0.02) & (v[:, 0] * side > 0.6) & (v[:, 1] > 0.2) & (v[:, 1] < 0.5)]
+            col = v[(np.abs(v[:, 2] - zc) < 0.02) & (v[:, 0] * side > 0.6 * ws) & (v[:, 1] > 0.2 * ws) & (v[:, 1] < 0.5 * ws)]
             hb = np.floor(col[:, 1] / 0.01).astype(int)
             prof = {h: (col[hb == h, 0] * side).max() for h in np.unique(hb)}
             hs = np.array(sorted(prof))
             xs = np.convolve([prof[h] for h in hs], np.ones(5) / 5, mode='same')
             hubs.append(hs[2:-2][np.argmin(xs[2:-2])] / 100 + 0.005)
-        out[end] = {'z': round(zc, 3), 'r': round(float(np.clip(np.mean(hubs), 0.30, 0.40)), 3), 'x': round((a[2] + b2[2]) / 2, 3),
+        out[end] = {'z': round(zc, 3), 'r': round(float(np.clip(np.mean(hubs), 0.30 * ws, 0.40 * ws)), 3), 'x': round((a[2] + b2[2]) / 2, 3),
                     'sideDisagreeM': round(abs(a[0] - b2[0]), 3)}
     return out
 
@@ -335,13 +336,16 @@ def main():
     report['profileErr'] = round(err, 3)
 
     # 2. wheels: measure, then cut the baked ones out
-    wh = find_wheels(pos, dims)
+    ws = float(sys.argv[sys.argv.index('--wheel-scale') + 1]) if '--wheel-scale' in sys.argv else 1.0
+    wh = find_wheels(pos, dims, ws)
     report['wheels'] = wh
     cen = pos[faces].mean(1)
     cut = np.zeros(len(faces), bool)
     for w in wh.values():
         d = np.hypot(cen[:, 2] - w['z'], cen[:, 1] - w['r'])
-        cut |= (d < w['r'] + 0.025) & (np.abs(cen[:, 0]) > dims[1] / 2 - 0.30)
+        margin = float(sys.argv[sys.argv.index('--wheel-margin') + 1]) if '--wheel-margin' in sys.argv else 0.025 * ws   # beyond the fitted radius
+        inner = float(sys.argv[sys.argv.index('--wheel-inner') + 1]) if '--wheel-inner' in sys.argv else dims[1] / 2 - 0.30 * ws   # |x| the cut reaches in to
+        cut |= (d < w['r'] + margin) & (np.abs(cen[:, 0]) > inner)
     faces = faces[~cut]
     report['wheelFacesCut'] = int(cut.sum())
 

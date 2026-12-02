@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CarSpec } from './manufacturers';
 import { stockSpec, type CarDef } from './garage/catalog';
 import { designDyn } from './vehicleDynamics';
+import { loadVehicleModel } from './vehicleModels';
 
 // The world's other vehicle types, beside the garage cars: a motorbike (a rally / motocross 690 single) and a monster truck. Each has a physics spec built
 // on the catalog's archetypes and then given its own numbers, and a procedural body: the bike leans into its turns with its rider, the truck's huge tyres
@@ -162,6 +163,14 @@ export function makeMonsterRig(paint = 0x2a8f3a, accent = 0xf2c200): WorldRig {
     const a = new THREE.Vector3(sx * 0.6, body.position.y + 0.1, sz * (wb / 2 - 0.25));
     const m = mesh(new THREE.CylinderGeometry(0.07, 0.07, 1, 10), std(i % 2 ? 0xd7262e : 0xd7262e, 0.4, 0.6), 0, 0, 0, root);
     shocks.push({ a, mesh: m, hub: h });
+  });
+  // the body built from Kenne's heavy monster truck sheet (games/apex/vehicles, the car pipeline's high-quality path): it replaces the code body,
+  // frame and shocks (the model has its own chassis and springs); the wheels stay ours, moved onto the axles measured on the model
+  void loadVehicleModel('monster').then((m) => {
+    if (!m) return;
+    body.visible = false; for (const s of shocks) s.mesh.visible = false;
+    root.add(m.lod());
+    if (m.wheels) hubs.forEach((h) => { const w = h.position.z > 0 ? m.wheels!.front : m.wheels!.rear; h.position.x = Math.sign(h.position.x) * w.x; h.position.z = w.z; });
   });
   let spin = 0;
   const up = new THREE.Vector3(0, 1, 0), tmp = new THREE.Vector3();

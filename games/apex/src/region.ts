@@ -127,6 +127,7 @@ import type { Habitat as HuntHabitat } from './hunting/hunt';
 import type { Habitat } from './fishing/species';
 import { TruckPull } from './venues/truckPull';
 import { makeWorldRig, worldVehicleSpec, VEHICLE_LABEL, type VehicleKind } from './worldVehicles';
+import { loadVehicleModel, type VehicleModel } from './vehicleModels';
 import { Wild, type WildData } from './wild';
 import { Walker } from './wild/onFoot';
 import { Air } from './air';
@@ -5206,7 +5207,7 @@ function buildFurniture(): void {
     surfGrid = null;
     airReady();
   }
-  (window as unknown as { apexWorld?: unknown }).apexWorld = { venues, wild, air, walker, satnav: () => satnavUi, openSatnav, startDrive, sim: () => simLayer };   // review hooks (scripts/apex-venue-shots.mjs)
+  (window as unknown as { apexWorld?: unknown }).apexWorld = { venues, wild, air, walker, satnav: () => satnavUi, openSatnav, startDrive, sim: () => simLayer, startVenueEvent };   // review hooks (scripts/apex-venue-shots.mjs)
 
   // countryside set pieces for the reference shots: creek, covered bridge, paved and dirt lanes, barn
   {
@@ -6374,6 +6375,26 @@ function cycleVehicle(): void {
   const ps = driving.ps; driving.ps = createCarState(ps.pos.x, ps.pos.y + 0.3, ps.pos.z, ps.yaw);
   showBanner(VEHICLE_LABEL[driveVehicle].toUpperCase(), '', 1400);
 }
+// the derby rivals: the battered derby car built from Kenne's sheet (games/apex/vehicles/derby03, the car pipeline's high-quality path), each
+// tinted toward its own paint so the field reads apart, on plain wheels where the model's were cut out. Loaded at boot; until then (or if it
+// fails) the rivals are the usual AI cars.
+let derbyCarModel: VehicleModel | null = null;
+void loadVehicleModel('derby03').then((m) => { derbyCarModel = m; });
+const derbyTyreGeo = new THREE.CylinderGeometry(1, 1, 1, 18), derbyTyreMat = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.9 }), derbyRimMat = new THREE.MeshStandardMaterial({ color: 0x55595f, roughness: 0.5, metalness: 0.6 });
+function makeDerbyRival(m: VehicleModel, paint: number | string): THREE.Group {
+  const g = new THREE.Group(); g.name = 'derby-rival';
+  const lod = m.lod(), tint = new THREE.Color(paint as THREE.ColorRepresentation).lerp(new THREE.Color(0xffffff), 0.55);
+  lod.traverse((o) => { const me = o as THREE.Mesh; if (me.isMesh) { const mm = (me.material as THREE.MeshStandardMaterial).clone(); mm.color.copy(tint); me.material = mm; } });
+  g.add(lod);
+  for (const [end, sz] of [['front', 1], ['rear', -1]] as const) {
+    const w = m.wheels?.[end] ?? { z: sz * 1.5, r: 0.39, x: 0.82 };
+    for (const sx of [-1, 1]) {
+      const t = new THREE.Mesh(derbyTyreGeo, derbyTyreMat); t.scale.set(w.r, 0.24, w.r); t.rotation.z = Math.PI / 2; t.position.set(sx * w.x, w.r, w.z); t.castShadow = true; g.add(t);
+      const h = new THREE.Mesh(derbyTyreGeo, derbyRimMat); h.scale.set(w.r * 0.55, 0.25, w.r * 0.55); h.rotation.z = Math.PI / 2; h.position.copy(t.position); g.add(h);
+    }
+  }
+  return g;
+}
 function startVenueRun(): void {
   const pv = pendingVenue; pendingVenue = null;
   if (!pv || !venues || !driving) return;
@@ -6382,7 +6403,7 @@ function startVenueRun(): void {
     venueRun.derby = pv.derby;
     venues.derbyAt = pv.ev.venue;
     pv.derby.cars.slice(1).forEach((c, k) => {
-      const m = makeTrafficOrAiCarMesh(c.paint, k % 3 === 0 ? 'exotic-wedge' : 'sport-coupe');
+      const m = (!(pv.derby instanceof LaserTagGame) && derbyCarModel ? makeDerbyRival(derbyCarModel, c.paint) : null) ?? makeTrafficOrAiCarMesh(c.paint, k % 3 === 0 ? 'exotic-wedge' : 'sport-coupe');
       m.position.set(c.x, groundH(c.x, c.z), c.z); m.rotation.y = c.yaw;
       aiGroup.add(m); venueRun!.meshes.push(m);
     });
