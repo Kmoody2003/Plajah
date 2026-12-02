@@ -19,12 +19,12 @@ export interface RailProfile {
   tunnels: { from: number; to: number }[];
   /** the speed limit from the curve radius, m/s, at each point */
   vmax: number[];
-  /** 1 where a forced section holds the mode (a city viaduct or subway): stations may stand there */
+  /** where a forced section holds the mode: 1, or 2 on a city viaduct or subway, where stations may stand (an elevated or underground station) */
   forced: Uint8Array;
 }
 
 /** a stretch the line must take as a viaduct (rail at least `clear` m over the ground) or a subway (at least `clear` m under it), from s `from` to `to` */
-export interface ForcedSection { from: number; to: number; mode: 'viaduct' | 'subway'; clear?: number }
+export interface ForcedSection { from: number; to: number; mode: 'viaduct' | 'subway'; clear?: number; station?: boolean }
 /** the rail-head height within `half` m of arc length s must be at least minY or at most maxY (a road it crosses) */
 export interface HeightLimit { s: number; half: number; minY?: number; maxY?: number }
 /** clearances: a street under a viaduct (6 m headroom plus a 1.5 m girder), a cut-and-cover box under the street (7.5 m roof and fill) */
@@ -106,7 +106,7 @@ export function railProfile(drawn: P2[], ground: (x: number, z: number) => numbe
     const a = Math.max(0, Math.round(f.from / STEP)), b = Math.min(n - 1, Math.round(f.to / STEP));
     if (b <= a) continue;
     const viaduct = f.mode === 'viaduct', c = f.clear ?? (viaduct ? VIADUCT_CLEAR : SUBWAY_DEPTH);
-    for (let i = a; i <= b; i++) { forcedMode[i] = viaduct ? 'bridge' : 'tunnel'; forced[i] = 1; }
+    for (let i = a; i <= b; i++) { forcedMode[i] = viaduct ? 'bridge' : 'tunnel'; forced[i] = Math.max(forced[i], f.station ? 2 : 1); }
     for (let i = 0; i < n; i++) {
       const d = i < a ? a - i : i > b ? i - b : 0;
       // inside the stretch the bound follows the ground point by point; outside it eases off from the end's value
@@ -122,6 +122,10 @@ export function railProfile(drawn: P2[], ground: (x: number, z: number) => numbe
       if (L.maxY !== undefined) ub[i] = Math.min(ub[i], L.maxY + gr * d);
     }
   }
+  // the bounds themselves kept within the ruling grade (the floor eased down from its highest points, the ceiling up from its lowest): a viaduct or subway
+  // over hilly streets then follows the ground's trend, not every rise, and the clamp below can never put a step in the line
+  for (let i = 1; i < n; i++) { lb[i] = Math.max(lb[i], lb[i - 1] - gr); ub[i] = Math.min(ub[i], ub[i - 1] + gr); }
+  for (let i = n - 2; i >= 0; i--) { lb[i] = Math.max(lb[i], lb[i + 1] - gr); ub[i] = Math.min(ub[i], ub[i + 1] + gr); }
   // grade-limit, keeping to the bounds
   for (let pass = 0; pass < 8; pass++) {
     for (let i = 0; i < n; i++) y[i] = Math.max(lb[i], Math.min(ub[i], y[i]));

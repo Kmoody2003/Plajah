@@ -9,6 +9,8 @@ export interface UserFeature {
   type: 'road' | 'zone' | 'rail' | 'station' | 'airport' | 'service';
   kind: string; name: string; note: string; pts: number[][];
   oneway?: boolean; lanes?: number; service?: RailService; scenic?: boolean;
+  /** a city railway: no level crossings, and `sections` built as viaduct or subway (rail features only) */
+  city?: boolean; sections?: { mode: 'viaduct' | 'subway'; a: number[]; b: number[] }[];
 }
 export interface UserMapData { version: 1; features: UserFeature[] }
 
@@ -46,7 +48,7 @@ export function featuresToSim(map: UserMapData | null, gen: GeneratedRoads = {})
     if (!f.pts || !f.pts.length) continue;
     if (f.type === 'road') { const cls = ROAD_KINDS[f.kind]; if (cls && f.pts.length >= 2) out.roads.push({ id: f.id, cls, pts: p2(f.pts), oneway: f.oneway ?? f.kind === 'ramp', lanes: f.lanes }); }
     else if (f.type === 'zone') { if (f.pts.length >= 3) out.zones.push({ id: f.id, kind: f.kind as ZoneKind, pts: p2(f.pts), name: f.name }); }
-    else if (f.type === 'rail') { if (f.pts.length >= 2) out.rails.push({ id: f.id, kind: (f.kind === 'double' ? 'double' : 'single') as RailKind, pts: p2(f.pts), service: f.service, name: f.name || undefined, scenic: f.scenic || undefined }); }
+    else if (f.type === 'rail') { if (f.pts.length >= 2) out.rails.push({ id: f.id, kind: (f.kind === 'double' ? 'double' : 'single') as RailKind, pts: p2(f.pts), service: f.service, name: f.name || undefined, scenic: f.scenic || undefined, city: f.city || undefined, sections: f.sections?.map((q) => ({ mode: q.mode, a: [q.a[0], q.a[1]] as [number, number], b: [q.b[0], q.b[1]] as [number, number] })) }); }
     else if (f.type === 'station') out.stations.push({ id: f.id, kind: f.kind as StationInput['kind'], x: f.pts[0][0], z: f.pts[0][1], name: f.name || undefined });
     else if (f.type === 'airport') out.airport.push({ id: f.id, kind: f.kind as AirportKind, pts: p2(f.pts) });
     else if (f.type === 'service') out.services.push({ id: f.id, kind: f.kind as ServiceKind, x: f.pts[0][0], z: f.pts[0][1] });

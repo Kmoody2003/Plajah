@@ -169,7 +169,7 @@ import { buildParkedCars } from './parkedCars';
 import { loadCarLibraryModels } from './carLibraryInstancer';
 import { denseArea } from './sim/signals';
 import { featuresToSim, type UserMapData } from './sim/data';
-import { levelCrossingPatches } from './sim/rail';
+import { levelCrossingPatches, overpassPatches, railCorridors } from './sim/rail';
 import { clockText } from './sim/timetable';
 import { layoutAirport } from './sim/airport';
 import { airportKeepOut, blocksAirfield, keepOut, routeAround, sdBox, type KeepBox, type KeepOut } from './sim/airfieldClear';
@@ -2242,6 +2242,25 @@ let airfieldKeeps: KeepOut[] = [];
 /** the terminals: landside, outside the fence, but no other building on their site */
 let airfieldSites: KeepBox[] = [];
 const airfieldBlocked = (x: number, z: number, r: number, h: number): boolean => airfieldKeeps.some((K) => blocksAirfield(K, x, z, r, h, airfieldSites));
+/** on the railway's ground: the bed (and 4 m) wherever the line is on the ground, on a viaduct or in a shallow box; deep tunnels leave the surface free (built on first use, once the rails are planned) */
+let railKeep: ((x: number, z: number) => boolean) | null = null;
+function railBlocked(x: number, z: number): boolean {
+  if (!railKeep) {
+    if (!simPlan?.net) return false;
+    const runs: { xz: number[][]; r: number }[] = [];
+    for (const l of simPlan.net.lines) {
+      const P = l.profile, r = l.tracks === 2 ? 13 : 10;
+      let run: number[][] = [];
+      for (let i = 0; i < P.pts.length; i++) {
+        if (P.mode[i] !== 'tunnel' || P.g[i] - P.y[i] < 16) run.push([P.pts[i][0], P.pts[i][1]]);
+        else { if (run.length >= 2) runs.push({ xz: run, r }); run = []; }
+      }
+      if (run.length >= 2) runs.push({ xz: run, r });
+    }
+    railKeep = corridor(runs);
+  }
+  return railKeep(x, z);
+}
 /** the level crossings' road patches (sim/rail.ts levelCrossingPatches), set by the road grade pass */
 let crossingPatches: ReturnType<typeof levelCrossingPatches> = [];
 /** 1 on a level crossing's deck (and 2 m round it), easing to 0 16 m further along the road: the pavement's crown and banking run out there */
@@ -2956,6 +2975,7 @@ async function buildCity(): Promise<void> {
     if (airfieldBlocked(cx, cz, Math.hypot(it.w, it.d) / 2, it.h)) return false;       // nothing on the airfield or up into its approach (the hotel and farm by the runway)
     for (const [u, v] of [[0, 0], [-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5], [0, -0.5], [0, 0.5], [-0.5, 0], [0.5, 0]]) {
       const lx = u * it.w, lz = v * it.d;
+      if (railBlocked(cx + lx * c + lz * sn, cz - lx * sn + lz * c)) return false;      // nor across the railway (its bed, a viaduct's piers, a cut-and-cover box's trench)
       if (onCourse(cx + lx * c + lz * sn, cz - lx * sn + lz * c, 1, [IND, CIV])) return false;
     }
     return true;
@@ -9297,6 +9317,7 @@ async function boot(): Promise<void> {
       ...(shoreHw ? [{ xz: shoreHw.xz, r: 30 }] : []),
       ...(cc?.xz ? [{ xz: cc.xz, r: 30 }] : []),
       ...scenicCorridors(scenicData),
+      ...(simPlan?.net ? railCorridors(simPlan.net) : []),                              // the railway's bed and cuttings: no road's earthworks fill them (crossings 13 and 31 buried the line)
     ]);
     const roads: GradeRoad[] = [];
     // the Ironport Grand Circuit first, as one continuous road (graded with the highways, ahead of the streets it runs along): graded street by street it got a step
@@ -9331,7 +9352,10 @@ async function boot(): Promise<void> {
     // level crossings: the road meets the rails flush (it used to run on at its own grade, so the ballast bed stood up to 0.9 m proud across the road)
     const xings = simPlan?.net ? levelCrossingPatches(simPlan.net, (x, z) => hAt(x, z)) : [];
     crossingPatches = xings;
-    const st = gradeRoads(heights, meta.width, meta.height, meta.mpp, roads, locked, scenicFlat, xings);   // no later road reshapes the ground under a scenic road
+    // and where they cross on different levels: road bridges over the railway (the cutting under them left open), streets over cut-and-cover boxes, roads dipping under rail bridges
+    const overs = simPlan?.net ? overpassPatches(simPlan.net) : [];
+    console.log('rail grade separations', overs.length, simPlan?.net ? JSON.stringify(simPlan.net.crossings.reduce((a, c) => ({ ...a, [c.kind]: (a[c.kind] ?? 0) + 1 }), {} as Record<string, number>)) : '');
+    const st = gradeRoads(heights, meta.width, meta.height, meta.mpp, roads, locked, scenicFlat, [...xings, ...overs]);   // no later road reshapes the ground under a scenic road
     console.log('level crossings graded flush', xings.length, 'of', simPlan?.net?.crossings.filter((c) => c.level).length ?? 0);
     apexBridge.setCivilStats(apronStats, sanStats, st);
     console.log('civil road sanitizer', sanStats);

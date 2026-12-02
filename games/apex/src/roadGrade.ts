@@ -35,7 +35,9 @@ const STEP = 6, WATER = 0.3;
 /** A fixed patch of road surface every road through it must meet (a level railway crossing: the pavement is flush with the rail heads).
  *  A box on the track: `along` metres either way along the track direction (ax, az), `across` either side of it; the surface is `y` at the
  *  centre and climbs `slope` per metre along the track. */
-export interface GradeFix { x: number; z: number; ax: number; az: number; along: number; across: number; y: number; slope: number }
+export interface GradeFix { x: number; z: number; ax: number; az: number; along: number; across: number; y: number; slope: number;
+  /** a road bridge over the railway: the road holds this height but the ground under it is left alone (the cutting stays open; the road mesh bridges it) */
+  deck?: boolean }
 
 export interface SanitizeStats {
   roadsIn: number;
@@ -332,7 +334,7 @@ export function gradeRoads(
       const a = dx * f.ax + dz * f.az, b = -dx * f.az + dz * f.ax;
       if (Math.abs(a) > f.along || Math.abs(b) > f.across) continue;
       const k = j * W + i; lock[k] = 1; fixedCell[k] = 1; surf[k] = f.y + f.slope * a;
-      if (heights[k] >= WATER) heights[k] = f.y + f.slope * a - 0.04;                 // the ground under the deck too: a street laid on the terrain meets it flush
+      if (!f.deck && heights[k] >= WATER) heights[k] = f.y + f.slope * a - 0.04;     // the ground under the deck too: a street laid on the terrain meets it flush
     }
   }
 

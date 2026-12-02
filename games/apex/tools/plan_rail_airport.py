@@ -85,7 +85,27 @@ if canyon:
     ]:
         F.append(feat(id, "station", kind, name, [(x, z)]))
 if cross:
-    F.append(feat("rail-crosstown", "rail", "double", "Ironport Crosstown", cross, service="passenger", city=True,
+    # where it goes under and over: cut-and-cover from under Central (its platforms below the main line terminus) to 250 m past Civic Center (Lafayette underground), then 900 m of ramp out of
+    # the portal and up, and a viaduct over the streets from there to Northgate (Midtown and Northgate elevated)
+    def along(pl, s):
+        for (x0, z0), (x1, z1) in zip(pl, pl[1:]):
+            L = ((x1 - x0) ** 2 + (z1 - z0) ** 2) ** 0.5
+            if s <= L: return [round(x0 + (x1 - x0) * s / L), round(z0 + (z1 - z0) * s / L)]
+            s -= L
+        return [round(pl[-1][0]), round(pl[-1][1])]
+    def arc(pl, p):
+        best, acc, out = 1e18, 0.0, 0.0
+        for (x0, z0), (x1, z1) in zip(pl, pl[1:]):
+            L = ((x1 - x0) ** 2 + (z1 - z0) ** 2) ** 0.5 or 1
+            t = max(0, min(1, ((p[0] - x0) * (x1 - x0) + (p[1] - z0) * (z1 - z0)) / L / L))
+            d = (x0 + (x1 - x0) * t - p[0]) ** 2 + (z0 + (z1 - z0) * t - p[1]) ** 2
+            if d < best: best, out = d, acc + L * t
+            acc += L
+        return out, acc
+    s_civic, total = arc(cross, nearest(cross, 5900, 1050))
+    sections = [{"mode": "subway", "a": along(cross, 0), "b": along(cross, s_civic + 250)},
+                {"mode": "viaduct", "a": along(cross, s_civic + 1150), "b": along(cross, total)}]
+    F.append(feat("rail-crosstown", "rail", "double", "Ironport Crosstown", cross, service="passenger", city=True, sections=sections,
         note="Downtown line: under the core in cut-and-cover from Ironport Central to Civic Center, then up onto a steel viaduct over the streets to Northgate."))
     for id, kind, name, (x, z) in [
         ("st-lafayette", "station", "Lafayette", nearest(cross, 5500, 2050)),

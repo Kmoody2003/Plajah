@@ -1,6 +1,6 @@
 import { type P2, cumLen, project, sampleAt, segIntersect } from './geom';
 import { ROAD_CLASS, type RoadClass, type RoadGraph } from './network';
-import { type ForcedSection, type HeightLimit, type RailProfile, railProfile, profileModeAt, profileY, smoothPath, VIADUCT_CLEAR } from './railProfile';
+import { type ForcedSection, type HeightLimit, type RailProfile, railProfile, profileModeAt, profileY, smoothPath } from './railProfile';
 import { ACCEL, CONSIST, CRUISE, DAY, DECEL, LineRuns, PREP, type TrainKind, type Trip, curveLimit, dayTrips, runAt, stopFront, trainLen } from './timetable';
 
 /**
@@ -23,8 +23,8 @@ export interface Crossing {
   level: boolean;
   /** how road and rail cross: at grade, the railway on a bridge over the road, the road on a bridge over the railway, or the railway under the road */
   kind: CrossingKind;
-  /** the rail-head height and the road's ground height where they cross (for the structures and the tests) */
-  railY: number; roadY: number;
+  /** the rail-head height, the road's height (lowered where it dips under a rail bridge) and the natural ground there, where they cross */
+  railY: number; roadY: number; groundY: number;
   /** road edge (the one that was found) and the twin, with the distance along each */
   edge: number; edgeS: number; twin: number; twinS: number;
   /** angle of the road to the track, for the meshes */
@@ -39,7 +39,7 @@ export interface RailNetwork { lines: RailLine[]; crossings: Crossing[] }
  * `dir` limits the search to one way (the ends of a line search inward). Falls back to s. */
 export function platformSpot(P: RailProfile, s: number, dir: 0 | 1 | -1 = 0): number {
   // open ground, or a city viaduct or subway the whole platform length (an elevated or underground station)
-  const fo = (c: number): number => P.forced?.[Math.max(0, Math.min(P.pts.length - 1, Math.round(c / 10)))] ?? 0;
+  const fo = (c: number): number => (P.forced?.[Math.max(0, Math.min(P.pts.length - 1, Math.round(c / 10)))] ?? 0) === 2 ? 1 : 0;
   const ok = (c: number): boolean => { if (c < 140 || c > P.len - 140) return false; const f0 = fo(c - 70), m0 = profileModeAt(P, c - 70); for (let q = -70; q <= 70; q += 10) { const m = profileModeAt(P, c + q); if (f0 ? !fo(c + q) || m !== m0 : m !== 'ground') return false; } return true; };
   if (ok(s)) return s;
   for (let d = 10; d <= 1500; d += 10) { if (dir >= 0 && ok(s + d)) return s + d; if (dir <= 0 && ok(s - d)) return s - d; }
@@ -48,6 +48,8 @@ export function platformSpot(P: RailProfile, s: number, dir: 0 | 1 | -1 = 0): nu
 
 /** clearances where road and rail cross on different levels: a road under a rail bridge (6 m headroom, 1.2 m deck), a rail line under a road bridge (6.4 m to the soffit, 1 m deck) */
 export const RAIL_OVER_CLEAR = 7.2, ROAD_OVER_CLEAR = 7.4;
+/** rail head to the street over a cut-and-cover box (5.2 m to the roof slab, a 1 m slab) */
+export const BOX_CLEAR = 6.2;
 
 interface Hit { s: number; x: number; z: number; e: RoadGraph['edges'][number]; k: number; edgeS: number }
 /** every place a line's track crosses a road edge (one per road, the twin left out) */
@@ -82,42 +84,64 @@ function profileTangent(P: RailProfile, s: number): P2 {
 
 /**
  * How a road and a railway cross. Streets, collectors and lanes over a line on the ground meet it at grade (gates and signals). Highways and ramps never do,
- * and nothing does on a city line: where the line is already high (a viaduct, a bank) it bridges the road; where it is already low (a tunnel, a deep cutting)
- * the road bridges it; on the level a country highway (a designed road, which builds its own bridge deck) is lifted over the line and anything else (a
- * downtown freeway, a street under a city line) is bridged by the railway. A street that meets a deep cutting goes over it on a road bridge too.
+ * and no road does on a city line's viaduct or subway stretch. Where the line is already high (a viaduct, a bank) it bridges the road; where it is already low
+ * (a tunnel, a deep cutting) the road crosses over it: a country road (a designed road, whose mesh builds its own bridge deck) on a road bridge, a street on a
+ * short cut-and-cover box (the street stays on the ground, the railway goes under it). On the level a country highway is lifted over the line and anything
+ * else (a downtown freeway) is bridged by the railway.
  */
-function classify(P: RailProfile, h: Hit, ground: (x: number, z: number) => number, cityLine: boolean): { kind: CrossingKind; railY: number; roadY: number } {
-  const railY = profileY(P, h.s), roadY = ground(h.x, h.z), m = profileModeAt(P, h.s);
-  const separate = cityLine || h.e.cls === 'highway' || h.e.cls === 'ramp';
+function classify(P: RailProfile, h: Hit, ground: (x: number, z: number) => number, city: ForcedSection[], dip?: Map<Hit, number>): { kind: CrossingKind; railY: number; roadY: number } {
+  const railY = profileY(P, h.s), roadY = dip?.get(h) ?? ground(h.x, h.z), m = profileModeAt(P, h.s);
+  const near = city.find((f) => h.s > f.from - 60 && h.s < f.to + 60), designed = /^g\d/.test(h.e.road);
   if (m === 'tunnel') return { kind: 'railUnder', railY, roadY };
   if (m === 'bridge') return { kind: 'railOver', railY, roadY };
-  if (railY < roadY - 4.5) return { kind: 'roadOver', railY, roadY };
+  if (near) return { kind: near.mode === 'subway' ? 'railUnder' : 'railOver', railY, roadY };
+  if (railY < roadY - 4.5) return { kind: designed ? 'roadOver' : 'railUnder', railY, roadY };
   if (railY > roadY + 3) return { kind: 'railOver', railY, roadY };
-  if (!separate) return { kind: 'level', railY, roadY };
-  return { kind: /^g\d/.test(h.e.road) ? 'roadOver' : 'railOver', railY, roadY };
+  if (h.e.cls !== 'highway' && h.e.cls !== 'ramp') return { kind: 'level', railY, roadY };
+  return { kind: designed ? 'roadOver' : 'railOver', railY, roadY };
 }
 
 export function layoutRail(inputs: RailLineInput[], stationsIn: StationInput[], ground: (x: number, z: number) => number, graph?: RoadGraph | null): RailNetwork {
-  const hitsOf: Hit[][] = [];
+  const hitsOf: Hit[][] = [], cityOf: ForcedSection[][] = [], dipOf: Map<Hit, number>[] = [];
   const lines: RailLine[] = inputs.filter((l) => l.pts.length >= 2).map((l, index) => {
-    const base = l.scenic ? { maxGrade: 0.04, tunnelWater: Infinity } : { maxGrade: l.kind === 'double' ? 0.03 : 0.035 };
+    // mountain lines and city metros (electric multiple units, which climb 4 % like a light-rail line) are steeper than the main lines
+    const base = l.scenic ? { maxGrade: 0.04, tunnelWater: Infinity } : { maxGrade: l.city ? 0.04 : l.kind === 'double' ? 0.03 : 0.035 };
     // the drawn sections as arc lengths on the smoothed track (railProfile smooths the same way, so they line up)
     const sm = smoothPath(l.pts), cum = cumLen(sm);
-    const forced: ForcedSection[] = (l.sections ?? []).map((q) => { const a = project(sm, cum, q.a[0], q.a[1]).s, b = project(sm, cum, q.b[0], q.b[1]).s; return { from: Math.min(a, b), to: Math.max(a, b), mode: q.mode }; });
+    const forced: ForcedSection[] = (l.sections ?? []).map((q) => { const a = project(sm, cum, q.a[0], q.a[1]).s, b = project(sm, cum, q.b[0], q.b[1]).s; return { from: Math.min(a, b), to: Math.max(a, b), mode: q.mode, station: true }; });
     let profile = railProfile(l.pts, ground, { ...base, forced });
-    const hits = graph ? roadHits(profile, graph) : [];
+    const hits = graph ? roadHits(profile, graph) : [], city = l.city ? forced : [];
     // grade separation: where the railway must bridge a road it is held up over it (a short viaduct over the road's width and 12 m either side), where it runs
-    // under one it is held down; then the profile is laid again with those bounds
-    const limits: HeightLimit[] = [], extra: ForcedSection[] = [];
-    for (const h of hits) {
-      const c = classify(profile, h, ground, !!l.city), sp = roadSpan(profile, h);
-      if (c.kind === 'railOver' && c.railY < c.roadY + RAIL_OVER_CLEAR) {
-        limits.push({ s: h.s, half: sp.along + 12, minY: c.roadY + RAIL_OVER_CLEAR });
-        if (!forced.some((f) => f.mode === 'viaduct' && h.s >= f.from && h.s <= f.to)) extra.push({ from: h.s - sp.along - 12, to: h.s + sp.along + 12, mode: 'viaduct', clear: 0 });
-      } else if (c.kind === 'railUnder' && c.railY > c.roadY - ROAD_OVER_CLEAR - 1) limits.push({ s: h.s, half: sp.along + 12, maxY: c.roadY - ROAD_OVER_CLEAR - 1 });
+    // under one it is held down; then the profile is laid again with those bounds, until no crossing asks for more (a bridge raised for one road can lift the line over its neighbour)
+    const lim = new Map<Hit, HeightLimit>(), extra: ForcedSection[] = [], dip = new Map<Hit, number>();
+    const inSpan = (s: number, mode: 'viaduct' | 'subway'): boolean => [...forced, ...extra].some((f) => f.mode === mode && s >= f.from - 1 && s <= f.to + 1);
+    for (let pass = 0; pass < 6; pass++) {
+      let more = false;
+      const bound = (h: Hit, half: number, minY?: number, maxY?: number): void => {
+        const o = lim.get(h);
+        if (o && (minY === undefined || (o.minY ?? -1e9) >= minY - 0.05) && (maxY === undefined || (o.maxY ?? 1e9) <= maxY + 0.05)) return;   // asked for already (the profile could not meet it: leave it)
+        lim.set(h, { s: h.s, half, minY: minY ?? o?.minY, maxY: maxY ?? o?.maxY }); more = true;
+      };
+      const span = (h: Hit, from: number, to: number, mode: 'viaduct' | 'subway'): void => { if (!inSpan(h.s, mode)) { extra.push({ from, to, mode, clear: 0 }); more = true; } };
+      for (const h of hits) {
+        const c = classify(profile, h, ground, city, dip), sp = roadSpan(profile, h), m = profileModeAt(profile, h.s);
+        if (c.kind === 'railOver') {
+          // a rail bridge over the road: where the line is already 3 m or more over it the road dips under (an underpass); nearer the ground the line is lifted
+          if (c.railY < c.roadY + RAIL_OVER_CLEAR - 0.05) {
+            if (c.railY - c.roadY >= 3 || dip.has(h)) { dip.set(h, c.railY - RAIL_OVER_CLEAR); more = true; }
+            else bound(h, sp.along + 12, c.roadY + RAIL_OVER_CLEAR);
+          }
+          if (m !== 'bridge') span(h, h.s - sp.along - 12, h.s + sp.along + 12, 'viaduct');
+        } else if (c.kind === 'railUnder') {
+          // under a street: held down, and a short cut-and-cover box under the road's width (the street is on the ground over it)
+          if (c.railY > c.roadY - BOX_CLEAR + 0.05) bound(h, sp.along + 8, undefined, c.roadY - BOX_CLEAR);
+          if (m !== 'tunnel') span(h, h.s - sp.along - 6, h.s + sp.along + 6, 'subway');
+        }
+      }
+      if (!more) break;
+      profile = railProfile(l.pts, ground, { ...base, forced: [...forced, ...extra], limits: [...lim.values()] });
     }
-    if (limits.length || extra.length) profile = railProfile(l.pts, ground, { ...base, forced: [...forced, ...extra], limits });
-    hitsOf.push(hits);
+    hitsOf.push(hits); cityOf.push(city); dipOf.push(dip);
     return { index, id: l.id, name: l.name || `Line ${index + 1}`, kind: l.kind, service: l.service ?? 'mixed', profile, stops: [], tracks: l.kind === 'double' ? 2 : 1, trackSpacing: l.kind === 'double' ? 4.6 : 0, scenic: l.scenic, city: l.city };
   });
   // stations snap to the nearest line within 120 m, and to every other line within 160 m (an interchange: Kettle Hills, Finger Lake, Ironport Central)
@@ -141,8 +165,8 @@ export function layoutRail(inputs: RailLineInput[], stationsIn: StationInput[], 
   for (const line of lines) {
     const P = line.profile;
     for (const h of hitsOf[line.index]) {
-      const c = classify(P, h, ground, !!line.city), sp = roadSpan(P, h), e = h.e;
-      crossings.push({ id: crossings.length, line: line.index, s: h.s, x: h.x, z: h.z, roadClass: e.cls, level: c.kind === 'level', kind: c.kind, railY: c.railY, roadY: c.roadY, edge: e.id, edgeS: h.edgeS, twin: e.twin, twinS: e.twin >= 0 ? e.len - h.edgeS : 0, closed: false, closedFor: 0, rx: sp.rx, rz: sp.rz, half: sp.half });   // the road's own width where it has one (a 6.4 m collector)
+      const c = classify(P, h, ground, cityOf[line.index], dipOf[line.index]), sp = roadSpan(P, h), e = h.e;
+      crossings.push({ id: crossings.length, line: line.index, s: h.s, x: h.x, z: h.z, roadClass: e.cls, level: c.kind === 'level', kind: c.kind, railY: c.railY, roadY: c.roadY, groundY: ground(h.x, h.z), edge: e.id, edgeS: h.edgeS, twin: e.twin, twinS: e.twin >= 0 ? e.len - h.edgeS : 0, closed: false, closedFor: 0, rx: sp.rx, rz: sp.rz, half: sp.half });   // the road's own width where it has one (a 6.4 m collector)
     }
   }
   return { lines, crossings };
@@ -169,6 +193,45 @@ export function levelCrossingPatches(net: RailNetwork, ground: (x: number, z: nu
     const span = line.tracks === 2 ? line.trackSpacing + 3 : 2.6;
     // across: the panel half-length along the road (span + 1.4, railScenes.ts) and a little more, so the road holds the height over the whole deck
     out.push({ x: c.x, z: c.z, ax, az, along: c.half / Math.max(0.35, Math.abs(c.rx * az - c.rz * ax)) + 3, across: span + 4.4, y: y + 0.02, slope: (P.y[i + 1] - P.y[i]) / L });
+  }
+  return out;
+}
+
+/**
+ * Road bridges over the railway, and streets over cut-and-cover boxes: one patch per crossing for the road grade pass. The road holds the deck height (rail + 7.4 m, or its own
+ * ground where that is higher: a street over a deep cutting) across the whole bed and cut, and ramps to it on its vertical curves; `deck` tells the grade
+ * pass to leave the ground under it alone, so the cutting stays open and countryScenes builds the bridge where the road runs over it.
+ */
+export function overpassPatches(net: RailNetwork): { x: number; z: number; ax: number; az: number; along: number; across: number; y: number; slope: number; deck: boolean }[] {
+  const out: ReturnType<typeof overpassPatches> = [];
+  for (const c of net.crossings) {
+    const line = net.lines[c.line], P = line.profile, t = profileTangent(P, c.s);
+    const sin = Math.max(0.35, Math.abs(c.rx * t[1] - c.rz * t[0]));
+    if (c.kind === 'roadOver') out.push({ x: c.x, z: c.z, ax: t[0], az: t[1], along: c.half / sin + 2, across: (line.tracks === 2 ? 17 : 14) / sin + 4, y: Math.max(c.roadY, c.railY + ROAD_OVER_CLEAR), slope: 0, deck: true });
+    // a street over a cut-and-cover box: the ground over the box is put back at the street's height (the cutting either side was dug by the rail carve)
+    // an underpass: the road dips under the rail bridge, the ground with it
+    else if (c.kind === 'railOver' && c.roadY < c.groundY - 0.3) out.push({ x: c.x, z: c.z, ax: t[0], az: t[1], along: c.half / sin + 2, across: 22, y: c.roadY, slope: 0, deck: false });
+    else if (c.kind === 'railUnder' && c.roadY - c.railY < 16) out.push({ x: c.x, z: c.z, ax: t[0], az: t[1], along: c.half / sin + 2, across: 30, y: c.roadY, slope: 0, deck: false });
+  }
+  return out;
+}
+
+/**
+ * The railway's own ground, for the road grade pass to keep off: the bed and cut slopes wherever the line runs on the ground, except where a road
+ * meets it at grade or passes under a rail bridge (those roads are graded through). Runs of points with a radius, for roadGrade.ts `corridor`.
+ */
+export function railCorridors(net: RailNetwork): { xz: number[][]; r: number }[] {
+  const out: { xz: number[][]; r: number }[] = [];
+  for (const line of net.lines) {
+    const P = line.profile, r = line.tracks === 2 ? 19 : 16;
+    const open = net.crossings.filter((c) => c.line === line.index && (c.kind === 'level' || c.kind === 'railOver')).map((c) => c.s);
+    let run: number[][] = [];
+    for (let i = 0; i < P.pts.length; i++) {
+      const s = P.cum[i], keep = P.mode[i] === 'ground' && !open.some((o) => Math.abs(o - s) < 40);
+      if (keep) run.push([P.pts[i][0], P.pts[i][1]]);
+      else { if (run.length >= 2) out.push({ xz: run, r }); run = []; }
+    }
+    if (run.length >= 2) out.push({ xz: run, r });
   }
   return out;
 }

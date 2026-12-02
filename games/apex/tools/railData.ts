@@ -1,7 +1,7 @@
 // Shared loader for the rail tools: the hi-res heightmap (height2.u16, the map grown north) and the map editor's features.
 import fs from 'node:fs';
 import path from 'node:path';
-import { featuresToSim, type UserMapData } from '../src/sim/data';
+import { featuresToSim, type GeneratedRoads, type UserMapData } from '../src/sim/data';
 
 export const REG = path.resolve(import.meta.dirname, '../../../public/games/apex/region');
 export function loadHeights(): (x: number, z: number) => number {
@@ -16,3 +16,14 @@ export function loadHeights(): (x: number, z: number) => number {
 }
 export const loadMap = (): UserMapData => JSON.parse(fs.readFileSync(path.join(REG, 'user_map.json'), 'utf8'));
 export const loadSimData = () => featuresToSim(loadMap());
+
+/** the generated roads the game hands planSim (region.ts boot): country roads with the town, port and utility streets, the coastal highway and freeway, the downtown streets, the shoreline */
+export function loadGenRoads(): GeneratedRoads {
+  const j = (f: string): any => { try { return JSON.parse(fs.readFileSync(path.join(REG, f), 'utf8')); } catch { return null; } };
+  const country = j('country_roads.json') ?? { roads: [] };
+  for (const f of ['farbank_streets.json', 'user_streets.json', 'utility_streets.json', 'port_streets.json']) { const r = j(f); if (r?.roads) country.roads.push(...r.roads); }
+  const meta = j('region.json');
+  if (meta?.coastal_highway?.xz) country.roads.push({ kind: 'paved', xz: meta.coastal_highway.xz, half: 6.4 });
+  if (meta?.freeway?.xz) country.roads.push({ kind: 'paved', xz: meta.freeway.xz, half: 10 });
+  return { country: [country], city: j('city_streets.json') ?? [], shoreline: j('shoreline_highway.json') };
+}
