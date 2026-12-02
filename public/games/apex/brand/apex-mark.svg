@@ -1,13 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Apex">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8c00"/><stop offset="0.55" stop-color="#ff3d4a"/><stop offset="1" stop-color="#d40055"/></linearGradient>
-    <linearGradient id="dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a0a2a"/><stop offset="1" stop-color="#0b0612"/></linearGradient>
-  </defs>
-  <rect width="256" height="256" rx="56" fill="url(#dark)"/>
-  <rect x="6" y="6" width="244" height="244" rx="50" fill="none" stroke="url(#bg)" stroke-width="6"/>
-  <g transform="translate(48 44) skewX(-12)" fill="#fff" fill-rule="evenodd">
-    <path d="M0,150 L54,0 L90,0 L144,150 L107,150 L95,115 L50,115 L38,150 Z M60,86 L84,86 L72,48 Z"/>
-  </g>
-  <path d="M26 214 C 96 214, 140 184, 176 176 S 214 166, 236 120" fill="none" stroke="url(#bg)" stroke-width="12" stroke-linecap="round"/>
-  <circle cx="176" cy="176" r="12" fill="#fff" stroke="url(#bg)" stroke-width="6"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Apex"><defs><linearGradient id="sv" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="100">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.55" stop-color="#dfe1e5"/><stop offset="1" stop-color="#9ea3aa"/></linearGradient><linearGradient id="ringg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#8f949b"/></linearGradient></defs><rect width="256" height="256" rx="56" fill="#0b0b0d"/><g transform="translate(128 128)">
+    <circle r="108" fill="#0b0b0d" stroke="url(#ringg)" stroke-width="2.347826086956522"/>
+    <circle r="98.28" fill="none" stroke="#c9b28b" stroke-width="0.9391304347826087"/>
+    
+    <g transform="scale(1.35) translate(-47 -58)"><path fill="url(#sv)" d="M42,0 H50 L94,100 H77 Z M42,0 H46 L4,100 H0 Z M16,64 H67 V67 H16 Z"/></g>
+    <path d="M-54,45.36 C-21.6,32.4 21.6,38.879999999999995 54,21.6" fill="none" stroke="#c9b28b" stroke-width="2.4" stroke-linecap="round"/>
+  </g></svg>
