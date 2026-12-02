@@ -21,6 +21,7 @@
     "test:planstore": "npx tsx --test tests/planStore.test.ts tests/storeHardening.test.ts tests/planCatalog.test.ts tests/drive.test.ts tests/driveTransfers.test.ts tests/genCloud.test.ts tests/genCloudPacks.test.ts",
     "test:files-transfer": "npx tsx --test tests/transferEngine.test.ts",
     "test:parish": "npx tsx --test tests/parishTools.test.ts tests/faithTools.test.ts && tsc -p tsconfig.parish.json",
+    "test:avatar": "npx tsx --test tests/avatarBodyContract.test.ts",
     "test:plan": "npx tsx --test tests/plan.test.ts tests/planIntent.test.ts tests/planTela.test.ts && tsc -p tsconfig.plan.json",
     "test:crossover": "npx tsx --test tests/crossoverCaptions.test.ts tests/crossoverRecipes.test.ts tests/mpeg2Captions.test.ts",
     "test:kith": "tsx --test tests/kithParty.test.ts",
