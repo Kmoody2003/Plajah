@@ -17,6 +17,7 @@ Licence note: only CC0 MakeHuman assets (base mesh, targets, rig) end up in the 
 ships in Plajah; it runs here, offline, as a tool.
 """
 import json
+import math
 import os
 import sys
 
@@ -26,6 +27,8 @@ from mathutils import Matrix, Vector
 HERE = os.path.dirname(os.path.abspath(__file__))
 RIG_MAPS = os.path.join(HERE, '..', '..', 'playkit', 'avatar', 'rigMaps.json')
 warnings: list[str] = []
+KEEP_HELPERS = ('helper-upper-teeth', 'helper-lower-teeth', 'helper-tongue')
+MPFB_UNITS = None  # set in make_human: MPFB's data/targets/expression/units
 
 
 # ── MPFB access ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -67,6 +70,13 @@ def make_human(mh: dict):
     basemesh = HumanService.create_human(mask_helpers=False, detailed_helpers=True, extra_vertex_groups=True,
                                          feet_on_ground=True, scale=0.1, macro_detail_dict=macro_dict(mh))
     armature = HumanService.add_builtin_rig(basemesh, 'game_engine', import_weights=True)
+    # Expression units are indexed by MakeHuman's base-mesh vertex numbers; remember them before helpers are deleted.
+    attr = basemesh.data.attributes.new('mh_index', 'INT', 'POINT')
+    attr.data.foreach_set('value', list(range(len(basemesh.data.vertices))))
+    global MPFB_UNITS
+    import importlib
+    mpfb_root = importlib.import_module(HumanService.__module__.rsplit('.services', 1)[0])
+    MPFB_UNITS = os.path.join(os.path.dirname(mpfb_root.__file__), 'data', 'targets', 'expression', 'units')
     if armature is None:
         sys.exit('MPFB did not return the game_engine rig')
     return basemesh, armature
@@ -106,16 +116,20 @@ def bake_shape_keys(mesh_obj):
 
 
 def face_points(mesh_obj):
-    """Eye centres and a jaw pivot from MakeHuman's helper geometry, before the helpers are deleted."""
-    eyes = [group_centroid(mesh_obj, lambda n, s=s: 'eye' in n.lower() and 'helper' in n.lower() and f'-{s}-' in n.lower()) for s in ('l', 'r')]
+    """Eye centres + radius and a jaw pivot from MakeHuman's helper geometry, before the helpers are deleted."""
+    eyes = [group_centroid(mesh_obj, lambda n, s=s: n == f'helper-{s}-eye') for s in ('l', 'r')]
     eyes = [e for e in eyes if e is not None]
+    eye_r = 0.012
     if len(eyes) == 2:
         eyes.sort(key=lambda e: -e.x)  # character's left is +X in both Blender and glTF
+        g = mesh_obj.vertex_groups['helper-l-eye'].index
+        pts = [mesh_obj.matrix_world @ v.co for v in mesh_obj.data.vertices if any(e.group == g and e.weight > 0.5 for e in v.groups)]
+        eye_r = max((q - eyes[0]).length for q in pts)
     else:
         warnings.append('eye helpers not found: eye bones placed by proportion')
         eyes = None
-    teeth = group_centroid(mesh_obj, lambda n: 'lower-teeth' in n.lower())
-    return eyes, teeth
+    teeth = group_centroid(mesh_obj, lambda n: n == 'helper-lower-teeth')
+    return eyes, teeth, eye_r
 
 
 def delete_helpers(mesh_obj):
@@ -125,8 +139,12 @@ def delete_helpers(mesh_obj):
         return
     activate(mesh_obj, 'EDIT')
     bpy.ops.mesh.select_all(action='SELECT')
-    mesh_obj.vertex_groups.active_index = body.index
-    bpy.ops.object.vertex_group_deselect()
+    # Keep the body, and MakeHuman's teeth and tongue (the expression units move them with the jaw).
+    for name in ('body', *KEEP_HELPERS):
+        g = mesh_obj.vertex_groups.get(name)
+        if g is not None:
+            mesh_obj.vertex_groups.active_index = g.index
+            bpy.ops.object.vertex_group_deselect()
     bpy.ops.mesh.delete(type='VERT')
     bpy.ops.object.mode_set(mode='OBJECT')
     for m in list(mesh_obj.modifiers):
@@ -188,7 +206,10 @@ def add_face_bones(arm_obj, eyes, teeth):
         eyes = [h0 + Vector((s * 0.032, -0.08, 0.09)) for s in (1, -1)]
     for name, c in (('leftEye', eyes[0]), ('rightEye', eyes[1])):
         b = eb.new(name)
-        b.head, b.tail, b.parent = c, c + Vector((0, -0.02, 0)), head
+        # Point up and share the head's roll, so the eye's local axes match the head's: VRM gaze turns the eye bone about
+        # its local up axis, and a forward-pointing bone would just spin the eyeball about its line of sight.
+        b.head, b.tail, b.parent = c, c + Vector((0, 0, 0.02)), head
+        b.roll = head.roll
     jaw = eb.new('jaw')
     pivot = h0 + Vector((0, -0.01, 0.02))
     chin = teeth + Vector((0, -0.02, -0.02)) if teeth is not None else pivot + Vector((0, -0.08, -0.04))
@@ -257,7 +278,172 @@ def write_sample(mesh_obj, arm_obj, path):
     parents = {b.name: (b.parent.name if b.parent else None) for b in arm_obj.data.bones}
     with open(path, 'w') as f:
         json.dump({'positions': positions, 'vertexBone': vbone, 'boneNames': bones, 'boneHeads': heads,
-                   'boneParents': parents, 'faceChannels': []}, f)
+                   'boneParents': parents,
+                   'faceChannels': [k.name for k in mesh_obj.data.shape_keys.key_blocks[1:]] if mesh_obj.data.shape_keys else []}, f)
+
+
+# â”€â”€ face: ARKit shapes from MakeHuman's expression units â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# (unit, factor, region). Region: None = whole unit; L / R = the subject's left / right half (smooth across the
+# midline); U / D = above / below the mouth line. Units are CC0 MakeHuman targets, one set per appearance base.
+ARKIT_FROM_UNITS = {
+    'eyeBlinkLeft': [('eye-left-closure', 1, None)], 'eyeBlinkRight': [('eye-right-closure', 1, None)],
+    'eyeWideLeft': [('eye-left-opened-up', 1, None)], 'eyeWideRight': [('eye-right-opened-up', 1, None)],
+    'eyeSquintLeft': [('eye-left-slit', 1, None)], 'eyeSquintRight': [('eye-right-slit', 1, None)],
+    'browDownLeft': [('eyebrows-left-down', 1, None)], 'browDownRight': [('eyebrows-right-down', 1, None)],
+    'browOuterUpLeft': [('eyebrows-left-extern-up', 1, None)], 'browOuterUpRight': [('eyebrows-right-extern-up', 1, None)],
+    'browInnerUp': [('eyebrows-left-inner-up', 1, None), ('eyebrows-right-inner-up', 1, None)],
+    'jawOpen': [('mouth-open', 1, None)],
+    'mouthSmileLeft': [('mouth-corner-puller', 1, 'L')], 'mouthSmileRight': [('mouth-corner-puller', 1, 'R')],
+    'mouthFrownLeft': [('mouth-depression', 1, 'L')], 'mouthFrownRight': [('mouth-depression', 1, 'R')],
+    'mouthPucker': [('mouth-pursing', 1, None)],
+    'mouthFunnel': [('mouth-protusion', 1, None)],
+    'mouthPressLeft': [('mouth-compression', 1, 'L')], 'mouthPressRight': [('mouth-compression', 1, 'R')],
+    'mouthStretchLeft': [('mouth-retraction', 1, 'L')], 'mouthStretchRight': [('mouth-retraction', 1, 'R')],
+    'mouthDimpleLeft': [('mouth-retraction', 0.5, 'L')], 'mouthDimpleRight': [('mouth-retraction', 0.5, 'R')],
+    'mouthUpperUpLeft': [('mouth-elevation', 1, 'L')], 'mouthUpperUpRight': [('mouth-elevation', 1, 'R')],
+    'mouthLowerDownLeft': [('mouth-depression-retraction', 1, 'L')], 'mouthLowerDownRight': [('mouth-depression-retraction', 1, 'R')],
+    'mouthRollUpper': [('mouth-eversion', -0.8, 'U')], 'mouthRollLower': [('mouth-eversion', -0.8, 'D')],
+    'mouthShrugUpper': [('mouth-elevation', 0.5, None)], 'mouthShrugLower': [('mouth-protusion', 0.5, 'D')],
+    'mouthClose': [('mouth-open', -0.6, 'D')],
+    'noseSneerLeft': [('nose-left-elevation', 1, None)], 'noseSneerRight': [('nose-right-elevation', 1, None)],
+    'cheekSquintLeft': [('eye-left-slit', 0.4, None), ('mouth-upward-retraction', 0.3, 'L')],
+    'cheekSquintRight': [('eye-right-slit', 0.4, None), ('mouth-upward-retraction', 0.3, 'R')],
+}
+# Built from a unit that is only near the meaning (to refine by eye against the read-back sheet).
+ARKIT_APPROX = {'mouthDimpleLeft', 'mouthDimpleRight', 'mouthRollUpper', 'mouthRollLower', 'mouthShrugUpper',
+                'mouthShrugLower', 'mouthClose', 'cheekSquintLeft', 'cheekSquintRight', 'mouthFunnel'}
+
+
+def read_unit(name: str, mh: dict) -> dict:
+    """One expression unit, blended over the three appearance bases by the body's blend weights: {mh index: Vector}."""
+    import gzip
+    blend = {'african': float(mh.get('macrodetails/African', 1 / 3)), 'asian': float(mh.get('macrodetails/Asian', 1 / 3)),
+             'caucasian': float(mh.get('macrodetails/Caucasian', 1 / 3))}
+    total = sum(blend.values()) or 1
+    out: dict = {}
+    for base, w in blend.items():
+        if w <= 0:
+            continue
+        for line in gzip.open(os.path.join(MPFB_UNITS, base, f'{name}.target.gz'), 'rt').read().splitlines():
+            parts = line.split()
+            if len(parts) < 4 or line.startswith('#'):
+                continue
+            i, x, y, z = int(parts[0]), float(parts[1]), float(parts[2]), float(parts[3])
+            # MakeHuman (x, y up, z front, decimetres) â†’ Blender (x, âˆ’z, y), metres at scale 0.1 â€” as MPFB does.
+            out[i] = out.get(i, Vector()) + Vector((x, -z, y)) * (0.1 * w / total)
+    return out
+
+
+def add_expression_shapes(mesh_obj, mh: dict) -> dict:
+    me = mesh_obj.data
+    n = len(me.vertices)
+    idx = [0] * n
+    me.attributes['mh_index'].data.foreach_get('value', idx)
+    where = {mi: vi for vi, mi in enumerate(idx)}
+    co = [mesh_obj.matrix_world @ v.co for v in me.vertices]
+    lips = mesh_obj.vertex_groups.get('lips')
+    mouth_z = None
+    if lips is not None:
+        zs = [co[v.index].z for v in me.vertices if any(e.group == lips.index and e.weight > 0.5 for e in v.groups)]
+        mouth_z = sum(zs) / len(zs) if zs else None
+    if mouth_z is None:
+        warnings.append("no 'lips' group: upper/lower lip split skipped")
+
+    def region_w(vi: int, region):
+        p = co[vi]
+        if region == 'L':
+            return min(1.0, max(0.0, 0.5 + p.x / 0.012))
+        if region == 'R':
+            return min(1.0, max(0.0, 0.5 - p.x / 0.012))
+        if region in ('U', 'D') and mouth_z is not None:
+            t = min(1.0, max(0.0, 0.5 + (p.z - mouth_z) / 0.004))
+            return t if region == 'U' else 1 - t
+        return 1.0
+
+    table = dict(ARKIT_FROM_UNITS)
+    # MakeHuman's "left" must be the subject's left (+X); check once on the closure unit.
+    xs = [co[where[i]].x for i in read_unit('eye-left-closure', mh) if i in where]
+    if xs and sum(xs) / len(xs) < 0:
+        warnings.append("MakeHuman 'left' units sit on -X: swapped left/right")
+        sw = lambda u: u.replace('-left', '-TMP').replace('-right', '-left').replace('-TMP', '-right')
+        table = {k: [(sw(u), f, r) for u, f, r in v] for k, v in table.items()}
+
+    if me.shape_keys is None:
+        mesh_obj.shape_key_add(name='Basis', from_mix=False)
+    inv = mesh_obj.matrix_world.inverted().to_3x3()
+    cache: dict = {}
+    built = []
+    for channel, parts in table.items():
+        delta = {}
+        for unit, factor, region in parts:
+            if unit not in cache:
+                cache[unit] = read_unit(unit, mh)
+            for mi, d in cache[unit].items():
+                vi = where.get(mi)
+                if vi is None:
+                    continue
+                w = factor * region_w(vi, region)
+                if w:
+                    delta[vi] = delta.get(vi, Vector()) + d * w
+        if not delta:
+            warnings.append(f'{channel}: its units touch no kept vertex')
+            continue
+        key = mesh_obj.shape_key_add(name=channel, from_mix=False)
+        for vi, d in delta.items():
+            key.data[vi].co = key.data[vi].co + inv @ d
+        built.append(channel)
+    no_source = ['cheekPuff', 'jawForward', 'jawLeft', 'jawRight', 'mouthLeft', 'mouthRight']
+    return {'built': built, 'approx': sorted(ARKIT_APPROX & set(built)), 'missing': no_source}
+
+
+def iris_colours(obj, forward: Vector, iris_rgb):
+    """Per-vertex sclera / iris / pupil colour by angle from the eye's forward axis (glTF COLOR_0)."""
+    me = obj.data
+    col = me.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT')
+    centre = sum((v.co for v in me.vertices), Vector()) / len(me.vertices)
+    for v in me.vertices:
+        a = math.degrees((v.co - centre).angle(forward, 0))
+        if a < 9:
+            c = (0.02, 0.02, 0.02, 1)
+        elif a < 24:
+            k = 0.7 + 0.5 * (a - 9) / 15
+            c = (iris_rgb[0] * k, iris_rgb[1] * k, iris_rgb[2] * k, 1)
+        elif a < 27:
+            c = (0.12, 0.09, 0.08, 1)  # limbal ring
+        else:
+            c = (0.93, 0.91, 0.88, 1)
+        col.data[v.index].color = c
+    me.color_attributes.active_color = col
+
+
+def add_eyeballs(arm_obj, r: float, iris_rgb) -> list:
+    """Smooth eyeballs at the eye bones (MakeHuman's helper eyes are 72-vertex proxies), skinned to the eye bones."""
+    out = []
+    mat = bpy.data.materials.new('Eyes')
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = nt.nodes.get('Principled BSDF')
+    vc = nt.nodes.new('ShaderNodeVertexColor')
+    vc.layer_name = 'Col'
+    nt.links.new(vc.outputs['Color'], bsdf.inputs['Base Color'])
+    bsdf.inputs['Roughness'].default_value = 0.2
+    for name, bone in (('EyeLeft', 'leftEye'), ('EyeRight', 'rightEye')):
+        c = arm_obj.matrix_world @ arm_obj.data.bones[bone].head_local
+        activate(arm_obj)
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=32, radius=r, location=c)
+        eye = bpy.context.object
+        eye.name = name
+        bpy.ops.object.shade_smooth()
+        iris_colours(eye, Vector((0, -1, 0)), iris_rgb)
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        eye.data.materials.append(mat)
+        g = eye.vertex_groups.new(name=bone)
+        g.add(list(range(len(eye.data.vertices))), 1.0, 'REPLACE')
+        eye.parent = arm_obj
+        m = eye.modifiers.new('Armature', 'ARMATURE')
+        m.object = arm_obj
+        out.append(eye)
+    return out
 
 
 def main():
@@ -269,23 +455,26 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     mesh_obj, arm_obj = make_human(job['makehuman'])
     bake_shape_keys(mesh_obj)
-    eyes, teeth = face_points(mesh_obj)
+    eyes, teeth, eye_r = face_points(mesh_obj)
     delete_helpers(mesh_obj)
     to_contract_skeleton(mesh_obj, arm_obj, bone_map)
     add_face_bones(arm_obj, eyes, teeth)
     t_pose(mesh_obj, arm_obj)
     ground_and_centre(mesh_obj, arm_obj)
+    face = add_expression_shapes(mesh_obj, job['makehuman'])
+    eyeballs = add_eyeballs(arm_obj, eye_r, job.get('irisColor', [0.29, 0.18, 0.1]))
     mesh_obj.name, arm_obj.name = 'Body', 'Armature'
 
     bpy.ops.object.select_all(action='DESELECT')
-    for o in (mesh_obj, arm_obj):
+    for o in (mesh_obj, arm_obj, *eyeballs):
         o.select_set(True)
     glb = os.path.join(out, 'body.glb')
     bpy.ops.export_scene.gltf(filepath=glb, export_format='GLB', use_selection=True, export_skins=True,
-                              export_yup=True, export_animations=False, export_extras=True)
+                              export_yup=True, export_animations=False, export_extras=True, export_morph=True,
+                              export_morph_normal=False, export_vertex_color='ACTIVE')
     write_sample(mesh_obj, arm_obj, os.path.join(out, 'body.sample.json'))
     json.dump({'id': job['id'], 'glb': glb, 'vertices': len(mesh_obj.data.vertices),
-               'bones': len(arm_obj.data.bones), 'warnings': warnings}, open(os.path.join(out, 'export.json'), 'w'), indent=1)
+               'bones': len(arm_obj.data.bones), 'face': face, 'warnings': warnings}, open(os.path.join(out, 'export.json'), 'w'), indent=1)
     print(f"[mh_export] {job['id']}: {len(mesh_obj.data.vertices)} verts, {len(arm_obj.data.bones)} bones, {len(warnings)} warnings")
 
 

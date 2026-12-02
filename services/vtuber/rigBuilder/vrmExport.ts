@@ -37,6 +37,20 @@ const PRESETS: Record<string, Weights> = {
   neutral: {},
 };
 
+/** The VRM 1.0 humanoid bone names. */
+const VRM_HUMAN_BONES = new Set([
+  'hips', 'spine', 'chest', 'upperChest', 'neck', 'head', 'jaw', 'leftEye', 'rightEye', 'leftShoulder',
+  'leftUpperArm', 'leftLowerArm', 'leftHand', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'leftToes',
+  'rightShoulder', 'rightUpperArm', 'rightLowerArm', 'rightHand', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot',
+  'rightToes', 'leftThumbMetacarpal', 'leftThumbProximal', 'leftThumbDistal', 'leftIndexProximal',
+  'leftIndexIntermediate', 'leftIndexDistal', 'leftMiddleProximal', 'leftMiddleIntermediate', 'leftMiddleDistal',
+  'leftRingProximal', 'leftRingIntermediate', 'leftRingDistal', 'leftLittleProximal', 'leftLittleIntermediate',
+  'leftLittleDistal', 'rightThumbMetacarpal', 'rightThumbProximal', 'rightThumbDistal', 'rightIndexProximal',
+  'rightIndexIntermediate', 'rightIndexDistal', 'rightMiddleProximal', 'rightMiddleIntermediate',
+  'rightMiddleDistal', 'rightRingProximal', 'rightRingIntermediate', 'rightRingDistal', 'rightLittleProximal',
+  'rightLittleIntermediate', 'rightLittleDistal',
+]);
+
 /** Humanoid bone → node, found from the skeleton's structure and common names. */
 function humanoidMap(root: THREE.Object3D): Record<string, THREE.Object3D> {
   const byName = (re: RegExp) => {
@@ -73,6 +87,8 @@ function humanoidMap(root: THREE.Object3D): Record<string, THREE.Object3D> {
   if (chain[0]) m.spine = chain[0];
   if (chain.length >= 2) m.chest = chain[1];
   if (chain.length >= 3) m.upperChest = chain[chain.length - 1];
+  // Bones already named with VRM humanoid names (Plajah body contract) map straight across, fingers and jaw included.
+  root.traverse((o) => { if ((o as THREE.Bone).isBone && VRM_HUMAN_BONES.has(o.name)) m[o.name] = o; });
   const out: Record<string, THREE.Object3D> = {};
   for (const [k, v] of Object.entries(m)) if (v) out[k] = v;
   return out;

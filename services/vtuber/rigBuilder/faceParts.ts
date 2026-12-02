@@ -104,30 +104,35 @@ export function buildFaceParts(opts: {
     // so the lids (the cut rim) close over it.
     const r = width * 0.46;
     const centre = rim.clone().addScaledVector(F.Z, -r * 1.05);
-    const bone = new THREE.Bone();
-    bone.name = side === 'left' ? 'LeftEye' : 'RightEye';
+    // A body that already has eye bones (Plajah body contract: leftEye / rightEye under head, unweighted) gets them
+    // moved onto the fitted eyes; other rigs get new LeftEye / RightEye bones.
+    const existing = head.children.find((c) => (c as THREE.Bone).isBone && c.name.toLowerCase() === `${side}eye`) as THREE.Bone | undefined;
+    const bone = existing ?? new THREE.Bone();
+    if (!existing) bone.name = side === 'left' ? 'LeftEye' : 'RightEye';
     bone.position.copy(centre).applyMatrix4(toHead);
-    head.add(bone);
+    if (existing) {
+      const bi = skel.bones.indexOf(existing);
+      if (bi >= 0) skel.boneInverses[bi].multiplyMatrices(headBind, new THREE.Matrix4().makeTranslation(bone.position.x, bone.position.y, bone.position.z)).invert();
+    } else head.add(bone);
     eyes[side] = { bone, centre, r };
   }
-  const newBones = wantEyes ? [eyes.left.bone, eyes.right.bone] : [];
+  const newBones = wantEyes ? [eyes.left.bone, eyes.right.bone].filter((b) => !skel.bones.includes(b)) : [];
   const newInv = newBones.map((b) =>
     new THREE.Matrix4().multiplyMatrices(headBind, new THREE.Matrix4().makeTranslation(b.position.x, b.position.y, b.position.z)).invert()
   );
-  const base = skel.bones.length;
   const skeleton = new THREE.Skeleton([...skel.bones, ...newBones], [...skel.boneInverses, ...newInv]);
   body.bind(skeleton, body.bindMatrix);
 
   const meshes: THREE.SkinnedMesh[] = [];
   const eyeMat = new THREE.MeshStandardMaterial({ map: eyeTexture(opts.irisColor), roughness: 0.25, metalness: 0 });
   eyeMat.name = 'Eyes';
-  (wantEyes ? (['left', 'right'] as const) : []).forEach((side, k) => {
+  (wantEyes ? (['left', 'right'] as const) : []).forEach((side) => {
     const e = eyes[side];
     const g = new THREE.SphereGeometry(e.r, 24, 16);
     // On three's sphere u = 0.25 faces +Z; a half turn brings the iris (u = 0.75) there.
     g.applyMatrix4(new THREE.Matrix4().makeRotationY(Math.PI));
     g.applyMatrix4(faceMatrix(F, e.centre));
-    meshes.push(skinned(g, eyeMat, base + k, side === 'left' ? 'EyeLeft' : 'EyeRight'));
+    meshes.push(skinned(g, eyeMat, skeleton.bones.indexOf(e.bone), side === 'left' ? 'EyeLeft' : 'EyeRight'));
   });
 
   // ── Mouth ──

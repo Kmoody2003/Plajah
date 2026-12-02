@@ -1,0 +1,49 @@
+// Standalone dev server for the Plajah avatar lab (base bodies → rig builder → VRM, read-back, scoring):
+//   npx vite --config avatar-lab.vite.config.mjs  ->  http://127.0.0.1:4397/
+import { defineConfig } from 'vite';
+
+const BASES = process.env.AVATAR_BASES_DIR ?? 'D:/Plajah Runtime/avatar/bases';
+const ID = /^[a-z0-9-]+$/;
+const FILE = /^[a-z0-9_.-]+\.(glb|vrm|json|png|jpg)$/;
+
+const serveLabAtRoot = {
+  name: 'avatar-lab-root',
+  configureServer(server) {
+    server.middlewares.use((req, _res, next) => {
+      if (req.url === '/' || req.url === '/index.html') req.url = '/avatar-lab.html';
+      next();
+    });
+  },
+};
+
+// Lab-only file bridge to the base-body work folder on D: — GET reads a file, POST writes one. Fixed folder, plain names.
+const basesBridge = {
+  name: 'avatar-lab-bases',
+  configureServer(server) {
+    server.middlewares.use('/__bases', async (req, res) => {
+      const [, id, name] = new URL(req.url, 'http://x').pathname.split('/');
+      if (!ID.test(id || '') || !FILE.test(name || '')) { res.statusCode = 400; res.end(); return; }
+      const fs = await import('node:fs');
+      const path = `${BASES}/${id}/${name}`;
+      if (req.method === 'POST') {
+        const chunks = [];
+        for await (const c of req) chunks.push(c);
+        fs.mkdirSync(`${BASES}/${id}`, { recursive: true });
+        fs.writeFileSync(path, Buffer.concat(chunks));
+        res.end('ok');
+        return;
+      }
+      if (!fs.existsSync(path)) { res.statusCode = 404; res.end(); return; }
+      res.setHeader('Content-Type', name.endsWith('.json') ? 'application/json' : 'application/octet-stream');
+      res.end(fs.readFileSync(path));
+    });
+  },
+};
+
+export default defineConfig({
+  cacheDir: 'node_modules/.vite-avatar-lab',
+  plugins: [serveLabAtRoot, basesBridge],
+  optimizeDeps: { entries: ['avatar-lab.html'] },
+  // No watcher: parallel sessions edit files across the repo. Restart to pick up changes.
+  server: { host: '127.0.0.1', port: 4397, strictPort: true, hmr: false, watch: null },
+});

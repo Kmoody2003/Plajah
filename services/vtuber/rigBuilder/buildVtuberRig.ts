@@ -39,6 +39,8 @@ export interface BuildOptions {
   eyes?: boolean;
   /** false = no teeth/tongue/mouth interior and no lip cut (e.g. a carved pumpkin mouth). */
   mouth?: boolean;
+  /** The mesh already has real eye openings and lids (MakeHuman / Plajah base bodies): add eyeballs but cut nothing. */
+  existingEyeOpenings?: boolean;
 }
 
 export async function buildVtuberRig(
@@ -52,7 +54,8 @@ export async function buildVtuberRig(
   root.traverse((o) => {
     if (!body && (o as THREE.SkinnedMesh).isSkinnedMesh) body = o as THREE.SkinnedMesh;
   });
-  const head = root.getObjectByName('Head') as THREE.Bone | undefined;
+  // 'Head' (Mixamo-style game rigs) or 'head' (Plajah body contract / VRM names).
+  const head = (root.getObjectByName('Head') ?? root.getObjectByName('head')) as THREE.Bone | undefined;
   if (!body || !head) throw new Error('buildVtuberRig: needs a skinned mesh with a Head bone');
   const mesh: THREE.SkinnedMesh = body;
   mesh.geometry = mesh.geometry.clone();
@@ -87,7 +90,7 @@ export async function buildVtuberRig(
   const after = (mesh.geometry.getIndex()?.count ?? 0) / 3;
 
   const { frame, shapes, jaw } = buildArkitShapes(fitted.points);
-  const cut = transferFace(mesh, fitted.points, frame, shapes, { eyes: opts.eyes !== false, mouth: opts.mouth !== false });
+  const cut = transferFace(mesh, fitted.points, frame, shapes, { eyes: opts.eyes !== false && !opts.existingEyeOpenings, mouth: opts.mouth !== false });
 
   const map = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
   const iris =

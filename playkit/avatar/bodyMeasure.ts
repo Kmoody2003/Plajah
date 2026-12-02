@@ -225,7 +225,7 @@ export function validateBody(s: BodySample, opts: ValidateOptions = {}): Contrac
 
   const face = new Set(s.faceChannels ?? []);
   const missingFace = FACE_CHANNELS.filter((c) => !face.has(c) && !FACE_CHANNELS_OPTIONAL_AS_MORPH.includes(c));
-  if (missingFace.length) (opts.requireFace ? errors : warnings).push(`${missingFace.length} face channels missing (the rig builder adds them)`);
+  if (missingFace.length) (opts.requireFace ? errors : warnings).push(`${missingFace.length} face channels missing: ${missingFace.join(', ')}`);
 
   return { ok: errors.length === 0, errors, warnings, measured };
 }

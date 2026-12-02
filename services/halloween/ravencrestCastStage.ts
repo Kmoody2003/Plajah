@@ -155,7 +155,7 @@ export function buildStageRig(gltf: GLTF, opts: { clone?: boolean } = {}): Stage
 
   const root = new THREE.Group();
   root.add(model);
-  const head = model.getObjectByName('Head') ?? null;
+  const head = model.getObjectByName('Head') ?? model.getObjectByName('head') ?? null; // Mixamo-style or VRM / Plajah contract names
   const neck = model.getObjectByName('Neck') ?? model.getObjectByName('neck') ?? null;
   const rest: StageRig['rest'] = [];
   model.traverse((o) => {
@@ -169,17 +169,17 @@ export function buildStageRig(gltf: GLTF, opts: { clone?: boolean } = {}): Stage
     return undefined;
   };
   const bones: StageRig['bones'] = {
-    spine: find('Spine2', 'Spine02', 'Spine1', 'Spine01', 'Spine'),
-    leftArm: find('LeftArm'),
-    leftForeArm: find('LeftForeArm'),
-    rightArm: find('RightArm'),
-    rightForeArm: find('RightForeArm'),
-    leftHand: find('LeftHand'),
-    rightHand: find('RightHand'),
+    spine: find('Spine2', 'Spine02', 'Spine1', 'Spine01', 'Spine', 'upperChest', 'chest', 'spine'),
+    leftArm: find('LeftArm', 'leftUpperArm'),
+    leftForeArm: find('LeftForeArm', 'leftLowerArm'),
+    rightArm: find('RightArm', 'rightUpperArm'),
+    rightForeArm: find('RightForeArm', 'rightLowerArm'),
+    leftHand: find('LeftHand', 'leftHand'),
+    rightHand: find('RightHand', 'rightHand'),
   };
   // Torso bones by structure (rigs name their spine chain differently, even in reverse order):
   // the spine bone right under the hips, and the bone the neck hangs from.
-  const hips = find('Hips');
+  const hips = find('Hips', 'hips');
   bones.lowSpine = hips?.children.find((ch) => (ch as THREE.Bone).isBone && /spine/i.test(ch.name));
   bones.chest = neck?.parent && neck.parent !== bones.lowSpine ? neck.parent : undefined;
 

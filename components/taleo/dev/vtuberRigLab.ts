@@ -42,8 +42,9 @@ const TESTS: Array<[string, Record<string, number>, string[]]> = [
 
 let landmarker: Promise<any> | null = null;
 
-export async function sheet(name: string) {
-  const rig = await loadVrmRig(`${OUT}/${name}.vrm`);
+/** `opts.url` / `opts.save` let other labs (the avatar lab) read a VRM from elsewhere and keep the sheet themselves. */
+export async function sheet(name: string, opts: { url?: string; save?: (jpg: Blob) => Promise<unknown> } = {}) {
+  const rig = await loadVrmRig(opts.url ?? `${OUT}/${name}.vrm`);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x6a6a70);
   scene.add(new THREE.AmbientLight(0xffffff, 1.5));
@@ -101,7 +102,7 @@ export async function sheet(name: string) {
   holder.appendChild(strip);
   document.body.appendChild(holder);
   const blob = await new Promise<Blob>((res) => strip.toBlob((b) => res(b!), 'image/jpeg', 0.85));
-  await fetch(`/__vtuber?name=${name}_sheet.jpg`, { method: 'POST', body: blob });
+  await (opts.save ? opts.save(blob) : fetch(`/__vtuber?name=${name}_sheet.jpg`, { method: 'POST', body: blob }));
   return scores;
 }
 
