@@ -6295,7 +6295,7 @@ function teardownRun(): void {
 // ---------- motorsport venues: their events, the world vehicle types, the derby and truck-pull minigames ----------
 // free roam drives the vehicle type picked on the map (or with V at a standstill); venue events bring their own (motorbikes to motocross and supercross,
 // the monster truck to the pull, a garage car to the oval and the derby)
-let freeVehicle: VehicleKind = ((): VehicleKind => { try { const v = localStorage.getItem('apex.vehicle'); return v === 'moto' || v === 'monster' ? v : 'car'; } catch { return 'car'; } })();
+let freeVehicle: VehicleKind = ((): VehicleKind => { try { const v = localStorage.getItem('apex.vehicle'); return v === 'moto' || v === 'street' || v === 'monster' ? v : 'car'; } catch { return 'car'; } })();
 let driveVehicle: VehicleKind = 'car';
 let nextVehicle: VehicleKind | null = null;                                          // set by a venue event for the drive it starts
 let pendingVenue: { ev: VenueEvent; derby?: DerbyGame } | null = null;
@@ -6313,7 +6313,7 @@ function setFreeVehicle(v: VehicleKind): void {
 /** the venue event cards on the map screen (after the venues are built) */
 function venueEventsReady(): void {
   if (!venues) return;
-  vehicleCardSub = addMenuCard('VEHICLE TYPE', 'Car · Motorbike · Monster truck', '', '#b18cff', () => { const order: VehicleKind[] = ['car', 'moto', 'monster']; setFreeVehicle(order[(order.indexOf(freeVehicle) + 1) % 3]); });
+  vehicleCardSub = addMenuCard('VEHICLE TYPE', 'Car · Motorbike · Street motorcycle · Monster truck', '', '#b18cff', () => { const order: VehicleKind[] = ['car', 'moto', 'street', 'monster']; setFreeVehicle(order[(order.indexOf(freeVehicle) + 1) % order.length]); });
   setFreeVehicle(freeVehicle);
   for (const ev of venues.events()) addMenuCard(ev.tag, ev.name, ev.sub, ev.color, () => openVenueBrief(ev));
 }
@@ -6357,7 +6357,7 @@ function startVenueEvent(ev: VenueEvent): void {
 function makeWorldCar(id: string): THREE.Group {
   const kind = id.slice(6) as Exclude<VehicleKind, 'car'>;
   const holder = new THREE.Group(); holder.name = 'player-car';
-  const rig = makeWorldRig(kind, kind === 'moto' ? 0xff6a00 : 0x2a8f3a);
+  const rig = makeWorldRig(kind, kind === 'moto' ? 0xff6a00 : kind === 'street' ? 0x1f4d34 : 0x2a8f3a);
   holder.add(rig.group);
   holder.userData.carId = id; holder.userData.scanReady = true; holder.userData.update = rig.update;
   return holder;
@@ -6365,8 +6365,8 @@ function makeWorldCar(id: string): THREE.Group {
 /** V at a standstill in free roam: the next vehicle type, swapped in where the car stands */
 function cycleVehicle(): void {
   if (!driving || driving.circuitId !== 'free' || venueRun || pursuitMode || delivery || driving.ps.speedMps > 3) return;
-  const order: VehicleKind[] = ['car', 'moto', 'monster'];
-  setFreeVehicle(order[(order.indexOf(driveVehicle) + 1) % 3]);
+  const order: VehicleKind[] = ['car', 'moto', 'street', 'monster'];
+  setFreeVehicle(order[(order.indexOf(driveVehicle) + 1) % order.length]);
   driveVehicle = freeVehicle;
   applyActiveCar();
   if (driveVehicle !== 'car') SOV_SPEC = worldVehicleSpec(driveVehicle);

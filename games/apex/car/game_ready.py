@@ -1,6 +1,6 @@
 """Make a generated, textured car shell game-ready (car pipeline, after the bake-off and its review).
 
-  python -I game_ready.py <car folder> <winner.glb> <out dir> [--dims 4.78,1.98,1.37] [--lods 150000,40000,12000] [--wheel-scale 1 --wheel-margin m --wheel-inner x]
+  python -I game_ready.py <car folder> <winner.glb> <out dir> [--dims 4.78,1.98,1.37] [--lods 150000,40000,12000] [--wheel-scale 1 --wheel-margin m --wheel-inner x | --wheels-from-fit --wheel-halfwidth h]
 
 1. Orient and size: nose +Z, y up, wheels on y = 0, centred, scaled to the design's length/width/height
    (finish_shell.py's nose finder; no mirroring: the textures carry lettering).
@@ -337,7 +337,10 @@ def main():
 
     # 2. wheels: measure, then cut the baked ones out
     ws = float(sys.argv[sys.argv.index('--wheel-scale') + 1]) if '--wheel-scale' in sys.argv else 1.0
-    wh = find_wheels(pos, dims, ws)
+    if '--wheels-from-fit' in sys.argv and fit.get('wheels'):                          # measured on the sheet (a bike: one track, no side to fit)
+        wh = {w['end']: {'z': w['z'], 'r': w['r'], 'x': w.get('x', 0.0), 'sideDisagreeM': 0.0} for w in fit['wheels'] if 'end' in w}
+    else:
+        wh = find_wheels(pos, dims, ws)
     report['wheels'] = wh
     cen = pos[faces].mean(1)
     cut = np.zeros(len(faces), bool)
@@ -345,7 +348,10 @@ def main():
         d = np.hypot(cen[:, 2] - w['z'], cen[:, 1] - w['r'])
         margin = float(sys.argv[sys.argv.index('--wheel-margin') + 1]) if '--wheel-margin' in sys.argv else 0.025 * ws   # beyond the fitted radius
         inner = float(sys.argv[sys.argv.index('--wheel-inner') + 1]) if '--wheel-inner' in sys.argv else dims[1] / 2 - 0.30 * ws   # |x| the cut reaches in to
-        cut |= (d < w['r'] + margin) & (np.abs(cen[:, 0]) > inner)
+        if '--wheel-halfwidth' in sys.argv:                                            # a bike's tyre sits on the centreline: cut within its half width
+            hw = float(sys.argv[sys.argv.index('--wheel-halfwidth') + 1]); cut |= (d < w['r'] + margin) & (np.abs(cen[:, 0] - w['x']) < hw)
+        else:
+            cut |= (d < w['r'] + margin) & (np.abs(cen[:, 0]) > inner)
     faces = faces[~cut]
     report['wheelFacesCut'] = int(cut.sum())
 

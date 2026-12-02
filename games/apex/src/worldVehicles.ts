@@ -8,12 +8,16 @@ import { loadVehicleModel } from './vehicleModels';
 // on the catalog's archetypes and then given its own numbers, and a procedural body: the bike leans into its turns with its rider, the truck's huge tyres
 // ride its long-travel suspension. Both use the same rig interface as the cars (update(speed, steer, dt, lights, brake, wetNight, wheelComp)).
 
-export type VehicleKind = 'car' | 'moto' | 'monster';
-export const VEHICLE_LABEL: Record<VehicleKind, string> = { car: 'Garage car', moto: 'Motorbike', monster: 'Monster truck' };
+export type VehicleKind = 'car' | 'moto' | 'street' | 'monster';
+export const VEHICLE_LABEL: Record<VehicleKind, string> = { car: 'Garage car', moto: 'Motorbike', street: 'Street motorcycle', monster: 'Monster truck' };
 
 const MOTO_DEF: CarDef = {
   id: 'world_moto', make: 'Ridgeback', name: 'RX 690 Rally', pi: 640, drivetrain: 'RWD', powertrain: 'ice', aspiration: 'Naturally Aspirated', engineText: '690 cc single',
   hp: 78, kg: 238, archetype: 'buggy', price: 0, unlock: { kind: 'start' }, body: 'procedural', summary: 'A 690 single on long-travel suspension: motocross, sand and mountain trails.', sheetUrl: '',
+};
+const STREET_DEF: CarDef = {
+  id: 'world_street', make: 'Ridgeback', name: 'Heritage 1200', pi: 560, drivetrain: 'RWD', powertrain: 'ice', aspiration: 'Naturally Aspirated', engineText: '1200 cc parallel twin',
+  hp: 79, kg: 236, archetype: 'buggy', price: 0, unlock: { kind: 'start' }, body: 'procedural', summary: 'A classic parallel-twin roadster: spoked wheels, a long saddle and torque everywhere.', sheetUrl: '',
 };
 const MONSTER_DEF: CarDef = {
   id: 'world_monster', make: 'Ironhide', name: 'Mauler', pi: 600, drivetrain: 'AWD', powertrain: 'ice', aspiration: 'Supercharged', engineText: '9.4L supercharged V8 (methanol)',
@@ -36,6 +40,16 @@ export function worldVehicleSpec(kind: Exclude<VehicleKind, 'car'>): CarSpec {
     s.suspension = { ...s.suspension, springRateNm: 11000, damperNsM: 1400, antiRollFactor: 0.2, travelM: 0.3, rideHeightM: 0.3, architecture: 'Long-travel WP forks' };
     s.brakes = { ...s.brakes, maxTorqueNm: 1100, systemName: 'Dual-piston disc' };
     s.dyn = designDyn(s, { tyre: 'allTerrain', frontWeight: 0.47, ratios: s.gearRatios, steerMax: 0.62, lsd: 0, widthF: 130, widthR: 150, keepFinal: true });
+  } else if (kind === 'street') {
+    // the classic roadster: the motorbike's single-track footprint, on road tyres, lower and heavier, softer travel
+    s = stockSpec(STREET_DEF);
+    Object.assign(s, { length: 2.2, width: 0.86, height: 1.15, wheelbase: 1.45, trackWidth: 0.9, wheelRadius: 0.33, cgHeightM: 0.58, corneringGrip: 1.15, aeroDownforce: 0.2, steerMaxRad: 0.55, topSpeedMps: 60, offroadGrip: 0.05 });
+    s.gearRatios = [2.6, 1.85, 1.45, 1.2, 1.03, 0.9];
+    s.finalDrive = 3.3;
+    s.engine = { ...s.engine, idleRpm: 1100, redlineRpm: 7500, torqueCurve: [0.82, 0.95, 1.0, 0.97, 0.9, 0.78], pitchBaseHz: 48 };
+    s.suspension = { ...s.suspension, springRateNm: 16000, damperNsM: 1600, antiRollFactor: 0.2, travelM: 0.12, rideHeightM: 0.16, architecture: 'Telescopic forks, twin shocks' };
+    s.brakes = { ...s.brakes, maxTorqueNm: 1300, systemName: 'Twin-piston disc' };
+    s.dyn = designDyn(s, { tyre: 'sport', frontWeight: 0.48, ratios: s.gearRatios, steerMax: 0.55, lsd: 0, widthF: 100, widthR: 150, keepFinal: true });
   } else {
     s = stockSpec(MONSTER_DEF);
     Object.assign(s, { length: 5.6, width: 3.7, height: 3.4, wheelbase: 3.5, trackWidth: 3.0, wheelRadius: 0.84, cgHeightM: 1.5, corneringGrip: 0.98, aeroDownforce: 0.2, steerMaxRad: 0.55, topSpeedMps: 40, offroadGrip: 0.18 });
@@ -85,7 +99,7 @@ function wheel(radius: number, width: number, rim: number, rimColor: number, kno
 }
 
 /** the motorbike with its rider; local +z forward, ground at y = 0 */
-export function makeMotoRig(paint = 0xff6a00, riderColor = 0x1d2a44): WorldRig {
+export function makeMotoRig(paint = 0xff6a00, riderColor = 0x1d2a44, model: 'dirtbike' | 'classic' = 'dirtbike'): WorldRig {
   const root = new THREE.Group(); root.name = 'world-moto';
   const lean = new THREE.Group(); root.add(lean);                                  // rolls about the contact line
   const P = std(paint, 0.35, 0.15), dark = std(0x1a1b1e, 0.55, 0.4), alu = std(0xb8bcc2, 0.3, 0.85), seat = std(0x111111, 0.8), rider = std(riderColor, 0.7), white = std(0xf2f2f2, 0.5);
@@ -117,6 +131,18 @@ export function makeMotoRig(paint = 0xff6a00, riderColor = 0x1d2a44): WorldRig {
     limb(hip.clone().add(new THREE.Vector3(sx * 0.12, 0, 0)), knee, 0.075, rider, body); limb(knee, foot, 0.06, dark, body);
     limb(sh.clone().add(new THREE.Vector3(sx * 0.18, 0, 0)), elbow, 0.055, rider, body); limb(elbow, hand, 0.045, rider, body);
   }
+  // the bike built from Kenne's sheet (games/apex/vehicles: the blue '#2' dirt bike or the classic roadster, the car pipeline's high-quality path):
+  // it replaces the code frame and front end; the rider and the spinning wheels stay, the wheels sized and moved onto the model's axles
+  void loadVehicleModel(model).then((m) => {
+    if (!m) return;
+    frame.visible = false; for (const c of front.children) if (c !== fw) c.visible = false;
+    const lod = m.lod(); lean.add(lod);
+    if (m.wheels) {
+      const f = m.wheels.front, r = m.wheels.rear;
+      front.position.set(0, f.r, f.z); fw.scale.setScalar(f.r / R); rw.position.set(0, r.r, r.z); rw.scale.setScalar(r.r / R);
+    }
+    if (model === 'classic') { body.position.y = -0.12; body.position.z = -0.32; }                         // seated lower and further back on the roadster
+  });
   let leanNow = 0, spin = 0;
   const update: RigUpdate = (sp, st, dt) => {
     spin += (sp / R) * dt;
@@ -196,5 +222,5 @@ export function makeMonsterRig(paint = 0x2a8f3a, accent = 0xf2c200): WorldRig {
 
 /** a rig for a world vehicle */
 export function makeWorldRig(kind: Exclude<VehicleKind, 'car'>, paint?: number): WorldRig {
-  return kind === 'moto' ? makeMotoRig(paint) : makeMonsterRig(paint);
+  return kind === 'moto' ? makeMotoRig(paint) : kind === 'street' ? makeMotoRig(paint, 0x2a2018, 'classic') : makeMonsterRig(paint);
 }

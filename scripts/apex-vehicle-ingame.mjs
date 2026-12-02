@@ -15,12 +15,17 @@ const skip = () => page.evaluate(() => { const x = [...document.querySelectorAll
 await page.evaluate(() => window.regionViewer.startDrive('free'));
 for (let t = 0; t < 40 && ((await page.evaluate(() => window.regionViewer.drive()?.lock ?? 1)) > 0); t++) await page.waitForTimeout(1000);
 await skip();
-for (let i = 0; i < 6 && (await page.evaluate(() => window.regionViewer.drive()?.car?.userData?.carId)) !== 'world:monster'; i++) { await skip(); await page.keyboard.press('KeyV'); await page.waitForTimeout(2500); }   // V cycles car -> motorbike -> monster truck
-await page.waitForTimeout(6000); await skip();
-const veh = await page.evaluate(() => window.regionViewer.drive()?.car?.userData?.carId);
-await page.evaluate(() => { const d = window.regionViewer.drive(), p = d.car.position, y = d.ps.yaw; window.regionViewer.cam(p.x + Math.sin(y + 2.4) * 11, p.y + 3.2, p.z + Math.cos(y + 2.4) * 11, p.x, p.y + 1.6, p.z); });
-await page.waitForTimeout(4000); await page.screenshot({path: path.join(out, 'monster.jpg'), quality: 86});
-await page.evaluate(() => window.regionViewer.cam());
+const shots = {};
+for (const want of ['world:moto', 'world:street', 'world:monster']) {
+  for (let i = 0; i < 6 && (await page.evaluate(() => window.regionViewer.drive()?.car?.userData?.carId)) !== want; i++) { await skip(); await page.keyboard.press('KeyV'); await page.waitForTimeout(2500); }   // V cycles car -> motorbike -> street -> monster truck
+  await page.waitForTimeout(6000); await skip();
+  const dist = want === 'world:monster' ? 11 : 5.5;
+  await page.evaluate((dd) => { const d = window.regionViewer.drive(), p = d.car.position, y = d.ps.yaw; window.regionViewer.cam(p.x + Math.sin(y + 2.2) * dd, p.y + dd * 0.3, p.z + Math.cos(y + 2.2) * dd, p.x, p.y + dd * 0.12, p.z); }, dist);
+  await page.waitForTimeout(4000); const name = want.slice(6); await page.screenshot({path: path.join(out, name + '.jpg'), quality: 86});
+  shots[name] = await page.evaluate(() => window.regionViewer.drive()?.car?.userData?.carId);
+  await page.evaluate(() => window.regionViewer.cam());
+}
+const veh = shots;
 // 2. the derby
 if (!process.env.SKIP_DERBY) {
 var ev = await page.evaluate(() => { const e = window.apexWorld.venues.events().find((x) => x.kind === 'derby' && !x.derbyMode); if (e) window.apexWorld.startVenueEvent(e); return e?.name; });

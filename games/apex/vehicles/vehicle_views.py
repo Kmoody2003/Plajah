@@ -27,6 +27,13 @@ VEH = {
         'back': ((955, 455, 1250, 685), [])}),
     'derby01': dict(sheet='Battered_destruction_derby_car_d\u2026_1fa34a77.jpg', views={
         'front': ((120, 128, 460, 385), []), 'left': ((560, 145, 1295, 365), []), 'back': ((120, 432, 460, 705), [])}),
+    # the dirt bike's side is drawn nose-right (its right flank): 'right', and the left is its mirror
+    'dirtbike': dict(sheet='Dirt_bike_design_asset_sheet_33a22707.jpg', open=True, views={
+        'front': ((735, 105, 960, 450), []), 'right': ((65, 95, 655, 445), []), 'back': ((1040, 108, 1265, 450), [])}),
+    # the classic: both flanks drawn; the tank badge and the engine-cover emblem (a real maker's marks) are painted out (`inpaint`)
+    'classic': dict(sheet='Classic_motorcycle_design_asset_…_43d843ea.jpg', open=True, views={
+        'front': ((85, 95, 295, 405), []), 'left': ((400, 95, 965, 405), []), 'right': ((715, 395, 1262, 705), []), 'back': ((1050, 95, 1255, 405), [])},
+        inpaint={'left': [(183, 95, 234, 119)], 'right': [(318, 98, 369, 122), (268, 215, 305, 255)]}),
 }
 
 
@@ -66,6 +73,11 @@ def main():
         paper = tuple(int(v) for v in np.median(np.concatenate([a[:3].reshape(-1, 3), a[-3:].reshape(-1, 3)]), 0))
         d = ImageDraw.Draw(im)
         for b in erase: d.rectangle(b, fill=paper)
+        if c.get('inpaint', {}).get(name):                                                # marks painted out from their surroundings
+            import cv2
+            bgr = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2BGR); mk = np.zeros(bgr.shape[:2], np.uint8)
+            for x0, y0, x1, y1 in c['inpaint'][name]: mk[y0:y1, x0:x1] = 255
+            im = Image.fromarray(cv2.cvtColor(cv2.inpaint(bgr, mk, 7, cv2.INPAINT_TELEA), cv2.COLOR_BGR2RGB)); a = np.asarray(im)
         # these sheets are photo-style renders on a smooth dark backdrop (a gradient, so neither one paper colour nor rembg separates them): the
         # vehicle is what stands out from the local backdrop (a wide median), holes filled, the big shape kept
         from scipy import ndimage as ndi
@@ -79,14 +91,17 @@ def main():
         lab, n = ndi.label(m)
         if n: sz = ndi.sum(m, lab, range(1, n + 1)); m = np.isin(lab, [i + 1 for i, v in enumerate(sz) if v >= sz.max() * 0.05])
         m = ndi.binary_fill_holes(ndi.binary_closing(m, np.ones((5, 5))))
-        if name in ('front', 'back'): m = end_fill(m)
+        if name in ('front', 'back') and not c.get('open'): m = end_fill(m)              # (a bike is open between bars and forks: no fill)
         rgba = im.convert('RGBA'); rgba.putalpha(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.7)))
         sq = air_shell.square_rgba(rgba)
         # the cloud engines take a plain background: composite on white
         flat = Image.new('RGB', sq.size, (255, 255, 255)); flat.paste(sq, mask=sq.split()[3])
         flat.save(out / f'{name}_{vid}.png'); sq.save(out / f'cut_{name}.png')
-        if name == 'left':
+        # one flank drawn: the other is its mirror
+        if name == 'left' and 'right' not in c['views']:
             flat.transpose(Image.FLIP_LEFT_RIGHT).save(out / f'right_{vid}.png'); sq.transpose(Image.FLIP_LEFT_RIGHT).save(out / 'cut_right.png')
+        if name == 'right' and 'left' not in c['views']:
+            flat.transpose(Image.FLIP_LEFT_RIGHT).save(out / f'left_{vid}.png'); sq.transpose(Image.FLIP_LEFT_RIGHT).save(out / 'cut_left.png')
         print(f'{vid}: {name}', flush=True)
 
 
