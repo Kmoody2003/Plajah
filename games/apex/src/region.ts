@@ -161,7 +161,11 @@ import { buildTownSidewalks } from './townStreets';
 import { buildParkedCars } from './parkedCars';
 import { loadCarLibraryModels } from './carLibraryInstancer';
 import { denseArea } from './sim/signals';
-import type { UserMapData } from './sim/data';
+import { featuresToSim, type UserMapData } from './sim/data';
+import { levelCrossingPatches } from './sim/rail';
+import { layoutAirport } from './sim/airport';
+import { airportKeepOut, blocksAirfield, keepOut, routeAround, sdBox, type KeepBox, type KeepOut } from './sim/airfieldClear';
+import { designAirfield } from './air/airfield';
 import { buildPortDistrict, carvePlatform, inPort, type PortData } from './portDistrict';
 import { injectRoadPbr, roadUniforms, loadRoadPbr, loadPbr1K, roadRipples, createUsRoadTexture } from './roadpbr';
 import { buildWildlifeWorld, type WildlifeWorld } from './wildlifeWorld';
@@ -2206,6 +2210,11 @@ let industrialYs: number[] | undefined;               // its design heights alon
 let indNear: ((x: number, z: number, r: number) => boolean) | null = null;
 let simPlan: SimPlan | null = null;                 // road graph, rails and airfield from the map editor (src/simLayer.ts)
 let simLayer: SimLayer | null = null;
+/** the airfields' fenced airside (sim/airfieldClear.ts): roads go round it, nothing is built in it or up into the approach; set at boot */
+let airfieldKeeps: KeepOut[] = [];
+/** the terminals: landside, outside the fence, but no other building on their site */
+let airfieldSites: KeepBox[] = [];
+const airfieldBlocked = (x: number, z: number, r: number, h: number): boolean => airfieldKeeps.some((K) => blocksAirfield(K, x, z, r, h, airfieldSites));
 let townWalks: ReturnType<typeof buildTownSidewalks> | null = null;   // town street curbs and sidewalks (src/townStreets.ts)
 let refDress: RefDressing | null = null;                                               // what the reference scenes' places were missing (src/referenceScenes.ts)
 let parked: ReturnType<typeof buildParkedCars> | null = null;                         // parked cars at the curbs and in driveways
@@ -2902,6 +2911,7 @@ async function buildCity(): Promise<void> {
   cityItems = ((await res.json()) as { items: CityItem[] }).items.filter((it) => {
     if (venues?.data.arena.replacesSlug && it.slug === venues.data.arena.replacesSlug) return false;   // Ironport Arena is now the enterable venue (venues/arena.ts)
     const cx = it.bx ?? it.x, cz = it.bz ?? it.z, c = Math.cos(it.rotY), sn = Math.sin(it.rotY);
+    if (airfieldBlocked(cx, cz, Math.hypot(it.w, it.d) / 2, it.h)) return false;       // nothing on the airfield or up into its approach (the hotel and farm by the runway)
     for (const [u, v] of [[0, 0], [-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5], [0, -0.5], [0, 0.5], [-0.5, 0], [0.5, 0]]) {
       const lx = u * it.w, lz = v * it.d;
       if (onCourse(cx + lx * c + lz * sn, cz - lx * sn + lz * c, 1, [IND, CIV])) return false;
@@ -5847,7 +5857,7 @@ function keepYardsOffCourse(d: YardData): YardData {
       let run: number[] | null = null;
       for (let k = 0; k < n; k++) {
         const a = k / n, b = (k + 1) / n, ax = x0 + (x1 - x0) * a, az = z0 + (z1 - z0) * a, bx = x0 + (x1 - x0) * b, bz = z0 + (z1 - z0) * b;
-        const bad = onCourse(ax, az, 0.5) || onCourse(bx, bz, 0.5) || onCourse((ax + bx) / 2, (az + bz) / 2, 0.5);
+        const bad = onCourse(ax, az, 0.5) || onCourse(bx, bz, 0.5) || onCourse((ax + bx) / 2, (az + bz) / 2, 0.5) || airfieldBlocked(ax, az, 0, 0) || airfieldBlocked(bx, bz, 0, 0);
         if (bad) { if (run) { out.push(run); run = null; } continue; }
         if (run) { run[2] = bx; run[3] = bz; } else run = [ax, az, bx, bz, ...rest];
       }
@@ -5855,7 +5865,7 @@ function keepYardsOffCourse(d: YardData): YardData {
     }
     return out;
   };
-  const pt = (list: number[][] | undefined, r: (it: number[]) => number): number[][] | undefined => list?.filter((it) => !onCourse(it[0], it[1], r(it)));
+  const pt = (list: number[][] | undefined, r: (it: number[]) => number): number[][] | undefined => list?.filter((it) => !onCourse(it[0], it[1], r(it)) && !airfieldBlocked(it[0], it[1], r(it), 0));   // nor on an airfield (the farm by Halcyon's runway)
   return {
     ...d,
     garages: pt(d.garages, () => 5) ?? [], fences: seg(d.fences) ?? [], walks: seg(d.walks), sideFences: seg(d.sideFences), pickets: seg(d.pickets), chain: seg(d.chain),
@@ -8451,8 +8461,19 @@ async function boot(): Promise<void> {
   { const dw = await fetch(BASE + 'driveways.json').then((x) => (x.ok ? x.json() : null)).catch(() => null); if (dw) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...dw.roads); } }
   parkingData = await fetch(BASE + 'parking_lots.json').then((x) => (x.ok ? x.json() : null)).catch(() => null);
   // no parking lot on a race course (its surface stood up to 2.3 m over the new Ironworks): a lot whose rectangle touches a course is left out, before its pad is graded
-  if (parkingData) parkingData = (parkingData as number[][]).filter((l) => { const c = Math.cos(l[4] ?? 0), sn = Math.sin(l[4] ?? 0); for (const [u, v] of [[0, 0], [-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5], [0, -0.5], [0, 0.5], [-0.5, 0], [0.5, 0]]) { const lx = u * l[2], lz = v * l[3]; if (onCourse(l[0] + lx * c + lz * sn, l[1] - lx * sn + lz * c, 1)) return false; } return true; });
+  if (parkingData) parkingData = (parkingData as number[][]).filter((l) => { if (airfieldBlocked(l[0], l[1], Math.hypot(l[2], l[3]) / 2, 0)) return false; const c = Math.cos(l[4] ?? 0), sn = Math.sin(l[4] ?? 0); for (const [u, v] of [[0, 0], [-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5], [0, -0.5], [0, 0.5], [-0.5, 0], [0.5, 0]]) { const lx = u * l[2], lz = v * l[3]; if (onCourse(l[0] + lx * c + lz * sn, l[1] - lx * sn + lz * c, 1)) return false; } return true; });
   utilData = await fetch(BASE + 'utilities.json').then((x) => (x.ok ? x.json() : null)).catch(() => null);
+  // the airport's substation was planned on the terminal's footprint: it moves out, landside, past the terminal road
+  // (and the pylon that ended its line there goes with it): each is pushed straight out of the airside and the terminal's site
+  const pushOffAirfield = (o: { x: number; z: number }, r: number): void => {
+    const f = (x: number, z: number): number => Math.min(...airfieldKeeps.map((K) => K.sd(x, z)), ...airfieldSites.map((b) => sdBox(b, x, z)));
+    for (let k = 0; k < 60 && airfieldBlocked(o.x, o.z, r, 0); k++) {
+      const gx = f(o.x + 1, o.z) - f(o.x - 1, o.z), gz = f(o.x, o.z + 1) - f(o.x, o.z - 1), l = Math.hypot(gx, gz) || 1;
+      o.x += gx / l * 6; o.z += gz / l * 6;
+    }
+  };
+  for (const sub of utilData?.substations ?? []) pushOffAirfield(sub, 45);
+  for (const py of utilData?.pylons ?? []) pushOffAirfield(py, 6);
   { const us2 = await fetch(BASE + 'utility_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null); if (us2) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...us2.roads); } }
   { const ps = await fetch(BASE + 'port_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null); if (ps) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...ps.roads); } }
   shoreHw = await fetch(BASE + 'shoreline_highway.json').then((x) => (x.ok ? x.json() : null)).catch(() => null);
@@ -8493,6 +8514,20 @@ async function boot(): Promise<void> {
   }
   if (portData) carvePlatform(heights, meta.width, meta.height, meta.mpp, portData);
   if (utilData) carvePlatform(heights, meta.width, meta.height, meta.mpp, { platform: utilData.platform } as PortData);
+  if (countryNet && airfieldKeeps.length) {
+    // the generated country roads ran straight across the runways: they go round the perimeter fence now (drives and trails stop at it); the airfield's own access road is left alone
+    const out: typeof countryNet.roads = []; let moved = 0, cut = 0;
+    for (const r of countryNet.roads) {
+      if ((r as { airfieldAccess?: boolean }).airfieldAccess) { out.push(r); continue; }
+      let pcs = [r.xz];
+      for (const K of airfieldKeeps) pcs = pcs.flatMap((xz) => routeAround(xz, K, { off: (r.half ?? 3.6) + 16, cutOnly: (r.kind as string) === 'drive' || !!(r as { trail?: boolean }).trail || r.kind === 'dirt' }));
+      if (pcs.length === 1 && pcs[0] === r.xz) { out.push(r); continue; }
+      if (pcs.length) moved++; else cut++;
+      for (const xz of pcs) out.push({ ...r, xz });
+    }
+    countryNet.roads.splice(0, countryNet.roads.length, ...out);
+    console.log('airfield perimeter', moved, 'roads taken round,', cut, 'dropped');
+  }
   // Carve rural small-town graded pads BEFORE planSim() so rail elevations (P.y) & grade crossings match town streets flush!
   carvePads(heights, meta.width, meta.height, meta.mpp, buildRuralTownPads());
   {
@@ -8545,7 +8580,28 @@ async function boot(): Promise<void> {
     const td = await fetch(BASE + 'trails.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as WildData | null;
     if (td) { wild = new Wild(td); console.log('wild', td.trails.length, 'trails', td.marshes.length, 'marshes'); }
     const af = await fetch(BASE + 'airfield.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as AirfieldSpec | null;
-    if (af) { air = new Air(af); if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push({ kind: 'paved', xz: air.accessRoad(), half: 4 }); console.log('airfield', af.name); }
+    if (af) { air = new Air(af); if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push({ kind: 'paved', xz: air.accessRoad(), half: 4, airfieldAccess: true } as typeof countryNet.roads[number]); console.log('airfield', af.name); }
+  }
+  {
+    // the airfields' airside: Halcyon International (the map editor's runway, sim/airport.ts) and Meadowbrook (air/airfield.ts)
+    airfieldKeeps = []; airfieldSites = [];
+    try {
+      const L = layoutAirport(featuresToSim(userMap as unknown as UserMapData | null).airport, 4);
+      if (L) {
+        airfieldKeeps.push(airportKeepOut(L));
+        if (L.terminal.length >= 3) {
+          const uv = L.terminal.map((p) => [(p[0] - L.a[0]) * L.ux + (p[1] - L.a[1]) * L.uz, (p[0] - L.a[0]) * L.vx + (p[1] - L.a[1]) * L.vz]);
+          const u0 = Math.min(...uv.map((q) => q[0])), u1 = Math.max(...uv.map((q) => q[0])), v0 = Math.min(...uv.map((q) => q[1])), v1 = Math.max(...uv.map((q) => q[1]));
+          const cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
+          airfieldSites.push({ cx: L.a[0] + L.ux * cu + L.vx * cv, cz: L.a[1] + L.uz * cu + L.vz * cv, ax: L.ux, az: L.uz, hw: (u1 - u0) / 2 + 10, hd: (v1 - v0) / 2 + 10 });
+        }
+      }
+    } catch (e) { console.warn('airport keep-out failed', e); }
+    if (air) {
+      const D = designAirfield(air.spec, air.spec.level), s = air.spec, c = D.L(55, 0), hl = s.runway.length / 2;
+      // onAirfield's rectangle (95 m either side of the strip's centre, 80 m past each end): its first axis is across the runway
+      airfieldKeeps.push(keepOut([{ cx: c.x, cz: c.z, ax: Math.cos(s.heading), az: -Math.sin(s.heading), hw: 95, hd: hl + 80 }]));
+    }
   }
     const pads: Pad[] = [];
     for (const it of cj?.items ?? []) if (Math.max(it.w, it.d) >= 24) pads.push({ x: it.bx ?? it.x, z: it.bz ?? it.z, w: it.w, d: it.d, rot: it.rotY });   // w, d are the world footprint (as groundMin reads them)
@@ -8634,7 +8690,9 @@ async function boot(): Promise<void> {
       const cls: GradeClass = rr.kind === 'drive' ? 'drive' : rr.kind === 'dirt' || rr.trail ? 'lane' : rr.half === 10 ? 'freeway' : rr.xz === meta.coastal_highway.xz ? 'highway' : rr.town ? 'street' : 'rural';
       roads.push({ xz: rr.xz, half: rr.half ?? 3.6, cls });
     }
-    const st = gradeRoads(heights, meta.width, meta.height, meta.mpp, roads, locked, scenicFlat);   // no later road reshapes the ground under a scenic road
+    // level crossings: the road meets the rails flush (it used to run on at its own grade, so the ballast bed stood up to 0.9 m proud across the road)
+    const xings = simPlan?.net ? levelCrossingPatches(simPlan.net, (x, z) => hAt(x, z)) : [];
+    const st = gradeRoads(heights, meta.width, meta.height, meta.mpp, roads, locked, scenicFlat, xings);   // no later road reshapes the ground under a scenic road
     apexBridge.setCivilStats(apronStats, sanStats, st);
     console.log('civil road sanitizer', sanStats);
     // the new Ironworks leaves the ground twice: over the Port Branch on a bridge, under it in a cutting. Its design heights come from the graded ground, then

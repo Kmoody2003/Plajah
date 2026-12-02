@@ -62,13 +62,38 @@ export function layoutRail(inputs: RailLineInput[], stationsIn: StationInput[], 
             if (crossings.some((c) => c.line === line.index && Math.abs(c.s - s) < 12 && c.edge === e.id)) continue;
             const edgeS = e.cum[k] + hit.u * (e.cum[k + 1] - e.cum[k]);
             const level = e.cls !== 'highway' && e.cls !== 'ramp' && profileModeAt(P, s) === 'ground';
-            crossings.push({ id: crossings.length, line: line.index, s, x, z, roadClass: e.cls, level, edge: e.id, edgeS, twin: e.twin, twinS: e.twin >= 0 ? e.len - edgeS : 0, closed: false, closedFor: 0, rx: (e.pts[k + 1][0] - e.pts[k][0]) / (Math.hypot(e.pts[k + 1][0] - e.pts[k][0], e.pts[k + 1][1] - e.pts[k][1]) || 1), rz: (e.pts[k + 1][1] - e.pts[k][1]) / (Math.hypot(e.pts[k + 1][0] - e.pts[k][0], e.pts[k + 1][1] - e.pts[k][1]) || 1), half: ROAD_CLASS[e.cls as RoadClass].half });
+            crossings.push({ id: crossings.length, line: line.index, s, x, z, roadClass: e.cls, level, edge: e.id, edgeS, twin: e.twin, twinS: e.twin >= 0 ? e.len - edgeS : 0, closed: false, closedFor: 0, rx: (e.pts[k + 1][0] - e.pts[k][0]) / (Math.hypot(e.pts[k + 1][0] - e.pts[k][0], e.pts[k + 1][1] - e.pts[k][1]) || 1), rz: (e.pts[k + 1][1] - e.pts[k][1]) / (Math.hypot(e.pts[k + 1][0] - e.pts[k][0], e.pts[k + 1][1] - e.pts[k][1]) || 1), half: Math.max(ROAD_CLASS[e.cls as RoadClass].half, (e as { half?: number }).half ?? 0) });   // the road's own width where it has one (a 6.4 m collector)
           }
         }
       }
     }
   }
   return { lines, crossings };
+}
+
+/**
+ * Where a road crosses a railway at grade the pavement is flush with the rails: one patch per level crossing, on the track across the road's width,
+ * at the panel height (1 cm under the rail heads). The road grade pass (roadGrade.ts gradeRoads, `fixed`) makes every road through it meet it on its
+ * vertical curves. A crossing whose road runs metres above or below the track either side (it was laid out as a level crossing over a cutting or
+ * an embankment) is left alone: it is not a place a road can meet the rails.
+ */
+export function levelCrossingPatches(net: RailNetwork, ground: (x: number, z: number) => number): { x: number; z: number; ax: number; az: number; along: number; across: number; y: number; slope: number }[] {
+  const out: ReturnType<typeof levelCrossingPatches> = [];
+  for (const c of net.crossings) {
+    if (!c.level) continue;
+    const line = net.lines[c.line], P = line.profile;
+    let i = 0; while (i < P.cum.length - 2 && P.cum[i + 1] < c.s) i++;
+    const L = Math.max(1e-6, P.cum[i + 1] - P.cum[i]), t = Math.max(0, Math.min(1, (c.s - P.cum[i]) / L));
+    const y = P.y[i] + (P.y[i + 1] - P.y[i]) * t;
+    const ax = (P.pts[i + 1][0] - P.pts[i][0]) / L, az = (P.pts[i + 1][1] - P.pts[i][1]) / L;
+    // the road either side, 35 m out: a road that far above or below the rails is not at grade here
+    const side = [-35, 35].map((d) => ground(c.x + c.rx * d, c.z + c.rz * d));
+    if (side.some((h) => Math.abs(h - y) > 3)) continue;
+    const span = line.tracks === 2 ? line.trackSpacing + 3 : 2.6;
+    // across: the panel half-length along the road (span + 1.4, railScenes.ts) and a little more, so the road holds the height over the whole deck
+    out.push({ x: c.x, z: c.z, ax, az, along: c.half / Math.max(0.35, Math.abs(c.rx * az - c.rz * ax)) + 3, across: span + 4.4, y: y + 0.02, slope: (P.y[i + 1] - P.y[i]) / L });
+  }
+  return out;
 }
 
 export type TrainKind = 'passenger' | 'freight';

@@ -3,6 +3,7 @@ import { type AirportLayout, type AirportSim, type Plane, toWorld } from './sim/
 import { distToPoly, pointInPoly, type P2 } from './sim/geom';
 import { piece } from './library/modelled';
 import { mergeByMaterial, mergeStaticScenery } from './carBatch';
+import { airportKeepOut } from './sim/airfieldClear';
 
 /**
  * The airfield in the world: runway with its markings, taxiways, apron with stands, terminal with jet bridges, control tower, hangars,
@@ -175,6 +176,58 @@ export function buildAirportScenes(o: { L: AirportLayout; sim: AirportSim | null
     void pole;
     const sock = new THREE.Mesh(new THREE.ConeGeometry(0.9, 4, 10, 1, true), new THREE.MeshStandardMaterial({ color: 0xff7a1a, side: THREE.DoubleSide, roughness: 0.7 })); sock.rotation.z = Math.PI / 2; sock.position.set(w[0] + 2, Y + 8.5, w[1]); group.add(sock);
     (sock as unknown as { userData: { w: P2 } }).userData.w = w;
+  }
+
+  // ---- perimeter security fence: 2.4 m chain link on posts with three strands of barbed wire, round the airside; the terminal is the way through ----
+  {
+    const K = airportKeepOut(L), ring = K.ring(0, 3);
+    const tuv = L.terminal.map((p) => [(p[0] - L.a[0]) * L.ux + (p[1] - L.a[1]) * L.uz, (p[0] - L.a[0]) * L.vx + (p[1] - L.a[1]) * L.vz]);
+    const atTerminal = (x: number, z: number): boolean => {
+      if (tuv.length < 3) return false;
+      const u = (x - L.a[0]) * L.ux + (z - L.a[1]) * L.uz, v = (x - L.a[0]) * L.vx + (z - L.a[1]) * L.vz;
+      return u > Math.min(...tuv.map((q) => q[0])) - 2 && u < Math.max(...tuv.map((q) => q[0])) + 2 && v > Math.min(...tuv.map((q) => q[1])) - 6 && v < Math.max(...tuv.map((q) => q[1])) + 2;
+    };
+    const FH = 2.4;
+    const linkTex = canvasTex(64, 64, (g) => {
+      g.clearRect(0, 0, 64, 64); g.strokeStyle = 'rgba(205,210,212,0.95)'; g.lineWidth = 2.2;
+      for (let k = -64; k < 128; k += 16) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k + 64, 64); g.stroke(); g.beginPath(); g.moveTo(k + 64, 0); g.lineTo(k, 64); g.stroke(); }
+    });
+    linkTex.wrapS = linkTex.wrapT = THREE.RepeatWrapping;
+    const linkMat = new THREE.MeshStandardMaterial({ map: linkTex, alphaTest: 0.35, transparent: false, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.7 });
+    const pos: number[] = [], uv: number[] = [], idx: number[] = [], wire: number[] = [], posts: number[][] = [];
+    let run = 0, s0 = 0, prev: number[] | null = null, prevY = 0;
+    const flush = (): void => { run = 0; prev = null; };
+    for (let i = 0; i <= ring.length; i++) {
+      const p = ring[i % ring.length];
+      if (atTerminal(p[0], p[1])) { flush(); continue; }
+      const y = Math.max(o.ground(p[0], p[1]), Y - 0.3);
+      if (prev) {
+        const l = Math.hypot(p[0] - prev[0], p[1] - prev[1]);
+        if (l > 12) { flush(); }
+        else {
+          const b = pos.length / 3;
+          pos.push(prev[0], prevY, prev[1], prev[0], prevY + FH, prev[1], p[0], y, p[1], p[0], y + FH, p[1]);
+          uv.push(s0 / 1.6, 0, s0 / 1.6, FH / 1.6, (s0 + l) / 1.6, 0, (s0 + l) / 1.6, FH / 1.6);
+          idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+          for (const h of [FH + 0.12, FH + 0.3, FH + 0.48]) wire.push(prev[0], prevY + h, prev[1], p[0], y + h, p[1]);
+          s0 += l; run += l;
+        }
+      }
+      if (!prev || run >= 3) { posts.push([p[0], y, p[1]]); run = 0; }
+      prev = p; prevY = y;
+    }
+    if (pos.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+      const fence = new THREE.Mesh(g, linkMat); fence.name = 'airport-fence'; fence.userData.noCull = true; group.add(fence);
+      const wl = new THREE.BufferGeometry(); wl.setAttribute('position', new THREE.Float32BufferAttribute(wire, 3));
+      const wires = new THREE.LineSegments(wl, new THREE.LineBasicMaterial({ color: 0x5a5e60 })); wires.name = 'airport-fence-wire'; wires.userData.noCull = true; group.add(wires);
+      const postMat = new THREE.MeshStandardMaterial({ color: 0x9a9fa3, roughness: 0.45, metalness: 0.8 });
+      const pim = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.05, 0.05, FH + 0.55, 6), postMat, posts.length);
+      const pm = new THREE.Matrix4();
+      posts.forEach((q, k) => pim.setMatrixAt(k, pm.makeTranslation(q[0], q[1] + (FH + 0.55) / 2, q[2])));
+      pim.count = posts.length; pim.instanceMatrix.needsUpdate = true; pim.name = 'airport-fence-posts'; pim.userData.noCull = true; group.add(pim);
+    }
   }
 
   // ---- aircraft ----

@@ -42,7 +42,7 @@ export interface RailScenes {
   shots: { name: string; cam: [number, number, number]; at: [number, number, number] }[];
 }
 
-export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; ground: (x: number, z: number) => number }): RailScenes {
+export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; ground: (x: number, z: number) => number; /** the drivable surface (road pavement where there is one): the crossing's pavement markings are laid on it */ surface?: (x: number, z: number) => number }): RailScenes {
   const { net } = o, group = new THREE.Group(); group.name = 'rail-scenes';
   const ballastTex = canvasTex(128, 128, (g) => {
     const r = rng(3);
@@ -190,7 +190,6 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
 
   // ---- level crossings ----
   const levels = net.crossings.filter((c) => c.level);
-  const plank = acc(), xRail = acc(), xGroove = acc();
   const postGeo = new THREE.BoxGeometry(0.2, 3.4, 0.2), armGeo = new THREE.BoxGeometry(1, 0.13, 0.13); armGeo.translate(0.5, 0, 0);
   const lampGeo = new THREE.SphereGeometry(0.22, 8, 6);
   const armTex = canvasTex(64, 8, (g) => { for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#f4f4f0' : '#d22'; g.fillRect(i * 8, 0, 8, 8); } });
@@ -201,28 +200,15 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
   const lv = levels.map((c) => {
     const line = net.lines[c.line], P = line.profile, y = P.y[Math.max(0, Math.min(P.pts.length - 1, Math.round(c.s / 10)))];
     const span = line.tracks === 2 ? line.trackSpacing + 3 : 2.6, rx = c.rx, rz = c.rz, rgx = -rz, rgz = rx, d = span + 3.4;
-    // the crossing surface: concrete panels flush with the rail heads across the road's width (it used to be an asphalt-dark plank laid over the rails,
-    // so the crossing read as plain road); the rails and their flangeway grooves run over it, and it sits just above the road ribbon so it shows
-    const hw = c.half + 0.6, hl = span + 1.4, py = Math.max(y + 0.02, o.ground(c.x, c.z) + 0.14);
-    { const v = plank.v; for (const [a, b] of [[-hl, -hw], [hl, -hw], [-hl, hw], [hl, hw]] as [number, number][]) { plank.pos.push(c.x + rx * a + rgx * b, py, c.z + rz * a + rgz * b); plank.uv.push(a / 2, b / 2); } plank.idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); plank.v += 4; }
-    const lineDir = { x: rx, z: rz };                                                  // rails sit apart along the road and run across it (the rg direction)
+    const hw = c.half + 0.6;
+    // the track at the crossing: its direction, and the rail height there and its grade (the deck follows both the rails and the road)
+    let i = 0; while (i < P.cum.length - 2 && P.cum[i + 1] < c.s) i++;
+    const sl = Math.max(1e-6, P.cum[i + 1] - P.cum[i]), t = Math.max(0, Math.min(1, (c.s - P.cum[i]) / sl));
+    const yc = P.y[i] + (P.y[i + 1] - P.y[i]) * t, slope = (P.y[i + 1] - P.y[i]) / sl;
+    const tx = (P.pts[i + 1][0] - P.pts[i][0]) / sl, tz = (P.pts[i + 1][1] - P.pts[i][1]) / sl;
     const trackLats = line.tracks === 2 ? [-line.trackSpacing / 2, line.trackSpacing / 2] : [0];
-    for (const tl of trackLats) for (const sgn of [-1, 1]) {
-      const off = tl + sgn * 0.7175;
-      for (const [w0, w1, yy, acc2] of [[off - 0.037, off + 0.037, py + 0.012, xRail], [off - sgn * 0.037 - sgn * 0.075, off - sgn * 0.037, py + 0.006, xGroove]] as [number, number, number, Acc][]) {
-        const v = acc2.v, aa = Math.min(w0, w1), bb = Math.max(w0, w1);
-        for (const [u, b] of [[aa, -hw], [bb, -hw], [aa, hw], [bb, hw]] as [number, number][]) { acc2.pos.push(c.x + lineDir.x * u + rgx * b, yy, c.z + lineDir.z * u + rgz * b); acc2.uv.push(0, 0); }
-        acc2.idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); acc2.v += 4;
-      }
-    }
-    return { c, y, rx, rz, rgx, rgz, d, hw, prog: 0, line };
+    return { c, y, rx, rz, rgx, rgz, d, hw, prog: 0, line, span, yc, slope, tx, tz, trackLats };
   });
-  if (plank.pos.length) {
-    const panelTex = canvasTex(128, 128, (g) => { const r = rng(17); g.fillStyle = '#9a9790'; g.fillRect(0, 0, 128, 128); for (let i = 0; i < 1400; i++) { const v = 120 + r() * 50; g.fillStyle = `rgba(${v},${v},${v - 5},0.45)`; g.fillRect(r() * 128, r() * 128, 1 + r() * 2, 1 + r() * 2); } g.fillStyle = '#5f5d58'; g.fillRect(0, 0, 128, 2); g.fillRect(0, 0, 2, 128); }, [1, 1]);
-    const m = accMesh(plank, new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }), true); if (m) group.add(m);
-    const g2 = accMesh(xGroove, new THREE.MeshStandardMaterial({ color: 0x1c1c1e, roughness: 1, polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -7 }), false); if (g2) group.add(g2);
-    const r2 = accMesh(xRail, new THREE.MeshStandardMaterial({ color: 0xb4b7ba, metalness: 0.9, roughness: 0.25, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 }), false); if (r2) group.add(r2);
-  }
   // crossbucks (RAILROAD CROSSING) on the gate posts, as on the reference sheet
   if (lv.length) {
     const boardTex = (word: string): THREE.CanvasTexture => canvasTex(256, 48, (g) => { g.fillStyle = '#f4f4f0'; g.fillRect(0, 0, 256, 48); g.strokeStyle = '#111'; g.lineWidth = 4; g.strokeRect(2, 2, 252, 44); g.fillStyle = '#111'; g.font = '800 30px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(word, 128, 26); });
@@ -427,7 +413,110 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
   const place = { x: 0, z: 0, yaw: 0, y: 0 }, pf = { x: 0, z: 0, yaw: 0, y: 0 }, pr = { x: 0, z: 0, yaw: 0, y: 0 };
 
   let crossingInit = false;
+  // ---- the road side of a level crossing (MUTCD-style): a stop bar before the gate and the RXR marking in each approach lane, and the round yellow
+  // advance warning sign, made the first time the camera comes near (the road pavement they lie on is built by then) ----
+  const panelTex = canvasTex(128, 128, (g) => { const r = rng(17); g.fillStyle = '#9a9790'; g.fillRect(0, 0, 128, 128); for (let i = 0; i < 1400; i++) { const v = 120 + r() * 50; g.fillStyle = `rgba(${v},${v},${v - 5},0.45)`; g.fillRect(r() * 128, r() * 128, 1 + r() * 2, 1 + r() * 2); } g.fillStyle = '#5f5d58'; g.fillRect(0, 0, 128, 2); g.fillRect(0, 0, 2, 128); }, [1, 1]);
+  const paintMat = (tex?: THREE.Texture): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color: 0xf2f2ec, map: tex ?? null, transparent: !!tex, alphaTest: tex ? 0.4 : 0, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, depthWrite: !tex });
+  const rxrTex = canvasTex(128, 320, (g) => {
+    g.clearRect(0, 0, 128, 320); g.strokeStyle = '#fff'; g.fillStyle = '#fff'; g.lineWidth = 15; g.lineCap = 'butt';
+    g.beginPath(); g.moveTo(10, 10); g.lineTo(118, 310); g.moveTo(118, 10); g.lineTo(10, 310); g.stroke();
+    g.font = '900 64px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.save(); g.translate(30, 160); g.scale(0.9, 1.6); g.fillText('R', 0, 0); g.restore();
+    g.save(); g.translate(98, 160); g.scale(0.9, 1.6); g.fillText('R', 0, 0); g.restore();
+  });
+  const signTex = canvasTex(128, 128, (g) => {
+    g.clearRect(0, 0, 128, 128); g.fillStyle = '#f5c400'; g.beginPath(); g.arc(64, 64, 62, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#111'; g.lineWidth = 5; g.beginPath(); g.arc(64, 64, 58, 0, Math.PI * 2); g.stroke();
+    g.lineWidth = 9; g.beginPath(); g.moveTo(26, 26); g.lineTo(102, 102); g.moveTo(102, 26); g.lineTo(26, 102); g.stroke();
+    g.fillStyle = '#111'; g.font = '900 30px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('R', 34, 66); g.fillText('R', 94, 66);
+  });
+  const barMat = paintMat(), rxrMat = paintMat(rxrTex);
+  const signMat = new THREE.MeshStandardMaterial({ map: signTex, transparent: true, alphaTest: 0.5, roughness: 0.5 }), signBack = new THREE.MeshStandardMaterial({ color: 0x8c9196, roughness: 0.5, metalness: 0.6 });
+  const signPost = new THREE.MeshStandardMaterial({ color: 0x9da2a6, roughness: 0.45, metalness: 0.8 });
+  const dressed = new Set<number>();
+  const deckMat = new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
+  const grooveMat = new THREE.MeshStandardMaterial({ color: 0x1c1c1e, roughness: 1, polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -7 });
+  const railHeadMat = new THREE.MeshStandardMaterial({ color: 0xb4b7ba, metalness: 0.9, roughness: 0.25, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 });
+  const dressCrossing = (L: typeof lv[number]): void => {
+    const surf = o.surface ?? o.ground, rx = L.rx, rz = L.rz, gx = L.rgx, gz = L.rgz, half = L.c.half;
+    // the deck: concrete panels over the whole road width, a parallelogram with two sides on the road's edges and two along the track (so a skewed
+    // crossing is covered too), laid on the pavement as it is (crown and banking) and never under the rail plane; the rails and their flangeway
+    // grooves lie in it, flush. (It used to be one flat plane at rail height: the crowned road came up through it and the track showed instead.)
+    {
+      const tx = L.tx, tz = L.tz, nx = -tz, nz = tx;
+      const tg = Math.max(0.3, Math.abs(tx * gx + tz * gz)), rn = Math.max(0.3, Math.abs(rx * nx + rz * nz));
+      const S = L.hw / tg, R = (L.span + 1.4) / rn;                                   // half extents: along the track (across the road), along the road (across the track)
+      const deckY = (x: number, z: number): number => { const s2 = (x - L.c.x) * tx + (z - L.c.z) * tz; return Math.max(surf(x, z), L.yc + L.slope * s2 + 0.02) + 0.012; };
+      const ns = Math.max(2, Math.ceil(2 * S / 0.9)), nr = Math.max(2, Math.ceil(2 * R / 0.9));
+      const P: number[] = [], U: number[] = [], I: number[] = [];
+      for (let a = 0; a <= nr; a++) for (let b = 0; b <= ns; b++) {
+        const r = -R + 2 * R * a / nr, s2 = -S + 2 * S * b / ns, x = L.c.x + rx * r + tx * s2, z = L.c.z + rz * r + tz * s2;
+        P.push(x, deckY(x, z), z); U.push(s2 / 2.4, r / 2.4);
+      }
+      for (let a = 0; a < nr; a++) for (let b = 0; b < ns; b++) { const q = a * (ns + 1) + b; I.push(q, q + 1, q + ns + 1, q + 1, q + ns + 2, q + ns + 1); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setIndex(I); g.computeVertexNormals();
+      const deck = new THREE.Mesh(g, deckMat); deck.material.side = THREE.DoubleSide; deck.receiveShadow = true; deck.name = 'crossing-deck'; dressing.add(deck);
+      // rail heads and grooves: strips along the track, 0.9 m pieces, on the deck
+      const RP: number[] = [], RI: number[] = [], GP: number[] = [], GI: number[] = [];
+      const strip = (lat0: number, lat1: number, lift: number, Pp: number[], Ii: number[]): void => {
+        const v0 = Pp.length / 3;
+        for (let b = 0; b <= ns; b++) {
+          const s2 = -S + 2 * S * b / ns;
+          for (const lat of [lat0, lat1]) { const x = L.c.x + tx * s2 + nx * lat, z = L.c.z + tz * s2 + nz * lat; Pp.push(x, deckY(x, z) + lift, z); }
+        }
+        for (let b = 0; b < ns; b++) { const q = v0 + b * 2; Ii.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); }
+      };
+      for (const tl of L.trackLats) for (const sgn of [-1, 1]) {
+        const off = tl + sgn * 0.7175;
+        strip(off - 0.037, off + 0.037, 0.006, RP, RI);
+        strip(off - sgn * 0.112, off - sgn * 0.037, 0.002, GP, GI);                      // the flangeway on the gauge side
+      }
+      for (const [Pp, Ii, m] of [[RP, RI, railHeadMat], [GP, GI, grooveMat]] as [number[], number[], THREE.Material][]) {
+        const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(Pp, 3)); gg.setIndex(Ii); gg.computeVertexNormals();
+        const mm = new THREE.Mesh(gg, m); mm.material.side = THREE.DoubleSide; dressing.add(mm);
+      }
+    }
+    const pos: number[] = [], uv: number[] = [], idx: number[] = [], bars: number[] = [], barIdx: number[] = [];
+    /** a painted quad on the pavement: `a0..a1` metres out from the crossing along the road (side `sign`), `b0..b1` across it (toward the approach lane's right) */
+    const quad = (sign: number, a0: number, a1: number, b0: number, b1: number, P: number[], I: number[], U?: number[]): void => {
+      const v = P.length / 3;
+      for (const [a, b] of [[a0, b0], [a0, b1], [a1, b0], [a1, b1]]) {
+        const x = L.c.x + rx * a * sign - gx * b * sign, z = L.c.z + rz * a * sign - gz * b * sign;
+        P.push(x, surf(x, z) + 0.025, z);
+      }
+      // texture v = 1 at the end nearer the crossing (the marking reads from the driver's side), u = 0 on the lane's left
+      if (U) U.push(0, 1, 1, 1, 0, 0, 1, 0);
+      I.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
+    };
+    const lane = Math.min(3.4, Math.max(2.4, half - 0.5));
+    for (const sign of [-1, 1]) {
+      quad(sign, L.d + 1.6, L.d + 2.2, 0.15, half - 0.25, bars, barIdx);                                   // stop bar, before the gate arm
+      quad(sign, L.d + 26, L.d + 33.5, half / 2 - lane / 2, half / 2 + lane / 2, pos, idx, uv);            // RXR in the approach lane
+      // the advance warning sign, on the right shoulder 80 m out, facing the traffic coming toward the tracks
+      const sx = L.c.x + rx * (L.d + 80) * sign - gx * (half + 2.2) * sign, sz = L.c.z + rz * (L.d + 80) * sign - gz * (half + 2.2) * sign, sy = o.ground(sx, sz);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.6, 6), signPost); post.position.set(sx, sy + 1.3, sz); dressing.add(post);
+      const face = Math.atan2(rx * sign, rz * sign);
+      for (const back of [0, 1]) {
+        const d = new THREE.Mesh(new THREE.CircleGeometry(0.46, 24), back ? signBack : signMat);
+        d.position.set(sx + Math.sin(face) * (back ? -0.015 : 0.015), sy + 2.25, sz + Math.cos(face) * (back ? -0.015 : 0.015)); d.rotation.y = face + (back ? Math.PI : 0);
+        d.castShadow = !back; dressing.add(d);
+      }
+    }
+    // the quads are wound for faces seen from above whichever side they are on (sign flips the frame)
+    const mk = (P: number[], I: number[], m: THREE.Material, U?: number[]): void => {
+      if (!P.length) return;
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); if (U) g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setIndex(I); g.computeVertexNormals();
+      const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; (mesh.material as THREE.Material).side = THREE.DoubleSide; dressing.add(mesh);
+    };
+    mk(bars, barIdx, barMat); mk(pos, idx, rxrMat, uv);
+  };
+  const dressing = new THREE.Group(); dressing.name = 'rail-crossing-dressing'; dressing.userData.noCull = true; group.add(dressing);
   const update = (now: number, dt: number, cam?: THREE.Vector3): void => {
+    if (cam) for (let i = 0; i < lv.length; i++) {
+      if (dressed.has(i)) continue;
+      const dx = lv[i].c.x - cam.x, dz = lv[i].c.z - cam.z;
+      if (dx * dx + dz * dz < 420 * 420) { dressed.add(i); dressCrossing(lv[i]); }
+    }
     // Distance-cull station cells while driving (all visible on Map Overview when cam is omitted)
     if (cam) {
       for (let i = 0; i < stationCullList.length; i++) {

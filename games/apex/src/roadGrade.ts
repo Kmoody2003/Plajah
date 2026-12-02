@@ -25,6 +25,11 @@ export interface GradeRoad { xz: number[][]; half: number; cls: GradeClass }
 const RULES = ROAD_RULES;
 const STEP = 6, WATER = 0.3;
 
+/** A fixed patch of road surface every road through it must meet (a level railway crossing: the pavement is flush with the rail heads).
+ *  A box on the track: `along` metres either way along the track direction (ax, az), `across` either side of it; the surface is `y` at the
+ *  centre and climbs `slope` per metre along the track. */
+export interface GradeFix { x: number; z: number; ax: number; az: number; along: number; across: number; y: number; slope: number }
+
 export interface SanitizeStats {
   roadsIn: number;
   roadsOut: number;
@@ -283,6 +288,7 @@ export function gradeRoads(
   roads: GradeRoad[],
   locked: (x: number, z: number) => boolean,
   preLock?: Uint8Array,
+  fixed: GradeFix[] = [],
 ): GradeStats {
   const t0 = performance.now();
   const lock = preLock ? preLock.slice() : new Uint8Array(W * H);              // 1 = fixed: an earlier road's carriageway, or (preLock) a scenic road's flat band
@@ -308,6 +314,18 @@ export function gradeRoads(
   };
   const steepBefore: Record<string, number> = {}, steepAfter: Record<string, number> = {};
   let cells = 0, done = 0;
+  // the fixed patches first: the ground there is set just under the deck and taken, so every road through it holds that height (a fixed sample keeps
+  // its height) and ramps to it, and no later earthworks touch it
+  for (const f of fixed) {
+    const Rr = Math.hypot(f.along, f.across), ci = Math.round((f.x - GRID.ox) / mpp + W / 2), cj = Math.round((f.z - GRID.oz) / mpp + H / 2), rc = Math.ceil(Rr / mpp) + 1;
+    for (let j = Math.max(0, cj - rc); j <= Math.min(H - 1, cj + rc); j++) for (let i = Math.max(0, ci - rc); i <= Math.min(W - 1, ci + rc); i++) {
+      const dx = ((i - W / 2) * mpp) + GRID.ox - f.x, dz = ((j - H / 2) * mpp) + GRID.oz - f.z;
+      const a = dx * f.ax + dz * f.az, b = -dx * f.az + dz * f.ax;
+      if (Math.abs(a) > f.along || Math.abs(b) > f.across) continue;
+      const k = j * W + i; lock[k] = 1;
+      if (heights[k] >= WATER) heights[k] = f.y + f.slope * a - 0.04;
+    }
+  }
 
   for (const r of list) {
     const R = RULES[r.cls];
