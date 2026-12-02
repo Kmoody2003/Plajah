@@ -7,6 +7,7 @@
  */
 import { SLIDERS } from './bodyContract';
 import { DEFAULT_OUTFIT, LOOK_BY_ID, type OutfitSelection } from './wardrobe/catalog';
+import { SCULPT, sculptWeights } from './sculpt';
 
 export interface AvatarConfig {
   version: 1;
@@ -20,6 +21,10 @@ export interface AvatarConfig {
   look?: string;
   /** what the character wears: clothes, hair, beard, brows, gear */
   outfit: OutfitSelection;
+  /** face and body sculpt channels (sculpt.ts), −1…1 */
+  sculpt?: Record<string, number>;
+  /** wear this look's fitted face colouring (catalog LOOKS faceTint) */
+  faceLook?: string;
 }
 
 export const DEFAULT_AVATAR: AvatarConfig = {
@@ -53,7 +58,16 @@ export function normaliseAvatar(raw: unknown): AvatarConfig {
     preset: typeof r.preset === 'string' ? r.preset : undefined,
     look: typeof r.look === 'string' ? r.look : undefined,
     outfit: normaliseOutfit(r.outfit, typeof r.look === 'string' ? r.look : undefined),
+    sculpt: normaliseSculpt(r.sculpt),
+    faceLook: typeof r.faceLook === 'string' ? r.faceLook : undefined,
   };
+}
+
+export function normaliseSculpt(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const c of SCULPT) { const v = Number((raw as Record<string, unknown>)[c.id]); if (Number.isFinite(v) && v !== 0) out[c.id] = Math.max(-1, Math.min(1, v)); }
+  return out;
 }
 
 function normaliseOutfit(raw: unknown, look?: string): OutfitSelection {
@@ -87,9 +101,9 @@ export function bodyShapeWeights(sliders: Record<string, number>): Record<string
 
 interface MorphMesh { morphTargetDictionary?: Record<string, number>; morphTargetInfluences?: number[] }
 
-/** Set every body_ weight on the given meshes (other blend shapes are left alone). */
-export function applyBodyShape(meshes: MorphMesh[], sliders: Record<string, number>): void {
-  const w = bodyShapeWeights(sliders);
+/** Set every body_ and sculpt_ weight on the given meshes (other blend shapes are left alone). */
+export function applyBodyShape(meshes: MorphMesh[], sliders: Record<string, number>, sculpt?: Record<string, number>): void {
+  const w = { ...bodyShapeWeights(sliders), ...sculptWeights(sculpt) };
   for (const m of meshes) {
     if (!m.morphTargetDictionary || !m.morphTargetInfluences) continue;
     for (const [name, v] of Object.entries(w)) {

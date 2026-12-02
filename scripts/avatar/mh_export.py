@@ -512,6 +512,70 @@ def add_regions(mesh_obj, arm_obj):
     attr.data.foreach_set('value', vals)
 
 
+def read_target(rel: str) -> dict:
+    """A MakeHuman detail target (data/targets/<cat>/<name>.target.gz): {mh index: Vector} in Blender metres."""
+    import gzip
+    targets = os.path.dirname(os.path.dirname(MPFB_UNITS))          # …/data/targets (MPFB_UNITS = …/targets/expression/units)
+    path = os.path.join(targets, rel + '.target.gz')
+    out = {}
+    for line in gzip.open(path, 'rt').read().splitlines():
+        parts = line.split()
+        if len(parts) < 4 or line.startswith('#'):
+            continue
+        i, x, y, z = int(parts[0]), float(parts[1]), float(parts[2]), float(parts[3])
+        out[i] = out.get(i, Vector()) + Vector((x, -z, y)) * 0.1
+    return out
+
+
+def add_sculpt(mesh_obj, eyeballs, arm_obj, channels: list):
+    """Face and body sculpt channels (playkit/avatar/sculpt.ts) as blend shapes sculpt_<id>_min / _max. The eyeballs
+    follow their eye bone's move (the eye socket's centre) so eye size / spacing / height carry them along."""
+    me = mesh_obj.data
+    idx = [0] * len(me.vertices)
+    me.attributes['mh_index'].data.foreach_get('value', idx)
+    where = {mi: vi for vi, mi in enumerate(idx)}
+    inv = mesh_obj.matrix_world.inverted().to_3x3()
+    if me.shape_keys is None:
+        mesh_obj.shape_key_add(name='Basis', from_mix=False)
+    for eye in eyeballs:
+        if eye.data.shape_keys is None:
+            eye.shape_key_add(name='Basis', from_mix=False)
+    eye_c = {}
+    for eye, bone in zip(eyeballs, ('leftEye', 'rightEye')):
+        eye_c[eye.name] = arm_obj.matrix_world @ arm_obj.data.bones[bone].head_local
+    co = [mesh_obj.matrix_world @ v.co for v in me.vertices]
+    made = 0
+    for ch in channels:
+        for end in ('min', 'max'):
+            delta = {}
+            for rel in ch[end]:
+                try:
+                    t = read_target(rel)
+                except FileNotFoundError:
+                    warnings.append(f'sculpt {ch["id"]}: no target {rel}')
+                    continue
+                for mi, d in t.items():
+                    vi = where.get(mi)
+                    if vi is not None:
+                        delta[vi] = delta.get(vi, Vector()) + d
+            if not delta:
+                continue
+            key = mesh_obj.shape_key_add(name=f'sculpt_{ch["id"]}_{end}', from_mix=False)
+            for vi, d in delta.items():
+                key.data[vi].co = key.data[vi].co + inv @ d
+            made += 1
+            # eyeballs: move with the mean delta of the body vertices around their socket
+            for eye in eyeballs:
+                c = eye_c[eye.name]
+                near = [d for vi, d in delta.items() if (co[vi] - c).length < 0.025]
+                ek = eye.shape_key_add(name=f'sculpt_{ch["id"]}_{end}', from_mix=False)
+                if near:
+                    m = sum(near, Vector()) / len(near)
+                    for v in ek.data:
+                        v.co = v.co + m
+    print(f'[mh_export] sculpt: {made} shapes')
+
+
 def main():
     job = json.load(open(sys.argv[-1]))
     out = job['outDir']
@@ -532,6 +596,8 @@ def main():
     eyeballs = add_eyeballs(arm_obj, eye_r, job.get('irisColor', [0.29, 0.18, 0.1]))
     if job.get('shapeKit'):
         add_shape_kit(mesh_obj, eyeballs, arm_obj, job['shapeKit'])
+    if job.get('sculpt'):
+        add_sculpt(mesh_obj, eyeballs, arm_obj, job['sculpt'])
     mesh_obj.name, arm_obj.name = 'Body', 'Armature'
 
     # Every blend shape starts at weight 0 in the file (glTF mesh.weights come from the shape key values).
@@ -544,7 +610,8 @@ def main():
     glb = os.path.join(out, 'body.glb')
     bpy.ops.export_scene.gltf(filepath=glb, export_format='GLB', use_selection=True, export_skins=True,
                               export_yup=True, export_animations=False, export_extras=True, export_morph=True,
-                              export_morph_normal=False, export_vertex_color='ACTIVE', export_attributes=True)
+                              export_morph_normal=False, export_vertex_color='ACTIVE', export_attributes=True,
+                              export_try_sparse_sk=True)
     write_sample(mesh_obj, arm_obj, os.path.join(out, 'body.sample.json'))
     json.dump({'id': job['id'], 'glb': glb, 'vertices': len(mesh_obj.data.vertices),
                'bones': len(arm_obj.data.bones), 'face': face, 'warnings': warnings}, open(os.path.join(out, 'export.json'), 'w'), indent=1)

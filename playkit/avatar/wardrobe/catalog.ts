@@ -6,6 +6,7 @@
  */
 import type { GarmentItem } from './garments';
 import type { AccessoryItem } from './accessories';
+import lookFits from './lookFits.json';
 
 const g = (id: string, name: string, template: string, color: string, pattern?: GarmentItem['fabric']['pattern'], source?: string, extra: Partial<GarmentItem['fabric']> = {}): GarmentItem =>
   ({ id, name, template, fabric: { color, pattern, ...extra }, source });
@@ -133,6 +134,29 @@ export const GARMENTS: GarmentItem[] = [
   g('heel-black', 'Black pump', 'heel', '#16161a', 'leather', 'Female business executive turnaround'),
   g('trainer-grey', 'Grey trainer', 'sneaker', '#4a4c50', 'canvas', 'Athletic male turnaround'),
   g('raceboot-black', 'Race boots', 'raceBoot', '#121214', 'leather', 'Apex race day'),
+  // ── seen on the people sheets (2026-12-02 pass) ──
+  g('varsity-navy', 'Navy varsity jacket', 'jacket', '#1e2a4a', 'knit', 'Character asset sheet turnaround'),
+  g('sweater-charcoal', 'Charcoal crewneck sweater', 'sweater', '#34363a', 'knit', 'Male character turnaround'),
+  g('coat-olive', 'Olive utility coat', 'coat', '#56553a', 'canvas', 'Female artist turnaround'),
+  g('cargo-black', 'Black cargo pants', 'cargo', '#1d1e20', 'canvas', 'Male character turnaround'),
+  g('jk-tactical', 'Olive tactical jacket', 'jacket', '#3b4230', 'canvas', 'Male character turnaround'),
+  g('softshell-charcoal', 'Charcoal softshell jacket', 'zipJacket', '#2c2e32', 'plain', 'Female character turnaround'),
+  g('blouse-rust', 'Rust linen blouse', 'blouse', '#a9532f', 'canvas', 'Female character turnaround'),
+  g('trousers-charcoal', 'Charcoal tapered trousers', 'trousers', '#3a3b3f', 'tweed', 'Female character turnaround', { color2: '#2a2b2e' }),
+  g('trousers-black', 'Black suit trousers', 'trousers', '#1b1b1e', 'plain', 'Female architect turnaround'),
+  g('trousers-taupe', 'Taupe slacks', 'trousers', '#6b5e4f', 'canvas', 'Elderly man turnaround'),
+  g('shorts-charcoal', 'Charcoal shorts', 'shorts', '#3b3c3f', 'canvas', 'Athletic female turnaround'),
+  g('leggings-plum', 'Plum leggings', 'leggings', '#3a1e27', 'plain', 'Athletic woman turnaround'),
+  g('tee-black-graphic', 'Black graphic tee', 'tee', '#1c1c1f', 'knit', 'Young male avatar turnaround'),
+  g('hoodie-washed', 'Washed black hoodie', 'hoodie', '#3b3b3d', 'knit', 'Game avatar turnaround'),
+  g('jeans-baggy', 'Baggy dark jeans', 'cargo', '#2f4769', 'denim', 'Game avatar turnaround'),
+  g('cardigan-olive', 'Olive cable cardigan', 'jacket', '#4a4b2e', 'knit', 'Elderly man turnaround'),
+  g('shirt-check', 'Check shirt', 'shirt', '#8b7d66', 'plaid', 'Elderly man turnaround', { color2: '#5a4e3e', color3: '#c4b59a' }),
+  g('dress-top-rust', 'Rust floral wrap dress', 'blouse', '#9b4220', 'floral', 'Woman turnaround views for game', { color2: '#2a1810', color3: '#d9883a' }),
+  g('dress-skirt-rust', 'Rust floral wrap dress (skirt)', 'skirtMidi', '#9b4220', 'floral', 'Woman turnaround views for game', { color2: '#2a1810', color3: '#d9883a' }),
+  g('hightop-black', 'Black canvas high-top', 'hightop', '#26272a', 'canvas', 'Game avatar turnaround'),
+  g('lowtop-white', 'White canvas low-top', 'sneaker', '#ebe8e1', 'canvas', 'Young male avatar turnaround'),
+  g('trainer-black', 'Black trainer', 'sneaker', '#1d1d1f', 'canvas', 'Athletic female turnaround'),
   // ── hands ──
   g('gloves-race', 'Race gloves', 'gloves', '#141416', 'leather', 'Apex race day'),
   g('gloves-work', 'Leather work gloves', 'gloves', '#8a7a5a', 'suede', WORK_SHEET),
@@ -211,6 +235,12 @@ export interface Look {
   skin: string;
   iris?: string;
   outfit: OutfitSelection;
+  /** face and body sculpt (sculpt.ts), fitted to the reference sheet (scripts/avatar/fitLooks.ts) */
+  sculpt?: Record<string, number>;
+  /** the reference face's colouring as a per-vertex tint (skinMaterial FaceTint) */
+  faceTint?: { v: number[]; c: string };
+  /** the face geometry fitted to the reference (a relative blend shape) and its landmark-space source */
+  likeness?: { v: number[]; d: string; lm?: number[] };
 }
 
 const o = (x: Partial<OutfitSelection>): OutfitSelection => ({ hair: 'crew', hairColor: '#241b16', beard: 'none', brows: 'natural', gear: [], ...x });
@@ -230,26 +260,39 @@ export const LOOKS: Look[] = [
   L('craftsman', 'Craftsman', 'Elderly male craftsman turnaround', 'Carpenter', { sex: 1, age: 68, muscle: 0.45 }, '#dba987', { top: 'shirt-denim', bottom: 'work-pants', feet: 'boot-work', hair: 'ivy', hairColor: '#c8c6c2', beard: 'boxed', gear: ['belt-brown', 'toolbelt'] }, '#6f8fa8'),
   L('worker', 'Worker', 'Male worker character turnaround', 'Builder', { sex: 1, age: 33, muscle: 0.7, mass: 0.55 }, '#c68a64', { top: 'tee-charcoal', outer: 'flannel-red', bottom: 'jeans-mid', feet: 'boot-work', hair: 'crew', hairColor: '#15110e', beard: 'stubble', gear: ['belt-brown'] }),
   L('minimal', 'Minimal', 'East Asian female character turnaround', 'Designer', { sex: 0, age: 32, blendA: 0.15, blendB: 0.75, blendC: 0.1 }, '#eac3a6', { top: 'turtle-charcoal', bottom: 'trousers-olive', feet: 'sneaker-white', hair: 'lob', hairColor: '#15110e', gear: ['watch-black'] }),
-  L('architect', 'Architect', 'Female architect turnaround views', 'Architect', { sex: 0, age: 38 }, '#a86d4a', { top: 'ls-black', outer: 'blazer-grey', bottom: 'trousers-wool', feet: 'loafer-black', hair: 'pixie', hairColor: '#241b16', gear: ['eyw-round-black'] }),
-  L('artist', 'Artist', 'Female artist character turnaround', 'Painter', { sex: 0, age: 29 }, '#8d5638', { top: 'breton', bottom: 'cargo-khaki', feet: 'hightop-red', hair: 'locsLong', hairColor: '#241b16', gear: ['earrings-gold'] }),
-  L('elder-gent', 'Neighbour', 'Elderly man character turnarounds', 'Retiree', { sex: 1, age: 76, mass: 0.55 }, '#eac3a6', { top: 'cardigan-navy', bottom: 'chinos-khaki', feet: 'loafer-brown', hair: 'crew', hairColor: '#c8c6c2', beard: 'mustache', gear: ['eyw-browline', 'hat-fedora-grey'] }),
-  L('young-male', 'Street', 'Young male avatar turnaround views', 'Student', { sex: 1, age: 19, mass: 0.4 }, '#6e3f27', { top: 'tee-white', outer: 'jk-denim', bottom: 'jeans-black', feet: 'hightop-orange', hair: 'highfade', hairColor: '#15110e', gear: ['chain-silver'] }),
-  L('runner-f', 'Athletic', 'Athletic female avatar turnaround', 'Athlete', { sex: 0, age: 25, muscle: 0.75, mass: 0.38 }, '#a86d4a', { top: 'sportsbra-black', outer: 'windbreaker-red', bottom: 'leggings-black', feet: 'runner-lime', hair: 'ponytail', hairColor: '#15110e', gear: ['watch-black'] }),
-  L('athletic-woman', 'Gym', 'Athletic woman turnaround views', 'Coach', { sex: 0, age: 31, muscle: 0.7 }, '#c68a64', { top: 'hoodie-pink', bottom: 'leggings-ombre', feet: 'trainer-grey', hair: 'bun', hairColor: '#5a3b24' }),
-  L('biker', 'Biker', 'Male character turnaround views', 'Rider', { sex: 1, age: 36, muscle: 0.62 }, '#dba987', { top: 'tee-white', outer: 'jk-biker', bottom: 'jeans-dark', feet: 'boot-combat', hair: 'quiff', hairColor: '#3b2619', beard: 'stubble', gear: ['eyw-aviator', 'belt-black'] }),
-  L('smart-casual', 'Smart casual', 'Man character turnaround views', 'Manager', { sex: 1, age: 41, mass: 0.55 }, '#c99a76', { top: 'shirt-oxford', outer: 'blazer-check', bottom: 'chinos-khaki', feet: 'loafer-brown', hair: 'sidepart', hairColor: '#5a3b24', gear: ['watch-gold', 'belt-brown'] }),
-  L('weekend', 'Weekend', 'Man turnaround views for game', 'Neighbour', { sex: 1, age: 30 }, '#8d5638', { top: 'polo-green', bottom: 'shorts-cargo', feet: 'slide-cork', hair: 'curlytop', hairColor: '#241b16', beard: 'goatee', gear: ['cap-red'] }),
-  L('city-woman', 'City', 'Woman turnaround views for game', 'Commuter', { sex: 0, age: 34 }, '#dba987', { top: 'blouse-floral', bottom: 'jeans-mid', feet: 'boot-chelsea', hair: 'longWavy', hairColor: '#7a4a2a', gear: ['eyw-cateye', 'earrings-pearl'] }),
-  L('character-woman', 'Boho', 'Character turnaround views of woman', 'Musician', { sex: 0, age: 27 }, '#55301e', { top: 'tee-mustard', bottom: 'skirt-floral', feet: 'sandal-outdoor', hair: 'boxbraids', hairColor: '#15110e', gear: ['earrings-gold', 'hat-straw'] }),
-  L('character-f1', 'Preppy', 'Female character turnaround views', 'Teacher', { sex: 0, age: 29 }, '#f6dccb', { top: 'polo-white', outer: 'cardigan-navy', bottom: 'skirt-plaid', feet: 'loafer-black', hair: 'shag', hairColor: '#c9a66b' }, '#3a5f7d'),
-  L('character-f2', 'Off duty', 'Female character turnaround views (2)', 'Barista', { sex: 0, age: 24 }, '#c68a64', { top: 'tee-heather', outer: 'jk-denim-light', bottom: 'shorts-denim', feet: 'lowtop-yellow', hair: 'curls', hairColor: '#3b2619', gear: ['beanie-cream'] }),
-  L('character-m1', 'Utility', 'Male character turnaround views (2)', 'Courier', { sex: 1, age: 28, muscle: 0.6 }, '#a86d4a', { top: 'tee-olive', outer: 'vest-utility', bottom: 'cargo-olive', feet: 'boot-combat', hair: 'locsTied', hairColor: '#15110e', beard: 'full', gear: ['backpack-black'] }),
-  L('character-sheet', 'Tracksuit', 'Character sheet for game avatar', 'Footballer', { sex: 1, age: 22, muscle: 0.7 }, '#6e3f27', { top: 'tee-white', outer: 'trk-navy', bottom: 'trk-pants-navy', feet: 'runner-lime', hair: 'waves', hairColor: '#15110e' }),
-  L('asset-sheet', 'Hi-vis', 'Character asset sheet turnaround', 'Road crew', { sex: 1, age: 45, mass: 0.6 }, '#dba987', { top: 'tee-grey', outer: 'vest-hiviz', bottom: 'cargo-khaki', feet: 'boot-work', hands: 'gloves-work', hair: 'buzz', hairColor: '#5a3b24', beard: 'full', gear: ['cap-navy', 'eyw-clear'] }),
-  L('game-avatar', 'Chef', 'Game avatar turnaround views', 'Chef', { sex: 0, age: 36, mass: 0.6 }, '#8d5638', { top: 'tee-white', outer: 'apron-denim', bottom: 'jeans-black', feet: 'slipon-navy', hair: 'braidedUpdo', hairColor: '#15110e' }),
+  L('architect', 'Architect', 'Female architect turnaround views', 'Architect', { blendA: 0.2, blendB: 0.4, blendC: 0.4, sex: 0, age: 36 }, '#b98a68', { top: 'blouse-linen', outer: 'blazer-navy', bottom: 'trousers-black', feet: 'loafer-black', hair: 'bun', hairColor: '#15110e', gear: ['lanyard'] }),
+  L('artist', 'Artist', 'Female artist character turnaround', 'Painter', { blendA: 0.2, blendB: 0.4, blendC: 0.4, sex: 0, age: 30 }, '#9c6a4a', { top: 'tee-charcoal', outer: 'coat-olive', bottom: 'cargo-olive', feet: 'boot-combat', hair: 'lowpony', hairColor: '#15110e' }),
+  L('elder-gent', 'Grandfather', 'Elderly man character turnarounds', 'Retiree', { blendA: 0.05, blendB: 0.85, blendC: 0.1, sex: 1, age: 76, mass: 0.5 }, '#d9a888', { top: 'shirt-check', outer: 'cardigan-olive', bottom: 'trousers-taupe', feet: 'loafer-black', hair: 'crew', hairColor: '#9a9894', gear: ['eyw-octagon'] }),
+  L('young-male', 'Leather', 'Young male avatar turnaround views', 'Musician', { blendA: 0.05, blendB: 0.85, blendC: 0.1, sex: 1, age: 22, mass: 0.42 }, '#e5bf9c', { top: 'tee-black-graphic', outer: 'jk-biker', bottom: 'jeans-black', feet: 'lowtop-white', hair: 'textured', hairColor: '#15110e' }),
+  L('runner-f', 'Athletic', 'Athletic female avatar turnaround', 'Athlete', { blendA: 0.05, blendB: 0.1, blendC: 0.85, sex: 0, age: 30, muscle: 0.7, mass: 0.4 }, '#e8bda0', { top: 'tee-olive', bottom: 'shorts-charcoal', feet: 'trainer-black', hair: 'lowpony', hairColor: '#6b4a30', gear: ['watch-black'] }),
+  L('athletic-woman', 'Gym', 'Athletic woman turnaround views', 'Coach', { blendA: 0.85, blendB: 0.05, blendC: 0.1, sex: 0, age: 27, muscle: 0.75, mass: 0.4 }, '#5a3220', { top: 'sportsbra-black', bottom: 'leggings-plum', feet: 'sneaker-white', hair: 'bun', hairColor: '#15110e', gear: ['watch-black'] }),
+  L('biker', 'Knit & denim', 'Male character turnaround views', 'Engineer', { blendA: 0.2, blendB: 0.4, blendC: 0.4, sex: 1, age: 31 }, '#a8775a', { top: 'sweater-charcoal', bottom: 'jeans-dark', feet: 'boot-combat', hair: 'crew', hairColor: '#15110e', beard: 'stubble' }),
+  L('smart-casual', 'Denim jacket', 'Man character turnaround views', 'Photographer', { blendA: 0.05, blendB: 0.1, blendC: 0.85, sex: 1, age: 26 }, '#e8bfa2', { top: 'tee-grey', outer: 'jk-denim-light', bottom: 'jeans-dark', feet: 'boot-chelsea', hair: 'sidepart', hairColor: '#5a3b24' }),
+  L('weekend', 'Smart casual', 'Man turnaround views for game', 'Manager', { blendA: 0.85, blendB: 0.05, blendC: 0.1, sex: 1, age: 34 }, '#4e2d1c', { top: 'shirt-oxford', outer: 'blazer-navy', bottom: 'chinos-khaki', feet: 'sneaker-white', hair: 'buzz', hairColor: '#15110e', beard: 'boxed' }),
+  L('city-woman', 'Wrap dress', 'Woman turnaround views for game', 'Commuter', { blendA: 0.85, blendB: 0.05, blendC: 0.1, sex: 0, age: 32, mass: 0.65 }, '#5e3522', { top: 'dress-top-rust', bottom: 'dress-skirt-rust', feet: 'boot-chelsea', hair: 'bun', hairColor: '#15110e', gear: ['earrings-gold'] }),
+  L('character-woman', 'Weekend', 'Character turnaround views of woman', 'Neighbour', { blendA: 0.05, blendB: 0.1, blendC: 0.85, sex: 0, age: 38, mass: 0.75 }, '#ecc6ac', { top: 'blouse-floral', bottom: 'jeans-mid', feet: 'trainer-grey', hair: 'longStraight', hairColor: '#5a3b24' }),
+  L('character-f1', 'Linen', 'Female character turnaround views', 'Teacher', { blendA: 0.2, blendB: 0.4, blendC: 0.4, sex: 0, age: 31 }, '#a87452', { top: 'blouse-rust', bottom: 'trousers-charcoal', feet: 'loafer-brown', hair: 'lowbun', hairColor: '#15110e' }),
+  L('character-f2', 'Outdoors', 'Female character turnaround views (2)', 'Hiker', { blendA: 0.05, blendB: 0.1, blendC: 0.85, sex: 0, age: 45 }, '#e2b9a0', { top: 'tee-heather', outer: 'softshell-charcoal', bottom: 'jeans-mid', feet: 'trainer-grey', hair: 'lowpony', hairColor: '#5a3b24' }),
+  L('character-m1', 'Utility', 'Male character turnaround views (2)', 'Courier', { blendA: 0.15, blendB: 0.25, blendC: 0.6, sex: 1, age: 32, muscle: 0.6 }, '#b07a58', { top: 'tee-charcoal', outer: 'jk-tactical', bottom: 'cargo-black', feet: 'boot-combat', hair: 'crew', hairColor: '#15110e', beard: 'stubble' }),
+  L('character-sheet', 'Street', 'Character sheet for game avatar', 'Student', { blendA: 0.2, blendB: 0.3, blendC: 0.5, sex: 1, age: 19, mass: 0.4 }, '#b98060', { top: 'hoodie-grey', bottom: 'jeans-mid', feet: 'hightop-red', hair: 'crew', hairColor: '#15110e', gear: ['cap-navy'] }),
+  L('asset-sheet', 'Varsity', 'Character asset sheet turnaround', 'Student', { blendA: 0.85, blendB: 0.05, blendC: 0.1, sex: 1, age: 20, muscle: 0.6 }, '#6e3f27', { top: 'tee-grey', outer: 'varsity-navy', bottom: 'jeans-dark', feet: 'sneaker-white', hair: 'crew', hairColor: '#15110e' }),
+  L('game-avatar', 'Hoodie', 'Game avatar turnaround views', 'Gamer', { blendA: 0.05, blendB: 0.85, blendC: 0.1, sex: 0, age: 20, mass: 0.4 }, '#e8c2a4', { top: 'hoodie-washed', bottom: 'jeans-baggy', feet: 'hightop-black', hair: 'bun', hairColor: '#15110e', gear: ['chain-silver'] }),
 ];
 
 export const GARMENT_BY_ID = new Map(GARMENTS.map((x) => [x.id, x]));
 export const ACCESSORY_BY_ID = new Map(ACCESSORIES.map((x) => [x.id, x]));
+// fitted to their reference sheets (scripts/avatar/fitLooks.ts): body, face and body sculpt, skin tone, hair colour
+for (const l of LOOKS) {
+  const f = (lookFits as Record<string, { body?: Record<string, number>; sculpt?: Record<string, number>; skin?: string; iris?: string; hairColor?: string; likeness?: { v: number[]; d: string; lm?: number[] }; faceTint?: { v: number[]; c: string } }>)[l.id];
+  if (!f) continue;
+  if (f.body) l.body = { ...l.body, ...f.body };
+  if (f.sculpt) l.sculpt = f.sculpt;
+  if (f.skin) l.skin = f.skin;
+  if (f.hairColor) l.outfit = { ...l.outfit, hairColor: f.hairColor };
+  if (f.faceTint) l.faceTint = f.faceTint;
+  if (f.iris) l.iris = f.iris;
+  if (f.likeness) l.likeness = f.likeness;
+}
+
 export const LOOK_BY_ID = new Map(LOOKS.map((x) => [x.id, x]));
 export const DEFAULT_OUTFIT: OutfitSelection = LOOKS[0].outfit;

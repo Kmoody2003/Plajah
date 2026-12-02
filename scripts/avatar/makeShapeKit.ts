@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SLIDERS, slidersToMakeHuman, type SliderValues } from '../../playkit/avatar/bodyContract';
+import { SCULPT } from '../../playkit/avatar/sculpt';
 
 const OUT = process.env.AVATAR_KIT_DIR ?? 'D:/Plajah Runtime/avatar/kit';
 const PY = process.env.BLENDER_PYTHON ?? 'python';
@@ -45,7 +46,7 @@ for (const e of extremes) {
   const sample = join(OUT, e.name, 'body.sample.json');
   kit[e.name] = neutralOnly && existsSync(sample) ? sample : exportBody(e.name, e.sliders);
 }
-const neutralSample = exportBody('neutral', {}, { shapeKit: kit });
+const neutralSample = exportBody('neutral', {}, { shapeKit: kit, sculpt: SCULPT.map((c) => ({ id: c.id, min: c.min, max: c.max })) });
 // How each extreme moves the joints (bone heads, contract axes): the avatar loader moves the skeleton with the shape.
 const heads = (path: string) => JSON.parse(readFileSync(path, 'utf8')).boneHeads as Record<string, [number, number, number]>;
 const base = heads(neutralSample);
@@ -66,6 +67,7 @@ writeFileSync(join(OUT, 'kit.json'), JSON.stringify({
   body: 'neutral/body.glb',
   sliders: SLIDERS.map((s) => ({ id: s.id, label: s.label, min: s.min, max: s.max, default: s.default })),
   shapes: extremes.map((e) => `body_${e.name}`),
+  sculpt: SCULPT.map((c) => c.id),
   bones,
 }));
 console.log(`kit: ${extremes.length} shapes → ${OUT}/neutral/body.glb`);

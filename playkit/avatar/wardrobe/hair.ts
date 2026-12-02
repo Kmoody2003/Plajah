@@ -66,9 +66,9 @@ export interface FacialHairStyle { id: string; name: string; zone: 'none' | 'stu
 export const BEARD_STYLES: FacialHairStyle[] = [
   { id: 'none', name: 'Clean shaven', zone: 'none', thickness: 0 },
   { id: 'stubble', name: '5 o\'clock shadow', zone: 'stubble', thickness: 0.0012 },
-  { id: 'boxed', name: 'Short boxed beard', zone: 'boxed', thickness: 0.006 },
-  { id: 'full', name: 'Full natural beard', zone: 'full', thickness: 0.016 },
-  { id: 'goatee', name: 'Goatee', zone: 'goatee', thickness: 0.007 },
+  { id: 'boxed', name: 'Short boxed beard', zone: 'boxed', thickness: 0.0035 },
+  { id: 'full', name: 'Full natural beard', zone: 'full', thickness: 0.011 },
+  { id: 'goatee', name: 'Goatee', zone: 'goatee', thickness: 0.0045 },
   { id: 'mustache', name: 'Mustache', zone: 'mustache', thickness: 0.005 },
   { id: 'chinstrap', name: 'Chinstrap', zone: 'chinstrap', thickness: 0.004 },
 ];
@@ -362,8 +362,8 @@ export function buildBrows(map: BodyMap, style: { thick: number; width: number }
       if (z < eye.z - 0.02) continue;
       const t = x / (0.028 * style.width) * Math.sign(eye.x || 1);     // −1 inner … +1 outer
       const arch = 0.021 + 0.005 * (1 - (t - 0.2) ** 2);
-      const half = 0.0042 * (1 - 0.35 * Math.max(0, t));
-      Wb[i] = Math.exp(-(((y - arch) / half) ** 2)) * sm(-1.1, -0.85, t) * sm(1.12, 0.9, t);
+      const half = 0.0034 * (1 - 0.45 * Math.max(0, t));
+      Wb[i] = Math.exp(-(((y - arch) / half) ** 2)) * sm(-0.8, -0.6, t) * sm(1.05, 0.85, t) * 0.8;   // a gap over the nose
     }
     const p0 = patch(map, (i) => Wb[i] > 0.05);
     const p = { ...p0, w: Float32Array.from(p0.verts, (v) => Wb[v]) };

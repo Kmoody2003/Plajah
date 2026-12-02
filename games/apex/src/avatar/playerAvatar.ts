@@ -14,6 +14,7 @@ import { ContractPoser, type SeatTargets, type WalkState } from '../../../../pla
 import { fitSkeleton, type BoneDeltas } from '../../../../playkit/avatar/skeletonFit';
 import { AvatarDresser } from '../../../../playkit/avatar/wardrobe/dress';
 import { applySkinTexture } from '../../../../playkit/avatar/skinMaterial';
+import { LOOK_BY_ID } from '../../../../playkit/avatar/wardrobe/catalog';
 
 const BODY_URL = '/games/apex/avatar/body.glb';
 const CONFIG_URL = '/games/apex/avatar/player.json';
@@ -84,14 +85,15 @@ export async function createPlayerAvatar(): Promise<PlayerAvatar | null> {
       meshes.push(m);
     }
   });
-  applyBodyShape(meshes, t.config.sliders);
+  applyBodyShape(meshes, t.config.sliders, t.config.sculpt);
   // the skeleton follows the shape, then the outfit is built for this exact body
   fitSkeleton(scene, t.config.sliders, t.bones);
   let dresser: AvatarDresser | null = null;
   try {
     dresser = new AvatarDresser(scene);
+    dresser.setLikeness(t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.likeness : null);
     dresser.apply(t.config.outfit, t.config.skin, t.config.sliders);
-    if (dresser.map) void applySkinTexture(dresser.map, t.config.sliders, t.config.skin).catch((e) => console.warn('[avatar] skin texture:', e));
+    if (dresser.map) void applySkinTexture(dresser.map, t.config.sliders, t.config.skin, undefined, t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.faceTint : null).catch((e) => console.warn('[avatar] skin texture:', e));
     for (const m of dresser.morphMeshes()) if (!meshes.includes(m)) meshes.push(m);
   } catch (e) { console.warn('[avatar] could not dress the avatar:', e); }
   const root = new THREE.Group();

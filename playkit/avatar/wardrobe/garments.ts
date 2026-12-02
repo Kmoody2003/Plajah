@@ -171,7 +171,7 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
     nor[j * 3] = N.getX(v); nor[j * 3 + 1] = N.getY(v); nor[j * 3 + 2] = N.getZ(v);
   }
   if (t.slot === 'feet') smoothShoe(pos, tris, n, keep, map);
-  else drape(pos, tris, n, keep, map, P, N, t);
+  else { drape(pos, tris, n, keep, map, P, N, t); hang(pos, n, keep, map, t); }
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   if (t.sole) {
@@ -195,7 +195,7 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
   }
   // body-shape blend shapes only (the face's are not needed on clothes)
   const dict = body.morphTargetDictionary ?? {};
-  const names = Object.keys(dict).filter((k) => k.startsWith('body_'));
+  const names = Object.keys(dict).filter((k) => k.startsWith('body_') || k.startsWith('sculpt_'));
   // the shapes' small detail (bust points, navel) is smoothed on the trunk only: arms and legs are thin enough that
   // averaging opposite sides would shrink them, and they carry no such detail
   const partNb = partNeighbours(map, tris, n, keep);
@@ -317,6 +317,75 @@ function smoothNormalPart(f: Float32Array, nb: number[][], n: number, iters: num
     sm.set(tmp);
   }
   for (let j = 0; j < n; j++) { const d = sm[j] - s[j]; f[j * 3] += nx[j] * d; f[j * 3 + 1] += ny[j] * d; f[j * 3 + 2] += nz[j] * d; }
+}
+
+/** How loosely each garment hangs off the body (metres of ease at its fullest), and how fast it tapers. */
+const EASE: Record<string, number> = {
+  tee: 0.012, vtee: 0.012, polo: 0.013, longsleeve: 0.011, henley: 0.012, shirt: 0.015, shirtRolled: 0.015, blouse: 0.016,
+  sweater: 0.02, turtleneck: 0.016, tank: 0.01, jersey: 0.018, hoodie: 0.024, croppedHoodie: 0.02,
+  shirtOpen: 0.024, jacket: 0.026, zipJacket: 0.024, blazer: 0.022, coat: 0.034, vest: 0.02, apron: 0.03,
+  jeans: 0.007, trousers: 0.012, cargo: 0.018, joggers: 0.016, shorts: 0.014, denimShorts: 0.008,
+  skirtMini: 0.01, skirtMidi: 0.01, raceSuit: 0.01, coverall: 0.022, briefs: 0, bra: 0,
+};
+
+/**
+ * Hang: cloth falls from where it rests (shoulders and chest for tops, seat and thighs for trousers, the upper arm for
+ * sleeves) instead of following every curve beneath. Around each part's axis, in 36 sectors, walking down the axis,
+ * the cloth keeps the widest radius above it (less a gentle taper) plus its ease; it is only ever pushed outward.
+ * Soft vertical folds ripple where it stands off the body.
+ */
+function hang(pos: Float32Array, n: number, keep: number[], map: BodyMap, t: GarmentTemplate): void {
+  const ease = EASE[t.id] ?? 0;
+  if (ease <= 0) return;
+  const J = map.joints;
+  type Ax = { a: THREE.Vector3; b: THREE.Vector3; from: number; taper: number; folds: boolean };
+  const chestY = J.upperChest?.y ?? J.chest.y;
+  const axes: Record<number, Ax> = {
+    0: { a: new THREE.Vector3(J.hips.x, J.neck.y, (J.chest.z + J.hips.z) / 2), b: new THREE.Vector3(J.hips.x, J.hips.y - 0.6, (J.chest.z + J.hips.z) / 2),
+      from: t.slot === 'bottom' ? (J.neck.y - J.hips.y + 0.02) : (J.neck.y - chestY), taper: t.slot === 'outer' ? 0.02 : 0.05, folds: true },
+    1: { a: J.leftUpperArm, b: J.leftHand, from: 0.06, taper: 0.1, folds: false },
+    2: { a: J.rightUpperArm, b: J.rightHand, from: 0.06, taper: 0.1, folds: false },
+    3: { a: J.leftUpperLeg, b: J.leftFoot, from: 0.12, taper: t.id === 'jeans' ? 0.12 : 0.06, folds: true },
+    4: { a: J.rightUpperLeg, b: J.rightFoot, from: 0.12, taper: t.id === 'jeans' ? 0.12 : 0.06, folds: true },
+  };
+  const S = 36;
+  const byPart = new Map<number, Array<{ j: number; s: number; sec: number; r: number; u: THREE.Vector3 }>>();
+  const v = new THREE.Vector3();
+  for (let j = 0; j < n; j++) {
+    const part = partOf(map, keep[j]), ax = axes[part];
+    if (!ax) continue;
+    const dir = ax.b.clone().sub(ax.a); const L = dir.length(); dir.normalize();
+    v.set(pos[j * 3], pos[j * 3 + 1], pos[j * 3 + 2]).sub(ax.a);
+    const sAlong = v.dot(dir);
+    const radial = v.clone().addScaledVector(dir, -sAlong);
+    const r = radial.length(); if (r < 1e-5) continue;
+    const ref = Math.abs(dir.y) > 0.7 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+    const e1 = ref.clone().addScaledVector(dir, -ref.dot(dir)).normalize(), e2 = new THREE.Vector3().crossVectors(dir, e1);
+    const ang = Math.atan2(radial.dot(e2), radial.dot(e1));
+    const sec = ((Math.floor(((ang + Math.PI) / (2 * Math.PI)) * S) % S) + S) % S;
+    (byPart.get(part) ?? byPart.set(part, []).get(part)!).push({ j, s: sAlong / Math.max(1e-4, L) * L, sec, r, u: radial.divideScalar(r) });
+  }
+  for (const [part, list] of byPart) {
+    const ax = axes[part];
+    list.sort((a, b) => a.s - b.s);                   // from the top of the part down
+    const env = new Float32Array(S).fill(0), lastS = new Float32Array(S).fill(-1);
+    for (const e of list) {
+      let want = e.r;
+      if (e.s > ax.from) {
+        const prev = env[e.sec] > 0 ? env[e.sec] - ax.taper * Math.max(0, e.s - lastS[e.sec]) : e.r;
+        want = Math.max(e.r, prev);
+      }
+      env[e.sec] = Math.max(e.r, want); lastS[e.sec] = e.s;
+      const hangK = Math.min(1, Math.max(0, (e.s - ax.from + 0.04) / 0.08));     // eases in below where it rests
+      let target = Math.max(e.r, want) + ease * hangK;
+      if (ax.folds && hangK > 0) {
+        const angle = (e.sec / S) * Math.PI * 2;
+        target += ease * 0.3 * hangK * Math.sin(angle * 7 + e.s * 9) * Math.sin(angle * 3 + 1.3);
+      }
+      const push = Math.max(0, target - e.r);
+      pos[e.j * 3] += e.u.x * push; pos[e.j * 3 + 1] += e.u.y * push; pos[e.j * 3 + 2] += e.u.z * push;
+    }
+  }
 }
 
 /** Laplacian-smooth a per-vertex vec3 field over the garment's triangles, within each body part. */

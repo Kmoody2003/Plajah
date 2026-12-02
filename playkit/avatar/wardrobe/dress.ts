@@ -32,6 +32,22 @@ export class AvatarDresser {
   /** soft-body jiggle (chest, belly, glutes, arms, thighs) */
   soft: SoftBody | null = null;
   private baseMorphs = 0;
+  private likenessIndex = 0;
+
+  /** Wear a fitted face (lookFitter Likeness: body vertex ids + deltas in 0.25 mm units), or none. Call before apply(). */
+  setLikeness(l: { v: number[]; d: string } | null | undefined): void {
+    const attr = this.body.geometry.morphAttributes.position![this.likenessIndex] as THREE.BufferAttribute;
+    (attr.array as Float32Array).fill(0);
+    if (l) {
+      const bin = atob(l.d);
+      l.v.forEach((vi, k) => {
+        for (let c = 0; c < 3; c++) { let b = bin.charCodeAt(k * 3 + c); if (b > 127) b -= 256; attr.array[vi * 3 + c] = b * 0.00025; }
+      });
+    }
+    attr.needsUpdate = true;
+    this.body.morphTargetInfluences![this.likenessIndex] = l ? 1 : 0;
+    this.body.geometry.dispose();                     // morph textures are rebuilt from the new values
+  }
   /** skirts as simulated cloth */
   cloth: ClothSim | null = null;
   map: BodyMap | null = null;
@@ -47,6 +63,14 @@ export class AvatarDresser {
     // its own geometry: clones of one avatar share geometry, and dressing rewrites the index (hidden skin) and colours
     this.body.geometry = this.body.geometry.clone();
     this.fullIndex = (this.body.geometry.getIndex() as THREE.BufferAttribute).clone();
+    // the likeness slot: a face fitted to a reference photo, as one more relative blend shape (expressions stack on it)
+    const g = this.body.geometry, n = g.getAttribute('position').count;
+    g.morphAttributes.position ??= [];
+    this.likenessIndex = g.morphAttributes.position.length;
+    g.morphAttributes.position.push(new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    g.morphTargetsRelative = true;
+    this.body.morphTargetDictionary = { ...(this.body.morphTargetDictionary ?? {}), likeness: this.likenessIndex };
+    this.body.morphTargetInfluences = [...(this.body.morphTargetInfluences ?? []), 0];
     this.baseMorphs = this.body.geometry.morphAttributes.position?.length ?? 0;
   }
 

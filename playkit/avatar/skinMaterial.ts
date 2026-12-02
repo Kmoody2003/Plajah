@@ -88,7 +88,26 @@ function pores(): THREE.CanvasTexture {
  * Put the photographic skin on the body (async: the texture loads). `tone` is the chosen skin tone, or null to keep
  * the texture's own. Safe to call again after re-dressing (it repaints the vertex colours).
  */
-export async function applySkinTexture(map: BodyMap, sliders: Record<string, number>, tone: string | null, baseUrl = SKIN_BASE_URL): Promise<string> {
+/** A face tint fitted to a reference photo (lookFitter): body vertex ids and an rgb multiplier each (byte/128). */
+export interface FaceTint { v: number[]; c: string }
+
+export function decodeFaceTint(t: FaceTint): Map<number, [number, number, number]> {
+  const bin = atob(t.c), out = new Map<number, [number, number, number]>();
+  t.v.forEach((vi, k) => out.set(vi, [bin.charCodeAt(k * 3) / 128, bin.charCodeAt(k * 3 + 1) / 128, bin.charCodeAt(k * 3 + 2) / 128]));
+  return out;
+}
+
+/** the base skin texture's colour under each vertex (the loaded texture, 512² copy), for the fitter */
+export async function skinTexelSampler(sliders: Record<string, number>, tone: string | null, baseUrl = SKIN_BASE_URL) {
+  const L = await load(`${baseUrl}${skinTextureName(sliders, tone)}.jpg`);
+  return (u: number, v: number) => {
+    const x = Math.min(L.size - 1, Math.max(0, Math.round(u * (L.size - 1)))), y = Math.min(L.size - 1, Math.max(0, Math.round(v * (L.size - 1))));
+    const p = (y * L.size + x) * 4;
+    return new THREE.Color().setRGB(L.pixels[p] / 255, L.pixels[p + 1] / 255, L.pixels[p + 2] / 255, THREE.SRGBColorSpace);
+  };
+}
+
+export async function applySkinTexture(map: BodyMap, sliders: Record<string, number>, tone: string | null, baseUrl = SKIN_BASE_URL, faceTint?: FaceTint | null): Promise<string> {
   const name = skinTextureName(sliders, tone);
   const L = await load(`${baseUrl}${name}.jpg`);
   const body = map.body, g = body.geometry;
@@ -125,6 +144,8 @@ export async function applySkinTexture(map: BodyMap, sliders: Record<string, num
     }
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
+  // the reference face's own colouring (brows, lips, beard shadow, complexion) over the tone
+  if (faceTint) for (const [vi, m] of decodeFaceTint(faceTint)) if (vi < map.count) { col[vi * 3] *= m[0]; col[vi * 3 + 1] *= m[1]; col[vi * 3 + 2] *= m[2]; }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return name;
 }
