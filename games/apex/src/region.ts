@@ -51,6 +51,9 @@ import { IronportSignatureTowers } from './ironportSignatureTowers';
 import { patchFacadeMasonry, patchGlassInterior, patchPunchedInterior, type FacadeV4Maps } from './buildingShaders';
 import { makeSovereign } from './car';
 import { makeRivalCar, type RivalCarVariant } from './rivalCars';
+import { createMenuStack, stackForTag, type MapAt, type MapPoint } from './menuStack';
+import { createMenuAvatar } from './menuAvatar';
+import { statValue } from './garage/objectives';
 import { garage, cloud, activeSpec, hasCar, RunTracker, PathProgress, refParSec, showBanner, showCard, showRaceResultsOverlay, DeliveryGame, makeSpots, TIER_LIST, type RaceFinishStanding } from './garageGame';
 import { CAR_BY_ID, stockSpec } from './garage/catalog';
 import { medalFor } from './garage/progress';
@@ -4107,33 +4110,31 @@ const menuEl = document.createElement('div');
 menuEl.id = 'menu';
 menuEl.style.cssText = 'position:fixed;inset:0;display:none;pointer-events:none;font-family:Inter,Manrope,sans-serif;color:#fff;user-select:none';
 menuEl.innerHTML = `
-  <div id="menuTitle" style="position:absolute;left:44px;top:26px;width:440px">
+  <div id="menuLeft" style="position:absolute;left:44px;top:26px;bottom:64px;display:flex;flex-direction:column">
+  <div id="menuTitle" style="width:440px;flex:none">
     <img src="/games/apex/brand/apex-logo.svg" alt="Plajah Motorsport: Apex" style="display:block;width:400px;max-width:60vw;height:auto;filter:drop-shadow(0 4px 18px rgba(0,0,0,.55))" />
     <div style="margin-top:6px;display:flex;align-items:center;gap:10px"><span style="padding:2px 8px;border:1px solid rgba(255,140,0,.7);border-radius:999px;font:600 11px Outfit,sans-serif;letter-spacing:.16em;color:#fff;background:rgba(212,0,85,.35)">PRE-ALPHA</span><span style="font:500 12px 'JetBrains Mono',monospace;color:rgba(208,188,255,.75)">Ironport &middot; the Great Lakes coast &middot; 150 km&sup2;</span></div>
   </div>
-  <div id="mapCardsWrap" style="position:absolute;left:0;right:0;bottom:40px;pointer-events:auto;transition:opacity .9s">
-    <button id="mcPrev" aria-label="Previous" style="position:absolute;left:14px;top:50%;transform:translateY(-62%);z-index:2;width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.18);background:rgba(26,0,38,.7);color:#fff;font:700 22px Outfit,sans-serif;cursor:pointer">&lsaquo;</button>
-    <div id="mapCards" style="display:flex;gap:14px;align-items:stretch;overflow-x:auto;overflow-y:hidden;scroll-behavior:smooth;scroll-snap-type:x proximity;padding:20px 16vw 24px;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 15%,#000 85%,transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 15%,#000 85%,transparent 100%)"></div>
-    <button id="mcNext" aria-label="Next" style="position:absolute;right:14px;top:50%;transform:translateY(-62%);z-index:2;width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.18);background:rgba(26,0,38,.7);color:#fff;font:700 22px Outfit,sans-serif;cursor:pointer">&rsaquo;</button>
-    <div style="text-align:center;font:600 10px Outfit,sans-serif;opacity:.55;letter-spacing:.28em;text-transform:uppercase;margin-top:2px">SCROLL OR DRAG THE CARDS &nbsp;&middot;&nbsp; DRAG THE MAP TO ORBIT</div>
   </div>`;
 document.body.appendChild(menuEl);
-{
-  const track = menuEl.querySelector('#mapCards') as HTMLElement, wrap = menuEl.querySelector('#mapCardsWrap') as HTMLElement;
-  track.style.setProperty('-ms-overflow-style', 'none');
-  const style = document.createElement('style'); style.textContent = '#mapCards::-webkit-scrollbar{display:none}'; document.head.appendChild(style);
-  const by = (d: number): void => { track.scrollBy({ left: d * 320, behavior: 'smooth' }); };
-  (menuEl.querySelector('#mcPrev') as HTMLElement).onclick = () => by(-1);
-  (menuEl.querySelector('#mcNext') as HTMLElement).onclick = () => by(1);
-  wrap.addEventListener('wheel', (e) => { e.preventDefault(); track.style.scrollBehavior = 'auto'; track.scrollLeft += (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY); track.style.scrollBehavior = ''; }, { passive: false });
-  addEventListener('keydown', (e) => { if (menuEl.style.display === 'none' || cineOn) return; if (e.key === 'ArrowRight') by(1); else if (e.key === 'ArrowLeft') by(-1); });
-  // drag the strip with the mouse; a drag is not a click on a card
-  let dx0 = 0, sl0 = 0, dragging = false, moved = 0;
-  track.addEventListener('pointerdown', (e) => { dragging = true; moved = 0; dx0 = e.clientX; sl0 = track.scrollLeft; });
-  addEventListener('pointermove', (e) => { if (!dragging) return; moved = Math.max(moved, Math.abs(e.clientX - dx0)); track.style.scrollBehavior = 'auto'; track.scrollLeft = sl0 - (e.clientX - dx0); });
-  addEventListener('pointerup', () => { dragging = false; track.style.scrollBehavior = ''; });
-  track.addEventListener('click', (e) => { if (moved > 6) { e.stopPropagation(); e.preventDefault(); moved = 0; } }, true);
+// the cards live in one vertical column of stacks under the logo; the map pans to the card in focus (menuStack.ts)
+const OVERVIEW_AT = new THREE.Vector3(1300, 0, 150);
+let menuFocusAt: THREE.Vector3 | null = null;
+function panMapTo(p: MapPoint | null): void {
+  if (menuEl.style.display === 'none' || briefEl.style.display === 'block' || cineOn || driving) return;
+  const t = p ? new THREE.Vector3(p.x, 0, p.z) : OVERVIEW_AT;
+  if (menuFocusAt && menuFocusAt.distanceToSquared(t) < 1) return;
+  menuFocusAt = t.clone();
+  const off = camera.position.clone().sub(controls.target);                  // keep the current orbit angle: the view slides over, it doesn't jump
+  off.setLength(p ? 5400 : 6900);                                            // a little closer on a place, the overview height otherwise
+  look(t.clone().add(off), t);
 }
+const menuStack = createMenuStack(panMapTo);
+(menuEl.querySelector('#menuLeft') as HTMLElement).appendChild(menuStack.el);
+addEventListener('keydown', (e) => {
+  if (menuEl.style.display === 'none' || cineOn || driving || briefEl.style.display === 'block' || !bootDismissed) return;
+  if (menuStack.key(e)) e.preventDefault();
+});
 const MAP_EVENTS: { id: string; tag: string; name: string; sub: string; color: string; act: () => void }[] = [
   { id: 'city', tag: 'CITY CIRCUIT', name: 'Ironport Grand Circuit', sub: '4.2 km · 13 corners · downtown streets', color: '#FF8C00', act: () => openBrief('city') },
   { id: 'cliff', tag: 'ROAD COURSE', name: 'Great Lakes Cliff Raceway', sub: '9.8 km · tunnel · 135 m lake-view climb', color: '#00DAF3', act: () => openBrief('cliff') },
@@ -4145,7 +4146,14 @@ const MAP_EVENTS: { id: string; tag: string; name: string; sub: string; color: s
   { id: 'civ', tag: 'STREET COURSE', name: 'Civic Riverfront Street Circuit', sub: '5.4 km · riverwalk · opera to the beach', color: '#e8b04a', act: () => openBrief('civ') },
   { id: 'free', tag: 'FREE ROAM', name: 'Explore the region', sub: 'Port Halcyon · dunes · harbor · freeway', color: '#D0BCFF', act: () => openBrief('free') },
 ];
-const cardsEl = menuEl.querySelector('#mapCards') as HTMLElement;
+/** where a circuit card points the map: the circuit's middle (free roam: the coastal highway start) */
+function eventAt(id: string): MapPoint | null {
+  if (id === 'free') return { x: -4600, z: 1800 };
+  const c = meta?.circuits[BRIEFS[id]?.drive ?? ''];
+  if (!c) return null;
+  const m = centroid(c);
+  return { x: m.x, z: m.z };
+}
 for (const ev of MAP_EVENTS) {
   const b = document.createElement('div');
   b.style.cssText = `flex:0 0 288px;scroll-snap-align:center;padding:14px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.10);background:rgba(26,0,38,.62);backdrop-filter:blur(14px);cursor:pointer;transition:transform .2s cubic-bezier(.2,0,0,1),border-color .2s,box-shadow .2s;box-shadow:0 10px 30px rgba(0,0,0,.35)`;
@@ -4153,10 +4161,10 @@ for (const ev of MAP_EVENTS) {
   b.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:${ev.color};box-shadow:0 0 10px ${ev.color}"></span><span style="font:600 10px Outfit,sans-serif;letter-spacing:.28em;color:${ev.color}">${ev.tag}</span><span style="margin-left:auto;font:600 11px Outfit,sans-serif;letter-spacing:.08em;color:#D0BCFF">${worst.icon} ${worst.temp}&deg;C</span></div><div style="font:600 19px Outfit,sans-serif;margin:5px 0 3px">${ev.name}</div><div style="font:400 12px Inter,sans-serif;color:rgba(255,255,255,.62)">${ev.sub}</div><div style="font:500 11px Inter,sans-serif;color:rgba(208,188,255,.85);margin-top:6px;letter-spacing:.03em">Forecast: ${forecastText(plan)}</div>`;
   let focusTimer = 0;
   b.onmouseenter = () => { const drive = BRIEFS[ev.id]?.drive; if (drive) { clearTimeout(focusTimer); focusTimer = window.setTimeout(() => focusCircuitLoad(drive), 300); }      // a card held in focus starts its circuit loading
-    if (wxOverride === 'auto') wx.setWeather(worstOf(WEATHER_PLAN[ev.id]), false, true); b.style.transform = 'translateY(-8px)'; b.style.borderColor = ev.color; b.style.boxShadow = `0 10px 34px rgba(0,0,0,.45),0 0 22px ${ev.color}55`; };
+    if (wxOverride === 'auto') wx.setWeather(worstOf(WEATHER_PLAN[ev.id]), false, true); b.style.transform = 'translateX(6px)'; b.style.borderColor = ev.color; b.style.boxShadow = `0 10px 34px rgba(0,0,0,.45),0 0 22px ${ev.color}55`; };
   b.onmouseleave = () => { clearTimeout(focusTimer); if (wxOverride === 'auto' && briefEl.style.display === 'none') wx.setWeather('partly', false, true); b.style.transform = ''; b.style.borderColor = 'rgba(255,255,255,.10)'; b.style.boxShadow = '0 10px 30px rgba(0,0,0,.35)'; };
   b.onclick = ev.act;
-  cardsEl.appendChild(b);
+  menuStack.add(stackForTag(ev.tag), b, () => eventAt(ev.id));
 }
 const backBtn = document.createElement('button');
 backBtn.textContent = '← MAP';
@@ -4742,27 +4750,56 @@ addEventListener('keydown', (e) => {
 
 // ---------- garage and courier cards on the map screen ----------
 const walletEl = document.createElement('div');
-walletEl.style.cssText = 'margin:16px 0 0;width:330px;padding:8px 14px;border-radius:16px;border:1px solid rgba(255,255,255,.1);background:rgba(26,0,38,.55);font:600 12px Outfit,sans-serif;letter-spacing:.06em;color:#D0BCFF;display:flex;gap:12px;align-items:center';
-(menuEl.querySelector('#menuTitle') as HTMLElement).appendChild(walletEl);
+walletEl.style.cssText = 'font:600 12px Outfit,sans-serif;letter-spacing:.06em;color:#D0BCFF;display:flex;gap:10px 12px;align-items:center;flex-wrap:wrap';
+// the player's avatar stands over the bottom-right of the map, with the wallet, stats, Garage and Customize under it
+const AVATAR_MODE = new URLSearchParams(location.search).get('avatar');          // ?avatar=live | still forces a mode (testing)
+const menuAvatar = createMenuAvatar({
+  weakGpu: () => AVATAR_MODE === 'still' || (AVATAR_MODE !== 'live' && perfTier === 'low'),
+  visible: () => menuEl.style.display === 'block' && !cineOn,
+  keepLive: AVATAR_MODE === 'live',
+});
+menuEl.appendChild(menuAvatar.el);
+menuAvatar.panel.appendChild(walletEl);
+{
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;gap:8px;margin-top:12px';
+  const pill = (label: string, bg: string, fg: string, border: string): HTMLButtonElement => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.style.cssText = `flex:1;height:40px;border-radius:999px;border:1px solid ${border};background:${bg};color:${fg};font:700 11px Outfit,sans-serif;letter-spacing:.18em;cursor:pointer;transition:transform .15s,box-shadow .15s`;
+    b.onmouseenter = () => { b.style.transform = 'translateY(-2px)'; b.style.boxShadow = `0 0 18px ${border}`; };
+    b.onmouseleave = () => { b.style.transform = ''; b.style.boxShadow = ''; };
+    return b;
+  };
+  const garageBtn = pill('GARAGE', '#ffd166', '#14001c', 'rgba(255,209,102,.6)');
+  garageBtn.onclick = () => { location.href = 'showroom.html'; };
+  const lookBtn = pill('CUSTOMIZE', 'rgba(255,255,255,.06)', '#fff', 'rgba(177,140,255,.55)');
+  // the Character Designer is served by the avatar lab in dev (:4397), and from the site root once it ships
+  lookBtn.onclick = () => { location.href = (import.meta.env.DEV ? `${location.protocol}//${location.hostname}:4397` : '') + '/avatar-designer.html?context=apex&role=player'; };
+  row.append(garageBtn, lookBtn);
+  menuAvatar.panel.appendChild(row);
+}
 function refreshWallet(): void {
-  const lp = garage.levelProgress(), a = garage.active;
-  walletEl.innerHTML = `<span style="color:#FF8C00">LV ${lp.level}</span><span style="flex:1;height:5px;border-radius:9px;background:rgba(255,255,255,.12);overflow:hidden"><i style="display:block;height:100%;width:${Math.round(lp.frac * 100)}%;background:linear-gradient(90deg,#D40055,#FF8C00)"></i></span><span style="color:#ffd166;font-family:'JetBrains Mono',monospace">${garage.credits.toLocaleString()} cr</span>`
-    + `<span style="width:100%;flex-basis:100%;font:500 11px Inter,sans-serif;color:rgba(255,255,255,.6)">${a ? `Driving: ${garage.def(a.uid)!.make} ${esc(a.nickname ?? garage.def(a.uid)!.name)}` : 'No car yet: pick your first car in the garage'}</span>`;
-  walletEl.style.flexWrap = 'wrap';
+  const lp = garage.levelProgress(), a = garage.active, sv = garage.save;
+  const stat = (k: string, v: string): string => `<span style="display:flex;flex-direction:column;gap:2px;align-items:flex-start"><b style="font:700 15px Outfit,sans-serif;color:#fff;letter-spacing:.02em">${v}</b><span style="font:600 9px Outfit,sans-serif;letter-spacing:.2em;color:rgba(208,188,255,.6)">${k}</span></span>`;
+  walletEl.innerHTML = `<span style="width:100%;display:flex;align-items:baseline;justify-content:space-between"><span style="font:600 10px Outfit,sans-serif;letter-spacing:.28em;color:#ffd166">CREDITS</span><span style="font:700 22px 'JetBrains Mono',monospace;color:#ffd166">${garage.credits.toLocaleString()}</span></span>`
+    + `<span style="color:#FF8C00">LV ${lp.level}</span><span style="flex:1;height:5px;border-radius:9px;background:rgba(255,255,255,.12);overflow:hidden"><i style="display:block;height:100%;width:${Math.round(lp.frac * 100)}%;background:linear-gradient(90deg,#D40055,#FF8C00)"></i></span><span style="font:500 10px 'JetBrains Mono',monospace;color:rgba(208,188,255,.7)">${Math.round(lp.frac * 100)}%</span>`
+    + `<span style="width:100%;flex-basis:100%;font:500 11px Inter,sans-serif;color:rgba(255,255,255,.6)">${a ? `Driving: ${garage.def(a.uid)!.make} ${esc(a.nickname ?? garage.def(a.uid)!.name)}` : 'No car yet: pick your first car in the garage'}</span>`
+    + `<span style="width:100%;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08)">${stat('WINS', String(statValue(sv, 'golds')))}${stat('RACES', String(sv.stats.runs))}${stat('KM', Math.round(sv.stats.distanceKm).toLocaleString())}${stat('TOP MPH', String(Math.round(sv.stats.topMph)))}</span>`;
   const cl = { idle: '', syncing: 'saving…', synced: 'saved to Plajah', offline: 'saved on this device', conflict: 'merging…', error: 'cloud save failed' }[cloud.status];
   if (cl) walletEl.insertAdjacentHTML('beforeend', `<span style="width:100%;flex-basis:100%;font:500 10px Inter,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:rgba(255,255,255,.45)">${cl}</span>`);
 }
 const esc = (t: string): string => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 refreshWallet(); garage.subscribe(refreshWallet); cloud.onStatus = refreshWallet;
 /** a card on the map screen; returns its subtitle line, for cards that keep it current */
-function addMenuCard(tag: string, name: string, sub: string, color: string, act: () => void): HTMLElement {
+function addMenuCard(tag: string, name: string, sub: string, color: string, act: () => void, at?: MapAt): HTMLElement {
   const b = document.createElement('div');
   b.style.cssText = 'flex:0 0 288px;scroll-snap-align:center;padding:14px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.10);background:rgba(26,0,38,.62);backdrop-filter:blur(14px);cursor:pointer;transition:transform .2s cubic-bezier(.2,0,0,1),border-color .2s,box-shadow .2s;box-shadow:0 10px 30px rgba(0,0,0,.35)';
   b.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:${color};box-shadow:0 0 10px ${color}"></span><span style="font:600 10px Outfit,sans-serif;letter-spacing:.28em;color:${color}">${tag}</span></div><div style="font:600 19px Outfit,sans-serif;margin:5px 0 3px">${name}</div><div style="font:400 12px Inter,sans-serif;color:rgba(255,255,255,.62)">${sub}</div>`;
-  b.onmouseenter = () => { b.style.transform = 'translateY(-8px)'; b.style.borderColor = color; b.style.boxShadow = `0 10px 34px rgba(0,0,0,.45),0 0 22px ${color}55`; };
+  b.onmouseenter = () => { b.style.transform = 'translateX(6px)'; b.style.borderColor = color; b.style.boxShadow = `0 10px 34px rgba(0,0,0,.45),0 0 22px ${color}55`; };
   b.onmouseleave = () => { b.style.transform = ''; b.style.borderColor = 'rgba(255,255,255,.10)'; b.style.boxShadow = '0 10px 30px rgba(0,0,0,.35)'; };
   b.onclick = act;
-  (menuEl.querySelector('#mapCards') as HTMLElement).appendChild(b);
+  menuStack.add(stackForTag(tag), b, at);
   return b.lastElementChild as HTMLElement;
 }
 function openCourierBrief(): void {
@@ -4795,7 +4832,6 @@ addMenuCard('ONLINE OPEN WORLD', 'Ironport Online (32P)', 'Shared open map · li
 addMenuCard('ONLINE RACE LOBBY', 'Ranked & Private Lobbies', '12-player matchmaking · room codes · all circuits', '#FF8C00', () => launchOnlineHub('race'));
 addMenuCard('PURSUIT MODE', 'Cops & Robbers', 'Heist getaway or police chase · pick your side', '#4d8dff', openPursuitBrief);
 addMenuCard('COURIER MODE', 'Delivery shift','Passengers · food · packages · beat the clock, chain the drops', '#00f5d4', openCourierBrief);
-addMenuCard('GARAGE', 'Cars, parts and tuning', 'Showroom · upgrades · tuning · objectives', '#ffd166', () => { location.href = 'showroom.html'; });
 function openBrief(id: string): void {
   const b = BRIEFS[id];
   if (!b) return;
@@ -4851,6 +4887,7 @@ function preset(name: string, keepMap = false): void {
   stopDrive();
   setMapMode(name === 'overview' || keepMap);
   menuEl.style.display = name === 'overview' ? 'block' : 'none';
+  if (name === 'overview') menuFocusAt = null;                           // back on the menu: the next card in focus pans the map again
   controls.autoRotate = name === 'overview';
   const city = meta.circuits.ironport_grand_circuit, rally = meta.circuits.pinewood_rally_stage, cliff = meta.circuits.great_lakes_cliff_raceway;
   if (name === 'overview') look(new THREE.Vector3(-900, 4900, 4500), new THREE.Vector3(1300, 0, 150));
@@ -6323,7 +6360,7 @@ function venueEventsReady(): void {
   if (!venues) return;
   vehicleCardSub = addMenuCard('VEHICLE TYPE', 'Car · Motorbike · Street motorcycle · Monster truck', '', '#b18cff', () => { const order: VehicleKind[] = ['car', 'moto', 'street', 'monster']; setFreeVehicle(order[(order.indexOf(freeVehicle) + 1) % order.length]); });
   setFreeVehicle(freeVehicle);
-  for (const ev of venues.events()) addMenuCard(ev.tag, ev.name, ev.sub, ev.color, () => openVenueBrief(ev));
+  for (const ev of venues.events()) addMenuCard(ev.tag, ev.name, ev.sub, ev.color, () => openVenueBrief(ev), ev.at);
 }
 function openVenueBrief(ev: VenueEvent): void {
   preset('overview', true);
