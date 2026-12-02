@@ -3,7 +3,7 @@
 // one groove document; the engine is a singleton the views never own.
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Plus, Sparkles, AlignStartVertical, FolderOpen, FilePlus2, Trash2, Download } from 'lucide-react';
+import { Plus, Sparkles, AlignStartVertical, FolderOpen, FilePlus2, Trash2, Download, Disc3 as Disc3Icon, Radio, Cable, ChevronDown, ChevronRight } from 'lucide-react';
 import { auth } from '../../../services/firebase';
 import { BeatsEngine } from '../../../services/melos/beats/engine/BeatsEngine';
 import { MeterMap } from '../../../services/melos/beats/tempoMap';
@@ -12,10 +12,20 @@ import { downloadMusicXml, exportMusicXml, importMusicXml, musicXmlText } from '
 import { flattenClipNotes } from '../../../services/melos/beats/clipEdit';
 import { songTime } from '../../../services/melos/beats/tempoMap';
 import { docKey } from '../../../services/melos/beats/songKey';
-import { defaultPattern, grooveUid, type GrooveDoc, type InstrumentType, type ArrangeTrack } from '../../../services/melos/beats/grooveDoc';
+import { defaultPattern, deserializeGroove, grooveUid, type GrooveDoc, type InstrumentType, type ArrangeTrack } from '../../../services/melos/beats/grooveDoc';
 import { useContextMenu, type MenuNode } from '../../ui/ContextMenu';
 import { autoFill, quantizePattern } from '../../../services/melos/beats/grooveTools';
 import { GENRE_PRESETS, applyGenrePreset, type GenrePreset } from '../../../services/melos/beats/genrePresets';
+import { applyHandPattern, type HandPatternResult } from '../../../services/melos/beats/patterns/applyHandPattern';
+import { performDoc } from '../../../services/melos/beats/patterns/performNotes';
+import { seedOf } from '../../../services/melos/beats/patterns/handDrumPerformer';
+import { eraClashProjects, eraClashProjectCopy, isEraClashProjectId } from '../../../services/melos/eraClashChoraProjects';
+import { eraClash3dProjects, eraClash3dProjectCopy, isEraClash3dProjectId } from '../../../services/melos/eraClash3dChoraProjects';
+import { TEMPLATE_PROJECT_PENDING_KEY } from '../../../services/melos/eraClashChoraLaunch';
+import { kithQuestProjects, kithQuestProjectCopy, isKithQuestProjectId } from '../../../services/melos/kithQuestChoraProjects';
+import { HandDrumLibrary, type HandDrumChoice } from './machine/HandDrumLibrary';
+import { playerById } from '../../../services/melos/beats/band/roster';
+import { registerStudioDocMutator } from '../../../services/melos/beats/band/studioContext';
 import { BASSLINES, applyBassline, type BasslinePreset } from '../../../services/melos/beats/bassLines';
 import { DrumPatternThumb, BasslineThumb, cachedPattern } from './PatternThumb';
 import { UniversalLibraryPanel } from '../../shared/UniversalLibrary/UniversalLibraryPanel';
@@ -28,13 +38,28 @@ import {
   subscribeMidi, ensureMidi, noteMidiRouted, midiSendNoteOn, midiSendNoteOff,
 } from '../../../services/melos/midiInput';
 import { mapMidiEvent } from '../../../services/melos/midiMap';
+import { driveFocusedParam } from '../../../services/melos/beats/focusedParamStore';
+import { resolveMidiRouting } from '../../../services/melos/midiRouting';
 import { learnedAction } from '../../../services/melos/midiLearn';
 import { exportDawproject } from '../../../services/melos/beats/dawproject/exportDawproject';
 import { importDawproject } from '../../../services/melos/beats/dawproject/importDawproject';
 import { transcribeToPattern, addTranscribedPattern } from '../../../services/melos/beats/transcribeImport';
 import type { MelosSampleRef } from './melosSamples';
 import { useBeatsDoc } from './useBeatsDoc';
+import { useChoraCoedit } from './useChoraCoedit';
+import type { SongBrief } from '../../../services/melos/direct/songBrief';
+import { CollabDock } from '../../collab/CollabDock';
+import { useChoraJam } from './jam/useChoraJam';
+import { JamPanel } from './jam/JamPanel';
+import { VersionChip } from './jam/VersionChip';
+import { ContribLedgerPanel } from './contrib/ContribLedgerPanel';
+import { Fingerprint as LedgerIcon } from 'lucide-react';
+import { coProjectId, listSharedWithMe, type CoProject } from '../../../services/coedit/project';
+import { loadSharedDoc } from '../../../services/coedit/session';
+import type { SharedMasterRef } from './project/useMasterProject';
 import { useAutomationRecorder } from './useAutomationRecorder';
+import { useMultitrackCapture } from './useMultitrackCapture';
+import { HardwareInputsPanel } from './inputs/HardwareInputsPanel';
 import {
   forgetPattern, groupLetter, groupPatterns, ideasSet, newGroupPattern, padGroup, patternGroup, scenePatternIds, syncSongFromSections,
 } from '../../../services/melos/beats/songSections';
@@ -48,6 +73,7 @@ import { VoicePanel } from './voice/VoicePanel';
 import { MenuBar, type MenuGroup } from './shared/MenuBar';
 import { useHasStudioMenuBar, StudioMenuPublisher } from '../StudioMenus';
 import { InstrumentWindow } from './instrument/InstrumentWindow';
+import { ModulatorHost } from './assist/ModulatorHost';
 import { DiagnosticsReadout } from './shared/DiagnosticsReadout';
 import { MidiLearnPanel } from './shared/MidiLearnPanel';
 import { midiStatus } from '../../../services/melos/midiInput';
@@ -64,7 +90,12 @@ import { KeraPanel } from './instrument/KeraPanel';
 import { VelaPanel } from './instrument/VelaPanel';
 import { BajoPanel } from './instrument/BajoPanel';
 import { AuraPanel } from './instrument/AuraPanel';
+import { VoltaPanel } from './instrument/VoltaPanel';
 import { SomaPanel } from './instrument/SomaPanel';
+import { LyraPanel } from './instrument/LyraPanel';
+import { TonosPanel } from './instrument/TonosPanel';
+import { OrchestraPanel } from './instrument/OrchestraPanel';
+import { isOrchestra } from '../../../services/melos/beats/instrumentFactory';
 import { isSuite, instrumentLabel, instrumentColor, addPadInstrument, addInstrumentToNextPad, detachPadInstrument, addInstrument } from '../../../services/melos/beats/instrumentFactory';
 import { SpectraPanel } from './mixer/SpectraPanel';
 import { MuseLibrary } from './muse/MuseLibrary';
@@ -76,6 +107,8 @@ import { getMusicEngines, unavailableMusicEngines, type EngineStatus } from '../
 import { insertGeneratedAudio, insertGeneratedNotes } from '../../../services/melos/generation/insert';
 import GenerationPanel, { type GenerationInsertion } from './composer/GenerationPanel';
 import { encodeWav } from '../../../services/audio/wavEncode';
+import { pushTrackPatch } from '../../../services/melos/beats/presetHub';
+import { focusedPage, fromUnit, setControlFocus, stepControlPage, writeInstrumentMacro } from '../../../services/melos/beats/controlPages';
 import { halloweenAudio } from '../../../services/halloween/halloweenAudioSfx';
 import { stopRealtimeSympPlayback } from '../../../services/melos/melosRealtimeSympPlayer';
 import {
@@ -94,6 +127,8 @@ export interface BeatsLaunchPayload {
   classicBookThemeId?: string;
   classicBookTrackIndex?: number;
   classicBookGrooveDoc?: GrooveDoc;
+  /** A read-only showcase project to open as a fresh copy (e.g. 'eraclash-japan', the Era Clash score). */
+  templateProjectId?: string;
 }
 
 interface BeatsRoomProps {
@@ -111,13 +146,32 @@ interface BeatsRoomProps {
   takeTargetName?: string;
   /** Client-side discovery only. Generation remains protected by server-side admin checks. */
   musicLabAdmin?: boolean;
+  /** Under the Melos shell the album project is its own tab (Mastering Desk) — jump there. */
+  onOpenProject?: () => void;
 }
 
 const AVAILABLE_VIEWS: BeatsViewId[] = ['machine', 'glass', 'timeline', 'mixer'];
 
-const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, embedded, melosSamples, onRenderTake, takeTargetName, musicLabAdmin = false }) => {
-  const { doc, saveState, grooves, mutate, undo, redo, canUndo, canRedo, replace, saveNow, openGroove, newGroove, removeGroove } =
-    useBeatsDoc(payload?.grooveId, production?.prodId || payload?.productionId);
+const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, embedded, melosSamples, onRenderTake, takeTargetName, musicLabAdmin = false, onOpenProject }) => {
+  const {
+    doc, rev, saveState, grooves, mutate, undo: localUndo, redo: localRedo, canUndo: localCanUndo, canRedo: localCanRedo,
+    replace, applyRemote, getDoc, openShared, setGuestOf, saveNow, openGroove, newGroove, removeGroove,
+  } = useBeatsDoc(payload?.grooveId, production?.prodId || payload?.productionId);
+  useEffect(() => {
+    registerStudioDocMutator(mutate);
+    return () => registerStudioDocMutator(null);
+  }, [mutate]);
+  // Live collaboration on this groove (inert until the owner shares it). Remote merges fold into
+  // the live doc via applyRemote; while shared, Ctrl+Z is the session's selective undo (only YOUR
+  // edits) instead of the whole-doc snapshot stack, which would also revert collaborators' work.
+  const co = useChoraCoedit<GrooveDoc>({ kind: 'beats', localId: doc.id, title: doc.name || 'Groove', rev, getDoc, applyRemote });
+  const sharedSession = co.isShared ? co.session : null;
+  const undo = useCallback(() => { if (sharedSession) sharedSession.undo(); else localUndo(); }, [sharedSession, localUndo]);
+  const redo = useCallback(() => { if (sharedSession) sharedSession.redo(); else localRedo(); }, [sharedSession, localRedo]);
+  const canUndo = sharedSession ? !!co.snap?.canUndo : localCanUndo;
+  const canRedo = sharedSession ? !!co.snap?.canRedo : localCanRedo;
+  const transportRowRef = React.useRef<HTMLDivElement>(null);
+  const phoneHeaderRef = React.useRef<HTMLDivElement>(null);
   // Under the Chora Studio shell the menu bar lives at the top of the workspace; standalone,
   // the transport bar keeps drawing its own.
   const shellMenuBar = useHasStudioMenuBar();
@@ -138,6 +192,12 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   const selectedPadRef = React.useRef(0);
   useEffect(() => { selectedPadRef.current = selectedPad; }, [selectedPad]);
   const [playMode, setPlayMode] = useState<'pattern' | 'song'>('pattern');
+  // Timeline: the pattern tools fold away (pattern mode is MEKA/Glass's). Remembered per device.
+  const [patternToolsOpen, setPatternToolsOpen] = useState(() => { try { return localStorage.getItem('chora:timeline:patternTools') === '1'; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem('chora:timeline:patternTools', patternToolsOpen ? '1' : '0'); } catch { /* private mode */ } }, [patternToolsOpen]);
+  // The tempo-track lane: its switch lives in the transport beside BPM; the Timeline draws it.
+  const [showTempoLane, setShowTempoLane] = useState(() => { try { return localStorage.getItem('melos:timeline:tempo') === '1'; } catch { return false; } });
+  const toggleTempoLane = useCallback(() => setShowTempoLane((v) => { const n = !v; try { localStorage.setItem('melos:timeline:tempo', n ? '1' : '0'); } catch { /* private mode */ } return n; }), []);
   // Touch / Latch / Write: mixer moves during song playback become automation (useAutomationRecorder).
   useAutomationRecorder(doc, snap.running, playMode, mutate);
   // Song/arrangement play position — the timeline playhead. Defaults to the very start so Play in the
@@ -158,6 +218,8 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   const docRefForChoice = React.useRef(doc);
   docRefForChoice.current = doc;
   const [recQuantize, setRecQuantize] = useState(() => localStorage.getItem('melos:padrec:quantize') !== '0');
+  const recQuantRef = React.useRef(recQuantize);
+  recQuantRef.current = recQuantize;
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [showGrooves, setShowGrooves] = useState(false);
   const [octave, setOctave] = useState(4);
@@ -167,6 +229,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   // Mirror the view for the MIDI handler: the Project page is for assembling releases — pads
   // and notes should not fire there (transport still works).
   const viewRef = React.useRef<BeatsViewId>('machine');
+  viewRef.current = view;
   // Metronome + record pre-roll (count-in bars) — session preferences, engine-side click.
   const [metronomeOn, setMetronomeOn] = useState(() => localStorage.getItem('plajah_beats_metronome') === '1');
   const [preRollBars, setPreRollBars] = useState(() => { const v = Number(localStorage.getItem('plajah_beats_preroll')); return v === 1 || v === 2 ? v : 1; });
@@ -178,9 +241,29 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   const [showInstrumentPicker, setShowInstrumentPicker] = useState(false);
   // Where a freshly-picked instrument lands: a MEKA pad, or its own independent (clip-driven) MIDI track.
   const [instrumentDest, setInstrumentDest] = useState<'meka' | 'track'>('meka');
+  const handlePickNewInstrument = (type: InstrumentType, stayOnDesktopView = false) => {
+    let newId = '';
+    let landedPad = 0;
+    if (instrumentDest === 'track') {
+      // Independent, clip-driven MIDI track — lives on the Timeline arranger, not bound to MEKA pads.
+      mutate((d) => { newId = addInstrument(d, type); });
+      void BeatsEngine.get().init().then(() => BeatsEngine.get().syncInstruments());
+      setShowInstrumentPicker(false);
+      setView('timeline');
+      if (newId) setTimeout(() => setOpenInstrumentId(newId), 60);
+      return;
+    }
+    mutate((d) => { const r = addInstrumentToNextPad(d, type); newId = r.trackId; landedPad = r.padIdx; });
+    setSelectedPad(landedPad);
+    void BeatsEngine.get().init().then(() => BeatsEngine.get().syncInstruments());
+    setShowInstrumentPicker(false);
+    if (!stayOnDesktopView) setView('machine');
+    if (newId) setTimeout(() => setOpenInstrumentId(newId), 60);
+  };
   const [showBreakdownImport, setShowBreakdownImport] = useState(false);
   const [musicEngines, setMusicEngines] = useState<EngineStatus[] | null>(() => musicLabAdmin ? unavailableMusicEngines() : null);
   const [showGeneration, setShowGeneration] = useState(false);
+  const [directBrief, setDirectBrief] = useState<SongBrief | null>(null);
   const currentDocRef = React.useRef(doc);
   currentDocRef.current = doc;
   useEffect(() => {
@@ -255,6 +338,15 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
     setView('timeline');
   };
   const [openInstrumentId, setOpenInstrumentId] = useState<string | null>(null);
+  const openInstrumentIdRef = React.useRef<string | null>(null);
+  openInstrumentIdRef.current = openInstrumentId;
+  useEffect(() => {
+    if (!openInstrumentId) return;
+    const engine = BeatsEngine.get();
+    if (!engine.isInitialized()) return;
+    const target = docRefForChoice.current.arrangement.find((t) => t.id === openInstrumentId && t.kind === 'instrument');
+    if (target) void engine.ensureInstrument(target);
+  }, [openInstrumentId]);
   // When set, the instrument picker is targeting a PAD (turn the pad into an ONDA/KERA instrument)
   // rather than adding a new arranger track.
   const [padPickerFor, setPadPickerFor] = useState<number | null>(null);
@@ -262,6 +354,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   const [showLibrary, setShowLibrary] = useState(false);
   const [showMidi, setShowMidi] = useState(false);
   const [showVoice, setShowVoice] = useState(false);
+  const [showInputs, setShowInputs] = useState(false);
   const [midiConnected, setMidiConnected] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -278,12 +371,15 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   // Poll the WebMIDI device list so the transport dot lights when a controller is present.
   useEffect(() => { const t = setInterval(() => setMidiConnected(midiStatus().connected.length > 0), 2000); return () => clearInterval(t); }, []);
 
-  // The armed instrument track owns the QWERTY keyboard (the pads stand down while it does),
-  // and receives anything played or recorded.
-  const armedTrack = doc.arrangement.find((t) => t.kind === 'instrument' && t.armed) || null;
+  // An opened instrument panel takes focus ahead of the armed Timeline track; otherwise the
+  // armed Timeline instrument owns the QWERTY keyboard (never a hidden pad track when closed).
+  const openTrack = openInstrumentId
+    ? doc.arrangement.find((t) => t.id === openInstrumentId && t.kind === 'instrument') || null
+    : null;
+  const armedTrack = doc.arrangement.find((t) => t.kind === 'instrument' && t.armed && !t.padOwned) || null;
   useInstrumentKeyboard({
     doc,
-    armedTrack,
+    armedTrack: openTrack ?? armedTrack,
     recording,
     running: snap.running,
     posBeats: () => BeatsEngine.get().posBeats(),
@@ -299,6 +395,80 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   const musicXmlRef = React.useRef<HTMLInputElement>(null);
 
   const flash = useCallback((msg: string) => { setNotice(msg); setTimeout(() => setNotice(null), 3200); }, []);
+  // Armed hardware-input tracks record through the desktop app's ASIO engine during a record pass.
+  useMultitrackCapture({ doc, mutate, recording, running: snap.running, flash });
+  // A non-owner member of the live project is a guest: their autosave stays on this device and in
+  // the session, never in a Melos production (useBeatsDoc.setGuestOf).
+  useEffect(() => {
+    const p = co.project;
+    const uid = auth.currentUser?.uid;
+    if (!p || !uid || p.localId !== doc.id) return;
+    setGuestOf(p.ownerId !== uid ? p.ownerId : null);
+  }, [co.project, doc.id, setGuestOf]);
+
+  // ── Shared with me: grooves + albums other people shared through live collaboration ──
+  const [sharedGrooves, setSharedGrooves] = useState<CoProject[]>([]);
+  const [sharedAlbums, setSharedAlbums] = useState<CoProject[]>([]);
+  const [sharedAlbum, setSharedAlbum] = useState<SharedMasterRef | null>(null);
+  const refreshShared = useCallback(async () => {
+    const [g, a] = await Promise.all([listSharedWithMe('beats'), listSharedWithMe('melos')]);
+    setSharedGrooves(g);
+    setSharedAlbums(a);
+  }, []);
+  const openSharedGroove = useCallback(async (p: CoProject) => {
+    const loaded = await loadSharedDoc<GrooveDoc>(coProjectId('beats', p.localId));
+    const g = loaded ? deserializeGroove(structuredClone(loaded)) : null;
+    if (!g) { flash('That shared groove has no saved version yet'); return; }
+    g.id = p.localId; // the live session keys on it
+    openShared(g, p.ownerId);
+    setShowGrooves(false);
+  }, [openShared, flash]);
+  const openSharedAlbum = useCallback((p: CoProject) => {
+    setSharedAlbum({ projectId: coProjectId('melos', p.localId), localId: p.localId, ownerId: p.ownerId, title: p.title });
+    setShowGrooves(false);
+    setView('project');
+  }, [setView]);
+  useEffect(() => { if (showGrooves) void refreshShared(); }, [showGrooves, refreshShared]);
+
+  // ── Live jam (shared grooves only): play, record and bring your rig together ──
+  const jam = useChoraJam({
+    co, rev, getDoc, mutate, melosSamples, songStartBeats, setSongStartBeats, running: snap.running, flash,
+  });
+  const jamApiRef = React.useRef(jam);
+  jamApiRef.current = jam;
+  const [showJam, setShowJam] = useState(false);
+  useEffect(() => { if (!co.isShared) setShowJam(false); }, [co.isShared]);
+  // A commit-mode MIDI pass becomes one tray take when recording stops.
+  const wasRecording = React.useRef(false);
+  useEffect(() => {
+    if (wasRecording.current && !recording) void jam.flushMidiTake();
+    wasRecording.current = recording;
+  }, [recording]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** The groove's collaboration dock — desktop puts it in the transport row, phone in its appbar.
+   *  zIndex clears the standalone room (z-100) and the phone shell (z-90). */
+  const grooveDock = (anchor: React.RefObject<HTMLElement | null>, pill: 'inline' | 'none') => (
+    <CollabDock<GrooveDoc>
+      co={co}
+      kind="beats"
+      title={doc.name || 'Groove'}
+      doc={doc}
+      localId={doc.id}
+      serialize={(d) => JSON.stringify(d)}
+      restoreSolo={(json) => {
+        const restored = deserializeGroove(JSON.parse(json));
+        if (!restored) return;
+        restored.id = doc.id; // a restore is a new version of THIS groove
+        restored.updatedAt = Date.now();
+        replace(restored);
+        void saveNow();
+      }}
+      anchor={anchor}
+      pill={pill}
+      zIndex={160}
+      extraTab={{ label: 'Credits', icon: LedgerIcon, render: () => <ContribLedgerPanel doc={doc} signedIn={co.signedIn} /> }}
+    />
+  );
 
   // MusicXML out: every instrument track as a part, with what its clips PLAY (slip/loop baked in).
   const handleExportMusicXml = useCallback(() => {
@@ -363,6 +533,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   }, [doc, replace, flash]);
 
   const pattern = doc.patterns.find((p) => p.id === activePatternId) || doc.patterns[0];
+  const patternTools = view !== 'timeline' || patternToolsOpen;
 
   const handlePlay = useCallback(() => {
     const engine = BeatsEngine.get();
@@ -374,11 +545,11 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
     // to bar 1 — not audition the loose pattern. Every other view auditions the current pattern.
     if (view === 'timeline') {
       setPlayMode('song');
-      void engine.init().then(() => engine.play('song', { fromBeats: songStartBeats, countInBeats }));
+      void engine.prepareInstruments().then(() => engine.play('song', { fromBeats: songStartBeats, countInBeats }));
     } else {
       // Pattern mode plays every Group's pick together (Maschine Ideas), not one pattern alone.
       const patternIds = ideasSet(doc, { ...choice, ...(pattern ? { [patternGroup(pattern)]: pattern.id } : {}) });
-      void engine.init().then(() => engine.play(playMode, { patternIds, countInBeats }));
+      void engine.prepareInstruments().then(() => engine.play(playMode, { patternIds, countInBeats }));
     }
   }, [view, playMode, pattern?.id, preRollBars, songStartBeats, doc, choice]);
 
@@ -387,17 +558,24 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   // Record button: while stopped it arms AND rolls (with the count-in), like every DAW; while
   // playing it just toggles capture on the fly.
   const handleToggleRecord = useCallback(() => {
-    setRecording((v) => {
-      const next = !v;
-      recordingRef.current = next;
-      if (next && !BeatsEngine.get().isRunning()) {
-        const engine = BeatsEngine.get();
+    const next = !recordingRef.current;
+    recordingRef.current = next;
+    setRecording(next);
+    if (next && !BeatsEngine.get().isRunning()) {
+      const engine = BeatsEngine.get();
+      if (view === 'timeline') {
+        setPlayMode('song');
+        const countInBeats = preRollBars * MeterMap.fromDoc(doc).at(songStartBeats).lenBeats;
+        void engine.prepareInstruments().then(() => engine.play('song', { fromBeats: songStartBeats, countInBeats }));
+      } else {
         const patternIds = ideasSet(doc, { ...choice, ...(pattern ? { [patternGroup(pattern)]: pattern.id } : {}) });
-        void engine.init().then(() => engine.play(playMode, { patternIds, countInBeats: preRollBars * MeterMap.fromDoc(doc).at(0).lenBeats }));
+        void engine.prepareInstruments().then(() => engine.play(playMode, { patternIds, countInBeats: preRollBars * MeterMap.fromDoc(doc).at(0).lenBeats }));
       }
-      return next;
-    });
-  }, [playMode, pattern?.id, preRollBars, doc, choice]);
+    }
+  }, [view, playMode, pattern?.id, preRollBars, songStartBeats, doc, choice]);
+
+  const transportActionsRef = React.useRef({ play: handlePlay, stop: handleStop, toggleRecord: handleToggleRecord });
+  transportActionsRef.current = { play: handlePlay, stop: handleStop, toggleRecord: handleToggleRecord };
 
   // Space = play/stop, the one shortcut every DAW agrees on.
   useEffect(() => {
@@ -435,131 +613,206 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
     // `mutate` runs its callback synchronously against the live doc, so the track is in hand
     // before this returns — the note that triggered it still sounds on the same event.
     mutate((d) => {
-      const first = d.arrangement.find((t) => t.kind === 'instrument');
+      // Only a Timeline instrument track is ever armed. A pad's own (hidden) instrument track is
+      // played by its pad — arming one sent every keyboard note, knob turn and Maschine pad to that
+      // one pad's sound, whichever pad you had selected.
+      const first = d.arrangement.find((t) => t.kind === 'instrument' && !t.padOwned);
       if (!first) return;
-      for (const t of d.arrangement) t.armed = t.id === first.id;
+      for (const t of d.arrangement) if (t.kind === 'instrument') t.armed = t.id === first.id;
       picked = first;
     });
     return picked;
   }, [mutate]);
 
   const midiRec = React.useRef(new Map<number, RecordedNote>());
+  // Held hardware MIDI notes → exact track & monotonic token (guarantees matching noteOff and no stuck async noteOn).
+  const midiHeldTracks = React.useRef(new Map<number, { track: ArrangeTrack; token: number }>());
+  const midiNoteTokenRef = React.useRef(0);
+  // Keyboard notes that are playing an instrument pad (MEKA focus): MIDI note → pad index.
+  const midiPadNotes = React.useRef(new Map<number, { pad: number; semi: number }>());
   useEffect(() => {
     ensureMidi(); // request access now so the device readout populates before you play
     return subscribeMidi((e) => {
       const engine = BeatsEngine.get();
-      const armed = engine.armedTrack();
+      const doc0 = docRefForChoice.current;
+      const inMeka = viewRef.current === 'machine';
+      const selIdx = selectedPadRef.current;
+      const selPad = doc0.kit[selIdx];
+      const routing = resolveMidiRouting({
+        doc: doc0,
+        view: viewRef.current,
+        selectedPad: selIdx,
+        openInstrumentId: openInstrumentIdRef.current,
+      });
       // Learned user bindings win over the premap; 'captured' means learn mode ate this event.
       const learned = learnedAction(e);
       if (learned === 'captured') return;
-      const action = learned ?? mapMidiEvent(e, !!armed);
+      const action = learned ?? mapMidiEvent(e, routing.instrumentArmed, routing.gridPlaysKeys);
       if (!action) return;
       // MIDI plays in every view EXCEPT Project — that page assembles releases, it doesn't
       // perform. Transport controls still pass so hardware play/stop always works.
       if (viewRef.current === 'project' && action.kind !== 'transport') return;
       noteMidiRouted(e.note);
       switch (action.kind) {
-        case 'pad':
-          void engine.init().then(() => engine.padDown(action.pad, action.velocity));
+        case 'pad': {
+          const playPad = () => engine.padDown(action.pad, action.velocity);
+          if (engine.isInitialized()) playPad();
+          else void engine.init().then(playPad);
           setSelectedPad(action.pad);
           break;
+        }
         case 'padOff':
           engine.padUp(action.pad);
           break;
         case 'note': {
-          // Auto-route. `mapMidiEvent` deliberately returns a note for a generic keyboard so it is
-          // "never dead" — and this used to drop it on the floor whenever no track happened to be
-          // armed, which is a device that connects, lights up, and makes no sound. Arm the first
-          // instrument track instead; if a project genuinely has none, the meter says "receiving,
-          // not routed" rather than leaving you guessing.
-          const target = armed ?? autoArm();
+          if (routing.padTrack && selPad) {
+            const semi = action.note - ((selPad.instrumentNote ?? 60) + (selPad.pitchSemis || 0));
+            midiPadNotes.current.set(action.note, { pad: selIdx, semi });
+            const playPad = () => engine.padDownPitched(selIdx, action.velocity, semi, true, true);
+            if (engine.isInitialized()) playPad();
+            else void engine.init().then(() => {
+              const held = midiPadNotes.current.get(action.note);
+              if (held && held.pad === selIdx && held.semi === semi) playPad();
+            });
+            midiSendNoteOn(action.note, action.velocity);
+            break;
+          }
+          // Focus priority: open instrument panel > armed Timeline track > auto-arm first Timeline track.
+          const target = routing.openTrack ?? routing.armedTrack ?? autoArm();
           if (!target) break;
-          void engine.ensureInstrument(target).then(() => engine.instrumentNoteOn(target, action.note, action.velocity));
+          const token = ++midiNoteTokenRef.current;
+          midiHeldTracks.current.set(action.note, { track: target, token });
+          const playOn = () => {
+            if (engine.getInstrument(target.id)) {
+              engine.instrumentNoteOn(target, action.note, action.velocity);
+            } else {
+              void engine.ensureInstrument(target).then((inst) => {
+                const held = midiHeldTracks.current.get(action.note);
+                if (!inst || !held || held.token !== token) return;
+                engine.instrumentNoteOn(target, action.note, action.velocity);
+              });
+            }
+          };
+          // Jamming: the note goes to everyone and sounds here JAM_JITTER_MS later, together.
+          if (!jamApiRef.current?.sendNote(target.id, true, action.note, action.velocity, playOn)) playOn();
           midiSendNoteOn(action.note, action.velocity);
           // Hardware takes record through the SAME path as the QWERTY keyboard.
           if (recordingRef.current && engine.isRunning()) {
-            midiRec.current.set(action.note, { key: action.note, vel: action.velocity, startBeats: engine.posBeats() });
+            if (target.padOwned) {
+              const ownerIdx = doc0.kit.findIndex((p) => p.instrumentTrackId === target.id);
+              if (ownerIdx >= 0) {
+                const ownerPad = doc0.kit[ownerIdx];
+                const semi = action.note - ((ownerPad.instrumentNote ?? 60) + (ownerPad.pitchSemis || 0));
+                const playing = engine.playingPatternIds();
+                mutate((d) => {
+                  recordPadHit(d, {
+                    padIdx: ownerIdx,
+                    vel: action.velocity,
+                    beat: engine.posBeats(),
+                    mode: playing.length ? 'pattern' : 'song',
+                    semi,
+                  }, playing, recQuantRef.current);
+                });
+              }
+            } else {
+              midiRec.current.set(action.note, {
+                key: action.note,
+                vel: action.velocity,
+                startBeats: engine.posBeats(),
+                keys: engine.liveKeysFor(target, action.note),
+              });
+            }
           }
           break;
         }
         case 'noteOff': {
-          const target = armed ?? engine.armedTrack();
-          if (target) engine.instrumentNoteOff(target, action.note);
+          // A note that started on an instrument pad ends there, even if the selection moved.
+          const onPad = midiPadNotes.current.get(action.note);
+          if (onPad) {
+            midiPadNotes.current.delete(action.note);
+            engine.padNoteUp(onPad.pad, onPad.semi);
+            midiSendNoteOff(action.note);
+            break;
+          }
+          const held = midiHeldTracks.current.get(action.note);
+          midiHeldTracks.current.delete(action.note);
+          const target = held?.track ?? routing.openTrack ?? routing.armedTrack;
+          if (target) {
+            const playOff = () => engine.instrumentNoteOff(target, action.note);
+            if (!jamApiRef.current?.sendNote(target.id, false, action.note, 0, playOff)) playOff();
+          }
           midiSendNoteOff(action.note);
           const rec = midiRec.current.get(action.note);
           if (rec && target) {
             midiRec.current.delete(action.note);
-            if (recordingRef.current) commitRecordedNote(target.id, rec, engine.posBeats(), mutate);
+            // Jam Commit mode keeps the notes in the local Takes tray; otherwise (and in Live mode)
+            // they go straight into the clip and sync to everyone through the doc.
+            if (recordingRef.current && !jamApiRef.current?.captureMidiNote(target.id, rec, engine.posBeats())) {
+              commitRecordedNote(target.id, rec, engine.posBeats(), mutate);
+            }
           }
           break;
         }
         case 'modWheel': {
-          const target = armed ?? autoArm();
+          const target = routing.openTrack ?? routing.padTrack ?? routing.armedTrack ?? autoArm();
           if (target) engine.setInstrumentModWheel(target, action.value);
           break;
         }
         case 'pitchBend': {
-          const target = armed ?? autoArm();
+          const target = routing.openTrack ?? routing.padTrack ?? routing.armedTrack ?? autoArm();
           if (target) engine.setInstrumentPitchBend(target, action.value);
           break;
         }
         case 'sustain': {
-          const target = armed ?? engine.armedTrack();
+          const target = routing.openTrack ?? routing.padTrack ?? routing.armedTrack;
           if (target && !action.on) {
             engine.getInstrument(target.id)?.allNotesOff(false);
           }
           break;
         }
-        case 'macro':
-          // The eight knobs drive the armed instrument's macros, else the selected pad's first
-          // eight parameters (so a Maschine is useful whether you're on drums or a synth).
-          if (armed) {
-            engine.getInstrument(armed.id)?.setMacro(action.index, action.value);
-            mutate((d) => {
-              const t = d.arrangement.find((x) => x.id === armed.id);
-              const rawPatch = t?.instrument?.patch as Record<string, unknown> | undefined;
-              if (!rawPatch) return;
-              if (t?.instrument?.type === 'aura' && rawPatch.macros && !Array.isArray(rawPatch.macros)) {
-                const auraMacroKeys = ['warmth', 'cutoff', 'resonance', 'aura', 'ensemble', 'space'] as const;
-                const key = auraMacroKeys[action.index];
-                if (key) {
-                  (rawPatch.macros as Record<string, number>)[key] = action.value;
-                  void engine.reloadPatch(t);
-                }
-              } else if (t?.instrument?.type === 'soma' && rawPatch.macros && !Array.isArray(rawPatch.macros)) {
-                const somaMacroKeys = ['strikePos', 'malletHardness', 'tension', 'chamberDepth', 'shellWood', 'roomSpace'] as const;
-                const key = somaMacroKeys[action.index];
-                if (key) {
-                  (rawPatch.macros as Record<string, number>)[key] = action.value;
-                  void engine.reloadPatch(t);
-                }
-              } else if (Array.isArray(rawPatch.macros)) {
-                const macros = rawPatch.macros as { value: number }[];
-                if (macros[action.index]) macros[action.index].value = action.value;
-              }
-            });
-          } else {
-            mutate((d) => {
-              const p = d.kit[selectedPadRef.current];
-              if (!p) return;
-              const v = action.value;
-              switch (action.index) {
-                case 0: p.pitchSemis = Math.round(-24 + v * 48); break;
-                case 1: p.env.attackMs = Math.round(v * 200); break;
-                case 2: p.env.decayMs = Math.round(20 + v * 1980); break;
-                case 3: p.env.holdMs = Math.round(v * 500); break;
-                case 4: p.env.sustain = v; break;
-                case 5: p.env.releaseMs = Math.round(5 + v * 1995); break;
-                case 6: p.filter.cutoff = Math.round(60 + v * 17940); break;
-                case 7: p.filter.q = 0.3 + v * 11.7; break;
-              }
-            });
+        case 'macro': {
+          // Hardware Knob 1 (index 0) controls the hovered / cursor-adjacent / selected parameter when present.
+          if (action.index === 0 && driveFocusedParam(action.value)) break;
+          // Open instrument panel or non-MEKA instrument target drives the track's 8 macros;
+          // in MEKA with no instrument modal open, knobs control the Sound / Group / Master page.
+          if (routing.macroTrack) {
+            const macroId = routing.macroTrack.id;
+            let how: 'live' | 'reload' | null = null;
+            mutate((d) => { how = writeInstrumentMacro(d, macroId, action.index, action.value); });
+            if (how === 'live') engine.getInstrument(macroId)?.setMacro(action.index, action.value);
+            else if (how === 'reload') pushTrackPatch(macroId);
+            break;
+          }
+          const { page } = focusedPage(docRefForChoice.current, selectedPadRef.current);
+          const param = page?.params[action.index];
+          if (!page || !param) break;
+          mutate((d) => param.set(d, fromUnit(param, action.value)));
+          if (page.instrumentTrackId) {
+            const tid = page.instrumentTrackId;
+            if (Array.isArray(docRefForChoice.current.arrangement.find((t) => t.id === tid)?.instrument?.patch?.macros)) engine.getInstrument(tid)?.setMacro(action.index, action.value);
+            else pushTrackPatch(tid);
           }
           break;
+        }
+        case 'nav': {
+          const pad = selectedPadRef.current;
+          const a = action.action;
+          if (a === 'pagePrev' || a === 'pageNext') stepControlPage(docRefForChoice.current, pad, a === 'pagePrev' ? -1 : 1);
+          else if (a === 'tabMaster') setControlFocus({ tab: 'master' });
+          else if (a === 'tabGroup') setControlFocus({ tab: 'group' });
+          else if (a === 'tabSound') setControlFocus({ tab: 'sound' });
+          else if (a === 'sampling') window.dispatchEvent(new Event('meka:sampler'));
+          else {
+            const banks = Math.max(1, Math.ceil(docRefForChoice.current.kit.length / 16));
+            const b = (Math.floor(pad / 16) + (a === 'groupNext' ? 1 : -1) + banks) % banks;
+            setSelectedPad(b * 16 + (pad % 16));
+          }
+          break;
+        }
         case 'transport':
-          if (action.action === 'play') handlePlay();
-          else if (action.action === 'stop') handleStop();
-          else if (action.action === 'record') setRecording((v) => !v);
+          if (action.action === 'play') transportActionsRef.current.play();
+          else if (action.action === 'stop') transportActionsRef.current.stop();
+          else if (action.action === 'record') transportActionsRef.current.toggleRecord();
           break;
       }
     });
@@ -756,8 +1009,6 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
 
   // Live pad recording: armed record + a running transport → pad hits land in the playing
   // pattern of the pad's Group (padRecord.ts). One undo step per pass.
-  const recQuantRef = React.useRef(recQuantize);
-  recQuantRef.current = recQuantize;
   useEffect(() => {
     let pass = '';
     return BeatsEngine.get().onPadHit((hit) => {
@@ -765,7 +1016,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
       const engine = BeatsEngine.get();
       if (!pass) pass = `pad-rec:${Date.now()}`;
       const playing = engine.playingPatternIds();
-      mutate((d) => { recordPadHit(d, { padIdx: hit.padIdx, vel: hit.vel, beat: hit.beat!, mode: hit.mode }, playing, recQuantRef.current || hit.repeat); }, { coalesce: pass });
+      mutate((d) => { recordPadHit(d, { padIdx: hit.padIdx, vel: hit.vel, beat: hit.beat!, mode: hit.mode, semi: hit.semi }, playing, recQuantRef.current || hit.repeat); }, { coalesce: pass });
     });
   }, [mutate]);
 
@@ -775,9 +1026,30 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   const applyGenre = useCallback((preset: GenrePreset) => {
     let id = '';
     mutate((d: GrooveDoc) => { id = applyGenrePreset(d, preset); });
+    // Genre patterns play the default kit (Group A): go there and onto the kick, so the new pattern
+    // shows in the pads, the step sequencer and the piano roll rather than landing out of sight.
+    if (padGroup(selectedPad) !== 0) setSelectedPad(0);
     if (id) setActivePatternId(id);
     setShowGenres(false);
-  }, [mutate]);
+  }, [mutate, selectedPad]);
+
+  // Hand-drum library — Amara performs a rhythm into the SOMA pad's piano roll.
+  const [showHands, setShowHands] = useState(false);
+  const applyHands = useCallback((c: HandDrumChoice) => {
+    const persona = playerById('amara')?.personas.find((p) => p.id === c.personaId) ?? playerById('amara')!.personas[0];
+    let res: HandPatternResult | null = null;
+    mutate((d: GrooveDoc) => {
+      res = applyHandPattern(d, selectedPad, {
+        rhythm: c.rhythm, persona: persona.traits, mood: c.mood, role: c.role, bars: c.bars, seed: c.seed, setTempo: c.setTempo,
+        name: `${c.rhythm.name} · ${c.mood} ${c.role}`,
+      }, (dd) => addInstrumentToNextPad(dd, 'soma', undefined, 'SOMA').padIdx);
+    });
+    const r = res as HandPatternResult | null;
+    if (!r) return;
+    setSelectedPad(r.padIdx);
+    setActivePatternId(r.patternId);
+    void BeatsEngine.get().init().then(() => BeatsEngine.get().syncInstruments());
+  }, [mutate, selectedPad]);
 
   // Genre MIDI basslines — spawn a BAJO on the next pad and write the line into the active pattern.
   const [showBass, setShowBass] = useState(false);
@@ -794,6 +1066,8 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   const loadClassicBookTemplate = useCallback((themeId: string, trackIdx = 0, mode: 'full-film-score' | 'light-background' = showcaseScoreMode) => {
     const master = getMasterBookScore(themeId);
     const nextDoc = buildClassicBookGrooveDoc(themeId, auth.currentUser?.uid || 'lorea-classic-showcase', trackIdx, mode);
+    // The score is written on the grid; the band plays it in (same performance every time you open it).
+    performDoc(nextDoc, seedOf(themeId));
     replace(nextDoc);
     setActivePatternId(nextDoc.patterns[trackIdx]?.id || nextDoc.patterns[0]?.id || '');
     setPlayMode('song');
@@ -814,6 +1088,31 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
         : `Loaded Light Reading Background "${nextDoc.name}" (Light Chamber Mode)`
     );
   }, [replace, setView, flash, showcaseScoreMode]);
+
+  // Game soundtrack templates (Era Clash): the project IS the game's cue. Always a fresh copy, so the
+  // template itself never changes; the copy is the user's to save, remix and bounce.
+  const loadGameSoundtrack = useCallback((projectId: string) => {
+    const is3d = isEraClash3dProjectId(projectId), isQuest = isKithQuestProjectId(projectId);
+    if (!is3d && !isQuest && !isEraClashProjectId(projectId)) return;
+    const nextDoc = (isQuest ? kithQuestProjectCopy : is3d ? eraClash3dProjectCopy : eraClashProjectCopy)(projectId, auth.currentUser?.uid || 'local');
+    replace(nextDoc);
+    setActivePatternId(nextDoc.patterns[0]?.id || '');
+    setPlayMode('song');
+    setSongStartBeats(0);
+    setView('timeline');
+    setShowLiteraryScores(false);
+    void BeatsEngine.get().init().then(() => BeatsEngine.get().syncInstruments());
+    flash(isQuest
+      ? `Opened "${nextDoc.name}" — the game's own score: LYRA orchestra, AURA celesta, VELA choir and glass, SOMA timpani and frame drums, live ARP. Your copy, change anything.`
+      : `Opened "${nextDoc.name}" — the game's own score: SOMA drums, LYRA/AURA/BAJO parts, a live arp and modulators. Your copy, change anything.`);
+  }, [replace, setView, flash]);
+
+  useEffect(() => {
+    let pending: string | null = null;
+    try { pending = sessionStorage.getItem(TEMPLATE_PROJECT_PENDING_KEY); sessionStorage.removeItem(TEMPLATE_PROJECT_PENDING_KEY); } catch { /* storage blocked */ }
+    const id = payload?.templateProjectId || pending;
+    if (id) loadGameSoundtrack(id);
+  }, [payload?.templateProjectId, loadGameSoundtrack]);
 
   useEffect(() => {
     void seedAdminClassicBookProjects(auth.currentUser?.uid || 'lorea-admin-composer');
@@ -943,9 +1242,9 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           onSelectPad={setSelectedPad}
           onPlay={handlePlay}
           onStop={handleStop}
-          onToggleRecord={() => setRecording((v) => !v)}
+          onToggleRecord={handleToggleRecord}
           onSetPlayMode={setPlayMode}
-          onPlayFrom={(fromBeats) => { setPlayMode('song'); setSongStartBeats(fromBeats); void BeatsEngine.get().init().then(() => BeatsEngine.get().play('song', { fromBeats })); }}
+          onPlayFrom={(fromBeats) => { setPlayMode('song'); setSongStartBeats(fromBeats); void BeatsEngine.get().prepareInstruments().then(() => BeatsEngine.get().play('song', { fromBeats })); }}
           onLoadSampleFile={(padIdx, file) => { void loadSampleFile(padIdx, file); }}
           melosSamples={melosSamples}
           onLoadMelosSample={(padIdx, ref) => { void loadMelosSample(padIdx, ref); }}
@@ -954,30 +1253,16 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           onClose={onClose}
           hideClose={embedded}
           embedded={embedded}
+          headerRef={phoneHeaderRef}
+          headerSlot={grooveDock(phoneHeaderRef, 'inline')}
         />
         {showInstrumentPicker && (
           <InstrumentPicker
-            destination={instrumentDest === 'track' ? 'as an independent MIDI track' : undefined}
+            destination={instrumentDest === 'track' ? 'as an independent MIDI track' : 'to a MEKA pad'}
+            destMode={instrumentDest}
+            onChangeDestMode={setInstrumentDest}
             onClose={() => setShowInstrumentPicker(false)}
-            onPick={(type) => {
-              let newId = ''; let landedPad = 0;
-              if (instrumentDest === 'track') {
-                // Independent, clip-driven MIDI track — behaves like an audio track (own mixer strip,
-                // draw MIDI clips on its lane). Send it to a MEKA pad later via the track's right-click.
-                mutate((d) => { newId = addInstrument(d, type); });
-                void BeatsEngine.get().init().then(() => BeatsEngine.get().syncInstruments());
-                setShowInstrumentPicker(false);
-                setView('timeline'); // the arranger — its new lane is there
-                if (newId) setTimeout(() => setOpenInstrumentId(newId), 60);
-                return;
-              }
-              mutate((d) => { const r = addInstrumentToNextPad(d, type); newId = r.trackId; landedPad = r.padIdx; });
-              setSelectedPad(landedPad);
-              void BeatsEngine.get().init().then(() => BeatsEngine.get().syncInstruments());
-              setShowInstrumentPicker(false);
-              setView('machine'); // MEKA — the pad it filled is right there
-              if (newId) setTimeout(() => setOpenInstrumentId(newId), 60);
-            }}
+            onPick={(type) => handlePickNewInstrument(type, false)}
           />
         )}
         {padPickerFor !== null && (
@@ -1010,7 +1295,11 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           if (t.instrument?.type === 'kera') return <KeraPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'bajo') return <BajoPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'aura') return <AuraPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
+          if (t.instrument?.type === 'volta') return <VoltaPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'soma') return <SomaPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
+          if (t.instrument?.type === 'lyra') return <LyraPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
+          if (t.instrument?.type === 'tonos') return <TonosPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
+          if (t.instrument?.type && isOrchestra(t.instrument.type)) return <OrchestraPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (isSuite(t.instrument?.type as InstrumentType)) return <VelaPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           return <InstrumentPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
         })()}
@@ -1096,6 +1385,10 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
       {shellMenuBar && (
         <StudioMenuPublisher owner="beats" menus={menus} save={{ state: saveState, onSave: () => { void saveNow(); }, what: 'groove' }} />
       )}
+      {/* Transport row + the collaboration pill at its right end. The row is the panel's anchor,
+          so the collab panel opens just below the header (shell menu bar or not). */}
+      <div ref={transportRowRef} className="flex items-stretch flex-none min-w-0">
+      <div className="flex-1 min-w-0">
       <TransportBar
         doc={doc}
         running={snap.running}
@@ -1135,9 +1428,33 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
         preRollBars={preRollBars}
         onCyclePreRoll={() => setPreRollBars((v) => (v + 1) % 3)}
         menuSlot={shellMenuBar ? undefined : <MenuBar menus={menus} />}
+        showTempo={showTempoLane}
+        onToggleTempo={() => { if (view !== 'timeline') setView('timeline'); toggleTempoLane(); }}
+        onOpenProject={onOpenProject ?? (() => setView('project'))}
+        recordSlot={(
+          <button onClick={() => setShowInputs((v) => !v)} title="Hardware inputs — record a console or interface, many tracks at once"
+            className={`h-7 px-2 rounded-lg text-[11px] flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors ${showInputs ? 'text-[#FF4D4D] bg-[#FF4D4D]/10' : 'text-white/50 hover:text-white'}`}>
+            <Cable size={12} /> Inputs
+          </button>
+        )}
+        shareSlot={(
+          <>
+            {co.isShared && view !== 'project' && <VersionChip co={co} flash={flash} />}
+            {co.isShared && (
+              <button onClick={() => setShowJam((v) => !v)} title="Live jam — play, record and bring your rig"
+                className={`h-7 px-2 rounded-lg text-[11px] flex items-center gap-1 shrink-0 whitespace-nowrap ${showJam || jam.joined ? 'text-[#FF4D8D] bg-[#FF4D8D]/10' : 'text-white/60 hover:text-white'}`}>
+                <Radio size={12} /> {jam.joined ? `Jam · ${jam.peers.length + 1}` : 'Jam'}
+                {Object.keys(jam.ghosts).length > 0 && <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />}
+              </button>
+            )}
+            {grooveDock(transportRowRef, view === 'project' ? 'none' : 'inline')}
+          </>
+        )}
         hideClose={embedded}
         onClose={onClose}
       />
+      </div>
+      </div>
 
       <input
         ref={dawFileRef}
@@ -1231,6 +1548,25 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
                   <FolderOpen size={10} /> Open file
                 </button>
               </div>
+              {(sharedGrooves.length > 0 || sharedAlbums.length > 0) && (
+                <div className="mb-1 pb-1 border-b border-white/10">
+                  <p className="px-2 pt-1 pb-0.5 text-[9px] font-bold uppercase tracking-[0.16em] text-[#D0BCFF]/70">Shared with me</p>
+                  {sharedGrooves.map((p) => (
+                    <button key={p.id} onClick={() => { void openSharedGroove(p); }}
+                      className={`w-full text-left px-2 py-1.5 rounded-lg text-[11px] truncate ${p.localId === doc.id ? 'text-white bg-white/10' : 'text-white/60 hover:text-white hover:bg-white/5'}`}
+                      title={`Live groove shared by ${p.names?.[p.ownerId] || 'a collaborator'}`}>
+                      {p.title || 'Groove'} <span className="text-white/25 text-[9px] ml-1">{p.names?.[p.ownerId] || 'shared'}</span>
+                    </button>
+                  ))}
+                  {sharedAlbums.map((p) => (
+                    <button key={p.id} onClick={() => openSharedAlbum(p)}
+                      className={`w-full text-left px-2 py-1.5 rounded-lg text-[11px] truncate ${sharedAlbum?.localId === p.localId ? 'text-white bg-white/10' : 'text-white/60 hover:text-white hover:bg-white/5'}`}
+                      title={`Album project shared by ${p.names?.[p.ownerId] || 'a collaborator'} — opens on the Project page`}>
+                      <Disc3Icon size={10} className="inline -mt-0.5 mr-1 text-[#D0BCFF]" />{p.title || 'Album project'} <span className="text-white/25 text-[9px] ml-1">{p.names?.[p.ownerId] || 'shared'}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
               {grooves.length === 0 && <p className="px-2 py-3 text-[11px] text-white/35">No saved grooves yet — they autosave as you work.</p>}
               {grooves.map((g) => (
                 <div key={g.id} className="flex items-center gap-1 group">
@@ -1249,7 +1585,15 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           )}
         </div>
         <div className="w-px h-4 bg-white/10 mx-1 shrink-0" />
-        <span className="text-[9px] uppercase tracking-[0.18em] text-white/25 font-semibold mr-1 shrink-0 whitespace-nowrap" title="Patterns of the Group you're working in (select a pad in another Group to switch)">Patterns · {groupLetter(currentGroup)}</span>
+        {/* Pattern mode belongs to MEKA and Glass. On the Timeline it folds away behind one chip. */}
+        {view === 'timeline' && (
+          <button onClick={() => setPatternToolsOpen((v) => !v)} aria-expanded={patternToolsOpen}
+            title={patternToolsOpen ? 'Hide the pattern tools' : 'Show the pattern tools (patterns, genres, fills)'}
+            className={`h-6 px-2 rounded-lg text-[9px] uppercase tracking-[0.16em] font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap border ${patternToolsOpen ? 'border-white/20 text-white/70' : 'border-white/10 text-white/35 hover:text-white'}`}
+          >{patternToolsOpen ? <ChevronDown size={10} /> : <ChevronRight size={10} />} Patterns</button>
+        )}
+        {patternTools && <>
+        <span className="text-[9px] uppercase tracking-[0.18em] text-white/25 font-semibold mr-1 shrink-0 whitespace-nowrap" title="Patterns of the Group you're working in (select a pad in another Group to switch)">{view === 'timeline' ? '' : 'Patterns · '}{groupLetter(currentGroup)}</span>
         {patternMenu.node}
         <div className="flex items-center gap-1 min-w-[120px] flex-1 overflow-x-auto py-0.5" style={{ scrollbarWidth: 'none' }}>
           {doc.patterns.map((p, pIdx) => patternGroup(p) !== currentGroup ? null : (
@@ -1273,7 +1617,9 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
             <Plus size={11} />
           </button>
         </div>
+        </>}
         <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+          {patternTools && <>
           <div className="relative shrink-0">
             <button onClick={() => setShowGenres(v => !v)} title="Load a ready-made genre drum pattern"
               className="h-6 px-2.5 rounded-lg text-[10px] border border-[#00DAF3]/35 text-[#00DAF3] hover:bg-[#00DAF3]/10 flex items-center gap-1 shrink-0 whitespace-nowrap">
@@ -1296,6 +1642,18 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
                     </button>
                   ))}
                 </div>
+              </>
+            )}
+          </div>
+          <div className="relative shrink-0">
+            <button onClick={() => setShowHands(v => !v)} title="Hand-drum patterns for SOMA, played by Amara"
+              className="h-6 px-2.5 rounded-lg text-[10px] border border-[#E86A33]/40 text-[#E86A33] hover:bg-[#E86A33]/10 flex items-center gap-1 shrink-0 whitespace-nowrap">
+              <Sparkles size={10} /> Hand drums
+            </button>
+            {showHands && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setShowHands(false)} />
+                <HandDrumLibrary onApply={applyHands} onClose={() => setShowHands(false)} />
               </>
             )}
           </div>
@@ -1324,6 +1682,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
               </>
             )}
           </div>
+          </>}
           <button onClick={() => setUlOpen((v) => !v)} title="Universal Library — grooves, basslines and your assets — docks on the right"
             className={`h-6 px-2.5 rounded-lg text-[10px] border flex items-center gap-1 shrink-0 whitespace-nowrap ${ulOpen ? 'border-[#8B5CFF]/70 text-white bg-[#8B5CFF]/15' : 'border-[#8B5CFF]/40 text-[#D0BCFF] hover:bg-[#8B5CFF]/12'}`}>▦ Library</button>
           <button onClick={() => setShowBreakdownImport(true)} title="Score from Chora — turn a song's Breakdown into instrument tracks"
@@ -1366,6 +1725,44 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
                       >
                         Light Bg
                       </button>
+                    </div>
+                  </div>
+                  <div className="mb-2 rounded-lg border border-orange-400/35 bg-orange-500/[0.06] p-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-white truncate">Game soundtracks · Era Clash</span>
+                      <span className="text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-300 border border-orange-400/30 shrink-0">SOMA + LYRA · live arp</span>
+                    </div>
+                    <div className="text-[9.5px] text-orange-200/80 mt-0.5">The fighting game's arena score — each cue is this project, bounced. Opens as your own copy.</div>
+                    <div className="grid grid-cols-2 gap-1 mt-1.5">
+                      {[...eraClashProjects(), ...eraClash3dProjects()].map((p) => (
+                        <button key={p.id} onClick={() => loadGameSoundtrack(p.id)} title={p.blurb}
+                          className="text-left px-2 py-1 rounded bg-black/40 hover:bg-orange-400/20 border border-white/10 hover:border-orange-400/40 transition">
+                          <div className="flex items-center justify-between text-[9px] font-semibold text-white">
+                            <span className="truncate">{p.title.replace(/^Era Clash — /, '')}</span>
+                            <span className="text-orange-300 font-mono ml-1 shrink-0">{Math.floor(p.durationSec / 60)}:{String(p.durationSec % 60).padStart(2, '0')}</span>
+                          </div>
+                          <div className="text-[8px] text-white/45 truncate">{p.era} · {p.key} · {p.bpm} BPM · {p.soma.length} SOMA drums</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="mb-2 rounded-lg border border-amber-300/35 bg-amber-400/[0.06] p-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-white truncate">Game soundtracks · Kith Quest</span>
+                      <span className="text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 border border-amber-300/30 shrink-0">LYRA · VELA · AURA · SOMA</span>
+                    </div>
+                    <div className="text-[9.5px] text-amber-100/80 mt-0.5">The platformer's orchestral score, one project per cue, built on the lantern motif. Opens as your own copy.</div>
+                    <div className="grid grid-cols-2 gap-1 mt-1.5">
+                      {kithQuestProjects().map((p) => (
+                        <button key={p.id} onClick={() => loadGameSoundtrack(p.id)} title={p.blurb}
+                          className="text-left px-2 py-1 rounded bg-black/40 hover:bg-amber-300/20 border border-white/10 hover:border-amber-300/40 transition">
+                          <div className="flex items-center justify-between text-[9px] font-semibold text-white">
+                            <span className="truncate">{p.title.replace(/^Kith Quest — /, '')}</span>
+                            <span className="text-amber-200 font-mono ml-1 shrink-0">{Math.floor(p.durationSec / 60)}:{String(p.durationSec % 60).padStart(2, '0')}</span>
+                          </div>
+                          <div className="text-[8px] text-white/45 truncate">{p.key} · {p.bpm} BPM · {p.loop ? 'loop' : 'jingle'}</div>
+                        </button>
+                      ))}
                     </div>
                   </div>
                   {Object.values(CLASSIC_BOOK_SOUNDTRACKS).map(album => {
@@ -1418,8 +1815,10 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
               </>
             )}
           </div>
-          {musicEngines && <button data-testid="music-lab-generate" onClick={() => setShowGeneration(value => !value)} title="Generate audio, MIDI notes or a sample (private music lab)"
+          {/* On the Timeline the generator side panel opens from the Create bar's Details. */}
+          {musicEngines && view !== 'timeline' && <button data-testid="music-lab-generate" onClick={() => setShowGeneration(value => !value)} title="Generate audio, MIDI notes or a sample (private music lab)"
             className={`h-6 px-2.5 rounded-lg text-[10px] border text-[#D0BCFF] flex items-center gap-1 shrink-0 whitespace-nowrap ${showGeneration ? 'border-[#D0BCFF] bg-[#8B5CFF]/20' : 'border-[#D0BCFF]/40 hover:bg-[#8B5CFF]/10'}`}><Sparkles size={10} /> AI Generate</button>}
+          {patternTools && <>
           <button
             onClick={() => { if (pattern) mutate((d) => { const p = d.patterns.find((x) => x.id === pattern.id); if (p) autoFill(d, p, 4); }); }}
             title="Auto fill — write a snare-roll fill into the last bar of this pattern"
@@ -1430,6 +1829,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
             title="Quantize — snap all micro-timing in this pattern back to the grid"
             className="h-6 px-2.5 rounded-lg text-[10px] border border-white/15 text-white/50 hover:text-white hover:bg-white/10 flex items-center gap-1 shrink-0 whitespace-nowrap"
           ><AlignStartVertical size={10} /> Quantize</button>
+          </>}
           <span className="text-[9px] text-white/20 ml-1 hidden 2xl:inline shrink-0 whitespace-nowrap">{busy === 'transcribe' ? 'Listening…' : 'drop a loop here to transcribe'}</span>
         </div>
       </div>
@@ -1438,6 +1838,10 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
       {view === 'timeline' && pattern && (
         <TimelineView
           doc={doc}
+          showTempo={showTempoLane}
+          onOpenGenerator={musicEngines ? () => setShowGeneration((v) => !v) : undefined}
+          onOpenGeneratorWithBrief={musicEngines ? (brief) => { setDirectBrief(brief); setShowGeneration(true); } : undefined}
+          onBriefChange={setDirectBrief}
           activePattern={pattern}
           beats={snap.beats}
           running={snap.running}
@@ -1449,7 +1853,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
             setPlayMode('song');
             setSongStartBeats(fromBeats);
             const engine = BeatsEngine.get();
-            void engine.init().then(() => engine.play('song', { fromBeats }));
+            void engine.prepareInstruments().then(() => engine.play('song', { fromBeats }));
           }}
           onOpenInstrument={(id) => setOpenInstrumentId(id)}
           onAddInstrument={(dest?: 'meka' | 'track') => { setInstrumentDest(dest || 'meka'); setShowInstrumentPicker(true); }}
@@ -1476,6 +1880,9 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           snap={snap}
           onMutate={mutate}
           productionId={production?.prodId || payload?.productionId}
+          collabAnchor={transportRowRef}
+          sharedProject={sharedAlbum}
+          onLeaveShared={() => setSharedAlbum(null)}
         />
       )}
 
@@ -1515,12 +1922,29 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           onLaunchScene={launchScene}
           recQuantize={recQuantize}
           onToggleRecQuantize={() => setRecQuantize((v) => { const n = !v; try { localStorage.setItem('melos:padrec:quantize', n ? '1' : '0'); } catch { /* */ } return n; })}
+          renderInstrument={(trackId) => {
+            // The same panel body the instrument window shows, inline in MEKA's control area.
+            const t = doc.arrangement.find((x) => x.id === trackId && x.kind === 'instrument');
+            if (!t) return null;
+            const close = () => setOpenInstrumentId(null);
+            return t.instrument?.type === 'kera' ? <KeraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+              : t.instrument?.type === 'bajo' ? <BajoPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+              : t.instrument?.type === 'aura' ? <AuraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+              : t.instrument?.type === 'volta' ? <VoltaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+              : t.instrument?.type === 'soma' ? <SomaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+              : t.instrument?.type === 'lyra' ? <LyraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+              : t.instrument?.type === 'tonos' ? <TonosPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+              : t.instrument?.type && isOrchestra(t.instrument.type) ? <OrchestraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+              : isSuite(t.instrument?.type as InstrumentType) ? <VelaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+              : <InstrumentPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />;
+          }}
         />
       )}
       </div>
       {showGeneration && musicEngines && <GenerationPanel key={doc.id} doc={doc} engines={musicEngines} startBeats={songStartBeats}
-        initialDestination={view === 'machine' ? 'meka' : view === 'glass' ? 'glass' : 'timeline'} onClose={() => setShowGeneration(false)} onInsert={insertGeneration} />}
+        initialDestination={view === 'machine' ? 'meka' : view === 'glass' ? 'glass' : 'timeline'} initialBrief={directBrief} onClose={() => setShowGeneration(false)} onInsert={insertGeneration} />}
       {showLibrary && <MuseLibrary docked doc={doc} onMutate={mutate} onClose={() => setShowLibrary(false)} />}
+      {showJam && co.isShared && <JamPanel jam={jam} doc={doc} onClose={() => setShowJam(false)} />}
       {ulOpen && (
         <UniversalLibraryPanel accent="#FF8C00" side="right" defaultDock="docked" storageKey="melos.ullib.geo.v2" accepts={['groove', 'bassline']}
           onClose={() => setUlOpen(false)}
@@ -1536,16 +1960,21 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
       )}
 
       {showMidi && <MidiLearnPanel onClose={() => setShowMidi(false)} />}
+      <ModulatorHost doc={doc} onMutate={mutate} />
+      {showInputs && <HardwareInputsPanel doc={doc} mutate={mutate} recording={recording} onClose={() => setShowInputs(false)} />}
       {showVoice && <VoicePanel doc={doc} mutate={mutate} isRecording={() => recordingRef.current} onClose={() => setShowVoice(false)} />}
 
       {/* Add an instrument from the pattern-editing views — the picker leads with the
           instrument choice rather than a preset list. Mixer and Project don't add sounds. */}
       {view !== 'mixer' && view !== 'project' && (
         <button
-          onClick={() => setShowInstrumentPicker(true)}
+          onClick={() => {
+            setInstrumentDest(view === 'timeline' ? 'track' : 'meka');
+            setShowInstrumentPicker(true);
+          }}
           className="absolute bottom-4 right-4 z-30 h-10 px-4 rounded-full text-[12px] font-semibold text-white flex items-center gap-2 shadow-xl"
           style={{ background: 'linear-gradient(135deg, #6B0099, #B84DFF)' }}
-          title="Add an instrument to this groove"
+          title={view === 'timeline' ? 'Add an instrument track to the Timeline' : 'Add an instrument to this groove'}
         >
           <Plus size={15} /> Instrument
         </button>
@@ -1556,19 +1985,11 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
       )}
       {showInstrumentPicker && (
         <InstrumentPicker
+          destination={instrumentDest === 'track' ? 'as an independent MIDI track' : 'to a MEKA pad'}
+          destMode={instrumentDest}
+          onChangeDestMode={setInstrumentDest}
           onClose={() => setShowInstrumentPicker(false)}
-          onPick={(type) => {
-            let newId = ''; let landedPad = 0;
-            // Maschine Groups: fill the next empty pad, spawning a new Group when one fills.
-            mutate((d) => { const r = addInstrumentToNextPad(d, type); newId = r.trackId; landedPad = r.padIdx; });
-            setSelectedPad(landedPad);
-            // Instantiate the worklet now so the first note (or arp step) has something to play.
-            void BeatsEngine.get().init().then(() => BeatsEngine.get().syncInstruments());
-            // Stay on the view you added it from — it appears in Glass's rack, the Timeline's
-            // pad lanes and MEKA's grid alike; being teleported to MEKA was disorienting.
-            setShowInstrumentPicker(false);
-            if (newId) setTimeout(() => setOpenInstrumentId(newId), 60);
-          }}
+          onPick={(type) => handlePickNewInstrument(type, true)}
         />
       )}
 
@@ -1613,7 +2034,11 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
         const body = t.instrument?.type === 'kera' ? <KeraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'bajo' ? <BajoPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'aura' ? <AuraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+          : t.instrument?.type === 'volta' ? <VoltaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'soma' ? <SomaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+              : t.instrument?.type === 'lyra' ? <LyraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+              : t.instrument?.type === 'tonos' ? <TonosPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+              : t.instrument?.type && isOrchestra(t.instrument.type) ? <OrchestraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : isSuite(t.instrument?.type as InstrumentType) ? <VelaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : <InstrumentPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />;
         return (

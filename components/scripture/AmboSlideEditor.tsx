@@ -293,7 +293,7 @@ export default function AmboSlideEditor({ slide, boundRef, onSave, onClose }: Am
   useEffect(() => {
     const c = canvasRef.current; if (!c) return;
     const r = new LayerRenderer(c, { w: 1280, h: 720 });
-    r.setOptions({ audioEnabled: false });
+    r.setOptions({ audioEnabled: false, role: 'monitor' });
     r.start(); rendererRef.current = r;
     return () => { r.dispose(); rendererRef.current = null; };
   }, []);

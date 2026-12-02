@@ -6,10 +6,14 @@
  * Bases in the document.
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ClipboardList, Check, ChevronDown, FileUp, Link2, Mic, Square, Video } from 'lucide-react';
 import type { TelaAssignmentSubmissionAudit, TelaBaseDevice, TelaField, TelaFormDevice, TelaSubmissionGrade } from '../../types';
 import { uploadTelaImage } from '../../services/telaAssets';
 import { gradeTelaAssignment, visibleFieldFeedback } from '../../services/telaAssignmentEngine';
+import { SignaturePad } from './sign/TelaSignCeremony';
+import SignatureMarkView from './share/SignatureMarkView';
+import { encodeSignature } from '../../services/tela/share/shareModes';
 
 interface BaseOption { id: string; name: string; }
 
@@ -19,7 +23,10 @@ interface TelaFormProps {
   bases: BaseOption[];
   readOnly?: boolean;
   onSetBase: (baseDeviceId: string) => void;
-  onSubmit: (values: Record<string, string>, grading?: TelaSubmissionGrade, audit?: TelaAssignmentSubmissionAudit) => void;
+  /** May return a promise (the shared viewer sends to the server): a rejection keeps the answers and shows why. */
+  onSubmit: (values: Record<string, string>, grading?: TelaSubmissionGrade, audit?: TelaAssignmentSubmissionAudit) => void | Promise<void>;
+  /** Prefills the typed signature. */
+  signerName?: string;
 }
 
 const INK = '#1B1523';
@@ -88,12 +95,37 @@ const TelaMediaResponse: React.FC<{
   );
 };
 
-const TelaForm: React.FC<TelaFormProps> = ({ device, base, bases, readOnly, onSetBase, onSubmit }) => {
+const TelaForm: React.FC<TelaFormProps> = ({ device, base, bases, readOnly, onSetBase, onSubmit, signerName }) => {
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [flash, setFlash] = useState(false);
   const [checkedGrade, setCheckedGrade] = useState<TelaSubmissionGrade | null>(null);
   const [uploadingField, setUploadingField] = useState<string | null>(null);
   const openedAt = useRef(Date.now());
+  const [signing, setSigning] = useState<TelaField | null>(null);
+  const [submitError, setSubmitError] = useState('');
+  const [sending, setSending] = useState(false);
+  const isSig = (f: TelaField) => f.type === 'SIGNATURE' || f.type === 'INITIALS';
+  // Signing also dates the signature: an empty date field named like "Date signed" takes today.
+  const adoptSignature = (field: TelaField, mark: { method: 'drawn' | 'typed'; data: string; at: number }) => {
+    const day = new Date(mark.at);
+    const iso = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+    setDraft(d => {
+      const next = { ...d, [field.id]: encodeSignature({ kind: field.type === 'INITIALS' ? 'initials' : 'signature', method: mark.method, data: mark.data, name: signerName || '', at: mark.at }) };
+      for (const f of base?.fields || []) if (f.type === 'DATE' && /sign|date/i.test(f.name) && !next[f.id]) next[f.id] = iso;
+      return next;
+    });
+    setCheckedGrade(null);
+    setSigning(null);
+  };
+  const signButton = (f: TelaField, v: string, style: React.CSSProperties) => (
+    <button key={f.id} type="button" aria-label={`${f.type === 'INITIALS' ? 'Initial' : 'Sign'}: ${f.name}`} title={f.name} disabled={readOnly} onClick={() => setSigning(f)}
+      style={{ ...style, display: 'flex', alignItems: 'center', justifyContent: v ? 'flex-start' : 'center', gap: 6, cursor: readOnly ? 'default' : 'pointer', background: v ? style.background : 'rgba(255,214,10,.22)', borderColor: v ? undefined : '#E0A400', color: '#6B4A00', fontWeight: 800, fontSize: 11, overflow: 'hidden' }}>
+      {v ? <SignatureMarkView value={v} height={26} /> : f.type === 'INITIALS' ? 'Initial here' : 'Sign here'}
+    </button>
+  );
+  const initialsOf = (name: string) => name.split(/\s+/).map(w => w[0] || '').join('').toUpperCase();
+  // Portaled: inside a zoomed page (a CSS transform) a fixed overlay would pin to the page, not the screen.
+  const padFor = signing && createPortal(<SignaturePad name={signing.type === 'INITIALS' ? initialsOf(signerName || '') : (signerName || '')} onCancel={() => setSigning(null)} onDone={mark => adoptSignature(signing, mark)} />, document.body);
 
   const set = (fieldId: string, value: string) => { setDraft(d => ({ ...d, [fieldId]: value })); setCheckedGrade(null); };
 
@@ -105,8 +137,8 @@ const TelaForm: React.FC<TelaFormProps> = ({ device, base, bases, readOnly, onSe
     finally { setUploadingField(null); }
   };
 
-  const submit = () => {
-    if (!base) return;
+  const submit = async () => {
+    if (!base || sending) return;
     const values: Record<string, string> = {};
     for (const f of base.fields) {
       const v = draft[f.id];
@@ -114,12 +146,23 @@ const TelaForm: React.FC<TelaFormProps> = ({ device, base, bases, readOnly, onSe
     }
     const grading = device.assignment?.enabled ? gradeTelaAssignment(base, values) : undefined;
     if (grading) setCheckedGrade(grading);
+    const missingSig = base.fields.find(f => isSig(f) && !values[f.id]);
+    if (missingSig) { setSubmitError(`${missingSig.name || 'A signature'} still needs your ${missingSig.type === 'INITIALS' ? 'initials' : 'signature'}.`); return; }
     const submittedAt = Date.now();
-    onSubmit(values, grading, device.assignment?.enabled ? {
-      studentId: 'local-user', studentName: 'Current student', status: 'TURNED_IN',
-      assignedAt: device.assignment.createdAt, openedAt: openedAt.current,
-      submittedAt, turnedInAt: Date.now(), durationMs: Math.max(0, submittedAt - openedAt.current),
-    } : undefined);
+    setSubmitError('');
+    setSending(true);
+    try {
+      await onSubmit(values, grading, device.assignment?.enabled ? {
+        studentId: 'local-user', studentName: 'Current student', status: 'TURNED_IN',
+        assignedAt: device.assignment.createdAt, openedAt: openedAt.current,
+        submittedAt, turnedInAt: Date.now(), durationMs: Math.max(0, submittedAt - openedAt.current),
+      } : undefined);
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : 'Could not send. Try again.');
+      return;
+    } finally {
+      setSending(false);
+    }
     if (!device.assignment?.enabled) setDraft({});
     setFlash(true);
     setTimeout(() => setFlash(false), 1400);
@@ -131,6 +174,7 @@ const TelaForm: React.FC<TelaFormProps> = ({ device, base, bases, readOnly, onSe
   const renderInput = (f: TelaField) => {
     const v = draft[f.id] ?? '';
     const responseType = f.interaction?.responseType;
+    if (isSig(f)) return signButton(f, v, { ...inputStyle, height: 44 });
     if (responseType === 'ATTACHMENT') return <label style={{ ...inputStyle, height: 38, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7, cursor: 'pointer', color: v ? '#18765F' : '#6E6480', fontSize: 11, fontWeight: 800 }}><FileUp size={14}/>{uploadingField === f.id ? 'Uploading…' : v ? 'Attachment ready' : 'Attach a file'}<input type="file" hidden accept={(f.interaction?.allowedFileTypes || []).join(',')} onChange={event => void attach(f, event.target.files?.[0])}/></label>;
     if (responseType === 'AUDIO' || responseType === 'VIDEO') return <div><TelaMediaResponse kind={responseType} maxSeconds={f.interaction?.maxRecordingSeconds || 60} value={v} onChange={value => set(f.id, value)}/>{responseType === 'VIDEO' && <div style={{ marginTop: 6, position: 'relative' }}><Link2 size={12} style={{ position: 'absolute', left: 9, top: 10, color: '#8C8098' }}/><input value={v.startsWith('http') ? v : ''} onChange={event => set(f.id, event.target.value)} placeholder="Longer video? Paste a Reelo or other link" style={{ ...inputStyle, paddingLeft: 28, fontSize: 10.5 }}/></div>}</div>;
     if (responseType === 'LINK') return <input type="url" value={v} onChange={e => set(f.id, e.target.value)} placeholder="https://…" style={inputStyle}/>;
@@ -192,6 +236,7 @@ const TelaForm: React.FC<TelaFormProps> = ({ device, base, bases, readOnly, onSe
             background: 'rgba(255,255,255,.86)', color: INK, padding: '3px 7px', outline: 'none',
             fontSize: 'clamp(10px,1.45cqw,16px)', boxShadow: '0 1px 5px rgba(0,0,0,.08)',
           };
+          if (isSig(field)) return signButton(field, value, common);
           if (field.interaction?.responseType === 'ATTACHMENT') return <label key={field.id} title={field.name} style={{ ...common, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5, cursor: 'pointer', fontSize: 10, fontWeight: 800 }}><FileUp size={12}/>{uploadingField === field.id ? 'Uploading…' : value ? 'File ready' : 'Attach'}<input type="file" hidden onChange={event => void attach(field, event.target.files?.[0])}/></label>;
           if (field.interaction?.responseType === 'AUDIO' || field.interaction?.responseType === 'VIDEO') return <div key={field.id} style={{ ...common, height: 'auto', minHeight: 54, padding: 4, overflow: 'auto' }}><TelaMediaResponse kind={field.interaction.responseType} maxSeconds={field.interaction.maxRecordingSeconds || 60} value={value} onChange={next => set(field.id, next)}/></div>;
           if (field.type === 'CHECKBOX') return <button key={field.id} aria-label={field.name} title={field.name} disabled={readOnly} onClick={() => set(field.id, value === '1' ? '' : '1')} style={{ ...common, display: 'grid', placeItems: 'center', padding: 0, cursor: 'pointer' }}>{value === '1' && <Check size={15} color="#6B0099" strokeWidth={3}/>}</button>;
@@ -205,8 +250,10 @@ const TelaForm: React.FC<TelaFormProps> = ({ device, base, bases, readOnly, onSe
         </div>}
         {!readOnly && base.fields.length > 0 && <div style={{ position: 'absolute', right: 14, bottom: 14, pointerEvents: 'auto', display: 'flex', gap: 7 }}>
           {device.assignment?.enabled && <button type="button" onClick={checkWork} style={{ height: 38, padding: '0 15px', borderRadius: 999, border: '1px solid rgba(107,0,153,.3)', color: '#6B0099', fontWeight: 850, fontSize: 11, cursor: 'pointer', background: '#fff' }}>Check my work</button>}
-          <button type="button" onClick={submit} style={{ height: 38, padding: '0 18px', borderRadius: 999, border: 0, color: '#fff', fontWeight: 850, fontSize: 12, cursor: 'pointer', background: 'var(--pj-grad-brand,linear-gradient(135deg,#6B0099,#D40055))', boxShadow: '0 7px 22px rgba(107,0,153,.25)' }}>{flash ? 'Submitted ✓' : 'Submit assignment'}</button>
+          {submitError && <span role="alert" style={{ alignSelf: 'center', maxWidth: 260, padding: '6px 10px', borderRadius: 9, background: '#fff', color: '#B24220', fontSize: 11, fontWeight: 700, boxShadow: '0 4px 14px rgba(0,0,0,.12)' }}>{submitError}</span>}
+          <button type="button" onClick={() => void submit()} style={{ height: 38, padding: '0 18px', borderRadius: 999, border: 0, color: '#fff', fontWeight: 850, fontSize: 12, cursor: 'pointer', background: 'var(--pj-grad-brand,linear-gradient(135deg,#6B0099,#D40055))', boxShadow: '0 7px 22px rgba(107,0,153,.25)' }}>{sending ? 'Sending…' : flash ? 'Submitted ✓' : device.assignment?.enabled ? 'Submit assignment' : 'Submit'}</button>
         </div>}
+        {padFor}
       </div>
     );
   }
@@ -255,11 +302,13 @@ const TelaForm: React.FC<TelaFormProps> = ({ device, base, bases, readOnly, onSe
             </div>
             <div style={{ display: 'flex', gap: 8, marginTop: 20 }}>
               {device.assignment?.enabled && <button type="button" disabled={readOnly || !base.fields.length} onClick={checkWork} style={{ flex: 1, height: 42, borderRadius: 11, border: '1px solid rgba(107,0,153,.25)', color: '#6B0099', fontWeight: 800, fontSize: 12, cursor: 'pointer', background: '#fff' }}>Check my work</button>}
-              <button type="button" disabled={readOnly || !base.fields.length} onClick={submit} style={{ flex: 1.3, height: 42, borderRadius: 11, border: 'none', color: '#fff', fontWeight: 800, fontSize: 14, letterSpacing: '.01em', cursor: 'pointer', background: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))', boxShadow: 'var(--pj-glow-brand, 0 6px 22px rgba(212,0,85,.34))', opacity: base.fields.length ? 1 : 0.5 }}>{flash ? 'Submitted ✓' : device.assignment?.enabled ? 'Submit assignment' : 'Submit'}</button>
+              <button type="button" disabled={readOnly || sending || !base.fields.length} onClick={() => void submit()} style={{ flex: 1.3, height: 42, borderRadius: 11, border: 'none', color: '#fff', fontWeight: 800, fontSize: 14, letterSpacing: '.01em', cursor: 'pointer', background: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))', boxShadow: 'var(--pj-glow-brand, 0 6px 22px rgba(212,0,85,.34))', opacity: base.fields.length ? 1 : 0.5 }}>{sending ? 'Sending…' : flash ? 'Submitted ✓' : device.assignment?.enabled ? 'Submit assignment' : 'Submit'}</button>
             </div>
+            {submitError && <div role="alert" style={{ marginTop: 10, fontSize: 11.5, color: '#B24220', fontWeight: 700 }}>{submitError}</div>}
           </>
         )}
       </div>
+      {padFor}
     </div>
   );
 };

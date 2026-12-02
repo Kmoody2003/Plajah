@@ -21,10 +21,11 @@ import {
   Heart, Landmark, Shield, ShoppingBag, GraduationCap, Camera, MessageSquare, MessageCircle,
   Mail, Rss, Sparkles, Clapperboard, MonitorPlay, Cctv, Search, HelpCircle, Monitor, Factory, Building2,
   Briefcase, MapPin, TrendingUp, Ticket, Home, LayoutPanelTop, Megaphone,
-  Compass, Palette, Trophy, Bell, Plus, ChevronLeft,
-  ChevronRight, LogOut, Command, RotateCcw, X, Disc3, Grid3x3, Lightbulb, CalendarDays,
+  Compass, Palette, Trophy, Bell, ChevronLeft,
+  ChevronRight, LogOut, RotateCcw, X, Disc3, Grid3x3, Lightbulb, CalendarDays, HardDrive, ListChecks,
 } from 'lucide-react';
 import UniversalCommandResults from './UniversalCommandResults';
+import AriaMark from './aria/AriaMark';
 
 type ViewId = string;
 
@@ -62,11 +63,13 @@ export const NAV_SECTIONS: NavSection[] = [
   ]},
   { key: 'Entertainment', icon: Clapperboard, items: [
     { id: 'MUSIC', label: 'Chora', icon: Music2 },
+    { id: 'TECHNO_EXHIBIT', label: 'Machine Soul', icon: Landmark },
     { id: 'VIDEOS', label: 'Reello', icon: VideoIcon },
     { id: 'MOVIES_TV', label: 'Cinema', icon: Film },
     { id: 'RADIO', label: 'Radio', icon: Radio },
     { id: 'GAMES', label: 'Games', icon: Gamepad2 },
     { id: 'GLOBAL_PHOTOS', label: 'Photos', icon: Camera },
+    { id: 'BOOKS', label: 'Lorea', icon: BookOpen },
     { id: 'LIVE_HUB', label: 'Live Hub', icon: Sparkles },
     { id: 'PPV_EVENTS', label: 'Live Events', icon: Ticket },
   ]},
@@ -104,6 +107,8 @@ export const NAV_SECTIONS: NavSection[] = [
     { id: 'TERRA', label: 'Terra', icon: MapPin, requiresUser: true },
     { id: 'TELA', label: 'Tela', icon: LayoutPanelTop },
     { id: 'FABULA', label: 'Fabula', icon: Film },
+    { id: 'PLAJAH_BUILD', label: 'Plajah Build', icon: Factory },
+    { id: 'BOOKS', label: 'Lorea', icon: BookOpen },
     { id: 'DJ_CONSOLE', label: 'DJ Console', icon: Disc3 },
     { id: 'PLAJAH_PIXELS', label: 'Plajah Pixels', icon: Grid3x3 },
     { id: 'TV_STUDIO', label: 'TV Studio', icon: Clapperboard },
@@ -117,9 +122,11 @@ export const NAV_SECTIONS: NavSection[] = [
   { key: 'Plajah Business', icon: Building2, items: [
     { id: 'PLAJAH_BUSINESS', label: 'Plajah Business', icon: Briefcase, requiresUser: true },
     { id: 'STORE_HUB', label: 'Plajah Store', icon: ShoppingBag },
+    { id: 'PLAJAH_BUILD', label: 'Plajah Build', icon: Factory },
     { id: 'TERRA', label: 'Terra', icon: MapPin, requiresUser: true },
     { id: 'CHAT', label: 'Chat', icon: MessageSquare },
     { id: 'TELA', label: 'Tela', icon: LayoutPanelTop },
+    { id: 'PLAN', label: 'Plan', icon: ListChecks, requiresUser: true },
   ]},
   { key: 'Platform', icon: Factory, items: [
     { id: 'PLAJAH_HOME', label: 'Plajah Home', icon: Home },
@@ -133,7 +140,11 @@ export const NAV_SECTIONS: NavSection[] = [
 
 const PINNED_IDS: ViewId[] = ['DASHBOARD', 'FEED', 'MUSIC', 'VIDEOS', 'PLAJAH_SPORTS', 'CHAT'];
 
-const ALL_DESTS: NavDest[] = NAV_SECTIONS.flatMap(s => s.items);
+// Utility destinations live as icons at the foot of the rail (not inside a category), but
+// stay searchable from the Ctrl K launcher.
+const FILES_DEST: NavDest = { id: 'PLAJAH_DRIVE', label: 'Files & Drive', icon: HardDrive };
+
+const ALL_DESTS: NavDest[] = [...NAV_SECTIONS.flatMap(s => s.items), FILES_DEST].filter((d, i, all) => all.findIndex(x => x.id === d.id) === i);
 const destById = (id: ViewId) => ALL_DESTS.find(d => d.id === id);
 const sectionIndexOf = (id: ViewId) => NAV_SECTIONS.findIndex(s => s.items.some(i => i.id === id));
 
@@ -148,7 +159,7 @@ export interface CommandSplitNavProps {
   linkedAccounts?: Array<{ uid: string; displayName: string; email: string; photoURL?: string; slot: number }>;
   playerController?: React.ReactNode;
   notificationCount?: number;
-  onCreate?: () => void;
+  onOpenAria?: () => void;
   onGoLive?: () => void;
   onOpenNotifications?: () => void;
   onOpenAccountSwitcher?: () => void;
@@ -162,13 +173,31 @@ export interface CommandSplitNavProps {
   onSelectArticle?: (article: any) => void;
   onSelectGame?: (game: any) => void;
   onSelectLiveFeed?: (feed: any) => void;
+  /** Shown at the top of the labelled column (the Elevate org pillar: org, my departments, org pages). */
+  topSlot?: React.ReactNode;
+  /** The org the top slot belongs to. While set, the column is in "org mode": the org pillar replaces the
+   *  Pinned list and the category list, with only `orgPinnedIds` under "Pinned · Discover". Picking a
+   *  category on the rail shows that category (with a way back); a new org resets to org mode. */
+  orgKey?: string;
+  orgName?: string;
+  orgPinnedIds?: string[];
+  /** Shown at the bottom of the labelled column ("Show all of Plajah" for scoped rails). */
+  footerSlot?: React.ReactNode;
+  /** Experience scope (services/experienceScope): only these destinations show. null = everything. */
+  allowedIds?: Set<string> | null;
 }
 
 const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   view, onNavigate, hasUser, displayName, subtitle, avatarUrl, accountSlot, linkedAccounts = [], playerController,
-  notificationCount = 0, onCreate, onGoLive, onOpenNotifications, onOpenAccountSwitcher,
+  notificationCount = 0, onOpenAria, onGoLive, onOpenNotifications, onOpenAccountSwitcher,
   onSignOut, onExitNew, slim, onVisitUser, onSelectItem, onSelectArticle, onSelectGame, onSelectLiveFeed,
+  topSlot, footerSlot, allowedIds, orgKey, orgName, orgPinnedIds,
 }) => {
+  const [catPicked, setCatPicked] = useState(false);
+  // Arriving on an org (or the Elevate directory) always opens the org view, even for the same org as before.
+  useEffect(() => { setCatPicked(false); }, [orgKey]);
+  useEffect(() => { if (view === 'ORG_HUB' || view === 'PLAJAH_ELEVATE') setCatPicked(false); }, [view]);
+  const allowed = (id: string) => !allowedIds || allowedIds.has(id);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem('plajah_cmdsplit_collapsed') === '1'; } catch { return false; }
   });
@@ -179,7 +208,8 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
 
   // keep the open category following the active view
-  useEffect(() => { const si = sectionIndexOf(view); if (si >= 0) setOpenCat(si); }, [view]);
+  // A destination can live in several sections; stay put if the open one has it.
+  useEffect(() => { const si = sectionIndexOf(view); if (si >= 0) setOpenCat(cur => NAV_SECTIONS[cur]?.items.some(i => i.id === view) ? cur : si); }, [view]);
 
   // ⌘K / Ctrl-K opens the launcher; Esc closes
   useEffect(() => {
@@ -187,7 +217,7 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
       if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); openLauncher(); }
       if (e.key === 'Escape') setLauncher(false);
     };
-    const onOpenCmd = () => openLauncher();
+    const onOpenCmd = (e: Event) => { e.preventDefault(); openLauncher(); };
     window.addEventListener('keydown', onKey);
     window.addEventListener('plajah:open-command', onOpenCmd);
     return () => {
@@ -206,12 +236,19 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
 
   const go = (id: ViewId) => { setLauncher(false); setFlyoutOpen(false); onNavigate(id); };
 
-  const visibleSection = (s: NavSection): NavDest[] => s.items.filter(i => !i.requiresUser || hasUser);
+  const visibleSection = (s: NavSection): NavDest[] => s.items.filter(i => (!i.requiresUser || hasUser) && allowed(i.id));
+  // A scoped rail pins exactly its spaces; otherwise the usual pins.
+  const orgMode = !!topSlot && !catPicked;
+  const pinnedIds: ViewId[] = orgMode && orgPinnedIds
+    ? (orgPinnedIds as ViewId[]).filter(id => !!destById(id) && allowed(id))
+    : allowedIds ? (Array.from(allowedIds) as ViewId[]).filter(id => !!destById(id)) : PINNED_IDS;
+  const sectionShown = (i: number) => visibleSection(NAV_SECTIONS[i]).length > 0;
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [] as NavDest[];
-    return ALL_DESTS.filter(d => (!d.requiresUser || hasUser) && (d.label.toLowerCase().includes(q)));
-  }, [query, hasUser]);
+    return ALL_DESTS.filter(d => (!d.requiresUser || hasUser) && allowed(d.id) && (d.label.toLowerCase().includes(q)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, hasUser, allowedIds]);
 
   const tier1W = slim ? 60 : 68;
   const tier2W = slim ? 190 : 212;
@@ -219,7 +256,7 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   const IconBtn: React.FC<{ title: string; onClick?: () => void; active?: boolean; children: React.ReactNode; className?: string; badge?: number }> =
     ({ title, onClick, active, children, className = '', badge }) => (
     <button title={title} onClick={onClick}
-      className={`relative grid place-items-center w-11 h-11 rounded-[13px] transition-colors shrink-0 ${active ? 'text-white' : 'text-white/55 hover:text-white hover:bg-white/[0.08]'} ${className}`}
+      className={`pj-rail-btn relative grid place-items-center w-11 h-11 rounded-[13px] transition-colors shrink-0 ${active ? 'text-white' : 'text-white/55 hover:text-white hover:bg-white/[0.08]'} ${className}`}
       style={active ? { background: 'linear-gradient(135deg,#6B0099,#D40055)', boxShadow: '0 6px 22px rgba(212,0,85,.32)' } : undefined}>
       {children}
       {!!badge && badge > 0 && (
@@ -231,30 +268,39 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   const Tier2List = (
     <>
       <div className="px-4 pt-3.5 pb-2 font-display italic text-[1.1rem] text-white flex items-center gap-2">
-        {React.createElement(NAV_SECTIONS[openCat].icon, { size: 17, style: plajahIconStroke })}
-        <span>{NAV_SECTIONS[openCat].key}</span>
+        {React.createElement(orgMode ? Landmark : NAV_SECTIONS[openCat].icon, { size: 17, style: plajahIconStroke })}
+        <span>{orgMode ? 'Elevate' : NAV_SECTIONS[openCat].key}</span>
       </div>
       <button onClick={openLauncher}
-        className="mx-3 mb-2 flex items-center gap-2 text-[.75rem] text-white/45 hover:text-white bg-white/[0.045] hover:bg-white/[0.08] border border-white/[0.12] rounded-xl px-3 py-2 transition-colors">
+        className="pj-nav-search mx-3 mb-2 flex items-center gap-2 text-[.75rem] text-white/45 hover:text-white bg-white/[0.045] hover:bg-white/[0.08] border border-white/[0.12] rounded-xl px-3 py-2 transition-colors">
         <Search size={13} /> Jump to anything
         <span className="ml-auto text-[.58rem] font-bold border border-white/15 rounded px-1.5 py-0.5">Ctrl K</span>
       </button>
       <div className="flex-1 overflow-y-auto custom-scrollbar pb-2">
-        <div className="text-[.58rem] font-black uppercase tracking-[0.2em] text-white/35 px-4 pt-2 pb-1">Pinned</div>
-        {PINNED_IDS.map(id => { const d = destById(id); if (!d) return null; const A = d.icon; return (
+        {orgMode && <div className="px-3 pt-1">{topSlot}</div>}
+        {topSlot && !orgMode && (
+          <button onClick={() => setCatPicked(false)} className="mx-3 mb-1 flex items-center gap-1.5 text-[.75rem] font-semibold text-[#D0BCFF] hover:text-white">
+            <ChevronLeft size={13} /> Back to {orgName || 'your organization'}
+          </button>
+        )}
+        <div className="text-[.58rem] font-black uppercase tracking-[0.2em] text-white/35 px-4 pt-2 pb-1">{orgMode ? 'Pinned · Discover' : 'Pinned'}</div>
+        {pinnedIds.map(id => { const d = destById(id); if (!d) return null; const A = d.icon; return (
           <button key={id} onClick={() => go(id)}
-            className={`w-full flex items-center gap-3 px-4 py-2.5 text-[.82rem] font-semibold text-white/90 hover:bg-white/[0.07] transition-colors ${view === id ? 'bg-white/[0.09] shadow-[inset_3px_0_0_#D40055]' : ''}`}>
+            aria-current={view === id ? 'page' : undefined}
+            className={`pj-nav-row w-full flex items-center gap-3 px-4 py-2.5 text-[.82rem] font-semibold text-white/90 hover:bg-white/[0.07] transition-colors ${view === id ? 'bg-white/[0.09] shadow-[inset_3px_0_0_#D40055]' : ''}`}>
             <A size={16} className="shrink-0 opacity-80" style={plajahIconStroke} /> {d.label}
           </button>
         ); })}
-        <div className="text-[.58rem] font-black uppercase tracking-[0.2em] text-white/35 px-4 pt-3 pb-1">{NAV_SECTIONS[openCat].key}</div>
-        {visibleSection(NAV_SECTIONS[openCat]).map(d => { const A = d.icon; return (
+        {!allowedIds && !orgMode && <div className="text-[.58rem] font-black uppercase tracking-[0.2em] text-white/35 px-4 pt-3 pb-1">{NAV_SECTIONS[openCat].key}</div>}
+        {!allowedIds && !orgMode && visibleSection(NAV_SECTIONS[openCat]).map(d => { const A = d.icon; return (
           <button key={d.id} onClick={() => go(d.id)}
-            className={`w-full flex items-center gap-3 px-4 py-2.5 text-[.82rem] font-semibold text-white/90 hover:bg-white/[0.07] transition-colors ${view === d.id ? 'bg-white/[0.09] shadow-[inset_3px_0_0_#D40055]' : ''}`}>
+            aria-current={view === d.id ? 'page' : undefined}
+            className={`pj-nav-row w-full flex items-center gap-3 px-4 py-2.5 text-[.82rem] font-semibold text-white/90 hover:bg-white/[0.07] transition-colors ${view === d.id ? 'bg-white/[0.09] shadow-[inset_3px_0_0_#D40055]' : ''}`}>
             <A size={16} className="shrink-0 opacity-80" style={plajahIconStroke} /> {d.label}
           </button>
         ); })}
       </div>
+      {footerSlot && <div className="px-3 pb-2">{footerSlot}</div>}
       {playerController && (
         <div className="px-3 py-3 border-t border-[var(--border-color)]">
           <p className="pj-eyebrow mb-2 text-[var(--on-surface-variant)]">Nano controller</p>
@@ -296,7 +342,7 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
       <PlajahIconGradientDefs />
       <div className="relative flex sticky top-0 h-screen z-50 shrink-0">
         {/* Tier 1 — category rail */}
-        <nav className="flex flex-col items-center gap-1.5 py-3.5 h-screen overflow-y-auto custom-scrollbar border-r border-white/[0.07]"
+        <nav className="pj-rail flex flex-col items-center gap-1.5 py-3.5 h-screen overflow-y-auto custom-scrollbar border-r border-white/[0.07]"
           style={{ width: tier1W, background: 'linear-gradient(180deg,rgba(20,13,32,0.45),rgba(14,10,22,0.50))', backdropFilter: 'blur(28px)', WebkitBackdropFilter: 'blur(28px)' }}>
           <button onClick={() => setCollapsed(c => !c)} title={collapsed ? 'Expand' : 'Collapse'}
             className="grid place-items-center w-10 h-6 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] mb-1">
@@ -305,22 +351,24 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
           <button onClick={() => go('DASHBOARD')} title="Home"
             className="w-10 h-10 rounded-xl grid place-items-center font-display italic text-white text-[1rem] mb-1"
             style={{ background: 'linear-gradient(135deg,#6B0099 0%,#D40055 55%,#FF8C00 100%)' }}>P</button>
-          <IconBtn title="Command menu (Ctrl K)" onClick={openLauncher} className="!text-[#00DAF3]"><Command size={20} /></IconBtn>
           <div className="w-10 h-px bg-white/[0.08] my-2" />
-          {NAV_SECTIONS.map((s, i) => (
+          {NAV_SECTIONS.map((s, i) => !sectionShown(i) ? null : (
             <button key={s.key} title={s.key}
-              onClick={() => { setOpenCat(i); if (collapsed) setFlyoutOpen(true); }}
-              className={`relative grid place-items-center w-[46px] h-[46px] rounded-[13px] transition-colors shrink-0 ${i === openCat ? 'text-white' : 'text-white/55 hover:text-white hover:bg-white/[0.08]'}`}
-              style={i === openCat ? { background: 'linear-gradient(135deg,#6B0099,#00DAF3)', boxShadow: '0 0 18px rgba(0,218,243,.32)' } : undefined}>
-              {React.createElement(s.icon, { size: 20, style: i === openCat ? undefined : plajahIconStroke })}
+              onClick={() => { setOpenCat(i); setCatPicked(true); if (collapsed) setFlyoutOpen(true); }}
+              className={`pj-rail-btn relative grid place-items-center w-[46px] h-[46px] rounded-[13px] transition-colors shrink-0 ${i === openCat && !orgMode ? 'text-white' : 'text-white/55 hover:text-white hover:bg-white/[0.08]'}`}
+              style={i === openCat && !orgMode ? { background: 'linear-gradient(135deg,#6B0099,#00DAF3)', boxShadow: '0 0 18px rgba(0,218,243,.32)' } : undefined}>
+              {React.createElement(s.icon, { size: 20, style: i === openCat && !orgMode ? undefined : plajahIconStroke })}
             </button>
           ))}
           <div className="w-10 h-px bg-white/[0.08] my-2" />
           <div className="mt-auto flex flex-col items-center gap-1.5">
-            <IconBtn title="Search" onClick={openLauncher}><Search size={18} style={plajahIconStroke} /></IconBtn>
-            <IconBtn title="Create" onClick={onCreate}><Plus size={18} style={plajahIconStroke} /></IconBtn>
+            <button title="Ask Aria" aria-label="Open Aria" onClick={onOpenAria}
+              className="grid place-items-center w-11 h-11 rounded-[13px] hover:bg-white/[0.08] transition-colors shrink-0">
+              <AriaMark size={30} lively />
+            </button>
             <IconBtn title="Go Live" onClick={onGoLive}><Radio size={18} style={plajahIconStroke} /></IconBtn>
             <IconBtn title="Notifications" onClick={onOpenNotifications} badge={notificationCount}><Bell size={18} style={plajahIconStroke} /></IconBtn>
+            <IconBtn title="Files & Drive" onClick={() => go('PLAJAH_DRIVE')} active={view === 'PLAJAH_DRIVE'}><HardDrive size={18} style={view === 'PLAJAH_DRIVE' ? undefined : plajahIconStroke} /></IconBtn>
             <IconBtn title="Settings" onClick={() => go('CREATOR')}><SettingsIcon size={18} style={plajahIconStroke} /></IconBtn>
             {hasUser && <IconBtn title="Sign out" onClick={onSignOut}><LogOut size={18} style={plajahIconStroke} /></IconBtn>}
             {onExitNew && (
@@ -341,7 +389,7 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
 
         {/* Tier 2 — labelled sub-column (inline when expanded) */}
         {!collapsed && (
-          <div className="flex flex-col h-screen overflow-hidden border-r border-white/[0.07]"
+          <div className="pj-pillar flex flex-col h-screen overflow-hidden border-r border-white/[0.07]"
             style={{ width: tier2W, background: 'linear-gradient(160deg,rgba(20,13,32,0.40),rgba(14,10,22,0.45))', backdropFilter: 'blur(28px)', WebkitBackdropFilter: 'blur(28px)' }}>
             {Tier2List}
           </div>
@@ -349,7 +397,7 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
 
         {/* Collapsed flyout */}
         {collapsed && (
-          <div className={`absolute top-0 h-screen flex flex-col z-40 border-r border-white/[0.14] shadow-2xl transition-all duration-200 ${flyoutOpen ? 'opacity-100 translate-x-0 pointer-events-auto' : 'opacity-0 -translate-x-2 pointer-events-none'}`}
+          <div className={`pj-pillar absolute top-0 h-screen flex flex-col z-40 border-r border-white/[0.14] shadow-2xl transition-all duration-200 ${flyoutOpen ? 'opacity-100 translate-x-0 pointer-events-auto' : 'opacity-0 -translate-x-2 pointer-events-none'}`}
             style={{ left: tier1W, width: tier2W, background: 'linear-gradient(160deg,rgba(20,13,32,0.42),rgba(14,10,22,0.48))', backdropFilter: 'blur(28px)', WebkitBackdropFilter: 'blur(28px)' }}
             onMouseLeave={() => setFlyoutOpen(false)}>
             {Tier2List}
@@ -382,7 +430,7 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
                 </>
               )}
               {query && <UniversalCommandResults query={query} onNavigate={onNavigate} onClose={() => setLauncher(false)} onVisitUser={onVisitUser} onSelectItem={onSelectItem} onSelectArticle={onSelectArticle} onSelectGame={onSelectGame} onSelectLiveFeed={onSelectLiveFeed} />}
-              {(query ? [{ key: results.length + ' result' + (results.length === 1 ? '' : 's'), icon: Search, items: results }] as NavSection[] : NAV_SECTIONS).map((s, si) => (
+              {(query ? [{ key: results.length + ' result' + (results.length === 1 ? '' : 's'), icon: Search, items: results }] as NavSection[] : NAV_SECTIONS.filter(x => visibleSection(x).length > 0)).map((s, si) => (
                 <div key={si}>
                   <div className="text-[.6rem] font-black uppercase tracking-[0.2em] text-white/40 mt-5 mb-2.5 flex items-center gap-1.5">{React.createElement(s.icon, { size: 12, style: plajahIconStroke })} {query ? `Pages & tools · ${s.key}` : s.key}</div>
                   <div className="grid gap-2.5" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(92px,1fr))' }}>

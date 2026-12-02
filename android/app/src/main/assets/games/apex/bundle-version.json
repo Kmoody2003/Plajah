@@ -1,0 +1,11 @@
+{
+  "gameId": "apex-elohim",
+  "slug": "apex",
+  "tier": "native-mobile",
+  "version": "1.0.0",
+  "build": 1,
+  "generatedAt": "2026-11-30T03:11:59.185Z",
+  "filesCount": 14,
+  "totalBytes": 8813043,
+  "sha256": "9c5e0b170bc09ca0e1f48e2cd37aa985050698c71d900f6b8ba801f11623cac7"
+}

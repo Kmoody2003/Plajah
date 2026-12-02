@@ -4,19 +4,29 @@
 // resumed on every gesture + visibilitychange (recipe: services/fabula/audioGraph.ts:40-104).
 
 import clockUrl from './clockProcessor.worklet.js?url';
+import { liveBus, now as liveNow } from '../band/live/events';
 import { platformAudio } from '../../../mediaEngine/audioRuntime';
 import loudnessUrl from './loudnessProcessor.worklet.js?url';
 import type { ArrangeTrack, GrooveDoc, PadConfig, TimelineClip } from '../grooveDoc';
 import { newGrooveDoc, evaluateNoteMpeAtProgress } from '../grooveDoc';
 import { buildGraph, type BeatsGraph } from './graph';
 import { VoiceBank, type StepMods } from './voices';
+import { openNativeTrack } from './nativeStream';
 import { StepScheduler, type PlayMode, LOOKAHEAD_SEC } from './scheduler';
 import { startAudioClipSource } from './clips';
 import { MeterMap, TempoMap } from '../tempoMap';
 import { AutomationPlayer, applyMessage } from './automationPlayer';
 import { Instrument } from './InstrumentHost';
+import { InstrumentLoader, prepareUnmutedTracks } from './instrumentLoader';
 import type { ArrangeTrack as ATrack, NoteEvent } from '../grooveDoc';
-import { arpStep, defaultArpPatch, type ArpPatch } from '../../arp';
+import { ModulationPlayer } from './modulationPlayer';
+import { LiveNoteFx } from './liveNoteFx';
+import { padBaseNote, padChain, seedOf, trackChain, type FxNote, type PadNoteData } from '../noteFx';
+import { orchestraNoteExpressionParams } from '../../instruments/orchestra/params';
+import { assistKeys, identifyPlayedChord, type PlayedChord } from '../chordAssist';
+import { docKey } from '../songKey';
+import { modTargetKey, overlayPadHit } from '../modulators';
+import type { ParamLock } from '../../arp';
 import type { KeraProgram } from '../../instruments/kera/zones';
 import { deserializeKeraProgram, type SerializedKeraProgram } from '../../instruments/kera/persist';
 import { SpectraEQ, defaultSpectra, type SpectraState } from '../fx/spectraEq';
@@ -53,7 +63,11 @@ const isSuiteType = (t?: string): boolean =>
 
 /** A live pad hit, as the recorder sees it: `beat` is the transport beat heard at that moment
  *  (null when stopped); `repeat` marks note-repeat retriggers (already grid-exact). */
-export interface PadHit { padIdx: number; vel: number; time: number; beat: number | null; mode: PlayMode; repeat: boolean }
+export interface PadHit {
+  padIdx: number; vel: number; time: number; beat: number | null; mode: PlayMode; repeat: boolean;
+  /** Keyboard / chord pad modes: the note played, in semitones from the pad's tuning. */
+  semi?: number;
+}
 
 export class BeatsEngine {
   private static _inst: BeatsEngine | null = null;
@@ -74,16 +88,29 @@ export class BeatsEngine {
 
   // One Instrument (worklet node + Rust engine) per instrument track, connected into the same
   // track strips audio clips use — the bus architecture doesn't change for instruments.
-  private instruments = new Map<string, Instrument>();
-  private instrumentLoading = new Set<string>();
+  private instruments = new InstrumentLoader<Instrument>();
   /** Notes started live from the keyboard/MIDI, so a key-up can find its voice. */
   private liveNotes = new Map<string, number>();
   /** Live-held instrument-pad notes (padIdx → the voice sounding), so a pad release finds it. */
-  private padLiveNotes = new Map<number, { trackId: string; note: number; voiceId: number; kera: boolean }>();
-  /** Keys feeding each track's arp: `keys` is the held set, `order` preserves press order. */
-  private heldKeys = new Map<string, { keys: number[]; order: number[] }>();
-  private arpPrevFired = new Map<string, boolean>();
-  private arpFill = false;
+  // Live notes an instrument pad is holding — several when it's played as a keyboard (Keys /
+  // Chords mode, a MIDI keyboard), so a chord on a pad holds every note, not just the last one.
+  private padLiveNotes = new Map<number, { trackId: string; note: number; voiceId: number; kera: boolean }[]>();
+  /** Played notes through their note FX (the same chain drawn notes use) + its clock. */
+  private liveFx = new LiveNoteFx({
+    now: () => this.ctx?.currentTime ?? 0,
+    running: () => this.running,
+    beatAt: (t) => this.beatAt(t),
+    timeAt: (b) => this.toTime(b),
+    bpm: () => this.tempo.bpmAt(0),
+    songKey: () => docKey(this.doc),
+    play: (ch, n, when, dur) => this.playLiveFx(ch, n, when, dur),
+  });
+  private liveFxTimer: ReturnType<typeof setInterval> | null = null;
+  /** Auto-chord: the keys a press expanded to, so its release finds them even if settings moved. */
+  private assistHeld = new Map<string, number[]>();
+  /** The chords played lately (newest last), for next-chord suggestions while playing. */
+  private recentChords: PlayedChord[] = [];
+  private chordGather: { keys: number[]; at: number } | null = null;
 
   // Transport: beats↔time anchoring through the doc's tempo map. A live tempo edit re-anchors at
   // the current position, so posBeats is continuous and only events beyond the lookahead window
@@ -168,15 +195,16 @@ export class BeatsEngine {
       trigger: (padIdx, vel, when, gateSec, semiOffset, pan, stepFx, skipChoke, mods) => this.trigger(padIdx, vel, when, gateSec, semiOffset, pan, stepFx, skipChoke, mods),
       startAudioClip: (track, clip, when, offset) => this.startAudioClip(track, clip, when, offset),
       startInstrumentNote: (track, note, when, durSec) => this.startInstrumentNote(track, note, when, durSec),
-      runArp: (track, stepIndex, beat) => this.runArp(track, stepIndex, beat),
-      arpActive: (track) => this.arpIsActive(track),
+      paramLocks: (trackId, when, until, locks) => this.lockParams(trackId, when, until, locks),
       loop: () => this.doc.loop ?? null,
       metronome: () => this.metronomeOn,
       click: (when, accent) => this.clickAt(when, accent),
     });
     this.automation.refresh(this.doc);
+    this.syncModulators();
     this.graph.applyDoc(this.doc, this.automation.automated);
     this.syncMixerFx();
+    this.syncInstruments();
   }
 
   // ── Mixer insert + send FX (fx/devices.ts chains on EVERY channel) ──────────
@@ -291,6 +319,7 @@ export class BeatsEngine {
     this.doc = doc;
     this.tempo = TempoMap.fromDoc(doc);
     this.automation.refresh(doc);
+    this.syncModulators();
     this.graph?.applyDoc(doc, this.automation.automated);
     if (this.graph && this.ctx) this.automation.parkParams(doc, this.graph, this.anchorBeats, this.ctx.currentTime);
     if (this.ctx) { this.syncInstruments(); this.syncMasterEq(); this.syncMastering(); }
@@ -312,15 +341,33 @@ export class BeatsEngine {
       }
       this.tempo = next;
       this.syncInstrumentTempo(true);
+      this.resyncAudioClips();
     }
     const lanesBefore = this.automation.snapshot();
     this.automation.refresh(this.doc);
+    this.syncModulators();
     this.graph?.applyDoc(this.doc, this.automation.automated);
     if (this.graph && this.ctx) {
       this.automation.releaseParams(this.doc, this.graph, this.ctx.currentTime, lanesBefore);
       this.rescheduleAutomation();
     }
     if (this.ctx) { this.syncInstruments(); this.syncMixerFx(); }
+  }
+
+  /**
+   * Live jam: monitor a MediaStream (a collaborator's streamed input, or this device's own input)
+   * through a track's channel strip — fader, pan, inserts, sends and meter all apply. Returns the
+   * disconnect, or null before the engine is up / for an unknown track.
+   * Desktop (WinUI native engine): capture + monitoring should move into the native engine there
+   * (ASIO/WASAPI input → native strip), with only the Opus collab copy crossing into WebRTC.
+   */
+  connectLiveInput(trackId: string, stream: MediaStream): (() => void) | null {
+    if (!this.ctx || !this.graph) return null;
+    const track = this.doc.arrangement.find((t) => t.id === trackId);
+    if (!track) return null;
+    const src = this.ctx.createMediaStreamSource(stream);
+    src.connect(this.graph.trackDestination(track));
+    return () => { try { src.disconnect(); } catch { /* already gone */ } };
   }
 
   setSampleBuffer(key: string, buf: AudioBuffer): void { this.voices?.setBuffer(key, buf); }
@@ -341,6 +388,17 @@ export class BeatsEngine {
     // Channel mute covers instrument pads too (VoiceBank checks it for one-shots, but instrument
     // pads never reach VoiceBank — a muted ONDA pad used to keep playing).
     if (pad?.mute) return;
+    // A live hit on a pad with note FX runs the chain; what it plays comes back here with a time.
+    if (when === undefined) {
+      const chain = padChain(this.doc, padIdx);
+      if (chain) {
+        const data: PadNoteData = { pan, fx: stepFx, mods, isStep: false };
+        this.startLiveFxTimer();
+        this.liveFx.noteOn(`p:${padIdx}`, chain, padBaseNote(this.doc, padIdx) + (semiOffset ?? 0), vel127, seedOf(`pad:${padIdx}`), data);
+        this.lastHit[padIdx] = performance.now();
+        return;
+      }
+    }
     // An instrument pad plays a full ONDA/KERA voice at its base note instead of a one-shot.
     if (pad?.source === 'instrument' && pad.instrumentTrackId) {
       this.triggerPadInstrument(pad, padIdx, vel127, when, gateSec, semiOffset ?? 0);
@@ -349,8 +407,17 @@ export class BeatsEngine {
     }
     // Step Effects: route this hit through the referenced per-pad slot's chain (feature 2).
     const dest = this.stepFxDestFor(padIdx, stepFx);
+    // Per-hit modulators (drum-synth tune, envelope…) take their value at the moment of the strike.
+    const hitBeat = this.doc.modulators?.length ? this.modClockAt(when ?? this.ctx.currentTime) : null;
+    const undoHit = hitBeat ? overlayPadHit(this.doc, padIdx, hitBeat.beat, hitBeat.sec) : null;
     this.voices.trigger(this.doc, padIdx, vel127, when, gateSec, semiOffset, pan, dest, skipChoke, mods);
+    undoHit?.();
     this.lastHit[padIdx] = performance.now();
+    if (when === undefined) {
+      const pname = (pad?.name ?? '').toLowerCase();
+      const pos = /kick|sub|808|bass|bd/.test(pname) ? 0.1 : /snare|clap|rim|sd/.test(pname) ? 0.55 : /hat|cym|crash|ride|hh|oh|ch|perc|shaker/.test(pname) ? 0.85 : 0.55;
+      liveBus.emit({ kind: 'strike', instrument: 'kit', trackId: 'kit', at: liveNow(), note: 36 + padIdx, velocity: vel127 / 127, pos, striker: 0 });
+    }
   }
 
   // ── Step Effects (per-pad "step FX" slots — a bounded set of device chains) ──
@@ -367,6 +434,9 @@ export class BeatsEngine {
   }
 
   /** Build/refresh each pad's step-FX slot chains and their routing. */
+  /** Where each step-FX slot's output is wired, so a sync only rewires what moved. */
+  private stepFxRoutes = new Map<string, { dest: AudioNode; sendBus?: number; send?: GainNode }>();
+
   private syncStepFx(): void {
     if (!this.ctx || !this.graph) return;
     const want = new Set<string>();
@@ -385,13 +455,24 @@ export class BeatsEngine {
         host.setChain(slot.chain ?? []);
         // Rewire the chain output → dry dest (+ optional send) EACH sync, so a pad that became an
         // instrument — or an instrument track that was created after the host — re-targets correctly.
-        try { host.output.disconnect(); } catch { /* */ }
-        host.output.connect(dryDest);
-        if (slot.sendBus !== undefined && this.graph!.sendBuses[slot.sendBus]) {
-          const send = this.ctx!.createGain();
-          send.gain.value = Math.max(0, Math.min(1.5, slot.sendLevel ?? 0.5));
-          host.output.connect(send);
-          send.connect(this.graph!.sendBuses[slot.sendBus].input);
+        // Only when the target actually changed — reconnecting on every edit clicked mid-play.
+        const level = Math.max(0, Math.min(1.5, slot.sendLevel ?? 0.5));
+        const route = this.stepFxRoutes.get(key);
+        const sendBus = slot.sendBus !== undefined && this.graph!.sendBuses[slot.sendBus] ? slot.sendBus : undefined;
+        if (!route || route.dest !== dryDest || route.sendBus !== sendBus) {
+          try { host.output.disconnect(); } catch { /* */ }
+          try { route?.send?.disconnect(); } catch { /* */ }
+          host.output.connect(dryDest);
+          let send: GainNode | undefined;
+          if (sendBus !== undefined) {
+            send = this.ctx!.createGain();
+            send.gain.value = level;
+            host.output.connect(send);
+            send.connect(this.graph!.sendBuses[sendBus].input);
+          }
+          this.stepFxRoutes.set(key, { dest: dryDest, sendBus, send });
+        } else if (route.send) {
+          route.send.gain.value = level;
         }
       });
       // An instrument pad can't be per-step routed (it's one continuous voice engine), so its whole
@@ -400,7 +481,7 @@ export class BeatsEngine {
     });
     // Drop slots that no longer exist.
     for (const [key, host] of [...this.stepFxHosts]) {
-      if (!want.has(key)) { host.dispose(); this.stepFxHosts.delete(key); }
+      if (!want.has(key)) { host.dispose(); this.stepFxHosts.delete(key); try { this.stepFxRoutes.get(key)?.send?.disconnect(); } catch { /* */ } this.stepFxRoutes.delete(key); }
     }
   }
 
@@ -435,36 +516,58 @@ export class BeatsEngine {
     const kera = inst.hasKeraProgram();
 
     if (gateSec !== undefined) {
-      const offIn = Math.max(0, (t - this.ctx.currentTime) + gateSec) * 1000;
       if (kera) {
-        inst.keraNoteOn(note, vel127);
-        setTimeout(() => inst.keraNoteOff(note), offIn);
+        inst.keraNoteOn(note, vel127, t);
+        inst.keraNoteOffAt(note, t + gateSec);
       } else {
         const voiceId = inst.noteOn(note, vel01, t, this.ctx.currentTime, this.ctx.sampleRate);
-        setTimeout(() => inst.noteOff(voiceId, true), offIn);
+        inst.noteOffAt(voiceId, t + gateSec);
       }
       return;
     }
 
-    // Live hit — retrigger cleanly by releasing whatever this pad was holding first.
-    this.releasePadInstrument(padIdx);
+    // Live hit. A plain pad hit retriggers cleanly (release whatever the pad held); a pitched hit
+    // (the pad played as a keyboard) only retriggers the same key and leaves the others ringing.
+    if (this.pitchedHit === undefined) this.releasePadInstrument(padIdx);
+    else this.releasePadInstrument(padIdx, note);
+    const held = this.padLiveNotes.get(padIdx) ?? [];
     if (kera) {
       inst.keraNoteOn(note, vel127);
-      this.padLiveNotes.set(padIdx, { trackId: track.id, note, voiceId: -1, kera: true });
+      held.push({ trackId: track.id, note, voiceId: -1, kera: true });
     } else {
       const voiceId = inst.noteOn(note, vel01, t, this.ctx.currentTime, this.ctx.sampleRate);
-      this.padLiveNotes.set(padIdx, { trackId: track.id, note, voiceId, kera: false });
+      held.push({ trackId: track.id, note, voiceId, kera: false });
     }
+    this.padLiveNotes.set(padIdx, held);
   }
 
-  private releasePadInstrument(padIdx: number): void {
-    const live = this.padLiveNotes.get(padIdx);
-    if (!live) return;
-    this.padLiveNotes.delete(padIdx);
-    const inst = this.instruments.get(live.trackId);
-    if (!inst) return;
-    if (live.kera) inst.keraNoteOff(live.note);
-    else inst.noteOff(live.voiceId, true);
+  /** Release an instrument pad's live notes — all of them, or just `note`. */
+  private releasePadInstrument(padIdx: number, note?: number): void {
+    const held = this.padLiveNotes.get(padIdx);
+    if (!held?.length) return;
+    const keep = note === undefined ? [] : held.filter((n) => n.note !== note);
+    for (const live of held) {
+      if (note !== undefined && live.note !== note) continue;
+      const inst = this.instruments.get(live.trackId);
+      if (!inst) continue;
+      if (live.kera) inst.keraNoteOff(live.note);
+      else inst.noteOff(live.voiceId, true);
+    }
+    if (keep.length) this.padLiveNotes.set(padIdx, keep); else this.padLiveNotes.delete(padIdx);
+  }
+
+  /** Key-up for ONE pitched note on a pad (a keyboard key or a Keys-mode cell), leaving the
+   *  pad's other held notes sounding. One-shot pads have nothing to hold — a no-op. */
+  padNoteUp(padIdx: number, semi: number): void {
+    const pad = this.doc.kit[padIdx];
+    const base = padBaseNote(this.doc, padIdx);
+    const k = `p:${padIdx}:${semi}`;
+    const keys = this.assistHeld.get(k) ?? [base + semi];
+    this.assistHeld.delete(k);
+    for (const key of keys) {
+      this.liveFx.noteOff(`p:${padIdx}`, key);
+      if (pad?.source === 'instrument') this.releasePadInstrument(padIdx, Math.max(0, Math.min(127, key)));
+    }
   }
 
   // ── Live pad performance: hit feed (recording) + engine-scheduled Note Repeat ──────────
@@ -481,6 +584,7 @@ export class BeatsEngine {
     // and voice hits arrive already stamped with their true time.
     const lat = repeat || exact ? 0 : Math.max(0, ((this.ctx as unknown as { outputLatency?: number })?.outputLatency || this.ctx?.baseLatency || 0));
     const hit: PadHit = { padIdx, vel, time, beat: this.running ? this.beatAt(time - lat) : null, mode: this.mode, repeat };
+    if (this.pitchedHit !== undefined) hit.semi = this.pitchedHit;
     for (const fn of this.padHitListeners) fn(hit);
   }
 
@@ -514,9 +618,36 @@ export class BeatsEngine {
   }
   noteRepeatState(): { on: boolean; rateBeats: number; swing: number } { return { ...this.repeat }; }
 
+  // Keyboard / Chords pad modes (Maschine): the grid plays ONE pad at different pitches. The hit
+  // is reported with its pitch so the recorder writes a pitch-roll note, not a plain drum hit.
+  private pitchedHit: number | undefined;
+  /** A live hit at a pitch. `chord` = one of several notes struck together (no mono retrigger);
+   *  auto-chord stands aside for those unless `assist` says this is one key of a keyboard. */
+  padDownPitched(padIdx: number, vel127: number, semi: number, chord = false, assist = !chord): void {
+    if (!this.ctx) return;
+    const base = padBaseNote(this.doc, padIdx);
+    const keys = assist && this.padTakesChords(padIdx) ? assistKeys(this.doc, base + semi) : [base + semi];
+    if (keys.length > 1) this.assistHeld.set(`p:${padIdx}:${semi}`, keys);
+    this.noteChordIn(keys);
+    try {
+      for (const key of keys) {
+        this.pitchedHit = key - base;
+        this.trigger(padIdx, vel127, undefined, undefined, key - base, undefined, undefined, chord || keys.length > 1);
+      }
+    } finally { this.pitchedHit = undefined; }
+  }
+
+  /** Auto-chord is for pitched sounds: instrument pads, minus SOMA's hand drums. */
+  private padTakesChords(padIdx: number): boolean {
+    const pad = this.doc.kit[padIdx];
+    if (pad?.source !== 'instrument') return false;
+    return this.doc.arrangement.find((t) => t.id === pad.instrumentTrackId)?.instrument?.type !== 'soma';
+  }
+
   /** Live pad press: a plain hit, or — with Note Repeat on — a hit that keeps repeating. */
   padDown(padIdx: number, vel127: number): void {
     if (!this.ctx) return;
+    if (!this.repeat.on && this.doc.chordAssist?.on && this.padTakesChords(padIdx)) { this.padDownPitched(padIdx, vel127, 0, false, true); return; }
     if (!this.repeat.on) { this.trigger(padIdx, vel127); return; }
     // The first hit sounds now; repeats follow on the grid.
     this.trigger(padIdx, vel127);
@@ -564,6 +695,7 @@ export class BeatsEngine {
 
   /** Note-off for held pads (pointer up / key up / MIDI note-off). */
   release(padIdx: number, when?: number): void {
+    this.liveFx.channelOff(`p:${padIdx}`);
     if (this.doc.kit[padIdx]?.source === 'instrument') { this.releasePadInstrument(padIdx); return; }
     this.voices?.release(padIdx, when);
   }
@@ -571,23 +703,38 @@ export class BeatsEngine {
   // ── Instruments ─────────────────────────────────────────────────────────────
 
   /**
-   * Ensure a track's instrument exists and is connected. Idempotent and safe to call from
-   * render/effect paths — instantiation is async (the wasm module compiles once per page) so the
-   * first note on a brand-new track may be silent; every note after it is not.
+   * Ensure a track's instrument exists and is connected. Idempotent and safe to call concurrently:
+   * callers arriving while the worklet/WASM is still loading await the same in-flight promise so
+   * chords and rapid controls never drop silently.
    */
   async ensureInstrument(track: ATrack): Promise<Instrument | null> {
     if (track.kind !== 'instrument') return null;
-    const existing = this.instruments.get(track.id);
-    if (existing) return existing;
-    if (this.instrumentLoading.has(track.id)) return null;
-    this.instrumentLoading.add(track.id);
+    return this.instruments.ensure(track.id, () => this.createInstrument(track));
+  }
+
+  /** Pre-load instrument worklets/patches so scheduled playback never drops opening notes. */
+  async prepareInstruments(trackIds?: Iterable<string>): Promise<void> {
+    await this.init();
+    await prepareUnmutedTracks(this.doc.arrangement, (t) => this.ensureInstrument(t), trackIds);
+  }
+
+  private async createInstrument(track: ATrack): Promise<Instrument | null> {
     try {
       await this.init();
       if (!this.ctx || !this.graph) return null;
       const inst = await Instrument.create(this.ctx, {
         onError: (m) => console.warn('[beats] instrument error', track.name, m),
       });
+      if (!this.doc.arrangement.some((t) => t.id === track.id && t.kind === 'instrument') || !this.ctx || !this.graph) {
+        inst.dispose();
+        return null;
+      }
       inst.output.connect(this.graph.trackDestination(track));
+      inst.trackId = track.id;
+      if (track.instrument?.type === 'aura') {
+        const native = await openNativeTrack(this.ctx);
+        if (native) inst.attachNative(native);
+      }
       inst.setTempo(this.tempo.bpmAt(this.running ? this.posBeats() : 0) / 60);
       if (track.position) inst.setSpatial({ position: track.position });
       // Load the track's saved patch. Imported lazily so the ONDA preset bank and its wavetable
@@ -596,12 +743,11 @@ export class BeatsEngine {
         // VELA carries its own patch shape. Its macros expand to several engine parameters
         // each, so the expansion happens on this side rather than being sent as macro values —
         // the engine has no idea what "Air" means and should not have to.
-        const { deserializeVelaPatch, velaEngineParams, velaDriftSetup } =
+        const { deserializeVelaPatch, applyVelaPatch } =
           await import('../../instruments/vela/patch');
         const patch = deserializeVelaPatch(track.instrument.patch);
         if (patch) {
-          inst.setParams(velaDriftSetup());
-          inst.setParams(velaEngineParams(patch));
+          applyVelaPatch(inst, patch);
         }
       } else if (track.instrument?.type === 'bajo' && track.instrument?.patch) {
         // BAJO carries its own shape too: the wobble rate lane and the gate grid are arrays, and
@@ -616,11 +762,31 @@ export class BeatsEngine {
           await import('../../instruments/aura/patch');
         const patch = deserializeAuraPatch(track.instrument.patch);
         if (patch) applyAuraPatch(inst, patch);
+      } else if (track.instrument?.type === 'volta' && track.instrument?.patch) {
+        const { deserializeVoltaPatch, applyVoltaPatch } =
+          await import('../../instruments/volta/patch');
+        const patch = deserializeVoltaPatch(track.instrument.patch);
+        if (patch) applyVoltaPatch(inst, patch);
       } else if (track.instrument?.type === 'soma' && track.instrument?.patch) {
         const { deserializeSomaPatch, applySomaPatch } =
           await import('../../instruments/soma/patch');
         const patch = deserializeSomaPatch(track.instrument.patch);
         if (patch) applySomaPatch(inst, patch);
+      } else if (track.instrument?.type === 'lyra' && track.instrument?.patch) {
+        const { deserializeLyraPatch, applyLyraPatch } =
+          await import('../../instruments/lyra/patch');
+        const patch = deserializeLyraPatch(track.instrument.patch);
+        if (patch) applyLyraPatch(inst, patch);
+      } else if (track.instrument?.type === 'tonos' && track.instrument?.patch) {
+        const { deserializeTonosPatch, applyTonosPatch } =
+          await import('../../instruments/tonos/patch');
+        const patch = deserializeTonosPatch(track.instrument.patch);
+        if (patch) applyTonosPatch(inst, patch);
+      } else if ((track.instrument?.type === 'arco' || track.instrument?.type === 'cornu' || track.instrument?.type === 'aulos') && track.instrument?.patch) {
+        const { deserializeOrchestraPatch, applyOrchestraPatch } =
+          await import('../../instruments/orchestra/patch');
+        const patch = deserializeOrchestraPatch(track.instrument.type, track.instrument.patch);
+        if (patch) applyOrchestraPatch(inst, patch);
       } else if (track.instrument?.patch) {
         const [{ deserializePatch, applyPatch }] = await Promise.all([
           import('../../instruments/onda/patch'),
@@ -634,6 +800,10 @@ export class BeatsEngine {
         const prog = await deserializeKeraProgram(track.instrument.kera as unknown as SerializedKeraProgram);
         if (prog) inst.loadKeraProgram(prog);
       }
+      if (!this.doc.arrangement.some((t) => t.id === track.id && t.kind === 'instrument') || !this.ctx || !this.graph) {
+        inst.dispose();
+        return null;
+      }
       this.instruments.set(track.id, inst);
       // If a Step-FX pad owns this instrument, route its output through the slot chain now that the
       // node exists (at connect time above it didn't, so the first sync skipped it).
@@ -643,8 +813,6 @@ export class BeatsEngine {
     } catch (e) {
       console.warn('[beats] instrument create failed', e);
       return null;
-    } finally {
-      this.instrumentLoading.delete(track.id);
     }
   }
 
@@ -825,8 +993,10 @@ export class BeatsEngine {
   }
 
   /** The track your keyboard plays. Exactly one, or none. */
+  /** The armed Timeline instrument. A pad's own (hidden) track never counts, even if an older
+   *  doc has it flagged — a pad instrument is played through its pad. */
   armedTrack(): ATrack | null {
-    return this.doc.arrangement.find((t) => t.kind === 'instrument' && t.armed) ?? null;
+    return this.doc.arrangement.find((t) => t.kind === 'instrument' && t.armed && !t.padOwned) ?? null;
   }
 
   /** Reload a track's patch into its live instrument (preset change, macro edit).
@@ -836,9 +1006,9 @@ export class BeatsEngine {
     const inst = this.instruments.get(track.id) ?? await this.ensureInstrument(track);
     if (!inst || !track.instrument?.patch) return;
     if (isSuiteType(track.instrument.type)) {
-      const { deserializeVelaPatch, velaEngineParams } = await import('../../instruments/vela/patch');
+      const { deserializeVelaPatch, applyVelaPatch } = await import('../../instruments/vela/patch');
       const patch = deserializeVelaPatch(track.instrument.patch);
-      if (patch) inst.setParams(velaEngineParams(patch));
+      if (patch) applyVelaPatch(inst, patch);
       return;
     }
     if (track.instrument.type === 'bajo') {
@@ -853,10 +1023,34 @@ export class BeatsEngine {
       if (patch) applyAuraPatch(inst, patch);
       return;
     }
+    if (track.instrument.type === 'volta') {
+      const { deserializeVoltaPatch, applyVoltaPatch } = await import('../../instruments/volta/patch');
+      const patch = deserializeVoltaPatch(track.instrument.patch);
+      if (patch) applyVoltaPatch(inst, patch);
+      return;
+    }
     if (track.instrument.type === 'soma') {
       const { deserializeSomaPatch, applySomaPatch } = await import('../../instruments/soma/patch');
       const patch = deserializeSomaPatch(track.instrument.patch);
       if (patch) applySomaPatch(inst, patch);
+      return;
+    }
+    if (track.instrument.type === 'lyra') {
+      const { deserializeLyraPatch, applyLyraPatch } = await import('../../instruments/lyra/patch');
+      const patch = deserializeLyraPatch(track.instrument.patch);
+      if (patch) applyLyraPatch(inst, patch);
+      return;
+    }
+    if (track.instrument.type === 'tonos') {
+      const { deserializeTonosPatch, applyTonosPatch } = await import('../../instruments/tonos/patch');
+      const patch = deserializeTonosPatch(track.instrument.patch);
+      if (patch) applyTonosPatch(inst, patch);
+      return;
+    }
+    if (track.instrument.type === 'arco' || track.instrument.type === 'cornu' || track.instrument.type === 'aulos') {
+      const { deserializeOrchestraPatch, applyOrchestraPatch } = await import('../../instruments/orchestra/patch');
+      const patch = deserializeOrchestraPatch(track.instrument.type, track.instrument.patch);
+      if (patch) applyOrchestraPatch(inst, patch);
       return;
     }
     if (track.instrument.type === 'kera') {
@@ -887,20 +1081,31 @@ export class BeatsEngine {
 
   /** Live keyboard/MIDI note on an instrument track. Returns the voice id for the matching off. */
   instrumentNoteOn(track: ATrack, key: number, vel127: number): void {
-    // With the Arp armed the keyboard FEEDS it rather than sounding directly — holding a chord
-    // is the gesture, and the arp turns it into a performance on the transport grid.
-    const arp = this.arpFor(track);
-    // The arp only produces notes while the transport runs (it's driven by the step clock). When
-    // stopped, feed the note to the arp's held set AND sound it directly, so holding a key always
-    // makes sound — pressing play then hands the performance to the arp.
-    if (arp?.enabled) {
-      const held = this.heldKeys.get(track.id) || { keys: [], order: [] };
-      if (!held.keys.includes(key)) { held.keys.push(key); held.order.push(key); }
-      this.heldKeys.set(track.id, held);
-      // The arp plays through the instrument worklet, so make sure it exists — otherwise the
+    this.resume();
+    // Live playing is what the band's players listen to (band/live).
+    liveBus.emit({ kind: 'note', instrument: track.instrument?.type ?? 'instrument', trackId: track.id, at: liveNow(), key, velocity: vel127 / 127, on: true });
+    const keys = track.instrument?.type === 'soma' ? [key] : assistKeys(this.doc, key);
+    if (keys.length > 1) this.assistHeld.set(`t:${track.id}:${key}`, keys);
+    this.noteChordIn(keys);
+    for (const k of keys) this.instrumentKeyOn(track, k, vel127);
+  }
+
+  /** The notes one press plays — what a take should record (auto-chord makes it several). */
+  liveKeysFor(track: ATrack, key: number): number[] {
+    return track.instrument?.type === 'soma' ? [key] : assistKeys(this.doc, key);
+  }
+
+  private instrumentKeyOn(track: ATrack, key: number, vel127: number): void {
+    // With note FX the keyboard FEEDS the chain rather than sounding directly. The chain runs on
+    // the transport, or its own clock when stopped, so holding a key always makes sound.
+    const chain = trackChain(track);
+    if (chain) {
+      // The chain plays through the instrument worklet, so make sure it exists — otherwise the
       // first held note before the instrument was ever touched arps into silence.
       if (!this.instruments.has(track.id)) void this.ensureInstrument(track);
-      if (this.running) return; // playing: the arp owns the sound
+      this.startLiveFxTimer();
+      this.liveFx.noteOn(`t:${track.id}`, chain, key, vel127, seedOf(track.id));
+      return;
     }
     const inst = this.instruments.get(track.id);
     if (!inst || !this.ctx) { void this.ensureInstrument(track); return; }
@@ -921,15 +1126,15 @@ export class BeatsEngine {
   }
 
   instrumentNoteOff(track: ATrack, key: number): void {
-    const arp = this.arpFor(track);
-    if (arp?.enabled) {
-      const held = this.heldKeys.get(track.id);
-      if (held && !arp.latch) {
-        held.keys = held.keys.filter((k) => k !== key);
-        held.order = held.order.filter((k) => k !== key);
-      }
-      return;
-    }
+    liveBus.emit({ kind: 'note', instrument: track.instrument?.type ?? 'instrument', trackId: track.id, at: liveNow(), key, velocity: 0, on: false });
+    const k = `t:${track.id}:${key}`;
+    const keys = this.assistHeld.get(k) ?? [key];
+    this.assistHeld.delete(k);
+    for (const one of keys) this.instrumentKeyOff(track, one);
+  }
+
+  private instrumentKeyOff(track: ATrack, key: number): void {
+    this.liveFx.noteOff(`t:${track.id}`, key);
     const inst = this.instruments.get(track.id);
     if (!inst) return;
     if (inst.hasKeraProgram()) { inst.keraNoteOff(key); this.liveNotes.delete(`${track.id}:${key}`); return; }
@@ -940,34 +1145,151 @@ export class BeatsEngine {
     inst.noteOff(id, true);
   }
 
-  /** Keys currently feeding a track's arp — the UI highlights them on its keyboard. */
-  heldFor(trackId: string): number[] {
-    return this.heldKeys.get(trackId)?.keys ?? [];
+  // ── Live note FX ────────────────────────────────────────────────────────────
+
+  private startLiveFxTimer(): void {
+    if (this.liveFxTimer) return;
+    this.liveFxTimer = setInterval(() => {
+      this.liveFx.tick();
+      if (!this.liveFx.active() && this.liveFxTimer) { clearInterval(this.liveFxTimer); this.liveFxTimer = null; }
+    }, 20);
   }
 
-  clearHeld(trackId: string): void {
-    this.heldKeys.delete(trackId);
+  /** One note out of a live chain. `ch` is `t:<trackId>` or `p:<padIdx>`. */
+  private playLiveFx(ch: string, n: FxNote, when: number, durSec: number | null): (() => void) | void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    if (ch.startsWith('p:')) {
+      const padIdx = Number(ch.slice(2));
+      const pad = this.doc.kit[padIdx];
+      const data = n.data as PadNoteData | undefined;
+      const semi = n.key - padBaseNote(this.doc, padIdx);
+      this.pitchedHit = semi;
+      try { this.trigger(padIdx, n.vel, when, durSec ?? undefined, semi, data?.pan, data?.fx, true, data?.mods); }
+      finally { this.pitchedHit = undefined; }
+      if (n.locks?.length && pad?.instrumentTrackId) this.lockParams(pad.instrumentTrackId, when, when + (durSec ?? 0.25), n.locks);
+      if (durSec !== null) return;
+      return () => {
+        if (pad?.source === 'instrument') this.releasePadInstrument(padIdx, Math.max(0, Math.min(127, n.key)));
+        else this.voices?.release(padIdx);
+      };
+    }
+    const trackId = ch.slice(2);
+    const inst = this.instruments.get(trackId);
+    if (!inst) return;
+    if (n.locks?.length) this.lockParams(trackId, when, when + (durSec ?? 0.25), n.locks);
+    const key = Math.max(0, Math.min(127, n.key));
+    if (inst.hasKeraProgram()) {
+      setTimeout(() => inst.keraNoteOn(key, n.vel), Math.max(0, when - ctx.currentTime) * 1000);
+      if (durSec !== null) { setTimeout(() => inst.keraNoteOff(key), Math.max(0, when - ctx.currentTime + durSec) * 1000); return; }
+      return () => inst.keraNoteOff(key);
+    }
+    const id = inst.noteOn(key, Math.max(0.05, n.vel / 127), when, ctx.currentTime, ctx.sampleRate);
+    if (durSec !== null) { inst.noteOffAt(id, when + durSec); return; }
+    return () => inst.noteOff(id, true);
   }
 
-  /** Fill is a momentary performance control: hold it and `fill` trig conditions fire. */
-  setArpFill(on: boolean): void {
-    this.arpFill = on;
+  /** An arp step's parameter locks: frame-stamped on, frame-stamped back to the patch's value. */
+  private lockParams(trackId: string, when: number, until: number, locks: ParamLock[]): void {
+    const inst = this.instruments.get(trackId);
+    if (!inst || !this.ctx) return;
+    const sr = this.ctx.sampleRate;
+    const params = (this.doc.arrangement.find((t) => t.id === trackId)?.instrument?.patch as { params?: Record<number, number> } | undefined)?.params;
+    inst.paramsAt(Math.round(when * sr), locks.map((l) => [l.paramId, l.value]));
+    inst.paramsAt(Math.round(until * sr), locks.map((l) => [l.paramId, params?.[l.paramId] ?? 0]));
   }
 
-  private arpFor(track: ATrack): ArpPatch | null {
-    const raw = track.instrument?.arp;
-    if (!raw) return null;
-    return { ...defaultArpPatch(), ...(raw as Partial<ArpPatch>) } as ArpPatch;
+  // ── Played chords (progression assist while playing) ────────────────────────
+
+  /** Notes pressed within a moment of each other are one chord. */
+  private noteChordIn(keys: number[]): void {
+    const now = performance.now();
+    const g = this.chordGather;
+    if (g && now - g.at < 70) { g.keys.push(...keys); g.at = now; this.recentChords.pop(); }
+    else this.chordGather = { keys: [...keys], at: now };
+    const chord = identifyPlayedChord(this.chordGather!.keys, docKey(this.doc));
+    if (!chord) return;
+    this.chordsAt = now;
+    const last = this.recentChords[this.recentChords.length - 1];
+    if (last && last.rootPc === chord.rootPc && last.chordId === chord.chordId) return;
+    this.recentChords.push(chord);
+    if (this.recentChords.length > 16) this.recentChords.shift();
+  }
+  private chordsAt = 0;
+  /** What's been played lately. After a pause it's old news: the page's notes say where we are. */
+  playedChords(): PlayedChord[] {
+    return performance.now() - this.chordsAt < 20_000 ? this.recentChords : [];
+  }
+  clearPlayedChords(): void { this.recentChords = []; }
+
+  // ── Modulators (parameter animation) ────────────────────────────────────────
+
+  private modulation = new ModulationPlayer();
+  private modTimer: ReturnType<typeof setInterval> | null = null;
+  private modFree = 0;
+
+  /** Called on every doc change: start/stop the timer, hand dropped targets back to their base. */
+  private syncModulators(): void {
+    const live = (this.doc.modulators ?? []).filter((m) => m.on);
+    const keys = new Set(live.map((m) => modTargetKey(m.target)));
+    if (this.ctx) {
+      const now = this.ctx.currentTime;
+      const dropped = (this.docModBefore ?? []).filter((m) => !keys.has(modTargetKey(m.target)));
+      for (const m of dropped) {
+        const t = m.target;
+        if (t.kind === 'track') {
+          const strip = this.graph?.tracks.get(t.trackId);
+          const param = t.target.kind === 'volume' ? strip?.gain.gain : t.target.kind === 'pan' ? strip?.pan.pan : t.target.kind === 'send' ? strip?.sends[t.target.index]?.gain : t.target.kind === 'expression' ? strip?.input.gain : undefined;
+          try { param?.cancelScheduledValues(now); } catch { /* */ }
+          if (t.target.kind === 'expression') param?.setValueAtTime(1, now);
+          if (t.target.kind === 'macro' || t.target.kind === 'mod-wheel' || t.target.kind === 'pitch-bend') {
+            const tr = this.doc.arrangement.find((x) => x.id === t.trackId);
+            if (tr) void this.reloadPatch(tr);
+          }
+        } else if (t.kind === 'param') {
+          const tr = this.doc.arrangement.find((x) => x.id === t.trackId);
+          if (tr) void this.reloadPatch(tr);
+        } else if (t.kind === 'pad') {
+          const s = this.graph?.pads[t.padIdx];
+          const param = t.field === 'gainDb' ? s?.gain.gain : s?.pan.pan;
+          try { param?.cancelScheduledValues(now); } catch { /* */ }
+        }
+      }
+    }
+    this.docModBefore = live;
+    this.modulation.reset();
+    if (live.length && !this.modTimer) {
+      this.modFree = this.ctx?.currentTime ?? 0;
+      // Off the audio thread on purpose: a value write per ~30 ms, however many voices are playing.
+      this.modTimer = setInterval(() => this.modTick(), 30);
+    } else if (!live.length && this.modTimer) {
+      clearInterval(this.modTimer);
+      this.modTimer = null;
+    }
+  }
+  private docModBefore: GrooveDoc['modulators'] = [];
+
+  /** While playing, the same beat + second the bounce reads. Stopped, a free clock: they still move. */
+  private modClockAt(time: number): { beat: number; sec: number } {
+    if (this.running) {
+      const beat = Math.max(0, this.beatAt(time));
+      return { beat, sec: this.tempo.beatToSec(beat) };
+    }
+    return { beat: (time - this.modFree) * this.tempo.bpmAt(0) / 60, sec: time - this.modFree };
   }
 
-  /**
-   * One arp step for one track. Returns true when the arp owns this step.
-   * The arp itself is pure — it holds no playback state — so this only supplies held keys and
-   * routes the notes it returns.
-   */
-  /** True when the track has an enabled arp — used by the scheduler to skip its clip notes. */
-  arpIsActive(track: ATrack): boolean {
-    return !!this.arpFor(track)?.enabled;
+  private modTick(): void {
+    if (!this.ctx || !this.graph) return;
+    const now = this.ctx.currentTime;
+    const { beat, sec } = this.modClockAt(now);
+    this.modulation.tick(this.doc, beat, sec, now, {
+      graph: this.graph,
+      inst: (id) => this.instruments.get(id) ?? null,
+      fxNode: (t) => (t.scope === 'track' ? this.trackInserts.get(t.owner)
+        : t.scope === 'pad' ? this.padInserts.get(Number(t.owner))
+          : t.scope === 'group' ? this.groupInserts[Number(t.owner)]
+            : this.sendInserts[Number(t.owner)])?.nodeOf(t.fxId),
+    });
   }
 
   /**
@@ -981,40 +1303,15 @@ export class BeatsEngine {
     this.stopAudition();
     this.voices?.stopAll(this.ctx?.currentTime);
     for (const inst of this.instruments.values()) inst.allNotesOff(true);
-    this.heldKeys.clear();
-    this.arpPrevFired.clear();
+    for (const host of this.padInserts.values()) host.flush();
+    for (const host of this.trackInserts.values()) host.flush();
+    for (const host of this.groupInserts) host?.flush();
+    for (const host of this.sendInserts) host?.flush();
+    for (const host of this.stepFxHosts.values()) host.flush();
+    this.masterSuite?.flush();
+    this.liveFx.clear();
+    this.assistHeld.clear();
     this.liveNotes.clear();
-    this.arpFill = false;
-  }
-
-  private runArp(track: ATrack, stepIndex: number, beat: number): void {
-    const arp = this.arpFor(track);
-    if (!arp?.enabled) return;
-    const held = this.heldKeys.get(track.id);
-    if (!held?.keys.length) return; // armed but nothing held — nothing to arpeggiate
-
-    const prev = this.arpPrevFired.get(track.id) ?? false;
-    const res = arpStep(arp, held.keys, held.order, stepIndex, { fill: this.arpFill, prevFired: prev });
-    this.arpPrevFired.set(track.id, res.played);
-
-    const inst = this.instruments.get(track.id);
-    if (!inst || !this.ctx) return;
-
-    for (const n of res.notes) {
-      const when = this.toTime(beat + n.offsetBeats);
-      // Parameter locks hold for the step: set on the way in, restored after it passes.
-      for (const lock of n.locks) inst.setParam(lock.paramId, lock.value);
-      const voiceId = inst.noteOn(n.key, Math.max(0.05, n.velocity / 127), when, this.ctx.currentTime, this.ctx.sampleRate);
-      const offAt = this.toTime(beat + n.offsetBeats + n.durationBeats);
-      const offIn = Math.max(0, offAt - this.ctx.currentTime) * 1000;
-      setTimeout(() => inst.noteOff(voiceId, true), offIn);
-      if (n.locks.length) {
-        const patch = track.instrument?.patch as { params?: Record<number, number> } | undefined;
-        setTimeout(() => {
-          for (const lock of n.locks) inst.setParam(lock.paramId, patch?.params?.[lock.paramId] ?? 0);
-        }, offIn + 5);
-      }
-    }
   }
 
   /** Per-note expression from an MPE controller. */
@@ -1038,9 +1335,35 @@ export class BeatsEngine {
     void this.ensureInstrument(track).then((i) => i?.setPitchBend(value));
   }
 
+  // ── Session band (band/session.ts): players that schedule their own notes on the song clock ──
+  /** Audio time of a song beat; `previous` reads the segment before a pending loop wrap. */
+  timeAtBeat(beat: number, previous = false): number {
+    if (previous && this.prevAnchor) return this.prevAnchor.time + this.tempo.secBetween(this.prevAnchor.beats, beat);
+    return this.toTime(beat);
+  }
+  /** A loop wrap that is scheduled but not reached yet: the clock jumps from `from` back to `to`. */
+  pendingWrap(): { from: number; to: number } | null {
+    if (!this.ctx || !this.running || !this.prevAnchor || this.ctx.currentTime >= this.anchorTime) return null;
+    const from = this.tempo.secToBeat(this.tempo.beatToSec(this.prevAnchor.beats) + (this.anchorTime - this.prevAnchor.time));
+    return { from, to: this.anchorBeats };
+  }
+  audioNow(): number { return this.ctx?.currentTime ?? 0; }
+  /** Play a note on an instrument track at an audio time, through the clip-note path (articulation, MPE). */
+  playTrackNote(track: ATrack, note: NoteEvent, when: number, durSec: number): void {
+    if (!this.ctx || !this.running) return;
+    if (!this.instruments.has(track.id)) { void this.ensureInstrument(track); return; }
+    this.startInstrumentNote(track, note, Math.max(when, this.ctx.currentTime), durSec);
+  }
+
   private startInstrumentNote(track: ATrack, note: NoteEvent, when: number, durSec: number): void {
     const inst = this.instruments.get(track.id);
     if (!inst || !this.ctx) return;
+    // KERA tracks pick zones per note and fire sampled voices; a synth note-on would play nothing.
+    if (inst.hasKeraProgram()) {
+      inst.keraNoteOn(note.key, note.vel, when);
+      inst.keraNoteOffAt(note.key, when + Math.max(0.04, durSec));
+      return;
+    }
 
     const art = note.articulation ?? 'legato';
     const gateScale =
@@ -1055,6 +1378,12 @@ export class BeatsEngine {
               : 0.96;
     const effectiveDurSec = Math.max(0.04, durSec * gateScale);
     const velBoost = art === 'marcato' || art === 'sfz-hairpin' ? 1.12 : art === 'con-sordino' || art === 'sul-tasto' ? 0.82 : 1.0;
+
+    const instType = track.instrument?.type;
+    if ((instType === 'arco' || instType === 'cornu' || instType === 'aulos') && note.articulation) {
+      const artParams = orchestraNoteExpressionParams(instType, note.articulation);
+      if (artParams.length) inst.setParams(artParams);
+    }
 
     const voiceId = inst.noteOn(
       note.key,
@@ -1083,8 +1412,7 @@ export class BeatsEngine {
     }
 
     // Schedule the note-off. The engine's own release stage shapes the tail; this just gates it.
-    const offIn = Math.max(0, (when - this.ctx.currentTime) + effectiveDurSec) * 1000;
-    setTimeout(() => inst.noteOff(voiceId, true), offIn);
+    inst.noteOffAt(voiceId, when + effectiveDurSec);
   }
 
   // ── Metronome + count-in ────────────────────────────────────────────────────
@@ -1110,7 +1438,7 @@ export class BeatsEngine {
    *  playback immediately when the transport is stopped. */
   queuePattern(patternId: string): void {
     if (!this.running || this.mode !== 'pattern') {
-      void this.init().then(() => this.play('pattern', { patternId }));
+      void this.prepareInstruments().then(() => this.play('pattern', { patternId }));
       return;
     }
     this.scheduler?.queuePattern(patternId);
@@ -1127,7 +1455,7 @@ export class BeatsEngine {
   queuePatternSet(patternIds: string[]): void {
     if (!patternIds.length) return;
     if (!this.running || this.mode !== 'pattern') {
-      void this.init().then(() => this.play('pattern', { patternIds }));
+      void this.prepareInstruments().then(() => this.play('pattern', { patternIds }));
       return;
     }
     this.scheduler?.queueSet(patternIds);
@@ -1177,6 +1505,7 @@ export class BeatsEngine {
     for (const pad of [...this.repeatHeld.keys()]) this.noteRepeatRelease(pad);
     const parkedAt = this.posBeatsDisplay();
     this.running = false;
+    this.modFree = (this.ctx?.currentTime ?? 0) - this.tempo.beatToSec(parkedAt);
     if (this.graph && this.ctx) this.automation.parkParams(this.doc, this.graph, this.mode === 'song' ? parkedAt : 0, this.ctx.currentTime);
     this.clock?.port.postMessage({ cmd: 'stop' });
     this.scheduler?.stop();
@@ -1226,6 +1555,9 @@ export class BeatsEngine {
     this.stop();
     if (this.repeatTimer) { clearInterval(this.repeatTimer); this.repeatTimer = null; }
     this.padHitListeners.clear();
+    this.liveFx.clear();
+    if (this.liveFxTimer) { clearInterval(this.liveFxTimer); this.liveFxTimer = null; }
+    if (this.modTimer) { clearInterval(this.modTimer); this.modTimer = null; }
     for (const inst of this.instruments.values()) inst.dispose();
     this.instruments.clear();
     this.liveNotes.clear();
@@ -1238,7 +1570,7 @@ export class BeatsEngine {
     this.sendInserts.forEach((h) => h?.dispose()); this.sendInserts = [null, null];
     this.padInserts.forEach((h) => h.dispose()); this.padInserts.clear();
     this.trackInserts.forEach((h) => h.dispose()); this.trackInserts.clear();
-    this.stepFxHosts.forEach((h) => h.dispose()); this.stepFxHosts.clear();
+    this.stepFxHosts.forEach((h) => h.dispose()); this.stepFxHosts.clear(); this.stepFxRoutes.clear();
     this.graph?.dispose();
     this.voices?.clearBuffers();
     try { this.clockSink?.disconnect(); } catch { /* */ }
@@ -1360,6 +1692,25 @@ export class BeatsEngine {
       return loop.startBeats + ((p - loop.startBeats) % (loop.endBeats - loop.startBeats));
     }
     return p;
+  }
+
+  /** After a live tempo edit: fade the sounding audio clips out and restart them on the new map a
+   *  hair ahead (20 ms), so recordings stay locked to the grid and the playhead. */
+  private resyncAudioClips(): void {
+    if (!this.running || !this.ctx || !this.scheduler || this.mode !== 'song') return;
+    const at = this.ctx.currentTime + 0.02;
+    for (const c of this.liveClipSources) {
+      try {
+        c.gain.gain.cancelScheduledValues(at);
+        c.gain.gain.setValueAtTime(c.gain.gain.value, at);
+        c.gain.gain.linearRampToValueAtTime(0.0001, at + 0.004);
+        c.src.stop(at + 0.01);
+      } catch { /* already stopped */ }
+    }
+    this.liveClipSources = [];
+    // During a count-in the song hasn't reached the anchor yet — restart from the anchor itself.
+    const from = at <= this.anchorTime ? this.anchorBeats : this.tempo.secToBeat(this.tempo.beatToSec(this.anchorBeats) + (at - this.anchorTime));
+    this.scheduler.resyncAudio(from);
   }
 
   private startAudioClip(track: ArrangeTrack, clip: TimelineClip, when: number, offsetIntoClipSec: number): void {

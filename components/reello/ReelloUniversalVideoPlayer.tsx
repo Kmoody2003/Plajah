@@ -5,8 +5,9 @@ import {
   RotateCcw, RotateCw, Settings, Sliders, Layers, Sparkles, Film, MessageCircle,
   List, Check, X, ChevronDown, ChevronRight, Share2, Heart, Clock, Folder,
   FileVideo, ArrowLeft, Send, Pin, AlertCircle, Headphones, Repeat, Shuffle,
-  Download, Eye, Subtitles, Compass, Users, Radio
+  Download, Eye, Subtitles, Compass, Users, Radio, Pencil
 } from 'lucide-react';
+import { openVideoStudio } from '../../services/reello/videoStudio';
 import { Video, Album } from '../../types';
 import { WindowsPickedFile } from '../../services/windowsBridgeService';
 import { listHqComments, addHqComment, type OrgAsset } from '../../services/hqCollaboration';
@@ -26,6 +27,7 @@ import { useParty } from '../../hooks/useParty';
 import type { LensId } from '../../services/lenses/lensEngine';
 
 import UpNextOverlay, { type UpNextConfig } from '../taleo/UpNextOverlay';
+import { hostedStreamUrl, bunnyStreamUrl } from '../../services/video/playback';
 export type PlayerContext = 'REELLO' | 'TALEO' | 'LOCAL' | 'ASSET_HQ';
 
 export type PixelsLook =
@@ -249,7 +251,7 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
   const [isShuffle, setIsShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('all');
 
-  const [showComments, setShowComments] = useState(activeContext !== 'TALEO');
+  const [showComments, setShowComments] = useState(false);
   const [commentsList, setCommentsList] = useState<any[]>([]);
   const [commentInput, setCommentInput] = useState('');
   const [isPostingComment, setIsPostingComment] = useState(false);
@@ -404,7 +406,7 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
       const toItem = (v: Video): VideoPlaylistItem => ({
         id: v.id,
         title: v.title || 'Reello Video',
-        url: v.muxPlaybackId ? `https://stream.mux.com/${v.muxPlaybackId}.m3u8` : (v.url || ''),
+        url: hostedStreamUrl(v),
         video: v,
         thumbnailUrl: v.thumbnailUrl,
         subtitle: v.ownerName || 'Creator',
@@ -416,7 +418,7 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
       setPlaylist([{
         id: currentVideo.id,
         title: currentVideo.title || 'Reello Video',
-        url: currentVideo.muxPlaybackId ? `https://stream.mux.com/${currentVideo.muxPlaybackId}.m3u8` : (currentVideo.url || ''),
+        url: hostedStreamUrl(currentVideo),
         video: currentVideo,
         thumbnailUrl: currentVideo.thumbnailUrl,
         subtitle: currentVideo.ownerName || 'Creator',
@@ -444,6 +446,9 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
     if (useProxyFallback && (resolvedProxyUrl || cleanArchiveId)) {
       return resolvedProxyUrl || `/api/admin/film-ingest/proxy-stream/${encodeURIComponent(cleanArchiveId)}`;
     }
+    // Bunny copy first (Mux is being retired); the Mux id stays as the fallback below.
+    const bunnySrc = bunnyStreamUrl(currentVideo as any) || bunnyStreamUrl(album?.tracks?.[0] as any);
+    if (bunnySrc) return bunnySrc;
     if (effectiveMuxPlaybackId) {
       return `https://stream.mux.com/${effectiveMuxPlaybackId}.m3u8`;
     }
@@ -512,7 +517,8 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
     if (playUrl.startsWith('/') || playUrl.startsWith('blob:') || playUrl.startsWith('data:') || playUrl.startsWith('file:')) {
       return true;
     }
-    if (playUrl.includes('stream.mux.com') || playUrl.includes('firebasestorage.googleapis.com')) {
+    // Bunny Stream sends Access-Control-Allow-Origin: * like Mux, so it gets the same treatment.
+    if (playUrl.includes('stream.mux.com') || /\.b-cdn\.net\//.test(playUrl) || playUrl.includes('firebasestorage.googleapis.com')) {
       return true;
     }
     if (typeof window !== 'undefined' && playUrl.startsWith(window.location.origin)) {
@@ -1167,6 +1173,28 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
               <span className="text-[9px] font-bold">{commentsList.length}</span>
             </button>
 
+            {/* The owner edits details and reviews Story Intelligence (blog post, Shorts, listings) right from the video. */}
+            {activeVideo?.id && currentUser?.uid && (activeVideo as any).ownerId === currentUser.uid && (
+              <>
+                <button
+                  onClick={() => openVideoStudio(activeVideo.id, 'details')}
+                  aria-label="Edit details"
+                  className="w-12 h-12 rounded-full bg-black/50 hover:bg-black/80 border border-white/10 backdrop-blur-md flex flex-col items-center justify-center gap-1 transition-all group"
+                >
+                  <Pencil size={20} className="text-white/80 group-hover:text-[var(--ub)] group-hover:scale-110 transition-all" />
+                  <span className="text-[9px] font-bold text-white/70">Edit</span>
+                </button>
+                <button
+                  onClick={() => openVideoStudio(activeVideo.id, 'intel')}
+                  aria-label="Story Intelligence"
+                  className="w-12 h-12 rounded-full bg-black/50 hover:bg-black/80 border border-white/10 backdrop-blur-md flex flex-col items-center justify-center gap-1 transition-all group"
+                >
+                  <Sparkles size={20} className="text-white/80 group-hover:text-[var(--ua)] group-hover:scale-110 transition-all" />
+                  <span className="text-[9px] font-bold text-white/70">Story</span>
+                </button>
+              </>
+            )}
+
             {/* Local file: private, so sharing means uploading to Reello first (with the rights declaration). */}
             {activeContext === 'LOCAL' && (playlist[playlistIndex]?.file ?? currentFile) && onUploadToReello && (
               <button
@@ -1195,7 +1223,7 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
                     text: `🎬 ${activeVideo.title}`,
                     media: [{
                       type: 'VIDEO',
-                      url: pid ? `https://stream.mux.com/${pid}.m3u8` : (activeVideo.url || ''),
+                      url: bunnyStreamUrl(activeVideo as any) || (pid ? `https://stream.mux.com/${pid}.m3u8` : (activeVideo.url || '')),
                       id: activeVideo.id,
                       title: activeVideo.title,
                       thumbnail: activeVideo.thumbnailUrl || (activeVideo as any).coverImageUrl,

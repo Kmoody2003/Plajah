@@ -3,11 +3,14 @@ import { Video, VideoPlaylist, Album, Track } from '../types';
 import { rescheduleVideo, fetchUserVideos, deleteVideo, updateVideoSettings, fetchVideoPlaylists, createVideoPlaylist, fetchUserAlbums, updateAlbum, updateUserProfile, uploadVideo, activateFastChannel, updateFastChannelEnabled } from '../services/backendService';
 import { Video as VideoIcon, Plus, Trash2, ArrowLeft, Play, Settings, ListMusic, Check, X, Globe, Lock, Tv, Layers, Radio, ShieldCheck, Upload, Film, Image as ImageIcon, AlertCircle } from 'lucide-react';
 import UploadManager from './UploadManager';
+import { isOnBunny } from '../services/video/bunnyUpload';
 import MediaThumb from './ui/MediaThumb';
 import PodcastManager from './PodcastManager';
 import FastChannelManager from './FastChannelManager';
 import { motion, AnimatePresence } from 'motion/react';
 import { ReleaseLaterField, ScheduleEditor, releaseLaterInvalid, type ReleaseLaterValue } from './release/ReleaseLaterField';
+import { openReelloUploader } from './reello/upload/ReelloUploadDock';
+import { onItemDone } from '../services/reello/uploadQueue';
 
 interface VideoManagerProps {
   user: any;
@@ -54,6 +57,8 @@ const VideoManager: React.FC<VideoManagerProps> = ({ user, onBack, seedFile, onS
   useEffect(() => {
     loadData();
   }, [user.uid]);
+  // Uploads finishing in the Reello Upload Studio (or a watch folder) show up here without a reload.
+  useEffect(() => onItemDone(() => { loadData(); }), [user.uid]);
 
   // A video handed over from the local player: pre-fill the upload and ask for the rights declaration first.
   useEffect(() => {
@@ -65,10 +70,10 @@ const VideoManager: React.FC<VideoManagerProps> = ({ user, onBack, seedFile, onS
     onSeedConsumed?.();
   }, [seedFile]);
 
-  // Videos that would benefit from a Mux transcode: a raw upload with a URL, not already on Mux,
-  // not an external embed Mux can't ingest.
+  // Videos that would benefit from a Mux transcode: a raw upload with a URL, not already on Mux or
+  // Bunny, not an external embed Mux can't ingest.
   const eligibleForMux = videos.filter(v =>
-    !v.muxPlaybackId && !(v as any).muxUploadId && !!v.url &&
+    !v.muxPlaybackId && !(v as any).muxUploadId && !!v.url && !isOnBunny(v as any) &&
     !v.url.includes('youtube.com') && !v.url.includes('youtu.be') && !v.url.includes('vimeo.com'));
 
   const handleBulkOptimize = async () => {
@@ -837,7 +842,9 @@ const VideoManager: React.FC<VideoManagerProps> = ({ user, onBack, seedFile, onS
                   disabled={!rightsConfirmed}
                   onClick={() => {
                     setShowRightsModal(false);
-                    setIsUploading(true);
+                    // The Reello Upload Studio (bulk, watch folders, templates, Story Intelligence) takes it from here.
+                    openReelloUploader({ files: uploadFile ? [uploadFile] : undefined, rightsConfirmed: true });
+                    setUploadFile(null);
                   }}
                   className="flex-1 py-4 rounded-full bg-white text-black text-[10px] font-black uppercase tracking-widest disabled:opacity-30 transition-all hover:scale-[1.02] active:scale-95"
                 >

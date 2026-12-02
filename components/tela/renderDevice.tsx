@@ -11,6 +11,8 @@ import type { TelaBaseLite, TelaFormulaContext } from './TelaGrid';
 import TelaWriter, { type TelaWriterSelection } from './TelaWriter';
 import { writerCoalesce } from './writer/writerModel';
 import TelaGrid from './TelaGrid';
+import TelaWorkbook from './TelaWorkbook';
+import type { GridCursor, GridPeer } from './grid/peers';
 import TelaBase from './TelaBase';
 import TelaForm from './TelaForm';
 import TelaVector from './TelaVector';
@@ -54,7 +56,15 @@ export interface RenderDeviceCtx {
   onVectorTypeAt?: (deviceId: string) => void;
   /** Put the caret in this TEXT object (whichever vector device holds it). */
   vectorEditRequest?: { id: string; nonce: number } | null;
+  /** Collaborators' cursors in Grid workbooks (stable row/col ids, see grid/workbookWire). */
+  gridPeers?: GridPeer[];
+  /** This person's Grid cursor, for collaborators. */
+  onGridCursor?: (c: GridCursor | null) => void;
+  /** Document role: only owners can unprotect a sheet. Absent = a solo document (you own it). */
+  gridRole?: 'owner' | 'editor' | 'viewer' | 'commenter' | null;
 }
+
+export type { GridCursor, GridPeer };
 
 /**
  * Render a single device. When `readOnly`, editing chrome is suppressed and the
@@ -101,6 +111,7 @@ export function renderDevice(device: TelaDevice, ctx: RenderDeviceCtx, readOnly 
         base={base?.type === 'BASE' ? base : null}
         bases={bases}
         readOnly={readOnly}
+        signerName={auth.currentUser?.displayName || ''}
         onSetBase={baseDeviceId => dispatchOp({ type: 'SET_FORM_BASE', deviceId: device.id, baseDeviceId })}
         onSubmit={(values, grading, audit) => { if (device.baseDeviceId) dispatchOp({ type: 'ADD_BASE_ROW', deviceId: device.baseDeviceId, row: { id: uid('row'), values, grading, submissionAudit: audit ? { ...audit, studentId: auth.currentUser?.uid || audit.studentId, studentName: auth.currentUser?.displayName || audit.studentName } : undefined } }); }}
       />
@@ -148,13 +159,36 @@ export function renderDevice(device: TelaDevice, ctx: RenderDeviceCtx, readOnly 
     );
   }
   if (device.type === 'CHART') {
-    return <TelaChart key={device.id} device={device} devices={devices} formulaContext={formulaContext} readOnly={readOnly} onUpdate={patch => dispatchOp({ type:'UPDATE_CHART_DEVICE', deviceId:device.id, patch })}/>;
+    const chart = <TelaChart key={device.id} device={device} devices={devices} formulaContext={formulaContext} readOnly={readOnly} onUpdate={patch => dispatchOp({ type:'UPDATE_CHART_DEVICE', deviceId:device.id, patch })}/>;
+    // A chart made by the Biology Lab carries its model: offer to reopen the simulation.
+    if (!device.bio || readOnly) return chart;
+    const sim = device.bio;
+    return <div key={device.id} style={{ position: 'relative', width: '100%', height: '100%' }}>
+      {chart}
+      <button onClick={() => window.dispatchEvent(new CustomEvent('tela:open-bio', { detail: { simulation: sim } }))} data-testid="tela-chart-open-bio" style={{ position: 'absolute', right: 10, bottom: 10, padding: '5px 10px', borderRadius: 8, border: 'none', cursor: 'pointer', color: '#fff', background: 'linear-gradient(135deg,#14b8a6,#8b5cf6)', fontWeight: 700, fontSize: 11, zIndex: 2 }}>Open in Biology Lab</button>
+    </div>;
   }
   if (device.type === 'NOTES') {
     return <TelaNotes key={device.id} device={device} readOnly={readOnly} onChange={patch => dispatchOp({ type: 'UPDATE_NOTES_DEVICE', deviceId: device.id, patch })}/>;
   }
   if (device.type === 'FIGURE') return <FigureBlock key={device.id} f={device.figure} />;
   if (device.type === 'MEDIA') return <TelaMedia key={device.id} device={device} readOnly={readOnly}/>;
+  // Grid: the full workbook UI (canvas grid, formula bar, sheet tabs, toolbar). Live-doc overlays keep
+  // the light table view, which reads better at overlay scale.
+  if (!overlay) {
+    return (
+      <TelaWorkbook
+        key={device.id}
+        device={device}
+        readOnly={readOnly}
+        formulaContext={formulaContext}
+        onWorkbook={(workbook, c) => dispatchOp({ type: 'GRID_WORKBOOK', deviceId: device.id, workbook, cells: c.cells, rows: c.rows, cols: c.cols, label: c.label })}
+        peers={ctx.gridPeers?.filter(p => p.deviceId === device.id)}
+        onCursor={ctx.onGridCursor}
+        canUnprotect={!ctx.gridRole || ctx.gridRole === 'owner'}
+      />
+    );
+  }
   return (
     <TelaGrid
       key={device.id}

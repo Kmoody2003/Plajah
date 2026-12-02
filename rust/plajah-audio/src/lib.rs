@@ -14,17 +14,32 @@ mod env;
 mod exciter;
 mod filter;
 mod lfo;
+mod lyra;
+#[cfg(test)]
+mod lyra_demos;
+#[cfg(test)]
+mod orch_demos;
 mod modal;
 mod modmatrix;
 mod osc;
 mod params;
 mod shaper;
 mod soma;
+mod tonos;
+mod bodyconv;
+mod arco;
+mod orch;
+mod perform;
+mod cornu;
+mod cornu_habits;
+mod aulos;
+mod aulos_habits;
 mod string;
 mod sample;
 mod spatial;
 mod tables;
 mod voice;
+mod volta;
 
 use engine::Engine;
 use spatial::{IamfRole, Layout, Position};
@@ -50,7 +65,21 @@ use spatial::{IamfRole, Layout, Position};
 /// v12 adds SOMA (param block 1800+): real-time physical-modeling acoustic percussion & chamber
 /// simulator (Hunt-Crossley striker/hand contact, 16-mode 2D Bessel circular membrane, nonlinear
 /// tension deflection, live pedal/talking-drum tension modulation, coupled air cavity & shell).
-pub const ABI_VERSION: u32 = 12;
+/// v13 adds `pa_schedule_note_on_sampled` — KERA notes queued at absolute frames, so sampler
+/// tracks and pads render in the offline bounce.
+/// v14 adds LYRA (param block 1900+): physical models of guitar, piano, violin, sax, trumpet and
+/// a tine electric piano; MAX_PARAM_ID grows to 2000.
+/// v15 adds the rest of LYRA: brass (block 1900 model 9), plucked strings (10), the violin family
+/// and the electric guitar rig (LY_PICKUP..LY_ECHO_TIME, 1924–1935).
+/// v17 adds TONOS (param block 2000+): world string instruments as physical strings, and the
+/// TonosRack of sympathetic strings; MAX_PARAM_ID grows to 2100.
+/// v19 adds the orchestra & guitar family blocks (2100–2599), ARCO orchestral strings first;
+/// MAX_PARAM_ID grows to 2600, and switching a family model on allocates its voices.
+/// v20 adds heritage acoustics & craft parameters (SM_HERITAGE_AGE..SM_APERTURE_HAND,
+/// LY_HERITAGE_AGE..LY_SYMPATHETIC, TN_HERITAGE_AGE..TN_CRAFT_ASYMMETRY), per-voice LFOs,
+/// and `pa_set_lfo_custom` for custom Curves and Steps.
+/// v21 adds VOLTA circuit-modeled vintage+modern super-synth (`VOLTA_BASE = 2500`) and `pa_volta_probe`.
+pub const ABI_VERSION: u32 = 21; // 21: VOLTA circuit-modeled super synth; 20: Heritage physics + custom/per-voice LFOs; 19: ARCO orchestral strings (block 2100+); 18: TONOS deep body; 17: TONOS world strings (block 2000+); 16: SOMA deep skin
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pa_abi_version() -> u32 {
@@ -137,7 +166,7 @@ pub unsafe extern "C" fn pa_all_notes_off(p: *mut Engine, hard: u32) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pa_set_param(p: *mut Engine, id: u32, value: f32) {
     let e = eng!(p);
-    e.params.set(id, value);
+    e.set_param(id, value);
 }
 
 /// # Safety
@@ -261,6 +290,17 @@ pub unsafe extern "C" fn pa_commit_table(p: *mut Engine, slot: u32, frames: u32,
     e.commit_table(slot as usize, frames as usize, frame_size as usize);
 }
 
+/// Commit a custom LFO breakpoint curve (`stepped == 0`) or step-sequencer lane (`stepped != 0`)
+/// from the first `count` floats staged in `pa_upload_ptr(p)` (bipolar `-1.0..=1.0`).
+///
+/// # Safety
+/// `p` must be a live engine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_set_lfo_custom(p: *mut Engine, index: u32, count: u32, stepped: u32) {
+    let e = eng!(p);
+    e.set_lfo_custom(index as usize, count as usize, stepped != 0);
+}
+
 /// # Safety
 /// `p` must be a live engine pointer.
 #[unsafe(no_mangle)]
@@ -339,6 +379,60 @@ pub unsafe extern "C" fn pa_schedule_note_on(p: *mut Engine, note: f32, velocity
     e.schedule_note_on(note, velocity, voice_id, frame);
 }
 
+/// A sampled (KERA) note queued at an ABSOLUTE sample position — the offline twin of
+/// `pa_note_on_sampled`.
+///
+/// # Safety
+/// `p` must be a live engine pointer.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn pa_schedule_note_on_sampled(p: *mut Engine, note: f32, velocity: f32, voice_id: u32, frame: f64, slot: i32, detune_cents: f32, start_frame: f64) {
+    let e = eng!(p);
+    e.schedule_note_on_sampled(note, velocity, voice_id, frame, slot, detune_cents, start_frame);
+}
+
+/// SOMA deep skin: a SOMA note that also plays the GPU-rendered upper membrane in `slot`.
+///
+/// # Safety
+/// `p` must be a live engine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_note_on_deep(p: *mut Engine, note: f32, velocity: f32, voice_id: u32, frame_offset: u32, slot: i32, gain: f32, top_ratio: f32) {
+    let e = eng!(p);
+    e.note_on_deep(note, velocity, voice_id, frame_offset, slot, gain, top_ratio);
+}
+
+/// The offline twin of `pa_note_on_deep`.
+///
+/// # Safety
+/// `p` must be a live engine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_schedule_note_on_deep(p: *mut Engine, note: f32, velocity: f32, voice_id: u32, frame: f64, slot: i32, gain: f32, top_ratio: f32) {
+    let e = eng!(p);
+    e.schedule_note_on_deep(note, velocity, voice_id, frame, slot, gain, top_ratio);
+}
+
+/// Record a SOMA strike on this engine's parameters: the force fed to the membrane (`frames`
+/// samples) then the noise cloud's output (`frames` more). Returns a pointer to `2·frames` f32s,
+/// valid until the next call.
+///
+/// # Safety
+/// `p` must be a live engine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_soma_excitation(p: *mut Engine, note: f32, velocity: f32, seed: u32, frames: u32) -> *const f32 {
+    let e = eng!(p, core::ptr::null());
+    e.soma_excitation(note, velocity, seed, frames.min(1 << 17) as usize).as_ptr()
+}
+
+/// TONOS deep body: a TONOS note's bridge force, its body floors' sound, then the rest of the body
+/// (3·frames floats), valid until the next call.
+/// # Safety
+/// `p` must be a live engine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_tonos_excitation(p: *mut Engine, note: f32, velocity: f32, variant: u32, frames: u32) -> *const f32 {
+    let e = eng!(p, core::ptr::null());
+    e.tonos_excitation(note, velocity, variant, frames.min(1 << 18) as usize).as_ptr()
+}
+
 /// # Safety
 /// `p` must be a live engine pointer.
 #[unsafe(no_mangle)]
@@ -363,4 +457,14 @@ pub unsafe extern "C" fn pa_clear_schedule(p: *mut Engine) {
 pub unsafe extern "C" fn pa_reset_transport(p: *mut Engine, frame: f64) {
     let e = eng!(p);
     e.reset_transport(frame);
+}
+
+/// Live VOLTA circuit-node telemetry (`node` 0..6 = VCO, Wavefolder, Ladder, SVF, Diode/Out, PSU Rail, Thermal Temp).
+///
+/// # Safety
+/// `p` must be a live engine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_volta_probe(p: *mut Engine, node: u32) -> f32 {
+    let e = eng!(p, 0.0);
+    e.volta_probe(node)
 }

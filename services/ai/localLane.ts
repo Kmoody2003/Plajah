@@ -11,11 +11,8 @@ export interface LocalStatus {
   tier: GpuTier;
   gpu: string;
   backend: string;
-  /** The model the desktop engine will pick (its catalog order: Gemma 4, Gemma 3, Qwen 7B, Nemotron 4B, Gemma 2 2B). */
+  /** The model the desktop engine will pick (its catalog order: Gemma 4, Qwen 7B, Nemotron 4B, Gemma 2 2B). */
   model?: string;
-  /** An installed multimodal model (Gemma 3/4) has its vision projector (mmproj) beside it. */
-  vision: boolean;
-  visionModel?: string;
 }
 
 const SAMPLES_KEY = 'plajah.localLlm.samples';
@@ -28,7 +25,7 @@ function addSample(s: LocalSample) {
 }
 
 export async function localStatus(): Promise<LocalStatus> {
-  const none: LocalStatus = { available: false, qualifies: false, tier: 'cpu', gpu: '', backend: '', vision: false };
+  const none: LocalStatus = { available: false, qualifies: false, tier: 'cpu', gpu: '', backend: '' };
   if (!isWindowsApp()) return none;
   try {
     const s = await getNativeLlmStatus();
@@ -40,8 +37,6 @@ export async function localStatus(): Promise<LocalStatus> {
       tier: gpuTier(s.gpu, s.backend),
       gpu: s.gpu, backend: s.backend,
       model: (loaded || present[0])?.label,
-      vision: present.some(m => m.vision),
-      visionModel: present.find(m => m.vision)?.label,
     };
   } catch { return none; }
 }
@@ -63,21 +58,4 @@ export function createLocalLane(opts: { onCall?: (done: number) => void; signal?
     opts.onCall?.(++done);
     return reply.text;
   };
-}
-
-/**
- * Read images on the user's own GPU with a multimodal model (Gemma 3/4 + its mmproj projector) through the desktop
- * app. Nothing leaves the machine. `images` are base64 or data: URLs. Throws when no vision model is installed, so
- * callers can fall back to the cloud lane.
- */
-export async function localVision(system: string, user: string, images: string[], opts: { maxTokens?: number; temperature?: number; signal?: AbortSignal } = {}): Promise<{ text: string; model: string; seconds: number }> {
-  const s = await localStatus();
-  if (!s.vision) throw new Error('No on-device vision model is installed (Gemma 3/4 with its mmproj file).');
-  const reply = await nativeLlmChat(
-    [{ role: 'system', content: system }, { role: 'user', content: user, images }],
-    { maxTokens: opts.maxTokens ?? 2000, temperature: opts.temperature ?? 0.2, signal: opts.signal },
-  );
-  if (!reply.success) throw new Error(reply.error || 'The on-device vision model could not answer.');
-  addSample({ inTokens: estTokens(system.length + user.length) + images.length * 260, outTokens: reply.tokensUsed, seconds: reply.seconds });
-  return { text: reply.text, model: reply.model, seconds: reply.seconds };
 }

@@ -26,7 +26,7 @@ import type { Guest, SeatingResult } from '../../services/floorPlan/seating';
 import type { ReviewEntry, PlanAttachment } from '../../services/floorPlan/review';
 import type { Render } from '../../services/floorPlan/client';
 import type { Snapshot } from './PlanView3D';
-import { useOptionalCall } from '../../contexts/CallContext';
+import { useCallOptional } from '../../contexts/CallContext';
 
 const PlanView3D = lazy(() => import('./PlanView3D'));
 
@@ -68,7 +68,7 @@ export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, in
   const [signedIn, setSignedIn] = useState(false);
   const snap = useRef<Snapshot | null>(null);
   const glb = useRef<(() => Promise<Blob>) | null>(null);
-  const call = useOptionalCall();
+  const call = useCallOptional();
 
   useEffect(() => {
     let unsub: (() => void) | undefined;

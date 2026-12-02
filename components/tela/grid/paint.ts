@@ -463,6 +463,15 @@ function drawCellText(p: PaintParams, g: Geometry, r: number, c: number, v: Scal
   }
 
   let tw = ctx.measureText(text).width;
+  if (isNum && tw > avail + 1 && !o.merged && (!fmt || /^general$/i.test(fmt))) {
+    // Excel's General format drops decimal places (then goes scientific) until the number fits;
+    // the 7px-per-character estimate above can be too generous for wide digits.
+    for (let n = Math.max(chars, 2) - 1; n >= 2; n--) {
+      const t = formatValue(v, fmt, n).text;
+      const w2 = ctx.measureText(t).width;
+      if (w2 <= avail + 1) { text = t; tw = w2; break; }
+    }
+  }
   if (isNum && tw > avail + 1 && !o.merged) {
     // Excel: numbers never overflow; they become #### when they don't fit.
     const hw = Math.max(1, ctx.measureText('#').width);

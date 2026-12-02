@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Send, Loader2, Cpu, Cloud, Zap, Image as ImageIcon, Wand2, Share2, Paperclip } from 'lucide-react';
-import { askAgent, cloudProviders, imgUrl, renderDecor, type CloudProvider, type Lane, type Providers, type Render } from '../../services/floorPlan/client';
+import { askAgent, DECOR_EDIT_ENGINE, imgUrl, RenderBlocked, renderDecor, type Lane, type Render } from '../../services/floorPlan/client';
+import { genCloud, failed, PLAN_LABEL, type BalanceView, type PackView } from '../../services/genCloud/client';
 import { applyOps, type AgentTurn } from '../../services/floorPlan/agent';
 import { DECOR_PRESETS } from '../../services/floorPlan/decor';
 import type { FloorPlan } from '../../services/floorPlan/model';
@@ -72,35 +73,43 @@ export function DecoratePanel({ plan, fingerprint, snapshot, need3D, initialAsk,
   const [view, setView] = useState<'WIDE' | 'TABLESCAPE' | 'FOCAL' | 'ENTRANCE'>('WIDE');
   const [renders, setRenders] = useState<Render[]>([]); const [thread, setThread] = useState<Render[]>([]);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
-  const [providers, setProviders] = useState<Providers | null>(null);
-  const [provider, setProvider] = useState<CloudProvider>('AUTO');
+  // GenCloud: the user's credits (Plajah+ allowance + Stripe packs) and what a render costs.
+  const [balance, setBalance] = useState<BalanceView | null>(null);
+  const [price, setPrice] = useState<number | null>(null);
+  const [blocked, setBlocked] = useState<{ upgradeTo?: string; packs: PackView[] } | null>(null);
+  const [status, setStatus] = useState('');
   useEffect(() => { if (initialAsk) setAsk(initialAsk); }, [initialAsk]);
-  useEffect(() => { void cloudProviders().then(setProviders); }, []);
-  const spent = renders.reduce((n, r) => n + (r.estUsd || 0), 0);
+  const refreshCredits = () => {
+    void genCloud.balance().then(b => { if (!failed(b)) setBalance(b); });
+    void genCloud.quote({ engine: DECOR_EDIT_ENGINE, prompt: 'quote', count: 1 }).then(q => { if (!failed(q)) setPrice(q.credits); });
+  };
+  useEffect(() => { if (lane === 'CLOUD') refreshCredits(); }, [lane]);
+  const spent = renders.reduce((n, r) => n + (r.credits || 0), 0);
 
   const go = async (text: string, edit: boolean) => {
-    setBusy(true); setErr('');
+    setBusy(true); setErr(''); setBlocked(null);
     try {
       const shot = !edit ? snapshot?.() : null;
       const reference = shot ? { mimeType: 'image/jpeg', data: shot.split(',')[1] } : undefined;
-      const r = await renderDecor(plan, text, { reference, history: edit ? thread : [], prefer: lane, provider, view });
+      const r = await renderDecor(plan, text, { reference, history: edit ? thread : [], prefer: lane, view, onStatus: setStatus });
       setRenders(x => [r, ...x]); setThread(t => (edit ? [...t, r] : [r]));
-    } catch (e: any) { setErr(e?.message || String(e)); } finally { setBusy(false); }
+      if (lane === 'CLOUD') refreshCredits();
+    } catch (e: any) {
+      setErr(e?.message || String(e));
+      // Out of credits or lane locked: offer the real fixes (Stripe credit packs / a Plajah+ upgrade).
+      if (e instanceof RenderBlocked) { const pk = await genCloud.packs(); setBlocked({ upgradeTo: e.upgradeTo, packs: !failed(pk) && pk.onSale ? pk.packs : [] }); }
+    } finally { setBusy(false); setStatus(''); }
   };
   const current = thread[thread.length - 1];
 
   return (
     <div className="space-y-4">
       <LanePicker lane={lane} setLane={setLane} only={['CLOUD', 'LOCAL']} />
-      {lane === 'CLOUD' && providers && (providers.fal || providers.gemini) && (
-        <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="Cloud generator">
-          {(['AUTO', ...(providers.fal ? ['FAL'] : []), ...(providers.gemini ? ['GEMINI'] : [])] as CloudProvider[]).map(p => (
-            <button key={p} type="button" role="radio" aria-checked={provider === p} onClick={() => setProvider(p)} className={`rounded-md px-2 py-1 text-[10px] font-bold ${provider === p ? 'bg-[#FF8C00] text-black' : 'bg-white/[0.06] text-white/55 hover:text-white'}`}>
-              {p === 'AUTO' ? `Auto (${providers.renderDefault === 'FAL' ? 'fal' : 'Gemini'})` : p === 'FAL' ? 'fal · layout-locked edit' : 'Gemini image'}
-            </button>
-          ))}
-          <span className="text-[10px] text-white/35">{providers.fal ? `~$${providers.falPricePerImage.toFixed(2)}/render on fal · ` : ''}{providers.limitsPerHour.render}/hr</span>
-        </div>
+      {lane === 'CLOUD' && (
+        <p className="text-[10px] text-white/45">
+          Cloud renders use Plajah credits{price != null ? ` — ${price} per render` : ''}, charged only when a render succeeds.
+          {balance ? ` You have ${balance.available.toLocaleString()} (${PLAN_LABEL[balance.plan] || balance.plan}).` : ' Sign in to see your balance.'} Local renders on your GPU are free.
+        </p>
       )}
       {!snapshot && <Empty>Switch to the 3D eye-level view so renders use your to-scale layout as the reference — they'll match what actually gets set up. <button type="button" className="font-bold text-[#FF8C00]" onClick={need3D}>Open 3D view</button></Empty>}
       <Section title="Design direction">
@@ -121,12 +130,20 @@ export function DecoratePanel({ plan, fingerprint, snapshot, need3D, initialAsk,
             {onSaveRender && <Btn onClick={() => onSaveRender(current)}><Paperclip size={12} /> Save to plan files</Btn>}
             {onShareRender && <Btn onClick={() => onShareRender(current)}><Share2 size={12} /> Send to review thread</Btn>}
           </div>
-          <p className="text-[10px] text-white/35">{current.lane === 'LOCAL' ? 'Rendered on your GPU · $0' : `Rendered with ${current.provider === 'FAL' ? 'fal' : 'Gemini'} · ${current.model || 'cloud model'}${current.estUsd != null ? ` · ~$${current.estUsd.toFixed(3)}` : ''}`} · {thread.length} turn(s){spent > 0 ? ` · session ~$${spent.toFixed(2)}` : ''}</p>
+          <p className="text-[10px] text-white/35">{current.lane === 'LOCAL' ? 'Rendered on your GPU · free' : `Plajah cloud · ${current.credits ?? 0} credits · AI-generated`} · {thread.length} turn(s){spent > 0 ? ` · ${spent} credits this session` : ''}</p>
           {fingerprint && current.planFingerprint && current.planFingerprint !== fingerprint && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-200">The plan changed since this render (#{current.planFingerprint} → #{fingerprint}). Re-render before sharing so the client sees what will actually be set up.</p>}
         </Section>
       )}
       {renders.length > 1 && <Section title="History"><div className="grid grid-cols-3 gap-1">{renders.slice(1).map(r => <button key={r.id} type="button" onClick={() => setThread([r])} title={r.ask}><img src={r.img ? imgUrl(r.img) : r.url} alt={r.ask} className="aspect-video w-full rounded object-cover" /></button>)}</div></Section>}
+      {busy && status && <p className="text-[11px] text-white/55">{status}</p>}
       {err && <p role="alert" className="text-[11px] text-red-300">{err}</p>}
+      {blocked && (
+        <div className="space-y-1.5 rounded-xl border border-[#FF8C00]/30 bg-[#FF8C00]/5 p-2.5">
+          {blocked.upgradeTo && <p className="text-[11px] text-white/80">Included with {PLAN_LABEL[blocked.upgradeTo] || blocked.upgradeTo} and up.</p>}
+          {blocked.packs.length > 0 && <div className="flex flex-wrap gap-1.5">{blocked.packs.map(pk => <Btn key={pk.id} onClick={async () => { const c = await genCloud.checkout(pk.id); if (!failed(c)) window.location.href = c.url; else setErr(c.error); }}>{pk.credits.toLocaleString()} credits · ${(pk.priceCents / 100).toFixed(0)}</Btn>)}</div>}
+          <p className="text-[10px] text-white/40">Or switch to On-device for free renders on your GPU.</p>
+        </div>
+      )}
       {!renders.length && !busy && <div className="flex items-center gap-2 text-[11px] text-white/35"><ImageIcon size={12} /> Renders appear here.</div>}
     </div>
   );

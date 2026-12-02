@@ -19,9 +19,11 @@ const CareFlagsPanel: React.FC<{ orgId: string; onOpenPerson?: (personId: string
         <div className="space-y-1.5">
           {open.map(f => (
             <div key={f.id} className="flex items-center gap-3 text-xs px-3 py-2 rounded-xl bg-white/[0.04]">
-              <span className="text-white/50">{f.kind === 'FIRST_TIME' ? <UserPlus size={14} /> : <UserMinus size={14} />}</span>
+              <span className="text-white/50">{f.kind === 'FIRST_TIME' || f.kind === 'THANK_FIRST' || f.kind === 'SECOND_STEP' ? <UserPlus size={14} /> : <UserMinus size={14} />}</span>
               <button onClick={() => onOpenPerson?.(f.personId)} className="flex-1 text-left text-white font-bold hover:underline">{f.personName}</button>
-              <Pill tone={f.kind === 'FIRST_TIME' ? 'ok' : 'warn'}>{f.kind === 'FIRST_TIME' ? 'gave for the first time — welcome them' : 'has been away a while — check in'}</Pill>
+              {f.source === 'retention' && f.title
+                ? <span className="text-[11px] text-white/60 max-w-[55%] text-right" title={f.how}>{f.title}</span>
+                : <Pill tone={f.kind === 'FIRST_TIME' ? 'ok' : 'warn'}>{f.kind === 'FIRST_TIME' ? 'gave for the first time — welcome them' : 'has been away a while — check in'}</Pill>}
               <button onClick={async () => { await resolveCareFlag(f); load(); }} className="text-[9px] font-black uppercase tracking-widest text-small-orange">Done</button>
             </div>
           ))}

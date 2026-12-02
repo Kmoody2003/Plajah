@@ -1,4 +1,5 @@
 import type { UserProfile, Video, VideoPlaylist, ChannelSource } from '../../types';
+import { isShortForm } from '../../services/reello/shortForm';
 import type { FastChannelListing } from '../../services/backendService';
 import {
   fetchAllVideos,
@@ -13,6 +14,7 @@ import {
 } from '../../services/backendService';
 import { blendRelloFeed, computeTrending } from '../../services/relloFeedService';
 import { getContinueWatching, type WatchEntry } from '../../services/watchHistoryService';
+import { hostedThumbUrl } from '../../services/video/playback';
 
 /**
  * What each Reello section shows on television.
@@ -51,9 +53,8 @@ export interface TvVideoRail { id: string; title: string; items: TvVideoItem[] }
  * different order here would mean the same video showed a different frame on TV than on the phone.
  */
 export const videoThumb = (v: Video): string | undefined =>
-  (v as any).muxPlaybackId
-    ? `https://image.mux.com/${(v as any).muxPlaybackId}/thumbnail.jpg?width=480&time=5`
-    : v.thumbnailUrl || (v as any).coverImageUrl || (v as any).coverImage;
+  hostedThumbUrl(v as any, 'width=480&time=5')
+    || v.thumbnailUrl || (v as any).coverImageUrl || (v as any).coverImage;
 
 const views = (n?: number) => {
   if (!n) return '';
@@ -121,9 +122,8 @@ const resumeItem = (e: WatchEntry, byId: Map<string, Video>): TvVideoItem | null
  * test RelloView uses — a video is a short unless it is a live recording or a cinema genre.
  */
 const CINEMA_GENRES = ['Movie', 'Short Film', 'TV Series', 'Short', 'Teaser', 'Trailer', 'Feature Film'];
-export const isShort = (v: Video): boolean =>
-  (v as any).isRello === true ||
-  ((v as any).isRello == null && !(v as any).isLiveRecording && !(v.genre && CINEMA_GENRES.includes(v.genre)));
+// Shorts follow the one Reello rule (services/reello/shortForm). `isRello` only means "on Reello".
+export const isShort = (v: Video): boolean => isShortForm(v);
 
 const nonEmpty = (rails: TvVideoRail[]) => rails.filter(r => r.items.length > 0);
 const recent = (list: Video[]) => [...list].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));

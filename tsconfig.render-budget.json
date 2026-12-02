@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "incremental": false
+  },
+  "include": [
+    "services/ambo/renderBudget.ts",
+    "services/ambo/lyricStyles.ts",
+    "services/ambo/worshipVisualizers/**/*.ts",
+    "labs/worship-viz-bench/bench.ts",
+    "tests/renderBudget.test.ts"
+  ]
+}

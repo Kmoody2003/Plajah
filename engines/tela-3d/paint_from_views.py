@@ -26,15 +26,27 @@ from PIL import Image
 
 from uv_raster import interp, rasterize_uv
 
-DIRS = {"front": (0, 0, 1), "back": (0, 0, -1), "right": (-1, 0, 0), "left": (1, 0, 0)}
+DIRS = {"front": (0, 0, 1), "back": (0, 0, -1), "right": (-1, 0, 0), "left": (1, 0, 0), "top": (0, 1, 0)}
 UP = np.array([0.0, 1.0, 0.0])
 VIEW_WEIGHT = {"front": 1.0, "back": 0.9, "right": 0.75, "left": 0.75}
 
 
+def view_dir(name):
+    """A named side, or `yaw:<degrees>` for a camera turned about +Y from the front (+X side is positive):
+    art that shows a turned head (a three-quarter or profile portrait) paints from where it was seen."""
+    if name.startswith("yaw:"):
+        a = np.radians(float(name[4:]))
+        return (np.sin(a), 0.0, np.cos(a))
+    return DIRS[name]
+
+
 def view_axes(name):
-    d = np.array(DIRS[name], float)
+    """(toward the camera, screen right, screen up). A top-down plan looks straight down with the model's back at the top."""
+    d = np.array(view_dir(name), float)
+    if name == "top":
+        return d, np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, -1.0])
     right = np.cross(-d, UP)
-    return d, right
+    return d, right, UP
 
 
 def decimate(mesh, faces):
@@ -48,10 +60,10 @@ def decimate(mesh, faces):
     return trimesh.Trimesh(m.vertex_matrix(), m.face_matrix(), process=True)
 
 
-def fit_view(pts, d, right, alpha):
+def fit_view(pts, d, right, alpha, up=UP):
     """Place the image over the mesh's projection: uniform scale from height, then the (scale, shift) that best
     overlaps the two silhouettes. Returns pixel coords (x, y) for any 3D points."""
-    u, v = pts @ right, pts @ UP
+    u, v = pts @ right, pts @ up
     ys, xs = np.nonzero(alpha > 127)
     top, bot = ys.min(), ys.max()
     s0 = (bot - top) / (v.max() - v.min())          # px per unit
@@ -78,7 +90,7 @@ def fit_view(pts, d, right, alpha):
     umed, vmax = np.median(u), v.max()
 
     def project(p):
-        return cx_img + shift + (p @ right - umed) * s, top + (vmax - p @ UP) * s
+        return cx_img + shift + (p @ right - umed) * s, top + (vmax - p @ up) * s
     return project, iou
 
 
@@ -112,13 +124,29 @@ def main():
     ap.add_argument("--mesh", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--view", action="append", required=True, help="dir=path.png (front/back/left/right)")
+    ap.add_argument("--view-weight", action="append", default=[], help="optional override dir=weight (e.g. left=0.22)")
     ap.add_argument("--faces", type=int, default=60000)
     ap.add_argument("--res", type=int, default=2048)
-    a = ap.parse_args()
+    ap.add_argument("--no-recenter", action="store_true", help="keep the mesh where it is (a part of a larger model)")
+    ap.add_argument("--min-facing", type=float, default=0.0,
+                    help="ignore texels a view sees at a grazing angle (cos below this); the fill paints them instead")
+    ap.add_argument("--facing-pow", type=float, default=3.0,
+                    help="cosine exponent for view blending (higher = crisper faces/props, less cross-view cheek ghosting)")
+    _paint(ap.parse_args())
 
+
+def paint(mesh, views, out, faces=60000, res=2048, recenter=True, min_facing=0.0, facing_pow=3.0):
+    """Library entry (the tela-3d runtime's /tela3d/paint-views): views = {"front": path, "yaw:30": path, ...}."""
+    import types
+    _paint(types.SimpleNamespace(mesh=mesh, out=out, view=[f"{k}={v}" for k, v in views.items()], faces=faces, res=res,
+                                 no_recenter=not recenter, min_facing=min_facing, facing_pow=facing_pow))
+
+
+def _paint(a):
     mesh = trimesh.load(a.mesh, force="mesh")
     mesh = decimate(trimesh.Trimesh(mesh.vertices, mesh.faces, process=True), a.faces)
-    mesh.apply_translation([-mesh.bounds[:, 0].mean(), -mesh.bounds[0, 1], -mesh.bounds[:, 2].mean()])
+    if not a.no_recenter:
+        mesh.apply_translation([-mesh.bounds[:, 0].mean(), -mesh.bounds[0, 1], -mesh.bounds[:, 2].mean()])
     print(f"[paint] {len(mesh.faces)} faces, height {mesh.extents[1]:.3f} units", flush=True)
 
     atlas = xatlas.Atlas()
@@ -143,11 +171,15 @@ def main():
     samples, _ = trimesh.sample.sample_surface_even(mesh, 1_500_000)
     acc = np.zeros((len(tp), 3)); wsum = np.zeros(len(tp))
     eps = 0.012 * mesh.extents.max()
+    view_weights = dict(VIEW_WEIGHT)
+    for vw in getattr(a, "view_weight", None) or []:
+        vn, vv = vw.split("=", 1)
+        view_weights[vn] = float(vv)
     for spec in a.view:
         name, path = spec.split("=", 1)
         img = np.asarray(Image.open(path).convert("RGBA")).astype(np.float32)
-        d, right = view_axes(name)
-        project, iou = fit_view(mesh.vertices, d, right, img[:, :, 3])
+        d, right, up = view_axes(name)
+        project, iou = fit_view(mesh.vertices, d, right, img[:, :, 3], up)
         print(f"[paint] {name}: silhouette overlap {iou:.2f}", flush=True)
         h, w = img.shape[:2]
         sx, sy = project(samples)
@@ -159,8 +191,10 @@ def main():
         jx, jy = np.clip(px.astype(int), 0, w - 1), np.clip(py.astype(int), 0, h - 1)
         visible = (tp @ d) >= zb[jy, jx] - eps
         rgba = bilinear(img, px, py)
-        facing = np.clip(tn @ d, 0, 1) ** 3
-        wv = facing * visible * (rgba[:, 3] / 255.0 > 0.5) * VIEW_WEIGHT[name]
+        cosf = np.clip(tn @ d, 0, 1)
+        fpow = float(getattr(a, "facing_pow", 3.0))
+        facing = np.where(cosf >= a.min_facing, cosf, 0) ** fpow
+        wv = facing * visible * (rgba[:, 3] / 255.0 > 0.5) * view_weights.get(name, 1.0)
         acc += rgba[:, :3] * wv[:, None]; wsum += wv
 
     base = np.zeros((R, R, 3), np.float32)

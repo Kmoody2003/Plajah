@@ -148,6 +148,7 @@ export const COURSES: Course[] = [
   // Literacy
   { id: 'classic-literature', subject: 'literacy', title: 'Classic Literature', blurb: '42 classics free in Lorea, with study guides, practice and Chora Vault recordings to hear their world.', emoji: '📚', accent: '#D40055', kind: 'curriculum', view: 'LANGUAGE_ARTS_SCHOOL', curriculumId: 'classic-literature' },
   { id: 'history-sentences', subject: 'literacy', title: 'Grammar Through History', blurb: 'Fix, finish and polish sentences about real music, film, art and money history.', emoji: '✍️', accent: '#7a2bd6', kind: 'curriculum', view: 'LANGUAGE_ARTS_SCHOOL', curriculumId: 'history-sentences' },
+  { id: 'stem-track', subject: 'science', title: 'STEM Track', blurb: 'K–12 science, technology, engineering and math built hands-on in Plajah Build, with math taught through electronics at every grade.', emoji: '🔌', accent: '#0E8074', kind: 'link', view: 'STEM_TRACK' },
   { id: 'journalism-school', subject: 'literacy', title: 'School of Journalism', blurb: 'Notice, ask, verify, publish: picture news in PreK to public-records investigations in college, with a real student newsroom.', emoji: '📰', accent: '#E8553E', kind: 'curriculum', view: 'JOURNALISM_SCHOOL', curriculumId: 'journalism-school' },
   { id: 'voca', subject: 'literacy', title: 'Voca', blurb: 'Read aloud with Chora, who listens and coaches.', emoji: '🎙️', accent: '#D40055', kind: 'link', view: 'VOCA' },
   { id: 'reading-quest', subject: 'literacy', title: 'Reading Quest', blurb: 'Phonics to comprehension, gamified.', emoji: '📖', accent: '#2bd67a', kind: 'link', view: 'READING_QUEST' },
@@ -162,6 +163,7 @@ export const COURSES: Course[] = [
   { id: 'film-museum', subject: 'museums', title: 'Film Museum', blurb: 'Public-domain cinema and film history.', emoji: '🎞️', accent: '#e23b6d', kind: 'link', view: 'MOVIES_TV' },
   // Law and Medicine ladders (data/lawMedicineRoster.ts)
   ...ROSTER_COURSES,
+  { id: 'music-law-library', subject: 'law', title: 'Music Law Library', blurb: 'Statutes, landmark music cases in plain language, and a live feed of new suits and Copyright Office rules. Open to every creator.', emoji: '🎼', accent: LAW_ACCENT, kind: 'link', view: 'MUSIC_LAW', stage: 'pro', group: 'Law school: upper level', notice: LAW_NOTICE },
   // Machines & Trades (Machine Atlas): brakes pilot, three stages of one topic
   { id: 'atlas-brakes-g68', subject: 'machines', title: 'How Brakes Work', blurb: 'Friction, pressure, the pedal-to-wheel path, disc and drum brakes, ABS, safe habits and warning signs.', emoji: '🛞', accent: '#FF8C00', kind: 'curriculum', view: 'MACHINE_ATLAS', curriculumId: 'atlas-brakes-g68', stage: 'g68', notice: MACHINES_NOTICE, status: 'UNDER_REVIEW' },
   { id: 'atlas-brakes-hs', subject: 'machines', title: 'Auto Tech: Brakes', blurb: 'Hydraulics, boosters, calipers and drums, fluid, ABS basics, inspection, diagnosis, estimating and customer communication.', emoji: '🔧', accent: '#FF8C00', kind: 'curriculum', view: 'MACHINE_ATLAS', curriculumId: 'atlas-brakes-hs', stage: 'g912', notice: MACHINES_NOTICE, status: 'UNDER_REVIEW' },
@@ -267,6 +269,7 @@ CURRICULUM_LOADERS['law-admin'] = () => import('../data/practice/courses/law-adm
 CURRICULUM_LOADERS['law-business-orgs'] = () => import('../data/practice/courses/law-business-orgs').then(m => m.COURSE_MODULE.curriculum);
 CURRICULUM_LOADERS['law-profresp'] = () => import('../data/practice/courses/law-profresp').then(m => m.COURSE_MODULE.curriculum);
 CURRICULUM_LOADERS['law-jurisprudence'] = () => import('../data/practice/courses/law-jurisprudence').then(m => m.COURSE_MODULE.curriculum);
+CURRICULUM_LOADERS['law-music'] = () => import('../data/practice/courses/law-music').then(m => m.COURSE_MODULE.curriculum);
 CURRICULUM_LOADERS['law-intl-public'] = () => import('../data/practice/courses/law-intl-public').then(m => m.COURSE_MODULE.curriculum);
 CURRICULUM_LOADERS['law-intl-human-rights'] = () => import('../data/practice/courses/law-intl-human-rights').then(m => m.COURSE_MODULE.curriculum);
 CURRICULUM_LOADERS['law-intl-humanitarian-criminal'] = () => import('../data/practice/courses/law-intl-humanitarian-criminal').then(m => m.COURSE_MODULE.curriculum);

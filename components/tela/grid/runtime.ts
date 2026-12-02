@@ -20,6 +20,9 @@ import {
   SheetEngine, createTelaResolver, createWorkbook, forEachCell, numberToText, parseRange, rangeLabels, rangeNumbers, toA1, workbookFromGrid,
   CellError, type ExternalResolver, type ExternalSheet, type Scalar, type Workbook,
 } from '../../../services/tela/sheet';
+import type { Books } from '../../../services/books';
+import { booksLinkKey } from '../../../services/books/model';
+import { fromSync, isSyncWorkbook } from '../../../services/tela/sheet/syncForm';
 
 /** Base as the formula engine sees it (fields + rows). */
 export interface TelaBaseLite {
@@ -42,7 +45,14 @@ export interface GridLinkContext {
 // ── Workbook for a device (legacy migration is cached by the cells object) ───
 
 const migrated = new WeakMap<object, Workbook>();
+const fromWire = new WeakMap<object, Workbook>();
 export function deviceWorkbook(d: GridDeviceLike): Workbook {
+  // A document read straight from co-editing (share reader, embeds) carries the sync form.
+  if (d.workbook && isSyncWorkbook(d.workbook)) {
+    let wb = fromWire.get(d.workbook);
+    if (!wb) { wb = fromSync(d.workbook); fromWire.set(d.workbook, wb); }
+    return wb;
+  }
   if (d.workbook) return d.workbook;
   const key = d.cells ?? {};
   let wb = migrated.get(key);
@@ -149,6 +159,7 @@ export function engineFor(device: GridDeviceLike, ctx?: GridLinkContext, req: En
       } else engine.load(wb);
     } finally { e.loading = false; }
     evict();
+    applyLink(e);
     return engine;
   }
   e.used = ++clock;
@@ -164,6 +175,7 @@ export function engineFor(device: GridDeviceLike, ctx?: GridLinkContext, req: En
     try { e.engine.invalidateExternal(); } finally { e.loading = false; }
   }
   if (e.provisional && !req.readOnly) { e.provisional = false; e.engine.load(e.wb); }
+  applyLink(e);
   return e.engine;
 }
 
@@ -177,6 +189,78 @@ function scheduleFullCalc(e: Entry) {
   };
   const ric = (globalThis as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void }).requestIdleCallback;
   if (ric) ric(run, { timeout: 1500 }); else setTimeout(run, 30);
+}
+
+// ── Linked organization books (Elevate) ─────────────────────────────────────
+//
+// A workbook can link to an organization's Elevate Books (Workbook.booksLink). The figures are never
+// stored in the document: each viewer loads them with their own access, through the source the app
+// registers (components/tela/grid/elevateBooksSource.ts in the app; a fake in the lab). Loaded books
+// are cached per org and handed to every engine linked to that org.
+
+export interface OrgBooksSource {
+  /** Organizations whose books this person may read (Elevate VIEW_ACCOUNTING or MANAGE_ACCOUNTING). */
+  listOrgs(): Promise<{ id: string; name: string }[]>;
+  /** The org's ledger as read-only Books. Rejects with a readable message when not allowed. */
+  load(orgId: string): Promise<Books>;
+  /** Open the org's Finance Hub, where entries, feeds and bank matching live. */
+  openFinanceHub?(orgId: string): void;
+}
+let orgBooksSource: OrgBooksSource | null = null;
+export function registerOrgBooksSource(src: OrgBooksSource | null) { orgBooksSource = src; }
+export const getOrgBooksSource = () => orgBooksSource;
+
+/** Film production books (services/film): the productions this person is a member of, loaded as read-only
+ *  Books. App side: components/film/filmBooksSource.ts. Linked under the key "film:<productionId>". */
+export interface FilmBooksSource {
+  listProductions(): Promise<{ id: string; title: string; owner?: string }[]>;
+  load(productionId: string): Promise<Books>;
+  openProduction?(productionId: string): void;
+}
+let filmBooksSource: FilmBooksSource | null = null;
+export function registerFilmBooksSource(src: FilmBooksSource | null) { filmBooksSource = src; }
+export const getFilmBooksSource = () => filmBooksSource;
+
+interface LinkedState { books?: Books; error?: string; loading?: Promise<void>; at: number }
+const linkedBooks = new Map<string, LinkedState>();
+const STALE_MS = 5 * 60 * 1000;
+const linkListeners = new Set<() => void>();
+/** Repaint hook for anything showing linked-books status (the Books panel). */
+export function onLinkedBooks(fn: () => void): () => void { linkListeners.add(fn); return () => { linkListeners.delete(fn); }; }
+export function linkedBooksStatus(orgId: string): { books?: Books; error?: string; loading: boolean; at: number } {
+  const s = linkedBooks.get(orgId);
+  return { books: s?.books, error: s?.error, loading: !!s?.loading, at: s?.at ?? 0 };
+}
+
+/** (Re)load linked books (key = org id, or "film:<productionId>") and hand them to every engine linked to them. */
+export function refreshLinkedBooks(key: string): Promise<void> {
+  const orgId = key;   // kept for the loop below
+  const cur = linkedBooks.get(key);
+  if (cur?.loading) return cur.loading;
+  const film = key.startsWith('film:') ? key.slice(5) : null;
+  const load = film ? filmBooksSource && (() => filmBooksSource!.load(film)) : orgBooksSource && (() => orgBooksSource!.load(key));
+  const state: LinkedState = { ...(cur ?? { at: 0 }) };
+  if (!load) { state.error = film ? 'Film production books aren’t available here.' : 'Organization books aren’t available here.'; linkedBooks.set(key, state); return Promise.resolve(); }
+  state.loading = load().then(
+    b => { state.books = b; state.error = undefined; },
+    (e: unknown) => { state.error = e instanceof Error ? e.message : String(e || 'Could not load those books.'); },
+  ).finally(() => {
+    state.loading = undefined; state.at = Date.now();
+    for (const en of registry.values()) if (en.wb.booksLink && booksLinkKey(en.wb.booksLink) === orgId) { en.engine.setLinkedBooks(state.books ?? null); for (const l of en.listeners) l(); }
+    for (const l of linkListeners) l();
+  });
+  linkedBooks.set(orgId, state);
+  for (const l of linkListeners) l();
+  return state.loading;
+}
+
+function applyLink(e: Entry) {
+  const link = e.wb.booksLink;
+  if (!link) { if (e.engine.linkedBooks) e.engine.setLinkedBooks(null); return; }
+  const key = booksLinkKey(link);
+  const st = linkedBooks.get(key);
+  if (st?.books) e.engine.setLinkedBooks(st.books);
+  if (!st || (!st.loading && Date.now() - st.at > STALE_MS)) void refreshLinkedBooks(key);
 }
 
 /** Keep an engine resident while a Grid view is mounted. Returns the release fn. */

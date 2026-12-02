@@ -1,3 +1,4 @@
+import { acceptHandoff } from './services/crossover/handoff';
 import { UserAvatar } from './components/avatar/UserAvatar';
 import React, { useState, useEffect, lazy, Suspense, useCallback, useRef, useMemo } from 'react';
 import { Album, Track, AppView, ThemeType, Game, IPWorld, LiveFeed, PhotoGallery, Photo } from './types';
@@ -136,6 +137,8 @@ import { startPresenceHeartbeat } from './services/liveTelemetryService';
 import ExperiencePicker from './components/ExperiencePicker';
 // Lazy: desktop/mobile floating player (never mounted on TV) — carries mux-player/media-chrome.
 const GlobalPlayer = retryLazy(() => import('./components/GlobalPlayer'));
+// Themed Shows studio for every surface (plajah:openShowStudio — services/slideshow/showStudioBus).
+const ShowStudioHost = retryLazy(() => import('./components/photo/ShowStudioHost'));
 import InAppBrowserPrompt from './components/InAppBrowserPrompt';
 import AutoPlayCountdown from './components/AutoPlayCountdown';
 import TVNavigationLayer from './components/TVNavigationLayer';
@@ -144,6 +147,12 @@ import PlatformBumperPlayer from './components/tv/PlatformBumperPlayer';
 import LiveFollowPills from './components/LiveFollowPills';
 import { useLiveAlertsPref } from './hooks/useLiveAlertsPref';
 import { measurePerfTier, subscribePerfTier, shouldEnableEffect, getPerfTier } from './services/tvPerformance';
+import ThemeSpecBackground from './components/ThemeSpecBackground';
+import { resolveBgControls } from './services/backgroundControls';
+import { useProfilePreview } from './services/appearancePreview';
+import { useEffectiveThemeSpec, setUserThemeSpec, setUserBaseTheme } from './services/themeRuntime';
+import { applyPalette } from './services/themePalette';
+import { startContrastGuard, measureImageUrl, setBackgroundTone, clearBackgroundTone } from './services/themeContrast';
 import TvUnavailableNotice from './components/TvUnavailableNotice';
 import TvTopTabs from './components/TvTopTabs';
 import TvSpine, { useTvSpineInset } from './components/tv/TvSpine';
@@ -181,6 +190,7 @@ import { isSpeakerPickerSupported } from './services/speakerGroupsBridge';
 import TooltipSuppressor from './components/TooltipSuppressor';
 import ResumeUploadPrompt from './components/ResumeUploadPrompt';
 import StandingBanner from './components/enforcement/StandingBanner';
+import { TermsUpdateBar } from './components/legal/TermsUpdateBar';
 // Off the boot path (TV first paint parses everything eager): desktop/rare-only surfaces load on demand.
 const StoreDemoView = retryLazy(() => import('./components/StoreDemoView'));
 import { DEMO_SANCTUARY_ID, DEMO_STORE_ID, DEMO_STORE_PRODUCTS } from './data/demoShowcase';
@@ -201,9 +211,12 @@ const UserDashboard = retryLazy(() => import('./components/UserDashboard'));
 const GlobalPhotosView = retryLazy(() => import('./components/GlobalPhotosView'));
 const NativePhotoViewer = retryLazy(() => import('./components/photo/NativePhotoViewer'));
 import { onMediaFileActivated, isWindowsApp, type WindowsPickedFile } from './services/windowsBridgeService';
-import { onLaunchMedia, onLaunchExperience } from './services/launchService';
+import { onLaunchMedia, onLaunchExperience, onLaunchOrg } from './services/launchService';
+import { orgIdFromPath } from './services/orgAppIcon';
 import { experienceView, LAUNCHED_VIA_SHARE, rememberResumeView, readResumeView, parseChannelShareParams } from './src/lib/launchTarget';
 import { MediaPlajahPlayer } from './components/player/MediaPlajahPlayer';
+const PlajahMediaStage = retryLazy(() => import('./components/media/PlajahMediaStage'));
+import type { StageMediaItem } from './services/files/unifiedVfs';
 
 // Pre-warm viewer chunks on Windows for near-instant boot and viewer opening
 if (typeof window !== 'undefined' && isWindowsApp()) {
@@ -215,6 +228,7 @@ const GalleryView = retryLazy(() => import('./components/gallery/GalleryView'));
 const GalleryEditor = retryLazy(() => import('./components/gallery/GalleryEditor'));
 // Tela — the unified document canvas (P0: canvas + Writer + Grid devices)
 const TelaView = retryLazy(() => import('./components/tela/TelaView'));
+import type { TelaClassworkContext } from './components/tela/classwork/classworkTypes';
 // Machine Atlas — generic 3D mechanical models + simulations (pilot: brakes)
 const MachineAtlasView = retryLazy(() => import('./components/atlas/MachineAtlasView'));
 const CreatorHub = retryLazy(() => import('./components/CreatorHub'));
@@ -225,6 +239,8 @@ const TelaEmbedDemo = retryLazy(() => import('./components/tela/TelaEmbedDemo'))
 const DossierHall = retryLazy(() => import('./components/dossier/DossierHall'));
 import { requestDossier } from './data/dossier/registry';
 const LoreaExhibitHall = retryLazy(() => import('./components/lorea/exhibits/LoreaExhibitHall'));
+const TechnoExhibit = retryLazy(() => import('./components/exhibits/technoHistory/TechnoExhibit'));
+const LoreaLexicon = retryLazy(() => import('./components/lorea/lexicon/LoreaLexicon'));
 import { requestLoreaExhibit } from './services/loreaExhibits/loreaExhibitStore';
 // Photo pool v2 (components/eventPool): geofenced check-in, public/private curation, photos + videos + live.
 const EventPhotoPoolView = retryLazy(() => import('./components/eventPool/EventPoolView'));
@@ -275,7 +291,9 @@ const RealEstateSchoolView = retryLazy(() => import('./components/RealEstateScho
 const EconSchoolView = retryLazy(() => import('./components/EconSchoolView'));
 const PhilosophySchoolView = retryLazy(() => import('./components/PhilosophySchoolView'));
 const JournalismSchoolView = retryLazy(() => import('./components/JournalismSchoolView'));
+const StemTrackView = retryLazy(() => import('./components/StemTrackView'));
 const ArtCollegeView = retryLazy(() => import('./components/artCollege/ArtCollegeView'));
+const MusicLawLibrary = retryLazy(() => import('./components/academia/MusicLawLibrary'));
 const PublicationStudio = retryLazy(() => import('./components/publication/PublicationStudio'));
 const IssueReader = retryLazy(() => import('./components/publication/IssueReader'));
 const PaperTradingView = retryLazy(() => import('./components/PaperTradingView'));
@@ -399,6 +417,7 @@ const JournalistHub = retryLazy(() => import('./components/journalist/Journalist
 const PublicationPage = retryLazy(() => import('./components/journalist/PublicationPage'));
 const BrandDashboard = retryLazy(() => import('./components/BrandDashboard'));
 const OrgHub = retryLazy(() => import('./components/OrgHub'));
+const OrgNewsRail = retryLazy(() => import('./components/elevate/OrgNewsRail'));
 const PlajahElevate = retryLazy(() => import('./components/PlajahElevate'));
 const InviteRedeemView = retryLazy(() => import('./components/elevate/InviteRedeemView'));
 const ElevateGateway = retryLazy(() => import('./components/elevate/ElevateGateway'));
@@ -465,6 +484,8 @@ const TV_BLOCKED_VIEWS: Partial<Record<string, { feature: TvDisabledFeature; tit
   SPATIAL_MIXER:   { feature: 'creatorStudio', title: 'Spatial Mixer' },
   CHORA_MIXER:     { feature: 'creatorStudio', title: 'Chora Studio Mixer' },
   LD_MODE:         { feature: 'creatorStudio', title: 'LD' },
+  PLAJAH_BUILD:    { feature: 'creatorStudio', title: 'Plajah Build' },
+  PLAJAH_DRIVE:    { feature: 'upload',         title: 'Drive' },
   TELEPROMPTER:    { feature: 'documentEditing', title: 'Teleprompter' },
   ARTICLE_EDITOR:  { feature: 'documentEditing', title: 'The editor' },
   CREATOR:         { feature: 'upload',         title: 'Uploading' },
@@ -472,9 +493,14 @@ const TV_BLOCKED_VIEWS: Partial<Record<string, { feature: TvDisabledFeature; tit
 };
 
 const AppsView = retryLazy(() => import('./components/AppsView'));
+const GamesTvView = retryLazy(() => import('./components/tv/GamesTvView'));
 const CrossoverView = retryLazy(() => import('./components/CrossoverView'));
+const PhoneHub = retryLazy(() => import('./components/phone/PhoneHub'));
 const PlajahPixelsView = retryLazy(() => import('./components/PlajahPixelsView'));
 const LightingDesigner = retryLazy(() => import('./components/LightingDesigner'));
+const PlajahBuildHub = retryLazy(() => import('./components/build/PlajahBuildHub'));
+const PlajahDriveView = retryLazy(() => import('./components/drive/PlajahDriveView'));
+const PlanView = retryLazy(() => import('./components/plan/PlanView'));
 const TeleprompterApp = retryLazy(() => import('./components/teleprompter/TeleprompterApp'));
 const SpatialMixer = retryLazy(() => import('./components/spatialMixer/SpatialMixer'));
 const ChoraStudioMixer = retryLazy(() => import('./components/chora/ChoraStudioMixer'));
@@ -494,9 +520,14 @@ const SacredLibraryHub = retryLazy(() => import('./components/SacredLibraryHub')
 const AmboPresenter = retryLazy(() => import('./components/scripture/AmboPresenter'));
 const AmboProPresenter = retryLazy(() => import('./components/scripture/AmboProPresenter'));
 const FollowAlongView = retryLazy(() => import('./components/scripture/FollowAlongView'));
+const MeetingJoinPage = retryLazy(() => import('./components/meetings/MeetingJoinPage'));
 const AmboOutputWindow = retryLazy(() => import('./components/scripture/AmboOutputWindow'));
 const AmboOperatorWindow = retryLazy(() => import('./components/scripture/AmboOperatorWindow'));
 const TelehealthJoinPage = retryLazy(() => import('./components/clinic/TelehealthJoinPage'));
+const ShowViewerPage = retryLazy(() => import('./components/photo/show/ShowViewerPage'));
+import { parseShowLink } from './services/slideshow/showPosts';
+const TelaSignPage = retryLazy(() => import('./components/tela/sign/TelaSignPage'));
+const TelaSharedViewer = retryLazy(() => import('./components/tela/share/TelaSharedViewer'));
 const AmboPartyEventReceiver = retryLazy(() => import('./components/scripture/AmboPartyEventReceiver'));
 import { registerEventDevice } from './services/ambo/amboPartyEventService';
 import PartyToastHost from './components/party/PartyToastHost';
@@ -530,13 +561,17 @@ const TerraExplorer = retryLazy(() => import('./components/terra/TerraExplorer')
 const PropertyPassport = retryLazy(() => import('./components/terra/PropertyPassport'));
 const ParcelStudio = retryLazy(() => import('./components/terra/ParcelStudio'));
 const SiteScout = retryLazy(() => import('./components/terra/SiteScout'));
+const LawLibrary = retryLazy(() => import('./components/terra/LawLibrary'));
 const ListingFilm = retryLazy(() => import('./components/terra/ListingFilm'));
 const TerraFeed = retryLazy(() => import('./components/terra/TerraFeed'));
 const TerraListings = retryLazy(() => import('./components/terra/ListingsManager'));
+const TerraLawLibrary = retryLazy(() => import('./components/terra/TerraLawLibrary'));
+const CivicDesk = retryLazy(() => import('./components/terra/civic/CivicDesk'));
 const AdPackageManager = retryLazy(() => import('./components/AdPackageManager'));
 const ArtistProjectManager = retryLazy(() => import('./components/ArtistProjectManager'));
 const ChoraArtistManager = retryLazy(() => import('./components/ChoraArtistManager'));
 const ChoraArtistPage = retryLazy(() => import('./components/ChoraArtistPage'));
+const BackShowPage = retryLazy(() => import('./components/chora/BackThisShow').then(m => ({ default: m.BackShowPage })));
 const PersonalArtistPage = retryLazy(() => import('./components/PersonalArtistPage'));
 const MelosWorkspace = retryLazy(() => import('./components/melos/MelosWorkspace'));
 const CareerImportStudio = retryLazy(() => import('./components/CareerImportStudio'));
@@ -558,23 +593,65 @@ const RelloView = retryLazy(() => import('./components/RelloView'));
 
 import { useGlobalPlayer, useGlobalPlayerState, useGlobalPlayerProgress } from './contexts/GlobalPlayerContext';
 import PromoBillboard from './components/ads/PromoBillboard';
+import { reportAdEvent } from './services/adEvents';
+import OnAirBillboard from './components/ads/OnAirBillboard';
 import { panelPromos } from './services/promos/platformPromos';
+import NetworkAdSlot from './components/ads/NetworkAdSlot';
+import { useNetworkAds, setAdAudience } from './services/ads/useNetworkAds';
+import { adAudienceFor, interleaveNetworkSlots, railUnitFor } from './services/ads/networkAds';
 
 type AdSlot =
   | { kind: 'plus' }
+  /** The third-party share: a Google Ad Manager ad, or a Plajah promo when Google has nothing. */
+  | { kind: 'network'; n: number }
   | { kind: 'profile'; profile: import('./types').UserProfile }
   | { kind: 'album'; album: import('./types').Album; profile: import('./types').UserProfile }
   | { kind: 'custom_ad'; ad: import('./types').UserAd; profile: import('./types').UserProfile }
   | { kind: 'product'; product: import('./data/demoShowcase').DemoProduct }
-  | { kind: 'promo'; promo: import('./services/promos/platformPromos').PlajahPromo };
+  | { kind: 'store'; product: import('./types').StoreProduct }
+  | { kind: 'promo'; promo: import('./services/promos/platformPromos').PlajahPromo }
+  | { kind: 'onair'; focus: 'show' | string }
+  | { kind: 'live'; profile: import('./types').UserProfile };
+
+/** What to call a slot in the ad-event log (services/adEvents → admin Ad Platform). */
+const adSlotIdentity = (s: AdSlot): { id: string; kind: import('./services/adEvents').AdSourceKind } => {
+  switch (s.kind) {
+    case 'custom_ad': return { id: s.ad.id, kind: 'userAd' };
+    case 'album': return { id: s.album.id, kind: 'album' };
+    case 'promo': return { id: s.promo.id, kind: 'promo' };
+    case 'onair': return { id: `onair-${s.focus}`, kind: 'onair' };
+    case 'store': return { id: (s.product as any).id || 'store', kind: 'store' };
+    case 'product': return { id: (s.product as any).id || 'product', kind: 'product' };
+    case 'live': return { id: `live-${s.profile.uid}`, kind: 'live' };
+    case 'profile': return { id: `profile-${s.profile.uid}`, kind: 'profile' };
+    // Google's own impressions are logged by NetworkAdSlot; a click here can only be on the Plajah fallback.
+    case 'network': return { id: 'network-fallback', kind: 'promo' };
+    default: return { id: 'plajah-plus', kind: 'plus' };
+  }
+};
+
+/** Mounts once per slot shown (the slot's motion.div is keyed per rotation), so one mount = one impression. */
+const AdBeacon: React.FC<{ slot: AdSlot }> = ({ slot }) => {
+  useEffect(() => {
+    if (slot.kind === 'network') return; // NetworkAdSlot reports a filled Google ad itself
+    const { id, kind } = adSlotIdentity(slot);
+    reportAdEvent(id, 'impression', kind);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return null;
+};
 
 const AD_DURATION: Record<AdSlot['kind'], number> = {
   promo:     30000,
+  onair:     20000,
   plus:      25000,
   profile:   15000,
   album:     45000,
   custom_ad: 30000,
   product:   20000,
+  store:     20000,
+  live:      30000,
+  network:   30000,
 };
 
 // ~14-frame crossfade at 60 fps ≈ 233 ms
@@ -595,10 +672,10 @@ const THEME_BG: Record<string, string> = {
     '#020202',
   ].join(','),
   LIGHT: [
-    'radial-gradient(ellipse 80% 60% at 25% 15%, rgba(186,230,255,0.55) 0%, transparent 65%)',
+    'radial-gradient(ellipse 80% 60% at 25% 15%, rgba(147,197,253,0.42) 0%, transparent 65%)',
     'radial-gradient(ellipse 60% 50% at 75% 80%, rgba(253,186,234,0.40) 0%, transparent 65%)',
     'radial-gradient(ellipse 50% 40% at 55% 45%, rgba(221,214,254,0.30) 0%, transparent 60%)',
-    '#f8fafc',
+    '#dde3ea',
   ].join(','),
   PASTEL: '#fdf6e3',
   BIG_SCREEN: '#00050a',
@@ -628,7 +705,7 @@ import { PENDING_GIFT_KEY } from './services/stripeService';
 import type { ReturnInfo } from './components/SupportReturnModal';
 import { auth, fetchProjectFromCloud, fetchAllPublicAlbums, deleteCloudAlbum, checkCloudConnection, loginWithGoogle, loginWithTwitter, logout, onAuthUpdate, seedMockUsers, seedPublicDomainBooks, createChatRoom, updateGamePlayCount, fetchUserProfile, listenToUserProfile, listenToMyPayItForwardWins, simulateDailySelection, createDemoArticle, updateOnboardingStatus, updateTooltipSettings, updateUserProfile, createIPWorld, updateIPWorld, seedDemoWorlds, fetchThemePresetById, fetchFeaturedProfiles, fetchLatestAlbumForUser, loadUserAd, fetchSystemSettingsConfig, allocateChannelNumber, fetchAllLiveFeeds } from './services/backendService';
 import { initFeatureFlagListener } from './services/featureFlagService';
-import { Plus, Music2, Layers, Mic, Play, Pause, SkipBack, SkipForward, Maximize2, Trash2, User, Share2, Check, Box, Globe, ClipboardList, ShieldCheck, ShieldAlert, Shield, ShoppingBag, LogOut, LogIn, Search, Rss, Sun, Moon, Palette, Radio, Sparkles, Database, Tv, Gamepad2, MessageSquare, MessageCircle, GraduationCap, Ticket, Video as VideoIcon, BookOpen, ChevronLeft, ChevronRight, Camera, Settings, Heart, Pen, Newspaper, Megaphone, HelpCircle, ChevronDown, ChevronUp, Home, Film, Users, AppWindow, Mail, X as XIcon, Upload, Zap, Monitor, Briefcase, TrendingUp, FlaskConical, Clapperboard, AlignJustify, Pin, Activity, Repeat, Repeat1, Volume2, VolumeX, Headphones, RotateCcw, Bell, Compass, Landmark, Library, Cctv, Bug, AlertTriangle, MapPin, Cross, MonitorPlay } from 'lucide-react';
+import { HardDrive, Plus, Music2, Layers, Mic, Play, Pause, SkipBack, SkipForward, Maximize2, Trash2, User, Share2, Check, Box, Globe, ClipboardList, ShieldCheck, ShieldAlert, Shield, ShoppingBag, LogOut, LogIn, Search, Rss, Sun, Moon, Palette, Radio, Sparkles, Database, Tv, Gamepad2, MessageSquare, MessageCircle, GraduationCap, Ticket, Video as VideoIcon, BookOpen, ChevronLeft, ChevronRight, Camera, Settings, Heart, Pen, Newspaper, Megaphone, HelpCircle, ChevronDown, ChevronUp, Home, Film, Users, AppWindow, Mail, X as XIcon, Upload, Zap, Monitor, Briefcase, TrendingUp, FlaskConical, Clapperboard, AlignJustify, Pin, Activity, Repeat, Repeat1, Volume2, VolumeX, Headphones, RotateCcw, Bell, Compass, Landmark, Library, Cctv, Bug, AlertTriangle, MapPin, Cross, MonitorPlay, Factory } from 'lucide-react';
 import ErrorBoundary from './components/ErrorBoundary';
 
 class ErrorBlock extends React.Component<{ componentName: string, children: React.ReactNode }, { hasError: boolean }> {
@@ -675,6 +752,9 @@ import { isFeedLive } from './services/liveFeedLiveness';
 import MediaRepairApprovals from './components/MediaRepairApprovals';
 import AchievementListView from './components/AchievementListView';
 import UploadManager from './components/UploadManager';
+import ReelloUploadDock, { openReelloUploader } from './components/reello/upload/ReelloUploadDock';
+import GenCloudDock from './components/genCloud/GenCloudDock';
+import LessonLibraryOverlay from './components/library/LessonLibraryOverlay';
 import { PublishQueueProvider } from './contexts/PublishQueueContext';
 import PublishTray from './components/PublishTray';
 import { CallProvider } from './contexts/CallContext';
@@ -682,6 +762,8 @@ import { ActiveIdentityProvider } from './contexts/ActiveIdentityContext';
 import ProjectTray from './components/ProjectTray';
 
 import SpatialToggle from './components/SpatialToggle';
+import NativeShellSwitch from './components/NativeShellSwitch';
+import { nativeShellAvailable } from './services/nativeShell';
 import SpatialImage from './components/SpatialImage';
 import { useSpatial } from './contexts/SpatialContext';
 import ArchiveItemCard from './components/ArchiveItemCard';
@@ -693,6 +775,13 @@ import LiveHubShowcase from './components/dashboard/LiveHubShowcase';
 
 import SpatialUIRoot from './components/SpatialUIRoot';
 import SidebarSearch from './components/SidebarSearch';
+import OrgSidebarLayoutBanner from './components/OrgSidebarLayoutBanner';
+import { useActiveOrgSidebar, useOrgSidebarChoice, resolveOrgHiddenSections, SIDEBAR_SECTION_IDS } from './services/orgSidebarLayout';
+import { resolveNavScope, scopeAllowedNav, starterDay, orgAdsOnly, useScopeTick, requestOrgPage, setShellLeftRail, ORG_PINNED_NAV, type NavScope } from './services/experienceScope';
+import { isElevateOrg as isElevateOrgType } from './services/elevateTemplates';
+import { ElevateScopePillar, ScopeFooter } from './components/elevate/ElevateScopePillar';
+import { useMyElevateOrgs, pickHomeOrg, takePendingOrg, rememberRosterOrgs } from './services/elevateHome';
+import { ensureMyPlajahId } from './services/plajahIdClient';
 const SmartGuide = retryLazy(() => import('./components/SmartGuide'));
 import AccountSwitcher, { HotSwitchOverlay, LinkedAccount } from './components/AccountSwitcher';
 import { loadRoster, upsertAccount } from './services/accountRoster';
@@ -709,7 +798,7 @@ import { installHealthMonitor } from './services/healthMonitor';
 import { useHardwareBack } from './hooks/useHardwareBack';
 import { useNavLayout } from './hooks/useNavLayout';
 import { useShellNext } from './hooks/useShellNext';
-import CommandSplitNav from './components/CommandSplitNav';
+import CommandSplitNav, { NAV_SECTIONS } from './components/CommandSplitNav';
 import CommandSplitBar from './components/CommandSplitBar';
 import CommandPlayer from './components/CommandPlayer';
 import { ChoraNavBar, NavLayoutSwitcher, type NavPage } from './components/ChoraCompactNav';
@@ -743,6 +832,37 @@ const App: React.FC = () => {
         <TelehealthJoinPage />
       </Suspense>
     );
+  }
+
+  // A shared Themed Show (?show=<owner>/<id>[&mode=live]) — the full-page show viewer, no app shell,
+  // no sign-in (services/slideshow/showPosts.ts, cloudShows.showLink). Only the owner/id form: a release
+  // shared "in Show Mode" also uses ?show=<mode> (no slash) and keeps going to the album route below.
+  if (typeof window !== 'undefined' && parseShowLink(window.location.search)) {
+    return (
+      <Suspense fallback={<div className="fixed inset-0 bg-black flex items-center justify-center text-white/40 font-mono text-sm">Loading the show…</div>}>
+        <ShowViewerPage />
+      </Suspense>
+    );
+  }
+
+  // Tela Sign: a signer opens ?view=sign&env=…&s=…&t=… — a standalone signing page, no app shell.
+  if (typeof window !== 'undefined') {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get('view') === 'sign' && q.get('env')) {
+      return (
+        <Suspense fallback={<div className="fixed inset-0 bg-[#0d0c13] flex items-center justify-center text-white/40 font-mono text-sm">Opening the document…</div>}>
+          <TelaSignPage />
+        </Suspense>
+      );
+    }
+    // A shared Tela document (?view=tela&doc=…&mode=view|edit): the streamlined viewer, or full Tela for editors.
+    if (q.get('view') === 'tela' && q.get('doc')) {
+      return (
+        <Suspense fallback={<div className="fixed inset-0 bg-[#0d0c13] flex items-center justify-center text-white/40 font-mono text-sm">Opening the document…</div>}>
+          <TelaSharedViewer />
+        </Suspense>
+      );
+    }
   }
 
   // Check for ?view=pitch-music|pitch-film|pitch-writer|research and ?room=<id> on load
@@ -780,6 +900,8 @@ const App: React.FC = () => {
     pitchParam === 'apps'         ? 'APPS'               :
     pitchParam === 'crossover'    ? 'CROSSOVER'          :
     pitchParam === 'terra'        ? 'TERRA'              :
+    // ?view=law&law=<id> is a shared section from the full-text statute reader (TerraLawLibrary).
+    (pitchParam === 'law' || searchParamsOnLoad.get('law') !== null) ? 'TERRA_STATUTES' :
     pitchParam === 'business'     ? 'PLAJAH_BUSINESS'    :
     pitchParam === 'elevate' || pitchParam === 'plajah-elevate' || searchParamsOnLoad.get('elevate') !== null ? 'PLAJAH_ELEVATE' :
     pitchParam === 'home'         ? 'PLAJAH_HOME'        :
@@ -799,7 +921,7 @@ const App: React.FC = () => {
   const hasDeepLink = (() => {
     if (channelShareOnLoad) return true;
     const sp = new URLSearchParams(window.location.search);
-    if (['id', 'type', 'reello', 'video', 'v', 'org', 'elevate', 'debate', 'club', 'livestream', 'stream', 'room', 'callin', 'listen', 'invite', 'pitch', 'view', 'g', 'atlas', 'party', 'collection', 'film', 'channel', 'ch', 'plajahId'].some(k => sp.get(k))) return true;
+    if (['id', 'type', 'reello', 'video', 'v', 'org', 'elevate', 'debate', 'club', 'livestream', 'stream', 'room', 'callin', 'listen', 'invite', 'pitch', 'view', 'law', 'g', 'atlas', 'party', 'collection', 'film', 'channel', 'ch', 'plajahId'].some(k => sp.get(k))) return true;
     if (/^#g\//.test(window.location.hash)) return true;
     // /link (TV sign-in approval) must not bounce a signed-out visitor to LANDING — they may
     // need to sign in on the phone first and then approve, and losing the ?c= code mid-flow
@@ -819,6 +941,9 @@ const App: React.FC = () => {
   // Shared links must never flash the globe launch page while the shared item is fetched.
   const [shareResolving, setShareResolving] = useState<boolean>(hasDeepLink && !channelShareOnLoad);
   const [telaRequestedDocId, setTelaRequestedDocId] = useState<string | null>(null);
+  /** Where Tela was opened from (a class, the Education hub, My Desk): drives Tela's "Back to …" button. */
+  const [telaReturnTo, setTelaReturnTo] = useState<{ label: string; programId?: string } | null>(null);
+  const [telaClasswork, setTelaClasswork] = useState<TelaClassworkContext | null>(null);
   // Which role the Demos corridor opened the tour at, so it skips its own role picker.
   const [demoRole, setDemoRole] = useState<'teacher' | 'parent' | 'student' | undefined>(undefined);
   // Academia Hub → open a Labs module directly (routes into ClassroomsView with the module preselected).
@@ -828,6 +953,7 @@ const App: React.FC = () => {
   // Admin kill-switch for the standalone Crossover converter (systemConfig/settings).
   const [crossoverSystemEnabled, setCrossoverSystemEnabled] = useState(true);
   useEffect(() => { fetchSystemSettingsConfig().then(c => setCrossoverSystemEnabled(c?.crossoverEnabled !== false)).catch(() => {}); }, []);
+  const crossoverInNav = crossoverSystemEnabled;
   // Load platform feature flags (config/featureFlags) + live-update — without this,
   // isFeatureEnabled() always returns the built-in defaults (e.g. CONTENT_LICENSING off).
   useEffect(() => { const unsub = initFeatureFlagListener(); return () => unsub(); }, []);
@@ -909,6 +1035,7 @@ const App: React.FC = () => {
   const [bibleRefId, setBibleRefId] = useState<string | null>(null);
   // Kairos session a congregant is following (?follow=<id>, or the Elevate card).
   const [followSessionId, setFollowSessionId] = useState<string | null>(null);
+  const [meetingJoinId, setMeetingJoinId] = useState<string | null>(null);
   // Vespers briefing being read (?recap=<id>, a push tap, or Ambo's "Service filed").
   const [vespersRecapId, setVespersRecapId] = useState<string | null>(null);
   // Plajah Gallery — the shareable photo experience currently open, plus its resolved photos
@@ -988,7 +1115,7 @@ const App: React.FC = () => {
     return () => window.removeEventListener('plajah:openGalleryEditor', h as EventListener);
   }, [openGalleryEditor]);
 
-  // Open a Taleo curated collection (e.g. Special Halloween Curation) from anywhere in the app (such as a shared PostCard in the Plajah feed).
+  // Open a Taleo curated collection (e.g. Plajah Horror Classics) from anywhere in the app (such as a shared PostCard in the Plajah feed).
   useEffect(() => {
     const h = (e: Event) => {
       const d = (e as CustomEvent)?.detail || {};
@@ -1024,11 +1151,38 @@ const App: React.FC = () => {
   // openGallery CustomEvent pattern above.
   useEffect(() => {
     const h = (event: Event) => {
-      setTelaRequestedDocId((event as CustomEvent)?.detail?.docId || null);
+      const detail = (event as CustomEvent)?.detail || {};
+      setTelaRequestedDocId(detail.docId || null);
+      const cw = detail.classwork as TelaClassworkContext | undefined;
+      setTelaClasswork(cw || null);
+      setTelaReturnTo(
+        detail.returnTo
+          ? { label: String(detail.returnTo.label || 'Back'), programId: detail.returnTo.programId }
+          : cw
+            ? { label: cw.programName || 'Christian Education', programId: cw.programId }
+            : null
+      );
       setView('TELA');
     };
     window.addEventListener('plajah:openTela', h as EventListener);
     return () => window.removeEventListener('plajah:openTela', h as EventListener);
+  }, [setView]);
+
+  // "Open in Plajah Files" (e.g. a Stage slide's right-click): the caller leaves the folder in
+  // sessionStorage 'plajah:pending-files-target'; Files opens there.
+  useEffect(() => {
+    const h = () => setView('PLAJAH_DRIVE');
+    // A Drive share email links to ?drive=shared: open Files on "Shared with me".
+    if (new URLSearchParams(window.location.search).get('drive') === 'shared') h();
+    window.addEventListener('plajah:openFiles', h);
+    return () => window.removeEventListener('plajah:openFiles', h);
+  }, [setView]);
+
+  // "Open Plan" from any tool (components/plan/planClient.ts openPlan()).
+  useEffect(() => {
+    const h = () => setView('PLAN');
+    window.addEventListener('plajah:openPlan', h);
+    return () => window.removeEventListener('plajah:openPlan', h);
   }, [setView]);
 
   // Periodicals: the Publication Studio (student or pro tier) and the Lorea issue reader.
@@ -1037,9 +1191,12 @@ const App: React.FC = () => {
   useEffect(() => {
     const openStudio = (e: Event) => { setPublicationTier((e as CustomEvent)?.detail?.tier === 'student' ? 'student' : 'pro'); setView('PUBLICATION_STUDIO'); };
     const openIssue = (e: Event) => { const id = (e as CustomEvent)?.detail?.issueId; if (id) { setOpenIssueId(id); setView('ISSUE_READER'); } };
+    // Content HQ "Start an article with it": opens the editor on an unsaved draft (cover photo already in place).
+    const openArticleEditor = (e: Event) => { const a = (e as CustomEvent)?.detail?.article; setEditingArticle(a || null); setView('ARTICLE_EDITOR'); };
     window.addEventListener('plajah:openPublicationStudio', openStudio);
     window.addEventListener('plajah:openIssue', openIssue);
-    return () => { window.removeEventListener('plajah:openPublicationStudio', openStudio); window.removeEventListener('plajah:openIssue', openIssue); };
+    window.addEventListener('plajah:openArticleEditor', openArticleEditor);
+    return () => { window.removeEventListener('plajah:openPublicationStudio', openStudio); window.removeEventListener('plajah:openIssue', openIssue); window.removeEventListener('plajah:openArticleEditor', openArticleEditor); };
   }, [setView]);
 
   // Floor Plan Builder from anywhere (event production, Elevate facilities, planner pack, Aria):
@@ -1082,6 +1239,9 @@ const App: React.FC = () => {
   const [isMediaPlajahMode, setIsMediaPlajahMode] = useState<boolean>(false);
   const [activeLocalMediaFile, setActiveLocalMediaFile] = useState<WindowsPickedFile | null>(null);
   const [localMediaFolderFiles, setLocalMediaFolderFiles] = useState<WindowsPickedFile[]>([]);
+  // ── Unified Local Media & Quick-View Stage (Photos + Video + Audio + Docs) ─
+  const [activatedStageItem, setActivatedStageItem] = useState<StageMediaItem | null>(null);
+  const [activatedStagePlaylist, setActivatedStagePlaylist] = useState<StageMediaItem[]>([]);
 
   // "Learn more on Plajah" from the Tela template gallery → the Art Museum, with the
   // style remembered so the museum can focus its search on it.
@@ -1108,6 +1268,29 @@ const App: React.FC = () => {
     const h = (e: Event) => { const d = (e as CustomEvent)?.detail || {}; requestLoreaExhibit(d.id, d.roomId); setLoreaExhibitNonce(n => n + 1); setView('LOREA_EXHIBITS'); };
     window.addEventListener('plajah:openLoreaExhibit', h as EventListener);
     return () => window.removeEventListener('plajah:openLoreaExhibit', h as EventListener);
+  }, [setView]);
+
+  // Open Lorea Lexicon from anywhere: services/lexicon/client.ts openLexicon(word?, {lang?, tab?}).
+  const [lexiconReq, setLexiconReq] = useState<{ word?: string; lang?: string; tab?: any; n: number }>({ n: 0 });
+  useEffect(() => {
+    const h = (e: Event) => { const d = (e as CustomEvent)?.detail || {}; setLexiconReq(r => ({ word: d.word, lang: d.lang, tab: d.tab, n: r.n + 1 })); setView('LOREA_LEXICON'); };
+    window.addEventListener('plajah:openLexicon', h as EventListener);
+    return () => window.removeEventListener('plajah:openLexicon', h as EventListener);
+  }, [setView]);
+
+  // Open Machine Soul (Detroit techno exhibition) from anywhere; detail.room e.g. 'tx-atkins'.
+  const [technoRoom, setTechnoRoom] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    const h = (e: Event) => { setTechnoRoom((e as CustomEvent)?.detail?.room); setView('TECHNO_EXHIBIT'); };
+    window.addEventListener('plajah:openTechnoExhibit', h as EventListener);
+    return () => window.removeEventListener('plajah:openTechnoExhibit', h as EventListener);
+  }, [setView]);
+
+  // Open Plajah Phone (Android default dialer/SMS) from anywhere, e.g. Chat's Texts tab.
+  useEffect(() => {
+    const h = () => setView('PHONE_HUB');
+    window.addEventListener('plajah:openPhone', h as EventListener);
+    return () => window.removeEventListener('plajah:openPhone', h as EventListener);
   }, [setView]);
 
   // Open the Tela reference-embed demo (P2b) from anywhere.
@@ -1181,6 +1364,16 @@ const App: React.FC = () => {
     };
   }, [setView]);
 
+  // A meeting past its room cap (components/meetings/MeetingRefusal) becomes a broadcast: open Go Live.
+  useEffect(() => {
+    const h = () => {
+      if (!auth.currentUser || auth.currentUser.isAnonymous) { loginWithGoogle(); return; }
+      (window as any).__reelloGoLivePending = true; setView('VIDEOS'); window.dispatchEvent(new CustomEvent('plajah:reelloGoLive'));
+    };
+    window.addEventListener('plajah:start-broadcast', h);
+    return () => window.removeEventListener('plajah:start-broadcast', h);
+  }, [setView]);
+
   // Jump to Live Feed from alerts, drawer, or notifications
   useEffect(() => {
     const handleWatchLive = (e: Event) => {
@@ -1205,6 +1398,8 @@ const App: React.FC = () => {
     window.history.replaceState({ view: initialView }, '', window.location.pathname + window.location.search + window.location.hash);
 
     const handlePopState = (event: PopStateEvent) => {
+      // A store product page (components/store/ProductPage useProductRoute) owns its own ?product= entries.
+      if ((event.state && event.state.productSheet) || (window as any).__plajahProductSheet) return;
       // Ignore in-page anchor clicks (#browse, #shelf, etc.) which fire popstate with event.state === null
       if (!event.state && window.location.hash && !/^#g\//.test(window.location.hash)) {
         return;
@@ -1596,11 +1791,13 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         sp.get('party') || sp.get('club') || sp.get('course') || sp.get('debate') || sp.get('org') || sp.get('follow') ||
         sp.get('livestream') || sp.get('recap') || sp.get('play') || sp.get('channel') || sp.get('ch') || sp.get('plajahId') ||
         window.location.pathname.startsWith('/share') ||
+        window.location.pathname.startsWith('/org/') ||
         window.location.pathname.startsWith('/channel') ||
         window.location.pathname.startsWith('/ch/') ||
         window.location.pathname.startsWith('/reello') ||
         window.location.pathname.startsWith('/video') ||
-        window.location.pathname.startsWith('/link')
+        window.location.pathname.startsWith('/link') ||
+        window.location.pathname.startsWith('/back/')
       );
       if (isDeepLink) return false;
       const isWin = isWindowsApp();
@@ -1650,11 +1847,13 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         sp.get('party') || sp.get('club') || sp.get('course') || sp.get('debate') || sp.get('org') || sp.get('follow') ||
         sp.get('livestream') || sp.get('recap') || sp.get('play') || sp.get('channel') || sp.get('ch') || sp.get('plajahId') ||
         window.location.pathname.startsWith('/share') ||
+        window.location.pathname.startsWith('/org/') ||
         window.location.pathname.startsWith('/channel') ||
         window.location.pathname.startsWith('/ch/') ||
         window.location.pathname.startsWith('/reello') ||
         window.location.pathname.startsWith('/video') ||
-        window.location.pathname.startsWith('/link')
+        window.location.pathname.startsWith('/link') ||
+        window.location.pathname.startsWith('/back/')
       );
       if (!isDeepLink) {
         const checkWin = () => {
@@ -1686,6 +1885,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   const [selectedBusinessPage, setSelectedBusinessPage] = useState<any>(null);
   const [terraPassportTarget, setTerraPassportTarget] = useState<{ parcelId?: string; listingKey?: string } | null>(null);
   const [terraStudioParcel, setTerraStudioParcel] = useState<string | undefined>(undefined);
+  const [terraLawTarget, setTerraLawTarget] = useState<{ query?: string; zoningDistrict?: string; parcelId?: string } | null>(null);
   const [selectedBrandPage, setSelectedBrandPage] = useState<any>(null);
   const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -1702,6 +1902,72 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     catch { return ['USER_PROFILE', 'DASHBOARD', 'MUSIC', 'VIDEOS', 'PLAJAH_SPORTS', 'FEED', 'LIVE_HUB', 'POSTMAN']; }
   });
   const [showMoreDrawer, setShowMoreDrawer] = useState(false);
+  // Org default sidebar: on an org page with a published layout, the rail follows the org's on/off sections
+  // unless this person picked their own (per org, services/orgSidebarLayout).
+  const activeOrgSidebar = useActiveOrgSidebar();
+  const [orgSidebarChoice, setOrgSidebarChoice] = useOrgSidebarChoice(user?.uid, activeOrgSidebar?.orgId);
+  const orgLayoutOnPage = view === 'ORG_HUB' && !!activeOrgSidebar?.layout?.enabled;
+  const orgHiddenNav = orgLayoutOnPage ? resolveOrgHiddenSections(activeOrgSidebar?.layout, orgSidebarChoice) : null;
+  // Experience scope (services/experienceScope): Elevate-door people see their org + a short Discover list,
+  // new "Start simple" accounts see six core spaces for their first week, everyone else the full rail.
+  const scopeTick = useScopeTick();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const navScope: NavScope = useMemo(() => resolveNavScope(userProfile as any), [userProfile, scopeTick]);
+  const scopeAllowed = useMemo(() => scopeAllowedNav(navScope), [navScope]);
+  const scopeOk = (id: string) => !scopeAllowed || scopeAllowed.has(id);
+  // Your Elevate orgs (services/elevateHome): Elevate opens on the one you used last; the pillar and the
+  // org page carry a switcher when there's more than one (across every account saved on this device).
+  const { orgs: myElevateOrgs, loaded: myElevateOrgsLoaded } = useMyElevateOrgs(user?.uid);
+  const homeOrg = useMemo(() => pickHomeOrg(user?.uid, myElevateOrgs), [user?.uid, myElevateOrgs]);
+  const elevateBrowseRef = useRef(false);
+  // The org whose pillar / news rail shows: the org page on screen (active members get their departments
+  // pinned), else an Elevate-scoped person's home org.
+  const onOrgPage = view === 'ORG_HUB' && !!activeOrgSidebar?.org;
+  // On an Elevate org page the pillar is that org's (members get their departments; visitors the org's pages).
+  // On the Elevate directory, or anywhere for Elevate-scoped people, it's your own org.
+  const pillarOrg = onOrgPage && activeOrgSidebar?.org && isElevateOrgType(activeOrgSidebar.org.orgType)
+    ? { org: activeOrgSidebar.org, membership: activeOrgSidebar.membership || null }
+    : (navScope === 'elevate' || view === 'PLAJAH_ELEVATE') && homeOrg ? homeOrg : null;
+  const railOrg = onOrgPage && activeOrgSidebar?.org && isElevateOrgType(activeOrgSidebar.org.orgType)
+    ? activeOrgSidebar.org
+    : navScope === 'elevate' && (view === 'PLAJAH_ELEVATE' || view === 'ORG_HUB') ? homeOrg?.org || null : null;
+  const authCreatedMs = (() => { const t = Date.parse((user as any)?.metadata?.creationTime || ''); return Number.isFinite(t) ? t : undefined; })();
+  const railAdsOk = !!railOrg && !orgAdsOnly(userProfile as any, authCreatedMs);
+  const openOrgFromPillar = (orgId: string) => { setOrgHubInitial({ orgId }); setView('ORG_HUB'); };
+  // Signed in and a member: Elevate means your org. "Browse all organizations" (or Back out of an org
+  // page that was opened from Elevate) shows the directory once.
+  useEffect(() => {
+    if (view !== 'PLAJAH_ELEVATE' || !user || !myElevateOrgsLoaded || !homeOrg) return;
+    if (elevateBrowseRef.current) { elevateBrowseRef.current = false; return; }
+    setOrgHubInitial({ orgId: homeOrg.org.id, fromElevate: true });
+    setView('ORG_HUB');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, user?.uid, myElevateOrgsLoaded, homeOrg?.org.id]);
+  useEffect(() => {
+    const browse = () => { elevateBrowseRef.current = true; setView('PLAJAH_ELEVATE'); };
+    window.addEventListener('plajah:elevate-browse', browse);
+    return () => window.removeEventListener('plajah:elevate-browse', browse);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Plajah ID: every signed-in account gets its permanent identity (minted once, server-side; docs/plajah-id.md).
+  useEffect(() => {
+    if (!user || user.isAnonymous) return;
+    const t = window.setTimeout(() => { void ensureMyPlajahId(); }, 2500); // after first paint; not on the critical path
+    return () => window.clearTimeout(t);
+  }, [user?.uid]);
+  // Switched accounts from the org switcher: open the org that account was switched in for.
+  useEffect(() => {
+    if (!user) return;
+    const orgId = takePendingOrg(user.uid);
+    if (orgId) { setOrgHubInitial({ orgId, fromElevate: true }); setView('ORG_HUB'); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.uid]);
+  // This account's orgs ride on its roster entry so the other saved accounts can switch to them.
+  useEffect(() => {
+    if (user && myElevateOrgsLoaded) { rememberRosterOrgs(user.uid, myElevateOrgs); setLinkedAccounts(loadRoster()); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.uid, myElevateOrgsLoaded, myElevateOrgs]);
+  const showAllOfPlajah = () => { if (user) updateUserProfile(user.uid, { navScope: 'full', navScopeSince: Date.now() } as any).catch(() => {}); };
   const [activePersonaKey, setActivePersonaKeyLocal] = useState<PersonaKey>(() => getActivePersonaKey());
   const [isPersonaModalOpen, setIsPersonaModalOpen] = useState(false);
 
@@ -1794,6 +2060,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   }, []);
   const [selectedChatRoomId, setSelectedChatRoomId] = useState<string | undefined>(undefined);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
+  const [backShowId, setBackShowId] = useState<string | null>(null);
   // Plajah Evites studio: which invite to edit, which design to start from, and who is hosting (you / org / business / school / teacher)
   const [eviteCtx, setEviteCtx] = useState<{ editId?: string; plateId?: string; host?: any } | null>(null);
   const [pixelsPayload, setPixelsPayload] = useState<{ album?: any; track?: any; fluxScene?: string } | null>(null);
@@ -1826,14 +2093,45 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   });
   const [isBottomSectionExpanded, setIsBottomSectionExpanded] = useState(false);
   const [drawerSearchFocused, setDrawerSearchFocused] = useState(false);
-  const [adSlots, setAdSlots] = useState<AdSlot[]>([]);
+  const [houseAdSlots, setAdSlots] = useState<AdSlot[]>([]);
+  // Network ads: who this viewer is for ad purposes (children, under-18s and education accounts get
+  // none), published for every surface, then the third-party share spread through the rail.
+  const netAds = useNetworkAds();
+  const restrictSignedOut = !!netAds?.config.restrictSignedOut;
+  useEffect(() => {
+    const p: any = effectiveProfile;
+    setAdAudience(adAudienceFor({
+      signedIn: !!user,
+      isChild: !!activeChildProfile || !!p?.isChild,
+      accountType: p?.accountType,
+      birthYear: p?.birthYear,
+      isEducation: isEducationAccount(effectiveProfile),
+    }, { restrictSignedOut }));
+  }, [user, effectiveProfile, activeChildProfile, restrictSignedOut]);
+  const railUnit = netAds?.allowed ? railUnitFor(netAds.config) : null;
+  const adSlots = useMemo<AdSlot[]>(
+    () => (railUnit && netAds ? interleaveNetworkSlots<AdSlot>(houseAdSlots, netAds.thirdPartyPct, n => ({ kind: 'network', n })) : houseAdSlots),
+    [houseAdSlots, railUnit, netAds?.thirdPartyPct], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  // The side pillar's Plajah FM cards open the radio straight on Plajah FM (not the Live Radio browser).
+  const [radioOpenFm, setRadioOpenFm] = useState(false);
+  useEffect(() => { if (view !== 'RADIO') setRadioOpenFm(false); }, [view]);
   const [adSlotIdx, setAdSlotIdx] = useState(0);
+  // Second, independent ad cell (always a different ad from the first) + the context cell: the person in view
+  // (profile owner, or whoever's post is on screen in the feed). See the ad column in the render below.
+  const [adSlotIdx2, setAdSlotIdx2] = useState(3);
+  const [ctxSlot, setCtxSlot] = useState<AdSlot | null>(null);
+  const [feedFocusUid, setFeedFocusUid] = useState<string | null>(null);
   const [showPlajahPlusBillboard, setShowPlajahPlusBillboard] = useState(false);
   const [isLandscape, setIsLandscape] = useState(false);
   // Adaptive nav layout — slim rail on compact desktop (12–20"), horizontal bar on
   // touch tablets, split pillars as an opt-in. See hooks/useNavLayout.
   const navLayout = useNavLayout();
   const shellNext = useShellNext();
+  // Tell org pages whether a left sidebar (classic or Command Split) is on screen; without one they draw
+  // the Elevate pillar themselves (top-bar layouts).
+  const shellHasLeftRail = !isPublicView && !getPlatformInfo().isTV && !isMobile && theme !== 'PHONE' && !navLayout.isBar;
+  useEffect(() => { setShellLeftRail(shellHasLeftRail); }, [shellHasLeftRail]);
   const tvLineup = useTvLineup();
   // Lineup rail's live inset (it slides away while you browse) — see useTvSpineInset.
   const tvSpineInset = useTvSpineInset(getPlatformInfo().isTV && tvLineup.enabled);
@@ -1955,6 +2253,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   const insertPressedRef = useRef(false);
   const [showWelcomeAchievement, setShowWelcomeAchievement] = useState(false);
   const [showWelcomePackage, setShowWelcomePackage] = useState(false);
+  // Door sign-in, first visit: a one-time note that the Welcome Package waits in the Postman.
+  const [doorWelcomeNote, setDoorWelcomeNote] = useState(false);
   // First-login sequence: the Welcome Package letter → the 2-page Onboarding → the app.
   // (Named distinctly from the legacy `showOnboarding` OnboardingTour state, now retired.)
   const [showFirstRunOnboarding, setShowFirstRunOnboarding] = useState(false);
@@ -2146,11 +2446,22 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     window.addEventListener('plajah:open-live-fx-lab', handleOpenLiveFxLab);
 
     const handleOpenFabulaMedia = (e: any) => {
+      acceptHandoff('fabula', e?.detail);
       setView('FABULA');
     };
     window.addEventListener('OPEN_FABULA_MEDIA', handleOpenFabulaMedia);
 
+    const handleOpenPixelsMedia = (e: any) => {
+      const d = e?.detail;
+      const f = d?.file ?? d;
+      const mediaUrl = d?.url ?? f?.url ?? (f instanceof Blob ? URL.createObjectURL(f) : undefined);
+      setPixelsPayload({ mediaUrl, fileName: d?.name ?? f?.name } as any);
+      setView('PLAJAH_PIXELS');
+    };
+    window.addEventListener('OPEN_PIXELS_MEDIA', handleOpenPixelsMedia);
+
     const handleOpenCrossoverMedia = (e: any) => {
+      acceptHandoff('crossover', e?.detail);
       setView('CROSSOVER');
     };
     window.addEventListener('OPEN_CROSSOVER_MEDIA', handleOpenCrossoverMedia);
@@ -2253,6 +2564,11 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     };
     window.addEventListener('OPEN_LABS_DISCIPLINE', handleOpenLabsDiscipline);
 
+    // Plajah Build launch contract (services/stem/launch.ts): the request is already parked in
+    // sessionStorage['plajah:pendingBuild']; the Build hub reads it. App only switches the view.
+    const handleOpenBuild = () => setView('PLAJAH_BUILD' as AppView);
+    window.addEventListener('plajah:openBuild', handleOpenBuild);
+
     // Language Arts: open a classic in the Lorea reader, or a Chora Vault shelf. See services/loreaOpen.ts.
     const handleOpenLoreaBook = (e: Event) => {
       const album = (e as CustomEvent)?.detail?.album;
@@ -2268,9 +2584,13 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     window.addEventListener('OPEN_BRAND_ACTIVATION', handleOpenBrandActivation);
 
     // Audius artist navigation (related-artists, artist links) → the artist landing page.
-    const handleAudiusArtist = (e: Event) => {
+    // Social posts only know the author's Audius id, so a detail without follower/track counts is resolved first.
+    const handleAudiusArtist = async (e: Event) => {
       const a = (e as CustomEvent).detail;
-      if (a?.id) { setAudiusArtist(a); setSelectedAlbum(null); setView('AUDIUS_ARTIST' as AppView); }
+      if (!a?.id) return;
+      const full = typeof a.followerCount === 'number' ? a : await fetchAudiusArtistById(String(a.id)).catch(() => null);
+      if (!full) return;
+      setAudiusArtist(full); setSelectedAlbum(null); setView('AUDIUS_ARTIST' as AppView);
     };
     window.addEventListener('audius-artist', handleAudiusArtist);
 
@@ -2413,6 +2733,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       window.removeEventListener('plajah:visit-user', handleVisitUserEvent);
       window.removeEventListener('OPEN_SMART_DIRECTOR', handleOpenSmartDirector);
       window.removeEventListener('OPEN_LABS_DISCIPLINE', handleOpenLabsDiscipline);
+      window.removeEventListener('plajah:openBuild', handleOpenBuild);
       window.removeEventListener('OPEN_NOTES', handleOpenNotes);
       window.removeEventListener('OPEN_LOREA_BOOK', handleOpenLoreaBook);
       window.removeEventListener('OPEN_CHORA_VAULT', handleOpenChoraVault);
@@ -2483,33 +2804,37 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     return () => window.removeEventListener('resize', checkDevice);
   }, [view]);
 
+  // The "More" sheet retracts after a stretch of inactivity. Only interaction WITH the sheet or the
+  // tab bar keeps it open - window-level scroll / mouse-move noise (video, URL bar, emulated
+  // hover) used to reset the timer forever, so on phones it never closed. Typing in its search
+  // box pauses the timer; leaving the field restarts it. A tap outside dismisses it at once.
   useEffect(() => {
     if (!isBottomSectionExpanded) return;
-
-    let timeout: ReturnType<typeof setTimeout>;
-
-    const resetTimer = () => {
-      clearTimeout(timeout);
-      timeout = setTimeout(() => {
-        setIsBottomSectionExpanded(false);
-      }, 6000);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      if (timeout) clearTimeout(timeout);
+      if (drawerSearchFocused) return;
+      timeout = setTimeout(() => setIsBottomSectionExpanded(false), 8000);
     };
-
-    resetTimer(); // Start initial timer
-
-    window.addEventListener('touchstart', resetTimer);
-    window.addEventListener('mousemove', resetTimer);
-    window.addEventListener('scroll', resetTimer);
-    window.addEventListener('click', resetTimer);
-
+    const inside = (e: Event) => {
+      const t = e.target as Element | null;
+      return !!t && typeof t.closest === 'function' && !!t.closest('[data-more-sheet], [data-mobile-tabbar]');
+    };
+    const onActivity = (e: Event) => { if (inside(e)) arm(); };
+    const onOutside = (e: Event) => { if (!inside(e)) setIsBottomSectionExpanded(false); };
+    arm();
+    document.addEventListener('pointerdown', onActivity, true);
+    document.addEventListener('scroll', onActivity, true);
+    document.addEventListener('keydown', arm, true);
+    document.addEventListener('pointerdown', onOutside, true);
     return () => {
-      clearTimeout(timeout);
-      window.removeEventListener('touchstart', resetTimer);
-      window.removeEventListener('mousemove', resetTimer);
-      window.removeEventListener('scroll', resetTimer);
-      window.removeEventListener('click', resetTimer);
+      if (timeout) clearTimeout(timeout);
+      document.removeEventListener('pointerdown', onActivity, true);
+      document.removeEventListener('scroll', onActivity, true);
+      document.removeEventListener('keydown', arm, true);
+      document.removeEventListener('pointerdown', onOutside, true);
     };
-  }, [isBottomSectionExpanded]);
+  }, [isBottomSectionExpanded, drawerSearchFocused]);
 
   const handleExperiencePicked = async (mode: ExperienceMode) => {
     setShowExperiencePicker(false);
@@ -2705,34 +3030,24 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   // ── Native Windows Media Routing (Chora Album View for Audio, Photos Experience for Visual Media, Universal Video Player for Video) ──
   useEffect(() => {
     const route = ({ activeFile, folderFiles, mediaKind }: { activeFile: WindowsPickedFile; folderFiles: WindowsPickedFile[]; mediaKind?: string }) => {
-      const ext = activeFile.name.toLowerCase();
-      const isVideo = mediaKind === 'VIDEO' || activeFile.kind === 'VIDEO' || activeFile.mediaKind === 'VIDEO' || /\.(mp4|mov|m4v|webm|mkv|avi|mpg|mpeg|wmv|flv|ts|m2ts|vob|ogv|3gp)$/i.test(ext);
-      const isAudio = mediaKind === 'AUDIO' || activeFile.kind === 'AUDIO' || activeFile.kind === 'audio' || activeFile.mediaKind === 'AUDIO' || /\.(mp3|wav|flac|aac|m4a|ogg|wma|aiff|opus|alac)$/i.test(ext);
-
-      if (isVideo && !isAudio) {
-        // Local video plays in the same unified player as Reello / Taleo, so local and online feel identical.
-        setIsMediaPlajahMode(false);
-        setActivatedNativeFile(null);
-        setActiveUniversalVideo({
-          file: activeFile,
-          folderFiles: folderFiles && folderFiles.length > 0 ? folderFiles : [activeFile],
-          context: 'LOCAL',
-          title: activeFile.name,
-        } as any);
-      } else if (isVideo || isAudio) {
-        setActiveUniversalVideo(null);
-        setActivatedNativeFile(null);
-        setActiveLocalMediaFile(activeFile);
-        setLocalMediaFolderFiles(folderFiles && folderFiles.length > 0 ? folderFiles : [activeFile]);
-        setIsMediaPlajahMode(true);
-      } else {
-        setIsMediaPlajahMode(false);
-        setActiveUniversalVideo(null);
-        setPhotosInitialFile(null);
-        setPhotosFolderFiles(folderFiles || [activeFile]);
-        setActivatedNativeFile(activeFile);
-        setActivatedNativeFolderFiles(folderFiles || [activeFile]);
-      }
+      const toStage = (f: WindowsPickedFile): StageMediaItem => ({
+        name: f.name,
+        fullPath: f.fullPath,
+        folderPath: f.folderPath,
+        url: f.url,
+        size: f.size,
+        lastModified: f.lastModified,
+        mediaKind: (f.mediaKind || mediaKind || f.kind) as any,
+        isLocal: true,
+        locationKind: 'local',
+      });
+      const list = (folderFiles && folderFiles.length > 0 ? folderFiles : [activeFile]).map(toStage);
+      setIsMediaPlajahMode(false);
+      setActiveUniversalVideo(null);
+      setActivatedNativeFile(null);
+      setPhotosInitialFile(null);
+      setActivatedStagePlaylist(list);
+      setActivatedStageItem(toStage(activeFile));
     };
     // Windows: a file opened into this live window. Android: "Open with" while Plajah is running
     // (cold "Open with" boots the LocalMediaLaunch shell instead — see index.tsx).
@@ -2740,6 +3055,14 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     const offAndroid = onLaunchMedia(route);
     return () => { offWin(); offAndroid(); };
   }, [handleSelectItem, playTrack, setView]);
+
+  // A church / org home-screen icon (Android pinned shortcut, Windows shortcut) tapped while Plajah is running.
+  useEffect(() => onLaunchOrg(orgId => {
+    setIsMediaPlajahMode(false);
+    setActivatedNativeFile(null);
+    setOrgHubInitial({ orgId, give: false });
+    setView('ORG_HUB');
+  }), [setView]);
 
   // An experience launcher icon (Chora, Reello, …) tapped while Plajah is already running.
   useEffect(() => onLaunchExperience(slug => {
@@ -2750,6 +3073,45 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     setView(target);
   }), [setView]);
 
+  // Reello department channel pages (components/reello/ReelloDeptChannelPage) open videos and streams
+  // from anywhere: 'plajah:open-video' { videoId } and 'plajah:open-live-feed' { feed }.
+  const selectItemRef = useRef(handleSelectItem);
+  selectItemRef.current = handleSelectItem;
+  useEffect(() => {
+    const onVideo = async (e: Event) => {
+      const id = (e as CustomEvent<{ videoId?: string }>).detail?.videoId;
+      if (!id) return;
+      const m = await import('./services/backendService');
+      const v = await m.fetchVideoById(id).catch(() => null);
+      if (v) selectItemRef.current(v);
+    };
+    const onLive = (e: Event) => { const f = (e as CustomEvent<{ feed?: LiveFeed }>).detail?.feed; if (f) setActiveLiveFeed(f); };
+    // A Cinema title shared into chat (components/chat/ChatEmbedCard): resolve it the way /share?type=movie does.
+    const onMovie = async (e: Event) => {
+      const id = (e as CustomEvent<{ id?: string }>).detail?.id;
+      if (!id) return;
+      const m = await import('./services/backendService');
+      let it: any = await m.fetchProjectFromCloud(id).catch(() => null);
+      if (!it) it = await m.fetchVideoById(id).catch(() => null);
+      if (!it) {
+        try {
+          const arch = await import('./services/archiveContentService');
+          const raw = await arch.fetchArchiveVideoById(id);
+          if (raw) it = arch.archiveVideoToAlbum(raw);
+        } catch { /* not an archive title */ }
+      }
+      if (it) { setSelectedMovieItem(it); setView('MOVIE_UX'); }
+    };
+    window.addEventListener('plajah:open-video', onVideo);
+    window.addEventListener('plajah:open-live-feed', onLive);
+    window.addEventListener('plajah:open-movie', onMovie);
+    return () => {
+      window.removeEventListener('plajah:open-video', onVideo);
+      window.removeEventListener('plajah:open-live-feed', onLive);
+      window.removeEventListener('plajah:open-movie', onMovie);
+    };
+  }, []);
+
   // A local video the user wants to share: sharing means uploading it to Reello, so open the upload flow
   // with the file filled in (VideoManager shows the rights declaration before anything uploads).
   const handleUploadLocalToReello = async (f: WindowsPickedFile) => {
@@ -2759,8 +3121,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       const file = new File([blob], f.name, { type: blob.type || 'video/mp4', lastModified: f.lastModified || Date.now() });
       setActiveUniversalVideo(null);
       setIsMediaPlajahMode(false);
-      setReelloUploadSeed(file);
-      setView('VIDEO_MANAGER');
+      // The Upload Studio asks for the rights declaration itself before anything uploads.
+      openReelloUploader({ files: [file] });
     } catch (e) {
       console.error('[Reello upload] could not read the local file', e);
       alert('Could not read that file. Try uploading it from Reello directly.');
@@ -2859,12 +3221,19 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       setView('TERRA_STUDIO');
     } else if (target === 'TERRA_SCOUT') {
       setView('TERRA_SCOUT');
+    } else if (target === 'TERRA_LAW') {
+      setTerraLawTarget(params?.terraLaw || null);
+      setView('TERRA_LAW');
     } else if (target === 'TERRA_FILM') {
       setView('TERRA_FILM');
     } else if (target === 'TERRA_FEED') {
       setView('TERRA_FEED');
     } else if (target === 'TERRA_LISTINGS') {
       setView('TERRA_LISTINGS');
+    } else if (target === 'TERRA_STATUTES') {
+      setView('TERRA_STATUTES');
+    } else if (target === 'TERRA_DESK') {
+      setView('TERRA_DESK');
     } else if (target === 'TERRA_PASSPORT') {
       setTerraPassportTarget(params?.terraTarget || null);
       setView('TERRA_PASSPORT');
@@ -2928,8 +3297,12 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       setView('PHILOSOPHY_SCHOOL');
     } else if (target === 'JOURNALISM_SCHOOL') {
       setView('JOURNALISM_SCHOOL');
+    } else if (target === 'STEM_TRACK') {
+      setView('STEM_TRACK');
     } else if (target === 'ART_COLLEGE') {
       setView('ART_COLLEGE');
+    } else if (target === 'MUSIC_LAW') {
+      setView('MUSIC_LAW');
     } else if (target === 'PAPER_TRADING') {
       setView('PAPER_TRADING');
     } else if (target === 'PAPER_TRADING_CLASS') {
@@ -3219,18 +3592,42 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           updateUserProfile(u.uid, { hasCompletedOnboarding: true } as any).catch(() => {});
         }
 
+        // Came in through an organization door (school, faith/nonprofit, work, studio): they go
+        // straight to that org's home. No Plajah intro, no points pop-up, Smart Guide off. Their
+        // Welcome Package waits in the Postman for whenever they want the tour.
+        const doorEntry = !!pendingPortal && pendingPortal.portal !== 'personal';
+
         if (p && !p.welcomeAchievementShown && firstTime('welcome_achievement')) {
-          setShowWelcomeAchievement(true);
+          if (!doorEntry) setShowWelcomeAchievement(true);
           updateUserProfile(u.uid, { welcomeAchievementShown: true, totalPoints: (p.totalPoints || 0) + 100 } as any).catch(() => {});
         }
 
-        if (p && !p.hasCompletedOnboarding && !LAUNCHED_VIA_SHARE && firstTime('welcome_package')) {
+        if (doorEntry && p && !p.hasSeenWelcomePackage && !p.welcomePackageInPostman && firstTime('welcome_package')) {
+          updateUserProfile(u.uid, {
+            // An Elevate door scopes the rail to their org (services/experienceScope) until they tap "Show all".
+            ...(pendingPortal?.portal === 'elevate' && !p.navScope ? { navScope: 'elevate', navScopeSince: Date.now() } : {}),
+            hasCompletedOnboarding: true, welcomePackageNotified: true, welcomePackageInPostman: true, isPioneer: true,
+            hasSeenSmartGuide: true,
+            ...(p.smartGuideEnabled === undefined ? { smartGuideEnabled: false } : {}),
+          } as any).catch(() => {});
+          import('./services/backendService').then(({ createNotification }) => {
+            createNotification({
+              userId: u.uid, senderId: 'plajah_system', senderName: 'Plajah',
+              senderPhoto: '/icons/icon-192.png', type: 'SYSTEM',
+              title: 'Your Welcome Package is in the Postman',
+              message: 'Whenever you want the tour of Plajah, open the Postman. Your welcome package is waiting there.',
+              link: 'POSTMAN',
+            } as any).catch(() => {});
+          });
+          setTimeout(() => setDoorWelcomeNote(true), 1500);
+        } else if (p && !p.hasCompletedOnboarding && !LAUNCHED_VIA_SHARE && firstTime('welcome_package')) {
           // Brand-new account → open the Boarding Plajah welcome package live (letter →
           // Continue → onboarding), drop the "Love, Plajah" letter into the system inbox once,
           // and mark it notified so the existing-user campaign below never also nudges them.
           setTimeout(() => setView('WELCOME_PACKAGE'), 1200);
           setWelcomeFirstRun(true); // the letter's "Continue" then leads into the 2-page onboarding
-          updateUserProfile(u.uid, { hasSeenWelcomePackage: true, welcomePackageNotified: true, isPioneer: true } as any).catch(() => {});
+          // New accounts start simple (first week) unless onboarding's "Full Pro experience" says otherwise.
+          updateUserProfile(u.uid, { hasSeenWelcomePackage: true, welcomePackageNotified: true, isPioneer: true, ...(p.navScope ? {} : { navScope: 'starter', navScopeSince: Date.now() }) } as any).catch(() => {});
           import('./services/backendService').then(({ sendSystemWelcomeDM }) => {
             sendSystemWelcomeDM(u.uid, u.displayName || 'Creator').catch(() => {});
           });
@@ -3251,8 +3648,23 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         }
 
         // Smart Guide — auto-enable for new users
-        setHasSeenSmartGuide(!!p?.hasSeenSmartGuide);
-        setSmartGuideEnabled(p?.smartGuideEnabled ?? !p?.hasSeenSmartGuide);
+        // Auto-run only for a brand-new account (first 24h). After that the guide never pops up on its
+        // own, neither the first-run overlay nor the idle tooltips; the compass toggle stays opt-in.
+        const acctCreated = Date.parse(u.metadata?.creationTime || '') || 0;
+        const withinFirstDay = acctCreated > 0 && Date.now() - acctCreated < 24 * 60 * 60 * 1000;
+        // Explainers never take over the screen: the first-run overlay and the idle hint bubbles only
+        // run if the person switched Smart Guide on themselves. A new account gets ONE notification
+        // offering the tour instead.
+        setHasSeenSmartGuide(true);
+        setSmartGuideEnabled(!!p?.smartGuideEnabled);
+        if (withinFirstDay && !doorEntry && !p?.hasSeenSmartGuide && firstTime('smart_guide_offer')) {
+          import('./services/localNotifications').then(m => m.addLocalNotification({
+            id: 'smart-guide-offer',
+            title: 'Want a quick tour?',
+            message: 'Turn on Smart Guide and Plajah will point things out as you explore. You can switch it off any time from the compass in the sidebar.',
+            link: 'pj:smart-guide',
+          })).catch(() => {});
+        }
         // Load linked accounts for hot-switch. The DEVICE roster (localStorage) is
         // the source of truth so saved slots survive account switches; seed it from
         // the profile's list on first run, then upsert the now-active account.
@@ -3385,7 +3797,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       }
 
       // Deep-link: ?org={id} (&give=1) — open an organization / church page (or its giving flow)
-      const orgIdParam = params.get('org');
+      // …or /org/{id}, the org's own home-screen address (services/orgAppIcon.ts).
+      const orgIdParam = params.get('org') || orgIdFromPath(window.location.pathname);
       if (orgIdParam) {
         setOrgHubInitial({ orgId: orgIdParam, give: params.get('give') === '1' });
         setView('ORG_HUB');
@@ -3453,6 +3866,17 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
 
       // Deep-link: ?recap={id} — a member opening their Vespers briefing, which
       // is where the push notification and the church's link both land.
+      // Deep-link: ?meet={meetingId} — a scheduled meeting's link. No auth gate: guests (no account)
+      // knock from a waiting room; members of the chat go straight in.
+      const meetParam = params.get('meet');
+      if (meetParam && /^[A-Za-z0-9]{20,40}$/.test(meetParam)) {
+        setMeetingJoinId(meetParam);
+        setView('MEETING_JOIN' as AppView);
+        document.title = 'Meeting | Plajah';
+        setIsLoading(false);
+        return;
+      }
+
       const recapParam = params.get('recap');
       if (recapParam) {
         setVespersRecapId(recapParam);
@@ -3528,7 +3952,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           setIsPublicView(true);
           setView('MOVIES_TV');
           document.title = colSlug.includes('halloween')
-            ? 'Cinema Halloween — 31 Nights of Cinema Terror | Plajah'
+            ? 'Plajah Horror Classics — 31 Nights of Cinema Terror | Plajah'
             : 'Cinema | Plajah';
         }
         setIsLoading(false);
@@ -3536,6 +3960,15 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       }
 
       if (projectId) {
+        // Audius songs/albums/mixes (`audius:…` ids) live on the Audius network, not in Firestore —
+        // rebuild them from Audius, or the lookup misses and the visitor lands on the sign-in page.
+        const loadSharedMusic = async (id: string): Promise<any> => {
+          if (id.startsWith('audius:')) {
+            const { resolveAudiusShareId } = await import('./services/audiusService');
+            return resolveAudiusShareId(id).catch(() => null);
+          }
+          return fetchProjectFromCloud(id);
+        };
         if (shareType === 'movie') {
           // A shared Taleo film/TV title — always lands on the Taleo movie page
           // (MOVIE_UX). Reconstruct it from wherever it lives: creator film (album),
@@ -3646,7 +4079,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           setIsLoading(false);
           return;
         } else if (shareType === 'mix') {
-          const remoteAlbum = await fetchProjectFromCloud(projectId);
+          const remoteAlbum = await loadSharedMusic(projectId);
           if (remoteAlbum) {
             document.title = `${remoteAlbum.title} | Plajah`;
             setSelectedAlbum(remoteAlbum);
@@ -3659,7 +4092,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           return;
         } else {
           // Defaults to album
-          const remoteAlbum = await fetchProjectFromCloud(projectId);
+          const remoteAlbum = await loadSharedMusic(projectId);
           if (remoteAlbum) {
             document.title = `${remoteAlbum.title} | Plajah`;
             if (remoteAlbum.subType === 'MIX') {
@@ -3720,6 +4153,15 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         return;
       }
 
+      // Back This Show: /back/:campaignId is public and needs no sign-in.
+      if (pathParts[1] === 'back' && pathParts[2]) {
+        setBackShowId(pathParts[2]);
+        setIsPublicView(true);
+        setView('BACK_SHOW');
+        setIsLoading(false);
+        return;
+      }
+
       // Artist deep-links: /artist/:artistId
       if (pathParts[1] === 'artist' && pathParts[2]) {
         setChoraArtistId(pathParts[2]);
@@ -3758,6 +4200,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     root.classList.toggle('perf-low', getPerfTier() === 'low');
   });
 
+  const effectiveSpec = useEffectiveThemeSpec();
   useEffect(() => {
     const themeClasses: Record<ThemeType, string> = {
       'DARK': '',
@@ -3773,6 +4216,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     // Preserve has-custom-background — className= replaces everything,
     // so we re-add it after the theme class is applied.
     const hadCustomBg = document.body.classList.contains('has-custom-background');
+    const hadThemeBg = document.body.classList.contains('has-theme-bg');
+    const hadThemeMedia = document.body.classList.contains('theme-bg-media');
     // Hard TV-first: on a television the big-screen theme is the ONLY theme. Anything that
     // tries to set a phone/desktop theme (a resize handler, a restored preference, a stray
     // setTheme) is overridden here rather than at each call site, so a remote can never end
@@ -3781,9 +4226,22 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     // Themes are desktop personalisation. A TV gets one high-contrast look built for distance
     // viewing — and pinning it means the alternate themes' gradients and background media are
     // never requested at all, which on a 2GB TV matters more than the styling does.
-    document.body.className = platform.isTV || !themesAllowed() ? 'theme-big-screen' : themeClasses[theme];
+    // The person's own Light/Dark/Pastel/… is never overridden — not by a spec, not by an org.
+    const lookTheme: ThemeType = theme;
+    document.body.className = platform.isTV || !themesAllowed() ? 'theme-big-screen' : themeClasses[lookTheme];
     if (hadCustomBg) document.body.classList.add('has-custom-background');
+    if (hadThemeBg) document.body.classList.add('has-theme-bg');
+    if (hadThemeMedia) document.body.classList.add('theme-bg-media');
   }, [theme]);
+
+  // Personal theme spec → runtime (an org's spec overrides it while its page is open), then the
+  // four accent levels are written as CSS variables with auto-readable ink variants.
+  useEffect(() => { setUserThemeSpec(userProfile?.themeSpec ?? null); }, [userProfile?.themeSpec]);
+  useEffect(() => { setUserBaseTheme(theme); }, [theme]);
+  useEffect(() => {
+    if (getPlatformInfo().isTV || !themesAllowed()) { applyPalette(null, 'BIG_SCREEN'); return; }
+    applyPalette(effectiveSpec?.palette, theme);
+  }, [effectiveSpec?.palette, theme]);
 
   useEffect(() => {
     if (theme !== 'BIG_SCREEN') return;
@@ -3864,10 +4322,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     switch (theme) {
       case 'LIGHT':
         return {
-          bg: 'bg-[#FDFDFD]',
-          text: 'text-black',
-          subtext: 'text-black/60',
-          nav: 'bg-white/80 border-black/5',
+          bg: 'bg-[#dde3ea]',
+          text: 'text-slate-900',
+          subtext: 'text-slate-600',
+          nav: 'bg-white/55 backdrop-blur-xl border-white/60',
           tabActive: 'text-small-orange border-small-orange shadow-[0_4px_12px_rgba(255,140,0,0.2)]',
           tabInactive: 'text-black/30 hover:text-black',
         };
@@ -4022,6 +4480,12 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     }
   };
 
+  // Shell nav destinations are bare view ids, but "My Profile" also has to say whose profile.
+  const handleShellNavigate = (id: string) => {
+    if (id !== 'USER_PROFILE') { setView(id as AppView); return; }
+    if (user) handleVisitUser(user.uid); else loginWithGoogle();
+  };
+
   // Smart artist router — handles audius:, personal:, and Plajah UIDs
   const handleVisitArtist = async (uid: string) => {
     if (!uid) return;
@@ -4062,6 +4526,32 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     const targetId = notif.targetId as string | undefined;
     if (!link) return;
 
+    // On-device notices (services/localNotifications): apply a waiting update / start the tour.
+    if (link === 'pj:reload') {
+      const { applyPendingUpdate, removeLocalNotification } = await import('./services/localNotifications');
+      if (!applyPendingUpdate()) { removeLocalNotification('sw-update'); window.location.reload(); }
+      return;
+    }
+    if (link === 'pj:smart-guide') {
+      setSmartGuideEnabled(true);
+      if (userProfile?.uid) updateUserProfile(userProfile.uid, { smartGuideEnabled: true } as any).catch(() => {});
+      return;
+    }
+
+    // Plajah games (routes/gamerSocial.ts): `game-challenge:<id>` / `game-match:<id>` open the game overlay in place.
+    if (link.startsWith('game-challenge:') || link.startsWith('game-match:')) {
+      const { openGameLink } = await import('./services/gamerNet/socialClient');
+      openGameLink(link);
+      return;
+    }
+
+    // Party invites (routes/gamerTogether.ts): `game-party:<id>` opens the party dock with Accept / Not now.
+    if (link.startsWith('game-party:')) {
+      const { openPartyLink } = await import('./services/gamerNet/togetherClient');
+      openPartyLink(link);
+      return;
+    }
+
     // A gifted book (routes/sponsorCopies.ts): `claim-copy:<code>` opens the claim screen.
     if (link.startsWith('claim-copy:')) {
       const { openClaim } = await import('./services/sponsorCopies/client');
@@ -4080,7 +4570,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           import('./components/ContentHQ'),
         ]);
         const asset = await fetchHqAsset(assetId).catch(() => null);
-        if (asset?.scopeKind === 'org') {
+        const { fetchUserOrganizations } = await import('./services/organizationService');
+        const inOrg = asset?.scopeKind === 'org' && !!user && (await fetchUserOrganizations(user.uid).catch(() => [])).some(o => o.id === asset.scopeId);
+        if (inOrg && asset) {
           setOrgHubInitial({ orgId: asset.scopeId, contentHq: true });
           setView('ORG_HUB');
         } else {
@@ -4152,9 +4644,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           try {
             // Audius albums (`audius:album:<id>`) live on the network, not Firestore —
             // rehydrate them through the Audius resolver so deep-links/reloads work.
-            if (targetId.startsWith('audius:album:')) {
-              const { resolveNativeAudiusAlbum } = await import('./services/audiusService');
-              const aud = await resolveNativeAudiusAlbum(targetId);
+            if (targetId.startsWith('audius:')) {
+              const { resolveAudiusShareId } = await import('./services/audiusService');
+              const aud = await resolveAudiusShareId(targetId);
               if (aud) { handleSelectItem(aud); } else { setView('MUSIC'); }
               break;
             }
@@ -4250,8 +4742,17 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     await updateGamePlayCount(game.id);
   };
 
+  // The saved profile with any unsaved Settings → Appearance edits laid over it, so the look is live.
+  const appearancePreview = useProfilePreview();
+  // On someone's profile page their background/theme is shown to visitors, but only while that page is
+  // open: nothing is written to the visitor's own settings, so it can never stick globally.
+  const lookProfile = useMemo(() => {
+    if (view === 'USER_PROFILE' && visitedProfile) return visitedProfile;
+    return appearancePreview && userProfile ? { ...userProfile, ...appearancePreview } : userProfile;
+  }, [view, visitedProfile, userProfile, appearancePreview]);
+
   useEffect(() => {
-    const activeProfile = view === 'USER_PROFILE' ? visitedProfile : userProfile;
+    const activeProfile = lookProfile;
     const bgAllowed = activeProfile?.customBgEnabled !== false;
     const themeAllowed = activeProfile?.customThemeEnabled !== false;
     // Only mark the body as having a custom background when something will actually render.
@@ -4265,10 +4766,56 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     } else {
       document.body.classList.remove('has-custom-background');
     }
-  }, [view, visitedProfile, userProfile, activeTheme]);
+  }, [lookProfile, activeTheme]);
+
+  // Veil strength + interface-panel opacity for the custom background (see theme-system.css).
+  useEffect(() => {
+    const p = lookProfile;
+    const c = resolveBgControls(p);
+    const b = document.body;
+    b.style.setProperty('--pj-veil', String(c.veilPct / 100));
+    b.style.setProperty('--pj-ui-alpha', String(c.uiPct / 100));
+  }, [lookProfile]);
+
+  // Creative studios get frosted-glass panels over an ambient palette wash (theme-system.css).
+  useEffect(() => {
+    const creative = /^(MUSIC|MELOS|MELOS_BEATS|AMBO|AMBO_PRO|TELA.*|PLAJAH_PIXELS|PODCAST_STUDIO|SPATIAL_MIXER|EVENT_PRODUCTION_STUDIO|TERRA_STUDIO|CROSSOVER|SMART_DIRECTOR|AVATAR_STUDIO|FABULA|CHORA.*|ARTIST_MANAGER|CREATOR_HUB|MEDIA_CONVERTER)$/.test(String(view));
+    if (creative) document.body.setAttribute('data-pj-creative', ''); else document.body.removeAttribute('data-pj-creative');
+    return () => document.body.removeAttribute('data-pj-creative');
+  }, [view]);
+
+  // Measure the real brightness of the custom background so the scrim (and the contrast guard)
+  // are sized to the image, not guessed.
+  useEffect(() => {
+    if (document.body.classList.contains('has-theme-bg')) return; // a Theme Studio background owns the tone
+    const activeProfile = lookProfile;
+    const bgAllowed = activeProfile?.customBgEnabled !== false;
+    const themeAllowed = activeProfile?.customThemeEnabled !== false;
+    let url: string | null = null;
+    if (themeAllowed && activeTheme?.assets?.length) {
+      const a = activeTheme.assets[themeAssetIndex % activeTheme.assets.length];
+      if (a.type !== 'VIDEO') url = a.url;
+    } else if (bgAllowed && activeProfile?.frostedBackground && !activeProfile?.videoBackgroundUrl) {
+      url = activeProfile.frostedBackground;
+    }
+    if (!url) {
+      // Video / no image: assume the safest (bright) scrim when a background is present.
+      if (document.body.classList.contains('has-custom-background')) setBackgroundTone(null); else clearBackgroundTone();
+      return;
+    }
+    let live = true;
+    measureImageUrl(url).then(l => { if (live) setBackgroundTone(l); });
+    return () => { live = false; };
+  }, [lookProfile, activeTheme, themeAssetIndex]);
+
+  // Last line of defence for text: re-checks real rendered contrast and fixes what CSS missed.
+  useEffect(() => {
+    if (getPlatformInfo().isTV) return;
+    return startContrastGuard(() => getPerfTier() !== 'low' && theme !== 'BIG_SCREEN' && theme !== 'PHONE');
+  }, [theme]);
 
   useEffect(() => {
-    const activeProfile = view === 'USER_PROFILE' ? visitedProfile : userProfile;
+    const activeProfile = lookProfile;
     const curId = activeProfile?.activeThemePresetId || null;
     if (curId !== activeThemeId) {
       setActiveThemeId(curId);
@@ -4280,7 +4827,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         setActiveTheme(null);
       }
     }
-  }, [view, visitedProfile, userProfile, activeThemeId]);
+  }, [lookProfile, activeThemeId]);
 
   useEffect(() => {
     if (!activeTheme || !activeTheme.assets || activeTheme.assets.length <= 1) return;
@@ -4298,6 +4845,15 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       fetchUserProfile(viewedUserId).then(setVisitedProfile).catch(console.error);
     }
   }, [viewedUserId, view, visitedProfile]);
+
+  // USER_PROFILE renders nothing without a uid. Reload resume, Back, the player and studio "back"
+  // buttons all arrive here with just the view, which means the signed-in person's own profile.
+  useEffect(() => {
+    if (view === 'USER_PROFILE' && !viewedUserId && user) {
+      setViewedUserId(user.uid);
+      window.history.replaceState({ view: 'USER_PROFILE' }, '', `/profile/${user.uid}`);
+    }
+  }, [view, viewedUserId, user]);
 
   // Build the ad slot pool once on mount — profiles + latest album + custom user ads
   useEffect(() => {
@@ -4318,8 +4874,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       const adMap   = new Map(adEntries.filter(([, a]) => !!a)   as [string, import('./types').UserAd][]);
 
       const slots: AdSlot[] = [{ kind: 'plus' }];
-      // A demo product ad in the rotation — shows what advertising your store looks like.
-      if (DEMO_STORE_PRODUCTS[0]) slots.push({ kind: 'product', product: DEMO_STORE_PRODUCTS[0] });
+      // Real featured shop products (orgs, departments, creators). The demo product only fills in when no shop has featured one yet.
+      const featured = await import('./services/commerceBus').then(m => m.fetchFeaturedStoreProducts(6)).catch(() => []);
+      if (featured.length) featured.forEach(product => slots.push({ kind: 'store', product }));
+      else if (DEMO_STORE_PRODUCTS[0]) slots.push({ kind: 'product', product: DEMO_STORE_PRODUCTS[0] });
       for (const profile of shuffled) {
         const customAd = adMap.get(profile.uid);
         if (customAd) {
@@ -4331,6 +4889,11 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           if (album) slots.push({ kind: 'album', album, profile });
         }
       }
+      // Plajah FM's staff: the show on air now near the top, and one virtual artist (a different one
+      // each day) further down the rotation.
+      slots.splice(1, 0, { kind: 'onair', focus: 'show' });
+      const artistIds = ['vyra', 'orsolya', 'remi'];
+      slots.splice(Math.min(slots.length, 5), 0, { kind: 'onair', focus: artistIds[seed % artistIds.length] });
       // Plajah's own promo spots lead the rotation and come round again every few slots.
       const promos = panelPromos();
       if (promos.length) {
@@ -4354,6 +4917,47 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     const t = setTimeout(() => setAdSlotIdx(i => i + 1), duration);
     return () => clearTimeout(t);
   }, [adSlotIdx, adSlots]);
+
+  // Second cell rotates on its own clock.
+  useEffect(() => {
+    if (adSlots.length === 0) return;
+    const current = adSlots[adSlotIdx2 % adSlots.length];
+    const t = setTimeout(() => setAdSlotIdx2(i => i + 1), AD_DURATION[current.kind] + 4000);
+    return () => clearTimeout(t);
+  }, [adSlotIdx2, adSlots]);
+
+  // The feed tells us whose post is on screen (PostCard's impression observer dispatches this).
+  useEffect(() => {
+    const onFocus = (e: Event) => {
+      const uid = (e as CustomEvent).detail?.uid;
+      if (typeof uid === 'string' && uid) setFeedFocusUid(uid);
+    };
+    window.addEventListener('plajah:feed-focus', onFocus);
+    return () => window.removeEventListener('plajah:feed-focus', onFocus);
+  }, []);
+
+  // Context cell: on a profile page it is that person; in the feed it is the author in view. Their live broadcast
+  // first, else an ad for their content (own ad, newest release), else their profile card. No context = a normal ad.
+  const ctxUid = view === 'USER_PROFILE' ? viewedUserId : view === 'FEED' ? feedFocusUid : null;
+  useEffect(() => {
+    if (!ctxUid) { setCtxSlot(null); return; }
+    let alive = true;
+    const t = setTimeout(() => {
+      Promise.all([
+        fetchUserProfile(ctxUid).catch(() => null),
+        loadUserAd(ctxUid).catch(() => null),
+        fetchLatestAlbumForUser(ctxUid).catch(() => null),
+      ]).then(([profile, ad, album]) => {
+        if (!alive) return;
+        if (!profile) { setCtxSlot(null); return; }
+        if (profile.liveStreamConfig?.isActive) setCtxSlot({ kind: 'live', profile });
+        else if (ad) setCtxSlot({ kind: 'custom_ad', ad, profile });
+        else if (album) setCtxSlot({ kind: 'album', album, profile });
+        else setCtxSlot({ kind: 'profile', profile });
+      });
+    }, 350); // settle while the feed scrolls
+    return () => { alive = false; clearTimeout(t); };
+  }, [ctxUid]);
 
   // A shared link keeps the loader up (never the globe launch page) until the shared item has
   // taken over the screen: ends once something other than LANDING shows, or after 8s.
@@ -4421,6 +5025,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         <ResumeUploadPrompt />
         {/* Fair Process: calm account-standing banner + Appeal Center (renders nothing in good standing). */}
         <StandingBanner />
+        <TermsUpdateBar />
         {/* Plajah TV-app opening ident — a random bumper from the platform library, once per launch. */}
         {!tvIntroDone && <PlatformBumperPlayer kind="TV_OPEN_BUMPER" onDone={() => setTvIntroDone(true)} />}
         <Suspense fallback={
@@ -4513,7 +5118,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             homeLabel={isElevateHome() || (userProfile as any)?.elevateHome ? 'Elevate' : 'your home'}
           />
         ) : (
-          <div className={`h-real-screen w-full flex flex-col relative z-0 overflow-hidden bg-transparent no-select ${((view === 'USER_PROFILE' ? visitedProfile : userProfile)?.frostedBackground || (view === 'USER_PROFILE' ? visitedProfile : userProfile)?.videoBackgroundUrl) ? 'is-custom-bg' : ''}`}>
+          <div className={`h-real-screen w-full flex flex-col relative z-0 overflow-hidden bg-transparent no-select ${(lookProfile?.frostedBackground || lookProfile?.videoBackgroundUrl) ? 'is-custom-bg' : ''}`}>
             {/* Universal Background Layer — inline styles bypass CSS/Tailwind layer conflicts */}
             <div
               id="universal-background"
@@ -4524,13 +5129,14 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 className="absolute inset-0 transition-all duration-700"
                 style={{ background: THEME_BG[theme] ?? THEME_BG.PLAJAH }}
               />
+              <ThemeSpecBackground />
               <AnimatePresence mode="wait">
                 {(() => {
                   // A looping video under blur-[40px] plus a full-viewport backdrop-blur is the
                   // single most expensive thing on the page, and TV compositors handle it worst.
                   // The base gradient above stays unconditional, so dropping this is never blank.
                   if (!shouldEnableEffect('customBackground')) return null;
-                  const activeProfile = view === 'USER_PROFILE' ? visitedProfile : userProfile;
+                  const activeProfile = lookProfile;
                   if (!activeProfile) return null;
 
                   const {
@@ -4545,8 +5151,12 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                   const bgAllowed = customBgEnabled !== false;
                   const themeAllowed = customThemeEnabled !== false;
 
+                  const ctl = resolveBgControls(activeProfile);
                   let finalVideoUrl = bgAllowed ? videoBackgroundUrl : null;
                   let finalPhotoUrl = bgAllowed ? frostedBackground : null;
+                  // Still / video toggle: when both are uploaded the person chooses which one plays.
+                  if (ctl.source === 'image' && finalPhotoUrl) finalVideoUrl = null;
+                  else if (ctl.source === 'video' && finalVideoUrl) finalPhotoUrl = null;
 
                   // Evaluate active theme assets
                   if (themeAllowed && activeTheme && activeTheme.assets && activeTheme.assets.length > 0) {
@@ -4591,22 +5201,30 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                                  e.currentTarget.play(); // No other assets, just loop
                              }
                           }}
-                          className={`w-full h-full object-cover transition-all duration-1000 ${videoBackgroundBlur !== false ? 'blur-[40px] scale-105' : ''}`}
+                          className="w-full h-full object-cover transition-all duration-700"
+                          style={{ filter: ctl.blurPx ? `blur(${ctl.blurPx}px)` : undefined, transform: ctl.blurPx ? `scale(${1 + ctl.blurPx / 300})` : undefined }}
                         />
                       ) : finalPhotoUrl ? (
                         <div
-                          className={`w-full h-full bg-cover bg-center transition-all duration-1000 ${videoBackgroundBlur !== false ? 'blur-[40px] scale-105' : ''}`}
-                          style={{ backgroundImage: `url(${finalPhotoUrl})` }}
+                          className="w-full h-full bg-cover bg-center transition-all duration-700"
+                          style={{ backgroundImage: `url(${finalPhotoUrl})`, filter: ctl.blurPx ? `blur(${ctl.blurPx}px)` : undefined, transform: ctl.blurPx ? `scale(${1 + ctl.blurPx / 300})` : undefined }}
                         />
                       ) : null}
                       
-                      {videoBackgroundFrosted !== false && shouldEnableEffect('blur') && (
-                        <div className="absolute inset-0 backdrop-blur-[100px] bg-black/30" />
+                      {/* The THEME's own gradient laid over the media with its own opacity + blend mode —
+                          0 shows the picture/video untouched, more lets the theme's colour wash through. */}
+                      {ctl.themeOpacity > 0 && (
+                        <div className="absolute inset-0" style={{ background: THEME_BG[theme] ?? THEME_BG.PLAJAH, opacity: ctl.themeOpacity / 100, mixBlendMode: ctl.blend as React.CSSProperties['mixBlendMode'] }} />
+                      )}
+                      {ctl.frostPct > 0 && shouldEnableEffect('blur') && (
+                        <div className="absolute inset-0" style={{ backdropFilter: `blur(${Math.round(ctl.frostPct * 0.6)}px)`, WebkitBackdropFilter: `blur(${Math.round(ctl.frostPct * 0.6)}px)`, background: `rgba(0,0,0,${(ctl.frostPct / 300).toFixed(3)})` }} />
                       )}
                     </motion.div>
                   );
                 })()}
               </AnimatePresence>
+              {/* Theme-matched scrim: keeps text readable over any custom photo/video. */}
+              <div className="pj-bg-scrim" />
             </div>
 
             {shouldEnableEffect('visualizer') && <BackgroundFrequencyGraph />}
@@ -4631,7 +5249,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 userProfile={userProfile}
                 activePersonaKey={activePersonaKey}
                 onOpenPersonaModal={() => setIsPersonaModalOpen(true)}
-                onOpenSearch={() => setView('SEARCH')}
+                onOpenSearch={() => {
+                  // The command pillar claims this with preventDefault; the search page covers shells without one.
+                  if (window.dispatchEvent(new CustomEvent('plajah:open-command', { cancelable: true }))) setView('SEARCH');
+                }}
                 isFullscreen={isFullscreen}
                 onToggleFullscreen={handleToggleFullscreen}
                 isWindowsNative={isWindowsApp()}
@@ -4655,11 +5276,29 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           )) && (
             <aside className={`hidden lg:block z-50 shrink-0 overflow-hidden border-white/[0.06] relative ${
               navLayout.isBar
-                ? 'lg:order-last border-l lg:w-56 sticky lg:top-14 h-[calc(100vh-3.5rem)]'
+                ? `lg:order-last border-l lg:w-56 sticky ${shellNext.enabled ? 'lg:top-[calc(100px+var(--pj-toolbar-h,0px))] h-[calc(100vh-100px-var(--pj-toolbar-h,0px))]' : 'lg:top-14 h-[calc(100vh-3.5rem)]'}`
                 : navLayout.isSplit
                   ? 'lg:order-last border-l lg:w-80 sticky top-0 h-screen'
                   : 'lg:w-80 border-r sticky top-0 h-screen'
             }`}>
+              {railOrg && (
+                /* Elevate pages: the org's own billboard. Regular ads only join (below it) once the account is a month old. */
+                <div className={`absolute inset-x-0 top-0 z-10 ${railAdsOk ? 'h-[58%] border-b border-white/[0.06]' : 'bottom-0'}`} style={{ background: '#0E0C13' }}>
+                  <Suspense fallback={null}><OrgNewsRail
+                    org={railOrg}
+                    adsBelow={railAdsOk}
+                    canManage={!!user && (railOrg.creatorId === user.uid || railOrg.accountUid === user.uid)}
+                    onOpen={(item) => {
+                      if (item.kind === 'video') { handleSelectItem(item.raw as any); return; }
+                      if (item.kind === 'release') { handleSelectItem(item.raw.raw as any); return; }
+                      requestOrgPage({ orgId: railOrg.id, tab: item.kind === 'product' ? 'SHOP' : 'HOME' });
+                      openOrgFromPillar(railOrg.id);
+                    }}
+                  /></Suspense>
+                </div>
+              )}
+              {(!railOrg || railAdsOk) && (
+              <div className={railOrg ? 'absolute inset-x-0 bottom-0 top-[58%]' : 'contents'}>
               {isEducationAccount(effectiveProfile) ? (
                 /* Education accounts never see ads here — a rotating learning rail instead:
                    the Chora/Taleo "history of the day", real Met/Art-Institute open-access art,
@@ -4668,10 +5307,33 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                   <EducationRail uid={userProfile?.uid} onNavigate={(v) => setView(v as AppView)} />
                 </Suspense>
               ) : (
+              <>
+              {((n: number) => {
+                // Elevate pages keep one ad under the org news. Everywhere else the column is two cells, always two
+                // different ads: the top one follows the person in view when there is one.
+                const topIdx = adSlotIdx % n;
+                let bottom = adSlotIdx2;
+                for (let k = 0; k < n && adSlots.length > 1; k++) {
+                  const cand = adSlots[bottom % n] as any;
+                  const sameAsTop = bottom % n === topIdx;
+                  const sameAsCtx = !!(ctxSlot && cand?.profile?.uid && cand.profile.uid === (ctxSlot as any).profile?.uid);
+                  if (!sameAsTop && !sameAsCtx) break;
+                  bottom++;
+                }
+                return railOrg
+                  ? [{ idx: adSlotIdx, forced: undefined as AdSlot | undefined }]
+                  : [{ idx: adSlotIdx, forced: (ctxSlot || undefined) as AdSlot | undefined }, { idx: bottom, forced: undefined as AdSlot | undefined }];
+              })(adSlots.length || 1).map((cell, cellN, cells) => (
+              <div
+                key={cellN}
+                className={`absolute inset-x-0 overflow-hidden ${
+                  cells.length === 1 ? 'inset-y-0' : cellN === 0 ? 'top-0 h-1/2 border-b border-white/[0.06]' : 'bottom-0 h-1/2'
+                }`}
+              >
               <AnimatePresence mode="sync">
-              {(() => {
+              {((adSlotIdx: number, forced?: AdSlot) => {
                 const slots = adSlots.length > 0 ? adSlots : [{ kind: 'plus' as const }];
-                const currentSlot = slots[adSlotIdx % slots.length];
+                const currentSlot = forced || slots[adSlotIdx % slots.length];
                 const dotTotal = Math.min(slots.length, 7);
                 const dotActive = adSlotIdx % dotTotal;
                 const poolSize = dotTotal; // keep for dot rendering compat
@@ -4690,6 +5352,39 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                       dotIdx={dotActive}
                       onTune={ch => { setLiveChannelFocus({ plajahId: ch.plajahId, ownerId: ch.ownerId }); setView('LIVE_HUB' as AppView); }}
                     />
+                  );
+                } else if (currentSlot.kind === 'onair') {
+                  slotContent = (
+                    <OnAirBillboard
+                      key={`onair-${currentSlot.focus}-${adSlotIdx}`}
+                      focus={currentSlot.focus}
+                      onListen={() => { setSelectedRadioArtistId(undefined); setRadioOpenFm(true); setView('RADIO' as AppView); }}
+                      dotCount={dotTotal}
+                      dotIdx={dotActive}
+                    />
+                  );
+                } else if (currentSlot.kind === 'live') {
+                  const lp = currentSlot.profile;
+                  slotContent = (
+                    <button
+                      key={`live-${lp.uid}`}
+                      onClick={() => { setLiveChannelFocus({ plajahId: (lp as any).plajahId, ownerId: lp.uid }); setView('LIVE_HUB' as AppView); }}
+                      className="group relative block w-full h-full text-left overflow-hidden cursor-pointer"
+                      style={{ background: 'radial-gradient(120% 80% at 50% 20%, #3a0a2a 0%, #0b0610 70%)' }}
+                    >
+                      {(lp.customPhotoURL || lp.photoURL) && (
+                        <img src={(lp.customPhotoURL || lp.photoURL) as string} alt="" className="absolute inset-0 w-full h-full object-cover opacity-60 group-hover:scale-105 transition-transform duration-[1200ms]" />
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
+                      <div className="absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-red-600 text-white text-[9px] font-black uppercase tracking-[0.25em]">
+                        <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" /> On air
+                      </div>
+                      <div className="absolute bottom-0 left-0 right-0 p-4">
+                        <p className="text-[8px] font-black uppercase tracking-[0.3em] text-small-orange mb-1">Live broadcast</p>
+                        <p className="text-white font-black text-lg leading-tight line-clamp-2 mb-2.5">{lp.displayName}</p>
+                        <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-small-orange text-black text-[10px] font-black uppercase tracking-widest group-hover:scale-105 transition-transform">Watch live</span>
+                      </div>
+                    </button>
                   );
                 } else if (currentSlot.kind === 'custom_ad') {
                   slotContent = (
@@ -4747,6 +5442,51 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                       </div>
                     </button>
                   );
+                } else if (currentSlot.kind === 'store') {
+                  const pr = currentSlot.product;
+                  const pts = Math.floor(pr.price);
+                  slotContent = (
+                    <button
+                      key={`store-ad-${pr.id}`}
+                      onClick={() => { setViewedUserId(pr.sellerId); setView('STORE'); }}
+                      className="group relative block w-full h-full text-left overflow-hidden cursor-pointer"
+                      style={{ background: 'radial-gradient(120% 80% at 50% 30%, #2a2420 0%, #0b0b0d 70%)' }}
+                    >
+                      <img src={pr.images[0]} className="absolute inset-x-0 top-0 w-full h-[72%] object-contain p-6 group-hover:scale-105 transition-transform duration-[1200ms]" alt="" />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black via-black/30 to-transparent" />
+                      <div className="absolute top-3 left-3">
+                        <span className="px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-[8px] font-black uppercase tracking-widest text-small-orange border border-small-orange/30">Sponsored · {pr.sellerName}</span>
+                      </div>
+                      <div className="absolute bottom-0 left-0 right-0 p-4">
+                        <p className="text-[8px] font-black uppercase tracking-[0.3em] text-small-orange mb-1">In the store</p>
+                        <p className="text-white font-black text-lg leading-tight line-clamp-2 mb-1.5">{pr.title}</p>
+                        <div className="flex items-center gap-2 mb-2.5">
+                          <span className="text-white font-black text-base tabular-nums">${pr.price.toFixed(2)}</span>
+                          {pr.compareAtPrice && pr.compareAtPrice > pr.price && <span className="text-white/40 line-through text-xs tabular-nums">${pr.compareAtPrice.toFixed(2)}</span>}
+                          {pts > 0 && <span className="text-[9px] font-bold text-amber-300">+{pts} pts</span>}
+                        </div>
+                        <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-small-orange text-black text-[10px] font-black uppercase tracking-widest group-hover:scale-105 transition-transform">Shop now →</span>
+                      </div>
+                    </button>
+                  );
+                } else if (currentSlot.kind === 'network') {
+                  /* ── Third-party share: Google Ad Manager, or a Plajah promo when it has no ad ── */
+                  const promos = panelPromos();
+                  const fallbackPromo = promos.length ? promos[currentSlot.n % promos.length] : null;
+                  slotContent = railUnit ? (
+                    <NetworkAdSlot
+                      key={`network-${currentSlot.n}-${adSlotIdx}`}
+                      unitPath={railUnit}
+                      fallback={fallbackPromo ? (
+                        <PromoBillboard
+                          promo={fallbackPromo}
+                          dotCount={dotTotal}
+                          dotIdx={dotActive}
+                          onTune={ch => { setLiveChannelFocus({ plajahId: ch.plajahId, ownerId: ch.ownerId }); setView('LIVE_HUB' as AppView); }}
+                        />
+                      ) : null}
+                    />
+                  ) : null;
                 } else if (currentSlot.kind !== 'profile') {
                   /* ── Plajah+ subscription tiers billboard ── */
                   slotContent = (
@@ -4807,8 +5547,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                             </div>
                             <div className="text-right pt-0.5">
                               <p className="text-[6.5px] uppercase tracking-widest text-white/25 mb-0.5">creator gets</p>
-                              <p className="text-[13px] font-black text-green-400 leading-none">$3.00</p>
-                              <p className="text-[6px] text-white/20 mt-0.5">platform: $1.99</p>
+                              <p className="text-[13px] font-black text-green-400 leading-none">$2.99</p>
+                              <p className="text-[6px] text-white/20 mt-0.5">platform: $2.00</p>
                             </div>
                           </div>
                           <p className="text-[7.5px] text-white/40 leading-relaxed">50 GB storage · 100 pts/mo · 10% off everything</p>
@@ -4823,8 +5563,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                             </div>
                             <div className="text-right pt-0.5">
                               <p className="text-[6.5px] uppercase tracking-widest text-white/25 mb-0.5">creator gets</p>
-                              <p className="text-[13px] font-black text-green-400 leading-none">$7.00</p>
-                              <p className="text-[6px] text-white/20 mt-0.5">platform: $2.99</p>
+                              <p className="text-[13px] font-black text-green-400 leading-none">$5.99</p>
+                              <p className="text-[6px] text-white/20 mt-0.5">platform: $4.00</p>
                             </div>
                           </div>
                           <p className="text-[7.5px] text-white/40 leading-relaxed">75 GB · 300 pts/mo · 15% off · TV & Pay-Per-View</p>
@@ -4839,8 +5579,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                             </div>
                             <div className="text-right pt-0.5">
                               <p className="text-[6.5px] uppercase tracking-widest text-white/25 mb-0.5">creator gets</p>
-                              <p className="text-[13px] font-black text-green-400 leading-none">$11.00</p>
-                              <p className="text-[6px] text-white/20 mt-0.5">platform: $3.99</p>
+                              <p className="text-[13px] font-black text-green-400 leading-none">$9.99</p>
+                              <p className="text-[6px] text-white/20 mt-0.5">platform: $5.00</p>
                             </div>
                           </div>
                           <p className="text-[7.5px] text-white/40 leading-relaxed">100 GB · 1,000 pts/mo · 20% off · Max promo boost</p>
@@ -4954,18 +5694,25 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
 
                 return (
                   <motion.div
-                    key={adSlotIdx}
+                    key={forced ? `ctx-${(forced as any).profile?.uid || 'x'}-${forced.kind}` : adSlotIdx}
                     className="absolute inset-0"
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
                     transition={{ duration: fadeS, ease: 'linear' }}
+                    onClickCapture={() => { const ident = adSlotIdentity(currentSlot as AdSlot); reportAdEvent(ident.id, 'click', ident.kind); }}
                   >
                     {slotContent}
+                    <AdBeacon slot={currentSlot as AdSlot} />
                   </motion.div>
                 );
-              })()}
+              })(cell.idx, cell.forced)}
               </AnimatePresence>
+              </div>
+              ))}
+              </>
+              )}
+              </div>
               )}
             </aside>
           )}
@@ -4978,7 +5725,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             shellNext.enabled ? (
               <CommandSplitBar
                 view={view}
-                onNavigate={(id) => setView(id as AppView)}
+                onNavigate={handleShellNavigate}
                 hasUser={!!user}
                 displayName={user?.displayName || userProfile?.displayName || undefined}
                 avatarUrl={user?.photoURL || userProfile?.photoURL || undefined}
@@ -4998,7 +5745,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             <ChoraNavBar
               pages={barPages}
               activeView={view}
-              onNavigate={(id) => setView(id as AppView)}
+              onNavigate={handleShellNavigate}
               onMore={() => setView('DASHBOARD')}
               onCreate={() => setShowCreator(true)}
               switcher={<NavLayoutSwitcher pref={navLayout.pref} onSetPref={navLayout.setPref} compact />}
@@ -5043,7 +5790,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             shellNext.enabled ? (
               <CommandSplitNav
                 view={view}
-                onNavigate={(v) => setView(v as any)}
+                onNavigate={handleShellNavigate}
                 hasUser={!!user}
                 displayName={user?.displayName || userProfile?.displayName || undefined}
                 subtitle={user?.email || undefined}
@@ -5058,7 +5805,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                     onExpandFromNano={() => { setIsNanoView(false); setIsNanoDocked(false); setIsMinimized(false); }}
                   />
                 ) : undefined}
-                onCreate={() => setShowCreator(true)}
+                onOpenAria={() => setIsMuseOpen(o => !o)}
                 onGoLive={() => { if (!user) { loginWithGoogle(); return; } (window as any).__reelloGoLivePending = true; setView('VIDEOS'); window.dispatchEvent(new CustomEvent('plajah:reelloGoLive')); }}
                 notificationCount={commsUnread}
                 onOpenNotifications={toggleComms}
@@ -5071,6 +5818,23 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 onSelectGame={handleSelectGame}
                 onSelectLiveFeed={setActiveLiveFeed}
                 slim={navLayout.isSlim || navLayout.isSplit}
+                allowedIds={scopeAllowed}
+                orgKey={pillarOrg?.org.id}
+                orgName={pillarOrg?.org.name}
+                orgPinnedIds={ORG_PINNED_NAV as string[]}
+                topSlot={pillarOrg ? (
+                  <ElevateScopePillar
+                    org={pillarOrg.org}
+                    membership={pillarOrg.membership}
+                    uid={user?.uid}
+                    onOpenOrg={openOrgFromPillar}
+                    onOrgPage={view === 'ORG_HUB' && activeOrgSidebar?.orgId === pillarOrg.org.id}
+                    discoverLabel={false}
+                  />
+                ) : undefined}
+                footerSlot={navScope !== 'full' ? (
+                  <ScopeFooter scope={navScope} orgName={pillarOrg?.org.name} starter={starterDay(userProfile as any)} onShowAll={showAllOfPlajah} />
+                ) : undefined}
               />
             ) : (
             <aside className={`${isSidebarCollapsed ? 'w-24' : (theme === 'BIG_SCREEN' ? 'w-24 hover:w-80' : (navLayout.isSlim || navLayout.isSplit) ? 'w-52' : 'w-80')} border-r border-white/[0.07] hidden lg:flex flex-col ${(navLayout.isSlim || navLayout.isSplit) && !isSidebarCollapsed ? 'p-3 lg:p-4' : 'p-4 lg:p-6'} sticky top-0 h-screen glass-high transition-colors duration-300 group/sidebar z-50 overflow-x-hidden shrink-0`}>
@@ -5139,7 +5903,28 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 <span className={isSidebarCollapsed ? 'hidden' : 'inline'}>Try New Nav</span>
               </button>
 
-              {sidebarMode === 'og' && <nav className="flex-1 flex flex-col gap-2 overflow-y-auto pr-1 custom-scrollbar overflow-x-hidden w-full">
+              {orgLayoutOnPage && activeOrgSidebar?.layout && (
+                <OrgSidebarLayoutBanner
+                  orgName={activeOrgSidebar.orgName}
+                  layout={activeOrgSidebar.layout}
+                  choice={orgSidebarChoice}
+                  onChoice={setOrgSidebarChoice}
+                  collapsed={isSidebarCollapsed}
+                />
+              )}
+
+              {pillarOrg && (
+                <ElevateScopePillar
+                  org={pillarOrg.org}
+                  membership={pillarOrg.membership}
+                  uid={user?.uid}
+                  collapsed={isSidebarCollapsed}
+                  onOpenOrg={openOrgFromPillar}
+                  onOrgPage={view === 'ORG_HUB' && activeOrgSidebar?.orgId === pillarOrg.org.id}
+                />
+              )}
+
+              {sidebarMode === 'og' &&<nav className="flex-1 flex flex-col gap-2 overflow-y-auto pr-1 custom-scrollbar overflow-x-hidden w-full">
                 {(() => {
                   const baseConfig = [
                     { id: 'USER_PROFILE', order: 0, isVisible: true },
@@ -5157,7 +5942,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                     { id: 'PLAJAH_HOME', order: 6.6, isVisible: true },
                     { id: 'RADIO', order: 7, isVisible: true },
                     { id: 'APPS', order: 8.5, isVisible: true },
-                    { id: 'CROSSOVER', order: 8.6, isVisible: crossoverSystemEnabled },
+                    { id: 'CROSSOVER', order: 8.6, isVisible: crossoverInNav },
                     { id: 'GAMES', order: 4.5, isVisible: true },
                     { id: 'CLUBS', order: 0.5, isVisible: true },
                     { id: 'CHARITY', order: 11, isVisible: true },
@@ -5172,6 +5957,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                     { id: 'FEED', order: 0.1, isVisible: true },
                     { id: 'LIVE_HUB', order: 19, isVisible: true },
                     { id: 'FABULA', order: 19.05, isVisible: true },
+                    { id: 'PLAJAH_BUILD', order: 19.07, isVisible: true },
                     { id: 'TV_STUDIO', order: 19.1, isVisible: true },
                     { id: 'AMBO', order: 19.12, isVisible: false },
                     { id: 'AMBO_PRO', order: 19.13, isVisible: true },
@@ -5199,8 +5985,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                     });
                   }
 
+                  // An org layout decides on/off for the sections it covers (order stays the person's own).
                   return displayConfig
-                    .filter(item => item.isVisible)
+                    .filter(item => scopeOk(item.id))
+                    .filter(item => orgHiddenNav && SIDEBAR_SECTION_IDS.has(item.id) ? !orgHiddenNav.has(item.id) : item.isVisible)
                     .sort((a, b) => a.order - b.order)
                     .map(config => {
                       const items = {
@@ -5236,7 +6024,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                         POSTMAN: { label: 'The Postman', icon: Mail },
                         FEED: { label: 'Plajah Social', icon: Rss },
                         LIVE_HUB: { label: 'Live Hub', icon: Sparkles },
-                        FABULA: { label: 'Fabula', icon: Film },
+                        FABULA: { label: 'Fabula', icon: Film }, PLAJAH_BUILD: { label: 'Plajah Build', icon: Factory }, PLAJAH_DRIVE: { label: 'Files & Drive', icon: HardDrive },
                         TV_STUDIO: { label: 'TV Studio', icon: Clapperboard }, AMBO: { label: 'Plajah Stage', icon: MonitorPlay },
                         AMBO_PRO: { label: 'Stage', icon: MonitorPlay },
                         MEDIA_ROUTER: { label: 'Router & Switcher', icon: Cctv },
@@ -5388,7 +6176,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                       PAY_IT_FORWARD: { label: 'Pay It Forward', icon: Heart }, CHAT: { label: 'Chat', icon: MessageSquare },
                       DISCUSSION: { label: 'Discussion', icon: MessageCircle }, POSTMAN: { label: 'The Postman', icon: Mail },
                       FEED: { label: 'Plajah Social', icon: Rss }, LIVE_HUB: { label: 'Live Hub', icon: Sparkles },
-                      FABULA: { label: 'Fabula', icon: Film }, TV_STUDIO: { label: 'TV Studio', icon: Clapperboard }, AMBO: { label: 'Plajah Stage', icon: MonitorPlay }, AMBO_PRO: { label: 'Stage', icon: MonitorPlay }, MEDIA_ROUTER: { label: 'Router & Switcher', icon: Cctv }, SEARCH: { label: 'Find People', icon: Search },
+                      FABULA: { label: 'Fabula', icon: Film }, PLAJAH_BUILD: { label: 'Plajah Build', icon: Factory }, PLAJAH_DRIVE: { label: 'Files & Drive', icon: HardDrive }, TV_STUDIO: { label: 'TV Studio', icon: Clapperboard }, AMBO: { label: 'Plajah Stage', icon: MonitorPlay }, AMBO_PRO: { label: 'Stage', icon: MonitorPlay }, MEDIA_ROUTER: { label: 'Router & Switcher', icon: Cctv }, SEARCH: { label: 'Find People', icon: Search },
                       HELP_CENTER: { label: 'Help Center', icon: HelpCircle }, BROWSER: { label: 'Partner Sites', icon: Monitor },
                       BUSINESS_DASHBOARD: { label: 'Plajah Business', icon: Briefcase }, TERRA: { label: 'Terra', icon: MapPin }, AD_PACKAGES: { label: 'Promote', icon: TrendingUp },
                       ARTIST_MANAGER: { label: 'Chora Artist Manager', icon: Music2 },
@@ -5417,14 +6205,18 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                     };
                     const groups = [
                       { id: 'discover', label: 'Discover', ids: ['USER_PROFILE', 'DASHBOARD', 'FEED', 'WORLDS', 'SEARCH'] },
-                      { id: 'entertain', label: 'Entertainment', ids: ['MUSIC', 'VIDEOS', 'MOVIES_TV', 'RADIO', 'GAMES', 'APPS', ...(crossoverSystemEnabled ? ['CROSSOVER'] : []), 'GLOBAL_PHOTOS'] },
+                      { id: 'entertain', label: 'Entertainment', ids: ['MUSIC', 'VIDEOS', 'MOVIES_TV', 'RADIO', 'GAMES', 'APPS', ...(crossoverInNav ? ['CROSSOVER'] : []), 'GLOBAL_PHOTOS'] },
                       { id: 'sports', label: 'Sports & News', ids: ['PLAJAH_SPORTS', 'HEALTH_FITNESS', 'ARTICLES'] },
                       { id: 'education', label: 'Education', ids: ['BOOKS', 'CLASSROOMS', 'PLAJAH_LABS'] },
                       { id: 'community', label: 'Community', ids: ['CLUBS', 'CHAT', 'DISCUSSION', 'PLAJAH_ELEVATE', 'SACRED_LIBRARY', 'CHARITY', 'PAY_IT_FORWARD', 'SANCTUARY_HUB', 'STORE_HUB'] },
-                      { id: 'creator', label: 'Creator Tools', ids: ['CREATOR', ...(user ? ['ARTIST_MANAGER', 'PLAJAH_STUDIO', 'BUSINESS_DASHBOARD', 'TERRA', 'AD_PACKAGES'] : []), 'LIVE_HUB', 'FABULA', 'TV_STUDIO', 'AMBO_PRO', 'MEDIA_ROUTER', 'POSTMAN'] },
+                      { id: 'creator', label: 'Creator Tools', ids: ['CREATOR', ...(user ? ['ARTIST_MANAGER', 'PLAJAH_STUDIO', 'BUSINESS_DASHBOARD', 'TERRA', 'AD_PACKAGES'] : []), 'LIVE_HUB', 'FABULA', 'PLAJAH_BUILD', 'TV_STUDIO', 'AMBO_PRO', 'MEDIA_ROUTER', 'POSTMAN'] },
                       { id: 'platform', label: 'Platform', ids: ['PLAJAH_HOME', 'HELP_CENTER', 'BROWSER'] },
                     ];
-                    return groups.map(group => {
+                    return groups
+                      .map(group => orgHiddenNav ? { ...group, ids: group.ids.filter(id => !orgHiddenNav.has(id)) } : group)
+                      .map(group => scopeAllowed ? { ...group, ids: group.ids.filter(scopeOk) } : group)
+                      .filter(group => group.ids.length > 0)
+                      .map(group => {
                       const expanded = expandedGroups.includes(group.id);
                       const hasActive = group.ids.some(id => isActive(id));
                       return (
@@ -5484,14 +6276,14 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                       PAY_IT_FORWARD: { label: 'Pay It Forward', icon: Heart }, CHAT: { label: 'Chat', icon: MessageSquare },
                       DISCUSSION: { label: 'Discussion', icon: MessageCircle }, POSTMAN: { label: 'The Postman', icon: Mail },
                       FEED: { label: 'Plajah Social', icon: Rss }, LIVE_HUB: { label: 'Live Hub', icon: Sparkles },
-                      FABULA: { label: 'Fabula', icon: Film }, TV_STUDIO: { label: 'TV Studio', icon: Clapperboard }, AMBO: { label: 'Plajah Stage', icon: MonitorPlay }, AMBO_PRO: { label: 'Stage', icon: MonitorPlay }, MEDIA_ROUTER: { label: 'Router & Switcher', icon: Cctv }, SEARCH: { label: 'Find People', icon: Search },
+                      FABULA: { label: 'Fabula', icon: Film }, PLAJAH_BUILD: { label: 'Plajah Build', icon: Factory }, PLAJAH_DRIVE: { label: 'Files & Drive', icon: HardDrive }, TV_STUDIO: { label: 'TV Studio', icon: Clapperboard }, AMBO: { label: 'Plajah Stage', icon: MonitorPlay }, AMBO_PRO: { label: 'Stage', icon: MonitorPlay }, MEDIA_ROUTER: { label: 'Router & Switcher', icon: Cctv }, SEARCH: { label: 'Find People', icon: Search },
                       HELP_CENTER: { label: 'Help Center', icon: HelpCircle }, BROWSER: { label: 'Partner Sites', icon: Monitor },
                       BUSINESS_DASHBOARD: { label: 'Plajah Business', icon: Briefcase }, TERRA: { label: 'Terra', icon: MapPin }, AD_PACKAGES: { label: 'Promote', icon: TrendingUp },
                       ARTIST_MANAGER: { label: 'Chora Artist Manager', icon: Music2 },
                       PLAJAH_STUDIO: { label: 'Marketing', icon: Megaphone },
                       CREATOR: { label: 'Creator Hub', icon: Clapperboard },
                     };
-                    const allNavIds = ['USER_PROFILE', 'DASHBOARD', 'FEED', 'WORLDS', 'SEARCH', 'MUSIC', 'VIDEOS', 'MOVIES_TV', 'RADIO', 'GAMES', 'APPS', 'GLOBAL_PHOTOS', 'PLAJAH_SPORTS', 'HEALTH_FITNESS', 'ARTICLES', 'BOOKS', 'CLASSROOMS', 'PLAJAH_LABS', 'PLAJAH_HOME', 'CLUBS', 'CHAT', 'DISCUSSION', 'PLAJAH_ELEVATE', 'CHARITY', 'PAY_IT_FORWARD', 'SANCTUARY_HUB', 'STORE_HUB', 'LIVE_HUB', 'FABULA', 'TV_STUDIO', 'MEDIA_ROUTER', 'POSTMAN', 'HELP_CENTER', 'BROWSER', 'CREATOR', ...(user ? ['ARTIST_MANAGER', 'PLAJAH_STUDIO', 'BUSINESS_DASHBOARD', 'TERRA', 'AD_PACKAGES'] : [])];
+                    const allNavIds = ['USER_PROFILE', 'DASHBOARD', 'FEED', 'WORLDS', 'SEARCH', 'MUSIC', 'VIDEOS', 'MOVIES_TV', 'RADIO', 'GAMES', 'APPS', 'GLOBAL_PHOTOS', 'PLAJAH_SPORTS', 'HEALTH_FITNESS', 'ARTICLES', 'BOOKS', 'CLASSROOMS', 'PLAJAH_LABS', 'PLAJAH_HOME', 'CLUBS', 'CHAT', 'DISCUSSION', 'PLAJAH_ELEVATE', 'CHARITY', 'PAY_IT_FORWARD', 'SANCTUARY_HUB', 'STORE_HUB', 'LIVE_HUB', 'FABULA', 'PLAJAH_BUILD', 'TV_STUDIO', 'MEDIA_ROUTER', 'POSTMAN', 'HELP_CENTER', 'BROWSER', 'CREATOR', ...(user ? ['ARTIST_MANAGER', 'PLAJAH_STUDIO', 'BUSINESS_DASHBOARD', 'TERRA', 'AD_PACKAGES'] : [])];
                     const handleNavClick = (id: string) => {
                       if (id === 'PAY_IT_FORWARD') { setIsPIFModalOpen(true); return; }
                       if (id === 'USER_PROFILE') { if (user) { handleVisitUser(user.uid); } else { loginWithGoogle(); } return; }
@@ -5508,7 +6300,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                         return next;
                       });
                     };
-                    const effectivePinned = pinnedNavItems.filter(id => allNavIds.includes(id));
+                    // A scoped rail pins exactly the scope's spaces; otherwise the person's own pins.
+                    const effectivePinned = scopeAllowed
+                      ? allNavIds.filter(id => scopeAllowed.has(id) && !orgHiddenNav?.has(id))
+                      : pinnedNavItems.filter(id => allNavIds.includes(id) && !orgHiddenNav?.has(id));
                     if (showMoreDrawer && !isSidebarCollapsed) {
                       return (
                         <div className="flex flex-col h-full">
@@ -5517,7 +6312,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                             <button onClick={() => setShowMoreDrawer(false)} className="text-white/30 hover:text-white transition-colors p-1"><XIcon size={13} /></button>
                           </div>
                           <div className="flex flex-col gap-0.5 overflow-y-auto custom-scrollbar flex-1">
-                            {allNavIds.map(id => {
+                            {allNavIds.filter(scopeOk).map(id => {
                               const item = navItems[id];
                               if (!item) return null;
                               const pinned = pinnedNavItems.includes(id);
@@ -5919,6 +6714,16 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 </div>
               )}
 
+              {navScope !== 'full' && (
+                <ScopeFooter
+                  scope={navScope}
+                  orgName={pillarOrg?.org.name}
+                  starter={starterDay(userProfile as any)}
+                  collapsed={isSidebarCollapsed}
+                  onShowAll={showAllOfPlajah}
+                />
+              )}
+
               <div className="pt-4 border-t border-theme space-y-4 px-4">
                 <div data-guide="Profile Card" className={`p-4 bg-white/[0.04] border border-theme rounded-[2rem] shadow-inner ${isSidebarCollapsed ? 'p-2 rounded-2xl flex flex-col items-center gap-4' : ''}`}>
                   <div className={`flex items-center gap-3 ${isSidebarCollapsed ? 'justify-center' : (theme === 'BIG_SCREEN' ? 'justify-center group-hover/sidebar:justify-start' : '')}`}>
@@ -5946,8 +6751,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                      </div>
                   </div>
 
-                  {/* ── Creator Tools Persistent Shortcut ── */}
-                  {user && (
+                  {/* ── Creator Tools Persistent Shortcut (not in the scoped Elevate / starter rails) ── */}
+                  {user && navScope === 'full' && (
                     <button
                       onClick={() => setView('PLAJAH_STUDIO')}
                       className={`mt-3 flex items-center gap-3 text-[9px] font-black uppercase tracking-widest rounded-xl px-3 py-2.5 transition-all w-full ${
@@ -5982,6 +6787,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               {/* Fixed bottom tab bar — 5 primary destinations + narrow More trigger */}
               <nav
                 ref={setMobileNavEl}
+                data-mobile-tabbar
                 onTouchStart={onNavTouchStart}
                 onTouchEnd={onNavTouchEnd}
                 className={`fixed bottom-0 left-0 right-0 z-[150] glass-nav gpu transition-all duration-300 ${DEFAULT_PERSONAS[activePersonaKey]?.haloClass || ''}`}
@@ -5998,7 +6804,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                     </linearGradient>
                   </defs>
                 </svg>
-                <div className="flex items-center px-1 pt-1 pb-android-nav gap-0">
+                {/* Capped + centred so the tabs don't spread edge to edge on a foldable's
+                    unfolded inner screen or a small tablet (the phone shell runs there too). */}
+                <div className="flex items-center px-1 pt-1 pb-android-nav gap-0 max-w-[720px] mx-auto">
                   {getBottomTabsForPersona(activePersonaKey, effectiveProfile).map((tab, idx, arr) => {
                     const Icon = tab.icon;
                     const isActive = view === tab.id || (tab.id === 'ELEVATE_HUB' && view === 'ORG_HUB');
@@ -6127,11 +6935,12 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               <AnimatePresence>
                 {isBottomSectionExpanded && (
                   <motion.div
+                    data-more-sheet
                     initial={{ y: '100%', opacity: 0 }}
                     animate={{ y: 0, opacity: 1 }}
                     exit={{ y: '100%', opacity: 0 }}
                     transition={{ type: 'spring', damping: 28, stiffness: 320 }}
-                    className={`fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] left-0 right-0 z-[145] glass-sheet rounded-t-m3-2xl max-h-[65vh] gpu${drawerSearchFocused ? '' : ' overflow-y-auto'}`}
+                    className={`fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] left-0 right-0 sm:mx-auto sm:max-w-3xl z-[145] glass-sheet rounded-t-m3-2xl max-h-[65vh] gpu${drawerSearchFocused ? '' : ' overflow-y-auto'}`}
                   >
                     <div className="sticky top-0 glass-nav rounded-t-m3-2xl border-b border-white/5">
                       <div className="flex items-center justify-between px-5 pt-3 pb-2">
@@ -6156,51 +6965,65 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                         />
                       </div>
                     </div>
-                    <div className="grid grid-cols-4 gap-2 p-4">
-                      {[
+                    {(() => {
+                      // The whole platform, grouped exactly like the desktop navigation (NAV_SECTIONS),
+                      // plus the personal shortcuts that used to be missing here: Elevate, Settings,
+                      // Notifications. De-duplicated so a destination appears once.
+                      type Tile = { id: string; icon: any; label: string; action?: () => void };
+                      const quick: Tile[] = [
                         { id: 'USER_PROFILE', icon: User, label: 'Profile' },
-                        { id: 'DASHBOARD', icon: Home, label: 'Home' },
-                        { id: 'MUSIC', icon: Music2, label: 'Music' },
-                        { id: 'VIDEOS', icon: VideoIcon, label: 'Videos' },
-                        { id: 'MOVIES_TV', icon: Film, label: 'Movies' },
-                        { id: 'BOOKS', icon: BookOpen, label: 'Lorea' },
-                        { id: 'PLAJAH_LABS', icon: FlaskConical, label: 'Labs' },
-                        { id: 'PLAJAH_HOME', icon: Home, label: 'Home' },
-                        { id: 'ARTICLES', icon: Newspaper, label: 'Newsstand' },
-                        { id: 'RADIO', icon: Radio, label: 'Radio' },
-                        { id: 'LIVE_HUB', icon: Sparkles, label: 'Live' },
-                        { id: 'GAMES', icon: Gamepad2, label: 'Games' },
-                        { id: 'APPS', icon: AppWindow, label: 'Apps' },
-                        { id: 'CLUBS', icon: Users, label: 'Clubs' },
-                        { id: 'CHAT', icon: MessageSquare, label: 'Chat' },
-                        { id: 'FEED', icon: Rss, label: 'Social' },
-                        { id: 'CLASSROOMS', icon: GraduationCap, label: 'Academia' },
-                        { id: 'GLOBAL_PHOTOS', icon: Camera, label: 'Photos' },
-                        { id: 'SEARCH', icon: Search, label: 'Search' },
+                        { id: 'ELEVATE_HUB', icon: Landmark, label: 'Elevate', action: () => { handleGlobalNavigate('ELEVATE_HUB'); } },
+                        { id: 'CREATOR', icon: Settings, label: 'Settings' },
+                        { id: 'NOTIFICATIONS', icon: Bell, label: 'Alerts', action: () => setNotifDrawerTrigger({ tab: 'ALERTS', ts: Date.now() }) },
+                        { id: 'PLAJAH_DRIVE', icon: HardDrive, label: 'Files' },
+                        { id: 'PLAN', icon: ClipboardList, label: 'Plan' },
                         { id: 'HELP_CENTER', icon: HelpCircle, label: 'Help' },
-                      ].map(section => {
-                        const Icon = section.icon;
-                        const isActive = view === section.id;
-                        return (
-                          <button
-                            key={section.id}
-                            onClick={() => {
-                              if (section.id === 'USER_PROFILE') {
-                                if (user) handleVisitUser(user.uid);
-                                else loginWithGoogle();
-                              } else {
-                                setView(section.id as any);
-                              }
-                              setIsBottomSectionExpanded(false);
-                            }}
-                            className={`flex flex-col items-center gap-2 p-3 rounded-m3-lg transition-all android-press ${isActive ? 'bg-small-orange/15 border border-small-orange/30' : 'glass-low m3-state-hover'}`}
-                          >
-                            <Icon size={22} className={isActive ? 'text-small-orange' : 'text-white/60'} />
-                            <span className={`text-[8px] font-black uppercase tracking-wider text-center leading-tight ${isActive ? 'text-small-orange' : 'text-white/50'}`}>{section.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                      ];
+                      const seen = new Set<string>(quick.map(t => t.id));
+                      const groups: { key: string; items: Tile[] }[] = [{ key: 'You', items: quick }];
+                      for (const sec of NAV_SECTIONS) {
+                        const items = sec.items.filter(it => { if (seen.has(it.id)) return false; seen.add(it.id); return true; });
+                        if (items.length) groups.push({ key: sec.key, items });
+                      }
+                      return groups.map(g => (
+                        <div key={g.key} className="px-4 pt-3">
+                          <div className="text-[9px] font-black uppercase tracking-[0.2em] text-white/35 px-1 pb-2">{g.key}</div>
+                          <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                            {g.items.map(section => {
+                              const Icon = section.icon;
+                              const isActive = view === section.id || (section.id === 'ELEVATE_HUB' && (view === 'ORG_HUB' || view === 'PLAJAH_ELEVATE'));
+                              return (
+                                <button
+                                  key={section.id}
+                                  onClick={() => {
+                                    if (section.action) section.action();
+                                    else if (section.id === 'USER_PROFILE') {
+                                      if (user) handleVisitUser(user.uid);
+                                      else loginWithGoogle();
+                                    } else {
+                                      setView(section.id as any);
+                                    }
+                                    setIsBottomSectionExpanded(false);
+                                  }}
+                                  className={`flex flex-col items-center gap-2 p-3 rounded-m3-lg transition-all android-press ${isActive ? 'bg-small-orange/15 border border-small-orange/30' : 'glass-low m3-state-hover'}`}
+                                >
+                                  <Icon size={22} className={isActive ? 'text-small-orange' : 'text-white/60'} />
+                                  <span className={`text-[8px] font-black uppercase tracking-wider text-center leading-tight ${isActive ? 'text-small-orange' : 'text-white/50'}`}>{section.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ));
+                    })()}
+                    {/* Android app only: hand off to the native shell (Beta). Kept here and in
+                        Settings rather than as a banner over the app. */}
+                    {nativeShellAvailable() && (
+                      <div className="px-4 pt-4">
+                        <NativeShellSwitch variant="row" className="rounded-m3-lg glass-low" />
+                      </div>
+                    )}
+                    <div className="h-3" />
                     {/* Auth row at bottom of drawer */}
                     {!user && (
                       <div className="flex gap-3 px-4 pb-4">
@@ -6212,17 +7035,18 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                   </motion.div>
                 )}
               </AnimatePresence>
-
-              {/* Mobile Persona & Organization Switcher Modal */}
-              <PersonaSwitcherModal
-                isOpen={isPersonaModalOpen}
-                onClose={() => setIsPersonaModalOpen(false)}
-                activePersonaKey={activePersonaKey}
-                onSelectPersona={handleSwitchPersona}
-                userProfile={userProfile}
-              />
             </>
           )}
+
+          {/* Persona switcher — phones open it by long-press/swipe on the tab bar, desktop from the
+              persona chip in the title bar, so it mounts for every layout. */}
+          <PersonaSwitcherModal
+            isOpen={isPersonaModalOpen}
+            onClose={() => setIsPersonaModalOpen(false)}
+            activePersonaKey={activePersonaKey}
+            onSelectPersona={handleSwitchPersona}
+            userProfile={userProfile}
+          />
 
           {/* Workstation view detection (Tela, Ambo Pro, Pixels) — keeps full screen chrome pinned without parent scrolling away */}
           <SpatialUIRoot className={(view === 'TELA' || view === 'TELA_EMBED_DEMO' || view === 'AMBO_PRO' || view === 'PLAJAH_PIXELS')
@@ -6632,7 +7456,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             )}
             {view === 'ORG_HUB' && (user || orgHubInitial?.orgId) && (
               <Suspense fallback={<div className="flex items-center justify-center h-full"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
-                <OrgHub user={user} onBack={() => { const fromElevate = !!orgHubInitial?.fromElevate; setOrgHubInitial(null); setView(fromElevate ? 'PLAJAH_ELEVATE' : 'CREATOR'); }} initialCreate={orgHubInitial?.create} initialOrgId={orgHubInitial?.orgId} initialGive={orgHubInitial?.give} initialContentHq={orgHubInitial?.contentHq} onVisitUser={(uid) => { setViewedUserId(uid); setView('USER_PROFILE'); }} onOpenVideo={handleSelectItem} onOpenAlbum={handleSelectItem} onOpenLive={setActiveLiveFeed} onOpenChannel={(ownerId, sourceId) => { setLiveChannelFocus({ ownerId, sourceId }); setView('LIVE_HUB' as AppView); }} />
+                <OrgHub user={user} onBack={() => { const fromElevate = !!orgHubInitial?.fromElevate; setOrgHubInitial(null); if (fromElevate) elevateBrowseRef.current = true; setView(fromElevate ? 'PLAJAH_ELEVATE' : 'CREATOR'); }} initialCreate={orgHubInitial?.create} initialOrgId={orgHubInitial?.orgId} initialGive={orgHubInitial?.give} initialContentHq={orgHubInitial?.contentHq} onVisitUser={(uid) => { setViewedUserId(uid); setView('USER_PROFILE'); }} onOpenVideo={handleSelectItem} onOpenAlbum={handleSelectItem} onOpenLive={setActiveLiveFeed} onOpenChannel={(ownerId, sourceId) => { setLiveChannelFocus({ ownerId, sourceId }); setView('LIVE_HUB' as AppView); }} />
               </Suspense>
             )}
 
@@ -6684,7 +7508,29 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
 
             {view === 'TERRA' && (
               <Suspense fallback={<div className="flex items-center justify-center h-full"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
-                <TerraHub onNavigate={handleGlobalNavigate} />
+                <TerraHub onNavigate={handleGlobalNavigate} isAdmin={userProfile?.role === 'admin' || user?.email === 'kmoody2003@gmail.com'} />
+              </Suspense>
+            )}
+
+            {/* Two law views: TERRA_STATUTES is the full-text Michigan reader (ingested MCL + Constitution,
+                shareable section links); TERRA_LAW is the plain-words lookup (live MCL search, eCFR,
+                Detroit code) that parcels open with their zoning district. */}
+            {view === 'TERRA_STATUTES' && (
+              <Suspense fallback={<div className="flex items-center justify-center h-full"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
+                <TerraLawLibrary onBack={() => goBack('TERRA')} />
+              </Suspense>
+            )}
+
+            {view === 'TERRA_DESK' && (userProfile?.role === 'admin' || user?.email === 'kmoody2003@gmail.com') && (
+              <Suspense fallback={<div className="flex items-center justify-center h-full"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
+                <CivicDesk
+                  onBack={() => goBack('TERRA')}
+                  onOpenMap={() => setView('TERRA_MAP')}
+                  onOpenLaw={(id) => {
+                    try { const u = new URL(window.location.href); u.searchParams.set('view', 'law'); u.searchParams.set('law', id); window.history.replaceState(window.history.state, '', u.toString()); } catch { /* URL sync is optional */ }
+                    setView('TERRA_STATUTES');
+                  }}
+                />
               </Suspense>
             )}
 
@@ -6694,6 +7540,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                   onBack={() => goBack('TERRA')}
                   onOpenPassport={(parcelId) => { setTerraPassportTarget({ parcelId }); setView('TERRA_PASSPORT'); }}
                   onOpenStudio={(parcelId) => { setTerraStudioParcel(parcelId); setView('TERRA_STUDIO'); }}
+                  onOpenLaws={(t) => { setTerraLawTarget(t); setView('TERRA_LAW'); }}
                 />
               </Suspense>
             )}
@@ -6718,6 +7565,17 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             {view === 'TERRA_SCOUT' && (
               <Suspense fallback={<div className="flex items-center justify-center h-full"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
                 <SiteScout currentUser={userProfile} onBack={() => goBack('TERRA')} />
+              </Suspense>
+            )}
+
+            {view === 'TERRA_LAW' && (
+              <Suspense fallback={<div className="flex items-center justify-center h-full"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
+                <LawLibrary
+                  initialQuery={terraLawTarget?.query}
+                  zoningDistrict={terraLawTarget?.zoningDistrict}
+                  onBack={() => goBack('TERRA')}
+                  onOpenStudio={() => { setTerraStudioParcel(terraLawTarget?.parcelId); setView('TERRA_STUDIO'); }}
+                />
               </Suspense>
             )}
 
@@ -6911,7 +7769,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                     onNavigate={(v) => setView(v as any)}
                     isPublicView={isPublicView}
                   />
-                  {/* ── Premiere rails — Special Halloween Curation Carousel + per-service new releases + Lorea classics ── */}
+                  {/* ── Premiere rails — Plajah Horror Classics Carousel + per-service new releases + Lorea classics ── */}
                   <ArchiveRails
                     albums={albums}
                     onSelectItem={handleSelectItem}
@@ -7336,6 +8194,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               </Suspense>
             )}
 
+            {view === 'BACK_SHOW' && backShowId && (
+              <BackShowPage id={backShowId} signedIn={!!userProfile} onSignIn={loginWithGoogle} />
+            )}
             {view === 'EVENT_DETAIL' && selectedEventId && (
               <EventLandingPage
                 eventId={selectedEventId}
@@ -7613,7 +8474,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               </ErrorBoundary>
               </div>
             )}
-            {view === 'CREATOR' && user && <UserDashboard user={user} initialTab={dashboardInitialTab} onOpenOrg={(orgId) => { setOrgHubInitial({ orgId }); setView('ORG_HUB'); }} onBack={() => setView('DASHBOARD')} onOpenTVStudio={() => setView('TV_STUDIO')} onOpenScriptStudio={(fmt) => { setSelectedScriptId(undefined); setView('SCRIPT_STUDIO'); }} />}
+            {view === 'CREATOR' && user && <UserDashboard user={user} initialTab={dashboardInitialTab} currentTheme={theme} onSetTheme={handleSetTheme} onOpenOrg={(orgId) => { setOrgHubInitial({ orgId }); setView('ORG_HUB'); }} onBack={() => setView('DASHBOARD')} onOpenTVStudio={() => setView('TV_STUDIO')} onOpenScriptStudio={(fmt) => { setSelectedScriptId(undefined); setView('SCRIPT_STUDIO'); }} />}
             {view === 'CREATOR_COURSES' && (
               <CreatorCoursesHub
                 key={creatorCourseId || 'hub'}
@@ -7667,7 +8528,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 onChannelFocusConsumed={() => setLiveChannelFocus(null)}
               />
             ))}
-            {view === 'RADIO' && <RadioView onBack={() => setView('DASHBOARD')} artistId={selectedRadioArtistId} />}
+            {view === 'RADIO' && <RadioView onBack={() => setView('DASHBOARD')} artistId={selectedRadioArtistId} openPlajahFm={radioOpenFm} />}
             {/* Taleo on a TV gets the purpose-built declarative-grid screen (like Chora/Reello);
                 pointer/desktop keeps the geometric MoviesTVView. Selection is identical. */}
             {view === 'MOVIES_TV' && getPlatformInfo().isTV && (
@@ -7678,7 +8539,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               </div>
             )}
             {view === 'MOVIES_TV' && !getPlatformInfo().isTV && <MoviesTVView onBack={() => setView('DASHBOARD')} onSelectMovie={(m) => { setSelectedMovieItem(m); setView('MOVIE_UX'); }} onNavigate={(v) => setView(v as any)} />}
-            {view === 'GAMES' && <GamesView onBack={() => setView('DASHBOARD')} onSelectGame={handleSelectGame} onLaunchFse={() => setView('PLAJAH_FSE')} />}
+            {view === 'GAMES' && getPlatformInfo().isTV && <Suspense fallback={<div className="fixed inset-0 bg-[#07010f] grid place-items-center text-orange-400 font-mono z-50">Loading games…</div>}><GamesTvView userProfile={userProfile} /></Suspense>}
+            {view === 'GAMES' && !getPlatformInfo().isTV && <GamesView onBack={() => setView('DASHBOARD')} onSelectGame={handleSelectGame} onLaunchFse={() => setView('PLAJAH_FSE')} user={user} profile={effectiveProfile || userProfile} />}
             {view === 'PLAJAH_FSE' && (
               <Suspense fallback={<div className="fixed inset-0 bg-[#07010f] grid place-items-center text-orange-400 font-mono z-50"><div className="flex flex-col items-center gap-3"><div className="w-8 h-8 border-2 border-orange-500/30 border-t-orange-500 rounded-full animate-spin" /><span>Launching The Plajah FSE...</span></div></div>}>
                 <PlajahFseView
@@ -7706,6 +8568,28 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             {view === 'LD_MODE' && !tvBlocked && (
               <Suspense fallback={<div className="fixed inset-0 grid place-items-center bg-zinc-950"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
                 <LightingDesigner onClose={() => setView('DASHBOARD')} />
+              </Suspense>
+            )}
+
+            {view === 'PLAJAH_BUILD' && !tvBlocked && (
+              <Suspense fallback={<div className="fixed inset-0 grid place-items-center bg-zinc-950"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
+                <PlajahBuildHub onBack={() => setView('DASHBOARD')} />
+              </Suspense>
+            )}
+
+            {view === 'PHONE_HUB' && (
+              <Suspense fallback={<div className="fixed inset-0 grid place-items-center bg-zinc-950"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
+                <PhoneHub onBack={() => setView('CHAT')} onOpenChat={(roomId) => { setSelectedChatRoomId(roomId); setView('CHAT'); }} />
+              </Suspense>
+            )}
+            {view === 'PLAN' && (
+              <Suspense fallback={<div className="fixed inset-0 grid place-items-center bg-zinc-950"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
+                <PlanView onBack={() => setView('DASHBOARD')} />
+              </Suspense>
+            )}
+            {view === 'PLAJAH_DRIVE' && !tvBlocked && (
+              <Suspense fallback={<div className="fixed inset-0 grid place-items-center bg-zinc-950"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
+                <PlajahDriveView onBack={() => setView('DASHBOARD')} onSendToChora={() => setView('MUSIC')} onOpenCinemaPlayer={(item, siblings) => setActiveUniversalVideo({ file: { name: item.name, fullPath: item.fullPath || '', folderPath: item.folderPath, size: item.size || 0, lastModified: item.lastModified, url: item.url, mediaKind: 'VIDEO' }, folderFiles: siblings.map(s => ({ name: s.name, fullPath: s.fullPath || '', folderPath: s.folderPath, size: s.size || 0, lastModified: s.lastModified, url: s.url })), context: 'LOCAL', title: item.name })} />
               </Suspense>
             )}
 
@@ -7761,6 +8645,13 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             {/* Old "Ambo Presenter" retired — the AMBO view now redirects to the new presenter. */}
             {(view === 'AMBO' || view === 'AMBO_PRO') && <AmboProPresenter onBack={() => setView('APPS')} />}
             {view === 'FOLLOW_ALONG' && <FollowAlongView sessionId={followSessionId} onBack={() => setView('APPS')} />}
+            {view === 'MEETING_JOIN' && meetingJoinId && (
+              <MeetingJoinPage meetingId={meetingJoinId} onExit={() => {
+                setMeetingJoinId(null);
+                try { window.history.replaceState({}, '', '/'); } catch { /* sandboxed */ }
+                setView((user ? 'FEED' : 'DASHBOARD') as AppView);
+              }} />
+            )}
             {view === 'VESPERS' && vespersRecapId && <VespersRecap recapId={vespersRecapId} onBack={() => setView('APPS')} />}
             {(view === 'CLASSROOMS' || view === 'ACADEMIA_LANDING') && (
               <Suspense fallback={null}>
@@ -7828,6 +8719,16 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                   user={user}
                   profile={userProfile}
                 />
+              </Suspense>
+            )}
+            {view === 'MUSIC_LAW' && (
+              <Suspense fallback={null}>
+                <MusicLawLibrary onBack={() => goBack('LEARN')} onNavigate={(v) => setView(v as AppView)} />
+              </Suspense>
+            )}
+            {view === 'STEM_TRACK' && (
+              <Suspense fallback={null}>
+                <StemTrackView onBack={() => goBack('ACADEMIA_LANDING')} onNavigate={(v) => setView(v as AppView)} user={user} profile={userProfile} />
               </Suspense>
             )}
             {view === 'JOURNALISM_SCHOOL' && (
@@ -7986,7 +8887,20 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             )}
             {view === 'TELA' && (
               <Suspense fallback={<div className="flex-1 flex items-center justify-center text-white/20 text-sm">Opening Tela…</div>}>
-                <TelaView initialDocId={telaRequestedDocId} onBack={() => goBack('CREATOR_HUB')} />
+                <TelaView
+                  initialDocId={telaRequestedDocId}
+                  onBack={() => goBack('CREATOR_HUB')}
+                  classwork={telaClasswork}
+                  returnTo={telaReturnTo ? {
+                    label: telaReturnTo.label,
+                    onReturn: () => {
+                      try { if (telaReturnTo.programId) sessionStorage.setItem('plajah:eduReturnClass', telaReturnTo.programId); } catch { /* storage blocked */ }
+                      setTelaReturnTo(null);
+                      setTelaClasswork(null);
+                      goBack('CREATOR_HUB');
+                    },
+                  } : null}
+                />
               </Suspense>
             )}
             {view === 'MACHINE_ATLAS' && (
@@ -7997,6 +8911,20 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             {view === 'LOREA_EXHIBITS' && (
               <Suspense fallback={<div className="flex-1 flex items-center justify-center text-white/20 text-sm">Unrolling the paper…</div>}>
                 <LoreaExhibitHall key={loreaExhibitNonce} onBack={() => goBack('BOOKS')} />
+              </Suspense>
+            )}
+            {view === 'LOREA_LEXICON' && (
+              <Suspense fallback={<div className="flex-1 flex items-center justify-center text-white/30 text-sm">Opening the Lexicon…</div>}>
+                <div className="flex-1 min-h-0 overflow-y-auto">
+                  <LoreaLexicon key={lexiconReq.n} initialWord={lexiconReq.word} initialLang={lexiconReq.lang} initialTab={lexiconReq.tab}
+                    kidsMode={!!activeChildProfile || !!(userProfile as any)?.isChild || (userProfile as any)?.accountType === 'CHILD'}
+                    onBack={() => goBack('BOOKS')} />
+                </div>
+              </Suspense>
+            )}
+            {view === 'TECHNO_EXHIBIT' && (
+              <Suspense fallback={<div className="flex-1 flex items-center justify-center text-white/55 text-sm">Unlocking the vault…</div>}>
+                <div className="flex-1 min-h-0"><TechnoExhibit key={technoRoom || 'lobby'} initialRoom={technoRoom} onBack={() => goBack('MUSIC')} /></div>
               </Suspense>
             )}
             {view === 'DOSSIER' && (
@@ -8030,6 +8958,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               <ErrorBlock key={viewedUserId} componentName="UserProfileView">
                 <UserProfileView
                   uid={viewedUserId}
+                  currentTheme={theme}
+                  onSetTheme={handleSetTheme}
                   onBack={() => { handleBackToDashboard(); setInitialProfileTab(undefined); }}
                   onSelectAlbum={handleSelectItem}
                   onSelectGame={handleSelectGame}
@@ -8361,6 +9291,19 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             <WelcomeAchievement onDone={() => setShowWelcomeAchievement(false)} />
           )}
 
+          {doorWelcomeNote && (
+            <div className="fixed bottom-[max(16px,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[400] w-[min(92vw,440px)] rounded-2xl border border-white/15 bg-[#0d0612]/95 backdrop-blur-xl shadow-[0_20px_60px_rgba(0,0,0,0.6)] p-4 flex items-start gap-3" role="status">
+              <span className="shrink-0 w-10 h-10 rounded-xl bg-[#8B5CF6]/25 text-[#C4B5FD] grid place-items-center text-lg" aria-hidden>✉</span>
+              <div className="min-w-0 flex-1 text-left">
+                <p className="text-sm font-black text-white">Welcome! You’re in.</p>
+                <p className="text-[12px] text-white/70 leading-snug mt-0.5">Want the tour of Plajah? Your welcome package is waiting in the Postman whenever you’re ready.</p>
+                <div className="flex gap-3 mt-2.5">
+                  <button onClick={() => { setDoorWelcomeNote(false); setView('POSTMAN'); }} className="px-3 py-1.5 rounded-full bg-white text-black text-[11px] font-black">Open the Postman</button>
+                  <button onClick={() => setDoorWelcomeNote(false)} className="px-3 py-1.5 rounded-full bg-white/10 text-white text-[11px] font-bold">Later</button>
+                </div>
+              </div>
+            </div>
+          )}
           {showWelcomePackage && (
             <WelcomePackageModal
               displayName={user?.displayName || userProfile?.displayName}
@@ -8373,7 +9316,11 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               then lands the user on their chosen home. */}
           {showFirstRunOnboarding && (
             <Suspense fallback={null}>
-              <Onboarding viewer={userProfile} onDone={(home) => { setShowFirstRunOnboarding(false); handleGlobalNavigate(home); }} />
+              <Onboarding viewer={userProfile} onDone={(home, scope) => {
+                setShowFirstRunOnboarding(false);
+                if (user) updateUserProfile(user.uid, { navScope: scope, navScopeSince: Date.now() } as any).catch(() => {});
+                handleGlobalNavigate(home);
+              }} />
             </Suspense>
           )}
 
@@ -8397,6 +9344,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           {!activeChildProfile && isPlatformAdmin(user, userProfile) && (roleLens || ['ACADEMIA_HOME', 'STUDENT_HOME', 'ACADEMIA_DIRECTORY', 'CLASSROOMS', 'TEACHER_TOOLS'].includes(view as string)) && (
             <RoleLensBar lens={roleLens} onChange={(r) => { setRoleLensState(r); if (r) setView('ACADEMIA_HOME'); }} />
           )}
+          <Suspense fallback={null}><ShowStudioHost profile={userProfile} /></Suspense>
           {shellNext.enabled && !isMobile && !getPlatformInfo().isTV && currentTrack && !isNanoView ? (
             <div className="fixed inset-x-0 bottom-0 z-[240]">
               <CommandPlayer
@@ -8446,7 +9394,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           </Suspense>
           )}
 
-        {!isMobile && !getPlatformInfo().isTV && (
+        {!isMobile && !getPlatformInfo().isTV && !(!isPublicView && theme !== 'PHONE' && !navLayout.isBar && shellNext.enabled) && (
           <button
             type="button"
             aria-label="Open Aria"
@@ -8455,7 +9403,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             className="fixed right-5 bottom-[172px] z-[260] flex items-center justify-center rounded-full border border-violet-400/40 bg-[#120b1f]/90 shadow-[0_20px_60px_rgba(99,102,241,0.45)] backdrop-blur-xl transition-all hover:scale-105 hover:border-violet-300 active:scale-95"
             style={{ width: 58, height: 58 }}
           >
-            <AriaMark size={26} petals={false} />
+            <AriaMark size={26} petals={false} lively />
           </button>
         )}
 
@@ -8600,6 +9548,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         isMinimizedCreator={isCreatorMinimized}
         onRestoreCreator={() => setIsCreatorMinimized(false)}
       />
+      <ReelloUploadDock />
+      <GenCloudDock />
+      <LessonLibraryOverlay />
       <PublishTray />
       <ProjectTray
         isOpen={isProjectTrayOpen}
@@ -8819,6 +9770,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           }}
           onSendToFabula={(f) => {
             setActivatedNativeFile(null);
+            acceptHandoff('fabula', f);
             setView('FABULA');
           }}
           onSendToPixels={(f) => {
@@ -8828,6 +9780,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           }}
           onSendToCrossover={(f) => {
             setActivatedNativeFile(null);
+            acceptHandoff('crossover', f);
             setView('CROSSOVER');
           }}
           onSendToTela={(f) => {
@@ -8874,6 +9827,40 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             onUploadToReello={handleUploadLocalToReello}
           />
         </div>
+      )}
+
+      {activatedStageItem && (
+        <Suspense fallback={null}>
+          <PlajahMediaStage
+            activeItem={activatedStageItem}
+            playlist={activatedStagePlaylist}
+            mode="lightbox"
+            onSelectItem={next => setActivatedStageItem(next)}
+            onClose={() => setActivatedStageItem(null)}
+            onRevealInExplorer={item => {
+              if (item.folderPath || item.fullPath) {
+                try {
+                  sessionStorage.setItem('plajah:pending-files-target', JSON.stringify({ folderPath: item.folderPath || '', fullPath: item.fullPath || '' }));
+                } catch {}
+              }
+              setActivatedStageItem(null);
+              setView('PLAJAH_DRIVE');
+            }}
+            onOpenCinemaPlayer={(item, siblings) => {
+              setActivatedStageItem(null);
+              setActiveUniversalVideo({
+                file: { name: item.name, fullPath: item.fullPath || '', folderPath: item.folderPath, size: item.size || 0, lastModified: item.lastModified, url: item.url, mediaKind: 'VIDEO' },
+                folderFiles: siblings.map(s => ({ name: s.name, fullPath: s.fullPath || '', folderPath: s.folderPath, size: s.size || 0, lastModified: s.lastModified, url: s.url })),
+                context: 'LOCAL',
+                title: item.name,
+              } as any);
+            }}
+            onSendToChora={() => {
+              setActivatedStageItem(null);
+              setView('MUSIC');
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Media Plajah Player: Dedicated standalone-grade local player mode */}

@@ -18,7 +18,9 @@ import { searchUserProfilesSafe as searchUserProfiles } from '../services/search
 import {
   isPrivateDM, isBlockedMinor, isIntimateEligible, ineligibilityReason,
   beginIntimate, pauseIntimate, reconcileStalePartner, type IntimateProfile,
+  nibblesAvailable, nibblesConsents, relationshipReason,
 } from '../services/intimateGating';
+import { getActivePersonaKey, type PersonaKey } from '../services/personaService';
 import IntimateEnrollmentModal from './IntimateEnrollmentModal';
 import { useCall } from '../contexts/CallContext';
 import { buildShareUrl, shareOrigin } from '../services/deepLinkService';
@@ -26,11 +28,17 @@ import ChatWindow from './ChatWindow';
 import CollaboBoard from './CollaboBoard';
 import PostmanSystem from './PostmanSystem';
 import ChatSpaces from './chat/ChatSpaces';
+import { usePhoneBook } from './phone/usePhoneBook';
+import { SmsConversation, SmsThreadRow } from './phone/SmsViews';
+import { RcsConversation, RcsSetupCard, RcsThreadRow } from './phone/RcsViews';
+import type { RcsThread, SmsThread } from '../services/phone/telecom';
+import { telecom } from '../services/phone/telecom';
 import RoomMessagePreview from './chat/RoomMessagePreview';
 import { useShellNext } from '../hooks/useShellNext';
+import '../hooks/useFoldLayout'; // sets html[data-fold-layout] for the fold: variants
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-type SidebarTab = 'ALL' | 'DIRECT' | 'GROUPS' | 'PRODUCTIONS' | 'CHANNELS' | 'SONGS' | 'POSTMAN';
+type SidebarTab = 'ALL' | 'DIRECT' | 'GROUPS' | 'PRODUCTIONS' | 'CHANNELS' | 'SONGS' | 'POSTMAN' | 'TEXTS';
 type MainView = 'CHAT_LIST' | 'NEW_MESSAGE' | 'INVITE_FRIENDS' | 'FIND_CONTACTS';
 const EMOJI_STATUS = ['😊', '🎵', '🎨', '💤', '🔥', '👻', '🌙', '⚡', '🎯', '🌊', '🎤', '🏆'];
 
@@ -38,6 +46,8 @@ interface ChatSystemProps {
   onBack?: () => void;
   initialRoomId?: string;
   currentUserProfile?: UserProfile;
+  /** False when chat is embedded in a non-personal surface (Elevate, org hubs): Nibbles never shows. */
+  allowNibbles?: boolean;
 }
 
 // ─── Room avatar ──────────────────────────────────────────────────────────────
@@ -187,7 +197,7 @@ const RoomRow: React.FC<{
                   className="absolute right-0 top-full mt-1 bg-[#111] border border-white/10 rounded-2xl p-1.5 z-50 shadow-2xl min-w-[148px]"
                   onClick={e => e.stopPropagation()}
                 >
-                  {room.type === 'PRIVATE' && (
+                  {room.type === 'PRIVATE' && onToggleIntimate && (
                     <button
                       onClick={() => { onMenuClose?.(); onToggleIntimate?.(); }}
                       className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl transition-all text-left ${
@@ -588,12 +598,24 @@ const INTIMATE_STYLE = {
 } as const;
 
 // ─── Main ChatSystem ───────────────────────────────────────────────────────────
-const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentUserProfile }) => {
+const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentUserProfile, allowNibbles = true }) => {
   const [rooms, setRooms]                   = useState<ChatRoom[]>([]);
   const [profiles, setProfiles]             = useState<Record<string, UserProfile>>({});
   const [activeRoom, setActiveRoom]         = useState<ChatRoom | null>(null);
   const [activeCollabId, setActiveCollabId] = useState<string | null>(null);
   const { placeCall } = useCall();
+  // Carrier texts (Android, Plajah = default SMS app) live beside Plajah DMs; they stay on the phone.
+  const phoneBook = usePhoneBook();
+  const [activeSms, setActiveSms] = useState<{ threadId?: string; addresses: string[] } | null>(null);
+  const [activeRcs, setActiveRcs] = useState<RcsThread | null>(null);
+  // SMS + RCS threads, newest first (Texts tab and the Texts section under All).
+  const textRows = useMemo(() => [
+    ...phoneBook.threads.map(t => ({ kind: 'sms' as const, t: t as SmsThread })),
+    ...phoneBook.rcsThreads.map(t => ({ kind: 'rcs' as const, t: t as RcsThread })),
+  ].sort((a, b) => b.t.date - a.t.date), [phoneBook.threads, phoneBook.rcsThreads]);
+  const openSms = (t: SmsThread) => { setActiveSms({ threadId: t.threadId, addresses: t.addresses }); setActiveRcs(null); setActiveRoom(null); setActiveCollabId(null); };
+  const openRcs = (t: RcsThread) => { setActiveRcs(t); setActiveSms(null); setActiveRoom(null); setActiveCollabId(null); };
+  const textsEnabled = phoneBook.available && !!phoneBook.status?.hasTelephony;
   const { enabled: shellNext } = useShellNext();
   // Land on DMs first — a user's direct conversations are what they open chat for,
   // not the firehose of every group/channel.
@@ -602,7 +624,25 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
   const [mainView, setMainView]             = useState<MainView>('CHAT_LIST');
   // Intimate rooms are now persisted on each room doc (shared across both participants),
   // so derive the set from the live room list instead of ephemeral local state.
-  const intimateRooms = useMemo(() => new Set(rooms.filter(r => r.isIntimate).map(r => r.id)), [rooms]);
+  // Active persona/space: Nibbles exists only in the Personal space.
+  const [personaKey, setPersonaKey] = useState<PersonaKey>(() => getActivePersonaKey());
+  useEffect(() => {
+    const on = (e: any) => { if (e?.detail?.personaKey) setPersonaKey(e.detail.personaKey); };
+    window.addEventListener('PLAJAH_PERSONA_CHANGED', on);
+    return () => window.removeEventListener('PLAJAH_PERSONA_CHANGED', on);
+  }, []);
+  // My own profile: passed in, or loaded with the room participants.
+  const myUidNow = auth.currentUser?.uid;
+  const meProfile = (currentUserProfile || (myUidNow ? profiles[myUidNow] : undefined) || null) as IntimateProfile | null;
+  // Rooms where Nibbles is even visible: personal space, 1:1 DM, and either a confirmed couple
+  // or both people set to "It's complicated". Everywhere else the control is hidden.
+  const nibblesRooms = useMemo(() => new Set(rooms.filter(r => {
+    const other = r.participants?.find(id => id !== myUidNow);
+    return !!other && nibblesAvailable(r, meProfile, profiles[other] as IntimateProfile,
+      { personaKey, surfaceAllowsNibbles: allowNibbles });
+  }).map(r => r.id)), [rooms, profiles, meProfile, personaKey, allowNibbles, myUidNow]);
+  // A room only renders as Nibbles while it is still allowed for this pair, here.
+  const intimateRooms = useMemo(() => new Set(rooms.filter(r => r.isIntimate && nibblesRooms.has(r.id)).map(r => r.id)), [rooms, nibblesRooms]);
 
   // New room modal
   const [showNewModal, setShowNewModal]     = useState<'GROUP' | 'CHANNEL' | null>(null);
@@ -618,9 +658,6 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
   // Status
   const [showStatusPicker, setShowStatusPicker] = useState(false);
   const [myStatus, setMyStatus]             = useState('');
-
-  // Tracks a just-created DM so we auto-open it when the listener fires
-  const pendingDmUidRef = useRef<string | null>(null);
 
   // Room context menu (delete / leave / rename)
   const [roomMenu, setRoomMenu]             = useState<string | null>(null); // roomId
@@ -647,20 +684,6 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
       // Keep the open conversation in sync with its latest doc so shared changes
       // (intimate background/theme/pet name, from either partner) reflect live.
       setActiveRoom(prev => (prev ? (items.find(r => r.id === prev.id) || prev) : prev));
-
-      // Auto-open a DM room that was just created via handleStartDM
-      if (pendingDmUidRef.current) {
-        const myUid = auth.currentUser?.uid;
-        const pendingRoom = items.find(r =>
-          r.type === 'PRIVATE' &&
-          r.participants.includes(myUid ?? '') &&
-          r.participants.includes(pendingDmUidRef.current!),
-        );
-        if (pendingRoom) {
-          setActiveRoom(pendingRoom);
-          pendingDmUidRef.current = null;
-        }
-      }
 
       const allUids = Array.from(new Set(items.flatMap(r => r.participants)));
       setProfiles(prev => {
@@ -705,6 +728,7 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
     }
     if (searchTerm && !name.toLowerCase().includes(searchTerm.toLowerCase())) return false;
     if (sidebarTab === 'ALL') return true;
+    if (sidebarTab === 'TEXTS') return false;
     if (sidebarTab === 'DIRECT') return room.type === 'PRIVATE';
     if (sidebarTab === 'GROUPS') return (room.type === 'GROUP' || room.type === 'CLASSROOM') && room.workspaceType !== 'PRODUCTION';
     if (sidebarTab === 'PRODUCTIONS') return room.workspaceType === 'PRODUCTION';
@@ -752,9 +776,20 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
     if (existing) {
       setActiveRoom(existing);
     } else {
-      pendingDmUidRef.current = user.uid;
-      await createChatRoom([uid, user.uid], 'PRIVATE').catch(() => {});
+      try {
+        const roomId = await createChatRoom([uid, user.uid], 'PRIVATE');
+        // Open it now: an older room outside the live list never fires the listener, and a brand-new
+        // one may not have arrived yet. The listener swaps this stand-in for the real doc.
+        setActiveRoom(prev => prev?.id === roomId ? prev : { id: roomId, participants: [uid, user.uid], type: 'PRIVATE', updatedAt: Date.now() });
+      } catch (e) {
+        const message = e instanceof Error ? e.message : '';
+        alert(!message || /permission|network|offline|unavailable/i.test(message)
+          ? `Couldn't start a conversation with ${user.displayName || 'this person'}. They may not be accepting messages, or your connection dropped.`
+          : message);
+        return;
+      }
     }
+    setActiveCollabId(null);
     setShowUserSearch(false);
     setUserSearchTerm('');
     setFoundUsers([]);
@@ -762,7 +797,7 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
 
   const [enrollForRoomId, setEnrollForRoomId] = useState<string | null>(null);
 
-  const me = currentUserProfile as IntimateProfile | null;
+  const me = meProfile;
 
   // Optimistically flip the shared room flag on in local state.
   const markRoomIntimateOn = (roomId: string) => {
@@ -779,6 +814,15 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
     const partner = (profiles[otherUid] as IntimateProfile) || null;
     const res = await beginIntimate(room, me as IntimateProfile, partner, otherUid, skipEligibility);
     if (!res.ok) { if (res.reason) alert(res.reason); return; }
+    if (res.waiting) {
+      // My yes is recorded; it turns on only once they agree too.
+      const mine = { [auth.currentUser!.uid]: true };
+      const withConsent = (r: ChatRoom) => ({ ...r, nibblesConsent: { ...((r as any).nibblesConsent || {}), ...mine } } as ChatRoom);
+      setRooms(prev => prev.map(r => (r.id === roomId ? withConsent(r) : r)));
+      setActiveRoom(prev => (prev && prev.id === roomId ? withConsent(prev) : prev));
+      alert(`You said yes to Nibbles. It turns on when ${partner?.displayName || 'they'} says yes too.`);
+      return;
+    }
     markRoomIntimateOn(roomId);
   };
 
@@ -787,13 +831,25 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
     if (!room) return;
     // Hard guard: intimate mode is 1:1 private DMs only (never org/group/live).
     if (!isPrivateDM(room)) { alert('Nibbles only works in a one-on-one direct message.'); return; }
+    const myUid = auth.currentUser?.uid;
+    const iAgreed = !!myUid && nibblesConsents(room).includes(myUid);
 
-    const turningOn = !room.isIntimate;
+    const turningOn = !room.isIntimate && !iAgreed;
     if (!turningOn) {
-      // Toggle OFF just pauses (keeps the thread + diary). "Call it off" fully ends it.
-      setRooms(prev => prev.map(r => (r.id === roomId ? { ...r, isIntimate: false } : r)));
-      setActiveRoom(prev => (prev && prev.id === roomId ? { ...prev, isIntimate: false } : prev));
-      pauseIntimate(roomId).catch(() => {});
+      // Toggle OFF just pauses (keeps the thread + diary) and withdraws my yes. "Call it off" fully ends it.
+      const off = (r: ChatRoom) => {
+        const c = { ...((r as any).nibblesConsent || {}) }; if (myUid) delete c[myUid];
+        return { ...r, isIntimate: false, nibblesConsent: c } as ChatRoom;
+      };
+      setRooms(prev => prev.map(r => (r.id === roomId ? off(r) : r)));
+      setActiveRoom(prev => (prev && prev.id === roomId ? off(prev) : prev));
+      pauseIntimate(roomId, myUid).catch(() => {});
+      return;
+    }
+    // Only where Nibbles is allowed for this pair, in the personal space.
+    if (!nibblesRooms.has(roomId)) {
+      const other = room.participants.find(id => id !== myUid);
+      alert(relationshipReason(me, other ? profiles[other] as IntimateProfile : null, other) || 'Nibbles is not available here.');
       return;
     }
 
@@ -810,7 +866,15 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
     if (me?.uid && rooms.length) reconcileStalePartner(me, rooms).catch(() => {});
   }, [me?.uid, rooms.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const currentRoomIsIntimate = activeRoom ? !!activeRoom.isIntimate : false;
+  const currentRoomIsIntimate = activeRoom ? intimateRooms.has(activeRoom.id) : false;
+  // Button label: on, waiting on them, or they asked me.
+  const nibblesLabel = (room: ChatRoom): string => {
+    if (intimateRooms.has(room.id)) return 'Nibbles On';
+    const agreed = nibblesConsents(rooms.find(r => r.id === room.id) || room);
+    if (myUidNow && agreed.includes(myUidNow)) return 'Nibbles · waiting';
+    if (agreed.length) return 'Nibbles · they said yes';
+    return 'Nibbles';
+  };
 
   const TABS: { id: SidebarTab; label: string; icon: React.FC<any> }[] = [
     { id: 'ALL',      label: 'All',     icon: MessageSquare },
@@ -820,6 +884,7 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
     { id: 'SONGS',    label: 'Songs',   icon: Hash },
     { id: 'CHANNELS', label: 'Live',    icon: Radio },
     { id: 'POSTMAN',  label: 'Mail',    icon: Mail },
+    ...(textsEnabled ? [{ id: 'TEXTS' as SidebarTab, label: phoneBook.unreadTexts ? `Texts ${phoneBook.unreadTexts}` : 'Texts', icon: Phone }] : []),
   ];
 
   // ── Render ───────────────────────────────────────────────────────────────────
@@ -835,6 +900,8 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
         setActiveRoom={setActiveRoom}
         currentUserProfile={currentUserProfile}
         intimateRooms={intimateRooms}
+        nibblesRooms={nibblesRooms}
+        nibblesLabel={nibblesLabel}
         onBack={onBack}
         onStartDM={handleStartDM}
         onToggleIntimate={toggleIntimate}
@@ -850,7 +917,7 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
 
   return (
     <div
-      className="h-full flex overflow-hidden relative pb-20 md:pb-0"
+      className="h-full flex overflow-hidden relative pb-20 md:pb-0 fold:pb-20"
       style={currentRoomIsIntimate ? { background: INTIMATE_STYLE.bg } : {}}
     >
       {/* Intimate ambient glow */}
@@ -862,9 +929,9 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
       )}
 
       {/* ── LEFT SIDEBAR — full-width room list on phone; fixed panel at md+ ── */}
-      <div className={`w-full md:w-80 lg:w-96 border-r flex flex-col z-10 ${
+      <div className={`w-full md:w-80 lg:w-96 fold:w-[clamp(240px,38vw,340px)] fold:shrink-0 fold-book:w-auto pj-fold-lead border-r flex flex-col z-10 ${
         currentRoomIsIntimate ? 'border-rose-900/30 bg-black/20 backdrop-blur-xl' : 'border-white/[0.06] bg-black/20 backdrop-blur-xl'
-      } ${activeRoom || activeCollabId || mainView !== 'CHAT_LIST' ? 'hidden md:flex' : 'flex'}`}>
+      } ${activeRoom || activeCollabId || activeSms || activeRcs || mainView !== 'CHAT_LIST' ? 'hidden md:flex fold:flex' : 'flex'}`}>
 
         {/* Invite Friends panel */}
         {mainView === 'INVITE_FRIENDS' && (
@@ -975,6 +1042,37 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
                 <div className="p-4">
                   <PostmanSystem />
                 </div>
+              ) : sidebarTab === 'TEXTS' ? (
+                <div className="p-3 space-y-1">
+                  <button
+                    onClick={() => window.dispatchEvent(new CustomEvent('plajah:openPhone'))}
+                    className="w-full flex items-center gap-2 px-3 py-2 mb-1 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-[9px] font-black uppercase tracking-widest"
+                  >
+                    <Phone size={12} /> Open Phone · keypad, calls, contacts
+                  </button>
+                  <RcsSetupCard status={phoneBook.rcsStatus} plajahIsDefaultSms={!!phoneBook.status?.isDefaultSms} onDone={phoneBook.refreshRcs} />
+                  {phoneBook.status && phoneBook.status.permissions.sms !== 'granted' && !phoneBook.rcsStatus?.enabled ? (
+                    <div className="py-10 text-center space-y-3">
+                      <p className="text-[10px] text-white/35">Set Plajah as your texting app to see carrier texts here. They stay on this phone.</p>
+                      <button onClick={() => window.dispatchEvent(new CustomEvent('plajah:openPhone'))} className="px-4 py-2 rounded-full bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-[9px] font-black uppercase tracking-widest">Set up texting</button>
+                    </div>
+                  ) : textRows.length === 0 ? (
+                    <p className="py-14 text-center text-[9px] font-black uppercase tracking-widest text-white/20">No texts yet</p>
+                  ) : textRows
+                    .filter(r => {
+                      if (!searchTerm) return true;
+                      const q = searchTerm.toLowerCase();
+                      if (r.t.snippet.toLowerCase().includes(q)) return true;
+                      return r.kind === 'sms'
+                        ? r.t.addresses.some(a => a.includes(searchTerm) || (phoneBook.lookup(a)?.name || '').toLowerCase().includes(q))
+                        : r.t.title.toLowerCase().includes(q);
+                    })
+                    .map(r => r.kind === 'sms' ? (
+                      <SmsThreadRow key={`s${r.t.threadId}`} thread={r.t} lookup={phoneBook.lookup} active={activeSms?.threadId === r.t.threadId} onOpen={() => openSms(r.t)} />
+                    ) : (
+                      <RcsThreadRow key={`r${r.t.threadKey}`} thread={r.t} active={activeRcs?.threadKey === r.t.threadKey} onOpen={() => openRcs(r.t)} />
+                    ))}
+                </div>
               ) : (
                 <div className="p-3 space-y-1">
                   {filteredRooms.length === 0 ? (
@@ -1011,15 +1109,26 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
                           isDeleting={deletingRoom === room.id}
                           menuOpen={roomMenu === room.id}
                           intimateMode={intimateRooms.has(room.id)}
-                          onSelect={() => { setActiveRoom(room); setActiveCollabId(null); setRoomMenu(null); }}
+                          onSelect={() => { setActiveRoom(room); setActiveCollabId(null); setRoomMenu(null); setActiveSms(null); setActiveRcs(null); }}
                           onRename={() => handleRenameRoom(room.id)}
                           onDelete={() => handleDeleteRoom(room.id)}
                           onMenuToggle={() => setRoomMenu(prev => prev === room.id ? null : room.id)}
                           onMenuClose={() => setRoomMenu(null)}
-                          onToggleIntimate={() => toggleIntimate(room.id)}
+                          onToggleIntimate={nibblesRooms.has(room.id) ? () => toggleIntimate(room.id) : undefined}
                         />
                       ))}
                     </AnimatePresence>
+                  )}
+                  {/* Carrier texts appear in All too, under the Plajah conversations. */}
+                  {sidebarTab === 'ALL' && textsEnabled && textRows.length > 0 && !searchTerm && (
+                    <>
+                      <div className="px-2 pt-4 pb-1 text-[8px] font-black uppercase tracking-widest text-white/25">Texts</div>
+                      {textRows.slice(0, 30).map(r => r.kind === 'sms' ? (
+                        <SmsThreadRow key={`sms-${r.t.threadId}`} thread={r.t} lookup={phoneBook.lookup} active={activeSms?.threadId === r.t.threadId} onOpen={() => openSms(r.t)} />
+                      ) : (
+                        <RcsThreadRow key={`rcs-${r.t.threadKey}`} thread={r.t} active={activeRcs?.threadKey === r.t.threadKey} onOpen={() => openRcs(r.t)} />
+                      ))}
+                    </>
                   )}
                 </div>
               )}
@@ -1029,13 +1138,28 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
       </div>
 
       {/* ── MAIN CHAT AREA — hidden on phone until a room is open (single-pane) ── */}
-      <div className={`${activeRoom || activeCollabId ? 'flex' : 'hidden md:flex'} flex-1 flex-col min-w-0 relative z-10`}>
+      <div className={`${activeRoom || activeCollabId || activeSms || activeRcs ? 'flex' : 'hidden md:flex fold:flex'} flex-1 flex-col min-w-0 relative z-10`}>
         {activeCollabId ? (
           <CollaboBoard projectId={activeCollabId} onBack={() => setActiveCollabId(null)} />
+        ) : activeRcs ? (
+          <RcsConversation key={activeRcs.threadKey} thread={activeRcs} onBack={() => setActiveRcs(null)}
+            onDeleted={() => { setActiveRcs(null); phoneBook.refreshRcs(); }} onChanged={phoneBook.refreshRcs} />
+        ) : activeSms ? (
+          <SmsConversation
+            key={activeSms.threadId || activeSms.addresses.join(',')}
+            threadId={activeSms.threadId}
+            addresses={activeSms.addresses}
+            lookup={phoneBook.lookup}
+            onBack={() => setActiveSms(null)}
+            onCall={(n) => { telecom.placeCall(n).catch(() => {}); window.dispatchEvent(new CustomEvent('plajah:openPhone')); }}
+            onPlajahCall={async (uid, video) => { const r = await phoneBook.plajah.roomFor(uid); if (r) placeCall(r, video ? 'VIDEO' : 'AUDIO'); }}
+            onDeleted={() => { setActiveSms(null); phoneBook.refreshThreads(); }}
+            onChanged={phoneBook.refreshThreads}
+          />
         ) : activeRoom ? (
           <div className="flex flex-col h-full">
             {/* Intimate mode toggle bar */}
-            {activeRoom.type === 'PRIVATE' && (
+            {nibblesRooms.has(activeRoom.id) && (
               <div className={`shrink-0 px-4 py-2 flex items-center justify-end border-b transition-all ${
                 currentRoomIsIntimate ? 'border-rose-900/30 bg-black/20' : 'border-white/5 bg-transparent'
               }`}>
@@ -1048,13 +1172,13 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
                   }`}
                 >
                   <Heart size={11} fill={currentRoomIsIntimate ? 'currentColor' : 'none'} />
-                  {currentRoomIsIntimate ? 'Nibbles On' : 'Nibbles'}
+                  {nibblesLabel(activeRoom)}
                 </button>
               </div>
             )}
             <ChatWindow
               key={activeRoom.id}
-              room={activeRoom}
+              room={currentRoomIsIntimate === !!activeRoom.isIntimate ? activeRoom : { ...activeRoom, isIntimate: currentRoomIsIntimate }}
               profiles={profiles}
               currentUserProfile={currentUserProfile}
               onBack={() => { setActiveRoom(null); setActiveCollabId(null); }}
@@ -1064,7 +1188,7 @@ const ChatSystem: React.FC<ChatSystemProps> = ({ onBack, initialRoomId, currentU
             />
           </div>
         ) : (
-          <div className="hidden lg:flex flex-1 flex-col items-center justify-center p-12 text-center">
+          <div className="hidden lg:flex fold:flex flex-1 flex-col items-center justify-center p-12 text-center">
             <motion.div
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}

@@ -1,0 +1,48 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowJs": false,
+    "noEmit": true,
+    "types": [
+      "vite/client",
+      "node"
+    ]
+  },
+  "include": [
+    "services/gamestudio/access.ts",
+    "services/gamestudio/rooms.ts",
+    "components/gamestudio/StudioRoomDoor.tsx",
+    "components/gamestudio/GameStudioRoom.tsx",
+    "services/workspace/workspaces.ts",
+    "tests/gameStudioAccess.test.ts",
+    "services/gamestudio/jobs/*.ts",
+    "routes/gamestudioJobs.ts",
+    "components/gamestudio/JobsDrawer.tsx",
+    "tests/gameStudioJobs.test.ts",
+    "services/gamestudio/library/*.ts",
+    "services/gamestudio/forge/*.ts",
+    "services/gamestudio/host.ts",
+    "components/gamestudio/CharactersRoom.tsx",
+    "components/gamestudio/LibraryDrawer.tsx",
+    "components/gamestudio/ModelPreview.tsx",
+    "tests/gameStudioLibrary.test.ts",
+    "services/gamestudio/props/*.ts",
+    "components/gamestudio/PropsRoom.tsx",
+    "tests/gameStudioProps.test.ts",
+    "components/gamestudio/MotionRoom.tsx",
+    "services/gamestudio/ruleEditor.ts",
+    "components/gamestudio/LogicRoom.tsx",
+    "tests/gameStudioLogic.test.ts",
+    "services/gamestudio/libraryPieces.ts",
+    "services/gamestudio/playFrom.ts",
+    "services/gamestudio/scatter.ts",
+    "tests/gameStudioScatter.test.ts",
+    "services/gamestudio/paths.ts",
+    "tests/gameStudioPaths.test.ts",
+    "services/gamestudio/sculpt.ts",
+    "services/gamestudio/grading.ts",
+    "services/civil/grade.ts",
+    "tests/gameStudioGrading.test.ts",
+    "tests/gameStudioSculpt.test.ts"
+  ]
+}

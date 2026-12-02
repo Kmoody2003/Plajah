@@ -8,7 +8,9 @@
 
 export type ErrorCode =
   | '#NULL!' | '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#NUM!' | '#N/A'
-  | '#GETTING_DATA' | '#SPILL!' | '#CONNECT!' | '#BLOCKED!' | '#UNKNOWN!' | '#FIELD!' | '#CALC!';
+  | '#GETTING_DATA' | '#SPILL!' | '#CONNECT!' | '#BLOCKED!' | '#UNKNOWN!' | '#FIELD!' | '#CALC!'
+  // Tela's own: adding metres to seconds, or dollars to euros without a rate.
+  | '#UNIT!' | '#CURRENCY!';
 
 export class CellError {
   constructor(public readonly code: ErrorCode, public readonly detail?: string) {}
@@ -20,16 +22,43 @@ export const ERR = {
   NULL: mk('#NULL!'), DIV0: mk('#DIV/0!'), VALUE: mk('#VALUE!'), REF: mk('#REF!'), NAME: mk('#NAME?'),
   NUM: mk('#NUM!'), NA: mk('#N/A'), DATA: mk('#GETTING_DATA'), SPILL: mk('#SPILL!'), CONNECT: mk('#CONNECT!'),
   BLOCKED: mk('#BLOCKED!'), UNKNOWN: mk('#UNKNOWN!'), FIELD: mk('#FIELD!'), CALC: mk('#CALC!'),
+  UNIT: mk('#UNIT!'), CURRENCY: mk('#CURRENCY!'),
 } as const;
 
-export const ERROR_CODES: ErrorCode[] = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#GETTING_DATA', '#SPILL!', '#CONNECT!', '#BLOCKED!', '#UNKNOWN!', '#FIELD!', '#CALC!'];
+export const ERROR_CODES: ErrorCode[] = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#GETTING_DATA', '#SPILL!', '#CONNECT!', '#BLOCKED!', '#UNKNOWN!', '#FIELD!', '#CALC!', '#UNIT!', '#CURRENCY!'];
 const BY_CODE = new Map<string, CellError>(Object.values(ERR).map(e => [e.code, e]));
 export const errorFromCode = (code: string): CellError | null => BY_CODE.get(code.toUpperCase()) ?? null;
 /** ERROR.TYPE numbering. */
 export const errorTypeNumber = (e: CellError) => ERROR_CODES.indexOf(e.code) + 1;
 
+/**
+ * Typed numbers (rich.ts): Money (exact minor units + currency), Quantity (value + unit) and
+ * Uncertain (value ± standard uncertainty). Every function that doesn't know a rich value sees
+ * its plain number (`num()`), so they degrade to Excel behaviour instead of failing.
+ */
+export abstract class Rich {
+  abstract readonly kind: 'money' | 'qty' | 'unc';
+  /** The plain number other functions see. */
+  abstract num(): number;
+  /** Display / text form ("$12.50", "9.81 m/s^2", "1.20 ± 0.05"). */
+  abstract text(): string;
+  abstract stored(): StoredRich;
+  toString() { return this.text(); }
+}
+export type StoredRich =
+  | { $: 'money'; a: number; c: string }
+  | { $: 'qty'; v: number; u: string }
+  | { $: 'unc'; v: number; s: number };
+export const isRich = (v: unknown): v is Rich => v instanceof Rich;
+export const isStoredRich = (v: unknown): v is StoredRich => !!v && typeof v === 'object' && typeof (v as { $?: unknown }).$ === 'string';
+
+let richReviver: ((o: StoredRich) => Rich | null) | null = null;
+/** rich.ts registers how stored rich values come back to life (keeps this module dependency-free). */
+export function registerRichReviver(fn: (o: StoredRich) => Rich | null) { richReviver = fn; }
+export const reviveRich = (o: StoredRich): Scalar => richReviver?.(o) ?? ERR.VALUE;
+
 /** null is the blank cell. */
-export type Scalar = number | string | boolean | CellError | null;
+export type Scalar = number | string | boolean | CellError | Rich | null;
 
 export class Matrix {
   constructor(public readonly data: Scalar[][]) {}
@@ -81,10 +110,10 @@ export function round15(n: number): number {
 }
 
 /** Plain-JSON form of a computed scalar for persistence (cached values). */
-export type StoredScalar = number | string | boolean | { e: string } | null;
-export const toStored = (v: Scalar): StoredScalar => (v instanceof CellError ? { e: v.code } : v);
+export type StoredScalar = number | string | boolean | { e: string } | StoredRich | null;
+export const toStored = (v: Scalar): StoredScalar => (v instanceof CellError ? { e: v.code } : v instanceof Rich ? v.stored() : v);
 export const fromStored = (v: StoredScalar | undefined): Scalar => {
   if (v === undefined || v === null) return null;
-  if (typeof v === 'object') return errorFromCode(v.e) ?? ERR.VALUE;
+  if (typeof v === 'object') return isStoredRich(v) ? reviveRich(v) : errorFromCode((v as { e: string }).e) ?? ERR.VALUE;
   return v;
 };

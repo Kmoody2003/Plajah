@@ -2,8 +2,8 @@
 // A program is a week-by-week plan whose weeks point at Verse passages and Sacred Library readings,
 // plus Academia courses, a dedicated Classroom Chat Room, and an Academia Classroom (roster, assignments,
 // paper worksheet scanner, and Tela lesson builder).
-import { opsDb, auth } from './firebase';
-import { doc, collection, setDoc, getDocs, query, where, deleteDoc } from 'firebase/firestore';
+import { db, opsDb, auth } from './firebase';
+import { doc, collection, getDoc, setDoc, getDocs, query, where, deleteDoc } from 'firebase/firestore';
 import { parseRef, refId, formatRef } from './scriptureRef';
 import { createChurchClass } from './churchConsoleService';
 import { classChatRoomId } from './orgChatService';
@@ -19,6 +19,8 @@ export interface PlanWeek {
   note: string;
   library?: string;
   worksheetPrompt?: string;
+  /** Lessons/worksheets (IngestedCurriculumUnit ids) added to this week from the class Lessons channel. */
+  unitIds?: string[];
 }
 
 export interface ClassChatMessage {
@@ -39,15 +41,43 @@ export interface ChurchProgram {
   description: string;
   meetingSchedule?: string;
   leadInstructor?: string;
+  /** The department (Organization.ministries id) that runs this class. Its members see and edit it. */
+  departmentId?: string;
   /** Multi-role Christian Education team: Non-Credentialed Instructors, Department Heads, Department Admins & Volunteers. */
   assignedTeam?: Array<{ uid?: string; personId?: string; name: string; roleKey: 'INSTRUCTOR' | 'DEPARTMENT_HEAD' | 'DEPARTMENT_ADMIN' | 'DEPARTMENT_VOLUNTEER' }>;
   courseIds: string[];
   weeks: PlanWeek[];
+  /** Enrolled students. Kids without a Plajah account are listed by name (personId from ChMS) and do paper work. */
+  students?: ClassRosterStudent[];
+  /** Denormalised for security rules: uids that can see class work / that can teach this class. */
+  studentUids?: string[];
+  teacherUids?: string[];
+  /** Short code a student types to ask to join (teacher approves). */
+  joinCode?: string;
+  /** Open class: anyone who can see the church's Christian Ed page may tune in to its live session.
+   *  Mirrored to churchOpenClasses/{id} as a roster-free public card (see openClassCard). */
+  openClass?: boolean;
+  /** Set on cards loaded from churchOpenClasses: this viewer is not on the class, they can only watch live. */
+  publicCard?: boolean;
+  /** Week the class is on right now (index into weeks). */
+  currentWeek?: number;
+  coverHue?: string;
   classroomId?: string;
   chatRoomId: string;
   chatMessages?: ClassChatMessage[];
   createdBy: string;
   createdAt: number;
+}
+
+export interface ClassRosterStudent {
+  id: string;
+  uid?: string;
+  personId?: string;
+  name: string;
+  avatar?: string;
+  guardianName?: string;
+  guardianUid?: string;
+  addedAt: number;
 }
 
 export const KIND_LABEL: Record<ProgramKind, string> = {
@@ -304,17 +334,115 @@ function writeLocalPrograms(orgId: string, list: ChurchProgram[]): void {
 
 const col = () => collection(opsDb, 'churchPrograms');
 
-export async function listPrograms(orgId: string): Promise<ChurchProgram[]> {
-  const local = readLocalPrograms(orgId);
+/** The public, roster-free card an open class publishes so people outside the class can find it and tune in.
+ *  No students, guardians, weeks or chat: only what the class page header and live room need. */
+export function openClassCard(p: ChurchProgram) {
+  return {
+    id: p.id, orgId: p.orgId, name: p.name, kind: p.kind, ageBand: p.ageBand || '', description: p.description || '',
+    meetingSchedule: p.meetingSchedule || '', leadInstructor: p.leadInstructor || '', coverHue: p.coverHue || '',
+    teacherUids: p.teacherUids || [], createdBy: p.createdBy, createdAt: p.createdAt, openClass: true as const,
+  };
+}
+
+/** A public card as a ChurchProgram the hub can render (watch-only: no roster, no plan). */
+function fromOpenCard(c: ReturnType<typeof openClassCard>): ChurchProgram {
+  return {
+    ...c, courseIds: [], weeks: [], students: [], studentUids: [], chatRoomId: '', publicCard: true,
+  } as ChurchProgram;
+}
+
+/** Open classes of an org (watch-only cards). Internal: the server hands them only to the org's members,
+ *  staff and leaders (GET /api/elevate/access/open-classes). Empty for anyone else or when offline. */
+export async function listOpenClasses(orgId: string): Promise<ChurchProgram[]> {
   try {
-    const snap = await getDocs(query(col(), where('orgId', '==', orgId)));
-    const remote = snap.docs.map(d => d.data() as ChurchProgram);
+    const token = await auth.currentUser?.getIdToken?.();
+    if (!token) return [];
+    const res = await fetch(`/api/elevate/access/open-classes?orgId=${encodeURIComponent(orgId)}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return [];
+    const data = await res.json() as { classes?: Array<ReturnType<typeof openClassCard>> };
+    return (data.classes || []).map(fromOpenCard);
+  } catch {
+    return [];
+  }
+}
+
+/** Is this class open to the org right now? Explicitly open, or still being set up (no students yet). */
+export const isOpenToOrg = (p: Pick<ChurchProgram, 'openClass' | 'students'>) => !!p.openClass || (p.students || []).length === 0;
+
+/** Publish or withdraw the class's org card so it matches isOpenToOrg. Teachers only (rules); errors are ignored. */
+export async function syncOpenClassCard(p: ChurchProgram): Promise<void> {
+  if (p.publicCard) return;
+  const card = doc(opsDb, 'churchOpenClasses', p.id);
+  await (isOpenToOrg(p) ? setDoc(card, JSON.parse(JSON.stringify(openClassCard(p)))) : deleteDoc(card)).catch(() => {});
+}
+
+/** Auto check-in: an enrolled student who tuned in to the live class is marked present for today.
+ *  One doc per class, day and student (churchClassAttendance/{programId}__{YYYY-MM-DD}__{uid}), so
+ *  re-joining the same day is a no-op. Only the student writes their own row; teachers read them. */
+export async function checkInLiveClass(p: Pick<ChurchProgram, 'id' | 'orgId'>, viewer: { uid: string; name: string }): Promise<boolean> {
+  if (!viewer.uid) return false;
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  try {
+    await setDoc(doc(opsDb, 'churchClassAttendance', `${p.id}__${date}__${viewer.uid}`), {
+      programId: p.id, orgId: p.orgId, uid: viewer.uid, name: (viewer.name || 'Student').slice(0, 100),
+      date, status: 'present', source: 'live', checkedInAt: Date.now(),
+    });
+    return true;
+  } catch (e) {
+    console.warn('[christianEd] live check-in failed:', (e as Error)?.message);
+    return false;
+  }
+}
+
+export interface LiveCheckIn { uid: string; name: string; checkedInAt: number }
+/** Teachers: who checked in to today's live class. */
+export async function listLiveCheckIns(programId: string, date: string): Promise<LiveCheckIn[]> {
+  try {
+    const snap = await getDocs(query(collection(opsDb, 'churchClassAttendance'), where('programId', '==', programId), where('date', '==', date)));
+    return snap.docs.map(d => d.data() as LiveCheckIn).sort((a, b) => a.checkedInAt - b.checkedInAt);
+  } catch {
+    return [];
+  }
+}
+
+export async function listPrograms(orgId: string): Promise<ChurchProgram[]> {
+  let local = readLocalPrograms(orgId);
+  try {
+    let remote: ChurchProgram[];
+    try {
+      // Church people staff may list every class.
+      const snap = await getDocs(query(col(), where('orgId', '==', orgId)));
+      remote = snap.docs.map(d => d.data() as ChurchProgram);
+    } catch {
+      // Everyone else sees only the classes they teach or are enrolled in (rules refuse the rest).
+      const uid = auth.currentUser?.uid;
+      if (!uid) throw new Error('signed out');
+      const [taught, enrolled] = await Promise.all(['teacherUids', 'studentUids'].map(f =>
+        getDocs(query(col(), where('orgId', '==', orgId), where(f, 'array-contains', uid))).catch(() => null)));
+      // Plus the classes of the departments this person belongs to.
+      const org = (await getDoc(doc(db, 'organizations', orgId)).catch(() => null))?.data();
+      const deptIds = Object.entries((org?.departmentUids || {}) as Record<string, string[]>).filter(([, uids]) => uids.includes(uid)).map(([id]) => id);
+      const byDept = await Promise.all(deptIds.map(d => getDocs(query(col(), where('orgId', '==', orgId), where('departmentId', '==', d))).catch(() => null)));
+      if (!taught && !enrolled && !byDept.some(Boolean)) {
+        const open = await listOpenClasses(orgId);
+        if (open.length) return open;
+        throw new Error('no access');
+      }
+      remote = [...(taught?.docs || []), ...(enrolled?.docs || []), ...byDept.flatMap(s => s?.docs || [])].map(d => d.data() as ChurchProgram);
+      // Drop classes an earlier session cached on this device that this person is not part of.
+      const mine = (p: ChurchProgram) => !!(p.teacherUids?.includes(uid) || p.studentUids?.includes(uid) || p.createdBy === uid || remote.some(r => r.id === p.id));
+      local = local.filter(mine);
+    }
     const byId = new Map<string, ChurchProgram>();
-    for (const p of local) byId.set(p.id, p);
+    for (const p of local) if (!p.publicCard) byId.set(p.id, p);
     for (const p of remote) byId.set(p.id, p);
     const merged = Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt);
     if (merged.length > 0) writeLocalPrograms(orgId, merged);
-    return merged;
+    // Open classes this person isn't on: watch-only cards (never cached as full classes).
+    const open = (await listOpenClasses(orgId)).filter(c => !byId.has(c.id));
+    return [...merged, ...open];
   } catch {
     return local.sort((a, b) => a.createdAt - b.createdAt);
   }
@@ -327,14 +455,24 @@ export async function saveProgram(p: ChurchProgram): Promise<void> {
     if (r.refId) o.refId = r.refId;
     if (w.library) o.library = w.library;
     if (w.worksheetPrompt) o.worksheetPrompt = w.worksheetPrompt;
+    if (w.unitIds?.length) o.unitIds = w.unitIds;
     return o;
   });
+  // A class belongs to the org's Christian Education department unless it says otherwise.
+  const org = p.departmentId ? null : (await getDoc(doc(db, 'organizations', p.orgId)).catch(() => null))?.data();
+  const departmentId = p.departmentId || (org?.ministries as Array<{ id: string; name: string }> | undefined)?.find(m => /christian\s*ed|education|sunday\s*school|discipleship/i.test(m.name))?.id;
+  if (p.publicCard) return; // a watch-only card is never saved over the real class
   const normalized: ChurchProgram = {
     ...p,
+    ...(departmentId ? { departmentId } : {}),
     chatRoomId: p.chatRoomId || classChatRoomId(p.orgId, p.id),
     weeks,
     courseIds: p.courseIds || [],
     chatMessages: p.chatMessages || [],
+    studentUids: Array.from(new Set((p.students || []).map(x => x.uid).filter((u): u is string => !!u))),
+    teacherUids: Array.from(
+      new Set([p.createdBy, ...(p.assignedTeam || []).map(t => t.uid)].filter((u): u is string => !!u))
+    ),
   };
 
   // Persist locally first so UI is immediate and resilient
@@ -342,7 +480,11 @@ export async function saveProgram(p: ChurchProgram): Promise<void> {
   writeLocalPrograms(p.orgId, [...current, normalized]);
 
   try {
-    await setDoc(doc(opsDb, 'churchPrograms', normalized.id), normalized);
+    await setDoc(doc(opsDb, 'churchPrograms', normalized.id), JSON.parse(JSON.stringify(normalized)));
+    // Open (or still empty) classes publish a roster-free card the org's members can find; closing removes it.
+    void syncOpenClassCard(normalized);
+    // Students on the roster hold the Enrolled Student role for this class (services/enrollmentCore.ts).
+    void import('./enrollments').then(m => m.syncProgramEnrollments(normalized.id, normalized.studentUids || [])).catch(() => {});
   } catch {
     // Offline or demo org fallback already saved in localStorage
   }
@@ -354,7 +496,9 @@ export async function deleteProgram(id: string, orgId?: string): Promise<void> {
     writeLocalPrograms(orgId, remaining);
   }
   try {
+    await deleteDoc(doc(opsDb, 'churchOpenClasses', id)).catch(() => {});
     await deleteDoc(doc(opsDb, 'churchPrograms', id));
+    void import('./enrollments').then(m => m.endProgramEnrollments(id)).catch(() => {});
   } catch {
     // ignore
   }

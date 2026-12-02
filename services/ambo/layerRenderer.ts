@@ -14,8 +14,9 @@
 import { compositeOrder, type LayerSlot, type LiveStack, type MaskSpec, type TransformSpec } from './showModel';
 import { canUpdateInPlace, createSource, type LayerSource } from './layerSources';
 import { isMediaTemplate } from './telaTemplateSource';
-import { computePlacement, drawBackdrop, normalizeFit, BACKDROP_SLOTS, type FitSpec, type BackdropScratch } from './outputFit';
+import { computePlacement, defaultFitMode, drawBackdrop, normalizeFit, BACKDROP_SLOTS, type FitSpec, type BackdropScratch } from './outputFit';
 import { getProgramEpochMs } from './programBus';
+import { heavyFrameDivisor, reportFrame, type RenderRole } from './renderBudget';
 import type { LayerContent } from './showModel';
 
 export interface RenderFrame { w: number; h: number; }
@@ -25,7 +26,17 @@ interface Entry {
   content: LayerContent;
   /** When the layer went live — a re-take of a media slide (same content, new since) restarts it. */
   since?: number;
+  /** Last frame of a heavy procedural layer, reused on the frames the render budget skips. */
+  cache?: { parts: Array<{ img: CanvasImageSource; blend?: GlobalCompositeOperation; alpha?: number }> | null; img: CanvasImageSource | null };
 }
+
+/**
+ * Canvas 2D procedural looks whose every frame is real GPU work (the 72 worship/scripture
+ * visualizers). Under a tight render budget they render every Nth frame and the compositor reuses
+ * the last one between. Only 2D canvases qualify: they keep their pixels, whereas the GL
+ * generators' drawing buffers are not preserved. Video, live inputs and images are never skipped.
+ */
+const HEAVY_KINDS = new Set(['LYRICS', 'SCRIPTURE']);
 
 export interface RendererOptions {
   /** Transparent background for a switcher key. Otherwise the frame is black. */
@@ -44,6 +55,11 @@ export interface RendererOptions {
   audioEnabled?: boolean;
   /** Optional hook invoked after each composite frame is drawn to this.canvas. */
   onFrame?: (canvas: HTMLCanvasElement) => void;
+  /**
+   * 'program' (default) drives a picture the room sees; 'monitor' is an operator preview,
+   * multiview tile or editor canvas — its heavy layers run slower so Program gets the GPU first.
+   */
+  role?: RenderRole;
 }
 
 /** A program take's transition. `cut` (or 0 s) switches instantly; every other named transition dissolves. */
@@ -69,6 +85,7 @@ export class LayerRenderer {
   /** Sources playing an exit animation after their slot was cleared. */
   private ghosts: Array<{ source: LayerSource; until: number }> = [];
   private backdrop: BackdropScratch = { small: null };
+  private frameNo = 0;
 
   constructor(private canvas: HTMLCanvasElement, private frame: RenderFrame = { w: 1920, h: 1080 }) {
     canvas.width = frame.w;
@@ -132,6 +149,7 @@ export class LayerRenderer {
         if (typeof s.update === 'function') s.update(layer.content);
         existing.content = layer.content;
         existing.since = layer.since;
+        existing.cache = undefined; // new words/fields show on the very next frame
         continue;
       }
 
@@ -196,6 +214,7 @@ export class LayerRenderer {
       if (!this.running) return;
       const epochMs = getProgramEpochMs();
       const timeSec = epochMs > 0 ? (Date.now() - epochMs) / 1000 : (performance.now() - this.startedAt) / 1000;
+      reportFrame();
       this.drawFrame(timeSec);
       this.raf = requestAnimationFrame(loop);
     };
@@ -232,14 +251,25 @@ export class LayerRenderer {
     ctx.save();
     applyTransform(ctx, this.opts.outputTransform, w, h);
 
+    const every = heavyFrameDivisor(this.opts.role);
+    const fresh = this.frameNo++ % every === 0;
     for (const { slot, layer } of compositeOrder(this.stack)) {
       const entry = this.entries.get(slot);
       if (!entry) continue;
       // A source may supply PARTS (e.g. a look's background art with its own
       // blend mode, then its text) so art composes onto the layers beneath
       // while the words stay crisp.
-      const parts = (entry.source as any).parts?.(timeSec) as Array<{ img: CanvasImageSource; blend?: GlobalCompositeOperation; alpha?: number }> | null | undefined;
-      const img = parts ? null : entry.source.frame(timeSec);
+      const heavy = every > 1 && HEAVY_KINDS.has(entry.content.kind as string);
+      let parts: Array<{ img: CanvasImageSource; blend?: GlobalCompositeOperation; alpha?: number }> | null | undefined;
+      let img: CanvasImageSource | null;
+      if (heavy && !fresh && entry.cache) {
+        // Skipped frame: the source's canvas still holds its last render — composite that.
+        ({ parts, img } = entry.cache);
+      } else {
+        parts = (entry.source as any).parts?.(timeSec);
+        img = parts ? null : entry.source.frame(timeSec);
+        entry.cache = heavy ? { parts: parts ?? null, img } : undefined;
+      }
       if (!parts && !img) continue;
 
       ctx.save();
@@ -295,9 +325,9 @@ export class LayerRenderer {
   }
 
   /**
-   * Media with an intrinsic aspect (image, video, live feed, Lottie) is FITTED to the output instead of
-   * cropped: letterboxed / pillarboxed when the aspect really differs, with the bars filled (blur,
-   * abstraction, colour) when it is the background. Procedural sources (generators, text, scripture,
+   * Media with an intrinsic aspect (image, video, live feed, Lottie) follows the bus's fit: by default
+   * full-screen media fills the bus and props stay whole; 'auto' letterboxes when the aspect really
+   * differs, with the bars filled (blur, abstraction, colour) when it is the background. Procedural sources (generators, text, scripture,
    * templates, lyrics…) already re-flow to the output, so they keep filling it.
    */
   private drawFitted(
@@ -313,7 +343,7 @@ export class LayerRenderer {
       (fitOpts.zoom !== undefined && fitOpts.zoom !== 1) ||
       (fitOpts.ox !== undefined && fitOpts.ox !== 0) ||
       (fitOpts.oy !== undefined && fitOpts.oy !== 0) ||
-      (fitOpts.mode !== undefined && fitOpts.mode !== 'auto')
+      fitOpts.mode === 'stretch'
     );
     if (!explicit && !intrinsic && !hasOutputZoomOrPan) {
       // Words must never be cropped: if a text-like source is still at another
@@ -328,6 +358,8 @@ export class LayerRenderer {
     // An IMAGE's own fit setting is honoured when nothing more specific is set.
     const legacy = kind === 'IMAGE' ? (content as any).fit : undefined;
     const base: Partial<FitSpec> = { ...(this.opts.fit || {}), ...(legacy === 'cover' ? { mode: 'fill' } : legacy === 'fill' ? { mode: 'stretch' } : legacy === 'contain' ? { mode: 'auto' } : {}), ...(explicit || {}) };
+    // Unset means nobody asked for bars: full-screen media fills the bus (see defaultFitMode).
+    if (!base.mode) base.mode = defaultFitMode(slot);
     const fit = normalizeFit(base);
     const p = computePlacement(natural, this.frame, fit);
     if (p.letterboxed && BACKDROP_SLOTS.has(slot) && natural) drawBackdrop(ctx, fit, img, natural, this.frame, timeSec, this.backdrop);

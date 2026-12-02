@@ -5,12 +5,12 @@
  *   RULES  — agent.ts parser, instant and offline (on-site with no signal).
  *   LOCAL  — the user's own GPU: desktop-app LLM for the agent (services/ai/localLane.ts) and the Plajah GPU
  *            sidecar / Tela Diffusion runtime for decor renders. Nothing leaves the machine.
- *   CLOUD  — Gemini through /api/floor-plan (key on the server).
+ *   CLOUD  — Gemini through /api/floor-plan for text/vision; GenCloud (credits, tiers, Stripe packs) for renders.
  * Every lane's output goes through sanitizeOps / sanitizeVision before it touches the plan.
  */
 import { agentSystemPrompt, agentUserPrompt, parseAgentJson, parseCommand, type AgentTurn, type PlanOp } from './agent';
 import { pickKeyframes, sanitizeVision, sharpness, VISION_SYSTEM, type VisionResult } from './capture';
-import { decorEditPrompt, decorPrompt, type DecorTurn } from './decor';
+import { decorEditPrompt, decorPrompt } from './decor';
 import type { FloorPlan } from './model';
 import { planFingerprintOf } from './integrity';
 
@@ -113,33 +113,35 @@ export async function videoKeyframes(file: Blob, n = 8, every = 0.5, onProgress?
   } finally { URL.revokeObjectURL(url); }
 }
 
-/** What the server offers (no sign-in needed): which cloud generators are configured, prices, hourly limits. */
-export interface Providers { gemini: boolean; fal: boolean; renderDefault: 'FAL' | 'GEMINI' | null; falPricePerImage: number; limitsPerHour: { render: number; analysis: number; agent: number } }
-let providersCache: Promise<Providers | null> | null = null;
-export function cloudProviders(): Promise<Providers | null> {
-  providersCache ||= fetch('/api/floor-plan/providers').then(r => (r.ok ? r.json() : null)).catch(() => null);
-  return providersCache;
-}
-
 /**
- * Venue photos → rooms. Local first: a multimodal on-device model (Gemma 3/4 with its mmproj projector, through the
- * desktop app) reads the photos on the user's GPU and nothing leaves the PC. Falls back to the cloud (Gemini vision)
- * when no vision model is installed or the local answer has no usable room. Both answers go through sanitizeVision.
+ * Venue photos → rooms. Local first: the desktop app's Gemma 4 vision model (services/windowsBridgeService
+ * nativeLlmLook — one picture per look, projector + model downloadable from the app) reads up to three photos on the
+ * user's GPU and nothing leaves the PC; the most confident room wins. Falls back to the cloud (Gemini vision via
+ * /api/floor-plan/analyze). Both answers go through sanitizeVision.
  */
 export async function analyzeVenue(imgs: Img[], opts: { source?: 'PHOTOS' | 'VIDEO'; hint?: string; prefer?: Lane } = {}): Promise<VisionResult & { lane: Lane; model?: string }> {
   const source = opts.source === 'VIDEO' ? 'VIDEO' : 'AI_VISION';
   let localErr = '';
   if (opts.prefer !== 'CLOUD') {
     try {
-      const { localVision } = await import('../ai/localLane');
-      // Local GPUs: 4 frames keep a 4-8 GB card responsive; the projector encodes each image into ~256 tokens.
-      const head = `${opts.source === 'VIDEO' ? 'These are keyframes from one walkthrough video, in order.' : 'These are photos of one venue.'}${opts.hint ? ` Planner notes: ${opts.hint}` : ''}`;
-      const r = await localVision(VISION_SYSTEM, head, imgs.slice(0, 4).map(imgUrl), { maxTokens: 2500 });
-      const parsed = sanitizeVision(JSON.parse(r.text.match(/\{[\s\S]*\}/)?.[0] || '{}'), source);
-      if (parsed.rooms.length) return { ...parsed, lane: 'LOCAL', model: r.model };
-      localErr = 'The on-device model returned no room.';
+      const { getNativeLlmStatus, nativeLlmLook, isWindowsApp } = await import('../windowsBridgeService');
+      if (!isWindowsApp()) throw new Error('On-device vision runs in the Plajah desktop app.');
+      const st = await getNativeLlmStatus();
+      if (!st.vision) throw new Error('The Gemma 4 vision model is not installed yet (download it from the desktop app\'s AI settings).');
+      let best: (VisionResult & { model: string }) | null = null;
+      for (const img of imgs.slice(0, 3)) {
+        const head = `${opts.hint ? `Planner notes: ${opts.hint}\n` : ''}This is one ${opts.source === 'VIDEO' ? 'keyframe of a walkthrough video' : 'photo'} of the venue.`;
+        const r = await nativeLlmLook(imgUrl(img), `${VISION_SYSTEM}\n\n${head}`, { prefill: '{', maxTokens: 1600 });
+        if (!r.success) { localErr = r.error || 'The on-device model could not answer.'; continue; }
+        const text = r.text.trim().startsWith('{') ? r.text : `{${r.text}`;
+        const parsed = sanitizeVision(JSON.parse(text.match(/\{[\s\S]*\}/)?.[0] || '{}'), source);
+        const conf = parsed.rooms[0]?.source?.confidence ?? 0;
+        if (parsed.rooms.length && conf > (best?.rooms[0]?.source?.confidence ?? -1)) best = { ...parsed, model: r.model };
+      }
+      if (best) return { ...best, lane: 'LOCAL' };
+      localErr ||= 'The on-device model returned no room.';
     } catch (e: any) { localErr = e?.message || String(e); }
-    if (opts.prefer === 'LOCAL') throw new Error(`${localErr} Switch to Cloud, or use the trace tools.`);
+    if (opts.prefer === 'LOCAL') throw new Error(`${localErr} Switch to Cloud, or use the trace / CAD import tools.`);
   }
   // The server already sanitises (capture.ts sanitizeVision); rooms arrive validated and clamped.
   const r = await api<VisionResult & { usage?: { model?: string } }>('analyze', { images: imgs, hint: opts.hint, source: opts.source });
@@ -147,15 +149,51 @@ export async function analyzeVenue(imgs: Img[], opts: { source?: 'PHOTOS' | 'VID
 }
 
 // ── Decor renders ──────────────────────────────────────────────────────────────────────────────────────────
+//
+// CLOUD renders run through GenCloud (services/genCloud): Plajah engines on Plajah's provider accounts, paid in the
+// user's credits (Plajah+ monthly allowance + Stripe credit packs), held on submit and charged only on success,
+// moderated and labelled AI-generated. With a reference (the to-scale 3D snapshot, or the previous render for a
+// follow-up edit) we use the instruction-editing engine so the layout is kept; without one, text-to-image.
+// GenCloud only accepts reference images already in Plajah storage, so the snapshot is uploaded first.
+// LOCAL renders stay free on the user's GPU (sidecar img2img).
 
-export type CloudProvider = 'AUTO' | 'FAL' | 'GEMINI';
-export interface Render { id: string; img?: Img; url?: string; prompt: string; ask: string; lane: Lane; at: number; model?: string; provider?: 'FAL' | 'GEMINI' | 'LOCAL'; estUsd?: number | null; planFingerprint?: string }
+export const DECOR_EDIT_ENGINE = 'edit-image';
+export const DECOR_T2I_ENGINE = 'pro-image';
+export const decorEngineFor = (hasReference: boolean) => (hasReference ? DECOR_EDIT_ENGINE : DECOR_T2I_ENGINE);
 
-export async function renderDecor(plan: FloorPlan, ask: string, opts: { reference?: Img; history?: Render[]; prefer?: Lane; provider?: CloudProvider; view?: 'WIDE' | 'TABLESCAPE' | 'FOCAL' | 'ENTRANCE' } = {}): Promise<Render> {
+export interface Render { id: string; img?: Img; url?: string; prompt: string; ask: string; lane: Lane; at: number; model?: string; engine?: string; credits?: number; planFingerprint?: string }
+
+/** A GenCloud refusal the UI can act on (out of credits → packs; lane locked → upgrade). */
+export class RenderBlocked extends Error {
+  constructor(message: string, public code?: string, public upgradeTo?: string) { super(message); }
+}
+
+async function uploadReference(planId: string, img: Img): Promise<string> {
+  const { uploadPlanFile } = await import('./reviewService');
+  const blob = await (await fetch(imgUrl(img))).blob();
+  return (await uploadPlanFile(planId, blob, `render_ref_${Date.now()}.jpg`, 'RENDER')).url;
+}
+
+async function genCloudRender(engine: string, prompt: string, imageUrl: string | undefined, onStatus?: (s: string) => void) {
+  const { genCloud, failed } = await import('../genCloud/client');
+  const sub = await genCloud.submit({ engine, prompt, aspect: '16:9', count: 1, ...(imageUrl ? { imageUrl } : {}) });
+  if (failed(sub)) throw new RenderBlocked(sub.error, sub.code, sub.upgradeTo);
+  let job = sub.job;
+  for (let i = 0; i < 120 && (job.status === 'queued' || job.status === 'running'); i++) {
+    onStatus?.(job.status === 'queued' ? 'Queued…' : 'Rendering…');
+    await new Promise(r => setTimeout(r, 2000));
+    const j = await genCloud.job(job.id);
+    if (!failed(j)) job = j.job;
+  }
+  if (job.status !== 'succeeded' || !job.outputs[0]?.url) throw new Error(job.error || 'The render did not finish (no credits were charged).');
+  return { url: job.outputs[0].url, credits: job.credits, engine: job.engine };
+}
+
+export async function renderDecor(plan: FloorPlan, ask: string, opts: { reference?: Img; history?: Render[]; prefer?: Lane; view?: 'WIDE' | 'TABLESCAPE' | 'FOCAL' | 'ENTRANCE'; onStatus?: (s: string) => void } = {}): Promise<Render> {
   // Every render is stamped with the plan it was made from, so a client never approves a picture of an older layout.
   const planFingerprint = planFingerprintOf(plan);
   const prev = opts.history?.[opts.history.length - 1];
-  const editing = !!prev?.img && !!opts.history?.length;
+  const editing = !!prev && !!(prev.img || prev.url);
   const prompt = editing ? decorEditPrompt(plan, ask) : decorPrompt(plan, ask, { view: opts.view, withReference: !!opts.reference });
   const id = `r_${Date.now().toString(36)}`;
   const order: Lane[] = opts.prefer === 'LOCAL' ? ['LOCAL', 'CLOUD'] : ['CLOUD', 'LOCAL'];
@@ -164,22 +202,28 @@ export async function renderDecor(plan: FloorPlan, ask: string, opts: { referenc
     try {
       if (lane === 'LOCAL') {
         // img2img from the previous render (edit) or the 3D snapshot (first render); strength keeps the layout.
-        const src = editing ? prev!.img! : opts.reference;
-        const body = { prompt, negativePrompt: 'people, text, watermark, distorted furniture, extra tables, warped perspective', width: 1024, height: 640, steps: 6, modelId: 'auto', ...(src ? { sourceImage: imgUrl(src), strength: editing ? 0.45 : 0.62 } : {}) };
+        const src = editing ? (prev!.img ? imgUrl(prev!.img) : prev!.url) : opts.reference ? imgUrl(opts.reference) : undefined;
+        const body = { prompt, negativePrompt: 'people, text, watermark, distorted furniture, extra tables, warped perspective', width: 1024, height: 640, steps: 6, modelId: 'auto', ...(src ? { sourceImage: src, strength: editing ? 0.45 : 0.62 } : {}) };
         for (const ep of ['http://127.0.0.1:51122/generate', '/api/local-ai/generate']) {
           try {
             const r = await fetch(ep, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
             const j = await r.json();
-            if (j?.success && j.mediaUrl) return { id, url: j.mediaUrl, prompt, ask, lane, at: Date.now(), model: j.model || 'local', provider: 'LOCAL', estUsd: 0, planFingerprint };
+            if (j?.success && j.mediaUrl) return { id, url: j.mediaUrl, prompt, ask, lane, at: Date.now(), model: j.model || 'local', credits: 0, planFingerprint };
             lastErr = j?.error || 'Local generator returned nothing.';
           } catch (e: any) { lastErr = e?.message || 'Local generator not running.'; }
         }
         continue;
       }
-      const history: DecorTurn[] = (opts.history || []).slice(-2).flatMap(h => [{ role: 'user' as const, text: h.ask }, ...(h.img ? [{ role: 'model' as const, text: 'Render', image: h.img }] : [])]);
-      const r = await api<{ image: Img; model: string; provider: 'FAL' | 'GEMINI'; estUsd: number | null }>('decorate', { prompt, reference: editing ? undefined : opts.reference, history: editing ? history : [], provider: opts.provider || 'AUTO' });
-      return { id, img: r.image, prompt, ask, lane, at: Date.now(), model: r.model, provider: r.provider, estUsd: r.estUsd, planFingerprint };
-    } catch (e: any) { lastErr = e?.message || String(e); }
+      opts.onStatus?.('Preparing…');
+      const refUrl = editing ? (prev!.url && /^https:\/\/(firebasestorage|storage)\.googleapis\.com\//.test(prev!.url) ? prev!.url : prev!.img ? await uploadReference(plan.id, prev!.img) : undefined)
+        : opts.reference ? await uploadReference(plan.id, opts.reference) : undefined;
+      const r = await genCloudRender(decorEngineFor(!!refUrl), prompt, refUrl, opts.onStatus);
+      return { id, url: r.url, prompt, ask, lane, at: Date.now(), engine: r.engine, credits: r.credits, planFingerprint };
+    } catch (e: any) {
+      if (e instanceof RenderBlocked && opts.prefer !== 'CLOUD') { lastErr = e.message; continue; }
+      if (e instanceof RenderBlocked) throw e;
+      lastErr = e?.message || String(e);
+    }
   }
-  throw new Error(`Couldn't render (${lastErr}). Start the Plajah desktop GPU runtime for local renders, or sign in for cloud renders.`);
+  throw new Error(`Couldn't render (${lastErr}). Start the Plajah desktop GPU runtime for free local renders, or sign in for cloud renders.`)
 }

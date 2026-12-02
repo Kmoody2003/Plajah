@@ -27,7 +27,7 @@ import {
   Compass,
 } from 'lucide-react';
 import { db, auth, joinClubTeam } from '../../services/backendService';
-import { storage } from '../../services/firebase';
+import { storage, opsDb } from '../../services/firebase';
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import {
   collection,
@@ -55,6 +55,7 @@ import { LivePollsPanel } from './LivePollsPanel';
 import { CAST_EMOTES, type CastEmoteId } from '../../services/halloween/ravencrestCastStage';
 import { PoseTracker, type PoseFrame } from '../../services/vtuber/poseTracker';
 import { AsyncPoseTracker } from '../../services/vtuber/poseTrackerAsync';
+import { createLiveLift, type LiveLift } from '../../services/mocap/liveLift';
 import { ClipRecorder } from './ClipRecorder';
 import { PUMPKIN_PATCH_CLUB_ID, openClubRoom, teamRoomFor } from '../../services/halloween/pumpkinPatchClub';
 import {
@@ -335,6 +336,8 @@ export const HalloweenVaultChatAndFanRoom: React.FC<HalloweenVaultChatAndFanRoom
   // Full-body tracking for the 3D characters (MediaPipe pose, loaded on first use).
   // Worker first (30 Hz, off the main thread); the blocking tracker only if workers can't run it.
   const poseTrackerRef = useRef<{ state: 'loading' | 'ready' | 'failed'; async?: AsyncPoseTracker; sync?: PoseTracker } | null>(null);
+  /** Body correction for the cast puppets' 3D body (services/mocap/liveLift). */
+  const liveLiftRef = useRef<LiveLift | null>(null);
   /** Latest person mask: the real body is dimmed behind the 3D character (segmentation). */
   const personMaskRef = useRef<PoseFrame['mask'] | null>(null);
   const castCharacter = useMemo(
@@ -397,7 +400,7 @@ export const HalloweenVaultChatAndFanRoom: React.FC<HalloweenVaultChatAndFanRoom
   useEffect(() => {
     try {
       const chatQ = query(
-        collection(db, 'halloweenVaultRooms', 'main_vault', 'chat'),
+        collection(opsDb, 'halloweenVaultRooms', 'main_vault', 'chat'),
         orderBy('at', 'desc'),
         limit(50)
       );
@@ -518,7 +521,8 @@ export const HalloweenVaultChatAndFanRoom: React.FC<HalloweenVaultChatAndFanRoom
       const overlay = castOverlayRef.current;
       if (overlay && castActiveRef.current) {
         const pt = poseTrackerRef.current;
-        const applyPose = (fr: PoseFrame | null) => {
+        const applyPose = (raw: PoseFrame | null) => {
+          const fr = videoEl ? (liveLiftRef.current ??= createLiveLift()).apply(raw, videoEl.videoWidth, videoEl.videoHeight) : raw;
           overlay.setBodyPose(fr?.world ? { world: fr.world } : null);
           if (fr?.mask) personMaskRef.current = fr.mask;
         };
@@ -784,7 +788,7 @@ export const HalloweenVaultChatAndFanRoom: React.FC<HalloweenVaultChatAndFanRoom
     try {
       // Same id locally and in Firestore, so the snapshot replaces the optimistic copy
       // instead of showing the message twice.
-      await setDoc(doc(db, 'halloweenVaultRooms', 'main_vault', 'chat', newMsg.id), {
+      await setDoc(doc(opsDb, 'halloweenVaultRooms', 'main_vault', 'chat', newMsg.id), {
         uid: newMsg.uid,
         displayName: newMsg.displayName,
         photoURL: newMsg.photoURL || null,
@@ -923,7 +927,7 @@ export const HalloweenVaultChatAndFanRoom: React.FC<HalloweenVaultChatAndFanRoom
               </span>
             </div>
             <h2 className="text-[1.65rem] leading-[1.05] sm:text-4xl font-black uppercase tracking-tight text-white">
-              <span className="hidden sm:inline">Halloween Curation </span><span className="text-orange-400">Fan Room</span> &amp; Live Filter Chat
+              <span className="hidden sm:inline">Plajah Horror Classics </span><span className="text-orange-400">Fan Room</span> &amp; Live Filter Chat
             </h2>
             <p className="text-[13px] sm:text-sm text-white/65 max-w-3xl leading-relaxed line-clamp-3 sm:line-clamp-none">
               Transform any talking head into a realistic <span className="text-orange-300 font-bold">Carved Jack-o’-Lantern</span>,{' '}

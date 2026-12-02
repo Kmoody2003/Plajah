@@ -303,7 +303,6 @@ describe('exports & decor', () => {
 import { parseLength, formatLength } from '../services/floorPlan/units';
 import { normalizePlan, planFingerprintOf, reconcile, selfIntersects } from '../services/floorPlan/integrity';
 import { planToDxf, dxfToRoom } from '../services/floorPlan/cad';
-import { falEditImage } from '../services/ai/falLane';
 
 describe('units', () => {
   test('parses what planners type', () => {
@@ -384,24 +383,11 @@ describe('CAD interchange (DXF)', () => {
   });
 });
 
-describe('fal lane', () => {
-  test('edits with the image as a data URI, fetches only from fal hosts', async () => {
-    const realFetch = globalThis.fetch; const prev = process.env.FAL_KEY;
-    process.env.FAL_KEY = 'test-key';
-    const calls: { url: string; init?: any }[] = [];
-    globalThis.fetch = (async (url: any, init?: any) => {
-      calls.push({ url: String(url), init });
-      if (String(url).startsWith('https://fal.run/')) return new Response(JSON.stringify({ images: [{ url: 'https://v3.fal.media/files/x.jpg', content_type: 'image/jpeg', width: 10, height: 10 }] }), { status: 200 });
-      return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'content-type': 'image/jpeg' } });
-    }) as any;
-    try {
-      const r = await falEditImage('ivory linens', { mimeType: 'image/jpeg', data: 'AAAA' }, { model: 'fal-ai/flux-pro/kontext' });
-      assert.equal(calls[0].url, 'https://fal.run/fal-ai/flux-pro/kontext');
-      assert.equal(calls[0].init.headers.Authorization, 'Key test-key');
-      assert.equal(JSON.parse(calls[0].init.body).image_url, 'data:image/jpeg;base64,AAAA');
-      assert.equal(r.image.data, Buffer.from([1, 2, 3]).toString('base64'));
-      globalThis.fetch = (async (url: any) => (String(url).startsWith('https://fal.run/') ? new Response(JSON.stringify({ images: [{ url: 'https://evil.example/x.jpg' }] }), { status: 200 }) : new Response('x'))) as any;
-      await assert.rejects(falEditImage('x', { mimeType: 'image/jpeg', data: 'AAAA' }), /Unexpected image host/);
-    } finally { globalThis.fetch = realFetch; if (prev === undefined) delete process.env.FAL_KEY; else process.env.FAL_KEY = prev; }
+describe('cloud renders route through GenCloud', () => {
+  test('layout-keeping edit engine with a reference, text-to-image without; both exist in the GenCloud catalog', async () => {
+    const { decorEngineFor } = await import('../services/floorPlan/client');
+    const { ENGINES } = await import('../services/genCloud/catalog');
+    assert.equal(decorEngineFor(true), 'edit-image'); assert.equal(decorEngineFor(false), 'pro-image');
+    for (const id of [decorEngineFor(true), decorEngineFor(false)]) assert.ok(ENGINES.some((e: any) => e.id === id && e.kind === 'image'), id);
   });
 });

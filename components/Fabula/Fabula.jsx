@@ -1,3 +1,7 @@
+import { clipsToCues, cuesToClipFields, sendTo, subscribeHandoffs } from "../../services/crossover/handoff";
+import { readCaptions } from "../../services/crossover/captions";
+import { openShowStudio } from "../../services/slideshow/showStudioBus";
+import { openShowInFabula } from "../../services/slideshow/fabulaShow";
 import MediaRepair from './MediaRepair';
 import { reportMediaHealth } from '../../services/fabula/mediaHealth';
 import { buildEditingProxy, buildAudioProxy, buildPictureProxy } from '../../services/fabula/proxyBuilder';
@@ -8,6 +12,7 @@ import { timelineBoundaries, crossedTimelineBoundary } from "../../services/fabu
 import { resolveMediaSource, setAudioProxyPreference, setLocalOnly, isLocalOnly, setSyncMode, isSyncMode, downloadMissingAsset, mediaOriginOf, subscribeMediaOrigin, onAssetDownloaded } from "../../services/fabula/mediaSource";
 import { prefetchAssets, onPrefetched, cancelPrefetch, setPrefetchSuspended, conformNow, autoSyncProjectMedia } from "../../services/fabula/prefetch";
 import { nextShuttleRate } from "../../services/fabula/shuttle";
+import { FABULA_ASPECT_RATIOS as ASPECTS, FABULA_RES_PRESETS as RES_PRESETS } from "../../services/fabula/filmFormats";
 import { useState, useEffect, useRef, useMemo, memo, Fragment, lazy, Suspense } from "react";
 import {
   Film, Music, Clapperboard, Layers, Play, Pause, SkipBack, Plus, Upload,
@@ -15,10 +20,13 @@ import {
   Palette, Box, Cpu, Lock, Unlock, Camera, Brush, Type, Captions, Keyboard,
   Scissors, MousePointer2, FlagTriangleRight, FlagTriangleLeft,
   SlidersHorizontal, Mic2, FolderOpen, Search, Tag, FileText, RefreshCw,
-  Image as ImageIcon, HardDrive, Eye, BookOpen,
+  Image as ImageIcon, HardDrive, Eye, BookOpen, Disc3,
+  ChevronDown,
 } from "lucide-react";
 import SpatialStudio from "./SpatialStudio";
 const AnimaStudio = lazy(() => import("./anima/AnimaStudio"));
+const DiscAuthoring = lazy(() => import("./DiscAuthoring"));
+const CgWorkspace = lazy(() => import("./cg/CgWorkspace"));
 import * as THREE from "three";
 import { get as idbGet, set as idbSet, del as idbDel, keys as idbKeys } from "idb-keyval";
 import { putBytes as mediaPutBytes, getBytes as mediaGetBytes, delBytes as mediaDelBytes } from "../../services/fabula/mediaStore";
@@ -35,6 +43,13 @@ import { getLicense } from "../../services/licensingService";
 import { purchaseSyncLicense, listMyGrants, grantSet, grantKey } from "../../services/syncLicensing";
 import { getMyVideos } from "../../services/fabulaVideos";
 import { useFabulaShortcuts } from "./useFabulaShortcuts";
+import { createPortal } from "react-dom";
+import CaptionsWorkbench from "./captions/CaptionsWorkbench";
+import CaptionSafePreview from "./captions/CaptionSafePreview";
+import { cuesOfTrack } from "./captions/captionClips";
+import { isMpeg2Source } from "../../services/fabula/mpeg2";
+import DeliverPage, { RenderQueueChip } from "./deliver/DeliverPage";
+import { probeMediaDuration, hasRealDuration, sourceLimit, reconcileClipDurations, clampWindow } from "../../services/fabula/mediaDuration";
 import KeyboardShortcutsEditor from "./KeyboardShortcutsEditor";
 import { loadShortcutPrefs } from "../../services/fabula/shortcuts";
 import Waveform from "./Waveform";
@@ -43,7 +58,7 @@ import { transcodeToProxy, canTranscode } from "../plajahPixels/engine/core/prox
 import { FxLibraryPanel, LottieBuilder, PerformCapture, CompBuilder } from "./FxLibrary";
 import { UniversalLibraryPanel } from "../shared/UniversalLibrary/UniversalLibraryPanel";
 import { FX_EFFECTS } from "../plajahPixels/engine/fx/effects";
-import { createEffectInstance } from "../../services/fabula/forgeEffects";
+import { createEffectInstance, effectPresets, councilPresetsForEffect } from "../../services/fabula/forgeEffects";
 import { createForgeTransition } from "../../services/fabula/forgeTransitions";
 import { instantiateLook, lookFromStack, saveUserLook, LOOK_CATEGORIES, FORGE_LOOKS } from "../../services/fabula/forgeLooks";
 import { AUDIO_SOURCES } from "../plajahPixels/engine/fx/audioReact";
@@ -60,6 +75,7 @@ import { resolveInstanceForFrame, maskOutlineAt, MASK_DEFAULT, BINDING_SOURCES }
 import { segmentSubjectLatest } from "../../services/fabula/subjectMatte";
 import { segmentSamLatest } from "../../services/fabula/samMatte";
 import { renderModel3dLatest } from "../plajahPixels/engine/core/model3d";
+import { renderShowFrameLatest } from "../../services/slideshow/fabulaShow";
 import { MODEL3D_DEFAULT } from "../../services/fabula/model3dNode";
 import { estimateDepthLatest, depthRangeCanvas } from "../../services/fabula/depthMatte";
 import { glyphStates, TITLE_ANIMS, TITLE_ANIM_DEFAULT } from "../../services/fabula/titleAnimators";
@@ -82,7 +98,6 @@ import PlajahColoristSuite from "../shared/color/PlajahColoristSuite";
 import { buildCurveLut, isCurvesIdentity } from "../../services/fabula/gradeCurves";
 import { isQualifierIdentity, keyFromPixel, QUALIFIER_DEFAULT } from "../../services/fabula/hslKey";
 import { isWindowEnabled, WINDOW_DEFAULT } from "../../services/fabula/gradeWindow";
-import { rangeClips } from "../../services/fabula/rangeClips";
 import {
   startPlayback, stopPlayback, engineRunning, engineClock, setEngineTracks,
   warmAudio, subscribePlayback, enginePlayable, registerLiveVideo, unregisterLiveVideo, syncLiveVideos, engineStats, engineIsDead,
@@ -97,6 +112,12 @@ import { SavedFoldersMenu, setLastFolderId, openSavedHandle } from "../ui/SavedF
 import { isWindowsApp, pickWindowsFolder, pickWindowsFile, scanWindowsLibrary, convertWindowsPickedFileToFile, getStudioDisplays, openStudioCleanFeed, closeStudioCleanFeed, onNativeMessage, extractStudioThumbnails } from "../../services/windowsBridgeService";
 import { isVectorFile, rasterizeVector } from "../../services/fabula/vectorRaster";
 import GeneratePanel from "./GeneratePanel";
+import StoryIntelligencePanel from "./StoryIntelligencePanel";
+import SmartSyncPanel from "./smartSync/SmartSyncPanel";
+import { buildTimeline as buildSmartSyncTimeline } from "../../services/fabula/smartSync/timeline";
+import GenGallery from "../gallery/GenGallery";
+import { galleryForUser } from "../../services/generatedGallery";
+import { directScene, motivationsFrom, continuesFrom, mapCoverage, addPlaceholdersForMissing, breakdownForScene, matchProductionScene, fileSheetResult, placeSuggestionInCut, pullScriptIntoProduction, pushSceneToScript, scoreCueRequest, voiceTagFor, shotRefs, reviewChecklist, reviewPrompt, normalizeReview } from "../../services/fabula/story";
 import RunwayPluginPanel from "./RunwayPluginPanel";
 import { LocalCreativeStudio } from "./LocalCreativeStudio";
 import { specFromShot, connectorById, placeResultInCut } from "../../services/fabula/genAgent";
@@ -105,7 +126,7 @@ import { onAuthStateChanged } from "firebase/auth";
 import { saveProjectCloud, listProjectsCloud, loadProjectCloud, deleteProjectCloud } from "../../services/fabulaProjects";
 import { fetchAlbumById, uploadFabulaAsset, uploadVideo } from "../../services/backendService";
 import ConnectToWorld from "../Worlds/ConnectToWorld";
-import { syncProductionToWorld, worldCharactersForProduction } from "../../services/fabulaWorldBridge";
+import { syncProductionToWorld, worldCharactersForProduction, withStoryIntel } from "../../services/fabulaWorldBridge";
 import { computeClipLinkedScript, formatTimecode as fmtScriptTc } from "../../services/storyIntelBridge";
 import SpatialMixer from "../spatialMixer/SpatialMixer";
 import { setComicHandoff } from "../../services/comicHandoff";
@@ -116,6 +137,10 @@ import LowerThirdMonitor from "./LowerThirdMonitor";
 import LowerThirdGallery from "./LowerThirdGallery";
 import LowerThirdInspector from "./LowerThirdInspector";
 import BroadcastGraphicMonitor from "./BroadcastGraphicMonitor";
+import CgClipMonitor, { CgClipFields } from "./cg/CgClipMonitor";
+import { findCgGraphic, isCgDrag, readCgDragData } from "../../services/fabula/cg/cgLibrary";
+import { cgDefaultDuration } from "../../services/fabula/cg/cgEvaluate";
+import { sharedPlayout } from "../../services/fabula/cg/cgPlayout";
 import MotionTemplateMonitor, { MotionTemplateClipFields } from "./MotionTemplateMonitor";
 import MotionCouncilPanel from "../motion/council/MotionCouncilPanel";
 import MotionCouncilBuilder from "../motion/council/MotionCouncilBuilder";
@@ -129,9 +154,19 @@ import { motionTemplateName, motionTemplateDurations } from "../../services/tela
 import { findLowerThird } from "../../services/fabula/lowerThirdRegistry";
 import { openLowerThirdInTela } from "../../services/fabula/lowerThirdToTela";
 import ViewerFpsBadge from "./ViewerFpsBadge";
+// Live collaboration + offline-first sync (platform-wide layer, see hooks/useCoedit.ts).
+import { useCoedit } from "../../hooks/useCoedit";
+import { CollabDock } from "../collab/CollabDock";
+import { scheduleCreativeSync } from "../../services/creativeCloud/cloudStore";
+import { coProjectId, listSharedWithMe } from "../../services/coedit/project";
+import { loadSharedDoc } from "../../services/coedit/session";
+import { onBeforeSignOut, scopedKey, whenAuthKnown } from "../../services/userScope";
+import { listCloudProjects } from "../../services/creativeCloud/cloudStore";
+import { adoptCloudListedProductions, studioKey, portableProduction, portableJson, overlayLocalMedia, mergeThreeWay, reconcile as reconcileProd, markPending, clearPending, listPending, getBase, setBase, dropSyncState, withTimeout, fabulaLabeler, deviceOnlyAssets } from "../../services/fabula/fabulaSync";
 // Film Production (Development → Release pipeline) lives as a page inside the editor; lazy so the
 // editor boot doesn't pay for the production suite until the tab is opened.
 const FabulaStudio = lazy(() => import("./FabulaStudio"));
+const mediaTypeOf = (name) => (/\.(mp3|wav|flac|aac|m4a|ogg|opus|aiff?)$/i.test(name) ? "audio" : /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(name) ? "image" : "video");
 
 // Read a drag-and-drop into { path, name, file } items, recursively walking dropped FOLDERS via the
 // webkitGetAsEntry directory API (mirroring their structure into `path`). This is a picker-free way to
@@ -186,22 +221,6 @@ const STILL_TARGETS = [
   { id: "flux", label: "Flux / Krea" },
   { id: "ideogram", label: "Ideogram" },
 ];
-const ASPECTS = ["2.39:1", "2.35:1", "2:1", "1.85:1", "1.66:1", "16:9", "4:3", "1:1", "9:16"];
-
-/* project format presets — industry standard up to 4K/60; beyond = custom */
-const RES_PRESETS = [
-  { id: "sd-ntsc", label: "SD NTSC", w: 720, h: 480 },
-  { id: "sd-pal", label: "SD PAL", w: 720, h: 576 },
-  { id: "hd720", label: "HD 720p", w: 1280, h: 720 },
-  { id: "hd1080", label: "HD 1080p", w: 1920, h: 1080 },
-  { id: "2k-dci", label: "2K DCI", w: 2048, h: 1080 },
-  { id: "uhd4k", label: "UHD 4K", w: 3840, h: 2160 },
-  { id: "dci4k", label: "DCI 4K", w: 4096, h: 2160 },
-  { id: "custom", label: "CUSTOM", w: 0, h: 0 },
-];
-const FPS_OPTIONS = [23.976, 24, 25, 29.97, 30, 50, 59.94, 60];
-const isDropCapable = (fps) => Math.abs(fps - 29.97) < 0.01 || Math.abs(fps - 59.94) < 0.01;
-
 /* world knowledge sub-categories */
 const WORLD_CATS = [
   { id: "environments", label: "ENVIRONMENTS" },
@@ -300,7 +319,7 @@ const isMediaKey = (k) => typeof k === "string" && (k.startsWith("studio:blob:")
 async function stGet(k) {
   try {
     if (isMediaKey(k)) return (await mediaGetBytes(k)) || null;
-    const r = await idbGet(k);
+    const r = await idbGet(studioKey(k));
     if (r !== undefined && r !== null) return r;
     if (typeof window !== "undefined" && window.storage?.get) {
       const legacy = await window.storage.get(k);
@@ -309,8 +328,8 @@ async function stGet(k) {
     return null;
   } catch { return null; }
 }
-async function stSet(k, v) { try { if (isMediaKey(k)) return await mediaPutBytes(k, v); await idbSet(k, v); return true; } catch { return false; } }
-async function stDel(k) { try { if (isMediaKey(k)) { await mediaDelBytes(k); return; } await idbDel(k); } catch {} }
+async function stSet(k, v) { try { if (isMediaKey(k)) return await mediaPutBytes(k, v); await idbSet(studioKey(k), v); return true; } catch { return false; } }
+async function stDel(k) { try { if (isMediaKey(k)) { await mediaDelBytes(k); return; } await idbDel(studioKey(k)); } catch {} }
 
 /* ---------------- Claude API + robust JSON ---------------- */
 // Firebase restores the session asynchronously on load, so auth.currentUser can be
@@ -650,6 +669,8 @@ function CopyBtn({ text, label = "COPY", small }) {
 
 /* ════════════════════════ APP ════════════════════════ */
 export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenWritersDesk } = {}) {
+  // Lets styles/theme-system.css bridge this editor's own tokens (--bg, --panel, --line …) to the platform theme.
+  useEffect(() => { document.body.dataset.pjApp = 'fabula'; return () => { if (document.body.dataset.pjApp === 'fabula') delete document.body.dataset.pjApp; }; }, []);
   /* ----- splash ----- */
   const [splash, setSplash] = useState(true);
   const [splashOut, setSplashOut] = useState(false);
@@ -731,9 +752,6 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   // ── Render queue: several export jobs (format × range) run in sequence, with a
   //    done-list you can come back to. deliverRange picks what a new job covers. ──
   const [deliverRange, setDeliverRange] = useState("all"); // all | inout | markers
-  const [renderQueue, setRenderQueue] = useState([]);      // {id,kind,label,t0,t1,status,pct}
-  const [queueRunning, setQueueRunning] = useState(false);
-  const queueAbortRef = useRef(false);
   const [editWs, setEditWs] = useState("edit");     // resolve-style workspace: media|edit|script|vfx|color|audio|deliver
   const [scriptAutoScroll, setScriptAutoScroll] = useState(true);
   const [scriptShowTrimmed, setScriptShowTrimmed] = useState(true);
@@ -921,6 +939,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
 
   /* ----- boot ----- */
   useEffect(() => { (async () => {
+    await whenAuthKnown();
     let localList = [];
     try { const idx = await stGet("studio:index"); localList = idx?.list || []; setIndex(localList); setStorageReady(true); }
     catch { setStorageReady(false); }
@@ -955,13 +974,16 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     try {
       const cloud = await listProjectsCloud();
       if (cloud.length || localList.length) {
+        // Productions with unsynced local edits keep their local copy — openProduction / the
+        // pending flush reconciles them with the cloud (three-way merge) instead of dropping them.
+        const pendingIds = new Set(await listPending());
         const byId = new Map();
         for (const e of localList) byId.set(e.id, e);
         for (const e of cloud) {
           const ex = byId.get(e.id);
           if (!ex || (e.updated || 0) > (ex.updated || 0)) {
             byId.set(e.id, e);
-            if (ex && (e.updated || 0) > (ex.updated || 0)) {
+            if (ex && (e.updated || 0) > (ex.updated || 0) && !pendingIds.has(e.id)) {
               stDel("studio:prod:" + e.id).catch(() => {});
             }
           }
@@ -971,7 +993,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
         stSet("studio:index", { list: merged });
         // Back up local-only projects to the cloud (best-effort) — rescues the current project.
         const cloudIds = new Set(cloud.map((e) => e.id));
-        for (const e of localList) if (!cloudIds.has(e.id)) {
+        for (const e of localList) if (!cloudIds.has(e.id) && !e.sharedFrom) { // sharedFrom: someone else's shared production
           const full = await stGet("studio:prod:" + e.id);
           if (full) saveProjectCloud(full).catch(() => {});
         }
@@ -1002,8 +1024,8 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
         // Blob was stashed under a plain idb key; pull it, then import it as a new edit silently.
         await stDel("studio:handoff");
         try {
-          const rec = await idbGet("fabula:incomingClip");
-          await idbDel("fabula:incomingClip");
+          const rec = await idbGet(scopedKey("fabula:incomingClip"));
+          await idbDel(scopedKey("fabula:incomingClip"));
           if (rec?.blob) {
             const file = new File([rec.blob], rec.name || "live-clip.webm", { type: rec.mime || "video/webm" });
             importEditToProduction(file, "scene");
@@ -1046,10 +1068,12 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   const recoverProjects = async () => {
     try {
       const allKeys = await idbKeys();
-      const prodKeys = (allKeys || []).filter((k) => typeof k === "string" && k.startsWith("studio:prod:"));
+      // This account's copies only. Another account's store isn't a place to recover from.
+      const mine = studioKey("studio:prod:");
+      const prodKeys = (allKeys || []).filter((k) => typeof k === "string" && k.startsWith(mine)).map((k) => k.slice(mine.length));
       const found = [];
-      for (const k of prodKeys) {
-        const p = await stGet(k);
+      for (const id of prodKeys) {
+        const p = await stGet("studio:prod:" + id);
         if (p && p.id) {
           const sceneCount = (p.acts || []).reduce((n, a) => n + (a.scenes || []).length, 0);
           found.push({ id: p.id, title: p.title || "Untitled", type: p.type || "film", updated: p.updatedAt || Date.now(), sceneCount });
@@ -1066,10 +1090,38 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
       return added;
     } catch { return 0; }
   };
-  useEffect(() => { const t = setTimeout(() => recoverProjects(), 400); return () => clearTimeout(t); }, []);
+  useEffect(() => {
+    const t = setTimeout(async () => {
+      await whenAuthKnown();
+      if (auth.currentUser) {
+        const [fabulaCloud, creative] = await Promise.all([listProjectsCloud().catch(() => []), listCloudProjects("fabula").catch(() => [])]);
+        await adoptCloudListedProductions([...fabulaCloud.map((e) => e.id), ...creative.map((h) => h.localId)]).catch(() => 0);
+      }
+      recoverProjects();
+    }, 400);
+    return () => clearTimeout(t);
+  }, []);
+  // Save what the debounce is still holding while this account is signed in.
+  useEffect(() => onBeforeSignOut(async () => { if (prodRef.current?.id) await stSet("studio:prod:" + prodRef.current.id, prodRef.current); }), []);
   const onRecover = async () => { const n = await recoverProjects(); ping(n ? `Recovered ${n} project${n > 1 ? "s" : ""}.` : "No additional projects found in storage."); };
 
-  /* ----- persistence (debounced full-production save) ----- */
+  /* ----- persistence (debounced full-production save) -----
+     Local-first: IndexedDB always gets the production first (survives offline + reload). The cloud
+     save is queued in IndexedDB (fabulaSync pending list) before it's attempted, and cleared only
+     once it lands — so a save made offline is retried on 'online' / next boot (flushPendingCloud).
+     A production whose previous cloud save didn't land goes through reconcile (three-way merge on
+     the last-synced base) instead of a blind overwrite, in case another device saved meanwhile. */
+  const prodRef = useRef(null);
+  prodRef.current = prod;
+  const coRoleRef = useRef(null); // collab role on the open production (null = solo / not shared)
+  const cloudBusyRef = useRef(new Set()); // production ids with a cloud push in flight
+  // Personal cloud copy is the OWNER's: collaborators on someone else's shared production rely on
+  // the shared coedit project instead (fabula_projects/{id} is owner-only; writing would fail).
+  const sharedInIdsRef = useRef(new Set()); // productions opened from "Shared with me" (someone else's)
+  const ownsCloudCopy = () => {
+    if (coRoleRef.current) return coRoleRef.current === "owner";
+    return !sharedInIdsRef.current.has(prodRef.current?.id); // role not known yet: trust how it was opened
+  };
   useEffect(() => {
     if (!prod) return;
     clearTimeout(saveTimer.current);
@@ -1077,19 +1129,97 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     saveTimer.current = setTimeout(async () => {
       await stSet("studio:prod:" + prod.id, prod);
       const sceneCount = prod.acts.reduce((n, a) => n + a.scenes.length, 0);
-      const entry = { id: prod.id, title: prod.title, type: prod.type, updated: Date.now(), sceneCount };
+      const entry = { id: prod.id, title: prod.title, type: prod.type, updated: Date.now(), sceneCount, ...(ownsCloudCopy() ? {} : { sharedFrom: true }) };
       setIndex((cur) => {
-        const next = cur.some((x) => x.id === prod.id) ? cur.map((x) => (x.id === prod.id ? entry : x)) : [entry, ...cur];
+        const next = cur.some((x) => x.id === prod.id) ? cur.map((x) => (x.id === prod.id ? { ...entry, sharedFrom: entry.sharedFrom || x.sharedFrom } : x)) : [entry, ...cur];
         stSet("studio:index", { list: next });
         return next;
       });
+      if (!ownsCloudCopy()) { setSaveState("saved"); return; } // shared project: the coedit session is the durable copy
+      // Personal version history (creative cloud) — portable JSON only (no blob:/object URLs).
+      try { scheduleCreativeSync({ kind: "fabula", localId: prod.id, title: prod.title || "Untitled", json: portableJson(prod) }); } catch { /* guest / quota — local copy still holds */ }
       // Durable cloud save. saveState reflects the CLOUD result so a failure to persist
       // to the platform is visible (local IndexedDB still holds a backup either way).
-      const res = await saveProjectCloud(prod);
-      setSaveState(res.ok ? "saved" : "error");
+      const res = await pushProdToCloud(prod);
+      setSaveState(res.ok ? "saved" : res.offline ? "offline" : "error");
     }, 700);
     return () => clearTimeout(saveTimer.current);
-  }, [prod]);
+  }, [prod]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Push one production to the platform. Marked pending first so a failure (offline, auth, network)
+  // is retried later; a production that was already pending reconciles against the cloud first.
+  async function pushProdToCloud(p, opts = {}) {
+    if (!p?.id) return { ok: false };
+    if (cloudBusyRef.current.has(p.id)) { await markPending(p.id); return { ok: false, busy: true }; }
+    cloudBusyRef.current.add(p.id);
+    try {
+      const wasPending = opts.reconcile || (await listPending()).includes(p.id);
+      await markPending(p.id);
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return { ok: false, offline: true };
+      if (!auth.currentUser) return { ok: false, offline: true };
+      let toSave = p;
+      if (wasPending) {
+        const [cloudP, base] = await Promise.all([withTimeout(loadProjectCloud(p.id), 8000, null), getBase(p.id)]);
+        const r = reconcileProd(p, cloudP, base, true);
+        if (r.how !== "local") {
+          toSave = await adoptReconciled(p, r);
+          if (!toSave) return { ok: false }; // edited again meanwhile — the next save retries
+        }
+      }
+      const res = await saveProjectCloud(toSave);
+      if (res.ok) { await setBase(toSave); await clearPending(p.id); }
+      return res;
+    } catch (e) {
+      return { ok: false, error: String(e?.message || e) };
+    } finally {
+      cloudBusyRef.current.delete(p.id);
+    }
+  }
+
+  // Bring a reconcile result into this device: overlay local media, persist locally, and if it's the
+  // open production (and the user hasn't edited since `local` was read) swap it into the editor.
+  // Returns the production to upload, or null when the open production moved on underneath.
+  async function adoptReconciled(local, r) {
+    if (r.how === "conflict-copy" && r.other) {
+      const copyId = uid();
+      const copy = { ...overlayLocalMedia(r.other, local).doc, id: copyId, title: `${r.other.title || "Untitled"} (other copy)`, updatedAt: Date.now() };
+      await stSet("studio:prod:" + copyId, copy);
+      saveProjectCloud(copy).catch(() => {});
+      const sc = (copy.acts || []).reduce((n, a) => n + (a.scenes || []).length, 0);
+      setIndex((cur) => { const next = [{ id: copyId, title: copy.title, type: copy.type, updated: Date.now(), sceneCount: sc }, ...cur]; stSet("studio:index", { list: next }); return next; });
+      ping(`“${local.title || "Untitled"}” changed on another device too — kept both (see “${copy.title}”).`);
+    } else if (r.how === "merged") {
+      ping("Merged your offline edits with changes made on another device.");
+    }
+    const { doc, missing } = overlayLocalMedia(r.doc, local);
+    const next = migrate(doc);
+    await stSet("studio:prod:" + next.id, next);
+    if (prodRef.current?.id === next.id) {
+      if (prodRef.current !== local && prodRef.current.updatedAt !== local.updatedAt) return null;
+      takeRemoteProd(next, missing);
+    }
+    return next;
+  }
+
+  // Retry queued cloud saves: on boot (once signed in) and whenever the browser comes back online.
+  useEffect(() => {
+    let alive = true;
+    const flush = async () => {
+      if (!auth.currentUser || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
+      for (const id of await listPending()) {
+        if (!alive) return;
+        const local = prodRef.current?.id === id ? prodRef.current : await stGet("studio:prod:" + id);
+        if (!local) { await clearPending(id); continue; }
+        if (prodRef.current?.id === id && !ownsCloudCopy()) { await clearPending(id); continue; }
+        const res = await pushProdToCloud(local, { reconcile: true });
+        if (alive && prodRef.current?.id === id && res.ok) setSaveState("saved");
+      }
+    };
+    const t = setTimeout(flush, 2500);
+    const offAuth = onAuthStateChanged(auth, (u) => { if (u) flush(); });
+    window.addEventListener("online", flush);
+    return () => { alive = false; clearTimeout(t); offAuth(); window.removeEventListener("online", flush); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ----- derived ----- */
   const scene = useMemo(() => {
@@ -1137,6 +1267,184 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     clipsSaveTimer.current = setTimeout(() => commitClips(clips), 450);
     return () => clearTimeout(clipsSaveTimer.current);
   }, [clips]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* ----- live collaboration (useCoedit + CollabDock) -----
+     The shared document is the PORTABLE production (fabulaSync.portableProduction: no blob:/data:
+     URLs or session/offline flags), so this device's local media handles never leak to others.
+     Remote merges come back through takeRemoteProd: local media URLs are re-overlaid, the `clips`
+     working copy is refreshed for the open scene/edit (three-way merged with any not-yet-committed
+     local timeline edits), and assets this device has no bytes for degrade to the NO MEDIA state. */
+  const clipsRef = useRef(clips);
+  clipsRef.current = clips;
+  const editSelRef = useRef(editSel);
+  editSelRef.current = editSel;
+  const sceneSelRef = useRef(sceneSel);
+  sceneSelRef.current = sceneSel;
+  const timelineClipsOf = (p, eSel, sSel) => {
+    if (!p) return undefined;
+    if (eSel) return p.edits?.find((e) => e.id === eSel)?.timeline?.clips;
+    if (!sSel) return undefined;
+    return p.acts?.find((a) => a.id === sSel.actId)?.scenes?.find((s) => s.id === sSel.sceneId)?.timeline?.clips;
+  };
+  const setTimelineClipsOf = (p, eSel, sSel, v) => {
+    const host = eSel ? p.edits?.find((e) => e.id === eSel) : sSel ? p.acts?.find((a) => a.id === sSel.actId)?.scenes?.find((s) => s.id === sSel.sceneId) : null;
+    if (host) host.timeline = { ...(host.timeline || {}), clips: v };
+  };
+  // Look for local bytes (sync folder / OPFS) for assets that arrived without a playable source.
+  async function resolveMissingMedia(ids) {
+    const p = prodRef.current;
+    if (!p || !ids?.length) return;
+    const want = new Set(ids);
+    const tmp = (p.mediaPool || []).filter((a) => want.has(a.id)).map((a) => ({ ...a }));
+    if (!tmp.length) return;
+    try { await rehydrateBlobs({ mediaPool: tmp }); } catch { return; }
+    const found = new Map(tmp.filter((a) => a.url && !a.offline).map((a) => [a.id, a]));
+    if (!found.size) return;
+    // Plain setProd (no updatedAt bump): playable URLs are device-local and never shared.
+    setProd((cur) => (cur && cur.id === p.id ? { ...cur, mediaPool: (cur.mediaPool || []).map((a) => {
+      const f = found.get(a.id);
+      return f && (!a.url || a.offline) ? { ...a, url: f.url, offline: false, session: !!f.session } : a;
+    }) } : cur));
+  }
+  // Swap a production that came from elsewhere (collaborator, merge, cloud) into the editor.
+  function takeRemoteProd(next, missing = []) {
+    const cur = prodRef.current;
+    const eSel = editSelRef.current, sSel = sceneSelRef.current;
+    const working = clipsRef.current || [];
+    const committed = timelineClipsOf(cur, eSel, sSel) || [];
+    const remoteClips = timelineClipsOf(next, eSel, sSel);
+    let want = remoteClips || [];
+    // Timeline edits still in the 450 ms autosave debounce aren't in `prod` yet: fold them onto
+    // the remote timeline (per clip) so neither side's work is lost, and commit them with it.
+    if (remoteClips && JSON.stringify(working) !== JSON.stringify(committed)) {
+      want = mergeThreeWay({ clips: committed }, { clips: working }, { clips: remoteClips }).clips || [];
+      setTimelineClipsOf(next, eSel, sSel, want);
+      clearTimeout(clipsSaveTimer.current);
+    }
+    setProd(next);
+    if (JSON.stringify(want) !== JSON.stringify(working)) {
+      skipClipsSaveRef.current = true; // a LOAD of merged state, not a local edit — don't echo it back
+      setClips(JSON.parse(JSON.stringify(want)));
+    }
+    setSelClipId((id) => (id && !want.some((c) => c.id === id) ? null : id));
+    if (missing.length) resolveMissingMedia(missing);
+  }
+  const applyRemoteProd = (remote) => {
+    const cur = prodRef.current;
+    if (!remote || !cur || remote.id !== cur.id) return; // a late update for a production we left
+    const { doc, missing } = overlayLocalMedia(remote, cur);
+    takeRemoteProd(migrate(doc), missing);
+  };
+  const coDoc = useMemo(() => (prod ? portableProduction(prod) : null), [prod]);
+  const co = useCoedit({ kind: "fabula", localId: prod?.id, title: prod?.title || "Untitled", doc: coDoc, applyRemote: applyRemoteProd, labeler: fabulaLabeler });
+  coRoleRef.current = co.role;
+  const [collabOpen, setCollabOpen] = useState(false);
+  const hdrRef = useRef(null);
+  const [hdrBottom, setHdrBottom] = useState(56);
+  useEffect(() => {
+    const measure = () => { const r = hdrRef.current?.getBoundingClientRect(); if (r) setHdrBottom(Math.max(0, Math.round(r.bottom))); };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [collabOpen, page, prod?.id]);
+  // ── Shared-production media ────────────────────────────────────────────────────────────
+  // Media that lives only on this device (blob:, no cloudUrl) shows as NO MEDIA for everyone else.
+  // Once a production is shared, anyone who can edit is asked ONCE per production (choice kept on
+  // this device) whether to upload those files; "yes" queues them on the resumable uploader
+  // (IndexedDB queue, resumes across reloads) and keeps auto-queuing media imported later. The
+  // finished upload stamps cloudUrl on the asset, which syncs to collaborators through the doc.
+  const coCanEdit = co.role === "owner" || co.role === "editor";
+  const mediaChoiceKey = (id) => "fabula:shareMedia:" + id;
+  const readMediaChoice = (id) => { try { return localStorage.getItem(mediaChoiceKey(id)); } catch { return null; } };
+  const [mediaChoice, setMediaChoiceState] = useState(null); // 'yes' | 'no' | null for the open production
+  useEffect(() => { setMediaChoiceState(prod?.id ? readMediaChoice(prod.id) : null); }, [prod?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setMediaChoice = (v) => { if (!prod?.id) return; try { localStorage.setItem(mediaChoiceKey(prod.id), v); } catch { /* */ } setMediaChoiceState(v); };
+  const deviceOnly = useMemo(() => (co.isShared ? deviceOnlyAssets(prod) : []), [co.isShared, prod?.mediaPool]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fmtBytes = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? Math.round(n / 1e6) + " MB" : n > 0 ? Math.max(1, Math.round(n / 1e3)) + " KB" : "0 KB");
+  const deviceOnlyBytes = deviceOnly.reduce((n, a) => n + (a.size || 0), 0);
+  const deviceOnlyUnsized = deviceOnly.filter((a) => !a.size).length;
+  const [shareUp, setShareUp] = useState(null); // { files, sent, total } — uploads for this production's pool
+  // Queue device-only assets on the resumable uploader (bytes from the OPFS stash, the watch folder,
+  // or — last resort — the live blob: URL, stashed first so the upload survives a reload).
+  const queueDeviceOnly = async (assets) => {
+    const uidNow = auth.currentUser?.uid;
+    if (!uidNow || !assets.length) return 0;
+    let n = 0;
+    for (const a of assets) {
+      const blobKey = "studio:blob:" + a.id;
+      let blob = await stGet(blobKey);
+      if ((!blob || !blob.size) && !a.folderId && a.url) {
+        try { blob = await fetch(a.url).then((r) => (r.ok ? r.blob() : null)); if (blob && blob.size) await stSet(blobKey, blob); } catch { blob = null; }
+      }
+      if ((!blob || !blob.size) && !a.folderId) continue; // bytes gone (session-only import) — needs relink
+      enqueueUpload({ assetId: a.id, name: a.name || a.id, mime: blob?.type || "application/octet-stream", size: blob?.size || a.size || 0, blobKey, uid: uidNow, folderId: a.folderId, diskPath: a.folderId ? (a.diskPath || a.bin || "") : undefined, diskName: a.folderId ? (a.diskName || a.name) : undefined }).catch(() => {});
+      n++;
+    }
+    if (n && syncPaused) { setSyncPaused(false); await setUploadsPaused(false); }
+    return n;
+  };
+  const shareDeviceMedia = async () => {
+    setMediaChoice("yes");
+    const n = await queueDeviceOnly(deviceOnly);
+    const skipped = deviceOnly.length - n;
+    ping(n ? `Uploading ${n} file${n === 1 ? "" : "s"} for collaborators — resumes if you reload.${skipped ? ` ${skipped} couldn't be read (relink them).` : ""}` : "Those files can't be read on this device any more — relink them, then try again.");
+  };
+  // Remembered "yes": media imported later into the shared production is queued automatically.
+  const autoQueuedRef = useRef(new Set());
+  useEffect(() => {
+    if (!coCanEdit || mediaChoice !== "yes" || !deviceOnly.length) return;
+    const fresh = deviceOnly.filter((a) => !autoQueuedRef.current.has(a.id));
+    if (!fresh.length) return;
+    fresh.forEach((a) => autoQueuedRef.current.add(a.id));
+    let fired = false;
+    const t = setTimeout(() => { fired = true; queueDeviceOnly(fresh); }, 1500); // let a burst of imports settle
+    return () => { clearTimeout(t); if (!fired) fresh.forEach((a) => autoQueuedRef.current.delete(a.id)); };
+  }, [coCanEdit, mediaChoice, deviceOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Who holds the bytes: lets collaborators see "Ask <name> to upload" instead of a bare NO MEDIA.
+  useEffect(() => {
+    if (!coCanEdit || !deviceOnly.length) return;
+    const me = auth.currentUser;
+    if (!me) return;
+    const unstamped = deviceOnly.filter((a) => !a.heldBy).map((a) => a.id);
+    if (!unstamped.length) return;
+    const by = { uid: me.uid, name: me.displayName || currentUser?.displayName || "a collaborator" };
+    updateProd((p) => { for (const a of p.mediaPool || []) if (unstamped.includes(a.id) && !a.heldBy) a.heldBy = by; });
+  }, [coCanEdit, deviceOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Progress for this production's uploads + stamp cloudUrls that finished while it wasn't open.
+  useEffect(() => {
+    if (!prod?.id) { setShareUp(null); return; }
+    return onUploadProgress((q) => {
+      const pool = new Map((prodRef.current?.mediaPool || []).map((a) => [a.id, a]));
+      const mine = q.filter((e) => pool.has(e.assetId));
+      const active = mine.filter((e) => e.status !== "done");
+      setShareUp(active.length ? { files: active.length, sent: active.reduce((n, e) => n + (e.offset || 0), 0), total: active.reduce((n, e) => n + (e.size || 0), 0), errors: active.filter((e) => e.status === "error").length } : null);
+      const late = mine.filter((e) => e.status === "done" && e.cloudUrl && !pool.get(e.assetId)?.cloudUrl);
+      if (late.length) updateProd((p) => { for (const e of late) { const a = p.mediaPool?.find((x) => x.id === e.assetId); if (a && !a.cloudUrl) a.cloudUrl = e.cloudUrl; } });
+    });
+  }, [prod?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Productions other people shared with me (coedit membership), for the productions page.
+  const [sharedWithMe, setSharedWithMe] = useState([]);
+  useEffect(() => {
+    if (page !== "productions") return undefined;
+    let alive = true;
+    const load = () => listSharedWithMe("fabula").then((list) => { if (alive) setSharedWithMe(list); }).catch(() => {});
+    load();
+    const off = onAuthStateChanged(auth, (u) => { if (u) load(); else if (alive) setSharedWithMe([]); });
+    return () => { alive = false; off(); };
+  }, [page]);
+  const openSharedProduction = async (sp) => {
+    // Opens via openProduction: local copy if this device has one, else the live shared doc.
+    setIndex((cur) => (cur.some((x) => x.id === sp.localId) ? cur.map((x) => (x.id === sp.localId ? { ...x, sharedFrom: true } : x)) : cur));
+    await openProduction(sp.localId, { shared: true });
+  };
+  const showMediaAsk = !!prod && co.isShared && coCanEdit && !mediaChoice && deviceOnly.length > 0;
+  // Collaborators missing a file: point at the person who has it.
+  const ownerName = co.project ? (co.project.names?.[co.project.ownerId] || "the owner") : "the owner";
+  const missingMediaHint = (a) => {
+    if (!co.isShared || !a || a.cloudUrl || (a.url && !a.offline)) return null;
+    const who = a.heldBy?.uid && a.heldBy.uid === auth.currentUser?.uid ? null : (a.heldBy?.name || ownerName);
+    return who ? `Not on this device — ask ${who} to upload it (Share › upload media)` : null;
+  };
 
   /* playback (rate-aware for JKL shuttle) — WALL-CLOCK, FRAME-GATED transport.
      The clock accumulates measured elapsed time in a ref every rAF (so it can never drift from
@@ -1239,10 +1547,11 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
       createdAt: Date.now(), updatedAt: Date.now(),
     });
     await stSet("studio:prod:" + p.id, p);
-    saveProjectCloud(p).catch(() => {}); // durable platform copy (debounced save also covers edits)
+    pushProdToCloud(p).catch(() => {}); // durable platform copy, queued if offline (debounced save also covers edits)
     setProd(p); setNewTitle(""); setSceneSel(null); setProdTab("structure");
   };
-  const openProduction = async (id) => {
+  const openProduction = async (id, opts = {}) => {
+    if (opts.shared || index.find((x) => x.id === id)?.sharedFrom) sharedInIdsRef.current.add(id);
     // Local-first (instant), cloud-fallback if IndexedDB lost it or if a Story Intel project was upgraded in the cloud.
     let p = await stGet("studio:prod:" + id);
     const needsStoryIntelUpgrade =
@@ -1256,6 +1565,35 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
         p = cloudP;
         stSet("studio:prod:" + id, p).catch(() => {}); // re-seed the local cache
       }
+    } else if (auth.currentUser && navigator.onLine !== false && !opts.shared && !index.find((x) => x.id === id)?.sharedFrom) {
+      // Local copy exists: check whether another device moved the cloud copy on. If it did and this
+      // device also has unsynced edits, merge the two (three-way on the last-synced base) rather
+      // than silently picking one. Bounded so a flaky connection never blocks opening.
+      const [cloudP, base, pending] = await Promise.all([withTimeout(loadProjectCloud(id), 4000, null), getBase(id), listPending()]);
+      const r = reconcileProd(p, cloudP, base, pending.includes(id));
+      if (r.how !== "local") {
+        const adopted = await adoptReconciled(p, r);
+        if (adopted) {
+          p = adopted;
+          if (r.how !== "cloud") pushProdToCloud(adopted).catch(() => {});
+          else { setBase(adopted).catch(() => {}); clearPending(id).catch(() => {}); }
+        }
+      } else if (!base && cloudP && cloudP.updatedAt === p.updatedAt) {
+        setBase(p).catch(() => {}); // first open since sync tracking existed: record the agreed base
+      }
+    }
+    if (!p) {
+      // Someone else's shared production (opened via link / ?fabulaProd=): read the live shared doc.
+      try {
+        const shared = await withTimeout(loadSharedDoc(coProjectId("fabula", id)), 8000, null);
+        if (shared) {
+          sharedInIdsRef.current.add(id);
+          p = overlayLocalMedia(shared, null).doc;
+          stSet("studio:prod:" + id, p).catch(() => {});
+          const sc = (p.acts || []).reduce((n, a) => n + (a.scenes || []).length, 0);
+          setIndex((cur) => { const e = { id, title: p.title, type: p.type, updated: Date.now(), sceneCount: sc, sharedFrom: true }; const next = cur.some((x) => x.id === id) ? cur.map((x) => (x.id === id ? e : x)) : [e, ...cur]; stSet("studio:index", { list: next }); return next; });
+        }
+      } catch { /* not shared with me / offline */ }
     }
     if ((id === "prod_chora_promo_30s" || id === "chora-promo-v3-20261018") && (!p || p.buildVersion !== "v7-mascots-parallax-logo-reveal")) {
       try {
@@ -1321,6 +1659,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     if (!window.confirm("Delete this production and everything inside it?")) return;
     await stDel("studio:prod:" + id);
     deleteProjectCloud(id).catch(() => {}); // remove the cloud copy too
+    dropSyncState(id).catch(() => {});      // and its queued save / last-synced base
     setIndex((cur) => { const n = cur.filter((x) => x.id !== id); stSet("studio:index", { list: n }); return n; });
     if (prod?.id === id) { setProd(null); setSceneSel(null); }
   };
@@ -1382,6 +1721,32 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   const mediaFilesRef = useRef(null);               // plain files → auto-tagged import (media assets tab)
   const scriptFilesRef = useRef(null);              // .txt/.md/.fountain → Lorea script structuring
   const [genOpen, setGenOpen] = useState(false);    // generation agent panel (Kling/Magnific → bins)
+  const [storyOpen, setStoryOpen] = useState(false); // Story Intelligence: coverage, characters, direction, story
+  // Generated work lives in Content HQ; this is the shared view of it (one store per signed-in owner,
+  // the same one Content HQ itself reads). Signed out, takes are kept for the session only.
+  const [galleryUid, setGalleryUid] = useState(() => auth?.currentUser?.uid || null);
+  useEffect(() => (auth?.onAuthStateChanged ? auth.onAuthStateChanged((u) => setGalleryUid(u?.uid || null)) : undefined), []);
+  const galleryStore = useMemo(() => galleryForUser(galleryUid), [galleryUid]);
+  const galleryIds = useRef(new Map());   // pool asset id → gallery item id
+  // The Film Production hub's continuity data for the production this project was cut from (the hub
+  // stamps `filmProductionId` on the project). Its scene list and script breakdown seed the continuity
+  // ledger, so generated shots hold the same wardrobe/props/makeup state the Script Supervisor logged.
+  const [filmHub, setFilmHub] = useState({ scenes: [], breakdown: [] });
+  const filmProductionId = prod?.filmProductionId;
+  useEffect(() => {
+    setFilmHub({ scenes: [], breakdown: [] });
+    if (!filmProductionId) return undefined;
+    let alive = true; const offs = [];
+    (async () => {
+      try {
+        const [FP, BD] = await Promise.all([import("../../services/filmProductionService"), import("../../services/productionBreakdownService")]);
+        if (!alive) return;
+        offs.push(FP.subScenes(filmProductionId, (scenes) => alive && setFilmHub((h) => ({ ...h, scenes }))));
+        offs.push(BD.subscribeBreakdownElements(filmProductionId, (breakdown) => alive && setFilmHub((h) => ({ ...h, breakdown }))));
+      } catch (e) { console.warn("[story-intel] film hub link unavailable", e); }
+    })();
+    return () => { alive = false; offs.forEach((off) => { try { off(); } catch { /* already closed */ } }); };
+  }, [filmProductionId]);
   // Context for the generation panel when it's opened from a SLATE shot card or a timeline clip rather
   // than the media pool — carries the compiled ShotSpec so the panel opens pre-filled with the shot's
   // prompt and the scene bible's identity locks as references. null = opened bare from the pool.
@@ -1804,12 +2169,21 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     const added = [];
     for (const { file: f, handle } of entries) {
       const isLottie = /\.(lottie)$/i.test(f.name) || (/\.json$/i.test(f.name)) || f.type === "application/json";
-      const type = isLottie ? "lottie" : f.type.startsWith("video") ? "video" : f.type.startsWith("audio") ? "audio" : "image";
+      const mpeg2 = !isLottie && isMpeg2Source(f.name, f.type);
+      // MPEG-2 often arrives with an empty / odd MIME on Windows (.m2ts, .mod, .mxf) — it is video.
+      const type = isLottie ? "lottie" : (mpeg2 || f.type.startsWith("video")) ? "video" : f.type.startsWith("audio") ? "audio" : "image";
       const id = uid();
-      if (handle) { try { await idbSet("studio:handle:" + id, handle); } catch { /* handle not persistable here */ } }
-      addAssetToPool({ id, name: f.name, type, url: URL.createObjectURL(f), duration: type === "image" ? 0 : 5, session: true, bin: "imports", ...(handle ? { localFileHandle: true } : {}) });
+      if (handle) { try { await idbSet(studioKey("studio:handle:" + id), handle); } catch { /* handle not persistable here */ } }
+      const blobUrl = URL.createObjectURL(f);
+      addAssetToPool({ id, name: f.name, type, url: blobUrl, duration: type === "image" ? 0 : 5, durProbed: type === "image", session: true, bin: "imports", ...(handle ? { localFileHandle: true } : {}), ...(mpeg2 ? { conforming: { pct: 0, line: "Queued" } } : {}) });
       stSet("studio:blob:" + id, f); // local fallback + cloud-sync source (the bytes are already in hand — never a re-download)
-      added.push({ id, f, type });
+      added.push({ id, f, type, mpeg2 });
+      if (mpeg2) { queueMpeg2Conform(id, f); continue; } // no browser can decode it — conform first
+      // REAL length straight from the container header (instant for a local file). Clips placed
+      // before this lands carry durAuto and snap to it — no more 5 s placeholder clips.
+      if (type === "video" || type === "audio") probeMediaDuration(blobUrl, type).then((d) => {
+        if (d) updateProd((p) => { const a = p.mediaPool.find((x) => x.id === id); if (a) { a.duration = d; a.durProbed = true; } });
+      });
     }
     if (added.length) {
       ping(`Imported ${added.length} asset${added.length > 1 ? "s" : ""}${entries.some((e) => e.handle) ? " · reading from disk" : ""}`);
@@ -1817,8 +2191,8 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     }
     // Crossover: probe real duration + browser-compatibility (client-side, instant),
     // replacing the old hardcoded 5s guess and flagging formats that won't decode.
-    for (const { id, f, type } of added) {
-      if (type === "lottie") continue; // vector animation — nothing to probe
+    for (const { id, f, type, mpeg2 } of added) {
+      if (type === "lottie" || mpeg2) continue; // vector animation — nothing to probe; MPEG-2 is measured after conform
       try {
         const probe = await crossover.probe({ id, name: f.name, kind: type, sizeBytes: f.size, file: f });
         const dur = probe.durationSec && isFinite(probe.durationSec) ? probe.durationSec : undefined;
@@ -1826,7 +2200,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
         updateProd((p) => {
           const a = p.mediaPool.find((x) => x.id === id);
           if (!a) return;
-          if (dur) a.duration = dur;
+          if (dur && !a.durProbed) { a.duration = dur; a.durProbed = true; }
           if (probe.width) a.width = probe.width;
           if (probe.height) a.height = probe.height;
           if (probe.fps) a.fps = probe.fps;
@@ -1835,6 +2209,44 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
         if (incompatible) ping(`"${f.name}" may not play/render in-browser — hit CONVERT on it to transcode via Crossover.`);
       } catch { /* probe is best-effort */ }
     }
+  };
+  /* ----- MPEG-2 conform (services/fabula/mpeg2) -----
+     Browsers can't decode MPEG-2, so each MPEG-2 import gets ONE full-resolution H.264 working copy
+     (deinterlaced, square pixels). It becomes the asset's media — playback, proxies, render and
+     cloud sync all use it — while the original file is kept on this device (studio:orig:<id>).
+     Jobs run one at a time on the desktop ffmpeg or the in-browser codec pack. */
+  const conformChainRef = useRef(Promise.resolve());
+  const queueMpeg2Conform = (id, file) => {
+    conformChainRef.current = conformChainRef.current.then(async () => {
+      const setState = (st) => updateProd((p) => { const a = p.mediaPool.find((x) => x.id === id); if (a) { if (st) a.conforming = st; else delete a.conforming; } });
+      try {
+        const { conformMpeg2 } = await import("../../services/fabula/mpeg2Run");
+        let last = -1, lastLine = "";
+        const res = await conformMpeg2(file, (pr) => {
+          const pct = Math.round((pr.progress || 0) * 100);
+          const line = (pr.line || "Conforming").replace(/ · .*$/, "");
+          if (pct !== last || line !== lastLine) { last = pct; lastLine = line; setState({ pct, line }); } // one project write per % step
+        });
+        try { await stSet("studio:orig:" + id, file); } catch { /* original stays reachable via its disk handle */ }
+        await stSet("studio:blob:" + id, res.blob);
+        const url = URL.createObjectURL(res.blob);
+        const dur = await probeMediaDuration(url, "video");
+        updateProd((p) => {
+          const a = p.mediaPool.find((x) => x.id === id); if (!a) return;
+          a.url = url; delete a.conforming; delete a.needsConversion;
+          // The disk handle points at the MPEG-2 original; playback must read the working copy.
+          if (a.localFileHandle) { delete a.localFileHandle; a.origHandle = true; }
+          a.conformedFrom = { codec: "mpeg2", name: file.name, size: file.size, engine: res.engine, ...(res.source || {}) };
+          if (res.source?.width) { a.sourceWidth = res.source.width; a.sourceHeight = res.source.height; }
+          if (dur) { a.duration = dur; a.durProbed = true; }
+        });
+        ping(`"${file.name}" conformed from MPEG-2 — ready to edit (original kept).`);
+      } catch (e) {
+        setState(null);
+        updateProd((p) => { const a = p.mediaPool.find((x) => x.id === id); if (a) a.needsConversion = true; });
+        ping(`Couldn't conform "${file.name}": ${e?.message || e}`);
+      }
+    });
   };
   const handleUpload = async (e) => {
     const files = Array.from(e.target.files || []);
@@ -1885,11 +2297,15 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     const srcInVal = hasRange ? qFrame(range.in) : 0;
     const duration = Math.max(1 / (vfmt.fps || 24), qFrame(hasRange ? (range.out - range.in) : (asset.duration || 5)));
     const start = qFrame(opts.at != null ? Math.max(0, opts.at) : playhead);
+    // Length not known yet (probe in flight) → place at the placeholder and let the reconciler
+    // snap it to the real source length the moment it arrives.
+    const durAuto = !hasRange && (asset.type === "video" || asset.type === "audio") && !hasRealDuration(asset) ? { durAuto: true } : {};
+    activeViewerRef.current = "program"; // a clip just landed on the timeline → Space plays the timeline
     let aTrack = tracks.find((t) => t.type === "audio")?.id || "a1";
     const dropType = opts.trackId ? tracks.find((t) => t.id === opts.trackId)?.type : null;
     // Audio-only asset, OR dropped onto an audio track → a single audio clip.
     if (asset.type === "audio" || dropType === "audio") {
-      const clip = { id: uid(), trackId: dropType === "audio" ? opts.trackId : aTrack, start, duration, srcIn: srcInVal, kind: "media", assetId: asset.id, label: asset.name };
+      const clip = { id: uid(), trackId: dropType === "audio" ? opts.trackId : aTrack, start, duration, srcIn: srcInVal, kind: "media", assetId: asset.id, label: asset.name, ...durAuto };
       const next = [...clips, clip]; setClips(next); commitClips(next); setSelClipId(clip.id); return;
     }
     // Imported 3D model → a model3d clip (three.js render; camera/lighting live on clip.model3d).
@@ -1919,8 +2335,8 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
       addTracks.push({ id: aTrack, name: "A" + n, type: "audio" });
     }
     const linkId = uid();
-    const videoClip = { id: uid(), trackId, start, duration, srcIn: srcInVal, kind: "media", assetId: asset.id, label: asset.name, linkId, av: true };
-    const audioClip = { id: uid(), trackId: aTrack, start, duration, srcIn: srcInVal, kind: "media", assetId: asset.id, label: asset.name + " · A", linkId };
+    const videoClip = { id: uid(), trackId, start, duration, srcIn: srcInVal, kind: "media", assetId: asset.id, label: asset.name, linkId, av: true, ...durAuto };
+    const audioClip = { id: uid(), trackId: aTrack, start, duration, srcIn: srcInVal, kind: "media", assetId: asset.id, label: asset.name + " · A", linkId, ...durAuto };
     const next = [...clips, videoClip, audioClip];
     if (addTracks.length) {
       updateProd((p) => {
@@ -1981,7 +2397,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
       const instance = createEffectInstance(effectId, presetId, uid());
       updateFx(selClipId, { stack: [...current.stack, instance] });
       const effect = FX_EFFECTS.find((candidate) => candidate.id === effectId);
-      const preset = effect?.presets?.find((candidate) => candidate.id === presetId);
+      const preset = effect ? effectPresets(effect).find((candidate) => candidate.id === presetId) : undefined;
       ping(`✦ ${preset?.name || effect?.name || effectId} added to the Forge stack`);
     } catch (error) { ping(error?.message || "Could not add effect"); }
   };
@@ -2297,8 +2713,8 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   sendAnimaRef.current = sendAnimaToTimeline;
 
   // Load an asset into the source viewer; `play` = double-click behaviour (start playing).
-  const openInViewer = async (a, play) => {
-    activeViewerRef.current="source";
+  const openInViewer = async (a, play, focus = true) => {
+    if (focus) activeViewerRef.current="source"; // timeline clicks load the source viewer WITHOUT taking Space from the timeline
     const request=++sourceRequestRef.current;sourceLeaseRef.current?.release();sourceLeaseRef.current=null;
     setPreviewAsset(a ? {...a,url:null}:null);setSrcTc(0);setSrcPlaying(false);srcWantPlayRef.current=false;
     if(!a)return;
@@ -3380,6 +3796,147 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   // generation panel pre-filled, instead of the user copy-pasting into a provider by hand. `which`
   // picks which of the shot's prompts to run; the production's default target for that kind decides
   // the provider (still → stillTarget, video → service).
+  // ── Story Intelligence: the parts that touch media, the cut, and other tools ─────────────────────
+  const storyAssetBlob = async (assetId) => {
+    const a = (prod?.mediaPool || []).find((x) => x.id === assetId);
+    const url = a?.url || a?.cloudUrl;
+    let blob = url ? await fetch(url).then((r) => (r.ok ? r.blob() : null)).catch(() => null) : null;
+    if (!blob || !blob.size) blob = await stGet("studio:blob:" + assetId);
+    if (!blob || !blob.size) throw new Error(`"${a?.name || "That clip"}" is offline on this device — relink it first.`);
+    return blob;
+  };
+  // Watch one clip with the same vision pass "build script from the cut" uses. Returns the raw
+  // analysis, or throws with the reason it couldn't be watched.
+  const storyWatchClip = async (asset) => {
+    let blob = await storyAssetBlob(asset.id);
+    if (blob.size > 18 * 1024 * 1024) blob = (await stGet("studio:proxy:" + asset.id)) || blob;
+    if (blob.size > 18 * 1024 * 1024) throw new Error(`"${asset.name}" is over 18MB — build a proxy for it and it can be watched.`);
+    const { analyzeClipForScript } = await import("../../services/geminiService");
+    const mime = blob.type || (asset.type === "audio" ? "audio/mpeg" : asset.type === "image" ? "image/jpeg" : "video/mp4");
+    const raw = await analyzeClipForScript(await blobToBase64(blob), mime, (prod.cast || []).map((c) => c.name).filter(Boolean), asset.name || "clip");
+    if (!raw) throw new Error(`"${asset.name}" couldn't be analysed — the vision service didn't answer.`);
+    return raw;
+  };
+  const storyPlaceSuggestion = (sug) => {
+    const out = placeSuggestionInCut(clips, sug, prod.acts || [], prod.mediaPool || [], uid);
+    if (out.how === "none") { ping("Those clips are no longer in the bins."); return; }
+    applyClips(out.clips);
+    ping(out.how === "alternate" ? "Alternate laid in — the previous take is muted, not removed (Ctrl+Z to undo)."
+      : out.how === "filled" ? "Laid into the empty slot for that shot."
+        : `${out.count} clip${out.count === 1 ? "" : "s"} added at the end of V1 for you to place.`);
+  };
+  // A rendered voice reference becomes a pool asset in a "Voice Locks" bin and is linked from the lock.
+  const storySaveVoiceReference = async (castId, wav, seconds) => {
+    const id = uid();
+    const name = (prod.cast || []).find((c) => c.id === castId)?.name || "character";
+    await stSet("studio:blob:" + id, wav);
+    updateProd((p) => {
+      p.bins = p.bins || []; if (!p.bins.includes("Voice Locks")) p.bins.push("Voice Locks");
+      p.mediaPool.push({ id, name: `${name} — voice reference.wav`, type: "audio", url: URL.createObjectURL(wav), duration: seconds, session: true, bin: "Voice Locks", castId, tags: [name.toLowerCase(), "voice lock"] });
+      const m = (p.cast || []).find((c) => c.id === castId);
+      if (m?.voiceLock) m.voiceLock = { ...m.voiceLock, referenceAssetId: id, referenceSec: seconds };
+    });
+    scheduleAutoSync([id]);
+    ping(`Voice reference built for ${name} — ${seconds}s, in the Voice Locks bin.`);
+  };
+  // Speak a line in a character's locked voice, with delivery from the performance direction, and lay
+  // it on the first audio track at the shot's position. Uses the on-platform cloning engine; if that
+  // engine isn't running this says so rather than placing a stand-in voice.
+  const storySpeakLine = async ({ castId, text, beat, shotId }) => {
+    const member = (prod.cast || []).find((c) => c.id === castId);
+    const refId = member?.voiceLock?.referenceAssetId;
+    if (!refId) throw new Error("Build the voice reference for this character first.");
+    const { fishSpeechProvider } = await import("../../services/voice/aria/providers/fishSpeech");
+    if (!(await fishSpeechProvider.available())) throw new Error("The voice-cloning engine (Fish Speech) isn't running on this machine, so the locked voice can't be spoken yet. Start it and try again.");
+    const refBlob = await storyAssetBlob(refId);
+    const referenceAudio = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = rej; r.readAsDataURL(refBlob); });
+    const { plajahAudioCore } = await import("../../services/voice/plajahAudioCore");
+    const take = await plajahAudioCore.synthesizeFabulaDialogue({ text, speakerName: member.name, emotion: voiceTagFor(beat), engine: "fish_speech", referenceAudio, rate: beat?.vocal?.rate });
+    const at = clips.find((c) => c.shotId === shotId && !c.disabled && !String(c.trackId || "").startsWith("a"))?.start;
+    const aTrack = tracks.find((tr) => tr.type === "audio")?.id || "a1";
+    const clip = await placeAudioClip(take.audioBlob, `${member.name} — ${text.slice(0, 24)}`, { trackId: aTrack, at: at != null ? at : playhead, defer: true });
+    if (clip) applyClips([...clips, { ...clip, shotId, kind: "media" }]);
+    ping(`${member.name}'s line placed on ${aTrack.toUpperCase()} in the locked voice.`);
+  };
+  // Run a score section through the platform's music generation and lay the cue under its shots.
+  // Three ways a cue can be generated, tried in this order:
+  //   1. the user's OWN machine — an open model they downloaded and are running (no platform compute,
+  //      so no gate at all);
+  //   2. the platform's hosted music lab — admin-only, because it is one shared server runtime with no
+  //      per-user quota yet (routes/musicLab.ts);
+  // and when neither is available the reason is given, with what would make it work.
+  const storyScoreCue = async (section, timing, progress) => {
+    const request = scoreCueRequest(section, timing.seconds, Date.now() % 100000);
+    const local = await import("../../services/melos/generation/localAceStep");
+    let audio = null, source = "", warning = "";
+    if (await local.localAceStepAvailable()) {
+      const out = await local.runLocalAceStep(request, { progress });
+      audio = out.audio; source = "your music engine"; warning = out.warning || "";
+    } else {
+      const lab = await import("../../services/melos/generation/client");
+      let engines = [];
+      try { engines = await lab.getMusicEngines(); } catch { /* not an admin, or the lab isn't deployed here */ }
+      const engine = engines.find((e) => e.kinds.includes("audio") && e.access.allowed && e.runtimeConnected);
+      if (!engine) {
+        throw new Error(`No music engine found. To generate cues on your own machine, run ACE-Step and it will be picked up at ${local.getLocalAceStepUrl()} (change the address under Score & sound brief). The platform's hosted engines are limited to admin evaluation for now. The cue text can be copied into any music tool meanwhile.`);
+      }
+      const out = await lab.runLocalMusicGeneration({ engine: engine.id, ...request }, new AbortController().signal, progress);
+      if (!out.audio) throw new Error(out.result?.warning || `${engine.name} finished without returning audio.`);
+      audio = out.audio; source = engine.name;
+    }
+    const aTracks = tracks.filter((tr) => tr.type === "audio");
+    const mTrack = (aTracks[1] || aTracks[0])?.id || "a2";
+    const clip = await placeAudioClip(audio, `Score ${section.fromSlug}${section.toSlug !== section.fromSlug ? "–" + section.toSlug : ""}`, { trackId: mTrack, at: timing.start, defer: true });
+    if (clip) applyClips([...clips, clip]);
+    ping(`Score cue from ${source} laid on ${mTrack.toUpperCase()} at ${fmtTc(timing.start, prod.defaults.format)}.${warning ? " " + warning : ""}`);
+  };
+  // The screenplay (written in the script editor) ⇄ this production.
+  const storyScripts = async () => {
+    const u = auth.currentUser?.uid; if (!u) return [];
+    const { listWritingProjects } = await import("../../services/loreaProjectsService");
+    return (await listWritingProjects(u)).projects.filter((x) => x.kind === "SCRIPT").map((x) => ({ id: x.id, title: x.title, scenes: x.chapterCount }));
+  };
+  const storyScriptDoc = async (scriptId) => {
+    const [{ db }, fs] = await Promise.all([import("../../services/firebase"), import("firebase/firestore")]);
+    const ref = fs.doc(db, "scripts", scriptId);
+    const snap = await fs.getDoc(ref);
+    if (!snap.exists()) throw new Error("That screenplay could not be opened.");
+    return { ref, fs, data: snap.data() };
+  };
+  const storyPullScript = async (scriptId) => {
+    const { data } = await storyScriptDoc(scriptId);
+    // Counted on a copy so the caller can report what the pull will do; the same merge is then applied.
+    const report = pullScriptIntoProduction(deepClone(prod), data.elements || [], uid, BLANK_SCENE);
+    updateProd((p) => { pullScriptIntoProduction(p, data.elements || [], uid, BLANK_SCENE); p.scriptId = scriptId; p.scriptTitle = data.titlePage?.title || p.scriptTitle; });
+    return report;
+  };
+  const storyPushScene = async (sceneId) => {
+    if (!prod.scriptId) throw new Error("Link a screenplay first.");
+    const i = allScenes.findIndex((x) => x.scene.id === sceneId);
+    if (i < 0) throw new Error("That scene is no longer in the production.");
+    const { ref, fs, data } = await storyScriptDoc(prod.scriptId);
+    const prevLinked = allScenes.slice(0, i).reverse().find((x) => x.scene.scriptElementId)?.scene;
+    const out = pushSceneToScript(data.elements || [], allScenes[i].scene, prevLinked, uid);
+    await fs.setDoc(ref, { elements: out.elements, updatedAt: Date.now() }, { merge: true });
+    updateProd((p) => { for (const a of p.acts || []) for (const sc of a.scenes || []) if (sc.id === sceneId) { sc.scriptElementId = out.headingId; delete sc.notInScript; } });
+    return out.replaced;
+  };
+
+  // Story Intelligence direction for one shot: the performance each character plays at this point in
+  // the scene's arc, and the continuity state the shot inherits (props in hand, marks, sides of frame,
+  // light direction) — carried in from the previous scene when this one continues it. It rides on the
+  // ShotSpec and is re-phrased per model, so switching provider doesn't lose it.
+  const directionForShot = (sc, shot) => {
+    if (!sc?.shots?.length || !shot?.id) return undefined;
+    try {
+      const motivations = motivationsFrom(prod?.storyIntel?.relationships);
+      const i = allScenes.findIndex((x) => x.scene.id === sc.id);
+      const prev = i > 0 ? allScenes[i - 1].scene : null;
+      const hubBreakdown = (x) => breakdownForScene(filmHub.breakdown, matchProductionScene(x, filmHub.scenes, { clips, pool: prod?.mediaPool })?.id);
+      const carryIn = prev && continuesFrom(sc) ? { characters: directScene(prev, motivations, { breakdown: hubBreakdown(prev) }).ledger.out.characters } : undefined;
+      return directScene(sc, motivations, { breakdown: hubBreakdown(sc), ...(carryIn ? { carryIn } : {}) }).forShot(shot.id);
+    } catch (e) { console.warn("[story-intel] direction failed", e); return undefined; }
+  };
   const openGenForShot = (sc, shot, which) => {
     if (!shot?.[which]) return;
     const spec = specFromShot({
@@ -3387,6 +3944,12 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
       aspect: prod?.defaults?.aspect,
       sceneId: sc?.id,
     });
+    if (which !== "voice") {
+      spec.direction = directionForShot(sc, shot);
+      // Identity references follow the characters who are IN this shot: their sheet images and
+      // locks, in place of every bible lock as text. Anything else on the spec (a first frame) stays.
+      spec.refs = [...shotRefs(sc, shot, prod), ...spec.refs.filter((r) => r.role !== "character" && r.role !== "location")];
+    }
     const target = which === "video" ? prod?.defaults?.service : prod?.defaults?.stillTarget;
     setGenCtx({
       spec,
@@ -3441,16 +4004,53 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     if (!results?.length) return;
     const target = bin || "Generated";
     // Mint the pool assets first so the ids exist before any clip points at one.
-    const minted = results.map((r) => ({
-      id: uid(), name: r.name || "generated", type: r.type || "image", url: r.url, cloudUrl: r.url,
-      bin: target, duration: 0, generated: true, synced: true, session: true,
+    // A take generated on this machine arrives as bytes, not a cloud URL: keep the bytes with the
+    // project (so it survives a reload) and let the normal sync give other devices a copy.
+    const localIds = [];
+    const minted = results.map((r) => {
+      const id = uid();
+      if (r.blob) { stSet("studio:blob:" + id, r.blob); localIds.push(id); }
+      return {
+      id, name: r.name || "generated", type: r.type || "image", url: r.blob ? URL.createObjectURL(r.blob) : r.url,
+      ...(r.blob ? { localGenerated: true } : { cloudUrl: r.url, synced: true }),
+      bin: target, duration: 0, generated: true, session: true,
       shotId: job?.spec?.shotId,          // provenance: which SLATE shot this came from
-    }));
+      // A storyboard frame is a drawing — Continuity Eye must never use it as a picture reference.
+      ...(job?.spec?.direction?.boardStyle ? { board: true } : {}),
+      };
+    });
+    if (localIds.length) scheduleAutoSync(localIds);
+    // File every take in Content HQ's Generated folder, with where it came from. The gallery shows
+    // it at once; the upload happens behind it.
+    minted.forEach((a, i) => {
+      const r = results[i];
+      (async () => {
+        try {
+          const blob = r.blob || await fetch(a.url).then((x) => (x.ok ? x.blob() : null));
+          if (!blob) return;
+          const item = galleryStore.add({
+            blob, name: a.name, previewUrl: a.url,
+            generation: {
+              provider: job?.provider || "unknown", providerName: connectorById(job?.provider || "")?.name, kind: a.type === "video" ? "video" : a.type === "audio" ? "audio" : "image",
+              prompt: job?.prompt, productionId: prod?.id, productionTitle: prod?.title, sceneId: job?.spec?.sceneId, shotId: job?.spec?.shotId, slug: job?.spec?.slug,
+              castId: job?.spec?.sheet?.castId, sheetView: job?.spec?.sheet?.view, board: !!job?.spec?.direction?.boardStyle,
+              attempt: job?.spec?.attempt || 1, local: job?.mode === "local", jobId: job?.id,
+            },
+          });
+          galleryIds.current.set(a.id, item.id);
+        } catch (e) { console.warn("[gallery] could not file a generated take", e); }
+      })();
+    });
     updateProd((p) => {
       p.mediaPool = p.mediaPool || []; p.bins = p.bins || [];
       if (!p.bins.includes(target)) p.bins.push(target);
       minted.forEach((a) => p.mediaPool.push(a));
     });
+
+    // A character-sheet generation files itself onto the cast member it was made for, as a locked
+    // reference — so the next generation of that character starts from the sheet.
+    const sheetImage = job?.spec?.sheet && minted.find((a) => a.type === "image");
+    if (sheetImage) updateProd((p) => { fileSheetResult(p, job.spec.sheet, sheetImage.id); });
 
     // Close the loop back into the cut. `buildEditFromBreakdown()` lays down a `kind:"script"`
     // placeholder per shot; the first playable result for that shotId takes its slot, keeping the
@@ -3460,16 +4060,81 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     const shotId = job?.spec?.shotId;
     const playable = minted.find((a) => a.type === "video") || minted.find((a) => a.type === "image");
     let swapped = 0, alt = 0;
+    let slotted = 0;
     if (shotId && playable) {
       const placed = placeResultInCut(clips, shotId, playable, uid);
       swapped = placed.filled; alt = placed.alternates;
       if (swapped || alt) { setClips(placed.clips); commitClips(placed.clips); }
+      else {
+        // The script has this shot but the cut has no slot for it yet (a board made straight from the
+        // coverage map). Give it one at the end of V1 rather than leaving the take stranded in a bin.
+        const found = allScenes.map(({ scene: sc }) => ({ sc, shot: (sc.shots || []).find((x) => x.id === shotId) })).find((x) => x.shot);
+        const has = clips.some((c) => c.shotId === shotId && !String(c.trackId || "").startsWith("a"));
+        if (found && !has) {
+          const end = clips.filter((c) => c.trackId === "v1").reduce((m, c) => Math.max(m, (c.start || 0) + (c.duration || 0)), 0);
+          const next = [...clips, { id: uid(), trackId: "v1", start: Math.round(end * 10) / 10, duration: estimateShotSeconds(found.shot, found.sc.mode), srcIn: 0, kind: "media", assetId: playable.id, shotId, label: `${found.shot.slug} · ${found.shot.type || ""}`.trim() }];
+          setClips(next); commitClips(next); slotted = 1;
+        }
+      }
     }
 
     const added = `${results.length} generated result${results.length === 1 ? "" : "s"} added to ${target}`;
     ping(swapped ? `${added} — ${swapped} placeholder${swapped === 1 ? "" : "s"} filled in the cut`
       : alt ? `${added} — alternate take laid in, previous muted`
-        : added);
+        : slotted ? `${added} — laid at the end of V1 as this shot's slot`
+          : added);
+    return minted;
+  };
+  // Gallery → cut. A gallery item is laid into its shot (as an alternate if the shot already has
+  // picture) or, when it has no shot, added to the bin. A take from another session is first brought
+  // into this project's pool.
+  const galleryUseInCut = async (item, blob) => {
+    let asset = (prod.mediaPool || []).find((a) => galleryIds.current.get(a.id) === item.id || (item.hqAssetId && a.hqAssetId === item.hqAssetId));
+    if (!asset) {
+      const id = uid();
+      await stSet("studio:blob:" + id, blob);
+      asset = { id, name: item.name, type: item.kind, url: URL.createObjectURL(blob), duration: 0, bin: "Generated", generated: true, session: true, shotId: item.generation.shotId, hqAssetId: item.hqAssetId, ...(item.generation.board ? { board: true } : {}) };
+      const minted = asset;
+      updateProd((p) => { p.bins = p.bins || []; if (!p.bins.includes("Generated")) p.bins.push("Generated"); p.mediaPool.push(minted); });
+      galleryIds.current.set(id, item.id);
+    }
+    const shotId = item.generation.productionId === prod.id ? item.generation.shotId : null;
+    if (shotId && item.kind !== "audio") {
+      const live = clips.find((c) => c.shotId === shotId && !c.disabled && c.assetId === asset.id);
+      if (live) { ping("That take is already the one in the cut."); return; }
+      const placed = placeResultInCut(clips.map((c) => (c.assetId === asset.id && c.shotId === shotId ? { ...c, __skip: true } : c)).filter((c) => !c.__skip), shotId, asset, uid);
+      if (placed.filled || placed.alternates) { applyClips(placed.clips); ping(placed.filled ? "Laid into that shot's slot." : "Now the take in the cut — the previous one is muted, not removed."); return; }
+    }
+    ping(`"${item.name}" is in the Generated bin — drag it to the timeline.`);
+  };
+
+  // Review a finished take against the direction it was generated from: a vision pass answers a
+  // checklist built from the shot's continuity, staging, performance and identity references. The
+  // verdict is kept on the asset, so a take that doesn't match is marked wherever it is used.
+  const storyReviewTake = async ({ job, assets }) => {
+    const spec = job?.spec;
+    const take = assets.find((a) => a.type === "video") || assets.find((a) => a.type === "image");
+    if (!spec?.direction || !take?.url) throw new Error("Nothing to review.");
+    const frame = take.type === "video" ? await videoFrameB64(take.url) : await imageUrlB64(take.url);
+    const refs = [];
+    // A storyboard isn't checked for photographic likeness, so it needs no identity references.
+    for (const r of (spec.direction.boardStyle ? [] : (spec.refs || []).filter((x) => x.role === "character" && x.lock && x.assetId)).slice(0, 3)) {
+      const a = (prod.mediaPool || []).find((x) => x.id === r.assetId);
+      try { if (a?.url) refs.push({ name: r.name, image: await imageUrlB64(a.url) }); } catch { /* a reference that won't load is skipped; the lock text is checked instead */ }
+    }
+    const names = refs.map((r) => r.name);
+    const checks = reviewChecklist(spec, names);
+    if (!checks.length) throw new Error("This shot's direction has nothing checkable in it.");
+    const raw = await claudeVisionJson([frame, ...refs.map((r) => r.image)], reviewPrompt(checks, names, take.type === "video" ? "video" : "image"));
+    const review = normalizeReview(raw, checks, spec.attempt || 1);
+    updateProd((p) => {
+      const a = (p.mediaPool || []).find((x) => x.id === take.id);
+      if (a) a.review = { verdict: review.verdict, score: review.score, summary: review.summary, attempt: review.attempt, at: review.at, failed: [...review.failed, ...review.warnings].map((c) => ({ id: c.id, question: c.question, observed: c.observed, must: c.must })) };
+    });
+    // The verdict belongs to the file, wherever it is shown.
+    const gid = galleryIds.current.get(take.id);
+    if (gid) galleryStore.updateGeneration(gid, { review: { verdict: review.verdict, score: review.score, summary: review.summary } });
+    return review;
   };
   // ── Media Assets: notes + add-to-scene ────────────────────────────────────────
   const updateAssetNote = (assetId, note) => updateProd((p) => { const a = p.mediaPool?.find((x) => x.id === assetId); if (a) a.note = note; });
@@ -3499,17 +4164,18 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   const addAssetToScene = (asset, actId, sceneId) => {
     if (!asset || !sceneId) return;
     const dur = asset.duration && isFinite(asset.duration) && asset.duration > 0 ? asset.duration : 5;
+    const autoLen = (asset.type === "video" || asset.type === "audio") && !hasRealDuration(asset);
     const label = asset.name || "Clip";
     const isVideo = asset.type === "video";
     const linkId = isVideo ? uid() : undefined;
     if (!editSel && sceneSel?.sceneId === sceneId) {
       const v1End = clips.filter((c) => (c.trackId || "v1").startsWith("v")).reduce((m, c) => Math.max(m, (c.start || 0) + (c.duration || 0)), 0);
-      const vClip = { id: uid(), trackId: "v1", start: v1End, duration: dur, kind: "media", assetId: asset.id, label, srcIn: 0, ...(isVideo ? { linkId, av: true } : {}) };
+      const vClip = { id: uid(), trackId: "v1", start: v1End, duration: dur, kind: "media", assetId: asset.id, label, srcIn: 0, ...(isVideo ? { linkId, av: true } : {}), ...(autoLen ? { durAuto: true } : {}) };
       let nc = [...clips, vClip];
       if (isVideo) {
         const curTracks = (prod?.tracks && prod.tracks.length) ? prod.tracks : TRACKS;
         const aTrack = curTracks.find((t) => t.type === "audio")?.id || "a1";
-        const aClip = { id: uid(), trackId: aTrack, start: v1End, duration: dur, kind: "media", assetId: asset.id, label: label + " · A", srcIn: 0, linkId };
+        const aClip = { id: uid(), trackId: aTrack, start: v1End, duration: dur, kind: "media", assetId: asset.id, label: label + " · A", srcIn: 0, linkId, ...(autoLen ? { durAuto: true } : {}) };
         nc.push(aClip);
       }
       setClips(nc); commitClips(nc);
@@ -3520,10 +4186,10 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
         sc.timeline = sc.timeline || { clips: [] };
         const cl = sc.timeline.clips || [];
         const v1End = cl.filter((c) => (c.trackId || "v1").startsWith("v")).reduce((m, c) => Math.max(m, (c.start || 0) + (c.duration || 0)), 0);
-        const vClip = { id: uid(), trackId: "v1", start: v1End, duration: dur, kind: "media", assetId: asset.id, label, srcIn: 0, ...(isVideo ? { linkId, av: true } : {}) };
+        const vClip = { id: uid(), trackId: "v1", start: v1End, duration: dur, kind: "media", assetId: asset.id, label, srcIn: 0, ...(isVideo ? { linkId, av: true } : {}), ...(autoLen ? { durAuto: true } : {}) };
         cl.push(vClip);
         if (isVideo) {
-          const aClip = { id: uid(), trackId: "a1", start: v1End, duration: dur, kind: "media", assetId: asset.id, label: label + " · A", srcIn: 0, linkId };
+          const aClip = { id: uid(), trackId: "a1", start: v1End, duration: dur, kind: "media", assetId: asset.id, label: label + " · A", srcIn: 0, linkId, ...(autoLen ? { durAuto: true } : {}) };
           cl.push(aClip);
         }
         sc.timeline.clips = cl; sc.updatedAt = Date.now();
@@ -3922,6 +4588,33 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   const [mcSel, setMcSel] = useState([]);
   const [angleView, setAngleView] = useState(false);
   const vfmt = prod?.defaults?.format || { fps: 30, drop: false, w: 1920, h: 1080, label: "HD 1080p" };
+
+  /* ----- source-length truth (services/fabula/mediaDuration) -----
+     1. Every time-based asset without a real length gets probed once, local-first.
+     2. Whenever lengths change (or a timeline loads), auto-length clips snap to the real
+        source and any clip running past its file is clamped — no frozen "stretched" tails. */
+  const probedRef = useRef(new Set());
+  const durationSig = (prod?.mediaPool || []).map((a) => `${a.id}:${a.duration}:${a.durProbed ? 1 : 0}`).join("|");
+  useEffect(() => {
+    for (const a of prod?.mediaPool || []) {
+      if ((a.type !== "video" && a.type !== "audio") || a.durProbed || probedRef.current.has(a.id)) continue;
+      if (!a.url && !a.localFileHandle) continue;
+      probedRef.current.add(a.id);
+      (async () => {
+        let lease = null;
+        try {
+          lease = await resolveMediaSource(a, false, true);
+          const d = await probeMediaDuration(lease.url, a.type);
+          if (d) updateProd((p) => { const x = p.mediaPool.find((y) => y.id === a.id); if (x && !x.durProbed) { if (x.duration === 5) x.legacyPlaceholder = true; x.duration = d; x.durProbed = true; } });
+        } catch { /* offline media — stays unbounded until relinked */ }
+        finally { lease?.release?.(); }
+      })();
+    }
+  }, [durationSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!clips.length) return;
+    setClips((cur) => reconcileClipDurations(cur, prod?.mediaPool || [], vfmt.fps || 24));
+  }, [durationSig, clips.length, sceneSel?.sceneId, editSel]); // eslint-disable-line react-hooks/exhaustive-deps
   // Dynamic, unlimited tracks (display order: video group then audio). videoTracksAsc
   // is bottom→top for compositing (v1 base, higher numbers overlay).
   const tracks = (prod?.tracks && prod.tracks.length) ? prod.tracks : TRACKS;
@@ -3943,6 +4636,25 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     p.tracks = (p.tracks && p.tracks.length) ? p.tracks : TRACKS.map((t) => ({ ...t }));
     if (!p.tracks.some((t) => t.id === sid)) p.tracks.unshift({ id: sid, name: sid.toUpperCase() + " · SUBTITLES", type: "subtitle" });
   };
+  // Titles / graphics are PICTURE clips: they live on video tracks and move freely between them.
+  // Only subtitle/caption clips are bound to subtitle tracks. New titles take the top-most video
+  // track that's free at the playhead (above V1 so they overlay the picture), else a new track.
+  const titleTrackId = (at, dur = 3) => {
+    const vids = tracks.filter((t) => t.type === "video").sort((a, b) => (parseInt(b.id.slice(1), 10) || 0) - (parseInt(a.id.slice(1), 10) || 0));
+    const free = (tid) => !clips.some((x) => x.trackId === tid && !(x.start + x.duration <= at + 1e-4 || x.start >= at + dur - 1e-4));
+    const pick = vids.find((t) => t.id !== "v1" && free(t.id));
+    if (pick) return pick.id;
+    const n = Math.max(1, ...vids.map((t) => parseInt(t.id.slice(1), 10) || 0)) + 1;
+    return "v" + n;
+  };
+  const ensureTrackFor = (p, tid) => {
+    if (tid.startsWith("s")) { ensureSubTrack(p, tid); return; }
+    p.tracks = (p.tracks && p.tracks.length) ? p.tracks : TRACKS.map((t) => ({ ...t }));
+    if (!p.tracks.some((t) => t.id === tid)) {
+      const firstVid = p.tracks.findIndex((t) => t.type === "video");
+      p.tracks.splice(Math.max(0, firstVid), 0, { id: tid, name: tid.toUpperCase(), type: "video" }); // new video tracks stack on top
+    }
+  };
   const writeTimelineClips = (p, nc) => {
     if (editSel) { const ed = p.edits.find((e) => e.id === editSel); if (ed) ed.timeline = { ...(ed.timeline || {}), clips: nc }; }
     else { const act = p.acts.find((a) => a.id === sceneSel?.actId); const sc = act?.scenes.find((s) => s.id === sceneSel?.sceneId); if (sc) sc.timeline = { ...(sc.timeline || {}), clips: nc }; }
@@ -3955,11 +4667,56 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     updateProd((p) => { ensureSubTrack(p, sid); writeTimelineClips(p, nc); });
     setClips(nc); setSelClipId(clip.id);
   };
-  const addTitle = () => {
+  // Captions from any format become ordinary subtitle clips, editable like the rest.
+  const addCaptionClips = (cues, offsetSec = 0) => {
+    if (!cues?.length) return;
     const sid = subTrackId();
+    const added = cuesToClipFields(cues, offsetSec).map((f) => ({ id: uid(), trackId: sid, kind: "subtitle", srcIn: 0, fx: { ...SUB_FX }, ...f }));
+    const nc = [...clips, ...added];
+    updateProd((p) => { ensureSubTrack(p, sid); writeTimelineClips(p, nc); });
+    setClips(nc);
+    ping(`Added ${added.length} captions`);
+  };
+  const importCaptionFile = async (file) => {
+    try {
+      addCaptionClips(readCaptions(file.name, await file.text()).cues, playhead);
+    } catch (e) {
+      ping(e?.message || "Couldn't read that caption file");
+    }
+  };
+  const sendCaptionsToCrossover = () => {
+    const cues = clipsToCues(clips);
+    if (!cues.length) { ping("No subtitle clips on this timeline yet"); return; }
+    sendTo("crossover", { name: `${prod?.title || "Timeline"} captions.srt`, cues });
+  };
+  // Open the selected clip's source in Crossover, to inspect or convert it.
+  const sendSelectedToCrossover = () => {
+    const clip = clips.find((c) => c.id === selClipId);
+    const asset = clip?.assetId ? prod.mediaPool.find((a) => a.id === clip.assetId) : null;
+    if (!asset?.url) { ping("Select a media clip first"); return; }
+    sendTo("crossover", { name: asset.name, url: asset.url });
+  };
+  // Media and captions sent here from Crossover, the Photos viewer and anywhere else.
+  const handoffRef = useRef(null);
+  handoffRef.current = (items) => {
+    for (const item of items) {
+      if (item.cues?.length) addCaptionClips(item.cues, item.timelineOffsetSec ?? 0);
+      const file = item.file;
+      if (file) {
+        const named = file instanceof File ? file : new File([file], item.name);
+        void ingestEntries([{ file: named }]);
+      } else if (item.url) {
+        addAssetToPool({ id: uid(), name: item.name, type: mediaTypeOf(item.name), url: item.url, duration: 5, session: true, bin: "imports" });
+        ping(`Imported ${item.name}`);
+      }
+    }
+  };
+  useEffect(() => subscribeHandoffs("fabula", (items) => handoffRef.current?.(items)), []);
+  const addTitle = () => {
+    const sid = titleTrackId(playhead);
     const clip = { id: uid(), trackId: sid, start: playhead, duration: 3, kind: "title", text: "Title", subtitle: "", titleStyle: "modern", label: "Title", srcIn: 0, fx: { ...SUB_FX } };
     const nc = [...clips, clip];
-    updateProd((p) => { ensureSubTrack(p, sid); writeTimelineClips(p, nc); });
+    updateProd((p) => { ensureTrackFor(p, sid); writeTimelineClips(p, nc); });
     setClips(nc); setSelClipId(clip.id);
   };
   // Broadcast template graphic as a duration-aware timeline clip. Like a lower third it
@@ -3968,7 +4725,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   // handles and the animation retimes. The identity's held still is rasterized once; a
   // deterministic motion envelope (services/fabula/graphicMotion) animates it.
   const addBroadcastGraphic = (template) => {
-    const sid = subTrackId();
+    const sid = titleTrackId(playhead);
     const dur = Math.max(1.5, (template.durationMs || 6000) / 1000);
     const clip = { id: uid(), trackId: sid, start: playhead, duration: dur, kind: "title",
       text: template.controls?.title || template.packName || template.name,
@@ -3976,7 +4733,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
       bGraphic: { packId: template.packId, kind: template.kind, controls: template.controls },
       label: `${template.name}`, srcIn: 0, fx: { ...SUB_FX, blend: "normal", fadeIn: 0, fadeOut: 0 } };
     const nc = [...clips, clip];
-    updateProd((p) => { ensureSubTrack(p, sid); writeTimelineClips(p, nc); });
+    updateProd((p) => { ensureTrackFor(p, sid); writeTimelineClips(p, nc); });
     setClips(nc); setSelClipId(clip.id);
     ping(`${template.name} placed on the timeline — drag the clip handles to set its duration.`);
   };
@@ -3986,7 +4743,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   // draw it with renderMotionClipFrame; the clip duration drives entrance/exit.
   const addMotionTemplateClip = (item) => {
     const spec = motionSpecFromItem(item); if (!spec) return;
-    const sid = subTrackId();
+    const sid = titleTrackId(playhead);
     const d = motionTemplateDurations(spec);
     const dur = Math.max(2, Math.round((d.enter + 4 + d.exit) * 10) / 10);
     const name = motionTemplateName(spec);
@@ -3994,7 +4751,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     const clip = { id: uid(), trackId: sid, start: playhead, duration: dur, kind: "title", text, subtitle: "", mGraphic: spec,
       label: `${name}`, srcIn: 0, fx: { ...SUB_FX, blend: "normal", fadeIn: 0, fadeOut: 0 } };
     const nc = [...clips, clip];
-    updateProd((p) => { ensureSubTrack(p, sid); writeTimelineClips(p, nc); });
+    updateProd((p) => { ensureTrackFor(p, sid); writeTimelineClips(p, nc); });
     setClips(nc); setSelClipId(clip.id);
     ping(`${name} placed on the timeline — drag the clip handles to retime its entrance and exit.`);
   };
@@ -4007,12 +4764,30 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
       const nc = clips.map((c) => (c.id === ltGallery ? { ...c, tGraphic: { specId: spec.id }, tx: undefined, ty: undefined, label: `${c.text || spec.defaults.title} · ${spec.name}` } : c));
       setClips(nc); commitClips(nc); setLtGallery(null); return;
     }
-    const sid = subTrackId();
+    const sid = titleTrackId(playhead);
     const clip = { id: uid(), trackId: sid, start: playhead, duration: spec.duration || 5, kind: "title", text: spec.defaults.title, subtitle: spec.defaults.subtitle || "", tag: spec.defaults.tag || "", tGraphic: { specId: spec.id }, label: `${spec.defaults.title} · ${spec.name}`, srcIn: 0, fx: { ...SUB_FX, blend: "normal", fadeIn: 0, fadeOut: 0 } };
     const nc = [...clips, clip];
-    updateProd((p) => { ensureSubTrack(p, sid); writeTimelineClips(p, nc); });
+    updateProd((p) => { ensureTrackFor(p, sid); writeTimelineClips(p, nc); });
     setClips(nc); setSelClipId(clip.id); setLtGallery(null);
   };
+
+  // Fabula CG graphic (Graphics workspace / library drag) as a title clip carrying `cGraphic`.
+  // One renderer (services/fabula/cg/cgRender) draws the monitor, the export, the switcher
+  // and Stage; the clip duration is the graphic's D, so the handles retime the OUT.
+  const addCgGraphic = (ref, opts = {}) => {
+    const g = findCgGraphic(ref); if (!g) { ping("That graphic is not available."); return; }
+    const sid = opts.trackId && tracks.find((t) => t.id === opts.trackId && t.type === "video") ? opts.trackId : titleTrackId(opts.at != null ? opts.at : playhead);
+    const dur = Math.max(.5, opts.duration || cgDefaultDuration(g));
+    const firstField = g.fields.find((f) => f.type === "text");
+    const text = (firstField && (ref.fields?.[firstField.key] ?? firstField.default)) || g.name;
+    const clip = { id: uid(), trackId: sid, start: opts.at != null ? opts.at : playhead, duration: dur, kind: "title", text, subtitle: "",
+      cGraphic: ref, label: `${g.name}`, srcIn: 0, fx: { ...SUB_FX, blend: "normal", fadeIn: 0, fadeOut: 0 } };
+    const nc = [...clips, clip];
+    updateProd((p) => { ensureTrackFor(p, sid); writeTimelineClips(p, nc); });
+    setClips(nc); setSelClipId(clip.id);
+    ping(`${g.name} placed on the timeline${g.live === "transition" ? " — centre it over the cut" : " — drag the handles to retime its OUT"}.`);
+  };
+  const [cgOpenGraphic, setCgOpenGraphic] = useState(null);
 
   const activeEdit = editSel ? prod?.edits?.find((e) => e.id === editSel) : null;
   const container = activeEdit || scene; // whichever timeline is open
@@ -4044,9 +4819,15 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   const clipAudioSig = useMemo(() => clips.map((c) => `${c.id}:${c.assetId || ""}`).join("|"), [clips]);
   useEffect(() => {
     if (!prod?.mediaPool?.length || !clips.length) return undefined;
-    const t = setTimeout(() => warmAudio(clips, prod.mediaPool), 400);
+    const t = setTimeout(() => warmAudio(clips, prod.mediaPool, 0), 400);
     return () => clearTimeout(t);
   }, [clipAudioSig, prod?.id]); // eslint-disable-line
+  // Parked somewhere else? Warm what Space will play from HERE (debounced so scrubbing doesn't decode).
+  useEffect(() => {
+    if (playing || !prod?.mediaPool?.length || !clips.length || playhead < 1) return undefined;
+    const t = setTimeout(() => warmAudio(clips, prod.mediaPool, playhead), 600);
+    return () => clearTimeout(t);
+  }, [Math.floor(playhead), playing, clipAudioSig]); // eslint-disable-line
 
   const newEdit = (title) => {
     const ed = { id: uid(), title: title || `EDIT ${(prod?.edits?.length || 0) + 1}`, timeline: { clips: [], trackSettings: {} }, updatedAt: Date.now() };
@@ -4073,6 +4854,29 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     if (editSel) updateProd((p) => { const ed = p.edits.find((e) => e.id === editSel); if (ed) { ed.timeline = ed.timeline || { clips: [] }; apply(ed.timeline); } });
     else updateScene((sc) => { sc.timeline = sc.timeline || { clips: [] }; apply(sc.timeline); });
   };
+  /* ----- Captions workflow (components/Fabula/captions) -----
+     Settings ride on the open timeline (trackId / delivery spec / start TC / rows); the cues are the
+     subtitle clips themselves, and a subtitle track's capLang / capChannel tag it for delivery. */
+  const [captionsOpen, setCaptionsOpen] = useState(() => { try { return localStorage.getItem("fabula:captions:open") === "1"; } catch { return false; } });
+  const toggleCaptions = (v) => setCaptionsOpen((cur) => { const n = typeof v === "boolean" ? v : !cur; try { localStorage.setItem("fabula:captions:open", n ? "1" : "0"); } catch { /* */ } return n; });
+  const capSettings = container?.timeline?.captions || {};
+  const setCapSettings = (patch) => {
+    const apply = (tl) => { tl.captions = { ...(tl.captions || {}), ...patch }; };
+    if (editSel) updateProd((p) => { const ed = p.edits.find((e) => e.id === editSel); if (ed) { ed.timeline = ed.timeline || { clips: [] }; apply(ed.timeline); } });
+    else updateScene((sc) => { sc.timeline = sc.timeline || { clips: [] }; apply(sc.timeline); });
+  };
+  const addCaptionTrack = () => {
+    const nums = tracks.filter((t) => t.type === "subtitle").map((t) => parseInt(t.id.slice(1), 10) || 0);
+    const id = "s" + ((nums.length ? Math.max(...nums) : 0) + 1);
+    const used = new Set(tracks.filter((t) => t.type === "subtitle").map((t) => t.capChannel === 2 ? 2 : 1));
+    updateProd((p) => {
+      p.tracks = (p.tracks && p.tracks.length) ? p.tracks : TRACKS.map((t) => ({ ...t }));
+      if (!p.tracks.some((t) => t.id === id)) p.tracks.unshift({ id, name: id.toUpperCase() + " · CAPTIONS", type: "subtitle", capLang: "en", capChannel: used.has(1) && !used.has(2) ? 2 : 1 });
+    });
+    return id;
+  };
+  const patchTrack = (tid, patch) => updateProd((p) => { const t = (p.tracks || []).find((x) => x.id === tid); if (t) Object.assign(t, patch); });
+  const activeCaptionTrackId = (capSettings.trackId && tracks.some((t) => t.id === capSettings.trackId && t.type === "subtitle")) ? capSettings.trackId : tracks.find((t) => t.type === "subtitle")?.id;
   const exportEDL = () => {
     const edlTc = (s) => fmtTc(s + 3600, { fps: vfmt.fps });
     let n = 0;
@@ -4132,79 +4936,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
       setRendering(false);
     }
   };
-  // ── RENDER QUEUE ENGINE ────────────────────────────────────────────────────
-  // Transform the timeline to a sub-range [t0,t1): keep clips that overlap, shift
-  // them to a zero origin, and push srcIn forward when the range cuts mid-clip so
-  // the source frame stays correct. Whole-timeline is just [0, seqEnd].
-  const rangeClipsFor = (t0, t1) => rangeClips(clips, t0, t1);
-  // The ranges a job can cover, from the current deliverRange choice.
-  const queueSpans = () => {
-    if (deliverRange === "inout" && markIn != null && markOut != null && markOut > markIn) {
-      return [{ t0: markIn, t1: markOut, tag: "IN→OUT" }];
-    }
-    if (deliverRange === "markers" && markers.length) {
-      const pts = [...markers.map((m) => m.t), seqEnd].sort((a, b) => a - b);
-      const spans = [];
-      let prev = 0;
-      for (const p of pts) { if (p - prev > 0.05) spans.push({ t0: prev, t1: p, tag: `SEG ${spans.length + 1}` }); prev = p; }
-      return spans.length ? spans : [{ t0: 0, t1: seqEnd, tag: "ALL" }];
-    }
-    return [{ t0: 0, t1: seqEnd, tag: "ALL" }];
-  };
-  const addToQueue = (kind) => {
-    if (!clips.length) { ping("Nothing on the timeline to queue."); return; }
-    const spans = kind === "mp4" ? queueSpans() : [{ t0: 0, t1: seqEnd, tag: "ALL" }]; // interchange = whole cut
-    const base = (container?.title || "Fabula Cut").trim();
-    const jobs = spans.map((sp) => ({
-      id: uid(), kind, t0: sp.t0, t1: sp.t1, status: "queued", pct: 0,
-      label: `${base} · ${kind.toUpperCase()}${sp.tag !== "ALL" ? ` · ${sp.tag}` : ""}`,
-    }));
-    setRenderQueue((q) => [...q, ...jobs]);
-    ping(`Queued ${jobs.length} ${kind.toUpperCase()} job${jobs.length === 1 ? "" : "s"}`);
-  };
-  const downloadBlob = (blob, name) => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob); a.download = name;
-    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-  };
-  const runQueue = async () => {
-    if (queueRunning) { queueAbortRef.current = true; renderAbortRef.current?.abort(); return; }
-    const pending = renderQueue.filter((j) => j.status === "queued");
-    if (!pending.length) { ping("Queue is empty."); return; }
-    setQueueRunning(true); queueAbortRef.current = false;
-    setPlaying(false); rateRef.current = 1;
-    for (const job of pending) {
-      if (queueAbortRef.current) break;
-      setRenderQueue((q) => q.map((j) => (j.id === job.id ? { ...j, status: "running", pct: 0 } : j)));
-      const nameBase = job.label.replace(/[^a-z0-9]+/gi, "_").toLowerCase();
-      try {
-        if (job.kind === "mp4") {
-          renderAbortRef.current = new AbortController();
-          const rc = rangeClipsFor(job.t0, job.t1);
-          const blob = await renderFabulaToBlob({
-            clips: rc, mediaPool: prod.mediaPool || [], format: vfmt,
-            palette: prod?.pixelsConfig?.colorPalette || [], title: job.label,
-            trackSettings: container?.timeline?.trackSettings || {},
-            cubeLut: (prod?.design?.luts || []).find((lut) => lut.id === prod?.design?.activeLutId) || null,
-            onProgress: (p) => setRenderQueue((q) => q.map((j) => (j.id === job.id ? { ...j, pct: p } : j))),
-            signal: renderAbortRef.current.signal,
-          });
-          if (!blob) { setRenderQueue((q) => q.map((j) => (j.id === job.id ? { ...j, status: queueAbortRef.current ? "queued" : "error" } : j))); continue; }
-          downloadBlob(blob, nameBase + ".mp4");
-        } else if (job.kind === "fcpxml") {
-          exportTimelineFCPXML();
-        } else if (job.kind === "edl") {
-          exportEDL();
-        }
-        setRenderQueue((q) => q.map((j) => (j.id === job.id ? { ...j, status: "done", pct: 1 } : j)));
-      } catch (e) {
-        console.warn("[Fabula queue]", e);
-        setRenderQueue((q) => q.map((j) => (j.id === job.id ? { ...j, status: "error" } : j)));
-      }
-    }
-    setQueueRunning(false);
-    ping(queueAbortRef.current ? "Queue stopped." : "Queue finished.");
-  };
+  // Background render queue: services/fabula/renderQueue.ts (driven by the Deliver page).
 
   // Shared destinations UI — shown inline in the DELIVER section (pre-render) AND in the
   // post-render confirm dialog. Same state either way: one file, flags route where it surfaces.
@@ -4387,6 +5119,64 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     updateProd((p) => { p.mediaPool.push(mc); });
     setMcSel([]);
     ping(`Multicam group created — ${angles.length} angles. Sync offsets in the inspector.`);
+  };
+
+  /* ── SMART SYNC: audio + timecode + transcript + vision lock → segments, graphics flags, council pre-cut ── */
+  const [smartSync, setSmartSync] = useState(null); // { assetIds, mcId }
+  const openSmartSync = (assetIds, mcId = null) => {
+    const ids = (assetIds || []).filter((id) => prod.mediaPool.some((a) => a.id === id && (a.type === "video" || a.type === "audio")));
+    if (ids.length < 2) { ping("Pick at least two cameras or recorders for Smart Sync."); return; }
+    setSmartSync({ assetIds: ids, mcId });
+  };
+  const smartSyncAngles = useMemo(() => {
+    if (!smartSync || !prod) return [];
+    const mc = smartSync.mcId ? prod.mediaPool.find((a) => a.id === smartSync.mcId) : null;
+    return smartSync.assetIds.map((id) => {
+      const a = prod.mediaPool.find((x) => x.id === id);
+      const tc = mc?.angles?.find((g) => g.assetId === id)?.tc || a?.tc || "";
+      return a ? { assetId: a.id, name: a.name, kind: a.type === "audio" ? "audio" : "video", duration: a.duration || 0, url: a.url, tcStart: tc ? tc2sec(tc, vfmt.fps) : null } : null;
+    }).filter(Boolean);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [smartSync, prod?.mediaPool]);
+  // Results live on the multicam asset (minus the transcript, which is too big for the project document).
+  const slimSmartSync = (st, extra = {}) => ({ ...st, words: [], ...extra });
+  const saveSmartSync = (st) => {
+    if (!smartSync?.mcId) return;
+    updateProd((p) => { const m = p.mediaPool.find((x) => x.id === smartSync.mcId); if (m) m.smartSync = slimSmartSync(st, { appliedAt: m.smartSync?.appliedAt }); });
+  };
+  const applySmartSync = (st, o) => {
+    const fpsT = vfmt.fps || 30;
+    let mcId = smartSync?.mcId;
+    const existing = mcId ? prod.mediaPool.find((a) => a.id === mcId) : null;
+    const prevAt = existing?.smartSync?.appliedAt;
+    const kept = clips.filter((c) => !(mcId && c.ssOf === mcId));
+    const keptEnd = kept.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+    const at = prevAt != null && kept.length < clips.length ? prevAt : (kept.length ? Math.ceil(keptEnd * fpsT) / fpsT : 0);
+    if (!mcId) mcId = uid();
+    const built0 = buildSmartSyncTimeline(st, { mcAssetId: mcId, at, videoTrack: "v1", audioTrack: "a1", gfxTrack: "v2", uid, fps: fpsT, ltSpec: o.ltSpec, verseText: o.verseText, includeSuggested: o.includeSuggested, titleFx: SUB_FX });
+    // Graphics go on the top-most video track that is free across the whole program (never V1).
+    const vids = tracks.filter((t) => t.type === "video" && t.id !== "v1").sort((a, b) => (parseInt(b.id.slice(1), 10) || 0) - (parseInt(a.id.slice(1), 10) || 0));
+    const freeAcross = (tid) => !kept.some((x) => x.trackId === tid && x.start < at + built0.duration && x.start + x.duration > at);
+    const gfxTrack = vids.find((t) => freeAcross(t.id))?.id || "v" + (Math.max(1, ...tracks.filter((t) => t.type === "video").map((t) => parseInt(t.id.slice(1), 10) || 0)) + 1);
+    const added = built0.clips.map((c) => ({ ...c, ssOf: mcId, ...(c.kind === "title" ? { trackId: gfxTrack } : {}) }));
+    updateProd((p) => {
+      let m = p.mediaPool.find((x) => x.id === mcId);
+      if (!m) {
+        m = { id: mcId, name: "MC · " + (st.angles[0]?.name || "Smart Sync").replace(/\.[^.]+$/, ""), type: "multicam", tags: ["smart-sync"], angles: [], duration: 0 };
+        p.mediaPool.push(m);
+      }
+      m.angles = st.angles.map((a) => ({ assetId: a.assetId, offset: built0.offsets[a.assetId] ?? 0, tc: m.angles?.find((g) => g.assetId === a.assetId)?.tc || "" }));
+      m.duration = built0.duration;
+      m.smartSync = slimSmartSync(st, { appliedAt: at });
+      ensureTrackFor(p, "v1"); ensureTrackFor(p, gfxTrack);
+      if (!p.tracks.some((t) => t.id === "a1")) p.tracks.push({ id: "a1", name: "A1", type: "audio" });
+    });
+    applyClips([...kept, ...added]);
+    setMarkers((m) => [...m.filter((x) => x.ssOf !== mcId), ...built0.markers.map((k) => ({ id: uid(), t: k.t, label: k.label, color: k.color, ssOf: mcId }))]);
+    setSmartSync((s) => (s ? { ...s, mcId } : s));
+    setMcSel([]);
+    const nCuts = added.filter((c) => c.kind === "multicam").length, nG = added.filter((c) => c.kind === "title").length;
+    ping(`Smart Sync applied — ${nCuts} shots, ${nG} graphics, ${built0.markers.length} section markers. Ctrl+Z to undo.`);
   };
 
   const bladeClip = (clipId, at) => {
@@ -4892,7 +5682,16 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     const group = (mode === "move" && inSel && selIds.length > 1)
       ? clips.filter((x) => selIds.includes(x.id) && x.id !== clipId).map((x) => ({ id: x.id, origStart: x.start }))
       : [];
-    dragRef.current = { clipId, mode, startX: e.clientX, origStart: c.start, origDur: c.duration, origSrcIn: c.srcIn || 0, trackId: c.trackId, trimMode, links, group };
+    // Source length bounds every trim: the clip (and its linked siblings) can never run past either
+    // end of the file. Infinity = stills/titles/unknown length (unbounded, as before).
+    const pool = prod?.mediaPool || [];
+    const lim = Math.min(sourceLimit(c, pool), ...clips.filter((x) => c.linkId && x.linkId === c.linkId).map((x) => sourceLimit(x, pool)));
+    const nextOnTrack = clips.filter((x) => x.trackId === c.trackId && x.id !== c.id && x.start >= c.start + 1e-4).sort((a, b) => a.start - b.start)[0];
+    dragRef.current = { clipId, mode, startX: e.clientX, origStart: c.start, origDur: c.duration, origSrcIn: c.srcIn || 0, trackId: c.trackId, trimMode, links, group, lim,
+      nextLim: nextOnTrack ? sourceLimit(nextOnTrack, pool) : Infinity, nextSrcIn: nextOnTrack?.srcIn || 0, nextDur: nextOnTrack?.duration || 0, nextId: nextOnTrack?.id || null,
+      // Snapshot of every clip at drag start: ripple/roll math is ALWAYS orig + delta (applying the
+      // delta to already-moved clips compounded on every mouse move — downstream clips ran away).
+      orig: Object.fromEntries(clips.map((x) => [x.id, { start: x.start, duration: x.duration, srcIn: x.srcIn || 0 }])) };
     setSelClipId(clipId);
   };
   const onTimelineMove = (e) => {
@@ -4917,20 +5716,38 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
       return Math.max(0, best);
     };
     // Live trim preview: park the playhead on the frame at the edge being trimmed (Resolve-style).
-    if (d.mode === "start") { const nd = Math.max(0.3, d.origDur - dt); setPlayhead(Math.max(0, snap(d.origStart + (d.origDur - nd)))); }
-    else if (d.mode === "end") { const nd = Math.max(0.3, d.origDur + dt); setPlayhead(Math.max(0, snap(d.origStart + nd) - 1 / fps)); }
+    const minDur = 1 / fps; // a clip can be trimmed down to a single frame
+    const lim = d.lim ?? Infinity;
+    // Head trim: can't reveal media before frame 0 of the source, nor shrink below one frame.
+    const headDur = () => Math.min(Math.max(minDur, d.origDur - dt), d.origDur + d.origSrcIn, Math.max(0, d.origStart) + d.origDur);
+    // Tail trim: can't extend past the last frame of the source.
+    const tailDur = () => Math.min(Math.max(minDur, d.origDur + dt), Math.max(minDur, Math.floor((lim - d.origSrcIn) * fps + 1e-6) / fps)); // floor: never past the last whole frame
+    if (d.mode === "start") { const nd = headDur(); setPlayhead(Math.max(0, snap(d.origStart + (d.origDur - nd)))); }
+    else if (d.mode === "end") { const nd = tailDur(); setPlayhead(Math.max(0, snap(d.origStart + nd) - 1 / fps)); }
     setClips((cur) => {
-      const same = cur.filter((x) => x.trackId === d.trackId).sort((a, b) => a.start - b.start);
-      const nextC = same[same.findIndex((x) => x.id === d.clipId) + 1];
       // body drag — move / slip
       if (d.mode === "move") {
         if (d.trimMode === "slip") {
-          return cur.map((x) => (x.id === d.clipId ? { ...x, srcIn: Math.max(0, snap(d.origSrcIn + dt)) } : x)); // shift content within window
+          const w = clampWindow(snap(d.origSrcIn + dt), d.origDur, lim, minDur);
+          return cur.map((x) => (x.id === d.clipId || d.links.some((l) => l.id === x.id) ? { ...x, srcIn: w.srcIn } : x)); // shift content within window (linked audio slips with it)
         }
         const ns = snap(edgeSnap(Math.max(0, d.origStart + dt), d.origDur));
         const moveDelta = ns - d.origStart;
+        // Vertical: hop to the track under the pointer when its type accepts this clip
+        // (picture + titles → any video track · audio → audio · subtitles → subtitle only).
+        let toTrack = null;
+        if (!(d.group || []).length) {
+          const body = document.elementFromPoint(e.clientX, e.clientY)?.closest?.("[data-track]");
+          const tid = body?.getAttribute("data-track"), ttype = body?.getAttribute("data-ttype");
+          const me = cur.find((x) => x.id === d.clipId);
+          if (tid && me && tid !== me.trackId) {
+            const want = me.kind === "subtitle" ? "subtitle" : /^a\d+$/.test(me.trackId) ? "audio" : "video";
+            const clear = !cur.some((x) => x.trackId === tid && x.id !== me.id && !(x.start + x.duration <= ns + 1e-4 || x.start >= ns + me.duration - 1e-4));
+            if (ttype === want && clear) { toTrack = tid; d.trackId = tid; } // snapping now reads the new track
+          }
+        }
         return cur.map((x) => {
-          if (x.id === d.clipId) return { ...x, start: ns };
+          if (x.id === d.clipId) return { ...x, start: ns, ...(toTrack ? { trackId: toTrack } : {}) };
           const lk = d.links.find((l) => l.id === x.id); // linked A/V sibling rides along
           if (lk) return { ...x, start: Math.max(0, snap(lk.origStart + moveDelta)) };
           const gm = (d.group || []).find((g) => g.id === x.id); // multi-selected clips move as a block
@@ -4940,7 +5757,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
       }
       // left-edge trim — changes start + duration + srcIn together
       if (d.mode === "start") {
-        const nd = Math.max(0.3, d.origDur - dt);
+        const nd = headDur();
         const consumed = d.origDur - nd;            // how much trimmed off the head
         const ns = Math.max(0, d.origStart + consumed);
         const nSrc = Math.max(0, d.origSrcIn + consumed);
@@ -4948,20 +5765,24 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
           if (x.id === d.clipId) return { ...x, start: snap(ns), duration: snap(nd), srcIn: snap(nSrc) };
           const lk = d.links.find((l) => l.id === x.id);
           if (lk) return { ...x, start: snap(ns), duration: snap(nd), srcIn: snap(nSrc) };
-          if (d.trimMode === "ripple" && x.trackId === d.trackId && x.start > d.origStart) return { ...x, start: snap(x.start - consumed) };
+          const o = d.orig?.[x.id];
+          if (o && d.trimMode === "ripple" && x.trackId === d.trackId && o.start > d.origStart) return { ...x, start: snap(o.start - consumed) };
           return x;
         });
       }
       // right-edge trim — duration (+ ripple downstream / roll the next clip)
       if (d.mode === "end") {
-        const nd = Math.max(0.3, d.origDur + dt);
+        let nd = tailDur();
+        // Roll: the incoming clip gives up / takes back its head, bounded by ITS source too.
+        if (d.trimMode === "roll" && d.nextId) nd = Math.max(Math.min(nd, d.origDur + d.nextDur - minDur), d.origDur - d.nextSrcIn);
         const delta = nd - d.origDur;
         return cur.map((x) => {
           if (x.id === d.clipId) return { ...x, duration: snap(nd) };
           const lk = d.links.find((l) => l.id === x.id);
           if (lk) return { ...x, duration: snap(nd) };
-          if (d.trimMode === "ripple" && x.trackId === d.trackId && x.start > d.origStart) return { ...x, start: snap(x.start + delta) };
-          if (d.trimMode === "roll" && nextC && x.id === nextC.id) return { ...x, start: snap(x.start + delta), duration: Math.max(0.3, snap(x.duration - delta)), srcIn: Math.max(0, snap((x.srcIn || 0) + delta)) };
+          const o = d.orig?.[x.id];
+          if (o && d.trimMode === "ripple" && x.trackId === d.trackId && o.start > d.origStart) return { ...x, start: snap(o.start + delta) };
+          if (o && d.trimMode === "roll" && x.id === d.nextId) return { ...x, start: snap(o.start + delta), duration: Math.max(minDur, snap(o.duration - delta)), srcIn: Math.max(0, snap(o.srcIn + delta)) };
           return x;
         });
       }
@@ -5022,7 +5843,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   const monitorClip = useMemo(() => {
     for (let i = videoTracksAsc.length - 1; i >= 0; i--) { // top-most video track down
       const tid = videoTracksAsc[i].id;
-      const c = clips.find((c) => c.trackId === tid && c.kind !== "script" && playhead >= c.start && playhead < c.start + c.duration);
+      const c = clips.find((c) => c.trackId === tid && c.kind !== "script" && c.kind !== "title" && c.kind !== "subtitle" && playhead >= c.start && playhead < c.start + c.duration);
       if (c) return c;
     }
     return null;
@@ -5338,6 +6159,13 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                     </button>
                     <div style={{ display: poolImportOpen ? undefined : "none" }}>
                     <button className="minibtn full" onClick={importFilesDiskFirst} title="Import files — read straight off disk (like Resolve/Premiere). No copy, no cloud."><Upload size={12} /> IMPORT MEDIA</button>
+                    <button className="minibtn full" data-testid="fabula-photo-show" title="Make a Themed Show from photos; it lands on the timeline as editable live-scene clips (one per shot) with its music on A1."
+                      onClick={async () => {
+                        try {
+                          const r = await openShowStudio({ source: "fabula", returnLabel: "Fabula", doneLabel: "Send to Fabula timeline" });
+                          if (r?.spec) await openShowInFabula(r.spec);
+                        } catch (e) { console.warn("[fabula] photo show", e); }
+                      }}><Clapperboard size={12} /> PHOTO SHOW</button>
                     <input ref={fileRef} type="file" multiple accept={`${codecImportAccept()},.lottie,.json,.svg,.ai,.pdf`} style={{ display: "none" }} onChange={handleUpload} />
                     <input ref={relinkRef} type="file" accept="video/*,image/*,audio/*" style={{ display: "none" }}
                       onChange={(e) => {
@@ -5394,7 +6222,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                           const playable = a.url && (a.type === "video" || a.type === "audio");
                           return (
                             <div key={a.id} className={`ptcard ${previewAsset?.id === a.id ? "previewing" : ""} ${(!a.url || a.offline) ? "offline" : ""}`}
-                              title={(!a.url || a.offline) ? "Media not linked — relink or add its sync folder" : "Hover: play + scrub in the source monitor · Double-click: load & play · Right-click: menu"}
+                              title={(!a.url || a.offline) ? (missingMediaHint(a) || "Media not linked — relink or add its sync folder") : "Hover: play + scrub in the source monitor · Double-click: load & play · Right-click: menu"}
                               onMouseEnter={() => { if (a.url) openInViewer(a, !!playable); }}
                               onMouseMove={(e) => {
                                 if (!playable || previewAsset?.id !== a.id) return;
@@ -5424,7 +6252,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                     )}
                     <div className="poollist" style={poolView === "thumbs" ? { display: "none" } : undefined}>
                       {poolShown.map((a) => (
-                        <div className={`poolitem ${previewAsset?.id === a.id ? "previewing" : ""} ${(!a.url || a.offline) ? "offline" : ""}`} key={a.id} onClick={() => openInViewer(a, false)} onDoubleClick={() => openInViewer(a, true)} title={(!a.url || a.offline) ? "Media not linked — locate it (relink) or add its sync folder" : "Click: load in source viewer · Double-click: load & play"}>
+                        <div className={`poolitem ${previewAsset?.id === a.id ? "previewing" : ""} ${(!a.url || a.offline) ? "offline" : ""}`} key={a.id} onClick={() => openInViewer(a, false)} onDoubleClick={() => openInViewer(a, true)} title={(!a.url || a.offline) ? (missingMediaHint(a) || "Media not linked — locate it (relink) or add its sync folder") : "Click: load in source viewer · Double-click: load & play"}>
                           {(a.type === "video" || a.type === "audio") && (
                             <input type="checkbox" className="mcchk" checked={mcSel.includes(a.id)} title="Select for multicam group"
                               onClick={(e) => e.stopPropagation()}
@@ -5436,6 +6264,11 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                           <span className="poolname">{a.name}</span>
                           {(!a.pixels && (!a.url || a.offline)) && <button className="chip blue" style={{ fontSize: 7, border: "none", cursor: "pointer" }} onClick={(e) => { e.stopPropagation(); openRelink(a.id); }} title="Relink to a local file">🔗 RELINK</button>}
                           {a.generated && <Sparkles size={10} className="genstar" />}
+                          {a.conforming && (
+                            <span className="chip" style={{ fontSize: 7, background: "rgba(59,160,255,0.18)", color: "#9ccfff" }} title={`MPEG-2 → editable H.264 working copy · ${a.conforming.line || ""}`}>
+                              MPEG-2 · {a.conforming.pct ? `${a.conforming.pct}%` : (a.conforming.line || "…").toUpperCase().slice(0, 14)}</span>
+                          )}
+                          {a.conformedFrom && !a.conforming && <span className="chip" style={{ fontSize: 7, background: "rgba(255,255,255,0.08)", color: "#bbb" }} title={`Conformed from ${a.conformedFrom.name}${a.conformedFrom.interlaced ? " (interlaced, deinterlaced)" : ""} — original kept on this device`}>MPEG-2</span>}
                           {a.needsConversion && !a.converted && (
                             <span className="chip" style={{ fontSize: 7, cursor: "pointer", background: "rgba(255,140,0,0.18)", color: "#ffb057" }}
                               title="Transcode to a browser-friendly format via Crossover"
@@ -5450,9 +6283,14 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                         </div>
                       ))}
                       {mcSel.length >= 2 && (
-                        <button className="minibtn full" style={{ marginTop: 6 }} onClick={createMulticam}>
-                          <Layers size={12} /> CREATE MULTICAM ({mcSel.length} ANGLES)
-                        </button>
+                        <>
+                          <button className="minibtn full" style={{ marginTop: 6 }} onClick={createMulticam}>
+                            <Layers size={12} /> CREATE MULTICAM ({mcSel.length} ANGLES)
+                          </button>
+                          <button className="minibtn blue full" style={{ marginTop: 4 }} title="Sync by audio, timecode and transcript, confirm with vision, flag scripture / names / giving, and pre-cut the show with the Editor Council" onClick={() => openSmartSync(mcSel)}>
+                            <Sparkles size={12} /> SMART SYNC &amp; PRE-CUT ({mcSel.length})
+                          </button>
+                        </>
                       )}
                       {(prod.mediaPool || []).length > srcPoolCap && (
                         <button className="minibtn full" style={{ marginTop: 4 }} onClick={() => setSrcPoolCap((c) => c + 300)}>
@@ -5484,7 +6322,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                         // Double-buffer: mount the current clip + its neighbours, keyed by clip.id, so the
                         // next clip is already decoded/seeked and going live is just a visibility swap (no
                         // src reload → no dip to black between butted clips).
-                        const tclips = clips.filter((c) => c.trackId === tr.id && c.kind !== "script").sort((a, b) => a.start - b.start);
+                        const tclips = clips.filter((c) => c.trackId === tr.id && c.kind !== "script" && c.kind !== "title" && c.kind !== "subtitle").sort((a, b) => a.start - b.start);
                         if (!tclips.length) return null;
                         let curIdx = tclips.findIndex((c) => playhead >= c.start && playhead < c.start + c.duration);
                         if (curIdx < 0 && tclips.length > 0) {
@@ -5528,7 +6366,9 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                           return <AudioLayer key={c.id} clip={c} active={isActive} prod={prod} playhead={playhead} playing={playing} track={ts} trackId={tr.id} />;
                         });
                       })}
-                      {(() => {
+                      {(captionsOpen || clips.some((c) => c.kind === "subtitle" && c.cap)) && activeCaptionTrackId ? (
+                        <CaptionSafePreview cues={cuesOfTrack(clips, activeCaptionTrackId)} time={playhead} showGrid={captionsOpen && !playing} />
+                      ) : (() => {
                         const sc = clips.find((c) => c.kind === "subtitle" && c.text && playhead >= c.start && playhead < c.start + c.duration);
                         return sc ? (
                           <div style={{ position: "absolute", left: 0, right: 0, bottom: "8%", textAlign: "center", padding: "0 8%", zIndex: 60, pointerEvents: "none" }}>
@@ -5536,8 +6376,12 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                           </div>
                         ) : null;
                       })()}
+                      {/* Fabula CG: every active CG clip stacks (bug + ticker + lower third), lowest track first. */}
+                      {clips.filter((c) => c.kind === "title" && c.cGraphic && playhead >= c.start && playhead < c.start + c.duration).map((tc) => (
+                        <CgClipMonitor key={tc.id} clip={tc} playhead={playhead} selected={selClipId === tc.id} onSelect={() => setSelClipId(tc.id)} />
+                      ))}
                       {(() => {
-                        const tc = clips.find((c) => c.kind === "title" && c.text && playhead >= c.start && playhead < c.start + c.duration);
+                        const tc = clips.find((c) => c.kind === "title" && !c.cGraphic && c.text && playhead >= c.start && playhead < c.start + c.duration);
                         if (!tc) return null;
                         if (tc.tGraphic && findLowerThird(tc.tGraphic.specId)) {
                           return <LowerThirdMonitor key={tc.id} clip={tc} playhead={playhead} selected={selClipId === tc.id} onSelect={() => setSelClipId(tc.id)}
@@ -5760,7 +6604,16 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                             <div className="dim small">An Stage template drawn live from code. Its entrance plays from the clip start and its exit ends at the clip end; drag the clip handles to retime it.</div>
                           </>
                         )}
-                        {selClip.kind === "title" && !selClip.tGraphic && !selClip.bGraphic && !selClip.mGraphic && (
+                        {selClip.kind === "title" && selClip.cGraphic && (
+                          <>
+                            <div className="insp-div" />
+                            <CgClipFields clipRef={selClip.cGraphic}
+                              onChange={(next) => { const g = findCgGraphic(next); const f = g?.fields.find((x) => x.type === "text"); updateClip(selClip.id, { cGraphic: next, text: (f && (next.fields?.[f.key] ?? f.default)) || selClip.text }); }}
+                              onOpenWorkspace={() => { const g = findCgGraphic(selClip.cGraphic); if (g) { setCgOpenGraphic({ ...g, custom: true, id: g.custom ? g.id : "draft" }); setEditWs("graphics"); } }}
+                              onTakeLive={() => { sharedPlayout({ master: true }).take(selClip.cGraphic); ping("Taken live on the CG playout."); }} />
+                          </>
+                        )}
+                        {selClip.kind === "title" && !selClip.cGraphic && !selClip.tGraphic && !selClip.bGraphic && !selClip.mGraphic && (
                           <>
                             <div className="insp-div" />
                             <div className="lbl">TITLE</div>
@@ -5922,10 +6775,14 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                               const secs = selMc.angles.map((a) => tc2sec(a.tc || "", vfmt.fps));
                               if (secs.some((s) => s == null)) { setError("Enter a valid source TC (HH:MM:SS:FF) for every angle, then APPLY."); return; }
                               const min = Math.min(...secs);
-                              updateProd((p) => { const m = p.mediaPool.find((x) => x.id === selMc.id); if (m) m.angles.forEach((a, i) => { a.offset = Math.round((secs[i] - min) * 100) / 100; }); });
+                              // offset = source time at multicam 0; multicam 0 = the earliest TC, so a later-starting angle is negative.
+                              updateProd((p) => { const m = p.mediaPool.find((x) => x.id === selMc.id); if (m) m.angles.forEach((a, i) => { a.offset = Math.round((min - secs[i]) * 1000) / 1000; }); });
                               ping("Angles synced by source timecode");
                             }}>⌖ SYNC ANGLES BY SOURCE TC</button>
-                            <div className="dim small">Click an angle mid-playback to cut to it at the playhead (classic multicam cutting). Audio-waveform sync needs server-side analysis — TC and manual offsets cover it here.</div>
+                            <button className="minibtn blue full" style={{ marginTop: 4 }} onClick={() => openSmartSync(selMc.angles.map((g) => g.assetId), selMc.id)}>
+                              <Sparkles size={12} /> {selMc.smartSync ? "SMART SYNC — REVIEW / RE-SYNC" : "SMART SYNC (AUDIO · TRANSCRIPT · VISION)"}
+                            </button>
+                            <div className="dim small">Click an angle mid-playback to cut to it at the playhead (classic multicam cutting). Smart Sync locks angles by waveform, timecode and transcript, checks them with vision, and can pre-cut the program.</div>
                           </>
                         )}
                         {selClip.kind === "media" && (() => {
@@ -6095,13 +6952,14 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                                       <button className="minibtn" disabled={stackIndex === fx.stack.length - 1} onClick={() => moveStack(1)}>▼</button>
                                       <button className="minibtn danger" onClick={() => updateFx(selClip.id, { stack: fx.stack.filter((_, index) => index !== stackIndex) })}>✕</button>
                                     </div>
-                                    {!!effect.presets?.length && (
+                                    {!!effectPresets(effect).length && (
                                       <select className="sel xs full" value={instance.presetId || ""} onChange={(e) => {
-                                        const preset = effect.presets.find((candidate) => candidate.id === e.target.value);
+                                        const preset = effectPresets(effect).find((candidate) => candidate.id === e.target.value);
                                         if (preset) patchStack({ presetId: preset.id, params: { ...Object.fromEntries(effect.params.map((param) => [param.key, param.default])), ...preset.params } });
                                       }}>
                                         <option value="">Custom</option>
-                                        {effect.presets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+                                        {!!effect.presets?.length && <optgroup label="Signature">{effect.presets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>}
+                                        <optgroup label="Council presets">{councilPresetsForEffect(effect).map((preset) => <option key={preset.id} value={preset.id} title={preset.description}>{preset.name}</option>)}</optgroup>
                                       </select>
                                     )}
                                     {effect.auxInput?.kind === "text" && (() => {
@@ -6387,7 +7245,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
         D,
         { label: `Snapping: ${snapOn ? "On" : "Off"}`, fn: () => setSnapOn((s) => !s) },
         D,
-        ...[["media", "MEDIA"], ["edit", "EDIT"], ["script", "TIMECODE SCRIPT"], ["anima", "ANIMA 2D/3D"], ["vfx", "VFX"], ["color", "COLOR"], ["audio", "AUDIO"], ["deliver", "DELIVER"]].map(([id, lab]) => ({ label: `Workspace: ${lab}`, fn: () => setEditWs(id), active: editWs === id })),
+        ...[["media", "MEDIA"], ["edit", "EDIT"], ["script", "TIMECODE SCRIPT"], ["anima", "ANIMA 2D/3D"], ["graphics", "GRAPHICS · CG & TITLES"], ["vfx", "VFX"], ["color", "COLOR"], ["audio", "AUDIO"], ["deliver", "DELIVER"], ["disc", "DISC AUTHORING"]].map(([id, lab]) => ({ label: `Workspace: ${lab}`, fn: () => setEditWs(id), active: editWs === id })),
         D,
         { label: "Keyboard shortcuts…", fn: () => setShowShortcuts(true) },
       ],
@@ -6573,6 +7431,13 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
             <FileText size={11} /> TIMECODE SCRIPT
           </button>
           <button
+            className={`tbtn2 ${storyOpen ? "on" : "ghost"}`}
+            title="Story Intelligence — script vs. cut coverage, storyboards for the gaps, character sheets and voice locks, performance direction, story notes"
+            onClick={() => setStoryOpen(true)}
+          >
+            <Sparkles size={11} /> STORY INTEL
+          </button>
+          <button
             className="tbtn2 ghost"
             title="Connect & sync this production's characters, locations, and lore to Plajah World"
             onClick={() => setConnectWorldOpen(true)}
@@ -6655,7 +7520,6 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
         </>
       );
     } else if (editWs === "deliver") {
-      const rangeReady = deliverRange === "all" || (deliverRange === "inout" ? (markIn != null && markOut != null && markOut > markIn) : markers.length > 0);
       verbs = (
         <>
           <div className="tgrp">
@@ -6668,21 +7532,14 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
           </div>
           <span className="tdiv" />
           <div className="tgrp">
-            <span className="cap" style={{ marginRight: 3 }}>QUEUE</span>
-            <button className="tbtn2" disabled={!rangeReady} title="Add MP4 render job(s) for the chosen range" onClick={() => addToQueue("mp4")}>＋ MP4</button>
-            <button className="tbtn2" title="Add an FCPXML job (whole cut)" onClick={() => addToQueue("fcpxml")}>＋ FCPXML</button>
-            <button className="tbtn2" title="Add an EDL job (whole cut)" onClick={() => addToQueue("edl")}>＋ EDL</button>
-          </div>
-          <span className="tdiv" />
-          <div className="tgrp">
-            <button className="tbtn2 on" disabled={rendering} title="Render the whole timeline to MP4 now" onClick={doRenderMP4}>
-              <Film size={11} /> {rendering ? `RENDERING ${Math.round(renderPct * 100)}%` : "RENDER NOW"}</button>
+            <span className="cap" style={{ marginRight: 3 }}>INTERCHANGE</span>
+            <button className="tbtn2" title="Export FCPXML (Resolve / Premiere / FCP)" onClick={exportTimelineFCPXML}>FCPXML</button>
+            <button className="tbtn2" title="Export a CMX3600 EDL" onClick={exportEDL}>EDL</button>
           </div>
         </>
       );
       state = (
         <>
-          {renderQueue.some((j) => j.status === "queued") && <span className="chip amb">{renderQueue.filter((j) => j.status === "queued").length} QUEUED</span>}
           <span className="chip dimchip">{vfmt.label} · {vfmt.w}×{vfmt.h}</span>
           <span className="numval">{fmtTc(seqEnd, vfmt)}</span>
         </>
@@ -6701,9 +7558,21 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
 
   const renderTimeline = () => (
 <>
+                {captionsOpen && prod && container && (
+                  <CaptionsWorkbench
+                    clips={clips} tracks={tracks} fps={vfmt.fps || 24} drop={!!vfmt.drop} playhead={playhead}
+                    durationSec={seqEnd} selectedId={selClipId} projectName={prod.title || "Captions"} settings={capSettings}
+                    mediaPool={prod.mediaPool || []} baseFx={SUB_FX} makeId={uid}
+                    getOriginal={(id) => stGet("studio:orig:" + id)}
+                    onSettings={setCapSettings} onSelect={(id) => setSelClipId(id)} onSeek={(t) => { clockRef.current = t; setPlayhead(t); }}
+                    onApply={(next, label) => { applyClips(next); if (label) ping(label); }}
+                    onAddTrack={addCaptionTrack} onTrackPatch={patchTrack}
+                    onTranscribe={() => { const c = getSel(); if (!c || !c.assetId) { ping("Select a media clip on the timeline to transcribe its dialogue."); return; } void transcribeClip(c); }}
+                    onClose={() => toggleCaptions(false)} ping={ping} />
+                )}
                 <div className="tl-resize" title="Drag to resize the timeline" onMouseDown={startTlResize} />
                 {tlMarquee && <div style={{ position: "fixed", left: Math.min(tlMarquee.x0, tlMarquee.x1), top: Math.min(tlMarquee.y0, tlMarquee.y1), width: Math.abs(tlMarquee.x1 - tlMarquee.x0), height: Math.abs(tlMarquee.y1 - tlMarquee.y0), border: "1px solid #FF8C00", background: "rgba(255,140,0,0.12)", zIndex: 9998, pointerEvents: "none" }} />}
-<div className="tlwrap glass-dark" style={{ height: tlHeight }}>
+<div className="tlwrap glass-dark" style={{ height: captionsOpen ? Math.min(tlHeight, 230) : tlHeight }} onMouseDownCapture={() => { activeViewerRef.current = "program"; }}>
                   <div className="tl-tools">
                     {/* Room VERBS live in the page tool band (renderRoomToolbar) — what stays
                         here is timeline-scoped VIEW state: what is in it and how it is displayed. */}
@@ -6760,33 +7629,54 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                       </div>
                     </div>
                   </div>
-                      <div className="tl-commandbar" role="toolbar" aria-label="Timeline editing tools" style={{ display: "flex", gap: 6, padding: "5px 8px", borderTop: "1px solid rgba(255,255,255,0.06)" }}>
-                        <button className="minibtn" onClick={() => addTrack("video")} title="Add a video track (no limit)"><Film size={10} /> + VIDEO</button>
-                        <button className="minibtn" onClick={() => addTrack("audio")} title="Add an audio track (no limit)"><Music size={10} /> + AUDIO</button>
-                        <button className="minibtn" onClick={() => addTrack("subtitle")} title="Add a subtitle/caption track"><Captions size={10} /> + SUBS</button>
-                        <button className="minibtn" onClick={addSubtitle} title="Add a subtitle clip at the playhead"><Type size={10} /> + SUBTITLE</button>
-                        <button className="minibtn" onClick={addTitle} title="Add a plain title at the playhead"><Type size={10} /> + TITLE</button>
-                        <button className="minibtn" onClick={() => setLtGallery("add")} title="Add an editable lower third or full-page shader motion graphic"><Type size={10} /> + MOTION GFX</button>
-                        {/* Trim modes + snap now live in the edit toolset directly above the timeline (moved 2026-09-06). */}
-                        <button className="minibtn" onClick={() => setShowShortcuts(true)} title="Keyboard shortcuts — map your own (Ctrl+Alt+K)"><Keyboard size={10} /> KEYS</button>
-                        <span style={{ width: 1, alignSelf: "stretch", background: "rgba(255,255,255,0.1)", margin: "0 2px" }} />
-                        <button className="minibtn" title="Preview indexed worker decoding; unsupported sources automatically use compatibility playback" onClick={() => { setIndexedMode(!indexedMode); localStorage.setItem("fabula:decoder", indexedMode ? "compat" : "indexed"); }}>DECODER {indexedMode ? "INDEXED · PREVIEW" : "COMPAT"}</button>
-                        <button className="minibtn" title="Preview plays lightweight proxies — 540p video, tiny AAC audio, downscaled stills. Export is always full-res (native)." style={{ opacity: proxyOn ? 1 : 0.45, color: proxyOn && proxies.size ? "#7ee2a8" : undefined }}
-                          onClick={() => { const nv = !proxyOn; setProxyOn(nv); try { localStorage.setItem("fabula:proxy", nv ? "1" : "0"); } catch { /* */ } }}>PROXY {proxyOn ? "ON" : "OFF"}{proxies.size ? ` · ${proxies.size}✓` : ""}</button>
-                        {(() => { const missing = (prod?.mediaPool || []).filter((a) => a?.url && (a.type === "video" || a.type === "audio" || a.type === "image" || a.type === "graphic") && !proxies.has(a.id)).length; return (
-                          <button className="minibtn" disabled={!!proxyBusy || !missing} title="Build lightweight proxies for heavy media (540p video, AAC audio, downscaled stills). Compact/local-friendly sources are skipped. Runs automatically in the background too."
-                            onClick={() => buildProxiesFor()}>{proxyBusy ? `⚙ ${proxyBusy}` : `BUILD PROXIES${missing ? ` (${missing})` : " ✓"}`}</button>
-                        ); })()}
-                        <button className="minibtn" title="SWITCH TO LOCAL — read originals straight off disk, like Resolve/Premiere. Never streams from the cloud; media not on this device reads as OFFLINE (relink). Enabling it re-grants disk access." style={{ opacity: localOnly ? 1 : 0.55, borderColor: localOnly ? "rgba(90,168,255,0.7)" : undefined, color: localOnly ? "#bcdcff" : undefined, background: localOnly ? "rgba(60,120,220,0.16)" : undefined }}
-                          onClick={toggleLocalOnly}><HardDrive size={10} /> LOCAL {localOnly ? "ON" : "OFF"}</button>
-                        <button className="minibtn" title="SYNC TO LOCAL — download CLOUD-ONLY assets (ones that don't live on this device) to disk for offline use. OFF by default: files already on your drive are read straight off disk, never re-downloaded." style={{ opacity: syncToLocal ? 1 : 0.45, color: syncToLocal ? "#8fd0ff" : undefined }}
-                          onClick={toggleSyncLocal}>SYNC LOCAL {syncToLocal ? "ON" : "OFF"}</button>
-                        <button className="minibtn" disabled={!!conforming} title="EVERYTHING LOCAL — reconnect your drives and pull every cloud-only asset onto this device now, so the whole project plays from local storage." style={{ borderColor: conforming ? "rgba(90,168,255,0.7)" : undefined, color: conforming ? "#bcdcff" : undefined }}
-                          onClick={conformEverythingLocal}><HardDrive size={10} /> {conforming ? `CONFORMING ${conforming.done}/${conforming.total}` : "EVERYTHING LOCAL"}</button>
-                        <button className="minibtn" title="CONFORM AUDIO TRACKS — ensures every video clip on the timeline with embedded audio has its accompanying audio clip on an audio track (Resolve/Premiere style)." onClick={() => syncEmbeddedAudioTracks()}><Music size={10} /> SYNC AUDIO TRACKS</button>
-                        <button className="minibtn" disabled={scriptBuilding || !clips.length} title="Reverse-engineer the screenplay from this edit: every clip is watched (computer vision) + transcribed, dialogue is tagged to your cast, and the scene + SLATE shot list are rebuilt from the cut"
-                          onClick={buildScriptFromTimeline} style={{ color: scriptBuilding ? "#FF8C00" : undefined }}>{scriptBuilding ? "📜 BUILDING…" : "📜 BUILD SCRIPT FROM TIMELINE"}</button>
-                      </div>
+                      {/* Timeline command bar — grouped menus instead of a wall of buttons. Verbs live in
+                          menus by job (tracks / insert / captions / media); persistent playback modes live
+                          in one Playback menu with their state shown as quiet status chips. */}
+                      {(() => {
+                        const missingProxies = (prod?.mediaPool || []).filter((a) => a?.url && (a.type === "video" || a.type === "audio" || a.type === "image" || a.type === "graphic") && !proxies.has(a.id)).length;
+                        return (
+                          <div className="tl-commandbar" role="toolbar" aria-label="Timeline commands">
+                            <TlMenu label="Tracks" icon={<Layers size={11} />} items={[
+                              { label: "Video track", icon: <Film size={11} />, onClick: () => addTrack("video") },
+                              { label: "Audio track", icon: <Music size={11} />, onClick: () => addTrack("audio") },
+                              { label: "Subtitle track", icon: <Captions size={11} />, onClick: () => addTrack("subtitle") },
+                            ]} />
+                            <TlMenu label="Insert" icon={<Plus size={11} />} items={[
+                              { label: "Title", hint: "Plain title at the playhead, on a video track", icon: <Type size={11} />, onClick: addTitle },
+                              { label: "Motion graphic…", hint: "Lower third or full-page shader graphic", icon: <Type size={11} />, onClick: () => setLtGallery("add") },
+                              { label: "CG & titles library", icon: <Sparkles size={11} />, onClick: () => setEditWs("graphics") },
+                              { sep: true },
+                              { label: "Subtitle", hint: "Caption clip on the subtitle track", icon: <Captions size={11} />, onClick: addSubtitle },
+                            ]} />
+                            <button className={"tlc-toggle" + (captionsOpen ? " on" : "")} onClick={() => toggleCaptions()} title="Captions workflow — closed captions & subtitles (SCC · MCC · SRT · STL …)" aria-pressed={captionsOpen}><Captions size={12} /> CC</button>
+                            <TlMenu label="Captions" icon={<Captions size={11} />} items={[
+                              { label: captionsOpen ? "Hide captions workbench" : "Open captions workbench", hint: "Edit, QC, export and embed closed captions", icon: <Captions size={11} />, onClick: () => toggleCaptions() },
+                              { label: "Import captions file…", hint: "SRT · VTT · SCC · MCC · TTML · ASS · SBV", icon: <Captions size={11} />, accept: ".srt,.vtt,.scc,.mcc,.ttml,.dfxp,.itt,.xml,.ass,.ssa,.sbv", onFile: (f) => void importCaptionFile(f) },
+                              { label: "Check & export in Crossover", hint: "Broadcast QC, MCC / SCC / sidecars", icon: <Captions size={11} />, onClick: sendCaptionsToCrossover },
+                            ]} />
+                            <TlMenu label="Media" icon={<Film size={11} />} items={[
+                              { label: "Selected clip to Crossover", icon: <Film size={11} />, onClick: sendSelectedToCrossover },
+                              { label: "Conform audio tracks", hint: "Give every video clip its linked audio", icon: <Music size={11} />, onClick: () => syncEmbeddedAudioTracks() },
+                              { sep: true },
+                              { label: proxyBusy ? "Building proxies · " + proxyBusy : missingProxies ? "Build proxies (" + missingProxies + ")" : "Proxies up to date", disabled: !!proxyBusy || !missingProxies, onClick: () => buildProxiesFor() },
+                              { label: conforming ? "Conforming " + conforming.done + "/" + conforming.total : "Pull everything local", hint: "Download every cloud-only asset to this device", icon: <HardDrive size={11} />, disabled: !!conforming, onClick: conformEverythingLocal },
+                              { sep: true },
+                              { label: scriptBuilding ? "Building script…" : "Build script from timeline", hint: "Rebuild scene + shot list from the cut", disabled: scriptBuilding || !clips.length, onClick: buildScriptFromTimeline },
+                            ]} />
+                            <span className="tlc-spacer" />
+                            {localOnly && <span className="tlc-chip blue" title="Reading originals straight off disk"><HardDrive size={10} /> Local</span>}
+                            {proxyOn && <span className="tlc-chip green" title="Preview plays proxies; export is always full-res">Proxy{proxies.size ? " " + proxies.size : ""}</span>}
+                            {indexedMode && <span className="tlc-chip" title="Indexed worker decoding (preview)">Indexed</span>}
+                            <TlMenu label="Playback" icon={<SlidersHorizontal size={11} />} align="right" items={[
+                              { label: "Local only", hint: "Read originals off disk; never stream from cloud", checked: localOnly, onClick: toggleLocalOnly },
+                              { label: "Proxy preview", hint: "540p / AAC preview; export stays full-res", checked: proxyOn, onClick: () => { const nv = !proxyOn; setProxyOn(nv); try { localStorage.setItem("fabula:proxy", nv ? "1" : "0"); } catch { /* */ } } },
+                              { label: "Sync cloud media to disk", hint: "Download cloud-only assets for offline use", checked: syncToLocal, onClick: toggleSyncLocal },
+                              { label: "Indexed decoder (preview)", hint: "Worker decoding; falls back automatically", checked: indexedMode, onClick: () => { setIndexedMode(!indexedMode); localStorage.setItem("fabula:decoder", indexedMode ? "compat" : "indexed"); } },
+                            ]} />
+                            <button className="tlc-icon" onClick={() => setShowShortcuts(true)} title="Keyboard shortcuts (Ctrl+Alt+K)" aria-label="Keyboard shortcuts"><Keyboard size={13} /></button>
+                          </div>
+                        );
+                      })()}
                   <div className="tl-scroll" ref={tlScrollRef}>
                     <div className="tl-inner" style={{ width: Math.max(900, (seqEnd + 20) * pxPerSec + 128) }} onMouseDown={startTlMarquee}>
                       {/* ruler */}
@@ -6800,7 +7690,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                             <div className="inout" style={{ left: markIn * pxPerSec, width: (markOut - markIn) * pxPerSec }} />
                           )}
                           {markers.map((m) => (
-                            <span key={m.id} className="mk" style={{ left: m.t * pxPerSec }} title="Click: go to marker · Double-click: remove"
+                            <span key={m.id} className="mk" style={{ left: m.t * pxPerSec, ...(m.color ? { background: m.color, borderColor: m.color } : {}) }} title={`${m.label ? m.label + " — " : ""}Click: go to marker · Double-click: remove`}
                               onMouseDown={(e) => e.stopPropagation()}
                               onClick={(e) => { e.stopPropagation(); setPlayhead(m.t); }}
                               onDoubleClick={(e) => { e.stopPropagation(); setMarkers((cur) => cur.filter((x) => x.id !== m.id)); }} />
@@ -6835,9 +7725,16 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                               );
                             })()}
                           </div>
-                          <div className="trackbody"
-                            onDragOver={(e) => { if (dragAssetRef.current) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
+                          <div className="trackbody" data-track={tr.id} data-ttype={tr.type}
+                            onDragOver={(e) => { if (dragAssetRef.current || isCgDrag(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
                             onDrop={(e) => {
+                              const cg = readCgDragData(e.dataTransfer);
+                              if (cg) {
+                                e.preventDefault();
+                                const r = e.currentTarget.getBoundingClientRect();
+                                addCgGraphic(cg.ref, { at: Math.max(0, (e.clientX - r.left) / pxPerSec), trackId: tr.id });
+                                return;
+                              }
                               const d = dragAssetRef.current; if (!d) return;
                               e.preventDefault();
                               const rect = e.currentTarget.getBoundingClientRect();
@@ -6862,10 +7759,10 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                               return (
                                 <div key={c.id} data-cid={c.id}
                                   className={`clip ${c.kind} ${tr.type === "video" ? "vid" : ""} ${sel ? "sel" : ""} ${shot?.status === "ready" ? "rdy" : ""} ${noMedia ? "nomedia" : ""} ${localGlow ? "local" : ""}`}
-                                  title={cOrigin ? (cOrigin.local ? `Playing locally · ${cOrigin.origin === "proxy" ? "proxy" : cOrigin.origin === "folder" ? "reading from disk" : "on-device"}` : "Streaming from the cloud (not on this device)") : undefined}
+                                  title={noMedia && missingMediaHint(cAsset) ? missingMediaHint(cAsset) : cOrigin ? (cOrigin.local ? `Playing locally · ${cOrigin.origin === "proxy" ? "proxy" : cOrigin.origin === "folder" ? "reading from disk" : "on-device"}` : "Streaming from the cloud (not on this device)") : undefined}
                                   style={{ left: c.start * pxPerSec, width: Math.max(8, c.duration * pxPerSec), opacity: c.disabled ? 0.4 : 1, cursor: toolMode === "razor" ? "crosshair" : undefined }}
                                   onMouseDown={(e) => { if (toolMode === "razor") { e.stopPropagation(); razorAt(e, c.id); return; } onClipDown(e, c.id, "move"); }}
-                                  onClick={(e) => { e.stopPropagation(); if (toolMode !== "razor") { setSelClipId(c.id); if(cAsset) { setPoolSel([cAsset.id]); openInViewer(cAsset,false); } } }}
+                                  onClick={(e) => { e.stopPropagation(); if (toolMode !== "razor") { setSelClipId(c.id); if(cAsset) { setPoolSel([cAsset.id]); openInViewer(cAsset,false,false); } } }}
                                   onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setSelClipId(c.id); clipMenu.openAt(e.clientX, e.clientY, c.id); }}
                                   onDoubleClick={(e) => { e.stopPropagation(); if (toolMode !== "razor") openNested(c); }}>
                                   {shot?.frameUrl && c.kind !== "voice" && <img className="clipframe" src={shot.frameUrl} alt="" />}
@@ -6978,10 +7875,66 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
           onChange={(clean) => updateClipAudio(audioEdit.clip.id, { clean })}
           onClose={() => setAudioEdit(null)} />
       )}
+      {smartSync && prod && smartSyncAngles.length >= 2 && (
+        <SmartSyncPanel
+          key={smartSync.mcId || smartSync.assetIds.join("|")}
+          angles={smartSyncAngles}
+          mcAsset={smartSync.mcId ? prod.mediaPool.find((a) => a.id === smartSync.mcId) : null}
+          fps={vfmt.fps || 30}
+          vision={claudeVisionJson}
+          llm={callClaudeJson}
+          onSave={saveSmartSync}
+          onApply={applySmartSync}
+          onSeek={(t) => { const mc = smartSync.mcId ? prod.mediaPool.find((a) => a.id === smartSync.mcId) : null; setPlayhead(Math.max(0, (mc?.smartSync?.appliedAt || 0) + t)); }}
+          ping={ping}
+          onClose={() => setSmartSync(null)}
+        />
+      )}
+      {storyOpen && prod && (
+        <StoryIntelligencePanel
+          prod={prod} clips={clips} sceneId={scene?.id} aspect={prod?.defaults?.aspect}
+          callJson={callClaudeJson} updateProd={updateProd} ping={ping}
+          filmHub={filmHub}
+          resolveFrame={storyAssetBlob}
+          watchClip={storyWatchClip} onPlaceSuggestion={storyPlaceSuggestion}
+          onSaveVoiceReference={storySaveVoiceReference} onSpeakLine={storySpeakLine} onScoreCue={storyScoreCue}
+          listScripts={storyScripts} onPullScript={storyPullScript} onPushScene={storyPushScene}
+          onLogCheck={async (row) => {
+            // Same log the hub's Continuity tab writes to, so the Script Supervisor sees generated-shot checks too.
+            if (!filmProductionId) return;
+            try { (await import("../../services/filmProductionService")).putContinuityCheck(filmProductionId, row); }
+            catch (e) { console.warn("[story-intel] continuity log failed", e); }
+          }}
+          onClose={() => setStoryOpen(false)}
+          onGotoScene={(actId, sceneId) => { setStoryOpen(false); gotoScene(actId, sceneId, "slate"); }}
+          onGenerate={({ spec, kind, title }) => {
+            setGenCtx({ spec, kind, title, provider: connectorById((kind === "video" ? prod?.defaults?.service : prod?.defaults?.stillTarget) || "")?.id });
+            setGenOpen(true);
+          }}
+          onAddSlots={() => {
+            const cov = mapCoverage(prod.acts || [], clips, prod.mediaPool || []);
+            const out = addPlaceholdersForMissing(clips, cov, prod.acts || [], uid, (shot, sc) => estimateShotSeconds(shot, sc?.mode));
+            if (out.added) { applyClips(out.clips); ping(`${out.added} empty slot${out.added === 1 ? "" : "s"} added at the end of V1 — board or generate into them.`); }
+          }}
+        />
+      )}
       {genOpen && (
         <GeneratePanel projectId={prod?.id || "local"} bins={binTree()}
           defaultBin={binFilter !== "all" ? binFilter : ""} context={genCtx}
-          importResults={importGenResults} onClose={() => { setGenOpen(false); setGenCtx(null); }} />
+          importResults={importGenResults} onClose={() => { setGenOpen(false); setGenCtx(null); }}
+          gallery={(
+            <GenGallery
+              store={galleryStore} onUse={galleryUseInCut} useLabel="Use in the cut"
+              scopes={[
+                ...(genCtx?.spec?.shotId ? [{ id: "shot", label: `This shot${genCtx.spec.slug ? " · " + genCtx.spec.slug : ""}`, filter: { productionId: prod?.id, shotId: genCtx.spec.shotId } }] : []),
+                ...(genCtx?.spec?.sheet?.castId ? [{ id: "cast", label: "This character", filter: { castId: genCtx.spec.sheet.castId } }] : []),
+                { id: "prod", label: "This production", filter: { productionId: prod?.id } },
+                { id: "all", label: "Everything", filter: {} },
+              ]}
+            />
+          )}
+          reviewTake={storyReviewTake} autoRetry={!!prod?.storyIntel?.autoRetry}
+          onAutoRetry={(on) => updateProd((p) => { p.storyIntel = { ...(p.storyIntel || {}), autoRetry: on }; })} />
       )}
       {runwayPluginOpen && (
         <RunwayPluginPanel
@@ -7155,7 +8108,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
       <div className="blob b1" /><div className="blob b2" /><div className="b3" />
 
       {/* ───── header ───── */}
-      <header className="hdr glass">
+      <header className="hdr glass" ref={hdrRef}>
         <div className="brand">
           <svg viewBox="0 0 96 96" className="brandmark" fill="none" aria-label="Fabula mark">
             <path d="M 65 42 A 25 25 0 1 0 40 67" stroke="#f97316" strokeWidth="13" strokeLinecap="round" />
@@ -7187,39 +8140,45 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                 </optgroup>}
               </select>
             )}
-            {(page === "slate" || page === "edit") && <button className="crumb" onClick={() => newEdit()} title="New standalone timeline">＋ EDIT</button>}
-            {scene && <button className="crumb" onClick={sendSceneToComic} title="Send this scene's script + world cast to the Lorea comic composer">→ SCENE TO COMIC</button>}
-            <button
-              className="crumb"
-              style={{ borderColor: "rgba(249, 115, 22, 0.55)", color: "#fb923c", background: "rgba(249, 115, 22, 0.12)" }}
-              onClick={() => openFullComicInBookStudio(0)}
-              title="Open the full converted Graphic Novel in Book & Comic Authoring Studio (ComicPanelBuilder)"
-            >
-              <BookOpen size={11} color="#fb923c" /> COMIC STUDIO
-            </button>
-            <button
-              className={`crumb ${localStudioOpen ? "on" : ""}`}
-              style={localStudioOpen ? { borderColor: "#f59e0b", color: "#fbbf24", background: "rgba(245, 158, 11, 0.15)" } : { borderColor: "rgba(245, 158, 11, 0.45)", color: "#f59e0b" }}
-              onClick={() => setLocalStudioOpen(!localStudioOpen)}
-              title="Plajah Local Creative Studio — FLUX Cinema, Detail Hallucination, 3D Relighting & Cinema Motion"
-            >
-              <Sparkles size={11} color="#f59e0b" /> LOCAL AI STUDIO
-            </button>
-            {page === "edit" && (
-              <button
-                className={`crumb ${runwayPluginOpen ? "on" : ""}`}
-                style={runwayPluginOpen ? { borderColor: "#10b981", color: "#34d399", background: "rgba(16, 185, 129, 0.15)" } : {}}
-                onClick={() => setRunwayPluginOpen(!runwayPluginOpen)}
-                title="Runway Workflow Integration plugin (Resolve / Premiere style)"
-              >
-                <Sparkles size={11} color="#10b981" /> RUNWAY
+            {(page === "slate" || page === "edit") && <button className="crumb" onClick={() => newEdit()} title="New standalone timeline"><Plus size={12} /> New edit</button>}
+            {/* live collaboration: inline presence pill here, panel portaled below the header */}
+            <CollabDock co={co} kind="fabula" title={prod.title || "Untitled"} doc={coDoc} localId={prod.id}
+              serialize={(d) => JSON.stringify(d)}
+              restoreSolo={(json) => {
+                try {
+                  const restored = JSON.parse(json);
+                  if (!restored || restored.id !== prodRef.current?.id) return;
+                  const { doc, missing } = overlayLocalMedia(restored, prodRef.current);
+                  doc.updatedAt = Date.now(); // a restore is a new edit — it saves + syncs like one
+                  takeRemoteProd(migrate(doc), missing);
+                  ping("Restored that version.");
+                } catch { ping("Couldn't restore that version."); }
+              }}
+              top={hdrBottom} pill="inline" open={collabOpen} onOpenChange={setCollabOpen} />
+                        <span className="hdr-spacer" />
+            {/* Companion studios — one quiet segmented group; colour lives only in the icons. */}
+            <div className="hdr-studios" role="group" aria-label="Companion studios">
+              {scene && <button className="crumb" onClick={sendSceneToComic} title="Send this scene's script + world cast to the Lorea comic composer"><BookOpen size={12} className="ic-comic" /> Scene to comic</button>}
+              <button className="crumb" onClick={() => openFullComicInBookStudio(0)} title="Open the full converted Graphic Novel in Book & Comic Authoring Studio">
+                <BookOpen size={12} className="ic-comic" /> Comic Studio
               </button>
-            )}
+              <button className={"crumb" + (localStudioOpen ? " on" : "")} onClick={() => setLocalStudioOpen(!localStudioOpen)}
+                title="Plajah Local Creative Studio — FLUX Cinema, Detail Hallucination, 3D Relighting & Cinema Motion">
+                <Sparkles size={12} className="ic-local" /> Local AI
+              </button>
+              {page === "edit" && (
+                <button className={"crumb" + (runwayPluginOpen ? " on" : "")} onClick={() => setRunwayPluginOpen(!runwayPluginOpen)}
+                  title="Runway Workflow Integration plugin (Resolve / Premiere style)">
+                  <Sparkles size={12} className="ic-runway" /> Runway
+                </button>
+              )}
+            </div>
           </div>
         )}
         <div className="hdr-right">
+          <RenderQueueChip onOpen={() => { setPage("edit"); setEditWs("deliver"); }} />
           {storageReady === false && <span className="warn-dot">SESSION ONLY</span>}
-          <span className="ver">CTX-LINKED · α</span>
+          <span className="ver">α</span>
         </div>
       </header>
 
@@ -7263,8 +8222,8 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
               </div>
             </div>
             {storageReady === null && <div className="dim">LOADING…</div>}
-            {index.map((p) => (
-              <div className="glass-card prodrow" key={p.id} onClick={() => openProduction(p.id)}>
+            {index.filter((p) => !(p.sharedFrom && sharedWithMe.some((sp) => sp.localId === p.id))).map((p) => (
+              <div className="glass-card prodrow" key={p.id} onClick={() => openProduction(p.id, { shared: !!p.sharedFrom })}>
                 <div className="prodicon">{p.type === "film" ? <Film size={18} /> : <Layers size={18} />}</div>
                 <div className="prodmain">
                   <div className="prodtitle" onDoubleClick={(e) => { e.stopPropagation(); renameProduction(p.id, p.title); }} title="Double-click to rename">{p.title}</div>
@@ -7274,7 +8233,19 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                 <button className="ghost danger" onClick={(e) => { e.stopPropagation(); deleteProduction(p.id); }}><Trash2 size={13} /></button>
               </div>
             ))}
-            {storageReady && !index.length && <div className="dim center">No productions yet — everything starts here.</div>}
+            {storageReady && !index.length && !sharedWithMe.length && <div className="dim center">No productions yet — everything starts here.</div>}
+            {sharedWithMe.length > 0 && (<>
+              <div className="lbl" style={{ marginTop: 18, marginBottom: 6 }}>SHARED WITH ME</div>
+              {sharedWithMe.map((sp) => (
+                <div className="glass-card prodrow" key={sp.id} onClick={() => openSharedProduction(sp)} title="Open and edit together — changes sync live">
+                  <div className="prodicon"><Users size={18} /></div>
+                  <div className="prodmain">
+                    <div className="prodtitle">{sp.title || "Untitled"}</div>
+                    <div className="prodmeta">SHARED BY {(sp.names?.[sp.ownerId] || "SOMEONE").toUpperCase()} · {String(sp.members?.[auth.currentUser?.uid] || "viewer").toUpperCase()} · {sp.updatedAt ? new Date(sp.updatedAt).toLocaleDateString() : ""}</div>
+                  </div>
+                </div>
+              ))}
+            </>)}
             {storageReady && (
               <div className="center" style={{ marginTop: 12 }}>
                 <button className="minibtn" onClick={onRecover} title="Rescan this browser's storage for a project that fell off the list">↻ Recover projects from this browser</button>
@@ -7324,7 +8295,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
               onConnected={(wid) => updateProd((p) => { p.worldId = wid || undefined; })}
               onSync={(worldId) => syncProductionToWorld(worldId, {
                 id: prod.id, title: prod.title,
-                cast: (prod.cast || []).map((c) => ({ id: c.id, name: c.name, visual_lock: c.looks, voice_profile: c.voice, arc_in_scene: c.personality })),
+                cast: withStoryIntel((prod.cast || []).map((c) => ({ id: c.id, name: c.name, visual_lock: c.looks, voice_profile: c.voice, arc_in_scene: c.personality })), prod.storyIntel?.relationships),
                 worldCats: prod.worldCats,
               })}
               onImport={async (worldId) => {
@@ -7508,7 +8479,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                               {a.url && a.type === "video" && <ScrubThumb url={a.url} className="poolthumb" />}
                               {a.url && (a.type === "image" || a.type === "graphic") && <img src={a.url} className="poolthumb" alt="" />}
                               {(a.type === "audio") && <Music size={20} className="dim" />}
-                              {(!a.url || a.offline) && <span className="chip blue" style={{ fontSize: 7 }}>OFFLINE</span>}
+                              {(!a.url || a.offline) && <span className="chip blue" style={{ fontSize: 7 }} title={missingMediaHint(a) || undefined}>{missingMediaHint(a) ? `ASK ${(a.heldBy?.name || ownerName).split(" ")[0].toUpperCase()}` : "OFFLINE"}</span>}
                               {a.note && <span className="manoteflag" title="Has notes">✎</span>}
                               <span className={`pooltype ${a.type}`}>{{ video: "VID", audio: "AUD", image: "IMG", graphic: "GFX", lottie: "LOT" }[a.type] || "FILE"}</span>
                             </div>
@@ -7542,7 +8513,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                           {selAsset.url && selAsset.type === "video" && <video src={selAsset.url} controls playsInline className="mapvplayer" />}
                           {selAsset.url && (selAsset.type === "image" || selAsset.type === "graphic") && <img src={selAsset.url} alt="" className="mapvplayer" />}
                           {selAsset.url && selAsset.type === "audio" && <div className="mapvaudio"><Music size={26} className="dim" /><audio src={selAsset.url} controls className="mapvaudioel" /></div>}
-                          {(!selAsset.url || selAsset.offline) && <div className="mapvoffline">Media offline — relink or let the sync folder re-scan.</div>}
+                          {(!selAsset.url || selAsset.offline) && <div className="mapvoffline">{missingMediaHint(selAsset) || "Media offline — relink or let the sync folder re-scan."}</div>}
                         </div>
                         <div className="mapvmeta">
                           <div className="mapvname">{selAsset.name}</div>
@@ -8346,7 +9317,10 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                         <div className="dim small" style={{ gridColumn: "1 / -1", padding: 8 }}>No media matches the current bin/search. <button className="linkbtn" onClick={() => { setBinFilter("all"); setMediaSearch(""); }}>Show all {(prod.mediaPool || []).length} →</button></div>
                       )}
                       {mcSel.length >= 2 && (
-                        <button className="minibtn full" style={{ gridColumn: "1 / -1" }} onClick={createMulticam}><Layers size={12} /> CREATE MULTICAM ({mcSel.length} ANGLES)</button>
+                        <>
+                          <button className="minibtn full" style={{ gridColumn: "1 / -1" }} onClick={createMulticam}><Layers size={12} /> CREATE MULTICAM ({mcSel.length} ANGLES)</button>
+                          <button className="minibtn blue full" style={{ gridColumn: "1 / -1" }} onClick={() => openSmartSync(mcSel)}><Sparkles size={12} /> SMART SYNC &amp; PRE-CUT ({mcSel.length})</button>
+                        </>
                       )}
                     </div>
                     {filtered.length > perPage && (
@@ -8777,6 +9751,17 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                           sendToTimeline: (payload) => sendAnimaRef.current(payload),
                         } : undefined}
                       />
+                    </Suspense>
+                  </div>
+                )}
+
+                {editWs === "graphics" && (
+                  <div style={{ flex: 1, minHeight: 0, display: "flex", width: "100%", height: "100%" }}>
+                    <Suspense fallback={<div className="p-8 text-center text-xs opacity-50">Loading Fabula CG…</div>}>
+                      <CgWorkspace host="fabula" ping={ping} openGraphic={cgOpenGraphic}
+                        onBack={() => setEditWs("edit")}
+                        onSendToTimeline={(ref) => addCgGraphic(ref)}
+                        onOpenInTela={(g) => import("../../services/fabula/cg/cgToTela").then((m) => m.openCgInTela(g)).catch((err) => ping("Could not open in Tela — " + (err?.message || err)))} />
                     </Suspense>
                   </div>
                 )}
@@ -9375,117 +10360,48 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                   />
                 )}
 
-                {editWs === "deliver" && (() => {
-                  // ── Four-band DELIVER. The export VERBS (RENDER MP4 / FCPXML / EDL) live in the
-                  //    band-2 tool bar like every other room; the work surface holds the deliverables:
-                  //    format presets, destinations, and a runtime summary. Band-4 = render progress. ──
-                  const runtime = fmtTc(seqEnd, vfmt);
-                  const mp = prod.mediaPool || [];
-                  const badFormats = mp.filter((a) => a.needsConversion && !a.converted && clips.some((c) => c.assetId === a.id && !c.disabled)).length;
-                  const PRESETS = [
-                    { id: "mp4", tab: "var(--org)", name: "Master — MP4 / H.264", sub: `${vfmt.w}×${vfmt.h} · ${vfmt.fps}${vfmt.drop ? " DF" : ""} · AAC`, note: "Pixels engine · frame-exact" },
-                    { id: "sbs3d", tab: "var(--blue)", name: "Side-by-Side 3D — VR / Quest", sub: `${vfmt.w * 2}×${vfmt.h} · Full SBS MP4`, note: "Meta Quest / Android XR / 4XVR" },
-                    { id: "fcpxml", tab: "var(--blue)", name: "FCPXML — Resolve / Premiere / FCP", sub: "timeline interchange · relinkable", note: "Round-trips this cut for finishing" },
-                    { id: "edl", tab: "var(--green)", name: "EDL — CMX3600", sub: "classic conform list", note: "Avid / any NLE" },
-                  ];
-                  return (
-                    <div className="deliverroom">
-                      <div className="deliverstage">
-                        <aside className="deliverpanel glass-dark" style={{ width: 300, flex: "none" }}>
-                          <div className="lbl">DELIVERABLES <span className="cap">RUN A VERB FROM THE TOOL BAR</span></div>
-                          {PRESETS.map((ps) => (
-                            <div key={ps.id} className="pset idtop" style={{ "--tab": ps.tab }}>
-                              <span style={{ fontSize: 10, fontWeight: 800, color: "#eee" }}>{ps.name}</span>
-                              <span className="qsub numval">{ps.sub}</span>
-                              <span className="dim small" style={{ letterSpacing: 0 }}>{ps.note}</span>
-                            </div>
-                          ))}
-                          <CopyBtn text={exportAll()} label="⤓ COPY FULL EXPORT (BIBLE + SHOTS + PROMPTS)" />
-                        </aside>
+                {editWs === "disc" && prod && (
+                  <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", width: "100%", height: "100%", overflow: "auto" }}>
+                    <Suspense fallback={<div className="p-8 text-center text-xs opacity-50">Loading Disc Authoring…</div>}>
+                      <DiscAuthoring
+                        discs={prod.discProjects || []}
+                        onChange={(next) => updateProd((p) => { p.discProjects = next; })}
+                        productionTitle={prod.title}
+                        ownerId={prod.ownerId}
+                        ping={ping}
+                        renderer={renderFabulaToBlob}
+                        renderSource={(id) => {
+                          // A disc title that points at a cut renders it through the same engine as RENDER MP4.
+                          const lut = (prod?.design?.luts || []).find((l) => l.id === prod?.design?.activeLutId) || null;
+                          const job = (title, clipsIn, trackSettings) => ({ clips: clipsIn, mediaPool: prod.mediaPool || [], format: vfmt, palette: prod?.pixelsConfig?.colorPalette || [], title, trackSettings: trackSettings || {}, cubeLut: lut });
+                          if (container && id === `timeline_${container.id || "open"}`) return clips.length ? job(container.title || container.name, clips, container?.timeline?.trackSettings) : null;
+                          const ed = id.startsWith("edit_") ? (prod.edits || []).find((e) => `edit_${e.id}` === id) : null;
+                          return ed && ed.timeline?.clips?.length ? job(ed.name || ed.title, ed.timeline.clips, ed.timeline.trackSettings) : null;
+                        }}
+                        sources={[
+                          ...(container && seqEnd > 0 ? [{ id: `timeline_${container.id || "open"}`, name: container.name || container.title || prod.title || "Current timeline", durationSec: seqEnd, kind: "timeline", markers: (markers || []).map((m) => ({ t: m.t, label: m.label || m.name || m.note })) }] : []),
+                          ...(prod.edits || []).filter((e) => e !== container).map((e) => ({ id: `edit_${e.id}`, name: e.name || e.title || "Edit", durationSec: (e.timeline?.clips || []).reduce((mx, c) => Math.max(mx, (c.start || 0) + (c.duration || 0)), 0), kind: "edit" })).filter((x) => x.durationSec > 0),
+                          ...(prod.mediaPool || []).filter((a) => a.type === "video" && a.duration > 0).map((a) => ({ id: a.id, name: a.name, durationSec: a.duration, kind: "asset", url: a.url, path: a.localPath || a.path })),
+                        ]}
+                      />
+                    </Suspense>
+                  </div>
+                )}
 
-                        <div className="deliverpanel glass-dark" style={{ flex: 1, minWidth: 0 }}>
-                          <div className="isec"><span className="lbl" style={{ flex: 1 }}>RENDER QUEUE <span className="cap">FORMAT × RANGE</span></span>
-                            {renderQueue.length > 0 && <button className="minibtn" onClick={() => setRenderQueue((q) => q.filter((j) => j.status === "running"))}>CLEAR</button>}</div>
-                          {renderQueue.length === 0 && (
-                            <div className="dim small" style={{ lineHeight: 1.6 }}>Nothing queued. Pick a <b>range</b> in the tool bar and add MP4 / FCPXML / EDL jobs — MP4 honours In→Out and per-marker segments (dailies), interchange exports the whole cut.</div>
-                          )}
-                          {renderQueue.map((j) => {
-                            const tab = j.kind === "mp4" ? "var(--org)" : j.kind === "fcpxml" ? "var(--blue)" : "var(--green)";
-                            const st = j.status === "running" ? "amb" : j.status === "done" ? "green" : j.status === "error" ? "red" : "dimchip";
-                            return (
-                              <div key={j.id} className="qrow idtop" style={{ "--tab": tab }}>
-                                <span style={{ flex: 1, minWidth: 0 }}>
-                                  <span className="qname" style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{j.label}</span>
-                                  <span className="qsub numval">{j.kind === "mp4" ? `${fmtTc(j.t0, vfmt)} → ${fmtTc(j.t1, vfmt)}` : "whole cut"}</span>
-                                </span>
-                                {j.status === "running" && <><div className="dbar" style={{ maxWidth: 90 }}><span style={{ width: `${j.pct * 100}%` }} /></div><span className="numval" style={{ fontSize: 9 }}>{Math.round(j.pct * 100)}%</span></>}
-                                <span className={`chip ${st}`}>{j.status.toUpperCase()}</span>
-                                {j.status !== "running" && <button className="ghost danger" title="Remove" onClick={() => setRenderQueue((q) => q.filter((x) => x.id !== j.id))}><X size={11} /></button>}
-                              </div>
-                            );
-                          })}
-                          <div className="insp-div" />
-                          <div className="lbl">DESTINATIONS <span className="cap">MP4 · WHERE IT SURFACES</span></div>
-                          {renderDestinations()}
-                        </div>
-
-                        <aside className="deliverpanel glass-dark" style={{ width: 250, flex: "none" }}>
-                          <div className="lbl">SEQUENCE</div>
-                          <div className="dtable">
-                            <div><span className="param">FORMAT</span><span className="numval">{vfmt.label}</span></div>
-                            <div><span className="param">FRAME</span><span className="numval">{vfmt.w}×{vfmt.h}</span></div>
-                            <div><span className="param">RATE</span><span className="numval">{vfmt.fps}{vfmt.drop ? " DF" : " NDF"}</span></div>
-                            <div><span className="param">ASPECT</span><span className="numval">{prod.defaults.aspect}</span></div>
-                            <div><span className="param">CLIPS</span><span className="numval">{clips.length}</span></div>
-                            <div><span className="param">RUNTIME</span><span className="numval">{runtime}</span></div>
-                          </div>
-                          {badFormats > 0 && <span className="chip amb" style={{ alignSelf: "flex-start" }}>{badFormats} CLIP{badFormats > 1 ? "S" : ""} NEED CONVERT</span>}
-                          <span className="dim small" style={{ lineHeight: 1.5 }}>RENDER MP4 writes a real, frame/beat/sample-accurate file via the Plajah Pixels engine. FCPXML / EDL round-trip this cut into Resolve, Premiere or Avid for finishing.</span>
-                        </aside>
-                      </div>
-
-                      <div className="deliverctrl glass-dark">
-                        <span className="troom">DELIVER</span>
-                        <span className="tdiv" />
-                        {(() => {
-                          const pending = renderQueue.filter((j) => j.status === "queued").length;
-                          const done = renderQueue.filter((j) => j.status === "done").length;
-                          if (queueRunning) {
-                            const running = renderQueue.find((j) => j.status === "running");
-                            return (
-                              <>
-                                <span className="cap" style={{ color: "var(--org)" }}>RENDERING QUEUE</span>
-                                {running && <span className="dim small" style={{ maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{running.label}</span>}
-                                {running && <div className="dbar"><span style={{ width: `${(running.pct || 0) * 100}%` }} /></div>}
-                                <span className="numval">{done}/{renderQueue.length}</span>
-                                <button className="minibtn danger" style={{ marginLeft: "auto" }} onClick={runQueue}>STOP QUEUE</button>
-                              </>
-                            );
-                          }
-                          if (rendering) {
-                            return (
-                              <>
-                                <span className="cap" style={{ color: "var(--org)" }}>{renderStage}…</span>
-                                <div className="dbar"><span style={{ width: `${renderPct * 100}%` }} /></div>
-                                <span className="numval">{Math.round(renderPct * 100)}%</span>
-                                <button className="minibtn danger" style={{ marginLeft: "auto" }} onClick={doRenderMP4}>CANCEL</button>
-                              </>
-                            );
-                          }
-                          return (
-                            <>
-                              <span className="chip green">READY</span>
-                              {pending > 0
-                                ? <span className="dim small">{pending} job{pending === 1 ? "" : "s"} queued{done ? ` · ${done} done` : ""} — MP4 downloads as it finishes.</span>
-                                : <span className="dim small">Add jobs from the tool bar, or RENDER NOW for a one-off whole-timeline MP4.</span>}
-                              <button className="minibtn on" style={{ marginLeft: "auto" }} disabled={!pending} onClick={runQueue}><Film size={12} /> START QUEUE</button>
-                            </>
-                          );
-                        })()}
-                      </div>
-                    </div>
-                  );
-                })()}
+                {editWs === "deliver" && (
+                  <div className="deliverroom" style={{ flex: 1, minHeight: 0 }}>
+                    <DeliverPage
+                      sequence={(container?.title || prod?.title || "Fabula Cut").trim()}
+                      timeline={{ w: vfmt.w || 1920, h: vfmt.h || 1080, fps: vfmt.fps || 24, drop: !!vfmt.drop }}
+                      end={seqEnd} markIn={markIn} markOut={markOut} markers={markers}
+                      clips={clips} tracks={tracks} mediaPool={prod.mediaPool || []} trackSettings={container?.timeline?.trackSettings || {}}
+                      cubeLut={(prod?.design?.luts || []).find((lut) => lut.id === prod?.design?.activeLutId) || null}
+                      palette={prod?.pixelsConfig?.colorPalette || []}
+                      range={deliverRange} onRange={setDeliverRange}
+                      onPublish={(blob, name) => setExportReady({ blob, name })}
+                      onExportFcpxml={exportTimelineFCPXML} onExportEdl={exportEDL} ping={ping} />
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -9494,6 +10410,25 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
 
       {ltGallery && <LowerThirdGallery onChoose={addLowerThird} onClose={() => setLtGallery(null)} />}
 
+      {/* shared production: ask once before uploading device-only media for collaborators */}
+      {showMediaAsk && (
+        <div role="dialog" aria-label="Share media with collaborators" style={{ position: "fixed", right: 14, bottom: 124, zIndex: 150, width: 320, padding: "12px 14px", borderRadius: 12, background: "rgba(16,14,22,0.97)", border: "1px solid rgba(255,255,255,0.12)", boxShadow: "0 12px 40px rgba(0,0,0,0.55)", color: "#fff" }}>
+          <div style={{ fontSize: 12, fontWeight: 800, marginBottom: 4 }}>Upload {deviceOnly.length} device-only file{deviceOnly.length === 1 ? "" : "s"} so collaborators can play them?</div>
+          <div style={{ fontSize: 11, opacity: 0.7, lineHeight: 1.45, marginBottom: 10 }}>
+            {fmtBytes(deviceOnlyBytes)}{deviceOnlyUnsized ? ` + ${deviceOnlyUnsized} of unknown size` : ""}. They only exist on this device, so everyone else sees NO MEDIA. Uploads run in the background and resume after a reload. Your choice is remembered for this production.
+          </div>
+          <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+            <button className="minibtn" onClick={() => setMediaChoice("no")}>Not for this production</button>
+            <button className="cta" onClick={shareDeviceMedia}>Upload {fmtBytes(deviceOnlyBytes)}</button>
+          </div>
+        </div>
+      )}
+      {prod && co.isShared && shareUp && (
+        <div style={{ position: "fixed", right: 14, bottom: 118, zIndex: 60, padding: "5px 11px", borderRadius: 999, background: "rgba(0,0,0,0.72)", border: "1px solid rgba(255,255,255,0.1)", fontSize: 9, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", color: shareUp.errors ? "#F98BA6" : "rgba(255,255,255,0.7)", pointerEvents: "none" }}>
+          ↑ Sharing media · {shareUp.files} file{shareUp.files === 1 ? "" : "s"} · {shareUp.total ? Math.floor((shareUp.sent / shareUp.total) * 100) : 0}%{shareUp.errors ? ` · ${shareUp.errors} retrying` : ""}
+        </div>
+      )}
+
       {/* busy bar */}
       {busy && <div className="busybar"><span className="blink" />{busyMsg}</div>}
       {notice && <div className="toast">{notice}</div>}
@@ -9501,8 +10436,8 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
       {/* autosave indicator — every edit persists as you go */}
       {prod && saveState !== "idle" && (
         <div style={{ position: "fixed", bottom: 84, right: 14, zIndex: 60, display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 999, background: "rgba(0,0,0,0.72)", backdropFilter: "blur(12px)", border: "1px solid rgba(255,255,255,0.1)", pointerEvents: "none" }}>
-          <span className={saveState === "saving" ? "blink" : ""} style={{ width: 7, height: 7, borderRadius: 999, background: saveState === "saving" ? "#FF8C00" : saveState === "error" ? "#F04770" : "#3FBE85" }} />
-          <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: 1.2, textTransform: "uppercase", color: saveState === "error" ? "#F98BA6" : "rgba(255,255,255,0.6)" }}>{saveState === "saving" ? "Saving" : saveState === "error" ? "Cloud save failed — backed up locally" : "Saved to platform"}</span>
+          <span className={saveState === "saving" ? "blink" : ""} style={{ width: 7, height: 7, borderRadius: 999, background: saveState === "saving" ? "#FF8C00" : saveState === "error" ? "#F04770" : saveState === "offline" ? "#8AA0B8" : "#3FBE85" }} />
+          <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: 1.2, textTransform: "uppercase", color: saveState === "error" ? "#F98BA6" : "rgba(255,255,255,0.6)" }}>{saveState === "saving" ? "Saving" : saveState === "error" ? "Cloud save failed — backed up locally, will retry" : saveState === "offline" ? "Offline — saved on this device, syncs when online" : "Saved to platform"}</span>
         </div>
       )}
       {spatialFor && (
@@ -9572,7 +10507,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
           {page === "edit" && prod && container && (
             <>
               <span className="raildiv" />
-              {[["media", "MEDIA", MonitorPlay], ["edit", "EDIT", Film], ["script", "TIMECODE SCRIPT", FileText], ["anima", "ANIMA 2D/3D", Sparkles], ["vfx", "VFX", Box], ["color", "COLOR", Palette], ["audio", "AUDIO", Music], ["spatial", "SPATIAL 3D", Eye], ["deliver", "DELIVER", ListVideo]].map(([id, lab, Ic]) => (
+              {[["media", "MEDIA", MonitorPlay], ["edit", "EDIT", Film], ["script", "TIMECODE SCRIPT", FileText], ["anima", "ANIMA 2D/3D", Sparkles], ["graphics", "GRAPHICS · CG & TITLES", Type], ["vfx", "VFX", Box], ["color", "COLOR", Palette], ["audio", "AUDIO", Music], ["spatial", "SPATIAL 3D", Eye], ["deliver", "DELIVER", ListVideo], ["disc", "DISC AUTHORING", Disc3]].map(([id, lab, Ic]) => (
                 <button key={id} className={`raildot ws ${editWs === id ? "on" : ""}`} onClick={() => setEditWs(id)} title={lab}>
                   <Ic size={13} />
                 </button>
@@ -9821,8 +10756,45 @@ function Model3DLayer({ clip, prod, playhead, playing, active, z }) {
   );
 }
 
+// A Themed Show clip (Photos → Lantern Garden / Classic): the show's live three.js scene is
+// re-rendered at show time (srcIn + clip-local time) every frame, so trims, moves and spec
+// edits show immediately. The export renders the same frame through offlineRenderer.
+function ShowLayer({ clip, prod, playhead, z }) {
+  const canvasRef = useRef(null);
+  const fx = ensureFx(clip);
+  const asset = clip.assetId ? (prod?.mediaPool || []).find((a) => a.id === clip.assetId) : null;
+  const spec = asset?.show || null;
+  const playheadRef = useRef(playhead); playheadRef.current = playhead;
+  useEffect(() => {
+    let raf = 0; let alive = true;
+    const draw = () => {
+      if (!alive) return;
+      const cv = canvasRef.current;
+      if (cv && spec) {
+        const host = cv.parentElement;
+        // render at a modest internal size; the monitor scales it up
+        const w = Math.min(1280, Math.max(2, host?.clientWidth || 640)), h = Math.max(2, Math.round(w * ((host?.clientHeight || 360) / Math.max(1, host?.clientWidth || 640))));
+        if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+        const t = Math.max(0, playheadRef.current - clip.start) + (clip.srcIn || 0);
+        const src = renderShowFrameLatest(spec, w, h, t);
+        const ctx = cv.getContext("2d");
+        if (ctx && src) { ctx.drawImage(src, 0, 0, w, h); }
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => { alive = false; cancelAnimationFrame(raf); };
+  }, [spec, clip.start, clip.srcIn]);
+  return (
+    <div style={{ position: "absolute", inset: 0, zIndex: z, opacity: fx.op ?? 1, transform: `translate(${(fx.x || 0) * 100}%, ${(fx.y || 0) * 100}%) scale(${fx.sc ?? 1}) rotate(${fx.rot || 0}deg)`, pointerEvents: "none" }}>
+      <canvas ref={canvasRef} style={{ width: "100%", height: "100%", display: "block", background: "#000" }} />
+    </div>
+  );
+}
+
 function MonitorLayer({ indexedMode = false, clip, prod, scene, playhead, playing, top, z, videoRef, vol = 1, mute = false, active = true, gpuMode = false, gpuReg = null, pinSource = null, isScrubbing = false }) {
   if (clip.kind === "model3d") return <Model3DLayer clip={clip} prod={prod} playhead={playhead} playing={playing} active={active} z={z} />;
+  if (clip.kind === "show") return <ShowLayer clip={clip} prod={prod} playhead={playhead} z={z} />;
   const localRef = useRef(null);
   const wrapRef = useRef(null);
   // resolve media (multicam → active angle)
@@ -10505,6 +11477,59 @@ function AttachMedia({ onAttach }) {
 }
 
 /* ════════════════════════ CSS ════════════════════════ */
+/* ---------- timeline command menu ----------
+   A quiet dropdown: one trigger, grouped items with an optional hint line, toggles show a check,
+   file items open a picker. Closes on outside click / Escape / choosing an item. */
+function TlMenu({ label, icon, items, align = "left" }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState(null);
+  const ref = useRef(null);
+  const popRef = useRef(null);
+  const toggle = () => {
+    if (open) { setOpen(false); return; }
+    // Fixed-position popover anchored to the trigger: panels with overflow:hidden can't clip it.
+    // Opens downward when there's room, otherwise upward.
+    const r = ref.current?.getBoundingClientRect();
+    if (r) {
+      const below = window.innerHeight - r.bottom;
+      const x = align === "right" ? { right: Math.max(8, window.innerWidth - r.right) } : { left: Math.max(8, r.left) };
+      setPos(below > 260 ? { ...x, top: r.bottom + 4 } : { ...x, bottom: window.innerHeight - r.top + 4 });
+    }
+    setOpen(true);
+  };
+  useEffect(() => {
+    if (!open) return undefined;
+    const down = (e) => { if (ref.current?.contains(e.target) || popRef.current?.contains(e.target)) return; setOpen(false); };
+    const key = (e) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("mousedown", down); window.addEventListener("keydown", key);
+    return () => { window.removeEventListener("mousedown", down); window.removeEventListener("keydown", key); };
+  }, [open]);
+  return (
+    <div className={"tlc-menu" + (open ? " open" : "")} ref={ref}>
+      <button className="tlc-trigger" onClick={toggle} aria-haspopup="menu" aria-expanded={open}>
+        {icon}<span>{label}</span><ChevronDown size={10} className="tlc-caret" />
+      </button>
+      {open && createPortal(
+        <div className="tlc-pop" role="menu" style={pos || undefined} ref={popRef}>
+          {items.map((it, i) => it.sep ? <div key={i} className="tlc-sep" /> : it.onFile ? (
+            <label key={i} className="tlc-item" role="menuitem">
+              <span className="tlc-ic">{it.icon}</span>
+              <span className="tlc-txt"><b>{it.label}</b>{it.hint && <i>{it.hint}</i>}</span>
+              <input type="file" hidden accept={it.accept} onChange={(e) => { const f = e.target.files?.[0]; if (f) it.onFile(f); e.target.value = ""; setOpen(false); }} />
+            </label>
+          ) : (
+            <button key={i} className="tlc-item" role={it.checked != null ? "menuitemcheckbox" : "menuitem"} aria-checked={it.checked} disabled={it.disabled}
+              onClick={() => { it.onClick?.(); if (it.checked == null) setOpen(false); }}>
+              <span className="tlc-ic">{it.checked != null ? <span className={"tlc-check" + (it.checked ? " on" : "")} /> : it.icon}</span>
+              <span className="tlc-txt"><b>{it.label}</b>{it.hint && <i>{it.hint}</i>}</span>
+            </button>
+          ))}
+        </div>, document.body
+      )}
+    </div>
+  );
+}
+
 const CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,400;0,500;0,700;0,900;1,900&family=JetBrains+Mono:wght@400;700&display=swap');
 :root{
@@ -10539,12 +11564,24 @@ const CSS = `
 .brand{display:flex;align-items:center;gap:9px}
 .brandmark{width:24px;height:24px;flex:none}
 .brand-main{font-weight:900;font-style:italic;letter-spacing:-.045em;font-size:17px;color:#fff;text-transform:uppercase}
-.brand-tag{font-size:8.5px;letter-spacing:.3em;color:var(--w40);font-weight:700;margin-left:8px}
+.brand-tag{font:500 10.5px/1 Inter,system-ui,sans-serif;letter-spacing:.02em;color:var(--w40);margin-left:6px;padding-left:12px;border-left:1px solid var(--w08);white-space:nowrap}
+@media (max-width:1400px){.brand-tag{display:none}}
 .hdr-mid{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
-.hdr-prod{background:var(--org-dim);border:1px solid rgba(249,115,22,.3);color:var(--org);font-weight:800;
-  font-size:11px;letter-spacing:.08em;text-transform:uppercase;padding:5px 12px;border-radius:6px;cursor:pointer}
-.scene-pick{background:rgba(255,255,255,.05);border:1px solid var(--w08);color:#ddd;font-size:11px;padding:5px 8px;border-radius:6px;max-width:340px}
-.hdr-right{display:flex;align-items:center;gap:12px;font-size:9px;letter-spacing:.2em;color:var(--w40);font-weight:700}
+.hdr-prod{height:28px;display:inline-flex;align-items:center;background:var(--org-dim);border:1px solid rgba(249,115,22,.3);color:#ffb26b;
+  font:600 12px/1 Inter,system-ui,sans-serif;letter-spacing:0;padding:0 12px;border-radius:6px;cursor:pointer;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hdr-prod:hover{border-color:rgba(249,115,22,.55)}
+.hdr-spacer{flex:1}
+.crumb{height:28px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border-radius:6px;border:1px solid var(--w08);background:rgba(255,255,255,.03);
+  color:rgba(255,255,255,.78);font:500 12px/1 Inter,system-ui,sans-serif;letter-spacing:0;white-space:nowrap;cursor:pointer;transition:background .12s,color .12s,border-color .12s}
+.crumb:hover{background:rgba(255,255,255,.08);color:#fff;border-color:rgba(255,255,255,.14)}
+.crumb.on{background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.22)}
+.hdr-studios{display:flex;align-items:center;gap:0;border:1px solid var(--w08);border-radius:7px;padding:2px;background:rgba(0,0,0,.18)}
+.hdr-studios .crumb{border-color:transparent;background:transparent;height:24px}
+.hdr-studios .crumb:hover{background:rgba(255,255,255,.07)}
+.hdr-studios .crumb.on{background:rgba(255,255,255,.1)}
+.ic-comic{color:#fb923c}.ic-local{color:#f5b041}.ic-runway{color:#34d399}
+.scene-pick{height:28px;background:rgba(255,255,255,.05);border:1px solid var(--w08);color:#e4e4e7;font:500 12px/1 Inter,system-ui,sans-serif;padding:0 8px;border-radius:6px;max-width:300px}
+.hdr-right{display:flex;align-items:center;gap:12px;font:600 10.5px/1 Inter,system-ui,sans-serif;letter-spacing:.04em;color:var(--w40)}
 .warn-dot{color:var(--red)}
 
 /* main + scroll */
@@ -10645,6 +11682,32 @@ const CSS = `
 .cta.sm{padding:9px 12px;font-size:10.5px}
 .cta:disabled{opacity:.4;cursor:default}
 .cta:hover:not(:disabled){filter:brightness(1.1)}
+.tl-commandbar{display:flex;align-items:center;gap:2px;padding:4px 8px;border-top:1px solid rgba(255,255,255,.06);min-height:30px}
+.tlc-menu{position:relative}
+.tlc-trigger{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:5px;border:1px solid transparent;background:transparent;color:rgba(255,255,255,.72);font:600 11.5px/1 Inter,system-ui,sans-serif;letter-spacing:.01em;cursor:pointer}
+.tlc-trigger:hover,.tlc-menu.open .tlc-trigger{background:rgba(255,255,255,.07);color:#fff}
+.tlc-menu.open .tlc-trigger{border-color:rgba(255,255,255,.1)}
+.tlc-caret{opacity:.5}
+.tlc-pop{position:fixed;z-index:9000;min-width:248px;padding:5px;border-radius:9px;background:#16171b;border:1px solid rgba(255,255,255,.1);box-shadow:0 14px 40px rgba(0,0,0,.55)}
+.tlc-item{display:flex;align-items:flex-start;gap:9px;width:100%;padding:7px 9px;border:0;border-radius:6px;background:transparent;color:#e8e8ea;text-align:left;cursor:pointer}
+.tlc-item:hover:not(:disabled){background:rgba(255,140,0,.13)}
+.tlc-item:disabled{opacity:.38;cursor:default}
+.tlc-ic{display:inline-flex;width:14px;justify-content:center;padding-top:1px;color:rgba(255,255,255,.55)}
+.tlc-txt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.tlc-txt b{font:500 12px/1.25 Inter,system-ui,sans-serif;letter-spacing:0}
+.tlc-txt i{font:400 10.5px/1.3 Inter,system-ui,sans-serif;font-style:normal;color:rgba(255,255,255,.45)}
+.tlc-sep{height:1px;margin:4px 6px;background:rgba(255,255,255,.07)}
+.tlc-check{width:11px;height:11px;border-radius:3px;border:1.5px solid rgba(255,255,255,.35);margin-top:1px}
+.tlc-check.on{background:#FF8C00;border-color:#FF8C00;box-shadow:inset 0 0 0 2px #16171b}
+.tlc-spacer{flex:1}
+.tlc-toggle{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;margin-right:2px;border-radius:5px;border:1px solid rgba(255,255,255,.12);background:transparent;color:rgba(255,255,255,.72);font:700 11px/1 Inter,system-ui,sans-serif;letter-spacing:.04em;cursor:pointer}
+.tlc-toggle:hover{background:rgba(255,255,255,.07);color:#fff}
+.tlc-toggle.on{background:rgba(59,160,255,.18);border-color:rgba(59,160,255,.5);color:#cfe6ff}
+.tlc-chip{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 7px;border-radius:9px;margin-right:4px;font:600 10px/1 Inter,system-ui,sans-serif;color:rgba(255,255,255,.6);background:rgba(255,255,255,.06)}
+.tlc-chip.blue{color:#bcdcff;background:rgba(60,120,220,.18)}
+.tlc-chip.green{color:#8fe3b4;background:rgba(60,190,120,.14)}
+.tlc-icon{display:inline-flex;align-items:center;justify-content:center;width:26px;height:24px;border-radius:5px;border:0;background:transparent;color:rgba(255,255,255,.6);cursor:pointer}
+.tlc-icon:hover{background:rgba(255,255,255,.07);color:#fff}
 .minibtn{display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,.07);border:1px solid var(--w08);
   color:#ddd;font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;padding:7px 11px;border-radius:6px;cursor:pointer}
 .minibtn:hover{background:rgba(255,255,255,.12)}
@@ -11426,13 +12489,19 @@ const CSS = `
 .engrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;border-top:1px solid var(--w04);padding:9px 0}
 
 .ftr{height:42px;border-top:1px solid;display:flex;align-items:center;justify-content:space-between;padding:0 16px;z-index:30;position:relative}
-.ftr-left,.ftr-right{display:flex;gap:14px;font-size:9px;letter-spacing:.16em;color:var(--w40);font-weight:800;align-items:center}
+/* mid grey, not white-alpha — readable on both the dark and the light theme glass */
+.ftr-left,.ftr-right{display:flex;gap:14px;font-size:9px;letter-spacing:.16em;color:#837f8f;font-weight:800;align-items:center}
 .ready{color:var(--org)}
 .rail{display:flex;gap:4px}
-.raildot{display:flex;align-items:center;gap:7px;background:none;border:none;color:rgba(255,255,255,.35);
-  padding:6px 13px;border-radius:7px;cursor:pointer;transition:all .25s}
-.raildot:hover{color:#fff}
-.raildot.on{background:var(--org);color:#000;box-shadow:0 0 18px rgba(249,115,22,.45)}
+/* Unselected pages carry the accent (icons) + Plajah gradient (labels) so they read on dark AND
+   light themes — a white-alpha colour vanished against the light glass. Selected = solid orange. */
+.raildot{display:flex;align-items:center;gap:7px;background:none;border:1px solid transparent;color:var(--org);
+  padding:6px 13px;border-radius:7px;cursor:pointer;transition:all .25s;opacity:.85}
+.raildot:not(.on) .raillab{background:var(--pl-grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.raildot:not(.on):nth-child(3n+1){color:var(--pl-purple)}
+.raildot:not(.on):nth-child(3n+2){color:var(--pl-magenta)}
+.raildot:hover{opacity:1;background:var(--org-dim);border-color:rgba(249,115,22,.35)}
+.raildot.on{background:var(--org);color:#000;box-shadow:0 0 18px rgba(249,115,22,.45);opacity:1}
 .raillab{font-size:9px;font-weight:900;letter-spacing:.18em}
 @media(max-width:900px){.raillab{display:none}.pool{width:170px}.inspector{width:210px}}
 `;

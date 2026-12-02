@@ -13,8 +13,8 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, Check, Plus, ShieldCheck, ChevronRight, Sparkles } from 'lucide-react';
+import { openElevateGatewayModal } from '../services/organizationService';
 import {
-  PERSONAS_CONFIG,
   type PersonaKey,
   PERSONA_KEYS,
   DEFAULT_PERSONAS
@@ -39,7 +39,7 @@ export const PersonaSwitcherModal: React.FC<PersonaSwitcherModalProps> = ({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[200] flex flex-col justify-end">
+      <div className="fixed inset-0 z-[200] flex flex-col justify-end sm:justify-center sm:p-6">
         {/* Backdrop */}
         <motion.div
           initial={{ opacity: 0 }}
@@ -55,10 +55,10 @@ export const PersonaSwitcherModal: React.FC<PersonaSwitcherModalProps> = ({
           animate={{ y: 0 }}
           exit={{ y: '100%' }}
           transition={{ type: 'spring', damping: 26, stiffness: 280 }}
-          className="relative z-10 w-full max-w-lg mx-auto bg-[#0d0015]/95 border-t border-white/20 rounded-t-[34px] p-5 pb-8 shadow-[0_-20px_60px_rgba(0,0,0,0.9)] max-h-[85vh] overflow-y-auto space-y-4"
+          className="relative z-10 w-full max-w-lg mx-auto bg-[#0d0015]/95 border-t border-white/20 rounded-t-[34px] sm:rounded-[28px] sm:border p-5 pb-8 shadow-[0_-20px_60px_rgba(0,0,0,0.9)] max-h-[85vh] overflow-y-auto space-y-4"
         >
           {/* Top Pill Handle */}
-          <div className="w-12 h-1.5 bg-white/25 rounded-full mx-auto mb-1" />
+          <div className="sm:hidden w-12 h-1.5 bg-white/25 rounded-full mx-auto mb-1" />
 
           {/* Header */}
           <div className="flex items-center justify-between">
@@ -67,7 +67,7 @@ export const PersonaSwitcherModal: React.FC<PersonaSwitcherModalProps> = ({
                 Switch Context & Persona
               </h3>
               <p className="text-[11px] text-white/60">
-                Select an enrolled role, organization, or storefront
+                Pick the context for this device
               </p>
             </div>
             <button
@@ -83,9 +83,8 @@ export const PersonaSwitcherModal: React.FC<PersonaSwitcherModalProps> = ({
             {PERSONA_KEYS.map((key) => {
               const p = DEFAULT_PERSONAS[key];
               const isCurrent = p.id === activePersonaKey;
-              const avatar = (key === 'personal' && userProfile?.photoURL)
-                ? userProfile.photoURL
-                : (p.avatarUrl || `https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200`);
+              // Only the personal context has a real picture (yours); the others show their initial.
+              const avatar = key === 'personal' ? (userProfile?.avatarUrl || userProfile?.photoURL || null) : null;
 
               return (
                 <div
@@ -107,11 +106,11 @@ export const PersonaSwitcherModal: React.FC<PersonaSwitcherModalProps> = ({
                       style={{ background: p.gradient }}
                     >
                       <div className="w-full h-full rounded-[10px] bg-black/60 overflow-hidden flex items-center justify-center">
-                        <img
-                          src={avatar}
-                          alt={p.name}
-                          className="w-full h-full object-cover"
-                        />
+                        {avatar ? (
+                          <img src={avatar} alt={p.name} className="w-full h-full object-cover" />
+                        ) : (
+                          <span className="text-sm font-black text-white">{p.badge.charAt(0)}</span>
+                        )}
                       </div>
                       {isCurrent && (
                         <span className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-black" />
@@ -143,11 +142,6 @@ export const PersonaSwitcherModal: React.FC<PersonaSwitcherModalProps> = ({
 
                   {/* Badges & Selection Indicator */}
                   <div className="flex items-center gap-2 flex-shrink-0 ml-2">
-                    {Boolean(p.notificationCount) && (
-                      <span className="px-2 py-0.5 rounded-full bg-[#FF8C00]/20 text-[#FF8C00] font-bold text-[9px] border border-[#FF8C00]/30">
-                        {p.notificationCount}
-                      </span>
-                    )}
                     {isCurrent ? (
                       <div
                         className="w-6 h-6 rounded-full flex items-center justify-center text-white"
@@ -168,15 +162,16 @@ export const PersonaSwitcherModal: React.FC<PersonaSwitcherModalProps> = ({
           <div className="pt-2 border-t border-white/10 flex items-center justify-between text-xs">
             <button
               onClick={() => {
-                alert('Join Organization: Search and connect to registered campuses, ministries, studios, or businesses.');
+                onClose();
+                openElevateGatewayModal({ mode: 'join' });
               }}
               className="flex items-center gap-1.5 text-purple-300 font-bold hover:underline"
             >
               <Plus size={14} />
               <span>Join or Register Organization</span>
             </button>
-            <span className="text-[10px] text-white/40 font-mono">
-              Role-adaptive nav v1.0
+            <span className="text-[10px] text-white/40">
+              Changes your tabs and start page on this device
             </span>
           </div>
         </motion.div>

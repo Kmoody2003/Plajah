@@ -145,7 +145,7 @@ const HQ_VIDEO: MediaTrackConstraints = {
 };
 /** Merge full-HD/framerate targets into the caller's video constraints (facingMode/
  *  deviceId win; HQ fills the rest). `false` stays false. */
-function hqVideo(v: boolean | MediaTrackConstraints | undefined): boolean | MediaTrackConstraints {
+export function hqVideo(v: boolean | MediaTrackConstraints | undefined): boolean | MediaTrackConstraints {
   if (v === false) return false;
   if (v === true || v == null) return { ...HQ_VIDEO };
   return { ...HQ_VIDEO, ...v };
@@ -166,7 +166,7 @@ export const HQ_AUDIO: MediaTrackConstraints = {
 };
 /** Keep the session's audio profile (whatever the caller configured) when switching mic device,
  *  just pinning the chosen deviceId. So a HQ streamer stays HQ, and a call stays on its profile. */
-function withMicDevice(a: boolean | MediaTrackConstraints | undefined, deviceId: string): MediaTrackConstraints {
+export function withMicDevice(a: boolean | MediaTrackConstraints | undefined, deviceId: string): MediaTrackConstraints {
   const base = (a && typeof a === 'object') ? a : {};
   return { ...base, deviceId: { exact: deviceId } };
 }
@@ -189,19 +189,68 @@ function boostAudioSender(pc: RTCPeerConnection, bitrate: number): void {
 
 /** Push the capture track to its best: detail content hint + the device's continuous
  *  auto focus/exposure/white-balance, and nudge resolution toward the hardware max. */
-async function tuneVideoTrack(track?: MediaStreamTrack | null): Promise<void> {
-  if (!track || track.kind !== 'video') return;
+/** First capture. One bad piece must not cost the whole session: a busy or blocked mic still gets you a
+ *  camera (and the reverse), and a device that rejects the HD targets still opens at its own defaults. */
+export async function captureWithFallback(audio: boolean | MediaTrackConstraints, video: boolean | MediaTrackConstraints): Promise<MediaStream> {
+  const gum = (c: MediaStreamConstraints) => navigator.mediaDevices.getUserMedia(c);
+  try { return await gum({ audio, video }); }
+  catch (first: any) {
+    console.warn('[rtc] capture failed, retrying with less:', first?.name, first?.message);
+    const plainVideo = video && typeof video === 'object' && (video as MediaTrackConstraints).facingMode
+      ? { facingMode: (video as MediaTrackConstraints).facingMode }
+      : !!video;
+    const attempts: MediaStreamConstraints[] = [];
+    if (first?.name === 'OverconstrainedError' || first?.name === 'NotReadableError') attempts.push({ audio: !!audio, video: plainVideo });
+    if (video && audio) attempts.push({ audio: false, video: plainVideo }, { audio, video: false });
+    for (const c of attempts) {
+      try { return await gum(c); } catch { /* next */ }
+    }
+    throw first;
+  }
+}
+
+/** Open a camera for a hot swap. Phones refuse a second open camera, so if the driver says busy, release
+ *  the current one and try again, with short waits while the OS frees the sensor. */
+export async function openFreeingCurrent(video: MediaTrackConstraints, current: MediaStreamTrack | undefined): Promise<MediaStream> {
+  const gum = () => navigator.mediaDevices.getUserMedia({ audio: false, video });
+  try { return await gum(); }
+  catch (e: any) {
+    if (e?.name !== 'NotReadableError' && e?.name !== 'AbortError') throw e;
+    current?.stop();
+    for (const wait of [120, 300, 600]) {
+      await new Promise(r => setTimeout(r, wait));
+      try { return await gum(); } catch { /* still releasing */ }
+    }
+    return gum();
+  }
+}
+
+// Tuning runs once per track. Rear phone cameras are the ones that expose focus/exposure/white-balance,
+// and on Android an applyConstraints on a live rear track reconfigures the capture session: overlapping
+// calls (the swap and the camera rig both tuned the same track) or a resolution change mid-stream could
+// stall the sensor, and a switch that awaited it sat on a frozen frame. So: once per track, only the
+// modes that aren't already continuous, never resolution (every capture already asks for 1080p when it
+// opens), and callers waiting on it are released after a short deadline whatever the driver does.
+const TUNE_DEADLINE_MS = 600;
+const tunedTracks = new WeakMap<MediaStreamTrack, Promise<void>>();
+export function tuneVideoTrack(track?: MediaStreamTrack | null): Promise<void> {
+  if (!track || track.kind !== 'video') return Promise.resolve();
+  let job = tunedTracks.get(track);
+  if (!job) {
+    job = applyTuning(track);
+    tunedTracks.set(track, job);
+  }
+  return Promise.race([job, new Promise<void>(r => setTimeout(r, TUNE_DEADLINE_MS))]);
+}
+async function applyTuning(track: MediaStreamTrack): Promise<void> {
   try { track.contentHint = 'detail'; } catch { /* */ }
   try {
+    if (track.readyState !== 'live') return;
     const caps: any = track.getCapabilities?.() ?? {};
+    const set: any = track.getSettings?.() ?? {};
+    const want = (k: string) => Array.isArray(caps[k]) && caps[k].includes('continuous') && set[k] !== 'continuous';
     const adv: any[] = [];
-    const has = (k: string, val: string) => Array.isArray(caps[k]) && caps[k].includes(val);
-    if (has('focusMode', 'continuous')) adv.push({ focusMode: 'continuous' });
-    if (has('exposureMode', 'continuous')) adv.push({ exposureMode: 'continuous' });
-    if (has('whiteBalanceMode', 'continuous')) adv.push({ whiteBalanceMode: 'continuous' });
-    if (caps.width?.max && caps.height?.max) {
-      adv.push({ width: Math.min(1920, caps.width.max), height: Math.min(1080, caps.height.max) });
-    }
+    for (const k of ['focusMode', 'exposureMode', 'whiteBalanceMode']) if (want(k)) adv.push({ [k]: 'continuous' });
     if (adv.length) await track.applyConstraints({ advanced: adv });
   } catch { /* device doesn't expose advanced controls — capture constraints still apply */ }
 }
@@ -335,12 +384,12 @@ export class RtcSession {
     if (publishes && (this.cfg.localStream || this.cfg.media?.audio || this.cfg.media?.video)) {
       try {
         // Prefer a provided stream (e.g. a podcast mixed master) over capturing the mic/camera.
-        this.local = this.cfg.localStream ?? await navigator.mediaDevices.getUserMedia({
+        this.local = this.cfg.localStream ?? await captureWithFallback(
           // Verbatim: callers choose their audio profile. Streamers pass HQ_AUDIO (full fidelity);
           // 2-way calls pass true (keeps echo cancellation, or they'd feed back).
-          audio: this.cfg.media?.audio ?? true,
-          video: hqVideo(this.cfg.media?.video),
-        });
+          this.cfg.media?.audio ?? true,
+          hqVideo(this.cfg.media?.video),
+        );
         if (this.closed) { if (!this.cfg.localStream) this.local?.getTracks().forEach(track => track.stop()); this.local = null; return; }
         if (!this.cfg.localStream) await tuneVideoTrack(this.local.getVideoTracks()[0]);
         if (this.closed) { if (!this.cfg.localStream) this.local?.getTracks().forEach(track => track.stop()); this.local = null; return; }
@@ -515,6 +564,11 @@ export class RtcSession {
 
     // Perfect negotiation: (re)offer whenever tracks change.
     pc.onnegotiationneeded = async () => {
+      // A non-initiator waits for the first offer. A viewer's recv-only transceivers fire this
+      // immediately; offering then raced the publisher's offer, and when the polite side rolled
+      // back, ICE on the viewer could stall with zero candidates ("Connecting…" forever).
+      // The browser re-checks once the first exchange settles, so later renegotiation still runs.
+      if (!initiate && !pc.remoteDescription) return;
       try {
         peer.makingOffer = true;
         await pc.setLocalDescription();
@@ -602,11 +656,12 @@ export class RtcSession {
    *  (a non-exact facingMode is only a hint and often returns the same camera —
    *  which looked like "the flip just mirrors"). Falls back to non-exact. */
   async switchCamera(facing: 'user' | 'environment') {
+    const current = this.local?.getVideoTracks()[0];
     let next: MediaStream;
     try {
-      next = await navigator.mediaDevices.getUserMedia({ audio: false, video: hqVideo({ facingMode: { exact: facing } }) });
+      next = await openFreeingCurrent(hqVideo({ facingMode: { exact: facing } }) as MediaTrackConstraints, current);
     } catch {
-      next = await navigator.mediaDevices.getUserMedia({ audio: false, video: hqVideo({ facingMode: facing }) });
+      next = await openFreeingCurrent(hqVideo({ facingMode: facing }) as MediaTrackConstraints, current);
     }
     await this.swapVideoTrack(next.getVideoTracks()[0]);
   }
@@ -639,11 +694,12 @@ export class RtcSession {
       const next = cams[(idx + 1) % cams.length];
       // exact deviceId is the reliable per-lens selector; if a device rejects it
       // (some WebViews), fall back to a non-exact hint so the flip still switches.
+      const current = this.local?.getVideoTracks()[0];
       let s: MediaStream;
       try {
-        s = await navigator.mediaDevices.getUserMedia({ audio: false, video: hqVideo({ deviceId: { exact: next.deviceId } }) });
+        s = await openFreeingCurrent(hqVideo({ deviceId: { exact: next.deviceId } }) as MediaTrackConstraints, current);
       } catch {
-        s = await navigator.mediaDevices.getUserMedia({ audio: false, video: hqVideo({ deviceId: next.deviceId }) });
+        s = await openFreeingCurrent(hqVideo({ deviceId: next.deviceId }) as MediaTrackConstraints, current);
       }
       await this.swapVideoTrack(s.getVideoTracks()[0]);
     }
@@ -739,7 +795,10 @@ export class RtcSession {
 
   /** Switch the CAMERA to a specific device mid-call — hot track swap, no peer drop. */
   async switchVideoDevice(deviceId: string) {
-    const next = await this.cameraStreamForDevice(deviceId);
+    const current = this.local?.getVideoTracks()[0];
+    let next: MediaStream;
+    try { next = await openFreeingCurrent(hqVideo({ deviceId: { exact: deviceId } }) as MediaTrackConstraints, current); }
+    catch { next = await openFreeingCurrent(hqVideo({ deviceId }) as MediaTrackConstraints, current); }
     await this.swapVideoTrack(next.getVideoTracks()[0]);
   }
 
@@ -782,7 +841,8 @@ export class RtcSession {
     if (!newTrack) return;
     const old = this.local?.getVideoTracks()[0];
     if (old) newTrack.enabled = old.enabled;
-    await tuneVideoTrack(newTrack);
+    // Picture first, tuning after: the swap never waits on the camera driver.
+    void tuneVideoTrack(newTrack);
     this.peers.forEach(({ pc }) => {
       const sender = pc.getSenders().find(s => s.track?.kind === 'video');
       sender?.replaceTrack(newTrack).catch(() => {});

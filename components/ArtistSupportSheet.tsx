@@ -133,7 +133,7 @@ const ArtistSupportSheet: React.FC<Props> = ({ album, track, user, initialTab = 
               Plajah+ is how we keep creators paid fairly. At least 60% of your membership goes straight to the artist you pick, starting with {artist}. If this music moved you, it is the most lasting way to say thanks.
             </p>
             <div className="pj-actions">
-              <Button variant="primary" size="lg" icon={<Sparkles />} onClick={() => setShowPlus(true)}>Join Plajah+ from $4.99</Button>
+              <Button variant="primary" size="lg" icon={<Sparkles />} onClick={() => setShowPlus(true)}>Join Plajah+ from $5.99</Button>
               <Button variant="secondary" size="lg" onClick={() => setTab('gift')}>Just send a gift</Button>
             </div>
           </>

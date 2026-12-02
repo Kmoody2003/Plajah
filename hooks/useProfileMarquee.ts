@@ -16,6 +16,7 @@
  *   • channel → services/fastChannelTimeline.playoutPosition (+ resolveSlotMedia)
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { canAirTrack } from '../services/rights/trackClearance';
 import type {
   Album, Track, UserProfile, Sanctuary, SanctuaryCampaign, ChannelSource,
 } from '../types';
@@ -28,6 +29,7 @@ import {
 import { playoutPosition, resolveSlotMedia } from '../services/fastChannelTimeline';
 import { getSatellitePosition } from '../services/radioEngine';
 import { fetchSanctuary, fetchRecentMembers } from '../services/sanctuaryService';
+import { hostedStreamUrl, hostedThumbUrl } from '../services/video/playback';
 
 // ── A shared 1s tick ─────────────────────────────────────────────────────────
 // Positions are pure functions of the wall clock, so "now playing" only needs a
@@ -82,7 +84,7 @@ export function useRadioNowPlaying(
       if (a.isDraft || a.isPrivate) continue;
       for (const t of a.tracks || []) {
         if (!t?.url) continue;
-        if (t.isRadioEligible === false) continue;
+        if (t.isRadioEligible === false || !canAirTrack(t)) continue;
         if (t.mediaKind === 'VIDEO') continue;
         out.push({ ...t, artistId: t.artistId || uid, albumCover: t.albumCover || a.coverImage });
       }
@@ -213,13 +215,13 @@ export function useChannelNowPlaying(uid: string, enabled: boolean): ChannelNowP
     const slot = pos.slots[pos.index || 0];
     if (!slot) return null;
     const media = resolveSlotMedia(slot);
-    const url = media.muxPlaybackId ? `https://stream.mux.com/${media.muxPlaybackId}.m3u8` : media.url;
+    const url = hostedStreamUrl(media as any) || media.url;
     return {
       channelName: name,
       channelLabel,
       sourceType: 'FAST',
       title: media.isAd ? 'Commercial break' : media.title,
-      thumbnail: media.thumbnail || (media.muxPlaybackId ? `https://image.mux.com/${media.muxPlaybackId}/thumbnail.jpg?width=640&time=5` : undefined),
+      thumbnail: media.thumbnail || hostedThumbUrl(media as any, 'width=640&time=5'),
       previewUrl: media.isAd ? undefined : url,
       isHls: !!media.muxPlaybackId || media.isHls,
       offsetSec: pos.offsetSec || 0,
@@ -341,7 +343,7 @@ export function resolveFeaturedProject(
   });
   const asVideo = (v: any, isPick: boolean): FeaturedProjectView => ({
     kind: 'VIDEO', id: v.id, title: v.title || 'Video',
-    cover: v.thumbnailUrl || v.coverImageUrl || (v.muxPlaybackId ? `https://image.mux.com/${v.muxPlaybackId}/thumbnail.jpg?width=640&time=5` : undefined),
+    cover: v.thumbnailUrl || v.coverImageUrl || hostedThumbUrl(v, 'width=640&time=5'),
     subtitle: v.subType === 'MOVIE' ? 'Film' : 'Video', createdAt: v.timestamp || 0, isPick, raw: v,
   });
   const asArticle = (r: any, isPick: boolean): FeaturedProjectView => ({

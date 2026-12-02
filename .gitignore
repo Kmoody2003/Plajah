@@ -55,6 +55,7 @@ public/models/demucs/ort/
 
 # Built APKs — large binaries, not source
 dist-apk/
+dist-msix/
 
 dist-tizen/
 
@@ -77,6 +78,7 @@ config/film_vault_config.json
 
 # Undo files written by scripts/clearFillerDescriptions.ts — keep them locally, never commit
 filler-descriptions-backup-*.json
+classroom-coursework-backup-*.json
 
 # Rust OFX shell build output
 rust/fabula-ofx/target/
@@ -166,3 +168,27 @@ public/games/ravencrest/assets/characters/jack_thorne_rigged.glb
 # Ravencrest: Muse source deliveries and per-character build intermediates (buildCast.py regenerates them)
 /Ravencrest Assets/
 /games/ravencrest/assets-src/*/
+
+# FFmpeg binaries: node scripts/fetchFfmpeg.mjs
+windows-native/third_party/ffmpeg/
+windows-native/third_party/uv/
+
+# cad-dwg tool build output
+windows-native/tools/CadDwg/bin/
+windows-native/tools/CadDwg/obj/
+
+# Era Clash 3D: build intermediates and review captures (regenerable)
+games/era-clash-3d/assets-src/
+games/era-clash-3d/review/
+games/lexicon/review/
+
+# native HQ game package dev installs (scripts/games/buildGamePackage.ts --install): never deployed
+public/pkg-dev/
+
+# Local scratch
+/tmp/
+.tmp-light/
+.tmp-tests/
+
+# Terra Law Library: Michigan law source downloads (scripts/terra/ingestMichiganLaw.ts)
+.terra-law-src/

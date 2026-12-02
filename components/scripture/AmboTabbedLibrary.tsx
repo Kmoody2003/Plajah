@@ -2253,6 +2253,9 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
                   chapterVerses.map(v => {
                     const isHighlighted = v.verse === highlightVerseNum;
                     const isAuto = autoCovers(selectedBookNum, selectedChapter, v.verse);
+                    // On output = magenta; cued in Preview (what goes next) = light blue.
+                    const isLiveVerse = isScriptureLive && (liveScriptureRef ? refCovers(liveScriptureRef, v.verse) : isHighlighted);
+                    const isNextVerse = !isLiveVerse && refCovers(cuedScriptureRef, v.verse);
                     return (
                       <div
                         key={v.verse}
@@ -2261,10 +2264,28 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
                           else verseItemRefs.current.delete(v.verse);
                         }}
                         {...verseMenu.bind(v)}
+                        draggable
+                        onDragStart={e => {
+                          // Build the same slide "Add as slide" makes, so a dragged verse lands in the show.
+                          const bookName = activeBook?.name || 'Scripture';
+                          const slide: Slide = {
+                            id: newId('scr_slide'), label: `${bookName} ${selectedChapter}:${v.verse}`, group: 'Scripture Reading', groupColor: GOLD,
+                            layers: [
+                              { id: newId('ly_bg'), slot: 'background', content: { kind: 'GENERATOR', mode: 'STUDIO_AURORA' } },
+                              { id: newId('ly_scr'), slot: 'scripture', content: { kind: 'SCRIPTURE', refId: `${bookName.toLowerCase()}.${selectedChapter}.${v.verse}`, reference: `${bookName} ${selectedChapter}:${v.verse}`, translation: translationSlug.toUpperCase(), lines: [v.text] } },
+                            ],
+                          };
+                          e.dataTransfer.setData('application/json', JSON.stringify({ type: 'ambo-slide', slide }));
+                          e.dataTransfer.effectAllowed = 'copy';
+                        }}
                         onClick={() => handleVerseClick(v)}
                         onDoubleClick={() => handleVerseDoubleClick(v)}
                         className={`group relative rounded-xl p-3 border transition-all cursor-pointer ${
-                          isAuto
+                          isLiveVerse
+                            ? 'border-[#FF2BD6] bg-[#FF2BD6]/15 shadow-[0_0_22px_rgba(255,43,214,0.35)] ring-2 ring-[#FF2BD6]/80'
+                            : isNextVerse
+                            ? 'border-[#7CC8FF] bg-[#7CC8FF]/12 shadow-[0_0_18px_rgba(124,200,255,0.28)] ring-2 ring-[#7CC8FF]/70'
+                            : isAuto
                             ? 'border-[#A78BFA] bg-[#8B5CF6]/20 shadow-[0_0_22px_rgba(139,92,246,0.45)] ring-1 ring-[#A78BFA]/70'
                             : isHighlighted
                             ? 'border-[#E3C57E] bg-[#E3C57E]/10 shadow-[0_0_20px_rgba(227,197,126,0.18)] ring-1 ring-[#E3C57E]/50'
@@ -2281,7 +2302,7 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
                             <div className="flex items-center gap-2 mb-1">
                               <span
                                 className={`font-mono text-[11px] font-extrabold px-1.5 py-0.5 rounded ${
-                                  isAuto ? 'bg-[#8B5CF6] text-white' : isHighlighted ? 'bg-[#E3C57E] text-[#1a1405]' : 'bg-white/10 text-white/70'
+                                  isLiveVerse ? 'bg-[#FF2BD6] text-[#2a0022]' : isNextVerse ? 'bg-[#7CC8FF] text-[#04202e]' : isAuto ? 'bg-[#8B5CF6] text-white' : isHighlighted ? 'bg-[#E3C57E] text-[#1a1405]' : 'bg-white/10 text-white/70'
                                 }`}
                               >
                                 {v.verse}
@@ -2294,13 +2315,13 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
                                   ● Target in Context
                                 </span>
                               )}
-                              {isScriptureLive && (liveScriptureRef ? refCovers(liveScriptureRef, v.verse) : isHighlighted) && (
-                                <span className="text-[8px] font-bold px-1.5 py-0.2 rounded bg-[#FF8C00] text-[#1a1405] uppercase">
+                              {isLiveVerse && (
+                                <span className="text-[8px] font-bold px-1.5 py-0.2 rounded bg-[#FF2BD6] text-[#2a0022] uppercase">
                                   LIVE ON PGM
                                 </span>
                               )}
-                              {refCovers(cuedScriptureRef, v.verse) && !refCovers(liveScriptureRef, v.verse) && (
-                                <span className="text-[8px] font-bold px-1.5 py-0.2 rounded bg-[#00DAF3] text-[#04222a] uppercase" title="Cued in Preview — TAKE sends it to Program">
+                              {isNextVerse && (
+                                <span className="text-[8px] font-bold px-1.5 py-0.2 rounded bg-[#7CC8FF] text-[#04202e] uppercase" title="Cued in Preview — TAKE sends it to Program">
                                   {autoCueOn && isScriptureLive ? 'NEXT · IN PREVIEW' : 'IN PREVIEW'}
                                 </span>
                               )}
@@ -3210,6 +3231,8 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
                     {FABULA_LOTTIE_PRESETS.map(lot => (
                       <div
                         key={lot.id}
+                        draggable
+                        onDragStart={e => handleDragStart(e, { id: `lottie_${lot.id}`, name: lot.title, kind: 'LOTTIE', src: `/fabula/lottie/${lot.file}` })}
                         onMouseEnter={() => setHoverVizId(lot.id)}
                         onMouseLeave={() => setHoverVizId(h => (h === lot.id ? null : h))}
                         className="rounded-xl overflow-hidden border border-white/10 hover:border-white/30 bg-white/[0.02] hover:bg-white/[0.05] cursor-pointer transition-all"
@@ -3239,29 +3262,32 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
                     <AmboSlideTemplateEntry onInsert={onInsertTemplateSlide} activeShowTitle={shows.find(sh => sh.id === activeShowId)?.title} />
                   </div>
                   <div style={squareGridStyle(130, 10)}>
-                    {TELA_DESIGN_TEMPLATES.map(t => (
+                    {TELA_DESIGN_TEMPLATES.map(t => {
+                      const mkSlide = (): Slide => {
+                        const base = templateById(t.id) || templateById('song-title') || SLIDE_TEMPLATES[0];
+                        return {
+                          id: newId('sl_tela'),
+                          label: t.title,
+                          group: 'Templates',
+                          groupColor: '#D0BCFF',
+                          layers: [{
+                            id: newId('ly_tela'),
+                            slot: 'slide',
+                            content: {
+                              kind: 'TELA_TEMPLATE',
+                              templateId: base.id,
+                              fields: defaultFields(base),
+                              theme: DEFAULT_THEME_ID,
+                            }
+                          }]
+                        };
+                      };
+                      return (
                       <div
                         key={t.id}
-                        onClick={() => {
-                          const base = templateById(t.id) || templateById('song-title') || SLIDE_TEMPLATES[0];
-                          const slide: Slide = {
-                            id: newId('sl_tela'),
-                            label: t.title,
-                            group: 'Templates',
-                            groupColor: '#D0BCFF',
-                            layers: [{
-                              id: newId('ly_tela'),
-                              slot: 'slide',
-                              content: {
-                                kind: 'TELA_TEMPLATE',
-                                templateId: base.id,
-                                fields: defaultFields(base),
-                                theme: DEFAULT_THEME_ID,
-                              }
-                            }]
-                          };
-                          if (onInsertTemplateSlide) onInsertTemplateSlide(slide);
-                        }}
+                        draggable
+                        onDragStart={e => { e.dataTransfer.setData('application/json', JSON.stringify({ type: 'ambo-slide', slide: mkSlide() })); e.dataTransfer.effectAllowed = 'copy'; }}
+                        onClick={() => { if (onInsertTemplateSlide) onInsertTemplateSlide(mkSlide()); }}
                         className="rounded-xl overflow-hidden border border-white/10 hover:border-[#D0BCFF]/50 bg-white/[0.02] hover:bg-white/[0.06] cursor-pointer transition-all active:scale-95"
                         title={`Click to insert “${t.title}” into the active show`}
                       >
@@ -3274,7 +3300,8 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
                           <div className="text-[9.5px] text-white/40 truncate">{t.sub}</div>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

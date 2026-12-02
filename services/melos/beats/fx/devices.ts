@@ -14,8 +14,10 @@
 import { AMP_MODELS, CAB_MODELS, MIC_MODELS, PEDAL_MODELS, ampModelAt, cabModelAt, micModelAt, pedalModelAt } from './ampModels';
 import { designHilbertFir } from './firEq';
 import { IR_LIBRARY, irByIndex, getCachedIr, loadIr } from './irLibrary';
+import { AIRWINDOWS, AIRWINDOWS_COMPILED, AirwindowsNode, airwindowsType, type AirwindowsGroup } from './airwindows';
+import { AW_RUST_GROUPS } from './airwindowsCatalog.generated';
 
-export type FxCategory = 'eq' | 'dynamics' | 'saturation' | 'stereo' | 'space' | 'mod' | 'dj' | 'repair' | 'utility' | 'amp';
+export type FxCategory = 'eq' | 'dynamics' | 'saturation' | 'stereo' | 'space' | 'mod' | 'dj' | 'repair' | 'utility' | 'amp' | 'airwindows';
 
 export interface FxParamSpec {
   key: string;
@@ -35,6 +37,8 @@ export interface FxDescriptor {
   label: string;
   category: FxCategory;
   blurb: string;               // one line the UI shows under the name
+  subgroup?: string;           // Airwindows' own category, a fold inside the Add FX list
+  recommended?: boolean;       // on Airwindows' own recommended list
   color: string;               // accent for the device header
   params: FxParamSpec[];
   create(ctx: BaseAudioContext): FxNode;
@@ -53,6 +57,9 @@ export interface FxNode {
   gr?(): number;
   /** Tempo-synced devices (Gater, Beatmasher, synced LFOs) take the transport BPM here. */
   setTempo?(bpm: number): void;
+  /** Devices that come up asynchronously (worklet-hosted, e.g. Airwindows) resolve this once they
+   *  are really in the signal path. An offline render awaits it before startRendering. */
+  ready?(): Promise<void>;
   dispose(): void;
 }
 
@@ -2631,7 +2638,10 @@ class BoostDevice extends FxBase {
 }
 
 // ── the registry ─────────────────────────────────────────────────────────────
-const C = { eq: '#00DAF3', dynamics: '#FF8C00', saturation: '#D40055', stereo: '#D0BCFF', space: '#06D6A0', mod: '#B84DFF', dj: '#FF4B1C', repair: '#F59E0B', utility: '#8899aa', amp: '#E8A33D' };
+const AW_GROUP_LABEL: Record<AirwindowsGroup, string> = {
+  saturation: 'Saturation', tape: 'Tape', console: 'Console', dynamics: 'Dynamics', eq: 'Tone', space: 'Space', lofi: 'Lo-Fi',
+};
+const C = { eq: '#00DAF3', dynamics: '#FF8C00', saturation: '#D40055', stereo: '#D0BCFF', space: '#06D6A0', mod: '#B84DFF', dj: '#FF4B1C', repair: '#F59E0B', utility: '#8899aa', amp: '#E8A33D', airwindows: '#7FD1AE' };
 
 export const DEVICES: FxDescriptor[] = [
   {
@@ -3191,6 +3201,22 @@ export const DEVICES: FxDescriptor[] = [
     ],
     create: (ctx) => new BoostDevice(ctx),
   },
+  // Airwindows (Chris Johnson, MIT) — in their own worklet; see fx/airwindows.ts.
+  ...AIRWINDOWS.map((e): FxDescriptor => ({
+    type: airwindowsType(e), label: e.name, category: 'airwindows', color: C.airwindows,
+    blurb: `${AW_GROUP_LABEL[e.group]} · ${e.blurb}`,
+    subgroup: AW_RUST_GROUPS[e.name],
+    params: e.params,
+    create: (ctx) => new AirwindowsNode(ctx, e),
+  })),
+  ...AIRWINDOWS_COMPILED.map((e): FxDescriptor => ({
+    type: airwindowsType(e), label: e.name, category: 'airwindows', color: C.airwindows,
+    blurb: e.cpu >= 100 ? `${e.blurb} (over one CPU core, will drop out live)` : e.cpu >= 25 ? `${e.blurb} (heavy: about ${e.cpu}% of a core)` : e.blurb,
+    subgroup: e.group,
+    recommended: e.recommended,
+    params: e.params,
+    create: (ctx) => new AirwindowsNode(ctx, e),
+  })),
 ];
 
 export const deviceByType = (type: string): FxDescriptor | undefined => DEVICES.find((d) => d.type === type);
@@ -3259,9 +3285,13 @@ export class FxChainHost {
   readonly input: GainNode;
   readonly output: GainNode;
   private ctx: BaseAudioContext;
-  private live = new Map<string, { node: FxNode; type: string }>();
+  // `params` = the last params pushed (serialized), so an unchanged device isn't re-set.
+  private live = new Map<string, { node: FxNode; type: string; params?: string }>();
   private bypass: GainNode;
   private bpm = 120;
+  /** The wired order of active devices — a rewire only happens when THIS changes. */
+  private wiring = '';
+  private lastInstances: FxInstance[] = [];
 
   constructor(ctx: BaseAudioContext) {
     this.ctx = ctx;
@@ -3279,11 +3309,12 @@ export class FxChainHost {
   }
 
   setChain(instances: FxInstance[]): void {
+    this.lastInstances = instances.map((i) => ({ ...i, params: { ...i.params } }));
     // Drop devices no longer present (or whose type changed at the same id).
     const wanted = new Set(instances.filter((i) => i.on).map((i) => i.id));
     for (const [id, entry] of [...this.live]) {
       const inst = instances.find((i) => i.id === id);
-      if (!inst || !inst.on || inst.type !== entry.type) { entry.node.dispose(); this.live.delete(id); }
+      if (!inst || !inst.on || inst.type !== entry.type) { entry.node.dispose(); this.live.delete(id); this.wiring = '#rewire'; }
     }
     // Ensure a live node per active instance and push its params.
     for (const inst of instances) {
@@ -3293,11 +3324,21 @@ export class FxChainHost {
         const d = deviceByType(inst.type);
         if (!d) continue;
         entry = { node: d.create(this.ctx), type: inst.type };
+        this.wiring = '#rewire'; // a new node must be wired in, even at the same slot
         entry.node.setTempo?.(this.bpm);
         this.live.set(inst.id, entry);
       }
-      entry.node.setParams(inst.params);
+      // Every doc edit (a fader move anywhere) reaches here: push params only to the device that
+      // actually changed — re-setting all of them made heavy devices (reverb IRs, convolvers)
+      // rebuild on every knob tick, so edits lagged and stuttered instead of following live.
+      const sig = JSON.stringify(inst.params);
+      if (entry.params !== sig) { entry.node.setParams(inst.params); entry.params = sig; }
     }
+    // Rewire only when the active devices or their order changed. Rewiring on every edit
+    // disconnected the live chain mid-playback (clicks, and the scopes blinking out).
+    const wiring = instances.filter((i) => i.on && this.live.has(i.id)).map((i) => i.id).join('|');
+    if (wiring === this.wiring) return;
+    this.wiring = wiring;
     // Rewire input → active devices in order → output.
     try { this.input.disconnect(); this.bypass.disconnect(); } catch { /* */ }
     for (const { node } of this.live.values()) { try { node.output.disconnect(); } catch { /* */ } }
@@ -3322,6 +3363,11 @@ export class FxChainHost {
     }
   }
 
+  /** Resolves once every async device in the chain (Airwindows worklets) is in the path. */
+  ready(): Promise<void> {
+    return Promise.all([...this.live.values()].map(({ node }) => node.ready?.())).then(() => undefined);
+  }
+
   /** The live device node for an instance id — the rack reads pre/post analysers off it. */
   nodeOf(id: string): FxNode | undefined { return this.live.get(id)?.node; }
 
@@ -3331,9 +3377,23 @@ export class FxChainHost {
     return node?.gr ? node.gr() : 0;
   }
 
+  /** Clear all live delay/feedback/freeze states immediately (used by Panic / Kill Audio). */
+  flush(): void {
+    for (const { node } of this.live.values()) node.dispose();
+    this.live.clear();
+    this.wiring = '#rewire';
+    if (this.lastInstances.length > 0) this.setChain(this.lastInstances);
+    else {
+      try { this.input.disconnect(); this.bypass.disconnect(); } catch { /* */ }
+      this.input.connect(this.bypass);
+      this.bypass.connect(this.output);
+    }
+  }
+
   dispose(): void {
     for (const { node } of this.live.values()) node.dispose();
     this.live.clear();
+    this.wiring = '';
     try { this.input.disconnect(); this.bypass.disconnect(); this.output.disconnect(); } catch { /* */ }
   }
 }

@@ -42,6 +42,14 @@ interface RenderFabulaOpts {
   signal?: AbortSignal;
   cubeLut?: CubeLutData | null;
   stereoMode?: 'mono' | 'sbs-full' | 'sbs-half';
+  /** Disc/mastering: stream the MP4 to `sink` (no in-memory file), at this bitrate, in quality mode. */
+  sink?: (bytes: Uint8Array) => void | Promise<void>;
+  bitrate?: number;
+  quality?: boolean;
+  /** Receives the mixed timeline audio before video rendering (for a lossless WAV master). */
+  onAudio?: (mix: AudioBuffer | null) => void | Promise<void>;
+  /** Deliveries: the file runs at exactly format.fps (no source-cadence upgrade). */
+  exactFps?: boolean;
 }
 
 function itemToSnapshot(item: any, label: string): SceneSnapshot {
@@ -65,6 +73,10 @@ function itemToSnapshot(item: any, label: string): SceneSnapshot {
   }
   // A Flux real-3D audio-reactive generator (Trapcode Form / Mir). No url: the source is a scene id +
   // spec. The per-clip spec is merged onto this clip in emitClip, like model3d.
+  // A Themed Show (Photos): the source is the show spec; srcIn maps the clip to show time.
+  if (item?.type === 'show' && item.show) {
+    return { name: item.name || label, layers: [{ id: 'v1', blendMode: 'normal', opacity: 1, clip: { type: 'show', show: item.show, opacity: 1 } as any }] };
+  }
   if (item?.type === 'flux' && (item.fluxScene || item.flux?.scene)) {
     return { name: item.name || label, layers: [{ id: 'v1', blendMode: 'normal', opacity: 1, clip: { type: 'flux', fluxScene: item.fluxScene || item.flux?.scene, flux: item.flux || {}, opacity: 1 } }] };
   }
@@ -268,7 +280,7 @@ async function mixAudio(clips: any[], mediaPool: any[], durationSec: number, tra
  *  ALL video tracks (v1, v2, … unlimited; bottom→top) per frame, captions included. */
 export async function renderFabulaToBlob(opts: RenderFabulaOpts): Promise<Blob | null> {
   const { clips, mediaPool, format, palette, trackSettings, onProgress, signal, cubeLut } = opts;
-  const videoClips = clips.filter(c => /^v\d+$/.test(c.trackId) && !c.disabled);
+  const videoClips = clips.filter(c => /^v\d+$/.test(c.trackId) && !c.disabled && c.kind !== 'title' && c.kind !== 'subtitle'); // titles may sit on video tracks; they burn in below
   const subtitleClips = clips.filter(c => c.kind === 'subtitle' && c.text);
   const titleClips = clips.filter(c => c.kind === 'title' && c.text);
   if (!videoClips.length && !subtitleClips.length && !titleClips.length) { console.warn('[Fabula render] nothing visual to render'); return null; }
@@ -447,7 +459,7 @@ export async function renderFabulaToBlob(opts: RenderFabulaOpts): Promise<Blob |
     for (const c of titleClips) {
       if (!(t >= c.start && t < c.start + c.duration)) continue;
       // titler overrides (font/color/size/position) ride along so the export matches the monitor
-      out.push({ id: `title:${c.id}`, clip: { type: 'title', text: dynamicText(c.text, t - c.start, c.tDynamic, c.duration), subtitle: c.subtitle, titleStyle: c.titleStyle, tFont: c.tFont, tColor: c.tColor, tSubColor: c.tSubColor, tSize: c.tSize, tx: c.tx, ty: c.ty, tAnim: c.tAnim, tDur: c.duration, tGraphic: c.tGraphic, bGraphic: c.bGraphic, mGraphic: (c as any).mGraphic, tag: c.tag, rawText: c.text } as any, blendMode: (c.tGraphic || c.bGraphic || (c as any).mGraphic) ? 'normal' : 'screen', opacity: 1, time: t - c.start });
+      out.push({ id: `title:${c.id}`, clip: { type: 'title', text: dynamicText(c.text, t - c.start, c.tDynamic, c.duration), subtitle: c.subtitle, titleStyle: c.titleStyle, tFont: c.tFont, tColor: c.tColor, tSubColor: c.tSubColor, tSize: c.tSize, tx: c.tx, ty: c.ty, tAnim: c.tAnim, tDur: c.duration, tGraphic: c.tGraphic, bGraphic: c.bGraphic, mGraphic: (c as any).mGraphic, cGraphic: (c as any).cGraphic, tag: c.tag, rawText: c.text } as any, blendMode: (c.tGraphic || c.bGraphic || (c as any).mGraphic || (c as any).cGraphic) ? 'normal' : 'screen', opacity: 1, time: t - c.start });
     }
     return out;
   };
@@ -456,6 +468,7 @@ export async function renderFabulaToBlob(opts: RenderFabulaOpts): Promise<Blob |
   onProgress?.(0, 'Mixing audio'); // visible stage — this step used to sit silently on "Preparing"
   const audioBuffer = await mixAudio(clips, mediaPool, duration, trackSettings);
   if (signal?.aborted) return null;
+  await opts.onAudio?.(audioBuffer);
   // A grade can make an offline render slower, but it must never make the FILE
   // lower-FPS. Preserve the fastest active source cadence (up to 60fps). Imported
   // assets cache this value; older projects are measured once here at delivery.
@@ -474,7 +487,7 @@ export async function renderFabulaToBlob(opts: RenderFabulaOpts): Promise<Blob |
   // Cadence probe is a NICETY, never a blocker: only probe sources without a cached fps, and
   // cap the whole phase — if probing is slow/unresponsive we fall back to the requested fps
   // rather than stalling the export.
-  const toProbe = [...sources].filter(([url, item]) => !(item.url === url && item.fps));
+  const toProbe = opts.exactFps ? [] : [...sources].filter(([url, item]) => !(item.url === url && item.fps));
   let sourceRates: number[] = [...sources].map(([url, item]) => (item.url === url && item.fps) ? (item.fps as number) : 0);
   if (toProbe.length) {
     onProgress?.(0, 'Checking source frame rates');
@@ -489,7 +502,7 @@ export async function renderFabulaToBlob(opts: RenderFabulaOpts): Promise<Blob |
     if (Array.isArray(probed) && probed.length) sourceRates = sourceRates.concat(probed);
   }
   if (signal?.aborted) return null;
-  const renderFps = sourceSafeRenderFrameRate(requestedFps, sourceRates);
+  const renderFps = opts.exactFps ? requestedFps : sourceSafeRenderFrameRate(requestedFps, sourceRates);
   if (renderFps > requestedFps + 0.001) onProgress?.(0, `Preserving source cadence at ${renderFps} fps`);
   const config = {
     colorPalette: palette || [],
@@ -508,6 +521,7 @@ export async function renderFabulaToBlob(opts: RenderFabulaOpts): Promise<Blob |
       resolveLayers, duration, audioBuffer, config,
       width: renderW, height: format.h || 1080, fps: renderFps,
       onProgress: wrappedProgress, signal, cubeLut,
+      sink: opts.sink, bitrate: opts.bitrate, quality: opts.quality,
     });
 
     if (blob) {

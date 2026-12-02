@@ -47,6 +47,7 @@ import { isWindowsApp, setNativeFullscreen } from '../services/windowsBridgeServ
 import { useContextMenu } from './ui';
 import { subKeyFor, favoriteKey, resolveChannelLogo, type OwnerBranding } from '../services/fast/channelBranding';
 import { getFavoriteChannels, subscribeFavoriteChannels, toggleFavoriteChannel, syncFavoriteChannelsFromProfile } from '../services/favoriteChannelsService';
+import { getLocalLastChannel, fetchRemoteLastChannel, saveLastChannel } from '../services/lastChannelService';
 import type { FavoriteChannel } from '../types';
 import type { GuideChannel } from './tv/PlajahEpgGuide';
 
@@ -634,8 +635,39 @@ const LiveTvPlus: React.FC<{
   }, [preemptUntil]);
 
   // Active channel identifier ref — pins user selection to the exact station across background lineup refreshes
+  // First visit → channel 1 (index 0). Every later visit → the last channel this viewer watched:
+  // seed the pin from this device at once, then from the account (it follows the user to any device
+  // they sign in on), and the re-pin effect below tunes to it once it's in the lineup.
+  // A shared/guide focus — or the viewer already changing channel — wins over the remembered one.
+  const uid = currentUser?.uid || null;
+  const hasFocus = !!(focusOwnerId || focusPlajahId || focusNumber || focusSourceId);
   const activeChannelRef = useRef<{ id?: string; number?: string } | null>(null);
+  const restoredLastRef = useRef(false);
+  const localLastAtRef = useRef(0);
+  if (!restoredLastRef.current) {
+    restoredLastRef.current = true;
+    const saved = hasFocus ? null : getLocalLastChannel(uid);
+    if (saved) { activeChannelRef.current = { id: saved.id, number: saved.number }; localLastAtRef.current = saved.at; }
+  }
   const userChangedChannelRef = useRef(false);
+  const [pinNonce, setPinNonce] = useState(0); // re-runs the re-pin effect when the account copy lands
+  // Until the account copy is read, don't save: the placeholder channel 1 on a new device must not
+  // overwrite the channel the user left on elsewhere.
+  const remoteCheckedRef = useRef(false);
+  useEffect(() => {
+    if (!uid || hasFocus) { remoteCheckedRef.current = true; return; }
+    let alive = true;
+    void fetchRemoteLastChannel(uid).then(remote => {
+      if (!alive) return;
+      remoteCheckedRef.current = true;
+      if (remote && !userChangedChannelRef.current && remote.at > localLastAtRef.current) {
+        activeChannelRef.current = { id: remote.id, number: remote.number };
+        localLastAtRef.current = remote.at;
+      }
+      setPinNonce(n => n + 1);
+    });
+    return () => { alive = false; };
+  }, [uid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setIdx = useCallback((i: number) => {
     userChangedChannelRef.current = true;
@@ -703,7 +735,18 @@ const LiveTvPlus: React.FC<{
         return;
       }
     }
-  }, [channels, index]);
+  }, [channels, index, pinNonce]);
+
+  // Remember the channel actually playing. Only once it IS the pinned channel, so the placeholder
+  // index 0 shown while the lineup loads never overwrites the remembered channel.
+  useEffect(() => {
+    const ch = channels[loadedIndex];
+    const pin = activeChannelRef.current;
+    if (!ch || !pin) return;
+    if (!remoteCheckedRef.current && !userChangedChannelRef.current) return;
+    if (pin.id ? pin.id !== ch.id : String(pin.number) !== String(ch.number)) return;
+    saveLastChannel(uid, { id: ch.id, number: ch.number });
+  }, [loadedIndex, channels, uid, pinNonce]);
 
   // Keyboard / D-pad (works on the TV app too).
   //
@@ -1106,6 +1149,17 @@ const LiveTvPlus: React.FC<{
   const [lensStatus, setLensStatus] = useState('');
   const [lutId, setLutId] = useState('');
   const [lookPanel, setLookPanel] = useState<'lens' | 'lut' | null>(null);
+  // Channel identity card (logo / name / account, top-left): shows for 5 seconds on every tune,
+  // then gets out of the picture. The close button hides it early.
+  const IDENT_MS = 5000;
+  const [identVisible, setIdentVisible] = useState(true);
+  const identKey = selected ? (selected.id || selected.number) : '';
+  useEffect(() => {
+    if (!identKey) return;
+    setIdentVisible(true);
+    const t = setTimeout(() => setIdentVisible(false), IDENT_MS);
+    return () => clearTimeout(t);
+  }, [identKey]);
   const channelVideoRef = useRef<HTMLVideoElement | null>(null);
   const fastSlotsRef = useRef<FastChannelSlot[]>([]);
   const fastSchedRef = useRef<FastChannelSchedule | null>(null);
@@ -1476,9 +1530,15 @@ const LiveTvPlus: React.FC<{
           </div>
         )}
 
-        {/* Now-playing overlay (top-left) */}
+        {/* Now-playing overlay (top-left) — fades out after 5s, or on its close button */}
         {selected && (!compact || immersive) && (
-          <div className="absolute top-4 left-4 z-20 max-w-[60%]">
+          <div className={`absolute top-4 left-4 z-20 max-w-[60%] transition-all duration-700 ${identVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-2 pointer-events-none'}`}
+            aria-hidden={!identVisible}>
+            <button type="button" aria-label="Hide channel info" title="Hide"
+              onClick={(e) => { e.stopPropagation(); setIdentVisible(false); }}
+              className="absolute -top-2 -right-7 w-6 h-6 min-h-0 p-0 rounded-full grid place-items-center bg-black/70 border border-white/20 text-white/80 hover:text-white">
+              <X size={12} strokeWidth={3} />
+            </button>
             <ChannelLogo src={selected.logo} name={selected.name} size={44} className="mb-2 shadow-lg" />
             <div className="inline-flex items-center gap-2 mb-2">
               <span className="text-[10px] font-black px-2 py-0.5 rounded-md" style={{ background: selected.badge === 'LIVE' ? '#e11' : selected.badge === 'FAST' ? '#36c5f0' : selected.accent, color: '#000' }}>

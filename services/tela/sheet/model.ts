@@ -11,9 +11,10 @@
 // indexes from this on load.
 
 import { MAX_COLS, MAX_ROWS, parseA1, toA1 } from './address';
-import type { StoredScalar } from './values';
+import type { StoredRich, StoredScalar } from './values';
 
-export type CellInput = number | string | boolean;
+/** A typed literal. StoredRich is money, a quantity with units, or a value ± uncertainty (rich.ts). */
+export type CellInput = number | string | boolean | StoredRich;
 
 export interface Cell {
   /** Typed literal input. Strings are never formulas (those live in `f`). */
@@ -143,6 +144,29 @@ export interface Sheet {
   tabColor?: string;
   hidden?: boolean;
   showGridLines?: boolean;
+  /**
+   * Stable row / column identities for co-editing (services/tela/sheet/identity.ts). Index i has
+   * id `rowIds[i]` when i < rowIds.length, otherwise the implicit `t${rowIdBase + i - rowIds.length}`.
+   * Absent on sheets that never had a row/col inserted or deleted (everything implicit).
+   */
+  rowIds?: string[];
+  colIds?: string[];
+  rowIdBase?: number;
+  colIdBase?: number;
+  /** Present = protected: edits are refused outside `allow` until an owner unprotects. */
+  protection?: SheetProtection;
+}
+
+/**
+ * Sheet protection, as in Excel and Sheets: it prevents accidental edits, it is not access
+ * control (document roles are). Only a document owner can turn it off.
+ */
+export interface SheetProtection {
+  /** Space-separated A1 ranges that stay editable ("B2:B20 D5"). */
+  allow?: string;
+  /** Who protected it (uid or display name) and when. */
+  by?: string;
+  at?: number;
 }
 
 export interface DefinedName {
@@ -165,6 +189,10 @@ export interface Workbook {
   activeSheet: string;
   calc?: CalcSettings;
   date1904?: boolean;
+  /** Accounting ledger attached to this workbook (Books, services/books). Statements read it. */
+  books?: import('../../books/model').Books;
+  /** Link to an organization's Elevate Books: statements read them live with the viewer's own access. */
+  booksLink?: import('../../books/model').BooksLink;
 }
 
 export const DEFAULT_COL_WIDTH = 88;

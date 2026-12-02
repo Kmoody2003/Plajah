@@ -17,8 +17,9 @@ import {
   Eye, Play, Layers, Ban, Power, VolumeX, EyeOff, Wand2, ChevronDown, Upload,
   Grid, RotateCcw, Repeat, Shuffle, FolderOpen, SkipForward, Film, X,
   Save, FileText, FilePlus, Download, FolderPlus, ExternalLink, Sparkles,
-  Zap, Music, Smartphone, Monitor, LayoutTemplate
+  Zap, Music, Smartphone, Monitor, LayoutTemplate, Info, HardDrive, Palette, Type as TypeIcon
 } from 'lucide-react';
+import { AmboSlideDetails, SLIDE_COLORS, slideSourceFile, openInPlajahFiles, revealSlideFile } from './AmboSlideDetails';
 import {
   applySlide, clearLayer, newId, LAYER_ORDER, LAYER_LABEL, type LiveStack, type Show, type Slide,
   type SlideLayer, type LayerContent, type PlaylistItem,
@@ -59,7 +60,9 @@ import {
   saveProjectAs,
   getActiveProjectId,
   setActiveProjectId,
+  listLocalProjects,
 } from '../../services/ambo/amboStorageService';
+import { whenAuthKnown } from '../../services/userScope';
 import { exportProjectJson, exportProjectBundle, downloadFile } from '../../services/ambo/amboBundleService';
 import AmboStageDisplay from './AmboStageDisplay';
 import AmboSlideEditor from './AmboSlideEditor';
@@ -81,7 +84,8 @@ import { setLyricsProgram } from '../../services/ambo/lyricsProgram';
 import { lyricsFor } from '../../services/ambo/lyricFeed';
 import { startTypoTextDriver, publishScriptureToTypo, setTypoTextDemand } from '../../services/ambo/typoTextDriver';
 import { getVizParams, getVizApplyTarget, lastChangedVizMode, subscribeVizParams, numericVizParams } from '../../services/ambo/visualizerParams';
-import { TYPO_PREFIX, scaleVisualizerSize } from '../../services/ambo/layerSources';
+import { TYPO_PREFIX } from '../../services/ambo/layerSources';
+import { ASPECT_PRESETS, aspectLabel, busAspect, busRenderSize, monitorSize, normalizeBus, setBusAspect } from '../../services/ambo/busFormat';
 import {
   registerProgramBusCanvas, notifyProgramBusFrame, subscribeProgramBusFollower,
   getProgramBusCanvas, getProgramBusStream, installProgramBusRtcHost,
@@ -108,7 +112,7 @@ import {
   setMasterSync, assignDeviceDuty, setDeviceSlaved, setDeviceAudioMute,
   pingDevice, applyPlaylistItemDuties, registerEventDevice,
 } from '../../services/ambo/amboPartyEventService';
-import { useContextMenu } from '../ui/ContextMenu';
+import { useContextMenu, type MenuNode } from '../ui/ContextMenu';
 import { setLastFolderId, lastFolder, openSavedHandle } from '../ui/SavedFolders';
 import { auth } from '../../services/backendService';
 import { templateById, defaultFields } from '../../services/ambo/slideTemplates/registry';
@@ -125,6 +129,7 @@ import { applySavedLook } from '../../services/ambo/scriptureLook';
 import { noteTemplateUse, slideFieldsFor, type SavedTemplate } from '../../services/ambo/templateLibrary';
 import { importFilesIntoTarget, filesFromDataTransfer, moveBefore, insertionIndexFor, dirOf, dropRelPath } from '../../services/ambo/mediaFolders';
 import type { ProgramTake } from '../../services/ambo/outputRouter';
+import { readCgDragData } from '../../services/fabula/cg/cgLibrary';
 import { applyMediaToSlide, slideFromMedia, sourceToDropMedia, playlistItemFromMedia, nativeDropDir, type DropMedia } from '../../services/ambo/mediaDrop';
 
 /** Stamp the operator's scripture look onto the verse as it goes to the outputs (mesh devices have no shared storage). */
@@ -150,19 +155,19 @@ interface AmboProPresenterProps {
 }
 
 // ── Plajah design language ──
-const GROUND = '#0A0711';
-const HEADER = 'rgba(10,7,17,0.72)';
+const GROUND = 'var(--st-ground, #0A0711)';
+const HEADER = 'var(--st-header, rgba(10,7,17,0.72))';
 const BRAND = 'linear-gradient(135deg,#6B0099,#D40055)';
 const ORANGE = '#FF8C00';   // the live wire
 const CYAN = '#00DAF3';     // preview / realtime
 const GOLD = '#E3C57E';     // scripture
 const LILAC = '#D0BCFF';
-const glass = 'rgba(255,255,255,0.035)';
-const line = 'rgba(255,255,255,0.09)';
+const glass = 'var(--st-glass, rgba(255,255,255,0.035))';
+const line = 'var(--st-line, rgba(255,255,255,0.09))';
 const line2 = 'rgba(255,255,255,0.15)';
 
 /** A live canvas driven by the shared renderer — Program monitors mirror the single Master Program Bus. */
-const OutputMonitor = React.memo<{ stack: LiveStack; audio?: boolean; isProgram?: boolean; className?: string; fit?: Partial<FitSpec>; transform?: TransformSpec; take?: ProgramTake }>(({ stack, audio, isProgram, className, fit, transform, take }) => {
+const OutputMonitor = React.memo<{ stack: LiveStack; audio?: boolean; isProgram?: boolean; className?: string; fit?: Partial<FitSpec>; transform?: TransformSpec; take?: ProgramTake; aspect?: number }>(({ stack, audio, isProgram, className, fit, transform, take, aspect }) => {
   const ref = useRef<HTMLCanvasElement>(null);
   const shownTakeRef = useRef<number | null>(take?.seq ?? null);
   const rendererRef = useRef<LayerRenderer | null>(null);
@@ -173,25 +178,70 @@ const OutputMonitor = React.memo<{ stack: LiveStack; audio?: boolean; isProgram?
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
+    const size = monitorSize(aspect ?? 16 / 9);
     if (followProgramBus && getProgramBusCanvas()) {
-      c.width = 960;
-      c.height = 540;
+      c.width = size.w;
+      c.height = size.h;
       return subscribeProgramBusFollower(c);
     }
-    const r = new LayerRenderer(c, { w: 960, h: 540 });
-    r.setOptions({ audioEnabled: !!audio, fit: fitRef.current, outputTransform: transformRef.current });
+    const r = new LayerRenderer(c, size);
+    // Preview monitors are the operator's: their heavy looks run slower so Program keeps the GPU.
+    r.setOptions({ audioEnabled: !!audio, fit: fitRef.current, outputTransform: transformRef.current, role: followProgramBus ? 'program' : 'monitor' });
     r.start();
     rendererRef.current = r;
     return () => { r.dispose(); rendererRef.current = null; };
   }, [audio, followProgramBus]);
   useEffect(() => { rendererRef.current?.setOptions({ fit, outputTransform: transform }); }, [fit, transform]);
+  // Preview takes the shape of the bus it previews, re-flowing in place.
+  useEffect(() => {
+    if (!rendererRef.current || !aspect) return;
+    const s = monitorSize(aspect);
+    rendererRef.current.resize(s.w, s.h);
+  }, [aspect]);
   useEffect(() => {
     const r = rendererRef.current;
     if (!r) return;
     if (take && shownTakeRef.current !== take.seq) { r.beginTransition(take); shownTakeRef.current = take.seq; }
     r.setStack(stack);
   }, [stack, take]);
-  return <canvas ref={ref} className={`w-full block bg-black ${className ?? ''}`} />;
+  // A tall or narrow bus keeps its shape inside the panel rather than pushing the panel over.
+  return <canvas ref={ref} className={`w-full max-h-[46vh] object-contain block bg-black ${className ?? ''}`} />;
+});
+
+/** Full-size look at a deck slide, floating beside the mouse while a card is hovered. It renders the
+ *  slide through the real layer renderer (what Program would show), and follows the pointer by moving
+ *  its own element, so the presenter never re-renders on mouse move. */
+const SlideHoverPeek = React.memo<{ slide: Slide; index: number; aspect: number; at: { x: number; y: number } }>(({ slide, index, aspect, at }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const stack = useMemo(() => applySlide({}, slide, Date.now()), [slide]);
+  const width = Math.min(460, Math.round(window.innerWidth * 0.4));
+  const height = Math.round(width / (aspect || 16 / 9)) + 26;
+  const place = useCallback((x: number, y: number) => {
+    const el = ref.current;
+    if (!el) return;
+    const gap = 20;
+    let left = x + gap;
+    let top = y + gap;
+    if (left + width > window.innerWidth - 8) left = x - gap - width;
+    if (top + height > window.innerHeight - 8) top = y - gap - height;
+    el.style.transform = `translate(${Math.max(8, left)}px, ${Math.max(8, top)}px)`;
+  }, [width, height]);
+  useEffect(() => {
+    place(at.x, at.y);
+    const mv = (e: MouseEvent) => place(e.clientX, e.clientY);
+    window.addEventListener('mousemove', mv);
+    return () => window.removeEventListener('mousemove', mv);
+  }, [at.x, at.y, place]);
+  return (
+    <div ref={ref} className="fixed left-0 top-0 z-[140] pointer-events-none rounded-xl overflow-hidden border border-white/20 bg-black shadow-[0_18px_50px_rgba(0,0,0,0.7)]" style={{ width }}>
+      <OutputMonitor stack={stack} aspect={aspect} />
+      <div className="flex items-center gap-1.5 px-2 h-[26px] text-[10.5px] text-white/80 bg-black/85 border-t border-white/10">
+        {slide.color && <span className="w-2 h-2 rounded-full flex-none" style={{ background: slide.color }} />}
+        <span className="font-mono text-white/45">{index + 1}</span>
+        <span className="truncate font-semibold">{slide.label || `Slide ${index + 1}`}</span>
+      </div>
+    </div>
+  );
 });
 
 /** The clip a stack plays, as VIDEO content: a VIDEO layer in any slot, or a video slide template's clip. */
@@ -335,6 +385,11 @@ const AmboProPresenter: React.FC<AmboProPresenterProps> = ({ onBack }) => {
   const [cleanFeedOpen, setCleanFeedOpen] = useState(false);
   const [deckGroupingMode, setDeckGroupingMode] = useState<'sequential' | 'grouped'>('sequential');
   const [deckTypeFilter, setDeckTypeFilter] = useState<'all' | 'lyrics' | 'scripture' | 'media' | 'audio'>('all');
+  // Slide name / file name caption under every card, and the slideshow timeline strip (both remembered).
+  const [showSlideNames, setShowSlideNames] = useState<boolean>(() => { try { return localStorage.getItem('ambo.deck.names') !== '0'; } catch { return true; } });
+  const [showTimeline, setShowTimeline] = useState<boolean>(() => { try { return localStorage.getItem('ambo.deck.timeline') !== '0'; } catch { return true; } });
+  useEffect(() => { try { localStorage.setItem('ambo.deck.names', showSlideNames ? '1' : '0'); } catch { /* */ } }, [showSlideNames]);
+  useEffect(() => { try { localStorage.setItem('ambo.deck.timeline', showTimeline ? '1' : '0'); } catch { /* */ } }, [showTimeline]);
 
   // Physical Display & Resolution Auto-Detection
   const [screens, setScreens] = useState<DetectedScreenInfo[]>([]);
@@ -383,7 +438,15 @@ useEffect(() => {
           if (!hasStage) defaults.push(makeOutput('STAGE', 'Stage Display'));
           if (!hasStream) defaults.push(makeOutput('STREAM', 'Stream Bus'));
           
-          return [...defaults, ...built, ...manualOutputs];
+          // Every device heartbeat lands here: what the operator set and what the output windows
+          // reported must survive it. Rebuilding from scratch snapped Program back to 1920×1080.
+          const merged = [...defaults, ...built].map(o => {
+            const was = prev.find(p => p.id === o.id);
+            if (!was) return o;
+            const size = o.deviceTag === 'MESH_DEVICE' && was.autoDetectDisplay !== false ? { width: o.width, height: o.height, aspectRatio: o.aspectRatio } : {};
+            return { ...o, ...was, name: o.name, isOnline: o.isOnline, ...size };
+          });
+          return [...merged, ...manualOutputs];
         });
       });
       cleanup.push(unsubDevices);
@@ -444,12 +507,10 @@ useEffect(() => {
     });
   };
 
+  /** 'auto' = match the display. Anything else fixes the Program buses to that ratio. */
   const handleSetAspectRatio = (ratio: string) => {
-    let width = 1920;
-    let height = 1080;
-    if (ratio === '16:10') { width = 1920; height = 1200; }
-    else if (ratio === '4:3') { width = 1440; height = 1080; }
-    else if (ratio === '21:9') { width = 2560; height = 1080; }
+    const patch = ratio === 'auto' ? { autoDetectDisplay: true } : setBusAspect(ratio);
+    if (!patch) return;
 
     setCurrentProject(prev => ({
       ...prev,
@@ -461,7 +522,7 @@ useEffect(() => {
 
     setOutputs(prev => prev.map(o => {
       if (o.kind === 'PROGRAM') {
-        return { ...o, width, height, aspectRatio: ratio };
+        return { ...o, ...patch };
       }
       return o;
     }));
@@ -478,9 +539,9 @@ useEffect(() => {
       setActiveShowId(prj.shows[0].id);
     }
     if (prj.outputs && prj.outputs.length > 0) {
-      setOutputs(prj.outputs);
+      setOutputs(prj.outputs.map(normalizeBus));
     } else if (prj.settings?.outputs && prj.settings.outputs.length > 0) {
-      setOutputs(prj.settings.outputs);
+      setOutputs(prj.settings.outputs.map(normalizeBus));
     }
     if (typeof prj.targetDisplayIndex === 'number') {
       setTargetDisplayIndex(prj.targetDisplayIndex);
@@ -500,26 +561,70 @@ useEffect(() => {
   };
 
   // Load active project on mount
+  // Presentations must survive app updates and reloads. Wait for the signed-in account to be known first
+  // (the saved project is stored under that account's key), fall back to the most recently saved project when
+  // the "active" pointer is missing, and don't let auto-save run until the restore attempt is over (it would
+  // overwrite the saved shows with the demo ones).
+  const restoredRef = useRef(false);
   useEffect(() => {
-    const activeId = getActiveProjectId();
-    if (activeId) {
-      loadProject(activeId).then(prj => {
-        if (prj) {
-          handleSelectProject(prj);
-        }
-      });
-    }
+    let dead = false;
+    (async () => {
+      try {
+        await whenAuthKnown();
+        let id = getActiveProjectId();
+        if (!id) id = (await listLocalProjects())[0]?.id ?? null;
+        if (!id) return;
+        const prj = await loadProject(id);
+        if (prj && !dead) handleSelectProject(prj);
+      } catch { /* keep the starter project */ }
+      finally { restoredRef.current = true; }
+    })();
+    return () => { dead = true; };
   }, []);
 
   // Debounced auto-save hook
   const autoSaveTimerRef = useRef<NodeJS.Timeout | null>(null);
   const isInitialMount = useRef(true);
 
+  // Latest project snapshot, so a page close / update restart can write the last edits before the debounce fires.
+  const snapshotRef = useRef<() => AmboProject>(() => currentProject);
+  const dirtyRef = useRef(false);
+  useEffect(() => {
+    const flush = () => {
+      if (!dirtyRef.current || !restoredRef.current) return;
+      dirtyRef.current = false;
+      void saveProject(snapshotRef.current());
+    };
+    const onVis = () => { if (document.visibilityState === 'hidden') flush(); };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      flush();
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
+
   useEffect(() => {
     if (isInitialMount.current) {
       isInitialMount.current = false;
       return;
     }
+    if (!restoredRef.current) return;   // restore still running: its own state change re-triggers this effect
+    dirtyRef.current = true;
+    snapshotRef.current = () => ({
+      ...currentProject,
+      shows: library,
+      playlist,
+      activeShowId,
+      outputs,
+      targetDisplayIndex,
+      savedAssets: currentProject.savedAssets,
+      settings: { ...currentProject.settings, outputs, targetDisplayIndex, outputPlacement: placement, isBlackout, isMasterProgramOn },
+      updatedAt: Date.now(),
+    });
 
     setAutoSaveStatus('saving');
     if (autoSaveTimerRef.current) {
@@ -546,10 +651,12 @@ useEffect(() => {
         updatedAt: Date.now(),
       };
       setCurrentProject(updatedProject);
+      dirtyRef.current = false;
       const res = await saveProject(updatedProject);
       if (res.success) {
         setAutoSaveStatus(res.cloudSynced ? 'saved' : 'offline');
       } else {
+        dirtyRef.current = true;
         setAutoSaveStatus('error');
       }
     }, 800);
@@ -980,13 +1087,14 @@ useEffect(() => {
   const masterBusRendererRef = useRef<LayerRenderer | null>(null);
   const masterBusTakeSeqRef = useRef<number | null>(programTake?.seq ?? null);
   const pgmOutConfig = useMemo(() => outputs.find(o => o.kind === 'PROGRAM') || outputs[0], [outputs]);
-  // Full HD: this canvas IS the projector picture. Capping it at 1280 made
-  // every Output Window upscale soft text. Generators keep their own 1280 cap
-  // inside layerSources, so GPU cost only grows for the composite.
+  // Full HD on its short edge: this canvas IS the projector picture. Capping it at
+  // 1280 made every Output Window upscale soft text. Generators keep their own 1280
+  // cap inside layerSources, so GPU cost only grows for the composite.
   const masterBusSize = useMemo(
-    () => scaleVisualizerSize(pgmOutConfig?.width || 1920, pgmOutConfig?.height || 1080, 1920),
+    () => busRenderSize(pgmOutConfig?.width || 1920, pgmOutConfig?.height || 1080),
     [pgmOutConfig?.width, pgmOutConfig?.height],
   );
+  const programAspect = busAspect(pgmOutConfig);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -1370,6 +1478,7 @@ useEffect(() => {
     const newSlide: Slide = {
       id: newId('sl_media'),
       label: item.name,
+      ...((item.kind === 'VIDEO' || item.kind === 'IMAGE') ? { fileName: item.name, ...(item.filePath ? { filePath: item.filePath } : {}) } : {}),
       group: item.kind === 'VIDEO' ? 'Video Media' : item.kind === 'IMAGE' ? 'Photos' : 'Visualizers',
       groupColor: item.kind === 'VIDEO' ? '#00DAF3' : item.kind === 'IMAGE' ? '#10B981' : '#FF8C00',
       layers: bgContent ? [
@@ -1456,6 +1565,146 @@ useEffect(() => {
     if (at >= 0) setSelected(at);
   };
 
+  // ── Slide-card mouse drag (the browser's own drag is unreliable inside the Windows app's web view) ──
+  // Press anywhere on a card and move a few pixels to pick it up; the grip starts it at once.
+  const suppressCardClickRef = useRef(false);
+  const dragGhostRef = useRef<HTMLDivElement>(null);
+  const [dragGhostIdx, setDragGhostIdx] = useState<number | null>(null);
+  const beginSlideDrag = (e: React.MouseEvent, from: number, threshold = 0) => {
+    if (e.button !== 0) return;
+    const t = e.target as HTMLElement;
+    if (threshold > 0) {
+      if (t.closest('input,textarea,select,[contenteditable="true"],[data-no-card-drag]')) return;
+      const btn = t.closest('button');
+      if (btn && btn !== e.currentTarget) return; // CUE / TAKE / template buttons on the card
+    } else {
+      e.preventDefault();
+    }
+    e.stopPropagation();
+    const sx = e.clientX, sy = e.clientY;
+    const scroller = (e.currentTarget as HTMLElement).parentElement?.closest('.overflow-y-auto, .overflow-auto, .overflow-x-auto') as HTMLElement | null;
+    let dragging = false;
+    let at: number | null = null;
+    const find = (x: number, y: number): number | null => {
+      const el = document.elementFromPoint(x, y) as HTMLElement | null;
+      const c = el?.closest('[data-ambo-slide],[data-tl-slide]') as HTMLElement | null;
+      if (!c) return null;
+      const idx = +(c.getAttribute('data-ambo-slide') ?? c.getAttribute('data-tl-slide') ?? '-1');
+      if (idx < 0) return null;
+      const r = c.getBoundingClientRect();
+      return insertionIndexFor(idx, x - r.left, r.width);
+    };
+    const moveGhost = (x: number, y: number) => { if (dragGhostRef.current) dragGhostRef.current.style.transform = `translate(${x + 12}px, ${y + 12}px)`; };
+    const start = () => {
+      dragging = true;
+      hideSlidePeek();
+      document.body.style.cursor = 'grabbing';
+      document.body.style.userSelect = 'none';
+      setDragGhostIdx(from);
+      requestAnimationFrame(() => moveGhost(sx, sy));
+    };
+    if (threshold === 0) start();
+    const mv = (ev: MouseEvent) => {
+      if (!dragging) {
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < threshold) return;
+        start();
+      }
+      ev.preventDefault();
+      moveGhost(ev.clientX, ev.clientY);
+      // Drag near the edge of the deck to scroll it.
+      if (scroller) {
+        const r = scroller.getBoundingClientRect();
+        if (ev.clientY < r.top + 40) scroller.scrollBy(0, -14);
+        else if (ev.clientY > r.bottom - 40) scroller.scrollBy(0, 14);
+        if (ev.clientX < r.left + 40) scroller.scrollBy(-14, 0);
+        else if (ev.clientX > r.right - 40) scroller.scrollBy(14, 0);
+      }
+      const v = find(ev.clientX, ev.clientY);
+      if (v !== null) { at = v; setInsertAt(v); }
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up);
+      if (!dragging) return;
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      setDragGhostIdx(null);
+      setInsertAt(null);
+      // The click that follows this mouseup must not also select the card.
+      suppressCardClickRef.current = true;
+      window.setTimeout(() => { suppressCardClickRef.current = false; }, 0);
+      if (at !== null) reorderSlide(from, at);
+    };
+    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+  };
+  const startGripDrag = (e: React.MouseEvent, from: number) => beginSlideDrag(e, from, 0);
+
+  // ── Hover peek: the full slide beside the mouse after a short hover ──
+  const peekTimerRef = useRef<number | null>(null);
+  const peekPosRef = useRef({ x: 0, y: 0 });
+  const [slidePeek, setSlidePeek] = useState<{ idx: number; x: number; y: number } | null>(null);
+  const hideSlidePeek = () => {
+    if (peekTimerRef.current) { window.clearTimeout(peekTimerRef.current); peekTimerRef.current = null; }
+    setSlidePeek(null);
+  };
+  const peekHandlers = (i: number) => ({
+    onMouseEnter: (e: React.MouseEvent) => {
+      peekPosRef.current = { x: e.clientX, y: e.clientY };
+      if (peekTimerRef.current) window.clearTimeout(peekTimerRef.current);
+      peekTimerRef.current = window.setTimeout(() => {
+        peekTimerRef.current = null;
+        if (document.body.style.cursor !== 'grabbing') setSlidePeek({ idx: i, ...peekPosRef.current });
+      }, 450);
+    },
+    onMouseMove: (e: React.MouseEvent) => { peekPosRef.current = { x: e.clientX, y: e.clientY }; },
+    onMouseLeave: hideSlidePeek,
+  });
+
+  // ── Rename + colour label (the original file name stays on the slide; see Details) ──
+  const [renamingIdx, setRenamingIdx] = useState<number | null>(null);
+  const [detailsIdx, setDetailsIdx] = useState<number | null>(null);
+  const patchSlideById = (id: string, patch: Partial<Slide>) =>
+    setLibrary(libs => libs.map(sh => (sh.id !== activeShow.id ? sh : { ...sh, slides: sh.slides.map(sl => (sl.id === id ? { ...sl, ...patch } : sl)) })));
+  const renameSlide = (i: number, label: string) => {
+    const sl = slides[i];
+    if (!sl) return;
+    const v = label.trim();
+    if (v === (sl.label || '')) return;
+    // Pin the file the slide came from before its label changes.
+    const src = slideSourceFile(sl);
+    patchSlideById(sl.id, {
+      label: v || undefined,
+      ...(src.fileName && !sl.fileName ? { fileName: src.fileName } : {}),
+      ...(src.filePath && !sl.filePath ? { filePath: src.filePath } : {}),
+    });
+  };
+  const colorSlide = (i: number, hex: string | undefined) => { const sl = slides[i]; if (sl) patchSlideById(sl.id, { color: hex }); };
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key !== 'F2') return;
+      const tgt = e.target as HTMLElement | null;
+      if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.isContentEditable)) return;
+      if (selected >= 0 && selected < slides.length) { e.preventDefault(); setRenamingIdx(selected); }
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [selected, slides.length]);
+  const nudgeSlide = (i: number, delta: -1 | 1) => { if (delta < 0 ? i > 0 : i < slides.length - 1) reorderSlide(i, delta < 0 ? i - 1 : i + 2); };
+  const gripBar = (i: number, cls: string) => (
+    <span className={`inline-flex items-center rounded bg-black/70 border border-white/25 text-white/85 text-[11px] leading-none select-none ${cls}`} onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
+      <span role="button" title="Move earlier" onMouseDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); nudgeSlide(i, -1); }} className="px-1.5 py-0.5 hover:bg-white/20 cursor-pointer">‹</span>
+      <span role="button" title="Drag to move this slide" onMouseDown={e => startGripDrag(e, i)} className="px-1.5 py-0.5 border-x border-white/20 hover:bg-white/20 cursor-grab">⠿</span>
+      <span role="button" title="Move later" onMouseDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); nudgeSlide(i, 1); }} className="px-1.5 py-0.5 hover:bg-white/20 cursor-pointer">›</span>
+    </span>
+  );
+
+  /** A whole slide dragged out of the library (template, verse): fresh ids so the same one can be dropped twice. */
+  const freshSlide = (raw: Slide): Slide => ({ ...raw, id: newId('slide'), layers: (raw.layers || []).map(l => ({ ...l, id: newId('ly') })) });
+  /** A card-reorder ref left over from a drag that never reported its end must not swallow a library drop. */
+  const dropIsSlideReorder = (e: React.DragEvent) => {
+    if (draggingSlideRef.current !== null && !Array.from(e.dataTransfer.types).includes('application/x-ambo-slide')) draggingSlideRef.current = null;
+    return draggingSlideRef.current !== null;
+  };
+
   const [isDraggingOverDeck, setIsDraggingOverDeck] = useState(false);
   /** When the page itself last received OS files — the Windows shell's copy of the same drop is then ignored. */
   const webFileDropAt = useRef(0);
@@ -1464,11 +1713,32 @@ useEffect(() => {
     e.preventDefault();
     setIsDraggingOverDeck(false);
     setInsertAt(null);
-    if (draggingSlideRef.current !== null) { const from = draggingSlideRef.current; draggingSlideRef.current = null; reorderSlide(from, slides.length); return; } // card dropped past the last one: move to end
+    if (dropIsSlideReorder(e)) { const from = draggingSlideRef.current!; draggingSlideRef.current = null; reorderSlide(from, slides.length); return; } // card dropped past the last one: move to end
+    // Fabula CG graphic → a new slide carrying it (overlay slot for keyed elements, slide slot for full pages).
+    const cg = readCgDragData(e.dataTransfer);
+    if (cg && cg.ref.graphicId === 'cg:live') {
+      // The whole live CG program as a persistent overlay slide (what Fabula / TV Studio take shows on Stage outputs).
+      const slide: Slide = { id: newId('slide'), label: 'Fabula CG · Live program', layers: [{ id: newId('ly_cglive'), slot: 'overlay', content: { kind: 'FABULA_CG_LIVE' } }] };
+      setLibrary(libs => libs.map(sh => (sh.id !== activeShow.id ? sh : { ...sh, slides: [...sh.slides, slide] })));
+      setSelected(slides.length);
+      return;
+    }
+    if (cg) {
+      const slide: Slide = { id: newId('slide'), label: cg.name, layers: [{ id: newId('ly_cg'), slot: cg.category === 'full-page' || cg.category === 'opener' || cg.category === 'end-card' || cg.category === 'countdown' ? 'slide' : 'overlay', content: { kind: 'FABULA_GRAPHIC', ref: cg.ref, label: cg.name } }] };
+      setLibrary(libs => libs.map(sh => (sh.id !== activeShow.id ? sh : { ...sh, slides: [...sh.slides, slide] })));
+      setSelected(slides.length);
+      return;
+    }
     try {
       const dataStr = e.dataTransfer.getData('application/json');
       if (dataStr) {
         const parsed = JSON.parse(dataStr);
+        if (parsed.type === 'ambo-slide' && parsed.slide) {
+          const s = freshSlide(parsed.slide);
+          setLibrary(libs => libs.map(sh => (sh.id !== activeShow.id ? sh : { ...sh, slides: [...sh.slides, s] })));
+          setSelected(slides.length);
+          return;
+        }
         if (parsed.type === 'ambo-audio' && parsed.track) {
           handleCreateAudioSlide(parsed.track);
           return;
@@ -1511,7 +1781,7 @@ useEffect(() => {
     const targetSlide = slides[slideIndex];
     try {
       // Reordering one of our own cards.
-      const from = draggingSlideRef.current;
+      const from = dropIsSlideReorder(e) ? draggingSlideRef.current : null;
       if (from !== null) {
         draggingSlideRef.current = null;
         const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -1520,9 +1790,30 @@ useEffect(() => {
       }
       if (!targetSlide) return;
 
+      // Fabula CG graphic dropped on a slide: it rides in the overlay slot (replacing a previous CG there).
+      const cg = readCgDragData(e.dataTransfer);
+      if (cg) {
+        const layer: SlideLayer = cg.ref.graphicId === 'cg:live'
+          ? { id: newId('ly_cglive'), slot: 'overlay', content: { kind: 'FABULA_CG_LIVE' } }
+          : { id: newId('ly_cg'), slot: 'overlay', content: { kind: 'FABULA_GRAPHIC', ref: cg.ref, label: cg.name } };
+        const nextLayers = [...targetSlide.layers.filter(l => !(l.slot === 'overlay' && (l.content.kind === 'FABULA_GRAPHIC' || l.content.kind === 'FABULA_CG_LIVE'))), layer];
+        setLibrary(libs => libs.map(sh => (sh.id !== activeShow.id ? sh : { ...sh, slides: sh.slides.map((sl, i) => (i === slideIndex ? { ...sl, layers: nextLayers } : sl)) })));
+        return;
+      }
+
       const dataStr = e.dataTransfer.getData('application/json');
       if (dataStr) {
         const parsed = JSON.parse(dataStr);
+        if (parsed.type === 'ambo-slide' && parsed.slide) {
+          insertSlidesAfter(slideIndex, [freshSlide(parsed.slide)]);
+          setSelected(slideIndex + 1);
+          return;
+        }
+        if (parsed.type === 'ambo-folder' && Array.isArray(parsed.items)) {
+          const newSlides = folderPayloadMedia(parsed).map(slideFromMedia).filter((x): x is Slide => !!x);
+          if (newSlides.length) insertSlidesAfter(slideIndex, newSlides);
+          return;
+        }
         if (parsed.type === 'ambo-audio' && parsed.track) {
           const track: AmboDJTrack = parsed.track;
           const audioLayer: SlideLayer = {
@@ -1602,7 +1893,7 @@ useEffect(() => {
   const nativeDropRef = useRef<(files: NativeDroppedFile[]) => void>(() => {});
   nativeDropRef.current = (files: NativeDroppedFile[]) => {
     if (Date.now() - webFileDropAt.current < 3000) return;
-    const media: DropMedia[] = sortByFolder(files.map(f => ({ name: f.name, kind: classifyFile(f.name), url: f.url, dir: nativeDropDir(f) })));
+    const media: DropMedia[] = sortByFolder(files.map(f => ({ name: f.name, kind: classifyFile(f.name), url: f.url, dir: nativeDropDir(f), path: f.fullPath || undefined })));
     const newSlides = media.map(slideFromMedia).filter((x): x is Slide => !!x);
     const skipped = media.filter(m => !m.kind || m.kind === 'DOC').map(m => m.name);
     if (skipped.length) showDropNote(`Skipped unsupported file${skipped.length > 1 ? 's' : ''}: ${skipped.slice(0, 3).join(', ')}${skipped.length > 3 ? '...' : ''}.`);
@@ -2375,6 +2666,8 @@ useEffect(() => {
   // Keep the header on screen. Focus, drag-select and scrollIntoView can scroll an overflow:hidden
   // ancestor (or the document) and strand the top bar above the window; nothing here should ever scroll.
   const amboRootRef = useRef<HTMLDivElement>(null);
+  // Tell the theme engine this is Stage so its --st-* tokens (light / pastel glass) apply.
+  useEffect(() => { document.body.dataset.pjApp = 'stage'; return () => { if (document.body.dataset.pjApp === 'stage') delete document.body.dataset.pjApp; }; }, []);
   useEffect(() => {
     const root = amboRootRef.current;
     const reset = () => {
@@ -2447,10 +2740,21 @@ useEffect(() => {
     });
     return () => setAutoScriptureSink(null);
   }, []);
-  // TAKE on the Preview monitor: a cued scripture goes first (it sits over the slide); otherwise the previewed slide.
+  // TAKE sends exactly what the Preview monitor shows: the cued slide (unless it is already on air and only an
+  // overlay was cued), a background swapped in Preview, layers cleared in Preview, and a cued scripture on top.
   const takeSelected = () => {
-    if (previewScriptureOverride) { fireScripture(previewScriptureOverride); return; }
-    if (previewSlide) take(previewSlide);
+    const bg = previewBackgroundOverride;
+    const scr = previewScriptureOverride;
+    const cleared = Array.from(previewClearingMask);
+    const onlyOverlayCued = !!(scr || bg || cleared.length) && previewSlide?.id === liveSlideId;
+    if (previewSlide && !onlyOverlayCued) take(previewSlide);
+    else if (bg || cleared.length) setProgramTake(prev => ({ seq: (prev?.seq ?? 0) + 1, kind: activeTransition || 'Cross Dissolve', durationSec: transitionDurationSec }));
+    if (bg) {
+      setLive(prev => ({ ...prev, background: { content: bg, since: Date.now() } }));
+      setPreviewBackgroundOverride(null);
+    }
+    if (cleared.length) setLive(prev => { const n = { ...prev }; for (const slot of cleared) delete n[slot]; return n; });
+    if (scr) fireScripture(scr);
   };
 
   // ── LoopDeck Advance & Watch Folder Handlers ──
@@ -2640,6 +2944,43 @@ useEffect(() => {
         shortcut: 'Alt+Click',
         onSelect: () => openEditor(slideIndex),
       },
+      { kind: 'separator' },
+      {
+        id: 'rename',
+        label: 'Rename…',
+        icon: <TypeIcon size={14} />,
+        shortcut: 'F2',
+        onSelect: () => setRenamingIdx(slideIndex),
+      },
+      {
+        id: 'color',
+        label: 'Colour label',
+        icon: <Palette size={14} style={{ color: s.color || undefined }} />,
+        submenu: [
+          { id: 'color-none', label: 'None', checked: !s.color, onSelect: () => colorSlide(slideIndex, undefined) },
+          ...SLIDE_COLORS.map(c => ({
+            id: `color-${c.name}`,
+            label: <span className="inline-flex items-center gap-2"><span className="inline-block w-3 h-3 rounded-full" style={{ background: c.hex }} />{c.name}</span>,
+            checked: s.color === c.hex,
+            onSelect: () => colorSlide(slideIndex, c.hex),
+          })),
+        ],
+      },
+      {
+        id: 'details',
+        label: 'Details…',
+        icon: <Info size={14} />,
+        onSelect: () => setDetailsIdx(slideIndex),
+      },
+      ...((): MenuNode<number>[] => {
+        const fp = slideSourceFile(s).filePath;
+        if (!fp) return [];
+        return [
+          ...(isWindowsApp() ? [{ id: 'explorer', label: 'Show in File Explorer', icon: <FolderOpen size={14} />, onSelect: () => revealSlideFile(fp) }] : []),
+          { id: 'plajah-files', label: 'Open in Plajah Files', icon: <HardDrive size={14} />, onSelect: () => openInPlajahFiles(fp) },
+        ];
+      })(),
+      { kind: 'separator' },
       {
         id: 'route',
         label: 'Route NDI / Video...',
@@ -2787,7 +3128,7 @@ useEffect(() => {
         </span>
       </div>
       <div className="rounded-xl overflow-hidden border-2" style={{ borderColor: liveSlideId ? 'rgba(255,140,0,0.75)' : line2, boxShadow: liveSlideId ? '0 0 22px rgba(255,140,0,0.28)' : 'none' }}>
-        <OutputMonitor stack={effectiveLiveStack} audio={!isBlackout} fit={programFit} transform={programTransform} take={programTake} />
+        <OutputMonitor stack={effectiveLiveStack} aspect={programAspect} audio={!isBlackout} fit={programFit} transform={programTransform} take={programTake} />
       </div>
       <div className="flex items-center justify-between mt-3 mb-1.5">
         <div className="flex items-center gap-1.5">
@@ -2839,13 +3180,13 @@ useEffect(() => {
         </div>
       </div>
       <div className="rounded-lg overflow-hidden border" style={{ borderColor: 'rgba(0,218,243,0.4)' }}>
-        <OutputMonitor stack={previewStack} fit={programFit} transform={programTransform} />
+        <OutputMonitor stack={previewStack} aspect={programAspect} fit={programFit} transform={programTransform} />
       </div>
     </div>
   );
 
   return (
-    <div ref={amboRootRef} className="fixed inset-0 z-[120] flex flex-col overflow-hidden" style={{ background: GROUND }}>
+    <div ref={amboRootRef} className="pj-stage fixed inset-0 z-[120] flex flex-col overflow-hidden" style={{ background: GROUND }}>
       {/* toolbar — split into 2 rows so controls never collide with native window buttons */}
       <div className="flex-none border-b backdrop-blur-xl" style={{ borderColor: line, background: HEADER }}>
       {/* ── ROW 1: App Bar — identity, menus, project info ── */}
@@ -3154,9 +3495,11 @@ useEffect(() => {
                 <span className="text-[9px] font-black uppercase tracking-[0.14em] text-white/40 block px-1 mb-1">
                   Program Aspect Ratio
                 </span>
-                <div className="grid grid-cols-4 gap-1">
-                  {(['16:9', '16:10', '4:3', '21:9'] as const).map(ratio => {
-                    const isSelected = (currentProject.settings?.aspectRatio || '16:9') === ratio;
+                <div className="grid grid-cols-3 gap-1">
+                  {(['auto', ...ASPECT_PRESETS] as const).map(ratio => {
+                    const isSelected = ratio === 'auto'
+                      ? pgmOutConfig?.autoDetectDisplay !== false
+                      : pgmOutConfig?.autoDetectDisplay === false && aspectLabel(pgmOutConfig.width || 1920, pgmOutConfig.height || 1080) === ratio;
                     return (
                       <button
                         key={ratio}
@@ -3167,7 +3510,7 @@ useEffect(() => {
                             : 'bg-white/5 text-white/60 hover:text-white hover:bg-white/10 border-white/10'
                         }`}
                       >
-                        {ratio}
+                        {ratio === 'auto' ? 'Display' : ratio}
                       </button>
                     );
                   })}
@@ -3194,7 +3537,7 @@ useEffect(() => {
                           <span>{out.name}</span>
                         </div>
                         <div className="text-[8.5px] font-mono text-white/40">
-                          {out.width}×{out.height} ({out.aspectRatio || '16:9'})
+                          {out.width}×{out.height} ({aspectLabel(out.width || 1920, out.height || 1080)}{out.autoDetectDisplay !== false ? ' · display' : ''})
                         </div>
                       </div>
                       <span className={`text-[8.5px] font-bold px-1.5 py-0.5 rounded ${out.enabled ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-white/10 text-white/40'}`}>
@@ -3946,7 +4289,7 @@ useEffect(() => {
               <div>
                 <div className="text-[10px] font-bold uppercase tracking-[0.14em] mb-1.5" style={{ color: ORANGE }}>● Audience Output</div>
                 <div className="rounded-xl overflow-hidden border-2" style={{ borderColor: 'rgba(255,140,0,0.75)', boxShadow: '0 0 22px rgba(255,140,0,0.28)' }}>
-                  <OutputMonitor stack={effectiveLiveStack} audio={!isBlackout} fit={programFit} transform={programTransform} take={programTake} />
+                  <OutputMonitor stack={effectiveLiveStack} aspect={programAspect} audio={!isBlackout} fit={programFit} transform={programTransform} take={programTake} />
                 </div>
               </div>
               <div>
@@ -4000,7 +4343,7 @@ useEffect(() => {
                   </div>
                 </div>
                 <div className="rounded-xl overflow-hidden border" style={{ borderColor: 'rgba(0,218,243,0.4)' }}>
-                  <OutputMonitor stack={previewStack} fit={programFit} transform={programTransform} />
+                  <OutputMonitor stack={previewStack} aspect={programAspect} fit={programFit} transform={programTransform} />
                 </div>
               </div>
             </div>
@@ -4096,6 +4439,18 @@ useEffect(() => {
                     <span>Group by Type</span>
                   </button>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSlideNames(v => !v)}
+                  className={`px-2.5 py-1 rounded-md border text-[10px] font-bold transition-all ${showSlideNames ? 'bg-[#00DAF3]/20 border-[#00DAF3]/50 text-[#00DAF3]' : 'border-white/10 text-white/50 hover:text-white'}`}
+                  title="Show each slide's name / file name under its card"
+                >Names</button>
+                <button
+                  type="button"
+                  onClick={() => setShowTimeline(v => !v)}
+                  className={`px-2.5 py-1 rounded-md border text-[10px] font-bold transition-all ${showTimeline ? 'bg-[#FF8C00]/20 border-[#FF8C00]/50 text-[#FF8C00]' : 'border-white/10 text-white/50 hover:text-white'}`}
+                  title="Slideshow timeline: slide order, how long each shows, total runtime"
+                >Timeline</button>
               </div>
 
               {/* Type Filter Pills */}
@@ -4136,6 +4491,75 @@ useEffect(() => {
               </div>
             </div>
 
+            {/* Slideshow timeline: drag blocks to reorder, set how long each slide shows (seconds; 0 = manual advance) */}
+            {showTimeline && slides.length > 0 && (() => {
+              const durOf = (sl: Slide) => sl.advanceAfterSec || 0;
+              const total = slides.reduce((a, sl) => a + durOf(sl), 0);
+              const fmt = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
+              const setDur = (id: string, sec: number | undefined) =>
+                setLibrary(libs => libs.map(sh => (sh.id !== activeShow.id ? sh : { ...sh, slides: sh.slides.map(sl => (sl.id === id ? { ...sl, advanceAfterSec: sec } : sl)) })));
+              const nameOf = (sl: Slide, i: number) => sl.label || `Slide ${i + 1}`;
+              return (
+                <div className="mb-3 rounded-lg border border-white/10 bg-black/30 px-2 pt-1.5 pb-2" onDragOver={e => { if (draggingSlideRef.current !== null) { e.preventDefault(); e.stopPropagation(); } }}
+                  onDrop={e => { if (draggingSlideRef.current !== null) { e.preventDefault(); e.stopPropagation(); const from = draggingSlideRef.current; draggingSlideRef.current = null; setInsertAt(null); reorderSlide(from, slides.length); } }}>
+                  <div className="flex items-center justify-between mb-1.5 text-[9px] font-bold uppercase tracking-[0.12em] text-white/40">
+                    <span>Timeline · drag to reorder</span>
+                    <span className="font-mono normal-case tracking-normal text-white/60">{slides.length} slides · {total > 0 ? `${fmt(total)} timed` : 'manual advance'}</span>
+                  </div>
+                  <div className="flex gap-1 overflow-x-auto custom-scrollbar pb-1">
+                    {slides.map((s, i) => {
+                      const d = durOf(s);
+                      const isLive = s.id === liveSlideId;
+                      const isSel = i === selected;
+                      return (
+                        <div key={s.id}
+                          onMouseDown={e => beginSlideDrag(e, i, 6)}
+                          {...peekHandlers(i)}
+                          onDragOver={e => {
+                            if (draggingSlideRef.current === null) return;
+                            e.preventDefault(); e.stopPropagation();
+                            const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                            setInsertAt(insertionIndexFor(i, e.clientX - r.left, r.width));
+                          }}
+                          onDrop={e => {
+                            if (draggingSlideRef.current === null) return;
+                            e.preventDefault(); e.stopPropagation();
+                            const from = draggingSlideRef.current; draggingSlideRef.current = null;
+                            const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                            setInsertAt(null);
+                            reorderSlide(from, insertionIndexFor(i, e.clientX - r.left, r.width));
+                          }}
+                          data-tl-slide={i}
+                          onClick={() => { if (!suppressCardClickRef.current) selectSlide(i); }}
+                          onDoubleClick={() => take(s)}
+                          title={`${i + 1}. ${nameOf(s, i)} — click to preview, double-click to take live`}
+                          className="relative flex-none rounded-md border cursor-grab active:cursor-grabbing select-none overflow-hidden"
+                          style={{
+                            width: Math.max(72, Math.min(260, d * 10 || 72)),
+                            borderColor: isLive ? ORANGE : isSel ? CYAN : 'rgba(255,255,255,0.14)',
+                            background: isLive ? 'rgba(255,140,0,0.16)' : isSel ? 'rgba(0,218,243,0.12)' : 'rgba(255,255,255,0.04)',
+                            boxShadow: insertAt === i ? `inset 3px 0 0 ${CYAN}` : insertAt === slides.length && i === slides.length - 1 ? `inset -3px 0 0 ${CYAN}` : undefined,
+                          }}>
+                          <div className="px-1.5 pt-1 text-[9px] font-mono font-black text-white/80 truncate">{i + 1}{isLive ? ' · LIVE' : ''}</div>
+                          <div className="px-1.5 text-[9px] text-white/60 truncate flex items-center gap-1">{s.color && <span className="w-1.5 h-1.5 rounded-full flex-none" style={{ background: s.color }} />}{nameOf(s, i)}</div>
+                          <div className="px-1 pt-0.5">{gripBar(i, '')}</div>
+                          <div className="px-1 pb-1 pt-0.5 flex items-center gap-0.5" onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
+                            <input
+                              type="number" min={0} max={3600} value={d || ''} placeholder="0"
+                              onChange={e => setDur(s.id, +e.target.value > 0 ? Math.min(3600, +e.target.value) : undefined)}
+                              className="w-9 bg-black/40 border border-white/10 rounded px-1 text-[9px] font-mono text-white/80"
+                              title="Seconds this slide stays up before advancing (0 = manual)"
+                            />
+                            <span className="text-[8px] text-white/35">sec</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
             <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
               {slides.map((s, i) => {
                 const matchesFilter = (() => {
@@ -4173,6 +4597,7 @@ useEffect(() => {
                     )}
                     <button
                       onClick={(e) => {
+                        if (suppressCardClickRef.current) return;
                         if (e.altKey) {
                           e.preventDefault();
                           openEditor(i);
@@ -4183,13 +4608,9 @@ useEffect(() => {
                       onDoubleClick={() => openEditor(i)}
                       data-ambo-slide={i}
                       {...slideMenu.bind(i)}
-                      draggable
-                      onDragStart={e => {
-                        draggingSlideRef.current = i;
-                        e.dataTransfer.setData('application/x-ambo-slide', String(i));
-                        e.dataTransfer.effectAllowed = 'copyMove';
-                      }}
-                      onDragEnd={() => { draggingSlideRef.current = null; setInsertAt(null); setDragOverIndex(null); }}
+                      onMouseDown={e => beginSlideDrag(e, i, 6)}
+                      onContextMenuCapture={hideSlidePeek}
+                      {...peekHandlers(i)}
                       onDragOver={e => {
                         e.preventDefault();
                         e.stopPropagation(); // the deck's own onDragOver would flash the "drop files" overlay for a card reorder
@@ -4209,8 +4630,9 @@ useEffect(() => {
                         setDragOverIndex(null);
                         handleDropOnSlide(e, i);
                       }}
-                      className="relative rounded-[10px] overflow-hidden border-2 text-left transition-transform hover:-translate-y-0.5 group"
+                      className="relative rounded-[10px] overflow-hidden border-2 text-left transition-transform hover:-translate-y-0.5 group cursor-grab active:cursor-grabbing select-none"
                       style={{
+                        opacity: dragGhostIdx === i ? 0.4 : 1,
                         borderColor: isDragOver ? CYAN : isLive ? ORANGE : isSel ? CYAN : line,
                         borderStyle: isDragOver ? 'dashed' : 'solid',
                         boxShadow: isDragOver
@@ -4226,9 +4648,11 @@ useEffect(() => {
                       <span className="absolute top-1.5 left-1.5 z-[4] px-1.5 py-0.5 rounded text-[9px] font-mono font-black text-white/90 bg-black/70 backdrop-blur-sm border border-white/20 shadow-md">
                         {i + 1}
                       </span>
+                      {gripBar(i, 'absolute bottom-1.5 left-1.5 z-[6]')}
                       {insertAt === i && <span className="absolute top-0 bottom-0 left-0 w-[4px] z-[8] pointer-events-none" style={{ background: CYAN, boxShadow: '0 0 10px rgba(0,218,243,0.9)' }} />}
                       {insertAt === slides.length && i === slides.length - 1 && <span className="absolute top-0 bottom-0 right-0 w-[4px] z-[8] pointer-events-none" style={{ background: CYAN, boxShadow: '0 0 10px rgba(0,218,243,0.9)' }} />}
                       {!isLive && !isSel && s.groupColor && deckGroupingMode === 'grouped' && <span className="absolute top-0 left-0 right-0 h-[3px] z-[3]" style={{ background: s.groupColor }} />}
+                      {s.color && <span className="absolute top-0 bottom-0 left-0 w-[5px] z-[3] pointer-events-none" style={{ background: s.color }} title="Colour label" />}
                       {isLive && (
                         <span className="absolute top-1 right-1.5 z-[3] text-[8px] font-extrabold px-1.5 rounded flex items-center gap-1" style={{ background: ORANGE, color: '#2a1400' }}>
                           LIVE {isLoopDeckActive && <span className="font-mono">({currentSlideLoops}/{loopDeckCount})</span>}
@@ -4296,6 +4720,29 @@ useEffect(() => {
                           </button>
                         </div>
                       </div>
+                      {renamingIdx === i ? (
+                        <div className="px-1 py-0.5 bg-black/70 border-t border-white/10" data-no-card-drag onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
+                          <input
+                            autoFocus
+                            defaultValue={s.label || ''}
+                            placeholder={slideSourceFile(s).fileName?.replace(/\.[^/.]+$/, '') || `Slide ${i + 1}`}
+                            onFocus={e => e.currentTarget.select()}
+                            onKeyDown={e => {
+                              e.stopPropagation();
+                              if (e.key === 'Enter') e.currentTarget.blur();
+                              if (e.key === 'Escape') { e.currentTarget.value = s.label || ''; e.currentTarget.blur(); }
+                            }}
+                            onBlur={e => { renameSlide(i, e.currentTarget.value); setRenamingIdx(null); }}
+                            className="w-full h-5 px-1 rounded bg-white/10 border border-[#7CC8FF]/60 text-[10px] font-semibold text-white outline-none"
+                          />
+                        </div>
+                      ) : showSlideNames && (
+                        <div className="px-2 py-1 text-[10px] font-semibold text-white/75 truncate bg-black/55 border-t border-white/10 flex items-center gap-1.5"
+                          title={`${s.label || `Slide ${i + 1}`}${slideSourceFile(s).fileName ? ` · ${slideSourceFile(s).fileName}` : ''} (F2 or right-click to rename)`}>
+                          {s.color && <span className="w-2 h-2 rounded-full flex-none" style={{ background: s.color }} />}
+                          <span className="truncate">{s.label || `Slide ${i + 1}`}</span>
+                        </div>
+                      )}
                     </button>
                   </React.Fragment>
                 );
@@ -4549,6 +4996,24 @@ useEffect(() => {
 
       {/* Platform-standard Context Menus */}
       {slideMenu.node}
+      {slidePeek && slides[slidePeek.idx] && dragGhostIdx === null && (
+        <SlideHoverPeek slide={slides[slidePeek.idx]} index={slidePeek.idx} aspect={programAspect} at={slidePeek} />
+      )}
+      {dragGhostIdx !== null && slides[dragGhostIdx] && (
+        <div ref={dragGhostRef} className="fixed left-0 top-0 z-[141] pointer-events-none w-[132px] rounded-lg overflow-hidden border-2 shadow-2xl" style={{ borderColor: '#7CC8FF', transform: 'translate(-9999px,-9999px)' }}>
+          <div className="relative aspect-video bg-black"><AmboSlideStill slide={slides[dragGhostIdx]} className="absolute inset-0 w-full h-full object-cover" /></div>
+          <div className="px-1.5 py-0.5 text-[9.5px] font-semibold text-white bg-black/85 truncate">{dragGhostIdx + 1}. {slides[dragGhostIdx].label || `Slide ${dragGhostIdx + 1}`}</div>
+        </div>
+      )}
+      {detailsIdx !== null && slides[detailsIdx] && (
+        <AmboSlideDetails
+          slide={slides[detailsIdx]}
+          index={detailsIdx}
+          onClose={() => setDetailsIdx(null)}
+          onRename={label => renameSlide(detailsIdx, label)}
+          onColor={hex => colorSlide(detailsIdx, hex)}
+        />
+      )}
       {canvasMenu.node}
       {showListMenu.node}
       {planMenu.node}
@@ -4615,6 +5080,7 @@ useEffect(() => {
       {scriptureOpen && (
         <AmboScriptureDock
           scriptureLive={!!live.scripture}
+          liveReference={live.scripture?.content.kind === 'SCRIPTURE' ? live.scripture.content.reference : undefined}
           onFire={fireScripture}
           onClear={clearScripture}
           onClose={() => setScriptureOpen(false)}

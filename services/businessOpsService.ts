@@ -5,7 +5,8 @@
 import { collection, query, where, getDocs, doc, updateDoc, getDoc } from 'firebase/firestore';
 import type { StoreProduct } from '../types';
 import { createProduct, updateProduct, fetchProductsBySeller } from './storeService';
-import { db, auth } from './backendService';
+import { auth } from './backendService';
+import { opsDb } from './firebase';
 
 // Orders created by the server order spine (/api/store/create-order) live in `storeOrders` keyed by
 // customerUid/businessUid with items as a JSON string (the server's Firestore writer can't store
@@ -54,7 +55,7 @@ export async function fetchMyStoreOrders(): Promise<StoreOrderRecord[]> {
   const uid = auth.currentUser?.uid;
   if (!uid) return [];
   try {
-    const snap = await getDocs(query(collection(db, 'storeOrders'), where('buyerId', '==', uid)));
+    const snap = await getDocs(query(collection(opsDb, 'storeOrders'), where('buyerId', '==', uid)));
     return snap.docs.map(d => mapOrder(d.id, d.data())).sort((a, b) => b.createdAt - a.createdAt);
   } catch { return []; }
 }
@@ -62,10 +63,47 @@ export async function fetchMyStoreOrders(): Promise<StoreOrderRecord[]> {
 /** A business's incoming store orders (newest first). */
 export async function fetchBusinessStoreOrders(businessUid: string): Promise<StoreOrderRecord[]> {
   try {
-    const snap = await getDocs(query(collection(db, 'storeOrders'), where('sellerId', '==', businessUid)));
+    const snap = await getDocs(query(collection(opsDb, 'storeOrders'), where('sellerId', '==', businessUid)));
     return snap.docs.map(d => mapOrder(d.id, d.data())).sort((a, b) => b.createdAt - a.createdAt);
   } catch { return []; }
 }
+
+// ── Online shop back office (server routes; see services/storeShopCore.ts) ─────────────────────
+async function shopApi<T = any>(path: string, body?: any, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
+  const token = await auth.currentUser?.getIdToken?.();
+  const res = await fetch(path, { method, headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Something went wrong. Try again.');
+  return data as T;
+}
+/** Advance an online order on the server (it emails the buyer when it ships or is ready). */
+export const advanceOnlineOrder = (orderId: string, status: string, extra: { trackingNumber?: string; trackingCarrier?: string } = {}) =>
+  shopApi<{ ok: true; status: string }>(`/api/store/orders/${encodeURIComponent(orderId)}/advance`, { status, ...extra });
+/** Refund chosen lines (index = item position; the shipping line comes after the items), everything (`all`), or cancel. */
+export const refundOnlineOrder = (orderId: string, r: { lines?: { index: number; qty: number; restock?: boolean }[]; all?: boolean; cancel?: boolean; restock?: boolean; reason?: string; note?: string; idempotencyKey: string }) =>
+  shopApi<{ ok: true; refundId: string; amountCents: number; restocked: number; fullyRefunded: boolean; status: string }>(`/api/store/orders/${encodeURIComponent(orderId)}/refund`, r);
+export const fetchShopSettings = (businessUid: string) => shopApi<{ settings: import('./storeShopCore').ShopSettings; returnPolicy: string; shippingPolicy: string }>(`/api/store/settings/${encodeURIComponent(businessUid)}`);
+export const saveShopSettings = (businessUid: string, settings: import('./storeShopCore').ShopSettings) =>
+  shopApi<{ ok: true; settings: import('./storeShopCore').ShopSettings; returnPolicy: string; shippingPolicy: string }>(`/api/store/settings/${encodeURIComponent(businessUid)}`, { settings });
+/** Plajah+ for the organization or business behind a shop (finance staff / business owner only). */
+export interface EntityPlusStatus { kind: 'ORG' | 'BUSINESS'; active: boolean; status: string; cancelAtPeriodEnd: boolean; currentPeriodEnd: number | null; priceConfigured: boolean; price: { amountCents: number; interval: string } | null }
+export const fetchEntityPlus = (b: string) => shopApi<EntityPlusStatus>(`/api/plus/entity/${encodeURIComponent(b)}`);
+export const startEntityPlusCheckout = (b: string) => shopApi<{ url: string }>(`/api/plus/entity/${encodeURIComponent(b)}/checkout`, {});
+export const openEntityPlusBilling = (b: string) => shopApi<{ url: string }>(`/api/plus/entity/${encodeURIComponent(b)}/portal`, {});
+export const listShopCodes = (businessUid: string) => shopApi<{ codes: import('./storeShopCore').ShopCode[] }>(`/api/store/codes/${encodeURIComponent(businessUid)}`);
+export const createShopCode = (businessUid: string, c: Partial<import('./storeShopCore').ShopCode>) => shopApi(`/api/store/codes/${encodeURIComponent(businessUid)}`, c);
+export const toggleShopCode = (businessUid: string, code: string, active: boolean) => shopApi(`/api/store/codes/${encodeURIComponent(businessUid)}`, { action: 'toggle', code, active });
+export const deleteShopCode = (businessUid: string, code: string) => shopApi(`/api/store/codes/${encodeURIComponent(businessUid)}`, { action: 'delete', code });
+
+/** Connect (token) or disconnect (empty token) the shop's own Shippo or Printful account. */
+export const connectShopService = (businessUid: string, provider: 'shippo' | 'printful', token: string, storeId?: string) =>
+  shopApi<{ ok: true; connected: boolean; label?: string }>(`/api/store/connect/${encodeURIComponent(businessUid)}`, { provider, token, storeId });
+export const fetchShopConnections = (businessUid: string) => shopApi<{ shippo: boolean; shippoTest: boolean; printful: boolean }>(`/api/store/connections/${encodeURIComponent(businessUid)}`);
+export interface LabelRateOption { id: string; carrier: string; service: string; amount: string; currency: string; days: number | null }
+export const getLabelRates = (orderId: string, weightOz?: number) => shopApi<{ weightOz: number; rates: LabelRateOption[] }>(`/api/store/orders/${encodeURIComponent(orderId)}/label-rates`, { weightOz });
+export const buyLabel = (orderId: string, rateId: string, carrier: string) => shopApi<{ ok: true; labelUrl: string; trackingNumber: string; trackingCarrier: string }>(`/api/store/orders/${encodeURIComponent(orderId)}/label-buy`, { rateId, carrier });
+/** Send printed items to the shop's Printful, or `sync` to pull status + tracking back. */
+export const printfulOrderAction = (orderId: string, action: 'send' | 'sync') => shopApi<{ ok: true; status?: string; printfulStatus?: string; shipped?: boolean }>(`/api/store/orders/${encodeURIComponent(orderId)}/printful`, { action });
 
 /** Advance a spine order's status (business only — rules require sellerId == the signed-in user). */
 export async function advanceStoreOrder(orderId: string, status: string, extra: { trackingNumber?: string; trackingCarrier?: string; oversold?: boolean } = {}): Promise<void> {
@@ -74,7 +112,7 @@ export async function advanceStoreOrder(orderId: string, status: string, extra: 
   if (extra.trackingCarrier) patch.trackingCarrier = extra.trackingCarrier;
   if (extra.oversold !== undefined) patch.oversold = extra.oversold;
   if (status === 'OUT_FOR_DELIVERY') patch.shippedAt = Date.now();
-  await updateDoc(doc(db, 'storeOrders', orderId), patch);
+  await updateDoc(doc(opsDb, 'storeOrders', orderId), patch);
 }
 
 // ── POS + loyalty ──────────────────────────────────────────────────────────────
@@ -102,7 +140,7 @@ export async function posSale(input: {
 /** A customer's loyalty point balance at a business. */
 export async function fetchLoyaltyPoints(businessUid: string, customerUid: string): Promise<number> {
   try {
-    const snap = await getDoc(doc(db, 'businesses', businessUid, 'loyalty', customerUid));
+    const snap = await getDoc(doc(opsDb, 'businesses', businessUid, 'loyalty', customerUid));
     return snap.exists() ? (snap.data() as any).points || 0 : 0;
   } catch { return 0; }
 }

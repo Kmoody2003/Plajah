@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true, "skipLibCheck": true, "incremental": false },
+  "include": [
+    "routes/drive.ts",
+    "services/drive/library.ts",
+    "services/drive/uploads.ts",
+    "services/drive/client.ts",
+    "components/drive/PlajahDrive.tsx",
+    "components/drive/DriveSharePage.tsx",
+    "tests/driveUploads.test.ts",
+    "tests/driveLibrary.test.ts",
+    "labs/drive/main.tsx"
+  ]
+}

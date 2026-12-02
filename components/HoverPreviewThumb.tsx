@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { Play, Volume2 } from 'lucide-react';
 import { thumb, onThumbError, THUMB } from '../src/lib/imageThumb';
+import { hostedStreamUrl } from '../services/video/playback';
 
 // Reusable poster thumbnail that, on hover, plays a short muted preview of the
 // asset (first N seconds) — video for videos, audio for music — and navigates on
@@ -13,7 +14,7 @@ export type PreviewSource = { kind: 'hls' | 'video' | 'audio'; src: string } | n
 export function previewSourceFor(item: any): PreviewSource {
   if (!item) return null;
   // Video: prefer Mux HLS, then a direct video file. (YouTube/Vimeo embeds are skipped.)
-  if (item.muxPlaybackId) return { kind: 'hls', src: `https://stream.mux.com/${item.muxPlaybackId}.m3u8` };
+  if (item.bunnyVideoId || item.muxPlaybackId) { const src = hostedStreamUrl(item); if (src) return { kind: 'hls', src }; }
   const directVideo = item.verticalVideoUrl || item.videoUrl ||
     (typeof item.url === 'string' && /\.(mp4|webm|mov|m4v)(\?|$)/i.test(item.url) ? item.url : '');
   if (directVideo) return { kind: 'video', src: directVideo };

@@ -12,12 +12,13 @@
 // MILKDROP (butterchurn driven deterministically from the stored waveform — see
 // milkdropDriver), the global color grade, baked-in camera shake, and the music track.
 
-import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
+import { Muxer, ArrayBufferTarget, StreamTarget } from 'mp4-muxer';
 import { Compositor, LayerInput, ShakeParams } from './compositor';
 import { segmentSubject } from '../../../../services/fabula/subjectMatte';
 import { estimateDepth, depthRangeCanvas } from '../../../../services/fabula/depthMatte';
 import { segmentSam } from '../../../../services/fabula/samMatte';
 import { renderModel3d } from './model3d';
+import { renderShowFrame } from '../../../../services/slideshow/fabulaShow';
 import { renderFlux } from './flux';
 import { SILENT_AUDIO } from '../../../../services/fabula/fluxNode';
 import { FluxMusicSampler } from '../../../../services/fabula/fluxMusic';
@@ -34,6 +35,8 @@ import { getTextCanvas } from './textLayer';
 import { getTitleCanvas } from './titleLayer';
 import { getLowerThirdCanvas } from './lowerThirdLayer';
 import { getBroadcastGraphicCanvas, ensureBroadcastGraphic } from './broadcastGraphicLayer';
+import { findCgGraphic } from '../../../../services/fabula/cg/cgLibrary';
+import { drawCgGraphic, ensureCgFonts, preloadCgImages } from '../../../../services/fabula/cg/cgRender';
 import { renderMotionClipFrame, ensureMotionTemplateFonts } from '../../../../services/tela/telaMotionTemplate';
 import { findLowerThird } from '../../../../services/fabula/lowerThirdRegistry';
 import { materialShaderSource } from '../presets/materialShaders';
@@ -66,6 +69,11 @@ export interface RenderOptions {
   onProgress?: (p: number, stage: string) => void;
   signal?: AbortSignal;
   cubeLut?: CubeLutData | null;
+  /** Stream the MP4 out as it encodes (fragmented MP4, written strictly in order) instead of
+   *  holding it in memory — for feature-length masters. The returned Blob is then empty. */
+  sink?: (bytes: Uint8Array) => void | Promise<void>;
+  /** Encoder 'quality' latency mode (slower, better) — used for disc masters. */
+  quality?: boolean;
 }
 
 const VIDEO_CODECS = ['avc1.4D0033', 'avc1.4D0028', 'avc1.42E01F']; // Main 5.1 → Main 4.0 → Baseline
@@ -98,6 +106,37 @@ async function pickVideoCodec(width: number, height: number, bitrate: number, fp
 const presented = new WeakMap<HTMLVideoElement, { mediaTime: number; frameDur: number; samples: number }>();
 /** One reusable canvas per motion-template layer (Ambo slide / scripture clips). */
 const motionCanvases = new Map<string, HTMLCanvasElement>();
+/** CG graphics whose fonts/images are already loaded for this session. */
+const cgPrepared = new Set<string>();
+
+// ── Background-safe pacing ──────────────────────────────────────────────────
+// Fabula renders in the background while you work elsewhere — including with its tab or window
+// hidden / minimised. Browsers throttle timers in hidden pages (≥1 s, then once a minute) and stop
+// requestVideoFrameCallback entirely, which used to freeze a render the moment Fabula lost focus.
+// The loop therefore waits on EVENTS (encoder 'dequeue', media 'seeked') and yields through a
+// MessageChannel, none of which are throttled.
+// Note: a backgrounded WebView / occluded window throttles all of this while still reporting
+// document.hidden === false, so nothing below relies on detecting visibility.
+const yieldTask = () => new Promise<void>((r) => { const ch = new MessageChannel(); ch.port1.onmessage = () => { ch.port1.close(); r(); }; ch.port2.postMessage(0); });
+const yieldToBrowser = yieldTask;
+/** Resolve after `ms` using un-throttled ticks (a timer would sleep ≥1 s when backgrounded). */
+async function waitMs(ms: number, until?: () => boolean) {
+  const end = performance.now() + ms;
+  while (performance.now() < end) { if (until?.()) return; await yieldTask(); }
+}
+/** requestVideoFrameCallback stops firing when the page isn't being painted. Once it misses its
+ *  deadline during a render, stop asking for it (renderTimeline resets this per render). */
+let frameCallbacksWork = true;
+/** Wait for a WebCodecs encoder's queue to fall to `max`, by its dequeue event where supported. */
+async function drainEncoder(enc: any, max: number, aborted?: () => boolean) {
+  while (enc.encodeQueueSize > max) {
+    if (aborted?.()) throw new Error('aborted');
+    if ('ondequeue' in enc) {
+      // Race a short timer so an encoder that stops emitting can never hang the render.
+      await new Promise<void>((r) => { let t: any; const on = () => { clearTimeout(t); r(); }; enc.addEventListener('dequeue', on, { once: true }); t = setTimeout(() => { enc.removeEventListener('dequeue', on); r(); }, 50); });
+    } else await yieldTask();
+  }
+}
 
 function seekVideo(v: HTMLVideoElement, t: number, timeoutMs = 2500): Promise<void> {
   // ALWAYS RESOLVES — never rejects. A paused seek presents exactly ONE frame (the nearest
@@ -114,11 +153,12 @@ function seekVideo(v: HTMLVideoElement, t: number, timeoutMs = 2500): Promise<vo
     let done = false;
     const settle = () => {
       if (done) return; done = true;
-      if (typeof (v as any).requestVideoFrameCallback === 'function') {
+      if (frameCallbacksWork && typeof (v as any).requestVideoFrameCallback === 'function') {
         let fired = false;
         // Cap the present-wait so a missed callback can't stall the render; resolve with
-        // whatever frame is on the element (never fail).
-        const cap = setTimeout(() => { if (!fired) { fired = true; resolve(); } }, 300);
+        // whatever frame is on the element (never fail). A miss means the page isn't painting
+        // (background / occluded) — later frames then rely on 'seeked' alone.
+        void waitMs(300, () => fired).then(() => { if (!fired) { fired = true; frameCallbacksWork = false; resolve(); } });
         (v as any).requestVideoFrameCallback((_now: number, meta: any) => {
           if (meta && typeof meta.mediaTime === 'number') {
             const prev = presented.get(v);
@@ -128,7 +168,7 @@ function seekVideo(v: HTMLVideoElement, t: number, timeoutMs = 2500): Promise<vo
               : (prev?.frameDur ?? 1 / 120);            // pessimistic default until measured
             presented.set(v, { mediaTime: meta.mediaTime, frameDur, samples: (prev?.samples || 0) + (delta > 0.001 ? 1 : 0) });
           }
-          if (!fired) { fired = true; clearTimeout(cap); resolve(); }
+          if (!fired) { fired = true; resolve(); }
         });
       } else resolve();
     };
@@ -165,6 +205,7 @@ async function loadMediaEl(url: string, type: 'video' | 'image'): Promise<HTMLVi
 export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> {
   const { timeline, resolveLayers, audioBuffer, config, fast, analysis, onProgress, signal, cubeLut } = opts;
   const fps = normalizeVideoFrameRate(opts.fps) || 30;
+  frameCallbacksWork = true; // re-probe each render: the page may be visible again
   const width = Math.max(2, Math.round(opts.width / 2) * 2);
   const height = Math.max(2, Math.round(opts.height / 2) * 2);
   const bitrate = opts.bitrate ?? Math.round(Math.min(24_000_000, Math.max(8_000_000, width * height * fps * 0.12)));
@@ -227,13 +268,22 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
   };
 
   // Muxer + encoders.
+  // Streaming sink: writes queue in order; the frame loop waits if the writer falls behind.
+  let pending: Promise<void> = Promise.resolve();
+  let queued = 0, written = 0, sinkErr: any = null;
+  const sink = opts.sink;
+  const enqueue = (data: Uint8Array, position: number) => {
+    if (position !== written) { sinkErr = sinkErr || new Error(`master stream wrote out of order (${position} ≠ ${written})`); return; }
+    const copy = data.slice(); written += copy.length; queued += copy.length;
+    pending = pending.then(() => sink!(copy)).then(() => { queued -= copy.length; }, e => { sinkErr = sinkErr || e; });
+  };
   const muxer = new Muxer({
-    target: new ArrayBufferTarget(),
+    target: sink ? new StreamTarget({ onData: enqueue, chunked: true, chunkSize: 16 * 1024 * 1024 }) : new ArrayBufferTarget(),
     // mp4-muxer uses this as its exact track timescale. Fractional rates cannot
     // be used as an integer MP4 timescale, so retain its precise 57,600 fallback.
     video: { codec: 'avc', width, height, ...(Number.isInteger(fps) ? { frameRate: fps } : {}) },
     ...(audioBuffer ? { audio: { codec: 'aac' as const, numberOfChannels: Math.min(2, audioBuffer.numberOfChannels), sampleRate: audioBuffer.sampleRate } } : {}),
-    fastStart: 'in-memory',
+    fastStart: sink ? 'fragmented' : 'in-memory',
   });
 
   let encErr: any = null;
@@ -244,7 +294,7 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
   });
   // realtime = throughput over the default multi-pass 'quality' analysis; prefer-hardware
   // routes to the GPU encoder. Together these are the difference between minutes and an hour.
-  videoEnc.configure({ codec, width, height, bitrate, framerate: fps, hardwareAcceleration, latencyMode: 'realtime' });
+  videoEnc.configure({ codec, width, height, bitrate, framerate: fps, hardwareAcceleration, latencyMode: opts.quality ? 'quality' : 'realtime' });
 
   const gopFrames = Math.max(1, Math.round(fps * 2)); // keyframe every 2s
   const palette = (config.colorPalette || []).slice(0, 3).map(hexToRgb);
@@ -262,6 +312,7 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
 
   try {
     // ── Video pass ──────────────────────────────────────────────────────────
+    let lastReport = 0;
     for (let i = 0; i < total; i++) {
       if (aborted()) throw new Error('aborted');
       if (encErr) throw encErr;
@@ -334,6 +385,12 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
         if (clip.type === 'generator' && clip.sceneMode && hasGenerator(clip.sceneMode)) {
           const tex = gen.render(layer.id, clip.sceneMode, width, height, { time: lt, audio: audioTex, colors: palette, params: clip.params || [], clock: t });   // beat tracking on media time
           inputs.push({ texture: tex, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography });
+        } else if ((clip as any).type === 'show' && (clip as any).show) {
+          // A Themed Show segment (Photos → Lantern Garden / Classic): the show's own three.js
+          // runtime renders the exact frame at show time lt, uploaded like an image so Forge
+          // effects, grade and transitions apply on top — same frame the monitor shows.
+          const canvas = await renderShowFrame((clip as any).show, width, height, lt);
+          if (canvas) inputs.push({ element: canvas, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography, grade: (layer as any).glGrade, grades: (layer as any).glGrades, effects: forgeEffects, time: layer.time, wipe: (layer as any).wipe, transition: (layer as any).forgeTransition });
         } else if (clip.type === 'model3d' && (clip.model3dUrl || (clip as any).model3d?.url)) {
           // A loaded mesh rendered by three.js to a canvas the compositor uploads like an image —
           // so Forge effects, grade and masks apply on top, and the model's own animation is driven
@@ -407,6 +464,19 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
             inputs.push({ texture: tex, opacity: opacity * fusion.opacity, blendMode: fusion.blend, transform: layer.transform, homography: (layer as any).homography });
           }
           inputs.push({ element: getLowerThirdCanvas({ spec, ref: tc.tGraphic, title: tc.rawText ?? clip.text ?? '', subtitle: clip.subtitle, tag: tc.tag, t: layer.time ?? 0, duration: tc.tDur ?? Infinity, origin: tc.tx != null && tc.ty != null ? { x: tc.tx, y: tc.ty } : undefined, width, height }), opacity, blendMode: 'normal', transform: layer.transform, homography: (layer as any).homography });
+        } else if (clip.type === 'title' && (clip as any).cGraphic) {
+          // Fabula CG graphic — the same evaluator + Canvas2D renderer as the monitor, the
+          // switcher and Stage; t = clip-local time, D = clip duration (handles retime the OUT).
+          const tc = clip as any;
+          const g = findCgGraphic(tc.cGraphic);
+          if (g) {
+            if (!cgPrepared.has(g.id)) { cgPrepared.add(g.id); await ensureCgFonts(g); await preloadCgImages(g, tc.cGraphic); }
+            let cnv = motionCanvases.get(layer.id);
+            if (!cnv) { cnv = document.createElement('canvas'); motionCanvases.set(layer.id, cnv); }
+            if (cnv.width !== width || cnv.height !== height) { cnv.width = width; cnv.height = height; }
+            const cctx = cnv.getContext('2d');
+            if (cctx) { cctx.clearRect(0, 0, width, height); drawCgGraphic(cctx, g, layer.time ?? 0, tc.tDur ?? Infinity, width, height, tc.cGraphic, { now: Date.now(), tracking: false }); inputs.push({ element: cnv, opacity, blendMode: 'normal', transform: layer.transform, homography: (layer as any).homography }); }
+          }
         } else if (clip.type === 'title' && (clip as any).mGraphic) {
           // Ambo motion template (Tela MOTION_TEMPLATE spec) — same renderer as Fabula's
           // monitor; the clip duration drives entrance/exit.
@@ -471,11 +541,16 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
       frame.close();
 
       // Let the encoder pipeline run deep before waiting (more parallelism = faster).
-      while (videoEnc.encodeQueueSize > 24) { if (aborted()) throw new Error('aborted'); await new Promise(r => setTimeout(r, 1)); }
+      await drainEncoder(videoEnc, 24, aborted);
+      if (sink && queued > 192 * 1024 * 1024) await pending;
+      if (sinkErr) throw sinkErr;
       // Yield to the browser only occasionally (keeps the tab alive without throttling
       // the render to the event-loop tick) — generator/shader renders then run far
       // faster than real time.
-      if (i % 24 === 0) { onProgress?.(i / total * 0.92, 'Rendering frames'); await new Promise(r => setTimeout(r, 0)); }
+      // Report at least twice a second: when decoding runs slowly (an unpainted / minimised window
+      // decodes seeks lazily) 24 frames can take a while, and a frozen 0% reads as a hang.
+      const now = performance.now();
+      if (i % 24 === 0 || now - lastReport > 500) { lastReport = now; onProgress?.(i / total * 0.92, 'Rendering frames'); await yieldToBrowser(); }
     }
     await videoEnc.flush();
     if (encErr) throw encErr;
@@ -504,7 +579,7 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
         if (CH1) planar.set(CH1.subarray(off, off + n), n);
         const ad = new AudioData({ format: 'f32-planar', sampleRate: sr, numberOfFrames: n, numberOfChannels: chs, timestamp: Math.round(off / sr * 1e6), data: planar });
         audioEnc.encode(ad); ad.close();
-        while (audioEnc.encodeQueueSize > 16) await new Promise(r => setTimeout(r, 3));
+        await drainEncoder(audioEnc, 16);
       }
       await audioEnc.flush();
       audioEnc.close();
@@ -512,6 +587,12 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
     }
 
     muxer.finalize();
+    if (sink) {
+      await pending;
+      if (sinkErr) throw sinkErr;
+      onProgress?.(1, 'Done');
+      return written > 1024 ? new Blob([], { type: 'video/mp4' }) : null;
+    }
     const buf = (muxer.target as ArrayBufferTarget).buffer;
     onProgress?.(1, 'Done');
     if (!buf || buf.byteLength < 1024) return null;

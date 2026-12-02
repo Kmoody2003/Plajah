@@ -2,6 +2,8 @@
 // Source: getbible.net v2 (public, no key). Parallel translations are fetched
 // per chapter and aligned by verse number for the side-by-side reader.
 
+import { fetchLibraryChapter, isLibrarySlug } from './bibleLibrary';
+
 const GETBIBLE = 'https://api.getbible.net/v2';
 
 export interface BibleTranslation {
@@ -20,6 +22,19 @@ export const TRANSLATIONS: BibleTranslation[] = [
   { slug: 'textusreceptus', label: 'Greek (NT · TR)',   lang: 'el', testament: 'NT' },
   { slug: 'lxx',            label: 'Greek (OT · LXX)',  lang: 'el', testament: 'OT' },
   { slug: 'codex',          label: 'Hebrew (WLC)',      lang: 'he', rtl: true, testament: 'OT' },
+];
+
+/**
+ * Public-domain modern English editions on getbible.net. Not in TRANSLATIONS (Stage, Lectio and
+ * the presenters keep their own list); the Elevate player's scripture panel offers them, and
+ * switches to one when the reader on the stream is reading from it.
+ */
+export const EXTRA_ENGLISH_EDITIONS: BibleTranslation[] = [
+  { slug: 'web',          label: 'World English Bible',       lang: 'en', testament: 'BOTH' },
+  { slug: 'asv',          label: 'American Standard',         lang: 'en', testament: 'BOTH' },
+  { slug: 'akjv',         label: 'American King James',       lang: 'en', testament: 'BOTH' },
+  { slug: 'basicenglish', label: 'Bible in Basic English',    lang: 'en', testament: 'BOTH' },
+  { slug: 'ylt',          label: 'Young’s Literal',           lang: 'en', testament: 'BOTH' },
 ];
 
 export interface BibleBook { num: number; name: string; chapters: number; testament: 'OT' | 'NT'; }
@@ -70,6 +85,11 @@ const cache = new Map<string, BibleVerse[]>();
 export async function fetchChapter(slug: string, bookNum: number, chapter: number): Promise<BibleVerse[]> {
   const key = `${slug}/${bookNum}/${chapter}`;
   if (cache.has(key)) return cache.get(key)!;
+  if (isLibrarySlug(slug)) {
+    const verses = await fetchLibraryChapter(slug, bookNum, chapter);
+    if (verses.length) cache.set(key, verses);
+    return verses;
+  }
   try {
     const res = await fetch(`${GETBIBLE}/${slug}/${bookNum}/${chapter}.json`);
     if (!res.ok) throw new Error(String(res.status));

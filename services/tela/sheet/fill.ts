@@ -27,7 +27,7 @@ export function engineSource(engine: SheetEngine): ValueSource {
 export function modelSource(wb: Workbook): ValueSource {
   const cell = (s: string, r: number, c: number) => { const sh = wb.sheets.find(x => x.id === s); return sh ? getCell(sh.cells, r, c) : undefined; };
   const fmt = (s: string, cl?: Cell) => (cl?.s !== undefined ? wb.styles[cl.s]?.numFmt : undefined);
-  const val = (s: string, r: number, c: number): Scalar => { const cl = cell(s, r, c); return cl?.f !== undefined ? fromStored(cl.c) : (cl?.v ?? null); };
+  const val = (s: string, r: number, c: number): Scalar => { const cl = cell(s, r, c); return cl?.f !== undefined ? fromStored(cl.c) : fromStored(cl?.v); };
   return { value: val, text: (s, r, c) => formatValue(val(s, r, c), fmt(s, cell(s, r, c)), 255).text };
 }
 

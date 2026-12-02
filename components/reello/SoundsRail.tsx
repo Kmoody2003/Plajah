@@ -15,10 +15,12 @@ import { Music2, Loader2, Play, X, Disc3 } from 'lucide-react';
 import { Video } from '../../types';
 import { extractSoundFromVideo, getSound, getVideosUsingSound, SoundRecord } from '../../services/soundsService';
 import MediaThumb from '../ui/MediaThumb';
+import { hostedThumbUrl } from '../../services/video/playback';
 
 const thumbFor = (v?: Partial<Video> | null): string => {
   if (!v) return '';
-  if ((v as any).muxPlaybackId) return `https://image.mux.com/${(v as any).muxPlaybackId}/thumbnail.png?width=480&time=3`;
+  const hosted = hostedThumbUrl(v as any, 'width=480&time=3', null, 'png');
+  if (hosted) return hosted;
   return v.thumbnailUrl || (v as any).coverImageUrl || (v as any).coverImage || '';
 };
 

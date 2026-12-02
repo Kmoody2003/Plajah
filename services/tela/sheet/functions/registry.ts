@@ -31,6 +31,8 @@ export interface FnDef {
   usesHidden?: boolean;
   /** Reaches references computed at runtime (INDIRECT/OFFSET) — treated as volatile. */
   dynamicRefs?: boolean;
+  /** Reads the workbook's Books ledger — recalculated whenever the ledger changes. */
+  usesBooks?: boolean;
   /** Needs `_xlfn.` prefix in OOXML. */
   future?: boolean;
 }

@@ -1,3 +1,4 @@
+import { deviceTokens } from './services/pushTokensCore';
 import express from 'express';
 import { cleanDescription } from './utils/description';
 // NOTE: `vite` is imported LAZILY inside the dev-only branch below. A static top-level import pulls
@@ -21,6 +22,7 @@ import { buildProgramGuide, buildXmltv, buildMrss, nowAndNext, type EpgSlot, typ
 import { slotDurationSec } from './services/fastChannelTimeline';
 import { resolveLine as resolveInventoryLine, planDecrement as planDecrementInventory, variantStockSeed as variantStockSeedInventory, isTracked as isTrackedInventory, isSafeVariantId as isSafeVariantIdInventory } from './services/inventoryCore';
 import { computeTax, parseTaxSettings, normalizeTaxClass, type TaxSettings } from './services/taxCore';
+import { shouldPushChatMessage } from './services/chat/chatCore';
 import { validateTenders, sanitizeTip, parseTenders, tenderLabel, isStoredValueTender, type Tender } from './services/tenderCore';
 import { refundNeedsManager, restockMoveId, REFUND_REASONS, commitRefund, planFromOrderDoc, refundLogOf, orderLinesFromDoc, clawbackPoints, applyClawback, type RefundMethod, type RefundReason } from './services/refundCore';
 import { casUpdate, type CasStore } from './services/casCore';
@@ -47,14 +49,30 @@ import os from 'node:os';
 import Stripe from 'stripe';
 import { coraRouter } from './routes/cora';
 import { createMusicLabRouter } from './routes/musicLab';
+import { createChoraDirectRouter } from './routes/choraDirect';
 import { createAdminFilmIngestRouter, handleMuxAssetReadyForPublicDomain, startPublicDomainAutoIngestScheduler } from './routes/adminFilmIngest';
 import { createAdminPublishAsRouter } from './routes/adminPublishAs';
 import { learnerAuthRouter } from './routes/learnerAuth';
 import { schoolsRouter } from './routes/schools';
 import { elevateAccountsRouter } from './routes/elevateAccounts';
+import { elevateAccessRouter } from './routes/elevateAccess';
+import { enrollmentsRouter } from './routes/enrollments';
+import { coeditRouter, telaMediaRouter } from './routes/coeditSecurity';
+import { hqSecurityRouter } from './routes/hqSecurity';
+import { hqFileRouter } from './routes/hqFile';
+import { mediaTrashRouter, sweepMediaTrash } from './routes/mediaTrash';
+import { canWriteBusinessFiles, hqObjectPathInScope } from './services/hqAccessPolicy';
+import { canOpenHqFile } from './services/hqServerAccess';
+import { clamConfigFromEnv, clamInstream, verdictFromClam, HEURISTICS_NOTE } from './services/hqMalwareScanner';
+import { elevateInvitesRouter } from './routes/elevateInvites';
+import { templateShareRouter } from './routes/templateShare';
+import { curriculumFetchRouter } from './routes/curriculumFetch';
+import { worksheetGradingRouter, splitLegacyWorksheetKeys } from './routes/worksheetGrading';
+import { academiaClassRouter } from './routes/academiaClass';
+import { objectStoreRouter, objectStoreConfigFromEnv } from './routes/objectStore';
 import { createBusinessStaffRouter } from './routes/businessStaff';
 import { registerPermsFor as bizRegisterPermsFor, normalizePerms as normalizeBizPerms, type BizPerm } from './services/businessStaffCore';
-import { staffActorInfo as bizStaffActorInfo } from './services/businessStaffServerCore';
+import { staffActorInfo as bizStaffActorInfo, mergeSeats as mergeBizSeats } from './services/businessStaffServerCore';
 import { payrollConnectRouter } from './routes/payrollConnect';
 import { postmanRouter } from './routes/postman';
 import { articleFeedsRouter } from './routes/articleFeeds';
@@ -63,27 +81,88 @@ import './routes/socialEngage'; // adds inbox + approval routes to socialConnect
 import { blueskyOAuthRouter } from './routes/blueskyOAuth';
 import { fediverseNativeRouter } from './routes/fediverseNative';
 import { blueskyClientRouter } from './routes/blueskyClient';
+import { audiusSessionRouter } from './routes/audiusSession';
+import { threadsOAuthRouter } from './routes/threadsOAuth';
+import { createPodcast20Router } from './routes/podcast20';
+import { createActivityPubRouter, createActivityPubOwnerRouter } from './routes/activitypub';
+import { deliverPostToFollowers, deliverDelete, retryDueDeliveries } from './services/activitypub/delivery';
+import { createNostr } from './routes/nostr';
+import { createOpenPublishRouter } from './routes/openPublish';
+import { createOpenNetworksRouter, defaultOpenNetworksDeps } from './routes/openNetworks';
+import { threadsClientRouter } from './routes/threadsClient';
 import { bookSubmissionsRouter } from './routes/bookSubmissions';
 import { campaignsRouter } from './routes/campaigns';
 import { createPodRouter, fulfillPodOrderFromStripe } from './routes/pod';
 import { createBookVaultRouter } from './routes/bookVault';
 import { createMusicDownloadRouter } from './routes/musicDownload';
 import { createFastVoteRouter } from './routes/fastVote';
+import { cleanRedeemUnits, isInternalPushLink, muxAssetReadable, muxOwnerOf, muxOwnerTag, pushMatchesNotification, ticketActionAllowed } from './services/serverGuards';
 import { createMuseumRouter } from './routes/museum';
+import { createTerraLawRouter } from './routes/terraLaw';
+import { createTelaSignRouter, firestoreSignStore } from './routes/telaSign';
+import { createPasskeyRouter, firestorePasskeyStore } from './routes/passkeys';
 import { createDataCommonsRouter } from './routes/dataCommons';
+import { createMusicLawRouter } from './routes/musicLaw';
 import { createGrantsRouter } from './routes/grants';
 import { createAdminKeysRouter } from './routes/adminKeys';
+import { createAdminPlatformRouter } from './routes/adminPlatform';
+import { createAdPlatformRouter } from './routes/adPlatform';
+import { createCrewRouter } from './routes/crew';
+import { createOnAirRouter } from './routes/onair';
+import { createLexiconRouter } from './routes/lexicon';
+import { createVoicer as createOnAirVoicer } from './services/onair/voice';
 import { createGeminiLane, geminiConfigured, geminiGenerate, laneModel } from './services/ai/geminiLane';
 import { systemText, toAnthropicResponse, toGeminiContents } from './services/ai/anthropicCompat';
+import { teacherPlayer, teacherSystem, teacherTurns } from './services/melos/beats/band/teacherPrompt';
 import { PLATFORM_CUT_PCT as BOOK_PLATFORM_CUT_PCT } from './services/bookmeta/pricing';
+import { plajahPlusBreakdown, saleBreakdown, type SaleBreakdown } from './services/payments/saleFees';
+import { checkSaleRoute, feesFromMeta, fixedCutBreakdown, paymentRouting, saleMeta, subscriptionRouting, type RouteCheck, type SaleRoute } from './services/payments/directRoute';
+import { catalogItem, tierForPrice, itemForLookupKey } from './services/payments/planCatalog';
+import { checkoutPriceFor, creatorCentsFor } from './services/payments/catalogStripe';
 import { readRegistry as readEditionRegistry, licenceActive, entitledEditions, editionOf, type BookVersionStamp } from './services/bookEditions/policy';
 import { createLedgerRouter, appendLedger } from './routes/ledger';
+import { createChoraContribRouter } from './routes/choraContrib';
+import { createLabelRouter } from './routes/labels';
+import { createBackShowRouter } from './routes/backShow';
+import { createLegalAcceptanceRouter } from './routes/legalAcceptance';
+import { createCopyrightRouter } from './routes/copyright';
 import { createSponsorCopiesRouter, activateCopyPool } from './routes/sponsorCopies';
+import { activeRecipients, allocateSplits, checkSplitConfig, createCreatorPayouts, splitsOwedByEarning } from './services/splitPayouts';
 import { createCreativeStorageRouter } from './routes/creativeStorage';
 import { academiaIntegrityRouter } from './routes/academiaIntegrity';
+import { makerBuildRouter } from './routes/makerBuild';
+import { terraNoticeRouter } from './routes/terraNotice';
+import { telaPdfRouter } from './routes/telaPdf';
+import { createGamerRouter } from './routes/gamerNet';
+import { createGameTelemetryRouter } from './routes/gameTelemetry';
+import { liveGamerStore } from './services/gamerNet/liveStore';
+import { verifyIdToken as verifyGamerToken, verifyIdTokenDetailed, fsGetUser as gamerUserDoc } from './services/firebaseAdminRest';
+import { createLiveGameRouter } from './routes/liveGames';
+import { createLivePartyRouter } from './routes/liveParty';
+import { createGamerSocialRouter } from './routes/gamerSocial';
+import { createGamerTogether } from './routes/gamerTogether';
+import { fsQuery as gamerFsQuery } from './services/firebaseAdminRest';
+import { driveRouter } from './routes/drive';
+import { planRouter } from './routes/plan';
+import { driveTransfersRouter } from './routes/driveTransfers';
+import { createBunnyStreamRouter, bunnyWebhookHandler, finishedDocPatch, type HostedVideoRecord } from './routes/bunnyStream';
+import { bunnyStreamConfig, type BunnyStreamConfig } from './services/bunnyStream/core';
+import { createVideo as bunnyCreateVideo, getVideo as bunnyGetVideo, tusUploadAuth as bunnyTusUploadAuth, verifyWebhook as verifyBunnyWebhook, type BunnyVideo } from './services/bunnyStream/server';
+import { createGenCloudRouter, onPackCheckoutCompleted, onPackChargeRefunded, type PackWebhookDeps } from './routes/genCloud';
+import { adaptersFromEnv as genCloudAdapters } from './services/genCloud/providers';
+import { ledgerStore as genCloudLedgerStore, jobStore as genCloudJobStore, LEDGER_COLLECTION as GENCLOUD_LEDGERS } from './services/genCloud/store';
+import { promptModerator as genCloudModerator, firstAvailable as genCloudFirstModerator, geminiModerator as genCloudGeminiModerator, pokeeModerator as genCloudPokeeModerator } from './services/genCloud/moderation';
+import { pokeeChat as genCloudPokeeChat, pokeeAvailable as genCloudPokeeAvailable } from './services/ai/pokeeLane';
+import { openAiModerate as genCloudOpenAiModerate } from './services/safety/mediaSafetyServer';
+import type { PlanId as GenCloudPlanId } from './services/genCloud/tiers';
+import { createHqB2Router, liveHqB2Deps } from './routes/hqB2';
+import { isB2Path, b2ObjectRequest, deleteHqB2Objects } from './services/hq/b2Store';
 import { kithSightingsRouter } from './routes/kithSightings';
 import { createAriaSpeakRouter, decideAriaVoiceAccess } from './routes/ariaSpeak';
 import { createRtcIceRouter } from './routes/rtcIce';
+import { createMeetingsSfuRouter } from './routes/meetingsSfu';
+import { livekitConfigFromEnv } from './services/meetings/livekitServer';
+import { createPrayerCallRouter } from './routes/prayerCall';
 import { registerShuffleRoutes } from './services/shuffle/shuffleServer';
 import { createDefaultShuffleDeps } from './services/shuffle/shuffleDeps';
 import { decideVerifiedAgentTier, type VerifiedAgentTier, type VerifiedFacts } from './services/aria/ariaTier';
@@ -97,7 +176,15 @@ import { veoRouter } from './routes/veo';
 import { floorPlanRouter } from './routes/floorPlan';
 import { taleoRouter, enqueueIfReady as taleoEnqueueIfReady } from './routes/taleo';
 import { createMusicIntelRouter } from './routes/musicIntel';
+import { createReelloIntelRouter, sweepWaiting as reelloIntelSweep } from './routes/reelloIntel';
+import { createStoryIntelRouter } from './routes/storyIntelSources';
+import { createGameStoryRouter } from './routes/gameStory';
+import { createGameStudioJobsRouter, createGameStudioLibraryRouter, createGameStudioForgeRouter } from './routes/gamestudioJobs';
+import { reelloOrgChannelsRouter } from './routes/reelloOrgChannels';
+import { createOrgMediaRouter } from './routes/orgMedia';
 import { authMethodsRouter } from './routes/authMethods';
+import { plajahIdRouter } from './routes/plajahId';
+import { elevateGroupsRouter } from './routes/elevateGroups';
 // Anti-bot layer (docs/ANTI_BOT_PLAYBOOK.md): App Check monitor, signup-check, shared limits.
 import { antiAbuseRouter } from './routes/antiAbuse';
 import { createAppCheckMiddleware, verifyAppCheckTokenStrict } from './services/appCheckServer';
@@ -109,7 +196,8 @@ import { createSecurityCouncilRouter } from './routes/securityCouncil';
 import { homeDiscoveryRouter } from './routes/homeDiscovery';
 import { matterRouter } from './routes/matterRoutes';
 import { localAiRouter } from './routes/localAi';
-import { homeHubRouter, HOME_HUB_ORIGINS, startHomeHub } from './routes/homeHubRoutes';
+import { homeHubRouter, HOME_HUB_ORIGINS, isLoopback, requireHubLocal, requireLan, startHomeHub } from './routes/homeHubRoutes';
+import { isPrivateLanIp, pinLockKeys, signConnectState, verifyConnectState } from './services/serverGuards';
 import { createCustomToken, fsGet, fsSet, fsPatch, fsDelete } from './services/firebaseAdminRest';
 import { sweepReleaseAnnouncements } from './services/releases/releaseAnnouncer';
 import { createReleaseIo } from './routes/releaseAnnouncements';
@@ -162,11 +250,35 @@ import { grossUpCents, giftCentsFromGross, applicationFeePercent } from './servi
 import { receiptPdf, bytesToBase64 } from './services/givingPdf';
 import { receiptEmail, statementEmail, receiptNoOf, statementOrgOf, EMAIL_RE } from './services/givingEmailCore';
 import { createBilling } from './routes/billing';
+import { bumpQuota, PUSH_PAIR_DAILY_LIMIT, PUSH_SENDER_DAILY_LIMIT } from './services/usageQuota';
+import { canOpenSanctuaryItem, itemNamesGatedPath, sanctuaryItemOwner, SANCTUARY_ITEM_OWNER } from './services/sanctuaryMediaCore';
+import { fsAddClassMember, fsClassRoster } from './services/firebaseAdminRest';
+import { mergeOrgFinance, financeViewFor, financeViewLevel } from './services/orgFinanceCore';
+import { ORG_ID_RE, buildOrgManifest, injectOrgHead, type OrgManifestInput } from './services/orgAppIcon';
+import { applyAttribution, checkAttribution, type AttributionDeps } from './services/giftAttributionServer';
 import { deriveAlerts as pulseDeriveAlerts, alertAudience as pulseAudience, prefAllows as pulsePrefAllows } from './services/acctPulse';
 import { isFutureRelease } from './services/releases/visibility';
 import { filmDistributionOf, resolveFilmCharge } from './services/filmPricing';
 import { dbIdFor } from './services/opsCollections';
 import { mirrorDoc, reconcileMirrors, isMirroredPath, subjectToDoc } from './services/opsMirror';
+
+// Stripe TEST MODE (local only): `STRIPE_TEST_MODE=1` or `--stripe-test`. Its keys come from the git-ignored
+// .env.stripe-test.local, loaded FIRST so they win over the live keys in .env.local. getStripe() then refuses any
+// non-test key, store checkouts pay out to one test connected account, and Connect onboarding is switched off so a
+// seller's live account id can never be overwritten by a test one.
+if (process.argv.includes('--stripe-test')) process.env.STRIPE_TEST_MODE = '1';
+const STRIPE_TEST_MODE = process.env.STRIPE_TEST_MODE === '1';
+if (STRIPE_TEST_MODE) {
+  if (process.env.K_SERVICE) throw new Error('STRIPE_TEST_MODE is for local runs only — never set it on Cloud Run.');
+  try {
+    readFileSync('.env.stripe-test.local', 'utf8').split('\n').forEach(line => {
+      const t = line.trim();
+      if (!t || t.startsWith('#') || t.indexOf('=') === -1) return;
+      const k = t.slice(0, t.indexOf('=')).trim(), v = t.slice(t.indexOf('=') + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
+      if (k && !(k in process.env)) process.env[k] = v;
+    });
+  } catch { console.warn('[Stripe test] .env.stripe-test.local not found — copy .env.stripe-test.example and fill it in.'); }
+}
 
 // Load .env.local (development) or .env (production) — no dotenv dependency needed
 for (const envFile of ['.env.local', '.env']) {
@@ -320,6 +432,18 @@ async function gcsUploadWithDownloadToken(
   } catch { return false; }
 }
 
+/** The uploader stamped on a Storage object. Storage rules make the stamp self-only and immutable by others. */
+async function gcsObjectOwner(objectPath: string): Promise<string | null> {
+  const token = await getGoogleAccessToken();
+  if (!token) return null;
+  try {
+    const res = await fetch(`https://storage.googleapis.com/storage/v1/b/${STORAGE_BUCKET}/o/${encodeURIComponent(objectPath)}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return null;
+    const j = await res.json() as { metadata?: { ownerUid?: string } };
+    return j.metadata?.ownerUid || null;
+  } catch { return null; }
+}
+
 async function gcsDownload(objectPath: string): Promise<Buffer | null> {
   const token = await getGoogleAccessToken();
   if (!token) return null;
@@ -334,7 +458,7 @@ async function gcsDownload(objectPath: string): Promise<Buffer | null> {
 /** Download a remote URL to a local temp file (ffmpeg can't reliably loop a remote image). */
 async function fetchToTmp(url: string, ext: string): Promise<string | null> {
   try {
-    const res = await fetch(url);
+    const res = await safeOutboundFetch(url);
     if (!res.ok) return null;
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length < 100) return null;
@@ -989,6 +1113,22 @@ const fetchFirebaseDoc = async (collection: string, id: string) => {
   } catch(e) { return null; }
 };
 
+/** The public fields an org's home-screen manifest needs, read from organizations/{id}. Null if missing. */
+async function orgForAppIcon(orgId: string): Promise<OrgManifestInput | null> {
+  const doc = await fetchFirebaseDoc('organizations', orgId);
+  const f = doc?.fields;
+  if (!f) return null;
+  const icon = f.appIcon?.mapValue?.fields || {};
+  const str = (v: any) => (typeof v?.stringValue === 'string' ? v.stringValue : undefined);
+  return {
+    id: orgId, name: str(f.name), tagline: str(f.tagline), logoUrl: str(f.logoUrl),
+    appIcon: {
+      icon192: str(icon.icon192), icon512: str(icon.icon512), maskable512: str(icon.maskable512), apple180: str(icon.apple180),
+      shortName: str(icon.shortName), themeColor: str(icon.themeColor),
+    },
+  };
+}
+
 // Decode a Firestore REST document's typed `fields` into plain JSON. Scalars + arrays
 // of scalars (e.g. fcmTokens) are decoded; nested maps are left undefined (not needed here).
 const decodeFirestoreScalar = (v: any = {}): any =>
@@ -1042,10 +1182,16 @@ const queryFirebase = async (collectionId: string, filters: Array<{ field: strin
 // retention sweep. Numeric filter values are serialized as doubleValue to match how
 // the Firestore JS SDK writes client-set timestamps (retentionDeleteAt / expiresAt);
 // integer/double compare numerically in Firestore, but this avoids any type mismatch.
+/** Active Plajah+ (same statuses the rest of billing treats as paid). */
+async function hasPlajahPlusSub(uid: string): Promise<boolean> {
+  const subs = await queryFirebase('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 10);
+  return subs.some((s: any) => ['active', 'trialing', 'past_due'].includes(String(s.status)));
+}
 const fsQueryDocs = async (
   collectionId: string,
   filters: Array<{ field: string; op: string; value: any }>,
   limitN = 200,
+  strict = false,   // throw on a failed read, for callers where "failed" must not look like "none"
 ): Promise<Array<{ id: string; data: Record<string, any> }>> => {
   const projectId = 'gen-lang-client-0665118474';
   const dbId = dbIdFor(collectionId);
@@ -1056,12 +1202,12 @@ const fsQueryDocs = async (
   const body = { structuredQuery: { from: [{ collectionId }], where, limit: limitN } };
   try {
     const res = await fetch(url, { method: 'POST', headers: { ...(await firestoreAuthHeaders()), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!res.ok) return [];
+    if (!res.ok) { if (strict) throw new Error(`query ${collectionId} failed: ${res.status}`); return []; }
     const data = await res.json();
     return (Array.isArray(data) ? data : [])
       .filter((r: any) => r.document)
       .map((r: any) => ({ id: String(r.document.name).split('/').pop()!, data: decodeFirestoreFields(r.document.fields) }));
-  } catch { return []; }
+  } catch (e) { if (strict) throw e; return []; }
 };
 
 // The public-facing host. Firebase Hosting proxies to Cloud Run with the internal
@@ -1517,6 +1663,7 @@ const injectMetaTags = async (html: string, query: any, host: string) => {
 function getStripe(): any {
   const key = process.env.STRIPE_SECRET_KEY;
   if (!key || key.startsWith('sk_live_YOUR')) throw new Error('Stripe secret key not configured');
+  if (STRIPE_TEST_MODE && !/^(sk|rk)_test_/.test(key)) throw new Error('Stripe test mode is on but STRIPE_SECRET_KEY is not a test key — refusing to use it.');
   // ESM server: use the static import (the old require('stripe') threw
   // "require is not defined"). Kept untyped so the many Stripe call sites,
   // written against an `any`, don't need re-typing.
@@ -1828,7 +1975,7 @@ async function firestoreArrayUnion(path: string, field: string, values: string[]
 async function enrollPaidLearner(courseId: string, uid: string, now = Date.now()): Promise<boolean> {
   let ok = false;
   for (let i = 0; i < 3 && !ok; i++) {
-    ok = await firestoreArrayUnion(`classrooms/${courseId}`, 'enrolledStudents', [uid]);
+    ok = (await fsAddClassMember(courseId, uid, 'payment')) !== 'error';
     if (!ok) await new Promise(r => setTimeout(r, 400 * (i + 1)));
   }
   if (ok) {
@@ -1978,40 +2125,19 @@ const resendEmail = process.env.RESEND_API_KEY ? async (to: string, subject: str
   return r.ok;
 } : undefined;
 
-/**
- * Transfer one earning's creator share to the creator's Stripe Connect account and mark the row
- * paid_out. Safe to call repeatedly: the Stripe idempotency key is per earning, so a retry returns
- * the original transfer instead of sending money twice. Returns false (row stays 'pending') when the
- * creator has no Connect account yet or Stripe refuses the transfer.
- */
-async function payCreatorEarning(earningId: string, creatorUid: string, amountCents: number, category: string, paymentIntentId = ''): Promise<boolean> {
-  if (!(amountCents > 0)) return false;
-  const user = await firestoreRead('users', creatorUid);
-  const destination = user?.stripeConnectAccountId as string | undefined;
-  if (!destination) return false;
-  try {
-    const stripe = getStripe();
-    // Tie the transfer to the buyer's charge when we have it, so it can go out before the
-    // platform balance settles; a later sweep has no charge and draws on available balance.
-    let sourceTransaction: string | undefined;
-    if (paymentIntentId) {
-      try { sourceTransaction = (await stripe.paymentIntents.retrieve(paymentIntentId))?.latest_charge || undefined; } catch { /* fall back to balance */ }
-    }
-    const transfer = await stripe.transfers.create({
-      amount: amountCents,
-      currency: 'usd',
-      destination,
-      ...(sourceTransaction ? { source_transaction: sourceTransaction } : {}),
-      metadata: { type: 'creator_earning', earningId, creatorUid, category },
-    }, { idempotencyKey: `earning_${earningId}` });
-    await firestoreWrite('creatorEarnings', earningId, { status: 'paid_out', transferId: transfer.id, paidOutAt: Date.now() });
-    return true;
-  } catch (e: any) {
-    console.error(`[Connect] earning ${earningId} transfer failed:`, e?.message || e);
-    await firestoreWrite('creatorEarnings', earningId, { lastPayoutError: String(e?.message || e).slice(0, 300), lastPayoutAttemptAt: Date.now() });
-    return false;
-  }
-}
+/** Every payout to a creator or collaborator goes through here (services/splitPayouts.ts). */
+const creatorPayouts = createCreatorPayouts({
+  read: (c, id) => firestoreGetDeep(c, id),
+  createOnce: (c, id, d) => firestoreCreateOnce(c, id, d),
+  patch: (c, id, d) => firestoreWrite(c, id, d),
+  query: (c, f, n) => fsQueryDocs(c, f, n, true),
+  getStripe: () => getStripe(),
+  // One nudge per person, however many sales are waiting on them.
+  notifyAwaitingConnect: async uid => {
+    if ((await firestoreCreateOnce('ledgerReceipts', `split_connect_nudge_${uid}`, { at: Date.now() })) !== 'created') return;
+    await firestoreCreate('notifications', { userId: uid, senderId: 'plajah-payments', senderName: 'Plajah Payments', senderPhoto: '', type: 'SYSTEM', title: 'You have a split payment waiting', message: 'A collaborator shared a sale with you. Connect payouts to receive it. Everything owed is held until you do.', link: 'CREATOR', isRead: false, timestamp: Date.now() });
+  },
+});
 
 /** Mirror a Stripe subscription's status onto its Plajah+ row(s) (found by stripeSubscriptionId). */
 async function syncPlajahPlusSubscription(sub: any, deleted: boolean): Promise<void> {
@@ -2055,38 +2181,171 @@ async function revokeContentPurchase(charge: any): Promise<void> {
   if ((await firestoreCreateOnce('ledgerReceipts', `refund_${charge.id}`, { at: now })) === 'created') {
     await appendLedger({ event: 'REVOKE', workKind: meta.kind, workId: meta.contentId, at: now, subjectUid: meta.uid, licenseId: licId, ...(upgradeEdition ? { edition: upgradeEdition } : {}), paymentRef: pi, note: 'refund' });
   }
-  // Take back what the creator was paid for this sale.
-  if (!pi) return;
-  const rows = await fsQueryDocs('creatorEarnings', [{ field: 'stripePaymentIntentId', op: 'EQUAL', value: pi }], 5);
-  for (const r of rows) {
-    if (r.data.status === 'refunded') continue;
-    if (r.data.transferId) {
-      try { await getStripe().transfers.createReversal(String(r.data.transferId), {}, { idempotencyKey: `reverse_${r.id}` }); }
-      catch (e: any) { console.error(`[Connect] reversal for ${r.id} failed:`, e?.message || e); }
-    }
-    await firestoreWrite('creatorEarnings', r.id, { status: 'refunded', refundedAt: now });
+}
+
+// Sales recorded on the creator ledgers. Those routed 'direct' only log the charge and pay nothing here.
+// Left out on purpose: sanctuary_pledge, store_order and artist_gift keep their own records.
+// Plajah+ is a creator earning only when bound to one creator; it used to be logged to the subscriber.
+const CREATOR_PAYMENT_TYPES: Record<string, string> = {
+  plajahplus: 'plajahplus',
+  live_tip: 'tip',
+  digital_sale: 'digital_sale',
+  sanctuary_membership: 'sanctuary',
+  sanctuary_unlock: 'sanctuary',
+  club_membership: 'club',
+  seedraiser_pledge: 'seedraiser',
+  content_purchase: 'content_purchase',
+  copy_pool: 'content_purchase',     // sponsored/gift copies of a book (routes/sponsorCopies.ts)
+  event_ticket: 'other',
+};
+const DESTINATION_CHARGE_TYPES = new Set(['live_tip']);
+const RECURRING_PAYMENT_TYPES = new Set(['plajahplus', 'sanctuary_membership', 'club_membership']);
+
+/**
+ * Plajah+ for an organization or business (Plajah's own revenue, not a creator sale). A shop id is an org id or a
+ * business owner's uid; a business plan is keyed `biz:<uid>` so it never unlocks that person's personal perks.
+ */
+async function plusEntityFor(b: string): Promise<{ kind: 'ORG' | 'BUSINESS'; key: string }> {
+  const org = await firestoreGetDeep('organizations', b).catch(() => null);
+  return org ? { kind: 'ORG', key: b } : { kind: 'BUSINESS', key: `biz:${b}` };
+}
+/** The direct-sales fee waiver for a shop: the org's or business's own Plajah+, or the owner's personal one. */
+async function shopHasPlajahPlus(b: string): Promise<boolean> {
+  if (await sellerHasPlajahPlus(b)) return true;           // a person's Plajah+, or an org's (keyed by org id)
+  return sellerHasPlajahPlus(`biz:${b}`);                  // a business's Plajah+
+}
+
+async function sellerHasPlajahPlus(uid: string): Promise<boolean> {
+  try {
+    const subs = await queryFirebase('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 10);
+    return subs.some((s: any) => ['active', 'trialing', 'past_due'].includes(String(s.status)));
+  } catch (e: any) {
+    console.error('[Fees] Plajah+ lookup failed:', e?.message || e);
+    return false;
   }
 }
 
-/** Pay every still-pending content sale owed to one creator (run after they connect payouts). */
-async function payPendingCreatorEarnings(creatorUid: string): Promise<{ paid: number; pending: number }> {
-  const rows = await fsQueryDocs('creatorEarnings', [
-    { field: 'creatorUid', op: 'EQUAL', value: creatorUid },
-    { field: 'status', op: 'EQUAL', value: 'pending' },
-  ], 200);
-  let paid = 0, pending = 0;
-  // Every platform-collected category the checkout webhook records as 'pending' (destination
-  // charges are logged 'paid_direct' and never land here).
-  const SWEEPABLE = new Set(['content_purchase', 'sanctuary', 'club', 'seedraiser', 'digital_sale', 'plajahplus']);
-  for (const r of rows) {
-    // Older club/seedraiser rows could name the BUYER as creatorUid, so only rows written since that
-    // fix (payeeVerified) are paid out; content sales always resolved the payee server-side.
-    if (!SWEEPABLE.has(r.data.category) || !String(r.id).startsWith('cs_')) continue;
-    if (r.data.category !== 'content_purchase' && r.data.payeeVerified !== true) continue;
-    const cents = Number(r.data.creatorNetCents) || 0;
-    if (await payCreatorEarning(r.id, creatorUid, cents, r.data.category)) paid++; else pending++;
+async function userCanReceive(account: string): Promise<boolean> {
+  try { return !!(await getStripe().accounts.retrieve(account)).payouts_enabled; } catch { return false; }
+}
+
+/** A seller's split config, or null if they have none. A failed read throws: it must not drop collaborators. */
+async function readCreatorSplits(uid: string): Promise<any | null> {
+  const url = `https://firestore.googleapis.com/v1/projects/gen-lang-client-0665118474/databases/${dbIdFor('creatorSplits')}/documents/creatorSplits/${encodeURIComponent(uid)}`;
+  const res = await fetch(url, { headers: await firestoreAuthHeaders() });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`creatorSplits read failed: ${res.status}`);
+  return res.json();
+}
+
+/** How this seller's sale must be routed, or why it can't be taken. See services/payments/directRoute.ts. */
+async function saleRouteFor(sellerUid: string, category: string, noun?: string): Promise<RouteCheck> {
+  const splitDoc = await readCreatorSplits(sellerUid);
+  const collaborators = activeRecipients(splitDoc?.fields?.recipients?.stringValue, splitDoc?.fields?.appliesTo?.stringValue, sellerUid, category);
+  return checkSaleRoute({
+    accountOf: async uid => (await firestoreRead('users', uid))?.stripeConnectAccountId as string | undefined,
+    canReceive: userCanReceive,
+  }, sellerUid, collaborators, noun);
+}
+
+/** Everything a checkout needs for one seller's sale. isBook carries the published Lorea cut. */
+async function prepareSale(sellerUid: string, category: string, grossCents: number, opts: { noun?: string; isBook?: boolean } = {}): Promise<{ ok: false; error: string } | { ok: true; route: SaleRoute; fees: SaleBreakdown; meta: Record<string, string> }> {
+  const route = await saleRouteFor(sellerUid, category, opts.noun);
+  if (route.ok === false) return route;
+  const fees = opts.isBook ? fixedCutBreakdown(grossCents, BOOK_PLATFORM_CUT_PCT) : saleBreakdown(grossCents, await sellerHasPlajahPlus(sellerUid));
+  return { ok: true, route, fees, meta: saleMeta(route, fees) };
+}
+
+/**
+ * Record one paid sale or renewal on the ledgers and pay what's owed. Safe to repeat for the same saleId.
+ * Returns false when it couldn't be recorded, so the webhook can ask Stripe to send the event again.
+ */
+async function recordCreatorSale(sale: { saleId: string; meta: Record<string, string>; grossCents: number; paymentIntentId: string; renewal?: boolean }): Promise<boolean> {
+  const { saleId: earningId, meta, grossCents, paymentIntentId } = sale;
+  const now = Date.now();
+  const isDirect = DESTINATION_CHARGE_TYPES.has(meta.type) || meta.route === 'direct';
+  const earningCategory = CREATOR_PAYMENT_TYPES[meta.type];
+  // Never fall back to meta.uid — that is the buyer, not the creator.
+  const recipientUid = meta.type === 'plajahplus'
+    ? (meta.isMorph === 'true' ? '' : meta.boundCreatorId || '')
+    : meta.creatorUid || meta.artistId || '';
+  if (!earningCategory || !recipientUid || !grossCents) return true;
+
+  // Plajah+ pays a fixed amount by tier. Other sales record what their checkout stamped (services/payments/directRoute).
+  const fees = meta.type === 'plajahplus' ? plajahPlusBreakdown(grossCents, Number(meta.tier) || 1)
+    : feesFromMeta(meta) ?? saleBreakdown(grossCents, await sellerHasPlajahPlus(recipientUid));
+  const { feePct: platformFeePct, platformFeeCents } = fees;
+  const netCents         = grossCents - platformFeeCents - fees.processingCents;
+
+  const splitDoc = isDirect ? null : await readCreatorSplits(recipientUid);
+  const activeSplits = activeRecipients(splitDoc?.fields?.recipients?.stringValue, splitDoc?.fields?.appliesTo?.stringValue, recipientUid, earningCategory);
+  const { creatorNetCents, lines: splitDetails } = allocateSplits(netCents, activeSplits);
+
+  const baseTitle =
+    meta.type === 'live_tip'             ? `Tip${meta.title ? ` — ${meta.title}` : ''}` :
+    meta.type === 'digital_sale'          ? `Sale${meta.title ? `: ${meta.title}` : ''}` :
+    meta.type === 'sanctuary_membership'  ? `Sanctuary Membership` :
+    meta.type === 'plajahplus'            ? `Plajah+ Subscription` :
+    meta.type === 'club_membership'       ? `Club Membership` :
+    meta.type === 'seedraiser_pledge'     ? `SeedRaiser Pledge` :
+    meta.type === 'event_ticket'          ? `Tickets${meta.tierName ? `: ${meta.tierName}` : ''}` :
+    meta.type === 'copy_pool'             ? `Gift copies (${meta.quantity || '?'})${meta.title ? `: ${meta.title}` : ''}` :
+    meta.type === 'content_purchase'      ? `${meta.kind === 'book' ? 'Book' : meta.kind === 'album' ? 'Album' : meta.kind === 'track' ? 'Track' : 'Film'} ${meta.grant === 'RENTAL' ? 'Rental' : 'Sale'}${meta.title ? `: ${meta.title}` : ''}` : 'Payment';
+  const earningTitle = sale.renewal ? `${baseTitle} renewal` : baseTitle;
+
+  // Deterministic id per sale: a re-fired webhook finds the row and doesn't pay twice.
+  const claimed = await firestoreCreateOnce('creatorEarnings', earningId, {
+    creatorUid:            recipientUid,
+    payerUid:              meta.uid || '',
+    category:              earningCategory,
+    grossCents,
+    platformFeeCents,
+    platformFeePct,
+    netCents,
+    creatorNetCents,
+    splits:                JSON.stringify(splitDetails),
+    title:                 earningTitle,
+    stripePaymentIntentId: paymentIntentId,
+    status:                isDirect ? 'paid_direct' : 'pending',
+    payeeVerified:         true,
+    splitLedger:           true,
+    timestamp:             now,
+  });
+  if (claimed === 'error') return false;
+  if (isDirect) return true;
+
+  // Send the creator's own share now. An earlier delivery that crashed here is finished by the retry job.
+  if (claimed === 'created' && creatorNetCents > 0) await creatorPayouts.payEarning(earningId, true);
+
+  // Record what each collaborator is owed, then pay it. A re-fired event finishes rows an earlier
+  // delivery didn't get to, using the amounts stored on the earning.
+  const owed = claimed === 'created' ? splitDetails : splitsOwedByEarning(await firestoreGetDeep('creatorEarnings', earningId));
+  if (!owed.length) return true;
+  const recorded = await creatorPayouts.recordAndPay({ earningId, fromCreatorUid: recipientUid, category: earningCategory, title: earningTitle, paymentIntentId, lines: owed });
+  return recorded.ok;
+}
+
+/** A subscription renewal is a sale like the first payment, which the checkout webhook records. */
+async function recordSubscriptionRenewal(invoice: any): Promise<boolean> {
+  if (!['subscription_cycle', 'subscription_update'].includes(invoice?.billing_reason) || !(invoice.amount_paid > 0)) return true;
+  const subId = invoiceSubscriptionId(invoice);
+  if (!subId) return true;
+  const stripe = getStripe();
+  let meta: Record<string, string> = invoiceSubscriptionMeta(invoice);
+  try {
+    if (!RECURRING_PAYMENT_TYPES.has(meta.type)) meta = (await stripe.subscriptions.retrieve(subId)).metadata || {};
+    if (meta.type === 'church_donation') return true;
+    // Club and Plajah+ subscriptions started without metadata on the subscription: the checkout session has it.
+    if (!RECURRING_PAYMENT_TYPES.has(meta.type)) meta = (await stripe.checkout.sessions.list({ subscription: subId, limit: 1 })).data[0]?.metadata || {};
+    if (!RECURRING_PAYMENT_TYPES.has(meta.type)) return true;
+    // Newer webhook payloads drop invoice.payment_intent; re-read through our pinned-version client.
+    const full = invoice.payment_intent ? invoice : await stripe.invoices.retrieve(invoice.id);
+    const paymentIntentId = idOf(full.payment_intent) || '';
+    return await recordCreatorSale({ saleId: `inv_${invoice.id}`, meta, grossCents: invoice.amount_paid, paymentIntentId, renewal: true });
+  } catch (e: any) {
+    console.error('[Payouts] renewal failed:', invoice?.id, e?.message || e);
+    return false;
   }
-  return { paid, pending };
 }
 
 /**
@@ -2204,12 +2463,42 @@ async function autoPost(orgId: string, make: (sys: SysAccounts) => DraftJournal)
   catch (e: any) { console.error('[Elevate] journal skipped:', e?.message); return null; }
 }
 
+/** A business page plus its seats, which aren't on the public doc any more. */
+async function businessPageWithSeats(pageId: string): Promise<Record<string, any> | null> {
+  const [page, seats] = await Promise.all([firestoreGetDeep('businessPages', pageId), firestoreGetDeep(`businessPages/${pageId}/private`, 'staff')]);
+  return page ? mergeBizSeats(page, seats as any) : null;
+}
+/** organizations/{id} plus its private/finance doc (EIN, legal name, finance settings, Stripe account). */
+async function orgWithFinance(orgId: string, pre?: Record<string, any> | null): Promise<Record<string, any> | null> {
+  const [org, fin] = await Promise.all([pre ? Promise.resolve(pre) : firestoreGetDeep('organizations', orgId), firestoreGetDeep(`organizations/${orgId}/private`, 'finance')]);
+  return org ? mergeOrgFinance(org, fin) : null;
+}
+/** The org's connected Stripe account, or undefined. */
+async function orgStripeAccount(orgId: string): Promise<string | undefined> {
+  return (await orgWithFinance(orgId))?.stripeAccountId || undefined;
+}
+/** Where a shop's sales pay out: the org's account, else the owner's. In Stripe test mode, always the one test account. */
+async function shopPayoutAccount(b: string): Promise<string | undefined> {
+  if (STRIPE_TEST_MODE) return process.env.STRIPE_TEST_DESTINATION || undefined;
+  const acct = await orgStripeAccount(b);
+  if (acct) return acct;
+  return (await firestoreRead('users', b))?.stripeConnectAccountId || undefined;
+}
+/** Bind a Stripe account to an org: the id goes on the private doc, donors see only a flag, webhooks use the index. */
+async function saveOrgStripeAccount(orgId: string, acct: string): Promise<boolean> {
+  const now = Date.now();
+  const saved = await firestorePatchDeep(`organizations/${orgId}/private`, 'finance', { stripeAccountId: acct, updatedAt: now });
+  const indexed = await firestorePatchDeep('stripeAccountOrgs', acct, { orgId, at: now });
+  const flagged = await firestorePatchDeep('organizations', orgId, { canReceiveGiving: true, updatedAt: now });
+  return saved && indexed && flagged;
+}
+
 /** Finance-staff gate, read server-side from the org doc (never trust the client). */
 async function assertOrgFinanceAccess(uid: string, orgId: string): Promise<{ org: Record<string, any> } | { error: string; status: number }> {
-  const org = await firestoreGetDeep('organizations', orgId);
+  const org = await orgWithFinance(orgId);
   if (!org) return { error: 'Organization not found', status: 404 };
   const inList = (k: string) => Array.isArray(org[k]) && org[k].includes(uid);
-  if (org.creatorId === uid || inList('admins') || inList('financeUids') || inList('accountingUids') || inList('pastorUids')) return { org };
+  if (org.creatorId === uid || inList('itAdminUids') || inList('seniorPastorUids') || inList('financeUids') || inList('accountingUids')) return { org };
   try { if (await fetchFirebaseDoc('admins', uid)) return { org }; } catch { /* fall through */ }
   return { error: 'Finance access required', status: 403 };
 }
@@ -2218,6 +2507,9 @@ async function stripeStateWrite(orgId: string, patch: Record<string, any>) {
   await firestorePatchDeep('chmsFinanceMeta', `stripe_${orgId}`, deepClean({ ...patch, id: `stripe_${orgId}`, orgId, kind: 'STRIPE_STATE', createdAt: Date.now(), createdBy: 'stripe' }));
 }
 async function orgForStripeAccount(acct: string): Promise<string | null> {
+  const hit = await firestoreGetDeep('stripeAccountOrgs', acct);
+  if (hit?.orgId) return String(hit.orgId);
+  // Not yet indexed: the public copy, until migrateOrgFinance has stripped it.
   const r = await fsQueryDocs('organizations', [{ field: 'stripeAccountId', op: 'EQUAL', value: acct }], 1);
   return r[0]?.id || null;
 }
@@ -2271,7 +2563,7 @@ async function recordOnlineGift(a: {
 async function sendGiftReceipt(orgId: string, giftId: string, o: { email?: string; uid?: string; createdSec: number; recurring?: boolean }): Promise<void> {
   if (!process.env.RESEND_API_KEY) return;
   if (Date.now() / 1000 - o.createdSec > 3 * 86400) return;
-  const [org, gift] = await Promise.all([firestoreGetDeep('organizations', orgId), firestoreRead('chmsContributions', giftId)]);
+  const [org, gift] = await Promise.all([orgWithFinance(orgId), firestoreRead('chmsContributions', giftId)]);
   if (!org || !gift || gift.receiptSentAt || gift.status === 'VOID') return;
   if (org.financeSettings?.emailReceipts === false) return;
   let to = o.email && EMAIL_RE.test(o.email) ? o.email : '';
@@ -2311,6 +2603,14 @@ async function attachGiftFinancials(orgId: string, giftId: string, chargeId: str
     await autoPost(orgId, sys => feeEntry(sys, { id: bt.id, date: elevDate(ch.created), amount: fee, fundId: g?.fundId, memo: 'Stripe processing fee' }));
   }
 }
+
+/** Fundraiser / auction / raffle / dues crediting for church_donation gifts (services/giftAttributionServer). */
+const giftAttributionDeps: AttributionDeps = {
+  read: (c, id) => firestoreGetDeep(c, id),
+  patch: (c, id, d) => firestorePatchDeep(c, id, d),
+  createOnce: (c, id, d) => firestoreCreateOnce(c, id, d),
+  increment: (path, by) => firestoreIncrement(path, by),
+};
 
 async function handleChurchSessionPaid(session: any) {
   const meta = session.metadata || {};
@@ -2778,7 +3078,8 @@ async function startServer() {
     const body: Buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body || {}));
     try {
       // 1. Signature (unless explicitly disabled for local dev)
-      if (process.env.ALEXA_SKIP_SIGNATURE !== 'true') {
+      const skipAlexaSignature = process.env.ALEXA_SKIP_SIGNATURE === 'true' && !process.env.K_SERVICE && process.env.NODE_ENV !== 'production';
+      if (!skipAlexaSignature) {
         const certUrl = String(req.headers['signaturecertchainurl'] || '');
         const signature = String(req.headers['signature'] || '');
         if (!certUrl || !signature || !(await verifyAlexaSignature(certUrl, signature, body))) {
@@ -2806,6 +3107,9 @@ async function startServer() {
     }
   });
 
+  // Cloud-generation credit packs: set where /api/gen-cloud is mounted (below); used by the webhook.
+  let genCloudPackDeps: PackWebhookDeps | null = null;
+
   // ── Stripe Webhook — MUST be raw body BEFORE express.json() ──────────────
   app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
     const sig = req.headers['stripe-signature'] as string;
@@ -2824,6 +3128,8 @@ async function startServer() {
     }
 
     const now = Date.now();
+    // Money we couldn't record: answer non-2xx so Stripe sends the event again.
+    let needsRedelivery = false;
 
     try {
       switch (event.type) {
@@ -2834,16 +3140,39 @@ async function startServer() {
           const custId = session.customer;
           const mode = session.mode;
 
+          // The money is recorded first and is safe to repeat, so nothing below can lose it. Refunds and
+          // disputes find rows by payment intent, which a subscription checkout only exposes on its invoice.
+          try {
+            const paymentIntentId = idOf(session.payment_intent)
+              || (session.invoice ? idOf((await getStripe().invoices.retrieve(idOf(session.invoice))).payment_intent) || '' : '');
+            if (!(await recordCreatorSale({ saleId: `cs_${session.id}`, meta, grossCents: session.amount_total, paymentIntentId }))) needsRedelivery = true;
+          } catch (e: any) {
+            console.error('[Payouts] sale not recorded:', session.id, e?.message || e);
+            needsRedelivery = true;
+          }
+
+          // Cloud-generation credit packs: idempotent per session, so this runs before the fulfilment gate
+          // and a failed grant is retried by Stripe (services/genCloud/packs.ts).
+          if (meta.type === 'gencloud_pack') {
+            try {
+              if (!genCloudPackDeps) throw new Error('gen-cloud not mounted');
+              await onPackCheckoutCompleted(session, genCloudPackDeps);
+            } catch (e: any) { console.error('[genCloud] pack not granted:', session.id, e?.message || e); needsRedelivery = true; }
+          }
+
+          // Tickets, pledges, points and the rest below aren't safe to repeat, so a resent event skips them.
+          const fulfilment = await firestoreCreateOnce('stripeSessionsFulfilled', session.id, { at: now, type: meta.type || '' });
+          if (fulfilment === 'error') needsRedelivery = true;
+          if (fulfilment !== 'created') break;
+
           if (mode === 'subscription' && meta.type === 'plajahplus') {
             const stripe = getStripe();
             const sub = await stripe.subscriptions.retrieve(subId);
-            const priceId = sub.items.data[0]?.price?.id ?? '';
-            const tierMap: Record<string, string> = {
-              [process.env.STRIPE_PRICE_TIER1 ?? '']: '1',
-              [process.env.STRIPE_PRICE_TIER2 ?? '']: '2',
-              [process.env.STRIPE_PRICE_TIER3 ?? '']: '3',
-            };
-            const tier = tierMap[priceId] ?? '1';
+            const subPrice = sub.items.data[0]?.price;
+            // Catalog prices by lookup key; legacy Spark/Glow/Nova prices (kept for existing members) by env id.
+            const catalogHit = itemForLookupKey(subPrice?.lookup_key ?? undefined);
+            const tier = String(tierForPrice({ id: subPrice?.id, lookup_key: subPrice?.lookup_key }, process.env) ?? (catalogHit ? 3 : Number(meta.tier) || 1));
+            const planId = catalogHit?.item.planId || ({ '1': 'spark', '2': 'glow', '3': 'nova' } as Record<string, string>)[tier] || 'spark';
 
             const docId = `${meta.uid}_${subId}`;
             await firestoreWrite('plajahPlusSubscriptions', docId, {
@@ -2852,6 +3181,8 @@ async function startServer() {
               stripeSubscriptionId: subId,
               stripeCustomerId: custId,
               tier: parseInt(tier),
+              planId,
+              billingInterval: subPrice?.recurring?.interval || 'month',
               status: 'active',
               isMorph: meta.isMorph === 'true',
               boundCreatorId: meta.boundCreatorId || '',
@@ -2871,6 +3202,27 @@ async function startServer() {
               const currentPoints = parseInt(userDoc.fields.points?.integerValue ?? '0');
               await firestoreWrite('users', meta.uid, { points: currentPoints + (TIER_POINTS[tier] ?? 100), updatedAt: now });
             }
+          }
+
+          // Plajah+ for an organization or business: the row is keyed by the entity, so its shop sells at 0%.
+          if (mode === 'subscription' && meta.type === 'plajahplus_entity' && meta.subscriberKey && subId) {
+            const sub = await getStripe().subscriptions.retrieve(subId);
+            const docId = `${String(meta.subscriberKey).replace(/[^A-Za-z0-9_-]/g, '_')}_${subId}`;
+            await firestoreWrite('plajahPlusSubscriptions', docId, {
+              id: docId,
+              subscriberId: String(meta.subscriberKey),
+              subscriberKind: meta.kind === 'ORG' ? 'ORG' : 'BUSINESS',
+              entityId: String(meta.entityId || ''),
+              purchasedBy: String(meta.uid || ''),
+              stripeSubscriptionId: subId,
+              stripeCustomerId: custId || '',
+              tier: 0,
+              status: String(sub.status || 'active'),
+              currentPeriodEnd: (subPeriodEnd(sub) || 0) * 1000,
+              cancelAtPeriodEnd: !!sub.cancel_at_period_end,
+              createdAt: now,
+              updatedAt: now,
+            });
           }
 
           if (mode === 'payment' && meta.type === 'adpackage') {
@@ -2916,9 +3268,30 @@ async function startServer() {
 
           // Plajah+ rebind fee paid: move the subscription to the new creator.
           if (mode === 'payment' && meta.type === 'rebind' && meta.uid && meta.subscriptionId && meta.newCreatorId) {
-            await firestoreWrite('plajahPlusSubscriptions', `${meta.uid}_${meta.subscriptionId}`, {
-              boundCreatorId: meta.newCreatorId, isMorph: false, updatedAt: now,
-            });
+            // Renewals must follow the binding, so the Stripe subscription moves first.
+            try {
+              const stripe = getStripe();
+              const sub = await stripe.subscriptions.retrieve(meta.subscriptionId);
+              const gross = Number(sub.items?.data?.[0]?.price?.unit_amount) || 0;
+              const route = await saleRouteFor(meta.newCreatorId, 'plajahplus');
+              if (route.ok === false) {
+                // The new creator stopped being payable after checkout, so the fee bought nothing.
+                console.error('[Plajah+] rebind refused, refunding fee:', meta.subscriptionId, route.error);
+                await stripe.refunds.create({ payment_intent: idOf(session.payment_intent), metadata: { type: 'rebind_refused' } }, { idempotencyKey: `rebind_refund_${session.id}` });
+              } else {
+                const routing = subscriptionRouting(route, gross, plajahPlusBreakdown(gross, Number(sub.metadata?.tier) || 1));
+                await stripe.subscriptions.update(meta.subscriptionId, {
+                  metadata: { ...sub.metadata, boundCreatorId: meta.newCreatorId, isMorph: 'false', route: route.route },
+                  ...(route.route === 'direct' ? routing : { transfer_data: '', application_fee_percent: '' }),
+                });
+                await firestoreWrite('plajahPlusSubscriptions', `${meta.uid}_${meta.subscriptionId}`, {
+                  boundCreatorId: meta.newCreatorId, isMorph: false, updatedAt: now,
+                });
+              }
+            } catch (e: any) {
+              console.error('[Plajah+] rebind failed:', meta.subscriptionId, e?.message || e);
+              needsRedelivery = true;
+            }
           }
 
           if (mode === 'payment' && meta.type === 'seedraiser_pledge') {
@@ -2973,6 +3346,8 @@ async function startServer() {
               stripePaymentIntentId: (session.payment_intent as string) || '',
               purchasedAt: now,
             });
+            // The marker firestore.rules check: this buyer may open this one gated item.
+            if (meta.uid && meta.itemId) await firestoreWrite('sanctuaryUnlocks', `${meta.uid}_${meta.itemId}`, { uid: meta.uid, itemId: meta.itemId, sanctuaryId: meta.creatorId || '', at: now });
           }
 
           // ── Print-on-demand order paid: record earning + send the print job (idempotent) ──
@@ -3113,6 +3488,12 @@ async function startServer() {
               stripePaymentIntentId: (session.payment_intent as string) || '',
               createdAt: now,
             });
+            // Rows are private to the backer and creator; the public banner reads this total.
+            if (meta.sanctuaryId) {
+              const rows = await queryFirebase('sanctuaryPledges', [{ field: 'sanctuaryId', value: meta.sanctuaryId }], 5000).catch(() => []);
+              const amounts = rows.map((r: any) => Number(r?.amount) || 0);
+              await firestoreWrite('sanctuaryPledgeTotals', meta.sanctuaryId, { raised: amounts.reduce((a: number, b: number) => a + b, 0), backers: rows.length, updatedAt: now });
+            }
           }
 
           // ── Artist gift: ledger row for the gifter's receipt and the artist's thank-you list ──
@@ -3169,6 +3550,10 @@ async function startServer() {
             });
             // Elevate: also land it in the ChMS ledger + books (one-time here; monthly via invoice.paid).
             await handleChurchSessionPaid(session).catch((e: any) => console.error('[Elevate] gift ledger write failed:', e?.message));
+            if (meta.attribution) await applyAttribution(giftAttributionDeps, {
+              sessionId: session.id, attribution: meta.attribution, orgId: meta.churchId, uid: meta.uid, amount: parseFloat(meta.amount || '0'),
+              name: session.customer_details?.name || undefined, message: meta.message || '',
+            }).catch((e: any) => console.error('[Elevate] gift attribution failed:', e?.message));
           }
 
           // ── Event ticket fulfillment ──────────────────────────────────────────
@@ -3216,7 +3601,9 @@ async function startServer() {
           // it (no double transfer).
           if (mode === 'payment' && meta.type === 'sync_license') {
             const feeCents = parseInt(meta.feeCents || String(session.amount_total || 0), 10) || 0;
-            const platformFeeCents = Math.round(feeCents * 0.10);
+            const syncFees = feesFromMeta(meta) ?? saleBreakdown(feeCents, false);
+            const platformFeeCents = syncFees.platformFeeCents;
+            const syncNetCents = feeCents - syncFees.applicationFeeCents;
             const grantId = `syncgrant_${now.toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
             await firestoreWrite('syncLicenseGrants', grantId, {
               id: grantId,
@@ -3237,14 +3624,15 @@ async function startServer() {
                 creatorUid: meta.rightsOwnerUid,
                 payerUid: meta.buyerUid || meta.uid || '',
                 category: 'sync_license',
+                albumId: meta.albumId || '',
                 grossCents: feeCents,
                 platformFeeCents,
-                netCents: feeCents - platformFeeCents,
-                creatorNetCents: feeCents - platformFeeCents,
+                netCents: syncNetCents,
+                creatorNetCents: syncNetCents,
                 splits: '[]',
                 title: `Sync license: ${meta.trackTitle || 'track'}${meta.editTitle ? ` — ${meta.editTitle}` : ''}`,
                 stripePaymentIntentId: (session.payment_intent as string) || '',
-                status: 'transferred',
+                status: 'paid_direct',
                 timestamp: now,
               });
             }
@@ -3269,6 +3657,21 @@ async function startServer() {
                     shipCity: String(addr.city || ''), shipState: String(addr.state || ''), shipPostal: String(addr.postal_code || ''), shipCountry: String(addr.country || ''),
                   } : {}),
                 });
+                // Rewards ride the same once-only confirm: loyalty points at this shop (same 1 pt per $1 as the
+                // register), a per-shop order count, and the shopper achievements. Never blocks the order.
+                const buyer = String(order.customerUid || order.buyerId || '');
+                const shop = String(order.businessUid || order.sellerId || meta.businessUid || '');
+                if (buyer && buyer !== 'guest' && !order.guest && shop && buyer !== shop) {   // guests have no account to reward
+                  try {
+                    const earned = Math.floor((Number(session.amount_total) || 0) / 100) * 1; // = LOYALTY_PTS_PER_DOLLAR at the register
+                    await firestoreIncrement(`businesses/${shop}/loyalty/${buyer}`, { points: earned, onlineOrders: 1, spentCents: Number(session.amount_total) || 0 }, { customerUid: buyer, businessUid: shop, updatedAt: now });
+                    await firestoreWrite('storeOrders', meta.orderId, { loyaltyPointsEarned: earned });
+                    const unlock = (trigger: string) => firestoreCreateOnce('userAchievements', `${buyer}__${trigger}`, { userId: buyer, achievementId: trigger, unlockedAt: now, isNew: true, timestamp: now });
+                    await unlock('FIRST_STORE_PURCHASE');
+                    const card = await firestoreRead(`businesses/${shop}/loyalty`, buyer).catch(() => null);
+                    if (Number(card?.onlineOrders) >= 3) await unlock('LOYAL_SHOPPER');
+                  } catch (e: any) { console.error('[store] rewards failed', e?.message || e); }
+                }
               }
               if (order.giftCardsPending) { try { await issueOnlineGiftCards(String(meta.orderId), order); } catch (e: any) { console.error('[store] online gift cards failed', e?.message || e); } }
               try {
@@ -3292,125 +3695,10 @@ async function startServer() {
               displayName: 'Member', photoUrl: '', joinedAt: now, paid: true,
               stripeSubscriptionId: (session.subscription as string) || '', billingInterval: meta.interval || 'month',
             });
+            await firestoreWrite('clubMemberIndex', memId, { clubId: meta.clubId, userId: meta.uid, at: now });
             if (fresh === 'created') {
               const club = await firestoreRead('clubs', meta.clubId);
               if (club) await firestoreWrite('clubs', meta.clubId, { memberCount: (Number(club.memberCount) || 0) + 1 });
-            }
-          }
-
-          // ── Record earnings + process splits for all creator-facing payments ──
-          // Only charges the PLATFORM collects on a creator's behalf belong here. Left out on purpose:
-          //  • destination charges (sanctuary_pledge, store_order, artist_gift, …) already settled to
-          //    the creator, so re-entering this path would pay splits a second time from Plajah;
-          // Plajah+ is a creator earning only when bound to one creator; it used to be logged to the
-          // subscriber. live_tip is a destination charge too: it is logged as paid with no transfers.
-          const CREATOR_PAYMENT_TYPES: Record<string, string> = {
-            plajahplus: 'plajahplus',
-            live_tip: 'tip',
-            digital_sale: 'digital_sale',
-            sanctuary_membership: 'sanctuary',
-            sanctuary_unlock: 'sanctuary',
-            club_membership: 'club',
-            seedraiser_pledge: 'seedraiser',
-            content_purchase: 'content_purchase',
-            copy_pool: 'content_purchase',     // sponsored/gift copies of a book (routes/sponsorCopies.ts)
-          };
-          const DESTINATION_CHARGE_TYPES = new Set(['live_tip']);
-          const isDirect = DESTINATION_CHARGE_TYPES.has(meta.type);
-          const earningCategory = CREATOR_PAYMENT_TYPES[meta.type];
-          // Never fall back to meta.uid — that is the buyer, not the creator.
-          const recipientUid = meta.type === 'plajahplus'
-            ? (meta.isMorph === 'true' ? '' : meta.boundCreatorId || '')
-            : meta.creatorUid || meta.artistId || '';
-
-          if (earningCategory && recipientUid && session.amount_total) {
-            const grossCents       = session.amount_total;
-            // Book sales carry the published Lorea author cut (services/bookmeta/pricing); everything else stays 90/10.
-            const platformFeePct   = (meta.type === 'content_purchase' || meta.type === 'copy_pool') && meta.kind === 'book' ? BOOK_PLATFORM_CUT_PCT : 10;
-            const platformFeeCents = Math.round(grossCents * platformFeePct / 100);
-            const netCents         = grossCents - platformFeeCents;
-
-            // Load creator's split config
-            let splitRecipients: any[] = [];
-            let appliesTo: string[] = [];
-            try {
-              const splitDoc = await fetchFirebaseDoc('creatorSplits', recipientUid);
-              if (splitDoc?.fields) {
-                splitRecipients = JSON.parse(splitDoc.fields.recipients?.stringValue ?? '[]');
-                appliesTo       = JSON.parse(splitDoc.fields.appliesTo?.stringValue ?? '[]');
-              }
-            } catch {}
-
-            const activeSplits = appliesTo.includes(earningCategory) ? splitRecipients : [];
-            const splitTotal   = activeSplits.reduce((s: number, r: any) => s + (r.percentage || 0), 0);
-            const creatorPct   = 100 - Math.min(splitTotal, 99);
-            const creatorNetCents = Math.round(netCents * creatorPct / 100);
-
-            // Build split detail array
-            const splitDetails = activeSplits.map((r: any) => ({
-              creatorUid:   r.creatorUid,
-              displayName:  r.displayName,
-              amountCents:  Math.round(netCents * r.percentage / 100),
-              percentage:   r.percentage,
-            }));
-
-            const earningTitle =
-              meta.type === 'live_tip'             ? `Tip${meta.title ? ` — ${meta.title}` : ''}` :
-              meta.type === 'digital_sale'          ? `Sale${meta.title ? `: ${meta.title}` : ''}` :
-              meta.type === 'sanctuary_membership'  ? `Sanctuary Membership` :
-              meta.type === 'plajahplus'            ? `Plajah+ Subscription` :
-              meta.type === 'store_order'           ? `Store Order${meta.title ? `: ${meta.title}` : ''}` :
-              meta.type === 'club_membership'       ? `Club Membership` :
-              meta.type === 'seedraiser_pledge'     ? `SeedRaiser Pledge` :
-              meta.type === 'copy_pool'             ? `Gift copies (${meta.quantity || '?'})${meta.title ? `: ${meta.title}` : ''}` :
-              meta.type === 'content_purchase'      ? `${meta.kind === 'book' ? 'Book' : meta.kind === 'album' ? 'Album' : meta.kind === 'track' ? 'Track' : 'Film'} ${meta.grant === 'RENTAL' ? 'Rental' : 'Sale'}${meta.title ? `: ${meta.title}` : ''}` : 'Payment';
-
-            // Deterministic id per Checkout session: a re-fired webhook finds the row and skips the
-            // transfers below instead of paying twice.
-            const earningId = `cs_${session.id}`;
-            const claimed = await firestoreCreateOnce('creatorEarnings', earningId, {
-              creatorUid:            recipientUid,
-              payerUid:              meta.uid || '',
-              category:              earningCategory,
-              grossCents,
-              platformFeeCents,
-              platformFeePct,
-              netCents,
-              creatorNetCents,
-              splits:                JSON.stringify(splitDetails),
-              title:                 earningTitle,
-              stripePaymentIntentId: session.payment_intent || '',
-              status:                isDirect ? 'paid_direct' : 'pending',
-              payeeVerified:         true,
-              timestamp:             now,
-            });
-
-            // Platform-collected sales: send the creator's own net share to their Connect account
-            // now. Without an account it stays 'pending' and is swept when they finish payout
-            // onboarding (payPendingCreatorEarnings).
-            if (claimed === 'created' && !isDirect && creatorNetCents > 0) {
-              await payCreatorEarning(earningId, recipientUid, creatorNetCents, earningCategory, String(session.payment_intent || ''));
-            }
-
-            // Fire split transfers if recipients have Connect accounts
-            if (claimed === 'created' && !isDirect && splitDetails.length > 0) {
-              const stripe = getStripe();
-              for (const split of splitDetails) {
-                try {
-                  const recipDoc = await fetchFirebaseDoc('users', split.creatorUid);
-                  const recipAccountId = recipDoc?.fields?.stripeConnectAccountId?.stringValue;
-                  if (recipAccountId && split.amountCents > 0) {
-                    await (stripe as any).transfers.create({
-                      amount:      split.amountCents,
-                      currency:    'usd',
-                      destination: recipAccountId,
-                      metadata:    { type: 'split', fromCreatorUid: recipientUid, toCreatorUid: split.creatorUid, category: earningCategory },
-                    });
-                  }
-                } catch (transferErr: any) {
-                  console.error('[Connect] Split transfer failed:', transferErr.message);
-                }
-              }
             }
           }
 
@@ -3441,16 +3729,28 @@ async function startServer() {
         // ── Elevate: church giving → ledger/books (all idempotent; never throw the webhook) ──
         case 'invoice.paid': {
           await handleChurchInvoicePaid(event.data.object).catch((e: any) => console.error('[Elevate] invoice.paid failed:', e?.message));
+          if (!(await recordSubscriptionRenewal(event.data.object))) needsRedelivery = true;
           break;
         }
         case 'charge.refunded': {
           await applyChargeRefund(event.data.object, false).catch((e: any) => console.error('[Elevate] charge.refunded failed:', e?.message));
           await revokeContentPurchase(event.data.object).catch((e: any) => console.error('[Content] refund revoke failed:', e?.message));
+          await syncStoreRefund(event.data.object).catch((e: any) => console.error('[Store] refund sync failed:', e?.message));
+          if (genCloudPackDeps) await onPackChargeRefunded(event.data.object, genCloudPackDeps).catch((e: any) => { console.error('[genCloud] refund revoke failed:', e?.message || e); needsRedelivery = true; });
+          await creatorPayouts.applyRefund(idOf(event.data.object.payment_intent) || '', Number(event.data.object.amount_refunded) || 0, Number(event.data.object.amount) || 0)
+            .catch((e: any) => { console.error('[Payouts] refund failed:', e?.message || e); needsRedelivery = true; });
           break;
         }
         case 'charge.dispute.created':
         case 'charge.dispute.closed': {
           await applyDispute(event.data.object, event.type.endsWith('created') ? 'created' : 'closed').catch((e: any) => console.error('[Elevate] dispute failed:', e?.message));
+          try {
+            const dispute = event.data.object;
+            const charge = await getStripe().charges.retrieve(idOf(dispute.charge));
+            // A loss takes back the disputed money on top of anything already refunded.
+            const lostCents = (Number(charge.amount_refunded) || 0) + (Number(dispute.amount) || 0);
+            await creatorPayouts.applyDispute(idOf(charge.payment_intent) || '', String(dispute.status), lostCents, Number(charge.amount) || 0);
+          } catch (e: any) { console.error('[Payouts] dispute failed:', e?.message || e); needsRedelivery = true; }
           break;
         }
       }
@@ -3458,6 +3758,7 @@ async function startServer() {
       console.error('Webhook handler error:', err.message);
     }
 
+    if (needsRedelivery) return res.status(500).json({ error: 'Payment state not recorded, retry' });
     res.json({ received: true });
   });
 
@@ -3473,6 +3774,7 @@ async function startServer() {
     patch: (c, id, f) => firestorePatchDeep(c, id, f),
     create: (c, d) => firestoreCreate(c, d),
     query: (c, f, n) => fsQueryDocs(c, f, n),
+    saveOrgStripeAccount: (orgId, acct) => saveOrgStripeAccount(orgId, acct),
     isPlatformAdmin: async (uid: string) => !!(await fetchFirebaseDoc('admins', uid)),
     autoPost: (orgId, make) => autoPost(orgId, make),
     postJournal: (orgId, d) => postJournal(orgId, d),
@@ -3589,7 +3891,7 @@ async function startServer() {
     max: 300,
     standardHeaders: true,
     legacyHeaders: false,
-    skip: req => req.path === '/api/stripe/webhook' || req.path === '/api/stripe/connect-webhook' || req.path === '/api/mux/webhook' || req.path === '/api/merch/stripe-webhook',
+    skip: req => req.path === '/api/stripe/webhook' || req.path === '/api/stripe/connect-webhook' || req.path === '/api/mux/webhook' || req.path === '/api/bunny/webhook' || req.path === '/api/merch/stripe-webhook',
     message: { error: 'Request rate limit exceeded' },
   });
   // Security & IT Council edge (services/securityCouncil/telemetry.ts): O(1) per-request telemetry, plus —
@@ -3613,10 +3915,14 @@ async function startServer() {
     // Veo/Pixels proxy: /content carries base64 inlineData audio, /generate can carry an image.
     '/api/ai/veo/content', '/api/ai/veo/generate',
     // Elevate: a chunk of contribution-statement PDFs (base64) to email.
-    '/api/elevate/statements/email']);
+    '/api/elevate/statements/email',
+    // Tela PDF reader: Ask-this-PDF sends page text; Smart Fill sends a form's questions.
+    '/api/tela/pdf/ask', '/api/tela/pdf/map', '/api/tela/pdf/profile',
+    // Plajah FM station clock: the rotation's song URLs (~25kb for 89 songs; the route caps at 128kb).
+    '/api/onair/durations']);
   // Signed webhooks registered further down verify an HMAC over the exact bytes, so their
   // own express.raw must see the untouched body — parsing it here broke every signature.
-  const RAW_BODY_ROUTES = new Set(['/api/merch/stripe-webhook', '/api/mux/webhook']);
+  const RAW_BODY_ROUTES = new Set(['/api/merch/stripe-webhook', '/api/mux/webhook', '/api/bunny/webhook','/api/campaigns/webhook/resend', '/api/meetings/sfu/webhook']);
   app.use((req, res, next) => {
     if (LARGE_BODY_ROUTES.has(req.path) || RAW_BODY_ROUTES.has(req.path)) return next();
     return tightJson(req, res, next);
@@ -3765,6 +4071,8 @@ async function startServer() {
   // ── Stripe Connect: Creator Payout Onboarding ────────────────────────────
   // Creates or retrieves a Stripe Express account for the creator and returns an onboarding URL.
   app.post('/api/stripe/connect/onboard', authMiddleware, express.json(), async (req: any, res) => {
+    // Test mode must never write a test account id over a seller's live one.
+    if (STRIPE_TEST_MODE) return res.status(400).json({ error: 'Payout setup is off in Stripe test mode. Test checkouts pay STRIPE_TEST_DESTINATION.' });
     const uid: string = req.uid;
     const orgId: string | undefined = req.body?.orgId;
     try {
@@ -3786,7 +4094,7 @@ async function startServer() {
             capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
           });
           accountId = account.id as string;
-          await firestoreWrite('organizations', String(orgId), { stripeAccountId: accountId, updatedAt: Date.now() });
+          if (!(await saveOrgStripeAccount(String(orgId), accountId))) return res.status(500).json({ error: 'Could not store the Stripe account' });
         }
       } else {
         // Check if creator already has an account
@@ -3840,9 +4148,9 @@ async function startServer() {
           stripeConnectPayoutsEnabled: account.payouts_enabled,
           updatedAt: Date.now(),
         });
-        // Sales made before the creator connected were held as 'pending' — pay them out now.
+        // Finishes any share that couldn't be sent while this account was unavailable.
         // Idempotent per earning, so the frequent status polls can't double-pay.
-        void payPendingCreatorEarnings(uid).catch((e: any) => console.error('[Connect] pending sweep failed:', e?.message || e));
+        void creatorPayouts.payPendingFor(uid).catch((e: any) => console.error('[Connect] pending sweep failed:', e?.message || e));
       }
 
       res.json({
@@ -3956,16 +4264,21 @@ async function startServer() {
   // Save split configuration
   app.post('/api/stripe/split', authMiddleware, express.json(), async (req: any, res) => {
     const uid: string = req.uid;
-    const { recipients, appliesTo } = req.body;
-    if (!Array.isArray(recipients)) return res.status(400).json({ error: 'recipients required' });
-    const total = recipients.reduce((s: number, r: any) => s + (r.percentage || 0), 0);
-    if (total >= 100) return res.status(400).json({ error: 'Split percentages must sum to less than 100' });
+    const checked = checkSplitConfig(req.body?.recipients, req.body?.appliesTo, uid);
+    if (checked.ok === false) return res.status(400).json({ error: checked.error });
 
     try {
+      for (const r of checked.recipients) {
+        const recipient = await firestoreGetDeep('users', r.creatorUid);
+        if (!recipient) return res.status(400).json({ error: `No user found for ${r.creatorUid}` });
+        // Shares go straight to each person, so they must be able to receive money before they're added.
+        const account = recipient.stripeConnectAccountId as string | undefined;
+        if (!account || !(await userCanReceive(account))) return res.status(400).json({ error: `${r.displayName || 'This collaborator'} needs to finish payout setup before they can be added.` });
+      }
       await firestoreWrite('creatorSplits', uid, {
         ownerUid: uid,
-        recipients: JSON.stringify(recipients),
-        appliesTo: JSON.stringify(appliesTo || ['tip','digital_sale','sanctuary','plajahplus']),
+        recipients: JSON.stringify(checked.recipients),
+        appliesTo: JSON.stringify(checked.appliesTo),
         updatedAt: Date.now(),
       });
       res.json({ ok: true });
@@ -4018,6 +4331,16 @@ async function startServer() {
     const memberships = await queryFirebase('orgMemberships', [{ field: 'orgId', value: hid }, { field: 'userId', value: uid }], 5);
     const ok = memberships.some((m: any) => m.status === 'ACTIVE' && ['OWNER', 'ADMIN', 'STAFF'].includes(String(m.role)));
     return { ok, exists: true, name };
+  }
+  /** The event's creator or its host team (org / business staff). */
+  async function isEventManager(uid: string | undefined, eventId: unknown): Promise<boolean> {
+    const id = String(eventId || '');
+    if (!uid || !id || id.includes('/')) return false;
+    const ev = await firestoreRead('plajahEvents', id);
+    if (!ev) return false;
+    if (ev.creatorUid === uid) return true;
+    const host = parseEventJsonField(ev.host, null);
+    return host?.kind ? (await eventHostAccess(uid, host.kind, host.id)).ok : false;
   }
   /** The signed-in uid when a valid Bearer token is present; undefined otherwise (public routes with owner extras). */
   async function optionalUidFromReq(req: any): Promise<string | undefined> {
@@ -4090,16 +4413,17 @@ async function startServer() {
   // ── Content HQ protected delivery ─────────────────────────────────────────────────
   // Originals are not public Storage objects. The server checks the account/org scope and
   // streams from GCS with Range support so large video can seek without buffering 25 GB.
-  async function canAccessHqAsset(uid: string, asset: any): Promise<boolean> {
-    if (!asset) return false;
-    if (asset.scopeKind === 'user') return asset.scopeId === uid;
-    if (asset.scopeKind !== 'org') return false;
-    const org = await firestoreRead('organizations', String(asset.scopeId));
-    if (org && (org.creatorId === uid || (org.admins || []).includes(uid))) return true;
-    const memberships = await queryFirebase('orgMemberships', [
-      { field: 'orgId', value: String(asset.scopeId) }, { field: 'userId', value: uid },
-    ], 5);
-    return memberships.some((m: any) => m.status === 'ACTIVE');
+  const canAccessHqAsset = (uid: string, asset: any): Promise<boolean> => canOpenHqFile(uid, asset);
+
+  // Kept in the durable audit log for an owner or IT Admin to review. The person only sees "Forbidden".
+  function logHqDenied(uid: string, assetId: string, asset: any) {
+    firestoreCreate('hqAuditLog', { kind: 'ACCESS_DENIED', assetId, scopeKind: String(asset.scopeKind || ''), scopeId: String(asset.scopeId || ''), actorUid: uid, createdAt: Date.now() }).catch(() => {});
+  }
+
+  /** Streams a file's object, refusing any record that names an object outside its own owner's space. */
+  function streamHqAsset(req: any, res: any, asset: any, source: any) {
+    if (!hqObjectPathInScope(asset, source?.storagePath)) return res.status(403).json({ error: 'Forbidden' });
+    return streamHqObject(req, res, source.storagePath, source.name || asset?.name, source.mimeType || asset?.mimeType);
   }
 
   // ── Content HQ storage-cap enforcement (server-authoritative) ──────────────
@@ -4107,6 +4431,7 @@ async function startServer() {
   // Only a caller who may WRITE the scope can upload, so quota is charged to the right owner.
   async function canWriteHqScope(uid: string, scopeKind: string, scopeId: string): Promise<boolean> {
     if (scopeKind === 'user') return scopeId === uid;
+    if (scopeKind === 'business') return canWriteBusinessFiles(uid, await businessPageWithSeats(scopeId));
     if (scopeKind !== 'org') return false;
     const org = await firestoreRead('organizations', scopeId);
     if (!org) return false;
@@ -4129,6 +4454,12 @@ async function startServer() {
       const ent = resolveContentHqEntitlements({ organization: { id: scopeId, orgType: org?.orgType, isBusinessPage: org?.isBusinessPage } as any });
       return ent.storageLimitGb * 1024 ** 3;
     }
+    // Anyone can open a business page, so a page brings no storage of its own: it uses its owner's plan.
+    if (scopeKind === 'business') {
+      const page = await firestoreRead('businessPages', scopeId);
+      if (!page?.ownerId) return 0;
+      uid = String(page.ownerId);
+    }
     const subs = await queryFirebase('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 10);
     const activeSub = subs.find((s: any) => ['active', 'trialing', 'past_due'].includes(String(s.status)));
     const profile = await firestoreRead('users', uid);
@@ -4139,13 +4470,25 @@ async function startServer() {
     return ent.storageLimitGb * 1024 ** 3;
   }
 
-  async function streamHqObject(req: any, res: any, objectPath: string, filename: string, mimeType: string) {
+  /** Where an HQ object's bytes live: B2 (`b2:` paths, services/hq/b2Store) or our Firebase bucket. */
+  async function hqObjectFetch(objectPath: string, range?: string, meta = false): Promise<Response | null> {
+    if (isB2Path(objectPath)) {
+      const cfg = objectStoreConfigFromEnv();
+      if (!cfg) return null;
+      const r = b2ObjectRequest(cfg, objectPath, range);
+      return fetch(r.url, { headers: r.headers }).catch(() => null);
+    }
     const token = await getGoogleAccessToken();
-    if (!token) return res.status(503).json({ error: 'Protected storage unavailable' });
+    if (!token) return null;
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-    if (req.headers.range) headers.Range = String(req.headers.range);
-    const url = `https://storage.googleapis.com/storage/v1/b/${STORAGE_BUCKET}/o/${encodeURIComponent(objectPath)}?alt=media`;
-    const upstream = await fetch(url, { headers });
+    if (range) headers.Range = range;
+    const url = `https://storage.googleapis.com/storage/v1/b/${STORAGE_BUCKET}/o/${encodeURIComponent(objectPath)}${meta ? '' : '?alt=media'}`;
+    return fetch(url, { headers }).catch(() => null);
+  }
+
+  async function streamHqObject(req: any, res: any, objectPath: string, filename: string, mimeType: string) {
+    const upstream = await hqObjectFetch(objectPath, req.headers.range ? String(req.headers.range) : undefined);
+    if (!upstream) return res.status(503).json({ error: 'Protected storage unavailable' });
     if (!upstream.ok || !upstream.body) return res.status(upstream.status).json({ error: 'Asset unavailable' });
     res.status(upstream.status);
     for (const h of ['content-length', 'content-range', 'accept-ranges', 'etag']) {
@@ -4211,10 +4554,9 @@ async function startServer() {
   }
 
   /**
-   * The pluggable malware / content-safety scan. REAL today: size ceiling, magic-byte
-   * MIME sniff, type allowlist, and an EICAR + executable-signature heuristic. This is
-   * the ONE integration seam for deep AV — swap the heuristic for a ClamAV clamd
-   * INSTREAM scan or a VirusTotal hash lookup and every caller inherits it.
+   * The checks every file gets: size ceiling, magic-byte MIME sniff, type allowlist, and an EICAR +
+   * executable-signature heuristic. These aren't antivirus. services/hqMalwareScanner.ts adds that when
+   * CLAMAV_HOST is set. Private files are never sent to an outside service.
    * Returns { clean, reason?, detectedMime? }.
    */
   function runMalwareScan(input: { declaredMime: string; storedContentType?: string; sniffedMime: string | null; sizeBytes: number; head: Buffer }): { clean: boolean; reason?: string; detectedMime?: string } {
@@ -4232,13 +4574,18 @@ async function startServer() {
     //    containers have no fixed leading magic) fall back to the stored content-type.
     const effective = input.sniffedMime || input.storedContentType || input.declaredMime || 'application/octet-stream';
     if (!isHqMimeAllowed(effective)) return { clean: false, reason: `Blocked: "${effective}" is not an allowed Content HQ file type.`, detectedMime };
-    // TODO(scanner): stream the full object to a ClamAV daemon (clamd INSTREAM) or submit
-    // its SHA-256 to VirusTotal here, and return { clean:false } on a positive verdict.
     return { clean: true, detectedMime };
   }
 
   // Fetch an object's stored metadata (content-type/size) + head bytes for scanning.
   async function fetchHqObjectHead(objectPath: string): Promise<{ ok: boolean; contentType?: string; size?: number; head: Buffer }> {
+    if (isB2Path(objectPath)) {
+      // One ranged GET gives the head bytes, the stored type and (from Content-Range) the full size.
+      const r = await hqObjectFetch(objectPath, `bytes=0-${HQ_SCAN_HEAD_BYTES - 1}`);
+      if (!r || !(r.ok || r.status === 206)) return { ok: false, head: Buffer.alloc(0) };
+      const total = Number(String(r.headers.get('content-range') || '').split('/')[1] || r.headers.get('content-length') || 0);
+      return { ok: true, contentType: r.headers.get('content-type') || undefined, size: total || undefined, head: Buffer.from(await r.arrayBuffer()) };
+    }
     const token = await getGoogleAccessToken();
     if (!token) return { ok: false, head: Buffer.alloc(0) };
     const base = `https://storage.googleapis.com/storage/v1/b/${STORAGE_BUCKET}/o/${encodeURIComponent(objectPath)}`;
@@ -4258,7 +4605,8 @@ async function startServer() {
   // Is an asset barred from streaming? PENDING or QUARANTINED are gated; a MISSING
   // scanStatus is a legacy (pre-Wave-3) asset, grandfathered as CLEAN.
   function hqScanBlocked(asset: any): boolean {
-    return asset?.scanStatus === 'PENDING' || asset?.scanStatus === 'QUARANTINED';
+    // Only the server's scan stamps scannedAt, so a record claiming CLEAN without it was never scanned.
+    return asset?.scanStatus === 'PENDING' || asset?.scanStatus === 'QUARANTINED' || (asset?.scanStatus === 'CLEAN' && !asset?.scannedAt);
   }
   function hqScanMessage(asset: any): string {
     if (asset?.scanStatus === 'QUARANTINED') return asset.scanReason || 'This file was quarantined by a security scan and cannot be opened.';
@@ -4272,9 +4620,21 @@ async function startServer() {
     const asset = await firestoreRead('orgAssets', assetId);
     if (!asset) return res.status(404).json({ error: 'Asset not found' });
     if (!await canWriteHqScope(req.uid, String(asset.scopeKind), String(asset.scopeId))) return res.status(403).json({ error: 'Forbidden' });
+    return scanHqAsset(res, assetId, asset);
+  });
+
+  /** The whole object, straight from our bucket to our own scanner. */
+  async function scanHqObjectWithClam(objectPath: string, clam: NonNullable<ReturnType<typeof clamConfigFromEnv>>) {
+    const upstream = await hqObjectFetch(objectPath);
+    if (!upstream?.ok || !upstream.body) return { status: 'unavailable' as const, detail: 'could not read the object' };
+    return clamInstream(Readable.fromWeb(upstream.body as any), clam);
+  }
+
+  async function scanHqAsset(res: any, assetId: string, asset: any) {
     const source = asset.currentVersionId ? await firestoreRead('hqAssetVersions', String(asset.currentVersionId)) || asset : asset;
     const objectPath = source.storagePath || asset.storagePath;
     if (!objectPath) return res.status(404).json({ error: 'No stored object to scan' });
+    if (!hqObjectPathInScope(asset, objectPath)) return res.status(403).json({ error: 'Forbidden' });
 
     const obj = await fetchHqObjectHead(String(objectPath));
     if (!obj.ok) {
@@ -4286,20 +4646,107 @@ async function startServer() {
       declaredMime: String(asset.mimeType || ''), storedContentType: obj.contentType,
       sniffedMime: sniffed, sizeBytes: Number(obj.size || asset.sizeBytes || 0), head: obj.head,
     });
+    // Whatever the heuristics pass goes on to antivirus, if we run one. Its answer decides what the file may claim.
+    let engine = 'heuristics', engineNote = HEURISTICS_NOTE;
+    if (verdict.clean) {
+      const clam = clamConfigFromEnv();
+      const record = verdictFromClam(clam ? await scanHqObjectWithClam(String(objectPath), clam) : null);
+      if (record.outcome === 'pending') {
+        console.error('[Content HQ] antivirus unavailable, file stays locked:', assetId);
+        return res.status(503).json({ error: 'The file is waiting for the antivirus scanner.', scanStatus: 'PENDING' });
+      }
+      engine = record.engine; engineNote = record.note;
+      if (record.outcome === 'blocked') { verdict.clean = false; verdict.reason = `Blocked: ${record.reason}`; }
+    }
     const scanStatus = verdict.clean ? 'CLEAN' : 'QUARANTINED';
-    await firestoreWrite('orgAssets', assetId, { scanStatus, scannedAt: Date.now(), scanReason: verdict.reason || '' });
+    await firestoreWrite('orgAssets', assetId, { scanStatus, scannedAt: Date.now(), scanReason: verdict.reason || '', scanEngine: engine, scanEngineNote: engineNote });
     // Durable server-side security audit (asset-scoped, append-only hqActivity).
     await firestoreCreate('hqActivity', {
       assetId, scopeKind: asset.scopeKind, scopeId: asset.scopeId,
       actorUid: '', actorName: 'Plajah security', actorKind: 'SYSTEM',
       action: verdict.clean ? 'SCANNED' : 'QUARANTINED', createdAt: Date.now(),
     });
+    // Security stays silent until there is something to act on. A blocked file is, so its uploader hears about it.
+    if (!verdict.clean && asset.uploadedByUid && asset.scanStatus !== 'QUARANTINED') {
+      firestoreCreate('hqAuditLog', { kind: 'FILE_BLOCKED', assetId, name: String(asset.name || ''), reason: verdict.reason || '', scopeKind: String(asset.scopeKind || ''), scopeId: String(asset.scopeId || ''), actorUid: String(asset.uploadedByUid), createdAt: Date.now() }).catch(() => {});
+      await firestoreCreate('notifications', {
+        userId: String(asset.uploadedByUid), senderId: '', senderName: 'Plajah security', type: 'CONTENT', title: 'File blocked',
+        message: `${asset.name} was blocked by a security scan. ${verdict.reason || ''}`.trim(), targetId: assetId, link: `content-hq:${assetId}`,
+        isRead: false, timestamp: Date.now(),
+      }).catch(() => {});
+    }
     return res.json({ scanStatus, ...(verdict.reason ? { scanReason: verdict.reason } : {}), detectedMime: verdict.detectedMime || null });
+  }
+
+  // A player can't send an Authorization header, so an authorized viewer gets a short signed link to
+  // sound or video. Access and the scan are checked again on every request, so revoking still works.
+  // Dedicated key only: cron keys never sign media URLs. Signed URLs last hours, so rotating costs one refresh at most.
+  const hqStreamSecret = () => process.env.HQ_STREAM_SECRET || '';
+  const signHqStream = (assetId: string, uid: string, exp: string) =>
+    nodeCrypto.createHmac('sha256', hqStreamSecret()).update(`${assetId}|${uid}|${exp}`).digest('hex');
+
+  app.post('/api/hq/assets/:assetId/stream-ticket', apiLimiter, authMiddleware, async (req: any, res: any) => {
+    const assetId = String(req.params.assetId);
+    const asset = await firestoreRead('orgAssets', assetId);
+    if (!await canAccessHqAsset(req.uid, asset)) {
+      if (asset) logHqDenied(req.uid, assetId, asset);
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    if (hqScanBlocked(asset)) return res.status(409).json({ error: hqScanMessage(asset), code: `SCAN_${asset.scanStatus}` });
+    if (asset.kind !== 'video' && asset.kind !== 'audio') return res.status(400).json({ error: 'Only sound and video stream.' });
+    if (!hqStreamSecret()) return res.status(503).json({ error: 'Streaming is not configured.' });
+    const exp = String(Date.now() + 60 * 60 * 1000);
+    return res.json({ url: `/api/hq/stream/${encodeURIComponent(assetId)}/${encodeURIComponent(req.uid)}/${exp}/${signHqStream(assetId, req.uid, exp)}` });
+  });
+
+  app.get('/api/hq/stream/:assetId/:uid/:exp/:sig', apiLimiter, async (req: any, res: any) => {
+    const { assetId, uid, exp, sig } = req.params;
+    if (!hqStreamSecret() || !(Number(exp) > Date.now()) || !secretsEqual(sig, signHqStream(assetId, uid, exp))) return res.status(403).json({ error: 'Forbidden' });
+    const asset = await firestoreRead('orgAssets', String(assetId));
+    if (!await canAccessHqAsset(String(uid), asset)) return res.status(403).json({ error: 'Forbidden' });
+    if (hqScanBlocked(asset)) return res.status(409).json({ error: hqScanMessage(asset), code: `SCAN_${asset.scanStatus}` });
+    const source = asset?.currentVersionId ? await firestoreRead('hqAssetVersions', String(asset.currentVersionId)) || asset : asset;
+    if (!source?.storagePath) return res.status(404).json({ error: 'Asset not found' });
+    return streamHqAsset(req, res, asset, source);
+  });
+
+  // Gated sanctuary files, the same way: a short signed link, with access checked again on every request, so a lapsed
+  // member stops at once. The object has no public URL.
+  async function sanctuaryFileAccess(uid: string, col: string, id: string, path: string): Promise<boolean> {
+    if (!SANCTUARY_ITEM_OWNER[col] || !id || id.includes('/')) return false;
+    const item = await firestoreGetDeep(col, id);
+    const owner = sanctuaryItemOwner(col, item);
+    if (!item || !itemNamesGatedPath(item, owner, path)) return false;
+    const [membership, unlock] = await Promise.all([firestoreRead('sanctuaryMemberships', `${owner}_${uid}`), firestoreRead('sanctuaryUnlocks', `${uid}_${id}`)]);
+    return canOpenSanctuaryItem(item, uid, owner, membership?.status, !!unlock);
+  }
+  const signSanctuaryFile = (col: string, id: string, uid: string, exp: string, path: string) =>
+    nodeCrypto.createHmac('sha256', hqStreamSecret()).update(`sanctuary|${col}|${id}|${uid}|${exp}|${path}`).digest('hex');
+
+  app.post('/api/sanctuary/media-ticket', apiLimiter, authMiddleware, express.json(), async (req: any, res: any) => {
+    const col = String(req.body?.col || ''), id = String(req.body?.id || ''), path = String(req.body?.path || '');
+    if (!await sanctuaryFileAccess(req.uid, col, id, path)) return res.status(403).json({ error: 'Forbidden' });
+    if (!hqStreamSecret()) return res.status(503).json({ error: 'Streaming is not configured.' });
+    const exp = String(Date.now() + 60 * 60 * 1000);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ url: `/api/sanctuary/media/${encodeURIComponent(col)}/${encodeURIComponent(id)}/${encodeURIComponent(req.uid)}/${exp}/${signSanctuaryFile(col, id, req.uid, exp, path)}?p=${encodeURIComponent(path)}` });
+  });
+
+  app.get('/api/sanctuary/media/:col/:id/:uid/:exp/:sig', apiLimiter, async (req: any, res: any) => {
+    const { col, id, uid, exp, sig } = req.params;
+    const path = String(req.query.p || '');
+    if (!hqStreamSecret() || !(Number(exp) > Date.now()) || !secretsEqual(sig, signSanctuaryFile(col, id, uid, exp, path))) return res.status(403).json({ error: 'Forbidden' });
+    if (!await sanctuaryFileAccess(String(uid), String(col), String(id), path)) return res.status(403).json({ error: 'Forbidden' });
+    res.setHeader('Cache-Control', 'private, no-store');
+    return streamHqObject(req, res, path, path.split('/').pop() || 'file', '');
   });
 
   app.get('/api/hq/assets/:assetId/download', apiLimiter, authMiddleware, async (req: any, res: any) => {
     const asset = await firestoreRead('orgAssets', String(req.params.assetId));
-    if (!await canAccessHqAsset(req.uid, asset)) return res.status(403).json({ error: 'Forbidden' });
+    if (!await canAccessHqAsset(req.uid, asset)) {
+      if (asset) logHqDenied(req.uid, String(req.params.assetId), asset);
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     // Quarantine gate: never stream bytes for a PENDING/QUARANTINED asset.
     if (hqScanBlocked(asset)) return res.status(409).json({ error: hqScanMessage(asset), code: `SCAN_${asset.scanStatus}` });
     let source: any = asset;
@@ -4317,7 +4764,7 @@ async function startServer() {
       firestoreCreate('hqActivity', { assetId: String(req.params.assetId), scopeKind: asset.scopeKind, scopeId: asset.scopeId,
         actorUid: req.uid, actorName: '', action: 'DOWNLOADED', createdAt: Date.now() }).catch(() => {});
     }
-    return streamHqObject(req, res, source.storagePath, source.name || asset?.name, source.mimeType || asset?.mimeType);
+    return streamHqAsset(req, res, asset, source);
   });
 
   // Stage Announcements inbox (services/ambo/stageInbox.ts): the operator's Stage pulls each
@@ -4331,15 +4778,107 @@ async function startServer() {
     return streamHqObject(req, res, String(item.storagePath), item.fileName || 'upload', item.mimeType || 'application/octet-stream');
   });
 
+  // Class feed media (services/sharedClassroomService). The file is a private Content HQ asset owned
+  // by the uploader's account, or by the org for its admins, staff and volunteers
+  // (services/classClubOwnership); the class holds only a copy record (clubPhotos) pointing at it.
+  // Storage rules can't see class rosters, so class members get the bytes through this route.
+  async function classClubAccess(uid: string, kind: string, classId: string) {
+    if (kind !== 'classroom' && kind !== 'churchProgram') return null;
+    const col = kind === 'classroom' ? 'classrooms' : 'churchPrograms';
+    const cls = await firestoreRead(col, encodeURIComponent(classId));
+    if (!cls) return null;
+    if (kind === 'classroom') {
+      const isClassTeacher = cls.ownerId === uid;
+      const roster = await firestoreRead(`classrooms/${encodeURIComponent(classId)}/private`, 'roster');
+      const isClassStudent = (roster?.enrolledStudents || cls.enrolledStudents || []).includes(uid);
+      return isClassTeacher || isClassStudent ? { col, orgId: '', isClassTeacher, isClassStudent, org: null } : null;
+    }
+    const orgId = String(cls.orgId || '');
+    const org = orgId ? await firestoreRead('organizations', encodeURIComponent(orgId)) : null;
+    const isClassTeacher = (cls.teacherUids || []).includes(uid) || (!!org && (org.creatorId === uid || (org.admins || []).includes(uid)));
+    const isClassStudent = (cls.studentUids || []).includes(uid);
+    return isClassTeacher || isClassStudent ? { col, orgId, isClassTeacher, isClassStudent, org } : null;
+  }
+
+  app.post('/api/class-club/:kind/:classId/media/prepare', apiLimiter, authMiddleware, express.json(), async (req: any, res: any) => {
+    const uid: string = req.uid;
+    const access = await classClubAccess(uid, String(req.params.kind), String(req.params.classId));
+    if (!access) return res.status(403).json({ error: 'You are not on this class roster' });
+    const mimeType = String(req.body?.mimeType || '').toLowerCase();
+    const name = String(req.body?.fileName || 'upload').slice(0, 200);
+    const sizeBytes = Math.max(0, Number(req.body?.sizeBytes || 0));
+    if (!/^(image\/(?!svg)|video\/|audio\/)/.test(mimeType)) return res.status(400).json({ error: 'Only images, video and audio can be shared to a class' });
+
+    const { resolveClubUploadScope } = await import('./services/classClubOwnership.js');
+    const scope = resolveClubUploadScope({ uid, orgId: access.orgId, isClassTeacher: access.isClassTeacher, isClassStudent: access.isClassStudent, org: access.org as any });
+
+    const assets = await queryFirebase('orgAssets', [{ field: 'scopeId', value: scope.id }], 2000);
+    const usedBytes = assets.reduce((sum: number, a: any) => sum + (a.deletedAt ? 0 : Number(a.sizeBytes || 0)), 0);
+    const capBytes = await resolveHqCapBytes(scope.kind, scope.id, uid);
+    if (capBytes > 0 && usedBytes + sizeBytes > capBytes) return res.status(413).json({ error: 'Storage is full', code: 'OVER_CAP', scopeKind: scope.kind });
+
+    const assetId = nodeCrypto.randomUUID().replace(/-/g, '');
+    const versionId = nodeCrypto.randomUUID().replace(/-/g, '');
+    const storagePath = `protected-hq/${scope.kind}/${scope.id}/${assetId}/${name.replace(/[^\w.\-]+/g, '_')}`;
+    const now = Date.now();
+    const kindLabel = mimeType.startsWith('image/') ? 'image' : mimeType.startsWith('video/') ? 'video' : 'audio';
+    await firestoreWrite('orgAssets', assetId, {
+      id: assetId, scopeKind: scope.kind, scopeId: scope.id, uploadedByUid: uid, name, kind: kindLabel, mimeType,
+      url: `/api/hq/assets/${assetId}/download`, storagePath, sizeBytes, folder: 'Class uploads', status: 'DRAFT',
+      scanStatus: 'PENDING', versionCount: 1, currentVersionId: versionId, uploadedAt: now,
+    }, true);
+    await firestoreWrite('hqAssetVersions', versionId, { id: versionId, assetId, version: 1, storagePath, name, mimeType, sizeBytes, uploadedByUid: uid, createdAt: now }, true);
+    return res.json({ assetId, storagePath, scopeKind: scope.kind, scopeId: scope.id });
+  });
+
+  // After the bytes land: record the real size (the storage count must not trust the client) and scan.
+  app.post('/api/class-club/:kind/:classId/media/:assetId/finish', apiLimiter, authMiddleware, async (req: any, res: any) => {
+    const assetId = String(req.params.assetId);
+    const asset = await firestoreRead('orgAssets', assetId);
+    if (!asset || asset.uploadedByUid !== req.uid) return res.status(404).json({ error: 'Upload not found' });
+    if (!hqObjectPathInScope(asset, asset.storagePath)) return res.status(403).json({ error: 'Forbidden' });
+    const obj = await fetchHqObjectHead(String(asset.storagePath));
+    if (obj.ok && obj.size) await firestoreWrite('orgAssets', assetId, { sizeBytes: Number(obj.size) });
+    return scanHqAsset(res, assetId, asset);
+  });
+
+  // A failed upload must not leave a record counting against anyone's storage.
+  app.post('/api/class-club/:kind/:classId/media/:assetId/abort', apiLimiter, authMiddleware, async (req: any, res: any) => {
+    const assetId = String(req.params.assetId);
+    const asset = await firestoreRead('orgAssets', assetId);
+    if (!asset || asset.uploadedByUid !== req.uid || asset.scanStatus !== 'PENDING') return res.status(404).json({ error: 'Upload not found' });
+    if (asset.currentVersionId) await firestoreDeleteDoc('hqAssetVersions', String(asset.currentVersionId));
+    await firestoreDeleteDoc('orgAssets', assetId);
+    return res.json({ ok: true });
+  });
+
+  app.get('/api/class-club/:kind/:classId/photos/:photoId/file', apiLimiter, authMiddleware, async (req: any, res: any) => {
+    const classId = String(req.params.classId);
+    const access = await classClubAccess(req.uid, String(req.params.kind), classId);
+    if (!access) return res.status(403).json({ error: 'Forbidden' });
+    const copy = await firestoreRead(`${access.col}/${encodeURIComponent(classId)}/clubPhotos`, encodeURIComponent(String(req.params.photoId)));
+    if (!copy?.assetId) return res.status(404).json({ error: 'Not found' });
+    const asset = await firestoreRead('orgAssets', encodeURIComponent(String(copy.assetId)));
+    // The owner deleted their file: the copy has nothing left to show.
+    if (!asset || asset.deletedAt) return res.status(410).json({ error: 'The owner removed this file', code: 'ORIGINAL_REMOVED' });
+    // A copy can only point at its own uploader's file, so a member can't pull someone else's asset by id.
+    if (asset.uploadedByUid !== copy.uploadedByUid) return res.status(403).json({ error: 'Forbidden' });
+    if (hqScanBlocked(asset)) return res.status(409).json({ error: hqScanMessage(asset), code: `SCAN_${asset.scanStatus}` });
+    return streamHqAsset(req, res, asset, asset);
+  });
+
   // Server-authoritative storage-cap check the client MUST pass before an HQ upload. Computes the
   // scope's used bytes + the entitlement's tier cap and rejects over-cap uploads (413).
+  // Content HQ on B2: resumable uploads + erase. Off until HQ_B2_ENABLED=1 (routes/hqB2.ts).
+  app.use('/api/hq/b2', apiLimiter, express.json({ limit: '64kb' }), createHqB2Router(liveHqB2Deps({ canWriteScope: canWriteHqScope, capBytes: resolveHqCapBytes })));
+
   app.post('/api/hq/quota-check', apiLimiter, authMiddleware, express.json(), async (req: any, res: any) => {
     const uid: string = req.uid;
     const scopeKind = String(req.body?.scopeKind || '');
     const scopeId = String(req.body?.scopeId || '');
     const incomingBytes = Math.max(0, Number(req.body?.incomingBytes || 0));
-    if ((scopeKind !== 'user' && scopeKind !== 'org') || !scopeId) {
-      return res.status(400).json({ error: 'scopeKind (user|org) and scopeId are required' });
+    if (!['user', 'org', 'business'].includes(scopeKind) || !scopeId) {
+      return res.status(400).json({ error: 'scopeKind (user|org|business) and scopeId are required' });
     }
     if (!await canWriteHqScope(uid, scopeKind, scopeId)) return res.status(403).json({ error: 'Forbidden' });
 
@@ -4369,7 +4908,7 @@ async function startServer() {
     const a = Buffer.from(hash); const b = Buffer.from(String(share.tokenHash || ''));
     if (a.length !== b.length || !nodeCrypto.timingSafeEqual(a, b)) return null;
     const asset = await firestoreRead('orgAssets', String(share.assetId));
-    if (!asset || asset.deletedAt) return null;
+    if (!asset || asset.deletedAt || (asset.access || 'open') !== 'open') return null;
     return { share, asset };
   }
 
@@ -4389,7 +4928,7 @@ async function startServer() {
     if (hqScanBlocked(asset)) return res.status(409).json({ error: hqScanMessage(asset), code: `SCAN_${asset.scanStatus}` });
     if (!asset?.storagePath) return res.status(404).json({ error: 'Asset not found' });
     const source = asset.currentVersionId ? await firestoreRead('hqAssetVersions', String(asset.currentVersionId)) || asset : asset;
-    return streamHqObject(req, res, source.storagePath, source.name || asset.name, source.mimeType || asset.mimeType);
+    return streamHqAsset(req, res, asset, source);
   });
 
   // Review context for the account-free reviewer page (no protected path leaked).
@@ -4483,6 +5022,10 @@ async function startServer() {
       const org = await firestoreRead('organizations', String(asset.scopeId));
       if (org?.creatorId) recipients.add(String(org.creatorId));
     }
+    if (asset.scopeKind === 'business') {
+      const page = await businessPageWithSeats(String(asset.scopeId));
+      if (page?.ownerId) recipients.add(String(page.ownerId));
+    }
     const verb = decision === 'APPROVED' ? 'approved' : 'requested changes on';
     await Promise.all([...recipients].map(userId => firestoreCreate('notifications', {
       userId, senderId: '', senderName: guestName, type: 'CONTENT', title: decision === 'APPROVED' ? 'Asset approved' : 'Changes requested',
@@ -4503,8 +5046,7 @@ async function startServer() {
   // Auth: an admin/cron secret, reusing the same pattern as /api/cron/publish-due-posts —
   //   POST /api/hq/retention/sweep?key=<ADMIN_SEED_KEY|CRON_SECRET>
   //   (or header  x-cron-key: <secret>)
-  // NO scheduler is wired here. This repo deploys to Cloud Run; point Cloud Scheduler
-  // (e.g. daily) at this URL with the secret to run it. Each purge is written to the
+  // Cloud Scheduler calls this daily: scripts/scheduler/setup-hq-retention.sh. Each purge is written to the
   // durable hqAuditLog collection (which SURVIVES the asset, whose own hqActivity is
   // deleted in the same sweep).
   app.post('/api/hq/retention/sweep', express.json(), async (req: any, res: any) => {
@@ -4525,14 +5067,16 @@ async function startServer() {
         // Storage objects: the asset original + every version's object.
         const versions = await fsQueryDocs('hqAssetVersions', [{ field: 'assetId', op: 'EQUAL', value: id }], 500);
         const objectPaths = new Set<string>();
-        if (data.storagePath) objectPaths.add(String(data.storagePath));
-        for (const v of versions) if (v.data.storagePath) objectPaths.add(String(v.data.storagePath));
+        // Never delete an object outside this file's own space, whatever its record claims.
+        if (hqObjectPathInScope(data, data.storagePath)) objectPaths.add(String(data.storagePath));
+        for (const v of versions) if (hqObjectPathInScope(data, v.data.storagePath)) objectPaths.add(String(v.data.storagePath));
         for (const p of objectPaths) { if (await deleteHqStorageObject(p)) summary.purgedObjects++; }
         // Firestore docs across every associated collection.
         for (const coll of CHILD_COLLECTIONS) {
           const docs = await fsQueryDocs(coll, [{ field: 'assetId', op: 'EQUAL', value: id }], 500);
           for (const d of docs) { if (await fsDelete(`${coll}/${d.id}`)) summary.purgedDocs++; }
         }
+        await fsDelete(`orgAssetText/${id}`);
         if (await fsDelete(`orgAssets/${id}`)) summary.purgedDocs++;
         summary.sweptAssets++; summary.assetIds.push(id);
         // Durable audit that outlives the asset (its hqActivity was just deleted).
@@ -4543,7 +5087,9 @@ async function startServer() {
       // 2) Dead share links past their expiry, independent of any asset purge.
       const deadShares = await fsQueryDocs('hqShareLinks', [{ field: 'expiresAt', op: 'LESS_THAN_OR_EQUAL', value: now }], cap);
       for (const s of deadShares) { if (await fsDelete(`hqShareLinks/${s.id}`)) summary.expiredShares++; }
-      return res.json({ ok: true, ...summary });
+      // 3) The Media Library's trash runs on the same clock.
+      const media = await sweepMediaTrash(now, cap);
+      return res.json({ ok: true, ...summary, mediaPurged: media.purged, mediaFailed: media.failed });
     } catch (err: any) {
       console.error('[Content HQ] retention sweep failed:', err?.message || err);
       return res.status(500).json({ error: err?.message || 'sweep failed' });
@@ -4553,6 +5099,11 @@ async function startServer() {
   // Permanently delete one Storage object under the project bucket (idempotent — a
   // 404 counts as success). Server-side only; guests/clients never reach protected-hq.
   async function deleteHqStorageObject(objectPath: string): Promise<boolean> {
+    if (isB2Path(objectPath)) {
+      const cfg = objectStoreConfigFromEnv();
+      if (!cfg) return false;
+      return deleteHqB2Objects([objectPath], { s3: () => cfg }).then(() => true, () => false);
+    }
     const token = await getGoogleAccessToken();
     if (!token) return false;
     const url = `https://storage.googleapis.com/storage/v1/b/${STORAGE_BUCKET}/o/${encodeURIComponent(objectPath)}`;
@@ -4986,9 +5537,17 @@ async function startServer() {
         }
       }
 
+      const organizer = String(f.creatorUid?.stringValue || '');
+      // A free ticket pays nobody, so it needs no payout account.
+      const sale = subtotal > 0 ? await prepareSale(organizer, 'other', subtotal, { noun: 'organizer' }) : null;
+      if (sale && sale.ok === false) return res.status(400).json({ error: sale.error });
+      const paid = sale && sale.ok === true ? sale : null;
       const session = await stripe.checkout.sessions.create({
         mode: 'payment', payment_method_types: ['card'], line_items: lineItems,
+        ...(paid ? { payment_intent_data: paymentRouting(paid.route, paid.fees) } : {}),
         metadata: {
+          ...(paid ? paid.meta : {}),
+          creatorUid: organizer,
           type: 'event_ticket',
           eventId: req.params.eventId,
           tierId,
@@ -5018,6 +5577,9 @@ async function startServer() {
       const doc = await fetchFirebaseDoc('eventTickets', req.params.ticketId);
       if (!doc?.fields) return res.json({ valid: false, reason: 'Ticket not found' });
       const f = doc.fields;
+      // Door staff, or the holder's own self check-in. Anyone else used to be able to burn a stranger's ticket.
+      const canCheckIn = ticketActionAllowed('check-in', { isHolder: f.holderUid?.stringValue === req.uid, isEventManager: await isEventManager(req.uid, f.eventId?.stringValue) });
+      if (!canCheckIn) return res.status(403).json({ valid: false, reason: 'Only this event’s team can check in this ticket.' });
       if (f.status?.stringValue === 'USED') return res.json({ valid: false, reason: 'Already checked in', checkedInAt: parseInt(f.checkedInAt?.integerValue ?? '0'), holderName: f.holderName?.stringValue, packages: JSON.parse(f.packages?.stringValue ?? '[]') });
       if (f.status?.stringValue !== 'VALID') return res.json({ valid: false, reason: `Ticket is ${f.status?.stringValue}` });
       await firestoreWrite('eventTickets', req.params.ticketId, { status: 'USED', checkedInAt: Date.now(), checkedInBy: req.uid });
@@ -5027,11 +5589,15 @@ async function startServer() {
 
   // Redeem a package perk (With live cooldown & balance decrement)
   app.post('/api/tickets/:ticketId/redeem-package', authMiddleware, express.json(), async (req: any, res) => {
-    const { packageId, units = 1, itemName, stationName, notes, overrideCooldown = false } = req.body;
+    const { packageId, itemName, stationName, notes, overrideCooldown = false } = req.body;
+    const units = cleanRedeemUnits(req.body?.units);
+    if (units === null) return res.status(400).json({ success: false, reason: 'Invalid quantity' });
     try {
       const doc = await fetchFirebaseDoc('eventTickets', req.params.ticketId);
       if (!doc?.fields) return res.status(404).json({ success: false, reason: 'Ticket not found' });
       const f = doc.fields;
+      const who = { isHolder: f.holderUid?.stringValue === req.uid, isEventManager: await isEventManager(req.uid, f.eventId?.stringValue) };
+      if (!ticketActionAllowed(overrideCooldown ? 'redeem-override' : 'redeem', who)) return res.status(403).json({ success: false, reason: 'Only this event’s team can do that.' });
       const packages: any[] = JSON.parse(f.packages?.stringValue ?? '[]');
       const pkgIndex = packages.findIndex((p: any) => p.id === packageId || p.packageAddonId === packageId);
       if (pkgIndex === -1) return res.status(400).json({ success: false, reason: 'Package not attached to this ticket' });
@@ -5097,6 +5663,8 @@ async function startServer() {
       const doc = await fetchFirebaseDoc('eventTickets', req.params.ticketId);
       if (!doc?.fields) return res.status(404).json({ error: 'Ticket not found' });
       const f = doc.fields;
+      // Adding a package is a free perk: box office only, never the holder.
+      if (!(await isEventManager(req.uid, f.eventId?.stringValue))) return res.status(403).json({ error: 'Only this event’s team can add packages.' });
       const packages: any[] = JSON.parse(f.packages?.stringValue ?? '[]');
       const newPkg = {
         id: `tpkg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -5141,13 +5709,13 @@ async function startServer() {
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
 
-  // Get single ticket (holder only)
+  // Get single ticket (holder or the event's team: the door scanner loads perks from here)
   app.get('/api/tickets/:ticketId', authMiddleware, async (req: any, res) => {
     try {
       const doc = await fetchFirebaseDoc('eventTickets', req.params.ticketId);
       if (!doc?.fields) return res.status(404).json({ error: 'Ticket not found' });
       const f = doc.fields;
-      if (f.holderUid?.stringValue !== req.uid) return res.status(403).json({ error: 'Forbidden' });
+      if (f.holderUid?.stringValue !== req.uid && !(await isEventManager(req.uid, f.eventId?.stringValue))) return res.status(403).json({ error: 'Forbidden' });
       res.json({ id: req.params.ticketId, eventId: f.eventId?.stringValue, eventTitle: f.eventTitle?.stringValue, eventStartDate: parseInt(f.eventStartDate?.integerValue ?? '0'), eventVenue: f.eventVenue?.stringValue, eventCoverImage: f.eventCoverImage?.stringValue, tierId: f.tierId?.stringValue, tierName: f.tierName?.stringValue, tierColor: f.tierColor?.stringValue, holderName: f.holderName?.stringValue, holderEmail: f.holderEmail?.stringValue, orderNumber: f.orderNumber?.stringValue, quantity: parseInt(f.quantity?.integerValue ?? '1'), totalPriceCents: parseInt(f.totalPriceCents?.integerValue ?? '0'), status: f.status?.stringValue, checkedInAt: f.checkedInAt?.integerValue ? parseInt(f.checkedInAt.integerValue) : undefined, physicalRequested: f.physicalRequested?.booleanValue ?? false, packages: JSON.parse(f.packages?.stringValue ?? '[]'), createdAt: parseInt(f.createdAt?.integerValue ?? '0') });
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
@@ -5178,8 +5746,7 @@ async function startServer() {
       const doc = await fetchFirebaseDoc('eventTickets', req.params.ticketId);
       if (!doc?.fields) return res.status(404).json({ error: 'Ticket not found' });
       const f = doc.fields;
-      const eventDoc = await fetchFirebaseDoc('plajahEvents', f.eventId?.stringValue);
-      if (f.holderUid?.stringValue !== req.uid && eventDoc?.fields?.creatorUid?.stringValue !== req.uid) return res.status(403).json({ error: 'Forbidden' });
+      if (!ticketActionAllowed('print', { isHolder: f.holderUid?.stringValue === req.uid, isEventManager: await isEventManager(req.uid, f.eventId?.stringValue) })) return res.status(403).json({ error: 'Forbidden' });
       const apiKey = printNodeApiKey || process.env.PRINTNODE_API_KEY;
       if (!apiKey) return res.status(503).json({ error: 'Printer not configured — add PRINTNODE_API_KEY to env or pass in request' });
       const ticketPdfUrl = `${trustedRequestOrigin(req)}/print-ticket/${req.params.ticketId}`;
@@ -5198,6 +5765,7 @@ async function startServer() {
   // Kiosk session start
   app.post('/api/events/:eventId/kiosk/session', authMiddleware, express.json(), async (req: any, res) => {
     try {
+      if (!(await isEventManager(req.uid, req.params.eventId))) return res.status(403).json({ error: 'Only this event’s team can start a kiosk.' });
       const sessionId = `kiosk_${req.params.eventId}_${Date.now()}`;
       await firestoreCreate('eventKioskSessions', { id: sessionId, eventId: req.params.eventId, creatorUid: req.uid, deviceLabel: req.body.deviceLabel || 'Kiosk 1', startedAt: Date.now(), lastActivityAt: Date.now(), ordersCount: 0, totalRevenueCents: 0, isActive: true });
       res.json({ sessionId });
@@ -5208,38 +5776,53 @@ async function startServer() {
   app.post('/api/stripe/create-checkout-session', authMiddleware, async (req: any, res) => {
     try {
       const stripe = getStripe();
-      const { tier, isMorph, boundCreatorId, morphCreatorIds, morphMode } = req.body;
+      const { isMorph, boundCreatorId, morphCreatorIds, morphMode } = req.body;
       const uid: string = req.uid;
-
-      const priceMap: Record<number, string> = {
-        1: process.env.STRIPE_PRICE_TIER1 ?? '',
-        2: process.env.STRIPE_PRICE_TIER2 ?? '',
-        3: process.env.STRIPE_PRICE_TIER3 ?? '',
-      };
-
-      const priceId = priceMap[tier as 1|2|3];
-      if (!priceId || priceId.startsWith('price_YOUR')) {
-        return res.status(400).json({ error: 'Subscription pricing not configured yet. Contact support.' });
-      }
+      // New sign-ups pay the catalog price (services/payments/planCatalog.ts). Legacy clients still send `tier`.
+      const TIER_SKU: Record<number, string> = { 1: 'spark', 2: 'glow', 3: 'nova' };
+      const sku = String(req.body?.sku || TIER_SKU[Number(req.body?.tier)] || '');
+      const plan = catalogItem(sku);
+      const interval = req.body?.interval === 'year' ? 'year' : 'month';
+      if (!plan || plan.kind !== 'plus_plan') return res.status(400).json({ error: 'Pick a plan.' });
+      const tier = plan.tier ?? 3;
+      const price = await checkoutPriceFor(stripe, sku, interval);
+      if (!price) return res.status(400).json({ error: 'Subscription pricing not configured yet. Contact support.' });
+      const priceId = price.id;
 
       const successUrl = `${trustedRequestOrigin(req)}/?subscription=success`;
       const cancelUrl  = `${trustedRequestOrigin(req)}/?subscription=cancelled`;
 
+      // Bound to one creator, their share goes straight to them. Unbound and Morph dues are Plajah's own revenue.
+      let creatorRouting: Record<string, unknown> = {}, routeMeta: Record<string, string> = {};
+      if (!isMorph && boundCreatorId) {
+        const route = await saleRouteFor(String(boundCreatorId), 'plajahplus');
+        if (route.ok === false) return res.status(400).json({ error: route.error });
+        const gross = price.unitAmount;
+        const creatorCents = price.source === 'legacy' ? undefined : creatorCentsFor(sku, interval);
+        creatorRouting = subscriptionRouting(route, gross, plajahPlusBreakdown(gross, Number(tier), creatorCents));
+        routeMeta = { route: route.route };
+      }
+
+      const plajahPlusMeta = {
+        ...routeMeta,
+        type: 'plajahplus',
+        uid,
+        tier: String(tier),
+        sku,
+        interval,
+        isMorph: String(!!isMorph),
+        boundCreatorId: boundCreatorId ?? '',
+        morphCreatorIds: Array.isArray(morphCreatorIds) ? morphCreatorIds.join(',') : '',
+        morphMode: morphMode ?? 'SPLIT',
+      };
       const session = await stripe.checkout.sessions.create({
         mode: 'subscription',
         payment_method_types: ['card'],
         line_items: [{ price: priceId, quantity: 1 }],
         success_url: successUrl,
         cancel_url: cancelUrl,
-        metadata: {
-          type: 'plajahplus',
-          uid,
-          tier: String(tier),
-          isMorph: String(!!isMorph),
-          boundCreatorId: boundCreatorId ?? '',
-          morphCreatorIds: Array.isArray(morphCreatorIds) ? morphCreatorIds.join(',') : '',
-          morphMode: morphMode ?? 'SPLIT',
-        },
+        metadata: plajahPlusMeta,
+        subscription_data: { ...creatorRouting, metadata: plajahPlusMeta },
       });
 
       res.json({ url: session.url });
@@ -5285,6 +5868,8 @@ async function startServer() {
       // Only the subscriber can move their own subscription.
       const subDoc = await firestoreRead('plajahPlusSubscriptions', `${uid}_${subscriptionId}`);
       if (!subDoc || subDoc.status !== 'active') return res.status(404).json({ error: 'Active Plajah+ subscription not found' });
+      const newRoute = await saleRouteFor(String(newCreatorId), 'plajahplus');
+      if (newRoute.ok === false) return res.status(400).json({ error: newRoute.error });
 
       const successUrl = `${trustedRequestOrigin(req)}/?rebind=success`;
       const cancelUrl  = `${trustedRequestOrigin(req)}/?rebind=cancelled`;
@@ -5488,9 +6073,12 @@ async function startServer() {
       const campaignOwner = String(campaign?.creatorId || '');
       if (!campaignOwner) return res.status(404).json({ error: 'Campaign not found' });
 
+      const sale = await prepareSale(campaignOwner, 'seedraiser', Math.round(amount * 100));
+      if (sale.ok === false) return res.status(400).json({ error: sale.error });
       const session = await stripe.checkout.sessions.create({
         mode: 'payment',
         payment_method_types: ['card'],
+        payment_intent_data: paymentRouting(sale.route, sale.fees),
         line_items: [{
           price_data: {
             currency: 'usd',
@@ -5502,6 +6090,7 @@ async function startServer() {
         success_url: `${trustedRequestOrigin(req)}/?pledge=success`,
         cancel_url:  `${trustedRequestOrigin(req)}/?pledge=cancelled`,
         metadata: {
+          ...sale.meta,
           type: 'seedraiser_pledge',
           uid,
           creatorUid: campaignOwner,
@@ -5525,18 +6114,24 @@ async function startServer() {
     try {
       const stripe = getStripe();
       const uid: string = req.uid;
-      const { churchId, churchName, amount, fund, recurring, message } = req.body;
+      const { churchId, churchName, amount, recurring, message } = req.body;
 
       if (!churchId || !amount || amount < 1) {
         return res.status(400).json({ error: 'churchId and amount (min $1) required' });
       }
       const origin = trustedRequestOrigin(req);
-      const isSub = !!recurring;
+      const isSub = !!recurring && !req.body?.attribution;   // attributed gifts are one-time
 
       // Route the gift to the CHURCH's connected Stripe account (destination charge)
       // when it has one — so money lands in the church's account, not the platform's.
-      const church = await firestoreRead('organizations', churchId);
+      const church = await orgWithFinance(churchId);
       const destAcct: string | undefined = church?.stripeAccountId || undefined;
+      if (!destAcct) return res.status(400).json({ error: 'This organization has not finished setting up giving yet.' });
+      // Fundraiser page / auction item / raffle / dues: checked here, credited by the webhook (services/giftAttributionServer).
+      const att = await checkAttribution(giftAttributionDeps, { attribution: req.body?.attribution, orgId: churchId, uid, amount: Number(amount) });
+      if (att.ok === false) return res.status(400).json({ error: att.error });
+      const fund = att.fund || req.body.fund;
+      const attribution = att.attribution;
       // DONOR COVERS THE FEE: charge gift + fee so the church receives exactly the gift. Only meaningful on a
       // destination charge (the platform keeps the fee as application_fee, which pays Stripe's cost). Default ON;
       // the donor may untick (coverFees:false) and the org may disable the offer (financeSettings.donorCoversFees=false).
@@ -5557,8 +6152,9 @@ async function startServer() {
         amount: String(amount),                       // the GIFT (what the church receives), in dollars
         giftCents: String(feeMath.giftCents),
         feeCoveredCents: String(feeCoveredCents),     // extra the donor paid to cover processing; 0 if none
-        recurring: String(!!recurring),
+        recurring: String(isSub),
         message: message ?? '',
+        attribution,
       };
       const routing = isSub
         ? { subscription_data: { metadata: giftMeta, ...(destAcct ? { transfer_data: { destination: destAcct, ...(feeCoveredCents ? {} : {}) }, ...(feeCoveredCents ? { application_fee_percent: applicationFeePercent(feeCoveredCents, chargeCents) } : {}) } : {}) } }
@@ -5584,10 +6180,11 @@ async function startServer() {
           churchName: churchName ?? '',
           fund: fund ?? 'General',
           amount: String(amount),
-          recurring: String(!!recurring),
+          recurring: String(isSub),
           giftCents: String(feeMath.giftCents),
           feeCoveredCents: String(feeCoveredCents),
           message: message ?? '',
+        attribution,
         },
       });
 
@@ -5630,7 +6227,7 @@ async function startServer() {
     if (_pulseRunning.has(orgId)) { out.skipped = 'busy'; return out; }
     _pulseRunning.add(orgId);
     try {
-      const org = pre || await firestoreGetDeep('organizations', orgId);
+      const org = await orgWithFinance(orgId, pre);
       if (!org) { out.skipped = 'not-found'; return out; }
       if (org.financeSettings?.pulseAlertsOff) { out.skipped = 'disabled'; return out; }
       const eq = [{ field: 'orgId', op: 'EQUAL', value: orgId }];
@@ -5669,7 +6266,7 @@ async function startServer() {
           for (const m of msgs) {
             await firestoreCreate('notifications', { userId: uid, senderId: 'plajah-finance', senderName: org.name || 'Budget Pulse', senderPhoto: org.logoUrl || '', type: 'SYSTEM', title: m.title, message: m.message, targetId: orgId, isRead: false, timestamp: Date.now() });
             out.notified++;
-            const tokens: string[] = [...(Array.isArray(u?.fcmTokens) ? u!.fcmTokens : []), ...(u?.fcmToken ? [u.fcmToken] : [])].filter(Boolean);
+            const tokens: string[] = deviceTokens(u, await firestoreGetDeep(`users/${uid}/private`, 'profile'));
             if (tokens.length) sendFcmMulticast([...new Set(tokens)], { title: m.title, body: m.message.slice(0, 180), channelId: 'system', data: { type: 'SYSTEM', targetId: orgId, senderName: org.name || 'Budget Pulse' } }).catch(() => {});
           }
         } catch (e: any) { console.error('[Elevate] pulse notify failed:', e?.message); }
@@ -5967,9 +6564,10 @@ async function startServer() {
       // Trace tag from the client (attempt id, uid, target release). Stamped on the asset so
       // an abandoned upload can be attributed to a creator instead of sitting anonymous.
       // Mux caps this at 255 chars; never trust the client's length.
-      const passthrough = String(req.body?.passthrough || '').slice(0, 255);
+      // The owner stamp comes first and from the token: /api/mux/asset and /playback read it back from Mux.
+      const passthrough = muxOwnerTag((req as any).uid, String(req.body?.passthrough || ''));
       const upload = await mux.video.uploads.create({
-        new_asset_settings: passthrough ? { ...MUX_ASSET_SETTINGS, passthrough } : MUX_ASSET_SETTINGS,
+        new_asset_settings: { ...MUX_ASSET_SETTINGS, passthrough },
         cors_origin: corsOrigin,
         // 24-hour window: a multi-GB film on a slow connection can take hours, and
         // UpChunk resumes within this window. 1 hour was too tight for large masters.
@@ -5982,6 +6580,33 @@ async function startServer() {
     }
   });
 
+  // Org media: orgs publish to PUBLIC / ORG / DEPARTMENT / CLASS audiences; internal items use signed
+  // Mux playback and are checked on every play (routes/orgMedia.ts).
+  app.use('/api/org-media', apiLimiter, express.json({ limit: '8kb' }), createOrgMediaRouter({
+    corsOrigin: req => trustedRequestOrigin(req),
+    mux: {
+      async createUpload({ signed, passthrough, corsOrigin }) {
+        const mux = await getMux();
+        const upload = await mux.video.uploads.create({
+          new_asset_settings: { ...MUX_ASSET_SETTINGS, playback_policy: [signed ? 'signed' : 'public'] as any, passthrough },
+          cors_origin: corsOrigin,
+          timeout: 86400,
+        });
+        return { id: upload.id, url: upload.url };
+      },
+      async getUpload(id) {
+        const mux = await getMux();
+        const u = await mux.video.uploads.retrieve(id);
+        return { status: u.status, assetId: u.asset_id || undefined };
+      },
+      async getAsset(id) {
+        const mux = await getMux();
+        const a = await mux.video.assets.retrieve(id);
+        return { status: a.status, playbackId: a.playback_ids?.[0]?.id, durationSec: a.duration || undefined };
+      },
+    },
+  }));
+
   // GET /api/mux/asset — poll upload status until asset_id is present
   app.get('/api/mux/asset', authMiddleware, async (req, res) => {
     try {
@@ -5989,6 +6614,8 @@ async function startServer() {
       if (!uploadId) return res.status(400).json({ error: 'Missing uploadId' });
       const mux = await getMux();
       const upload = await mux.video.uploads.retrieve(uploadId as string);
+      const uploadOwner = muxOwnerOf((upload as any).new_asset_settings?.passthrough);
+      if (uploadOwner && uploadOwner !== (req as any).uid && !(await isPlatformAdminReq(req))) return res.status(403).json({ error: 'Not your upload' });
       res.json({ status: upload.status, assetId: upload.asset_id });
     } catch (error: any) {
       console.error('[Mux] asset retrieve error:', error.message);
@@ -6011,6 +6638,7 @@ async function startServer() {
       const asset = await mux.video.assets.create({
         inputs: [{ url: parsedUrl.toString() }],
         ...MUX_ASSET_SETTINGS,
+        passthrough: muxOwnerTag((req as any).uid),
       });
 
       const assetId = asset.id;
@@ -6039,6 +6667,27 @@ async function startServer() {
   });
   // The client calls this right after it creates or edits an org, so ops access (e.g. the onboarding
   // vault) doesn't wait on the trigger.
+  // The narrow finance view for people who can't read organizations/{id}/private/finance: members get the tax
+  // identity for their own statements, department leaders also the approval limits. Finance roles read the doc itself.
+  app.get('/api/org-finance/view', authMiddleware, async (req: any, res) => {
+    const orgId = String(req.query.orgId || '');
+    if (!/^[A-Za-z0-9_-]{1,200}$/.test(orgId)) return res.status(400).json({ error: 'Bad orgId' });
+    const org = await firestoreGetDeep('organizations', orgId);
+    if (!org) return res.status(404).json({ error: 'Not found' });
+    let isMember = !!(await firestoreRead('orgMemberIndex', `${orgId}_${req.uid}`));
+    if (!isMember) {
+      const gifts = await Promise.all([
+        fsQueryDocs('chmsContributions', [{ field: 'linkedUid', op: 'EQUAL', value: req.uid }, { field: 'orgId', op: 'EQUAL', value: orgId }], 1).catch(() => []),
+        fsQueryDocs('donations', [{ field: 'fromId', op: 'EQUAL', value: req.uid }, { field: 'churchId', op: 'EQUAL', value: orgId }], 1).catch(() => []),
+      ]);
+      isMember = gifts.some(g => g.length > 0);
+    }
+    const level = financeViewLevel(org, req.uid, isMember);
+    if (level === 'none') return res.status(403).json({ error: 'Not a member of this organization' });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(financeViewFor(await orgWithFinance(orgId, org), level));
+  });
+
   app.post('/api/ops-mirror/sync', opsMirrorLimit, express.json({ limit: '2kb' }), async (req, res) => {
     const collection = String(req.body?.collection || ''), id = String(req.body?.id || '');
     if (!isMirroredPath(collection, id)) return res.status(400).json({ error: 'Not a mirrored document' });
@@ -6062,7 +6711,10 @@ async function startServer() {
   app.post('/api/live/finalize', authMiddleware, express.json(), async (req: any, res: any) => {
     try {
       const { streamId } = req.body || {};
-      if (!streamId || typeof streamId !== 'string') return res.status(400).json({ error: 'Missing streamId' });
+      if (!streamId || typeof streamId !== 'string' || !/^[\w-]{1,128}$/.test(streamId)) return res.status(400).json({ error: 'Missing streamId' });
+      // Owner = the uploader stamped on the first segment (the manifest doc is client-writable, so never that).
+      const recordingOwner = await gcsObjectOwner(`liveRecordings/${streamId}/seg_00000.webm`);
+      if (recordingOwner !== req.uid && !(await isPlatformAdminReq(req))) return res.status(403).json({ error: 'Not your recording' });
       const manifest = await firestoreRead('liveRecordings', streamId);
       const count = Number(manifest?.segments || 0);
       if (!count) return res.status(404).json({ error: 'No cloud segments for this stream' });
@@ -6080,7 +6732,7 @@ async function startServer() {
 
       // Push into Mux via a direct upload (server → Mux, no public Storage object needed).
       const mux = await getMux();
-      const upload = await mux.video.uploads.create({ new_asset_settings: MUX_ASSET_SETTINGS, cors_origin: '*', timeout: 86400 });
+      const upload = await mux.video.uploads.create({ new_asset_settings: { ...MUX_ASSET_SETTINGS, passthrough: muxOwnerTag(req.uid) }, cors_origin: '*', timeout: 86400 });
       const putRes = await fetch(upload.url, { method: 'PUT', headers: { 'Content-Type': 'video/webm' }, body: combined as any });
       if (!putRes.ok) return res.status(502).json({ error: `Mux upload failed: HTTP ${putRes.status}` });
 
@@ -6236,7 +6888,7 @@ async function startServer() {
 
       const { MUX_TOKEN_ID, MUX_TOKEN_SECRET } = process.env;
       if (!MUX_TOKEN_ID || !MUX_TOKEN_SECRET) {
-        return res.status(500).json({ error: 'Mux integration is not configured.' });
+        return res.status(500).json({ error: 'Live video is not configured on this server.' });
       }
 
       const Mux = (await import('@mux/mux-node')).default;
@@ -6246,6 +6898,11 @@ async function startServer() {
       });
 
       const asset = await mux.video.assets.retrieve(assetId as string);
+      const readable = muxAssetReadable({
+        passthrough: (asset as any).passthrough, createdAtMs: Number((asset as any).created_at) * 1000,
+        callerUid: (req as any).uid, isAdmin: await isPlatformAdminReq(req), now: Date.now(),
+      });
+      if (!readable) return res.status(403).json({ error: 'Not your asset' });
       // Only expose the playback ID once the asset is fully ready — prevents
       // the client from trying to stream a manifest that doesn't exist yet.
       const playbackId = asset.status === 'ready' ? asset.playback_ids?.[0]?.id : undefined;
@@ -6260,15 +6917,35 @@ async function startServer() {
   // Auth + per-user rate limit protects against stream creation abuse and billing attacks
   app.post('/api/mux/live/create', authMiddleware, requireCapability('canGoLive'), muxLiveRateLimit, express.json(), async (req, res) => {
     try {
+      // LIVE_PROVIDER=livewire: our own origin (plajah-live-1) + Bunny instead of Mux. Same response
+      // shape; playbackId is null and playbackUrl is the Bunny HLS URL (services/livewire/originLive.ts).
+      const lw = await import('./services/livewire/originLive.js');
+      const lwCfg = lw.liveProvider() === 'livewire' ? lw.originLiveConfig() : null;
+      if (lwCfg) {
+        const id = lw.newOriginStreamId();
+        const ing = lw.originIngest(lwCfg, id, String((req as any).uid));
+        return res.json({
+          streamId: id,
+          streamKey: ing.obsStreamKey,
+          rtmpUrl: ing.obsServer,
+          srtUrl: ing.srtUrl,
+          playbackId: null,
+          playbackUrl: lw.originPlaybackUrl(lwCfg, id),
+          provider: 'livewire',
+          expiresAt: ing.expiresAt,
+        });
+      }
       const { MUX_TOKEN_ID, MUX_TOKEN_SECRET } = process.env;
       if (!MUX_TOKEN_ID || !MUX_TOKEN_SECRET) {
-        return res.status(500).json({ error: 'Mux integration is not configured.' });
+        return res.status(500).json({ error: 'Live video is not configured on this server.' });
       }
       const Mux = (await import('@mux/mux-node')).default;
       const mux = new Mux({ tokenId: MUX_TOKEN_ID, tokenSecret: MUX_TOKEN_SECRET });
+      const ownerTag = muxOwnerTag((req as any).uid);
       const stream = await mux.video.liveStreams.create({
+        passthrough: ownerTag,
         playback_policy: ['public'],
-        new_asset_settings: { playback_policy: ['public'] },
+        new_asset_settings: { playback_policy: ['public'], passthrough: ownerTag },
         latency_mode: 'reduced',
         reconnect_window: 60, // 60s reconnect window for dropped SRT/RTMP connections
       });
@@ -6287,15 +6964,28 @@ async function startServer() {
     }
   });
 
+  /** Who started this Mux stream: the owner stamp, or for streams made before the stamp, their live_streams doc. */
+  const callerOwnsMuxStream = async (req: any, stream: any): Promise<boolean> => {
+    const owner = muxOwnerOf(stream?.passthrough);
+    if (owner) return owner === req.uid || isPlatformAdminReq(req);
+    const docs = await queryFirebase('live_streams', [{ field: 'muxStreamId', value: String(stream?.id || '') }], 1).catch(() => []);
+    return (docs || []).some((d: any) => d.ownerId === req.uid) || isPlatformAdminReq(req);
+  };
+
   app.delete('/api/mux/live/:streamId', authMiddleware, async (req, res) => {
     try {
       const { streamId } = req.params;
+      // Origin streams have nothing to tear down: the path closes when the encoder stops, and the
+      // publish token expires on its own. No recording yet on this path (assetId null).
+      if ((await import('./services/livewire/originLive.js')).isOriginStreamId(streamId)) return res.json({ ok: true, assetId: null, playbackId: null });
       const { MUX_TOKEN_ID, MUX_TOKEN_SECRET } = process.env;
       if (!MUX_TOKEN_ID || !MUX_TOKEN_SECRET) {
-        return res.status(500).json({ error: 'Mux integration is not configured.' });
+        return res.status(500).json({ error: 'Live video is not configured on this server.' });
       }
       const Mux = (await import('@mux/mux-node')).default;
       const mux = new Mux({ tokenId: MUX_TOKEN_ID, tokenSecret: MUX_TOKEN_SECRET });
+
+      if (!(await callerOwnsMuxStream(req, await mux.video.liveStreams.retrieve(streamId)))) return res.status(403).json({ error: 'Not your stream' });
 
       // complete() signals end-of-stream and triggers asset creation from new_asset_settings.
       // disable() only stops ingestion — it does NOT create a recording asset.
@@ -6324,13 +7014,20 @@ async function startServer() {
   app.get('/api/mux/live/:streamId/status', authMiddleware, async (req, res) => {
     try {
       const { streamId } = req.params;
+      const lw = await import('./services/livewire/originLive.js');
+      if (lw.isOriginStreamId(streamId)) {
+        const cfg = lw.originLiveConfig();
+        if (!cfg) return res.status(500).json({ error: 'Live origin is not configured.' });
+        return res.json({ status: (await lw.originIsLive(cfg, streamId)) ? 'active' : 'idle', playbackId: null, playbackUrl: lw.originPlaybackUrl(cfg, streamId) });
+      }
       const { MUX_TOKEN_ID, MUX_TOKEN_SECRET } = process.env;
       if (!MUX_TOKEN_ID || !MUX_TOKEN_SECRET) {
-        return res.status(500).json({ error: 'Mux integration is not configured.' });
+        return res.status(500).json({ error: 'Live video is not configured on this server.' });
       }
       const Mux = (await import('@mux/mux-node')).default;
       const mux = new Mux({ tokenId: MUX_TOKEN_ID, tokenSecret: MUX_TOKEN_SECRET });
       const stream = await mux.video.liveStreams.retrieve(streamId);
+      if (!(await callerOwnsMuxStream(req, stream))) return res.status(403).json({ error: 'Not your stream' });
       res.json({ status: stream.status, playbackId: stream.playback_ids?.[0]?.id || null });
     } catch (error: any) {
       console.error('Mux live status error:', error);
@@ -6470,6 +7167,18 @@ async function startServer() {
   const getFediverseAuth = async () => {
     const { decentralizedAuth } = await import('./services/fediverse/auth.js');
     return decentralizedAuth;
+  };
+  /** A post's account by stored id — or, for posts labelled with the network identity (a Bluesky DID / handle,
+   *  as the in-app Bluesky screens do), the linked account that identity belongs to. */
+  const resolveFediverseAccount = async (uid: string, accountId: string, firebaseToken: string, protocol?: string) => {
+    const auth = await getFediverseAuth();
+    const direct = /^[\w-]{1,128}$/.test(accountId) ? await auth.loadAccount(uid, accountId, firebaseToken) : null;
+    if (direct) return direct;
+    const all = await auth.loadAccounts(uid, firebaseToken);
+    const want = accountId.toLowerCase();
+    return all.find(a => (!protocol || a.protocol === protocol) && a.isActive !== false
+      && (a.credentials?.did === accountId || a.handle?.toLowerCase() === want))
+      ?? (protocol ? all.filter(a => a.protocol === protocol && a.isActive !== false) : []).at(0) ?? null;
   };
   const getBroadcast = async () => {
     const { broadcastToDecentralizedWeb } = await import('./services/fediverse/broadcast.js');
@@ -6663,6 +7372,71 @@ async function startServer() {
     }
   });
 
+  // ── Session Band teachers (Conservatory faculty / Chora band) — cloud lane ─────
+  // The desktop app answers on the PC first (services/melos/beats/band/bandMind.ts); this is the cloud
+  // fallback, only with the person's consent. The teacher brief is built HERE from the roster so its
+  // rules (fictional AI, accuracy, age-appropriate) can't be stripped by the client. Model:
+  // BAND_TEACHER_MODEL, else the default lane model.
+  app.post('/api/band/teach', authMiddleware, aiLimiter, requireRegisteredUser, express.json({ limit: '64kb' }), async (req: any, res) => {
+    if (req.body?.cloudConsent !== true) return res.status(428).json({ error: 'Cloud answers need your OK first.' });
+    if (!geminiConfigured()) return res.status(503).json({ error: 'AI not configured' });
+    const player = teacherPlayer(req.body?.playerId);
+    if (!player) return res.status(400).json({ error: 'Unknown player' });
+    const turns = teacherTurns(Array.isArray(req.body?.messages) ? req.body.messages : []);
+    const question = [...turns].reverse().find(t => t.role === 'user')?.content || '';
+    if (!question) return res.status(400).json({ error: 'No question' });
+    const c = req.body?.context || {};
+    const ctx = {
+      personaId: typeof c.personaId === 'string' ? c.personaId : undefined,
+      level: ['new', 'beginner', 'intermediate', 'advanced'].includes(c.level) ? c.level : undefined,
+      lesson: typeof c.lesson === 'string' ? c.lesson.slice(0, 400) : undefined,
+      justPlayed: typeof c.justPlayed === 'string' ? c.justPlayed.slice(0, 400) : undefined,
+      projectSummary: typeof c.projectSummary === 'string' ? c.projectSummary.slice(0, 900) : undefined,
+      referenceSummary: typeof c.referenceSummary === 'string' ? c.referenceSummary.slice(0, 600) : undefined,
+      activeInstrument: typeof c.activeInstrument === 'string' ? c.activeInstrument.slice(0, 80) : undefined,
+    };
+    try {
+      const model = laneModel('BAND_TEACHER_MODEL');
+      const { text } = await geminiGenerate({ model, system: teacherSystem(player, ctx, question), contents: toGeminiContents(turns), maxTokens: 500, temperature: 0.6 });
+      res.json({ reply: text, model });
+    } catch (err: any) {
+      console.error('/api/band/teach', err?.message || err);
+      res.status(502).json({ error: 'The teacher could not answer right now.' });
+    }
+  });
+
+  // Session Band creative reference research (book, movie, song, aesthetic) -> concrete musical brief
+  app.post('/api/band/research', authMiddleware, aiLimiter, requireRegisteredUser, express.json({ limit: '32kb' }), async (req: any, res) => {
+    if (req.body?.cloudConsent !== true) return res.status(428).json({ error: 'Cloud research needs your OK first.' });
+    if (!geminiConfigured()) return res.status(503).json({ error: 'AI not configured' });
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 300) : '';
+    if (!query) return res.status(400).json({ error: 'No creative reference provided.' });
+    const player = teacherPlayer(req.body?.playerId);
+    const activeInstrument = typeof req.body?.activeInstrument === 'string' ? req.body.activeInstrument.slice(0, 40) : '';
+    const studioSummary = typeof req.body?.studioSummary === 'string' ? req.body.studioSummary.slice(0, 800) : '';
+    const studiedSummary = typeof req.body?.studiedSummary === 'string' ? req.body.studiedSummary.slice(0, 500) : '';
+    const system = [
+      'You are the Chora Session Band musical & story aesthetic researcher.',
+      player ? `Speaking through ${player.name} (${player.instrument}), grounded in real music history, film scoring, and orchestration.` : '',
+      'Translate the user\'s book, movie, song, or aesthetic reference into a valid JSON object ONLY (no markdown fences) with keys:',
+      '{ "title": string, "category": "book"|"film"|"song"|"style"|"vibe", "bpm": number, "key": string, "chords": string[], "swing": number, "energy": number, "vibeTags": string[], "arrangementCue": string, "narrative": string, "presetHints": string[] }.',
+    ].filter(Boolean).join('\n');
+    const prompt = [
+      `Reference to research: "${query}"`,
+      activeInstrument ? `Active studio instrument: ${activeInstrument}` : '',
+      studioSummary ? `Current project: ${studioSummary}` : '',
+      studiedSummary ? `Studied audio snippet: ${studiedSummary}` : '',
+    ].filter(Boolean).join('\n');
+    try {
+      const model = laneModel('BAND_TEACHER_MODEL');
+      const { text } = await geminiGenerate({ model, system, contents: toGeminiContents([{ role: 'user', content: prompt }]), maxTokens: 520, temperature: 0.45 });
+      res.json({ reply: text, model });
+    } catch (err: any) {
+      console.error('/api/band/research', err?.message || err);
+      res.status(502).json({ error: 'Creative research could not finish right now.' });
+    }
+  });
+
   // ── Audio → time-coded captions (Chora "Sync Lyrics") ───────────────────────
   // Server-side Gemini transcription so the API key never ships in the client
   // bundle (the old client-side path silently no-op'd in prod because the key
@@ -6699,6 +7473,7 @@ async function startServer() {
   };
 
   app.get('/api/ai/live-speech-stream', (req: any, res: any) => {
+    if (!isLoopback(req)) return res.status(404).end();   // opens this PC's microphone: same machine only
     const workerScript = path.join(process.cwd(), 'scripts', 'winSpeechWorker.ps1');
     if (process.platform !== 'win32' || !fs.existsSync(workerScript)) {
       return res.status(404).end();
@@ -6729,7 +7504,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/ai/captions-window', aiLimiter, express.json({ limit: '10mb' }), async (req: any, res) => {
+  app.post('/api/ai/captions-window', authMiddleware, aiLimiter, requireRegisteredUser, express.json({ limit: '10mb' }), async (req: any, res) => {
     const { audioBase64, mimeType, title, artist, kind, windowSec } = (req.body || {}) as {
       audioBase64?: string; mimeType?: string; title?: string; artist?: string; kind?: string; windowSec?: number;
     };
@@ -6869,6 +7644,47 @@ async function startServer() {
   // Scheduled content (albums, books, movies, videos, embargoed articles) becomes VISIBLE exactly on time because every reader
   // compares its release date to the clock. Nothing runs at that moment, so this sweep is what ANNOUNCES it: one feed post from the
   // creator (their own wording if they set one in the release workflow, else the default) + follower notifications + push.
+  // Retries creator and split transfers and reversals that failed. Each is safe to retry (services/splitPayouts.ts).
+  // Run every 15 min:  POST /api/cron/retry-split-payouts   header x-cron-key: <CRON_SECRET|ADMIN_SEED_KEY>
+  const runSplitRetry = async () => ({ ...(await creatorPayouts.retryFailed()), reversals: await creatorPayouts.retryReversals() });
+  app.post('/api/cron/retry-split-payouts', express.json({ limit: '4kb' }), async (req: any, res: any) => {
+    const key = req.headers['x-cron-key'];
+    if (!secretsEqual(key, process.env.ADMIN_SEED_KEY) && !secretsEqual(key, process.env.CRON_SECRET)) return res.status(401).json({ error: 'Unauthorized' });
+    try { res.json(await runSplitRetry()); }
+    catch (e: any) { console.error('[Splits] retry failed:', e?.message || e); res.status(500).json({ error: String(e?.message || e).slice(0, 300) }); }
+  });
+  if (process.env.NODE_ENV === 'production') {
+    setInterval(() => runSplitRetry().catch((e: any) => console.error('[Splits] retry failed:', e?.message || e)), 15 * 60_000).unref?.();
+  }
+
+  // Event Intelligence (Elevate Live): process runs whose window has ended, so they no longer wait for someone to
+  // press "Run due now" in Master Control. Every 2 min in production, or:
+  //   POST /api/cron/elevate-live-due   header x-cron-key: <CRON_SECRET|ADMIN_SEED_KEY>
+  // Loaded lazily so a problem in the pipeline can only fail this job, never server boot.
+  const runElevateLiveDue = async () => {
+    const [{ processDueElevateRunsServer }, rest] = await Promise.all([
+      import('./services/elevateLiveServer'), import('./services/firebaseAdminRest'),
+    ]);
+    return processDueElevateRunsServer({
+      get: rest.fsGet, set: rest.fsSet, patch: rest.fsPatch, create: rest.fsCreate,
+      query: (c, f, l) => rest.fsQuery(c, f, l),
+      createOnce: firestoreCreateOnce,
+      captions: (audioUrl, title, artist) => generateTimedCaptions({ audioUrl, title, artist, kind: 'speech' }),
+      log: m => console.log(m),
+    });
+  };
+  app.post('/api/cron/elevate-live-due', express.json({ limit: '4kb' }), async (req: any, res: any) => {
+    const key = req.headers['x-cron-key'];
+    if (!secretsEqual(key, process.env.ADMIN_SEED_KEY) && !secretsEqual(key, process.env.CRON_SECRET)) return res.status(401).json({ error: 'Unauthorized' });
+    try { res.json(await runElevateLiveDue()); }
+    catch (e: any) { console.error('[elevate-live] sweep failed:', e?.message || e); res.status(500).json({ error: String(e?.message || e).slice(0, 300) }); }
+  });
+  if (process.env.NODE_ENV === 'production') {
+    setInterval(() => runElevateLiveDue()
+      .then(r => { if (r.processed.length || r.errors.length) console.log(`[elevate-live] processed=${r.processed.length} errors=${r.errors.length}`); })
+      .catch((e: any) => console.error('[elevate-live] sweep failed:', e?.message || e)), 2 * 60_000).unref?.();
+  }
+
   // Run every 5 min:  POST /api/cron/release-announcements   header x-cron-key: <CRON_SECRET|ADMIN_SEED_KEY>   (same key as the other cron jobs)
   // Exactly-once per item (create-if-absent claim doc). See docs/RELEASE_ANNOUNCEMENTS.md.
   app.post('/api/cron/release-announcements', express.json({ limit: '4kb' }), async (req: any, res: any) => {
@@ -6880,7 +7696,7 @@ async function startServer() {
       const result = await sweepReleaseAnnouncements(createReleaseIo({
         pushToUser: async (uid, m) => {
           const u = await firestoreGetDeep('users', uid);
-          const tokens: string[] = [...(Array.isArray(u?.fcmTokens) ? u!.fcmTokens : []), ...(u?.fcmToken ? [u.fcmToken] : [])].filter(Boolean);
+          const tokens: string[] = deviceTokens(u, await firestoreGetDeep(`users/${uid}/private`, 'profile'));
           if (tokens.length) await sendFcmMulticast([...new Set(tokens)], { title: m.title, body: m.body, link: m.link, channelId: 'system', data: { type: 'CONTENT', targetId: m.targetId } });
         },
       }), { lookbackMs: hours * 3_600_000 });
@@ -7011,7 +7827,7 @@ async function startServer() {
               const message = String(post.text ?? '').slice(0, 120) || 'Tap to finish sharing on X.';
               await firestoreCreate('notifications', { userId: uid, senderId: 'plajah-studio', senderName: 'Marketing', senderPhoto: '', type: 'SYSTEM', title, message, targetId: 'PLAJAH_STUDIO', isRead: false, timestamp: Date.now() });
               const u = await firestoreGetDeep('users', uid);
-              const tokens: string[] = [...(Array.isArray(u?.fcmTokens) ? u!.fcmTokens : []), ...(u?.fcmToken ? [u.fcmToken] : [])].filter(Boolean);
+              const tokens: string[] = deviceTokens(u, await firestoreGetDeep(`users/${uid}/private`, 'profile'));
               if (tokens.length) await sendFcmMulticast([...new Set(tokens)], { title, body: message, link: 'PLAJAH_STUDIO', channelId: 'system', data: { type: 'SYSTEM', targetId: 'PLAJAH_STUDIO' } });
             } catch (e: any) { console.warn('[Cron] X reminder failed:', e?.message || e); }
           }
@@ -7080,9 +7896,11 @@ async function startServer() {
     const msg = err
       ? { type: 'FEDIVERSE_AUTH_ERROR', error: err }
       : { type: 'FEDIVERSE_AUTH_SUCCESS', code, state };
-    if (window.opener) {
-      window.opener.postMessage(msg, window.location.origin);
-      document.getElementById('s').textContent = 'Connected! Closing…';
+    let sent = false;
+    try { if (window.opener && !window.opener.closed) { window.opener.postMessage(msg, window.location.origin); sent = true; } } catch (e) {}
+    try { const bc = new BroadcastChannel('plajah-fediverse-oauth'); bc.postMessage(msg); setTimeout(() => bc.close(), 500); sent = true; } catch (e) {}
+    if (sent) {
+      document.getElementById('s').textContent = err ? 'Sign-in was not completed. You can close this window.' : 'Connected! Closing…';
       setTimeout(() => window.close(), 600);
     } else {
       document.getElementById('s').textContent = 'No opener found. Please close this window.';
@@ -7630,9 +8448,8 @@ async function startServer() {
     };
     if (!replyOptions.inReplyToId && !replyOptions.inReplyToUri) return res.status(400).json({ error: 'Nothing to reply to' });
     try {
-      const auth = await getFediverseAuth();
       const firebaseToken = (req.headers.authorization as string).slice(7);
-      const account = await auth.loadAccount(req.uid, accountId, firebaseToken);
+      const account = await resolveFediverseAccount(req.uid, accountId, firebaseToken, replyOptions.inReplyToUri?.startsWith('at://') ? 'bluesky' : undefined);
       if (!account) return res.status(404).json({ error: 'Account not found' });
       const { ADAPTERS_MAP } = await import('./services/fediverse/service.js');
       const post = await ADAPTERS_MAP[account.protocol].createPost(account.credentials, text.trim(), replyOptions);
@@ -7699,6 +8516,7 @@ async function startServer() {
         .then(m => m.registerFediverseHandles({ firestoreAuthHeaders, firestoreIncrement: (p: string, inc: Record<string, number>) => firestoreIncrement(p, inc) }, req.uid, accounts))
         .catch(() => {});
     } catch (err: any) {
+      console.error('[Fediverse] Accounts load failed:', err?.message || err);
       res.status(500).json({ error: err.message ?? 'Failed to load accounts' });
     }
   });
@@ -7716,9 +8534,8 @@ async function startServer() {
     }
 
     try {
-      const auth = await getFediverseAuth();
       const firebaseToken = (req.headers.authorization as string).slice(7);
-      const account = await auth.loadAccount(req.uid, accountId, firebaseToken);
+      const account = await resolveFediverseAccount(req.uid, accountId, firebaseToken, post.protocol);
       if (!account) return res.status(404).json({ error: 'Account not found' });
 
       const { ADAPTERS_MAP } = await import('./services/fediverse/service.js');
@@ -7798,21 +8615,23 @@ async function startServer() {
 
   // ── Fediverse proxy (CORS bypass for remote instance lookups) ────────────────
   app.get('/api/social/fediverse/proxy', async (req: any, res: any) => {
-    const { instance, path: apiPath, token } = req.query as Record<string, string>;
+    const { instance, path: apiPath } = req.query as Record<string, string>;
+    const token = String(req.headers['x-fediverse-token'] || '');   // a header: query strings end up in access logs
     if (!instance || !apiPath) return res.status(400).json({ error: 'instance and path required' });
 
     try { validateFediverseInstance(instance); }
     catch (e: any) { return res.status(400).json({ error: e.message }); }
 
     const pathStr = String(apiPath);
-    if (!pathStr.startsWith('/') || pathStr.includes('..')) {
+    if (!/^\/api\/v[12]\//.test(pathStr) || pathStr.includes('..')) {
       return res.status(400).json({ error: 'Invalid API path' });
     }
 
     try {
       const headers: Record<string, string> = { Accept: 'application/json' };
       if (token) headers.Authorization = `Bearer ${token}`;
-      const response = await fetch(`https://${instance}${pathStr}`, { headers });
+      // Resolved IPs are checked on every hop; a request carrying the user's token never follows a redirect at all.
+      const response = await safeOutboundFetch(`https://${instance}${pathStr}`, { headers }, token ? 0 : 4);
       if (!response.ok) return res.status(response.status).json({ error: 'Fediverse API error', status: response.status });
       const ct = response.headers.get('content-type') ?? '';
       if (!ct.includes('application/json')) return res.status(502).json({ error: 'Non-JSON response from instance' });
@@ -8048,45 +8867,6 @@ async function startServer() {
     }
   });
 
-  // Fediverse Proxy (to avoid CORS and handle remote lookups)
-  app.get('/api/social/fediverse/proxy', async (req: any, res: any) => {
-    const { instance, path: apiPath, token } = req.query;
-    if (!instance || !apiPath) return res.status(400).json({ error: 'Instance and path required' });
-
-    try {
-      validateFediverseInstance(instance as string);
-    } catch (e: any) {
-      return res.status(400).json({ error: e.message });
-    }
-
-    // Only allow well-formed API paths starting with /
-    const pathStr = String(apiPath);
-    if (!pathStr.startsWith('/') || pathStr.includes('..')) {
-      return res.status(400).json({ error: 'Invalid API path' });
-    }
-
-    try {
-      const headers: Record<string, string> = { 'Accept': 'application/json' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-
-      const url = `https://${instance}${pathStr}`;
-      const response = await fetch(url, { headers });
-
-      if (!response.ok) {
-        return res.status(response.status).json({ error: 'Fediverse API error', status: response.status });
-      }
-
-      const contentType = response.headers.get('content-type');
-      if (contentType && !contentType.includes('application/json')) {
-        return res.status(502).json({ error: 'Remote instance returned non-JSON data' });
-      }
-
-      res.json(await response.json());
-    } catch (error: any) {
-      res.status(500).json({ error: 'Fediverse proxy failed' });
-    }
-  });
-
   // Mastodon Post/Reply — requires Firebase auth
   app.post('/api/social/mastodon/post', authMiddleware, async (req: any, res) => {
     const { instance, token, status, inReplyToId } = req.body;
@@ -8257,7 +9037,8 @@ async function startServer() {
   });
   const PUSH_CATEGORIES = new Set(['messages', 'social', 'content', 'system']);
   app.post('/api/push', express.json(), authMiddleware, pushLimiter, async (req: any, res) => {
-    const { toUid, self, title, body, link, icon, channelId, targetId, type, senderName, senderPhoto, notificationId, threadId } = req.body || {};
+    const { toUid, self, channelId, threadId, mention, notificationId } = req.body || {};
+    let { title, body, link, icon, targetId, type } = req.body || {};
     const recipient = self === true ? req.uid : (typeof toUid === 'string' ? toUid : '');
     if (!recipient || !/^[A-Za-z0-9_-]{6,128}$/.test(recipient)) return res.status(400).json({ error: 'toUid required' });
     if (req.isAnonymous && recipient !== req.uid) return res.status(403).json({ error: 'A registered account is required', code: 'ANONYMOUS_NOT_ALLOWED' });
@@ -8268,6 +9049,14 @@ async function startServer() {
     if (recipient !== req.uid) {
       // A recipient who blocked the sender never hears from them.
       if (Array.isArray(user.blockedUsers) && user.blockedUsers.includes(req.uid)) return res.json({ sent: 0, total: 0 });
+      // The push must be the in-app notification this sender wrote for this recipient, and it says what that says.
+      const notif = typeof notificationId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(notificationId) ? await firestoreRead('notifications', notificationId) : null;
+      if (!pushMatchesNotification(notif, recipient, req.uid)) return res.status(403).json({ error: 'No matching notification', code: 'NO_NOTIFICATION' });
+      title = notif!.title; body = notif!.message; link = notif!.link; targetId = notif!.targetId; type = notif!.type; icon = undefined;
+      // A sender writes the notification too, so one person can't spam another, or everyone, through this route.
+      if (await bumpQuota('pushPair', `${req.uid}|${recipient}`, PUSH_PAIR_DAILY_LIMIT) || await bumpQuota('pushFrom', req.uid, PUSH_SENDER_DAILY_LIMIT)) {
+        return res.json({ sent: 0, total: 0, limited: true });
+      }
       // Email is its own channel with its own prefs (unread delay / digests) — decided server-side,
       // independent of push prefs and of whether the recipient has a device registered.
       if (!req.isAnonymous) {
@@ -8281,13 +9070,28 @@ async function startServer() {
       }
       const prefs = (user.notificationPrefs || {}) as Record<string, boolean>;
       if (prefs.push === false || prefs[category] === false) return res.json({ sent: 0, total: 0, muted: true });
+      // Chat: a muted room stays silent (an @mention still gets through) and quiet hours silence
+      // every chat push. The in-app inbox entry was already written by the client.
+      if (type === 'MESSAGE' && typeof targetId === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(targetId)) {
+        const [roomPrefs, quietHours] = await Promise.all([
+          firestoreGetDeep(`users/${recipient}/chat_prefs`, targetId),
+          firestoreGetDeep(`users/${recipient}/chat_settings`, 'quiet_hours'),
+        ]);
+        if (!shouldPushChatMessage({ prefs: roomPrefs as any, quietHours: quietHours as any, mention: mention === true })) {
+          return res.json({ sent: 0, total: 0, muted: true });
+        }
+      }
     }
-    const targets = Array.from(new Set<string>(
-      [...(Array.isArray(user.fcmTokens) ? user.fcmTokens : []), user.fcmToken].filter((t: any) => typeof t === 'string' && t)
-    )).slice(0, 20);
+    const privateProfile = await firestoreGetDeep(`users/${recipient}/private`, 'profile');
+    const targets = deviceTokens(user, privateProfile).slice(0, 20);
     if (!targets.length) return res.json({ sent: 0, total: 0 });
 
     const clip = (v: any, n: number) => (v == null ? undefined : String(v).slice(0, n));
+    // Sender identity is read here, never taken from the caller.
+    const sender = recipient === req.uid ? user : await firestoreGetDeep('users', req.uid);
+    const senderName = sender?.displayName || sender?.artistName;
+    const senderPhoto = sender?.photoURL || sender?.photoUrl;
+    if (!isInternalPushLink(link)) link = undefined;
     const data: Record<string, string> = { senderId: req.uid };
     if (targetId) data.targetId = clip(targetId, 200)!;
     if (type) data.type = clip(type, 40)!;
@@ -8301,8 +9105,9 @@ async function startServer() {
     // Server prunes dead tokens itself (a caller can't write someone else's users doc).
     const stale = targets.filter((_, i) => (out.results as any[])?.[i]?.stale);
     if (stale.length) {
-      const keep = (Array.isArray(user.fcmTokens) ? user.fcmTokens : []).filter((t: string) => !stale.includes(t));
-      firestorePatchDeep('users', recipient, { fcmTokens: keep }).catch(() => {});
+      const keep = deviceTokens(privateProfile).filter((t: string) => !stale.includes(t));
+      firestorePatchDeep(`users/${recipient}/private`, 'profile', { fcmTokens: keep }).catch(() => {});
+      if (Array.isArray(user.fcmTokens)) firestorePatchDeep('users', recipient, { fcmTokens: user.fcmTokens.filter((t: string) => !stale.includes(t)) }).catch(() => {});
     }
     res.json({ sent: out.sent, total: out.total });
   });
@@ -8323,19 +9128,17 @@ async function startServer() {
     if (mode === 'all') {
       const users = await queryFirebase('users', [], 5000);
       recipients = users.length;
-      for (const u of users) {
-        if (Array.isArray(u.fcmTokens)) tokens.push(...u.fcmTokens);
-        if (u.fcmToken) tokens.push(u.fcmToken);
+      for (let i = 0; i < users.length; i += 50) {
+        const page = users.slice(i, i + 50);
+        const privs = await Promise.all(page.map((u: any) => firestoreGetDeep(`users/${u.id}/private`, 'profile')));
+        page.forEach((u: any, j: number) => tokens.push(...deviceTokens(u, privs[j])));
       }
     } else {
       if (!uid) return res.status(400).json({ error: 'uid is required for single-user mode' });
       uids = [String(uid)];
       const u = decodeFirestoreFields(((await fetchFirebaseDoc('users', String(uid))) || {}).fields || {});
       if (u) recipients = 1;
-      if (u && (u.fcmTokens || u.fcmToken)) {
-        if (Array.isArray(u.fcmTokens)) tokens.push(...u.fcmTokens);
-        if (u.fcmToken) tokens.push(u.fcmToken);
-      }
+      tokens.push(...deviceTokens(u, await firestoreGetDeep(`users/${String(uid)}/private`, 'profile')));
     }
     tokens = Array.from(new Set(tokens.filter(Boolean)));
     uids = Array.from(new Set(uids.filter(x => /^[A-Za-z0-9_-]{6,128}$/.test(x))));
@@ -8489,7 +9292,8 @@ async function startServer() {
     const clientId  = process.env.HUE_CLIENT_ID;
     const redirectUri = process.env.HUE_REDIRECT_URI;
     if (!clientId || !redirectUri) return res.status(500).send('HUE_CLIENT_ID / HUE_REDIRECT_URI not configured');
-    const state = Math.random().toString(36).slice(2);
+    // Signed, not a cookie: Firebase Hosting strips cookies before they reach this server.
+    const state = signConnectState(process.env.HUE_CLIENT_SECRET || '', 'hue', 'hue', Date.now() + 10 * 60_000);
     const url = new URL('https://api.meethue.com/oauth2/auth');
     url.searchParams.set('clientid', clientId);
     url.searchParams.set('response_type', 'code');
@@ -8502,8 +9306,9 @@ async function startServer() {
 
   // Step 2: Hue redirects back here with ?code=… — exchange for access token
   app.get('/api/hue/callback', async (req: any, res: any) => {
-    const { code } = req.query;
+    const { code, state } = req.query;
     if (!code) return res.status(400).send('Missing code');
+    if (!verifyConnectState(process.env.HUE_CLIENT_SECRET || '', state, 'hue', 'hue', Date.now())) return res.status(400).send('That Hue sign-in expired. Start again from Plajah.');
     const clientId     = process.env.HUE_CLIENT_ID!;
     const clientSecret = process.env.HUE_CLIENT_SECRET!;
     const redirectUri  = process.env.HUE_REDIRECT_URI!;
@@ -8532,7 +9337,7 @@ async function startServer() {
 
   // ── Nanoleaf LAN Discovery (SSDP) ─────────────────────────────────────────
   // Sends an SSDP M-SEARCH multicast to find Nanoleaf panels on the local network.
-  app.get('/api/nanoleaf/discover', async (_req: any, res: any) => {
+  app.get('/api/nanoleaf/discover', requireLan, async (_req: any, res: any) => {
     const devices: { ip: string; port: number; name: string; model: string }[] = [];
     const SSDP_ADDR = '239.255.255.250';
     const SSDP_PORT = 1900;
@@ -8589,10 +9394,11 @@ async function startServer() {
   // ── Nanoleaf Pairing Proxy ────────────────────────────────────────────────
   // Proxies the POST to the Nanoleaf's local API to generate an auth token.
   // User must hold the power button on the device for this to succeed.
-  app.post('/api/nanoleaf/pair', express.json(), async (req: any, res: any) => {
+  app.post('/api/nanoleaf/pair', requireLan, express.json(), async (req: any, res: any) => {
     const { ip, port } = req.body || {};
-    if (!ip) return res.status(400).json({ error: 'ip required' });
+    if (!isPrivateLanIp(ip)) return res.status(400).json({ error: 'A local network address is required' });
     const p = parseInt(port) || 16021;
+    if (p < 1 || p > 65535) return res.status(400).json({ error: 'Invalid port' });
     try {
       const resp = await fetch(`http://${ip}:${p}/api/v1/new`, { method: 'POST', signal: AbortSignal.timeout(5000) });
       if (!resp.ok) return res.status(resp.status).json({ error: 'Pairing failed — hold power button and try again' });
@@ -8605,7 +9411,7 @@ async function startServer() {
 
   // ── Govee LAN Discovery (UDP multicast) ───────────────────────────────────
   // Scans for Govee devices on the local network via their LAN protocol.
-  app.get('/api/govee/discover', async (_req: any, res: any) => {
+  app.get('/api/govee/discover', requireLan, async (_req: any, res: any) => {
     const devices: { ip: string; device: string; model: string; name: string }[] = [];
     const GOVEE_MULTI = '239.255.255.250';
     const GOVEE_PORT = 4001;
@@ -8656,9 +9462,9 @@ async function startServer() {
 
   // ── Govee LAN Control Proxy ───────────────────────────────────────────────
   // Sends UDP commands to Govee devices on the LAN (no API key needed).
-  app.post('/api/govee/lan-control', express.json(), async (req: any, res: any) => {
+  app.post('/api/govee/lan-control', requireLan, express.json(), async (req: any, res: any) => {
     const { ip, cmd } = req.body || {};
-    if (!ip || !cmd) return res.status(400).json({ error: 'ip and cmd required' });
+    if (!cmd || !isPrivateLanIp(ip)) return res.status(400).json({ error: 'A local network address and cmd are required' });
     const msg = JSON.stringify({ msg: cmd });
     const sock = dgram.createSocket('udp4');
     const buf = Buffer.from(msg);
@@ -8673,7 +9479,8 @@ async function startServer() {
   // Forwards requests to cloud light APIs (Hue Remote, Govee) and local devices.
   // The body is wrapped: { targetMethod, body } so we can use POST for all verbs.
   app.post('/api/lights/proxy', express.json(), async (req: any, res: any) => {
-    const { url: targetUrl, goveeKey, hueToken, method: qMethod } = req.query;
+    const { url: targetUrl, method: qMethod } = req.query;
+    const goveeKey = req.headers['x-govee-key']; const hueToken = req.headers['x-hue-token'];
     if (!targetUrl) return res.status(400).json({ error: 'url required' });
     let parsed: URL;
     try { parsed = validateLightsProxyUrl(targetUrl as string); }
@@ -8684,7 +9491,7 @@ async function startServer() {
     if (goveeKey) headers['Govee-API-Key'] = goveeKey as string;
     if (hueToken) headers['Authorization'] = `Bearer ${hueToken}`;
     try {
-      const upstream = await fetch(parsed.toString(), {
+      const upstream = await safeOutboundFetch(parsed, {
         method,
         headers,
         body: bodyPayload && method !== 'GET' ? JSON.stringify(bodyPayload) : undefined,
@@ -8698,7 +9505,8 @@ async function startServer() {
 
   // Also accept GET for read-only calls
   app.get('/api/lights/proxy', express.json(), async (req: any, res: any) => {
-    const { url: targetUrl, goveeKey, hueToken } = req.query;
+    const { url: targetUrl } = req.query;
+    const goveeKey = req.headers['x-govee-key']; const hueToken = req.headers['x-hue-token'];
     if (!targetUrl) return res.status(400).json({ error: 'url required' });
     let parsed: URL;
     try { parsed = validateLightsProxyUrl(targetUrl as string); }
@@ -8707,7 +9515,7 @@ async function startServer() {
     if (goveeKey) headers['Govee-API-Key'] = goveeKey as string;
     if (hueToken) headers['Authorization'] = `Bearer ${hueToken}`;
     try {
-      const upstream = await fetch(parsed.toString(), { headers });
+      const upstream = await safeOutboundFetch(parsed, { headers });
       const data = await upstream.json().catch(() => null);
       res.status(upstream.status).json(data ?? {});
     } catch (e: any) {
@@ -8729,7 +9537,13 @@ async function startServer() {
       const r = await fetch(searchUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const results = await r.json();
       const doc = Array.isArray(results) ? results.find((d: any) => d.document) : null;
-      const tracks = doc?.document?.fields?.tracks?.arrayValue?.values || [];
+      const albumFields = doc?.document?.fields;
+      // Same bar as the voice index: nothing unpublished, intimate or locker-only leaves through a public route.
+      const hiddenAlbum = albumFields?.isPublic?.booleanValue === false || albumFields?.isPrivate?.booleanValue === true || albumFields?.isIntimateOnly?.booleanValue === true;
+      const tracks = hiddenAlbum ? [] : (albumFields?.tracks?.arrayValue?.values || []).filter((t: any) => {
+        const tf = t?.mapValue?.fields;
+        return !(tf?.isPrivate?.booleanValue || tf?.isLockerOnly?.booleanValue || tf?.isIntimateOnly?.booleanValue);
+      });
       const firstTrackUrl = tracks[0]?.mapValue?.fields?.url?.stringValue;
       if (firstTrackUrl) {
         res.redirect(302, firstTrackUrl);
@@ -9288,6 +10102,23 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     );
   }
 
+  // A content's owner decides who may read its private rollup (contentStats rule), so it comes from the content
+  // itself, never the event. Unknown owner: the field is simply left alone.
+  const METRIC_OWNER_COLLECTION: Record<string, string> = { album: 'albums', video: 'videos', film: 'videos', book: 'books', article: 'articles', post: 'posts', podcast: 'albums', track: 'choraStreams' };
+  const metricOwnerCache = new Map<string, { at: number; owner: string | null }>();
+  const metricOwner = async (contentType: string, contentId: string): Promise<string | null> => {
+    const key = `${contentType}:${contentId}`;
+    const hit = metricOwnerCache.get(key);
+    if (hit && Date.now() - hit.at < 10 * 60_000) return hit.owner;
+    const col = METRIC_OWNER_COLLECTION[contentType];
+    const d = col ? await firestoreRead(col, contentId).catch(() => null) : null;
+    const raw = d?.ownerId || d?.ownerUid || d?.creatorUid || d?.uid;
+    const owner = typeof raw === 'string' && /^[\w-]{1,128}$/.test(raw) ? raw : null;
+    if (metricOwnerCache.size > 5000) metricOwnerCache.clear();
+    metricOwnerCache.set(key, { at: Date.now(), owner });
+    return owner;
+  };
+
   app.post('/api/metrics/events', apiLimiter, authMiddleware, express.json({ limit: '64kb' }), async (req: any, res) => {
     const events = Array.isArray(req.body?.events) ? req.body.events.slice(0, 50) : [];
     if (!events.length) return res.json({ ok: true, accepted: 0 });
@@ -9337,7 +10168,8 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       if (!Object.keys(inc).length) continue;
 
       const identity: Record<string, string> = { contentId, contentType };
-      if (typeof ev.ownerId === 'string' && /^[\w-]{1,128}$/.test(ev.ownerId)) identity.ownerId = ev.ownerId;
+      const contentOwner = await metricOwner(contentType, contentId);
+      if (contentOwner) identity.ownerId = contentOwner;
 
       // Lifetime rollup + the day bucket that makes trends possible. Both keyed by content,
       // never by viewer.
@@ -9399,7 +10231,9 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
   // POST { trackId, srcUrl }. Writes choraStreams/{trackId} = { status, hls, low, flac, ... }.
   // Status-gated: the client only uses the result once status==='ready', so this is safe to run
   // in the background and to backfill the catalog without any playback disruption.
-  app.post('/api/chora/transcode', apiLimiter, authMiddleware, express.json({ limit: '256kb' }), async (req: any, res) => {
+  // Platform admins only (backfill tool, publish scripts): this overwrites the public stream of ANY trackId from ANY
+  // URL. Creators go through /api/chora/enqueue-album and /enqueue-track, which check ownership.
+  app.post('/api/chora/transcode', apiLimiter, authMiddleware, requireVerifiedAdmin, express.json({ limit: '256kb' }), async (req: any, res) => {
     const trackId = String(req.body?.trackId || '').trim();
     const srcUrl = String(req.body?.srcUrl || '').trim();
     if (!trackId || !srcUrl) return res.status(400).json({ error: 'trackId and srcUrl required' });
@@ -9714,6 +10548,26 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       res.status(500).json({ error: String(err?.message || err) });
     }
   });
+
+  // ── Reello Story Intelligence + upload templates ─────────────────────────────
+  // Watches a creator's Reello upload (speech + on-screen graphics) and drafts the follow-on content:
+  // an article that teases the video, quote clips, store listings for what's offered (routes/reelloIntel.ts).
+  // Department channels: an org's departments get their own Reello channels once they post (routes/reelloOrgChannels.ts).
+  app.use('/api/reello/org-channels', apiLimiter, express.json({ limit: '8kb' }), reelloOrgChannelsRouter);
+  app.use('/api/reello', apiLimiter, express.json({ limit: '64kb' }), createReelloIntelRouter());
+  // Story Intelligence → Worlds (Tela workspace, Lorea shelf): videos, films and albums.
+  app.use('/api/story-intel', apiLimiter, express.json({ limit: '64kb' }), createStoryIntelRouter());
+  // Plajah Game Studio is admin-only while it's readied (memory game_studio_suite_direction). The access
+  // check answers anyone signed in, so the client can show "Coming soon" instead of an error; every other
+  // Game Studio route needs a verified platform admin.
+  app.get('/api/gamestudio/access', apiLimiter, authMiddleware, async (req: any, res) => {
+    res.json({ admin: await isPlatformAdminReq(req) });
+  });
+  // Studio jobs (Character Forge, rigging, cut-outs, KTX2) run on the machine with the GPU tools; see routes/gamestudioJobs.ts.
+  app.use('/api/gamestudio/jobs', express.json({ limit: '32kb' }), authMiddleware, requireVerifiedAdmin, createGameStudioJobsRouter());
+  app.use('/api/gamestudio/library', express.json({ limit: '60mb' }), authMiddleware, requireVerifiedAdmin, createGameStudioLibraryRouter());
+  app.use('/api/gamestudio/forge', express.json({ limit: '40mb' }), authMiddleware, requireVerifiedAdmin, createGameStudioForgeRouter());
+  app.use('/api/gamestudio', apiLimiter, express.json({ limit: '64kb' }), authMiddleware, requireVerifiedAdmin, createGameStoryRouter());
 
   // ── Chora Music Intelligence ─────────────────────────────────────────────────
   // The music sibling of Taleo Story Intelligence (routes/musicIntel.ts). Every song is heard
@@ -10121,6 +10975,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
         body: JSON.stringify({ jobId, url }),
       });
       if (!r.ok) return res.status(502).json({ ok: false, message: `worker rejected job (${r.status})` });
+      await firestoreWrite('stemJobs', jobId, { ownerUid: req.uid, createdAt: Date.now() }, true);
       // Deliberately not awaiting the separation — it outlives this request by minutes. The
       // client polls the status route below.
       res.status(202).json({ ok: true, jobId, status: 'queued' });
@@ -10129,11 +10984,17 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     }
   });
 
+  const ownsStemJob = async (req: any, jobId: string): Promise<boolean> => {
+    const job = await firestoreRead('stemJobs', jobId);
+    return job?.ownerUid === req.uid || isPlatformAdminReq(req);
+  };
+
   // Poll a separation. Reads the status doc the worker writes beside the stems, so it stays
   // correct across worker restarts and scale-to-zero.
   app.get('/api/crossover/stems/job/:jobId', apiLimiter, authMiddleware, async (req: any, res: any) => {
     const { jobId } = req.params;
     if (!/^[a-z0-9]+$/i.test(jobId)) return res.status(400).json({ ok: false, message: 'bad jobId' });
+    if (!(await ownsStemJob(req, jobId))) return res.status(404).json({ ok: false, message: 'not found' });
     const buf = await gcsDownload(`demucs-stems/${jobId}/status.json`);
     if (!buf) return res.json({ ok: true, status: 'queued' });
     let status: any;
@@ -10153,6 +11014,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
   app.get('/api/crossover/stems/:job/:stem', apiLimiter, authMiddleware, async (req: any, res: any) => {
     const { job, stem } = req.params;
     if (!/^[\w]+$/.test(job) || !['vocals', 'drums', 'bass', 'other'].includes(stem)) return res.status(400).end();
+    if (!(await ownsStemJob(req, job))) return res.status(404).end();
     const buf = await gcsDownload(`demucs-stems/${job}/${stem}.wav`);
     if (!buf) return res.status(404).end();
     res.setHeader('Content-Type', 'audio/wav');
@@ -10354,6 +11216,14 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     res.send(html);
   });
 
+  // ── Open networks: public, non-/api paths must sit before the SPA fallback below ──
+  // Podcasting 2.0 feeds, chapters, transcripts (/podcast/**) and Nostr NIP-05 (/.well-known/nostr.json).
+  app.use(createPodcast20Router());
+  // ActivityPub: WebFinger, NodeInfo, actors, outbox, inboxes (/.well-known/*, /nodeinfo/*, /ap/*). Parses its own raw body.
+  app.use(createActivityPubRouter());
+  const nostrNet = createNostr();
+  app.get('/.well-known/nostr.json', nostrNet.nip05);
+
   // --- Vite Middleware ---
 
   if (process.env.NODE_ENV !== 'production') {
@@ -10404,7 +11274,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     // Without this, those endpoints return the HTML shell (e.g. RSS news
     // parsed to 0 items → "No articles found").
     app.use((req, res, next) => {
-      if (req.path.startsWith('/api/') || req.path.startsWith('/t/')) return next();
+      if (req.path.startsWith('/api/') || req.path.startsWith('/t/') || req.path === '/ads.txt') return next();
       // Vite's SPA fallback answers ANY unknown path with index.html — including a missing
       // on-device model file under /models/ (transformers.js then hands HTML to ONNX Runtime:
       // "protobuf parsing failed"). A model path that isn't in public/ is a 404, full stop.
@@ -10431,7 +11301,10 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     app.get('*all', async (req, res, next) => {
       // API routes registered after this catch-all (/api/fetch-rss, /api/cora,
       // MUSE agent) must not be served the SPA shell — let them resolve.
-      if (req.path.startsWith('/api/') || req.path.startsWith('/t/') || req.path.startsWith('/i/')) return next();   // /t/* = public ticket page (ticketServer); /i/* = evite page (eviteServer)
+      if (req.path.startsWith('/api/') || req.path.startsWith('/t/') || req.path.startsWith('/i/') || req.path === '/ads.txt') return next();   // /t/* = public ticket page (ticketServer); /i/* = evite page (eviteServer)
+      // Hosting falls back here for /assets/** it doesn't have (this container's own bundle hashes,
+      // which differ from the hosting build). A hashed file that isn't in dist/ is a 404 — never the shell.
+      if (req.path.startsWith('/assets/')) return res.status(404).end();
       try {
         let html = await fs.readFile(path.join(__dirname, 'dist', 'index.html'), 'utf-8');
         if (req.query.type || req.query.channel || req.query.ch || req.query.plajahId) {
@@ -10506,6 +11379,11 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
               html = html.replace('</head>', `${profileMeta}\n</head>`);
             }
           } catch {}
+        }
+        // Org home-screen address: /org/:id gets the org's own manifest, iOS icon and title so
+        // "Add to Home Screen" / "Install" makes the church's icon, not Plajah's (services/orgAppIcon.ts).
+        if (pathParts[0] === 'org' && pathParts[1] && pathParts.length === 2 && ORG_ID_RE.test(pathParts[1])) {
+          try { const org = await orgForAppIcon(pathParts[1]); if (org) html = injectOrgHead(html, org); } catch {}
         }
         // Tell browsers to always revalidate index.html so they pick up new deploys
         res.setHeader('Cache-Control', 'no-cache, must-revalidate');
@@ -10648,9 +11526,18 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
             const rows = await res.json();
             const videoDoc = rows[0]?.document;
             if (videoDoc) {
+              // Mux reports the real picture shape; Shorts (services/reello/shortForm) depend on it, and an
+              // upload whose browser probe couldn't read the file has no other source for it.
+              const vt = Array.isArray(data?.tracks) ? data.tracks.find((t: any) => t?.type === 'video') : null;
+              const ar = String(data?.aspect_ratio || '').match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/);
+              const w = Number(vt?.max_width) || (ar ? Number(ar[1]) : 0);
+              const h = Number(vt?.max_height) || (ar ? Number(ar[2]) : 0);
+              const shape = w > 0 && h > 0 ? (w / h < 0.9 ? 'VERTICAL' : w / h <= 1.1 ? 'SQUARE' : 'HORIZONTAL') : '';
               await patchLiveDoc(videoDoc.name, {
                 muxPlaybackId: { stringValue: playbackId },
                 status: { stringValue: 'ready' },
+                ...(shape ? { aspectRatio: { stringValue: shape } } : {}),
+                ...(!videoDoc.fields?.duration && typeof data?.duration === 'number' ? { duration: { integerValue: String(Math.round(data.duration)) } } : {}),
               });
             }
           } catch (e: any) { console.error('[MUX webhook] Video update failed:', e.message); }
@@ -10674,6 +11561,8 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
               if (aid) taleoEnqueueIfReady(aid).catch(() => {});
             }
           } catch (e: any) { console.warn('[MUX webhook] story-intel enqueue sweep failed:', e?.message); }
+          // Reello Story Intelligence: uploads waiting on this transcode pick up where they stopped.
+          reelloIntelSweep().catch(() => {});
         }
       }
 
@@ -10696,7 +11585,8 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       const creator = await firestoreRead('users', String(creatorUid));
       const creatorStripeAccountId = creator?.stripeConnectAccountId as string | undefined;
       if (!creatorStripeAccountId) return res.status(400).json({ error: 'This creator has not set up payouts yet' });
-      const platformFee = Math.round(amount * 0.10); // 10% platform fee
+      const tipFees = saleBreakdown(amount, await sellerHasPlajahPlus(String(creatorUid)));
+      const platformFee = tipFees.applicationFeeCents;
       const stripe = getStripe();
       const session = await stripe.checkout.sessions.create({
         mode: 'payment',
@@ -10710,12 +11600,12 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
           quantity: 1,
         }],
         payment_intent_data: {
-          application_fee_amount: platformFee,
+          ...(platformFee > 0 ? { application_fee_amount: platformFee } : {}),
           transfer_data: { destination: creatorStripeAccountId },
           metadata: { type: 'live_tip', creatorUid, senderUid: req.uid ?? '' },
         },
         // The webhook reads session.metadata — without this the tip was never recorded.
-        metadata: { type: 'live_tip', creatorUid, uid: req.uid ?? '', title: String(title || '').slice(0, 120) },
+        metadata: { type: 'live_tip', creatorUid, uid: req.uid ?? '', title: String(title || '').slice(0, 120), route: 'direct', platformFeePct: String(tipFees.feePct), platformFeeCents: String(tipFees.platformFeeCents), processingCents: String(tipFees.processingCents) },
         success_url: `${process.env.VITE_APP_URL ?? 'https://plajah.com'}?tip=success`,
         cancel_url: `${process.env.VITE_APP_URL ?? 'https://plajah.com'}?tip=cancelled`,
       });
@@ -10737,8 +11627,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       if (!businessUid) return res.status(400).json({ error: 'businessUid is required' });
       const actor = await resolveRegisterActor(req, businessUid, 'RING_SALES');
       if (actor.ok === false) return res.status(actor.status).json({ error: actor.error, code: actor.code });
-      const org = await firestoreRead('organizations', businessUid);
-      let connectedAccountId: string | undefined = org?.stripeAccountId;
+      let connectedAccountId: string | undefined = await orgStripeAccount(businessUid);
       if (!connectedAccountId) { const u = await firestoreRead('users', businessUid); connectedAccountId = u?.stripeConnectAccountId; }
       if (!connectedAccountId) return res.status(400).json({ error: 'This shop has not connected Stripe payouts yet.' });
       const stripe = getStripe();
@@ -10867,10 +11756,8 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
         return res.status(400).json({ error: 'businessUid and items are required.' });
       }
       // Resolve the business's connected Stripe account — the money goes straight to them.
-      const org = await firestoreRead('organizations', businessUid);
-      let acct: string | undefined = org?.stripeAccountId;
-      if (!acct) { const u = await firestoreRead('users', businessUid); acct = u?.stripeConnectAccountId; }
-      if (!acct) return res.status(400).json({ error: 'This shop has not connected Stripe payouts yet.' });
+      const acct = await shopPayoutAccount(b);
+      if (!acct) return res.status(400).json({ error: STRIPE_TEST_MODE ? 'Stripe test mode: set STRIPE_TEST_DESTINATION (run scripts/stripeTestSetup.mjs).' : 'This shop has not connected Stripe payouts yet.' });
 
       const priced = await priceStoreLines(items, businessUid);
       if (priced.ok === false) return res.status(priced.status).json({ error: priced.error, code: priced.code, available: priced.available });
@@ -10894,7 +11781,8 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
 
       if (onlineTaxCents > 0) lineItems.push({ price_data: { currency: 'usd', product_data: { name: 'Sales tax' }, unit_amount: onlineTaxCents }, quantity: 1 } as any);
       const orderId = `so_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-      const appFee = Math.round(subtotalCents * (STORE_APP_FEE_BPS / 10000));
+      const statusToken = nodeCrypto.randomBytes(24).toString('hex');
+      const fees = storeOrderFees({ merchandiseCents: q.merchandiseCents, shippingCents: q.shippingCents, totalCents: q.totalCents }, await shopHasPlajahPlus(b));
       const origin = trustedRequestOrigin(req);
       const session = await getStripe().checkout.sessions.create({
         mode: 'payment',
@@ -10924,13 +11812,691 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
         subtotalCents, shippingCents, taxCents: taxedOnline.taxCents, taxInclusive: !!rsettings.tax.inclusive,
         fulfillment: needsShipping ? 'SHIP' : 'PICKUP',
         note: String(note || '').slice(0, 500), customerName: String(customerName || '').slice(0, 120),
-        status: 'PENDING_PAYMENT', createdAt: Date.now(), stripeSessionId: session.id,
+        status: 'PENDING_PAYMENT', createdAt: Date.now(), stripeSessionId: session.id, statusToken,
+        ...(STRIPE_TEST_MODE ? { testMode: true } : {}),
       });
       res.json({ url: session.url, orderId });
     } catch (err: any) {
       console.error('/api/store/create-order', err.message);
       res.status(500).json({ error: err.message });
     }
+  });
+
+
+  // ── Online order back office: refunds, cancels, status + shipping emails, settings, codes ────────
+  // Online orders are destination charges on Plajah's Stripe account, so only Plajah can refund them. The
+  // seller asks here; the refund pulls the seller's share back from their account (reverse_transfer) and
+  // Plajah returns its 5% on the refunded part. Card processing isn't returned by Stripe, as on every store.
+
+  /** Put refunded/cancelled items back on the shelf through the stock ledger (create-once per refund line). */
+  const restockOnlineLines = async (b: string, orderId: string, refundId: string, items: { productId: string; variantId?: string | null; qty: number }[], by: string): Promise<number> => {
+    let restocked = 0;
+    for (const it of items) {
+      if (!it.productId || !(it.qty > 0)) continue;
+      try {
+        const p = await loadStoreProduct(it.productId);
+        if (!p || p.sellerId !== b) continue;
+        const moveId = restockMoveId(refundId, it.productId, it.variantId);
+        const tracked = isTrackedInventory(p);
+        const before = it.variantId && p.variants?.length ? Number(p.variantStock?.[it.variantId] ?? (p.variants.find((v: any) => v.id === it.variantId)?.stock ?? 0)) : Number(p.stock ?? 0);
+        const claim = await firestoreCreateOnce('stockMoves', moveId, { sellerId: b, productId: it.productId, productTitle: String(p.title || ''), ...(it.variantId ? { variantId: it.variantId } : {}), delta: tracked ? it.qty : 0, before, after: tracked ? before + it.qty : before, reason: 'RETURN', orderId, refundId, by, at: Date.now() });
+        if (claim !== 'created') continue;
+        const inc: Record<string, number> = { soldCount: -it.qty };
+        if (tracked) { inc.stock = it.qty; if (it.variantId && p.variants?.length && isSafeVariantIdInventory(it.variantId)) inc[`variantStock.${it.variantId}`] = it.qty; }
+        const seed = tracked ? variantStockSeedInventory(p) : null;
+        if (seed) await firestorePatchDeep('storeProducts', it.productId, { variantStock: seed });
+        if (await firestoreIncrement(`storeProducts/${it.productId}`, inc)) restocked++; else await firestoreDeleteDoc('stockMoves', moveId);
+      } catch (e: any) { console.error('[online refund] restock failed', e?.message || e); }
+    }
+    return restocked;
+  };
+
+  app.post('/api/store/orders/:id/refund', authMiddleware, express.json({ limit: '32kb' }), async (req: any, res) => {
+    const orderId = String(req.params.id || '');
+    try {
+      const orders = restCas('storeOrders');
+      const cur = await orders.get(orderId);
+      if (!cur) return res.status(404).json({ error: 'Order not found.' });
+      const b = String(cur.data.sellerId || '');
+      const who = await shopCan(req, b, 'REFUNDS');
+      if (who.ok === false) return res.status(who.status).json({ error: who.error });
+      if (cur.data.source === 'POS') return res.status(400).json({ error: 'In-store sales are refunded at the register.' });
+      const pi = String(cur.data.stripePaymentIntentId || '');
+      if (!pi || ['PENDING_PAYMENT', 'EXPIRED'].includes(String(cur.data.status))) return res.status(400).json({ error: 'This order was never paid, so there is nothing to refund.' });
+
+      const cancel = req.body?.cancel === true;
+      if (cancel && !ONLINE_CANCELLABLE.has(String(cur.data.status))) return res.status(400).json({ error: 'This order has already shipped. Refund it instead, once the items come back.' });
+      const restock = req.body?.restock !== false;
+      const asked: any[] = cancel || req.body?.all === true ? remainingRefundLines(cur.data, restock) : (Array.isArray(req.body?.lines) ? req.body.lines.slice(0, 60) : []);
+      const reqLines = asked.map((l: any) => ({ index: Math.floor(Number(l.index)), qty: Math.floor(Number(l.qty)), restock: restock && l.restock !== false }));
+      const reason = (REFUND_REASONS as readonly string[]).includes(String(req.body?.reason)) ? String(req.body.reason) : (cancel ? 'OTHER' : 'CUSTOMER_RETURN');
+      const key = String(req.body?.idempotencyKey || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60) || `${Date.now()}${Math.random().toString(36).slice(2, 8)}`;
+      const refundId = `orf_${orderId.slice(-16)}_${key}`.slice(0, 120);
+
+      // 1) Reserve the refund on the order (CAS): two refunds at once can never pass what was paid.
+      type Res = { ok: true; dup: boolean; entry: any; full: boolean; priorNet: number } | { ok: false; error: string };
+      const reserve = await casUpdate<Res>(orders, orderId, c => {
+        if (!c) return { abort: true, result: { ok: false, error: 'Order not found.' } };
+        const log = refundLogOf(c);
+        const dup = log.find((e: any) => e.id === refundId);
+        if (dup) return { abort: true, result: { ok: true, dup: true, entry: dup, full: String(c.status) === 'REFUNDED' || String(c.status) === 'CANCELLED', priorNet: 0 } };
+        const plan = planOnlineRefund(c, reqLines);
+        if (plan.ok === false) return { abort: true, result: { ok: false, error: plan.error } };
+        const entry = { id: refundId, lines: plan.plan.lines, allocations: plan.plan.allocations, amountCents: plan.plan.amountCents, taxCents: plan.plan.taxCents, at: Date.now(), by: who.by, reason, pending: true };
+        const next = [...log, entry];
+        const refunded = next.reduce((s: number, e: any) => s + (Number(e.amountCents) || 0), 0);
+        const full = refunded >= Math.round(Number(c.totalCents) || 0);
+        return {
+          patch: { refundLog: JSON.stringify(next), refundedCents: refunded, refundCount: next.length, updatedAt: Date.now(), ...(full ? { status: cancel ? 'CANCELLED' : 'REFUNDED', statusBeforeRefund: String(c.status) } : { partiallyRefunded: true }) },
+          result: { ok: true, dup: false, entry, full, priorNet: log.reduce((s: number, e: any) => s + (Number(e.amountCents) || 0) - (Number(e.taxCents) || 0), 0) },
+        };
+      });
+      const r: Res | undefined = reserve.ok === true ? reserve.result : (reserve as any).result;
+      if (!r) return res.status(409).json({ error: 'The order changed while refunding. Try again.' });
+      if (r.ok === false) return res.status(400).json({ error: r.error });
+      if (r.dup) return res.json({ ok: true, duplicate: true, refundId, amountCents: r.entry.amountCents });
+      const amount = Math.round(Number(r.entry.amountCents) || 0);
+
+      // 2) Move the money. Undo the reservation if Stripe says no.
+      let stripeRefundId = '';
+      let refundErr: any = null;
+      try {
+        const refund = await getStripe().refunds.create({ payment_intent: pi, amount, reverse_transfer: true, refund_application_fee: false, reason: 'requested_by_customer', metadata: { type: 'store_order', orderId, refundId } }, { idempotencyKey: refundId });
+        stripeRefundId = refund.id;
+      } catch (e: any) {
+        refundErr = e;
+        // A timeout can hide a refund Stripe did make. Look before undoing, so the order never under- or double-counts.
+        try {
+          const made = (await getStripe().refunds.list({ payment_intent: pi, limit: 100 }))?.data?.find((x: any) => x?.metadata?.refundId === refundId && x?.status !== 'failed' && x?.status !== 'canceled');
+          if (made) stripeRefundId = String(made.id);
+        } catch { /* fall through to the undo */ }
+      }
+      if (!stripeRefundId) {
+        const e = refundErr;   // the refund did not happen
+        await casUpdate(orders, orderId, c => {
+          if (!c) return { abort: true, result: null };
+          const next = refundLogOf(c).filter((x: any) => x.id !== refundId);
+          const refunded = next.reduce((s: number, x: any) => s + (Number(x.amountCents) || 0), 0);
+          return { patch: { refundLog: JSON.stringify(next), refundedCents: refunded, refundCount: next.length, partiallyRefunded: refunded > 0, ...(r.full ? { status: String(c.statusBeforeRefund || 'CONFIRMED') } : {}) }, result: null };
+        }).catch(() => {});
+        console.error('[online refund] stripe', e?.message || e);
+        return res.status(502).json({ error: /insufficient|balance/i.test(String(e?.message)) ? 'Your Stripe balance is too low to cover this refund. Add funds in Stripe, then try again.' : 'Stripe could not make the refund. Nothing was charged back; try again.' });
+      }
+      await casUpdate(orders, orderId, c => {
+        if (!c) return { abort: true, result: null };
+        const next = refundLogOf(c).map((x: any) => (x.id === refundId ? { ...x, pending: false, stripeRefundId } : x));
+        return { patch: { refundLog: JSON.stringify(next) }, result: null };
+      }).catch(() => {});
+
+      // 3) Plajah gives back its own fee on the refunded part.
+      const platformFee = Math.round(Number(cur.data.platformFeeCents) || 0);
+      const total = Math.round(Number(cur.data.totalCents) || 0);
+      if (platformFee > 0 && total > 0) {
+        try {
+          const intent = await getStripe().paymentIntents.retrieve(pi, { expand: ['latest_charge'] });
+          const feeId = idOf((intent.latest_charge as any)?.application_fee);
+          const back = Math.min(platformFee, Math.round(platformFee * amount / total));
+          if (feeId && back > 0) await getStripe().applicationFees.createRefund(feeId, { amount: back, metadata: { orderId, refundId } }, { idempotencyKey: `${refundId}_fee` });
+        } catch (e: any) { console.error('[online refund] fee return failed', orderId, e?.message || e); }
+      }
+
+      // 4) Shelf, rewards, record, buyer notice.
+      const ord = onlineRefundOrder(cur.data);
+      const restockItems = (r.entry.lines as any[]).filter(l => l.restock && ord.lines[l.index]?.productId).map(l => ({ productId: ord.lines[l.index].productId, variantId: ord.lines[l.index].variantId, qty: l.qty }));
+      const restocked = await restockOnlineLines(b, orderId, refundId, restockItems, who.by);
+      const buyer = String(cur.data.buyerId || '');
+      const earned = Number(cur.data.loyaltyPointsEarned) || 0;
+      if (buyer && buyer !== 'guest' && earned > 0) {
+        const claw = clawbackPoints({ earnedPoints: earned, orderNetCents: Math.max(1, total - (Number(cur.data.taxCents) || 0)), priorRefundNetCents: r.priorNet, thisRefundNetCents: amount - (Number(r.entry.taxCents) || 0) });
+        if (claw > 0) await casUpdate<number>(restCas(`businesses/${b}/loyalty`), buyer, l => {
+          const applied: string[] = jparse(l?.clawedRefunds, []);
+          if (!l || applied.includes(refundId)) return { abort: true, result: 0 };
+          const { newBalance, clawed } = applyClawback(Number(l.points) || 0, claw);
+          return { patch: { points: newBalance, clawedRefunds: JSON.stringify([...applied, refundId].slice(-100)), updatedAt: Date.now() }, result: clawed };
+        }).catch(() => {});
+      }
+      await firestoreCreateOnce('storeRefunds', refundId, {
+        businessUid: b, sellerId: b, orderId, amountCents: amount, taxCents: Number(r.entry.taxCents) || 0, method: 'ORIGINAL', reason,
+        note: String(req.body?.note || '').slice(0, 300), lines: JSON.stringify(r.entry.lines), allocations: JSON.stringify(r.entry.allocations),
+        staffId: who.by, staffName: who.byName, approvedBy: '', createdAt: Date.now(), source: 'ONLINE', stripeRefundId, cancel,
+      });
+      const settings = await loadShopSettings(b);
+      const shopName = await shopNameFor(b);
+      const to = String(cur.data.customerEmail || '');
+      if (to) await sendOrderEmailOnce(orderId, cancel ? 'CANCELLED' : 'REFUNDED', to, { shopName, orderId, lines: (r.entry.lines as any[]).filter(l => ord.lines[l.index]).map(l => ({ title: ord.lines[l.index].title, qty: l.qty, amountCents: l.amountCents })), refundCents: amount, orderUrl: orderStatusUrl(trustedRequestOrigin(req), cur.data), contactEmail: settings.contactEmail }, refundId);
+      if (buyer && buyer !== 'guest') await firestoreCreate('notifications', { userId: buyer, senderId: b, senderName: shopName, senderPhoto: '', type: 'SYSTEM', title: cancel ? 'Order cancelled' : 'Refund on its way', message: `${shopName} ${cancel ? 'cancelled your order and refunded' : 'refunded'} $${(amount / 100).toFixed(2)} to your original payment.`, link: 'MY_ORDERS', targetId: orderId, isRead: false, timestamp: Date.now() }).catch(() => {});
+      res.json({ ok: true, refundId, amountCents: amount, restocked, fullyRefunded: r.full, status: r.full ? (cancel ? 'CANCELLED' : 'REFUNDED') : String(cur.data.status) });
+    } catch (err: any) { console.error('/api/store/orders/refund', err?.message || err); res.status(500).json({ error: 'Refund failed. Nothing was changed.' }); }
+  });
+
+  /** Advance an online order (packing → shipped → delivered / ready → picked up), emailing the buyer when it ships or is ready. */
+  const ONLINE_NEXT: Record<string, Record<string, string>> = {
+    SHIP: { CONFIRMED: 'PREPARING', PREPARING: 'OUT_FOR_DELIVERY', OUT_FOR_DELIVERY: 'DELIVERED' },
+    PICKUP: { CONFIRMED: 'PREPARING', PREPARING: 'READY', READY: 'COMPLETED' },
+  };
+  app.post('/api/store/orders/:id/advance', authMiddleware, express.json({ limit: '8kb' }), async (req: any, res) => {
+    try {
+      const orderId = String(req.params.id || '');
+      const o = await firestoreRead('storeOrders', orderId);
+      if (!o) return res.status(404).json({ error: 'Order not found.' });
+      const b = String(o.sellerId || '');
+      const who = await shopCan(req, b, 'ORDERS');
+      if (who.ok === false) return res.status(who.status).json({ error: who.error });
+      const flow = ONLINE_NEXT[o.fulfillment === 'SHIP' ? 'SHIP' : 'PICKUP'];
+      const to = String(req.body?.status || '');
+      if (flow[String(o.status)] !== to) return res.status(409).json({ error: 'This order already moved on. Refresh to see where it is.' });
+      const trackingNumber = String(req.body?.trackingNumber || '').replace(/[^A-Za-z0-9 -]/g, '').trim().slice(0, 40);
+      const trackingCarrier = String(req.body?.trackingCarrier || '').slice(0, 30);
+      await firestoreWrite('storeOrders', orderId, { status: to, updatedAt: Date.now(), ...(to === 'OUT_FOR_DELIVERY' ? { shippedAt: Date.now() } : {}), ...(trackingNumber ? { trackingNumber, trackingCarrier } : {}) });
+      const email = String(o.customerEmail || '');
+      if (email && (to === 'OUT_FOR_DELIVERY' || to === 'READY')) {
+        const settings = await loadShopSettings(b);
+        const url = trackingNumber ? trackingUrlInventory(trackingCarrier, trackingNumber) : null;
+        await sendOrderEmailOnce(orderId, 'SHIPPED', email, {
+          shopName: await shopNameFor(b), orderId, lines: orderLinesForEmail(o), ship: orderShipForEmail(o),
+          tracking: trackingNumber ? { carrier: trackingCarrier, number: trackingNumber, url } : null,
+          orderUrl: orderStatusUrl(trustedRequestOrigin(req), o), contactEmail: settings.contactEmail,
+          ...(to === 'READY' ? { processing: settings.shipping.pickupNote || 'ready for pickup' } : {}),
+        }, to);
+      }
+      res.json({ ok: true, status: to });
+    } catch (err: any) { console.error('/api/store/orders/advance', err?.message || err); res.status(500).json({ error: 'Could not update the order.' }); }
+  });
+
+  /** A shop's public settings (policies, shipping, contact), ready to show. */
+  app.get('/api/store/settings/:b', async (req: any, res) => {
+    const b = String(req.params.b || '');
+    const s = await loadShopSettings(b);
+    s.shipFrom = parseShopSettings(null).shipFrom;   // never public
+    // A signed-in manager of this shop also gets the private return address (for the settings panel).
+    const authz = String(req.headers.authorization || '');
+    if (authz.startsWith('Bearer ')) {
+      const tok = await verifyFirebaseToken(authz.slice(7)).catch(() => null);
+      if (tok?.uid) {
+        req.uid = tok.uid;
+        const who = await shopCan(req, b, 'INVENTORY');
+        if (who.ok) {
+          s.shipFrom = await loadShopShipFrom(b);
+          return res.set('Cache-Control', 'private, no-store').json({ settings: s, returnPolicy: returnPolicyText(s.returns), shippingPolicy: shippingPolicyText(s.shipping) });
+        }
+      }
+    }
+    res.set('Cache-Control', 'public, max-age=60').json({ settings: s, returnPolicy: returnPolicyText(s.returns), shippingPolicy: shippingPolicyText(s.shipping) });
+  });
+  // ── Plajah+ for organizations and businesses ─────────────────────────────────────────────────────
+  // Billing is the org's finance staff, or the business owner (a business id is the owner's uid).
+  const plusBilling = async (req: any, b: string): Promise<{ ok: true; kind: 'ORG' | 'BUSINESS'; key: string } | { ok: false; status: number; error: string }> => {
+    if (!b) return { ok: false, status: 400, error: 'Missing shop.' };
+    const ent = await plusEntityFor(b);
+    if (ent.kind === 'ORG') {
+      const gate: any = await assertOrgFinanceAccess(req.uid, b).catch(() => ({ error: 'Could not check access.', status: 503 }));
+      if (gate && 'error' in gate) return { ok: false, status: gate.status || 403, error: gate.error };
+    } else if (req.uid !== b) return { ok: false, status: 403, error: 'Only the business owner can manage its Plajah+.' };
+    return { ok: true, ...ent };
+  };
+  const plusPrice = (kind: 'ORG' | 'BUSINESS') => {
+    const p = kind === 'ORG' ? process.env.STRIPE_PRICE_PLUS_ORG : process.env.STRIPE_PRICE_PLUS_BUSINESS;
+    return p && p.startsWith('price_') && !p.startsWith('price_YOUR') ? p : '';
+  };
+  const plusRows = async (key: string) => (await queryFirebase('plajahPlusSubscriptions', [{ field: 'subscriberId', value: key }], 10).catch(() => [])) as any[];
+  const LIVE_PLUS = ['active', 'trialing', 'past_due'];
+
+  app.get('/api/plus/entity/:b', authMiddleware, async (req: any, res) => {
+    const who = await plusBilling(req, String(req.params.b || ''));
+    if (who.ok === false) return res.status(who.status).json({ error: who.error });
+    const rows = await plusRows(who.key);
+    const live = rows.filter(r => LIVE_PLUS.includes(String(r.status))).sort((a, c) => Number(c.currentPeriodEnd || 0) - Number(a.currentPeriodEnd || 0))[0];
+    let price: { amountCents: number; interval: string } | null = null;
+    const pid = plusPrice(who.kind) || (await checkoutPriceFor(getStripe(), 'entity_plus', 'month').catch(() => null))?.id || '';
+    if (pid) { try { const p = await getStripe().prices.retrieve(pid); price = { amountCents: Number(p.unit_amount) || 0, interval: String(p.recurring?.interval || 'month') }; } catch { /* not shown */ } }
+    res.set('Cache-Control', 'private, no-store').json({
+      kind: who.kind, active: !!live, status: live ? String(live.status) : 'none',
+      cancelAtPeriodEnd: !!live?.cancelAtPeriodEnd, currentPeriodEnd: Number(live?.currentPeriodEnd) || null,
+      priceConfigured: !!pid, price,
+    });
+  });
+
+  app.post('/api/plus/entity/:b/checkout', authMiddleware, async (req: any, res) => {
+    try {
+      const b = String(req.params.b || '');
+      const who = await plusBilling(req, b);
+      if (who.ok === false) return res.status(who.status).json({ error: who.error });
+      if ((await plusRows(who.key)).some(r => LIVE_PLUS.includes(String(r.status)))) return res.status(409).json({ error: 'This already has Plajah+. Manage it from Billing.' });
+      const price = plusPrice(who.kind) || (await checkoutPriceFor(getStripe(), 'entity_plus', req.body?.interval === 'year' ? 'year' : 'month').catch(() => null))?.id || '';
+      if (!price) return res.status(400).json({ error: `Plajah+ for ${who.kind === 'ORG' ? 'organizations' : 'businesses'} isn't priced yet. Contact support.` });
+      const meta = { type: 'plajahplus_entity', kind: who.kind, entityId: b, subscriberKey: who.key, uid: String(req.uid) };
+      const origin = trustedRequestOrigin(req);
+      const session = await getStripe().checkout.sessions.create({
+        mode: 'subscription',
+        payment_method_types: ['card'],
+        line_items: [{ price, quantity: 1 }],
+        ...(req.email ? { customer_email: String(req.email) } : {}),
+        success_url: `${origin}/?subscription=success&plus=${who.kind === 'ORG' ? 'org' : 'business'}`,
+        cancel_url: `${origin}/?subscription=cancelled`,
+        metadata: meta,
+        subscription_data: { metadata: meta },
+      });
+      res.json({ url: session.url });
+    } catch (err: any) { console.error('/api/plus/entity/checkout', err?.message || err); res.status(500).json({ error: 'Could not start checkout. Try again.' }); }
+  });
+
+  app.post('/api/plus/entity/:b/portal', authMiddleware, async (req: any, res) => {
+    try {
+      const who = await plusBilling(req, String(req.params.b || ''));
+      if (who.ok === false) return res.status(who.status).json({ error: who.error });
+      const customer = (await plusRows(who.key)).map(r => String(r.stripeCustomerId || '')).find(Boolean);
+      if (!customer) return res.status(404).json({ error: 'No Plajah+ billing found.' });
+      const s = await getStripe().billingPortal.sessions.create({ customer, return_url: `${trustedRequestOrigin(req)}/` });
+      res.json({ url: s.url });
+    } catch (err: any) { console.error('/api/plus/entity/portal', err?.message || err); res.status(500).json({ error: 'Could not open billing. Try again.' }); }
+  });
+
+  app.post('/api/store/settings/:b', authMiddleware, express.json({ limit: '16kb' }), async (req: any, res) => {
+    const b = String(req.params.b || '');
+    const who = await shopCan(req, b, 'INVENTORY');
+    if (who.ok === false) return res.status(who.status).json({ error: who.error });
+    const s = parseShopSettings({ ...req.body?.settings, updatedAt: Date.now() });
+    const ok = await firestorePatchDeep('businesses', b, { storeSettings: JSON.stringify({ ...s, shipFrom: parseShopSettings(null).shipFrom }) })
+      && await firestorePatchDeep('shopSecrets', b, { shipFrom: JSON.stringify(s.shipFrom), updatedAt: Date.now() });
+    if (!ok) return res.status(503).json({ error: 'Could not save. Try again.' });
+    res.json({ ok: true, settings: s, returnPolicy: returnPolicyText(s.returns), shippingPolicy: shippingPolicyText(s.shipping) });
+  });
+
+  // Discount codes (server-only collection: buyers can't list a shop's codes).
+  app.get('/api/store/codes/:b', authMiddleware, async (req: any, res) => {
+    const b = String(req.params.b || '');
+    const who = await shopCan(req, b, 'INVENTORY');
+    if (who.ok === false) return res.status(who.status).json({ error: who.error });
+    const docs = await fsQueryDocs('storeCodes', [{ field: 'sellerId', op: 'EQUAL', value: b }], 300).catch(() => []);
+    res.json({ codes: docs.map(d => { const { sellerId: _s, ...c } = d.data as any; return c; }).sort((x: any, y: any) => (y.createdAt || 0) - (x.createdAt || 0)) });
+  });
+  app.post('/api/store/codes/:b', authMiddleware, express.json({ limit: '4kb' }), async (req: any, res) => {
+    const b = String(req.params.b || '');
+    const who = await shopCan(req, b, 'INVENTORY');
+    if (who.ok === false) return res.status(who.status).json({ error: who.error });
+    if (req.body?.action === 'toggle' || req.body?.action === 'delete') {
+      const c = normalizeShopCode(req.body?.code);
+      if (!c) return res.status(400).json({ error: 'Which code?' });
+      if (req.body.action === 'delete') { await firestoreDeleteDoc('storeCodes', `${b}_${c}`); return res.json({ ok: true }); }
+      const ok = await firestorePatchDeep('storeCodes', `${b}_${c}`, { active: req.body?.active === true });
+      return ok ? res.json({ ok: true }) : res.status(503).json({ error: 'Could not save.' });
+    }
+    const parsed = parseShopCode(req.body);
+    if (parsed.ok === false) return res.status(400).json({ error: parsed.error });
+    const made = await firestoreCreateOnce('storeCodes', `${b}_${parsed.code.code}`, { ...parsed.code, sellerId: b } as any);
+    if (made === 'exists') return res.status(409).json({ error: 'That code already exists.' });
+    if (made !== 'created') return res.status(503).json({ error: 'Could not save. Try again.' });
+    res.json({ ok: true, code: parsed.code });
+  });
+
+  /** An org's home-screen app: its own web-app manifest (name, icons, opens /org/<id>). services/orgAppIcon.ts. */
+  app.get('/api/org-app/:orgId/manifest.webmanifest', async (req, res) => {
+    const orgId = String(req.params.orgId || '');
+    if (!ORG_ID_RE.test(orgId)) return res.status(404).end();
+    const org = await orgForAppIcon(orgId);
+    if (!org) return res.status(404).end();
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.type('application/manifest+json').send(JSON.stringify(buildOrgManifest(org)));
+  });
+
+  /** The buyer's order page from their email (works for guests): status, tracking, downloads, refunds, policy. */
+  app.get('/o/:token', async (req, res, next) => {
+    try {
+      const token = String(req.params.token || '');
+      if (!/^[a-f0-9]{48}$/.test(token)) return next();
+      const hits = await fsQueryDocs('storeOrders', [{ field: 'statusToken', op: 'EQUAL', value: token }], 1);
+      const o = hits[0]?.data;
+      if (!o) return res.status(404).type('html').send('<!doctype html><title>Order</title><p style="font-family:sans-serif;padding:24px">Order not found.</p>');
+      const b = String(o.sellerId || '');
+      const [shopName, settings] = await Promise.all([shopNameFor(b), loadShopSettings(b)]);
+      const paid = !['PENDING_PAYMENT', 'EXPIRED'].includes(String(o.status));
+      const downloads = paid && String(o.status) !== 'REFUNDED' && String(o.status) !== 'CANCELLED' ? await digitalDownloadsFor(o) : [];
+      const STATUS: Record<string, string> = { PENDING_PAYMENT: req.query.paid ? 'Confirming your payment…' : 'Not paid', CONFIRMED: 'Order received', PREPARING: 'Being prepared', READY: 'Ready for pickup', OUT_FOR_DELIVERY: 'Shipped', DELIVERED: 'Delivered', COMPLETED: 'Picked up', REFUNDED: 'Refunded', CANCELLED: 'Cancelled' };
+      const lines = orderLinesForEmail(o);
+      const turl = o.trackingNumber ? trackingUrlInventory(String(o.trackingCarrier || ''), String(o.trackingNumber)) : null;
+      const m = (c: any) => `$${((Number(c) || 0) / 100).toFixed(2)}`;
+      const addr = orderShipForEmail(o);
+      const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">${String(o.status) === 'PENDING_PAYMENT' && req.query.paid ? '<meta http-equiv="refresh" content="4">' : ''}<title>Order ${escHtml(shortOrderId(hits[0].id))} - ${escHtml(shopName)}</title>
+<style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#0a0a0f;color:#fff;margin:0;padding:24px}.c{max-width:520px;margin:0 auto;background:#15151d;border:1px solid #2a2a36;border-radius:20px;padding:22px}h1{font-size:22px;margin:4px 0 2px}.m{color:#9a9aab;font-size:13px}table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}td{padding:4px 0}.r{text-align:right}a{color:#ff8c00}.pill{display:inline-block;padding:4px 12px;border-radius:999px;background:linear-gradient(135deg,#6B0099,#D40055 55%,#FF8C00);font-weight:700;font-size:13px;margin-top:10px}hr{border:0;border-top:1px solid #2a2a36;margin:14px 0}</style></head><body><div class="c">
+<div class="m">${escHtml(shopName)}</div><h1>Order #${escHtml(shortOrderId(hits[0].id))}</h1><div class="m">${escHtml(new Date(Number(o.paidAt || o.createdAt) || Date.now()).toLocaleString('en-US'))}</div>
+<div class="pill">${escHtml(STATUS[String(o.status)] || String(o.status))}</div>
+${Number(o.refundedCents) > 0 ? `<p>Refunded ${m(o.refundedCents)} to your original payment.</p>` : ''}
+${o.trackingNumber ? `<p>Tracking: ${escHtml(String(o.trackingCarrier || ''))} ${escHtml(String(o.trackingNumber))}${turl ? ` · <a href="${escHtml(turl)}" rel="noopener">Track package</a>` : ''}</p>` : ''}
+<table>${lines.map(l => `<tr><td>${escHtml(l.qty)} × ${escHtml(l.title)}${l.variantName ? ` <span class="m">(${escHtml(l.variantName)})</span>` : ''}</td><td class="r">${m(l.amountCents)}</td></tr>`).join('')}</table><hr>
+<table>${Number(o.discountCents) ? `<tr><td>Discount${o.discountCode ? ` (${escHtml(o.discountCode)})` : ''}</td><td class="r">-${m(o.discountCents)}</td></tr>` : ''}${Number(o.shippingCents) ? `<tr><td>Shipping</td><td class="r">${m(Number(o.shippingCents) + (Number(o.shippingTaxCents) || 0))}</td></tr>` : ''}${Number(o.taxCents) ? `<tr><td>Tax</td><td class="r">${m(o.taxCents)}</td></tr>` : ''}<tr><td><b>Total</b></td><td class="r"><b>${m(o.totalCents ?? o.subtotalCents)}</b></td></tr></table>
+${downloads.length ? `<hr><b>Your downloads</b><br>${downloads.map(d => `<a href="${escHtml(d.url)}" rel="noopener">${escHtml(d.title)}</a>`).join('<br>')}` : ''}
+${addr ? `<hr><div class="m">Shipping to</div>${[addr.name, addr.line1, addr.line2, [addr.city, addr.state, addr.postal].filter(Boolean).join(', '), addr.country].filter(Boolean).map(x => escHtml(x)).join('<br>')}` : ''}
+<hr><div class="m"><b>Returns:</b> ${escHtml(returnPolicyText(settings.returns))}</div>
+${settings.contactEmail ? `<p class="m">Questions? <a href="mailto:${escHtml(settings.contactEmail)}">${escHtml(settings.contactEmail)}</a></p>` : ''}
+</div></body></html>`;
+      res.set('Cache-Control', 'private, no-store').type('html').send(html);
+    } catch { res.status(500).send('Could not load the order.'); }
+  });
+
+  /** A paid online order's store record for a Stripe charge (metadata rides from the payment intent). */
+  const storeOrderForCharge = async (charge: any): Promise<{ id: string } | null> => {
+    let meta = charge?.metadata || {};
+    if (meta.type !== 'store_order' && charge?.payment_intent) {
+      try { meta = (await getStripe().paymentIntents.retrieve(idOf(charge.payment_intent))).metadata || {}; } catch { return null; }
+    }
+    return meta.type === 'store_order' && meta.orderId ? { id: String(meta.orderId) } : null;
+  };
+  /** A refund made in the Stripe dashboard still shows on the order (no restock: we don't know which items). */
+  const syncStoreRefund = async (charge: any) => {
+    const hit = await storeOrderForCharge(charge);
+    if (!hit) return;
+    const refunded = Math.round(Number(charge.amount_refunded) || 0), amount = Math.round(Number(charge.amount) || 0);
+    await casUpdate(restCas('storeOrders'), hit.id, c => {
+      if (!c) return { abort: true, result: null };
+      const e = externalRefundEntry(c, refunded, `ext_${refunded}`, Date.now());
+      if (!e) return { abort: true, result: null };
+      const next = [...refundLogOf(c), e];
+      return { patch: { refundLog: JSON.stringify(next), refundedCents: refunded, refundCount: next.length, updatedAt: Date.now(), ...(refunded >= amount ? { status: 'REFUNDED' } : { partiallyRefunded: true }) }, result: null };
+    });
+  };
+  /** A chargeback on an online order: flag it and tell the seller right away (they have days, not weeks). */
+  const flagStoreDispute = async (dispute: any, charge: any, phase: 'created' | 'closed') => {
+    const hit = await storeOrderForCharge(charge);
+    if (!hit) return;
+    const o = await firestoreRead('storeOrders', hit.id);
+    if (!o) return;
+    const b = String(o.sellerId || '');
+    await firestoreWrite('storeOrders', hit.id, { disputed: phase === 'created' || dispute.status !== 'won', disputeStatus: String(dispute.status || ''), disputeReason: String(dispute.reason || ''), disputeAmountCents: Number(dispute.amount) || 0, ...(dispute.evidence_details?.due_by ? { disputeDueBy: Number(dispute.evidence_details.due_by) * 1000 } : {}), updatedAt: Date.now() });
+    // Sellers carry their own chargebacks, as on most marketplaces (Kenne, 2026-11-04). Their share of the disputed
+    // amount (plus the bank's fee) comes back from their Stripe account now; if the shop wins, the disputed amount
+    // goes back to them. STORE_DISPUTES_ON_SELLER=0 turns it off (Plajah absorbs them) in an emergency.
+    let reversed = 0;
+    if (process.env.STORE_DISPUTES_ON_SELLER !== '0') {
+      try {
+        const transferId = idOf(charge.transfer);
+        const acct = idOf(charge.transfer_data?.destination) || idOf(charge.destination);
+        const fee = (Array.isArray(dispute.balance_transactions) ? dispute.balance_transactions : []).reduce((t: number, x: any) => t + (Number(x?.fee) || 0), 0);
+        if (phase === 'created' && transferId) {
+          reversed = sellerDisputeShare({ disputeCents: Number(dispute.amount) || 0, chargeCents: Number(charge.amount) || 0, applicationFeeCents: Number(charge.application_fee_amount) || 0, disputeFeeCents: fee });
+          if (reversed > 0) {
+            await getStripe().transfers.createReversal(transferId, { amount: reversed, metadata: { type: 'store_dispute', orderId: hit.id, disputeId: String(dispute.id || '') } }, { idempotencyKey: `${dispute.id}_rev` });
+            await firestoreWrite('storeOrders', hit.id, { disputeReversedCents: reversed, disputeFeeCents: fee });
+          }
+        } else if (phase === 'closed' && dispute.status === 'won' && acct) {
+          const back = Math.max(0, (Number(o.disputeReversedCents) || 0) - (Number(o.disputeFeeCents) || 0));
+          if (back > 0) {
+            await getStripe().transfers.create({ amount: back, currency: 'usd', destination: acct, source_transaction: String(charge.id), metadata: { type: 'store_dispute_won', orderId: hit.id, disputeId: String(dispute.id || '') } }, { idempotencyKey: `${dispute.id}_return` });
+            await firestoreWrite('storeOrders', hit.id, { disputeReturnedCents: back });
+            await firestoreCreate('notifications', { userId: b, senderId: 'plajah-store', senderName: 'Plajah Store', senderPhoto: '', type: 'SYSTEM', title: 'You won the dispute', message: `The bank sided with you. $${(back / 100).toFixed(2)} is back in your Stripe balance.`, link: 'BUSINESS_DASHBOARD', targetId: hit.id, isRead: false, timestamp: Date.now() }).catch(() => {});
+          }
+        }
+      } catch (e: any) { console.error('[store] dispute transfer failed', hit.id, e?.message || e); }
+    }
+    if (phase !== 'created') return;
+    await firestoreCreate('notifications', { userId: b, senderId: 'plajah-store', senderName: 'Plajah Store', senderPhoto: '', type: 'SYSTEM', title: 'A buyer disputed an order', message: `Their bank opened a chargeback.${reversed ? ` $${(reversed / 100).toFixed(2)} was held back from your Stripe balance until it's decided.` : ''} Send Plajah support your tracking, proof of delivery and any messages with the buyer before the deadline.`, link: 'BUSINESS_DASHBOARD', targetId: hit.id, isRead: false, timestamp: Date.now() }).catch(() => {});
+    const to = await sellerEmailFor(b);
+    if (to) await sendOrderEmailOnce(hit.id, 'DISPUTE', to, { shopName: await shopNameFor(b), orderId: hit.id, lines: orderLinesForEmail(o), totalCents: Number(o.totalCents) || 0 }, String(dispute.id || ''));
+  };
+
+
+  // ── Seller-connected services: shipping labels (Shippo) and print on demand (Printful) ─────────
+  // Each shop connects ITS OWN account by pasting an API token, so Shippo bills the seller for labels and Printful
+  // charges the seller for production. Plajah never pays or fronts those costs. Tokens are encrypted at rest in
+  // shopSecrets/{b} (server-only; no client rule) and are never sent back to any browser.
+  const SHIPPO_API = 'https://api.goshippo.com';
+  const shopSecretsFor = async (b: string): Promise<{ shippo?: string; printful?: string; printfulStoreId?: string }> => {
+    try {
+      const d = await firestoreGetDeep('shopSecrets', b);
+      const dec = (v: any) => { try { return v ? decryptShopSecret(String(v)) : undefined; } catch { return undefined; } };
+      return { shippo: dec(d?.shippo), printful: dec(d?.printful), printfulStoreId: d?.printfulStoreId ? String(d.printfulStoreId) : undefined };
+    } catch { return {}; }
+  };
+  const shippoFetch = (token: string, path: string, body?: any) => fetch(`${SHIPPO_API}${path}`, {
+    method: body ? 'POST' : 'GET', headers: { Authorization: `ShippoToken ${token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const printfulFetch = (token: string, storeId: string | undefined, path: string, body?: any) => fetch(`https://api.printful.com${path}`, {
+    method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(storeId ? { 'X-PF-Store-Id': storeId } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+
+  /** Connect or disconnect a shop's Shippo or Printful account (the token is checked with the provider first). */
+  app.post('/api/store/connect/:b', authMiddleware, express.json({ limit: '4kb' }), async (req: any, res) => {
+    const b = String(req.params.b || '');
+    const who = await shopCan(req, b, 'INVENTORY');
+    if (who.ok === false) return res.status(who.status).json({ error: who.error });
+    const provider = req.body?.provider === 'printful' ? 'printful' : req.body?.provider === 'shippo' ? 'shippo' : '';
+    if (!provider) return res.status(400).json({ error: 'Which service?' });
+    const token = String(req.body?.token || '').trim();
+    if (!token) {
+      await firestorePatchDeep('shopSecrets', b, { [provider]: '', ...(provider === 'printful' ? { printfulStoreId: '' } : {}), updatedAt: Date.now() });
+      return res.json({ ok: true, connected: false });
+    }
+    if (token.length > 400 || /\s/.test(token)) return res.status(400).json({ error: 'That doesn’t look like an API token.' });
+    const storeId = String(req.body?.storeId || '').replace(/\D/g, '').slice(0, 20) || undefined;
+    try {
+      let ok = false, label = '';
+      if (provider === 'shippo') {
+        const r = await shippoFetch(token, '/addresses/?results=1');
+        ok = r.ok;
+        if (ok && /^shippo_test_/.test(token)) label = 'test mode';
+      } else {
+        const r = await printfulFetch(token, storeId, '/store');
+        ok = r.ok;
+        if (ok) { const j: any = await r.json().catch(() => ({})); label = String(j?.result?.name || ''); }
+        else if (!storeId) { const r2 = await printfulFetch(token, undefined, '/stores'); if (r2.ok) return res.status(400).json({ error: 'This token covers several Printful stores. Enter the store id too (Printful → Settings → Stores).' }); }
+      }
+      if (!ok) return res.status(400).json({ error: `${provider === 'shippo' ? 'Shippo' : 'Printful'} didn’t accept that token.` });
+      if (!process.env.ENCRYPTION_KEY) return res.status(503).json({ error: 'Secure storage isn’t set up on the server yet.' });
+      await firestorePatchDeep('shopSecrets', b, { [provider]: encryptShopSecret(token), ...(provider === 'printful' ? { printfulStoreId: storeId || '' } : {}), updatedAt: Date.now(), by: who.by });
+      res.json({ ok: true, connected: true, label });
+    } catch (e: any) { console.error('/api/store/connect', e?.message || e); res.status(502).json({ error: 'Couldn’t reach the service. Try again.' }); }
+  });
+  /** Which services a shop has connected (never the tokens). */
+  const shopConnections = async (b: string) => { const s = await shopSecretsFor(b); return { shippo: !!s.shippo, shippoTest: /^shippo_test_/.test(s.shippo || ''), printful: !!s.printful }; };
+  app.get('/api/store/connections/:b', authMiddleware, async (req: any, res) => {
+    const b = String(req.params.b || '');
+    const who = await shopCan(req, b, 'ORDERS');
+    if (who.ok === false) return res.status(who.status).json({ error: who.error });
+    res.json(await shopConnections(b));
+  });
+
+  /** Label rates for an order from the seller's Shippo account. */
+  app.post('/api/store/orders/:id/label-rates', authMiddleware, express.json({ limit: '4kb' }), async (req: any, res) => {
+    try {
+      const orderId = String(req.params.id || '');
+      const o = await firestoreRead('storeOrders', orderId);
+      if (!o) return res.status(404).json({ error: 'Order not found.' });
+      const b = String(o.sellerId || '');
+      const who = await shopCan(req, b, 'ORDERS');
+      if (who.ok === false) return res.status(who.status).json({ error: who.error });
+      if (o.fulfillment !== 'SHIP' || !o.shipLine1) return res.status(400).json({ error: 'This order has no shipping address.' });
+      const { shippo } = await shopSecretsFor(b);
+      if (!shippo) return res.status(400).json({ error: 'Connect your Shippo account in Policies & shipping first.', code: 'NO_SHIPPO' });
+      const settings = await loadShopSettings(b);
+      settings.shipFrom = await loadShopShipFrom(b);
+      if (!shipFromReady(settings.shipFrom)) return res.status(400).json({ error: 'Add your return address in Policies & shipping first.', code: 'NO_SHIP_FROM' });
+      let items: any[] = []; try { items = JSON.parse(String(o.items || '[]')); } catch { /* none */ }
+      const weighed: { qty: number; weightGrams?: number }[] = [];
+      for (const i of items) { const p = await loadStoreProduct(String(i.productId || '')).catch(() => null); if (p && !p.isDigital && p.fulfillmentSource !== 'printful') weighed.push({ qty: Number(i.qty) || 1, weightGrams: Number(p.weight) || undefined }); }
+      if (!weighed.length) return res.status(400).json({ error: 'Nothing on this order ships from you (it’s printed or digital).' });
+      const oz = Math.max(1, Math.round(Number(req.body?.weightOz) || 0)) || parcelWeightOz(settings.parcel, weighed);
+      const ship = orderShipForEmail(o)!;
+      const r = await shippoFetch(shippo, '/shipments/', shippoShipment(settings.shipFrom, { ...ship, email: String(o.customerEmail || '') }, settings.parcel, oz, orderId));
+      const j: any = await r.json().catch(() => ({}));
+      if (!r.ok) return res.status(502).json({ error: String(j?.detail || j?.messages?.[0]?.text || 'Shippo couldn’t rate this package.') });
+      const rates = shippoRates(j);
+      if (!rates.length) return res.status(400).json({ error: String(j?.messages?.[0]?.text || 'No carrier could rate this address. Check it and try again.') });
+      res.json({ weightOz: oz, rates: rates.slice(0, 12) });
+    } catch (e: any) { console.error('/api/store/label-rates', e?.message || e); res.status(500).json({ error: 'Couldn’t get label rates.' }); }
+  });
+  /** Buy the chosen label (charged to the seller's Shippo account) and put its tracking on the order. */
+  app.post('/api/store/orders/:id/label-buy', authMiddleware, express.json({ limit: '4kb' }), async (req: any, res) => {
+    try {
+      const orderId = String(req.params.id || '');
+      const o = await firestoreRead('storeOrders', orderId);
+      if (!o) return res.status(404).json({ error: 'Order not found.' });
+      const b = String(o.sellerId || '');
+      const who = await shopCan(req, b, 'ORDERS');
+      if (who.ok === false) return res.status(who.status).json({ error: who.error });
+      const rateId = String(req.body?.rateId || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 64);
+      if (!rateId) return res.status(400).json({ error: 'Pick a rate.' });
+      const { shippo } = await shopSecretsFor(b);
+      if (!shippo) return res.status(400).json({ error: 'Connect your Shippo account first.', code: 'NO_SHIPPO' });
+      const r = await shippoFetch(shippo, '/transactions/', { rate: rateId, label_file_type: 'PDF_4x6', async: false, metadata: `Plajah order ${shortOrderId(orderId)}` });
+      const t: any = await r.json().catch(() => ({}));
+      if (!r.ok || t?.status !== 'SUCCESS' || !t?.label_url) return res.status(502).json({ error: String(t?.messages?.[0]?.text || t?.detail || 'Shippo couldn’t buy that label.') });
+      const carrier = String(req.body?.carrier || '').slice(0, 30);
+      await firestoreWrite('storeOrders', orderId, {
+        labelUrl: String(t.label_url), labelTransactionId: String(t.object_id || ''), labelRateId: rateId, labelBoughtAt: Date.now(),
+        trackingNumber: String(t.tracking_number || '').slice(0, 40), trackingCarrier: carrier, trackingUrl: String(t.tracking_url_provider || '').slice(0, 500), updatedAt: Date.now(),
+      });
+      res.json({ ok: true, labelUrl: String(t.label_url), trackingNumber: String(t.tracking_number || ''), trackingCarrier: carrier });
+    } catch (e: any) { console.error('/api/store/label-buy', e?.message || e); res.status(500).json({ error: 'Couldn’t buy the label.' }); }
+  });
+
+  /** Send a paid order's printed lines to the seller's Printful account. Idempotent (Printful external_id = order id). */
+  const submitPrintfulOrder = async (orderId: string, o: Record<string, any>): Promise<{ ok: boolean; status?: string; error?: string; skipped?: boolean }> => {
+    const b = String(o.sellerId || '');
+    let items: any[] = []; try { items = JSON.parse(String(o.items || '[]')); } catch { /* none */ }
+    const printed: { printerId: string; qty: number; retailCents: number; title: string }[] = [];
+    const missing: string[] = [];
+    for (const i of items) {
+      const p = await loadStoreProduct(String(i.productId || '')).catch(() => null);
+      if (!p || p.fulfillmentSource !== 'printful') continue;
+      const id = printerVariantId(p, i.variantId);
+      if (!id) { missing.push(String(i.title || p.title || 'item')); continue; }
+      printed.push({ printerId: id, qty: Number(i.qty) || 1, retailCents: Number(i.unitAmount) || 0, title: String(i.title || '') });
+    }
+    if (!printed.length && !missing.length) return { ok: true, skipped: true };
+    const fail = async (error: string) => {
+      await firestoreWrite('storeOrders', orderId, { printfulStatus: 'FAILED', printfulError: error.slice(0, 300), updatedAt: Date.now() }).catch(() => {});
+      await firestoreCreate('notifications', { userId: b, senderId: 'plajah-store', senderName: 'Plajah Store', senderPhoto: '', type: 'SYSTEM', title: 'Printed order needs you', message: `Couldn’t send order #${shortOrderId(orderId)} to Printful: ${error}`, link: 'BUSINESS_DASHBOARD', targetId: orderId, isRead: false, timestamp: Date.now() }).catch(() => {});
+      return { ok: false, error };
+    };
+    if (missing.length) return fail(`no printer variant id on ${missing.join(', ')}. Add it in the product editor, then press Send to printer.`);
+    const { printful, printfulStoreId } = await shopSecretsFor(b);
+    if (!printful) return fail('this shop hasn’t connected Printful.');
+    if (!o.shipLine1) return fail('the order has no shipping address yet.');
+    const settings = await loadShopSettings(b);
+    const body = printfulOrderBody(orderId, { ...orderShipForEmail(o)!, email: String(o.customerEmail || '') }, printed);
+    const r = await printfulFetch(printful, printfulStoreId, `/orders?confirm=${settings.printfulAutoSubmit ? 'true' : 'false'}`, body);
+    const j: any = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      // Already sent (retry or second click): read it back instead of failing.
+      const again = await printfulFetch(printful, printfulStoreId, `/orders/@${encodeURIComponent(body.external_id)}`);
+      if (again.ok) { const k: any = await again.json().catch(() => ({})); await firestoreWrite('storeOrders', orderId, { printfulOrderId: String(k?.result?.id || ''), printfulStatus: String(k?.result?.status || 'draft').toUpperCase(), printfulError: '', updatedAt: Date.now() }); return { ok: true, status: String(k?.result?.status || '') }; }
+      return fail(String(j?.error?.message || j?.result || `Printful said ${r.status}`));
+    }
+    await firestoreWrite('storeOrders', orderId, { printfulOrderId: String(j?.result?.id || ''), printfulStatus: String(j?.result?.status || (settings.printfulAutoSubmit ? 'pending' : 'draft')).toUpperCase(), printfulError: '', printfulSentAt: Date.now(), updatedAt: Date.now() });
+    return { ok: true, status: String(j?.result?.status || '') };
+  };
+  app.post('/api/store/orders/:id/printful', authMiddleware, express.json({ limit: '2kb' }), async (req: any, res) => {
+    try {
+      const orderId = String(req.params.id || '');
+      const o = await firestoreRead('storeOrders', orderId);
+      if (!o) return res.status(404).json({ error: 'Order not found.' });
+      const b = String(o.sellerId || '');
+      const who = await shopCan(req, b, 'ORDERS');
+      if (who.ok === false) return res.status(who.status).json({ error: who.error });
+      if (['PENDING_PAYMENT', 'EXPIRED', 'CANCELLED', 'REFUNDED'].includes(String(o.status))) return res.status(400).json({ error: 'Only paid, open orders go to the printer.' });
+      if (req.body?.action === 'sync') {
+        const { printful, printfulStoreId } = await shopSecretsFor(b);
+        if (!printful) return res.status(400).json({ error: 'Connect Printful first.' });
+        const r = await printfulFetch(printful, printfulStoreId, `/orders/@${encodeURIComponent(orderId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32))}`);
+        const j: any = await r.json().catch(() => ({}));
+        if (!r.ok) return res.status(r.status === 404 ? 404 : 502).json({ error: r.status === 404 ? 'Printful has no order for this yet. Send it first.' : 'Couldn’t reach Printful.' });
+        const st = String(j?.result?.status || '').toUpperCase();
+        const trk = printfulTracking(j?.result);
+        await firestoreWrite('storeOrders', orderId, { printfulStatus: st, updatedAt: Date.now(), ...(trk ? { trackingNumber: trk.number.slice(0, 40), trackingCarrier: trk.carrier.slice(0, 30), trackingUrl: trk.url.slice(0, 500) } : {}) });
+        // Printed and shipped: move the order on and email the buyer, same as a manual "Mark shipped".
+        if (trk && ['CONFIRMED', 'PREPARING'].includes(String(o.status))) {
+          await firestoreWrite('storeOrders', orderId, { status: 'OUT_FOR_DELIVERY', shippedAt: Date.now() });
+          const email = String(o.customerEmail || '');
+          const settings = await loadShopSettings(b);
+          if (email) await sendOrderEmailOnce(orderId, 'SHIPPED', email, { shopName: await shopNameFor(b), orderId, lines: orderLinesForEmail(o), ship: orderShipForEmail(o), tracking: { carrier: trk.carrier, number: trk.number, url: trk.url || null }, orderUrl: orderStatusUrl(trustedRequestOrigin(req), o), contactEmail: settings.contactEmail }, 'OUT_FOR_DELIVERY');
+        }
+        return res.json({ ok: true, printfulStatus: st, tracking: trk, shipped: !!trk });
+      }
+      const out = await submitPrintfulOrder(orderId, o);
+      if (!out.ok) return res.status(400).json({ error: out.error });
+      res.json({ ok: true, status: out.status, skipped: out.skipped });
+    } catch (e: any) { console.error('/api/store/printful', e?.message || e); res.status(500).json({ error: 'Couldn’t talk to Printful.' }); }
+  });
+
+  // ── Product reviews. Written ONLY here (rules deny client writes): one review per person per product
+  // (doc id = productId_uid, so posting again edits it), "Verified purchase" only when this person has a
+  // paid order from this shop containing the product, and the product's rating/reviewCount are recomputed
+  // from the reviews themselves — nobody can type their own stars into a listing.
+  const PAID_ORDER = new Set(['CONFIRMED', 'SHIPPED', 'DELIVERED', 'FULFILLED', 'READY', 'PICKED_UP', 'COMPLETED']);
+  const recomputeProductRating = async (productId: string) => {
+    const all = await fsQueryDocs('storeReviews', [{ field: 'productId', op: 'EQUAL', value: productId }], 2000);
+    const n = all.length;
+    const avg = n ? Math.round((all.reduce((s, r) => s + (Number(r.data.rating) || 0), 0) / n) * 10) / 10 : 0;
+    await firestorePatchDeep('storeProducts', productId, { rating: avg, reviewCount: n });
+    return { rating: avg, reviewCount: n };
+  };
+  const boughtIt = async (uid: string, sellerId: string, productId: string) => {
+    const orders = await fsQueryDocs('storeOrders', [{ field: 'buyerId', op: 'EQUAL', value: uid }, { field: 'sellerId', op: 'EQUAL', value: sellerId }], 300);
+    return orders.some(o => {
+      if (!PAID_ORDER.has(String(o.data.status || ''))) return false;
+      let items: any[] = [];
+      try { items = typeof o.data.items === 'string' ? JSON.parse(o.data.items) : (o.data.items || []); } catch { /* not this one */ }
+      return Array.isArray(items) && items.some(i => i && i.productId === productId);
+    });
+  };
+  app.post('/api/store/reviews', authMiddleware, express.json(), async (req: any, res) => {
+    try {
+      const uid: string = req.uid;
+      const { productId, rating, title, body, images } = req.body || {};
+      const stars = Math.round(Number(rating));
+      if (!productId || typeof productId !== 'string' || !(stars >= 1 && stars <= 5)) return res.status(400).json({ error: 'Pick 1 to 5 stars.' });
+      const text = String(body || '').trim().slice(0, 4000);
+      if (text.length < 3) return res.status(400).json({ error: 'Say a little about it.' });
+      const product = await firestoreGetDeep('storeProducts', productId);
+      if (!product || product.isActive === false) return res.status(404).json({ error: 'That product isn\'t for sale.' });
+      if (product.sellerId === uid) return res.status(403).json({ error: 'Shops can\'t review their own products.' });
+      const id = `${productId}_${uid}`;
+      const [u, prev, verified] = await Promise.all([firestoreRead('users', uid), firestoreGetDeep('storeReviews', id), boughtIt(uid, String(product.sellerId || ''), productId)]);
+      const pics = (Array.isArray(images) ? images : []).filter((s: any) => typeof s === 'string' && /^https:\/\/firebasestorage\.googleapis\.com\//.test(s)).slice(0, 4);
+      const now = Date.now();
+      const review = {
+        productId, sellerId: String(product.sellerId || ''), reviewerId: uid,
+        reviewerName: String(u?.displayName || u?.artistName || u?.name || 'Plajah member').slice(0, 80),
+        reviewerPhoto: String(u?.photoURL || u?.avatarUrl || ''),
+        rating: stars, title: String(title || '').trim().slice(0, 140), body: text, images: pics,
+        isVerifiedPurchase: verified,
+        helpfulCount: Number(prev?.helpfulCount) || 0,
+        timestamp: Number(prev?.timestamp) || now, ...(prev ? { editedAt: now } : {}),
+        ...(prev?.sellerReply ? { sellerReply: prev.sellerReply, sellerReplyAt: prev.sellerReplyAt || now } : {}),
+      };
+      if (!(await firestorePatchDeep('storeReviews', id, review))) return res.status(500).json({ error: 'Couldn\'t save your review. Try again.' });
+      const agg = await recomputeProductRating(productId);
+      res.json({ review: { id, ...review }, ...agg });
+    } catch (err: any) {
+      console.error('/api/store/reviews', err.message);
+      res.status(500).json({ error: 'Couldn\'t save your review. Try again.' });
+    }
+  });
+  app.delete('/api/store/reviews/:productId', authMiddleware, async (req: any, res) => {
+    const productId = String(req.params.productId || '');
+    if (!productId) return res.status(400).json({ error: 'productId required' });
+    await firestoreDeleteDoc('storeReviews', `${productId}_${req.uid}`);
+    res.json(await recomputeProductRating(productId));
+  });
+  // "Helpful" — once per person (claim doc), never on your own review.
+  app.post('/api/store/reviews/:id/helpful', authMiddleware, async (req: any, res) => {
+    const id = String(req.params.id || '');
+    const r = await firestoreGetDeep('storeReviews', id);
+    if (!r) return res.status(404).json({ error: 'Review not found' });
+    if (r.reviewerId === req.uid) return res.status(400).json({ error: 'That\'s your review.' });
+    const claim = await firestoreCreateOnce(`storeReviews/${id}/helpful`, req.uid, { at: Date.now() });
+    if (claim === 'created') await firestoreIncrement(`storeReviews/${id}`, { helpfulCount: 1 });
+    res.json({ ok: claim !== 'error', already: claim === 'exists' });
+  });
+  // The shop answers a review (the selling account only). Empty text removes the reply.
+  app.post('/api/store/reviews/:id/reply', authMiddleware, express.json(), async (req: any, res) => {
+    const id = String(req.params.id || '');
+    const r = await firestoreGetDeep('storeReviews', id);
+    if (!r) return res.status(404).json({ error: 'Review not found' });
+    const product = await firestoreGetDeep('storeProducts', String(r.productId || ''));
+    if (!product || product.sellerId !== req.uid) return res.status(403).json({ error: 'Only the shop can reply.' });
+    const text = String(req.body?.text || '').trim().slice(0, 2000);
+    await firestorePatchDeep('storeReviews', id, { sellerReply: text, sellerReplyAt: text ? Date.now() : 0 });
+    res.json({ ok: true, sellerReply: text });
   });
 
   // ── POS sale — staff-facing register (cash tender). Business-authenticated (the owner runs the
@@ -10940,7 +12506,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
   // ── Register actors: owner (own Plajah auth) OR a PIN-session staff member ──────────────────────
   // List a doc's subcollection (service-account runQuery scoped to the parent doc).
   const fsListSub = async (parentPath: string, collectionId: string, limitN = 200): Promise<Array<{ id: string; data: Record<string, any> }>> => {
-    const url = `https://firestore.googleapis.com/v1/projects/gen-lang-client-0665118474/databases/plajah-prod/documents/${parentPath}:runQuery`;
+    const url = `https://firestore.googleapis.com/v1/projects/gen-lang-client-0665118474/databases/${dbIdFor(parentPath)}/documents/${parentPath}:runQuery`;
     try {
       const r = await fetch(url, { method: 'POST', headers: { ...(await firestoreAuthHeaders()), 'Content-Type': 'application/json' }, body: JSON.stringify({ structuredQuery: { from: [{ collectionId }], limit: limitN } }) });
       if (!r.ok) return [];
@@ -11042,7 +12608,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       const regPerms = staffPerms ? new Set(bizRegisterPermsFor(staffPerms) as RegisterPermission[]) : null;
       if (regPerms && regPerms.has(perm)) {
         const info = await bizStaffCached(`actor|${req.uid}|${businessUid}`, async () =>
-          bizStaffActorInfo(await queryFirebase('businessPages', [{ field: 'ownerId', value: businessUid }], 50), req.uid));
+          bizStaffActorInfo(await Promise.all((await queryFirebase('businessPages', [{ field: 'ownerId', value: businessUid }], 50)).map(async (p: any) => mergeBizSeats(p, await firestoreGetDeep(`businessPages/${p.id}/private`, 'staff')))), req.uid));
         if (info) return { ok: true, staffId: info.staffMemberId || req.uid, staffName: info.name, role: info.role, perms: regPerms };
       }
     }
@@ -11127,6 +12693,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
   // AUTO REPAIR layer (services/autoServer.ts): vehicles, NHTSA decode/recalls, inspections, AI advisor draft, reminders, Vehicle Passport.
   registerAutoRoutes({
     app, express, rateLimit, authMiddleware,
+    hasBusinessPage: async (uid: string) => (await queryFirebase('businessPages', [{ field: 'ownerId', value: uid }], 1).catch(() => [])).length > 0,
     resolveActor: resolveRegisterActor, managerApproval, restCas,
     fsQueryDocs, firestoreRead, firestoreGetDeep, firestoreCreate, sendFcmMulticast,
   } as any);
@@ -11135,10 +12702,10 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     try {
       const { businessUid, pin } = req.body || {};
       if (!businessUid || !isValidPin(String(pin || ''))) return res.status(400).json({ error: 'Enter your PIN.' });
-      const key = `login:${businessUid}`;
-      if (pinGuard(key)) return res.status(429).json({ error: 'Too many wrong PINs. Try again in a few minutes.', code: 'LOCKED' });
+      const keys = pinLockKeys(String(businessUid), req.uid, String(req.ip || ''));
+      if (keys.some(pinGuard)) return res.status(429).json({ error: 'Too many wrong PINs. Try again in a few minutes.', code: 'LOCKED' });
       const m = await matchStaffPin(String(businessUid), String(pin));
-      pinNote(key, !!m);
+      keys.forEach(k => pinNote(k, !!m));
       if (!m) return res.status(401).json({ error: 'That PIN was not recognised.' });
       const exp = Date.now() + SESSION_TTL_MS;
       const token = signSession({ b: String(businessUid), sid: m.id, name: m.name, role: m.role, perms: m.perms, exp });
@@ -11170,10 +12737,10 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       const b = String(businessUid);
       const actor = await resolveRegisterActor(req, b, 'RING_SALES');
       if (actor.ok === false) return res.status(actor.status).json({ error: actor.error, code: actor.code });
-      const key = `login:${b}`;
-      if (pinGuard(key)) return res.status(429).json({ error: 'Too many wrong PINs. Try again in a few minutes.', code: 'LOCKED' });
+      const keys = pinLockKeys(b, req.uid, String(req.ip || ''));
+      if (keys.some(pinGuard)) return res.status(429).json({ error: 'Too many wrong PINs. Try again in a few minutes.', code: 'LOCKED' });
       const m = await matchStaffPin(b, String(pin));
-      pinNote(key, !!m);
+      keys.forEach(k => pinNote(k, !!m));
       if (!m) return res.status(401).json({ error: 'PIN not recognised.' });
       if (direction === 'IN') {
         // create-once marker = atomic "already clocked in" guard (works across instances)
@@ -11621,7 +13188,11 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
   const svCards = (b: string): CasStore => restCas(`businesses/${b}/storedValue`);
   const svIdxPath = (b: string) => `businesses/${b}/storedValueIndex`;
   const svLedgerPath = (b: string) => `businesses/${b}/storedValueLedger`;
-  const svHash = (b: string, code16: string) => nodeCrypto.createHmac('sha256', process.env.STORED_VALUE_PEPPER || `plajah-sv:${b}`).update(`${b}:${code16}`).digest('hex');
+  // New cards hash ONLY under the secret pepper. Cards issued before it existed are indexed under the old derived key,
+  // and that key stays read-only so a card already sold keeps working; nothing new is ever written under it.
+  const svHmac = (key: string, b: string, code16: string) => nodeCrypto.createHmac('sha256', key).update(`${b}:${code16}`).digest('hex');
+  const svHash = (b: string, code16: string) => svHmac(process.env.STORED_VALUE_PEPPER || '', b, code16);
+  const svLegacyHash = (b: string, code16: string) => svHmac(`plajah-sv:${b}`, b, code16);
   const svSettings = async (b: string): Promise<{ limits: StoredValueLimits; expiryDays: number }> => {
     let sv: any = {};
     try { const d = await firestoreRead('businesses', b); const raw = d?.registerSettings ? (typeof d.registerSettings === 'string' ? JSON.parse(d.registerSettings) : d.registerSettings) : null; sv = raw?.storedValue || {}; } catch { /* defaults */ }
@@ -11646,6 +13217,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
   };
   /** Issue a CODED (bearer) card. Returns the full code ONCE; only the hash is stored. */
   const svIssueCoded = async (b: string, o: { kind: CardKind; cents: number; cardId?: string; idemKey: string; ref?: string; reason?: string; by?: string; byName?: string; recipientEmail?: string; recipientName?: string; customerUid?: string }): Promise<{ ok: true; duplicate: boolean; cardId: string; code: string | null; last4: string; balanceCents: number } | { ok: false; error: string; code?: string }> => {
+    if (!process.env.STORED_VALUE_PEPPER) return { ok: false, error: 'Gift cards are not set up on this server. Nothing was charged.' };
     const cfg = await svSettings(b);
     for (let t = 0; t < 3; t++) {
       const code16 = generateCode(n => nodeCrypto.randomBytes(n));
@@ -11674,7 +13246,8 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
   };
   const svCardByCode = async (b: string, codeIn: any): Promise<{ cardId: string; data: Record<string, any> } | null> => {
     const code16 = normalizeCode(codeIn) || 'X'.repeat(16);          // same work for malformed input
-    const idx = await firestoreRead(svIdxPath(b), svHash(b, code16));
+    const idx = (process.env.STORED_VALUE_PEPPER ? await firestoreRead(svIdxPath(b), svHash(b, code16)) : null)
+      || await firestoreRead(svIdxPath(b), svLegacyHash(b, code16));
     if (!idx || !normalizeCode(codeIn)) return null;
     const c = await svCards(b).get(String(idx.cardId));
     return c ? { cardId: String(idx.cardId), data: c.data } : null;
@@ -11880,10 +13453,8 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     try {
       const b = String(req.body?.businessUid || '');
       if (!b) return res.status(400).json({ error: 'businessUid required.' });
-      const org = await firestoreRead('organizations', b);
-      let acct: string | undefined = org?.stripeAccountId;
-      if (!acct) { const u = await firestoreRead('users', b); acct = u?.stripeConnectAccountId; }
-      if (!acct) return res.status(400).json({ error: 'This shop has not connected Stripe payouts yet.' });
+      const acct = await shopPayoutAccount(b);
+      if (!acct) return res.status(400).json({ error: STRIPE_TEST_MODE ? 'Stripe test mode: set STRIPE_TEST_DESTINATION (run scripts/stripeTestSetup.mjs).' : 'This shop has not connected Stripe payouts yet.' });
       const parsed = svParseGiftLines(req.body?.giftCards, (await svSettings(b)).limits);
       if (parsed.ok === false) return res.status(400).json({ error: parsed.error });
       if (!parsed.gifts.length) return res.status(400).json({ error: 'Choose a gift card amount.' });
@@ -11958,9 +13529,10 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
 
       const feeCents = Math.round(feeUsd * 100);
       if (feeCents < 100) return res.status(400).json({ error: 'Sync fee must be at least $1.00.' });
-      const platformFee = Math.round(feeCents * 0.10);
+      const syncFees = saleBreakdown(feeCents, await sellerHasPlajahPlus(String(rightsOwnerUid)));
+      const platformFee = syncFees.applicationFeeCents;
       const appUrl = process.env.VITE_APP_URL ?? 'https://plajah.com';
-      const meta = { type: 'sync_license', trackId, albumId, rightsOwnerUid, buyerUid, editId, editTitle: editTitle || '', feeCents: String(feeCents), trackTitle };
+      const meta = { type: 'sync_license', trackId, albumId, rightsOwnerUid, buyerUid, editId, editTitle: editTitle || '', feeCents: String(feeCents), trackTitle, route: 'direct', platformFeePct: String(syncFees.feePct), platformFeeCents: String(syncFees.platformFeeCents), processingCents: String(syncFees.processingCents) };
       const session = await stripe.checkout.sessions.create({
         mode: 'payment',
         payment_method_types: ['card'],
@@ -11994,7 +13566,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       const ownerUid = String(course.ownerId || '');
       if (!ownerUid) return res.status(400).json({ error: 'This course has no instructor on file.' });
       if (ownerUid === req.uid) return res.status(400).json({ error: 'This is your own course.' });
-      const enrolled: string[] = Array.isArray(course.enrolledStudents) ? course.enrolledStudents : [];
+      const enrolled = await fsClassRoster(courseId, course);
       if (enrolled.includes(req.uid)) return res.status(400).json({ error: 'You are already enrolled.' });
       const capacity = Number(course.capacity || 0);
       if (capacity > 0 && enrolled.filter(u => u !== ownerUid).length >= capacity) return res.status(409).json({ error: 'This course is full.' });
@@ -12008,7 +13580,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
         if (!info.payouts_enabled) return res.status(400).json({ error: 'The instructor cannot receive payouts yet.' });
       } catch { return res.status(400).json({ error: 'Could not verify the instructor payout account.' }); }
 
-      const platformFee = Math.round(priceCents * 0.05);
+      const platformFee = saleBreakdown(priceCents, await sellerHasPlajahPlus(String(ownerUid))).applicationFeeCents;
       const origin = trustedRequestOrigin(req);
       const meta = { type: 'course_enrollment', courseId, uid: req.uid, ownerUid, platformFeeCents: String(platformFee) };
       const session = await stripe.checkout.sessions.create({
@@ -12058,6 +13630,9 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       if (creatorUid === req.uid) return res.status(400).json({ error: 'You own this club' });
       const clubName = String(club.name || 'Fan Club');
       const stripe = getStripe();
+      const clubCents = Math.round(amount * 100);
+      const sale = await prepareSale(creatorUid, 'club', clubCents);
+      if (sale.ok === false) return res.status(400).json({ error: sale.error });
       const session = await stripe.checkout.sessions.create({
         mode: 'subscription',
         payment_method_types: ['card'],
@@ -12072,7 +13647,8 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
         }],
         success_url: `${trustedRequestOrigin(req)}/?club_join=${clubId}&session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${trustedRequestOrigin(req)}/?club=${clubId}`,
-        metadata: { type: 'club_membership', clubId, uid: req.uid, creatorUid, interval },
+        metadata: { type: 'club_membership', clubId, uid: req.uid, creatorUid, interval, ...sale.meta },
+        subscription_data: { ...subscriptionRouting(sale.route, clubCents, sale.fees), metadata: { type: 'club_membership', clubId, uid: req.uid, creatorUid, interval, ...sale.meta } },
         client_reference_id: req.uid,
       });
       res.json({ url: session.url });
@@ -12100,9 +13676,12 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       const annualPrice = Number(tier.annualPrice) || 0;
       const annual = billingCycle === 'ANNUAL';
       const amount = annual ? Math.round((annualPrice || monthlyPrice * 12 * 0.9) * 100) : Math.round(monthlyPrice * 100);
+      const sale = await prepareSale(creatorId, 'sanctuary', amount);
+      if (sale.ok === false) return res.status(400).json({ error: sale.error });
       const subMeta = {
         type: 'sanctuary_membership', uid: req.uid, creatorUid: creatorId, creatorId,
         tierId, tierName, tierColor, billingCycle: annual ? 'ANNUAL' : 'MONTHLY',
+        ...sale.meta,
       };
       const stripe = getStripe();
       const origin = trustedRequestOrigin(req);
@@ -12122,7 +13701,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
         cancel_url: `${origin}/?sanctuary=${creatorId}`,
         metadata: subMeta,
         // copied onto the Subscription so cancellations / failed payments can find the membership
-        subscription_data: { metadata: subMeta },
+        subscription_data: { ...subscriptionRouting(sale.route, amount, sale.fees), metadata: subMeta },
         client_reference_id: req.uid,
       });
       res.json({ url: session.url });
@@ -12140,6 +13719,8 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       // The price is read from the item the creator published — never trusted from the client.
       const price = await sanctuaryUnlockPrice(String(creatorId), String(itemId), itemType === 'POST' ? 'POST' : 'CONTENT');
       if (!(price > 0)) return res.status(404).json({ error: 'That item is not for sale' });
+      const sale = await prepareSale(String(creatorId), 'sanctuary', Math.round(price * 100));
+      if (sale.ok === false) return res.status(400).json({ error: sale.error });
       const stripe = getStripe();
       const origin = trustedRequestOrigin(req);
       const session = await stripe.checkout.sessions.create({
@@ -12155,9 +13736,11 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
         }],
         success_url: `${origin}/?sanctuary_unlock=${itemId}&session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${origin}/?sanctuary=${creatorId}`,
+        payment_intent_data: paymentRouting(sale.route, sale.fees),
         metadata: {
           type: 'sanctuary_unlock', uid: req.uid, creatorUid: creatorId, creatorId,
           itemId, itemType: itemType || 'CONTENT', price: String(price),
+          ...sale.meta,
         },
       });
       res.json({ url: session.url });
@@ -12318,6 +13901,8 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
         return res.status(400).json({ error: 'kind (film|book|album|track), contentId, creatorUid and a positive price are required' });
       }
       const g = grant === 'RENTAL' || grant === 'PPV' ? grant : 'PURCHASE';
+      const sale = await prepareSale(String(creatorUid), 'content_purchase', Math.round(price * 100), { isBook: kind === 'book' });
+      if (sale.ok === false) return res.status(400).json({ error: sale.error });
       const stripe = getStripe();
       const origin = trustedRequestOrigin(req);
       const noun = kind === 'book' ? 'Book' : kind === 'album' ? 'Album' : kind === 'track' ? 'Track' : 'Film';
@@ -12343,9 +13928,10 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
           watermark: watermark === false ? 'false' : 'true',
           rentalWindowHrs: rentalWindowHrs ? String(rentalWindowHrs) : '',
           upgradeEdition: upgradeEdition ? String(upgradeEdition) : '',
+          ...sale.meta,
         },
         // Mirrored onto the PaymentIntent so a later charge.refunded can find and revoke the licence.
-        payment_intent_data: { metadata: { type: 'content_purchase', uid: req.uid, kind: String(kind), contentId: String(contentId), upgradeEdition: upgradeEdition ? String(upgradeEdition) : '' } },
+        payment_intent_data: { ...paymentRouting(sale.route, sale.fees), metadata: { type: 'content_purchase', uid: req.uid, kind: String(kind), contentId: String(contentId), upgradeEdition: upgradeEdition ? String(upgradeEdition) : '' } },
       });
       res.json({ url: session.url });
     } catch (err: any) {
@@ -12461,10 +14047,8 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
   });
 
   // ── Two-Gear Patronage & Sponsorship Payout Engine ───────────────────────────
-  // Gear 2: If recipient has a connected Stripe account (`stripeConnectAccountId`), transfers
-  //         funds directly to their Stripe account immediately (`stripe.transfers.create`).
-  // Gear 1: If recipient has not connected Stripe yet, credits their Zero-KYC `patronageWallets`
-  //         balance immediately so they can spend in-app or cash out to Stripe anytime.
+  // Transfers straight to the recipient's connected Stripe account. Without one nothing is paid or
+  // credited, because Plajah doesn't keep balances for people.
   // Moves platform money, so only a verified platform admin may call it. It used to be open to
   // anyone, who could send up to $500 per call to any connected account.
   app.post('/api/patronage/payout', authMiddleware, requireVerifiedAdmin, express.json(), async (req: any, res) => {
@@ -12478,6 +14062,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       const userDoc = await firestoreRead('users', recipientUid);
       const stripeConnectAccountId = userDoc?.stripeConnectAccountId as string | undefined;
       let settledDirectToStripe = false;
+      if (!stripeConnectAccountId) return res.status(400).json({ error: 'This person has not set up payouts yet.' });
 
       if (stripeConnectAccountId && process.env.STRIPE_SECRET_KEY) {
         try {
@@ -12497,7 +14082,8 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
           });
           settledDirectToStripe = true;
         } catch (transferErr: any) {
-          console.warn('[Patronage] Direct Stripe transfer deferred to Zero-KYC wallet:', transferErr.message);
+          console.error('[Patronage] transfer failed:', transferErr.message);
+          return res.status(502).json({ error: 'The transfer did not go through. Nothing was paid.' });
         }
       }
 
@@ -12731,6 +14317,9 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
       const { artistId, fulfillmentSource } = req.body as { artistId: string; fulfillmentSource: 'printful' | 'gelato' };
       const reqItems: { merchId: string; quantity: number }[] = Array.isArray(req.body?.items) ? req.body.items : [];
       if (!reqItems.length || !artistId) return res.status(400).json({ error: 'Missing items or artistId' });
+      // Paused: the server doesn't know the printer's cost at checkout, so it can't charge the artist's account
+      // directly and withhold that cost. Collecting first and paying later would mean holding their money.
+      return res.status(503).json({ error: 'Merch checkout is not available yet.', code: 'MERCH_PAUSED' });
 
       // Every line is re-read from merch/{id}: price, title, image and Printful ids come from what the
       // artist published, and every item must belong to artistId. The client only picks items + qty.
@@ -13084,6 +14673,36 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   // Access = verified owner email / admins collection / active Plajah+ subscription (all server-side).
   // Short-lived TURN credentials for WebRTC (routes/rtcIce.ts). Dark until CLOUDFLARE_TURN_* or METERED_* is set.
   app.use('/api/rtc/ice', createRtcIceRouter({ authMiddleware, limiter: apiLimiter }));
+  // Meetings on LiveKit (routes/meetingsSfu.ts, docs/MEETINGS_SFU.md): token minting with the room caps,
+  // webhook usage ledger. Dark until MEETINGS_SFU=1 + LIVEKIT_URL/API_KEY/API_SECRET; until then every
+  // call stays on the rtcCore mesh. 1:1 chat calls always stay peer-to-peer.
+  app.use('/api/meetings/sfu', createMeetingsSfuRouter({
+    authMiddleware, limiter: apiLimiter,
+    config: () => livekitConfigFromEnv(),
+    readDoc: (c, id) => firestoreGetDeep(c, id),
+    createOnce: (c, id, d) => firestoreCreateOnce(c, id, d),
+    patchDoc: (c, id, d) => firestorePatchDeep(c, id, d),
+    query: (c, f, n) => fsQueryDocs(c, f, n),
+    hasPlajahPlus: uid => hasPlajahPlusSub(uid),
+    isAdmin: isPlatformAdminReq,
+  }));
+  // Prayer Call (routes/prayerCall.ts): a church ministry's live prayer room on LiveKit, 60 minutes max,
+  // leaders start it, ministry members join. prayerCalls/* is server-only (no client rules).
+  app.use('/api/elevate/prayer-call', createPrayerCallRouter({
+    authMiddleware, limiter: apiLimiter,
+    livekit: () => livekitConfigFromEnv(),
+    getOrg: async orgId => { const o = await firestoreGetDeep('organizations', orgId); return o ? ({ ...o, id: orgId } as any) : null; },
+    getMembership: async (orgId, uid) => {
+      const rows = await fsQueryDocs('orgMemberships', [{ field: 'orgId', op: 'EQUAL', value: orgId }, { field: 'userId', op: 'EQUAL', value: uid }], 5);
+      const all = rows.map(x => x.data as any);
+      return all.find(m => m.status === 'ACTIVE') || all[0] || null;
+    },
+    displayName: async uid => { const u = await firestoreGetDeep('users', uid); return String(u?.displayName || u?.username || 'Member'); },
+    store: {
+      get: key => firestoreGetDeep('prayerCalls', key),
+      put: (key, raw) => firestorePatchDeep('prayerCalls', key, raw),
+    },
+  }));
   // Shuffle — Omegle-style random 1:1 video (18+, server-only matchmaking; services/shuffle/*).
   registerShuffleRoutes(app, { authMiddleware, limiter: apiLimiter, deps: createDefaultShuffleDeps() });
 
@@ -13683,7 +15302,13 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
     authenticate: authMiddleware,
     isAdmin: async uid => !!await fetchFirebaseDoc('admins', uid),
     evaluationPermission: id => id === 'yue2' ? process.env.YUE2_EVALUATION_PERMISSION_REF
-      : id === 'sheetsage2' ? process.env.SHEETSAGE2_EVALUATION_PERMISSION_REF : undefined,
+      : id === 'sheetsage2' ? process.env.SHEETSAGE2_EVALUATION_PERMISSION_REF
+      : id === 'soulx-singer' ? process.env.SOULX_SINGER_EVALUATION_PERMISSION_REF : undefined,
+  }));
+  app.use('/api/chora/direct', createChoraDirectRouter({
+    authenticate: authMiddleware,
+    requireRegisteredUser,
+    limiter: aiLimiter,
   }));
   app.use('/api/admin/film-ingest', createAdminFilmIngestRouter({
     authenticate: authMiddleware,
@@ -13703,22 +15328,65 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
     cronKeyOk: (req: any) => secretsEqual(req.headers['x-cron-key'], process.env.CRON_SECRET) || secretsEqual(req.headers['x-cron-key'], process.env.ADMIN_SEED_KEY),
     getStripe: () => getStripe(),
     trustedRequestOrigin: (req: any) => trustedRequestOrigin(req),
-    hasPlajahPlus: async (uid: string) => {
-      const subs = await queryFirebase('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 10);
-      return subs.some((s: any) => ['active', 'trialing', 'past_due'].includes(String(s.status)));
-    },
+    hasPlajahPlus: (uid: string) => hasPlajahPlusSub(uid),
   });
   fastVotePledgeHook = fastVote.onPledgeCheckoutCompleted;
   app.use(fastVote.router);
   app.use(createMuseumRouter({ limiter: apiLimiter }));
+  // Terra Law Library: live MCL search (1 req/s gate) + eCFR, and the ingested unofficial copy in data/terraLaw/*
+  app.use(createTerraLawRouter({ limiter: apiLimiter }));
+  // Tela Sign: the server is the only writer of envelopes and audit trails — routes/telaSign.ts
+  // Passkeys (Windows Hello, fingerprint, face): public keys only, never biometrics — routes/passkeys.ts
+  const passkeyStore = firestorePasskeyStore();
+  app.use(createPasskeyRouter({
+    authMiddleware, limiter: apiLimiter, store: passkeyStore,
+    secret: () => process.env.TELA_SIGN_SECRET || '',
+    origin: () => process.env.VITE_APP_URL || 'https://plajah.com',
+  }));
+  app.use(createTelaSignRouter({
+    authMiddleware, limiter: apiLimiter, store: firestoreSignStore(), passkeys: passkeyStore,
+    optionalUid: async (req: any) => {
+      const h = String(req.headers.authorization || '');
+      return h.startsWith('Bearer ') ? ((await verifyFirebaseToken(h.slice(7)))?.uid ?? null) : null;
+    },
+    secret: () => process.env.TELA_SIGN_SECRET || '',
+    origin: () => process.env.VITE_APP_URL || 'https://plajah.com',
+  }));
   app.use(createDataCommonsRouter({ limiter: apiLimiter }));
+  app.use(createMusicLawRouter({ limiter: apiLimiter }));
   app.use(createGrantsRouter({ limiter: apiLimiter }));
   // Admin countdown for API keys that expire on a schedule (SAM.gov: 90 days). Dates only, never the key.
   app.use('/api/admin/key-rotation', createAdminKeysRouter({ authMiddleware, requireAdmin: requireVerifiedAdmin, limiter: apiLimiter }));
+  // Real platform metrics + admin action log, and the ad platform (event recording + admin console data/actions).
+  app.use('/api/admin/platform', createAdminPlatformRouter({ authMiddleware, requireAdmin: requireVerifiedAdmin, limiter: apiLimiter }));
+  app.use(createAdPlatformRouter({
+    authMiddleware, requireAdmin: requireVerifiedAdmin, limiter: apiLimiter,
+    eventLimiter: rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many requests' } }),
+  }));
+  // Aria Crew: org crew (Front Desk, Grants Scout…) + the HQ crew's daily briefing. HQ routes need the
+  // verified token facts authMiddleware sets, so it runs in front of /hq only; the router re-checks admin.
+  app.use('/api/crew/hq', authMiddleware);
+  app.use('/api/crew', apiLimiter, express.json({ limit: '64kb' }), createCrewRouter({ isAdmin: isPlatformAdminReq }));
+  // Plajah FM virtual hosts: who is on air, the roster cards, and each host line written once for every listener.
+  // ONAIR_VOICE=1 voices each line once in the host's picked ElevenLabs voice (services/onair/elevenVoices.json).
+  const onAirVoicer = process.env.ONAIR_VOICE === '1' && process.env.ELEVENLABS_API_KEY
+    ? createOnAirVoicer({
+      apiKey: process.env.ELEVENLABS_API_KEY,
+      bucket: STORAGE_BUCKET,
+      voices: () => { try { return JSON.parse(readFileSync(path.join(process.cwd(), 'services/onair/elevenVoices.json'), 'utf8')); } catch { return {}; } },
+      upload: (p, bytes, contentType, token) => gcsUploadWithDownloadToken(p, Buffer.from(bytes), contentType, token),
+    })
+    : null;
+  app.use('/api/onair', apiLimiter, express.json({ limit: '128kb' }), createOnAirRouter({ voicer: onAirVoicer }));
+  // Lorea Lexicon — dictionary, thesaurus, etymology, slang, multilingual (services/lexicon, docs/LOREA_LEXICON.md).
+  app.use('/api/lexicon', apiLimiter, express.json({ limit: '16kb' }), createLexiconRouter());
   app.use('/api/cora', express.json({ limit: '1mb' }), coraRouter);
 
   // ── Learner identity (child username/password → custom token; provision; claim) ──
   app.use('/api/learner-auth/login', authLimiter);
+  // Claim codes are short: its own per-IP budget, so guesses cannot share in (or eat) the login allowance.
+  app.use('/api/learner-auth/claim', rateLimit({ windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many claim attempts. Try again later.' } }));
+  app.use('/api/learner-auth/join-class', authLimiter);
   app.use('/api/learner-auth', express.json({ limit: '10kb' }), learnerAuthRouter);
 
   // Emergent-school backend — resolve/create schools, confirm colleagues, claim, provision.
@@ -13727,10 +15395,42 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   // Elevate: claim a pre-provisioned member / staff account (member ID + last name, or own email). Rate-limited.
   app.use('/api/elevate/claim', authLimiter);
   app.use('/api/elevate/claim', express.json({ limit: '8kb' }), elevateAccountsRouter);
+  app.use('/api/elevate/access', apiLimiter);
+  app.use('/api/elevate/access', express.json({ limit: '8kb' }), elevateAccessRouter);
+  app.use('/api/enrollments', express.json({ limit: '4kb' }), enrollmentsRouter);
+  // Shared documents: membership, paper trail, delete, and media behind a member check.
+  app.use('/api/coedit', apiLimiter, express.json({ limit: '64kb' }), coeditRouter);
+  app.use('/api/tela-media', apiLimiter, express.json({ limit: '8kb' }), telaMediaRouter);
+  // Content HQ's security view: the only way to the audit log. Owner and IT Admin only. routes/hqSecurity.ts
+  app.use('/api/hq/security', apiLimiter, express.json({ limit: '8kb' }), hqSecurityRouter);
+  // One file's record, text and thread, checked against its department on every read. routes/hqFile.ts
+  app.use('/api/hq/file', apiLimiter, express.json({ limit: '1mb' }), hqFileRouter);
+  // Media Library trash: 30 days, then gone with its Storage files. routes/mediaTrash.ts
+  app.use('/api/media/trash', apiLimiter, express.json({ limit: '8kb' }), mediaTrashRouter);
+  // Elevate: staff email "claim your account" invitations (address always from the org's records). routes/elevateInvites.ts
+  app.use('/api/elevate/invites', rateLimit({ windowMs: 15 * 60 * 1000, max: 40, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many invitation requests — try again in a few minutes.' } }));
+  app.use('/api/elevate/invites', express.json({ limit: '32kb' }), elevateInvitesRouter);
+  // Academia worksheets: Check my work + turn-in grading run here, where the answer key lives (routes/worksheetGrading.ts).
+  // Checks are capped so a student can't brute-force a key by guessing every choice.
+  app.use('/api/worksheets', rateLimit({ windowMs: 15 * 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many checks — take a breath and try again in a few minutes.' } }));
+  app.use('/api/worksheets', express.json({ limit: '256kb' }), worksheetGradingRouter);
+  // Once per database: strip answer keys from worksheets published before keys were withheld (marker-guarded).
+  void splitLegacyWorksheetKeys().then(r => { if (!r.skipped) console.log(`[worksheets] legacy key split: ${r.split} of ${r.scanned} worksheets`); }).catch(e => console.warn('[worksheets] legacy key split failed', e));
+  // Teacher Tools: a teacher's own class mastery + recorded assessments (ledger docs are student/guardian-only in rules).
+  app.use('/api/academia/class', express.json({ limit: '32kb' }), academiaClassRouter);
+  // Private bucket (Backblaze B2): short-lived signed links after a membership check (routes/objectStore.ts).
+  app.use('/api/object-store', rateLimit({ windowMs: 60 * 1000, max: 600, standardHeaders: true, legacyHeaders: false }));
+  app.use('/api/object-store', express.json({ limit: '8kb' }), objectStoreRouter);
+  // Template library: sharing to the platform shelf is server-decided (org policy + real roles, stripping). Rate-limited.
+  app.use('/api/templates/share', authLimiter);
+  app.use('/api/templates/share', express.json({ limit: '1mb' }), templateShareRouter);
+  // Lesson Library importer: read Google Drive/Docs/Forms links server-side instead of via public CORS proxies.
+  app.use('/api/curriculum/fetch', rateLimit({ windowMs: 15 * 60 * 1000, max: 200, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many imports at once — try again in a few minutes.' } }));
+  app.use('/api/curriculum/fetch', express.json({ limit: '8kb' }), curriculumFetchRouter);
   // Business staff seats: invite → lookup → redeem on the member's own account (routes/businessStaff.ts).
   app.use('/api/business/staff/lookup', authLimiter);
   app.use('/api/business/staff/redeem', authLimiter);
-  app.use('/api/business/staff', express.json({ limit: '8kb' }), createBusinessStaffRouter({ cas: restCas, onStaffChanged: bizStaffForget }));
+  app.use('/api/business/staff', express.json({ limit: '8kb' }), createBusinessStaffRouter({ cas: restCas, onStaffChanged: bizStaffForget, onSeatsChanged: pageId => { void mirrorDoc(firestoreAuthHeaders, 'businessPages', pageId); } }));
   // Elevate: read-only staff directory from payroll (Paychex Flex API; file exports are handled client-side).
   app.use('/api/payroll', express.json({ limit: '8kb' }), payrollConnectRouter);
 
@@ -13743,6 +15443,40 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   app.use('/api/fediverse/crosspost-native', express.json({ limit: '64kb' }), fediverseNativeRouter);
   // In-app Bluesky client screens: profiles, threads, search, follow graph, custom feeds, mute/block, quote.
   app.use('/api/fediverse/bluesky/c', express.json({ limit: '32kb' }), blueskyClientRouter);
+  // The Audius connection follows the account to every device (web, Windows app, Android app).
+  app.use('/api/audius/session', express.json({ limit: '16kb' }), audiusSessionRouter);
+  app.use('/api/fediverse/threads/oauth', threadsOAuthRouter);
+  app.use('/api/fediverse/threads/c', express.json({ limit: '16kb' }), threadsClientRouter);
+  // Open networks: Nostr (opt-in, zaps paid creator-direct), PeerTube/Funkwhale publish, Mobilizon/Lemmy/BookWyrm/Owncast/Matrix.
+  app.use('/api/nostr', apiLimiter, nostrNet.router);
+  app.use('/api/activitypub', apiLimiter, express.json({ limit: '16kb' }), createActivityPubOwnerRouter());
+  // After the browser writes/deletes a post: deliver to fediverse followers + Nostr auto-publish. The server decides
+  // everything from the stored post; the caller only says which post. Delete only fires once the post is truly gone.
+  app.post('/api/federate/post/:postId', apiLimiter, express.json({ limit: '1kb' }), async (req: any, res: any) => {
+    const postId = String(req.params.postId || '');
+    if (!/^[A-Za-z0-9_-]{4,128}$/.test(postId)) return res.status(400).json({ error: 'bad postId' });
+    const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const uid = token ? await verifyGamerToken(token).catch(() => null) : null;
+    if (!uid) return res.status(401).json({ error: 'Sign in first' });
+    try {
+      if (req.body?.event === 'delete') {
+        if (await fsGet(`posts/${postId}`)) return res.status(409).json({ error: 'Post still exists' });
+        void deliverDelete(postId).catch(e => console.warn('[ap] delete fan-out failed:', e?.message || e));
+        return res.status(202).json({ ok: true });
+      }
+      const post = await fsGet(`posts/${postId}`);
+      if (!post) return res.status(404).json({ error: 'Post not found' });
+      if (post.authorId !== uid) return res.status(403).json({ error: 'Not your post' });
+      void deliverPostToFollowers(postId).catch(e => console.warn('[ap] fan-out failed:', e?.message || e));
+      void nostrNet.service.autoPublishPost(uid, postId).catch(() => {});
+      res.status(202).json({ ok: true });
+    } catch (e: any) { res.status(500).json({ error: e?.message || 'failed' }); }
+  });
+  // Retry ActivityPub deliveries that failed (backoff 1m → 24h), every 2 minutes on this instance.
+  setInterval(() => { void retryDueDeliveries().catch(() => {}); }, 2 * 60_000).unref?.();
+  app.use('/api/open-publish', apiLimiter, express.json({ limit: '64kb' }), createOpenPublishRouter());
+  { const onRouter = defaultOpenNetworksDeps().then(d => createOpenNetworksRouter(d));
+    app.use('/api/open-networks', apiLimiter, (req: any, res: any, next: any) => { onRouter.then(r => r(req, res, next), next); }); }
   // Independent-author ebook submissions (status transitions are server-only; see firestore.rules bookSubmissions).
   // Paid-book vault: seal content off the public album, serve it back to the author and buyers only.
   // No body parser at the mount: /api/books/submit below needs its own 14mb limit.
@@ -13751,8 +15485,19 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   app.use('/api/music', express.json({ limit: '4kb' }), createMusicDownloadRouter({ authMiddleware }));
   // Licence + rights ledger (hash-chained, server-written): my licence history, and an author's audit view.
   app.use('/api/ledger', createLedgerRouter({ authMiddleware, isAdmin: isPlatformAdminReq }));
+  app.use('/api/chora/contrib', createChoraContribRouter({ authMiddleware }));
+  app.use('/api/labels', express.json({ limit: '10mb' }), createLabelRouter({ cas: restCas }));
+  app.use('/api/back-show', express.json({ limit: '64kb' }), createBackShowRouter({
+    cas: restCas, getStripe: () => getStripe(), trustedRequestOrigin: (req: any) => trustedRequestOrigin(req),
+    cronKeyOk: (req: any) => secretsEqual(req.headers['x-cron-key'], process.env.CRON_SECRET) || secretsEqual(req.headers['x-cron-key'], process.env.ADMIN_SEED_KEY),
+    isAdmin: async (uid: string) => !!(await fetchFirebaseDoc('admins', uid)),
+    files: { put: gcsUpload, get: gcsDownload },
+  }));
+  app.use('/api/legal', createLegalAcceptanceRouter({ authMiddleware }));
+  app.use('/api/copyright', createCopyrightRouter({ authMiddleware, requireVerifiedAdmin }));
   // Sponsored + gift copies of books: fans/named people/org bulk codes; each claim mints a licence + ledger entry.
   app.use('/api/copies', createSponsorCopiesRouter({
+    prepareSale: (seller, category, gross, opts) => prepareSale(seller, category, gross, opts),
     authMiddleware, requireRegisteredUser, getStripe: () => getStripe(), trustedRequestOrigin: (req: any) => trustedRequestOrigin(req),
     canManageHost: (uid, kind, id) => eventHostAccess(uid, kind, id),
     firestoreIncrement: (path, inc) => firestoreIncrement(path, inc), sendEmail: resendEmail,
@@ -13765,6 +15510,8 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
 
   // Campaigns — built-in email marketing. Compliance (postal address, one-click
   // unsubscribe, suppression) is enforced inside the router, not by its callers.
+  // Resend signs the exact bytes; express.raw marks the body parsed, so the JSON parser below leaves it alone.
+  app.post('/api/campaigns/webhook/resend', express.raw({ type: () => true, limit: '256kb' }));
   app.use('/api/campaigns', express.json({ limit: '2mb' }), campaignsRouter);
 
   // Print-on-demand for authors (Lulu direct connect + export packs). Router owns its body parsers
@@ -13778,6 +15525,203 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   app.use('/api/academia/conflict-check', authLimiter);
   app.use('/api/academia/district-salt', authLimiter);
   app.use('/api/academia', express.json({ limit: '64kb' }), academiaIntegrityRouter);
+
+  // Plajah Build: recalls, maker terms, part prices, maker exchange (routes/makerBuild.ts).
+  app.use('/api/build', express.json({ limit: '64kb' }), makerBuildRouter);
+  // Terra data notice (not a survey / not for digging), accepted per account (routes/terraNotice.ts).
+  app.use('/api/terra/notice', express.json({ limit: '8kb' }), terraNoticeRouter);
+  // Tela PDF reader: Smart Fill profile sync, Aria field mapping, Ask this PDF (routes/telaPdf.ts).
+  app.use('/api/tela/pdf', express.json({ limit: '3mb' }), telaPdfRouter);
+  // Games in the Social timeline: who's on the timeline now, feed matchmaking, challenges, live links (routes/gamerSocial.ts).
+  app.use('/api/gamer/social', rateLimit({ windowMs: 60 * 1000, max: 180, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '8kb' }), createGamerSocialRouter({
+    store: liveGamerStore(restCas),
+    verify: verifyGamerToken,
+    userCard: async uid => { const u = await gamerUserDoc(uid); return u ? { name: String(u.displayName || u.username || 'Player'), photo: String(u.photoURL || u.avatarUrl || ''), isChild: u.isChild === true || u.accountType === 'CHILD' } : null; },
+    notify: async n => { await firestoreCreate('notifications', { ...n, type: 'SYSTEM', isRead: false, timestamp: Date.now() }); },
+    blockedFor: async uid => {
+      const [mine, theirs] = await Promise.all([gamerFsQuery('blocks', [{ field: 'blockerId', value: uid }], 200), gamerFsQuery('blocks', [{ field: 'blockedId', value: uid }], 200)]);
+      return new Set([...mine.map((x: any) => String(x.data?.blockedId)), ...theirs.map((x: any) => String(x.data?.blockerId))]);
+    },
+  }));
+  // Playing together: parties, match/party/spectator chat, game voice on LiveKit (routes/gamerTogether.ts, docs/GAMER_TOGETHER.md).
+  {
+    const together = createGamerTogether({
+      store: liveGamerStore(restCas),
+      verify: verifyGamerToken,
+      userCard: async uid => { const u = await gamerUserDoc(uid); return u ? { name: String(u.displayName || u.username || 'Player'), photo: String(u.photoURL || u.avatarUrl || ''), isChild: u.isChild === true || u.accountType === 'CHILD' } : null; },
+      notify: async n => { await firestoreCreate('notifications', { ...n, type: 'SYSTEM', isRead: false, timestamp: Date.now() }); },
+      blockedFor: async uid => {
+        const [mine, theirs] = await Promise.all([gamerFsQuery('blocks', [{ field: 'blockerId', value: uid }], 200), gamerFsQuery('blocks', [{ field: 'blockedId', value: uid }], 200)]);
+        return new Set([...mine.map((x: any) => String(x.data?.blockedId)), ...theirs.map((x: any) => String(x.data?.blockerId))]);
+      },
+      livekit: () => livekitConfigFromEnv(),
+      rtUrls: () => (process.env.GAMER_RT_URLS || '').split(',').map(u => u.trim()).filter(Boolean),
+    });
+    // Chat polls every ~2 s per open panel, so its limit is higher than the party API's.
+    app.use('/api/gamer/party', rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '8kb' }), together.party);
+    app.use('/api/gamer/chat', rateLimit({ windowMs: 60 * 1000, max: 300, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '8kb' }), together.chat);
+  }
+  // First-party game telemetry: anonymous batches from our games (no account, no IP stored) -> raw 30-day batches + sharded
+  // daily rollups; admin dashboard summary (routes/gameTelemetry.ts, docs/GAME_TELEMETRY.md). GAME_TELEMETRY=off stops storing.
+  // text/plain is what navigator.sendBeacon sends from a closing tab, so both parsers are mounted.
+  app.use('/api/games/telemetry', rateLimit({ windowMs: 60 * 1000, max: 90, standardHeaders: true, legacyHeaders: false }),
+    express.json({ limit: '48kb' }), express.text({ type: 'text/plain', limit: '48kb' }), createGameTelemetryRouter({
+      enabled: () => process.env.GAME_TELEMETRY !== 'off',
+      adminGate: [authMiddleware, requireVerifiedAdmin],
+      store: {
+        async putRaw(doc, expireAt) {
+          const fields: Record<string, any> = {};
+          for (const [k, v] of Object.entries(doc)) fields[k] = jsToFsValue(v);
+          fields.expireAt = { timestampValue: expireAt.toISOString() };    // Firestore TTL policy field
+          try {
+            const r = await fetch(`https://firestore.googleapis.com/v1/projects/gen-lang-client-0665118474/databases/${dbIdFor('gameTelemetryBatches')}/documents/gameTelemetryBatches`, { method: 'POST', headers: await firestoreAuthHeaders(), body: JSON.stringify({ fields }) });
+            return r.ok;
+          } catch { return false; }
+        },
+        increment: (collection, id, by, set) => firestoreIncrement(`${collection}/${id}`, by, set),
+        createOnce: (collection, id, data) => firestoreCreateOnce(collection, id, data),
+        get: (collection, id) => firestoreGetDeep(collection, id),
+      },
+    }));
+  // Plajah Gamer Network: profiles, gamer ledger, matchmaking, refereed matches, leaderboards (routes/gamerNet.ts, docs/GAMER_NETWORK.md).
+  const gamerRouter = createGamerRouter({
+    store: liveGamerStore(restCas),
+    verify: verifyGamerToken,
+    // Platform linking (Steam OpenID + Web API). Unset key = the Link button stays off; nothing is mocked.
+    steam: { apiKey: process.env.STEAM_WEB_API_KEY || '' },
+    publicOrigin: (process.env.VITE_APP_URL || 'https://plajah.com').replace(/\/+$/, ''),
+    userCard: async uid => { const u = await gamerUserDoc(uid); return u ? { name: String(u.displayName || u.username || 'Player'), photo: String(u.photoURL || u.avatarUrl || ''), isChild: u.isChild === true || u.accountType === 'CHILD' } : null; },
+    // Realtime games (WebSocket rooms on the plajah-realtime service, services/realtime/). Server-only secrets; off until all three are set.
+    realtime: process.env.GAMER_RT_TICKET_SECRET && process.env.GAMER_RT_RESULT_SECRET && process.env.GAMER_RT_URLS
+      ? { ticketSecret: process.env.GAMER_RT_TICKET_SECRET, resultSecret: process.env.GAMER_RT_RESULT_SECRET, urls: process.env.GAMER_RT_URLS.split(',').map(u => u.trim()).filter(Boolean) }
+      : undefined,
+  });
+  app.use('/api/gamer', rateLimit({ windowMs: 60 * 1000, max: 240, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '8kb' }), gamerRouter);
+  // Live party games on streams + feed (Sketch Rush): server-refereed rounds, judged guesses, gamer ledger awards
+  // (routes/liveGames.ts, docs/LIVE_PARTY_GAMES.md). Strokes arrive in small batches, so the limit is generous.
+  app.use('/api/live-game', rateLimit({ windowMs: 60 * 1000, max: 600, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '32kb' }), createLiveGameRouter({
+    store: liveGamerStore(restCas),
+    verify: async token => { const d = await verifyIdTokenDetailed(token).catch(() => null); return d ? { uid: d.uid, guest: d.isAnonymous } : null; },
+    userCard: async uid => { const u = await gamerUserDoc(uid); return u ? { name: String(u.displayName || u.username || 'Player'), photo: String(u.photoURL || u.avatarUrl || ''), isChild: u.isChild === true || u.accountType === 'CHILD' } : null; },
+    appendEvent: gamerRouter.appendEvent,
+  }));
+  // Brain Rush / Crowd Says / Impostor Night — same room, deps and ledger as Sketch Rush (routes/liveParty.ts).
+  app.use('/api/live-party', rateLimit({ windowMs: 60 * 1000, max: 600, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '8kb' }), createLivePartyRouter({
+    store: liveGamerStore(restCas),
+    verify: async token => { const d = await verifyIdTokenDetailed(token).catch(() => null); return d ? { uid: d.uid, guest: d.isAnonymous } : null; },
+    userCard: async uid => { const u = await gamerUserDoc(uid); return u ? { name: String(u.displayName || u.username || 'Player'), photo: String(u.photoURL || u.avatarUrl || ''), isChild: u.isChild === true || u.accountType === 'CHILD' } : null; },
+    appendEvent: gamerRouter.appendEvent,
+  }));
+  // On-demand video on Bunny Stream (routes/bunnyStream.ts) — Mux replacement for VOD. OFF until
+  // BUNNY_STREAM_ENABLED=1 + BUNNY_STREAM_* are set: /provider answers 'mux', the rest 503 bunny_off.
+  {
+    const cfg = () => bunnyStreamConfig(process.env);
+    const store = {
+      get: async (guid: string) => (await fsGet(`hostedVideos/${guid}`)) as HostedVideoRecord | null,
+      set: (guid: string, rec: HostedVideoRecord) => fsSet(`hostedVideos/${guid}`, rec as any),
+      patch: (guid: string, fields: Partial<HostedVideoRecord>) => fsPatch(`hostedVideos/${guid}`, fields as any),
+    };
+    const api = { createVideo: bunnyCreateVideo, getVideo: bunnyGetVideo, tusUploadAuth: bunnyTusUploadAuth };
+    // Finish `videos` docs still waiting on this upload (muxUploadId = "bunny:<guid>"), so a closed tab
+    // can't leave a video stuck in "processing". Album tracks/episodes are nested and finish client-side.
+    const onReady = async (c: BunnyStreamConfig, guid: string, v: BunnyVideo) => {
+      for (const row of await gamerFsQuery('videos', [{ field: 'muxUploadId', value: `bunny:${guid}` }], 10)) {
+        await fsPatch(`videos/${row.id}`, finishedDocPatch(c.cdnHost, guid, row.data, v));
+      }
+    };
+    app.post('/api/bunny/webhook', express.raw({ type: '*/*', limit: '64kb' }), bunnyWebhookHandler({ config: cfg, store, api, verify: verifyBunnyWebhook, onReady }));
+    app.use('/api/video-host', rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false }), createBunnyStreamRouter({
+      config: cfg, store, api, isAdmin: isPlatformAdminReq,
+      uploadGuards: [authMiddleware, requireCapability('canUpload')],
+      readGuards: [authMiddleware],
+    }));
+  }
+  // Plajah Drive (B2 + Bunny). Answers 503 drive_off until DRIVE_ENABLED=1.
+  app.use('/api/drive/transfers', rateLimit({ windowMs: 60 * 1000, max: 180, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '64kb' }), driveTransfersRouter);
+  app.use('/api/drive', rateLimit({ windowMs: 60 * 1000, max: 300, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '64kb' }), driveRouter);
+  // Plajah Plan (routes/plan.ts): personal tasks + projects, last-writer-wins sync. Server-only planTasks/planProjects.
+  app.use('/api/plan', rateLimit({ windowMs: 60 * 1000, max: 240, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '1mb' }), planRouter);
+  // Plajah cloud generation (routes/genCloud.ts): white-label image/video/voice on Plajah's provider accounts,
+  // paid in credits (monthly Plajah+ allowance granted lazily + bonus grants). 503 gencloud_off until GENCLOUD_ENABLED=1.
+  {
+    const GENCLOUD_TIER: Record<number, GenCloudPlanId> = { 1: 'spark', 2: 'glow', 3: 'nova' };
+    const GENCLOUD_PLANS = new Set<GenCloudPlanId>(['free', 'spark', 'glow', 'nova', 'all_access', 'studio_max', 'studio_team', 'production_house']);
+    const genCloudToken = async (req: any) => {
+      const h = String(req.headers.authorization || '');
+      return h.startsWith('Bearer ') ? verifyIdTokenDetailed(h.slice(7)).catch(() => null) : null;
+    };
+    const genCloudLedger = genCloudLedgerStore(restCas(GENCLOUD_LEDGERS));
+    genCloudPackDeps = {
+      ledger: genCloudLedger,
+      purchases: { get: pi => fsGet(`genCloudPackPurchases/${pi}`), set: (pi, d) => fsSet(`genCloudPackPurchases/${pi}`, d) },
+      now: () => Date.now(),
+    };
+    app.use('/api/gen-cloud', rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '64kb' }), createGenCloudRouter({
+      enabled: () => process.env.GENCLOUD_ENABLED === '1',
+      callerUid: async req => { const t = await genCloudToken(req); return t && !t.isAnonymous ? t.uid : null; },
+      isAdmin: async (req, uid) => {
+        const t = await genCloudToken(req);
+        return !!t && t.uid === uid && isPlatformAdminReq({ uid, email: t.email, emailVerified: t.emailVerified === true });
+      },
+      account: async (uid, orgId) => {
+        if (orgId) {
+          // Org & business plan: one shared ledger per org. The plan lives in server-only orgDrive/{orgId}
+          // ({ plan: 'org', extraLocations }), the same record that sizes the org's storage pool.
+          const [org, billing] = await Promise.all([
+            fsGet(`organizations/${orgId}`).catch(() => null),
+            fsGet(`orgDrive/${orgId}`).catch(() => null),
+          ]);
+          const member = !!org && (org.creatorId === uid || (org.admins || []).includes(uid)
+            || (org.itAdminUids || []).includes(uid) || (org.staffUids || []).includes(uid));
+          if (!member || billing?.plan !== 'org') return null;
+          return { plan: 'org' as GenCloudPlanId, restricted: false, verifiedAdult: false, owner: `org_${orgId}`,
+            extraLocations: Math.max(0, Math.floor(Number(billing.extraLocations) || 0)) };
+        }
+        const [user, over, subs] = await Promise.all([
+          fsGet(`users/${uid}`).catch(() => null),
+          fsGet(`genCloudAccounts/${uid}`).catch(() => null),
+          gamerFsQuery('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 20).catch(() => []),
+        ]);
+        const active = subs.find(r => ['active', 'trialing', 'past_due'].includes(String(r.data.status)));
+        const subPlan = active ? (GENCLOUD_PLANS.has(active.data.planId) ? active.data.planId : GENCLOUD_TIER[Number(active.data.tier)] ?? 'spark') : 'free';
+        const plan: GenCloudPlanId = GENCLOUD_PLANS.has(over?.plan) ? over!.plan : subPlan;
+        const restricted = user?.isChild === true || user?.accountType === 'CHILD' || user?.accountType === 'STUDENT';
+        return { plan, restricted, verifiedAdult: !restricted && over?.verifiedAdult === true, owner: uid };
+      },
+      ledger: genCloudLedger,
+      origin: req => trustedRequestOrigin(req),
+      createCheckout: async ({ pack, metadata, origin }) => {
+        const session = await getStripe().checkout.sessions.create({
+          mode: 'payment',
+          payment_method_types: ['card'],
+          line_items: [{ price_data: { currency: 'usd', product_data: { name: `Plajah credits — ${pack.name}`, description: 'Credits for Plajah cloud generation. Non-refundable once used, not cashable, valid 12 months.' }, unit_amount: pack.priceCents }, quantity: 1 }],
+          success_url: `${origin}/?credits=success`,
+          cancel_url: `${origin}/?credits=cancelled`,
+          metadata,
+          payment_intent_data: { metadata },
+        });
+        if (!session.url) throw new Error('checkout: no url');
+        return session.url;
+      },
+      jobs: genCloudJobStore({ get: fsGet, set: fsSet }),
+      adapters: genCloudAdapters(process.env),
+      routeOverrides: () => process.env.GENCLOUD_ROUTES,
+      // OpenAI omni-moderation first (free); then Pokee (default text lane), then Gemini. Claude is left
+      // out: too expensive site-wide (owner, 2026-11-26).
+      moderate: genCloudModerator(genCloudFirstModerator(genCloudOpenAiModerate,
+        genCloudPokeeModerator(genCloudPokeeChat, genCloudPokeeAvailable, process.env.GENCLOUD_MODERATION_MODEL || undefined),
+        genCloudGeminiModerator(process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY, fetch, process.env.GENCLOUD_GEMINI_MODEL || undefined))),
+      persist: async (bytes, out, { job, index }) => {
+        const ext = out.mime.includes('mp4') ? 'mp4' : out.mime.includes('mpeg') ? 'mp3' : out.mime.includes('jpeg') ? 'jpg' : out.mime.includes('webp') ? 'webp' : 'png';
+        const path = `genCloud/${job.uid}/${job.id}-${index}.${ext}`;
+        const token = nodeCrypto.randomUUID();
+        if (!(await gcsUploadWithDownloadToken(path, Buffer.from(bytes), out.mime, token))) throw new Error('storage upload failed');
+        return `https://firebasestorage.googleapis.com/v0/b/${STORAGE_BUCKET}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
+      },
+      now: () => Date.now(),
+      newId: () => nodeCrypto.randomBytes(12).toString('base64url'),
+    }));
+  }
 
   // Kith Sightings — the mascots turn up rarely; the user logs it for points.
   // Rate-limited because spawn-check is the farm surface: the deterministic
@@ -13800,6 +15744,8 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   app.use('/api', notifyEmailRouter);
 
   // Pixels Veo/Gemini proxy (browser code must never hold the key — see routes/veo.ts).
+  // Paid calls: identity and the per-uid budget come BEFORE the 48mb parse. /operation and /video gate inside the router.
+  app.use(['/api/ai/veo/generate', '/api/ai/veo/content', '/api/ai/veo/live-token'], authMiddleware, requireRegisteredUser, aiLimiter);
   app.use('/api/ai/veo', express.json({ limit: '48mb' }), veoRouter);
   // Floor Plan Builder cloud lane: venue vision, planning agent, decor renders (routes/floorPlan.ts).
   app.use('/api/floor-plan', apiLimiter, express.json({ limit: '24mb' }), floorPlanRouter);
@@ -13812,6 +15758,10 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   // "Invalid email or password." authLimiter because it takes an unauthenticated email.
   app.use('/api/auth-methods', authLimiter);
   app.use('/api/auth-methods', express.json({ limit: '2kb' }), authMethodsRouter);
+  // Plajah ID (docs/plajah-id.md): permanent person / org identities with hash-chained history. Server-only data.
+  app.use('/api/plajah-id', apiLimiter, express.json({ limit: '4kb' }), plajahIdRouter);
+  // Ask to join a ministry / department / sub-group; its leaders approve (routes/elevateGroups.ts).
+  app.use('/api/elevate/groups', apiLimiter, express.json({ limit: '4kb' }), elevateGroupsRouter);
   // POST /api/auth/signup-check (disposable-domain gate, strict per-IP) + POST /api/security/csp-report.
   app.use('/api', antiAbuseRouter);
 
@@ -13832,7 +15782,7 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   app.use(homeDiscoveryRouter);
   app.use(homeHubRouter);
   app.use(matterRouter);
-  app.use('/api/local-ai', express.json({ limit: '10mb' }), localAiRouter);
+  app.use('/api/local-ai', requireHubLocal, express.json({ limit: '10mb' }), localAiRouter);
 
   if (process.env.SPORTS_INGESTION_WORKER === 'true' || (process.env.NODE_ENV === 'production' && process.env.SPORTS_INGESTION_WORKER !== 'false')) {
     const intervalMs = Number(process.env.SPORTS_INGESTION_INTERVAL_MS) || undefined;
@@ -13858,7 +15808,9 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
     startTerraIngestionScheduler({ intervalMs });
   }
 
-  if (process.env.PUBLIC_DOMAIN_AUTO_INGEST !== 'false') {
+  // Opt-in: this walks the whole public-domain catalog on EVERY server start (each Cloud Run
+  // cold start / new instance), syncing Firestore and sending films to Mux + the vault.
+  if (process.env.PUBLIC_DOMAIN_AUTO_INGEST === 'true') {
     startPublicDomainAutoIngestScheduler();
   }
 

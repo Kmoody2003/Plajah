@@ -118,6 +118,8 @@ export const APPCHECK_STRICT_PREFIXES = [
   '/api/auth-methods',
   '/api/ai/',
   '/api/character/chat',
+  '/api/band/teach',
+  '/api/band/research',
   '/api/push',
   '/api/email/',
   '/api/social-import/',

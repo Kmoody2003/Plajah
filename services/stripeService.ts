@@ -36,7 +36,10 @@ export const getStripe = () => {
 // ── Subscription Checkout ─────────────────────────────────────────────────────
 
 export interface CheckoutOptions {
-  tier: 1 | 2 | 3;
+  /** Legacy: Plajah+ tier 1/2/3. New callers send `sku` (services/payments/planCatalog.ts). */
+  tier?: 1 | 2 | 3;
+  sku?: 'spark' | 'glow' | 'nova' | 'all_access' | 'studio_max';
+  interval?: 'month' | 'year';
   isMorph: boolean;
   boundCreatorId?: string;
   morphCreatorIds?: string[];
@@ -303,9 +306,9 @@ export async function purchaseMusic(opts: { kind: 'album' | 'track'; albumId: st
 
 export const TIER_META = {
   1: {
-    price: 4.99,
-    platformTake: 1.99,
-    creatorShare: 3.00,
+    price: 5.99,
+    platformTake: 3.00,
+    creatorShare: 2.99,
     storageGb: 50,
     monthlyPoints: 100,
     transactionDiscount: 10,
@@ -328,8 +331,8 @@ export const TIER_META = {
   },
   2: {
     price: 9.99,
-    platformTake: 2.99,
-    creatorShare: 7.00,
+    platformTake: 4.00,
+    creatorShare: 5.99,
     storageGb: 75,
     monthlyPoints: 300,
     transactionDiscount: 15,
@@ -351,9 +354,9 @@ export const TIER_META = {
     ],
   },
   3: {
-    price: 14.99,
-    platformTake: 3.99,
-    creatorShare: 11.00,
+    price: 15.99,
+    platformTake: 6.00,
+    creatorShare: 9.99,
     storageGb: 100,
     monthlyPoints: 1000,
     transactionDiscount: 20,

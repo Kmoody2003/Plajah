@@ -2,11 +2,13 @@
 // check capture, giver self-service). MANAGE_GIVING writes; VIEW_GIVING (trustees) is read-only and sees
 // giver-level data only in aggregate. Everything is audited (services/chmsFinance.ts).
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, ArrowLeft, BarChart3, Calculator, BookOpen, FileText, Gift, Handshake, Home as HomeIcon, Inbox as InboxIcon, Landmark, Layers, Loader2, PenLine, Receipt, RefreshCw, Rocket, Scale, Settings as Cog, ShieldCheck, Store } from 'lucide-react';
+import { loadOrgFinance, mergeOrgFinance } from '../../../../services/orgFinance';
+import { Activity, ArrowLeft, BarChart3, Calculator, BookOpen, FileText, Gift, Handshake, HeartHandshake, Home as HomeIcon, IdCard, Inbox as InboxIcon, Landmark, Layers, Loader2, PenLine, Receipt, RefreshCw, Rocket, Scale, Settings as Cog, ShieldCheck, Store } from 'lucide-react';
 import type { HubTab, SpendSub } from '../../../../services/acctSpending';
 import { CountBadge, ShortcutSheet, ToastProvider, useHotkeys, useMoneyInbox } from './SpendingUi';
 import type { Organization, OrgMembership } from '../../../../types';
 import { elevateCan } from '../../../../services/elevateRoles';
+import { isFaithOrg } from '../../../../services/elevateTemplates';
 import { auth } from '../../../../services/firebase';
 import { fetchFinanceSnapshot, type FinanceSnapshot } from '../../../../services/chmsFinance';
 import { pendingApprovalCount } from './OverviewTab';
@@ -31,11 +33,13 @@ const SpendingVendors = lazy(() => import('./SpendingVendors'));
 const SetupGuide = lazy(() => import('./SetupGuide'));
 const AccountingHub = lazy(() => import('../accounting/AccountingHub'));
 const BudgetPulse = lazy(() => import('./BudgetPulse'));
+const RetentionTab = lazy(() => import('./RetentionTab'));
+const DuesTab = lazy(() => import('./DuesTab'));
 
 const BillingHubMount = lazy(() => import('../../../BillingMounts').then(m => ({ default: m.BillingHubMount })));
 const BillingSummaryMount = lazy(() => import('../../../BillingMounts').then(m => ({ default: m.BillingSummaryMount })));
 
-type TabKey = 'invoices' | 'pulse' | 'books' | 'home' | 'inbox' | 'spending' | 'vendors' | 'setup' | 'overview' | 'enter' | 'batches' | 'funds' | 'pledges' | 'statements' | 'reports' | 'reconcile' | 'settings' | 'audit';
+type TabKey = 'retention' | 'dues' | 'invoices' | 'pulse' | 'books' | 'home' | 'inbox' | 'spending' | 'vendors' | 'setup' | 'overview' | 'enter' | 'batches' | 'funds' | 'pledges' | 'statements' | 'reports' | 'reconcile' | 'settings' | 'audit';
 
 export interface FinanceHubProps {
   org: Organization;
@@ -49,6 +53,8 @@ const Fallback = () => <div className="flex justify-center py-16"><Loader2 class
 
 const FinanceHub: React.FC<FinanceHubProps> = ({ org: initialOrg, myMembership, onClose, onOrgChange, onOpenPerson }) => {
   const [org, setOrgState] = useState<Organization>(initialOrg);
+  const [financeReady, setFinanceReady] = useState(false);
+  useEffect(() => { let live = true; setFinanceReady(false); loadOrgFinance(initialOrg.id).then(f => { if (!live) return; setOrgState(o => mergeOrgFinance(o, f)); setFinanceReady(true); }); return () => { live = false; }; }, [initialOrg.id]);
   const [snap, setSnap] = useState<FinanceSnapshot | null>(null);
   const [tab, setTab] = useState<TabKey>('home');
   const [spendSub, setSpendSub] = useState<SpendSub | undefined>(undefined);
@@ -79,6 +85,8 @@ const FinanceHub: React.FC<FinanceHubProps> = ({ org: initialOrg, myMembership, 
   const canBillView = canBillManage || elevateCan(myMembership, org, 'VIEW_ACCOUNTING');
   const tabs = useMemo(() => ([
     { key: 'home' as const, label: 'Home', icon: HomeIcon, show: true },
+    // Giver Care / Donor Retention: giver-level, so MANAGE_GIVING only (trustees see giving in aggregate).
+    { key: 'retention' as const, label: isFaithOrg(org.orgType) ? 'Giver Care' : 'Retention', icon: HeartHandshake, show: canManage },
     { key: 'invoices' as const, label: 'Invoices', icon: FileText, show: canBillView, soon: billingNav.state === 'soon' },
     { key: 'inbox' as const, label: 'Inbox', icon: InboxIcon, show: true, badge: inbox.count },
     { key: 'spending' as const, label: 'Spending', icon: Receipt, show: true },
@@ -91,6 +99,7 @@ const FinanceHub: React.FC<FinanceHubProps> = ({ org: initialOrg, myMembership, 
     { key: 'batches' as const, label: pending ? `Batches (${pending})` : 'Batches', icon: Layers, show: true },
     { key: 'funds' as const, label: 'Funds', icon: Landmark, show: true },
     { key: 'pledges' as const, label: 'Pledges', icon: Handshake, show: canManage },
+    { key: 'dues' as const, label: 'Dues', icon: IdCard, show: true },
     { key: 'statements' as const, label: 'Statements', icon: FileText, show: canManage },
     { key: 'reports' as const, label: 'Reports', icon: BookOpen, show: true },
     { key: 'reconcile' as const, label: 'Reconciliation', icon: Scale, show: true },
@@ -100,7 +109,7 @@ const FinanceHub: React.FC<FinanceHubProps> = ({ org: initialOrg, myMembership, 
 
   if (!canView) return <p className="text-xs text-white/40 py-8 text-center">The Finance Hub is limited to finance roles, pastors and trustees.</p>;
 
-  const props: TabProps | null = snap ? { org, snap, reload, canManage, setOrg, uid, onOpenPerson } : null;
+  const props: TabProps | null = snap && financeReady ? { org, snap, reload, canManage, setOrg, uid, onOpenPerson } : null;
 
   return (
     <ToastProvider>
@@ -138,6 +147,8 @@ const FinanceHub: React.FC<FinanceHubProps> = ({ org: initialOrg, myMembership, 
       {tab !== 'invoices' && tab !== 'pulse' && tab !== 'books' && tab !== 'inbox' && tab !== 'spending' && tab !== 'vendors' && tab !== 'setup' && (!props ? <Fallback /> : (
         <Suspense fallback={<Fallback />}>
           {tab === 'home' && <FinanceHome org={org} member={myMembership} snap={snap} canManage={canManage} onNavigate={go} />}
+          {tab === 'retention' && canManage && <RetentionTab {...props} />}
+          {tab === 'dues' && <DuesTab {...props} />}
           {tab === 'overview' && <OverviewTab {...props} />}
           {tab === 'enter' && canManage && <EnterTab {...props} />}
           {tab === 'batches' && <BatchesTab {...props} />}

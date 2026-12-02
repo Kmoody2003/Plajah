@@ -199,9 +199,21 @@ def get_model(bid):
         model.renderer.set_chunk_size(8192)
         model.to(DEVICE)
     else:
+        import safetensors.torch
         from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
-        model = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
-            "tencent/Hunyuan3D-2mini", subfolder="hunyuan3d-dit-v2-mini-turbo", use_safetensors=True, device=DEVICE)
+        # Same trap as SF3D: its loader maps 3.8 GB and builds a second full-precision copy in RAM, and that build dies
+        # in native code when commit runs short. Build on the GPU at the file's own precision and read the weights plainly.
+        mapped = safetensors.torch.load_file
+        safetensors.torch.load_file = lambda path, device="cpu": _read_safetensors(path, device)
+        torch.set_default_dtype(torch.float16)
+        try:
+            with torch.device(DEVICE):
+                model = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
+                    "tencent/Hunyuan3D-2mini", subfolder="hunyuan3d-dit-v2-mini-turbo", use_safetensors=True, device=DEVICE)
+        finally:
+            torch.set_default_dtype(torch.float32)
+            safetensors.torch.load_file = mapped
+        gc.collect()
         model.enable_flashvdm(mc_algo="mc")
     _RESIDENT.update(id=bid, model=model)
     return model
@@ -227,7 +239,11 @@ def cut_out(img):
     import rembg
     if _REMBG["session"] is None:
         _REMBG["session"] = rembg.new_session("u2net", providers=["CPUExecutionProvider"])
-    return rembg.remove(img, session=_REMBG["session"]).convert("RGBA"), "rembg"
+    cut = np.asarray(rembg.remove(img, session=_REMBG["session"]).convert("RGBA")).copy()
+    # Faint haze counts as object to the framing and to the generators: it built a flat sheet behind a plane.
+    k = np.clip((cut[:, :, 3].astype(np.float32) / 255 - 0.35) / 0.3, 0, 1)
+    cut[:, :, 3] = (k * k * (3 - 2 * k) * 255).astype(np.uint8)
+    return Image.fromarray(cut, "RGBA"), "rembg"
 
 
 def frame_object(img, ratio):
@@ -285,18 +301,32 @@ def run_triposr(img, opts):
     return mesh
 
 
+_STEPS = {}
+
+
 def run_hunyuan_mini(img, opts):
     from hy3dgen.shapegen import DegenerateFaceRemover, FaceReducer, FloaterRemover
+    t0 = time.time()
     pipe = get_model("hunyuan_mini")
+    _STEPS["load"] = round(time.time() - t0, 1)
     framed = frame_object(img, float(opts.get("foregroundRatio") or 0.9))
     seed = int(opts.get("seed") or 0) or int(time.time() * 1000) % 2147483647
+    t0 = time.time()
     with torch.no_grad():
         mesh = pipe(image=framed, num_inference_steps=int(opts.get("steps") or 5),
                     octree_resolution=int(opts.get("octreeResolution") or 256), num_chunks=20000,
                     generator=torch.manual_seed(seed), output_type="trimesh")[0]
+    _STEPS["generate"] = round(time.time() - t0, 1)
+    _STEPS["rawFaces"] = int(len(mesh.faces))
+    t0 = time.time()
     mesh = FloaterRemover()(mesh)
+    _STEPS["floaters"] = round(time.time() - t0, 1)
+    t0 = time.time()
     mesh = DegenerateFaceRemover()(mesh)
+    _STEPS["degenerate"] = round(time.time() - t0, 1)
+    t0 = time.time()
     mesh = FaceReducer()(mesh, max_facenum=int(opts.get("faceLimit") or 60000))
+    _STEPS["reduce"] = round(time.time() - t0, 1)
     return mesh
 
 
@@ -310,21 +340,170 @@ def image_to_mesh(task):
         raise RuntimeError(f"GPU is at {temp} °C — let it cool below {MAX_GPU_TEMP_C} °C before generating")
     opts = task.get("options") or {}
     bid = resolve_backend(task.get("backend"), str(task.get("quality") or "fast"))
+    _STEPS.clear()
+    started = time.time()
     img, cut = cut_out(decode_image(task.get("image") or task.get("imageDataUrl")))
+    _STEPS["cutOut"] = round(time.time() - started, 1)
     mesh = RUNNERS[bid](img, opts)
     if isinstance(mesh, trimesh.Scene):
         mesh = mesh.dump(concatenate=True)
     if mesh.is_volume and mesh.volume < 0:
         mesh.invert()
+    if opts.get("keepLargest"):
+        pieces = mesh.split(only_watertight=False)
+        if len(pieces) > 1:
+            mesh = max(pieces, key=lambda m: len(m.faces))
     glb = mesh.export(file_type="glb")
     peak = torch.cuda.max_memory_allocated() // 2 ** 20 if DEVICE == "cuda" else 0
     return {
         "success": True, "glbBase64": base64.b64encode(glb).decode("ascii"), "format": "glb",
         "backendUsed": bid, "backendLabel": BACKENDS[bid]["label"], "textured": BACKENDS[bid]["textured"],
         "vertices": int(len(mesh.vertices)), "faces": int(len(mesh.faces)), "cutout": cut,
-        "executionTimeMs": int((time.time() - t0) * 1000), "vramPeakMb": int(peak),
+        "executionTimeMs": int((time.time() - t0) * 1000), "steps": dict(_STEPS), "vramPeakMb": int(peak),
         "gpuTempC": gpu_temp(), "hardwareBackend": "TELA3D_TORCH_CUDA" if DEVICE == "cuda" else "TELA3D_TORCH_CPU",
     }
+
+
+def paint_views(task):
+    """Paint a mesh from several views of the art (a character / prop sheet, or frames of a motion video).
+    task: {mesh: glb base64, views: {"front": data URL, "back": ..., "left": ..., "right": ..., "yaw:<deg>": ...},
+           faces?, res?, minFacing?, recenter?} -> {glbBase64, painted}"""
+    import tempfile, io, contextlib
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import paint_from_views
+    t0 = time.time()
+    with tempfile.TemporaryDirectory() as tmp:
+        mesh_path = os.path.join(tmp, "in.glb")
+        with open(mesh_path, "wb") as f:
+            f.write(base64.b64decode(task["mesh"].split(",")[-1]))
+        views = {}
+        for name, data in (task.get("views") or {}).items():
+            path = os.path.join(tmp, name.replace(":", "_") + ".png")
+            decode_image(data).save(path)
+            views[name] = path
+        if not views:
+            raise ValueError("paint-views needs at least one view")
+        out = os.path.join(tmp, "out.glb")
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            paint_from_views.paint(mesh_path, views, out, faces=int(task.get("faces") or 60000), res=int(task.get("res") or 2048),
+                                   recenter=task.get("recenter", True), min_facing=float(task.get("minFacing") or 0))
+        lines = log.getvalue().splitlines()
+        painted = next((l for l in lines if "painted" in l), "")
+        overlap = {}
+        for l in lines:
+            if "silhouette overlap" in l:
+                name, val = l.replace("[paint]", "").split(": silhouette overlap")
+                overlap[name.strip()] = float(val)
+        with open(out, "rb") as f:
+            glb = f.read()
+    return {"success": True, "glbBase64": base64.b64encode(glb).decode("ascii"), "painted": painted.strip(), "overlap": overlap,
+            "executionTimeMs": int((time.time() - t0) * 1000)}
+
+
+def reshape_views(task):
+    """Geometry from the art (art_geometry.py): depth re-proportioned from the side and plan views, carved to the
+    outlines by vote, grown into parts the outlines show, raised to the drawn surface where the generator left it sunken,
+    then carved / extruded by each view's relief as Depth Anything reads it; the generator's own surface is kept where
+    nothing changed. task: {mesh: glb base64, views: {front|back|left|right|top: data URL}, outlineOnly?: [names],
+    shapeFrom?, res?, faces?, grow?, relief?, fillToArt?, minOverlap?, depth?} -> {glbBase64, report}"""
+    import tempfile, io, contextlib
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import art_geometry
+    t0 = time.time()
+    with tempfile.TemporaryDirectory() as tmp:
+        mesh_path = os.path.join(tmp, "in.glb")
+        with open(mesh_path, "wb") as f:
+            f.write(base64.b64decode(task["mesh"].split(",")[-1]))
+        views = {}
+        for name, data in (task.get("views") or {}).items():
+            path = os.path.join(tmp, name.replace(":", "_") + ".png")
+            decode_image(data).save(path)
+            views[name] = path
+        if not views:
+            raise ValueError("reshape-views needs at least one view")
+        out = os.path.join(tmp, "out.glb")
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            report = art_geometry.reshape(mesh_path, views, out, res=int(task.get("res") or 288), faces=int(task.get("faces") or 200000),
+                                          grow=float(task.get("grow", 0.04)), relief=float(task.get("relief", 0.02)),
+                                          fill_to_art=float(task.get("fillToArt", 0.3)), min_overlap=float(task.get("minOverlap", 0.6)),
+                                          use_depth=task.get("depth", True), outline_only=tuple(task.get("outlineOnly") or ()),
+                                          shape_from=str(task.get("shapeFrom") or "front"))
+        with open(out, "rb") as f:
+            glb = f.read()
+    print(log.getvalue(), flush=True)
+    return {"success": True, "glbBase64": base64.b64encode(glb).decode("ascii"), "report": report, "log": log.getvalue().splitlines(),
+            "executionTimeMs": int((time.time() - t0) * 1000)}
+
+
+def release(task):
+    """Let go of the resident model and its memory after a batch. With {exit: true} the engine also shuts down
+    (the app or the lab starts it again on demand): Windows keeps the commit of a big weights load until the process ends."""
+    _free()
+    if task.get("exit"):
+        import threading
+        threading.Timer(0.5, lambda: os._exit(0)).start()
+    return {"success": True, "released": True, "exiting": bool(task.get("exit"))}
+
+
+SAM_CHECKPOINT = os.path.join(MODELS_ROOT, "sam2", "sam2.1_hiera_small.pt")
+SAM_SRC = os.path.join(SRC_ROOT, "sam2")
+PART_MASK_SIDE = 512
+SAM_NEEDS_MB = 2500
+
+
+def sam_available():
+    return os.path.isfile(SAM_CHECKPOINT) and os.path.isdir(SAM_SRC)
+
+
+def run_lengths(mask):
+    """Row by row, starting with a run of zeros: a part is a few hundred numbers rather than a quarter megabyte."""
+    flat = mask.ravel().astype(np.uint8)
+    edges = np.flatnonzero(flat[1:] != flat[:-1]) + 1
+    bounds = np.concatenate(([0], edges, [flat.size]))
+    runs = np.diff(bounds).tolist()
+    return ([0] + runs) if flat[0] else runs
+
+
+def find_parts(task):
+    """Every region SAM finds in a picture, whole things and the pieces inside them alike. Naming them is the page's job."""
+    if not sam_available():
+        raise RuntimeError("Finding parts needs the SAM 2.1 model, which isn't installed")
+    if gpu_temp() and gpu_temp() >= MAX_GPU_TEMP_C:
+        raise RuntimeError("GPU is too hot right now. Give it a minute.")
+    if SAM_SRC not in sys.path:
+        sys.path.insert(0, SAM_SRC)
+    from sam2.build_sam import build_sam2
+    from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator
+    started = time.time()
+    # Reloading a generator costs far more than SAM itself, so one stays resident as long as SAM still fits beside it.
+    if DEVICE == "cuda":
+        # What PyTorch keeps cached counts as used until it's released.
+        torch.cuda.empty_cache()
+        if torch.cuda.mem_get_info()[0] < SAM_NEEDS_MB * 2 ** 20:
+            _free()
+    image = np.asarray(decode_image(task.get("image")).convert("RGB"))
+    model = build_sam2("configs/sam2.1/sam2.1_hiera_s.yaml", SAM_CHECKPOINT, device=DEVICE)
+    try:
+        settings = {"points_per_side": 32, "points_per_batch": 32, "pred_iou_thresh": 0.6, "stability_score_thresh": 0.8, "box_nms_thresh": 0.7}
+        settings.update(task.get("settings") or {})
+        generator = SAM2AutomaticMaskGenerator(model, **settings)
+        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.float16, enabled=DEVICE == "cuda"):
+            found = generator.generate(image)
+    finally:
+        del model
+        gc.collect()
+        if DEVICE == "cuda":
+            torch.cuda.empty_cache()
+    H, W = image.shape[:2]
+    k = PART_MASK_SIDE / max(W, H)
+    w, h = max(1, round(W * k)), max(1, round(H * k))
+    xs = np.minimum((np.arange(w) / k).astype(int), W - 1)
+    ys = np.minimum((np.arange(h) / k).astype(int), H - 1)
+    parts = [{"runs": run_lengths(f["segmentation"][ys][:, xs]), "score": round(float(f["predicted_iou"]), 3),
+              "stability": round(float(f["stability_score"]), 3)} for f in found]
+    return {"success": True, "width": w, "height": h, "parts": parts, "seconds": round(time.time() - started, 1)}
 
 
 def backends_report():
@@ -358,7 +537,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"ok": True, "engine": "tela-3d", "comfyui": False, "device": DEVICE,
                              "vramFreeMb": free // 2 ** 20, "vramTotalMb": total // 2 ** 20, "gpuTempC": gpu_temp(),
                              "maxGpuTempC": MAX_GPU_TEMP_C, "resident": _RESIDENT["id"], "busy": _GPU_LOCK.locked(),
-                             "backgroundRemoval": rembg_available(), "backends": backends_report()})
+                             "backgroundRemoval": rembg_available(), "parts": sam_available(), "backends": backends_report()})
         elif self.path in ("/backends", "/api/backends"):
             self._send(200, {"backends": backends_report()})
         else:
@@ -368,13 +547,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length) or b"{}")
-            if self.path not in ("/tela3d/image-to-mesh", "/api/tela3d/image-to-mesh"):
+            routes = {"/tela3d/image-to-mesh": image_to_mesh, "/api/tela3d/image-to-mesh": image_to_mesh, "/tela3d/parts": find_parts,
+                      "/tela3d/paint-views": paint_views, "/tela3d/reshape-views": reshape_views, "/tela3d/release": release}
+            if self.path not in routes:
                 return self._send(404, {"error": "not found"})
             # One job at a time: a queue of GPU jobs is what overheated the laptop before.
             if not _GPU_LOCK.acquire(blocking=False):
                 return self._send(429, {"success": False, "error": "A 3D generation is already running"})
             try:
-                result = image_to_mesh(body.get("task") or body)
+                result = routes[self.path](body.get("task") or body)
             finally:
                 _GPU_LOCK.release()
             self._send(200, result)

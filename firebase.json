@@ -68,9 +68,16 @@
         ]
       }
     ],
+    "redirects": [
+      { "source": "/games/forth-horizon/:rest*", "destination": "/games/apex/:rest", "type": 301 }
+    ],
     "rewrites": [
       {
         "source": "/api/**",
+        "run": { "serviceId": "plajah-api", "region": "us-west1" }
+      },
+      {
+        "source": "/ads.txt",
         "run": { "serviceId": "plajah-api", "region": "us-west1" }
       },
       {
@@ -95,6 +102,42 @@
       },
       {
         "source": "/profile/**",
+        "run": { "serviceId": "plajah-api", "region": "us-west1" }
+      },
+      {
+        "source": "/org/**",
+        "run": { "serviceId": "plajah-api", "region": "us-west1" }
+      },
+      {
+        "source": "/assets/**",
+        "run": { "serviceId": "plajah-api", "region": "us-west1" }
+      },
+      {
+        "source": "/podcast/**",
+        "run": { "serviceId": "plajah-api", "region": "us-west1" }
+      },
+      {
+        "source": "/.well-known/webfinger",
+        "run": { "serviceId": "plajah-api", "region": "us-west1" }
+      },
+      {
+        "source": "/.well-known/nodeinfo",
+        "run": { "serviceId": "plajah-api", "region": "us-west1" }
+      },
+      {
+        "source": "/.well-known/host-meta",
+        "run": { "serviceId": "plajah-api", "region": "us-west1" }
+      },
+      {
+        "source": "/.well-known/nostr.json",
+        "run": { "serviceId": "plajah-api", "region": "us-west1" }
+      },
+      {
+        "source": "/nodeinfo/**",
+        "run": { "serviceId": "plajah-api", "region": "us-west1" }
+      },
+      {
+        "source": "/ap/**",
         "run": { "serviceId": "plajah-api", "region": "us-west1" }
       },
       {

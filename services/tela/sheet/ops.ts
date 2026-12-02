@@ -6,15 +6,16 @@
 // ops (insert/delete rows, sheet changes, sort) swap whole sheet objects.
 // Nothing here ever writes `undefined` into the model (Firestore rejects it).
 
+import { shiftIds } from './identity';
 import { MAX_COLS, MAX_ROWS, parseA1, parseRange, rangeToA1, toA1, type CellAddr, type RangeAddr } from './address';
 import type { Node } from './ast';
-import { cellsInRange, clean, createSheet, forEachCell, getCell, internStyle, mergeStyle, newId, usedRange, withCells, type Cell, type CellGrid, type CellStyle, type ConditionalFormat, type DataValidation, type DefinedName, type Sheet, type Workbook } from './model';
+import { cellsInRange, clean, createSheet, forEachCell, getCell, internStyle, mergeStyle, newId, usedRange, withCells, type Cell, type CellGrid, type CellStyle, type ConditionalFormat, type DataValidation, type DefinedName, type Sheet, type SheetProtection, type Workbook } from './model';
 import { guessInput } from './numfmt';
 import { parseFormula } from './parser';
 import { adjustForMove, adjustForStructural, deleteSheetRefs, renameSheetRefs, shiftRelative, toFormula, transformFormula, type StructuralEdit } from './serialize';
 import { mapNode } from './ast';
 import type { Scalar } from './values';
-import { CellError } from './values';
+import { CellError, Rich } from './values';
 
 // ── Patches ──────────────────────────────────────────────────────────────────
 
@@ -154,6 +155,7 @@ export function setCellInputs(wb: Workbook, sheetId: string, inputs: [Addr, stri
       case 'error': next = { ...base, f: g.code }; break;
       case 'bool': next = { ...base, v: g.value }; break;
       case 'text': next = { ...base, v: g.value }; break;
+      case 'rich': next = { ...base, v: g.value }; break;
       case 'number': {
         next = { ...base, v: g.value };
         if (g.numFmt && (!fmt || /^general$/i.test(fmt))) {
@@ -176,6 +178,7 @@ export function setCellValues(wb: Workbook, sheetId: string, values: [Addr, Scal
     const base = shell(getCell(sh.cells, a.row, a.col));
     if (v === null) return [a1, base];
     if (v instanceof CellError) return [a1, { ...(base ?? {}), f: v.code }];
+    if (v instanceof Rich) return [a1, { ...(base ?? {}), v: v.stored() }];
     if (typeof v === 'object') return [a1, { ...(base ?? {}), f: v.formula.replace(/^=/, '') }];
     return [a1, { ...(base ?? {}), v }];
   });
@@ -291,6 +294,10 @@ export function setColsHidden(wb: Workbook, sheetId: string, cols: number[], hid
 export const setSheetProps = (wb: Workbook, sheetId: string, props: Partial<Pick<Sheet, 'tabColor' | 'hidden' | 'showGridLines' | 'rowCount' | 'colCount' | 'defaultColWidth' | 'defaultRowHeight'>>) =>
   sheetOp(wb, sheetId, 'Sheet properties', s => ({ ...s, ...props }));
 
+/** Protect a sheet (null unprotects). `allow` lists A1 ranges that stay editable. */
+export const setProtection = (wb: Workbook, sheetId: string, protection: SheetProtection | null) =>
+  sheetOp(wb, sheetId, protection ? 'Protect sheet' : 'Unprotect sheet', s => { const n = { ...s }; if (protection) n.protection = protection; else delete n.protection; return n; });
+
 // ── Merges ───────────────────────────────────────────────────────────────────
 
 const intersects = (a: RangeAddr, b: RangeAddr) => a.r1 <= b.r2 && b.r1 <= a.r2 && a.c1 <= b.c2 && b.c1 <= a.c2;
@@ -362,7 +369,9 @@ function structuralEdit(wb: Workbook, sheetId: string, edit: StructuralEdit, lab
     let changed = false;
     const outCells: CellGrid = {};
     const formulaWrites: [number, number, Cell][] = [];
+    let usedR = -1, usedC = -1;
     forEachCell(sh.cells, (row, col, c0) => {
+      if (row > usedR) usedR = row; if (col > usedC) usedC = col;
       let c = c0;
       if (c.f) { const nf = fx(c.f, sh.name, isT); if (nf !== c.f) { c = { ...c, f: nf }; changed = true; } }
       if (isT) {
@@ -377,6 +386,9 @@ function structuralEdit(wb: Workbook, sheetId: string, edit: StructuralEdit, lab
     if (isT) {
       next = { ...sh, cells: outCells };
       if (sh.merges) next.merges = sh.merges.map(m => adjustRangeA1(m, edit)).filter((m): m is string => !!m && m.includes(':'));
+      // Stable row/col ids follow the lines they name (co-editing merges by id, see identity.ts).
+      const ins = edit.kind === 'insertRows' || edit.kind === 'insertCols';
+      Object.assign(next, shiftIds(sh, rows ? 'row' : 'col', ins ? 'insert' : 'delete', edit.at, edit.count, (rows ? usedR : usedC) + 1));
       if (rows) {
         next.rowHeights = shiftIndexMap(sh.rowHeights, edit);
         next.hiddenRows = shiftList(sh.hiddenRows, edit);
@@ -531,6 +543,8 @@ export function copyRange(wb: Workbook, sheetId: string, src: RangeLike, destShe
       const v = opts.valueAt ? opts.valueAt(srcSheet.id, sr, sc) : sCell?.f !== undefined ? (sCell.c as Scalar ?? null) : sCell?.v ?? null;
       next = { ...(shell(cur) ?? {}) };
       if (v instanceof CellError) next.f = v.code;
+      else if (v instanceof Rich) next.v = v.stored();
+      else if (v && typeof v === 'object' && '$' in (v as object)) next.v = v as unknown as Cell['v'];
       else if (v && typeof v === 'object' && 'e' in (v as object)) next.f = (v as unknown as { e: string }).e;
       else if (v !== null && v !== undefined) next.v = v as string | number | boolean;
     } else {

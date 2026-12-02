@@ -4,9 +4,18 @@ import ReactDOM from 'react-dom/client';
 import ErrorBoundary from './components/ErrorBoundary';
 import { isMediaLaunch } from './src/lib/launchTarget';
 import { CHANGELOG } from './data/changelog';
+import { addLocalNotification } from './services/localNotifications';
 import { isChunkLoadError, recoverFromStaleChunk } from './src/lib/staleChunk';
+
 // @ts-ignore
 import { registerSW } from 'virtual:pwa-register';
+
+// Catch the browser's one-time install prompt early, for the Install card on Member Home.
+import './services/pwaInstall';
+
+
+// Keeps this browser able to load a document's private images. Loaded apart so the entry chunk stays small.
+void import('./services/tela/telaMediaSession').then(m => m.startTelaMediaSession());
 
 // Stale-deploy self-heal. Vite fires `vite:preloadError` when a dynamically imported
 // chunk fails to load — almost always because a newer deploy rehashed assets while a
@@ -45,6 +54,15 @@ const FullApp = React.lazy(loadFullApp);
 // shell — no App bundle, no Firebase, no auth/connectivity gates — so a photo opens immediately.
 const LocalMediaLaunch = React.lazy(() => import('./components/LocalMediaLaunch'));
 const reviewMatch = window.location.pathname.match(/^\/review\/([A-Za-z0-9_-]+)\/?$/);
+const PublicTransferPage = React.lazy(() => import('./components/files/PublicTransferPage'));
+const transferMatch = window.location.pathname.match(/^\/transfer\/([A-Za-z0-9_-]+)\/?$/);
+const searchParams = new URLSearchParams(window.location.search);
+const publicTransferId =
+  transferMatch?.[1] ||
+  (searchParams.get('view') === 'transfer' ? searchParams.get('id') || '' : '');
+// Plajah Drive share link /d/:token — account-free, no platform shell.
+const DriveSharePage = React.lazy(() => import('./components/drive/DriveSharePage'));
+const driveShareMatch = window.location.pathname.match(/^\/d\/([A-Za-z0-9_-]{16,64})\/?$/);
 // Plajah Evites guest page /i/:id — account-free, its own light entry (no platform shell, no auth gate).
 const inviteMatch = window.location.pathname.match(/^\/i\/([a-z0-9]{6,14})\/?$/);
 const EviteGuestPage = React.lazy(() => import('./components/evite/EviteGuestPage'));
@@ -258,8 +276,49 @@ if (isNativeWindows) {
         return;
       }
 
-      // Desktop / web: user-driven only, never automatic.
-      showUpdateToast(() => updateSW(true));
+      // Desktop / web: no popup. A new build waiting is just a notification (with the plain-English
+      // changes in it); tapping it applies the update. Nothing takes over the screen.
+      (window as any).__plajahApplyUpdate = () => updateSW(true);
+      // No popup, and no waiting on a click either: a stale tab is how fixes read as "it didn't ship".
+      // The waiting build is applied the next time this tab is backgrounded or left alone for a while -
+      // never while it is in use, and never while something is playing (a reload would kill the music).
+      {
+        const playing = () => {
+          try {
+            if ((window as any).__plajahAudioActive?.()) return true;
+            return Array.from(document.querySelectorAll('audio,video')).some(m => !(m as HTMLMediaElement).paused && !(m as HTMLMediaElement).ended);
+          } catch { return false; }
+        };
+        // Never refresh over something half-written: a focused field or editor with content in it.
+        const typing = () => {
+          const a = document.activeElement as HTMLElement | null;
+          if (!a) return false;
+          const tag = a.tagName;
+          if (tag === 'INPUT' || tag === 'TEXTAREA') return !!(a as HTMLInputElement).value;
+          return a.isContentEditable && !!(a.textContent || '').trim();
+        };
+        let idleTimer: ReturnType<typeof setTimeout> | undefined;
+        let applied = false;
+        const tryApply = () => {
+          if (applied || playing() || typing()) return;
+          applied = true;
+          document.removeEventListener('visibilitychange', onVis);
+          updateSW(true);
+        };
+        const onVis = () => { if (document.visibilityState === 'hidden') tryApply(); };
+        document.addEventListener('visibilitychange', onVis);
+        // Left alone for 20 minutes with nothing playing: safe to refresh.
+        const arm = () => { if (idleTimer) clearTimeout(idleTimer); idleTimer = setTimeout(tryApply, 20 * 60_000); };
+        ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, arm, { passive: true }));
+        arm();
+      }
+      const top = CHANGELOG.slice(0, 5);
+      addLocalNotification({
+        id: 'sw-update',
+        title: 'A new version of Plajah is ready',
+        message: (top.length ? top.map(e => `• ${e.title}`).join('\n') + '\n\n' : '') + 'Tap to reload and get these changes.',
+        link: 'pj:reload',
+      });
     },
     onOfflineReady() {
       console.log('[SW] App ready for offline use.');
@@ -391,6 +450,22 @@ if (isProgramOut) {
           <EventPoolView poolId={poolMatch[1]} onBack={() => location.assign('/')} onRequestSignIn={() => location.assign('/')} />
         </React.Suspense>
       </ErrorBoundary>
+  );
+} else if (driveShareMatch) {
+  root.render(
+    <ErrorBoundary>
+      <React.Suspense fallback={<div style={{ width: '100vw', height: '100vh', background: '#0b0d12' }} />}>
+        <DriveSharePage token={driveShareMatch[1]} />
+      </React.Suspense>
+    </ErrorBoundary>
+  );
+} else if (publicTransferId) {
+  root.render(
+    <ErrorBoundary>
+      <React.Suspense fallback={<div style={{ width: '100vw', height: '100vh', background: '#07080d' }} />}>
+        <PublicTransferPage transferId={publicTransferId} />
+      </React.Suspense>
+    </ErrorBoundary>
   );
 } else if (reviewMatch && reviewToken) {
   // Account-free external reviewer — standalone, no platform shell, no auth gate.

@@ -18,12 +18,22 @@ import {
 import { presetsFor } from '../instruments/vela/suite';
 import { AURA_PRESETS, AURA_CATEGORY_LABELS } from '../instruments/aura/presets';
 import { SOMA_PRESETS, SOMA_CATEGORY_LABELS } from '../instruments/soma/presets';
+import { LYRA_PRESETS } from '../instruments/lyra/presets';
+import { LYRA_MODEL_LABELS } from '../instruments/lyra/params';
+import { newLyraPatch, deserializeLyraPatch, applyLyraPreset, serializeLyraPatch } from '../instruments/lyra/patch';
+import { TONOS_PRESETS } from '../instruments/tonos/presets';
+import { TONOS_INSTRUMENTS, TONOS_REGIONS } from '../instruments/tonos/catalog';
+import { newTonosPatch, deserializeTonosPatch, applyTonosPreset, serializeTonosPatch } from '../instruments/tonos/patch';
 import {
   newSomaPatch, deserializeSomaPatch, applySomaPreset, serializeSomaPatch,
 } from '../instruments/soma/patch';
 import {
   newAuraPatch, deserializeAuraPatch, applyAuraPreset, serializeAuraPatch,
 } from '../instruments/aura/patch';
+import { VOLTA_PRESETS, VOLTA_CATEGORY_LABELS } from '../instruments/volta/presets';
+import {
+  newVoltaPatch, deserializeVoltaPatch, serializeVoltaPatch,
+} from '../instruments/volta/patch';
 
 export interface PresetEntry {
   id: string;
@@ -103,6 +113,12 @@ export function listPresets(type: InstrumentType): PresetEntry[] {
       description: `${p.origin} · ${p.acoustics} — ${p.description}`,
     }));
   }
+  else if (type === 'lyra') {
+    factory = LYRA_PRESETS.map((p) => ({ id: `f_${p.id}`, name: p.name, category: LYRA_MODEL_LABELS[p.model], description: p.description }));
+  }
+  else if (type === 'tonos') {
+    factory = TONOS_PRESETS.map((p) => ({ id: `f_${p.id}`, name: p.name, category: TONOS_REGIONS.find((r) => r.id === TONOS_INSTRUMENTS[p.instrument].region)?.label ?? 'World strings', description: p.description }));
+  }
   else if (type === 'aura') {
     factory = AURA_PRESETS.map((p) => ({
       id: `f_${p.id}`,
@@ -110,9 +126,21 @@ export function listPresets(type: InstrumentType): PresetEntry[] {
       category: AURA_CATEGORY_LABELS[p.category],
       description: `${p.year} · ${p.inspiration} — ${p.description}`,
     }));
+  } else if (type === 'volta') {
+    factory = VOLTA_PRESETS.map((p) => ({
+      id: `f_${p.id}`,
+      name: p.name,
+      category: VOLTA_CATEGORY_LABELS[p.category],
+      description: p.circuitNotes,
+    }));
   } else if (isSuite(type)) {
     const bank = type === 'vela' ? VELA_PRESETS : presetsFor(type);
-    factory = bank.map((p) => ({ id: `f_${p.id}`, name: p.name }));
+    factory = bank.map((p) => ({
+      id: `f_${p.id}`,
+      name: p.name,
+      category: p.family,
+      description: p.description || p.blurb,
+    }));
   }
   // KERA plays loaded programs, not patches — only user snapshots apply.
   const user = userPresets(type).map((p) => ({ id: p.id, name: p.name, user: true as const }));
@@ -166,12 +194,35 @@ export function applyPresetToDoc(d: GrooveDoc, trackId: string, presetId: string
     t.instrument.patch = serializeAuraPatch(next) as Record<string, unknown>;
     t.instrument.presetName = preset.name;
     t.name = preset.name;
+  } else if (type === 'volta') {
+    const preset = VOLTA_PRESETS.find((p) => p.id === fid);
+    if (!preset) return false;
+    const next = newVoltaPatch(preset);
+    t.instrument.patch = serializeVoltaPatch(next) as Record<string, unknown>;
+    t.instrument.presetName = preset.name;
+    t.name = preset.name;
   } else if (type === 'soma') {
     const preset = SOMA_PRESETS.find((p) => p.id === fid);
     if (!preset) return false;
     const current = deserializeSomaPatch(t.instrument.patch);
     const next = current ? applySomaPreset(current, preset) : newSomaPatch(preset);
     t.instrument.patch = serializeSomaPatch(next) as Record<string, unknown>;
+    t.instrument.presetName = preset.name;
+    t.name = preset.name;
+  } else if (type === 'lyra') {
+    const preset = LYRA_PRESETS.find((p) => p.id === fid);
+    if (!preset) return false;
+    const current = deserializeLyraPatch(t.instrument.patch);
+    const next = current ? applyLyraPreset(current, preset) : newLyraPatch(preset);
+    t.instrument.patch = serializeLyraPatch(next) as Record<string, unknown>;
+    t.instrument.presetName = preset.name;
+    t.name = preset.name;
+  } else if (type === 'tonos') {
+    const preset = TONOS_PRESETS.find((p) => p.id === fid);
+    if (!preset) return false;
+    const current = deserializeTonosPatch(t.instrument.patch);
+    const next = current ? applyTonosPreset(current, preset) : newTonosPatch(preset);
+    t.instrument.patch = serializeTonosPatch(next) as Record<string, unknown>;
     t.instrument.presetName = preset.name;
     t.name = preset.name;
   } else if (isSuite(type)) {

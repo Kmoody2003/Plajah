@@ -16,6 +16,7 @@ import LiveBroadcastControlPanel from './LiveBroadcastControlPanel';
 import SportsProducerPanel from './SportsProducerPanel';
 import MobileLiveStreamer from './MobileLiveStreamer';
 import { StandingGate } from './enforcement/StandingGateNotice';
+import { LevelMeter } from './live/LevelMeter';
 
 interface GoLiveWizardProps {
   onClose: () => void;
@@ -31,6 +32,8 @@ interface MuxStreamInfo {
   rtmpUrl: string;
   srtUrl: string;
   playbackId: string | null;
+  playbackUrl?: string | null;
+  provider?: 'livewire';
 }
 
 interface LowerThird {
@@ -46,40 +49,6 @@ interface ChatMessage {
   displayName: string;
   text: string;
   timestamp: number;
-}
-
-function AudioMeter({ stream }: { stream: MediaStream | null }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const animRef = useRef<number>(0);
-
-  useEffect(() => {
-    if (!stream) return;
-    const audioCtx = new AudioContext();
-    const analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 64;
-    const src = audioCtx.createMediaStreamSource(stream);
-    src.connect(analyser);
-    const data = new Uint8Array(analyser.frequencyBinCount);
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx2d = canvas.getContext('2d')!;
-    const draw = () => {
-      analyser.getByteFrequencyData(data);
-      ctx2d.clearRect(0, 0, canvas.width, canvas.height);
-      const barW = canvas.width / data.length;
-      data.forEach((v, i) => {
-        const h = (v / 255) * canvas.height;
-        const pct = v / 255;
-        ctx2d.fillStyle = pct > 0.8 ? '#ef4444' : pct > 0.5 ? '#f59e0b' : '#22c55e';
-        ctx2d.fillRect(i * barW, canvas.height - h, barW - 1, h);
-      });
-      animRef.current = requestAnimationFrame(draw);
-    };
-    draw();
-    return () => { cancelAnimationFrame(animRef.current); audioCtx.close(); };
-  }, [stream]);
-
-  return <canvas ref={canvasRef} width={200} height={48} className="w-full rounded-lg bg-black/60" />;
 }
 
 function LiveTimer({ startTime }: { startTime: number }) {
@@ -122,7 +91,8 @@ const GoLiveWizardInner: React.FC<GoLiveWizardProps> = ({ onClose, currentUser }
   const [step, setStep] = useState<WizardStep>('TYPE');
   // Quick Stream skips the wizard entirely — one tap into the phone streamer
   // (auto-post + notifications + achievements + save/delete live there).
-  const [quickLaunch, setQuickLaunch] = useState(false);
+  // Opening Go Live lands straight on the camera. TV Studio and the pro modes are one tap away in its settings.
+  const [quickLaunch, setQuickLaunch] = useState(true);
   const [streamType, setStreamType] = useState<StreamType>('QUICK');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -170,7 +140,7 @@ const GoLiveWizardInner: React.FC<GoLiveWizardProps> = ({ onClose, currentUser }
       setMuxStream(info);
       setSignalOk(true);
     } catch (err: any) {
-      setMuxError(err.message || 'Failed to create Mux live stream');
+      setMuxError(err.message || 'Could not create the live stream');
     } finally {
       setMuxCreating(false);
     }
@@ -249,7 +219,9 @@ const GoLiveWizardInner: React.FC<GoLiveWizardProps> = ({ onClose, currentUser }
     setGoLiveError('');
     try {
       let url = externalUrl;
-      if (streamType === 'MUX' && muxStream?.playbackId) {
+      if (streamType === 'MUX' && muxStream?.playbackUrl) {
+        url = muxStream.playbackUrl; // Plajah's own origin via Bunny
+      } else if (streamType === 'MUX' && muxStream?.playbackId) {
         url = `https://stream.mux.com/${muxStream.playbackId}.m3u8`;
       } else if (streamType !== 'EXTERNAL') {
         url = `plajah://live/${currentUser.uid}`;
@@ -263,7 +235,7 @@ const GoLiveWizardInner: React.FC<GoLiveWizardProps> = ({ onClose, currentUser }
         isPublic: true,
         streamType,
       };
-      if (streamType === 'MUX' && muxStream) {
+      if (streamType === 'MUX' && muxStream && !muxStream.playbackUrl) {
         feedPayload.muxPlaybackId = muxStream.playbackId;
         feedPayload.muxStreamId = muxStream.streamId;
       }
@@ -285,7 +257,8 @@ const GoLiveWizardInner: React.FC<GoLiveWizardProps> = ({ onClose, currentUser }
     if (muxStream?.streamId) {
       try {
         const { assetId, playbackId } = await endMuxLiveStream(muxStream.streamId);
-        await saveStreamArchive({
+        // Origin streams have no server-side recording yet: nothing to archive.
+        if (muxStream.provider !== 'livewire') await saveStreamArchive({
           ownerId: currentUser?.uid ?? '',
           ownerName: currentUser?.displayName || 'User',
           ownerPhoto: currentUser?.photoURL || '',
@@ -319,7 +292,9 @@ const GoLiveWizardInner: React.FC<GoLiveWizardProps> = ({ onClose, currentUser }
   };
 
   if (isLive) {
-    const liveUrl = streamType === 'MUX' && muxStream?.playbackId
+    const liveUrl = streamType === 'MUX' && muxStream?.playbackUrl
+      ? muxStream.playbackUrl
+      : streamType === 'MUX' && muxStream?.playbackId
       ? `https://stream.mux.com/${muxStream.playbackId}.m3u8`
       : `${window.location.origin}?livestream=${liveFeedId}`;
 
@@ -459,7 +434,9 @@ const GoLiveWizardInner: React.FC<GoLiveWizardProps> = ({ onClose, currentUser }
   // screen. (Rendering it alongside the wizard left it stuck behind the wizard's
   // z-[900] backdrop, so "Continue" looked like it did nothing.)
   if (quickLaunch) {
-    return <MobileLiveStreamer mode="streamer" onClose={onClose} />;
+    return <MobileLiveStreamer mode="streamer" onClose={onClose}
+      onOpenStudio={() => { setStreamType('STUDIO'); setStep('TYPE'); setQuickLaunch(false); }}
+      liveOverlay={streamType === 'SPORTS' ? (id => <SportsProducerPanel feedId={id} />) : undefined} />;
   }
 
   return (
@@ -647,15 +624,16 @@ const GoLiveWizardInner: React.FC<GoLiveWizardProps> = ({ onClose, currentUser }
                             <p className="font-bold text-white/40">ffmpeg: <span className="font-mono text-white/30">ffmpeg -i input … -f mpegts "{muxStream.srtUrl}"</span></p>
                           </div>
 
-                          {/* Live preview — Plajah player, zero Mux UI */}
-                          {muxStream.playbackId && (
+                          {/* Live preview — Plajah player */}
+                          {(muxStream.playbackId || muxStream.playbackUrl) && (
                             <div className="rounded-2xl overflow-hidden border border-white/10">
                               <p className="text-white/40 text-[10px] font-black uppercase tracking-widest px-3 pt-3 pb-2">
                                 {muxSignalStatus === 'active' ? 'Live Preview' : 'Preview (will appear once your encoder connects)'}
                               </p>
                               <div className="aspect-video">
                                 <PlajahLivePlayer
-                                  playbackId={muxStream.playbackId}
+                                  playbackId={muxStream.playbackId || undefined}
+                                  src={muxStream.playbackUrl || undefined}
                                   isLive
                                   autoPlay
                                   muted
@@ -709,7 +687,7 @@ const GoLiveWizardInner: React.FC<GoLiveWizardProps> = ({ onClose, currentUser }
                       </div>
                       <div>
                         <p className="text-white/40 text-[10px] font-black uppercase tracking-widest mb-2">Audio Level</p>
-                        <AudioMeter stream={localStream} />
+                        <LevelMeter source={localStream} label="Mic" muted={!audioEnabled} />
                       </div>
                       <div className="grid grid-cols-2 gap-3">
                         {[
@@ -772,7 +750,7 @@ const GoLiveWizardInner: React.FC<GoLiveWizardProps> = ({ onClose, currentUser }
                   <h2 className="text-white font-black text-xl uppercase tracking-tight mb-2">Ready to go live?</h2>
                   <div className="space-y-3">
                     {[
-                      { label: 'Stream Type', value: streamType === 'QUICK' ? 'Quick Mobile' : streamType === 'STUDIO' ? 'Studio Broadcast' : streamType === 'MUX' ? 'Mux Pro Stream' : streamType === 'SPORTS' ? '🏈 Sports Broadcast' : 'External Stream' },
+                      { label: 'Stream Type', value: streamType === 'QUICK' ? 'Quick Mobile' : streamType === 'STUDIO' ? 'Studio Broadcast' : streamType === 'MUX' ? 'Pro Stream (OBS / RTMP)' : streamType === 'SPORTS' ? '🏈 Sports Broadcast' : 'External Stream' },
                       { label: 'Title', value: title || '(untitled)' },
                       { label: 'Category', value: category || '(none)' },
                       { label: 'Lower Thirds', value: `${lowerThirds.filter(lt => lt.title).length} configured` },
@@ -787,7 +765,7 @@ const GoLiveWizardInner: React.FC<GoLiveWizardProps> = ({ onClose, currentUser }
                     <div className={`flex items-center gap-3 p-4 rounded-2xl border ${muxStream ? 'border-green-500/30 bg-green-500/10' : 'border-yellow-500/30 bg-yellow-500/10'}`}>
                       {muxStream ? <Check size={18} className="text-green-400" /> : <AlertCircle size={18} className="text-yellow-400" />}
                       <p className={`text-sm font-bold ${muxStream ? 'text-green-400' : 'text-yellow-400'}`}>
-                        {muxStream ? 'Mux stream credentials ready — connect OBS and go live' : 'No Mux stream created yet — go back to Signal step'}
+                        {muxStream ? 'Stream credentials ready — connect OBS and go live' : 'No stream created yet — go back to the Signal step'}
                       </p>
                     </div>
                   ) : streamType === 'SPORTS' ? (
@@ -826,7 +804,7 @@ const GoLiveWizardInner: React.FC<GoLiveWizardProps> = ({ onClose, currentUser }
             <ChevronLeft size={16} /> Back
           </button>
           {step !== 'GOLIVE' ? (
-            <button onClick={() => { if (step === 'TYPE' && (streamType === 'QUICK' || streamType === 'STUDIO')) { setQuickLaunch(true); } else { setStep(steps[stepIndex + 1]); } }}
+            <button onClick={() => { if (step === 'TYPE' && (streamType === 'QUICK' || streamType === 'STUDIO' || streamType === 'SPORTS')) { setQuickLaunch(true); } else { setStep(steps[stepIndex + 1]); } }}
               disabled={(step === 'DETAILS' && !title.trim()) || (step === 'TYPE' && streamType === 'EXTERNAL' && !externalUrl.trim())}
               className="flex items-center gap-2 px-6 py-3 bg-white text-black rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-white/90 disabled:opacity-30 disabled:pointer-events-none transition-all">
               Continue <ChevronRight size={16} />

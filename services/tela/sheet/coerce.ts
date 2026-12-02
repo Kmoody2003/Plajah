@@ -6,7 +6,8 @@
 // language. Every function file builds on this instead of improvising.
 
 import { parseDateTime } from './dates';
-import { CellError, ERR, Lambda, Matrix, OMITTED, Ref, type Scalar, type Value, isErr, round15 } from './values';
+import { CellError, ERR, Lambda, Matrix, OMITTED, Ref, Rich, type Scalar, type Value, isErr, round15 } from './values';
+import { Money, Quantity, richCompare } from './rich';
 
 /** What a function sees as its context (the engine's evaluation frame). */
 export interface Frame {
@@ -39,6 +40,8 @@ export interface EngineAccess {
   parseRef(text: string, a1: boolean, f: Frame): Ref | CellError;
   /** Serial date-time "now" (wall clock, injectable for tests). */
   now(): number;
+  /** The workbook's Books ledger, if it has one. */
+  books(): import('../../books/model').Books | undefined;
   random(): number;
   /** Cached exact-match index for lookups (value key → first position). */
   lookupIndex(ref: Ref | Matrix, byCol: boolean, key: string): Map<string, number> | null;
@@ -91,7 +94,7 @@ export function toNum(v: Scalar): number | CellError {
     case 'number': return v;
     case 'boolean': return v ? 1 : 0;
     case 'string': { const n = textToNumber(v); return n === null ? ERR.VALUE : n; }
-    default: return v === null ? 0 : (v as CellError);
+    default: return v === null ? 0 : v instanceof Rich ? v.num() : (v as CellError);
   }
 }
 
@@ -100,7 +103,7 @@ export function toStr(v: Scalar): string | CellError {
     case 'string': return v;
     case 'number': return numberToText(v);
     case 'boolean': return v ? 'TRUE' : 'FALSE';
-    default: return v === null ? '' : (v as CellError);
+    default: return v === null ? '' : v instanceof Rich ? v.text() : (v as CellError);
   }
 }
 
@@ -109,7 +112,7 @@ export function toBool(v: Scalar): boolean | CellError {
     case 'boolean': return v;
     case 'number': return v !== 0;
     case 'string': { const u = v.trim().toUpperCase(); if (u === 'TRUE') return true; if (u === 'FALSE') return false; return ERR.VALUE; }
-    default: return v === null ? false : (v as CellError);
+    default: return v === null ? false : v instanceof Rich ? v.num() !== 0 : (v as CellError);
   }
 }
 
@@ -121,7 +124,7 @@ export const numResult = (n: number): number | CellError => (Number.isFinite(n) 
 /** Implicit intersection: a multi-cell ref picks the host row/col, else #VALUE!. */
 export function scalarOf(v: Value, f: Frame): Scalar {
   if (v === null || typeof v !== 'object') return v === OMITTED ? null : (v as Scalar);
-  if (v instanceof CellError) return v;
+  if (v instanceof CellError || v instanceof Rich) return v;
   if (v instanceof Ref) {
     const a = v.areas[0];
     if (v.areas.length !== 1) return ERR.VALUE;
@@ -200,6 +203,7 @@ export function collectNums(args: Value[], f: Frame, opts: NumCollectOpts = {}):
   eachValue(args, f, (v, direct) => {
     if (typeof v === 'number') { out.push(v); return; }
     if (v === null) return;
+    if (v instanceof Rich) { out.push(v.num()); return; }
     if (v instanceof CellError) { if (opts.ignoreErrors) return; err = v; return false; }
     if (direct) {
       const n = toNum(v);
@@ -221,7 +225,7 @@ export function flatScalars(args: Value[], f: Frame, clamp = false): Scalar[] {
 
 // ── Comparison ───────────────────────────────────────────────────────────────
 
-const typeRank = (v: Scalar) => (typeof v === 'number' ? 0 : typeof v === 'string' ? 1 : typeof v === 'boolean' ? 2 : 3);
+const typeRank = (v: Scalar) => (typeof v === 'number' || v instanceof Rich ? 0 : typeof v === 'string' ? 1 : typeof v === 'boolean' ? 2 : 3);
 
 /**
  * Excel comparison: numbers < text < logicals; text is case-insensitive; a
@@ -233,6 +237,11 @@ export function compareScalars(a: Scalar, b: Scalar): number {
   if (b === null) b = typeof a === 'string' ? '' : typeof a === 'boolean' ? false : 0;
   const ta = typeRank(a), tb = typeRank(b);
   if (ta !== tb) return ta < tb ? -1 : 1;
+  if (a instanceof Rich || b instanceof Rich) {
+    const c = a instanceof Rich && b instanceof Rich ? richCompare(a, b) : null;
+    if (c !== null) return c;
+    const x = round15(toNum(a) as number), y = round15(toNum(b) as number); return x < y ? -1 : x > y ? 1 : 0;
+  }
   if (typeof a === 'number') { const x = round15(a), y = round15(b as number); return x < y ? -1 : x > y ? 1 : 0; }
   if (typeof a === 'string') {
     const x = a.toLowerCase(), y = (b as string).toLowerCase();
@@ -244,9 +253,10 @@ export function compareScalars(a: Scalar, b: Scalar): number {
 
 /** Sort comparator for SORT / range sort: numbers < text < logicals < errors < blanks (always last). */
 export function sortCompare(a: Scalar, b: Scalar, caseSensitive = false): number {
-  const rank = (v: Scalar) => (v === null || v === '' ? 5 : typeof v === 'number' ? 0 : typeof v === 'string' ? 1 : typeof v === 'boolean' ? 2 : 3);
+  const rank = (v: Scalar) => (v === null || v === '' ? 5 : typeof v === 'number' || v instanceof Rich ? 0 : typeof v === 'string' ? 1 : typeof v === 'boolean' ? 2 : 3);
   const ra = rank(a), rb = rank(b);
   if (ra !== rb) return ra - rb;
+  if (a instanceof Rich || b instanceof Rich) return compareScalars(a, b);
   if (typeof a === 'number') return a - (b as number);
   if (typeof a === 'string') {
     const x = caseSensitive ? a : a.toLowerCase(), y = caseSensitive ? (b as string) : (b as string).toLowerCase();
@@ -262,6 +272,7 @@ export function matchKey(v: Scalar): string {
   if (typeof v === 'number') return 'n:' + round15(v);
   if (typeof v === 'string') return 's:' + v.toLowerCase();
   if (typeof v === 'boolean') return v ? 'l:1' : 'l:0';
+  if (v instanceof Rich) return v instanceof Money ? `m:${v.cur}:${v.minor}` : v instanceof Quantity ? `q:${v.unit.dims.join(',')}:${round15(v.si())}` : 'n:' + round15(v.num());
   return 'e:' + (v as CellError).code;
 }
 
@@ -295,6 +306,7 @@ export function makeCriterion(crit: Scalar): Criterion {
   if (typeof crit === 'number') { const c = round15(crit); return v => typeof v === 'number' ? round15(v) === c : typeof v === 'string' && textToNumber(v) === c && /^[-+\d.,$%() ]+$/.test(v.trim()); }
   if (typeof crit === 'boolean') return v => v === crit;
   if (crit instanceof CellError) return v => v instanceof CellError && v.code === crit.code;
+  if (crit instanceof Rich) { const k = matchKey(crit); return v => v instanceof Rich && matchKey(v) === k; }
   const s = crit;
   const m = /^(<=|>=|<>|<|>|=)?([\s\S]*)$/.exec(s)!;
   const op = m[1] ?? '';

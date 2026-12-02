@@ -24,18 +24,23 @@ export interface ScriptureCue {
 
 interface AmboScriptureDockProps {
   scriptureLive: boolean;
+  /** Reference on Program ("John 3:16" / "John 3:16-18"), wherever it was taken from. */
+  liveReference?: string;
   onFire: (cue: ScriptureCue) => void;
   onClear: () => void;
   onClose: () => void;
 }
 
 const GOLD = '#E3C57E';
-const ORANGE = '#FF8C00';
+/** The verse on output (Program) — magenta. */
+const LIVE = '#FF2BD6';
+/** The verse queued in preview — what goes next — light blue. */
+const NEXT = '#7CC8FF';
 const line = 'rgba(255,255,255,0.09)';
 const glass = 'rgba(255,255,255,0.04)';
 const SERIF = 'Palatino Linotype, Palatino, Georgia, serif';
 
-const AmboScriptureDock: React.FC<AmboScriptureDockProps> = ({ scriptureLive, onFire, onClear, onClose }) => {
+const AmboScriptureDock: React.FC<AmboScriptureDockProps> = ({ scriptureLive, liveReference, onFire, onClear, onClose }) => {
   const [query, setQuery] = useState('');
   const [book, setBook] = useState<BibleBook>(BOOKS[41]); // Luke
   const [chapter, setChapter] = useState(15);
@@ -45,6 +50,17 @@ const AmboScriptureDock: React.FC<AmboScriptureDockProps> = ({ scriptureLive, on
   const [loading, setLoading] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const fireOnLoad = useRef(false);
+  /** refId of the verse currently on output; cleared when the scripture layer drops. */
+  const [liveRefId, setLiveRefId] = useState<string | null>(null);
+  useEffect(() => { if (!scriptureLive) setLiveRefId(null); }, [scriptureLive]);
+  const refIdFor = (n: number) => `${book.name.toLowerCase()}.${chapter}.${n}`;
+  /** Is verse n of the open chapter on Program? Uses the presenter's live reference when it has one. */
+  const isOnProgram = (n: number): boolean => {
+    if (!scriptureLive) return false;
+    const m = liveReference?.trim().match(/^(.*?)\s+(\d+):(\d+)(?:\s*[-–]\s*(\d+))?$/);
+    if (m) return m[1].toLowerCase() === book.name.toLowerCase() && +m[2] === chapter && n >= +m[3] && n <= (m[4] ? +m[4] : +m[3]);
+    return liveRefId === refIdFor(n);
+  };
 
   const autoNav = useSyncExternalStore(subscribeAutoNav, getAutoNav);
   const autoState = useSyncExternalStore(subscribeAutoScripture, getAutoScriptureState);
@@ -80,8 +96,11 @@ const AmboScriptureDock: React.FC<AmboScriptureDockProps> = ({ scriptureLive, on
 
   const fire = (v = verse) => {
     if (!v) return;
-    const cue = { refId: `${book.name.toLowerCase()}.${chapter}.${v.verse}`, reference: `${book.name} ${chapter}:${v.verse}`, translation, lines: [v.text] };
+    const cue = { refId: refIdFor(v.verse), reference: `${book.name} ${chapter}:${v.verse}`, translation, lines: [v.text] };
     onFire(cue);
+    setLiveRefId(cue.refId);
+    // Preview steps to the next verse so the following take is one press away.
+    if (verses.some(x => x.verse === v.verse + 1)) setSel(v.verse + 1);
     void syncActiveScriptureReading(cue, slug);
   };
 
@@ -182,13 +201,23 @@ const AmboScriptureDock: React.FC<AmboScriptureDockProps> = ({ scriptureLive, on
           ) : verses.length === 0 ? (
             <div className="text-center text-white/45 text-[12px] py-8 px-4">This chapter is not available offline in {translation} yet.</div>
           ) : verses.map(v => {
+            const isLiveVerse = isOnProgram(v.verse);
+            const isNextVerse = !isLiveVerse && v.verse === sel;
             const isReadingThis = autoOn && scriptureReading && scriptureReading.book === book.num && scriptureReading.chapter === chapter && scriptureReading.verse === v.verse && scriptureReading.verseWordIndex >= 0;
             return (
               <button key={v.verse} data-v={v.verse} onClick={() => setSel(v.verse)} onDoubleClick={() => { setSel(v.verse); fire(v); }}
                 className="w-full text-left px-3 py-2.5 rounded-lg flex gap-2.5 transition-colors"
-                style={{ background: v.verse === sel ? 'rgba(227,197,126,0.12)' : 'transparent', boxShadow: v.verse === sel ? `inset 3px 0 0 ${GOLD}` : undefined }}>
-                <span className="font-mono text-[11px] flex-none pt-0.5" style={{ color: GOLD, opacity: 0.85 }}>{v.verse}</span>
-                <span className="text-[13px] leading-snug" style={{ fontFamily: SERIF, color: v.verse === sel ? '#fff' : 'rgba(255,255,255,0.7)' }}>
+                title={isLiveVerse ? 'On output' : isNextVerse ? 'Preview — Send to Program takes this next' : 'Click to preview, double-click to take live'}
+                style={{
+                  background: isLiveVerse ? 'rgba(255,43,214,0.16)' : isNextVerse ? 'rgba(124,200,255,0.13)' : 'transparent',
+                  boxShadow: isLiveVerse ? `inset 3px 0 0 ${LIVE}, 0 0 0 1px rgba(255,43,214,0.45)` : isNextVerse ? `inset 3px 0 0 ${NEXT}, 0 0 0 1px rgba(124,200,255,0.35)` : undefined,
+                }}>
+                <span className="font-mono text-[11px] flex-none pt-0.5 flex flex-col items-start gap-1" style={{ color: isLiveVerse ? LIVE : isNextVerse ? NEXT : GOLD, opacity: 0.9 }}>
+                  {v.verse}
+                  {isLiveVerse && <span className="text-[8px] font-extrabold px-1 rounded" style={{ background: LIVE, color: '#2a0022' }}>LIVE</span>}
+                  {isNextVerse && <span className="text-[8px] font-extrabold px-1 rounded" style={{ background: NEXT, color: '#04202e' }}>NEXT</span>}
+                </span>
+                <span className="text-[13px] leading-snug" style={{ fontFamily: SERIF, color: isLiveVerse || isNextVerse ? '#fff' : 'rgba(255,255,255,0.7)' }}>
                   {isReadingThis
                     ? v.text.split(/\s+/).filter(Boolean).map((word, wi) => {
                         const isCurrent = wi === scriptureReading.verseWordIndex;
@@ -212,8 +241,8 @@ const AmboScriptureDock: React.FC<AmboScriptureDockProps> = ({ scriptureLive, on
         <div className="px-4 py-3 border-t flex flex-col gap-2 flex-none" style={{ borderColor: line }}>
           {verse && <ScriptureQuickBar className="flex-wrap" sample={{ text: verse.text, reference, translation }} />}
           {scriptureLive && (
-            <div className="flex items-center gap-2 text-[11px] px-2.5 py-1.5 rounded-md" style={{ color: ORANGE, background: 'rgba(255,140,0,0.1)', border: '1px solid rgba(255,140,0,0.3)' }}>
-              <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: ORANGE }} /> Scripture is live over the slide
+            <div className="flex items-center gap-2 text-[11px] px-2.5 py-1.5 rounded-md" style={{ color: LIVE, background: 'rgba(255,43,214,0.1)', border: '1px solid rgba(255,43,214,0.35)' }}>
+              <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: LIVE }} /> Scripture is live over the slide
             </div>
           )}
           <button onClick={() => fire()} disabled={!verse} className="h-10 rounded-lg text-white font-bold text-[13px] inline-flex items-center justify-center gap-2 disabled:opacity-40" style={{ background: 'linear-gradient(135deg,#D40055,#FF8C00)', boxShadow: '0 0 20px rgba(255,140,0,0.28)' }}>

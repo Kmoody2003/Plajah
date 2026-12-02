@@ -26,7 +26,7 @@ import {
 import { BUILTIN_FORMATS, isDateFormat } from './numfmt';
 import { parseFormula } from './parser';
 import { shiftRelative, toFormula } from './serialize';
-import { CellError, type Scalar } from './values';
+import { CellError, Rich, fromStored, type Scalar } from './values';
 import { allText, child, childrenOf, escapeXml, parseXml, type XNode } from './xml';
 
 // ── Colours ──────────────────────────────────────────────────────────────────
@@ -563,7 +563,11 @@ export function exportXlsx(wb: Workbook, opts: XlsxExportOptions = {}): Uint8Arr
       if (v === null) return null;
       if (typeof v === 'number') return Number.isFinite(v) ? { t: '', v: String(v) } : { t: 'e', v: '#NUM!' };
       if (typeof v === 'boolean') return { t: 'b', v: v ? '1' : '0' };
-      if (v instanceof CellError) return { t: 'e', v: v.code };
+      // Excel has no #UNIT!/#CURRENCY!: they travel as #VALUE!.
+      if (v instanceof CellError) return { t: 'e', v: v.code === '#UNIT!' || v.code === '#CURRENCY!' ? '#VALUE!' : v.code };
+      // Money is a number in Excel (the cell's currency format shows the symbol); a quantity or a
+      // value ± uncertainty has no Excel type, so it travels as its text.
+      if (v instanceof Rich) return v.kind === 'money' ? { t: '', v: String(v.num()) } : { t: 'str', v: v.text() };
       return { t: 'str', v: v };
     };
     const putCell = (row: number, col: number, xml: string) => {
@@ -575,7 +579,7 @@ export function exportXlsx(wb: Workbook, opts: XlsxExportOptions = {}): Uint8Arr
       const p = parseA1(a1)!;
       const s = cell.s ? ` s="${cell.s}"` : '';
       if (cell.f !== undefined) {
-        const cached: Scalar = engine ? engine.getValue(sh.id, p.row, p.col) : cell.c === undefined ? null : typeof cell.c === 'object' && cell.c !== null ? new CellError((cell.c as { e: string }).e as never) : cell.c;
+        const cached: Scalar = engine ? engine.getValue(sh.id, p.row, p.col) : fromStored(cell.c);
         const area = spillAt.get(a1);
         const fx = escapeXml(exportFormula(cell.f));
         const vx = valueXml(cached);
@@ -595,7 +599,11 @@ export function exportXlsx(wb: Workbook, opts: XlsxExportOptions = {}): Uint8Arr
       } else if (cell.v !== undefined) {
         if (typeof cell.v === 'string') putCell(p.row, p.col, `<c r="${a1}"${s} t="s"><v>${sIdx(cell.v)}</v></c>`);
         else if (typeof cell.v === 'boolean') putCell(p.row, p.col, `<c r="${a1}"${s} t="b"><v>${cell.v ? 1 : 0}</v></c>`);
-        else putCell(p.row, p.col, `<c r="${a1}"${s}><v>${Number.isFinite(cell.v) ? cell.v : 0}</v></c>`);
+        else if (typeof cell.v === 'object') {
+          // Money / quantity / value ± σ: through the same rules as computed values.
+          const rv = valueXml(fromStored(cell.v));
+          if (rv) putCell(p.row, p.col, rv.t === 'str' ? `<c r="${a1}"${s} t="s"><v>${sIdx(rv.v)}</v></c>` : `<c r="${a1}"${s}${rv.t ? ` t="${rv.t}"` : ''}><v>${escapeXml(rv.v)}</v></c>`);
+        } else putCell(p.row, p.col, `<c r="${a1}"${s}><v>${Number.isFinite(cell.v) ? cell.v : 0}</v></c>`);
       } else if (cell.s) putCell(p.row, p.col, `<c r="${a1}"${s}/>`);
     }
     for (const k of Object.keys(sh.rowHeights ?? {})) maxR = Math.max(maxR, Number(k));

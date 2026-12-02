@@ -28,7 +28,7 @@ import {
   collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
   onSnapshot, query, where,
 } from 'firebase/firestore';
-import { db } from './backendService';
+import { opsDb } from './firebase';
 import {
   PUBLIC_DOMAIN_HYMNS,
   PUBLIC_DOMAIN_GOSPEL_SONGS,
@@ -77,7 +77,7 @@ export const commitmentMeta = (k: Commitment): CommitmentMeta =>
 export const IS_ON_RECORD: Commitment[] = ['VERIFIED', 'WORKING_ON_IT'];
 
 // ═══ Pad Skins ═══════════════════════════════════════════════════════════════
-// Skins govern the PAPER tier only (Pad / Tracklist / Arrange / Board / Sessions
+// Skins govern the PAPER tier only (Pad / Tracklist / Album Arranger / Board / Sessions
 // / Notebook). The INSTRUMENT tier (Beats / Sequence / Mixer / Score / Feel)
 // holds a matte slab in every skin and inherits only `accent`. Letting skin
 // tokens reach the instrument tier is a bug, not a shortcut.
@@ -313,7 +313,7 @@ export interface MelosSong {
 }
 
 // ═══ Arrangement — album running order & live setlists ═══════════════════════
-// NOTE ON THE WORD: "Arrange" in Melos is the ALBUM RUNNING ORDER / LIVE SETLIST.
+// NOTE ON THE WORD: the "Album Arranger" room (id 'arrange') is the ALBUM RUNNING ORDER / LIVE SETLIST.
 // Per-song structure is the LyricBlock order. The Beats room's FL-style pattern
 // playlist is called "Sequence" precisely so it doesn't collide with this.
 
@@ -339,8 +339,25 @@ export interface MelosArrangement {
   serviceDate?: string;
   liturgicalTheme?: string;
   slotCues?: Record<string, ArrangementSlotCue>;
+  /** Set when this running order is published to Chora as the artist's own
+   *  (private) playlist. Order syncs both ways — see services/melosChoraPlaylist.
+   *  null = unlinked. */
+  choraPlaylist?: ChoraPlaylistLink | null;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface ChoraPlaylistLink {
+  /** personal_playlists/{playlistId} in the main database. */
+  playlistId: string;
+  /** Who published it — the only account that can read the playlist. */
+  ownerUid: string;
+  /** songId → personal_tracks id for every song that had rendered audio. */
+  trackMap: Record<string, string>;
+  /** Playlist trackIds as both sides last agreed — the three-way merge base. */
+  base: string[];
+  publishedAt: number;
+  syncedAt: number;
 }
 
 // ═══ Inspiration board ═══════════════════════════════════════════════════════
@@ -963,8 +980,8 @@ const COL = 'melosProductions';
 const stripUndefined = <T extends object>(o: T): T =>
   JSON.parse(JSON.stringify(o, (_k, v) => (v === undefined ? undefined : v)));
 
-const prodRef = (prodId: string) => doc(db, COL, prodId);
-const sub = (prodId: string, name: string) => collection(db, COL, prodId, name);
+const prodRef = (prodId: string) => doc(opsDb, COL, prodId);
+const sub = (prodId: string, name: string) => collection(opsDb, COL, prodId, name);
 
 export async function fetchProduction(prodId: string): Promise<MelosProduction | null> {
   try {
@@ -1002,7 +1019,7 @@ export async function deleteProduction(prodId: string) {
 /** Every production the user owns or collaborates on. */
 export async function fetchMyProductions(uidStr: string): Promise<MelosProduction[]> {
   try {
-    const q = query(collection(db, COL), where('memberUids', 'array-contains', uidStr));
+    const q = query(collection(opsDb, COL), where('memberUids', 'array-contains', uidStr));
     const snap = await getDocs(q);
     return snap.docs.map(d => d.data() as MelosProduction).sort((a, b) => b.updatedAt - a.updatedAt);
   } catch (e: any) {
@@ -1015,7 +1032,7 @@ export async function fetchMyProductions(uidStr: string): Promise<MelosProductio
 
 export function subProductions(uidStr: string, cb: (rows: MelosProduction[]) => void): () => void {
   try {
-    const q = query(collection(db, COL), where('memberUids', 'array-contains', uidStr));
+    const q = query(collection(opsDb, COL), where('memberUids', 'array-contains', uidStr));
     return onSnapshot(q,
       s => cb(s.docs.map(d => d.data() as MelosProduction).sort((a, b) => b.updatedAt - a.updatedAt)),
       e => console.warn('[melos] productions sub failed:', (e as Error)?.message?.slice(0, 160)));
@@ -1031,13 +1048,13 @@ function subscribe<T>(prodId: string, name: string, cb: (rows: T[]) => void): ()
   } catch { return () => {}; }
 }
 async function put<T extends { id: string }>(prodId: string, name: string, row: T) {
-  try { await setDoc(doc(db, COL, prodId, name, row.id), stripUndefined(row)); } catch {}
+  try { await setDoc(doc(opsDb, COL, prodId, name, row.id), stripUndefined(row)); } catch {}
 }
 async function patchRow(prodId: string, name: string, id: string, p: object) {
-  try { await updateDoc(doc(db, COL, prodId, name, id), stripUndefined({ ...p, updatedAt: Date.now() })); } catch {}
+  try { await updateDoc(doc(opsDb, COL, prodId, name, id), stripUndefined({ ...p, updatedAt: Date.now() })); } catch {}
 }
 async function remove(prodId: string, name: string, id: string) {
-  try { await deleteDoc(doc(db, COL, prodId, name, id)); } catch {}
+  try { await deleteDoc(doc(opsDb, COL, prodId, name, id)); } catch {}
 }
 async function fetchAll<T>(prodId: string, name: string): Promise<T[]> {
   try {

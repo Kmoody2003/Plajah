@@ -13,6 +13,7 @@ import TvBrandBackdrop from './TvBrandBackdrop';
 import TvWindowedRail, { scrollRowIntoView, scrollBehaviorForMove } from './TvWindowedRail';
 import { stationItem } from './choraTvSections';
 import { consumePendingMatterSearch } from '../../services/tv/matterCastingBridge';
+import { hostedThumbUrl } from '../../services/video/playback';
 
 /**
  * Global TV search — one box, every catalogue.
@@ -258,7 +259,7 @@ const albumHit = (a: Album, open: (a: Album) => void): Hit => ({
 });
 const videoHit = (v: Video, open: (v: Video) => void): Hit => ({
   id: v.id, title: v.title, subtitle: v.artist || '', shape: 'wide',
-  image: (v as any).muxPlaybackId ? `https://image.mux.com/${(v as any).muxPlaybackId}/thumbnail.jpg?width=480&time=5` : (v.thumbnailUrl || (v as any).coverImageUrl),
+  image: hostedThumbUrl(v as any, 'width=480&time=5') || v.thumbnailUrl || (v as any).coverImageUrl,
   open: () => open(v),
 });
 

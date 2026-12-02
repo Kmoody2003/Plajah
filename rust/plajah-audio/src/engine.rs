@@ -3,6 +3,10 @@
 use crate::aura::AuraRack;
 use crate::diffuser::{Diffuser, VeilSpec};
 use crate::bajo::BajoRack;
+use crate::lyra::LyraRack;
+use crate::tonos::TonosRack;
+use crate::orch::OrchRack;
+use crate::volta::{VoltaRack, VOLTA_PROBE_COUNT};
 use crate::lfo::Lfo;
 use crate::modmatrix::{ModMatrix, ModSource, ModValues, Route};
 use crate::osc::Rng;
@@ -33,6 +37,13 @@ struct ScheduledEvent {
     note: f32,
     velocity: f32,
     voice_id: u32,
+    /// KERA: the sample slot to play (-1 = a synth note), its zone detune and play-start frame.
+    slot: i32,
+    detune_cents: f32,
+    start_frame: f64,
+    /// SOMA deep skin (`note_on_deep`): layer level and the cloud's new floor; 0 top = not deep.
+    deep_gain: f32,
+    deep_top: f32,
 }
 
 pub struct Engine {
@@ -66,9 +77,22 @@ pub struct Engine {
     /// 15 IPS magnetic tape saturation & head bump → 60Hz mains hum & oxide crackle.
     aura: AuraRack,
 
+    /// LYRA's amp stages: electric guitar amp + cab, tine piano preamp + stereo tremolo.
+    lyra: LyraRack,
+    /// TONOS sympathetic strings (sitar tarafs, sarangi, nyckelharpa…).
+    tonos: TonosRack,
+    /// ARCO's deep bodies (and the rest of the orchestra & guitar family's racks).
+    orch: OrchRack,
+    /// VOLTA's dual-mode vintage BBD / modern stereo chorus & circuit telemetry rack.
+    volta: VoltaRack,
+
     events: Vec<ScheduledEvent>,
     events_dirty: bool,
+    /// `soma_excitation` output.
+    excite: Vec<f32>,
     frame_counter: u64,
+    /// Frames of continuous silence with no voice sounding (see `render`'s idle skip).
+    idle_frames: u64,
 
     pub layout: Layout,
     pub position: Position,
@@ -101,6 +125,10 @@ impl Engine {
             veil: Diffuser::new(sr_real),
             bajo: BajoRack::new(sr_real),
             aura: AuraRack::new(sr_real),
+            lyra: LyraRack::new(sr_real),
+            tonos: TonosRack::new(sr_real),
+            orch: OrchRack::new(),
+            volta: VoltaRack::new(sr_real),
             voices,
             lfos: [Lfo::default(); NUM_LFO],
             tables,
@@ -111,7 +139,9 @@ impl Engine {
             upload: vec![0.0; 64 * 2048],
             events: Vec::with_capacity(1024),
             events_dirty: false,
+            excite: Vec::new(),
             frame_counter: 0,
+            idle_frames: 0,
             layout: Layout::Stereo,
             position: Position::default(),
             iamf_role: IamfRole::Object,
@@ -139,6 +169,18 @@ impl Engine {
             return;
         }
         self.tables[slot] = WaveTable::from_frames(&self.upload[..need], frames, frame_size);
+    }
+
+    /// Load a custom LFO breakpoint curve or step-sequencer lane from `upload[..count]`.
+    pub fn set_lfo_custom(&mut self, slot: usize, count: usize, stepped: bool) {
+        if slot >= NUM_LFO || count == 0 || count > self.upload.len() {
+            return;
+        }
+        let slice = &self.upload[..count];
+        self.lfos[slot].set_custom(slice, stepped);
+        for v in self.voices.iter_mut() {
+            v.lfos[slot].set_custom(slice, stepped);
+        }
     }
 
     /// Load a sample into a slot from the staged upload buffer (channel-major).
@@ -185,6 +227,58 @@ impl Engine {
         }
     }
 
+    /// SOMA deep skin: a SOMA strike plus its GPU-rendered upper membrane from `slot` at `gain`;
+    /// the voice's noise cloud stops below `top_ratio` (× base pitch), where the real modes are.
+    pub fn note_on_deep(&mut self, note: f32, vel: f32, voice_id: u32, frame_offset: u32, slot: i32, gain: f32, top_ratio: f32) {
+        self.note_on(note, vel, voice_id, frame_offset);
+        if let Some(v) = self.voices.iter_mut().filter(|v| v.active && v.voice_id == voice_id).max_by_key(|v| v.age) {
+            // SOMA reads `top_ratio` as the cloud's new floor; TONOS reads it as the take (0/1).
+            if !v.set_soma_deep(slot, gain, top_ratio) {
+                v.set_tonos_deep(slot, gain, top_ratio.round().max(0.0) as u32, &self.params, &self.samples);
+            }
+        }
+    }
+
+    /// A TONOS note on this engine's parameters, as the GPU deep body needs it: the force the
+    /// strings put on the bridge (`frames` samples — what drives the GPU's body modes), then the
+    /// sound of the body's broad floors for the same note (`frames` more), then the rest of the body
+    /// (`frames` more: the floors add to it coherently, and the deep body is matched to what they
+    /// add). Played from `deep_seed(note, variant)`, as a deep note-on replays it.
+    /// Main-thread use only: it allocates.
+    pub fn tonos_excitation(&mut self, note: f32, vel: f32, variant: u32, frames: usize) -> &[f32] {
+        let mut voice = crate::tonos::TonosVoice::new(self.sr);
+        let mut rng = Rng(crate::tonos::deep_seed(note, variant));
+        voice.trigger(crate::voice::midi_to_hz(note), vel.clamp(0.0, 1.0), &self.params, &mut rng);
+        self.excite.clear();
+        self.excite.resize(frames * 3, 0.0);
+        for i in 0..frames {
+            voice.render_sample(1.0, 0.0, &mut rng);
+            self.excite[i] = voice.last_bridge_force;
+            self.excite[frames + i] = voice.last_floor;
+            self.excite[2 * frames + i] = voice.last_rest;
+        }
+        &self.excite
+    }
+
+    /// A SOMA strike on this engine's parameters, as the GPU deep skin needs it: the force the
+    /// voice feeds its membrane modes (`frames` samples — what drives the thousands of GPU modes, so
+    /// they hear the same contact, slap and rim wave as the 16 the CPU steps), then the noise
+    /// cloud's output for the same strike (`frames` more — the level the deep skin is matched to).
+    /// Main-thread use only: it allocates.
+    pub fn soma_excitation(&mut self, note: f32, vel: f32, seed: u32, frames: usize) -> &[f32] {
+        let mut voice = crate::soma::SomaVoice::new(self.sr);
+        let mut rng = Rng(seed | 1);
+        voice.trigger(crate::voice::midi_to_hz(note), vel.clamp(0.0, 1.0), &self.params, &mut rng);
+        self.excite.clear();
+        self.excite.resize(frames * 2, 0.0);
+        for i in 0..frames {
+            voice.render_sample(&self.params, 1.0, 0.0, &mut rng);
+            self.excite[i] = voice.last_exciter_force;
+            self.excite[frames + i] = voice.last_cloud;
+        }
+        &self.excite
+    }
+
     pub fn set_route(&mut self, index: usize, source: u32, dest: u32, depth: f32, via: u32) {
         if index >= crate::modmatrix::MAX_ROUTES {
             return;
@@ -225,6 +319,84 @@ impl Engine {
         }
     }
 
+    /// Set a parameter. Switching on an orchestra-family model allocates its voices here (at patch
+    /// load), never while rendering.
+    pub fn set_param(&mut self, id: u32, value: f32) {
+        self.params.set(id, value);
+        if crate::orch::is_enable(id) && value > 0.5 {
+            self.ensure_orch();
+        }
+    }
+
+    fn ensure_orch(&mut self) {
+        let kind = crate::orch::kind_for(&self.params);
+        if kind == crate::orch::KIND_NONE {
+            return;
+        }
+        for v in self.voices.iter_mut() {
+            v.orch.ensure(kind);
+            v.orch.set_sample_rate(self.sr);
+        }
+        self.orch.ensure(kind);
+    }
+
+    /// Orchestra family: give the new voice its role (instrument, seat, players) and re-voice the
+    /// chord it joins. Notes that start within 40 ms of each other are one chord: an ensemble deals
+    /// them out top to bottom across its sections; a single section divides its players among the
+    /// notes it holds (divisi).
+    fn orch_assign(&mut self, kind: u8, new_idx: usize, note: f32) {
+        use crate::orch::{assign_sections, ensemble, Role};
+        let Some(e) = ensemble(kind, &self.params) else { return };
+        let recent = (self.sr * 0.04) as u32;
+        let mut idx = [0usize; MAX_VOICES];
+        let mut notes = [0.0f32; MAX_VOICES];
+        let mut n = 0;
+        let mut held = 0;
+        for (i, v) in self.voices.iter().enumerate() {
+            if i == new_idx {
+                continue;
+            }
+            if v.orch_held_kind(kind) {
+                held += 1;
+            }
+            if let Some(nt) = v.orch_recent(kind, recent) {
+                idx[n] = i;
+                notes[n] = nt;
+                n += 1;
+            }
+        }
+        idx[n] = new_idx;
+        notes[n] = note;
+        n += 1;
+        let mut order = [0usize; MAX_VOICES];
+        for (k, o) in order.iter_mut().enumerate().take(n) {
+            *o = k;
+        }
+        order[..n].sort_by(|&a, &b| notes[b].partial_cmp(&notes[a]).unwrap_or(core::cmp::Ordering::Equal));
+        let mut sorted = [0.0f32; MAX_VOICES];
+        for k in 0..n {
+            sorted[k] = notes[order[k]];
+        }
+        let mut sec = [0usize; MAX_VOICES];
+        assign_sections(&sorted[..n], &e, &mut sec[..n]);
+        let mut per = [0usize; 5];
+        for k in 0..n {
+            per[sec[k].min(4)] += 1;
+        }
+        for k in 0..n {
+            let s = sec[k].min(e.n.max(1) - 1);
+            let divisi = if e.single { (held + 1).max(n) } else { per[s] };
+            let sc = e.secs[s];
+            let role = Role { inst: sc.inst, section: sc.seat, players: (sc.players / divisi.max(1)).max(1), bus: sc.bus };
+            let vi = idx[order[k]];
+            let changed = self.voices[vi].orch.set_role(role);
+            if vi != new_idx && changed {
+                let params = &self.params;
+                self.voices[vi].orch_retrigger(params);
+            }
+        }
+    }
+
     pub fn note_on(&mut self, note: f32, vel: f32, voice_id: u32, frame_offset: u32) {
         let mono = self.params.get(P_VOICE_MODE) > 0.5;
         let legato = self.params.get(P_VOICE_MODE) > 1.5;
@@ -238,6 +410,9 @@ impl Engine {
                     v.note = note;
                     v.velocity = vel.clamp(0.0, 1.0);
                     v.voice_id = voice_id;
+                    if !v.lyra_slur(note, vel, &self.params) && !v.tonos_slur(note, vel, &self.params) {
+                        v.orch_slur(note, vel, &self.params);
+                    }
                     return;
                 }
                 let sr = self.sr;
@@ -248,7 +423,75 @@ impl Engine {
             }
         }
 
-        let glide_from = if self.params.get(P_GLIDE) > 0.0005 {
+        // LYRA's own legato for bowed/blown models in poly mode: a note that arrives while exactly
+        // one note has been sounding for a while is a slur into it; notes that start together
+        // (a chord, a double stop, a section pad) stay separate voices.
+        if self.params.get(LYRA_BASE + LY_ENABLE) > 0.5 && self.params.get(LYRA_BASE + LY_LEGATO) > 0.5 {
+            let min_age = (self.sr * 0.06) as u32;
+            let mut held = self.voices.iter_mut().filter_map(|v| v.lyra_held().map(|t| (t, v)));
+            if let (Some((t, v)), None) = (held.next(), held.next()) {
+                if t > min_age {
+                    v.note = note;
+                    v.velocity = vel.clamp(0.0, 1.0);
+                    v.voice_id = voice_id;
+                    v.lyra_slur(note, vel, &self.params);
+                    return;
+                }
+            }
+        }
+
+        // TONOS legato: a note into exactly one held string slides the stopping finger (a chord stays a chord).
+        if self.params.get(TONOS_BASE + TN_ENABLE) > 0.5 && self.params.get(TONOS_BASE + TN_LEGATO) > 0.5 {
+            let min_age = (self.sr * 0.06) as u32;
+            let mut held = self.voices.iter_mut().filter_map(|v| v.tonos_held().map(|t| (t, v)));
+            if let (Some((t, v)), None) = (held.next(), held.next()) {
+                if t > min_age {
+                    v.note = note;
+                    v.velocity = vel.clamp(0.0, 1.0);
+                    v.voice_id = voice_id;
+                    v.tonos_slur(note, vel, &self.params);
+                    return;
+                }
+            }
+        }
+
+        // Orchestra-family legato (single instrument): a note into exactly one held, sustained note
+        // is one bow / one breath — the finger, valve or slide moves.
+        let orch_kind = crate::orch::kind_for(&self.params);
+        let arco_on = orch_kind == crate::orch::KIND_ARCO;
+        if orch_kind != crate::orch::KIND_NONE && crate::orch::legato_on(orch_kind, &self.params) {
+            let min_age = (self.sr * 0.06) as u32;
+            let mut held = self.voices.iter_mut().filter_map(|v| v.orch_held().map(|t| (t, v)));
+            if let (Some((t, v)), None) = (held.next(), held.next()) {
+                if t > min_age {
+                    v.note = note;
+                    v.velocity = vel.clamp(0.0, 1.0);
+                    v.voice_id = voice_id;
+                    v.orch_slur(note, vel, &self.params);
+                    return;
+                }
+            }
+        }
+
+        if self.params.get(VOLTA_BASE + VL_ENABLE) > 0.5 {
+            let vmode = self.params.get(VOLTA_BASE + VL_VOICE_MODE).round() as u32;
+            if vmode == 2 {
+                if let Some(v) = self.voices.iter_mut().find(|v| v.active && !v.released && v.volta_probes().is_some()) {
+                    v.velocity = vel.clamp(0.0, 1.0);
+                    v.voice_id = voice_id;
+                    v.volta_slur(note, &self.params);
+                    return;
+                }
+            }
+            if vmode >= 1 {
+                for v in self.voices.iter_mut() {
+                    if v.active && v.volta_probes().is_some() {
+                        v.note_off();
+                    }
+                }
+            }
+        }
+        let glide_from = if self.params.get(P_GLIDE) > 0.0005 || (self.params.get(VOLTA_BASE + VL_ENABLE) > 0.5 && self.params.get(VOLTA_BASE + VL_GLIDE) > 0.0005) {
             self.voices.iter().find(|v| v.active).map(|v| v.note)
         } else {
             None
@@ -279,13 +522,37 @@ impl Engine {
         self.age_counter += 1;
         let age = self.age_counter;
         let sr = self.sr;
+        if orch_kind != crate::orch::KIND_NONE {
+            // The role first (the trigger reads it), then the chord around it.
+            self.orch_assign(orch_kind, idx, note);
+        }
         let params = &self.params;
         let v = &mut self.voices[idx];
         v.note_on(note, vel, voice_id, params, glide_from, frame_offset, sr);
         v.age = age;
+        if arco_on && self.params.get(ARCO_BASE + AR_BASS_OCTAVE) > 0.5 && self.params.get(ARCO_BASE + AR_ENSEMBLE) >= 1.5 {
+            // Basses double the lowest cello note an octave down (same voice id: one note-off).
+            let is_low_cello = self.voices[idx].orch.arco.as_ref().map(|a| a.role.section == 3).unwrap_or(false)
+                && !self.voices.iter().enumerate().any(|(i, v)| i != idx && v.orch_held_kind(crate::orch::KIND_ARCO) && v.note < note);
+            if is_low_cello && note - 12.0 >= 28.0 {
+                if let Some(j) = self.voices.iter().position(|v| !v.active) {
+                    let ens = self.params.get(ARCO_BASE + AR_ENSEMBLE).round() as usize;
+                    let size = crate::arco::ensemble_sections(ens, true).0[4].2;
+                    self.voices[j].orch.set_role(crate::orch::Role { inst: 3, section: 4, players: size, bus: 3 });
+                    self.age_counter += 1;
+                    let age2 = self.age_counter;
+                    let params = &self.params;
+                    let v2 = &mut self.voices[j];
+                    v2.note_on(note - 12.0, vel, voice_id, params, None, frame_offset, sr);
+                    v2.age = age2;
+                }
+            }
+        }
 
-        for l in self.lfos.iter_mut() {
-            l.retrigger_now(&mut self.rng);
+        for (li, l) in self.lfos.iter_mut().enumerate() {
+            if self.params.get(lfo_param(li, L_PER_VOICE)) <= 0.5 {
+                l.retrigger_now(&mut self.rng);
+            }
         }
     }
 
@@ -308,12 +575,25 @@ impl Engine {
         if hard {
             // A hard stop has to flush the Veil too. A sixty-second diffusion tail surviving a
             // panic-stop is exactly the bug that makes people stop trusting the stop button.
+            self.events.clear();
+            self.events_dirty = false;
             self.veil.clear();
+            self.tonos.clear();
+            self.bajo.clear();
+            self.aura.clear();
+            self.lyra.clear();
+            self.volta.clear();
         }
     }
 
     pub fn active_voices(&self) -> u32 {
         self.voices.iter().filter(|v| v.active).count() as u32
+    }
+
+    /// Live VOLTA circuit-node voltage/RMS telemetry (nodes 0..6: VCO, Wavefold, Ladder, SVF, Diode/Out, PSU Rail, Temp).
+    pub fn volta_probe(&self, node: u32) -> f32 {
+        let i = node as usize;
+        if i < VOLTA_PROBE_COUNT { self.volta.last_probes[i] } else { 0.0 }
     }
 
     // ── Absolute-time scheduling (the offline-render path) ───────────────────
@@ -322,7 +602,28 @@ impl Engine {
         if self.events.len() >= MAX_EVENTS || !frame.is_finite() {
             return;
         }
-        self.events.push(ScheduledEvent { frame: frame.max(0.0) as u64, on: true, note, velocity, voice_id });
+        self.events.push(ScheduledEvent { frame: frame.max(0.0) as u64, on: true, note, velocity, voice_id, slot: -1, detune_cents: 0.0, start_frame: 0.0, deep_gain: 0.0, deep_top: 0.0 });
+        self.events_dirty = true;
+    }
+
+    /// The KERA twin of `schedule_note_on`: a sampled voice queued at an absolute frame, so a
+    /// sampler track bounces offline exactly as it plays live.
+    #[allow(clippy::too_many_arguments)]
+    pub fn schedule_note_on_sampled(&mut self, note: f32, velocity: f32, voice_id: u32, frame: f64, slot: i32, detune_cents: f32, start_frame: f64) {
+        if self.events.len() >= MAX_EVENTS || !frame.is_finite() {
+            return;
+        }
+        self.events.push(ScheduledEvent { frame: frame.max(0.0) as u64, on: true, note, velocity, voice_id, slot, detune_cents, start_frame, deep_gain: 0.0, deep_top: 0.0 });
+        self.events_dirty = true;
+    }
+
+    /// The SOMA deep twin of `schedule_note_on` (offline bounces).
+    #[allow(clippy::too_many_arguments)]
+    pub fn schedule_note_on_deep(&mut self, note: f32, velocity: f32, voice_id: u32, frame: f64, slot: i32, gain: f32, top_ratio: f32) {
+        if self.events.len() >= MAX_EVENTS || !frame.is_finite() {
+            return;
+        }
+        self.events.push(ScheduledEvent { frame: frame.max(0.0) as u64, on: true, note, velocity, voice_id, slot, detune_cents: 0.0, start_frame: 0.0, deep_gain: gain, deep_top: top_ratio.max(1e-3) });
         self.events_dirty = true;
     }
 
@@ -330,7 +631,7 @@ impl Engine {
         if self.events.len() >= MAX_EVENTS || !frame.is_finite() {
             return;
         }
-        self.events.push(ScheduledEvent { frame: frame.max(0.0) as u64, on: false, note: 0.0, velocity: 0.0, voice_id });
+        self.events.push(ScheduledEvent { frame: frame.max(0.0) as u64, on: false, note: 0.0, velocity: 0.0, voice_id, slot: -1, detune_cents: 0.0, start_frame: 0.0, deep_gain: 0.0, deep_top: 0.0 });
         self.events_dirty = true;
     }
 
@@ -366,7 +667,11 @@ impl Engine {
             }
             // Anything already in the past fires immediately rather than being dropped.
             let offset = ev.frame.saturating_sub(start) as u32;
-            if ev.on {
+            if ev.on && ev.slot >= 0 && ev.deep_top > 0.0 {
+                self.note_on_deep(ev.note, ev.velocity, ev.voice_id, offset, ev.slot, ev.deep_gain, ev.deep_top);
+            } else if ev.on && ev.slot >= 0 {
+                self.note_on_sampled(ev.note, ev.velocity, ev.voice_id, offset, ev.slot, ev.detune_cents, ev.start_frame);
+            } else if ev.on {
                 self.note_on(ev.note, ev.velocity, ev.voice_id, offset);
             } else {
                 self.note_off(ev.voice_id);
@@ -389,6 +694,17 @@ impl Engine {
         let nch = self.layout.channels();
         for c in 0..nch {
             self.scratch[c][..frames].fill(0.0);
+        }
+
+        // Idle skip. With no voice sounding and the output silent for half a second, every tail
+        // (Veil, delay, ensemble, tape) has died away — running the racks over silence is pure
+        // cost, and a song with a dozen pad instruments paid it for every one, every block. A
+        // frozen Veil keeps sounding, so it never goes quiet enough to be skipped. The next note
+        // wakes the engine (drain_events above activates its voice before this check).
+        let any_voice = self.voices.iter().any(|v| v.active);
+        if !any_voice && self.idle_frames >= (self.sr * 0.5) as u64 {
+            self.frame_counter += frames as u64;
+            return;
         }
 
         // Global (non-per-voice) modulation sources, refreshed once per block.
@@ -424,13 +740,47 @@ impl Engine {
         // Split the borrow: voices render into scratch while reading shared state immutably.
         // `veil`, `bajo` and `aura` come out in the same destructure because all three need
         // `scratch` and a second `let Engine { .. } = self` would be a double mutable borrow.
-        let Engine { voices, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, .. } = self;
+        let Engine { voices, lfos, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, lyra, tonos, orch, volta, .. } = self;
         let mut active_cnt = 0u32;
+        orch.clear_bus(frames);
         for v in voices.iter_mut() {
             if v.active {
                 active_cnt += 1;
-                v.render(scratch, frames, params, matrix, &globals, tables, samples, *sr, *layout, *position, &wf);
+                v.render(scratch, frames, params, matrix, &globals, lfos, bps, tables, samples, *sr, *layout, *position, &wf, orch.bus());
             }
+        }
+        orch.process(scratch, frames, nch, params, *sr);
+
+        let mut vp_cnt = 0.0f32;
+        let mut vp_acc = [0.0f32; VOLTA_PROBE_COUNT];
+        for v in voices.iter() {
+            if let Some(pr) = v.volta_probes() {
+                vp_cnt += 1.0;
+                for i in 0..5 {
+                    vp_acc[i] = vp_acc[i].max(pr[i]);
+                }
+                vp_acc[5] += pr[5];
+                vp_acc[6] += pr[6];
+            }
+        }
+        if vp_cnt > 0.0 {
+            volta.last_probes[..5].copy_from_slice(&vp_acc[..5]);
+            volta.last_probes[5] = vp_acc[5] / vp_cnt;
+            volta.last_probes[6] = vp_acc[6] / vp_cnt;
+        } else {
+            volta.last_probes[..5].fill(0.0);
+            volta.last_probes[5] = 1.0;
+            volta.last_probes[6] = params.get(VOLTA_BASE + VL_BIAS_TEMP);
+        }
+        if VoltaRack::active(params) {
+            volta.process(scratch, frames, nch, params, active_cnt);
+        }
+
+        if LyraRack::active(params) {
+            lyra.process(scratch, frames, nch, params);
+        }
+        if TonosRack::active(params) {
+            tonos.process(scratch, frames, nch, params);
         }
 
         // AURA's vintage rack (VCA/LPG Gate → Phaser → BBD String Ensemble → 15 IPS Tape & Mains Floor).
@@ -473,7 +823,46 @@ impl Engine {
                 scratch[c][s] = crate::filter::tanh_fast(x * 0.85);
             }
         }
+        let mut peak = 0.0f32;
+        for c in 0..nch {
+            for s in 0..frames {
+                peak = peak.max(scratch[c][s].abs());
+            }
+        }
+        if any_voice || peak > 1.0e-5 { self.idle_frames = 0; } else { self.idle_frames += frames as u64; }
         self.frame_counter += frames as u64;
         let _ = MAX_UNISON;
+    }
+}
+
+#[cfg(test)]
+mod tonos_deep_tests {
+    use super::*;
+
+    /// The recorder and a live engine voice play the same string: `tonos_excitation` and a deep
+    /// note-on replay identical bridge forces, sample for sample.
+    #[test]
+    fn tonos_deep_recorder_matches_the_live_voice() {
+        for (inst, note) in [(16.0f32, 64.0f32), (19.0, 57.0), (40.0, 60.0)] {
+            let mut e = Engine::new(48000.0);
+            e.params.set(TONOS_BASE + TN_ENABLE, 1.0);
+            e.params.set(TONOS_BASE + TN_INSTRUMENT, inst);
+            let n = 4096usize;
+            let rec: Vec<f32> = e.tonos_excitation(note, 0.75, 0, n)[..n].to_vec();
+            // A slot of silence, long enough.
+            e.sample_begin(0, 48000, 2, 48000.0, 60.0, 0, 0, 0);
+            e.sample_end(0);
+            e.note_on_deep(note, 0.75, 1, 0, 0, 1.0, 0.0);
+            let mut live = Vec::with_capacity(n);
+            for _ in 0..n / 64 {
+                e.render(64);
+                // The probe reads the last sample of each block; record those.
+                let v = e.voices.iter().find(|v| v.active).expect("voice");
+                live.push(v.tonos_probe().0);
+            }
+            for (k, f) in live.iter().enumerate() {
+                assert_eq!(*f, rec[k * 64 + 63], "inst {inst}: bridge force differs at block {k}");
+            }
+        }
     }
 }

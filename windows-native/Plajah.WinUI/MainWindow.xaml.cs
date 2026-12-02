@@ -26,12 +26,24 @@ public sealed partial class MainWindow : Window
     private AppWindow? _appWindow;
     private readonly PlajahStudioBridgeService _studioBridge;
     private readonly NdiReceiverService _ndiRecv = new();
+    private CrossoverNativeService? _crossoverSvc;
+    private CrossoverNativeService Crossover => _crossoverSvc ??= new CrossoverNativeService((type, payload) => DispatcherQueue.TryEnqueue(() => PostNativeMessage(type, payload)));
+    /// <summary>Plajah Build machine bridge: serial / TCP G-code streaming and mDNS discovery (FAB_MACHINE_*).</summary>
+    private FabMachineBridge? _fabBridge;
+    private FabMachineBridge Fab => _fabBridge ??= new FabMachineBridge((type, payload) => DispatcherQueue.TryEnqueue(() => PostNativeMessage(type, payload)));
     /// <summary>Stage Program out as NDI / OMT / SRT (frames arrive from the page through a shared buffer).</summary>
     private ProgramOutputHub? _programOutHub;
     private ProgramOutputHub ProgramOut => _programOutHub ??= new ProgramOutputHub(() => _studioBridge.NdiDllPath);
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _programOutTimer;
     private string _programOutLastStatus = "";
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _liveLevelTimer;
+    /// <summary>Chora multitrack capture from an ASIO interface/console (one open driver per process).</summary>
+    private readonly AsioMultitrackRecorder _asioRec = new();
+    private readonly WindowsFileExplorerService _fileExplorer = new();
+    private readonly WindowsStorageConnectorService _connectors = new();
+    private WindowsSyncEngine? _syncEngine;
+    private WindowsSyncEngine SyncEngine => _syncEngine ??= new WindowsSyncEngine((type, payload) => DispatcherQueue.TryEnqueue(() => PostNativeMessage(type, payload)));
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _asioLevelTimer;
     private DateTime _lastNavRecovery = DateTime.MinValue;
     private DateTime _lastRendererRecovery = DateTime.MinValue;
     private bool _localShellAvailable;
@@ -141,6 +153,8 @@ public sealed partial class MainWindow : Window
     {
         if (System.Threading.Interlocked.Exchange(ref _shuttingDown, 1) == 1) return;
         App.IsShuttingDown = true;
+        // Machines first: stop any running G-code job and release the ports before the process goes.
+        try { _fabBridge?.CloseAll(); } catch { }
 
         var watchdog = new System.Threading.Thread(() =>
         {
@@ -160,6 +174,9 @@ public sealed partial class MainWindow : Window
         // Network outputs announce themselves (NDI/OMT) and own ffmpeg children (SRT): close them cleanly.
         try { _programOutHub?.Dispose(); } catch (Exception ex) { CrashLog.Write("Close.ProgramOut", ex); }
         try { _ndiRecv.Dispose(); } catch (Exception ex) { CrashLog.Write("Close.LiveInputs", ex); }
+        // A take in progress: stopping finalizes the WAV headers so the audio isn't lost.
+        try { _asioRec.Dispose(); } catch (Exception ex) { CrashLog.Write("Close.AsioCapture", ex); }
+        try { _syncEngine?.Dispose(); } catch (Exception ex) { CrashLog.Write("Close.SyncEngine", ex); }
     }
 
     private bool _ecoMode;
@@ -196,12 +213,15 @@ public sealed partial class MainWindow : Window
             "--gpu-rasterization-msaa-sample-count=0 --enable-features=WebCodecs,WebGPU,CanvasOopRasterization,UseDirectCompositionVideoOverlays,D3D11VideoDecoder,VaapiVideoDecoder,PlatformHEVCDecoderSupport,AudioWorkletRealtimeThread,WebMachineLearningNeuralNetwork,WebNNOnnxRuntime,WebNNDirectML " +
             "--disable-features=CalculateNativeWinOcclusion --autoplay-policy=no-user-gesture-required " +
             "--ignore-gpu-blocklist --enable-native-gpu-memory-buffers";
+#if DEBUG
+        // A remote debugging port reads every account's session on this PC, so release builds never open one.
         try
         {
             var flag = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Plajah", "devtools.flag");
             if (System.IO.File.Exists(flag)) browserArgs += " --remote-debugging-port=9333 --remote-allow-origins=http://127.0.0.1:9333";
         }
         catch { }
+#endif
 
         try
         {
@@ -289,152 +309,26 @@ public sealed partial class MainWindow : Window
                             return;
                         }
 
-                        string? fullPath = null;
-
-                        // 1. Try ?path= query param
-                        var queryStr = reqUri.Query;
-                        if (!string.IsNullOrEmpty(queryStr))
+                        // Wide-format playback: convert MKV/AVI/WMV/HEVC/AC-3/WMA… to a cached MP4/M4A.
+                        if (reqUri.AbsolutePath.Equals("/__playable", StringComparison.OrdinalIgnoreCase))
                         {
-                            var trimmed = queryStr.TrimStart('?');
-                            foreach (var part in trimmed.Split('&'))
-                            {
-                                var pair = part.Split('=', 2);
-                                if (pair.Length > 0 && pair[0].Equals("path", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    var extracted = pair.Length > 1 ? Uri.UnescapeDataString(pair[1]) : string.Empty;
-                                    if (!string.IsNullOrEmpty(extracted) && File.Exists(extracted))
-                                    {
-                                        fullPath = extracted;
-                                        break;
-                                    }
-                                }
-                            }
+                            ServePlayableStatus(core, args, reqUri);
+                            return;
                         }
 
-                        // 2. Try URL path relative to _pendingFolderMapping
-                        if (string.IsNullOrEmpty(fullPath))
+                        // Plajah Files remote preview: stream FTP / WebDAV files where they live, and live
+                        // HLS previews for formats the browser can't decode (MPEG-2, MXF, AVI…).
+                        if (reqUri.AbsolutePath.Equals("/__remote", StringComparison.OrdinalIgnoreCase)
+                            || reqUri.AbsolutePath.Equals("/__hls", StringComparison.OrdinalIgnoreCase)
+                            || reqUri.AbsolutePath.Equals("/__remote_playable", StringComparison.OrdinalIgnoreCase))
                         {
-                            var relPath = Uri.UnescapeDataString(reqUri.AbsolutePath.TrimStart('/'));
-                            if (!string.IsNullOrEmpty(_pendingFolderMapping))
-                            {
-                                var combined = Path.Combine(_pendingFolderMapping, relPath.Replace('/', Path.DirectorySeparatorChar));
-                                if (File.Exists(combined))
-                                {
-                                    fullPath = combined;
-                                }
-                            }
-
-                            // 3. Try URL path directly if it's an absolute path
-                            if (string.IsNullOrEmpty(fullPath) && File.Exists(relPath))
-                            {
-                                fullPath = relPath;
-                            }
+                            ServeRemoteMedia(core, args, reqUri);
+                            return;
                         }
 
-                        if (!string.IsNullOrEmpty(fullPath) && File.Exists(fullPath))
-                        {
-                            var fi = new FileInfo(fullPath);
-                            var ext = fi.Extension.ToLowerInvariant();
-                            var mime = ext switch
-                            {
-                                ".jpg" or ".jpeg" => "image/jpeg",
-                                ".png" => "image/png",
-                                ".gif" => "image/gif",
-                                ".webp" => "image/webp",
-                                ".svg" => "image/svg+xml",
-                                ".bmp" => "image/bmp",
-                                ".avif" => "image/avif",
-                                ".mp4" => "video/mp4",
-                                ".webm" => "video/webm",
-                                ".mov" => "video/quicktime",
-                                ".mkv" => "video/x-matroska",
-                                ".avi" => "video/x-msvideo",
-                                ".mp3" => "audio/mpeg",
-                                ".wav" => "audio/wav",
-                                ".flac" => "audio/flac",
-                                ".aac" => "audio/aac",
-                                ".ogg" => "audio/ogg",
-                                ".m4a" => "audio/mp4",
-                                _ => "application/octet-stream"
-                            };
-
-                            var fileLength = fi.Length;
-                            string? rangeHeader = null;
-                            if (args.Request.Headers.Contains("Range"))
-                            {
-                                rangeHeader = args.Request.Headers.GetHeader("Range");
-                            }
-
-                            if (!string.IsNullOrEmpty(rangeHeader) && rangeHeader.StartsWith("bytes="))
-                            {
-                                var rangeStr = rangeHeader.Substring("bytes=".Length).Trim();
-                                var parts = rangeStr.Split('-');
-                                long start = 0;
-                                long end = fileLength - 1;
-
-                                if (long.TryParse(parts[0], out var s))
-                                {
-                                    start = s;
-                                }
-                                if (parts.Length > 1 && long.TryParse(parts[1], out var e))
-                                {
-                                    end = e;
-                                }
-
-                                if (start >= fileLength)
-                                {
-                                    args.Response = core.Environment.CreateWebResourceResponse(
-                                        null, 416, "Range Not Satisfiable",
-                                        $"Content-Range: bytes */{fileLength}\r\nAccess-Control-Allow-Origin: *"
-                                    );
-                                    return;
-                                }
-
-                                end = Math.Min(end, fileLength - 1);
-                                long length = end - start + 1;
-
-                                var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                                var rangeStream = new SlicedStream(fs, start, length);
-                                var response = core.Environment.CreateWebResourceResponse(
-                                    rangeStream.AsRandomAccessStream(),
-                                    206,
-                                    "Partial Content",
-                                    $"Content-Type: {mime}\r\n" +
-                                    $"Content-Range: bytes {start}-{end}/{fileLength}\r\n" +
-                                    $"Content-Length: {length}\r\n" +
-                                    $"Accept-Ranges: bytes\r\n" +
-                                    "Access-Control-Allow-Origin: *\r\n" +
-                                    "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n" +
-                                    "Access-Control-Allow-Headers: *\r\n" +
-                                    "Cache-Control: public, max-age=86400"
-                                );
-                                args.Response = response;
-                            }
-                            else
-                            {
-                                var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                                var response = core.Environment.CreateWebResourceResponse(
-                                    fs.AsRandomAccessStream(),
-                                    200,
-                                    "OK",
-                                    $"Content-Type: {mime}\r\n" +
-                                    $"Content-Length: {fileLength}\r\n" +
-                                    $"Accept-Ranges: bytes\r\n" +
-                                    "Access-Control-Allow-Origin: *\r\n" +
-                                    "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n" +
-                                    "Access-Control-Allow-Headers: *\r\n" +
-                                    "Cache-Control: public, max-age=86400"
-                                );
-                                args.Response = response;
-                            }
-                        }
-                        else
-                        {
-                            args.Response = core.Environment.CreateWebResourceResponse(
-                                null, 404, "Not Found",
-                                "Access-Control-Allow-Origin: *\r\nContent-Type: text/plain"
-                            );
-                        }
+                        // Off the UI thread: path checks, file opens and small-file reads all run on the
+                        // thread pool, so a grid of hundreds of photos never stalls window drag or clicks.
+                        ServeLocalMedia(core, args, reqUri);
                     }
                 }
                 catch (Exception ex)
@@ -446,6 +340,35 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[AddWebResourceRequestedFilter] Error: {ex.Message}");
+        }
+
+        // Server calls in local-shell mode. The bundled site is mapped onto the "plajah.com" virtual host (so the page
+        // keeps the real origin for Firebase auth + CORS), and WebView2 answers EVERY request to a mapped host from the
+        // folder — so /api/* never reached the backend: linked Bluesky/Threads/Mastodon/Audius showed "Not connected",
+        // and anything else server-side failed quietly. Forward those requests to the live server ourselves.
+        try
+        {
+            core.AddWebResourceRequestedFilter("https://plajah.com/api/*", CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += (sender, args) =>
+            {
+                if (!_localShellAvailable) return;   // live-site mode: the network already serves plajah.com
+                try
+                {
+                    var uri = new Uri(args.Request.Uri);
+                    if (!uri.Host.Equals("plajah.com", StringComparison.OrdinalIgnoreCase) ||
+                        !uri.AbsolutePath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)) return;
+                    var deferral = args.GetDeferral();
+                    _ = ProxyApiRequestAsync(core, args, uri, deferral);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[ApiProxy] {ex.Message}");
+                }
+            };
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[ApiProxy filter] {ex.Message}");
         }
 
         await core.AddScriptToExecuteOnDocumentCreatedAsync(
@@ -465,8 +388,8 @@ public sealed partial class MainWindow : Window
             "  };" +
             "  var _pme = {" +
             "    capabilities: {" +
-            "      host: 'winui', platform: 'windows', hardwareGenlock: true, ndi: true, brawDecode: true, webgpu: true," +
-            "      sources: { decklink: true, ndi: true, srt: true, rtmp: true, webrtc: true, uvc: true, file: true, braw: true, ambo: true, switcher: true }," +
+            "      host: 'winui', platform: 'windows', hardwareGenlock: true, ndi: true, brawDecode: " + (BrawRuntime.LooksInstalled ? "true" : "false") + ", webgpu: true," +
+            "      sources: { decklink: true, ndi: true, srt: true, rtmp: true, webrtc: true, uvc: true, file: true, braw: " + (BrawRuntime.LooksInstalled ? "true" : "false") + ", ambo: true, switcher: true }," +
             "      cameraControl: true, mainconceptMpeg2: true" +
             "    }," +
             "    invoke: function(cmd, args) {" +
@@ -644,10 +567,13 @@ public sealed partial class MainWindow : Window
         // instead of the full platform; ?view=<slug> opens an experience tile's destination.
         var launchQuery = !string.IsNullOrEmpty(_pendingActivationJson)
             ? "?open=media"
+            : !string.IsNullOrEmpty(_launchOrg)
+                ? "?org=" + Uri.EscapeDataString(_launchOrg)
             : !string.IsNullOrEmpty(_launchExperience)
                 ? "?view=" + Uri.EscapeDataString(_launchExperience)
                 : "";
         _launchExperience = null;
+        _launchOrg = null;
 
         if (localDevUrl != null)
         {
@@ -834,8 +760,9 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            using var document = JsonDocument.Parse(args.TryGetWebMessageAsString());
+            using var document = JsonDocument.Parse(ReadWebMessage(args));
             var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return;   // every message is { type, ... }
             var type = root.TryGetProperty("type", out var typeValue)
                 ? typeValue.GetString()
                 : null;
@@ -843,6 +770,46 @@ public sealed partial class MainWindow : Window
             // Stage Program → network outputs (30–60 messages a second; keep this first and cheap).
             if (type == "PROGRAM_OUT_FRAME") { _programOutHub?.OnFrame(root); return; }
             if (type == "PROGRAM_OUT_AUDIO") { _programOutHub?.OnAudio(root); return; }
+            if (type == "LD_UDP_SEND") { LightingUdpSender.Send(root); return; }
+            if (type is not null && type.StartsWith("FAB_MACHINE_", StringComparison.Ordinal)) { await Fab.HandleAsync(type, root); return; }
+            // Plajah Files: files dragged in from Windows Explorer arrive as File objects; the page posts them
+            // with postMessageWithAdditionalObjects so we can hand back their real paths (copy/upload from disk).
+            if (type == "FILES_RESOLVE_DROP")
+            {
+                var dropReq = root.TryGetProperty("requestId", out var dr) ? dr.GetString() : null;
+                var paths = new List<string>();
+                try
+                {
+                    var extras = args.AdditionalObjects;
+                    if (extras != null)
+                        foreach (var o in extras)
+                            if (o is Microsoft.Web.WebView2.Core.CoreWebView2File f && !string.IsNullOrEmpty(f.Path)) paths.Add(f.Path);
+                }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[ResolveDrop] {ex.Message}"); }
+                PostBridgeResult("FILES_RESOLVE_DROP_RESULT", dropReq, new { success = true, paths });
+                return;
+            }
+            if (type is not null && (type.StartsWith("FILES_", StringComparison.Ordinal) || type.StartsWith("CONNECTOR_", StringComparison.Ordinal) || type.StartsWith("SYNC_", StringComparison.Ordinal)))
+            {
+                if (await HandleUnifiedFileBridgeAsync(type, root)) return;
+            }
+
+            // Org home-screen icon: a desktop shortcut with the church's icon → plajah://org/<id> (OrgShortcuts.cs).
+            if (type == "ORG_SHORTCUT_CREATE")
+            {
+                var r = OrgShortcuts.Create(
+                    root.TryGetProperty("orgId", out var oid) ? oid.GetString() : null,
+                    root.TryGetProperty("name", out var onm) ? onm.GetString() : null,
+                    root.TryGetProperty("pngBase64", out var opng) ? opng.GetString() : null);
+                PostBridgeResult("ORG_SHORTCUT_RESULT", null, new { success = r.ok, error = r.error, path = r.path });
+                return;
+            }
+
+            if (type == "NATIVE_AUDIO_OPEN")
+            {
+                PostNativeMessage("NATIVE_AUDIO_OPEN_RESULT", NativeAudioBridge.Open());
+                return;
+            }
 
             if (type is "SPEECH_START" or "SPEECH_STOP" or "SPEECH_SUSPEND" or "SPEECH_RESUME")
             {
@@ -970,21 +937,7 @@ public sealed partial class MainWindow : Window
                     {
                         var role = m.TryGetProperty("role", out var r) ? r.GetString() ?? "user" : "user";
                         var content = m.TryGetProperty("content", out var c) ? c.GetString() ?? string.Empty : string.Empty;
-                        // Optional images for multimodal models: base64 or data: URLs, at most 8 × 8 MB per turn.
-                        List<byte[]>? images = null;
-                        if (m.TryGetProperty("images", out var imgs) && imgs.ValueKind == System.Text.Json.JsonValueKind.Array)
-                        {
-                            images = new List<byte[]>();
-                            foreach (var im in imgs.EnumerateArray().Take(8))
-                            {
-                                var b64 = im.GetString() ?? string.Empty;
-                                var comma = b64.StartsWith("data:", StringComparison.Ordinal) ? b64.IndexOf(',') : -1;
-                                if (comma >= 0) b64 = b64[(comma + 1)..];
-                                if (b64.Length == 0 || b64.Length > 11_000_000) continue;
-                                try { images.Add(Convert.FromBase64String(b64)); } catch (FormatException) { /* skip a bad image */ }
-                            }
-                        }
-                        messages.Add(new NativeLlmService.ChatMessage(role, content, images));
+                        messages.Add(new NativeLlmService.ChatMessage(role, content));
                     }
                 }
                 else
@@ -1017,6 +970,33 @@ public sealed partial class MainWindow : Window
                 var requestId = root.TryGetProperty("requestId", out var rid) ? rid.GetString() ?? string.Empty : string.Empty;
                 if (NativeLlmService.Inflight.TryGetValue(requestId, out var cts)) cts.Cancel();
             }
+            else if (type == "LOCAL_LLM_LOOK")
+            {
+                // One picture (base64) and a question for the vision model; Argilla names parts this way.
+                var requestId = root.TryGetProperty("requestId", out var rid) ? rid.GetString() ?? string.Empty : string.Empty;
+                byte[] image;
+                try { image = Convert.FromBase64String(root.GetProperty("image").GetString() ?? string.Empty); }
+                catch { PostNativeMessage("LOCAL_LLM_LOOK_RESULT", new { requestId, success = false, error = "The picture didn't arrive" }); return; }
+                var prompt = root.TryGetProperty("prompt", out var p) ? p.GetString() ?? string.Empty : string.Empty;
+                var prefill = root.TryGetProperty("prefill", out var pf) ? pf.GetString() ?? string.Empty : string.Empty;
+                var maxTokens = root.TryGetProperty("maxTokens", out var mt) && mt.TryGetInt32(out var mti) ? mti : 900;
+                var unloadAfter = root.TryGetProperty("unloadAfter", out var ua) && ua.ValueKind == System.Text.Json.JsonValueKind.True;
+                using var cts = new System.Threading.CancellationTokenSource();
+                if (requestId.Length > 0) NativeLlmService.Inflight[requestId] = cts;
+                try
+                {
+                    var res = await NativeLlmService.LookAsync(image, prompt, prefill, maxTokens, unloadAfter, cts.Token);
+                    PostNativeMessage("LOCAL_LLM_LOOK_RESULT", new
+                    {
+                        requestId, success = res.success, text = res.text, model = res.model, backend = res.backend,
+                        seconds = res.seconds, loadSeconds = res.loadSeconds, error = res.error,
+                    });
+                }
+                finally
+                {
+                    if (requestId.Length > 0) NativeLlmService.Inflight.TryRemove(requestId, out _);
+                }
+            }
             else if (type == "LOCAL_LLM_STATUS")
             {
                 PostNativeMessage("LOCAL_LLM_STATUS_RESULT", NativeLlmService.Status());
@@ -1024,6 +1004,22 @@ public sealed partial class MainWindow : Window
             else if (type == "TELA3D_ENSURE")
             {
                 PostNativeMessage("TELA3D_ENSURE_RESULT", await Tela3dRuntimeService.EnsureAsync());
+            }
+            else if (type == "CAD_DWG_TO_DXF")
+            {
+                var dwgId = root.TryGetProperty("id", out var dwgIdValue) ? dwgIdValue.GetString() ?? "" : "";
+                var data = root.TryGetProperty("data", out var dwgData) ? dwgData.GetString() ?? "" : "";
+                var converted = await System.Threading.Tasks.Task.Run(() => CadDwgService.ConvertToDxf(Convert.FromBase64String(data)));
+                PostNativeMessage("CAD_DWG_TO_DXF_RESULT", new { id = dwgId, success = converted.Success, dxf = converted.Dxf is null ? null : Convert.ToBase64String(converted.Dxf), version = converted.Version, notes = converted.Notes, error = converted.Error });
+            }
+            else if (type == "ARGILLA_NPU_ENSURE")
+            {
+                PostNativeMessage("ARGILLA_NPU_ENSURE_RESULT", await ArgillaNpuService.EnsureAsync());
+            }
+            else if (type == "ARGILLA_NPU_INSTALL")
+            {
+                PostNativeMessage("ARGILLA_NPU_INSTALL_RESULT", await ArgillaNpuService.InstallAsync((label, fraction) =>
+                    PostNativeMessage("ARGILLA_NPU_INSTALL_PROGRESS", new { label, fraction })));
             }
             else if (type == "LOCAL_LLM_DOWNLOAD")
             {
@@ -1050,6 +1046,16 @@ public sealed partial class MainWindow : Window
             {
                 PostNativeMessage("VST_SCAN_RESULT", new { plugins = WindowsVstService.Scan() });
             }
+            else if (type is not null && type.StartsWith("PS_PLUGIN_", StringComparison.Ordinal))
+            {
+                await WindowsPhotoshopPluginService.HandleMessageAsync(type, root, PostNativeMessage, async () =>
+                {
+                    var picker = new Windows.Storage.Pickers.FolderPicker();
+                    InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+                    picker.FileTypeFilter.Add("*");
+                    return (await picker.PickSingleFolderAsync())?.Path;
+                });
+            }
             else if (type == "AUDIO_DEVICE_LIST")
             {
                 PostNativeMessage("AUDIO_DEVICE_LIST_RESULT", new { devices = PlajahAiNativeService.GetAudioDevices() });
@@ -1059,6 +1065,75 @@ public sealed partial class MainWindow : Window
                 var deviceId = root.TryGetProperty("deviceId", out var did) ? did.GetString() ?? string.Empty : string.Empty;
                 var driverType = root.TryGetProperty("driverType", out var dt) ? dt.GetString() ?? "WASAPI_EXCLUSIVE" : "WASAPI_EXCLUSIVE";
                 PostNativeMessage("AUDIO_DEVICE_SELECT_RESULT", new { success = true, deviceId, driverType });
+            }
+            // ── Chora multitrack capture (ASIO) ─────────────────────────────
+            else if (type == "ASIO_DRIVERS")
+            {
+                PostNativeMessage("ASIO_DRIVERS_RESULT", new { drivers = AsioMultitrackRecorder.DriverNames() });
+            }
+            else if (type == "ASIO_PROBE")
+            {
+                var driver = root.TryGetProperty("driver", out var dv) ? dv.GetString() ?? "" : "";
+                // The open driver can't be probed again mid-capture; answer from the request instead.
+                var probe = _asioRec.IsRunning
+                    ? new AsioMultitrackRecorder.DriverProbe(driver, false, "A capture is running", 0, 0, Array.Empty<string>(), Array.Empty<int>())
+                    : AsioMultitrackRecorder.Probe(driver);
+                // camelCase like every other reply — the web side matches on `driver`.
+                PostNativeMessage("ASIO_PROBE_RESULT", new
+                {
+                    driver = probe.Driver, ok = probe.Ok, error = probe.Error, inputs = probe.Inputs, outputs = probe.Outputs,
+                    inputNames = probe.InputNames, sampleRates = probe.SampleRates,
+                });
+            }
+            else if (type == "ASIO_REC_START")
+            {
+                var driver = root.TryGetProperty("driver", out var dv) ? dv.GetString() ?? "" : "";
+                var takeId = root.TryGetProperty("takeId", out var tk) ? tk.GetString() ?? "" : "";
+                int rate = root.TryGetProperty("sampleRate", out var sr) ? sr.GetInt32() : 48000;
+                bool write = !root.TryGetProperty("write", out var wr) || wr.GetBoolean();
+                int[] inputs = root.TryGetProperty("inputs", out var ins) ? ins.EnumerateArray().Select(x => x.GetInt32()).ToArray() : Array.Empty<int>();
+                try
+                {
+                    if (_asioRec.IsRunning) _asioRec.Stop();   // a meter-only session yields to a take
+                    var safeId = string.Concat(takeId.Where(char.IsLetterOrDigit));
+                    if (safeId.Length == 0) safeId = Guid.NewGuid().ToString("N")[..12];
+                    var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Plajah", "Recordings", safeId);
+                    _asioRec.Start(driver, inputs, rate, takeId, dir, write);
+                    EnsureAsioLevelTimer();
+                    PostNativeMessage("ASIO_REC_START_RESULT", new { ok = true, takeId, startedAtMs = new DateTimeOffset(_asioRec.StartedAtUtc).ToUnixTimeMilliseconds(), inputs = _asioRec.Inputs });
+                }
+                catch (Exception ex)
+                {
+                    PostNativeMessage("ASIO_REC_START_RESULT", new { ok = false, takeId, error = ex.Message });
+                }
+            }
+            else if (type == "ASIO_REC_STOP")
+            {
+                // A stop names its take, so a late meter-stop can never end someone's recording.
+                var want = root.TryGetProperty("takeId", out var wt) ? wt.GetString() : null;
+                var r = want != null && (!_asioRec.IsRunning || _asioRec.TakeId != want)
+                    ? new AsioMultitrackRecorder.TakeResult(want, 0, 0, Array.Empty<AsioMultitrackRecorder.TakeFile>(), 0, Array.Empty<int>(), "Not running")
+                    : _asioRec.Stop();
+                PostNativeMessage("ASIO_REC_STOP_RESULT", new
+                {
+                    ok = r.Error is null || r.Files.Length > 0,
+                    takeId = r.TakeId,
+                    sampleRate = r.SampleRate,
+                    durationSec = r.DurationSec,
+                    droppedFrames = r.DroppedFrames,
+                    clippedInputs = r.ClippedInputs,
+                    error = r.Error,
+                    firstBufferMs = r.FirstBufferUnixMs,
+                    bufferFrames = r.BufferFrames,
+                    inputLatencyFrames = r.InputLatencyFrames,
+                    files = r.Files.Select(f => new
+                    {
+                        input = f.Input,
+                        path = f.Path,
+                        frames = f.Frames,
+                        url = $"https://localmedia.plajah/{Uri.EscapeDataString(Path.GetFileName(f.Path))}?path={Uri.EscapeDataString(f.Path)}",
+                    }).ToArray(),
+                });
             }
             else if (type == "PICK_FOLDER")
             {
@@ -1164,22 +1239,31 @@ public sealed partial class MainWindow : Window
             else if (type == "READ_FILE_BYTES")
             {
                 var path = root.TryGetProperty("path", out var pVal) ? pVal.GetString() : null;
-                if (!string.IsNullOrEmpty(path) && File.Exists(path) && new FileInfo(path).Length > 64L * 1024 * 1024)
+                // Read, base64 and JSON all happen on the thread pool: a 40 MB photo used to stall the window.
+                _ = System.Threading.Tasks.Task.Run(async () =>
                 {
-                    // Base64 of a multi-GB video through PostWebMessage would exhaust memory and hang
-                    // both processes. Large media must stream via https://localmedia.plajah instead.
-                    PostNativeMessage("READ_FILE_BYTES_RESULT", new { success = false, path, error = "File too large to read into memory (>64 MB); stream it via its localmedia URL" });
-                }
-                else if (!string.IsNullOrEmpty(path) && File.Exists(path))
-                {
-                    var bytes = await File.ReadAllBytesAsync(path);
-                    var base64 = Convert.ToBase64String(bytes);
-                    PostNativeMessage("READ_FILE_BYTES_RESULT", new { success = true, path, base64 });
-                }
-                else
-                {
-                    PostNativeMessage("READ_FILE_BYTES_RESULT", new { success = false, path, error = "File not found" });
-                }
+                    object result;
+                    try
+                    {
+                        if (!string.IsNullOrEmpty(path) && File.Exists(path) && new FileInfo(path).Length > 64L * 1024 * 1024)
+                        {
+                            // Base64 of a multi-GB video through PostWebMessage would exhaust memory and hang
+                            // both processes. Large media must stream via https://localmedia.plajah instead.
+                            result = new { success = false, path, error = "File too large to read into memory (>64 MB); stream it via its localmedia URL" };
+                        }
+                        else if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                        {
+                            var bytes = await File.ReadAllBytesAsync(path).ConfigureAwait(false);
+                            result = new { success = true, path, base64 = Convert.ToBase64String(bytes) };
+                        }
+                        else
+                        {
+                            result = new { success = false, path, error = "File not found" };
+                        }
+                    }
+                    catch (Exception readEx) { result = new { success = false, path, error = readEx.Message }; }
+                    PostNativeMessageOffThread("READ_FILE_BYTES_RESULT", result);
+                });
             }
             else if (type == "STUDIO_DISPLAYS_QUERY")
             {
@@ -1335,7 +1419,7 @@ public sealed partial class MainWindow : Window
                         omt = true,
                         srt = true,
                         avb = true,
-                        brawDecode = true,
+                        brawDecode = BrawRuntime.Available,
                         webgpu = true,
                         nativeOmt = true,
                         nativeSrt = FfmpegLocator.SrtAvailable,
@@ -1352,12 +1436,93 @@ public sealed partial class MainWindow : Window
                             ["webrtc"] = true,
                             ["uvc"] = true,
                             ["file"] = true,
-                            ["braw"] = true,
+                            ["braw"] = BrawRuntime.Available,
                             ["ambo"] = true,
                             ["switcher"] = true
                         },
                         cameraControl = true,
                         mainconceptMpeg2 = true
+                    };
+                }
+                else if (cmd.StartsWith("crossover_"))
+                {
+                    string Str(string name) => argsObj.ValueKind == JsonValueKind.Object && argsObj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+                    switch (cmd)
+                    {
+                        case "crossover_status": result = Crossover.Status(); break;
+                        case "crossover_install_engine": result = await Crossover.InstallEngineAsync(); break;
+                        case "crossover_probe": result = await Crossover.ProbeAsync(Str("path")); break;
+                        case "crossover_cancel": result = Crossover.Cancel(Str("jobId")); break;
+                        case "crossover_convert":
+                        {
+                            var jobArgs = argsObj.TryGetProperty("args", out var ja) ? CrossoverNativeService.ArgsFrom(ja) : new List<string>();
+                            var dur = argsObj.TryGetProperty("durationSec", out var de) && de.TryGetDouble(out var dv2) ? dv2 : 0;
+                            var prev = argsObj.TryGetProperty("preview", out var pe) && pe.ValueKind == JsonValueKind.True;
+                            result = await Crossover.ConvertAsync(Str("jobId"), jobArgs, Str("outputPath"), dur, prev);
+                            break;
+                        }
+                        case "crossover_unique_path": result = new { path = CrossoverNativeService.UniquePath(Str("path")) }; break;
+                        case "crossover_temp_path": result = new { path = CrossoverNativeService.TempPath(Str("name")) }; break;
+                        case "crossover_append_base64":
+                            try
+                            {
+                                await using var appendTo = new FileStream(Str("path"), FileMode.Append, FileAccess.Write);
+                                await appendTo.WriteAsync(System.Convert.FromBase64String(Str("data")));
+                                result = new { success = true };
+                            }
+                            catch (Exception appendEx) { result = new { success = false, error = appendEx.Message }; }
+                            break;
+                        case "crossover_write_text": result = CrossoverNativeService.WriteText(Str("path"), Str("text")); break;
+                        case "crossover_read_text":
+                        {
+                            var rp = Str("path");
+                            result = File.Exists(rp) && new FileInfo(rp).Length < 256L * 1024 * 1024
+                                ? new { success = true, text = (string?)await File.ReadAllTextAsync(rp) }
+                                : new { success = false, text = (string?)null };
+                            break;
+                        }
+                        case "crossover_pick_files":
+                        {
+                            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+                            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+                            picker.FileTypeFilter.Add("*");
+                            var picked = await picker.PickMultipleFilesAsync();
+                            result = new { files = picked.Select(f => { var fi = new FileInfo(f.Path); return new { name = f.Name, path = f.Path, size = fi.Exists ? fi.Length : 0 }; }).ToList() };
+                            break;
+                        }
+                        case "crossover_pick_folder":
+                        {
+                            var picker = new Windows.Storage.Pickers.FolderPicker();
+                            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+                            picker.FileTypeFilter.Add("*");
+                            var folder = await picker.PickSingleFolderAsync();
+                            result = new { path = folder?.Path };
+                            break;
+                        }
+                        case "crossover_get_braw":
+                            await LaunchExternalUriAsync(new Uri("https://www.blackmagicdesign.com/developer/products/braw/sdk-and-software"));
+                            result = new { success = true };
+                            break;
+                        case "crossover_reveal":
+                            try { System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + Str("path") + "\""); } catch { }
+                            result = new { success = true };
+                            break;
+                        default: result = new { success = false, error = "Unknown command." }; break;
+                    }
+                }
+                else if (cmd.StartsWith("disc_"))
+                {
+                    string DStr(string name) => argsObj.ValueKind == JsonValueKind.Object && argsObj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+                    long DLong(string name) => argsObj.ValueKind == JsonValueKind.Object && argsObj.TryGetProperty(name, out var v) && v.TryGetInt64(out var l) ? l : 0;
+                    bool DBool(string name) => argsObj.ValueKind == JsonValueKind.Object && argsObj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+                    result = cmd switch
+                    {
+                        "disc_recorders" => DiscImageService.Recorders(),
+                        "disc_make_iso" => await DiscImageService.MakeIsoAsync(DStr("folder"), DStr("isoPath"), DStr("volumeName"), DLong("capacityBytes")),
+                        "disc_burn" => await DiscImageService.BurnAsync(DStr("recorderId"), DStr("source"), DStr("volumeName"), DBool("verify")),
+                        "disc_status" => DiscImageService.Status(),
+                        "disc_cancel" => DiscImageService.Cancel(),
+                        _ => new { success = false, error = "Unknown command." },
                     };
                 }
                 else if (cmd == "list_sources")
@@ -1593,21 +1758,11 @@ public sealed partial class MainWindow : Window
                 }
                 else if (cmd == "avb_talker")
                 {
-                    string sId = argsObj.TryGetProperty("streamId", out var si) ? si.GetString() ?? "avb_master_out" : "avb_master_out";
-                    string sName = argsObj.TryGetProperty("name", out var sn) ? sn.GetString() ?? "Plajah Chora Master Output" : "Plajah Chora Master Output";
-                    int chs = argsObj.TryGetProperty("channels", out var cp) && cp.TryGetInt32(out var cv) ? cv : 16;
-                    int sr = argsObj.TryGetProperty("sampleRate", out var sp) && sp.TryGetInt32(out var sv) ? sv : 48000;
-                    var config = _studioBridge.ConfigureAvbTalkerStream(sId, sName, chs, sr);
-                    result = new { success = true, config };
+                    result = new { success = false, error = PlajahStudioBridgeService.AvbUnavailable };
                 }
                 else if (cmd == "avb_listener")
                 {
-                    string sId = argsObj.TryGetProperty("streamId", out var si) ? si.GetString() ?? "avb_stage_in" : "avb_stage_in";
-                    string entId = argsObj.TryGetProperty("entityId", out var ei) ? ei.GetString() ?? "" : "";
-                    int chs = argsObj.TryGetProperty("channels", out var cp) && cp.TryGetInt32(out var cv) ? cv : 16;
-                    int sr = argsObj.TryGetProperty("sampleRate", out var sp) && sp.TryGetInt32(out var sv) ? sv : 48000;
-                    var config = _studioBridge.ConnectAvbListenerStream(sId, entId, chs, sr);
-                    result = new { success = true, config };
+                    result = new { success = false, error = PlajahStudioBridgeService.AvbUnavailable };
                 }
                 else if (cmd == "avb_stop_stream")
                 {
@@ -2267,6 +2422,19 @@ public sealed partial class MainWindow : Window
         {
             // Ignore malformed messages from the web surface.
         }
+        catch (Exception ex)
+        {
+            // Thrown inside the WebView2 callback, an escaping exception is a fail-fast that skips
+            // App's crash guards — one bad message used to close the app with nothing logged.
+            CrashLog.Write("WebMessage", ex);
+        }
+    }
+
+    /// The web layer posts JSON strings; postMessage(object) arrives as JSON too instead of throwing.
+    private static string ReadWebMessage(CoreWebView2WebMessageReceivedEventArgs args)
+    {
+        try { return args.TryGetWebMessageAsString(); }
+        catch (ArgumentException) { return args.WebMessageAsJson; }
     }
 
     private void Root_DragOver(object sender, DragEventArgs e)
@@ -2294,16 +2462,9 @@ public sealed partial class MainWindow : Window
             var files = new List<object>();
             var folders = new List<object>();
 
-            var mediaExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".mpg", ".mpeg",
-                ".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".aiff", ".aif",
-                ".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".heic", ".tif", ".tiff", ".svg"
-            };
-
             foreach (var item in items)
             {
-                if (item is StorageFile sf && mediaExtensions.Contains(sf.FileType))
+                if (item is StorageFile sf)
                 {
                     var folder = Path.GetDirectoryName(sf.Path);
                     var fi = new FileInfo(sf.Path);
@@ -2329,20 +2490,17 @@ public sealed partial class MainWindow : Window
                         foreach (var fi in dirInfo.EnumerateFiles("*", SafeRecursiveScan))
                         {
                             if (files.Count >= MaxScannedFiles) break;
-                            if (mediaExtensions.Contains(fi.Extension))
+                            var relPath = Path.GetRelativePath(sFolder.Path, fi.FullName).Replace('\\', '/');
+                            files.Add(new
                             {
-                                var relPath = Path.GetRelativePath(sFolder.Path, fi.FullName).Replace('\\', '/');
-                                files.Add(new
-                                {
-                                    name = fi.Name,
-                                    relativePath = relPath,
-                                    fullPath = fi.FullName,
-                                    folderPath = sFolder.Path,
-                                    size = fi.Length,
-                                    lastModified = new DateTimeOffset(fi.LastWriteTimeUtc).ToUnixTimeMilliseconds(),
-                                    url = $"https://localmedia.plajah/{Uri.EscapeDataString(relPath).Replace("%2F", "/")}?path={Uri.EscapeDataString(fi.FullName)}"
-                                });
-                            }
+                                name = fi.Name,
+                                relativePath = relPath,
+                                fullPath = fi.FullName,
+                                folderPath = sFolder.Path,
+                                size = fi.Length,
+                                lastModified = new DateTimeOffset(fi.LastWriteTimeUtc).ToUnixTimeMilliseconds(),
+                                url = $"https://localmedia.plajah/{Uri.EscapeDataString(relPath).Replace("%2F", "/")}?path={Uri.EscapeDataString(fi.FullName)}"
+                            });
                         }
                     }
                     catch { }
@@ -2388,10 +2546,144 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
+    private sealed class CachedThumbEntry
+    {
+        public required byte[] Bytes;
+        public required string ContentType;
+    }
+
+    private static readonly Dictionary<string, LinkedListNode<(string Key, CachedThumbEntry Entry)>> _thumbLruMap = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly LinkedList<(string Key, CachedThumbEntry Entry)> _thumbLruList = new();
+    private static readonly object _thumbCacheLock = new();
+    private const int MaxThumbCacheEntries = 96;
+    private const int MaxCachedThumbBytes = 768 * 1024;
+
+    private static bool TryGetCachedThumb(string key, out CachedThumbEntry entry)
+    {
+        lock (_thumbCacheLock)
+        {
+            if (_thumbLruMap.TryGetValue(key, out var node))
+            {
+                _thumbLruList.Remove(node);
+                _thumbLruList.AddFirst(node);
+                entry = node.Value.Entry;
+                return true;
+            }
+        }
+        entry = null!;
+        return false;
+    }
+
+    private static void PutCachedThumb(string key, byte[] bytes, string contentType)
+    {
+        if (bytes.Length == 0 || bytes.Length > MaxCachedThumbBytes) return;
+        lock (_thumbCacheLock)
+        {
+            if (_thumbLruMap.TryGetValue(key, out var existing))
+            {
+                _thumbLruList.Remove(existing);
+                _thumbLruMap.Remove(key);
+            }
+            var node = _thumbLruList.AddFirst((key, new CachedThumbEntry { Bytes = bytes, ContentType = contentType }));
+            _thumbLruMap[key] = node;
+            while (_thumbLruList.Count > MaxThumbCacheEntries && _thumbLruList.Last is { } oldest)
+            {
+                _thumbLruMap.Remove(oldest.Value.Key);
+                _thumbLruList.RemoveLast();
+            }
+        }
+    }
+
+    private static int CompareNaturalEntryNames(string a, string b)
+    {
+        int ia = 0, ib = 0;
+        while (ia < a.Length && ib < b.Length)
+        {
+            bool da = char.IsDigit(a[ia]);
+            bool db = char.IsDigit(b[ib]);
+            if (da && db)
+            {
+                int sa = ia, sb = ib;
+                while (ia < a.Length && char.IsDigit(a[ia])) ia++;
+                while (ib < b.Length && char.IsDigit(b[ib])) ib++;
+                var na = a[sa..ia].TrimStart('0');
+                var nb = b[sb..ib].TrimStart('0');
+                if (na.Length != nb.Length) return na.Length.CompareTo(nb.Length);
+                int c = string.CompareOrdinal(na, nb);
+                if (c != 0) return c;
+            }
+            else
+            {
+                int c = char.ToLowerInvariant(a[ia]).CompareTo(char.ToLowerInvariant(b[ib]));
+                if (c != 0) return c;
+                ia++;
+                ib++;
+            }
+        }
+        return a.Length.CompareTo(b.Length);
+    }
+
+    private static bool TryExtractComicCover(string path, out byte[]? bytes, out string contentType)
+    {
+        bytes = null;
+        contentType = "image/jpeg";
+        var ext = Path.GetExtension(path);
+        if (!ext.Equals(".cbz", StringComparison.OrdinalIgnoreCase) &&
+            !ext.Equals(".comic", StringComparison.OrdinalIgnoreCase) &&
+            !ext.Equals(".pjc", StringComparison.OrdinalIgnoreCase) &&
+            !ext.Equals(".manga", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        try
+        {
+            using var zip = System.IO.Compression.ZipFile.OpenRead(path);
+            var coverEntry = zip.Entries
+                .Where(e =>
+                    !string.IsNullOrEmpty(e.Name) &&
+                    !e.FullName.StartsWith("__MACOSX", StringComparison.OrdinalIgnoreCase) &&
+                    e.Length > 0 &&
+                    e.Length <= 8 * 1024 * 1024 &&
+                    (e.Name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                     e.Name.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+                     e.Name.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                     e.Name.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) ||
+                     e.Name.EndsWith(".avif", StringComparison.OrdinalIgnoreCase)))
+                .OrderBy(e => e.FullName, Comparer<string>.Create(CompareNaturalEntryNames))
+                .FirstOrDefault();
+
+            if (coverEntry == null) return false;
+            contentType = coverEntry.Name.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+                ? "image/png"
+                : coverEntry.Name.EndsWith(".webp", StringComparison.OrdinalIgnoreCase)
+                    ? "image/webp"
+                    : coverEntry.Name.EndsWith(".avif", StringComparison.OrdinalIgnoreCase)
+                        ? "image/avif"
+                        : "image/jpeg";
+
+            using var entryStream = coverEntry.Open();
+            using var ms = new MemoryStream((int)Math.Min(coverEntry.Length, 512 * 1024));
+            entryStream.CopyTo(ms);
+            bytes = ms.ToArray();
+            return bytes.Length > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>
-    /// GET https://localmedia.plajah/__thumb?path=C:\...&amp;size=256 — Windows' shell thumbnail for a
-    /// photo or video (the same cached thumbnail Explorer shows), as an image stream.
+    /// GET https://localmedia.plajah/__thumb?path=C:\...&amp;size=256 — Bounded-LRU shell thumbnail for a
+    /// photo, video, or CBZ/comic archive cover, served cleanly without unbounded memory growth.
     /// </summary>
+    // Shell thumbnail extraction is disk- and codec-heavy; a folder of 500 photos would otherwise start 500 at once.
+    private static readonly System.Threading.SemaphoreSlim s_thumbGate = new(4, 4);
+
+    private readonly record struct ThumbResult(int Status, string Reason, byte[]? Bytes, string ContentType);
+
+    /// <summary>Serve a Windows shell thumbnail. Every file and shell call runs on the thread pool; only the
+    /// WebView2 response is built on the UI thread, so thumbnail storms can't freeze window drag or clicks.</summary>
     private async void ServeShellThumbnail(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs args, Uri reqUri)
     {
         var deferral = args.GetDeferral();
@@ -2406,26 +2698,376 @@ public sealed partial class MainWindow : Window
                 if (kv[0].Equals("path", StringComparison.OrdinalIgnoreCase)) path = Uri.UnescapeDataString(kv[1]);
                 else if (kv[0].Equals("size", StringComparison.OrdinalIgnoreCase) && uint.TryParse(kv[1], out var sz)) size = Math.Clamp(sz, 64u, 1024u);
             }
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+
+            var result = await System.Threading.Tasks.Task.Run(() => ProduceThumbnailAsync(path, size));
+
+            if (result.Bytes == null)
             {
-                args.Response = core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "Access-Control-Allow-Origin: *");
+                args.Response = core.Environment.CreateWebResourceResponse(null, result.Status, result.Reason, "Access-Control-Allow-Origin: *");
                 return;
             }
-            var file = await StorageFile.GetFileFromPathAsync(path);
-            var thumb = await file.GetThumbnailAsync(Windows.Storage.FileProperties.ThumbnailMode.SingleItem, size, Windows.Storage.FileProperties.ThumbnailOptions.ResizeThumbnail);
-            if (thumb == null || thumb.Size == 0)
-            {
-                args.Response = core.Environment.CreateWebResourceResponse(null, 404, "No Thumbnail", "Access-Control-Allow-Origin: *");
-                return;
-            }
-            var contentType = string.IsNullOrEmpty(thumb.ContentType) ? "image/jpeg" : thumb.ContentType;
-            args.Response = core.Environment.CreateWebResourceResponse(thumb, 200, "OK",
-                $"Content-Type: {contentType}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: max-age=86400");
+            args.Response = core.Environment.CreateWebResourceResponse(
+                new MemoryStream(result.Bytes, writable: false).AsRandomAccessStream(), 200, "OK",
+                $"Content-Type: {result.ContentType}\r\nContent-Length: {result.Bytes.Length}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: max-age=86400");
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[Thumb] {ex.Message}");
             try { args.Response = core.Environment.CreateWebResourceResponse(null, 500, "Thumbnail Failed", "Access-Control-Allow-Origin: *"); } catch { }
+        }
+        finally
+        {
+            try { deferral.Complete(); } catch { }
+        }
+    }
+
+    /// <summary>GET /__playable?path=… — start or report a wide-format conversion (see LocalPlayableService).</summary>
+    private async void ServePlayableStatus(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs args, Uri reqUri)
+    {
+        var deferral = args.GetDeferral();
+        try
+        {
+            string? path = null;
+            foreach (var part in reqUri.Query.TrimStart('?').Split('&'))
+            {
+                var kv = part.Split('=', 2);
+                if (kv.Length == 2 && kv[0].Equals("path", StringComparison.OrdinalIgnoreCase)) path = Uri.UnescapeDataString(kv[1]);
+            }
+            var json = await System.Threading.Tasks.Task.Run(() => LocalPlayableService.StatusJson(path));
+            var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+            args.Response = core.Environment.CreateWebResourceResponse(
+                new MemoryStream(bytes, writable: false).AsRandomAccessStream(), 200, "OK",
+                $"Content-Type: application/json\r\nContent-Length: {bytes.Length}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store");
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[Playable] {ex.Message}");
+            try { args.Response = core.Environment.CreateWebResourceResponse(null, 500, "Playable Failed", "Access-Control-Allow-Origin: *"); } catch { }
+        }
+        finally
+        {
+            try { deferral.Complete(); } catch { }
+        }
+    }
+
+    /// <summary>https://localmedia.plajah/__remote, /__remote_playable and /__hls (see RemoteMediaService).</summary>
+    private async void ServeRemoteMedia(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs args, Uri reqUri)
+    {
+        var deferral = args.GetDeferral();
+        try
+        {
+            string? rangeHeader = args.Request.Headers.Contains("Range") ? args.Request.Headers.GetHeader("Range") : null;
+            var route = reqUri.AbsolutePath.ToLowerInvariant();
+            RemoteMediaService.Plan plan;
+            if (route == "/__remote_playable")
+            {
+                var json = await System.Threading.Tasks.Task.Run(() => RemoteMediaService.PlayableStatus(reqUri));
+                var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+                plan = new RemoteMediaService.Plan
+                {
+                    Status = 200, Reason = "OK", Body = bytes,
+                    Headers = $"Content-Type: application/json\r\nContent-Length: {bytes.Length}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store",
+                };
+            }
+            else if (route == "/__hls")
+            {
+                plan = await System.Threading.Tasks.Task.Run(() => RemoteMediaService.ServeHls(reqUri));
+            }
+            else
+            {
+                plan = await RemoteMediaService.ServeAsync(reqUri, rangeHeader);
+            }
+            args.Response = core.Environment.CreateWebResourceResponse(
+                plan.Body == null ? null : new MemoryStream(plan.Body, writable: false).AsRandomAccessStream(),
+                plan.Status, plan.Reason, plan.Headers);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[RemoteMedia] {ex.Message}");
+            try { args.Response = core.Environment.CreateWebResourceResponse(null, 502, "Remote Failed", "Access-Control-Allow-Origin: *"); } catch { }
+        }
+        finally
+        {
+            try { deferral.Complete(); } catch { }
+        }
+    }
+
+    /// <summary>Thread-pool half of <see cref="ServeShellThumbnail"/>: no WebView2 objects touched here.</summary>
+    private static async System.Threading.Tasks.Task<ThumbResult> ProduceThumbnailAsync(string? path, uint size)
+    {
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return new ThumbResult(404, "Not Found", null, "");
+
+        var cacheKey = $"{path}|{size}|{File.GetLastWriteTimeUtc(path).Ticks}";
+        if (TryGetCachedThumb(cacheKey, out var cached)) return new ThumbResult(200, "OK", cached.Bytes, cached.ContentType);
+
+        if (TryExtractComicCover(path, out var comicBytes, out var comicMime) && comicBytes != null)
+        {
+            PutCachedThumb(cacheKey, comicBytes, comicMime);
+            return new ThumbResult(200, "OK", comicBytes, comicMime);
+        }
+
+        await s_thumbGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            // The page may have asked twice while this waited; a second cache check is cheap.
+            if (TryGetCachedThumb(cacheKey, out cached)) return new ThumbResult(200, "OK", cached.Bytes, cached.ContentType);
+
+            var file = await StorageFile.GetFileFromPathAsync(path).AsTask().ConfigureAwait(false);
+            using var thumb = await file.GetThumbnailAsync(Windows.Storage.FileProperties.ThumbnailMode.SingleItem, size,
+                Windows.Storage.FileProperties.ThumbnailOptions.ResizeThumbnail).AsTask().ConfigureAwait(false);
+            if (thumb == null || thumb.Size == 0) return new ThumbResult(404, "No Thumbnail", null, "");
+
+            var contentType = string.IsNullOrEmpty(thumb.ContentType) ? "image/jpeg" : thumb.ContentType;
+            using var ms = new MemoryStream((int)Math.Min(thumb.Size, int.MaxValue));
+            using (var netStream = thumb.AsStreamForRead())
+            {
+                await netStream.CopyToAsync(ms).ConfigureAwait(false);
+            }
+            var bytes = ms.ToArray();
+            if (bytes.Length <= MaxCachedThumbBytes) PutCachedThumb(cacheKey, bytes, contentType);
+            return new ThumbResult(200, "OK", bytes, contentType);
+        }
+        finally
+        {
+            s_thumbGate.Release();
+        }
+    }
+
+    // Whole files (or ranges) up to this size are read into memory on the thread pool, so WebView2 never pulls
+    // from a FileStream through the UI thread. Bigger reads (long video ranges) stream from disk.
+    private const long InMemoryMediaMaxBytes = 48L * 1024 * 1024;
+
+    // Largest single answer to a Range request. Small enough that a dozen in flight (grid hovers + the stage)
+    // stay well under 100 MB, big enough that 4K video needs only a few requests per second.
+    private const long MediaRangeChunkBytes = 8L * 1024 * 1024;
+
+    private sealed class LocalMediaPlan
+    {
+        public int Status;
+        public string Reason = "";
+        public string Headers = "";
+        public Stream? Body;
+    }
+
+    /// <summary>Serve https://localmedia.plajah/... (local photos, video, audio) without blocking the UI thread.</summary>
+    private async void ServeLocalMedia(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs args, Uri reqUri)
+    {
+        var deferral = args.GetDeferral();
+        try
+        {
+            // WebView2 objects stay on the UI thread: read what the worker needs first.
+            string? rangeHeader = args.Request.Headers.Contains("Range") ? args.Request.Headers.GetHeader("Range") : null;
+            var mapping = _pendingFolderMapping;
+
+            var plan = await System.Threading.Tasks.Task.Run(() => PlanLocalMedia(reqUri, mapping, rangeHeader));
+
+            args.Response = core.Environment.CreateWebResourceResponse(
+                plan.Body?.AsRandomAccessStream(), plan.Status, plan.Reason, plan.Headers);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[LocalMedia] {ex.Message}");
+            try { args.Response = core.Environment.CreateWebResourceResponse(null, 500, "Error", "Access-Control-Allow-Origin: *"); } catch { }
+        }
+        finally
+        {
+            // The player cancels requests constantly while seeking; completing a cancelled request can throw,
+            // and this is an async void — an escape here closes the app.
+            try { deferral.Complete(); } catch { }
+        }
+    }
+
+    /// <summary>Thread-pool half of <see cref="ServeLocalMedia"/>: resolves the path, opens or reads the file and
+    /// builds headers. Touches no WebView2 object.</summary>
+    private static LocalMediaPlan PlanLocalMedia(Uri reqUri, string? folderMapping, string? rangeHeader)
+    {
+        const string cors = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges";
+        string? fullPath = null;
+
+        // 1. ?path= query param
+        var queryStr = reqUri.Query;
+        if (!string.IsNullOrEmpty(queryStr))
+        {
+            foreach (var part in queryStr.TrimStart('?').Split('&'))
+            {
+                var pair = part.Split('=', 2);
+                if (pair.Length > 0 && pair[0].Equals("path", StringComparison.OrdinalIgnoreCase))
+                {
+                    var extracted = pair.Length > 1 ? Uri.UnescapeDataString(pair[1]) : string.Empty;
+                    if (!string.IsNullOrEmpty(extracted) && File.Exists(extracted)) { fullPath = extracted; break; }
+                }
+            }
+        }
+
+        // 2. URL path relative to the activated folder, 3. URL path as an absolute path
+        if (string.IsNullOrEmpty(fullPath))
+        {
+            var relPath = Uri.UnescapeDataString(reqUri.AbsolutePath.TrimStart('/'));
+            if (!string.IsNullOrEmpty(folderMapping))
+            {
+                var combined = Path.Combine(folderMapping, relPath.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(combined)) fullPath = combined;
+            }
+            if (string.IsNullOrEmpty(fullPath) && File.Exists(relPath)) fullPath = relPath;
+        }
+
+        if (string.IsNullOrEmpty(fullPath))
+            return new LocalMediaPlan { Status = 404, Reason = "Not Found", Headers = "Access-Control-Allow-Origin: *\r\nContent-Type: text/plain" };
+
+        var fi = new FileInfo(fullPath);
+        var mime = WindowsFileExplorerService.GetMimeType(fi.Extension);
+        var fileLength = fi.Length;
+
+        if (!string.IsNullOrEmpty(rangeHeader) && rangeHeader.StartsWith("bytes=") && fileLength > 0)
+        {
+            // Only the first range of a multi-range request is honoured (media players never ask for more).
+            var spec = rangeHeader.Substring("bytes=".Length).Split(',')[0].Trim();
+            var parts = spec.Split('-', 2);
+            long start = 0, end = fileLength - 1;
+            if (parts[0].Length == 0)
+            {
+                // Suffix range "bytes=-N": the last N bytes (MP4 players use it to find a trailing moov atom).
+                if (parts.Length > 1 && long.TryParse(parts[1], out var suffix) && suffix > 0)
+                    start = Math.Max(0, fileLength - suffix);
+            }
+            else
+            {
+                if (long.TryParse(parts[0], out var s)) start = s;
+                if (parts.Length > 1 && long.TryParse(parts[1], out var e)) end = e;
+            }
+
+            if (start >= fileLength || start < 0 || end < start)
+                return new LocalMediaPlan { Status = 416, Reason = "Range Not Satisfiable", Headers = $"Content-Range: bytes */{fileLength}\r\nAccess-Control-Allow-Origin: *" };
+
+            // A video player's first request is an open-ended "bytes=0-". Answering it with the whole file made
+            // WebView2 pull gigabytes through this process and die with 0xE0000008 (Chromium's out-of-memory
+            // code) — the "opened a video in Plajah Files and the app closed" crash. Serve at most one chunk;
+            // the Content-Range tells the player where it ends and it simply asks for the next one.
+            end = Math.Min(Math.Min(end, fileLength - 1), start + MediaRangeChunkBytes - 1);
+            long length = end - start + 1;
+            var buf = new byte[length];
+            using (var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16))
+            {
+                fs.Seek(start, SeekOrigin.Begin);
+                var got = 0;
+                while (got < length)
+                {
+                    var n = fs.Read(buf, got, (int)(length - got));
+                    if (n <= 0) break; // file shrank while we read: send what exists
+                    got += n;
+                }
+                if (got < length) { length = got; end = start + got - 1; Array.Resize(ref buf, got); }
+            }
+            Stream body = new MemoryStream(buf, writable: false);
+            return new LocalMediaPlan
+            {
+                Status = 206, Reason = "Partial Content", Body = body,
+                Headers = $"Content-Type: {mime}\r\nContent-Range: bytes {start}-{end}/{fileLength}\r\nContent-Length: {length}\r\nAccept-Ranges: bytes\r\n{cors}\r\nCache-Control: public, max-age=86400",
+            };
+        }
+
+        Stream full = fileLength <= InMemoryMediaMaxBytes
+            ? new MemoryStream(File.ReadAllBytes(fullPath), writable: false)
+            : new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+        return new LocalMediaPlan
+        {
+            Status = 200, Reason = "OK", Body = full,
+            Headers = $"Content-Type: {mime}\r\nContent-Length: {fileLength}\r\nAccept-Ranges: bytes\r\n{cors}\r\nCache-Control: public, max-age=86400",
+        };
+    }
+
+    /// <summary>Post a message to the page with the JSON work done on the thread pool. Use for big payloads
+    /// (folder listings, file bytes) so serialization never stalls the window.</summary>
+    private void PostNativeMessageOffThread(string type, object payload)
+    {
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            string json;
+            try
+            {
+                var node = JsonSerializer.SerializeToNode(payload) as System.Text.Json.Nodes.JsonObject ?? new System.Text.Json.Nodes.JsonObject();
+                node["type"] = type;
+                json = node.ToJsonString();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[PostNativeMessageOffThread] {type}: {ex.Message}");
+                return;
+            }
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                try { Web.CoreWebView2?.PostWebMessageAsString(json); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[PostNativeMessageOffThread] post {type}: {ex.Message}"); }
+            });
+        });
+    }
+
+    // One client for every forwarded /api call. No auto-redirects (the page must see them) and no cookie jar of its
+    // own: the page's Cookie header is passed through as-is, Set-Cookie comes back in the response headers.
+    private static readonly System.Net.Http.HttpClient s_apiProxy = new(new System.Net.Http.HttpClientHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        AutomaticDecompression = System.Net.DecompressionMethods.All,
+    }) { Timeout = TimeSpan.FromMinutes(10) };
+
+    private static readonly HashSet<string> s_hopHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Host", "Connection", "Keep-Alive", "Transfer-Encoding", "Upgrade", "Proxy-Connection", "TE", "Trailer",
+        "Content-Length", "Content-Encoding", "Accept-Encoding",
+    };
+
+    /// <summary>Send a page's /api request to the live server (outside the WebView, so the virtual-host mapping
+    /// doesn't swallow it) and hand the answer back. Runs on the UI thread's context — WebView2 objects require it.</summary>
+    private async System.Threading.Tasks.Task ProxyApiRequestAsync(
+        CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs args, Uri uri, Windows.Foundation.Deferral deferral)
+    {
+        try
+        {
+            var req = args.Request;
+            var msg = new System.Net.Http.HttpRequestMessage(new System.Net.Http.HttpMethod(req.Method), uri);
+            var contentHeaders = new List<KeyValuePair<string, string>>();
+            foreach (var h in req.Headers)
+            {
+                if (s_hopHeaders.Contains(h.Key)) continue;
+                if (h.Key.StartsWith("Content-", StringComparison.OrdinalIgnoreCase)) { contentHeaders.Add(h); continue; }
+                msg.Headers.TryAddWithoutValidation(h.Key, h.Value);
+            }
+            if (req.Content != null && !req.Method.Equals("GET", StringComparison.OrdinalIgnoreCase)
+                && !req.Method.Equals("HEAD", StringComparison.OrdinalIgnoreCase))
+            {
+                var body = new MemoryStream();
+                await req.Content.AsStreamForRead().CopyToAsync(body);
+                body.Position = 0;
+                msg.Content = new System.Net.Http.StreamContent(body);
+                foreach (var h in contentHeaders) msg.Content.Headers.TryAddWithoutValidation(h.Key, h.Value);
+            }
+
+            using var res = await s_apiProxy.SendAsync(msg, System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
+            // Buffered: CreateWebResourceResponse needs a seekable stream. Streaming endpoints still work, the
+            // chunks just arrive together when the server finishes.
+            var buf = new MemoryStream();
+            await res.Content.CopyToAsync(buf);
+            buf.Position = 0;
+
+            var sb = new System.Text.StringBuilder();
+            void add(string k, IEnumerable<string> vs)
+            {
+                if (s_hopHeaders.Contains(k)) return;
+                foreach (var v in vs) sb.Append(k).Append(": ").Append(v).Append("\r\n");
+            }
+            foreach (var h in res.Headers) add(h.Key, h.Value);
+            foreach (var h in res.Content.Headers) add(h.Key, h.Value);
+            sb.Append("Content-Length: ").Append(buf.Length);
+
+            args.Response = core.Environment.CreateWebResourceResponse(
+                buf.AsRandomAccessStream(), (int)res.StatusCode, res.ReasonPhrase ?? "", sb.ToString());
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[ApiProxy] {uri.AbsolutePath}: {ex.Message}");
+            args.Response = core.Environment.CreateWebResourceResponse(
+                null, 502, "Bad Gateway", "Content-Type: application/json\r\nCache-Control: no-store");
         }
         finally
         {
@@ -2477,6 +3119,20 @@ public sealed partial class MainWindow : Window
         if (!force && key == _programOutLastStatus) return;
         _programOutLastStatus = key;
         PostNativeMessage("PROGRAM_OUT_STATUS", status);
+    }
+
+    /// <summary>~15x a second while an ASIO capture runs: per-input peaks for Chora's input meters.</summary>
+    private void EnsureAsioLevelTimer()
+    {
+        if (_asioLevelTimer != null) return;
+        _asioLevelTimer = DispatcherQueue.CreateTimer();
+        _asioLevelTimer.Interval = TimeSpan.FromMilliseconds(66);
+        _asioLevelTimer.Tick += (_, _) =>
+        {
+            if (!_asioRec.IsRunning) return;
+            PostNativeMessage("ASIO_LEVELS", new { takeId = _asioRec.TakeId, inputs = _asioRec.Inputs, peaks = _asioRec.TakePeaks() });
+        };
+        _asioLevelTimer.Start();
     }
 
     /// <summary>~10x a second: every live input's audio levels + status, for the tiles' meters.</summary>
@@ -2722,6 +3378,8 @@ public sealed partial class MainWindow : Window
     private string? _launchMediaJson = null;
     // Experience tile slug (--experience=chora …) awaiting the first navigation.
     private string? _launchExperience = null;
+    /// <summary>Org id from a plajah://org/&lt;id&gt; shortcut on first launch → ?org= on navigate.</summary>
+    private string? _launchOrg = null;
     private bool _firstActivationHandled = false;
 
     /// <summary>
@@ -2787,6 +3445,20 @@ public sealed partial class MainWindow : Window
             if (!string.IsNullOrEmpty(targetFilePath) && File.Exists(targetFilePath))
             {
                 ActivateMediaFile(targetFilePath);
+                return;
+            }
+
+            // A church / org desktop shortcut: plajah://org/<id> (OrgShortcuts.cs).
+            if (args?.Kind == Microsoft.Windows.AppLifecycle.ExtendedActivationKind.Protocol &&
+                args.Data is Windows.ApplicationModel.Activation.IProtocolActivatedEventArgs proto)
+            {
+                var orgId = OrgShortcuts.ParseOrgUri(proto.Uri);
+                _firstActivationHandled = true;
+                if (orgId != null)
+                {
+                    if (Web.CoreWebView2 != null) PostNativeMessage("LAUNCH_ORG", new { orgId });
+                    else _launchOrg = orgId;
+                }
                 return;
             }
 
@@ -2859,43 +3531,51 @@ public sealed partial class MainWindow : Window
                 mediaKind = activeKind
             };
 
-            var siblingFiles = new List<object>();
-            var dirInfo = new DirectoryInfo(folder);
-            foreach (var fi in dirInfo.EnumerateFiles("*", SearchOption.TopDirectoryOnly))
+            object BuildPayload()
             {
-                var siblingKind = DetectMediaKind(fi.Extension);
-                if (siblingKind != "UNKNOWN")
+                var siblingFiles = new List<object>();
+                var dirInfo = new DirectoryInfo(folder);
+                foreach (var fi in dirInfo.EnumerateFiles("*", SearchOption.TopDirectoryOnly))
                 {
-                    var relPath = Path.GetRelativePath(folder, fi.FullName).Replace('\\', '/');
-                    siblingFiles.Add(new
+                    var siblingKind = DetectMediaKind(fi.Extension);
+                    if (siblingKind != "UNKNOWN")
                     {
-                        name = fi.Name,
-                        fullPath = fi.FullName,
-                        folderPath = folder,
-                        relativePath = relPath,
-                        size = fi.Length,
-                        lastModified = new DateTimeOffset(fi.LastWriteTimeUtc).ToUnixTimeMilliseconds(),
-                        url = $"https://localmedia.plajah/{Uri.EscapeDataString(relPath).Replace("%2F", "/")}?path={Uri.EscapeDataString(fi.FullName)}",
-                        mediaKind = siblingKind
-                    });
+                        var relPath = Path.GetRelativePath(folder, fi.FullName).Replace('\\', '/');
+                        siblingFiles.Add(new
+                        {
+                            name = fi.Name,
+                            fullPath = fi.FullName,
+                            folderPath = folder,
+                            relativePath = relPath,
+                            size = fi.Length,
+                            lastModified = new DateTimeOffset(fi.LastWriteTimeUtc).ToUnixTimeMilliseconds(),
+                            url = $"https://localmedia.plajah/{Uri.EscapeDataString(relPath).Replace("%2F", "/")}?path={Uri.EscapeDataString(fi.FullName)}",
+                            mediaKind = siblingKind
+                        });
+                    }
                 }
+                return new
+                {
+                    type = "OPEN_MEDIA_FILE",
+                    mediaKind = activeKind,
+                    activeFile = activeFileObj,
+                    folderFiles = siblingFiles
+                };
             }
-
-            var payload = new
-            {
-                type = "OPEN_MEDIA_FILE",
-                mediaKind = activeKind,
-                activeFile = activeFileObj,
-                folderFiles = siblingFiles
-            };
 
             if (Web.CoreWebView2 != null)
             {
-                PostNativeMessage("OPEN_MEDIA_FILE", payload);
+                // Live window: scan the folder (can be thousands of files, or a slow drive) off the UI thread.
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    try { PostNativeMessageOffThread("OPEN_MEDIA_FILE", BuildPayload()); }
+                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Plajah ActivateMediaFile] scan: {ex.Message}"); }
+                });
             }
             else
             {
-                _pendingActivationJson = JsonSerializer.Serialize(payload);
+                // First launch: the page reads this before it loads, so it has to be ready now.
+                _pendingActivationJson = JsonSerializer.Serialize(BuildPayload());
                 _launchMediaJson = _pendingActivationJson;
             }
         }

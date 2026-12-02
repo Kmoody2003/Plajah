@@ -1,5 +1,6 @@
 @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&family=Gochi+Hand&family=Noto+Serif:ital,wght@0,400;0,700;1,400&family=Manrope:wght@400;500;600;700;800&display=swap');
 @import "tailwindcss";
+@import "./styles/theme-system.css";
 /* Tailwind v4 scans every non-ignored file for class names. docs/ holds design media
    (videos, image sheets, rigs) that sessions drop in untracked; scanning it stalls the dev
    server's index.css indefinitely. It never contains app classes. */
@@ -154,15 +155,17 @@ body.theme-light {
   stroke: var(--text-secondary) !important;
 }
 
+/* NB: attribute selectors match the whole class string, so [class*="bg-white/"] also matched
+   hover:bg-white/[0.07] on every nav row and forced a grey slab + hard border + bevel on it.
+   Match only classes that START a token, and never force a border or shadow here — the refined
+   glass lives in styles/theme-system.css. */
 .theme-light .m3-card,
 .theme-light .glass-morphism,
-.theme-light [class*="bg-white/"],
-.theme-light [class*="bg-black/"] {
+.theme-light :is([class^="bg-white/"], [class*=" bg-white/"]),
+.theme-light :is([class^="bg-black/"], [class*=" bg-black/"]) {
   background-color: var(--card-bg) !important;
   backdrop-filter: blur(16px) saturate(180%) !important;
   -webkit-backdrop-filter: blur(16px) saturate(180%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.5) !important;
-  box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.07) !important;
 }
 
 .theme-light .text-white\/5,
@@ -590,19 +593,131 @@ body.theme-big-screen {
 body.theme-phone {
   font-size: 14px;
   -webkit-tap-highlight-color: transparent;
+  overflow-x: clip;
 }
 
-.theme-phone button, 
-.theme-phone [role="button"],
-.theme-phone input,
+/* Keep comfortable touch targets on form controls and explicit tap targets without
+   blowing up compact inline pills, icon buttons, badges, or track-row controls
+   (blanket min-height: 48px on every button caused mobile buttons & text to collide). */
+.theme-phone input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
 .theme-phone select {
-  min-height: 48px; /* Material Design recommendation for touch */
+  min-height: 42px;
   cursor: pointer;
+}
+
+.theme-phone button,
+.theme-phone [role="button"] {
+  cursor: pointer;
+  touch-action: manipulation;
 }
 
 .theme-phone .m3-card {
   padding: 1rem;
   border-radius: 24px;
+}
+
+/* ── Mobile Scalability, Aspect-Ratio Tuning & Foldables (Z Fold, Pixel Fold) ── */
+@media (max-width: 640px) {
+  html, body {
+    overflow-x: clip;
+  }
+  /* Guard flex text columns from crushing into 1-char vertical stacks beside action buttons */
+  header .min-w-0,
+  nav .min-w-0 {
+    min-width: 0;
+  }
+  /* Scale oversized display titles cleanly on narrow phones and Z Fold cover screens */
+  h1[style*="clamp"],
+  h2[style*="clamp"] {
+    word-break: normal;
+    overflow-wrap: break-word;
+  }
+}
+
+/* Ultra-narrow screens (Samsung Z Fold cover screen ~344–384px, compact phones) */
+@media (max-width: 390px), (max-width: 420px) and (max-aspect-ratio: 9 / 19) {
+  html {
+    font-size: 13.5px;
+  }
+  .pj-btn--md { --_h: 38px; --_px: 14px; }
+  .pj-btn--lg { --_h: 44px; --_px: 18px; }
+  .m3-card { padding: 0.75rem !important; border-radius: 18px !important; }
+}
+
+/* Landscape phone (short viewport height) — prevent fixed bars & modals from clipping */
+@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+  .mobile-bottom-nav {
+    padding-top: 2px !important;
+    padding-bottom: max(2px, env(safe-area-inset-bottom)) !important;
+  }
+}
+
+/* Foldables: Unfolded Inner Screen (Z Fold / Pixel Fold ~580–960px, near-square 3:4 to 4:3)
+   and native WindowManager posture attributes injected by MainActivity.kt */
+:root {
+  --fold-hinge-x: 0px;
+  --fold-hinge-y: 0px;
+  --fold-hinge-w: 0px;
+  --fold-hinge-h: 0px;
+}
+
+@media (horizontal-viewport-segments: 2) {
+  .pj-fold-dual-pane {
+    display: grid !important;
+    grid-template-columns: env(viewport-segment-width 0 0) env(viewport-segment-width 1 0);
+    column-gap: calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0));
+  }
+}
+
+@media (vertical-viewport-segments: 2) {
+  .pj-fold-tabletop {
+    display: grid !important;
+    grid-template-rows: env(viewport-segment-height 0 0) env(viewport-segment-height 0 1);
+    row-gap: calc(env(viewport-segment-top 0 1) - env(viewport-segment-bottom 0 0));
+  }
+}
+
+html[data-fold-mode="cover"] {
+  font-size: 13.5px;
+}
+html[data-fold-mode="inner"] body {
+  font-size: 14.5px;
+}
+@media (min-width: 580px) and (max-width: 960px) and (min-aspect-ratio: 3 / 4) and (max-aspect-ratio: 4 / 3) {
+  /* Comfortable two-column density on unfolded foldable inner screens */
+  body { font-size: 14.5px; }
+}
+html[data-fold-mode="book"] main:not(:has(.pj-fold-lead)) {
+  padding-inline: max(12px, calc(var(--fold-hinge-w, 0px) * 0.5));
+}
+
+/* Foldable two-pane layouts (hooks/useFoldLayout.ts sets html[data-fold-layout]).
+   fold:       unfolded inner screen — two panes side by side (also true in book/tabletop)
+   fold-book:  book posture — the vertical hinge is the gutter
+   fold-table: tabletop posture — media above the horizontal hinge, controls below */
+@custom-variant fold (html[data-fold-layout] &);
+@custom-variant fold-book (html[data-fold-layout="book"] &);
+@custom-variant fold-table (html[data-fold-layout="tabletop"] &);
+
+/* Book posture: the leading pane ends exactly at the hinge and the hinge itself is the gutter. */
+html[data-fold-layout="book"] .pj-fold-lead {
+  flex: 0 0 auto !important;
+  width: var(--fold-hinge-x) !important;
+  max-width: none !important;
+  margin-inline-end: var(--fold-hinge-w);
+}
+html[data-fold-layout="book"] .pj-fold-grid {
+  grid-template-columns: var(--fold-hinge-x) minmax(0, 1fr) !important;
+  column-gap: var(--fold-hinge-w) !important;
+}
+/* Tabletop: FoldTabletopSplit sizes the top half to the hinge (--pj-fold-top-h). */
+html[data-fold-layout="tabletop"] .pj-fold-top {
+  height: var(--pj-fold-top-h, 50dvh) !important;
+  max-height: none !important;
+  flex: 0 0 auto !important;
+}
+html[data-fold-layout="tabletop"] .pj-fold-bottom {
+  margin-top: var(--fold-hinge-h);
 }
 
 /* ── Dropdown menus (platform-wide) ─────────────────────────────────────────
@@ -882,13 +997,16 @@ body {
   max-width: 100%;
 }
 
-body.has-custom-background {
+body.has-custom-background,
+body.has-theme-bg {
   background-color: transparent !important;
   background-image: none !important;
 }
 
 body.has-custom-background::before,
-body.has-custom-background::after {
+body.has-custom-background::after,
+body.has-theme-bg::before,
+body.has-theme-bg::after {
   display: none !important;
 }
 
@@ -1767,6 +1885,26 @@ html.tv-nav body {
   text-shadow: 0 0 4px #07080B, 0 0 8px #07080B;
 }
 .leaflet-tooltip.terra-street-label::before { display: none; }
+/* Terra parcel survey: side dimensions + corner angles drawn on the map. */
+.leaflet-tooltip.terra-dim-label {
+  background: rgba(7, 8, 11, 0.82);
+  border: 1px solid rgba(255, 140, 0, 0.45);
+  border-radius: 4px;
+  box-shadow: none;
+  padding: 1px 4px;
+  color: #ffd9a8;
+  font: 700 9px/1.25 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+}
+.leaflet-tooltip.terra-dim-label::before { display: none; }
+.leaflet-tooltip.terra-dim-label.is-corner { border-color: rgba(255, 255, 255, 0.25); color: #fff; border-radius: 999px; padding: 0 4px; }
+.terra-infra-popup .leaflet-popup-content-wrapper,
+.terra-infra-popup .leaflet-popup-tip { background: #0b0c10; color: rgba(255, 255, 255, 0.8); border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5); }
+.terra-infra-popup .leaflet-popup-content { margin: 10px 12px; font-size: 11px; line-height: 1.45; }
+.terra-infra-pop b { display: block; font-size: 12px; margin-bottom: 2px; }
+.terra-infra-pop a { display: inline-block; margin-top: 4px; color: #4FC3D6; font-weight: 700; }
+.terra-infra-pop small { display: block; margin-top: 6px; color: rgba(255, 255, 255, 0.35); font-size: 9px; }
+.terra-infra-popup a.leaflet-popup-close-button { color: rgba(255, 255, 255, 0.5); }
 
 /* Settings pages: the shared SettingsPageHeader replaces each panel's own oversized heading. */
 .st-page > div > header:first-child,

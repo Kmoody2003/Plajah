@@ -27,6 +27,17 @@
 export const LAYER_ORDER = ['background', 'fill', 'slide', 'scripture', 'lyrics', 'prop', 'overlay', 'audio', 'mask'] as const;
 export type LayerSlot = typeof LAYER_ORDER[number];
 
+/**
+ * The slots a bus's `layers` list really lets through. Outputs saved before the lyrics slot
+ * existed: anything that shows slides shows lyrics too, or a projector set up last month silently
+ * drops them.
+ */
+export function allowedSlots(layers: readonly LayerSlot[] | null | undefined): Set<LayerSlot> {
+  const allow = new Set<LayerSlot>(layers ?? []);
+  if (allow.has('slide')) allow.add('lyrics');
+  return allow;
+}
+
 export const LAYER_LABEL: Record<LayerSlot, string> = {
   background: 'Background',
   fill: 'Media fill',
@@ -143,6 +154,10 @@ export type LayerContent =
   | { kind: 'LYRICS'; lines: Array<{ time: number; text: string; adlib?: boolean }>; styleId: string;
       title?: string; artist?: string; trackId?: string; bpm?: number; firstBeat?: number;
       clock: LyricClock }
+  /** Fabula CG graphic (services/fabula/cg) — one broadcast element as a slide layer. */
+  | { kind: 'FABULA_GRAPHIC'; ref: import('../fabula/cg/cgTypes').CgGraphicRef; label?: string }
+  /** The live Fabula CG program (shared playout) mirrored onto Stage outputs. */
+  | { kind: 'FABULA_CG_LIVE' }
   | { kind: 'CLEAR' };
 
 /** Song position = playing ? anchorPos + (Date.now() − anchorMs)/1000 × rate : anchorPos */
@@ -237,6 +252,12 @@ export interface Slide {
   loopCount?: number;
   /** Rendered or cached thumbnail for the slide card / deck */
   thumb?: string;
+  /** Operator's colour label for the card (categorising), separate from the group stripe. */
+  color?: string;
+  /** Original file the slide was made from ("Easter Loop.mp4"). Kept when the slide is renamed. */
+  fileName?: string;
+  /** Full local path of that file (Windows app), for Show in Explorer / Plajah Files. */
+  filePath?: string;
 }
 
 export interface SlideGroup { name: string; slideIds: string[]; color?: string; }

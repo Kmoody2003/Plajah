@@ -2,6 +2,7 @@
 // Every one is renamable ("Youth" → "Next Gen"); the templateKey keeps the behavior stable.
 
 import type { Ministry, Organization, OrgType } from '../types';
+import { traditionByKey, traditionMinistries, traditionOf, type FaithTraditionKey } from './faithTraditions';
 
 type Seed = Omit<Ministry, 'id'> & { templateKey: string };
 
@@ -94,7 +95,12 @@ const newId = () => Math.random().toString(36).slice(2, 10);
 /** Seed list for an org type, with fresh ids and stable order. Every department is born with its social feed:
  *  public-facing ministries (followable, not internal) post to a PUBLIC feed; internal departments keep theirs
  *  DEPARTMENT-only; everything else is org-wide. Chat rooms per department are seeded by orgChatService. */
-export function defaultMinistries(orgType: OrgType): Ministry[] {
+export function defaultMinistries(orgType: OrgType, tradition?: FaithTraditionKey): Ministry[] {
+  // Non-Christian faith communities get their own tradition's departments (services/faithTraditions).
+  if (orgType === 'RELIGIOUS') {
+    const own = traditionMinistries(tradition || 'interfaith', newId);
+    if (own) return own.map(m => ({ ...m, threadAudience: feedAudienceFor(m) }));
+  }
   const seeds = isFaithOrg(orgType) ? CHURCH_SEEDS : orgType === 'CULTURAL' ? CULTURAL_SEEDS : orgType === 'NONPROFIT' ? NONPROFIT_SEEDS : OTHER_SEEDS;
   return seeds.map((s, i) => ({ ...s, id: newId(), order: i, headUids: [], threadAudience: feedAudienceFor(s) }));
 }
@@ -104,9 +110,11 @@ export function defaultMinistries(orgType: OrgType): Ministry[] {
  * Music Department + its 4 Sub-Categories (Worship Teams, Band, Choir, Collective Music Department),
  * even if the organization was created before these seeds were introduced.
  */
-export function ensureChurchMusicAndEducationDepartments(org: Pick<Organization, 'id' | 'orgType' | 'ministries'>): Ministry[] {
+export function ensureChurchMusicAndEducationDepartments(org: Pick<Organization, 'id' | 'orgType' | 'ministries'> & Partial<Pick<Organization, 'orgKindLabel' | 'denomination' | 'name' | 'faithSettings'>>): Ministry[] {
   const existing = [...(org.ministries || [])];
   if (!isFaithOrg(org.orgType || 'CHURCH')) return existing;
+  // Only churches: a masjid, synagogue or temple must never be topped up with Christian Education or Worship Teams.
+  if (org.orgType === 'RELIGIOUS' && traditionOf(org)?.key !== 'christian') return existing;
 
   const requiredKeys = [
     'education',
@@ -151,7 +159,9 @@ export function roleKeysForOrg(orgType: OrgType): string[] {
 }
 
 /** Org-type-aware label for the lead role ("Senior Pastor" vs "Executive Director"). */
-export function leadTitleFor(orgType: OrgType): string {
+export function leadTitleFor(orgType: OrgType, tradition?: FaithTraditionKey): string {
+  const t = orgType === 'RELIGIOUS' ? traditionByKey(tradition || 'interfaith') : undefined;
+  if (t) return t.vocab.leader;
   return isFaithOrg(orgType) ? 'Senior Pastor' : orgType === 'CULTURAL' ? 'Director' : 'Executive Director';
 }
 

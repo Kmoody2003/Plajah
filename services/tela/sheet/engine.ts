@@ -17,6 +17,7 @@
 // and Base aggregates (SUM(Orders.price), COUNT(Orders)).
 
 import { MAX_COLS, MAX_ROWS, parseA1, toA1, lettersToCol } from './address';
+import { booksLinkKey } from '../../books/model';
 import { walk, type Node } from './ast';
 import { broadcast, compareScalars, isMulti, matchKey, numberToText, scalarOf, toMatrix, toNum, toStr, type EngineAccess, type Frame } from './coerce';
 import { jsDateToSerial } from './dates';
@@ -26,7 +27,8 @@ import { forEachCell, getCell, withCells, type Cell, type Sheet, type TableDef, 
 import { formatValue, type Formatted } from './numfmt';
 import { parseFormula, refTextToNode } from './parser';
 import { r1c1ToA1 } from './serialize';
-import { CellError, ERR, Lambda, Matrix, OMITTED, Ref, type Area, type Scalar, type Value, errorFromCode, isErr } from './values';
+import { CellError, ERR, Lambda, Matrix, OMITTED, Ref, Rich, type Area, type Scalar, type Value, errorFromCode, fromStored, isErr, toStored } from './values';
+import { richBinary, richNegate } from './rich';
 
 // ── External resolution (Tela cross-device bindings) ─────────────────────────
 
@@ -81,6 +83,7 @@ interface FCell {
   volatile: boolean;
   external: boolean;
   usesHidden: boolean;
+  usesBooks: boolean;
   isSubtotal: boolean;
   circular: boolean;
   cellRegs: [number, number][];  // [sheet, key]
@@ -122,8 +125,7 @@ function segNodes(lo: number, hi: number): number[] {
 const AGG_HOOK = new Set(['SUM', 'COUNT', 'COUNTA', 'AVG', 'AVERAGE', 'MIN', 'MAX']);
 
 function storedToScalar(v: Cell['v']): Scalar {
-  if (v === undefined) return null;
-  return v;
+  return fromStored(v);
 }
 
 // ── Engine ───────────────────────────────────────────────────────────────────
@@ -168,6 +170,7 @@ export class SheetEngine {
       usedExtent: s => { const sh = self.sheets[s]; return sh ? { r2: sh.maxRow, c2: sh.maxCol } : { r2: -1, c2: -1 }; },
       parseRef: (text, a1, f) => self.parseRefText(text, a1, f),
       now: () => self.nowSerial || self.currentNow(),
+      books: () => (self.wb.booksLink ? self.linkedBooks ?? undefined : self.wb.books),
       random: () => (self.opts.random ?? Math.random)(),
       lookupIndex: (src) => self.lookupIndex(src),
     };
@@ -281,6 +284,11 @@ export class SheetEngine {
         this.markDirty(seeds);
       }
     });
+    if (next.books !== prev.books || (next.booksLink ? booksLinkKey(next.booksLink) : '') !== (prev.booksLink ? booksLinkKey(prev.booksLink) : '')) {
+      const seeds: FCell[] = [];
+      for (const s of this.sheets) for (const fc of s.formulas.values()) if (fc.usesBooks) seeds.push(fc);
+      this.markDirty(seeds);
+    }
     if (next.calc?.manual) return this.lastStats;
     return this.recalc();
   }
@@ -327,9 +335,9 @@ export class SheetEngine {
   private newFCell(sheet: number, row: number, col: number, formula: string, cell?: Cell): FCell {
     const fc: FCell = {
       sheet, row, col, key: keyOf(row, col), formula, ast: null, fn: () => ERR.NAME,
-      value: cell?.c !== undefined ? (typeof cell.c === 'object' && cell.c !== null ? errorFromCode(cell.c.e) ?? ERR.VALUE : cell.c) : 0,
+      value: cell?.c !== undefined ? fromStored(cell.c) : 0,
       spill: null, spillArea: null, wantArea: null, state: CLEAN, waiting: false,
-      volatile: false, external: false, usesHidden: false, isSubtotal: false, circular: false, cellRegs: [], rangeRegs: [],
+      volatile: false, external: false, usesHidden: false, usesBooks: false, isSubtotal: false, circular: false, cellRegs: [], rangeRegs: [],
     };
     try {
       fc.ast = parseFormula(formula);
@@ -383,6 +391,7 @@ export class SheetEngine {
             }
             if (d.volatile || d.dynamicRefs) fc.volatile = true;
             if (d.usesHidden) fc.usesHidden = true;
+            if (d.usesBooks) fc.usesBooks = true;
             return;
           }
         }
@@ -1240,16 +1249,27 @@ export class SheetEngine {
   }
 
   /** Workbook copy with every formula cell's cached value `c` refreshed (for persistence / export). */
+  /** Books loaded for Workbook.booksLink (an organization's live ledger), set by the Grid runtime. */
+  linkedBooks: import('../../books/model').Books | null = null;
+  setLinkedBooks(b: import('../../books/model').Books | null): void {
+    if (b === this.linkedBooks) return;
+    this.linkedBooks = b;
+    const seeds: FCell[] = [];
+    for (const s of this.sheets) for (const fc of s.formulas.values()) if (fc.usesBooks) seeds.push(fc);
+    this.markDirty(seeds);
+    this.recalc();
+  }
+
   snapshot(): Workbook {
     const sheets = this.wb.sheets.map((sh, si) => {
       const es = this.sheets[si];
       const changes: [number, number, Cell][] = [];
       for (const fc of es.formulas.values()) {
         const v = fc.value;
-        const stored = v instanceof CellError ? { e: v.code } : v;
+        const stored = toStored(v);
         const cur = getCell(sh.cells, fc.row, fc.col);
         if (!cur) continue;
-        const same = cur.c !== undefined && (typeof stored === 'object' && stored !== null ? typeof cur.c === 'object' && cur.c !== null && (cur.c as { e: string }).e === stored.e : cur.c === stored);
+        const same = cur.c !== undefined && (typeof stored === 'object' && stored !== null ? typeof cur.c === 'object' && cur.c !== null && JSON.stringify(cur.c) === JSON.stringify(stored) : cur.c === stored);
         if (!same) changes.push([fc.row, fc.col, { ...cur, c: stored }]);
       }
       return changes.length ? { ...sh, cells: withCells(sh.cells, changes) } : sh;
@@ -1299,6 +1319,7 @@ function scalarBin(op: string, x: Scalar, y: Scalar): Scalar {
   }
   if (x instanceof CellError) return x;
   if (y instanceof CellError) return y;
+  if (x instanceof Rich || y instanceof Rich) return richBinary(op, x, y, toNum);
   const a = toNum(x), b = toNum(y);
   if (isErr(a)) return a; if (isErr(b)) return b;
   switch (op) {
@@ -1324,6 +1345,12 @@ function binSlow(op: string, x: Value, y: Value, f: Frame): Value {
 }
 
 function unaryNeg(v: Value, f: Frame): Value {
+  const s = v instanceof Rich ? v : v instanceof Ref && !isMulti(v) ? scalarOf(v, f) : null;
+  if (s instanceof Rich) return richNegate(s);
+  if (isMulti(v)) {
+    const m = toMatrix(v, f); if (isErr(m)) return m;
+    return broadcast([m], ([x]) => (x instanceof Rich ? richNegate(x) : x instanceof CellError ? x : (n => (isErr(n) ? n : -n))(toNum(x))));
+  }
   return mapNumeric(v, f, x => -x);
 }
 function mapNumeric(v: Value, f: Frame, fn: (x: number) => number): Value {

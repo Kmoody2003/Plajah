@@ -6,13 +6,18 @@
 
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowLeft, Gift, Loader2, Repeat, QrCode, Check } from 'lucide-react';
+import { ArrowLeft, Gift, Loader2, Repeat, QrCode, Check, ExternalLink, Calculator, Moon } from 'lucide-react';
 import type { Organization, GivingFund } from '../types';
 import { auth } from '../services/backendService';
 import { startChurchDonation } from '../services/stripeService';
 import { shareOrigin } from '../services/deepLinkService';
 import { grossUpDollars } from '../services/giftFees';
+import { orgOffersFeeCover, orgCanReceiveGiving } from '../services/orgFinanceCore';
+import { cashAppGiveUrl, hasGivingLinks } from '../services/givingLinks';
 import { AdaptiveGrid, TYPE } from '../src/lib/designSystem';
+import { traditionOf } from '../services/faithTraditions';
+import { isShabbatOrNow } from '../services/prayerTimes';
+import ZakatCalculator from './elevate/faith/ZakatCalculator';
 
 const PRESETS = [10, 25, 50, 100, 250];
 
@@ -25,8 +30,23 @@ const ChurchGive: React.FC<{ org: Organization; onClose: () => void; fundGiven?:
   const [busy, setBusy] = useState(false);
   const [showQr, setShowQr] = useState(false);
   // Donor covers the processing fee by default so 100% of the gift reaches the ministry (only on connected-payout orgs).
-  const feeCoverOffered = !!org.stripeAccountId && !org.givingUrl && org.financeSettings?.donorCoversFees !== false;
+  const feeCoverOffered = orgOffersFeeCover(org);
   const [coverFees, setCoverFees] = useState(true);
+  // Faith traditions: quick fund buttons (Give zakat, Pay dues, Sponsor langar…), the zakat calculator,
+  // Shabbat mode (give button rests Friday sundown → Saturday nightfall) and members-only funds (Bahá'í).
+  const tradition = traditionOf(org);
+  const [zakatOpen, setZakatOpen] = useState(false);
+  const [memberOk, setMemberOk] = useState(false);
+  const fs = org.faithSettings;
+  const shabbat = !!fs?.shabbatMode && fs.prayer?.lat !== undefined && fs.prayer?.lng !== undefined && isShabbatOrNow({ lat: fs.prayer.lat!, lng: fs.prayer.lng!, timeZone: fs.prayer.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone });
+  const quickFunds = (tradition?.giveButtons || []).map(b => ({ ...b, f: funds.find(x => x.name === b.fund) })).filter(b => b.f);
+  const membersOnly = !!(tradition?.givingMembersOnly || fs?.membersOnlyGiving);
+  const hasZakat = tradition?.tools.includes('zakat') && funds.some(f => f.name === 'Zakat');
+
+  // Plajah giving (Stripe or the church's own link). When a church only uses Subsplash / Cash App, those become the whole page.
+  const links = org.givingLinks || {};
+  const showLinks = hasGivingLinks(org);
+  const showNative = orgCanReceiveGiving(org) || !!org.givingUrl || !showLinks;
 
   const fund = funds.find(f => f.id === fundId) || funds[0];
   const finalAmount = custom ? Number(custom) : amount;
@@ -53,10 +73,25 @@ const ChurchGive: React.FC<{ org: Organization; onClose: () => void; fundGiven?:
         <div className="p-3 bg-small-orange/15 rounded-2xl"><Gift className="text-small-orange" size={24} /></div>
         <div>
           <h1 className="text-2xl font-black uppercase tracking-tight text-white leading-none">Give to {org.name}</h1>
-          <p className={`${TYPE.labelMd} font-bold text-white/40 uppercase tracking-widest mt-1`}>Secure giving via Stripe</p>
+          <p className={`${TYPE.labelMd} font-bold text-white/40 uppercase tracking-widest mt-1`}>{showNative ? 'Secure giving via Stripe' : 'Choose how to give'}</p>
         </div>
       </div>
 
+      {shabbat && (
+        <div className="mb-6 p-5 rounded-3xl bg-white/[0.04] border border-white/10 text-center">
+          <Moon className="mx-auto text-amber-200 mb-2" size={22} />
+          <p className="text-sm font-black text-white">Shabbat Shalom</p>
+          <p className="text-[12px] text-white/55 mt-1">Online giving rests for Shabbat at {org.name}. Please come back after havdalah.</p>
+        </div>
+      )}
+      {!shabbat && showNative && (<>
+      {quickFunds.length > 0 && (
+        <div className="flex flex-wrap gap-2 mb-5">
+          {quickFunds.map(b => <button key={b.label} onClick={() => setFundId(b.f!.id)} className={`px-3.5 py-2 rounded-full text-[11px] font-black border transition-all ${fundId === b.f!.id ? 'bg-white text-black border-white' : 'bg-white/5 border-white/15 text-white/75'}`}>{b.label}</button>)}
+          {hasZakat && <button onClick={() => setZakatOpen(true)} className="px-3.5 py-2 rounded-full text-[11px] font-black border bg-emerald-400/10 border-emerald-400/30 text-emerald-200 inline-flex items-center gap-1.5"><Calculator size={12} /> Zakat calculator</button>}
+        </div>
+      )}
+      {fund.restricted && <p className="text-[11px] text-white/45 -mt-3 mb-4">{fund.name} is kept in its own restricted fund and used only for its purpose.</p>}
       {/* Fund */}
       {funds.length > 1 && (
         <div className="mb-6">
@@ -105,10 +140,40 @@ const ChurchGive: React.FC<{ org: Organization; onClose: () => void; fundGiven?:
         </button>
       )}
 
-      <button onClick={give} disabled={busy || !finalAmount || finalAmount < 1}
+      {membersOnly && (
+        <label className="flex items-start gap-2 text-[12px] text-white/70 mb-4"><input type="checkbox" checked={memberOk} onChange={e => setMemberOk(e.target.checked)} className="mt-0.5" /> {tradition?.key === 'bahai' ? 'I am a member of the Bahá’í Faith. (Bahá’í Funds accept contributions only from members.)' : 'I am a member of this community.'}</label>
+      )}
+      <button onClick={give} disabled={busy || !finalAmount || finalAmount < 1 || (membersOnly && !memberOk)}
         className="w-full py-4 bg-small-orange text-black rounded-full font-black text-sm uppercase tracking-widest hover:brightness-110 disabled:opacity-30 flex items-center justify-center gap-2">
         {busy ? <><Loader2 size={18} className="animate-spin" /> Redirecting…</> : <><Gift size={18} /> Give ${(feeMath ? feeMath.total.toFixed(2) : (finalAmount || 0))}{recurring ? '/mo' : ''}</>}
       </button>
+      </>)}
+
+      {zakatOpen && <ZakatCalculator org={org} onClose={() => setZakatOpen(false)} onGive={(amt, fundName) => { const f = funds.find(x => x.name === fundName); if (f) setFundId(f.id); setCustom(String(amt)); setRecurring(false); setZakatOpen(false); }} />}
+
+      {/* Other ways to give — straight to the church's own Subsplash / Cash App */}
+      {!shabbat && showLinks && (
+        <div className={showNative ? 'mt-8' : ''}>
+          {showNative && <p className={`${TYPE.labelLg} font-black uppercase tracking-widest text-white/40 mb-2 text-center`}>Or give the way you already do</p>}
+          <div className="grid gap-2">
+            {links.subsplash && (
+              <a href={links.subsplash} target="_blank" rel="noopener noreferrer"
+                className="w-full flex items-center justify-between gap-3 px-5 py-4 rounded-2xl bg-white/5 border border-white/10 hover:bg-white/10 transition-all">
+                <span className="text-left"><span className="block text-sm font-black text-white">Give with Subsplash</span><span className="block text-[11px] text-white/45">Opens {org.name}'s Subsplash giving page</span></span>
+                <ExternalLink size={16} className="text-white/40 shrink-0" />
+              </a>
+            )}
+            {links.cashApp && (
+              <a href={cashAppGiveUrl(links.cashApp, showNative && finalAmount >= 1 ? finalAmount : undefined)} target="_blank" rel="noopener noreferrer"
+                className="w-full flex items-center justify-between gap-3 px-5 py-4 rounded-2xl bg-[#00D632]/10 border border-[#00D632]/30 hover:bg-[#00D632]/20 transition-all">
+                <span className="text-left"><span className="block text-sm font-black text-white">Give with Cash App</span><span className="block text-[11px] text-white/45">{links.cashApp}{showNative && finalAmount >= 1 ? ` · $${finalAmount}` : ''}</span></span>
+                <ExternalLink size={16} className="text-white/40 shrink-0" />
+              </a>
+            )}
+          </div>
+          <p className="text-[11px] text-white/30 text-center mt-2 leading-snug">Your gift goes straight to {org.name}. Put your name in the note so it lands on your giving record.</p>
+        </div>
+      )}
 
       {/* QR — scan to give */}
       <button onClick={() => setShowQr(q => !q)} className={`tap mt-6 w-full flex items-center justify-center gap-2 ${TYPE.labelMd} font-black uppercase tracking-widest text-white/40 hover:text-white`}><QrCode size={13} /> {showQr ? 'Hide' : 'Show'} scan-to-give code</button>
@@ -119,7 +184,7 @@ const ChurchGive: React.FC<{ org: Organization; onClose: () => void; fundGiven?:
         </motion.div>
       )}
 
-      <p className={`${TYPE.labelMd} text-white/25 text-center mt-6 leading-relaxed`}>Payments are processed securely by Stripe. {org.givingUrl ? "Opens this church's giving page." : ''}</p>
+      <p className={`${TYPE.labelMd} text-white/25 text-center mt-6 leading-relaxed`}>{showNative ? 'Payments are processed securely by Stripe. ' : ''}{org.givingUrl ? "Opens this church's giving page." : ''}</p>
     </div>
   );
 };

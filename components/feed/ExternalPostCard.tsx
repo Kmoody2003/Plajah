@@ -15,11 +15,14 @@ import { useGlobalPlayerState } from '../../contexts/GlobalPlayerContext';
 import { TYPE } from '../../src/lib/designSystem';
 import type { FediversePost } from '../../services/fediverse/types';
 import { tokenize } from '../../services/fediverse/blueskyVersion';
-import { openBluesky } from '../../services/fediverse/blueskyNav';
+import { openBluesky as openBlueskyInApp, type BskyNav } from '../../services/fediverse/blueskyNav';
 import { ReplySheet, BskyVideo, stripHtml } from '../FediversePostCard';
-import { favoriteAudiusTrack, unfavoriteAudiusTrack, repostAudiusTrack, unrepostAudiusTrack } from '../../services/audiusService';
+import { favoriteAudiusTrack, unfavoriteAudiusTrack, repostAudiusTrack, unrepostAudiusTrack, audiusTrackToNativeAlbum } from '../../services/audiusService';
+import type { FediverseMedia } from '../../services/fediverse/types';
 import { getAudiusSession, startAudiusAuth } from '../../services/audiusAuth';
 import { invalidateAudiusLibrary } from '../../services/audiusLibrary';
+import AudiusComments from './AudiusComments';
+import { MusicPostBackdrop, MusicPostActions, usePostMusicPlaying } from './MusicPostStage';
 import { bskyBookmarkPost, bskyUnbookmarkPost } from '../../services/fediverse/blueskyClient';
 
 const NET: Record<string, { label: string; color: string; logo: string }> = {
@@ -28,6 +31,30 @@ const NET: Record<string, { label: string; color: string; logo: string }> = {
   threads:  { label: 'Threads',  color: '#cccccc', logo: '@' },
   audius:   { label: 'Audius',   color: '#a855f7', logo: '🎧' },
 };
+
+/** An Audius post's audio → the same native one-track Album Chora builds for a shared song, so the feed plays it
+ *  WITH an album: the mini player's art, the title and "Open in Chora" all land on Chora's player, not audius.co. */
+export function audiusPostAlbum(post: FediversePost, m: FediverseMedia) {
+  const artistId = (post.authorDid || '').replace(/^audius:/, '') || undefined;
+  return audiusTrackToNativeAlbum({
+    id: post.id.startsWith('audius_') ? post.id : `audius_${post.id}`,
+    title: m.altText || 'Audius Track',
+    artist: post.authorDisplayName || post.authorHandle.replace(/^@/, ''),
+    artistId,
+    url: m.url,
+    thumbnailUrl: m.previewUrl || post.authorAvatarUrl || '',
+    source: 'AUDIUS',
+    sourcePageUrl: post.url,
+  } as any);
+}
+
+/** Chora's Audius artist page for an Audius post author (App resolves the id → artist and routes AUDIUS_ARTIST). */
+export function openAudiusArtistInChora(post: FediversePost) {
+  const id = (post.authorDid || '').replace(/^audius:/, '');
+  if (!id) return false;
+  window.dispatchEvent(new CustomEvent('audius-artist', { detail: { id, handle: post.authorHandle.replace(/^@/, ''), name: post.authorDisplayName } }));
+  return true;
+}
 
 export interface ExternalPostCardProps {
   post: FediversePost;
@@ -45,7 +72,20 @@ const ExternalPostCard: React.FC<ExternalPostCardProps> = ({ post, onOpenProfile
   const [localLiked, setLocalLiked] = useState<boolean | null>(null);
   const [localReposted, setLocalReposted] = useState<boolean | null>(null);
   const [localBookmarked, setLocalBookmarked] = useState<boolean | null>(null);
+  const [localLikeUri, setLocalLikeUri] = useState<string | undefined>(undefined);
+  const [localRepostUri, setLocalRepostUri] = useState<string | undefined>(undefined);
   const net = NET[post.protocol] ?? NET.bluesky;
+  const isAudius = (post.protocol as string) === 'audius';
+  const [addedComments, setAddedComments] = useState(0);
+  const replyCount = post.replyCount + addedComments;
+
+  // Audius song on the post → the same native one-track album the play button uses, so the backdrop,
+  // visualizer and Favorite / Library / Playlist / Follow all act on the track Chora actually plays.
+  const audioMedia = isAudius ? post.media.find(m => m.type === 'audio') : undefined;
+  const musicAlbum = React.useMemo(() => (audioMedia ? audiusPostAlbum(post, audioMedia) : null), [post, audioMedia]);
+  const musicTrack = (musicAlbum?.tracks?.[0] as any) ?? null;
+  const musicPlaying = usePostMusicPlaying(musicAlbum, audioMedia ? [post.id] : []) || Boolean(audioMedia && isPlaying && currentTrack?.url === audioMedia.url);
+  const audiusArtistId = (post.authorDid || '').replace(/^audius:/, '');
 
   const isLiked = localLiked ?? post.isLiked;
   const isReposted = localReposted ?? post.isReposted;
@@ -53,20 +93,35 @@ const ExternalPostCard: React.FC<ExternalPostCardProps> = ({ post, onOpenProfile
   const likeCount = Math.max(0, post.likeCount + (localLiked === null ? 0 : localLiked === post.isLiked ? 0 : localLiked ? 1 : -1));
   const repostCount = Math.max(0, post.repostCount + (localReposted === null ? 0 : localReposted === post.isReposted ? 0 : localReposted ? 1 : -1));
 
+  // Public Bluesky posts (the default Discover feed for people without a connected account) have no account to act
+  // as: the in-app Bluesky screens need one, so threads/profiles open on bsky.app and actions ask to connect.
+  const isPublicBsky = post.protocol === 'bluesky' && post.accountId === 'public';
+  const connectBluesky = () => window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: 'SETTINGS', params: { tab: 'NETWORKS' } } }));
+  const openBluesky = (nav: BskyNav) => {
+    if (!isPublicBsky) return openBlueskyInApp(nav);
+    const url = nav.kind === 'profile' ? `https://bsky.app/profile/${encodeURIComponent(nav.actor)}`
+      : nav.kind === 'search' ? `https://bsky.app/search?q=${encodeURIComponent(nav.q ?? '')}`
+      : nav.uri === post.uri ? post.url
+      : (() => { const m = /^at:\/\/([^/]+)\/[^/]+\/([^/]+)$/.exec(nav.uri); return m ? `https://bsky.app/profile/${m[1]}/post/${m[2]}` : post.url; })();
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
   const text = stripHtml(post.content || post.contentText || '');
   const openProfile = () => {
     if (onOpenProfile) return onOpenProfile(post);
     // Bluesky people open Plajah's own profile screen; other networks open the author's page there.
     if (post.protocol === 'bluesky') openBluesky({ kind: 'profile', actor: post.authorDid || post.authorHandle });
+    // Audius artists open Chora's Audius artist page — the integrated one, never audius.co.
+    else if ((post.protocol as string) === 'audius' && openAudiusArtistInChora(post)) return;
     else window.open(post.url, '_blank', 'noopener,noreferrer');
   };
 
   const act = async (kind: 'like' | 'repost') => {
+    if (isPublicBsky) { connectBluesky(); return; }
     if (acting) return;
     setActing(kind);
     try {
       if ((post.protocol as string) === 'audius') {
-        const trackId = post.id.replace(/^audius_post_/, '');
+        const trackId = post.id.replace(/^audius_(post_)?/, '');
         let session = getAudiusSession();
         if (!session || session.scope !== 'write') {
           session = await startAudiusAuth({ scope: 'write' });
@@ -75,26 +130,44 @@ const ExternalPostCard: React.FC<ExternalPostCardProps> = ({ post, onOpenProfile
           const next = !isLiked;
           setLocalLiked(next);
           const ok = next
-            ? await favoriteAudiusTrack(trackId, session.accessToken, session.userId)
-            : await unfavoriteAudiusTrack(trackId, session.accessToken, session.userId);
+            ? await favoriteAudiusTrack(trackId)
+            : await unfavoriteAudiusTrack(trackId);
           if (ok) invalidateAudiusLibrary();
           else setLocalLiked(!next);
         } else {
           const next = !isReposted;
           setLocalReposted(next);
           const ok = next
-            ? await repostAudiusTrack(trackId, session.accessToken, session.userId)
-            : await unrepostAudiusTrack(trackId, session.accessToken, session.userId);
+            ? await repostAudiusTrack(trackId)
+            : await unrepostAudiusTrack(trackId);
           if (ok) invalidateAudiusLibrary();
           else setLocalReposted(!next);
         }
         return;
       }
-      await (kind === 'like' ? toggleLike(post) : toggleRepost(post));
-    } catch { /* the context rolls the optimistic update back */ } finally { setActing(null); }
+      // Optimistic here too: posts on the in-app Bluesky screens aren't in the shared feed the context updates.
+      // Hand the context the state as the user SEES it (incl. a like/repost record made this session) so it picks
+      // like vs unlike correctly and can undo with the record URI.
+      if (kind === 'like') {
+        const next = !isLiked;
+        setLocalLiked(next);
+        try {
+          const upd = await toggleLike({ ...post, isLiked: !next, likeCount, likeUri: localLikeUri ?? post.likeUri });
+          setLocalLikeUri(next ? (upd?.likeUri ?? localLikeUri) : undefined);
+        } catch { setLocalLiked(!next); }
+      } else {
+        const next = !isReposted;
+        setLocalReposted(next);
+        try {
+          const upd = await toggleRepost({ ...post, isReposted: !next, repostCount, repostUri: localRepostUri ?? post.repostUri });
+          setLocalRepostUri(next ? (upd?.repostUri ?? localRepostUri) : undefined);
+        } catch { setLocalReposted(!next); }
+      }
+    } catch { /* Audius path rolls back itself */ } finally { setActing(null); }
   };
 
   const toggleBookmark = async () => {
+    if (isPublicBsky) { connectBluesky(); return; }
     if (acting || post.protocol !== 'bluesky' || !post.uri || !post.cid) return;
     setActing('bookmark');
     const next = !isBookmarked;
@@ -115,11 +188,12 @@ const ExternalPostCard: React.FC<ExternalPostCardProps> = ({ post, onOpenProfile
 
   return (
     <>
-      <div className="pj-signal-post relative group/card rounded-none sm:rounded-2xl border-y sm:border border-white/[0.06] transition-all duration-200 sm:hover:-translate-y-0.5 hover:shadow-[0_8px_32px_rgba(0,0,0,0.35),_0_-4px_10px_rgba(0,0,0,0.18)] hover:border-white/[0.1] hover:z-10 will-change-transform">
+      <div className="pj-signal-post relative overflow-hidden group/card rounded-none sm:rounded-2xl border-y sm:border border-white/[0.06] transition-all duration-200 sm:hover:-translate-y-0.5 hover:shadow-[0_8px_32px_rgba(0,0,0,0.35),_0_-4px_10px_rgba(0,0,0,0.18)] hover:border-white/[0.1] hover:z-10 will-change-transform">
+        {audioMedia && <MusicPostBackdrop cover={audioMedia.previewUrl} active={musicPlaying} />}
         {post.repostedBy && (
-          <p className="flex items-center gap-1.5 px-4 pt-2.5 -mb-1 text-[11px] font-bold text-white/35"><Repeat2 size={12} /> {post.repostedBy} reposted</p>
+          <p className="relative z-10 flex items-center gap-1.5 px-4 pt-2.5 -mb-1 text-[11px] font-bold text-white/35"><Repeat2 size={12} /> {post.repostedBy} reposted</p>
         )}
-        <div className="flex gap-3 px-3 sm:px-4 py-3 sm:py-3.5 rounded-none sm:rounded-2xl hover:bg-white/[0.025] transition-colors">
+        <div className="relative z-10 flex gap-3 px-3 sm:px-4 py-3 sm:py-3.5 rounded-none sm:rounded-2xl hover:bg-white/[0.025] transition-colors">
           {/* Avatar col */}
           <div className="relative flex-shrink-0">
             <button onClick={openProfile} className="w-10 h-10 rounded-full overflow-hidden border border-white/10 hover:opacity-90 transition-opacity block bg-white/5">
@@ -172,8 +246,9 @@ const ExternalPostCard: React.FC<ExternalPostCardProps> = ({ post, onOpenProfile
                           )}
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-black text-white truncate">{m.altText || 'Audius Track'}</p>
-                          <p className="text-[11px] font-bold text-purple-300/80 truncate">{post.authorDisplayName || post.authorHandle}</p>
+                          <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: 'PLAYER', params: { album: audiusPostAlbum(post, m) } } }))}
+                            className="block max-w-full text-left text-sm font-black text-white truncate hover:underline" title="Open in Chora">{m.altText || 'Audius Track'}</button>
+                          <button type="button" onClick={openProfile} className="block max-w-full text-left text-[11px] font-bold text-purple-300/80 truncate hover:underline" title="Artist page in Chora">{post.authorDisplayName || post.authorHandle}</button>
                           <p className="text-[9px] font-black uppercase tracking-widest text-white/35 mt-0.5">Stream natively in Chora</p>
                         </div>
                         <button
@@ -182,13 +257,10 @@ const ExternalPostCard: React.FC<ExternalPostCardProps> = ({ post, onOpenProfile
                             if (isCurrentAudio) {
                               togglePlay();
                             } else {
-                              playTrack({
-                                id: post.id,
-                                title: m.altText || 'Audius Track',
-                                artist: post.authorDisplayName || post.authorHandle,
-                                url: m.url,
-                                albumCover: m.previewUrl || post.authorAvatarUrl || '',
-                              } as any, null, 'RADIO');
+                              // Play WITH the native album so the mini player's art / stage opens Chora, not audius.co.
+                              const album = audiusPostAlbum(post, m);
+                              const track = album.tracks?.[0];
+                              if (track) playTrack(track as any, album, 'RADIO');
                             }
                           }}
                           className="w-11 h-11 rounded-full bg-purple-500 hover:bg-purple-400 text-black flex items-center justify-center shrink-0 shadow-lg transition-transform hover:scale-105"
@@ -209,6 +281,17 @@ const ExternalPostCard: React.FC<ExternalPostCardProps> = ({ post, onOpenProfile
                   );
                 })}
               </div>
+            )}
+
+            {/* Favorite (the Audius favorite) · Library · Playlist · Follow — right on the post. */}
+            {musicTrack && (
+              <MusicPostActions
+                track={musicTrack}
+                album={musicAlbum as any}
+                artist={audiusArtistId ? { kind: 'audius', id: audiusArtistId, name: post.authorDisplayName || post.authorHandle } : null}
+                favorite={{ on: isLiked, busy: acting === 'like', onToggle: () => void act('like') }}
+                accent="#a855f7"
+              />
             )}
 
             {post.card?.uri && (
@@ -237,39 +320,41 @@ const ExternalPostCard: React.FC<ExternalPostCardProps> = ({ post, onOpenProfile
 
             {/* Action bar — same buttons, spacing and icons as a native post */}
             <div className="flex items-center gap-1 mt-3 -ml-1.5">
-              {(post.protocol as string) !== 'audius' && (
-                <motion.button whileTap={{ scale: 0.85 }} onClick={() => setReplying(r => !r)}
-                  className={`tap flex items-center gap-1.5 px-2 py-1.5 rounded-full text-[13px] transition-all ${replying ? 'text-sky-400 bg-sky-400/10' : 'text-white/40 hover:text-sky-400 hover:bg-sky-400/10'}`}>
-                  <MessageSquare size={16} strokeWidth={1.5} />{post.replyCount > 0 && <span className="text-[12px]">{post.replyCount}</span>}
-                </motion.button>
-              )}
-
-              <motion.button whileTap={{ scale: 0.85 }} onClick={() => act('like')} disabled={acting === 'like' || post.protocol === 'threads'}
-                className={`tap flex items-center gap-1.5 px-2 py-1.5 rounded-full text-[13px] transition-all disabled:opacity-50 ${isLiked ? 'text-red-400 bg-red-400/10' : 'text-white/40 hover:text-red-400 hover:bg-red-400/10'}`}>
-                <Heart size={16} strokeWidth={1.5} fill={isLiked ? 'currentColor' : 'none'} />{likeCount > 0 && <span className="text-[12px]">{likeCount}</span>}
+              <motion.button whileTap={{ scale: 0.85 }} onClick={() => (isPublicBsky ? connectBluesky() : setReplying(r => !r))}
+                title={isAudius ? 'Comments on Audius' : 'Reply'}
+                className={`tap flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[40px] min-w-[40px] touch-manipulation select-none rounded-full text-[13px] transition-all ${replying ? 'text-sky-400 bg-sky-400/10' : 'text-white/40 hover:text-sky-400 hover:bg-sky-400/10'}`}>
+                <MessageSquare size={16} strokeWidth={1.5} />{replyCount > 0 && <span className="text-[12px]">{replyCount}</span>}
               </motion.button>
 
-              {post.protocol !== 'threads' && (
+              {!musicTrack && <motion.button whileTap={{ scale: 0.85 }} onClick={() => act('like')} disabled={acting === 'like' || post.protocol === 'threads'} title={post.protocol === 'threads' ? 'Like it on Threads — Meta’s API doesn’t allow likes from other apps' : undefined}
+                className={`tap flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[40px] min-w-[40px] touch-manipulation select-none rounded-full text-[13px] transition-all disabled:opacity-50 ${isLiked ? 'text-red-400 bg-red-400/10' : 'text-white/40 hover:text-red-400 hover:bg-red-400/10'}`}>
+                <Heart size={16} strokeWidth={1.5} fill={isLiked ? 'currentColor' : 'none'} />{likeCount > 0 && <span className="text-[12px]">{likeCount}</span>}
+              </motion.button>}
+
+              {/* Threads: repost works through the API; undoing one only on Threads itself. */}
+              {(post.protocol !== 'threads' || !isReposted) && (
                 <motion.button whileTap={{ scale: 0.85 }} onClick={() => act('repost')} disabled={acting === 'repost'}
-                  className={`tap flex items-center gap-1.5 px-2 py-1.5 rounded-full text-[13px] transition-all disabled:opacity-50 ${isReposted ? 'text-emerald-400 bg-emerald-400/10' : 'text-white/40 hover:text-emerald-400 hover:bg-emerald-400/10'}`}>
+                  className={`tap flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[40px] min-w-[40px] touch-manipulation select-none rounded-full text-[13px] transition-all disabled:opacity-50 ${isReposted ? 'text-emerald-400 bg-emerald-400/10' : 'text-white/40 hover:text-emerald-400 hover:bg-emerald-400/10'}`}>
                   <Repeat2 size={17} strokeWidth={1.5} />{repostCount > 0 && <span className="text-[12px]">{repostCount}</span>}
                 </motion.button>
               )}
 
               {post.protocol === 'bluesky' && post.uri && post.cid && (
                 <motion.button whileTap={{ scale: 0.85 }} onClick={toggleBookmark} disabled={acting === 'bookmark'} title={isBookmarked ? 'Remove Bluesky bookmark' : 'Bookmark on Bluesky'}
-                  className={`tap flex items-center gap-1.5 px-2 py-1.5 rounded-full text-[13px] transition-all disabled:opacity-50 ${isBookmarked ? 'text-amber-400 bg-amber-400/10' : 'text-white/40 hover:text-amber-400 hover:bg-amber-400/10'}`}>
+                  className={`tap flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[40px] min-w-[40px] touch-manipulation select-none rounded-full text-[13px] transition-all disabled:opacity-50 ${isBookmarked ? 'text-amber-400 bg-amber-400/10' : 'text-white/40 hover:text-amber-400 hover:bg-amber-400/10'}`}>
                   <Bookmark size={15} strokeWidth={1.5} fill={isBookmarked ? 'currentColor' : 'none'} />
                 </motion.button>
               )}
 
               <motion.button whileTap={{ scale: 0.85 }} onClick={share} title={copied ? 'Link copied' : 'Copy link'}
-                className="tap flex items-center gap-1.5 px-2 py-1.5 rounded-full text-[13px] transition-all text-white/40 hover:text-white hover:bg-white/10">
+                className="tap flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[40px] min-w-[40px] touch-manipulation select-none rounded-full text-[13px] transition-all text-white/40 hover:text-white hover:bg-white/10">
                 <Share2 size={15} strokeWidth={1.5} />{copied && <span className="text-[11px]">Copied</span>}
               </motion.button>
             </div>
 
-            {replying && <ReplySheet post={post} onClose={() => setReplying(false)} />}
+            {replying && (isAudius
+              ? <AudiusComments trackId={post.id} trackNumericId={(post as any).audiusTrackNumericId} disabled={(post as any).audiusCommentsDisabled} onPosted={() => setAddedComments(n => n + 1)} />
+              : <ReplySheet post={post} onClose={() => setReplying(false)} onSent={() => setAddedComments(n => n + 1)} />)}
           </div>
         </div>
       </div>

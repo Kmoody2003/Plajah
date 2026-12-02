@@ -4,20 +4,23 @@ import { Post, Album, Club, UserProfile } from '../types';
 import { motion, AnimatePresence } from 'motion/react';
 const PollCard = lazy(() => import('./PollCard'));
 const LabsDataVisualizer = lazy(() => import('./LabsDataVisualizer'));
-import { Heart, MessageSquare, Share2, MoreHorizontal, ExternalLink, Play, Volume2, Image as ImageIcon, Link as LinkIcon, Edit2, Check, X as XIcon, ChevronRight, Gift, Banknote, Layers, Users, Maximize2, Swords, Clock } from 'lucide-react';
+import { Heart, MessageSquare, Share2, MoreHorizontal, ExternalLink, Play, Volume2, Image as ImageIcon, Link as LinkIcon, Edit2, Check, X as XIcon, ChevronRight, Gift, Banknote, Layers, Users, Maximize2, Swords, Clock, BadgeCheck } from 'lucide-react';
 import PostDebateModal from './PostDebateModal';
 import Portal from './Portal';
 import MiniMusicPlayer from './MiniMusicPlayer';
+import { MusicPostBackdrop, MusicPostActions, usePostMusicPlaying } from './feed/MusicPostStage';
 import ThreeDImage from './ThreeDImage';
 import ShareButton from './ShareButton';
 import ElevateBriefingDoc from './ElevateBriefingDoc';
 import { formatDistanceToNow } from 'date-fns';
-import { auth, updatePost, deletePost, togglePostLike, processDonation, fetchUserClubs, createClubPost } from '../services/backendService';
+import { auth, updatePost, deletePost, togglePostLike, processDonation, fetchUserClubs, createClubPost, fetchAlbumsByIds } from '../services/backendService';
 import { searchUsersSafe as searchUsers } from '../services/searchUsersSafe';
 import { db } from '../services/firebase';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { Trash2, Zap } from 'lucide-react';
 import CommentSection from './CommentSection';
+import MobileCommentSheet from './feed/MobileCommentSheet';
+import { isTouchFirst } from '../hooks/useKeyboardInset';
 import MediaWaterfallView, { WaterfallMediaItem } from './MediaWaterfallView';
 import PostMediaCarousel from './PostMediaCarousel';
 import LearnChip from './LearnChip';
@@ -32,6 +35,9 @@ import { ModerationGate } from './safety/ModerationGate';
 import { RenderTextWithMentions } from '../src/lib/richText';
 import { useGateAccess, SanctuaryGateLock } from './sanctuary/SanctuaryGate';
 const CommunityNoteBadge = lazy(() => import('./notes/CommunityNotes'));
+const GameEmbedCard = lazy(() => import('./games/social/GameEmbedCard'));
+const LiveGameCard = lazy(() => import('./liveGames/LiveGameCard'));
+const ShowPostCard = lazy(() => import('./photo/show/ShowPostCard'));
 import { TYPE } from '../src/lib/designSystem';
 import { isActiveToday, formatTodayCountdown, todayProgress } from '../services/todayPosts';
 import UserSafetyMenu from './safety/UserSafetyMenu';
@@ -52,6 +58,7 @@ import { AudienceIcon } from './audience/AudienceIcon';
 import { describeAudience } from '../services/audienceCore';
 import { recordPostStat } from '../services/postAnalyticsService';
 import { LoreaExhibitEmbed } from './lorea/exhibits/LoreaNugget';
+import { TechnoExhibitEmbed } from './exhibits/technoHistory/TechnoShare';
 import {
   PlatformGroupSharePicker,
   publishToShareDestinations,
@@ -371,6 +378,24 @@ const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp,
   }, [post.isToday]);
   const todayLive = post.isToday ? isActiveToday(post, todayNow) : false;
   const todayExpired = !!post.isToday && !todayLive;
+
+  // Music on the post (a shared Chora album/track): the release itself, so the post can play it,
+  // favorite / save / playlist it and follow its artist. A shared link (assetEmbed) only carries ids,
+  // so its album is read once when the card mounts.
+  const musicEmbed = (post as any).assetEmbed as { type?: string; id?: string; trackId?: string } | undefined;
+  const musicEmbedId = !post.albumEmbed && (musicEmbed?.type === 'ALBUM' || musicEmbed?.type === 'TRACK') ? musicEmbed.id : undefined;
+  const [linkedAlbum, setLinkedAlbum] = useState<Album | null>(null);
+  useEffect(() => {
+    if (!musicEmbedId) return;
+    let alive = true;
+    fetchAlbumsByIds([musicEmbedId]).then(a => { if (alive && a[0]) setLinkedAlbum(a[0]); }).catch(() => {});
+    return () => { alive = false; };
+  }, [musicEmbedId]);
+  const musicAlbum: Album | null = post.albumEmbed || linkedAlbum;
+  const musicTrack = musicAlbum?.tracks?.length
+    ? (musicEmbed?.trackId && musicAlbum.tracks.find(t => t.id === musicEmbed.trackId)) || musicAlbum.tracks[0]
+    : null;
+  const musicPlaying = usePostMusicPlaying(musicAlbum);
 
   // Sanctuary gate — only engages when a post carries one (existing posts do not).
   const gateAccess = useGateAccess(post.sanctuaryGate, post.id);
@@ -697,6 +722,7 @@ const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp,
   // Album artwork background when sharing an album or track onto the social feed
   const albumArtworkBg =
     post.albumEmbed?.coverImage ||
+    linkedAlbum?.coverImage ||
     (((post as any).assetEmbed?.type === 'ALBUM' || (post as any).assetEmbed?.type === 'TRACK')
       ? ((post as any).assetEmbed?.imageUrl || (post as any).assetEmbed?.image)
       : undefined) ||
@@ -706,20 +732,7 @@ const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp,
     <>
     {/* Edge-to-edge on phones (fills the device width, tighter), rounded card on desktop. */}
     <div ref={impressionRef} className={`${presentation === 'signal' ? 'pj-signal-post' : ''} relative overflow-hidden group/card rounded-none sm:rounded-2xl border-y sm:border border-white/[0.06] transition-all duration-200 sm:hover:-translate-y-0.5 hover:shadow-[0_8px_32px_rgba(0,0,0,0.35),_0_-4px_10px_rgba(0,0,0,0.18)] hover:border-white/[0.1] hover:z-10 will-change-transform`}>
-      {albumArtworkBg && (
-        <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden">
-          <img
-            src={albumArtworkBg}
-            alt=""
-            aria-hidden="true"
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover scale-105 opacity-45 blur-[2px] transition-transform duration-700 group-hover/card:scale-110"
-          />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-black/75 to-black/90 backdrop-blur-[4px]" />
-        </div>
-      )}
+      {albumArtworkBg && <MusicPostBackdrop cover={albumArtworkBg} active={musicPlaying} ownerId={musicAlbum?.ownerId} />}
       <div className="relative z-10 flex gap-3 px-3 sm:px-4 py-3 sm:py-3.5 rounded-none sm:rounded-2xl hover:bg-white/[0.025] transition-colors">
         {/* Avatar col */}
         <div className="relative flex-shrink-0 group/profile">
@@ -761,6 +774,12 @@ const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp,
               >
                 {post.authorName}
               </button>
+              {/* authorIsOrg is rules-checked (only the org's staff can set it), so this mark is the one a look-alike name can't copy. */}
+              {post.authorIsOrg === true && (
+                <span title="Posted by the organization's team" className="inline-flex items-center gap-0.5 text-[9px] font-black uppercase tracking-widest text-sky-300 flex-shrink-0">
+                  <BadgeCheck size={12} /> Official
+                </span>
+              )}
               {isTargeted && (
                 <>
                   <ChevronRight size={12} className="text-white/20 flex-shrink-0" />
@@ -984,6 +1003,20 @@ const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp,
             </div>
           )}
 
+          {/* Plajah game — playable right here in the timeline */}
+          {post.gameEmbed && (
+            <Suspense fallback={null}>
+              <GameEmbedCard embed={post.gameEmbed} postId={post.id} authorId={post.authorId} authorName={post.authorName} />
+            </Suspense>
+          )}
+
+          {/* Live party game (Sketch Rush) — guess right here in the timeline */}
+          {post.liveGameEmbed && (
+            <Suspense fallback={null}>
+              <LiveGameCard embed={post.liveGameEmbed} />
+            </Suspense>
+          )}
+
           {/* Embedded Album Player */}
           {post.albumEmbed && (
             <div className="mt-3">
@@ -991,11 +1024,22 @@ const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp,
             </div>
           )}
 
+          {/* Favorite · Library · Playlist · Follow — right on the post, for any shared Chora release. */}
+          {musicTrack && (
+            <MusicPostActions
+              track={musicTrack}
+              album={musicAlbum}
+              artist={musicAlbum?.ownerId ? { kind: 'plajah', uid: musicAlbum.ownerId, name: musicAlbum.artist } : null}
+            />
+          )}
+
           {/* Embedded platform asset (world / article / taleo curation / etc.) — music renders as the
               player above, and Reello videos render inline via PostVideo below. */}
           {(post as any).assetEmbed && !post.albumEmbed && (post as any).assetEmbed.type !== 'VIDEO' && (() => {
             const ae = (post as any).assetEmbed as { type: string; id: string; trackId?: string; title?: string; imageUrl?: string; image?: string; url?: string; subtitle?: string; sourceId?: string; channelNumber?: string; shelf?: string };
             if (ae.type === 'LOREA_EXHIBIT') return <div className="mt-3"><LoreaExhibitEmbed embed={ae as any} /></div>;
+            if (ae.type === 'TECHNO_EXHIBIT') return <div className="mt-3"><TechnoExhibitEmbed embed={ae as any} /></div>;
+            if (ae.type === 'THEMED_SHOW') return <Suspense fallback={<div className="mt-3 w-full aspect-video rounded-card bg-black/60" />}><ShowPostCard embed={ae as any} /></Suspense>;
             const linkFor: Record<string, string> = {
               VIDEO: 'video',
               ARTICLE: 'article',
@@ -1308,9 +1352,22 @@ const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp,
         </Suspense>
       </div>
 
-      {/* Comment section */}
+      {/* Comment section. Phones / tablets / foldables: a bottom sheet with the composer riding on the keyboard. */}
+      {showComments && isTouchFirst() && (
+        <MobileCommentSheet onClose={() => setShowComments(false)}>
+          <CommentSection
+            postId={post.id}
+            postAuthorId={post.authorId}
+            readOnly={replyRestricted}
+            postCollection={postCol}
+            onVisitUser={onVisitUser}
+            layout="panel"
+            onClose={() => setShowComments(false)}
+          />
+        </MobileCommentSheet>
+      )}
       <AnimatePresence>
-        {showComments && (
+        {showComments && !isTouchFirst() && (
           <motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}

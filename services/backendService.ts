@@ -1,4 +1,6 @@
+import { finishSignOut, markSigningOut, runBeforeSignOut } from './userScope';
 import { visibleToReader } from './journalist/embargo';
+import { canAirTrack } from './rights/trackClearance';
 import { isFutureRelease as isFutureReleaseVideo, visibleToViewer as videoVisibleToViewer, filterReleased as filterReleasedVideos } from './releases/visibility';
 import {
   ref,
@@ -49,6 +51,11 @@ import {
   User
 } from 'firebase/auth';
 import { db, opsDb, dbFor, storage, auth as firebaseAuth } from './firebase';
+import { videosOwnedBy } from './videoQuery';
+import { isUnlisted, visibilityFields } from './visibility';
+import { deviceTokens } from './pushTokensCore';
+import { hydrateClassRosters } from './classRoster';
+import { fetchGuardiansOf, listenMergedProfile, readPrivateProfile, splitUserFields, withPrivateFields, writePrivateProfile, privateProfileRef } from './userPrivate';
 import { isWindowsApp } from './windowsBridgeService';
 import { followNeedsApproval, requestFollow } from './socialSafetyService';
 // Social perf pass (docs/SOCIAL_MIGRATION_AND_PERF.md): paged chat, throttled typing subdoc, index fallbacks, shared room list.
@@ -118,6 +125,10 @@ import { sanitizeScheduleForPlayout } from './fastChannelTimeline';
 import { viewerTimeZone } from './platformClock';
 // Education-chat safety (Phase C): student DM policy backstop on the write path.
 import { canDM, isStudentAccount, classroomRoomId, classroomParticipants } from './educationChat';
+import { previewLine as chatPreviewLine } from './chat/chatCore';
+// Classroom coursework lives in a private subdoc; the public classroom doc carries only a preview.
+import { saveClassroomCoursework, courseworkPreview } from './classroomCoursework';
+import { aspectLabel } from './reello/shortForm';
 
 export const getPrivateBoards = async (uid: string): Promise<PrivateBoard[]> => {
   const q = query(collection(db, 'privateBoards'), where('ownerId', '==', uid));
@@ -693,6 +704,8 @@ export const createCharacter = async (char: Partial<Character>) => {
   try {
     const docRef = doc(collection(db, 'worlds', char.worldId, 'characters'));
     const newChar: Character = {
+      // Keep World Hub tags (sourceApp/sourceRefId) and enhanced fields, or re-syncs duplicate.
+      ...(removeUndefined(char) as Partial<Character>),
       id: docRef.id,
       worldId: char.worldId,
       name: char.name || 'Unknown',
@@ -731,6 +744,8 @@ export const createLore = async (lore: Partial<LoreEntry>) => {
   try {
     const docRef = doc(collection(db, 'worlds', lore.worldId, 'lore'));
     const newLore: LoreEntry = {
+      // Keep World Hub tags (sourceApp/sourceRefId) and enhanced fields, or re-syncs duplicate.
+      ...(removeUndefined(lore) as Partial<LoreEntry>),
       id: docRef.id,
       worldId: lore.worldId,
       title: lore.title || 'Untitled',
@@ -767,6 +782,8 @@ export const createTimelineEvent = async (event: Partial<TimelineEvent>) => {
   try {
     const docRef = doc(collection(db, 'worlds', event.worldId, 'timeline'));
     const newEvent: TimelineEvent = {
+      // Keep World Hub tags (sourceApp/sourceRefId) and enhanced fields, or re-syncs duplicate.
+      ...(removeUndefined(event) as Partial<TimelineEvent>),
       id: docRef.id,
       worldId: event.worldId,
       timelineId: event.timelineId || 'main',
@@ -1598,7 +1615,8 @@ export const createPost = async (post: Partial<Post>, opts?: { postId?: string }
       authorName,
       authorPhoto,
       ...eduFields,
-      ...(orgId ? { authorIsOrg: true, authorOrgId: orgId } : {}),
+      // authorIsOrg:false = a member posting as THEMSELF into the org's feed (authorOrgId only routes it there).
+      ...(orgId ? { authorIsOrg: (post as any).authorIsOrg !== false, authorOrgId: orgId } : {}),
       likesCount: 0,
       commentsCount: 0,
       timestamp: Date.now(),
@@ -1640,7 +1658,8 @@ export const createPost = async (post: Partial<Post>, opts?: { postId?: string }
       authorId: auth.currentUser.uid,
       authorName,
       authorPhoto,
-      ...(orgId ? { authorIsOrg: true, authorOrgId: orgId } : {}),
+      // Same mark as the post: a member posting as themself into an org feed stays authorIsOrg:false here too.
+      ...(orgId ? { authorIsOrg: postData.authorIsOrg === true, authorOrgId: orgId } : {}),
       type: mediaFeedType(post.media),
       content: post.text || '',
       timestamp: Date.now(),
@@ -1654,6 +1673,8 @@ export const createPost = async (post: Partial<Post>, opts?: { postId?: string }
 
     // Notify followers
     notifyFollowers(auth.currentUser.uid, 'CONTENT', 'New Post', `${auth.currentUser.displayName} shared a new post`, 'FEED', docRef.id);
+    // Open networks (fediverse followers, Nostr auto-publish): server re-checks author + rules; never blocks the post.
+    void import('./openNetworks/federateClient').then(m => m.announcePost(docRef.id, 'create')).catch(() => {});
 
     // Posting directly on someone else's feed/wall → notify that person specifically.
     const targetUid = (post as any).targetUserId as string | undefined;
@@ -1706,7 +1727,7 @@ export const postFieldsForAssetEmbed = async (
           title: d.title || assetEmbed.title || 'Reello Video',
           thumbnail: d.thumbnailUrl || d.coverImageUrl || assetEmbed.imageUrl,
           muxPlaybackId: pid,
-          url: pid ? `https://stream.mux.com/${pid}.m3u8` : (d.url || ''),
+          url: hostedStreamUrl({ ...d, muxPlaybackId: pid }),
         }];
       }
     } catch { /* keep the light reference card */ }
@@ -1734,6 +1755,8 @@ export const deletePost = async (postId: string, col: 'posts' | 'private_posts' 
   try {
     await deleteDoc(doc(db, col, postId));
     if (col !== 'posts') return; // no feed mirror for private / list posts
+    // Tell fediverse servers that held a copy (no-op if it never federated).
+    void import('./openNetworks/federateClient').then(m => m.announcePost(postId, 'delete')).catch(() => {});
     // Cascade delete the corresponding feed mirror (created by createPost)
     const feedQuery = query(collection(db, 'feed'), where('originalPostId', '==', postId));
     const feedSnap = await getDocs(feedQuery);
@@ -1790,6 +1813,8 @@ export const addPostComment = async (
   postId: string, text: string, parentId?: string | null,
   videoUrl?: string, audioUrl?: string, gifUrl?: string, imageUrl?: string,
   col: 'posts' | 'private_posts' | 'circle_posts' = 'posts',
+  /** Extra embeds, e.g. `show` ({ owner, id, title, cover }: a published Themed Show). */
+  extra?: { show?: { owner: string; id: string; title?: string; cover?: string } },
 ) => {
   if (!auth.currentUser) throw new Error('Not authenticated');
   const displayName = auth.currentUser.displayName || 'Anonymous';
@@ -1809,6 +1834,10 @@ export const addPostComment = async (
   if (videoUrl) commentData.videoUrl = videoUrl;
   if (audioUrl) commentData.audioUrl = audioUrl;
   if (gifUrl)   commentData.gifUrl   = gifUrl;
+  if (extra?.show?.owner && extra.show.id) {
+    const s = extra.show;
+    commentData.show = { owner: s.owner, id: s.id, ...(s.title ? { title: s.title.slice(0, 200) } : {}), ...(s.cover ? { cover: s.cover } : {}) };
+  }
   const docRef = await addDoc(collection(db, col, postId, 'comments'), commentData);
   updateDoc(doc(db, col, postId), { commentsCount: increment(1) }).catch(() => {});
   return { id: docRef.id, ...commentData };
@@ -1979,12 +2008,14 @@ export const listenToChildrenPosts = (childUids: string[], callback: (posts: Pos
  * authorOrgId) live in the shared `posts` collection; an org page surfaces its
  * feed by filtering to its id. Client-side sort avoids a composite index.
  */
-export const listenToOrgPosts = (orgId: string, callback: (posts: Post[]) => void) => {
+export const listenToOrgPosts = (orgId: string, callback: (posts: Post[]) => void, opts?: { announcementsOnly?: boolean }) => {
   const q = query(collection(db, 'posts'), where('authorOrgId', '==', orgId), where('isPublic', '==', true), limit(50));
   return onSnapshot(q, snapshot => {
     const items = snapshot.docs
       .map(d => ({ id: d.id, ...d.data(), sourceCollection: 'posts', timestamp: safeToMillis(d.data().timestamp) } as Post))
       .filter(p => p.timestamp > 0)
+      // Announcements box: only what was posted AS an announcement, never ordinary feed posts.
+      .filter(p => !opts?.announcementsOnly || p.orgPostKind === 'ANNOUNCEMENT')
       .sort((a, b) => b.timestamp - a.timestamp);
     callback(items);
   }, (err) => handleFirestoreError(err, OperationType.LIST, 'posts'));
@@ -2008,7 +2039,8 @@ export const listenToOrgThread = (
   return onSnapshot(q, snapshot => {
     const items = snapshot.docs
       .map(d => ({ id: d.id, ...d.data(), sourceCollection: 'posts', timestamp: safeToMillis(d.data().timestamp) } as Post))
-      .filter(p => p.timestamp > 0 && (opts.departmentId ? true : !p.orgDepartmentId))
+      // The org-wide feed includes its departments' public posts (filterable by department in OrgThread).
+      .filter(p => p.timestamp > 0)
       .sort((a, b) => b.timestamp - a.timestamp);
     callback(items);
   }, (err) => { onError?.(err); handleFirestoreError(err, OperationType.LIST, 'posts'); });
@@ -2034,6 +2066,26 @@ export const listenToOrgInternal = (
 };
 
 /**
+ * One department's members-only posts (orgAudience 'DEPARTMENT'). Rules let only that department's members and
+ * org leaders read these; anyone else gets a permission error (onError) — call it only for a department member.
+ */
+export const listenToOrgDepartmentInternal = (
+  orgId: string,
+  departmentId: string,
+  callback: (posts: Post[]) => void,
+  onError?: (e: any) => void,
+) => {
+  const q = query(collection(db, 'posts'), where('authorOrgId', '==', orgId), where('orgAudience', '==', 'DEPARTMENT'), where('orgDepartmentId', '==', departmentId), limit(50));
+  return onSnapshot(q, snapshot => {
+    const items = snapshot.docs
+      .map(d => ({ id: d.id, ...d.data(), sourceCollection: 'posts', timestamp: safeToMillis(d.data().timestamp) } as Post))
+      .filter(p => p.timestamp > 0)
+      .sort((a, b) => b.timestamp - a.timestamp);
+    callback(items);
+  }, (err) => { onError?.(err); });
+};
+
+/**
  * Post as a business/organization the caller runs (appears on the org's feed + globally).
  * Elevate: `orgAudience` 'PUBLIC' (default) = public timeline, open comments; 'MEMBERS' = readable by all,
  * members + followers may comment; 'DEPARTMENT' + orgDepartmentId = that department only.
@@ -2041,7 +2093,16 @@ export const listenToOrgInternal = (
 export const createOrgPost = async (
   orgId: string, orgName: string, orgPhoto: string, post: Partial<Post>,
 ): Promise<string | undefined> =>
-  createPost({ ...post, authorOrgId: orgId, authorName: orgName, authorPhoto: orgPhoto } as any);
+  createPost({ ...post, authorOrgId: orgId, authorName: orgName, authorPhoto: orgPhoto, authorIsOrg: true } as any);
+
+/**
+ * Post into an org's feed as YOURSELF (your name + photo), not as the org. authorOrgId only places it on
+ * the org's page/feed; authorIsOrg stays false so nobody reads it as the organization speaking.
+ */
+export const createOrgFeedPostAsMe = async (orgId: string, post: Partial<Post>): Promise<string | undefined> => {
+  const { authorName: _n, authorPhoto: _p, ...rest } = post as any;
+  return createPost({ ...rest, authorOrgId: orgId, authorIsOrg: false } as any);
+};
 
 /**
  * Genre-based FOR_YOU feed — no ML needed.
@@ -2221,7 +2282,7 @@ export const createClassroom = async (classroom: Partial<Classroom>) => {
   if (!auth.currentUser) return;
   const id = `class_${Date.now()}`;
   const path = `classrooms/${id}`;
-  const newClass: Classroom = {
+  const newClass: Omit<Classroom, 'enrolledStudents'> = {
     id,
     ownerId: auth.currentUser!.uid,
     ownerName: auth.currentUser.displayName || 'Teacher',
@@ -2230,29 +2291,34 @@ export const createClassroom = async (classroom: Partial<Classroom>) => {
     thumbnailUrl: classroom.thumbnailUrl || 'https://picsum.photos/seed/class/800/450',
     price: classroom.price || 0,
     syllabus: classroom.syllabus || '',
-    lessons: classroom.lessons || [],
-    assignments: classroom.assignments || [],
-    enrolledStudents: [],
+    // The public doc is world-readable: coursework goes to classrooms/{id}/private/coursework
+    // below, and only the titles-only outline + assignment count are published here.
+    lessons: [],
+    assignments: [],
+    ...courseworkPreview(classroom.lessons || [], classroom.assignments || []),
     category: classroom.category || 'Music',
     // Persist the track (it was silently dropped, so every academic class read back as CREATOR)
     // and the creator-course fields. Firestore throws on undefined, so only copy what is set.
     track: classroom.track || 'CREATOR',
     createdAt: Date.now(),
     ...Object.fromEntries(
-      (['status', 'tagline', 'outcomes', 'level', 'format', 'startDate', 'capacity', 'accent', 'publishedAt', 'gradeBand', 'schoolId'] as const)
+      (['status', 'enrollment', 'tagline', 'outcomes', 'level', 'format', 'startDate', 'capacity', 'accent', 'publishedAt', 'gradeBand', 'schoolId'] as const)
         .filter(k => (classroom as any)[k] !== undefined)
         .map(k => [k, (classroom as any)[k]]),
     ),
   };
   try {
+    // Public doc first: the private doc's rules resolve ownership through its parent.
     await setDoc(doc(db, 'classrooms', id), newClass);
-    
+    await saveClassroomCoursework(id, { lessons: classroom.lessons || [], assignments: classroom.assignments || [] });
+
     // Notify followers — a draft is not announced until it is published.
     if (newClass.status !== 'DRAFT') {
       notifyFollowers(auth.currentUser.uid, 'CONTENT', 'New Class', `${auth.currentUser.displayName} opened a new classroom: ${newClass.title}`, 'CONTENT', id);
     }
     
-    return newClass;
+    // Hand the creator back the full class (in memory only) so the UI can show what they just built.
+    return { ...newClass, enrolledStudents: [], lessons: classroom.lessons || [], assignments: classroom.assignments || [] };
   } catch (e) {
     handleFirestoreError(e, OperationType.CREATE, path);
   }
@@ -2262,26 +2328,39 @@ export const fetchClassrooms = async () => {
   const path = 'classrooms';
   try {
     const snap = await getDocs(collection(db, 'classrooms'));
-    return snap.docs.map(d => d.data() as Classroom);
+    return await hydrateClassRosters(snap.docs.map(d => d.data() as Classroom), auth.currentUser?.uid);
   } catch (e) {
     handleFirestoreError(e, OperationType.LIST, path);
     return [];
   }
 };
 
+async function classAccessCall(path: string, body: Record<string, unknown>): Promise<any> {
+  if (!auth.currentUser) throw new Error('Please sign in first.');
+  const r = await fetch(`/api/learner-auth/${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await auth.currentUser.getIdToken()}` },
+    body: JSON.stringify(body),
+  });
+  const data = await r.json().catch(() => ({} as any));
+  if (!r.ok) throw new Error(data.error || 'That did not work. Try again.');
+  return data;
+}
+/** The teacher's join code for a closed class, created on first ask. */
+export const fetchClassJoinCode = async (classId: string): Promise<string> => (await classAccessCall('class-code', { classId })).code;
+/** Joins whichever class this code belongs to. Returns its id. */
+export const joinClassWithCode = async (code: string): Promise<string> => (await classAccessCall('join-class', { code })).classId;
+
 export const enrollInClassroom = async (classId: string) => {
   if (!auth.currentUser) return;
   const path = `classrooms/${classId}`;
   try {
-    const classRef = doc(db, 'classrooms', classId);
-    await updateDoc(classRef, {
-      enrolledStudents: arrayUnion(auth.currentUser.uid)
-    });
+    await classAccessCall('join-open-class', { classId });
     
     // Create initial progress report
     const reportId = `${auth.currentUser.uid}_${classId}`;
     const reportPath = `progress_reports/${reportId}`;
-    await setDoc(doc(db, 'progress_reports', reportId), {
+    await setDoc(doc(opsDb, 'progress_reports', reportId), {
       id: reportId,
       classId,
       studentId: auth.currentUser.uid,
@@ -2296,6 +2375,8 @@ export const enrollInClassroom = async (classId: string) => {
 
 export const submitAssignment = async (submission: Partial<Submission>) => {
   if (!auth.currentUser) return;
+  // The rules only accept a submission tied to a class the student is enrolled in.
+  if (!submission.classroomId) throw new Error('A submission must name its classroom.');
   const id = `sub_${Date.now()}`;
   const path = `submissions/${id}`;
   const newSub: Submission = {
@@ -2303,10 +2384,11 @@ export const submitAssignment = async (submission: Partial<Submission>) => {
     assignmentId: submission.assignmentId!,
     studentId: auth.currentUser.uid,
     studentName: auth.currentUser.displayName || 'Student',
-    textContent: submission.textContent,
-    contentUrl: submission.contentUrl,
     timestamp: Date.now(),
-    ...(submission.classroomId ? { classroomId: submission.classroomId } : {}),
+    classroomId: submission.classroomId,
+    // Firestore throws on undefined, so only send the parts the student filled in.
+    ...(submission.textContent !== undefined ? { textContent: submission.textContent } : {}),
+    ...(submission.contentUrl !== undefined ? { contentUrl: submission.contentUrl } : {}),
   };
   try {
     await setDoc(doc(db, 'submissions', id), newSub);
@@ -2908,15 +2990,15 @@ export const syncUserProfile = async (user: User) => {
     const docSnap = await getDoc(userRef);
     if (!docSnap.exists()) {
       // Count existing users to see if this is a Pioneer (first 25)
-      const userCountSnap = await getDocs(query(collection(db, 'users'), limit(50)));
+      const userCountSnap = await getDocs(query(collection(db, 'users'), where('listable', '==', true), limit(50)));
       const count = userCountSnap.size;
       const isPioneer = count < 25;
 
-      const profile: UserProfile = {
+      const profile = {
         uid: user.uid,
         displayName: user.displayName || 'Anonymous Artist',
         photoURL: user.photoURL || '',
-        email: user.email || '',
+        listable: true,
         followerCount: 0,
         followingCount: 0,
         createdAt: Date.now(),
@@ -2929,19 +3011,23 @@ export const syncUserProfile = async (user: User) => {
       };
       
       await setDoc(userRef, profile);
+      if (user.email) await writePrivateProfile(user.uid, { email: user.email });
     } else {
       const d = docSnap.data();
-      // Backfill the fields isValidUserProfile REQUIRES (uid/displayName/photoURL/
-      // email). A profile clobbered by the old full-replace firestoreWrite loses
+      // Backfill the fields isValidUserProfile REQUIRES (uid/displayName/photoURL).
+      // A profile clobbered by the old full-replace firestoreWrite loses
       // these, and then every owner update fails the rule → nothing persists.
       // Including uid + guaranteed non-null strings here self-heals it on login.
       const updates: Partial<UserProfile> = {
         uid: user.uid,
         displayName: user.displayName || d.displayName || 'Anonymous Artist',
         photoURL: (user.photoURL ?? d.photoURL ?? '') as string,
-        email: user.email || d.email || ''
       };
+      // An adult account the migration missed still becomes findable; a child never does.
+      if (d.listable === undefined && !d.isChild && d.accountType !== 'CHILD' && !d.guardianUid && !d.provisionedByTeacherUid) updates.listable = true;
       await updateDoc(userRef, updates);
+      // Email lives in the private doc. Only written when it changed, to spare a write per login.
+      if (user.email && (await readPrivateProfile(user.uid)).email !== user.email) await writePrivateProfile(user.uid, { email: user.email });
     }
   } catch (e) {
     console.error("Profile sync failed:", e);
@@ -2951,7 +3037,7 @@ export const syncUserProfile = async (user: User) => {
 export const searchUsers = async (searchTerm: string): Promise<UserProfile[]> => {
   const path = 'users';
   try {
-    const snapshot = await getDocs(collection(db, path));
+    const snapshot = await getDocs(query(collection(db, path), where('listable', '==', true)));
     const users = snapshot.docs.map(d => d.data() as UserProfile);
     if (!searchTerm) return users;
     const needle = searchTerm.trim().toLowerCase();
@@ -2987,6 +3073,7 @@ import {
   type DeepAction, type MediumAction, type BaseAction,
   type PostInteractions, type CreatorSignals,
 } from './feedScoreEngine';
+import { hostedStreamUrl, hostedThumbUrl } from './video/playback';
 
 type AnyAction = DeepAction | MediumAction | BaseAction;
 type ActionBucket = 'deep' | 'medium' | 'base';
@@ -3604,19 +3691,19 @@ export const publishToCloud = async (album: Album, onProgress?: (status: string,
       const persistedTracks: any[] = Array.isArray((cloudAlbum as any).tracks) ? (cloudAlbum as any).tracks : [];
       const persistedSeasons: any[] = Array.isArray((cloudAlbum as any).seasons) ? (cloudAlbum as any).seasons : [];
       for (const { trackId, uploadId } of pendingTrackMux) {
-        pollMuxUploadUntilReady(uploadId, async (playbackId, assetId) => {
+        pollHostedUploadUntilReady(uploadId, async (fields) => {
           const t = persistedTracks.find(x => x.id === trackId);
-          if (t) { t.muxPlaybackId = playbackId; t.muxAssetId = assetId; t.muxUploadId = null; }
+          if (t) Object.assign(t, fields);
           try { await updateDoc(doc(db, 'albums', album.id), removeUndefined({ tracks: persistedTracks })); } catch {}
-          try { await updateDoc(doc(db, 'videos', `sys_${album.id}_${trackId}`), { muxPlaybackId: playbackId, muxAssetId: assetId }); } catch {}
+          try { await updateDoc(doc(db, 'videos', `sys_${album.id}_${trackId}`), fields); } catch {}
         }, 450, 4000);
       }
       for (const { seasonId, episodeId, uploadId } of pendingEpisodeMux) {
-        pollMuxUploadUntilReady(uploadId, async (playbackId, assetId) => {
+        pollHostedUploadUntilReady(uploadId, async (fields) => {
           const ep = persistedSeasons.find(s => s.id === seasonId)?.episodes?.find((x: any) => x.id === episodeId);
-          if (ep) { ep.muxPlaybackId = playbackId; ep.muxAssetId = assetId; ep.muxUploadId = null; }
+          if (ep) Object.assign(ep, fields);
           try { await updateDoc(doc(db, 'albums', album.id), removeUndefined({ seasons: persistedSeasons })); } catch {}
-          try { await updateDoc(doc(db, 'videos', `sys_${album.id}_${seasonId}_${episodeId}`), { muxPlaybackId: playbackId, muxAssetId: assetId }); } catch {}
+          try { await updateDoc(doc(db, 'videos', `sys_${album.id}_${seasonId}_${episodeId}`), fields); } catch {}
         }, 450, 4000);
       }
     }
@@ -3757,19 +3844,22 @@ export const publishToCloud = async (album: Album, onProgress?: (status: string,
       // Poll for playback IDs from direct Mux uploads (music videos uploaded via uploadVideoFileMux)
       for (const { videoId, uploadId } of pendingMuxUploads) {
         const docId = `sys_${cloudAlbum.id}_${videoId}`;
-        pollMuxUploadUntilReady(uploadId, async (playbackId, assetId) => {
+        const ownThumb = videosToPublish.find(v => v.id === docId)?.thumbnailUrl;
+        pollHostedUploadUntilReady(uploadId, async (fields, poster) => {
           try {
-            await updateDoc(doc(db, videosCollectionPath, docId), { muxPlaybackId: playbackId, muxAssetId: assetId });
+            await updateDoc(doc(db, videosCollectionPath, docId), { ...fields, ...(poster && !ownThumb ? { thumbnailUrl: poster } : {}) });
           } catch {}
-        }, 60, 4000);
+        }, 450, 4000);
       }
 
       // Kick off Mux transcoding in background for URL-based videos (no direct upload)
+      const { isOnBunny } = await import('./video/bunnyUpload');
       for (const v of videosToPublish) {
         const srcUrl = v.url ?? '';
         if (
           srcUrl &&
           !v.muxPlaybackId &&
+          !isOnBunny(v as any) &&
           !srcUrl.includes('youtube.com') &&
           !srcUrl.includes('youtu.be') &&
           !srcUrl.includes('vimeo.com')
@@ -4257,7 +4347,7 @@ export const simulateDailySelection = async () => {
     }
 
     // 1. Fetch eligible users
-    const usersSnap = await getDocs(query(collection(db, 'users'), where('payItForwardOptIn', '==', true)));
+    const usersSnap = await getDocs(query(collection(db, 'users'), where('listable', '==', true), where('payItForwardOptIn', '==', true)));
     const eligibleUsers = usersSnap.docs.map(d => d.data() as UserProfile).filter(u => {
       // Frequency limits
       if (u.uid === status.lastWinnerId) return false; // No back-to-back
@@ -4337,6 +4427,7 @@ export const fetchAllPublicAlbums = async (): Promise<Album[]> => {
     return albums.filter(album => {
       if (album.isPrivate) return false;
       if (album.isDraft) return false;
+      if (isUnlisted(album)) return false; // link-only: opens by id, never on a shelf
       if (album.isScheduled && album.releaseDate && album.releaseDate > now) return false;
       return true;
     });
@@ -4357,7 +4448,7 @@ export const fetchPublicBooks = async (): Promise<Album[]> => {
     const snap = await getDocs(q);
     return snap.docs
       .map(d => ({ id: d.id, ...d.data() } as Album))
-      .filter(a => !a.isDraft && !a.isPrivate)
+      .filter(a => !a.isDraft && !a.isPrivate && !isUnlisted(a))
       .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   } catch (e) {
     handleFirestoreError(e, OperationType.LIST, path);
@@ -4373,7 +4464,7 @@ export const fetchUpcomingAlbums = async (): Promise<Album[]> => {
     const snapshot = await getDocs(q);
     return snapshot.docs
       .map(d => ({ id: d.id, ...d.data() } as Album))
-      .filter(a => !a.isDraft && !!a.releaseDate && a.releaseDate > now && !!a.coverImage)
+      .filter(a => !a.isDraft && !isUnlisted(a) && !!a.releaseDate && a.releaseDate > now && !!a.coverImage)
       .sort((a, b) => (a.releaseDate || 0) - (b.releaseDate || 0));
   } catch (e) {
     handleFirestoreError(e, OperationType.LIST, path);
@@ -4938,11 +5029,10 @@ export const logout = async () => {
     // stop receiving pushes on a device that may now be used by someone else.
     const uid = auth.currentUser?.uid;
     if (uid && _thisDeviceToken) {
-      await updateDoc(doc(db, 'users', uid), {
-        fcmTokens: arrayRemove(_thisDeviceToken),
-        fcmToken: null,
-      }).catch(() => {});
+      await setDoc(privateProfileRef(uid), { fcmTokens: arrayRemove(_thisDeviceToken) }, { merge: true }).catch(() => {});
     }
+    await runBeforeSignOut(); // open editors save, and queued cloud copies get their chance to land
+    markSigningOut(true);
     await signOut(auth);
     // Drop every per-user cache. These reset helpers all existed but NOTHING called them, so on
     // an account switch the next user inherited the previous one's taste vector, play-count
@@ -4955,7 +5045,9 @@ export const logout = async () => {
       import('./publicStats').then(m => m.resetPublicStatsCache()).catch(() => {}),
       import('./contentMetrics').then(m => m.resetMetricsSession()).catch(() => {}),
     ]);
+    finishSignOut();
   } catch (error) {
+    markSigningOut(false);
     console.error("Logout failed:", error);
   }
 };
@@ -5227,10 +5319,8 @@ let _thisDeviceToken: string | null = null;
 export const saveFcmToken = async (uid: string, token: string): Promise<void> => {
   _thisDeviceToken = token;
   try {
-    await updateDoc(doc(db, 'users', uid), {
-      fcmToken: token,               // legacy single-token field (kept for backward compat)
-      fcmTokens: arrayUnion(token),  // multi-device set — web + every native install a user has
-    });
+    // Multi-device set: web + every native install a user has. Private, so nobody can harvest push tokens.
+    await setDoc(privateProfileRef(uid), { fcmTokens: arrayUnion(token) }, { merge: true });
   } catch {
     // Non-critical
   }
@@ -5248,6 +5338,8 @@ interface PushMeta {
   link?: string; type?: string; targetId?: string;
   senderId?: string; senderName?: string; senderPhoto?: string;
   notificationId?: string;
+  /** Chat @mention: the server lets it through a muted room. */
+  mention?: boolean;
 }
 
 const sendPushToUser = async (uid: string, title: string, body: string, meta: PushMeta = {}): Promise<void> => {
@@ -5272,6 +5364,7 @@ const sendPushToUser = async (uid: string, title: string, body: string, meta: Pu
         // Lets the email worker skip messages you already read in-app.
         notificationId: meta.notificationId,
         threadId: meta.type === 'MESSAGE' ? meta.targetId : undefined,
+        mention: meta.mention === true || undefined,
       }),
     });
   } catch {
@@ -5282,7 +5375,7 @@ const sendPushToUser = async (uid: string, title: string, body: string, meta: Pu
 /** Removes a device token on sign-out so a shared device stops receiving the prior user's pushes. */
 export const removeFcmToken = async (uid: string, token: string): Promise<void> => {
   try {
-    await updateDoc(doc(db, 'users', uid), { fcmTokens: arrayRemove(token) });
+    await setDoc(privateProfileRef(uid), { fcmTokens: arrayRemove(token) }, { merge: true });
   } catch {
     // Non-critical
   }
@@ -5308,11 +5401,7 @@ export const sendTestPush = async (): Promise<{ sent: number; total: number }> =
   const uid = auth.currentUser?.uid;
   if (!uid) return { sent: 0, total: 0 };
   try {
-    const snap = await getDoc(doc(db, 'users', uid));
-    const data = snap.data() || {};
-    const tokens = Array.from(new Set<string>(
-      [...((data.fcmTokens as string[]) || []), data.fcmToken as string].filter(Boolean)
-    ));
+    const tokens = deviceTokens(await readPrivateProfile(uid));
     if (!tokens.length) return { sent: 0, total: 0 };
     const idToken = await auth.currentUser!.getIdToken();
     const res = await fetch('/api/push', {
@@ -5388,7 +5477,8 @@ export const fetchNotifications = (uid: string, callback: (notifications: AppNot
   }, 'notifications');
 };
 
-export const createNotification = async (notif: Omit<AppNotification, 'id' | 'timestamp' | 'isRead'>) => {
+/** `opts.mention` lets a chat @mention through a muted room's push (see chatCore.shouldPushChatMessage). */
+export const createNotification = async (notif: Omit<AppNotification, 'id' | 'timestamp' | 'isRead'>, opts: { mention?: boolean } = {}) => {
   const path = 'notifications';
   try {
     const data = removeUndefined({
@@ -5402,6 +5492,7 @@ export const createNotification = async (notif: Omit<AppNotification, 'id' | 'ti
     sendPushToUser(notif.userId, notif.title, notif.message, {
       link: notif.link, type: notif.type, targetId: notif.targetId, notificationId: docRef.id,
       senderId: notif.senderId, senderName: notif.senderName, senderPhoto: notif.senderPhoto,
+      mention: opts.mention,
     }).catch(() => {});
     return docRef.id;
   } catch (e) {
@@ -5795,19 +5886,11 @@ export const subscribeToUserProfile = (
   uid: string,
   callback: (profile: UserProfile | null) => void
 ): (() => void) => {
-  return onSnapshot(
-    doc(db, 'users', uid),
-    (snap) => {
-      callback(snap.exists() ? ({ uid: snap.id, ...snap.data() } as UserProfile) : null);
-    },
-    () => callback(null)
-  );
+  return listenMergedProfile(uid, (data) => callback(data as UserProfile | null), () => callback(null));
 };
 
 export const listenToUserProfile = (uid: string, callback: (profile: UserProfile | null) => void): (() => void) => {
-  return onSnapshot(doc(db, 'users', uid), (snap) => {
-    callback(snap.exists() ? ({ uid: snap.id, ...snap.data() } as UserProfile) : null);
-  });
+  return listenMergedProfile(uid, (data) => callback(data as UserProfile | null));
 };
 
 /** Live profile for the profile page. Unlike a one-shot getDoc it can't strand the page: the
@@ -5832,8 +5915,8 @@ export const watchUserProfile = (
       const fromCache = snap.metadata.fromCache;
       if (snap.exists()) {
         const data = snap.data();
-        if (!data.uid || !data.displayName || data.photoURL === undefined || data.email === undefined) heal();
-        handlers.onProfile({ uid: snap.id, ...data } as UserProfile);
+        if (!data.uid || !data.displayName || data.photoURL === undefined) heal();
+        withPrivateFields(snap.id, { uid: snap.id, ...data }).then(p => handlers.onProfile(p as UserProfile));
       } else if (!fromCache) {
         if (!heal()) handlers.onMissing();
       }
@@ -5850,18 +5933,18 @@ export const fetchUserProfile = async (uid: string): Promise<UserProfile | null>
     // the fields isValidUserProfile requires, owner updates silently fail and
     // "nothing persists." Re-sync (only for the signed-in owner) to backfill them.
     if (auth.currentUser?.uid === uid &&
-        (!data.uid || !data.displayName || data.photoURL === undefined || data.email === undefined)) {
+        (!data.uid || !data.displayName || data.photoURL === undefined)) {
       await syncUserProfile(auth.currentUser).catch(() => {});
       const dh = await getDoc(doc(db, 'users', uid));
-      if (dh.exists()) return { uid: dh.id, ...dh.data() } as UserProfile;
+      if (dh.exists()) return withPrivateFields(uid, { uid: dh.id, ...dh.data() }) as Promise<UserProfile>;
     }
-    return { uid: d.id, ...d.data() } as UserProfile;
+    return withPrivateFields(uid, { uid: d.id, ...d.data() }) as Promise<UserProfile>;
   }
   if (auth.currentUser && auth.currentUser.uid === uid) {
     await syncUserProfile(auth.currentUser);
     const d2 = await getDoc(doc(db, 'users', uid));
     if (d2.exists()) {
-      return { uid: d2.id, ...d2.data() } as UserProfile;
+      return withPrivateFields(uid, { uid: d2.id, ...d2.data() }) as Promise<UserProfile>;
     }
   }
   return null;
@@ -5901,8 +5984,8 @@ export const searchUserProfiles = async (searchTerm: string, max: number = 10, o
     const variants = nameSearchVariants(term);
     const runs: Promise<{ docs: any[] }>[] = [];
     for (const v of variants) {
-      runs.push(getDocs(query(collection(db, path), where('displayName', '>=', v), where('displayName', '<=', v + ''), limit(max))));
-      runs.push(getDocs(query(collection(db, path), where('handle', '>=', v.toLowerCase()), where('handle', '<=', v.toLowerCase() + ''), limit(max))).catch(() => ({ docs: [] })));
+      runs.push(getDocs(query(collection(db, path), where('listable', '==', true), where('displayName', '>=', v), where('displayName', '<=', v + ''), limit(max))));
+      runs.push(getDocs(query(collection(db, path), where('listable', '==', true), where('handle', '>=', v.toLowerCase()), where('handle', '<=', v.toLowerCase() + ''), limit(max))).catch(() => ({ docs: [] })));
     }
     const snaps = await Promise.all(runs);
     const byId = new Map<string, UserProfile>();
@@ -5927,6 +6010,7 @@ export const searchLiveChannels = async (searchTerm: string): Promise<UserProfil
   try {
     const q = query(
       collection(db, path),
+      where('listable', '==', true),
       where('liveStreamConfig.isActive', '==', true),
       limit(20)
     );
@@ -5947,7 +6031,7 @@ export const searchLiveChannels = async (searchTerm: string): Promise<UserProfil
 export const fetchRandomActiveUser = async (): Promise<UserProfile | null> => {
   const path = 'users';
   try {
-    const q = query(collection(db, path), limit(50));
+    const q = query(collection(db, path), where('listable', '==', true), limit(50));
     const snapshot = await getDocs(q);
     if (snapshot.empty) return null;
     const users = snapshot.docs.map(d => ({ uid: d.id, ...d.data() } as UserProfile));
@@ -5962,7 +6046,9 @@ export const fetchRandomActiveUser = async (): Promise<UserProfile | null> => {
 export const updateUserProfile = async (uid: string, data: Partial<UserProfile>) => {
   const path = `users/${uid}`;
   try {
-    await updateDoc(doc(db, 'users', uid), data);
+    const { pub, priv } = splitUserFields(data as Record<string, any>);
+    if (Object.keys(pub).length) await updateDoc(doc(db, 'users', uid), pub);
+    await writePrivateProfile(uid, priv);
   } catch (e) {
     handleFirestoreError(e, OperationType.UPDATE, path);
   }
@@ -6122,26 +6208,31 @@ export const createChildProfile = async (
 ): Promise<UserProfile | null> => {
   try {
     const childUid = `child_${guardianUid.slice(0, 6)}_${Math.random().toString(36).slice(2, 9)}`;
-    const profile: UserProfile = {
+    const profile = {
       uid: childUid,
       displayName: data.displayName || 'Kid',
       photoURL: data.photoURL || '',
-      email: '',
       isChild: true,
       accountType: 'CHILD',
-      guardianUid,
-      birthYear: data.birthYear,
       role: 'user',
       tier: 'FREE',
       followerCount: 0,
       followingCount: 0,
       createdAt: Date.now(),
       storageUsage: { total: 0, audio: 0, video: 0, photos: 0 },
+    } as Record<string, any>;
+    const priv: Record<string, any> = {
+      guardianUid,
       parentalControls: { adultFilter: true, maxMaturity: 'PG', hideAdultPosts: true, kidsMode: true },
-    } as UserProfile;
-    await setDoc(doc(db, 'users', childUid), profile);
-    await updateDoc(doc(db, 'users', guardianUid), { childUids: arrayUnion(childUid) });
-    return profile;
+    };
+    if (data.birthYear !== undefined) priv.birthYear = data.birthYear;
+    // One batch: the rules check each half against the other.
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users', childUid), profile);
+    batch.set(privateProfileRef(childUid), priv);
+    await batch.commit();
+    await writePrivateProfile(guardianUid, { childUids: arrayUnion(childUid) });
+    return { ...profile, ...priv } as UserProfile;
   } catch (e) {
     handleFirestoreError(e, OperationType.CREATE, `users (child of ${guardianUid})`);
     return null;
@@ -6151,8 +6242,10 @@ export const createChildProfile = async (
 /** All child profiles managed by this guardian. */
 export const listChildProfiles = async (guardianUid: string): Promise<UserProfile[]> => {
   try {
-    const snap = await getDocs(query(collection(db, 'users'), where('guardianUid', '==', guardianUid)));
-    return snap.docs.map(d => ({ uid: d.id, ...d.data() }) as UserProfile);
+    // The guardian's own private doc names the children; each child's private half is readable by them.
+    const ids: string[] = (await readPrivateProfile(guardianUid)).childUids || [];
+    const kids = await fetchUserProfiles(ids);
+    return kids.filter(k => (k as any).guardianUid === guardianUid);
   } catch (e) {
     handleFirestoreError(e, OperationType.LIST, 'users (children)');
     return [];
@@ -6163,7 +6256,7 @@ export const listChildProfiles = async (guardianUid: string): Promise<UserProfil
 export const deleteChildProfile = async (guardianUid: string, childUid: string): Promise<void> => {
   try {
     await deleteDoc(doc(db, 'users', childUid));
-    await updateDoc(doc(db, 'users', guardianUid), { childUids: arrayRemove(childUid) });
+    await writePrivateProfile(guardianUid, { childUids: arrayRemove(childUid) });
   } catch (e) {
     handleFirestoreError(e, OperationType.DELETE, `users/${childUid}`);
   }
@@ -6232,7 +6325,7 @@ export const fetchVideosByInterests = async (uid: string) => {
 export const fetchUserVideos = async (uid: string): Promise<Video[]> => {
   const path = 'videos';
   try {
-    const q = query(collection(db, path), where('ownerId', '==', uid), orderBy('timestamp', 'desc'));
+    const q = query(collection(db, path), ...videosOwnedBy(uid), orderBy('timestamp', 'desc'));
     const snap = await getDocs(q);
     // The owner keeps their own scheduled videos (VideoManager shows the badge); everyone else only sees released ones.
     return filterReleasedVideos(snap.docs.map(d => ({ id: d.id, ...d.data() } as Video)), auth.currentUser?.uid);
@@ -6261,7 +6354,7 @@ export const fetchFollowedVideos = async (uid: string): Promise<Video[]> => {
     
     // Firestore 'in' limit is 10
     const targetIds = followingIds.slice(0, 10);
-    const q = query(collection(db, path), where('ownerId', 'in', targetIds), orderBy('timestamp', 'desc'), limit(20));
+    const q = query(collection(db, path), where('isPrivate', '==', false), where('ownerId', 'in', targetIds), orderBy('timestamp', 'desc'), limit(20));
     const snap = await getDocs(q);
     return filterReleasedVideos(snap.docs.map(d => ({ id: d.id, ...d.data() } as Video)), auth.currentUser?.uid);
   } catch (e) {
@@ -6547,7 +6640,7 @@ export const fetchRadioTracks = async (): Promise<Track[]> => {
     
     albums.forEach(album => {
       album.tracks?.forEach(track => {
-        if (track.isRadioEligible) {
+        if (track.isRadioEligible && canAirTrack(track)) {
           radioTracks.push({
             ...track,
             artistId: album.ownerId,
@@ -6866,7 +6959,14 @@ export const updatePlaylist = async (playlistId: string, updates: Partial<Playli
   const path = `personal_playlists/${playlistId}`;
   try {
     const ref = doc(db, 'personal_playlists', playlistId);
-    await updateDoc(ref, updates);
+    await updateDoc(ref, updates.trackIds ? { ...updates, updatedAt: Date.now() } : updates);
+    // A playlist published from the Melos Album Arranger carries its new order
+    // back into the arrangement (no-op for ordinary playlists).
+    if (updates.trackIds) {
+      void import('./melosChoraPlaylist')
+        .then(m => m.syncPlaylistIntoArrangement(playlistId))
+        .catch(err => console.warn('[Chora] Album Arranger order sync failed', err));
+    }
   } catch (e) {
     handleFirestoreError(e, OperationType.UPDATE, path);
   }
@@ -7068,8 +7168,8 @@ export const uploadPersonalVideo = async (video: Partial<Video>, file: File, onP
     await setDoc(doc(db, 'personal_videos', id), removeUndefined({ ...newVideo, ownerId: uid }));
     // Patch in the Mux playback id once transcode finishes so the locker can stream it.
     if (muxUploadId) {
-      pollMuxUploadUntilReady(muxUploadId, async (playbackId, assetId) => {
-        try { await updateDoc(doc(db, 'personal_videos', id), { muxPlaybackId: playbackId, muxAssetId: assetId, muxUploadId: null }); } catch {}
+      pollHostedUploadUntilReady(muxUploadId, async (fields, poster) => {
+        try { await updateDoc(doc(db, 'personal_videos', id), { ...fields, ...(poster && !newVideo.thumbnailUrl ? { thumbnailUrl: poster } : {}) }); } catch {}
       }, 450, 4000);
     }
     return newVideo;
@@ -7162,7 +7262,10 @@ export const deletePersonalBook = async (bookId: string) => {
   }
 };
 
-export const fetchUserLibraryTracks = async (trackIds: string[]) => {
+export const fetchUserLibraryTracks = async (
+  trackIds: string[],
+  external?: Record<string, { id: string; title: string; artist: string; url: string; artistId?: string; albumId?: string; albumCover?: string; duration?: number }>,
+) => {
   if (!trackIds || !trackIds.length) return [];
   const albums = await fetchAllPublicAlbums();
   const allTracks: (Track & { albumId?: string; albumArtist?: string; albumCover?: string })[] = [];
@@ -7179,6 +7282,16 @@ export const fetchUserLibraryTracks = async (trackIds: string[]) => {
       }
     });
   });
+  // Saved tracks with no public Chora album (Audius, saved from a post) come from their snapshot.
+  if (external) {
+    const found = new Set(allTracks.map(t => t.id));
+    trackIds.forEach(id => {
+      const x = external[id];
+      if (x && !found.has(id)) {
+        allTracks.push({ id: x.id, title: x.title, artist: x.artist, url: x.url, duration: x.duration, artistId: x.artistId, albumId: x.albumId, albumArtist: x.artist, albumCover: x.albumCover });
+      }
+    });
+  }
   return allTracks;
 };
 
@@ -7385,15 +7498,13 @@ export const ensureGuardianCc = async (
   if (participants.length < 2) return []; // wait until both sides are present before resolving
   try {
     const profiles = await fetchUserProfiles(participants);
-    const guardians = new Set<string>();
-    for (const p of profiles) {
-      const isStudent =
-        (p as any).isChild || p.accountType === 'CHILD' || (p as any).accountType === 'STUDENT' ||
-        (p as any).childState === 'SCHOOL_PROVISIONED';
-      if (!isStudent) continue;
-      if ((p as any).guardianUid) guardians.add((p as any).guardianUid);
-      ((p as any).coGuardianUids || []).forEach((g: string) => g && guardians.add(g));
-    }
+    const students = profiles.filter(p =>
+      (p as any).isChild || p.accountType === 'CHILD' || (p as any).accountType === 'STUDENT' ||
+      (p as any).childState === 'SCHOOL_PROVISIONED').map(p => p.uid);
+    const links = await fetchGuardiansOf(students, { roomId });
+    const guardians = new Set<string>(Object.values(links).flat());
+    // Student rooms stay unresolved if the server couldn't answer, so a guardian is never silently dropped.
+    if (students.some(u => !(u in links))) return [];
     // Guardians not already in the room need adding as observers; the rest are already present.
     const toAdd = [...guardians].filter(g => g && !participants.includes(g));
     await updateDoc(doc(db, 'chat_rooms', roomId), {
@@ -7414,7 +7525,7 @@ export const sendMessage = async (roomId: string, message: Omit<ChatMessage, 'id
   if (!auth.currentUser || auth.currentUser.isAnonymous) throw new Error('Sign in to chat');
   // The message write itself must surface failure so the composer can restore the draft;
   // notifications and room metadata below are best-effort.
-  await addDoc(collection(db, 'chat_rooms', roomId, 'messages'), {
+  const messageRef = await addDoc(collection(db, 'chat_rooms', roomId, 'messages'), {
     ...message,
     timestamp: Date.now()
   });
@@ -7452,7 +7563,7 @@ export const sendMessage = async (roomId: string, message: Omit<ChatMessage, 'id
             : (message.text?.startsWith('enc:') ? 'New encrypted message' : `${auth.currentUser?.displayName}: ${(message.text ?? '').substring(0, 50)}${(message.text ?? '').length > 50 ? '...' : ''}`),
           link: 'MESSAGES',
           targetId: roomId
-        });
+        }, { mention: isMention });
       });
     }
     
@@ -7465,7 +7576,9 @@ export const sendMessage = async (roomId: string, message: Omit<ChatMessage, 'id
     await setDoc(doc(db, 'chat_rooms', roomId), {
       lastMessage: protectedRoom
         ? 'Protected message'
-        : (message.text || (message.type === 'VOICE' ? 'Voice Note' : message.type === 'MEDIA' ? 'Shared Media' : '')),
+        : chatPreviewLine(message as any).slice(0, 900),
+      // Read cursors (users/{uid}/chat_prefs) compare against this to decide unread.
+      lastSenderId: auth.currentUser?.uid,
       updatedAt: Date.now(),
       type: roomType,
       // Always add sender to participants so Firestore security rules never block reads
@@ -7482,6 +7595,7 @@ export const sendMessage = async (roomId: string, message: Omit<ChatMessage, 'id
   } catch (e) {
     handleFirestoreError(e, OperationType.CREATE, path);
   }
+  return messageRef.id;
 };
 
 /** Upsert a live_chat room document with song metadata so ChatSystem can show cover art. */
@@ -7508,7 +7622,7 @@ export const ensureLiveChatRoom = async (
  */
 export const updateRoomIntimate = async (
   roomId: string,
-  patch: { isIntimate?: boolean; intimateBackgroundUrl?: string | null; intimateTheme?: string; intimatePetName?: string | null },
+  patch: { isIntimate?: boolean; intimateBackgroundUrl?: string | null; intimateTheme?: string; intimatePetName?: string | null; nibblesConsent?: Record<string, unknown> },
 ): Promise<void> => {
   if (!auth.currentUser) return;
   const clean: Record<string, any> = {};
@@ -7836,16 +7950,127 @@ export const seedMockUsers = async () => {
 
 // --- VIDEO FEATURES ---
 
-// Upload a video file directly to Mux (browser → Mux, skipping Firebase Storage).
-// Uses Mux's UpChunk for a RESUMABLE, chunked upload: multi-GB films survive
-// dropped connections (each chunk auto-retries, the whole upload resumes from the
-// last good chunk instead of restarting). This is what makes large professional
-// uploads reliable — a single PUT would restart from 0% on any network blip.
-// Returns the Mux upload ID so we can poll for the playback ID afterwards.
+// Upload a video file straight to the video host (browser → host, skipping Firebase Storage).
+// Host = Bunny Stream when the server says so (GET /api/video-host/provider), otherwise Mux.
+// Both are RESUMABLE and chunked (Mux: UpChunk; Bunny: TUS), so multi-GB films survive dropped
+// connections. Returns a hosted-upload ref — a Mux upload id, or "bunny:<guid>" — which callers
+// store in `muxUploadId` (the "still processing" marker) and hand to pollHostedUploadUntilReady().
+// `opts.forceMux` keeps flows that depend on Mux-only features (Dossier captions/assets) on Mux.
 export const uploadVideoFileMux = async (
   file: File,
   onProgress?: (p: number) => void,
   existing?: { id: string; url: string },   // pass to RESUME an interrupted upload
+  ledger?: { surface: import('./uploadReports').UploadSurface; role: string; targetId?: string; targetTitle?: string },
+  opts?: { forceMux?: boolean },
+): Promise<string> => {
+  const hosted = await import('./video/bunnyUpload');
+  const toBunny = existing
+    ? hosted.isBunnyUploadRef(existing.id)
+    : !opts?.forceMux && (await hosted.videoUploadProvider()).provider === 'bunny';
+  if (toBunny) return uploadVideoFileBunny(file, onProgress, existing, ledger);
+  return uploadVideoFileMuxOnly(file, onProgress, existing, ledger);
+};
+
+// Bunny Stream branch of uploadVideoFileMux: same ledger row, resume entry, and Pause/Resume tray.
+const uploadVideoFileBunny = async (
+  file: File,
+  onProgress: ((p: number) => void) | undefined,
+  existing: { id: string; url: string } | undefined,
+  ledger: { surface: import('./uploadReports').UploadSurface; role: string; targetId?: string; targetTitle?: string } | undefined,
+): Promise<string> => {
+  const hosted = await import('./video/bunnyUpload');
+  const { beginUploadAttempt } = await import('./uploadReports');
+  const attempt = beginUploadAttempt({
+    surface: ledger?.surface || 'OTHER', role: ledger?.role || 'VIDEO',
+    fileName: file.name, sizeBytes: file.size, contentType: file.type,
+    targetId: ledger?.targetId, targetTitle: ledger?.targetTitle,
+    transport: existing ? `bunny:resume:${hosted.bunnyGuidOfRef(existing.id)}` : 'bunny',
+  });
+  let ticket: import('./video/bunnyUpload').BunnyUploadTicket;
+  try {
+    const trace = [
+      attempt.id ? `ua=${attempt.id}` : '',
+      auth.currentUser?.uid ? `uid=${auth.currentUser.uid}` : '',
+      ledger?.targetId ? `target=${ledger.targetId}` : '',
+      ledger?.surface ? `via=${ledger.surface}` : '',
+    ].filter(Boolean).join(';');
+    ticket = existing
+      ? await hosted.resumeBunnyUpload(getRequiredIdToken, hosted.bunnyGuidOfRef(existing.id))
+      : await hosted.createBunnyUpload(getRequiredIdToken, file.name.replace(/\.[^.]+$/, ''), trace);
+  } catch (e: any) {
+    // No bytes sent: same contract as Mux, so uploadVideo() may fall back to Firebase Storage.
+    if (e && typeof e === 'object') e.muxUnavailable = true;
+    attempt.settle('FAILED', e);
+    throw e;
+  }
+  const ref = `${hosted.BUNNY_REF}${ticket.videoId}`;
+  attempt.attach({ transport: ref });
+  saveResumable({
+    uploadId: ref, uploadUrl: '',
+    fileName: file.name, fileSize: file.size,
+    title: file.name.replace(/\.[^.]+$/, ''),
+    createdAt: Date.now(), progress: 0,
+  });
+  const handle = await hosted.uploadToBunny(file, ticket, p => {
+    onProgress?.(p); updateResumableProgress(p); updateTransfer(ref, { progress: p }); attempt.beat(p, Math.round((p / 100) * file.size));
+  });
+  registerTransfer({
+    id: ref, fileName: file.name, progress: 0, paused: false,
+    pause: () => { handle.pause(); updateTransfer(ref, { paused: true }); },
+    resume: () => { handle.resume(); updateTransfer(ref, { paused: false }); },
+  });
+  try {
+    await handle.done;
+  } catch (err: any) {
+    removeTransfer(ref);
+    attempt.settle('FAILED', err);
+    throw err; // flagged resumable: the ResumeUploadPrompt continues it against the same video
+  }
+  removeTransfer(ref);
+  clearResumable();
+  attempt.settle('COMPLETED');
+  return ref;
+};
+
+/**
+ * Resolves a hosted-upload ref (Mux upload id or "bunny:<guid>") once it can play, handing the caller
+ * the exact fields to write onto its doc / track / episode — Mux ids, or the Bunny fields (with
+ * url = Bunny HLS so players that only know `url` play it). Always includes muxUploadId: null.
+ * `poster` is the host's generated frame: write it as thumbnailUrl only where the creator set none
+ * (Mux posters are derived from muxPlaybackId by the players, so it's undefined for Mux).
+ */
+export const pollHostedUploadUntilReady = (
+  ref: string,
+  onReady: (fields: Record<string, any>, poster?: string) => void | Promise<void>,
+  maxAttempts = 30,
+  intervalMs = 3000,
+): void => {
+  if (!ref.startsWith('bunny:')) {
+    void pollMuxUploadUntilReady(ref, (playbackId, assetId) => onReady({ muxPlaybackId: playbackId, muxAssetId: assetId, muxUploadId: null }), maxAttempts, intervalMs);
+    return;
+  }
+  void (async () => {
+    const hosted = await import('./video/bunnyUpload');
+    const { bunnyDocFields } = await import('./video/playback');
+    const guid = hosted.bunnyGuidOfRef(ref);
+    try {
+      const s = await hosted.waitForBunnyReady(getRequiredIdToken, guid, { intervalMs, timeoutMs: maxAttempts * intervalMs });
+      const cdnHost = s.hlsUrl ? new URL(s.hlsUrl).host : (await hosted.videoUploadProvider()).cdnHost;
+      if (!cdnHost) return;
+      const { thumbnailUrl, ...fields } = bunnyDocFields(guid, cdnHost);
+      await onReady({ ...fields, muxUploadId: null }, thumbnailUrl);
+    } catch (e: any) {
+      // Timed out or failed: the Bunny webhook still finishes top-level `videos` docs server-side.
+      console.warn('[bunny] upload not ready:', guid, e?.message);
+    }
+  })();
+};
+
+// Mux branch of uploadVideoFileMux (the original implementation).
+const uploadVideoFileMuxOnly = async (
+  file: File,
+  onProgress?: (p: number) => void,
+  existing?: { id: string; url: string },
   ledger?: { surface: import('./uploadReports').UploadSurface; role: string; targetId?: string; targetTitle?: string },
 ): Promise<string> => {
   // Open the attempt row BEFORE any network call. A film upload that dies mid-transfer
@@ -7948,8 +8173,8 @@ export const resumeVideoUpload = async (
     timestamp: Date.now(),
   });
   await setDoc(doc(db, 'videos', id), newVideo as any);
-  pollMuxUploadUntilReady(entry.uploadId, async (playbackId, assetId) => {
-    await updateDoc(doc(db, 'videos', id), { muxPlaybackId: playbackId, muxAssetId: assetId, muxUploadId: null }).catch(() => {});
+  pollHostedUploadUntilReady(entry.uploadId, async (fields, poster) => {
+    await updateDoc(doc(db, 'videos', id), { ...fields, ...(poster ? { thumbnailUrl: poster } : {}) }).catch(() => {});
   }, 450, 4000);
   return id;
 };
@@ -8021,7 +8246,9 @@ export const uploadVideo = async (video: Partial<Video>, onProgress?: (p: number
     isPaywalled: video.isPaywalled || false,
     genre: video.genre || 'General',
     artist: auth.currentUser.displayName || 'Artist',
-    isPrivate: video.isPrivate || false,
+    isPrivate: video.isPrivate || video.visibility === 'UNLISTED' || video.visibility === 'PRIVATE' || false,
+    // Unlisted rides on isPrivate: true (never listed, never notified); the rules open it by id.
+    ...(video.visibility ? { visibility: video.visibility, unlisted: video.visibility === 'UNLISTED' } : {}),
     timestamp: Date.now(),
     likesCount: 0,
     commentsCount: 0,
@@ -8047,6 +8274,10 @@ export const uploadVideo = async (video: Partial<Video>, onProgress?: (p: number
     ...(Array.isArray(video.tags) && video.tags.length ? { tags: video.tags } : {}),
     // The measured timebase wins over a caller-supplied duration; `duration` stays in sync for the
     // many existing readers that only know about whole seconds.
+    // Picture shape, so Shorts (vertical/square, ≤3 min — services/reello/shortForm) never sweep in a landscape upload.
+    ...(aspectLabel((sourceTime.timebase as any)?.width, (sourceTime.timebase as any)?.height)
+      ? { aspectRatio: aspectLabel((sourceTime.timebase as any)?.width, (sourceTime.timebase as any)?.height) }
+      : {}),
     ...(sourceTime.timebase
       ? { timebase: sourceTime.timebase, duration: Math.round(sourceTime.timebase.durationSec) }
       : sourceTime.durationSec > 0
@@ -8080,21 +8311,18 @@ export const uploadVideo = async (video: Partial<Video>, onProgress?: (p: number
   }
 
   if (muxUploadId) {
-    // Direct-upload path: poll Mux for the playback ID once the asset is ready.
-    // 450 attempts × 4s = 30 minutes — enough for feature-length movie files.
-    pollMuxUploadUntilReady(muxUploadId, async (playbackId, assetId) => {
+    // Direct-upload path: poll the host (Mux or Bunny) until the video can play.
+    // 450 attempts × 4s = 30 minutes — enough for feature-length movie files. Bunny uploads that
+    // outlive this tab are finished server-side by the Bunny webhook.
+    pollHostedUploadUntilReady(muxUploadId, async (fields, poster) => {
       try {
-        await updateDoc(doc(db, 'videos', id), {
-          muxPlaybackId: playbackId,
-          muxAssetId: assetId,
-          muxUploadId: null, // clear once resolved
-        });
+        await updateDoc(doc(db, 'videos', id), { ...fields, ...(poster && !thumbUrl ? { thumbnailUrl: poster } : {}) });
       } catch {}
-      // Re-stamp from the transcoded asset: Mux's master playlist DECLARES frame rate and exact VOD
+      // Re-stamp from the transcoded asset: the host's master playlist DECLARES frame rate and exact VOD
       // duration, so this supersedes the locally measured (possibly fps-estimated) source timebase.
       // Fire-and-forget — a failed stamp must never undo an upload that already succeeded.
       try {
-        const info = await extractTimeInfoFromUrl(`https://stream.mux.com/${playbackId}.m3u8`);
+        const info = await extractTimeInfoFromUrl(fields.muxPlaybackId ? `https://stream.mux.com/${fields.muxPlaybackId}.m3u8` : fields.url);
         if (info.timebase) await updateDoc(doc(db, 'videos', id), { timebase: info.timebase, duration: Math.round(info.timebase.durationSec) });
         else if (info.durationSec > 0) await updateDoc(doc(db, 'videos', id), { duration: Math.round(info.durationSec) });
       } catch {}
@@ -8138,6 +8366,9 @@ export const createMuxLiveStream = async (): Promise<{
   rtmpUrl: string;
   srtUrl: string;
   playbackId: string | null;
+  /** Set when the server streams through Plajah's own origin + Bunny (LIVE_PROVIDER=livewire). */
+  playbackUrl?: string | null;
+  provider?: 'livewire';
 }> => {
   const idToken = await getRequiredIdToken();
   const res = await fetch('/api/mux/live/create', {
@@ -8146,7 +8377,7 @@ export const createMuxLiveStream = async (): Promise<{
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'Failed to create live stream' }));
-    throw new Error(err.error || 'Failed to create Mux live stream');
+    throw new Error(err.error || 'Could not create the live stream');
   }
   return res.json();
 };
@@ -8159,7 +8390,7 @@ export const endMuxLiveStream = async (streamId: string): Promise<{ assetId: str
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'Failed to end stream' }));
-    throw new Error(err.error || 'Failed to end Mux live stream');
+    throw new Error(err.error || 'Could not end the live stream');
   }
   const data = await res.json();
   return { assetId: data.assetId ?? null, playbackId: data.playbackId ?? null };
@@ -8345,9 +8576,8 @@ export const createVideoPlaylist = async (playlist: Partial<VideoPlaylist>) => {
     description: playlist.description || '',
     videoIds: playlist.videoIds || [],
     thumbnailUrl: playlist.thumbnailUrl || '',
-    isPrivate: playlist.isPrivate || false,
-    isPublic: playlist.isPublic ?? true,
-    unlisted: playlist.unlisted || false,
+    ...visibilityFields(playlist.visibility
+      || (playlist.unlisted ? 'UNLISTED' : (playlist.isPrivate || playlist.isPublic === false) ? 'PRIVATE' : 'PUBLIC'), 'playlist'),
     system: playlist.system,
     updatedAt: Date.now(),
     timestamp: Date.now()
@@ -8402,9 +8632,8 @@ export const addVideoToPlaylist = async (playlistId: string, video: Video | stri
     const patch: any = { videoIds: arrayUnion(videoId), updatedAt: Date.now() };
     // First video becomes the cover if none set yet.
     if (cur && (!cur.videoIds || cur.videoIds.length === 0) && !cur.thumbnailUrl && typeof video !== 'string') {
-      const thumb = (video as any).muxPlaybackId
-        ? `https://image.mux.com/${(video as any).muxPlaybackId}/thumbnail.png?width=640&height=360&time=5`
-        : video.thumbnailUrl || video.coverImageUrl || '';
+      const thumb = hostedThumbUrl(video as any, 'width=640&height=360&time=5', null, 'png')
+        || video.thumbnailUrl || video.coverImageUrl || '';
       if (thumb) patch.thumbnailUrl = thumb;
     }
     await updateDoc(ref, patch);
@@ -8543,12 +8772,12 @@ export const addBrandManager = async (brandId: string, managerEmail: string) => 
   if (!auth.currentUser) return;
   const path = `brand_accounts/${brandId}`;
   try {
-    const userQ = query(collection(db, 'users'), where('email', '==', managerEmail));
-    const userSnap = await getDocs(userQ);
-    if (userSnap.empty) throw new Error('User not found');
-    const managerUid = userSnap.docs[0].id;
-    await updateDoc(doc(db, 'brand_accounts', brandId), { managers: arrayUnion(managerUid) });
-    await updateDoc(doc(db, 'users', managerUid), { managedBrandIds: arrayUnion(brandId) });
+    const r = await fetch('/api/learner-auth/brand-manager', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await auth.currentUser.getIdToken()}` },
+      body: JSON.stringify({ brandId, email: managerEmail }),
+    });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({} as any))).error || 'User not found');
     return true;
   } catch (e) {
     handleFirestoreError(e, OperationType.UPDATE, path);
@@ -8685,7 +8914,7 @@ export const searchLiveEvents = async (searchTerm: string): Promise<LiveFeed[]> 
 export const fetchAllAdCampaigns = async (): Promise<AdCampaign[]> => {
   const path = 'ad_campaigns';
   try {
-    const q = query(collection(db, path), orderBy('timestamp', 'desc'));
+    const q = query(collection(opsDb, path), orderBy('timestamp', 'desc'));
     const snap = await getDocs(q);
     return snap.docs.map(d => ({ id: d.id, ...d.data() } as AdCampaign));
   } catch (e) {
@@ -8705,7 +8934,7 @@ export const createAdCampaign = async (campaign: Partial<AdCampaign>) => {
       isActive: campaign.isActive ?? true,
       status: 'ACTIVE'
     });
-    const docRef = await addDoc(collection(db, path), data);
+    const docRef = await addDoc(collection(opsDb, path), data);
     return docRef.id;
   } catch (e) {
     handleFirestoreError(e, OperationType.CREATE, path);
@@ -8715,7 +8944,7 @@ export const createAdCampaign = async (campaign: Partial<AdCampaign>) => {
 export const deleteAdCampaign = async (id: string) => {
   const path = `ad_campaigns/${id}`;
   try {
-    await deleteDoc(doc(db, 'ad_campaigns', id));
+    await deleteDoc(doc(opsDb, 'ad_campaigns', id));
   } catch (e) {
     handleFirestoreError(e, OperationType.DELETE, path);
   }
@@ -8771,7 +9000,7 @@ export const updateTrack = async (trackId: string, updates: Partial<Track>) => {
 export const fetchFastChannelVideos = async (uid: string): Promise<Video[]> => {
   const path = 'videos';
   try {
-    const q = query(collection(db, path), where('ownerId', '==', uid), where('allowInFastChannel', '==', true));
+    const q = query(collection(db, path), ...videosOwnedBy(uid), where('allowInFastChannel', '==', true));
     const snap = await getDocs(q);
     const videos = filterReleasedVideos(snap.docs.map(d => ({ id: d.id, ...d.data() } as Video)), auth.currentUser?.uid);
     return videos.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
@@ -9201,7 +9430,8 @@ export const autoGenerateRadioSchedule = async (uid: string): Promise<FastChanne
 
   const tracks = albums
     .filter(a => a.type === 'MUSIC' || !a.type)
-    .flatMap(a => (a.tracks || []).map(t => ({ ...t, albumTitle: a.title })));
+    .flatMap(a => (a.tracks || []).map(t => ({ ...t, albumTitle: a.title })))
+    .filter(canAirTrack);
   const eligible = tracks.filter(t => (t as any).isRadioEligible);
   const pool = (eligible.length ? eligible : tracks).filter(t => (t as any).url || (t as any).audioUrl);
 
@@ -9257,7 +9487,7 @@ export const addReplayToFastChannel = async (uid: string, video: Partial<Video>)
       type: 'VIDEO',
       order: 0, // fixed below to the tail
       videoId: video.id,
-      videoUrl: (video as any).muxPlaybackId ? `https://stream.mux.com/${(video as any).muxPlaybackId}.m3u8` : (video.url || ''),
+      videoUrl: hostedStreamUrl(video as any),
       videoTitle: video.title || 'Live Replay',
       videoThumbnail: (video as any).thumbnailUrl || (video as any).coverImageUrl,
       videoDurationSeconds: durationSeconds,
@@ -9315,7 +9545,7 @@ export const addVideoToFastChannel = async (uid: string, video: Partial<Video>):
     await appendFastSlot(uid, {
       id: `v_${video.id}_${Date.now()}`, type: 'VIDEO', order: 0,
       videoId: video.id,
-      videoUrl: (video as any).muxPlaybackId ? `https://stream.mux.com/${(video as any).muxPlaybackId}.m3u8` : (video.url || ''),
+      videoUrl: hostedStreamUrl(video as any),
       videoTitle: video.title || 'Programme',
       videoThumbnail: (video as any).thumbnailUrl || (video as any).coverImageUrl,
       videoDurationSeconds: durationSeconds,
@@ -9489,7 +9719,7 @@ export const autoGenerateFastChannelSchedule = async (uid: string): Promise<Fast
       type: isPD ? 'PUBLIC_DOMAIN' : 'VIDEO',
       order,
       videoId: video.id,
-      videoUrl: (video as any).muxPlaybackId ? `https://stream.mux.com/${(video as any).muxPlaybackId}.m3u8` : video.url,
+      videoUrl: hostedStreamUrl(video as any) || video.url,
       videoTitle: video.title,
       videoThumbnail: video.thumbnailUrl || video.coverImageUrl,
       videoDurationSeconds: durationSec,
@@ -9806,13 +10036,6 @@ export const updateTooltipSettings = async (uid: string, enabled: boolean) => {
   }
 };
 
-export const fetchUserProfileByEmail = async (email: string): Promise<UserProfile | null> => {
-  const q = query(collection(db, 'users'), where('email', '==', email));
-  const snap = await getDocs(q);
-  if (snap.empty) return null;
-  return snap.docs[0].data() as UserProfile;
-};
-
 export const fetchUserAlbums = async (userId: string): Promise<Album[]> => {
   const path = 'albums';
   try {
@@ -9964,12 +10187,21 @@ export const updateCloudAlbum = async (albumId: string, updates: Partial<Album>)
   }
 };
 
-export const fetchAllUsers = async (): Promise<UserProfile[]> => {
+/** Everyone listable. `admin` (platform admin screens only) also returns unlisted accounts with
+ *  their private fields, which the rules refuse to anyone else. */
+export const fetchAllUsers = async (opts: { admin?: boolean } = {}): Promise<UserProfile[]> => {
   const path = 'users';
   try {
-    const q = query(collection(db, path), orderBy('displayName', 'asc'));
+    const q = opts.admin
+      ? query(collection(db, path), orderBy('displayName', 'asc'))
+      : query(collection(db, path), where('listable', '==', true), orderBy('displayName', 'asc'));
     const snap = await getDocs(q);
-    return snap.docs.map(d => ({ uid: d.id, ...d.data() } as UserProfile));
+    const users = snap.docs.map(d => ({ uid: d.id, ...d.data() } as UserProfile));
+    if (!opts.admin) return users;
+    for (let i = 0; i < users.length; i += 50) {
+      await Promise.all(users.slice(i, i + 50).map(async u => { Object.assign(u, await readPrivateProfile(u.uid)); }));
+    }
+    return users;
   } catch (e) {
     handleFirestoreError(e, OperationType.LIST, path);
     return [];
@@ -10008,7 +10240,7 @@ export const fetchAllFastChannels = async (max = 300): Promise<FastChannelListin
     // No orderBy on the query: with a small limit Firestore would return an ARBITRARY subset, so a
     // channel could appear in one fetch and vanish in the next ("inconsistently showing up"). A high
     // cap captures every enabled channel; sorting into guide order happens below.
-    const snap = await getDocs(query(collection(db, 'users'), where('fastChannelEnabled', '==', true), limit(max)));
+    const snap = await getDocs(query(collection(db, 'users'), where('listable', '==', true), where('fastChannelEnabled', '==', true), limit(max)));
     const profiles = snap.docs.map(d => ({ uid: d.id, ...(d.data() as any) } as UserProfile));
     const metas = await Promise.all(profiles.map(p => fetchFastChannelMeta((p as any).uid).catch(() => null)));
     const listings: FastChannelListing[] = [];
@@ -10042,7 +10274,7 @@ export const fetchAllFastChannels = async (max = 300): Promise<FastChannelListin
 
 export const fetchFeaturedProfiles = async (): Promise<UserProfile[]> => {
   try {
-    const q = query(collection(db, 'users'), where('isArtist', '==', true), limit(30));
+    const q = query(collection(db, 'users'), where('listable', '==', true), where('isArtist', '==', true), limit(30));
     const snap = await getDocs(q);
     return snap.docs
       .map(d => ({ uid: d.id, ...d.data() } as UserProfile))
@@ -10108,40 +10340,8 @@ export const deleteUserAd = async (id: string): Promise<void> => {
   await deleteDoc(doc(db, 'userAds', id));
 };
 
-export const fetchSystemStats = async (): Promise<SystemStats> => {
-  // In a real app, this would be aggregated by a Cloud Function
-  // For now, we'll simulate it by fetching some counts
-  try {
-    const usersSnap = await getDocs(collection(db, 'users'));
-    const albumsSnap = await getDocs(collection(db, 'albums'));
-    const videosSnap = await getDocs(collection(db, 'videos'));
-    const photosSnap = await getDocs(collection(db, 'photos'));
-
-    return {
-      totalUsers: usersSnap.size,
-      activeUsers24h: Math.floor(usersSnap.size * 0.4), // Simulated
-      globalStorage: {
-        total: 1024 * 1024 * 500, // 500MB simulated
-        audio: 1024 * 1024 * 200,
-        video: 1024 * 1024 * 250,
-        photos: 1024 * 1024 * 50
-      },
-      globalBandwidth: {
-        daily: 1024 * 1024 * 100,
-        monthly: 1024 * 1024 * 3000
-      },
-      sectionUsage: {
-        music: albumsSnap.size,
-        video: videosSnap.size,
-        books: 12, // Public domain books
-        photos: photosSnap.size
-      }
-    };
-  } catch (e) {
-    console.error("Failed to fetch system stats:", e);
-    throw e;
-  }
-};
+// fetchSystemStats was removed: it returned simulated storage, bandwidth and active-user figures.
+// Real platform numbers come from the server (services/adminPlatformService.ts → /api/admin/platform).
 
 export const fetchAdConfigs = async (): Promise<AdConfig[]> => {
   const path = 'ads';
@@ -10471,6 +10671,10 @@ export const finalizeLiveRecording = async (
 };
 
 export const createMuxAssetFromUrl = async (url: string): Promise<{ assetId: string; playbackId: string | undefined }> => {
+  // Choke point for every "re-ingest into Mux" backfill: a video already on Bunny Stream must never
+  // be copied back into Mux (it would double-bill and fork the playback source).
+  const { isOnBunny } = await import('./video/bunnyUpload');
+  if (isOnBunny({ url })) throw new Error('This video is hosted on Bunny Stream; not re-ingesting into Mux.');
   const idToken = await getRequiredIdToken();
 
   // Try the server-side route first (works when server.ts is running locally or deployed)
@@ -10502,8 +10706,9 @@ export const bulkOptimizeVideosToMux = async (
   onProgress?: (done: number, total: number, currentTitle?: string) => void,
   gapMs = 800,
 ): Promise<{ eligible: number; optimized: number; failed: number }> => {
+  const { isOnBunny } = await import('./video/bunnyUpload');
   const eligible = (videos || []).filter(v =>
-    !v.muxPlaybackId && !(v as any).muxUploadId && !!v.url &&
+    !v.muxPlaybackId && !(v as any).muxUploadId && !!v.url && !isOnBunny(v as any) &&
     !v.url.includes('youtube.com') && !v.url.includes('youtu.be') && !v.url.includes('vimeo.com'),
   );
   let optimized = 0, failed = 0;
@@ -11290,6 +11495,7 @@ export const createClub = async (data: Partial<Club>): Promise<Club | null> => {
       photoUrl: auth.currentUser.photoURL || '',
       joinedAt: now,
     } as ClubMembership));
+    await setDoc(clubMarkerRef(club.id, auth.currentUser.uid), clubMarker(club.id, auth.currentUser.uid));
     return club;
   } catch (e: any) {
     console.error('createClub failed:', e);
@@ -11554,6 +11760,7 @@ export const claimClubAsFounder = async (clubId: string): Promise<boolean> => {
       photoUrl: auth.currentUser.photoURL || '',
       joinedAt: Date.now(),
     }));
+    await setDoc(clubMarkerRef(clubId, uid), clubMarker(clubId, uid));
     await updateDoc(doc(db, 'clubs', clubId), { memberCount: increment(1) });
     return true;
   } catch (e) {
@@ -11594,6 +11801,9 @@ export const getUserClubMembership = async (clubId: string, uid: string): Promis
   return { id: snap.docs[0].id, ...snap.docs[0].data() } as ClubMembership;
 };
 
+const clubMarkerRef = (clubId: string, uid: string) => doc(db, 'clubMemberIndex', `${clubId}_${uid}`);
+const clubMarker = (clubId: string, uid: string) => ({ clubId, userId: uid, at: Date.now() });
+
 export const joinClub = async (clubId: string, role: ClubRole = 'MEMBER', answers?: string[]): Promise<ClubMembership | null> => {
   if (!auth.currentUser) return null;
   const club = await fetchClub(clubId);
@@ -11601,7 +11811,7 @@ export const joinClub = async (clubId: string, role: ClubRole = 'MEMBER', answer
   const existing = await getUserClubMembership(clubId, auth.currentUser.uid);
   if (existing) return existing;
   const memberRef = doc(collection(db, 'clubMemberships'));
-  const status = club.joinProcess === 'AUTO' ? 'ACTIVE' : 'PENDING';
+  const status = club.joinProcess === 'AUTO' && !club.isPrivate ? 'ACTIVE' : 'PENDING';
   const mem: ClubMembership = {
     id: memberRef.id,
     clubId,
@@ -11613,7 +11823,10 @@ export const joinClub = async (clubId: string, role: ClubRole = 'MEMBER', answer
     questionnaireAnswers: answers,
     joinedAt: Date.now(),
   };
-  await setDoc(memberRef, removeUndefined(mem));
+  const joinBatch = writeBatch(db);
+  joinBatch.set(memberRef, removeUndefined(mem));
+  if (status === 'ACTIVE') joinBatch.set(clubMarkerRef(clubId, auth.currentUser.uid), clubMarker(clubId, auth.currentUser.uid));
+  await joinBatch.commit();
   if (status === 'ACTIVE') await updateDoc(doc(db, 'clubs', clubId), { memberCount: increment(1) });
   return mem;
 };
@@ -11636,6 +11849,7 @@ export const leaveClub = async (clubId: string) => {
   const mem = await getUserClubMembership(clubId, auth.currentUser.uid);
   if (!mem) return;
   await deleteDoc(doc(db, 'clubMemberships', mem.id));
+  await deleteDoc(clubMarkerRef(clubId, auth.currentUser.uid)).catch(() => {});
   await updateDoc(doc(db, 'clubs', clubId), { memberCount: increment(-1) });
 };
 
@@ -11658,12 +11872,22 @@ export const updateMemberRole = async (membershipId: string, role: ClubRole) => 
 };
 
 export const approveMember = async (membershipId: string, clubId: string) => {
-  await updateDoc(doc(db, 'clubMemberships', membershipId), { status: 'ACTIVE' });
+  const row = await getDoc(doc(db, 'clubMemberships', membershipId));
+  const userId = String(row.data()?.userId || '');
+  const approve = writeBatch(db);
+  approve.update(row.ref, { status: 'ACTIVE' });
+  if (userId) approve.set(clubMarkerRef(clubId, userId), clubMarker(clubId, userId));
+  await approve.commit();
   await updateDoc(doc(db, 'clubs', clubId), { memberCount: increment(1) });
 };
 
 export const banMember = async (membershipId: string) => {
-  await updateDoc(doc(db, 'clubMemberships', membershipId), { status: 'BANNED' });
+  const row = await getDoc(doc(db, 'clubMemberships', membershipId));
+  const { clubId, userId } = (row.data() || {}) as { clubId?: string; userId?: string };
+  const ban = writeBatch(db);
+  ban.update(row.ref, { status: 'BANNED' });
+  if (clubId && userId) ban.delete(clubMarkerRef(clubId, userId));
+  await ban.commit();
 };
 
 // Club Posts
@@ -11863,7 +12087,7 @@ export const uploadClubImage = async (file: File, clubId: string, type: 'cover' 
 
 export const createDiscussionAlias = async (name: string, avatar?: string, bio?: string) => {
   if (!auth.currentUser) return null;
-  const docRef = doc(collection(db, 'discussionAliases'));
+  const docRef = doc(collection(opsDb, 'discussionAliases'));
   const alias = { id: docRef.id, userId: auth.currentUser.uid, name, avatar: avatar || '', bio: bio || '', timestamp: Date.now() };
   await setDoc(docRef, alias);
   return alias;
@@ -11872,7 +12096,7 @@ export const createDiscussionAlias = async (name: string, avatar?: string, bio?:
 export const fetchMyDiscussionAliases = async () => {
   if (!auth.currentUser) return [];
   try {
-    const q = query(collection(db, 'discussionAliases'), where('userId', '==', auth.currentUser.uid), limit(50));
+    const q = query(collection(opsDb, 'discussionAliases'), where('userId', '==', auth.currentUser.uid), limit(50));
     const snap = await getDocs(q);
     return snap.docs
       .map(d => ({ id: d.id, ...d.data() }))
@@ -11885,7 +12109,7 @@ export const fetchMyDiscussionAliases = async () => {
 
 export const fetchDiscussionBoards = async () => {
   try {
-    const q = query(collection(db, 'discussionBoards'), limit(50));
+    const q = query(collection(opsDb, 'discussionBoards'), limit(50));
     const snap = await getDocs(q);
     return snap.docs
       .map(d => ({ id: d.id, ...d.data() }))
@@ -11898,7 +12122,7 @@ export const fetchDiscussionBoards = async () => {
 
 export const createDiscussionBoard = async (name: string, description: string, tags: string[] = []) => {
   if (!auth.currentUser) return null;
-  const docRef = doc(collection(db, 'discussionBoards'));
+  const docRef = doc(collection(opsDb, 'discussionBoards'));
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
   const board = { id: docRef.id, name, slug, description, tags, creatorId: auth.currentUser.uid, memberCount: 1, postCount: 0, isNSFW: false, timestamp: Date.now() };
   await setDoc(docRef, board);
@@ -11908,8 +12132,8 @@ export const createDiscussionBoard = async (name: string, description: string, t
 export const fetchDiscussionPosts = async (boardId?: string, sortBy: 'hot' | 'new' | 'top' = 'hot') => {
   try {
     const q = boardId
-      ? query(collection(db, 'discussionPosts'), where('boardId', '==', boardId), limit(100))
-      : query(collection(db, 'discussionPosts'), limit(100));
+      ? query(collection(opsDb, 'discussionPosts'), where('boardId', '==', boardId), limit(100))
+      : query(collection(opsDb, 'discussionPosts'), limit(100));
     const snap = await getDocs(q);
     const posts = snap.docs.map(d => ({ id: d.id, ...(d.data() as object) })) as any[];
     if (sortBy === 'new') posts.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
@@ -11923,7 +12147,7 @@ export const fetchDiscussionPosts = async (boardId?: string, sortBy: 'hot' | 'ne
 
 export const createDiscussionPost = async (data: { boardId: string; boardName: string; title: string; body: string; aliasId?: string; displayName: string; displayPhoto?: string; isAnonymous: boolean; linkUrl?: string; imageUrls?: string[]; flair?: string }) => {
   if (!auth.currentUser) return null;
-  const docRef = doc(collection(db, 'discussionPosts'));
+  const docRef = doc(collection(opsDb, 'discussionPosts'));
   const post = {
     id: docRef.id, ...data,
     authorId: auth.currentUser.uid,
@@ -11931,16 +12155,16 @@ export const createDiscussionPost = async (data: { boardId: string; boardName: s
     timestamp: Date.now(),
   };
   await setDoc(docRef, removeUndefined(post));
-  try { await updateDoc(doc(db, 'discussionBoards', data.boardId), { postCount: increment(1) }); } catch {}
+  try { await updateDoc(doc(opsDb, 'discussionBoards', data.boardId), { postCount: increment(1) }); } catch {}
   return post;
 };
 
 export const voteDiscussionPost = async (postId: string, value: 1 | -1) => {
   if (!auth.currentUser) return;
   const voteId = `${auth.currentUser.uid}_post_${postId}`;
-  const voteRef = doc(db, 'discussionVotes', voteId);
+  const voteRef = doc(opsDb, 'discussionVotes', voteId);
   const existing = await getDoc(voteRef);
-  const postRef = doc(db, 'discussionPosts', postId);
+  const postRef = doc(opsDb, 'discussionPosts', postId);
   if (existing.exists() && existing.data().value === value) {
     await deleteDoc(voteRef);
     await updateDoc(postRef, { [value === 1 ? 'upvotes' : 'downvotes']: increment(-1) });
@@ -11954,12 +12178,12 @@ export const voteDiscussionPost = async (postId: string, value: 1 | -1) => {
 };
 
 export const deleteDiscussionPost = async (postId: string) => {
-  await deleteDoc(doc(db, 'discussionPosts', postId));
+  await deleteDoc(doc(opsDb, 'discussionPosts', postId));
 };
 
 export const fetchDiscussionComments = async (postId: string) => {
   try {
-    const q = query(collection(db, 'discussionComments'), where('postId', '==', postId), limit(200));
+    const q = query(collection(opsDb, 'discussionComments'), where('postId', '==', postId), limit(200));
     const snap = await getDocs(q);
     return snap.docs
       .map(d => ({ id: d.id, ...d.data() }))
@@ -11973,7 +12197,7 @@ export const fetchDiscussionComments = async (postId: string) => {
 export const createDiscussionComment = async (data: { postId: string; body: string; parentCommentId?: string; aliasId?: string; displayName: string; displayPhoto?: string; isAnonymous: boolean; depth: number }) => {
   if (!auth.currentUser) return null;
   try {
-    const docRef = doc(collection(db, 'discussionComments'));
+    const docRef = doc(collection(opsDb, 'discussionComments'));
     const comment = {
       id: docRef.id, ...data,
       authorId: auth.currentUser.uid,
@@ -11981,9 +12205,9 @@ export const createDiscussionComment = async (data: { postId: string; body: stri
       timestamp: Date.now(),
     };
     await setDoc(docRef, removeUndefined(comment));
-    try { await updateDoc(doc(db, 'discussionPosts', data.postId), { commentCount: increment(1) }); } catch {}
+    try { await updateDoc(doc(opsDb, 'discussionPosts', data.postId), { commentCount: increment(1) }); } catch {}
     if (data.parentCommentId) {
-      try { await updateDoc(doc(db, 'discussionComments', data.parentCommentId), { replyCount: increment(1) }); } catch {}
+      try { await updateDoc(doc(opsDb, 'discussionComments', data.parentCommentId), { replyCount: increment(1) }); } catch {}
     }
     return comment;
   } catch (e) {
@@ -11995,9 +12219,9 @@ export const createDiscussionComment = async (data: { postId: string; body: stri
 export const voteDiscussionComment = async (commentId: string, value: 1 | -1) => {
   if (!auth.currentUser) return;
   const voteId = `${auth.currentUser.uid}_comment_${commentId}`;
-  const voteRef = doc(db, 'discussionVotes', voteId);
+  const voteRef = doc(opsDb, 'discussionVotes', voteId);
   const existing = await getDoc(voteRef);
-  const commentRef = doc(db, 'discussionComments', commentId);
+  const commentRef = doc(opsDb, 'discussionComments', commentId);
   if (existing.exists() && existing.data().value === value) {
     await deleteDoc(voteRef);
     await updateDoc(commentRef, { [value === 1 ? 'upvotes' : 'downvotes']: increment(-1) });
@@ -12066,8 +12290,8 @@ export const fetchClubAnalytics = async (clubId: string) => {
 
 export const listenToDiscussionPosts = (boardId: string | null, callback: (posts: any[]) => void) => {
   const q = boardId
-    ? query(collection(db, 'discussionPosts'), where('boardId', '==', boardId), limit(100))
-    : query(collection(db, 'discussionPosts'), limit(100));
+    ? query(collection(opsDb, 'discussionPosts'), where('boardId', '==', boardId), limit(100))
+    : query(collection(opsDb, 'discussionPosts'), limit(100));
   return onSnapshot(q, snap => {
     const posts = snap.docs.map(d => ({ id: d.id, ...d.data() })) as any[];
     posts.sort((a, b) => (b.upvotes || 0) - (a.upvotes || 0));
@@ -12076,7 +12300,7 @@ export const listenToDiscussionPosts = (boardId: string | null, callback: (posts
 };
 
 export const listenToDiscussionComments = (postId: string, callback: (comments: any[]) => void) => {
-  const q = query(collection(db, 'discussionComments'), where('postId', '==', postId), limit(200));
+  const q = query(collection(opsDb, 'discussionComments'), where('postId', '==', postId), limit(200));
   return onSnapshot(q, snap => {
     const comments = snap.docs.map(d => ({ id: d.id, ...d.data() })) as any[];
     comments.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
@@ -12088,20 +12312,20 @@ export const listenToDiscussionComments = (postId: string, callback: (comments: 
 
 export const reportDiscussionPost = async (postId: string): Promise<void> => {
   if (!auth.currentUser) return;
-  await updateDoc(doc(db, 'discussionPosts', postId), {
+  await updateDoc(doc(opsDb, 'discussionPosts', postId), {
     reportedBy: arrayUnion(auth.currentUser.uid),
   });
 };
 
 export const reportDiscussionComment = async (commentId: string): Promise<void> => {
   if (!auth.currentUser) return;
-  await updateDoc(doc(db, 'discussionComments', commentId), {
+  await updateDoc(doc(opsDb, 'discussionComments', commentId), {
     reportedBy: arrayUnion(auth.currentUser.uid),
   });
 };
 
 export const removeDiscussionPost = async (postId: string, reason?: string): Promise<void> => {
-  await updateDoc(doc(db, 'discussionPosts', postId), {
+  await updateDoc(doc(opsDb, 'discussionPosts', postId), {
     isRemoved: true,
     removedReason: reason ?? 'Removed by moderator',
     body: '[removed]',
@@ -12109,25 +12333,25 @@ export const removeDiscussionPost = async (postId: string, reason?: string): Pro
 };
 
 export const removeDiscussionComment = async (commentId: string): Promise<void> => {
-  await updateDoc(doc(db, 'discussionComments', commentId), {
+  await updateDoc(doc(opsDb, 'discussionComments', commentId), {
     isRemoved: true,
     body: '[removed]',
   });
 };
 
 export const deleteDiscussionComment = async (commentId: string): Promise<void> => {
-  await deleteDoc(doc(db, 'discussionComments', commentId));
+  await deleteDoc(doc(opsDb, 'discussionComments', commentId));
 };
 
 export const pinDiscussionPost = async (postId: string, pinned: boolean): Promise<void> => {
-  await updateDoc(doc(db, 'discussionPosts', postId), { isPinned: pinned });
+  await updateDoc(doc(opsDb, 'discussionPosts', postId), { isPinned: pinned });
 };
 
 export const fetchReportedDiscussionContent = async (boardId: string) => {
   try {
     const [postsSnap, commentsSnap] = await Promise.all([
-      getDocs(query(collection(db, 'discussionPosts'), where('boardId', '==', boardId))),
-      getDocs(query(collection(db, 'discussionComments'))),
+      getDocs(query(collection(opsDb, 'discussionPosts'), where('boardId', '==', boardId))),
+      getDocs(query(collection(opsDb, 'discussionComments'))),
     ]);
     const posts = postsSnap.docs.map(d => ({ id: d.id, ...d.data() } as any))
       .filter(p => (p.reportedBy?.length ?? 0) > 0 && !p.isRemoved);
@@ -12223,7 +12447,7 @@ export const isInWatchlist = async (itemId: string): Promise<boolean> => {
 
 export const fetchDiscussionPostsByContentId = async (contentId: string): Promise<any[]> => {
   try {
-    const q = query(collection(db, 'discussionPosts'), where('linkedContentId', '==', contentId), limit(10));
+    const q = query(collection(opsDb, 'discussionPosts'), where('linkedContentId', '==', contentId), limit(10));
     const snap = await getDocs(q);
     return snap.docs
       .map(d => ({ id: d.id, ...d.data() }))
@@ -12444,7 +12668,10 @@ export const validateTicket = async (ticketId: string): Promise<{ valid: boolean
     method: 'POST',
     headers: { Authorization: `Bearer ${idToken}`, 'Content-Type': 'application/json' },
   });
-  if (!res.ok) return { valid: false, reason: 'Server error' };
+  if (!res.ok) {
+    const d = await res.json().catch(() => ({}));
+    return { valid: false, reason: d.reason || 'Server error' };
+  }
   return res.json();
 };
 

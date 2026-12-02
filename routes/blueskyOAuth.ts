@@ -34,6 +34,7 @@ function page(p: { ok: boolean; error?: string; handle?: string }): string {
 .c{max-width:360px;padding:32px;text-align:center}h1{font-size:19px;margin:0 0 10px}p{margin:0;font-size:14px;line-height:1.5;color:rgba(255,255,255,.62)}.h{margin-top:20px;font-size:12px;color:rgba(255,255,255,.35)}</style></head>
 <body><div class="c"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p><div class="h">${p.ok ? 'You can close this window.' : 'Close this window and try again.'}</div></div>
 <script>(function(){var m=${msg};try{if(window.opener&&!window.opener.closed){window.opener.postMessage(m,window.location.origin)}}catch(e){}
+try{var bc=new BroadcastChannel('plajah-bsky-oauth');bc.postMessage(m);setTimeout(function(){bc.close()},500)}catch(e){}
 if(m.ok){setTimeout(function(){try{window.close()}catch(e){}},1200)}})();</script></body></html>`;
 }
 
@@ -71,7 +72,9 @@ blueskyOAuthRouter.get('/start', async (req: Request, res: Response) => {
     if (!(await fsSet(PENDING(nonce), { uid, createdAt: Date.now() }))) return res.status(503).json({ error: 'Could not start the connection. Try again.' });
 
     const client = await getBlueskyOAuthClient();
-    const url = await client.authorize(raw || ENTRYWAY, { scope: BSKY_OAUTH_SCOPE, state: nonce, prompt: 'login' }); // force a fresh sign-in so a stale session in the popup can't be reused
+    // `create=1` opens bsky.social's sign-UP screen (new members without Bluesky); it returns here connected like a login.
+    const prompt = req.query.create === '1' && !raw ? 'create' : 'login'; // login forces a fresh sign-in so a stale popup session can't be reused
+    const url = await client.authorize(raw || ENTRYWAY, { scope: BSKY_OAUTH_SCOPE, state: nonce, prompt });
     res.json({ url: url.toString() });
   } catch (e: any) {
     console.error('[bsky-oauth] start failed:', e?.message || e);

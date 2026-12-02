@@ -20,7 +20,8 @@
  * opts in (headphones).
  */
 
-export type MixSourceId = 'mic' | 'device' | 'screen' | 'media';
+/** 'party' = Gamer Network party voice, only the members who agreed (services/gamerNet/partyStreamBus.ts). */
+export type MixSourceId = 'mic' | 'device' | 'screen' | 'media' | 'party';
 
 export interface MixSourceState {
   id: MixSourceId;
@@ -41,11 +42,12 @@ export class LiveAudioMixer {
   private dest: MediaStreamAudioDestinationNode;
   private master: GainNode;
   private nodes = new Map<MixSourceId, { src: AudioNode; gain: GainNode; stop?: () => void }>();
-  private gains: Record<MixSourceId, number> = { mic: 1, device: 0.8, screen: 0.8, media: 0.7 };
+  private gains: Record<MixSourceId, number> = { mic: 1, device: 0.8, screen: 0.8, media: 0.7, party: 0.9 };
   private micAnalyser: AnalyserNode | null = null;
   private duckTimer = 0;
   private mediaEl: HTMLMediaElement | null = null;
   private monitorNode: GainNode | null = null;
+  private taps = new Map<MixSourceId | 'program', AnalyserNode>();
   ducking = true;
   onChange?: () => void;
 
@@ -65,8 +67,8 @@ export class LiveAudioMixer {
   resume() { if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); }
 
   state(): MixSourceState[] {
-    const label: Record<MixSourceId, string> = { mic: 'Mic', device: 'Device audio', screen: 'Screen audio', media: 'Play into stream' };
-    return (['mic', 'device', 'screen', 'media'] as MixSourceId[]).map(id => ({ id, active: this.nodes.has(id), gain: this.gains[id], label: label[id] }));
+    const label: Record<MixSourceId, string> = { mic: 'Mic', device: 'Device audio', screen: 'Screen audio', media: 'Play into stream', party: 'Party voice' };
+    return (['mic', 'device', 'screen', 'media', 'party'] as MixSourceId[]).map(id => ({ id, active: this.nodes.has(id), gain: this.gains[id], label: label[id] }));
   }
 
   setGain(id: MixSourceId, g: number) {
@@ -137,10 +139,26 @@ export class LiveAudioMixer {
   }
   get monitoring() { return !!this.monitorNode; }
 
+  /** Post-fader level tap for one source, or 'program' = the mixed track being published.
+   *  Null while that source isn't in the mix. For meters (components/live/LevelMeter). */
+  analyser(id: MixSourceId | 'program'): AnalyserNode | null {
+    const at = id === 'program' ? this.master : this.nodes.get(id)?.gain;
+    if (!at) return null;
+    let an = this.taps.get(id);
+    if (!an) {
+      an = this.ctx.createAnalyser();
+      an.fftSize = 1024; an.smoothingTimeConstant = 0;
+      at.connect(an);
+      this.taps.set(id, an);
+    }
+    return an;
+  }
+
   remove(id: MixSourceId) {
     const n = this.nodes.get(id);
     if (!n) return;
     try { n.src.disconnect(); n.gain.disconnect(); } catch { /* */ }
+    this.taps.delete(id);
     try { n.stop?.(); } catch { /* */ }
     this.nodes.delete(id);
     if (id === 'mic') this.micAnalyser = null;
@@ -170,6 +188,8 @@ export class LiveAudioMixer {
     try { m.gain.disconnect(); } catch { /* */ }
     m.gain.connect(this.master);
     if (this.monitorNode) m.gain.connect(this.monitorNode);
+    const tap = this.taps.get('media');
+    if (tap) m.gain.connect(tap);
   }
 
   private buf = new Float32Array(512);

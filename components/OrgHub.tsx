@@ -4,7 +4,10 @@
 // create form, and a public org profile. Brand accounts are Organizations
 // (orgType 'BRAND'); the same page will serve churches (orgType 'CHURCH') in Part 3.
 
-import React, { useEffect, useState, useCallback, lazy, Suspense } from 'react';
+import { orgCanReceiveGiving } from '../services/orgFinanceCore';
+import { cleanGivingLinks, cleanSubsplashUrl, cleanCashApp } from '../services/givingLinks';
+import { OrgInstallButton, OrgHomeIconSettings } from './elevate/OrgHomeIcon';
+import React, { useEffect, useState, useCallback, useRef, lazy, Suspense } from 'react';
 import CreateEventButton from './events/CreateEventButton';
 import { motion } from 'motion/react';
 import {
@@ -12,7 +15,7 @@ import {
   Church, Clock, Gift, Trash2, Sparkles, MonitorPlay, Mail, HardDrive, Briefcase, Megaphone,
   KeyRound, UserCheck, Home, Image as ImageIcon, Calendar, Play, HandHeart, BookOpen,
   Heart, MessageSquare, Ticket, ExternalLink, Radio, NotebookPen, ArrowRight, ChevronLeft,
-  ShoppingBag,
+  ShoppingBag, GraduationCap, Clapperboard,
 } from 'lucide-react';
 import type { Organization, OrgMembership, OrgType, OrgRole, UserProfile } from '../types';
 import { AdaptiveGrid, TYPE } from '../src/lib/designSystem';
@@ -25,6 +28,7 @@ import {
 import { uploadFile, searchUserProfiles, auth } from '../services/backendService';
 import { connectStripe } from '../services/stripeService';
 import ApplyModal from './business/ApplyModal';
+import FrontDeskAsk from './crew/FrontDeskAsk';
 import CareersView from './business/CareersView';
 import { fetchOrgPostings } from '../services/hiringService';
 import { orgCan } from '../services/orgPermissions';
@@ -33,6 +37,9 @@ import ElevateSetupWizard from './elevate/ElevateSetupWizard';
 import DeleteOrgDialog from './elevate/DeleteOrgDialog';
 import IdentityEditor from './elevate/IdentityEditor';
 import ChurchGive from './ChurchGive';
+import FaithPublicStrip from './elevate/faith/FaithPublicStrip';
+import PublicFundraising from './elevate/fundraising/PublicFundraising';
+import { PrayerTimesScreen } from './elevate/faith/PrayerTimesBoard';
 import ChurchMasterControl from './ChurchMasterControl';
 import ChurchDemoView from './ChurchDemoView';
 import BusinessDemoView from './BusinessDemoView';
@@ -53,7 +60,17 @@ import OrgStoreSection from './elevate/OrgStoreSection';
 import HostEventsPublic from './events/HostEventsPublic';
 import OrgThread from './elevate/OrgThread';
 import OrgMediaShelves from './elevate/OrgMediaShelves';
+import ReelloDeptChannelsRow from './reello/ReelloDeptChannelsRow';
+import OrgMediaShelf from './orgPublish/OrgMediaShelf';
 import RelloChurchViewer from './elevate/RelloChurchViewer';
+import { setActiveOrgSidebar } from '../services/orgSidebarLayout';
+import { setOrgThemeScope } from '../services/themeRuntime';
+import { ORG_PAGE_EVENT, takePendingOrgPage, useShellLeftRail, type OrgPageTarget } from '../services/experienceScope';
+import { ElevateScopePillar } from './elevate/ElevateScopePillar';
+import { setLastOrgId } from '../services/elevateHome';
+import OrgSwitcher from './elevate/OrgSwitcher';
+import PlajahIdCard from './PlajahIdCard';
+import { useOrgPlajahId, fetchOrgIdentityHistory } from '../services/plajahIdClient';
 // Operations side + public rosters + Church Member Hub (lazy so the public page never blocks on them).
 const ElevateOps = lazy(() => import('./elevate/ElevateOps'));
 const ElevateRosters = lazy(() => import('./elevate/ElevateRosters'));
@@ -162,7 +179,7 @@ const OrgHub: React.FC<OrgHubProps> = ({ user, onBack, initialCreate, initialOrg
         ? <ChurchDemoView onBack={back} onCreate={create} onVisitUser={onVisitUser} />
         : <BusinessDemoView onBack={back} onCreate={create} />;
     }
-    return <OrgProfile org={active} isOwner={active.creatorId === user?.uid || !!active.admins?.includes(user?.uid)} initialGive={initialGive} initialContentHq={initialContentHq} onVisitUser={onVisitUser} onOpenVideo={onOpenVideo} onOpenAlbum={onOpenAlbum} onOpenLive={onOpenLive} onOpenChannel={onOpenChannel} onBack={() => { setActive(null); setMode('list'); if (initialOrgId) onBack(); }} onDeleted={() => { setActive(null); setMode('list'); loadOrgs(); if (initialCreate || initialOrgId) onBack(); }} />;
+    return <OrgProfile key={active.id} org={active} isOwner={active.creatorId === user?.uid || !!active.admins?.includes(user?.uid)} initialGive={initialGive} initialContentHq={initialContentHq} onVisitUser={onVisitUser} onOpenVideo={onOpenVideo} onOpenAlbum={onOpenAlbum} onOpenLive={onOpenLive} onOpenChannel={onOpenChannel} onBack={() => { setActive(null); setMode('list'); if (initialOrgId) onBack(); }} onDeleted={() => { setActive(null); setMode('list'); loadOrgs(); if (initialCreate || initialOrgId) onBack(); }} />;
   }
 
   // ── List ────────────────────────────────────────────────────────────────
@@ -324,7 +341,7 @@ const ImagePick: React.FC<{ label: string; file: File | null; onPick: (f: File) 
   </label>
 );
 
-type ElevateOrgTab = 'HOME' | 'MINISTRIES' | 'MOBILIZE' | 'PHOTOS' | 'EVENTS' | 'WATCH' | 'PRAYER' | 'LIBRARY' | 'STAFF' | 'GIVE' | 'SHOP';
+type ElevateOrgTab = 'HOME' | 'MINISTRIES' | 'CHRISTIAN_ED' | 'MOBILIZE' | 'PHOTOS' | 'REELLO' | 'EVENTS' | 'WATCH' | 'PRAYER' | 'LIBRARY' | 'STAFF' | 'GIVE' | 'SHOP';
 
 function getElevateOrgTabs(orgType?: OrgType): { k: ElevateOrgTab; label: string; icon: React.ComponentType<{ size?: number; className?: string }> }[] {
   const faith = isFaithOrg(orgType);
@@ -332,8 +349,10 @@ function getElevateOrgTabs(orgType?: OrgType): { k: ElevateOrgTab; label: string
     return [
       { k: 'HOME',       label: 'Home',             icon: Home },
       { k: 'MINISTRIES', label: 'Ministries',       icon: Users },
+      { k: 'CHRISTIAN_ED', label: 'Christian Education', icon: GraduationCap },
       { k: 'MOBILIZE',   label: 'Serve & Action',   icon: Sparkles },
       { k: 'PHOTOS',     label: 'Photos',           icon: ImageIcon },
+      { k: 'REELLO',     label: 'Reello',            icon: Clapperboard },
       { k: 'EVENTS',     label: 'Events',           icon: Calendar },
       { k: 'WATCH',      label: 'Watch',            icon: Play },
       { k: 'PRAYER',     label: 'Prayer',           icon: HandHeart },
@@ -349,6 +368,7 @@ function getElevateOrgTabs(orgType?: OrgType): { k: ElevateOrgTab; label: string
       { k: 'MINISTRIES', label: 'Programs',           icon: Users },
       { k: 'MOBILIZE',   label: 'Take Action',        icon: Sparkles },
       { k: 'PHOTOS',     label: 'Photos',             icon: ImageIcon },
+      { k: 'REELLO',     label: 'Reello',            icon: Clapperboard },
       { k: 'EVENTS',     label: 'Events',             icon: Calendar },
       { k: 'WATCH',      label: 'Watch',              icon: Play },
       { k: 'PRAYER',     label: 'Community Wall',     icon: HandHeart },
@@ -364,6 +384,7 @@ function getElevateOrgTabs(orgType?: OrgType): { k: ElevateOrgTab; label: string
       { k: 'MINISTRIES', label: 'Exhibits & Programs', icon: Users },
       { k: 'MOBILIZE',   label: 'Docents & Action',    icon: Sparkles },
       { k: 'PHOTOS',     label: 'Gallery',             icon: ImageIcon },
+      { k: 'REELLO',     label: 'Reello',            icon: Clapperboard },
       { k: 'EVENTS',     label: 'Events',              icon: Calendar },
       { k: 'WATCH',      label: 'Watch',               icon: Play },
       { k: 'PRAYER',     label: 'Patron Wall',         icon: HandHeart },
@@ -378,6 +399,7 @@ function getElevateOrgTabs(orgType?: OrgType): { k: ElevateOrgTab; label: string
     { k: 'MINISTRIES', label: 'Departments',       icon: Users },
     { k: 'MOBILIZE',   label: 'Action & Shifts',   icon: Sparkles },
     { k: 'PHOTOS',     label: 'Photos',            icon: ImageIcon },
+    { k: 'REELLO',     label: 'Reello',            icon: Clapperboard },
     { k: 'EVENTS',     label: 'Events',            icon: Calendar },
     { k: 'WATCH',      label: 'Watch',             icon: Play },
     { k: 'PRAYER',     label: 'Community',         icon: HandHeart },
@@ -410,7 +432,26 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
   const [tab, setTab] = useState<ElevateOrgTab>('HOME');
   const [following, setFollowing] = useState(false);
   const [openMinistry, setOpenMinistry] = useState<string | null>(null);
+  // The org page is its own scroll area (like the demo church), so the mode bar and section tabs stay
+  // pinned whatever the app shell does around it (a fixed top bar over a padded scroller hid them before).
+  const pageScrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => listenFollowedState(org.id, s => setFollowing(s.org)), [org.id]);
+  // Org default sidebar: the app rail follows this org's layout while its page is open (members can override).
+  useEffect(() => () => setActiveOrgSidebar(null), []);
+  // The left pillar (Elevate scope) opens a tab or a department here.
+  useEffect(() => {
+    const apply = (t: OrgPageTarget | null) => {
+      if (!t || t.orgId !== org.id) return;
+      setView('public');
+      if (t.ministryId) { setTab('MINISTRIES'); setOpenMinistry(t.ministryId); }
+      else if (t.tab) { setTab(t.tab as ElevateOrgTab); setOpenMinistry(null); }
+      pageScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    apply(takePendingOrgPage(org.id));
+    const on = (e: Event) => { takePendingOrgPage(org.id); apply((e as CustomEvent<OrgPageTarget>).detail); };
+    window.addEventListener(ORG_PAGE_EVENT, on);
+    return () => window.removeEventListener(ORG_PAGE_EVENT, on);
+  }, [org.id]);
   const reloadStaff = useCallback(() => { fetchOrgMembers(org.id).then(setStaff).catch(() => {}); }, [org.id]);
   useEffect(() => { reloadStaff(); }, [reloadStaff]);
   useEffect(() => { fetchOrgPostings(org.id).then(ps => setOpenings(ps.filter(p => p.status === 'OPEN'))).catch(() => {}); }, [org.id]);
@@ -422,8 +463,37 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
     (isOwner && auth.currentUser
       ? { id: '', orgId: org.id, userId: auth.currentUser.uid, role: 'OWNER' as OrgRole, status: 'ACTIVE' as const, displayName: '', joinedAt: 0 }
       : null);
+  // A member opening their org makes it the one Elevate returns to (services/elevateHome).
+  useEffect(() => {
+    const uid = auth.currentUser?.uid;
+    if (uid && myMembership?.status === 'ACTIVE') setLastOrgId(uid, org.id);
+  }, [org.id, myMembership?.id, myMembership?.status]);
+  // Org default sidebar + the Elevate pillar: the app rail follows this org while its page is open.
+  useEffect(() => {
+    setActiveOrgSidebar({ orgId: org.id, orgName: org.name, layout: org.sidebarDefault || null, org, membership: myMembership && myMembership.status === 'ACTIVE' ? myMembership : null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [org, myMembership?.id, myMembership?.status, myMembership?.ministryIds?.join(','), myMembership?.ministryRoles?.length]);
+  // Org theme: the platform wears the org's look while its page is open.
+  useEffect(() => {
+    setOrgThemeScope(org.id, org.themeSpec);
+    return () => setOrgThemeScope(null, null);
+  }, [org.id, org.themeSpec]);
+  // Plajah ID: the org's permanent identity. Its owner/admins mint it on first visit (routes/plajahId.ts checks).
+  const orgPjId = useOrgPlajahId(isDemoOrg(org) ? undefined : org.id, isOwner || !!org.admins?.includes(auth.currentUser?.uid || ''));
+  // Top-bar layouts have no app sidebar: the page draws the Elevate pillar itself for members.
+  const shellLeftRail = useShellLeftRail();
+  const inPagePillar = !shellLeftRail && myMembership?.status === 'ACTIVE' && isElevateOrg(org.orgType);
+  const pagePillar = inPagePillar ? (
+    <aside aria-label={`${org.name} navigation`} className="hidden lg:block shrink-0 w-56 self-start sticky top-[108px]">
+      <ElevateScopePillar org={org} membership={myMembership} uid={auth.currentUser?.uid} onOpenOrg={() => {}} onOrgPage discoverLabel={false} />
+    </aside>
+  ) : null;
   const elevate = isElevateOrg(org.orgType);
   const faith = isFaithOrg(org.orgType);
+  // Deep links: ?fundraiser=<pageId> opens a fundraiser; ?screen=prayer is the masjid TV display.
+  const [pageParams] = useState(() => new URLSearchParams(typeof window !== 'undefined' ? window.location.search : ''));
+  const [prayerScreen, setPrayerScreen] = useState(() => pageParams.get('screen') === 'prayer');
+  const fundraiserParam = pageParams.get('fundraiser');
   const can = (p: Parameters<typeof elevateCan>[2]) => isOwner || elevateCan(myMembership, org, p);
   const hasStaffOps = isOwner || (['MANAGE_ROSTER', 'MANAGE_MINISTRIES', 'MANAGE_INVITES', 'MANAGE_GIVING', 'VIEW_GIVING', 'MANAGE_SERMONS', 'MANAGE_MEDIA', 'MANAGE_STORE', 'MANAGE_EMPLOYEES', 'ASSIGN_ROLES'] as const).some(p => elevateCan(myMembership, org, p));
   const hasOps = hasStaffOps || !!myMembership || !!auth.currentUser;
@@ -448,6 +518,9 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
   if (elevateLive && isOwner) {
     return <ChurchMasterControl church={org} onClose={() => setElevateLive(false)} defaultMode="elevate" />;
   }
+  if (prayerScreen) {
+    return <PrayerTimesScreen org={org} onClose={() => setPrayerScreen(false)} />;
+  }
   if (giving) {
     return <ChurchGive org={org} fundGiven={fundGiven} onClose={() => setGiving(false)} />;
   }
@@ -468,6 +541,9 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
       onChange={k => setView(k as typeof view)}
       onBack={onBack}
       trailing={<>
+        {myMembership?.status === 'ACTIVE' && (
+          <OrgSwitcher variant="chip" uid={auth.currentUser?.uid} currentOrgId={org.id} currentOrgName={org.name} currentLogoUrl={org.logoUrl} />
+        )}
         {hasOps && <CreateEventButton compact host={{ kind: 'org', id: org.id, label: org.name }} />}
         {ownAccount && (
           // This org page is the signed-in account's profile — switching to a non-org type restores the personal profile.
@@ -492,7 +568,7 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
 
   if (view === 'ops' && hasOps) {
     return (
-      <EvScope className="min-h-full">
+      <EvScope ref={pageScrollRef} className="h-full overflow-y-auto scrollbar-hide">
         {modeToggle}
         <Suspense fallback={<div className="flex justify-center py-20"><Loader2 className="animate-spin text-white/30" size={24} /></div>}>
           <div key="ops" className="ev-fade">
@@ -509,9 +585,11 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
 
   if (view === 'member') {
     return (
-      <EvScope className="min-h-full">
+      <EvScope ref={pageScrollRef} className="h-full overflow-y-auto scrollbar-hide">
         {modeToggle}
-        <div key="member" className="max-w-[1280px] mx-auto px-4 sm:px-8 py-6 ev-fade">
+        <div key="member" className="max-w-[1440px] mx-auto px-4 sm:px-8 py-6 ev-fade flex gap-6 items-start">
+          {pagePillar}
+          <div className="min-w-0 flex-1">
           <Suspense fallback={<div className="flex justify-center py-20"><Loader2 className="animate-spin text-white/30" size={24} /></div>}>
             <ChurchMemberHub
               org={org}
@@ -521,6 +599,7 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
               onOpenMinistry={id => { setView('public'); setTab('MINISTRIES'); setOpenMinistry(id); }}
             />
           </Suspense>
+          </div>
         </div>
       </EvScope>
     );
@@ -530,9 +609,10 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
     ? (org.ministries?.find(m => m.id === openMinistry) || effectiveMinistries.find(m => m.id === openMinistry))
     : undefined;
   const pill = { minHeight: 44 };
+  const homeOn = tab === 'HOME' && !ministryOpen;
 
   return (
-    <EvScope className="min-h-full">
+    <EvScope ref={pageScrollRef} className="h-full overflow-y-auto scrollbar-hide">
       {modeToggle}
 
       {/* ── Hero: wordmark, display tagline, gatherings, the four relationships (follow · claim · join · give) ── */}
@@ -582,28 +662,17 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
             <Gift size={14} /> {orgTabs.find(t => t.k === 'GIVE')?.label || 'Give'}
           </button>
           {org.socialLinks?.website && <a href={org.socialLinks.website} target="_blank" rel="noopener noreferrer" className="ev-btn" style={{ color: EV.violetText, paddingLeft: 6, paddingRight: 6, fontWeight: 500 }}><Globe size={14} /> Website</a>}
+          {!demo && <OrgInstallButton org={org} />}
+          {!demo && <FrontDeskAsk orgId={org.id} orgName={org.name} />}
         </>}
       />
 
       {/* ── Sticky section tabs (names tailored to org type) ── */}
       <EvTabs tabs={orgTabs.map(t => ({ k: t.k, label: t.label }))} value={ministryOpen ? null : tab} onChange={k => { setTab(k as ElevateOrgTab); setOpenMinistry(null); }} top={52} />
 
-      {/* ── Main Content Container with Persistent Live Stream Carousel Under the Tabs ── */}
-      <div className="max-w-[1240px] mx-auto px-4 sm:px-8 py-10 space-y-8">
-        {/* PERSISTENT LIVE STREAM THUMBNAIL CAROUSEL (Always mounted under the tabs so users can hop in and watch from anywhere on the org page without interrupting playback) */}
-        {/* Always-on window: a live stream or the org's TV Live Hub+ channel plays here, muted. */}
-        <RelloChurchViewer
-          org={org}
-          defaultPlayerExpanded={true}
-          viewerIsOrgMember={myMembership?.status === 'ACTIVE'}
-          onOpenOnAir={item => {
-            if (item.feed) {
-              if (onOpenLive) onOpenLive(item.feed);
-              else window.dispatchEvent(new CustomEvent('PLAY_LIVE_FEED', { detail: { feed: item.feed } }));
-            } else if (item.channel) onOpenChannel?.(item.channel.ownerId, item.channel.sourceId);
-          }}
-        />
-
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-8 flex flex-wrap gap-5 items-start">
+        {pagePillar}
+        <div className="min-w-0 space-y-8" style={{ flex: '999 1 420px' }}>
         {applyFor && <ApplyModal posting={applyFor} orgName={org.name} onClose={() => setApplyFor(null)} />}
 
         <div key={openMinistry || tab} className="ev-fade space-y-8">
@@ -623,10 +692,11 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
           <>
             {/* ── TAB 1: HOME ── */}
             {tab === 'HOME' && (
-              <AdaptiveGrid phone={1} tablet={1} desktop={3} gap="1.5rem">
-                <div className="lg:col-span-2 space-y-5">
-                  <ChurchAnnouncements orgId={org.id} orgName={org.name} orgPhoto={org.logoUrl || ''} org={org} isOwner={isOwner} canPost={can('POST_AS_ORG')} />
+              <div className="space-y-5">
+                  {faith && !demo && <FaithPublicStrip org={org} />}
+                  {elevate && !demo && <PublicFundraising org={org} openId={fundraiserParam} />}
                   <OrgThread org={org} myMembership={myMembership} onVisitUser={onVisitUser} onOrgChange={setOrg} readOnly={!myMembership || myMembership.status !== 'ACTIVE'} />
+                  <ChurchAnnouncements orgId={org.id} orgName={org.name} orgPhoto={org.logoUrl || ''} org={org} isOwner={isOwner} canPost={can('POST_AS_ORG')} />
                   {demo && <div className="space-y-3">
                     <p className={TYPE.labelSm} style={{ color: VIOLET_SOFT }}>Latest from {org.name}</p>
                     {DEMO_CHURCH_FEED.map(p => (
@@ -644,63 +714,7 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
                       </div>
                     ))}
                   </div>}
-                </div>
-
-                <div className="space-y-4">
-                  <div className="rounded-2xl p-4 bg-white/[0.03] border border-white/10">
-                    <p className={`${TYPE.labelMd} text-white/40 mb-3`}>
-                      {faith ? 'Service times' : org.orgType === 'CULTURAL' ? 'Hours & Gatherings' : 'Schedule & Gatherings'}
-                    </p>
-                    {effectiveServiceTimes.length === 0 && (
-                      <p className="text-sm text-[#A49CB2] m-0">{isOwner || hasOps ? 'Add your service times in Manage so visitors know when to come.' : 'Service times haven’t been posted yet.'}</p>
-                    )}
-                    {effectiveServiceTimes.map(s => (
-                      <div key={s.id} className="flex items-center justify-between py-1.5 border-b border-white/6 last:border-0">
-                        <span className="type-body-md text-white/70">{s.label}</span>
-                        <span className="type-body-sm font-black text-white tabular-nums">{s.day} · {s.time}</span>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="rounded-2xl p-4 bg-white/[0.03] border border-white/10">
-                    <p className={`${TYPE.labelMd} text-white/40 mb-3`}>Coming up</p>
-                    {!demo ? (
-                      <HostEventsPublic host={{ kind: 'org', id: org.id, name: org.name }} accent={VIOLET} limit={2} emptyText="Nothing on the calendar yet." onOpenEvent={() => setTab('EVENTS')} />
-                    ) : (
-                    <div className="space-y-2">
-                      {DEMO_CHURCH_EVENTS.slice(0, 2).map(e => (
-                        <button key={e.id} onClick={() => setTab('EVENTS')} className="w-full text-left flex items-center gap-2 group">
-                          <img src={e.image} className="w-12 h-12 rounded-lg object-cover" alt="" />
-                          <div className="min-w-0">
-                            <p className="type-body-md font-bold text-white truncate group-hover:text-violet-300">{e.title}</p>
-                            <p className="text-[10px] text-white/40">{e.date}</p>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                    )}
-                  </div>
-
-                  {openings.length > 0 && (
-                    <div className="rounded-2xl p-4 bg-white/[0.03] border border-white/10 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <p className={`${TYPE.labelMd} text-white/40`}>
-                          {elevate ? 'Get Involved' : 'Careers'}
-                        </p>
-                        <button onClick={() => setShowCareers(true)} className="text-[9px] font-black uppercase tracking-widest text-small-orange">All →</button>
-                      </div>
-                      {openings.slice(0, 3).map(p => (
-                        <div key={p.id} className="flex items-center justify-between gap-2 py-1.5 border-b border-white/5 last:border-0">
-                          <span className="text-xs font-bold text-white truncate">{p.title}</span>
-                          <button onClick={() => setApplyFor(p)} className="px-2.5 py-1 rounded-full bg-small-orange text-black text-[9px] font-black uppercase tracking-widest shrink-0">
-                            {p.postingType === 'VOLUNTEER' ? 'Sign up' : 'Apply'}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </AdaptiveGrid>
+              </div>
             )}
 
             {/* ── TAB 2: MINISTRIES / PROGRAMS / EXHIBITS / DEPARTMENTS ── */}
@@ -750,9 +764,39 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
             {tab === 'PHOTOS' && (
               <div className="space-y-8">
                 <OrgMediaShelves org={org} isOwner={isOwner} canManage={can('MANAGE_CONTENT')} onOrgChange={setOrg} onVisitUser={onVisitUser} onOpenVideo={onOpenVideo} onOpenAlbum={onOpenAlbum} />
+                <ReelloDeptChannelsRow orgId={org.id} className="mt-8" />
                 {demo && <EvGallery albums={DEMO_CHURCH_ALBUMS} perAlbum={9} />}
               </div>
             )}
+
+            {/* ── TAB 3B: REELLO — the org's channel, its playlists and department channels ── */}
+            {tab === 'REELLO' && (() => {
+              const reelloUid = org.accountUid || org.contentUids?.[0];
+              return (
+                <div className="space-y-8">
+                  <div className="rounded-2xl p-5 bg-white/[0.03] border border-white/10 flex flex-wrap items-center gap-4">
+                    <div className="w-11 h-11 rounded-xl grid place-items-center shrink-0" style={{ background: 'rgba(122, 31, 192,0.18)' }}>
+                      <Clapperboard size={20} style={{ color: VIOLET_SOFT }} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-base font-black text-white m-0">{org.name} on Reello</p>
+                      <p className="type-body-sm text-white/45 m-0">
+                        {reelloUid ? 'Videos, playlists and department channels from this organization.'
+                          : isOwner ? 'Link a channel below so your Reello videos show here.' : 'No Reello channel linked yet.'}
+                      </p>
+                    </div>
+                    {reelloUid && onVisitUser && (
+                      <button onClick={() => onVisitUser(reelloUid)} className="ev-btn ev-btn-light shrink-0">
+                        Open channel <ArrowRight size={14} />
+                      </button>
+                    )}
+                  </div>
+                  <OrgMediaShelves org={org} isOwner={isOwner} canManage={can('MANAGE_CONTENT')} onOrgChange={setOrg} onVisitUser={onVisitUser} onOpenVideo={onOpenVideo} onOpenAlbum={onOpenAlbum} />
+                  {!demo && <OrgMediaShelf orgId={org.id} app="reello" title="Playlists" hideWhenEmpty canManage={can('MANAGE_CONTENT')} />}
+                  <ReelloDeptChannelsRow orgId={org.id} />
+                </div>
+              );
+            })()}
 
             {/* ── TAB 4: EVENTS ── */}
             {tab === 'EVENTS' && (
@@ -807,6 +851,7 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
                   </button>
                 )}
                 <OrgMediaShelves org={org} isOwner={isOwner} canManage={can('MANAGE_CONTENT')} onOrgChange={setOrg} onVisitUser={onVisitUser} onOpenVideo={onOpenVideo} onOpenAlbum={onOpenAlbum} />
+                <ReelloDeptChannelsRow orgId={org.id} className="mt-8" />
                 {demo && <AdaptiveGrid phone={1} tablet={2} desktop={2} gap="1rem">
                   {DEMO_CHURCH_VIDEOS.map(v => (
                     <div key={v.id} className="text-left group">
@@ -829,6 +874,11 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
               <div className="max-w-3xl space-y-6">
                 <ChurchPrayerWall orgId={org.id} isOwner={isOwner} canSeePrivate={can('VIEW_PRAYER')} canManage={can('MANAGE_PRAYER')} />
               </div>
+            )}
+
+            {/* ── CHRISTIAN EDUCATION (faith orgs) ── */}
+            {tab === 'CHRISTIAN_ED' && faith && (
+              <ChurchEducation church={org} membership={myMembership} canEdit={can('MANAGE_CONTENT')} />
             )}
 
             {/* ── TAB 7: LIBRARY / RESOURCES ── */}
@@ -855,13 +905,6 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
                       </button>
                     ))}
                   </div>
-                )}
-
-                {faith && (
-                  <section aria-label="Classes and studies">
-                    <h2 className="text-[11px] font-black uppercase tracking-[0.25em] text-white/50 mb-3">Classes and studies</h2>
-                    <ChurchEducation church={org} canEdit={can('MANAGE_CONTENT')} />
-                  </section>
                 )}
 
                 {demo && <div>
@@ -978,7 +1021,87 @@ const OrgProfile: React.FC<{ org: Organization; isOwner: boolean; onBack: () => 
           </>
         )}
         </div>
-        <div className="h-16" />
+        </div>
+
+        {/* Right column: the video with the scripture directly under it, then gatherings. One player instance
+            for every tab (off Home it floats as the mini player), so playback carries on across tabs. */}
+        <aside aria-label={`${org.name} watch and scripture`} className="min-w-0 space-y-4"
+          style={homeOn ? { flex: '1 1 320px', maxWidth: 440 } : { flex: '0 0 0px', width: 0 }}>
+          <RelloChurchViewer
+            org={org}
+            layout="column"
+            defaultPlayerExpanded={true}
+            viewerIsOrgMember={myMembership?.status === 'ACTIVE'}
+            compact={!homeOn}
+            onExpand={() => { setOpenMinistry(null); setTab('HOME'); pageScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onOpenOnAir={item => {
+              if (item.feed) {
+                if (onOpenLive) onOpenLive(item.feed);
+                else window.dispatchEvent(new CustomEvent('PLAY_LIVE_FEED', { detail: { feed: item.feed } }));
+              } else if (item.channel) onOpenChannel?.(item.channel.ownerId, item.channel.sourceId);
+            }}
+          />
+          {homeOn && (
+            <>
+              <div className="rounded-2xl p-4 bg-white/[0.03] border border-white/10">
+                <p className={`${TYPE.labelMd} text-white/40 mb-3`}>
+                  {faith ? 'Service times' : org.orgType === 'CULTURAL' ? 'Hours & Gatherings' : 'Schedule & Gatherings'}
+                </p>
+                {effectiveServiceTimes.length === 0 && (
+                  <p className="text-sm text-[#A49CB2] m-0">{isOwner || hasOps ? 'Add your service times in Manage so visitors know when to come.' : 'Service times haven’t been posted yet.'}</p>
+                )}
+                {effectiveServiceTimes.map(s => (
+                  <div key={s.id} className="flex items-center justify-between py-1.5 border-b border-white/6 last:border-0">
+                    <span className="type-body-md text-white/70">{s.label}</span>
+                    <span className="type-body-sm font-black text-white tabular-nums">{s.day} · {s.time}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="rounded-2xl p-4 bg-white/[0.03] border border-white/10">
+                <p className={`${TYPE.labelMd} text-white/40 mb-3`}>Coming up</p>
+                {!demo ? (
+                  <HostEventsPublic host={{ kind: 'org', id: org.id, name: org.name }} accent={VIOLET} limit={2} emptyText="Nothing on the calendar yet." onOpenEvent={() => setTab('EVENTS')} />
+                ) : (
+                <div className="space-y-2">
+                  {DEMO_CHURCH_EVENTS.slice(0, 2).map(e => (
+                    <button key={e.id} onClick={() => setTab('EVENTS')} className="w-full text-left flex items-center gap-2 group">
+                      <img src={e.image} className="w-12 h-12 rounded-lg object-cover" alt="" />
+                      <div className="min-w-0">
+                        <p className="type-body-md font-bold text-white truncate group-hover:text-violet-300">{e.title}</p>
+                        <p className="text-[10px] text-white/40">{e.date}</p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+                )}
+              </div>
+
+              {openings.length > 0 && (
+                <div className="rounded-2xl p-4 bg-white/[0.03] border border-white/10 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className={`${TYPE.labelMd} text-white/40`}>
+                      {elevate ? 'Get Involved' : 'Careers'}
+                    </p>
+                    <button onClick={() => setShowCareers(true)} className="text-[9px] font-black uppercase tracking-widest text-small-orange">All →</button>
+                  </div>
+                  {openings.slice(0, 3).map(p => (
+                    <div key={p.id} className="flex items-center justify-between gap-2 py-1.5 border-b border-white/5 last:border-0">
+                      <span className="text-xs font-bold text-white truncate">{p.title}</span>
+                      <button onClick={() => setApplyFor(p)} className="px-2.5 py-1 rounded-full bg-small-orange text-black text-[9px] font-black uppercase tracking-widest shrink-0">
+                        {p.postingType === 'VOLUNTEER' ? 'Sign up' : 'Apply'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {orgPjId && (isOwner || hasStaffOps
+                ? <PlajahIdCard id={orgPjId} kind="org" loadHistory={() => fetchOrgIdentityHistory(org.id)} />
+                : <div className="flex items-center gap-2 px-1 text-[12px] text-white/45">Plajah ID <PlajahIdCard id={orgPjId} kind="org" compact /></div>)}
+            </>
+          )}
+        </aside>
+        <div className="basis-full h-16" />
       </div>
     </EvScope>
   );
@@ -998,6 +1121,8 @@ const OrgManage: React.FC<{ org: Organization; staff: OrgMembership[]; onClose: 
   const [isPrivate, setIsPrivate] = useState(!!org.isPrivate);
   const [monthly, setMonthly] = useState<string>(org.monthlyPrice ? String(org.monthlyPrice) : '');
   const [givingUrl, setGivingUrl] = useState(org.givingUrl || '');
+  const [subsplash, setSubsplash] = useState(org.givingLinks?.subsplash || '');
+  const [cashApp, setCashApp] = useState(org.givingLinks?.cashApp || '');
   const [ministries, setMinistries] = useState(org.ministries || []);
   const [services, setServices] = useState(org.serviceTimes || []);
   const [funds, setFunds] = useState(org.givingFunds || []);
@@ -1015,6 +1140,8 @@ const OrgManage: React.FC<{ org: Organization; staff: OrgMembership[]; onClose: 
   const [searching, setSearching] = useState(false);
 
   const saveDetails = async () => {
+    if (isChurch && subsplash.trim() && !cleanSubsplashUrl(subsplash)) { alert("That Subsplash link doesn't look right. Paste the link from Subsplash Giving (it starts with subsplash.com)."); return; }
+    if (isChurch && cashApp.trim() && !cleanCashApp(cashApp)) { alert("That Cash App $Cashtag doesn't look right (e.g. $GraceChurch)."); return; }
     setBusy(true);
     try {
       const patch: Partial<Organization> = {
@@ -1022,7 +1149,7 @@ const OrgManage: React.FC<{ org: Organization; staff: OrgMembership[]; onClose: 
         category: category.trim() || undefined, isPrivate,
         socialLinks: { ...(org.socialLinks || {}), website: website.trim() || undefined },
         monthlyPrice: monthly ? Number(monthly) : undefined,
-        ...(isChurch ? { ministries, serviceTimes: services, givingFunds: funds, campuses, givingUrl: givingUrl.trim() || undefined } : {}),
+        ...(isChurch ? { ministries, serviceTimes: services, givingFunds: funds, campuses, givingUrl: givingUrl.trim() || undefined, givingLinks: cleanGivingLinks({ subsplash, cashApp }) || {} } : {}),
       };
       await updateOrganization(org.id, patch);
       onSaved({ ...org, ...patch } as Organization);
@@ -1051,6 +1178,7 @@ const OrgManage: React.FC<{ org: Organization; staff: OrgMembership[]; onClose: 
       <section className="space-y-4 mb-10">
         <h2 className="text-[10px] font-black uppercase tracking-widest text-small-orange">Details</h2>
         <IdentityEditor org={org} onSaved={onSaved} />
+        <OrgHomeIconSettings org={org} onSaved={onSaved} fieldClass={field} />
         <input value={name} onChange={e => setName(e.target.value)} placeholder="Name" className={field} />
         <input value={tagline} onChange={e => setTagline(e.target.value)} placeholder="Tagline" className={field} />
         <textarea value={about} onChange={e => setAbout(e.target.value)} rows={3} placeholder="About" className={`${field} resize-none`} />
@@ -1086,12 +1214,15 @@ const OrgManage: React.FC<{ org: Organization; staff: OrgMembership[]; onClose: 
               className="px-4 rounded-2xl bg-white/10 text-white text-[10px] font-black uppercase tracking-widest hover:bg-white/20 shrink-0">Add</button>
           </div>
           <div className="flex items-center gap-2 mb-3">
-            <p className="flex-1 text-[11px] text-white/50">{org.stripeAccountId ? 'Stripe is connected. Payout details are managed in Stripe.' : 'Connect Stripe to accept card and bank gifts. Stripe verifies the account; nobody types an account number here.'}</p>
+            <p className="flex-1 text-[11px] text-white/50">{orgCanReceiveGiving(org) ? 'Stripe is connected. Payout details are managed in Stripe.' : 'Connect Stripe to accept card and bank gifts. Stripe verifies the account; nobody types an account number here.'}</p>
             <button type="button" onClick={async () => { const t = await auth.currentUser?.getIdToken(); if (t) connectStripe({ orgId: org.id, userIdToken: t }).catch(e => alert(e?.message || 'Could not start Stripe onboarding')); }}
               className="px-4 py-3 rounded-2xl bg-[#635bff] text-white text-[10px] font-black uppercase tracking-widest hover:brightness-110 shrink-0 whitespace-nowrap">Connect Stripe</button>
           </div>
-          {org.stripeAccountId && <p className="text-[9px] font-black uppercase tracking-widest text-green-400 mb-3 flex items-center gap-1.5"><Check size={11} /> Payouts connected — giving routes to this account</p>}
-          <input value={givingUrl} onChange={e => setGivingUrl(e.target.value)} placeholder="External giving link (optional — overrides native Stripe giving)" className={`${field} mb-5`} />
+          {orgCanReceiveGiving(org) && <p className="text-[9px] font-black uppercase tracking-widest text-green-400 mb-3 flex items-center gap-1.5"><Check size={11} /> Payouts connected — giving routes to this account</p>}
+          <input value={givingUrl} onChange={e => setGivingUrl(e.target.value)} placeholder="External giving link (optional — overrides native Stripe giving)" className={`${field} mb-3`} />
+          <p className="text-[9px] font-black uppercase tracking-widest text-white/40 mb-2">Other ways to give (shown on your Give page)</p>
+          <input value={subsplash} onChange={e => setSubsplash(e.target.value)} placeholder="Subsplash Giving link (e.g. subsplash.com/u/-ABC123/give)" className={`${field} mb-2`} />
+          <input value={cashApp} onChange={e => setCashApp(e.target.value)} placeholder="Cash App $Cashtag (e.g. $GraceChurch)" className={`${field} mb-5`} />
 
           <p className="text-[9px] font-black uppercase tracking-widest text-white/40 mb-2 flex items-center gap-2"><Church size={11} /> Ministries</p>
           <div className="space-y-2 mb-3">

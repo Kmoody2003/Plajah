@@ -31,6 +31,12 @@ export type CreativeKind =
   | 'fabula'
   | 'newsroom'
   | 'merch'
+  | 'pixels'
+  | 'beats'
+  | 'argilla'
+  | 'motion'
+  | 'game'
+  | 'slideshow'
   | 'other';
 
 export type QuotaClass = 'counted' | 'exempt';
@@ -54,6 +60,14 @@ export const KIND_QUOTA_CLASS: Record<CreativeKind, QuotaClass> = {
   fabula: 'counted',
   newsroom: 'counted',
   merch: 'counted',
+  pixels: 'counted',
+  beats: 'counted',
+  argilla: 'counted',
+  motion: 'counted',
+  // Game Studio projects (components/gamestudio)
+  game: 'counted',
+  // Themed Shows (Photos → Shows): the project JSON + the photos/music copied into the account
+  slideshow: 'counted',
   other: 'counted',
 };
 

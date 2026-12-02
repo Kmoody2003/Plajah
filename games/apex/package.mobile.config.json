@@ -1,0 +1,43 @@
+{
+  "$comment": "Plajah Motorsport: Apex Android/Snapdragon on-demand update & ASTC/KTX2 asset package (docs/MOBILE_FIRST_GAME_STANDARD.md). Build: npx tsx scripts/games/buildGamePackage.ts --config games/apex/package.mobile.config.json --out <dir>.",
+  "gameId": "apex-elohim",
+  "platform": "android-arm64",
+  "tier": "native-mobile",
+  "version": "1.0.0",
+  "build": 1,
+  "minApp": "1.0.121.0",
+  "root": "public",
+  "chunkMb": 16,
+  "requires": { "webgpu": true, "vramGb": 4, "diskGb": 2 },
+  "groups": [
+    {
+      "id": "core",
+      "required": true,
+      "$comment": "Optimized Apex JS/HTML/CSS code bundle, Basis ASTC/ETC2 WASM transcoder, and core region metadata (enables instant on-demand code updates without rebuilding the APK).",
+      "include": [
+        "games/apex/play/**",
+        "games/apex/basis/**",
+        "games/apex/brand/{apex-logo,apex-mark}.svg",
+        "games/apex/region/{region,country_roads,generic_variants}.json",
+        "games/apex/region/{height.f32,landclass.png,city_mask.png}"
+      ]
+    },
+    {
+      "id": "region:ironport-astc",
+      "bounds": [2500, -4600, 8256, 4608],
+      "$comment": "Block-compressed KTX2 textures (hardware ASTC on Qualcomm Adreno / ARM Mali / Apple) for Ironport city facades and shared surfaces.",
+      "include": [
+        "games/apex/ironport/textures-v3/**/*.ktx2",
+        "games/apex/ironport/textures-v4/**/*.ktx2",
+        "games/apex/tex/*.ktx2"
+      ]
+    },
+    {
+      "id": "cars-fleet",
+      "$comment": "On-demand vehicle GLBs stored locally on Android UFS storage for zero-hitch grid spawns.",
+      "include": [
+        "games/apex/car/*.glb"
+      ]
+    }
+  ]
+}

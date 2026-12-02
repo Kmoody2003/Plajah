@@ -3,6 +3,9 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { gridSrc } from '../services/imageDerivatives';
 import { Photo, UserProfile, PhotoGallery } from '../types';
 import { useContextMenu, type MenuNode } from './ui/ContextMenu';
+import ShowStudioHost from './photo/show/ShowStudioHost';
+import { sendToShowNode, useRecentShows } from './photo/show/sendToShowMenu';
+import { sendToShow, toSendItems } from '../services/slideshow/sendTo';
 import AnchoredPopover from './ui/AnchoredPopover';
 import PageHeader from './PageHeader';
 import { 
@@ -38,10 +41,11 @@ import {
   Monitor,
   FolderOpen,
   Film,
-  Music
+  Music,
+  Repeat
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { fetchGlobalPhotos, favoritePhoto, followUser, auth, fetchThemePresets, updateUserProfile, fetchUserProfile, fetchUserProfiles, fetchUserPhotos } from '../services/backendService';
+import { uploadPhoto, fetchGlobalPhotos, favoritePhoto, followUser, auth, fetchThemePresets, updateUserProfile, fetchUserProfile, fetchUserProfiles, fetchUserPhotos } from '../services/backendService';
 import { fetchUserGalleries, deleteGallery } from '../services/galleryService';
 import { useShellNext } from '../hooks/useShellNext';
 import { useSpatial } from '../contexts/SpatialContext';
@@ -56,6 +60,8 @@ import PortfolioRoom from './photo/PortfolioRoom';
 import WeeklySalon from './photo/WeeklySalon';
 import PhotoCatalogWorkspace from './photo/PhotoCatalogWorkspace';
 import NativePhotoViewer from './photo/NativePhotoViewer';
+import { ImageConverter, ConvertSource, sourceFromPicked } from './photo/ImageConverter';
+import { isHeicFile } from '../services/crossover/imageConvert';
 import {
   scanWindowsLibrary,
   pickWindowsFolder,
@@ -215,6 +221,7 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
   const [windowsLibraryLoading, setWindowsLibraryLoading] = useState(false);
   const [windowsFilterQuery, setWindowsFilterQuery] = useState('');
   const [windowsActiveSubfolder, setWindowsActiveSubfolder] = useState<string | null>(null);
+  const [recentShowsList] = useRecentShows();
 
   // Sync props if external file activation arrives
   useEffect(() => {
@@ -305,6 +312,29 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
     return list;
   }, [windowsLibraryFiles, windowsActiveSubfolder, windowsFilterQuery]);
 
+  // ── Image Converter (HEIC → JPEG/PNG, single or batch) ──────────────────────
+  const [converterSources, setConverterSources] = useState<ConvertSource[] | null>(null);
+  const openImageConverter = useCallback(() => {
+    // In the Windows library, the converter starts with this folder's images, HEIC pre-selected.
+    const local = mode === 'WINDOWS_PHOTOS'
+      ? filteredWindowsFiles.filter(f => (f.mediaKind || f.kind || 'IMAGE') === 'IMAGE' && !/\.(mp4|mov|webm|mkv|m4v|avi|mp3|wav|flac|m4a)$/i.test(f.name))
+      : [];
+    setConverterSources(local.map(sourceFromPicked));
+  }, [mode, filteredWindowsFiles]);
+  const addConvertedToPhotos = useCallback(async (files: File[]) => {
+    if (!auth.currentUser) throw new Error('Sign in to add converted photos to your Photos.');
+    for (const f of files) await uploadPhoto(f, { isPublic: false });
+  }, []);
+  const renderImageConverter = () => (
+    <ImageConverter
+      open={!!converterSources}
+      initialSources={converterSources || undefined}
+      preselect={s => isHeicFile(s)}
+      onClose={() => setConverterSources(null)}
+      onAddToPhotos={auth.currentUser ? addConvertedToPhotos : undefined}
+    />
+  );
+
   // Convert Windows native media files to Photo objects for the catalog workspace
   const localPhotos = React.useMemo<Photo[]>(() => {
     return filteredWindowsFiles.map((file, idx) => ({
@@ -318,6 +348,14 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
       tags: ['local', 'windows', file.name.split('.').pop()?.toLowerCase() || 'media'],
     }));
   }, [filteredWindowsFiles]);
+
+  // Every image in a folder of the mirrored library (null = all) — "send folder to a slideshow"
+  const localFolderPhotos = useCallback((sub: string | null): Photo[] => {
+    const files = sub ? windowsLibraryFiles.filter(f => (f.relativePath || f.fullPath).toLowerCase().includes(sub.toLowerCase())) : windowsLibraryFiles;
+    return files
+      .filter(f => !/\.(mp4|mov|webm|mkv|m4v|avi|mp3|wav|flac|m4a)$/i.test(f.name))
+      .map((file, idx) => ({ id: file.fullPath || file.url || `local_media_${idx}`, url: file.url, title: file.name, description: file.fullPath || file.name, ownerId: 'local', timestamp: file.lastModified || Date.now(), mediaType: 'IMAGE', tags: [] } as Photo));
+  }, [windowsLibraryFiles]);
 
   useEffect(() => {
     const loadData = async () => {
@@ -440,6 +478,7 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
       { id: 'photog', label: 'View photographer', onSelect: (p) => openPhotographerRoom(p.ownerId, p) },
     ];
     if (photo.ownerId === uid) items.push({ kind: 'separator' }, { id: 'edit', label: 'Edit', onSelect: (p) => setEditingPhoto(p) });
+    if (photo.mediaType !== 'VIDEO') items.push({ kind: 'separator' }, sendToShowNode<Photo>(recentShowsList, 1, (t, p) => sendToShow(toSendItems([p]), t, 'photos-library')));
     return items;
   });
 
@@ -558,6 +597,7 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
       ) : (
         <PhotoCatalogWorkspace
           photos={localPhotos}
+          folderPhotos={localFolderPhotos}
           initialView="catalog"
           onEdit={(photo) => {
             const found = windowsLibraryFiles.find(f => (f.fullPath || f.url) === photo.id || f.url === photo.url);
@@ -606,6 +646,7 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
         ) : mode === 'CATALOG' || mode === 'SPATIAL' ? (
           <PhotoCatalogWorkspace
             photos={localPhotos.length > 0 && mode === 'CATALOG' ? localPhotos : photos}
+            folderPhotos={localPhotos.length > 0 && mode === 'CATALOG' ? localFolderPhotos : undefined}
             initialView={mode === 'SPATIAL' ? 'spatial' : 'catalog'}
             onEdit={setEditingPhoto}
             folderPath={windowsLibraryFolder}
@@ -643,6 +684,14 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
         ) : mode === 'IMPORTS' ? (
           <div className="space-y-8">
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+              <div className="p-8 bg-white/5 border border-white/10 rounded-2xl">
+                <Repeat size={28} className="text-emerald-300 mb-6" />
+                <h3 className="text-xl font-black uppercase tracking-tight mb-3">Convert Images</h3>
+                <p className="text-xs font-bold text-white/40 leading-relaxed mb-6">iPhone HEIC to JPEG or PNG (plus WebP), one photo or a whole batch. Runs on this device; nothing is uploaded unless you choose to add the results to your Photos.</p>
+                <button onClick={openImageConverter} className="pj-btn pj-btn--sm pj-btn--primary">
+                  <Repeat size={14} /> Open converter
+                </button>
+              </div>
               {PHOTO_IMPORT_SOURCES.map(source => (
                 <div key={source.id} className="p-8 bg-white/5 border border-white/10 rounded-2xl">
                   <Cloud size={28} className="text-small-orange mb-6" />
@@ -1337,6 +1386,13 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
               <Plus size={14} /> <span className="hidden sm:inline">Create&nbsp;</span>Gallery
             </button>
             <button
+              onClick={openImageConverter}
+              className="pj-btn pj-btn--sm pj-btn--secondary"
+              title="Convert images — HEIC to JPEG or PNG, one or a batch"
+            >
+              <Repeat size={14} /> <span className="hidden sm:inline">Convert</span>
+            </button>
+            <button
               onClick={() => { setMoreOpen(false); setMode('IMPORTS'); }}
               className="pj-btn pj-btn--sm pj-btn--secondary"
               title="Bring photos into Plajah"
@@ -1352,6 +1408,8 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
 
         {renderOverlays()}
         {renderGalleriesModal()}
+        {renderImageConverter()}
+        <ShowStudioHost />
         {nativeViewerFile && (
           <NativePhotoViewer
             initialFile={nativeViewerFile}
@@ -1434,6 +1492,13 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
                 <Images size={14} /> My Galleries
               </button>
               <button
+                onClick={openImageConverter}
+                className="flex items-center gap-2 px-6 py-3 bg-white/5 border border-white/10 rounded-full text-[10px] font-black uppercase tracking-widest hover:bg-white/10 transition-all"
+                title="Convert images — HEIC to JPEG or PNG, one or a batch"
+              >
+                <Repeat size={14} /> Convert Images
+              </button>
+              <button
                 onClick={() => auth.currentUser ? openPhotographerRoom(auth.currentUser.uid) : alert('Sign in to open your portfolio room.')}
                 disabled={openingRoom}
                 className="flex items-center gap-2 px-6 py-3 bg-white/5 border border-white/10 rounded-full text-[10px] font-black uppercase tracking-widest hover:bg-white/10 transition-all disabled:opacity-40"
@@ -1476,6 +1541,7 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
         ) : mode === 'CATALOG' || mode === 'SPATIAL' ? (
           <PhotoCatalogWorkspace
             photos={localPhotos.length > 0 && mode === 'CATALOG' ? localPhotos : photos}
+            folderPhotos={localPhotos.length > 0 && mode === 'CATALOG' ? localFolderPhotos : undefined}
             initialView={mode === 'SPATIAL' ? 'spatial' : 'catalog'}
             onEdit={setEditingPhoto}
             folderPath={windowsLibraryFolder}
@@ -1513,6 +1579,14 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
         ) : mode === 'IMPORTS' ? (
           <div className="space-y-8">
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+              <div className="p-8 bg-white/5 border border-white/10 rounded-2xl">
+                <Repeat size={28} className="text-emerald-300 mb-6" />
+                <h3 className="text-xl font-black uppercase tracking-tight mb-3">Convert Images</h3>
+                <p className="text-xs font-bold text-white/40 leading-relaxed mb-6">iPhone HEIC to JPEG or PNG (plus WebP), one photo or a whole batch. Runs on this device; nothing is uploaded unless you choose to add the results to your Photos.</p>
+                <button onClick={openImageConverter} className="pj-btn pj-btn--sm pj-btn--primary">
+                  <Repeat size={14} /> Open converter
+                </button>
+              </div>
               {PHOTO_IMPORT_SOURCES.map(source => (
                 <div key={source.id} className="p-8 bg-white/5 border border-white/10 rounded-2xl">
                   <Cloud size={28} className="text-small-orange mb-6" />
@@ -1948,6 +2022,8 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
       )}
 
       {renderGalleriesModal()}
+        {renderImageConverter()}
+        <ShowStudioHost />
       </>}
     </div>
   );

@@ -19,6 +19,7 @@ import { attachVideo, getVideoSyncRole, hasMaster as hasVideoMaster } from './vi
 import type { LayerContent } from './showModel';
 import { lyricClockPos } from './showModel';
 import { lyricStyleById, renderLyricFrame } from './lyricStyles';
+import { proceduralScale } from './renderBudget';
 import { createTelaTemplateSource, isMediaTemplate } from './telaTemplateSource';
 import { renderScripture, scriptureLayoutById, transitionById } from './scriptureLayouts';
 import { decoAlpha, type ScriptureState } from './scriptureKit';
@@ -36,6 +37,8 @@ import {
   SCRIPTURE_AUTO_FIT, DEFAULT_AUTO_FIT,
   type TextBoundingBox, type AutoFitConfig,
 } from '../tela/textAutoFit';
+
+import { FabulaGraphicSource, FabulaCgLiveSource } from './fabulaCgSource';
 
 export interface LayerSource {
   readonly kind: string;
@@ -336,6 +339,7 @@ export class ScriptureSource implements LayerSource {
     const base: ScriptureState = {
       w: this.w, h: this.h, t,
       text: this.text(),
+      lines: this.content.lines,
       reference: this.content.reference ?? '',
       translation: this.content.translation,
       copyright: this.content.copyright,
@@ -807,6 +811,14 @@ export class GeneratorSource implements LayerSource {
     this.liveIn = null;
   }
 
+  /** A host outside Stage (e.g. a Tela document) supplies its own analyser — the Plajah player's,
+   *  or null for gentle idle motion. Replaces whatever audio source was set. */
+  useAnalyser(node: AnalyserNode | null): void {
+    this.releaseLiveIn();
+    this.audioSrc = 'external';
+    this.analyserNode = node;
+  }
+
   setAudioSource(source: 'ambo-playback' | 'live-input' | 'none'): void {
     this.audioSrc = source;
     this.releaseLiveIn();
@@ -986,8 +998,16 @@ export class GeneratorSource implements LayerSource {
 
       if (this.path === 'flux' && this.flux && this.ctx2d) {
         const t = fluxClock();
-        const fluxAudio=this.analyserNode?this.fluxMusic.sample(readLive(this.analyserNode,t).freq,t,this.analyserNode.context?.sampleRate||48000):SILENT_AUDIO;
-        const src = this.flux.render({ scene: this.fluxScene }, this.w, this.h, t, fluxAudio);
+        let fluxAudio = SILENT_AUDIO;
+        const an = this.analyserNode;
+        if (an) {
+          readLive(an, t);   // fills rawFreq with the analyser's first min(1024, bins) bins
+          const nb = Math.min(1024, an.frequencyBinCount);
+          // those bins span only nb/bins of the spectrum: scale the rate so Flux's bands land on the right Hz
+          fluxAudio = this.fluxMusic.sample(rawFreq.subarray(0, nb), t, (an.context?.sampleRate || 48000) * nb / Math.max(1, an.frequencyBinCount));
+        }
+        const fp = this.content.params ?? {};
+        const src = this.flux.render({ scene: this.fluxScene, morph: numParam(fp, 'morph', 1) >= 0.5, director: numParam(fp, 'director', 1) >= 0.5 } as any, this.w, this.h, t, fluxAudio);
         if (src) {
           this.ctx2d.drawImage(src, 0, 0, this.w, this.h);
           this.fluxDrawn = true;
@@ -1095,6 +1115,9 @@ export class ShaderSource implements LayerSource {
   bornAt = Date.now();
   pendingCanvas: HTMLCanvasElement | null = null;
 
+  /** Set by hosts outside Stage: their analyser (or null = idle). Undefined = the Stage mix. */
+  externalAnalyser: AnalyserNode | null | undefined = undefined;
+
   constructor(private content: Extract<LayerContent, { kind: 'SHADER' }>, public w = 1280, public h = 720) {
     this.canvas = off(w, h);
     void this.init();
@@ -1166,7 +1189,8 @@ export class ShaderSource implements LayerSource {
       if (this.path === 'shadertoy' && this.gl && this.renderer && this.prog) {
         const gl = this.gl;
         if (gl.isContextLost()) { this.toFallback('Graphics context lost'); return this.frame(timeSec); }
-        const analyser: AnalyserNode | null = (typeof window !== 'undefined' ? (window as any).getAmboMasterAnalyser?.() : null) ?? null;
+        const analyser: AnalyserNode | null = this.externalAnalyser !== undefined ? this.externalAnalyser
+          : (typeof window !== 'undefined' ? (window as any).getAmboMasterAnalyser?.() : null) ?? null;
         feedAudioTexture(this.audio, analyser, timeSec);
         const p = this.content.params ?? {};
         const num = (k: string, d: number) => (typeof p[k] === 'number' ? (p[k] as number) : d);
@@ -1519,6 +1543,8 @@ export function createSource(
       const viz = scaleVisualizerSize(frame.w, frame.h);
       return new ShaderSource(content, viz.w, viz.h);
     }
+    case 'FABULA_GRAPHIC': return new FabulaGraphicSource(content, frame.w, frame.h);
+    case 'FABULA_CG_LIVE': return new FabulaCgLiveSource(frame.w, frame.h);
     case 'CLOCK': return new ClockSource(() => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
     case 'TIMER': return new ClockSource(() => {
       const s = Math.max(0, Math.floor(timers?.[content.timerId] ?? 0));
@@ -1543,6 +1569,9 @@ export function canUpdateInPlace(a: LayerContent, b: LayerContent): boolean {
   if (a.kind === 'GENERATOR' && b.kind === 'GENERATOR') return a.mode === b.mode;
   if (a.kind === 'SHADER' && b.kind === 'SHADER') return a.src === b.src;
   if (a.kind === 'LOTTIE' && b.kind === 'LOTTIE') return a.src === b.src;
+  // Same CG graphic = a field edit (score, name) — repaint without replaying the IN.
+  if (a.kind === 'FABULA_GRAPHIC' && b.kind === 'FABULA_GRAPHIC') return a.ref.graphicId === b.ref.graphicId;
+  if (a.kind === 'FABULA_CG_LIVE' && b.kind === 'FABULA_CG_LIVE') return true;
   // Same track = a volume/loop change, not a restart from the top.
   if (a.kind === 'AUDIO' && b.kind === 'AUDIO') return a.src === b.src;
   return a.kind === 'CLOCK' || a.kind === 'TIMER';
@@ -1555,8 +1584,13 @@ export function canUpdateInPlace(a: LayerContent, b: LayerContent): boolean {
 
 export class LyricSource implements LayerSource {
   readonly kind = 'LYRICS';
+  /** Full-size frame: the whole look at scale 1, or scene + type merged on demand for frame(). */
   private canvas: HTMLCanvasElement;
+  /** Split mode: the scene at the render budget's scale, and the words at full size. */
+  private scene: HTMLCanvasElement | null = null;
+  private text: HTMLCanvasElement | null = null;
   private lines: Array<{ time: number; text: string }>;
+  private lastSplitAt = -1;
 
   constructor(private content: Extract<LayerContent, { kind: 'LYRICS' }>, private w: number, private h: number) {
     this.canvas = off(w, h);
@@ -1568,9 +1602,39 @@ export class LyricSource implements LayerSource {
     this.content = content;
   }
 
-  frame() {
+  /**
+   * Scene below full resolution, type on top at full resolution — two draws for the
+   * compositor instead of one full-size look, which is what keeps a fill-limited GPU at rate.
+   */
+  parts(timeSec: number): Array<{ img: CanvasImageSource }> | null {
+    const style = lyricStyleById(this.content.styleId);
+    const k = proceduralScale();
+    if (k >= 0.999 || !style.splitText) return null;
+    const sw = Math.max(2, Math.round(this.w * k)), sh = Math.max(2, Math.round(this.h * k));
+    if (!this.scene) this.scene = off(sw, sh);
+    if (this.scene.width !== sw || this.scene.height !== sh) { this.scene.width = sw; this.scene.height = sh; }
+    if (!this.text) this.text = off(this.w, this.h);
+    if (this.text.width !== this.w || this.text.height !== this.h) { this.text.width = this.w; this.text.height = this.h; }
+    const sc = this.scene.getContext('2d'), tc = this.text.getContext('2d');
+    if (!sc || !tc) return null;
+    sc.imageSmoothingQuality = 'high';
+    const c = this.content;
+    renderLyricFrame(sc, style, this.lines, lyricClockPos(c.clock), this.w, this.h,
+      { title: c.title, artist: c.artist, bpm: c.bpm, firstBeat: c.firstBeat }, { ctx: tc, w: this.w, h: this.h });
+    this.lastSplitAt = timeSec;
+    return [{ img: this.scene }, { img: this.text }];
+  }
+
+  frame(timeSec = 0) {
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return null;
+    // Someone wants a single image (ghost exit, thumbnail): merge the split parts when they are fresh.
+    if (this.scene && this.text && this.lastSplitAt === timeSec && proceduralScale() < 0.999) {
+      ctx.clearRect(0, 0, this.w, this.h);
+      ctx.drawImage(this.scene, 0, 0, this.w, this.h);
+      ctx.drawImage(this.text, 0, 0);
+      return this.canvas;
+    }
     const c = this.content;
     renderLyricFrame(ctx, lyricStyleById(c.styleId), this.lines, lyricClockPos(c.clock), this.w, this.h,
       { title: c.title, artist: c.artist, bpm: c.bpm, firstBeat: c.firstBeat });
@@ -1583,5 +1647,5 @@ export class LyricSource implements LayerSource {
   }
   size() { return { w: this.w, h: this.h }; }
   ready() { return true; }
-  dispose() { /* canvas is GC'd */ }
+  dispose() { this.scene = this.text = null; }
 }

@@ -68,7 +68,7 @@ const PlajahPlusBanner: React.FC<PlajahPlusBannerProps> = ({ variant = 'FULL', c
             </div>
           </div>
           <span className="text-[9px] font-black uppercase tracking-widest text-[#FF8C00] group-hover:text-white transition-colors whitespace-nowrap">
-            From $4.99 →
+            From $5.99 →
           </span>
         </motion.button>
 
@@ -136,7 +136,7 @@ const PlajahPlusBanner: React.FC<PlajahPlusBannerProps> = ({ variant = 'FULL', c
           <div className="flex items-center gap-4 flex-shrink-0">
             <div className="hidden sm:block text-right">
               <p className="text-[9px] font-black uppercase tracking-widest text-white/30">Starting at</p>
-              <p className="text-2xl font-black text-white">$4.99<span className="text-sm text-white/40 font-medium">/mo</span></p>
+              <p className="text-2xl font-black text-white">$5.99<span className="text-sm text-white/40 font-medium">/mo</span></p>
             </div>
             <div className="px-6 py-3 bg-gradient-to-r from-[#D40055] to-[#FF8C00] rounded-2xl text-[10px] font-black uppercase tracking-widest text-white shadow-lg shadow-[#D40055]/30 group-hover:scale-105 transition-transform">
               Learn More →

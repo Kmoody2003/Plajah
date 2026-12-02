@@ -9,6 +9,8 @@ import './financial';
 import './info';
 import './engineering';
 import './database';
+import './rich'; // after math/stat: keeps money, units and ± through SUM/AVERAGE/MIN/MAX
+import './books'; // statements and schedules over the workbook's Books ledger
 
 import { setBuiltinCheck } from '../parser';
 import { getFn as lookupFn } from './registry';

@@ -6,10 +6,12 @@ import {
 } from '../services/backendService';
 import { loadHistory, removeEntry, clearHistory, WatchEntry } from '../services/watchHistoryService';
 import MediaThumb from './ui/MediaThumb';
+import { hostedThumbUrl } from '../services/video/playback';
 
 const thumbFor = (v?: Partial<Video> | null): string => {
   if (!v) return '';
-  if ((v as any).muxPlaybackId) return `https://image.mux.com/${(v as any).muxPlaybackId}/thumbnail.png?width=640&time=5`;
+  const hosted = hostedThumbUrl(v as any, 'width=640&time=5', null, 'png');
+  if (hosted) return hosted;
   return v.thumbnailUrl || (v as any).coverImageUrl || (v as any).coverImage || '';
 };
 

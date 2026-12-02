@@ -14,7 +14,9 @@
 
 import type { OlrSource } from './olr';
 
-export type TerraJurisdiction = 'detroit';
+/** Detroit is fully ingested (civic feeds, zoning). Counties are parcel-only,
+ *  read live — see services/terra/countyParcels.ts. */
+export type TerraJurisdiction = 'detroit' | 'oakland' | 'ottawa';
 
 // ─── Parcel — the spine ──────────────────────────────────────────────────────
 
@@ -71,9 +73,12 @@ export interface TerraParcel {
   lastSaleDate?: string;
   lastSalePrice?: number;
 
-  // Owner of record (public record; see the redistribution note in the OLR spec)
+  // Owner of record. Organizations only: a private individual's name and mailing
+  // address never enter Terra (services/terra/ownerPrivacy.ts). `ownerKind` says
+  // which it was, so the UI can say "Owned by a private individual".
   taxpayerName?: string;
   taxpayerAddress?: string;
+  ownerKind?: 'organization' | 'individual';
 
   // Flags that must SUPPRESS envelope computation rather than adjust it
   localHistoricDistrict?: string;

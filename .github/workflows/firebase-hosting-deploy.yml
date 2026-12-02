@@ -1,6 +1,7 @@
 name: Deploy to Firebase Hosting
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - master
@@ -10,7 +11,24 @@ permissions:
   id-token: write
 
 jobs:
+  # Nothing deploys if this release would undo shipped work (scripts/checkShippedWork.mjs).
+  guard_shipped_work:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Shipped code is still present
+        run: node scripts/checkShippedWork.mjs
+      - name: Install dependencies
+        run: npm ci
+      - name: Payment and Content HQ tests
+        run: npm run test:shipped
   build_and_deploy:
+    needs: guard_shipped_work
     runs-on: ubuntu-latest
 
     steps:
@@ -29,11 +47,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # public/ is ~6.7 GB (games + models + media), so checkout + node_modules + dist/ copy
+      # exceeds ubuntu-latest's ~14 GB free root disk without freeing unused runner toolchains.
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h
+
       - name: Build
         env:
           # The bundle includes verovio's embedded WASM + onnxruntime — the default Node
-          # heap OOMs during the build, so give it plenty of headroom (runner has 16 GB).
-          NODE_OPTIONS: --max-old-space-size=8192
+          # heap OOMs during the build, so give it plenty of headroom (runner has 16 GB; 8192 OOMed once the tree passed ~11.8k modules).
+          NODE_OPTIONS: --max-old-space-size=12288
           VITE_MUX_TOKEN_ID: ${{ secrets.VITE_MUX_TOKEN_ID }}
           VITE_MUX_TOKEN_SECRET: ${{ secrets.VITE_MUX_TOKEN_SECRET }}
           # App Check site key — without this the client sends no App Check token; if App Check
@@ -69,6 +94,7 @@ jobs:
   # verification that reads the live rules back. A failed or no-op rules deploy now
   # turns the build red.
   deploy_rules:
+    needs: guard_shipped_work
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -89,6 +115,18 @@ jobs:
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v3
 
+      # A push that moves collections to plajah-ops (services/opsCollections.ts changed) copies their data
+      # over BEFORE the new app goes live (this job starts alongside the hosting build, which takes minutes),
+      # so the moved features never open empty. sync_ops_data repeats it after every deploy to sweep up writes
+      # that old open tabs made to the plajah-prod originals in between. Copies only missing/newer docs.
+      - name: Copy moved collections to plajah-ops (before the new app goes live)
+        run: |
+          git fetch --no-tags --depth=1 origin "${{ github.event.before }}" 2>/dev/null || true
+          if git diff --quiet "${{ github.event.before }}" "${{ github.sha }}" -- services/opsCollections.ts 2>/dev/null; then
+            echo "services/opsCollections.ts unchanged; nothing to copy."; exit 0
+          fi
+          RULES_ACCESS_TOKEN=$(gcloud auth print-access-token) node scripts/migrateOpsCollections.mjs --apply
+
       # firebase-tools authenticates via the ADC the auth step exported
       # (GOOGLE_APPLICATION_CREDENTIALS). storage MUST be included — uploads
       # (UploadContext → uploads/<type>s/…) are denied by the default fallback
@@ -96,6 +134,36 @@ jobs:
       # firestore.rules (commented source, ~295 KiB) is over Firebase's 256 KiB ruleset limit, which
       # failed every rules deploy with "HTTP 400 invalid argument". Deploy the comment-stripped build
       # (firebase.json → firestore.rules.min). Fails here if it's ever over the limit again.
+      # Storage first and on its own, so an oversized Firestore ruleset (probe below) can't hold back
+      # Storage rules — they're small and independent of the Firestore cap.
+      - name: Deploy Storage rules
+        run: |
+          for attempt in 1 2 3 4; do
+            npx firebase-tools@13.35.1 deploy --only storage --project gen-lang-client-0665118474 --non-interactive --force && exit 0
+            echo "storage rules deploy attempt $attempt failed; retrying"; sleep $((20 * attempt))
+          done
+          exit 1
+
+      # Read the live Storage ruleset back and assert the uploads/** rule is present.
+      # This is the guard the old setup lacked: it proves the deploy actually landed,
+      # so the exact stale-rules regression that broke uploads can't recur unnoticed.
+      - name: Verify live Storage rules are current
+        run: |
+          set -euo pipefail
+          PROJECT=gen-lang-client-0665118474
+          TOKEN=$(gcloud auth print-access-token)
+          RULESET=$(curl -sf -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" \
+            "https://firebaserules.googleapis.com/v1/projects/$PROJECT/releases?pageSize=100" \
+            | python3 -c "import sys,json;d=json.load(sys.stdin);print(next(r['rulesetName'] for r in d['releases'] if 'firebase.storage' in r['name']))")
+          CONTENT=$(curl -sf -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" \
+            "https://firebaserules.googleapis.com/v1/$RULESET" \
+            | python3 -c "import sys,json;print(json.load(sys.stdin)['source']['files'][0]['content'])")
+          if ! echo "$CONTENT" | grep -q "match /uploads/"; then
+            echo "::error::Live Storage rules are MISSING the uploads/** rule — the deploy did not land. Uploads would be denied."
+            exit 1
+          fi
+          echo "Live Storage rules verified: uploads/** rule is present."
+
       - name: Build minified Firestore rules
         run: |
           node scripts/minifyRules.mjs firestore.rules firestore.rules.min
@@ -112,11 +180,11 @@ jobs:
           # Back-office access must resolve through the mirrors, and the mirrors must stay closed to clients.
           node scripts/testOpsRules.mjs firestore.ops.rules.min
 
-      - name: Deploy Firestore + Storage rules
+      - name: Deploy Firestore rules
         # The Rules API 503s intermittently; retry the whole deploy (the verify steps below check what landed).
         run: |
           for attempt in 1 2 3 4; do
-            npx firebase-tools@13.35.1 deploy --only firestore,storage --project gen-lang-client-0665118474 --non-interactive --force && exit 0
+            npx firebase-tools@13.35.1 deploy --only firestore --project gen-lang-client-0665118474 --non-interactive --force && exit 0
             echo "rules deploy attempt $attempt failed; retrying"; sleep $((20 * attempt))
           done
           exit 1
@@ -140,28 +208,37 @@ jobs:
             echo "Live Firestore rules verified: $DB identical to $FILE."
           done
 
-      # Read the live Storage ruleset back and assert the uploads/** rule is present.
-      # This is the guard the old setup lacked: it proves the deploy actually landed,
-      # so the exact stale-rules regression that broke uploads can't recur unnoticed.
-      - name: Verify live Storage rules are current
+
+  # ── Second copy of moved collections, after the new app + rules are live ─────
+  sync_ops_data:
+    needs: [build_and_deploy, deploy_rules, deploy_api]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_GEN_LANG_CLIENT_0665118474 }}
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v3
+      - name: Copy writes made during the deploy to plajah-ops
         run: |
-          set -euo pipefail
-          PROJECT=gen-lang-client-0665118474
-          TOKEN=$(gcloud auth print-access-token)
-          RULESET=$(curl -sf -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" \
-            "https://firebaserules.googleapis.com/v1/projects/$PROJECT/releases?pageSize=100" \
-            | python3 -c "import sys,json;d=json.load(sys.stdin);print(next(r['rulesetName'] for r in d['releases'] if 'firebase.storage' in r['name']))")
-          CONTENT=$(curl -sf -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" \
-            "https://firebaserules.googleapis.com/v1/$RULESET" \
-            | python3 -c "import sys,json;print(json.load(sys.stdin)['source']['files'][0]['content'])")
-          if ! echo "$CONTENT" | grep -q "match /uploads/"; then
-            echo "::error::Live Storage rules are MISSING the uploads/** rule — the deploy did not land. Uploads would be denied."
-            exit 1
+          git fetch --no-tags --depth=1 origin "${{ github.event.before }}" 2>/dev/null || true
+          if git diff --quiet "${{ github.event.before }}" "${{ github.sha }}" -- services/opsCollections.ts 2>/dev/null; then
+            echo "services/opsCollections.ts unchanged; nothing to copy."; exit 0
           fi
-          echo "Live Storage rules verified: uploads/** rule is present."
+          RULES_ACCESS_TOKEN=$(gcloud auth print-access-token) node scripts/migrateOpsCollections.mjs --apply
 
   # ── API backend (server.ts) → Cloud Run ──────────────────────────────────────
   deploy_api:
+    needs: guard_shipped_work
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -193,9 +270,15 @@ jobs:
       - name: Dependency audit (production deps, critical only)
         run: npm audit --omit=dev --audit-level=critical
 
+      # Same disk headroom as build_and_deploy before npm run build copies public/ -> dist/.
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h
+
       - name: Build SPA (Dockerfile copies the prebuilt dist/)
         env:
-          NODE_OPTIONS: --max-old-space-size=8192
+          NODE_OPTIONS: --max-old-space-size=12288
           VITE_MUX_TOKEN_ID: ${{ secrets.VITE_MUX_TOKEN_ID }}
           VITE_MUX_TOKEN_SECRET: ${{ secrets.VITE_MUX_TOKEN_SECRET }}
           VITE_APPCHECK_RECAPTCHA_SITE_KEY: ${{ secrets.VITE_APPCHECK_RECAPTCHA_SITE_KEY }}
@@ -235,3 +318,85 @@ jobs:
         # ↑ The server transpiles ~6k lines via tsx at boot; on 1 vCPU that raced the Cloud Run
         # startup health-check and the revision was killed as "failed to start in time". More CPU +
         # startup CPU boost + memory headroom lets it bind $PORT well inside the window.
+
+  # ── Realtime WebSocket game rooms (services/realtime/) → Cloud Run ──────────
+  # Isolated from hosting and plajah-api so a missing secret or realtime build error never blocks the site.
+  # Deploys only once GAMER_RT_TICKET_SECRET and GAMER_RT_RESULT_SECRET exist in Secret Manager.
+  deploy_realtime:
+    needs: guard_shipped_work
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_GEN_LANG_CLIENT_0665118474 }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Check realtime secrets exist
+        id: check_secrets
+        run: |
+          PROJECT=gen-lang-client-0665118474
+          if gcloud secrets describe GAMER_RT_TICKET_SECRET --project "$PROJECT" >/dev/null 2>&1 \
+             && gcloud secrets describe GAMER_RT_RESULT_SECRET --project "$PROJECT" >/dev/null 2>&1; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping plajah-realtime deploy: GAMER_RT_TICKET_SECRET / GAMER_RT_RESULT_SECRET not created in Secret Manager yet."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and deploy plajah-realtime to Cloud Run
+        if: steps.check_secrets.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          PROJECT=gen-lang-client-0665118474
+          REGION=us-west1
+          IMAGE="$REGION-docker.pkg.dev/$PROJECT/cloud-run-source-deploy/plajah-realtime:${{ github.sha }}"
+          STAGE=$(mktemp -d)
+          trap 'rm -rf "$STAGE"' EXIT
+          mkdir -p "$STAGE/services"
+          cp -r services/realtime "$STAGE/services/realtime"
+          gcloud builds submit "$STAGE" --project "$PROJECT" --region "$REGION" --config /dev/stdin <<EOF
+          steps:
+            - name: gcr.io/cloud-builders/docker
+              args: ['build', '-f', 'services/realtime/deploy/Dockerfile', '-t', '$IMAGE', '.']
+          images: ['$IMAGE']
+          EOF
+          gcloud run deploy plajah-realtime \
+            --image "$IMAGE" \
+            --project "$PROJECT" \
+            --region "$REGION" \
+            --platform managed \
+            --allow-unauthenticated \
+            --port 8080 \
+            --cpu 1 \
+            --memory 512Mi \
+            --concurrency 1000 \
+            --min-instances 0 \
+            --max-instances 1 \
+            --timeout 3600 \
+            --session-affinity \
+            --set-secrets GAMER_RT_TICKET_SECRET=GAMER_RT_TICKET_SECRET:latest,GAMER_RT_RESULT_SECRET=GAMER_RT_RESULT_SECRET:latest \
+            --set-env-vars GAMER_RT_API_URL=https://plajah.com
+          HTTP_URL=$(gcloud run services describe plajah-realtime --project "$PROJECT" --region "$REGION" --format='value(status.url)')
+          curl -sf "$HTTP_URL/health" >/dev/null
+          RT_URL=$(echo "$HTTP_URL" | sed 's|^https://|wss://|')
+          echo "plajah-realtime deployed and healthy at $RT_URL"
+          EXISTING_URLS=$(gcloud run services describe plajah-api --project "$PROJECT" --region "$REGION" --format="json" | python3 -c "import sys,json; env=json.load(sys.stdin)['spec']['template']['spec']['containers'][0].get('env',[]); print(next((e.get('value','') for e in env if e.get('name')=='GAMER_RT_URLS'),''))" || true)
+          if [ -z "$EXISTING_URLS" ]; then
+            gcloud run services update plajah-api \
+              --project "$PROJECT" \
+              --region "$REGION" \
+              --update-secrets GAMER_RT_TICKET_SECRET=GAMER_RT_TICKET_SECRET:latest,GAMER_RT_RESULT_SECRET=GAMER_RT_RESULT_SECRET:latest \
+              --update-env-vars "GAMER_RT_URLS=$RT_URL"
+            echo "Wired plajah-api GAMER_RT_URLS=$RT_URL"
+          else
+            echo "plajah-api GAMER_RT_URLS already set ($EXISTING_URLS); leaving multi-shard list untouched."
+          fi

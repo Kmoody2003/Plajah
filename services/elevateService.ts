@@ -8,13 +8,15 @@
 //   • profile sync         – mirror a person's org role onto users/{uid}.orgAffiliations (unlimited orgs)
 //   • recomputeOrgRoleIndex– denormalized pastor/finance/prayer/leader uid arrays that Firestore rules read
 
+import { orgCanReceiveGiving } from './orgFinanceCore';
 import {
   collection, doc, setDoc, updateDoc, getDoc, getDocs, query, where, runTransaction, deleteDoc,
 } from 'firebase/firestore';
 import { db, opsDb, dbFor, auth } from './firebase';
 import { createOrganization, updateOrganization, fetchOrganization, fetchOrgMembers, syncMemberIndex } from './organizationService';
-import { elevatePermissions, getElevateRole, canAssignRole, memberRoleKeys, memberDepartmentIds } from './elevateRoles';
+import { elevatePermissions, getElevateRole, canAssignRole, memberRoleKeys, memberDepartmentIds, isProtectedRole } from './elevateRoles';
 import { defaultMinistries, leadTitleFor } from './elevateTemplates';
+import { traditionFunds, type FaithTraditionKey } from './faithTraditions';
 import { isOrgOwner } from './orgPermissions';
 import { provisionOrgChat, resyncOrgChatIfProvisioned, withDefaultRooms } from './orgChatService';
 import type {
@@ -49,6 +51,8 @@ export interface SetupElevateOptions {
   seedDepartments?: boolean;
   /** Explicit (edited) department list; overrides the default seed. */
   ministries?: Ministry[];
+  /** Faith tradition (services/faithTraditions): its departments, funds, role titles and page template. */
+  tradition?: FaithTraditionKey;
 }
 
 /** Create the org, seed default departments, make the creator its lead, and (optionally) link their account. */
@@ -56,7 +60,7 @@ export async function setupElevateOrg(opts: SetupElevateOptions): Promise<Organi
   const u = auth.currentUser;
   if (!u) return null;
   // Every department is born with its chat space + default rooms (sub-chats) and its own social feed.
-  const ministries = withDefaultRooms(opts.ministries ? opts.ministries.map(m => strip(m) as Ministry) : opts.seedDepartments === false ? [] : defaultMinistries(opts.orgType)).map(m => strip(m) as Ministry);
+  const ministries = withDefaultRooms(opts.ministries ? opts.ministries.map(m => strip(m) as Ministry) : opts.seedDepartments === false ? [] : defaultMinistries(opts.orgType, opts.tradition)).map(m => strip(m) as Ministry);
   const org = await createOrganization({
     orgType: opts.orgType,
     name: opts.name,
@@ -75,22 +79,28 @@ export async function setupElevateOrg(opts: SetupElevateOptions): Promise<Organi
     threadAudience: 'ORG',
     setupState: { departmentsSeeded: ministries.length > 0 },
   };
+  // Faith communities carry their tradition, and non-Christian ones start with their own funds (zakat, dues, dana…).
+  const tradition = opts.tradition || (opts.orgType === 'CHURCH' ? 'christian' : opts.orgType === 'RELIGIOUS' ? 'interfaith' : undefined);
+  if (tradition) {
+    patch.faithSettings = { tradition, updatedAt: Date.now() };
+    if (opts.orgType === 'RELIGIOUS') patch.givingFunds = traditionFunds(tradition);
+  }
   await updateOrganization(org.id, patch);
   Object.assign(org, patch, { ministries });
   if (opts.linkAccount) await linkAccountToOrg(org.id).catch(() => {});
-  await provisionElevateLeadAndChat(org, opts.orgType);
+  await provisionElevateLeadAndChat(org, opts.orgType, tradition);
   return org;
 }
 
 /** Creator becomes the lead on the pastoral roster, then chat is provisioned (#announcements, #general, a space per department). */
-async function provisionElevateLeadAndChat(org: Organization, orgType: OrgType): Promise<void> {
+async function provisionElevateLeadAndChat(org: Organization, orgType: OrgType, tradition?: FaithTraditionKey): Promise<void> {
   const u = auth.currentUser;
   if (!u) return;
   const mem = (await fetchOrgMembers(org.id)).find(m => m.userId === u.uid);
   // Skip if a lead role/title was already assigned (a converted org keeps its existing roster).
   if (mem && !mem.isSenior && !mem.title) {
     await updateDoc(doc(db, 'orgMemberships', mem.id), strip({
-      roleKey: 'SENIOR_PASTOR', title: leadTitleFor(orgType), rosterGroup: 'PASTORAL' as RosterGroup,
+      roleKey: 'SENIOR_PASTOR', title: leadTitleFor(orgType, tradition), rosterGroup: 'PASTORAL' as RosterGroup,
       isSenior: true, syncToProfile: true, rosterOrder: 0,
     }));
     await recomputeOrgRoleIndex(org.id);
@@ -191,11 +201,19 @@ export const newMinistry = (name: string, kind: Ministry['kind'] = 'MINISTRY', e
 // ── Roles + rosters ──────────────────────────────────────────────────────────
 
 /** Assign a catalog role to a membership (supports multi-department & multi-role assignments). */
+/** IT Admin, Senior Pastor and finance roles are server-only: the server checks the caller and rebuilds the access lists. */
+export async function setProtectedRole(orgId: string, membershipId: string, roleKey: string, on: boolean): Promise<void> {
+  const token = await auth.currentUser?.getIdToken();
+  const res = await fetch('/api/elevate/access/set-role', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ orgId, membershipId, roleKey, on }) });
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Could not change that role.');
+}
+
 export async function assignRole(
   org: Organization, actor: OrgMembership | null, target: OrgMembership,
   roleKey: string, opts?: { title?: string; ministryId?: string; rosterGroup?: RosterGroup; keepExistingInMinistry?: boolean },
 ): Promise<void> {
   if (!canAssignRole(actor, org, roleKey)) throw new Error('You do not have permission to assign that role.');
+  if (isProtectedRole(roleKey)) return setProtectedRole(org.id, target.id, roleKey, true);
   const def = getElevateRole(roleKey);
   if (!def) throw new Error('Unknown role.');
   const patch: Record<string, any> = {};
@@ -284,6 +302,7 @@ export async function toggleOrgRoleKey(
   roleKey: string,
 ): Promise<void> {
   if (!canAssignRole(actor, org, roleKey)) throw new Error('You do not have permission to assign that role.');
+  if (isProtectedRole(roleKey)) return setProtectedRole(org.id, target.id, roleKey, !target.protectedRoles?.includes(roleKey));
   const existing = new Set<string>([...(target.roleKeys || []), ...(target.roleKey ? [target.roleKey] : [])]);
   if (existing.has(roleKey) && existing.size > 1) {
     existing.delete(roleKey);
@@ -333,13 +352,13 @@ export async function recomputeOrgRoleIndex(orgId: string): Promise<void> {
     const members = (await fetchOrgMembers(orgId)).filter(m => m.status === 'ACTIVE');
     const ids = (pred: (m: OrgMembership) => boolean) => Array.from(new Set(members.filter(pred).map(m => m.userId)));
     const has = (m: OrgMembership, p: any) => elevatePermissions(m).has(p);
+    const org = await fetchOrganization(orgId);
+    const departmentUids: Record<string, string[]> = {};
+    for (const m of members) for (const d of memberDepartmentIds(m, org)) (departmentUids[d] ||= []).push(m.userId);
     await updateDoc(doc(db, 'organizations', orgId), {
+      departmentUids,
       pastorUids: ids(m => memberRoleKeys(m).some(k => !!getElevateRole(k)?.isPastoral)),
-      financeUids: ids(m => has(m, 'MANAGE_GIVING')),
       prayerUids: ids(m => has(m, 'VIEW_PRAYER')),
-      givingViewUids: ids(m => has(m, 'VIEW_GIVING')),
-      accountingUids: ids(m => has(m, 'MANAGE_ACCOUNTING')),
-      accountingViewUids: ids(m => has(m, 'VIEW_ACCOUNTING') || has(m, 'MANAGE_ACCOUNTING')),
       leaderUids: ids(m => {
         const keys = memberRoleKeys(m);
         return keys.includes('DEPARTMENT_HEAD') || keys.includes('DEPARTMENT_ADMIN') || keys.includes('INSTRUCTOR') || !!m.ministryRoles?.length;
@@ -347,6 +366,9 @@ export async function recomputeOrgRoleIndex(orgId: string): Promise<void> {
       staffUids: ids(m => has(m, 'MANAGE_CONTENT')),
       updatedAt: Date.now(),
     });
+    // The IT Admin and finance lists are server-only; someone leaving the roster must drop off them too.
+    const token = await auth.currentUser?.getIdToken();
+    await fetch('/api/elevate/access/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ orgId }) });
   } catch { /* best-effort; owners/admins retain access */ }
 }
 
@@ -450,8 +472,8 @@ export function setupChecklist(org: Organization, members: OrgMembership[]) {
     { key: 'pastoral', label: 'Pastoral / lead roster filled', done: members.some(m => m.rosterGroup === 'PASTORAL' && m.userId !== org.creatorId) },
     { key: 'leaders', label: 'Department heads assigned', done: (org.ministries || []).some(m => m.headUids?.length) },
     { key: 'chat', label: 'Department chat & feeds configured', done: !!org.chatProvisionedAt },
-    { key: 'accounts', label: 'Member accounts provisioned (import or Accounts & Access)', done: !!org.accountProvisioning?.lastRunAt },
-    { key: 'giving', label: 'Giving connected (Stripe)', done: !!org.stripeAccountId || !!org.givingUrl },
+    { key: 'accounts', label: 'Member accounts provisioned (People → Add & Onboard)', done: !!org.accountProvisioning?.lastRunAt },
+    { key: 'giving', label: 'Giving connected (Stripe)', done: orgCanReceiveGiving(org) || !!org.givingUrl || !!(org.givingLinks?.subsplash || org.givingLinks?.cashApp) },
     { key: 'brand', label: 'Logo & cover set', done: !!org.logoUrl && !!org.coverUrl },
   ];
 }
