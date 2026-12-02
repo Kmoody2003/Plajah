@@ -36,7 +36,7 @@ try {
     if (!file) { console.log(`skip ${look}: no sheet ${hash}`); continue; }
     const t0 = Date.now();
     const r: any = await page.evaluate(([l, f]) => (window as any).lookFitter.fitLook(l, f), [look, file] as const);
-    console.log(`${look}: face ${JSON.stringify(r.faceLoss)}→${r.faceLossAfterLikeness} (${r.likenessVerts} verts, ${r.likenessFrom}) body ${JSON.stringify(r.bodyLoss)} skin ${r.skin} hair ${r.hairColor} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+    console.log(`${look}: face ${JSON.stringify(r.faceLoss)}→${r.faceLossAfterLikeness} (${r.likenessVerts} verts, ${r.likenessFrom}) identity ${JSON.stringify(r.identity)} body ${JSON.stringify(r.bodyLoss)} skin ${r.skin} hair ${r.hairColor} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
     console.log('  head', JSON.stringify(await page.evaluate(`window.__headFit ?? null`)), 'hair', JSON.stringify(await page.evaluate(`window.__hairFit ?? null`)));
     const j = JSON.parse(readFileSync(`${FIT_DIR}/${look}.json`, 'utf8'));
     delete j.report;

@@ -586,6 +586,26 @@ async function transferFace(refFace: HTMLCanvasElement, rl: Array<{ x: number; y
   return { v: ids, c: btoa(bin) };
 }
 
+/** ArcFace cosine of the avatar's current face (helpers hidden) against the look's reference, or null without the server */
+async function identityOf(lookId: string): Promise<number | null> {
+  setHelpersVisible(false);
+  const s = await faceShot(); if (!s) return null;
+  try {
+    const r = await fetch('http://127.0.0.1:51130/identity', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ look: lookId, image: s.c.toDataURL('image/jpeg', 0.92) }) });
+    const j = await r.json();
+    return typeof j.cos === 'number' ? j.cos : null;
+  } catch { return null; }
+}
+async function identityTune(lookId: string, params: Array<{ get: () => number; set: (v: number) => void; lo: number; hi: number }>): Promise<number[] | null> {
+  const d = D();
+  const c0 = await identityOf(lookId);
+  if (c0 == null) return null;
+  const evalLoss = async () => { d.fit.applyShapeOnly(); const c = await identityOf(lookId); return c == null ? 9 : -c; };
+  const best = await coordinateDescent(params, evalLoss, [0.35, 0.18, 0.09]);
+  d.fit.applyShapeOnly();
+  return [+c0.toFixed(3), +(-best).toFixed(3)];
+}
+
 export async function fitLook(lookId: string, file: string): Promise<Record<string, unknown>> {
   const d = D(), st = d.state;
   d.fit.freezeFace(true);
@@ -660,6 +680,9 @@ export async function fitLook(lookId: string, file: string): Promise<Record<stri
     // ── the reference face's colouring onto the face vertices ──
     const tint = await transferFace(refFace, rl);
     if (tint) { report.faceTintVerts = tint.v.length; (report as any).__tint = tint; await d.fit.setSkin(st.skin, tint); }
+    // ── identity (DEVELOPMENT ONLY): tune the face sculpt to raise the ArcFace cosine against the reference ──
+    // scripts/avatar/identityServer.py on 127.0.0.1:51130; skipped when it isn't running. The likeness shape stays on.
+    report.identity = await identityTune(lookId, params as any);
     // face side-by-side, with the hair, brows and lashes back on
     setHelpersVisible(true);
     d.fit.redress(); await new Promise((r) => setTimeout(r, 500));
