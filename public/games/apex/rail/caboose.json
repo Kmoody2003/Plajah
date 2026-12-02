@@ -1,0 +1,17 @@
+{
+ "id": "caboose",
+ "faces": 39998,
+ "bounds": [
+  [
+   -1.501,
+   -0.001,
+   -5.999
+  ],
+  [
+   1.5,
+   4.501,
+   6.002
+  ]
+ ],
+ "source": "Hunyuan3D-2mv from the sheet elevations (rail_shell.py)"
+}

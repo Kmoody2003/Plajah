@@ -1,0 +1,17 @@
+{
+ "id": "coach",
+ "faces": 39998,
+ "bounds": [
+  [
+   -1.55,
+   -0.001,
+   -12.0
+  ],
+  [
+   1.55,
+   4.201,
+   12.0
+  ]
+ ],
+ "source": "Hunyuan3D-2mv from the sheet elevations (rail_shell.py)"
+}

@@ -1,0 +1,17 @@
+{
+ "id": "flatcar",
+ "faces": 39998,
+ "bounds": [
+  [
+   -1.552,
+   -0.0,
+   -7.998
+  ],
+  [
+   1.55,
+   2.0,
+   8.0
+  ]
+ ],
+ "source": "Hunyuan3D-2mv from the sheet elevations (rail_shell.py)"
+}

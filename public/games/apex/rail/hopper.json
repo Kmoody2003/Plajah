@@ -1,0 +1,17 @@
+{
+ "id": "hopper",
+ "faces": 39998,
+ "bounds": [
+  [
+   -1.599,
+   -0.002,
+   -7.998
+  ],
+  [
+   1.6,
+   4.0,
+   8.0
+  ]
+ ],
+ "source": "Hunyuan3D-2mv from the sheet elevations (rail_shell.py)"
+}

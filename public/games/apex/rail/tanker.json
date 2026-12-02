@@ -1,0 +1,17 @@
+{
+ "id": "tanker",
+ "faces": 39998,
+ "bounds": [
+  [
+   -1.603,
+   -0.0,
+   -8.0
+  ],
+  [
+   1.599,
+   4.6,
+   8.0
+  ]
+ ],
+ "source": "Hunyuan3D-2mv from the sheet elevations (rail_shell.py)"
+}

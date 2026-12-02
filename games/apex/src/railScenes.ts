@@ -341,6 +341,32 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
   };
   type CarMesh = { mesh: THREE.Object3D; back: number; len: number };
   const meshes = new Map<number, { g: THREE.Group; cars: CarMesh[] }>();
+  // the rolling stock built from Kenne's railroad sheets (games/apex/rail: the sheet-to-shell pipeline, public/games/apex/rail/<id>.glb), each
+  // facing +Z, centred, wheels on the rail top; until they load (or if they fail) the trains use the library and box cars below. Trains made
+  // before they arrive are rebuilt with them.
+  const stock = new Map<string, THREE.Object3D>();
+  const STOCK = ['loco', 'boxcar', 'hopper', 'tanker', 'flatcar', 'wellcar', 'autorack', 'caboose', 'cabcar', 'coach'];
+  if (typeof document !== 'undefined') void (async () => {
+    try {
+      const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js'); const ld = new GLTFLoader();
+      await Promise.all(STOCK.map(async (id) => {
+        try {
+          const sc = (await ld.loadAsync(`/games/apex/rail/${id}.glb`)).scene;
+          sc.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.userData.keep = true; const mm = m.material as THREE.MeshStandardMaterial; mm.roughness = 0.6; mm.metalness = 0.25; } });
+          stock.set(id, sc);
+        } catch { /* this car stays code-built */ }
+      }));
+      if (!stock.size) return;
+      for (const rec of meshes.values()) trainGroup.remove(rec.g);
+      meshes.clear();
+    } catch { /* no loader: the code-built trains stay */ }
+  })();
+  const stockCar = (id: string, len: number, flip = false): THREE.Object3D | null => {
+    const src = stock.get(id); if (!src) return null;
+    const o = new THREE.Group(), c = src.clone(true); c.scale.z = len / (id === 'loco' ? 22 : id === 'caboose' ? 12 : id === 'cabcar' || id === 'coach' ? 24 : 16);
+    if (flip) c.rotation.y = Math.PI;
+    o.add(c); return o;
+  };
   const makeTrain = (t: Train): { g: THREE.Group; cars: CarMesh[] } => {
     const g = new THREE.Group(), cars: CarMesh[] = [], r = rng(t.id * 31 + 7);
     const isMidGpu = typeof window !== 'undefined' && (window as unknown as { perfTier?: string }).perfTier !== 'high';
@@ -348,7 +374,15 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
     for (let k = 0; k < numCars; k++) {
       let mesh: THREE.Object3D;
       const L = t.carLen - 0.6;
-      if (t.kind === 'passenger') {
+      const lastCar = k === numCars - 1;
+      const sheet = t.kind === 'passenger' ? stockCar(k === 0 || lastCar ? 'cabcar' : 'coach', L, lastCar && k > 0)
+        : k === 0 ? stockCar('loco', 22)
+        : lastCar ? stockCar('caboose', 12)
+        : stockCar((['hopper', 'hopper', 'tanker', 'boxcar', 'boxcar', 'flatcar', 'wellcar', 'autorack'] as const)[Math.floor(r() * 8)], L);
+      if (sheet) {
+        mesh = sheet;
+        if (t.kind !== 'passenger' && k === 0) for (const sx of [-0.85, 0.85]) { const hl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.12), locoLightMat); hl.position.set(sx, 2.55, 11.0); mesh.add(hl); }
+      } else if (t.kind === 'passenger') {
         const m = new THREE.Mesh(new THREE.BoxGeometry(3.1, 3.45, L), k === 0 || k === t.cars - 1 ? paxCab : pax);
         const o2 = new THREE.Group();
         addBogies(o2, L);

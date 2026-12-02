@@ -1,0 +1,17 @@
+{
+ "id": "wellcar",
+ "faces": 39998,
+ "bounds": [
+  [
+   -1.549,
+   0.002,
+   -7.999
+  ],
+  [
+   1.552,
+   5.999,
+   8.002
+  ]
+ ],
+ "source": "Hunyuan3D-2mv from the sheet elevations (rail_shell.py)"
+}

@@ -65,5 +65,9 @@ for (const [k, t] of plain.entries()) {
 const tr = await page.evaluate(() => { const L = window.apexWorld.sim(), T = L.world.trains; const t = T.trains.find((t) => t.kind !== 'passenger' && t.state === 'run') ?? T.trains[0]; if (!t) return null; const p = { x: 0, z: 0, y: 0, yaw: 0 }; T.place(t, 30, p); return { x: p.x, z: p.z, yaw: p.yaw, kind: t.kind }; });
 console.log('train', JSON.stringify(tr));
 if (tr) { await page.evaluate((t) => { const R = window.regionViewer, s = Math.sin(t.yaw), c = Math.cos(t.yaw); R.cam(t.x + c * 18 - s * 10, R.groundH(t.x, t.z) + 3, t.z - s * 18 - c * 10, t.x, R.groundH(t.x, t.z) + 2, t.z); }, tr); await page.waitForTimeout(3000); await skipCoach(); await page.screenshot({path: path.join(out, 'train.jpg'), quality: 82}); }
+// a passenger train, the same way
+const tp = await page.evaluate(() => { const L = window.apexWorld.sim(), T = L.world.trains; const t = T.trains.find((t) => t.kind === 'passenger' && t.state === 'run') ?? T.trains[0]; if (!t) return null; const p = { x: 0, z: 0, y: 0, yaw: 0 }; T.place(t, 30, p); return { x: p.x, z: p.z, yaw: p.yaw, kind: t.kind }; });
+console.log('passenger train', JSON.stringify(tp));
+if (tp) { await page.evaluate((t) => { const R = window.regionViewer, s = Math.sin(t.yaw), c = Math.cos(t.yaw); R.cam(t.x + c * 18 - s * 10, R.groundH(t.x, t.z) + 3, t.z - s * 18 - c * 10, t.x, R.groundH(t.x, t.z) + 2, t.z); }, tp); await page.waitForTimeout(3000); await skipCoach(); await page.screenshot({path: path.join(out, 'train_passenger.jpg'), quality: 82}); }
 console.log('errors', errors.slice(0, 5));
 await browser.close();

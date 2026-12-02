@@ -1,0 +1,17 @@
+{
+ "id": "autorack",
+ "faces": 39998,
+ "bounds": [
+  [
+   -1.601,
+   -0.004,
+   -7.999
+  ],
+  [
+   1.6,
+   5.9,
+   8.0
+  ]
+ ],
+ "source": "Hunyuan3D-2mv from the sheet elevations (rail_shell.py)"
+}

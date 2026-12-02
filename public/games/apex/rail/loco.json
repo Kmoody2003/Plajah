@@ -1,0 +1,17 @@
+{
+ "id": "loco",
+ "faces": 39998,
+ "bounds": [
+  [
+   -1.544,
+   0.0,
+   -10.999
+  ],
+  [
+   1.55,
+   4.601,
+   10.997
+  ]
+ ],
+ "source": "Hunyuan3D-2mv from the sheet elevations (rail_shell.py)"
+}
