@@ -50,7 +50,7 @@ export class SatnavUi {
   private picker: HTMLElement;
   private offSince = 0; private lastReroute = 0;
   readonly voice: AriaDeviceVoice;
-  constructor(readonly nav: Satnav, readonly places: () => Place[], readonly playerPos: () => { x: number; z: number } | null, onSpeaking?: (on: boolean) => void) {
+  constructor(public nav: Satnav, readonly places: () => Place[], readonly playerPos: () => { x: number; z: number } | null, onSpeaking?: (on: boolean) => void) {
     this.voice = new AriaDeviceVoice(onSpeaking);
     try { this.voice.enabled = localStorage.getItem('apex.gps.voice') !== '0'; } catch { /* storage blocked */ }
     this.panel = document.createElement('div');

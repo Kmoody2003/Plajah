@@ -6,8 +6,8 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
-  buildMine, ceilAt, floorAt, pushOut, sdfAt, surfaceAt, courseIndex, MineRace, CAGE, DEPTH, NX, NZ, RES, X0, Z0,
-  type Equip, type MineLayout, type RaceEvent,
+  buildMine, ceilAt, floorAt, pushOut, sdfAt, surfaceAt, courseIndex, MineRace, MineRivals, CAGE, DEPTH, NX, NZ, RES, X0, Z0,
+  type Equip, type MineLayout, type RaceEvent, type Rival,
 } from './saltMine';
 
 export interface MineHost {
@@ -45,6 +45,9 @@ export class SaltMine {
   underground = false;
   private built = false;
   private race: MineRace | null = null;
+  private rivals: MineRivals | null = null;
+  private rivalCars: THREE.Group[] = [];
+  private finishPos = 0;
   private countdown = 0;
   private hud: HTMLDivElement | null = null;
   private lamps: THREE.Vector3[] = [];
@@ -378,18 +381,19 @@ export class SaltMine {
     car.pos.y = this.ground(car.pos.x, car.pos.z) + 0.5;
     car.yaw = st.yaw; car.vel.set(0, 0, 0); car.speedMps = 0; car.angularVel = 0; car.verticalVel = 0;
     this.race = new MineRace(this.m, 3); this.countdown = 3.4; this.idx = -1; this.fallen.clear(); this.clearChunks(); this.exitT = 0;
+    this.rivals = new MineRivals(this.m, 3); this.finishPos = 0; this.placeRivals();
     if (this.host.discover('saltmine')) this.host.banner('DISCOVERED · THE SALT MINE · 1,200 FT UNDER THE CITY', 'gold', 4200);
     else this.host.banner('DESCENDING 1,200 FT · PLAJAH SALT MINE', 'gold', 2600);
     this.showHud(true);
   }
   /** come back up: the car out in front of the portal */
   leave(car: CarLike, groundAt: (x: number, z: number) => number): void {
-    this.underground = false; this.world.visible = false; this.race = null; this.showHud(false); this.clearChunks();
+    this.underground = false; this.world.visible = false; this.race = null; this.rivals = null; this.showHud(false); this.clearChunks();
     const e = this.exitPose();
     car.pos.set(e.x, groundAt(e.x, e.z) + 0.6, e.z); car.yaw = e.yaw; car.vel.set(0, 0, 0); car.speedMps = 0; car.angularVel = 0; car.verticalVel = 0;
     this.host.banner('BACK AT THE SURFACE', 'gold', 1800);
   }
-  stop(): void { if (this.underground) { this.underground = false; this.world.visible = false; this.race = null; this.showHud(false); this.clearChunks(); } }
+  stop(): void { if (this.underground) { this.underground = false; this.world.visible = false; this.race = null; this.rivals = null; this.showHud(false); this.clearChunks(); } }
 
   /** each frame under ground, after the car has moved: the walls, the machines, the hazards, the race; returns 'up' when the cage takes it back */
   step(dt: number, car: CarLike, now: number): 'up' | null {
@@ -404,6 +408,15 @@ export class SaltMine {
       for (const s of this.solids) {
         const dx = cx - s.x, dz = cz - s.z, d = Math.hypot(dx, dz), min = s.r + 1.15;
         if (d < min && d > 1e-3) { lx += (dx / d) * (min - d); lz += (dz / d) * (min - d); hit = Math.max(hit, this.bounce(car, dx / d, dz / d)); }
+      }
+      // the rivals: two circles along each car; contact shoves both and costs the rival a moment
+      for (const r of this.rivals?.rivals ?? []) for (const ro of [-1.4, 1.4]) {
+        const rx = r.x + Math.sin(r.yaw) * ro, rz = r.z + Math.cos(r.yaw) * ro, dx = cx - rx, dz = cz - rz, d = Math.hypot(dx, dz), min = 2.3;
+        if (d < min && d > 1e-3) {
+          lx += (dx / d) * (min - d) * 0.6; lz += (dz / d) * (min - d) * 0.6; r.lane -= this.rivalSide(r, dx / d, dz / d) * (min - d) * 0.4;
+          const rel = (car.vel.x - Math.sin(r.yaw) * r.v) * (dx / d) + (car.vel.z - Math.cos(r.yaw) * r.v) * (dz / d);
+          if (rel < 0) { car.vel.x -= 1.1 * rel * (dx / d); car.vel.z -= 1.1 * rel * (dz / d); car.speedMps = Math.hypot(car.vel.x, car.vel.z); hit = Math.max(hit, Math.min(1, -rel / 14)); r.bump = 0.8; }
+        }
       }
     }
     // the haul truck shuttles out across the corner and back, waiting at each end
@@ -433,8 +446,15 @@ export class SaltMine {
         const before = Math.ceil(this.countdown); this.countdown -= dt; const after = Math.ceil(this.countdown);
         if (after !== before && after > 0) this.host.banner(String(after), 'gold', 700);
         if (this.countdown <= 0) this.host.banner('GO!', 'gold', 900);
-      } else for (const e of this.race.step(dt, lx, lz)) this.onRace(e);
+      } else {
+        for (const e of this.race.step(dt, lx, lz)) this.onRace(e);
+        if (this.rivals) {
+          const pi = courseIndex(this.m, lx, lz, this.idx);
+          this.rivals.step(dt, { p: this.race.progress(), lane: this.rivals.laneOf(lx, lz, pi), v: car.speedMps });
+        }
+      }
     }
+    this.placeRivals(now);
     if (this.race?.done) { this.exitT += dt; }
     this.idx = courseIndex(this.m, lx, lz, this.idx);
     this.updateHud();
@@ -442,6 +462,25 @@ export class SaltMine {
     // the cage: drive in and it takes you up
     if (Math.hypot(lx - CAGE.x, lz - CAGE.z) < CAGE.r && (this.race?.done || this.countdown <= 0) && car.speedMps < 8) return 'up';
     return null;
+  }
+
+  /** which side of the rival's line a push comes from (+1: from its left) */
+  private rivalSide(r: Rival, nx: number, nz: number): number { return Math.sign(nx * -Math.cos(r.yaw) + nz * Math.sin(r.yaw)) || 1; }
+
+  /** the rivals' cars where the race has them: on the mine floor, nosed along the line, wheels turning */
+  private placeRivals(now = 0): void {
+    const rv = this.rivals; if (!rv) { for (const g of this.rivalCars) g.visible = false; return; }
+    rv.rivals.forEach((r, k) => {
+      let g = this.rivalCars[k];
+      if (!g) { g = makeRivalCar(r.color, r.name); this.rivalCars[k] = g; this.world.add(g); }
+      g.visible = true;
+      const fx = Math.sin(r.yaw), fz = Math.cos(r.yaw);
+      const yf = floorAt(r.x + fx * 1.4, r.z + fz * 1.4), yb = floorAt(r.x - fx * 1.4, r.z - fz * 1.4);
+      g.position.set(r.x, (yf + yb) / 2, r.z); g.rotation.set(0, r.yaw, 0); g.rotateX(-Math.atan2(yf - yb, 2.8));
+      const spin = (g.userData.spin = ((g.userData.spin as number) ?? 0) + r.v * 0.016 / 0.36);
+      for (const w of g.userData.wheels as THREE.Object3D[]) w.rotation.x = spin;
+      const beacon = g.userData.beacon as THREE.Mesh | undefined; if (beacon) beacon.visible = Math.floor(now / 350) % 2 === 0;
+    });
   }
 
   /** take the speed into a wall out of the car, a little back the other way; returns how hard it was */
@@ -461,8 +500,10 @@ export class SaltMine {
     } else if (e.kind === 'finish') {
       const record = e.best < this.best;
       if (record) { this.best = e.best; localStorage.setItem(BEST_KEY, String(e.best)); }
-      this.host.banner(`FINISHED · ${fmt(e.total)} · BEST LAP ${fmt(e.best)}${record ? ' · MINE RECORD' : ''} · THE CAGE TAKES YOU UP`, 'gold', 5200);
-      this.host.grant(record ? 900 : 500, record ? 160 : 90);
+      const pos = this.finishPos = this.rivals ? this.rivals.position(0, true, e.total) : 1, of = 1 + (this.rivals?.rivals.length ?? 0);
+      this.host.banner(`FINISHED ${ordinal(pos)} OF ${of} · ${fmt(e.total)} · BEST LAP ${fmt(e.best)}${record ? ' · MINE RECORD' : ''} · THE CAGE TAKES YOU UP`, 'gold', 5600);
+      const purse = [900, 600, 450, 300][pos - 1] ?? 300;
+      this.host.grant(purse + (record ? 400 : 0), (record ? 160 : 90) + (pos === 1 ? 60 : 0));
     } else if (e.kind === 'wrong') this.host.banner('WRONG WAY', 'red', 1200);
   }
 
@@ -528,11 +569,40 @@ export class SaltMine {
   private updateHud(): void {
     if (!this.hud || !this.race) return;
     const r = this.race, lapT = r.done ? r.laps[r.laps.length - 1] ?? 0 : Math.max(0, r.t - r.lapStart);
-    this.hud.innerHTML = `<span><b>SALT MINE GP</b></span><span>LAP ${Math.min(r.totalLaps, r.lap + 1)}/${r.totalLaps}</span><span class="t">${this.countdown > 0 ? '–' : fmt(lapT)}</span><span>BEST ${Number.isFinite(r.bestLap) ? fmt(r.bestLap) : Number.isFinite(this.best) ? fmt(this.best) : '—'}</span>${r.done ? '<span>drive to the <b>CAGE</b> to go up</span>' : ''}`;
+    const of = 1 + (this.rivals?.rivals.length ?? 0), pos = r.done ? this.finishPos : this.rivals ? this.rivals.position(r.progress()) : 1;
+    this.hud.innerHTML = `<span><b>SALT MINE GP</b></span><span>POS <b>${pos}</b>/${of}</span><span>LAP ${Math.min(r.totalLaps, r.lap + 1)}/${r.totalLaps}</span><span class="t">${this.countdown > 0 ? '–' : fmt(lapT)}</span><span>BEST ${Number.isFinite(r.bestLap) ? fmt(r.bestLap) : Number.isFinite(this.best) ? fmt(this.best) : '—'}</span>${r.done ? '<span>drive to the <b>CAGE</b> to go up</span>' : ''}`;
   }
 }
 
 const fmt = (t: number): string => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+const ordinal = (n: number): string => n + (n === 1 ? 'ST' : n === 2 ? 'ND' : n === 3 ? 'RD' : 'TH');
+
+/** a mine crew's race buggy: a tube-frame body in the driver's colour, a roll cage, big dirt tyres, a light bar and the amber mine beacon */
+function makeRivalCar(color: number, name: string): THREE.Group {
+  const g = new THREE.Group(); g.name = 'mine-rival:' + name;
+  const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.3 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1b1b1e, roughness: 0.8 });
+  const tube = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.5, metalness: 0.6 });
+  const tyre = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.95 });
+  const lamp = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff1cc, emissiveIntensity: 4 });
+  const tail = new THREE.MeshStandardMaterial({ color: 0x400000, emissive: 0xff2010, emissiveIntensity: 2.5 });
+  const amber = new THREE.MeshStandardMaterial({ color: 0x664000, emissive: 0xffa000, emissiveIntensity: 5 });
+  const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); b.castShadow = true; g.add(b); return b; };
+  box(1.9, 0.5, 3.6, paint, 0, 0.75, 0);                       // the tub
+  box(1.7, 0.3, 1.1, paint, 0, 0.95, 1.35);                    // the nose
+  box(1.5, 0.12, 1.6, dark, 0, 1.06, -0.3);                    // the seats under the cage
+  for (const [x, z] of [[-0.75, 0.5], [0.75, 0.5], [-0.75, -1.1], [0.75, -1.1]]) box(0.08, 1.0, 0.08, tube, x, 1.5, z);   // the cage posts
+  box(1.58, 0.08, 0.08, tube, 0, 2.0, 0.5); box(1.58, 0.08, 0.08, tube, 0, 2.0, -1.1);
+  box(0.08, 0.08, 1.68, tube, -0.75, 2.0, -0.3); box(0.08, 0.08, 1.68, tube, 0.75, 2.0, -0.3);
+  box(1.3, 0.14, 0.18, lamp, 0, 2.08, 0.5);                    // the light bar
+  for (const x of [-0.6, 0.6]) { box(0.34, 0.2, 0.06, lamp, x, 0.92, 1.92); box(0.3, 0.14, 0.06, tail, x, 0.86, -1.82); }
+  g.userData.beacon = box(0.22, 0.18, 0.22, amber, 0, 2.18, -1.1);
+  const wheels: THREE.Object3D[] = [];
+  const wg = new THREE.CylinderGeometry(0.46, 0.46, 0.36, 14); wg.rotateZ(Math.PI / 2);
+  for (const [x, z] of [[-1.05, 1.25], [1.05, 1.25], [-1.05, -1.25], [1.05, -1.25]]) { const w = new THREE.Mesh(wg, tyre); w.position.set(x, 0.46, z); w.castShadow = true; g.add(w); wheels.push(w); }
+  g.userData.wheels = wheels;
+  return g;
+}
 
 function mergeGeos(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const pos: number[] = [], nor: number[] = [];

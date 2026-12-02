@@ -42,6 +42,8 @@ export class WeatherRig {
   target: WxParams = copyP(WEATHERS.partly.p);
   name = 'partly';
   flash = 0;
+  /** under cover (the salt mine, 366 m down): no rain, no wet, no lightning; the weather picks up again on the way out */
+  sheltered = false;
   private fast = false;
   private nextBolt = 6;
   private t = 0;
@@ -173,10 +175,11 @@ export class WeatherRig {
     const k = 1 - Math.exp(-dt / (this.fast ? 0.9 : 7));
     const c = this.cur as unknown as Record<string, number>, tg = this.target as unknown as Record<string, number>;
     for (const key of Object.keys(c)) c[key] += (tg[key] - c[key]) * k;
+    if (this.sheltered) { this.cur.rain = 0; this.cur.wet = 0; this.flash = 0; }
     this.stepWind(dt);
     // lightning: bright flashes with thunder a moment later
     this.flash = Math.max(0, this.flash - dt * 6);
-    if (WEATHERS[this.name].storm && this.cur.rain > 0.8) {
+    if (WEATHERS[this.name].storm && this.cur.rain > 0.8 && !this.sheltered) {
       this.nextBolt -= dt;
       if (this.nextBolt <= 0) {
         this.flash = 1;

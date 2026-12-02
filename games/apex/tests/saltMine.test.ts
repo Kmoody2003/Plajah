@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMine, ceilAt, courseIndex, floorAt, inLagoon, MineRace, pushOut, sdfAt, surfaceAt, LAGOON } from '../src/mine/saltMine';
+import { buildMine, ceilAt, courseIndex, floorAt, inLagoon, MineRace, MineRivals, pushOut, sdfAt, speedProfile, surfaceAt, LAGOON } from '../src/mine/saltMine';
 
 const m = buildMine();
 
@@ -55,4 +55,28 @@ test('a race: three laps round the line finish with lap times; cutting across do
   const back = new MineRace(m, 1); const be: string[] = [];
   for (let k = 0; k < 60; k++) { const p = c[(i0 + 200 - k) % n]; for (const e of back.step(0.1, p[0], p[1])) be.push(e.kind); }
   assert.ok(be.includes('wrong'), be.join(','));
+});
+
+test('rivals: a speed for every bend, three laps at a racing pace inside the workings, passing in the open and the order called right', () => {
+  const prof = speedProfile(m);
+  assert.ok(Math.min(...prof) > 6 && Math.max(...prof) <= 28, `${Math.min(...prof).toFixed(1)}..${Math.max(...prof).toFixed(1)} m/s`);
+  const rv = new MineRivals(m, 3), dt = 1 / 30;
+  let tightest = Infinity, mid = 0;
+  const parked = { p: -7, lane: 0, v: 0 };                        // a player who never leaves the grid
+  for (let k = 0; k < 30 * 400 && !rv.rivals.every((r) => r.done); k++) {
+    rv.step(dt, parked);
+    for (const r of rv.rivals) tightest = Math.min(tightest, sdfAt(m, r.x, r.z));
+    if (k === 30 * 20) mid = rv.position(parked.p);
+  }
+  assert.ok(rv.rivals.every((r) => r.done), rv.rivals.map((r) => `${r.name} ${r.p.toFixed(0)}`).join(' '));
+  for (const r of rv.rivals) { const lap = r.finishT / 3; assert.ok(lap > 35 && lap < 90, `${r.name} ${lap.toFixed(1)} s a lap`); }
+  assert.ok(tightest > 1.2, `a rival came within ${tightest.toFixed(2)} m of the rock`);
+  assert.equal(mid, 4, 'left on the grid: last');
+  assert.equal(rv.position(1e9), 1 + 3, 'finished rivals are ahead of an unfinished player');
+  assert.equal(rv.position(0, true, 1), 1, 'home before them all: first');
+  // the race counts progress from the line: behind it at the start is below zero
+  const race = new MineRace(m, 3), c = m.course.xz, n = c.length, i0 = courseIndex(m, m.start.x, m.start.z);
+  race.step(0.1, c[(i0 - 3 + n) % n][0], c[(i0 - 3 + n) % n][1]); assert.ok(race.progress() < 0);
+  for (let k = 0; k < 40; k++) race.step(0.1, c[(i0 + k) % n][0], c[(i0 + k) % n][1]);
+  assert.ok(race.progress() > 60 && race.progress() < 90, `${race.progress()}`);
 });

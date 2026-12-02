@@ -102,6 +102,11 @@ export class RacingHud {
     this.root.querySelector('.race-location')!.textContent = name;
     this.time = 0;
   }
+  /** one more road on the minimap (a hidden road found mid-drive) */
+  addRoad(r: MapRoadLayer): void {
+    if (r.points.length < 2) return;
+    this.roads.push({ points: r.points, kind: r.kind, minX: Math.min(...r.points.map((p) => p.x)), minZ: Math.min(...r.points.map((p) => p.z)), maxX: Math.max(...r.points.map((p) => p.x)), maxZ: Math.max(...r.points.map((p) => p.z)) });
+  }
   /** the speedometer cluster: hidden while the player is on foot or flying */
   setInstruments(on: boolean): void {
     const el = this.root.querySelector<HTMLElement>('.race-instruments');

@@ -268,6 +268,12 @@ export class MineRace {
   constructor(readonly m: MineLayout, readonly totalLaps = 3) {}
   /** the distance along the lap from the start line */
   along(i: number): number { const s0 = this.m.course.s[courseIndex(this.m, this.m.start.x, this.m.start.z)]; return (this.m.course.s[i] - s0 + this.m.course.length) % this.m.course.length; }
+  /** metres raced from the line (behind the line before the first gate counts as below zero): the order with the rivals */
+  progress(): number {
+    if (this.idx < 0) return -10;
+    const L = this.m.course.length, a = this.along(this.idx);
+    return this.lap * L + (this.gate === 0 && a > L / 2 ? a - L : a);
+  }
   step(dt: number, x: number, z: number): RaceEvent[] {
     const ev: RaceEvent[] = [];
     if (this.done) return ev;
@@ -290,5 +296,103 @@ export class MineRace {
       }
     }
     return ev;
+  }
+}
+
+// ---------- the rivals: three mine-crew drivers on the same line ----------
+/** the fastest each course sample can be taken: grip round the bend (v^2 = a r), then braking back from each slow corner and accelerating out of it */
+export function speedProfile(m: MineLayout, aLat = 10.5, vMax = 28, aBrake = 9, aAcc = 5.5): Float32Array {
+  const c = m.course.xz, n = c.length, v = new Float32Array(n), K = 4;
+  for (let i = 0; i < n; i++) {
+    const a = c[(i - K + n) % n], b = c[i], d = c[(i + K) % n];
+    const ab = Math.hypot(b[0] - a[0], b[1] - a[1]), bd = Math.hypot(d[0] - b[0], d[1] - b[1]), ad = Math.hypot(d[0] - a[0], d[1] - a[1]);
+    const cross = Math.abs((b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]));
+    const r = cross < 1e-6 ? Infinity : (ab * bd * ad) / (2 * cross);
+    v[i] = Math.min(vMax, Math.sqrt(aLat * r));
+  }
+  for (const h of m.hazards) if (h.kind === 'brine' || h.kind === 'washboard' || h.kind === 'hump') {
+    for (let i = 0; i < n; i++) if (Math.hypot(c[i][0] - h.x, c[i][1] - h.z) < h.r + 2) v[i] = Math.min(v[i], h.kind === 'brine' ? 15 : 18);
+  }
+  const ds = m.course.length / n;
+  for (let pass = 0; pass < 2; pass++) {                       // round the loop twice so the start line is settled from both sides
+    for (let k = 2 * n - 1; k >= 0; k--) { const i = k % n, j = (i + 1) % n; v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * aBrake * ds)); }
+    for (let k = 0; k < 2 * n; k++) { const i = (k + 1) % n, j = k % n; v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * aAcc * ds)); }
+  }
+  return v;
+}
+
+export interface Rival { name: string; color: number; skill: number; p: number; v: number; lane: number; laneTo: number; x: number; z: number; yaw: number; done: boolean; finishT: number; bump: number }
+export const RIVAL_CREW: { name: string; color: number; skill: number }[] = [
+  { name: 'Halite Hank', color: 0xe8a21c, skill: 0.93 },
+  { name: 'Marisol "Brine" Vega', color: 0x2f8fe0, skill: 0.965 },
+  { name: 'Deacon Rook', color: 0xd23a2a, skill: 0.99 },
+];
+
+/** the rivals' race: each runs its own distance along the line (p, metres from the start line), at the speed the line allows times its skill,
+ *  holds a lane across the drift and moves over to pass, and follows when it cannot get by */
+export class MineRivals {
+  readonly rivals: Rival[];
+  readonly prof: Float32Array;
+  private s0: number; private n: number; private L: number;
+  t = 0;
+  constructor(readonly m: MineLayout, readonly totalLaps = 3, crew = RIVAL_CREW) {
+    this.prof = speedProfile(m); this.n = m.course.xz.length; this.L = m.course.length;
+    this.s0 = m.course.s[courseIndex(m, m.start.x, m.start.z)];
+    const grid: [number, number][] = [[-7, 3.6], [-15, -2.4], [-15, 2.4]];          // alongside the player (who is 7 m back in the middle), then the second row
+    this.rivals = crew.map((c, k) => ({ ...c, p: grid[k % 3][0] - 8 * Math.floor(k / 3), v: 0, lane: grid[k % 3][1], laneTo: grid[k % 3][1], x: 0, z: 0, yaw: 0, done: false, finishT: 0, bump: 0 }));
+    for (const r of this.rivals) this.place(r);
+  }
+  /** the course sample at a distance from the line */
+  private at(p: number): { i: number; f: number } {
+    const S = ((this.s0 + p) % this.L + this.L) % this.L, s = this.m.course.s;
+    let lo = 0, hi = this.n - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (s[mid] <= S) lo = mid; else hi = mid - 1; }
+    const nx = (lo + 1) % this.n, seg = (nx === 0 ? this.L : s[nx]) - s[lo];
+    return { i: lo, f: seg > 1e-6 ? (S - s[lo]) / seg : 0 };
+  }
+  private place(r: Rival): void {
+    const { i, f } = this.at(r.p), c = this.m.course.xz, a = c[i], b = c[(i + 1) % this.n];
+    const tx = b[0] - a[0], tz = b[1] - a[1], tl = Math.hypot(tx, tz) || 1;
+    const room = Math.max(0, sdfAt(this.m, a[0] + tx * f, a[1] + tz * f) - 2.4);
+    r.lane = Math.max(-room, Math.min(room, r.lane));
+    r.x = a[0] + tx * f + (-tz / tl) * r.lane; r.z = a[1] + tz * f + (tx / tl) * r.lane; r.yaw = Math.atan2(tx, tz);
+  }
+  /** the signed offset of a point across the line (left of the direction of travel is +) */
+  laneOf(x: number, z: number, idx: number): number {
+    const c = this.m.course.xz, a = c[idx], b = c[(idx + 1) % this.n], tx = b[0] - a[0], tz = b[1] - a[1], tl = Math.hypot(tx, tz) || 1;
+    return ((x - a[0]) * -tz + (z - a[1]) * tx) / tl;
+  }
+  /** each frame once the lights are green; the player's progress and lane (to pass and not to run into) */
+  step(dt: number, player: { p: number; lane: number; v: number }): void {
+    this.t += dt;
+    const others = (r: Rival) => [...this.rivals.filter((o) => o !== r).map((o) => ({ p: o.p, lane: o.lane, v: o.v })), player];
+    for (const r of this.rivals) {
+      if (r.done) { r.v = Math.max(0, r.v - 6 * dt); r.p += r.v * dt; this.place(r); continue; }
+      const { i } = this.at(r.p);
+      // a little give and take: a long way ahead of the player eases off, a long way behind pushes
+      const gap = r.p - player.p, band = gap > 120 ? 0.97 : gap < -120 ? 1.03 : 1;
+      let target = this.prof[(i + 3) % this.n] * r.skill * band;
+      // the car ahead in the same lane: move over if there is room, else follow it
+      let ahead: { p: number; lane: number; v: number } | null = null;
+      for (const o of others(r)) { const d = o.p - r.p; if (d > 0 && d < 14 && Math.abs(o.lane - r.lane) < 2.6 && (!ahead || d < ahead.p - r.p)) ahead = o; }
+      if (ahead) {
+        const room = Math.max(0, sdfAt(this.m, this.m.course.xz[i][0], this.m.course.xz[i][1]) - 2.4);
+        const left = ahead.lane + 3, right = ahead.lane - 3;
+        if (Math.abs(r.laneTo - ahead.lane) < 2.6) r.laneTo = left <= room ? left : right >= -room ? right : r.laneTo;
+        if (ahead.p - r.p < 8 && Math.abs(r.laneTo - ahead.lane) < 2.6) target = Math.min(target, ahead.v * 0.97);
+      } else if (Math.abs(r.laneTo) > 0.5 && Math.random() < dt * 0.15) r.laneTo *= 0.5;   // back toward the line once clear
+      if (r.bump > 0) { r.bump -= dt; target *= 0.75; }
+      if (target > r.v) r.v = Math.min(target, r.v + 5.5 * Math.min(1, 0.4 + r.v / 12) * dt);   // pulls hard once rolling
+      else r.v = Math.max(target, r.v - 9 * dt);
+      const before = r.p; r.p += r.v * dt;
+      r.lane += Math.max(-1.6 * dt, Math.min(1.6 * dt, r.laneTo - r.lane));
+      this.place(r);
+      if (before < this.totalLaps * this.L && r.p >= this.totalLaps * this.L) { r.done = true; r.finishT = this.t; }
+    }
+  }
+  /** the player's place (1 = leading) from the progress; at the finish, behind every rival already home */
+  position(playerP: number, playerDone = false, playerT = 0): number {
+    let pos = 1;
+    for (const r of this.rivals) if (playerDone ? r.done && r.finishT < playerT : r.done || r.p > playerP) pos++;
+    return pos;
   }
 }

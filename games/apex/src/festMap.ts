@@ -25,12 +25,14 @@ export interface FestMapOpts {
   route?: () => { x: number; z: number }[] | null;
   waypoint?: () => { x: number; z: number; name: string } | null;
   onWaypoint?: (x: number, z: number) => void;
+  /** secret places the driver has found (the salt mine's shaft head): a pin and a name, off the map until found */
+  pins?: () => { name: string; x: number; z: number; color: string; glyph: string }[];
 }
 
 const MPP = 8;              // base image resolution, metres per pixel
 const FILTERS = [['roads', 'Roads', '#ffffff'], ['sites', 'Festival sites', '#ff2d9a'], ['trap', 'Speed traps', '#ff8c00'], ['zone', 'Speed zones', '#ffd166'], ['drift', 'Drift zones', '#00e5ff'], ['danger', 'Danger signs', '#ffc400']] as const;
 
-export function createFestMap(o: FestMapOpts): { open(): void; close(): void; toggle(): void; isOpen(): boolean } {
+export function createFestMap(o: FestMapOpts): { open(): void; close(): void; toggle(): void; isOpen(): boolean; refresh(): void } {
   const W = Math.ceil((o.bounds.maxX - o.bounds.minX) / MPP), H = Math.ceil((o.bounds.maxZ - o.bounds.minZ) / MPP);
   let base: HTMLCanvasElement | null = null;
   const toPx = (x: number, z: number): [number, number] => [(x - o.bounds.minX) / MPP, (z - o.bounds.minZ) / MPP];
@@ -173,6 +175,13 @@ export function createFestMap(o: FestMapOpts): { open(): void; close(): void; to
       g.restore();
       hits.push({ x, y: y - 22 * kz, r: 16 * kz, site: s });
     }
+    for (const pn of o.pins?.() ?? []) {
+      const [x, y] = scr(...toPx(pn.x, pn.z));
+      if (x < -40 || y < -40 || x > cv.width + 40 || y > cv.height + 40) continue;
+      icon(g, x, y, 'diamond', pn.color, 9 * kz, pn.glyph);
+      g.font = `700 ${Math.round(12 * kz)}px Outfit`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = 'rgba(0,0,0,.6)'; g.fillText(pn.name, x + 1, y - 17 * kz + 1); g.fillStyle = pn.color; g.fillText(pn.name, x, y - 17 * kz);
+    }
     // the satnav route: a dark casing with a bright line, and the destination pin
     const rt = o.route?.();
     if (rt && rt.length > 1) {
@@ -253,5 +262,7 @@ export function createFestMap(o: FestMapOpts): { open(): void; close(): void; to
     o.onOpen?.();
   }
   function close(): void { if (root.style.display === 'none') return; root.style.display = 'none'; removeEventListener('resize', resize); o.onClose?.(); }
-  return { open, close, toggle: () => (root.style.display === 'none' ? open() : close()), isOpen: () => root.style.display !== 'none' };
+  /** the roads changed (a hidden road was found): the base map is drawn again the next time it opens, or now if it is open */
+  function refresh(): void { base = null; if (root.style.display !== 'none') { base = buildBase(); draw(); } }
+  return { open, close, toggle: () => (root.style.display === 'none' ? open() : close()), isOpen: () => root.style.display !== 'none', refresh };
 }

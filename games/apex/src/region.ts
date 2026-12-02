@@ -4015,12 +4015,17 @@ let wxPlan: { t: number; w: string }[] | null = null, wxPlanT = 0, wxPlanI = -1;
 const cloudBase = new Map<THREE.Mesh, number>();
 const WX_GREY = new THREE.Color(0x7d8794), WX_TINT = new THREE.Color(0.52, 0.58, 0.68), tmpC = new THREE.Color();
 let wxGripSpec: typeof CARS.kestrel | null = null;       // the car's spec with the weather's grip folded in
+let mineWxSaved: { wet: number; pool: number } | null = null;                         // the surface's wet and puddles, kept while the car is in the mine
 function stepWeather(dt: number): void {
   stepDayNight(dt);
-  wx.step(dt, camera.position, mapMode, driving ? Math.abs(driving.ps.speedMps) : 0, false);
+  const below = !!saltMineRt?.underground;
+  wx.sheltered = below;                                                                // 366 m down: no rain, no lightning, a dry floor
+  if (below) { mineWxSaved ??= { wet: roadWater.wetness, pool: poolLevel }; roadWater.wetness = 0; roadWater.pooling = 0; poolLevel = 0; }
+  else if (mineWxSaved) { roadWater.wetness = mineWxSaved.wet; roadWater.pooling = poolLevel = mineWxSaved.pool; mineWxSaved = null; }
+  wx.step(dt, camera.position, mapMode, driving ? Math.abs(driving.ps.speedMps) : 0, below);
   const w = wx.cur;
   // Don't soak or pool the race track while hovering storm forecast cards on the overview menu
-  if (!mapMode) {
+  if (!mapMode && !below) {
     roadWater.pooling = poolLevel;
     roadWater.update(dt, w.rain, w.sun, w.wind);
   }
@@ -5730,7 +5735,14 @@ function buildFurniture(): void {
       if (hiddenData.length) {
         const hr = buildScenicRoads(hiddenData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep); hr.group.name = 'hidden-road-surfaces'; furnitureGroup.add(hr.group); driveSurfaces.push(...hr.decks);
         hiddenInst = new HiddenRoads({ scene, banner: (t, k, ms) => showBanner(t, k, ms), discover: (k) => fishing.journal.discover(k), known: (k) => fishing.journal.data.discovered.includes(k) }, hiddenData);
-        hiddenInst.onFind = (r) => hiddenMapQueue.push({ xz: r.xz, kind: r.surface === 'gravel' ? 'dirt' : 'country', name: r.name });
+        hiddenInst.onFind = (r) => {                                                     // found mid-session: on the map, the minimap and the satnav at once
+          hiddenMapQueue.push({ xz: r.xz, kind: r.surface === 'gravel' ? 'dirt' : 'country', name: r.name }); festMap?.refresh();
+          racingHud.addRoad({ kind: r.surface === 'paved' ? 'paved' : 'dirt', points: r.xz.map((pt) => ({ x: pt[0], z: pt[1] })) });
+          if (satnavUi && satnavRoadList) {
+            satnavRoadList.push({ id: 'hid-' + r.id, cls: r.surface === 'gravel' ? 'dirt' : 'collector', pts: r.xz.map((q) => [q[0], q[1]] as [number, number]), name: r.name });
+            setTimeout(() => { if (satnavUi && satnavRoadList) satnavUi.nav = new Satnav(satnavRoadList); }, 0);
+          }
+        };
       }
       scenicRails = railIndex(sr.rails);
       const pavedPts = scenicData.filter((r) => r.surface === 'paved').flatMap((r) => r.xz.map((p) => ({ x: p[0], z: p[1] })));
@@ -5801,6 +5813,7 @@ function buildFurniture(): void {
         route: () => satnavUi?.route?.pts ?? null,
         waypoint: () => satnavUi?.route ? satnavUi.route.dest : null,
         onWaypoint: (x, z) => { void ensureSatnav().then((ui) => ui?.setDestination(x, z, 'Waypoint')); },
+        pins: () => { const h = saltMineFound(); return h ? [{ name: 'SALT MINE', x: h.x, z: h.z, color: '#9fe8ff', glyph: '⛏' }] : []; },
       });
       addMenuCard('WORLD MAP', 'Navigation map', 'Festival sites · stunts · fast travel (M)', '#9fe8c8', () => festMap?.open());
       addEventListener('keydown', (e) => { if (e.code === 'KeyM' && !festMap?.isOpen() && !replay.active && !photo.active && !(e.target instanceof HTMLInputElement)) { keys.clear(); festMap?.open(); play.emit('map'); play.emit('map_open'); } });
@@ -7025,6 +7038,12 @@ function saltMine(): SaltMine | null {
   } catch (err) { console.warn('salt mine skipped', err); }
   return saltMineRt;
 }
+/** the shaft head, once the driver has found it (drove up to it, or into the mine): on the map and the satnav from then */
+function saltMineFound(): { x: number; z: number } | null {
+  const d = fishing.journal.data.discovered;
+  if (!d.includes('saltmine-head') && !d.includes('saltmine')) return null;
+  const m = saltMine(); return m ? { x: m.portal.x, z: m.portal.z } : null;
+}
 function mountains(): Mountains {
   if (!mountainsInst) mountainsInst = new Mountains({ scene, ground: groundH, banner: (t, k, ms) => showBanner(t, k, ms), grant: (c, xp) => garage.grant(c, xp), discover: (k) => fishing.journal.discover(k) }, [-4308, -12096]);
   return mountainsInst;
@@ -7270,6 +7289,7 @@ function stepAir(dt: number): void {
 // N opens the destination search; a click on the world map (M) sets a waypoint. The road graph covers every drivable road (country and town roads, the city
 // streets, the scenic roads, the highways, the drives into the venues and the airfield); it is built the first time the satnav is used.
 let satnavUi: SatnavUi | null = null, satnavBuilding: Promise<SatnavUi | null> | null = null;
+let satnavRoadList: (RoadInput & { name?: string | null })[] | null = null;              // the graph's roads, kept so a found hidden road can be added
 const TOWN_STREETS = ['Main Street', 'Elm Street', 'Maple Avenue', 'Church Street', 'Mill Street', 'Oak Street', 'Lake Street', 'Pine Street', 'Cedar Lane', 'Park Avenue', 'Water Street', 'School Street', 'Walnut Street', 'Chestnut Street', 'Front Street', 'High Street'];
 function ensureSatnav(): Promise<SatnavUi | null> {
   if (satnavUi) return Promise.resolve(satnavUi);
@@ -7292,6 +7312,7 @@ function ensureSatnav(): Promise<SatnavUi | null> {
     });
     scenicData.forEach((r, i) => { if (r.xz.length > 1) roads.push({ id: 'sc' + i, cls: 'collector', pts: r.xz.map((q) => [q[0], q[1]] as [number, number]), name: r.name }); });
     (hiddenInst?.found() ?? []).forEach((r) => roads.push({ id: 'hid-' + r.id, cls: r.surface === 'gravel' ? 'dirt' : 'collector', pts: r.xz.map((q) => [q[0], q[1]] as [number, number]), name: r.name }));   // a hidden road is on the satnav once found
+    satnavRoadList = roads;
     const nav = new Satnav(roads);
     console.log('satnav graph', JSON.stringify(nav.graph.stats));
     satnavUi = new SatnavUi(nav, satnavPlaces, () => (driving ? { x: driving.ps.pos.x, z: driving.ps.pos.z } : null), (on) => setMusicDuck(on ? 0.35 : 1));
@@ -7309,6 +7330,8 @@ function satnavPlaces(): Place[] {
   for (const t of wild?.list() ?? []) out.push({ name: t.name + ' trailhead', x: t.start[0], z: t.start[1], kind: t.kind === 'boardwalk' ? 'marsh' : 'trail' });
   if (air) out.push({ name: air.spec.name, x: air.spec.x, z: air.spec.z, kind: 'airfield' });
   out.push({ name: 'Halcyon Intl Airport', x: -4750, z: 4150, kind: 'airport' });
+  const head = saltMineFound();
+  if (head) out.push({ name: 'Salt Mine · No. 2 Shaft', x: head.x, z: head.z, kind: 'venue' });
   return out;
 }
 function openSatnav(): void {
@@ -8201,6 +8224,9 @@ function stepDrive(dt: number): void {
       const snapCam = () => s.camPos.set(ps.pos.x - Math.sin(ps.yaw) * 8, ps.pos.y + 3, ps.pos.z - Math.cos(ps.yaw) * 8);
       if (mine?.underground) { if (mine.step(dt, ps, performance.now()) === 'up') { mine.leave(ps, groundH); snapCam(); } }
       else if (mine && mine.atPortal(ps.pos.x, ps.pos.z)) { mine.enter(ps); snapCam(); }
+      else if (mine && Math.hypot(ps.pos.x - mine.portal.x, ps.pos.z - mine.portal.z) < 110 && fishing.journal.discover('saltmine-head')) {
+        showBanner('DISCOVERED · PLAJAH SALT CO. No. 2 SHAFT · DRIVE INTO THE PORTAL', 'gold', 4200);   // on the map from now
+      }
     }
   }
   // Universal steep-bank & road-lip gravity pushback (runs on ALL surfaces including banked curve edges & shoulders!):
