@@ -1058,7 +1058,7 @@ html body[data-pj-text] :is(
 :root { --pj-grad-select: linear-gradient(135deg, #6B0099 0%, #D40055 52%, #FF8C00 100%); --pj-grad-on: #ffffff; --pj-grad-shadow: 0 1px 2px rgba(0, 0, 0, 0.32); }
 html body :is(
   [role="tab"][aria-selected="true"], button[aria-pressed="true"], [role="radio"][aria-checked="true"], button[aria-current="true"]
-):is([class*="rounded-full"], [class*="rounded-xl"], [class*="rounded-lg"], [class*="rounded-2xl"], [class*="rounded-md"]):not([class*="border-b"]):not([class*="pj-swatch"]):not(.pj-nav-row) {
+):is([class*="rounded-full"], [class*="rounded-xl"], [class*="rounded-lg"], [class*="rounded-2xl"], [class*="rounded-md"]):not([class*="border-b"]):not([class*="pj-swatch"]):not(.pj-nav-row):not(.pj-quiet-select) {
   background-image: var(--pj-grad-select) !important;
   background-color: transparent !important;
   color: var(--pj-grad-on) !important;
@@ -1066,7 +1066,9 @@ html body :is(
   border-color: transparent !important;
   box-shadow: 0 8px 20px -10px color-mix(in srgb, var(--pj-a2, #D40055) 80%, transparent) !important;
 }
-html body :is([role="tab"][aria-selected="true"], button[aria-pressed="true"], [role="radio"][aria-checked="true"]):is([class*="rounded"]) :is(svg, span, i) { color: var(--pj-grad-on) !important; }
+html body :is([role="tab"][aria-selected="true"], button[aria-pressed="true"], [role="radio"][aria-checked="true"]):is([class*="rounded"]):not(.pj-quiet-select) :is(svg, span, i) { color: var(--pj-grad-on) !important; }
+/* .pj-quiet-select opts a control out of the gradient: lean-back surfaces (Live TV+) mark the
+   selection with a single quiet ring of their own so the picture stays the loudest thing. */
 /* Pillar / rail: the current destination's marker is the gradient. */
 html body .pj-rail-btn[style*="gradient"] { background-image: var(--pj-grad-select) !important; }
 
