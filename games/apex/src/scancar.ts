@@ -556,16 +556,22 @@ function buildLeanCabinAndDriver(accentHex = 0xb9531a, cabin?: ScanSpec['cabin']
     add(new THREE.BoxGeometry(0.24, 0.20, 0.10), dark, sx, 1.06, -0.64, -0.36, 0, 0);
   }
   add(new THREE.BoxGeometry(1.36, 0.46, 0.06), dark, 0, 0.60, -0.92);
-  // Driver torso, shoulders, arms & white racing helmet with tinted visor + accent stripe
+  // Driver torso, shoulders, arms & white racing helmet with tinted visor + accent stripe — in their own 'driver' group
+  // (the same frame as buildDriver's: lowered 6 cm), so the game can hide this stand-in and seat the player's avatar
+  const dg = new THREE.Group();
+  dg.name = 'driver';
+  dg.position.y = -0.06;
+  g.add(dg);
+  const addD = mesher(dg);
   const X = 0.40;
-  add(new THREE.BoxGeometry(0.36, 0.44, 0.22), dark, X, 0.72, -0.34, -0.22, 0, 0);
-  add(new THREE.BoxGeometry(0.08, 0.42, 0.08), dark, X + 0.21, 0.84, 0.02, 1.32, 0, 0);
-  add(new THREE.BoxGeometry(0.08, 0.42, 0.08), dark, X - 0.21, 0.84, 0.02, 1.32, 0, 0);
+  addD(new THREE.BoxGeometry(0.36, 0.44, 0.22), dark, X, 0.78, -0.34, -0.22, 0, 0);
+  addD(new THREE.BoxGeometry(0.08, 0.42, 0.08), dark, X + 0.21, 0.90, 0.02, 1.32, 0, 0);
+  addD(new THREE.BoxGeometry(0.08, 0.42, 0.08), dark, X - 0.21, 0.90, 0.02, 1.32, 0, 0);
   const hs = new THREE.Mesh(new THREE.SphereGeometry(0.15, 20, 14), helmet);
-  hs.position.set(X, 1.08, -0.46); hs.scale.set(0.92, 1.0, 1.1); g.add(hs);
+  hs.position.set(X, 1.14, -0.46); hs.scale.set(0.92, 1.0, 1.1); dg.add(hs);
   const vs = new THREE.Mesh(new THREE.SphereGeometry(0.156, 16, 10, Math.PI / 2 - 0.95, 1.9, 1.2, 0.5), visor);
-  vs.position.set(X, 1.08, -0.46); vs.scale.set(0.93, 1.0, 1.11); g.add(vs);
-  add(new THREE.BoxGeometry(0.035, 0.018, 0.24), acc, X, 1.22, -0.46);
+  vs.position.set(X, 1.14, -0.46); vs.scale.set(0.93, 1.0, 1.11); dg.add(vs);
+  addD(new THREE.BoxGeometry(0.035, 0.018, 0.24), acc, X, 1.28, -0.46);
   if (cabin?.yOffset) g.position.y += cabin.yOffset;
   if (cabin?.zOffset) g.position.z += cabin.zOffset;
   return g;
@@ -1404,6 +1410,8 @@ export async function loadScanCar(spec: ScanSpec): Promise<CarRig> {
       ...Object.values(pivots).map((p) => p.pivot),
       ...hideClosedSubGroups.map((h) => h.grp),
       lightPools.group,
+      // the driver stays its own (internally merged) group: the game hides it in the Driver view and seats the player's avatar there
+      ...(g.getObjectByName('driver') ? [g.getObjectByName('driver')!] : []),
     ];
     const st = batchStatic(g, dynNodes);
     // On mid/low iGPUs, hide interior engine bay & trunk sub-assemblies while hood/trunk are closed (zero visual change in chase cam, saves ~45 draws!)
@@ -1582,8 +1590,16 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     if (spec.engine && panelSpecs.hood) { const e = buildDetailedEngine(spec.engine); g.add(e); inside.push({ grp: e, panels: ['hood'] }); }
     if (panelSpecs.trunk) { const tb = buildTrunk(-2.22, 0.6, 1.0); g.add(tb); inside.push({ grp: tb, panels: ['trunk'] }); }
   }
+  // a 'driver' group in buildDriver's frame even when there is no stand-in figure: the game seats the player's avatar in it
+  let drv = g.getObjectByName('driver');
+  if (!drv) {
+    drv = new THREE.Group();
+    drv.name = 'driver';
+    drv.position.set(0, -0.06 + (spec.cabin?.yOffset ?? 0), spec.cabin?.zOffset ?? 0);
+    g.add(drv);
+  }
   if (!location.search.includes('nobatch')) {
-    const st = batchStatic(g, [...WH.flatMap((w) => [w.root, w.spin, w.steer]), lightPools.group, ...inside.map((i) => i.grp)]);
+    const st = batchStatic(g, [...WH.flatMap((w) => [w.root, w.spin, w.steer]), lightPools.group, ...inside.map((i) => i.grp), drv]);
     (window as unknown as { carBatch: unknown }).carBatch = st;
   }
   g.add(lodFor('body', new THREE.Vector3()));                                      // after batching: merging would fold the LOD levels into one mesh

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Apex · player avatar check</title>
+  <style>
+    html, body { margin:0; height:100%; background:#020202; overflow:hidden; font-family:Outfit,'Segoe UI',system-ui,sans-serif; color:#eef3fa; }
+    canvas { display:block; width:100%; height:100%; }
+    #panel { position:fixed; top:12px; left:12px; padding:10px 12px; background:rgba(12,10,18,.78); backdrop-filter:blur(10px); border:1px solid rgba(255,255,255,.12); border-radius:12px; font-size:12px; }
+    #panel b { background:linear-gradient(90deg,#8b5cf6,#e0249a); -webkit-background-clip:text; background-clip:text; color:transparent; letter-spacing:.04em; }
+    button { background:#16131f; color:#eef3fa; border:1px solid rgba(255,255,255,.14); border-radius:8px; padding:4px 9px; cursor:pointer; font:inherit; margin:2px; }
+    button.on { border-color:#e0249a; }
+    #stat { margin-top:6px; color:#b8b2c8; }
+  </style>
+</head>
+<body>
+  <div id="panel"><b>PLAYER AVATAR</b><br />
+    <button data-v="walk" class="on">Walking</button><button data-v="car">At the wheel</button><button data-v="cut">Cutaway</button><button data-v="pov">Driver view</button>
+    <div id="stat">loading…</div></div>
+  <script type="module" src="/src/avatar/avatarCheck.ts"></script>
+</body>
+</html>

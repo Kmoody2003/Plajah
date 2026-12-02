@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import type { PlayerAvatar } from '../avatar/playerAvatar';
 
 // On foot: the player gets out of the vehicle (F in free roam) and walks, runs and jumps; the vehicle stays where it was left. W walks, Shift runs, S steps
 // back, A / D turn, Space jumps. Steeper than about 45 degrees cannot be climbed; water slows a wade and the walker stops at swimming depth. The figure is
-// a jointed body whose legs and arms swing with the stride, its pace matched to the speed.
+// a jointed body whose legs and arms swing with the stride, its pace matched to the speed. When the player's Plajah avatar
+// (made in the Character Designer, avatar/playerAvatar.ts) has loaded, the walker wears it instead of the capsule figure.
 
 export interface WalkInput { fwd: number; back: number; turn: number; run: boolean; jump: boolean }
 export interface WalkWorld {
@@ -35,6 +37,8 @@ export class Walker {
   private hips = new THREE.Group(); private torso = new THREE.Group();
   private legs: Limb[]; private arms: Limb[];
   private phase = 0;
+  private avatar: PlayerAvatar | null = null;
+  private clock = 0;
   constructor(shirt = 0x2a5aa8) {
     const skin = new THREE.MeshStandardMaterial({ color: 0xc89a7a, roughness: 0.6 }), top = new THREE.MeshStandardMaterial({ color: shirt, roughness: 0.75 });
     const jeans = new THREE.MeshStandardMaterial({ color: 0x2b3446, roughness: 0.85 }), boot = new THREE.MeshStandardMaterial({ color: 0x3a2a1e, roughness: 0.7 }), hair = new THREE.MeshStandardMaterial({ color: 0x2a1c14, roughness: 0.9 });
@@ -49,6 +53,14 @@ export class Walker {
     this.legs = [-0.1, 0.1].map((x) => limb(this.hips, x, -0.04, 0.45, 0.45, 0.065, jeans, jeans, boot));
     this.arms = [-0.24, 0.24].map((x) => limb(this.torso, x, 0.5, 0.29, 0.27, 0.045, top, skin));
     this.mesh.visible = false;
+    if (typeof window !== 'undefined' && !location.search.includes('noavatar')) {
+      void import('../avatar/playerAvatar').then((m) => m.createPlayerAvatar()).then((av) => {
+        if (!av) return;
+        this.avatar = av;
+        this.hips.visible = false;                                                    // the capsule figure stays as the fallback
+        this.mesh.add(av.root);
+      }).catch(() => { /* keep the capsule figure */ });
+    }
   }
 
   /** get out beside the vehicle (on its left, the driver's door) */
@@ -107,7 +119,14 @@ export class Walker {
       A.lower.rotation.x = -(run ? 1.3 : 0.25) * Math.min(1, v / 2) - 0.1;
     });
     this.torso.rotation.x = run ? 0.18 : 0.04;
-    this.hips.position.y = 0.95 + Math.abs(Math.cos(this.phase)) * 0.04 * Math.min(1, v) - (this.wade > 0 ? Math.min(0.2, this.wade * 0.1) : 0);
+    const bob = Math.abs(Math.cos(this.phase)) * 0.04 * Math.min(1, v) - (this.wade > 0 ? Math.min(0.2, this.wade * 0.1) : 0);
+    this.hips.position.y = 0.95 + bob;
+    if (this.avatar) {
+      this.clock += dt;
+      this.avatar.walk({ phase: this.phase, amp, run, air, speed: this.speed, t: this.clock });
+      this.avatar.root.position.y = bob - 0.02;
+      this.avatar.tick(dt);
+    }
     this.mesh.position.copy(this.pos);
     this.mesh.rotation.y = this.yaw;
   }

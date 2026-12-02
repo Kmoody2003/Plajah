@@ -130,6 +130,7 @@ import { makeWorldRig, worldVehicleSpec, VEHICLE_LABEL, type VehicleKind } from 
 import { loadVehicleModel, type VehicleModel } from './vehicleModels';
 import { Wild, type WildData } from './wild';
 import { Walker } from './wild/onFoot';
+import { updatePlayerDriver } from './avatar/playerAvatar';
 import { Air } from './air';
 import type { AirfieldSpec } from './air/airfield';
 import { Satnav } from './gps/gps';
@@ -8013,8 +8014,9 @@ function stepDrive(dt: number): void {
   const nearWant = view >= 2 ? 0.14 : 1.0;
   if (camera.near !== nearWant) { camera.near = nearWant; camera.updateProjectionMatrix(); }
   const driverObj = s.car.getObjectByName('driver');
-  if (driverObj) driverObj.visible = view !== 4;                 // no helmet in front of the driver's own eyes
   const cockpit = (s.car.userData.kit as CarKit | undefined)?.cockpit;
+  // the player's avatar drives, hands on the wheel; in the Driver view you see your own arms and legs (head folded away)
+  if (driverObj) driverObj.visible = updatePlayerDriver(driverObj, view === 4, cockpit?.steeringWheel);
   if (cockpit) {
     cockpit.group.visible = view === 4;                          // Driver view (the Dash camera sits where the dash is); the opaque generated glass hides it from outside
     if (cockpit.group.visible) cockpit.update({ steer: ps.steerAngle, rpm: ps.rpm, speedMps: ps.forwardSpeed, gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear });

@@ -1,0 +1,78 @@
+/**
+ * bodyKit.ts — a saved Plajah avatar and how it shapes the live body kit (scripts/avatar/makeShapeKit.ts).
+ *
+ * The kit body carries body_<slider>_<min|max> blend shapes; a slider's value sets those two weights, linear around
+ * the slider default. The Character Designer and every game that wears the avatar use this same mapping.
+ * No three.js import: meshes are passed in duck-typed.
+ */
+import { SLIDERS } from './bodyContract';
+
+export interface AvatarConfig {
+  version: 1;
+  name: string;
+  sliders: Record<string, number>;
+  skin: string;
+  iris: string;
+  /** the preset the body started from, if the sliders haven't moved since */
+  preset?: string;
+}
+
+export const DEFAULT_AVATAR: AvatarConfig = {
+  version: 1,
+  name: 'Driver',
+  sliders: { ...Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])), sex: 0, age: 28 },
+  skin: '#c68a64',
+  iris: '#5a3a22',
+  preset: 'f-adult',
+};
+
+/** Where a saved avatar lives on this device until Plajah ID sync carries it everywhere. */
+export const AVATAR_STORAGE_KEY = 'plajah.avatar.v1';
+
+export function normaliseAvatar(raw: unknown): AvatarConfig {
+  const r = (raw ?? {}) as Partial<AvatarConfig>;
+  const sliders = { ...DEFAULT_AVATAR.sliders };
+  for (const s of SLIDERS) {
+    const v = Number(r.sliders?.[s.id]);
+    if (Number.isFinite(v)) sliders[s.id] = Math.max(s.min, Math.min(s.max, v));
+  }
+  const hex = (v: unknown, d: string) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : d);
+  return {
+    version: 1,
+    name: typeof r.name === 'string' && r.name.trim() ? r.name.trim().slice(0, 24) : DEFAULT_AVATAR.name,
+    sliders,
+    skin: hex(r.skin, DEFAULT_AVATAR.skin),
+    iris: hex(r.iris, DEFAULT_AVATAR.iris),
+    preset: typeof r.preset === 'string' ? r.preset : undefined,
+  };
+}
+
+/** Blend-shape weights for a set of slider values: { body_sex_min: 0.4, … }. */
+export function bodyShapeWeights(sliders: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const s of SLIDERS) {
+    if (s.id.startsWith('blend')) continue;
+    const x = sliders[s.id] ?? s.default;
+    out[`body_${s.id}_min`] = x < s.default ? (s.default - x) / (s.default - s.min) : 0;
+    out[`body_${s.id}_max`] = x > s.default ? (x - s.default) / (s.max - s.default) : 0;
+  }
+  // Appearance blend: barycentric around the even mix (each pure corner is one shape).
+  const bs = ['blendA', 'blendB', 'blendC'];
+  const sum = bs.reduce((a, k) => a + (sliders[k] ?? 1 / 3), 0) || 1;
+  for (const k of bs) out[`body_${k}_max`] = ((sliders[k] ?? 1 / 3) / sum - 1 / 3) * 1.5;
+  return out;
+}
+
+interface MorphMesh { morphTargetDictionary?: Record<string, number>; morphTargetInfluences?: number[] }
+
+/** Set every body_ weight on the given meshes (other blend shapes are left alone). */
+export function applyBodyShape(meshes: MorphMesh[], sliders: Record<string, number>): void {
+  const w = bodyShapeWeights(sliders);
+  for (const m of meshes) {
+    if (!m.morphTargetDictionary || !m.morphTargetInfluences) continue;
+    for (const [name, v] of Object.entries(w)) {
+      const i = m.morphTargetDictionary[name];
+      if (i !== undefined) m.morphTargetInfluences[i] = v;
+    }
+  }
+}

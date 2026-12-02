@@ -14,6 +14,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { SLIDERS, type SliderValues } from '../../../playkit/avatar/bodyContract';
 import { BODY_PRESETS } from '../../../playkit/avatar/presets';
+import { AVATAR_STORAGE_KEY, applyBodyShape, normaliseAvatar, type AvatarConfig } from '../../../playkit/avatar/bodyKit';
 
 // ── state ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 type Tab = 'body' | 'face' | 'skin' | 'hair' | 'outfit' | 'gear';
@@ -175,17 +176,7 @@ function setMorph(name: string, v: number) {
 }
 
 function applyBody() {
-  const v = state.sliders;
-  for (const s of SLIDERS) {
-    if (s.id.startsWith('blend')) continue;
-    const x = v[s.id];
-    setMorph(`body_${s.id}_min`, x < s.default ? (s.default - x) / (s.default - s.min) : 0);
-    setMorph(`body_${s.id}_max`, x > s.default ? (x - s.default) / (s.max - s.default) : 0);
-  }
-  // Appearance blend: barycentric around the even mix (each pure corner is one shape).
-  const bs = ['blendA', 'blendB', 'blendC'];
-  const sum = bs.reduce((a, k) => a + v[k], 0) || 1;
-  for (const k of bs) setMorph(`body_${k}_max`, (v[k] / sum - 1 / 3) * 1.5);
+  applyBodyShape(morphMeshes as any, state.sliders);   // playkit/avatar/bodyKit: the same mapping the games use
 }
 
 /** Eye height of the body as it is now shaped. The sliders are blend shapes and the bones stay at the neutral body,
@@ -322,8 +313,8 @@ app.addEventListener('click', (e) => {
   } else if (d.expr) { state.expression = d.expr; renderPanel(); if (state.view === 'full') setView('face'); }
   else if (d.skin) { state.skin = d.skin; applySkin(); renderPanel(); }
   else if (d.iris) { state.iris = d.iris; applyIris(); renderPanel(); }
-  else if (el.id === 'save') toast('Saved to this device. Building your exact body and VRM for your Plajah ID is the next step being wired.');
-  else if (el.id === 'drive') toast('Apex hook-up is next: your character takes the driver\'s seat and walks the city.');
+  else if (el.id === 'save') void save().then((ok) => toast(ok ? `Saved ${currentConfig().name}. Apex will use this character next time it loads.` : 'Saved to this device.'));
+  else if (el.id === 'drive') void save().then(() => { location.href = `http://${location.hostname}:4332/region.html`; });
 });
 app.addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement;
@@ -339,6 +330,26 @@ app.addEventListener('input', (e) => {
   void s;
   applyBody();
 });
+
+// ── save ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+function currentConfig(): AvatarConfig {
+  return normaliseAvatar({ version: 1, name: ($('name') as HTMLInputElement).value, sliders: state.sliders, skin: state.skin, iris: state.iris, preset: state.preset || undefined });
+}
+async function save(): Promise<boolean> {
+  const cfg = currentConfig();
+  localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(cfg));
+  try { return (await fetch('/__player', { method: 'POST', body: JSON.stringify(cfg) })).ok; } catch { return false; }
+}
+function restore() {
+  try {
+    const raw = localStorage.getItem(AVATAR_STORAGE_KEY);
+    if (!raw) return false;
+    const cfg = normaliseAvatar(JSON.parse(raw));
+    Object.assign(state.sliders, cfg.sliders); state.skin = cfg.skin; state.iris = cfg.iris; state.preset = cfg.preset ?? '';
+    ($('name') as HTMLInputElement).value = cfg.name;
+    return true;
+  } catch { return false; }
+}
 
 // ── loop ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 const clock = new THREE.Clock();
@@ -369,9 +380,11 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-// Open on a real body (the first preset), not the in-between neutral the shape kit is built around.
-state.preset = BODY_PRESETS[0].id;
-Object.assign(state.sliders, BODY_PRESETS[0].sliders);
+// Open on the saved character, else a real body (the first preset) rather than the in-between neutral of the kit.
+if (!restore()) {
+  state.preset = BODY_PRESETS[0].id;
+  Object.assign(state.sliders, BODY_PRESETS[0].sliders);
+}
 resize();
 setView('full', true);
 renderPanel();

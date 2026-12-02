@@ -61,9 +61,27 @@ const readOnly = (route, dir, allow) => ({
   },
 });
 
+// Lab-only: the designer's Save writes the player's avatar for the Apex dev server to wear (public/games/apex/avatar).
+const playerSave = {
+  name: 'avatar-lab-player',
+  configureServer(server) {
+    server.middlewares.use('/__player', async (req, res) => {
+      if (req.method !== 'POST') { res.statusCode = 405; res.end(); return; }
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      let cfg;
+      try { cfg = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { res.statusCode = 400; res.end(); return; }
+      const fs = await import('node:fs');
+      fs.mkdirSync('public/games/apex/avatar', { recursive: true });
+      fs.writeFileSync('public/games/apex/avatar/player.json', JSON.stringify(cfg, null, 1));
+      res.end('ok');
+    });
+  },
+};
+
 export default defineConfig({
   cacheDir: 'node_modules/.vite-avatar-lab',
-  plugins: [serveLabAtRoot, basesBridge, readOnly('kit', KIT, /^[a-z0-9_/-]+\.(glb|json)$/), readOnly('refs', REFS, /^[^/]+\.(jpg|png)$/i)],
+  plugins: [serveLabAtRoot, basesBridge, playerSave, readOnly('kit', KIT, /^[a-z0-9_/-]+\.(glb|json)$/), readOnly('refs', REFS, /^[^/]+\.(jpg|png)$/i)],
   optimizeDeps: { entries: ['avatar-lab.html', 'avatar-designer.html'] },
   // No watcher: parallel sessions edit files across the repo. Restart to pick up changes.
   server: { host: '127.0.0.1', port: 4397, strictPort: true, hmr: false, watch: null },

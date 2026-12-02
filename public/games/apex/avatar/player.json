@@ -1,0 +1,17 @@
+{
+ "version": 1,
+ "name": "Driver",
+ "sliders": {
+  "sex": 1,
+  "age": 30,
+  "height": 0.5,
+  "mass": 0.45,
+  "muscle": 0.65,
+  "proportions": 0.5,
+  "blendA": 0.3333333333333333,
+  "blendB": 0.3333333333333333,
+  "blendC": 0.3333333333333333
+ },
+ "skin": "#c68a64",
+ "iris": "#5a3a22"
+}
