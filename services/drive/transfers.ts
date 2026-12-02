@@ -87,8 +87,14 @@ export const nextMonthStart = (now: number) => {
 const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[A-Za-z]{2,}$/;
 /** Clean, dedupe and cap the addresses a send is emailed to. Bad addresses are returned separately. */
 export function cleanRecipients(raw: unknown, max: number): { ok: string[]; bad: string[]; overCap: boolean } {
-  const list = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[\s,;]+/) : [])
-    .map(x => String(x || '').trim().toLowerCase()).filter(Boolean);
+  // Mail apps copy addresses as `"Dan G" <dan@x.com>` or `Dan G <dan@x.com>`: keep only the address.
+  const unwrap = (s: string) => s
+    .replace(/mailto:/gi, ' ')
+    .replace(/(^|[,;\n])\s*(?:"[^"]*"|'[^']*'|[^,;<>"'@\n]*?)\s*<([^<>]+)>/g, '$1 $2 ');
+  const parts = (Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : [])
+    .flatMap(x => unwrap(String(x || '')).split(/[\s,;]+/));
+  const list = parts
+    .map(x => x.replace(/^["'<(\[]+|["'>)\].]+$/g, '').trim().toLowerCase()).filter(Boolean);
   const seen = new Set<string>();
   const ok: string[] = [], bad: string[] = [];
   for (const e of list) {
