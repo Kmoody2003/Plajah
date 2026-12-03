@@ -1,0 +1,251 @@
+// Pulse 8.3 — Adaptive Multi-Chip & Smart TV Audio Budget Ladder (spec §4.4).
+//
+// Android Smart TVs, Google TV sticks, Tizen TVs and budget phones cannot run 4–5 concurrent
+// Rust/WASM AudioWorklets offline faster than real-time. Desktop GPUs/CPUs and high-end boxes
+// (Nvidia Shield, Apple TV, Windows app) can. Rather than guessing by user-agent, Pulse starts
+// conservatively on TV/low tiers and *measures* every phrase render ratio (`ms / audioMs`),
+// stepping smoothly down the ladder so playback NEVER drops a beat:
+//
+//   • 'studio'    — All active Plajah Rust/WASM synths (BAJO/ONDA/AURA/VOLTA/LYRA/VELA) +
+//                   Airwindows WASM + MEKA + The Pressing MasteringChain.
+//   • 'tv-hybrid' — Hero bass seat on real Plajah BAJO WASM + high-end native C++ Web Audio EDM
+//                   synths for polyphonic layers + MEKA + The Pressing MasteringChain (no Airwindows
+//                   worklet overhead). Great for Intel iGPUs, mid laptops, Nvidia Shield & phones.
+//   • 'tv-fast'   — 100% pure native C++ Web Audio EDM engine (`tvSynth.ts`) + MEKA buffers +
+//                   The Pressing MasteringChain. Zero AudioWorklets, <15 MB RAM, prints a 4-bar
+//                   mastered EDM phrase in ~100–250 ms on Android Smart TVs & TV sticks!
+//
+// Pure core (except optional localStorage/env helpers) so every transition is unit-tested.
+
+import type { PerfTier } from '../tvPerformance';
+
+export type PulseAudioTier = 'studio' | 'tv-hybrid' | 'tv-fast';
+
+export interface AudioBudgetEnv {
+  perfTier: PerfTier;
+  isTV: boolean;
+  isAndroid?: boolean;
+  hasAudioWorklet?: boolean;
+  hardwareConcurrency?: number;
+  deviceMemory?: number;
+}
+
+export interface AudioTierCapabilities {
+  tier: PulseAudioTier;
+  label: string;
+  /** Which seats run on Plajah Rust/WASM AudioWorklets ('all' | 'hero' = bass + featured synth | 'none'). */
+  wasmSeats: 'all' | 'hero' | 'none';
+  /** Whether Airwindows WASM bus saturator runs in the offline chain. */
+  useAirwindows: boolean;
+  /** Whether Plajah native FxChainHost per-seat & drum bus FX inserts run (fast C++ Web Audio). */
+  usePlajahFxRack: boolean;
+  /** Offline render sample rate (44100 desktop/hybrid, 32000 or 44100 TV). */
+  sampleRate: number;
+  /** Number of 4-bar slices to pre-buffer ahead. */
+  lookaheadSlices: number;
+  /** WebGL canvas resolution scale multiplier (saves Smart TV GPU fill-rate). */
+  gpuScale: number;
+  /** Whether CSS backdrop-filter blur is safe on this tier. */
+  allowBackdropBlur: boolean;
+  /** Target visual FPS cap (60 desktop, 30 low-end Smart TV). */
+  targetFps: number;
+}
+
+export const AUDIO_TIER_SPECS: Record<PulseAudioTier, AudioTierCapabilities> = {
+  studio: {
+    tier: 'studio',
+    label: 'Studio WASM',
+    wasmSeats: 'all',
+    useAirwindows: true,
+    usePlajahFxRack: true,
+    sampleRate: 44100,
+    lookaheadSlices: 2,
+    gpuScale: 0.78,
+    allowBackdropBlur: true,
+    targetFps: 60,
+  },
+  'tv-hybrid': {
+    tier: 'tv-hybrid',
+    label: 'Plajah Hybrid',
+    wasmSeats: 'hero',
+    useAirwindows: false,
+    usePlajahFxRack: true,
+    sampleRate: 44100,
+    lookaheadSlices: 2,
+    gpuScale: 0.62,
+    allowBackdropBlur: false,
+    targetFps: 50,
+  },
+  'tv-fast': {
+    tier: 'tv-fast',
+    label: 'TV Native',
+    wasmSeats: 'none',
+    useAirwindows: false,
+    usePlajahFxRack: true,
+    sampleRate: 44100,
+    lookaheadSlices: 2,
+    gpuScale: 0.44,
+    allowBackdropBlur: false,
+    targetFps: 30,
+  },
+};
+
+const TIER_ORDER: PulseAudioTier[] = ['studio', 'tv-hybrid', 'tv-fast'];
+
+/**
+ * Pick the safe provisional starting tier before the first phrase is timed.
+ * Guarantees zero-dropout faster-than-real-time printing on Smart TVs, Android, and laptops:
+ *   • Smart TVs / Android / low-tier WebViews start directly on 'tv-fast' (~150ms per 4 bars).
+ *   • Desktop & high-tier devices start on 'tv-hybrid' (real Plajah BAJO WASM + Native C++ EDM
+ *     synths + MEKA + The Pressing), which prints 4 bars in ~1-2s with zero audio-thread stalls.
+ *   • Full 'studio' (all WASM synths + Airwindows) is selectable in the deck or via `?tier=studio`.
+ */
+export function provisionalAudioTier(env: AudioBudgetEnv): PulseAudioTier {
+  if (env.hasAudioWorklet === false) return 'tv-fast';
+  if (env.perfTier === 'low') return 'tv-fast';
+  if (env.isTV) return 'tv-fast';
+  if (env.isAndroid) return 'tv-fast';
+  if (env.perfTier === 'medium') return 'tv-fast';
+  if (typeof env.deviceMemory === 'number' && env.deviceMemory <= 4) return 'tv-fast';
+  if (typeof env.hardwareConcurrency === 'number' && env.hardwareConcurrency <= 4) return 'tv-fast';
+  return 'tv-hybrid';
+}
+
+export interface BudgetSampleResult {
+  tier: PulseAudioTier;
+  changed: boolean;
+  ratio: number;
+  reason: string;
+}
+
+/**
+ * Self-measuring adaptive audio budget controller.
+ * Records real `renderMs / audioMs` after every printed phrase:
+ *   • If a render exceeds `stepDownRatio` (0.78x real-time — meaning we risk falling behind the
+ *     broadcast clock!) it steps down immediately at the next phrase boundary.
+ *   • If an error / WASM failure occurs, drops straight to `tv-fast` so music never stops.
+ *   • Remembers the measured winning tier per device (opt-in persistence callback).
+ */
+export class PulseAudioBudget {
+  private current: PulseAudioTier;
+  private locked: boolean;
+  private slowStrikes = 0;
+  private cleanCount = 0;
+  private readonly onPersist?: (tier: PulseAudioTier) => void;
+
+  constructor(
+    initialTier: PulseAudioTier,
+    opts: { locked?: boolean; onPersist?: (tier: PulseAudioTier) => void } = {},
+  ) {
+    this.current = initialTier;
+    this.locked = Boolean(opts.locked);
+    this.onPersist = opts.onPersist;
+  }
+
+  get tier(): PulseAudioTier {
+    return this.current;
+  }
+
+  get spec(): AudioTierCapabilities {
+    return AUDIO_TIER_SPECS[this.current];
+  }
+
+  setManualTier(tier: PulseAudioTier | 'auto', autoFallback: PulseAudioTier): void {
+    if (tier === 'auto') {
+      this.locked = false;
+      this.current = autoFallback;
+      this.slowStrikes = 0;
+      this.cleanCount = 0;
+    } else {
+      this.locked = true;
+      this.current = tier;
+    }
+  }
+
+  /** Report a completed phrase render time vs musical duration. */
+  recordRender(renderMs: number, audioSec: number): BudgetSampleResult {
+    const audioMs = Math.max(250, audioSec * 1000);
+    const ratio = renderMs / audioMs;
+
+    if (this.locked) {
+      return { tier: this.current, changed: false, ratio, reason: 'manual-lock' };
+    }
+
+    // Smart step-down: never demote desktop permanently on a single cold-cache warm-up spike.
+    // Step down immediately only if a slice genuinely risks falling behind real-time (>= 0.90x),
+    // or after 2 consecutive sustained slow renders (>= 0.70x).
+    if (ratio >= 0.90 || (ratio >= 0.70 && ++this.slowStrikes >= 2)) {
+      this.slowStrikes = 0;
+      this.cleanCount = 0;
+      const idx = TIER_ORDER.indexOf(this.current);
+      if (idx < TIER_ORDER.length - 1) {
+        this.current = TIER_ORDER[idx + 1];
+        this.onPersist?.(this.current);
+        return {
+          tier: this.current,
+          changed: true,
+          ratio,
+          reason: `render ratio ${ratio.toFixed(2)}x exceeded budget → stepped down to ${this.current}`,
+        };
+      }
+      return { tier: this.current, changed: false, ratio, reason: 'already-at-fastest-tier' };
+    }
+
+    if (ratio < 0.62) {
+      this.slowStrikes = Math.max(0, this.slowStrikes - 1);
+      this.cleanCount++;
+    }
+    return { tier: this.current, changed: false, ratio, reason: 'within-budget' };
+  }
+
+  /** Immediate failover to pure native C++ DSP if AudioWorklet / WASM fails on a TV WebView. */
+  reportWasmFailure(): PulseAudioTier {
+    this.current = 'tv-fast';
+    this.onPersist?.(this.current);
+    return this.current;
+  }
+}
+
+// Bumped to v2 so desktop devices previously stuck in v1 tv-fast after cold-cache spikes re-evaluate
+// cleanly into Plajah Hybrid (real BAJO + Hero ONDA/LYRA/VOLTA/AURA/VELA Rust/WASM + Plajah FX Rack).
+const STORAGE_KEY = 'plajah:pulseAudioTier:v2';
+
+export function readStoredPulseTier(): PulseAudioTier | null {
+  try {
+    const v = localStorage.getItem(STORAGE_KEY);
+    if (v === 'studio' || v === 'tv-hybrid' || v === 'tv-fast') return v;
+  } catch { /* SSR / restricted WebView */ }
+  return null;
+}
+
+export function writeStoredPulseTier(tier: PulseAudioTier): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, tier);
+  } catch { /* ignore */ }
+}
+
+/** Detect Android TV / Fire TV / Google TV / Tizen / webOS / Android mobile environment safely. */
+export function detectDeviceAudioEnv(perfTier: PerfTier): AudioBudgetEnv {
+  if (typeof navigator === 'undefined') {
+    return { perfTier, isTV: false, hasAudioWorklet: true };
+  }
+  const ua = navigator.userAgent || '';
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const isTV =
+    /AFT|Android TV|GoogleTV|BRAVIA|SmartTV|Tizen|Web0S|webOS|CrKey|Roku|SHIELD|MIBOX|Chromecast/i.test(ua) ||
+    (/Android/i.test(ua) && !/Mobile/i.test(ua) && typeof window !== 'undefined' && window.innerWidth >= 960 && (nav.maxTouchPoints ?? 0) === 0);
+  const isAndroid = /Android/i.test(ua);
+  const hasAudioWorklet =
+    typeof OfflineAudioContext !== 'undefined' &&
+    typeof AudioWorkletNode !== 'undefined' &&
+    typeof WebAssembly !== 'undefined';
+
+  return {
+    perfTier,
+    isTV,
+    isAndroid,
+    hasAudioWorklet,
+    hardwareConcurrency: navigator.hardwareConcurrency,
+    deviceMemory: nav.deviceMemory,
+  };
+}

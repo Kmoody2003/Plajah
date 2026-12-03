@@ -28,6 +28,7 @@ import type { SessionState } from '../ora/stillness/emotionalEngine';
 import { SolaController, provisionalTier, type SolaMode } from './solaController';
 import { arcPositionAt, programmeAt, type GenerativeProgramme } from './generativeChannel';
 import type { DeviceTier } from './sola';
+import type { CheckIn } from './endlessHourCompanion';
 import {
   sharedSongAt, sharedInflectionAt, EMPTY_ENDLESS_HOUR_CONFIG,
   type EndlessHourConfig, type InflectionSong,
@@ -211,6 +212,8 @@ export class EndlessHour {
       pulse: true,
       gentleTurn: true,
       melody: true,
+      hymnal: true,
+      daypart: prog.form.daypart,
       // The mark of the most recent Inflection Point, if one is still decaying. Computed once at the
       // arc's start, so a later arc simply gets a weaker value — the soundscape carries the song's
       // colour and then lets it go. Null when no song has played recently → an ordinary arc.
@@ -328,6 +331,15 @@ export class EndlessHour {
     const shared = this.shared;
     if (!shared) return null;
     return shared.session.at(arcPositionAt(nowMs).offsetSec);
+  }
+
+  /**
+   * A viewer on a second screen told this screen how they are. Answer with a private session
+   * shaped to it — on this device only; the shared broadcast and every other viewer are untouched.
+   * Songs belong to the shared stream, so driveSong() folds any song back out on its own.
+   */
+  attune(checkIn: CheckIn): void {
+    this.sola?.attune(checkIn.feeling, checkIn.intention);
   }
 
   /** Everything a renderer needs, in one read. */

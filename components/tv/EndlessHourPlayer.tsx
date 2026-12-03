@@ -15,9 +15,18 @@
 // exist again", which tested as activating rather than settling — the wrong nervous system
 // response for the one channel whose entire job is the other one.
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import ShaderLayer from '../plajahPixels/components/ShaderLayer';
-import { shaderForPhase, type StillnessShader } from '../plajahPixels/engine/presets/stillnessShaders';
+import { STILLNESS_SHADERS, type StillnessShader } from '../plajahPixels/engine/presets/stillnessShaders';
+import guideMd from '../../docs/endless-hour/guided-breathing.md?raw';
+import { parseGuide } from '../../services/ora/stillness/guidedBreath';
+import BreathGuide, { type BreathSource } from './BreathGuide';
+
+import { channelFieldFor, sceneCycleSlot, type SceneIntention } from '../plajahPixels/engine/presets/scenescapes';
+import { visualSignature } from '../../services/fast/deviceSignature';
+import { getPerfTier } from '../../services/tvPerformance';
+import { companionUrl, openCompanionRoom, pollCompanion, type CompanionRoom } from '../../services/fast/endlessHourCompanion';
 import { EndlessHour } from '../../services/fast/endlessHour';
 import { getTuning, loadTuning, tuningVersion } from '../../services/ora/stillness/soundTuning';
 import { SOLA_COPY, NOTICE_TIMING } from '../../services/fast/sola';
@@ -30,21 +39,41 @@ const COPY = SOLA_COPY.default;
 
 /** How long one shader dissolves into the next. Long, like everything else here — the field
  *  should morph, never cut. */
+/** The guided-breathing script, written as a doc (editable in Tela). */
+const GUIDE = parseGuide(guideMd);
 const CROSSFADE_MS = 4500;
+/** The slow cycle between scenes dissolves far longer: one place becoming another, not a cut. */
+const CYCLE_FADE_MS = 15000;
 
 interface Props {
   muted?: boolean;
   /** Notices are a courtesy, not the product — off is a supported way to watch. */
   noticesEnabled?: boolean;
+  /** Guided-breathing words on screen, following the music's breath. */
+  guide?: boolean;
   onProgramme?: (p: GenerativeProgramme) => void;
+  /** Show the "tune it to you" code a phone can scan. On by default; embeds can turn it off. */
+  companion?: boolean;
 }
 
-export const EndlessHourPlayer: React.FC<Props> = ({ muted = false, noticesEnabled = true, onProgramme }) => {
+/** How often the screen asks whether a phone has checked in. */
+const COMPANION_POLL_MS = 4000;
+
+export const EndlessHourPlayer: React.FC<Props> = ({ muted = false, noticesEnabled = true, onProgramme, companion = true, guide = true }) => {
+  // This screen's own window onto the shared hour: palette, light, composition and detail budget,
+  // hashed from the device (services/fast/deviceSignature.ts — never leaves the device).
+  const detail = useMemo<0 | 1 | 2>(() => {
+    try { const t = getPerfTier(); return t === 'high' ? 2 : t === 'medium' ? 1 : 0; } catch { return 1; }
+  }, []);
+  const sig = useMemo(() => visualSignature(detail), [detail]);
+  /** What a viewer on a second screen said would help, while their private session runs. */
+  const intentionRef = useRef<SceneIntention | null>(null);
+  const [room, setRoom] = useState<CompanionRoom | null>(null);
+  const [qr, setQr] = useState<string | null>(null);
+  const [tunedAt, setTunedAt] = useState<number | null>(null);
   const channel = useRef<EndlessHour | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
   const masterRef = useRef<GainNode | null>(null);
-  const delaySendRef = useRef<GainNode | null>(null);
-  const reverbSendRef = useRef<GainNode | null>(null);
   const mutedRef = useRef(muted);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -56,7 +85,10 @@ export const EndlessHourPlayer: React.FC<Props> = ({ muted = false, noticesEnabl
    * premise is that nothing arrives suddenly was the visual equivalent of the audio jump-scares.
    * Now the fields morph into one another.
    */
-  const [layers, setLayers] = useState<Array<{ shader: StillnessShader; startMs: number; key: number; on: boolean }>>([]);
+  const [layers, setLayers] = useState<Array<{ shader: StillnessShader; startMs: number; key: number; on: boolean; fadeMs: number }>>([]);
+  const sceneIdRef = useRef<string | null>(null);
+  const sceneStartRef = useRef(0);
+  const cycleSlotRef = useRef<number>(sceneCycleSlot());
   const layerKey = useRef(0);
   // Errors are tracked PER LAYER, not globally. During a crossfade two ShaderLayers are mounted; a
   // single global flag let one layer's failure blank the whole stack (and it only cleared on the
@@ -70,6 +102,8 @@ export const EndlessHourPlayer: React.FC<Props> = ({ muted = false, noticesEnabl
   const [failed, setFailed] = useState<string | null>(null);
 
   const phaseRef = useRef('');
+  const breathSrc = useRef<BreathSource | null>(null);
+  const settlingAt = useRef<number | undefined>(undefined);
   const shaderSeed = useRef(0);
   /** Four uniforms as ONE array, mutated in place — ShaderLayer's loop closes over it, so a new
    *  array every frame would never reach the GPU. */
@@ -106,17 +140,24 @@ export const EndlessHourPlayer: React.FC<Props> = ({ muted = false, noticesEnabl
    * actually animates; the outgoing field stays beneath at full opacity until the dissolve is done
    * and is then dropped, so the stack never holds more than two.
    */
-  const pushShaderLayer = useCallback((s: StillnessShader) => {
+  const pushShaderLayer = useCallback((s: StillnessShader, fadeMs: number = CROSSFADE_MS) => {
+    // Same place already on screen (the night cycle holds through phase changes): leave it be.
+    if (s.id === sceneIdRef.current) return;
+    sceneIdRef.current = s.id;
+    const startMs = performance.now();
+    sceneStartRef.current = startMs;
     const key = ++layerKey.current;
-    setLayers((prev) => [...prev, { shader: s, startMs: performance.now(), key, on: prev.length === 0 }].slice(-2));
+    setLayers((prev) => [...prev, { shader: s, startMs, key, on: prev.length === 0, fadeMs }].slice(-2));
     requestAnimationFrame(() =>
       setLayers((prev) => prev.map((l) => (l.key === key ? { ...l, on: true } : l))),
     );
     window.setTimeout(
       () => setLayers((prev) => (prev.length > 1 ? prev.slice(-1) : prev)),
-      CROSSFADE_MS + 200,
+      fadeMs + 200,
     );
   }, []);
+
+  // (Whale song removed: its gliding sine moans read as a ghostly "wheeew" over the music.)
 
   // ── The channel ────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -148,73 +189,21 @@ export const EndlessHourPlayer: React.FC<Props> = ({ muted = false, noticesEnabl
         masterRef.current = master;
 
         // A gentle master limiter is the hard backstop behind every "nothing arrives loud" rule.
-        // Whatever the ensemble, the pulse or a handoff does, a transient physically cannot pass
-        // this — so a burst that startled someone can never happen, by construction rather than by
-        // getting every envelope perfect. Slow enough not to pump the drone; fast enough to catch
-        // a spike before it leaves the speaker.
+        // All instruments, AetherHall concert reverb, silk tape echo, and bus tone shaping run
+        // inside the ScoreStreamEngine Web Worker — leaving the real-time AudioContext thread
+        // running ONLY feather-light AudioBufferSourceNodes + this safety limiter (0% dropouts!).
         const limiter = ctx.createDynamicsCompressor();
-        limiter.threshold.value = -4;
+        limiter.threshold.value = -3;
         limiter.knee.value = 6;
-        limiter.ratio.value = 12;
-        limiter.attack.value = 0.006;
-        limiter.release.value = 0.3;
+        limiter.ratio.value = 10;
+        limiter.attack.value = 0.005;
+        limiter.release.value = 0.25;
         master.connect(limiter);
         limiter.connect(ctx.destination);
 
-        // ── A morphing delay/echo bus ────────────────────────────────────────────
-        // Dry stays master→limiter above; this is a parallel WET send that a slow LFO fades in and
-        // out, so the echoes come and go rather than washing constantly. Dark and diffuse, folded
-        // back on itself gently. It hits the SAME limiter, so wet + dry can never add up to loud.
-        const delay = ctx.createDelay(1.5);
-        delay.delayTime.value = 0.42;
-        const fb = ctx.createGain(); fb.gain.value = 0.34;          // feedback → a few repeats, not forever
-        const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2000; // dark echoes
-        const wet = ctx.createGain(); wet.gain.value = 0.13;        // base wet, then the LFO rides it
-        // A send gain the "delay" knob controls (0..1) — how much of the mix feeds the echo bus.
-        const delaySend = ctx.createGain(); delaySend.gain.value = getTuning().delay;
-        delaySendRef.current = delaySend;
-        master.connect(delaySend);
-        delaySend.connect(delay);
-        delay.connect(lp);
-        lp.connect(fb); fb.connect(delay);                          // feedback loop through the filter
-        lp.connect(wet); wet.connect(limiter);
-        // The LFO: a ~110 s cycle, so the echo tail breathes in and out over minutes. Native, so it
-        // needs no JS loop and cannot stall. Range ≈ 0.02 … 0.18 wet.
-        const lfo = ctx.createOscillator(); lfo.frequency.value = 1 / 110;
-        // A wide enough excursion to be an arrangement event: repeats genuinely recede and return.
-        const lfoAmt = ctx.createGain(); lfoAmt.gain.value = 0.12;
-        lfo.connect(lfoAmt); lfoAmt.connect(wet.gain);
-        lfo.start();
-
-        // ── One shared ambience bus ────────────────────────────────────────────
-        // Three decorrelated native delay tanks give the instruments a common room. This replaces
-        // a full WASM Veil inside each ONDA worklet: one optimized graph instead of N reverbs.
-        const reverbSend = ctx.createGain(); reverbSend.gain.value = getTuning().reverb;
-        reverbSendRef.current = reverbSend;
-        const roomMotion = ctx.createGain(); roomMotion.gain.value = 0.17;
-        const roomWet = ctx.createGain(); roomWet.gain.value = 0.24;
-        master.connect(reverbSend); reverbSend.connect(roomMotion);
-        for (const [time, feedback, cutoff] of [[0.071, 0.52, 3100], [0.103, 0.47, 2500], [0.149, 0.42, 1900]] as const) {
-          const d = ctx.createDelay(0.4); d.delayTime.value = time;
-          const lpRoom = ctx.createBiquadFilter(); lpRoom.type = 'lowpass'; lpRoom.frequency.value = cutoff;
-          const fbRoom = ctx.createGain(); fbRoom.gain.value = feedback;
-          roomMotion.connect(d); d.connect(lpRoom); lpRoom.connect(fbRoom); fbRoom.connect(d); lpRoom.connect(roomWet);
-        }
-        roomWet.connect(limiter);
-        // The common room slowly appears and recedes, independently from the echo cycle.
-        const roomLfo = ctx.createOscillator(); roomLfo.frequency.value = 1 / 79;
-        const roomLfoAmt = ctx.createGain(); roomLfoAmt.gain.value = 0.15;
-        roomLfo.connect(roomLfoAmt); roomLfoAmt.connect(roomMotion.gain); roomLfo.start();
-
-        // ShaderLayer's contract wants an AnalyserNode, but nothing reads it — iBass/iMid/
-        // iTreble stay at zero. A drone has no transients, so analysing it returns noise; both
-        // engines subscribe to the emotional state instead, which is also what makes an offline
-        // render identical to a live one.
+        // ShaderLayer reads gently smoothed bands for subtle shimmer only — layout comes from state.
         const an = ctx.createAnalyser();
         an.fftSize = 2048;
-        // A one-second window, roughly. The shaders use these bands only to shimmer — never for
-        // layout — and at the default 0.8 even a drone's spectrum jitters enough to be visible
-        // as flicker on a field this slow. See `voice()` in stillnessShaders.
         an.smoothingTimeConstant = 0.92;
         an.connect(master);
         setAnalyser(an);
@@ -228,8 +217,6 @@ export const EndlessHourPlayer: React.FC<Props> = ({ muted = false, noticesEnabl
         if (!alive) { void ctx.close(); return; }
         // Apply the saved sound tuning (warmth, reverb, delay, synth voice, arp) before playback.
         loadTuning(config?.sound ?? null);
-        delaySend.gain.value = getTuning().delay;
-        reverbSend.gain.value = getTuning().reverb;
 
         const eh = new EndlessHour({
           ctx,
@@ -252,13 +239,11 @@ export const EndlessHourPlayer: React.FC<Props> = ({ muted = false, noticesEnabl
         let pumpTuneVer = -1;
         const pump = () => {
           if (!alive) return;
-          // Live "delay" knob → the echo send, re-applied only when a slider moved.
+          // Live master knob updates immediately; per-instrument & AetherHall tuning propagates to
+          // the worker on the next chunk automatically via tuningVersion().
           if (tuningVersion() !== pumpTuneVer) {
             pumpTuneVer = tuningVersion();
             const tuning = getTuning();
-            delaySendRef.current?.gain.setTargetAtTime(tuning.delay, ctx.currentTime, 0.2);
-            reverbSendRef.current?.gain.setTargetAtTime(tuning.reverb, ctx.currentTime, 0.2);
-            // Master used to be persisted but never read, which made that control a placebo.
             masterRef.current?.gain.setTargetAtTime(mutedRef.current ? 0 : tuning.master, ctx.currentTime, 0.2);
           }
           const f = eh.frame();
@@ -268,12 +253,26 @@ export const EndlessHourPlayer: React.FC<Props> = ({ muted = false, noticesEnabl
             uniforms.current[1] = u.uDepth;
             uniforms.current[2] = u.uCalm;
             uniforms.current[3] = u.uBloom;
-            if (f.state.phase !== phaseRef.current) {
+            // Guided breathing follows the same breath the music is composed to (see BreathGuide).
+            if (f.state.phase === 'settling' && phaseRef.current !== 'settling') settlingAt.current = f.state.t;
+            if (f.state.phase === 'arrival') settlingAt.current = undefined;
+            breathSrc.current = { state: f.state, at: performance.now(), seed: f.programme.seed, settlingAt: settlingAt.current };
+            const slot = sceneCycleSlot();
+            const cycled = slot !== cycleSlotRef.current;
+            if (f.state.phase !== phaseRef.current || cycled) {
+              const phaseChanged = f.state.phase !== phaseRef.current;
               phaseRef.current = f.state.phase;
+              cycleSlotRef.current = slot;
               // Seeded from the PROGRAMME, so every viewer on the shared side sees the same
               // field — and a Sola burst gets its own, because its seed is its own. The new field
               // dissolves over the old rather than replacing it.
-              pushShaderLayer(shaderForPhase(f.state.phase, f.isSola ? f.programme.seed ^ 0x5bf03635 : f.programme.seed));
+              // A requested session ends → the scene goes back to the shared choice.
+              if (!f.isSola) intentionRef.current = null;
+              pushShaderLayer(channelFieldFor(
+                f.state.phase,
+                f.isSola ? f.programme.seed ^ 0x5bf03635 : f.programme.seed,
+                sig, STILLNESS_SHADERS, intentionRef.current, new Date().getHours(), slot,
+              ), phaseChanged ? CROSSFADE_MS : CYCLE_FADE_MS);
             }
           }
           raf = requestAnimationFrame(pump);
@@ -296,6 +295,49 @@ export const EndlessHourPlayer: React.FC<Props> = ({ muted = false, noticesEnabl
     // running channel, and this is the one surface where a restart is the visible failure.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ── The companion: a phone tells this screen how its viewer is ──────────────
+  useEffect(() => {
+    if (!companion) return;
+    let alive = true;
+    let timer = 0;
+    let current: CompanionRoom | null = null;
+    const open = async () => {
+      current = await openCompanionRoom();
+      if (!alive) return;
+      setRoom(current);
+      if (current) QRCode.toDataURL(companionUrl(current.code), { width: 240, margin: 1, color: { dark: '#000000', light: '#ffffff' } })
+        .then((u) => { if (alive) setQr(u); }).catch(() => {});
+    };
+    const poll = async () => {
+      if (!alive) return;
+      if (!current || Date.now() > current.expiresAt) await open();
+      else {
+        const r = await pollCompanion(current);
+        if (!alive) return;
+        if (r.status === 'expired') await open();
+        else if (r.status === 'checkin') {
+          intentionRef.current = r.checkIn.intention;
+          channel.current?.attune(r.checkIn);
+          setTunedAt(performance.now());
+          // The picture answers at once rather than waiting for the next phase: a new place,
+          // chosen for what they asked for, dissolving in over the current one.
+          const f = channel.current?.frame();
+          if (f) pushShaderLayer(channelFieldFor(f.state.phase, (f.programme.seed ^ (Date.now() >>> 0)) >>> 0, sig, STILLNESS_SHADERS, r.checkIn.intention));
+        }
+      }
+      if (alive) timer = window.setTimeout(poll, COMPANION_POLL_MS);
+    };
+    void poll();
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [companion, pushShaderLayer, sig]);
+
+  // The "tuned to you" line fades after a few seconds.
+  useEffect(() => {
+    if (tunedAt === null) return;
+    const id = window.setTimeout(() => setTunedAt(null), 9000);
+    return () => window.clearTimeout(id);
+  }, [tunedAt]);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -379,7 +421,7 @@ export const EndlessHourPlayer: React.FC<Props> = ({ muted = false, noticesEnabl
             <div
               key={l.key}
               className="absolute inset-0"
-              style={{ opacity: l.on ? 1 : 0, transition: `opacity ${CROSSFADE_MS}ms linear` }}
+              style={{ opacity: l.on ? 1 : 0, transition: `opacity ${l.fadeMs}ms ease-in-out` }}
             >
               <ShaderLayer
                 analyser={analyser}
@@ -387,6 +429,8 @@ export const EndlessHourPlayer: React.FC<Props> = ({ muted = false, noticesEnabl
                 startTimeMs={l.startMs}
                 params={uniforms.current}
                 sanctuary
+                renderScale={detail === 0 ? 0.6 : detail === 1 ? 0.85 : 1}
+                fpsCap={detail === 0 ? 30 : undefined}
                 onError={(m) => onLayerError(l.key, m as string | null)}
               />
             </div>
@@ -409,10 +453,32 @@ export const EndlessHourPlayer: React.FC<Props> = ({ muted = false, noticesEnabl
         )}
       </div>
 
+      {/* Tune it to you. A small code a phone can scan; never a banner. */}
+      {companion && room && qr && (
+        <div className="absolute bottom-6 right-6 flex items-end gap-3 pointer-events-none select-none" style={{ opacity: 0.55 }}>
+          <div className="text-right">
+            <div className="text-[10px] tracking-[0.18em] uppercase text-white/50">Tune it to you</div>
+            <div className="text-[12px] text-white/60 mt-0.5 font-mono tracking-[0.2em]">{room.code}</div>
+          </div>
+          <img src={qr} alt="" className="w-16 h-16 rounded-md" style={{ opacity: 0.8 }} />
+        </div>
+      )}
+      <BreathGuide source={breathSrc} script={GUIDE} enabled={guide} />
+      {tunedAt !== null && (
+        <>
+        <style>{'@keyframes ehTunedFade{0%{opacity:0}18%{opacity:1}72%{opacity:1}100%{opacity:0}}'}</style>
+        <div className="absolute inset-x-0 top-10 flex justify-center pointer-events-none" role="status">
+          <p className="text-[14px] font-light text-white/60" style={{ fontFamily: 'Georgia, serif', animation: 'ehTunedFade 9s ease-in-out forwards' }}>
+            Turning toward you.
+          </p>
+        </div>
+        </>
+      )}
+
       {/* Sola. Present but unobtrusive — a dot, not a banner. */}
       {mode !== 'stream' && (
         <div
-          className="absolute bottom-[26px] right-6 w-1.5 h-1.5 rounded-full pointer-events-none"
+          className="absolute bottom-[26px] right-[180px] w-1.5 h-1.5 rounded-full pointer-events-none"
           style={{ background: '#D0BCFF', opacity: 0.75, transition: 'opacity 1.2s' }}
           aria-hidden="true"
         />

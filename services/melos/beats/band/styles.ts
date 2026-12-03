@@ -95,6 +95,11 @@ export const GENRES: GenreStyle[] = [
   { id: 'classical', label: 'Classical', swing: 0, swingGrid: 8, color: 1, orchestra: 'pad', energy: 0.4, tempo: [60, 140],
     drums: {},
     bass: 'sustain', comp: 'arpeggio', lead: 'key', lineup: ['orchestra', 'violin', 'cello', 'woodwinds', 'piano'], words: /\bclassical\b|\borchestral\b|\bbaroque\b|\bsymphon/i },
+  // Hymns, chant and monastic music (The Endless Hour, channel 8.1): no kit, held bass, a frame drum
+  // on the breath, sparse arpeggios — the room does half the playing.
+  { id: 'sacred', label: 'Sacred / hymnal', swing: 0, swingGrid: 8, color: 0, orchestra: 'pad', energy: 0.25, tempo: [40, 72],
+    drums: {},
+    bass: 'rootFifth', comp: 'arpeggio', lead: 'key', lineup: ['organ', 'cello', 'piano', 'woodwinds', 'orchestra', 'bass', 'percussion'], words: /\bsacred\b|\bhymn(al)?\b|\bchant\b|\bmonastic\b|\bvespers\b|\bcompline\b/i },
 ];
 
 export const genreById = (id: string | undefined): GenreStyle => GENRES.find((g) => g.id === id) ?? GENRES[0];

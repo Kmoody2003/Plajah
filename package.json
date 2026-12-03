@@ -118,6 +118,8 @@
     "test:pageturn": "npx tsx --test tests/pageTurn.test.ts",
     "test:living": "npx tsx --test tests/living*.test.ts",
     "lab:living": "vite --config living-lab.vite.config.mjs",
+    "test:pulse": "npx tsx --test tests/pulseEngine.test.ts",
+    "lab:pulse": "vite --config pulse-lab.vite.config.mjs",
     "test:academia-games": "npx tsx --test tests/academiaGames.test.ts",
     "typecheck:academia-games": "tsc -p tsconfig.academia-games.json --noEmit",
     "lab:academia-games": "vite --config academia-games-lab.vite.config.mjs",

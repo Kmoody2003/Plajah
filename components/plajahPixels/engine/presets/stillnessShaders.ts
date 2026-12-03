@@ -69,7 +69,9 @@ export interface StillnessShader {
   /** One line for the picker. */
   blurb: string;
   /** Families the design calls out. `radial` is deliberately absent. */
-  family: 'aurora' | 'caustics' | 'volumetric' | 'horizon' | 'dust';
+  family: 'aurora' | 'volumetric' | 'horizon' | 'dust'
+    // Scenescapes (scenescapes.ts): code-built places rather than abstract fields.
+    | 'jellyfish' | 'colourfield' | 'ranges' | 'tide' | 'forest' | 'pond' | 'sakura';
   /** Which phases this is written for. The runner picks from these. */
   phases: Array<'arrival' | 'settling' | 'depth' | 'turn' | 'return'>;
   src: string;
@@ -188,7 +190,29 @@ float bloomAt(vec2 uv, vec2 at, float amount, float depth){
   float w = 0.42 + depth*0.40;
   return amount * exp(-(r*r)/(w*w)) * 0.55;
 }
+
+/**
+ * A slow walk through the cool half of the wheel: teal → blue → indigo → violet → sea-green → teal.
+ * Hand-picked stops at the same low-ish value, so the sweep changes hue without changing weight.
+ * Fed by time over minutes — a colour you notice has changed, never one you watch changing.
+ */
+vec3 coolSweep(float u){
+  u = fract(u)*5.0;
+  vec3 a = vec3(0.10,0.52,0.58), b = vec3(0.18,0.38,0.86), c = vec3(0.32,0.28,0.84),
+       d = vec3(0.56,0.36,0.90), e = vec3(0.12,0.56,0.46);
+  float f = smoothstep(0.0, 1.0, fract(u));
+  if(u < 1.0) return mix(a,b,f);
+  if(u < 2.0) return mix(b,c,f);
+  if(u < 3.0) return mix(c,d,f);
+  if(u < 4.0) return mix(d,e,f);
+  return mix(e,a,f);
+}
+/** The colour opposite on the wheel at the same value — blue gives gold, violet gives a soft lime-amber. */
+vec3 complementOf(vec3 c){ return vec3(max(c.r, max(c.g, c.b)) + min(c.r, min(c.g, c.b))) - c; }
 `;
+
+/** The shared GLSL (noise, pace, the safety gates). Exported so scenescapes.ts obeys the same rules. */
+export const STILLNESS_PRELUDE = PRELUDE;
 
 const shader = (body: string) => PRELUDE + body;
 
@@ -244,55 +268,13 @@ void mainImage(out vec4 o, in vec2 C){
 }`),
   },
   {
-    id: 'still-caustics',
-    name: 'Caustics',
-    blurb: 'water light on a ceiling',
-    family: 'caustics',
-    phases: ['settling', 'depth'],
-    src: shader(`
-void mainImage(out vec4 o, in vec2 C){
-  vec2 R = iResolution.xy;
-  vec2 uv = (C - 0.5*R)/R.y;
-  float breath = iParam0, depth = iParam1, calm = iParam2, bloom = iParam3;
-
-  float t = iTime * pace(depth);
-  uv *= (1.11 - depth*0.16);
-
-  // Two warped noise fields differenced — the classic caustic ridge, without the sharp edges
-  // a true caustic would have. Sharpness here would be detail, and detail is stimulating.
-  vec2 p = warp(uv*2.1, t, 0.85);
-  float a = fbm(p + vec2(t*0.10, 0.0));
-  float b = fbm(p*1.07 + vec2(0.0, -t*0.08) + 11.3);
-  float ridge = 1.0 - abs(a-b)*3.4;
-  ridge = smoothstep(0.30, 1.0, ridge);
-  // Squared, so the bright filaments stay narrow while the ground stays dark and calm.
-  ridge *= ridge;
-
-  // Deep green-teal in the troughs rising to a pale aqua on the filaments, with a slow wander
-  // toward indigo across the frame so the whole field is never one colour at once.
-  float tide = fbm(uv*0.55 + vec2(t*0.03, -t*0.02));
-  vec3 deepC = mix(vec3(0.05,0.20,0.26), vec3(0.10,0.14,0.34), tide);
-  vec3 lit   = mix(vec3(0.52,0.86,0.88), vec3(0.62,0.74,0.98), tide);
-  // Breath is the light above the water getting stronger and weaker, which is what actually
-  // happens to caustics — the pattern holds still and the brightness moves through it.
-  vec3 col = mix(deepC, lit, ridge) * (0.20 + ridge*0.78) * (0.84 + breath*0.26);
-
-  // Air on the filaments only — the ridges brighten with PNEUMA while the ground stays put,
-  // which reads as the light on the water moving rather than the water.
-  col += lit * ridge*ridge * 0.30 * (voice(iTreble, 0.6) - 0.73);
-  col *= voice(iBass, 0.16);
-
-  col += vec3(0.70,0.86,0.92) * bloomAt(uv, vec2(0.30,-0.12), bloom, depth) * 0.45;
-  o = vec4(safe(col, calm, depth), 1.0);
-}`),
-  },
-  {
     id: 'still-veil',
     name: 'Veil',
     blurb: 'volumetric light through slow noise',
     family: 'volumetric',
     phases: ['settling', 'depth', 'turn'],
     src: shader(`
+const float DAY = 0.0;
 void mainImage(out vec4 o, in vec2 C){
   vec2 R = iResolution.xy;
   vec2 uv = (C - 0.5*R)/R.y;
@@ -321,8 +303,14 @@ void mainImage(out vec4 o, in vec2 C){
   // cooler than its source — Rayleigh, roughly, and the reason a sunbeam in dust goes gold at
   // the window and blue in the room. The shaft is graded along its own length by how much
   // density it has come through.
-  vec3 nearC = vec3(0.86, 0.78, 0.62);
-  vec3 farC  = vec3(0.36, 0.44, 0.82);
+  // The colour is not fixed: the whole shaft walks the cool spectrum over about seven minutes,
+  // the near end one stop ahead of the far end so there is always a gradient through it. By day
+  // the near end leans toward the far colour's complement — warm light into a cool room, the
+  // contrast a sunbeam has — and by night it stays a pale, cool version of its neighbour.
+  float sw = iTime/420.0 + uv.x*0.03;
+  vec3 farC  = coolSweep(sw)*0.95;
+  vec3 coolNear = mix(vec3(0.82,0.86,0.96), coolSweep(sw + 0.2), 0.45);
+  vec3 nearC = mix(coolNear, mix(coolNear, complementOf(farC)*1.05, 0.75), DAY);
   float travel = clamp(length(uv - src)*0.85, 0.0, 1.0);
   vec3 shaft = mix(nearC, farC, travel);
 
@@ -344,6 +332,7 @@ void mainImage(out vec4 o, in vec2 C){
     family: 'horizon',
     phases: ['depth'],
     src: shader(`
+const float DAY = 0.0;
 void mainImage(out vec4 o, in vec2 C){
   vec2 R = iResolution.xy;
   vec2 uv = (C - 0.5*R)/R.y;
@@ -359,16 +348,22 @@ void mainImage(out vec4 o, in vec2 C){
   // The stillest field can afford the most colour, because nothing in it moves. This is the
   // twenty minutes after sunset: deep indigo below, a band of rose and amber at the line, cold
   // blue climbing above it. All of it low-value, none of it saturated enough to be a light.
-  vec3 low  = vec3(0.06,0.07,0.15);
-  vec3 mid  = vec3(0.34,0.24,0.38);
-  vec3 high = vec3(0.10,0.17,0.34);
+  // The sky sweeps the cool spectrum too, but each band sits at a different point in it, so the
+  // gradient itself turns over the minutes (indigo over teal, then violet over blue...).
+  float sw = iTime/480.0;
+  vec3 low  = coolSweep(sw + 0.40)*0.17 + vec3(0.01,0.01,0.03);
+  vec3 mid  = mix(coolSweep(sw + 0.62)*0.50, vec3(0.34,0.24,0.38), 0.35);
+  vec3 high = coolSweep(sw)*0.40;
   vec3 col = mix(low, mid, smoothstep(0.0,0.55,sky));
   col = mix(col, high, smoothstep(0.55,1.0,sky));
 
   // A single band of light at the horizon, breathing. Amber into rose, and the only place in
   // the set where warmth is allowed to sit — one narrow line, far from the eye's centre.
   float band = exp(-abs(h)*(7.0 - breath*2.0));
-  vec3 ember = mix(vec3(0.72,0.44,0.34), vec3(0.62,0.40,0.60), 0.35 + 0.35*sin(t*0.4));
+  // The band answers the sky: at night a rose-amber leaning cool; by day the sky's complement,
+  // so the one warm line is always the opposite of whatever blue it sits under.
+  vec3 nightEmber = mix(vec3(0.66,0.44,0.46), coolSweep(sw + 0.75)*1.1, 0.35 + 0.25*sin(t*0.4));
+  vec3 ember = mix(nightEmber, complementOf(high/0.40)*0.82, DAY*0.8);
   col += ember * band * 0.38 * voice(iMid, 0.20);
 
   // The drone under the whole sky. A tenth of a stop on the ground, nothing else.

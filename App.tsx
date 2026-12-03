@@ -174,6 +174,7 @@ const TvAmbientScreen = retryLazy(() => import('./components/tv/ambient/TvAmbien
 const TvReceiverHost = retryLazy(() => import('./components/tv/TvReceiverHost'));
 // Phone side of "pair a TV by code" (the TV's QR opens plajah.com/?tvPair=CODE).
 const TvPairClaimView = retryLazy(() => import('./components/tv/TvPairClaimView'));
+const EndlessHourCompanionView = retryLazy(() => import('./components/tv/EndlessHourCompanionView'));
 // Matter casting content-app bridge (native APK only): reports playback state to the TV's Matter agent.
 const MatterPlaybackReporter = retryLazy(() => import('./services/tv/matterCastingBridge').then(m => ({ default: m.MatterPlaybackReporter as React.ComponentType<any> })));
 const TvLinkApproval = retryLazy(() => import('./components/TvLinkApproval'));
@@ -1706,6 +1707,14 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   const closeTvPair = useCallback(() => {
     setTvPairCode(null);
     try { const u = new URL(window.location.href); u.searchParams.delete('tvPair'); window.history.replaceState(window.history.state, '', u.toString()); } catch { /* ignore */ }
+  }, []);
+  // ?ehTune=CODE — a phone scanned the Endless Hour's "tune it to you" code (8.1 companion).
+  const [ehTuneCode, setEhTuneCode] = useState<string | null>(() => {
+    try { const c = new URLSearchParams(window.location.search).get('ehTune'); return c && /^[A-Za-z0-9]{8}$/.test(c) ? c.toUpperCase() : null; } catch { return null; }
+  });
+  const closeEhTune = useCallback(() => {
+    setEhTuneCode(null);
+    try { const u = new URL(window.location.href); u.searchParams.delete('ehTune'); window.history.replaceState(window.history.state, '', u.toString()); } catch { /* ignore */ }
   }, []);
   const [showBrandActivation, setShowBrandActivation] = useState(false);
   const [licenseForFilm, setLicenseForFilm] = useState<{ track: any; album: any } | null>(null);
@@ -5112,6 +5121,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             screen's, and so an assigned duty survives navigation. Renders nothing in standby. */}
         {getPlatformInfo().isTV && <Suspense fallback={null}><TvReceiverHost /></Suspense>}
         {tvPairCode && !getPlatformInfo().isTV && <Suspense fallback={null}><TvPairClaimView code={tvPairCode} onClose={closeTvPair} /></Suspense>}
+        {ehTuneCode && <Suspense fallback={null}><EndlessHourCompanionView code={ehTuneCode} onClose={closeEhTune} /></Suspense>}
         <TooltipSuppressor />
         <ResumeUploadPrompt />
         {/* Fair Process: calm account-standing banner + Appeal Center (renders nothing in good standing). */}

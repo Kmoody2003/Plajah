@@ -41,6 +41,20 @@ export interface SoundTuning {
   kick: number;
   /** The bright modal bells — sparing accents (scales the VELA voice level). */
   bells: number;
+  /** ARCO bowed strings holding the harmony, flautando and muted (0 = off, no worklet). */
+  strings: number;
+  /** The Mycelial Ensemble (harp, felt piano, pluck) — the conducted arpeggios. */
+  ensemble: number;
+  /** Distant whale song while whales pass in Moon Jellies (0 = off). */
+  whales: number;
+  /** The hymnal's voices: schola, choir, chant and bourdon. */
+  voices: number;
+  /** Frame drum, temple bowls and the Turn's gong. */
+  percussion: number;
+  /** Solo winds and low strings: ney, alto flute, cello, trombone choir. */
+  solo: number;
+  /** Airwindows Galactic — the large second room on the reverb bus (0 = off). */
+  space: number;
 }
 
 export const DEFAULT_TUNING: SoundTuning = {
@@ -49,7 +63,7 @@ export const DEFAULT_TUNING: SoundTuning = {
   brightness: 0.32,
   reverb: 0.5,
   delay: 0.4,
-  padLevel: 0.6,
+  padLevel: 0.42,
   padCutoff: 0.42,
   padAttack: 0.55,
   leadLevel: 0.78,
@@ -60,6 +74,13 @@ export const DEFAULT_TUNING: SoundTuning = {
   bass: 0.74,
   kick: 0.65,
   bells: 0.12, // an accent behind the composed music, never the foreground
+  strings: 0.55,
+  ensemble: 0.7,
+  whales: 0.5,
+  voices: 0.75,
+  percussion: 0.6,
+  solo: 0.75,
+  space: 0.45,
 };
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);

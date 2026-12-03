@@ -15,6 +15,7 @@
 
 import { StillnessSession } from '../ora/stillness/sessionRunner';
 import type { SessionState } from '../ora/stillness/emotionalEngine';
+import type { Intention } from '../ora/stillness/autonomousProducer';
 import { arcPositionAt, programmeAt } from './generativeChannel';
 import {
   CONVERGE_SEC, CROSSFADE_SEC, TIER_POLICY, converge, convergenceAmount,
@@ -140,7 +141,25 @@ export class SolaController {
     void this.beginBurst(nowMs, plan.durationSec, prog.arrival);
   }
 
-  private async beginBurst(nowMs: number, durationSec: number, arrival: 1 | 2 | 3 | 4 | 5): Promise<void> {
+  /**
+   * A viewer asked for it (the second-screen check-in): begin a private session NOW, shaped by how
+   * they said they are arriving and what they said would help.
+   *
+   * It still ends on an arc boundary — the next one at least eight minutes away — so the handoff
+   * back to the shared stream converges exactly as an ordinary burst does. A burst already running
+   * is let go gently (its tails ring out) and replaced.
+   */
+  attune(arrival: 1 | 2 | 3 | 4 | 5, intention?: Intention): void {
+    const nowMs = this.clock();
+    if (this.session) this.endBurst(false);
+    const prog = programmeAt(nowMs);
+    const pos = arcPositionAt(nowMs);
+    let durationSec = prog.arcSec - pos.offsetSec;
+    if (durationSec < 8 * 60) durationSec += prog.arcSec;
+    void this.beginBurst(nowMs, durationSec, arrival, intention, true);
+  }
+
+  private async beginBurst(nowMs: number, durationSec: number, arrival: 1 | 2 | 3 | 4 | 5, intention?: Intention, requested = false): Promise<void> {
     if (this.session) return;
     const ctx = this.opts.ctx;
     const gain = ctx.createGain();
@@ -150,16 +169,20 @@ export class SolaController {
     // No seed passed. It is drawn from entropy inside the session, held in one private field,
     // and written nowhere — not stored, not logged, not in analytics. The moment has to be
     // genuinely unrecoverable rather than merely un-offered.
+    const prog = programmeAt(nowMs);
     const session = new StillnessSession({
       ctx, destination: gain, durationSec, arrival,
       // A burst is the same channel, privately rendered — it wears the same arrangement.
-      arp: true, pulse: true, gentleTurn: true, melody: true,
+      arp: true, pulse: true, gentleTurn: true, melody: true, hymnal: true,
+      daypart: prog.form.daypart,
+      intention,
     });
     this.session = session;
     this.burstGain = gain;
     this.burstStartedAt = nowMs;
     this.burstEndsAt = nowMs + durationSec * 1000;
-    this.noticeShown = false;
+    // A requested session needs no opening explanation — the viewer asked for it.
+    this.noticeShown = requested;
     this.closeShown = false;
     this.setMode('sola');
 

@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": [
+    "services/pulse/**/*.ts",
+    "labs/pulse/**/*.ts",
+    "tests/pulseEngine.test.ts"
+  ]
+}

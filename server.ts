@@ -10358,6 +10358,77 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     res.json({ ok: true, status: 'approved', customToken: token });
   });
 
+  // ── The Endless Hour companion (channel 8.1, second screen) ──────────────────
+  //
+  // The channel on a TV (or any screen) shows a quiet code. A phone opening it is asked one
+  // question — how are you arriving, and what would help — and the channel on THAT screen answers
+  // with a private session shaped to it. Nobody else's channel changes.
+  //
+  // PRIVACY. A feeling is health-adjacent data, so it is handled as little as possible: no account
+  // is needed (the code is the capability), the answer is never logged, and it is deleted from the
+  // store the moment the screen collects it. The room itself expires after three hours. Same
+  // server-only collection pattern as TV pairing above, for the same Cloud Run reason.
+  const EH_COMP_COLL = 'endlessHourCompanions';
+  const EH_COMP_TTL_MS = 3 * 60 * 60 * 1000;
+  const EH_FEELINGS = new Set([1, 2, 3, 4, 5]);
+  const EH_INTENTIONS = new Set(['rest', 'ease', 'release', 'clarity', 'sleep']);
+  const ehHash = (s: string) => nodeCrypto.createHash('sha256').update(s).digest('hex');
+  const ehPath = (code: string) => `${EH_COMP_COLL}/${encodeURIComponent(code)}`;
+  const readEhRoom = async (code: string): Promise<any | null> => {
+    if (!/^[A-Z0-9]{8}$/.test(code)) return null;
+    const doc = await fsGet(ehPath(code));
+    if (!doc) return null;
+    if (Date.now() - (Number(doc.createdAt) || 0) > EH_COMP_TTL_MS) { void fsDelete(ehPath(code)); return null; }
+    return doc;
+  };
+
+  /** The screen opens a room. Returns the code to show and a secret only the screen holds. */
+  app.post('/api/endless-hour/companion/start', apiLimiter, async (_req: any, res) => {
+    let code = '';
+    for (let attempt = 0; attempt < 10 && !code; attempt++) {
+      const bytes = nodeCrypto.randomBytes(8);
+      let c = '';
+      for (let i = 0; i < 8; i++) c += TV_ALPHABET[bytes[i] % TV_ALPHABET.length];
+      if (!(await readEhRoom(c))) code = c;
+    }
+    if (!code) return res.status(503).json({ ok: false });
+    const secret = nodeCrypto.randomBytes(18).toString('base64url');
+    const ok = await fsSet(ehPath(code), { createdAt: Date.now(), secretHash: ehHash(secret), seq: 0 });
+    if (!ok) return res.status(503).json({ ok: false });
+    res.json({ ok: true, code, secret, expiresInSec: EH_COMP_TTL_MS / 1000 });
+  });
+
+  /** The phone answers. No sign-in: the code shown on the screen is the permission. */
+  app.post('/api/endless-hour/companion/checkin', apiLimiter, express.json({ limit: '2kb' }), async (req: any, res) => {
+    const code = String(req.body?.code || '').trim().toUpperCase();
+    const feeling = Number(req.body?.feeling);
+    const intention = String(req.body?.intention || '');
+    if (!EH_FEELINGS.has(feeling) || !EH_INTENTIONS.has(intention)) return res.status(400).json({ ok: false, message: 'Pick a feeling and what would help.' });
+    const room = await readEhRoom(code);
+    if (!room) return res.status(404).json({ ok: false, message: 'That code has ended. Look at the screen for a new one.' });
+    const seq = (Number(room.seq) || 0) + 1;
+    const ok = await fsPatch(ehPath(code), { seq, checkIn: { feeling, intention, at: Date.now() } });
+    if (!ok) return res.status(503).json({ ok: false, message: 'Could not reach the channel. Try again.' });
+    res.json({ ok: true });
+  });
+
+  /** The screen collects. Hands the answer over once, then deletes it. */
+  app.post('/api/endless-hour/companion/poll', apiLimiter, express.json({ limit: '2kb' }), async (req: any, res) => {
+    const code = String(req.body?.code || '').trim().toUpperCase();
+    const secret = String(req.body?.secret || '');
+    const room = await readEhRoom(code);
+    if (!room) return res.json({ ok: true, status: 'expired' });
+    const want = String(room.secretHash || '');
+    const got = ehHash(secret);
+    if (want.length !== got.length || !nodeCrypto.timingSafeEqual(Buffer.from(want), Buffer.from(got))) {
+      return res.status(403).json({ ok: false });
+    }
+    if (!room.checkIn) return res.json({ ok: true, status: 'waiting' });
+    const checkIn = { feeling: Number(room.checkIn.feeling), intention: String(room.checkIn.intention) };
+    await fsPatch(ehPath(code), { checkIn: null });
+    res.json({ ok: true, status: 'checkin', checkIn });
+  });
+
   // ── Creator metrics ingestion ────────────────────────────────────────────────
   //
   // Every play/view/read counter is written HERE, never by the client. Three reasons:
