@@ -2,7 +2,7 @@ import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import {
   Image, Smile, Globe, X, Mic, Camera, Square, Share2,
   BarChart2, FlaskConical, ChevronDown, ChevronUp, Plus, Trash2,
-  ToggleLeft, ToggleRight, BookOpen, List, Clock, FileText, TriangleAlert, Hash,
+  ToggleLeft, ToggleRight, BookOpen, List, Clock, FileText, TriangleAlert, Hash, ShieldAlert,
 } from 'lucide-react';
 import VoiceRecorder from './VoiceRecorder';
 import { Album, IPWorld, UserProfile, Post } from '../types';
@@ -199,6 +199,10 @@ interface UniversalPostComposerProps {
    * fire-and-forget text cross-post.
    */
   handlesFediverse?: boolean;
+  /** Called while the author types — e.g. to keep a temporary "post as" identity from expiring mid-draft. */
+  onActivity?: () => void;
+  /** Set when posting as someone other than yourself (an org): the composer turns cyan and says so. */
+  postingAsName?: string;
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -226,7 +230,10 @@ const UniversalPostComposer: React.FC<UniversalPostComposerProps> = ({
   onClearQuote,
   postingPower = false,
   recentOwnTexts,
+  onActivity,
+  postingAsName,
 }) => {
+  const [showLabels, setShowLabels] = useState(false);
   const [expanded, setExpanded]     = useState(autoExpand || !!quoteOf);
   const [text, setText]             = useState(initialText ?? '');
   const [attachments, setAttachments] = useState<ComposerAttachment[]>(initialAttachments ?? []);
@@ -411,6 +418,7 @@ const UniversalPostComposer: React.FC<UniversalPostComposerProps> = ({
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value;
     setText(val);
+    onActivity?.();
     const cursor = e.target.selectionStart ?? val.length;
     const before = val.slice(0, cursor);
     const match = before.match(/@([A-Za-z0-9_]*)$/);
@@ -884,7 +892,7 @@ Post it anyway?`)) return;
       className={`relative rounded-3xl p-3 sm:p-5 space-y-3 transition-all ${
         isDragging
           ? 'bg-orange-500/8 border-2 border-dashed border-orange-400/50 shadow-[0_0_40px_rgba(255,140,0,0.15)]'
-          : 'bg-white/[0.03] border border-white/10'
+          : postingAsName ? 'pj-posting-as-composer border border-transparent' : 'bg-white/[0.03] border border-white/10'
       }`}
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
@@ -897,6 +905,13 @@ Post it anyway?`)) return;
           <div className="text-4xl">📎</div>
           <p className="text-sm font-black uppercase tracking-widest text-orange-400">Drop to attach</p>
           <p className="text-[10px] text-white/40 uppercase tracking-widest">Photos, videos, audio</p>
+        </div>
+      )}
+
+      {postingAsName && (
+        <div className="flex items-center gap-2 rounded-xl px-3 py-1.5 text-[11px] font-bold text-[#7FF6FF] bg-[#00DAF3]/10 border border-[#00DAF3]/40">
+          <span className="w-2 h-2 rounded-full bg-[#00DAF3] animate-pulse shrink-0" />
+          <span className="min-w-0 leading-snug">Posting as <b className="text-white">{postingAsName}</b>, not you · switches back after this post</span>
         </div>
       )}
 
@@ -1033,14 +1048,14 @@ Post it anyway?`)) return;
         </div>
       )}
 
-      {/* Theme chips */}
-      <div className="flex flex-wrap gap-2 pl-0 sm:pl-12">
+      {/* Theme chips — one swipeable row (no wrapping into extra lines on a phone) */}
+      <div className="flex gap-2 pl-0 sm:pl-12 overflow-x-auto no-scrollbar -mx-1 px-1">
         {THEMES.map(t => (
           <button
             key={t.id}
             onClick={() => setTheme(t.id)}
-            className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest transition-all ${
-              theme === t.id ? 'bg-small-orange text-black' : 'bg-white/5 text-white/40 hover:bg-white/10'
+            className={`shrink-0 whitespace-nowrap px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest transition-all ${
+              theme === t.id ? 'bg-small-orange text-black' : 'bg-white/5 text-white/70 hover:bg-white/10'
             }`}
           >
             {t.label}
@@ -1050,7 +1065,8 @@ Post it anyway?`)) return;
 
       {/* Content labels + community guidelines */}
       <div className="pl-0 sm:pl-12">
-        <ContentLabelPicker selected={contentLabels} onChange={setContentLabels} />
+        {/* Collapsed behind the shield in the toolbar — it no longer takes a big card on every post. */}
+        {(showLabels || contentLabels.length > 0) && <ContentLabelPicker selected={contentLabels} onChange={setContentLabels} />}
         <StandingGateNotice cap="canPost" className="mt-2" />
         {safetyBlock && (
           <div className="mt-2 p-3 rounded-xl bg-red-500/10 border border-red-500/30">
@@ -1594,44 +1610,45 @@ Post it anyway?`)) return;
         />
       )}
 
-      {/* ── Toolbar ── */}
-      <div className="flex items-center gap-1 pl-0 sm:pl-12 flex-wrap">
+      {/* ── Tools: one swipeable row (media · voice · camera · GIF · emoji · embed · poll · data · 🔥 ·
+            CW · schedule · drafts · labels). Nothing wraps into extra lines on a narrow screen. ── */}
+      <div className="flex items-center gap-0.5 pl-0 sm:pl-12 overflow-x-auto no-scrollbar -mx-1 px-1">
         <input ref={fileInputRef} type="file" accept="image/*,video/*,audio/*" multiple className="hidden" onChange={handleFileChange} />
 
-        <button onClick={() => fileInputRef.current?.click()} className="p-2 rounded-xl text-white/40 hover:text-white hover:bg-white/8 transition-all" title="Photo / Video">
+        <button onClick={() => fileInputRef.current?.click()} className="shrink-0 p-2 rounded-xl text-white/75 hover:text-white hover:bg-white/8 transition-all" title="Photo / Video">
           <Image size={16} />
         </button>
         <button
           onClick={() => { setShowVoiceRecorder(s => !s); closeAll(); }}
-          className={`p-2 rounded-xl transition-all ${showVoiceRecorder ? 'text-small-orange bg-white/10' : 'text-white/40 hover:text-white hover:bg-white/8'}`}
+          className={`shrink-0 p-2 rounded-xl transition-all ${showVoiceRecorder ? 'text-small-orange bg-white/10' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
           title="Voice note"
         >
           <Mic size={16} />
         </button>
         <button
           onClick={() => { if (videoCapturing) closeCameraCapture(); else { openCameraCapture(); closeAll(); } }}
-          className={`p-2 rounded-xl transition-all ${videoCapturing ? 'text-red-400 bg-red-400/15' : 'text-white/40 hover:text-white hover:bg-white/8'}`}
+          className={`shrink-0 p-2 rounded-xl transition-all ${videoCapturing ? 'text-red-400 bg-red-400/15' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
           title="Camera"
         >
           <Camera size={16} />
         </button>
         <button
           onClick={() => { setShowGif(s => !s); setShowEmoji(false); setShowAssetPicker(false); setShowPoll(false); setShowViz(false); }}
-          className={`p-2 rounded-xl transition-all text-[10px] font-black ${showGif ? 'text-small-orange bg-white/10' : 'text-white/40 hover:text-white hover:bg-white/8'}`}
+          className={`shrink-0 p-2 rounded-xl transition-all text-[10px] font-black ${showGif ? 'text-small-orange bg-white/10' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
           title="GIF"
         >
           GIF
         </button>
         <button
           onClick={() => { setShowEmoji(s => !s); setShowGif(false); setShowAssetPicker(false); setShowPoll(false); setShowViz(false); }}
-          className={`p-2 rounded-xl transition-all ${showEmoji ? 'text-small-orange bg-white/10' : 'text-white/40 hover:text-white hover:bg-white/8'}`}
+          className={`shrink-0 p-2 rounded-xl transition-all ${showEmoji ? 'text-small-orange bg-white/10' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
           title="Emoji"
         >
           <Smile size={16} />
         </button>
         <button
           onClick={() => { setShowAssetPicker(s => !s); setShowEmoji(false); setShowGif(false); setShowPoll(false); setShowViz(false); }}
-          className={`p-2 rounded-xl transition-all ${showAssetPicker ? 'text-small-orange bg-white/10' : 'text-white/40 hover:text-white hover:bg-white/8'}`}
+          className={`shrink-0 p-2 rounded-xl transition-all ${showAssetPicker ? 'text-small-orange bg-white/10' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
           title="Embed asset"
         >
           <Globe size={16} />
@@ -1640,7 +1657,7 @@ Post it anyway?`)) return;
         {/* Poll button */}
         <button
           onClick={() => { if (showPoll) { removePoll(); } else { initPoll(); } }}
-          className={`p-2 rounded-xl transition-all ${showPoll || poll ? 'text-purple-400 bg-purple-400/15' : 'text-white/40 hover:text-white hover:bg-white/8'}`}
+          className={`shrink-0 p-2 rounded-xl transition-all ${showPoll || poll ? 'text-purple-400 bg-purple-400/15' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
           title="Add poll"
         >
           <BarChart2 size={16} />
@@ -1649,7 +1666,7 @@ Post it anyway?`)) return;
         {/* DataViz button */}
         <button
           onClick={() => { setShowViz(s => !s); setShowEmoji(false); setShowGif(false); setShowAssetPicker(false); setShowPoll(false); }}
-          className={`p-2 rounded-xl transition-all ${showViz || dataViz ? 'text-cyan-400 bg-cyan-400/15' : 'text-white/40 hover:text-white hover:bg-white/8'}`}
+          className={`shrink-0 p-2 rounded-xl transition-all ${showViz || dataViz ? 'text-cyan-400 bg-cyan-400/15' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
           title="Embed live data visualization"
         >
           <FlaskConical size={16} />
@@ -1658,16 +1675,45 @@ Post it anyway?`)) return;
         {/* Exclusive post button */}
         <button
           onClick={() => { setShowExclusive(s => !s); setShowEmoji(false); setShowGif(false); setShowAssetPicker(false); setShowPoll(false); setShowViz(false); }}
-          className={`p-2 rounded-xl transition-all text-base leading-none ${showExclusive || exclusive ? 'bg-orange-500/20' : 'text-white/40 hover:bg-white/8'}`}
+          className={`shrink-0 p-2 rounded-xl transition-all text-base leading-none ${showExclusive || exclusive ? 'bg-orange-500/20' : 'text-white/75 hover:bg-white/8'}`}
           title="Exclusive post — self-destructs by time or view count"
           style={showExclusive || exclusive ? { filter: 'drop-shadow(0 0 6px rgba(255,140,0,0.7))' } : {}}
         >
           🔥
         </button>
 
+        {postingPower && (
+          <>
+            <button
+              onClick={toggleCw}
+              title="Content warning: hides the post behind a tap"
+              aria-pressed={cwOn}
+              className={`shrink-0 px-2 py-1.5 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all ${cwOn ? 'text-amber-300 bg-amber-400/15' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
+            >CW</button>
+            <button
+              onClick={() => { setShowSchedule(s => !s); closeAll(); }}
+              title="Schedule for later"
+              className={`shrink-0 p-2 rounded-xl transition-all ${showSchedule || scheduleAt ? 'text-small-orange bg-white/10' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
+            ><Clock size={16} /></button>
+            <button
+              onClick={() => setShowLater(s => !s)}
+              title="Drafts and scheduled posts"
+              className={`shrink-0 p-2 rounded-xl transition-all ${showLater ? 'text-small-orange bg-white/10' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
+            ><FileText size={16} /></button>
+          </>
+        )}
+        <button
+          type="button"
+          onClick={() => setShowLabels(v => !v)}
+          aria-pressed={showLabels || contentLabels.length > 0}
+          title="Content labels (mature / graphic work)"
+          className={`shrink-0 p-2 rounded-xl transition-all ${showLabels || contentLabels.length > 0 ? 'text-amber-300 bg-amber-400/15' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
+        ><ShieldAlert size={16} /></button>
+      </div>
+
         {/* Post-mode toggle — visible when text passes 500 chars */}
         {text.length > CHUNK_SIZE && (
-          <div className="flex items-center gap-0.5 bg-white/5 rounded-xl p-0.5 border border-white/8">
+          <div className="w-fit sm:ml-12 flex items-center gap-0.5 bg-white/5 rounded-xl p-0.5 border border-white/8">
             <button
               title="Thread mode — splits into a connected thread"
               onClick={() => setPostMode('thread')}
@@ -1687,43 +1733,30 @@ Post it anyway?`)) return;
           </div>
         )}
 
-        {postingPower && (
-          <>
-            <button
-              onClick={toggleCw}
-              title="Content warning: hides the post behind a tap"
-              aria-pressed={cwOn}
-              className={`px-2 py-1.5 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all ${cwOn ? 'text-amber-300 bg-amber-400/15' : 'text-white/40 hover:text-white hover:bg-white/8'}`}
-            >CW</button>
-            <button
-              onClick={() => { setShowSchedule(s => !s); closeAll(); }}
-              title="Schedule for later"
-              className={`p-2 rounded-xl transition-all ${showSchedule || scheduleAt ? 'text-small-orange bg-white/10' : 'text-white/40 hover:text-white hover:bg-white/8'}`}
-            ><Clock size={16} /></button>
-            <button
-              onClick={() => setShowLater(s => !s)}
-              title="Drafts and scheduled posts"
-              className={`p-2 rounded-xl transition-all ${showLater ? 'text-small-orange bg-white/10' : 'text-white/40 hover:text-white hover:bg-white/8'}`}
-            ><FileText size={16} /></button>
-            <button
-              type="button"
-              onClick={() => setShowAudience(true)}
-              title={`Who can see this: ${describeAudience(audience)}`}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-widest text-white/50 hover:text-white hover:bg-white/8 max-w-[150px]"
-            >
-              <AudienceIcon preset={audience.preset} size={13} />
-              <span className="truncate">{describeAudience(audience)}</span>
-            </button>
-            <ReplyAudiencePicker value={replyAudience} onChange={setReplyAudience} />
-            {showAudience && uid && (
-              <AudiencePicker ownerId={uid} kind="post" value={audience} onChange={setAudience} onClose={() => setShowAudience(false)} />
-            )}
-          </>
-        )}
 
-        <div className="flex-1" />
+      {/* ── Footer: who sees it · reply rights on the left; count · Bluesky · cancel · Post on the right ── */}
+      <div className="flex items-center gap-1.5 pl-0 sm:pl-12 pt-2 border-t border-white/[0.06]">
+        <div className="flex items-center gap-1 min-w-0 flex-1">
+          {postingPower && (
+            <>
+                <button
+                  type="button"
+                  onClick={() => setShowAudience(true)}
+                  title={`Who can see this: ${describeAudience(audience)}`}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-widest text-white/80 hover:text-white hover:bg-white/8 min-w-0 max-w-[45vw] sm:max-w-[160px]"
+                >
+                  <AudienceIcon preset={audience.preset} size={13} />
+                  <span className="truncate">{describeAudience(audience)}</span>
+                </button>
+                <ReplyAudiencePicker value={replyAudience} onChange={setReplyAudience} />
+                {showAudience && uid && (
+                  <AudiencePicker ownerId={uid} kind="post" value={audience} onChange={setAudience} onClose={() => setShowAudience(false)} />
+                )}
+            </>
+          )}
+        </div>
 
-        <span className={`text-[9px] font-black tabular-nums ${text.length > CHUNK_SIZE ? 'text-small-orange' : 'text-white/20'}`}>
+        <span className={`shrink-0 text-[9px] font-black tabular-nums ${text.length > CHUNK_SIZE ? 'text-small-orange' : 'text-white/60'}`}>
           {text.length > CHUNK_SIZE
             ? `${splitIntoChunks(text).length} ${postMode === 'booklet' ? 'pages' : 'parts'}`
             : `${text.length}`}
@@ -1738,18 +1771,19 @@ Post it anyway?`)) return;
               });
             }}
             title={crossPost ? 'Also posting to the fediverse — preview below' : 'Also post to Bluesky / the fediverse'}
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[9px] font-bold border transition-all ${
-              crossPost ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-400' : 'border-white/10 text-white/25 hover:text-white/50'
+            className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[9px] font-bold border transition-all ${
+              crossPost ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-400' : 'border-white/15 text-white/70 hover:text-white'
             }`}
           >
             <Share2 size={10} />
-            {hasBluesky ? (crossPost ? 'Bluesky ✓' : 'Bluesky') : (crossPost ? 'Fediverse ✓' : 'Fediverse')}
+            <span className="hidden min-[380px]:inline">{hasBluesky ? (crossPost ? 'Bluesky ✓' : 'Bluesky') : (crossPost ? 'Fediverse ✓' : 'Fediverse')}</span>
           </button>
         )}
 
         <button
           onClick={() => { setExpanded(false); setText(''); setAttachments([]); setAssetEmbed(undefined); setPoll(null); setDataViz(null); setExclusive(null); setShowExclusive(false); setPostMode('thread'); }}
-          className="p-2 rounded-xl text-white/30 hover:text-white hover:bg-white/8 transition-all"
+          className="shrink-0 p-2 rounded-xl text-white/60 hover:text-white hover:bg-white/8 transition-all"
+          aria-label="Cancel"
         >
           <X size={14} />
         </button>
@@ -1757,7 +1791,8 @@ Post it anyway?`)) return;
         <button
           onClick={handlePost}
           disabled={!canPost || posting}
-          className="px-6 py-2 bg-small-orange text-black rounded-full text-[10px] font-black uppercase tracking-widest disabled:opacity-30 hover:bg-small-orange/90 transition-all"
+          className={`shrink-0 px-5 py-2 rounded-full text-[10px] font-black uppercase tracking-widest disabled:opacity-30 transition-all ${postingAsName ? 'bg-[#00DAF3] text-black hover:bg-[#00DAF3]/90' : 'bg-small-orange text-black hover:bg-small-orange/90'}`}
+          title={postingAsName ? `Post as ${postingAsName}` : undefined}
         >
           {posting ? '...' : (postingPower && scheduleAt ? 'Schedule' : quoteOf && !postLabel ? 'Quote' : (postLabel || 'Post'))}
         </button>

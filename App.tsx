@@ -140,6 +140,7 @@ import InAppBrowserPrompt from './components/InAppBrowserPrompt';
 import AutoPlayCountdown from './components/AutoPlayCountdown';
 import TVNavigationLayer from './components/TVNavigationLayer';
 import { getPlatformInfo } from './hooks/usePlatform';
+import { useKeyboardAwareViewport } from './hooks/useKeyboardAwareViewport';
 import PlatformBumperPlayer from './components/tv/PlatformBumperPlayer';
 import LiveFollowPills from './components/LiveFollowPills';
 import { useLiveAlertsPref } from './hooks/useLiveAlertsPref';
@@ -1822,6 +1823,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   const shellNext = useShellNext();
   // Phone album player (PlayerView's mobile layout) — pinned to the screen with its own single
   // scroll surface; the shell must not scroll around it. Mixes use their own view and keep the old flow.
+  // Phones: keep the field you're typing in visible above the keyboard; hide bottom chrome meanwhile.
+  useKeyboardAwareViewport(isMobile || theme === 'PHONE');
   const isPhoneAlbumStage = (isMobile || theme === 'PHONE') && (view === 'PLAYER' || view === 'PREVIEW')
     && !!selectedAlbum && selectedAlbum.subType !== 'MIX' && !getPlatformInfo().isTV;
   const tvLineup = useTvLineup();
@@ -5972,6 +5975,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               {/* Fixed bottom tab bar — 5 primary destinations + narrow More trigger */}
               <nav
                 ref={setMobileNavEl}
+                data-hide-on-keyboard
                 onTouchStart={onNavTouchStart}
                 onTouchEnd={onNavTouchEnd}
                 className={`fixed bottom-0 left-0 right-0 z-[150] glass-nav gpu transition-all duration-300 ${DEFAULT_PERSONAS[activePersonaKey]?.haloClass || ''}`}

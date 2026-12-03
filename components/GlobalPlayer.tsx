@@ -935,6 +935,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
 
   return (
     <div
+      data-hide-on-keyboard
       className={`fixed left-0 right-0 z-[100] flex-col transition-opacity duration-1000 ${(hideTransportOnPhone && !transportForced) ? 'hidden' : 'flex'} ${(isUserActive || transportForced) ? 'opacity-100' : 'opacity-0'}`}
       style={{ bottom: topOffset ? 'auto' : bottomOffset, top: topOffset || 'auto' }}
     >
@@ -1055,6 +1056,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
       {/* Persistent Plajah restore button — always visible, never slides with the bar */}
       {isMinimized && (
         <button
+          data-hide-on-keyboard
           onClick={() => setIsMinimized(false)}
           className="fixed z-[1010] flex items-center gap-2 px-3 py-1.5 bg-black/70 backdrop-blur-xl border border-white/10 rounded-full shadow-[0_0_20px_rgba(107,0,153,0.4)] hover:scale-105 active:scale-95 transition-all"
           style={{

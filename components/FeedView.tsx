@@ -1450,7 +1450,7 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
   // Shell "New Post" entry — the Creator Hub / pillar New Post lands here and pops
   // the composer open (bumping this key remounts the composer with autoExpand).
   const [composeSignal, setComposeSignal] = useState(0);
-  const { activeOrg } = useActiveIdentity();
+  const { activeOrg, keepAlive: keepPostingAs, consumeOneShot: endPostingAs } = useActiveIdentity();
   const [orgPostAudience, setOrgPostAudience] = useState<OrgPostAudience>('PUBLIC');
   const [orgTargetSelection, setOrgTargetSelection] = useState<OrgTargetSelection>({ audience: 'PUBLIC' });
   // 'ALL' = For You (ranked global), 'FOLLOWING' = people you follow, 'LIKED'. null = not chosen yet -> the
@@ -1762,6 +1762,8 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
     );
     sessionPostTexts.current = [data.text, ...sessionPostTexts.current].slice(0, 10);
     setPostToToday(false);
+    // "Post as" is one-shot: after a post goes out as the org, you're back to being you.
+    if (activeOrg) endPostingAs();
 
     // Share out AFTER the Plajah post exists: the server re-reads the stored post, so the Bluesky version links back
     // to the real post and records where it landed. A failure here never undoes the Plajah post.
@@ -3090,6 +3092,8 @@ const toggleFavoriteTeam = async (team: string) => {
             onPost={publishFromComposer}
             handlesFediverse
             onMakeStory={() => setShowStoryCreator(true)}
+            postingAsName={activeOrg?.name}
+            onActivity={activeOrg ? keepPostingAs : undefined}
           />
           {fediNoticeEl}
         </div>
@@ -3425,8 +3429,10 @@ const toggleFavoriteTeam = async (team: string) => {
               </div>
             </div>
 
-          {/* ── Composer + Timeline (pinned, does not scroll) ── */}
-          <div className="shrink-0">
+          {/* ── Composer + Timeline (pinned above the feed). Capped to the visible height so that when
+                the composer is open and the phone keyboard is up, this panel scrolls inside itself and
+                the text box can always be brought into view (it used to be pushed off-screen). ── */}
+          <div className="shrink-0 pj-signal-pinned overflow-y-auto overscroll-contain no-scrollbar">
             {/* Frosted glass panel */}
             <div className="pj-signal-composer backdrop-blur-3xl pt-3 pb-3">
 
@@ -3437,7 +3443,7 @@ const toggleFavoriteTeam = async (team: string) => {
           )}
 
           {/* ── Horizontal 24hr Timeline Scrubber ── */}
-          <div className="pj-signal-scrubber mb-3 mx-3 select-none">
+          <div data-hide-on-keyboard className="pj-signal-scrubber mb-3 mx-3 select-none">
               <div className="flex items-center gap-3">
                 <span className="pj-signal-scrubber-label shrink-0"><Clock size={11} /> 24h Timeline</span>
                 <div
@@ -3557,6 +3563,8 @@ const toggleFavoriteTeam = async (team: string) => {
               onPost={publishFromComposer}
               handlesFediverse
               onMakeStory={() => setShowStoryCreator(true)}
+              postingAsName={activeOrg?.name}
+              onActivity={activeOrg ? keepPostingAs : undefined}
             />
             {fediNoticeEl}
             </>

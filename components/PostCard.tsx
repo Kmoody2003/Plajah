@@ -456,7 +456,7 @@ const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp,
   };
 
   const handleDelete = async () => {
-    if (!window.confirm("Are you sure you want to delete this post?")) return;
+    if (!window.confirm("Delete this post? This can't be undone.")) return;
     setIsDeleting(true);
     try {
       await deletePost(post.id, postCol);
@@ -814,12 +814,25 @@ const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp,
               />
             )}
 
-            {/* Options menu — visible on hover (author only) */}
+            {/* Author controls — a direct trash icon plus the ⋯ menu (pin / edit / delete). Always
+                visible on touch screens (there is no hover on a phone); hover-revealed on desktop. */}
             {isAuthor && (
-            <div className="relative flex-shrink-0">
+            <div className="relative flex-shrink-0 flex items-center gap-0.5">
               <button
+                type="button"
+                onClick={handleDelete}
+                disabled={isDeleting}
+                aria-label="Delete post"
+                title="Delete post"
+                className="p-1.5 rounded-full text-white/60 hover:text-red-400 hover:bg-red-500/10 active:text-red-400 transition-all disabled:opacity-40 md:opacity-0 md:group-hover/card:opacity-100 focus:opacity-100"
+              >
+                <Trash2 size={15} />
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowOptions(!showOptions)}
-                className="p-1 rounded-full text-white/20 hover:text-white hover:bg-white/10 transition-all opacity-0 group-hover/card:opacity-100"
+                aria-label="Post options"
+                className="p-1.5 rounded-full text-white/60 hover:text-white hover:bg-white/10 transition-all md:opacity-0 md:group-hover/card:opacity-100 focus:opacity-100"
               >
                 <MoreHorizontal size={16} />
               </button>

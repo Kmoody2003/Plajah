@@ -1771,3 +1771,29 @@ html.tv-nav body {
 /* Settings pages: the shared SettingsPageHeader replaces each panel's own oversized heading. */
 .st-page > div > header:first-child,
 .st-page > div > div > header:first-child { display: none; }
+
+/* ── "Post as" (acting as an org) — an unmistakable cyan state so you never post as someone
+      else by accident. The pill + the composer it governs both pulse gently. ── */
+.pj-posting-as-pill {
+  background: rgba(0, 218, 243, 0.14);
+  border-color: rgba(0, 218, 243, 0.65);
+  animation: pj-posting-as-pulse 2.4s ease-in-out infinite;
+}
+.pj-posting-as-composer {
+  position: relative;
+  border-radius: 1.25rem;
+  box-shadow: 0 0 0 2px rgba(0, 218, 243, 0.75), 0 0 22px rgba(0, 218, 243, 0.28);
+  background-image: linear-gradient(180deg, rgba(0, 218, 243, 0.10), rgba(0, 218, 243, 0.03));
+  animation: pj-posting-as-pulse 2.4s ease-in-out infinite;
+}
+@keyframes pj-posting-as-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(0, 218, 243, 0.55), 0 0 10px rgba(0, 218, 243, 0.18); }
+  50%      { box-shadow: 0 0 0 2px rgba(0, 218, 243, 0.95), 0 0 26px rgba(0, 218, 243, 0.42); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pj-posting-as-pill, .pj-posting-as-composer { animation: none; }
+}
+
+/* ── On-screen keyboard open (phones; see hooks/useKeyboardAwareViewport) — bottom chrome
+      steps aside so the field being typed in and the post above it stay visible. ── */
+.pj-kb-open [data-hide-on-keyboard] { display: none !important; }

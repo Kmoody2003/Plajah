@@ -25,7 +25,7 @@ export const ReplyAudiencePicker: React.FC<{ value: ReplyAudience; onChange: (v:
       <button
         onClick={() => setOpen(o => !o)}
         title="Who can reply"
-        className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[9px] font-black uppercase tracking-widest border transition-all ${value === 'everyone' ? 'border-white/10 text-white/35 hover:text-white/60' : 'border-small-orange/40 text-small-orange bg-small-orange/10'}`}
+        className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[9px] font-black uppercase tracking-widest border transition-all ${value === 'everyone' ? 'border-white/15 text-white/75 hover:text-white' : 'border-small-orange/40 text-small-orange bg-small-orange/10'}`}
       >
         <MessageCircle size={11} />{cur.label}
       </button>
@@ -36,7 +36,7 @@ export const ReplyAudiencePicker: React.FC<{ value: ReplyAudience; onChange: (v:
             <button key={a.id} onClick={() => { onChange(a.id); setOpen(false); }}
               className={`w-full text-left px-3 py-2 hover:bg-white/5 ${a.id === value ? 'bg-white/5' : ''}`}>
               <p className="text-xs font-bold">{a.label}</p>
-              <p className="text-[10px] text-white/35">{a.hint}</p>
+              <p className="text-[10px] text-white/60">{a.hint}</p>
             </button>
           ))}
         </div>

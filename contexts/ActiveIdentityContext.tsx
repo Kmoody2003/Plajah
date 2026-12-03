@@ -20,6 +20,12 @@ interface ActiveIdentityContextType {
   /** null = acting as yourself; otherwise the active org. */
   activeOrg: Organization | null;
   setActiveOrg: (org: Organization | null) => void;
+  /** Epoch ms when "posting as" an org drops back to yourself (null when acting as yourself). */
+  revertsAt: number | null;
+  /** Keep the current org identity alive for another window (e.g. while a draft is being typed). */
+  keepAlive: () => void;
+  /** Call after a post goes out as the org — posting-as is one-shot, so this switches back to you. */
+  consumeOneShot: () => void;
   refreshOrgs: () => void;
   /** Businesses the user works at with their own account (staff seats on business pages they don't own). */
   myWorkplaces: BusinessPage[];
@@ -27,6 +33,8 @@ interface ActiveIdentityContextType {
 
 const ActiveIdentityContext = createContext<ActiveIdentityContextType | undefined>(undefined);
 const LS_KEY = 'plajah:activeOrgId';
+/** "Post as" is temporary: it lasts one post, or this long without activity, then reverts to you. */
+export const POST_AS_WINDOW_MS = 60_000;
 
 export const ActiveIdentityProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [myOrgs, setMyOrgs] = useState<Organization[]>([]);
@@ -46,24 +54,32 @@ export const ActiveIdentityProvider: React.FC<{ children: React.ReactNode }> = (
     ]).then(([orgs, memberships]) => {
       setMyOrgs(orgs);
       setMyMemberships(memberships.filter(m => m.status === 'ACTIVE'));
-      // Restore the persisted active org if it's still one we run.
-      const savedId = (() => { try { return localStorage.getItem(LS_KEY); } catch { return null; } })();
-      if (savedId) {
-        const found = orgs.find(o => o.id === savedId);
-        setActiveOrgState(found || null);
-      }
+      // "Post as" is deliberately NOT restored across visits — you always start as yourself.
+      try { localStorage.removeItem(LS_KEY); } catch { /* */ }
     }).catch(() => { /* */ });
   }, []);
 
   useEffect(() => { refreshOrgs(); }, [refreshOrgs, uid]);
 
+  const [revertsAt, setRevertsAt] = useState<number | null>(null);
   const setActiveOrg = useCallback((org: Organization | null) => {
     setActiveOrgState(org);
-    try { org ? localStorage.setItem(LS_KEY, org.id) : localStorage.removeItem(LS_KEY); } catch { /* */ }
+    setRevertsAt(org ? Date.now() + POST_AS_WINDOW_MS : null);
   }, []);
+  const keepAlive = useCallback(() => {
+    setRevertsAt(r => (r === null ? r : Math.max(r, Date.now() + POST_AS_WINDOW_MS)));
+  }, []);
+  const consumeOneShot = useCallback(() => { setActiveOrgState(null); setRevertsAt(null); }, []);
+
+  // The safety net: forget to switch back and it happens on its own.
+  useEffect(() => {
+    if (revertsAt === null) return;
+    const t = window.setTimeout(() => { setActiveOrgState(null); setRevertsAt(null); }, Math.max(0, revertsAt - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [revertsAt]);
 
   return (
-    <ActiveIdentityContext.Provider value={{ myOrgs, myMemberships, activeOrg, setActiveOrg, refreshOrgs, myWorkplaces }}>
+    <ActiveIdentityContext.Provider value={{ myOrgs, myMemberships, activeOrg, setActiveOrg, revertsAt, keepAlive, consumeOneShot, refreshOrgs, myWorkplaces }}>
       {children}
       {/* ?bizJoin=CODE — a team member accepting a staff seat with their own account. */}
       <StaffJoinGateway onJoined={refreshOrgs} />
@@ -109,8 +125,15 @@ export const WorkplacesMenuSection: React.FC<{ onPicked?: () => void; className?
 
 /** Compact "Posting as …" control. Renders nothing if the user runs no orgs. */
 export const IdentitySwitcher: React.FC<{ selfName?: string; selfPhoto?: string }> = ({ selfName, selfPhoto }) => {
-  const { myOrgs, myMemberships, activeOrg, setActiveOrg, myWorkplaces } = useActiveIdentity();
+  const { myOrgs, myMemberships, activeOrg, setActiveOrg, myWorkplaces, revertsAt } = useActiveIdentity();
   const [open, setOpen] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (revertsAt === null) return;
+    const i = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(i);
+  }, [revertsAt]);
+  const secsLeft = revertsAt ? Math.max(0, Math.ceil((revertsAt - now) / 1000)) : 0;
   const uid = auth.currentUser?.uid;
   if (myOrgs.length === 0 && myWorkplaces.length === 0) return null;
 
@@ -134,13 +157,24 @@ export const IdentitySwitcher: React.FC<{ selfName?: string; selfPhoto?: string 
   return (
     <div style={{ position: 'relative', display: 'inline-block' }}>
       <button type="button" onClick={() => setOpen(o => !o)}
-        className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-white/10 hover:bg-white/10 transition-all">
+        className={`flex items-center gap-2 px-3 py-1.5 rounded-full border transition-all ${activeOrg ? 'pj-posting-as-pill' : 'bg-white/5 border-white/10 hover:bg-white/10'}`}>
         <span className="w-5 h-5 rounded-full overflow-hidden bg-white/10 shrink-0 grid place-items-center text-[8px] font-black">
           {photo ? <img src={photo} alt="" className="w-full h-full object-cover" /> : (label[0] || '?')}
         </span>
-        <span className="text-[10px] font-black uppercase tracking-widest text-white/70">Posting as {label}</span>
-        <span className="text-white/40 text-[8px]">▾</span>
+        <span className={`text-[10px] font-black uppercase tracking-widest truncate max-w-[52vw] ${activeOrg ? 'text-[#7FF6FF]' : 'text-white/80'}`}>Posting as {label}</span>
+        {activeOrg && (
+          <span className="text-[9px] font-mono tabular-nums text-[#7FF6FF]/80 shrink-0" title="Switches back to you after one post, or when this runs out">
+            1 post · {Math.floor(secsLeft / 60)}:{String(secsLeft % 60).padStart(2, '0')}
+          </span>
+        )}
+        <span className="text-white/50 text-[8px]">▾</span>
       </button>
+      {activeOrg && (
+        <button type="button" onClick={() => setActiveOrg(null)}
+          className="ml-1.5 align-middle text-[9px] font-black uppercase tracking-widest text-white/70 hover:text-white underline underline-offset-2">
+          Back to me
+        </button>
+      )}
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />

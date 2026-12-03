@@ -195,3 +195,8 @@
 @media (prefers-reduced-motion: reduce) {
   .pj-signal-post { transition: none !important; transform: none !important; }
 }
+
+/* The pinned composer/timeline panel never grows past most of the visible screen (above the
+   keyboard when it's open), so the feed stays reachable and the text box stays scrollable-to. */
+.pj-signal-pinned { max-height: 62dvh; }
+.pj-kb-open .pj-signal-pinned { max-height: calc(var(--pj-vvh, 100dvh) - 72px); }
