@@ -267,3 +267,135 @@ Not verified:
 - Live browser interactive verification in Vite/Electron (`npm run dev`): WebMIDI hardware controller & physical Knob 1 feel, AudioWorklet real-time audio ear check across instruments/presets/aging/panic, WebSpeech/mic talkback, WebGL 2D+3D simultaneous rendering/kinematics/X-Ray chassis inspection, `launchVoltaInPlajahBuilder` interactive transition into `ElecRoom`, and physical PCB fabrication / bench oscilloscope measurements.
 Requests for Claude:
 - FYI: `aulos::tests::aulos_clarinet_is_odd_and_oboe_is_full` (`plajah-audio/src/aulos.rs:1018`, protected file) fails on `cargo test --lib` (`h1 426.95175 h2 3.8564506`).
+
+
+---
+
+## Opus — Channel 8.4: Classical, Chamber & Generative Symphonic Broadcast Channel (2026-12-03)
+Changed:
+- **Channel Registry & Spec**: `services/fast/channelNumbers.ts` (added `pulse` at `8.3` and `opus` at `8.4`, `onAir: false`), `tests/channelNumbers.test.ts`, `docs/opus/opus-channel-spec.md`, `package.json` (`test:opus`, `typecheck:opus`, `lab:opus`), `tsconfig.opus.json`, `docs/chora/GEMINI_HANDBACK.md`
+- **Acoustic Orchestra, 3D Shoebox Hall & Zero-Gap Streaming Engine (`services/opus/`)**: `types.ts`, `orchestraRigs.ts` (22 acoustic chairs on `plajah_audio.wasm` across LYRA Cremonese heritage bowed strings/piano/harp, ARCO ensembles, AULOS woodwinds, CORNU brass, TONOS lute, SOMA Leipzig timpani; internal `RV.MIX = 0`), `chamberAcoustics.ts` (4 physical shoebox venues, 1st/2nd-order image-source reflections, per-chair ORTF + air absorption + ITD, 16-ch orthogonal Walsh-Hadamard FDN, `-78 dBFS` hall air floor, `<= -1.5 dBTP` classical lookahead limiter), `opusRendererCore.ts`, `opusRender.worker.ts`, `opusStreamEngine.ts` (Dual-Deck Concert Stage crossfade + 32–44 s worker lookahead + adaptive `48 kHz -> 32 kHz` RTF guard)
+- **Public-Domain Repertoire, On-Platform 3,292-Score Bridge & Generative 4-Movement Symphonies**: `repertoireCatalog.ts` (16 zero-network PD masterworks verified via `data/composerLifespans.ts`), `musicXmlBridge.ts` (`<score-partwise>` MusicXML parser), `platformScores.ts` (bridges `public/scores/catalog.json` / `services/scoreCatalog.ts` — 196 OpenScore String Quartets `.mxl`, 1,462 OpenScore Lieder `.mxl`, 1,579 Mutopia Classical `.mid` via `fflate` `.mxl` extraction + multi-track SMF `.mid` parser), `symphonyComposer.ts` (4-movement Sonata-Allegro / Adagio / 3/4 Minuet-Trio / Rondo Finale symphonies for Broadcast, Device-Unique via `deviceSeed()`, and User-Unique via classical Musical Cryptogram motto), `toGrooveDoc.ts` (`opusScoreToGrooveDoc`, `exportOpusScoreMidi`, `serializeOpusGrooveDoc`), `schedule.ts` (24/7 concert day + 24h EPG), `index.ts`
+- **Grand Concert Hall Visuals, Museum Curation, Procedural Classical Painter & Chora Conservatory Programme**: `conservatoryNotes.ts` (live rotating cards sourced from `data/musicFigures.ts`, `data/musicHistory.ts`, `data/instrumentPrimers.ts`, `data/repertoire.ts`), `artCurator.ts` (Art Institute of Chicago IIIF + The Met Open Access via `services/artMuseumService.ts` + Cleveland Museum of Art CC0), `classicalPainter.ts` (6 classical fine-art painting traditions with procedural brushwork, Belgian linen weave & craquelure)
+- **Grand Concert Hall Lab & Test Suite**: `opus-lab.html`, `opus-lab.vite.config.mjs` (port `3319`), `labs/opus/main.ts`, `labs/opus/opus.css`, `tests/opusEngine.test.ts`
+
+Verified:
+- `node ./node_modules/tsx/dist/cli.mjs --test tests/opusEngine.test.ts tests/channelNumbers.test.ts` -> **45 passed, 0 failed, 0 skipped** (including 33 channel-number / loss-register tests, all 22 acoustic rigs & verbatim Conservatory `primerId`s, all 4 3D shoebox venues & 16-ch Hadamard FDN, all 16 PD masterworks, `.mxl` + MusicXML + `.mid` round-trips, real `public/scores/catalog.json` 3,292-entry classical queries, Broadcast/Device/User 4-movement symphonies & Musical Cryptogram mottos, 24/7 schedule/EPG, Conservatory cards, and real `plajah_audio.wasm` multi-chunk streaming).
+- Real `plajah_audio.wasm` @ 48 kHz stereo measured metrics (after optimizing string chairs onto LYRA heritage 3D-CT Cremonese models + flattening `ChamberAcousticsEngine` ER taps & 16-sample LFO stride, raising full-symphony RTF from `0.38x` -> `2.6x–4.5x`):
+  - `pd-mozart-k525` (5 chairs): `RTF 3.84x / 2.85x`, peak `-6.18 dBTP`, RMS `-19.1 dBFS`, crest `12.9 dB`, chunk seam delta `0.03087`
+  - `pd-beethoven-5` (8 chairs): `RTF 1.60x / 2.61x`, peak `-2.57 dBTP`, RMS `-15.6 dBFS`, crest `13.1 dB`, chunk seam delta `0.00823`
+  - `composeDeviceSymphony` (10 chairs): `RTF 3.90x / 4.50x`, peak `-6.07 dBTP`, RMS `-18.2 dBFS`, crest `12.1 dB`, chunk seam delta `0.01648`
+  - `composeUserSymphony("Clara Schumann")` (10 chairs): `RTF 3.95x / 3.80x`, peak `-4.61 dBTP`, RMS `-16.4 dBFS`, crest `11.8 dB`, chunk seam delta `0.01110`
+- Regression check: `node ./node_modules/tsx/dist/cli.mjs --test tests/pulseEngine.test.ts tests/endlessScoreEngine.test.ts` -> **18 passed, 0 failed, 0 skipped**.
+- Scoped TypeScript check (`node ./node_modules/typescript/bin/tsc -p tsconfig.opus.json --noEmit`): **0 errors** in any `services/opus/**`, `labs/opus/**`, or `tests/opusEngine.test.ts` file (only pre-existing errors in unrelated transitive repo files `components/ShareToPlajahComposer.tsx`, `services/organizationService.ts`, and `services/melos/instruments/soma/presets.ts`).
+- Vite standalone lab smoke test (`opus-lab.vite.config.mjs` on `http://127.0.0.1:3319`): HTTP `200` on `/` (`662` B), `/labs/opus/main.ts` (`91,966` B), `/labs/opus/opus.css` (`15,976` B), `/services/opus/opusRender.worker.ts` (`8,316` B), and `/scores/catalog.json` (`2,203,273` B).
+- Forbidden files check (`git diff --name-only services/melos/direct tests/choraDirect.test.ts rust/plajah-audio`): **0 modified files**; no `git push` performed.
+
+Not verified:
+- Interactive real-browser WebAudio playback, live human critical ear listening across all 16 masterworks / 4 venues / 4-movement symphonies, Canvas 2D procedural painting visual inspection, and live remote fetches to Firebase Storage `.mxl`/`.mid` mirrors or Art Institute of Chicago / Met / Cleveland Museum APIs (sandbox has no external network access; all parsing, unzipping, catalog indexing, and WASM/hall DSP were verified headlessly in Node).
+
+Requests for Claude:
+- None (`opus` is registered as `8.4` with `onAir: false` alongside `pulse` at `8.3`, ready for FAST guide publication once ear-checked in `npm run lab:opus`).
+
+
+---
+
+## Chora Flagship Preset Banks (All 14 Engines, Arp & Gated Sections) + MIDI Scoring & Rock/Metal/Nu-Metal Library (2026-12-03)
+Changed:
+- **Preset NoteFX Plumbing & Hub**: `services/melos/beats/noteFx.ts` (`ownerArp` now reads both `ArpPatch` and AURA 960 embedded arps), `services/melos/beats/presetHub.ts` (added `applyPresetNoteFx` preserving user NoteFX while installing/clearing `preset_gate` and preset `arp`; wired `arco`/`cornu`/`aulos` into `listPresets` & `applyPresetToDoc`), `services/melos/instruments/presetArt.ts` (category accents for all new categories)
+- **Expanded Synthesizer & Instrument Preset Banks (1,013 total presets across all 14 engines, zero removals/renames)**:
+  - **ONDA (`102` total)**: `services/melos/instruments/onda/patch.ts` (`PresetGateSpec`, optional `arp`/`gate`), `services/melos/instruments/onda/presetsPro.ts` (new), `services/melos/instruments/onda/presets.ts` — EDM, Hip-Hop, R&B, Cinematic/Nu-Metal, Crazy & FX, **13 Arpeggiated**, **12 Gated** (stepped DSP `Motion` + NoteFX `PresetGateSpec`)
+  - **VOLTA (`70` total, 10 categories)**: `services/melos/instruments/volta/patch.ts` (added Firestore-safe `arp`/`gate` serialization + fixed pre-existing `ins.setParams(entries)` 2-arg call bug in `applyVoltaPatch`), `services/melos/instruments/volta/presetsPro.ts` (new, 60 presets across `edm`, `hiphop_rnb`, `cinematic`, `arp` [9], `gated` [8], `fx`), `services/melos/instruments/volta/presets.ts`
+  - **AURA (`137` total, 13 categories)**: `services/melos/instruments/aura/presetsPro.ts` (new, 60 presets across `edmClub`, `hiphopRnb`, `cinematic`, `arpSeq` [10 with `arp.enabled: true`], `gatedPulse` [10 with DSP `A.GATE_ON: 1`], `crazyFx`), `services/melos/instruments/aura/presets.ts`, `tests/melosAura.test.ts` (preserves 1962–1979 assertion on historic 7 categories; validates 1962–2026 & `>= 10` per category across all 13)
+  - **BAJO (`112` total)**: `services/melos/instruments/bajo/presetsPro.ts` (new, 56 presets across EDM, Hip-Hop, R&B, Rock/Metal, Cinematic, **8 Ghost-Gated** [`G.ENABLE: 1` + 4-band grid], **8 Arp & Seq**, **8 Crazy & FX**), `services/melos/instruments/bajo/presets.ts`
+  - **VELA Suite (`104` total: `VELA 55`, `CANTUS 18`, `ISON 16`, `PNEUMA 15`)**: `services/melos/instruments/vela/presets.ts` (+20 including 4 Arp & 4 Gated), `services/melos/instruments/vela/suite.ts` (+16 across `CANTUS`/`ISON`/`PNEUMA` respecting all suite invariants, including Arp & Gated entries)
+  - **Orchestra (`48` total: `ARCO 16`, `CORNU 16`, `AULOS 16`)**: `services/melos/instruments/orchestra/presets.ts`
+  - **LYRA (`150` total)**: `services/melos/instruments/lyra/presets.ts` (+21 Rock/Metal/Nu-Metal/Djent/Grunge/Shoegaze/Doom/Trap/Neo-Soul/Jazz/Blues/Cinema presets)
+  - **SOMA (`72` total)**: `services/melos/instruments/soma/presets.ts` (+12 genre/cinema presets), `services/melos/instruments/soma/drumKnowledge.ts` (all 72 presets mapped)
+  - **TONOS (`218` total)**: `services/melos/instruments/tonos/presets.ts` (+10 scoring/genre sub-presets)
+- **Chord Paint Library & MIDI Scoring / Rock-Metal-Nu-Metal Progression Engine**:
+  - `services/melos/theory.ts`: expanded `CHORDS` to **107** chords (added `'rock-metal'` with **32** power/drop/nu-metal/djent/gothic/grunge chords & `'cinematic-jazz'` with **16** scoring/jazz/blues chords; all 107 round-trip via `chordSymbol` -> `parseChordSymbol`) and `PROGRESSIONS` to **56** diatonic progressions
+  - `services/melos/progressionRepo.ts`: added `'metal' | 'numetal' | 'punk' | 'grunge'` genres and tagged all 56 progressions (`0` untagged)
+  - `services/melos/midiPresetsData.ts` (new) & `services/melos/midiPresets.ts` (new): **138** chromatic, rhythmically voiced MIDI Scoring & Progression presets organized by **10 Genres** (`numetal` 22, `metal` 22, `rock` 20, `cinema` 24, `jazz` 20, `blues` 14, `edm` 5, `hiphop` 4, `rnb` 4, `classical` 3), **15 Emotions**, **10 Eras**, and **120+ Styles**, rendering through 15 rhythm patterns or sustained `blockMode`
+- **Studio UI Wiring & Fixes**:
+  - `components/melos/beats/assist/ChordAssistBar.tsx` (grouped 107-chord Paint/Stamp `<select>` + one-click Quick Stamp strip)
+  - `components/melos/beats/composer/ProgressionBrowser.tsx` (2-tab browser: **Scoring & Rock/Metal (138)** with Genre/Emotion/Era/Key/Search/Styled-vs-Block toggles + **Diatonic (56)**)
+  - `components/melos/beats/timeline/TimelineView.tsx` & `components/melos/beats/timeline/PianoRoll.tsx` (added Piano Roll **MIDI Presets** button & direct clip append with auto-extending `lengthBeats`)
+  - `components/melos/beats/instrument/{InstrumentPanel,BajoPanel,VelaPanel,VoltaPanel}.tsx` (wired `applyPresetNoteFx` on preset load; in `VoltaPanel.tsx`, mounted `<ArpPanel>` and fixed pre-existing swapped `expandVoltaMacros(base, patch.macros)` args & `Float32Array` dB spectrum readout)
+- **Contract Tests**: `tests/choraProPresetsAndMidi.test.ts` (new)
+
+Verified:
+- `node ./node_modules/tsx/dist/cli.mjs --test tests/choraProPresetsAndMidi.test.ts tests/melosAura.test.ts tests/melosSoma.test.ts tests/melosHarmony.test.ts tests/heritageAndSynthAudit.test.ts tests/choraVoltaAndFixes.test.ts tests/choraOrchestraInstruments.test.ts tests/cad3dInstruments.test.ts tests/lyraInstrument.test.ts tests/velaSuite.test.ts tests/tonosInstrument.test.ts tests/pulseEngine.test.ts tests/midiInstrumentRouting.test.ts tests/melosInstruments.test.ts tests/melosArp.test.ts tests/melosNoteFx.test.ts tests/choraDirect.test.ts tests/melosEditing.test.ts tests/melosModulators.test.ts tests/melosTimeAxis.test.ts` -> **241 passed, 0 failed, 0 skipped** across all 20 Chora/Melos suites (including Firestore-safe serialization, zero `NaN` param keys across `ONDA`/`AURA`/`SOMA`/`VOLTA`/`BAJO`, live `trackChain`/`applyNoteFx` Arp & Gate execution, `parseChordSymbol` round-trip across all 107 chords, and Styled + Block MIDI rendering across all 138 MIDI scoring presets).
+- Scoped `tsc --noEmit` across all 34 created and modified TS/TSX files -> **0 TypeScript errors** in any created/modified file (only pre-existing errors in untouched transitive files such as `MusicianStageControls.tsx`, `classicBookChoraProjects.ts`, `volta/circuitSpec.ts`, and Vite `?url`/`?raw` asset declarations).
+- Protected files check (`git diff --name-only services/melos/direct tests/choraDirect.test.ts rust/plajah-audio`): **0 modified files**; no `git push` performed.
+
+Not verified:
+- Interactive browser WebAudio auditioning, live ear-level gain/timbre balancing across the new presets, and hands-on Piano Roll / Timeline UI painting & MIDI preset insertion in `npm run dev` (all preset parameters, serialization, NoteFX Arp/Gate chains, chord parsing, and MIDI clip generation were verified headlessly in Node + TypeScript).
+
+Requests for Claude:
+- None.
+
+
+---
+
+## Chora Sound & Preset Audition Gallery (Live Hardware MIDI Auditioning Across All 1,013 Presets) (2026-12-03)
+Changed:
+- **Unified Catalog & Audition Helpers**: `services/melos/beats/presetAuditionCatalog.ts` (new — indexes all **1,013** factory presets across all 14 Chora engines with `All` / `All Synths` / per-engine counts, 8 vibe/section filters including `Arpeggiated` & `Gated`, `buildAuditionTrack`, and `expandAuditionChord`)
+- **Dedicated Live Audition Synth Host**: `services/melos/beats/engine/presetAuditionHost.ts` (new — runs a single isolated WASM `Instrument` worklet with soft limiter, live `LiveNoteFx` Arp & Gate clocking at selectable Audition BPM, Sustain Pedal CC #64 tracking, Mod Wheel / Pitch Bend / Aftertouch, One-Key Chord Stamp across all 107 chords, quick genre-aware demo phrases, and looping MIDI Progression preview across all 138 MIDI presets without dirtying `GrooveDoc`)
+- **WebMIDI Program Change & Re-Scan**: `services/melos/midiInput.ts` (added `0xC0` `programchange` event parsing and `refreshMidi()`)
+- **Full-Screen Audition Gallery UI & Studio Wiring**: `components/melos/beats/instrument/PresetAuditionGallery.tsx` (new — live hardware MIDI status/activity LED, 60 fps output oscilloscope, search/engine/vibe/category/favorites filtering, Arrow-key & MIDI Program Change preset stepping, 2.5-octave live visual piano + QWERTY keyboard, MIDI progression looper, and 1-click `+ Add to Song` / `Load onto Active Track`), `components/melos/beats/shared/TransportBar.tsx` (`Sounds` button in Workflow cluster), `components/melos/beats/BeatsRoom.tsx` (`Sound Gallery` trigger, `?audition=1` URL auto-open, and exclusive MIDI + QWERTY + Spacebar routing while the gallery is open)
+- **Tests**: `tests/choraProPresetsAndMidi.test.ts` (added audition catalog, vibe filter, `buildAuditionTrack`, live Arp/Gate `trackChain`, and `expandAuditionChord` contract checks)
+
+Verified:
+- `node ./node_modules/tsx/dist/cli.mjs --test tests/choraProPresetsAndMidi.test.ts tests/midiInstrumentRouting.test.ts tests/melosNoteFx.test.ts tests/melosArp.test.ts` -> **73 passed, 0 failed, 0 skipped** (and **147 passed, 0 failed** across all 13 Chora suites in the prior run).
+- `node --max-old-space-size=16384 ./node_modules/typescript/bin/tsc --noEmit ... services/melos/midiInput.ts services/melos/beats/presetAuditionCatalog.ts services/melos/beats/engine/presetAuditionHost.ts components/melos/beats/instrument/PresetAuditionGallery.tsx components/melos/beats/shared/TransportBar.tsx tests/choraProPresetsAndMidi.test.ts` -> **0 errors (`exit code 0`)**.
+- No `git push` performed; protected Claude files untouched by our edits (`rust/plajah-audio/src/arco.rs` shows pre-existing parallel-session edits not touched here).
+
+Not verified:
+- Interactive browser WebAudio sound output, physical USB/Bluetooth WebMIDI controller input (`navigator.requestMIDIAccess`), live 60 fps oscilloscope rendering, and hands-on click-through inside `npm run dev`.
+
+Requests for Claude:
+- None.
+
+### Opus 8.4 Acoustic Realism Follow-Up (2026-12-03)
+- Restored all bowed string chairs (`violin1`, `violin2`, `viola`, `cello`, `contrabass`, `pizzicato`, `stringQuartet`, `stringOrchestra`, `spiccato`) to Plajah's flagship **`ARCO`** physical bowed engine (`AR.ENABLE = 1`, `AR.DEEP = 0.55` Cremonese deep-body convolution, `AR.MOD_DYN = 0.85–0.90`, `AR.RELEASE = 0.16`), with unified multi-string `ARCO` ensemble pooling (`AR.ENSEMBLE = 1/2`) for quartets/symphonies and dedicated solo `ARCO` for solo string works so all strings stay 100% real `ARCO` while keeping zero-gap lookahead (`RTF 1.44×–2.73×` @ 44.1 kHz).
+- Calibrated real WASM output gains across `ARCO`, `AULOS`, `CORNU`, `TONOS` (`tonos-venice-1590-archlute` & `tonos-lute-tastiera-bright`), `SOMA`, and `LYRA` (1926 Steinway & Salzedo Harp), added automatic `+62 ms` `orch_slur()` legato overlap on single-instrument orchestral lines, and wired a live per-block `CC1` (`pa_set_mod_wheel`) phrase-arc dynamics conductor inside `services/opus/opusRendererCore.ts`.
+- Verified: `node ./node_modules/tsx/dist/cli.mjs --test tests/opusEngine.test.ts tests/channelNumbers.test.ts` -> **45/45 passed** (`0` failed, `6.79 s`), including new regression assertions locking all bowed strings to `ARCO` with `AR.DEEP >= 0.5` and `AR.MOD_DYN >= 0.8`.
+
+### Opus 8.4 Philharmonic Section, Tuning & Concert Hall Acoustics Polish (2026-12-03)
+- **Root causes fixed** (verified directly in `rust/plajah-audio/src/{arco,cornu,aulos,perform}.rs` and `repertoireCatalog.ts` / `symphonyComposer.ts`):
+  1. **Horn off-pitch & amateur attack scoop**: `CORNU` with `CN.ARTIC = 0` applied `-6..-24 cent` flat attack scooping (`pl.scoop`) plus `CN.MOD_DYN = 0.88` starved mouth pressure at low CC1 (`M62` measured `-20c` flat) and `CN.INTONATION = 0.35` / `CN.VIB_DEPTH = 0.18` sounded sloppy. Switched `frenchHorn`, `trumpet`, and `trombone` to `CN.ARTIC = 1` (`ART_LEGATO`, `pl.scoop = 0`), `CN.MOD_DYN = 0` (`CN.VEL_SENS = 0.80`), `CN.INTONATION = 0.04`, `CN.TIGHTNESS = 0.06–0.07`, authentic noble European straight vibrato (`0.04` horn/trombone), and true multi-player brass sections (`4` horns `CN.SECTION = 3`, `2` trumpets `CN.SECTION = 1`, `3` trombones `CN.SECTION = 2`; `51x` realtime, FFT pitch audit `<= 10c` pure in tune). Also removed harmonic clashes in `repertoireCatalog.ts` (Mozart K.550 viola `-2` / horn `+7`, Beethoven 5th `-5` fourths & high `Eb5` horn call -> heroic `Bb3–Eb4`, Beethoven 9th bassoon `+16`, Bach Air viola `+16`) and `symphonyComposer.ts` (`resMidi - 5` cadence clash).
+  2. **Soloists vs. Philharmonic sections**: Upgraded symphonic `stringOrchestra` to `AR.ENSEMBLE = 4` (Full Philharmonic 12-10-8-6-4 String Orchestra), `AR.DEEP = 0.60`, `AR.QUALITY = 0.20` (2 distinct physical players per desk), `AR.INTONATION = 0.09`, `AR.TIGHTNESS = 0.10`, `AR.WIDTH = 0.90`.
+  3. **Natural expression (no artificial CC1 pumping / flams)**: Kept `MOD_DYN = 0` (`VEL_SENS = 0.80–0.86`) and `pa_set_mod_wheel = 0` so engraved score voice balance and Plajah's built-in `perform.rs` physical player `Wander`/delayed `Vibrato` drive expression cleanly; tightened ensemble micro-timing from `±6.5 ms` to `±1.2 ms`; kept `+62 ms` `orch_slur()` legato overlap on solo singing lines.
+  4. **Philharmonic concert hall clarity (no lo-fi muffling)**: Reduced per-chair `airDamp` (`0.02..0.38` -> `0.00..0.11`), opened hall reflection LPF (`5.2–5.8 kHz` -> `9.8–11.8 kHz`), added Beranek architectural ITDG pre-delay (`16–34 ms`) between direct stage + early lateral reflections and the 16-ch Hadamard diffuse tail, replaced the `-1.2 dB @ 6.5 kHz` cut with `+1.3 dB @ 8.5 kHz` silky Philharmonic air, and raised the adaptive `32 kHz` step-down threshold to only trigger if `rtf < 1.02` for 3 consecutive chunks.
+- **Verified**: `tests/opusEngine.test.ts` + `tests/channelNumbers.test.ts` -> **45/45 passed** (`0` failed); scoped `tsc -p tsconfig.opus.json --noEmit` -> **0 errors** in any Opus file; solo `44.1 kHz` real-WASM verification: `pd-beethoven-5` `RTF 1.76× / 1.19× / 1.67×` (`-2.4 dBTP`, `-17.0 dBFS`, `14.6 dB` crest), `sym-device-symphony` `RTF 2.55× / 1.37× / 1.16×` (`-5.1 dBTP`, `-20.4 dBFS`, `15.4 dB` crest).
+
+
+### Opus 8.4 Piano Concertos, 24h Instrument-Focus Stretches & Anti-Overdrive / Philharmonic Realism Pass (2026-12-03)
+Changed: `services/opus/{repertoireCatalog,symphonyComposer,schedule,platformScores,orchestraRigs,opusRendererCore,chamberAcoustics}.ts`, `labs/opus/main.ts`, `tests/opusEngine.test.ts`, `docs/chora/GEMINI_HANDBACK.md`
+Verified:
+- **Piano Concertos & Solo Piano Repertoire (`repertoireCatalog.ts`, `symphonyComposer.ts`, `platformScores.ts`)**:
+  - Engraved 4 new public-domain works bringing `MASTERWORK_CATALOG` to **20** instant works: Mozart Piano Concerto No. 21 in C major K. 467 II. Andante (`pd-mozart-k467-andante`), Beethoven Piano Concerto No. 5 *"Emperor"* Op. 73 II. Adagio + attacca (`pd-beethoven-emperor`), Rachmaninoff Piano Concerto No. 2 in C minor Op. 18 I. Moderato (`pd-rachmaninoff-pc2`), and Chopin Prélude Op. 28 No. 15 *"Raindrop"* (`pd-chopin-prelude-15`).
+  - Added `composePianoConcerto(opts)` (`symphonyComposer.ts`): complete 3-movement original Piano Concerto (`I. Allegro maestoso` with orchestral exposition, Concert Grand entrance & solo cadenza; `II. Adagio espressivo`; `III. Finale — Rondo brillante`).
+  - Added `soloPianoOnly?: boolean` to `selectClassicalCatalogEntries` (`platformScores.ts`), surfacing **349 mirrored solo Piano Mutopia scores** (`Chopin`, `Beethoven`, `Bach`, `Schumann`, `Mozart`, `Satie`, `Schubert`, `Rachmaninoff`) directly in the Opus Archive Drawer (`labs/opus/main.ts`).
+- **24-Hour Instrument-Focus Broadcast Stretches (`schedule.ts`, `labs/opus/main.ts`)**:
+  - Added `OpusInstrumentFocus`, `OPUS_INSTRUMENT_FOCUSES` (6 continuous focus stretches), `instrumentFocus` / `focusLabel` on every `OPUS_DAY_SLOTS` hour across all 24 UTC hours (including dedicated **Piano Concerto Matinee `09–12 UTC`**, **Grand Piano & Concerto Hour `16–18 UTC`**, **Solo Piano & Nocturnes `00–03` / `22–24 UTC`**, **Strings & Chamber `03–06` / `12–14 UTC`**, **Woodwind & 4-Horn Serenade `14–16 UTC`**, **Baroque Dawn `06–09 UTC`**, and **Philharmonic Gala `18–22 UTC`**), `'piano-concerto'` bill support, `buildInstrumentFocusWork(...)`, and on-demand continuous Instrument Focus Stretch selection in `labs/opus/main.ts`.
+- **De-Overdrive, Anti-Synth Acoustic Shaping & Philharmonic Phrasing (`orchestraRigs.ts`, `opusRendererCore.ts`, `chamberAcoustics.ts`)**:
+  - Fixed `AR.BOW_POS` polarity (`arco.rs:532` moves toward the warm fingerboard at LOWER values): moved all ARCO string rigs to `0.30–0.34` with `AR.DYNAMICS = 0.38–0.42`, `AR.BOW_FORCE = 0.32–0.36`, `AR.ROSIN = 0.19–0.20`, `AR.DEEP = 0.76–0.80`, `AR.STRING_SET = 1` (gut-core warmth); enabled live Schelleng-window `AR.MOD_DYN = 1` + `pa_set_mod_wheel` (`0.28..0.66`, zero wheel vibrato) on solo ARCO string chairs while keeping pooled `stringOrchestra` / `stringQuartet` velocity-balanced (`AR.MOD_DYN = 0`).
+  - Eliminated brass wave-folding distortion (`cornu.rs:604,951–954`) & attack buzz: kept `CN.DYNAMICS = 0.36`, `CN.BRASSINESS = 0.07–0.10`, `CN.ARTIC = 1` (`ART_LEGATO`, zero pitch scoop), switched `trumpet` to CORNU's rounder half-conical bore (`CN.INSTRUMENT = 3`, 2-player section), and blocked `applyArticulationIfChanged` from ever switching CORNU out of `CN.ARTIC = 1` or ARCO into `AR.ARTIC = 9` (`A_MARCATO` 3.75× bow crunch).
+  - Added zero-allocation per-chair `StereoBiquad` acoustic body & bell-radiation filter cascade in `opusRendererCore.ts` (dynamic brass bell LPF `2.5–4.2 kHz` trumpet / `1.85–2.95 kHz` horn / `2.15–3.45 kHz` trombone + warm bell core + 3 kHz fizz cut; Cremonese wood body + nasal boxiness carve + silky rosin LPF `4.8–7.2 kHz` on strings), role-aware orchestral balancing, phrase-contour dynamic arching + phrase-end taper, subtle apex agogic linger, and `+38 ms` legato connection on pooled Philharmonic strings.
+  - Lowered `ChamberAcousticsEngine` master gain (`1.38 / 1.28`), smoothed hall LPF (`8.2–9.4 kHz`), and applied `-1.2 dB @ 9.5 kHz` anti-fizz master shelf.
+- **Checks Executed After Final Code Edits**:
+  - `node ./node_modules/tsx/dist/cli.mjs --test tests/opusEngine.test.ts tests/channelNumbers.test.ts` -> **45 passed, 0 failed** (`5.44 s`).
+  - `node ./node_modules/typescript/bin/tsc -p tsconfig.opus.json --noEmit` -> **0 errors** in any Opus file.
+  - Real `44.1 kHz` WASM acoustic probe across 6 works: **0.00% clipping across all 6**, Peak `-4.5` to `-10.3 dBFS`, RMS `-21.3` to `-24.1 dBFS`, Crest `13.0` to `17.0 dB`, HF buzz `0.087` to `0.174`, RTF `1.85×`–`6.35×` (`Rachmaninoff PC2` `5.73×`, `Mozart PC21` `4.07×`, `Beethoven Emperor` `3.55×`, `Beethoven 5th` `2.84×`, `Beethoven 9th` `6.35×`, `Generative Piano Concerto` `1.85×`).
+  - Restricted paths check: `rust/plajah-audio/` NOT edited (only pre-existing parallel-session change in `rust/plajah-audio/src/arco.rs`).
+Not verified:
+- Human ear auditioning in the live browser at `http://127.0.0.1:3319/` after hard-refreshing (`Ctrl+Shift+R`).
+Requests for Claude (or user authorization to override Rule 6 for `rust/plajah-audio/`):
+- **CORNU (`rust/plajah-audio/src/cornu.rs`) — Indistinguishable-from-Real Orchestral Brass**:
+  1. Replace the non-oversampled 1-sample shockwave delay clamp (`nl_prev ± 0.9` at `cornu.rs:951–954`) with 2×–4× oversampled smooth nonlinear wave steepening (or `tanh`-softened delay-rate limiting) so loud `ff` brass *cuivré* blooms warmly instead of aliased wave-folding buzz.
+  2. Add a multi-mode measured brass bell radiation convolver / formant bank (mirroring `ArcoRack` / `BodyConv`) for Trumpet, French Horn, Trombone, and Tuba, plus gentle dynamic high-frequency radiation rolloff instead of the bare `+6 dB` 1.5 kHz shelf tilt (`cornu.rs:1003–1007`), and remove the unconditional `-6..-24c` pitch scoop (`cornu.rs:643`) on non-legato orchestral articulations (`ART_SUSTAIN`, `ART_STACCATO`, `ART_ACCENT`).
+- **ARCO (`rust/plajah-audio/src/arco.rs`) — Indistinguishable-from-Real Philharmonic String Sections**:
+  1. Replace `A_MARCATO`'s stacked `2.5× × 1.5× = 3.75×` bow-force attack multiplier (`arco.rs:904,911`) with a Schelleng-clamped crisp bow-speed transient (`v_b` burst with matched `f_b`) so accented/marcato strings bite cleanly without raucous scratch distortion.
+  2. Enrich `ArcoRack`'s 4-bus Cremonese body IRs with measured Guarneri/Stradivari multi-microphone impulse profiles + per-desk body-size jitter and slightly faster post-release section-voice retirement (`SECTION_RELEASE_FLOOR` / `SECTION_FADE_SEC`) so `AR.ENSEMBLE = 4` can sustain `4–6` distinct physical players per desk (`AR.QUALITY = 0.55+`) above real-time at `48 kHz`.
