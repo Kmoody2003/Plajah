@@ -7122,7 +7122,8 @@ async function startServer() {
   };
   const slotsFor = async (ownerId: string): Promise<EpgSlot[]> => {
     const sched: any = await firestoreRead('fast_channel_schedules', ownerId);
-    const slots: any[] = Array.isArray(sched?.slots) ? sched.slots : [];
+    // A schedule can hold an empty slot (a removed item); one of those must not take the whole guide down.
+    const slots: any[] = Array.isArray(sched?.slots) ? sched.slots.filter(Boolean) : [];
     return slots
       .map(s => ({
         title: s.videoTitle || s.bumperTitle || (s.type === 'AD_BREAK' ? 'Ad Break' : s.type === 'LIVE_INTERRUPT' ? 'Live' : 'Program'),
@@ -7208,7 +7209,7 @@ async function startServer() {
   };
   const rawSlotsFor = async (ownerId: string): Promise<any[]> => {
     const sched: any = await firestoreRead('fast_channel_schedules', ownerId);
-    return Array.isArray(sched?.slots) ? sched.slots : [];
+    return Array.isArray(sched?.slots) ? sched.slots.filter(Boolean) : [];
   };
 
   // GET /api/fast/lineup.m3u8 — standards M3U channel lineup (companion to epg.xml; tvg-id matches).
