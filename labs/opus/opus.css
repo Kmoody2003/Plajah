@@ -1,0 +1,704 @@
+@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=Inter:wght@300;400;500;600;700&display=swap');
+
+:root {
+  --bg-hall: #0b0806;
+  --walnut: #18110c;
+  --velvet: #241013;
+  --gold: #d9b56f;
+  --gold-soft: rgba(217, 181, 111, 0.34);
+  --gold-faint: rgba(217, 181, 111, 0.14);
+  --ivory: #f4ecdc;
+  --ivory-muted: rgba(244, 236, 220, 0.72);
+  --ivory-dim: rgba(244, 236, 220, 0.46);
+  --glass: rgba(16, 11, 8, 0.78);
+  --glass-deep: rgba(12, 8, 6, 0.90);
+  --energy: 0.22;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg-hall);
+  color: var(--ivory);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* ── Grand Concert Hall Architectural Atmosphere ──────────────────────────── */
+#hall-backdrop {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 74% 58% at 50% 42%, rgba(74, 47, 25, calc(0.28 + var(--energy) * 0.18)), rgba(11, 8, 6, 0.96) 72%),
+    linear-gradient(180deg, #160e09 0%, #0b0806 58%, #070504 100%);
+  transition: background 1.2s ease;
+}
+
+.hall-arch {
+  position: absolute;
+  inset: 14px 24px 16px;
+  border: 1px solid rgba(217, 181, 111, 0.16);
+  border-radius: 26px 26px 10px 10px;
+  box-shadow:
+    inset 0 0 80px rgba(217, 181, 111, 0.05),
+    inset 0 1px 0 rgba(244, 220, 168, 0.22);
+}
+
+.hall-chandelier {
+  position: absolute;
+  top: -120px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 72vw;
+  height: 290px;
+  background: radial-gradient(ellipse at 50% 45%, rgba(255, 222, 152, calc(0.16 + var(--energy) * 0.14)), rgba(217, 181, 111, 0.04) 45%, transparent 72%);
+  filter: blur(18px);
+}
+
+.hall-curtain {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 11vw;
+  max-width: 150px;
+  opacity: 0.72;
+}
+.hall-curtain.left {
+  left: 0;
+  background: linear-gradient(90deg, #1b090c 0%, rgba(36, 13, 17, 0.62) 48%, transparent 100%);
+}
+.hall-curtain.right {
+  right: 0;
+  background: linear-gradient(270deg, #1b090c 0%, rgba(36, 13, 17, 0.62) 48%, transparent 100%);
+}
+
+/* ── Main Broadcast Layout ────────────────────────────────────────────────── */
+#stage-root {
+  position: relative;
+  z-index: 2;
+  height: 100vh;
+  width: 100vw;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  padding: 20px 32px 18px;
+  gap: 14px;
+}
+
+/* ── Top Concert Hall Header ──────────────────────────────────────────────── */
+.hall-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.bug {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.bug-num {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 22px;
+  font-weight: 500;
+  color: var(--gold);
+  letter-spacing: 0.08em;
+}
+.bug-name {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: 0.28em;
+  color: var(--ivory);
+  text-shadow: 0 2px 20px rgba(217, 181, 111, 0.28);
+}
+
+.live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  background: var(--glass);
+  border: 1px solid var(--gold-soft);
+  color: var(--gold);
+}
+.live-pill .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 10px var(--gold);
+}
+.live-pill.device {
+  border-color: rgba(242, 198, 122, 0.65);
+  background: rgba(56, 36, 16, 0.72);
+  color: #ffe2a4;
+}
+.live-pill.user {
+  border-color: rgba(235, 164, 152, 0.65);
+  background: rgba(66, 24, 28, 0.75);
+  color: #ffd7d0;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: right;
+}
+
+.prog-pill {
+  background: var(--glass);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 12px;
+  padding: 6px 14px;
+}
+.prog-eyebrow {
+  font-size: 9px;
+  letter-spacing: 0.20em;
+  text-transform: uppercase;
+  color: var(--gold);
+  font-weight: 600;
+}
+.prog-name {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ivory);
+  line-height: 1.15;
+}
+
+.telemetry-pill {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--ivory-muted);
+  background: rgba(15, 11, 8, 0.72);
+  border: 1px solid rgba(217, 181, 111, 0.22);
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.telemetry-pill strong {
+  color: var(--gold);
+  font-weight: 600;
+}
+
+/* ── Center Concert Hall Stage: Framed Art + Conservatory Wing ────────────── */
+.hall-center {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.85fr);
+  gap: 22px;
+  min-height: 0;
+  align-items: stretch;
+}
+
+/* Gilded Museum Painting Frame */
+.gallery-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  position: relative;
+}
+
+.gilded-frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  max-height: calc(100vh - 205px);
+  border-radius: 8px;
+  padding: 14px;
+  background:
+    linear-gradient(135deg, #7c5c2d 0%, #c9a259 24%, #6a4c22 50%, #dfbe78 78%, #593e1b 100%);
+  box-shadow:
+    0 24px 70px rgba(0, 0, 0, 0.82),
+    0 0 0 1px rgba(255, 234, 182, 0.35),
+    inset 0 0 0 2px rgba(28, 17, 7, 0.85);
+  display: flex;
+  flex-direction: column;
+}
+
+.frame-mat {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #14100d;
+  border: 6px solid #1e1610;
+  box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.85);
+  overflow: hidden;
+  border-radius: 2px;
+}
+
+.art-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transition: opacity 2.6s ease;
+}
+
+#museum-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform-origin: 50% 45%;
+  animation: galleryDrift 42s ease-in-out infinite alternate;
+  filter: saturate(0.98) contrast(1.03);
+}
+
+@keyframes galleryDrift {
+  0%   { transform: scale(1.02) translate(0%, 0%); }
+  50%  { transform: scale(1.08) translate(-1.2%, -0.8%); }
+  100% { transform: scale(1.04) translate(1.0%, 0.6%); }
+}
+
+#atelier-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.candlelight-glaze {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 68% 60% at 50% 42%, rgba(255, 224, 165, calc(var(--energy) * 0.11)), rgba(10, 7, 4, 0.32) 85%);
+}
+
+.placard {
+  position: absolute;
+  left: 16px;
+  bottom: 14px;
+  max-width: 68%;
+  background: rgba(13, 10, 8, 0.82);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(217, 181, 111, 0.30);
+  border-left: 3px solid var(--gold);
+  border-radius: 6px;
+  padding: 9px 14px;
+}
+.placard-inst {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+.placard-title {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ivory);
+  line-height: 1.2;
+  margin-top: 2px;
+}
+.placard-meta {
+  font-size: 11px;
+  color: var(--ivory-muted);
+  margin-top: 2px;
+}
+
+/* ── Right Side: Concert Playbill, Chora Conservatory Notes & Acoustic Stage ─ */
+.hall-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.panel-card {
+  background: var(--glass);
+  border: 1px solid rgba(217, 181, 111, 0.22);
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+}
+
+.playbill-eyebrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.20em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.playbill-composer {
+  font-size: 12px;
+  color: var(--ivory-muted);
+  margin-top: 4px;
+  letter-spacing: 0.04em;
+}
+
+.playbill-title {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--ivory);
+  line-height: 1.12;
+  margin-top: 2px;
+}
+
+.playbill-mov {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-style: italic;
+  font-size: 16px;
+  color: #ebcf96;
+  margin-top: 4px;
+}
+
+.playbill-forces {
+  font-size: 11px;
+  color: var(--ivory-dim);
+  margin-top: 6px;
+  line-height: 1.35;
+}
+
+.motto-strip {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(217, 181, 111, 0.09);
+  border: 1px solid rgba(217, 181, 111, 0.28);
+  font-size: 11px;
+  color: #f6e0b3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.motto-notes {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--gold);
+}
+
+/* Movement progress bar */
+.mov-progress {
+  margin-top: 10px;
+  display: flex;
+  gap: 5px;
+}
+.mov-seg {
+  flex: 1;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  cursor: pointer;
+}
+.mov-seg-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #b88b43, #f3d79b);
+  width: 0%;
+  transition: width 0.4s linear;
+}
+
+/* Chora Music Conservatory Fact Card */
+.conservatory-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(160deg, rgba(28, 19, 13, 0.86), rgba(15, 11, 8, 0.88));
+  border: 1px solid rgba(217, 181, 111, 0.30);
+}
+
+.cons-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cons-eyebrow {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+.cons-nav {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.cons-nav button {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(217, 181, 111, 0.24);
+  color: var(--ivory);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 11px;
+  display: grid;
+  place-items: center;
+}
+.cons-nav button:hover {
+  background: rgba(217, 181, 111, 0.22);
+}
+.cons-count {
+  font-size: 10px;
+  color: var(--ivory-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.cons-title {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--ivory);
+  margin-top: 6px;
+  line-height: 1.18;
+}
+
+.cons-body {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ivory-muted);
+  margin-top: 6px;
+}
+
+.cons-bullets {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+}
+.cons-bullets li {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: rgba(244, 236, 220, 0.78);
+  padding-left: 12px;
+  position: relative;
+}
+.cons-bullets li::before {
+  content: '◆';
+  position: absolute;
+  left: 0;
+  top: 1px;
+  font-size: 7px;
+  color: var(--gold);
+}
+
+/* Live 3D Acoustic Concert Stage Seating Diagram */
+.stage-radar-card {
+  padding: 10px 14px 12px;
+}
+.stage-radar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 9px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin-bottom: 6px;
+}
+#stage-radar {
+  width: 100%;
+  height: 102px;
+  display: block;
+}
+
+/* ── Bottom Concert Box Controls Dock ─────────────────────────────────────── */
+.concert-dock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: var(--glass-deep);
+  border: 1px solid rgba(217, 181, 111, 0.26);
+  border-radius: 14px;
+  padding: 10px 14px;
+}
+
+.dock-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.concert-dock button,
+.concert-dock select,
+.concert-dock input {
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 12px;
+  color: var(--ivory);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(217, 181, 111, 0.28);
+  border-radius: 8px;
+  padding: 7px 11px;
+  outline: none;
+  transition: background 0.2s, border-color 0.2s, transform 0.15s;
+}
+
+.concert-dock button {
+  cursor: pointer;
+  font-weight: 500;
+}
+.concert-dock button:hover,
+.concert-dock select:hover {
+  background: rgba(217, 181, 111, 0.18);
+  border-color: var(--gold);
+}
+
+.concert-dock button.primary {
+  background: linear-gradient(135deg, #c69a50, #e5c480);
+  color: #160e07;
+  font-weight: 700;
+  border-color: #f3d79b;
+  padding: 7px 16px;
+}
+.concert-dock button.primary:hover {
+  filter: brightness(1.06);
+}
+
+.concert-dock button.commission-btn {
+  background: rgba(96, 30, 34, 0.72);
+  border-color: rgba(235, 164, 152, 0.50);
+  color: #ffe2dc;
+}
+.concert-dock button.commission-btn:hover {
+  background: rgba(128, 38, 44, 0.88);
+}
+
+.concert-dock button.device-btn {
+  background: rgba(74, 49, 20, 0.72);
+  border-color: rgba(242, 198, 122, 0.55);
+  color: #ffe8b8;
+}
+
+.concert-dock select option {
+  background: #17110d;
+  color: var(--ivory);
+}
+
+.concert-dock input {
+  width: 148px;
+  background: rgba(0, 0, 0, 0.35);
+}
+.concert-dock input::placeholder {
+  color: var(--ivory-dim);
+}
+
+.status-line {
+  font-size: 11px;
+  color: var(--gold);
+  min-width: 120px;
+}
+
+/* Modal / On-Platform 3,237-Score Library Drawer */
+.catalog-drawer {
+  position: fixed;
+  right: 32px;
+  bottom: 84px;
+  width: min(460px, 92vw);
+  max-height: 62vh;
+  background: rgba(15, 11, 8, 0.96);
+  border: 1px solid var(--gold);
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 40;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
+}
+.catalog-drawer.open {
+  display: flex;
+}
+.catalog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.catalog-head h3 {
+  margin: 0;
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 20px;
+  color: var(--gold);
+}
+.catalog-search {
+  display: flex;
+  gap: 8px;
+}
+.catalog-search input,
+.catalog-search select {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(217, 181, 111, 0.28);
+  border-radius: 8px;
+  color: var(--ivory);
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.catalog-list {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 4px;
+}
+.catalog-row {
+  text-align: left;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  color: var(--ivory);
+}
+.catalog-row:hover {
+  border-color: var(--gold);
+  background: rgba(217, 181, 111, 0.14);
+}
+.catalog-row-title {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.catalog-row-sub {
+  font-size: 10.5px;
+  color: var(--ivory-dim);
+  margin-top: 2px;
+}
+
+@media (max-width: 980px) {
+  #stage-root {
+    padding: 12px 14px;
+  }
+  .hall-center {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1.15fr 0.85fr;
+  }
+  .stage-radar-card {
+    display: none;
+  }
+}
