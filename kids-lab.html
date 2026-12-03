@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kids channel lab</title>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;800&display=swap" rel="stylesheet" />
+  <style>
+    html, body { margin: 0; height: 100%; background: #020202; color: #cfc6dd; font: 14px Outfit, system-ui, sans-serif; }
+    body { display: flex; flex-direction: column; }
+    #stage { flex: 1; min-height: 0; width: 100%; object-fit: contain; touch-action: manipulation; }
+    nav { display: flex; gap: 8px; align-items: center; padding: 8px 12px; flex-wrap: wrap; }
+    button { background: #1c1528; color: #fff; border: 1px solid #3a2c52; border-radius: 999px; padding: 7px 16px; font: inherit; cursor: pointer; }
+    select { background: #1c1528; color: #fff; border: 1px solid #3a2c52; border-radius: 999px; padding: 7px 12px; font: inherit; }
+    button#play { background: linear-gradient(90deg, #7c3aed, #d6258f); border: 0; }
+    #report { position: fixed; right: 16px; bottom: 60px; background: #1c1528; border: 1px solid #3a2c52; border-radius: 16px; padding: 14px 18px; font: 15px/1.6 Outfit, system-ui, sans-serif; white-space: pre-wrap; max-width: 420px; }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <pre id="report" hidden></pre>
+  <nav>
+    <select id="seg">
+      <option value="colours">Toddler · Balloon Colours</option>
+      <option value="shapes">Pre-K · Shape Parade</option>
+      <option value="counting">K–2 · Tutto's Painting Day</option>
+      <option value="goodnight">Bedtime · Goodnight, Garden</option>
+      <option value="samestart">Pre-K phonics · Same Start</option>
+      <option value="atfamily">K–2 phonics · The "at" Family</option>
+      <option value="kindwords">Pre-K · Kind Words</option>
+      <option value="sharing">Pre-K · One Drum, Two Friends</option>
+      <option value="spill">K–2 · The Spilled Paint</option>
+    </select>
+    <button id="play">Play</button><button id="prev">Back</button><button id="next">Next</button>
+    <button id="voice">Voices on</button><button id="cast">Cast</button><button id="again">New numbers</button><button id="who">Who's watching</button><button id="stats">Grown-up report</button>
+    <span id="info"></span>
+  </nav>
+  <script type="module" src="/labs/kids/main.ts"></script>
+</body>
+</html>

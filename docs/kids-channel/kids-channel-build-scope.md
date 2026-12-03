@@ -1,0 +1,60 @@
+# Kids channels: what is built and what is left (2026-12-03)
+
+Design: [kids-channel-spec.md](kids-channel-spec.md). Sizes are rough: **S** a few hours, **M** a day or two, **L** several days or more.
+
+## Built (uncommitted, lab only)
+Run `npx vite --config kids-lab.vite.config.mjs`, then open http://127.0.0.1:3330/. Tests: `npx tsx --test tests/kidsSegment.test.ts`.
+
+| Segment | Age, time of day | Length |
+|---|---|---|
+| Balloon Colours | Toddler, morning | 3:53 |
+| Chora's Shape Parade | Pre-K, morning | 3:45 |
+| Tutto's Painting Day (counting on) | K–2, day | 4:00 |
+| Goodnight, Garden | Bedtime | about 4:20 |
+
+- Painted-vinyl puppets for Tutto, Chora and Reello; gouache sets including night; paper grain.
+- A segment format with seeded numbers, order and colours; answers by tap or TV remote (left, right, OK), tried with a keyboard, not yet on a TV; prompts for grown-ups.
+- Original instrumental song tunes with highlighted lyrics; code-made effects.
+- Files: `services/kids/`, `components/tv/kids/`, `labs/kids/`.
+
+## Not real yet
+| Part | Today |
+|---|---|
+| Voices | the device's own speech engine, as a placeholder; it differs per device and has not been judged by ear |
+| Singing | none; lyrics are shown over an instrumental. Prompts for Suno are in [suno-song-prompts.md](suno-song-prompts.md); syncing is to be built |
+| Lip-sync | mouth shapes guessed from the letters, not timed to the voice |
+| Writing | all four scripts were written by hand; no council has reviewed them |
+| Phone play | no QR or phone sync |
+| Spoken answers | none; remote mic is likely only on Google TV, phone mic elsewhere |
+| Channel | not on Live TV; no schedule |
+| Safety limits | no parental limit or child check |
+
+## The content gap
+A 3-hour pilot per cohort needs about 90 minutes of unique material, aired about twice (an estimate from the spec). At 4 minutes that is about 22 segments per cohort, **about 66 in all**. We have 4. Hand-writing the rest is possible but slow, so the writers' room (work package 3) comes early.
+
+## Work packages, in order
+| # | Package | What it covers | Size | Needs |
+|---|---|---|---|---|
+| 1 | Look and sound sign-off | your notes on art, characters, pacing, tunes | S | your review |
+| 2 | Voices | choose synthetic or recorded; one fixed voice per character; render once and cache; timed lip-sync; recorded letter sounds | M, plus recording | decision, voice access |
+| 3 | Writers' room | server loop: draft, council findings by line, revise, re-check (2 rounds); add toddler, pre-K, speech and sleep seats to the Education Council; code gates | L | none |
+| 4 | Approval desk | read, play, edit, approve or reject a segment; who wrote each line; cloud-saved library | M | 3 |
+| 5 | Formats | story, song, movement, science/nature, letters and sounds, feelings, making, quiet time; each a reusable template | L | 1 |
+| 6 | Puppet range | side and back poses, walking, holding things, more expressions; close-ups and camera moves | M | 1 |
+| 7 | Sets and music | indoor, water, forest, snow, rain sets; fuller arrangements from Session Band; overnight audio | M | 1 |
+| 8 | Scheduler | day parts from local time with family wake/bedtime; pilot 3-hour compressed clock; brightness, tempo and shot-length limits | M | some segments |
+| 9 | Live TV | register 8.5–8.7, player in `LiveTvPlus`, guide entries, no ads, TV remote and performance on TV hardware | M | 8 |
+| 10 | Phone play | QR join, two-way timed events, several phones, nothing personal stored | M | 9 |
+| 11 | Child safety | parental limits on this channel, off-ramps, flash and loudness checks, privacy (COPPA) legal review | M | 9, 10 |
+| 12 | Content production | about 62 more segments through 3 and 4 | L | 2–5 |
+| 13 | Educator review | a qualified early-childhood person reviews the pilot | outside | 12 |
+| 14 | More cast | Luma, Moki, Nori, Zippi, Pippa, Bram, Tavi, Fenn rigs; new characters | L | after the pilot |
+
+**Suggested next:** 1, then 2 and 3 in parallel. Everything after depends on how it sounds and how fast good scripts can be produced.
+
+## Decisions needed
+1. Voices: synthetic, recorded people, or both.
+2. Chora and Reello keep their slanted brows from the character sheets, which can read as stern to small children. Keep, or soften for this channel?
+3. Which Tutto take is canon (four exist in Magnific; the puppet follows their shared features).
+4. Channel and series names.
+5. Who reviews as educator.
