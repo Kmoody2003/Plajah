@@ -11,9 +11,15 @@
  * Pure typed arrays, no three.js.
  */
 import { weld } from './subdiv';
-import type { HeadCage, HeadLevel } from './headMesh';
+import { upsample, type HeadCage, type HeadLevel } from './headMesh';
 
 export interface LandmarkBinding { level: number; vertices: number; vertex: number[] }
+
+/** Put this vertex of this level at this place (head space, metres). */
+export interface PointConstraint { level: number; vertex: number; target: [number, number, number]; w: number }
+
+/** One frame's outline: head space → pixels is M · X + t; per row [y, left x, right x, left is skin, right is skin]. */
+export interface OutlineFrame { frame: number; theta: number; M: number[][]; t: number[]; rows: Array<[number, number, number, boolean, boolean]> }
 
 export interface HeadFitResult {
   /** xyz per cage vertex */
@@ -24,6 +30,9 @@ export interface HeadFitResult {
   beforeMm: number;
   afterMm: number;
   scale: number;
+  /** landmarks → head space: head = scale · R · landmark + t */
+  R: number[][];
+  t: number[];
   used: number;
   /** which landmark each used row is, and how far its vertex ended from it (mm) */
   landmark: number[];
@@ -78,7 +87,7 @@ export function similarity(from: ArrayLike<number>, to: ArrayLike<number>, w: Ar
  * camera). `weight`: per landmark confidence (0 skips it). `stiffness`: higher keeps the cage's own shape more.
  */
 export function fitCageToLandmarks(cage: HeadCage, levels: HeadLevel[], binding: LandmarkBinding, landmarks: ArrayLike<number>, weight?: ArrayLike<number>,
-  opts: { stiffness?: number; hold?: number; iterations?: number } = {}): HeadFitResult {
+  opts: { stiffness?: number; hold?: number; iterations?: number; extra?: PointConstraint[] } = {}): HeadFitResult {
   const L = levels[binding.level], S = L.fromCage;
   if (!S || L.position.length / 3 !== binding.vertices) throw new Error('fitCageToLandmarks: the binding was made for a different head (rebuild landmarkBinding.json)');
   const ks: number[] = [];
@@ -104,10 +113,18 @@ export function fitCageToLandmarks(cage: HeadCage, levels: HeadLevel[], binding:
   const lapT = (x: Float64Array, out: Float64Array) => { out.fill(0); for (let p = 0; p < np; p++) { const a = adj[p]; if (!a.length) continue; out[p] += x[p]; const v = x[p] / a.length; for (const q of a) out[q] -= v; } };
   // data rows: bound vertex k = Σ stencil weights × cage points
   const rows = ks.map((k) => { const r = binding.vertex[k], cols: number[] = [], ws: number[] = []; for (let j = S.ptr[r]; j < S.ptr[r + 1]; j++) { cols.push(point[S.col[j]]); ws.push(S.w[j]); } return { cols, ws }; });
+  // other measurements (outlines): the same kind of row, each with its own level's stencil
+  const extra = opts.extra ?? [], eErr = new Float64Array(extra.length * 3);
+  const eRows = extra.map((c, i) => {
+    const Lc = levels[c.level], Sc = Lc.fromCage, cols: number[] = [], ws: number[] = [];
+    if (Sc) for (let j = Sc.ptr[c.vertex]; j < Sc.ptr[c.vertex + 1]; j++) { cols.push(point[Sc.col[j]]); ws.push(Sc.w[j]); } else { cols.push(point[c.vertex]); ws.push(1); }
+    for (let a = 0; a < 3; a++) eErr[i * 3 + a] = c.target[a] - Lc.position[c.vertex * 3 + a];
+    return { cols, ws };
+  });
   // hold: 0 on and around the landmarks, rising to 1 a few centimetres away — the skull, ears and neck keep their
   // shape until something measures them (silhouettes), instead of being swung about by the face's edge
   const hold = new Float64Array(np).fill(1);
-  { const bp: number[] = []; for (const { cols, ws } of rows) { let best = 0; for (let j = 1; j < cols.length; j++) if (ws[j] > ws[best]) best = j; bp.push(rep[cols[best]]); }
+  { const bp: number[] = []; for (const { cols, ws } of [...rows, ...eRows]) { let best = 0; for (let j = 1; j < cols.length; j++) if (ws[j] > ws[best]) best = j; bp.push(rep[cols[best]]); }
     for (let p = 0; p < np; p++) { const i = rep[p] * 3; let dmin = Infinity; for (const q of bp) { const dd = (cage.position[i] - cage.position[q * 3]) ** 2 + (cage.position[i + 1] - cage.position[q * 3 + 1]) ** 2 + (cage.position[i + 2] - cage.position[q * 3 + 2]) ** 2; if (dd < dmin) dmin = dd; }
       const u = Math.min(1, Math.max(0, (Math.sqrt(dmin) - 0.012) / 0.04)); hold[p] = u * u * (3 - 2 * u); } }
   const mu = (opts.hold ?? 1) * 0.05;
@@ -117,6 +134,7 @@ export function fitCageToLandmarks(cage: HeadCage, levels: HeadLevel[], binding:
     lap(x, t1); lapT(t1, t2);
     for (let p = 0; p < np; p++) out[p] = lambda * np * t2[p] / m + mu * hold[p] * x[p];
     for (let i = 0; i < m; i++) { const { cols, ws } = rows[i]; let v = 0; for (let j = 0; j < cols.length; j++) v += ws[j] * x[cols[j]]; v *= w[i]; for (let j = 0; j < cols.length; j++) out[cols[j]] += ws[j] * v; }
+    for (let i = 0; i < eRows.length; i++) { const { cols, ws } = eRows[i]; let v = 0; for (let j = 0; j < cols.length; j++) v += ws[j] * x[cols[j]]; v *= extra[i].w; for (let j = 0; j < cols.length; j++) out[cols[j]] += ws[j] * v; }
     for (let p = 0; p < np; p++) if (fixed[p]) out[p] = x[p];
   };
   const delta = new Float32Array(cage.position.length), iters = opts.iterations ?? 1500;
@@ -124,6 +142,7 @@ export function fitCageToLandmarks(cage: HeadCage, levels: HeadLevel[], binding:
   for (let axis = 0; axis < 3; axis++) {
     const b = new Float64Array(np);
     for (let i = 0; i < m; i++) { const { cols, ws } = rows[i], e = w[i] * (target[i * 3 + axis] - cur[i * 3 + axis]); for (let j = 0; j < cols.length; j++) b[cols[j]] += ws[j] * e; }
+    for (let i = 0; i < eRows.length; i++) { const { cols, ws } = eRows[i], e = extra[i].w * eErr[i * 3 + axis]; for (let j = 0; j < cols.length; j++) b[cols[j]] += ws[j] * e; }
     for (let p = 0; p < np; p++) if (fixed[p]) b[p] = 0;
     x.fill(0); r.set(b); d.set(b);
     let rr = r.reduce((a, v) => a + v * v, 0); const stop = rr * 1e-14;
@@ -142,7 +161,7 @@ export function fitCageToLandmarks(cage: HeadCage, levels: HeadLevel[], binding:
   ks.forEach((k, i) => { const rr2 = binding.vertex[k]; for (let a = 0; a < 3; a++) { let v = cur[i * 3 + a]; for (let j = S.ptr[rr2]; j < S.ptr[rr2 + 1]; j++) v += S.w[j] * delta[S.col[j] * 3 + a]; after[i * 3 + a] = v; } });
   const residualMm = new Float32Array(m);
   for (let i = 0; i < m; i++) residualMm[i] = Math.hypot(after[i * 3] - target[i * 3], after[i * 3 + 1] - target[i * 3 + 1], after[i * 3 + 2] - target[i * 3 + 2]) * 1000;
-  return { delta, target, beforeMm: +rms(cur, target).toFixed(3), afterMm: +rms(after, target).toFixed(3), scale: s, used: m, landmark: ks, residualMm };
+  return { delta, target, beforeMm: +rms(cur, target).toFixed(3), afterMm: +rms(after, target).toFixed(3), scale: s, R, t, used: m, landmark: ks, residualMm };
 }
 
 /**
@@ -150,7 +169,7 @@ export function fitCageToLandmarks(cage: HeadCage, levels: HeadLevel[], binding:
  * landed on the wrong side of an eyelid, a bad track) lose their say each round.
  */
 export function fitCageRobust(cage: HeadCage, levels: HeadLevel[], binding: LandmarkBinding, landmarks: ArrayLike<number>, weight?: ArrayLike<number>,
-  opts: { stiffness?: number; hold?: number; iterations?: number; rounds?: number } = {}): HeadFitResult & { dropped: number } {
+  opts: { stiffness?: number; hold?: number; iterations?: number; rounds?: number; extra?: PointConstraint[] } = {}): HeadFitResult & { dropped: number; weights: Float32Array } {
   const w = Float32Array.from({ length: binding.vertex.length }, (_, k) => (weight ? weight[k] : 1));
   let fit = fitCageToLandmarks(cage, levels, binding, landmarks, w, opts);
   for (let r = 0; r < (opts.rounds ?? 3); r++) {
@@ -158,5 +177,72 @@ export function fitCageRobust(cage: HeadCage, levels: HeadLevel[], binding: Land
     fit.landmark.forEach((k, i) => { const e = fit.residualMm[i] / (med * 3); w[k] = (weight ? weight[k] : 1) / (1 + e ** 4); });
     fit = fitCageToLandmarks(cage, levels, binding, landmarks, w, opts);
   }
-  return { ...fit, dropped: binding.vertex.filter((v, k) => v >= 0 && w[k] <= 0.05 && (weight ? weight[k] : 1) > 0.05).length };
+  return { ...fit, weights: w, dropped: binding.vertex.filter((v, k) => v >= 0 && w[k] <= 0.05 && (weight ? weight[k] : 1) > 0.05).length };
+}
+
+/**
+ * Where a head's outline says its surface should be. For each frame and each row of the picture, the outermost
+ * vertex on each side is compared with the cut-out's edge there. Bare skin: the vertex belongs on the edge. Hair:
+ * the surface is somewhere inside, so the vertex is only pulled in if it pokes out past the hair. Each answer is a
+ * place for that vertex, moved along the picture's sideways direction only.
+ */
+export function outlineConstraints(level: HeadLevel, position: Float32Array, frames: OutlineFrame[], opts: { w?: number; maxMm?: number } = {}): { cons: PointConstraint[]; rmsMm: number; rows: number } {
+  const cons: PointConstraint[] = [], n = position.length / 3, w = opts.w ?? 0.1, cap = (opts.maxMm ?? 30) / 1000;
+  let sq = 0, cnt = 0;
+  for (const f of frames) {
+    const [m0, m1] = f.M, scale2 = m0[0] * m0[0] + m0[1] * m0[1] + m0[2] * m0[2];
+    const px = new Float32Array(n), py = new Float32Array(n);
+    let y0 = Infinity; for (const r of f.rows) y0 = Math.min(y0, r[0]);
+    // the outermost vertex per row (2 px rows)
+    const lo = new Map<number, number>(), hi = new Map<number, number>();
+    for (let i = 0; i < n; i++) {
+      if (level.pinned[i] || level.region[i] === 12 || level.region[i] === 13) continue;      // not the cut, teeth or tongue
+      const X = position[i * 3], Y = position[i * 3 + 1], Z = position[i * 3 + 2];
+      px[i] = m0[0] * X + m0[1] * Y + m0[2] * Z + f.t[0]; py[i] = m1[0] * X + m1[1] * Y + m1[2] * Z + f.t[1];
+      const row = Math.round((py[i] - y0) / 2);
+      const a = lo.get(row), b = hi.get(row);
+      if (a === undefined || px[i] < px[a]) lo.set(row, i);
+      if (b === undefined || px[i] > px[b]) hi.set(row, i);
+    }
+    // each side's row-by-row answers, smoothed over 9 rows (one vertex per row is a jumpy witness)
+    for (const side of [0, 1] as const) {
+      const pick = side === 0 ? lo : hi, out = side === 0 ? -1 : 1;
+      const items = f.rows.map((r) => { const v = pick.get(Math.round((r[0] - y0) / 2)); return v === undefined ? null : { v, d: (side === 0 ? r[1] : r[2]) - px[v], skin: side === 0 ? r[3] : r[4] }; });
+      for (let k = 0; k < items.length; k++) {
+        const it = items[k]; if (!it) continue;
+        const near: number[] = [];
+        for (let q = Math.max(0, k - 4); q <= Math.min(items.length - 1, k + 4); q++) { const o = items[q]; if (o && o.skin === it.skin) near.push(o.d); }
+        near.sort((a, b2) => a - b2);
+        const d = near[near.length >> 1];                         // pixels the vertex should move sideways
+        if (it.skin) { sq += (it.d * it.d) / scale2; cnt++; }
+        if (!it.skin && d * out >= 0) continue;                    // under hair and not poking out: nothing known
+        const metres = Math.max(-cap, Math.min(cap, d / Math.sqrt(scale2))), kk = metres / Math.sqrt(scale2), v = it.v;
+        cons.push({ level: level.level, vertex: v, w: it.skin ? w : w * 0.5,
+          target: [position[v * 3] + m0[0] * kk, position[v * 3 + 1] + m0[1] * kk, position[v * 3 + 2] + m0[2] * kk] });
+      }
+    }
+  }
+  return { cons, rmsMm: +(Math.sqrt(sq / Math.max(1, cnt)) * 1000).toFixed(3), rows: cnt };
+}
+
+/**
+ * Landmarks and outlines together. The outline's answer depends on where the surface is now, so it is asked again
+ * after each solve (a few rounds); the landmarks keep the face while the outlines bring in the skull, ears, jaw and
+ * the profile line.
+ */
+export function fitCageWithOutlines(cage: HeadCage, levels: HeadLevel[], binding: LandmarkBinding, landmarks: ArrayLike<number>, weight: ArrayLike<number> | undefined,
+  frames: OutlineFrame[], opts: { stiffness?: number; hold?: number; iterations?: number; rounds?: number; outlineLevel?: number; outlineWeight?: number } = {}):
+  HeadFitResult & { dropped: number; outlineMm: number[] } {
+  const L = levels[opts.outlineLevel ?? 1], outlineMm: number[] = [];
+  // the landmark-only fit decides which landmarks to trust; those weights then stay
+  const first = fitCageRobust(cage, levels, binding, landmarks, weight, opts), lw = first.weights;
+  let fit: HeadFitResult = first;
+  for (let r = 0; r < (opts.rounds ?? 5); r++) {
+    const d = upsample(L, fit.delta), pos = Float32Array.from(L.position, (v, i) => v + d[i]);
+    const o = outlineConstraints(L, pos, frames, { w: opts.outlineWeight });
+    outlineMm.push(o.rmsMm);
+    fit = fitCageToLandmarks(cage, levels, binding, landmarks, lw, { ...opts, extra: o.cons });
+  }
+  { const d = upsample(L, fit.delta), pos = Float32Array.from(L.position, (v, i) => v + d[i]); outlineMm.push(outlineConstraints(L, pos, frames).rmsMm); }
+  return { ...fit, dropped: first.dropped, outlineMm };
 }

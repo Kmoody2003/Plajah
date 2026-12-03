@@ -120,6 +120,26 @@ def main():
            "guessDepthCorrelation": round(corr, 3), "noseDepth": round(float(X[1, 2]), 3), "guessNoseDepth": round(float(g[1]), 3),
            "mirrored": sym, "framesKept": int((wf > 0.5).sum()), "pointsKept": int((wp > 0.5).sum())}
     print(json.dumps(out))
+    # each tracked frame's camera in the landmarks' own frame: image xy = s · R2 · X + b (scaled orthographic), and the
+    # turn angle about the vertical since the frontal frame. Silhouette fitting (turntableOutline.py) uses these.
+    cams = []
+    Xh = np.hstack([X, np.ones((P, 1))]); sw = np.sqrt(wp)[:, None]
+    R0 = None
+    for f in range(F):
+        sol = np.linalg.lstsq(Xh * sw, xy[f] * sw, rcond=None)[0]          # [4, 2]
+        A, bb = sol[:3].T, sol[3]
+        U, sv, Vt = np.linalg.svd(A, full_matrices=False)
+        R2 = U @ Vt; sc = float(sv.mean())
+        R3 = np.vstack([R2, np.cross(R2[0], R2[1])])
+        if f == f0: R0 = R3
+        cams.append({"frame": int(idx[f]), "s": sc, "R": R3, "b": bb, "w": float(wf[f])})
+    for c in cams:
+        rel = c["R"] @ R0.T                                              # turn since the frontal frame
+        c["theta"] = round(float(np.degrees(np.arctan2(rel[0, 2], rel[0, 0]))), 2)
+        c["R"] = np.round(c["R"], 5).tolist(); c["b"] = np.round(c["b"], 2).tolist(); c["s"] = round(c["s"], 3)
+    out["cameras"] = cams; out["frontal"] = int(idx[f0])
+    th = [c["theta"] for c in cams]
+    print("theta", th[0], "…", min(th), max(th), "frames", cams[0]["frame"], cams[-1]["frame"], "scale", round(float(np.median([c["s"] for c in cams])), 2), "±", round(float(np.std([c["s"] for c in cams])), 2))
     out["points"] = np.round(X, 5).tolist(); out["weights"] = np.round(wp, 3).tolist()
     json.dump(out, open(os.path.join(HEADS, f"{look}-lm3d.json"), "w"))
 

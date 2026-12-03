@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyStencil, composeStencils, loopSubdivide, smoothNormals, weld, type SubdivMesh } from '../playkit/head/subdiv';
-import { fitCageRobust, fitCageToLandmarks, similarity } from '../playkit/head/headFit';
+import { fitCageRobust, fitCageToLandmarks, outlineConstraints, similarity, type OutlineFrame } from '../playkit/head/headFit';
 import { HEAD_TIERS, applyDetail, buildHeadLevels, cageDeltas, detailPyramid, extractHeadCage, levelStats, upsample, type BodySource } from '../playkit/head/headMesh';
 
 /** A UV sphere standing on a tube: the sphere + upper tube move with `head`/`neck`, the lower tube with `chest`.
@@ -148,4 +148,31 @@ test('fitting: a turned, scaled, reshaped copy of the bound points pulls the cag
   const peak = (d: Float32Array) => { let m = 0; for (let i = 0; i < d.length; i += 3) m = Math.max(m, Math.hypot(d[i], d[i + 1], d[i + 2])); return m; };
   assert.ok(robust.dropped >= 1 && peak(robust.delta) < peak(plain.delta) * 0.6, `peak ${peak(plain.delta)} → ${peak(robust.delta)}`);
   assert.throws(() => fitCageToLandmarks(cage, levels, { ...binding, vertices: 5 }, lm));
+});
+
+test('outlines: bare-skin edges place the surface; hair only pulls in what pokes out', () => {
+  const cage = extractHeadCage(body()), L = buildHeadLevels(cage, 1)[1], n = L.position.length / 3;
+  // a straight-on camera, 1000 px per metre, picture y down
+  const M = [[1000, 0, 0], [0, -1000, 0]], t = [200, 400];
+  const rowsFor = (scaleX: number, skin: boolean): OutlineFrame['rows'] => {
+    const lo = new Map<number, number>(), hi = new Map<number, number>();
+    for (let i = 0; i < n; i++) { if (L.pinned[i]) continue; const y = Math.round((t[1] - 1000 * L.position[i * 3 + 1]) / 2) * 2, x = 1000 * L.position[i * 3] * scaleX + t[0];
+      lo.set(y, Math.min(lo.get(y) ?? Infinity, x)); hi.set(y, Math.max(hi.get(y) ?? -Infinity, x)); }
+    return [...lo.keys()].sort((a, b) => a - b).map((y) => [y, lo.get(y)!, hi.get(y)!, skin, skin]);
+  };
+  const frame = (rows: OutlineFrame['rows']): OutlineFrame => ({ frame: 0, theta: 0, M, t, rows });
+  // the person's head is 10% narrower, bare skin: every row asks its outermost vertices to come in
+  const narrow = outlineConstraints(L, L.position, [frame(rowsFor(0.9, true))]);
+  assert.ok(narrow.cons.length >= 30 && narrow.rmsMm > 2, `${narrow.cons.length} constraints, ${narrow.rmsMm} mm, ${narrow.rows} rows`);
+  let inward = 0;
+  for (const c of narrow.cons) { const x = L.position[c.vertex * 3]; if (Math.abs(c.target[0]) < Math.abs(x) + 1e-9) inward++;
+    assert.ok(Math.abs(c.target[1] - L.position[c.vertex * 3 + 1]) < 1e-9 && Math.abs(c.target[2] - L.position[c.vertex * 3 + 2]) < 1e-9, 'moved sideways only'); }
+  assert.ok(inward > narrow.cons.length * 0.95);
+  // the same outline but wider and hairy: the surface is somewhere inside, nothing is asked
+  assert.equal(outlineConstraints(L, L.position, [frame(rowsFor(1.2, false))]).cons.length, 0);
+  // hairy and narrower than the head: the head pokes out through the hair, so it is pulled in, at half weight
+  const poke = outlineConstraints(L, L.position, [frame(rowsFor(0.9, false))]);
+  assert.ok(poke.cons.length >= 30 && poke.cons.every((c) => Math.abs(c.w - narrow.cons[0].w / 2) < 1e-9));
+  // an outline that already fits asks for (almost) nothing
+  assert.ok(outlineConstraints(L, L.position, [frame(rowsFor(1, true))]).rmsMm < 0.6);
 });
