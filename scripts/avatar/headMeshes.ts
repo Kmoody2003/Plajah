@@ -17,13 +17,13 @@ import { copyFileSync, existsSync, readFileSync, readdirSync, writeFileSync } fr
 import { LOOK_REFS } from './lookRefs';
 
 const PY = 'D:/Plajah Runtime/tela3d-py/Scripts/python.exe';
-const REFS = 'D:/plajah game assets deign from promtps/racer/Game Avatars & NPCs';
+const REF_DIRS = ['D:/plajah game assets deign from promtps/racer/Game Avatars & NPCs', 'D:/plajah game assets deign from promtps/racer/head and face builder'];
 const DIR = 'D:/Plajah Runtime/avatar/bases/heads';
 const RUNTIME = 'http://127.0.0.1:51124';
 
 const turntable = process.argv.includes('--turntable');
 const only = process.argv.slice(2).filter((a) => !a.startsWith('--'));
-const sheets = readdirSync(REFS);
+const sheets = REF_DIRS.flatMap((d) => readdirSync(d).map((f) => `${d}/${f}`));
 for (const [look, hash] of Object.entries(LOOK_REFS)) {
   if (only.length && !only.includes(look)) continue;
   const url = (f: string) => `data:image/png;base64,${readFileSync(f).toString('base64')}`;
@@ -33,9 +33,9 @@ for (const [look, hash] of Object.entries(LOOK_REFS)) {
     if (existsSync(`${DIR}/${look}.glb`) && !existsSync(`${DIR}/${look}-sheet.glb`)) copyFileSync(`${DIR}/${look}.glb`, `${DIR}/${look}-sheet.glb`);
   } else {
     if (turntable) continue;
-    const sheet = sheets.find((f) => f.includes(hash));
+    const sheet = sheets.find((f) => f.includes(hash) && /\.(jpg|png)$/i.test(f));
     if (!sheet) continue;
-    const crop = spawnSync(PY, ['-I', 'scripts/avatar/headCrops.py', `${REFS}/${sheet}`, DIR, look], { encoding: 'utf8' });
+    const crop = spawnSync(PY, ['-I', 'scripts/avatar/headCrops.py', sheet, DIR, look], { encoding: 'utf8' });
     if (crop.status !== 0) { console.log(`${look}: crop failed ${crop.stderr.slice(-300)}`); continue; }
     const info = JSON.parse(readFileSync(`${DIR}/${look}-heads.json`, 'utf8'));
     views.front = url(`${DIR}/${look}-front.png`);

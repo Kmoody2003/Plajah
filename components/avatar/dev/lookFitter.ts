@@ -60,7 +60,29 @@ function pixel(c: HTMLCanvasElement, x: number, y: number, r = 3): THREE.Color {
   const d = g.getImageData(Math.max(0, Math.round(x - r)), Math.max(0, Math.round(y - r)), r * 2 + 1, r * 2 + 1).data;
   let R = 0, G = 0, B = 0, n = 0;
   for (let i = 0; i < d.length; i += 4) { R += d[i]; G += d[i + 1]; B += d[i + 2]; n++; }
-  return new THREE.Color(R / n / 255, G / n / 255, B / n / 255);
+  // canvas bytes are sRGB: decode them, or getHexString() (which encodes to sRGB) lightens every colour read here
+  return new THREE.Color().setRGB(R / n / 255, G / n / 255, B / n / 255, THREE.SRGBColorSpace);
+}
+
+/** hair colour: a grid above the hairline, minus pixels like the backdrop or the skin, the darker half's mean
+ *  (a single spot lands on a shine, on the forehead or on the backdrop) */
+function hairColour(c: HTMLCanvasElement, x: number, y: number, eyeD: number, skin: THREE.Color): THREE.Color | null {
+  const srgb = (k: THREE.Color) => { const o = { r: 0, g: 0, b: 0 }; k.getRGB(o, THREE.SRGBColorSpace); return o; };
+  const dist = (a: { r: number; g: number; b: number }, b: { r: number; g: number; b: number }) => Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b);
+  const back = srgb(pixel(c, 6, 6, 5).lerp(pixel(c, c.width - 7, 6, 5), 0.5));
+  const sk = srgb(skin);
+  const hits: Array<{ r: number; g: number; b: number; l: number }> = [];
+  for (let dy = 0.25; dy <= 0.75; dy += 0.1) for (let dx = -0.6; dx <= 0.6; dx += 0.2) {
+    const py = y - eyeD * dy; if (py < 3) continue;
+    const p = srgb(pixel(c, x + eyeD * dx, py, 2));
+    if (dist(p, back) < 0.15 || dist(p, sk) < 0.15) continue;
+    hits.push({ ...p, l: p.r * 0.3 + p.g * 0.59 + p.b * 0.11 });
+  }
+  if (hits.length < 4) return null;
+  hits.sort((a, b) => a.l - b.l);
+  const dark = hits.slice(0, Math.ceil(hits.length / 2));
+  const m = dark.reduce((a, h) => ({ r: a.r + h.r / dark.length, g: a.g + h.g / dark.length, b: a.b + h.b / dark.length }), { r: 0, g: 0, b: 0 });
+  return new THREE.Color().setRGB(m.r, m.g, m.b, THREE.SRGBColorSpace);
 }
 
 // ── the reference ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -665,17 +687,29 @@ export async function fitLook(lookId: string, file: string): Promise<Record<stri
     if ((report as any).__hair) d.fit.setHairShape((report as any).__hair);    // the measured hair goes on after the face is scored
     // eye colour from the reference irises
     const iris = pixel(refFace, rl[468]?.x ? rl[468].x * 384 : (rl[33].x + rl[133].x) * 192, rl[468]?.y ? rl[468].y * 384 : (rl[159].y + rl[145].y) * 192, 2);
-    { const l = iris.getHSL({ h: 0, s: 0, l: 0 }).l; if (l > 0.03 && l < 0.45) { st.iris = `#${iris.clone().multiplyScalar(1.1).getHexString()}`; d.fit.applyIris?.(); } }
+    { const l = iris.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace).l; if (l > 0.03 && l < 0.45) { st.iris = `#${iris.clone().multiplyScalar(1.1).getHexString()}`; d.fit.applyIris?.(); } }
     report.faceLoss = [+before.toFixed(4), +after.toFixed(4)];
     // colour: cheeks and above the forehead, corrected through the render
     const refCheek = pixel(refFace, rl[205].x * 384, rl[205].y * 384, 4).lerp(pixel(refFace, rl[425].x * 384, rl[425].y * 384, 4), 0.5);
     const eyeD = Math.hypot((rl[263].x - rl[33].x) * 384, (rl[263].y - rl[33].y) * 384);
-    const refHair = pixel(refFace, rl[10].x * 384, rl[10].y * 384 - eyeD * 0.35, 4);
-    // skin tone straight from the photo's cheeks, kept in the human range (warm hue, not too pale or blue)
-    const hsl = refCheek.getHSL({ h: 0, s: 0, l: 0 });
-    if (hsl.h < 0.14 || hsl.h > 0.95) await d.fit.setSkin(`#${new THREE.Color().setHSL(Math.min(0.09, Math.max(0.02, hsl.h > 0.5 ? 0.03 : hsl.h)), Math.min(0.55, Math.max(0.25, hsl.s)), Math.min(0.8, Math.max(0.12, hsl.l))).getHexString()}`);
-    const skinish = Math.abs(refHair.r - refCheek.r) + Math.abs(refHair.g - refCheek.g) + Math.abs(refHair.b - refCheek.b) < 0.12;
-    if (!skinish && st.outfit.hair !== 'bald') st.outfit.hairColor = `#${refHair.clone().multiplyScalar(0.92).getHexString()}`;
+    const refHair = hairColour(refFace, rl[10].x * 384, rl[10].y * 384, eyeD, refCheek);
+    // skin tone straight from the photo's cheeks, kept in the human range (warm hue, not too pale or blue); HSL in sRGB
+    const hsl = refCheek.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
+    if (hsl.h < 0.14 || hsl.h > 0.95) await d.fit.setSkin(`#${new THREE.Color().setHSL(Math.min(0.09, Math.max(0.02, hsl.h > 0.5 ? 0.03 : hsl.h)), Math.min(0.55, Math.max(0.25, hsl.s)), Math.min(0.8, Math.max(0.12, hsl.l)), THREE.SRGBColorSpace).getHexString()}`);
+    // the photo's cheeks are lit and the skin colour is albedo: scale the skin until the avatar's rendered cheeks match
+    if (hsl.h < 0.14 || hsl.h > 0.95) for (let k = 0; k < 4; k++) {
+      setHelpersVisible(false);
+      const s = await faceShot(); if (!s) break;
+      const av = pixel(s.c, s.lm[205].x * 384, s.lm[205].y * 384, 4).lerp(pixel(s.c, s.lm[425].x * 384, s.lm[425].y * 384, 4), 0.5);
+      // brightness only: the hue stays the photo's (clamped above); per-channel gains drift it green or purple
+      const lum = (c: THREE.Color) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+      const g = Math.max(0.6, Math.min(1.7, lum(refCheek) / Math.max(0.004, lum(av))));
+      if (Math.abs(g - 1) < 0.04) break;
+      const cur = new THREE.Color(st.skin);                                                   // hex (sRGB) → linear
+      await d.fit.setSkin(`#${new THREE.Color(Math.min(1, cur.r * g), Math.min(1, cur.g * g), Math.min(1, cur.b * g)).getHexString()}`);
+    }
+    report.skinRender = st.skin;
+    if (refHair && st.outfit.hair !== 'bald') st.outfit.hairColor = `#${refHair.getHexString()}`;
     report.skin = st.skin; report.hairColor = st.outfit.hairColor;
     // ── the reference face's colouring onto the face vertices ──
     const tint = await transferFace(refFace, rl);
