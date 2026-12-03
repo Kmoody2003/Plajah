@@ -112,6 +112,14 @@ export const PLAJAH_CHANNELS: readonly PlajahChannel[] = [
     kind: 'generative',
     onAir: false,
   },
+  {
+    id: 'vigor',
+    sub: 8,
+    name: 'Vigor',
+    tagline: 'Test channel, in development. Coached classes, herbs, the body and health headlines.',
+    kind: 'generative',
+    onAir: false,
+  },
 ];
 
 /** The guide number for a first-party channel — always `8.N`. */

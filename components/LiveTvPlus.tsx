@@ -29,6 +29,7 @@ import EndlessHourPlayer from './tv/EndlessHourPlayer';
 // The other two generative channels carry their own engines, so they load only when tuned.
 const PulsePlayer = React.lazy(() => import('./tv/PulsePlayer'));
 const OpusPlayer = React.lazy(() => import('./tv/OpusPlayer'));
+const VigorPlayer = React.lazy(() => import('./tv/VigorPlayer'));
 import { getPlatformInfo } from '../hooks/usePlatform';
 import { isShellFocused, setShellFocus } from '../hooks/useTvShellFocus';
 import { isTvOverlayOpen } from '../hooks/useTvOverlay';
@@ -1539,6 +1540,8 @@ const LiveTvPlus: React.FC<{
           <React.Suspense fallback={null}><PulsePlayer muted={muted} /></React.Suspense>
         ) : playing?.plajahId === 'opus' ? (
           <React.Suspense fallback={null}><OpusPlayer muted={muted} /></React.Suspense>
+        ) : playing?.plajahId === 'vigor' ? (
+          <React.Suspense fallback={null}><VigorPlayer muted={muted} /></React.Suspense>
         ) : (
         <>
         {/* Keyed per scheduled slot so a repeat of the same url still reloads the player. */}
