@@ -120,7 +120,7 @@ export class DjDeckMixer {
     rateStart?: number;
     rateEnd?: number;
     rampDurSec?: number;
-  }): { started: boolean; lateSec: number } {
+  }): { started: boolean; lateSec: number; expired?: boolean } {
     const d = this.decks[opts.slot];
     if (d.sources.has(opts.sourceKey)) return { started: true, lateSec: 0 };
 
@@ -142,7 +142,7 @@ export class DjDeckMixer {
     }
 
     if (offset >= opts.buffer.duration - 0.04) {
-      return { started: true, lateSec: 0 };
+      return { started: false, lateSec, expired: true };
     }
 
     const src = this.ctx.createBufferSource();

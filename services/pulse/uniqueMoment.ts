@@ -13,7 +13,7 @@
 //     bar grid, BPM, and key — then swells and BEATMATCHES straight back into the shared drop
 //     on the exact downbeat!
 
-import { snapToScale } from '../melos/theory';
+import { SCALES, snapToScale } from '../melos/theory';
 import {
   createUniqueMomentProgression,
   placePcInRange,
@@ -210,13 +210,33 @@ export function composeUniqueMomentSection(opts: {
   const sw = style.swing;
 
   let prevChord: number[] | undefined;
-  const rhythmMask = euclidean(
-    spec.phraseStyle === 'hypnotic-acid' ? 11 : spec.phraseStyle === 'cascading-arp' ? 10 : 6,
-    16,
-    Math.floor(r() * 4),
-  );
+  const keyRootMidi = placePcInRange(keyPc, 60, 71);
+  const scaleIv =
+    (SCALES.find((s) => s.id === scaleId) ?? SCALES.find((s) => s.id === 'minor'))?.intervals ??
+    [0, 2, 3, 5, 7, 8, 10];
+  const iv7 = scaleIv.length >= 7 ? scaleIv : [0, 2, 3, 5, 7, 8, 10];
+  const degMidi = (base: number, deg: number): number => {
+    const oct = Math.floor(deg / iv7.length);
+    const idx = ((deg % iv7.length) + iv7.length) % iv7.length;
+    return base + oct * 12 + iv7[idx];
+  };
 
-  let lastPitch = placePcInRange(keyPc, 66, 77);
+  // Cohesive 4-bar lyrical phrases (Call -> Breath/Answer -> Peak -> Resolve) — NEVER random walks!
+  const LYRICAL_PHRASES: Array<Array<Array<[number, number, number]>>> = [
+    [
+      [[0, 4, 0.95], [4, 5, 0.50], [6, 4, 0.95], [12, 2, 0.90]],
+      [[0, 3, 0.95], [6, 2, 0.85], [10, 0, 1.30]],
+      [[0, 7, 0.95], [4, 6, 0.50], [6, 5, 0.95], [12, 4, 0.90]],
+      [[0, 3, 0.90], [6, 2, 0.80], [10, 0, 1.40]],
+    ],
+    [
+      [[0, 0, 0.72], [3, 2, 0.68], [6, 4, 1.15], [12, 5, 0.78]],
+      [[0, 4, 1.35], [8, 2, 1.10]],
+      [[0, 4, 0.72], [3, 5, 0.68], [6, 7, 1.15], [12, 6, 0.78]],
+      [[0, 5, 0.95], [4, 4, 0.75], [8, 2, 0.75], [12, 0, 1.05]],
+    ],
+  ];
+  const chosenPhrase = LYRICAL_PHRASES[spec.momentSeed % LYRICAL_PHRASES.length];
 
   for (let b = 0; b < bars; b++) {
     const bar = startBar + b;
@@ -225,9 +245,10 @@ export function composeUniqueMomentSection(opts: {
     const voicing = voiceSmoothClubChord(chord, 64, prevChord, { voices: 4, spread: true });
     prevChord = voicing;
     const progress = b / Math.max(1, bars - 1);
+    const barIn4 = b % 4;
 
     if (spec.phraseStyle === 'choral-cloud') {
-      // Lush wide modal-interchange choir / resonant swells + high crystalline overtone voice
+      // Lush wide modal-interchange choir / resonant swells + singing soprano motif
       for (const n of voicing) {
         notes.push({
           beat: t,
@@ -237,38 +258,35 @@ export function composeUniqueMomentSection(opts: {
           len: 3.9,
         });
       }
-      // Floating angel soprano motif on top of the choir
-      const topNote = snapToScale(voicing[voicing.length - 1] + 12 + (b % 2 === 1 ? 2 : 0), keyPc, scaleId);
+      const sopranoDeg = [4, 5, 7, 4][barIn4];
+      const topNote = Math.min(90, degMidi(keyRootMidi + 12, sopranoDeg));
       notes.push({
-        beat: t + (b % 2 === 0 ? 1.5 : 0.5),
+        beat: t + (barIn4 % 2 === 0 ? 1.0 : 0.5),
         seat: 'unique',
-        midi: Math.min(91, topNote),
+        midi: topNote,
         vel: 0.62 + 0.22 * progress,
-        len: 2.2,
+        len: 2.4,
       });
     } else if (spec.phraseStyle === 'cascading-arp') {
-      // Flowing harp / vibraphone / FM bell polyrhythmic cascade across 2 octaves
-      const ladder = [
-        ...voicing,
-        ...voicing.map((n) => n + 12),
-        voicing[0] + 24,
+      // Smooth, structured 8th-note harmonic harp/bell arpeggio (NEVER random jumps!)
+      const arpSeq = [
+        voicing[0], voicing[1] ?? voicing[0] + 3, voicing[2] ?? voicing[0] + 7,
+        voicing[3] ?? voicing[0] + 10, voicing[0] + 12, voicing[2] ?? voicing[0] + 7,
+        voicing[1] ?? voicing[0] + 3, voicing[0] + 12,
       ];
-      let cursor = 0;
-      for (let s = 0; s < 16; s++) {
-        if (!rhythmMask[s] && s !== 0) continue;
-        const idx = (cursor + b * 2) % ladder.length;
-        cursor++;
-        const midi = Math.min(94, ladder[idx]);
+      for (let e = 0; e < 8; e++) {
+        if (barIn4 === 3 && e >= 6) continue; // breathe cleanly before next 4-bar phrase
+        const midi = Math.min(92, arpSeq[e % arpSeq.length]);
         notes.push({
-          beat: t + swungStepBeat(s, sw, (r() - 0.5) * 0.012),
+          beat: t + e * 0.5,
           seat: 'unique',
           midi,
-          vel: Math.min(0.95, 0.54 + 0.30 * progress + (s % 4 === 0 ? 0.10 : 0)),
-          len: 0.55 + r() * 0.45,
+          vel: Math.min(0.92, 0.52 + 0.28 * progress + (e % 4 === 0 ? 0.10 : 0)),
+          len: 0.62,
         });
       }
     } else if (spec.phraseStyle === 'hypnotic-acid') {
-      // Expressive Buchla/Cytomic 16th-note acid workout — OR gnarly Riddim Wobble solo on BAJO!
+      // Structured hypnotic acid / Buchla riff or Riddim Wobble solo (locked motif, NOT random jumps!)
       const isWobbleSolo = spec.soloist.engine === 'bajo';
       const root = placePcInRange(chord.rootPc, isWobbleSolo ? 36 : 52, isWobbleSolo ? 47 : 63);
       const wobRates = [1.0, 0.5, 1 / 3, 0.25];
@@ -287,50 +305,35 @@ export function composeUniqueMomentSection(opts: {
           });
         }
       } else {
-        for (let s = 0; s < 16; s++) {
-          if (!rhythmMask[s]) continue;
-          const jump = r() < 0.25 ? 12 : r() < 0.35 ? 7 : r() < 0.3 ? 3 : 0;
-          const midi = snapToScale(root + jump, keyPc, scaleId);
-          const accent = s % 4 === 0 || r() < 0.30;
-          const slide = r() < 0.32;
+        const acidBars: Array<Array<[number, number, boolean?]>> = [
+          [[0, 0], [3, 7, true], [6, 0], [8, 2], [12, 4, true], [14, 2]],
+          [[0, 0], [3, 7, true], [6, 3], [8, 2], [12, 0]],
+          [[0, 0], [3, 7, true], [6, 5], [8, 4], [12, 7, true], [14, 5]],
+          [[0, 4], [3, 2], [6, 1, true], [8, 0], [12, 4, true], [14, 2]],
+        ];
+        for (const [s, deg, slide] of acidBars[barIn4]) {
+          const midi = Math.max(48, Math.min(84, degMidi(root, deg)));
           notes.push({
             beat: t + swungStepBeat(s, sw),
             seat: 'unique',
-            midi: Math.max(46, Math.min(86, midi)),
-            vel: Math.min(0.96, (accent ? 0.88 : 0.66) + progress * 0.08),
-            len: slide ? 0.34 : 0.20,
-            slide,
-            accent,
+            midi,
+            vel: Math.min(0.94, (s === 0 || slide ? 0.86 : 0.68) + progress * 0.08),
+            len: slide ? 0.34 : 0.22,
+            ...(slide ? { slide: true } : {}),
+            accent: s === 0 || Boolean(slide),
           });
         }
       }
     } else {
-      // 'lyrical-solo' — expressive saxophone / CS-80 brass / Dyno EP improvisational solo!
-      // Plays phrase-based human gestures with breathing rests and melodic arc peaking at bar 6-7
-      const targetCenter = Math.round(67 + Math.sin(progress * Math.PI) * 9);
-      const phraseSteps = [0, 3, 6, 8, 11, 14];
-      for (let i = 0; i < phraseSteps.length; i++) {
-        const s = phraseSteps[i];
-        // Leave natural musical breaths
-        if (i > 0 && r() < (b % 2 === 1 && s >= 10 ? 0.55 : 0.28)) continue;
-        const stepMove = Math.round((targetCenter - lastPitch) * 0.45 + (r() - 0.5) * 6);
-        let pitch = snapToScale(lastPitch + stepMove, keyPc, scaleId);
-        // Resolve strongly to a chord tone on downbeats
-        if (s === 0 || s === 8) {
-          const ct = voicing[Math.floor(r() * voicing.length)] + 12;
-          pitch = Math.abs(ct - lastPitch) <= 9 ? ct : snapToScale(ct - 12, keyPc, scaleId);
-        }
-        pitch = Math.max(58, Math.min(88, pitch));
-        lastPitch = pitch;
-
-        const nextS = phraseSteps[i + 1] ?? 16;
-        const maxLen = (nextS - s) * 0.25;
-        const len = Math.max(0.30, Math.min(1.85, maxLen * (0.72 + r() * 0.25)));
+      // 'lyrical-solo' — expressive, singing 4-bar sax / flute / CS-80 brass solo anchored to the key!
+      const secondHalfLift = b >= 4 ? 12 : 0;
+      for (const [s, deg, len] of chosenPhrase[barIn4]) {
+        const midi = Math.max(60, Math.min(90, degMidi(keyRootMidi, deg) + secondHalfLift));
         notes.push({
-          beat: t + swungStepBeat(s, sw, (r() - 0.5) * 0.015),
+          beat: t + swungStepBeat(s, sw),
           seat: 'unique',
-          midi: pitch,
-          vel: Math.min(0.96, 0.62 + 0.26 * Math.sin(progress * Math.PI) + (s === 0 ? 0.08 : 0)),
+          midi,
+          vel: Math.min(0.94, 0.64 + 0.24 * Math.sin(progress * Math.PI) + (s === 0 ? 0.08 : 0)),
           len,
         });
       }

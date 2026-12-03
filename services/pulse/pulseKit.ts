@@ -238,9 +238,9 @@ export function buildPulseKit(rootPc: number, spec: PulseKitSpec): PulseKit {
         mix: spec.hatStyle === 'tight' ? 0.85 : 0.52,
       }),
       level: 0.32,
-      pan: 0.18,
-      verbSend: 0.06,
-      delaySend: 0.05,
+      pan: 0.34,
+      verbSend: 0.08,
+      delaySend: 0.06,
     },
     hatO: {
       patch: newDrumSynth('hat', 'metal', {
@@ -250,9 +250,9 @@ export function buildPulseKit(rootPc: number, spec: PulseKitSpec): PulseKit {
         mix: 0.45,
       }),
       level: 0.27,
-      pan: -0.22,
-      verbSend: 0.12,
-      delaySend: 0.14,
+      pan: -0.38,
+      verbSend: 0.16,
+      delaySend: 0.16,
     },
     ride: {
       patch: newDrumSynth('hat', 'metal', {
@@ -263,9 +263,9 @@ export function buildPulseKit(rootPc: number, spec: PulseKitSpec): PulseKit {
         mix: 0.25,
       }),
       level: 0.22,
-      pan: 0.32,
-      verbSend: 0.18,
-      delaySend: 0.08,
+      pan: 0.48,
+      verbSend: 0.22,
+      delaySend: 0.10,
     },
     crash: {
       patch: newDrumSynth('hat', 'hybrid', {
@@ -276,9 +276,9 @@ export function buildPulseKit(rootPc: number, spec: PulseKitSpec): PulseKit {
         mix: 0.70,
       }),
       level: 0.34,
-      pan: -0.26,
-      verbSend: 0.46,
-      delaySend: 0.16,
+      pan: -0.44,
+      verbSend: 0.48,
+      delaySend: 0.18,
     },
     shaker: {
       patch: newDrumSynth('perc', 'shaker', {
@@ -286,9 +286,9 @@ export function buildPulseKit(rootPc: number, spec: PulseKitSpec): PulseKit {
         tone: 0.68,
       }),
       level: 0.25,
-      pan: -0.34,
-      verbSend: 0.06,
-      delaySend: 0.05,
+      pan: -0.52,
+      verbSend: 0.08,
+      delaySend: 0.08,
     },
     rim: {
       patch: newDrumSynth('snare', 'metal', {
@@ -296,9 +296,9 @@ export function buildPulseKit(rootPc: number, spec: PulseKitSpec): PulseKit {
         tone: 0.78, snap: 0.75, pitchAmt: 2, detune: 1.8, drive: 0.12,
       }),
       level: 0.46,
-      pan: -0.15,
-      verbSend: 0.22,
-      delaySend: 0.26,
+      pan: -0.30,
+      verbSend: 0.26,
+      delaySend: 0.30,
     },
     cowbell: {
       // Classic TR-808 Miami / Detroit booty-bass metallic cowbell (540 Hz + 800 Hz ratio 1.48!)
@@ -306,27 +306,27 @@ export function buildPulseKit(rootPc: number, spec: PulseKitSpec): PulseKit {
         tune: 540, decay: 0.22, ratio: 1.48, fm: 0.58, tone: 0.76, pitchAmt: 0,
       }),
       level: 0.40,
-      pan: 0.28,
-      verbSend: 0.18,
-      delaySend: 0.22,
+      pan: 0.42,
+      verbSend: 0.20,
+      delaySend: 0.24,
     },
     perc: {
       patch: spec.percStyle === 'membrane'
         ? newDrumSynth('perc', 'membrane', { tune: percHz * 0.65, decay: 0.22, ratio: 1.42, fm: 0.2, tone: 0.55, pitchAmt: 4 })
         : newDrumSynth('perc', 'fm', { tune: percHz, decay: 0.14, ratio: 1.5, fm: 0.45, tone: 0.62, pitchAmt: 3 }),
       level: 0.34,
-      pan: 0.38,
-      verbSend: 0.24,
-      delaySend: 0.34,
+      pan: 0.54,
+      verbSend: 0.28,
+      delaySend: 0.38,
     },
     tom: {
       patch: spec.percStyle === 'log'
         ? newDrumSynth('tom', 'analog', { tune: rootHz * 1.5, decay: 0.34, pitchAmt: 9, pitchDecay: 0.045, noise: 0.05, tone: 0.42, fm: 0.24 })
         : newDrumSynth('tom', 'analog', { tune: tomHz, decay: 0.28, pitchAmt: 7, pitchDecay: 0.06, noise: 0.12, tone: 0.52, fm: 0.12 }),
       level: 0.56,
-      pan: -0.12,
-      verbSend: 0.18,
-      delaySend: 0.14,
+      pan: -0.26,
+      verbSend: 0.20,
+      delaySend: 0.16,
     },
     snareRoll: {
       patch: newDrumSynth('snare', 'analog', {

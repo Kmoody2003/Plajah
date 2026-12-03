@@ -7,6 +7,7 @@ export * from './audioBudget';
 export * from './djSync';
 export * from './algorithms';
 export * from './uniqueMoment';
+export * from '../melos/council/edmKnowledge';
 export * from './schedule';
 export * from './trackGenerator';
 export * from './toGrooveDoc';

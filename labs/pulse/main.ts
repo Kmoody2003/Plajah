@@ -288,10 +288,12 @@ function requestPhrase(
 }
 
 const emergencyInFlight = new Set<string>();
+let emergencyBusy = false;
 function triggerEmergencyFastRender(t: PulseTrack, k: number) {
   const key = keyOf(t, k);
-  if (printed.has(key) || emergencyInFlight.has(key)) return;
+  if (printed.has(key) || emergencyInFlight.has(key) || emergencyBusy) return;
   emergencyInFlight.add(key);
+  emergencyBusy = true;
   void renderPulsePhrase(t, k, { tier: 'tv-fast' })
     .then((res) => {
       printed.set(key, res);
@@ -299,7 +301,10 @@ function triggerEmergencyFastRender(t: PulseTrack, k: number) {
       if (printed.size > MAX_PRINTED_SLICES) printed.delete(printed.keys().next().value!);
       if (playing && ctx) schedule();
     })
-    .finally(() => emergencyInFlight.delete(key));
+    .finally(() => {
+      emergencyInFlight.delete(key);
+      emergencyBusy = false;
+    });
 }
 
 // ───────────────────────── Dual-Deck Synced Playback Scheduler ─────────────────────────
@@ -311,11 +316,11 @@ function ensureNextTrack(): PulseTrack {
   return cachedNextTrack;
 }
 
-function schedulePlainSlice(t: PulseTrack, k: number, atCtx?: number): boolean {
-  if (!mixer || !ctx) return false;
+function schedulePlainSlice(t: PulseTrack, k: number, atCtx?: number): { started: boolean; expired?: boolean } {
+  if (!mixer || !ctx) return { started: false };
   const key = keyOf(t, k);
   const pr = printed.get(key);
-  if (!pr) return false;
+  if (!pr) return { started: false };
   const startAt = atCtx ?? timeOf(k * PHRASE_BEATS);
   const res = mixer.scheduleSlice({
     slot: mixer.activeDeck,
@@ -328,7 +333,7 @@ function schedulePlainSlice(t: PulseTrack, k: number, atCtx?: number): boolean {
   if (res.lateSec > 0.08 && k * PHRASE_BEATS !== Math.floor(startBeat / PHRASE_BEATS) * PHRASE_BEATS) {
     latePhrases++;
   }
-  return res.started;
+  return res;
 }
 
 function armDjTransition(targetPlan: TrackPlan, targetTrack: PulseTrack, mixStartSliceA: number, onDemand: boolean) {
@@ -386,6 +391,7 @@ function armDjTransition(targetPlan: TrackPlan, targetTrack: PulseTrack, mixStar
 
 function schedule() {
   if (!ctx || !mixer || !playing || startCtx > ctx.currentTime + 10) return;
+  if (ctx.state === 'suspended') void ctx.resume();
 
   // 1. Check if an active Dual-Deck DJ Mix has completed its overlap → seamless deck promotion!
   if (activeMix && ctx.currentTime >= activeMix.mixEndCtx) {
@@ -409,6 +415,13 @@ function schedule() {
   const cur = beatAt(ctx.currentTime);
   const curSlice = Math.floor(Math.max(0, cur) / PHRASE_BEATS);
 
+  // Safety net: if a track ever reaches its exact end without an active crossfade, advance seamlessly
+  // so playback NEVER runs off the end of a track into silence!
+  if (!activeMix && cur >= totalBeatsA - 0.2) {
+    loadNewTrackImmediate(nextPlan, true);
+    return;
+  }
+
   // 2. Auto-arm natural end-of-track DJ beatmatch blend 8 bars before Track A's outro overlap!
   if (!activeMix) {
     const nt = ensureNextTrack();
@@ -430,13 +443,15 @@ function schedule() {
     void requestPhrase(track, j, { urgent: j === curSlice });
   }
   if (curSlice <= flatLimitSlice) {
-    const startedCur = schedulePlainSlice(track, curSlice);
-    if (!startedCur) triggerEmergencyFastRender(track, curSlice);
+    const curRes = schedulePlainSlice(track, curSlice);
+    if (!curRes.started && !curRes.expired) {
+      triggerEmergencyFastRender(track, curSlice);
+    }
   }
   for (let j = curSlice + 1; j <= Math.min(flatLimitSlice, curSlice + ahead); j++) {
-    const started = schedulePlainSlice(track, j);
-    if (!started && j === curSlice + 1) {
-      if (timeOf(j * PHRASE_BEATS) - ctx.currentTime < 1.5) triggerEmergencyFastRender(track, j);
+    const res = schedulePlainSlice(track, j);
+    if (!res.started && !res.expired && j === curSlice + 1) {
+      if (timeOf(j * PHRASE_BEATS) - ctx.currentTime < 2.0) triggerEmergencyFastRender(track, j);
     }
   }
 
@@ -444,8 +459,21 @@ function schedule() {
   if (activeMix) {
     const mix = activeMix;
     const { plan, incomingTrack } = mix;
+    const firstBSliceIdx = plan.deckBSlices[0]?.sliceOffset ?? 0;
+    const firstBReady = printed.has(keyOf(incomingTrack, firstBSliceIdx));
 
-    if (!mix.envelopeScheduled) {
+    // NEVER fade Deck A out into silence before Deck B's opening slice is actually printed!
+    // If Deck B isn't printed yet as we approach mixStartCtx, slip the mix cleanly by +1 phrase (+4 bars)
+    // when room remains so Deck A stays at full volume with zero dead air!
+    if (!mix.envelopeScheduled && !firstBReady && ctx.currentTime >= mix.mixStartCtx - 0.18) {
+      if (mix.mixStartSliceA + 1 < totalSlicesA) {
+        armDjTransition(mix.incomingPlan, mix.incomingTrack, mix.mixStartSliceA + 1, mix.onDemand);
+        return;
+      }
+      triggerEmergencyFastRender(incomingTrack, firstBSliceIdx);
+    }
+
+    if (!mix.envelopeScheduled && firstBReady) {
       mixer.scheduleTransition(plan, mix.mixStartCtx);
       mix.envelopeScheduled = true;
     }
@@ -467,7 +495,7 @@ function schedule() {
         });
       } else {
         void requestPhrase(track, sIdx, { urgent: true });
-        if (sliceCtx - ctx.currentTime < 1.6) triggerEmergencyFastRender(track, sIdx);
+        if (sliceCtx - ctx.currentTime < 2.0) triggerEmergencyFastRender(track, sIdx);
       }
     }
 
@@ -487,7 +515,7 @@ function schedule() {
         });
       } else {
         void requestPhrase(incomingTrack, sl.sliceOffset, { urgent: true });
-        if (sliceCtx - ctx.currentTime < 1.6) triggerEmergencyFastRender(incomingTrack, sl.sliceOffset);
+        if (sliceCtx - ctx.currentTime < 2.2) triggerEmergencyFastRender(incomingTrack, sl.sliceOffset);
       }
     }
 
@@ -507,9 +535,9 @@ function schedule() {
         rateStart: 1.0,
         rateEnd: 1.0,
       });
-    } else if (postCtx - ctx.currentTime < 6.0) {
-      void requestPhrase(incomingTrack, postIdx, { urgent: postCtx - ctx.currentTime < 2.5 });
-      if (postCtx - ctx.currentTime < 1.6) triggerEmergencyFastRender(incomingTrack, postIdx);
+    } else if (postCtx - ctx.currentTime < 7.0) {
+      void requestPhrase(incomingTrack, postIdx, { urgent: postCtx - ctx.currentTime < 3.0 });
+      if (postCtx - ctx.currentTime < 2.0) triggerEmergencyFastRender(incomingTrack, postIdx);
     }
   }
 }
@@ -559,10 +587,20 @@ async function seek(beat: number) {
   startBeat = clampedBeat;
   startCtx = ctx.currentTime + 1e6;
   const k = Math.floor(clampedBeat / PHRASE_BEATS);
-  if (!printed.has(keyOf(track, k))) {
+  const key = keyOf(track, k);
+  if (!printed.has(key)) {
     setStatus(`Tuning ${track.style.name} · ${budget.spec.label}…`);
+    if (workerBusy) {
+      // Previous track/phrase is still finishing in the background worker — print the target slice
+      // immediately in ~250ms via tv-fast so seek/Drop starts playing with ZERO dead air!
+      const fastRes = await renderPulsePhrase(track, k, { tier: 'tv-fast' });
+      printed.set(key, fastRes);
+      lastStats = fastRes.stats;
+      if (printed.size > MAX_PRINTED_SLICES) printed.delete(printed.keys().next().value!);
+    } else {
+      await requestPhrase(track, k, { urgent: true });
+    }
   }
-  await requestPhrase(track, k, { urgent: true });
   if (token !== seekToken || !ctx) return;
   startBeat = clampedBeat;
   startCtx = ctx.currentTime + 0.05;
@@ -1141,9 +1179,10 @@ function tickUi(
       ? 'DECK B CUED'
       : `DECK ${mixer?.activeDeck ?? 'A'}`;
   const fxTag = lastStats?.fxUsed?.length ? ` · FX:${lastStats.fxUsed.slice(0, 5).join(',')}` : '';
+  const engTag = track.mixEngineer ? ` · ${track.mixEngineer.moniker}` : '';
   const dspInfo = lastStats
-    ? `${AUDIO_TIER_SPECS[lastStats.tier].label} · ${lastStats.enginesUsed.join('+')}${fxTag} · RMS ${lastStats.rmsDb} / Peak ${lastStats.peakDb} dBFS · ${(lastStats.ms / 1000).toFixed(2)}s/${lastStats.audioSec.toFixed(1)}s`
-    : `${budget.spec.label} · ready`;
+    ? `${AUDIO_TIER_SPECS[lastStats.tier].label}${engTag} · ${lastStats.enginesUsed.join('+')}${fxTag} · RMS ${lastStats.rmsDb} / Peak ${lastStats.peakDb} dBFS · ${(lastStats.ms / 1000).toFixed(2)}s/${lastStats.audioSec.toFixed(1)}s`
+    : `${budget.spec.label}${engTag} · ready`;
   $('dev').textContent =
     `bar ${Math.floor(cur / 4) + 1}/${track.bars} · ${secLabel} · ${mixTag} · ${SCENE_LABELS[activeScene]} · flash ${flashesPerSec}/s (≤3) · late ${latePhrases} · ${dspInfo} · kick ${(kickMotion * 100).toFixed(0)}%`;
 }

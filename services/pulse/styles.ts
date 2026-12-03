@@ -181,6 +181,8 @@ export const PULSE_STYLES: readonly PulseStyleDef[] = [
     clubCharts: [
       { name: 'Velvet Dorian Vamp', chart: 'i9 | i9 | iv9 | bVII13' },
       { name: 'Midnight Rhodes Lift', chart: 'i9 | bVImaj9 | iv9 | v7' },
+      { name: '90s French Touch Loop', chart: 'ii9 | V13 | Imaj9 | vi9' },
+      { name: 'Kerri 1996 Deep Glide', chart: 'i9 | bIIImaj9 | iv9 | bVII9' },
     ],
     bpm: [118, 124],
     defaultBpm: 122,
@@ -271,6 +273,7 @@ export const PULSE_STYLES: readonly PulseStyleDef[] = [
     clubCharts: [
       { name: 'Afterlife Horizon', chart: 'i | i | bVI | bVI | bIII | bIII | bVII | bVII' },
       { name: 'Tale of Dusk', chart: 'i9 | bVImaj7 | iv9 | bVII' },
+      { name: 'Deadmau5 Strobe Arc', chart: 'i9 | bVImaj9 | bIIIadd9 | bVII' },
     ],
     bpm: [122, 128],
     defaultBpm: 125,
@@ -373,6 +376,8 @@ export const PULSE_STYLES: readonly PulseStyleDef[] = [
     clubCharts: [
       { name: 'Euphoric Anthem', chart: 'i | bVI | bIII | bVII' },
       { name: 'Sunrise Uplift', chart: 'bVI | bVII | i | bIII' },
+      { name: 'Ibiza 2001 Hands-Up', chart: 'i | bVII | bVI | bVII' },
+      { name: 'Avicii Festival Lift', chart: 'vi | IV | I | V' },
     ],
     bpm: [134, 140],
     defaultBpm: 138,

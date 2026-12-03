@@ -12,7 +12,7 @@
 //   • 6 genre drum groove generators + phrase-end fills + pre-drop breath fakeouts
 //   • Frame-accurate filter/resonance/send/master-DJ-filter automation lane builder
 
-import { snapToScale } from '../melos/theory';
+import { SCALES, snapToScale } from '../melos/theory';
 import { placePcInRange, voiceSmoothClubChord, type ResolvedChord } from './harmony';
 import { BUILD_ROLL_SEMIS, type PulseDrumVoice } from './pulseKit';
 import type { PulseStyleDef } from './styles';
@@ -67,7 +67,8 @@ export type PulseAutoTarget =
   | 'masterHp'
   | 'masterLp'
   | 'verbSend'
-  | 'delaySend';
+  | 'delaySend'
+  | 'width';
 
 export interface PulseAutoPoint {
   beat: number;
@@ -178,7 +179,37 @@ export function swungStepBeat(step16: number, swing: number, pocketBeats = 0): n
 
 const clampVel = (v: number): number => Math.max(0.08, Math.min(1.0, v));
 
-// ── Motif & Melodic Hook Composer ────────────────────────────────────────────
+// ── Scale-Degree Melodic Helper ──────────────────────────────────────────────
+
+/** Map a 7-note diatonic scale degree (`0=root .. 4=5th .. 7=octave`) cleanly to MIDI in the song's key! */
+export function scaleDegreeToMidi(
+  keyPc: number,
+  scaleId: string,
+  anchorRootMidi: number,
+  degree: number,
+): number {
+  const def = SCALES.find((s) => s.id === scaleId) ?? SCALES.find((s) => s.id === 'minor');
+  const iv = def && def.intervals.length >= 7 ? def.intervals : [0, 2, 3, 5, 7, 8, 10];
+  const n = iv.length;
+  const octShift = Math.floor(degree / n);
+  const idx = ((degree % n) + n) % n;
+  return anchorRootMidi + octShift * 12 + iv[idx];
+}
+
+// ── Motif & Real 4-Bar Song Hook Composer ────────────────────────────────────
+
+export interface HookNote {
+  /** 16th-note step inside this bar (0..15). */
+  step: number;
+  /** Diatonic scale degree in the song's key (0=root, 2=3rd, 4=5th, 7=octave). */
+  degree: number;
+  /** Note length in beats. */
+  len: number;
+  /** Velocity emphasis 0..1. */
+  vel: number;
+  slide?: boolean;
+  accent?: boolean;
+}
 
 export interface MotifAtom {
   /** 16th-note step inside a 1-bar (16-step) primary hook cell (0..15). */
@@ -196,118 +227,219 @@ export interface MotifAtom {
   accent?: boolean;
 }
 
+export type IntroArchetype =
+  | 'atmospheric-pad'
+  | 'bass-tease'
+  | 'chord-hook'
+  | 'arp-bloom'
+  | 'perc-groove';
+
+export type OctaveJourney =
+  | 'rise-mid-drop'
+  | 'drop-then-soar'
+  | 'classic-peak';
+
 export interface TrackMotif {
-  /** Core 1-bar hook cell repeated & developed across 4 bars in human A -> A' -> B -> Resolve form! */
+  /** Core 1-bar summary atoms (derived from Bar 0 of the 4-bar hook). */
   atoms: MotifAtom[];
+  /** Complete, singable 4-bar song hook (Bar 0 Call -> Bar 1 Answer -> Bar 2 Lift -> Bar 3 Resolve)! */
+  hookBars: HookNote[][];
   contour: 'arch' | 'rising' | 'syncopated' | 'anthem' | 'acid';
-  /** Euclidean pattern driving secondary percussion / rhythmic plucks. */
+  /** Song's signature intro identity (5 distinct opening stories so every song feels unique!). */
+  introStyle: IntroArchetype;
+  /** Emotional octave arc (when the hook drops -12st for intimacy or rises +12st for euphoria!). */
+  octaveJourney: OctaveJourney;
+  /** Euclidean pattern driving secondary percussion. */
   euclidPerc: boolean[];
-  /** Syncopated stab pattern (16 steps). */
+  /** Musical club chord-stab pattern (16 steps, locked to groove — never random Euclidean noise!). */
   stabGrid: boolean[];
   /** 16-step TB-303 / rolling acid accent mask. */
   acidAccent: boolean[];
   acidSlide: boolean[];
 }
 
+type RawHookNote = readonly [step: number, deg: number, len: number, slide?: boolean];
+type RawFourBarHook = readonly [RawHookNote[], RawHookNote[], RawHookNote[], RawHookNote[]];
+
 /**
- * Generate a cohesive, human-feeling, memorable 1-bar rhythmic/melodic hook cell developed across
- * 4 bars in classic Antecedent–Consequent (A -> A' -> B -> Resolve) hit-record grammar.
- * Strong beats lock to real chord tones of `ctx.chord`; weak offbeats weave stepwise passing tones.
+ * Producer-crafted 4-bar chart EDM hook library spanning 5 decades (Avicii, Deadmau5, Robert Miles,
+ * SHM, Daft Punk, Disclosure, Anyma, Calvin Harris, Fred again.., Peggy Gou, Berlin 303).
+ * Every hook uses stepwise vocal motion, a single iconic leap, repetition, and breathing rests.
+ */
+const FOUR_BAR_HOOK_LIBRARY: Record<'anthem' | 'melodic' | 'house' | 'acid', RawFourBarHook[]> = {
+  anthem: [
+    // 1. Euphoric Arch (Avicii / SHM singalong: 5-5-6-5-3 | 3-4-5-3 | 8-8-7-6-5 | 4-5-3-1)
+    [
+      [[0, 4, 0.68], [3, 4, 0.44], [6, 5, 0.46], [8, 4, 0.68], [12, 2, 0.85]],
+      [[0, 2, 0.68], [3, 3, 0.44], [6, 4, 0.88], [10, 2, 0.92]],
+      [[0, 7, 0.70], [3, 7, 0.44], [6, 6, 0.46], [8, 5, 0.68], [12, 4, 0.85]],
+      [[0, 3, 0.66], [3, 4, 0.46], [6, 2, 0.90], [10, 0, 1.30]],
+    ],
+    // 2. Festival Call & Lift (Ibiza uplifting hands-up anthem)
+    [
+      [[0, 0, 0.64], [3, 2, 0.44], [6, 4, 0.88], [11, 5, 0.44], [14, 4, 0.46]],
+      [[0, 2, 0.88], [4, 3, 0.64], [8, 2, 0.72], [12, 0, 0.88]],
+      [[0, 4, 0.64], [3, 5, 0.44], [6, 7, 0.88], [11, 6, 0.44], [14, 5, 0.46]],
+      [[0, 4, 0.84], [4, 2, 0.66], [8, 1, 0.64], [12, 0, 0.95]],
+    ],
+    // 3. Trance Skyward Hook (Armin / Tiesto soaring octave call)
+    [
+      [[0, 4, 0.44], [2, 4, 0.44], [6, 7, 0.68, true], [10, 6, 0.44], [12, 5, 0.84]],
+      [[0, 4, 0.44], [2, 4, 0.44], [6, 5, 0.68], [10, 4, 0.92]],
+      [[0, 2, 0.44], [2, 3, 0.44], [6, 4, 0.68], [10, 5, 0.44], [12, 7, 0.88, true]],
+      [[0, 6, 0.64], [4, 5, 0.64], [8, 4, 1.38]],
+    ],
+  ],
+  melodic: [
+    // 1. Afterlife Hypnotic (Anyma / Tale Of Us dark emotional synth theme)
+    [
+      [[0, 0, 0.68], [3, 2, 0.64], [6, 4, 0.92], [12, 3, 0.72]],
+      [[0, 2, 1.25], [6, 1, 0.66], [10, 0, 1.18]],
+      [[0, 4, 0.68], [3, 5, 0.64], [6, 7, 0.92, true], [12, 5, 0.72]],
+      [[0, 4, 0.88], [4, 3, 0.66], [8, 2, 0.70], [12, 0, 0.92]],
+    ],
+    // 2. Liquid Horizon (Sub Focus / Fred again.. soaring lyrical lead)
+    [
+      [[0, 4, 0.90], [4, 5, 0.44], [6, 4, 0.88], [12, 2, 0.84]],
+      [[0, 3, 0.90], [4, 2, 0.86], [10, 0, 1.22]],
+      [[0, 7, 0.90], [4, 6, 0.44], [6, 5, 0.88], [12, 4, 0.84]],
+      [[0, 2, 0.90], [4, 3, 0.66], [8, 4, 1.38]],
+    ],
+    // 3. Strobe Pulse (Deadmau5 / Eric Prydz hypnotic singing pluck line)
+    [
+      [[0, 2, 0.44], [3, 4, 0.44], [6, 7, 0.66], [10, 4, 0.66], [14, 2, 0.44]],
+      [[0, 4, 0.90], [6, 3, 0.66], [10, 2, 1.15]],
+      [[0, 2, 0.44], [3, 4, 0.44], [6, 8, 0.66], [10, 7, 0.66], [14, 5, 0.44]],
+      [[0, 4, 0.90], [6, 2, 0.66], [10, 0, 1.22]],
+    ],
+  ],
+  house: [
+    // 1. Club Vocal Hook (Disclosure / Peggy Gou catchy 4-bar club melody)
+    [
+      [[0, 0, 0.44], [3, 2, 0.44], [6, 4, 0.66], [10, 2, 0.44], [12, 0, 0.72]],
+      [[2, 2, 0.44], [6, 3, 0.66], [10, 2, 0.92]],
+      [[0, 4, 0.44], [3, 5, 0.44], [6, 7, 0.66], [10, 5, 0.44], [12, 4, 0.72]],
+      [[2, 3, 0.44], [6, 2, 0.66], [10, 0, 1.15]],
+    ],
+    // 2. French Touch Bounce (Daft Punk / Calvin Harris funky riff)
+    [
+      [[2, 4, 0.44], [6, 4, 0.44], [8, 5, 0.44], [11, 4, 0.64], [14, 2, 0.44]],
+      [[2, 0, 0.66], [6, 2, 0.66], [11, 4, 0.92]],
+      [[2, 7, 0.44], [6, 7, 0.44], [8, 6, 0.44], [11, 5, 0.64], [14, 4, 0.44]],
+      [[2, 2, 0.66], [6, 1, 0.44], [8, 0, 1.32]],
+    ],
+    // 3. South London 2-Step Hook (UKG / Amapiano bouncy offbeat hook)
+    [
+      [[0, 4, 0.42], [3, 2, 0.42], [6, 0, 0.64], [11, 2, 0.42], [14, 4, 0.44]],
+      [[0, 5, 0.64], [6, 4, 0.44], [10, 2, 0.88]],
+      [[0, 7, 0.42], [3, 5, 0.42], [6, 4, 0.64], [11, 5, 0.42], [14, 7, 0.44]],
+      [[0, 4, 0.64], [6, 2, 0.44], [10, 0, 1.10]],
+    ],
+  ],
+  acid: [
+    // 1. Warehouse 303 Lock (Berlin driving hypnotic acid riff with octave slides!)
+    [
+      [[0, 0, 0.22], [2, 0, 0.22], [3, 7, 0.28, true], [6, 0, 0.22], [8, 2, 0.24], [10, 0, 0.22], [12, 4, 0.30, true], [14, 2, 0.24]],
+      [[0, 0, 0.22], [2, 0, 0.22], [3, 7, 0.28, true], [6, 0, 0.22], [8, 3, 0.24], [10, 2, 0.22], [12, 0, 0.42]],
+      [[0, 0, 0.22], [2, 0, 0.22], [3, 7, 0.28, true], [6, 5, 0.24], [8, 4, 0.24], [10, 2, 0.22], [12, 7, 0.30, true], [14, 5, 0.24]],
+      [[0, 4, 0.22], [3, 2, 0.24], [6, 1, 0.28, true], [8, 0, 0.24], [10, 0, 0.22], [12, 4, 0.32, true], [14, 2, 0.24]],
+    ],
+    // 2. Berlin Hypnotic Pulse
+    [
+      [[0, 0, 0.24], [3, 4, 0.24], [6, 2, 0.24], [8, 0, 0.24], [11, 7, 0.28, true], [14, 4, 0.24]],
+      [[0, 0, 0.24], [3, 4, 0.24], [6, 3, 0.24], [8, 2, 0.24], [11, 0, 0.42]],
+      [[0, 0, 0.24], [3, 5, 0.24], [6, 4, 0.24], [8, 2, 0.24], [11, 7, 0.28, true], [14, 5, 0.24]],
+      [[0, 4, 0.24], [3, 2, 0.24], [6, 1, 0.24], [8, 0, 0.36], [14, 4, 0.28, true]],
+    ],
+  ],
+};
+
+/**
+ * Generate a cohesive, human-feeling, memorable 4-bar song hook anchored to the track's key/scale
+ * (Bar 0 Call -> Bar 1 Answer/Breath -> Bar 2 Lift -> Bar 3 Resolve) plus locked club stab groove.
  */
 export function generateTrackMotif(style: PulseStyleDef, seed: number): TrackMotif {
   const r = mulberry32(seed ^ 0x517cc1b7);
-  const contours: TrackMotif['contour'][] = ['arch', 'rising', 'syncopated', 'anthem', 'acid'];
   const contour: TrackMotif['contour'] =
     style.leadStyle === 'acid-seq' ? 'acid'
-      : style.leadStyle === 'trance-anthem' || style.leadStyle === 'vyra-soar' ? 'anthem'
-        : style.leadStyle === 'flute-lead' ? 'arch'
-          : style.leadStyle === 'razor-lead' ? 'syncopated'
-            : contours[Math.floor(r() * 3)];
+      : style.leadStyle === 'trance-anthem' || style.leadStyle === 'vyra-soar' || style.leadStyle === 'future-arp' ? 'anthem'
+        : style.leadStyle === 'melodic-hook' || style.leadStyle === 'flute-lead' ? 'arch'
+          : 'syncopated';
 
-  // Producer-crafted 1-bar EDM rhythmic hook cells (real syncopation & breathing space!)
-  const templates: Record<TrackMotif['contour'], number[][]> = {
-    anthem: [
-      [0, 3, 6, 8, 12],          // Iconic 3+3+2 festival anthem syncopation (leaves beat 4.5 open)
-      [0, 3, 6, 10, 14],         // Euphoric soaring pickup into next bar
-      [0, 4, 6, 9, 12],          // Uplifting trance call
-    ],
-    arch: [
-      [0, 3, 6, 10, 12],         // Hypnotic melodic techno / house arch
-      [2, 6, 8, 11, 14],         // Anticipation bounce
-      [0, 6, 9, 12],             // Singing lyrical liquid phrase
-    ],
-    rising: [
-      [0, 2, 6, 8, 11],          // Rising emotional build phrase
-      [0, 3, 6, 8, 11, 14],      // Driving synthwave/melodic hook
-    ],
-    syncopated: [
-      [2, 5, 8, 11, 14],         // Classic UKG / Disclosure offbeat anticipation
-      [0, 3, 6, 11, 14],         // Funky club bounce
-      [0, 4, 7, 10, 14],         // Aggressive syncopated stab hook
-    ],
-    acid: [
-      [0, 2, 3, 6, 8, 10, 11, 14],
-      [0, 3, 4, 6, 9, 10, 12, 14],
-    ],
-  };
+  const family: keyof typeof FOUR_BAR_HOOK_LIBRARY =
+    contour === 'acid' ? 'acid'
+      : contour === 'anthem' ? 'anthem'
+        : style.id === 'melodic-techno' || style.id === 'liquid-dnb' ? 'melodic'
+          : 'house';
 
-  const bank = templates[contour];
-  const steps = bank[Math.floor(r() * bank.length)];
+  const bank = FOUR_BAR_HOOK_LIBRARY[family];
+  const rawHook = bank[Math.floor(r() * bank.length)];
 
-  // Musical chord-tone contours (0=root, 1=3rd, 2=5th, 3=7th/oct, 4=9th)
-  const toneShapes: Record<TrackMotif['contour'], number[][]> = {
-    anthem:     [[2, 3, 2, 1, 0, 2], [0, 2, 3, 4, 3, 2]],
-    arch:       [[0, 1, 2, 3, 1, 0], [2, 3, 4, 2, 1, 0]],
-    rising:     [[0, 1, 2, 2, 3, 4], [1, 2, 3, 2, 3, 4]],
-    syncopated: [[0, 2, 1, 3, 2, 0], [2, 1, 0, 2, 3, 1]],
-    acid:       [[0, 0, 3, 0, 1, 0, 2, 1], [0, 3, 0, 2, 0, 1, 3, 2]],
-  };
-  const shapeBank = toneShapes[contour];
-  const shape = shapeBank[Math.floor(r() * shapeBank.length)];
+  // Subtle deterministic variation per seed: either original key degree or transposed up a 3rd (+2)
+  // on the Call/Answer while keeping cadence resolution anchored home (ZERO random note jumping!).
+  const liftChoice = r() < 0.35 ? 2 : 0;
 
-  const atoms: MotifAtom[] = [];
-  for (let i = 0; i < steps.length; i++) {
-    const s = steps[i];
-    const nextS = i + 1 < steps.length ? steps[i + 1] : 16;
-    const gap = Math.max(1, nextS - s);
-    const isStrong = s === 0 || s === 6 || s === 8 || s === 12;
-    const chordToneIdx = shape[i % shape.length];
-    // Weak offbeats get smooth stepwise passing motion; strong beats ALWAYS lock to real chord tones!
-    const passingOffset = isStrong ? 0 : r() < 0.32 ? (r() < 0.5 ? 2 : -2) : 0;
-    const accent = isStrong || (contour === 'acid' && i % 3 === 1);
-    const slide = (contour === 'acid' && gap <= 2 && r() < 0.45) || (contour === 'anthem' && s === 6 && r() < 0.35);
-    const lenSteps =
-      contour === 'anthem'
-        ? Math.min(gap - 0.15, Math.max(1.5, gap * 0.88))
-        : contour === 'acid'
-          ? (slide ? gap + 0.4 : Math.min(gap, 1.25))
-          : Math.min(gap - 0.15, Math.max(1.1, gap * 0.78));
+  const hookBars: HookNote[][] = rawHook.map((barNotes, barIdx) =>
+    barNotes.map(([step, deg, len, slide], idx) => {
+      const isStrong = step === 0 || step === 6 || step === 8 || step === 12;
+      // Keep final resolve note of Bar 3 firmly anchored on tonic/5th!
+      const isFinalResolve = barIdx === 3 && idx === barNotes.length - 1;
+      const degree = isFinalResolve ? deg : deg + (barIdx < 2 ? liftChoice : 0);
+      return {
+        step,
+        degree,
+        len,
+        vel: clampVel((isStrong ? 0.92 : 0.72) + (r() - 0.5) * 0.06),
+        ...(slide ? { slide: true } : {}),
+        accent: isStrong || Boolean(slide),
+      };
+    }),
+  );
 
-    atoms.push({
-      step: s,
-      chordToneIdx,
-      passingOffset,
-      lenSteps,
-      vel: clampVel((isStrong ? 0.90 : 0.66) + (r() - 0.5) * 0.10),
-      slide,
-      accent,
-    });
-  }
+  // Backward-compatible Bar-0 atom summary
+  const atoms: MotifAtom[] = hookBars[0].map((hn) => ({
+    step: hn.step,
+    chordToneIdx: Math.max(0, Math.min(4, hn.degree % 5)),
+    passingOffset: 0,
+    lenSteps: Math.max(1, hn.len * 4),
+    vel: hn.vel,
+    ...(hn.slide ? { slide: true } : {}),
+    ...(hn.accent ? { accent: true } : {}),
+  }));
 
   const percPulses =
     style.id === 'amapiano' || style.id === 'booty-bass' ? 7
       : style.id === 'uk-garage' || style.id === 'dubstep-wobble' ? 6
         : 5;
-  const stabPulses =
-    style.harmonyStyle === 'house-stabs' || style.harmonyStyle === 'razor-stabs' ? 5
-      : style.harmonyStyle === 'ukg-organ' ? 4
-        : 3;
+
+  // Real musical club chord-stab grids (replaces random Euclidean chord hits!)
+  const stabPatterns: number[][] =
+    style.harmonyStyle === 'acid-stabs'
+      ? [[0, 6, 12], [2, 6, 10, 14], [0, 3, 10]]
+      : [[0, 3, 6, 11, 14], [0, 3, 6, 10, 14], [2, 6, 10, 14]];
+  const chosenStabSteps = stabPatterns[Math.floor(r() * stabPatterns.length)];
+  const stabGrid = new Array<boolean>(16).fill(false);
+  for (const s of chosenStabSteps) stabGrid[s] = true;
+
+  const introStyles: IntroArchetype[] =
+    style.id === 'melodic-techno' || style.id === 'trance' || style.id === 'vyra-melodic' || style.id === 'future-bass'
+      ? ['atmospheric-pad', 'arp-bloom', 'chord-hook', 'bass-tease']
+      : style.id === 'deep-house' || style.id === 'amapiano' || style.id === 'liquid-dnb'
+        ? ['chord-hook', 'atmospheric-pad', 'perc-groove', 'bass-tease']
+        : ['bass-tease', 'perc-groove', 'arp-bloom', 'atmospheric-pad'];
+  const introStyle = introStyles[Math.floor(r() * introStyles.length)];
+
+  const octaveJourneys: OctaveJourney[] = ['rise-mid-drop', 'drop-then-soar', 'classic-peak'];
+  const octaveJourney = octaveJourneys[Math.floor(r() * octaveJourneys.length)];
 
   return {
     atoms,
+    hookBars,
     contour,
+    introStyle,
+    octaveJourney,
     euclidPerc: euclidean(percPulses, 16, Math.floor(r() * 4)),
-    stabGrid: euclidean(stabPulses, 16, Math.floor(r() * 3) + 1),
+    stabGrid,
     acidAccent: euclidean(5, 16, Math.floor(r() * 4)),
     acidSlide: euclidean(4, 16, Math.floor(r() * 5) + 2),
   };
@@ -809,8 +941,7 @@ export function composeBarBass(
   // Mid-drop 2-beat pocket break (bar 7): cut bass on beats 3-4 so the drum fill explodes back in!
   const isMidDropBreak = isDrop && isPhraseEnd && !isLastBar;
 
-  // Hard DJ rule (spec §3.2): Intro & second half of Outro keep bass clean/silent for beatmatching
-  if (ctx.section === 'intro' && ctx.barInSection < Math.floor(ctx.sectionBars * 0.75)) return out;
+  // Outro second half & Build pre-drop breath cut bass clean
   if (ctx.section === 'outro' && ctx.barInSection >= Math.floor(ctx.sectionBars / 2)) return out;
   if (ctx.section === 'build' && isLastBar) return out; // Pre-drop breath!
 
@@ -822,6 +953,32 @@ export function composeBarBass(
   const oct = root + 12;
   const nextRoot = placePcInRange(ctx.nextChord.bassPc, 33, 44);
   const approach = snapToScale(nextRoot > root ? nextRoot - 1 : nextRoot + 1, ctx.keyPc, style.scales[0]);
+
+  // Expressive Intro Bass Archetypes (keeps Bars 0-1 DJ-clean, then builds real musical anticipation!)
+  if (ctx.section === 'intro') {
+    if (ctx.barInSection < 2) return out;
+    if (motif.introStyle === 'atmospheric-pad' || motif.introStyle === 'arp-bloom') {
+      // Warm sustained low pedal swell entering Bar 4 (cinema tension!)
+      if (ctx.barInSection >= 4) {
+        out.push({ beat: t, seat: 'bass', midi: root, vel: 0.56 + (ctx.barInSection - 4) * 0.05, len: 3.85 });
+      }
+      return out;
+    }
+    if (motif.introStyle !== 'bass-tease' && ctx.barInSection < Math.floor(ctx.sectionBars * 0.5)) {
+      return out;
+    }
+    // Filtered bass tease groove (Bars 2–7 on 'bass-tease', Bars 4–7 on others): warm syncopated tease!
+    const introVel = 0.52 + (ctx.barInSection / Math.max(1, ctx.sectionBars)) * 0.24;
+    out.push({ beat: t, seat: 'bass', midi: root, vel: clampVel(introVel), len: 0.55 });
+    out.push({ beat: t + swungStepBeat(6, sw), seat: 'bass', midi: root, vel: clampVel(introVel * 0.92), len: 0.45 });
+    if (ctx.barInSection >= 4) {
+      out.push({ beat: t + swungStepBeat(10, sw), seat: 'bass', midi: ctx.bar % 2 === 1 ? fifth : root, vel: clampVel(introVel), len: 0.55 });
+      if (ctx.bar % 4 === 3) {
+        out.push({ beat: t + swungStepBeat(14, sw), seat: 'bass', midi: oct, vel: clampVel(introVel * 0.96), len: 0.42, slide: true });
+      }
+    }
+    return out;
+  }
 
   const push = (
     step16: number,
@@ -1064,7 +1221,8 @@ export function composeBarHarmony(
     spread: true,
   });
 
-  // ── Pad seat (VELA / AURA / ONDA / VOLTA): blooms in Breakdown, Build, Drop-1 Half-2 Lift, Drop 2 & Outro ──
+  // ── Pad seat (VELA / AURA / ONDA / VOLTA): voice-led inner suspensions (4->3 / 9->8) in Breakdown,
+  // Build, Drop-1 Half-2 Lift, Drop 2 & Outro (Plajah Music Council Virtuoso orchestration rule!) ──
   const isDrop1Lift = isDrop && !isDrop2 && ctx.barInSection >= 8;
   const isPhraseEnd = (ctx.barInSection + 1) % 8 === 0;
   const isMidDropBreak = isDrop && isPhraseEnd && !isLastBar;
@@ -1077,21 +1235,88 @@ export function composeBarHarmony(
   ) {
     if (!(isBuild && isLastBar) && !isMidDropBreak) {
       const padVel = isBreakdown
-        ? 0.68
+        ? 0.66
         : isBuild
-          ? 0.54 + 0.28 * (ctx.barInSection / ctx.sectionBars)
+          ? 0.52 + 0.28 * (ctx.barInSection / ctx.sectionBars)
           : isDrop1Lift
-            ? 0.36
-            : 0.46;
-      for (const p of padVoicing) {
-        notes.push({ beat: t, seat: 'pad', midi: p, vel: padVel, len: 3.85 });
+            ? 0.34
+            : 0.44;
+      for (let idx = 0; idx < padVoicing.length; idx++) {
+        const p = padVoicing[idx];
+        // On the top inner voice during Breakdown / Drop 2 even bars, weave a human 4->3 or 9->8
+        // suspension resolving smoothly halfway through the bar!
+        if ((isBreakdown || isDrop2) && idx === padVoicing.length - 1 && ctx.bar % 2 === 0) {
+          const suspMidi = snapToScale(p + 2, ctx.keyPc, style.scales[0]);
+          notes.push({ beat: t, seat: 'pad', midi: suspMidi, vel: padVel * 0.92, len: 1.95 });
+          notes.push({ beat: t + 2.0, seat: 'pad', midi: p, vel: padVel, len: 1.85 });
+        } else {
+          notes.push({ beat: t, seat: 'pad', midi: p, vel: padVel, len: 3.85 });
+        }
       }
     }
   }
 
-  // Intro stays clean (DJ-friendly edges, spec §3.2) except warm soft harmonic tease on second half
-  if (isIntro && ctx.barInSection < Math.floor(ctx.sectionBars / 2)) {
-    return { notes, voicing, padVoicing };
+  // ── Captivating 5-Archetype Song Intros (Bar 0..7): every track opens with real identity! ──
+  if (isIntro) {
+    const frac = ctx.barInSection / Math.max(1, ctx.sectionBars);
+    const introVel = clampVel(0.42 + frac * 0.34);
+    if (motif.introStyle === 'atmospheric-pad') {
+      // Wide lush cinematic pad from Bar 0 + shimmering chord pluck enters Bar 4!
+      for (const p of padVoicing) {
+        notes.push({ beat: t, seat: 'pad', midi: p, vel: clampVel(0.42 + frac * 0.24), len: 3.85 });
+      }
+      if (ctx.barInSection >= 4) {
+        for (const s of [0, 6, 12]) {
+          for (const n of voicing) {
+            notes.push({ beat: t + swungStepBeat(s, sw), seat: 'harmony', midi: n, vel: introVel * 0.85, len: 0.42 });
+          }
+        }
+      }
+      return { notes, voicing, padVoicing };
+    }
+    if (motif.introStyle === 'arp-bloom') {
+      // Hypnotic rising harmonic 8th-note arpeggio from Bar 0 + lush pad swell entering Bar 4!
+      const arp = [...voicing, voicing[0] + 12, ...voicing.slice(1).reverse()];
+      for (let e = 0; e < 8; e++) {
+        if (ctx.barInSection < 2 && e >= 6) continue;
+        notes.push({
+          beat: t + e * 0.5,
+          seat: 'harmony',
+          midi: arp[e % arp.length],
+          vel: clampVel(0.42 + frac * 0.32 + (e % 4 === 0 ? 0.08 : 0)),
+          len: 0.44,
+        });
+      }
+      if (ctx.barInSection >= 4) {
+        for (const p of padVoicing) {
+          notes.push({ beat: t, seat: 'pad', midi: p, vel: clampVel(0.36 + frac * 0.20), len: 3.85 });
+        }
+      }
+      return { notes, voicing, padVoicing };
+    }
+    if (motif.introStyle === 'chord-hook') {
+      // Immediate warm rhythmic chord hook from Bar 0 (Calvin Harris / Avicii / Fred again.. pull!)
+      const steps = ctx.barInSection < 4 ? [0, 6, 12] : [0, 3, 6, 11, 14];
+      for (const s of steps) {
+        for (const n of voicing) {
+          notes.push({
+            beat: t + swungStepBeat(s, sw),
+            seat: 'harmony',
+            midi: n,
+            vel: clampVel(introVel * (s === 0 || s === 6 ? 1.0 : 0.78)),
+            len: ctx.barInSection < 4 ? 0.75 : 0.38,
+          });
+        }
+      }
+      return { notes, voicing, padVoicing };
+    }
+    // 'bass-tease' or 'perc-groove': subtle warm pad atmosphere from Bar 0 + syncopated chord answers Bar 4+
+    for (const p of padVoicing) {
+      notes.push({ beat: t, seat: 'pad', midi: p, vel: clampVel(0.30 + frac * 0.20), len: 3.85 });
+    }
+    if (ctx.barInSection < Math.floor(ctx.sectionBars / 2)) {
+      return { notes, voicing, padVoicing };
+    }
   }
   if (isOutro && ctx.barInSection >= Math.floor(ctx.sectionBars / 2)) {
     return { notes, voicing, padVoicing };
@@ -1197,47 +1422,37 @@ export function composeBarHarmony(
 
   switch (style.harmonyStyle) {
     case 'flute-counter': {
-      // Dubstep Haunting Flute Counter-Melody: lyrical single-line breathy flute weaving cleanly
-      // in the call-and-response pockets above the wobble bass (never muddying the sub!)
+      // Dubstep Haunting Flute Call-and-Response: leaves Bars 0 & 2 clean for the Colossus Wobble
+      // & Razor Stabs, then swoops into Bars 1 & 3 response pockets with a key-anchored singing motif!
       const barIn4 = ctx.bar % 4;
-      const secondHalf = isDrop && ctx.barInSection >= 8;
-      const fluteRoot = placePcInRange(ctx.chord.rootPc, 74, 85);
-      const lift = isDrop2 ? 12 : 0;
+      const fluteRoot = placePcInRange(ctx.keyPc, 72, 83);
+      const scaleId = ctx.scaleId || style.scales[0];
       const addFlute = (step: number, deg: number, len: number, velMul = 1.0) => {
-        const midi = Math.max(70, Math.min(95, snapToScale(fluteRoot + deg + lift, ctx.keyPc, style.scales[0])));
+        let midi = scaleDegreeToMidi(ctx.keyPc, scaleId, fluteRoot, deg) + (isDrop2 ? 12 : 0);
+        while (midi > 93) midi -= 12;
         notes.push({
           beat: t + step * 0.25,
           seat: 'harmony',
-          midi,
+          midi: Math.max(70, midi),
           vel: clampVel(velBase * velMul),
           len,
         });
       };
 
-      if (barIn4 === 0) {
-        // Long haunting call floating over beat 1, then leaves room for Beat 3 snare + wobble
-        addFlute(0, 7, 1.35, 0.92);
-        if (secondHalf || isDrop2) {
-          addFlute(6, 8, 0.22, 0.72); // Phrygian ornament flutter
-          addFlute(7, 7, 0.48, 0.84);
-        }
-      } else if (barIn4 === 1) {
-        // Response pocket! Flute swoops cleanly through beats 3–4 right where the wobble breathes!
-        addFlute(10, 7, 0.45, 0.96);
-        addFlute(12, 10, 0.35, 0.92);
-        addFlute(13, 8, 0.22, 0.78);
-        addFlute(14, 7, 0.55, 0.98);
-      } else if (barIn4 === 2) {
-        // High emotional sustain floating over the Colossus half-note growl
-        addFlute(0, 12, 1.65, 0.94);
-        if (secondHalf || isDrop2) addFlute(10, 10, 0.90, 0.86);
-      } else {
-        // Dramatic Phrygian turnaround cascade back into Bar 1!
-        addFlute(2, 12, 0.60, 0.88);
-        addFlute(6, 10, 0.45, 0.84);
-        addFlute(11, 8, 0.22, 0.76);
-        addFlute(12, 7, 0.45, 0.92);
-        addFlute(14, 3, 0.50, 0.96);
+      if (barIn4 === 1) {
+        // Response pocket (beats 3–4): Flute answers the Wobble cleanly!
+        addFlute(10, 4, 0.45, 0.94);
+        addFlute(12, 5, 0.35, 0.90);
+        addFlute(14, 4, 0.55, 0.96);
+      } else if (barIn4 === 2 && isDrop2) {
+        // Soaring emotional octave hold floating above Drop 2's half-note growl
+        addFlute(0, 7, 1.50, 0.84);
+      } else if (barIn4 === 3) {
+        // Memorable singing turnaround back into Bar 1!
+        addFlute(8, 7, 0.48, 0.88);
+        addFlute(10, 5, 0.45, 0.86);
+        addFlute(12, 4, 0.45, 0.92);
+        addFlute(14, 2, 0.52, 0.94);
       }
       break;
     }
@@ -1392,62 +1607,87 @@ export function composeBarLead(
   const isPhraseEnd = (ctx.barInSection + 1) % 8 === 0;
   const isMidDropBreak = isDrop && isPhraseEnd && !isLastBar;
 
-  // Build hype tease for Razor Lead & Flute Lead (cuts cleanly before the pre-drop silence!)
+  const keyAnchorMidi = placePcInRange(ctx.keyPc, style.leadStyle === 'acid-seq' ? 48 : 60, style.leadStyle === 'acid-seq' ? 59 : 71);
+  const scaleId = ctx.scaleId || style.scales[0];
+  const barIn4 = ctx.bar % 4;
+
+  // Build hype tease: thread the song's OWN hook motif rising into the drop, cutting clean on pre-drop breath!
   if (isBuild) {
-    if ((style.leadStyle === 'razor-lead' || style.leadStyle === 'flute-lead') && !isLastBar) {
+    if (!isLastBar) {
       const frac = ctx.barInSection / Math.max(1, ctx.sectionBars);
-      const anchor = placePcInRange(ctx.chord.rootPc, style.leadStyle === 'flute-lead' ? 74 : 68, 84);
-      const steps = frac < 0.5 ? [0, 6, 12] : [0, 2, 4, 6, 8, 10, 12, 14];
-      const climb = Math.round(frac * 12);
-      for (let i = 0; i < steps.length; i++) {
-        const midi = Math.min(95, snapToScale(anchor + climb + (i % 2 === 1 ? 3 : 0), ctx.keyPc, style.scales[0]));
-        out.push({
-          beat: t + steps[i] * 0.25,
-          seat: 'lead',
-          midi,
-          vel: clampVel(0.52 + frac * 0.40),
-          len: style.leadStyle === 'flute-lead' ? 0.42 : 0.20,
-          accent: style.leadStyle === 'razor-lead',
-        });
+      if (style.leadStyle === 'razor-lead' || style.leadStyle === 'flute-lead') {
+        const anchor = placePcInRange(ctx.keyPc, style.leadStyle === 'flute-lead' ? 72 : 66, 83);
+        const steps = frac < 0.5 ? [0, 6, 12] : [0, 4, 8, 12];
+        const degs = [0, 2, 4, 7];
+        for (let i = 0; i < steps.length; i++) {
+          const midi = Math.min(91, scaleDegreeToMidi(ctx.keyPc, scaleId, anchor, degs[i % degs.length]));
+          out.push({
+            beat: t + steps[i] * 0.25,
+            seat: 'lead',
+            midi,
+            vel: clampVel(0.50 + frac * 0.38),
+            len: style.leadStyle === 'flute-lead' ? 0.50 : 0.24,
+            accent: style.leadStyle === 'razor-lead',
+          });
+        }
+      } else {
+        // Tease the song's real hook Bar 0/1 melody rising smoothly through the build filter sweep!
+        const barHook = motif.hookBars[barIn4 % 2];
+        for (const hn of barHook) {
+          const midi = Math.max(50, Math.min(90, scaleDegreeToMidi(ctx.keyPc, scaleId, keyAnchorMidi, hn.degree)));
+          out.push({
+            beat: t + swungStepBeat(hn.step, sw),
+            seat: 'lead',
+            midi,
+            vel: clampVel(hn.vel * (0.48 + frac * 0.40)),
+            len: Math.max(0.18, hn.len * 0.85),
+            ...(hn.slide ? { slide: true } : {}),
+            ...(hn.accent ? { accent: true } : {}),
+          });
+        }
       }
     }
     return out;
   }
 
-  // Lead enters in Groove (second half tease), Full Drop 1, Soaring Drop 2 (+octave/counter), and Breakdown whisper
-  if (ctx.section === 'intro' || ctx.section === 'outro' || ctx.section === 'unique') {
+  // Outro & Unique leave space for DJ mixing and the personal soloist
+  if (ctx.section === 'outro' || ctx.section === 'unique') {
     return out;
   }
+  // Intro hook identity: 'atmospheric-pad' & 'perc-groove' echo the hook gently from Bar 2;
+  // other intro archetypes tease it cleanly from Bar 4 so every track establishes its signature early!
+  const isIntroTease = ctx.section === 'intro';
+  const introStartBar =
+    motif.introStyle === 'atmospheric-pad' || motif.introStyle === 'perc-groove' ? 2 : 4;
+  if (isIntroTease && ctx.barInSection < introStartBar) return out;
   if (isGroove && ctx.barInSection < Math.floor(ctx.sectionBars / 2)) return out;
 
   // ── Expressive Haunting Flute Hook (Booty Bass / 808) ─────────────────────
   if (style.leadStyle === 'flute-lead') {
-    const barIn4 = ctx.bar % 4;
     const secondHalf = isDrop && ctx.barInSection >= 8;
-    const fluteAnchor = placePcInRange(ctx.chord.rootPc, 74, 85); // bright singing C#5..C6
-    const velScale = isBreakdown ? 0.62 : isGroove ? 0.72 : isDrop2 ? 0.96 : 0.88;
-    const octShift = isDrop2 && (barIn4 === 2 || barIn4 === 3) ? 12 : 0;
+    const fluteAnchor = placePcInRange(ctx.keyPc, 72, 83); // key-anchored singing C5..B5 (no chord-inversion jumping!)
+    const velScale = isIntroTease ? 0.50 : isBreakdown ? 0.64 : isGroove ? 0.72 : isDrop2 ? 0.94 : 0.88;
+    const octShift = isIntroTease ? -12 : isDrop2 && (barIn4 === 2 || barIn4 === 3) ? 12 : 0;
 
-    // 4-bar hypnotic Miami/Atlanta dark flute phrase with 16th ornament grace-note pickups!
+    // 4-bar hypnotic Miami/Atlanta dark flute song hook in scale degrees!
     const patterns: Array<Array<[number, number, number, boolean?]>> = [
-      // [step16, scaleOffset, lenBeats, graceNote?]
-      [[0, 0, 0.75, false], [3, 3, 0.50, true], [6, 7, 1.15, false], [11, 8, 0.22, false], [12, 7, 0.75, false]],
-      [[0, 5, 0.65, true], [4, 3, 0.85, false], [10, 1, 0.55, false], [14, 0, 0.48, false]],
-      [[0, 7, 0.70, true], [3, 10, 0.55, false], [6, 12, 1.10, true], [12, 10, 0.45, false], [14, 8, 0.48, false]],
-      [[0, 7, 0.60, false], [4, 5, 0.45, false], [6, 3, 0.65, true], [10, 1, 0.45, false], [12, 3, 0.35, false], [14, 7, 0.50, false]],
+      [[0, 0, 0.75, false], [3, 2, 0.50, true], [6, 4, 1.15, false], [11, 5, 0.22, false], [12, 4, 0.75, false]],
+      [[0, 3, 0.65, true], [4, 2, 0.85, false], [10, 1, 0.55, false], [14, 0, 0.52, false]],
+      [[0, 4, 0.70, true], [3, 5, 0.55, false], [6, 7, 1.10, true], [12, 5, 0.45, false], [14, 4, 0.48, false]],
+      [[0, 4, 0.60, false], [4, 3, 0.45, false], [6, 2, 0.75, true], [10, 0, 1.15, false]],
     ];
 
     const phrase = patterns[barIn4];
     for (const [step, deg, len, grace] of phrase) {
       if (isMidDropBreak && step >= 8) continue;
-      const targetMidi = Math.max(70, Math.min(95, snapToScale(fluteAnchor + deg + octShift, ctx.keyPc, style.scales[0])));
+      const targetMidi = Math.max(60, Math.min(93, scaleDegreeToMidi(ctx.keyPc, scaleId, fluteAnchor, deg) + octShift));
       if (grace && (isDrop || isBreakdown) && step >= 1) {
-        const graceMidi = Math.max(70, Math.min(95, snapToScale(targetMidi - 2, ctx.keyPc, style.scales[0])));
+        const graceMidi = Math.max(60, Math.min(93, scaleDegreeToMidi(ctx.keyPc, scaleId, fluteAnchor, Math.max(0, deg - 1)) + octShift));
         out.push({
           beat: t + swungStepBeat(step, sw) - 0.12,
           seat: 'lead',
           midi: graceMidi,
-          vel: clampVel(0.58 * velScale),
+          vel: clampVel(0.54 * velScale),
           len: 0.11,
         });
       }
@@ -1455,161 +1695,110 @@ export function composeBarLead(
         beat: t + swungStepBeat(step, sw),
         seat: 'lead',
         midi: targetMidi,
-        vel: clampVel((step === 0 || step === 6 ? 0.96 : 0.80) * velScale),
+        vel: clampVel((step === 0 || step === 6 ? 0.94 : 0.78) * velScale),
         len: isMidDropBreak ? Math.min(len, Math.max(0.2, 2.0 - step * 0.25)) : len,
       });
     }
-    // Drop 2 / second-half flute flutter ornament burst on bar 4 turnaround!
     if ((isDrop2 || secondHalf) && barIn4 === 3 && !isMidDropBreak) {
-      for (let k = 0; k < 4; k++) {
-        const flutterMidi = Math.min(96, snapToScale(fluteAnchor + 7 + k * 2, ctx.keyPc, style.scales[0]));
-        out.push({ beat: t + 3.25 + k * 0.18, seat: 'lead', midi: flutterMidi, vel: 0.72 + k * 0.05, len: 0.16 });
+      for (let k = 0; k < 3; k++) {
+        const flutterMidi = Math.min(94, scaleDegreeToMidi(ctx.keyPc, scaleId, fluteAnchor, 4 + k));
+        out.push({ beat: t + 3.25 + k * 0.22, seat: 'lead', midi: flutterMidi, vel: 0.70 + k * 0.05, len: 0.18 });
       }
     }
     return out;
   }
 
-  // ── Razor-Sharp Glitch / Screaming Synth Lead (Dubstep / Wobble) ──────────
+  // ── Razor-Sharp Call-and-Response Synth Lead (Dubstep / Wobble) ───────────
+  // Clean DJ spotlight discipline: Razor stabs punctuate Bars 0 & 2 cleanly while Silver Flute
+  // answers in Bars 1 & 3 — NEVER piling dense arps on top of wobble + flute!
   if (style.leadStyle === 'razor-lead') {
-    const barIn4 = ctx.bar % 4;
-    const secondHalf = isDrop && ctx.barInSection >= 8;
-    const anchor = placePcInRange(ctx.chord.rootPc, 66, 77);
-    const velScale = isBreakdown ? 0.52 : isGroove ? 0.68 : isDrop2 ? 0.98 : 0.88;
+    if (isIntroTease || isBreakdown) return out; // let atmospheric pad & haunting flute breathe!
+    const anchor = placePcInRange(ctx.keyPc, 64, 75);
+    const velScale = isGroove ? 0.62 : isDrop2 ? 0.92 : 0.84;
 
-    // Piercing call-and-response razor synth stabs & octave screeches trading punches with the wobble bass!
+    // Sparse, punchy call punctuation trading the floor cleanly with Talking Wobble & Silver Flute
     const slashes: Array<Array<[number, number, number, boolean]>> = [
-      // [step16, offset, lenBeats, slide]
-      [[4, 12, 0.24, false], [6, 13, 0.22, true], [14, 15, 0.42, true]],
-      [[2, 12, 0.22, false], [6, 19, 0.36, true], [12, 12, 0.20, false]],
-      [[4, 15, 0.28, false], [6, 12, 0.22, false], [10, 19, 0.34, true], [14, 24, 0.44, true]],
-      [[0, 12, 0.24, false], [4, 15, 0.24, false], [8, 19, 0.30, true], [11, 22, 0.20, false], [14, 24, 0.42, true]],
+      [[4, 4, 0.28, false], [6, 5, 0.24, true], [14, 7, 0.42, true]],       // Bar 0: razor stab accents
+      [[4, 7, 0.26, false]],                                                 // Bar 1: leaves beats 2.5-4.0 wide open for Flute!
+      [[4, 7, 0.30, false], [6, 5, 0.24, false], [14, 7, 0.44, true]],      // Bar 2: octave call response
+      [[0, 7, 0.28, false], [4, 5, 0.26, false]],                            // Bar 3: leaves turnaround open for Flute!
     ];
 
     for (const [step, deg, len, slide] of slashes[barIn4]) {
       if (isMidDropBreak && step >= 8) continue;
-      const midi = Math.max(60, Math.min(96, snapToScale(anchor + deg + (isDrop2 ? 12 : 0), ctx.keyPc, style.scales[0])));
+      const midi = Math.max(60, Math.min(90, scaleDegreeToMidi(ctx.keyPc, scaleId, anchor, deg) + (isDrop2 ? 12 : 0)));
       out.push({
         beat: t + step * 0.25,
         seat: 'lead',
         midi,
-        vel: clampVel(0.94 * velScale),
+        vel: clampVel(0.90 * velScale),
         len,
         accent: true,
         ...(slide ? { slide: true } : {}),
       });
     }
-
-    // Drop 2 / second-half aggressive 16th-note razor arpeggio blitz!
-    if ((isDrop2 || secondHalf) && !isMidDropBreak) {
-      const arpOffsets = [0, 3, 7, 12, 15, 12, 7, 1];
-      for (let s = 0; s < 16; s += 2) {
-        if (s === 0 || s === 8) continue; // leave kick & nuclear beat-3 snare slam totally clean!
-        const midi = Math.min(96, snapToScale(anchor + 12 + arpOffsets[(s / 2 + ctx.bar) % arpOffsets.length], ctx.keyPc, style.scales[0]));
-        out.push({
-          beat: t + s * 0.25,
-          seat: 'lead',
-          midi,
-          vel: clampVel((s % 4 === 2 ? 0.72 : 0.56) * velScale),
-          len: 0.16,
-          accent: s % 4 === 2,
-        });
-      }
-    }
     return out;
   }
 
-  // ── Producer Staggered Arrangement Layering ───────────────────────────────
-  // Don't dump every layer flat on bar 0 of Drop 1! On groove/anthem/club styles, bars 0–3 of
-  // Drop 1 let the Bass + Kick + Chords SLAM cleanly, then the main melodic Lead enters on Bar 4
-  // (lifting the room!). Drop 2 hits BIG right away!
-  if (isDrop && !isDrop2 && ctx.barInSection < 4 && style.leadStyle !== 'acid-seq') {
-    // Only whisper a short 2-beat pickup tease at bar 3 beats 3–4 launching into Bar 4's hook!
-    if (ctx.barInSection !== 3) return out;
+  // ── Cohesive Key-Anchored 4-Bar Song Hook + Expressive Octave Drops & Rises! ──
+  // Uses `motif.hookBars[barIn4]` + `motif.octaveJourney` so the track moves emotionally across
+  // registers: intimate -12st octave drops for deep hypnotic pockets & exhilarating +12st rises!
+  const barHook = motif.hookBars[barIn4] ?? motif.hookBars[0];
+  const phraseDyn = barIn4 === 2 ? 1.05 : barIn4 === 3 ? 0.94 : barIn4 === 1 ? 0.97 : 1.0;
+
+  let octaveShift = 0;
+  if (style.leadStyle !== 'acid-seq') {
+    if (isIntroTease) {
+      // Intros start warmly either in main register or an intimate octave down!
+      octaveShift = motif.introStyle === 'atmospheric-pad' ? 0 : -12;
+    } else if (isGroove) {
+      octaveShift = -12; // Deep warm chest-register groove lock before the drop lifts!
+    } else if (isBreakdown) {
+      octaveShift = ctx.barInSection >= Math.floor(ctx.sectionBars / 2) ? 0 : -12;
+    } else if (isDrop && !isDrop2) {
+      if (motif.octaveJourney === 'rise-mid-drop') {
+        octaveShift = ctx.barInSection >= 8 ? 12 : 0; // Bar-8 euphoric +1 octave rise!
+      } else if (motif.octaveJourney === 'drop-then-soar') {
+        octaveShift = ctx.barInSection < 4 ? -12 : ctx.barInSection >= 12 ? 12 : 0; // Deep drop -> soar!
+      } else {
+        octaveShift = ctx.barInSection >= 12 ? -12 : 0; // Bar-12 intimate groove octave drop into Break!
+      }
+    } else if (isDrop2) {
+      // Drop 2 climaxes high (+12st), with a cool Bar 12–15 octave drop before final hands-up lift!
+      octaveShift = ctx.barInSection >= 12 && ctx.barInSection < 16 ? 0 : 12;
+    }
+  } else if (isDrop2 && ctx.barInSection >= 8) {
+    octaveShift = 12; // Acid 303 screams +1 octave on Drop 2 peak!
   }
-  if (isGroove && ctx.barInSection < Math.max(4, ctx.sectionBars - 2)) return out;
 
-  // ── Classic 4-Bar Antecedent–Consequent (A -> A' -> B -> Resolve) Chord-Tone Hook Grammar ──
-  // Builds an ordered pitch ladder directly from `voicing` (real chord tones + octave extensions!)
-  // so every strong beat sings in harmony with the progression rather than wandering randomly.
-  const barIn4 = ctx.bar % 4; // 0=A (Statement), 1=A' (Echo/Answer), 2=B (Peak Lift), 3=C (Resolve + Breath)
-  const isDrop1TeaseBar = isDrop && !isDrop2 && ctx.barInSection === 3;
-  const registerBase = style.leadStyle === 'acid-seq' ? 54 : 66;
-  const sortedChord = [...voicing].sort((a, b) => a - b);
-  const rootLift = placePcInRange(ctx.chord.rootPc, registerBase, registerBase + 11);
-  // Shift voicing cleanly into the lead's singing register
-  const octOffset = Math.round((rootLift - (sortedChord[0] ?? 60)) / 12) * 12;
-  const baseTones = sortedChord.map((n) => n + octOffset);
-  const ladder = [
-    ...baseTones,
-    ...baseTones.map((n) => n + 12),
-    (baseTones[0] ?? rootLift) + 24,
-  ];
+  const velScale =
+    (isIntroTease ? 0.48 : isBreakdown ? 0.64 : isGroove ? 0.74 : isDrop2 ? 0.94 : 0.88) * phraseDyn;
 
-  // Expressive phrase dynamic arc across 4 bars (builds into Bar 2 peak, resolves smoothly on Bar 3)
-  const phraseDyn = barIn4 === 2 ? 1.06 : barIn4 === 3 ? 0.94 : barIn4 === 1 ? 0.98 : 1.0;
+  for (const hn of barHook) {
+    if (isMidDropBreak && hn.step >= 8) continue;
+    // Early intro bars whisper only the iconic opening Call notes
+    if (isIntroTease && ctx.barInSection < 4 && hn.step >= 8) continue;
 
-  for (let i = 0; i < motif.atoms.length; i++) {
-    const atom = motif.atoms[i];
-    const localStep = atom.step;
-    if (isMidDropBreak && localStep >= 8) continue;
-    // Drop 1 Bar 3 tease plays ONLY the pickup tail launching straight into Bar 4!
-    if (isDrop1TeaseBar && localStep < 10) continue;
-    // Bar 3 (Resolve) drops the last syncopated pickup so the 4-bar hook BREATHES cleanly!
-    if (barIn4 === 3 && i === motif.atoms.length - 1 && localStep >= 12) continue;
+    let midi = scaleDegreeToMidi(ctx.keyPc, scaleId, keyAnchorMidi, hn.degree) + octaveShift;
+    while (midi > 89 && style.leadStyle !== 'acid-seq') midi -= 12;
+    while (midi < 48 && style.leadStyle !== 'acid-seq') midi += 12;
+    const clampedMidi = Math.max(46, Math.min(90, midi));
 
-    // A -> A' -> B -> Resolve melodic transformation:
-    //   • Bar 0 (A): core statement
-    //   • Bar 1 (A'): same rhythm, tail lifts +1 chord tone for open question!
-    //   • Bar 2 (B): emotional peak climbs +1 to +2 chord tones!
-    //   • Bar 3 (C): resolves downward smoothly to Root/5th anchor!
-    let toneSlot = atom.chordToneIdx;
-    if (barIn4 === 1 && localStep >= 8) toneSlot += 1;
-    else if (barIn4 === 2) toneSlot += localStep >= 6 ? 2 : 1;
-    else if (barIn4 === 3) toneSlot = localStep >= 8 ? 0 : Math.max(0, toneSlot - 1);
-
-    const chordMidi = ladder[Math.max(0, Math.min(ladder.length - 1, toneSlot))] ?? rootLift;
-    const octaveLift = isDrop2 && style.leadStyle !== 'acid-seq' ? 12 : 0;
-    const rawMidi = chordMidi + atom.passingOffset + octaveLift;
-    const snapped = atom.passingOffset !== 0 ? snapToScale(rawMidi, ctx.keyPc, style.scales[0]) : rawMidi;
-    const clampedMidi = Math.max(48, Math.min(96, snapped));
-
-    const velScale = (isBreakdown ? 0.56 : isGroove || isDrop1TeaseBar ? 0.68 : isDrop2 ? 0.95 : 0.86) * phraseDyn;
     out.push({
-      beat: t + swungStepBeat(localStep, sw),
+      beat: t + swungStepBeat(hn.step, sw),
       seat: 'lead',
       midi: clampedMidi,
-      vel: clampVel(atom.vel * velScale),
-      len: Math.max(0.16, atom.lenSteps * 0.25),
-      ...(atom.slide ? { slide: true } : {}),
-      ...(atom.accent ? { accent: true } : {}),
+      vel: clampVel(hn.vel * velScale),
+      len: isMidDropBreak ? Math.min(hn.len, Math.max(0.18, 2.0 - hn.step * 0.25)) : hn.len,
+      ...(hn.slide ? { slide: true } : {}),
+      ...(hn.accent ? { accent: true } : {}),
     });
-  }
-
-  // Drop 2 (and Drop 1 second-half bars 8–15) sparkling 16th-note counter-arpeggio weave!
-  const secondHalfDrop = isDrop && ctx.barInSection >= 8;
-  if (
-    (isDrop2 || secondHalfDrop) &&
-    !isMidDropBreak &&
-    (style.leadStyle === 'trance-anthem' || style.leadStyle === 'future-arp' || style.leadStyle === 'vyra-soar' || style.leadStyle === 'melodic-hook')
-  ) {
-    const arpTones = [...baseTones.map((n) => n + 12), (baseTones[0] ?? rootLift) + 24];
-    for (let s = 0; s < 16; s += 2) {
-      if (s % 4 === 0) continue; // leave primary motif downbeats uncluttered
-      const midi = Math.min(98, arpTones[(s / 2 + ctx.bar) % arpTones.length]);
-      out.push({
-        beat: t + swungStepBeat(s, sw),
-        seat: 'lead',
-        midi,
-        vel: isDrop2 ? 0.50 : 0.36,
-        len: 0.18,
-      });
-    }
   }
 
   return out;
 }
 
-// ── Macro Automation & Ear-Candy FX Builder ──────────────────────────────────
+// ── Macro Automation & Morphing FX Lanes Builder ─────────────────────────────
 
 export function composeSectionAutomationAndFx(
   style: PulseStyleDef,
@@ -1629,21 +1818,41 @@ export function composeSectionAutomationAndFx(
   };
 
   if (section === 'intro') {
-    // Classic DJ filter intro: master low-pass & harmony filter sweep open smoothly
-    pushAuto(b0, 'harmony', 'cutoff', 0.28);
-    pushAuto(b0 + lenBeats, 'harmony', 'cutoff', 0.68);
-    pushAuto(b0, 'master', 'masterHp', 0.22);
+    // Cinematic evolving intro: filter blooms open, spacious hall tightens into the groove, stereo widens!
+    pushAuto(b0, 'harmony', 'cutoff', 0.24);
+    pushAuto(b0 + lenBeats * 0.5, 'harmony', 'cutoff', 0.52);
+    pushAuto(b0 + lenBeats, 'harmony', 'cutoff', 0.74);
+    pushAuto(b0, 'lead', 'cutoff', 0.34);
+    pushAuto(b0 + lenBeats, 'lead', 'cutoff', 0.72);
+    pushAuto(b0, 'bass', 'cutoff', 0.32);
+    pushAuto(b0 + lenBeats, 'bass', 'cutoff', 0.66);
+    pushAuto(b0, 'master', 'masterHp', 0.20);
     pushAuto(b0 + lenBeats * 0.5, 'master', 'masterHp', 0.0);
+    pushAuto(b0, 'master', 'verbSend', 0.86);
+    pushAuto(b0 + lenBeats, 'master', 'verbSend', 0.42);
+    pushAuto(b0, 'master', 'delaySend', 0.68);
+    pushAuto(b0 + lenBeats, 'master', 'delaySend', 0.36);
+    pushAuto(b0, 'master', 'width', 0.52);
+    pushAuto(b0 + lenBeats, 'master', 'width', 0.76);
   } else if (section === 'groove') {
-    pushAuto(b0, 'harmony', 'cutoff', 0.62);
-    pushAuto(b0 + lenBeats, 'harmony', 'cutoff', 0.78);
-    pushAuto(b0, 'bass', 'cutoff', 0.58);
-    pushAuto(b0 + lenBeats, 'bass', 'cutoff', 0.72);
-    // Reverse crash into the upcoming build
+    // Dancefloor 4-bar breathing filter & FX movement (NEVER static flat intensity!)
+    pushAuto(b0, 'harmony', 'cutoff', 0.54);
+    pushAuto(b0 + lenBeats * 0.5, 'harmony', 'cutoff', 0.76);
+    pushAuto(b0 + lenBeats * 0.75, 'harmony', 'cutoff', 0.62);
+    pushAuto(b0 + lenBeats, 'harmony', 'cutoff', 0.82);
+    pushAuto(b0, 'bass', 'cutoff', 0.54);
+    pushAuto(b0 + lenBeats, 'bass', 'cutoff', 0.74);
+    pushAuto(b0, 'master', 'verbSend', 0.36);
+    pushAuto(b0 + lenBeats - 4, 'master', 'verbSend', 0.42);
+    pushAuto(b0 + lenBeats, 'master', 'verbSend', 0.70);
+    pushAuto(b0, 'master', 'delaySend', 0.32);
+    pushAuto(b0 + lenBeats, 'master', 'delaySend', 0.64);
+    pushAuto(b0, 'master', 'width', 0.74);
+    pushAuto(b0 + lenBeats, 'master', 'width', 0.82);
     fx.push({ kind: 'reverseCrash', beat: b0 + lenBeats - 4, len: 4, intensity: 0.65 });
   } else if (section === 'build') {
-    // High-octane 3-stage tension build: screaming cutoff & resonance climb, deep master HP wash,
-    // 2-octave harmonic siren riser + dramatic pre-drop tape-stop dive!
+    // High-drama tension build: filters & resonance climb, verb/delay wash swells huge, width pulls
+    // slightly inward so Drop Beat 1 physically EXPLODES wide around the listener!
     const isHeavyBuild =
       style.id === 'booty-bass' ||
       style.id === 'dubstep-wobble' ||
@@ -1651,72 +1860,112 @@ export function composeSectionAutomationAndFx(
       style.id === 'peak-techno' ||
       style.id === 'vyra-melodic' ||
       style.id === 'trance';
-    pushAuto(b0, 'harmony', 'cutoff', 0.36);
+    pushAuto(b0, 'harmony', 'cutoff', 0.38);
     pushAuto(b0 + lenBeats - 2, 'harmony', 'cutoff', 1.0);
     pushAuto(b0, 'harmony', 'resonance', 0.22);
-    pushAuto(b0 + lenBeats - 2, 'harmony', 'resonance', isHeavyBuild ? 0.78 : 0.66);
-    pushAuto(b0, 'lead', 'cutoff', 0.42);
+    pushAuto(b0 + lenBeats - 2, 'harmony', 'resonance', isHeavyBuild ? 0.72 : 0.60);
+    pushAuto(b0, 'lead', 'cutoff', 0.44);
     pushAuto(b0 + lenBeats - 2, 'lead', 'cutoff', 1.0);
     pushAuto(b0, 'bass', 'cutoff', 0.38);
-    pushAuto(b0 + lenBeats - 4, 'bass', 'cutoff', 0.90);
+    pushAuto(b0 + lenBeats - 4, 'bass', 'cutoff', 0.88);
     pushAuto(b0, 'master', 'masterHp', 0.04);
-    pushAuto(b0 + lenBeats - 2, 'master', 'masterHp', isHeavyBuild ? 0.66 : 0.52);
-    pushAuto(b0 + lenBeats, 'master', 'masterHp', 0.0); // Slam full sub back in on Drop beat 1!
+    pushAuto(b0 + lenBeats - 2, 'master', 'masterHp', isHeavyBuild ? 0.62 : 0.48);
+    pushAuto(b0 + lenBeats, 'master', 'masterHp', 0.0);
+    pushAuto(b0, 'master', 'verbSend', 0.42);
+    pushAuto(b0 + lenBeats - 2, 'master', 'verbSend', 0.94);
+    pushAuto(b0 + lenBeats, 'master', 'verbSend', 0.28); // Snap dry on Drop Beat 1!
+    pushAuto(b0, 'master', 'delaySend', 0.40);
+    pushAuto(b0 + lenBeats - 2, 'master', 'delaySend', 0.92);
+    pushAuto(b0 + lenBeats, 'master', 'delaySend', 0.26);
+    pushAuto(b0, 'master', 'width', 0.64);
+    pushAuto(b0 + lenBeats - 2, 'master', 'width', 0.28); // Narrow tension focus...
+    pushAuto(b0 + lenBeats, 'master', 'width', 1.0);      // ...EXPLODE wide on Drop Beat 1!
     fx.push({
       kind: 'riser',
       beat: b0,
       len: Math.max(8, lenBeats - (isHeavyBuild ? 1.5 : 1)),
-      intensity: isHeavyBuild || dropNumber >= 1 ? 1.0 : 0.85,
+      intensity: isHeavyBuild || dropNumber >= 1 ? 0.92 : 0.80,
       hz: kickHz,
     });
     if (isHeavyBuild && lenBeats >= 8) {
-      // Dramatic DJ tape-brake dive inside the 2-beat silence pocket right before the Drop!
-      fx.push({ kind: 'tapeStop', beat: b0 + lenBeats - 2, len: 1.5, intensity: 0.95, hz: kickHz });
+      fx.push({ kind: 'tapeStop', beat: b0 + lenBeats - 2, len: 1.5, intensity: 0.90, hz: kickHz });
     }
-    fx.push({ kind: 'delayThrow', beat: b0 + lenBeats - 4, len: 4, intensity: 0.92 });
+    fx.push({ kind: 'delayThrow', beat: b0 + lenBeats - 4, len: 4, intensity: 0.88 });
   } else if (section === 'drop') {
-    // Festival Drop Impact on Beat 1: Sub-Drop Boom + White-Noise Downlifter + Wide Open Filters!
+    // Drop Impact: DRY-SNAP punch + FULL PANORAMIC STEREO WIDTH + 4-bar breathing filter/FX morphing!
     const isHeavy = style.id === 'booty-bass' || style.id === 'dubstep-wobble';
-    fx.push({ kind: 'subImpact', beat: b0, len: 6, intensity: isHeavy || dropNumber >= 2 ? 1.0 : 0.88, hz: kickHz });
-    fx.push({ kind: 'downlifter', beat: b0, len: 12, intensity: dropNumber >= 2 ? 0.96 : 0.84 });
+    fx.push({ kind: 'subImpact', beat: b0, len: 6, intensity: isHeavy || dropNumber >= 2 ? 0.96 : 0.84, hz: kickHz });
+    fx.push({ kind: 'downlifter', beat: b0, len: 12, intensity: dropNumber >= 2 ? 0.88 : 0.76 });
     pushAuto(b0, 'master', 'masterHp', 0.0);
     pushAuto(b0, 'master', 'masterLp', 1.0);
-    pushAuto(b0, 'harmony', 'cutoff', dropNumber >= 2 ? 0.96 : 0.88);
-    pushAuto(b0, 'harmony', 'resonance', style.harmonyStyle === 'razor-stabs' ? 0.42 : 0.26);
-    pushAuto(b0, 'lead', 'cutoff', 0.90);
-    pushAuto(b0, 'bass', 'cutoff', style.bassPattern === 'acid-303' ? 0.68 : 0.86);
-    // Mid-drop movement & Bar-8 adrenaline switch-up!
+    pushAuto(b0, 'master', 'width', dropNumber >= 2 ? 1.0 : 0.94);
+    pushAuto(b0, 'master', 'verbSend', 0.28);
+    pushAuto(b0, 'master', 'delaySend', 0.28);
+    // Gentle 4-bar breathing cutoff & resonance wave so synths feel ALIVE & morphing!
+    pushAuto(b0, 'harmony', 'cutoff', dropNumber >= 2 ? 0.94 : 0.84);
+    pushAuto(b0 + 16, 'harmony', 'cutoff', 0.76);
+    pushAuto(b0 + 28, 'harmony', 'cutoff', 0.96);
+    pushAuto(b0, 'harmony', 'resonance', style.harmonyStyle === 'razor-stabs' ? 0.36 : 0.22);
+    pushAuto(b0 + 28, 'harmony', 'resonance', 0.42);
+    pushAuto(b0, 'lead', 'cutoff', 0.86);
+    pushAuto(b0, 'bass', 'cutoff', style.bassPattern === 'acid-303' ? 0.66 : 0.84);
+    // Mid-drop Bar-7 FX swell -> Bar-8 dry-snap octave switch-up!
     if (bars >= 16) {
-      pushAuto(b0 + lenBeats * 0.5, 'bass', 'cutoff', style.bassPattern === 'acid-303' ? 0.92 : 0.94);
-      pushAuto(b0 + lenBeats * 0.5, 'lead', 'cutoff', 0.98);
-      fx.push({ kind: 'reverseCrash', beat: b0 + lenBeats * 0.5 - 4, len: 4, intensity: 0.78 });
-      fx.push({ kind: 'riser', beat: b0 + lenBeats * 0.5 - 4, len: 3.5, intensity: 0.62, hz: kickHz });
-      fx.push({ kind: 'subImpact', beat: b0 + lenBeats * 0.5, len: 4, intensity: 0.78, hz: kickHz });
+      const midB = b0 + lenBeats * 0.5;
+      pushAuto(midB - 4, 'master', 'verbSend', 0.74);
+      pushAuto(midB - 4, 'master', 'delaySend', 0.72);
+      pushAuto(midB, 'master', 'verbSend', 0.34);
+      pushAuto(midB, 'master', 'delaySend', 0.34);
+      pushAuto(midB, 'master', 'width', 1.0);
+      pushAuto(midB, 'bass', 'cutoff', style.bassPattern === 'acid-303' ? 0.90 : 0.94);
+      pushAuto(midB, 'lead', 'cutoff', 0.98);
+      pushAuto(midB, 'harmony', 'resonance', 0.24);
+      fx.push({ kind: 'reverseCrash', beat: midB - 4, len: 4, intensity: 0.74 });
+      fx.push({ kind: 'riser', beat: midB - 4, len: 3.5, intensity: 0.56, hz: kickHz });
+      fx.push({ kind: 'subImpact', beat: midB, len: 4, intensity: 0.74, hz: kickHz });
     }
     pushAuto(b0 + lenBeats, 'harmony', 'cutoff', 0.74);
+    pushAuto(b0 + lenBeats, 'master', 'verbSend', 0.54);
   } else if (section === 'breakdown') {
-    fx.push({ kind: 'downlifter', beat: b0, len: 8, intensity: 0.62 });
-    pushAuto(b0, 'harmony', 'cutoff', 0.38);
-    pushAuto(b0 + lenBeats, 'harmony', 'cutoff', 0.64);
-    pushAuto(b0, 'pad', 'cutoff', 0.46);
-    pushAuto(b0 + lenBeats, 'pad', 'cutoff', 0.82);
+    // Lush, emotional wide hall bloom & dreamy slow filter swell!
+    fx.push({ kind: 'downlifter', beat: b0, len: 8, intensity: 0.56 });
+    pushAuto(b0, 'harmony', 'cutoff', 0.36);
+    pushAuto(b0 + lenBeats, 'harmony', 'cutoff', 0.72);
+    pushAuto(b0, 'pad', 'cutoff', 0.44);
+    pushAuto(b0 + lenBeats, 'pad', 'cutoff', 0.86);
+    pushAuto(b0, 'master', 'verbSend', 0.84);
+    pushAuto(b0 + lenBeats, 'master', 'verbSend', 0.62);
+    pushAuto(b0, 'master', 'delaySend', 0.68);
+    pushAuto(b0 + lenBeats, 'master', 'delaySend', 0.54);
+    pushAuto(b0, 'master', 'width', 0.78);
+    pushAuto(b0 + lenBeats, 'master', 'width', 0.64);
   } else if (section === 'unique') {
     // Listener-Unique Section: warm intimate open bloom for the personal soloist!
-    fx.push({ kind: 'downlifter', beat: b0, len: 6, intensity: 0.55 });
+    fx.push({ kind: 'downlifter', beat: b0, len: 6, intensity: 0.52 });
     pushAuto(b0, 'unique', 'cutoff', 0.58);
-    pushAuto(b0 + lenBeats * 0.65, 'unique', 'cutoff', 0.92);
-    pushAuto(b0 + lenBeats, 'unique', 'cutoff', 0.72);
-    pushAuto(b0, 'pad', 'cutoff', 0.52);
-    pushAuto(b0 + lenBeats, 'pad', 'cutoff', 0.80);
-    // Build softly in final 2 bars to hand back to the shared broadcast seamlessly!
-    fx.push({ kind: 'riser', beat: b0 + lenBeats - 8, len: 8, intensity: 0.75 });
+    pushAuto(b0 + lenBeats * 0.65, 'unique', 'cutoff', 0.94);
+    pushAuto(b0 + lenBeats, 'unique', 'cutoff', 0.74);
+    pushAuto(b0, 'pad', 'cutoff', 0.50);
+    pushAuto(b0 + lenBeats, 'pad', 'cutoff', 0.84);
+    pushAuto(b0, 'master', 'verbSend', 0.80);
+    pushAuto(b0 + lenBeats, 'master', 'verbSend', 0.58);
+    pushAuto(b0, 'master', 'delaySend', 0.66);
+    pushAuto(b0 + lenBeats, 'master', 'delaySend', 0.48);
+    pushAuto(b0, 'master', 'width', 0.84);
+    fx.push({ kind: 'riser', beat: b0 + lenBeats - 8, len: 8, intensity: 0.72 });
   } else if (section === 'outro') {
-    // DJ-friendly outro filter sweep + echoOut delay throw
+    // DJ-friendly outro filter sweep + spacious delay/verb fadeout
     pushAuto(b0, 'harmony', 'cutoff', 0.68);
     pushAuto(b0 + lenBeats, 'harmony', 'cutoff', 0.24);
     pushAuto(b0 + lenBeats * 0.5, 'master', 'masterHp', 0.0);
     pushAuto(b0 + lenBeats, 'master', 'masterHp', 0.34);
-    fx.push({ kind: 'delayThrow', beat: b0 + lenBeats - 8, len: 8, intensity: 0.75 });
+    pushAuto(b0, 'master', 'verbSend', 0.44);
+    pushAuto(b0 + lenBeats, 'master', 'verbSend', 0.86);
+    pushAuto(b0, 'master', 'delaySend', 0.40);
+    pushAuto(b0 + lenBeats, 'master', 'delaySend', 0.80);
+    pushAuto(b0, 'master', 'width', 0.76);
+    pushAuto(b0 + lenBeats, 'master', 'width', 0.54);
+    fx.push({ kind: 'delayThrow', beat: b0 + lenBeats - 8, len: 8, intensity: 0.74 });
   }
 
   return { automation, fx };

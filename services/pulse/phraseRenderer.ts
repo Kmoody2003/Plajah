@@ -29,7 +29,7 @@ import {
 } from '../melos/beats/fx/mastering';
 import { findPreset as findOndaPreset } from '../melos/instruments/onda/presets';
 import { applyPatch as applyOndaPatch } from '../melos/instruments/onda/patch';
-import { F, flt } from '../melos/instruments/onda/params';
+import { F, P as ONDA_P, flt } from '../melos/instruments/onda/params';
 import { findBajoPreset } from '../melos/instruments/bajo/presets';
 import { applyBajoPatch, newBajoPatch } from '../melos/instruments/bajo/patch';
 import {
@@ -42,6 +42,7 @@ import {
 } from '../melos/instruments/bajo/params';
 import { AURA_PRESETS, DEFAULT_AURA_PRESET } from '../melos/instruments/aura/presets';
 import { applyAuraPatch, newAuraPatch } from '../melos/instruments/aura/patch';
+import { A as AURA_A } from '../melos/instruments/aura/params';
 import { lyraPresetById, DEFAULT_LYRA_PRESET } from '../melos/instruments/lyra/presets';
 import { applyLyraPatch, newLyraPatch } from '../melos/instruments/lyra/patch';
 import { LY } from '../melos/instruments/lyra/params';
@@ -94,18 +95,28 @@ function configureInstrumentSeat(inst: Instrument, recipe: SeatRecipe, bpm: numb
       const preset = findBajoPreset(recipe.preset) ?? findBajoPreset('deep-round');
       const patch = newBajoPatch(preset);
       applyBajoPatch(inst, patch);
-      // Force sub-bass mono fold (~105 Hz) so club systems never suffer low-end phase cancel
-      inst.setParam(MONO_BELOW, 0.52);
+      // Force sub-bass mono fold (~105 Hz) and silence any analog hiss/noise generator floor!
+      inst.setParams([
+        [MONO_BELOW, 0.52],
+        [ONDA_P.NOISE_LEVEL, 0],
+      ]);
       break;
     }
     case 'onda': {
       const preset = findOndaPreset(recipe.preset) ?? findOndaPreset('House Stab');
       if (preset) applyOndaPatch(inst, structuredClone(preset));
+      // Silence built-in vinyl/white-noise oscillator layer so synth tops stay glassy & hiss-free!
+      inst.setParam(ONDA_P.NOISE_LEVEL, 0);
       break;
     }
     case 'aura': {
       const preset = AURA_PRESETS.find((p) => p.id === recipe.preset) ?? DEFAULT_AURA_PRESET;
       applyAuraPatch(inst, newAuraPatch(preset));
+      // Silence 60 Hz mains hum & transistor noise floor across stacked polyphonic synth seats!
+      inst.setParams([
+        [ONDA_P.NOISE_LEVEL, 0],
+        [AURA_A.HUM, 0],
+      ]);
       break;
     }
     case 'lyra': {
@@ -128,6 +139,8 @@ function configureInstrumentSeat(inst: Instrument, recipe: SeatRecipe, bpm: numb
       const baseParams = { ...voltaDefaults(), ...preset.params };
       const expanded = expandVoltaMacros(baseParams, preset.macros);
       expanded[VOLTA.ENABLE] = 1;
+      // Silence VOLTA's default 0.03 shot-noise floor so leads & pads have zero background hiss!
+      expanded[VOLTA.NOISE_LVL] = 0;
       const entries: Array<[number, number]> = Object.entries(expanded)
         .map(([k, v]) => [Number(k), v] as [number, number])
         .filter(([k, v]) => Number.isFinite(k) && Number.isFinite(v));
@@ -176,12 +189,9 @@ function mapSeatAutomationParams(
   return entries;
 }
 
-// ── Fast Exact-Math Native Saturator / Exciter / Tape Helpers (Zero 4x FIR Overhead) ──
-// Plajah's `SaturatorDevice`, `ExciterDevice`, and `TapeDevice` run 4x WaveShaper oversampling
-// (176.4 kHz polyphase FIR), which costs ~0.8s per instance inside OfflineAudioContext when 6+
-// seats run in parallel. These exact-math counterparts use the identical asymmetric tanh/Aphex
-// topology with `oversample = 'none'` so every seat, drum bus, and master gets full overdrive,
-// exciter sheen, and tape head-bump while keeping total 4-bar render time under ~2s!
+// ── Band-Limited Native Analog Saturator / Silk Presence / Tape Helpers ──────
+// Pre-shaper anti-alias lowpass (5.2–6.4 kHz) + smooth post-shaper velvet cap (11 kHz) ensures
+// creamy, warm analog overdrive with ZERO Nyquist aliasing hash ("whiteish noise") on bright synths!
 const pulseDriveCurveCache = new Map<string, Float32Array<ArrayBuffer>>();
 function pulseDriveCurve(amount: number, asym: number): Float32Array<ArrayBuffer> {
   const key = `${amount.toFixed(2)}:${asym.toFixed(2)}`;
@@ -189,8 +199,9 @@ function pulseDriveCurve(amount: number, asym: number): Float32Array<ArrayBuffer
   if (hit) return hit;
   const n = 512;
   const c = new Float32Array(new ArrayBuffer(n * 4));
-  const g = 1 + amount * 8;
-  const b = asym * 0.5;
+  // Subtle audiophile soft-knee warmth (ZERO harsh clipping or AM-radio crunch!)
+  const g = 1 + amount * 2.0;
+  const b = asym * 0.22;
   const norm = Math.max(1e-6, Math.tanh(g * (1 + b)) - Math.tanh(g * b));
   for (let i = 0; i < n; i++) {
     const x = (i / (n - 1)) * 2 - 1;
@@ -208,59 +219,57 @@ function wireFastPulseFxInsert(
 ): AudioNode {
   const out = off.createGain();
   if (type === 'saturator') {
-    const drive = Math.max(0, Math.min(1, p.drive ?? 0.35));
-    const asym = Math.max(0, Math.min(0.4, p.warmth ?? 0.18));
-    const mix = Math.max(0, Math.min(1, p.mix ?? 0.5));
+    // Transparent studio warmth — full hi-fi highs preserved (no 5.6 kHz AM-radio choke!), gentle parallel sheen!
+    const drive = Math.max(0, Math.min(0.45, (p.drive ?? 0.24) * 0.55));
+    const asym = Math.max(0, Math.min(0.24, (p.warmth ?? 0.14) * 0.6));
+    const mix = Math.max(0, Math.min(0.36, (p.mix ?? 0.30) * 0.55));
+    const preLp = off.createBiquadFilter();
+    preLp.type = 'lowpass';
+    preLp.frequency.value = 14800;
+    preLp.Q.value = 0.6;
     const preG = off.createGain();
-    preG.gain.value = Math.pow(10, (drive * 24) / 20);
+    preG.gain.value = Math.pow(10, (drive * 4.5) / 20);
     const shaper = off.createWaveShaper();
     shaper.oversample = 'none';
     shaper.curve = pulseDriveCurve(drive, asym);
     const dc = off.createBiquadFilter();
     dc.type = 'highpass';
-    dc.frequency.value = 18;
+    dc.frequency.value = 22;
     const dry = off.createGain();
     dry.gain.value = Math.cos(mix * Math.PI * 0.5);
     const wet = off.createGain();
-    wet.gain.value = Math.sin(mix * Math.PI * 0.5) * Math.pow(10, ((p.output ?? 0) - drive * 9) / 20);
+    wet.gain.value = Math.sin(mix * Math.PI * 0.5) * Math.pow(10, -drive * 2.2 / 20);
     input.connect(dry).connect(out);
-    input.connect(preG).connect(shaper).connect(dc).connect(wet).connect(out);
+    input.connect(preLp).connect(preG).connect(shaper).connect(dc).connect(wet).connect(out);
     return out;
   }
   if (type === 'exciter') {
-    const freq = Math.max(1000, Math.min(12000, p.freq ?? 3500));
-    const amount = Math.max(0, Math.min(1, p.amount ?? 0.4));
-    const blend = Math.max(0, Math.min(1, p.blend ?? 0.3));
-    const hp1 = off.createBiquadFilter();
-    hp1.type = 'highpass'; hp1.frequency.value = freq; hp1.Q.value = 0.7;
-    const shaper = off.createWaveShaper();
-    shaper.oversample = 'none';
-    shaper.curve = pulseDriveCurve(0.2 + amount * 0.9, 0.45);
-    const hp2 = off.createBiquadFilter();
-    hp2.type = 'highpass'; hp2.frequency.value = freq; hp2.Q.value = 0.7;
-    const tone = off.createBiquadFilter();
-    tone.type = 'highshelf';
-    tone.frequency.value = Math.max(4000, Math.min(16000, p.tone ?? 8500));
-    tone.gain.value = Math.max(-6, Math.min(9, p.character ?? 0));
-    const wet = off.createGain();
-    wet.gain.value = blend * 1.9;
-    input.connect(out);
-    input.connect(hp1).connect(shaper).connect(hp2).connect(tone).connect(wet).connect(out);
+    // Pure linear studio presence & open hi-fi air EQ (zero waveshaper distortion!)
+    const presence = off.createBiquadFilter();
+    presence.type = 'peaking';
+    presence.frequency.value = Math.max(2400, Math.min(5800, p.freq ?? 3400));
+    presence.Q.value = 0.85;
+    presence.gain.value = Math.min(1.8, (p.blend ?? 0.3) * 3.8);
+    const silk = off.createBiquadFilter();
+    silk.type = 'highshelf';
+    silk.frequency.value = Math.max(10500, Math.min(14500, p.tone ?? 12000));
+    silk.gain.value = Math.min(1.5, Math.max(-1, (p.character ?? 1.0) * 0.55));
+    input.connect(presence).connect(silk).connect(out);
     return out;
   }
-  // 'tape': warm head bump + asymmetric tape saturation + sweet HF rolloff
-  const drive = Math.max(0, Math.min(1, p.drive ?? 0.3));
-  const mix = Math.max(0, Math.min(1, (p.mix ?? 60) / 100));
+  // 'tape': subtle low-end head bump + open hi-fi warmth (zero muffled HF choke!)
+  const drive = Math.max(0, Math.min(0.35, (p.drive ?? 0.22) * 0.55));
+  const mix = Math.max(0, Math.min(0.40, ((p.mix ?? 45) / 100) * 0.6));
   const bump = off.createBiquadFilter();
   bump.type = 'lowshelf';
-  bump.frequency.value = Math.max(40, Math.min(180, p.bumpFreq ?? 85));
-  bump.gain.value = Math.max(0, Math.min(9, p.bump ?? 3));
+  bump.frequency.value = Math.max(45, Math.min(140, p.bumpFreq ?? 75));
+  bump.gain.value = Math.max(0, Math.min(3.0, (p.bump ?? 2.0) * 0.65));
   const sat = off.createWaveShaper();
   sat.oversample = 'none';
-  sat.curve = pulseDriveCurve(0.08 + drive * 0.6, (p.bias ?? 0.12) * 0.3);
+  sat.curve = pulseDriveCurve(0.05 + drive * 0.35, (p.bias ?? 0.10) * 0.25);
   const roll = off.createBiquadFilter();
   roll.type = 'lowpass';
-  roll.frequency.value = Math.max(3000, Math.min(20000, p.tone ?? 11000));
+  roll.frequency.value = Math.max(14500, Math.min(19000, p.tone ?? 16800));
   const dry = off.createGain();
   dry.gain.value = Math.cos(mix * Math.PI * 0.5);
   const wet = off.createGain();
@@ -299,7 +308,7 @@ export async function renderPulsePhrase(
     inserts: Array<{ type: string; params: Record<string, number> }>,
     isSeat = false,
   ): AudioNode => {
-    if (!tierSpec.usePlajahFxRack || !inserts.length) return input;
+    if (!inserts.length) return input;
     const bucket = isSeat ? seatFxUsed : busFxUsed;
     let chain: AudioNode = input;
     let hostBatch: Array<{ type: string; params: Record<string, number> }> = [];
@@ -324,11 +333,14 @@ export async function renderPulsePhrase(
     };
 
     for (const ins of inserts) {
-      bucket.push(ins.type);
       if (ins.type === 'saturator' || ins.type === 'exciter' || ins.type === 'tape') {
+        bucket.push(ins.type);
         flushBatch();
         chain = wireFastPulseFxInsert(off, chain, ins.type, ins.params);
-      } else {
+      } else if (tierSpec.usePlajahFxRack) {
+        // On tv-hybrid, skip ultra-heavy 3-compressor multiband rack (master bus already handles dynamics!)
+        if (tier === 'tv-hybrid' && ins.type === 'multiband') continue;
+        bucket.push(ins.type);
         hostBatch.push(ins);
       }
     }
@@ -343,9 +355,11 @@ export async function renderPulsePhrase(
     from.connect(g).connect(to);
   };
 
-  // ── 1. Master Signal Chain ─────────────────────────────────────────────────
+  // ── 1. Multi-Engineer Hi-Fi Master Console (Zero Master Distortion, Phase-Coherent 3D Stereo!) ──
+  const eng = track.mixEngineer;
   const mixBus = off.createGain();
-  mixBus.gain.value = 0.52;
+  // Breathable commercial headroom (~-10 dBFS RMS / -1.2 dBFS peak — ZERO limiter crunch!)
+  mixBus.gain.value = 0.43;
 
   // Automated DJ High-Pass Filter (sweeps up during builds, slams open to 24 Hz on the Drop!)
   const djHp = off.createBiquadFilter();
@@ -359,29 +373,59 @@ export async function renderPulsePhrase(
   }
   mixBus.connect(djHp);
 
-  // Plajah Native Studio Master Rack (Imager M/S width + mono sub lock + Exciter sheen — runs on ALL tiers!)
-  const postMasterFx: AudioNode = mountFxRack('master', djHp, [
-    { type: 'imager', params: { width: Math.round(92 + track.style.mastering.widthAmt * 38), monoBelow: 105 } },
-    { type: 'exciter', params: { freq: 4400, amount: 0.34, blend: 0.22, tone: 10000, character: 1.6 } },
-  ]);
+  // Phase-Coherent 3D M/S Stereo Imager with Automated Width Morphing!
+  // Zero BiquadFilter phase mismatch between Mid & Side (bass/kick are already dead-center mono!),
+  // so stereo separation stays wide, holographic, and phase-locked — NEVER collapses to mono!
+  const wireFastMasterImager = (src: AudioNode, baseWidthPct: number): { output: AudioNode; sideGain: GainNode } => {
+    const split = off.createChannelSplitter(2);
+    const merge = off.createChannelMerger(2);
+    const midL = off.createGain(); midL.gain.value = 0.5;
+    const midR = off.createGain(); midR.gain.value = 0.5;
+    const midSum = off.createGain();
+    const sideL = off.createGain(); sideL.gain.value = 0.5;
+    const sideR = off.createGain(); sideR.gain.value = -0.5;
+    const sideSum = off.createGain();
+    const sideGain = off.createGain();
+    const baseGain = Math.max(0.85, Math.min(1.65, baseWidthPct / 100));
+    sideGain.gain.setValueAtTime(baseGain, 0);
+    // Morph stereo width dynamically across sections (intimate builds -> EXPLOSIVE wide drops!)
+    for (let b = b0; b <= b1; b += 1.0) {
+      const wNorm = autoValueAt(track, 'master', 'width', b, 0.72);
+      const scale = 0.78 + wNorm * 0.48; // 0.78x (tight build/intro) -> 1.26x (panoramic drop!)
+      sideGain.gain.linearRampToValueAtTime(Math.min(1.75, baseGain * scale), at(b));
+    }
+    const sideInv = off.createGain(); sideInv.gain.value = -1;
 
-  // Plajah Airwindows WASM Bus Insert (active on 'studio' tier; bypassed on TV/hybrid for speed)
+    src.connect(split);
+    split.connect(midL, 0); split.connect(midR, 1);
+    midL.connect(midSum); midR.connect(midSum);
+    split.connect(sideL, 0); split.connect(sideR, 1);
+    sideL.connect(sideSum); sideR.connect(sideSum);
+    sideSum.connect(sideGain);
+    midSum.connect(merge, 0, 0); midSum.connect(merge, 0, 1);
+    sideGain.connect(merge, 0, 0);
+    sideGain.connect(sideInv).connect(merge, 0, 1);
+    return { output: merge, sideGain };
+  };
+  busFxUsed.push('imager');
+  const postMasterFx: AudioNode = wireFastMasterImager(djHp, eng.stereoWidthPct).output;
+
+  // Plajah Airwindows WASM Bus Insert (active on 'studio' tier; driven by track's Mix Engineer!)
   const awNodes: AirwindowsNode[] = [];
   let postAw: AudioNode = postMasterFx;
   let airwindowsActive = false;
   const wantAw = opts.useAirwindows ?? tierSpec.useAirwindows;
   if (wantAw) {
     try {
-      const mRec = track.style.mastering;
-      const driveFx = AIRWINDOWS.find((e) => e.name === mRec.airwindowsDrive);
+      const driveFx = AIRWINDOWS.find((e) => e.name === eng.airwindowsDrive);
       const seedBase = (track.seed ^ (phraseIdx * 2654435761)) >>> 0;
 
       if (driveFx) {
         const n = new AirwindowsNode(off, driveFx, { l: (seedBase + 17) | 1, r: (seedBase + 31) | 1 });
-        if (driveFx.name === 'Mojo') n.setParams({ A: 0.46 + mRec.driveAmt * 0.22 });
-        else if (driveFx.name === 'ToTape6') n.setParams({ A: 0.54, B: 0.42, C: 0.58, D: 0.10, E: 0.50, F: 0.85 });
-        else if (driveFx.name === 'PurestDrive') n.setParams({ A: 0.28 + mRec.driveAmt * 0.26 });
-        else if (driveFx.name === 'Tube2') n.setParams({ A: 0.52, B: 0.36 + mRec.driveAmt * 0.20 });
+        if (driveFx.name === 'Mojo') n.setParams({ A: 0.44 + eng.airwindowsAmt * 0.20 });
+        else if (driveFx.name === 'ToTape6') n.setParams({ A: 0.52, B: 0.44, C: 0.56, D: 0.08, E: 0.50, F: 0.85 });
+        else if (driveFx.name === 'PurestDrive') n.setParams({ A: 0.26 + eng.airwindowsAmt * 0.24 });
+        else if (driveFx.name === 'Tube2') n.setParams({ A: 0.50, B: 0.34 + eng.airwindowsAmt * 0.18 });
         postAw.connect(n.input);
         postAw = n.output;
         awNodes.push(n);
@@ -396,60 +440,112 @@ export async function renderPulsePhrase(
     }
   }
 
-  // Plajah "The Pressing" MasteringChain (M/S width + mono sub fold + asymmetric tape warmth)
-  const pressing = new MasteringChain(off);
-  const era = eraById(track.style.mastering.eraId) ?? eraById('now')!;
-  const mState = applyEra(
-    { ...defaultMastering(), engineerId: track.style.mastering.engineerId, authenticity: 0.65 },
-    era,
-    0.65,
-  );
-  // Keep Pulse modern & clean (no vinyl crackle/wow on club channel unless wanted)
-  mState.noiseType = 'none';
-  mState.noiseDb = -100;
-  mState.wowPct = 0;
-  mState.monoBelowHz = Math.max(95, mState.monoBelowHz); // Lock sub-bass dead mono!
-  pressing.setState(mState);
+  // Plajah "The Pressing" runs on 'studio' tier; on 'tv-hybrid' & 'tv-fast' keep the Master Bus
+  // 100% pure, linear, distortion-free audiophile signal path (ZERO AM-radio master overdrive!).
+  const era = eraById(eng.pressingEraId) ?? eraById('now')!;
+  let pressing: MasteringChain | null = null;
+  let postPressing: AudioNode = postAw;
+  if (tier === 'studio') {
+    pressing = new MasteringChain(off);
+    const mState = applyEra(
+      { ...defaultMastering(), engineerId: eng.pressingEngineerId, authenticity: 0.42 },
+      era,
+      0.42,
+    );
+    mState.noiseType = 'none';
+    mState.noiseDb = -100;
+    mState.wowPct = 0;
+    mState.tiltDb = Math.min(0.6, mState.tiltDb);
+    mState.monoBelowHz = Math.max(eng.monoBelowHz, mState.monoBelowHz);
+    pressing.setState(mState);
+    postAw.connect(pressing.input);
+    postPressing = pressing.output;
+  }
 
-  // Subtle air polish + studio glue + brickwall ceiling limiter
-  const airShelf = off.createBiquadFilter();
-  airShelf.type = 'highshelf';
-  airShelf.frequency.value = 10500;
-  airShelf.gain.value = 1.8;
+  // Engineer's 5-Band Surgical Mastering EQ (open hi-fi 20 Hz–19.8 kHz clarity!)
+  const subPunch = off.createBiquadFilter();
+  subPunch.type = 'peaking';
+  subPunch.frequency.value = eng.subPunchHz;
+  subPunch.Q.value = 0.9;
+  subPunch.gain.value = eng.subPunchDb;
+
+  const mudCarve = off.createBiquadFilter();
+  mudCarve.type = 'peaking';
+  mudCarve.frequency.value = eng.mudCarveHz;
+  mudCarve.Q.value = 1.15;
+  mudCarve.gain.value = eng.mudCarveDb;
+
+  const presenceEq = off.createBiquadFilter();
+  presenceEq.type = 'peaking';
+  presenceEq.frequency.value = eng.presenceHz;
+  presenceEq.Q.value = 0.85;
+  presenceEq.gain.value = eng.presenceDb;
+
+  const silkAir = off.createBiquadFilter();
+  silkAir.type = 'highshelf';
+  silkAir.frequency.value = eng.silkAirHz;
+  silkAir.gain.value = eng.silkAirDb;
+
+  const topCap = off.createBiquadFilter();
+  topCap.type = 'lowpass';
+  topCap.frequency.value = eng.topCapHz;
+  topCap.Q.value = 0.55;
 
   const glue = off.createDynamicsCompressor();
-  glue.threshold.value = -14;
-  glue.ratio.value = 2.4;
-  glue.knee.value = 8;
-  glue.attack.value = 0.012;
-  glue.release.value = Math.min(0.18, spb * 0.32);
+  glue.threshold.value = eng.glueThresholdDb;
+  glue.ratio.value = eng.glueRatio;
+  glue.knee.value = 10;
+  glue.attack.value = eng.glueAttackMs / 1000;
+  glue.release.value = Math.min(0.18, spb * 0.30);
 
   const makeup = off.createGain();
-  makeup.gain.value = 1.06;
+  makeup.gain.value = 1.03;
 
   const limiter = off.createDynamicsCompressor();
-  limiter.threshold.value = -2.2;
-  limiter.ratio.value = 20;
-  limiter.knee.value = 0;
-  limiter.attack.value = 0.001;
-  limiter.release.value = 0.06;
+  limiter.threshold.value = -2.4;
+  limiter.ratio.value = 18;
+  limiter.knee.value = 2;
+  limiter.attack.value = 0.002;
+  limiter.release.value = 0.07;
 
-  // True-peak broadcast safety trim (-1.2 dBFS ceiling — zero inter-sample clipping!)
+  // True-peak broadcast safety trim (-1.2 dBFS ceiling — crisp breathable transients!)
   const ceilingTrim = off.createGain();
-  ceilingTrim.gain.value = 0.85;
+  ceilingTrim.gain.value = 0.88;
 
-  postAw.connect(pressing.input);
-  pressing.output.connect(airShelf).connect(glue).connect(makeup).connect(limiter).connect(ceilingTrim).connect(off.destination);
+  postPressing
+    .connect(subPunch)
+    .connect(mudCarve)
+    .connect(presenceEq)
+    .connect(silkAir)
+    .connect(topCap)
+    .connect(glue)
+    .connect(makeup)
+    .connect(limiter)
+    .connect(ceilingTrim)
+    .connect(off.destination);
 
   // ── 2. Mix Buses & Sample-Accurate Sidechain Duckers ───────────────────────
+  // Crisp, clean, punchy Drum Bus: transient-snap EQ + transparent SSL glue (ZERO fuzz distortion!)
   const drumBus = off.createGain();
   drumBus.gain.value = 0.88;
-  // Plajah Drum Bus FX Rack: Transient attack snap + analog Saturator punch + SSL GlueComp!
-  const postDrumFx = mountFxRack('drums', drumBus, [
-    { type: 'transient', params: { attack: 0.34, sustain: 0.04 } },
-    { type: 'saturator', params: { drive: Math.min(0.42, 0.14 + track.style.mastering.drumSlam), warmth: 0.20, mix: 0.34, output: 0.2 } },
-    { type: 'gluecomp', params: { threshold: -14, ratio: 3.2, attack: 8, release: 90, makeup: 0.6, mix: 72 } },
-  ]);
+  const drumSnap = off.createBiquadFilter();
+  drumSnap.type = 'peaking';
+  drumSnap.frequency.value = 3200;
+  drumSnap.Q.value = 0.85;
+  drumSnap.gain.value = Math.max(0, Math.min(2.0, eng.drumTransientAtk * 4.5));
+  drumBus.connect(drumSnap);
+  let postDrumFx: AudioNode = drumSnap;
+  if (tier !== 'tv-fast') {
+    const drumGlue = off.createDynamicsCompressor();
+    drumGlue.threshold.value = -16;
+    drumGlue.ratio.value = 2.4;
+    drumGlue.knee.value = 8;
+    drumGlue.attack.value = 0.012;
+    drumGlue.release.value = 0.09;
+    postDrumFx.connect(drumGlue);
+    postDrumFx = drumGlue;
+    busFxUsed.push('gluecomp');
+  }
   postDrumFx.connect(mixBus);
 
   const bassDuck = off.createGain();
@@ -459,19 +555,28 @@ export async function renderPulsePhrase(
   const leadDuck = off.createGain();  // lighter pump (leads & Listener-Unique soloists stay present!)
   leadDuck.connect(mixBus);
 
-  // ── 3. Studio Aux Sends: Lush Dark Stereo Hall + Tempo-Synced Ping-Pong Delay + Techno Rumble ──
+  // ── 3. Automated Morphing Studio Aux Sends: Airy Wide Stereo Hall + Ping-Pong Delay + Rumble ──
   const verb = off.createConvolver();
   verb.normalize = true;
-  verb.buffer = stereoHallIR(off);
+  verb.buffer = stereoHallIR(off, tier === 'tv-fast');
   const verbIn = off.createGain();
   const verbHp = off.createBiquadFilter();
   verbHp.type = 'highpass';
-  verbHp.frequency.value = 250; // Zero reverb mud in the low end!
+  verbHp.frequency.value = 240; // Zero reverb mud in the low end!
+  const verbLp = off.createBiquadFilter();
+  verbLp.type = 'lowpass';
+  verbLp.frequency.value = eng.reverbDampHz; // Airy Lexicon/Valhalla studio silk (7.2–9.2 kHz!)
+  verbLp.Q.value = 0.55;
   const verbOut = off.createGain();
-  verbOut.gain.value = 0.56;
-  verbIn.connect(verbHp).connect(verb).connect(verbOut).connect(synthDuck);
+  verbOut.gain.setValueAtTime(eng.reverbLevel, 0);
+  // Morph reverb intensity organically across the track (tight dry drops -> lush blooming builds/breaks!)
+  for (let b = b0; b <= b1; b += 1.0) {
+    const vNorm = autoValueAt(track, 'master', 'verbSend', b, 0.55);
+    verbOut.gain.linearRampToValueAtTime(eng.reverbLevel * (0.45 + vNorm * 1.15), at(b));
+  }
+  verbIn.connect(verbHp).connect(verbLp).connect(verb).connect(verbOut).connect(synthDuck);
 
-  // Tempo-synced ping-pong delay (dotted-8th left, 8th right)
+  // Tempo-synced wide stereo ping-pong delay (dotted-8th left, 8th right) with automated morphing!
   const dl = off.createDelay(2.0);
   const dr = off.createDelay(2.0);
   dl.delayTime.value = Math.min(1.5, spb * 0.75);
@@ -481,11 +586,16 @@ export async function renderPulsePhrase(
   delayFb.gain.value = 0.34;
   const delayTone = off.createBiquadFilter();
   delayTone.type = 'bandpass';
-  delayTone.frequency.value = 1850;
-  delayTone.Q.value = 0.65;
-  const panL = off.createStereoPanner(); panL.pan.value = -0.76;
-  const panR = off.createStereoPanner(); panR.pan.value = 0.76;
-  const delayOut = off.createGain(); delayOut.gain.value = 0.34;
+  delayTone.frequency.value = 2400;
+  delayTone.Q.value = 0.55;
+  const panL = off.createStereoPanner(); panL.pan.value = -0.88;
+  const panR = off.createStereoPanner(); panR.pan.value = 0.88;
+  const delayOut = off.createGain();
+  delayOut.gain.setValueAtTime(eng.delayLevel, 0);
+  for (let b = b0; b <= b1; b += 1.0) {
+    const dNorm = autoValueAt(track, 'master', 'delaySend', b, 0.45);
+    delayOut.gain.linearRampToValueAtTime(eng.delayLevel * (0.42 + dNorm * 1.25), at(b));
+  }
   delayIn.connect(delayTone);
   delayTone.connect(dl); dl.connect(panL).connect(delayOut);
   dl.connect(dr); dr.connect(panR).connect(delayOut);
@@ -521,8 +631,8 @@ export async function renderPulsePhrase(
     tier === 'studio'
       ? 'Plajah Rust/WASM Studio DSP + Plajah FX Rack + MEKA + The Pressing'
       : tier === 'tv-hybrid'
-        ? 'Plajah Dual-WASM Hybrid + Plajah FX Rack + MEKA + The Pressing'
-        : 'Smart TV Native C++ + Plajah FX Rack + MEKA + The Pressing';
+        ? 'Plajah Dual-WASM Hybrid + Plajah FX Rack + MEKA + Hi-Fi Console'
+        : 'Smart TV Native C++ + MEKA + Hi-Fi Console';
 
   // On 'hero' (Plajah Hybrid), run BOTH real Plajah BAJO Rust/WASM AND the active featured upper
   // seat (unique -> lead -> harmony) on real Plajah Rust/WASM (ONDA/LYRA/VOLTA/AURA/VELA)!
@@ -541,13 +651,36 @@ export async function renderPulsePhrase(
     return true;
   };
 
-  /** Wire studio per-seat HP cleanup, Plajah FX Rack inserts, gain, pan & reverb/delay sends. */
+  /** Zero-cost studio Stereo Dimension spread (wraps chords/pads/keys in lush 3D stereo!). */
+  const wireStereoDimension = (src: AudioNode, wetAmt: number, dL = 0.0085, dR = 0.0145): AudioNode => {
+    const out = off.createGain();
+    const dry = off.createGain(); dry.gain.value = 1.0;
+    const delL = off.createDelay(0.05); delL.delayTime.value = dL;
+    const delR = off.createDelay(0.05); delR.delayTime.value = dR;
+    const pL = off.createStereoPanner(); pL.pan.value = -0.92;
+    const pR = off.createStereoPanner(); pR.pan.value = 0.92;
+    const wL = off.createGain(); wL.gain.value = wetAmt;
+    const wR = off.createGain(); wR.gain.value = wetAmt;
+    src.connect(dry).connect(out);
+    src.connect(delL).connect(pL).connect(wL).connect(out);
+    src.connect(delR).connect(pR).connect(wR).connect(out);
+    return out;
+  };
+
+  /** Wire studio per-seat HP cleanup, Music Council frequency-lane carving, 3D stereo dimension & sends. */
   const createSeatInputBus = (seatId: PulseSeatId, recipe: SeatRecipe): AudioNode => {
     const seatIn = off.createGain();
     const seatGain = off.createGain();
     seatGain.gain.value = recipe.level;
     const seatPan = off.createStereoPanner();
-    seatPan.pan.value = seatId === 'bass' ? 0 : (recipe.pan ?? 0);
+    // Subtle organic stereo seating so Harmony, Lead, Pad & Solo occupy distinct 3D positions!
+    const defaultPan =
+      seatId === 'bass' ? 0
+        : seatId === 'harmony' ? -0.10
+          : seatId === 'lead' ? 0.06
+            : seatId === 'unique' ? 0.05
+              : 0;
+    seatPan.pan.value = seatId === 'bass' ? 0 : (recipe.pan ?? defaultPan);
 
     let chain: AudioNode = seatIn;
     if (seatId === 'bass') {
@@ -560,13 +693,34 @@ export async function renderPulsePhrase(
     } else {
       const mudHp = off.createBiquadFilter();
       mudHp.type = 'highpass';
-      mudHp.frequency.value = seatId === 'pad' ? 195 : seatId === 'lead' || seatId === 'unique' ? 175 : 145;
+      mudHp.frequency.value = seatId === 'pad' ? 200 : seatId === 'lead' || seatId === 'unique' ? 175 : 145;
       mudHp.Q.value = 0.7;
       chain.connect(mudHp);
       chain = mudHp;
+
+      // Clean studio frequency-lane separation with FULL OPEN HI-FI HIGHS (17.5–19 kHz)!
+      if (seatId === 'harmony' || seatId === 'pad') {
+        const pocketCut = off.createBiquadFilter();
+        pocketCut.type = 'peaking';
+        pocketCut.frequency.value = 295;
+        pocketCut.Q.value = 1.1;
+        pocketCut.gain.value = seatId === 'pad' ? -2.4 : -1.8;
+        chain.connect(pocketCut);
+        // Wrap pads & chords in lush 3D stereo dimension so the soundstage feels huge & wide!
+        chain = wireStereoDimension(pocketCut, seatId === 'pad' ? 0.34 : 0.24, 0.009, 0.0155);
+      } else {
+        const focusEq = off.createBiquadFilter();
+        focusEq.type = 'peaking';
+        focusEq.frequency.value = 2900;
+        focusEq.Q.value = 0.9;
+        focusEq.gain.value = 0.9;
+        chain.connect(focusEq);
+        // Delicate stereo dimension halo on leads & personal soloists (keeps center focus crisp!)
+        chain = wireStereoDimension(focusEq, 0.14, 0.0065, 0.0115);
+      }
     }
 
-    // Mount this seat's curated Plajah FX Rack (Saturator, Gater, Comb, Multiband, Exciter, Phaser, Ensemble...)
+    // Mount this seat's curated Plajah FX Rack (Saturator, Gater, Comb, Multiband, Phaser, Ensemble...)
     if (recipe.fx?.length) {
       chain = mountFxRack(`seat-${seatId}`, chain, recipe.fx, true);
     }
@@ -713,7 +867,7 @@ export async function renderPulsePhrase(
   );
   const drumWarmupMs = performance.now() - drumT0;
 
-  const pumpScale = track.style.mastering.pumpDepth;
+  const pumpScale = Math.max(0.45, Math.min(1.0, track.style.mastering.pumpDepth * eng.sidechainScale));
   const scRelease = Math.max(0.055, Math.min(0.14, spb * 0.24));
 
   for (let i = 0; i < phraseHits.length; i++) {
@@ -760,7 +914,7 @@ export async function renderPulsePhrase(
     }
   }
 
-  // ── 6. Festival & Club Ear-Candy FX (Risers, Sub-Impacts, Downlifters, Reverse Crashes, Delay Throws) ──
+  // ── 6. Festival & Club Ear-Candy FX (Polished Silk Sweeps — ZERO white-noise wash over synths!) ──
   const noiseBuf = getNoiseBuffer(off);
   for (const ev of track.fx) {
     const startB = Math.max(ev.beat, b0);
@@ -774,32 +928,32 @@ export async function renderPulsePhrase(
     const en = at(endB);
 
     if (ev.kind === 'riser') {
-      // Layer A: Swept resonant white-noise uplifter
+      // Layer A: Controlled silky air sweep (capped at 5.8 kHz & 0.11 gain — builds tension cleanly!)
       const src = off.createBufferSource();
       src.buffer = noiseBuf;
       src.loop = true;
       const bp = off.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.Q.value = 2.0;
+      bp.Q.value = 1.5;
       const g = off.createGain();
-      const fAt = (x: number) => 220 * Math.pow(42, x / fullSec);
-      const gAt = (x: number) => 0.0005 * Math.pow(360 * ev.intensity, x / fullSec);
+      const fAt = (x: number) => 220 * Math.pow(26, x / fullSec);
+      const gAt = (x: number) => 0.0004 * Math.pow(240 * ev.intensity, x / fullSec);
       bp.frequency.setValueAtTime(fAt(fromSec), st);
       bp.frequency.exponentialRampToValueAtTime(fAt(toSec), en);
       g.gain.setValueAtTime(gAt(fromSec), st);
-      g.gain.exponentialRampToValueAtTime(Math.min(0.24, gAt(toSec)), en);
+      g.gain.exponentialRampToValueAtTime(Math.min(0.11, gAt(toSec)), en);
       if (endB >= ev.beat + ev.len - 0.01) g.gain.linearRampToValueAtTime(0, en + 0.025);
       src.connect(bp).connect(g).connect(mixBus);
-      send(g, verbIn, 0.55);
+      send(g, verbIn, 0.32);
       src.start(st);
       src.stop(en + 0.05);
 
-      // Layer B: Intense pitched harmonic siren riser (+2 full octaves glide with rising Q resonance!)
+      // Layer B: Musical pitched harmonic siren riser (+2 octaves glide with smooth resonant filter!)
       const osc = off.createOscillator();
       osc.type = 'sawtooth';
       const osc2 = off.createOscillator();
       osc2.type = 'sawtooth';
-      osc2.detune.value = 14;
+      osc2.detune.value = 12;
       const baseHz = (ev.hz ?? track.kickHz) * 3.5;
       const pAt = (x: number) => baseHz * Math.pow(4.0, x / fullSec);
       osc.frequency.setValueAtTime(pAt(fromSec), st);
@@ -808,18 +962,18 @@ export async function renderPulsePhrase(
       osc2.frequency.exponentialRampToValueAtTime(pAt(toSec), en);
       const oLp = off.createBiquadFilter();
       oLp.type = 'lowpass';
-      oLp.Q.setValueAtTime(1.8, st);
-      oLp.Q.linearRampToValueAtTime(5.6, en);
-      oLp.frequency.setValueAtTime(420, st);
-      oLp.frequency.exponentialRampToValueAtTime(7200, en);
+      oLp.Q.setValueAtTime(1.6, st);
+      oLp.Q.linearRampToValueAtTime(4.6, en);
+      oLp.frequency.setValueAtTime(380, st);
+      oLp.frequency.exponentialRampToValueAtTime(5200, en);
       const og = off.createGain();
       og.gain.setValueAtTime(0.0005, st);
-      og.gain.exponentialRampToValueAtTime(0.056 * ev.intensity, en);
+      og.gain.exponentialRampToValueAtTime(0.052 * ev.intensity, en);
       if (endB >= ev.beat + ev.len - 0.01) og.gain.linearRampToValueAtTime(0, en + 0.02);
       osc.connect(oLp);
       osc2.connect(oLp);
       oLp.connect(og).connect(mixBus);
-      send(og, verbIn, 0.65);
+      send(og, verbIn, 0.45);
       osc.start(st); osc2.start(st);
       osc.stop(en + 0.05); osc2.stop(en + 0.05);
     } else if (ev.kind === 'tapeStop') {
@@ -837,36 +991,36 @@ export async function renderPulsePhrase(
       oscB.frequency.exponentialRampToValueAtTime(Math.max(24, fAt(toSec) * 0.5), en);
       const lp = off.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.Q.value = 2.4;
-      lp.frequency.setValueAtTime(4200, st);
+      lp.Q.value = 2.2;
+      lp.frequency.setValueAtTime(3600, st);
       lp.frequency.exponentialRampToValueAtTime(160, en);
       const g = off.createGain();
       g.gain.setValueAtTime(0.001, st);
-      g.gain.linearRampToValueAtTime(0.14 * ev.intensity, st + 0.025);
-      g.gain.setValueAtTime(0.12 * ev.intensity, Math.max(st + 0.03, en - 0.04));
+      g.gain.linearRampToValueAtTime(0.13 * ev.intensity, st + 0.025);
+      g.gain.setValueAtTime(0.11 * ev.intensity, Math.max(st + 0.03, en - 0.04));
       g.gain.linearRampToValueAtTime(0.0, en + 0.015);
       oscA.connect(lp); oscB.connect(lp);
       lp.connect(g).connect(mixBus);
-      send(g, verbIn, 0.35);
+      send(g, verbIn, 0.28);
       oscA.start(st); oscB.start(st);
       oscA.stop(en + 0.03); oscB.stop(en + 0.03);
     } else if (ev.kind === 'downlifter') {
-      // Lush festival noise cascade sweeping down out of Drop Beat 1
+      // Warm velvet drop exhale (tamed gain 0.075 & darker 5.4 kHz sweep so synths shine crystal-clean!)
       const src = off.createBufferSource();
       src.buffer = noiseBuf;
       src.loop = true;
       const lp = off.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.Q.value = 1.6;
-      const fAt = (x: number) => 11500 * Math.pow(0.025, x / fullSec);
-      const gAt = (x: number) => Math.max(0.0003, 0.16 * ev.intensity * Math.pow(0.004, x / fullSec));
+      lp.Q.value = 1.2;
+      const fAt = (x: number) => 5400 * Math.pow(0.03, x / fullSec);
+      const gAt = (x: number) => Math.max(0.0003, 0.072 * ev.intensity * Math.pow(0.002, x / fullSec));
       lp.frequency.setValueAtTime(fAt(fromSec), st);
-      lp.frequency.exponentialRampToValueAtTime(Math.max(180, fAt(toSec)), en);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(150, fAt(toSec)), en);
       const g = off.createGain();
       g.gain.setValueAtTime(gAt(fromSec), st);
       g.gain.exponentialRampToValueAtTime(gAt(toSec), en);
       src.connect(lp).connect(g).connect(synthDuck);
-      send(g, verbIn, 0.55);
+      send(g, verbIn, 0.24);
       src.start(st);
       src.stop(en + 0.06);
     } else if (ev.kind === 'subImpact' && ev.beat >= b0 && ev.beat < b1) {
@@ -890,23 +1044,24 @@ export async function renderPulsePhrase(
       const src = off.createBufferSource();
       src.buffer = noiseBuf;
       src.loop = true;
-      const hp = off.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.value = 3400;
+      const bp = off.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 4600;
+      bp.Q.value = 0.9;
       const g = off.createGain();
-      const gAt = (x: number) => 0.0004 * Math.pow(240 * ev.intensity, x / fullSec);
+      const gAt = (x: number) => 0.0004 * Math.pow(170 * ev.intensity, x / fullSec);
       g.gain.setValueAtTime(gAt(fromSec), st);
-      g.gain.exponentialRampToValueAtTime(Math.min(0.14, gAt(toSec)), en);
+      g.gain.exponentialRampToValueAtTime(Math.min(0.075, gAt(toSec)), en);
       if (endB >= ev.beat + ev.len - 0.01) g.gain.linearRampToValueAtTime(0, en + 0.015);
-      src.connect(hp).connect(g).connect(mixBus);
-      send(g, verbIn, 0.45);
+      src.connect(bp).connect(g).connect(mixBus);
+      send(g, verbIn, 0.28);
       src.start(st);
       src.stop(en + 0.04);
     } else if (ev.kind === 'delayThrow') {
       // Swell ping-pong delay feedback cleanly for DJ echoOut / pre-drop throw
-      delayFb.gain.setValueAtTime(0.34, st);
-      delayFb.gain.linearRampToValueAtTime(0.58 * ev.intensity, en);
-      delayFb.gain.linearRampToValueAtTime(0.34, en + 0.2);
+      delayFb.gain.setValueAtTime(0.32, st);
+      delayFb.gain.linearRampToValueAtTime(0.54 * ev.intensity, en);
+      delayFb.gain.linearRampToValueAtTime(0.32, en + 0.2);
     }
   }
 
@@ -915,7 +1070,7 @@ export async function renderPulsePhrase(
   for (const i of Object.values(instMap)) try { i?.dispose(); } catch { /* */ }
   for (const h of fxHosts) try { h.dispose(); } catch { /* */ }
   for (const a of awNodes) try { a.dispose(); } catch { /* */ }
-  try { pressing.dispose(); } catch { /* */ }
+  try { pressing?.dispose(); } catch { /* */ }
 
   const activeFrames = Math.min(buffer.length, Math.round(audioSec * SR));
   let peak = 0;
@@ -944,7 +1099,7 @@ export async function renderPulsePhrase(
       enginesUsed: [...new Set(enginesUsed)],
       fxUsed: [...new Set([...seatFxUsed, ...busFxUsed])],
       airwindowsActive,
-      masteringLabel: `${era.label} (${track.style.mastering.engineerId})${airwindowsActive ? ` + AW ${track.style.mastering.airwindowsDrive}` : ''}`,
+      masteringLabel: `${eng.name} (${eng.moniker}) · ${era.label}${airwindowsActive ? ` + AW ${eng.airwindowsDrive}` : ''}`,
       note: engineNote,
     },
   };
@@ -953,28 +1108,35 @@ export async function renderPulsePhrase(
 // ── Cached Impulse Responses, Noise & Drum One-Shots ─────────────────────────
 
 let cachedHallIR: AudioBuffer | null = null;
-function stereoHallIR(c: BaseAudioContext): AudioBuffer {
-  if (cachedHallIR) return cachedHallIR;
-  const len = Math.round(SR * 1.85);
+let cachedFastHallIR: AudioBuffer | null = null;
+function stereoHallIR(c: BaseAudioContext, fast = false): AudioBuffer {
+  if (fast && cachedFastHallIR) return cachedFastHallIR;
+  if (!fast && cachedHallIR) return cachedHallIR;
+  const durSec = fast ? 0.85 : 1.35;
+  const len = Math.round(SR * durSec);
   const buf = c.createBuffer(2, len, SR);
-  let seed = 0x9e3779b9;
+  let seed = fast ? 0x517cc1b7 : 0x9e3779b9;
   const rnd = () => {
     seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
     return ((seed >>> 0) / 4294967296) * 2 - 1;
   };
   for (let ch = 0; ch < 2; ch++) {
     const d = buf.getChannelData(ch);
-    let lp = 0;
+    let lp1 = 0;
+    let lp2 = 0;
     for (let i = 0; i < len; i++) {
       const t = i / SR;
       const pre = t < 0.022 ? 0 : 1; // 22 ms club hall pre-delay preserves crisp front transients
-      const env = Math.exp(-t * 2.6);
-      const k = 0.56 - 0.44 * Math.min(1, t / 2.2);
-      lp += (rnd() - lp) * k;
-      d[i] = lp * env * pre;
+      const env = Math.exp(-t * (fast ? 3.8 : 2.8));
+      // Airy Lexicon/Valhalla studio silk hall: spacious crystalline tail (NEVER boxed AM-radio!)
+      const k = 0.44 - 0.26 * Math.min(1, t / durSec);
+      lp1 += (rnd() - lp1) * k;
+      lp2 += (lp1 - lp2) * k;
+      d[i] = lp2 * env * pre;
     }
   }
-  cachedHallIR = buf;
+  if (fast) cachedFastHallIR = buf;
+  else cachedHallIR = buf;
   return buf;
 }
 

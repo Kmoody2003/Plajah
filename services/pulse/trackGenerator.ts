@@ -11,6 +11,14 @@
 
 import { pcName } from '../melos/theory';
 import {
+  EDM_ERA_LINEAGES,
+  EDM_PRESET_VAULT,
+  selectMixEngineer,
+  type EdmEraLineage,
+  type MixEngineerProfile,
+  type VaultPresetOption,
+} from '../melos/council/edmKnowledge';
+import {
   composeBarBass,
   composeBarDrums,
   composeBarHarmony,
@@ -83,8 +91,12 @@ export interface PulseTrack {
   transitionIn: PulseTransitionType;
   progression: PulseProgression;
   kit: PulseKit;
-  /** Resolved seats for this track (unique seat populated when Listener-Unique Moment is active). */
+  /** Resolved seats for this track (rotated across Plajah Pro Preset Vault + Listener-Unique soloist). */
   seats: Record<PulseSeatId, SeatRecipe>;
+  /** Distinct studio mix & mastering engineer hired for this track (6 distinct sound signatures). */
+  mixEngineer: MixEngineerProfile;
+  /** Chart decade / production lineage informing this track's aesthetic. */
+  eraLineage: EdmEraLineage;
   sections: PulseSectionSpan[];
   bars: number;
   hits: PulseDrumHit[];
@@ -302,12 +314,31 @@ export function generatePulseTrack(
       })
     : null;
 
+  // Hire a distinct Mix & Mastering Engineer + rotate through Plajah's full Pro Synth Preset Vault!
+  const mixEngineer = selectMixEngineer(style.id, plan.seed);
+  const vault = EDM_PRESET_VAULT[style.id];
+  const eraLineage =
+    EDM_ERA_LINEAGES.find((e) => e.id === vault?.eraId) ?? EDM_ERA_LINEAGES[EDM_ERA_LINEAGES.length - 1];
+
+  const pickVaultSeat = (base: SeatRecipe, pool: VaultPresetOption[] | undefined, salt: number): SeatRecipe => {
+    if (!pool?.length) return base;
+    const h = Math.imul(plan.seed ^ salt, 2654435761) >>> 0;
+    const chosen = pool[h % pool.length];
+    return {
+      ...base,
+      engine: chosen.engine,
+      preset: chosen.preset,
+      credit: chosen.credit,
+      level: base.level * (chosen.levelMul ?? 1),
+    };
+  };
+
   const seats: Record<PulseSeatId, SeatRecipe> = {
-    bass: style.seats.bass,
-    harmony: style.seats.harmony,
-    lead: style.seats.lead,
-    pad: style.seats.pad,
-    unique: uniqueMoment?.soloist ?? style.seats.uniqueSolo,
+    bass: pickVaultSeat(style.seats.bass, vault?.bass, 0x11a5b7c3),
+    harmony: pickVaultSeat(style.seats.harmony, vault?.harmony, 0x22c9d1e5),
+    lead: pickVaultSeat(style.seats.lead, vault?.lead, 0x33e1f3a7),
+    pad: pickVaultSeat(style.seats.pad, vault?.pad, 0x44f5a9b9),
+    unique: uniqueMoment?.soloist ?? pickVaultSeat(style.seats.uniqueSolo, vault?.uniqueSolo, 0x55a3c5d1),
   };
 
   const form = buildTrackForm(style, plan.bars, includeUnique);
@@ -479,6 +510,7 @@ export function generatePulseTrack(
     `Lead: ${seats.lead.credit}`,
     `Pad: ${seats.pad.credit}`,
     `Drums: MEKA (${style.drummerCredit}, ${kickHz.toFixed(1)} Hz)`,
+    mixEngineer.creditLabel,
   ];
   if (uniqueMoment) {
     creditsParts.push(`Only Yours: ${seats.unique.credit}`);
@@ -499,6 +531,8 @@ export function generatePulseTrack(
     progression,
     kit,
     seats,
+    mixEngineer,
+    eraLineage,
     sections,
     bars: bar,
     hits: hits.sort((a, b) => a.beat - b.beat),

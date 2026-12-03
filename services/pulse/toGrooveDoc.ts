@@ -187,7 +187,7 @@ export function pulseTrackToGrooveDoc(track: PulseTrack, ownerId = 'pulse-8.3'):
   }
 
   doc.arrangement = arrangement;
-  doc.mixer.master.preset = `Pulse 8.3 · ${track.style.mastering.eraId} (${track.style.mastering.engineerId})`;
+  doc.mixer.master.preset = `Pulse 8.3 · ${track.mixEngineer.name} (${track.mixEngineer.moniker}) · ${track.mixEngineer.pressingEraId}`;
   doc.mixer.master.targetLufs = -9;
 
   return doc;

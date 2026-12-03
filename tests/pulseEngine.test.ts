@@ -30,9 +30,14 @@ import { VOLTA_PRESETS } from '../services/melos/instruments/volta/presets';
 import { AIRWINDOWS } from '../services/melos/beats/fx/airwindows';
 import { DEVICES } from '../services/melos/beats/fx/devices';
 import { eraById, ENGINEERS } from '../services/melos/beats/fx/mastering';
+import { knowledgeGrounding } from '../services/melos/council/musicKnowledge';
 
 import {
   PULSE_STYLES,
+  EDM_ERA_LINEAGES,
+  EDM_PRESET_VAULT,
+  MIX_ENGINEER_PROFILES,
+  edmCouncilGrounding,
   buildPulseKit,
   kickTuneHzForPc,
   toCamelot,
@@ -102,6 +107,36 @@ describe('Pulse 8.3 — Plajah Instrument & Preset Integrity', () => {
       const imp = buildDevicePulseImprint(s * 0x9e3779b9);
       checkSeat(`imprint(${s})`, imp.signatureVoice.engine, imp.signatureVoice.preset);
     }
+
+    // Verify EVERY SINGLE Pro Preset Vault entry across all 12 styles (ONDA/AURA/VOLTA/BAJO Pro + LYRA/VELA)
+    let vaultCount = 0;
+    for (const style of PULSE_STYLES) {
+      const vault = EDM_PRESET_VAULT[style.id];
+      assert.ok(vault, `Missing EDM_PRESET_VAULT entry for ${style.id}`);
+      for (const seatKey of ['bass', 'harmony', 'lead', 'pad', 'uniqueSolo'] as const) {
+        assert.ok(vault[seatKey].length >= 2, `${style.id}.${seatKey} vault should have >=2 rotating presets`);
+        for (const opt of vault[seatKey]) {
+          checkSeat(`vault.${style.id}.${seatKey}`, opt.engine, opt.preset);
+          vaultCount++;
+        }
+      }
+    }
+    assert.ok(vaultCount >= 120, `Expected >=120 curated Plajah Pro Vault presets, got ${vaultCount}`);
+
+    // Verify all 6 Mix & Mastering Engineers resolve to real Pressing eras, staff engineers & Airwindows
+    assert.equal(MIX_ENGINEER_PROFILES.length, 6);
+    for (const eng of MIX_ENGINEER_PROFILES) {
+      assert.ok(eraById(eng.pressingEraId), `Engineer ${eng.id}: missing Pressing era ${eng.pressingEraId}`);
+      assert.ok(engIds.has(eng.pressingEngineerId), `Engineer ${eng.id}: missing Pressing staff ${eng.pressingEngineerId}`);
+      assert.ok(awNames.has(eng.airwindowsDrive), `Engineer ${eng.id}: missing Airwindows ${eng.airwindowsDrive}`);
+    }
+
+    // Verify Chora Music Council grounding includes EDM Decades, Engineers & Pro Presets
+    const grounding = knowledgeGrounding('edm', 'Club / DJ');
+    assert.ok(grounding.includes('EDM Chart Lineages'), 'Music Council grounding must include EDM Chart Lineages');
+    assert.ok(grounding.includes('EDM Mix Engineers'), 'Music Council grounding must include EDM Mix Engineers');
+    assert.ok(EDM_ERA_LINEAGES.length === 5);
+    assert.ok(edmCouncilGrounding('dubstep-wobble').includes('yeti-growl'));
   });
 });
 
@@ -276,13 +311,27 @@ describe('Pulse 8.3 — Track Generation, Listener-Unique Sections & Chora/MIDI 
     assert.ok(wobRates.size >= 4, `dubstep-wobble must cycle >=4 distinct wobble rates (1/2, 1/4, 1/8, 1/8T, 1/16), got ${wobRates.size}`);
     assert.ok(dubstep.notes.some((n) => n.seat === 'bass' && n.gateRate !== undefined), 'dubstep-wobble must fire Ghost-Gate chopped hits');
     assert.ok(dubstep.notes.some((n) => n.seat === 'bass' && n.vowel !== undefined), 'dubstep-wobble must sweep Throat vocal formants');
-    assert.equal(dubstep.seats.bass.preset, 'yeti-growl');
+    assert.ok(
+      EDM_PRESET_VAULT['dubstep-wobble'].bass.some((p) => p.preset === dubstep.seats.bass.preset),
+      `dubstep bass preset ${dubstep.seats.bass.preset} must come from Dubstep Pro Vault`,
+    );
     assert.ok(dubstep.seats.bass.fx?.some((f) => f.type === 'saturator'), 'dubstep bass must drive Plajah Saturator FX');
     assert.ok(dubstep.seats.pad.fx?.some((f) => f.type === 'gater'), 'dubstep pad must drive Plajah Gater FX');
     assert.ok(dubstep.fx.some((f) => f.kind === 'tapeStop'), 'dubstep-wobble intense builds must emit tapeStop fakeout');
     assert.equal(dubstep.seats.harmony.engine, 'lyra');
     assert.ok(dubstep.seats.harmony.preset.includes('flute'), 'dubstep-wobble must weave LYRA flute counter-melody');
     assert.ok(dubstep.notes.some((n) => n.seat === 'lead' && n.accent), 'dubstep-wobble must fire razor-lead accents');
+
+    // Verify different seeds hire distinct Mix Engineers & rotate different Pro Synth presets!
+    const engineersSeen = new Set<string>();
+    const leadPresetsSeen = new Set<string>();
+    for (let s = 1; s <= 12; s++) {
+      const tr = generatePulseTrack(makeStandalonePlan({ seed: s * 7919, styleId: 'trance', bars: 80 }));
+      engineersSeen.add(tr.mixEngineer.id);
+      leadPresetsSeen.add(tr.seats.lead.preset);
+    }
+    assert.ok(engineersSeen.size >= 3, `Expected >=3 distinct Mix Engineers across seeds, got ${engineersSeen.size}`);
+    assert.ok(leadPresetsSeen.size >= 3, `Expected >=3 rotating Pro Lead presets across seeds, got ${leadPresetsSeen.size}`);
   });
 
   it('keeps shared Drop 1 & Drop 2 identical across two devices while diverging during Listener-Unique Section', () => {
