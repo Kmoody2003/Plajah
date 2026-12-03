@@ -686,8 +686,13 @@ export async function fitLook(lookId: string, file: string): Promise<Record<stri
     report.faceLossAfterLikeness = +(await faceLoss()).toFixed(5);
     if ((report as any).__hair) d.fit.setHairShape((report as any).__hair);    // the measured hair goes on after the face is scored
     // eye colour from the reference irises
-    const iris = pixel(refFace, rl[468]?.x ? rl[468].x * 384 : (rl[33].x + rl[133].x) * 192, rl[468]?.y ? rl[468].y * 384 : (rl[159].y + rl[145].y) * 192, 2);
-    { const l = iris.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace).l; if (l > 0.03 && l < 0.45) { st.iris = `#${iris.clone().multiplyScalar(1.1).getHexString()}`; d.fit.applyIris?.(); } }
+    // eye colour: the iris ring (between the pupil and the limbus, landmarks 468-477), both eyes; very dark irises are
+    // kept dark (a near-black brown) instead of being skipped, which left the default colour on them
+    const ring = (c0: number, rim: number[]) => rim.map((k) => pixel(refFace, (rl[c0].x * 0.4 + rl[k].x * 0.6) * 384, (rl[c0].y * 0.4 + rl[k].y * 0.6) * 384, 1));
+    const iSamples = rl[477] ? [...ring(468, [469, 470, 471, 472]), ...ring(473, [474, 475, 476, 477])] : [pixel(refFace, (rl[33].x + rl[133].x) * 192, (rl[159].y + rl[145].y) * 192, 2)];
+    const iris = iSamples.reduce((a, c) => a.add(c), new THREE.Color(0, 0, 0)).multiplyScalar(1 / iSamples.length);
+    { const h = iris.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
+      if (h.l < 0.5) { st.iris = `#${new THREE.Color().setHSL(h.h, Math.min(0.6, h.s), Math.max(0.07, h.l * 1.1), THREE.SRGBColorSpace).getHexString()}`; d.fit.applyIris?.(); } }
     report.faceLoss = [+before.toFixed(4), +after.toFixed(4)];
     // colour: cheeks and above the forehead, corrected through the render
     const refCheek = pixel(refFace, rl[205].x * 384, rl[205].y * 384, 4).lerp(pixel(refFace, rl[425].x * 384, rl[425].y * 384, 4), 0.5);
@@ -696,24 +701,42 @@ export async function fitLook(lookId: string, file: string): Promise<Record<stri
     // skin tone straight from the photo's cheeks, kept in the human range (warm hue, not too pale or blue); HSL in sRGB
     const hsl = refCheek.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
     if (hsl.h < 0.14 || hsl.h > 0.95) await d.fit.setSkin(`#${new THREE.Color().setHSL(Math.min(0.09, Math.max(0.02, hsl.h > 0.5 ? 0.03 : hsl.h)), Math.min(0.55, Math.max(0.25, hsl.s)), Math.min(0.8, Math.max(0.12, hsl.l)), THREE.SRGBColorSpace).getHexString()}`);
-    // the photo's cheeks are lit and the skin colour is albedo: scale the skin until the avatar's rendered cheeks match
-    if (hsl.h < 0.14 || hsl.h > 0.95) for (let k = 0; k < 4; k++) {
-      setHelpersVisible(false);
-      const s = await faceShot(); if (!s) break;
-      const av = pixel(s.c, s.lm[205].x * 384, s.lm[205].y * 384, 4).lerp(pixel(s.c, s.lm[425].x * 384, s.lm[425].y * 384, 4), 0.5);
-      // brightness only: the hue stays the photo's (clamped above); per-channel gains drift it green or purple
-      const lum = (c: THREE.Color) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
-      const g = Math.max(0.6, Math.min(1.7, lum(refCheek) / Math.max(0.004, lum(av))));
-      if (Math.abs(g - 1) < 0.04) break;
-      const cur = new THREE.Color(st.skin);                                                   // hex (sRGB) → linear
-      await d.fit.setSkin(`#${new THREE.Color(Math.min(1, cur.r * g), Math.min(1, cur.g * g), Math.min(1, cur.b * g)).getHexString()}`);
-    }
-    report.skinRender = st.skin;
     if (refHair && st.outfit.hair !== 'bald') st.outfit.hairColor = `#${refHair.getHexString()}`;
     report.skin = st.skin; report.hairColor = st.outfit.hairColor;
     // ── the reference face's colouring onto the face vertices ──
     const tint = await transferFace(refFace, rl);
     if (tint) { report.faceTintVerts = tint.v.length; (report as any).__tint = tint; await d.fit.setSkin(st.skin, tint); }
+    // the photo's cheeks are lit and the skin colour is albedo, and the skin shader (subsurface) renders more saturated
+    // than its albedo: with the tint on, nudge the albedo's lightness, saturation and hue until the avatar's rendered
+    // cheeks match the photo's. Damped steps in HSL (per-channel gains drift the hue green or purple).
+    if (hsl.h < 0.14 || hsl.h > 0.95) {
+      // the render answers steeply (albedo × tint × base, then the shader), so a fixed step overshoots back and forth:
+      // each step's size halves when its direction flips, and the closest try is the one kept
+      let gl = 0.8, gs = 0.7, sl = 0, ss = 0, best: { skin: string; err: number } | null = null;
+      const R = refCheek.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
+      const wrap = (x: number) => x - Math.round(x);
+      for (let k = 0; k < 10; k++) {
+        setHelpersVisible(false);
+        const s = await faceShot(); if (!s) break;
+        const av = pixel(s.c, s.lm[205].x * 384, s.lm[205].y * 384, 4).lerp(pixel(s.c, s.lm[425].x * 384, s.lm[425].y * 384, 4), 0.5);
+        const A = av.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
+        const dl = R.l / Math.max(0.02, A.l), ds = R.s / Math.max(0.02, A.s), dh = wrap(R.h - A.h);
+        const err = Math.abs(Math.log(dl)) + 0.5 * Math.abs(Math.log(ds)) + 8 * Math.abs(dh);
+        ((report as any).skinLoop ??= []).push(`${st.skin} → #${av.getHexString(THREE.SRGBColorSpace)} ${err.toFixed(3)}`);
+        if (!best || err < best.err) best = { skin: st.skin, err };
+        if (Math.abs(dl - 1) < 0.04 && Math.abs(ds - 1) < 0.08 && Math.abs(dh) < 0.008) break;
+        if (sl && Math.sign(dl - 1) !== sl) gl *= 0.5;
+        if (ss && Math.sign(ds - 1) !== ss) gs *= 0.5;
+        sl = Math.sign(dl - 1); ss = Math.sign(ds - 1);
+        const cur = new THREE.Color(st.skin).getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
+        const hue = Math.min(0.11, Math.max(0.01, (cur.h > 0.5 ? cur.h - 1 : cur.h) + dh * 0.6));   // skin hues: red-orange
+        const next = new THREE.Color().setHSL(hue, Math.min(0.75, Math.max(0.15, cur.s * Math.pow(Math.max(0.6, Math.min(1.5, ds)), gs))),
+          Math.min(0.88, Math.max(0.06, cur.l * Math.pow(Math.max(0.6, Math.min(1.6, dl)), gl))), THREE.SRGBColorSpace);
+        await d.fit.setSkin(`#${next.getHexString()}`, tint ?? undefined);
+      }
+      if (best && best.skin !== st.skin) await d.fit.setSkin(best.skin, tint ?? undefined);
+    }
+    report.skin = st.skin;
     // ── identity (DEVELOPMENT ONLY): tune the face sculpt to raise the ArcFace cosine against the reference ──
     // scripts/avatar/identityServer.py on 127.0.0.1:51130; skipped when it isn't running. The likeness shape stays on.
     report.identity = await identityTune(lookId, params as any);
