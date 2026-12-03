@@ -96,6 +96,22 @@ export const PLAJAH_CHANNELS: readonly PlajahChannel[] = [
     onAir: true,
     scheduleId: 'plajah_horror_classics',
   },
+  {
+    id: 'pulse',
+    sub: 3,
+    name: 'Pulse',
+    tagline: 'A DJ set made live on your screen. Ask for the drop.',
+    kind: 'generative',
+    onAir: false,
+  },
+  {
+    id: 'opus',
+    sub: 4,
+    name: 'Opus',
+    tagline: 'Public-domain masterworks and whole symphonies composed for your room.',
+    kind: 'generative',
+    onAir: false,
+  },
 ];
 
 /** The guide number for a first-party channel — always `8.N`. */

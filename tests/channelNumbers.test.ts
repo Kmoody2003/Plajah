@@ -132,6 +132,15 @@ test('The Endless Hour is 8.1', () => {
   assert.equal(plajahNumber(eh!), '8.1');
 });
 
+test('Pulse is 8.3 and Opus is 8.4', () => {
+  const pulse = findPlajahChannel('pulse');
+  assert.ok(pulse, 'Pulse should be in the first-party lineup');
+  assert.equal(plajahNumber(pulse!), '8.3');
+  const opus = findPlajahChannel('opus');
+  assert.ok(opus, 'Opus should be in the first-party lineup');
+  assert.equal(plajahNumber(opus!), '8.4');
+});
+
 test('a first-party channel is never a bare major', () => {
   // The whole reason for sub-numbering a band that holds one channel: a bare "8" would have to
   // become "8.1" the day a second arrived, renumbering an address people already have.

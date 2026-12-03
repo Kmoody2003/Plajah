@@ -26,6 +26,9 @@ import { fadeVolume, playAudible, type FadeHandle } from '../utils/audioFade';
 /** Channel-change audio ramp. Long enough to read as a tune-in, short enough not to feel broken. */
 const CHANNEL_FADE_MS = 2000;
 import EndlessHourPlayer from './tv/EndlessHourPlayer';
+// The other two generative channels carry their own engines, so they load only when tuned.
+const PulsePlayer = React.lazy(() => import('./tv/PulsePlayer'));
+const OpusPlayer = React.lazy(() => import('./tv/OpusPlayer'));
 import { getPlatformInfo } from '../hooks/usePlatform';
 import { isShellFocused, setShellFocus } from '../hooks/useTvShellFocus';
 import { isTvOverlayOpen } from '../hooks/useTvOverlay';
@@ -1532,6 +1535,10 @@ const LiveTvPlus: React.FC<{
             re-mounting it would restart a session someone is inside. */}
         {playing?.plajahId === 'endless-hour' ? (
           <EndlessHourPlayer muted={muted} />
+        ) : playing?.plajahId === 'pulse' ? (
+          <React.Suspense fallback={null}><PulsePlayer muted={muted} /></React.Suspense>
+        ) : playing?.plajahId === 'opus' ? (
+          <React.Suspense fallback={null}><OpusPlayer muted={muted} /></React.Suspense>
         ) : (
         <>
         {/* Keyed per scheduled slot so a repeat of the same url still reloads the player. */}
