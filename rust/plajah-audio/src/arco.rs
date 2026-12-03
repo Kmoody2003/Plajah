@@ -59,6 +59,12 @@ const A_MARCATO: usize = 9;
 const A_SNAP: usize = 10;
 
 pub const MAX_PLAYERS: usize = 8;
+
+/// A released section note this far down is buried under the rest of the section, but its strings
+/// would go on being simulated for seconds, which is most of the cost of full-orchestra writing.
+/// It is faded out and freed instead. Solo parts ring out in full.
+const SECTION_RELEASE_FLOOR: f32 = 1.0e-3;
+const SECTION_FADE_SEC: f32 = 0.06;
 const MAX_MODES: usize = 10;
 const TBUF: usize = 4096; // transverse loop: E1 at 96 kHz fits twice
 const RBUF: usize = 2048; // torsional loop
@@ -453,6 +459,8 @@ pub struct ArcoVoice {
     t: u32,
     released: bool,
     level: f32,
+    /// Gain of the fade that frees a released section note; 1 until it starts.
+    tail_gain: f32,
     /// This sample's summed bridge force (already scaled), for the deep-body bus.
     pub bus_out: f32,
 }
@@ -486,6 +494,7 @@ impl ArcoVoice {
             t: 0,
             released: true,
             level: 0.0,
+            tail_gain: 1.0,
             bus_out: 0.0,
         }
     }
@@ -499,6 +508,7 @@ impl ArcoVoice {
             pl.clear();
         }
         self.level = 0.0;
+        self.tail_gain = 1.0;
         self.released = true;
         self.t = 0;
         self.bus_out = 0.0;
@@ -514,7 +524,7 @@ impl ArcoVoice {
         if self.is_bowed() && !self.released && !matches!(self.artic, A_SPICCATO) {
             return false;
         }
-        self.t as f32 > self.sr * 0.1 && self.level < 1.5e-5
+        self.t as f32 > self.sr * 0.1 && (self.level < 1.5e-5 || self.tail_gain <= 0.0)
     }
 
     fn sound_point(&self, p: &Params, fd: &Fiddle) -> f32 {
@@ -1043,6 +1053,15 @@ impl ArcoVoice {
         self.bus_out = bus * self.norm;
         let a = ol.abs().max(or.abs());
         self.level = if a > self.level { a } else { self.level * 0.9995 };
+        // Once the fade has started it finishes, so a ripple in the level cannot pump it.
+        let fading = self.tail_gain < 1.0
+            || (self.released && self.role.players > 1 && self.level < SECTION_RELEASE_FLOOR && self.t as f32 > self.sr * 0.1);
+        if fading {
+            self.tail_gain = (self.tail_gain - 1.0 / (SECTION_FADE_SEC * self.sr)).max(0.0);
+        }
+        let ol = ol * self.tail_gain;
+        let or = or * self.tail_gain;
+        self.bus_out *= self.tail_gain;
         self.t = self.t.wrapping_add(1);
         if !ol.is_finite() || !or.is_finite() || !self.bus_out.is_finite() {
             self.reset();

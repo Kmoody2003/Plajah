@@ -7,6 +7,7 @@
 
 import { E, F, L, MOD_SOURCE, O, P, env, flt, lfo, osc } from './params';
 import { DEFAULT_MACROS, newPatch, type OndaPatch } from './patch';
+import { ONDA_PRO_PRESETS } from './presetsPro';
 
 type Build = Partial<Omit<OndaPatch, 'id' | 'version'>> & { params?: Record<number, number> };
 
@@ -14,9 +15,13 @@ function preset(name: string, category: string, tags: string[], b: Build): OndaP
   const p = newPatch(name, category);
   p.tags = tags;
   p.author = 'Plajah';
+  if (b.description) p.description = b.description;
   if (b.tables) p.tables = b.tables;
   if (b.params) p.params = b.params;
   if (b.routes) p.routes = b.routes;
+  if (b.motions) p.motions = b.motions;
+  if (b.arp) p.arp = b.arp;
+  if (b.gate) p.gate = b.gate;
   p.macros = (b.macros ?? DEFAULT_MACROS).map((m) => ({ ...m }));
   if (b.spatial) p.spatial = b.spatial;
   return p;
@@ -546,6 +551,7 @@ export const FACTORY_PRESETS: OndaPatch[] = [
       ...A(0.0), [env(0, E.DECAY)]: 0.26, [env(0, E.SUSTAIN)]: 0.64, [env(0, E.RELEASE)]: 0.18,
     },
   }),
+  ...ONDA_PRO_PRESETS,
 ];
 
 export const PRESET_CATEGORIES = [...new Set(FACTORY_PRESETS.map((p) => p.category))];

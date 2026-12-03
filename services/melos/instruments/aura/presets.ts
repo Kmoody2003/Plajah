@@ -11,6 +11,7 @@
 
 import { P, O, F, E, L, osc, flt, env, lfo, A, SP, RV, MOD_SOURCE } from './params';
 import type { PadTarget, AuraModRoute, AuraArpConfig } from './patch';
+import { AURA_PRO_PRESETS } from './presetsPro';
 
 export type AuraCategory =
   | 'modular60s'
@@ -19,7 +20,13 @@ export type AuraCategory =
   | 'poly70s'
   | 'strings70s'
   | 'keys60s70s'
-  | 'cosmic70s';
+  | 'cosmic70s'
+  | 'edmClub'
+  | 'hiphopRnb'
+  | 'cinematic'
+  | 'arpSeq'
+  | 'gatedPulse'
+  | 'crazyFx';
 
 export const AURA_CATEGORY_ORDER: AuraCategory[] = [
   'modular60s',
@@ -29,6 +36,12 @@ export const AURA_CATEGORY_ORDER: AuraCategory[] = [
   'strings70s',
   'keys60s70s',
   'cosmic70s',
+  'edmClub',
+  'hiphopRnb',
+  'cinematic',
+  'arpSeq',
+  'gatedPulse',
+  'crazyFx',
 ];
 
 export const AURA_CATEGORY_LABELS: Record<AuraCategory, string> = {
@@ -39,6 +52,12 @@ export const AURA_CATEGORY_LABELS: Record<AuraCategory, string> = {
   strings70s: 'Strings & Tape',
   keys60s70s: 'Vintage Keys',
   cosmic70s: 'Cosmic & Seq',
+  edmClub: 'EDM & Club',
+  hiphopRnb: 'Hip-Hop & R&B',
+  cinematic: 'Cinematic & Score',
+  arpSeq: 'Arp & 960 Seq',
+  gatedPulse: 'Gated & Pulse',
+  crazyFx: 'Crazy & FX',
 };
 
 export type AuraMacro = 'warmth' | 'cutoff' | 'resonance' | 'aura' | 'ensemble' | 'space';
@@ -1840,6 +1859,7 @@ export const AURA_PRESETS: AuraPreset[] = [
     },
     arp: { enabled: true, mode: 'seq', rate: '1/16', gate: 0.55, octaves: 1, steps: [0, 7, 10, 12, 7, 3, 5, 7] },
   },
+  ...AURA_PRO_PRESETS,
 ];
 
 export const DEFAULT_AURA_PRESET: AuraPreset = AURA_PRESETS.find((p) => p.id === 'aura-cs80-bladerunner') ?? AURA_PRESETS[0];

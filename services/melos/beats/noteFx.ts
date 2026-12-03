@@ -374,12 +374,16 @@ function auraArp(raw: Record<string, unknown>): ArpPatch {
   };
 }
 
-/** The arp this owner plays through, or null. Reads the shared block, else AURA's own. */
+/** The arp this owner plays through, or null. Reads the shared block, else patch-embedded arp (ArpPatch or AURA 960). */
 export function ownerArp(owner: NoteFxOwner | undefined | null, patch?: Record<string, unknown>): ArpPatch | null {
   const raw = owner?.arp;
   if (raw && raw.enabled) return { ...defaultArpPatch(), ...(raw as Partial<ArpPatch>) };
-  const aura = patch?.arp as Record<string, unknown> | undefined;
-  return aura?.enabled ? auraArp(aura) : null;
+  const embedded = patch?.arp as Record<string, unknown> | undefined;
+  if (!embedded?.enabled) return null;
+  if (typeof embedded.order === 'string' && typeof embedded.rate === 'number') {
+    return { ...defaultArpPatch(), ...(embedded as Partial<ArpPatch>), enabled: true };
+  }
+  return auraArp(embedded);
 }
 
 export interface ResolvedChain {

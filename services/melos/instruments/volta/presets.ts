@@ -1,14 +1,44 @@
+import type { ArpPatch } from '../../arp';
+import type { PresetGateSpec } from '../onda/patch';
 import { VOLTA, voltaDefaults } from './params';
+import { VOLTA_PRO_PRESETS } from './presetsPro';
 
-export type VoltaCategory = 'vintage' | 'westcoast' | 'modern' | 'hybrid';
+export type VoltaCategory =
+  | 'vintage'
+  | 'westcoast'
+  | 'modern'
+  | 'hybrid'
+  | 'edm'
+  | 'hiphop_rnb'
+  | 'cinematic'
+  | 'arp'
+  | 'gated'
+  | 'fx';
 
-export const VOLTA_CATEGORY_ORDER: VoltaCategory[] = ['vintage', 'westcoast', 'modern', 'hybrid'];
+export const VOLTA_CATEGORY_ORDER: VoltaCategory[] = [
+  'vintage',
+  'westcoast',
+  'modern',
+  'hybrid',
+  'edm',
+  'hiphop_rnb',
+  'cinematic',
+  'arp',
+  'gated',
+  'fx',
+];
 
 export const VOLTA_CATEGORY_LABELS: Record<VoltaCategory, string> = {
   vintage: "Vintage '74 Analog",
   westcoast: 'West-Coast & TZ-FM',
   modern: 'Modern Cytomic Hybrid',
   hybrid: 'Super-Synth Morph',
+  edm: 'EDM & Club',
+  hiphop_rnb: 'Hip-Hop & R&B',
+  cinematic: 'Cinematic & Score',
+  arp: 'Arp & Seq',
+  gated: 'Gated',
+  fx: 'Crazy & FX',
 };
 
 export type VoltaMacro = 'morph' | 'cutoff' | 'resonance' | 'fold' | 'sag' | 'ensemble';
@@ -48,6 +78,8 @@ export interface VoltaPreset {
   circuitNotes: string;
   params: Record<number, number>;
   macros: Record<VoltaMacro, number>;
+  arp?: Partial<ArpPatch>;
+  gate?: PresetGateSpec;
 }
 
 const mk = (
@@ -425,6 +457,7 @@ export const VOLTA_PRESETS: VoltaPreset[] = [
     },
     { morph: 0.32, fold: 0.24, sag: 0.38, ensemble: 0.42 },
   ),
+  ...VOLTA_PRO_PRESETS,
 ];
 
 export const DEFAULT_VOLTA_PRESET = VOLTA_PRESETS.find((p) => p.id === 'volta-super-monolith') ?? VOLTA_PRESETS[0];

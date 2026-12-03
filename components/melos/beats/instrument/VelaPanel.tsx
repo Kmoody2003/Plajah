@@ -17,6 +17,7 @@ import { SUITE, presetsFor, type SuiteInstrument } from '../../../../services/me
 import type { VelaMacro } from '../../../../services/melos/instruments/vela/presets';
 import { M } from '../../../../services/melos/instruments/vela/params';
 import { syncPadWithTrack } from '../../../../services/melos/beats/instrumentFactory';
+import { applyPresetNoteFx } from '../../../../services/melos/beats/presetHub';
 import { liveBus, now as liveNow } from '../../../../services/melos/beats/band/live/events';
 import { PANEL_SEAT_INTROS } from '../../../../services/melos/beats/band/live/lineAudio';
 import { InstrumentBandSeat } from './InstrumentBandSeat';
@@ -86,6 +87,7 @@ export const VelaPanel: React.FC<Props> = ({ track, onMutate, onClose, embedded 
       t.instrument.patch = { ...next, params: { ...next.params } } as unknown as Record<string, unknown>;
       t.instrument.presetName = preset.name;
       t.name = preset.name;
+      applyPresetNoteFx(t, preset.arp, preset.gate);
       syncPadWithTrack(d, track.id);
       pushPatch(next);
     });

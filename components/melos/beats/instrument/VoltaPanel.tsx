@@ -24,6 +24,9 @@ import {
 import type { ArrangeTrack, GrooveDoc } from '../../../../services/melos/beats/grooveDoc';
 import { BeatsEngine } from '../../../../services/melos/beats/engine/BeatsEngine';
 import { syncPadWithTrack } from '../../../../services/melos/beats/instrumentFactory';
+import { applyPresetNoteFx } from '../../../../services/melos/beats/presetHub';
+import { defaultArpPatch, type ArpPatch } from '../../../../services/melos/arp';
+import { ArpPanel } from './ArpPanel';
 import { liveBus, now as liveNow } from '../../../../services/melos/beats/band/live/events';
 import { PANEL_SEAT_INTROS } from '../../../../services/melos/beats/band/live/lineAudio';
 import {
@@ -127,7 +130,7 @@ function effectiveParams(patch: VoltaPatch): Record<number, number> {
     const id = Number(k);
     if (Number.isFinite(id) && Number.isFinite(v)) base[id] = v;
   }
-  const merged = expandVoltaMacros(patch.macros, base);
+  const merged = expandVoltaMacros(base, patch.macros);
   return { ...base, ...merged };
 }
 
@@ -280,6 +283,7 @@ export const VoltaPanel: React.FC<Props> = ({ track, onMutate, onClose, embedded
       t.instrument.patch = serializeVoltaPatch(next);
       t.instrument.presetName = preset.name;
       t.name = preset.name;
+      applyPresetNoteFx(t, preset.arp, preset.gate);
       syncPadWithTrack(d, track.id);
       patchRef.current = next;
       pushPatchToEngine(next);
@@ -392,7 +396,7 @@ export const VoltaPanel: React.FC<Props> = ({ track, onMutate, onClose, embedded
 
     const pcmL = new Float32Array(1024);
     const pcmR = new Float32Array(1024);
-    const specBuf = new Uint8Array(512);
+    const specBuf = new Float32Array(512);
     let raf = 0;
     let probeTick = 0;
 
@@ -527,7 +531,8 @@ export const VoltaPanel: React.FC<Props> = ({ track, onMutate, onClose, embedded
         const drawBins = Math.min(bins || 128, 128);
         const barW = Math.max(2, (w - 16) / drawBins);
         for (let i = 0; i < drawBins; i++) {
-          const v = (specBuf[i] ?? 0) / 255;
+          const db = specBuf[i] ?? -100;
+          const v = Number.isFinite(db) ? Math.max(0, Math.min(1, (db + 100) / 100)) : 0;
           const bh = Math.max(2, v * (h - 24));
           ctx.fillStyle = i < drawBins * 0.35 ? '#F59E0B' : '#06B6D4';
           ctx.fillRect(8 + i * barW, h - 10 - bh, Math.max(1.5, barW - 1), bh);
@@ -1151,6 +1156,30 @@ export const VoltaPanel: React.FC<Props> = ({ track, onMutate, onClose, embedded
           </div>
         </div>
       </div>
+
+      {/* ── Arpeggiator & Step Parameter-Lock Engine ── */}
+      <ArpPanel
+        arp={{ ...defaultArpPatch(), ...((track.instrument?.arp || {}) as Partial<ArpPatch>) }}
+        lockTargets={[
+          { id: VOLTA.LADDER_CUTOFF, name: 'Ladder Cutoff' },
+          { id: VOLTA.LADDER_RES, name: 'Ladder Res' },
+          { id: VOLTA.SVF_CUTOFF, name: 'SVF Cutoff' },
+          { id: VOLTA.WAVEFOLD, name: 'Wavefold' },
+          { id: VOLTA.FM_TZ, name: 'Thru-Zero FM' },
+          { id: VOLTA.DIODE_CLIP, name: 'Diode Stage' },
+          { id: VOLTA.VINTAGE_MORPH, name: 'Era Morph' },
+        ]}
+        onChange={(fn) => {
+          onMutate((d) => {
+            const t = d.arrangement.find((x) => x.id === track.id);
+            if (!t?.instrument) return;
+            const next: ArpPatch = { ...defaultArpPatch(), ...((t.instrument.arp || {}) as Partial<ArpPatch>) };
+            next.steps = next.steps.map((s) => ({ ...s, locks: s.locks.map((l) => ({ ...l })) }));
+            fn(next);
+            t.instrument.arp = next as unknown as Record<string, unknown>;
+          });
+        }}
+      />
 
       {/* ── Session Band Seat (Nova · Synthesizers) ── */}
       <InstrumentBandSeat

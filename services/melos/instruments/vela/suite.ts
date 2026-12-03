@@ -281,6 +281,80 @@ export const CANTUS_PRESETS: VelaPreset[] = [
     },
     macros: macros(0.56, 0.24, 0.48, 0.38),
   },
+  {
+    id: 'cantus-cine-epic-choir', name: 'Epic Trailer Anthem Choir', family: 'voices',
+    blurb: 'Cinematic · monumental cathedral choir',
+    description: 'Colossal wide-vowel trailer choir with commanding upper-harmonic sheen and soaring hall tail.',
+    params: {
+      ...body(0.86, 0.006, 0.36, 0.62, 0.46, 6, 0.48, 0.3),
+      ...sung(0.88, 0.62, 0.52), ...overtone(0.66, 0.36, 0.18), ...waver(0.18, 0.24),
+      ...breath(0, 0.64, 0.32, 0.44, 0.36), ...life(0.58, 0.34, 0.6, 0.44, 0.1),
+      ...evolve(0.44, 0.72, 0.44), ...veil(0.76, 0.94, 0.86, 0.9, 0.26, 1, 0.16), ...trim(0.44),
+    },
+    macros: macros(0.6, 0.28, 0.58, 0.48),
+  },
+  {
+    id: 'cantus-hh-haunted-choir', name: 'Dark Trap Haunted Choir', family: 'voices',
+    blurb: 'Hip-Hop · shadowy gothic formant pad',
+    description: 'Moody low-formant dark vocal choir tailored for Atlanta dark trap, drill, and gothic melodies.',
+    params: {
+      ...body(0.74, 0.008, 0.26, 0.58, 0.54, 6, 0.46, 0.28),
+      ...sung(0.86, 0.26, 0.46), ...overtone(0.54, 0.28, 0.16), ...waver(0.22, 0.26),
+      ...buzz(0.24), ...breath(1, 0.52, 0.38, 0.32, 0.32), ...life(0.52, 0.3, 0.54, 0.38, 0.1),
+      ...evolve(0.36, 0.66, 0.38), ...veil(0.72, 0.88, 0.8, 0.86, 0.16, 0, 0.22), ...trim(0.42),
+    },
+    macros: macros(0.5, 0.26, 0.48, 0.44),
+  },
+  {
+    id: 'cantus-rnb-velvet-vox', name: 'R&B Velvet Vocal Cloud', family: 'pad',
+    blurb: 'R&B · silky airy lush vocal chords',
+    description: 'Intimate breathy vocal chord bed floating smoothly behind Neo-Soul and Trap Soul arrangements.',
+    params: {
+      ...body(0.68, 0.005, 0.28, 0.54, 0.5, 6, 0.48, 0.34),
+      ...sung(0.78, 0.48, 0.5), ...overtone(0.5, 0.42, 0.22), ...waver(0.16, 0.24),
+      ...breath(1, 0.48, 0.42, 0.36, 0.3), ...life(0.54, 0.26, 0.52, 0.4, 0.1),
+      ...evolve(0.46, 0.66, 0.42), ...veil(0.72, 0.84, 0.76, 0.88, 0.22, 1, 0.2), ...trim(0.42),
+    },
+    macros: macros(0.48, 0.22, 0.46, 0.48),
+  },
+  {
+    id: 'cantus-metal-symphonic-chant', name: 'Symphonic Metal Dark Chant', family: 'voices',
+    blurb: 'Rock / Metal · guttural choral wall',
+    description: 'Commanding kargyraa-tinged dark male choir engineered to soar over distorted drop-tuned guitars.',
+    params: {
+      ...body(0.9, 0.004, 0.22, 0.56, 0.48, 6, 0.4, 0.22),
+      ...sung(0.84, 0.38, 0.36), ...overtone(0.68, 0.32, 0.14), ...waver(0.16, 0.26),
+      ...buzz(0.54), ...breath(0, 0.66, 0.32, 0.44, 0.38), ...life(0.44, 0.28, 0.58, 0.4, 0.12),
+      ...evolve(0.24, 0.62, 0.32), ...veil(0.64, 0.86, 0.74, 0.84, 0.12), ...trim(0.44),
+    },
+    macros: macros(0.58, 0.28, 0.62, 0.38),
+  },
+  {
+    id: 'cantus-gate-trance-choir', name: 'Trance Gated Vocal Choir', family: 'voices',
+    blurb: 'Gated · euphoric 16th vocal stutter',
+    description: 'Luminous overtone-rich euphoric choir sliced cleanly by a classic 16th-note trance gate.',
+    params: {
+      ...body(0.8, 0.005, 0.28, 0.56, 0.46, 6, 0.46, 0.32),
+      ...sung(0.84, 0.66, 0.44), ...overtone(0.64, 0.4, 0.18), ...waver(0.14, 0.26),
+      ...breath(0, 0.58, 0.3, 0.44, 0.34), ...life(0.48, 0.26, 0.56, 0.36, 0.12),
+      ...evolve(0.08, 0.64, 0.34), ...veil(0.72, 0.88, 0.78, 0.88, 0.36, 1, 0.16), ...trim(0.43),
+    },
+    macros: macros(0.56, 0.24, 0.62, 0.42),
+    gate: { rate: 4, duty: 0.66, pattern: 'x-xx-xx-x-xx-x-x' },
+  },
+  {
+    id: 'cantus-arp-ethereal-voices', name: 'Ethereal Overtone Voice Arp', family: 'voices',
+    blurb: 'Arp · shimmering angelic vocal steps',
+    description: 'Bright vocal formants arpeggiating smoothly across two octaves for cinematic electronic & ambient intros.',
+    params: {
+      ...body(0.76, 0.004, 0.2, 0.5, 0.48, 6, 0.44, 0.34),
+      ...sung(0.86, 0.68, 0.36), ...overtone(0.72, 0.38, 0.12), ...waver(0.14, 0.28),
+      ...breath(0, 0.56, 0.26, 0.44, 0.32), ...life(0.4, 0.22, 0.54, 0.34, 0.12),
+      ...evolve(0.12, 0.6, 0.3), ...veil(0.74, 0.9, 0.8, 0.88, 0.38, 1, 0.16), ...trim(0.43),
+    },
+    macros: macros(0.54, 0.22, 0.68, 0.38),
+    arp: { enabled: true, order: 'updown', rate: 4, octaves: 2, gate: 0.74, swing: 0 },
+  },
 ];
 
 // ── ISON ─────────────────────────────────────────────────────────────────────
@@ -429,6 +503,67 @@ export const ISON_PRESETS: VelaPreset[] = [
     },
     macros: macros(0.46, 0.4, 0.44, 0.66),
   },
+  {
+    id: 'ison-scifi-void-sub', name: 'Deep Space Sub-Void Drone', family: 'soundscape',
+    blurb: 'Sci-Fi · tectonic sub-harmonic orbit',
+    description: 'Massive slowly morphing sub-harmonic drone anchoring cosmic sci-fi and interstellar cinema scores.',
+    params: {
+      ...body(0.44, 0.018, 0.36, 0.82, 0.58, 4, 0.5, 0.12),
+      ...sung(0.42, 0.18, 0.64, true), ...overtone(0.06, 0.44, 0.28), ...waver(0.04, 0.08),
+      ...breath(1, 0.48, 0.42, 0.24, 0.2), ...life(0.56, 0.58, 0.08, 0.32, 0.03),
+      ...evolve(0.74, 0.82, 0.92), ...veil(0.76, 0.96, 0.88, 0.88, 0.24, 2, 0.28), ...trim(0.42),
+    },
+    macros: macros(0.46, 0.46, 0.32, 0.62),
+  },
+  {
+    id: 'ison-horror-dread-floor', name: 'Horror Dread Tension Bed', family: 'soundscape',
+    blurb: 'Horror · uneasy inharmonic slow rumble',
+    description: 'Dark bowed mineral-metal drone creeping through unsettling slow beating for thriller suspense.',
+    params: {
+      ...body(0.66, 0.075, 0.42, 0.8, 0.48, 2, 0.42, 0.14),
+      ...sung(0.54, 0.14, 0.68, true), ...overtone(0.14, 0.52, 0.24), ...waver(0.08, 0.12),
+      ...breath(0, 0.52, 0.56, 0.32, 0.26), ...life(0.72, 0.64, 0.09, 0.42, 0.04),
+      ...evolve(0.68, 0.88, 0.9), ...veil(0.78, 0.94, 0.88, 0.86, 0.16, 3, 0.32), ...trim(0.38),
+    },
+    macros: macros(0.5, 0.56, 0.28, 0.72),
+  },
+  {
+    id: 'ison-cyberpunk-powergrid', name: 'Cyberpunk Powergrid Hum', family: 'sustained',
+    blurb: 'Cyberpunk · industrial metallic bourdon',
+    description: 'Gritty resonant steel transformer hum slowly drifting across industrial harmonic overtones.',
+    params: {
+      ...body(0.72, 0.032, 0.3, 0.76, 0.42, 2, 0.32, 0.16),
+      ...sung(0.44, 0.36, 0.48, true), ...overtone(0.16, 0.36, 0.18), ...waver(0.04, 0.14),
+      ...buzz(0.36), ...breath(0, 0.6, 0.44, 0.46, 0.28), ...life(0.5, 0.7, 0.16, 0.28, 0.06),
+      ...evolve(0.48, 0.74, 0.84), ...veil(0.64, 0.86, 0.76, 0.82, 0.12), ...trim(0.42),
+    },
+    macros: macros(0.56, 0.48, 0.24, 0.48),
+  },
+  {
+    id: 'ison-techno-dark-fifth', name: 'Melodic Techno Dark Fifth Bed', family: 'sustained',
+    blurb: 'EDM · brooding warehouse tension drone',
+    description: 'Deep harmonic fifth bed engineered to hold dark hypnotic atmosphere underneath techno & progressive house.',
+    params: {
+      ...body(0.56, 0.014, 0.34, 0.74, 0.5, 3, 0.44, 0.18),
+      ...sung(0.38, 0.32, 0.46), ...overtone(0.08, 0.38, 0.22), ...waver(0.04, 0.14),
+      ...breath(1, 0.54, 0.38, 0.36, 0.24), ...life(0.44, 0.62, 0.14, 0.3, 0.05),
+      ...evolve(0.56, 0.66, 0.82), ...veil(0.66, 0.86, 0.76, 0.84, 0.22, 2), ...trim(0.44),
+    },
+    macros: macros(0.5, 0.38, 0.32, 0.44),
+  },
+  {
+    id: 'ison-gate-trance-drone', name: 'Gated Sub-Harmonic Drone', family: 'sustained',
+    blurb: 'Gated · pulsing hypnotic drone bed',
+    description: 'Warm deep reed-organ drone rhythmically sliced into hypnotic 16th-note trance & cinema pulses.',
+    params: {
+      ...body(0.58, 0.012, 0.32, 0.72, 0.48, 3, 0.42, 0.18),
+      ...sung(0.36, 0.42, 0.42), ...overtone(0.06, 0.36, 0.22), ...waver(0.04, 0.12),
+      ...breath(1, 0.56, 0.36, 0.4, 0.24), ...life(0.42, 0.64, 0.18, 0.28, 0.06),
+      ...evolve(0.14, 0.62, 0.78), ...veil(0.64, 0.84, 0.74, 0.82, 0.18, 1), ...trim(0.44),
+    },
+    macros: macros(0.52, 0.36, 0.28, 0.4),
+    gate: { rate: 4, duty: 0.64, pattern: 'x-xx-x-xx-xx-x-x' },
+  },
 ];
 
 // ── PNEUMA ───────────────────────────────────────────────────────────────────
@@ -563,6 +698,68 @@ export const PNEUMA_PRESETS: VelaPreset[] = [
       ...evolve(0.2, 0.54, 0.24), ...veil(0.56, 0.74, 0.6, 0.8, 0.05), ...trim(0.5),
     },
     macros: macros(0.7, 0.16, 0.2, 0.32),
+  },
+  {
+    id: 'pneuma-hh-trap-flute', name: 'Atlanta Dark Trap Breath Flute', family: 'sustained',
+    blurb: 'Hip-Hop · smoky minor trap flute',
+    description: 'Gritty overblown wooden flute with sharp breath chuff and spooky room decay for Future/Metro trap leads.',
+    params: {
+      ...body(0.26, 0.012, 0.18, 0.34, 0.56, 3, 0.32, 0.54),
+      ...sung(0.52, 0.48, 0.26), ...overtone(0.22, 0.24, 0.18), ...waver(0.32, 0.34),
+      ...breath(1, 0.74, 0.88, 0.56, 0.48), ...life(0.44, 0.14, 0.42, 0.54, 0.24),
+      ...evolve(0.12, 0.58, 0.2), ...veil(0.54, 0.76, 0.62, 0.78, 0.08), ...trim(0.52),
+    },
+    macros: macros(0.8, 0.2, 0.2, 0.32),
+  },
+  {
+    id: 'pneuma-lofi-bamboo-air', name: 'Lo-Fi Chill Bamboo Flute', family: 'sustained',
+    blurb: 'Lo-Fi / R&B · warm nostalgic breath',
+    description: 'Soft hazy bamboo air flute drifting gently with slow pitch waver for chillhop, boom bap, and Neo-Soul.',
+    params: {
+      ...body(0.22, 0.008, 0.22, 0.36, 0.6, 3, 0.4, 0.5),
+      ...sung(0.48, 0.44, 0.3), ...overtone(0.14, 0.26, 0.2), ...waver(0.3, 0.24),
+      ...breath(1, 0.62, 0.88, 0.42, 0.38), ...life(0.48, 0.16, 0.36, 0.58, 0.18),
+      ...evolve(0.24, 0.56, 0.28), ...veil(0.58, 0.76, 0.64, 0.82, 0.08), ...trim(0.48),
+    },
+    macros: macros(0.74, 0.18, 0.2, 0.38),
+  },
+  {
+    id: 'pneuma-scifi-solar-wind', name: 'Sci-Fi Solar Wind Pad', family: 'soundscape',
+    blurb: 'Sci-Fi · spectral cosmic wind wash',
+    description: 'Ethereal air-dominated space wind sweeping through shimmering fifth-harmonic cavities.',
+    params: {
+      ...body(0.2, 0.036, 0.52, 0.34, 0.64, 5, 0.5, 0.22),
+      ...sung(0.82, 0.24, 0.58), ...overtone(0.12, 0.46, 0.38), ...waver(0.12, 0.16),
+      ...breath(1, 0.54, 0.95, 0.38, 0.32), ...life(0.76, 0.14, 0.22, 0.68, 0.06),
+      ...evolve(0.58, 0.5, 0.6), ...veil(0.76, 0.94, 0.84, 0.88, 0.22, 2, 0.32), ...trim(0.5),
+    },
+    macros: macros(0.76, 0.2, 0.34, 0.58),
+  },
+  {
+    id: 'pneuma-arp-desert-flute', name: 'Desert Wind Panpipe Arp', family: 'sustained',
+    blurb: 'Arp · breathy 16th cane melody',
+    description: 'Airy wooden panpipe notes fluttering across a gentle two-octave arpeggio with spacious desert echo.',
+    params: {
+      ...body(0.24, 0.014, 0.24, 0.32, 0.6, 3, 0.44, 0.48),
+      ...sung(0.56, 0.5, 0.3), ...overtone(0.16, 0.28, 0.2), ...waver(0.22, 0.34),
+      ...breath(1, 0.68, 0.87, 0.52, 0.46), ...life(0.46, 0.16, 0.4, 0.56, 0.22),
+      ...evolve(0.1, 0.58, 0.22), ...veil(0.6, 0.8, 0.66, 0.82, 0.12), ...trim(0.48),
+    },
+    macros: macros(0.76, 0.2, 0.24, 0.36),
+    arp: { enabled: true, order: 'updown', rate: 4, octaves: 2, gate: 0.68, swing: 0.08 },
+  },
+  {
+    id: 'pneuma-gate-trance-breath', name: 'Trance Breath Shimmer Gate', family: 'soundscape',
+    blurb: 'Gated · rhythmic 16th airy shimmer wash',
+    description: 'Airy blown harmonic cloud sliced into rhythmic trance-gate breathing pulses for progressive EDM intros.',
+    params: {
+      ...body(0.24, 0.02, 0.4, 0.36, 0.6, 5, 0.46, 0.32),
+      ...sung(0.72, 0.52, 0.48), ...overtone(0.14, 0.4, 0.3), ...waver(0.16, 0.22),
+      ...breath(1, 0.62, 0.92, 0.48, 0.38), ...life(0.6, 0.14, 0.28, 0.62, 0.14),
+      ...evolve(0.08, 0.54, 0.38), ...veil(0.72, 0.88, 0.78, 0.86, 0.32, 1, 0.24), ...trim(0.5),
+    },
+    macros: macros(0.76, 0.2, 0.44, 0.46),
+    gate: { rate: 4, duty: 0.64, pattern: 'x-xx-xx-x-xx-x-x' },
   },
 ];
 

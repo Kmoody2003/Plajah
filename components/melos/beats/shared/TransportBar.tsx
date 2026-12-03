@@ -2,7 +2,7 @@
 // Purple appears here ONLY in the wordmark (brand-chrome rule).
 
 import React, { useCallback, useRef, useState } from 'react';
-import { Play, Square, Activity, X, Circle, UploadCloud, OctagonX, Repeat, SlidersHorizontal, Timer, Mic, Spline, ExternalLink } from 'lucide-react';
+import { Play, Square, Activity, X, Circle, UploadCloud, OctagonX, Repeat, SlidersHorizontal, Timer, Mic, Spline, ExternalLink, Sparkles } from 'lucide-react';
 import type { GrooveDoc, SongKey } from '../../../../services/melos/beats/grooveDoc';
 import { BeatsEngine } from '../../../../services/melos/beats/engine/BeatsEngine';
 import { songTime } from '../../../../services/melos/beats/tempoMap';
@@ -74,6 +74,9 @@ interface TransportBarProps {
   shareSlot?: React.ReactNode;
   /** The album project lives a level up; this jumps to it. */
   onOpenProject?: () => void;
+  /** Open the full-screen MIDI-playable Chora Sound & Preset Audition Gallery. */
+  onOpenSoundGallery?: () => void;
+  soundGalleryOpen?: boolean;
   /** The Melos shell owns navigation — no close button when embedded there. */
   hideClose?: boolean;
   onClose: () => void;
@@ -163,6 +166,15 @@ export const TransportBar: React.FC<TransportBarProps> = (p) => {
             >{v.label}</button>
           );
         })}
+        {p.onOpenSoundGallery && (
+          <button
+            onClick={p.onOpenSoundGallery}
+            title="Chora Sound Gallery — audition all 1,013+ instrument presets live with your MIDI controller"
+            className={`${chip} flex items-center gap-1 font-semibold ${p.soundGalleryOpen ? 'bg-[#00DAF3]/20 text-[#00DAF3]' : 'text-[#00DAF3]/85 hover:text-[#00DAF3] hover:bg-[#00DAF3]/10'}`}
+          >
+            <Sparkles size={11} /> Sounds
+          </button>
+        )}
         {p.onOpenProject && (
           <button onClick={p.onOpenProject} title="Open this song's album project" className={`${chip} flex items-center gap-1 ${p.view === 'project' ? 'bg-[#D0BCFF]/20 text-[#D0BCFF] font-semibold' : 'text-white/40 hover:text-white'}`}>
             Project <ExternalLink size={10} />

@@ -15,9 +15,13 @@ import {
 import { A, P, AURA_PARAM_META, formatAuraParam } from '../services/melos/instruments/aura/params';
 import { AURA_WAVETABLES, getAuraWavetable } from '../services/melos/instruments/aura/wavetables';
 
-test('AURA ships at least 70 classic 1960s & 1970s presets across 7 historic categories', () => {
-  assert.ok(AURA_PRESETS.length >= 70, `expected >= 70 presets, got ${AURA_PRESETS.length}`);
-  assert.equal(AURA_CATEGORY_ORDER.length, 7);
+const HISTORIC_AURA_CATEGORIES = new Set([
+  'modular60s', 'lead70s', 'bass70s', 'poly70s', 'strings70s', 'keys60s70s', 'cosmic70s',
+]);
+
+test('AURA ships 70+ classic 1960s/70s presets plus full multi-genre, Arp, Gated & FX banks', () => {
+  assert.ok(AURA_PRESETS.length >= 130, `expected >= 130 presets, got ${AURA_PRESETS.length}`);
+  assert.equal(AURA_CATEGORY_ORDER.length, 13);
 
   const seenIds = new Set<string>();
   const seenNames = new Set<string>();
@@ -30,8 +34,12 @@ test('AURA ships at least 70 classic 1960s & 1970s presets across 7 historic cat
     seenNames.add(p.name);
 
     const yr = Number(p.year);
-    assert.ok(yr >= 1962 && yr <= 1979, `${p.id} year ${p.year} must be in the 1960s/1970s era`);
-    assert.ok(p.inspiration.length > 5, `${p.id} needs historical hardware inspiration`);
+    if (HISTORIC_AURA_CATEGORIES.has(p.category)) {
+      assert.ok(yr >= 1962 && yr <= 1979, `${p.id} year ${p.year} must be in the 1960s/1970s era`);
+    } else {
+      assert.ok(yr >= 1962 && yr <= 2026, `${p.id} year ${p.year} must be a valid production era year`);
+    }
+    assert.ok(p.inspiration.length > 5, `${p.id} needs hardware or genre inspiration`);
     assert.ok(p.description.length > 15, `${p.id} needs a sound designer description`);
     assert.ok(AURA_CATEGORY_LABELS[p.category], `${p.id} has unknown category ${p.category}`);
 

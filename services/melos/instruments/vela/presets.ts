@@ -21,6 +21,8 @@
 // headroom — which is where the movement lives.
 
 import { M, MASTER_GAIN, V, X } from './params';
+import type { ArpPatch } from '../../arp';
+import type { PresetGateSpec } from '../onda/patch';
 
 export type VelaMacro = 'air' | 'body' | 'shimmer' | 'drift';
 
@@ -45,6 +47,10 @@ export interface VelaPreset {
   /** Raw param ids → values. Anything omitted keeps the engine default. */
   params: Record<number, number>;
   macros: Record<VelaMacro, number>;
+  /** Optional embedded Arpeggiator pattern applied to track.instrument.arp on load. */
+  arp?: Partial<ArpPatch>;
+  /** Optional rhythmic Gate NoteFX applied to track.instrument.noteFx on load. */
+  gate?: PresetGateSpec;
 }
 
 /** Shorthand so the table below reads as sound design rather than as a wall of ids. */
@@ -509,6 +515,243 @@ export const VELA_PRESETS: VelaPreset[] = [
       ...veil(0.7, 0.84, 0.76, 0.86, 0.34, 1, 0.16), ...trim(0.48),
     },
     macros: { air: 0.54, body: 0.34, shimmer: 0.48, drift: 0.46 },
+  },
+
+  // ── Production Genre, Cinematic, Arp & Gated Expansion ───────────────────
+  {
+    id: 'vela-edm-techno-modal-pluck', name: 'Melodic Techno Modal Pluck', family: 'struck',
+    blurb: 'EDM · tight metallic strike · dark tail',
+    description: 'Crisp high-transient bronze-glass pluck tailored for Afterlife-style melodic techno hooks and counter-melodies.',
+    params: {
+      ...body(0.72, 0.03, 0.16, 0.32, 0.52, 1, 0.18, 0.68),
+      ...breath(2, 0.92, 0.22, 0.72, 0.8), ...life(0.24, 0.2, 0.35, 0.12, 0.2),
+      ...evolve(0.0, 0.48, 0.18), ...veil(0.46, 0.72, 0.58, 0.74, 0.14), ...trim(0.95),
+    },
+    macros: { air: 0.72, body: 0.26, shimmer: 0.28, drift: 0.16 },
+  },
+  {
+    id: 'vela-edm-afro-log-marimba', name: 'Afro House Woody Marimba', family: 'struck',
+    blurb: 'Afro / Deep House · warm wood bar',
+    description: 'Percussive rosewood modal marimba with clean woody knock and dry club-ready decay.',
+    params: {
+      ...body(0.48, 0.015, 0.1, 0.26, 0.62, 3, 0.32, 0.72),
+      ...breath(2, 0.88, 0.26, 0.48, 0.76), ...life(0.16, 0.12, 0.25, 0.1, 0.15),
+      ...evolve(0.0, 0.42, 0.15), ...veil(0.24, 0.36, 0.3, 0.6, 0.0), ...trim(1.0),
+    },
+    macros: { air: 0.58, body: 0.22, shimmer: 0.1, drift: 0.1 },
+  },
+  {
+    id: 'vela-edm-trance-shimmer-pad', name: 'Euphoric Trance Glass Pad', family: 'pad',
+    blurb: 'EDM · octave shimmer crystal pad',
+    description: 'Soaring crystalline glass harmonic pad blooming into a euphoric fifth/octave shimmer cathedral.',
+    params: {
+      ...body(0.84, 0.01, 0.28, 0.66, 0.36, 1, 0.36, 0.44),
+      ...sung(0.36, 0.64, 0.48, true), ...breath(1, 0.58, 0.44, 0.64, 0.38),
+      ...life(0.56, 0.36, 0.28, 0.42, 0.14), ...evolve(0.52, 0.68, 0.38),
+      ...veil(0.76, 0.9, 0.82, 0.88, 0.58, 1, 0.22), ...trim(0.54),
+    },
+    macros: { air: 0.62, body: 0.32, shimmer: 0.68, drift: 0.44 },
+  },
+  {
+    id: 'vela-edm-future-crystal-keys', name: 'Future Bass Crystal Keys', family: 'struck',
+    blurb: 'EDM · bright chime strike · wide halo',
+    description: 'Sparkling glass-tine hybrid keys that cut effortlessly through Future Bass supersaws.',
+    params: {
+      ...body(0.88, 0.025, 0.14, 0.44, 0.34, 1, 0.16, 0.66),
+      ...breath(2, 0.86, 0.24, 0.78, 0.82), ...life(0.32, 0.28, 0.32, 0.18, 0.2),
+      ...evolve(0.0, 0.52, 0.22), ...veil(0.52, 0.68, 0.62, 0.78, 0.36, 1), ...trim(0.92),
+    },
+    macros: { air: 0.66, body: 0.28, shimmer: 0.48, drift: 0.2 },
+  },
+  {
+    id: 'vela-hh-atlanta-haunted-bell', name: 'Atlanta Dark Trap Bell', family: 'struck',
+    blurb: 'Hip-Hop · icy dark bronze bell',
+    description: 'Chilling slightly-inharmonic dark metal bell with eerie slow beating built for Metro/808 Mafia melodies.',
+    params: {
+      ...body(0.92, 0.08, 0.18, 0.56, 0.38, 0, 0.22, 0.54),
+      ...breath(2, 0.9, 0.28, 0.62, 0.8), ...life(0.38, 0.44, 0.22, 0.16, 0.14),
+      ...evolve(0.0, 0.56, 0.25), ...veil(0.58, 0.82, 0.7, 0.78, 0.18), ...trim(0.94),
+    },
+    macros: { air: 0.64, body: 0.42, shimmer: 0.34, drift: 0.28 },
+  },
+  {
+    id: 'vela-hh-music-box-curse', name: 'Haunted Trap Music Box', family: 'struck',
+    blurb: 'Hip-Hop / Horror · fragile tine chime',
+    description: 'Delicate steel-comb music box tines drifting slightly out of tune inside a shadowy room.',
+    params: {
+      ...body(0.8, 0.045, 0.12, 0.42, 0.28, 2, 0.12, 0.74),
+      ...breath(2, 0.82, 0.2, 0.82, 0.84), ...life(0.42, 0.32, 0.42, 0.14, 0.22),
+      ...evolve(0.0, 0.5, 0.2), ...veil(0.54, 0.76, 0.64, 0.72, 0.12), ...trim(0.96),
+    },
+    macros: { air: 0.58, body: 0.28, shimmer: 0.26, drift: 0.36 },
+  },
+  {
+    id: 'vela-rnb-trapsoul-glass', name: 'Trap Soul Submerged Glass', family: 'pad',
+    blurb: 'R&B · dark warm underwater pad',
+    description: 'Warm filtered modal glass pad floating underneath late-night R&B drums and 808s.',
+    params: {
+      ...body(0.64, 0.02, 0.22, 0.64, 0.66, 1, 0.44, 0.42),
+      ...sung(0.42, 0.28, 0.46, true), ...breath(1, 0.48, 0.54, 0.26, 0.3),
+      ...life(0.52, 0.38, 0.18, 0.4, 0.1), ...evolve(0.58, 0.6, 0.36),
+      ...veil(0.72, 0.84, 0.76, 0.86, 0.14, 0, 0.3), ...trim(0.58),
+    },
+    macros: { air: 0.44, body: 0.36, shimmer: 0.28, drift: 0.46 },
+  },
+  {
+    id: 'vela-rnb-neosoul-celesta', name: 'Neo-Soul Velvet Celesta', family: 'struck',
+    blurb: 'R&B / Jazz · warm felt bell-keys',
+    description: 'Soft felt-struck glass-and-wood celesta keys designed for lush jazz-R&B 9th and 13th chord voicings.',
+    params: {
+      ...body(0.68, 0.012, 0.14, 0.48, 0.52, 3, 0.34, 0.64),
+      ...breath(2, 0.64, 0.36, 0.42, 0.74), ...life(0.28, 0.24, 0.22, 0.16, 0.14),
+      ...evolve(0.0, 0.48, 0.22), ...veil(0.44, 0.58, 0.52, 0.72, 0.14), ...trim(0.95),
+    },
+    macros: { air: 0.48, body: 0.3, shimmer: 0.24, drift: 0.2 },
+  },
+  {
+    id: 'vela-cine-trailer-gong', name: 'IMAX Trailer War Gong', family: 'struck',
+    blurb: 'Cinematic · colossal metallic impact',
+    description: 'Massive inharmonic bronze war gong expanding over ten seconds for epic trailer drops and title cards.',
+    params: {
+      ...body(1.0, 0.34, 0.38, 0.86, 0.34, 0, 0.48, 0.18),
+      ...breath(2, 0.98, 0.52, 0.58, 0.9), ...life(0.64, 0.72, 0.18, 0.24, 0.12),
+      ...evolve(0.0, 0.88, 0.42), ...veil(0.64, 0.94, 0.86, 0.84, 0.16), ...trim(0.88),
+    },
+    macros: { air: 0.84, body: 0.76, shimmer: 0.32, drift: 0.52 },
+  },
+  {
+    id: 'vela-cine-horror-iron-scrape', name: 'Horror Bowed Iron Scrape', family: 'soundscape',
+    blurb: 'Horror / FX · shrieking metal tension',
+    description: 'Unnerving bowed steel resonator screaming with metallic inharmonicity for thriller and horror cues.',
+    params: {
+      ...body(1.0, 0.46, 0.42, 0.78, 0.24, 2, 0.1, 0.24),
+      ...breath(0, 0.88, 0.78, 0.84, 0.76), ...life(0.76, 0.68, 0.46, 0.54, 0.24),
+      ...evolve(0.42, 0.92, 0.38), ...veil(0.72, 0.92, 0.84, 0.8, 0.22, 1, 0.28), ...trim(0.68),
+    },
+    macros: { air: 0.82, body: 0.78, shimmer: 0.42, drift: 0.72 },
+  },
+  {
+    id: 'vela-cine-scifi-starfield', name: 'Sci-Fi Starfield Resonator', family: 'soundscape',
+    blurb: 'Sci-Fi · glassy fifth shimmer bed',
+    description: 'Weightless cosmic glass harmonics floating in slow beating interference and luminous fifth shimmer.',
+    params: {
+      ...body(0.9, 0.04, 0.34, 0.74, 0.32, 1, 0.28, 0.36),
+      ...sung(0.32, 0.72, 0.52, true), ...breath(3, 0.52, 0.48, 0.58, 0.36),
+      ...life(0.68, 0.56, 0.14, 0.46, 0.08), ...evolve(0.66, 0.76, 0.46),
+      ...veil(0.82, 0.96, 0.88, 0.9, 0.62, 1, 0.3), ...trim(0.52),
+    },
+    macros: { air: 0.52, body: 0.44, shimmer: 0.74, drift: 0.64 },
+  },
+  {
+    id: 'vela-fx-industrial-anvil', name: 'Industrial Cyber Anvil', family: 'struck',
+    blurb: 'Rock / Metal / FX · brutal steel clang',
+    description: 'Hyper-dense inharmonic steel bar hammered hard for industrial metal, nu-metal, and cyberpunk percussion.',
+    params: {
+      ...body(1.0, 0.54, 0.28, 0.48, 0.26, 2, 0.14, 0.32),
+      ...breath(2, 1.0, 0.62, 0.92, 0.94), ...life(0.44, 0.58, 0.62, 0.18, 0.3),
+      ...evolve(0.0, 0.64, 0.18), ...veil(0.48, 0.78, 0.64, 0.74, 0.08), ...trim(0.92),
+    },
+    macros: { air: 0.92, body: 0.72, shimmer: 0.22, drift: 0.36 },
+  },
+  // ── Arpeggiated VELA (with ArpPatch) ───────────────────────────────────────
+  {
+    id: 'vela-arp-crystal-harp', name: 'Crystal Glass 16th Arp', family: 'struck',
+    blurb: 'Arp · shimmering 16th glass cascade',
+    description: 'Delicate crystalline modal harp arpeggiating skyward in two-octave 16th-note patterns.',
+    params: {
+      ...body(0.82, 0.02, 0.16, 0.42, 0.34, 1, 0.2, 0.68),
+      ...breath(2, 0.82, 0.24, 0.74, 0.8), ...life(0.28, 0.24, 0.3, 0.14, 0.2),
+      ...evolve(0.0, 0.5, 0.2), ...veil(0.58, 0.8, 0.68, 0.82, 0.42, 1), ...trim(0.9),
+    },
+    macros: { air: 0.62, body: 0.28, shimmer: 0.54, drift: 0.22 },
+    arp: { enabled: true, order: 'updown', rate: 4, octaves: 2, gate: 0.64, swing: 0 },
+  },
+  {
+    id: 'vela-arp-dark-trap-bells', name: 'Dark Trap Haunted Bell Arp', family: 'struck',
+    blurb: 'Arp · eerie triplet metallic bell sequence',
+    description: 'Sinister inharmonic bronze bell rolling through dark triplet arpeggios for trap and horror scoring.',
+    params: {
+      ...body(0.9, 0.075, 0.18, 0.48, 0.4, 0, 0.22, 0.56),
+      ...breath(2, 0.88, 0.28, 0.64, 0.8), ...life(0.36, 0.42, 0.24, 0.14, 0.14),
+      ...evolve(0.0, 0.54, 0.22), ...veil(0.56, 0.82, 0.68, 0.78, 0.18), ...trim(0.92),
+    },
+    macros: { air: 0.62, body: 0.38, shimmer: 0.32, drift: 0.26 },
+    arp: { enabled: true, order: 'spiral', rate: 3, octaves: 2, gate: 0.55, swing: 0.06 },
+  },
+  {
+    id: 'vela-arp-kalimba-organic', name: 'Afro Kalimba Pluck Arp', family: 'struck',
+    blurb: 'Arp · warm swung wooden thumb-piano',
+    description: 'Organic rosewood-and-steel kalimba arpeggiating bouncy swung 16th polyrhythms for Afro House & Lo-Fi.',
+    params: {
+      ...body(0.56, 0.025, 0.12, 0.34, 0.56, 3, 0.28, 0.72),
+      ...breath(2, 0.84, 0.24, 0.56, 0.78), ...life(0.2, 0.16, 0.24, 0.12, 0.16),
+      ...evolve(0.0, 0.46, 0.18), ...veil(0.36, 0.52, 0.44, 0.68, 0.06), ...trim(0.96),
+    },
+    macros: { air: 0.56, body: 0.26, shimmer: 0.18, drift: 0.16 },
+    arp: { enabled: true, order: 'random', rate: 4, octaves: 2, gate: 0.58, swing: 0.18 },
+  },
+  {
+    id: 'vela-arp-future-chime', name: 'Future Bass Sparkle Chime Arp', family: 'struck',
+    blurb: 'Arp · 3-octave shimmering sparkle',
+    description: 'Radiant high-register glass chimes soaring across three octaves with luminous octave shimmer tail.',
+    params: {
+      ...body(0.86, 0.018, 0.14, 0.38, 0.28, 1, 0.14, 0.74),
+      ...breath(2, 0.88, 0.2, 0.84, 0.82), ...life(0.3, 0.24, 0.34, 0.16, 0.2),
+      ...evolve(0.0, 0.5, 0.2), ...veil(0.62, 0.84, 0.72, 0.84, 0.54, 1), ...trim(0.88),
+    },
+    macros: { air: 0.68, body: 0.24, shimmer: 0.64, drift: 0.2 },
+    arp: { enabled: true, order: 'up', rate: 4, octaves: 3, gate: 0.52, swing: 0 },
+  },
+  // ── Gated VELA (with PresetGateSpec) ───────────────────────────────────────
+  {
+    id: 'vela-gate-trance-shimmer', name: 'Trance Shimmer Choir Gate', family: 'pad',
+    blurb: 'Gated · euphoric 16th shimmer glass pad',
+    description: 'Radiant sustained glass-choir modal pad sliced into hypnotic 16th-note Ibiza trance gate pulses.',
+    params: {
+      ...body(0.82, 0.012, 0.26, 0.66, 0.38, 1, 0.36, 0.46),
+      ...sung(0.56, 0.58, 0.44, true), ...breath(1, 0.56, 0.42, 0.62, 0.36),
+      ...life(0.52, 0.32, 0.24, 0.38, 0.14), ...evolve(0.08, 0.64, 0.34),
+      ...veil(0.72, 0.88, 0.8, 0.86, 0.5, 1, 0.18), ...trim(0.56),
+    },
+    macros: { air: 0.6, body: 0.34, shimmer: 0.62, drift: 0.4 },
+    gate: { rate: 4, duty: 0.66, pattern: 'x-xx-xx-x-xx-x-x' },
+  },
+  {
+    id: 'vela-gate-cyber-metal', name: 'Cyberpunk Metal Strobe Gate', family: 'sustained',
+    blurb: 'Gated · dark bowed steel industrial chop',
+    description: 'Grinding bowed steel partials rhythmically chopped in aggressive syncopated 16th industrial patterns.',
+    params: {
+      ...body(0.96, 0.22, 0.32, 0.68, 0.32, 2, 0.16, 0.36),
+      ...breath(0, 0.84, 0.62, 0.78, 0.68), ...life(0.58, 0.48, 0.38, 0.34, 0.2),
+      ...evolve(0.04, 0.72, 0.28), ...veil(0.54, 0.78, 0.66, 0.76, 0.14), ...trim(0.74),
+    },
+    macros: { air: 0.78, body: 0.58, shimmer: 0.28, drift: 0.48 },
+    gate: { rate: 4, duty: 0.5, pattern: 'x-x-xxx-x-xx-xxx' },
+  },
+  {
+    id: 'vela-gate-future-glass', name: 'Future Bass Crystal Chop Gate', family: 'pad',
+    blurb: 'Gated · wide bright harmonic stutter',
+    description: 'Bright airy modal glass chords chopped into uplifting syncopated Future Bass shutter grooves.',
+    params: {
+      ...body(0.78, 0.015, 0.24, 0.6, 0.36, 1, 0.32, 0.5),
+      ...sung(0.38, 0.66, 0.42, true), ...breath(1, 0.58, 0.4, 0.68, 0.4),
+      ...life(0.46, 0.3, 0.26, 0.36, 0.16), ...evolve(0.06, 0.62, 0.32),
+      ...veil(0.68, 0.84, 0.74, 0.84, 0.44, 1), ...trim(0.58),
+    },
+    macros: { air: 0.62, body: 0.3, shimmer: 0.56, drift: 0.36 },
+    gate: { rate: 4, duty: 0.74, pattern: 'xx-xxx-xx-xxx--x' },
+  },
+  {
+    id: 'vela-gate-cinema-pulse', name: 'Cinematic Tension Bell Gate', family: 'sustained',
+    blurb: 'Gated · thriller bronze shimmer ostinato',
+    description: 'Sustained rubbed bronze harmonics sliced into relentless dark thriller pulse patterns.',
+    params: {
+      ...body(0.84, 0.06, 0.22, 0.66, 0.42, 0, 0.26, 0.44),
+      ...breath(3, 0.68, 0.44, 0.54, 0.56), ...life(0.48, 0.52, 0.22, 0.38, 0.14),
+      ...evolve(0.04, 0.58, 0.3), ...veil(0.62, 0.86, 0.74, 0.8, 0.22), ...trim(0.84),
+    },
+    macros: { air: 0.64, body: 0.42, shimmer: 0.36, drift: 0.38 },
+    gate: { rate: 4, duty: 0.58, pattern: 'x-x-x-xxx-x-x-xx' },
   },
 ];
 

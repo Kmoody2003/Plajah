@@ -3,10 +3,25 @@
 
 import React, { useEffect, useState } from 'react';
 import type { GrooveDoc } from '../../../../services/melos/beats/grooveDoc';
-import { NOTE_NAMES_SHARP, SCALES, SCALE_FAMILIES, scaleById, scaleFamily } from '../../../../services/melos/theory';
+import { CHORDS, CHORD_FAMILIES, NOTE_NAMES_SHARP, SCALES, SCALE_FAMILIES, chordFamily, scaleById, scaleFamily } from '../../../../services/melos/theory';
 import { docKey } from '../../../../services/melos/beats/songKey';
 import { CHORD_VOICINGS, defaultChordAssist, suggestNextChords, type ChordAssist, type ChordSuggestion, type ChordVoicing, type PlayedChord } from '../../../../services/melos/beats/chordAssist';
 import { BeatsEngine } from '../../../../services/melos/beats/engine/BeatsEngine';
+
+const QUICK_CHORD_STAMPS: Array<{ id: string; label: string; title: string }> = [
+  { id: '', label: 'In Key', title: 'Diatonic chord from the current key & scale' },
+  { id: 'pow', label: '5', title: 'Rock/Metal Power Chord (1–5)' },
+  { id: 'drop5', label: 'Drop5', title: 'Drop-Tuned Heavy Power (1–5–8–12)' },
+  { id: 'pow-b2', label: '5♭2', title: 'Nu-Metal Phrygian Crush (1–♭2–5)' },
+  { id: 'pow-b5', label: '5♭5', title: 'Metal Tritone Power (1–♭5)' },
+  { id: 'pow-add9', label: '5add9', title: 'Metal/Nu-Metal Power Add 9 (1–5–9)' },
+  { id: 'grunge-mb6', label: 'm♭6', title: 'Grunge / Alt-Metal m(♭6)' },
+  { id: '7s9', label: '7♯9', title: 'Hendrix Blues-Rock 7♯9' },
+  { id: 'min9', label: 'm9', title: 'Jazz / R&B Minor 9th' },
+  { id: 'maj9', label: 'maj9', title: 'Jazz / Cinema Major 9th' },
+  { id: 'jazz-so-what', label: 'SoWhat', title: 'Bill Evans Modal Jazz Voicing' },
+  { id: 'cine-heroic-sus2', label: 'sus2+8', title: 'Heroic Cinema Sus2 + Octave' },
+];
 
 interface Props {
   doc: GrooveDoc;
@@ -73,15 +88,61 @@ export const ChordAssistBar: React.FC<Props> = ({ doc, onMutate, history, onInse
         style={assist.on ? { borderColor: '#D0BCFF', color: '#D0BCFF', background: 'rgba(208,188,255,0.14)' } : { borderColor: 'rgba(255,255,255,0.12)', color: 'rgba(255,255,255,0.5)' }}>Auto-chord</button>
       {assist.on && (
         <>
-          <select aria-label="Chord size" value={assist.tones} onChange={(e) => setAssist((a) => { a.tones = Number(e.target.value); })} className={selectCls}>
-            {[[2, 'Dyad'], [3, 'Triad'], [4, '7th'], [5, '9th'], [6, '11th'], [7, '13th']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          <select
+            aria-label="Chord paint stamp"
+            title="Choose a fixed chord shape (Rock/Metal/Nu-Metal/Jazz/Cinema) to paint with one click, or In Key for automatic diatonic chords"
+            value={assist.chordId ?? ''}
+            onChange={(e) => setAssist((a) => {
+              const v = e.target.value;
+              if (v) a.chordId = v;
+              else delete a.chordId;
+            })}
+            className={`${selectCls} max-w-[165px]`}
+          >
+            <option value="">Paint: In Key (Diatonic)</option>
+            {CHORD_FAMILIES.map((f) => (
+              <optgroup key={f.id} label={f.name}>
+                {CHORDS.filter((c) => chordFamily(c) === f.id).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.symbol || 'Maj'} · {c.name}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
           </select>
+          {!assist.chordId && (
+            <select aria-label="Chord size" value={assist.tones} onChange={(e) => setAssist((a) => { a.tones = Number(e.target.value); })} className={selectCls}>
+              {[[2, 'Dyad'], [3, 'Triad'], [4, '7th'], [5, '9th'], [6, '11th'], [7, '13th']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          )}
           <select aria-label="Voicing" value={assist.voicing} onChange={(e) => setAssist((a) => { a.voicing = e.target.value as ChordVoicing; })} title={CHORD_VOICINGS.find((v) => v.id === assist.voicing)?.hint} className={selectCls}>
             {CHORD_VOICINGS.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
           </select>
           <select aria-label="Inversion" value={assist.inversion} onChange={(e) => setAssist((a) => { a.inversion = Number(e.target.value); })} className={selectCls}>
             {['Root', '1st inv', '2nd inv', '3rd inv'].map((l, i) => <option key={l} value={i}>{l}</option>)}
           </select>
+          <div className="flex items-center gap-0.5 flex-wrap">
+            {QUICK_CHORD_STAMPS.map((q) => {
+              const active = (assist.chordId ?? '') === q.id;
+              return (
+                <button
+                  key={q.label}
+                  type="button"
+                  title={q.title}
+                  onClick={() => setAssist((a) => {
+                    if (q.id) a.chordId = q.id;
+                    else delete a.chordId;
+                  })}
+                  className="h-5 px-1.5 rounded text-[9.5px] font-mono border transition-colors"
+                  style={active
+                    ? { borderColor: '#00DAF3', color: '#00DAF3', background: 'rgba(0,218,243,0.14)', fontWeight: 700 }
+                    : { borderColor: 'rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.5)' }}
+                >
+                  {q.label}
+                </button>
+              );
+            })}
+          </div>
         </>
       )}
 

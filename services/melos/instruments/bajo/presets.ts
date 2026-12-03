@@ -10,6 +10,8 @@
 // a bank someone can edit and a bank of magic numbers.
 
 import { P, O, F, E, osc, flt, env, S, T, W, G, SC, SP, RV, MONO_BELOW, scorch } from './params';
+import type { ArpPatch } from '../../arp';
+import { BAJO_PRO_PRESETS } from './presetsPro';
 
 export type BajoMacro = 'weight' | 'grit' | 'wobble' | 'space';
 
@@ -29,6 +31,8 @@ export interface BajoPreset {
   padY?: Array<{ id: number; lo: number; hi: number }>;
   lane?: number[];
   grid?: number[][];
+  /** Optional Arpeggiator pattern applied to track.instrument.arp when loaded. */
+  arp?: Partial<ArpPatch>;
 }
 
 // ── unit helpers ─────────────────────────────────────────────────────────────
@@ -114,6 +118,7 @@ const preset = (
     lane?: number[]; grid?: number[][]; tables?: string[];
     padX?: Array<{ id: number; lo: number; hi: number }>;
     padY?: Array<{ id: number; lo: number; hi: number }>;
+    arp?: Partial<ArpPatch>;
   },
 ): BajoPreset => ({
   id, name, genre, family, description,
@@ -124,6 +129,7 @@ const preset = (
   grid: extra?.grid,
   padX: extra?.padX,
   padY: extra?.padY,
+  arp: extra?.arp,
 });
 
 /** A pad destination. Terse because these are written by the dozen. */
@@ -1073,6 +1079,7 @@ export const BAJO_PRESETS: BajoPreset[] = [
     },
     { weight: 0.82, grit: 0.72, wobble: 0.45, space: 0.2 },
     { tables: [TBL.fold, TBL.reese] }),
+  ...BAJO_PRO_PRESETS,
 ];
 
 export const DEFAULT_BAJO_PRESET = BAJO_PRESETS[0];

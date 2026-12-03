@@ -6,6 +6,16 @@ import type { SpatialLayout, IamfRole } from '../../beats/engine/InstrumentHost'
 import { MACRO_BASE, MOD_SOURCE } from './params';
 import { getWavetable, wavetableIndex, FRAMES, FRAME_SIZE, WAVETABLES } from './wavetables';
 import { compileMotions, applyCompiledMotions, type Motion } from '../../motion';
+import type { ArpPatch } from '../../arp';
+
+export interface PresetGateSpec {
+  /** Steps per beat: 1=1/4, 2=1/8, 3=1/8T, 4=1/16, 6=1/16T, 8=1/32. */
+  rate: number;
+  /** Gate open fraction 0.05..1. */
+  duty: number;
+  /** 'x' = open, '-' = muted step. */
+  pattern: string;
+}
 
 export interface ModRoute {
   source: number; // MOD_SOURCE
@@ -37,6 +47,10 @@ export interface OndaPatch {
   routes: ModRoute[];
   /** Optional user Motion modulators persisted alongside the patch. */
   motions?: Motion[];
+  /** Optional embedded Arpeggiator preset applied to track.instrument.arp on load. */
+  arp?: Partial<ArpPatch>;
+  /** Optional rhythmic Gate NoteFX preset applied to track.instrument.noteFx on load. */
+  gate?: PresetGateSpec;
   macros: MacroDef[];
   spatial?: {
     position: [number, number, number];

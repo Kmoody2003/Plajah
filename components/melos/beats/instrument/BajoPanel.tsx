@@ -19,6 +19,7 @@ import {
 import { BAJO_GENRES, BAJO_PRESETS, type BajoMacro } from '../../../../services/melos/instruments/bajo/presets';
 import { newBajoPatch } from '../../../../services/melos/instruments/bajo/patch';
 import { syncPadWithTrack } from '../../../../services/melos/beats/instrumentFactory';
+import { applyPresetNoteFx } from '../../../../services/melos/beats/presetHub';
 import { liveBus, now as liveNow } from '../../../../services/melos/beats/band/live/events';
 import { PANEL_SEAT_INTROS } from '../../../../services/melos/beats/band/live/lineAudio';
 import { InstrumentBandSeat } from './InstrumentBandSeat';
@@ -124,6 +125,7 @@ export const BajoPanel: React.FC<Props> = ({ track, onMutate, onClose, embedded 
       } as unknown as Record<string, unknown>;
       t.instrument.presetName = preset.name;
       t.name = preset.name;
+      applyPresetNoteFx(t, preset.arp);
       syncPadWithTrack(d, track.id);
       pushAll(next);
     });

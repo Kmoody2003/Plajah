@@ -6,7 +6,8 @@
 import { PROGRESSIONS, realiseProgression, type Progression } from './theory';
 
 export type Genre =
-  | 'pop' | 'rock' | 'jazz' | 'blues' | 'electronic' | 'hiphop'
+  | 'pop' | 'rock' | 'metal' | 'numetal' | 'punk' | 'grunge'
+  | 'jazz' | 'blues' | 'electronic' | 'hiphop'
   | 'soul' | 'gospel' | 'rnb' | 'cinematic' | 'classical' | 'folk' | 'latin' | 'afro';
 
 /** Curated genre tags per progression id (a progression can belong to several families). Keyed by the
@@ -19,15 +20,15 @@ export const PROGRESSION_TAGS: Record<string, Genre[]> = {
   house: ['electronic'],
   amapiano: ['electronic', 'afro'],
   'future-bass': ['electronic', 'pop'],
-  'epic-minor': ['electronic', 'cinematic'],
+  'epic-minor': ['electronic', 'cinematic', 'metal'],
   'trap-minor': ['hiphop'],
   lofi: ['hiphop', 'jazz', 'soul'],
   synthwave: ['electronic', 'cinematic'],
-  andalusian: ['classical', 'rock', 'latin'],
+  andalusian: ['classical', 'rock', 'metal', 'latin'],
   canon: ['classical', 'pop'],
   'doo-wop': ['pop', 'soul', 'rock'],
-  rock3: ['rock', 'blues', 'folk'],
-  'optimistic-axis': ['pop'],
+  rock3: ['rock', 'punk', 'blues', 'folk'],
+  'optimistic-axis': ['pop', 'rock'],
   'rhythm-changes': ['jazz'],
   gospel: ['gospel', 'soul'],
   'neo-soul': ['soul', 'rnb', 'jazz'],
@@ -39,14 +40,43 @@ export const PROGRESSION_TAGS: Record<string, Genre[]> = {
   'rnb-jam': ['rnb', 'soul'],
   'cinematic-min': ['cinematic'],
   bossa: ['jazz', 'latin'],
-  phrygian: ['cinematic', 'rock', 'latin'],
-  anthem: ['rock', 'gospel'],
+  phrygian: ['cinematic', 'rock', 'metal', 'numetal', 'latin'],
+  anthem: ['rock', 'punk', 'gospel'],
   'dream-pop': ['pop', 'rock'],
   afroswing: ['afro', 'hiphop', 'electronic'],
   drill: ['hiphop'],
+  // ── Rock, Metal, Nu-Metal, Punk, Grunge, Blues, Jazz & Cinema Expansion ──
+  'metal-gallop': ['metal', 'rock'],
+  'metal-crushing': ['metal', 'rock'],
+  'metal-melodeath': ['metal'],
+  'metalcore-chorus': ['metal', 'numetal', 'rock'],
+  'numetal-anthem': ['numetal', 'metal', 'rock'],
+  'numetal-angst': ['numetal', 'metal', 'grunge'],
+  'numetal-bounce': ['numetal', 'metal'],
+  'numetal-tragic': ['numetal', 'metal', 'cinematic'],
+  'grunge-seattle': ['grunge', 'rock', 'punk'],
+  'punk-drive': ['punk', 'rock'],
+  'punk-minor': ['punk', 'rock', 'metal'],
+  'hard-rock-riff': ['rock', 'metal', 'blues'],
+  'arena-rock-lift': ['rock', 'metal', 'cinematic'],
+  'post-rock-swell': ['rock', 'cinematic'],
+  'shoegaze-haze': ['rock', 'numetal', 'pop'],
+  'blues-minor12': ['blues', 'rock', 'jazz'],
+  'blues-8bar': ['blues', 'rock'],
+  'jazz-turnaround-3625': ['jazz', 'soul'],
+  'jazz-autumn-leaves': ['jazz'],
+  'jazz-modal-so-what': ['jazz'],
+  'cinema-heroic': ['cinematic', 'classical'],
+  'cinema-tragic': ['cinematic', 'classical', 'metal'],
+  'cinema-wonder': ['cinematic', 'classical'],
+  'cinema-noir': ['cinematic', 'jazz'],
 };
 
-export const ALL_GENRES: Genre[] = ['pop', 'rock', 'jazz', 'blues', 'electronic', 'hiphop', 'soul', 'gospel', 'rnb', 'cinematic', 'classical', 'folk', 'latin', 'afro'];
+export const ALL_GENRES: Genre[] = [
+  'pop', 'rock', 'metal', 'numetal', 'punk', 'grunge',
+  'jazz', 'blues', 'electronic', 'hiphop', 'soul', 'gospel',
+  'rnb', 'cinematic', 'classical', 'folk', 'latin', 'afro',
+];
 
 /** Genres a progression is tagged with (empty array if untagged — never throws). */
 export function tagsFor(id: string): Genre[] { return PROGRESSION_TAGS[id] || []; }

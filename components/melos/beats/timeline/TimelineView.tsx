@@ -14,6 +14,7 @@ import { sendInstrumentTrackToPad, addInstrument } from '../../../../services/me
 import { runHolisticEnsemblePipeline } from '../../../../services/melos/generation/holisticEnsemblePipeline';
 import { ensembleVoicePatch } from '../../../../services/melos/generation/instrumentKnowledge';
 import ProgressionBrowser from '../composer/ProgressionBrowser';
+import { renderMidiPresetToClip } from '../../../../services/melos/midiPresets';
 import HumRecorder from '../composer/HumRecorder';
 import PromptComposer from '../composer/PromptComposer';
 import { progressionToClip } from '../../../../services/melos/composition/progressionToClip';
@@ -1101,6 +1102,7 @@ export const TimelineView: React.FC<TimelineViewProps> = (p) => {
       {progBrowserTrack && (
         <ProgressionBrowser
           target={p.doc.arrangement.find((t) => t.id === progBrowserTrack)?.name}
+          initialRootPc={docKey(p.doc)?.tonic ?? 0}
           onClose={() => setProgBrowserTrack(null)}
           onInsert={(progId, rootPc, seventh) => {
             const startBeats = barFloorOf(p.doc, p.beats || 0);
@@ -1109,6 +1111,16 @@ export const TimelineView: React.FC<TimelineViewProps> = (p) => {
             p.onMutate((d) => {
               const t = d.arrangement.find((x) => x.id === progBrowserTrack);
               if (t && t.kind === 'instrument') t.clips.push(clip);
+            });
+          }}
+          onInsertMidiPreset={(presetId, rootPc, blockMode) => {
+            const startBeats = barFloorOf(p.doc, p.beats || 0);
+            const built = renderMidiPresetToClip(presetId, rootPc, { startBeats, blockMode });
+            if (!built) return;
+            built.clip.name = built.name;
+            p.onMutate((d) => {
+              const t = d.arrangement.find((x) => x.id === progBrowserTrack);
+              if (t && t.kind === 'instrument') t.clips.push(built.clip);
             });
           }}
         />

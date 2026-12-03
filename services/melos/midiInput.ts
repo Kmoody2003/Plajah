@@ -7,12 +7,13 @@
 import { detectDeviceType } from '../../components/plajahPixels/services/midiService';
 
 export interface BeatsMidiEvent {
-  kind: 'noteon' | 'noteoff' | 'cc' | 'pitchbend' | 'aftertouch';
+  kind: 'noteon' | 'noteoff' | 'cc' | 'pitchbend' | 'aftertouch' | 'programchange';
   channel: number;
   note?: number;
   velocity?: number;   // 1–127 for noteon
   cc?: number;
   value?: number;      // 0–127
+  program?: number;    // 0–127 for programchange (0xC0)
   bend?: number;       // -1..1 for 14-bit pitch bend (0xE0)
   deviceName: string;
   deviceType: ReturnType<typeof detectDeviceType>;
@@ -58,6 +59,8 @@ function bindInput(input: MIDIInput): void {
       ev = { kind: 'pitchbend', channel, bend, value: data[2], deviceName, deviceType };
     } else if (status === 0xd0) {
       ev = { kind: 'aftertouch', channel, value: data[1], deviceName, deviceType };
+    } else if (status === 0xc0) {
+      ev = { kind: 'programchange', channel, program: data[1] & 0x7f, value: data[1] & 0x7f, deviceName, deviceType };
     }
     if (!ev) return;
     // Something arrived. Reported before routing, so the meter can distinguish "MIDI is reaching
@@ -113,6 +116,13 @@ export function midiStatus(): { supported: boolean; connected: MidiDeviceInfo[] 
 /** Force the access request now (so the UI can show devices before any note is played). */
 export function ensureMidi(): void {
   void ensureAccess();
+}
+
+/** Re-scan WebMIDI ports (useful after hot-plugging a controller or granting browser permission). */
+export async function refreshMidi(): Promise<{ supported: boolean; connected: MidiDeviceInfo[] }> {
+  await ensureAccess();
+  bindAll();
+  return midiStatus();
 }
 
 /** Subscribe to the activity meter — the DAW-style blink. */

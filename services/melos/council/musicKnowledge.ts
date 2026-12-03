@@ -3,6 +3,22 @@
 // norms, and a technique library keyed to symptoms — so the council's advice cites numbers, not vibes.
 // Pure data + query functions; no AI, no network.
 
+import { edmCouncilGrounding } from './edmKnowledge';
+
+export {
+  EDM_ERA_LINEAGES,
+  EDM_PRESET_VAULT,
+  MIX_ENGINEER_PROFILES,
+  edmCouncilGrounding,
+  selectMixEngineer,
+  type EdmEraId,
+  type EdmEraLineage,
+  type GenrePresetVault,
+  type MixEngineerId,
+  type MixEngineerProfile,
+  type VaultPresetOption,
+} from './edmKnowledge';
+
 export interface LoudnessTarget { platform: string; lufs: number; truePeakDb: number; note: string; group: 'streaming' | 'broadcast' | 'physical' | 'stage'; }
 
 /** Delivery loudness targets (integrated LUFS / true-peak ceiling). */
@@ -82,6 +98,7 @@ export function knowledgeGrounding(genre?: string, platform?: string): string {
   if (g) parts.push(`Genre norm (${g.genre}): masters usually ${g.lufs[0]}…${g.lufs[1]} LUFS, PLR ${g.plr[0]}–${g.plr[1]}. ${g.feel}`);
   parts.push('Technique cues: ' + TECHNIQUES.map((x) => `${x.symptom} → ${x.move} (${x.where})`).join('; '));
   parts.push('Master Composer Scoring School: ' + MASTER_COMPOSER_LINEAGES.map((c) => `${c.composer} (${c.signature}) → Melos Presets: ${c.melosPresets.join(', ')}`).join(' | '));
+  parts.push(edmCouncilGrounding(genre));
   return parts.join('\n');
 }
 

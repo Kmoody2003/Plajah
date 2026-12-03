@@ -105,6 +105,12 @@ export const SOMA_PRESET_DRUM: Record<string, DrumId> = {
   'timpani-26-berlin-felt': 'timpani', 'tama-west-african-squeeze': 'dundun',
   'conga-matanzas-tres-dos': 'conga', 'concert-snare-wire-crisp': 'snare-drum',
   'cairo-mother-pearl-doumbek': 'darbuka', 'bodhran-tipper-deep-skin': 'bodhran',
+  'timpani-trailer-thunder-32': 'timpani', 'timpani-trap-sub-kettle': 'timpani',
+  'djembe-afrohouse-club-slap': 'djembe', 'talking-drum-afrobeat-glide': 'dundun',
+  'conga-techhouse-tight-slap': 'conga', 'bongo-latin-house-snap': 'bongo',
+  'taiko-trailer-war-ensemble': 'nagado-daiko', 'industrial-metal-anvil-snare': 'snare-drum',
+  'darbuka-club-trap-doum': 'darbuka', 'tabla-lofi-chill-bayan': 'tabla',
+  'frame-horror-bowed-tension': 'frame-drum', 'bendir-ambient-shimmer-pulse': 'bendir',
 };
 
 const ENTRIES: Omit<DrumKnowledge, 'photo'>[] = [

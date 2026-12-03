@@ -86,6 +86,7 @@ import { ProjectView } from './project/ProjectView';
 import { BeatsMobileShell } from './mobile/BeatsMobileShell';
 import { useViewport } from '../../../hooks/useViewport';
 import { InstrumentPicker } from './instrument/InstrumentPicker';
+import { PresetAuditionGallery } from './instrument/PresetAuditionGallery';
 import { InstrumentPanel } from './instrument/InstrumentPanel';
 import { KeraPanel } from './instrument/KeraPanel';
 import { VelaPanel } from './instrument/VelaPanel';
@@ -108,7 +109,7 @@ import { getMusicEngines, unavailableMusicEngines, type EngineStatus } from '../
 import { insertGeneratedAudio, insertGeneratedNotes } from '../../../services/melos/generation/insert';
 import GenerationPanel, { type GenerationInsertion } from './composer/GenerationPanel';
 import { encodeWav } from '../../../services/audio/wavEncode';
-import { pushTrackPatch } from '../../../services/melos/beats/presetHub';
+import { applyPresetToDoc, pushTrackPatch } from '../../../services/melos/beats/presetHub';
 import { focusedPage, fromUnit, setControlFocus, stepControlPage, writeInstrumentMacro } from '../../../services/melos/beats/controlPages';
 import { halloweenAudio } from '../../../services/halloween/halloweenAudioSfx';
 import { stopRealtimeSympPlayback } from '../../../services/melos/melosRealtimeSympPlayer';
@@ -242,6 +243,11 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   }, [metronomeOn]);
   useEffect(() => { try { localStorage.setItem('plajah_beats_preroll', String(preRollBars)); } catch { /* */ } }, [preRollBars]);
   const [showInstrumentPicker, setShowInstrumentPicker] = useState(false);
+  const [showSoundGallery, setShowSoundGallery] = useState(() => {
+    try { return new URLSearchParams(window.location.search).get('audition') === '1'; } catch { return false; }
+  });
+  const showSoundGalleryRef = React.useRef(showSoundGallery);
+  showSoundGalleryRef.current = showSoundGallery;
   // Where a freshly-picked instrument lands: a MEKA pad, or its own independent (clip-driven) MIDI track.
   const [instrumentDest, setInstrumentDest] = useState<'meka' | 'track'>('meka');
   const handlePickNewInstrument = (type: InstrumentType, stayOnDesktopView = false) => {
@@ -382,7 +388,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   const armedTrack = doc.arrangement.find((t) => t.kind === 'instrument' && t.armed && !t.padOwned) || null;
   useInstrumentKeyboard({
     doc,
-    armedTrack: openTrack ?? armedTrack,
+    armedTrack: showSoundGallery ? null : (openTrack ?? armedTrack),
     recording,
     running: snap.running,
     posBeats: () => BeatsEngine.get().posBeats(),
@@ -583,6 +589,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   // Space = play/stop, the one shortcut every DAW agrees on.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (showSoundGalleryRef.current) return;
       if (e.code !== 'Space') return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -636,6 +643,8 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   useEffect(() => {
     ensureMidi(); // request access now so the device readout populates before you play
     return subscribeMidi((e) => {
+      // While the Sound & Preset Audition Gallery is open, it owns incoming MIDI exclusively.
+      if (showSoundGalleryRef.current) return;
       const engine = BeatsEngine.get();
       const doc0 = docRefForChoice.current;
       const inMeka = viewRef.current === 'machine';
@@ -1433,6 +1442,8 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
         menuSlot={shellMenuBar ? undefined : <MenuBar menus={menus} />}
         showTempo={showTempoLane}
         onToggleTempo={() => { if (view !== 'timeline') setView('timeline'); toggleTempoLane(); }}
+        onOpenSoundGallery={() => setShowSoundGallery((v) => !v)}
+        soundGalleryOpen={showSoundGallery}
         onOpenProject={onOpenProject ?? (() => setView('project'))}
         recordSlot={(
           <button onClick={() => setShowInputs((v) => !v)} title="Hardware inputs — record a console or interface, many tracks at once"
@@ -1686,6 +1697,8 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
             )}
           </div>
           </>}
+          <button onClick={() => setShowSoundGallery(true)} title="Chora Sound Gallery — browse and audition all 1,013+ instrument presets live with your MIDI controller"
+            className={`h-6 px-2.5 rounded-lg text-[10px] border flex items-center gap-1 shrink-0 whitespace-nowrap font-semibold ${showSoundGallery ? 'border-[#00DAF3] text-white bg-[#00DAF3]/20' : 'border-[#00DAF3]/45 text-[#00DAF3] hover:bg-[#00DAF3]/12'}`}><Sparkles size={10} /> Sound Gallery</button>
           <button onClick={() => setUlOpen((v) => !v)} title="Universal Library — grooves, basslines and your assets — docks on the right"
             className={`h-6 px-2.5 rounded-lg text-[10px] border flex items-center gap-1 shrink-0 whitespace-nowrap ${ulOpen ? 'border-[#8B5CFF]/70 text-white bg-[#8B5CFF]/15' : 'border-[#8B5CFF]/40 text-[#D0BCFF] hover:bg-[#8B5CFF]/12'}`}>▦ Library</button>
           <button onClick={() => setShowBreakdownImport(true)} title="Score from Chora — turn a song's Breakdown into instrument tracks"
@@ -1993,6 +2006,33 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           onChangeDestMode={setInstrumentDest}
           onClose={() => setShowInstrumentPicker(false)}
           onPick={(type) => handlePickNewInstrument(type, true)}
+        />
+      )}
+
+      {showSoundGallery && (
+        <PresetAuditionGallery
+          initialBpm={doc.bpm}
+          activeTrack={openTrack ?? armedTrack}
+          onAddTrackWithPreset={(engine, presetId, presetName) => {
+            let newId = '';
+            mutate((d) => {
+              newId = addInstrument(d, engine);
+              applyPresetToDoc(d, newId, presetId);
+              for (const t of d.arrangement) {
+                if (t.kind === 'instrument') t.armed = t.id === newId;
+              }
+            });
+            void BeatsEngine.get().init().then(() => BeatsEngine.get().syncInstruments());
+            flash(`Added “${presetName}” (${instrumentLabel(engine)}) to Song`);
+          }}
+          onLoadIntoActiveTrack={(presetId) => {
+            const target = openTrack ?? armedTrack;
+            if (!target) return;
+            let ok = false;
+            mutate((d) => { ok = applyPresetToDoc(d, target.id, presetId); });
+            if (ok) pushTrackPatch(target.id);
+          }}
+          onClose={() => setShowSoundGallery(false)}
         />
       )}
 

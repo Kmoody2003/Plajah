@@ -18,6 +18,7 @@ import { OndaEditor } from './OndaEditor';
 import { PresetGallery } from './PresetGallery';
 import { defaultArpPatch, type ArpPatch } from '../../../../services/melos/arp';
 import { syncPadWithTrack } from '../../../../services/melos/beats/instrumentFactory';
+import { applyPresetNoteFx } from '../../../../services/melos/beats/presetHub';
 import { liveBus, now as liveNow } from '../../../../services/melos/beats/band/live/events';
 import { PANEL_SEAT_INTROS } from '../../../../services/melos/beats/band/live/lineAudio';
 import { InstrumentBandSeat } from './InstrumentBandSeat';
@@ -90,6 +91,7 @@ export const InstrumentPanel: React.FC<Props> = ({ doc, track, onMutate, onClose
       t.instrument.patch = serializePatch(preset);
       t.instrument.presetName = preset.name;
       t.name = preset.name;
+      applyPresetNoteFx(t, preset.arp, preset.gate);
       syncPadWithTrack(d, track.id);
     });
     // Reload into the live engine from the freshly written doc.

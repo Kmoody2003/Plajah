@@ -4,9 +4,11 @@
 // the shared instrument window needs a single dropdown that works for all of them.
 
 import type { GrooveDoc, InstrumentType, ArrangeTrack } from './grooveDoc';
-import { isSuite, syncPadWithTrack } from './instrumentFactory';
+import { isOrchestra, isSuite, syncPadWithTrack } from './instrumentFactory';
+import { defaultArpPatch, type ArpPatch } from '../arp';
+import type { NoteFxDevice } from './noteFx';
 import { FACTORY_PRESETS } from '../instruments/onda/presets';
-import { serializePatch } from '../instruments/onda/patch';
+import { serializePatch, type PresetGateSpec } from '../instruments/onda/patch';
 import { BAJO_PRESETS } from '../instruments/bajo/presets';
 import {
   newBajoPatch, deserializeBajoPatch, applyBajoPreset, serializeBajoPatch,
@@ -34,6 +36,55 @@ import { VOLTA_PRESETS, VOLTA_CATEGORY_LABELS } from '../instruments/volta/prese
 import {
   newVoltaPatch, deserializeVoltaPatch, serializeVoltaPatch,
 } from '../instruments/volta/patch';
+import { presetsForOrchestra } from '../instruments/orchestra/presets';
+import {
+  newOrchestraPatch, deserializeOrchestraPatch, applyOrchestraPreset, serializeOrchestraPatch,
+} from '../instruments/orchestra/patch';
+
+const PRESET_GATE_FX_ID = 'preset_gate';
+
+/**
+ * Syncs optional preset-owned Arpeggiator & rhythmic Gate NoteFX onto a track without clobbering
+ * user-added Note FX devices. Switching from an Arp/Gated preset to a plain preset disables the
+ * preset-owned arp/gate cleanly so it never lingers on the next sound.
+ */
+export function applyPresetNoteFx(
+  track: ArrangeTrack,
+  presetArp?: Partial<ArpPatch>,
+  presetGate?: PresetGateSpec,
+): void {
+  if (!track.instrument) return;
+  if (presetArp?.enabled) {
+    const base = defaultArpPatch();
+    const merged: ArpPatch = {
+      ...base,
+      ...presetArp,
+      enabled: true,
+      scale: { ...base.scale, ...(presetArp.scale ?? {}) },
+      steps: Array.isArray(presetArp.steps) && presetArp.steps.length > 0
+        ? presetArp.steps.map((s) => ({ ...base.steps[0], ...s, locks: (s.locks ?? []).map((l) => ({ ...l })) }))
+        : base.steps,
+    };
+    track.instrument.arp = JSON.parse(JSON.stringify(merged)) as Record<string, unknown>;
+  } else if (track.instrument.arp && (track.instrument.arp as { enabled?: boolean }).enabled) {
+    track.instrument.arp = { ...(track.instrument.arp as Record<string, unknown>), enabled: false };
+  }
+
+  const existingFx: NoteFxDevice[] = Array.isArray(track.instrument.noteFx)
+    ? track.instrument.noteFx.filter((fx) => fx.id !== PRESET_GATE_FX_ID)
+    : [];
+  if (presetGate) {
+    existingFx.push({
+      id: PRESET_GATE_FX_ID,
+      kind: 'gate',
+      on: true,
+      params: { rate: presetGate.rate, duty: presetGate.duty, pattern: presetGate.pattern },
+    });
+    track.instrument.noteFx = existingFx;
+  } else if (track.instrument.noteFx) {
+    track.instrument.noteFx = existingFx;
+  }
+}
 
 export interface PresetEntry {
   id: string;
@@ -141,6 +192,14 @@ export function listPresets(type: InstrumentType): PresetEntry[] {
       category: p.family,
       description: p.description || p.blurb,
     }));
+  } else if (isOrchestra(type)) {
+    const label = type === 'arco' ? 'ARCO Strings' : type === 'cornu' ? 'CORNU Brass' : 'AULOS Woodwinds';
+    factory = presetsForOrchestra(type).map((p) => ({
+      id: `f_${p.id}`,
+      name: p.name,
+      category: label,
+      description: p.description,
+    }));
   }
   // KERA plays loaded programs, not patches — only user snapshots apply.
   const user = userPresets(type).map((p) => ({ id: p.id, name: p.name, user: true as const }));
@@ -176,6 +235,7 @@ export function applyPresetToDoc(d: GrooveDoc, trackId: string, presetId: string
     const preset = FACTORY_PRESETS.find((p) => p.name === fid);
     if (!preset) return false;
     t.instrument.patch = serializePatch(preset);
+    applyPresetNoteFx(t, preset.arp, preset.gate);
     t.instrument.presetName = preset.name;
     t.name = preset.name;
   } else if (type === 'bajo') {
@@ -184,6 +244,7 @@ export function applyPresetToDoc(d: GrooveDoc, trackId: string, presetId: string
     const current = deserializeBajoPatch(t.instrument.patch);
     const next = current ? applyBajoPreset(current, preset) : newBajoPatch(preset);
     t.instrument.patch = serializeBajoPatch(next) as Record<string, unknown>;
+    applyPresetNoteFx(t, preset.arp);
     t.instrument.presetName = preset.name;
     t.name = preset.name;
   } else if (type === 'aura') {
@@ -199,6 +260,7 @@ export function applyPresetToDoc(d: GrooveDoc, trackId: string, presetId: string
     if (!preset) return false;
     const next = newVoltaPatch(preset);
     t.instrument.patch = serializeVoltaPatch(next) as Record<string, unknown>;
+    applyPresetNoteFx(t, preset.arp, preset.gate);
     t.instrument.presetName = preset.name;
     t.name = preset.name;
   } else if (type === 'soma') {
@@ -232,6 +294,15 @@ export function applyPresetToDoc(d: GrooveDoc, trackId: string, presetId: string
     const current = deserializeVelaPatch(t.instrument.patch);
     const next = current ? applyVelaPreset(current, preset) : newVelaPatch(preset);
     t.instrument.patch = serializeVelaPatch(next) as Record<string, unknown>;
+    applyPresetNoteFx(t, preset.arp, preset.gate);
+    t.instrument.presetName = preset.name;
+    t.name = preset.name;
+  } else if (isOrchestra(type)) {
+    const preset = presetsForOrchestra(type).find((p) => p.id === fid);
+    if (!preset) return false;
+    const current = deserializeOrchestraPatch(type, t.instrument.patch);
+    const next = current ? applyOrchestraPreset(current, preset) : newOrchestraPatch(type, preset);
+    t.instrument.patch = serializeOrchestraPatch(next) as Record<string, unknown>;
     t.instrument.presetName = preset.name;
     t.name = preset.name;
   } else {

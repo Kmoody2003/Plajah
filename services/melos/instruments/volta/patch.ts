@@ -8,8 +8,9 @@ import {
 import { P as ONDA_P, O, F, E, env, flt, osc, lfo, L } from '../onda/params';
 import { A as AURA_A, SP as AURA_SP } from '../aura/params';
 import type { AuraPreset } from '../aura/presets';
-import type { OndaPatch } from '../onda/patch';
+import type { OndaPatch, PresetGateSpec } from '../onda/patch';
 import type { Instrument } from '../../beats/engine/InstrumentHost';
+import type { ArpPatch } from '../../arp';
 
 export interface VoltaPatch {
   id: string;
@@ -20,13 +21,15 @@ export interface VoltaPatch {
   importedFrom?: string;
   params: Record<number, number>;
   macros: Record<VoltaMacro, number>;
+  arp?: Partial<ArpPatch>;
+  gate?: PresetGateSpec;
   version: 1;
 }
 
 export function newVoltaPatch(presetOrId: string | { id: string } = DEFAULT_VOLTA_PRESET.id): VoltaPatch {
   const id = typeof presetOrId === 'string' ? presetOrId : presetOrId.id;
   const preset = VOLTA_PRESETS.find((p) => p.id === id) ?? DEFAULT_VOLTA_PRESET;
-  return {
+  const patch: VoltaPatch = {
     id: `volta-${Date.now().toString(36)}`,
     name: preset.name,
     presetId: preset.id,
@@ -36,6 +39,9 @@ export function newVoltaPatch(presetOrId: string | { id: string } = DEFAULT_VOLT
     macros: { ...preset.macros },
     version: 1,
   };
+  if (preset.arp) patch.arp = JSON.parse(JSON.stringify(preset.arp)) as Partial<ArpPatch>;
+  if (preset.gate) patch.gate = { ...preset.gate };
+  return patch;
 }
 
 export function serializeVoltaPatch(patch: VoltaPatch): Record<string, unknown> {
@@ -54,6 +60,8 @@ export function serializeVoltaPatch(patch: VoltaPatch): Record<string, unknown> 
   if (patch.era) out.era = patch.era;
   if (patch.circuitNotes) out.circuitNotes = patch.circuitNotes;
   if (patch.importedFrom) out.importedFrom = patch.importedFrom;
+  if (patch.arp) out.arp = JSON.parse(JSON.stringify(patch.arp));
+  if (patch.gate) out.gate = { ...patch.gate };
   return out;
 }
 
@@ -78,7 +86,7 @@ export function deserializeVoltaPatch(raw: Record<string, unknown> | undefined |
     typeof rawMacros[k] === 'number' && Number.isFinite(rawMacros[k] as number)
       ? Math.max(0, Math.min(1, rawMacros[k] as number))
       : d;
-  return {
+  const out: VoltaPatch = {
     id: typeof raw.id === 'string' && raw.id ? raw.id : base.id,
     name: typeof raw.name === 'string' && raw.name ? raw.name : base.name,
     presetId: typeof raw.presetId === 'string' ? raw.presetId : undefined,
@@ -96,20 +104,25 @@ export function deserializeVoltaPatch(raw: Record<string, unknown> | undefined |
     },
     version: 1,
   };
+  if (raw.arp && typeof raw.arp === 'object') out.arp = JSON.parse(JSON.stringify(raw.arp)) as Partial<ArpPatch>;
+  if (raw.gate && typeof raw.gate === 'object') {
+    const g = raw.gate as Partial<PresetGateSpec>;
+    if (typeof g.rate === 'number' && typeof g.duty === 'number' && typeof g.pattern === 'string') {
+      out.gate = { rate: g.rate, duty: g.duty, pattern: g.pattern };
+    }
+  }
+  return out;
 }
 
 export function applyVoltaPatch(ins: Instrument, patch: VoltaPatch): void {
   // Disable conflicting specialized instrument engines on this slot, then push all VOLTA params
-  const offIds = [1000, 1800, 1900, 2000, 2100, 2200, 2300];
-  const offVals = offIds.map(() => 0);
-  ins.setParams(offIds, offVals);
+  const offEntries: Array<[number, number]> = [1000, 1800, 1900, 2000, 2100, 2200, 2300].map((id) => [id, 0]);
+  ins.setParams(offEntries);
 
   const expanded = expandVoltaMacros(patch.params, patch.macros);
   expanded[VOLTA.ENABLE] = 1;
-  const entries = Object.entries(expanded);
-  const ids = entries.map(([k]) => Number(k));
-  const values = entries.map(([, v]) => v);
-  ins.setParams(ids, values);
+  const entries: Array<[number, number]> = Object.entries(expanded).map(([k, v]) => [Number(k), v]);
+  ins.setParams(entries);
 }
 
 const mapShape = (shapeNorm?: number, morphNorm?: number): number => {

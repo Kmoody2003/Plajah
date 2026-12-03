@@ -33,6 +33,9 @@ import { docKey, keyLabel, keyPitchClasses } from '../../../../services/melos/be
 import { assistKeys, chordHistory, suggestionKeys, type ChordSuggestion } from '../../../../services/melos/beats/chordAssist';
 import { ChordAssistBar } from '../assist/ChordAssistBar';
 import { NoteFxRack } from '../assist/NoteFxRack';
+import ProgressionBrowser from '../composer/ProgressionBrowser';
+import { progressionToClip } from '../../../../services/melos/composition/progressionToClip';
+import { renderMidiPresetNotes } from '../../../../services/melos/midiPresets';
 import { clipLoop, contentExtent, contentPosAt, contentWindows } from '../../../../services/melos/beats/clipContent';
 import { setClipLoop } from '../../../../services/melos/beats/clipEdit';
 import { MIDI_LANE_TARGETS, targetKey, targetSpec } from '../../../../services/melos/beats/automation';
@@ -245,6 +248,25 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
   }, [track]);
 
   const [fxOpen, setFxOpen] = useState(false);
+  const [midiBrowserOpen, setMidiBrowserOpen] = useState(false);
+  const insertProgressionIntoClip = useCallback((addedNotes: NoteEvent[], spanBeats: number, presetLabel?: string) => {
+    if (!addedNotes.length) return;
+    editClip((c) => {
+      const existing = c.notes || [];
+      const at = existing.length ? Math.ceil(Math.max(...existing.map((n) => n.startBeats + n.lengthBeats)) / 4) * 4 : 0;
+      c.notes = [
+        ...existing,
+        ...addedNotes.map((n) => ({
+          ...n,
+          id: grooveUid(),
+          startBeats: n.startBeats + at,
+          key: Math.max(LOW, Math.min(HIGH, n.key)),
+        })),
+      ];
+      c.lengthBeats = Math.max(c.lengthBeats, at + spanBeats);
+      if (!existing.length && presetLabel) c.name = presetLabel;
+    });
+  }, [editClip]);
   // Next chord lands after whatever's written, on the grid, as long as the chord before it.
   const lastChord = useMemo(() => {
     if (!notes.length) return { at: 0, len: 4, around: 60 };
@@ -708,6 +730,10 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
         </span>
         <button onClick={() => setFxOpen((v) => !v)} aria-pressed={fxOpen} title="Note FX: arp, gate, chord, echo and more, on this track's notes"
           className={`h-6 px-2 rounded-md border text-[10px] whitespace-nowrap ${fxOpen || track?.instrument?.noteFx?.length || (track?.instrument?.arp as { enabled?: boolean } | undefined)?.enabled ? 'border-[#FF8C00]/50 text-[#FF8C00] bg-[#FF8C00]/10' : 'border-white/10 text-white/50 hover:text-white'}`}>Note FX</button>
+        <button onClick={() => setMidiBrowserOpen(true)} title="Browse & insert 138+ MIDI Scoring, Rock, Metal, Nu-Metal, Jazz, Blues & Cinema chord progressions into this clip"
+          className="h-6 px-2 rounded-md border border-[#8B5CFF]/45 bg-[#8B5CFF]/15 text-[#D0BCFF] hover:bg-[#8B5CFF]/25 text-[10px] font-semibold whitespace-nowrap flex items-center gap-1">
+          <Sparkles size={10} /> MIDI Presets
+        </button>
         <span className="text-[10px] text-white/25 whitespace-nowrap">{sel.length ? `${sel.length}/${notes.length}` : notes.length} notes</span>
 
         <div className="flex gap-0.5 bg-white/[0.06] border border-white/10 rounded-lg p-0.5 ml-1">
@@ -855,6 +881,21 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
       </div>
       {quantMenu.node}
       {playMenu.node}
+      {midiBrowserOpen && (
+        <ProgressionBrowser
+          target={clip.name || track?.name}
+          initialRootPc={songKey?.tonic ?? 0}
+          onClose={() => setMidiBrowserOpen(false)}
+          onInsert={(progId, rootPc, seventh) => {
+            const built = progressionToClip(progId, rootPc, { seventh, startBeats: 0 });
+            if (built?.notes) insertProgressionIntoClip(built.notes, built.lengthBeats);
+          }}
+          onInsertMidiPreset={(presetId, rootPc, blockMode) => {
+            const res = renderMidiPresetNotes(presetId, rootPc, { blockMode });
+            if (res) insertProgressionIntoClip(res.notes, res.lengthBeats, res.preset.name);
+          }}
+        />
+      )}
 
       {mode === 'roll' || mode === 'split' ? (
         <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto flex flex-col">
