@@ -8,7 +8,7 @@
  * like the face around them). The picture is laid on the ball by its own shape: straight ahead is the middle, and the
  * distance from the middle is the angle away from straight ahead, so it needs nothing from the model's UV layout.
  *
- * Plain MeshPhysicalMaterial + CanvasTexture: WebGL and WebGPU.
+ * Plain MeshPhysicalMaterial + CanvasTexture: WebGL and WebGPU (the lids' shade on the ball is WebGL only).
  */
 import * as THREE from 'three';
 
@@ -76,10 +76,6 @@ function eyeTexture(look: EyeLook): THREE.CanvasTexture {
   pg.addColorStop(0, 'rgba(4,4,5,1)'); pg.addColorStop(1, 'rgba(4,4,5,0)');
   g.fillStyle = pg; g.beginPath(); g.arc(mid, mid, R * 0.33, 0, Math.PI * 2); g.fill();
 
-  // the upper lid's shade over the top of the ball (drawn, so it is soft at any size)
-  const sg = g.createLinearGradient(0, mid - (0.95 / EDGE) * mid, 0, mid + R * 0.2);
-  sg.addColorStop(0, 'rgba(20,10,8,0.62)'); sg.addColorStop(0.6, 'rgba(20,10,8,0.22)'); sg.addColorStop(1, 'rgba(20,10,8,0)');
-  g.fillStyle = sg; g.fillRect(0, 0, N, mid + R * 0.2);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false; tex.anisotropy = 8;
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
@@ -113,6 +109,27 @@ export function applyEyeLook(eyes: THREE.Mesh[], look: EyeLook): void {
     if (!mat?.userData?.eye) {
       mat = new THREE.MeshPhysicalMaterial({ roughness: 0.14, clearcoat: 1, clearcoatRoughness: 0.04, specularIntensity: 0.6 });
       mat.userData.eye = true;
+      // the lids' shade on the ball. It belongs to the socket, not the eye: it stays put while the eye turns under it
+      // (playkit/avatar/faceDriver.ts writes the turn into `gaze`), deepest under the upper lid and into the corners.
+      // WebGL only; under WebGPU the ball is simply unshaded.
+      const gaze = { value: new THREE.Vector4(0, 0, 0, 1) };
+      mat.userData.gaze = gaze;
+      mat.onBeforeCompile = (sh) => {
+        sh.uniforms.uGaze = gaze;
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
+uniform vec4 uGaze;
+varying vec3 vBall;`)
+          .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+vBall = objectNormal + 2.0 * cross(uGaze.xyz, cross(uGaze.xyz, objectNormal) + uGaze.w * objectNormal);`);
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying vec3 vBall;`)
+          .replace('#include <map_fragment>', `#include <map_fragment>
+          { vec3 b = normalize(vBall);
+            float lid = 1.0 - 0.42 * smoothstep(0.12, 0.6, b.y);
+            float corner = 1.0 - 0.32 * smoothstep(0.4, 0.8, abs(b.x));
+            float under = 1.0 - 0.12 * smoothstep(0.3, 0.6, -b.y);
+            diffuseColor.rgb *= lid * corner * under; }`);
+      };
       m.material = mat;
     }
     mat.vertexColors = false; mat.color.set(0xffffff); mat.map = tex; mat.needsUpdate = true;

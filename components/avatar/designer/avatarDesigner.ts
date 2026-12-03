@@ -20,6 +20,8 @@ import { ContractPoser } from '../../../playkit/avatar/avatarPoser';
 import { applySkinTexture } from '../../../playkit/avatar/skinMaterial';
 import { applyEyeLook } from '../../../playkit/avatar/eyeMaterial';
 import { refineHead } from '../../../playkit/avatar/headRefine';
+import { FaceDriver } from '../../../playkit/avatar/faceDriver';
+import { EMOTIONS, fromFacs, type Performance } from '../../../playkit/head/faceRig';
 import { AvatarDresser } from '../../../playkit/avatar/wardrobe/dress';
 import { TEMPLATES, type Slot } from '../../../playkit/avatar/wardrobe/garments';
 import { HAIR_STYLES, HAIR_COLORS, BEARD_STYLES, BROW_STYLES } from '../../../playkit/avatar/wardrobe/hair';
@@ -58,6 +60,8 @@ const EXPRESSIONS: Record<string, Record<string, number>> = {
   sad: { browInnerUp: 0.9, mouthFrownLeft: 0.8, mouthFrownRight: 0.8 },
   ooh: { mouthPucker: 1, mouthFunnel: 0.5, jawOpen: 0.15 },
   wink: { eyeBlinkLeft: 1, mouthSmileLeft: 0.6, cheekSquintLeft: 0.5 },
+  // written in action units (playkit/head/faceRig FACS)
+  fear: fromFacs(EMOTIONS.fear), disgust: fromFacs(EMOTIONS.disgust), contempt: fromFacs(EMOTIONS.contempt),
 };
 
 // ── layout ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -190,8 +194,22 @@ let boneDeltas: BoneDeltas | null = null;
 let eyeMeshes: THREE.Mesh[] = [];
 let skinMat: THREE.MeshPhysicalMaterial | null = null;
 let shapeNames: string[] = [];
-const faceNow: Record<string, number> = {};
-let blinkT = 0, nextBlink = 2.5;
+let face: FaceDriver | null = null;
+/** the look's own solved expression clip, when it is playing */
+let perfLook = '';
+const perfCache = new Map<string, Promise<Performance | null>>();
+const performanceOf = (): string | null => (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.performance ?? null : null);
+async function togglePerformance() {
+  if (!face) return;
+  if (perfLook) { perfLook = ''; face.play(null); renderPanel(); return; }
+  const file = performanceOf(), look = state.faceLook;
+  if (!file) return;
+  if (!perfCache.has(file)) perfCache.set(file, fetch(`/games/apex/avatar/performances/${file}`).then((r) => (r.ok ? r.json() : null)).catch(() => null));
+  const p = await perfCache.get(file)!;
+  if (!p || state.faceLook !== look) return;
+  perfLook = look; state.expression = 'neutral'; face.play(p, true); renderPanel();
+  if (state.view === 'full') setView('face');
+}
 
 const morphMeshes = (): THREE.Mesh[] => (dresser ? dresser.morphMeshes() : []);
 function setMorph(name: string, v: number) {
@@ -298,6 +316,7 @@ async function loadBody() {
   // the head one detail level up (playkit/head): before anything reads the body's vertices
   root.traverse((o: any) => { if (o.isSkinnedMesh && (o.geometry.getAttribute('_region') || o.geometry.getAttribute('_REGION'))) refineHead(o, 1); });
   dresser = new AvatarDresser(root);
+  face = new FaceDriver(root, () => morphMeshes());
   applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt);
   redress();
   applyIris();
@@ -374,7 +393,9 @@ function renderPanel() {
   } else if (t === 'face') {
     ph.innerHTML = '<h2>Face</h2><p>Your avatar\'s face is fully rigged — the same face drives meetings and streams.</p>';
     pb.innerHTML = `<div class="ad-eyebrow">Try an expression</div><div class="ad-chips">${Object.keys(EXPRESSIONS).map((e) =>
-      chip(`data-expr="${e}"`, `${e[0].toUpperCase()}${e.slice(1)}`, state.expression === e)).join('')}</div>
+      chip(`data-expr="${e}"`, `${e[0].toUpperCase()}${e.slice(1)}`, state.expression === e && !perfLook)).join('')}</div>
+    ${performanceOf() ? `<div class="ad-eyebrow">Their own performance</div><div class="ad-chips">${chip('data-perf="1"', perfLook ? 'Stop' : 'Play the expression clip', !!perfLook)}</div>
+    <div class="ad-note">Solved from this person's expression clip against their own head: the same face rig, driven frame by frame.</div>` : ''}
     <div class="ad-eyebrow">Eyes</div><div class="ad-swatches">${IRIS.map((c) =>
       `<button class="ad-swatch" data-iris="${c}" style="background:radial-gradient(circle,#050505 22%,${c} 24%,${c} 62%,#eee 64%)" aria-pressed="${state.iris === c}" aria-label="Eye colour ${c}"></button>`).join('')}</div>
     <div class="ad-eyebrow">Brows</div><div class="ad-chips">${BROW_STYLES.map((b) => chip(`data-brows="${b.id}"`, b.name, state.outfit.brows === b.id)).join('')}</div>
@@ -457,7 +478,8 @@ app.addEventListener('click', (e) => {
     if (!on) state.outfit.gear.push(d.gear);
     outfitChanged();
   }
-  else if (d.expr) { state.expression = d.expr; renderPanel(); if (state.view === 'full') setView('face'); }
+  else if (d.perf) void togglePerformance();
+  else if (d.expr) { state.expression = d.expr; if (perfLook) { perfLook = ''; face?.play(null); } renderPanel(); if (state.view === 'full') setView('face'); }
   else if (d.skin) { state.skin = d.skin; applySkin(); renderPanel(); }
   else if (d.iris) { state.iris = d.iris; applyIris(); renderPanel(); }
   else if (el.id === 'save') void save().then((ok) => toast(ok ? `Saved ${currentConfig().name}. Apex will use this character next time it loads.` : 'Saved to this device.'));
@@ -515,22 +537,14 @@ function frame() {
     camera.position.lerp(camGoal.pos, 1 - Math.exp(-dt * 6));
     if (camera.position.distanceTo(camGoal.pos) < 0.002) camGoal = null;
   }
-  // expression easing + idle blinks
-  const want = EXPRESSIONS[state.expression] ?? {};
-  if (!noBlink) blinkT += dt;
-  const blinkPhase = blinkT > nextBlink ? Math.min(1, (blinkT - nextBlink) / 0.16) : 0;
-  const blink = blinkPhase > 0 ? Math.sin(blinkPhase * Math.PI) : 0;
-  if (blinkPhase >= 1) { blinkT = 0; nextBlink = 2 + Math.random() * 3.5; }
-  const names = new Set([...Object.keys(faceNow), ...Object.keys(want), 'eyeBlinkLeft', 'eyeBlinkRight']);
-  for (const n of names) {
-    let target = want[n] ?? 0;
-    if (n === 'eyeBlinkLeft' || n === 'eyeBlinkRight') target = Math.max(target, blink);
-    const cur = faceNow[n] ?? 0;
-    const next = n.startsWith('eyeBlink') ? target : cur + (target - cur) * (1 - Math.exp(-dt * 10));
-    faceNow[n] = next;
-    setMorph(n, next);
-  }
   stepMotion(dt);
+  // the face: the chosen expression or the look's own performance, with blinks and eyes that hold the camera
+  if (face) {
+    if (perfLook && perfLook !== state.faceLook) { perfLook = ''; face.play(null); }
+    face.expression = EXPRESSIONS[state.expression] ?? {};
+    face.life = !noBlink; face.lookAt = noBlink ? null : camera.position;
+    face.update(dt, noBlink);
+  }
   dresser?.update(dt);                       // spring-bone hair, cloth skirts, soft body
   controls.update();
   renderer.render(scene, camera);
@@ -575,8 +589,8 @@ const fitHooks = {
   applyIris: () => applyIris(),
   setLikeness: (l: { v: number[]; d: string } | null) => { pendingLikeness = l; redress(); },
   setHairShape: (h: { hair: string; v: number[]; t: string } | null) => { pendingHair = h; redress(); },
-  freezeFace: (on: boolean) => { noBlink = on; blinkT = 0; for (const k of Object.keys(faceNow)) { faceNow[k] = 0; setMorph(k, 0); } state.expression = 'neutral'; },
+  freezeFace: (on: boolean) => { noBlink = on; state.expression = 'neutral'; perfLook = ''; if (face) { face.play(null); face.expression = {}; face.lookAt = null; face.update(0, true); } },
   get root() { return sceneRoot; },
   renderPanel: () => renderPanel(),
 };
-(window as any).designer = { fit: fitHooks, faceTools, setMotion, get poser() { return poser; }, state, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };
+(window as any).designer = { get face() { return face; }, togglePerformance, fit: fitHooks, faceTools, setMotion, get poser() { return poser; }, state, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };

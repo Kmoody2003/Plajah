@@ -10,6 +10,8 @@ import * as THREE from 'three';
 import { planHeadRefine, upsampleOnBody, type HeadRefinePlan } from '../head/refineBody';
 import { smoothNormals } from '../head/subdiv';
 import { REGION } from './wardrobe/bodyMap';
+import { addCorrective, decodeCorrective, type RigCorrectives } from '../head/rigCorrectives';
+import rigCorrectives from '../head/rigCorrectives.json';
 
 export function headRefineOf(g: THREE.BufferGeometry): HeadRefinePlan | null {
   return (g.userData.headRefine as HeadRefinePlan | undefined) ?? null;
@@ -21,10 +23,28 @@ function read(attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, n:
   return out;
 }
 
+/**
+ * Widen the face channels by what the expression clips taught the rig (playkit/head/rigCorrectives.ts): each
+ * channel's corrective is added to its blend shape. Once per geometry; refineHead does it before it reads the shapes.
+ */
+export function applyRigCorrectives(body: THREE.Mesh): void {
+  const g = body.geometry, dict = body.morphTargetDictionary, shapes = g.morphAttributes.position;
+  if (g.userData.rigCorrectives || !dict || !shapes) return;
+  const rc = rigCorrectives as RigCorrectives;
+  for (const [name, c] of Object.entries(rc.channels)) {
+    const attr = shapes[dict[name]] as THREE.BufferAttribute | undefined;
+    if (!attr || attr.itemSize !== 3 || !(attr.array instanceof Float32Array)) continue;
+    addCorrective(attr.array, decodeCorrective(c, rc.step));
+    attr.needsUpdate = true;
+  }
+  g.userData.rigCorrectives = true;
+}
+
 /** Refine the head of `body` to `level` (1 = game, 2 = high). Returns the plan, or null if the body has no head rig. */
 export function refineHead(body: THREE.SkinnedMesh, level = 1): HeadRefinePlan | null {
   const g = body.geometry;
   if (g.userData.headRefine) return g.userData.headRefine as HeadRefinePlan;
+  applyRigCorrectives(body);
   const pos = g.getAttribute('position'), n = pos.count, idx = g.getIndex();
   const regionAttr = g.getAttribute('_region') ?? g.getAttribute('_REGION');
   const si = g.getAttribute('skinIndex'), sw = g.getAttribute('skinWeight'), uv = g.getAttribute('uv');

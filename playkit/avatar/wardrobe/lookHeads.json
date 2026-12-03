@@ -4278,7 +4278,8 @@
    "iris": "#2b2017",
    "sclera": "#81716e"
   },
-  "hair": "#141311"
+  "hair": "#141311",
+  "perf": "biker.json"
  },
  "elder-gent": {
   "likeness": {
@@ -8656,7 +8657,8 @@
    "iris": "#271910",
    "sclera": "#74645e"
   },
-  "hair": "#62564c"
+  "hair": "#62564c",
+  "perf": "elder-gent.json"
  },
  "city-woman": {
   "likeness": {
@@ -17203,7 +17205,8 @@
    "iris": "#38291b",
    "sclera": "#94867e"
   },
-  "hair": "#16130f"
+  "hair": "#16130f",
+  "perf": "maker.json"
  },
  "outdoorsman": {
   "likeness": {
@@ -21467,7 +21470,8 @@
    "iris": "#36322b",
    "sclera": "#786662"
   },
-  "hair": "#68615a"
+  "hair": "#68615a",
+  "perf": "outdoorsman.json"
  },
  "grandmother": {
   "likeness": {
@@ -25864,7 +25868,8 @@
    "iris": "#4b3220",
    "sclera": "#988882"
   },
-  "hair": "#78746e"
+  "hair": "#78746e",
+  "perf": "grandmother.json"
  },
  "trainer": {
   "likeness": {
@@ -30247,7 +30252,8 @@
    "iris": "#39291d",
    "sclera": "#8d7c77"
   },
-  "hair": "#16140f"
+  "hair": "#16140f",
+  "perf": "trainer.json"
  },
  "weekend-dad": {
   "likeness": {
@@ -34494,7 +34500,8 @@
    "iris": "#28231c",
    "sclera": "#7c6c66"
   },
-  "hair": "#2b2218"
+  "hair": "#2b2218",
+  "perf": "weekend-dad.json"
  },
  "suit": {
   "likeness": {
@@ -38844,7 +38851,8 @@
    "iris": "#1e140c",
    "sclera": "#968a83"
   },
-  "hair": "#11100d"
+  "hair": "#11100d",
+  "perf": "suit.json"
  },
  "counsel": {
   "likeness": {
@@ -43304,6 +43312,7 @@
    "iris": "#4a433b",
    "sclera": "#9a8984"
   },
-  "hair": "#3c3731"
+  "hair": "#3c3731",
+  "perf": "counsel.json"
  }
 }

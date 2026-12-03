@@ -245,6 +245,8 @@ export interface Look {
   head?: { tex: string; rect: [number, number, number, number]; sclera?: string };
   /** the face geometry fitted to the reference (a relative blend shape) and its landmark-space source */
   likeness?: { v: number[]; d: string; lm?: number[]; eye?: { L: [number, number, number]; R: [number, number, number] } };
+  /** the look's own expression clip, solved against its head (public/games/apex/avatar/performances/<file>) */
+  performance?: string;
   /** hair volume measured from the rebuilt head */
   hairShape?: { hair: string; v: number[]; t: string };
 }
@@ -312,9 +314,10 @@ for (const l of LOOKS) {
 // heads built from the looks' turntables (scripts/avatar/headFromTurntable.ts): the Plajah head's own fit and skin
 // picture replace the sheet fit's face shape, face sculpt and face tint; the body's skin takes the neck's tone
 for (const l of LOOKS) {
-  const h = (lookHeads as unknown as Record<string, { likeness?: { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } }; tex?: string; rect?: [number, number, number, number]; skin?: string; eyes?: { iris?: string; sclera?: string }; hair?: string }>)[l.id];
+  const h = (lookHeads as unknown as Record<string, { likeness?: { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } }; tex?: string; rect?: [number, number, number, number]; skin?: string; eyes?: { iris?: string; sclera?: string }; hair?: string; perf?: string }>)[l.id];
   if (!h?.likeness) continue;
   l.likeness = h.likeness;
+  if (h.perf) l.performance = h.perf;
   if (l.sculpt) l.sculpt = Object.fromEntries(Object.entries(l.sculpt).filter(([k]) => { const c = SCULPT_BY_ID.get(k); return !!c && !c.face && c.group !== 'Neck'; }));
   if (h.tex && h.rect) {
     l.head = { tex: h.tex, rect: h.rect, ...(h.eyes?.sclera ? { sclera: h.eyes.sclera } : {}) };

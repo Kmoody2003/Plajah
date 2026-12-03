@@ -15,6 +15,7 @@ import { fitSkeleton, type BoneDeltas } from '../../../../playkit/avatar/skeleto
 import { AvatarDresser } from '../../../../playkit/avatar/wardrobe/dress';
 import { applySkinTexture } from '../../../../playkit/avatar/skinMaterial';
 import { applyEyeLook } from '../../../../playkit/avatar/eyeMaterial';
+import { FaceDriver } from '../../../../playkit/avatar/faceDriver';
 import { refineHead } from '../../../../playkit/avatar/headRefine';
 import { LOOK_BY_ID } from '../../../../playkit/avatar/wardrobe/catalog';
 
@@ -26,11 +27,13 @@ export interface PlayerAvatar {
   root: THREE.Group;
   config: AvatarConfig;
   poser: ContractPoser;
-  /** drive blend shapes by name (face expressions, blinks) */
+  /** ask the face for an expression (channel → 0…1); it eases there through the face rig's rules */
   setFace: (weights: Record<string, number>) => void;
+  /** the face rig's driver: gaze target, performances */
+  face: FaceDriver;
   walk: (w: WalkState) => void;
   sit: (t: SeatTargets) => void;
-  /** idle blinks; call once a frame */
+  /** the face's life (blinks, eyes) and the hair and cloth; call once a frame, after posing */
   tick: (dt: number) => void;
 }
 
@@ -101,23 +104,14 @@ export async function createPlayerAvatar(): Promise<PlayerAvatar | null> {
   root.name = 'playerAvatar';
   root.add(scene);
   const poser = new ContractPoser(scene);
-  const setFace = (w: Record<string, number>) => {
-    for (const m of meshes) for (const [k, v] of Object.entries(w)) {
-      const i = m.morphTargetDictionary![k];
-      if (i !== undefined) m.morphTargetInfluences![i] = v;
-    }
-  };
-  let blinkT = 0, next = 2.5;
+  const face = new FaceDriver(scene, () => meshes);
+  const setFace = (w: Record<string, number>) => { face.expression = w; };
   return {
-    root, config: t.config, poser, setFace,
+    root, config: t.config, poser, setFace, face,
     walk: (w) => poser.walk(w),
     sit: (s) => { const p = new THREE.Vector3(); poser.sit(s, p); scene.position.copy(p); },
     tick: (dt) => {
-      blinkT += dt;
-      const ph = blinkT > next ? Math.min(1, (blinkT - next) / 0.16) : 0;
-      const b = ph > 0 ? Math.sin(ph * Math.PI) : 0;
-      if (ph >= 1) { blinkT = 0; next = 2 + Math.random() * 3.5; }
-      setFace({ eyeBlinkLeft: b, eyeBlinkRight: b });
+      face.update(dt);                         // blinks, eyes, the asked expression (after the pose)
       dresser?.update(dt);                     // spring-bone hair, cloth skirts (after the pose)
     },
   };

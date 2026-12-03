@@ -1,0 +1,172 @@
+/**
+ * faceDriver.ts — runs an avatar's face (three.js side of playkit/head/faceRig.ts).
+ *
+ * One driver per avatar. Whatever asks the face to do something — an expression, a solved performance, later a
+ * camera — sets it here; every frame the driver adds the face's own life (blinks, the eyes' small jumps), puts the
+ * request through the rig's rules, and writes the result: blend-shape weights on every mesh that carries the face's
+ * shapes, the two eye bones turned to the gaze (about the eyeball's own centre, wherever a likeness has put it),
+ * and for a performance the head's own small turns on top of whatever the body is doing.
+ */
+import * as THREE from 'three';
+import { decodePerformance, rigPose, samplePerformance, type FaceSample, type Gaze, type Performance, type PerformanceData } from '../head/faceRig';
+
+interface EyeRig { bone: THREE.Bone; rest: THREE.Quaternion; bind: THREE.Quaternion; parentBind: THREE.Quaternion; pivot: THREE.Vector3; mesh: THREE.Mesh | null; moved: THREE.Vector3; expect: THREE.Vector3 }
+
+const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _m = new THREE.Matrix4(), _s = new THREE.Vector3();
+
+export class FaceDriver {
+  /** the expression asked for (channel → 0…1); the face eases to it */
+  expression: Record<string, number> = {};
+  /** a point in the world the eyes hold (a camera, a face); null = straight ahead */
+  lookAt: THREE.Vector3 | null = null;
+  /** blinks and the eyes' small jumps (a performance brings its own) */
+  life = true;
+  /** seconds into the performance that is playing */
+  time = 0;
+  /** how fast the performance runs (0 holds it at `time`, for scrubbing) */
+  rate = 1;
+
+  private eyes: EyeRig[] = [];
+  private head: { bone: THREE.Bone; bind: THREE.Quaternion; inverse: THREE.Matrix4; base: THREE.Quaternion; set: THREE.Quaternion } | null = null;
+  private want: Record<string, number> = {};
+  private out: Record<string, number> = {};
+  private applied = new Set<string>();
+  private gaze: Gaze = { yaw: 0, pitch: 0 };
+  private perf: PerformanceData | null = null;
+  private loop = true;
+  private sample: FaceSample = { channels: {}, head: [0, 0, 0], gaze: { yaw: 0, pitch: 0 } };
+  private blinkAt = 1.5 + Math.random() * 2; private blinkT = -1;
+  private jumpAt = 0.8; private jump = { yaw: 0, pitch: 0 }; private clock = 0;
+
+  constructor(root: THREE.Object3D, private meshes: () => THREE.Mesh[]) {
+    let skinned: THREE.SkinnedMesh | null = null; const eyeMeshes: THREE.Mesh[] = [];
+    root.traverse((o) => {
+      const m = o as THREE.SkinnedMesh;
+      if (m.isSkinnedMesh && !skinned && m.skeleton.bones.some((b) => b.name === 'head')) skinned = m;
+      if ((o as THREE.Mesh).isMesh && /^Eye/.test(o.name + (o.parent?.name ?? ''))) eyeMeshes.push(o as THREE.Mesh);
+    });
+    if (!skinned) return;
+    const sk = (skinned as THREE.SkinnedMesh).skeleton;
+    const bindOf = (b: THREE.Object3D | null): { q: THREE.Quaternion; p: THREE.Vector3; inv: THREE.Matrix4 } | null => {
+      const i = b ? sk.bones.indexOf(b as THREE.Bone) : -1;
+      if (i < 0) return null;
+      const q = new THREE.Quaternion(), p = new THREE.Vector3();
+      _m.copy(sk.boneInverses[i]).invert().decompose(p, q, _s);
+      return { q, p, inv: sk.boneInverses[i].clone() };
+    };
+    for (const [name, side] of [['leftEye', 'Left'], ['rightEye', 'Right']] as const) {
+      const bone = sk.bones.find((b) => b.name === name), bind = bindOf(bone ?? null);
+      if (!bone || !bind) continue;
+      this.eyes.push({ bone, rest: bone.quaternion.clone(), bind: bind.q, parentBind: bindOf(bone.parent)?.q ?? new THREE.Quaternion(), pivot: bind.p,
+        mesh: eyeMeshes.find((m) => new RegExp(side).test(m.name + (m.parent?.name ?? ''))) ?? null, moved: new THREE.Vector3(), expect: new THREE.Vector3(NaN, 0, 0) });
+    }
+    const hb = sk.bones.find((b) => b.name === 'head'), hbind = bindOf(hb ?? null);
+    if (hb && hbind) this.head = { bone: hb, bind: hbind.q, inverse: hbind.inv, base: hb.quaternion.clone(), set: new THREE.Quaternion(NaN, 0, 0, 1) };
+  }
+
+  /** Play a solved performance (null stops it and returns to the expression). */
+  play(p: Performance | PerformanceData | null, loop = true): void {
+    this.perf = p ? ('w' in p && typeof p.w === 'string' ? decodePerformance(p as Performance) : (p as PerformanceData)) : null;
+    this.loop = loop; this.time = 0;
+    if (!p) { this.sample.head = [0, 0, 0]; this.sample.gaze = { yaw: 0, pitch: 0 }; }
+  }
+  get playing(): boolean { return !!this.perf && (this.loop || this.time < this.perf.n / this.perf.fps); }
+  get duration(): number { return this.perf ? this.perf.n / this.perf.fps : 0; }
+
+  /** where the likeness has put this eyeball, from the bone's pivot (bind space) */
+  private eyeOffset(e: EyeRig, out: THREE.Vector3): THREE.Vector3 {
+    out.set(0, 0, 0);
+    const m = e.mesh, i = m?.morphTargetDictionary?.likeness, a = i !== undefined ? m!.geometry.morphAttributes.position?.[i] : undefined;
+    if (a && m!.morphTargetInfluences![i!] > 0) out.set(a.getX(0), a.getY(0), a.getZ(0)).multiplyScalar(m!.morphTargetInfluences![i!]);
+    return out;
+  }
+
+  update(dt: number, snap = false): void {
+    this.clock += dt;
+    const playing = this.playing;
+    // what is asked
+    let headTurn: [number, number, number] | null = null; const gaze = { yaw: 0, pitch: 0 };
+    if (playing) {
+      this.time += dt * this.rate;
+      samplePerformance(this.perf!, this.time, this.sample, this.loop);
+      for (const k of Object.keys(this.want)) if (!(k in this.sample.channels)) delete this.want[k];
+      Object.assign(this.want, this.sample.channels);
+      headTurn = this.sample.head; gaze.yaw = this.sample.gaze.yaw; gaze.pitch = this.sample.gaze.pitch;
+    } else {
+      const k = snap ? 1 : 1 - Math.exp(-dt * 10);
+      for (const n of new Set([...Object.keys(this.want), ...Object.keys(this.expression)])) {
+        const v = (this.want[n] ?? 0) + ((this.expression[n] ?? 0) - (this.want[n] ?? 0)) * k;
+        if (v > 0.002) this.want[n] = v; else delete this.want[n];
+      }
+    }
+    // the eyes hold a point in the world, as far as eyes turn
+    if (this.lookAt && this.head && this.eyes.length) {
+      _m.multiplyMatrices(this.head.bone.matrixWorld, this.head.inverse).invert();          // world → the head as it was bound
+      _v.copy(this.lookAt).applyMatrix4(_m);
+      const mid = _s.set(0, 0, 0); for (const e of this.eyes) mid.addScaledVector(e.pivot, 1 / this.eyes.length);
+      _v.sub(mid);
+      const yaw = Math.atan2(_v.x, _v.z), pitch = Math.atan2(_v.y, Math.hypot(_v.x, _v.z));
+      const hold = THREE.MathUtils.clamp(2.2 - Math.abs(yaw) / 0.45, 0, 1);                    // past what eyes reach they let go
+      gaze.yaw += yaw * hold; gaze.pitch += pitch * hold;
+    }
+    // life: blinks and the small jumps eyes make while they hold a look
+    const ask: Record<string, number> = { ...this.want };
+    if (this.life && !playing && !snap) {
+      if (this.clock > this.jumpAt) { this.jumpAt = this.clock + 0.5 + Math.random() * 2.2; this.jump.yaw = (Math.random() - 0.5) * 0.07; this.jump.pitch = (Math.random() - 0.5) * 0.04; }
+      gaze.yaw += this.jump.yaw; gaze.pitch += this.jump.pitch;
+      if (this.blinkT < 0 && this.clock > this.blinkAt) this.blinkT = 0;
+      if (this.blinkT >= 0) {
+        this.blinkT += dt;
+        const t = this.blinkT, b = t < 0.07 ? t / 0.07 : t < 0.1 ? 1 : Math.max(0, 1 - (t - 0.1) / 0.15);   // shut fast, open slower
+        const lid = b * b * (3 - 2 * b);
+        ask.eyeBlinkLeft = Math.max(ask.eyeBlinkLeft ?? 0, lid); ask.eyeBlinkRight = Math.max(ask.eyeBlinkRight ?? 0, lid);
+        if (t >= 0.25) { this.blinkT = -1; this.blinkAt = this.clock + (Math.random() < 0.15 ? 0.18 : 2 + Math.random() * 4); }
+      }
+    }
+    const k = snap || playing ? 1 : 1 - Math.exp(-dt * 30);
+    this.gaze.yaw += (gaze.yaw - this.gaze.yaw) * k; this.gaze.pitch += (gaze.pitch - this.gaze.pitch) * k;
+    const g = rigPose(ask, this.gaze, this.out);
+
+    // blend shapes
+    const meshes = this.meshes();
+    for (const n of this.applied) if (!(n in this.out)) { this.setShape(meshes, n, 0); this.applied.delete(n); }
+    for (const [n, v] of Object.entries(this.out)) { this.setShape(meshes, n, v); this.applied.add(n); }
+
+    // eyes: turned in the head's own frame, about the ball's centre
+    _e.set(-g.pitch, g.yaw, 0, 'YXZ'); const turn = _q2.setFromEuler(_e);
+    for (const e of this.eyes) {
+      e.bone.quaternion.copy(e.rest).multiply(_q.copy(e.bind).invert()).multiply(turn).multiply(e.bind);
+      ((e.mesh?.material as THREE.Material | undefined)?.userData?.gaze?.value as THREE.Vector4 | undefined)?.set(turn.x, turn.y, turn.z, turn.w);   // the lids' shade stays with the socket (eyeMaterial)
+      const base = e.bone.position.equals(e.expect) ? e.bone.position.sub(e.moved) : e.bone.position;   // someone re-fitted the skeleton: start from where they put it
+      this.eyeOffset(e, _v); e.moved.copy(_v).sub(_v.applyQuaternion(turn));                 // o − Q·o: keeps the centre still
+      e.moved.applyQuaternion(_q.copy(e.parentBind).invert());
+      base.add(e.moved); e.expect.copy(base);
+    }
+    // the head's own turns in a performance, over the body's pose
+    if (this.head) {
+      const h = this.head;
+      if (!h.bone.quaternion.equals(h.set)) h.base.copy(h.bone.quaternion);                  // the body re-posed the head
+      if (headTurn) {
+        _e.set(headTurn[1], headTurn[0], headTurn[2], 'YXZ');
+        h.bone.quaternion.copy(h.base).multiply(_q.copy(h.bind).invert()).multiply(_q2.setFromEuler(_e)).multiply(h.bind);
+      } else h.bone.quaternion.copy(h.base);
+      h.set.copy(h.bone.quaternion);
+    }
+  }
+
+  /** The face as it is being shown (after the rig's rules). */
+  get shown(): Readonly<Record<string, number>> { return this.out; }
+
+  private setShape(meshes: THREE.Mesh[], name: string, v: number): void {
+    for (const m of meshes) { const i = m.morphTargetDictionary?.[name]; if (i !== undefined && m.morphTargetInfluences) m.morphTargetInfluences[i] = v; }
+  }
+
+  /** Let go of the face and the bones (before the avatar is rebuilt or thrown away). */
+  release(): void {
+    const meshes = this.meshes();
+    for (const n of this.applied) this.setShape(meshes, n, 0);
+    this.applied.clear(); this.want = {};
+    for (const e of this.eyes) { e.bone.quaternion.copy(e.rest); if (e.bone.position.equals(e.expect)) e.bone.position.sub(e.moved); e.moved.set(0, 0, 0); e.expect.set(NaN, 0, 0); }
+    if (this.head && this.head.bone.quaternion.equals(this.head.set)) this.head.bone.quaternion.copy(this.head.base);
+  }
+}
