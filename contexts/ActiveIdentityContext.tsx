@@ -124,7 +124,8 @@ export const WorkplacesMenuSection: React.FC<{ onPicked?: () => void; className?
 };
 
 /** Compact "Posting as …" control. Renders nothing if the user runs no orgs. */
-export const IdentitySwitcher: React.FC<{ selfName?: string; selfPhoto?: string }> = ({ selfName, selfPhoto }) => {
+/** `compact`: for a composer header — no "Posting as" prefix, shorter countdown, room for Post beside it. */
+export const IdentitySwitcher: React.FC<{ selfName?: string; selfPhoto?: string; compact?: boolean }> = ({ selfName, selfPhoto, compact = false }) => {
   const { myOrgs, myMemberships, activeOrg, setActiveOrg, myWorkplaces, revertsAt } = useActiveIdentity();
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -155,24 +156,26 @@ export const IdentitySwitcher: React.FC<{ selfName?: string; selfPhoto?: string 
   const photo = activeOrg ? activeOrg.logoUrl : selfPhoto;
 
   return (
-    <div style={{ position: 'relative', display: 'inline-block' }}>
-      <button type="button" onClick={() => setOpen(o => !o)}
-        className={`flex items-center gap-2 px-3 py-1.5 rounded-full border transition-all ${activeOrg ? 'pj-posting-as-pill' : 'bg-white/5 border-white/10 hover:bg-white/10'}`}>
-        <span className="w-5 h-5 rounded-full overflow-hidden bg-white/10 shrink-0 grid place-items-center text-[8px] font-black">
+    <div style={{ position: 'relative', display: compact ? 'flex' : 'inline-block', alignItems: 'center', minWidth: 0, maxWidth: '100%' }}>
+      <button type="button" onClick={() => setOpen(o => !o)} aria-label={`Posting as ${label}. Change who you post as`}
+        className={`flex items-center gap-2 ${compact ? 'min-w-0 h-9 pl-1 pr-2.5' : 'px-3 py-1.5'} rounded-full border transition-all ${activeOrg ? 'pj-posting-as-pill' : 'bg-white/5 border-white/10 hover:bg-white/10'}`}>
+        <span className={`${compact ? "w-7 h-7" : "w-5 h-5"} rounded-full overflow-hidden bg-white/10 shrink-0 grid place-items-center text-[8px] font-black`}>
           {photo ? <img src={photo} alt="" className="w-full h-full object-cover" /> : (label[0] || '?')}
         </span>
-        <span className={`text-[10px] font-black uppercase tracking-widest truncate max-w-[52vw] ${activeOrg ? 'text-[#7FF6FF]' : 'text-white/80'}`}>Posting as {label}</span>
+        {compact
+          ? <span className={`text-[12px] font-bold truncate min-w-0 ${activeOrg ? 'text-[#7FF6FF]' : 'text-white'}`}>{activeOrg ? label : (selfName || 'You')}</span>
+          : <span className={`text-[10px] font-black uppercase tracking-widest truncate max-w-[52vw] ${activeOrg ? 'text-[#7FF6FF]' : 'text-white/80'}`}>Posting as {label}</span>}
         {activeOrg && (
           <span className="text-[9px] font-mono tabular-nums text-[#7FF6FF]/80 shrink-0" title="Switches back to you after one post, or when this runs out">
-            1 post · {Math.floor(secsLeft / 60)}:{String(secsLeft % 60).padStart(2, '0')}
+            {compact ? '' : '1 post · '}{Math.floor(secsLeft / 60)}:{String(secsLeft % 60).padStart(2, '0')}
           </span>
         )}
         <span className="text-white/50 text-[8px]">▾</span>
       </button>
       {activeOrg && (
         <button type="button" onClick={() => setActiveOrg(null)}
-          className="ml-1.5 align-middle text-[9px] font-black uppercase tracking-widest text-white/70 hover:text-white underline underline-offset-2">
-          Back to me
+          className={`ml-1.5 align-middle shrink-0 text-white/70 hover:text-white underline underline-offset-2 ${compact ? 'text-[11px] font-bold' : 'text-[9px] font-black uppercase tracking-widest'}`}>
+          {compact ? <span aria-label="Back to me">Me</span> : 'Back to me'}
         </button>
       )}
       {open && (

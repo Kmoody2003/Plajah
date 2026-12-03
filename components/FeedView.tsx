@@ -1450,7 +1450,10 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
   // Shell "New Post" entry — the Creator Hub / pillar New Post lands here and pops
   // the composer open (bumping this key remounts the composer with autoExpand).
   const [composeSignal, setComposeSignal] = useState(0);
-  const { activeOrg, keepAlive: keepPostingAs, consumeOneShot: endPostingAs } = useActiveIdentity();
+  const { activeOrg, keepAlive: keepPostingAs, consumeOneShot: endPostingAs, myOrgs: myIdentityOrgs, myWorkplaces: myIdentityWorkplaces } = useActiveIdentity();
+  const hasOtherIdentities = myIdentityOrgs.length > 0 || myIdentityWorkplaces.length > 0;
+  // While a composer is open it shows the identity control in its own header, so the copy above it hides.
+  const [composerOpen, setComposerOpen] = useState(false);
   const [orgPostAudience, setOrgPostAudience] = useState<OrgPostAudience>('PUBLIC');
   const [orgTargetSelection, setOrgTargetSelection] = useState<OrgTargetSelection>({ audience: 'PUBLIC' });
   // 'ALL' = For You (ranked global), 'FOLLOWING' = people you follow, 'LIKED'. null = not chosen yet -> the
@@ -3077,7 +3080,7 @@ const toggleFavoriteTeam = async (team: string) => {
             </div>
             <span className="text-[10px] font-black uppercase tracking-widest text-[#FF8C00]">Go live →</span>
           </button>
-          <div className="mb-2"><IdentitySwitcher selfName={currentUser?.displayName} selfPhoto={currentUser?.photoURL} /></div>
+          {!composerOpen && <div className="mb-2"><IdentitySwitcher selfName={currentUser?.displayName} selfPhoto={currentUser?.photoURL} /></div>}
           {activeOrg && <OrgAudienceToggle value={orgPostAudience} onChange={setOrgPostAudience} className="px-1 pb-2" />}
           <UniversalPostComposer
             key={`composer-${composeSignal}`}
@@ -3094,6 +3097,9 @@ const toggleFavoriteTeam = async (team: string) => {
             onMakeStory={() => setShowStoryCreator(true)}
             postingAsName={activeOrg?.name}
             onActivity={activeOrg ? keepPostingAs : undefined}
+            dock
+            identitySlot={hasOtherIdentities ? <IdentitySwitcher compact selfName={currentUser?.displayName} selfPhoto={currentUser?.photoURL} /> : undefined}
+            onExpandedChange={setComposerOpen}
           />
           {fediNoticeEl}
         </div>
@@ -3436,7 +3442,7 @@ const toggleFavoriteTeam = async (team: string) => {
             {/* Frosted glass panel */}
             <div className="pj-signal-composer backdrop-blur-3xl pt-3 pb-3">
 
-          {currentUser && (
+          {currentUser && !composerOpen && (
             <div className="px-3 pb-2">
               <IdentitySwitcher selfName={currentUser.displayName} selfPhoto={currentUser.photoURL} />
             </div>
@@ -3565,6 +3571,9 @@ const toggleFavoriteTeam = async (team: string) => {
               onMakeStory={() => setShowStoryCreator(true)}
               postingAsName={activeOrg?.name}
               onActivity={activeOrg ? keepPostingAs : undefined}
+              dock
+              identitySlot={hasOtherIdentities ? <IdentitySwitcher compact selfName={currentUser.displayName} selfPhoto={currentUser.photoURL} /> : undefined}
+              onExpandedChange={setComposerOpen}
             />
             {fediNoticeEl}
             </>

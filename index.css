@@ -1797,3 +1797,7 @@ html.tv-nav body {
 /* ── On-screen keyboard open (phones; see hooks/useKeyboardAwareViewport) — bottom chrome
       steps aside so the field being typed in and the post above it stay visible. ── */
 .pj-kb-open [data-hide-on-keyboard] { display: none !important; }
+
+/* Focus Sheet: the open composer docks above the bottom chrome, or right on top of the keyboard. */
+.pj-composer-dock { bottom: calc(var(--pj-phone-bottom-chrome, var(--pj-mobile-nav-h, 0px)) + 8px); }
+.pj-kb-open .pj-composer-dock { bottom: calc(var(--pj-kb-h, 0px) + 6px); }

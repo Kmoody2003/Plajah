@@ -1824,7 +1824,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   // Phone album player (PlayerView's mobile layout) — pinned to the screen with its own single
   // scroll surface; the shell must not scroll around it. Mixes use their own view and keep the old flow.
   // Phones: keep the field you're typing in visible above the keyboard; hide bottom chrome meanwhile.
-  useKeyboardAwareViewport(isMobile || theme === 'PHONE');
+  // Phones, plus touch tablets (the composer's Focus Sheet docks on top of their keyboard too).
+  const isTouchTablet = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0 && typeof window !== 'undefined' && window.innerWidth < 1024;
+  useKeyboardAwareViewport(isMobile || theme === 'PHONE' || isTouchTablet);
   const isPhoneAlbumStage = (isMobile || theme === 'PHONE') && (view === 'PLAYER' || view === 'PREVIEW')
     && !!selectedAlbum && selectedAlbum.subType !== 'MIX' && !getPlatformInfo().isTV;
   const tvLineup = useTvLineup();

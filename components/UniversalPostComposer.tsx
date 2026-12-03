@@ -1,8 +1,10 @@
 import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Image, Smile, Globe, X, Mic, Camera, Square, Share2,
   BarChart2, FlaskConical, ChevronDown, ChevronUp, Plus, Trash2,
   ToggleLeft, ToggleRight, BookOpen, List, Clock, FileText, TriangleAlert, Hash, ShieldAlert,
+  Flame, Palette, ChevronRight,
 } from 'lucide-react';
 import VoiceRecorder from './VoiceRecorder';
 import { Album, IPWorld, UserProfile, Post } from '../types';
@@ -14,7 +16,7 @@ import { describeAudience, getAudienceDefaults, type AudienceSpec } from '../ser
 import {
   activeHashtagQuery, buildQuoteSnapshot, resolveQuoteTarget, isDraftMeaningful, validateSchedule,
   extractHashtags, composerPostExtras, linkPreviewMedia,
-  type ReplyAudience, type Draft, type DraftData, type LinkPreviewData,
+  REPLY_AUDIENCES, type ReplyAudience, type Draft, type DraftData, type LinkPreviewData,
 } from '../services/postingLogic';
 import { suggestHashtags, type HashtagInfo } from '../services/hashtagService';
 import { saveDraft, deleteDraft, getDraft, AUTOSAVE_ID } from '../services/draftService';
@@ -203,7 +205,46 @@ interface UniversalPostComposerProps {
   onActivity?: () => void;
   /** Set when posting as someone other than yourself (an org): the composer turns cyan and says so. */
   postingAsName?: string;
+  /**
+   * Focus Sheet: on phones and tablets (< 1024px) the open composer docks to the bottom of the
+   * screen, just above the keyboard, over the live feed — instead of growing inline and getting
+   * pushed off-screen. Desktop keeps it inline at the top of the feed column.
+   */
+  dock?: boolean;
+  /** Identity control (e.g. IdentitySwitcher) shown in the composer's header row. */
+  identitySlot?: React.ReactNode;
+  /** Told when the composer opens or closes (the host can hide its own copy of the identity control). */
+  onExpandedChange?: (expanded: boolean) => void;
 }
+
+/** True below the desktop breakpoint, where the Focus Sheet docks. */
+function useBelowDesktop(): boolean {
+  const q = '(max-width: 1023px)';
+  const [match, setMatch] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(q).matches);
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const m = window.matchMedia(q);
+    const on = () => setMatch(m.matches);
+    on();
+    m.addEventListener?.('change', on);
+    return () => m.removeEventListener?.('change', on);
+  }, []);
+  return match;
+}
+
+/** 500-character ring; turns orange-red as it fills. */
+const CountRing: React.FC<{ count: number; max: number }> = ({ count, max }) => {
+  const r = 14, c = 2 * Math.PI * r;
+  const f = Math.min(1, count / max);
+  const color = f >= 1 ? '#FF5A5A' : f > 0.85 ? '#FFB000' : '#FF8C00';
+  return (
+    <svg width="26" height="26" viewBox="0 0 36 36" role="img" aria-label={`${count} of ${max} characters`} className="shrink-0">
+      <circle cx="18" cy="18" r={r} fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="4" />
+      <circle cx="18" cy="18" r={r} fill="none" stroke={color} strokeWidth="4" strokeLinecap="round"
+        strokeDasharray={`${f * c} ${c}`} transform="rotate(-90 18 18)" />
+    </svg>
+  );
+};
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
@@ -232,8 +273,14 @@ const UniversalPostComposer: React.FC<UniversalPostComposerProps> = ({
   recentOwnTexts,
   onActivity,
   postingAsName,
+  dock = false,
+  identitySlot,
+  onExpandedChange,
 }) => {
   const [showLabels, setShowLabels] = useState(false);
+  const [showMore, setShowMore] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const belowDesktop = useBelowDesktop();
   const [expanded, setExpanded]     = useState(autoExpand || !!quoteOf);
   const [text, setText]             = useState(initialText ?? '');
   const [attachments, setAttachments] = useState<ComposerAttachment[]>(initialAttachments ?? []);
@@ -269,6 +316,12 @@ const UniversalPostComposer: React.FC<UniversalPostComposerProps> = ({
   const [camSeconds, setCamSeconds] = useState(0);
   const [detectedEmbeds, setDetectedEmbeds] = useState<SocialEmbed[]>([]);
   const [postMode, setPostMode] = useState<'thread' | 'booklet'>('thread');
+  const onExpandedChangeRef = useRef(onExpandedChange);
+  onExpandedChangeRef.current = onExpandedChange;
+  useEffect(() => { onExpandedChangeRef.current?.(expanded); }, [expanded]);
+  const docked = dock && expanded && belowDesktop;
+  // Swipe the sheet's handle down to tuck it away (the draft is kept).
+  const dragStartY = useRef<number | null>(null);
 
   const CHUNK_SIZE = 500;
   const splitIntoChunks = (str: string): string[] => {
@@ -879,7 +932,7 @@ Post it anyway?`)) return;
         />
         {isDragging
           ? <span className="text-sm font-black text-orange-400 uppercase tracking-widest">Drop files to attach</span>
-          : <span className="text-sm text-white/30 font-medium">{notice || placeholder}</span>
+          : <span className="text-sm text-white/30 font-medium truncate min-w-0">{notice || (text.trim() ? <><b className="text-small-orange/90">Draft</b> <span className="text-white/60">{text.trim().slice(0, 60)}</span></> : placeholder)}</span>
         }
       </div>
     );
@@ -887,12 +940,34 @@ Post it anyway?`)) return;
 
   // ── Expanded ──────────────────────────────────────────────────────────────────
 
-  return (
+  const postButton = (extra = '') => (
+    <button
+      onClick={handlePost}
+      disabled={!canPost || posting}
+      className={`shrink-0 h-10 px-5 rounded-full text-[13px] font-extrabold disabled:opacity-30 transition-all ${postingAsName ? 'bg-[#00DAF3] text-black hover:bg-[#00DAF3]/90' : 'bg-small-orange text-black hover:bg-small-orange/90'} ${extra}`}
+      title={postingAsName ? `Post as ${postingAsName}` : undefined}
+    >
+      {posting ? '...' : (postingPower && scheduleAt ? 'Schedule' : quoteOf && !postLabel ? 'Quote' : (postLabel || 'Post'))}
+    </button>
+  );
+  const replyLabel = REPLY_AUDIENCES.find(a => a.id === replyAudience)?.label ?? 'Everyone';
+  const settingsSummary = [
+    postingPower ? describeAudience(audience) : null,
+    postingPower ? (replyAudience === 'everyone' ? 'Everyone can reply' : `Replies: ${replyLabel}`) : null,
+    hasFediverse ? `${hasBluesky ? 'Bluesky' : 'Fediverse'} ${crossPost ? 'on' : 'off'}` : null,
+  ].filter(Boolean).join(' · ');
+  const moreActive = !!poll || !!dataViz || !!exclusive || cwOn || !!scheduleAt || contentLabels.length > 0 || theme !== 'STANDARD' || !!assetEmbed;
+  const toolBtn = (on: boolean) => `shrink-0 w-11 h-11 lg:w-10 lg:h-10 grid place-items-center rounded-xl transition-all ${on ? 'text-small-orange bg-white/10' : 'text-white hover:bg-white/8'}`;
+  const trayBtn = (on: boolean) => `flex flex-col items-center justify-center gap-1 h-16 rounded-2xl border text-[11px] font-semibold transition-all ${on ? 'border-small-orange/50 bg-small-orange/10 text-small-orange' : 'border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.07]'}`;
+  const cancelCompose = () => { setExpanded(false); setText(''); setAttachments([]); setAssetEmbed(undefined); setPoll(null); setDataViz(null); setExclusive(null); setShowExclusive(false); setPostMode('thread'); setShowMore(false); setShowSettings(false); };
+
+  const sheet = (
     <div
-      className={`relative rounded-3xl p-3 sm:p-5 space-y-3 transition-all ${
+      data-composer-dock={docked ? '' : undefined}
+      className={`relative rounded-3xl p-3 sm:p-5 space-y-3 transition-all ${docked ? 'shadow-[0_-12px_40px_rgba(0,0,0,0.55)] max-h-[calc(var(--pj-vvh,100dvh)-88px)] overflow-y-auto overscroll-contain no-scrollbar' : ''} ${
         isDragging
           ? 'bg-orange-500/8 border-2 border-dashed border-orange-400/50 shadow-[0_0_40px_rgba(255,140,0,0.15)]'
-          : postingAsName ? 'pj-posting-as-composer border border-transparent' : 'bg-white/[0.03] border border-white/10'
+          : postingAsName ? `pj-posting-as-composer border border-transparent ${docked ? 'bg-[#101a20]' : ''}` : docked ? 'bg-[#15131D] border border-[#2C2838]' : 'bg-white/[0.03] border border-white/10'
       }`}
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
@@ -908,7 +983,39 @@ Post it anyway?`)) return;
         </div>
       )}
 
-      {postingAsName && (
+      {/* Grab handle (docked sheet): swipe down or tap to tuck the sheet away and keep reading */}
+      {docked && (
+        <button
+          type="button"
+          aria-label="Tuck composer away (draft is kept)"
+          onClick={() => setExpanded(false)}
+          onTouchStart={e => { dragStartY.current = e.touches[0].clientY; }}
+          onTouchEnd={e => { const y0 = dragStartY.current; dragStartY.current = null; if (y0 !== null && e.changedTouches[0].clientY - y0 > 40) setExpanded(false); }}
+          className="block mx-auto -mt-1 mb-0 w-16 h-4 grid place-items-center"
+        >
+          <span className="block w-10 h-1 rounded-full bg-white/25" />
+        </button>
+      )}
+
+      {/* Header: who you're posting as · count · Post */}
+      <div className="flex items-center gap-2 min-w-0">
+        <div className="min-w-0 flex-1 flex items-center">
+          {identitySlot ?? (
+            <img
+              src={avatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${currentUser?.uid || 'anon'}`}
+              className="w-8 h-8 rounded-full border border-white/10 shrink-0"
+              alt=""
+            />
+          )}
+        </div>
+        {text.length > CHUNK_SIZE
+          ? <span className="shrink-0 text-[11px] font-bold tabular-nums text-small-orange">{splitIntoChunks(text).length} {postMode === 'booklet' ? 'pages' : 'parts'}</span>
+          : <CountRing count={text.length} max={CHUNK_SIZE} />}
+        <button onClick={cancelCompose} className="shrink-0 w-9 h-9 grid place-items-center rounded-full text-white/70 hover:text-white hover:bg-white/8" aria-label="Cancel and discard"><X size={16} /></button>
+        {postButton('lg:hidden')}
+      </div>
+
+      {postingAsName && !identitySlot && (
         <div className="flex items-center gap-2 rounded-xl px-3 py-1.5 text-[11px] font-bold text-[#7FF6FF] bg-[#00DAF3]/10 border border-[#00DAF3]/40">
           <span className="w-2 h-2 rounded-full bg-[#00DAF3] animate-pulse shrink-0" />
           <span className="min-w-0 leading-snug">Posting as <b className="text-white">{postingAsName}</b>, not you · switches back after this post</span>
@@ -920,14 +1027,14 @@ Post it anyway?`)) return;
 
       {/* Sanctuary gate (opt-in — only when the author has a sanctuary) */}
       {userSanctuaryId && (attachments.length > 0 || !!assetEmbed) && (
-        <div className="pl-0 sm:pl-12">
+        <div className="">
           <SanctuaryGatePicker sanctuaryId={userSanctuaryId} tiers={userSanctuaryTiers} value={sanctuaryGate} onChange={setSanctuaryGate} />
         </div>
       )}
 
       {/* Restore the autosaved draft */}
       {restorable && (
-        <div className="pl-0 sm:pl-12">
+        <div className="">
           <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2">
             <FileText size={14} className="text-small-orange shrink-0" />
             <p className="text-xs text-white/70 flex-1 min-w-0 truncate">Pick up where you left off? <span className="text-white/40">“{restorable.text.trim().slice(0, 40) || 'your draft'}”</span></p>
@@ -939,11 +1046,6 @@ Post it anyway?`)) return;
 
       {/* Avatar + textarea — avatar hidden on phone so the text box gets full width */}
       <div className={`flex items-start gap-3 ${isDragging ? 'opacity-20 pointer-events-none' : ''}`}>
-        <img
-          src={avatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${currentUser?.uid || 'anon'}`}
-          className="hidden sm:block w-9 h-9 rounded-full border border-white/10 shrink-0 mt-1"
-          alt=""
-        />
         <div className="flex-1 relative min-w-0">
           <textarea
             ref={textareaRef}
@@ -953,8 +1055,8 @@ Post it anyway?`)) return;
             onKeyUp={e => e.stopPropagation()}
             onPaste={handlePaste}
             placeholder={quoteOf ? 'Add your thoughts…' : placeholder}
-            rows={2}
-            className="w-full bg-transparent text-base sm:text-sm font-medium resize-none outline-none placeholder:opacity-30 min-h-[56px] max-h-[320px] overflow-y-auto leading-relaxed"
+            rows={docked ? 3 : 2}
+            className="w-full bg-transparent text-base lg:text-[15px] font-medium resize-none outline-none placeholder:opacity-30 min-h-[56px] max-h-[320px] overflow-y-auto leading-relaxed"
             autoFocus
           />
 
@@ -1025,7 +1127,7 @@ Post it anyway?`)) return;
 
       {/* Quote mode: the post being quoted */}
       {quoteOf && (
-        <div className="pl-0 sm:pl-12 relative">
+        <div className="relative">
           <QuotedSnapshotCard snap={buildQuoteSnapshot(resolveQuoteTarget(quoteOf as any) as any)} />
           {onClearQuote && (
             <button onClick={onClearQuote} className="absolute top-3 right-2 p-1 rounded-full bg-black/60 text-white/60 hover:text-white" aria-label="Remove quote"><X size={12} /></button>
@@ -1035,7 +1137,7 @@ Post it anyway?`)) return;
 
       {/* Pasted-link card */}
       {postingPower && linkPreview && (
-        <div className="pl-0 sm:pl-12">
+        <div className="">
           <div className="relative flex gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3">
             {linkPreview.image && <img src={linkPreview.image} alt="" className="w-16 h-16 rounded-xl object-cover shrink-0" loading="lazy" />}
             <div className="min-w-0 flex-1 pr-5">
@@ -1048,23 +1150,8 @@ Post it anyway?`)) return;
         </div>
       )}
 
-      {/* Theme chips — one swipeable row (no wrapping into extra lines on a phone) */}
-      <div className="flex gap-2 pl-0 sm:pl-12 overflow-x-auto no-scrollbar -mx-1 px-1">
-        {THEMES.map(t => (
-          <button
-            key={t.id}
-            onClick={() => setTheme(t.id)}
-            className={`shrink-0 whitespace-nowrap px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest transition-all ${
-              theme === t.id ? 'bg-small-orange text-black' : 'bg-white/5 text-white/70 hover:bg-white/10'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
       {/* Content labels + community guidelines */}
-      <div className="pl-0 sm:pl-12">
+      <div className="">
         {/* Collapsed behind the shield in the toolbar — it no longer takes a big card on every post. */}
         {(showLabels || contentLabels.length > 0) && <ContentLabelPicker selected={contentLabels} onChange={setContentLabels} />}
         <StandingGateNotice cap="canPost" className="mt-2" />
@@ -1083,7 +1170,7 @@ Post it anyway?`)) return;
 
       {/* Attachment preview strip */}
       {attachments.length > 0 && (
-        <div className="flex gap-2 overflow-x-auto pl-0 sm:pl-12 pb-1 scrollbar-hide">
+        <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
           {attachments.map((att, i) => (
             <div key={i} className="relative shrink-0 rounded-2xl overflow-hidden border border-white/10 bg-white/5">
               {att.type === 'PHOTO' || att.type === 'GIF' ? (
@@ -1139,7 +1226,7 @@ Post it anyway?`)) return;
 
       {/* Video action sheet */}
       {videoAttachments.length > 0 && (
-        <div className="flex gap-2 flex-wrap pl-0 sm:pl-12">
+        <div className="flex gap-2 flex-wrap">
           {videoAttachments.map((att, i) => (
             <div key={i} className="flex gap-2">
               {onSendToRello && (
@@ -1167,7 +1254,7 @@ Post it anyway?`)) return;
 
       {/* Social embed live preview */}
       {detectedEmbeds.length > 0 && (
-        <div className="pl-0 sm:pl-12 space-y-2">
+        <div className="space-y-2">
           <p className="text-[8px] font-black uppercase tracking-[0.3em] text-white/25">Embed preview</p>
           {detectedEmbeds.map((embed, i) => (
             <SocialEmbedCard key={i} embed={embed} />
@@ -1177,7 +1264,7 @@ Post it anyway?`)) return;
 
       {/* Asset embed preview */}
       {assetEmbed && (
-        <div className="flex items-center gap-3 bg-white/5 border border-white/10 rounded-2xl p-3 ml-0 sm:ml-12">
+        <div className="flex items-center gap-3 bg-white/5 border border-white/10 rounded-2xl p-3 ml-0">
           {assetEmbed.imageUrl && <img src={assetEmbed.imageUrl} className="w-12 h-12 rounded-xl object-cover shrink-0" alt="" />}
           <div className="flex-1 min-w-0">
             <p className="text-[9px] font-black uppercase tracking-widest text-small-orange mb-0.5">{assetEmbed.type}</p>
@@ -1190,7 +1277,7 @@ Post it anyway?`)) return;
 
       {/* ── Poll builder ── */}
       {showPoll && (
-        <div className="ml-0 sm:ml-12 bg-white/[0.03] border border-white/10 rounded-2xl p-4 space-y-3">
+        <div className="ml-0 bg-white/[0.03] border border-white/10 rounded-2xl p-4 space-y-3">
           <div className="flex items-center justify-between mb-1">
             <p className="text-[10px] font-black uppercase tracking-widest text-white/50">Poll</p>
             <button onClick={removePoll} className="p-1 rounded-full text-white/20 hover:text-red-400 hover:bg-red-400/10 transition-all"><Trash2 size={12} /></button>
@@ -1294,7 +1381,7 @@ Post it anyway?`)) return;
 
       {/* ── DataViz picker ── */}
       {showViz && !dataViz && (
-        <div className="ml-0 sm:ml-12 bg-white/[0.03] border border-white/10 rounded-2xl p-4">
+        <div className="ml-0 bg-white/[0.03] border border-white/10 rounded-2xl p-4">
           <p className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-3">Embed Live Data</p>
           <div className="grid grid-cols-2 gap-2">
             {VIZ_PRESETS.map(preset => (
@@ -1316,7 +1403,7 @@ Post it anyway?`)) return;
 
       {/* DataViz embed badge */}
       {dataViz && (
-        <div className="flex items-center gap-3 bg-cyan-500/10 border border-cyan-500/20 rounded-2xl p-3 ml-0 sm:ml-12">
+        <div className="flex items-center gap-3 bg-cyan-500/10 border border-cyan-500/20 rounded-2xl p-3 ml-0">
           <FlaskConical size={16} className="text-cyan-400 shrink-0" />
           <div className="flex-1 min-w-0">
             <p className="text-[9px] font-black uppercase tracking-widest text-cyan-400/70 mb-0.5">Live Data Viz</p>
@@ -1329,7 +1416,7 @@ Post it anyway?`)) return;
 
       {/* ── Exclusive post panel ── */}
       {showExclusive && (
-        <div className="ml-0 sm:ml-12 rounded-2xl p-4 space-y-3" style={{ background: 'rgba(255,80,0,0.06)', border: '1px solid rgba(255,120,0,0.2)' }}>
+        <div className="ml-0 rounded-2xl p-4 space-y-3" style={{ background: 'rgba(255,80,0,0.06)', border: '1px solid rgba(255,120,0,0.2)' }}>
           <div className="flex items-center justify-between">
             <p className="text-[10px] font-black uppercase tracking-widest" style={{ color: '#ff8c00' }}>🔥 Exclusive Post</p>
             <button onClick={() => { setShowExclusive(false); setExclusive(null); }} className="w-6 h-6 rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 transition-all"><X size={10} /></button>
@@ -1405,7 +1492,7 @@ Post it anyway?`)) return;
       {/* Active exclusive badge */}
       {exclusive && !showExclusive && (
         <div
-          className="flex items-center justify-between ml-0 sm:ml-12 rounded-2xl px-3 py-2"
+          className="flex items-center justify-between ml-0 rounded-2xl px-3 py-2"
           style={{ background: 'rgba(255,80,0,0.08)', border: '1px solid rgba(255,120,0,0.22)' }}
         >
           <div className="flex items-center gap-2">
@@ -1426,7 +1513,7 @@ Post it anyway?`)) return;
 
       {/* Emoji picker */}
       {showEmoji && (
-        <div className="pl-0 sm:pl-12 flex flex-wrap gap-1.5 bg-white/5 rounded-2xl p-3 border border-white/10">
+        <div className="flex flex-wrap gap-1.5 bg-white/5 rounded-2xl p-3 border border-white/10">
           {COMMON_EMOJIS.map(emoji => (
             <button key={emoji} onClick={() => insertEmoji(emoji)} className="text-lg hover:scale-125 transition-transform">{emoji}</button>
           ))}
@@ -1435,7 +1522,7 @@ Post it anyway?`)) return;
 
       {/* GIF picker */}
       {showGif && (
-        <div className="pl-0 sm:pl-12 space-y-2">
+        <div className="space-y-2">
           <input
             value={gifQuery}
             onChange={e => { setGifQuery(e.target.value); searchGifs(e.target.value); }}
@@ -1461,7 +1548,7 @@ Post it anyway?`)) return;
 
       {/* Asset picker */}
       {showAssetPicker && (
-        <div className="ml-0 sm:ml-12 bg-black/80 border border-white/10 rounded-2xl p-4 space-y-3">
+        <div className="ml-0 bg-black/80 border border-white/10 rounded-2xl p-4 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex gap-2">
               {(['Albums', 'Worlds', 'More'] as AssetTab[]).map(tab => (
@@ -1519,7 +1606,7 @@ Post it anyway?`)) return;
 
       {/* Camera panel */}
       {videoCapturing && (
-        <div className="pl-0 sm:pl-12 space-y-2">
+        <div className="space-y-2">
           <div className="relative rounded-2xl overflow-hidden bg-black aspect-video max-h-40">
             <video ref={videoPreviewRef} autoPlay muted playsInline className="w-full h-full object-cover scale-x-[-1]" />
             {videoCamRecorder.current?.state === 'recording' && (
@@ -1561,7 +1648,7 @@ Post it anyway?`)) return;
 
       {/* Voice recorder */}
       {showVoiceRecorder && (
-        <div className="pl-0 sm:pl-12">
+        <div className="">
           <VoiceRecorder
             onSend={(blob) => {
               const url = URL.createObjectURL(blob);
@@ -1575,7 +1662,7 @@ Post it anyway?`)) return;
 
       {/* Schedule picker */}
       {postingPower && showSchedule && (
-        <div className="pl-0 sm:pl-12">
+        <div className="">
           <div className="flex items-center gap-2 flex-wrap rounded-2xl border border-white/10 bg-white/[0.03] p-3">
             <Clock size={14} className="text-small-orange" />
             <input
@@ -1592,7 +1679,7 @@ Post it anyway?`)) return;
 
       {/* Drafts + scheduled list */}
       {postingPower && showLater && uid && (
-        <div className="pl-0 sm:pl-12">
+        <div className="">
           <DraftsAndScheduledPanel uid={uid} current={currentDraft()} onLoad={restoreDraft} onClose={() => setShowLater(false)} />
         </div>
       )}
@@ -1610,195 +1697,180 @@ Post it anyway?`)) return;
         />
       )}
 
-      {/* ── Tools: one swipeable row (media · voice · camera · GIF · emoji · embed · poll · data · 🔥 ·
-            CW · schedule · drafts · labels). Nothing wraps into extra lines on a narrow screen. ── */}
-      <div className="flex items-center gap-0.5 pl-0 sm:pl-12 overflow-x-auto no-scrollbar -mx-1 px-1">
-        <input ref={fileInputRef} type="file" accept="image/*,video/*,audio/*" multiple className="hidden" onChange={handleFileChange} />
-
-        <button onClick={() => fileInputRef.current?.click()} className="shrink-0 p-2 rounded-xl text-white/75 hover:text-white hover:bg-white/8 transition-all" title="Photo / Video">
-          <Image size={16} />
-        </button>
-        <button
-          onClick={() => { setShowVoiceRecorder(s => !s); closeAll(); }}
-          className={`shrink-0 p-2 rounded-xl transition-all ${showVoiceRecorder ? 'text-small-orange bg-white/10' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
-          title="Voice note"
-        >
-          <Mic size={16} />
-        </button>
-        <button
-          onClick={() => { if (videoCapturing) closeCameraCapture(); else { openCameraCapture(); closeAll(); } }}
-          className={`shrink-0 p-2 rounded-xl transition-all ${videoCapturing ? 'text-red-400 bg-red-400/15' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
-          title="Camera"
-        >
-          <Camera size={16} />
-        </button>
-        <button
-          onClick={() => { setShowGif(s => !s); setShowEmoji(false); setShowAssetPicker(false); setShowPoll(false); setShowViz(false); }}
-          className={`shrink-0 p-2 rounded-xl transition-all text-[10px] font-black ${showGif ? 'text-small-orange bg-white/10' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
-          title="GIF"
-        >
-          GIF
-        </button>
-        <button
-          onClick={() => { setShowEmoji(s => !s); setShowGif(false); setShowAssetPicker(false); setShowPoll(false); setShowViz(false); }}
-          className={`shrink-0 p-2 rounded-xl transition-all ${showEmoji ? 'text-small-orange bg-white/10' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
-          title="Emoji"
-        >
-          <Smile size={16} />
-        </button>
-        <button
-          onClick={() => { setShowAssetPicker(s => !s); setShowEmoji(false); setShowGif(false); setShowPoll(false); setShowViz(false); }}
-          className={`shrink-0 p-2 rounded-xl transition-all ${showAssetPicker ? 'text-small-orange bg-white/10' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
-          title="Embed asset"
-        >
-          <Globe size={16} />
-        </button>
-
-        {/* Poll button */}
-        <button
-          onClick={() => { if (showPoll) { removePoll(); } else { initPoll(); } }}
-          className={`shrink-0 p-2 rounded-xl transition-all ${showPoll || poll ? 'text-purple-400 bg-purple-400/15' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
-          title="Add poll"
-        >
-          <BarChart2 size={16} />
-        </button>
-
-        {/* DataViz button */}
-        <button
-          onClick={() => { setShowViz(s => !s); setShowEmoji(false); setShowGif(false); setShowAssetPicker(false); setShowPoll(false); }}
-          className={`shrink-0 p-2 rounded-xl transition-all ${showViz || dataViz ? 'text-cyan-400 bg-cyan-400/15' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
-          title="Embed live data visualization"
-        >
-          <FlaskConical size={16} />
-        </button>
-
-        {/* Exclusive post button */}
-        <button
-          onClick={() => { setShowExclusive(s => !s); setShowEmoji(false); setShowGif(false); setShowAssetPicker(false); setShowPoll(false); setShowViz(false); }}
-          className={`shrink-0 p-2 rounded-xl transition-all text-base leading-none ${showExclusive || exclusive ? 'bg-orange-500/20' : 'text-white/75 hover:bg-white/8'}`}
-          title="Exclusive post — self-destructs by time or view count"
-          style={showExclusive || exclusive ? { filter: 'drop-shadow(0 0 6px rgba(255,140,0,0.7))' } : {}}
-        >
-          🔥
-        </button>
-
-        {postingPower && (
-          <>
-            <button
-              onClick={toggleCw}
-              title="Content warning: hides the post behind a tap"
-              aria-pressed={cwOn}
-              className={`shrink-0 px-2 py-1.5 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all ${cwOn ? 'text-amber-300 bg-amber-400/15' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
-            >CW</button>
-            <button
-              onClick={() => { setShowSchedule(s => !s); closeAll(); }}
-              title="Schedule for later"
-              className={`shrink-0 p-2 rounded-xl transition-all ${showSchedule || scheduleAt ? 'text-small-orange bg-white/10' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
-            ><Clock size={16} /></button>
-            <button
-              onClick={() => setShowLater(s => !s)}
-              title="Drafts and scheduled posts"
-              className={`shrink-0 p-2 rounded-xl transition-all ${showLater ? 'text-small-orange bg-white/10' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
-            ><FileText size={16} /></button>
-          </>
-        )}
-        <button
-          type="button"
-          onClick={() => setShowLabels(v => !v)}
-          aria-pressed={showLabels || contentLabels.length > 0}
-          title="Content labels (mature / graphic work)"
-          className={`shrink-0 p-2 rounded-xl transition-all ${showLabels || contentLabels.length > 0 ? 'text-amber-300 bg-amber-400/15' : 'text-white/75 hover:text-white hover:bg-white/8'}`}
-        ><ShieldAlert size={16} /></button>
-      </div>
-
-        {/* Post-mode toggle — visible when text passes 500 chars */}
-        {text.length > CHUNK_SIZE && (
-          <div className="w-fit sm:ml-12 flex items-center gap-0.5 bg-white/5 rounded-xl p-0.5 border border-white/8">
-            <button
-              title="Thread mode — splits into a connected thread"
-              onClick={() => setPostMode('thread')}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[8px] font-black uppercase tracking-widest transition-all ${postMode === 'thread' ? 'bg-small-orange text-black' : 'text-white/35 hover:text-white'}`}
-            >
-              <List size={11} />
-              Thread
-            </button>
-            <button
-              title="Booklet mode — turns like pages every 500 characters"
-              onClick={() => setPostMode('booklet')}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[8px] font-black uppercase tracking-widest transition-all ${postMode === 'booklet' ? 'bg-purple-500 text-white' : 'text-white/35 hover:text-white'}`}
-            >
-              <BookOpen size={11} />
-              Booklet
-            </button>
-          </div>
-        )}
-
-
-      {/* ── Footer: who sees it · reply rights on the left; count · Bluesky · cancel · Post on the right ── */}
-      <div className="flex items-center gap-1.5 pl-0 sm:pl-12 pt-2 border-t border-white/[0.06]">
-        <div className="flex items-center gap-1 min-w-0 flex-1">
-          {postingPower && (
-            <>
-                <button
-                  type="button"
-                  onClick={() => setShowAudience(true)}
-                  title={`Who can see this: ${describeAudience(audience)}`}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-widest text-white/80 hover:text-white hover:bg-white/8 min-w-0 max-w-[45vw] sm:max-w-[160px]"
-                >
-                  <AudienceIcon preset={audience.preset} size={13} />
-                  <span className="truncate">{describeAudience(audience)}</span>
-                </button>
-                <ReplyAudiencePicker value={replyAudience} onChange={setReplyAudience} />
-                {showAudience && uid && (
-                  <AudiencePicker ownerId={uid} kind="post" value={audience} onChange={setAudience} onClose={() => setShowAudience(false)} />
-                )}
-            </>
-          )}
-        </div>
-
-        <span className={`shrink-0 text-[9px] font-black tabular-nums ${text.length > CHUNK_SIZE ? 'text-small-orange' : 'text-white/60'}`}>
-          {text.length > CHUNK_SIZE
-            ? `${splitIntoChunks(text).length} ${postMode === 'booklet' ? 'pages' : 'parts'}`
-            : `${text.length}`}
-        </span>
-
-        {hasFediverse && (
+      {/* Post-mode toggle — visible when text passes 500 chars */}
+      {text.length > CHUNK_SIZE && (
+        <div className="w-fit flex items-center gap-0.5 bg-white/5 rounded-xl p-0.5 border border-white/8">
           <button
-            onClick={() => {
-              setCrossPost(v => {
-                if (!v && !fediIds.length) { const b = activeFediAccounts.filter(a => a.protocol === 'bluesky'); setFediIds((b.length ? b : activeFediAccounts).map(a => a.id)); }
-                return !v;
-              });
-            }}
-            title={crossPost ? 'Also posting to the fediverse — preview below' : 'Also post to Bluesky / the fediverse'}
-            className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[9px] font-bold border transition-all ${
-              crossPost ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-400' : 'border-white/15 text-white/70 hover:text-white'
-            }`}
+            title="Thread mode — splits into a connected thread"
+            onClick={() => setPostMode('thread')}
+            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition-all ${postMode === 'thread' ? 'bg-small-orange text-black' : 'text-white/60 hover:text-white'}`}
           >
-            <Share2 size={10} />
-            <span className="hidden min-[380px]:inline">{hasBluesky ? (crossPost ? 'Bluesky ✓' : 'Bluesky') : (crossPost ? 'Fediverse ✓' : 'Fediverse')}</span>
+            <List size={12} />
+            Thread
+          </button>
+          <button
+            title="Booklet mode — turns like pages every 500 characters"
+            onClick={() => setPostMode('booklet')}
+            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition-all ${postMode === 'booklet' ? 'bg-purple-500 text-white' : 'text-white/60 hover:text-white'}`}
+          >
+            <BookOpen size={12} />
+            Booklet
+          </button>
+        </div>
+      )}
+
+      {/* ── One line that sums up who sees it, who can reply and cross-posting; tap for the controls ── */}
+      <div className="flex flex-col lg:flex-row lg:items-center gap-2 lg:gap-3 pt-2 border-t border-white/[0.06]">
+        {settingsSummary && (
+          <button
+            type="button"
+            onClick={() => setShowSettings(v => !v)}
+            aria-expanded={showSettings}
+            className="flex items-center gap-2 h-10 px-3 rounded-xl bg-white/[0.05] border border-white/10 text-[12px] font-semibold text-white/90 text-left hover:bg-white/[0.08] min-w-0 lg:order-2 lg:max-w-[45%]"
+          >
+            {postingPower ? <AudienceIcon preset={audience.preset} size={15} /> : <Share2 size={14} className="text-small-orange shrink-0" />}
+            <span className="flex-1 min-w-0 truncate">{settingsSummary}</span>
+            {showSettings ? <ChevronDown size={14} className="shrink-0 text-white/60" /> : <ChevronRight size={14} className="shrink-0 text-white/60" />}
           </button>
         )}
 
-        <button
-          onClick={() => { setExpanded(false); setText(''); setAttachments([]); setAssetEmbed(undefined); setPoll(null); setDataViz(null); setExclusive(null); setShowExclusive(false); setPostMode('thread'); }}
-          className="shrink-0 p-2 rounded-xl text-white/60 hover:text-white hover:bg-white/8 transition-all"
-          aria-label="Cancel"
-        >
-          <X size={14} />
-        </button>
-
-        <button
-          onClick={handlePost}
-          disabled={!canPost || posting}
-          className={`shrink-0 px-5 py-2 rounded-full text-[10px] font-black uppercase tracking-widest disabled:opacity-30 transition-all ${postingAsName ? 'bg-[#00DAF3] text-black hover:bg-[#00DAF3]/90' : 'bg-small-orange text-black hover:bg-small-orange/90'}`}
-          title={postingAsName ? `Post as ${postingAsName}` : undefined}
-        >
-          {posting ? '...' : (postingPower && scheduleAt ? 'Schedule' : quoteOf && !postLabel ? 'Quote' : (postLabel || 'Post'))}
-        </button>
+        {/* Tools: the five everyone uses, then More. Nothing scrolls sideways. */}
+        <div className="flex items-center justify-between lg:justify-start gap-0.5 lg:order-1 lg:flex-1 min-w-0">
+          <input ref={fileInputRef} type="file" accept="image/*,video/*,audio/*" multiple className="hidden" onChange={handleFileChange} />
+          <button onClick={() => fileInputRef.current?.click()} className={toolBtn(false)} title="Photo / Video" aria-label="Add photo or video"><Image size={20} /></button>
+          <button
+            onClick={() => { if (videoCapturing) closeCameraCapture(); else { openCameraCapture(); closeAll(); } }}
+            className={videoCapturing ? toolBtn(false).replace('text-white', 'text-red-400 bg-red-400/15') : toolBtn(false)}
+            title="Camera" aria-label="Camera"
+          ><Camera size={20} /></button>
+          <button onClick={() => { setShowVoiceRecorder(s => !s); closeAll(); }} className={toolBtn(showVoiceRecorder)} title="Voice note" aria-label="Voice note"><Mic size={20} /></button>
+          <button
+            onClick={() => { setShowGif(s => !s); setShowEmoji(false); setShowAssetPicker(false); setShowPoll(false); setShowViz(false); }}
+            className={`${toolBtn(showGif)} text-[12px] font-extrabold`} title="GIF" aria-label="GIF"
+          >GIF</button>
+          <button
+            onClick={() => { setShowEmoji(s => !s); setShowGif(false); setShowAssetPicker(false); setShowPoll(false); setShowViz(false); }}
+            className={toolBtn(showEmoji)} title="Emoji" aria-label="Emoji"
+          ><Smile size={20} /></button>
+          <button
+            onClick={() => { if (showPoll) { removePoll(); } else { initPoll(); } }}
+            className={`${toolBtn(showPoll || !!poll)} hidden sm:grid`} title="Add poll" aria-label="Add poll"
+          ><BarChart2 size={20} /></button>
+          <button
+            type="button"
+            onClick={() => setShowMore(v => !v)}
+            aria-expanded={showMore}
+            aria-label="More tools"
+            title="More tools"
+            className={`relative shrink-0 w-11 h-11 lg:w-10 lg:h-10 grid place-items-center rounded-xl border transition-all ${showMore ? 'border-small-orange/60 bg-small-orange/10 text-small-orange' : 'border-white/20 text-white hover:bg-white/8'}`}
+          >
+            <Plus size={20} className={`transition-transform ${showMore ? 'rotate-45' : ''}`} />
+            {moreActive && !showMore && <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-small-orange" />}
+          </button>
+        </div>
+        {postButton('hidden lg:inline-flex lg:items-center lg:order-3')}
       </div>
+
+      {/* Audience · replies · cross-posting controls */}
+      {showSettings && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white/[0.03] border border-white/10 p-2">
+          {postingPower && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowAudience(true)}
+                title={`Who can see this: ${describeAudience(audience)}`}
+                className="flex items-center gap-1.5 h-9 px-3 rounded-full border border-white/15 text-[11px] font-bold text-white hover:bg-white/8"
+              >
+                <AudienceIcon preset={audience.preset} size={13} />
+                <span className="truncate max-w-[40vw]">{describeAudience(audience)}</span>
+              </button>
+              <ReplyAudiencePicker value={replyAudience} onChange={setReplyAudience} />
+              {showAudience && uid && (
+                <AudiencePicker ownerId={uid} kind="post" value={audience} onChange={setAudience} onClose={() => setShowAudience(false)} />
+              )}
+            </>
+          )}
+          {hasFediverse && (
+            <button
+              onClick={() => {
+                setCrossPost(v => {
+                  if (!v && !fediIds.length) { const b = activeFediAccounts.filter(a => a.protocol === 'bluesky'); setFediIds((b.length ? b : activeFediAccounts).map(a => a.id)); }
+                  return !v;
+                });
+              }}
+              aria-pressed={crossPost}
+              title={crossPost ? 'Also posting to the fediverse — preview below' : 'Also post to Bluesky / the fediverse'}
+              className={`flex items-center gap-1.5 h-9 px-3 rounded-full text-[11px] font-bold border transition-all ${
+                crossPost ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300' : 'border-white/15 text-white/80 hover:text-white'
+              }`}
+            >
+              <Share2 size={12} />
+              {hasBluesky ? 'Bluesky' : 'Fediverse'} {crossPost ? 'on' : 'off'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* More tray: everything else, labelled, in a grid — no hunting along a scrolling row */}
+      {showMore && (
+        <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-2 space-y-2">
+          <div className="grid grid-cols-4 lg:grid-cols-7 gap-2">
+            <button onClick={() => { setShowAssetPicker(s => !s); setShowEmoji(false); setShowGif(false); setShowPoll(false); setShowViz(false); }} className={trayBtn(showAssetPicker || !!assetEmbed)}><Globe size={18} />Embed</button>
+            <button onClick={() => { if (showPoll) { removePoll(); } else { initPoll(); } }} className={`${trayBtn(showPoll || !!poll)} sm:hidden`}><BarChart2 size={18} />Poll</button>
+            <button onClick={() => { setShowViz(s => !s); setShowEmoji(false); setShowGif(false); setShowAssetPicker(false); setShowPoll(false); }} className={trayBtn(showViz || !!dataViz)}><FlaskConical size={18} />Data</button>
+            <button onClick={() => { setShowExclusive(s => !s); setShowEmoji(false); setShowGif(false); setShowAssetPicker(false); setShowPoll(false); setShowViz(false); }} className={trayBtn(showExclusive || !!exclusive)} title="Exclusive post — self-destructs by time or view count"><Flame size={18} />Exclusive</button>
+            {postingPower && (
+              <>
+                <button onClick={() => { setShowSchedule(s => !s); closeAll(); }} className={trayBtn(showSchedule || !!scheduleAt)}><Clock size={18} />Schedule</button>
+                <button onClick={() => setShowLater(s => !s)} className={trayBtn(showLater)}><FileText size={18} />Drafts</button>
+                <button onClick={toggleCw} aria-pressed={cwOn} className={trayBtn(cwOn)} title="Content warning: hides the post behind a tap"><TriangleAlert size={18} />Warning</button>
+              </>
+            )}
+            <button type="button" onClick={() => setShowLabels(v => !v)} aria-pressed={showLabels || contentLabels.length > 0} className={trayBtn(showLabels || contentLabels.length > 0)} title="Content labels (mature / graphic work)"><ShieldAlert size={18} />Labels</button>
+          </div>
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+            <Palette size={14} className="text-small-orange shrink-0" aria-hidden="true" />
+            {THEMES.map(t => (
+              <button
+                key={t.id}
+                onClick={() => setTheme(t.id)}
+                aria-pressed={theme === t.id}
+                className={`shrink-0 whitespace-nowrap h-8 px-3 rounded-full text-[11px] font-bold transition-all ${
+                  theme === t.id ? 'bg-small-orange text-black' : 'bg-white/5 text-white/80 hover:bg-white/10'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
+
+  if (docked && typeof document !== 'undefined') {
+    return (
+      <>
+        {/* Stays in the feed while the sheet is up, so nothing below it jumps */}
+        <button
+          type="button"
+          onClick={() => textareaRef.current?.focus()}
+          className="w-full rounded-3xl p-4 flex items-center gap-3 text-left bg-white/[0.03] border border-dashed border-white/15"
+        >
+          <span className="w-2 h-2 rounded-full bg-small-orange animate-pulse shrink-0" />
+          <span className="text-sm text-white/50 font-medium">Writing below…</span>
+        </button>
+        {createPortal(
+          <div className="pj-composer-dock fixed inset-x-0 z-[70] flex justify-center px-2 pointer-events-none">
+            <div className="w-full max-w-[640px] pointer-events-auto">{sheet}</div>
+          </div>,
+          document.body,
+        )}
+      </>
+    );
+  }
+  return sheet;
 };
 
 export default UniversalPostComposer;
