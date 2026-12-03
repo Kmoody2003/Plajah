@@ -1,0 +1,421 @@
+// Pulse 8.3 — Deterministic 24/7 Broadcast Schedule, Set Planner & EPG (spec §1.3, §2, §3.3).
+//
+// Pure function of the clock: every device at the same timestamp resolves the exact same daypart,
+// 1-hour set (summing to exactly 3600 seconds), Camelot-mixed track sequence, BPMs, transitions,
+// bar, beat, and 8-bar phrase index.
+
+import { fnv1a, mulberry32 } from './algorithms';
+import { camelotCompatibility, pcName, toCamelot, type CamelotKey } from './harmony';
+import { pulseStyleById, type PulseStyleId } from './styles';
+
+export type PulseTransitionType =
+  | 'blend'
+  | 'filterWash'
+  | 'echoOut'
+  | 'dropSwap'
+  | 'breakdownBridge'
+  | 'halfTimeBridge';
+
+export type DaypartId =
+  | 'afterhours'
+  | 'deep-hours'
+  | 'sunrise'
+  | 'daylight'
+  | 'midday-lift'
+  | 'the-drive'
+  | 'golden-hour'
+  | 'peak-time'
+  | 'last-call'
+  | 'vyra-set';
+
+export interface DaypartDef {
+  id: DaypartId;
+  /** Start hour UTC (0..23). */
+  startHour: number;
+  /** Length in hours. */
+  hours: number;
+  /** Fixed title if present; otherwise drawn deterministically from namePool. */
+  fixedName?: string;
+  synopsis: string;
+  /** Weighted style ids for this daypart. */
+  styles: Array<{ id: PulseStyleId; weight: number }>;
+  /** Target energy curve function across the hour (u in 0..1 -> energy 0..1). */
+  energyAt: (u: number) => number;
+  hosts: string;
+  isVyra?: boolean;
+}
+
+const NAME_A = ['Neon', 'Night', 'Signal', 'Voltage', 'Prism', 'Static', 'Velvet', 'Pulse'];
+const NAME_B = ['Drive', 'Room', 'Shift', 'Bloom', 'Run', 'Circuit', 'Theory', 'Floor'];
+
+export const PULSE_DAYPARTS: readonly DaypartDef[] = [
+  {
+    id: 'afterhours', startHour: 0, hours: 3, fixedName: 'Afterhours',
+    synopsis: 'Hypnotic late-night minimal, tech house and dark melodic techno, 122–130 BPM.',
+    styles: [{ id: 'tech-house', weight: 4 }, { id: 'melodic-techno', weight: 4 }, { id: 'deep-house', weight: 2 }],
+    energyAt: (u) => 0.56 + 0.10 * Math.sin(u * Math.PI),
+    hosts: 'Nova Sinclair',
+  },
+  {
+    id: 'deep-hours', startHour: 3, hours: 3,
+    synopsis: 'Warm deep house Rhodes, soulful liquid drum & bass and late-night pockets, 118–174 BPM.',
+    styles: [{ id: 'deep-house', weight: 5 }, { id: 'liquid-dnb', weight: 3 }, { id: 'amapiano', weight: 2 }],
+    energyAt: (u) => 0.44 + 0.12 * Math.sin(u * Math.PI),
+    hosts: 'Nova Sinclair',
+  },
+  {
+    id: 'sunrise', startHour: 6, hours: 3, fixedName: 'Sunrise Set',
+    synopsis: 'Rising progressive melodic techno, warm deep house and uplifting trance, 122–138 BPM.',
+    styles: [{ id: 'melodic-techno', weight: 4 }, { id: 'trance', weight: 3 }, { id: 'deep-house', weight: 3 }],
+    energyAt: (u) => 0.45 + 0.38 * u,
+    hosts: 'Nova Sinclair',
+  },
+  {
+    id: 'daylight', startHour: 9, hours: 3,
+    synopsis: 'Bright daytime UK garage, deep house and melodic future bass, 122–150 BPM.',
+    styles: [{ id: 'uk-garage', weight: 4 }, { id: 'deep-house', weight: 3 }, { id: 'future-bass', weight: 3 }],
+    energyAt: (u) => 0.62 + 0.14 * Math.sin(u * Math.PI * 2),
+    hosts: 'VYRA',
+  },
+  {
+    id: 'midday-lift', startHour: 12, hours: 3,
+    synopsis: 'Swung amapiano log drums, deep house grooves and UK garage skips, 112–132 BPM.',
+    styles: [{ id: 'amapiano', weight: 5 }, { id: 'deep-house', weight: 3 }, { id: 'uk-garage', weight: 2 }],
+    energyAt: (u) => 0.60 + 0.16 * Math.sin(u * Math.PI),
+    hosts: 'VYRA',
+  },
+  {
+    id: 'the-drive', startHour: 15, hours: 3, fixedName: 'The Drive',
+    synopsis: 'High-velocity liquid drum & bass, booty 808 bass, dubstep wobble and UK garage, 130–174 BPM.',
+    styles: [{ id: 'booty-bass', weight: 4 }, { id: 'dubstep-wobble', weight: 3 }, { id: 'uk-garage', weight: 3 }, { id: 'liquid-dnb', weight: 3 }],
+    energyAt: (u) => 0.78 + 0.18 * Math.sin(u * Math.PI),
+    hosts: 'VYRA',
+  },
+  {
+    id: 'golden-hour', startHour: 18, hours: 2,
+    synopsis: 'Rising melodic techno, future bass swells and progressive trance, 124–152 BPM.',
+    styles: [{ id: 'melodic-techno', weight: 4 }, { id: 'future-bass', weight: 3 }, { id: 'trance', weight: 3 }],
+    energyAt: (u) => 0.65 + 0.25 * u,
+    hosts: 'Nova Sinclair & VYRA',
+  },
+  {
+    id: 'peak-time', startHour: 20, hours: 3, fixedName: 'Peak Time',
+    synopsis: 'Two peaks an hour: warehouse techno, dubstep wobble, booty 808 bass and uplifting trance, 130–146 BPM.',
+    styles: [{ id: 'peak-techno', weight: 3 }, { id: 'dubstep-wobble', weight: 3 }, { id: 'booty-bass', weight: 3 }, { id: 'trance', weight: 3 }],
+    energyAt: (u) => 0.76 + 0.24 * Math.abs(Math.sin(u * Math.PI * 2)),
+    hosts: 'Nova Sinclair & VYRA',
+  },
+  {
+    id: 'last-call', startHour: 23, hours: 1, fixedName: 'Last Call',
+    synopsis: 'Comedown from melodic techno into deep house, handing off cleanly to Afterhours.',
+    styles: [{ id: 'melodic-techno', weight: 4 }, { id: 'deep-house', weight: 6 }],
+    energyAt: (u) => 0.74 - 0.24 * u,
+    hosts: 'Nova Sinclair',
+  },
+];
+
+export const VYRA_SET_DAYPART: DaypartDef = {
+  id: 'vyra-set',
+  startHour: 21,
+  hours: 1,
+  fixedName: 'VYRA: Lights On (Set)',
+  synopsis: "VYRA's Friday & Saturday mainstage set: melodic bass, future rave and visor key hues, 128–144 BPM.",
+  styles: [{ id: 'vyra-melodic', weight: 7 }, { id: 'melodic-techno', weight: 2 }, { id: 'future-bass', weight: 1 }],
+  energyAt: (u) => 0.74 + 0.26 * Math.sin(u * Math.PI),
+  hosts: 'VYRA · curated with Nova Sinclair',
+  isVyra: true,
+};
+
+export interface TrackPlan {
+  index: number;
+  seed: number;
+  styleId: PulseStyleId;
+  bpm: number;
+  keyPc: number;
+  scaleId: string;
+  camelot: CamelotKey;
+  /** Total bars in the track (always a multiple of 8, 64..112). */
+  bars: number;
+  /** Exact start time in seconds from the top of the hour (0..3600). */
+  startSec: number;
+  /** Exact duration in seconds (sum across set === 3600). */
+  durationSec: number;
+  /** Target track peak energy 0..1. */
+  targetEnergy: number;
+  /** DJ transition used to mix INTO this track from the previous track. */
+  transitionIn: PulseTransitionType;
+  /** True during Friday/Saturday VYRA sets (ownership & visor rule, spec §8.1b). */
+  isVyraSet: boolean;
+}
+
+export interface PlannedSet {
+  slotSeed: number;
+  dateKey: string;
+  utcHour: number;
+  daypart: DaypartDef;
+  title: string;
+  tracks: TrackPlan[];
+  totalSec: number;
+}
+
+export interface PulsePosition {
+  nowMs: number;
+  set: PlannedSet;
+  track: TrackPlan;
+  nextTrack: TrackPlan;
+  secIntoSet: number;
+  secIntoTrack: number;
+  beatInTrack: number;
+  barInTrack: number;
+  phraseIndex: number;
+  setProgress01: number;
+}
+
+export interface PulseEpgEntry {
+  startMs: number;
+  endMs: number;
+  daypartId: DaypartId;
+  title: string;
+  synopsis: string;
+  categories: string[];
+  hosts: string;
+  bpmRange: [number, number];
+  isVyra: boolean;
+}
+
+export function utcDateKey(ms: number): string {
+  const d = new Date(ms);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function daypartAt(ms: number): DaypartDef {
+  const d = new Date(ms);
+  const hour = d.getUTCHours();
+  const dow = d.getUTCDay(); // 5 = Friday, 6 = Saturday
+  if ((dow === 5 || dow === 6) && hour === 21) return VYRA_SET_DAYPART;
+  for (const dp of PULSE_DAYPARTS) {
+    if (hour >= dp.startHour && hour < dp.startHour + dp.hours) return dp;
+  }
+  return PULSE_DAYPARTS[0];
+}
+
+export function programmeTitleFor(daypart: DaypartDef, slotSeed: number): string {
+  if (daypart.fixedName) return daypart.fixedName;
+  const a = NAME_A[slotSeed % NAME_A.length];
+  const b = NAME_B[(slotSeed >>> 8) % NAME_B.length];
+  return `${a} ${b}`;
+}
+
+function chooseTransition(prev: TrackPlan | null, nextBpm: number, nextCam: CamelotKey): PulseTransitionType {
+  if (!prev) return 'blend';
+  const ratio = nextBpm / prev.bpm;
+  // Half-time / double-time bridge (e.g. 124 ↔ 174 or 174 ↔ 132)
+  if (Math.abs(ratio - 1.5) < 0.14 || Math.abs(ratio - 0.67) < 0.12 || Math.abs(ratio - 2) < 0.15 || Math.abs(ratio - 0.5) < 0.10) {
+    return 'halfTimeBridge';
+  }
+  const pctDiff = Math.abs(nextBpm - prev.bpm) / prev.bpm;
+  const camScore = camelotCompatibility(prev.camelot, nextCam);
+  if (pctDiff <= 0.06 && camScore >= 0.75) return 'blend';
+  if (pctDiff <= 0.09) return camScore >= 0.65 ? 'filterWash' : 'echoOut';
+  return camScore >= 0.65 ? 'breakdownBridge' : 'dropSwap';
+}
+
+/**
+ * Plan a complete 1-hour (3600 s) deterministic DJ set for a given UTC date + hour.
+ * Guarantees:
+ *   • Total duration across tracks equals 3600 s (±0.01 s).
+ *   • Every track bar count is a multiple of 8 (phrase-aligned).
+ *   • Camelot harmonic compatibility & variety rules (no 3 identical styles, no 2 identical keys).
+ */
+export function planSet(ms: number): PlannedSet {
+  const hourStartMs = Math.floor(ms / 3_600_000) * 3_600_000;
+  const dKey = utcDateKey(hourStartMs);
+  const utcHour = new Date(hourStartMs).getUTCHours();
+  const daypart = daypartAt(hourStartMs);
+  const slotSeed = fnv1a(`pulse:${dKey}:${utcHour}`);
+  const title = programmeTitleFor(daypart, slotSeed);
+  const r = mulberry32(slotSeed);
+
+  const tracks: TrackPlan[] = [];
+  let cursorSec = 0;
+  let idx = 0;
+
+  while (cursorSec < 3600 - 150) {
+    const prev = tracks.length ? tracks[tracks.length - 1] : null;
+    const prev2 = tracks.length >= 2 ? tracks[tracks.length - 2] : null;
+    const setProgress = cursorSec / 3600;
+    const targetEnergy = daypart.energyAt(setProgress);
+
+    // Score candidate styles: respect variety (no 3 identical in a row) AND favor styles whose BPM
+    // range sits within ±10% of the previous track so live DJ sets flow in continuous tempo-synced blends!
+    const candidates = daypart.styles.filter((c) => {
+      if (daypart.styles.length > 1 && prev && prev2 && prev.styleId === c.id && prev2.styleId === c.id) {
+        return false;
+      }
+      return true;
+    }).map((c) => {
+      if (!prev) return { ...c, effWeight: c.weight };
+      const st = pulseStyleById(c.id);
+      const nearestBpm = Math.max(st.bpm[0], Math.min(st.bpm[1], prev.bpm));
+      const directGap = Math.abs(nearestBpm - prev.bpm) / prev.bpm;
+      const halfGap = Math.min(
+        Math.abs(nearestBpm * 0.5 - prev.bpm) / prev.bpm,
+        Math.abs(nearestBpm * 2.0 - prev.bpm) / prev.bpm,
+      );
+      const bestGap = Math.min(directGap, halfGap);
+      // 3x boost for beatmatch-compatible styles (<= 10% BPM gap); still allows occasional genre bridges
+      const compatBoost = bestGap <= 0.08 ? 3.2 : bestGap <= 0.12 ? 1.8 : 0.35;
+      return { ...c, effWeight: c.weight * compatBoost };
+    });
+    const totalW = candidates.reduce((s, c) => s + c.effWeight, 0);
+    let pickRoll = r() * totalW;
+    let chosenStyleId = candidates[0].id;
+    for (const c of candidates) {
+      pickRoll -= c.effWeight;
+      if (pickRoll <= 0) { chosenStyleId = c.id; break; }
+    }
+    const style = pulseStyleById(chosenStyleId);
+
+    // Choose BPM: strongly favor beatmatchable ±5% steps from previous track whenever style ranges
+    // overlap or come within 8 BPM, so 24/7 broadcast sets flow in continuous tempo-synced blends!
+    const [bMin, bMax] = style.bpm;
+    let bpm = Math.round(bMin + r() * (bMax - bMin));
+    if (prev) {
+      const clampedPrev = Math.max(bMin, Math.min(bMax, Math.round(prev.bpm)));
+      if (Math.abs(clampedPrev - prev.bpm) <= 8) {
+        const nudge = Math.round((r() - 0.5) * 4);
+        bpm = Math.max(bMin, Math.min(bMax, clampedPrev + nudge));
+      }
+    }
+
+    // Choose Key: score all preferred tonics on Camelot wheel compatibility with previous track
+    const scaleId = style.scales[Math.floor(r() * style.scales.length)];
+    const scoredKeys = style.tonics
+      .filter((pc) => !prev || pc !== prev.keyPc) // Spec §3.3: no repeat of key twice in a row
+      .map((pc) => {
+        const cam = toCamelot(pc, scaleId);
+        const score = prev ? camelotCompatibility(prev.camelot, cam) : 1;
+        return { pc, cam, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    const topPool = scoredKeys.slice(0, Math.min(3, scoredKeys.length));
+    const pickedKey = topPool[Math.floor(r() * topPool.length)] ?? {
+      pc: style.tonics[0],
+      cam: toCamelot(style.tonics[0], scaleId),
+    };
+
+    // Nominal bar length (multiple of 8): 80, 88, 96, or 104 bars (~2.5–3.8 min)
+    const barChoices = style.bpm[0] >= 165 ? [112, 128, 136] : [80, 88, 96];
+    let bars = barChoices[Math.floor(r() * barChoices.length)];
+    let durSec = (bars * 4 * 60) / bpm;
+
+    // If adding another track after this would leave a tiny sliver (< 160 s), fit this track to close the hour!
+    const remaining = 3600 - cursorSec;
+    if (remaining - durSec < 160) {
+      const exactBars = (remaining * bpm) / 240;
+      bars = Math.max(48, Math.round(exactBars / 8) * 8);
+      // Spec §2: fine BPM fit so the final track lands cleanly on 3600 s
+      const fittedBpm = (bars * 4 * 60) / remaining;
+      bpm = Math.round(fittedBpm * 100) / 100;
+      durSec = remaining;
+    }
+
+    const trackSeed = fnv1a(`pulse:track:${slotSeed}:${idx}:${chosenStyleId}:${pickedKey.pc}`);
+    const transitionIn = chooseTransition(prev, bpm, pickedKey.cam);
+
+    tracks.push({
+      index: idx,
+      seed: trackSeed,
+      styleId: chosenStyleId,
+      bpm,
+      keyPc: pickedKey.pc,
+      scaleId,
+      camelot: pickedKey.cam,
+      bars,
+      startSec: cursorSec,
+      durationSec: durSec,
+      targetEnergy,
+      transitionIn,
+      isVyraSet: Boolean(daypart.isVyra),
+    });
+
+    cursorSec += durSec;
+    idx++;
+    if (cursorSec >= 3599.95) break;
+  }
+
+  return {
+    slotSeed,
+    dateKey: dKey,
+    utcHour,
+    daypart,
+    title,
+    tracks,
+    totalSec: tracks.reduce((s, t) => s + t.durationSec, 0),
+  };
+}
+
+/** Resolve exact broadcast position for any epoch timestamp in milliseconds. */
+export function positionAt(nowMs: number): PulsePosition {
+  const hourStartMs = Math.floor(nowMs / 3_600_000) * 3_600_000;
+  const set = planSet(hourStartMs);
+  const secIntoSet = Math.max(0, Math.min(3599.999, (nowMs - hourStartMs) / 1000));
+
+  let track = set.tracks[0];
+  for (let i = 0; i < set.tracks.length; i++) {
+    if (secIntoSet >= set.tracks[i].startSec) track = set.tracks[i];
+    else break;
+  }
+  const nextTrack =
+    set.tracks[track.index + 1] ?? planSet(hourStartMs + 3_600_000).tracks[0];
+
+  const secIntoTrack = Math.max(0, secIntoSet - track.startSec);
+  const beatInTrack = (secIntoTrack * track.bpm) / 60;
+  const barInTrack = Math.floor(beatInTrack / 4);
+  const phraseIndex = Math.floor(barInTrack / 8);
+
+  return {
+    nowMs,
+    set,
+    track,
+    nextTrack,
+    secIntoSet,
+    secIntoTrack,
+    beatInTrack,
+    barInTrack,
+    phraseIndex,
+    setProgress01: secIntoSet / 3600,
+  };
+}
+
+/** Build the Pulse 8.3 programme guide (EPG) starting from `nowMs` for `hoursAhead` hours. */
+export function pulseEpg(nowMs: number, hoursAhead = 24): PulseEpgEntry[] {
+  const baseHourMs = Math.floor(nowMs / 3_600_000) * 3_600_000;
+  const entries: PulseEpgEntry[] = [];
+  for (let h = 0; h < hoursAhead; h++) {
+    const startMs = baseHourMs + h * 3_600_000;
+    const set = planSet(startMs);
+    const bpms = set.tracks.map((t) => t.bpm);
+    entries.push({
+      startMs,
+      endMs: startMs + 3_600_000,
+      daypartId: set.daypart.id,
+      title: set.title,
+      synopsis: set.daypart.synopsis,
+      categories: set.daypart.isVyra ? ['Music', 'Dance', 'VYRA'] : ['Music', 'Dance'],
+      hosts: set.daypart.hosts,
+      bpmRange: [Math.round(Math.min(...bpms)), Math.round(Math.max(...bpms))],
+      isVyra: Boolean(set.daypart.isVyra),
+    });
+  }
+  return entries;
+}
+
+/** Pretty label for a TrackPlan ("F minor · 4A · 126 BPM"). */
+export function formatTrackKeyBpm(plan: TrackPlan): string {
+  const modeLabel = plan.camelot.mode === 'minor' ? 'minor' : 'major';
+  return `${pcName(plan.keyPc)} ${modeLabel} (${plan.camelot.code}) · ${Math.round(plan.bpm)} BPM`;
+}

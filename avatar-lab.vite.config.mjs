@@ -42,19 +42,23 @@ const basesBridge = {
 
 // Read-only: the designer's live body kit, and the reference sheets it shows in the wardrobe / hair libraries.
 const KIT = process.env.AVATAR_KIT_DIR ?? 'D:/Plajah Runtime/avatar/kit';
-const REFS = process.env.AVATAR_REFS_DIR ?? 'D:/plajah game assets deign from promtps/racer/Game Avatars & NPCs';
-const readOnly = (route, dir, allow) => ({
+// the look sheets, plus the head and face builder's turnaround sheets (the people its turntables show)
+const REFS = process.env.AVATAR_REFS_DIR ? [process.env.AVATAR_REFS_DIR]
+  : ['D:/plajah game assets deign from promtps/racer/Game Avatars & NPCs', 'D:/plajah game assets deign from promtps/racer/head and face builder'];
+const readOnly = (route, dirs, allow) => ({
   name: `avatar-lab-${route}`,
   configureServer(server) {
     server.middlewares.use(`/__${route}`, async (req, res) => {
       const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '');
       const fs = await import('node:fs');
+      const list = [dirs].flat();
       if (rel === '' && route === 'refs') {
         res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify(fs.readdirSync(dir).filter((f) => /\.(jpg|png)$/i.test(f))));
+        res.end(JSON.stringify([...new Set(list.flatMap((d) => fs.readdirSync(d).filter((f) => /\.(jpg|png)$/i.test(f))))]));
         return;
       }
-      if (rel.includes('..') || !allow.test(rel) || !fs.existsSync(`${dir}/${rel}`)) { res.statusCode = 404; res.end(); return; }
+      const dir = list.find((d) => fs.existsSync(`${d}/${rel}`));
+      if (rel.includes('..') || !allow.test(rel) || !dir) { res.statusCode = 404; res.end(); return; }
       res.setHeader('Content-Type', rel.endsWith('.json') ? 'application/json' : rel.endsWith('.jpg') ? 'image/jpeg' : 'application/octet-stream');
       res.end(fs.readFileSync(`${dir}/${rel}`));
     });

@@ -26,15 +26,31 @@ import { createSession, drawEphemeralSeed, type ArrivalMood, type Session, type 
 import { turnGesture, velaParamsFor, velaSessionSetup } from './velaMapping';
 import { createPlayer, type Player, type PlayerEvent } from './velaPlayer';
 import { composeMelody, type MelodyNote } from './composer';
-import { composeProducer, type ProducerScore } from './autonomousProducer';
+import { composeProducer, type Intention, type ProducerScore } from './autonomousProducer';
 import { meditationLead, meditationPluck } from './meditationSynths';
 import { applyPatch } from '../../melos/instruments/onda/patch';
+import { applyLyraPatch, lyraPatchFor } from '../../melos/instruments/lyra/patch';
+import { composeEnsemble, ENSEMBLE, type EnsembleScore, type EnsembleSeat } from './myceliumConductor';
 import { getTuning, tuningVersion } from './soundTuning';
 import { F, P, E, flt, env } from '../../melos/instruments/onda/params';
 import { velaDriftSetup } from '../../melos/instruments/vela/patch';
 import { ensembleFor, findSuitePreset, type SuiteInstrument } from '../../melos/instruments/vela/suite';
 import { M, X, V, MASTER_GAIN } from '../../melos/instruments/vela/params';
+import { applyOrchestraPatch, newOrchestraPatch } from '../../melos/instruments/orchestra/patch';
+import { presetsForOrchestra } from '../../melos/instruments/orchestra/presets';
 import { HEADSET_GAIN, spatialPlacement } from './xrSession';
+import { composeHymnal, CEILING as HYMN_CEILING, type HymnScore, type RigId } from './hymnDirector';
+import { composeEndlessScore, type Daypart, type EndlessScore } from './scoreComposer';
+import { ScoreStreamEngine, type ScoreStreamTelemetry } from './scoreStreamEngine';
+import { createHymnalSpace, SPACE_SEND, type HymnalSpace } from './hymnalSpace';
+import { planMixMoves } from './hymnalMix';
+import type { TalkLine } from './hymnBand';
+import { MeterAnalyser, type MeterFrame } from '../../shared/meterAnalyser';
+import { frameToMeasured } from '../../melos/council/meterToMeasured';
+import { applySomaPatch, newSomaPatch } from '../../melos/instruments/soma/patch';
+import { SOMA_PRESETS } from '../../melos/instruments/soma/presets';
+import { applyBajoPatch, newBajoPatch } from '../../melos/instruments/bajo/patch';
+import { findBajoPreset } from '../../melos/instruments/bajo/presets';
 
 export interface RunnerOptions {
   ctx: AudioContext;
@@ -71,6 +87,8 @@ export interface RunnerOptions {
    *              gesture in a session you chose to enter and a jump-scare on a channel left on.
    */
   arp?: boolean;
+  /** The listener's stated intention from the second-screen check-in; colours the harmony. */
+  intention?: Intention;
   pulse?: boolean;
   gentleTurn?: boolean;
   /** Run the composer — a real, developing melodic line on a soft ethereal synth, phrased and
@@ -83,7 +101,21 @@ export interface RunnerOptions {
    * ended, so a later arc simply gets a smaller value. Omitted (or zeroed) → the session is exactly
    * as it was, which is what keeps this additive and Stillness Deep untouched.
    */
-  inflection?: { transpose: number; brightnessBias: number; energyBias: number } | null;
+  inflection?: {
+    transpose: number; brightnessBias: number; energyBias: number;
+    /** The song itself and how strongly it still colours the hour — the hymnal follows its mode. */
+    strength?: number;
+    song?: { key: number; mode?: string; energy: number; brightness: number };
+  } | null;
+  /**
+   * The hymnal / Endless Hour score engine: plays long-form procedurally composed meditation
+   * scores through Plajah's Chora WASM instruments inside a dedicated lookahead Web Worker
+   * (`ScoreStreamEngine`) for zero real-time audio-thread dropouts. Falls back to live synthesis
+   * only if Web Workers are unavailable.
+   */
+  hymnal?: boolean;
+  /** Diurnal daypart from the programme schedule (deepNight / dawn / day / dusk). */
+  daypart?: Daypart;
 }
 
 /**
@@ -207,7 +239,26 @@ export class StillnessSession {
    *  "bursts" on a quiet field, which is the opposite of what this channel is for. */
   private readonly channelMode: boolean;
   /** The inflection this arc carries (see RunnerOptions.inflection). Null = none. */
-  private readonly inflect: { transpose: number; brightnessBias: number; energyBias: number } | null;
+  private readonly inflect: RunnerOptions['inflection'];
+  private readonly hymnalOn: boolean;
+  private readonly daypart?: Daypart;
+  private endlessScore: EndlessScore | null = null;
+  private scoreStream: ScoreStreamEngine | null = null;
+  private hymn: HymnScore | null = null;
+  private nextHymn = 0;
+  /** The hymnal's instruments, built when a section first needs them and released when idle. */
+  private rigs = new Map<RigId, Layer>();
+  /** The hymnal's stone nave: a convolution reverb every hymnal instrument sends into. */
+  private space: HymnalSpace | null = null;
+  /** The Meter Bridge tap on the hymnal bus, and what the Music Council said about it. */
+  private meter: MeterAnalyser | null = null;
+  private lastFrame: MeterFrame | null = null;
+  private nextMixPass = 45;
+  private mixTalk: TalkLine[] = [];
+  private rigPending = new Set<RigId>();
+  private rigLastUse = new Map<RigId, number>();
+  private drumHome = 50;
+  private lastRigSweep = -1;
   /** The muted pulse's own instrument, created lazily the first time a pulse is due. */
   private pulse: Layer | null = null;
   private pulsePending = false;
@@ -233,6 +284,26 @@ export class StillnessSession {
   /** Last soundTuning version applied to the ONDA voice, so knob changes re-apply only on change. */
   private lastTuningVer = -1;
 
+  // ── ARCO strings: a bowed section holding the harmony ────────────────────────
+  // Physically modelled strings, played sul tasto (over the fingerboard) and muted — the softest,
+  // most breath-like sound a string section makes. They hold the producer's voice-led chord an
+  // octave above the pad, change only when the harmony does (every two to four breaths), and come
+  // in after Arrival. Sustained, low, slow-bowed tone is the part of the orchestra most associated
+  // with calm; nothing here is struck.
+  private strings: Layer | null = null;
+  private stringsPending = false;
+  private stringsHeld: number[] = [];
+  private stringsSet = '';
+
+  // ── The Mycelial Ensemble: Elena (harp), Theo (felt piano), Nova (the pluck) ──
+  // The arpeggios, conducted: one player leads a gesture each chord and it travels to the others
+  // along the network's threads. See myceliumConductor.ts. Nova plays on the seq voice below.
+  private conducted: EnsembleScore | null = null;
+  private nextEns = 0;
+  private harp: Layer | null = null;
+  private piano: Layer | null = null;
+  private ensPending: Partial<Record<EnsembleSeat, boolean>> = {};
+
   // ── The 80s sequence voice (one ONDA pluck carrying arp + bassline) ───────────
   private seq: Layer | null = null;
   private seqPending = false;
@@ -256,16 +327,21 @@ export class StillnessSession {
   private readonly seed: number;
   readonly isEphemeral: boolean;
   private readonly headset: boolean;
+  private readonly intention?: Intention;
   private trim: GainNode | null = null;
 
   constructor(opts: RunnerOptions) {
     this.ctx = opts.ctx;
-    this.arpEnabled = opts.arp === true;
-    this.pulseEnabled = opts.pulse === true;
+    this.intention = opts.intention;
+    this.hymnalOn = opts.hymnal === true;
+    this.daypart = opts.daypart;
+    // The hymnal replaces the pad/melody voice, the 80s sequence and the kick with its own players.
+    this.arpEnabled = opts.arp === true && !this.hymnalOn;
+    this.pulseEnabled = opts.pulse === true && !this.hymnalOn;
     this.gentleTurn = opts.gentleTurn === true;
-    this.melodyEnabled = opts.melody === true;
-    this.channelMode = this.arpEnabled || this.pulseEnabled || this.gentleTurn || this.melodyEnabled;
-    this.inflect = opts.inflection && opts.inflection.transpose === 0 && !opts.inflection.brightnessBias && !opts.inflection.energyBias
+    this.melodyEnabled = opts.melody === true && !this.hymnalOn;
+    this.channelMode = this.hymnalOn || this.arpEnabled || this.pulseEnabled || this.gentleTurn || this.melodyEnabled;
+    this.inflect = opts.inflection && opts.inflection.transpose === 0 && !opts.inflection.brightnessBias && !opts.inflection.energyBias && !opts.inflection.song
       ? null // a zeroed inflection is no inflection — skip the work entirely
       : (opts.inflection ?? null);
     this.headset = opts.spatial === 'headset';
@@ -308,11 +384,61 @@ export class StillnessSession {
     const state = this.session.at(offsetSec);
 
     this.player = createPlayer(this.seed, this.session.durationSec, (t) => this.session.at(t));
-    this.producer = composeProducer(this.seed ^ 0x4d454c4f, this.session.durationSec, (t) => this.session.at(t));
+    this.producer = composeProducer(this.seed ^ 0x4d454c4f, this.session.durationSec, (t) => this.session.at(t), this.intention);
     this.nextProducerSeq = this.producer.events.findIndex((e) => e.at > offsetSec && (e.part === 'arp' || e.part === 'bass'));
     if (this.nextProducerSeq < 0) this.nextProducerSeq = this.producer.events.length;
+    this.conducted = composeEnsemble(this.seed ^ 0x454e53, this.producer.events, (t) => this.session.at(t), this.intention);
+    this.nextEns = this.conducted.events.findIndex((e) => e.at > offsetSec);
+    if (this.nextEns < 0) this.nextEns = this.conducted.events.length;
     this.nextProducerKick = this.producer.events.findIndex((e) => e.at > offsetSec && e.part === 'kick');
     if (this.nextProducerKick < 0) this.nextProducerKick = this.producer.events.length;
+    if (this.hymnalOn) {
+      const inf = this.inflect;
+      const inferredDaypart: Daypart = this.daypart ?? (() => {
+        const h = new Date().getHours();
+        if (h < 5) return 'deepNight';
+        if (h < 9) return 'dawn';
+        if (h < 17) return 'day';
+        return 'dusk';
+      })();
+      // Compose a long-form, never-repeating Chora score and stream it from a dedicated Web Worker
+      // so the live AudioContext thread plays only pre-rendered AudioBuffers (0% underruns!).
+      this.endlessScore = composeEndlessScore({
+        seed: this.seed,
+        durationSec: this.session.durationSec,
+        stateAt: (t) => this.session.at(t),
+        daypart: inferredDaypart,
+        intention: this.intention,
+        isSola: this.isEphemeral,
+        song: inf?.song ? { mode: inf.song.mode, energy: inf.song.energy, brightness: inf.song.brightness, strength: inf.strength ?? 0 } : null,
+        turnAt: this.session.turnAt,
+        transpose: inf?.transpose ?? 0,
+      });
+      try {
+        const stream = new ScoreStreamEngine(this.ctx, this.destination, this.endlessScore);
+        this.scoreStream = stream;
+        await stream.start(offsetSec);
+      } catch (e) {
+        // Fallback to legacy live worklet path ONLY if Web Workers cannot boot
+        console.warn('[stillness] worker score stream unavailable, falling back to live hymnal:', e);
+        this.scoreStream?.dispose(true);
+        this.scoreStream = null;
+        const cores = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency ?? 4) : 8;
+        this.hymn = composeHymnal({
+          seed: this.seed,
+          durationSec: this.session.durationSec,
+          stateAt: (t) => this.session.at(t),
+          intention: this.intention,
+          song: inf?.song ? { mode: inf.song.mode, energy: inf.song.energy, brightness: inf.song.brightness, strength: inf.strength ?? 0 } : null,
+          maxRigs: cores < 6 ? 2 : cores < 8 ? 3 : 4,
+          heavy: cores >= 8,
+          turnAt: this.session.turnAt,
+        });
+        this.nextHymn = this.hymn.events.findIndex((ev) => ev.at > offsetSec);
+        if (this.nextHymn < 0) this.nextHymn = this.hymn.events.length;
+        for (const rig of this.hymn.rigsAround(offsetSec, 8)) await this.ensureRig(rig);
+      }
+    }
 
     // Bring up whatever the arc calls for at this moment. Joining mid-session is a first-class
     // case — on the channel you tune in whenever you tune in.
@@ -323,6 +449,19 @@ export class StillnessSession {
     this.running = true;
     this.turnFired = offsetSec >= this.session.turnAt;
     this.startedAt = this.ctx.currentTime - offsetSec;
+    if (this.hymn) {
+      // Rigs warmed before the clock started were stamped at 0; restamp them at the join point.
+      for (const rig of this.rigs.keys()) this.rigLastUse.set(rig, offsetSec);
+      // Joining mid-section: anything long already sounding (a bourdon, a held chord) carries on
+      // for the rest of its length, so a late viewer hears the drone the chant is sung over.
+      for (const e of this.hymn.events) {
+        if (e.at >= offsetSec) break;
+        const left = e.at + e.holdSec - offsetSec;
+        if (e.holdSec < 6 || left < 3) continue;
+        const layer = this.rigs.get(e.rig);
+        if (layer) { this.voice(layer, e.note, e.velocity * 0.85, e.pan, left, 0.3); this.rigLastUse.set(e.rig, offsetSec + left); }
+      }
+    }
     const evs = this.player.events();
     this.nextEvent = evs.findIndex((e) => e.at > offsetSec);
     if (this.nextEvent < 0) this.nextEvent = evs.length;
@@ -586,6 +725,9 @@ export class StillnessSession {
     // ── the muted pulse ───────────────────────────────────────────────────────
     if (this.pulseEnabled) this.tickPulse(t, state);
 
+    // ── the hymnal ──────────────────────────────────────────────────────────────
+    if (this.hymn) this.tickHymnal(t);
+
     // ── the composer's melody ───────────────────────────────────────────────────
     if (this.melodyEnabled && this.melody) {
       while (this.nextMelody < this.melodyEvents.length && this.melodyEvents[this.nextMelody].at <= t + LOOKAHEAD_SEC) {
@@ -601,6 +743,8 @@ export class StillnessSession {
     if (this.melodyEnabled && this.melody) {
       this.tickPad(t, state);
       this.tickSeq(t, state);
+      this.tickStrings(t, state);
+      this.tickEnsemble(t);
       // Tone still breathes here, but ambience is now ONE shared native bus in EndlessHourPlayer.
       // Running a complete WASM Veil inside every synth was the dominant avoidable DSP cost.
       const T = getTuning();
@@ -648,6 +792,8 @@ export class StillnessSession {
   /** The produced channel needs one quiet modal foundation, not the full three-worklet meditation
    * ensemble underneath its pad, melody, bass and arp. Standalone sessions retain the full suite. */
   private wantedEnsemble(state: SessionState): ReturnType<typeof ensembleFor> {
+    // The hymnal has no always-on bed: no drone, no standing voice. Its players come and go.
+    if (this.hymnalOn) return [];
     const all = ensembleFor(state.phase, state.depth, state.arousal);
     if (!this.channelMode) return all;
     return all.filter((l) => l.instrument === 'ison' || l.instrument === 'vela');
@@ -777,7 +923,9 @@ export class StillnessSession {
     const mel = this.melody;
     const chord = this.producer?.chordAt(t);
     const notes = chord?.notes ?? [];
-    const key = `${chord?.bar ?? -1}:${notes.join(',')}`;
+    // Keyed on the notes alone: the same chord held across breaths is NOT struck again. Re-striking
+    // it every breath is what made the pad a drone that dominated everything.
+    const key = notes.join(',');
     if (!notes.length || !mel || key === this.padSet) return;
     this.padSet = key;
     for (const id of this.padHeld) { try { mel.inst.noteOff(id, true); } catch { /* gone */ } }
@@ -787,8 +935,68 @@ export class StillnessSession {
       const note = this.tp(raw);
       if (seen.has(note)) continue;
       seen.add(note);
-      this.padHeld.push(mel.inst.noteOn(note, 0.58, this.ctx.currentTime, this.ctx.currentTime, this.ctx.sampleRate));
+      this.padHeld.push(mel.inst.noteOn(note, 0.36, this.ctx.currentTime, this.ctx.currentTime, this.ctx.sampleRate));
     }
+  }
+
+  /** How present the strings are in each phase, before the knob. Silent on Arrival — the arc's
+   *  first minutes are the ensemble finding the room — fullest through Depth and the Turn. */
+  private static readonly STRINGS_BY_PHASE: Record<string, number> = {
+    arrival: 0, settling: 0.32, depth: 0.5, turn: 0.46, return: 0.26,
+  };
+
+  /** Create the ARCO section. Lazy, and skipped on very small devices: one more worklet is the
+   *  difference between smooth and underrunning on a two-core TV stick. */
+  private async ensureStrings(): Promise<void> {
+    if (this.strings || this.stringsPending) return;
+    if (typeof navigator !== 'undefined' && (navigator.hardwareConcurrency ?? 4) < 8) return;
+    this.stringsPending = true;
+    try {
+      const inst = await Instrument.create(this.ctx, { onError: (m) => console.warn('[stillness] strings', m) });
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+      inst.output.connect(gain);
+      gain.connect(this.destination);
+      inst.setSpatial({ layout: SpatialLayout.Stereo });
+      await inst.whenReady();
+      const preset = presetsForOrchestra('arco').find((p) => p.id === 'arco-sul-tasto-film') ?? presetsForOrchestra('arco')[0];
+      applyOrchestraPatch(inst, newOrchestraPatch('arco', preset));
+      this.strings = { inst, gain, presetId: preset.id, held: [], target: 0, lastParams: new Map() };
+    } catch (e) {
+      console.warn('[stillness] strings unavailable', e);
+    } finally {
+      this.stringsPending = false;
+    }
+    if (!this.running && this.strings) { this.strings.inst.dispose(); this.strings.gain.disconnect(); this.strings = null; }
+  }
+
+  /** Hold the current chord on the strings, re-bowing only when the harmony moves. */
+  private tickStrings(t: number, state: SessionState): void {
+    const want = getTuning().strings * (StillnessSession.STRINGS_BY_PHASE[state.phase] ?? 0);
+    if (want <= 0.01) {
+      if (this.strings) this.setLevel(this.strings, 0);
+      return;
+    }
+    void this.ensureStrings();
+    const st = this.strings;
+    if (!st) return;
+    this.setLevel(st, want);
+    const chord = this.producer?.chordAt(t);
+    const notes = chord?.notes ?? [];
+    // Keyed on the notes alone: the same chord held across breaths is NOT struck again. Re-striking
+    // it every breath is what made the pad a drone that dominated everything.
+    const key = notes.join(',');
+    if (!notes.length || key === this.stringsSet) return;
+    this.stringsSet = key;
+    // Release the old bowing; the new one swells in under it (the preset's own slow attack).
+    for (const id of this.stringsHeld) { try { st.inst.noteOff(id, true); } catch { /* gone */ } }
+    this.stringsHeld = [];
+    const now = this.ctx.currentTime;
+    // An octave above the pad, top three voices only: a section, not a wall.
+    const voicing = [...new Set(notes.map((n) => this.tp(n + 12)))].sort((a, b) => a - b).slice(-3);
+    voicing.forEach((note, i) => {
+      this.stringsHeld.push(st.inst.noteOn(note, 0.30 + i * 0.04, now + i * 0.35, now, this.ctx.sampleRate));
+    });
   }
 
   /** Create the 80s pluck voice the arp + bassline share. Lazy — only if either is turned up, so a
@@ -820,6 +1028,60 @@ export class StillnessSession {
    * it feels like a journey: fuller through Settling and Return, thinned in Depth. Both lines scale
    * with their live knobs, and zeroing both retires the voice.
    */
+
+  private ensembleOn(): boolean { return !!this.conducted && getTuning().ensemble > 0.02; }
+
+  /** One LYRA voice for an ensemble seat (harp / felt piano). Skipped on low-core devices. */
+  private async ensureSeat(seat: 'harp' | 'piano'): Promise<void> {
+    if (this[seat] || this.ensPending[seat]) return;
+    if (typeof navigator !== 'undefined' && (navigator.hardwareConcurrency ?? 4) < 6) return;
+    this.ensPending[seat] = true;
+    try {
+      const player = ENSEMBLE.find((p) => p.seat === seat)!;
+      const inst = await Instrument.create(this.ctx, { onError: (m) => console.warn('[stillness] ' + seat, m) });
+      const gain = this.ctx.createGain();
+      gain.gain.value = 1;
+      inst.output.connect(gain);
+      gain.connect(this.destination);
+      inst.setSpatial({ layout: SpatialLayout.Stereo });
+      await inst.whenReady();
+      applyLyraPatch(inst, lyraPatchFor(player.preset));
+      this[seat] = { inst, gain, presetId: player.preset, held: [], target: 1, lastParams: new Map() };
+    } catch (e) {
+      console.warn('[stillness] ensemble seat unavailable', seat, e);
+    } finally {
+      this.ensPending[seat] = false;
+    }
+    const l = this[seat];
+    if (!this.running && l) { l.inst.dispose(); l.gain.disconnect(); this[seat] = null; }
+  }
+
+  private tickEnsemble(t: number): void {
+    const score = this.conducted;
+    if (!score) return;
+    const T = getTuning();
+    if (T.ensemble <= 0.02) {
+      while (this.nextEns < score.events.length && score.events[this.nextEns].at <= t) this.nextEns++;
+      return;
+    }
+    // One LYRA engine only (Elena's harp); Theo's part plays on it too. Two physically modelled
+    // engines on top of pad, strings and melody overran the audio thread on ordinary machines.
+    void this.ensureSeat('harp');
+    void this.ensureSeq();
+    while (this.nextEns < score.events.length) {
+      const e = score.events[this.nextEns];
+      if (e.at > t + LOOKAHEAD_SEC) break;
+      this.nextEns++;
+      if (e.at < t - 0.25) continue;                        // never catch up in a burst
+      // Without the harp engine (low-core device, or still loading) the pluck carries every seat.
+      const layer = e.seat === 'pluck' ? this.seq : (this.harp ?? this.seq);
+      if (!layer) continue;
+      // Nova's pluck stays under the arp knob too, so existing tunings still balance.
+      const lvl = T.ensemble * (e.seat === 'pluck' ? T.arp : 1);
+      this.voice(layer, e.note, e.velocity * lvl, e.pan, e.holdSec, e.at - t);
+    }
+  }
+
   private tickSeq(t: number, state: SessionState): void {
     const T = getTuning();
     const wantArp = T.arp > 0.02;
@@ -846,7 +1108,7 @@ export class StillnessSession {
       if (e.at > t + LOOKAHEAD_SEC) break;
       this.nextProducerSeq++;
       if ((e.part !== 'arp' && e.part !== 'bass') || e.at < t - LOOKAHEAD_SEC) continue;
-      if (e.part === 'arp' && wantArp) this.voice(this.seq, e.notes[0], e.velocity * T.arp, Math.sin(e.bar * 0.8) * 0.35, e.holdSec, e.at - t);
+      if (e.part === 'arp' && wantArp && !this.ensembleOn()) this.voice(this.seq, e.notes[0], e.velocity * T.arp, Math.sin(e.bar * 0.8) * 0.35, e.holdSec, e.at - t);
       if (e.part === 'bass' && wantBass) this.voice(this.seq, e.notes[0], e.velocity * T.bass, 0, e.holdSec, e.at - t);
     }
   }
@@ -870,6 +1132,209 @@ export class StillnessSession {
     const oct = Math.floor(idx / len);
     const pc = set[idx % len];
     return this.tp(root + pc + oct * 12);
+  }
+
+  // ── The hymnal's players ─────────────────────────────────────────────────────
+
+  /** How each rig is built: which engine and which of its presets. */
+  private static readonly SUITE_RIG: Partial<Record<RigId, string>> = {
+    choir: 'cantus-vault', chant: 'cantus-plainsong', ison: 'ison-bourdon', ney: 'pneuma-ney',
+    bowl: 'kyoto-temple-rin', gong: 'deep-wash',
+  };
+  private static readonly LYRA_RIG: Partial<Record<RigId, string>> = {
+    harp: 'lyra-orchestral-pedal-harp', piano: 'lyra-nordic-cinematic-felt', flute: 'lyra-alto-flute-haunting',
+    cello: 'lyra-1734-guarneri-cello', violin: 'lyra-concert-violin', brass: 'lyra-trombone-chorale',
+  };
+
+  /**
+   * Gain trim per rig so every player sits at the same loudness before the knobs. The engines'
+   * presets are voiced for solo use at very different levels (a CANTUS choir is ~20 dB hotter than
+   * a frame drum), so these are measured in the lab, not guessed.
+   */
+  private static readonly RIG_TRIM: Partial<Record<RigId, number>> = {
+    choir: 0.2, chant: 0.2, ison: 0.14, ney: 0.8, bowl: 0.35, gong: 0.15, drum: 0.14, bass: 0.6, harp: 0.7,
+  };
+
+  /** The tuning knob each rig answers to, times its trim. */
+  private rigLevel(rig: RigId): number {
+    return this.rigKnob(rig) * (StillnessSession.RIG_TRIM[rig] ?? 1);
+  }
+
+  private rigKnob(rig: RigId): number {
+    const T = getTuning();
+    switch (rig) {
+      case 'choir': case 'chant': case 'ison': return T.voices;
+      case 'ney': case 'flute': case 'cello': case 'violin': case 'brass': return T.solo;
+      case 'harp': case 'piano': case 'pluck': return T.ensemble;
+      case 'strings': return T.strings;
+      case 'drum': case 'bowl': case 'gong': return T.percussion;
+      case 'bass': return T.bass;
+    }
+  }
+
+  /** Build one of the hymnal's instruments. Guarded like `ensureLayer`; a failure just leaves it out. */
+  private async ensureRig(rig: RigId): Promise<void> {
+    if (this.rigs.has(rig) || this.rigPending.has(rig)) return;
+    this.rigPending.add(rig);
+    let layer: Layer | null = null;
+    try {
+      const inst = await Instrument.create(this.ctx, { onError: (m) => console.warn('[stillness] ' + rig, m) });
+      const gain = this.ctx.createGain();
+      gain.gain.value = this.rigLevel(rig);
+      inst.output.connect(gain);
+      // Into the nave: a dry path, and a send sized to the instrument (voices live in the room,
+      // the bass barely touches it).
+      this.space ??= createHymnalSpace(this.ctx, this.destination);
+      gain.connect(this.space.dry);
+      const send = this.ctx.createGain();
+      send.gain.value = SPACE_SEND[rig] ?? 0.4;
+      gain.connect(send);
+      send.connect(this.space.wet);
+      inst.setSpatial({ layout: SpatialLayout.Stereo });
+      await inst.whenReady();
+      const suite = StillnessSession.SUITE_RIG[rig];
+      const lyra = StillnessSession.LYRA_RIG[rig];
+      let presetId = rig as string;
+      if (suite) {
+        // The schola alternates between two choirs and two chant traditions across sessions.
+        const alt = (this.seed >>> 3) & 1;
+        presetId = rig === 'choir' && alt ? 'cantus-polyphonic-vespers' : rig === 'chant' && alt ? 'cantus-hildegard-abbey' : suite;
+        const state = this.session.at(this.elapsed);
+        inst.setParams(velaSessionSetup(state.depth));
+        inst.setParams(velaDriftSetup());
+        const found = findSuitePreset(presetId);
+        if (found) inst.setParams(Object.entries(found.preset.params).map(([id, v]) => [Number(id), v] as [number, number]));
+        // The sung voices bloom in rather than speak; struck bowls keep their onset.
+        if (rig === 'choir' || rig === 'chant' || rig === 'ison' || rig === 'ney') inst.setParams([[M.SWELL, 0.5], [V.MIX, 0]]);
+        else inst.setParams([[V.MIX, 0.15]]);
+      } else if (lyra) {
+        presetId = lyra;
+        applyLyraPatch(inst, lyraPatchFor(lyra));
+      } else if (rig === 'strings') {
+        // A string quartet: four real parts for the chorale, not a film pad.
+        const preset = presetsForOrchestra('arco').find((p) => p.id === 'arco-string-quartet') ?? presetsForOrchestra('arco')[0];
+        presetId = preset.id;
+        applyOrchestraPatch(inst, newOrchestraPatch('arco', preset));
+      } else if (rig === 'pluck') {
+        applyPatch(inst, meditationPluck());
+        inst.setParams([[V.MIX, 0]]);
+      } else if (rig === 'drum') {
+        const ids = ['bendir-atlas-gut', 'ocean-frame-brush', 'sufi-gut-bendir-16'];
+        const preset = SOMA_PRESETS.find((p) => p.id === ids[(this.seed >>> 5) % ids.length]) ?? SOMA_PRESETS[0];
+        presetId = preset.id;
+        this.drumHome = preset.defaultNote || 50;
+        applySomaPatch(inst, newSomaPatch(preset));
+      } else if (rig === 'bass') {
+        const preset = findBajoPreset((this.seed >>> 7) & 1 ? 'fretless-glass' : 'bowed-contrabass') ?? findBajoPreset('bowed-contrabass');
+        presetId = preset?.id ?? 'bass';
+        if (preset) applyBajoPatch(inst, newBajoPatch(preset));
+      }
+      layer = { inst, gain, presetId, held: [], target: this.rigLevel(rig), lastParams: new Map() };
+      this.rigs.set(rig, layer);
+      this.rigLastUse.set(rig, this.elapsed);
+    } catch (e) {
+      console.warn('[stillness] hymnal rig unavailable', rig, e);
+    } finally {
+      this.rigPending.delete(rig);
+    }
+    if (!this.running && this.startedAt !== 0 && layer) {
+      layer.inst.dispose(); layer.gain.disconnect(); this.rigs.delete(rig);
+    }
+  }
+
+  /** Release a rig nobody needs: fade, then free its worklet. */
+  private releaseRig(rig: RigId): void {
+    const l = this.rigs.get(rig);
+    if (!l) return;
+    this.rigs.delete(rig);
+    l.inst.allNotesOff(false);
+    l.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.8);
+    window.setTimeout(() => { l.inst.dispose(); l.gain.disconnect(); }, 5000);
+  }
+
+  /**
+   * Schedule the hymnal's notes, pre-warm the next section's players ~10 s ahead, and release any
+   * player that has been idle 20 s with nothing coming — so only the few instruments a section uses
+   * are ever running, which is what keeps a rich stack inside the audio thread's budget.
+   */
+  private tickHymnal(t: number): void {
+    const score = this.hymn!;
+    if (t - this.lastRigSweep >= 1) {
+      this.lastRigSweep = t;
+      const soon = score.rigsAround(t, 10);
+      for (const rig of soon) void this.ensureRig(rig);
+      for (const [rig] of this.rigs) {
+        if (soon.has(rig)) continue;
+        if (t - (this.rigLastUse.get(rig) ?? 0) > 6) this.releaseRig(rig);   // free the audio thread quickly
+      }
+      for (const [rig, l] of this.rigs) this.setLevel(l, this.rigLevel(rig));
+      this.mixPass(t);
+    }
+    while (this.nextHymn < score.events.length) {
+      const e = score.events[this.nextHymn];
+      if (e.at > t + LOOKAHEAD_SEC) break;
+      this.nextHymn++;
+      if (e.at < t - 0.25) continue;                         // never catch up in a burst
+      const layer = this.rigs.get(e.rig);
+      if (!layer) continue;                                   // still loading, or this device skips it
+      this.rigLastUse.set(e.rig, e.at + e.holdSec);
+      // Drums sit at their own pitch, not the key's: undo the inflection transpose for them.
+      let note = e.rig === 'drum' ? this.drumHome + e.note - (this.inflect?.transpose ?? 0) : e.note;
+      // The key transpose comes after the score: keep the sounding pitch under the rig's ceiling too.
+      if (e.rig !== 'drum') while (this.tp(note) > HYMN_CEILING[e.rig]) note -= 12;
+      this.voice(layer, note, e.velocity, e.pan, e.holdSec, e.at - t);
+    }
+  }
+
+  /**
+   * The Music Council's pass on the hymnal bus: meter it every second (the integrated loudness needs
+   * a steady read), and every ~40 s turn the frame into the council's measurements, take its local,
+   * measurement-grounded advice, and apply the safe part of it (hymnalMix.ts).
+   */
+  private mixPass(t: number): void {
+    if (!this.space) return;
+    try {
+      this.meter ??= new MeterAnalyser(this.ctx, this.space.bus);
+      this.lastFrame = this.meter.read();
+    } catch { return; }
+    if (t < this.nextMixPass || !this.lastFrame || this.lastFrame.silent) return;
+    this.nextMixPass = t + 40;
+    const measured = frameToMeasured(this.lastFrame);
+    const space = this.space;
+    // Lazy: the council's module also carries the cloud deliberation, which the runner never needs up front.
+    void import('../../melos/council/musicCouncilService').then(({ localAdvice }) => {
+      if (this.space !== space) return;
+      const d = localAdvice({ ask: 'Balance a quiet sacred/meditation stream: even, warm, never bright.', genre: 'classical' }, measured);
+      const moves = planMixMoves(d, (f) => space.bandGain(f), space.trimDb());
+      for (const m of moves) {
+        if (m.freq != null && m.gainDb != null) space.setBand(m.freq, m.gainDb);
+        if (m.trimDb != null) space.setTrim(m.trimDb);
+        this.mixTalk.push({ at: t, kind: 'council', who: m.who, text: m.text });
+      }
+      if (this.mixTalk.length > 40) this.mixTalk.splice(0, this.mixTalk.length - 40);
+    }).catch(() => { /* the council is optional; the hymnal plays on */ });
+  }
+
+  /** Everything said in the room so far: the composer, the band, both councils. */
+  get talk(): TalkLine[] {
+    const now = this.elapsed + 0.5;
+    const scoreTalk = this.endlessScore?.talk.filter((l) => l.at <= now) ?? [];
+    const band = this.hymn?.talk.filter((l) => l.at <= now) ?? [];
+    return [...scoreTalk, ...band, ...this.mixTalk].sort((a, b) => a.at - b.at);
+  }
+
+  /** The hymnal bus's last meter frame (lab and admin readouts). */
+  get hymnalMeter(): MeterFrame | null { return this.lastFrame; }
+
+  /** Live telemetry from the zero-dropout Web Worker score renderer. */
+  get streamTelemetry(): ScoreStreamTelemetry | null { return this.scoreStream?.telemetry ?? null; }
+
+  /** The composed long-form score (movements, active Chora rigs, daypart, talk) for lab & admin UIs. */
+  get score(): EndlessScore | null { return this.endlessScore; }
+
+  /** What the channel score is playing now, for the guide and the admin panel. */
+  get nowPlaying(): string | null {
+    return this.endlessScore?.movementAt(this.elapsed)?.label ?? this.hymn?.sectionAt(this.elapsed)?.label ?? null;
   }
 
   /** Voice one note on a layer, `delaySec` from now, releasing after `durationSec`. */
@@ -900,6 +1365,10 @@ export class StillnessSession {
     this.pulse?.inst.allNotesOff(false);
     this.melody?.inst.allNotesOff(false);
     this.seq?.inst.allNotesOff(false);
+    this.strings?.inst.allNotesOff(false);
+    for (const rig of this.rigs.values()) rig.inst.allNotesOff(false);
+    this.scoreStream?.dispose(false);
+    this.scoreStream = null;
     this.onEnded?.();
   }
 
@@ -908,6 +1377,8 @@ export class StillnessSession {
     this.running = false;
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
+    this.scoreStream?.dispose(hard);
+    this.scoreStream = null;
     for (const layer of this.layers.values()) {
       layer.inst.allNotesOff(hard);
       if (hard) {
@@ -924,7 +1395,7 @@ export class StillnessSession {
       }
     }
     // The pulse (kick), melody (also the pad chord) and seq (arp + bass) ride the same teardown.
-    for (const extra of [this.pulse, this.melody, this.seq]) {
+    for (const extra of [this.pulse, this.melody, this.seq, this.strings, this.harp, this.piano, ...this.rigs.values()]) {
       if (!extra) continue;
       extra.inst.allNotesOff(hard);
       if (hard) {
@@ -938,6 +1409,14 @@ export class StillnessSession {
     this.pulse = null;
     this.melody = null;
     this.seq = null;
+    this.strings = null;
+    this.harp = null;
+    this.piano = null;
+    this.rigs.clear();
+    this.meter?.dispose();
+    this.meter = null;
+    this.space?.dispose();
+    this.space = null;
     if (hard) this.trim?.disconnect();
     this.layers.clear();
   }

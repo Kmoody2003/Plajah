@@ -246,6 +246,14 @@ function percussion(p: Performance, f: BarFrame, band: BandShared, r: () => numb
     if (f.phrasePos === f.phraseLen - 1) for (let t = f.beats - 1; t < f.beats - 1e-6; t += 0.125) add(t, nearestPc(f.next[0] ?? c.pcs[0], 45), 40 + (t - f.beats + 1) * 50, 0.12);
     return { notes, hits: [], trace: ['timpani on the root'] };
   }
+  if (f.genre.id === 'sacred') {
+    // Frame drum on the breath: a deep doum to open the bar, maybe a soft tone halfway, and a
+    // whisper of a lead-in only at the phrase end. Space is the point.
+    add(0, LOW, 70, 0.5);
+    if (f.beats >= 4 && r() < 0.45 + fe.density * 0.3) add(f.beats / 2, MID, 44, 0.3);
+    if (f.phrasePos === f.phraseLen - 1 && r() < 0.5 + fe.fills * 0.3) add(f.beats - 0.5, HIGH, 34, 0.15);
+    return { notes, hits: [], trace: ['frame drum on the breath'] };
+  }
   if (f.genre.id === 'cinematic') {
     add(0, LOW, 96, 1); if (fe.energy > 0.5) add(f.beats / 2 + 0.5, MID, 76, 0.5);
     if (f.phrasePos === f.phraseLen - 1) for (let t = f.beats - 1; t < f.beats - 1e-6; t += 0.25) add(t, HIGH, 60 + (t - f.beats + 1) * 40);

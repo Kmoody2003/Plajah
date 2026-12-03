@@ -42,7 +42,8 @@ try {
     delete j.report;
     // sheets without a front view: their "face" is a profile, so nothing face-related is kept
     if (NO_FRONT.has(look)) { delete j.likeness; delete j.faceTint; delete j.sculpt; delete j.hairShape; delete j.iris; }
-    delete j.skin; delete j.hairColor;              // the photo's highlights read too light: the looks keep their hand-set colours
+    // skin and hair colour are kept: they are matched through the render now (the face tint is made against this skin)
+    if (NO_FRONT.has(look)) { delete j.skin; delete j.hairColor; }
     fits[look] = j;
     for (let tries = 0; ; tries++) {                // Windows sometimes holds the file a moment (an editor or watcher)
       try { writeFileSync(OUT, `${JSON.stringify(fits, null, 1)}\n`); break; }

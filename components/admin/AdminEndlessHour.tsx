@@ -290,6 +290,13 @@ const AdminEndlessHour: React.FC = () => {
             ['bass', 'Bassline', 'arpeggiated bass — 0 turns it off'],
             ['kick', 'Soft kick', 'the muted beat — 0 turns it off'],
             ['bells', 'Bells', 'bright modal accents — keep low'],
+            ['strings', 'Strings', 'ARCO bowed strings under the harmony — 0 turns them off'],
+            ['ensemble', 'Ensemble', 'Elena, Theo and Nova’s conducted arpeggios — 0 turns them off'],
+            ['whales', 'Whale song', 'distant calls while whales pass in Moon Jellies — 0 turns them off'],
+            ['voices', 'Voices', 'the schola: chant, choir and bourdon in the hymnal'],
+            ['solo', 'Solo players', 'ney, alto flute, cello and the trombone choir'],
+            ['percussion', 'Percussion', 'frame drum, temple bowls and the Turn gong'],
+            ['space', 'Galactic room', 'Airwindows ambient reverb — 0 turns it off'],
           ] as Array<[keyof SoundTuning, string, string]>).map(([key, label, hint]) => (
             <Field key={key} label={`${label} · ${Math.round((sound[key] as number) * 100)}%`} hint={hint}>
               <input type="range" min={0} max={1} step={0.02} value={sound[key] as number}

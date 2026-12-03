@@ -82,6 +82,18 @@ export interface TvChannel {
 }
 
 const BRAND = '#FF8C00';
+/** Desktop: how long the controls stay after tune-in / the last movement before the picture takes over. */
+const CHROME_IDLE_MS = 2600;
+/** Respect the OS "reduce motion" setting: no drum spin, just a quiet cross-fade. */
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+/** Calm, single-accent channel tag: LIVE gets a small red dot, everything else stays neutral. */
+const ChannelTag: React.FC<{ badge: TvChannel['badge']; className?: string }> = ({ badge, className = '' }) => (
+  <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider bg-white/10 text-white/75 ${className}`}>
+    {badge === 'LIVE' && <span className="w-1.5 h-1.5 rounded-full bg-[#ff4d4d]" aria-hidden />}
+    {badge === 'LIVE' ? 'Live' : badge === 'FAST' ? 'Channel' : 'Science'}
+  </span>
+);
 
 // ── Per-program EPG from a FAST channel's looping schedule ──────────────────────
 export interface EpgProgram { title: string; thumb?: string; startMs: number; endMs: number; isNow: boolean; }
@@ -306,49 +318,48 @@ const ChannelDial: React.FC<{
     onIndex(clamp(touchStartIndex.current + Math.round(dy / ITEM_H)));
   };
 
+  const calm = prefersReducedMotion();
+  // Soft faded ends via a mask, so the drum melts into whatever programme is behind it instead of
+  // sitting on black caps.
+  const fadeMask = 'linear-gradient(transparent, #000 18%, #000 82%, transparent)';
   return (
     <div
       className="relative h-full select-none touch-none"
-      style={{ width: 78, perspective: 900 }}
+      style={{ width: 72, perspective: 900, WebkitMaskImage: fadeMask, maskImage: fadeMask }}
       onWheel={onWheel}
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
     >
-      {/* center selection frame */}
-      <div className="absolute left-1 right-1 top-1/2 -translate-y-1/2 rounded-2xl border-2 pointer-events-none z-20"
-        style={{ height: ITEM_H, borderColor: `${BRAND}cc`, boxShadow: `0 0 24px ${BRAND}55, inset 0 0 12px ${BRAND}22` }} />
-      {/* fade caps */}
-      <div className="absolute inset-x-0 top-0 h-24 z-10 pointer-events-none" style={{ background: 'linear-gradient(#04050a, transparent)' }} />
-      <div className="absolute inset-x-0 bottom-0 h-24 z-10 pointer-events-none" style={{ background: 'linear-gradient(transparent, #04050a)' }} />
-
       <div className="absolute inset-0" style={{ transformStyle: 'preserve-3d' }}>
         {channels.map((ch, i) => {
           const o = i - index;
           if (Math.abs(o) > VISIBLE + 1) return null;
-          const rot = o * -20;
-          const scale = 1 - Math.min(0.4, Math.abs(o) * 0.13);
-          const opacity = Math.abs(o) > VISIBLE ? 0 : 1 - Math.abs(o) * 0.2;
+          const rot = calm ? 0 : o * -20;
+          const scale = 1 - Math.min(0.4, Math.abs(o) * 0.12);
+          const opacity = Math.abs(o) > VISIBLE ? 0 : 1 - Math.abs(o) * 0.22;
           const selected = o === 0;
           return (
             <button
               key={ch.id}
               onClick={() => onIndex(i)}
-              className="absolute left-1 right-1 rounded-2xl flex flex-col items-center justify-center gap-0.5 will-change-transform"
+              aria-label={`Channel ${ch.number}: ${ch.name}`}
+              aria-current={selected || undefined}
+              className="pj-quiet-select absolute left-1.5 right-1.5 rounded-2xl flex flex-col items-center justify-center gap-1 will-change-transform"
               style={{
-                height: ITEM_H,
+                height: ITEM_H - 4,
                 top: '50%',
                 transform: `translateY(-50%) translateY(${o * ITEM_H}px) rotateX(${rot}deg) scale(${scale})`,
                 opacity,
-                transition: 'transform 260ms cubic-bezier(.22,1,.36,1), opacity 260ms',
-                background: selected ? `linear-gradient(135deg, ${BRAND}, #D40055)` : 'rgba(255,255,255,0.05)',
-                color: selected ? '#fff' : 'rgba(255,255,255,0.7)',
-                border: selected ? 'none' : '1px solid rgba(255,255,255,0.08)',
+                transition: calm ? 'opacity 200ms' : 'transform 280ms cubic-bezier(.22,1,.36,1), opacity 280ms',
+                background: selected ? `${BRAND}26` : 'rgba(255,255,255,0.04)',
+                color: selected ? '#fff' : 'rgba(255,255,255,0.65)',
+                boxShadow: selected ? `inset 0 0 0 2px ${BRAND}` : 'inset 0 0 0 1px rgba(255,255,255,0.06)',
               }}
             >
               {ch.emoji
-                ? <span className="text-[15px] leading-none font-black">{ch.emoji}</span>
-                : <ChannelLogo src={ch.logo} size={22} className={selected ? 'border-white/40' : ''} />}
-              <span className="text-[7px] font-black uppercase tracking-wider leading-none">{ch.number}</span>
+                ? <span className="text-[15px] leading-none">{ch.emoji}</span>
+                : <ChannelLogo src={ch.logo} size={22} />}
+              <span className="text-[9px] font-semibold tabular-nums leading-none">{ch.number}</span>
             </button>
           );
         })}
@@ -1027,6 +1038,22 @@ const LiveTvPlus: React.FC<{
   // hides them (and the cursor) again. TVs are already full screen and keep their remote idle model.
   const rootRef = useRef<HTMLDivElement>(null);
   const [isFs, setIsFs] = useState(false);
+  // Inside the desktop shell an ancestor (.spatial-root) has CSS perspective, which makes IT the
+  // containing block for this "fixed" surface — it already starts below the app toolbar. The
+  // global `.pj-has-toolbar .fixed.inset-0 { top: toolbar }` rule then offset us a second time,
+  // leaving a toolbar-high strip of shell above the picture. Detect that and pin to its top.
+  const [inPerspectiveShell, setInPerspectiveShell] = useState(false);
+  const hasChannels = channels.length > 0;
+  useEffect(() => {
+    let el: HTMLElement | null = rootRef.current?.parentElement || null;
+    let found = false;
+    while (el && el !== document.body) {
+      const cs = getComputedStyle(el);
+      if (cs.perspective !== 'none' || cs.transform !== 'none' || cs.filter !== 'none' || cs.contain.includes('paint')) { found = true; break; }
+      el = el.parentElement;
+    }
+    setInPerspectiveShell(found);
+  }, [hasChannels]);
 
   // PHONE (portrait) layout. The desktop/TV layout — video filling the panel with a rolling dial
   // down the right edge and a sideways card strip — is built for a wide screen with a remote or
@@ -1074,12 +1101,23 @@ const LiveTvPlus: React.FC<{
     Promise.resolve(req.call(el)).catch(() => { /* denied → stay in the in-page / window full screen */ });
   }, []);
 
+  // Content first: the picture always fills the surface and the controls are a layer over it.
+  // On a wide screen they fade out shortly after you tune in and after any few quiet seconds, and
+  // come straight back on any movement, tap or key — like a streaming TV app. They hold while
+  // something is open or the pointer is resting on them, so they never vanish mid-task.
+  const holdChromeRef = useRef(false);
+  const hoverChromeRef = useRef(false);
+  const compactRef = useRef(false);
   useEffect(() => {
     const armIdle = () => {
       if (idleRef.current) clearTimeout(idleRef.current);
-      const ms = getPlatformInfo().isTV ? 15000 : fsRef.current ? 3000 : 0;
+      const ms = getPlatformInfo().isTV ? 15000 : fsRef.current ? 3000 : compactRef.current ? 0 : CHROME_IDLE_MS;
       if (!ms) return;
-      idleRef.current = setTimeout(() => setImmersive(true), ms);
+      const fire = () => {
+        if (holdChromeRef.current || hoverChromeRef.current) { idleRef.current = setTimeout(fire, 1500); return; }
+        setImmersive(true);
+      };
+      idleRef.current = setTimeout(fire, ms);
     };
     const wake = (e?: Event) => {
       // Browsers fire a synthetic mousemove (no movement) when the layout changes under a resting
@@ -1107,6 +1145,7 @@ const LiveTvPlus: React.FC<{
     window.addEventListener('keydown', onEsc);
     window.addEventListener('pointerdown', wake);
     window.addEventListener('mousemove', wake);
+    window.addEventListener('wheel', wake, { passive: true });
     document.addEventListener('fullscreenchange', onFsChange);
     document.addEventListener('webkitfullscreenchange', onFsChange);
     return () => {
@@ -1115,6 +1154,7 @@ const LiveTvPlus: React.FC<{
       window.removeEventListener('keydown', onEsc);
       window.removeEventListener('pointerdown', wake);
       window.removeEventListener('mousemove', wake);
+      window.removeEventListener('wheel', wake);
       document.removeEventListener('fullscreenchange', onFsChange);
       document.removeEventListener('webkitfullscreenchange', onFsChange);
       leaveFullscreen();
@@ -1390,6 +1430,19 @@ const LiveTvPlus: React.FC<{
     ? { start: Math.max(0, index - GUIDE_HALF_WINDOW), end: Math.min(channels.length - 1, index + GUIDE_HALF_WINDOW) }
     : null;
 
+  // Controls layer state (see the idle effect): hidden only on wide screens; phone portrait stacks.
+  compactRef.current = compact;
+  holdChromeRef.current = hoverChromeRef.current || !!lookPanel || guideOpen || !!editingSubId || !!tuneBuf;
+  const chromeHidden = immersive && !compact;
+  const reduceMotion = prefersReducedMotion();
+  const chromeFade = `${reduceMotion ? 'transition-opacity duration-200' : 'transition-[opacity,transform] duration-500 ease-out'} ${chromeHidden ? `opacity-0 pointer-events-none ${reduceMotion ? '' : '-translate-y-1'}` : 'opacity-100 translate-y-0'}`;
+  const chromeBtn = 'w-9 h-9 rounded-full grid place-items-center text-white/85 hover:text-white hover:bg-white/15 transition-colors';
+  // Guide-card actions show on hover / keyboard focus / the selected card, not on every card at once.
+  // Phones (no hover) and TVs (remote focus) always show them.
+  const cardActionVis = (pinned: boolean) => (compact || isTv || pinned)
+    ? ''
+    : 'opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100 focus-visible:opacity-100';
+
   return (
     // On the TV this sits BELOW the shell's tab bar (which is 64px tall) so the Live tab never covers
     // the navigation — the viewer can always press up and move across to another tab.
@@ -1402,48 +1455,70 @@ const LiveTvPlus: React.FC<{
       // (Share / Mute) instead of going back.
       data-tv-no-trap
       ref={rootRef}
-      className={`${isFs && immersive ? 'cursor-none ' : ''}fixed ${tvInset ? 'inset-x-0 bottom-0 top-16' : tvRailInset ? 'inset-y-0 right-0 bottom-0' : 'inset-0'} z-[60] bg-[#04050a] text-white flex flex-col`}
+      className={`${immersive && (isFs || !compact) ? 'cursor-none ' : ''}fixed ${tvInset ? 'inset-x-0 bottom-0 top-16' : tvRailInset ? 'inset-y-0 right-0 bottom-0' : 'inset-0'} z-[60] bg-[#04050a] text-white flex flex-col`}
       style={{
         // On a phone the app's fixed bottom tab bar sits above this surface, so stop above it
         // (--pj-mobile-nav-h is published by App; it is unset — 0 — on TV/desktop). Real browser
         // full screen takes the whole display, where that bar isn't shown.
-        height: tvInset ? 'calc(100dvh - 4rem)' : isFs ? '100dvh' : 'calc(100dvh - var(--pj-mobile-nav-h, 0px))',
+        // Elsewhere the box is pinned by its edges, not a 100dvh height: inside the desktop shell
+        // the surface sits under the app toolbar, and a full-viewport height pushed the bottom
+        // guide off the screen.
+        height: tvInset ? 'calc(100dvh - 4rem)' : undefined,
+        top: !tvInset && inPerspectiveShell && !isFs ? 0 : undefined,
+        bottom: tvInset ? undefined : isFs ? 0 : 'var(--pj-mobile-nav-h, 0px)',
         // left + right (no width) is deliberate: a fixed element with both edges set stretches to
         // fill the gap on its own, which stays correct if TV_SPINE_W ever changes.
         left: tvRailInset || undefined,
       }}
     >
-      {/* Top bar (hidden in full-screen viewing) */}
-      {!immersive && (
-      <div className="flex items-center justify-between px-4 py-2.5 shrink-0 z-30" style={compact ? { paddingTop: 'max(0.625rem, env(safe-area-inset-top))' } : undefined}>
-        <button onClick={onBack} className="w-9 h-9 rounded-full bg-white/10 grid place-items-center hover:bg-white/15"><ArrowLeft size={17} /></button>
-        <div className="flex items-center gap-2">
-          <Radio size={14} style={{ color: BRAND }} />
-          <span className="text-[11px] font-black uppercase tracking-[0.35em]">Plajah Live</span>
+      {/* Top bar. Wide screens: a layer over the picture that fades away with the rest of the
+          controls. Phone portrait: a normal row above the player (hidden in full-screen viewing). */}
+      {(!compact || !immersive) && (
+      <div
+        className={compact
+          ? 'flex items-center justify-between px-4 py-2.5 shrink-0 z-30'
+          : `absolute inset-x-0 top-0 z-30 flex items-center justify-between px-5 pt-4 pb-10 bg-gradient-to-b from-black/75 via-black/35 to-transparent ${chromeFade}`}
+        style={compact ? { paddingTop: 'max(0.625rem, env(safe-area-inset-top))' } : undefined}
+        inert={chromeHidden || undefined}
+        aria-hidden={chromeHidden || undefined}
+        onMouseEnter={() => { hoverChromeRef.current = true; }}
+        onMouseLeave={() => { hoverChromeRef.current = false; }}
+      >
+        <button onClick={onBack} aria-label="Back" title="Back" className={chromeBtn}><ArrowLeft size={17} /></button>
+        <div className="flex items-center gap-2 text-white/80">
+          <Radio size={13} style={{ color: BRAND }} aria-hidden />
+          <span className="text-[11px] font-semibold uppercase tracking-[0.3em]">Plajah Live</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 rounded-full bg-black/30 border border-white/10 backdrop-blur-md p-1">
           {shareMeta && (
             <ShareButton
               title={shareMeta.title}
               text={shareMeta.text}
               url={shareMeta.url}
-              className="w-9 h-9 rounded-full bg-white/10 grid place-items-center hover:bg-white/15 text-white"
+              className={chromeBtn}
               iconSize={16}
               onPostToPlajah={currentUser ? postChannelToFeed : undefined}
               plajahLabel="Post this channel to your feed"
             />
           )}
-          <button onClick={() => setMuted(m => !m)} className="w-9 h-9 rounded-full bg-white/10 grid place-items-center hover:bg-white/15">{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
-          <button onClick={toggleFullscreen} title={isFs ? 'Exit full screen (Esc)' : 'Full screen (F)'} aria-label={isFs ? 'Exit full screen' : 'Full screen'} className="w-9 h-9 rounded-full bg-white/10 grid place-items-center hover:bg-white/15">{isFs ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
-          <button onClick={() => setLookPanel(p => (p === 'lens' ? null : 'lens'))} title="Lenses" aria-label="Lenses" className={`w-9 h-9 rounded-full grid place-items-center hover:bg-white/15 ${lookPanel === 'lens' || lensId !== 'none' ? 'bg-orange-500 text-black' : 'bg-white/10'}`}><Aperture size={16} /></button>
-          <button onClick={() => setLookPanel(p => (p === 'lut' ? null : 'lut'))} title="LUTs" aria-label="LUTs" className={`w-9 h-9 rounded-full grid place-items-center hover:bg-white/15 ${lookPanel === 'lut' || lutId ? 'bg-orange-500 text-black' : 'bg-white/10'}`}><Palette size={16} /></button>
+          <button onClick={() => setMuted(m => !m)} title={muted ? 'Sound on (M)' : 'Mute (M)'} aria-label={muted ? 'Sound on' : 'Mute'} className={chromeBtn}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
+          <button onClick={toggleFullscreen} title={isFs ? 'Exit full screen (Esc)' : 'Full screen (F)'} aria-label={isFs ? 'Exit full screen' : 'Full screen'} className={chromeBtn}>{isFs ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
+          {/* Lenses + LUTs live behind one Picture button (tabs inside the panel). A small dot says
+              a look is applied, instead of the whole button turning orange. */}
+          <button onClick={() => setLookPanel(p => (p ? null : 'lens'))} title="Picture: lenses and colour" aria-label="Picture: lenses and colour" aria-expanded={!!lookPanel}
+            className={`${chromeBtn} relative ${lookPanel ? 'bg-white/15 text-white' : ''}`}>
+            <Settings2 size={16} />
+            {(lensId !== 'none' || !!lutId) && <span aria-hidden className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full" style={{ background: BRAND }} />}
+          </button>
         </div>
       </div>
       )}
 
       {/* Content + dial */}
       <div
-        className={compact && !immersive ? 'relative shrink-0 w-full aspect-video bg-black' : 'relative flex-1 min-h-0'}
+        // Wide screens: the picture owns the WHOLE surface; the top bar, dial and guide are layers
+        // over it, so hiding them never moves or resizes the video.
+        className={compact ? (immersive ? 'relative flex-1 min-h-0' : 'relative shrink-0 w-full aspect-video bg-black') : 'absolute inset-0'}
         onTouchStart={compact ? (e) => { swipeRef.current = { y: e.touches[0].clientY, x: e.touches[0].clientX }; } : undefined}
         onTouchEnd={compact ? (e) => {
           const s = swipeRef.current; swipeRef.current = null;
@@ -1473,7 +1548,9 @@ const LiveTvPlus: React.FC<{
             dial, the swipe-to-change handler and double-click fullscreen never steal them. */}
         {lookPanel && (
           <div
-            className="absolute right-3 top-3 z-40 w-[min(92%,22rem)] max-h-[min(70vh,32rem)] overflow-y-auto overscroll-contain rounded-2xl p-3 bg-black/85 backdrop-blur-md border border-white/10 pointer-events-auto"
+            className={`absolute right-3 ${compact ? 'top-3' : 'top-16'} z-40 w-[min(92%,22rem)] max-h-[min(70vh,32rem)] overflow-y-auto overscroll-contain rounded-2xl p-3 bg-black/85 backdrop-blur-md border border-white/10 pointer-events-auto`}
+            onMouseEnter={() => { hoverChromeRef.current = true; }}
+            onMouseLeave={() => { hoverChromeRef.current = false; }}
             style={{ touchAction: 'pan-y', WebkitOverflowScrolling: 'touch' }}
             onWheel={e => e.stopPropagation()}
             onTouchStart={e => e.stopPropagation()}
@@ -1481,20 +1558,27 @@ const LiveTvPlus: React.FC<{
             onDoubleClick={e => e.stopPropagation()}
             onClick={e => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[10px] font-black uppercase tracking-[0.3em] text-white/60">{lookPanel === 'lens' ? 'Lenses' : 'LUTs'}</span>
-              <button onClick={() => setLookPanel(null)} className="w-7 h-7 rounded-full bg-white/10 grid place-items-center"><X size={14} /></button>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div role="tablist" aria-label="Picture" className="flex gap-1 p-0.5 rounded-full bg-white/[0.06]">
+                {([['lens', 'Lenses', Aperture], ['lut', 'Colour', Palette]] as const).map(([id, label, Icon]) => (
+                  <button key={id} role="tab" aria-selected={lookPanel === id} onClick={() => setLookPanel(id)}
+                    className={`pj-quiet-select inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors ${lookPanel === id ? 'bg-white/15 text-white' : 'text-white/60 hover:text-white'}`}>
+                    <Icon size={13} /> {label}
+                  </button>
+                ))}
+              </div>
+              <button onClick={() => setLookPanel(null)} aria-label="Close" className="w-7 h-7 rounded-full bg-white/10 grid place-items-center"><X size={14} /></button>
             </div>
             {lookPanel === 'lens' ? (
               <LensPicker value={lensId} onChange={id => { setLensId(id); if (id === 'none') setLensStatus(''); }} status={lensStatus} />
             ) : (
               <div className="grid grid-cols-2 gap-1.5">
-                <button onClick={() => setLutId('')} className={`rounded-xl px-3 py-2.5 text-left text-[12px] font-black ${!lutId ? 'bg-orange-500 text-black' : 'bg-white/[0.06] text-white/85'}`}>None</button>
+                <button onClick={() => setLutId('')} className={`rounded-xl px-3 py-2.5 text-left text-[12px] font-semibold border ${!lutId ? 'border-[#FF8C00] bg-[#FF8C00]/10 text-white' : 'border-transparent bg-white/[0.06] text-white/85'}`}>None</button>
                 {CINEMATIC_LUTS.map(l => (
                   <button key={l.id} onClick={() => setLutId(l.id)} title={l.description}
-                    className={`rounded-xl px-3 py-2.5 text-left transition-all ${lutId === l.id ? 'bg-orange-500 text-black' : 'bg-white/[0.06] text-white/85'}`}>
-                    <span className="block text-[12px] font-black leading-tight">{l.name}</span>
-                    <span className={`block text-[9px] mt-0.5 ${lutId === l.id ? 'text-black/60' : 'text-white/40'}`}>{l.categoryLabel}</span>
+                    className={`rounded-xl px-3 py-2.5 text-left transition-colors border ${lutId === l.id ? 'border-[#FF8C00] bg-[#FF8C00]/10 text-white' : 'border-transparent bg-white/[0.06] text-white/85'}`}>
+                    <span className="block text-[12px] font-semibold leading-tight">{l.name}</span>
+                    <span className="block text-[10px] mt-0.5 text-white/45">{l.categoryLabel}</span>
                   </button>
                 ))}
               </div>
@@ -1521,7 +1605,7 @@ const LiveTvPlus: React.FC<{
         {preemptUntil && selected?.kind === 'fast' && (
           <div className="absolute inset-0 z-30 grid place-items-center bg-black/70 backdrop-blur-sm">
             <div className="text-center px-6 max-w-lg">
-              <div className="inline-flex items-center gap-2 mb-4 px-3 py-1.5 rounded-full bg-red-600 text-white text-[10px] font-black uppercase tracking-[0.3em] animate-pulse">
+              <div className="inline-flex items-center gap-2 mb-4 px-3 py-1.5 rounded-full bg-red-600 text-white text-[10px] font-black uppercase tracking-[0.3em]">
                 <Radio size={13} /> Live Pre-emption
               </div>
               <h2 className="text-2xl sm:text-4xl font-black leading-tight">Broadcast Is Being Pre-Empted by Broadcaster</h2>
@@ -1532,7 +1616,7 @@ const LiveTvPlus: React.FC<{
 
         {/* Now-playing overlay (top-left) — fades out after 5s, or on its close button */}
         {selected && (!compact || immersive) && (
-          <div className={`absolute top-4 left-4 z-20 max-w-[60%] transition-all duration-700 ${identVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-2 pointer-events-none'}`}
+          <div className={`absolute ${compact ? 'top-4' : 'top-20'} left-6 z-20 max-w-[min(60%,36rem)] transition-opacity duration-700 ${identVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
             aria-hidden={!identVisible}>
             <button type="button" aria-label="Hide channel info" title="Hide"
               onClick={(e) => { e.stopPropagation(); setIdentVisible(false); }}
@@ -1540,29 +1624,33 @@ const LiveTvPlus: React.FC<{
               <X size={12} strokeWidth={3} />
             </button>
             <ChannelLogo src={selected.logo} name={selected.name} size={44} className="mb-2 shadow-lg" />
-            <div className="inline-flex items-center gap-2 mb-2">
-              <span className="text-[10px] font-black px-2 py-0.5 rounded-md" style={{ background: selected.badge === 'LIVE' ? '#e11' : selected.badge === 'FAST' ? '#36c5f0' : selected.accent, color: '#000' }}>
-                {selected.badge === 'LIVE' ? '● LIVE' : selected.badge}
-              </span>
-              <span className="text-[11px] font-black text-white/60">CH {selected.number}</span>
+            <div className="inline-flex items-center gap-2 mb-1.5">
+              <ChannelTag badge={selected.badge} />
+              <span className="text-[11px] font-semibold text-white/70">CH {selected.number}</span>
             </div>
-            <h2 className="text-xl sm:text-3xl font-black leading-tight drop-shadow-lg line-clamp-2">{selected.name}</h2>
-            <p className="text-[12px] text-white/70 font-bold mt-0.5">{selected.sub}{loadedIndex !== index ? ' · tuning…' : ''}</p>
+            <h2 className="text-xl sm:text-3xl font-bold leading-tight line-clamp-2" style={{ textShadow: '0 2px 14px rgba(0,0,0,.65)' }}>{selected.name}</h2>
+            <p className="text-[13px] text-white/75 mt-0.5" style={{ textShadow: '0 1px 8px rgba(0,0,0,.6)' }}>{selected.sub}{loadedIndex !== index ? ' · tuning…' : ''}</p>
           </div>
         )}
 
         {/* Rolling dial pinned right — z-40 so the ad/FM/up-next overlays never swallow the channel
             buttons, and a bigger hit area so they work on touch and with a remote. */}
-        {!immersive && !compact && (
-        <div className="absolute right-2 top-0 bottom-0 z-40 flex items-center">
-          <div className="flex flex-col items-center justify-center gap-1.5 h-full py-1">
-            <button aria-label="Channel up" onClick={() => setIdx(Math.max(0, index - 1))}
-              className="w-11 h-10 rounded-xl bg-black/60 border border-white/15 backdrop-blur grid place-items-center hover:bg-white/20 active:scale-95"><ChevronUp size={20} /></button>
-            {/* min-h-0 + the cap keep the dial inside a short panel (phone landscape) instead of
+        {/* Sits between the top bar and the guide, on a slim glass track, and fades with them. */}
+        {!compact && (
+        <div className={`absolute right-3 z-40 flex items-center ${chromeFade}`}
+          style={{ top: 68, bottom: guidePanelH + 12 }}
+          inert={chromeHidden || undefined}
+          aria-hidden={chromeHidden || undefined}
+          onMouseEnter={() => { hoverChromeRef.current = true; }}
+          onMouseLeave={() => { hoverChromeRef.current = false; }}>
+          <div className="flex flex-col items-center justify-center gap-1 h-full max-h-[34rem] py-1.5 px-1 rounded-[1.75rem] bg-black/35 border border-white/10 backdrop-blur-md">
+            <button aria-label="Channel up" title="Channel up" onClick={() => setIdx(Math.max(0, index - 1))}
+              className="w-10 h-9 rounded-full grid place-items-center text-white/75 hover:text-white hover:bg-white/10 active:scale-95 transition-colors"><ChevronUp size={18} /></button>
+            {/* min-h-0 + flex keep the dial inside a short panel (phone landscape) instead of
                 overflowing under the guide. */}
-            <div style={{ flex: '0 1 62vh', minHeight: 0, width: 78 }}><ChannelDial channels={channels} index={index} onIndex={setIdx} /></div>
-            <button aria-label="Channel down" onClick={() => setIdx(Math.min(channels.length - 1, index + 1))}
-              className="w-11 h-10 rounded-xl bg-black/60 border border-white/15 backdrop-blur grid place-items-center hover:bg-white/20 active:scale-95"><ChevronDown size={20} /></button>
+            <div style={{ flex: '1 1 auto', minHeight: 0, width: 72 }}><ChannelDial channels={channels} index={index} onIndex={setIdx} /></div>
+            <button aria-label="Channel down" title="Channel down" onClick={() => setIdx(Math.min(channels.length - 1, index + 1))}
+              className="w-10 h-9 rounded-full grid place-items-center text-white/75 hover:text-white hover:bg-white/10 active:scale-95 transition-colors"><ChevronDown size={18} /></button>
           </div>
         </div>
         )}
@@ -1574,17 +1662,29 @@ const LiveTvPlus: React.FC<{
             shareUrl={shareMeta.url}
             channelNumber={selected?.number}
             channelName={selected?.name}
-            className={compact && !immersive ? 'bottom-3 left-3' : 'bottom-6 left-6'}
+            // Wide screens: the bug belongs to the picture, so it steps back while the guide is up
+            // (they share the bottom-left corner) and returns when the controls fade.
+            className={compact && !immersive ? 'bottom-3 left-3' : `bottom-6 left-6 ${!compact && !chromeHidden ? '!opacity-0 !pointer-events-none' : ''}`}
           />
         )}
       </div>
 
-      {/* Bottom EPG guide (hidden in full-screen viewing) */}
-      {!immersive && (
+      {/* Bottom EPG guide. Wide screens: a layer over the bottom of the picture that fades (and
+          settles a few px down) with the other controls. Phone portrait: the scrolling list under
+          the player, hidden only in full-screen viewing. */}
+      {(!compact || !immersive) && (
       <div
         ref={guidePanelRef}
-        className={compact ? 'flex-1 min-h-0 overflow-y-auto overscroll-contain border-t border-white/10 bg-black/50 px-3 pt-3' : 'shrink-0 border-t border-white/10 bg-black/50 backdrop-blur px-3 py-3'}
+        className={compact
+          ? 'flex-1 min-h-0 overflow-y-auto overscroll-contain border-t border-white/10 bg-black/50 px-3 pt-3'
+          : `absolute inset-x-0 bottom-0 z-30 px-5 pt-10 pb-4 bg-gradient-to-b from-transparent via-black/65 to-black/90 ${
+              reduceMotion ? 'transition-opacity duration-200' : 'transition-[opacity,transform] duration-500 ease-out'
+            } ${chromeHidden ? `opacity-0 pointer-events-none ${reduceMotion ? '' : 'translate-y-2'}` : 'opacity-100 translate-y-0'}`}
         style={compact ? { paddingBottom: '1rem' } : undefined}
+        inert={chromeHidden || undefined}
+        aria-hidden={chromeHidden || undefined}
+        onMouseEnter={() => { hoverChromeRef.current = true; }}
+        onMouseLeave={() => { hoverChromeRef.current = false; }}
       >
         {/* Phone: what's on, right under the picture (the desktop layout overlays this on the video). */}
         {compact && selected && (
@@ -1592,10 +1692,8 @@ const LiveTvPlus: React.FC<{
             <ChannelLogo src={selected.logo} name={selected.name} size={52} />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 mb-1">
-                <span className="text-[10px] font-black px-2 py-0.5 rounded-md" style={{ background: selected.badge === 'LIVE' ? '#e11' : selected.badge === 'FAST' ? '#36c5f0' : selected.accent, color: '#000' }}>
-                  {selected.badge === 'LIVE' ? '● LIVE' : selected.badge}
-                </span>
-                <span className="text-[11px] font-black text-white/60">CH {selected.number}</span>
+                <ChannelTag badge={selected.badge} />
+                <span className="text-[11px] font-semibold text-white/60">CH {selected.number}</span>
                 {loadedIndex !== index && <span className="text-[10px] font-bold text-white/40">tuning…</span>}
               </div>
               <h2 className="text-lg font-black leading-tight line-clamp-2">{selected.name}</h2>
@@ -1606,7 +1704,7 @@ const LiveTvPlus: React.FC<{
               aria-pressed={isFav(selected)}
               aria-label={isFav(selected) ? 'Remove from favorites' : 'Add to favorites'}
               onClick={() => toggleFav(selected)}
-              className={`shrink-0 w-10 h-10 rounded-full grid place-items-center bg-white/10 ${isFav(selected) ? 'text-[#FF8C00]' : 'text-white/70'}`}
+              className={`pj-quiet-select shrink-0 w-10 h-10 rounded-full grid place-items-center bg-white/10 ${isFav(selected) ? 'text-[#FF8C00]' : 'text-white/70'}`}
             ><Heart size={18} fill={isFav(selected) ? 'currentColor' : 'none'} /></button>
           </div>
         )}
@@ -1614,23 +1712,23 @@ const LiveTvPlus: React.FC<{
         {selected && (selected.isLive || epg.length > 0) && (
           <div className="flex items-stretch gap-2 mb-3 overflow-x-auto no-scrollbar">
             {selected.isLive && (
-              <div className="shrink-0 rounded-lg px-3 py-2 min-w-[150px]" style={{ background: `${BRAND}22`, border: `1px solid ${BRAND}` }}>
-                <p className="text-[8px] font-black uppercase tracking-widest" style={{ color: '#ff5a5a' }}>● Live now</p>
-                <p className="text-[12px] font-black leading-tight truncate">{selected.now}</p>
-                <p className="text-[9px] text-white/50">On air</p>
+              <div className="shrink-0 rounded-xl px-3 py-2 min-w-[160px] max-w-[260px]" style={{ background: `${BRAND}1a`, border: `1px solid ${BRAND}` }}>
+                <p className="text-[10px] font-semibold text-white/70 inline-flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-[#ff4d4d]" aria-hidden />Live now</p>
+                <p className="text-[13px] font-semibold leading-tight truncate">{selected.now}</p>
+                <p className="text-[10px] text-white/50">On air</p>
               </div>
             )}
             {selected.isLive && epg.length > 0 && (
-              <div className="shrink-0 grid place-items-center px-1"><span className="text-[8px] font-black uppercase tracking-widest text-white/30">then →</span></div>
+              <div className="shrink-0 grid place-items-center px-1"><span className="text-[10px] text-white/40">then</span></div>
             )}
             {epg.map((p, i) => {
               const now = p.isNow && !selected.isLive;
               return (
-                <div key={i} className="shrink-0 rounded-lg px-3 py-2 min-w-[150px]"
-                  style={{ background: now ? `${BRAND}22` : 'rgba(255,255,255,0.04)', border: now ? `1px solid ${BRAND}` : '1px solid rgba(255,255,255,0.08)' }}>
-                  <p className="text-[8px] font-black uppercase tracking-widest text-white/40">{now ? 'Now' : fmtTime(p.startMs)}</p>
-                  <p className="text-[12px] font-black leading-tight truncate">{p.title}</p>
-                  <p className="text-[9px] text-white/45">{fmtTime(p.startMs)} – {fmtTime(p.endMs)}</p>
+                <div key={i} className="shrink-0 rounded-xl px-3 py-2 min-w-[160px] max-w-[260px]"
+                  style={{ background: now ? `${BRAND}1a` : 'rgba(255,255,255,0.05)', border: now ? `1px solid ${BRAND}` : '1px solid rgba(255,255,255,0.08)' }}>
+                  <p className="text-[10px] font-semibold text-white/55">{now ? 'Now' : fmtTime(p.startMs)}</p>
+                  <p className="text-[13px] font-semibold leading-tight truncate">{p.title}</p>
+                  <p className="text-[10px] text-white/45 tabular-nums">{fmtTime(p.startMs)} – {fmtTime(p.endMs)}</p>
                 </div>
               );
             })}
@@ -1644,15 +1742,15 @@ const LiveTvPlus: React.FC<{
           return room && hasVotes ? <ChannelVoteStrip key={room} roomId={room} /> : null;
         })()}
         <div className="flex items-center gap-2 mb-2">
-          <span className="text-[9px] font-black uppercase tracking-[0.3em] text-white/40">Channels</span>
-          <span className="text-[9px] font-bold text-white/30">{favOnly ? `${channels.filter(isFav).length} favorites` : `${channels.length} channels`}</span>
-          {isTv && <span className="hidden lg:inline text-[9px] font-black uppercase tracking-widest text-white/30">· OK guide · 0–9 tune · ◀ ▶ CH ± change</span>}
+          <span className="text-[12px] font-semibold text-white/80">Channels</span>
+          <span className="text-[11px] text-white/45">{favOnly ? `${channels.filter(isFav).length} favorites` : `${channels.length} channels`}</span>
+          {isTv && <span className="hidden lg:inline text-[11px] text-white/40">· OK guide · 0–9 tune · ◀ ▶ CH ± change</span>}
           <button
             type="button"
             aria-pressed={favOnly}
             onClick={() => setFavOnly(v => !v)}
             title={favOnly ? 'Show every channel' : 'Show only my favorites'}
-            className={`ml-auto inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[9px] font-black uppercase tracking-widest border transition-colors ${favOnly ? 'bg-[#FF8C00] border-[#FF8C00] text-black' : 'bg-white/5 border-white/10 text-white/60 hover:text-white'}`}
+            className={`pj-quiet-select ml-auto inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold border transition-colors ${favOnly ? 'bg-[#FF8C00]/15 border-[#FF8C00] text-white' : 'bg-white/5 border-white/10 text-white/65 hover:text-white'}`}
           >
             <Star size={11} fill={favOnly ? 'currentColor' : 'none'} /> Favorites{favs.length > 0 ? ` · ${favs.length}` : ''}
           </button>
@@ -1682,8 +1780,8 @@ const LiveTvPlus: React.FC<{
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setIdx(i); } }}
-                className={`${compact ? 'w-full min-h-[64px]' : 'shrink-0 w-52'} text-left rounded-xl border p-2.5 transition-colors cursor-pointer`}
-                style={{ borderColor: on ? BRAND : 'rgba(255,255,255,0.08)', background: on ? `${BRAND}1f` : 'rgba(255,255,255,0.03)' }}
+                className={`group/card ${compact ? 'w-full min-h-[64px]' : 'shrink-0 w-52'} text-left rounded-xl border p-2.5 transition-colors cursor-pointer hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF8C00]`}
+                style={{ borderColor: on ? BRAND : 'rgba(255,255,255,0.08)', background: on ? `${BRAND}1a` : undefined }}
               >
                 <div className="flex items-start gap-2.5">
                   {/* Channel logo — the owner clicks it to change it. */}
@@ -1705,15 +1803,15 @@ const LiveTvPlus: React.FC<{
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 mb-1">
-                      <span className="text-[9px] font-black" style={{ color: on ? BRAND : 'rgba(255,255,255,0.4)' }}>CH {ch.number}</span>
-                      <span className="text-[8px] font-black px-1.5 py-0.5 rounded" style={{ background: ch.badge === 'LIVE' ? '#e11' : ch.badge === 'FAST' ? '#36c5f0' : ch.accent, color: '#000' }}>{ch.badge === 'LIVE' ? 'LIVE' : ch.badge}</span>
+                      <span className="text-[10px] font-semibold tabular-nums" style={{ color: on ? '#fff' : 'rgba(255,255,255,0.5)' }}>CH {ch.number}</span>
+                      <ChannelTag badge={ch.badge} className="!text-[8px] !px-1" />
                       <button
                         type="button"
                         aria-label={fav ? `Remove ${ch.name} from favorites` : `Add ${ch.name} to favorites`}
                         aria-pressed={fav}
                         title={fav ? 'Remove from favorites' : 'Add to favorites'}
                         onClick={(e) => { e.stopPropagation(); toggleFav(ch); }}
-                        className={`ml-auto w-7 h-7 -my-1 rounded-lg grid place-items-center hover:bg-white/10 ${fav ? 'text-[#FF8C00]' : 'text-white/45 hover:text-white'}`}
+                        className={`pj-quiet-select ml-auto w-7 h-7 -my-1 rounded-lg grid place-items-center hover:bg-white/10 transition-opacity ${fav ? 'text-[#FF8C00]' : 'text-white/55 hover:text-white'} ${cardActionVis(on || fav)}`}
                       >
                         <Heart size={13} fill={fav ? 'currentColor' : 'none'} />
                       </button>
@@ -1723,7 +1821,7 @@ const LiveTvPlus: React.FC<{
                           aria-label={`Rename ${ch.name}`}
                           title="Edit my channel name"
                           onClick={(e) => { e.stopPropagation(); setIdx(i); beginRename(ch); }}
-                          className="w-7 h-7 -my-1 rounded-lg grid place-items-center text-white/55 hover:text-white hover:bg-white/10"
+                          className={`w-7 h-7 -my-1 rounded-lg grid place-items-center text-white/55 hover:text-white hover:bg-white/10 transition-opacity ${cardActionVis(on)}`}
                         >
                           <Pencil size={12} />
                         </button>
@@ -1795,7 +1893,7 @@ const LiveTvPlus: React.FC<{
       {tuneBuf && (
         <div className="absolute top-6 right-8 z-50 rounded-2xl px-6 py-3 bg-black/75 border border-white/15 font-mono font-black text-5xl tabular-nums text-white"
           style={{ boxShadow: '0 0 0 3px #FF8C00' }} aria-live="polite">
-          {tuneBuf}<span className="animate-pulse text-[#FF8C00]">_</span>
+          {tuneBuf}<span className="text-[#FF8C00]">_</span>
         </div>
       )}
 
@@ -1803,8 +1901,9 @@ const LiveTvPlus: React.FC<{
       <input ref={logoInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" className="hidden" onChange={onLogoFile} />
       {channelMenu.node}
 
-      {/* Full-screen: a quiet hint that any press brings the guide back. */}
-      {immersive && (
+      {/* Phone full-screen only: a quiet way back to the stacked guide. Wide screens need no pill —
+          any movement, tap or key brings the controls straight back, so the picture stays clean. */}
+      {immersive && compact && (
         <button onClick={() => { if (fsElement() || nativeFsRef.current) toggleFullscreen(); else setImmersive(false); }}
           className="absolute bottom-5 right-5 z-40 flex items-center gap-2 px-4 py-2 rounded-full bg-black/55 border border-white/15 backdrop-blur text-[10px] font-black uppercase tracking-widest text-white/70 hover:text-white">
           <Minimize2 size={14} /> {isFs ? 'Exit full screen · Esc' : 'Show guide'}

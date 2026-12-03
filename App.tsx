@@ -148,6 +148,7 @@ import { resolveTheme, subscribeThemePrefs, setOverallChoice, setAppPrefs } from
 import PlatformBumperPlayer from './components/tv/PlatformBumperPlayer';
 import LiveFollowPills from './components/LiveFollowPills';
 import { useLiveAlertsPref } from './hooks/useLiveAlertsPref';
+import { useWatchingVideo } from './hooks/useWatchingVideo';
 import { measurePerfTier, subscribePerfTier, shouldEnableEffect, getPerfTier } from './services/tvPerformance';
 import ThemeSpecBackground from './components/ThemeSpecBackground';
 import { resolveBgControls } from './services/backgroundControls';
@@ -173,6 +174,7 @@ const TvAmbientScreen = retryLazy(() => import('./components/tv/ambient/TvAmbien
 const TvReceiverHost = retryLazy(() => import('./components/tv/TvReceiverHost'));
 // Phone side of "pair a TV by code" (the TV's QR opens plajah.com/?tvPair=CODE).
 const TvPairClaimView = retryLazy(() => import('./components/tv/TvPairClaimView'));
+const EndlessHourCompanionView = retryLazy(() => import('./components/tv/EndlessHourCompanionView'));
 // Matter casting content-app bridge (native APK only): reports playback state to the TV's Matter agent.
 const MatterPlaybackReporter = retryLazy(() => import('./services/tv/matterCastingBridge').then(m => ({ default: m.MatterPlaybackReporter as React.ComponentType<any> })));
 const TvLinkApproval = retryLazy(() => import('./components/TvLinkApproval'));
@@ -665,6 +667,17 @@ const AD_DURATION: Record<AdSlot['kind'], number> = {
 
 // ~14-frame crossfade at 60 fps ≈ 233 ms
 const AD_CROSSFADE_MS = 233;
+/** Views where the side ad rail retracts on every platform: viewing surfaces (Live TV+, players)
+ *  and creative tools. Browse pages — feeds, Chora, Reello, Taleo, Lorea — keep it. */
+const AD_RAIL_QUIET_VIEWS = new Set<string>([
+  // Watching
+  'LIVE_HUB', 'LIVE_TV', 'PLAYER', 'MOVIE_UX', 'GAME_PLAYER', 'APP_PLAYER', 'MIX_PLAYER', 'SHOW_MODE', 'PPV_EVENTS', 'PODCAST_LISTEN', 'BOOK_READER', 'ISSUE_READER',
+  // Making
+  'CREATOR', 'AMBO', 'AMBO_PRO', 'PLAJAH_PIXELS', 'TELA', 'TELA_EMBED_DEMO', 'MELOS', 'MELOS_BEATS', 'SPATIAL_MIXER', 'CHORA_MIXER', 'DJ_CONSOLE',
+  'EVENT_PRODUCTION_STUDIO', 'TICKET_DESIGNER', 'EVITE_STUDIO', 'PODCAST_STUDIO', 'CROSSOVER', 'MEDIA_ROUTER', 'MEDIA_CONVERTER', 'TERRA_STUDIO',
+  'TELEPROMPTER', 'SMART_DIRECTOR', 'TV_STUDIO', 'PLAJAH_STUDIO', 'FABULA', 'SCRIPT_STUDIO', 'BOOK_STUDIO', 'AUDIO_BOOK_STUDIO', 'PUBLICATION_STUDIO',
+  'PITCH_DECK_STUDIO', 'AVATAR_STUDIO', 'ARTICLE_EDITOR', 'GALLERY_EDIT', 'PLAJAH_BUILD', 'LIVE_FX_LAB', 'LD_MODE', 'VIDEO_MANAGER', 'WORLD_MANAGER',
+]);
 
 // Theme base backgrounds — matched to index.css per-theme gradients.
 // Rendered as inline styles so they are immune to CSS cascade / Tailwind layer conflicts.
@@ -1695,6 +1708,14 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     setTvPairCode(null);
     try { const u = new URL(window.location.href); u.searchParams.delete('tvPair'); window.history.replaceState(window.history.state, '', u.toString()); } catch { /* ignore */ }
   }, []);
+  // ?ehTune=CODE — a phone scanned the Endless Hour's "tune it to you" code (8.1 companion).
+  const [ehTuneCode, setEhTuneCode] = useState<string | null>(() => {
+    try { const c = new URLSearchParams(window.location.search).get('ehTune'); return c && /^[A-Za-z0-9]{8}$/.test(c) ? c.toUpperCase() : null; } catch { return null; }
+  });
+  const closeEhTune = useCallback(() => {
+    setEhTuneCode(null);
+    try { const u = new URL(window.location.href); u.searchParams.delete('ehTune'); window.history.replaceState(window.history.state, '', u.toString()); } catch { /* ignore */ }
+  }, []);
   const [showBrandActivation, setShowBrandActivation] = useState(false);
   const [licenseForFilm, setLicenseForFilm] = useState<{ track: any; album: any } | null>(null);
   const [audiusArtist, setAudiusArtist] = useState<AudiusArtist | null>(null);
@@ -1965,6 +1986,31 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     : navScope === 'elevate' && (view === 'PLAJAH_ELEVATE' || view === 'ORG_HUB') ? homeOrg?.org || null : null;
   const authCreatedMs = (() => { const t = Date.parse((user as any)?.metadata?.creationTime || ''); return Number.isFinite(t) ? t : undefined; })();
   const railAdsOk = !!railOrg && !orgAdsOnly(userProfile as any, authCreatedMs);
+  // The ad rail steps aside whenever the person is watching or making something. Live TV+ already
+  // carries its own commercial breaks, players have pre-rolls, and creative tools need the room —
+  // a rotating billboard beside any of them is just noise. It comes back on browse/social pages.
+  const watchingVideo = useWatchingVideo();
+  const adRailRetracted = AD_RAIL_QUIET_VIEWS.has(view as string) || watchingVideo;
+  // Live TV+ is a lean-back surface: the side navigation pillar folds to its icon strip on the way
+  // in and goes back to however the person had it on the way out. If they expand it while
+  // watching, that choice stands and is left alone when they leave.
+  const liveAutoCollapsedRef = useRef(false);
+  useEffect(() => {
+    if (view === 'LIVE_HUB') {
+      if (!isSidebarCollapsed) { liveAutoCollapsedRef.current = true; setIsSidebarCollapsed(true); }
+    } else if (liveAutoCollapsedRef.current) {
+      liveAutoCollapsedRef.current = false;
+      setIsSidebarCollapsed(false);
+    }
+    // isSidebarCollapsed deliberately omitted: only the view change decides this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
+  const prevCollapsedRef = useRef(isSidebarCollapsed);
+  useEffect(() => {
+    // Expanded by hand while on Live (a true → false flip) → no longer ours to restore.
+    if (prevCollapsedRef.current && !isSidebarCollapsed && view === 'LIVE_HUB') liveAutoCollapsedRef.current = false;
+    prevCollapsedRef.current = isSidebarCollapsed;
+  }, [isSidebarCollapsed]); // eslint-disable-line react-hooks/exhaustive-deps
   const openOrgFromPillar = (orgId: string) => { setOrgHubInitial({ orgId }); setView('ORG_HUB'); };
   // Signed in and a member: Elevate means your org. "Browse all organizations" (or Back out of an org
   // page that was opened from Elevate) shows the directory once.
@@ -5075,6 +5121,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             screen's, and so an assigned duty survives navigation. Renders nothing in standby. */}
         {getPlatformInfo().isTV && <Suspense fallback={null}><TvReceiverHost /></Suspense>}
         {tvPairCode && !getPlatformInfo().isTV && <Suspense fallback={null}><TvPairClaimView code={tvPairCode} onClose={closeTvPair} /></Suspense>}
+        {ehTuneCode && <Suspense fallback={null}><EndlessHourCompanionView code={ehTuneCode} onClose={closeEhTune} /></Suspense>}
         <TooltipSuppressor />
         <ResumeUploadPrompt />
         {/* Fair Process: calm account-standing banner + Appeal Center (renders nothing in good standing). */}
@@ -5324,11 +5371,11 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 narrower and drops it below the fixed top nav bar. */}
           {/* Creative tools suppress the far-left vertical ad billboard on Windows and Android
               apps, while social feeds, Chora, Reello, Taleo, and Lorea always retain it. */}
-          {(!isPublicView && !getPlatformInfo().isTV && view !== 'MOVIE_UX' && view !== 'GAME_PLAYER' && view !== 'EVENT_PHOTO_POOL' && view !== 'ORA' && !(
-            (isWindowsApp() || getPlatformInfo().type === 'android' || (typeof window !== 'undefined' && (window as any).Capacitor?.getPlatform?.() === 'android')) &&
-            (view === 'AMBO' || view === 'AMBO_PRO' || view === 'PLAJAH_PIXELS' || view === 'TELA' || view === 'TELA_EMBED_DEMO' || view === 'MELOS' || view === 'MELOS_BEATS' || view === 'SPATIAL_MIXER' || view === 'CHORA_MIXER' || view === 'EVENT_PRODUCTION_STUDIO' || view === 'TICKET_DESIGNER' || view === 'PODCAST_STUDIO' || view === 'CROSSOVER' || view === 'MEDIA_ROUTER' || view === 'MEDIA_CONVERTER' || view === 'TERRA_STUDIO' || view === 'TELEPROMPTER' || view === 'SMART_DIRECTOR' || view === 'CREATOR')
-          )) && (
-            <aside className={`hidden lg:block z-50 shrink-0 overflow-hidden border-white/[0.06] relative ${
+          {/* Viewing surfaces and creative tools retract it on every platform (AD_RAIL_QUIET_VIEWS),
+              and so does any unmuted video someone is watching; social feeds, Chora, Reello, Taleo
+              and Lorea keep it. */}
+          {(!isPublicView && !getPlatformInfo().isTV && view !== 'EVENT_PHOTO_POOL' && view !== 'ORA' && !adRailRetracted) && (
+            <aside data-pj-ad-rail className={`pj-ad-rail-in hidden lg:block z-50 shrink-0 overflow-hidden border-white/[0.06] relative ${
               navLayout.isBar
                 ? `lg:order-last border-l lg:w-56 sticky ${shellNext.enabled ? 'lg:top-[calc(100px+var(--pj-toolbar-h,0px))] h-[calc(100vh-100px-var(--pj-toolbar-h,0px))]' : 'lg:top-14 h-[calc(100vh-3.5rem)]'}`
                 : navLayout.isSplit

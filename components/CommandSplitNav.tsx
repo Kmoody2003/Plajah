@@ -187,6 +187,9 @@ export interface CommandSplitNavProps {
   allowedIds?: Set<string> | null;
 }
 
+/** Lean-back surfaces where the section panel folds to the icon rail on arrival. */
+const LEAN_BACK_VIEWS = new Set<string>(['LIVE_HUB']);
+
 const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   view, onNavigate, hasUser, displayName, subtitle, avatarUrl, accountSlot, linkedAccounts = [], playerController,
   notificationCount = 0, onOpenAria, onGoLive, onOpenNotifications, onOpenAccountSwitcher,
@@ -198,9 +201,20 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   useEffect(() => { setCatPicked(false); }, [orgKey]);
   useEffect(() => { if (view === 'ORG_HUB' || view === 'PLAJAH_ELEVATE') setCatPicked(false); }, [view]);
   const allowed = (id: string) => !allowedIds || allowedIds.has(id);
-  const [collapsed, setCollapsed] = useState<boolean>(() => {
+  // The person's own expand/collapse choice (saved). Lean-back views — Live TV+ — fold the panel to
+  // the icon rail on top of that without touching the saved choice, and it returns on the way out.
+  const [savedCollapsed, setSavedCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem('plajah_cmdsplit_collapsed') === '1'; } catch { return false; }
   });
+  const leanBack = LEAN_BACK_VIEWS.has(view as string);
+  const [leanOpen, setLeanOpen] = useState(false);
+  useEffect(() => { setLeanOpen(false); }, [view]);
+  const collapsed = savedCollapsed || (leanBack && !leanOpen);
+  const toggleCollapsed = () => {
+    if (collapsed) { setSavedCollapsed(false); if (leanBack) setLeanOpen(true); }
+    else if (leanBack) setLeanOpen(false);
+    else setSavedCollapsed(true);
+  };
   const [openCat, setOpenCat] = useState<number>(() => Math.max(0, sectionIndexOf(view)));
   const [flyoutOpen, setFlyoutOpen] = useState(false);
   const [launcher, setLauncher] = useState(false);
@@ -228,9 +242,9 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   }, []);
 
   useEffect(() => {
-    try { localStorage.setItem('plajah_cmdsplit_collapsed', collapsed ? '1' : '0'); } catch { /* */ }
-    if (!collapsed) setFlyoutOpen(false);
-  }, [collapsed]);
+    try { localStorage.setItem('plajah_cmdsplit_collapsed', savedCollapsed ? '1' : '0'); } catch { /* */ }
+  }, [savedCollapsed]);
+  useEffect(() => { if (!collapsed) setFlyoutOpen(false); }, [collapsed]);
 
   const openLauncher = () => { setLauncher(true); setQuery(''); setTimeout(() => inputRef.current?.focus(), 40); };
 
@@ -344,7 +358,7 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
         {/* Tier 1 — category rail */}
         <nav className="pj-rail flex flex-col items-center gap-1.5 py-3.5 h-screen overflow-y-auto custom-scrollbar border-r border-white/[0.07]"
           style={{ width: tier1W, background: 'linear-gradient(180deg,rgba(20,13,32,0.45),rgba(14,10,22,0.50))', backdropFilter: 'blur(28px)', WebkitBackdropFilter: 'blur(28px)' }}>
-          <button onClick={() => setCollapsed(c => !c)} title={collapsed ? 'Expand' : 'Collapse'}
+          <button onClick={toggleCollapsed} title={collapsed ? 'Expand' : 'Collapse'}
             className="grid place-items-center w-10 h-6 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] mb-1">
             {collapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
           </button>

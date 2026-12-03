@@ -6,4 +6,15 @@ export const LOOK_REFS: Record<string, string> = {
   executive: '8edec53c', 'character-f1': '70bed6e4', 'character-f2': '7fb1c6ec', 'game-avatar': 'fe04ed91',
   biker: '03a9e11a', 'character-m1': '8e3a9835', worker: '9ada3bbd', 'smart-casual': '407b14f3', weekend: '42832bc3',
   'city-woman': '09ba7897', 'young-male': 'f1b1f00e',
+  // head and face builder people (sheets in that folder)
+  maker: '18f49dff', outdoorsman: '43fd90d4', grandmother: '33902a78', trainer: 'e1076794', 'weekend-dad': 'e7e616e3',
+  suit: '0fcea94a', counsel: '93de309d',
+};
+
+/** look → its 360° head turntable in the head and face builder folder (by hash), paired by ArcFace + by eye
+ *  (scripts/avatar/turntablePair.py); scripts/avatar/turntableViews.py cuts the head views from it */
+export const LOOK_TURNTABLES: Record<string, string> = {
+  'elder-gent': '65f43ebc', biker: 'bfd59734', 'city-woman': '5084e871',
+  maker: 'de0225f3', outdoorsman: 'a13a2441', grandmother: '076c951d', trainer: 'fd7adb75', 'weekend-dad': '8d21d16c',
+  suit: '5923050e', counsel: '026f3445',
 };

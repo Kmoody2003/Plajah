@@ -261,7 +261,7 @@ test('rotating shader families are excluded from unrepeatable bursts', () => {
   // Rotation has a period, and a period reads as recoverable — the opposite of the premise.
   assert.equal(StillnessDriverSampler.allowsFamily('radial', true), false);
   assert.equal(StillnessDriverSampler.allowsFamily('mandala', true), false);
-  assert.equal(StillnessDriverSampler.allowsFamily('caustics', true), true);
+  assert.equal(StillnessDriverSampler.allowsFamily('pond', true), true);
   // The shared stream keeps them — they are excluded from Sola, not from the channel.
   assert.equal(StillnessDriverSampler.allowsFamily('radial', false), true);
 });
