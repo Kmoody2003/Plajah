@@ -247,7 +247,12 @@ export function decodeHairShape(s: HairShape): Map<number, number> {
   return m;
 }
 
-export function buildHair(map: BodyMap, style: HairStyle, color: string, shape?: Map<number, number> | null): THREE.Group {
+/**
+ * `painted`: the head wears its own photographed skin, and the hair on the scalp is in that picture (a head built from
+ * a turntable). Nothing is grown on the scalp then — the photographed hairline is the hairline — and only what stands
+ * off the head is added: a bun, a ponytail.
+ */
+export function buildHair(map: BodyMap, style: HairStyle, color: string, shape?: Map<number, number> | null, painted = false): THREE.Group {
   const grp = new THREE.Group(); grp.name = `hair:${style.id}`;
   if (style.id === 'bald') return grp;
   const H = map.head, mat = hairMaterial(color), smat = hairMaterial(color, true);
@@ -264,7 +269,7 @@ export function buildHair(map: BodyMap, style: HairStyle, color: string, shape?:
     return Math.max(0.0008, t);
   };
   // fur shells: strands stacked out of the scalp, combed back and down (curly styles clump and stand)
-  if (scalp.verts.length) {
+  if (scalp.verts.length && !painted) {
     const P = new THREE.Vector3(), N = new THREE.Vector3();
     const curly = style.group === 'Curly & coily' || (sh.noise ?? 0) > 0.7;
     const fur = furShells(map, scalp.verts, scalp.tris, (v) => {
@@ -280,7 +285,7 @@ export function buildHair(map: BodyMap, style: HairStyle, color: string, shape?:
     grp.add(fur);
   }
   void mat;
-  if (style.strands) {
+  if (style.strands && !painted) {
     const roots: Array<{ p: THREE.Vector3; n: THREE.Vector3 }> = [];
     const step = Math.max(1, Math.floor(scalp.verts.length / style.strands.count));
     for (let j = 0; j < scalp.verts.length; j += step) {
@@ -293,7 +298,7 @@ export function buildHair(map: BodyMap, style: HairStyle, color: string, shape?:
     }
     grp.add(rigidPart(map, strandsGeometry(map, roots, style.strands, sh.top), 'head', smat, 'hair:strands'));
   }
-  if (style.bun && !shape) {
+  if (style.bun && (!shape || painted)) {
     const at = style.bun.at === 'crown' ? new THREE.Vector3(H.centre.x, H.crown + style.bun.size * 0.3, H.centre.z - 0.03)
       : style.bun.at === 'top' ? new THREE.Vector3(H.centre.x, H.crown + style.bun.size * 0.5, H.centre.z + 0.01)
         : new THREE.Vector3(H.centre.x, H.eyeL.y - 0.03, H.centre.z - H.radius - style.bun.size * 0.4);

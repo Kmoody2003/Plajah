@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import { buildBodyMap, REGION, type BodyMap } from './bodyMap';
 import { buildGarment, coverMask, TEMPLATES } from './garments';
 import { buildShoes } from './shoes';
+import { headRefineOf } from '../headRefine';
+import { spreadToAppended, upsampleOnBody } from '../../head/refineBody';
 import { buildHair, buildBeard, buildBrows, buildLashes, decodeHairShape, HAIR_STYLES, BEARD_STYLES, BROW_STYLES, type HairShape } from './hair';
 import { buildAccessory } from './accessories';
 import { buildArgillaHair, argillaHandles } from './argillaHair';
@@ -36,9 +38,11 @@ export class AvatarDresser {
   private eyes: Array<{ mesh: THREE.Mesh; idx: number }> = [];
   /** the reference's measured hair volume, worn when the outfit's hairstyle is the one it was measured with */
   hairShape: HairShape | null = null;
+  /** the hairstyle that is already in the head's own picture (a turntable head): worn without growing hair on the scalp */
+  paintedHair: string | null = null;
 
   /** Wear a fitted face (lookFitter Likeness: body vertex ids + deltas in 0.25 mm units), or none. Call before apply(). */
-  setLikeness(l: { v: number[]; d: string } | null | undefined): void {
+  setLikeness(l: { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } } | null | undefined): void {
     const attr = this.body.geometry.morphAttributes.position![this.likenessIndex] as THREE.BufferAttribute;
     (attr.array as Float32Array).fill(0);
     if (l) {
@@ -47,6 +51,10 @@ export class AvatarDresser {
         for (let c = 0; c < 3; c++) { let b = bin.charCodeAt(k * 3 + c); if (b > 127) b -= 256; attr.array[vi * 3 + c] = b * 0.00025; }
       });
     }
+    // on a refined head (headRefine.ts) a fit stored per cage vertex is brought up to the level it is worn at; one
+    // made on the refined head itself (the face brushes) already names the appended vertices
+    const plan = headRefineOf(this.body.geometry);
+    if (l && plan && !l.v.some((vi) => vi >= plan.bodyCount)) upsampleOnBody(plan, attr.array as Float32Array, 3);
     attr.needsUpdate = true;
     this.body.morphTargetInfluences![this.likenessIndex] = l ? 1 : 0;
     this.body.geometry.dispose();                     // morph textures are rebuilt from the new values
@@ -66,7 +74,11 @@ export class AvatarDresser {
           if (dd < r * 0.95 || dd > r * 1.45 || bp.getZ(vi) < c.z) continue;
           m.x += attr.array[vi * 3]; m.y += attr.array[vi * 3 + 1]; m.z += attr.array[vi * 3 + 2]; cnt++;
         }
-        if (cnt) { m.divideScalar(cnt); for (let k = 0; k < ep.count; k++) ea.setXYZ(k, m.x, m.y, m.z); }
+        if (cnt) m.divideScalar(cnt);
+        // a head fitted to a photograph says where its irises are: the eyeball goes there
+        const at = l.eye?.[/Left/.test(e.mesh.name + (e.mesh.parent?.name ?? '')) ? 'L' : 'R'];
+        if (at) m.set(at[0], at[1], at[2]);
+        if (cnt || at) for (let k = 0; k < ep.count; k++) ea.setXYZ(k, m.x, m.y, m.z);
       }
       ea.needsUpdate = true;
       e.mesh.morphTargetInfluences![e.idx] = l ? 1 : 0;
@@ -188,9 +200,12 @@ export class AvatarDresser {
     if (hat?.kind !== 'helmet') {
       // the real hair system (Argilla strand cards, locs, braids, spring ponytails) where it covers the style, over a
       // short scalp shell; the shell-only styles (crops, fades, afros) come from hair.ts
-      const argilla = argillaHandles(style) ? buildArgillaHair(map, style, sel.hairColor) : null;
+      const painted = this.paintedHair === style.id;                       // the scalp's hair is in the head's own picture
+      const argilla = !painted && argillaHandles(style) ? buildArgillaHair(map, style, sel.hairColor) : null;
       const shape = this.hairShape && this.hairShape.hair === style.id ? decodeHairShape(this.hairShape) : null;
-      const hair = buildHair(map, argilla ? { ...style, strands: undefined, ponytail: undefined } : style, sel.hairColor, shape);
+      const plan = headRefineOf(this.body.geometry);
+      if (shape && plan) spreadToAppended(plan, (v) => shape.get(v), (x, y) => (x + y) / 2, (v, x) => { if (!shape.has(v)) shape.set(v, x); });
+      const hair = buildHair(map, argilla ? { ...style, strands: undefined, ponytail: undefined } : style, sel.hairColor, painted ? null : shape, painted);
       if (argilla) {
         for (const m of argilla.meshes) hair.add(m);                       // braids, locs, ponytails and long hair hang below hats
         // long hair, locs and braids hang on spring chains (the ponytail brings its own)

@@ -176,3 +176,39 @@ test('outlines: bare-skin edges place the surface; hair only pulls in what pokes
   // an outline that already fits asks for (almost) nothing
   assert.ok(outlineConstraints(L, L.position, [frame(rowsFor(1, true))]).rmsMm < 0.6);
 });
+
+test('a refined head on the body keeps every body vertex id, stays closed at the cut, and upsamples cage data', async () => {
+  const { planHeadRefine, upsampleOnBody, spreadToAppended } = await import('../playkit/head/refineBody');
+  const b = body(), nv = b.position.length / 3, plan = planHeadRefine(b, { level: 1 });
+  const nCage = plan.cage.bodyVertex.length;
+  assert.equal(plan.bodyCount, nv);
+  assert.equal(plan.count, nv + plan.head.position.length / 3 - nCage);
+  // cage vertices keep their body ids; appended ones follow the body's own
+  for (let i = 0; i < nCage; i++) assert.equal(plan.bodyId[i], plan.cage.bodyVertex[i]);
+  assert.equal(plan.bodyId[nCage], nv);
+  // triangles: the body's own outside the head, four for each of the head's
+  const headTris = plan.cage.index.length / 3, bodyTris = b.index.length / 3;
+  assert.equal(plan.index.length / 3, bodyTris - headTris + headTris * 4 + 16);                 // + the 16 body triangles along the cut, each split in two
+  for (const v of plan.index) assert.ok(v < plan.count);
+  // the mesh is still closed along the cut: positions of the whole refined body, welded, have no edge used once
+  // other than the body's own open ends (the tube's foot and the hole at the pole)
+  const pos = new Float32Array(plan.count * 3); pos.set(b.position);
+  for (let i = 0; i < plan.bodyId.length; i++) pos.set(plan.head.position.subarray(i * 3, i * 3 + 3), plan.bodyId[i] * 3);
+  const open = (position: Float32Array, index: Uint32Array) => {
+    const { point } = weld(position), n = new Map<string, number>();
+    for (let t = 0; t < index.length; t += 3) for (const [x, y] of [[0, 1], [1, 2], [2, 0]]) { const i = point[index[t + x]], j = point[index[t + y]]; const k = i < j ? `${i},${j}` : `${j},${i}`; n.set(k, (n.get(k) ?? 0) + 1); }
+    return [...n.values()].filter((c) => c === 1).length;
+  };
+  assert.equal(open(pos, plan.index), 16 + 32);                                 // only the body's own open ends: the tube's foot (16 edges) and the hole at the pole, now in the head (32)
+  // a constant shift of the cage comes up as the same shift everywhere on the head except the pinned cut
+  const data = new Float32Array(plan.count * 3);
+  for (let i = 0; i < nCage; i++) if (!plan.cage.pinned[i]) data[plan.cage.bodyVertex[i] * 3 + 1] = 0.01;
+  upsampleOnBody(plan, data, 3);
+  let moved = 0;
+  for (let i = 0; i < plan.bodyId.length; i++) { const y = data[plan.bodyId[i] * 3 + 1]; assert.ok(y >= -1e-6 && y <= 0.01 + 1e-6); if (y > 0.0099) moved++; }
+  assert.ok(moved > plan.bodyId.length * 0.6);
+  // per-vertex values that are not smoothed reach the appended vertices from their parents
+  const m = new Map<number, number>(); for (let i = 0; i < nCage; i++) m.set(plan.cage.bodyVertex[i], 2);
+  spreadToAppended(plan, (v) => m.get(v), (x, y) => (x + y) / 2, (v, x) => m.set(v, x));
+  for (let v = nv; v < plan.count; v++) assert.equal(m.get(v), 2);
+});

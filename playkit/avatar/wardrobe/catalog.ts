@@ -242,9 +242,9 @@ export interface Look {
   /** the reference face's colouring as a per-vertex tint (skinMaterial FaceTint) */
   faceTint?: { v: number[]; c: string };
   /** the head's own skin picture, taken from the look's turntable (skinMaterial HeadSkin) */
-  head?: { tex: string; rect: [number, number, number, number] };
+  head?: { tex: string; rect: [number, number, number, number]; sclera?: string };
   /** the face geometry fitted to the reference (a relative blend shape) and its landmark-space source */
-  likeness?: { v: number[]; d: string; lm?: number[] };
+  likeness?: { v: number[]; d: string; lm?: number[]; eye?: { L: [number, number, number]; R: [number, number, number] } };
   /** hair volume measured from the rebuilt head */
   hairShape?: { hair: string; v: number[]; t: string };
 }
@@ -312,15 +312,16 @@ for (const l of LOOKS) {
 // heads built from the looks' turntables (scripts/avatar/headFromTurntable.ts): the Plajah head's own fit and skin
 // picture replace the sheet fit's face shape, face sculpt and face tint; the body's skin takes the neck's tone
 for (const l of LOOKS) {
-  const h = (lookHeads as unknown as Record<string, { likeness?: { v: number[]; d: string }; tex?: string; rect?: [number, number, number, number]; skin?: string }>)[l.id];
+  const h = (lookHeads as unknown as Record<string, { likeness?: { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } }; tex?: string; rect?: [number, number, number, number]; skin?: string; eyes?: { iris?: string; sclera?: string }; hair?: string }>)[l.id];
   if (!h?.likeness) continue;
   l.likeness = h.likeness;
   if (l.sculpt) l.sculpt = Object.fromEntries(Object.entries(l.sculpt).filter(([k]) => { const c = SCULPT_BY_ID.get(k); return !!c && !c.face && c.group !== 'Neck'; }));
   if (h.tex && h.rect) {
-    l.head = { tex: h.tex, rect: h.rect };
+    l.head = { tex: h.tex, rect: h.rect, ...(h.eyes?.sclera ? { sclera: h.eyes.sclera } : {}) };
+    if (h.eyes?.iris) l.iris = h.eyes.iris;
     delete l.faceTint;
     if (h.skin) l.skin = h.skin;
-    l.outfit = { ...l.outfit, beard: 'none', brows: 'none' };       // both are in the picture
+    l.outfit = { ...l.outfit, beard: 'none', brows: 'none', ...(h.hair ? { hairColor: h.hair } : {}) };       // both are in the picture; a bun or ponytail takes the photographed hair's colour
   }
 }
 export const LOOK_BY_ID = new Map(LOOKS.map((x) => [x.id, x]));

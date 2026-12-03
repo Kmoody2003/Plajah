@@ -14,6 +14,8 @@ import { ContractPoser, type SeatTargets, type WalkState } from '../../../../pla
 import { fitSkeleton, type BoneDeltas } from '../../../../playkit/avatar/skeletonFit';
 import { AvatarDresser } from '../../../../playkit/avatar/wardrobe/dress';
 import { applySkinTexture } from '../../../../playkit/avatar/skinMaterial';
+import { applyEyeLook } from '../../../../playkit/avatar/eyeMaterial';
+import { refineHead } from '../../../../playkit/avatar/headRefine';
 import { LOOK_BY_ID } from '../../../../playkit/avatar/wardrobe/catalog';
 
 const BODY_URL = '/games/apex/avatar/body.glb';
@@ -52,21 +54,18 @@ function loadTemplate() {
       fetch(KIT_URL).then((r) => (r.ok ? r.json() : null)).catch(() => null)]);
     const skin = new THREE.MeshPhysicalMaterial({ color: config.skin, roughness: 0.5, sheen: 0.35, sheenRoughness: 0.6, specularIntensity: 0.45 });
     skin.sheenColor.set(config.skin).offsetHSL(0, 0.1, 0.12);
-    const iris = new THREE.Color(config.iris);
+    const eyes: THREE.Mesh[] = [];
     gltf.scene.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
       m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false;
       if (/^Eye/.test(m.name) || /^Eye/.test(m.parent?.name ?? '')) {
-        m.material = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.05 });
-        const col = m.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
-        if (col) for (let i = 0; i < col.count; i++) {
-          const r = col.getX(i), g = col.getY(i), b = col.getZ(i);
-          if (r > 0.05 && r < 0.6 && r > g && g > b) { const k = r / 0.29; col.setXYZ(i, iris.r * k, iris.g * k, iris.b * k); }
-        }
+        eyes.push(m);
       } else m.material = skin;
       if (m.morphTargetInfluences) m.morphTargetInfluences.fill(0);
     });
+    gltf.scene.traverse((o) => { const m = o as THREE.SkinnedMesh; if (m.isSkinnedMesh && (m.geometry.getAttribute('_region') || m.geometry.getAttribute('_REGION'))) refineHead(m, 1); });   // the head one detail level up
+    applyEyeLook(eyes, { iris: config.iris, sclera: config.faceLook ? LOOK_BY_ID.get(config.faceLook)?.head?.sclera : null });
     return { scene: gltf.scene as THREE.Group, config, bones: (kit?.bones ?? null) as BoneDeltas | null };
   })().catch((e) => { console.warn('[avatar] could not load the player avatar:', e); return null; });
   return template;
@@ -93,6 +92,7 @@ export async function createPlayerAvatar(): Promise<PlayerAvatar | null> {
     dresser = new AvatarDresser(scene);
     dresser.setLikeness(t.config.faceShape ?? (t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.likeness : null));
     dresser.hairShape = t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.hairShape ?? null : null;
+    { const fl = t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook) : null; dresser.paintedHair = fl?.head ? fl.outfit.hair : null; }
     dresser.apply(t.config.outfit, t.config.skin, t.config.sliders);
     if (dresser.map) void applySkinTexture(dresser.map, t.config.sliders, t.config.skin, undefined, t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.faceTint : null, t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.head : null).catch((e) => console.warn('[avatar] skin texture:', e));
     for (const m of dresser.morphMeshes()) if (!meshes.includes(m)) meshes.push(m);

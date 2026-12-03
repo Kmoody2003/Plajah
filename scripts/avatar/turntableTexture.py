@@ -176,6 +176,26 @@ cloth |= known & (dcut_t < 0.14) & (X[:, 1] < chin_y - 0.008) & ((cl[:, 1] > sl[
 seen_skin = seen & ~cloth
 colour[cloth] = skin_ref * 0.88                              # painted with the person's own skin tone, a little shaded
 
+# the mirrored side was lit differently from the side that was seen, and they meet at a hard edge: along that edge the
+# two sides' broad colour is compared, and the mirrored side is shifted by the difference, fading out away from the edge
+S_img = np.zeros((SIZE, SIZE), np.float32); S_img[ys[seen], xs[seen]] = 1
+M_img = np.zeros((SIZE, SIZE), np.float32); M_img[ys[mirrored], xs[mirrored]] = 1
+if M_img.any() and S_img.any():
+    C = np.zeros((SIZE, SIZE, 3), np.float32); C[ys[known], xs[known]] = colour[known]
+    bs, bm = cv2.GaussianBlur(S_img, (0, 0), 9), cv2.GaussianBlur(M_img, (0, 0), 9)
+    A = cv2.GaussianBlur(C * S_img[:, :, None], (0, 0), 9) / np.maximum(bs, 1e-3)[:, :, None]
+    B = cv2.GaussianBlur(C * M_img[:, :, None], (0, 0), 9) / np.maximum(bm, 1e-3)[:, :, None]
+    band = ((bs > 0.15) & (bm > 0.15)).astype(np.float32)
+    diff = np.clip(A - B, -45, 45) * band[:, :, None]
+    bb = cv2.GaussianBlur(band, (0, 0), 45)
+    D = cv2.GaussianBlur(diff, (0, 0), 45) / np.maximum(bb, 1e-3)[:, :, None]
+    away = cv2.distanceTransform((S_img < 0.5).astype(np.uint8), cv2.DIST_L2, 3)
+    k = (np.exp(-away / 70.0) * (bb > 0.02))[:, :, None]
+    shift = (D * k)[ys[mirrored], xs[mirrored]]
+    colour[mirrored] = np.clip(colour[mirrored] + shift, 0, 255)
+    level_px = float(np.abs(shift).mean())
+else:
+    level_px = 0.0
 tex = np.zeros((SIZE, SIZE, 3), np.float32); have = np.zeros((SIZE, SIZE), np.uint8)
 tex[ys[known], xs[known]] = colour[known]; have[ys[known], xs[known]] = 1
 # what nothing saw (and the gutters between UV islands): spread the known colours outward
@@ -186,6 +206,21 @@ for _ in range(400):
     blur = cv2.blur(filled * hv[:, :, None], (5, 5)); cnt = cv2.blur(hv.astype(np.float32), (5, 5))
     grow = (hv == 0) & (cnt > 0.01)
     filled[grow] = blur[grow] / cnt[grow][:, None]; hv[grow] = 1
+# what was filled is flat and meets the photographed skin at a hard edge (beside the nose, under the jaw, on the neck):
+# the filled patches are smoothed, and the photographed skin fades into them over about a centimetre
+isl = np.zeros((SIZE, SIZE), np.uint8); isl[ys, xs] = 1
+unk = cv2.morphologyEx(((isl == 1) & (have == 0)).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+# not around the eyes: the socket behind the eyeball is never seen, and softening from it would wash out the lids and lashes
+eye_c = [sf * Rf @ np.array(lm["points"][k]) + tf for k in (468, 473)]
+near_eye = np.minimum(np.linalg.norm(X - eye_c[0], axis=1), np.linalg.norm(X - eye_c[1], axis=1)) < 0.026
+ne = np.zeros((SIZE, SIZE), np.uint8); ne[ys[near_eye], xs[near_eye]] = 1
+unk[cv2.dilate(ne, np.ones((5, 5), np.uint8)) > 0] = 0
+if unk.any():
+    islf = isl.astype(np.float32)
+    soft = cv2.GaussianBlur(filled * islf[:, :, None], (0, 0), 7) / np.maximum(1e-3, cv2.GaussianBlur(islf, (0, 0), 7))[:, :, None]
+    wf = np.clip(1 - cv2.distanceTransform(1 - unk, cv2.DIST_L2, 3) / 16.0, 0, 1) * islf
+    wf = (wf * wf * (3 - 2 * wf))[:, :, None]
+    filled = filled * (1 - wf) + soft * wf
 alpha = np.zeros((SIZE, SIZE), np.float32); alpha[ys, xs] = alpha_t
 alpha = np.maximum(alpha, cv2.dilate(alpha, np.ones((5, 5), np.uint8)) * (tid == 0))       # a little past each island's edge
 rgba = np.dstack([np.clip(filled, 0, 255).astype(np.uint8), np.clip(alpha * 255, 0, 255).astype(np.uint8)])
@@ -196,10 +231,51 @@ neck = np.median(colour[nk], 0) if nk.sum() > 2000 else skin_ref * 0.9
 if lab(neck[None])[0, 0] < sl[0] - 22:                     # a neck in deep shade is not the body's colour
     neck = skin_ref * 0.85
 neck_hex = "#%02x%02x%02x" % (int(neck[2]), int(neck[1]), int(neck[0]))
+# the eyes' own colours, from the frontal frame: the iris ring (highlights and lashes left out) and the white beside it,
+# as lit in the picture, so the eyeballs sit in the photographed face
+def eye_colours():
+    cm = next(c for c in lm["cameras"] if c["frame"] == lm["frontal"])
+    cap.set(cv2.CAP_PROP_POS_FRAMES, lm["frontal"]); ok, bgr = cap.read(); bgr = bgr[:, :W]
+    Rc = np.array(cm["R"]); pts = np.array(lm["points"]); xy = cm["s"] * pts @ Rc[:2].T + np.array(cm["b"])
+    yy, xx = np.mgrid[0:H, 0:W]
+    iris_px, white_px = [], []
+    R_LIDS = (33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246)
+    L_LIDS = (362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398)
+    for centre, ring, lids in ((468, (469, 470, 471, 472), R_LIDS), (473, (474, 475, 476, 477), L_LIDS)):
+        c = xy[centre]; r = float(np.mean([np.linalg.norm(xy[k] - c) for k in ring]))
+        if not (2 < r < 80):
+            continue
+        d = np.hypot(xx - c[0], yy - c[1])
+        ring_m = (d > 0.5 * r) & (d < 0.88 * r) & (np.abs(yy - c[1]) < 0.55 * r)       # the sides of the ring: lids cover top and bottom
+        px = bgr[ring_m].astype(np.float32)
+        if len(px) > 8:
+            l = px.mean(1); iris_px.append(px[(l > np.percentile(l, 25)) & (l < np.percentile(l, 80))])
+        # the white: inside the lids' outline, outside the iris
+        poly = np.round(xy[list(lids)]).astype(np.int32)
+        ap = np.zeros((H, W), np.uint8); cv2.fillPoly(ap, [poly], 1)
+        wm = (ap > 0) & (d > 1.1 * r)
+        if wm.sum() > 4:
+            white_px.append(bgr[wm].astype(np.float32))
+    out = {}
+    if iris_px:
+        c = np.median(np.concatenate(iris_px), 0); out["iris"] = "#%02x%02x%02x" % (int(c[2]), int(c[1]), int(c[0]))
+    if white_px:
+        # its brightest fifth (lashes, lid shade and the iris' rim left out); then kept in the range an eye-white can
+        # be: nearly grey, and not darker than six tenths of the cheeks
+        w = np.concatenate(white_px); l = w.mean(1); c = np.median(w[l >= np.percentile(l, 80)], 0)
+        g = float(c.mean()); c = g + (c - g) * min(1.0, 22.0 / max(1e-6, float(c.max() - c.min())))
+        c = c * max(1.0, 0.6 * float(skin_ref.mean()) / max(1.0, float(c.mean())))
+        c = np.clip(c, 0, 255); out["sclera"] = "#%02x%02x%02x" % (int(c[2]), int(c[1]), int(c[0]))
+    return out
+eyes = eye_colours()
+# the hair's colour: what was seen on the top 5 cm of the head (a bun or ponytail added to the head is made in it)
+top = seen & (X[:, 1] > X[:, 1].max() - 0.05)
+hc = np.median(colour[top], 0) if top.sum() > 500 else skin_ref
+hair_hex = "#%02x%02x%02x" % (int(hc[2]), int(hc[1]), int(hc[0]))
 if len(sys.argv) > 4:                                       # the copy the Character Designer loads
     Image.fromarray(cv2.cvtColor(rgba, cv2.COLOR_BGRA2RGBA)).save(sys.argv[4], "WEBP", quality=88, method=4)
 inside = len(X)
-info = {"size": SIZE, "neckTone": neck_hex, "uvRect": [round(float(u0), 5), round(float(v0), 5), round(float(u1), 5), round(float(v1), 5)], "frames": [int(v["frame"]) for v in views],
+info = {"size": SIZE, "neckTone": neck_hex, "eyes": eyes, "hair": hair_hex, "levelled": round(level_px, 2), "uvRect": [round(float(u0), 5), round(float(v0), 5), round(float(u1), 5), round(float(v1), 5)], "frames": [int(v["frame"]) for v in views],
         "seen": round(float(seen.mean()), 3), "mirrored": round(float(mirrored.mean()), 3), "filled": round(float(1 - known.mean()), 3), "cloth": round(float(cloth.mean()), 3),
         "texelMm": round(float(np.sqrt(np.median(np.linalg.norm(np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]), axis=1) / 2) / max(1e-9, np.median(np.abs(np.cross(tex_xy[T[:, 1]] - tex_xy[T[:, 0]], tex_xy[T[:, 2]] - tex_xy[T[:, 0]])) / 2))) * 1000), 3)}
 json.dump(info, open(os.path.join(HEADS, f"{look}-albedo.json"), "w"))

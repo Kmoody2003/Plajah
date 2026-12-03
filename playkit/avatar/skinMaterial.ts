@@ -10,6 +10,8 @@
  */
 import * as THREE from 'three';
 import { REGION, type BodyMap } from './wardrobe/bodyMap';
+import { headRefineOf } from './headRefine';
+import { spreadToAppended } from '../head/refineBody';
 
 export const SKIN_BASE_URL = '/games/apex/avatar/skins/';
 
@@ -186,7 +188,9 @@ export async function applySkinTexture(map: BodyMap, sliders: Record<string, num
     if (a > 0) for (let c = 0; c < 3; c++) col[i * 3 + c] += (1 - col[i * 3 + c]) * a;
   }
   // the reference face's own colouring (brows, lips, beard shadow, complexion) over the tone
-  if (faceTint && !H) for (const [vi, m] of decodeFaceTint(faceTint)) if (vi < map.count) { col[vi * 3] *= m[0]; col[vi * 3 + 1] *= m[1]; col[vi * 3 + 2] *= m[2]; }
+  const tint = faceTint && !H ? decodeFaceTint(faceTint) : null, plan = headRefineOf(g);
+  if (tint && plan) spreadToAppended(plan, (v) => tint.get(v), (x, y): [number, number, number] => [(x[0] + y[0]) / 2, (x[1] + y[1]) / 2, (x[2] + y[2]) / 2], (v, x) => { if (!tint.has(v)) tint.set(v, x); });
+  if (tint) for (const [vi, m] of tint) if (vi < map.count) { col[vi * 3] *= m[0]; col[vi * 3 + 1] *= m[1]; col[vi * 3 + 2] *= m[2]; }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return name;
 }

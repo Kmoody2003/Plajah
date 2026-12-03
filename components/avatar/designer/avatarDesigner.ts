@@ -18,6 +18,8 @@ import { AVATAR_STORAGE_KEY, applyBodyShape, normaliseAvatar, type AvatarConfig 
 import { fitSkeleton, type BoneDeltas } from '../../../playkit/avatar/skeletonFit';
 import { ContractPoser } from '../../../playkit/avatar/avatarPoser';
 import { applySkinTexture } from '../../../playkit/avatar/skinMaterial';
+import { applyEyeLook } from '../../../playkit/avatar/eyeMaterial';
+import { refineHead } from '../../../playkit/avatar/headRefine';
 import { AvatarDresser } from '../../../playkit/avatar/wardrobe/dress';
 import { TEMPLATES, type Slot } from '../../../playkit/avatar/wardrobe/garments';
 import { HAIR_STYLES, HAIR_COLORS, BEARD_STYLES, BROW_STYLES } from '../../../playkit/avatar/wardrobe/hair';
@@ -239,6 +241,7 @@ function stepMotion(dt: number) {
 function redress() {
   if (poser) poser.begin();
   dresser?.setLikeness(likenessNow());
+  if (dresser) { const fl = state.faceLook ? LOOK_BY_ID.get(state.faceLook) : null; dresser.paintedHair = fl?.head ? fl.outfit.hair : null; }
   if (dresser) dresser.hairShape = pendingHair ?? (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.hairShape ?? null : null);                // the skeleton is fitted and the clothes built in the rest pose
   if (!sceneRoot || !dresser) return;
   fitSkeleton(sceneRoot, state.sliders, boneDeltas);
@@ -262,19 +265,7 @@ function headHeight() {
 
 function applySkin() { if (dresser?.map) void applySkinTexture(dresser.map, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch((e) => console.warn('[skin]', e)); }
 
-function applyIris() {
-  const c = new THREE.Color(state.iris);
-  for (const m of eyeMeshes) {
-    const col = m.geometry.getAttribute('color') as THREE.BufferAttribute;
-    const orig = m.userData.origColor as Float32Array;
-    for (let i = 0; i < col.count; i++) {
-      const r = orig[i * col.itemSize], g = orig[i * col.itemSize + 1], b = orig[i * col.itemSize + 2];
-      const isIris = r > 0.05 && r < 0.6 && r > g && g > b; // the exported iris band (warm brown)
-      if (isIris) { const k = r / 0.29; col.setXYZ(i, c.r * k, c.g * k, c.b * k); }
-    }
-    col.needsUpdate = true;
-  }
-}
+function applyIris() { applyEyeLook(eyeMeshes, { iris: state.iris, sclera: headSkinNow()?.sclera }); }
 
 function updateStat() {
   const meshes = morphMeshes();
@@ -304,6 +295,8 @@ async function loadBody() {
   poser = new ContractPoser(root);
   shapeNames = kit.shapes;
   boneDeltas = kit.bones ?? null;
+  // the head one detail level up (playkit/head): before anything reads the body's vertices
+  root.traverse((o: any) => { if (o.isSkinnedMesh && (o.geometry.getAttribute('_region') || o.geometry.getAttribute('_REGION'))) refineHead(o, 1); });
   dresser = new AvatarDresser(root);
   applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt);
   redress();
