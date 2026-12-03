@@ -1,6 +1,6 @@
 # Suno prompts: kids channel songs (2026-12-03)
 
-13 songs. Lyrics are copied from the segment code, so the words on screen match. If Suno changes a word, tell me or regenerate.
+18 songs. Lyrics are copied from the segment code, so the words on screen match. If Suno changes a word, tell me or regenerate.
 
 ## Before you generate
 - **Use a paid plan, and be subscribed when you generate.** Free-plan songs are non-commercial, and subscribing later does not fix that. Download through Suno's own download button; sources report a monthly download limit. Rights and ownership terms changed in 2026 and sources disagree, so read Suno's current terms first. (Read from [search summaries](https://musicinafrica.net/magazine/suno-adjusts-ai-music-ownership-terms-after-warner-music-partnership/), not the terms themselves.)
@@ -325,6 +325,106 @@ rest with me as night goes by.
 [Verse]
 Little light up in the sky,
 rest with me as night goes by.
+
+[End]
+```
+
+## Pre-K: Same Start
+File: `prek-same-start.mp3` · 96 BPM
+
+Style:
+```
+preschool phonics sing-along, cheerful character voice, marimba, ukulele, light hand claps, starting sounds of words sung very clearly, C major, 96 BPM
+```
+Lyrics:
+```
+[Intro]
+
+[Verse]
+Moon and mug and map, hurray,
+they all start the same today!
+Sun and sock and star so high,
+listen how they start, oh my!
+
+[End]
+```
+
+## K–2: The "at" Family
+File: `k2-at-family.mp3` · 100 BPM
+
+Style:
+```
+educational rhyming song, friendly clear lead voice, bouncy piano, upright bass, finger snaps, rhyming words stressed, C major, 100 BPM
+```
+Lyrics:
+```
+[Intro]
+
+[Verse]
+Cat in a hat with a bat,
+sitting down upon a mat!
+Change the front and hear it chime,
+words that end the same will rhyme!
+
+[End]
+```
+
+## Pre-K: Your Turn, My Turn
+File: `prek-sharing.mp3` · 96 BPM
+
+Style:
+```
+gentle preschool song about taking turns, two friendly voices trading lines, soft hand drum, ukulele, glockenspiel, C major, 96 BPM
+```
+Lyrics:
+```
+[Intro]
+
+[Verse]
+Your turn, my turn, round we go,
+waiting can be hard, I know.
+Count to ten and then you see,
+sharing makes a friendly me!
+
+[End]
+```
+
+## K–2: Stop and Breathe
+File: `k2-calm.mp3` · 88 BPM
+
+Style:
+```
+calm children's song about solving a problem, warm unhurried lead voice, acoustic guitar, felt piano, soft shaker, room to breathe between lines, C major, 88 BPM
+```
+Lyrics:
+```
+[Intro]
+
+[Verse]
+Stop and breathe, one, two, three,
+tell me how it feels to be.
+I will listen, then we try,
+fix it together, you and I.
+
+[End]
+```
+
+## Pre-K: Please and Thank You
+File: `prek-kind-words.mp3` · 96 BPM
+
+Style:
+```
+warm preschool manners song, cheerful character voice, acoustic guitar, marimba, soft claps, C major, 96 BPM
+```
+Lyrics:
+```
+[Intro]
+
+[Verse]
+Please and thank you, say them clear,
+sorry when I bump you, dear.
+Kindness is a gift to share,
+you can give it anywhere!
 
 [End]
 ```

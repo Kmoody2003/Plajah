@@ -54,9 +54,9 @@ export class ViewerPicker {
       c.fillStyle = '#fffaf2'; c.fill(ellipse(this.x(i), 520, r, r));
       c.lineWidth = 14; c.strokeStyle = TINTS[i % TINTS.length]; c.stroke(ellipse(this.x(i), 520, r - 8, r - 8));
       if (on) { c.lineWidth = 16; c.strokeStyle = '#3a1d55'; c.stroke(ellipse(this.x(i), 520, r + 18, r + 18)); c.lineWidth = 9; c.strokeStyle = '#ffd23f'; c.stroke(ellipse(this.x(i), 520, r + 18, r + 18)); }
-      c.fillStyle = TINTS[i % TINTS.length]; c.font = `800 ${v.kind === 'child' ? 120 : 52}px ${FONT}`;
+      c.fillStyle = TINTS[i % TINTS.length]; c.font = `800 ${v.kind === 'child' ? 120 : 44}px ${FONT}`;
       c.fillText(v.kind === 'child' ? v.name.charAt(0) : v.kind === 'together' ? 'All of us' : 'Just watch', this.x(i), 524);
-      if (v.kind === 'child') { c.font = `800 52px ${FONT}`; c.fillStyle = '#2f1747'; c.fillText(v.name, this.x(i), 750); }
+      if (v.kind === 'child') { c.font = `800 52px ${FONT}`; c.fillStyle = 'rgba(255,251,244,0.96)'; c.fill(roundRect(this.x(i) - 110, 712, 220, 78, 39)); c.fillStyle = '#2f1747'; c.fillText(v.name, this.x(i), 753); }
     });
     drawKith(c, 'tutto', 200, 1040, 1.05, { ...REST_POSE, armR: 2.2, armL: 0.6 });
     c.font = `600 40px ${FONT}`; c.fillStyle = '#fff'; c.fillText('◀ ▶ then OK, or tap', W / 2, 920);
