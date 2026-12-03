@@ -253,7 +253,7 @@ export const VigorPlayer: React.FC<Props> = ({ muted = false, clock }) => {
             <div className="font-semibold" style={{ fontSize: '2cqw' }}>
               {classOn ? `${now.pos.block.plan.title} · ${now.pos.block.level}` : 'Health magazine'}
             </div>
-            {classOn && <div className="text-white/55" style={{ fontSize: '1.1cqw' }}>{seg!.phase}</div>}
+            {classOn && <div className="text-white/55" style={{ fontSize: '1.1cqw' }}>{{ 'warm-up': 'Warm-up', main: 'Main set', 'cool-down': 'Cool-down', magazine: '' }[seg!.phase]}</div>}
           </div>
 
           {classOn && exercise && (
@@ -288,7 +288,8 @@ export const VigorPlayer: React.FC<Props> = ({ muted = false, clock }) => {
             </div>
           )}
 
-          <div className="absolute inset-x-[10%] bottom-[5%] flex flex-col items-center gap-[0.6cqw] pointer-events-none">
+          {/* starts right of Live TV+'s share card (bottom-left, up to 260px), so the notice is never under it */}
+          <div className="absolute left-[24%] right-[10%] bottom-[5%] flex flex-col items-center gap-[0.6cqw] pointer-events-none">
             {now.line && (
               <div className="rounded-lg bg-black/70 px-[1.6%] py-[0.7%] text-center max-w-full" style={{ fontSize: '1.7cqw' }} aria-live="off">
                 <span className="text-fuchsia-200">{HOSTS[now.line.who].name}: </span>{now.line.text}
