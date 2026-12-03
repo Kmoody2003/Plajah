@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 330" role="img" aria-label="Plajah Motorsport Apex">
+  <defs><linearGradient id="sv" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="100">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.55" stop-color="#dfe1e5"/><stop offset="1" stop-color="#9ea3aa"/></linearGradient><linearGradient id="ringg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#8f949b"/></linearGradient></defs>
+  <g transform="translate(380 66)">
+    <circle r="58" fill="#0b0b0d" stroke="url(#ringg)" stroke-width="1.5"/>
+    <circle r="52.78" fill="none" stroke="#c9b28b" stroke-width="0.7"/>
+    <circle r="38.86" fill="none" stroke="#c9b28b" stroke-width="0.7"/>
+    <path id="mTop" d="M-45.82,0 A45.82,45.82 0 0 1 45.82,0" fill="none"/>
+    <path id="mBot" d="M-45.82,0 A45.82,45.82 0 0 0 45.82,0" fill="none"/>
+    <text font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-size="6.67" font-weight="400" letter-spacing="2.9000000000000004" fill="#e6e7ea"><textPath href="#mTop" startOffset="50%" text-anchor="middle">PLAJAH MOTORSPORT</textPath></text>
+    <text font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-size="6.67" font-weight="400" letter-spacing="3.19" fill="#c9b28b" dy="4.930000000000001"><textPath href="#mBot" startOffset="50%" text-anchor="middle">DETROIT</textPath></text>
+    <g transform="scale(0.49300000000000005) translate(-47 -58)"><path fill="url(#sv)" d="M42,0 H50 L94,100 H77 Z M42,0 H46 L4,100 H0 Z M16,64 H67 V67 H16 Z"/></g>
+    <path d="M-29,24.36 C-11.600000000000001,17.4 11.600000000000001,20.88 29,11.600000000000001" fill="none" stroke="#c9b28b" stroke-width="1.288888888888889" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(135 150) scale(1.15)"><g fill="url(#sv)" fill-rule="nonzero">
+    <path d="M42,0 H50 L94,100 H77 Z M42,0 H46 L4,100 H0 Z M16,64 H67 V67 H16 Z"/>
+    <path transform="translate(128 0)" d="M0,0 H15 V100 H0 Z M15,0 H40 C62,0 74,12 74,28 C74,44 62,56 40,56 H15 V52.5 H40 C55,52.5 62,42 62,28 C62,14 55,3.5 40,3.5 H15 Z"/>
+    <path transform="translate(236 0)" d="M0,0 H15 V100 H0 Z M15,0 H62 V3.5 H15 Z M15,48 H54 V51.5 H15 Z M15,96.5 H64 V100 H15 Z"/>
+    <path transform="translate(334 0)" d="M0,0 H17 L92,100 H75 Z M88,0 H92 L4,100 H0 Z"/>
+  </g></g>
+  <g transform="translate(380 292)"><path d="M-245,0 H-14 M14,0 H245" stroke="#c9b28b" stroke-width="1"/><path d="M0,-6 L6,0 L0,6 L-6,0 Z" fill="#c9b28b"/></g>
+  <text x="380" y="322" text-anchor="middle" font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-weight="300" font-size="13" letter-spacing="12" fill="#c4c7cc">OPEN-WORLD RACING</text>
+</svg>

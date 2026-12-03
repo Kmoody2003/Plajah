@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 240" role="img" aria-label="Plajah Motorsport Apex">
+  <defs><linearGradient id="chrome" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.44" stop-color="#d9dde3"/>
+      <stop offset="0.5" stop-color="#5c6573"/><stop offset="0.62" stop-color="#9aa2ad"/>
+      <stop offset="1" stop-color="#f4f6f8"/></linearGradient><linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.44" stop-color="#d9dde3"/>
+      <stop offset="0.5" stop-color="#5c6573"/><stop offset="0.62" stop-color="#9aa2ad"/>
+      <stop offset="1" stop-color="#f4f6f8"/></linearGradient>
+    <clipPath id="sh"><path transform="translate(24 24) scale(0.95) translate(4.2 5)" d="M10,0 H150 L160,10 V96 C160,150 120,182 80,200 C40,182 0,150 0,96 V10 Z"/></clipPath>
+  </defs>
+  <g transform="translate(20 18)">
+    <path d="M10,0 H150 L160,10 V96 C160,150 120,182 80,200 C40,182 0,150 0,96 V10 Z" transform="scale(1.05)" fill="url(#rim)"/>
+    <g clip-path="url(#sh)" transform="translate(-20 -18)">
+      <rect x="0" y="0" width="240" height="120" fill="#b3121b"/>
+      <rect x="0" y="120" width="240" height="140" fill="#0e1a2b"/>
+      <!-- the racing line: in wide, clip the apex, out wide -->
+      <path d="M40 215 C 70 170, 96 150, 104 128 S 140 70, 200 40" fill="none" stroke="#efe6d2" stroke-width="10" stroke-linecap="round"/>
+      <circle cx="104" cy="128" r="11" fill="#0e1a2b" stroke="#efe6d2" stroke-width="5"/>
+      <g fill="#efe6d2"><circle cx="48" cy="48" r="4"/><circle cx="68" cy="48" r="4"/><circle cx="88" cy="48" r="4"/></g>
+    </g>
+  </g>
+  <text x="230" y="62" font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-weight="700" font-size="21" letter-spacing="11" fill="#efe6d2">PLAJAH MOTORSPORT</text>
+  <g transform="translate(230 82)">
+    <g transform="translate(4 5)" fill="#000" opacity="0.55" fill-rule="evenodd">
+    <path d="M0,100 L44,0 H86 L130,100 H102 L94,80 H36 L28,100 Z M45,58 H85 L70,22 H60 Z"/>
+    <path transform="translate(146 0)" d="M0,0 H100 L120,20 V52 L100,72 H26 V100 H0 Z M26,22 H90 L94,26 V46 L90,50 H26 Z"/>
+    <path transform="translate(282 0)" d="M14,0 H110 V22 H26 V39 H92 V61 H26 V78 H110 V100 H14 L0,86 V14 Z"/>
+    <path transform="translate(408 0)" d="M0,0 H32 L65,36 L98,0 H130 L82,50 L130,100 H98 L65,64 L32,100 H0 L48,50 Z"/>
+  </g>
+    <g fill="url(#chrome)" stroke="#2a313b" stroke-width="2" fill-rule="evenodd">
+    <path d="M0,100 L44,0 H86 L130,100 H102 L94,80 H36 L28,100 Z M45,58 H85 L70,22 H60 Z"/>
+    <path transform="translate(146 0)" d="M0,0 H100 L120,20 V52 L100,72 H26 V100 H0 Z M26,22 H90 L94,26 V46 L90,50 H26 Z"/>
+    <path transform="translate(282 0)" d="M14,0 H110 V22 H26 V39 H92 V61 H26 V78 H110 V100 H14 L0,86 V14 Z"/>
+    <path transform="translate(408 0)" d="M0,0 H32 L65,36 L98,0 H130 L82,50 L130,100 H98 L65,64 L32,100 H0 L48,50 Z"/>
+  </g>
+  </g>
+  <rect x="230" y="198" width="538" height="3" fill="#b3121b"/>
+  <text x="230" y="226" font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-weight="600" font-size="14" letter-spacing="8" fill="#9aa2ad">MOTOR CITY BUILT</text>
+</svg>

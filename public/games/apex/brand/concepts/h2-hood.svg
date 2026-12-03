@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 280" role="img" aria-label="Plajah Motorsport Apex">
+  <defs><linearGradient id="sv" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="100">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.55" stop-color="#dfe1e5"/><stop offset="1" stop-color="#9ea3aa"/></linearGradient><linearGradient id="ringg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#8f949b"/></linearGradient></defs>
+  <text x="380" y="40" text-anchor="middle" font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-weight="300" font-size="17" letter-spacing="14" fill="#e6e7ea">PLAJAH MOTORSPORT</text>
+  <g transform="translate(135 62) scale(1.15)"><g fill="url(#sv)" fill-rule="nonzero">
+    <path d="M42,0 H50 L94,100 H77 Z M42,0 H46 L4,100 H0 Z M16,64 H67 V67 H16 Z"/>
+    <path transform="translate(128 0)" d="M0,0 H15 V100 H0 Z M15,0 H40 C62,0 74,12 74,28 C74,44 62,56 40,56 H15 V52.5 H40 C55,52.5 62,42 62,28 C62,14 55,3.5 40,3.5 H15 Z"/>
+    <path transform="translate(236 0)" d="M0,0 H15 V100 H0 Z M15,0 H62 V3.5 H15 Z M15,48 H54 V51.5 H15 Z M15,96.5 H64 V100 H15 Z"/>
+    <path transform="translate(334 0)" d="M0,0 H17 L92,100 H75 Z M88,0 H92 L4,100 H0 Z"/>
+  </g></g>
+  <g transform="translate(380 222)"><path d="M-245,0 H-38 M38,0 H245" stroke="#c9b28b" stroke-width="1"/></g>
+  <g transform="translate(380 222)">
+    <circle r="32" fill="#0b0b0d" stroke="url(#ringg)" stroke-width="1.5"/>
+    <circle r="29.12" fill="none" stroke="#c9b28b" stroke-width="0.7"/>
+    
+    <g transform="scale(0.4) translate(-47 -58)"><path fill="url(#sv)" d="M42,0 H50 L94,100 H77 Z M42,0 H46 L4,100 H0 Z M16,64 H67 V67 H16 Z"/></g>
+    <path d="M-16,13.44 C-6.4,9.6 6.4,11.52 16,6.4" fill="none" stroke="#c9b28b" stroke-width="1.2" stroke-linecap="round"/>
+  </g>
+  <text x="380" y="272" text-anchor="middle" font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-weight="400" font-size="11" letter-spacing="10" fill="#c9b28b">DETROIT</text>
+</svg>

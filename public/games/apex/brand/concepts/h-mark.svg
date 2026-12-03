@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Apex"><defs><linearGradient id="sv" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="100">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.55" stop-color="#dfe1e5"/><stop offset="1" stop-color="#9ea3aa"/></linearGradient><linearGradient id="ringg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#8f949b"/></linearGradient></defs><rect width="256" height="256" rx="56" fill="#0b0b0d"/><g transform="translate(128 128)">
+    <circle r="108" fill="#0b0b0d" stroke="url(#ringg)" stroke-width="2.347826086956522"/>
+    <circle r="98.28" fill="none" stroke="#c9b28b" stroke-width="0.9391304347826087"/>
+    
+    <g transform="scale(1.35) translate(-47 -58)"><path fill="url(#sv)" d="M42,0 H50 L94,100 H77 Z M42,0 H46 L4,100 H0 Z M16,64 H67 V67 H16 Z"/></g>
+    <path d="M-54,45.36 C-21.6,32.4 21.6,38.879999999999995 54,21.6" fill="none" stroke="#c9b28b" stroke-width="2.4" stroke-linecap="round"/>
+  </g></svg>

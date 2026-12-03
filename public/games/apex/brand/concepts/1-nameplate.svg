@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 260" role="img" aria-label="Plajah Motorsport Apex">
+  <defs><linearGradient id="chrome" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.44" stop-color="#d9dde3"/>
+      <stop offset="0.5" stop-color="#5c6573"/><stop offset="0.62" stop-color="#9aa2ad"/>
+      <stop offset="1" stop-color="#f4f6f8"/></linearGradient><linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.44" stop-color="#d9dde3"/>
+      <stop offset="0.5" stop-color="#5c6573"/><stop offset="0.62" stop-color="#9aa2ad"/>
+      <stop offset="1" stop-color="#f4f6f8"/></linearGradient>
+    <linearGradient id="field" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#16263d"/><stop offset="1" stop-color="#0e1a2b"/></linearGradient>
+  </defs>
+  <rect x="8" y="8" width="744" height="244" rx="38" fill="url(#rim)"/>
+  <rect x="18" y="18" width="724" height="224" rx="30" fill="url(#field)"/>
+  <rect x="26" y="26" width="708" height="208" rx="24" fill="none" stroke="#b3121b" stroke-width="2.5"/>
+  <text x="380" y="66" text-anchor="middle" font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-weight="700" font-size="20" letter-spacing="10" fill="#efe6d2">PLAJAH MOTORSPORT</text>
+  <g transform="translate(111 82)">
+    <g transform="translate(4 5)" fill="#05090f" fill-rule="evenodd">
+    <path d="M0,100 L44,0 H86 L130,100 H102 L94,80 H36 L28,100 Z M45,58 H85 L70,22 H60 Z"/>
+    <path transform="translate(146 0)" d="M0,0 H100 L120,20 V52 L100,72 H26 V100 H0 Z M26,22 H90 L94,26 V46 L90,50 H26 Z"/>
+    <path transform="translate(282 0)" d="M14,0 H110 V22 H26 V39 H92 V61 H26 V78 H110 V100 H14 L0,86 V14 Z"/>
+    <path transform="translate(408 0)" d="M0,0 H32 L65,36 L98,0 H130 L82,50 L130,100 H98 L65,64 L32,100 H0 L48,50 Z"/>
+  </g>
+    <g fill="url(#chrome)" stroke="#2a313b" stroke-width="2" fill-rule="evenodd">
+    <path d="M0,100 L44,0 H86 L130,100 H102 L94,80 H36 L28,100 Z M45,58 H85 L70,22 H60 Z"/>
+    <path transform="translate(146 0)" d="M0,0 H100 L120,20 V52 L100,72 H26 V100 H0 Z M26,22 H90 L94,26 V46 L90,50 H26 Z"/>
+    <path transform="translate(282 0)" d="M14,0 H110 V22 H26 V39 H92 V61 H26 V78 H110 V100 H14 L0,86 V14 Z"/>
+    <path transform="translate(408 0)" d="M0,0 H32 L65,36 L98,0 H130 L82,50 L130,100 H98 L65,64 L32,100 H0 L48,50 Z"/>
+  </g>
+  </g>
+  <rect x="111" y="198" width="538" height="5" fill="#b3121b"/>
+  <text x="380" y="226" text-anchor="middle" font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-weight="600" font-size="14" letter-spacing="8" fill="#9aa2ad">DETROIT · MICHIGAN</text>
+</svg>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Apex"><defs><linearGradient id="sv" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="100">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.55" stop-color="#dfe1e5"/><stop offset="1" stop-color="#9ea3aa"/></linearGradient><linearGradient id="ringg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#8f949b"/></linearGradient></defs><rect width="256" height="256" rx="56" fill="#0b0b0d"/><g transform="translate(128 128)">
+    <circle r="112" fill="#0b0b0d" stroke="url(#ringg)" stroke-width="2.4347826086956523"/>
+    <circle r="101.92" fill="none" stroke="#c9b28b" stroke-width="0.9739130434782609"/>
+    <circle r="75.04" fill="none" stroke="#c9b28b" stroke-width="0.9739130434782609"/>
+    <path id="mTop" d="M-88.48,0 A88.48,88.48 0 0 1 88.48,0" fill="none"/>
+    <path id="mBot" d="M-88.48,0 A88.48,88.48 0 0 0 88.48,0" fill="none"/>
+    <text font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-size="12.88" font-weight="400" letter-spacing="5.6000000000000005" fill="#e6e7ea"><textPath href="#mTop" startOffset="50%" text-anchor="middle">PLAJAH MOTORSPORT</textPath></text>
+    <text font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-size="12.88" font-weight="400" letter-spacing="6.16" fill="#c9b28b" dy="9.520000000000001"><textPath href="#mBot" startOffset="50%" text-anchor="middle">DETROIT</textPath></text>
+    <g transform="scale(0.9520000000000001) translate(-47 -58)"><path fill="url(#sv)" d="M42,0 H50 L94,100 H77 Z M42,0 H46 L4,100 H0 Z M16,64 H67 V67 H16 Z"/></g>
+    <path d="M-56,47.04 C-22.400000000000002,33.6 22.400000000000002,40.32 56,22.400000000000002" fill="none" stroke="#c9b28b" stroke-width="2.488888888888889" stroke-linecap="round"/>
+  </g></svg>

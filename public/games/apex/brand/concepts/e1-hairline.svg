@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 250" role="img" aria-label="Plajah Motorsport Apex">
+  <defs><linearGradient id="sv" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="100">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.55" stop-color="#dfe1e5"/><stop offset="1" stop-color="#9ea3aa"/></linearGradient><linearGradient id="sv2" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="100">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.55" stop-color="#dfe1e5"/><stop offset="1" stop-color="#9ea3aa"/></linearGradient><clipPath id="band"><rect x="-10" y="0" width="500" height="100"/></clipPath></defs>
+  <g transform="translate(380 40)"><g transform="scale(1)">
+    <path d="M0,-30 L17,0 L0,30 L-17,0 Z" fill="none" stroke="#c9b28b" stroke-width="1.6"/>
+    <path d="M-6,13 C-3,6 -1,2 0,0 S 3,-6 6,-13" fill="none" stroke="url(#sv)" stroke-width="2.4" stroke-linecap="round"/>
+    <circle r="2.6" fill="#c9b28b"/></g></g>
+  <g transform="translate(153 92)"><g clip-path="url(#band)" fill="none" stroke="url(#sv2)" stroke-width="4" stroke-linejoin="miter">
+    <path d="M0,100 L45,0 L90,100 M19,64 H71"/>
+    <path transform="translate(150 0)" d="M2,100 V2 H38 C58,2 64,13 64,27 C64,41 58,52 38,52 H2"/>
+    <path transform="translate(262 0)" d="M60,2 H2 V98 H60 M2,50 H50"/>
+    <path transform="translate(370 0)" d="M0,0 L84,100 M84,0 L0,100"/>
+  </g></g>
+  <g stroke="#c9b28b" stroke-width="1"><path d="M153 222 H252"/><path d="M508 222 H607"/></g>
+  <text x="380" y="227" text-anchor="middle" font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-weight="400" font-size="14" letter-spacing="9" fill="#c9b28b">PLAJAH MOTORSPORT</text>
+</svg>

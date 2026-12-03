@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Apex"><defs><linearGradient id="sv" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="100">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.55" stop-color="#dfe1e5"/><stop offset="1" stop-color="#9ea3aa"/></linearGradient><linearGradient id="ringg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#8f949b"/></linearGradient></defs><rect width="256" height="256" rx="56" fill="#0b0b0d"/><g transform="translate(128 128)">
+    <circle r="112" fill="none" stroke="url(#ringg)" stroke-width="2"/>
+    <circle r="104" fill="none" stroke="#c9b28b" stroke-width="0.8"/>
+    <circle r="82" fill="none" stroke="#c9b28b" stroke-width="0.8"/>
+    <path id="arcTop" d="M-93,0 A93,93 0 0 1 93,0" fill="none"/>
+    <path id="arcBot" d="M-93,0 A93,93 0 0 0 93,0" fill="none"/>
+    <text font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-size="10.5" font-weight="400" letter-spacing="4.5" fill="#e6e7ea"><textPath href="#arcTop" startOffset="50%" text-anchor="middle">PLAJAH MOTORSPORT</textPath></text>
+    <text font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-size="10.5" font-weight="400" letter-spacing="5" fill="#c9b28b" dy="8"><textPath href="#arcBot" startOffset="50%" text-anchor="middle">DETROIT</textPath></text>
+    <path d="M-40,40 C-18,26 -8,12 0,0 S 18,-28 40,-40" fill="none" stroke="url(#sv)" stroke-width="5" stroke-linecap="round"/>
+    <circle r="5" fill="#0b0b0d" stroke="#c9b28b" stroke-width="2"/>
+  </g></svg>

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 250" role="img" aria-label="Plajah Motorsport Apex">
+  <rect x="0" y="92" width="760" height="22" fill="#b3121b"/>
+  <rect x="0" y="126" width="760" height="22" fill="#b3121b"/>
+  <text x="111" y="56" font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-weight="800" font-size="20" letter-spacing="10" fill="#efe6d2">PLAJAH MOTORSPORT</text>
+  <g transform="translate(111 70)">
+    <g fill="#0e1a2b" stroke="#0e1a2b" stroke-width="16" stroke-linejoin="round" fill-rule="evenodd">
+    <path d="M0,100 L44,0 H86 L130,100 H102 L94,80 H36 L28,100 Z M45,58 H85 L70,22 H60 Z"/>
+    <path transform="translate(146 0)" d="M0,0 H100 L120,20 V52 L100,72 H26 V100 H0 Z M26,22 H90 L94,26 V46 L90,50 H26 Z"/>
+    <path transform="translate(282 0)" d="M14,0 H110 V22 H26 V39 H92 V61 H26 V78 H110 V100 H14 L0,86 V14 Z"/>
+    <path transform="translate(408 0)" d="M0,0 H32 L65,36 L98,0 H130 L82,50 L130,100 H98 L65,64 L32,100 H0 L48,50 Z"/>
+  </g>
+    <g fill="#efe6d2" stroke="#efe6d2" stroke-width="5" stroke-linejoin="miter" fill-rule="evenodd">
+    <path d="M0,100 L44,0 H86 L130,100 H102 L94,80 H36 L28,100 Z M45,58 H85 L70,22 H60 Z"/>
+    <path transform="translate(146 0)" d="M0,0 H100 L120,20 V52 L100,72 H26 V100 H0 Z M26,22 H90 L94,26 V46 L90,50 H26 Z"/>
+    <path transform="translate(282 0)" d="M14,0 H110 V22 H26 V39 H92 V61 H26 V78 H110 V100 H14 L0,86 V14 Z"/>
+    <path transform="translate(408 0)" d="M0,0 H32 L65,36 L98,0 H130 L82,50 L130,100 H98 L65,64 L32,100 H0 L48,50 Z"/>
+  </g>
+  </g>
+  <g fill="#efe6d2" transform="translate(380 214)">
+    <path d="M-150,0 H-30" stroke="#efe6d2" stroke-width="2"/><path d="M30,0 H150" stroke="#efe6d2" stroke-width="2"/>
+    <path d="M0,-11 L3.2,-3.4 L11,-3.4 L4.8,1.4 L7,9 L0,4.4 L-7,9 L-4.8,1.4 L-11,-3.4 L-3.2,-3.4 Z"/>
+  </g>
+  <text x="380" y="245" text-anchor="middle" font-family="Outfit, 'Segoe UI', Arial, sans-serif" font-weight="600" font-size="13" letter-spacing="8" fill="#efe6d2" opacity="0.8">DETROIT · MICHIGAN</text>
+</svg>
