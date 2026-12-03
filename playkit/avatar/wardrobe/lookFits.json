@@ -6473,7 +6473,9 @@
    "mouthCorners": -0.12,
    "chinWidth": -0.2,
    "eyeSize": 0.05
-  }
+  },
+  "skin": "#d1c0b1",
+  "hairColor": "#2b2319"
  },
  "athletic-casual": {
   "hairShape": {
@@ -12529,7 +12531,9 @@
    "mouthHeight": 0.63,
    "noseHeight": 0.12,
    "chest": 0.18
-  }
+  },
+  "skin": "#d6c2b6",
+  "hairColor": "#100e0b"
  },
  "athletic-woman": {
   "hairShape": {
@@ -18997,7 +19001,9 @@
    "jawDrop": 0.03,
    "shoulders": -0.31,
    "mouthHeight": 0.3
-  }
+  },
+  "skin": "#dad3cd",
+  "hairColor": "#100f0c"
  },
  "asset-sheet": {
   "hairShape": {
@@ -25142,7 +25148,9 @@
    "cheekFull": 0.13,
    "headOval": -0.05,
    "browHeight": 0.3
-  }
+  },
+  "skin": "#ccc2bb",
+  "hairColor": "#0b0b08"
  },
  "character-sheet": {
   "hairShape": {
@@ -31373,7 +31381,9 @@
    "headHeight": 0.35,
    "eyeSize": -0.35,
    "eyeSpacing": -0.35
-  }
+  },
+  "skin": "#cbb8ab",
+  "hairColor": "#2c313b"
  },
  "character-woman": {
   "hairShape": {
@@ -36428,7 +36438,9 @@
    "chinHeight": -0.42,
    "chest": 0.62,
    "neckWidth": 0.12
-  }
+  },
+  "skin": "#dac8bd",
+  "hairColor": "#3a2e24"
  },
  "doctor": {
   "hairShape": {
@@ -42534,7 +42546,9 @@
    "mouthCorners": 0.08,
    "chinProject": 0.28,
    "chest": 0.43
-  }
+  },
+  "skin": "#d0b7a5",
+  "hairColor": "#0b0b0b"
  },
  "minimal": {
   "hairShape": {
@@ -49119,7 +49133,9 @@
    "hips": -0.68,
    "noseHeight": 0.3,
    "mouthHeight": 0.5
-  }
+  },
+  "skin": "#ebd6c4",
+  "hairColor": "#211910"
  },
  "craftsman": {
   "hairShape": {
@@ -55196,7 +55212,9 @@
    "lipLower": 0.05,
    "headWidth": 0.05,
    "noseNostrils": 0.08
-  }
+  },
+  "skin": "#dac3b8",
+  "hairColor": "#9e8d7f"
  },
  "elder-gent": {
   "hairShape": {
@@ -61407,7 +61425,9 @@
    "noseWidth": -0.51,
    "noseHump": -0.69,
    "eyeSize": 0.3
-  }
+  },
+  "skin": "#c6beb2",
+  "hairColor": "#9b9087"
  },
  "architect": {
   "hairShape": {
@@ -67955,7 +67975,9 @@
    "noseNostrils": 0.13,
    "thighs": 0.07,
    "chinProject": 0.26
-  }
+  },
+  "skin": "#dfc3ae",
+  "hairColor": "#1b1815"
  },
  "artist": {
   "hairShape": {
@@ -74498,7 +74520,9 @@
    "mouthHeight": 0.3,
    "lipLower": -0.18,
    "mouthCorners": -0.3
-  }
+  },
+  "skin": "#d9c0ad",
+  "hairColor": "#0b0a08"
  },
  "field-jacket": {
   "body": {
@@ -80985,7 +81009,9 @@
    "chinWidth": 0.45,
    "belly": 0.25,
    "headHeight": 0.65
-  }
+  },
+  "skin": "#e7d1c5",
+  "hairColor": "#6c5b4d"
  },
  "character-f1": {
   "hairShape": {
@@ -86157,7 +86183,9 @@
    "mouthWidth": 0.35,
    "cheekBones": 0.44,
    "noseWidth": -0.42
-  }
+  },
+  "skin": "#d1beac",
+  "hairColor": "#0f0d0b"
  },
  "character-f2": {
   "hairShape": {
@@ -92615,7 +92643,9 @@
    "cupidsBow": -0.59,
    "neckWidth": 0.37,
    "eyeTilt": -0.08
-  }
+  },
+  "skin": "#d4c1b2",
+  "hairColor": "#212120"
  },
  "game-avatar": {
   "hairShape": {
@@ -99330,7 +99360,9 @@
    "mouthWidth": 0.35,
    "thighs": 0.06,
    "neckWidth": 0.37
-  }
+  },
+  "skin": "#ded0c3",
+  "hairColor": "#0e0c08"
  },
  "biker": {
   "hairShape": {
@@ -105363,7 +105395,9 @@
    "noseHump": 1,
    "belly": 0.49,
    "neckWidth": -0.62
-  }
+  },
+  "skin": "#c9bcaf",
+  "hairColor": "#060707"
  },
  "character-m1": {
   "hairShape": {
@@ -111357,7 +111391,9 @@
    "noseNostrils": -0.34,
    "lipLower": -0.2,
    "headRound": 0.3
-  }
+  },
+  "skin": "#d1c1b5",
+  "hairColor": "#121311"
  },
  "worker": {
   "hairShape": {
@@ -117477,7 +117513,9 @@
    "eyeBags": -0.18,
    "noseLength": -0.15,
    "chinProject": -0.23
-  }
+  },
+  "skin": "#c6b6aa",
+  "hairColor": "#080805"
  },
  "smart-casual": {
   "hairShape": {
@@ -122639,7 +122677,9 @@
    "eyeOpen": 0.29,
    "headHeight": -0.35,
    "eyeFold": -0.15
-  }
+  },
+  "skin": "#d2c5bd",
+  "hairColor": "#130c05"
  },
  "weekend": {
   "hairShape": {
@@ -128650,7 +128690,9 @@
    "noseHeight": -0.35,
    "lipUpper": -0.49,
    "lipLower": -0.08
-  }
+  },
+  "skin": "#9e8371",
+  "hairColor": "#0f0e0d"
  },
  "city-woman": {
   "hairShape": {
@@ -134238,7 +134280,9 @@
    "browHeight": 0.95,
    "jawDrop": 0.2,
    "noseHeight": 0.3
-  }
+  },
+  "skin": "#d5cac6",
+  "hairColor": "#070605"
  },
  "young-male": {
   "hairShape": {
@@ -140497,7 +140541,9 @@
    "noseNostrils": -0.3,
    "noseHeight": 0.15,
    "cupidsBow": 0.2
-  }
+  },
+  "skin": "#f2ddce",
+  "hairColor": "#090908"
  },
  "maker": {
   "hairShape": {
@@ -147171,7 +147217,9 @@
    "thighs": -0.5,
    "noseHeight": 0.3,
    "neckWidth": 0.25
-  }
+  },
+  "skin": "#d6c8b9",
+  "hairColor": "#12110d"
  },
  "outdoorsman": {
   "hairShape": {
@@ -153225,7 +153273,9 @@
    "noseHeight": -0.52,
    "cheekBones": 0.97,
    "chest": -0.43
-  }
+  },
+  "skin": "#d1c1bc",
+  "hairColor": "#64574c"
  },
  "grandmother": {
   "hairShape": {
@@ -159679,7 +159729,9 @@
    "headRound": 0.75,
    "thighs": 0.12,
    "headWidth": -0.6
-  }
+  },
+  "skin": "#c4b0a3",
+  "hairColor": "#50483f"
  },
  "trainer": {
   "hairShape": {
@@ -164846,7 +164898,9 @@
    "lipUpper": 0.07,
    "jawDrop": 0.02,
    "eyeOpen": -0.02
-  }
+  },
+  "skin": "#d0c0b2",
+  "hairColor": "#141414"
  },
  "weekend-dad": {
   "hairShape": {
@@ -170828,7 +170882,9 @@
    "thighs": -0.24,
    "mouthWidth": 0.09,
    "mouthHeight": 0.18
-  }
+  },
+  "skin": "#d7cbc5",
+  "hairColor": "#2b2117"
  },
  "suit": {
   "hairShape": {
@@ -176821,7 +176877,9 @@
    "noseHeight": -0.08,
    "lipUpper": 0.29,
    "headHeight": 0.2
-  }
+  },
+  "skin": "#d6cdc8",
+  "hairColor": "#191715"
  },
  "counsel": {
   "hairShape": {
@@ -183282,6 +183340,8 @@
    "eyeFold": -0.6,
    "mouthWidth": 0.18,
    "mouthCorners": 0.05
-  }
+  },
+  "skin": "#dbcac0",
+  "hairColor": "#3f362d"
  }
 }
