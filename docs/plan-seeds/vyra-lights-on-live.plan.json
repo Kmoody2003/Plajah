@@ -1,0 +1,586 @@
+{
+  "ops": [
+    {
+      "kind": "project",
+      "doc": {
+        "id": "p_vyra_lights_on_live",
+        "ownerUid": "__OWNER_UID__",
+        "spaceId": "u___OWNER_UID__",
+        "members": [],
+        "memberUids": [],
+        "name": "VYRA: Lights On (Live)",
+        "color": "magenta",
+        "dueDate": null,
+        "archived": false,
+        "order": 1796270973364,
+        "links": [],
+        "brief": [
+          {
+            "id": "b01",
+            "kind": "h1",
+            "text": "VYRA: Lights On (Live)"
+          },
+          {
+            "id": "b02",
+            "kind": "p",
+            "text": "VYRA's first live album, \"Era 2: Main Stage\" on her persona sheet (services/onair/artists.ts): a live set recorded on Plajah Stage, on the RIG_* concert stages with Flux Canvas visuals, made entirely in Chora."
+          },
+          {
+            "id": "b03",
+            "kind": "h2",
+            "text": "Why now"
+          },
+          {
+            "id": "b04",
+            "kind": "p",
+            "text": "Pulse (channel 8.3) runs regular VYRA sets as the road to this album, with VYRA as co-host next to Nova Sinclair. Spec: docs/pulse/pulse-channel-spec.md §8.1a–8.1b."
+          },
+          {
+            "id": "b05",
+            "kind": "h2",
+            "text": "Sound"
+          },
+          {
+            "id": "b06",
+            "kind": "li",
+            "text": "126–150 BPM melodic bass and progressive house; huge builds into clean, punchy drops"
+          },
+          {
+            "id": "b07",
+            "kind": "li",
+            "text": "Pads and basses resampled from recorded electrical hum (MEKA sampler / KERA); MEKA drum synth kit"
+          },
+          {
+            "id": "b08",
+            "kind": "li",
+            "text": "One vocal-chop hook per track; drop count-ins on the mic in a designed, original voice, never a clone of a real singer"
+          },
+          {
+            "id": "b09",
+            "kind": "h2",
+            "text": "Rules"
+          },
+          {
+            "id": "b10",
+            "kind": "li",
+            "text": "VYRA is an AI character and says so; credits read \"made in Chora\" plus her producer"
+          },
+          {
+            "id": "b11",
+            "kind": "li",
+            "text": "Every visual passes the flash-safety limits in the Pulse spec §6.2 (no strobes, at most 3 flashes a second)"
+          }
+        ],
+        "createdAt": 1796270973364,
+        "updatedAt": 1796270973364
+      }
+    },
+    {
+      "kind": "task",
+      "doc": {
+        "id": "t_vyra_lol_01",
+        "ownerUid": "__OWNER_UID__",
+        "spaceId": "u___OWNER_UID__",
+        "projectId": "p_vyra_lights_on_live",
+        "title": "Set the release date and the album's scope (how many tracks, set length)",
+        "notes": "",
+        "status": "next",
+        "priority": "high",
+        "dueDate": "2026-12-09",
+        "dueTime": null,
+        "people": [],
+        "checklist": [
+          {
+            "id": "c01",
+            "text": "Pick a release date",
+            "done": false
+          },
+          {
+            "id": "c02",
+            "text": "Decide live-set length (60 or 90 min)",
+            "done": false
+          },
+          {
+            "id": "c03",
+            "text": "Decide which Era 1 singles appear",
+            "done": false
+          }
+        ],
+        "source": null,
+        "sourceKey": null,
+        "progress": null,
+        "doneWhen": null,
+        "order": 1796270973365,
+        "assigneeUids": [],
+        "cheerUids": [],
+        "commentCount": 0,
+        "doneAt": null,
+        "createdAt": 1796270973364,
+        "updatedAt": 1796270973364
+      }
+    },
+    {
+      "kind": "task",
+      "doc": {
+        "id": "t_vyra_lol_02",
+        "ownerUid": "__OWNER_UID__",
+        "spaceId": "u___OWNER_UID__",
+        "projectId": "p_vyra_lights_on_live",
+        "title": "Check the five Era 1 singles in Chora and finish any not done",
+        "notes": "",
+        "status": "next",
+        "priority": "high",
+        "dueDate": "2026-12-16",
+        "dueTime": null,
+        "people": [],
+        "checklist": [
+          {
+            "id": "c01",
+            "text": "Cyan Open",
+            "done": false
+          },
+          {
+            "id": "c02",
+            "text": "Magenta Rain",
+            "done": false
+          },
+          {
+            "id": "c03",
+            "text": "Amber Last Call",
+            "done": false
+          },
+          {
+            "id": "c04",
+            "text": "Ultraviolet",
+            "done": false
+          },
+          {
+            "id": "c05",
+            "text": "White Noise Market",
+            "done": false
+          }
+        ],
+        "source": null,
+        "sourceKey": null,
+        "progress": null,
+        "doneWhen": null,
+        "order": 1796270973366,
+        "assigneeUids": [],
+        "cheerUids": [],
+        "commentCount": 0,
+        "doneAt": null,
+        "createdAt": 1796270973364,
+        "updatedAt": 1796270973364
+      }
+    },
+    {
+      "kind": "task",
+      "doc": {
+        "id": "t_vyra_lol_03",
+        "ownerUid": "__OWNER_UID__",
+        "spaceId": "u___OWNER_UID__",
+        "projectId": "p_vyra_lights_on_live",
+        "title": "Build VYRA's sound pack: hum-resampled pads and basses, MEKA drum kit variants",
+        "notes": "",
+        "status": "next",
+        "priority": "none",
+        "dueDate": "2026-12-23",
+        "dueTime": null,
+        "people": [],
+        "checklist": [
+          {
+            "id": "c01",
+            "text": "Hum recordings into MEKA sampler / KERA programs",
+            "done": false
+          },
+          {
+            "id": "c02",
+            "text": "VYRA variants of the Pulse MEKA kit (spec §3.6)",
+            "done": false
+          },
+          {
+            "id": "c03",
+            "text": "Save as presets in Chora",
+            "done": false
+          }
+        ],
+        "source": null,
+        "sourceKey": null,
+        "progress": null,
+        "doneWhen": null,
+        "order": 1796270973367,
+        "assigneeUids": [],
+        "cheerUids": [],
+        "commentCount": 0,
+        "doneAt": null,
+        "createdAt": 1796270973364,
+        "updatedAt": 1796270973364
+      }
+    },
+    {
+      "kind": "task",
+      "doc": {
+        "id": "t_vyra_lol_04",
+        "ownerUid": "__OWNER_UID__",
+        "spaceId": "u___OWNER_UID__",
+        "projectId": "p_vyra_lights_on_live",
+        "title": "Arrange the live set in Chora: running order, transitions, extended drops, count-in points",
+        "notes": "",
+        "status": "next",
+        "priority": "high",
+        "dueDate": null,
+        "dueTime": null,
+        "people": [],
+        "checklist": [
+          {
+            "id": "c01",
+            "text": "Running order by tempo and key",
+            "done": false
+          },
+          {
+            "id": "c02",
+            "text": "Transitions planned bar by bar",
+            "done": false
+          },
+          {
+            "id": "c03",
+            "text": "Mark count-in moments",
+            "done": false
+          }
+        ],
+        "source": null,
+        "sourceKey": null,
+        "progress": null,
+        "doneWhen": null,
+        "order": 1796270973368,
+        "assigneeUids": [],
+        "cheerUids": [],
+        "commentCount": 0,
+        "doneAt": null,
+        "createdAt": 1796270973364,
+        "updatedAt": 1796270973364
+      }
+    },
+    {
+      "kind": "task",
+      "doc": {
+        "id": "t_vyra_lol_05",
+        "ownerUid": "__OWNER_UID__",
+        "spaceId": "u___OWNER_UID__",
+        "projectId": "p_vyra_lights_on_live",
+        "title": "Pick the concert stage rig and Flux Canvas look for each track; flash-safe pass",
+        "notes": "",
+        "status": "next",
+        "priority": "none",
+        "dueDate": null,
+        "dueTime": null,
+        "people": [],
+        "checklist": [
+          {
+            "id": "c01",
+            "text": "One RIG_* stage per track",
+            "done": false
+          },
+          {
+            "id": "c02",
+            "text": "Visor colour per song key",
+            "done": false
+          },
+          {
+            "id": "c03",
+            "text": "Run the Pulse flash governor rules (spec §6.2, §8.2)",
+            "done": false
+          }
+        ],
+        "source": null,
+        "sourceKey": null,
+        "progress": null,
+        "doneWhen": null,
+        "order": 1796270973369,
+        "assigneeUids": [],
+        "cheerUids": [],
+        "commentCount": 0,
+        "doneAt": null,
+        "createdAt": 1796270973364,
+        "updatedAt": 1796270973364
+      }
+    },
+    {
+      "kind": "task",
+      "doc": {
+        "id": "t_vyra_lol_06",
+        "ownerUid": "__OWNER_UID__",
+        "spaceId": "u___OWNER_UID__",
+        "projectId": "p_vyra_lights_on_live",
+        "title": "Design VYRA's count-in voice (original, never a clone)",
+        "notes": "",
+        "status": "waiting",
+        "priority": "none",
+        "dueDate": null,
+        "dueTime": null,
+        "people": [],
+        "checklist": [
+          {
+            "id": "c01",
+            "text": "Voice brief from her persona sheet",
+            "done": false
+          },
+          {
+            "id": "c02",
+            "text": "Waiting on the ElevenLabs invoice; on-device stand-in af_jessica meanwhile",
+            "done": false
+          }
+        ],
+        "source": null,
+        "sourceKey": null,
+        "progress": null,
+        "doneWhen": null,
+        "order": 1796270973370,
+        "assigneeUids": [],
+        "cheerUids": [],
+        "commentCount": 0,
+        "doneAt": null,
+        "createdAt": 1796270973364,
+        "updatedAt": 1796270973364
+      }
+    },
+    {
+      "kind": "task",
+      "doc": {
+        "id": "t_vyra_lol_07",
+        "ownerUid": "__OWNER_UID__",
+        "spaceId": "u___OWNER_UID__",
+        "projectId": "p_vyra_lights_on_live",
+        "title": "Warm up on Pulse: VYRA sets on 8.3, log the strongest moments for the set list",
+        "notes": "",
+        "status": "waiting",
+        "priority": "none",
+        "dueDate": null,
+        "dueTime": null,
+        "people": [],
+        "checklist": [
+          {
+            "id": "c01",
+            "text": "Needs Pulse Phase 9 (VYRA sets)",
+            "done": false
+          },
+          {
+            "id": "c02",
+            "text": "Review set logs and phone reactions weekly",
+            "done": false
+          }
+        ],
+        "source": null,
+        "sourceKey": null,
+        "progress": null,
+        "doneWhen": null,
+        "order": 1796270973371,
+        "assigneeUids": [],
+        "cheerUids": [],
+        "commentCount": 0,
+        "doneAt": null,
+        "createdAt": 1796270973364,
+        "updatedAt": 1796270973364
+      }
+    },
+    {
+      "kind": "task",
+      "doc": {
+        "id": "t_vyra_lol_08",
+        "ownerUid": "__OWNER_UID__",
+        "spaceId": "u___OWNER_UID__",
+        "projectId": "p_vyra_lights_on_live",
+        "title": "Record the live set on Plajah Stage (multitrack + programme video)",
+        "notes": "",
+        "status": "next",
+        "priority": "high",
+        "dueDate": null,
+        "dueTime": null,
+        "people": [],
+        "checklist": [
+          {
+            "id": "c01",
+            "text": "Stage show file",
+            "done": false
+          },
+          {
+            "id": "c02",
+            "text": "Multitrack capture",
+            "done": false
+          },
+          {
+            "id": "c03",
+            "text": "Programme video for Reello",
+            "done": false
+          }
+        ],
+        "source": null,
+        "sourceKey": null,
+        "progress": null,
+        "doneWhen": null,
+        "order": 1796270973372,
+        "assigneeUids": [],
+        "cheerUids": [],
+        "commentCount": 0,
+        "doneAt": null,
+        "createdAt": 1796270973364,
+        "updatedAt": 1796270973364
+      }
+    },
+    {
+      "kind": "task",
+      "doc": {
+        "id": "t_vyra_lol_09",
+        "ownerUid": "__OWNER_UID__",
+        "spaceId": "u___OWNER_UID__",
+        "projectId": "p_vyra_lights_on_live",
+        "title": "Mix and master (Chora mastering, Airwindows)",
+        "notes": "",
+        "status": "next",
+        "priority": "none",
+        "dueDate": null,
+        "dueTime": null,
+        "people": [],
+        "checklist": [],
+        "source": null,
+        "sourceKey": null,
+        "progress": null,
+        "doneWhen": null,
+        "order": 1796270973373,
+        "assigneeUids": [],
+        "cheerUids": [],
+        "commentCount": 0,
+        "doneAt": null,
+        "createdAt": 1796270973364,
+        "updatedAt": 1796270973364
+      }
+    },
+    {
+      "kind": "task",
+      "doc": {
+        "id": "t_vyra_lol_10",
+        "ownerUid": "__OWNER_UID__",
+        "spaceId": "u___OWNER_UID__",
+        "projectId": "p_vyra_lights_on_live",
+        "title": "Album art and track list in VYRA's visual language",
+        "notes": "",
+        "status": "next",
+        "priority": "none",
+        "dueDate": null,
+        "dueTime": null,
+        "people": [],
+        "checklist": [
+          {
+            "id": "c01",
+            "text": "Prism visor, neon-sign stage",
+            "done": false
+          },
+          {
+            "id": "c02",
+            "text": "Track titles after sign colours",
+            "done": false
+          }
+        ],
+        "source": null,
+        "sourceKey": null,
+        "progress": null,
+        "doneWhen": null,
+        "order": 1796270973374,
+        "assigneeUids": [],
+        "cheerUids": [],
+        "commentCount": 0,
+        "doneAt": null,
+        "createdAt": 1796270973364,
+        "updatedAt": 1796270973364
+      }
+    },
+    {
+      "kind": "task",
+      "doc": {
+        "id": "t_vyra_lol_11",
+        "ownerUid": "__OWNER_UID__",
+        "spaceId": "u___OWNER_UID__",
+        "projectId": "p_vyra_lights_on_live",
+        "title": "Credits, disclosure and splits",
+        "notes": "",
+        "status": "next",
+        "priority": "none",
+        "dueDate": null,
+        "dueTime": null,
+        "people": [],
+        "checklist": [
+          {
+            "id": "c01",
+            "text": "AI-character disclosure on the release",
+            "done": false
+          },
+          {
+            "id": "c02",
+            "text": "Credits: Chora sessions + producer",
+            "done": false
+          },
+          {
+            "id": "c03",
+            "text": "Split payouts set up (no held money)",
+            "done": false
+          }
+        ],
+        "source": null,
+        "sourceKey": null,
+        "progress": null,
+        "doneWhen": null,
+        "order": 1796270973375,
+        "assigneeUids": [],
+        "cheerUids": [],
+        "commentCount": 0,
+        "doneAt": null,
+        "createdAt": 1796270973364,
+        "updatedAt": 1796270973364
+      }
+    },
+    {
+      "kind": "task",
+      "doc": {
+        "id": "t_vyra_lol_12",
+        "ownerUid": "__OWNER_UID__",
+        "spaceId": "u___OWNER_UID__",
+        "projectId": "p_vyra_lights_on_live",
+        "title": "Release plan: Afterglow premiere with Nova, Pulse premiere, Chora release, Reello live video, Pulse promo slot",
+        "notes": "",
+        "status": "next",
+        "priority": "high",
+        "dueDate": null,
+        "dueTime": null,
+        "people": [],
+        "checklist": [
+          {
+            "id": "c01",
+            "text": "Nova premieres it on Afterglow (her sheet says VYRA premieres every single there)",
+            "done": false
+          },
+          {
+            "id": "c02",
+            "text": "Pulse promo between sets",
+            "done": false
+          },
+          {
+            "id": "c03",
+            "text": "Chora release page",
+            "done": false
+          }
+        ],
+        "source": null,
+        "sourceKey": null,
+        "progress": null,
+        "doneWhen": null,
+        "order": 1796270973376,
+        "assigneeUids": [],
+        "cheerUids": [],
+        "commentCount": 0,
+        "doneAt": null,
+        "createdAt": 1796270973364,
+        "updatedAt": 1796270973364
+      }
+    }
+  ]
+}
