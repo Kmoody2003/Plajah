@@ -24,7 +24,8 @@ const TELA_PY = process.env.TELA_PY ?? 'D:/Plajah Runtime/tela3d-py/Scripts/pyth
 const WEB = join(process.cwd(), 'public/games/apex/avatar/heads');
 mkdirSync(WEB, { recursive: true });
 const files = readdirSync(CLIPS);
-const only = process.argv.slice(2);
+const textureOnly = process.argv.includes('--texture');        // keep the fitted shape, redo the skin picture
+const only = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 
 function run(label: string, cmd: string, argv: string[]): boolean {
   const r = spawnSync(cmd, argv, { encoding: 'utf8', maxBuffer: 1 << 26 });
@@ -45,8 +46,8 @@ for (const [look, hash] of Object.entries(LOOK_TURNTABLES)) {
   console.log(`${look}  (${file})`);
   const fit = (extra: string[]) => run(`fit ${extra.join(' ')}`.trim(), ...tsx(['scripts/avatar/fitHead.ts', look, ...extra]));
   const outline = () => run('outline', TELA_PY, ['-I', 'scripts/avatar/turntableOutline.py', clip, look]);
-  const ok = run('shape', SYS_PY, ['-P', 'scripts/avatar/turntableShape.py', clip, look])
-    && fit(['--landmarks']) && outline() && fit([]) && outline() && fit([])
+  const ok = (textureOnly || (run('shape', SYS_PY, ['-P', 'scripts/avatar/turntableShape.py', clip, look])
+    && fit(['--landmarks']) && outline() && fit([]) && outline() && fit([])))
     && run('texture', TELA_PY, ['-I', 'scripts/avatar/turntableTexture.py', clip, look, '2048', join(WEB, `${look}.webp`)])
     && fit(['--publish']);
   (ok ? done : failed).push(look);

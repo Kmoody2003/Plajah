@@ -160,6 +160,21 @@ colour = np.zeros((len(X), 3))
 colour[seen] = acc[seen] / wsum[seen][:, None]
 colour[mirrored] = acc2[mirrored] / wsum2[mirrored][:, None]
 known = seen | mirrored
+# clothes on the neck (a collar, a scarf) are not skin: below the chin and within 8 cm of the cut, what is far from the cheeks' colour is
+# dropped and filled from the skin around it, so the body's neck is not painted with a shirt
+def lab(c):
+    return cv2.cvtColor(np.clip(c, 0, 255).astype(np.uint8).reshape(-1, 1, 3), cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float32)
+ybase = P[main, 1].min()
+cheek = seen & (X[:, 1] > ybase + 0.15) & (X[:, 1] < ybase + 0.19) & (Nn[:, 2] > 0.6)
+skin_ref = np.median(colour[cheek], 0) if cheek.sum() > 500 else np.median(colour[seen], 0)
+sl = lab(skin_ref[None])[0]; cl = lab(colour)
+chin_y = float((sf * Rf @ np.array(lm["points"][152]) + tf)[1])           # the chin's height on the fitted head
+cloth = known & (dcut_t < 0.08) & (X[:, 1] < chin_y - 0.02) & ((np.hypot(cl[:, 1] - sl[1], cl[:, 2] - sl[2]) > 10) | (cl[:, 0] > sl[0] + 38) | (cl[:, 0] < sl[0] - 45))
+# a scarf or high collar reaches further up: there only plainly dyed cloth (redder than the skin, or blue) is dropped,
+# so a grey beard under the chin stays
+cloth |= known & (dcut_t < 0.14) & (X[:, 1] < chin_y - 0.008) & ((cl[:, 1] > sl[1] + 10) | (cl[:, 2] < 124))
+seen_skin = seen & ~cloth
+colour[cloth] = skin_ref * 0.88                              # painted with the person's own skin tone, a little shaded
 
 tex = np.zeros((SIZE, SIZE, 3), np.float32); have = np.zeros((SIZE, SIZE), np.uint8)
 tex[ys[known], xs[known]] = colour[known]; have[ys[known], xs[known]] = 1
@@ -176,14 +191,16 @@ alpha = np.maximum(alpha, cv2.dilate(alpha, np.ones((5, 5), np.uint8)) * (tid ==
 rgba = np.dstack([np.clip(filled, 0, 255).astype(np.uint8), np.clip(alpha * 255, 0, 255).astype(np.uint8)])
 cv2.imwrite(os.path.join(HEADS, f"{look}-albedo.png"), rgba)
 # the neck's colour (seen skin 1–5 cm above the cut): the tone the body's skin is set to, so the join doesn't show
-nk = seen & (dcut_t > 0.01) & (dcut_t < 0.05) & (alpha_t > 0)
-neck = np.median(colour[nk], 0) if nk.sum() > 200 else np.median(colour[seen], 0)
+nk = seen_skin & (dcut_t > 0.01) & (dcut_t < 0.05) & (alpha_t > 0)
+neck = np.median(colour[nk], 0) if nk.sum() > 2000 else skin_ref * 0.9
+if lab(neck[None])[0, 0] < sl[0] - 22:                     # a neck in deep shade is not the body's colour
+    neck = skin_ref * 0.85
 neck_hex = "#%02x%02x%02x" % (int(neck[2]), int(neck[1]), int(neck[0]))
 if len(sys.argv) > 4:                                       # the copy the Character Designer loads
     Image.fromarray(cv2.cvtColor(rgba, cv2.COLOR_BGRA2RGBA)).save(sys.argv[4], "WEBP", quality=88, method=4)
 inside = len(X)
 info = {"size": SIZE, "neckTone": neck_hex, "uvRect": [round(float(u0), 5), round(float(v0), 5), round(float(u1), 5), round(float(v1), 5)], "frames": [int(v["frame"]) for v in views],
-        "seen": round(float(seen.mean()), 3), "mirrored": round(float(mirrored.mean()), 3), "filled": round(float(1 - known.mean()), 3),
+        "seen": round(float(seen.mean()), 3), "mirrored": round(float(mirrored.mean()), 3), "filled": round(float(1 - known.mean()), 3), "cloth": round(float(cloth.mean()), 3),
         "texelMm": round(float(np.sqrt(np.median(np.linalg.norm(np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]), axis=1) / 2) / max(1e-9, np.median(np.abs(np.cross(tex_xy[T[:, 1]] - tex_xy[T[:, 0]], tex_xy[T[:, 2]] - tex_xy[T[:, 0]])) / 2))) * 1000), 3)}
 json.dump(info, open(os.path.join(HEADS, f"{look}-albedo.json"), "w"))
 print(json.dumps(info))

@@ -205,6 +205,12 @@ def profile(f0, f1, sign):
     if not np.isfinite(dx): dx = 0.0
     take(pi, theta, {"R": R.tolist(), "s": s_, "b": (b_ + [dx, dy]).tolist()})
     out_frames[-1]["tracked"] = False; out_frames[-1]["profile"] = True
+    # a real profile shows about the nose the fitted head has, at about the height it sits. When it doesn't (a scarf,
+    # a wireframe pass, hair across the face), the frame still gives texture but must not shape the head.
+    want = protrusion(face_edge(mesh_mask(xy), sign), sign)[0]
+    if not (0.55 * want < float(sm.max()) < 1.8 * want) or abs(dy) > 0.12 * (y_chin - y_brow):
+        out_frames[-1]["approx"] = True
+        print("  (profile not trusted for shape: nose", round(float(sm.max()), 1), "px against", round(float(want), 1), ", shift", round(dy, 1), ")")
     print("profile frame", pi, "turn", theta, "nose stands out", round(float(sm.max()), 1), "px; shift", round(dx, 1), round(dy, 1))
 
 
@@ -220,6 +226,13 @@ if edge is not None:
     full = after is not None and np.sign(after["theta"]) == -sign and abs(after["theta"]) > 8
     prof = next((f for f in out_frames if f.get("profile")), None)
     bi = mid
+    # a full turn comes round the other side: its own profile there. Generated clips do not turn at an even speed, so
+    # the back is taken midway between the two profiles, not midway through the stretch with no face.
+    if full:
+        n0 = len(out_frames)
+        profile(mid + 1, after["frame"], -sign)
+        if prof is not None and len(out_frames) > n0 and out_frames[-1]["frame"] > prof["frame"] + 4:
+            bi = (prof["frame"] + out_frames[-1]["frame"]) // 2
     bgr = frame(bi); m = mask_of(bgr)
     if full or prof is None:
         guess, span = 180.0, 24
@@ -247,11 +260,8 @@ if edge is not None:
             best = (cost, th, R, s_, b_ + [dx, 0])
     if best is not None:
         take(bi, sign * best[1], {"R": best[2].tolist(), "s": best[3], "b": best[4].tolist()})
-        out_frames[-1]["tracked"] = False; out_frames[-1]["back"] = True; out_frames[-1]["approx"] = not full
+        out_frames[-1]["tracked"] = False; out_frames[-1]["back"] = True; out_frames[-1]["approx"] = True   # the turn here is searched, not measured: texture only
         print("furthest frame", bi, "turn", round(sign * best[1], 1), "(guess", round(guess, 1), ") edge mismatch", round(best[0], 2), "px")
-    # a full turn comes round the other side: its own profile there
-    if full:
-        profile(mid + 1, after["frame"], -sign)
 json.dump({"clip": os.path.basename(clip), "width": W, "height": H, "pxPerMetre": S / sf, "frames": out_frames}, open(os.path.join(HEADS, f"{look}-outline.json"), "w"))
 cols = 4
 while len(tiles) % cols:

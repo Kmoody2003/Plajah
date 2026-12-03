@@ -98,6 +98,42 @@ def main():
     X[:, 1] *= -1                                                        # image y is down; ours is up
     X -= (X[33] + X[263]) / 2
     eye = np.linalg.norm(X[263] - X[33]); X /= eye
+    # Check the factorisation against what is known: the nose cannot stand several times further out than the
+    # tracker's guess, and the eye corners must lie across the picture. When a clip's motion lets the free solve slide
+    # into a stretched answer (depth traded against turn), solve again with every frame held to a true rotation:
+    # start from the frontal frame and the tracker's depth, then take turns solving each frame's camera and each
+    # point's place until they agree.
+    span0 = np.linalg.norm(xy[f0, 263] - xy[f0, 33])
+    g0 = -(mz[f0] - (mz[f0, 33] + mz[f0, 263]) / 2) / span0
+    ratio = X[1, 2] / max(1e-6, g0[1])
+    flat_eyes = abs(X[263, 0] - X[33, 0]) < 0.9
+    refit = bool(ratio > 1.5 or ratio < 0.6 or flat_eyes)
+    if refit:
+        c0 = (xy[f0, 33] + xy[f0, 263]) / 2
+        X = np.column_stack([(xy[f0, :, 0] - c0[0]) / span0, -(xy[f0, :, 1] - c0[1]) / span0, g0])
+        wp = np.ones(P); wf = np.ones(F)
+        for it in range(40):
+            Xh = np.hstack([X, np.ones((P, 1))]); sw = np.sqrt(wp)[:, None]
+            rows, rhs, res = [], [], np.zeros((F, P))
+            for f in range(F):
+                sol = np.linalg.lstsq(Xh * sw, xy[f] * sw, rcond=None)[0]
+                U, sv, Vt = np.linalg.svd(sol[:3].T, full_matrices=False)
+                A = (U @ Vt) * sv.mean()
+                res[f] = np.linalg.norm(X @ A.T + sol[3] - xy[f], axis=1)
+                rows.append(A * np.sqrt(wf[f])); rhs.append((xy[f] - sol[3]) * np.sqrt(wf[f]))
+            G = np.vstack(rows)                                           # [2F, 3]
+            B = np.concatenate(rhs, axis=1) if False else np.stack(rhs)   # [F, P, 2]
+            Bm = B.transpose(0, 2, 1).reshape(2 * F, P)
+            X = np.linalg.lstsq(G, Bm, rcond=None)[0].T
+            X -= (X[33] + X[263]) / 2; X /= np.linalg.norm(X[263] - X[33])
+            if it >= 10:
+                fr, pr = np.sqrt((res ** 2).mean(1)), np.sqrt((res ** 2).mean(0))
+                wf = 1 / (1 + (fr / (np.median(fr) * 2)) ** 4); wp = 1 / (1 + (pr / (np.median(pr) * 2.5)) ** 4)
+        # level the eyes and face the frontal frame again
+        ex = X[263] - X[33]; ex /= np.linalg.norm(ex)
+        up = np.array([0, 1.0, 0]); up -= ex * (up @ ex); up /= np.linalg.norm(up)
+        X = X @ np.stack([ex, up, np.cross(ex, up)]).T
+        if X[1, 2] < 0: X[:, 2] *= -1
     # a turntable that only swings one way never shows the far cheek: its points there are the tracker's guess.
     # Each point is averaged with its mirror twin (found by position), weighted by how rigidly each one moved and by
     # which side faced the camera, so the seen side shapes both. True left/right differences are lost for now.
@@ -118,7 +154,7 @@ def main():
     out = {"clip": os.path.basename(clip), "frames": int(F), "yawRange": [round(float(yaws.min()), 3), round(float(yaws.max()), 3)],
            "rmsPx": round(rms, 3), "rmsOfEyeSpan": round(rms / span_px, 4), "eyeSpanPx": round(float(span_px), 1),
            "guessDepthCorrelation": round(corr, 3), "noseDepth": round(float(X[1, 2]), 3), "guessNoseDepth": round(float(g[1]), 3),
-           "mirrored": sym, "framesKept": int((wf > 0.5).sum()), "pointsKept": int((wp > 0.5).sum())}
+           "mirrored": sym, "refit": refit, "framesKept": int((wf > 0.5).sum()), "pointsKept": int((wp > 0.5).sum())}
     print(json.dumps(out))
     # each tracked frame's camera in the landmarks' own frame: image xy = s · R2 · X + b (scaled orthographic), and the
     # turn angle about the vertical since the frontal frame. Silhouette fitting (turntableOutline.py) uses these.
