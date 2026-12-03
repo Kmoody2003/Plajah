@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyStencil, composeStencils, loopSubdivide, smoothNormals, weld, type SubdivMesh } from '../playkit/head/subdiv';
+import { fitCageRobust, fitCageToLandmarks, similarity } from '../playkit/head/headFit';
 import { HEAD_TIERS, applyDetail, buildHeadLevels, cageDeltas, detailPyramid, extractHeadCage, levelStats, upsample, type BodySource } from '../playkit/head/headMesh';
 
 /** A UV sphere standing on a tube: the sphere + upper tube move with `head`/`neck`, the lower tube with `chest`.
@@ -122,4 +123,29 @@ test('fine detail: applied along the normal, split across levels, nothing on the
   assert.ok(rms(pyr[0].disp) > 0.5 * rms(disp), 'most of the detail is broad and reaches the cage');
   assert.ok(pyr[1].lostRms > 0 && pyr[0].lostRms > 0 && pyr[1].lostRms < 0.0006, 'level 1 loses about the ripples, no more');
   assert.throws(() => applyDetail(levels[1], { level: 2, disp }));
+});
+
+test('fitting: a turned, scaled, reshaped copy of the bound points pulls the cage onto it; the cut stays', () => {
+  const cage = extractHeadCage(body()), levels = buildHeadLevels(cage, 1), L = levels[1], n = L.position.length / 3;
+  // bind 120 "landmarks" to front-facing head vertices of level 1
+  const vertex: number[] = [];
+  for (let i = 0; i < n && vertex.length < 120; i += 3) if (L.position[i * 3 + 1] > 0.17 && L.position[i * 3] > 0.02 && !L.pinned[i]) vertex.push(i);
+  const binding = { level: 1, vertices: n, vertex };
+  // the "person": the same points with the front pushed out up to 6 mm, then scaled ×12.5 and turned 20° about y
+  const c = Math.cos(0.35), s = Math.sin(0.35), lm: number[] = [];
+  for (const v of vertex) {
+    const x = L.position[v * 3] + 0.006 * Math.max(0, L.position[v * 3] - 0.02) / 0.08, y = L.position[v * 3 + 1], z = L.position[v * 3 + 2];
+    lm.push(12.5 * (c * x + s * z), 12.5 * y + 3, 12.5 * (-s * x + c * z));
+  }
+  const sim = similarity(lm, vertex.flatMap((v) => [L.position[v * 3], L.position[v * 3 + 1], L.position[v * 3 + 2]]), new Float32Array(vertex.length).fill(1));
+  assert.ok(Math.abs(sim.s - 1 / 12.5) < 0.002, `scale found (${sim.s})`);
+  const fit = fitCageToLandmarks(cage, levels, binding, lm, undefined, { stiffness: 1 });
+  assert.ok(fit.beforeMm > 0.5 && fit.afterMm < fit.beforeMm * 0.25, `${fit.beforeMm} → ${fit.afterMm} mm`);
+  for (let i = 0; i < cage.pinned.length; i++) if (cage.pinned[i]) assert.equal(Math.hypot(fit.delta[i * 3], fit.delta[i * 3 + 1], fit.delta[i * 3 + 2]), 0);
+  // one landmark thrown 5 cm off: the robust fit lets it go instead of tearing the surface toward it
+  const bad = [...lm]; bad[30] += 0.05 * 12.5;
+  const plain = fitCageToLandmarks(cage, levels, binding, bad, undefined, { stiffness: 1 }), robust = fitCageRobust(cage, levels, binding, bad, undefined, { stiffness: 1 });
+  const peak = (d: Float32Array) => { let m = 0; for (let i = 0; i < d.length; i += 3) m = Math.max(m, Math.hypot(d[i], d[i + 1], d[i + 2])); return m; };
+  assert.ok(robust.dropped >= 1 && peak(robust.delta) < peak(plain.delta) * 0.6, `peak ${peak(plain.delta)} → ${peak(robust.delta)}`);
+  assert.throws(() => fitCageToLandmarks(cage, levels, { ...binding, vertices: 5 }, lm));
 });

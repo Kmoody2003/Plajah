@@ -17,7 +17,7 @@ const RUNTIME = process.env.PLAJAH_RUNTIME ?? 'D:/Plajah Runtime';
 const OUT = join(RUNTIME, 'avatar/head');
 const maxLevel = +(process.argv[2] ?? 3);
 
-function staticGlb(position: Float32Array, normal: Float32Array, uv: Float32Array, index: Uint32Array): Uint8Array {
+export function staticGlb(position: Float32Array, normal: Float32Array, uv: Float32Array, index: Uint32Array): Uint8Array {
   const parts = [position, normal, uv, index].map((a) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength));
   let off = 0; const views = parts.map((p, i) => { const v = { buffer: 0, byteOffset: off, byteLength: p.byteLength, target: i === 3 ? 34963 : 34962 }; off += p.byteLength; return v; });
   const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
@@ -35,6 +35,7 @@ function staticGlb(position: Float32Array, normal: Float32Array, uv: Float32Arra
   return out;
 }
 
+function main() {
 const t0 = Date.now();
 const glb = readGlb(join(RUNTIME, 'avatar/kit/neutral/body.glb'));
 const mesh = glb.json.meshes.find((m: any) => m.primitives[0].attributes._REGION !== undefined), prim = mesh.primitives[0], A = prim.attributes;
@@ -71,3 +72,5 @@ for (const L of levels) if (L.fromCage) {
 report.buildSeconds = +((Date.now() - t0) / 1000).toFixed(1);
 writeFileSync(join(OUT, 'head.json'), JSON.stringify(report, null, 1));
 console.log(JSON.stringify(report));
+}
+if (process.argv[1]?.replace(/\\/g, '/').endsWith('scripts/avatar/buildHead.ts')) main();
