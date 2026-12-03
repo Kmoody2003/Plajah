@@ -1,0 +1,163 @@
+"""turntableTexture.py — DEVELOPMENT: the person's skin, taken off the turntable frames onto the fitted Plajah head.
+
+    "D:\\Plajah Runtime\\tela3d-py\\Scripts\\python.exe" -I scripts/avatar/turntableTexture.py <clip.mp4> <look> [size=2048]
+
+Needs heads/<look>-lm3d.json (cameras), <look>-plajah.json + .L1/.L2.glb (the fitted head) and <look>-outline.json
+(the profile frame's camera). Every texel of the head's own UV space is a point on the fitted surface; each frame
+that sees that point squarely, unhidden and inside the cut-out gives it a colour, weighted by how squarely. A side
+the turntable never showed is filled from its mirror point. What no frame saw is filled in from its neighbours.
+
+The frames' lighting is baked into the colour for now (no de-lighting yet). Writes heads/<look>-albedo.png, with
+<look>-albedo.json {uvRect: [u0, v0, u1, v1] — the part of the body's UV square the picture covers, coverage} and
+<look>-albedo-check.jpg (the head drawn with it from three sides).
+"""
+import json
+import os
+import struct
+import sys
+
+import cv2
+import numpy as np
+from PIL import Image
+
+os.environ.setdefault("U2NET_HOME", r"D:\Plajah Models\u2net")
+import rembg  # noqa: E402
+
+HEADS = r"D:\Plajah Runtime\avatar\bases\heads"
+clip, look = sys.argv[1], sys.argv[2]
+SIZE = int(sys.argv[3]) if len(sys.argv) > 3 else 2048
+lm = json.load(open(os.path.join(HEADS, f"{look}-lm3d.json")))
+fit = json.load(open(os.path.join(HEADS, f"{look}-plajah.json")))
+outline = json.load(open(os.path.join(HEADS, f"{look}-outline.json")))
+sf, Rf, tf = fit["sim"]["s"], np.array(fit["sim"]["R"]), np.array(fit["sim"]["t"])
+
+
+def load(path):
+    b = open(path, "rb").read(); jl = struct.unpack_from("<I", b, 12)[0]; j = json.loads(b[20:20 + jl]); o = 20 + jl + 8
+    def acc(i, dt, n):
+        a = j["accessors"][i]; v = j["bufferViews"][a["bufferView"]]
+        return np.frombuffer(b, dt, a["count"] * (n if a["type"] != "SCALAR" else 1), o + v.get("byteOffset", 0)).reshape(-1, n)
+    return acc(0, np.float32, 3).astype(np.float64), acc(1, np.float32, 3).astype(np.float64), acc(2, np.float32, 2).astype(np.float64), acc(3, np.uint32, 3)
+
+
+P, N, UV, T = load(os.path.join(HEADS, f"{look}-plajah.L2.glb"))
+P1, _, _, T1 = load(os.path.join(HEADS, f"{look}-plajah.L1.glb"))
+u0, v0 = UV.min(0); u1, v1 = UV.max(0)
+pad = 0.004; u0 -= pad; v0 -= pad; u1 += pad; v1 += pad
+tex_xy = np.stack([(UV[:, 0] - u0) / (u1 - u0), (UV[:, 1] - v0) / (v1 - v0)], 1) * SIZE     # glTF UV: v down the picture
+
+# which triangle each texel belongs to (the triangle's number drawn as a colour)
+idmap = np.zeros((SIZE, SIZE, 3), np.uint8)
+tp = np.round(tex_xy[T] * 8).astype(np.int32)
+for k in range(len(T)):
+    c = k + 1
+    cv2.fillConvexPoly(idmap, tp[k], (c & 255, (c >> 8) & 255, (c >> 16) & 255), cv2.LINE_8, 3)
+tid = idmap[:, :, 0].astype(np.int64) | (idmap[:, :, 1].astype(np.int64) << 8) | (idmap[:, :, 2].astype(np.int64) << 16)
+ys, xs = np.nonzero(tid)
+tri = T[tid[ys, xs] - 1]
+a, b, c = tex_xy[tri[:, 0]], tex_xy[tri[:, 1]], tex_xy[tri[:, 2]]
+p = np.stack([xs + 0.5, ys + 0.5], 1)
+den = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 1] - c[:, 1])
+den[np.abs(den) < 1e-9] = 1e-9
+wa = ((b[:, 1] - c[:, 1]) * (p[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (p[:, 1] - c[:, 1])) / den
+wb = ((c[:, 1] - a[:, 1]) * (p[:, 0] - c[:, 0]) + (a[:, 0] - c[:, 0]) * (p[:, 1] - c[:, 1])) / den
+wa, wb = np.clip(wa, 0, 1), np.clip(wb, 0, 1); wc = np.clip(1 - wa - wb, 0, 1)
+ws = (wa + wb + wc)[:, None]
+X = (P[tri[:, 0]] * wa[:, None] + P[tri[:, 1]] * wb[:, None] + P[tri[:, 2]] * wc[:, None]) / ws
+Nn = N[tri[:, 0]] * wa[:, None] + N[tri[:, 1]] * wb[:, None] + N[tri[:, 2]] * wc[:, None]
+Nn /= np.linalg.norm(Nn, axis=1, keepdims=True) + 1e-9
+
+cap = cv2.VideoCapture(clip)
+W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) // 2, int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+session = rembg.new_session("u2net", providers=["CPUExecutionProvider"])
+
+# the frames: tracked ones about every 8° of turn, and the profile
+views = []
+picked = []
+for cm in sorted(lm["cameras"], key=lambda c: c["frame"]):
+    if cm["w"] > 0.2 and all(abs(cm["theta"] - q) > 8 for q in picked):
+        picked.append(cm["theta"])
+        R = np.array(cm["R"]); M = (cm["s"] / sf) * R[:2] @ Rf.T
+        views.append({"frame": cm["frame"], "M": M, "t": np.array(cm["b"]) - M @ tf, "view": Rf @ R[2]})
+for f in outline["frames"]:
+    if f.get("profile"):
+        views.append({"frame": f["frame"], "M": np.array(f["M"]), "t": np.array(f["t"]), "view": np.array(f["view"])})
+
+
+def sample(points, normals, weight_scale, acc, wsum):
+    for v in views:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, v["frame"]); ok, bgr = cap.read()
+        bgr = bgr[:, :W]
+        if "mask" not in v:
+            al = np.asarray(rembg.remove(Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)), session=session))[:, :, 3] > 128
+            v["mask"] = cv2.erode(al.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+            # how near the camera the fitted head's surface is at each pixel (nearest wins): hidden texels are behind it
+            d1 = -(P1 @ v["view"]); xy1 = P1 @ v["M"].T + v["t"]
+            order = np.argsort(d1[T1].mean(1)); depth = np.full((H, W), -1e9, np.float32); q = np.round(xy1[T1] * 8).astype(np.int32)
+            dm = d1[T1].max(1)
+            for k in order:
+                cv2.fillConvexPoly(depth, q[k], float(dm[k]), cv2.LINE_8, 3)
+            v["depth"] = depth
+        xy = points @ v["M"].T + v["t"]
+        facing = -(normals @ v["view"])
+        d = -(points @ v["view"])
+        xi, yi = np.round(xy[:, 0]).astype(int), np.round(xy[:, 1]).astype(int)
+        ok = (xi >= 1) & (xi < W - 1) & (yi >= 1) & (yi < H - 1) & (facing > 0.25)
+        xi, yi = np.clip(xi, 0, W - 1), np.clip(yi, 0, H - 1)
+        ok &= v["mask"][yi, xi] & (d > v["depth"][yi, xi] - 0.006)
+        w = np.where(ok, (facing - 0.25) ** 2, 0) * weight_scale
+        # bilinear sample
+        fx, fy = np.clip(xy[:, 0], 0, W - 1.001), np.clip(xy[:, 1], 0, H - 1.001)
+        x0, y0 = fx.astype(int), fy.astype(int); ax, ay = (fx - x0)[:, None], (fy - y0)[:, None]
+        im = bgr.astype(np.float64)
+        col = (im[y0, x0] * (1 - ax) + im[y0, x0 + 1] * ax) * (1 - ay) + (im[y0 + 1, x0] * (1 - ax) + im[y0 + 1, x0 + 1] * ax) * ay
+        acc += col * w[:, None]; wsum += w
+
+
+acc, wsum = np.zeros((len(X), 3)), np.zeros(len(X))
+sample(X, Nn, 1.0, acc, wsum)
+seen = wsum > 0.02
+# the side never shown: its mirror point's colour (the head stands on x = 0)
+acc2, wsum2 = np.zeros((len(X), 3)), np.zeros(len(X))
+sample(X * [-1, 1, 1], Nn * [-1, 1, 1], 1.0, acc2, wsum2)
+mirrored = ~seen & (wsum2 > 0.02)
+colour = np.zeros((len(X), 3))
+colour[seen] = acc[seen] / wsum[seen][:, None]
+colour[mirrored] = acc2[mirrored] / wsum2[mirrored][:, None]
+known = seen | mirrored
+
+tex = np.zeros((SIZE, SIZE, 3), np.float32); have = np.zeros((SIZE, SIZE), np.uint8)
+tex[ys[known], xs[known]] = colour[known]; have[ys[known], xs[known]] = 1
+# what nothing saw (and the gutters between UV islands): spread the known colours outward
+filled, hv = tex.copy(), have.copy()
+for _ in range(400):
+    if hv.all():
+        break
+    blur = cv2.blur(filled * hv[:, :, None], (5, 5)); cnt = cv2.blur(hv.astype(np.float32), (5, 5))
+    grow = (hv == 0) & (cnt > 0.01)
+    filled[grow] = blur[grow] / cnt[grow][:, None]; hv[grow] = 1
+cv2.imwrite(os.path.join(HEADS, f"{look}-albedo.png"), np.clip(filled, 0, 255).astype(np.uint8))
+inside = len(X)
+info = {"size": SIZE, "uvRect": [round(float(u0), 5), round(float(v0), 5), round(float(u1), 5), round(float(v1), 5)], "frames": [int(v["frame"]) for v in views],
+        "seen": round(float(seen.mean()), 3), "mirrored": round(float(mirrored.mean()), 3), "filled": round(float(1 - known.mean()), 3),
+        "texelMm": round(float(np.sqrt(np.median(np.linalg.norm(np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]), axis=1) / 2) / max(1e-9, np.median(np.abs(np.cross(tex_xy[T[:, 1]] - tex_xy[T[:, 0]], tex_xy[T[:, 2]] - tex_xy[T[:, 0]])) / 2))) * 1000), 3)}
+json.dump(info, open(os.path.join(HEADS, f"{look}-albedo.json"), "w"))
+print(json.dumps(info))
+
+# check picture: the head drawn with the texture (no lighting added), three sides
+tc = tex_xy[T].mean(1); tcol = filled[np.clip(tc[:, 1].astype(int), 0, SIZE - 1), np.clip(tc[:, 0].astype(int), 0, SIZE - 1)]
+tiles = []
+for yaw in (0.0, -0.7, -1.5708, 0.7):
+    cs, sn = np.cos(yaw), np.sin(yaw); R = np.array([[cs, 0, sn], [0, 1, 0], [-sn, 0, cs]])
+    q = P @ R.T; n = N @ R.T
+    lo, hi = q.min(0), q.max(0); ctr = (lo + hi) / 2; ext = (hi - lo)[:2].max() * 1.08; S = 640
+    xy = np.stack([(q[:, 0] - ctr[0]) / ext + 0.5, 0.5 - (q[:, 1] - ctr[1]) / ext], 1) * S
+    front = n[T].mean(1)[:, 2] > -0.05
+    order = np.argsort(q[T][:, :, 2].mean(1)); order = order[front[order]]
+    img = np.full((S, S, 3), 30, np.uint8); pts = np.round(xy[T] * 16).astype(np.int32)
+    for k in order:
+        cv2.fillConvexPoly(img, pts[k], tuple(float(x) for x in tcol[k]), cv2.LINE_AA, 4)
+    tiles.append(img)
+cap.set(cv2.CAP_PROP_POS_FRAMES, lm["frontal"]); ok, bgr = cap.read()
+ref = cv2.resize(bgr[:, :W], (int(640 * W / H), 640)); refp = np.full((640, 640, 3), 30, np.uint8); x0 = (640 - ref.shape[1]) // 2; refp[:, x0:x0 + ref.shape[1]] = ref
+cv2.imwrite(os.path.join(HEADS, f"{look}-albedo-check.jpg"), np.vstack([np.hstack([refp, tiles[0], tiles[1]]), np.hstack([cv2.resize(np.clip(filled, 0, 255).astype(np.uint8), (640, 640)), tiles[2], tiles[3]])]), [cv2.IMWRITE_JPEG_QUALITY, 90])
