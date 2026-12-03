@@ -75,9 +75,8 @@ export class FaceDriver {
 
   /** where the likeness has put this eyeball, from the bone's pivot (bind space) */
   private eyeOffset(e: EyeRig, out: THREE.Vector3): THREE.Vector3 {
-    out.set(0, 0, 0);
-    const m = e.mesh, i = m?.morphTargetDictionary?.likeness, a = i !== undefined ? m!.geometry.morphAttributes.position?.[i] : undefined;
-    if (a && m!.morphTargetInfluences![i!] > 0) out.set(a.getX(0), a.getY(0), a.getZ(0)).multiplyScalar(m!.morphTargetInfluences![i!]);
+    const mv = e.mesh?.userData.eyeMove as [number, number, number] | undefined;
+    if (mv) out.set(mv[0], mv[1], mv[2]); else out.set(0, 0, 0);
     return out;
   }
 

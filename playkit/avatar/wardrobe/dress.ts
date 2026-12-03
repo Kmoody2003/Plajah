@@ -24,6 +24,9 @@ const TEMPLATES_EXTRA = {
   bra: { id: 'bra', slot: 'top', offset: 0.002, cut: { torso: [0.6, 0.86] as [number, number], neckline: { kind: 'scoop' as const, depth: 0.1 } } },
 } satisfies Record<string, import('./garments').GarmentTemplate>;
 
+/** a photo-placed eyeball's size against the kit's (15.7 mm radius → 12.6 mm, a real eye) */
+export const EYE_FIT = 0.8;
+
 export class AvatarDresser {
   readonly body: THREE.SkinnedMesh;
   private fullIndex: THREE.BufferAttribute;
@@ -55,9 +58,7 @@ export class AvatarDresser {
     // made on the refined head itself (the face brushes) already names the appended vertices
     const plan = headRefineOf(this.body.geometry);
     if (l && plan && !l.v.some((vi) => vi >= plan.bodyCount)) upsampleOnBody(plan, attr.array as Float32Array, 3);
-    attr.needsUpdate = true;
     this.body.morphTargetInfluences![this.likenessIndex] = l ? 1 : 0;
-    this.body.geometry.dispose();                     // morph textures are rebuilt from the new values
     // eyeballs: the mean move of the socket around each (body vertices within 1.6 cm of the eyeball's centre)
     const bp = this.body.geometry.getAttribute('position') as THREE.BufferAttribute;
     for (const e of this.eyes) {
@@ -78,12 +79,29 @@ export class AvatarDresser {
         // a head fitted to a photograph says where its irises are: the eyeball goes there
         const at = l.eye?.[/Left/.test(e.mesh.name + (e.mesh.parent?.name ?? '')) ? 'L' : 'R'];
         if (at) m.set(at[0], at[1], at[2]);
-        if (cnt || at) for (let k = 0; k < ep.count; k++) ea.setXYZ(k, m.x, m.y, m.z);
+        // …and at a real eye's size. The kit's ball is a third too big; behind lids fitted to a photograph its sides
+        // push through at the corners. It shrinks about its own centre, and comes forward so its front stays put.
+        const k0 = at ? EYE_FIT : 1;
+        if (at) m.z += r * (1 - k0);
+        if (cnt || at) for (let k = 0; k < ep.count; k++) ea.setXYZ(k, m.x + (k0 - 1) * (ep.getX(k) - c.x), m.y + (k0 - 1) * (ep.getY(k) - c.y), m.z + (k0 - 1) * (ep.getZ(k) - c.z));
+        // the socket behind the lids (the body's own cup around the ball, its faces turned to the centre) goes with the
+        // ball: left to the fit's smoothing it drifted and came out through the lower lid
+        const bn = this.body.geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
+        if (bn && (cnt || at)) for (let vi = 0; vi < bp.count; vi++) {
+          const x = bp.getX(vi) - c.x, y = bp.getY(vi) - c.y, z = bp.getZ(vi) - c.z, dd = Math.hypot(x, y, z);
+          if (dd > r * 1.6 || bn.getX(vi) * x + bn.getY(vi) * y + bn.getZ(vi) * z > -0.35 * dd) continue;
+          const kc = k0 * 1.08 - 1;                     // a little clear of the ball's own surface
+          attr.array[vi * 3] = m.x + kc * x; attr.array[vi * 3 + 1] = m.y + kc * y; attr.array[vi * 3 + 2] = m.z + kc * z;
+        }
+        e.mesh.userData.eyeMove = [m.x, m.y, m.z]; e.mesh.userData.eyeScale = k0;      // the centre's move (faceDriver turns the eye about it; eyeMaterial keeps the iris its size)
+      } else { delete e.mesh.userData.eyeMove; delete e.mesh.userData.eyeScale;
       }
       ea.needsUpdate = true;
       e.mesh.morphTargetInfluences![e.idx] = l ? 1 : 0;
       e.mesh.geometry.dispose();
     }
+    attr.needsUpdate = true;
+    this.body.geometry.dispose();                     // morph textures are rebuilt from the new values
   }
   /** skirts as simulated cloth */
   cloth: ClothSim | null = null;
@@ -223,7 +241,7 @@ export class AvatarDresser {
     parent.add(beard); this.items.push(beard);
     const brows = buildBrows(map, BROW_STYLES.find((b) => b.id === sel.brows) ?? BROW_STYLES[0], sel.hairColor);
     parent.add(brows); this.items.push(brows);
-    const lashes = buildLashes(map);
+    const lashes = this.paintedHair ? null : buildLashes(map);     // a photographed head has its lashes in its picture
     if (lashes) { parent.add(lashes); this.items.push(lashes); }
     for (const g of gear) { const a = buildAccessory(map, g); parent.add(a); this.items.push(a); }
 

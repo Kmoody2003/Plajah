@@ -84,7 +84,9 @@ function eyeTexture(look: EyeLook): THREE.CanvasTexture {
 }
 
 /** UVs from the ball's own shape: the middle of the picture straight ahead (+z), distance = angle from straight ahead. */
-function mapEye(g: THREE.BufferGeometry): void {
+function mapEye(g: THREE.BufferGeometry, ballScale = 1): void {
+  // a ball worn smaller (dress.ts EYE_FIT) keeps its iris' real size: the picture is laid on wider by as much
+  const wide = Math.asin(Math.min(1, Math.sin(IRIS) / ballScale)) / IRIS;
   const p = g.getAttribute('position') as THREE.BufferAttribute, n = p.count;
   const lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity), v = new THREE.Vector3();
   for (let i = 0; i < n; i++) { v.fromBufferAttribute(p, i); lo.min(v); hi.max(v); }
@@ -92,11 +94,11 @@ function mapEye(g: THREE.BufferGeometry): void {
   for (let i = 0; i < n; i++) {
     v.fromBufferAttribute(p, i).sub(c);
     const r = v.length() || 1, th = Math.acos(Math.max(-1, Math.min(1, v.z / r))), xy = Math.hypot(v.x, v.y) || 1;
-    const k = Math.min(1, th / EDGE) * 0.5;
+    const k = Math.min(1, th / wide / EDGE) * 0.5;
     uv[i * 2] = 0.5 + (v.x / xy) * k; uv[i * 2 + 1] = 0.5 - (v.y / xy) * k;
   }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  g.userData.eyeMapped = true;
+  g.userData.eyeMapped = ballScale;
 }
 
 /** Give the eyeballs their drawn picture in this look's colours. Safe to call again (colour change, re-dress). */
@@ -104,7 +106,8 @@ export function applyEyeLook(eyes: THREE.Mesh[], look: EyeLook): void {
   if (typeof document === 'undefined') return;
   const tex = eyeTexture(look);
   for (const m of eyes) {
-    if (!m.geometry.userData.eyeMapped) mapEye(m.geometry);
+    const scale = (m.userData.eyeScale as number | undefined) ?? 1;
+    if (m.geometry.userData.eyeMapped !== scale) mapEye(m.geometry, scale);
     let mat = m.material as THREE.MeshPhysicalMaterial;
     if (!mat?.userData?.eye) {
       mat = new THREE.MeshPhysicalMaterial({ roughness: 0.14, clearcoat: 1, clearcoatRoughness: 0.04, specularIntensity: 0.6 });

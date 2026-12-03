@@ -4266,6 +4266,7 @@
     ]
    }
   },
+  "perf": "biker.json",
   "tex": "biker.webp",
   "rect": [
    0.00781,
@@ -4278,8 +4279,7 @@
    "iris": "#2b2017",
    "sclera": "#81716e"
   },
-  "hair": "#141311",
-  "perf": "biker.json"
+  "hair": "#141311"
  },
  "elder-gent": {
   "likeness": {
@@ -8641,7 +8641,7 @@
     "R": [
      0.00229,
      -0.0069,
-     0.00009
+     9e-05
     ]
    }
   },
@@ -25856,6 +25856,7 @@
     ]
    }
   },
+  "perf": "grandmother.json",
   "tex": "grandmother.webp",
   "rect": [
    0.00781,
@@ -25868,8 +25869,7 @@
    "iris": "#4b3220",
    "sclera": "#988882"
   },
-  "hair": "#78746e",
-  "perf": "grandmother.json"
+  "hair": "#78746e"
  },
  "trainer": {
   "likeness": {
@@ -43300,6 +43300,7 @@
     ]
    }
   },
+  "perf": "counsel.json",
   "tex": "counsel.webp",
   "rect": [
    0.00781,
@@ -43312,7 +43313,6 @@
    "iris": "#4a433b",
    "sclera": "#9a8984"
   },
-  "hair": "#3c3731",
-  "perf": "counsel.json"
+  "hair": "#3c3731"
  }
 }

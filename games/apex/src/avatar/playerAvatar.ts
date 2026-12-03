@@ -99,6 +99,9 @@ export async function createPlayerAvatar(): Promise<PlayerAvatar | null> {
     dresser.apply(t.config.outfit, t.config.skin, t.config.sliders);
     if (dresser.map) void applySkinTexture(dresser.map, t.config.sliders, t.config.skin, undefined, t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.faceTint : null, t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.head : null).catch((e) => console.warn('[avatar] skin texture:', e));
     for (const m of dresser.morphMeshes()) if (!meshes.includes(m)) meshes.push(m);
+    // a photo-placed eyeball is worn at a real eye's size: the eye picture is laid on again to match
+    { const eyes: THREE.Mesh[] = []; scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && /^Eye/.test(o.name + (o.parent?.name ?? ''))) eyes.push(o as THREE.Mesh); });
+      applyEyeLook(eyes, { iris: t.config.iris, sclera: t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.head?.sclera : null }); }
   } catch (e) { console.warn('[avatar] could not dress the avatar:', e); }
   const root = new THREE.Group();
   root.name = 'playerAvatar';

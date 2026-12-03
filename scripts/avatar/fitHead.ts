@@ -96,7 +96,7 @@ if (flags.has('--publish')) {
   const out = join(process.cwd(), 'playkit/avatar/wardrobe/lookHeads.json');
   const all = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
   const albedoFile = join(HEADS, `${look}-albedo.json`), albedo = existsSync(albedoFile) ? JSON.parse(readFileSync(albedoFile, 'utf8')) : null;
-  all[look] = { likeness: { v, d: Buffer.from(bytes).toString('base64'), ...(eyeAt.L && eyeAt.R ? { eye: eyeAt } : {}) }, ...(albedo ? { tex: `${look}.webp`, rect: albedo.uvRect, skin: albedo.neckTone, ...(albedo.eyes?.iris ? { eyes: albedo.eyes } : {}), ...(albedo.hair ? { hair: albedo.hair } : {}) } : {}) };
+  all[look] = { likeness: { v, d: Buffer.from(bytes).toString('base64'), ...(eyeAt.L && eyeAt.R ? { eye: eyeAt } : {}) }, ...(all[look]?.perf ? { perf: all[look].perf } : {}), ...(albedo ? { tex: `${look}.webp`, rect: albedo.uvRect, skin: albedo.neckTone, ...(albedo.eyes?.iris ? { eyes: albedo.eyes } : {}), ...(albedo.hair ? { hair: albedo.hair } : {}) } : {}) };
   writeFileSync(out, `${JSON.stringify(all, null, 1)}\n`);
   console.log(`published ${look}: ${v.length} vertices${albedo ? `, texture ${look}.webp, skin ${albedo.neckTone}` : ''}`);
 }
