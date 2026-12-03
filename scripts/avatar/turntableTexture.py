@@ -67,6 +67,41 @@ X = (P[tri[:, 0]] * wa[:, None] + P[tri[:, 1]] * wb[:, None] + P[tri[:, 2]] * wc
 Nn = N[tri[:, 0]] * wa[:, None] + N[tri[:, 1]] * wb[:, None] + N[tri[:, 2]] * wc[:, None]
 Nn /= np.linalg.norm(Nn, axis=1, keepdims=True) + 1e-9
 
+# where the picture applies: the skin (the mesh's biggest connected piece — not the teeth or tongue), fading out over
+# the last 3 cm above the neck cut so the body's own skin takes over there
+def pieces(Pm, Tm):
+    key = np.round(Pm * 1e5).astype(np.int64); _, pt = np.unique(key, axis=0, return_inverse=True); pt = pt.ravel()
+    parent = np.arange(pt.max() + 1)
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]; x = parent[x]
+        return x
+    for t3 in pt[Tm]:
+        r0, r1, r2 = find(t3[0]), find(t3[1]), find(t3[2]); parent[r1] = r0; parent[r2] = r0
+    root = np.array([find(x) for x in range(len(parent))])[pt]
+    vals, cnt = np.unique(root, return_counts=True)
+    return root == vals[np.argmax(cnt)], pt
+
+
+main, pt = pieces(P, T)
+# the cut: open-border vertices of the main piece low on the neck
+ek = {}
+for t3 in pt[T]:
+    for i2, j2 in ((t3[0], t3[1]), (t3[1], t3[2]), (t3[2], t3[0])):
+        k2 = (min(i2, j2), max(i2, j2)); ek[k2] = ek.get(k2, 0) + 1
+border = np.zeros(pt.max() + 1, bool)
+for (i2, j2), n2 in ek.items():
+    if n2 == 1: border[i2] = border[j2] = True
+vb = border[pt] & main
+low = P[:, 1] < P[main, 1].min() + 0.06
+cutv = P[vb & low]
+dcut = np.full(len(P), 1.0)
+for k2 in range(0, len(P), 20000):
+    dcut[k2:k2 + 20000] = np.sqrt(((P[k2:k2 + 20000, None, :] - cutv[None, ::2, :]) ** 2).sum(2)).min(1)
+va = np.clip((dcut - 0.004) / 0.03, 0, 1); va = va * va * (3 - 2 * va) * main
+alpha_t = (va[tri[:, 0]] * wa + va[tri[:, 1]] * wb + va[tri[:, 2]] * wc) / ws[:, 0]
+dcut_t = (dcut[tri[:, 0]] * wa + dcut[tri[:, 1]] * wb + dcut[tri[:, 2]] * wc) / ws[:, 0]
+
 cap = cv2.VideoCapture(clip)
 W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) // 2, int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 session = rembg.new_session("u2net", providers=["CPUExecutionProvider"])
@@ -80,7 +115,7 @@ for cm in sorted(lm["cameras"], key=lambda c: c["frame"]):
         R = np.array(cm["R"]); M = (cm["s"] / sf) * R[:2] @ Rf.T
         views.append({"frame": cm["frame"], "M": M, "t": np.array(cm["b"]) - M @ tf, "view": Rf @ R[2]})
 for f in outline["frames"]:
-    if f.get("profile"):
+    if f.get("profile") or f.get("back"):
         views.append({"frame": f["frame"], "M": np.array(f["M"]), "t": np.array(f["t"]), "view": np.array(f["view"])})
 
 
@@ -136,9 +171,18 @@ for _ in range(400):
     blur = cv2.blur(filled * hv[:, :, None], (5, 5)); cnt = cv2.blur(hv.astype(np.float32), (5, 5))
     grow = (hv == 0) & (cnt > 0.01)
     filled[grow] = blur[grow] / cnt[grow][:, None]; hv[grow] = 1
-cv2.imwrite(os.path.join(HEADS, f"{look}-albedo.png"), np.clip(filled, 0, 255).astype(np.uint8))
+alpha = np.zeros((SIZE, SIZE), np.float32); alpha[ys, xs] = alpha_t
+alpha = np.maximum(alpha, cv2.dilate(alpha, np.ones((5, 5), np.uint8)) * (tid == 0))       # a little past each island's edge
+rgba = np.dstack([np.clip(filled, 0, 255).astype(np.uint8), np.clip(alpha * 255, 0, 255).astype(np.uint8)])
+cv2.imwrite(os.path.join(HEADS, f"{look}-albedo.png"), rgba)
+# the neck's colour (seen skin 1–5 cm above the cut): the tone the body's skin is set to, so the join doesn't show
+nk = seen & (dcut_t > 0.01) & (dcut_t < 0.05) & (alpha_t > 0)
+neck = np.median(colour[nk], 0) if nk.sum() > 200 else np.median(colour[seen], 0)
+neck_hex = "#%02x%02x%02x" % (int(neck[2]), int(neck[1]), int(neck[0]))
+if len(sys.argv) > 4:                                       # the copy the Character Designer loads
+    Image.fromarray(cv2.cvtColor(rgba, cv2.COLOR_BGRA2RGBA)).save(sys.argv[4], "WEBP", quality=88, method=4)
 inside = len(X)
-info = {"size": SIZE, "uvRect": [round(float(u0), 5), round(float(v0), 5), round(float(u1), 5), round(float(v1), 5)], "frames": [int(v["frame"]) for v in views],
+info = {"size": SIZE, "neckTone": neck_hex, "uvRect": [round(float(u0), 5), round(float(v0), 5), round(float(u1), 5), round(float(v1), 5)], "frames": [int(v["frame"]) for v in views],
         "seen": round(float(seen.mean()), 3), "mirrored": round(float(mirrored.mean()), 3), "filled": round(float(1 - known.mean()), 3),
         "texelMm": round(float(np.sqrt(np.median(np.linalg.norm(np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]), axis=1) / 2) / max(1e-9, np.median(np.abs(np.cross(tex_xy[T[:, 1]] - tex_xy[T[:, 0]], tex_xy[T[:, 2]] - tex_xy[T[:, 0]])) / 2))) * 1000), 3)}
 json.dump(info, open(os.path.join(HEADS, f"{look}-albedo.json"), "w"))

@@ -205,6 +205,7 @@ let pendingLikeness: { v: number[]; d: string } | null = null;
 let pendingHair: { hair: string; v: number[]; t: string } | null = null;
 const likenessNow = () => pendingLikeness ?? state.faceShape ?? (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.likeness ?? null : null);
 const faceTintNow = () => (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.faceTint ?? null : null);
+const headSkinNow = () => (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.head ?? null : null);
 
 function applyBody() {
   applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);   // playkit/avatar/bodyKit: the same mapping the games use
@@ -242,7 +243,7 @@ function redress() {
   if (!sceneRoot || !dresser) return;
   fitSkeleton(sceneRoot, state.sliders, boneDeltas);
   dresser.apply(state.outfit, state.skin, state.sliders);
-  void applySkinTexture(dresser.map!, state.sliders, state.skin, undefined, faceTintNow()).catch((e) => console.warn('[skin]', e));
+  void applySkinTexture(dresser.map!, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch((e) => console.warn('[skin]', e));
   applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt);
   updateStat();
 }
@@ -259,7 +260,7 @@ function headHeight() {
   return sum.y - 0.02;
 }
 
-function applySkin() { if (dresser?.map) void applySkinTexture(dresser.map, state.sliders, state.skin, undefined, faceTintNow()).catch((e) => console.warn('[skin]', e)); }
+function applySkin() { if (dresser?.map) void applySkinTexture(dresser.map, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch((e) => console.warn('[skin]', e)); }
 
 function applyIris() {
   const c = new THREE.Color(state.iris);
@@ -425,7 +426,7 @@ function wearLook(id: string) {
   state.skin = l.skin; if (l.iris) state.iris = l.iris;
   state.outfit = { ...l.outfit, gear: [...l.outfit.gear] };
   state.sculpt = { ...(l.sculpt ?? {}) };
-  state.faceLook = l.faceTint || l.likeness || l.hairShape ? l.id : ''; pendingLikeness = null; pendingHair = null; state.faceShape = null; faceTools.invalidate();
+  state.faceLook = l.faceTint || l.likeness || l.hairShape || l.head ? l.id : ''; pendingLikeness = null; pendingHair = null; state.faceShape = null; faceTools.invalidate();
   applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);
   redress(); applyIris();
 }
@@ -576,7 +577,7 @@ let noBlink = false;
 const fitHooks = {
   applyShapeOnly: () => { if (dresser) applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt); },
   redress: () => redress(),
-  setSkin: async (hex: string, tint?: any) => { state.skin = hex; if (dresser?.map) await applySkinTexture(dresser.map, state.sliders, state.skin, undefined, tint === undefined ? faceTintNow() : tint); },
+  setSkin: async (hex: string, tint?: any) => { state.skin = hex; if (dresser?.map) await applySkinTexture(dresser.map, state.sliders, state.skin, undefined, tint === undefined ? faceTintNow() : tint, headSkinNow()); },
   get map() { return dresser?.map; },
   applyIris: () => applyIris(),
   setLikeness: (l: { v: number[]; d: string } | null) => { pendingLikeness = l; redress(); },

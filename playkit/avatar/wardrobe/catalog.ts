@@ -7,6 +7,8 @@
 import type { GarmentItem } from './garments';
 import type { AccessoryItem } from './accessories';
 import lookFits from './lookFits.json';
+import lookHeads from './lookHeads.json';
+import { SCULPT_BY_ID } from '../sculpt';
 
 const g = (id: string, name: string, template: string, color: string, pattern?: GarmentItem['fabric']['pattern'], source?: string, extra: Partial<GarmentItem['fabric']> = {}): GarmentItem =>
   ({ id, name, template, fabric: { color, pattern, ...extra }, source });
@@ -239,6 +241,8 @@ export interface Look {
   sculpt?: Record<string, number>;
   /** the reference face's colouring as a per-vertex tint (skinMaterial FaceTint) */
   faceTint?: { v: number[]; c: string };
+  /** the head's own skin picture, taken from the look's turntable (skinMaterial HeadSkin) */
+  head?: { tex: string; rect: [number, number, number, number] };
   /** the face geometry fitted to the reference (a relative blend shape) and its landmark-space source */
   likeness?: { v: number[]; d: string; lm?: number[] };
   /** hair volume measured from the rebuilt head */
@@ -305,5 +309,19 @@ for (const l of LOOKS) {
   if (f.hairShape) l.hairShape = f.hairShape;
 }
 
+// heads built from the looks' turntables (scripts/avatar/headFromTurntable.ts): the Plajah head's own fit and skin
+// picture replace the sheet fit's face shape, face sculpt and face tint; the body's skin takes the neck's tone
+for (const l of LOOKS) {
+  const h = (lookHeads as unknown as Record<string, { likeness?: { v: number[]; d: string }; tex?: string; rect?: [number, number, number, number]; skin?: string }>)[l.id];
+  if (!h?.likeness) continue;
+  l.likeness = h.likeness;
+  if (l.sculpt) l.sculpt = Object.fromEntries(Object.entries(l.sculpt).filter(([k]) => { const c = SCULPT_BY_ID.get(k); return !!c && !c.face && c.group !== 'Neck'; }));
+  if (h.tex && h.rect) {
+    l.head = { tex: h.tex, rect: h.rect };
+    delete l.faceTint;
+    if (h.skin) l.skin = h.skin;
+    l.outfit = { ...l.outfit, beard: 'none', brows: 'none' };       // both are in the picture
+  }
+}
 export const LOOK_BY_ID = new Map(LOOKS.map((x) => [x.id, x]));
 export const DEFAULT_OUTFIT: OutfitSelection = LOOKS[0].outfit;

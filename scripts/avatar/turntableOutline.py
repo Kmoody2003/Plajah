@@ -151,50 +151,107 @@ for c in picked:
 # sliding the fitted head's profile onto the frame's.
 order = sorted(cams, key=lambda c: c["frame"])
 gaps = [(order[k + 1]["frame"] - order[k]["frame"], k) for k in range(len(order) - 1)]
-gk = max(gaps)[1] if gaps and max(gaps)[0] > 6 else None
-if gk is not None:
-    edge, back = order[gk], order[gk + 1]
-    sign = 1 if edge["theta"] > 0 else -1                  # θ < 0: the face swings to the picture's right
-    Lp = np.array(lm["points"])
-    y_of = lambda k: float(((Lp[k] @ R0[:2].T) * front["s"] + np.array(front["b"]))[1])
-    y_nas, y_chin, y_brow = y_of(168), y_of(152), y_of(10)
+n_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+if gaps and max(gaps)[0] > 6:
+    gk = max(gaps)[1]; edge, after = order[gk], order[gk + 1]
+elif order[-1]["frame"] < n_frames - 8:                     # the face never comes back: the clip ends turned away
+    edge, after = order[-1], None
+else:
+    edge = after = None
+Lp = np.array(lm["points"])
+y_of = lambda k: float(((Lp[k] @ R0[:2].T) * front["s"] + np.array(front["b"]))[1])
+y_nas, y_chin, y_brow = y_of(168), y_of(152), y_of(10)
 
-    def face_edge(m):
-        """per row: the cut-out's edge on the face's side"""
-        e = np.full(H, np.nan)
-        for y in range(H):
-            xs = np.where(m[y])[0]
-            if len(xs) > 8:
-                e[y] = xs[-1] if sign < 0 else xs[0]
-        return e
 
-    def protrusion(e):
-        a, b2 = int(y_nas), int(y_chin)
-        if np.isnan(e[a]) or np.isnan(e[b2]):
-            return -1, a
-        ys = np.arange(a, b2); line = e[a] + (e[b2] - e[a]) * (ys - a) / (b2 - a)
-        d = (e[a:b2] - line) * (-sign)
-        d = d[: int((b2 - a) * 0.55)]                      # the nose: the upper part of nasion → chin
-        k = int(np.nanargmax(d)); return float(d[k]), a + k
+def face_edge(m, sign):
+    """per row: the cut-out's edge on the face's side (θ < 0: the face swings to the picture's right)"""
+    e = np.full(H, np.nan)
+    for y in range(H):
+        xs = np.where(m[y])[0]
+        if len(xs) > 8:
+            e[y] = xs[-1] if sign < 0 else xs[0]
+    return e
 
+
+def protrusion(e, sign):
+    a, b2 = int(y_nas), int(y_chin)
+    if np.isnan(e[a]) or np.isnan(e[b2]):
+        return -1, a
+    ys = np.arange(a, b2); line = e[a] + (e[b2] - e[a]) * (ys - a) / (b2 - a)
+    d = ((e[a:b2] - line) * (-sign))[: int((b2 - a) * 0.55)]   # the nose: the upper part of nasion → chin
+    if np.all(np.isnan(d)):
+        return -1, a
+    k = int(np.nanargmax(d)); return float(d[k]), a + k
+
+
+def profile(f0, f1, sign):
     scan = []
-    for i in range(edge["frame"] + 1, (edge["frame"] + back["frame"]) // 2, 2):
-        bgr = frame(i); m = mask_of(bgr)
-        scan.append((protrusion(face_edge(m))[0], i))
+    for i in range(f0, f1, 2):
+        scan.append((protrusion(face_edge(mask_of(frame(i)), sign), sign)[0], i))
+    if len(scan) < 3:
+        return
     vals = np.array([v for v, _ in scan]); sm = np.convolve(vals, np.ones(3) / 3, mode="same")
+    if sm.max() < 0.04 * (y_chin - y_nas):
+        return
     pi = scan[int(np.argmax(sm))][1]
-    bgr = frame(pi); m = mask_of(bgr); e = face_edge(m)
+    bgr = frame(pi); m = mask_of(bgr); e = face_edge(m, sign)
     theta = sign * 90.0
     xy, R, s_, b_ = project(theta)
-    em = face_edge(mesh_mask(xy))
-    (_, yn), (_, ynm) = protrusion(e), protrusion(em)
-    dy = yn - ynm
-    xy2 = xy + [0, dy]; em = face_edge(mesh_mask(xy2))
+    em = face_edge(mesh_mask(xy), sign)
+    dy = protrusion(e, sign)[1] - protrusion(em, sign)[1]
+    em = face_edge(mesh_mask(xy + [0, dy]), sign)
     rows_p = [r for r in edges(bgr, m, y_brow, y_chin) if (r[4] if sign < 0 else r[3])]
     dx = float(np.nanmedian([e[r[0]] - em[r[0]] for r in rows_p])) if rows_p else 0.0
+    if not np.isfinite(dx): dx = 0.0
     take(pi, theta, {"R": R.tolist(), "s": s_, "b": (b_ + [dx, dy]).tolist()})
     out_frames[-1]["tracked"] = False; out_frames[-1]["profile"] = True
-    print("profile frame", pi, "nose stands out", round(float(sm.max()), 1), "px; shift", round(dx, 1), round(dy, 1))
+    print("profile frame", pi, "turn", theta, "nose stands out", round(float(sm.max()), 1), "px; shift", round(dx, 1), round(dy, 1))
+
+
+if edge is not None:
+    sign = 1 if edge["theta"] > 0 else -1
+    end = after["frame"] if after else n_frames - 1
+    mid = (edge["frame"] + end) // 2 if after else end
+    profile(edge["frame"] + 1, mid, sign)
+    # the furthest turn: the middle of the stretch with no face (or the clip's last frame). A full turn shows the
+    # back there (half a turn). A swing that comes back the same way stops short of it: its angle is first guessed
+    # from the turn slowing evenly to a stop after the profile, then searched nearby for the turn whose bare-skin
+    # edges (ear, cheek, neck) line up best once the head is slid sideways onto them.
+    full = after is not None and np.sign(after["theta"]) == -sign and abs(after["theta"]) > 8
+    prof = next((f for f in out_frames if f.get("profile")), None)
+    bi = mid
+    bgr = frame(bi); m = mask_of(bgr)
+    if full or prof is None:
+        guess, span = 180.0, 24
+    else:
+        v = (90 - abs(edge["theta"])) / max(1, prof["frame"] - edge["frame"])          # degrees per frame up to the profile
+        guess, span = min(180.0, 90 + v * (bi - prof["frame"]) / 2 + 10), 30
+    rows_b = edges(bgr, m, max(0, y_brow - 0.2 * H), chin_y)
+    best = None
+    for th in np.arange(guess - span, 180.1, 3.0):
+        xy, R, s_, b_ = project(sign * th)
+        mm = mesh_mask(xy); ds, cs = [], []
+        for y, x0, x1, s0, s1 in rows_b:
+            xs = np.where(mm[y])[0]
+            if len(xs) > 8:
+                if s0: ds.append(x0 - xs[0])
+                if s1: ds.append(x1 - xs[-1])
+                cs.append((x0 + x1) / 2 - (xs[0] + xs[-1]) / 2)
+        if len(cs) < 10:
+            continue
+        if len(ds) >= 12:
+            dx = float(np.median(ds)); cost = float(np.mean(np.abs(np.array(ds) - dx)))
+        else:
+            dx = float(np.median(cs)); cost = float(np.mean(np.abs(np.array(cs) - dx))) + 5
+        if best is None or cost < best[0]:
+            best = (cost, th, R, s_, b_ + [dx, 0])
+    if best is not None:
+        take(bi, sign * best[1], {"R": best[2].tolist(), "s": best[3], "b": best[4].tolist()})
+        out_frames[-1]["tracked"] = False; out_frames[-1]["back"] = True; out_frames[-1]["approx"] = not full
+        print("furthest frame", bi, "turn", round(sign * best[1], 1), "(guess", round(guess, 1), ") edge mismatch", round(best[0], 2), "px")
+    # a full turn comes round the other side: its own profile there
+    if full:
+        profile(mid + 1, after["frame"], -sign)
 json.dump({"clip": os.path.basename(clip), "width": W, "height": H, "pxPerMetre": S / sf, "frames": out_frames}, open(os.path.join(HEADS, f"{look}-outline.json"), "w"))
 cols = 4
 while len(tiles) % cols:

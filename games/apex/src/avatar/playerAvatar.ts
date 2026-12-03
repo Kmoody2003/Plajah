@@ -94,7 +94,7 @@ export async function createPlayerAvatar(): Promise<PlayerAvatar | null> {
     dresser.setLikeness(t.config.faceShape ?? (t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.likeness : null));
     dresser.hairShape = t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.hairShape ?? null : null;
     dresser.apply(t.config.outfit, t.config.skin, t.config.sliders);
-    if (dresser.map) void applySkinTexture(dresser.map, t.config.sliders, t.config.skin, undefined, t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.faceTint : null).catch((e) => console.warn('[avatar] skin texture:', e));
+    if (dresser.map) void applySkinTexture(dresser.map, t.config.sliders, t.config.skin, undefined, t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.faceTint : null, t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.head : null).catch((e) => console.warn('[avatar] skin texture:', e));
     for (const m of dresser.morphMeshes()) if (!meshes.includes(m)) meshes.push(m);
   } catch (e) { console.warn('[avatar] could not dress the avatar:', e); }
   const root = new THREE.Group();

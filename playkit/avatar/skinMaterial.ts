@@ -107,13 +107,46 @@ export async function skinTexelSampler(sliders: Record<string, number>, tone: st
   };
 }
 
-export async function applySkinTexture(map: BodyMap, sliders: Record<string, number>, tone: string | null, baseUrl = SKIN_BASE_URL, faceTint?: FaceTint | null): Promise<string> {
+/** A head's own skin picture (scripts/avatar/turntableTexture.py): the file, and the part of the UV square it covers. */
+export interface HeadSkin { tex: string; rect: [number, number, number, number] }
+export const HEAD_BASE_URL = '/games/apex/avatar/heads/';
+
+interface HeadLoaded { tex: THREE.CanvasTexture; alpha: Uint8ClampedArray; size: number }
+const headCache = new Map<string, Promise<HeadLoaded>>();
+/** The body's skin picture with a head's own picture laid over its place (the picture's alpha fades it out at the neck). */
+function withHead(base: Loaded, baseKey: string, head: HeadSkin, headUrl: string): Promise<HeadLoaded> {
+  const key = `${baseKey}|${headUrl}`;
+  let p = headCache.get(key);
+  if (!p) {
+    p = new Promise<HTMLImageElement>((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error(`head skin ${headUrl}`)); im.src = headUrl; }).then((im) => {
+      const N = 2048, c = document.createElement('canvas'); c.width = c.height = N;
+      const g = c.getContext('2d')!;
+      g.drawImage(base.tex.image as CanvasImageSource, 0, 0, N, N);
+      const [u0, v0, u1, v1] = head.rect;
+      g.drawImage(im, u0 * N, v0 * N, (u1 - u0) * N, (v1 - v0) * N);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false; tex.anisotropy = 8;
+      // how much of the head picture is at each place (512² over the whole UV square), for the vertex colours
+      const size = 512, a = document.createElement('canvas'); a.width = a.height = size;
+      const ga = a.getContext('2d', { willReadFrequently: true })!;
+      ga.drawImage(im, u0 * size, v0 * size, (u1 - u0) * size, (v1 - v0) * size);
+      const px = ga.getImageData(0, 0, size, size).data, alpha = new Uint8ClampedArray(size * size);
+      for (let i = 0; i < alpha.length; i++) alpha[i] = px[i * 4 + 3];
+      return { tex, alpha, size };
+    });
+    headCache.set(key, p);
+  }
+  return p;
+}
+
+export async function applySkinTexture(map: BodyMap, sliders: Record<string, number>, tone: string | null, baseUrl = SKIN_BASE_URL, faceTint?: FaceTint | null, head?: HeadSkin | null, headBaseUrl = HEAD_BASE_URL): Promise<string> {
   const name = skinTextureName(sliders, tone);
   const L = await load(`${baseUrl}${name}.jpg`);
+  const H = head ? await withHead(L, name, head, `${headBaseUrl}${head.tex}`).catch((e) => { console.warn('[skin]', e); return null; }) : null;
   const body = map.body, g = body.geometry;
   const uv = g.getAttribute('uv') as THREE.BufferAttribute | undefined;
   const mat = body.material as THREE.MeshPhysicalMaterial;
-  mat.map = L.tex;
+  mat.map = H ? H.tex : L.tex;
   mat.normalMap = pores(); mat.normalScale = new THREE.Vector2(0.28, 0.28);
   mat.color.set(0xffffff);
   mat.vertexColors = true;
@@ -144,8 +177,16 @@ export async function applySkinTexture(map: BodyMap, sliders: Record<string, num
     }
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
+  // under the head's own picture the vertex colour fades to white: the picture already is the person's colour
+  if (H && uv) for (let i = 0; i < map.count; i++) {
+    const r = map.region[i];
+    if (r === REGION.teeth || r === REGION.tongue) continue;
+    const x = Math.min(H.size - 1, Math.max(0, Math.round(uv.getX(i) * (H.size - 1)))), y = Math.min(H.size - 1, Math.max(0, Math.round(uv.getY(i) * (H.size - 1))));
+    const a = H.alpha[y * H.size + x] / 255;
+    if (a > 0) for (let c = 0; c < 3; c++) col[i * 3 + c] += (1 - col[i * 3 + c]) * a;
+  }
   // the reference face's own colouring (brows, lips, beard shadow, complexion) over the tone
-  if (faceTint) for (const [vi, m] of decodeFaceTint(faceTint)) if (vi < map.count) { col[vi * 3] *= m[0]; col[vi * 3 + 1] *= m[1]; col[vi * 3 + 2] *= m[2]; }
+  if (faceTint && !H) for (const [vi, m] of decodeFaceTint(faceTint)) if (vi < map.count) { col[vi * 3] *= m[0]; col[vi * 3 + 1] *= m[1]; col[vi * 3 + 2] *= m[2]; }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return name;
 }
