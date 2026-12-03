@@ -130,6 +130,18 @@ export class FaceDriver {
     const meshes = this.meshes();
     for (const n of this.applied) if (!(n in this.out)) { this.setShape(meshes, n, 0); this.applied.delete(n); }
     for (const [n, v] of Object.entries(this.out)) { this.setShape(meshes, n, v); this.applied.add(n); }
+    // the skin's creases, as deep as their muscles pull (skinMaterial.ts WRINKLES)
+    const o = (n: string): number => this.out[n] ?? 0, cl = (v: number): number => Math.min(1, Math.max(0, v));
+    for (const m of meshes) {
+      const wr = ((Array.isArray(m.material) ? m.material[0] : m.material) as THREE.Material | undefined)?.userData?.wrinkle?.value as number[] | undefined;
+      if (!wr) continue;
+      wr[0] = cl(Math.max(o('browInnerUp'), (o('browOuterUpLeft') + o('browOuterUpRight')) / 2));
+      wr[1] = cl((o('browDownLeft') + o('browDownRight')) / 2);
+      wr[2] = cl(o('eyeSquintLeft') * 0.7 + o('cheekSquintLeft') * 0.6 + o('mouthSmileLeft') * 0.5);
+      wr[3] = cl(o('eyeSquintRight') * 0.7 + o('cheekSquintRight') * 0.6 + o('mouthSmileRight') * 0.5);
+      wr[4] = cl(o('mouthSmileLeft') * 0.8 + o('noseSneerLeft') * 0.6);
+      wr[5] = cl(o('mouthSmileRight') * 0.8 + o('noseSneerRight') * 0.6);
+    }
 
     // eyes: turned in the head's own frame, about the ball's centre
     _e.set(-g.pitch, g.yaw, 0, 'YXZ'); const turn = _q2.setFromEuler(_e);

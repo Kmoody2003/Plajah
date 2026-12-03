@@ -141,6 +141,148 @@ function withHead(base: Loaded, baseKey: string, head: HeadSkin, headUrl: string
   return p;
 }
 
+/**
+ * Teeth. The kit's teeth are two plain bands (upper and lower arch); what makes them teeth is drawn in the skin's
+ * shader from where a point lies on its arch: millimetres round the arch from the midline, and how far from the root
+ * (0) to the biting edge (1). Each tooth at its own width with the dark between them opening toward the edge, the gum
+ * and its scalloped margin, enamel warmer at the neck and thinner at the edge, the arch falling into the mouth's dark
+ * at the molars, and a wet surface.
+ */
+const TOOTH_MM = { upper: [8.6, 6.6, 7.6, 7.0, 6.8, 10.2, 9.6], lower: [5.4, 5.9, 6.9, 7.0, 7.2, 11.0, 10.4] };
+function toothCoords(map: BodyMap): Float32Array | null {
+  const out = new Float32Array(map.count * 3), ids: number[] = [];
+  for (let i = 0; i < map.count; i++) if (map.region[i] === REGION.teeth) ids.push(i);
+  if (!ids.length) return null;
+  // the two arches are separate pieces
+  const par = new Map<number, number>(ids.map((i) => [i, i]));
+  const find = (a: number): number => { let r = a; while (par.get(r) !== r) r = par.get(r)!; par.set(a, r); return r; };
+  for (let t = 0; t + 2 < map.index.length; t += 3) {
+    const a = map.index[t], b = map.index[t + 1], c = map.index[t + 2];
+    if (par.has(a) && par.has(b) && par.has(c)) { par.set(find(a), find(b)); par.set(find(b), find(c)); }
+  }
+  const pieces = new Map<number, number[]>();
+  for (const i of ids) { const r = find(i); if (!pieces.has(r)) pieces.set(r, []); pieces.get(r)!.push(i); }
+  const arches = [...pieces.values()].filter((m) => m.length > 8).map((m) => ({ m, y: m.reduce((s, i) => s + map.pos[i * 3 + 1], 0) / m.length })).sort((a, b) => b.y - a.y);
+  arches.forEach(({ m }, k) => {
+    let a = 0, z0 = Infinity, z1 = -Infinity, y0 = Infinity, y1 = -Infinity, cx = 0;
+    for (const i of m) cx += map.pos[i * 3] / m.length;
+    for (const i of m) { a = Math.max(a, Math.abs(map.pos[i * 3] - cx)); z0 = Math.min(z0, map.pos[i * 3 + 2]); z1 = Math.max(z1, map.pos[i * 3 + 2]); y0 = Math.min(y0, map.pos[i * 3 + 1]); y1 = Math.max(y1, map.pos[i * 3 + 1]); }
+    const b = Math.max(1e-4, z1 - z0), upper = k === 0;
+    for (const i of m) {
+      const x = map.pos[i * 3] - cx, th = Math.atan2(Math.abs(x) / a, (map.pos[i * 3 + 2] - z0) / b);
+      let len = 0; const N = 24;                                      // the arch as half an ellipse: length round it from the front
+      for (let j = 0; j < N; j++) { const t = (j + 0.5) / N * th; len += Math.hypot(a * Math.cos(t), b * Math.sin(t)) * th / N; }
+      out[i * 3] = Math.sign(x) * len * 1000;
+      out[i * 3 + 1] = upper ? (y1 - map.pos[i * 3 + 1]) / (y1 - y0) : (map.pos[i * 3 + 1] - y0) / (y1 - y0);
+      out[i * 3 + 2] = upper ? 1 : 2;
+    }
+  });
+  // the tongue rests behind and below the lower teeth (the kit's lies on top of them): marked for the shader to seat
+  for (let i = 0; i < map.count; i++) if (map.region[i] === REGION.tongue) out[i * 3 + 2] = 3;
+  return out;
+}
+/**
+ * Expression wrinkles. Skin folds where the face's muscles gather it: lines across the forehead when the brows go
+ * up, the two between the brows in a frown, the fan at the eye's outer corner in a squint or a smile, the fold from
+ * the nose's wing to the mouth's corner. They are drawn in the skin's shader as creases in the surface (the light
+ * catches them; nothing is moved), each as deep as its muscles are pulling — faceDriver.ts writes those six amounts
+ * to the material's `userData.wrinkle` every frame.
+ *
+ * Where a point is on the face: x in half eye-distances from the midline (the eyes at ±1), y in eye-to-mouth
+ * heights from the eye line (the mouth at −1), and whether it is on the head at all.
+ */
+export const WRINKLES = ['browRaise', 'frown', 'crowLeft', 'crowRight', 'foldLeft', 'foldRight'] as const;
+function faceCoords(map: BodyMap): { face: Float32Array; mm: [number, number] } {
+  const h = map.head, midX = (h.eyeL.x + h.eyeR.x) / 2, eyeY = (h.eyeL.y + h.eyeR.y) / 2;
+  const half = Math.max(0.01, Math.abs(h.eyeL.x - h.eyeR.x) / 2), tall = Math.max(0.02, eyeY - h.mouthY);
+  const face = new Float32Array(map.count * 3);
+  for (let i = 0; i < map.count; i++) {
+    const x = map.pos[i * 3], y = map.pos[i * 3 + 1], r = map.region[i];
+    face[i * 3] = (x - midX) / half; face[i * 3 + 1] = (y - eyeY) / tall;
+    face[i * 3 + 2] = y > h.chinY - 0.01 && Math.abs(x - midX) < half * 4 && map.pos[i * 3 + 2] > h.centre.z - 0.02 && r !== REGION.teeth && r !== REGION.tongue ? 1 : 0;
+  }
+  return { face, mm: [half * 1000, tall * 1000] };
+}
+const glslColor = (hex: string, k = 1): string => { const c = new THREE.Color(hex); return `vec3(${(c.r * k).toFixed(4)}, ${(c.g * k).toFixed(4)}, ${(c.b * k).toFixed(4)})`; };   // THREE.Color(hex) is already linear
+function drawTeeth(mat: THREE.MeshPhysicalMaterial): void {
+  if (mat.userData.teeth) return;
+  mat.userData.teeth = true;
+  mat.userData.wrinkle ??= { value: [0, 0, 0, 0, 0, 0] }; mat.userData.faceMm ??= { value: new THREE.Vector2(32, 65) };
+  mat.defines = { ...(mat.defines ?? {}), PLAJAH_TEETH: '' };
+  const before = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh, renderer) => {
+    before?.call(mat, sh, renderer);
+    sh.uniforms.uWrinkle = mat.userData.wrinkle; sh.uniforms.uFaceMm = mat.userData.faceMm;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
+attribute vec3 tooth;
+attribute vec3 face;
+varying vec3 vTooth;
+varying vec3 vFace;`).replace('#include <begin_vertex>', `#include <begin_vertex>
+vTooth = tooth;
+vFace = face;
+if (tooth.z > 2.5) transformed += vec3(0.0, -0.006, -0.012);`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying vec3 vTooth;
+varying vec3 vFace;
+uniform float uWrinkle[6];
+uniform vec2 uFaceMm;
+float wrLine(float d, float w) { float q = d / w; return exp(-q * q); }
+// how deep the skin is creased here, in metres
+float wrinkleDepth() {
+  float on = smoothstep(0.9, 1.0, vFace.z);
+  if (on <= 0.0) return 0.0;
+  float x = vFace.x, y = vFace.y, ax = abs(x), side = step(0.0, x), d = 0.0;
+  // forehead: four lines that wander a little
+  float fy = y + 0.03 * sin(x * 3.1 + y * 5.0), fm = smoothstep(2.0, 1.3, ax) * smoothstep(0.42, 0.52, y) * smoothstep(1.2, 1.08, y);
+  d += 0.00045 * uWrinkle[0] * fm * (wrLine(fy - 0.56, 0.032) + wrLine(fy - 0.72, 0.034) + 0.9 * wrLine(fy - 0.88, 0.034) + 0.7 * wrLine(fy - 1.03, 0.032));
+  // between the brows: two upright lines, leaning out as they rise
+  d += 0.00042 * uWrinkle[1] * wrLine(ax - 0.15 - 0.12 * (y - 0.25), 0.04) * smoothstep(0.1, 0.24, y) * smoothstep(0.56, 0.36, y);
+  // the eye's outer corner: a fan of three
+  vec2 c = vec2((ax - 1.42) * uFaceMm.x, (y + 0.03) * uFaceMm.y); float r = length(c), a = atan(c.y, max(c.x, 0.001));
+  float crow = (wrLine((a + 0.55) * r, 1.1) + wrLine((a + 0.08) * r, 1.1) + wrLine((a - 0.42) * r, 1.1)) * smoothstep(2.0, 5.0, c.x) * smoothstep(20.0, 11.0, r);
+  d += 0.0004 * mix(uWrinkle[3], uWrinkle[2], side) * crow;
+  // nose wing to mouth corner
+  vec2 p = vec2(ax * uFaceMm.x, y * uFaceMm.y), fa = vec2(0.48 * uFaceMm.x, -0.5 * uFaceMm.y), fb = vec2(0.98 * uFaceMm.x, -1.08 * uFaceMm.y);
+  float t = clamp(dot(p - fa, fb - fa) / dot(fb - fa, fb - fa), 0.0, 1.0);
+  d += 0.0008 * mix(uWrinkle[5], uWrinkle[4], side) * wrLine(length(p - mix(fa, fb, t)), 2.4) * sin(3.1416 * clamp(t * 1.1, 0.0, 1.0));
+  return d * on;
+}`).replace('#include <color_fragment>', `#include <color_fragment>
+float wrDepth = wrinkleDepth();
+diffuseColor.rgb *= 1.0 - min(0.3, wrDepth * 420.0);              // a crease holds a little shade
+if (vTooth.z > 2.5) diffuseColor.rgb = ${glslColor('#8a3f48', 0.3)};                             // the tongue, in the mouth's shade
+else if (vTooth.z > 0.5) {
+  float ts = abs(vTooth.x), tv = clamp(vTooth.y, 0.0, 1.0);
+  float tup[7] = float[7](${TOOTH_MM.upper.map((v) => v.toFixed(1)).join(', ')});
+  float tdn[7] = float[7](${TOOTH_MM.lower.map((v) => v.toFixed(1)).join(', ')});
+  float tw[7];
+  for (int i = 0; i < 7; i++) tw[i] = vTooth.z < 1.5 ? tup[i] : tdn[i];
+  float tlo = 0.0, thi = tw[0], tacc = 0.0;
+  for (int i = 0; i < 7; i++) { if (ts >= tacc) { tlo = tacc; thi = tacc + tw[i]; } tacc += tw[i]; }
+  float tt = clamp((ts - tlo) / (thi - tlo), 0.0, 1.0);
+  float tedge = max(0.0, min(ts - tlo, thi - ts));                 // mm to the nearest gap
+  float tround = 0.5 - 0.5 * cos(6.2832 * tt);                     // 0 at a tooth's sides, 1 down its middle
+  float tgumLine = 0.52 - 0.07 * tround;                           // the gum comes down between the teeth
+  float tgum = 1.0 - smoothstep(tgumLine - 0.025, tgumLine + 0.025, tv);
+  float tgap = 1.0 - smoothstep(0.0, 0.22 + 1.1 * tv * tv * tv, tedge);
+  vec3 tcol = mix(${glslColor('#d9c9a6')}, ${glslColor('#ece6d8')}, smoothstep(tgumLine, tgumLine + 0.3, tv));
+  tcol = mix(tcol, ${glslColor('#cfd6dc')}, 0.45 * smoothstep(0.86, 1.0, tv));
+  tcol *= (1.0 - 0.6 * tgap) * (0.88 + 0.12 * tround);
+  tcol = mix(tcol, ${glslColor('#b25a63')} * (0.8 + 0.2 * tround), tgum);
+  tcol *= mix(1.0, 0.35, smoothstep(12.0, 42.0, ts));              // the arch runs back into the mouth's dark
+  diffuseColor.rgb = tcol;
+}`).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+if (vTooth.z > 0.5) roughnessFactor = vTooth.z > 2.5 ? 0.34 : 0.2;`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+if (wrDepth > 0.0) {                                                // the crease as a dent in the surface
+  vec3 wsx = dFdx(-vViewPosition), wsy = dFdy(-vViewPosition);
+  float wbx = dFdx(-wrDepth), wby = dFdy(-wrDepth);
+  vec3 wr1 = cross(wsy, normal), wr2 = cross(normal, wsx);
+  float wdet = dot(wsx, wr1) * faceDirection;
+  normal = normalize(abs(wdet) * normal - sign(wdet) * (wbx * wr1 + wby * wr2));
+}`);
+  };
+  mat.needsUpdate = true;
+}
+
 export async function applySkinTexture(map: BodyMap, sliders: Record<string, number>, tone: string | null, baseUrl = SKIN_BASE_URL, faceTint?: FaceTint | null, head?: HeadSkin | null, headBaseUrl = HEAD_BASE_URL): Promise<string> {
   const name = skinTextureName(sliders, tone);
   const L = await load(`${baseUrl}${name}.jpg`);
@@ -192,5 +334,11 @@ export async function applySkinTexture(map: BodyMap, sliders: Record<string, num
   if (tint && plan) spreadToAppended(plan, (v) => tint.get(v), (x, y): [number, number, number] => [(x[0] + y[0]) / 2, (x[1] + y[1]) / 2, (x[2] + y[2]) / 2], (v, x) => { if (!tint.has(v)) tint.set(v, x); });
   if (tint) for (const [vi, m] of tint) if (vi < map.count) { col[vi * 3] *= m[0]; col[vi * 3 + 1] *= m[1]; col[vi * 3 + 2] *= m[2]; }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const tooth = toothCoords(map);
+  const fc = faceCoords(map);
+  g.setAttribute('tooth', new THREE.BufferAttribute(tooth ?? new Float32Array(map.count * 3), 3));
+  g.setAttribute('face', new THREE.BufferAttribute(fc.face, 3));
+  drawTeeth(mat);
+  (mat.userData.faceMm.value as THREE.Vector2).set(fc.mm[0], fc.mm[1]);
   return name;
 }
