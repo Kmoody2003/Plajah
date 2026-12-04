@@ -10,6 +10,10 @@ import {
 } from 'lucide-react';
 import CommunityPlaylistsView from './CommunityPlaylistsView';
 import HolisticHealthView from './holistic/HolisticHealthView';
+import { pickWgerImage, wgerText, type WgerCredit, type WgerImage } from '../services/health/wgerCredits';
+import { canSeeDrafts } from './health/draftIllustrations/drafts';
+
+const DraftIllustrations = React.lazy(() => import('./health/draftIllustrations/DraftIllustrations'));
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -20,7 +24,9 @@ interface Exercise {
   category: string;
   muscles: string[];
   equipment: string[];
-  imageUrl?: string;
+  image?: WgerImage;
+  textCredit?: WgerCredit;
+  textChanges?: string;
 }
 
 interface HealthTopic {
@@ -50,18 +56,7 @@ const BODY_SYSTEMS = [
 ];
 
 const EXERCISE_CATEGORIES: Record<number, string> = {
-  8: 'Arms', 9: 'Legs', 10: 'Abs', 11: 'Chest', 12: 'Back', 13: 'Shoulders', 14: 'Calves',
-};
-
-const MUSCLE_NAMES: Record<number, string> = {
-  1: 'Biceps', 2: 'Anterior Deltoid', 3: 'Serratus Anterior', 4: 'Triceps',
-  5: 'Abs', 6: 'Pectoralis Major', 7: 'Obliques', 8: 'Posterior Deltoid',
-  9: 'Lats', 10: 'Glutes', 11: 'Hamstrings', 12: 'Quads', 13: 'Calves',
-};
-
-const EQUIPMENT_NAMES: Record<number, string> = {
-  1: 'Barbell', 2: 'SZ-Bar', 3: 'Dumbbell', 4: 'Gym Mat', 5: 'Swiss Ball',
-  6: 'Pull-up Bar', 7: 'Bench', 8: 'Incline Bench', 9: 'Kettlebell', 10: 'Cable',
+  8: 'Arms', 9: 'Legs', 10: 'Abs', 11: 'Chest', 12: 'Back', 13: 'Shoulders', 14: 'Calves', 15: 'Cardio',
 };
 
 const HEALTH_SOURCES = [
@@ -83,7 +78,6 @@ const FITNESS_SOURCES = [
 const LOG_KEY = (uid?: string) => `plajahFitnessLog_${uid ?? 'guest'}`;
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-const cleanHtml = (html: string) => html.replace(/<[^>]*>/g, '').replace(/&[^;]+;/g, ' ').trim();
 const uid_short = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 
 // ─── Body system card ─────────────────────────────────────────────────────────
@@ -112,11 +106,26 @@ const SystemCard: React.FC<{ system: typeof BODY_SYSTEMS[0]; onClick: () => void
   );
 };
 
+// ─── wger credit line ─────────────────────────────────────────────────────────
+const CreditLine: React.FC<{ label: string; credit: WgerCredit; changes?: string }> = ({ label, credit, changes }) => {
+  const link = 'underline underline-offset-2 hover:text-white';
+  return (
+    <p className="text-[9px] text-white/45 leading-snug break-words">
+      {label}: {credit.title && `“${credit.title}” `}
+      {credit.authors.length ? `by ${credit.authors.join(', ')}` : 'author not listed'}
+      {' · '}<a href={credit.license.url} target="_blank" rel="noreferrer license" className={link}>{credit.license.name}</a>
+      {' · '}<a href={credit.sourceUrl} target="_blank" rel="noreferrer" className={link}>source</a>
+      {changes && ` · changed: ${changes}`}
+    </p>
+  );
+};
+
 // ─── Exercise card ────────────────────────────────────────────────────────────
 const ExerciseCard: React.FC<{ exercise: Exercise; onAdd: () => void }> = ({ exercise, onAdd }) => (
   <div className="group flex gap-3 p-4 bg-white/[0.03] border border-white/8 rounded-[1.5rem] hover:border-white/18 transition-all">
-    {exercise.imageUrl ? (
-      <img src={exercise.imageUrl} alt="" className="w-20 h-16 rounded-xl object-cover shrink-0 opacity-80 group-hover:opacity-100 transition-opacity" loading="lazy" />
+    {exercise.image ? (
+      // object-contain: the picture is shown whole, so it is not altered by cropping
+      <img src={exercise.image.url} alt="" className="w-20 h-16 rounded-xl object-contain bg-white shrink-0 opacity-80 group-hover:opacity-100 transition-opacity" loading="lazy" />
     ) : (
       <div className="w-20 h-16 rounded-xl bg-[#06D6A0]/8 border border-[#06D6A0]/15 flex items-center justify-center shrink-0">
         <Dumbbell size={18} className="text-[#06D6A0]/50" />
@@ -134,6 +143,12 @@ const ExerciseCard: React.FC<{ exercise: Exercise; onAdd: () => void }> = ({ exe
       )}
       {exercise.description && (
         <p className="text-[8px] text-white/25 mt-1 line-clamp-2 leading-relaxed">{exercise.description}</p>
+      )}
+      {(exercise.textCredit || exercise.image) && (
+        <div className="mt-1.5 space-y-0.5">
+          {exercise.textCredit && <CreditLine label="Text" credit={exercise.textCredit} changes={exercise.textChanges} />}
+          {exercise.image && <CreditLine label="Image" credit={exercise.image.credit} />}
+        </div>
       )}
     </div>
     <button
@@ -479,15 +494,20 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack }) => {
       const searchParam = exSearch ? `&language=2&name=${encodeURIComponent(exSearch)}` : '&language=2';
       const res = await fetch(`${WGER_BASE}/exerciseinfo/?format=json${searchParam}${catParam}&limit=20&offset=${offset}`);
       const data = await res.json();
-      const items: Exercise[] = (data.results ?? []).map((item: any) => ({
-        id: item.id,
-        name: item.translations?.find((t: any) => t.language === 2)?.name ?? item.name ?? `Exercise ${item.id}`,
-        description: cleanHtml(item.translations?.find((t: any) => t.language === 2)?.description ?? item.description ?? '').slice(0, 200),
-        category: EXERCISE_CATEGORIES[item.category?.id] ?? item.category?.name ?? 'General',
-        muscles: (item.muscles ?? []).map((m: any) => MUSCLE_NAMES[m.id] ?? m.name_en ?? m.name ?? '').filter(Boolean),
-        equipment: (item.equipment ?? []).map((e: any) => EQUIPMENT_NAMES[e.id] ?? e.name ?? '').filter(Boolean),
-        imageUrl: item.images?.[0]?.image,
-      }));
+      const items: Exercise[] = (data.results ?? []).map((item: any) => {
+        const text = wgerText(item);
+        return {
+          id: item.id,
+          name: text.name ?? `Exercise ${item.id}`,
+          description: text.description,
+          textCredit: text.credit,
+          textChanges: text.changes,
+          category: EXERCISE_CATEGORIES[item.category?.id] ?? item.category?.name ?? 'General',
+          muscles: (item.muscles ?? []).map((m: any) => m.name_en || m.name || '').filter(Boolean),
+          equipment: (item.equipment ?? []).map((e: any) => (e.id === 7 ? 'Bodyweight' : e.name || '')).filter(Boolean),
+          image: pickWgerImage(item),
+        };
+      });
       setExercises(prev => reset ? items : [...prev, ...items]);
       setHasMore(!!data.next);
     } catch {
@@ -787,6 +807,10 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack }) => {
                     ))}
                   </div>
                 </div>
+
+                {canSeeDrafts(currentUser) && (
+                  <React.Suspense fallback={null}><DraftIllustrations /></React.Suspense>
+                )}
 
                 {/* Exercise search */}
                 <div className="relative">
