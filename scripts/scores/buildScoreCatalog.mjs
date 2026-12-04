@@ -238,16 +238,55 @@ async function fillDeathYears(entries) {
   for (const e of entries) if (e.died === undefined && found[e.composer]) Object.assign(e, found[e.composer], { datesFrom: 'wikidata' });
 }
 
+async function openScoreOrchestra() {
+  const tree = await fetchJson('https://api.github.com/repos/MarkGotham/Hauptstimme/git/trees/main?recursive=1', { headers: GH });
+  if (!tree?.tree) return [];
+  const base = 'https://raw.githubusercontent.com/MarkGotham/Hauptstimme/main/';
+  const DATES = {
+    'Bach,_Johann_Sebastian': { name: 'Johann Sebastian Bach', born: 1685, died: 1750, style: 'Baroque' },
+    'Beach,_Amy': { name: 'Amy Beach', born: 1867, died: 1944, style: 'Romantic' },
+    'Beethoven,_Ludwig_van': { name: 'Ludwig van Beethoven', born: 1770, died: 1827, style: 'Classical' },
+    'Boulanger,_Lili': { name: 'Lili Boulanger', born: 1893, died: 1918, style: 'Impressionist' },
+    'Brahms,_Johannes': { name: 'Johannes Brahms', born: 1833, died: 1897, style: 'Romantic' },
+    'Bruckner,_Anton': { name: 'Anton Bruckner', born: 1824, died: 1896, style: 'Romantic' },
+    'Haydn,_Franz': { name: 'Franz Joseph Haydn', born: 1732, died: 1809, style: 'Classical' },
+    'Schubert,_Franz': { name: 'Franz Schubert', born: 1797, died: 1828, style: 'Romantic' },
+  };
+  const mxl = tree.tree.map(x => x.path).filter(p => p.startsWith('data/') && p.endsWith('.mxl') && !p.endsWith('_melody.mxl'));
+  console.log(`OpenScore Orchestra: ${mxl.length} full orchestral movements`);
+  const roman = { '1': 'I', '2': 'II', '3': 'III', '3a': 'IIIa (Scherzo)', '3b': 'IIIb (Trio)', '4': 'IV', '5': 'V' };
+  return mxl.map(p => {
+    const parts = p.split('/');
+    const c = DATES[parts[1]] || { name: nameFromPath(parts[1]), style: 'Classical' };
+    const work = deslug(parts[2]).replace(/Op\.(\d+)/g, 'Op. $1').replace(/BWV\.(\d+)/g, 'BWV $1').replace(/WAB\.(\d+)/g, 'WAB $1').replace(/D\.(\d+)/g, 'D. $1').replace(/No\.(\d+)/g, 'No. $1');
+    const mvt = parts.length >= 5 ? (roman[parts[3]] ? `Movement ${roman[parts[3]]}` : `No. ${parts[3]}`) : undefined;
+    const stem = parts[parts.length - 1].replace(/\.mxl$/, '');
+    return {
+      id: `oso-${stem.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}`,
+      source: 'OPENSCORE_ORCHESTRA',
+      title: mvt ? `${work} — ${mvt}` : work,
+      set: work,
+      composer: c.name, born: c.born, died: c.died,
+      forces: /Mass|Requiem/i.test(work) ? 'Full orchestra and choir' : /Brandenburg/i.test(work) ? 'Baroque chamber orchestra' : 'Full symphony orchestra',
+      style: c.style,
+      edition: { label: 'CC0 1.0', kind: 'CC0', url: 'https://creativecommons.org/publicdomain/zero/1.0/' },
+      engraver: 'OpenScore Orchestra / Four Score and More',
+      mxlUrl: base + encodePath(p),
+      sourceUrl: `https://github.com/MarkGotham/Hauptstimme/tree/main/${encodePath(parts.slice(0, -1).join('/'))}`,
+    };
+  });
+}
+
 // ── main ────────────────────────────────────────────────────────────────────
 
-const [lieder, quartets, mu] = [await openScoreLieder(), await openScoreQuartets(), await mutopia()];
-const entries = [...lieder, ...quartets, ...mu];
+const [orchestra, lieder, quartets, mu] = [await openScoreOrchestra(), await openScoreLieder(), await openScoreQuartets(), await mutopia()];
+const entries = [...orchestra, ...lieder, ...quartets, ...mu];
 await fillDeathYears(entries);
 for (const e of entries) for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k];
 
 const stats = {
   total: entries.length,
-  bySource: Object.fromEntries(['OPENSCORE_LIEDER', 'OPENSCORE_QUARTETS', 'MUTOPIA'].map(s => [s, entries.filter(e => e.source === s).length])),
+  bySource: Object.fromEntries(['OPENSCORE_ORCHESTRA', 'OPENSCORE_QUARTETS', 'OPENSCORE_LIEDER', 'MUTOPIA'].map(s => [s, entries.filter(e => e.source === s).length])),
   traditional: entries.filter(e => e.traditional).length,
   noDeathYear: entries.filter(e => !e.traditional && e.died === undefined).length,
 };

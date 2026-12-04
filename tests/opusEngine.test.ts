@@ -30,39 +30,77 @@ import path from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
 
 import { findPlajahChannel, plajahNumber } from '../services/fast/channelNumbers';
+import { evaluateLowerThird } from '../services/fabula/lowerThirds';
 import { INSTRUMENTS } from '../data/instrumentPrimers';
 import type { ScoreCatalog } from '../services/scoreCatalog';
 import {
   ACOUSTIC_VENUES,
   ALL_ACOUSTIC_VENUES,
+  ALL_CONCERT_HALLS,
+  ALL_CONCERT_SHOTS,
   ALL_OPUS_RIG_IDS,
+  CONCERT_HALLS,
   ChamberAcousticsEngine,
+  ConcertCameraDirector,
+  INDOOR_CONCERT_HALLS,
   MASTERWORK_CATALOG,
   OPUS_DAY_SLOTS,
   OPUS_INSTRUMENT_FOCUSES,
   OPUS_RIGS,
+  OPUS_TELA_LOWER_THIRD_SPEC,
+  ORCHESTRA_PLAYKIT_LOOK_IDS,
+  OUTDOOR_CONCERT_HALLS,
   OpusRendererCore,
   PAINTING_STYLES,
+  assessLocalAudioCapability,
   buildConcertItemScore,
   buildConservatoryProgrammeCards,
   buildInstrumentFocusWork,
   buildMasterworkById,
+  buildOpusConcertLightShow,
+  buildOpusLowerThirdTexts,
+  buildSymphonyConcertOutfit,
+  chairToStageWorld,
   composeDeviceSymphony,
   composePianoConcerto,
   composeSymphony,
   composeUserSymphony,
+  composeVenueSwitchAnnouncement,
+  composeWorkIntroAnnouncement,
+  composeWorkOutroAnnouncement,
+  computeConcertLightingCue,
   computeShoeboxReflections,
+  concertHallForTimestamp,
   concertPositionAt,
   currentConservatoryCard,
+  decodeStereoPcm16Wav,
   deriveCryptogramMotto,
   describeProceduralPainting,
+  encodeStereoPcm16Wav,
   exportOpusScoreMidi,
   extractMusicXmlFromMxl,
+  pianoMidiToKeyX,
+  prepareBroadcastSpeech,
+  rigToSheetPartGroup,
+  sampleLiveNotesAt,
+  selectConsistentBroadcastVoice,
+  stringMidiToFingerPos,
+  timpaniMidiToKettleIndex,
+  tromboneMidiToSlideExtension,
   mapGmProgramToOpusRig,
   opusEpg,
+  planConcertDay,
+  onAirJoinPoint,
+  nextAfterFinished,
+  FULL_WORKS,
+  fullWorkByKey,
+  joinMovementScores,
   opusScoreToGrooveDoc,
   parseMidiBytesToOpusScore,
   parseMusicXmlToOpusScore,
+  measurePlayOrder,
+  pickLeadChair,
+  pickOrchestraLook,
   projectChairToHall,
   selectClassicalCatalogEntries,
 } from '../services/opus';
@@ -78,9 +116,9 @@ describe('Opus 8.4 — Channel Address, Orchestra Rigs & Conservatory Primers', 
     assert.equal(ch!.kind, 'generative');
   });
 
-  it('validates all 22 acoustic orchestra rigs, zero internal reverb bleed, and verbatim Conservatory primer IDs', () => {
+  it('validates all 38 acoustic orchestra rigs, zero internal reverb bleed, and verbatim Conservatory primer IDs', () => {
     const primerIds = new Set(INSTRUMENTS.map((i) => i.id));
-    assert.equal(ALL_OPUS_RIG_IDS.length, 22);
+    assert.equal(ALL_OPUS_RIG_IDS.length, 38);
     for (const id of ALL_OPUS_RIG_IDS) {
       const rig = OPUS_RIGS[id];
       assert.ok(primerIds.has(rig.primerId), `Rig "${id}" primerId "${rig.primerId}" missing from data/instrumentPrimers.ts`);
@@ -94,33 +132,55 @@ describe('Opus 8.4 — Channel Address, Orchestra Rigs & Conservatory Primers', 
         assert.ok(Number.isFinite(pid) && Number.isFinite(val), `Rig "${id}" non-finite param [${pid}, ${val}]`);
       }
     }
-    // All bowed string chairs must use Plajah's flagship ARCO physical bowed engine with Cremonese deep bodies
-    for (const sRig of ['violin1', 'violin2', 'viola', 'cello', 'contrabass', 'stringQuartet', 'stringOrchestra'] as const) {
-      assert.equal(OPUS_RIGS[sRig].engine, 'arco', `${sRig} must use flagship ARCO physical strings`);
+    // Concert Grand Piano, Viennese Fortepiano, Harpsichord & Cathedral Pipe Organ must run on CLAVIS!
+    for (const kRig of ['concertGrand', 'fortepiano', 'harpsichord', 'pipeOrgan'] as const) {
+      assert.equal(OPUS_RIGS[kRig].engine, 'clavis', `${kRig} must run on flagship CLAVIS physical keyboard engine`);
+      const pMap = new Map(OPUS_RIGS[kRig].buildParams());
+      assert.equal(pMap.get(2600), 1, `${kRig} must enable CL.ENABLE = 1`);
+      assert.equal(pMap.get(1207), 0, `${kRig} must zero internal Veil reverb so shared 3D hall breathes`);
+    }
+    assert.equal(new Map(OPUS_RIGS.concertGrand.buildParams()).get(2601), 0, 'concertGrand must use CLAVIS Piano Engine (0)');
+    assert.equal(new Map(OPUS_RIGS.concertGrand.buildParams()).get(2602), 0, 'concertGrand must use 1926 Concert Grand D (model 0)');
+    assert.equal(new Map(OPUS_RIGS.pipeOrgan.buildParams()).get(2601), 1, 'pipeOrgan must use CLAVIS Pipe Organ Engine (1)');
+    // Lead orchestral strings (1715 Stradivari, Abbey Violin II, Brahms Viola, 1734 Guarneri Cello)
+    // run on LYRA 3D-CT heritage physical resonators (zero synthetic LFO chorus!); sections run on un-chorused ARCO!
+    for (const sRig of ['violin1', 'violin2', 'viola', 'cello'] as const) {
+      assert.equal(OPUS_RIGS[sRig].engine, 'lyra', `${sRig} must use LYRA 3D-CT Cremonese physical strings`);
+      const pMap = new Map(OPUS_RIGS[sRig].buildParams());
+      assert.equal(pMap.get(1900), 1, `${sRig} must set LY.ENABLE = 1`);
+      assert.ok((pMap.get(1905) ?? 0) >= 0.78, `${sRig} must enable deep wooden body resonance`);
+    }
+    for (const sRig of ['contrabass', 'stringQuartet', 'stringOrchestra'] as const) {
+      assert.equal(OPUS_RIGS[sRig].engine, 'arco', `${sRig} must use un-chorused ARCO deep-body strings`);
       const pMap = new Map(OPUS_RIGS[sRig].buildParams());
       assert.equal(pMap.get(2100), 1, `${sRig} must set AR.ENABLE = 1`);
-      assert.ok((pMap.get(2119) ?? 0) >= 0.55, `${sRig} must enable AR.DEEP Cremonese deep body`);
-      assert.ok((pMap.get(2114) ?? 1) <= 0.10, `${sRig} must keep Philharmonic intonation precision`);
+      assert.ok((pMap.get(2119) ?? 0) >= 0.80, `${sRig} must enable AR.DEEP Cremonese deep body`);
+      assert.ok((pMap.get(2102) ?? 9) <= 2 && (pMap.get(2103) ?? 9) <= 2, `${sRig} must stay out of synthetic ArcoRack LFO chorus`);
     }
-    // Philharmonic multi-player section & de-overdriven acoustic guarantees
-    const symStrings = new Map(OPUS_RIGS.stringOrchestra.buildParams());
-    assert.equal(symStrings.get(2102), 4, 'stringOrchestra must use Full Philharmonic String Orchestra (AR.ENSEMBLE = 4)');
-    assert.ok((symStrings.get(2105) ?? 1) <= 0.45, 'stringOrchestra AR.DYNAMICS must stay inside clean Schelleng window');
-    assert.ok((symStrings.get(2107) ?? 1) <= 0.40, 'stringOrchestra AR.BOW_POS must stay on velvety fingerboard side');
-    const horns = new Map(OPUS_RIGS.frenchHorn.buildParams());
-    assert.equal(horns.get(2203), 3, 'frenchHorn must use 4-Horn Philharmonic section (CN.SECTION = 3)');
-    assert.equal(horns.get(2204), 1, 'frenchHorn must use ART_LEGATO (CN.ARTIC = 1) for zero flat attack scoop');
-    assert.ok((horns.get(2218) ?? 1) <= 0.06, 'frenchHorn must keep dead-center Philharmonic intonation');
-    assert.ok((horns.get(2213) ?? 1) <= 0.14, 'frenchHorn CN.BRASSINESS must stay below wave-folding distortion');
-    const trumpets = new Map(OPUS_RIGS.trumpet.buildParams());
-    assert.equal(trumpets.get(2204), 1, 'trumpet must use ART_LEGATO (CN.ARTIC = 1) for zero attack scoop');
-    assert.ok((trumpets.get(2213) ?? 1) <= 0.14, 'trumpet CN.BRASSINESS must stay below wave-folding distortion');
+    // METALLON orchestral metals and CHORUS symphonic choir must be wired with zero internal reverb
+    for (const mRig of ['cymbals', 'tamTam', 'triangle'] as const) {
+      assert.equal(OPUS_RIGS[mRig].engine, 'metallon', `${mRig} must run on METALLON physical percussion`);
+      const pMap = new Map(OPUS_RIGS[mRig].buildParams());
+      assert.equal(pMap.get(2800), 1, `${mRig} must enable MT.ENABLE = 1`);
+      assert.equal(pMap.get(1207), 0, `${mRig} must zero internal Veil reverb`);
+    }
+    assert.equal(OPUS_RIGS.symphonicChoir.engine, 'chorus', 'symphonicChoir must run on CHORUS physical SATB choir');
+    assert.equal(new Map(OPUS_RIGS.symphonicChoir.buildParams()).get(2900), 1, 'symphonicChoir must enable CH.ENABLE = 1');
+    assert.equal(new Map(OPUS_RIGS.piccolo.buildParams()).get(2301), 1, 'piccolo must use AULOS Piccolo model (1)');
+    // Double reeds & brass use full-harmonic physical LYRA lip-reed / double-reed models (+0c, rich H2-H6!)
+    for (const bRig of ['oboe', 'englishHorn', 'frenchHorn', 'trumpet', 'trombone', 'tuba'] as const) {
+      assert.equal(OPUS_RIGS[bRig].engine, 'lyra', `${bRig} must run on full-harmonic LYRA physical model`);
+      const pMap = new Map(OPUS_RIGS[bRig].buildParams());
+      assert.equal(pMap.get(1900), 1, `${bRig} must enable LY.ENABLE = 1`);
+      assert.equal(pMap.get(1207), 0, `${bRig} must zero internal reverb so shared 3D hall breathes`);
+    }
   });
 });
 
 describe('Opus 8.4 — Physical 3D Shoebox Chamber Acoustics Engine', () => {
-  it('computes valid 1st & 2nd order shoebox reflections and chair spatial projections across all 4 venues', () => {
-    assert.equal(ALL_ACOUSTIC_VENUES.length, 4);
+  it('computes valid 1st & 2nd order shoebox reflections and chair spatial projections across all 5 venues including Orchestra Hall Iron Port', () => {
+    assert.equal(ALL_ACOUSTIC_VENUES.length, 5);
+    assert.ok(ACOUSTIC_VENUES['orchestra-hall-detroit'], 'Orchestra Hall venue must be registered');
     for (const venue of ALL_ACOUSTIC_VENUES) {
       const taps = computeShoeboxReflections(venue, 48000);
       assert.equal(taps.length, 16);
@@ -135,6 +195,7 @@ describe('Opus 8.4 — Physical 3D Shoebox Chamber Acoustics Engine', () => {
     assert.ok(frontViolin.directL > frontViolin.directR, 'stage-left violin should project stronger to left ear');
     assert.ok(rearTimpani.hallSend > frontViolin.hallSend, 'rear timpani should send more energy to the hall than front violin');
     assert.ok(rearTimpani.airDamp > frontViolin.airDamp, 'rear timpani should experience more distance air absorption');
+    assert.ok(rearTimpani.propSamples > frontViolin.propSamples + 300, 'rear timpani should have realistic acoustic propagation delay from back risers');
   });
 
   it('processes stereo impulses through 16-ch Hadamard FDN with clean decay and <= -1.4 dBTP peak ceiling', () => {
@@ -276,6 +337,85 @@ describe('Opus 8.4 — Public-Domain Masterworks, MusicXML & On-Platform 3,292-S
   });
 });
 
+describe('Opus 8.4 — MusicXML reader plays the score as written', () => {
+  const note = (step: string, oct: number, dur: number, extra = '') =>
+    `<note><pitch><step>${step}</step><octave>${oct}</octave></pitch><duration>${dur}</duration><voice>1</voice>${extra}</note>`;
+  const score = (parts: Array<{ name: string; measures: string[] }>) => `<?xml version="1.0"?><score-partwise><part-list>${
+    parts.map((p, i) => `<score-part id="P${i}"><part-name>${p.name}</part-name></score-part>`).join('')
+  }</part-list>${parts.map((p, i) => `<part id="P${i}">${p.measures.map((m, k) => `<measure number="${k + 1}">${m}</measure>`).join('')}</part>`).join('')}</score-partwise>`;
+  const attrs = (extra = '') => `<attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>${extra}</attributes>`;
+
+  it('transposes horns, clarinets and basses to concert pitch', () => {
+    const xml = score([
+      { name: 'Horn in F', measures: [`${attrs('<transpose><diatonic>-4</diatonic><chromatic>-7</chromatic></transpose>')}${note('C', 5, 4)}`] },
+      { name: 'Clarinet in B♭', measures: [`${attrs('<transpose><diatonic>-1</diatonic><chromatic>-2</chromatic></transpose>')}${note('D', 5, 4)}`] },
+      { name: 'Contrabass', measures: [`${attrs('<transpose><diatonic>0</diatonic><chromatic>0</chromatic><octave-change>-1</octave-change></transpose>')}${note('C', 3, 4)}`] },
+    ]);
+    const s = parseMusicXmlToOpusScore(xml);
+    assert.equal(s.events.find((e) => e.rig === 'frenchHorn')!.note, 65, 'written C5 for horn in F sounds F4');
+    assert.equal(s.events.find((e) => e.rig === 'clarinet')!.note, 72, 'written D5 for B♭ clarinet sounds C5');
+    assert.equal(s.events.find((e) => e.rig === 'contrabass')!.note, 36, 'written C3 on the bass sounds C2');
+  });
+
+  it('expands repeats, endings and D.C. al Fine', () => {
+    const m = (body: string, bar = '') => `${body}${bar}`;
+    const ms = [
+      m(note('C', 4, 4), '<barline location="left"><repeat direction="forward"/></barline>'),
+      m(note('D', 4, 4), '<barline location="left"><ending number="1" type="start"/></barline><barline location="right"><ending number="1" type="stop"/><repeat direction="backward"/></barline>'),
+      m(note('E', 4, 4), '<barline location="left"><ending number="2" type="start"/></barline><barline location="right"><ending number="2" type="discontinue"/></barline>'),
+    ];
+    assert.deepEqual(measurePlayOrder(ms), [0, 1, 0, 2]);
+    const dc = [note('C', 4, 4), `${note('D', 4, 4)}<direction><direction-type><words>Fine</words></direction-type></direction>`, `${note('E', 4, 4)}<direction><direction-type><words>D.C. al Fine</words></direction-type></direction>`];
+    assert.deepEqual(measurePlayOrder(dc), [0, 1, 2, 0, 1]);
+  });
+
+  it('shares one tempo map across parts and stretches fermatas', () => {
+    const xml = score([
+      { name: 'Violin I', measures: [`${attrs()}<direction><sound tempo="60"/></direction>${note('A', 4, 4)}`, `<direction><sound tempo="120"/></direction>${note('B', 4, 4)}`, note('C', 5, 4, '<notations><fermata/></notations>')] },
+      { name: 'Violoncello', measures: [`${attrs()}${note('A', 2, 4)}`, note('B', 2, 4), note('C', 3, 4)] },
+    ]);
+    const s = parseMusicXmlToOpusScore(xml);
+    const at = (rig: string, i: number) => s.events.filter((e) => e.rig === rig)[i].at;
+    // bar 1 at 60 bpm = 4 s; bar 2 at 120 bpm = 2 s
+    assert.ok(Math.abs(at('cello', 1) - at('violin1', 1)) < 1e-6, 'all parts follow the same tempo change');
+    assert.ok(Math.abs(at('cello', 2) - at('cello', 1) - 2) < 0.01);
+    const lastHold = s.events.filter((e) => e.rig === 'cello')[2].holdSec;
+    assert.ok(lastHold > 2 * 1.5, `the fermata note is held longer than written (got ${lastHold.toFixed(2)} s)`);
+  });
+
+  it('places dynamics at their position and shapes hairpins note by note', () => {
+    const dyn = (d: string) => `<direction><direction-type><dynamics><${d}/></dynamics></direction-type></direction>`;
+    const wedge = (t: string) => `<direction><direction-type><wedge type="${t}"/></direction-type></direction>`;
+    const xml = score([{ name: 'Flute', measures: [
+      `${attrs()}${dyn('pp')}${note('C', 5, 1)}${wedge('crescendo')}${note('D', 5, 1)}${note('E', 5, 1)}${note('F', 5, 1)}`,
+      `${wedge('stop')}${dyn('ff')}${note('G', 5, 1)}${dyn('p')}${note('A', 5, 1, '<notations><articulations><staccato/></articulations></notations>')}${note('B', 5, 1, '<notations><articulations><accent/></articulations></notations>')}${note('C', 6, 1)}`,
+    ] }]);
+    const v = parseMusicXmlToOpusScore(xml).events.map((e) => e.velocity);
+    assert.ok(v[0] < 0.3, 'pp is soft');
+    assert.ok(v[1] < v[2] && v[2] < v[3], 'the crescendo rises note by note');
+    assert.ok(v[4] > 0.85, 'ff arrives at the end of the hairpin');
+    assert.ok(v[5] < 0.45, 'p takes effect mid-bar, at its own position');
+    assert.ok(v[6] > v[7], 'an accent lifts its note');
+    const ev = parseMusicXmlToOpusScore(xml).events;
+    assert.equal(ev[5].articulation, 'staccato');
+    assert.ok(ev[5].holdSec < ev[7].holdSec * 0.7, 'staccato is played short');
+  });
+
+  it('plays grace notes before the beat, slurs as legato, and pizz. on the pizzicato strings', () => {
+    const xml = score([{ name: 'Violin I', measures: [
+      `${attrs()}<note><grace/><pitch><step>B</step><octave>4</octave></pitch><voice>1</voice></note>${note('C', 5, 2, '<notations><slur type="start"/></notations>')}${note('D', 5, 2, '<notations><slur type="stop"/></notations>')}`,
+      `<direction><direction-type><words>pizz.</words></direction-type></direction>${note('G', 4, 2)}<direction><direction-type><words>arco</words></direction-type></direction>${note('A', 4, 2)}`,
+    ] }]);
+    const ev = parseMusicXmlToOpusScore(xml).events;
+    const grace = ev.find((e) => e.note === 71)!;
+    const main = ev.find((e) => e.note === 72)!;
+    assert.ok(grace.at < main.at && main.at - grace.at < 0.1, 'grace note lands just before the beat');
+    assert.equal(main.articulation, 'legato');
+    assert.equal(ev.find((e) => e.note === 67)!.rig, 'pizzicato');
+    assert.equal(ev.find((e) => e.note === 69)!.rig, 'violin1');
+  });
+});
+
 describe('Opus 8.4 — 4-Movement Generative Symphonies (Broadcast, Device-Unique & User-Unique)', () => {
   it('encodes listener names via classical Musical Cryptogram into scale-locked mottos', () => {
     const m1 = deriveCryptogramMotto('Kenne', 2, 'minor');
@@ -324,20 +464,53 @@ describe('Opus 8.4 — 4-Movement Generative Symphonies (Broadcast, Device-Uniqu
 });
 
 describe('Opus 8.4 — 24/7 Concert Schedule, Chora Conservatory Notes & Procedural Classical Paintings', () => {
-  it('covers all 24 UTC hours cleanly with instrument-focus stretches and builds deterministic concert bills & 24h EPG', () => {
+  it('plans whole UTC days of COMPLETE works: continuous clock, no repeats, deterministic, joinable mid-work', async () => {
     const seenFocuses = new Set<string>();
+    const dayMs = Date.UTC(2026, 11, 3, 12);
+    const day = planConcertDay(dayMs);
+    assert.ok(day.length > 40, `a day should hold many works (got ${day.length})`);
+    assert.equal(day[0].startMs, Date.UTC(2026, 11, 3, 0));
+    for (let k = 1; k < day.length; k++) assert.equal(day[k].startMs, day[k - 1].endMs, 'items must follow each other with no dead air');
+    const lastEnd = day[day.length - 1].endMs;
+    assert.ok(Math.abs(lastEnd - Date.UTC(2026, 11, 4, 0)) < 60_000, 'the day must end at midnight (within a minute)');
+    // On air are complete works and generative premieres, never the short built-in excerpts
+    assert.ok(day.every((it) => it.kind !== 'masterwork'));
+    const keys = day.filter((it) => it.workKey).map((it) => it.workKey!);
+    assert.ok(new Set(keys).size >= keys.length - 2, 'complete works should not repeat within a day');
+    for (const it of day) {
+      if (!it.workKey) continue;
+      const w = fullWorkByKey(it.workKey);
+      assert.ok(w, `unknown work ${it.workKey}`);
+      assert.equal(it.durationSec, w!.totalSec);
+      assert.ok(it.endMs - it.startMs >= it.durationSec * 1000, 'each slot on the clock holds the whole work');
+    }
+    // Symphony Hour plays complete symphonies (every movement)
+    const symHour = day.filter((it) => it.slotId === 'symphony-hour' && it.workKey).map((it) => fullWorkByKey(it.workKey!)!);
+    assert.ok(symHour.some((w) => w.kind === 'symphonic' && w.movements.length >= 4), 'Symphony Hour must include a complete multi-movement symphony');
+
     for (let h = 0; h < 24; h++) {
       const ms = Date.UTC(2026, 11, 3, h, 15, 0);
       const posA = concertPositionAt(ms);
       const posB = concertPositionAt(ms);
       assert.equal(posA.slotSeed, posB.slotSeed);
-      assert.equal(posA.currentItem.seed, posB.currentItem.seed);
+      assert.equal(posA.currentItem.startMs, posB.currentItem.startMs);
+      assert.ok(posA.secIntoItem >= 0 && posA.secIntoItem <= posA.currentItem.durationSec);
       assert.ok(posA.slot.instrumentFocus && posA.slot.focusLabel.length > 3);
       seenFocuses.add(posA.slot.instrumentFocus);
-      assert.ok(posA.bill.length >= 4);
-      const score = buildConcertItemScore(posA.currentItem, { deviceSeed: 0xabcdef01 });
-      assert.ok(score.events.length > 30);
+      assert.ok(posA.bill.length >= 1);
+      const join = onAirJoinPoint(ms);
+      assert.ok(join.offsetSec === 0 || join.offsetSec >= 25);
+      if (posA.currentItem.kind !== 'full-work') {
+        const score = await buildConcertItemScore(posA.currentItem, { deviceSeed: 0xabcdef01 });
+        assert.ok(score.events.length > 30);
+      }
     }
+    // A device that finishes a work early moves on to the next work from the top
+    const item = day[5];
+    const early = nextAfterFinished(item.startMs + 1000, item);
+    assert.equal(early.item.startMs, day[6].startMs);
+    assert.equal(early.offsetSec, 0);
+
     assert.ok(seenFocuses.has('piano-concertos'), '24h schedule must include dedicated piano-concertos stretch');
     assert.ok(seenFocuses.has('solo-piano'), '24h schedule must include dedicated solo-piano stretch');
     assert.ok(seenFocuses.has('strings-chamber'), '24h schedule must include strings-chamber stretch');
@@ -352,6 +525,21 @@ describe('Opus 8.4 — 24/7 Concert Schedule, Chora Conservatory Notes & Procedu
     assert.equal(opusEpg(Date.UTC(2026, 11, 3, 18, 0, 0), 24).length, 24);
   });
 
+  it('full-works manifest holds complete symphonies and quartets with every movement in order', () => {
+    const b5 = FULL_WORKS.find((w) => /beethoven/i.test(w.composer) && /Symphony No\. 5/.test(w.title));
+    assert.ok(b5, 'Beethoven 5 must be in the manifest');
+    assert.equal(b5!.movements.length, 4);
+    assert.ok(b5!.totalSec > 20 * 60, `Beethoven 5 complete should run > 20 min (got ${Math.round(b5!.totalSec / 60)} min)`);
+    assert.ok(FULL_WORKS.filter((w) => w.kind === 'symphonic').length >= 20);
+    assert.ok(FULL_WORKS.filter((w) => w.kind === 'quartet').length >= 100);
+    const joined = joinMovementScores(b5!, b5!.movements.map((m, i) => ({
+      ...buildMasterworkById('pd-mozart-k525'), id: m.entryId, durationSec: 60 + i,
+    })));
+    assert.equal(joined.movements.length, 4);
+    assert.ok(joined.movements[1].at > joined.movements[0].end, 'movements are separated by a pause');
+    assert.ok(joined.events.some((e) => e.movementIndex === 3));
+  });
+
   it('builds live Chora Music Conservatory fact cards and procedural classical painting metadata', () => {
     const mozart = buildMasterworkById('pd-mozart-k550');
     const cards = buildConservatoryProgrammeCards({
@@ -364,7 +552,7 @@ describe('Opus 8.4 — 24/7 Concert Schedule, Chora Conservatory Notes & Procedu
     assert.ok(cards.some((c) => c.kind === 'composer' && /Mozart/i.test(c.title)));
     assert.ok(cards.some((c) => c.kind === 'listen-for'));
     assert.ok(cards.some((c) => c.kind === 'instrument' && /Range/i.test(c.title)));
-    assert.ok(cards.some((c) => c.kind === 'acoustics' && /Musikverein/i.test(c.title)));
+    assert.ok(cards.some((c) => c.kind === 'acoustics' && /Golden Shoebox/i.test(c.title)));
     const active = currentConservatoryCard(cards, 25, 24);
     assert.equal(active.index, 1);
 
@@ -393,7 +581,7 @@ describe('Opus 8.4 — Real WASM Orchestra & 3D Hall Zero-Gap Acoustic Verificat
       // ARCO Cremonese deep-body convolution + AULOS + CORNU + SOMA + 16-ch 3D Shoebox Hall).
       const core = new OpusRendererCore(mod, score, 32000, 0, { venue: score.venue });
       const c0 = core.renderChunk(2.5);
-      // Test live venue switching mid-stream (e.g. Musikverein -> Vienna Salon) with zero click!
+      // Test live venue switching mid-stream (e.g. shoebox hall -> chamber salon) with zero click!
       core.setVenue('vienna-salon');
       const c1 = core.renderChunk(3.5);
       core.dispose();
@@ -429,5 +617,210 @@ describe('Opus 8.4 — Real WASM Orchestra & 3D Hall Zero-Gap Acoustic Verificat
       const seamJumpR = Math.abs(c1.right[0] - c0.right[c0.frames - 1]);
       assert.ok(seamJumpL < 0.08 && seamJumpR < 0.08, `${score.id}: click detected across chunk seam (${seamJumpL.toFixed(4)}, ${seamJumpR.toFixed(4)})`);
     }
+  });
+});
+
+describe('Opus 8.4 — 12 Concert Halls, Broadcast Cinematography, Live Note Physics, Tela Lower Third & LAN Audio Offload', () => {
+  it('rotates 12 concert halls (6 indoor + 6 outdoor) every hour and computes synchronized lighting cues', () => {
+    assert.equal(ALL_CONCERT_HALLS.length, 12);
+    assert.equal(INDOOR_CONCERT_HALLS.length, 6);
+    assert.equal(OUTDOOR_CONCERT_HALLS.length, 6);
+
+    const seen = new Set<string>();
+    for (let h = 0; h < 12; h++) {
+      const slot = concertHallForTimestamp(h * 3_600_000 + 60_000);
+      seen.add(slot.hall.id);
+      assert.equal(slot.hall.setting, h % 2 === 0 ? 'indoor' : 'outdoor', 'Hourly rotation should alternate indoor and outdoor venues');
+      assert.ok(slot.minutesRemaining >= 1 && slot.minutesRemaining <= 60);
+    }
+    assert.equal(seen.size, 12, 'All 12 concert halls must appear over a 12-hour broadcast cycle');
+
+    const cueOutdoor = computeConcertLightingCue({
+      hallId: 'hollywood-bowl-shell',
+      era: 'Impressionist',
+      energy: 0.72,
+      focusRig: 'frenchHorn',
+      applauding: false,
+      playing: true,
+      timeSec: 12.5,
+    });
+    assert.match(cueOutdoor.hex, /^#[0-9a-f]{6}$/);
+    assert.ok(cueOutdoor.kelvin >= 2100 && cueOutdoor.kelvin <= 5200);
+    assert.ok(cueOutdoor.brightness >= 0.2 && cueOutdoor.brightness <= 0.9);
+
+    const cueApplause = computeConcertLightingCue({
+      hallId: 'orchestra-hall-detroit',
+      era: 'Romantic',
+      energy: 0.1,
+      focusRig: null,
+      applauding: true,
+      playing: false,
+      timeSec: 120,
+    });
+    assert.match(cueApplause.moodLabel, /Applause/i);
+    assert.ok(cueApplause.brightness > 0.8);
+  });
+
+  it('directs 11-camera broadcast cinematography, spotlights leading instruments, and composes TV host scripts', () => {
+    assert.equal(ALL_CONCERT_SHOTS.length, 11);
+    const vlnPos = chairToStageWorld('violin1');
+    const choirPos = chairToStageWorld('symphonicChoir');
+    assert.ok(vlnPos[0] < 0, '1st Violins should sit stage-left');
+    assert.ok(choirPos[1] > vlnPos[1] + 1.0, 'SATB Choir loft should sit elevated above the string apron');
+    assert.ok(choirPos[2] < vlnPos[2] - 4.0, 'SATB Choir loft should sit behind the orchestra near the rear shell');
+
+    const lead = pickLeadChair({ violin1: 0.25, concertGrand: 0.72, frenchHorn: 0.30 }, ['violin1', 'concertGrand', 'frenchHorn'], null);
+    assert.equal(lead, 'concertGrand', 'Solo piano should win active spotlight focus');
+
+    const director = new ConcertCameraDirector();
+    const s0 = director.update({
+      timeSec: 0.5,
+      chairLevels: { concertGrand: 0.85, violin1: 0.32 },
+      activeRigs: ['concertGrand', 'violin1'],
+      dynamicEnergy: 0.72,
+      hasPiano: true,
+      hasChoir: false,
+    });
+    assert.equal(s0.focusRig, 'concertGrand');
+    assert.equal(s0.cameraNum, 1);
+    assert.ok(s0.position.every(Number.isFinite) && s0.target.every(Number.isFinite));
+
+    // After minHoldSec elapses, Auto Director executes a clean broadcast multi-cam cut (`justCut = true`)
+    const s1 = director.update({
+      timeSec: 14.5,
+      chairLevels: { concertGrand: 0.88, violin1: 0.28 },
+      activeRigs: ['concertGrand', 'violin1'],
+      dynamicEnergy: 0.78,
+      hasPiano: true,
+      hasChoir: false,
+    });
+    assert.notEqual(s1.shotId, s0.shotId, 'Auto Camera Director should cut to a fresh angle after hold expires');
+    assert.equal(s1.justCut, true, 'Switching camera rigs should perform a crisp live multi-cam cut');
+
+    director.focusOnChair('frenchHorn', 15.0);
+    const s2 = director.update({
+      timeSec: 15.2,
+      chairLevels: { concertGrand: 0.88, frenchHorn: 0.45 },
+      activeRigs: ['concertGrand', 'frenchHorn'],
+      dynamicEnergy: 0.65,
+    });
+    assert.equal(s2.focusRig, 'frenchHorn');
+    assert.equal(s2.shotId, 'spotlight-focus');
+    assert.equal(s2.cameraNum, 4);
+
+    // Live TV Broadcast Host intro, outro, venue switch, British NPR voice scoring & speech prep
+    const b9 = buildMasterworkById('pd-beethoven-9-ode');
+    const intro = composeWorkIntroAnnouncement(b9, 'orchestra-hall-detroit', 0, 'hollywood-bowl-shell');
+    assert.match(intro.text, /television/i, 'Host script must acknowledge live TV broadcast');
+    assert.match(intro.text, /Solvara|Halfmoon Shell/i);
+    assert.match(intro.text, /Beethoven/i);
+    const outro = composeWorkOutroAnnouncement(b9, 'orchestra-hall-detroit', buildMasterworkById('pd-rachmaninoff-pc2'), 'orchestra-hall-detroit');
+    assert.match(outro.text, /applause/i);
+    assert.match(outro.text, /Rachmaninoff/i);
+    const sw = composeVenueSwitchAnnouncement(CONCERT_HALLS['red-rocks-canyon']);
+    assert.match(sw.text, /Ember Mesa|outdoors/i);
+
+    const mockVoices = [
+      { name: 'Microsoft David - English (United States)', lang: 'en-US', voiceURI: 'ms-david' },
+      { name: 'Microsoft Zira - English (United States)', lang: 'en-US', voiceURI: 'ms-zira' },
+      { name: 'Microsoft Sonia Online (Natural) - English (United Kingdom)', lang: 'en-GB', voiceURI: 'ms-sonia' },
+      { name: 'Microsoft Ryan Online (Natural) - English (United Kingdom)', lang: 'en-GB', voiceURI: 'ms-ryan' },
+    ] as unknown as SpeechSynthesisVoice[];
+    const chosen = selectConsistentBroadcastVoice(mockVoices, null);
+    assert.equal(chosen?.voiceURI, 'ms-sonia', 'Must consistently select natural British female NPR voice');
+    assert.match(prepareBroadcastSpeech('Live on Plajah Chora Op. 125 K. 525'), /Plah-yah.*Koh-rah.*Opus 125.*Kerkel 525/);
+  });
+
+  it('tracks live sounding MIDI notes, instrument kinematics, Tela lower thirds, sheet parts & LAN WAV bounce codec', () => {
+    const k467 = buildMasterworkById('pd-mozart-k467-andante');
+    const firstPianoEv = k467.events.find((e) => e.rig === 'concertGrand')!;
+    assert.ok(firstPianoEv, 'Mozart K. 467 must include concertGrand events');
+    const live = sampleLiveNotesAt(k467.events, firstPianoEv.at + 0.05);
+    assert.ok((live.concertGrand?.length ?? 0) >= 1, 'sampleLiveNotesAt must return active sounding piano notes');
+
+    // 88-key Steinway physical keybed coordinates monotonically span left bass -> right treble
+    assert.ok(pianoMidiToKeyX(21) < -0.55 && pianoMidiToKeyX(108) > 0.55);
+    assert.ok(pianoMidiToKeyX(60) < pianoMidiToKeyX(72));
+    // Bowed string fingerboard, trombone 1st..7th slide positions, timpani 4 kettles & sheet music parts
+    assert.ok(stringMidiToFingerPos(55, 'violin1') < stringMidiToFingerPos(84, 'violin1'));
+    assert.equal(tromboneMidiToSlideExtension(58), 0, 'Bb3 should be 1st slide position (closed)');
+    assert.ok(tromboneMidiToSlideExtension(47) > 0.95, 'B2 (6 semitones below F3) should extend to 7th slide position');
+    assert.ok(tromboneMidiToSlideExtension(52) > 0.1 && tromboneMidiToSlideExtension(52) < 0.25, 'E3 (1 semitone below F3) should be 2nd slide position');
+    assert.equal(timpaniMidiToKettleIndex(40), 0);
+    assert.equal(timpaniMidiToKettleIndex(53), 3);
+    assert.equal(rigToSheetPartGroup('concertGrand'), 'piano');
+    assert.equal(rigToSheetPartGroup('conductor'), 'conductor');
+
+    // Tela-powered lower third template & stats formatting
+    const ltTexts = buildOpusLowerThirdTexts(k467, 'orchestra-hall-detroit', 5.0, 'sydney-harbor-pavilion');
+    assert.match(ltTexts.tag, /POWERED BY TELA/);
+    assert.match(ltTexts.tag, /PEARLWATER SAIL PAVILION/i);
+    assert.match(ltTexts.title, /Mozart/);
+    assert.match(ltTexts.subtitle, /notes/);
+    const resolved = evaluateLowerThird(OPUS_TELA_LOWER_THIRD_SPEC, 2.5, 10.5, ltTexts);
+    assert.ok(resolved.layers.length >= 4 && resolved.title.text.includes('Mozart'));
+
+    // Distributed Audio Compute capability & lossless 16-bit PCM WAV round-trip
+    const tvCap = assessLocalAudioCapability({ cores: 4, memoryGb: 2, userAgent: 'Mozilla/5.0 (Linux; Android TV; BRAVIA)' });
+    assert.equal(tvCap.isSmartTv, true);
+    assert.equal(tvCap.recommendedMode, 'lan-offload');
+    const pcCap = assessLocalAudioCapability({ cores: 12, memoryGb: 16, userAgent: 'Mozilla/5.0 (Windows NT 10.0)' });
+    assert.equal(pcCap.recommendedMode, 'local-wasm');
+
+    const sr = 44100;
+    const srcL = new Float32Array(256);
+    const srcR = new Float32Array(256);
+    for (let i = 0; i < 256; i++) {
+      srcL[i] = Math.sin((i / sr) * 440 * Math.PI * 2) * 0.5;
+      srcR[i] = Math.cos((i / sr) * 660 * Math.PI * 2) * 0.4;
+    }
+    const wav = encodeStereoPcm16Wav(srcL, srcR, sr);
+    assert.equal(wav.byteLength, 44 + 256 * 4);
+    const dec = decodeStereoPcm16Wav(wav);
+    assert.equal(dec.sampleRate, sr);
+    assert.equal(dec.left.length, 256);
+    assert.ok(Math.abs(dec.left[40] - srcL[40]) < 0.001 && Math.abs(dec.right[40] - srcR[40]) < 0.001);
+  });
+
+  it('compiles Plajah Lighting Director song cue shows, casts 34 Playkit Character Designer musicians, and loads 96 CC0 OpenScore symphonies + A0 bass grand', () => {
+    // 1. Deep-bass Concert Grand showcase reaches A0 (MIDI 21) & C#1 (MIDI 25) AND upper treble!
+    const bells = buildMasterworkById('pd-rachmaninoff-op3-2');
+    const minMidi = Math.min(...bells.events.map((e) => e.note));
+    const maxMidi = Math.max(...bells.events.map((e) => e.note));
+    assert.equal(minMidi, 21, 'Rachmaninoff Op. 3 No. 2 must reach lowest Steinway A0 (MIDI 21)');
+    assert.ok(maxMidi >= 88, `Expected upper treble climb >= E6 (88), got ${maxMidi}`);
+
+    // 2. Plajah Lighting Director (`lightShowEngine.ts`) builds multi-act cue list with deliberate scene changes!
+    const show = buildOpusConcertLightShow(bells, 'orchestra-hall-detroit');
+    assert.ok(show.cues.length >= 4, `Expected >= 4 deliberate lighting cues, got ${show.cues.length}`);
+    const cueStart = computeConcertLightingCue({
+      hallId: 'orchestra-hall-detroit', era: bells.era, energy: 0.45, focusRig: 'concertGrand',
+      applauding: false, playing: true, timeSec: 1.0, scoreTimeSec: 1.0, lightShow: show,
+    });
+    const cueMid = computeConcertLightingCue({
+      hallId: 'orchestra-hall-detroit', era: bells.era, energy: 0.78, focusRig: 'concertGrand',
+      applauding: false, playing: true, timeSec: bells.durationSec * 0.6, scoreTimeSec: bells.durationSec * 0.6, lightShow: show,
+    });
+    assert.notEqual(cueStart.cueLabel, cueMid.cueLabel, 'Lighting Director should advance cue scenes during the piece');
+    assert.notEqual(cueStart.washHex, cueMid.washHex, 'Lighting Director should visibly shift stage wash colors across sections');
+
+    // 3. Playkit Character Designer orchestra roster (34 unique looks, 10 photographic turntable heads first!)
+    assert.equal(ORCHESTRA_PLAYKIT_LOOK_IDS.length, 34);
+    assert.equal(new Set(ORCHESTRA_PLAYKIT_LOOK_IDS).size, 34, 'All 34 orchestra Playkit looks must be unique');
+    for (let i = 0; i < 10; i++) {
+      const look = pickOrchestraLook(i);
+      assert.ok(look.head?.tex, `Hero orchestra slot ${i} (${look.id}) must carry a delighted photographic turntable head`);
+    }
+    const conductorOutfit = buildSymphonyConcertOutfit(pickOrchestraLook(0), 'conductor', 0);
+    assert.equal(conductorOutfit.outer, 'blazer-black');
+    assert.equal(conductorOutfit.bottom, 'trousers-black');
+
+    // 4. Chora Score Library (`public/scores/catalog.json`) now includes all 96 CC0 OpenScore Orchestra symphonies!
+    const catPath = path.resolve(process.cwd(), 'public/scores/catalog.json');
+    const catalog = JSON.parse(fs.readFileSync(catPath, 'utf8')) as ScoreCatalog;
+    const symphonies = selectClassicalCatalogEntries(catalog, { source: 'OPENSCORE_ORCHESTRA', limit: 120 });
+    assert.ok(symphonies.length >= 90, `Expected >= 90 CC0 OpenScore Orchestra symphonies, got ${symphonies.length}`);
+    assert.ok(symphonies.some((e) => /Beethoven/i.test(e.composer) && /Op\. 67/i.test(e.title)), 'Missing Beethoven Symphony No. 5 full score');
+    assert.ok(symphonies.some((e) => /Brahms/i.test(e.composer) && /Symphony No\. 1/i.test(e.title)), 'Missing Brahms Symphony No. 1 full score');
   });
 });

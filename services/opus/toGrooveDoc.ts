@@ -16,10 +16,12 @@ import type { OpusRigId, OpusScore } from './types';
 
 function rigToGrooveInstrument(rigId: OpusRigId): InstrumentType {
   const eng = OPUS_RIGS[rigId].engine;
-  if (eng === 'arco' || eng === 'aulos' || eng === 'cornu' || eng === 'lyra' || eng === 'tonos' || eng === 'soma') {
+  if (eng === 'arco' || eng === 'aulos' || eng === 'cornu' || eng === 'clavis' || eng === 'lyra' || eng === 'tonos' || eng === 'soma') {
     return eng;
   }
-  return 'lyra';
+  if (eng === 'metallon') return 'soma';
+  if (eng === 'chorus') return 'vela';
+  return 'clavis';
 }
 
 const SECTION_COLORS: Record<string, string> = {

@@ -44,7 +44,7 @@ export function mapGmProgramToOpusRig(
   const nameHint = trackName.trim();
   if (nameHint && !/^track\s*\d+$/i.test(nameHint) && !/^untitled/i.test(nameHint)) {
     // Prefer explicit orchestral part names when present in MIDI track header
-    if (/violin|viola|cello|bass|flute|oboe|clarinet|bassoon|horn|trumpet|trombone|harpsichord|piano|harp|lute|guitar|timpani|voice|soprano|alto|tenor/i.test(nameHint)) {
+    if (/violin|viola|cello|bass|flute|oboe|clarinet|bassoon|horn|trumpet|trombone|harpsichord|organ|piano|harp|lute|guitar|timpani|voice|soprano|alto|tenor/i.test(nameHint)) {
       return mapPartNameToOpusRig(nameHint, trackIdx);
     }
   }
@@ -52,8 +52,10 @@ export function mapGmProgramToOpusRig(
   // GM Program mapping (strictly classical/acoustic instruments)
   if (gmProgram >= 0 && gmProgram <= 5) return { rig: /fortepiano|classical/i.test(forces) ? 'fortepiano' : 'concertGrand', role: trackIdx === 0 ? 'melody' : 'harmony' };
   if (gmProgram === 6 || gmProgram === 7) return { rig: 'harpsichord', role: 'accompaniment' };
-  if (gmProgram >= 8 && gmProgram <= 15) return { rig: 'pedalHarp', role: 'accompaniment' };
-  if (gmProgram >= 16 && gmProgram <= 23) return { rig: 'stringOrchestra', role: 'harmony' }; // pipe organ -> warm chamber ensemble
+  if (gmProgram === 8) return { rig: 'celesta', role: 'accompaniment' };
+  if (gmProgram === 9 || gmProgram === 14) return { rig: 'glockenspiel', role: 'percussion' };
+  if (gmProgram >= 10 && gmProgram <= 15) return { rig: 'pedalHarp', role: 'accompaniment' };
+  if (gmProgram >= 16 && gmProgram <= 23) return { rig: 'pipeOrgan', role: 'harmony' }; // Cathedral Pipe Organ (CLAVIS)
   if (gmProgram >= 24 && gmProgram <= 31) return { rig: 'lute', role: 'accompaniment' };
   if (gmProgram >= 32 && gmProgram <= 39) return { rig: 'contrabass', role: 'bass' };
   if (gmProgram === 40) return { rig: trackIdx === 0 ? 'violin1' : 'violin2', role: trackIdx === 0 ? 'melody' : 'counter' };
@@ -65,14 +67,17 @@ export function mapGmProgramToOpusRig(
   if (gmProgram === 46) return { rig: 'pedalHarp', role: 'accompaniment' };
   if (gmProgram === 47) return { rig: 'timpani', role: 'percussion' };
   if (gmProgram >= 48 && gmProgram <= 51) return { rig: 'stringOrchestra', role: 'harmony' };
-  if (gmProgram >= 52 && gmProgram <= 55) return { rig: 'stringQuartet', role: 'harmony' };
+  if (gmProgram >= 52 && gmProgram <= 55) return { rig: 'symphonicChoir', role: 'harmony' };
   if (gmProgram === 56 || gmProgram === 59) return { rig: 'trumpet', role: 'brass' };
-  if (gmProgram === 57 || gmProgram === 58) return { rig: 'trombone', role: 'brass' };
+  if (gmProgram === 57) return { rig: 'trombone', role: 'brass' };
+  if (gmProgram === 58) return { rig: 'tuba', role: 'brass' };
   if (gmProgram >= 60 && gmProgram <= 63) return { rig: 'frenchHorn', role: 'brass' };
-  if (gmProgram >= 64 && gmProgram <= 69) return { rig: 'oboe', role: 'melody' };
+  if (gmProgram === 69) return { rig: 'englishHorn', role: 'melody' };
+  if (gmProgram >= 64 && gmProgram <= 68) return { rig: 'oboe', role: 'melody' };
   if (gmProgram === 70) return { rig: 'bassoon', role: 'bass' };
   if (gmProgram === 71) return { rig: 'clarinet', role: 'melody' };
-  if (gmProgram >= 72 && gmProgram <= 79) return { rig: 'flute', role: 'melody' };
+  if (gmProgram === 72) return { rig: 'piccolo', role: 'melody' };
+  if (gmProgram >= 73 && gmProgram <= 79) return { rig: 'flute', role: 'melody' };
 
   // Fallback by forces string (e.g. Mutopia "String quartet", "Guitar", "Piano")
   if (forces) return mapPartNameToOpusRig(forces, trackIdx);
@@ -97,6 +102,9 @@ export function inferEraForEntry(entry: ScoreEntry): OpusEra {
 }
 
 export function inferVenueForEntry(entry: ScoreEntry, era: OpusEra): AcousticVenueId {
+  if (entry.source === 'OPENSCORE_ORCHESTRA') {
+    return 'orchestra-hall-detroit';
+  }
   const f = (entry.forces || '').toLowerCase();
   if (entry.source === 'OPENSCORE_QUARTETS' || /quartet|trio|quintet|sonata|chamber/.test(f)) {
     return 'vienna-salon';
@@ -104,7 +112,7 @@ export function inferVenueForEntry(entry: ScoreEntry, era: OpusEra): AcousticVen
   if (era === 'Baroque' || era === 'Renaissance' || /organ|chorale|hymn|sacred|harp|cello/.test(f)) {
     return 'baroque-chapel';
   }
-  if (/orchestra|symphon|concerto/.test(f)) return 'musikverein-hall';
+  if (/orchestra|symphon|concerto/.test(f)) return 'orchestra-hall-detroit';
   return 'conservatory-stage';
 }
 
@@ -519,17 +527,17 @@ export async function loadPlatformScoreToOpus(
   entry: ScoreEntry,
   signal?: AbortSignal,
 ): Promise<OpusScore> {
-  const era = inferEraForEntry(entry);
-  const venue = inferVenueForEntry(entry, era);
-  const paintingStyle = inferPaintingForEra(era);
-  const rights = scoreRights(entry);
-  const rightsLabel = `${rights.label} · ${SOURCE_LABEL[entry.source]}`;
-  const fullTitle = entry.set ? `${entry.set} — ${entry.title}` : entry.title;
-
   // Prefer `.mxl` (rich MusicXML with exact part names, key signatures & dynamics), else `.mid`
   const kind = entry.mxlUrl ? 'mxl' : 'midi';
-  const urls = [scoreFileUrl(catalog, entry, kind), scoreSourceFileUrl(entry, kind)]
+  const rawUrls = [scoreFileUrl(catalog, entry, kind), scoreSourceFileUrl(entry, kind)]
     .filter((u, i, a): u is string => Boolean(u) && a.indexOf(u) === i);
+  const urls = [...rawUrls];
+  // Add same-origin lab proxy fallback so Mutopia / GitHub downloads never fail on CORS!
+  if (typeof window !== 'undefined' && /^https?:/.test(window.location.protocol)) {
+    for (const u of rawUrls) {
+      urls.push(`/api/opus/score-file?url=${encodeURIComponent(u)}`);
+    }
+  }
 
   let bytes: Uint8Array | null = null;
   let lastErr: unknown;
@@ -546,6 +554,17 @@ export async function loadPlatformScoreToOpus(
     }
   }
   if (!bytes) throw lastErr ?? new Error(`Could not fetch score ${entry.id}`);
+  return opusScoreFromScoreBytes(entry, kind, bytes);
+}
+
+/** Convert already-fetched `.mxl` / `.mid` bytes of a catalog entry into an `OpusScore`. */
+export function opusScoreFromScoreBytes(entry: ScoreEntry, kind: 'mxl' | 'midi', bytes: Uint8Array): OpusScore {
+  const era = inferEraForEntry(entry);
+  const venue = inferVenueForEntry(entry, era);
+  const paintingStyle = inferPaintingForEra(era);
+  const rights = scoreRights(entry);
+  const rightsLabel = `${rights.label} · ${SOURCE_LABEL[entry.source]}`;
+  const fullTitle = entry.set ? `${entry.set} — ${entry.title}` : entry.title;
 
   if (kind === 'mxl') {
     const xml = extractMusicXmlFromMxl(bytes);

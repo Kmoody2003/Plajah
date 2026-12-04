@@ -152,17 +152,21 @@ export function buildConservatoryProgrammeCards(opts: {
     badge: score.era,
   });
 
-  // 4. Inside the Orchestra — Spotlight an actual acoustic chair currently playing! (`data/instrumentPrimers.ts`)
-  const rigPool = (opts.activeRigs?.length ? opts.activeRigs : movement.rigs) as OpusRigId[];
-  const pickedRigId = rigPool.length
-    ? rigPool[Math.floor(timeSec / 28) % rigPool.length]
-    : 'violin1';
-  const rigSpec = OPUS_RIGS[pickedRigId];
-  const primer = INSTRUMENTS.find((ins) => ins.id === rigSpec.primerId);
-  const fam = primer ? INSTRUMENT_FAMILIES.find((f) => f.id === primer.family) : undefined;
-  if (primer) {
+  // 4. Inside the Orchestra — Spotlight actual acoustic chairs playing in this work! (`data/instrumentPrimers.ts`)
+  const rigPool = [...new Set((opts.activeRigs?.length ? opts.activeRigs : movement.rigs) as OpusRigId[])];
+  const spotlightCount = Math.min(2, Math.max(1, rigPool.length));
+  const seenPrimers = new Set<string>();
+  for (let s = 0; s < spotlightCount; s++) {
+    const pickedRigId = rigPool.length
+      ? rigPool[(Math.floor(timeSec / 18) + s) % rigPool.length]
+      : 'violin1';
+    const rigSpec = OPUS_RIGS[pickedRigId];
+    const primer = INSTRUMENTS.find((ins) => ins.id === rigSpec.primerId);
+    if (!primer || seenPrimers.has(primer.id)) continue;
+    seenPrimers.add(primer.id);
+    const fam = INSTRUMENT_FAMILIES.find((f) => f.id === primer.family);
     cards.push({
-      id: `inst-${primer.id}`,
+      id: `inst-${primer.id}-${s}`,
       kind: 'instrument',
       eyebrow: `Chora Conservatory · Inside the Orchestra (${fam?.label ?? rigSpec.section})`,
       title: `${primer.name} · Range ${primer.range}`,
@@ -175,7 +179,18 @@ export function buildConservatoryProgrammeCards(opts: {
     });
   }
 
-  // 5. Physical Concert Hall Acoustics Card
+  // 5. Historical Era & Musical Architecture Card (`data/musicHistory.ts`)
+  cards.push({
+    id: `era-${histEra.id}`,
+    kind: 'listen-for',
+    eyebrow: `Chora Conservatory · Era Study (${histEra.span})`,
+    title: `${histEra.title} · Musical Language`,
+    body: histEra.essay.length > 260 ? `${histEra.essay.slice(0, 257).trim()}…` : histEra.essay,
+    bullets: histEra.developments.slice(0, 2),
+    badge: histEra.span,
+  });
+
+  // 6. Physical Concert Hall Acoustics Card
   cards.push({
     id: `acoustics-${venue.id}`,
     kind: 'acoustics',

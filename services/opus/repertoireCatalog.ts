@@ -1515,40 +1515,61 @@ function buildBeethovenOdeToJoy(): OpusScore {
   });
   t = v2End + spb * 0.5;
 
-  // Variation 3: Full Orchestral Tutti (Violins, Woodwinds, French Horns, Trumpets & Timpani!)
+  // Variation 3: Full Orchestral & Choral Tutti (Strings, Winds, Piccolo, Horns, Trumpets, Trombones, Tuba, Choir, Cymbals, Triangle & Gran Cassa!)
   const v3Start = t;
   const v3End = eng.addLine({
     startSec: t, bpm, rig: 'violin1', role: 'melody',
     notes: odeMel.map(([p, b]) => [noteToMidi(p) + 12, b] as const),
-    baseVel: 0.86, legato: 0.92,
+    baseVel: 0.86, legato: 0.94, articulation: 'legato',
   });
   eng.addLine({
     startSec: t, bpm, rig: 'flute', role: 'counter',
     notes: odeMel.map(([p, b]) => [noteToMidi(p) + 12, b] as const),
-    baseVel: 0.68, legato: 0.90,
+    baseVel: 0.66, legato: 0.90,
+  });
+  eng.addLine({
+    startSec: t, bpm, rig: 'piccolo', role: 'counter',
+    notes: odeMel.map(([p, b]) => [noteToMidi(p) + 24, b] as const),
+    baseVel: 0.50, legato: 0.88,
   });
   eng.addLine({
     startSec: t, bpm, rig: 'oboe', role: 'counter',
     notes: odeMel.map(([p, b]) => [noteToMidi(p) + 12, b] as const),
-    baseVel: 0.62, legato: 0.90,
+    baseVel: 0.60, legato: 0.90,
+  });
+  // Authentic Beethoven 9th Choral Finale: SATB Symphonic Choir singing the Ode to Joy hymn!
+  eng.addLine({
+    startSec: t, bpm, rig: 'symphonicChoir', role: 'melody',
+    notes: odeMel.map(([p, b]) => [noteToMidi(p) + 12, b] as const),
+    baseVel: 0.82, legato: 0.96, articulation: 'legato',
   });
   for (let i = 0; i < bassNotes.length; i++) {
     const at = t + i * spb * 2;
     const bs = noteToMidi(bassNotes[i]);
     eng.addNote({ atSec: at, rig: 'contrabass', pitch: bs, vel: 0.78, holdSec: spb * 1.9, role: 'bass' });
-    eng.addNote({ atSec: at, rig: 'cello', pitch: bs + 12, vel: 0.82, holdSec: spb * 1.9, role: 'bass' });
-    eng.addNote({ atSec: at, rig: 'viola', pitch: bs + 19, vel: 0.74, holdSec: spb * 1.85, role: 'harmony' });
-    eng.addNote({ atSec: at, rig: 'violin2', pitch: bs + 24, vel: 0.74, holdSec: spb * 1.85, role: 'harmony' });
-    eng.addNote({ atSec: at, rig: 'frenchHorn', pitch: bs + 19, vel: 0.72, holdSec: spb * 1.9, role: 'brass' });
+    eng.addNote({ atSec: at, rig: 'cello', pitch: bs + 12, vel: 0.80, holdSec: spb * 1.9, role: 'bass' });
+    eng.addNote({ atSec: at, rig: 'viola', pitch: bs + 19, vel: 0.72, holdSec: spb * 1.85, role: 'harmony' });
+    eng.addNote({ atSec: at, rig: 'violin2', pitch: bs + 24, vel: 0.72, holdSec: spb * 1.85, role: 'harmony' });
+    eng.addNote({ atSec: at, rig: 'frenchHorn', pitch: bs + 19, vel: 0.70, holdSec: spb * 1.9, role: 'brass' });
+    eng.addNote({ atSec: at, rig: 'symphonicChoir', pitch: bs + 12, vel: 0.66, holdSec: spb * 1.9, role: 'harmony', articulation: 'legato' });
     if (i % 2 === 0) {
-      eng.addNote({ atSec: at, rig: 'trumpet', pitch: bs + 24, vel: 0.66, holdSec: spb * 1.6, role: 'brass' });
-      eng.addNote({ atSec: at, rig: 'timpani', pitch: bassNotes[i] === 'A2' ? 'A2' : 'D2', vel: 0.76, holdSec: spb * 1.2, role: 'percussion' });
+      eng.addNote({ atSec: at, rig: 'trumpet', pitch: bs + 24, vel: 0.64, holdSec: spb * 1.6, role: 'brass' });
+      eng.addNote({ atSec: at, rig: 'trombone', pitch: bs + 19, vel: 0.64, holdSec: spb * 1.7, role: 'brass' });
+      eng.addNote({ atSec: at, rig: 'tuba', pitch: bs, vel: 0.68, holdSec: spb * 1.8, role: 'bass' });
+      eng.addNote({ atSec: at, rig: 'timpani', pitch: bassNotes[i] === 'A2' ? 'A2' : 'D2', vel: 0.74, holdSec: spb * 1.2, role: 'percussion' });
+      if (i % 4 === 0) {
+        eng.addNote({ atSec: at, rig: 'granCassa', pitch: 36, vel: 0.72, holdSec: spb * 1.1, role: 'percussion' });
+        eng.addNote({ atSec: at, rig: 'triangle', pitch: 74, vel: 0.56, holdSec: spb * 1.2, role: 'percussion' });
+      }
+      if (i === 0 || i === 14 || i === 30) {
+        eng.addNote({ atSec: at, rig: 'cymbals', pitch: 60, vel: 0.76, holdSec: spb * 2.4, role: 'percussion' });
+      }
     }
   }
   sections.push({
     at: v3Start, end: v3End,
-    label: 'Variation III · Full Symphonic Tutti (ff)',
-    insight: 'Strings, woodwinds, horns, trumpets, and calfskin timpani ignite the Musikverein hall in joyous D-major radiance.',
+    label: 'Variation III · Full Symphonic & Choral Finale Tutti (ff)',
+    insight: 'Full Philharmonic strings, piccolo, horns, trumpets, trombones, tuba, SATB Concert Choir, cymbals, triangle, bass drum, and timpani ignite Orchestra Hall in joyous D-major radiance.',
     dynamic: 'ff', energy: 0.94,
   });
 
@@ -1556,15 +1577,15 @@ function buildBeethovenOdeToJoy(): OpusScore {
   const durationSec = v3End + 4.0;
   return {
     id: 'pd-beethoven-9-ode', seed: 12509, provenance: 'public-domain',
-    title: 'Symphony No. 9 in D minor — "Ode to Joy" Variations', subtitle: 'IV. Allegro assai (Instrumental Variations)',
+    title: 'Symphony No. 9 in D minor — "Ode to Joy" Choral Finale', subtitle: 'IV. Allegro assai (Orchestra & SATB Choir)',
     composer: 'Ludwig van Beethoven', composerFigureId: 'beethoven',
     catalogue: 'Op. 125', year: '1824', era: 'Romantic',
-    forces: 'Full Symphony Orchestra (Strings, Winds, Horns, Trumpets, Timpani)',
-    venue: 'musikverein-hall', durationSec, keyName: 'D major', keyPc: 2, mode: 'major',
-    programmeNote: 'Beethoven builds the Ode to Joy from a single whispered bass line into a blaze of orchestral brotherhood — an eternal blueprint for symphonic orchestration.',
+    forces: 'Full Symphony Orchestra, SATB Concert Choir & Percussion',
+    venue: 'orchestra-hall-detroit', durationSec, keyName: 'D major', keyPc: 2, mode: 'major',
+    programmeNote: 'Beethoven builds the Ode to Joy from a single whispered bass line into a blaze of orchestral and choral brotherhood — an eternal blueprint for symphonic orchestration.',
     rightsLabel: pdRightsSummary('Ludwig van Beethoven', '1824'),
     movements: [{
-      index: 0, title: 'IV. Allegro assai — Ode to Joy', form: 'Theme & Orchestral Variations', tempoMarking: 'Allegro assai',
+      index: 0, title: 'IV. Allegro assai — Ode to Joy', form: 'Theme, Variations & Choral Finale', tempoMarking: 'Allegro assai',
       bpm, timeSignature: [4, 4], keyName: 'D major', keyPc: 2, mode: 'major',
       at: 0, end: durationSec, rigs, sections, paintingStyle: 'romantic-landscape',
     }],
@@ -2359,6 +2380,124 @@ function buildChopinRaindrop(): OpusScore {
   };
 }
 
+// 21. Sergei Rachmaninoff — Prelude in C♯ minor, Op. 3 No. 2 ("The Bells of Moscow")
+//     Full 88-key 9-ft Concert Grand showcase descending all the way to A0 (27.5 Hz) & C♯1 (34.6 Hz)!
+function buildRachmaninoffPreludeCSharpMinor(): OpusScore {
+  const bpm = 54;
+  const spb = 60 / bpm;
+  const eng = new ScoreEngraver(3002);
+  let t = 0.5;
+  const sections: OpusSectionMarker[] = [];
+
+  // Section I — Lento: Iconic tolling Moscow Kremlin Bass Bells (`A0 -> G#1 -> C#1`) + hushed `ppp` sighs!
+  const sec1Start = t;
+  eng.addChord({ atSec: t, rig: 'concertGrand', pitches: ['A0', 'A1', 'A2', 'C#3'], vel: 0.92, holdSec: spb * 2.2, role: 'bass' });
+  t += spb * 2.0;
+  eng.addChord({ atSec: t, rig: 'concertGrand', pitches: ['G#1', 'G#2', 'B2'], vel: 0.88, holdSec: spb * 1.9, role: 'bass' });
+  t += spb * 2.0;
+  eng.addChord({ atSec: t, rig: 'concertGrand', pitches: ['C#1', 'C#2', 'G#2', 'C#3'], vel: 0.94, holdSec: spb * 3.8, role: 'bass' });
+  t += spb * 4.0;
+
+  const lentoBars: Array<{ bass: string[]; rh: [string[], string[]]; vel: number }> = [
+    { bass: ['C#1', 'C#2'], rh: [['E3', 'G#3', 'C#4', 'E4'], ['D#3', 'G#3', 'C#4', 'D#4']], vel: 0.44 },
+    { bass: ['C#1', 'C#2'], rh: [['D#3', 'F#3', 'B#3', 'D#4'], ['C#3', 'E3', 'G#3', 'C#4']], vel: 0.42 },
+    { bass: ['A0', 'A1'],   rh: [['C#3', 'E3', 'A3', 'C#4'], ['B2', 'D#3', 'G#3', 'B3']], vel: 0.48 },
+    { bass: ['G#1', 'G#2'], rh: [['B#2', 'D#3', 'F#3', 'G#3'], ['C#3', 'E3', 'G#3', 'C#4']], vel: 0.46 },
+    { bass: ['F#1', 'F#2'], rh: [['A2', 'C#3', 'F#3', 'A3'], ['G#2', 'B#2', 'F#3', 'G#3']], vel: 0.52 },
+    { bass: ['G#1', 'G#2'], rh: [['G#2', 'C#3', 'E3', 'G#3'], ['G#2', 'B#2', 'D#3', 'G#3']], vel: 0.50 },
+    { bass: ['A0', 'A1'],   rh: [['A2', 'C#3', 'E3', 'A3'], ['G#2', 'B2', 'E3', 'G#3']], vel: 0.56 },
+    { bass: ['C#1', 'C#2'], rh: [['C#3', 'E3', 'G#3', 'C#4'], ['C#3', 'E3', 'G#3', 'C#4']], vel: 0.48 },
+  ];
+  for (const bar of lentoBars) {
+    eng.addChord({ atSec: t, rig: 'concertGrand', pitches: bar.bass, vel: bar.vel + 0.14, holdSec: spb * 3.6, role: 'bass' });
+    eng.addChord({ atSec: t + spb * 1.0, rig: 'concertGrand', pitches: bar.rh[0], vel: bar.vel, holdSec: spb * 1.4, role: 'harmony', rollSec: 0.025 });
+    eng.addChord({ atSec: t + spb * 2.5, rig: 'concertGrand', pitches: bar.rh[1], vel: bar.vel * 0.90, holdSec: spb * 1.5, role: 'harmony', rollSec: 0.025 });
+    t += spb * 4.0;
+  }
+  sections.push({
+    at: sec1Start, end: t,
+    label: 'Lento · The Bells of Moscow (A0–C♯1 Sub-Bass & Hushed Chords)',
+    insight: 'Listen for the lowest copper-wound Steinway strings (A0 at 27.5 Hz & C♯1 at 34.6 Hz) answering hushed choral sighs and warm damper-pedal lifts.',
+    dynamic: 'p', energy: 0.48,
+  });
+
+  // Section II — Agitato: Surging Romantic Triplets climbing into the upper treble (`E5–F#6`)!
+  const sec2Start = t;
+  const tripStep = (60 / 98) / 3;
+  const agitatoChords: Array<{ bass: string; top: string[]; inner: string[] }> = [
+    { bass: 'C#2', top: ['G#5', 'A5', 'G#5', 'F#5'], inner: ['C#4', 'E4', 'G#4'] },
+    { bass: 'D#2', top: ['F#5', 'G#5', 'F#5', 'E5'], inner: ['B#3', 'D#4', 'F#4'] },
+    { bass: 'E2',  top: ['G#5', 'A5', 'B5', 'A5'],   inner: ['E4', 'G#4', 'B4'] },
+    { bass: 'F#2', top: ['A5', 'B5', 'C#6', 'B5'],   inner: ['F#4', 'A4', 'C#5'] },
+    { bass: 'G#2', top: ['C#6', 'D#6', 'E6', 'D#6'], inner: ['G#4', 'C#5', 'E5'] },
+    { bass: 'A1',  top: ['E6', 'F#6', 'E6', 'D#6'],  inner: ['A4', 'C#5', 'E5'] },
+    { bass: 'G#1', top: ['D#6', 'E6', 'D#6', 'C#6'], inner: ['G#4', 'B#4', 'D#5'] },
+    { bass: 'G#1', top: ['C#6', 'B#5', 'G#5', 'F#5'], inner: ['G#4', 'C#5', 'D#5'] },
+  ];
+  for (let c = 0; c < agitatoChords.length; c++) {
+    const ch = agitatoChords[c];
+    const cres = 0.56 + (c / agitatoChords.length) * 0.30;
+    eng.addNote({ atSec: t, rig: 'concertGrand', pitch: ch.bass, vel: cres + 0.08, holdSec: tripStep * 11.5, role: 'bass' });
+    for (let k = 0; k < 4; k++) {
+      const bt = t + k * tripStep * 3;
+      eng.addNote({ atSec: bt, rig: 'concertGrand', pitch: ch.top[k], vel: cres, holdSec: tripStep * 2.6, role: 'melody' });
+      eng.addNote({ atSec: bt + tripStep, rig: 'concertGrand', pitch: ch.inner[k % ch.inner.length], vel: cres * 0.72, holdSec: tripStep * 1.4, role: 'accompaniment' });
+      eng.addNote({ atSec: bt + tripStep * 2, rig: 'concertGrand', pitch: ch.inner[(k + 1) % ch.inner.length], vel: cres * 0.70, holdSec: tripStep * 1.4, role: 'accompaniment' });
+    }
+    t += tripStep * 12;
+  }
+  sections.push({
+    at: sec2Start, end: t,
+    label: 'Agitato · Cascading Triplets to Upper Treble (E5–F♯6)',
+    insight: 'The triplets climb rapidly into the high treble register where real hammered steel wire inharmonicity and woody felt-shank acoustics shine.',
+    dynamic: 'f', energy: 0.78,
+  });
+
+  // Section III — Tempo primo (Four-Stave `ffff` Bell Climax across ALL 88 Keys -> `ppp` Bass Fade!)
+  const sec3Start = t;
+  const climaxBells: Array<{ low: string[]; high: string[]; dur: number; vel: number }> = [
+    { low: ['A0', 'A1', 'A2'],           high: ['E4', 'A4', 'C#5', 'E5', 'A5'],    dur: 2.0, vel: 0.94 },
+    { low: ['G#1', 'G#2'],               high: ['D#4', 'G#4', 'B#4', 'D#5', 'G#5'], dur: 2.0, vel: 0.92 },
+    { low: ['C#1', 'C#2', 'G#2'],        high: ['C#4', 'E4', 'G#4', 'C#5', 'E5'],  dur: 3.2, vel: 0.96 },
+    { low: ['F#1', 'F#2', 'C#3'],        high: ['F#4', 'A4', 'C#5', 'F#5'],        dur: 2.2, vel: 0.90 },
+    { low: ['B0', 'B1', 'F#2'],          high: ['D#4', 'F#4', 'B4', 'D#5'],        dur: 2.2, vel: 0.86 },
+    { low: ['A0', 'A1', 'E2'],           high: ['C#4', 'E4', 'A4', 'C#5'],         dur: 2.4, vel: 0.80 },
+    { low: ['G#1', 'G#2', 'D#3'],        high: ['B#3', 'D#4', 'G#4', 'B#4'],       dur: 2.6, vel: 0.70 },
+    { low: ['C#1', 'C#2', 'G#2', 'C#3'], high: ['E3', 'G#3', 'C#4', 'E4'],         dur: 4.5, vel: 0.56 },
+    { low: ['C#1', 'C#2'],               high: ['C#3', 'E3', 'G#3', 'C#4'],        dur: 5.5, vel: 0.34 },
+  ];
+  for (const b of climaxBells) {
+    eng.addChord({ atSec: t, rig: 'concertGrand', pitches: b.low, vel: b.vel, holdSec: spb * b.dur * 1.15, role: 'bass' });
+    eng.addChord({ atSec: t + 0.02, rig: 'concertGrand', pitches: b.high, vel: b.vel * 0.92, holdSec: spb * b.dur, role: 'melody', rollSec: 0.018 });
+    t += spb * b.dur;
+  }
+  sections.push({
+    at: sec3Start, end: t,
+    label: 'Tempo primo · Four-Stave Bell Climax & Sub-Bass C♯1 Resolution',
+    insight: 'Massive four-stave chords span A0 to A5 simultaneously before subsiding into a single hushed C♯1 sub-bass bell fading into Iron Port Orchestra Hall.',
+    dynamic: 'ff', energy: 0.92,
+  });
+
+  const { events, rigs } = eng.finalize();
+  const durationSec = t + 5.2;
+  return {
+    id: 'pd-rachmaninoff-op3-2', seed: 30021, provenance: 'public-domain',
+    title: 'Prelude in C♯ minor ("The Bells of Moscow")', subtitle: 'Lento — Agitato — Tempo primo',
+    composer: 'Sergei Rachmaninoff', composerFigureId: 'tchaikovsky',
+    catalogue: 'Op. 3 No. 2', year: '1892', era: 'Romantic',
+    forces: '1926 9-ft Concert Grand Piano (Full 88-Key A0–F♯6 Bass & Treble Showcase)',
+    venue: 'orchestra-hall-detroit', durationSec, keyName: 'C♯ minor', keyPc: 1, mode: 'minor',
+    programmeNote: 'Written when Rachmaninoff was nineteen, its thunderous lowest-register A0 and C♯1 octaves evoke Moscow’s great cathedral bells over intimate choral harmonies and soaring Agitato triplets.',
+    rightsLabel: pdRightsSummary('Sergei Rachmaninoff', '1892'),
+    movements: [{
+      index: 0, title: 'Lento — Agitato — Tempo primo', form: 'Ternary Dramatic Prelude (A–B–A′)',
+      tempoMarking: 'Lento', bpm, timeSignature: [4, 4], keyName: 'C♯ minor', keyPc: 1, mode: 'minor',
+      at: 0, end: durationSec, rigs, sections, paintingStyle: 'nocturne-tonalist',
+    }],
+    events,
+  };
+}
+
 // ── Curated Masterwork Registry ──────────────────────────────────────────────
 
 export const MASTERWORK_CATALOG: readonly MasterworkMeta[] = [
@@ -2434,10 +2573,10 @@ export const MASTERWORK_CATALOG: readonly MasterworkMeta[] = [
   },
   {
     id: 'pd-beethoven-9-ode', composer: 'Ludwig van Beethoven', composerFigureId: 'beethoven',
-    title: 'Symphony No. 9 — "Ode to Joy" Variations', movementLabel: 'IV. Allegro assai', catalogue: 'Op. 125',
-    year: '1824', era: 'Romantic', forces: 'Full Symphony Orchestra', venue: 'musikverein-hall',
+    title: 'Symphony No. 9 — "Ode to Joy" Choral Finale', movementLabel: 'IV. Allegro assai', catalogue: 'Op. 125',
+    year: '1824', era: 'Romantic', forces: 'Full Symphony Orchestra & SATB Choir', venue: 'orchestra-hall-detroit',
     paintingStyle: 'romantic-landscape', keyName: 'D major', keyPc: 2, mode: 'major', bpm: 108, timeSignature: [4, 4],
-    programmeNote: 'From whispered cellos to radiant full-orchestral triumph.', build: buildBeethovenOdeToJoy,
+    programmeNote: 'From whispered cellos to radiant full-orchestral and SATB choral triumph.', build: buildBeethovenOdeToJoy,
   },
   {
     id: 'pd-mozart-k622-adagio', composer: 'Wolfgang Amadeus Mozart', composerFigureId: 'mozart',
@@ -2499,8 +2638,15 @@ export const MASTERWORK_CATALOG: readonly MasterworkMeta[] = [
     id: 'pd-chopin-prelude-15', composer: 'Frédéric Chopin', composerFigureId: 'chopin',
     title: 'Prélude in D♭ major ("Raindrop")', movementLabel: 'Sostenuto', catalogue: 'Op. 28 No. 15',
     year: '1839', era: 'Romantic', forces: '1926 Golden-Era Concert Grand Piano', venue: 'vienna-salon',
-    paintingStyle: 'nocturne-tonalist', keyName: 'D♭ major', keyPc: 1, mode: 'major', bpm: 64, timeSignature: [4, 4],
+    paintingStyle: 'nocturne-tonalist', repertoireId: 'chopin-nocturnes', keyName: 'D♭ major', keyPc: 1, mode: 'major', bpm: 64, timeSignature: [4, 4],
     programmeNote: 'Chopin’s iconic Valldemossa nocturnal meditation pivoting from silver D♭-major raindrops into a stormy C♯-minor swell and radiant return.', build: buildChopinRaindrop,
+  },
+  {
+    id: 'pd-rachmaninoff-op3-2', composer: 'Sergei Rachmaninoff', composerFigureId: 'tchaikovsky',
+    title: 'Prelude in C♯ minor ("The Bells of Moscow")', movementLabel: 'Lento — Agitato — Tempo primo', catalogue: 'Op. 3 No. 2',
+    year: '1892', era: 'Romantic', forces: '9-ft Concert Grand Piano (Full A0 Bass & Treble)', venue: 'orchestra-hall-detroit',
+    paintingStyle: 'nocturne-tonalist', keyName: 'C♯ minor', keyPc: 1, mode: 'minor', bpm: 54, timeSignature: [4, 4],
+    programmeNote: 'Thunderous A0 & C♯1 lowest-register concert grand bell octaves, hushed damper-pedaled sighs, and soaring Agitato treble triplets.', build: buildRachmaninoffPreludeCSharpMinor,
   },
 ];
 

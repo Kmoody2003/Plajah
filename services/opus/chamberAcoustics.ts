@@ -5,7 +5,7 @@
 // continuous state across chunk boundaries — ZERO clicks, ZERO seams, ZERO live audio-thread load.
 //
 // Acoustic Physics:
-//   1. Four real architectural room geometries (Vienna Salon, Leipzig Stone Nave, Golden Musikverein,
+//   1. Four real architectural room geometries (Chamber Salon, Stone Nave, Golden Shoebox,
 //      Conservatory Recital Stage) defined in physical meters (L × W × H).
 //   2. Per-chair stage placement (`spatializeChair`):
 //        • Distance attenuation & direct-to-hall ratio from stage depth z (front soloists intimate,
@@ -25,50 +25,65 @@
 import type { AcousticVenueId, OpusVenueSpec } from './types';
 
 export const ACOUSTIC_VENUES: Record<AcousticVenueId, OpusVenueSpec> = {
+  'orchestra-hall-detroit': {
+    id: 'orchestra-hall-detroit',
+    name: 'Orchestra Hall · Iron Port',
+    subtitle: 'Gilded Shoebox Hall · 38 × 21.5 × 16.2 m',
+    lengthM: 38.0,
+    widthM: 21.5,
+    heightM: 16.2,
+    rt60: 2.42,
+    earlyGain: 0.84,
+    lateGain: 1.06,
+    wallDamping: 0.25,
+    woodWarmthDb: 1.85,
+    roomAirLevel: 0.00028,
+    acousticNote: 'Iron Port Orchestra Hall acoustics: warm maple stage shell, enveloping lateral balcony reflections, and rich 2.4 s orchestral bloom from the 10th row.',
+  },
   'vienna-salon': {
     id: 'vienna-salon',
-    name: 'Vienna Chamber Salon',
+    name: 'Chamber Salon',
     subtitle: 'Bohemian Oak & Plaster Drawing Room · 11 × 8 × 4.6 m',
     lengthM: 11.0,
     widthM: 8.0,
     heightM: 4.6,
-    rt60: 1.55,
-    earlyGain: 0.44,
-    lateGain: 0.42,
+    rt60: 1.64,
+    earlyGain: 0.54,
+    lateGain: 0.66,
     wallDamping: 0.30,
-    woodWarmthDb: 1.1,
-    roomAirLevel: 0.00009,
-    acousticNote: 'Intimate wood-paneled chamber room with crisp bow rosin micro-detail and warm parquet early reflections.',
+    woodWarmthDb: 1.55,
+    roomAirLevel: 0.00020,
+    acousticNote: 'Intimate wood-paneled chamber room with warm parquet early reflections and living salon presence.',
   },
   'baroque-chapel': {
     id: 'baroque-chapel',
-    name: 'Leipzig Stone Nave',
+    name: 'Stone Nave',
     subtitle: 'Vaulted Limestone Chapel · 24 × 14 × 13 m',
     lengthM: 24.0,
     widthM: 14.0,
     heightM: 13.0,
-    rt60: 2.85,
-    earlyGain: 0.42,
-    lateGain: 0.60,
+    rt60: 3.15,
+    earlyGain: 0.82,
+    lateGain: 1.18,
     wallDamping: 0.20,
-    woodWarmthDb: 1.0,
-    roomAirLevel: 0.00011,
-    acousticNote: 'Luminous vaulted limestone resonance ideal for Bach counterpoint, cello suites, and Baroque strings.',
+    woodWarmthDb: 1.50,
+    roomAirLevel: 0.00024,
+    acousticNote: 'Luminous vaulted limestone resonance ideal for Bach counterpoint, pipe organ, and Baroque strings.',
   },
   'musikverein-hall': {
     id: 'musikverein-hall',
-    name: 'Golden Musikverein Hall',
+    name: 'Golden Shoebox Hall',
     subtitle: 'Classical Shoebox Concert Hall · 48 × 19 × 17.5 m',
     lengthM: 48.0,
     widthM: 19.0,
     heightM: 17.5,
-    rt60: 2.38,
-    earlyGain: 0.50,
-    lateGain: 0.62,
-    wallDamping: 0.24,
-    woodWarmthDb: 1.25,
-    roomAirLevel: 0.00011,
-    acousticNote: 'Golden shoebox Philharmonic acoustics: 28 ms ITDG stage clarity, lateral wall envelopment, and shimmering 2.4 s bloom.',
+    rt60: 2.72,
+    earlyGain: 0.86,
+    lateGain: 1.14,
+    wallDamping: 0.23,
+    woodWarmthDb: 1.95,
+    roomAirLevel: 0.00026,
+    acousticNote: 'Golden shoebox Philharmonic acoustics: 10th-row warmth, lateral wall envelopment, and shimmering 2.7 s bloom.',
   },
   'conservatory-stage': {
     id: 'conservatory-stage',
@@ -77,13 +92,13 @@ export const ACOUSTIC_VENUES: Record<AcousticVenueId, OpusVenueSpec> = {
     lengthM: 18.0,
     widthM: 13.0,
     heightM: 9.5,
-    rt60: 1.88,
-    earlyGain: 0.44,
-    lateGain: 0.48,
-    wallDamping: 0.27,
-    woodWarmthDb: 1.1,
-    roomAirLevel: 0.00009,
-    acousticNote: 'Balanced recital acoustics uniting close soloist clarity with enveloping maple-shell bloom.',
+    rt60: 2.12,
+    earlyGain: 0.80,
+    lateGain: 0.94,
+    wallDamping: 0.26,
+    woodWarmthDb: 1.65,
+    roomAirLevel: 0.00022,
+    acousticNote: 'Balanced recital acoustics uniting 8th-row soloist clarity with enveloping maple-shell warmth.',
   },
 };
 
@@ -167,8 +182,11 @@ const FDN16_SIGN = [
   1, -1, -1, 1, -1, 1, 1, -1,
 ] as const;
 
-/** Transparent broadcast classical peak ceiling (-1.5 dBTP = 0.841 linear). */
-const PEAK_CEILING = 0.835;
+/** Transparent broadcast classical true-peak limiter ceiling & C1-continuous soft knee (-2.15 dBFS -> -1.72 dBFS max). */
+const PEAK_CEILING = 0.78;
+const SOFT_KNEE = 0.74;
+const HARD_CEIL = 0.82;
+const KNEE_SPAN = HARD_CEIL - SOFT_KNEE;
 
 /** Speed of sound in a concert hall (20 °C dry air), m/s. */
 const SPEED_OF_SOUND = 343.0;
@@ -252,10 +270,12 @@ export interface ChairProjection {
   directL: number;
   directR: number;
   hallSend: number;
-  /** One-pole air-absorption coefficient (0 = bright close soloist, 0.36 = distant rear brass/timpani). */
+  /** One-pole air-absorption coefficient (0.03 = front soloist, 0.24 = distant rear brass/timpani/choir). */
   airDamp: number;
   /** Subtle stereo interaural delay in samples (positive = right ear delayed -> source on left). */
   itdSamples: number;
+  /** Real acoustic stage-depth propagation delay in samples (0 ms front soloists -> ~20 ms rear percussion/choir). */
+  propSamples: number;
 }
 
 export function projectChairToHall(
@@ -266,23 +286,31 @@ export function projectChairToHall(
 ): ChairProjection {
   const x = Math.max(-1, Math.min(1, stageX));
   const z = Math.max(0.12, Math.min(0.95, stageDepth));
-  // Narrow slightly in chamber rooms for intimate cohesion, wider in symphonic halls
-  const widthScale = chamberMode ? 0.62 : 0.78;
+  // 10th-row Orchestra Hall perspective: front soloists sit wider and closer; rear brass/choir
+  // naturally narrow slightly in azimuth and sit deeper inside the reverberant acoustic shell!
+  const depthNarrow = 1.0 - 0.22 * z;
+  const widthScale = (chamberMode ? 0.58 : 0.74) * depthNarrow;
   const pan = x * widthScale;
   const ang = (pan + 1) * 0.25 * Math.PI;
 
-  // Front chairs are clearer & more direct; rear chairs have natural distance rolloff & higher hall bloom
-  const distAtten = 1.08 / (1.0 + z * 0.42);
+  // Authentic inverse-distance 10th-row attenuation (eliminates flat close-miked studio sound!):
+  // front soloist (z=0.20) ~0.78 direct; mid woodwinds (z=0.52) ~0.55; rear brass/choir (z=0.88) ~0.40 direct!
+  const distAtten = (chamberMode ? 0.94 : 0.88) / (0.86 + z * 1.48);
   const directL = Math.cos(ang) * distAtten;
   const directR = Math.sin(ang) * distAtten;
 
-  const hallSend = Math.min(1.0, (chamberMode ? 0.44 : 0.54) + z * 0.42);
-  // Subtle true-air concert-hall distance softness (keeps 3–12 kHz presence crystal clear; never lo-fi!)
-  const airDamp = Math.max(0.0, Math.min(0.11, (z - 0.20) * 0.13));
+  // Deeper chairs excite significantly more early shell + hall reverberation than direct dry level!
+  const hallSend = Math.min(1.55, (chamberMode ? 0.80 : 0.96) + z * 0.66);
+  // Real hall air absorption proportional to stage depth (keeps front strings/piano detailed while
+  // rear brass, timpani & choir sit naturally back in the room air!)
+  const airDamp = Math.max(0.02, Math.min(0.24, 0.02 + Math.max(0, z - 0.14) * 0.26));
   // Acoustic head-width ITD (~0.24 ms max at ±90°)
   const itdSamples = Math.round(x * 0.00024 * sr);
+  // Real front-to-back speed-of-sound propagation delay across a 10m deep orchestra stage (~0..21 ms)
+  const extraDepthMeters = Math.max(0, z - 0.16) * (chamberMode ? 3.8 : 9.2);
+  const propSamples = Math.min(1000, Math.round((extraDepthMeters / SPEED_OF_SOUND) * sr));
 
-  return { directL, directR, hallSend, airDamp, itdSamples };
+  return { directL, directR, hallSend, airDamp, itdSamples, propSamples };
 }
 
 export interface ChamberAcousticsOptions {
@@ -336,18 +364,28 @@ export class ChamberAcousticsEngine {
   private woodL = new Biquad(); private woodR = new Biquad();
   private airL = new Biquad(); private airR = new Biquad();
 
-  // Transparent 5 ms lookahead true-peak limiter (preserves classical PLR 14-18 dB!)
+  // Transparent 6 ms lookahead true-peak limiter with exact peak-hold window & C1 soft knee!
   private limBufL: Float32Array;
   private limBufR: Float32Array;
+  private limPkBuf: Float32Array;
   private limIdx = 0;
-  private limEnv = 0;
+  private limGain = 1.0;
   private limAttack: number;
   private limRelease: number;
 
-  // Deterministic pink-weighted concert hall air floor state
+  // Deterministic living concert hall air + respectful quiet audience presence state
   private noiseState = 0x51a7c93d;
   private pinkL = 0;
   private pinkR = 0;
+  private hallLowL = 0;
+  private hallLowR = 0;
+  private rustleEnv = 0;
+  private rustlePanL = 0.7;
+  private rustlePanR = 0.7;
+  private rustleLp = 0;
+  private rustleHp = 0;
+  private rustleNext = 48000;
+  private musicEnv = 0;
 
   // Zero-alloc Hadamard scratch vectors
   private readonly v = new Float64Array(16);
@@ -356,8 +394,8 @@ export class ChamberAcousticsEngine {
   constructor(opts: ChamberAcousticsOptions) {
     const sr = opts.sampleRate;
     this.sampleRate = sr;
-    this.venue = ACOUSTIC_VENUES[opts.venue ?? 'musikverein-hall'];
-    this.masterGain = opts.masterGain ?? 1.28;
+    this.venue = ACOUSTIC_VENUES[opts.venue ?? 'orchestra-hall-detroit'];
+    this.masterGain = opts.masterGain ?? 1.15;
     this.hallMix = opts.hallMix ?? 1.0;
     this.roomAirEnabled = opts.roomAir ?? true;
 
@@ -384,11 +422,14 @@ export class ChamberAcousticsEngine {
     this.dcHpL.setHighpass(sr, 24, 0.7071);
     this.dcHpR.setHighpass(sr, 24, 0.7071);
 
-    const look = Math.max(16, Math.round(sr * 0.005));
+    // 6 ms lookahead buffer -> fast 1.5 ms smooth gain slew always finishes BEFORE the peak arrives!
+    const look = Math.max(32, Math.round(sr * 0.006));
     this.limBufL = new Float32Array(look);
     this.limBufR = new Float32Array(look);
-    this.limAttack = 1 - Math.exp(-1 / (sr * 0.002));
-    this.limRelease = 1 - Math.exp(-1 / (sr * 0.22));
+    this.limPkBuf = new Float32Array(look);
+    this.limAttack = 1 - Math.exp(-1 / (sr * 0.0014));
+    this.limRelease = 1 - Math.exp(-1 / (sr * 0.20));
+    this.rustleNext = Math.round(sr * 2.2);
 
     this.applyVenueParameters();
   }
@@ -413,7 +454,7 @@ export class ChamberAcousticsEngine {
   private applyVenueParameters(): void {
     const sr = this.sampleRate;
     const v = this.venue;
-    // Scale FDN delay times subtly with room size (small salon = tighter, Musikverein = spacious)
+    // Scale FDN delay times subtly with room size (small salon = tighter, shoebox hall = spacious)
     const sizeScale = Math.max(0.72, Math.min(1.18, Math.cbrt((v.lengthM * v.widthM * v.heightM) / 9000)));
     for (let i = 0; i < 16; i++) {
       const scaled = Math.min(this.fdnMask[i] - 32, (FDN16_MS[i] * sizeScale / 1000) * sr);
@@ -433,27 +474,34 @@ export class ChamberAcousticsEngine {
     }
 
     // Architectural ITDG (Initial Time Delay Gap) before diffuse FDN blooms so direct stage attacks
-    // stay razor-sharp & holographic while the hall opens behind them like Musikverein / Philharmonie!
-    const itdgMs = v.id === 'baroque-chapel' ? 34 : v.id === 'musikverein-hall' ? 28 : v.id === 'conservatory-stage' ? 22 : 16;
+    // stay clear while the 10th-row concert hall opens warmly around them like a gilded orchestra hall!
+    const itdgMs =
+      v.id === 'baroque-chapel' ? 32 :
+      v.id === 'musikverein-hall' ? 26 :
+      v.id === 'orchestra-hall-detroit' ? 23 :
+      v.id === 'conservatory-stage' ? 20 : 15;
     this.preDelaySamples = Math.max(64, Math.min(this.erMask - 8, Math.round((itdgMs / 1000) * sr)));
 
-    this.revHpL.setHighpass(sr, 135, 0.7071);
-    this.revHpR.setHighpass(sr, 135, 0.7071);
-    // Open, warm concert-hall reflection spectrum (8.2–9.4 kHz): luminous wood/plaster air with zero harsh buzz!
-    const hallLpHz = v.id === 'baroque-chapel' ? 9400 : v.id === 'vienna-salon' ? 8200 : 8800;
+    // 76 Hz HPF preserves full orchestral cello, double-bass, tuba & horn low-mid hall bloom!
+    this.revHpL.setHighpass(sr, 76, 0.7071);
+    this.revHpR.setHighpass(sr, 76, 0.7071);
+    // Warm, velvety wood-and-plaster concert hall absorption (7.2–8.6 kHz — silky air & bow bloom!)
+    const hallLpHz = v.id === 'baroque-chapel' ? 8600 : v.id === 'vienna-salon' ? 7200 : 7800;
     this.revLpL.setLowpass(sr, hallLpHz, 0.65);
     this.revLpR.setLowpass(sr, hallLpHz, 0.65);
 
-    this.woodL.setLowShelf(sr, 155, v.woodWarmthDb, 0.85);
-    this.woodR.setLowShelf(sr, 155, v.woodWarmthDb, 0.85);
-    // Gentle concert-hall silkiness above 9.5 kHz (-1.2 dB) — keeps strings/brass lush without upper fizz!
-    this.airL.setHighShelf(sr, 9500, -1.2, 0.75);
-    this.airR.setHighShelf(sr, 9500, -1.2, 0.75);
+    // Beranek Concert-Hall Bass Ratio wood warmth at 175 Hz
+    this.woodL.setLowShelf(sr, 175, v.woodWarmthDb, 0.85);
+    this.woodR.setLowShelf(sr, 175, v.woodWarmthDb, 0.85);
+    // Gentle concert-hall air silkiness above 8.8 kHz (-1.4 dB)
+    this.airL.setHighShelf(sr, 8800, -1.4, 0.75);
+    this.airR.setHighShelf(sr, 8800, -1.4, 0.75);
   }
 
   /**
    * Process `frames` stereo samples continuously through the physical shoebox early reflections,
-   * 16-channel Hadamard FDN diffuse hall, concert-hall warmth EQ, and transparent peak limiter.
+   * 16-channel Hadamard FDN diffuse hall, living concert-hall room & quiet audience ambience,
+   * concert-hall warmth EQ, and C1-continuous zero-overshoot lookahead true-peak limiter.
    */
   processBlock(
     dryL: Float32Array,
@@ -485,6 +533,7 @@ export class ChamberAcousticsEngine {
 
     const limBufL = this.limBufL;
     const limBufR = this.limBufR;
+    const limPkBuf = this.limPkBuf;
     const limSize = limBufL.length;
     const limAttack = this.limAttack;
     const limRelease = this.limRelease;
@@ -502,14 +551,28 @@ export class ChamberAcousticsEngine {
 
     let eri = this.erIdx;
     let li = this.limIdx;
-    let limEnv = this.limEnv;
+    let limGain = this.limGain;
     let ns = this.noiseState;
     let pinkL = this.pinkL;
     let pinkR = this.pinkR;
+    let hallLowL = this.hallLowL;
+    let hallLowR = this.hallLowR;
+    let rustleEnv = this.rustleEnv;
+    let rustlePanL = this.rustlePanL;
+    let rustlePanR = this.rustlePanR;
+    let rustleLp = this.rustleLp;
+    let rustleHp = this.rustleHp;
+    let rustleNext = this.rustleNext;
+    let musicEnv = this.musicEnv;
+    const sr = this.sampleRate;
+
+    // Track running window peak across the 6 ms lookahead ring (updated cleanly every 8 samples!)
+    let winPeak = 0;
+    for (let k = 0; k < limSize; k++) {
+      if (limPkBuf[k] > winPeak) winPeak = limPkBuf[k];
+    }
 
     for (let n = 0; n < frames; n++) {
-      // Update ultra-slow thermal air-drift LFO (0.17–0.49 Hz) every 16 samples (~0.33 ms):
-      // eliminates 16 Math.sin calls per sample with < -90 dB difference in delay trajectory!
       if ((n & 15) === 0) {
         const step = Math.min(16, frames - n);
         for (let ch = 0; ch < 16; ch++) {
@@ -520,11 +583,11 @@ export class ChamberAcousticsEngine {
         }
       }
 
-      // 1. Condition hall send (clear low rumble & harsh sizzle before reflections)
+      // 1. Condition hall send (preserve warm 76 Hz+ cello/bass/horn foundation!)
       const rInL = this.revLpL.process(this.revHpL.process(wetL[n]));
       const rInR = this.revLpR.process(this.revHpR.process(wetR[n]));
 
-      // 2. Physical 3D Shoebox Image-Source Early Reflections (lateral ASW!)
+      // 2. Physical 3D Shoebox Image-Source Early Reflections (lateral ASW & maple stage shell!)
       erBufL[eri] = rInL;
       erBufR[eri] = rInR;
       let erOutL = 0;
@@ -588,12 +651,13 @@ export class ChamberAcousticsEngine {
         v[j + 8] = (a - b) * norm16;
       }
 
-      // Feed diffuse FDN from ITDG pre-delayed stage send + early lateral wall bounces (cross-blended for spacious width!)
+      // Feed diffuse FDN from ITDG pre-delayed stage send + early lateral wall bounces
+      // (calibrated so 10th-row concert halls deliver authentic -4 dB to -2.5 dB DRR bloom, never dry!)
       const pdIdx = (eri - this.preDelaySamples) & erMask;
       const pdL = erBufL[pdIdx];
       const pdR = erBufR[pdIdx];
-      const injL = (pdL * 0.64 + pdR * 0.14 + erOutL * 0.44) * 0.26;
-      const injR = (pdR * 0.64 + pdL * 0.14 + erOutR * 0.44) * 0.26;
+      const injL = (pdL * 0.72 + pdR * 0.18 + erOutL * 0.42) * 0.44;
+      const injR = (pdR * 0.72 + pdL * 0.18 + erOutR * 0.42) * 0.44;
       for (let ch = 0; ch < 16; ch++) {
         const buf = fdnBufs[ch];
         const mask = fdnMask[ch];
@@ -603,61 +667,117 @@ export class ChamberAcousticsEngine {
         fdnWrite[ch] = (wp + 1) & mask;
       }
 
-      // 4. Subtle Concert Hall Room Air Presence (-78 dBFS pink-filtered stereo room breath)
+      // 4. Living Concert Hall Room Tone & Respectful Quiet Audience Ambience
+      //    (cavernous wood-hall breath + ultra-soft distant programme rustle during hushed moments!)
       let airNoiseL = 0;
       let airNoiseR = 0;
       if (roomAir > 0) {
+        const mus = Math.abs(dryL[n]) + Math.abs(dryR[n]);
+        musicEnv += (mus - musicEnv) * 0.0005;
         ns ^= ns << 13; ns ^= ns >>> 17; ns ^= ns << 5;
         const wL = ((ns >>> 0) * 4.656612873077393e-10) - 1;
         ns ^= ns << 13; ns ^= ns >>> 17; ns ^= ns << 5;
         const wR = ((ns >>> 0) * 4.656612873077393e-10) - 1;
-        pinkL = pinkL * 0.96 + wL * 0.04;
-        pinkR = pinkR * 0.96 + wR * 0.04;
-        airNoiseL = pinkL * roomAir;
-        airNoiseR = pinkR * roomAir;
+        pinkL = pinkL * 0.965 + wL * 0.035;
+        pinkR = pinkR * 0.965 + wR * 0.035;
+        // Deep architectural room breath (~90–220 Hz cavernous hall air)
+        hallLowL = hallLowL * 0.992 + pinkL * 0.008;
+        hallLowR = hallLowR * 0.992 + pinkR * 0.008;
+        // Occasional respectful distant audience micro-rustle (ducks gently during loud music!)
+        rustleNext--;
+        if (rustleNext <= 0) {
+          ns ^= ns << 13; ns ^= ns >>> 17; ns ^= ns << 5;
+          const u1 = (ns >>> 0) / 4294967296;
+          ns ^= ns << 13; ns ^= ns >>> 17; ns ^= ns << 5;
+          const u2 = (ns >>> 0) / 4294967296;
+          rustleNext = Math.round(sr * (3.2 + u1 * 6.5));
+          const quietBoost = musicEnv < 0.035 ? 1.0 : 0.35;
+          rustleEnv = (0.45 + 0.55 * u2) * quietBoost;
+          const pan = (u1 * 2 - 1) * 0.72;
+          rustlePanL = Math.sqrt(0.5 * (1 - pan));
+          rustlePanR = Math.sqrt(0.5 * (1 + pan));
+        }
+        let rSigL = 0;
+        let rSigR = 0;
+        if (rustleEnv > 0.0005) {
+          rustleEnv *= 0.99945; // gentle ~180 ms soft fabric/programme rustle
+          const bp = (wL - wR) * 0.5;
+          rustleLp = rustleLp * 0.84 + bp * 0.16;
+          rustleHp = rustleHp * 0.96 + rustleLp * 0.04;
+          const rustle = (rustleLp - rustleHp) * rustleEnv * roomAir * 1.45;
+          rSigL = rustle * rustlePanL;
+          rSigR = rustle * rustlePanR;
+        }
+        airNoiseL = (pinkL * 0.65 + hallLowL * 1.45) * roomAir + rSigL;
+        airNoiseR = (pinkR * 0.65 + hallLowR * 1.45) * roomAir + rSigR;
       }
 
-      // 5. Combine Direct Stage + Shoebox Early Reflections + 16-ch Diffuse Hall
-      let sL = (dryL[n] + erOutL * earlyGain + hallL * 0.28 * lateGain + airNoiseL) * mGain;
-      let sR = (dryR[n] + erOutR * earlyGain + hallR * 0.28 * lateGain + airNoiseR) * mGain;
+      // 5. Combine 10th-Row Direct Stage + Maple-Shell Early Reflections + Lush 16-ch Hall + Room Life
+      let sL = (dryL[n] * 0.96 + erOutL * earlyGain * 0.76 + hallL * 0.62 * lateGain + airNoiseL) * mGain;
+      let sR = (dryR[n] * 0.96 + erOutR * earlyGain * 0.76 + hallR * 0.62 * lateGain + airNoiseR) * mGain;
 
       sL = this.airL.process(this.woodL.process(this.dcHpL.process(sL)));
       sR = this.airR.process(this.woodR.process(this.dcHpR.process(sR)));
 
-      // 6. Transparent Classical Lookahead Limiter (<= -1.5 dBTP, wide dynamic headroom!)
+      // 6. C1-Continuous Zero-Overshoot 6 ms Lookahead True-Peak Limiter
+      //    (ZERO discontinuous tanh cliff — slope = 1.000 across SOFT_KNEE, strictly <= -1.72 dBFS!)
       const delL = limBufL[li];
       const delR = limBufR[li];
+      const inPk = Math.abs(sL) > Math.abs(sR) ? Math.abs(sL) : Math.abs(sR);
+      const oldPk = limPkBuf[li];
       limBufL[li] = sL;
       limBufR[li] = sR;
+      limPkBuf[li] = inPk;
       li++;
       if (li >= limSize) li = 0;
 
-      const aSL = sL < 0 ? -sL : sL;
-      const aSR = sR < 0 ? -sR : sR;
-      const aDL = delL < 0 ? -delL : delL;
-      const aDR = delR < 0 ? -delR : delR;
-      let absPk = aSL > aSR ? aSL : aSR;
-      if (aDL > absPk) absPk = aDL;
-      if (aDR > absPk) absPk = aDR;
-      if (absPk > limEnv) limEnv += (absPk - limEnv) * limAttack;
-      else limEnv += (absPk - limEnv) * limRelease;
+      if (inPk >= winPeak) {
+        winPeak = inPk;
+      } else if (oldPk >= winPeak && (n & 7) === 0) {
+        winPeak = 0;
+        for (let k = 0; k < limSize; k++) {
+          if (limPkBuf[k] > winPeak) winPeak = limPkBuf[k];
+        }
+      }
 
-      const g = limEnv > PEAK_CEILING ? PEAK_CEILING / limEnv : 1.0;
-      let fL = delL * g;
-      let fR = delR * g;
-      if (fL > PEAK_CEILING) fL = PEAK_CEILING * Math.tanh(fL / PEAK_CEILING);
-      else if (fL < -PEAK_CEILING) fL = -PEAK_CEILING * Math.tanh(-fL / PEAK_CEILING);
-      if (fR > PEAK_CEILING) fR = PEAK_CEILING * Math.tanh(fR / PEAK_CEILING);
-      else if (fR < -PEAK_CEILING) fR = -PEAK_CEILING * Math.tanh(-fR / PEAK_CEILING);
+      const targetG = winPeak > PEAK_CEILING ? PEAK_CEILING / winPeak : 1.0;
+      if (targetG < limGain) {
+        limGain += (targetG - limGain) * limAttack;
+      } else {
+        limGain += (targetG - limGain) * limRelease;
+      }
+
+      let fL = delL * limGain;
+      let fR = delR * limGain;
+      // C1-continuous asymptotic safety knee (slope 1.000 at SOFT_KNEE = 0.74 -> max 0.82, ZERO jump!)
+      if (fL > SOFT_KNEE) {
+        fL = SOFT_KNEE + KNEE_SPAN * Math.tanh((fL - SOFT_KNEE) / KNEE_SPAN);
+      } else if (fL < -SOFT_KNEE) {
+        fL = -(SOFT_KNEE + KNEE_SPAN * Math.tanh((-fL - SOFT_KNEE) / KNEE_SPAN));
+      }
+      if (fR > SOFT_KNEE) {
+        fR = SOFT_KNEE + KNEE_SPAN * Math.tanh((fR - SOFT_KNEE) / KNEE_SPAN);
+      } else if (fR < -SOFT_KNEE) {
+        fR = -(SOFT_KNEE + KNEE_SPAN * Math.tanh((-fR - SOFT_KNEE) / KNEE_SPAN));
+      }
       outL[n] = fL;
       outR[n] = fR;
     }
 
     this.erIdx = eri;
     this.limIdx = li;
-    this.limEnv = limEnv;
+    this.limGain = limGain;
     this.noiseState = ns >>> 0;
     this.pinkL = pinkL;
     this.pinkR = pinkR;
+    this.hallLowL = hallLowL;
+    this.hallLowR = hallLowR;
+    this.rustleEnv = rustleEnv;
+    this.rustlePanL = rustlePanL;
+    this.rustlePanR = rustlePanR;
+    this.rustleLp = rustleLp;
+    this.rustleHp = rustleHp;
+    this.rustleNext = rustleNext;
+    this.musicEnv = musicEnv;
   }
 }

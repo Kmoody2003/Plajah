@@ -366,7 +366,17 @@ function realizeOrchestralPeriod(opts: {
       if (style === 'rondo' || style === 'development' || isCadence) {
         pushEvent(ctx, t, 'trumpet', chord.soprano + 12, vel * 0.54, bSec * (isCadence ? beatsPerBar * 0.9 : 1.5), 'brass');
         if (isCadence || bar === 0) {
-          pushEvent(ctx, t, 'trombone', chord.tenor, vel * 0.58, bSec * 2.0, 'brass');
+          pushEvent(ctx, t, 'trombone', chord.tenor, vel * 0.56, bSec * 2.0, 'brass');
+          if (isCadence) {
+            pushEvent(ctx, t, 'tuba', chord.bass - 12, vel * 0.62, bSec * 2.2, 'bass');
+          }
+        }
+        if (style === 'rondo' && isCadence) {
+          pushEvent(ctx, t, 'piccolo', chord.soprano + 24, vel * 0.44, bSec * 1.4, 'counter');
+          pushEvent(ctx, t, 'cymbals', 60, vel * 0.66, bSec * 2.4, 'percussion');
+          pushEvent(ctx, t, 'granCassa', 36, vel * 0.68, bSec * 1.2, 'percussion');
+        } else if (style === 'rondo' && bar === 0) {
+          pushEvent(ctx, t, 'triangle', 74, vel * 0.48, bSec * 1.1, 'percussion');
         }
       }
     }
@@ -516,11 +526,11 @@ export function composeSymphony(opts: ComposeSymphonyOptions): OpusScore {
   const mottoOffsets = motto.midiNotes.map((m) => Math.max(-4, Math.min(5, Math.round((m - baseMidi) / 2))));
 
   const venue: AcousticVenueId = opts.venue ?? (
-    chamberMode ? 'vienna-salon' : era === 'Baroque' ? 'baroque-chapel' : 'musikverein-hall'
+    chamberMode ? 'vienna-salon' : era === 'Baroque' ? 'baroque-chapel' : 'orchestra-hall-detroit'
   );
 
   // Pick soloist for Movement II Adagio
-  const adagioSoloist: OpusRigId = pick(r, ['oboe', 'clarinet', 'cello', 'frenchHorn', 'flute'] as const);
+  const adagioSoloist: OpusRigId = pick(r, ['oboe', 'englishHorn', 'clarinet', 'cello', 'frenchHorn', 'flute'] as const);
   const minuetLead: OpusRigId = pick(r, ['violin1', 'flute', 'clarinet'] as const);
   const trioLead: OpusRigId = pick(r, ['oboe', 'clarinet', 'bassoon', 'cello'] as const);
 
@@ -1103,7 +1113,7 @@ export function composePianoConcerto(opts: {
 }): OpusScore {
   const r = mulberry32(opts.seed >>> 0);
   const era: OpusEra = opts.era ?? (r() < 0.55 ? 'Romantic' : 'Classical');
-  const venue: AcousticVenueId = opts.venue ?? (era === 'Romantic' ? 'musikverein-hall' : 'conservatory-stage');
+  const venue: AcousticVenueId = opts.venue ?? (era === 'Romantic' ? 'orchestra-hall-detroit' : 'musikverein-hall');
 
   const concertoKeys: Array<{ pc: number; mode: 'major' | 'minor' }> = [
     { pc: 0, mode: 'major' },  // C major (Mozart K.467, Beethoven No.1)

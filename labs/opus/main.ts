@@ -1,46 +1,72 @@
-// Opus 8.4 — Grand Concert Hall Broadcast Player (`labs/opus/main.ts`).
+// Opus 8.4 — 24/7 Live Classical Television Broadcast & 12-Venue Concert Hall (`labs/opus/main.ts`).
 //
-// Connects every Opus 8.4 subsystem into a dignified Grand Concert Hall experience:
-//   • Zero-gap Dual-Deck Web Worker WASM Orchestra (`OpusStreamEngine` + `ChamberAcousticsEngine`)
-//   • 16 instantly playable engraved public-domain masterworks + 3,237 on-platform catalog scores
-//     (`public/scores/catalog.json`: OpenScore String Quartets .mxl, Lieder .mxl, Mutopia .mid)
-//   • 4-Movement Procedural Generative Symphonies: Shared Broadcast, Device-Unique Room Premiere,
-//     and User-Unique Personal Commission via Classical Musical Cryptogram!
-//   • Framed Gallery alternating Open-Access Museum Masterpieces (`artCurator.ts`) & our 6-style
-//     Procedural Classical Oil/Fresco Painting Atelier (`classicalPainter.ts`)
-//   • Live rotating Chora Music Conservatory Programme Cards (`conservatoryNotes.ts`)
-//   • Live 3D Physical Concert Stage Radar glowing with real per-chair acoustic energy!
+// Connects every Opus 8.4 subsystem into an authentic live television concert experience:
+//   • Zero-gap Dual-Deck Web Worker WASM Orchestra (`OpusStreamEngine` + Rust ABI v23 DSP)
+//   • 12 Architectural 3D Concert Venues (6 Grand Indoor Halls + 6 Outdoor Amphitheaters)
+//     automatically rotating every hour — or switchable live on demand!
+//   • Real-Life 11-Camera Live Concert Broadcast Cinematography (`ConcertCameraDirector`)
+//   • Character Forge Sculpted Musicians + Real Live-Note Playing (`sampleLiveNotesAt` -> 88
+//     depressing Steinway keys, violin fingerboard/bowing, trombone 1st–7th slide, copper timpani!)
+//   • Synchronized Concert Stage Lighting + Plajah Smart Home Lighting Sync (`OpusSmartLightingBridge`
+//     bridging Plajah Home Hub Matter/Hue, Hue/Nanoleaf/Govee/Razer, and local Ambient Bus!)
+//   • Tela-Powered Broadcast Lower Third (`OpusTelaLowerThirdController`) with piece name & live stats
+//   • Consistent Soft British NPR Female Television Host (Clara Vance) + Live Auditorium Applause
+//   • CORS-Free Museum Masterpieces + 6-Style Procedural Classical Painting Atelier (18 s dissolve)
+//   • 12 s Wall-Clock Rotating Chora Music Conservatory Programme Cards with live reading progress bar
 
 import { deviceSeed } from '../../services/fast/deviceSignature';
 import { downloadMidi } from '../../services/melos/beats/midiExport';
 import {
   ACOUSTIC_VENUES,
   ALL_ACOUSTIC_VENUES,
+  ALL_CONCERT_SHOTS,
+  CONCERT_HALLS,
+  INDOOR_CONCERT_HALLS,
   MASTERWORK_CATALOG,
   OPUS_INSTRUMENT_FOCUSES,
   OPUS_RIGS,
+  OUTDOOR_CONCERT_HALLS,
   PAINTING_STYLES,
+  OpusBroadcastHost,
+  OpusDistributedAudioPlayer,
+  OpusSmartLightingBridge,
   OpusStreamEngine,
+  OpusTelaLowerThirdController,
+  OrchestraHallStage3D,
   activeMovementAndSection,
+  assessLocalAudioCapability,
   buildConcertItemScore,
   buildConservatoryProgrammeCards,
   buildInstrumentFocusWork,
   buildMasterworkById,
+  buildOpusLowerThirdTexts,
   composeDeviceSymphony,
   composePianoConcerto,
   composeSymphony,
   composeUserSymphony,
+  composeVenueSwitchAnnouncement,
+  composeWorkIntroAnnouncement,
+  composeWorkOutroAnnouncement,
+  concertHallForTimestamp,
   concertPositionAt,
-  currentConservatoryCard,
   exportOpusScoreMidi,
+  nextAfterFinished,
+  onAirJoinPoint,
+  type PlannedConcertItem,
   fetchCuratedMuseumWing,
   fnv1a,
   getPlatformScoreCatalog,
   loadPlatformScoreToOpus,
   pickMuseumPieceForWork,
+  probeLanAudioComputeHost,
   renderClassicalPainting,
+  sampleLiveNotesAt,
   selectClassicalCatalogEntries,
+  triggerHallApplause,
   type AcousticVenueId,
+  type AudioComputeMode,
+  type ConcertHallId,
+  type ConcertShotId,
   type ConservatoryFactCard,
   type CuratedMuseumPiece,
   type OpusInstrumentFocus,
@@ -53,35 +79,73 @@ import type { ScoreCatalog, ScoreEntry } from '../../services/scoreCatalog';
 // ── State ────────────────────────────────────────────────────────────────────
 const DEV_SEED = deviceSeed();
 const ROOM_HEX = ((DEV_SEED ^ 0x5bd1e995) & 0xffff).toString(16).toUpperCase().padStart(4, '0');
+const ART_CYCLE_MS = 18_000;
+const CONS_CYCLE_MS = 12_000;
+const LOWER_THIRD_PERIOD_MS = 55_000;
 
-type ProgrammeMode = 'live' | 'focus' | 'masterworks' | 'piano-concerto' | 'broadcast-symphony' | 'device-symphony' | 'user-symphony';
+type ProgrammeMode =
+  | 'live'
+  | 'focus'
+  | 'masterworks'
+  | 'piano-concerto'
+  | 'broadcast-symphony'
+  | 'device-symphony'
+  | 'user-symphony';
 type VisualMode = 'curated-mix' | 'museum' | 'atelier';
+type StageViewMode = 'concert-hall' | 'gallery';
 
 let mode: ProgrammeMode = 'live';
 let activeFocus: OpusInstrumentFocus = 'piano-concertos';
 let focusWorkIndex = 0;
 let visualMode: VisualMode = 'curated-mix';
+let stageViewMode: StageViewMode = 'concert-hall';
 let paintingStyleOverride: 'auto' | PaintingStyleId = 'auto';
 let venueOverride: AcousticVenueId | null = null;
+let hallOverride: ConcertHallId | null = null;
+let activeHallId: ConcertHallId = concertHallForTimestamp(Date.now()).hall.id;
+
 let playing = false;
+let applaudingNow = false;
+let applauseTimer: ReturnType<typeof setTimeout> | null = null;
+let endTransitionTimer: ReturnType<typeof setTimeout> | null = null;
+let stopApplauseFn: (() => void) | null = null;
+let workAnnounceCount = 0;
 let userName = readSavedListenerName();
 let deviceEdition = 0;
-let conservatoryManualOffset = 0;
+
+// Accurate full-piece playback tracker (immune to worker buffer lookahead!)
+let workStartedAudioTime = 0;
+let workStartedOffsetSec = 0;
+let workFinishedHandledId = '';
+let lastMovementIdxShown = -1;
+let lastLowerThirdAt = 0;
+
+// 12-second wall-clock Conservatory card rotation
+let consStepIndex = 0;
+let lastConsCycleAt = Date.now();
 let lastConservatoryKey = '';
+
+// 18-second CORS-free Museum + Procedural Atelier artwork cycling
+let artCycleIndex = 0;
+let lastArtCycleAt = Date.now();
 let lastRenderedPaintingKey = '';
-let lastMuseumWorkKey = '';
-let showAtelierNow = false;
+let currentMuseumWing: CuratedMuseumPiece[] = [];
+let currentMuseumWingEra = '';
+let museumFetchInFlightEra = '';
 let currentMuseumPiece: CuratedMuseumPiece | null = null;
 let currentPaintingTitle = '';
 let currentPaintingSub = '';
 let currentPaintingInst = '';
 
 let ctx: AudioContext | null = null;
-let engine: OpusStreamEngine | null = null;
+let engine: OpusStreamEngine | OpusDistributedAudioPlayer | null = null;
+let computeMode: AudioComputeMode = 'auto';
+let lanHostUrl = '';
+let lanHostLabel = '';
+let stage3d: OrchestraHallStage3D | null = null;
 let currentScore: OpusScore = buildInitialScore();
 let catalogCache: ScoreCatalog | null = null;
 let catalogOpen = false;
-let approachingHandledId = '';
 
 function readSavedListenerName(): string {
   try { return localStorage.getItem('plajah.opus.listenerName') || ''; } catch { return ''; }
@@ -90,13 +154,58 @@ function saveListenerName(v: string): void {
   try { localStorage.setItem('plajah.opus.listenerName', v); } catch { /* */ }
 }
 
+function getEffectiveAcousticVenue(score: OpusScore = currentScore): AcousticVenueId {
+  if (venueOverride) return venueOverride;
+  return CONCERT_HALLS[activeHallId]?.acousticVenue ?? score.venue;
+}
+
+/** The work on air right now (complete works are fetched from the archive, so this is async). */
+let liveItem: PlannedConcertItem | null = null;
+
 function buildInitialScore(): OpusScore {
-  const pos = concertPositionAt(Date.now());
-  return buildConcertItemScore(pos.currentItem, { deviceSeed: DEV_SEED, venueOverride });
+  // Shown until the on-air work has been fetched (a second or two); never played on air
+  return buildMasterworkById('pd-mozart-k525');
+}
+
+/** Fetch what is on air now and where to join it. */
+async function loadOnAirWork(): Promise<{ score: OpusScore; offsetSec: number }> {
+  const join = onAirJoinPoint(Date.now());
+  setStatus(`Fetching the full score: ${join.item.composerPreview} — ${join.item.titlePreview}…`);
+  const score = await buildConcertItemScore(join.item, { deviceSeed: DEV_SEED, venueOverride });
+  liveItem = join.item;
+  setStatus('');
+  return { score, offsetSec: Math.min(join.offsetSec, Math.max(0, score.durationSec - 8)) };
+}
+
+/** Pre-load the on-air work so the playbill shows it before the listener presses play. */
+async function previewOnAirWork(): Promise<void> {
+  try {
+    const { score } = await loadOnAirWork();
+    if (!playing && mode === 'live') {
+      currentScore = score;
+      updatePlaybillAndSchedule(0);
+      updateConservatoryCards(0, currentScore.movements[0]?.rigs ?? [], true);
+    }
+  } catch (err) {
+    console.warn('[opus] could not pre-load the on-air work:', err);
+  }
 }
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** Route external public-domain museum CDN URLs through our same-origin CORS-free Vite proxy! */
+function proxyArtUrl(url: string): string {
+  if (!url || url.startsWith('/') || url.startsWith('data:') || url.startsWith('blob:')) return url;
+  return `/api/opus/art-img?url=${encodeURIComponent(url)}`;
+}
+
+/** Monotonic real playback position inside `currentScore` (freezes on pause, never jumps ahead to buffered worker time!). */
+function getTruePlaybackTimeSec(): number {
+  if (!playing || !ctx) return workStartedOffsetSec;
+  const elapsed = Math.max(0, ctx.currentTime - workStartedAudioTime);
+  return Math.max(0, Math.min(currentScore.durationSec + 8, workStartedOffsetSec + elapsed));
 }
 
 // ── DOM Scaffolding ──────────────────────────────────────────────────────────
@@ -113,11 +222,11 @@ root.innerHTML = `
     </div>
     <div class="header-right">
       <div class="prog-pill">
-        <div class="prog-eyebrow" id="prog-eyebrow">OPUS 8.4 CONCERT SCHEDULE</div>
+        <div class="prog-eyebrow" id="prog-eyebrow">OPUS 8.4 TELEVISION · HOURLY VENUE</div>
         <div class="prog-name" id="prog-name">The Symphony Hour</div>
       </div>
       <div class="telemetry-pill" id="telemetry-pill">
-        <strong>48 kHz</strong> · 0 gaps · <strong>Musikverein</strong>
+        <strong>48 kHz</strong> · 0 gaps · <strong>Iron Port Orchestra Hall</strong>
       </div>
     </div>
   </header>
@@ -126,13 +235,54 @@ root.innerHTML = `
     <div class="gallery-stage">
       <div class="gilded-frame">
         <div class="frame-mat">
+          <div id="concert-hall-3d" class="concert-hall-3d" aria-label="3D Concert Hall Broadcast Stage"></div>
           <img id="museum-img" class="art-layer" alt="Curated Museum Artwork" crossorigin="anonymous" style="opacity:0;" />
           <canvas id="atelier-canvas" class="art-layer" width="1280" height="720" style="opacity:1;"></canvas>
           <div class="candlelight-glaze"></div>
-          <div class="placard">
-            <div class="placard-inst" id="placard-inst">OPUS PROCEDURAL ATELIER</div>
-            <div class="placard-title" id="placard-title">Preparing Canvas…</div>
-            <div class="placard-meta" id="placard-meta">Classical Oil Study</div>
+          <div class="stage-hud-top">
+            <div class="stage-hud-left">
+              <div id="spotlight-pill" class="spotlight-pill" title="Click any orchestral section on stage to spotlight and lock Telephoto Cam 4 onto it">
+                <span class="spot-dot"></span>
+                <span id="spotlight-text">CAM 1 · Full Orchestra</span>
+              </div>
+            </div>
+            <div class="stage-hud-right">
+              <select id="sel-hall" class="cam-select" title="12 Concert Halls (6 Indoor + 6 Outdoor) — switches automatically every hour!">
+                <option value="auto">🏛 Hourly Venue (12 Halls)</option>
+                <optgroup label="6 Grand Indoor Concert Halls">
+                  ${INDOOR_CONCERT_HALLS.map((h) => `<option value="${h.id}">🏛 ${escapeHtml(h.shortName)}</option>`).join('')}
+                </optgroup>
+                <optgroup label="6 Outdoor Amphitheaters & Pavilions">
+                  ${OUTDOOR_CONCERT_HALLS.map((h) => `<option value="${h.id}">🌌 ${escapeHtml(h.shortName)}</option>`).join('')}
+                </optgroup>
+              </select>
+              <select id="sel-camera" class="cam-select" title="Live 11-Camera Concert Cinematography Director">
+                <option value="auto">🎥 Auto Director (11 Cams)</option>
+                ${ALL_CONCERT_SHOTS.map((s) => `<option value="${s.id}">🎥 ${escapeHtml(s.shortLabel)}</option>`).join('')}
+              </select>
+              <button id="btn-stage-view" class="view-toggle-btn" title="Switch between 3D Live Concert Stage and Framed Art Gallery (C)">🖼 Gallery</button>
+            </div>
+          </div>
+          <div id="host-banner" class="host-banner" role="status" aria-live="polite">
+            <div class="host-banner-head">
+              <span class="host-onair-dot"></span>
+              <span id="host-eyebrow">LIVE TELEVISION BROADCAST</span>
+              <span>·</span>
+              <span id="host-presenter">CLARA VANCE</span>
+            </div>
+            <div id="host-text" class="host-banner-text"></div>
+          </div>
+          <canvas id="tela-lower-third" class="tela-lower-third-canvas" aria-hidden="true"></canvas>
+          <div id="art-placard" class="placard">
+            <div>
+              <div class="placard-inst" id="placard-inst">OPUS PROCEDURAL ATELIER</div>
+              <div class="placard-title" id="placard-title">Preparing Canvas…</div>
+              <div class="placard-meta" id="placard-meta">Classical Oil Study</div>
+            </div>
+            <div class="placard-art-nav">
+              <button id="art-prev" title="Previous Artwork">‹</button>
+              <button id="art-next" title="Next Artwork (A)">›</button>
+            </div>
           </div>
         </div>
       </div>
@@ -155,15 +305,16 @@ root.innerHTML = `
         <div class="mov-progress" id="mov-progress"></div>
       </div>
 
-      <div class="panel-card conservatory-card">
+      <div id="cons-card" class="panel-card conservatory-card">
         <div class="cons-top">
           <div class="cons-eyebrow" id="cons-eyebrow">CHORA MUSIC CONSERVATORY</div>
           <div class="cons-nav">
-            <span class="cons-count" id="cons-count">1 / 6</span>
+            <span class="cons-count" id="cons-count">1 / 7</span>
             <button id="cons-prev" title="Previous Conservatory Note">‹</button>
             <button id="cons-next" title="Next Conservatory Note">›</button>
           </div>
         </div>
+        <div class="cons-progress-track"><div id="cons-progress-fill" class="cons-progress-fill"></div></div>
         <div class="cons-title" id="cons-title">Programme Notes</div>
         <div class="cons-body" id="cons-body"></div>
         <ul class="cons-bullets" id="cons-bullets"></ul>
@@ -182,7 +333,10 @@ root.innerHTML = `
   <footer class="concert-dock">
     <div class="dock-group">
       <button id="btn-play" class="primary">▶ Enter Concert Hall</button>
-      <button id="btn-next" title="Next work on programme">Next Work ›</button>
+      <button id="btn-full-symphony" title="Stream a COMPLETE uncut CC0 multi-part symphony movement (Beethoven 1–9, Brahms 1–4, Bach Brandenburg) from Chora's Score Library">🎻 Full Symphonies (96)</button>
+      <button id="btn-bass-piano" title="Audition Rachmaninoff Op. 3 No. 2 (lowest A0/C♯1 Steinway bass strings, pedal mechanics & organic treble on Cam 5 tight shot)">🔊 Bass Grand (A0)</button>
+      <button id="btn-piano-stretch" title="Play CLAVIS Concert Grand Piano & Piano Concertos immediately">🎹 Piano Concertos</button>
+      <button id="btn-next" title="Next work on programme (N)">Next Work ›</button>
       <select id="sel-work" title="Select Concert Stretch, Piano Concerto, or Masterwork">
         <option value="__live__">Live 24/7 Concert Bill (Auto Focus by Time of Day)</option>
         <optgroup label="Instrument Focus Stretches (Continuous)">
@@ -196,7 +350,7 @@ root.innerHTML = `
           <option value="__gen_broadcast__">Broadcast 4-Movement Symphony</option>
         </optgroup>
       </select>
-      <button id="btn-catalog" title="Browse 3,292 public-domain scores already on Plajah">Library (3,292 Scores)</button>
+      <button id="btn-catalog" title="Browse 3,388 public-domain scores (including 96 complete CC0 symphonies) in Chora's archive">Library (3,388 Scores)</button>
     </div>
 
     <div class="dock-group">
@@ -210,8 +364,14 @@ root.innerHTML = `
     </div>
 
     <div class="dock-group">
-      <select id="sel-venue" title="Physical Acoustic Concert Hall">
-        <option value="auto">Hall: Auto by Work</option>
+      <select id="sel-compute" title="Audio DSP Compute Engine (use Plajah Home PC/Phone LAN Offload or Pre-Bounced Stream on low-power TVs)">
+        <option value="auto">⚡ Audio: Auto (Smart Detect)</option>
+        <option value="local-wasm">⚡ Local WASM (This Device)</option>
+        <option value="lan-offload">🖥 LAN PC/Phone Offload</option>
+        <option value="bounced-stream">💾 Pre-Bounced Stream Cache</option>
+      </select>
+      <select id="sel-venue" title="Physical Acoustic Reverb Override">
+        <option value="auto">Acoustics: Match Hall</option>
         ${ALL_ACOUSTIC_VENUES.map((v) => `<option value="${v.id}">${escapeHtml(v.name)} (${v.rt60.toFixed(1)}s)</option>`).join('')}
       </select>
       <select id="sel-visual" title="Gallery & Procedural Painting Mode">
@@ -223,6 +383,13 @@ root.innerHTML = `
         <option value="auto">Style: Era-Matched</option>
         ${PAINTING_STYLES.map((s) => `<option value="${s.id}">${escapeHtml(s.label)}</option>`).join('')}
       </select>
+      <button id="btn-smart-lights" class="smart-sync-btn" title="Sync viewer room smart lighting via Plajah Smart Home (Matter, Philips Hue, Nanoleaf, Govee, Ambient Bus)">
+        <span class="light-swatch"></span>
+        <span id="smart-lights-label">Home Lights: Off</span>
+      </button>
+      <button id="btn-lower-third" title="Display Tela-powered TV lower third with piece name & live stats (L)">📺 Lower Third</button>
+      <button id="btn-host-voice" title="Toggle consistent British NPR TV broadcast host voice (Clara Vance)">🎙 Host: On</button>
+      <button id="btn-applause" title="Trigger live hall applause & Clara Vance TV intro">👏 Host Intro</button>
       <button id="btn-save-art" title="Save current procedural classical painting as PNG">Save Art</button>
       <button id="btn-export-midi" title="Export current symphony or score as Standard MIDI File (.mid)">Export .MID</button>
       <span id="status-line" class="status-line"></span>
@@ -237,8 +404,9 @@ root.innerHTML = `
     <div class="catalog-search">
       <input id="cat-query" type="text" placeholder="Search Mozart, Beethoven, Bach, Quartet…" />
       <select id="cat-source">
-        <option value="">All Classical Collections</option>
-        <option value="__SOLO_PIANO__">Solo Piano Works (349 · Chopin/Beethoven/Bach/Mozart)</option>
+        <option value="OPENSCORE_ORCHESTRA">🎻 Full Symphonies & Orchestra (96 CC0 · Beethoven 1–9, Brahms 1–4, Bach)</option>
+        <option value="">All Classical Collections (3,388 Scores)</option>
+        <option value="__SOLO_PIANO__">🎹 Solo Piano Works (Chopin / Beethoven / Bach / Mozart)</option>
         <option value="OPENSCORE_QUARTETS">OpenScore String Quartets (.mxl)</option>
         <option value="MUTOPIA">Mutopia Classical (.mid)</option>
         <option value="OPENSCORE_LIEDER">OpenScore Art Song (.mxl)</option>
@@ -255,19 +423,170 @@ const atelierCanvas = $<HTMLCanvasElement>('atelier-canvas');
 const museumImg = $<HTMLImageElement>('museum-img');
 const radarCanvas = $<HTMLCanvasElement>('stage-radar');
 const radarCtx = radarCanvas.getContext('2d');
+const stage3dEl = $('concert-hall-3d');
+const artPlacardEl = $('art-placard');
+
+// ── Tela-Powered Broadcast Lower Third Controller ────────────────────────────
+const telaLowerThird = new OpusTelaLowerThirdController($<HTMLCanvasElement>('tela-lower-third'));
+
+function showPieceLowerThird(timeSec = getTruePlaybackTimeSec(), durationSec = 10.5) {
+  lastLowerThirdAt = Date.now();
+  const texts = buildOpusLowerThirdTexts(currentScore, getEffectiveAcousticVenue(), timeSec, activeHallId);
+  telaLowerThird.show(texts, durationSec);
+}
 
 function setStatus(msg: string) {
   $('status-line').textContent = msg;
 }
 
-// ── Visual Engine: Museum Masterpieces + Procedural Classical Atelier ────────
+// ── Plajah Smart Home Lighting Sync Bridge ───────────────────────────────────
+const smartLightsBridge = new OpusSmartLightingBridge({
+  onStatus: (st) => {
+    const btn = $('btn-smart-lights');
+    const lbl = $('smart-lights-label');
+    btn.classList.toggle('synced', st.enabled);
+    document.body.classList.toggle('smart-sync-active', st.enabled);
+    lbl.textContent = st.enabled
+      ? (st.hubLightCount + st.directLightCount > 0 ? `Home Lights: ${st.hubLightCount + st.directLightCount} Synced` : 'Home Lights: Synced')
+      : 'Home Lights: Off';
+    btn.title = `${st.summary}${st.lastCue ? ` · ${st.lastCue.moodLabel} (${st.lastCue.kelvin}K, ${Math.round(st.lastCue.brightness * 100)}%)` : ''}`;
+  },
+});
+// Initialize button label immediately
+smartLightsBridge.setEnabled(smartLightsBridge.enabled);
 
-function paintAtelierForCurrentWork(movIdx: number) {
+// ── Live Television Broadcast Host & Auditorium Applause ─────────────────────
+let lastSpokenHostText = '';
+let lastSpokenHostAtMs = 0;
+
+const broadcastHost = new OpusBroadcastHost({
+  onAnnouncementStart: (a) => {
+    $('host-eyebrow').textContent = a.eyebrow;
+    $('host-presenter').textContent = a.presenter.toUpperCase();
+    $('host-text').textContent = a.text;
+    $('host-banner').classList.add('visible');
+  },
+  onAnnouncementEnd: () => {
+    $('host-banner').classList.remove('visible');
+  },
+  onDuckAudio: (ducked) => {
+    if (!engine || !ctx) return;
+    // Keep the orchestra UP and clearly audible — only a velvety -1.7 dB kiss while the host speaks softly underneath!
+    const target = ducked ? 0.82 : 1.0;
+    engine.master.gain.setTargetAtTime(target, ctx.currentTime, ducked ? 0.75 : 1.05);
+  },
+});
+// Tuck the recorded host voice gently underneath the concert hall presence
+broadcastHost.voiceVolume = 0.42;
+
+function announceHostSmoothly(
+  a: ReturnType<typeof composeWorkIntroAnnouncement>,
+  opts: { force?: boolean } = {},
+): boolean {
+  const now = Date.now();
+  // Never repeat the exact same host line back-to-back or crowd two transitions within 32 s
+  if (!opts.force && (a.text === lastSpokenHostText || now - lastSpokenHostAtMs < 32_000)) {
+    return false;
+  }
+  lastSpokenHostText = a.text;
+  lastSpokenHostAtMs = now;
+  return broadcastHost.announce(a, { force: true });
+}
+
+function fireConcertApplause(durationSec = 4.6) {
+  applaudingNow = true;
+  if (applauseTimer) clearTimeout(applauseTimer);
+  if (stopApplauseFn) { stopApplauseFn(); stopApplauseFn = null; }
+  if (ctx && ctx.state === 'running') {
+    stopApplauseFn = triggerHallApplause(ctx, { durationSec, level: 0.13 });
+  }
+  applauseTimer = setTimeout(() => {
+    applaudingNow = false;
+    applauseTimer = null;
+  }, durationSec * 1000);
+}
+
+// ── 3D 12-Venue Concert Hall Broadcast Stage Initialization ──────────────────
+let lastSpotlightLabel = '';
+let lastCssSwatchHex = '';
+try {
+  stage3d = new OrchestraHallStage3D(stage3dEl, {
+    onChairClick: (rigId) => {
+      const name = OPUS_RIGS[rigId].name.replace(/\s*\([^)]*\)\s*/g, '');
+      const camSel = $<HTMLSelectElement>('sel-camera');
+      if (camSel) camSel.value = 'spotlight-focus';
+      $('spotlight-text').textContent = `CAM 4 LOCKED · ${name}`;
+      setStatus(`Telephoto Cam 4 locked on ${name}`);
+      setTimeout(() => { if ($('status-line').textContent?.startsWith('Telephoto')) setStatus(''); }, 2400);
+    },
+    onDirectorChange: (state) => {
+      const label = `CAM ${state.cameraNum} · ${state.motionStyle} · ${state.focusRigLabel}`;
+      if (label !== lastSpotlightLabel) {
+        lastSpotlightLabel = label;
+        $('spotlight-text').textContent = label;
+      }
+    },
+    onLightingCue: (cue, hallId, focusRig) => {
+      if (cue.hex !== lastCssSwatchHex) {
+        lastCssSwatchHex = cue.hex;
+        document.documentElement.style.setProperty('--sync-light', cue.hex);
+      }
+      smartLightsBridge.pushCue(cue, { hallId, focusRig, energy: engine?.liveVisualState.dynamicEnergy ?? 0.2 });
+    },
+  });
+  stage3d.setVenueHall(activeHallId);
+} catch (err) {
+  console.warn('[opus] WebGL 3D Concert Stage unavailable — falling back to Framed Art Gallery:', err);
+  stageViewMode = 'gallery';
+  stage3dEl.style.display = 'none';
+}
+
+function applyStageViewMode() {
+  const show3d = stageViewMode === 'concert-hall' && stage3d !== null;
+  stage3dEl.style.opacity = show3d ? '1' : '0';
+  stage3dEl.style.pointerEvents = show3d ? 'auto' : 'none';
+  $('btn-stage-view').textContent = show3d ? '🖼 Gallery' : '🏛 3D Hall';
+}
+applyStageViewMode();
+
+function switchConcertHall(newHallId: ConcertHallId, announceSwitch = false) {
+  if (newHallId === activeHallId) return;
+  activeHallId = newHallId;
+  const hall = CONCERT_HALLS[activeHallId];
+  stage3d?.setVenueHall(activeHallId);
+  if ($<HTMLSelectElement>('sel-camera')?.value === 'auto') {
+    stage3d?.director.resetToAuto();
+  }
+  if (!venueOverride) {
+    engine?.setVenue(hall.acousticVenue);
+  }
+  updatePlaybillAndSchedule(getTruePlaybackTimeSec());
+  showPieceLowerThird(getTruePlaybackTimeSec(), 10.5);
+  if (announceSwitch && playing) {
+    announceHostSmoothly(composeVenueSwitchAnnouncement(hall));
+  }
+  setStatus(`${hall.setting === 'outdoor' ? '🌌 Outdoor' : '🏛 Indoor'}: ${hall.name}`);
+  setTimeout(() => { if ($('status-line').textContent?.includes(hall.name)) setStatus(''); }, 3200);
+}
+
+// ── Visual Engine: CORS-Free Museum Masterpieces + Procedural Atelier (18 s cycle) ──
+
+function paintAtelierSlide(movIdx: number, slideIdx: number): void {
   const mov = currentScore.movements[movIdx] ?? currentScore.movements[0];
+  const baseStyle = mov?.paintingStyle ?? 'baroque-chiaroscuro';
+  const styleCycle: PaintingStyleId[] = [
+    baseStyle,
+    'romantic-landscape',
+    'baroque-chiaroscuro',
+    'impressionist-pleinair',
+    'renaissance-fresco',
+    'nocturne-tonalist',
+    'dutch-still-life',
+  ];
   const style: PaintingStyleId = paintingStyleOverride === 'auto'
-    ? (mov?.paintingStyle ?? 'baroque-chiaroscuro')
+    ? styleCycle[((slideIdx % styleCycle.length) + styleCycle.length) % styleCycle.length]
     : paintingStyleOverride;
-  const paintSeed = fnv1a(`opus:paint:${currentScore.seed}:${movIdx}:${DEV_SEED}:${style}`);
+  const paintSeed = fnv1a(`opus:paint:${currentScore.seed}:${movIdx}:${DEV_SEED}:${style}:${slideIdx}`);
   const key = `${paintSeed}:${style}`;
   if (key === lastRenderedPaintingKey) return;
   lastRenderedPaintingKey = key;
@@ -286,70 +605,91 @@ function paintAtelierForCurrentWork(movIdx: number) {
   currentPaintingInst = `OPUS PROCEDURAL ATELIER · ${meta.styleLabel.toUpperCase()}`;
   currentPaintingTitle = meta.title;
   currentPaintingSub = `${meta.tradition} · ${meta.medium}`;
-  applyArtVisibility();
 }
 
-async function refreshMuseumForCurrentWork(movIdx: number) {
-  const key = `${currentScore.id}:${currentScore.era}:${movIdx}`;
-  if (key === lastMuseumWorkKey) return;
-  lastMuseumWorkKey = key;
+function presentAtelierSlide(movIdx: number, slideIdx: number): void {
+  paintAtelierSlide(movIdx, slideIdx);
+  museumImg.style.opacity = '0';
+  atelierCanvas.style.opacity = '1';
+  $('placard-inst').textContent = currentPaintingInst || 'OPUS PROCEDURAL ATELIER';
+  $('placard-title').textContent = currentPaintingTitle || currentScore.title;
+  $('placard-meta').textContent = currentPaintingSub || 'Procedural Classical Oil on Linen';
+  stage3d?.updateProjectedArtwork(atelierCanvas);
+}
 
-  const wing = await fetchCuratedMuseumWing(currentScore.era, 18);
-  const picked = pickMuseumPieceForWork(wing, currentScore.seed ^ DEV_SEED, movIdx);
-  if (picked) {
+function presentMuseumSlide(movIdx: number, slideIdx: number): void {
+  if (!currentMuseumWing.length) {
+    presentAtelierSlide(movIdx, slideIdx);
+    return;
+  }
+  const picked = pickMuseumPieceForWork(currentMuseumWing, currentScore.seed ^ DEV_SEED, movIdx + slideIdx);
+  if (!picked) {
+    presentAtelierSlide(movIdx, slideIdx);
+    return;
+  }
+  const proxiedUrl = proxyArtUrl(picked.imageUrl);
+  const loader = new Image();
+  loader.crossOrigin = 'anonymous';
+  loader.onload = () => {
     currentMuseumPiece = picked;
-    const loader = new Image();
-    loader.crossOrigin = 'anonymous';
-    loader.onload = () => {
-      museumImg.src = picked.imageUrl;
-      applyArtVisibility();
-    };
-    loader.onerror = () => {
-      currentMuseumPiece = null;
-      applyArtVisibility();
-    };
-    loader.src = picked.imageUrl;
+    museumImg.src = proxiedUrl;
+    museumImg.style.opacity = '1';
+    atelierCanvas.style.opacity = '0';
+    $('placard-inst').textContent = `${picked.institution.toUpperCase()} · PUBLIC DOMAIN`;
+    $('placard-title').textContent = picked.title;
+    $('placard-meta').textContent = [picked.artist, picked.date, picked.medium].filter(Boolean).join(' · ');
+    stage3d?.updateProjectedArtwork(loader);
+  };
+  loader.onerror = () => {
+    // Graceful silent fallback to fresh procedural classical painting!
+    presentAtelierSlide(movIdx, slideIdx);
+  };
+  loader.src = proxiedUrl;
+}
+
+function showArtworkSlide(movIdx: number, slideIdx: number): void {
+  lastArtCycleAt = Date.now();
+  if (visualMode === 'atelier') {
+    presentAtelierSlide(movIdx, slideIdx);
+  } else if (visualMode === 'museum') {
+    presentMuseumSlide(movIdx, slideIdx);
   } else {
-    currentMuseumPiece = null;
-    applyArtVisibility();
+    // Curated Mix: alternate cleanly between curated museum works & freshly painted procedural classical studies!
+    const preferMuseum = currentMuseumWing.length > 0 && ((slideIdx & 1) === 1);
+    if (preferMuseum) presentMuseumSlide(movIdx, slideIdx);
+    else presentAtelierSlide(movIdx, slideIdx);
   }
 }
 
-function applyArtVisibility() {
-  const canShowMuseum = Boolean(currentMuseumPiece && museumImg.src);
-  let displayMuseum = false;
-
-  if (visualMode === 'museum') {
-    displayMuseum = canShowMuseum;
-  } else if (visualMode === 'atelier') {
-    displayMuseum = false;
-  } else {
-    // Curated Mix: Device & User Symphonies lead with their bespoke Procedural Classical Painting
-    // on odd movements and museum works on even; Public-Domain works alternate every ~45 seconds!
-    displayMuseum = canShowMuseum && !showAtelierNow;
-  }
-
-  museumImg.style.opacity = displayMuseum ? '1' : '0';
-  atelierCanvas.style.opacity = displayMuseum ? '0' : '1';
-
-  if (displayMuseum && currentMuseumPiece) {
-    $('placard-inst').textContent = `${currentMuseumPiece.institution.toUpperCase()} · PUBLIC DOMAIN`;
-    $('placard-title').textContent = currentMuseumPiece.title;
-    $('placard-meta').textContent = [currentMuseumPiece.artist, currentMuseumPiece.date, currentMuseumPiece.medium]
-      .filter(Boolean).join(' · ');
-  } else {
-    $('placard-inst').textContent = currentPaintingInst || 'OPUS PROCEDURAL ATELIER';
-    $('placard-title').textContent = currentPaintingTitle || currentScore.title;
-    $('placard-meta').textContent = currentPaintingSub || 'Procedural Classical Oil on Linen';
+async function ensureMuseumWingForEra(era: OpusScore['era'], movIdx: number): Promise<void> {
+  if (currentMuseumWingEra === era && currentMuseumWing.length > 0) return;
+  if (museumFetchInFlightEra === era) return;
+  museumFetchInFlightEra = era;
+  try {
+    const wing = await fetchCuratedMuseumWing(era, 18);
+    if (wing.length > 0) {
+      currentMuseumWing = wing;
+      currentMuseumWingEra = era;
+      if (visualMode !== 'atelier') {
+        artCycleIndex++;
+        showArtworkSlide(movIdx, artCycleIndex);
+      }
+    }
+  } finally {
+    if (museumFetchInFlightEra === era) museumFetchInFlightEra = '';
   }
 }
 
-// ── Playbill, Chora Music Conservatory Cards & 3D Stage Radar ────────────────
+// ── Playbill, 12-Second Wall-Clock Chora Conservatory Cards & 3D Stage Radar ─
 
 function updatePlaybillAndSchedule(timeSec: number) {
   const pos = concertPositionAt(Date.now());
   const focusSpec = OPUS_INSTRUMENT_FOCUSES.find((f) => f.id === activeFocus);
-  $('prog-eyebrow').textContent = `OPUS 8.4 · ${ACOUSTIC_VENUES[venueOverride ?? currentScore.venue].name.toUpperCase()}`;
+  const hall = CONCERT_HALLS[activeHallId];
+  const hourly = concertHallForTimestamp(Date.now());
+  const settingBadge = hall.setting === 'outdoor' ? 'OUTDOOR AMPHITHEATER' : 'INDOOR HALL';
+  const nextHint = hallOverride ? 'LOCKED' : `NEXT HALL IN ${hourly.minutesRemaining}M`;
+  $('prog-eyebrow').textContent = `${hall.shortName.toUpperCase()} · ${settingBadge} · ${nextHint}`;
   $('prog-name').textContent = mode === 'focus' && focusSpec
     ? `${focusSpec.shortLabel} Stretch · Continuous`
     : `${pos.slot.name} · ${pos.slot.focusLabel}`;
@@ -371,7 +711,6 @@ function updatePlaybillAndSchedule(timeSec: number) {
     mottoBox.style.display = 'none';
   }
 
-  // Live Broadcast Pill Styling
   const pill = $('live-pill');
   pill.classList.remove('device', 'user');
   if (currentScore.provenance === 'device-symphony') {
@@ -381,12 +720,11 @@ function updatePlaybillAndSchedule(timeSec: number) {
     pill.classList.add('user');
     $('live-pill-text').textContent = `PERSONAL SYMPHONY · ${(currentScore.dedication || 'FOR YOU').toUpperCase()}`;
   } else if (currentScore.provenance === 'shared-generative') {
-    $('live-pill-text').textContent = playing ? 'ON AIR · GENERATIVE SYMPHONY' : 'GENERATIVE SYMPHONY · READY';
+    $('live-pill-text').textContent = playing ? 'ON AIR · LIVE TELEVISION SYMPHONY' : 'GENERATIVE SYMPHONY · READY';
   } else {
-    $('live-pill-text').textContent = playing ? 'ON AIR · PUBLIC DOMAIN MASTERWORK' : 'CONCERT HALL · READY';
+    $('live-pill-text').textContent = playing ? 'ON AIR · LIVE TELEVISION CONCERT' : 'CONCERT HALL · READY';
   }
 
-  // Movement progress bars (clickable to seek to any movement!)
   const progEl = $('mov-progress');
   if (progEl.childElementCount !== currentScore.movements.length) {
     progEl.innerHTML = currentScore.movements.map((m, idx) =>
@@ -397,7 +735,7 @@ function updatePlaybillAndSchedule(timeSec: number) {
         const idx = Number(seg.dataset.mov || 0);
         const targetMov = currentScore.movements[idx];
         if (targetMov && playing) {
-          void startOrTransition(currentScore, targetMov.at, 1.0);
+          void startOrTransition(currentScore, targetMov.at, 1.0, { announce: false });
         }
       };
     });
@@ -408,26 +746,38 @@ function updatePlaybillAndSchedule(timeSec: number) {
     if (fills[idx]) fills[idx].style.width = `${(frac * 100).toFixed(1)}%`;
   });
 
-  // Update Procedural Painting & Museum Wing if movement changed
-  paintAtelierForCurrentWork(movement.index);
-  void refreshMuseumForCurrentWork(movement.index);
+  // Trigger fresh artwork + Tela lower third whenever a new movement begins!
+  if (movement.index !== lastMovementIdxShown) {
+    lastMovementIdxShown = movement.index;
+    artCycleIndex++;
+    showArtworkSlide(movement.index, artCycleIndex);
+    void ensureMuseumWingForEra(currentScore.era, movement.index);
+    if (playing && movement.index > 0) {
+      showPieceLowerThird(timeSec, 9.5);
+    }
+  }
 }
 
 let cachedCards: ConservatoryFactCard[] = [];
 function updateConservatoryCards(timeSec: number, activeRigs: OpusRigId[], force = false) {
-  const venueId = venueOverride ?? currentScore.venue;
+  const venueId = getEffectiveAcousticVenue();
   cachedCards = buildConservatoryProgrammeCards({
     score: currentScore,
     timeSec,
     activeRigs,
     venueId,
   });
-  const baseSlot = currentConservatoryCard(cachedCards, timeSec, 24);
-  const idx = ((baseSlot.index + conservatoryManualOffset) % cachedCards.length + cachedCards.length) % cachedCards.length;
+  if (!cachedCards.length) return;
+  const idx = ((consStepIndex % cachedCards.length) + cachedCards.length) % cachedCards.length;
   const card = cachedCards[idx];
   const key = `${card.id}:${idx}:${cachedCards.length}`;
   if (!force && key === lastConservatoryKey) return;
   lastConservatoryKey = key;
+
+  const cardEl = $('cons-card');
+  cardEl.classList.remove('pulse-swap');
+  void cardEl.offsetWidth;
+  cardEl.classList.add('pulse-swap');
 
   $('cons-eyebrow').textContent = card.eyebrow;
   $('cons-count').textContent = `${idx + 1} / ${cachedCards.length}`;
@@ -442,7 +792,6 @@ function drawAcousticStageRadar(chairLevels: Partial<Record<OpusRigId, number>>,
   const h = radarCanvas.height;
   radarCtx.clearRect(0, 0, w, h);
 
-  // Semicircular concert stage risers
   const cx = w * 0.5;
   const cy = h * 0.94;
   radarCtx.strokeStyle = 'rgba(217, 181, 111, 0.16)';
@@ -453,13 +802,11 @@ function drawAcousticStageRadar(chairLevels: Partial<Record<OpusRigId, number>>,
     radarCtx.stroke();
   }
 
-  // Conductor podium dot
   radarCtx.fillStyle = 'rgba(217, 181, 111, 0.45)';
   radarCtx.beginPath();
   radarCtx.arc(cx, cy - 4, 3, 0, Math.PI * 2);
   radarCtx.fill();
 
-  // Plot every active chair of the current work at its real physical (stageX, stageDepth)!
   const workRigs = new Set<OpusRigId>(currentScore.movements.flatMap((m) => m.rigs));
   for (const rigId of workRigs) {
     const spec = OPUS_RIGS[rigId];
@@ -484,11 +831,23 @@ function drawAcousticStageRadar(chairLevels: Partial<Record<OpusRigId, number>>,
     radarCtx.fill();
   }
 
-  // Subtle ambient energy CSS variable driving chandelier & oil-canvas warmth!
   document.documentElement.style.setProperty('--energy', dynamicEnergy.toFixed(3));
 }
 
-// ── Zero-Gap Playback & Work Transitions ─────────────────────────────────────
+// ── Full-Piece Playback & Seamless Zero-Gap Work Transitions ─────────────────
+
+/** Next work and where to start it. Live mode follows the broadcast clock; other modes start at 0. */
+async function pickNextWorkAndOffset(): Promise<{ score: OpusScore; offsetSec: number }> {
+  if (mode === 'live') {
+    const nxt = nextAfterFinished(Date.now(), liveItem);
+    setStatus(`Fetching the full score: ${nxt.item.composerPreview} — ${nxt.item.titlePreview}…`);
+    const score = await buildConcertItemScore(nxt.item, { deviceSeed: DEV_SEED, venueOverride });
+    setStatus('');
+    liveItem = nxt.item;
+    return { score, offsetSec: Math.min(nxt.offsetSec, Math.max(0, score.durationSec - 8)) };
+  }
+  return { score: pickNextWork(), offsetSec: 0 };
+}
 
 function pickNextWork(): OpusScore {
   if (mode === 'focus') {
@@ -503,14 +862,6 @@ function pickNextWork(): OpusScore {
       seed: ((currentScore.seed * 1664525 + 1013904223) >>> 0),
       venue: venueOverride ?? undefined,
     });
-  }
-  if (mode === 'live') {
-    const pos = concertPositionAt(Date.now());
-    const idx = pos.bill.findIndex((b) =>
-      (b.masterworkId && b.masterworkId === currentScore.id) || b.seed === currentScore.seed,
-    );
-    const nextItem = pos.bill[(idx + 1 + pos.bill.length) % pos.bill.length];
-    return buildConcertItemScore(nextItem, { deviceSeed: DEV_SEED, venueOverride });
   }
   if (mode === 'device-symphony') {
     deviceEdition++;
@@ -531,23 +882,71 @@ function pickNextWork(): OpusScore {
       venue: venueOverride ?? undefined,
     });
   }
-  // Masterworks rotation
   const idx = MASTERWORK_CATALOG.findIndex((m) => m.id === currentScore.id);
   const nextMeta = MASTERWORK_CATALOG[(idx + 1) % MASTERWORK_CATALOG.length];
   const s = nextMeta.build();
   return venueOverride ? { ...s, venue: venueOverride } : s;
 }
 
-async function startOrTransition(score: OpusScore, offsetSec = 0, crossfadeSec = 2.2) {
+/**
+ * Triggered ONLY when the entire piece has genuinely played through to its final note & reverb tail
+ * (via `engine.onWorkEnded`), preventing any premature 16-second cutoff!
+ */
+function handleFullWorkCompleted(finishing: OpusScore) {
+  if (!playing || workFinishedHandledId === finishing.id || currentScore.id !== finishing.id) return;
+  workFinishedHandledId = finishing.id;
+  fireConcertApplause(4.8);
+  void (async () => {
+    let next: OpusScore;
+    let nextOffset = 0;
+    try {
+      ({ score: next, offsetSec: nextOffset } = await pickNextWorkAndOffset());
+    } catch (err) {
+      console.warn('[opus] next work failed to load, composing a symphony instead:', err);
+      next = composeSymphony({ seed: fnv1a(`opus:fallback:${Date.now()}`), provenance: 'shared-generative', venue: venueOverride ?? undefined });
+    }
+    if (!playing || currentScore.id !== finishing.id) return;
+    finishWorkTransition(finishing, next, nextOffset);
+  })();
+}
+
+function finishWorkTransition(finishing: OpusScore, next: OpusScore, nextOffset: number) {
+  const effVenue = getEffectiveAcousticVenue(finishing);
+  const outro = composeWorkOutroAnnouncement(finishing, effVenue, next, activeHallId);
+  const spoke = announceHostSmoothly(outro);
+  // Let the host finish smoothly into a gentle 2.8 s orchestral bloom instead of cutting mid-sentence!
+  const leadInMs = spoke ? Math.max(4600, Math.min(8400, outro.durationMs - 1400)) : 4200;
+  if (endTransitionTimer) clearTimeout(endTransitionTimer);
+  endTransitionTimer = setTimeout(() => {
+    endTransitionTimer = null;
+    if (playing && currentScore.id === finishing.id) {
+      void startOrTransition(next, nextOffset, 2.8, { announce: false });
+    }
+  }, leadInMs);
+}
+
+async function startOrTransition(
+  score: OpusScore,
+  offsetSec = 0,
+  crossfadeSec = 2.0,
+  opts: { announce?: boolean; applauseFirst?: boolean; preserveOpeningShot?: boolean } = {},
+) {
+  if (endTransitionTimer) {
+    clearTimeout(endTransitionTimer);
+    endTransitionTimer = null;
+  }
   currentScore = score;
-  approachingHandledId = '';
-  conservatoryManualOffset = 0;
+  workFinishedHandledId = '';
+  workStartedOffsetSec = offsetSec;
+  workStartedAudioTime = ctx?.currentTime ?? 0;
+  consStepIndex = 0;
+  lastConsCycleAt = Date.now();
+  lastMovementIdxShown = -1;
   lastRenderedPaintingKey = '';
-  lastMuseumWorkKey = '';
-  showAtelierNow = score.provenance === 'device-symphony' || score.provenance === 'user-symphony';
 
   updatePlaybillAndSchedule(offsetSec);
   updateConservatoryCards(offsetSec, score.movements[0]?.rigs ?? [], true);
+  showPieceLowerThird(offsetSec, 10.5);
 
   if (!playing) {
     setStatus('Ready to perform');
@@ -555,68 +954,200 @@ async function startOrTransition(score: OpusScore, offsetSec = 0, crossfadeSec =
   }
   if (!ctx || !engine) return;
 
-  setStatus(`Tuning ${ACOUSTIC_VENUES[venueOverride ?? score.venue].name}…`);
+  const effVenue = getEffectiveAcousticVenue(score);
+  if (opts.applauseFirst) {
+    fireConcertApplause(4.2);
+  }
+  if ($<HTMLSelectElement>('sel-camera')?.value === 'auto' && !opts.preserveOpeningShot) {
+    stage3d?.director.resetToAuto();
+  }
+
+  setStatus(`Tuning ${CONCERT_HALLS[activeHallId].shortName}…`);
   try {
     await engine.transitionToScore(score, {
       offsetSec,
       crossfadeSec,
-      venue: venueOverride ?? score.venue,
+      venue: effVenue,
     });
+    // Lock exact monotonic start clock right as audio begins playing!
+    workStartedAudioTime = ctx.currentTime;
+    workStartedOffsetSec = offsetSec;
     setStatus('');
+    // Never step on the opening bars of a piece — only speak a calm intro when explicitly requested
+    // (`opts.announce === true`, e.g. manual Host Intro button); otherwise the Tela lower third identifies the work silently!
+    if (opts.announce === true && offsetSec < 1.0) {
+      const intro = composeWorkIntroAnnouncement(score, effVenue, workAnnounceCount++, activeHallId);
+      announceHostSmoothly(intro);
+    }
   } catch (err) {
     console.error('[opus] transition failed:', err);
     setStatus('Audio initialization error');
   }
 }
 
-async function togglePlay() {
+async function ensureAudioEngine(): Promise<void> {
   if (!ctx) {
     ctx = new AudioContext({ latencyHint: 'playback' });
-    engine = new OpusStreamEngine(ctx);
-    engine.onApproachingEnd = (finishing) => {
-      if (approachingHandledId === finishing.id) return;
-      approachingHandledId = finishing.id;
-      const next = pickNextWork();
-      // Start pre-rendering Deck B smoothly before Deck A finishes!
-      setTimeout(() => {
-        if (playing && engine?.currentScore?.id === finishing.id) {
-          void startOrTransition(next, 0, 2.8);
-        }
-      }, 14_000);
-    };
-    engine.onWorkEnded = () => {
-      if (playing && approachingHandledId !== currentScore.id) {
-        void startOrTransition(pickNextWork(), 0, 1.4);
+  }
+  const cap = assessLocalAudioCapability();
+  const desired = computeMode === 'auto' ? cap.recommendedMode : computeMode;
+
+  if (desired === 'lan-offload' || desired === 'bounced-stream') {
+    if (!lanHostUrl) {
+      const host = await probeLanAudioComputeHost();
+      if (host.available) {
+        lanHostUrl = host.hostUrl;
+        lanHostLabel = `${host.hostName} (${host.cpuCores}c LAN)`;
       }
-    };
+    }
+    if (lanHostUrl) {
+      if (engine) engine.dispose();
+      const dist = new OpusDistributedAudioPlayer(ctx, {
+        hostUrl: lanHostUrl,
+        mode: desired,
+        sampleRate: 44100,
+      });
+      dist.onWorkEnded = (ended) => handleFullWorkCompleted(ended);
+      engine = dist;
+      setStatus(`Audio offloaded to ${lanHostLabel}`);
+      return;
+    }
+    setStatus('No LAN host found — using Local WASM');
   }
 
+  if (!(engine instanceof OpusStreamEngine)) {
+    if (engine) engine.dispose();
+    const local = new OpusStreamEngine(ctx);
+    // Deliberately do NOT cut pieces early on `onApproachingEnd` (which can fire early due to 36 s
+    // worker buffer lookahead on shorter works). Wait cleanly for full completion in `onWorkEnded`!
+    local.onApproachingEnd = () => {};
+    local.onWorkEnded = (ended) => handleFullWorkCompleted(ended);
+    engine = local;
+  }
+}
+
+async function togglePlay(preserveOpeningShot = false) {
+  if (!ctx || !engine) {
+    await ensureAudioEngine();
+  }
+  if (!ctx || !engine) return;
+
   if (playing) {
+    workStartedOffsetSec = Math.min(currentScore.durationSec, getTruePlaybackTimeSec());
     playing = false;
+    broadcastHost.cancel();
+    if (stopApplauseFn) { stopApplauseFn(); stopApplauseFn = null; }
+    if (endTransitionTimer) { clearTimeout(endTransitionTimer); endTransitionTimer = null; }
+    applaudingNow = false;
     engine.stop(0.45);
     await ctx.suspend();
     $('btn-play').textContent = '▶ Enter Concert Hall';
     setStatus('Paused');
-    updatePlaybillAndSchedule(engine.currentTimeSec);
+    updatePlaybillAndSchedule(workStartedOffsetSec);
     return;
   }
 
   await ctx.resume();
   playing = true;
   $('btn-play').textContent = '❚❚ Pause Concert';
-  await startOrTransition(currentScore, 0, 0.7);
+  if (mode === 'live') {
+    // Join the broadcast where it is now: the whole work, at the bar the hall is playing
+    try {
+      const { score, offsetSec } = await loadOnAirWork();
+      await startOrTransition(score, offsetSec, 1.0, { announce: false, preserveOpeningShot });
+      return;
+    } catch (err) {
+      console.warn('[opus] on-air work failed to load:', err);
+      setStatus('Could not fetch the on-air score; playing from the lab instead');
+    }
+  }
+  await startOrTransition(currentScore, 0, 1.0, { announce: false, preserveOpeningShot });
 }
 
 // ── UI Event Bindings ────────────────────────────────────────────────────────
+let fullSymphonyCursor = 0;
+async function playNextFullCatalogSymphony(): Promise<void> {
+  setStatus('Loading complete CC0 multi-part symphony from Chora Score Library…');
+  if (!catalogCache) {
+    catalogCache = await getPlatformScoreCatalog('/scores/catalog.json');
+  }
+  const symphonies = catalogCache
+    ? selectClassicalCatalogEntries(catalogCache, { source: 'OPENSCORE_ORCHESTRA', limit: 96 })
+        .filter((e) => /Symphony|Brandenburg/i.test(`${e.set ?? ''} ${e.title}`))
+    : [];
+  if (!catalogCache || !symphonies.length) {
+    setStatus('Full symphony archive unavailable — playing Beethoven Symphony No. 5');
+    const fallback = buildMasterworkById('pd-beethoven-5');
+    if (!playing) { currentScore = fallback; await togglePlay(); }
+    else await startOrTransition(fallback, 0, 1.4);
+    return;
+  }
+  // Pick featured famous symphony movements first (Beethoven 5, 9, 7, 3, Brahms 1, 4, Bach Brandenburg 3, Amy Beach)
+  const featured = [
+    ...symphonies.filter((e) => /Op\. 67|Op\. 125|Op\. 92|Op\. 55|Op\. 68|BWV 1048|Op\. 32/i.test(`${e.set ?? ''} ${e.title}`)),
+    ...symphonies,
+  ];
+  const entry = featured[fullSymphonyCursor++ % featured.length];
+  setStatus(`Fetching full score: ${entry.composer} — ${entry.title}…`);
+  try {
+    const score = await loadPlatformScoreToOpus(catalogCache, entry);
+    mode = 'masterworks';
+    if (!playing) {
+      currentScore = venueOverride ? { ...score, venue: venueOverride } : score;
+      await togglePlay();
+    } else {
+      await startOrTransition(venueOverride ? { ...score, venue: venueOverride } : score, 0, 1.6);
+    }
+    setStatus(`Now performing complete CC0 score (${Math.round(score.durationSec / 60)}m ${Math.round(score.durationSec % 60)}s · ${score.events.length.toLocaleString()} notes)`);
+  } catch (err) {
+    console.warn('[opus] full symphony fetch failed:', err);
+    setStatus('Could not download symphony .mxl — check network');
+  }
+}
+
 $('btn-play').onclick = () => { void togglePlay(); };
-$('btn-next').onclick = () => { void startOrTransition(pickNextWork(), 0, 2.0); };
+$('btn-full-symphony').onclick = () => { void playNextFullCatalogSymphony(); };
+$('btn-bass-piano').onclick = async () => {
+  mode = 'masterworks';
+  const next = buildMasterworkById('pd-rachmaninoff-op3-2');
+  const sel = $<HTMLSelectElement>('sel-work');
+  if (sel) sel.value = 'pd-rachmaninoff-op3-2';
+  // Open on Cam 5 unobstructed Pianist tight shot, while keeping Auto Broadcast Director LIVE
+  // so cameras smoothly keep switching across all concert angles!
+  const camSel = $<HTMLSelectElement>('sel-camera');
+  if (camSel) camSel.value = 'auto';
+  stage3d?.cueOpeningShot('piano-profile');
+  if (!playing) {
+    currentScore = venueOverride ? { ...next, venue: venueOverride } : next;
+    await togglePlay(true);
+  } else {
+    await startOrTransition(venueOverride ? { ...next, venue: venueOverride } : next, 0, 1.4, {
+      announce: false,
+      preserveOpeningShot: true,
+    });
+  }
+};
+$('btn-piano-stretch').onclick = async () => {
+  activeFocus = 'piano-concertos';
+  focusWorkIndex = 0;
+  mode = 'focus';
+  const sel = $<HTMLSelectElement>('sel-work');
+  if (sel) sel.value = '__focus_piano-concertos__';
+  const next = buildInstrumentFocusWork('piano-concertos', 0, { seedBase: DEV_SEED, venueOverride });
+  if (!playing) {
+    currentScore = next;
+    await togglePlay();
+  } else {
+    await startOrTransition(next, 0, 1.4);
+  }
+};
+$('btn-next').onclick = () => { void pickNextWorkAndOffset().then(({ score, offsetSec }) => startOrTransition(score, offsetSec, 2.0)); };
 
 $<HTMLSelectElement>('sel-work').onchange = (e) => {
   const val = (e.target as HTMLSelectElement).value;
   if (val === '__live__') {
     mode = 'live';
-    const pos = concertPositionAt(Date.now());
-    void startOrTransition(buildConcertItemScore(pos.currentItem, { deviceSeed: DEV_SEED, venueOverride }), 0, 2.0);
+    void loadOnAirWork().then(({ score, offsetSec }) => startOrTransition(score, offsetSec, 2.0));
   } else if (val.startsWith('__focus_') && val.endsWith('__')) {
     activeFocus = val.slice('__focus_'.length, -2) as OpusInstrumentFocus;
     focusWorkIndex = 0;
@@ -662,36 +1193,90 @@ $('btn-user-sym').onclick = () => {
   void startOrTransition(sym, 0, 2.2);
 };
 
+$<HTMLSelectElement>('sel-hall').onchange = (e) => {
+  const val = (e.target as HTMLSelectElement).value;
+  if (val === 'auto') {
+    hallOverride = null;
+    switchConcertHall(concertHallForTimestamp(Date.now()).hall.id, false);
+  } else {
+    hallOverride = val as ConcertHallId;
+    switchConcertHall(hallOverride, false);
+  }
+};
+
+$<HTMLSelectElement>('sel-compute').onchange = async (e) => {
+  computeMode = (e.target as HTMLSelectElement).value as AudioComputeMode;
+  if (playing && ctx) {
+    const pos = getTruePlaybackTimeSec();
+    await ensureAudioEngine();
+    await startOrTransition(currentScore, pos, 0.8, { announce: false });
+  } else {
+    const host = await probeLanAudioComputeHost();
+    if (host.available) {
+      lanHostUrl = host.hostUrl;
+      lanHostLabel = `${host.hostName} (${host.cpuCores}c LAN)`;
+    }
+    setStatus(computeMode === 'lan-offload'
+      ? (host.available ? `LAN Compute Ready: ${lanHostLabel}` : 'LAN Compute Host offline — will fallback to Local WASM')
+      : `Audio mode: ${computeMode}`);
+  }
+};
+
 $<HTMLSelectElement>('sel-venue').onchange = (e) => {
   const v = (e.target as HTMLSelectElement).value;
   venueOverride = v === 'auto' ? null : (v as AcousticVenueId);
-  engine?.setVenue(venueOverride);
-  const eff = ACOUSTIC_VENUES[venueOverride ?? currentScore.venue];
+  const effId = getEffectiveAcousticVenue();
+  engine?.setVenue(effId);
+  const eff = ACOUSTIC_VENUES[effId];
   $('venue-rt-label').textContent = `RT60 ${eff.rt60.toFixed(2)} s`;
-  updateConservatoryCards(engine?.currentTimeSec ?? 0, engine?.telemetry.activeRigs ?? [], true);
-  setStatus(`Hall: ${eff.name}`);
-  setTimeout(() => { if ($('status-line').textContent?.startsWith('Hall:')) setStatus(''); }, 2200);
+  updateConservatoryCards(getTruePlaybackTimeSec(), engine?.telemetry.activeRigs ?? [], true);
+  setStatus(`Acoustics: ${eff.name}`);
+  setTimeout(() => { if ($('status-line').textContent?.startsWith('Acoustics:')) setStatus(''); }, 2200);
 };
 
 $<HTMLSelectElement>('sel-visual').onchange = (e) => {
   visualMode = (e.target as HTMLSelectElement).value as VisualMode;
-  applyArtVisibility();
+  const { movement } = activeMovementAndSection(currentScore, getTruePlaybackTimeSec());
+  showArtworkSlide(movement.index, artCycleIndex);
 };
 
 $<HTMLSelectElement>('sel-paint-style').onchange = (e) => {
   paintingStyleOverride = (e.target as HTMLSelectElement).value as 'auto' | PaintingStyleId;
   lastRenderedPaintingKey = '';
-  const { movement } = activeMovementAndSection(currentScore, engine?.currentTimeSec ?? 0);
-  paintAtelierForCurrentWork(movement.index);
+  const { movement } = activeMovementAndSection(currentScore, getTruePlaybackTimeSec());
+  presentAtelierSlide(movement.index, artCycleIndex);
+};
+
+$('art-prev').onclick = () => {
+  artCycleIndex = Math.max(0, artCycleIndex - 1);
+  const { movement } = activeMovementAndSection(currentScore, getTruePlaybackTimeSec());
+  showArtworkSlide(movement.index, artCycleIndex);
+};
+$('art-next').onclick = () => {
+  artCycleIndex++;
+  const { movement } = activeMovementAndSection(currentScore, getTruePlaybackTimeSec());
+  showArtworkSlide(movement.index, artCycleIndex);
 };
 
 $('cons-prev').onclick = () => {
-  conservatoryManualOffset--;
-  updateConservatoryCards(engine?.currentTimeSec ?? 0, engine?.telemetry.activeRigs ?? [], true);
+  consStepIndex--;
+  lastConsCycleAt = Date.now();
+  updateConservatoryCards(getTruePlaybackTimeSec(), engine?.telemetry.activeRigs ?? [], true);
 };
 $('cons-next').onclick = () => {
-  conservatoryManualOffset++;
-  updateConservatoryCards(engine?.currentTimeSec ?? 0, engine?.telemetry.activeRigs ?? [], true);
+  consStepIndex++;
+  lastConsCycleAt = Date.now();
+  updateConservatoryCards(getTruePlaybackTimeSec(), engine?.telemetry.activeRigs ?? [], true);
+};
+
+$('btn-smart-lights').onclick = () => {
+  const on = smartLightsBridge.toggle();
+  setStatus(on ? 'Plajah Smart Home lighting sync enabled' : 'Smart lighting sync off');
+  setTimeout(() => { if ($('status-line').textContent?.includes('lighting sync')) setStatus(''); }, 2500);
+};
+
+$('btn-lower-third').onclick = () => {
+  showPieceLowerThird(getTruePlaybackTimeSec(), 10.5);
 };
 
 $('btn-save-art').onclick = () => {
@@ -706,7 +1291,7 @@ $('btn-export-midi').onclick = () => {
   downloadMidi(bytes, `${currentScore.id}.mid`);
 };
 
-// ── On-Platform 3,237-Score Library Drawer (`public/scores/catalog.json`) ────
+// ── On-Platform 3,292-Score Library Drawer (`public/scores/catalog.json`) ────
 async function renderCatalogList() {
   const listEl = $('catalog-list');
   const sumEl = $('cat-summary');
@@ -769,46 +1354,129 @@ $('btn-close-catalog').onclick = () => {
 $<HTMLInputElement>('cat-query').oninput = () => { void renderCatalogList(); };
 $<HTMLSelectElement>('cat-source').onchange = () => { void renderCatalogList(); };
 
+$<HTMLSelectElement>('sel-camera').onchange = (e) => {
+  const shot = (e.target as HTMLSelectElement).value as ConcertShotId;
+  stage3d?.setCameraMode(shot);
+};
+$('btn-stage-view').onclick = () => {
+  stageViewMode = stageViewMode === 'concert-hall' ? 'gallery' : 'concert-hall';
+  applyStageViewMode();
+};
+$('btn-host-voice').onclick = () => {
+  broadcastHost.voiceEnabled = !broadcastHost.voiceEnabled;
+  $('btn-host-voice').textContent = broadcastHost.voiceEnabled ? '🎙 Host: On' : '🎙 Host: Captions';
+  if (!broadcastHost.voiceEnabled) broadcastHost.cancel();
+};
+$('btn-applause').onclick = () => {
+  fireConcertApplause(4.6);
+  const effVenue = getEffectiveAcousticVenue();
+  broadcastHost.announce(composeWorkIntroAnnouncement(currentScore, effVenue, workAnnounceCount++, activeHallId), { force: true });
+  showPieceLowerThird(getTruePlaybackTimeSec(), 10.5);
+};
+
 // Keyboard shortcuts
 addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
   if (e.code === 'Space') { e.preventDefault(); void togglePlay(); }
-  else if (e.key === 'n' || e.key === 'N') { void startOrTransition(pickNextWork(), 0, 2.0); }
+  else if (e.key === 'n' || e.key === 'N') { void pickNextWorkAndOffset().then(({ score, offsetSec }) => startOrTransition(score, offsetSec, 2.0)); }
+  else if (e.key === 'a' || e.key === 'A') {
+    artCycleIndex++;
+    const { movement } = activeMovementAndSection(currentScore, getTruePlaybackTimeSec());
+    showArtworkSlide(movement.index, artCycleIndex);
+  } else if (e.key === 'l' || e.key === 'L') {
+    showPieceLowerThird(getTruePlaybackTimeSec(), 10.5);
+  } else if (e.key === 'c' || e.key === 'C') {
+    stageViewMode = stageViewMode === 'concert-hall' ? 'gallery' : 'concert-hall';
+    applyStageViewMode();
+  }
 });
 
-// ── Live Concert Hall UI & Telemetry Loop (4 Hz light tick + 24 Hz stage glow) ─
-let lastArtFlip = Date.now();
+// ── Live Broadcast Control Loop (2.5 Hz UI + Hourly Venue Switch + 18 s Art + 12 s Conservatory) ─
 setInterval(() => {
-  const tSec = engine?.currentTimeSec ?? 0;
+  const now = Date.now();
+  const tSec = getTruePlaybackTimeSec();
   const tel = engine?.telemetry;
-  const venue = ACOUSTIC_VENUES[venueOverride ?? currentScore.venue];
+  const hall = CONCERT_HALLS[activeHallId];
+  const venue = ACOUSTIC_VENUES[getEffectiveAcousticVenue()];
   $('venue-rt-label').textContent = `RT60 ${venue.rt60.toFixed(2)} s`;
 
+  // 1. Hourly Automatic 12-Concert-Hall Rotation (6 Indoor ↔ 6 Outdoor)!
+  if (!hallOverride) {
+    const scheduled = concertHallForTimestamp(now);
+    if (scheduled.hall.id !== activeHallId) {
+      switchConcertHall(scheduled.hall.id, true);
+    }
+  }
+
+  // 2. Telemetry Pill + Playbill + Periodic 55 s Television Lower-Third ID + Safety End Guard
   if (tel && playing) {
     const srKhz = (tel.sampleRate / 1000).toFixed(tel.sampleRate === 44100 ? 1 : 0);
     $('telemetry-pill').innerHTML =
-      `<strong>${srKhz} kHz</strong> · ${tel.bufferAheadSec.toFixed(0)}s ahead · <strong>${tel.underrunCount} gaps</strong> · ${escapeHtml(venue.name)}`;
+      `<strong>${srKhz} kHz</strong> · ${tel.bufferAheadSec.toFixed(0)}s ahead · <strong>${tel.underrunCount} gaps</strong> · ${escapeHtml(hall.shortName)}`;
     updatePlaybillAndSchedule(tSec);
-    updateConservatoryCards(tSec, tel.activeRigs);
+    if (now - lastLowerThirdAt >= LOWER_THIRD_PERIOD_MS && !telaLowerThird.isShowing) {
+      showPieceLowerThird(tSec, 9.5);
+    }
+    // Safety fallback if `onWorkEnded` didn't fire after the full score + 6 s reverb tail
+    if (tSec >= currentScore.durationSec + 6.0 && workFinishedHandledId !== currentScore.id) {
+      handleFullWorkCompleted(currentScore);
+    }
   } else {
-    $('telemetry-pill').innerHTML = `<strong>48 kHz</strong> · 0 gaps · <strong>${escapeHtml(venue.name)}</strong>`;
+    $('telemetry-pill').innerHTML = `<strong>48 kHz</strong> · 0 gaps · <strong>${escapeHtml(hall.shortName)}</strong>`;
   }
 
-  // Calmly alternate Museum Masterpiece ↔ Procedural Classical Atelier every 42 s in curated-mix mode
-  if (visualMode === 'curated-mix' && Date.now() - lastArtFlip > 42_000) {
-    lastArtFlip = Date.now();
-    showAtelierNow = !showAtelierNow;
-    applyArtVisibility();
+  // 3. Smooth 12-Second Wall-Clock Chora Conservatory Education Cycling + Progress Bar (always live!)
+  const consElapsed = now - lastConsCycleAt;
+  const consPct = Math.max(0, Math.min(100, (consElapsed / CONS_CYCLE_MS) * 100));
+  const fillEl = $('cons-progress-fill');
+  if (fillEl) fillEl.style.width = `${consPct.toFixed(1)}%`;
+  if (consElapsed >= CONS_CYCLE_MS) {
+    consStepIndex++;
+    lastConsCycleAt = now;
+    updateConservatoryCards(tSec, tel?.activeRigs ?? currentScore.movements[0]?.rigs ?? [], true);
+  }
+
+  // 4. Smooth 18-Second Rear-Wall & Gallery Artwork Cycling (always live!)
+  if (now - lastArtCycleAt >= ART_CYCLE_MS) {
+    artCycleIndex++;
+    const { movement } = activeMovementAndSection(currentScore, tSec);
+    showArtworkSlide(movement.index, artCycleIndex);
   }
 }, 400);
 
 function animLoop() {
   requestAnimationFrame(animLoop);
+  const tSec = getTruePlaybackTimeSec();
   const vis = engine?.liveVisualState ?? { chairLevels: {}, dynamicEnergy: 0.16, activeRigs: [] };
   drawAcousticStageRadar(vis.chairLevels, playing ? vis.dynamicEnergy : 0.14);
+
+  if (stage3d) {
+    const { movement } = activeMovementAndSection(currentScore, tSec);
+    const liveNotes = playing ? sampleLiveNotesAt(currentScore.events, tSec) : undefined;
+    stage3d.setTelemetry({
+      timeSec: tSec,
+      bpm: movement?.bpm ?? 96,
+      chairLevels: vis.chairLevels,
+      activeRigs: vis.activeRigs,
+      workRigs: currentScore.movements.flatMap((m) => m.rigs),
+      dynamicEnergy: playing ? vis.dynamicEnergy : 0.16,
+      playing,
+      applauding: applaudingNow,
+      era: currentScore.era,
+      liveNotes,
+      score: currentScore,
+    });
+  }
+
+  // Render Plajah's Tela-powered Television Broadcast Lower Third at 60 fps!
+  telaLowerThird.renderFrame(performance.now());
+  artPlacardEl.classList.toggle('tela-hidden', telaLowerThird.isShowing);
 }
 
-// Initial render on load
+// Initial render on load + immediate museum wing fetch + opening Tela lower-third reveal!
 updatePlaybillAndSchedule(0);
 updateConservatoryCards(0, currentScore.movements[0]?.rigs ?? [], true);
+void ensureMuseumWingForEra(currentScore.era, 0);
+void previewOnAirWork();
+setTimeout(() => showPieceLowerThird(0, 10.5), 900);
 requestAnimationFrame(animLoop);

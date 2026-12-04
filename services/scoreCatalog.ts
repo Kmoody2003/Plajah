@@ -21,7 +21,7 @@ import {
   assessComposition, summarizeVerdicts, type PDVerdict,
 } from './publicDomainRights';
 
-export type ScoreSource = 'OPENSCORE_LIEDER' | 'OPENSCORE_QUARTETS' | 'MUTOPIA';
+export type ScoreSource = 'OPENSCORE_LIEDER' | 'OPENSCORE_QUARTETS' | 'OPENSCORE_ORCHESTRA' | 'MUTOPIA';
 export type EditionKind = 'CC0' | 'PD' | 'CC-BY' | 'CC-BY-SA';
 
 export interface ScoreEntry {
@@ -89,12 +89,14 @@ export const scoreSourceFileUrl = (e: ScoreEntry, kind: ScoreFileKind) => e[KIND
 export const SOURCE_LABEL: Record<ScoreSource, string> = {
   OPENSCORE_LIEDER: 'OpenScore Lieder',
   OPENSCORE_QUARTETS: 'OpenScore String Quartets',
+  OPENSCORE_ORCHESTRA: 'OpenScore Orchestra (Full Symphonies)',
   MUTOPIA: 'Mutopia Project',
 };
 
 export const SOURCE_HOME: Record<ScoreSource, string> = {
   OPENSCORE_LIEDER: 'https://github.com/OpenScore/Lieder',
   OPENSCORE_QUARTETS: 'https://github.com/OpenScore/StringQuartets',
+  OPENSCORE_ORCHESTRA: 'https://github.com/MarkGotham/Hauptstimme',
   MUTOPIA: 'https://www.mutopiaproject.org',
 };
 
@@ -167,6 +169,7 @@ const forces = (e: ScoreEntry) => (e.forces || '').toLowerCase();
 
 export const SCORE_SHELVES: ScoreShelf[] = [
   { id: 'all', label: 'Everything', blurb: 'Every score in the catalogue.', match: () => true },
+  { id: 'symphonies', label: 'Symphonies & Orchestra', blurb: 'Complete CC0 multi-part orchestral scores — Beethoven Symphonies 1–9, Brahms 1–4, Bach Brandenburg Concertos & B Minor Mass, Bruckner 5, Amy Beach, Haydn 104 & Schubert 5.', match: e => e.source === 'OPENSCORE_ORCHESTRA' || /symphon|orchestra|concerto/i.test(`${e.title} ${e.forces ?? ''}`) },
   { id: 'folk', label: 'Folk & Traditional', blurb: 'Folk songs, carols and traditional tunes, with no author to count from — the songs belong to everyone. The engraving is credited.', match: e => !!e.traditional || /folk|traditional/.test(style(e)) },
   { id: 'hymns', label: 'Hymns & Sacred', blurb: 'Hymn tunes, chorales and psalm settings, from the Genevan Psalter to the gospel songbook.', match: e => /hymn|gospel|sacred|chorale/.test(style(e)) },
   { id: 'lieder', label: 'Art Song', blurb: 'OpenScore\'s complete Lieder corpus — Schubert to Lili Boulanger, voice and piano.', match: e => e.source === 'OPENSCORE_LIEDER' || style(e) === 'song' },

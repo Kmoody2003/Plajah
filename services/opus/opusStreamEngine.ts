@@ -90,6 +90,7 @@ class OpusDeck {
   private _lastRtf = 0;
   private _chunksRendered = 0;
   private _underrunCount = 0;
+  private underrunsAtLastCheck = 0;
   private _approachingFired = false;
 
   private resolveFirstChunk: (() => void) | null = null;
@@ -285,8 +286,15 @@ class OpusDeck {
 
     // Adaptive quality step-down ONLY if sustained rendering genuinely falls behind real-time
     // (keeps desktop/laptops locked at full 44.1/48 kHz Philharmonic clarity — never lo-fi!).
-    if (this.sampleRate > 32000 && d.rtf < 1.02) {
-      this.slowChunksInRow++;
+    // Rendering only just above real time never builds a buffer (dense full scores such as the
+    // Brandenburg 3 finale sit at ~1.05×), so jitter turns into gaps. Step down when headroom is
+    // thin while the buffer is low, or as soon as a gap has actually been heard.
+    const aheadNow = this.nextStartTime > 0 ? this.nextStartTime - this.ctx.currentTime : 0;
+    const gapHeard = this._underrunCount > this.underrunsAtLastCheck;
+    this.underrunsAtLastCheck = this._underrunCount;
+    const thin = d.rtf < 1.02 || (this._chunksRendered > 2 && d.rtf < 1.3 && aheadNow < LOW_WATER_SEC * 0.6);
+    if (this.sampleRate > 32000 && (thin || (gapHeard && d.rtf < 1.6))) {
+      this.slowChunksInRow += gapHeard ? 3 : 1;
       if (this.slowChunksInRow >= 3 && !this.finished) {
         this.slowChunksInRow = 0;
         void this.stepDownSampleRate();

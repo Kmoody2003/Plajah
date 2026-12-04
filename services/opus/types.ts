@@ -14,6 +14,7 @@ export type OpusProvenance =
   | 'user-symphony';
 
 export type AcousticVenueId =
+  | 'orchestra-hall-detroit'
   | 'vienna-salon'
   | 'baroque-chapel'
   | 'musikverein-hall'
@@ -37,28 +38,47 @@ export type OpusRigId =
   | 'stringOrchestra'
   | 'pizzicato'
   | 'spiccato'
+  | 'piccolo'
   | 'flute'
   | 'oboe'
+  | 'englishHorn'
   | 'clarinet'
+  | 'bassClarinet'
   | 'bassoon'
+  | 'contrabassoon'
   | 'frenchHorn'
+  | 'piccoloTrumpet'
   | 'trumpet'
   | 'trombone'
+  | 'bassTrombone'
+  | 'tuba'
   | 'concertGrand'
   | 'fortepiano'
   | 'harpsichord'
+  | 'pipeOrgan'
+  | 'celesta'
   | 'pedalHarp'
   | 'lute'
-  | 'timpani';
+  | 'timpani'
+  | 'granCassa'
+  | 'concertSnare'
+  | 'glockenspiel'
+  | 'cymbals'
+  | 'tamTam'
+  | 'triangle'
+  | 'symphonicChoir';
 
 export type OpusArticulation =
   | 'legato'
   | 'detache'
   | 'spiccato'
+  | 'staccato'
   | 'pizzicato'
   | 'tremolo'
   | 'sul-tasto'
+  | 'sul-ponticello'
   | 'marcato'
+  | 'sforzando'
   | 'con-sordino';
 
 export type OpusEventRole =

@@ -2,12 +2,14 @@
 //
 // Follows Endless Hour (`generativeChannel.ts`) and Pulse (`schedule.ts`):
 //   • Pure, deterministic function of the UTC clock (`opus:<YYYY-MM-DD>:<slotHour>`).
-//   • Nine curated concert programmes across the 24-hour day, blending Public-Domain Masterworks,
-//     On-Platform Catalog Scores, Broadcast Generative Symphonies, and designated Device-Unique
-//     Symphony Premiere slots!
+//   • Ten programme slots across the UTC day, each filled with COMPLETE works from the score archive
+//     (symphonies and quartets with every movement, complete keyboard, organ and string pieces),
+//     plus the slot's generative premiere. A whole day is planned at once (`planConcertDay`), so no
+//     work repeats within a day and every device agrees on what is on air and how far into it.
 
-import { MASTERWORK_CATALOG, buildMasterworkById } from './repertoireCatalog';
+import { buildMasterworkById } from './repertoireCatalog';
 import { composeDeviceSymphony, composePianoConcerto, composeSymphony, fnv1a } from './symphonyComposer';
+import { FULL_WORKS, fullWorkByKey, loadFullWorkScore, type FullWork } from './fullWorks';
 import type { AcousticVenueId, OpusEra, OpusScore, PaintingStyleId } from './types';
 
 export type OpusInstrumentFocus =
@@ -35,17 +37,17 @@ export const OPUS_INSTRUMENT_FOCUSES: readonly OpusInstrumentFocusSpec[] = [
     label: 'Piano Concertos & Grand Piano Stretch',
     shortLabel: 'Piano Concertos',
     description: 'Mozart K. 467, Beethoven “Emperor”, Rachmaninoff No. 2, Chopin, and original 3-movement Piano Concertos.',
-    defaultVenue: 'musikverein-hall',
-    masterworkIds: ['pd-rachmaninoff-pc2', 'pd-mozart-k467-andante', 'pd-beethoven-emperor', 'pd-chopin-prelude-15', 'pd-beethoven-moonlight', 'pd-chopin-op9-2'],
+    defaultVenue: 'orchestra-hall-detroit',
+    masterworkIds: ['pd-rachmaninoff-op3-2', 'pd-rachmaninoff-pc2', 'pd-mozart-k467-andante', 'pd-beethoven-emperor', 'pd-chopin-prelude-15', 'pd-beethoven-moonlight', 'pd-chopin-op9-2'],
     includesPianoConcerto: true,
   },
   {
     id: 'solo-piano',
     label: 'Solo Piano & Nocturnes Stretch',
     shortLabel: 'Solo Piano',
-    description: 'Uninterrupted 1926 Golden-Era Concert Grand piano masterworks — Chopin, Beethoven, Debussy, Satie, and Bach.',
+    description: 'Uninterrupted 1926 Golden-Era Concert Grand piano masterworks — Rachmaninoff Bells of Moscow, Chopin, Beethoven, Debussy, Satie, and Bach.',
     defaultVenue: 'vienna-salon',
-    masterworkIds: ['pd-chopin-prelude-15', 'pd-beethoven-moonlight', 'pd-chopin-op9-2', 'pd-debussy-clair-de-lune', 'pd-satie-gymnopedie-1', 'pd-beethoven-fur-elise', 'pd-bach-bwv846'],
+    masterworkIds: ['pd-rachmaninoff-op3-2', 'pd-chopin-prelude-15', 'pd-beethoven-moonlight', 'pd-chopin-op9-2', 'pd-debussy-clair-de-lune', 'pd-satie-gymnopedie-1', 'pd-beethoven-fur-elise', 'pd-bach-bwv846'],
   },
   {
     id: 'strings-chamber',
@@ -60,7 +62,7 @@ export const OPUS_INSTRUMENT_FOCUSES: readonly OpusInstrumentFocusSpec[] = [
     label: 'Woodwinds & Philharmonic Brass Stretch',
     shortLabel: 'Winds & Brass',
     description: 'Mozart Clarinet Concerto K. 622, 4-horn orchestral masterworks, and noble symphonic brass & woodwind repertoire.',
-    defaultVenue: 'musikverein-hall',
+    defaultVenue: 'orchestra-hall-detroit',
     masterworkIds: ['pd-mozart-k622-adagio', 'pd-beethoven-5', 'pd-mozart-k550', 'pd-beethoven-9-ode'],
     includesSymphony: true,
   },
@@ -68,7 +70,7 @@ export const OPUS_INSTRUMENT_FOCUSES: readonly OpusInstrumentFocusSpec[] = [
     id: 'baroque-plucked',
     label: 'Baroque Violins & Clavier Stretch',
     shortLabel: 'Baroque & Clavier',
-    description: 'Vivaldi Four Seasons, Bach Well-Tempered Clavier, Pachelbel Canon, and vaulted Leipzig stone chapel acoustics.',
+    description: 'Vivaldi Four Seasons, Bach Well-Tempered Clavier, Pachelbel Canon, and vaulted stone chapel acoustics.',
     defaultVenue: 'baroque-chapel',
     masterworkIds: ['pd-vivaldi-spring', 'pd-bach-bwv846', 'pd-pachelbel-canon', 'pd-bach-air', 'pd-bach-bwv1007'],
   },
@@ -76,9 +78,9 @@ export const OPUS_INSTRUMENT_FOCUSES: readonly OpusInstrumentFocusSpec[] = [
     id: 'full-philharmonic',
     label: 'Full Philharmonic Symphony & Gala Stretch',
     shortLabel: 'Full Philharmonic',
-    description: 'Complete Beethoven & Mozart symphonies, Grand Piano Concertos, and freshly composed 4-movement Philharmonic premieres.',
-    defaultVenue: 'musikverein-hall',
-    masterworkIds: ['pd-beethoven-5', 'pd-rachmaninoff-pc2', 'pd-mozart-k550', 'pd-beethoven-9-ode', 'pd-beethoven-emperor'],
+    description: 'Complete Beethoven & Mozart symphonies, Choral Finale, Grand Piano Concertos, and freshly composed 4-movement Philharmonic premieres.',
+    defaultVenue: 'orchestra-hall-detroit',
+    masterworkIds: ['pd-beethoven-9-ode', 'pd-beethoven-5', 'pd-rachmaninoff-pc2', 'pd-mozart-k550', 'pd-beethoven-emperor'],
     includesSymphony: true,
     includesPianoConcerto: true,
   },
@@ -156,7 +158,7 @@ export const OPUS_DAY_SLOTS: readonly OpusProgrammeSlot[] = [
   },
   {
     startHourUtc: 12, endHourUtc: 14, id: 'vienna-strings-salon',
-    name: 'Vienna String Quartet Salon',
+    name: 'String Quartet Salon',
     subtitle: 'Haydn quartets, Mozart serenades, and luminous chamber string counterpoint.',
     instrumentFocus: 'strings-chamber',
     focusLabel: 'Strings & Chamber Quartets',
@@ -185,7 +187,7 @@ export const OPUS_DAY_SLOTS: readonly OpusProgrammeSlot[] = [
     instrumentFocus: 'piano-concertos',
     focusLabel: 'Piano Concertos & Solo Piano',
     eraFocus: ['Romantic', 'Classical'],
-    defaultVenue: 'musikverein-hall',
+    defaultVenue: 'orchestra-hall-detroit',
     paintingFocus: ['romantic-landscape', 'nocturne-tonalist'],
     masterworkIds: ['pd-rachmaninoff-pc2', 'pd-beethoven-emperor', 'pd-mozart-k467-andante', 'pd-chopin-op9-2', 'pd-beethoven-moonlight'],
     includesSymphony: false, includesPianoConcerto: true, includesDevicePremiere: true,
@@ -197,19 +199,19 @@ export const OPUS_DAY_SLOTS: readonly OpusProgrammeSlot[] = [
     instrumentFocus: 'full-philharmonic',
     focusLabel: 'Full Philharmonic Orchestra',
     eraFocus: ['Romantic', 'Classical'],
-    defaultVenue: 'musikverein-hall',
+    defaultVenue: 'orchestra-hall-detroit',
     paintingFocus: ['romantic-landscape', 'baroque-chiaroscuro'],
-    masterworkIds: ['pd-beethoven-5', 'pd-beethoven-9-ode', 'pd-mozart-k550'],
+    masterworkIds: ['pd-beethoven-9-ode', 'pd-beethoven-5', 'pd-mozart-k550'],
     includesSymphony: true, includesDevicePremiere: true,
   },
   {
     startHourUtc: 20, endHourUtc: 22, id: 'evening-gala',
     name: 'Evening Gala Concert',
-    subtitle: 'Grand Golden Hall gala uniting great Piano Concertos, Beethoven & Mozart symphonies, and bespoke premieres.',
+    subtitle: 'Grand Orchestra Hall gala uniting great Piano Concertos, Beethoven & Mozart symphonies, Choral Finale, and bespoke premieres.',
     instrumentFocus: 'full-philharmonic',
     focusLabel: 'Philharmonic Gala & Concertos',
     eraFocus: ['Romantic', 'Classical', 'Baroque'],
-    defaultVenue: 'musikverein-hall',
+    defaultVenue: 'orchestra-hall-detroit',
     paintingFocus: ['romantic-landscape', 'baroque-chiaroscuro', 'impressionist-pleinair'],
     masterworkIds: ['pd-rachmaninoff-pc2', 'pd-beethoven-9-ode', 'pd-beethoven-emperor', 'pd-mozart-k550'],
     includesSymphony: true, includesPianoConcerto: true, includesDevicePremiere: true,
@@ -228,27 +230,41 @@ export const OPUS_DAY_SLOTS: readonly OpusProgrammeSlot[] = [
   },
 ];
 
-export type ConcertItemKind = 'masterwork' | 'piano-concerto' | 'broadcast-symphony' | 'device-symphony';
+export type ConcertItemKind = 'full-work' | 'masterwork' | 'piano-concerto' | 'broadcast-symphony' | 'device-symphony';
 
 export interface PlannedConcertItem {
+  /** Position of this item in its UTC day. */
   index: number;
   kind: ConcertItemKind;
   seed: number;
+  /** `FULL_WORKS` key for complete works from the score archive. */
+  workKey?: string;
+  /** Legacy built-in excerpt id (manual lab modes only; never scheduled on air). */
   masterworkId?: string;
   era: OpusEra;
   venue: AcousticVenueId;
   titlePreview: string;
   composerPreview: string;
+  slotId: string;
+  /** Wall-clock start of this item (UTC ms). */
+  startMs: number;
+  /** Performed length of the music itself. */
+  durationSec: number;
+  /** Wall-clock start of the next item (the gap holds applause and the host). */
+  endMs: number;
 }
 
 export interface ConcertBroadcastPosition {
   slot: OpusProgrammeSlot;
   slotSeed: number;
+  /** Every item of the current programme slot, in order. */
   bill: PlannedConcertItem[];
   currentItem: PlannedConcertItem;
   nextItem: PlannedConcertItem;
-  /** Seconds elapsed inside the current hour slot. */
+  /** Seconds elapsed inside the current hour. */
   secIntoHour: number;
+  /** Seconds elapsed inside `currentItem`'s music (0 when it is about to start). */
+  secIntoItem: number;
 }
 
 export function dateKeyUtc(ms: number): string {
@@ -264,107 +280,218 @@ export function concertSlotAt(ms: number): OpusProgrammeSlot {
   return OPUS_DAY_SLOTS.find((s) => h >= s.startHourUtc && h < s.endHourUtc) ?? OPUS_DAY_SLOTS[0];
 }
 
-/** Build the deterministic concert bill for a given UTC hour slot. */
-export function planConcertBill(ms: number): { slot: OpusProgrammeSlot; slotSeed: number; bill: PlannedConcertItem[] } {
-  const d = new Date(ms);
-  const hour = d.getUTCHours();
-  const slot = concertSlotAt(ms);
-  const slotSeed = fnv1a(`opus:${dateKeyUtc(ms)}:${hour}`);
+// ── Which complete works suit which programme ────────────────────────────────
 
-  const bill: PlannedConcertItem[] = [];
-  const mwPool = slot.masterworkIds.length ? slot.masterworkIds : MASTERWORK_CATALOG.map((m) => m.id);
-  const rot = slotSeed % mwPool.length;
+/** Applause, host words and the hall settling between two works. */
+export const INTER_WORK_SEC = 24;
 
-  const pushMasterwork = (pickIdx: number) => {
-    const id = mwPool[(rot + pickIdx) % mwPool.length];
-    const meta = MASTERWORK_CATALOG.find((m) => m.id === id) ?? MASTERWORK_CATALOG[0];
-    bill.push({
-      index: bill.length,
-      kind: 'masterwork',
-      seed: fnv1a(`opus:mw:${slotSeed}:${bill.length}:${meta.id}`),
-      masterworkId: meta.id,
-      era: meta.era,
-      venue: meta.venue,
-      titlePreview: `${meta.title} (${meta.catalogue})`,
-      composerPreview: meta.composer,
-    });
+const KEYBOARD_ROMANTIC = /chopin|schumann|mendelssohn|field|liszt|brahms|grieg|satie|debussy|faur|tchaik|schubert|franck|alk/i;
+const BACH_HANDEL = /bach|handel|händel|scarlatti|couperin|rameau|purcell|telemann|buxtehude|pachelbel|frescobaldi|byrd|bull|gibbons|sweelinck/i;
+const VIENNA_KEYS = /mozart|haydn|beethoven|clementi|schubert|hummel/i;
+const SACRED = /mass|requiem|messe|magnificat|passion/i;
+
+/** Ordered candidate pools per slot: the first pool is preferred, later ones fill if it runs dry. */
+function slotPools(slotId: string): Array<(w: FullWork) => boolean> {
+  const sym = (w: FullWork) => w.kind === 'symphonic' && !SACRED.test(w.title);
+  switch (slotId) {
+    case 'nocturne-candlelight':
+      return [(w) => w.kind === 'keyboard' && KEYBOARD_ROMANTIC.test(w.composer), (w) => w.kind === 'keyboard'];
+    case 'vigil-polyphony':
+      return [(w) => w.kind === 'symphonic' && SACRED.test(w.title), (w) => w.kind === 'organ' || (w.kind === 'strings' && BACH_HANDEL.test(w.composer)), (w) => w.kind === 'organ' || w.kind === 'strings'];
+    case 'baroque-dawn':
+      return [(w) => /brandenburg/i.test(w.title), (w) => (w.kind === 'keyboard' || w.kind === 'strings') && BACH_HANDEL.test(w.composer), (w) => w.era === 'Baroque'];
+    case 'piano-concerto-matinee':
+      return [(w) => w.kind === 'keyboard' && VIENNA_KEYS.test(w.composer), (w) => w.kind === 'keyboard'];
+    case 'vienna-strings-salon':
+      return [(w) => w.kind === 'quartet' && /haydn|mozart|beethoven|schubert/i.test(w.composer), (w) => w.kind === 'quartet', (w) => w.kind === 'strings'];
+    case 'winds-brass-serenade':
+      return [(w) => sym(w) && (w.era === 'Classical' || /haydn|schubert|symphony no\. [12],/i.test(`${w.composer} ${w.title}`)), sym];
+    case 'grand-piano-hour':
+      return [(w) => w.kind === 'keyboard' && (VIENNA_KEYS.test(w.composer) || KEYBOARD_ROMANTIC.test(w.composer)), (w) => w.kind === 'keyboard'];
+    case 'symphony-hour':
+      return [sym, (w) => w.kind === 'quartet'];
+    case 'evening-gala':
+      return [(w) => w.kind === 'symphonic' && (w.era === 'Romantic' || /no\. 9|requiem/i.test(w.title)), (w) => w.kind === 'symphonic'];
+    case 'late-piano-salon':
+      return [(w) => w.kind === 'keyboard' && /debussy|satie|chopin|schumann|faur|field|mendelssohn/i.test(w.composer), (w) => w.kind === 'keyboard'];
+    default:
+      return [() => true];
+  }
+}
+
+function mulberry(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
 
-  // Interleave public-domain masterworks, piano concertos, broadcast symphonies, and device premieres
-  pushMasterwork(0);
+const generativeDurationCache = new Map<string, number>();
+function generativeItemSec(kind: ConcertItemKind, seed: number, era: OpusEra, venue: AcousticVenueId): number {
+  const key = `${kind}:${seed}:${era}`;
+  let sec = generativeDurationCache.get(key);
+  if (sec === undefined) {
+    const s = kind === 'piano-concerto'
+      ? composePianoConcerto({ seed, era, venue })
+      : composeSymphony({ seed, provenance: 'shared-generative', era, venue });
+    sec = s.durationSec;
+    generativeDurationCache.set(key, sec);
+  }
+  return sec;
+}
 
-  if (slot.includesPianoConcerto) {
-    const era = slot.eraFocus[slotSeed % slot.eraFocus.length];
-    bill.push({
-      index: bill.length,
-      kind: 'piano-concerto',
-      seed: fnv1a(`opus:pconc:${slotSeed}`),
-      era,
-      venue: slot.defaultVenue,
-      titlePreview: `Original ${era} 3-Movement Piano Concerto`,
-      composerPreview: 'Opus Generative Orchestra · Piano Concerto',
-    });
-  } else if (slot.includesSymphony) {
-    const era = slot.eraFocus[slotSeed % slot.eraFocus.length];
-    bill.push({
-      index: bill.length,
-      kind: 'broadcast-symphony',
-      seed: fnv1a(`opus:bsym:${slotSeed}`),
-      era,
-      venue: slot.defaultVenue,
-      titlePreview: `Broadcast ${era} Symphony in 4 Movements`,
-      composerPreview: 'Opus Generative Orchestra',
-    });
-  } else {
-    pushMasterwork(1);
+const dayPlanCache = new Map<string, PlannedConcertItem[]>();
+
+/**
+ * Plan a whole UTC day of complete works. Pure function of the date: every device computes the
+ * same timeline. Each programme slot is filled with complete works that suit it (no work twice in
+ * a day while the archive allows), plus the slot's generative premiere; whatever time is left is
+ * spread across the gaps between works, so the music runs continuously.
+ */
+export function planConcertDay(ms: number): PlannedConcertItem[] {
+  const dayKey = dateKeyUtc(ms);
+  const hit = dayPlanCache.get(dayKey);
+  if (hit) return hit;
+
+  const dayStart = Date.UTC(new Date(ms).getUTCFullYear(), new Date(ms).getUTCMonth(), new Date(ms).getUTCDate());
+  const usedToday = new Set<string>();
+  const items: PlannedConcertItem[] = [];
+
+  for (const slot of OPUS_DAY_SLOTS) {
+    const slotSeed = fnv1a(`opus:${dayKey}:${slot.id}`);
+    const rand = mulberry(slotSeed);
+    const slotStart = dayStart + slot.startHourUtc * 3_600_000;
+    const slotEnd = dayStart + slot.endHourUtc * 3_600_000;
+    const slotItems: Array<Omit<PlannedConcertItem, 'index' | 'startMs' | 'endMs'>> = [];
+    let budget = (slotEnd - slotStart) / 1000;
+
+    // The slot's generative premiere (shared symphony, piano concerto or device-unique symphony)
+    const genKind: ConcertItemKind | null = slot.includesPianoConcerto
+      ? 'piano-concerto'
+      : slot.includesSymphony ? 'broadcast-symphony' : slot.includesDevicePremiere ? 'device-symphony' : null;
+    let genItem: Omit<PlannedConcertItem, 'index' | 'startMs' | 'endMs'> | null = null;
+    if (genKind) {
+      const era = slot.eraFocus[slotSeed % slot.eraFocus.length];
+      const seed = fnv1a(`opus:gen:${dayKey}:${slot.id}`);
+      const sec = generativeItemSec(genKind === 'device-symphony' ? 'broadcast-symphony' : genKind, seed, era, slot.defaultVenue);
+      genItem = {
+        kind: genKind,
+        seed,
+        era,
+        venue: slot.defaultVenue,
+        slotId: slot.id,
+        durationSec: sec,
+        titlePreview: genKind === 'piano-concerto'
+          ? `Original ${era} Piano Concerto in 3 Movements`
+          : genKind === 'device-symphony' ? 'Device-Unique Symphony (Only in Your Room)' : `Broadcast ${era} Symphony in 4 Movements`,
+        composerPreview: genKind === 'device-symphony' ? 'Opus Generative Orchestra · Device Premiere' : 'Opus Generative Orchestra',
+      };
+      budget -= sec + INTER_WORK_SEC;
+    }
+
+    // Fill with complete works, preferred pool first
+    const pools = slotPools(slot.id);
+    for (;;) {
+      let pick: FullWork | undefined;
+      for (const pool of pools) {
+        const fits = FULL_WORKS.filter((w) => pool(w) && !usedToday.has(w.key) && w.totalSec + INTER_WORK_SEC <= budget);
+        if (fits.length) { pick = fits[Math.floor(rand() * fits.length)]; break; }
+      }
+      if (!pick) {
+        // Archive exhausted for today: allow a repeat rather than dead air
+        const fits = FULL_WORKS.filter((w) => pools.some((p) => p(w)) && w.totalSec + INTER_WORK_SEC <= budget && !slotItems.some((s) => s.workKey === w.key));
+        if (fits.length) pick = fits[Math.floor(rand() * fits.length)];
+      }
+      if (!pick) break;
+      usedToday.add(pick.key);
+      budget -= pick.totalSec + INTER_WORK_SEC;
+      slotItems.push({
+        kind: 'full-work',
+        seed: fnv1a(`opus:work:${dayKey}:${pick.key}`),
+        workKey: pick.key,
+        era: pick.era,
+        venue: pick.venue,
+        slotId: slot.id,
+        durationSec: pick.totalSec,
+        titlePreview: pick.title,
+        composerPreview: pick.composer,
+      });
+    }
+    if (genItem) slotItems.splice(Math.min(1, slotItems.length), 0, genItem);
+
+    // Lay the slot out on the clock; leftover time widens the gaps evenly
+    const spare = Math.max(0, budget) / Math.max(1, slotItems.length);
+    let t = slotStart;
+    for (const it of slotItems) {
+      const gap = INTER_WORK_SEC + spare;
+      const startMs = Math.round(t);
+      t += (it.durationSec + gap) * 1000;
+      items.push({ ...it, index: items.length, startMs, endMs: Math.round(t) });
+    }
   }
 
-  pushMasterwork(2);
+  if (dayPlanCache.size > 3) dayPlanCache.delete(dayPlanCache.keys().next().value as string);
+  dayPlanCache.set(dayKey, items);
+  return items;
+}
 
-  if (slot.includesDevicePremiere) {
-    const era = slot.eraFocus[(slotSeed >>> 4) % slot.eraFocus.length];
-    bill.push({
-      index: bill.length,
-      kind: 'device-symphony',
-      seed: fnv1a(`opus:dsym:${slotSeed}`),
-      era,
-      venue: slot.defaultVenue,
-      titlePreview: 'Device-Unique 4-Movement Symphony (Only in Your Room)',
-      composerPreview: 'Opus Generative Orchestra · Device Premiere',
-    });
-  } else {
-    pushMasterwork(3);
-  }
-
+/** The items of one programme slot (kept for the playbill / EPG). */
+export function planConcertBill(ms: number): { slot: OpusProgrammeSlot; slotSeed: number; bill: PlannedConcertItem[] } {
+  const slot = concertSlotAt(ms);
+  const slotSeed = fnv1a(`opus:${dateKeyUtc(ms)}:${slot.id}`);
+  const bill = planConcertDay(ms).filter((it) => it.slotId === slot.id);
   return { slot, slotSeed, bill };
 }
 
-/** Resolve the exact live broadcast concert position at UTC timestamp `ms`. */
+/** Resolve exactly what is on air at UTC timestamp `ms`, and how far into it we are. */
 export function concertPositionAt(ms: number): ConcertBroadcastPosition {
   const { slot, slotSeed, bill } = planConcertBill(ms);
+  const day = planConcertDay(ms);
+  let idx = day.findIndex((it) => ms >= it.startMs && ms < it.endMs);
+  if (idx < 0) idx = ms < (day[0]?.startMs ?? 0) ? 0 : day.length - 1;
+  let currentItem = day[idx];
+  let secIntoItem = Math.max(0, (ms - currentItem.startMs) / 1000);
+  const nextOf = (i: number) => day[i + 1] ?? planConcertDay(day[i].endMs + 1000)[0];
+  // In the applause gap after a work: the next work is "starting now"
+  if (secIntoItem > currentItem.durationSec - 4) {
+    currentItem = nextOf(idx);
+    idx = day.indexOf(currentItem);
+    secIntoItem = 0;
+  }
+  const nextItem = idx >= 0 ? nextOf(idx) : planConcertDay(currentItem.endMs + 1000)[1] ?? currentItem;
   const d = new Date(ms);
-  const secIntoHour = d.getUTCMinutes() * 60 + d.getUTCSeconds();
-  // Divide hour cleanly across the planned concert bill slots
-  const itemIdx = Math.floor((secIntoHour / 3600) * bill.length) % bill.length;
-  const currentItem = bill[itemIdx];
-  const nextItem = bill[(itemIdx + 1) % bill.length];
-  return { slot, slotSeed, bill, currentItem, nextItem, secIntoHour };
+  return {
+    slot,
+    slotSeed,
+    bill,
+    currentItem,
+    nextItem,
+    secIntoHour: d.getUTCMinutes() * 60 + d.getUTCSeconds(),
+    secIntoItem,
+  };
 }
 
-/** Materialize any `PlannedConcertItem` into a full playable `OpusScore`. */
-export function buildConcertItemScore(
+/**
+ * Materialize a planned item into a playable `OpusScore`. Complete works are fetched from the
+ * score archive (all movements, joined); generative items are composed on the spot.
+ */
+export async function buildConcertItemScore(
   item: PlannedConcertItem,
   opts: { deviceSeed: number; venueOverride?: AcousticVenueId | null },
-): OpusScore {
+): Promise<OpusScore> {
   let score: OpusScore;
-  if (item.kind === 'masterwork' && item.masterworkId) {
+  if (item.kind === 'full-work' && item.workKey) {
+    const work = fullWorkByKey(item.workKey);
+    if (!work) throw new Error(`Unknown work ${item.workKey}`);
+    score = await loadFullWorkScore(work);
+  } else if (item.kind === 'masterwork' && item.masterworkId) {
     score = buildMasterworkById(item.masterworkId);
   } else if (item.kind === 'piano-concerto') {
-    score = composePianoConcerto({
-      seed: item.seed,
-      era: item.era,
-      venue: opts.venueOverride ?? item.venue,
-    });
+    score = composePianoConcerto({ seed: item.seed, era: item.era, venue: opts.venueOverride ?? item.venue });
   } else if (item.kind === 'device-symphony') {
     score = composeDeviceSymphony({
       deviceSeed: opts.deviceSeed,
@@ -373,17 +500,36 @@ export function buildConcertItemScore(
       venue: opts.venueOverride ?? item.venue,
     });
   } else {
-    score = composeSymphony({
-      seed: item.seed,
-      provenance: 'shared-generative',
-      era: item.era,
-      venue: opts.venueOverride ?? item.venue,
-    });
+    score = composeSymphony({ seed: item.seed, provenance: 'shared-generative', era: item.era, venue: opts.venueOverride ?? item.venue });
   }
-  if (opts.venueOverride) {
-    score = { ...score, venue: opts.venueOverride };
-  }
+  if (opts.venueOverride) score = { ...score, venue: opts.venueOverride };
   return score;
+}
+
+/**
+ * What a player should perform right now: the on-air item and where to join it. Joining within the
+ * first 25 s starts the work from the top (nobody wants to miss an opening for a few seconds).
+ */
+export function onAirJoinPoint(ms: number): { item: PlannedConcertItem; offsetSec: number } {
+  const pos = concertPositionAt(ms);
+  const off = pos.secIntoItem < 25 ? 0 : pos.secIntoItem;
+  return { item: pos.currentItem, offsetSec: off };
+}
+
+/**
+ * After a work ends on a device: what to play next. If the device finished early (the on-air
+ * item is still the one that just ended) it moves straight on to the next work from the top;
+ * otherwise it rejoins whatever is on air now.
+ */
+export function nextAfterFinished(ms: number, finished: PlannedConcertItem | null): { item: PlannedConcertItem; offsetSec: number } {
+  const pos = concertPositionAt(ms);
+  if (finished && pos.currentItem.startMs === finished.startMs && pos.currentItem.index === finished.index) {
+    return { item: pos.nextItem, offsetSec: 0 };
+  }
+  if (finished && pos.currentItem.startMs <= finished.startMs) {
+    return { item: pos.nextItem, offsetSec: 0 };
+  }
+  return onAirJoinPoint(ms);
 }
 
 /**
@@ -441,7 +587,8 @@ export function opusEpg(fromMs: number, hoursAhead = 24): Array<{
   const startHourMs = Math.floor(fromMs / 3_600_000) * 3_600_000;
   for (let h = 0; h < hoursAhead; h++) {
     const t = startHourMs + h * 3_600_000;
-    const { slot, bill } = planConcertBill(t);
+    const { slot } = planConcertBill(t);
+    const onAir = concertPositionAt(t).currentItem;
     rows.push({
       startMs: t,
       endMs: t + 3_600_000,
@@ -451,7 +598,7 @@ export function opusEpg(fromMs: number, hoursAhead = 24): Array<{
       instrumentFocus: slot.instrumentFocus,
       focusLabel: slot.focusLabel,
       venue: slot.defaultVenue,
-      featuredWork: bill[0]?.titlePreview ?? 'Classical Masterworks',
+      featuredWork: `${onAir.composerPreview} — ${onAir.titlePreview}`,
     });
   }
   return rows;
