@@ -1,6 +1,18 @@
 # Grounding Layer: NotebookLM-style source packs + Perplexity-style cited answers
 
-Status: SPEC (scoped 2026-11-17, build planned later this week). Nothing here is built yet.
+Status (2026-12-04): partly built. Section 2 re-checked against the code and still accurate.
+
+- **Done (step 1):** embedder is `bge-small-en-v1.5` (MIT, English only). Plajah+ is `decideVerifiedAgentTier` in
+  `services/aria/ariaTier.ts` (server-side); `services/grounding/lanes.ts` takes that tier.
+- **Done (step 2):** `services/grounding` (types, chunker, hybrid retrieval, cited-answer schema, verifier, composer,
+  receipt, access check, device store, browser embedder), `tests/grounding.test.ts`, eval gate
+  `npx tsx scripts/grounding-eval.ts` (not yet wired into package.json or CI).
+- **Partly (step 4):** chat-with-sources in `components/grounding/`, lab `grounding-lab.vite.config.mjs` (port 3268).
+  Not mounted in Aria; no meetings.
+- **Not run yet:** the real embedding model, the desktop model lane and the browser model lane. The eval has numbers
+  for keyword search with no model only.
+- **Not built:** 6.1 desktop embed bridge, 6.3 server routes and Plajah+ cloud, URL/PDF ingest, cloud sync of packs,
+  Aria and meetings, 6.5 fan-out, 6.6 outputs. The reranker is a code heuristic, not a model.
 Goal: more agentic capability, accuracy and trustworthiness across the platform through ONE shared layer.
 
 ## 0. The rule

@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "incremental": false
+  },
+  "include": [
+    "services/grounding/**/*.ts",
+    "components/grounding/*.ts",
+    "components/grounding/*.tsx",
+    "labs/grounding/main.tsx",
+    "scripts/grounding-eval.ts",
+    "tests/grounding.test.ts"
+  ]
+}
