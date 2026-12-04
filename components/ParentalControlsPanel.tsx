@@ -157,12 +157,9 @@ export const ParentalControlsPanel: React.FC<Props> = ({
   const refreshActivity = async () => {
     setActivityLoading(true);
     try {
-      const report = await loadChildActivityReport(target.uid);
+      const report = await loadChildActivityReport(actor.uid, target);
       setActivityEntries(report.entries);
       setScreenTimeSummary(report.screenTime);
-      if (report.username && !childUsername) {
-        setChildUsername(report.username);
-      }
     } catch {
       // ignore
     } finally {

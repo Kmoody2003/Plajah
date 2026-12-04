@@ -9,6 +9,7 @@
 // chat system, and the deterministic room id so a class chat converges on one doc.
 
 import type { UserProfile } from '../types';
+import { claimsTeacher, isVerifiedTeacher } from './teacherVerification';
 
 // ─── Role predicates ────────────────────────────────────────────────────────
 
@@ -19,17 +20,8 @@ export function isStudentAccount(p?: Partial<UserProfile> | null): boolean {
   return !!(p as any).isChild || t === 'CHILD' || t === 'STUDENT' || (p as any).childState === 'SCHOOL_PROVISIONED';
 }
 
-/** A teacher/educator account (verified or self-declared). */
-export function isTeacherAccount(p?: Partial<UserProfile> | null): boolean {
-  if (!p) return false;
-  const t = (p as any).accountType;
-  if (t === 'TEACHER') return true;
-  if ((p as any).isTeacher) return true;
-  const tv = (p as any).teacherVerification;
-  return !!(tv && tv !== 'UNVERIFIED');
-}
-
-/** True if `adult` is a guardian of `child` (primary guardian, co-guardian, or listed as a parent). */
+/** True if `adult` is a guardian of `child`. Read from the child's profile only: `childUids` on the
+ *  adult is self-written, so it proves nothing. Mirrors isGuardianUidOf in firestore.rules. */
 export function isGuardianOf(adult?: Partial<UserProfile> | null, child?: Partial<UserProfile> | null): boolean {
   if (!adult || !child) return false;
   const adultUid = (adult as any).uid;
@@ -37,7 +29,6 @@ export function isGuardianOf(adult?: Partial<UserProfile> | null, child?: Partia
   if (!adultUid || !childUid) return false;
   if ((child as any).guardianUid === adultUid) return true;
   if (Array.isArray((child as any).coGuardianUids) && (child as any).coGuardianUids.includes(adultUid)) return true;
-  if (Array.isArray((adult as any).childUids) && (adult as any).childUids.includes(childUid)) return true;
   return false;
 }
 
@@ -48,7 +39,7 @@ export interface DMDecision { allowed: boolean; reason?: string }
 /**
  * May `me` start a 1:1 DM with `them`? Restrictive only when a student/child is involved:
  *  - student ↔ student/child  → blocked
- *  - student ↔ their teacher   → allowed
+ *  - student ↔ a verified teacher → allowed
  *  - student ↔ their guardian  → allowed
  *  - student ↔ any other adult → blocked (can't DM strangers)
  * When neither side is a student, this is a normal adult conversation → allowed (Plajah is a
@@ -70,12 +61,11 @@ export function canDM(me?: Partial<UserProfile> | null, them?: Partial<UserProfi
   const student = meStudent ? me : them;
   const adult = meStudent ? them : me;
 
-  if (isTeacherAccount(adult)) {
-    // Allow any teacher (the roster check tightens this in firestore.rules; UI stays permissive
-    // so a student can reach a school teacher even before roster data loads).
-    return { allowed: true };
-  }
+  if (isVerifiedTeacher(adult)) return { allowed: true };
   if (isGuardianOf(adult, student)) return { allowed: true };
+  if (claimsTeacher(adult)) {
+    return { allowed: false, reason: meStudent ? 'This teacher isn\'t verified yet, so you can\'t message them.' : 'Verify your teacher account before messaging students.' };
+  }
 
   return {
     allowed: false,

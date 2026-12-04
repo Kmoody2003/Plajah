@@ -163,6 +163,7 @@ import { UserAd } from '../types';
 import { useGlobalPlayerState } from '../contexts/GlobalPlayerContext';
 import { useShellNext } from '../hooks/useShellNext';
 import GlassDockProfileHeader from './GlassDockProfileHeader';
+import { TeacherBadge } from './TeacherVerification';
 import SupportWithPlusButton from './plus/SupportWithPlusButton';
 
 interface UserProfileViewProps {
@@ -1160,6 +1161,8 @@ const UserProfileView: React.FC<UserProfileViewProps> = ({
                   <p className="text-[8px] font-black text-white/35 uppercase tracking-[0.3em] mt-0.5">Following</p>
                 </div>
               </div>
+
+              <TeacherBadge profile={profile} />
 
               {/* Pioneer badge */}
               {profile.tier === 'PIONEER' && (

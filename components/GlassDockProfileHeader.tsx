@@ -56,6 +56,7 @@ import ProfileFeaturedProject from './profile/ProfileFeaturedProject';
 import ProfileSupportRail from './profile/ProfileSupportRail';
 import ProfileOrgBanner from './elevate/ProfileOrgBanner';
 import ProfileMenu, { MenuHead, MenuItem, MenuDivider, MENU_ITEM_CLS } from './profile/ProfileMenu';
+import { TeacherBadge } from './TeacherVerification';
 import {
   useRadioNowPlaying,
   useChannelNowPlaying,
@@ -309,6 +310,7 @@ const GlassDockProfileHeader: React.FC<GlassDockProfileHeaderProps> = ({
                 <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white/[0.06] border border-white/10 text-white/60 text-[10px] font-black uppercase tracking-[0.2em]">
                   <AtSign size={11} className="text-small-orange" />{handle}
                 </span>
+                <TeacherBadge profile={profile} />
                 {profile.tier === 'PIONEER' && (
                   <div className="inline-flex items-center gap-2 px-4 py-1.5 bg-gradient-to-r from-yellow-500 to-amber-600 rounded-full shadow-[0_0_20px_rgba(245,158,11,0.3)] border border-yellow-400/30">
                     <Sparkles size={12} className="text-white" />

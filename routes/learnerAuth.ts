@@ -20,6 +20,7 @@ import {
   isValidUsername, isValidChildPassword, createClaimToken, validateClaim,
   canProvisionChildren, provisioningCaps, type TeacherVerification, type ClaimToken,
 } from '../services/accountSafeguards';
+import { classifyTeacherEmail, cleanOrgName, teacherRequestBlock } from '../services/teacherVerification';
 
 export const learnerAuthRouter = Router();
 
@@ -293,20 +294,6 @@ learnerAuthRouter.post('/unlock', async (req: Request, res: Response) => {
   return res.json({ ok: true });
 });
 
-// ── Teacher verification ───────────────────────────────────────────────────────
-// Only verified teachers may provision student accounts. An institutional email domain
-// (.edu / .k12.* / .sch.* / .ac.* etc.) auto-verifies; anything else files a request for
-// admin/district-SSO review and stays unverified (no provisioning powers).
-function classifyTeacherEmail(email: string): TeacherVerification | null {
-  const domain = (email.split('@')[1] || '').toLowerCase();
-  if (!domain) return null;
-  if (/(^|\.)edu$/.test(domain)) return 'DOMAIN';                 // *.edu
-  if (/\.edu\.[a-z]{2,3}$/.test(domain)) return 'DOMAIN';         // edu.au, edu.sg, ...
-  if (/\.(k12|sch|ac)\.[a-z]{2,3}$/.test(domain)) return 'DOMAIN'; // k12.*, sch.uk, ac.uk, ...
-  if (/\.k12\./.test(domain)) return 'DOMAIN';                    // *.k12.<state>.us
-  return null;
-}
-
 // ── POST /guardians-of ─────────────────────────────────────────────────────────
 // Teachers loop parents in (assignments, attendance, chat CC) but can't read a student's private doc.
 // Returns guardian uids only, only for a student the caller teaches, guards, is, or shares a chat room with.
@@ -415,29 +402,48 @@ learnerAuthRouter.post('/brand-manager', async (req: Request, res: Response) => 
   return res.json({ ok: true });
 });
 
+// ── Teacher verification ───────────────────────────────────────────────────────
+// Every teacher declares their school or organisation. A school email whose mailbox is proven
+// verifies at once; anything else files a request for review and stays unverified.
 learnerAuthRouter.get('/teacher-status', async (req: Request, res: Response) => {
   const uid = await callerUid(req);
   if (!uid) return res.status(401).json({ error: 'Sign in.' });
   const u = await fsGet(USER(uid));
   const verification = (u?.teacherVerification ?? 'UNVERIFIED') as TeacherVerification;
   const account = await lookupAuthUser(uid);
-  return res.json({ verification, email: account?.email || '', canProvision: canProvisionChildren(verification) });
+  return res.json({
+    verification, email: account?.email || '', canProvision: canProvisionChildren(verification),
+    orgName: cleanOrgName(u?.teacherOrg),
+    eduEmail: !!classifyTeacherEmail(String(account?.email || '')),
+    mailboxProven: !!account?.mailboxProven,
+  });
 });
 
 learnerAuthRouter.post('/request-teacher', async (req: Request, res: Response) => {
   if (!adminConfig.hasCredentials()) return res.status(503).json({ error: 'Verification is temporarily unavailable.' });
   const uid = await callerUid(req);
   if (!uid) return res.status(401).json({ error: 'Sign in.' });
-  const u = await fsGet(USER(uid));
+  const u = await fsGetUser(uid);
   if (!u) return res.status(404).json({ error: 'Account not found.' });
+  const orgName = cleanOrgName(req.body?.orgName) || cleanOrgName(u.teacherOrg);
+  if (orgName.length < 2) return res.status(400).json({ error: 'Tell us the school or organisation you teach with.' });
 
-  // Only the address Firebase Auth has verified counts: a profile field could be typed by anyone.
+  const current = (u.teacherVerification ?? 'UNVERIFIED') as TeacherVerification;
+  if (current !== 'UNVERIFIED') {
+    await fsPatch(USER(uid), { teacherOrg: orgName });
+    return res.json({ verification: current, pending: false, canProvision: canProvisionChildren(current) });
+  }
+  const blocked = teacherRequestBlock(u);
+  if (blocked) return res.status(403).json({ error: blocked });
+
+  // Only the address Firebase Auth holds, with a proven mailbox: a profile field could be typed by anyone.
   const account = await lookupAuthUser(uid);
-  const cls = account?.emailVerified ? classifyTeacherEmail(String(account.email || '')) : null;
+  const cls = account?.mailboxProven ? classifyTeacherEmail(String(account.email || '')) : null;
   if (cls) {
-    await fsPatch(USER(uid), { teacherVerification: cls, isTeacher: true });
+    await fsPatch(USER(uid), { teacherVerification: cls, isTeacher: true, teacherOrg: orgName });
     return res.json({ verification: cls, pending: false, canProvision: true });
   }
-  await fsSet(`teacherVerificationRequests/${uid}`, { uid, email: account?.email || '', requestedAt: Date.now(), status: 'PENDING' });
+  await fsPatch(USER(uid), { teacherOrg: orgName });
+  await fsSet(`teacherVerificationRequests/${uid}`, { uid, email: account?.email || '', orgName, requestedAt: Date.now(), status: 'PENDING' });
   return res.json({ verification: 'UNVERIFIED', pending: true, canProvision: false });
 });

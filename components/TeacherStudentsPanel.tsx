@@ -5,8 +5,9 @@
 // Lives in the Classrooms → Teaching area.
 
 import React, { useEffect, useState } from 'react';
-import { GraduationCap, ShieldCheck, ShieldAlert, Plus, Loader2, Copy, Check, AlertCircle, KeyRound, Dice5 } from 'lucide-react';
-import { teacherStatus, requestTeacherVerification, provisionChild } from '../services/learnerAuthService';
+import { GraduationCap, Plus, Loader2, Copy, Check, AlertCircle, KeyRound, Dice5 } from 'lucide-react';
+import { teacherStatus, provisionChild } from '../services/learnerAuthService';
+import { TeacherVerificationCard } from './TeacherVerification';
 
 const WORDS = ['tiger', 'comet', 'maple', 'river', 'pixel', 'mango', 'orbit', 'cedar', 'lemon', 'zebra'];
 const genPassword = () => `${WORDS[Math.floor(Math.random() * WORDS.length)]}${WORDS[Math.floor(Math.random() * WORDS.length)]}${Math.floor(10 + Math.random() * 89)}`;
@@ -19,10 +20,6 @@ const TeacherStudentsPanel: React.FC<{ user: any }> = ({ user }) => {
   // Under COPPA a school may consent for classroom (educational) use; families can turn it off after claiming.
   const [schoolVoice, setSchoolVoice] = useState(true);
   const [canProvision, setCanProvision] = useState(false);
-  const [verification, setVerification] = useState('UNVERIFIED');
-  const [email, setEmail] = useState('');
-  const [verifying, setVerifying] = useState(false);
-  const [pending, setPending] = useState(false);
 
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
@@ -35,19 +32,10 @@ const TeacherStudentsPanel: React.FC<{ user: any }> = ({ user }) => {
 
   useEffect(() => {
     let alive = true;
-    teacherStatus().then(s => { if (!alive) return; setCanProvision(s.canProvision); setVerification(s.verification); setEmail(s.email); })
+    teacherStatus().then(s => { if (!alive) return; setCanProvision(s.canProvision); })
       .catch(() => {}).finally(() => alive && setLoading(false));
     return () => { alive = false; };
   }, [user?.uid]);
-
-  const verify = async () => {
-    setVerifying(true); setError('');
-    try {
-      const r = await requestTeacherVerification();
-      setCanProvision(r.canProvision); setVerification(r.verification); setPending(r.pending);
-    } catch (e: any) { setError(e.message || 'Could not verify.'); }
-    finally { setVerifying(false); }
-  };
 
   const provision = async () => {
     if (!name.trim() || !username.trim() || !password) return;
@@ -74,32 +62,10 @@ const TeacherStudentsPanel: React.FC<{ user: any }> = ({ user }) => {
         </div>
       </div>
 
-      {/* Verification gate */}
-      {!canProvision ? (
-        <div className="p-5 bg-white/[0.03] border border-white/10 rounded-2xl">
-          <div className="flex items-start gap-3">
-            <ShieldAlert size={20} className="text-amber-400 mt-0.5 shrink-0" />
-            <div className="flex-1">
-              <div className="font-black text-sm">Verify your teacher account</div>
-              <p className="text-[11px] text-white/50 leading-relaxed mt-1">
-                Only verified teachers can create student accounts (a safeguard against misuse). A school email
-                {email ? <> (<span className="text-white/70">{email}</span>)</> : ''} verifies instantly; otherwise we'll review your request.
-              </p>
-              {pending ? (
-                <div className="mt-3 flex items-center gap-2 text-[11px] text-amber-400 font-bold"><AlertCircle size={13} /> Request received — pending review. District SSO (Clever/ClassLink) coming soon.</div>
-              ) : (
-                <button onClick={verify} disabled={verifying} className="mt-3 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-small-orange text-white text-[10px] font-black uppercase tracking-widest hover:brightness-110 transition-all disabled:opacity-50">
-                  {verifying ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />} Verify teacher account
-                </button>
-              )}
-              {error && <div className="mt-2 flex items-center gap-2 text-[10px] text-red-400"><AlertCircle size={12} /> {error}</div>}
-            </div>
-          </div>
-        </div>
-      ) : (
+      {/* Declaration + verification: unverified teachers stay gated, verified ones can edit their school. */}
+      <TeacherVerificationCard onStatus={s => { setCanProvision(s.canProvision); }} />
+      {!canProvision ? null : (
         <>
-          <div className="flex items-center gap-2 text-[11px] font-bold text-green-400"><ShieldCheck size={14} /> Verified teacher ({verification})</div>
-
           {/* Provision form */}
           <div className="p-4 bg-white/[0.03] border border-white/10 rounded-2xl space-y-3">
             <div className="flex flex-wrap items-end gap-3">

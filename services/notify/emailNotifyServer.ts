@@ -22,7 +22,7 @@ export const appUrl = () => (process.env.VITE_APP_URL || process.env.APP_URL || 
 const unsubSecret = () => process.env.EMAIL_UNSUB_SECRET || process.env.CRON_SECRET || '';
 export const emailConfigured = () => !!process.env.RESEND_API_KEY && !!unsubSecret();
 
-interface AuthUser { email?: string; emailVerified: boolean; createdAt?: number; disabled?: boolean }
+interface AuthUser { email?: string; emailVerified: boolean; mailboxProven: boolean; createdAt?: number; disabled?: boolean }
 
 /** uid for a sign-in address, from Firebase Auth. Null if none. */
 export async function lookupUidByEmail(email: string): Promise<string | null> {
@@ -52,7 +52,10 @@ export async function lookupAuthUser(uid: string): Promise<AuthUser | null> {
     if (!u) return null;
     // OAuth providers (Google/Microsoft) verify the address for us.
     const oauthVerified = Array.isArray(u.providerUserInfo) && u.providerUserInfo.some((p: any) => ['google.com', 'microsoft.com'].includes(p.providerId) && p.email === u.email);
-    return { email: u.email, emailVerified: u.emailVerified === true || oauthVerified, createdAt: u.createdAt ? Number(u.createdAt) : undefined, disabled: u.disabled === true };
+    // Stricter, for granting trust: a Microsoft tenant admin can put any address on an account, so
+    // Microsoft sign-ins prove the mailbox only once Firebase has verified it by email.
+    const mailboxProven = u.emailVerified === true || !!u.providerUserInfo?.some((p: any) => p.providerId === 'google.com' && p.email === u.email);
+    return { email: u.email, mailboxProven, emailVerified: u.emailVerified === true || oauthVerified, createdAt: u.createdAt ? Number(u.createdAt) : undefined, disabled: u.disabled === true };
   } catch { return null; }
 }
 

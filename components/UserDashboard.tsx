@@ -31,6 +31,8 @@ const CAP_LABELS: Record<Capability, string> = {
 };
 import StoreProductManager from './StoreProductManager';
 import RelationshipSettings from './RelationshipSettings';
+import { TeacherVerificationCard } from './TeacherVerification';
+import { claimsTeacher } from '../services/teacherVerification';
 import ProfileLinksSettings from './ProfileLinksSettings';
 import MyOrgRoles from './elevate/MyOrgRoles';
 import { invalidProfileLinks } from '../services/socialLinks';
@@ -1433,6 +1435,8 @@ const UserDashboard: React.FC<UserDashboardProps> = ({ user, onBack, currentThem
                       </button>
                     ))}
                   </div>
+
+                  {claimsTeacher(profile) && <div className="mt-6"><TeacherVerificationCard /></div>}
 
                   {/* What this account type unlocks — the capability map made visible */}
                   {profile.accountType && (

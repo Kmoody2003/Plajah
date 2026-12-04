@@ -58,7 +58,7 @@ export async function claimChild(claimCode: string): Promise<{ childUid: string 
   return data as { childUid: string };
 }
 
-export interface TeacherStatus { verification: string; email: string; canProvision: boolean; }
+export interface TeacherStatus { verification: string; email: string; canProvision: boolean; orgName: string; eduEmail: boolean; mailboxProven: boolean; }
 
 /** Read the signed-in user's teacher-verification status. */
 export async function teacherStatus(): Promise<TeacherStatus> {
@@ -68,9 +68,9 @@ export async function teacherStatus(): Promise<TeacherStatus> {
   return data as TeacherStatus;
 }
 
-/** Request teacher verification — institutional email auto-verifies, else files for review. */
-export async function requestTeacherVerification(): Promise<{ verification: string; pending: boolean; canProvision: boolean }> {
-  const res = await fetch('/api/learner-auth/request-teacher', { method: 'POST', headers: await authedHeaders() });
+/** Declare a school and request verification: a proven school email verifies, else files for review. */
+export async function requestTeacherVerification(orgName: string): Promise<{ verification: string; pending: boolean; canProvision: boolean }> {
+  const res = await fetch('/api/learner-auth/request-teacher', { method: 'POST', headers: await authedHeaders(), body: JSON.stringify({ orgName }) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Could not verify your teacher account.');
   return data;

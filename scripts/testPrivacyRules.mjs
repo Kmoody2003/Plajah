@@ -70,6 +70,33 @@ t('the owner registers a device privately', 'ALLOW', 'amy', 'update', 'users/amy
 t('a stranger cannot read device tokens', 'DENY', 'out', 'get', 'users/amy/private/profile', { existing: { fcmTokens: ['t'] } });
 t('a stranger cannot add a device to someone', 'DENY', 'out', 'update', 'users/amy/private/profile', { existing: { fcmTokens: [] }, data: { fcmTokens: ['t'] }, extra: [get('users/amy', adult)] });
 
+// ── A2: child activity history ──────────────────────────────────────────────
+const log = { entries: [], updatedAt: 1 };
+const coMocks = [get('users/child_abc_1/private/profile', { ...kidPriv, coGuardianUids: ['co'] })];
+for (const d of ['log', 'screenTime']) {
+  const p = `users/child_abc_1/childActivity/${d}`;
+  const o = { existing: log, extra: kidMocks };
+  t(`signed out cannot read a child's ${d}`, 'DENY', null, 'get', p, o);
+  t(`a stranger cannot read a child's ${d}`, 'DENY', 'out', 'get', p, o);
+  t(`a stranger cannot list a child's ${d}`, 'DENY', 'out', 'list', 'users/child_abc_1/childActivity', o);
+  t(`a stranger cannot write a child's ${d}`, 'DENY', 'out', 'update', p, { ...o, data: log });
+  t(`a stranger cannot delete a child's ${d}`, 'DENY', 'out', 'delete', p, o);
+  t(`the child reads their ${d}`, 'ALLOW', 'child_abc_1', 'get', p, o);
+  t(`the child records ${d}`, 'ALLOW', 'child_abc_1', 'update', p, { ...o, data: log });
+  t(`a guardian reads ${d}`, 'ALLOW', 'parent', 'get', p, o);
+  t(`a guardian writes ${d}`, 'ALLOW', 'parent', 'update', p, { ...o, data: log });
+  t(`a guardian creates ${d}`, 'ALLOW', 'parent', 'create', p, { data: log, extra: kidMocks });
+  t(`a guardian deletes ${d}`, 'ALLOW', 'parent', 'delete', p, o);
+  t(`a co-guardian reads ${d}`, 'ALLOW', 'co', 'get', p, { existing: log, extra: coMocks });
+  t(`the provisioning teacher cannot read ${d}`, 'DENY', 'teach', 'get', p, { existing: log, extra: [get('users/child_abc_1/private/profile', { provisionedByTeacherUid: 'teach' })] });
+  t(`claiming a child in your own childUids opens nothing (${d})`, 'DENY', 'out', 'get', p, { existing: log, extra: [...kidMocks, get('users/out/private/profile', { childUids: ['child_abc_1'] })] });
+}
+for (const [k, v] of [['childActivityLog', [{ id: 'a' }]], ['screenTimeSummary', { totalMins: 1 }]]) {
+  t(`the child cannot put ${k} on the public doc`, 'DENY', 'child_abc_1', 'update', 'users/child_abc_1', { existing: kid, data: { ...kid, [k]: v }, extra: kidMocks });
+  t(`a guardian cannot put ${k} on the public doc`, 'DENY', 'parent', 'update', 'users/child_abc_1', { existing: kid, data: { ...kid, [k]: v }, extra: kidMocks });
+  t(`a guardian still edits a card that has a stale ${k}`, 'ALLOW', 'parent', 'update', 'users/child_abc_1', { existing: { ...kid, [k]: v }, data: { ...kid, [k]: v, displayName: 'K' }, extra: kidMocks });
+}
+
 // ── B: videos ───────────────────────────────────────────────────────────────
 const pub = { id: 'v', ownerId: 'amy', title: 'T', url: 'u', timestamp: 1, isPrivate: false };
 const priv = { ...pub, isPrivate: true };
@@ -237,30 +264,55 @@ t('a client cannot forge a purchase', 'DENY', 'out', 'create', 'purchases/p', { 
 t('a live_chat_ id does not open a private room', 'DENY', 'out', 'get', 'chat_rooms/live_chat_x/messages/m', { existing: {}, extra: [yes('chat_rooms/live_chat_x'), get('chat_rooms/live_chat_x', { type: 'PRIVATE', participants: ['a', 'b'] })] });
 t('a public live room stays open', 'ALLOW', 'out', 'get', 'chat_rooms/live_chat_y/messages/m', { existing: {}, extra: [yes('chat_rooms/live_chat_y'), get('chat_rooms/live_chat_y', { type: 'PUBLIC_LIVE', participants: [] })] });
 
+// ── Who may open a 1:1 chat with a student ──────────────────────────────────
+const pupil = { uid: 'child_abc_1', isChild: true, accountType: 'CHILD' };
+const dm = (a, priv = {}, pub = {}) => ({
+  data: { participants: [a, 'child_abc_1'], type: 'PRIVATE', updatedAt: 1 },
+  extra: [yes(`users/${a}`), yes('users/child_abc_1'), get('users/child_abc_1', pupil), get('users/child_abc_1/private/profile', { ...kidPriv, coGuardianUids: ['co'] }),
+    get(`users/${a}`, { uid: a, ...pub }), get(`users/${a}/private/profile`, priv)],
+});
+const claim = { childUids: ['child_abc_1'] };
+t('claiming a child in your own childUids opens no chat', 'DENY', 'out', 'create', 'chat_rooms/dm_x', dm('out', claim));
+t('a child cannot open a chat with an adult who only claims them', 'DENY', 'child_abc_1', 'create', 'chat_rooms/dm_x', dm('out', claim));
+t('a stranger cannot open a chat with a child', 'DENY', 'out', 'create', 'chat_rooms/dm_x', dm('out'));
+t('a guardian opens a chat with their child', 'ALLOW', 'parent', 'create', 'chat_rooms/dm_x', dm('parent'));
+t('a child opens a chat with their guardian', 'ALLOW', 'child_abc_1', 'create', 'chat_rooms/dm_x', dm('parent'));
+t('a co-guardian opens a chat with the child', 'ALLOW', 'co', 'create', 'chat_rooms/dm_x', dm('co'));
+t('a verified teacher opens a chat with a student', 'ALLOW', 'teach', 'create', 'chat_rooms/dm_x', dm('teach', {}, { teacherVerification: 'DOMAIN' }));
+t('self-declared isTeacher opens no chat with a student', 'DENY', 'out', 'create', 'chat_rooms/dm_x', dm('out', {}, { isTeacher: true }));
+t('self-chosen TEACHER account type opens no chat', 'DENY', 'out', 'create', 'chat_rooms/dm_x', dm('out', {}, { accountType: 'TEACHER', teacherVerification: 'UNVERIFIED' }));
+t('a child cannot open a chat with an unverified teacher', 'DENY', 'child_abc_1', 'create', 'chat_rooms/dm_x', dm('out', {}, { accountType: 'TEACHER' }));
+t('a child opens a chat with a verified teacher', 'ALLOW', 'child_abc_1', 'create', 'chat_rooms/dm_x', dm('teach', {}, { teacherVerification: 'ADMIN_APPROVED' }));
+t('nobody verifies themselves as a teacher', 'DENY', 'amy', 'update', 'users/amy', { existing: adult, data: { ...adult, teacherVerification: 'DOMAIN' } });
+t('nobody signs up already verified', 'DENY', 'amy', 'create', 'users/amy', { data: { ...adult, teacherVerification: 'DOMAIN' } });
+t('a teacher declares their school', 'ALLOW', 'amy', 'update', 'users/amy', { existing: adult, data: { ...adult, teacherOrg: 'Oak Elementary' } });
+// A child profile whose private half is missing (never migrated) must not be adoptable.
+t('nobody adopts an existing child that has no private doc', 'DENY', 'out', 'create', 'users/child_abc_1/private/profile', { data: { guardianUid: 'out' }, extra: [yes('users/child_abc_1'), after('users/child_abc_1', pupil)] });
+
 // ── run ─────────────────────────────────────────────────────────────────────
 const src = fs.readFileSync(process.argv[2] || new URL('../firestore.rules', import.meta.url), 'utf8');
-const body = {
-  source: { files: [{ name: 'firestore.rules', content: src }] },
-  testSuite: {
-    testCases: cases.map(c => {
-      const request = { method: c.method, path: c.path, time: new Date().toISOString() };
-      if (c.uid) request.auth = { uid: c.uid, token: { email: `${c.uid}@example.test`, email_verified: true, firebase: { sign_in_provider: 'password' } } };
-      if (c.data) request.resource = { data: c.data };
-      const tc = { expectation: c.expect, request, functionMocks: [...(c.extra || []), ...FALLBACK] };
-      if (c.existing) tc.resource = { data: c.existing };
-      return tc;
-    }),
-  },
+const testCase = c => {
+  const request = { method: c.method, path: c.path, time: new Date().toISOString() };
+  if (c.uid) request.auth = { uid: c.uid, token: { email: `${c.uid}@example.test`, email_verified: true, firebase: { sign_in_provider: 'password' } } };
+  if (c.data) request.resource = { data: c.data };
+  const tc = { expectation: c.expect, request, functionMocks: [...(c.extra || []), ...FALLBACK] };
+  if (c.existing) tc.resource = { data: c.existing };
+  return tc;
 };
-let res, out;
-for (let i = 0; i < 6; i++) {
-  res = await fetch(`https://firebaserules.googleapis.com/v1/projects/${PROJECT}:test`, { method: 'POST', headers: { Authorization: 'Bearer ' + tok.access_token, 'Content-Type': 'application/json', 'x-goog-user-project': PROJECT }, body: JSON.stringify(body) });
-  out = await res.json().catch(() => ({}));
-  if (res.status !== 503) break;
-  await new Promise(r => setTimeout(r, 2000 * (i + 1)));
-}
-if (!res.ok) { console.error(res.status, JSON.stringify(out).slice(0, 2000)); process.exit(2); }
 let bad = 0;
-(out.testResults || []).forEach((r, i) => { if (r.state !== 'SUCCESS') { bad++; console.log('FAIL', cases[i].expect, '·', cases[i].name, '→', r.state, (r.debugMessages || []).join(' ').slice(0, 220)); } });
+// The API refuses very large suites, so send them in batches.
+for (let at = 0; at < cases.length; at += 200) {
+  const batch = cases.slice(at, at + 200);
+  const body = { source: { files: [{ name: 'firestore.rules', content: src }] }, testSuite: { testCases: batch.map(testCase) } };
+  let res, out;
+  for (let i = 0; i < 6; i++) {
+    res = await fetch(`https://firebaserules.googleapis.com/v1/projects/${PROJECT}:test`, { method: 'POST', headers: { Authorization: 'Bearer ' + tok.access_token, 'Content-Type': 'application/json', 'x-goog-user-project': PROJECT }, body: JSON.stringify(body) });
+    out = await res.json().catch(() => ({}));
+    if (res.status !== 503) break;
+    await new Promise(r => setTimeout(r, 2000 * (i + 1)));
+  }
+  if (!res.ok || out.testResults?.length !== batch.length) { console.error(res.status, JSON.stringify(out).slice(0, 2000)); process.exit(2); }
+  out.testResults.forEach((r, i) => { if (r.state !== 'SUCCESS') { bad++; console.log('FAIL', batch[i].expect, '·', batch[i].name, '→', r.state, (r.debugMessages || []).join(' ').slice(0, 220)); } });
+}
 console.log(`${cases.length - bad}/${cases.length} passed`);
 process.exitCode = bad ? 1 : 0;

@@ -1914,10 +1914,6 @@ export interface UserProfile {
   birthYear?: number;
   /** Per-account safety + screen-time settings. A child's are owned by the guardian. */
   parentalControls?: ParentalControls;
-  /** Recent chronological activity log for a managed child account (viewable by parent). */
-  childActivityLog?: ChildActivityEntry[];
-  /** Today's screen-time summary (overall + per-category minutes) for a managed child account. */
-  screenTimeSummary?: ChildScreenTimeSummary;
   // ─── Learner identity & lifecycle (Education Ledger — see docs/education) ───────
   /** Login handle for a CHILD account (the only account type with no email). */
   username?: string;
@@ -1929,6 +1925,8 @@ export interface UserProfile {
   coGuardianUids?: string[];
   /** Teacher verification tier — gates the right to provision child accounts. */
   teacherVerification?: 'UNVERIFIED' | 'DOMAIN' | 'DISTRICT_SSO' | 'ADMIN_APPROVED';
+  /** School or organisation the teacher says they teach with (self-declared). */
+  teacherOrg?: string;
   /** Teaching designation. TEACHER = academic/K-12 (standards, ledger, student provisioning,
    *  verification). INSTRUCTOR = creator-economy courses (MasterClass/Skillshare-style, monetized,
    *  learners self-enroll). A user may hold both. Drives the Teaching-tab default + provisioning UI. */

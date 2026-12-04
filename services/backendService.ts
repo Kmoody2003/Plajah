@@ -56,6 +56,7 @@ import { isUnlisted, visibilityFields } from './visibility';
 import { deviceTokens } from './pushTokensCore';
 import { hydrateClassRosters } from './classRoster';
 import { fetchGuardiansOf, listenMergedProfile, readPrivateProfile, splitUserFields, withPrivateFields, writePrivateProfile, privateProfileRef } from './userPrivate';
+import { CHILD_ACTIVITY_COLLECTION, ACTIVITY_LOG_DOC, SCREEN_TIME_DOC } from './childActivityCore';
 import { isWindowsApp } from './windowsBridgeService';
 import { followNeedsApproval, requestFollow } from './socialSafetyService';
 // Social perf pass (docs/SOCIAL_MIGRATION_AND_PERF.md): paged chat, throttled typing subdoc, index fallbacks, shared room list.
@@ -6255,6 +6256,10 @@ export const listChildProfiles = async (guardianUid: string): Promise<UserProfil
 /** Remove a managed child profile + unlink it from the guardian. */
 export const deleteChildProfile = async (guardianUid: string, childUid: string): Promise<void> => {
   try {
+    // Subcollections outlive their parent doc, so the child's activity history is deleted by name.
+    for (const id of [ACTIVITY_LOG_DOC, SCREEN_TIME_DOC]) {
+      await deleteDoc(doc(db, 'users', childUid, CHILD_ACTIVITY_COLLECTION, id)).catch(() => {});
+    }
     await deleteDoc(doc(db, 'users', childUid));
     await writePrivateProfile(guardianUid, { childUids: arrayRemove(childUid) });
   } catch (e) {

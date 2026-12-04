@@ -68,6 +68,7 @@ import { ref as storageRef, deleteObject } from 'firebase/storage';
 import RichText from '../src/lib/richText';
 import ConversationBackground from './chat/ConversationBackground';
 import ChatTelaDocument, { SendTelaDocument } from './chat/ChatTelaDocument';
+import { TeacherBadge } from './TeacherVerification';
 
 // ── Extended ChatMessage with reactions + reply ───────────────────────────────
 type ExtendedMessage = ChatMessage & {
@@ -1095,6 +1096,7 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
           <h3 className="text-sm font-black uppercase tracking-wider truncate flex items-center gap-1.5">
             {protectedThread && <Shield size={12} className="text-small-orange shrink-0" aria-label="Protected thread" />}
             {roomName}
+            {room.type === 'PRIVATE' && <TeacherBadge profile={profiles[room.participants.find(id => id !== auth.currentUser?.uid) || '']} className="shrink-0" />}
           </h3>
           <div className="flex items-center gap-2">
             {typingUsers.length > 0 ? (

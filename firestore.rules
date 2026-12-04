@@ -124,7 +124,7 @@ service cloud.firestore {
       return ['ein', 'legalName', 'statementFooter', 'financeSettings', 'stripeAccountId', 'billingConnection', 'canReceiveGiving'];
     }
     function userPrivateKeys() {
-      return ['email', 'birthYear', 'dateOfBirth', 'guardianUid', 'coGuardianUids', 'provisionedByTeacherUid', 'childUids', 'parentalControls', 'masterEmail', 'aliases', 'fcmToken', 'fcmTokens'];
+      return ['email', 'birthYear', 'dateOfBirth', 'guardianUid', 'coGuardianUids', 'provisionedByTeacherUid', 'childUids', 'parentalControls', 'masterEmail', 'aliases', 'fcmToken', 'fcmTokens', 'childActivityLog', 'screenTimeSummary'];
     }
     // Existing values may be removed (the migration strips them) but never added or changed.
     function noPrivateFieldWrite() {
@@ -744,18 +744,16 @@ service cloud.firestore {
         eduUser(uid).get('childState', '') == 'SCHOOL_PROVISIONED'
       );
     }
+    // Server-written teacherVerification only: accountType and isTeacher are self-declared.
     function isTeacherUid(uid) {
-      return exists(/databases/$(database)/documents/users/$(uid)) && (
-        eduUser(uid).get('accountType', '') == 'TEACHER' ||
-        eduUser(uid).get('isTeacher', false) == true ||
-        eduUser(uid).get('teacherVerification', 'UNVERIFIED') != 'UNVERIFIED'
-      );
+      return exists(/databases/$(database)/documents/users/$(uid)) &&
+        eduUser(uid).get('teacherVerification', 'UNVERIFIED') != 'UNVERIFIED';
     }
+    // From the student's own private doc only: an adult's childUids is self-written.
     function isGuardianUidOf(adultUid, studentUid) {
       return exists(/databases/$(database)/documents/users/$(studentUid)) && (
         privProfile(studentUid).get('guardianUid', '') == adultUid ||
-        adultUid in privProfile(studentUid).get('coGuardianUids', []) ||
-        studentUid in privProfile(adultUid).get('childUids', [])
+        adultUid in privProfile(studentUid).get('coGuardianUids', [])
       );
     }
     // For a 2-person PRIVATE room: allow iff not student-involving, or the one adult
@@ -1285,6 +1283,7 @@ service cloud.firestore {
                        userId.matches('child_[A-Za-z0-9]{1,6}_[a-z0-9]{1,16}') &&
                        request.resource.data.guardianUid == request.auth.uid &&
                        !request.resource.data.keys().hasAny(['coGuardianUids', 'provisionedByTeacherUid']) &&
+                       !exists(/databases/$(database)/documents/users/$(userId)) && // never adopt an existing child
                        getAfter(/databases/$(database)/documents/users/$(userId)).data.get('isChild', false) == true));
         allow update: if docId == 'profile' && isAuthenticated() &&
                       request.resource.data.get('guardianUid', null) == resource.data.get('guardianUid', null) &&
@@ -1298,6 +1297,15 @@ service cloud.firestore {
                         (request.resource.data.get('parentalControls', null) == resource.data.get('parentalControls', null) &&
                          request.resource.data.get('birthYear', null) == resource.data.get('birthYear', null)))));
         allow delete: if docId == 'profile' && isAdmin();
+      }
+
+      // A child's activity history and screen time (services/childActivityCore): the child and their guardians;
+      // admins read. Guardians come from the child's own profile, never an adult's self-written childUids.
+      match /childActivity/{docId} {
+        allow read, write: if isOwner(userId) || (isAuthenticated() && (
+                      privProfile(userId).get('guardianUid', '') == request.auth.uid ||
+                      request.auth.uid in privProfile(userId).get('coGuardianUids', [])));
+        allow read: if isAdmin();
       }
 
       // ── Plajah Pixels projects (components/plajahPixels/services/projectService) ──
