@@ -7,7 +7,8 @@ Needs heads/<look>-lm3d.json (cameras), <look>-plajah.json + .L1/.L2.glb (the fi
 that sees that point squarely, unhidden and inside the cut-out gives it a colour, weighted by how squarely. A side
 the turntable never showed is filled from its mirror point. What no frame saw is filled in from its neighbours.
 
-The frames' lighting is baked into the colour for now (no de-lighting yet). Writes heads/<look>-albedo.png, with
+The frames' lighting is still in the colour here; scripts/avatar/delight.py takes it out afterwards (and repaints the
+lids). Writes heads/<look>-albedo.png, with
 <look>-albedo.json {uvRect: [u0, v0, u1, v1] — the part of the body's UV square the picture covers, coverage} and
 <look>-albedo-check.jpg (the head drawn with it from three sides).
 """
@@ -225,6 +226,9 @@ alpha = np.zeros((SIZE, SIZE), np.float32); alpha[ys, xs] = alpha_t
 alpha = np.maximum(alpha, cv2.dilate(alpha, np.ones((5, 5), np.uint8)) * (tid == 0))       # a little past each island's edge
 rgba = np.dstack([np.clip(filled, 0, 255).astype(np.uint8), np.clip(alpha * 255, 0, 255).astype(np.uint8)])
 cv2.imwrite(os.path.join(HEADS, f"{look}-albedo.png"), rgba)
+for stale in ("lit", "prelid"):                              # copies the later steps keep of an older picture
+    if os.path.exists(os.path.join(HEADS, f"{look}-albedo-{stale}.png")):
+        os.remove(os.path.join(HEADS, f"{look}-albedo-{stale}.png"))
 # the neck's colour (seen skin 1–5 cm above the cut): the tone the body's skin is set to, so the join doesn't show
 nk = seen_skin & (dcut_t > 0.01) & (dcut_t < 0.05) & (alpha_t > 0)
 neck = np.median(colour[nk], 0) if nk.sum() > 2000 else skin_ref * 0.9

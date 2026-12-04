@@ -10,7 +10,8 @@
  *   5. turntableOutline.py   again, against the better head (the profile's place in the picture settles)
  *   6. fitHead               final shape
  *   7. turntableTexture.py   the skin, onto the head's UV space → public/games/apex/avatar/heads/<look>.webp
- *   8. fitHead --publish     likeness + texture details → playkit/avatar/wardrobe/lookHeads.json
+ *   8. delight.py            the room's light taken out of the skin picture, lids repainted (lidSkin.py)
+ *   9. fitHead --publish     likeness + texture details → playkit/avatar/wardrobe/lookHeads.json
  * Check pictures land in D:\Plajah Runtime\avatar\bases\heads: <look>-outline.jpg, <look>-albedo-check.jpg.
  */
 import { spawnSync } from 'node:child_process';
@@ -49,6 +50,7 @@ for (const [look, hash] of Object.entries(LOOK_TURNTABLES)) {
   const ok = (textureOnly || (run('shape', SYS_PY, ['-P', 'scripts/avatar/turntableShape.py', clip, look])
     && fit(['--landmarks']) && outline() && fit([]) && outline() && fit([])))
     && run('texture', TELA_PY, ['-I', 'scripts/avatar/turntableTexture.py', clip, look, '2048', join(WEB, `${look}.webp`)])
+    && run('delight', SYS_PY, ['-P', 'scripts/avatar/delight.py', look])
     && fit(['--publish']);
   (ok ? done : failed).push(look);
   console.log(`  ${ok ? 'done' : 'FAILED'} in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
