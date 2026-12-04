@@ -49,6 +49,7 @@ const SEAT_META: Record<PulseSeatId, { label: string; color: string; gainDb: num
   lead: { label: 'Lead / Hook', color: '#FF8C00', gainDb: -2.0 },
   pad: { label: 'Pad / Atmosphere', color: '#8B5CF6', gainDb: -3.5 },
   unique: { label: 'Only Yours (Solo)', color: '#FFD166', gainDb: -1.5 },
+  guest: { label: 'Guest Musician', color: '#34D399', gainDb: -3 },
 };
 
 /**

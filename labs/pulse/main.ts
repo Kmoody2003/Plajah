@@ -12,6 +12,7 @@
 
 import { deviceSeed } from '../../services/fast/deviceSignature';
 import { getPerfTier, measurePerfTier, subscribePerfTier } from '../../services/tvPerformance';
+import { getModule } from '../../services/melos/beats/engine/InstrumentHost';
 import { downloadMidi } from '../../services/melos/beats/midiExport';
 import {
   AUDIO_TIER_SPECS,
@@ -78,6 +79,12 @@ const PERF_TIER = getPerfTier();
 const DEVICE_ENV = detectDeviceAudioEnv(PERF_TIER);
 const AUTO_DEFAULT_TIER = readStoredPulseTier() ?? provisionalAudioTier(DEVICE_ENV);
 
+// Pre-fetch & compile Plajah's Rust/WASM DSP core in the background on page load so clicking Play
+// starts Chora WASM with ZERO cold-compile stall!
+if (DEVICE_ENV.hasAudioWorklet && !DEVICE_ENV.isTV && !DEVICE_ENV.isAndroid) {
+  void getModule().catch(() => { /* fallback handled safely by budget */ });
+}
+
 function tierFromUrl(): PulseAudioTier | null {
   const t = new URLSearchParams(location.search).get('tier');
   if (t === 'studio' || t === 'tv-hybrid' || t === 'tv-fast') return t;
@@ -97,7 +104,7 @@ function applyBodyDeviceClasses() {
 applyBodyDeviceClasses();
 
 subscribePerfTier((measured) => {
-  if (measured === 'low' && URL_TIER === null && budget.tier !== 'tv-fast') {
+  if (measured === 'low' && (DEVICE_ENV.isTV || DEVICE_ENV.isAndroid) && URL_TIER === null && budget.tier !== 'tv-fast') {
     budget.setManualTier('auto', 'tv-fast');
     applyBodyDeviceClasses();
     syncTierSelect();
@@ -141,7 +148,13 @@ function computeNextPlan(fromPlan: TrackPlan = currentPlan): TrackPlan {
   if (mode === 'live') {
     const idx = currentSet.tracks.findIndex((t) => t.seed === fromPlan.seed);
     if (idx >= 0 && idx + 1 < currentSet.tracks.length) return currentSet.tracks[idx + 1];
-    return positionAt(Date.now() + 3_600_000).set.tracks[0];
+    // Advance cleanly into the next broadcast hour & update `currentSet` so we NEVER loop Track 0!
+    const curHourMs = Date.parse(`${currentSet.dateKey}T00:00:00Z`) + currentSet.utcHour * 3_600_000;
+    const nextHourSet = positionAt(Number.isFinite(curHourMs) ? curHourMs + 3_600_000 : Date.now() + 3_600_000).set;
+    currentSet = nextHourSet;
+    const candidate = nextHourSet.tracks[0];
+    if (candidate && candidate.seed !== fromPlan.seed) return candidate;
+    return nextHourSet.tracks[1] ?? { ...fromPlan, seed: (Math.imul(fromPlan.seed, 2654435761) + 1013904223) >>> 0 };
   }
   const nextSeed = (Math.imul(fromPlan.seed, 2654435761) + 1013904223) >>> 0;
   return makeStandalonePlan({ seed: nextSeed, styleId: mode });
@@ -212,6 +225,8 @@ function clearQueuedBackgroundJobs() {
   }
 }
 
+let coldWasmSettled = false;
+
 async function pumpRenderQueue() {
   if (workerBusy) return;
   workerBusy = true;
@@ -233,14 +248,18 @@ async function pumpRenderQueue() {
         pendingMap.delete(job.key);
         lastStats = res.stats;
         if (!job.forceTier) {
-          // Exclude one-time MEKA drum one-shot cold-cache warmup from synth tier budgeting so
-          // desktop laptops stay in Plajah Hybrid (real Rust/WASM synths + FX Rack).
-          const synthMs = Math.max(120, res.stats.ms - res.stats.drumWarmupMs);
-          const check = budget.recordRender(synthMs, res.stats.audioSec);
-          if (check.changed) {
-            applyBodyDeviceClasses();
-            syncTierSelect();
-            resize();
+          // Never demote desktop on the very first cold WASM compilation/worklet warm-up slice!
+          const isFirstWasmWarmup = !coldWasmSettled && useTier !== 'tv-fast';
+          if (isFirstWasmWarmup) {
+            coldWasmSettled = true;
+          } else {
+            const synthMs = Math.max(120, res.stats.ms - res.stats.drumWarmupMs);
+            const check = budget.recordRender(synthMs, res.stats.audioSec);
+            if (check.changed) {
+              applyBodyDeviceClasses();
+              syncTierSelect();
+              resize();
+            }
           }
         }
         if (printed.size > MAX_PRINTED_SLICES) {
@@ -292,6 +311,8 @@ let emergencyBusy = false;
 function triggerEmergencyFastRender(t: PulseTrack, k: number) {
   const key = keyOf(t, k);
   if (printed.has(key) || emergencyInFlight.has(key) || emergencyBusy) return;
+  // Never fake-penalize `budget.recordRender` on a one-off seek/transition underrun — real measured
+  // `renderPulsePhrase` timings in `pumpRenderQueue` decide whether the device should step down!
   emergencyInFlight.add(key);
   emergencyBusy = true;
   void renderPulsePhrase(t, k, { tier: 'tv-fast' })
@@ -451,7 +472,9 @@ function schedule() {
   for (let j = curSlice + 1; j <= Math.min(flatLimitSlice, curSlice + ahead); j++) {
     const res = schedulePlainSlice(track, j);
     if (!res.started && !res.expired && j === curSlice + 1) {
-      if (timeOf(j * PHRASE_BEATS) - ctx.currentTime < 2.0) triggerEmergencyFastRender(track, j);
+      // Only fire tv-fast rescue on genuine imminent underrun (< 0.65s remaining) so 3-4s Chora WASM
+      // renders always finish cleanly on time without premature demotion!
+      if (timeOf(j * PHRASE_BEATS) - ctx.currentTime < 0.65) triggerEmergencyFastRender(track, j);
     }
   }
 
@@ -590,16 +613,11 @@ async function seek(beat: number) {
   const key = keyOf(track, k);
   if (!printed.has(key)) {
     setStatus(`Tuning ${track.style.name} · ${budget.spec.label}…`);
-    if (workerBusy) {
-      // Previous track/phrase is still finishing in the background worker — print the target slice
-      // immediately in ~250ms via tv-fast so seek/Drop starts playing with ZERO dead air!
-      const fastRes = await renderPulsePhrase(track, k, { tier: 'tv-fast' });
-      printed.set(key, fastRes);
-      lastStats = fastRes.stats;
-      if (printed.size > MAX_PRINTED_SLICES) printed.delete(printed.keys().next().value!);
-    } else {
-      await requestPhrase(track, k, { urgent: true });
-    }
+    // Queue k+1 immediately behind k so lookahead begins the exact millisecond k finishes!
+    const totalSlices = Math.ceil((track.bars * 4) / PHRASE_BEATS);
+    const pNow = requestPhrase(track, k, { urgent: true });
+    if (k + 1 < totalSlices) void requestPhrase(track, k + 1, { urgent: true });
+    await pNow;
   }
   if (token !== seekToken || !ctx) return;
   startBeat = clampedBeat;
@@ -878,8 +896,8 @@ const sceneOptions = [
 const tierOptions = [
   `<option value="auto">DSP: Auto (${AUDIO_TIER_SPECS[budget.tier].label})</option>`,
   `<option value="tv-fast">DSP: TV Native</option>`,
-  `<option value="tv-hybrid">DSP: Hybrid</option>`,
-  `<option value="studio">DSP: Studio WASM</option>`,
+  `<option value="tv-hybrid">DSP: Chora WASM</option>`,
+  `<option value="studio">DSP: Studio Master</option>`,
 ].join('');
 
 ui.innerHTML = `
@@ -972,8 +990,8 @@ styleSel.onchange = () => {
   } else {
     target = makeStandalonePlan({ seed: ((Date.now() ^ (Math.random() * 0xffffff)) >>> 0), styleId: mode });
   }
-  // When already playing, beatmatch & blend into the newly picked genre instead of hard-cutting!
-  mixIntoPlanLive(target);
+  // Switch immediately to the chosen genre so auditing styles feels instant (Next & auto-end still beatmatch!)
+  loadNewTrackImmediate(target, true);
 };
 
 tierSel.onchange = () => {

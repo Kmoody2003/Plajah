@@ -131,6 +131,7 @@ import { planBaseBytes } from './services/drive/allocation';
 import { readRegistry as readEditionRegistry, licenceActive, entitledEditions, editionOf, type BookVersionStamp } from './services/bookEditions/policy';
 import { createLedgerRouter, appendLedger } from './routes/ledger';
 import { createChoraContribRouter } from './routes/choraContrib';
+import { createPulseRemixRouter } from './routes/pulseRemix';
 import { createLabelRouter } from './routes/labels';
 import { createBackShowRouter } from './routes/backShow';
 import { createLegalAcceptanceRouter } from './routes/legalAcceptance';
@@ -16035,6 +16036,8 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   // Licence + rights ledger (hash-chained, server-written): my licence history, and an author's audit view.
   app.use('/api/ledger', createLedgerRouter({ authMiddleware, isAdmin: isPlatformAdminReq }));
   app.use('/api/chora/contrib', createChoraContribRouter({ authMiddleware }));
+  // Pulse 8.3 "Remix this song yourself": sends the song on air to the user's Chora Studio, inside a server-checked window.
+  app.use('/api/pulse/remix', express.json({ limit: '4kb' }), createPulseRemixRouter({ authMiddleware }));
   app.use('/api/labels', express.json({ limit: '10mb' }), createLabelRouter({ cas: restCas }));
   app.use('/api/back-show', express.json({ limit: '64kb' }), createBackShowRouter({
     cas: restCas, getStripe: () => getStripe(), trustedRequestOrigin: (req: any) => trustedRequestOrigin(req),

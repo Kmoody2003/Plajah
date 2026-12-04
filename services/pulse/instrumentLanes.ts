@@ -1,0 +1,121 @@
+// Pulse 8.3 — in-engine automation lanes (docs/pulse/pulse-composition-plan.md §3.5, Phase 3).
+//
+// The arrangement writes a cutoff lane per seat (filtered intro, rising build, open drop). Before
+// Phase 3 that lane only drove a Web Audio biquad on the rendered stem — a fixed 12 dB filter over
+// the whole synth, the "cheap filter on a bounce" sound. Here the same lane drives the instrument's
+// OWN filter (ONDA/AURA/BAJO VCF 1, VOLTA's ladder + SVF) with frame-stamped `paramsAt` writes, so
+// the sweep happens before the drive, the resonance and the unison stack, the way a producer rides
+// a synth's cutoff. The lane is read relative to the preset: 0.85 = the preset as designed, lower
+// closes it, the top of a build opens it past the preset. Builds also widen the unison stack.
+import type { Instrument } from '../melos/beats/engine/InstrumentHost';
+import { P as ONDA_P, F as ONDA_F, flt as ondaFlt } from '../melos/instruments/onda/params';
+import { VOLTA } from '../melos/instruments/volta/params';
+import type { PulseSeatId } from './algorithms';
+import type { SeatRecipe } from './styles';
+import { autoValueAt, type PulseTrack } from './trackGenerator';
+
+/** Lane value at which the preset plays exactly as designed. */
+export const LANE_NEUTRAL = 0.85;
+/** How far one unit of lane moves the engine cutoff (normalised, log-frequency) knob. */
+const LANE_SPAN = 0.78;
+/** Updates per beat — 8 keeps a sweep smooth without flooding the worklet queue. */
+const STEPS_PER_BEAT = 8;
+
+/** The cutoff params of each engine that has a filter the lane can ride. */
+export function cutoffParamsFor(engine: SeatRecipe['engine']): number[] {
+  switch (engine) {
+    case 'onda': case 'aura': case 'bajo': return [ondaFlt(0, ONDA_F.CUTOFF)];
+    case 'volta': return [VOLTA.LADDER_CUTOFF, VOLTA.SVF_CUTOFF];
+    default: return []; // LYRA / VELA are physical models: their tone is the player, not a VCF
+  }
+}
+
+/** Lowest the lane may push each seat's filter (normalised) — bass never loses its fundamental. */
+const FLOOR: Partial<Record<PulseSeatId, number>> = { bass: 0.3, harmony: 0.14, pad: 0.12, lead: 0.18, unique: 0.3 };
+
+export function engineCutoff(base: number, lane: number, seat: PulseSeatId): number {
+  const v = base + (lane - LANE_NEUTRAL) * LANE_SPAN;
+  return Math.max(FLOOR[seat] ?? 0.12, Math.min(0.99, v));
+}
+
+/** Filter-env amount (bipolar, 0.5 = none) scaled by how open the lane is. */
+export function envDepthFor(baseEnv: number, lane: number): number {
+  const k = Math.max(0.2, Math.min(1, (lane - 0.2) / (LANE_NEUTRAL - 0.2)));
+  return 0.5 + (baseEnv - 0.5) * k;
+}
+
+/** 0..1 progress through a build section at `beat`, else 0. */
+export function buildProgressAt(track: PulseTrack, beat: number): number {
+  const bar = beat / 4;
+  for (const s of track.sections) {
+    if (bar < s.startBar || bar >= s.startBar + s.bars) continue;
+    return s.section === 'build' ? Math.max(0, Math.min(1, (bar - s.startBar) / Math.max(1, s.bars))) : 0;
+  }
+  return 0;
+}
+
+/**
+ * Schedule the seat's automation lanes into the instrument for beats [b0, b1). Returns true when
+ * the engine took the cutoff lane (the stem's post-render filter should then stay static).
+ */
+export function scheduleInstrumentLanes(opts: {
+  inst: Instrument;
+  track: PulseTrack;
+  seatId: PulseSeatId;
+  recipe: SeatRecipe;
+  b0: number;
+  b1: number;
+  frameAt: (beat: number) => number;
+}): boolean {
+  const { inst, track, seatId, recipe, b0, b1, frameAt } = opts;
+  const ids = cutoffParamsFor(recipe.engine);
+  if (!ids.length) return false;
+  const bases = ids.map((id) => inst.paramValue(id));
+  if (bases.some((b) => b === undefined)) return false;
+  const hasLane = track.automation.some((pt) => pt.seat === seatId && pt.target === 'cutoff');
+  if (!hasLane) return false;
+
+  // Ride the filter envelope with the cutoff: a closed lane with the preset's full Env 2 amount
+  // still opens on every note (the filter "quacks" brighter than the lane wants). Scale the env
+  // depth toward zero as the lane closes — the way a producer pulls Env Amt down for a filtered intro.
+  const envId = recipe.engine === 'volta' ? undefined : ondaFlt(0, ONDA_F.ENV_AMT);
+  const baseEnv = envId !== undefined ? inst.paramValue(envId) : undefined;
+
+  // Unison widening across builds (ONDA-family stacks only; the lead and chords carry the lift).
+  const stack = (recipe.engine === 'onda' || recipe.engine === 'aura') && (seatId === 'harmony' || seatId === 'lead' || seatId === 'pad');
+  const baseDetune = stack ? inst.paramValue(ONDA_P.UNISON_DETUNE) : undefined;
+  const baseWidth = stack ? inst.paramValue(ONDA_P.UNISON_WIDTH) : undefined;
+
+  const step = 1 / STEPS_PER_BEAT;
+  let last: number[] = [];
+  for (let b = b0; b < b1 + 1e-6; b += step) {
+    const lane = autoValueAt(track, seatId, 'cutoff', b, LANE_NEUTRAL);
+    const entries: Array<[number, number]> = ids.map((id, i) => [id, engineCutoff(bases[i]!, lane, seatId)]);
+    if (envId !== undefined && baseEnv !== undefined) entries.push([envId, envDepthFor(baseEnv, lane)]);
+    if (baseDetune !== undefined && baseWidth !== undefined) {
+      const lift = buildProgressAt(track, b);
+      entries.push([ONDA_P.UNISON_DETUNE, Math.min(1, baseDetune + lift * 0.14)]);
+      entries.push([ONDA_P.UNISON_WIDTH, Math.min(1, baseWidth + lift * 0.22)]);
+    }
+    const values = entries.map((e) => e[1]);
+    // Skip writes that would not move anything (long flat drops).
+    if (last.length === values.length && values.every((v, i) => Math.abs(v - last[i]) < 0.002)) continue;
+    last = values;
+    inst.paramsAt(Math.max(0, frameAt(b)), entries);
+  }
+  return true;
+}
+
+/**
+ * Linear gain that approximates the level a closed filter removes over beats [b0, b1): about
+ * 12 dB per unit of lane below neutral on bright seats, 5 dB on bass (its energy is the
+ * fundamental, which the floor keeps), never more than 9 dB.
+ */
+export function laneLevelLoss(track: PulseTrack, seatId: PulseSeatId, b0: number, b1: number): number {
+  let sum = 0, n = 0;
+  for (let b = b0; b < b1; b += 0.5) { sum += Math.max(0, LANE_NEUTRAL - autoValueAt(track, seatId, 'cutoff', b, LANE_NEUTRAL)); n++; }
+  if (!n) return 1;
+  const dbPerUnit = seatId === 'bass' ? 5 : 12;
+  const lossDb = Math.min(9, (sum / n) * dbPerUnit);
+  return Math.pow(10, -lossDb / 20);
+}

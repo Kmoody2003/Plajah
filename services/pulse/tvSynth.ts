@@ -110,8 +110,15 @@ function pickArchetype(seatId: PulseSeatId, recipe: SeatRecipe, track: PulseTrac
     return 'dubstep-wobble';
   }
   if (seatId === 'bass') {
-    if (track.style.bassPattern === 'wobble-dubstep') return 'dubstep-wobble';
-    if (p.includes('808') || p.includes('spinz') || p.includes('drill') || track.style.bassPattern === 'booty-808') {
+    if (track.style.bassPattern === 'wobble-dubstep' || track.style.bassPattern === 'riddim-chop') return 'dubstep-wobble';
+    if (
+      p.includes('808') ||
+      p.includes('spinz') ||
+      p.includes('drill') ||
+      track.style.bassPattern === 'booty-808' ||
+      track.style.bassPattern === 'grime-eski' ||
+      track.style.bassPattern === 'glitch-stutter'
+    ) {
       return '808-sub';
     }
     if (p.includes('log') || track.style.bassPattern === 'log-drum') return 'log-drum';
@@ -127,14 +134,18 @@ function pickArchetype(seatId: PulseSeatId, recipe: SeatRecipe, track: PulseTrac
     return recipe.engine === 'vela' || p.includes('choir') || p.includes('wash') ? 'choir-pad' : 'supersaw';
   }
   if (recipe.engine === 'lyra') {
-    if (p.includes('sax') || p.includes('horn') || p.includes('brass')) return 'solo-brass';
+    if (p.includes('sax') || p.includes('horn') || p.includes('brass') || p.includes('trumpet') || p.includes('flugel')) return 'solo-brass';
+    if (p.includes('funk') || p.includes('strat') || p.includes('flamenco') || p.includes('bossa') || p.includes('12string') || p.includes('clean')) return 'pluck-stab';
     return 'rhodes-tine';
   }
   if (recipe.engine === 'vela') {
-    if (p.includes('vibraphone') || p.includes('koto') || p.includes('bell')) return 'bell-arp';
+    if (p.includes('vibraphone') || p.includes('koto') || p.includes('bell') || p.includes('marimba') || p.includes('steelpan') || p.includes('rin') || p.includes('bonang') || p.includes('kalimba')) return 'bell-arp';
     return 'choir-pad';
   }
-  if (p.includes('supersaw') || p.includes('hypersaw') || p.includes('anthem saw') || p.includes('future bass') || p.includes('monolith') || p.includes('juno') || p.includes('swell')) {
+  if (p.includes('cp70') || p.includes('rhodes') || p.includes('wurli') || p.includes('suitcase')) {
+    return 'rhodes-tine';
+  }
+  if (p.includes('supersaw') || p.includes('hypersaw') || p.includes('anthem saw') || p.includes('future bass') || p.includes('monolith') || p.includes('juno') || p.includes('swell') || p.includes('cerrone') || p.includes('solina')) {
     return 'supersaw';
   }
   if (p.includes('acid') || p.includes('303') || p.includes('serge') || p.includes('buchla')) {
@@ -143,7 +154,7 @@ function pickArchetype(seatId: PulseSeatId, recipe: SeatRecipe, track: PulseTrac
   if (p.includes('brass') || p.includes('cs80') || p.includes('prophet') || p.includes('sync') || p.includes('afterlife') || p.includes('worm')) {
     return 'solo-brass';
   }
-  if (p.includes('bell') || p.includes('kalimba') || p.includes('marimba') || p.includes('wooden') || p.includes('tine') || p.includes('dyno') || p.includes('harp') || p.includes('glitter') || p.includes('quiet storm')) {
+  if (p.includes('bell') || p.includes('kalimba') || p.includes('marimba') || p.includes('wooden') || p.includes('tine') || p.includes('dyno') || p.includes('harp') || p.includes('glitter') || p.includes('quiet storm') || p.includes('celesta') || p.includes('tokyo') || p.includes('sakamoto')) {
     return 'bell-arp';
   }
   return 'pluck-stab';
@@ -170,64 +181,45 @@ export function scheduleNativeTvSeat(opts: {
   const at = (beat: number) => Math.max(0.001, (beat - b0) * spb);
   const arch = pickArchetype(seatId, recipe, track);
 
-  // Per-seat automated master tone filter (sweeps smoothly across builds, drops & breakdowns!)
+  // Clean stationary tone filter parked in each synth's warm designed sweet spot (NO filter sweeps!)
   const busFilter = ctx.createBiquadFilter();
   busFilter.type = 'lowpass';
   busFilter.Q.value =
-    arch === 'acid-303' ? 5.5
-      : arch === 'razor-lead' ? 2.4
-        : arch === 'supersaw' ? 1.4
-          : 1.1;
+    arch === 'acid-303' ? 4.2
+      : arch === 'razor-lead' ? 1.8
+        : 0.9;
 
-  const hasAuto = track.automation.some((a) => a.seat === seatId);
   const baseCutoffHz =
     seatId === 'bass'
-      ? (arch === 'dubstep-wobble' ? 4200 : arch === 'acid-303' ? 1400 : arch === '808-sub' ? 520 : arch === 'sub-club' ? 680 : 1100)
+      ? (arch === 'dubstep-wobble' ? 4800 : arch === 'acid-303' ? 1600 : arch === '808-sub' ? 560 : arch === 'sub-club' ? 760 : 1200)
       : arch === 'razor-lead'
-        ? 11500
+        ? 9200
         : arch === 'flute-breath'
-          ? 7600
+          ? 7400
           : arch === 'choir-pad'
-            ? 2600
-            : 6500;
+            ? 3200
+            : 6800;
   busFilter.frequency.setValueAtTime(baseCutoffHz, 0);
 
-  if (hasAuto) {
-    for (let b = b0; b <= b1; b += 1.0) {
-      const c = autoValueAt(track, seatId, 'cutoff', b, -1);
-      const q = autoValueAt(track, seatId, 'resonance', b, -1);
-      if (c >= 0) {
-        const minHz = seatId === 'bass' ? (arch === 'dubstep-wobble' ? 420 : 140) : 280;
-        const maxHz = seatId === 'bass' ? (arch === 'dubstep-wobble' ? 6800 : 2800) : 14500;
-        const hz = minHz * Math.pow(maxHz / minHz, Math.max(0.05, Math.min(1, c)));
-        busFilter.frequency.linearRampToValueAtTime(hz, at(b));
-      }
-      if (q >= 0) {
-        busFilter.Q.linearRampToValueAtTime(0.8 + q * (arch === 'acid-303' ? 8.5 : 4.2), at(b));
-      }
-    }
-  }
-
-  // Open hi-fi tone ceiling (17.8 kHz on synths — ZERO muffled AM-radio rolloff!)
+  // Smooth warm analog hi-fi ceiling (13.5 kHz on synths — lush & open with ZERO digital fizz or white noise!)
   const velvetCap = ctx.createBiquadFilter();
   velvetCap.type = 'lowpass';
-  velvetCap.Q.value = 0.55;
+  velvetCap.Q.value = 0.6;
   velvetCap.frequency.value =
     seatId === 'bass'
-      ? (arch === 'dubstep-wobble' ? 10500 : 7200)
+      ? (arch === 'dubstep-wobble' ? 8800 : 5200)
       : arch === 'razor-lead'
-        ? 16800
-        : 17800;
+        ? 12400
+        : 13500;
 
   if (arch === 'razor-lead') {
     const presence = ctx.createBiquadFilter();
     presence.type = 'peaking';
-    presence.frequency.value = 3200;
+    presence.frequency.value = 2800;
     presence.Q.value = 0.9;
-    presence.gain.value = 1.6;
+    presence.gain.value = 1.4;
     busFilter.connect(presence).connect(velvetCap).connect(dest);
   } else if (arch === 'acid-303' || arch === 'reese') {
-    // Subtle warm harmonic sheen ONLY on acid-303 & reese (clean punchy subs stay 100% distortion-free!)
     const shaper = ctx.createWaveShaper();
     shaper.curve = getWarmCurve();
     shaper.oversample = 'none';
@@ -235,6 +227,21 @@ export function scheduleNativeTvSeat(opts: {
   } else {
     busFilter.connect(velvetCap).connect(dest);
   }
+
+  // Shared seat-level stereo bus panners (allocated ONCE per seat instead of 200x per phrase!)
+  // Preserves full panoramic 3D stereo separation while cutting OfflineAudioContext node count by >65%!
+  const busPanL = ctx.createStereoPanner();
+  busPanL.pan.value = -0.82;
+  const busPanR = ctx.createStereoPanner();
+  busPanR.pan.value = 0.82;
+  const busPanMidL = ctx.createStereoPanner();
+  busPanMidL.pan.value = -0.56;
+  const busPanMidR = ctx.createStereoPanner();
+  busPanMidR.pan.value = 0.56;
+  busPanL.connect(busFilter);
+  busPanR.connect(busFilter);
+  busPanMidL.connect(busFilter);
+  busPanMidR.connect(busFilter);
 
   // Schedule each MIDI note using its genre-calibrated C++ synth topology
   let prevHz = 0;
@@ -294,7 +301,9 @@ export function scheduleNativeTvSeat(opts: {
         const lfoHz = Math.max(0.6, Math.min(24, 1 / (spb * wobbleBeats)));
         const vowel = Math.max(0, Math.min(1, n.vowel ?? 0.42));
 
-        // 1. Rock-solid mono pure sine sub (bypasses growl distortion & gate!)
+        // 1. Rock-solid mono pure sine sub (bypasses growl distortion & gate!) + elastic pitch bend!
+        const bendMul = n.pitchBend ? Math.pow(2, Math.max(-12, Math.min(12, n.pitchBend)) / 12) : 1.0;
+        const bendEndHz = Math.max(28, Math.min(440, hz * bendMul));
         const sub = ctx.createOscillator();
         sub.type = 'sine';
         if (n.slide && prevHz > 20) {
@@ -303,6 +312,9 @@ export function scheduleNativeTvSeat(opts: {
         } else {
           sub.frequency.setValueAtTime(hz, start);
         }
+        if (n.pitchBend && dur > 0.10) {
+          sub.frequency.exponentialRampToValueAtTime(bendEndHz, start + dur * 0.88);
+        }
         const subEnv = ctx.createGain();
         subEnv.gain.setValueAtTime(0.0001, start);
         subEnv.gain.linearRampToValueAtTime(0.46 * vel, start + 0.006);
@@ -310,15 +322,15 @@ export function scheduleNativeTvSeat(opts: {
         subEnv.gain.exponentialRampToValueAtTime(0.001, stopT - 0.02);
         sub.connect(subEnv).connect(busFilter);
 
-        // 2. Growl harmonic oscillator stack (2 detuned saws + octave-up square + metallic FM mod)
+        // 2. Growl harmonic oscillator stack (2 detuned saws + octave-up square + metallic/frog FM mod)
         const growlSum = ctx.createGain();
         growlSum.gain.value = 0.58;
         const fmMod = ctx.createOscillator();
         fmMod.type = 'sine';
-        // Harmonic ratio 2.0 or 3.0 gives that unmistakable snarling metallic/yoi overtone!
-        fmMod.frequency.setValueAtTime(hz * (n.accent ? 3.0 : 2.0), start);
+        // Non-integer 1.414 on frog croaks for wet clank, harmonic 2.0/3.0 on talking snarls!
+        fmMod.frequency.setValueAtTime(hz * (n.croak ? 1.414 : n.accent ? 3.0 : 2.0), start);
         const fmGain = ctx.createGain();
-        fmGain.gain.setValueAtTime(hz * (n.accent ? 2.2 : 1.1), start);
+        fmGain.gain.setValueAtTime(hz * (n.croak ? 3.2 : n.accent ? 2.2 : 1.1), start);
         fmMod.connect(fmGain);
 
         for (const [type, det, octMul] of [
@@ -333,6 +345,9 @@ export function scheduleNativeTvSeat(opts: {
             osc.frequency.exponentialRampToValueAtTime(hz * octMul, start + 0.065);
           } else {
             osc.frequency.setValueAtTime(hz * octMul, start);
+          }
+          if (n.pitchBend && dur > 0.10) {
+            osc.frequency.exponentialRampToValueAtTime(bendEndHz * octMul, start + dur * 0.88);
           }
           osc.detune.value = det;
           fmGain.connect(osc.frequency);
@@ -519,11 +534,12 @@ export function scheduleNativeTvSeat(opts: {
         fmG.gain.exponentialRampToValueAtTime(1.0, start + Math.min(0.06, dur));
         fm.connect(fmG);
 
-        const layers: Array<{ type: OscillatorType; det: number; pan: number }> = [
-          { type: 'sawtooth', det: -16, pan: -0.68 },
-          { type: 'sawtooth', det: 16, pan: 0.68 },
-          { type: 'square', det: 4, pan: 0 },
+        const layers: Array<{ type: OscillatorType; det: number; out: AudioNode }> = [
+          { type: 'sawtooth', det: -16, out: busPanMidL },
+          { type: 'sawtooth', det: 16, out: busPanMidR },
+          { type: 'square', det: 4, out: busFilter },
         ];
+        // Note: per-note filter feeds env -> shared stereo bus!
         for (const l of layers) {
           const osc = ctx.createOscillator();
           osc.type = l.type;
@@ -531,7 +547,6 @@ export function scheduleNativeTvSeat(opts: {
             osc.frequency.setValueAtTime(prevHz, start);
             osc.frequency.exponentialRampToValueAtTime(hz, start + 0.055);
           } else if (n.accent) {
-            // Subtle Hoover razor pitch snap!
             osc.frequency.setValueAtTime(hz * 1.035, start);
             osc.frequency.exponentialRampToValueAtTime(hz, start + 0.026);
           } else {
@@ -539,16 +554,14 @@ export function scheduleNativeTvSeat(opts: {
           }
           osc.detune.value = l.det;
           fmG.connect(osc.frequency);
-          if (l.pan !== 0) {
-            const p = ctx.createStereoPanner();
-            p.pan.value = l.pan;
-            osc.connect(p).connect(f);
-          } else {
-            osc.connect(f);
-          }
+          osc.connect(f);
           osc.start(start);
           osc.stop(stopT);
         }
+        // Subtle stereo spread via alternating shared bus pans (zero per-note panner allocation!)
+        env.disconnect();
+        env.connect(n.midi % 2 === 0 ? busPanMidL : busPanMidR);
+        env.connect(busFilter);
         fm.start(start);
         fm.stop(stopT);
         break;
@@ -586,10 +599,10 @@ export function scheduleNativeTvSeat(opts: {
         }
         const f = ctx.createBiquadFilter();
         f.type = 'lowpass';
-        f.Q.value = n.accent ? 8.0 : 4.2;
-        const peakF = Math.min(8200, hz * (n.accent ? 15 : 8));
+        f.Q.value = n.accent ? 7.5 : 3.8;
+        const peakF = Math.min(6800, hz * (n.accent ? 13 : 7));
         f.frequency.setValueAtTime(peakF, start);
-        f.frequency.exponentialRampToValueAtTime(Math.max(140, hz * 2.1), start + Math.min(0.24, dur));
+        f.frequency.exponentialRampToValueAtTime(Math.max(140, hz * 2.0), start + Math.min(0.24, dur));
 
         const env = ctx.createGain();
         env.gain.setValueAtTime(0.0001, start);
@@ -603,29 +616,30 @@ export function scheduleNativeTvSeat(opts: {
         break;
       }
       case 'reese': {
-        // Wide Liquid DnB Reese: dead-mono sine sub + wide stereo detuned saws (-0.78 / +0.78)!
+        // Wide Liquid DnB Reese: dead-mono sine sub + wide stereo detuned saws via shared busPanL/R!
         const sub = ctx.createOscillator();
         sub.type = 'sine';
         sub.frequency.setValueAtTime(n.slide && prevHz > 20 ? prevHz : hz, start);
         if (n.slide && prevHz > 20) sub.frequency.exponentialRampToValueAtTime(hz, start + 0.09);
 
-        const env = ctx.createGain();
-        env.gain.setValueAtTime(0.0001, start);
-        env.gain.linearRampToValueAtTime(0.50 * vel, start + 0.015);
-        env.gain.setValueAtTime(0.45 * vel, start + Math.max(0.04, dur - 0.04));
-        env.gain.exponentialRampToValueAtTime(0.001, start + dur + 0.14);
-        sub.connect(env).connect(busFilter);
+        const subEnv = ctx.createGain();
+        subEnv.gain.setValueAtTime(0.0001, start);
+        subEnv.gain.linearRampToValueAtTime(0.50 * vel, start + 0.015);
+        subEnv.gain.setValueAtTime(0.45 * vel, start + Math.max(0.04, dur - 0.04));
+        subEnv.gain.exponentialRampToValueAtTime(0.001, start + dur + 0.14);
+        sub.connect(subEnv).connect(busFilter);
 
-        for (const [det, pan] of [[-16, -0.78], [16, 0.78]] as const) {
+        for (const [det, targetPan] of [[-16, busPanL], [16, busPanR]] as const) {
           const saw = ctx.createOscillator();
           saw.type = 'sawtooth';
           saw.frequency.setValueAtTime(hz, start);
           saw.detune.value = det;
           const sg = ctx.createGain();
-          sg.gain.value = 0.28;
-          const sp = ctx.createStereoPanner();
-          sp.pan.value = pan;
-          saw.connect(sg).connect(sp).connect(env);
+          sg.gain.setValueAtTime(0.0001, start);
+          sg.gain.linearRampToValueAtTime(0.14 * vel, start + 0.018);
+          sg.gain.setValueAtTime(0.12 * vel, start + Math.max(0.04, dur - 0.04));
+          sg.gain.exponentialRampToValueAtTime(0.0006, start + dur + 0.14);
+          saw.connect(sg).connect(targetPan);
           saw.start(start);
           saw.stop(start + dur + 0.16);
         }
@@ -642,13 +656,13 @@ export function scheduleNativeTvSeat(opts: {
         saw.type = 'sawtooth';
         saw.frequency.setValueAtTime(hz, start);
         const sawG = ctx.createGain();
-        sawG.gain.value = 0.42;
+        sawG.gain.value = 0.40;
 
         const f = ctx.createBiquadFilter();
         f.type = 'lowpass';
-        f.Q.value = 1.6;
-        f.frequency.setValueAtTime(Math.min(2600, hz * 9), start);
-        f.frequency.exponentialRampToValueAtTime(Math.max(120, hz * 2.4), start + Math.min(0.22, dur));
+        f.Q.value = 1.5;
+        f.frequency.setValueAtTime(Math.min(2200, hz * 8), start);
+        f.frequency.exponentialRampToValueAtTime(Math.max(120, hz * 2.2), start + Math.min(0.22, dur));
 
         const env = ctx.createGain();
         env.gain.setValueAtTime(0.0001, start);
@@ -664,29 +678,34 @@ export function scheduleNativeTvSeat(opts: {
         break;
       }
       case 'supersaw': {
-        // Massive panoramic 5-oscillator stereo supersaw wall (full L-to-R fan: -0.90..+0.90!)
-        const voices: Array<[number, number]> = [[-24, -0.90], [-10, -0.46], [0, 0], [10, 0.46], [24, 0.90]];
-        const env = ctx.createGain();
-        const atk = seatId === 'pad' ? 0.18 : 0.012;
-        const rel = seatId === 'pad' ? 0.48 : 0.18;
-        env.gain.setValueAtTime(0.0001, start);
-        env.gain.linearRampToValueAtTime(0.14 * vel, start + atk);
-        env.gain.setValueAtTime(0.11 * vel, start + Math.max(atk + 0.01, dur));
-        env.gain.exponentialRampToValueAtTime(0.0005, start + dur + rel);
-        env.connect(busFilter);
+        // Warm Expensive Analog Juno/Diva Stereo Supersaw: 3 detuned oscillators fanned L / Center / R
+        // through a warm resonant filter envelope (ZERO raw buzzing sawtooth fizz, 60% fewer nodes!)
+        const f = ctx.createBiquadFilter();
+        f.type = 'lowpass';
+        f.Q.value = seatId === 'pad' ? 1.1 : 1.6;
+        const startHz = seatId === 'pad' ? Math.min(2800, hz * 5.2) : Math.min(4800, hz * 7.5);
+        const holdHz = seatId === 'pad' ? Math.min(1350, hz * 2.4) : Math.min(1950, hz * 3.0);
+        f.frequency.setValueAtTime(startHz, start);
+        f.frequency.exponentialRampToValueAtTime(Math.max(340, holdHz), start + Math.min(0.32, dur + 0.08));
 
-        for (const [det, pan] of voices) {
+        const atk = seatId === 'pad' ? 0.22 : 0.012;
+        const rel = seatId === 'pad' ? 0.48 : 0.18;
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, start);
+        env.gain.linearRampToValueAtTime(0.18 * vel, start + atk);
+        env.gain.setValueAtTime(0.14 * vel, start + Math.max(atk + 0.01, dur));
+        env.gain.exponentialRampToValueAtTime(0.0005, start + dur + rel);
+        f.connect(env);
+        // Alternate chord voices gently across L / Center / R shared stereo buses for lush width!
+        const panTarget = n.midi % 3 === 0 ? busPanL : n.midi % 3 === 1 ? busPanR : busFilter;
+        env.connect(panTarget);
+
+        for (const det of [-18, 0, 18]) {
           const osc = ctx.createOscillator();
           osc.type = 'sawtooth';
           osc.frequency.setValueAtTime(hz, start);
           osc.detune.value = det;
-          if (pan !== 0) {
-            const p = ctx.createStereoPanner();
-            p.pan.value = pan;
-            osc.connect(p).connect(env);
-          } else {
-            osc.connect(env);
-          }
+          osc.connect(f);
           osc.start(start);
           osc.stop(start + dur + rel + 0.02);
         }
@@ -694,7 +713,7 @@ export function scheduleNativeTvSeat(opts: {
       }
       case 'rhodes-tine':
       case 'bell-arp': {
-        // Warm FM Electric Piano / Harp / Kalimba with classic Suitcase Stereo Auto-Pan shimmer!
+        // Warm FM Electric Piano / Harp / Kalimba routed across shared stereo buses (Suitcase stereo!)
         const car = ctx.createOscillator();
         car.type = 'sine';
         car.frequency.setValueAtTime(hz, start);
@@ -702,15 +721,15 @@ export function scheduleNativeTvSeat(opts: {
         mod.type = 'sine';
         mod.frequency.setValueAtTime(hz * (arch === 'bell-arp' ? 3.0 : 2.0), start);
         const modG = ctx.createGain();
-        modG.gain.setValueAtTime(hz * (arch === 'bell-arp' ? 1.8 : 0.9) * vel, start);
-        modG.gain.exponentialRampToValueAtTime(0.5, start + Math.min(0.45, dur + 0.15));
+        modG.gain.setValueAtTime(hz * (arch === 'bell-arp' ? 1.5 : 0.75) * vel, start);
+        modG.gain.exponentialRampToValueAtTime(0.5, start + Math.min(0.42, dur + 0.14));
         mod.connect(modG).connect(car.frequency);
 
         const body = ctx.createOscillator();
         body.type = 'triangle';
         body.frequency.setValueAtTime(hz, start);
         const bodyG = ctx.createGain();
-        bodyG.gain.value = 0.25;
+        bodyG.gain.value = 0.28;
 
         const env = ctx.createGain();
         env.gain.setValueAtTime(0.0001, start);
@@ -718,55 +737,49 @@ export function scheduleNativeTvSeat(opts: {
         env.gain.exponentialRampToValueAtTime(0.08 * vel, start + Math.max(0.15, dur));
         env.gain.exponentialRampToValueAtTime(0.0006, start + dur + 0.35);
 
-        const stereoP = ctx.createStereoPanner();
-        // Smooth stereo vibrato/suitcase panning across the keyboard & beat!
-        stereoP.pan.value = Math.max(-0.62, Math.min(0.62, Math.sin(n.beat * 0.75 + (n.midi - 60) * 0.18) * 0.50));
-
         car.connect(env);
         body.connect(bodyG).connect(env);
-        env.connect(stereoP).connect(busFilter);
+        env.connect((n.midi + Math.floor(n.beat)) % 2 === 0 ? busPanMidL : busPanMidR);
         car.start(start); mod.start(start); body.start(start);
         const stopT = start + dur + 0.38;
         car.stop(stopT); mod.stop(stopT); body.stop(stopT);
         break;
       }
       case 'choir-pad': {
-        // VELA-inspired wide panoramic stereo choir & vocal formant pad (-0.84 / 0 / +0.84!)
+        // VELA-inspired wide velvety stereo choir & vocal formant pad (uses shared busPanL/R!)
         const f1 = ctx.createBiquadFilter();
-        f1.type = 'bandpass'; f1.frequency.value = 720; f1.Q.value = 2.0;
+        f1.type = 'bandpass'; f1.frequency.value = 680; f1.Q.value = 2.0;
         const f2 = ctx.createBiquadFilter();
-        f2.type = 'bandpass'; f2.frequency.value = 1650; f2.Q.value = 2.6;
+        f2.type = 'bandpass'; f2.frequency.value = 1480; f2.Q.value = 2.4;
         const env = ctx.createGain();
         env.gain.setValueAtTime(0.0001, start);
-        env.gain.linearRampToValueAtTime(0.24 * vel, start + 0.26);
+        env.gain.linearRampToValueAtTime(0.24 * vel, start + 0.28);
         env.gain.setValueAtTime(0.20 * vel, start + Math.max(0.3, dur));
         env.gain.exponentialRampToValueAtTime(0.0006, start + dur + 0.58);
-        f1.connect(env); f2.connect(env); env.connect(busFilter);
+        f1.connect(env); f2.connect(env);
+        env.connect(n.midi % 2 === 0 ? busPanL : busPanR);
 
-        for (const [det, pan] of [[-12, -0.84], [0, 0], [12, 0.84]] as const) {
+        for (const det of [-11, 0, 11]) {
           const osc = ctx.createOscillator();
           osc.type = 'sawtooth';
           osc.frequency.setValueAtTime(hz, start);
           osc.detune.value = det;
-          const p = ctx.createStereoPanner();
-          p.pan.value = pan;
-          osc.connect(p);
-          p.connect(f1);
-          p.connect(f2);
+          osc.connect(f1);
+          osc.connect(f2);
           osc.start(start);
           osc.stop(start + dur + 0.60);
         }
         break;
       }
       case 'solo-brass': {
-        // Expressive CS-80 / Prophet Brass & Smooth Sax soloist with warm stereo spread & vibrato!
+        // Expressive CS-80 / Prophet Brass & Smooth Sax soloist with warm resonant sweep & vibrato!
         const osc1 = ctx.createOscillator();
         osc1.type = 'sawtooth';
         osc1.frequency.setValueAtTime(hz, start);
         const osc2 = ctx.createOscillator();
         osc2.type = 'triangle';
         osc2.frequency.setValueAtTime(hz, start);
-        osc2.detune.value = 8;
+        osc2.detune.value = 7;
 
         const vib = ctx.createOscillator();
         vib.frequency.value = 5.2;
@@ -780,9 +793,9 @@ export function scheduleNativeTvSeat(opts: {
         const f = ctx.createBiquadFilter();
         f.type = 'lowpass';
         f.Q.value = 1.6;
-        f.frequency.setValueAtTime(hz * 1.6, start);
-        f.frequency.exponentialRampToValueAtTime(Math.min(8200, hz * 7.2), start + Math.min(0.12, dur * 0.4));
-        f.frequency.exponentialRampToValueAtTime(Math.max(400, hz * 3.0), start + dur + 0.2);
+        f.frequency.setValueAtTime(hz * 1.4, start);
+        f.frequency.exponentialRampToValueAtTime(Math.min(4800, hz * 5.2), start + Math.min(0.14, dur * 0.4));
+        f.frequency.exponentialRampToValueAtTime(Math.max(360, hz * 2.4), start + dur + 0.2);
 
         const env = ctx.createGain();
         env.gain.setValueAtTime(0.0001, start);
@@ -790,9 +803,7 @@ export function scheduleNativeTvSeat(opts: {
         env.gain.setValueAtTime(0.26 * vel, start + Math.max(0.05, dur));
         env.gain.exponentialRampToValueAtTime(0.0008, start + dur + 0.25);
 
-        const p1 = ctx.createStereoPanner(); p1.pan.value = -0.32;
-        const p2 = ctx.createStereoPanner(); p2.pan.value = 0.32;
-        osc1.connect(p1).connect(f); osc2.connect(p2).connect(f);
+        osc1.connect(f); osc2.connect(f);
         f.connect(env).connect(busFilter);
         const stopT = start + dur + 0.28;
         osc1.start(start); osc2.start(start); vib.start(start);
@@ -801,27 +812,26 @@ export function scheduleNativeTvSeat(opts: {
       }
       case 'pluck-stab':
       default: {
-        // Wide Stereo Deadmau5 progressive pluck / club house stab (-0.58 / +0.58 spread!)
+        // Warm Expensive Deadmau5 / Afterlife Analog Pluck (snappy 4200 -> 520 Hz envelope, shared stereo!)
         const f = ctx.createBiquadFilter();
         f.type = 'lowpass';
-        f.Q.value = 1.8;
-        f.frequency.setValueAtTime(Math.min(13500, hz * 12), start);
-        f.frequency.exponentialRampToValueAtTime(Math.max(360, hz * 2.0), start + Math.min(0.22, dur + 0.08));
+        f.Q.value = 1.6;
+        f.frequency.setValueAtTime(Math.min(4600, hz * 7.5), start);
+        f.frequency.exponentialRampToValueAtTime(Math.max(320, hz * 1.6), start + Math.min(0.18, dur + 0.06));
 
         const env = ctx.createGain();
         env.gain.setValueAtTime(0.0001, start);
-        env.gain.linearRampToValueAtTime(0.22 * vel, start + 0.004);
+        env.gain.linearRampToValueAtTime(0.24 * vel, start + 0.004);
         env.gain.exponentialRampToValueAtTime(0.0008, start + dur + 0.16);
-        f.connect(env).connect(busFilter);
+        f.connect(env);
+        env.connect(n.midi % 2 === 0 ? busPanMidL : busPanMidR);
 
-        for (const [det, pan] of [[-12, -0.58], [12, 0.58]] as const) {
+        for (const det of [-11, 11]) {
           const osc = ctx.createOscillator();
           osc.type = 'sawtooth';
           osc.frequency.setValueAtTime(hz, start);
           osc.detune.value = det;
-          const p = ctx.createStereoPanner();
-          p.pan.value = pan;
-          osc.connect(p).connect(f);
+          osc.connect(f);
           osc.start(start);
           osc.stop(start + dur + 0.18);
         }

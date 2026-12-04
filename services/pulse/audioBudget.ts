@@ -54,7 +54,7 @@ export interface AudioTierCapabilities {
 export const AUDIO_TIER_SPECS: Record<PulseAudioTier, AudioTierCapabilities> = {
   studio: {
     tier: 'studio',
-    label: 'Studio WASM',
+    label: 'Studio Master',
     wasmSeats: 'all',
     useAirwindows: true,
     usePlajahFxRack: true,
@@ -66,8 +66,8 @@ export const AUDIO_TIER_SPECS: Record<PulseAudioTier, AudioTierCapabilities> = {
   },
   'tv-hybrid': {
     tier: 'tv-hybrid',
-    label: 'Plajah Hybrid',
-    wasmSeats: 'hero',
+    label: 'Chora WASM',
+    wasmSeats: 'all',
     useAirwindows: false,
     usePlajahFxRack: true,
     sampleRate: 44100,
@@ -206,9 +206,8 @@ export class PulseAudioBudget {
   }
 }
 
-// Bumped to v2 so desktop devices previously stuck in v1 tv-fast after cold-cache spikes re-evaluate
-// cleanly into Plajah Hybrid (real BAJO + Hero ONDA/LYRA/VOLTA/AURA/VELA Rust/WASM + Plajah FX Rack).
-const STORAGE_KEY = 'plajah:pulseAudioTier:v2';
+// Bumped to v6 (real-measurement-only Auto tier + SIMD Chorus/Flanger -> locked Parallel Chora WASM!).
+const STORAGE_KEY = 'plajah:pulseAudioTier:v6';
 
 export function readStoredPulseTier(): PulseAudioTier | null {
   try {

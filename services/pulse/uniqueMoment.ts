@@ -43,7 +43,31 @@ export interface DevicePulseImprint {
   prismVariant: number;
 }
 
+/**
+ * What the listener's own section is:
+ *   breakdown — the quiet middle, now 16 bars or more (was 8–12)
+ *   verse     — a whole 16-bar verse in place of the breakdown: beat, bass and chords under the soloist
+ *   chorus    — the whole last drop is theirs: full energy, the soloist sings instead of the hook
+ */
+export type UniqueShape = 'breakdown' | 'verse' | 'chorus';
+
+/** The listener's section is never shorter than this. */
+export const UNIQUE_MIN_BARS = 16;
+
+/** How often each shape comes up (breakdown most, a whole chorus sometimes). */
+export const UNIQUE_SHAPE_ODDS: Record<UniqueShape, number> = { breakdown: 0.5, verse: 0.28, chorus: 0.22 };
+
+export function uniqueShapeFor(momentSeed: number): UniqueShape {
+  // Own stream, so adding shapes did not move any earlier pick (soloist, progression, copy).
+  const x = mulberry32((momentSeed ^ 0x7a3c95e1) >>> 0)();
+  if (x < UNIQUE_SHAPE_ODDS.breakdown) return 'breakdown';
+  if (x < UNIQUE_SHAPE_ODDS.breakdown + UNIQUE_SHAPE_ODDS.verse) return 'verse';
+  return 'chorus';
+}
+
 export interface UniqueMomentSpec {
+  /** Breakdown, a whole verse, or the whole last drop as a chorus. */
+  shape: UniqueShape;
   /** Combined seed (deviceSeed ^ trackSeed ^ ephemeralSalt). Never persisted anywhere. */
   momentSeed: number;
   /** True when ephemeral entropy was mixed in (strictly unrepeatable, like Endless Hour Sola). */
@@ -179,6 +203,7 @@ export function planUniqueMoment(opts: {
   const copy = PULSE_UNIQUE_COPY[momentSeed % PULSE_UNIQUE_COPY.length];
 
   return {
+    shape: uniqueShapeFor(momentSeed),
     momentSeed,
     unrepeatable: opts.unrepeatable ?? salt !== 0,
     soloist,
@@ -221,22 +246,25 @@ export function composeUniqueMomentSection(opts: {
     return base + oct * 12 + iv7[idx];
   };
 
-  // Cohesive 4-bar lyrical phrases (Call -> Breath/Answer -> Peak -> Resolve) — NEVER random walks!
+  // Spacious, deeply emotional 4-bar soloist phrases (long singing notes & breath — ZERO cheesy busy scales!)
   const LYRICAL_PHRASES: Array<Array<Array<[number, number, number]>>> = [
     [
-      [[0, 4, 0.95], [4, 5, 0.50], [6, 4, 0.95], [12, 2, 0.90]],
-      [[0, 3, 0.95], [6, 2, 0.85], [10, 0, 1.30]],
-      [[0, 7, 0.95], [4, 6, 0.50], [6, 5, 0.95], [12, 4, 0.90]],
-      [[0, 3, 0.90], [6, 2, 0.80], [10, 0, 1.40]],
+      [[0, 4, 1.45], [8, 2, 1.35]],
+      [[0, 1, 1.95]],
+      [[0, 6, 1.45], [8, 4, 1.35]],
+      [[0, 2, 1.15], [8, 0, 1.75]],
     ],
     [
-      [[0, 0, 0.72], [3, 2, 0.68], [6, 4, 1.15], [12, 5, 0.78]],
-      [[0, 4, 1.35], [8, 2, 1.10]],
-      [[0, 4, 0.72], [3, 5, 0.68], [6, 7, 1.15], [12, 6, 0.78]],
-      [[0, 5, 0.95], [4, 4, 0.75], [8, 2, 0.75], [12, 0, 1.05]],
+      [[0, 0, 1.15], [6, 4, 1.55]],
+      [[2, 2, 1.85]],
+      [[0, 4, 1.15], [6, 7, 1.55]],
+      [[2, 4, 1.05], [8, 0, 1.65]],
     ],
   ];
-  const chosenPhrase = LYRICAL_PHRASES[spec.momentSeed % LYRICAL_PHRASES.length];
+  const shape = spec.shape ?? 'breakdown';
+  // Inside a chorus the soloist is the lead of a full drop: it sits higher and louder.
+  const shapeVel = shape === 'chorus' ? 0.06 : 0;
+  const sparkleFrom = shape === 'breakdown' ? Math.floor(bars / 2) : shape === 'verse' ? 4 : 0;
 
   for (let b = 0; b < bars; b++) {
     const bar = startBar + b;
@@ -326,21 +354,24 @@ export function composeUniqueMomentSection(opts: {
       }
     } else {
       // 'lyrical-solo' — expressive, singing 4-bar sax / flute / CS-80 brass solo anchored to the key!
-      const secondHalfLift = b >= 4 ? 12 : 0;
+      // Each 8-bar block alternates phrase and lifts its second half; a chorus peaks in its last 8.
+      const block = Math.floor(b / 8);
+      const chosenPhrase = LYRICAL_PHRASES[(spec.momentSeed + block) % LYRICAL_PHRASES.length];
+      const secondHalfLift = (b % 8) >= 4 || (shape === 'chorus' && b >= bars - 8) ? 12 : 0;
       for (const [s, deg, len] of chosenPhrase[barIn4]) {
         const midi = Math.max(60, Math.min(90, degMidi(keyRootMidi, deg) + secondHalfLift));
         notes.push({
           beat: t + swungStepBeat(s, sw),
           seat: 'unique',
           midi,
-          vel: Math.min(0.94, 0.64 + 0.24 * Math.sin(progress * Math.PI) + (s === 0 ? 0.08 : 0)),
+          vel: Math.min(0.96, 0.64 + shapeVel + 0.24 * Math.sin(progress * Math.PI) + (s === 0 ? 0.08 : 0)),
           len,
         });
       }
     }
 
     // Subtle bespoke percussive sparkle unique to this listener's break
-    if (b >= Math.floor(bars / 2)) {
+    if (b >= sparkleFrom) {
       const sparkle = euclidean(3 + (spec.momentSeed % 3), 16, b % 4);
       for (let s = 0; s < 16; s++) {
         if (sparkle[s]) {

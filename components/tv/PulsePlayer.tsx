@@ -10,6 +10,7 @@ import { buildDevicePulseImprint } from '../../services/pulse/uniqueMoment';
 import type { PulseSceneId } from '../../services/pulse/styles';
 import { FRAG_SRC, SCENE_INDEX, VERT_SRC } from '../../labs/pulse/shaders';
 import { useResumeAudio } from './useResumeAudio';
+import { PulseRemixCard, type PulseRemixSong } from './PulseRemixCard';
 
 /** The lab's colours for the song structure bar; gold marks the section made for this screen. */
 const SEG: Record<string, string> = {
@@ -54,6 +55,7 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
   const [now, setNow] = useState<{ title: string; line: string } | null>(null);
   const [caption, setCaption] = useState<{ who: string; text: string } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [remix, setRemix] = useState<PulseRemixSong | null>(null);
   const needsGesture = useResumeAudio(ctx);
 
   useEffect(() => {
@@ -80,6 +82,7 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
     station.onTrack = (track, set) => {
       palette = paletteFor(track);
       setSong(track);
+      setRemix({ ticket: station.remixTicket(), title: track.title });
       setNow({ title: `${track.title} · ${track.style.name}`, line: `${set.title} · ${set.daypart.hosts}` });
     };
     station.onError = (m) => setFailed(m);
@@ -207,6 +210,7 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
           <p className="text-[14px] text-white/80 text-center"><b className="mr-2 text-white">{caption.who}</b>{caption.text}</p>
         </div>
       )}
+      <PulseRemixCard current={remix} />
       {(failed || needsGesture) && (
         <div className="absolute inset-x-0 top-1/2 text-center pointer-events-none" role="status">
           <p className="text-[13px] text-white/60">{failed ? `Pulse could not start — ${failed}` : 'Tap or press any key for sound'}</p>

@@ -14,7 +14,8 @@ export type PulseKickArchetype =
   | 'deep'
   | 'sub'
   | '808-booty'
-  | 'dubstep-heavy';
+  | 'dubstep-heavy'
+  | 'hardstyle-tok';
 
 export type PulseSnareArchetype = 'crack' | 'tight' | 'anthem' | 'garage' | 'dubstep' | '808-snap';
 export type PulseClapArchetype = 'club' | 'wide' | '808-crisp';
@@ -110,6 +111,12 @@ export function makePulseKick(archetype: PulseKickArchetype, rootPc: number): Dr
       return newDrumSynth('kick', 'analog', {
         tune: kickTuneHzForPc(rootPc, false), decay: 0.34, pitchAmt: 38, pitchDecay: 0.020,
         click: 0.80, drive: 0.48, tone: 0.68, noise: 0.04, fm: 0.24,
+      });
+    case 'hardstyle-tok':
+      // Iconic 150 BPM Hardstyle Tok-Kick: crisp resonant TOK transient + crunchy mid-tail over mono sub
+      return newDrumSynth('kick', 'analog', {
+        tune: kickTuneHzForPc(rootPc, false), decay: 0.48, pitchAmt: 42, pitchDecay: 0.018,
+        click: 0.92, drive: 0.65, tone: 0.72, noise: 0.02, fm: 0.32,
       });
   }
 }
@@ -207,27 +214,27 @@ export function buildPulseKit(rootPc: number, spec: PulseKitSpec): PulseKit {
     },
     snare: {
       patch: makePulseSnare(spec.snare),
-      level: spec.snare === 'dubstep' ? 0.86 : spec.snare === 'crack' || spec.snare === 'anthem' || spec.snare === '808-snap' ? 0.74 : 0.58,
+      level: spec.snare === 'dubstep' ? 0.98 : spec.snare === 'crack' || spec.snare === 'anthem' || spec.snare === '808-snap' ? 0.90 : 0.80,
       pan: 0,
-      verbSend: spec.snare === 'dubstep' || spec.snare === 'anthem' ? 0.38 : 0.22,
-      delaySend: 0.08,
+      verbSend: spec.snare === 'dubstep' || spec.snare === 'anthem' ? 0.38 : 0.24,
+      delaySend: 0.14,
     },
     ghostSnare: {
       patch: newDrumSynth('snare', 'analog', {
         tune: 245, decay: 0.07, noiseDecay: 0.09, mix: 0.62,
         tone: 0.65, snap: 0.45, pitchAmt: 2, detune: 1.5, drive: 0.06,
       }),
-      level: 0.40,
-      pan: -0.08,
-      verbSend: 0.14,
-      delaySend: 0.04,
+      level: 0.52,
+      pan: -0.14,
+      verbSend: 0.16,
+      delaySend: 0.08,
     },
     clap: {
       patch: makePulseClap(spec.clap),
-      level: 0.62,
+      level: 0.82,
       pan: 0.04,
-      verbSend: spec.clap === 'wide' ? 0.38 : 0.24,
-      delaySend: 0.12,
+      verbSend: spec.clap === 'wide' ? 0.40 : 0.26,
+      delaySend: 0.16,
     },
     hatC: {
       patch: newDrumSynth('hat', hatModel, {
@@ -237,10 +244,10 @@ export function buildPulseKit(rootPc: number, spec: PulseKitSpec): PulseKit {
         ring: spec.hatStyle === '808' ? 0.45 : 0.24,
         mix: spec.hatStyle === 'tight' ? 0.85 : 0.52,
       }),
-      level: 0.32,
-      pan: 0.34,
+      level: 0.56,
+      pan: 0.36,
       verbSend: 0.08,
-      delaySend: 0.06,
+      delaySend: 0.10,
     },
     hatO: {
       patch: newDrumSynth('hat', 'metal', {
@@ -249,10 +256,10 @@ export function buildPulseKit(rootPc: number, spec: PulseKitSpec): PulseKit {
         ring: 0.40,
         mix: 0.45,
       }),
-      level: 0.27,
-      pan: -0.38,
-      verbSend: 0.16,
-      delaySend: 0.16,
+      level: 0.52,
+      pan: -0.40,
+      verbSend: 0.18,
+      delaySend: 0.20,
     },
     ride: {
       patch: newDrumSynth('hat', 'metal', {

@@ -42,6 +42,16 @@ import {
   type PulseProgression,
 } from './harmony';
 import { buildPulseKit, kickTuneHzForPc, type PulseKit } from './pulseKit';
+import { hookFamilyFor, writeHook, type CriticReport } from './composer/hookWriter';
+import { arrangeTrack, type ArrangedTrack } from './composer/arranger';
+import { applyDares, chooseDares, type Character } from './composer/dares';
+import { conveneCouncil, councilProgression, hookTasteOf, councilGrammar, councilPolish, councilCredit, type CouncilMode, type CouncilSession } from './composer/councilRoom';
+import { grammarFor } from './composer/grammars';
+import { hatLife } from './composer/hatLife';
+import {
+  applyShuffle, chooseGuests, chooseInfluences, influenceCredit, influenceDrums, influenceFeel, influenceFx,
+  influenceScale, performGuests, seatInfluences, type InfluenceId,
+} from './composer/influences';
 import type { PulseTransitionType, TrackPlan } from './schedule';
 import {
   pulseStyleById,
@@ -54,6 +64,8 @@ import {
   composeUniqueMomentSection,
   planUniqueMoment,
   type UniqueMomentSpec,
+  type UniqueShape,
+  UNIQUE_MIN_BARS,
 } from './uniqueMoment';
 
 export interface PulseSectionSpan {
@@ -107,6 +119,20 @@ export interface PulseTrack {
   captions: PulseCaption[];
   creditsLine: string;
   uniqueMoment: UniqueMomentSpec | null;
+  /** How the critic rated the chosen hook (also the hook's freshness fingerprint). */
+  hookReport: (CriticReport & { form: string; family: string; fingerprint: string }) | null;
+  /** Which arranger built the track: a genre grammar id, or 'legacy'. */
+  arrangement: string;
+  /** The council room that produced this song: lead producer, every seat's weight, the levers and what changed. */
+  council: CouncilSession;
+  /** The other music inside this song (funk, reggaeton, maqam colour …) and how it was felt. */
+  influences: InfluenceId[];
+  /** Chora Session Band players who sat in. */
+  guests: Array<{ id: string; name: string; instrument: string; persona: string; kind: 'melodic' | 'percussion'; influence: InfluenceId }>;
+  /** The feel: 16th swing the drums used and the 8th shuffle (0 = straight). */
+  feel: { swing16: number; swing8: number };
+  /** How far this song goes (edge 0 polite … 1 wild) and the dares the room took. */
+  character: Character;
 }
 
 const TITLE_ADJ = [
@@ -133,6 +159,8 @@ interface RawFormStep {
   bars: number;
   e0: number;
   e1: number;
+  /** The listener's own section ("only yours"). */
+  unique?: boolean;
 }
 
 /**
@@ -144,9 +172,11 @@ function buildTrackForm(
   style: PulseStyleDef,
   targetBars: number,
   includeUnique: boolean,
+  uniqueShape: UniqueShape = 'breakdown',
 ): RawFormStep[] {
-  const midKind: PulseSectionKind = includeUnique ? 'unique' : 'breakdown';
-  const midLabel = includeUnique ? 'only yours' : 'breakdown';
+  const midIsYours = includeUnique && uniqueShape === 'breakdown';
+  const midKind: PulseSectionKind = midIsYours ? 'unique' : 'breakdown';
+  const midLabel = midIsYours ? 'only yours' : 'breakdown';
 
   // Base 80-bar canonical club/festival shape (all multiples of 4/8)
   let base: RawFormStep[];
@@ -207,21 +237,44 @@ function buildTrackForm(
     ];
   }
 
+  // The listener's section: at least UNIQUE_MIN_BARS — the breakdown, a whole verse in its place,
+  // or the whole last drop as a chorus.
+  // The layout never depends on the shape (every device shares the same bars for the shared
+  // sections): the middle slot is at least UNIQUE_MIN_BARS whenever uniqueness is on.
+  const mid = base.findIndex((s) => s.section === midKind);
+  if (includeUnique) base[mid] = { ...base[mid], bars: Math.max(base[mid].bars, UNIQUE_MIN_BARS), unique: uniqueShape === 'breakdown' };
+
   // Adjust bar counts in 8-bar chunks to match `targetBars` cleanly
   let sum = base.reduce((s, x) => s + x.bars, 0);
   const dropIndices = base.map((s, i) => (s.section === 'drop' ? i : -1)).filter((i) => i >= 0);
   let cursor = 0;
   while (sum < targetBars) {
     const idx = dropIndices[cursor % dropIndices.length] ?? 0;
-    base[idx].bars += 8;
-    sum += 8;
+    const add = Math.min(8, targetBars - sum);
+    base[idx].bars += add;
+    sum += add;
     cursor++;
   }
   while (sum > targetBars) {
-    const longest = base.reduce((best, cur, i) => (cur.bars > base[best].bars ? i : best), 0);
-    if (base[longest].bars <= 8) break;
-    base[longest].bars -= 8;
-    sum -= 8;
+    // Never shrink the listener's section below its minimum.
+    const longest = base.reduce((best, cur, i) => {
+      const room = (s: RawFormStep) => s.bars - (s.unique ? UNIQUE_MIN_BARS : 8);
+      return room(cur) > room(base[best]) ? i : best;
+    }, 0);
+    const room = base[longest].bars - (base[longest].unique ? UNIQUE_MIN_BARS : 8);
+    if (room <= 0) break;
+    const cut = Math.min(8, room, sum - targetBars);
+    base[longest].bars -= cut;
+    sum -= cut;
+  }
+
+  // Now the shape: which section is the listener's (bars stay as laid out above).
+  if (includeUnique && uniqueShape === 'verse') {
+    base[mid] = { section: 'groove', label: 'only yours · verse', bars: base[mid].bars, e0: 0.58, e1: 0.74, unique: true };
+  } else if (includeUnique && uniqueShape === 'chorus') {
+    const last = base.map((s) => s.section).lastIndexOf('drop');
+    if (last >= 0 && base[last].bars >= UNIQUE_MIN_BARS) base[last] = { ...base[last], label: 'only yours · chorus', unique: true };
+    else base[mid] = { ...base[mid], section: 'unique', label: 'only yours', unique: true };
   }
   return base;
 }
@@ -244,6 +297,20 @@ export interface GeneratePulseTrackOptions {
   ephemeralSalt?: number;
   /** Explicit override for unique section flag. */
   unrepeatable?: boolean;
+  /**
+   * 'written' (default): chord-aware hook + varied progression chosen by the critic.
+   * 'legacy': the pre-2026-12-04 composer (fixed hook library, single pool pick). Kept only for
+   * A/B listening and the audit; never used on air.
+   */
+  composer?: 'written' | 'legacy';
+  /**
+   * The council room (composer/councilRoom.ts): 'full' (default) = Producer Council with the Composer
+   * Council at a lighter vote, 'producers' = producers only, 'off' = no council (A/B baseline).
+   * The legacy composer always runs without a council.
+   */
+  council?: CouncilMode;
+  /** false = the council plays it safe (no dares); for A/B listening. */
+  dares?: boolean;
 }
 
 /** Convenience builder when generating a standalone track (e.g. Lab genre pick or private fork). */
@@ -285,7 +352,8 @@ export function generatePulseTrack(
   plan: TrackPlan,
   opts: GeneratePulseTrackOptions = {},
 ): PulseTrack {
-  const style = pulseStyleById(plan.styleId);
+  // A shallow copy: the influences can add swing to this song without touching the shared style.
+  const style = { ...pulseStyleById(plan.styleId) };
   const r = mulberry32(plan.seed);
   const kickHz = kickTuneHzForPc(plan.keyPc, style.kit.kick === 'dnb');
   const kit = buildPulseKit(plan.keyPc, style.kit);
@@ -298,8 +366,30 @@ export function generatePulseTrack(
     keyPc: plan.keyPc,
     colour: style.colour,
   });
-  const progression = progPool[Math.floor(r() * progPool.length)];
+  const legacy = opts.composer === 'legacy';
+  const legacyPick = r(); // drawn either way so everything composed after this stays on the same stream
+  const council = conveneCouncil({ seed: plan.seed, bpm: plan.bpm, mode: legacy ? 'off' : opts.council ?? 'full' });
+  // The rest of music comes in (genre lean × the room's taste), and Session Band players sit in.
+  // Everything here hangs off the track seed, never the device, so shared sections stay shared.
+  const influences = chooseInfluences(council, style.id, plan.seed);
+  const feel = influenceFeel(influences);
+  style.swing = Math.min(0.45, style.swing + feel.swing16);
+  const guests = chooseGuests(influences, plan.seed, style.swing, feel.swing8);
+  seatInfluences(council, influences, guests);
+  const progression = legacy
+    ? progPool[Math.floor(legacyPick * progPool.length)]
+    : councilProgression(council, { pool: progPool, keyPc: plan.keyPc, colour: style.colour, seed: plan.seed });
   const motif = generateTrackMotif(style, plan.seed);
+  // Write the hook against the real chords (best of N candidates, scored by the critic).
+  if (!legacy) motif.hook = writeHook({
+    family: hookFamilyFor(style.leadStyle, style.id),
+    progression,
+    barsPerChord: motif.producerArc.barsPerChord,
+    keyPc: plan.keyPc,
+    scaleId: influenceScale(influences, plan.scaleId) ?? plan.scaleId,
+    seed: plan.seed,
+    taste: hookTasteOf(council),
+  });
 
   const includeUnique = Boolean(opts.deviceSeed !== undefined && (opts.enableUniqueSection ?? true));
   const uniqueMoment = includeUnique
@@ -315,15 +405,19 @@ export function generatePulseTrack(
     : null;
 
   // Hire a distinct Mix & Mastering Engineer + rotate through Plajah's full Pro Synth Preset Vault!
-  const mixEngineer = selectMixEngineer(style.id, plan.seed);
+  let mixEngineer = selectMixEngineer(style.id, plan.seed);
   const vault = EDM_PRESET_VAULT[style.id];
   const eraLineage =
     EDM_ERA_LINEAGES.find((e) => e.id === vault?.eraId) ?? EDM_ERA_LINEAGES[EDM_ERA_LINEAGES.length - 1];
 
-  const pickVaultSeat = (base: SeatRecipe, pool: VaultPresetOption[] | undefined, salt: number): SeatRecipe => {
-    if (!pool?.length) return base;
-    const h = Math.imul(plan.seed ^ salt, 2654435761) >>> 0;
-    const chosen = pool[h % pool.length];
+  // Cohesive Sonic World Selection (NEVER mixing 4 random clashing synths!):
+  // Pick ONE unified ensemble index (`paletteIdx`) across the genre's curated vault so bass,
+  // harmony, lead & pad always belong to the same studio world — with 50% flagship ensemble lock!
+  const useFlagship = (plan.seed & 1) === 0;
+  const paletteIdx = (Math.imul(plan.seed ^ 0x27d4eb2d, 2654435761) >>> 0);
+  const pickCohesiveSeat = (base: SeatRecipe, pool: VaultPresetOption[] | undefined): SeatRecipe => {
+    if (useFlagship || !pool?.length) return base;
+    const chosen = pool[paletteIdx % pool.length];
     return {
       ...base,
       engine: chosen.engine,
@@ -334,14 +428,15 @@ export function generatePulseTrack(
   };
 
   const seats: Record<PulseSeatId, SeatRecipe> = {
-    bass: pickVaultSeat(style.seats.bass, vault?.bass, 0x11a5b7c3),
-    harmony: pickVaultSeat(style.seats.harmony, vault?.harmony, 0x22c9d1e5),
-    lead: pickVaultSeat(style.seats.lead, vault?.lead, 0x33e1f3a7),
-    pad: pickVaultSeat(style.seats.pad, vault?.pad, 0x44f5a9b9),
-    unique: uniqueMoment?.soloist ?? pickVaultSeat(style.seats.uniqueSolo, vault?.uniqueSolo, 0x55a3c5d1),
+    bass: pickCohesiveSeat(style.seats.bass, vault?.bass),
+    harmony: pickCohesiveSeat(style.seats.harmony, vault?.harmony),
+    lead: pickCohesiveSeat(style.seats.lead, vault?.lead),
+    pad: pickCohesiveSeat(style.seats.pad, vault?.pad),
+    unique: uniqueMoment?.soloist ?? pickCohesiveSeat(style.seats.uniqueSolo, vault?.uniqueSolo),
+    guest: guests.find((g) => g.kind === 'melodic')?.recipe ?? { ...style.seats.lead, credit: '', level: 0 },
   };
 
-  const form = buildTrackForm(style, plan.bars, includeUnique);
+  const form = buildTrackForm(style, plan.bars, includeUnique, uniqueMoment?.shape);
   const sections: PulseSectionSpan[] = [];
   const hits: PulseDrumHit[] = [];
   const notes: PulseNoteEvent[] = [];
@@ -354,8 +449,53 @@ export function generatePulseTrack(
   let prevVoicing: number[] | undefined;
   let prevPad: number[] | undefined;
 
-  for (const step of form) {
+  // Enable Drop-2 Emotional Callback on soulful/Global House/Melodic styles: the beloved Private Room
+  // soloist floats back in over the final 8 bars of Drop 2 (while regular `lead` steps cleanly aside!)
+  const allowDrop2Callback =
+    Boolean(uniqueMoment) &&
+    uniqueMoment?.shape !== 'chorus' && // the last drop is already theirs
+    !motif.producerArc.dirtyBassFlavor &&
+    style.id !== 'peak-techno' &&
+    style.id !== 'chicago-acid';
+
+  // Genres with a grammar are arranged phrase by phrase (composer/arranger.ts); the rest keep the
+  // legacy bar-by-bar form below until they are ported.
+  const baseGrammar = legacy ? undefined : grammarFor(style.id);
+  const councilled = baseGrammar ? councilGrammar(council, baseGrammar) : undefined;
+  const grammar = councilled && feel.swing16 ? { ...councilled, swing: Math.min(0.45, councilled.swing + feel.swing16) } : councilled;
+  let arranged: ArrangedTrack | null = null;
+  if (grammar) {
+    arranged = arrangeTrack({
+      grammar,
+      style,
+      motif,
+      seed: plan.seed,
+      bars: plan.bars,
+      keyPc: plan.keyPc,
+      scaleId: plan.scaleId,
+      kickHz,
+      progression,
+      uniqueMoment,
+      allowDrop2Callback,
+    });
+    for (const sec of arranged.sections) {
+      sections.push({
+        ...sec,
+        scene: sceneForSection(style, sec.section, plan.seed + sec.startBar),
+        isUnique: sec.isUnique,
+      });
+    }
+    hits.push(...arranged.hits);
+    kicks.push(...arranged.kicks);
+    notes.push(...arranged.notes);
+    automation.push(...arranged.automation);
+    fx.push(...arranged.fx);
+    bar = arranged.layerMap.length;
+  }
+
+  for (const step of arranged ? [] : form) {
     if (step.section === 'drop') dropCount++;
+    const isYours = Boolean(uniqueMoment) && (step.unique || step.section === 'unique');
     sections.push({
       section: step.section,
       label: step.label,
@@ -364,7 +504,7 @@ export function generatePulseTrack(
       energyStart: step.e0,
       energyEnd: step.e1,
       scene: sceneForSection(style, step.section, plan.seed + bar),
-      isUnique: step.section === 'unique',
+      isUnique: isYours,
     });
 
     // Macro filter automation & ear-candy FX for this section
@@ -380,7 +520,7 @@ export function generatePulseTrack(
     fx.push(...macro.fx);
 
     // If this is the Listener-Unique Section, weave the private soloist performance!
-    if (step.section === 'unique' && uniqueMoment) {
+    if (isYours && uniqueMoment) {
       const uniquePerf = composeUniqueMomentSection({
         spec: uniqueMoment,
         style,
@@ -393,11 +533,39 @@ export function generatePulseTrack(
       hits.push(...uniquePerf.hits);
     }
 
-    const activeProg = step.section === 'unique' && uniqueMoment ? uniqueMoment.progression : progression;
+    // Drop 2 Emotional Callback: bring back the Private Room soloist harmoniously for the final 8 bars!
+    const hasDrop2Callback =
+      allowDrop2Callback && !isYours && step.section === 'drop' && dropCount >= 2 && step.bars >= 16 && Boolean(uniqueMoment);
+    const callbackStartOffset = hasDrop2Callback ? step.bars - 8 : step.bars + 1;
+    if (hasDrop2Callback && uniqueMoment) {
+      // Align callback chords 100% to Drop 2's progression (stretched by barsPerChord!) so every note is pure harmony!
+      const bpc = motif.producerArc.barsPerChord;
+      const alignedChords = Array.from({ length: 8 }, (_, i) => {
+        const chordIdx = Math.floor((bar + callbackStartOffset + i) / bpc);
+        return progression.chords[chordIdx % progression.chords.length];
+      });
+      const callbackPerf = composeUniqueMomentSection({
+        spec: {
+          ...uniqueMoment,
+          progression: { ...progression, chords: alignedChords },
+        },
+        style,
+        startBar: bar + callbackStartOffset,
+        bars: 8,
+        keyPc: plan.keyPc,
+        scaleId: plan.scaleId,
+      });
+      // Keep only the soloist notes (slightly tucked to glide cleanly over the beat — no duplicate breakdown shakers!)
+      notes.push(...callbackPerf.notes.map((n) => ({ ...n, vel: Math.min(0.88, n.vel * 0.90) })));
+    }
+
+    const activeProg = isYours && uniqueMoment ? uniqueMoment.progression : progression;
+    const barsPerChord = isYours ? 1 : motif.producerArc.barsPerChord;
 
     for (let b = 0; b < step.bars; b++, bar++) {
-      const chord = activeProg.chords[bar % activeProg.chords.length];
-      const nextChord = activeProg.chords[(bar + 1) % activeProg.chords.length];
+      const chordStep = Math.floor(bar / barsPerChord);
+      const chord = activeProg.chords[chordStep % activeProg.chords.length];
+      const nextChord = activeProg.chords[(chordStep + 1) % activeProg.chords.length];
       const frac = b / Math.max(1, step.bars - 1);
       const energy = step.e0 + (step.e1 - step.e0) * frac;
 
@@ -425,15 +593,55 @@ export function generatePulseTrack(
       prevVoicing = barHarm.voicing;
       prevPad = barHarm.padVoicing;
 
-      notes.push(...composeBarLead(style, motif, barCtx, barHarm.voicing));
+      // During Drop 2 Emotional Callback, regular `lead` steps completely aside so the soloist owns the air!
+      // In the listener's verse or chorus the soloist is the lead.
+      if (!(hasDrop2Callback && b >= callbackStartOffset) && !(isYours && step.section !== 'unique')) {
+        notes.push(...composeBarLead(style, motif, barCtx, barHarm.voicing));
+      }
     }
   }
+
+  // The bass listens to the singer: where a bass passing/approach note would rub against a held
+  // hook note (semitone or tritone), it plays the chord root instead.
+  if (!legacy) yieldBassToHook(notes, sections, progression, motif.producerArc.barsPerChord);
+
+  // The influences: the 8th shuffle on what is written, then their rhythm cells and the guests'
+  // parts (both already played in that feel).
+  if (influences.length) {
+    applyShuffle(hits, notes, feel.swing8);
+    hits.push(...influenceDrums(influences, sections, { swing16: grammar?.swing ?? style.swing, swing8: feel.swing8 }, plan.seed));
+    fx.push(...influenceFx(influences, sections));
+    const played = performGuests({
+      guests,
+      sections,
+      progression,
+      uniqueProgression: uniqueMoment?.progression,
+      barsPerChord: motif.producerArc.barsPerChord,
+      keyPc: plan.keyPc,
+      scaleId: plan.scaleId,
+      kicks,
+      seed: plan.seed,
+    });
+    notes.push(...played.notes);
+    hits.push(...played.hits);
+  }
+
+  // Hats that breathe: per-phrase accent shapes, slow drift, varied phrase endings (composer/hatLife.ts).
+  if (!legacy) hatLife(hits, sections, plan.seed);
+
+  // Dares: the room's bold moves, so this song has its own character (composer/dares.ts).
+  const character = legacy || opts.dares === false ? { edge: 0, dares: [] } : chooseDares(council, plan.seed, sections.filter((s) => s.section === 'drop').length >= 2);
+  for (const d of character.dares) council.changes.push({ what: `Dare: ${d.label}`, by: d.by });
+  mixEngineer = applyDares(character, { sections, hits, notes, kicks, fx, mixEngineer, seed: plan.seed });
+
+  // The council's last pass: silence before the drops and human timing.
+  councilPolish(council, { sections, hits, notes, kicks, seed: plan.seed });
 
   // Fact-grounded Nova Sinclair, VYRA & Personal Moment captions (never talking over a drop!)
   const captions: PulseCaption[] = [];
   const firstBuild = sections.find((s) => s.section === 'build');
   const secondBuild = sections.filter((s) => s.section === 'build')[1];
-  const midSection = sections.find((s) => s.section === 'unique' || s.section === 'breakdown');
+  const midSection = sections.find((s) => s.isUnique) ?? sections.find((s) => s.section === 'breakdown');
   const outroSec = sections[sections.length - 1];
 
   const keyLabel = `${pcName(plan.keyPc)} ${plan.camelot.mode}`;
@@ -459,15 +667,19 @@ export function generatePulseTrack(
 
   if (midSection) {
     if (midSection.isUnique && uniqueMoment) {
+      // A chorus of your own is a drop: say it at the top of the build into it, and close in the outro.
+      const isDropYours = midSection.section === 'drop';
+      const before = sections[sections.indexOf(midSection) - 1];
+      const after = sections[sections.indexOf(midSection) + 1];
       captions.push({
-        beat: (midSection.startBar + 0.5) * 4,
+        beat: isDropYours && before ? (before.startBar + 0.5) * 4 : (midSection.startBar + 0.5) * 4,
         len: 18,
         who: 'Pulse',
         text: `${uniqueMoment.openLine} ${uniqueMoment.subLine}.`,
         kind: 'unique',
       });
       captions.push({
-        beat: (midSection.startBar + Math.max(1, midSection.bars - 2)) * 4,
+        beat: isDropYours ? ((after?.startBar ?? midSection.startBar + midSection.bars) + 0.5) * 4 : (midSection.startBar + Math.max(1, midSection.bars - 2)) * 4,
         len: 8,
         who: 'Pulse',
         text: uniqueMoment.closeLine,
@@ -515,6 +727,11 @@ export function generatePulseTrack(
   if (uniqueMoment) {
     creditsParts.push(`Only Yours: ${seats.unique.credit}`);
   }
+  const influenceLine = influenceCredit(influences, guests);
+  if (influenceLine) creditsParts.unshift(influenceLine);
+  if (character.dares.length) creditsParts.unshift(`Dares: ${character.dares.map((d) => d.label.toLowerCase()).join('; ')}`);
+  const councilLine = councilCredit(council);
+  if (councilLine) creditsParts.unshift(councilLine);
 
   return {
     seed: plan.seed,
@@ -543,7 +760,54 @@ export function generatePulseTrack(
     captions: captions.sort((a, b) => a.beat - b.beat),
     creditsLine: creditsParts.join(' · '),
     uniqueMoment,
+    arrangement: grammar ? `grammar:${grammar.styleId}` : 'legacy',
+    council,
+    influences,
+    guests: guests.map((g) => ({ id: g.player.id, name: g.player.name, instrument: g.player.instrument, persona: g.persona.name, kind: g.kind, influence: g.influence })),
+    feel: { swing16: grammar?.swing ?? style.swing, swing8: feel.swing8 },
+    character,
+    hookReport: motif.hook
+      ? {
+          ...motif.hook.critic,
+          form: motif.hook.form,
+          family: motif.hook.family,
+          fingerprint: motif.hook.fingerprint,
+        }
+      : null,
   };
+}
+
+function yieldBassToHook(
+  notes: PulseNoteEvent[],
+  sections: PulseSectionSpan[],
+  progression: PulseProgression,
+  barsPerChord: number,
+): void {
+  const pc = (m: number) => ((m % 12) + 12) % 12;
+  const rub = (a: number, b: number) => {
+    const d = Math.abs(pc(a) - pc(b));
+    const x = Math.min(d, 12 - d);
+    return x === 1 || x === 6;
+  };
+  const held = notes.filter((n) => n.seat === 'lead' && n.len >= 0.5);
+  if (!held.length) return;
+  const n = Math.max(1, progression.chords.length);
+  for (const b of notes) {
+    if (b.seat !== 'bass') continue;
+    const bar = Math.floor(b.beat / 4);
+    const sec = sections.find((s) => bar >= s.startBar && bar < s.startBar + s.bars);
+    if (!sec || sec.isUnique) continue;
+    const over = held.find((l) => l.beat < b.beat + b.len - 0.01 && l.beat + l.len > b.beat + 0.01 && rub(l.midi, b.midi));
+    if (!over) continue;
+    const chord = progression.chords[Math.floor(bar / barsPerChord) % n];
+    let root = b.midi - pc(b.midi) + chord.bassPc;
+    if (root - b.midi > 6) root -= 12;
+    if (b.midi - root > 6) root += 12;
+    if (!rub(over.midi, root)) {
+      b.midi = root;
+      if (b.pitchBend) b.pitchBend = undefined;
+    }
+  }
 }
 
 // ── Score Query Helpers (for Visuals, Renderer & Live UI) ────────────────────

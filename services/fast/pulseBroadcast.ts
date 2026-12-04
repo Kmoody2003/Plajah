@@ -19,6 +19,7 @@ import { PHRASE_BEATS, renderPulsePhrase, type RenderedPhrase } from '../pulse/p
 import { planSet, positionAt, type PlannedSet, type TrackPlan } from '../pulse/schedule';
 import { generatePulseTrack, type PulseTrack } from '../pulse/trackGenerator';
 import { mintEphemeralSalt } from '../pulse/uniqueMoment';
+import type { PulseRemixTicket } from '../pulse/remix';
 
 const HOUR_MS = 3_600_000;
 const MAX_PRINTED = 10;
@@ -150,12 +151,24 @@ export class PulseBroadcast {
   private keyOf(t: PulseTrack, k: number): string { return `${t.seed}:${t.uniqueMoment?.momentSeed ?? 0}:${k}`; }
 
   private build(plan: TrackPlan): PulseTrack {
-    return generatePulseTrack(plan, {
+    const ephemeralSalt = mintEphemeralSalt();
+    const track = generatePulseTrack(plan, {
       deviceSeed: this.seed,
       enableUniqueSection: true,
-      ephemeralSalt: mintEphemeralSalt(),
+      ephemeralSalt,
       unrepeatable: true,
     });
+    this.salts.set(track, ephemeralSalt);
+    return track;
+  }
+
+  /** Salts live only in memory, beside the song they made, so "Remix this song yourself" can
+   *  rebuild this exact song (services/pulse/remix.ts). Gone when the song is. */
+  private readonly salts = new WeakMap<PulseTrack, number>();
+
+  /** Which song is on air, for "Remix this song yourself". */
+  remixTicket(): PulseRemixTicket {
+    return { hourMs: this.setHourMs, index: this.plan.index, deviceSeed: this.seed, ephemeralSalt: this.salts.get(this.track) };
   }
 
   /** The track after this one, rolling into the next hour's set when this set runs out. */

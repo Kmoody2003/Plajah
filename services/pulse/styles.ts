@@ -10,6 +10,15 @@ import type { PulseKitSpec } from './pulseKit';
 export type PulseStyleId =
   | 'deep-house'
   | 'tech-house'
+  | 'afro-house'
+  | 'french-house'
+  | 'piano-house'
+  | 'latin-house'
+  | 'brazilian-bass'
+  | 'organic-house'
+  | 'chicago-acid'
+  | 'tokyo-deep'
+  | 'sa-3step'
   | 'melodic-techno'
   | 'peak-techno'
   | 'trance'
@@ -19,6 +28,11 @@ export type PulseStyleId =
   | 'amapiano'
   | 'booty-bass'
   | 'dubstep-wobble'
+  | 'riddim'
+  | 'uk-grime'
+  | 'glitchcore'
+  | 'trap-festival'
+  | 'hardstyle'
   | 'vyra-melodic';
 
 export type PulseSynthEngine = 'bajo' | 'onda' | 'aura' | 'volta' | 'lyra' | 'vela';
@@ -109,6 +123,10 @@ export interface PulseStyleDef {
   /** Bassline algorithmic pattern style. */
   bassPattern:
     | 'house-bounce'
+    | 'afro-rolling'
+    | 'french-slap'
+    | 'brazilian-octave'
+    | 'sa-3step-sub'
     | 'rolling-16'
     | 'acid-303'
     | 'reese-glide'
@@ -117,20 +135,36 @@ export interface PulseStyleDef {
     | 'log-drum'
     | 'trance-offbeat'
     | 'booty-808'
-    | 'wobble-dubstep';
+    | 'wobble-dubstep'
+    | 'riddim-chop'
+    | 'grime-eski'
+    | 'glitch-stutter'
+    | 'hardstyle-reverse';
   /** Drum groove archetype. */
   drumGroove:
     | 'four-floor'
+    | 'afro-tribal'
+    | 'latin-clave'
+    | 'french-disco'
+    | 'piano-909'
+    | 'sa-3step'
     | 'techno-drive'
     | 'dnb-roller'
     | 'halftime-trap'
     | 'ukg-2step'
     | 'amapiano-log'
     | 'booty-808'
-    | 'dubstep-heavy';
+    | 'dubstep-heavy'
+    | 'riddim-stomp'
+    | 'grime-eski'
+    | 'glitch-break'
+    | 'hardstyle-tok';
   /** Chord comping / stab rhythm style. */
   harmonyStyle:
     | 'house-stabs'
+    | 'piano-riff'
+    | 'latin-montuno'
+    | 'french-funk'
     | 'supersaw-swell'
     | 'deadmau-pluck'
     | 'rhodes-wash'
@@ -174,19 +208,19 @@ export const PULSE_STYLES: readonly PulseStyleDef[] = [
   {
     id: 'deep-house',
     name: 'Deep House',
-    family: 'House',
-    tagline: 'Warm Rhodes 9ths, rolling round sub, swung 909 pocket.',
+    family: 'Global House',
+    tagline: 'Velvet Chorus Rhodes 9ths, rolling round sub, midnight sax breaks & swung 909 pocket.',
     stylePackId: 'edm-deep-house',
     repoProgressions: ['house', 'neo-soul', 'lofi', 'prog-house'],
     clubCharts: [
       { name: 'Velvet Dorian Vamp', chart: 'i9 | i9 | iv9 | bVII13' },
       { name: 'Midnight Rhodes Lift', chart: 'i9 | bVImaj9 | iv9 | v7' },
-      { name: '90s French Touch Loop', chart: 'ii9 | V13 | Imaj9 | vi9' },
       { name: 'Kerri 1996 Deep Glide', chart: 'i9 | bIIImaj9 | iv9 | bVII9' },
+      { name: 'Larry Heard Nocturne', chart: 'ii9 | V13 | Imaj9 | vi9' },
     ],
     bpm: [118, 124],
     defaultBpm: 122,
-    swing: 0.14,
+    swing: 0.15,
     halfTime: false,
     scales: ['dorian', 'minor'],
     tonics: [F, G, A, D, C],
@@ -203,17 +237,359 @@ export const PULSE_STYLES: readonly PulseStyleDef[] = [
         fx: [{ type: 'tape', params: { drive: 0.28, bump: 3.5, bumpFreq: 75, wow: 0.05, flutter: 0.04, tone: 9000, hiss: 0, mix: 55 } }],
       },
       harmony: {
-        engine: 'lyra', preset: 'lyra-73-neosoul-suitcase', credit: "LYRA ('73 Dyno Suitcase)", level: 0.66, pan: -0.10, verbSend: 0.34, delaySend: 0.24, sidechain: 0.55,
+        engine: 'lyra', preset: 'lyra-rnb-chorus-rhodes', credit: 'LYRA (Chorus Suitcase Rhodes)', level: 0.68, pan: -0.10, verbSend: 0.36, delaySend: 0.24, sidechain: 0.54,
         fx: [{ type: 'ensemble', params: { rate: 0.45, depth: 0.40, width: 85, mix: 36 } }],
       },
       lead: { engine: 'onda', preset: 'Subharmonic House Chord', credit: 'ONDA (Subharmonic Chord)', level: 0.44, pan: 0.14, verbSend: 0.30, delaySend: 0.34, sidechain: 0.45 },
       pad: { engine: 'aura', preset: 'aura-soft-77-pad', credit: 'AURA (1977 Warm Sunset)', level: 0.52, verbSend: 0.48, delaySend: 0.14, sidechain: 0.62 },
-      uniqueSolo: { engine: 'lyra', preset: 'lyra-alto-smooth-jazz', credit: 'LYRA (Velvet Alto Sax)', level: 0.68, pan: 0.06, verbSend: 0.46, delaySend: 0.28, sidechain: 0.25 },
+      uniqueSolo: { engine: 'lyra', preset: 'lyra-rnb-midnight-sax', credit: 'LYRA (Midnight Velvet Sax)', level: 0.70, pan: 0.06, verbSend: 0.48, delaySend: 0.30, sidechain: 0.22 },
     },
     scene: 'bloom',
     hueBias: 278,
     mastering: { eraId: 'e1972', engineerId: 'ray', airwindowsDrive: 'ToTape6', driveAmt: 0.42, widthAmt: 0.62, drumSlam: 0.12, pumpDepth: 0.68 },
     drummerCredit: 'Marcus (Pocket 909)',
+  },
+  {
+    id: 'afro-house',
+    name: 'Afro House / Keinemusik',
+    family: 'Global House',
+    tagline: 'Hypnotic tribal shakers & congas, wooden marimbas, rolling sub & Berlin-to-Joburg sunset warmth.',
+    stylePackId: 'edm-amapiano',
+    repoProgressions: ['amapiano', 'afroswing', 'house', 'neo-soul'],
+    clubCharts: [
+      { name: 'Keinemusik Sunset Lock', chart: 'i9 | i9 | bVImaj9 | iv9' },
+      { name: 'Black Coffee Midnight', chart: 'i9 | bVII13 | bVImaj9 | v7' },
+      { name: 'Tulum Drum Ritual', chart: 'i9 | iv9 | i9 | bVII9' },
+    ],
+    bpm: [118, 123],
+    defaultBpm: 120,
+    swing: 0.15,
+    halfTime: false,
+    scales: ['dorian', 'minor'],
+    tonics: [F, G, D, A, C],
+    colour: 3,
+    form: 'club',
+    bassPattern: 'afro-rolling',
+    drumGroove: 'afro-tribal',
+    harmonyStyle: 'amapiano-keys',
+    leadStyle: 'liquid-motif',
+    kit: { kick: 'deep', snare: 'tight', clap: 'club', hatStyle: 'dusty', percStyle: 'log' },
+    seats: {
+      bass: { engine: 'bajo', preset: 'deep-round', credit: 'BAJO (Afro Deep Rolling Sub)', level: 0.96, sidechain: 0.56 },
+      harmony: { engine: 'onda', preset: 'Afro House Wooden Pluck', credit: 'ONDA (Afro Wooden Pluck)', level: 0.60, pan: -0.10, verbSend: 0.34, delaySend: 0.32, sidechain: 0.46 },
+      lead: { engine: 'volta', preset: 'volta-afro-house-marimba-lead', credit: 'VOLTA (Afro Marimba Lead)', level: 0.58, pan: 0.14, verbSend: 0.36, delaySend: 0.38, sidechain: 0.36 },
+      pad: { engine: 'aura', preset: 'aura-solina-74', credit: 'AURA (1974 Sunset Solina)', level: 0.52, verbSend: 0.48, delaySend: 0.16, sidechain: 0.52 },
+      uniqueSolo: { engine: 'vela', preset: 'vela-edm-afro-log-marimba', credit: 'VELA (Afro Log Marimba)', level: 0.70, pan: 0.04, verbSend: 0.46, delaySend: 0.36, sidechain: 0.22 },
+    },
+    scene: 'bloom',
+    hueBias: 36,
+    mastering: { eraId: 'e1972', engineerId: 'ray', airwindowsDrive: 'ToTape6', driveAmt: 0.40, widthAmt: 0.66, drumSlam: 0.16, pumpDepth: 0.62 },
+    drummerCredit: 'Amara (Tribal Shaker)',
+  },
+  {
+    id: 'french-house',
+    name: 'French Touch / Filter',
+    family: 'Global House',
+    tagline: 'Paris 6-stage Small Stone phaser sweeps, Nile funk guitar chops, disco slap bass & SSL pump.',
+    stylePackId: 'edm-deep-house',
+    repoProgressions: ['house', 'neo-soul', 'prog-house'],
+    clubCharts: [
+      { name: 'Roulé Filter Loop', chart: 'ii9 | V13 | Imaj9 | vi9' },
+      { name: 'Stardust Midnight Lift', chart: 'IVmaj9 | V13 | iii7 | vi9' },
+      { name: 'Crydamoure Disco Funk', chart: 'i9 | bVII13 | bVImaj9 | V7' },
+    ],
+    bpm: [120, 126],
+    defaultBpm: 123,
+    swing: 0.16,
+    halfTime: false,
+    scales: ['dorian', 'major', 'minor'],
+    tonics: [D, G, A, F, E],
+    colour: 3,
+    form: 'club',
+    bassPattern: 'french-slap',
+    drumGroove: 'french-disco',
+    harmonyStyle: 'french-funk',
+    leadStyle: 'melodic-hook',
+    kit: { kick: 'club', snare: 'tight', clap: 'wide', hatStyle: '909', percStyle: 'membrane' },
+    seats: {
+      bass: {
+        engine: 'bajo', preset: 'tech-house-rubber-roller', credit: 'BAJO (Paris Slap Disco Sub)', level: 0.98, sidechain: 0.74,
+        fx: [{ type: 'saturator', params: { drive: 0.34, warmth: 0.24, mix: 0.42, output: 0.6 } }],
+      },
+      harmony: { engine: 'lyra', preset: 'lyra-funk-chop', credit: 'LYRA (Paris Funk Guitar Chop)', level: 0.64, pan: -0.14, verbSend: 0.26, delaySend: 0.26, sidechain: 0.72 },
+      lead: { engine: 'aura', preset: 'aura-oxygene-phaser', credit: 'AURA (Small Stone Filter Lead)', level: 0.56, pan: 0.14, verbSend: 0.34, delaySend: 0.36, sidechain: 0.64 },
+      pad: { engine: 'aura', preset: 'aura-cerrone-disco-77', credit: "AURA ('77 Paris Disco Strings)", level: 0.54, verbSend: 0.46, delaySend: 0.18, sidechain: 0.76 },
+      uniqueSolo: { engine: 'lyra', preset: 'lyra-62-strat-quack', credit: "LYRA ('62 Nile Funk Strat)", level: 0.70, pan: 0.06, verbSend: 0.42, delaySend: 0.32, sidechain: 0.30 },
+    },
+    scene: 'stage',
+    hueBias: 338,
+    mastering: { eraId: 'e1997', engineerId: 'ray', airwindowsDrive: 'Tube2', driveAmt: 0.46, widthAmt: 0.66, drumSlam: 0.22, pumpDepth: 0.84 },
+    drummerCredit: 'Chloé (Paris 909 Pump)',
+  },
+  {
+    id: 'piano-house',
+    name: 'Italo / UK Piano House',
+    family: 'Global House',
+    tagline: 'Euphoric 90s bright grand piano riffs, driving 909 open hats, warm organ sub & hands-up joy.',
+    stylePackId: 'edm-deep-house',
+    repoProgressions: ['house', 'prog-house', 'optimistic-axis', 'epic-minor'],
+    clubCharts: [
+      { name: '90s Hacienda Euphoria', chart: 'vi9 | IVmaj9 | Imaj9 | V' },
+      { name: 'Italo Piano Anthem', chart: 'i9 | bVImaj9 | bIIImaj9 | bVII13' },
+      { name: 'UK Piano Sunrise', chart: 'ii9 | V13 | Imaj9 | vi7' },
+    ],
+    bpm: [122, 128],
+    defaultBpm: 125,
+    swing: 0.12,
+    halfTime: false,
+    scales: ['minor', 'major', 'dorian'],
+    tonics: [A, F, G, C, D],
+    colour: 2,
+    form: 'anthem',
+    bassPattern: 'house-bounce',
+    drumGroove: 'piano-909',
+    harmonyStyle: 'piano-riff',
+    leadStyle: 'melodic-hook',
+    kit: { kick: 'club', snare: 'anthem', clap: 'wide', hatStyle: '909', percStyle: 'membrane' },
+    seats: {
+      bass: { engine: 'bajo', preset: 'deep-house-warm-organ', credit: 'BAJO (90s Warm Organ Sub)', level: 0.96, sidechain: 0.72 },
+      harmony: { engine: 'lyra', preset: 'lyra-gospel-bright-grand', credit: 'LYRA (Bright House Grand Piano)', level: 0.70, pan: -0.08, verbSend: 0.36, delaySend: 0.28, sidechain: 0.62 },
+      lead: { engine: 'aura', preset: 'aura-cp70-electric-grand-78', credit: "AURA ('78 CP-70 Electric Grand)", level: 0.56, pan: 0.12, verbSend: 0.38, delaySend: 0.36, sidechain: 0.48 },
+      pad: { engine: 'aura', preset: 'aura-solina-74', credit: 'AURA (1974 Euphoric Strings)', level: 0.54, verbSend: 0.48, delaySend: 0.18, sidechain: 0.66 },
+      uniqueSolo: { engine: 'lyra', preset: 'lyra-gospel-bright-grand', credit: 'LYRA (Cathedral Piano Solo)', level: 0.72, verbSend: 0.48, delaySend: 0.30, sidechain: 0.24 },
+    },
+    scene: 'stage',
+    hueBias: 48,
+    mastering: { eraId: 'now', engineerId: 'nova', airwindowsDrive: 'Mojo', driveAmt: 0.48, widthAmt: 0.70, drumSlam: 0.24, pumpDepth: 0.78 },
+    drummerCredit: 'Marcus (Hacienda 909)',
+  },
+  {
+    id: 'latin-house',
+    name: 'Latin / Tropical House',
+    family: 'Global House',
+    tagline: '3-2 clave & rolling congas, Spanish nylon guitar, offbeat montuno piano & Latin brass horns.',
+    stylePackId: 'edm-deep-house',
+    repoProgressions: ['andalusian', 'house', 'neo-soul'],
+    clubCharts: [
+      { name: 'Havana 3-2 Montuno', chart: 'i9 | bVII | bVI | V7' },
+      { name: 'Ibiza Fiesta Groove', chart: 'i9 | iv9 | bVII13 | bIIImaj9' },
+      { name: 'Miami Salsa Club', chart: 'i9 | i9 | iv9 | V7' },
+    ],
+    bpm: [122, 127],
+    defaultBpm: 125,
+    swing: 0.14,
+    halfTime: false,
+    scales: ['minor', 'harmonic-minor', 'dorian'],
+    tonics: [A, D, G, E, F],
+    colour: 2,
+    form: 'club',
+    bassPattern: 'afro-rolling',
+    drumGroove: 'latin-clave',
+    harmonyStyle: 'latin-montuno',
+    leadStyle: 'melodic-hook',
+    kit: { kick: 'club', snare: 'tight', clap: 'club', hatStyle: 'dusty', percStyle: 'log' },
+    seats: {
+      bass: { engine: 'bajo', preset: 'deep-round', credit: 'BAJO (Tumbao Warm Sub)', level: 0.96, sidechain: 0.62 },
+      harmony: { engine: 'lyra', preset: 'lyra-flamenco-rasgueado', credit: 'LYRA (Spanish Nylon Guitar)', level: 0.66, pan: -0.14, verbSend: 0.30, delaySend: 0.26, sidechain: 0.50 },
+      lead: { engine: 'lyra', preset: 'lyra-trumpet-mariachi-brilliant', credit: 'LYRA (Latin Brass Trumpet)', level: 0.62, pan: 0.12, verbSend: 0.38, delaySend: 0.34, sidechain: 0.36 },
+      pad: { engine: 'aura', preset: 'aura-soft-77-pad', credit: 'AURA (Warm Tropical Sunset)', level: 0.48, verbSend: 0.46, delaySend: 0.16, sidechain: 0.58 },
+      uniqueSolo: { engine: 'lyra', preset: 'lyra-flugelhorn-bossa', credit: 'LYRA (Warm Bossa Flugelhorn)', level: 0.72, pan: 0.04, verbSend: 0.48, delaySend: 0.32, sidechain: 0.20 },
+    },
+    scene: 'bloom',
+    hueBias: 18,
+    mastering: { eraId: 'now', engineerId: 'ray', airwindowsDrive: 'ToTape6', driveAmt: 0.44, widthAmt: 0.66, drumSlam: 0.20, pumpDepth: 0.70 },
+    drummerCredit: 'Amara (3-2 Clave & Congas)',
+  },
+  {
+    id: 'brazilian-bass',
+    name: 'Brazilian Bass / Slap',
+    family: 'Global House',
+    tagline: 'São Paulo minimalist dark groove, signature octave-jumping slap sub-bass & hypnotic dark plucks.',
+    stylePackId: 'edm-tech-house',
+    repoProgressions: ['house', 'phrygian', 'epic-minor'],
+    clubCharts: [
+      { name: 'São Paulo Dark Slap', chart: 'i7 | i7 | bVI | bVII' },
+      { name: 'Rio Afterdark Lock', chart: 'i7 | bII | i7 | bVII' },
+      { name: 'Minimal Slap Bounce', chart: 'i7 | bVI | iv7 | V7' },
+    ],
+    bpm: [122, 126],
+    defaultBpm: 124,
+    swing: 0.10,
+    halfTime: false,
+    scales: ['minor', 'phrygian', 'harmonic-minor'],
+    tonics: [F, G, E, D, A],
+    colour: 1,
+    form: 'club',
+    bassPattern: 'brazilian-octave',
+    drumGroove: 'four-floor',
+    harmonyStyle: 'house-stabs',
+    leadStyle: 'melodic-hook',
+    kit: { kick: 'club', snare: 'tight', clap: 'club', hatStyle: 'tight', percStyle: 'fm' },
+    seats: {
+      bass: {
+        engine: 'bajo', preset: 'tech-house-rubber-roller', credit: 'BAJO (São Paulo Slap Sub)', level: 1.0, sidechain: 0.76,
+        fx: [{ type: 'saturator', params: { drive: 0.42, warmth: 0.22, mix: 0.48, output: 0.9 } }],
+      },
+      harmony: { engine: 'onda', preset: 'House Stab', credit: 'ONDA (Dark Club Stab)', level: 0.50, pan: -0.14, verbSend: 0.26, delaySend: 0.34, sidechain: 0.64 },
+      lead: { engine: 'volta', preset: 'volta-prog-house-pluck', credit: 'VOLTA (São Paulo Dark Pluck)', level: 0.56, pan: 0.14, verbSend: 0.32, delaySend: 0.38, sidechain: 0.48 },
+      pad: { engine: 'onda', preset: 'Wide Warm Pad', credit: 'ONDA (Dark Horizon Pad)', level: 0.48, verbSend: 0.44, sidechain: 0.68 },
+      uniqueSolo: { engine: 'lyra', preset: 'lyra-bossa-intimo', credit: 'LYRA (Rio Intimate Nylon)', level: 0.68, pan: 0.04, verbSend: 0.48, delaySend: 0.34, sidechain: 0.24 },
+    },
+    scene: 'tunnel',
+    hueBias: 144,
+    mastering: { eraId: 'now', engineerId: 'kaia', airwindowsDrive: 'Mojo', driveAmt: 0.54, widthAmt: 0.64, drumSlam: 0.26, pumpDepth: 0.80 },
+    drummerCredit: 'Marcus (São Paulo Slap)',
+  },
+  {
+    id: 'organic-house',
+    name: 'Organic / Balearic',
+    family: 'Global House',
+    tagline: 'Tulum & Ibiza golden hour — pedal harp, nylon guitar, wooden traverso flutes & warm sunset kicks.',
+    stylePackId: 'edm-deep-house',
+    repoProgressions: ['prog-house', 'neo-soul', 'dream-pop', 'house'],
+    clubCharts: [
+      { name: 'Ibiza Sunset Drift', chart: 'i9 | bVImaj9 | bIIImaj9 | bVII13' },
+      { name: 'Tulum Golden Hour', chart: 'iv9 | i9 | bVImaj9 | bVII9' },
+      { name: 'Balearic Horizon', chart: 'Imaj9 | vi9 | IVmaj9 | V13' },
+    ],
+    bpm: [116, 122],
+    defaultBpm: 119,
+    swing: 0.15,
+    halfTime: false,
+    scales: ['dorian', 'minor', 'major'],
+    tonics: [D, G, F, A, C],
+    colour: 3,
+    form: 'anthem',
+    bassPattern: 'afro-rolling',
+    drumGroove: 'afro-tribal',
+    harmonyStyle: 'rhodes-wash',
+    leadStyle: 'liquid-motif',
+    kit: { kick: 'deep', snare: 'tight', clap: 'club', hatStyle: 'dusty', percStyle: 'membrane' },
+    seats: {
+      bass: { engine: 'bajo', preset: 'trapsoul-velvet-sub', credit: 'BAJO (Sunset Velvet Sub)', level: 0.94, sidechain: 0.52 },
+      harmony: { engine: 'lyra', preset: 'lyra-bossa-intimo', credit: 'LYRA (Balearic Nylon Guitar)', level: 0.66, pan: -0.12, verbSend: 0.40, delaySend: 0.30, sidechain: 0.44 },
+      lead: { engine: 'lyra', preset: 'lyra-wooden-baroque-traverso', credit: 'LYRA (Sunset Wooden Flute)', level: 0.64, pan: 0.12, verbSend: 0.48, delaySend: 0.38, sidechain: 0.28 },
+      pad: { engine: 'aura', preset: 'aura-solina-74', credit: 'AURA (1974 Balearic Solina)', level: 0.56, verbSend: 0.52, delaySend: 0.18, sidechain: 0.52 },
+      uniqueSolo: { engine: 'lyra', preset: 'lyra-orchestral-pedal-harp', credit: 'LYRA (Balearic Pedal Harp)', level: 0.72, verbSend: 0.56, delaySend: 0.38, sidechain: 0.18 },
+    },
+    scene: 'bloom',
+    hueBias: 32,
+    mastering: { eraId: 'e1972', engineerId: 'june', airwindowsDrive: 'ToTape6', driveAmt: 0.36, widthAmt: 0.70, drumSlam: 0.12, pumpDepth: 0.58 },
+    drummerCredit: 'Amara (Balearic Acoustic)',
+  },
+  {
+    id: 'chicago-acid',
+    name: "Chicago Acid / Jackin'",
+    family: 'Global House',
+    tagline: "1987 Warehouse jackin' 909 swing, dripping TB-303 diode squelch, D6 Clavinet & raw Vox organ.",
+    stylePackId: 'edm-techno',
+    repoProgressions: ['house', 'phrygian', 'synthwave'],
+    clubCharts: [
+      { name: 'Warehouse 1987 Acid', chart: 'i7 | i7 | iv7 | i7' },
+      { name: "South Side Jackin'", chart: 'i7 | bVII | bVI | V7' },
+      { name: 'Phuture Acid Lock', chart: 'i | i | bII | i' },
+    ],
+    bpm: [122, 128],
+    defaultBpm: 125,
+    swing: 0.22,
+    halfTime: false,
+    scales: ['dorian', 'minor', 'phrygian'],
+    tonics: [F, G, D, E, C],
+    colour: 1,
+    form: 'hypnotic',
+    bassPattern: 'acid-303',
+    drumGroove: 'piano-909',
+    harmonyStyle: 'french-funk',
+    leadStyle: 'acid-seq',
+    kit: { kick: 'club', snare: 'tight', clap: 'club', hatStyle: '909', percStyle: 'fm' },
+    seats: {
+      bass: {
+        engine: 'bajo', preset: 'acid-303-scorched-squelch', credit: 'BAJO (1987 Acid 303 Squelch)', level: 0.98, sidechain: 0.72,
+        fx: [{ type: 'saturator', params: { drive: 0.48, warmth: 0.24, mix: 0.54, output: 0.8 } }],
+      },
+      harmony: { engine: 'aura', preset: 'aura-clavinet-d6-73', credit: "AURA ('73 Jackin' Clavinet D6)", level: 0.58, pan: -0.14, verbSend: 0.28, delaySend: 0.34, sidechain: 0.58 },
+      lead: { engine: 'aura', preset: 'aura-edm-acid-303-squelch', credit: 'AURA (Chicago 303 Diode Lead)', level: 0.56, pan: 0.16, verbSend: 0.28, delaySend: 0.40, sidechain: 0.50 },
+      pad: { engine: 'aura', preset: 'aura-obx-warm-poly', credit: 'AURA (1979 Warehouse Poly)', level: 0.48, verbSend: 0.42, sidechain: 0.62 },
+      uniqueSolo: { engine: 'aura', preset: 'aura-vox-continental-66', credit: "AURA ('66 Warehouse Organ)", level: 0.66, pan: 0.04, verbSend: 0.40, delaySend: 0.34, sidechain: 0.30 },
+    },
+    scene: 'grid',
+    hueBias: 74,
+    mastering: { eraId: 'e1997', engineerId: 'kaia', airwindowsDrive: 'Tube2', driveAmt: 0.56, widthAmt: 0.60, drumSlam: 0.28, pumpDepth: 0.78 },
+    drummerCredit: 'Marcus (Chicago Jackin 909)',
+  },
+  {
+    id: 'tokyo-deep',
+    name: 'Tokyo / Shibuya Deep',
+    family: 'Global House',
+    tagline: 'Soichi Terada & YMO city-night house — glossy 80s Dyno FM tines, neon synths & Kyoto temple bells.',
+    stylePackId: 'edm-deep-house',
+    repoProgressions: ['neo-soul', 'house', 'lofi', 'dream-pop'],
+    clubCharts: [
+      { name: 'Shibuya Rain 9ths', chart: 'ii9 | V13 | Imaj9 | vi9' },
+      { name: 'Far East Deep Glide', chart: 'IVmaj9 | iii7 | ii9 | Imaj9' },
+      { name: 'Ginza Late Night', chart: 'i9 | bVImaj9 | iv9 | bVII13' },
+    ],
+    bpm: [118, 124],
+    defaultBpm: 121,
+    swing: 0.14,
+    halfTime: false,
+    scales: ['dorian', 'major', 'minor'],
+    tonics: [F, Eb, G, D, C],
+    colour: 3,
+    form: 'club',
+    bassPattern: 'house-bounce',
+    drumGroove: 'four-floor',
+    harmonyStyle: 'rhodes-wash',
+    leadStyle: 'liquid-motif',
+    kit: { kick: 'deep', snare: 'tight', clap: 'club', hatStyle: 'tight', percStyle: 'membrane' },
+    seats: {
+      bass: { engine: 'bajo', preset: 'deep-house-warm-organ', credit: 'BAJO (Shibuya Sub Organ)', level: 0.94, sidechain: 0.62 },
+      harmony: { engine: 'lyra', preset: 'lyra-tine-dyno-80s', credit: "LYRA ('80s Shibuya Dyno EP)", level: 0.66, pan: -0.10, verbSend: 0.38, delaySend: 0.30, sidechain: 0.50 },
+      lead: { engine: 'aura', preset: 'aura-tokyo-79-lead', credit: "AURA ('79 Tokyo Neon Lead)", level: 0.56, pan: 0.14, verbSend: 0.42, delaySend: 0.38, sidechain: 0.38 },
+      pad: { engine: 'aura', preset: 'aura-sakamoto-ymo-79', credit: "AURA ('79 YMO Velvet Pad)", level: 0.56, verbSend: 0.50, delaySend: 0.18, sidechain: 0.56 },
+      uniqueSolo: { engine: 'vela', preset: 'kyoto-temple-rin', credit: 'VELA (Kyoto Temple Rin Bell)', level: 0.70, verbSend: 0.56, delaySend: 0.38, sidechain: 0.20 },
+    },
+    scene: 'waveform',
+    hueBias: 188,
+    mastering: { eraId: 'now', engineerId: 'june', airwindowsDrive: 'PurestDrive', driveAmt: 0.34, widthAmt: 0.70, drumSlam: 0.14, pumpDepth: 0.64 },
+    drummerCredit: 'June (Shibuya Hi-Fi)',
+  },
+  {
+    id: 'sa-3step',
+    name: 'SA 3-Step / Gqom',
+    family: 'Global House',
+    tagline: 'Durban & Joburg hypnotic 3-step dotted-eighth kicks, dark menacing sub pressure & ancestral choir breaks.',
+    stylePackId: 'edm-amapiano',
+    repoProgressions: ['amapiano', 'phrygian', 'afroswing', 'neo-soul'],
+    clubCharts: [
+      { name: 'Durban 3-Step Ritual', chart: 'i9 | i9 | bVImaj9 | v7' },
+      { name: 'Joburg Dark Sunset', chart: 'i9 | bII | i9 | bVII9' },
+      { name: 'Soweto Deep 3-Step', chart: 'i9 | iv9 | bVImaj9 | bVII13' },
+    ],
+    bpm: [116, 123],
+    defaultBpm: 119,
+    swing: 0.18,
+    halfTime: false,
+    scales: ['dorian', 'phrygian', 'minor'],
+    tonics: [F, G, D, E, C],
+    colour: 3,
+    form: 'club',
+    bassPattern: 'sa-3step-sub',
+    drumGroove: 'sa-3step',
+    harmonyStyle: 'amapiano-keys',
+    leadStyle: 'liquid-motif',
+    kit: { kick: 'deep', snare: 'tight', clap: 'club', hatStyle: 'dusty', percStyle: 'log' },
+    seats: {
+      bass: { engine: 'bajo', preset: 'amapiano-log-drum-bass', credit: 'BAJO (Joburg 3-Step Sub)', level: 1.0, sidechain: 0.54 },
+      harmony: { engine: 'lyra', preset: 'lyra-rnb-chorus-rhodes', credit: 'LYRA (Soweto Deep Rhodes)', level: 0.64, pan: -0.10, verbSend: 0.38, delaySend: 0.28, sidechain: 0.46 },
+      lead: { engine: 'vela', preset: 'javanese-bonang-kettle', credit: 'VELA (Hypnotic Metal Perc)', level: 0.56, pan: 0.14, verbSend: 0.36, delaySend: 0.36, sidechain: 0.36 },
+      pad: { engine: 'aura', preset: 'aura-rnb-trapsoul-underwater', credit: 'AURA (Dark Joburg Haze)', level: 0.52, verbSend: 0.48, delaySend: 0.18, sidechain: 0.56 },
+      uniqueSolo: { engine: 'vela', preset: 'nordic-choir-fjord', credit: 'VELA (Ancestral Mist Choir)', level: 0.72, verbSend: 0.58, delaySend: 0.28, sidechain: 0.24 },
+    },
+    scene: 'shards',
+    hueBias: 26,
+    mastering: { eraId: 'e2013', engineerId: 'kaia', airwindowsDrive: 'Mojo', driveAmt: 0.50, widthAmt: 0.64, drumSlam: 0.24, pumpDepth: 0.68 },
+    drummerCredit: 'Amara (Durban 3-Step)',
   },
   {
     id: 'tech-house',
@@ -709,6 +1085,231 @@ export const PULSE_STYLES: readonly PulseStyleDef[] = [
     hueBias: 268,
     mastering: { eraId: 'e2013', engineerId: 'kaia', airwindowsDrive: 'PurestDrive', driveAmt: 0.64, widthAmt: 0.68, drumSlam: 0.34, pumpDepth: 0.84 },
     drummerCredit: 'Marcus (Half-Time Sub Smash)',
+  },
+  {
+    id: 'riddim',
+    name: 'Riddim / Trench',
+    family: 'Riddim',
+    tagline: 'Hypnotic swung quarter-note trench stomp, FM frog croaks, vowel-chop bass & fakeout drops.',
+    stylePackId: 'edm-dubstep',
+    repoProgressions: ['phrygian', 'drill', 'trap-minor', 'epic-minor'],
+    clubCharts: [
+      { name: 'Trench Stomp Lock', chart: 'i | i | i | bII' },
+      { name: 'Subterranean Wonk', chart: 'i | bII | i | bVII' },
+    ],
+    bpm: [140, 150],
+    defaultBpm: 145,
+    swing: 0.14,
+    halfTime: true,
+    scales: ['phrygian', 'minor', 'harmonic-minor'],
+    tonics: [E, F, Fs, G, D],
+    colour: 0,
+    form: 'halftime',
+    bassPattern: 'riddim-chop',
+    drumGroove: 'riddim-stomp',
+    harmonyStyle: 'razor-stabs',
+    leadStyle: 'razor-lead',
+    kit: { kick: 'dubstep-heavy', snare: 'dubstep', clap: 'wide', hatStyle: '808', percStyle: 'fm' },
+    seats: {
+      bass: {
+        engine: 'bajo', preset: 'riddim-vowel-chop', credit: 'BAJO (Riddim Vowel Chop)', level: 1.0, sidechain: 0.78,
+        fx: [{ type: 'saturator', params: { drive: 0.56, warmth: 0.24, mix: 0.60, output: 1.2 } }],
+      },
+      harmony: {
+        engine: 'onda', preset: 'Warehouse Rave Chord Stab', credit: 'ONDA (Trench Metallic Stabs)', level: 0.56, pan: -0.14, verbSend: 0.34, delaySend: 0.36, sidechain: 0.62,
+      },
+      lead: {
+        engine: 'onda', preset: 'Dubstep Tearout Metal Growl', credit: 'ONDA (Trench FM Growl)', level: 0.62, pan: 0.12, verbSend: 0.28, delaySend: 0.34, sidechain: 0.48,
+      },
+      pad: {
+        engine: 'onda', preset: 'Sub-Orbital Tension', credit: 'ONDA (Dark Trench Tension)', level: 0.48, verbSend: 0.48, sidechain: 0.66,
+      },
+      uniqueSolo: { engine: 'bajo', preset: 'riddim-snarl', credit: 'BAJO (Riddim Snarl Solo)', level: 0.88, verbSend: 0.28, delaySend: 0.34, sidechain: 0.42 },
+    },
+    scene: 'shards',
+    hueBias: 155,
+    mastering: { eraId: 'e2013', engineerId: 'kaia', airwindowsDrive: 'PurestDrive', driveAmt: 0.62, widthAmt: 0.68, drumSlam: 0.36, pumpDepth: 0.86 },
+    drummerCredit: 'Marcus (Riddim Quarter Stomp)',
+  },
+  {
+    id: 'uk-grime',
+    name: 'UK Grime / Eski',
+    family: 'Grime',
+    tagline: 'East London 140 BPM Eskibeat — icy square hooks, elastic 808 slides, skippy rims & laser hats.',
+    stylePackId: 'edm-dubstep',
+    repoProgressions: ['drill', 'phrygian', 'trap-minor', 'epic-minor'],
+    clubCharts: [
+      { name: 'Bow E3 Eskibeat', chart: 'i | i | bVI | bVII' },
+      { name: 'Pirate Radio Minor', chart: 'i | bVI | bII | i' },
+    ],
+    bpm: [138, 142],
+    defaultBpm: 140,
+    swing: 0.16,
+    halfTime: true,
+    scales: ['phrygian', 'minor', 'harmonic-minor'],
+    tonics: [F, G, D, E, C],
+    colour: 0,
+    form: 'halftime',
+    bassPattern: 'grime-eski',
+    drumGroove: 'grime-eski',
+    harmonyStyle: 'ukg-organ',
+    leadStyle: 'razor-lead',
+    kit: { kick: '808-booty', snare: '808-snap', clap: '808-crisp', hatStyle: '808', percStyle: 'fm' },
+    seats: {
+      bass: {
+        engine: 'bajo', preset: 'uk-drill-octave-slide', credit: 'BAJO (Grime Slide 808)', level: 1.0, sidechain: 0.64,
+        fx: [{ type: 'saturator', params: { drive: 0.48, warmth: 0.24, mix: 0.54, output: 1.0 } }],
+      },
+      harmony: {
+        engine: 'onda', preset: 'UKG 2-Step Organ Pluck', credit: 'ONDA (East London Eski Pluck)', level: 0.58, pan: -0.14, verbSend: 0.32, delaySend: 0.34, sidechain: 0.56,
+      },
+      lead: {
+        engine: 'aura', preset: 'aura-hh-rage-sync-lead', credit: 'AURA (Icy Eskibeat Lead)', level: 0.64, pan: 0.12, verbSend: 0.30, delaySend: 0.38, sidechain: 0.40,
+      },
+      pad: {
+        engine: 'aura', preset: 'aura-rnb-trapsoul-underwater', credit: 'AURA (Pirate Radio Haze)', level: 0.46, verbSend: 0.48, sidechain: 0.62,
+      },
+      uniqueSolo: { engine: 'volta', preset: 'volta-buchla-pluck', credit: 'VOLTA (Eski Metallic Solo)', level: 0.68, verbSend: 0.34, delaySend: 0.38, sidechain: 0.30 },
+    },
+    scene: 'grid',
+    hueBias: 205,
+    mastering: { eraId: 'e2013', engineerId: 'kaia', airwindowsDrive: 'Mojo', driveAmt: 0.58, widthAmt: 0.64, drumSlam: 0.34, pumpDepth: 0.78 },
+    drummerCredit: 'Marcus (East London 140)',
+  },
+  {
+    id: 'glitchcore',
+    name: 'Glitchcore / Hyper',
+    family: 'Glitchcore',
+    tagline: 'Shattered 32nd-note chopped breakbeats, hyperpop glass leads, bass stutters & stereo chaos.',
+    stylePackId: 'edm-festival',
+    repoProgressions: ['future-bass', 'epic-minor', 'drill', 'trap-minor'],
+    clubCharts: [
+      { name: 'Hyperclub Fracture', chart: 'vi9 | IVmaj9 | Imaj9 | V' },
+      { name: 'Glitch Cathedral', chart: 'i | bVI | bIII | bVII' },
+    ],
+    bpm: [146, 162],
+    defaultBpm: 154,
+    swing: 0.08,
+    halfTime: false,
+    scales: ['minor', 'harmonic-minor', 'dorian'],
+    tonics: [F, G, A, D, Eb],
+    colour: 2,
+    form: 'anthem',
+    bassPattern: 'glitch-stutter',
+    drumGroove: 'glitch-break',
+    harmonyStyle: 'supersaw-swell',
+    leadStyle: 'future-arp',
+    kit: { kick: 'dnb', snare: 'crack', clap: '808-crisp', hatStyle: 'tight', percStyle: 'fm' },
+    seats: {
+      bass: {
+        engine: 'bajo', preset: 'rage-hypertrap-distort-808', credit: 'BAJO (Hyper-Glitch 808)', level: 1.0, sidechain: 0.74,
+        fx: [{ type: 'saturator', params: { drive: 0.56, warmth: 0.22, mix: 0.58, output: 1.1 } }],
+      },
+      harmony: {
+        engine: 'onda', preset: 'Future Bass Lush Swell Stack', credit: 'ONDA (Hyperclub Saw Wall)', level: 0.56, pan: -0.10, verbSend: 0.36, delaySend: 0.36, sidechain: 0.78,
+      },
+      lead: {
+        engine: 'onda', preset: 'Hyperpop Glitch Lead', credit: 'ONDA (Hyperpop Glitch Lead)', level: 0.62, pan: 0.14, verbSend: 0.34, delaySend: 0.42, sidechain: 0.46,
+      },
+      pad: {
+        engine: 'vela', preset: 'aurora', credit: 'VELA (Aurora Glass Shimmer)', level: 0.54, verbSend: 0.52, sidechain: 0.68,
+      },
+      uniqueSolo: { engine: 'volta', preset: 'volta-tzfm-bell', credit: 'VOLTA (Hyper FM Glass Bell)', level: 0.66, verbSend: 0.42, delaySend: 0.44, sidechain: 0.28 },
+    },
+    scene: 'shards',
+    hueBias: 315,
+    mastering: { eraId: 'now', engineerId: 'nova', airwindowsDrive: 'Mojo', driveAmt: 0.58, widthAmt: 0.74, drumSlam: 0.34, pumpDepth: 0.84 },
+    drummerCredit: 'Marcus (Glitchcore Chop)',
+  },
+  {
+    id: 'trap-festival',
+    name: 'Festival Trap',
+    family: 'Trap',
+    tagline: 'Stadium brass horn hooks, seismic octave-slide 808s, 32nd trap hat rolls & fakeout drops.',
+    stylePackId: 'edm-festival',
+    repoProgressions: ['trap-minor', 'drill', 'epic-minor', 'phrygian'],
+    clubCharts: [
+      { name: 'Mainstage Horn Drop', chart: 'i | bVI | bVII | i' },
+      { name: 'Warehouse 808 Trap', chart: 'i | i | bVI | bII' },
+    ],
+    bpm: [142, 154],
+    defaultBpm: 148,
+    swing: 0.10,
+    halfTime: true,
+    scales: ['phrygian', 'minor', 'harmonic-minor'],
+    tonics: [F, G, E, D, C],
+    colour: 1,
+    form: 'halftime',
+    bassPattern: 'booty-808',
+    drumGroove: 'halftime-trap',
+    harmonyStyle: 'razor-stabs',
+    leadStyle: 'vyra-soar',
+    kit: { kick: '808-booty', snare: '808-snap', clap: 'wide', hatStyle: '808', percStyle: 'fm' },
+    seats: {
+      bass: {
+        engine: 'bajo', preset: 'spinz-808-punch-master', credit: 'BAJO (Spinz Festival 808)', level: 1.0, sidechain: 0.68,
+        fx: [{ type: 'saturator', params: { drive: 0.52, warmth: 0.28, mix: 0.54, output: 1.0 } }],
+      },
+      harmony: {
+        engine: 'onda', preset: 'Synthwave Juno Neon Brass', credit: 'ONDA (Stadium Trap Brass)', level: 0.60, pan: -0.10, verbSend: 0.38, delaySend: 0.34, sidechain: 0.70,
+      },
+      lead: {
+        engine: 'onda', preset: 'Rage Hyper-Trap Detuned Lead', credit: 'ONDA (Festival Trap Lead)', level: 0.62, pan: 0.10, verbSend: 0.36, delaySend: 0.38, sidechain: 0.48,
+      },
+      pad: {
+        engine: 'vela', preset: 'nordic-choir-fjord', credit: 'VELA (Cathedral Trap Choir)', level: 0.56, verbSend: 0.52, sidechain: 0.68,
+      },
+      uniqueSolo: { engine: 'aura', preset: 'aura-prophet5-rev1', credit: 'AURA (Stadium Brass Solo)', level: 0.66, verbSend: 0.44, delaySend: 0.38, sidechain: 0.30 },
+    },
+    scene: 'stage',
+    hueBias: 24,
+    mastering: { eraId: 'now', engineerId: 'nova', airwindowsDrive: 'Mojo', driveAmt: 0.60, widthAmt: 0.72, drumSlam: 0.34, pumpDepth: 0.84 },
+    drummerCredit: 'Marcus (Festival 808 Trap)',
+  },
+  {
+    id: 'hardstyle',
+    name: 'Hardstyle / Raw',
+    family: 'Hardstyle',
+    tagline: '150 BPM pitched Tok-Kick slams, reverse bass punch, euphoric supersaw anthems & choir breaks.',
+    stylePackId: 'edm-festival',
+    repoProgressions: ['epic-minor', 'cinematic-min', 'prog-house', 'future-bass'],
+    clubCharts: [
+      { name: 'Defqon Euphoric Climax', chart: 'i | bVI | bIII | bVII' },
+      { name: 'Rawstyle Cathedral', chart: 'bVI | bVII | i | i' },
+    ],
+    bpm: [150, 155],
+    defaultBpm: 150,
+    swing: 0.04,
+    halfTime: false,
+    scales: ['minor', 'harmonic-minor'],
+    tonics: [F, G, D, A, Eb],
+    colour: 1,
+    form: 'anthem',
+    bassPattern: 'hardstyle-reverse',
+    drumGroove: 'hardstyle-tok',
+    harmonyStyle: 'supersaw-swell',
+    leadStyle: 'trance-anthem',
+    kit: { kick: 'hardstyle-tok', snare: 'anthem', clap: 'wide', hatStyle: '909', percStyle: 'fm' },
+    seats: {
+      bass: {
+        engine: 'bajo', preset: 'big-room-saw', credit: 'BAJO (Reverse Saw Bass)', level: 0.96, sidechain: 0.84,
+        fx: [{ type: 'saturator', params: { drive: 0.48, warmth: 0.22, mix: 0.54, output: 0.9 } }],
+      },
+      harmony: {
+        engine: 'onda', preset: 'Supersaw', credit: 'ONDA (Hardstyle Supersaw Wall)', level: 0.58, verbSend: 0.42, delaySend: 0.34, sidechain: 0.80,
+      },
+      lead: {
+        engine: 'onda', preset: 'Uplifting Trance Anthem Saw', credit: 'ONDA (13-Voice Euphoric Lead)', level: 0.64, pan: 0.06, verbSend: 0.42, delaySend: 0.40, sidechain: 0.48,
+      },
+      pad: {
+        engine: 'vela', preset: 'glass-choir', credit: 'VELA (Defqon Glass Choir)', level: 0.58, verbSend: 0.54, sidechain: 0.72,
+      },
+      uniqueSolo: { engine: 'lyra', preset: 'lyra-orchestral-pedal-harp', credit: 'LYRA (Cathedral Break Harp)', level: 0.66, verbSend: 0.50, delaySend: 0.38, sidechain: 0.20 },
+    },
+    scene: 'tunnel',
+    hueBias: 350,
+    mastering: { eraId: 'now', engineerId: 'kaia', airwindowsDrive: 'PurestDrive', driveAmt: 0.62, widthAmt: 0.72, drumSlam: 0.36, pumpDepth: 0.88 },
+    drummerCredit: 'Kaia (150 BPM Tok-Kick)',
   },
   {
     id: 'vyra-melodic',
