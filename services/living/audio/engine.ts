@@ -8,6 +8,7 @@
 
 import type { AudioReadyState, BookAudioApi, Instrument, Score, SfxParams } from '../contracts';
 import { AMBIENCE_BEDS, resolveBed } from './ambience';
+import type { ChoraBand } from './choraBand';
 import { clamp, makePanner } from './dsp';
 import { AudioGraph } from './graph';
 import { type SustainedVoice, playNoteInto, resolveInstrument } from './instruments';
@@ -41,6 +42,8 @@ export interface EngineOptions {
   aria?: AriaClient | null;
   doc?: Pick<Document, 'addEventListener' | 'removeEventListener' | 'hidden'> | null;
   reducedSound?: boolean;
+  /** plays music and notes on Plajah Chora instruments; without it (tests, offline renders) the built-in synth plays */
+  chora?: (ctx: AudioContext, destinations: AudioNode[]) => ChoraBand;
   /** injected for tests: drives cleanup + the music scheduler */
   timer?: { set(fn: () => void, ms: number): unknown; clear(h: unknown): void };
 }
@@ -110,6 +113,13 @@ export function createBookAudio(opts: EngineOptions = {}): BookAudioEx {
     },
   });
   const scores: Record<string, Score> = {};
+  let band: ChoraBand | null = null;
+  const prepareBand = () => band?.prepare(new Set(Object.values(scores).flatMap((s) => s.tracks.map((t) => resolveInstrument(t.instrument)?.id ?? t.instrument))));
+  /** true if Chora took the note */
+  const onChora = (id: string, note: string | number, time: number, durSec: number, vel: number, gain: number) => {
+    const midi = typeof note === 'number' ? note : noteToMidi(note);
+    return midi != null && !!band?.play(id, midi, time, durSec, vel, gain);
+  };
 
   function emitMusic(ev: ScoreEvent, _run: Run) {
     if (!ready() || !ctx || muted) return;
@@ -120,6 +130,7 @@ export function createBookAudio(opts: EngineOptions = {}): BookAudioEx {
     if (!pan) { pan = makePanner(ctx, ev.pan); pan.connect(rn.gain); rn.pans.set(ev.trackIndex, pan); }
     const vg = ctx.createGain(); vg.connect(pan);
     const t = Math.max(ctx.currentTime, ev.time);
+    if (onChora(inst.id, ev.note, t, ev.durSec, ev.vel, 0.8 * ev.gain)) { vg.disconnect(); return; }
     const key = `m:${ev.instrument}`;
     const { stolen } = musicPool.acquire(key, ctx.currentTime, t + ev.durSec + inst.tail, (fade) => releaseGain(vg, fade));
     void stolen;
@@ -181,6 +192,7 @@ export function createBookAudio(opts: EngineOptions = {}): BookAudioEx {
       ctx = (opts.createContext ?? defaultContext)();
       graph = new AudioGraph(ctx);
       graph.setMuted(muted); graph.setGains({ music: musicGain, sfx: sfxGain }); graph.setReducedSound(reducedSound);
+      band = opts.chora?.(ctx, [graph.music.input]) ?? null;
       ctx.onstatechange = () => { if (ctx && ctx.state === 'running') unlockedFlag = true; };
       return true;
     } catch (e) {
@@ -208,7 +220,7 @@ export function createBookAudio(opts: EngineOptions = {}): BookAudioEx {
           await Promise.race([p, new Promise<void>((r) => setT(() => r(), 1500))]);
         } catch { /* stay locked; the next tap tries again */ }
         unlockedFlag = !!ctx && ctx.state === 'running';
-        if (unlockedFlag) { narrator.warmUp(); flushPending(); }
+        if (unlockedFlag) { narrator.warmUp(); prepareBand(); flushPending(); }
       })().finally(() => { unlocking = null; });
       return unlocking;
     },
@@ -247,6 +259,8 @@ export function createBookAudio(opts: EngineOptions = {}): BookAudioEx {
       const inst = resolveInstrument(instrument);
       if (!inst) { warnOnce('inst:' + instrument, `unknown instrument "${instrument}"`); return; }
       const now = ctx.currentTime; const t = now + 0.005;
+      band?.prepare([inst.id]);
+      if (onChora(inst.id, note, t, (o?.durationMs ?? 500) / 1000, 0.75, o?.gain ?? 1)) return;
       const vg = ctx.createGain(); vg.gain.value = 1;
       let node: AudioNode = vg; const nodes: AudioNode[] = [vg];
       if (o?.pan != null && o.pan !== 0) { const p = makePanner(ctx, o.pan); vg.connect(p); node = p; nodes.push(p); }
@@ -277,7 +291,7 @@ export function createBookAudio(opts: EngineOptions = {}): BookAudioEx {
       };
     },
 
-    registerScores(s) { Object.assign(scores, s); seq.register(s); },
+    registerScores(s) { Object.assign(scores, s); seq.register(s); prepareBand(); },
     playCue(id, o) {
       if (disposed) return;
       if (!seq.has(id)) { warnOnce('cue:' + id, `unknown cue "${id}"`); return; }
@@ -310,6 +324,7 @@ export function createBookAudio(opts: EngineOptions = {}): BookAudioEx {
       api.stopTransient();
       pendingCue = null; pendingBed = undefined;
       seq.stop({ fadeMs: 300 });
+      band?.stop();
       if (ctx && graph) startBed(null, 0, 300);
       graph?.setSpeechDuck(false);
     },
@@ -319,6 +334,7 @@ export function createBookAudio(opts: EngineOptions = {}): BookAudioEx {
       disposed = true;
       doc?.removeEventListener('visibilitychange', onVis);
       musicPool.releaseAll(0.02);
+      band?.dispose();
       setT(() => { seq.clear(); try { void ctx?.close(); } catch { /* closed */ } }, 400);
     },
     get cue() { return seq.currentCue; },

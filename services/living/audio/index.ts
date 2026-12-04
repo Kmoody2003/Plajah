@@ -9,6 +9,7 @@
 
 import { createBookAudio, type BookAudioEx, type EngineOptions } from './engine';
 import { createAriaClient } from './narration';
+import { createChoraBand } from './choraBand';
 
 export type { BookAudioApi } from '../contracts';
 export type { BookAudioEx } from './engine';
@@ -35,7 +36,7 @@ async function getAuthToken(): Promise<string | null> {
 export function getBookAudio(): BookAudioEx {
   if (!instance) {
     const hasWindow = typeof window !== 'undefined';
-    const o: EngineOptions = { aria: hasWindow ? createAriaClient({ getToken: getAuthToken }) : null };
+    const o: EngineOptions = { aria: hasWindow ? createAriaClient({ getToken: getAuthToken }) : null, chora: hasWindow ? createChoraBand : undefined };
     instance = createBookAudio(o);
   }
   return instance;
