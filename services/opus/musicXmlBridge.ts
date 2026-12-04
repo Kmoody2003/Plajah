@@ -669,6 +669,22 @@ export function parseMusicXmlToOpusScore(xml: string, opts: MusicXmlParseOptions
   }
 
   events.sort((a, b) => a.at - b.at || a.note - b.note);
+  // One chair, one pitch, one onset is one note: "a 2" unisons, two voices on a shared staff and
+  // cello+bass written on one part all arrive doubled. A section already has several players, so
+  // the doubling only cost a second voice (and starved the engine) without adding anything.
+  for (let i = events.length - 1; i > 0; i--) {
+    const a = events[i];
+    for (let j = i - 1; j >= 0 && a.at - events[j].at < 0.002; j--) {
+      const b = events[j];
+      if (b.rig === a.rig && b.note === a.note) {
+        b.holdSec = Math.max(b.holdSec, a.holdSec);
+        b.velocity = Math.max(b.velocity, a.velocity);
+        b.articulation ??= a.articulation;
+        events.splice(i, 1);
+        break;
+      }
+    }
+  }
   const durationSec = Math.max(4, maxEndSec + 3.2);
   const rigs = [...rigsUsed];
   const tempoMarking = firstTempoWord ? `${firstTempoWord} (♩ = ${Math.round(initialBpm)})` : `♩ = ${Math.round(initialBpm)}`;

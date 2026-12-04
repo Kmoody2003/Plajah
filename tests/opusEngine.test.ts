@@ -56,6 +56,8 @@ import {
   buildConcertItemScore,
   buildConservatoryProgrammeCards,
   buildInstrumentFocusWork,
+  instrumentFocusItem,
+  instrumentFocusOrder,
   buildMasterworkById,
   buildOpusConcertLightShow,
   buildOpusLowerThirdTexts,
@@ -142,13 +144,15 @@ describe('Opus 8.4 — Channel Address, Orchestra Rigs & Conservatory Primers', 
     assert.equal(new Map(OPUS_RIGS.concertGrand.buildParams()).get(2601), 0, 'concertGrand must use CLAVIS Piano Engine (0)');
     assert.equal(new Map(OPUS_RIGS.concertGrand.buildParams()).get(2602), 0, 'concertGrand must use 1926 Concert Grand D (model 0)');
     assert.equal(new Map(OPUS_RIGS.pipeOrgan.buildParams()).get(2601), 1, 'pipeOrgan must use CLAVIS Pipe Organ Engine (1)');
-    // Lead orchestral strings (1715 Stradivari, Abbey Violin II, Brahms Viola, 1734 Guarneri Cello)
-    // run on LYRA 3D-CT heritage physical resonators (zero synthetic LFO chorus!); sections run on un-chorused ARCO!
+    // Violins, violas and cellos are ARCO SECTIONS (several independently bowed players each, one per
+    // part in chamber music); basses and the pooled ensembles stay on un-chorused ARCO too.
     for (const sRig of ['violin1', 'violin2', 'viola', 'cello'] as const) {
-      assert.equal(OPUS_RIGS[sRig].engine, 'lyra', `${sRig} must use LYRA 3D-CT Cremonese physical strings`);
+      assert.equal(OPUS_RIGS[sRig].engine, 'arco', `${sRig} must be an ARCO string section`);
       const pMap = new Map(OPUS_RIGS[sRig].buildParams());
-      assert.equal(pMap.get(1900), 1, `${sRig} must set LY.ENABLE = 1`);
-      assert.ok((pMap.get(1905) ?? 0) >= 0.78, `${sRig} must enable deep wooden body resonance`);
+      assert.equal(pMap.get(2100), 1, `${sRig} must set AR.ENABLE = 1`);
+      assert.ok((pMap.get(2103) ?? 0) >= 1, `${sRig} must seat more than one player in a symphony`);
+      assert.equal(new Map(OPUS_RIGS[sRig].buildParams({ chamber: true })).get(2103), 0, `${sRig} plays one per part in chamber music`);
+      assert.ok((pMap.get(2119) ?? 0) >= 0.80, `${sRig} must enable AR.DEEP Cremonese deep body`);
     }
     for (const sRig of ['contrabass', 'stringQuartet', 'stringOrchestra'] as const) {
       assert.equal(OPUS_RIGS[sRig].engine, 'arco', `${sRig} must use un-chorused ARCO deep-body strings`);
@@ -157,6 +161,12 @@ describe('Opus 8.4 — Channel Address, Orchestra Rigs & Conservatory Primers', 
       assert.ok((pMap.get(2119) ?? 0) >= 0.80, `${sRig} must enable AR.DEEP Cremonese deep body`);
       assert.ok((pMap.get(2102) ?? 9) <= 2 && (pMap.get(2103) ?? 9) <= 2, `${sRig} must stay out of synthetic ArcoRack LFO chorus`);
     }
+    // Flute, clarinets and bassoons moved from AULOS to LYRA (measured livelier, in tune, 15–20 dB range)
+    for (const wRig of ['flute', 'clarinet', 'bassClarinet', 'bassoon', 'contrabassoon'] as const) {
+      assert.equal(OPUS_RIGS[wRig].engine, 'lyra', `${wRig} must run on LYRA`);
+      assert.equal(new Map(OPUS_RIGS[wRig].buildParams()).get(1207), 0, `${wRig} must zero internal reverb`);
+    }
+    assert.ok(Math.abs(OPUS_RIGS.flute.tuneCents!(72) - 10) < 0.01, 'flute straightens LYRA jet intonation');
     // METALLON orchestral metals and CHORUS symphonic choir must be wired with zero internal reverb
     for (const mRig of ['cymbals', 'tamTam', 'triangle'] as const) {
       assert.equal(OPUS_RIGS[mRig].engine, 'metallon', `${mRig} must run on METALLON physical percussion`);
@@ -515,11 +525,23 @@ describe('Opus 8.4 — 24/7 Concert Schedule, Chora Conservatory Notes & Procedu
     assert.ok(seenFocuses.has('solo-piano'), '24h schedule must include dedicated solo-piano stretch');
     assert.ok(seenFocuses.has('strings-chamber'), '24h schedule must include strings-chamber stretch');
     assert.ok(OPUS_INSTRUMENT_FOCUSES.length === 6);
+    // Focus stretches play COMPLETE works from the archive, never the short excerpts
     for (const f of OPUS_INSTRUMENT_FOCUSES) {
-      const w0 = buildInstrumentFocusWork(f.id, 0);
-      const w1 = buildInstrumentFocusWork(f.id, 1);
-      assert.ok(w0.events.length > 40 && w1.events.length > 40);
+      const order = instrumentFocusOrder(f.id);
+      assert.ok(order.length >= 3, `${f.id} needs complete works, has ${order.length}`);
+      const first = instrumentFocusItem(f.id, 0);
+      assert.equal(first.kind, 'full-work', `${f.id} opens with a complete work`);
+      const keys = new Set<string>();
+      for (let i = 0; i < Math.min(order.length, 12); i++) {
+        const it = instrumentFocusItem(f.id, i);
+        if (it.kind === 'full-work') { assert.ok(!keys.has(it.work.key), `${f.id} repeats ${it.work.key}`); keys.add(it.work.key); }
+      }
     }
+    assert.equal(instrumentFocusItem('piano-concertos', 1).kind, 'generative');
+    assert.ok(instrumentFocusOrder('full-philharmonic').some((w) => /Symphony No\. 9/.test(w.title)));
+    assert.ok(instrumentFocusOrder('strings-chamber').every((w) => w.kind === 'quartet' || w.kind === 'strings'));
+    const pcGen = await buildInstrumentFocusWork('piano-concertos', 1);
+    assert.ok(pcGen.movements.length >= 3);
     assert.equal(OPUS_DAY_SLOTS[0].startHourUtc, 0);
     assert.equal(OPUS_DAY_SLOTS[OPUS_DAY_SLOTS.length - 1].endHourUtc, 24);
     assert.equal(opusEpg(Date.UTC(2026, 11, 3, 18, 0, 0), 24).length, 24);

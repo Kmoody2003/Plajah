@@ -48,6 +48,8 @@ export interface OpusRigSpec {
   gain: number;
   /** Tail release duration in seconds before idle WASM rendering can pause cleanly. */
   tailSec: number;
+  /** Intonation correction in cents for a MIDI note (a model's measured pitch error, per register). */
+  tuneCents?: (note: number) => number;
   /** Build flat `[paramId, value]` pairs for `plajah_audio.wasm`. */
   buildParams: (opts?: { chamber?: boolean; articulation?: OpusArticulation }) => Array<[number, number]>;
 }
@@ -118,117 +120,130 @@ function tonosWithOverrides(
 }
 
 /**
+ * A LYRA woodwind chair (`model` 6 flute, 7 clarinet, 8 double reeds; `variant` per model). Measured
+ * against AULOS in the same chairs (2026-12-04): spectral motion 2–12× higher, brightRise 1.7–2.3
+ * (real winds 1.5–2.5) and 15–20 dB of dynamic range, where AULOS was frozen and flat (4–5 dB).
+ */
+function lyraWind(model: number, variant: number, preset: string, t: { vib: number; bright: number; noise: number }): Array<[number, number]> {
+  return lyraWithOverrides(preset, {
+    [LY.MODEL]: model,
+    [LY.VARIANT]: variant,
+    [LY.BODY]: 0.80,
+    [LY.BRIGHTNESS]: t.bright,
+    [LY.TONE]: 0.46,
+    [LY.ATTACK]: 0.24,
+    [LY.NOISE]: t.noise,
+    [LY.VIB_DEPTH]: t.vib,
+    [LY.VIB_DELAY]: 0.36,
+    [LY.HERITAGE_AGE]: 0.58,
+    [LY.LEGATO]: 1,
+  });
+}
+
+/** Players per ARCO string section in a symphony (chamber works always play one per part). */
+export const ARCO_SECTION_PLAYERS = { violin1: 3, violin2: 2, viola: 2, cello: 2 } as const;
+const ARCO_SECTION_INDEX: Record<number, number> = { 1: 0, 2: 1, 3: 2, 4: 3, 6: 4, 8: 5, 10: 6, 12: 7, 14: 8, 16: 9 };
+
+/** One orchestral string section on ARCO: `instrument` 0 violin, 1 viola, 2 cello. */
+function arcoSection(
+  instrument: 0 | 1 | 2,
+  opts: { chamber?: boolean; articulation?: OpusArticulation } | undefined,
+  t: { players: number; bowPos: number; bowForce: number; vib: number; width: number },
+): Array<[number, number]> {
+  const preset = instrument === 2 ? 'arco-solo-cello-expressive' : instrument === 1 ? 'arco-viola-melancholy' : 'arco-solo-violin';
+  const art = opts?.articulation;
+  const chamber = Boolean(opts?.chamber);
+  return orchestraWithOverrides('arco', preset, {
+    [AR.INSTRUMENT]: instrument,
+    [AR.ENSEMBLE]: 0,
+    [AR.SECTION]: chamber ? 0 : ARCO_SECTION_INDEX[t.players] ?? 2,
+    [AR.ARTIC]: art === 'pizzicato' ? 3 : art === 'spiccato' || art === 'staccato' ? 2 : art === 'tremolo' ? 5 : art === 'sul-tasto' ? 8 : 0,
+    [AR.DEEP]: 0.90,
+    [AR.BODY]: 0.78,
+    [AR.DYNAMICS]: 0.70,
+    [AR.MOD_DYN]: 1,
+    [AR.VEL_SENS]: 0.92,
+    [AR.BOW_POS]: art === 'sul-tasto' ? 0.70 : t.bowPos,
+    [AR.BOW_FORCE]: t.bowForce,
+    [AR.ROSIN]: 0.30,
+    [AR.VIB_DEPTH]: chamber ? t.vib * 0.9 : t.vib,
+    [AR.VIB_SPREAD]: chamber ? 0.2 : 0.62,
+    [AR.INTONATION]: chamber ? 0.05 : 0.12,
+    [AR.TIGHTNESS]: chamber ? 0.06 : 0.14,
+    [AR.STRING_SET]: 0,
+    [AR.PORTAMENTO]: 0.14,
+    [AR.LEGATO]: 1,
+    [AR.RELEASE]: 0.26,
+    [AR.QUALITY]: 0.40,
+    [AR.WIDTH]: chamber ? t.width * 0.6 : t.width,
+  });
+}
+
+/**
  * Complete European Classical & Symphonic Stage Roster.
  * Seating follows classic Viennese/American concert hall geometry so stereo imaging has natural
  * left-to-right width AND front-to-back acoustic depth.
  */
 export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
   // ── Strings (Front Semi-Circle — 3D-CT Cremonese Stradivari/Guarneri LYRA + Un-Chorused Physical ARCO) ──
+  // Violins, violas and cellos are ARCO SECTIONS: several independently bowed physical players per
+  // chair, each with its own tuning, timing, bow changes and vibrato phase. That spread is what makes
+  // a section sound like a section (one LYRA solo model playing a 14-player part sounded frozen).
   violin1: {
     id: 'violin1',
-    name: '1st Violins · 1715 Cremonese Stradivari (LYRA)',
+    name: '1st Violins · Section (ARCO)',
     section: 'Strings',
-    engine: 'lyra',
+    engine: 'arco',
     primerId: 'violin',
     stageX: -0.62,
     stageDepth: 0.22,
     floor: 55, // G3
-    ceiling: 93, // A6
-    gain: 0.62,
+    ceiling: 100, // E7
+    gain: 12.50, // level-matched to the chair it replaced (2026-12-04)
     tailSec: 2.4,
-    buildParams: (opts) => lyraWithOverrides('lyra-1715-cremona-titian', {
-      [LY.BODY]: 0.86,
-      [LY.BRIGHTNESS]: opts?.articulation === 'sul-tasto' ? 0.34 : 0.46,
-      [LY.TONE]: 0.46,
-      [LY.ATTACK]: opts?.articulation === 'spiccato' ? 0.14 : 0.34,
-      [LY.NOISE]: 0.32,      // real horsehair rosin whisper
-      [LY.VIB_DEPTH]: opts?.chamber ? 0.32 : 0.36,
-      [LY.VIB_DELAY]: 0.38,
-      [LY.HERITAGE_AGE]: 0.72,
-      [LY.CRAFT_CHARACTER]: 0.76,
-      [LY.SYMPATHETIC]: 0.42,
-      [LY.LEGATO]: 1,
-      [LY.WIDTH]: opts?.chamber ? 0.36 : 0.56,
-    }),
+    buildParams: (opts) => arcoSection(0, opts, { players: ARCO_SECTION_PLAYERS.violin1, bowPos: 0.48, bowForce: 0.50, vib: 0.50, width: 0.62 }),
   },
   violin2: {
     id: 'violin2',
-    name: '2nd Violins · Abbey Scoring Ensemble (LYRA)',
+    name: '2nd Violins · Section (ARCO)',
     section: 'Strings',
-    engine: 'lyra',
+    engine: 'arco',
     primerId: 'violin',
     stageX: -0.32,
     stageDepth: 0.32,
     floor: 55, // G3
-    ceiling: 88, // E6
-    gain: 0.54,
+    ceiling: 96, // C7
+    gain: 7.50, // level-matched to the chair it replaced (2026-12-04)
     tailSec: 2.4,
-    buildParams: (opts) => lyraWithOverrides('lyra-cinematic-quartet-swell', {
-      [LY.BODY]: 0.82,
-      [LY.BRIGHTNESS]: 0.42,
-      [LY.TONE]: 0.44,
-      [LY.ATTACK]: 0.38,
-      [LY.NOISE]: 0.28,
-      [LY.VIB_DEPTH]: 0.32,
-      [LY.VIB_DELAY]: 0.42,
-      [LY.HERITAGE_AGE]: 0.66,
-      [LY.SYMPATHETIC]: 0.36,
-      [LY.LEGATO]: 1,
-      [LY.WIDTH]: opts?.chamber ? 0.34 : 0.58,
-    }),
+    buildParams: (opts) => arcoSection(0, opts, { players: ARCO_SECTION_PLAYERS.violin2, bowPos: 0.46, bowForce: 0.48, vib: 0.46, width: 0.58 }),
   },
   viola: {
     id: 'viola',
-    name: 'Violas · Brahms Orchestral Viola (LYRA)',
+    name: 'Violas · Section (ARCO)',
     section: 'Strings',
-    engine: 'lyra',
+    engine: 'arco',
     primerId: 'viola',
     stageX: 0.18,
     stageDepth: 0.34,
     floor: 48, // C3
-    ceiling: 79, // G5
-    gain: 0.54,
+    ceiling: 88, // E6
+    gain: 9.00, // level-matched to the chair it replaced (2026-12-04)
     tailSec: 2.4,
-    buildParams: (opts) => lyraWithOverrides('lyra-viola-orchestral', {
-      [LY.BODY]: 0.84,
-      [LY.BRIGHTNESS]: 0.40,
-      [LY.TONE]: 0.42,
-      [LY.ATTACK]: 0.36,
-      [LY.NOISE]: 0.28,
-      [LY.VIB_DEPTH]: 0.32,
-      [LY.VIB_DELAY]: 0.40,
-      [LY.HERITAGE_AGE]: 0.68,
-      [LY.SYMPATHETIC]: 0.38,
-      [LY.LEGATO]: 1,
-      [LY.WIDTH]: opts?.chamber ? 0.34 : 0.54,
-    }),
+    buildParams: (opts) => arcoSection(1, opts, { players: ARCO_SECTION_PLAYERS.viola, bowPos: 0.46, bowForce: 0.52, vib: 0.46, width: 0.52 }),
   },
   cello: {
     id: 'cello',
-    name: 'Cellos · 1734 Cremonese Guarneri (LYRA)',
+    name: 'Cellos · Section (ARCO)',
     section: 'Strings',
-    engine: 'lyra',
+    engine: 'arco',
     primerId: 'cello',
     stageX: 0.54,
     stageDepth: 0.26,
     floor: 36, // C2
-    ceiling: 74, // D5
-    gain: 0.60,
+    ceiling: 81, // A5
+    gain: 11.50, // level-matched to the chair it replaced (2026-12-04)
     tailSec: 2.6,
-    buildParams: (opts) => lyraWithOverrides('lyra-1734-guarneri-cello', {
-      [LY.BODY]: 0.88,
-      [LY.BRIGHTNESS]: 0.40,
-      [LY.TONE]: 0.44,
-      [LY.ATTACK]: 0.36,
-      [LY.NOISE]: 0.28,
-      [LY.VIB_DEPTH]: opts?.chamber ? 0.34 : 0.38,
-      [LY.VIB_DELAY]: 0.38,
-      [LY.HERITAGE_AGE]: 0.76,
-      [LY.CRAFT_CHARACTER]: 0.78,
-      [LY.SYMPATHETIC]: 0.44,
-      [LY.LEGATO]: 1,
-      [LY.WIDTH]: opts?.chamber ? 0.38 : 0.58,
-    }),
+    buildParams: (opts) => arcoSection(2, opts, { players: ARCO_SECTION_PLAYERS.cello, bowPos: 0.46, bowForce: 0.56, vib: 0.52, width: 0.58 }),
   },
   contrabass: {
     id: 'contrabass',
@@ -415,33 +430,20 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
   },
   flute: {
     id: 'flute',
-    name: 'Orchestral Flutes (2 Desks · AULOS)',
+    name: 'Orchestral Flutes (LYRA)',
     section: 'Woodwinds',
-    engine: 'aulos',
+    engine: 'lyra',
     primerId: 'flute',
     stageX: -0.22,
     stageDepth: 0.48,
-    floor: 60, // C4
-    ceiling: 91, // G6
-    gain: 1.75,
-    tailSec: 2.2,
-    buildParams: (opts) => orchestraWithOverrides('aulos', 'aulos-concert-flute', {
-      [AU.INSTRUMENT]: 0,
-      [AU.ENSEMBLE]: 0,
-      [AU.SECTION]: opts?.chamber ? 0 : 1, // 2 Flutes in orchestral works, principal soloist in chamber!
-      [AU.DYNAMICS]: 0.66,
-      [AU.MOD_DYN]: 1,
-      [AU.VEL_SENS]: 0.80,
-      [AU.INTONATION]: opts?.chamber ? 0.04 : 0.10,
-      [AU.TIGHTNESS]: opts?.chamber ? 0.06 : 0.11,
-      [AU.VIB_DEPTH]: 0.30,
-      [AU.EMBOUCHURE]: 0.62,
-      [AU.TONGUE]: 0.32,
-      [AU.PORTAMENTO]: 0.08,
-      [AU.QUALITY]: 0.62,
-      [AU.WIDTH]: 0.42,
-      [AU.LEGATO]: 1,
-    }),
+    floor: 60,
+    ceiling: 98,
+    gain: 0.44, // level-matched to the chair it replaced (2026-12-04)
+    tailSec: 2.0,
+    // LYRA's jet sits ~10 ¢ flat through the first two octaves and runs sharp at the very top
+    // (measured 2026-12-04, soft and loud): straightened per register.
+    tuneCents: (n) => (n <= 84 ? 10 : n <= 91 ? 10 - ((n - 84) / 7) * 13 : -3 - ((Math.min(n, 96) - 91) / 5) * 22),
+    buildParams: () => lyraWind(6, 0, 'lyra-oboe-pastoral-solo', { vib: 0.30, bright: 0.50, noise: 0.30 }),
   },
   oboe: {
     id: 'oboe',
@@ -493,120 +495,59 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
   },
   clarinet: {
     id: 'clarinet',
-    name: 'Orchestral Clarinets in B♭ (2 Desks · AULOS)',
+    name: 'Orchestral Clarinets in B♭ (LYRA)',
     section: 'Woodwinds',
-    engine: 'aulos',
+    engine: 'lyra',
     primerId: 'clarinet',
     stageX: 0.12,
     stageDepth: 0.52,
-    floor: 50, // D3
-    ceiling: 84, // C6
-    gain: 1.85,
-    tailSec: 2.4,
-    buildParams: (opts) => orchestraWithOverrides('aulos', 'aulos-clarinet-solo', {
-      [AU.INSTRUMENT]: 5,
-      [AU.ENSEMBLE]: 0,
-      [AU.SECTION]: opts?.chamber ? 0 : 1, // 2 Clarinets in orchestra
-      [AU.DYNAMICS]: 0.66,
-      [AU.MOD_DYN]: 1,
-      [AU.VEL_SENS]: 0.80,
-      [AU.INTONATION]: opts?.chamber ? 0.04 : 0.09,
-      [AU.TIGHTNESS]: opts?.chamber ? 0.06 : 0.10,
-      [AU.REED]: 0.54,
-      [AU.TONGUE]: 0.30,
-      [AU.VIB_DEPTH]: 0.08,
-      [AU.PORTAMENTO]: 0.09,
-      [AU.QUALITY]: 0.62,
-      [AU.WIDTH]: 0.40,
-      [AU.LEGATO]: 1,
-    }),
+    floor: 50,
+    ceiling: 91,
+    gain: 0.30, // level-matched to the chair it replaced (2026-12-04)
+    tailSec: 2.2,
+    buildParams: () => lyraWind(7, 0, 'lyra-oboe-pastoral-solo', { vib: 0.04, bright: 0.46, noise: 0.22 }),
   },
   bassClarinet: {
     id: 'bassClarinet',
-    name: 'Orchestral Bass Clarinet (AULOS)',
+    name: 'Orchestral Bass Clarinet (LYRA)',
     section: 'Woodwinds',
-    engine: 'aulos',
+    engine: 'lyra',
     primerId: 'clarinet',
     stageX: 0.20,
     stageDepth: 0.56,
-    floor: 36, // C2
-    ceiling: 69, // A4
-    gain: 2.05,
+    floor: 34,
+    ceiling: 77,
+    gain: 0.30, // level-matched to the chair it replaced (2026-12-04)
     tailSec: 2.4,
-    buildParams: () => orchestraWithOverrides('aulos', 'aulos-clarinet-solo', {
-      [AU.INSTRUMENT]: 6, // Bass clarinet
-      [AU.ENSEMBLE]: 0,
-      [AU.SECTION]: 0,
-      [AU.DYNAMICS]: 0.66,
-      [AU.MOD_DYN]: 1,
-      [AU.VEL_SENS]: 0.80,
-      [AU.INTONATION]: 0.05,
-      [AU.TIGHTNESS]: 0.08,
-      [AU.REED]: 0.52,
-      [AU.TONGUE]: 0.28,
-      [AU.VIB_DEPTH]: 0.06,
-      [AU.PORTAMENTO]: 0.09,
-      [AU.LEGATO]: 1,
-    }),
+    buildParams: () => lyraWind(7, 1, 'lyra-oboe-pastoral-solo', { vib: 0.03, bright: 0.42, noise: 0.22 }),
   },
   bassoon: {
     id: 'bassoon',
-    name: 'Orchestral Bassoons (2 Desks · AULOS)',
+    name: 'Orchestral Bassoons (LYRA)',
     section: 'Woodwinds',
-    engine: 'aulos',
+    engine: 'lyra',
     primerId: 'bassoon',
     stageX: 0.28,
     stageDepth: 0.54,
-    floor: 36, // C2
-    ceiling: 67, // G4
-    gain: 1.90,
+    floor: 34,
+    ceiling: 75,
+    gain: 0.43, // level-matched to the chair it replaced (2026-12-04)
     tailSec: 2.4,
-    buildParams: (opts) => orchestraWithOverrides('aulos', 'aulos-bassoon', {
-      [AU.INSTRUMENT]: 7,
-      [AU.ENSEMBLE]: 0,
-      [AU.SECTION]: opts?.chamber ? 0 : 1, // 2 Bassoons in orchestra
-      [AU.DYNAMICS]: 0.66,
-      [AU.MOD_DYN]: 1,
-      [AU.VEL_SENS]: 0.80,
-      [AU.INTONATION]: opts?.chamber ? 0.04 : 0.10,
-      [AU.TIGHTNESS]: opts?.chamber ? 0.06 : 0.10,
-      [AU.REED]: 0.56,
-      [AU.LATTICE]: 0.52,
-      [AU.TONGUE]: 0.30,
-      [AU.VIB_DEPTH]: 0.16,
-      [AU.PORTAMENTO]: 0.08,
-      [AU.QUALITY]: 0.62,
-      [AU.WIDTH]: 0.40,
-      [AU.LEGATO]: 1,
-    }),
+    buildParams: () => lyraWind(8, 2, 'lyra-bassoon-lyric-tenor', { vib: 0.14, bright: 0.46, noise: 0.24 }),
   },
   contrabassoon: {
     id: 'contrabassoon',
-    name: 'Orchestral Contrabassoon (AULOS)',
+    name: 'Orchestral Contrabassoon (LYRA)',
     section: 'Woodwinds',
-    engine: 'aulos',
+    engine: 'lyra',
     primerId: 'bassoon',
     stageX: 0.38,
     stageDepth: 0.58,
-    floor: 24, // C1
-    ceiling: 52, // E3
-    gain: 2.05,
+    floor: 22,
+    ceiling: 53,
+    gain: 0.55, // level-matched to the chair it replaced (2026-12-04)
     tailSec: 2.5,
-    buildParams: () => orchestraWithOverrides('aulos', 'aulos-bassoon', {
-      [AU.INSTRUMENT]: 8, // Contrabassoon
-      [AU.ENSEMBLE]: 0,
-      [AU.SECTION]: 0,
-      [AU.DYNAMICS]: 0.68,
-      [AU.MOD_DYN]: 1,
-      [AU.VEL_SENS]: 0.80,
-      [AU.INTONATION]: 0.06,
-      [AU.TIGHTNESS]: 0.09,
-      [AU.REED]: 0.54,
-      [AU.LATTICE]: 0.50,
-      [AU.TONGUE]: 0.28,
-      [AU.VIB_DEPTH]: 0.08,
-      [AU.LEGATO]: 1,
-    }),
+    buildParams: () => lyraWind(8, 2, 'lyra-bassoon-lyric-tenor', { vib: 0.06, bright: 0.40, noise: 0.24 }),
   },
 
   // ── Brass (Rear Acoustic Terrace — Rich Lip-Reed Flared-Bell Symphonic Brass / LYRA) ──

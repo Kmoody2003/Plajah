@@ -91,6 +91,11 @@ class OpusDeck {
   private _chunksRendered = 0;
   private _underrunCount = 0;
   private underrunsAtLastCheck = 0;
+  /** The rate this device started at; after a step-down the stream climbs back once there is room. */
+  private fullSampleRate = 48000;
+  private fullTier: OpusTelemetry['qualityTier'] = 'concert-48k';
+  private fastChunksInRow = 0;
+  private lastRateChangeMs = 0;
   private _approachingFired = false;
 
   private resolveFirstChunk: (() => void) | null = null;
@@ -114,6 +119,8 @@ class OpusDeck {
     const init = pickInitialSampleRate(ctx.sampleRate);
     this.sampleRate = init.sr;
     this.qualityTier = init.tier;
+    this.fullSampleRate = init.sr;
+    this.fullTier = init.tier;
     this.venue = opts.venue ?? score.venue;
     this.hallMix = opts.hallMix ?? 1.0;
     this.roomAir = opts.roomAir ?? true;
@@ -304,7 +311,38 @@ class OpusDeck {
       this.slowChunksInRow = 0;
     }
 
+    // Climb back up. A step-down is often caused by a passing stall (a hidden tab, a CPU spike),
+    // not by the score, and used to leave the rest of a 40-minute symphony at 32 kHz. Step up only
+    // with real headroom at the FULL rate (this chunk's speed scaled by the rate ratio), a healthy
+    // buffer, no gap heard, and not within a minute of the last change, so it cannot ping-pong.
+    const rtfAtFull = d.rtf * (this.sampleRate / this.fullSampleRate);
+    const settled = Date.now() - this.lastRateChangeMs > 60_000;
+    if (this.sampleRate < this.fullSampleRate && !this.finished && !gapHeard && settled && rtfAtFull >= 1.45 && aheadNow >= LOW_WATER_SEC * 0.9) {
+      if (++this.fastChunksInRow >= 8) {
+        this.fastChunksInRow = 0;
+        void this.stepUpSampleRate();
+        return;
+      }
+    } else {
+      this.fastChunksInRow = 0;
+    }
+
     this.pump();
+  }
+
+  private async stepUpSampleRate(): Promise<void> {
+    if (this.disposed || this.sampleRate >= this.fullSampleRate) return;
+    try {
+      const mod = await loadPlajahWasmModule();
+      if (this.disposed) return;
+      this.sampleRate = this.fullSampleRate;
+      this.qualityTier = this.fullTier;
+      this.lastRateChangeMs = Date.now();
+      await this.bootWorker(mod, this.sampleRate, this.renderedUntilSec);
+      this.pump();
+    } catch (e) {
+      console.warn('[opus] sample-rate step-up failed:', e);
+    }
   }
 
   private async stepDownSampleRate(): Promise<void> {
@@ -314,6 +352,7 @@ class OpusDeck {
       if (this.disposed) return;
       this.sampleRate = 32000;
       this.qualityTier = 'salon-32k';
+      this.lastRateChangeMs = Date.now();
       await this.bootWorker(mod, this.sampleRate, this.renderedUntilSec);
       this.pump();
     } catch (e) {

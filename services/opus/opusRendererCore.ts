@@ -986,7 +986,8 @@ export class OpusRendererCore {
         const onFrame = Math.max(blockStartFrame, Math.round(e.at * sr));
         const offFrame = Math.max(onFrame + 64, Math.round((e.at + e.holdSec) * sr));
         const vid = chair.nextVoiceId++;
-        chair.x.pa_schedule_note_on(chair.eng, e.note, e.velocity, vid, onFrame);
+        const tune = OPUS_RIGS[chair.id].tuneCents;
+        chair.x.pa_schedule_note_on(chair.eng, tune ? e.note + tune(e.note) / 100 : e.note, e.velocity, vid, onFrame);
         chair.x.pa_schedule_note_off(chair.eng, vid, offFrame);
         chair.lastNoteEndSec = Math.max(chair.lastNoteEndSec, e.at + e.holdSec);
 

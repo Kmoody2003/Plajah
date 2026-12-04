@@ -846,17 +846,24 @@ async function pickNextWorkAndOffset(): Promise<{ score: OpusScore; offsetSec: n
     liveItem = nxt.item;
     return { score, offsetSec: Math.min(nxt.offsetSec, Math.max(0, score.durationSec - 8)) };
   }
+  if (mode === 'focus') {
+    focusWorkIndex++;
+    return { score: await loadFocusWork(activeFocus, focusWorkIndex), offsetSec: 0 };
+  }
   return { score: pickNextWork(), offsetSec: 0 };
 }
 
-function pickNextWork(): OpusScore {
-  if (mode === 'focus') {
-    focusWorkIndex++;
-    return buildInstrumentFocusWork(activeFocus, focusWorkIndex, {
-      seedBase: DEV_SEED,
-      venueOverride,
-    });
+/** A focus stretch item: the complete work (every movement), fetched from the score archive. */
+async function loadFocusWork(focus: OpusInstrumentFocus, index: number): Promise<OpusScore> {
+  setStatus('Fetching the complete score…');
+  try {
+    return await buildInstrumentFocusWork(focus, index, { seedBase: DEV_SEED, venueOverride });
+  } finally {
+    setStatus('');
   }
+}
+
+function pickNextWork(): OpusScore {
   if (mode === 'piano-concerto') {
     return composePianoConcerto({
       seed: ((currentScore.seed * 1664525 + 1013904223) >>> 0),
@@ -1133,7 +1140,7 @@ $('btn-piano-stretch').onclick = async () => {
   mode = 'focus';
   const sel = $<HTMLSelectElement>('sel-work');
   if (sel) sel.value = '__focus_piano-concertos__';
-  const next = buildInstrumentFocusWork('piano-concertos', 0, { seedBase: DEV_SEED, venueOverride });
+  const next = await loadFocusWork('piano-concertos', 0);
   if (!playing) {
     currentScore = next;
     await togglePlay();
@@ -1152,8 +1159,7 @@ $<HTMLSelectElement>('sel-work').onchange = (e) => {
     activeFocus = val.slice('__focus_'.length, -2) as OpusInstrumentFocus;
     focusWorkIndex = 0;
     mode = 'focus';
-    const next = buildInstrumentFocusWork(activeFocus, 0, { seedBase: DEV_SEED, venueOverride });
-    void startOrTransition(next, 0, 2.0);
+    void loadFocusWork(activeFocus, 0).then((next) => startOrTransition(next, 0, 2.0));
   } else if (val === '__gen_piano_concerto__') {
     mode = 'piano-concerto';
     const pc = composePianoConcerto({ seed: fnv1a(`opus:pc:${Date.now()}`), venue: venueOverride ?? undefined });
@@ -1412,7 +1418,7 @@ setInterval(() => {
   if (tel && playing) {
     const srKhz = (tel.sampleRate / 1000).toFixed(tel.sampleRate === 44100 ? 1 : 0);
     $('telemetry-pill').innerHTML =
-      `<strong>${srKhz} kHz</strong> · ${tel.bufferAheadSec.toFixed(0)}s ahead · <strong>${tel.underrunCount} gaps</strong> · ${escapeHtml(hall.shortName)}`;
+      `<strong>${srKhz} kHz</strong> · ${tel.lastRtf.toFixed(2)}× · ${tel.bufferAheadSec.toFixed(0)}s ahead · <strong>${tel.underrunCount} gaps</strong> · ${escapeHtml(hall.shortName)}`;
     updatePlaybillAndSchedule(tSec);
     if (now - lastLowerThirdAt >= LOWER_THIRD_PERIOD_MS && !telaLowerThird.isShowing) {
       showPieceLowerThird(tSec, 9.5);

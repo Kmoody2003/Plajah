@@ -36,7 +36,7 @@ export const OPUS_INSTRUMENT_FOCUSES: readonly OpusInstrumentFocusSpec[] = [
     id: 'piano-concertos',
     label: 'Piano Concertos & Grand Piano Stretch',
     shortLabel: 'Piano Concertos',
-    description: 'Mozart K. 467, Beethoven “Emperor”, Rachmaninoff No. 2, Chopin, and original 3-movement Piano Concertos.',
+    description: 'Complete piano works from the archive, alternating with freshly composed 3-movement piano concertos with orchestra.',
     defaultVenue: 'orchestra-hall-detroit',
     masterworkIds: ['pd-rachmaninoff-op3-2', 'pd-rachmaninoff-pc2', 'pd-mozart-k467-andante', 'pd-beethoven-emperor', 'pd-chopin-prelude-15', 'pd-beethoven-moonlight', 'pd-chopin-op9-2'],
     includesPianoConcerto: true,
@@ -45,7 +45,7 @@ export const OPUS_INSTRUMENT_FOCUSES: readonly OpusInstrumentFocusSpec[] = [
     id: 'solo-piano',
     label: 'Solo Piano & Nocturnes Stretch',
     shortLabel: 'Solo Piano',
-    description: 'Uninterrupted 1926 Golden-Era Concert Grand piano masterworks — Rachmaninoff Bells of Moscow, Chopin, Beethoven, Debussy, Satie, and Bach.',
+    description: 'Complete piano works and sets: Chopin, Beethoven, Schubert, Schumann, Bach and more, every piece in order.',
     defaultVenue: 'vienna-salon',
     masterworkIds: ['pd-rachmaninoff-op3-2', 'pd-chopin-prelude-15', 'pd-beethoven-moonlight', 'pd-chopin-op9-2', 'pd-debussy-clair-de-lune', 'pd-satie-gymnopedie-1', 'pd-beethoven-fur-elise', 'pd-bach-bwv846'],
   },
@@ -53,7 +53,7 @@ export const OPUS_INSTRUMENT_FOCUSES: readonly OpusInstrumentFocusSpec[] = [
     id: 'strings-chamber',
     label: 'Strings & Chamber Quartets Stretch',
     shortLabel: 'Strings & Chamber',
-    description: 'Velvety Cremonese strings — Haydn Emperor Quartet, Mozart Serenades, Bach Cello Suites, Air & Pachelbel Canon.',
+    description: 'Complete string quartets, all movements, plus Bach’s solo violin partitas and cello suites.',
     defaultVenue: 'vienna-salon',
     masterworkIds: ['pd-haydn-emperor', 'pd-mozart-k525', 'pd-bach-air', 'pd-bach-bwv1007', 'pd-pachelbel-canon'],
   },
@@ -61,7 +61,7 @@ export const OPUS_INSTRUMENT_FOCUSES: readonly OpusInstrumentFocusSpec[] = [
     id: 'winds-brass',
     label: 'Woodwinds & Philharmonic Brass Stretch',
     shortLabel: 'Winds & Brass',
-    description: 'Mozart Clarinet Concerto K. 622, 4-horn orchestral masterworks, and noble symphonic brass & woodwind repertoire.',
+    description: 'Complete symphonies with full wind and brass sections: Beethoven, Brahms, Bruckner, Haydn, Schubert, Amy Beach.',
     defaultVenue: 'orchestra-hall-detroit',
     masterworkIds: ['pd-mozart-k622-adagio', 'pd-beethoven-5', 'pd-mozart-k550', 'pd-beethoven-9-ode'],
     includesSymphony: true,
@@ -70,7 +70,7 @@ export const OPUS_INSTRUMENT_FOCUSES: readonly OpusInstrumentFocusSpec[] = [
     id: 'baroque-plucked',
     label: 'Baroque Violins & Clavier Stretch',
     shortLabel: 'Baroque & Clavier',
-    description: 'Vivaldi Four Seasons, Bach Well-Tempered Clavier, Pachelbel Canon, and vaulted stone chapel acoustics.',
+    description: 'Complete Baroque works: Brandenburg Concertos, harpsichord suites and Bach’s solo string works.',
     defaultVenue: 'baroque-chapel',
     masterworkIds: ['pd-vivaldi-spring', 'pd-bach-bwv846', 'pd-pachelbel-canon', 'pd-bach-air', 'pd-bach-bwv1007'],
   },
@@ -78,7 +78,7 @@ export const OPUS_INSTRUMENT_FOCUSES: readonly OpusInstrumentFocusSpec[] = [
     id: 'full-philharmonic',
     label: 'Full Philharmonic Symphony & Gala Stretch',
     shortLabel: 'Full Philharmonic',
-    description: 'Complete Beethoven & Mozart symphonies, Choral Finale, Grand Piano Concertos, and freshly composed 4-movement Philharmonic premieres.',
+    description: 'All 22 complete orchestral works: Beethoven 1–9, Brahms 1–4, Bruckner 5, the B Minor Mass, with an occasional composed premiere.',
     defaultVenue: 'orchestra-hall-detroit',
     masterworkIds: ['pd-beethoven-9-ode', 'pd-beethoven-5', 'pd-rachmaninoff-pc2', 'pd-mozart-k550', 'pd-beethoven-emperor'],
     includesSymphony: true,
@@ -532,31 +532,73 @@ export function nextAfterFinished(ms: number, finished: PlannedConcertItem | nul
   return onAirJoinPoint(ms);
 }
 
+/** Complete works from the archive that belong to each Instrument Focus stretch. */
+const FOCUS_POOLS: Record<OpusInstrumentFocus, (w: FullWork) => boolean> = {
+  'piano-concertos': (w) => w.kind === 'keyboard' && !/harpsichord|clavier/i.test(w.forces) && w.era !== 'Baroque',
+  'solo-piano': (w) => w.kind === 'keyboard' && !/harpsichord|clavier/i.test(w.forces),
+  'strings-chamber': (w) => w.kind === 'quartet' || w.kind === 'strings',
+  'winds-brass': (w) => w.kind === 'symphonic' && w.rigs.filter((r) => WIND_BRASS_RIGS.has(r)).length >= 5,
+  'baroque-plucked': (w) => w.era === 'Baroque' && (w.kind === 'symphonic' || w.kind === 'strings' || (w.kind === 'keyboard' && /harpsichord|clavier/i.test(w.forces))),
+  'full-philharmonic': (w) => w.kind === 'symphonic',
+};
+const WIND_BRASS_RIGS = new Set<string>(['flute', 'piccolo', 'oboe', 'englishHorn', 'clarinet', 'bassClarinet', 'bassoon', 'frenchHorn', 'trumpet', 'trombone', 'bassTrombone', 'tuba']);
+/** How often a stretch slots in a freshly composed full-length work (0 = never). */
+const FOCUS_GENERATIVE_EVERY: Record<OpusInstrumentFocus, number> = {
+  'piano-concertos': 2, // the archive has no piano concertos with orchestra: every other work is a composed 3-movement concerto
+  'solo-piano': 0,
+  'strings-chamber': 0,
+  'winds-brass': 0,
+  'baroque-plucked': 0,
+  'full-philharmonic': 6,
+};
+
+/** The stretch's running order: every complete work in its pool, shuffled once per device seed. */
+export function instrumentFocusOrder(focus: OpusInstrumentFocus, seedBase = 0x8401): FullWork[] {
+  const pool = FULL_WORKS.filter(FOCUS_POOLS[focus]);
+  const rnd = mulberry(fnv1a(`opus:focus-order:${focus}:${seedBase >>> 0}`));
+  const order = [...pool];
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return order;
+}
+
+/** What the `workIndex`-th item of a stretch is, without loading it. */
+export function instrumentFocusItem(
+  focus: OpusInstrumentFocus,
+  workIndex: number,
+  seedBase = 0x8401,
+): { kind: 'full-work'; work: FullWork } | { kind: 'generative' } {
+  const idx = Math.max(0, Math.floor(workIndex));
+  const every = FOCUS_GENERATIVE_EVERY[focus];
+  const order = instrumentFocusOrder(focus, seedBase);
+  if (order.length === 0 || (every > 0 && idx % every === every - 1)) return { kind: 'generative' };
+  const archiveIdx = every > 0 ? idx - Math.floor((idx + 1) / every) : idx;
+  return { kind: 'full-work', work: order[archiveIdx % order.length] };
+}
+
 /**
- * Build the `workIndex`-th continuous work in an on-demand Instrument Focus stretch
- * (e.g. a dedicated Piano Concertos stretch, Solo Piano stretch, or Strings & Chamber stretch).
+ * Build the `workIndex`-th continuous work in an on-demand Instrument Focus stretch. Every item
+ * is a COMPLETE work (all movements) from the score archive, or, where the archive has none
+ * (piano concertos), a freshly composed full-length work.
  */
-export function buildInstrumentFocusWork(
+export async function buildInstrumentFocusWork(
   focus: OpusInstrumentFocus,
   workIndex: number,
   opts: { seedBase?: number; venueOverride?: AcousticVenueId | null } = {},
-): OpusScore {
+): Promise<OpusScore> {
   const spec = OPUS_INSTRUMENT_FOCUSES.find((f) => f.id === focus) ?? OPUS_INSTRUMENT_FOCUSES[0];
   const seedBase = (opts.seedBase ?? 0x8401) >>> 0;
-  const idx = Math.max(0, Math.floor(workIndex));
-  const poolLen = spec.masterworkIds.length;
-  const hasGen = Boolean(spec.includesPianoConcerto || spec.includesSymphony);
-  const cycleLen = hasGen ? poolLen + 1 : poolLen;
-  const pos = idx % cycleLen;
-
+  const item = instrumentFocusItem(spec.id, workIndex, seedBase);
   let score: OpusScore;
-  if (hasGen && pos === poolLen) {
-    const genSeed = fnv1a(`opus:focus:${focus}:${seedBase}:${idx}`);
+  if (item.kind === 'full-work') {
+    score = await loadFullWorkScore(item.work);
+  } else {
+    const genSeed = fnv1a(`opus:focus:${spec.id}:${seedBase}:${workIndex}`);
     score = spec.includesPianoConcerto
       ? composePianoConcerto({ seed: genSeed, venue: opts.venueOverride ?? spec.defaultVenue })
       : composeSymphony({ seed: genSeed, provenance: 'shared-generative', venue: opts.venueOverride ?? spec.defaultVenue });
-  } else {
-    score = buildMasterworkById(spec.masterworkIds[pos % poolLen]);
   }
   return opts.venueOverride ? { ...score, venue: opts.venueOverride } : score;
 }
