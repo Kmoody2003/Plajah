@@ -145,7 +145,7 @@ function p3(): LivingPage {
     groups: { glint: idsOf(K, GLINT), mira: miraIds(K), eyes: EYES, thread, solid: idsOf(K, ['Thread glow', 'Golden thread', 'Thread highlight']), twist: L('Thread twist'), stars: L('Star'), lamp: L('Lamp glow') },
     vars: { tugs: 0 },
     goals: [{ id: 'thread-awake', label: 'Wake the thread with three tugs', when: gt('tugs', 3) }],
-    ...musicOn(0, 'night-crickets', 0.22),
+    ...musicOn(0, 'room-tone', 0.22),
     a11y: { summary: 'One night the gold thread gives a tug, slides out of the window glowing, and draws a line across the dark hills.', instructions: 'Tap Glint three times to tug the thread. It draws itself across the hills.' },
     behaviors: [
       // the thread starts coiled up: it only appears when it has been tugged awake
@@ -189,7 +189,7 @@ function p4(): LivingPage {
     groups: { glint, mira: miraIds(K), eyes: EYES, solid: idsOf(K, ['Thread glow', 'Golden thread', 'Thread highlight']), twist: L('Thread twist'), stars: L('Star'), moon: L('Moon') },
     vars: { pull: 0, pulled: 0 },
     goals: [{ id: 'pulled-thread', label: 'Pull the thread across the hills', when: gt('pulled', 1) }],
-    ...musicOn(1, 'night-crickets', 0.2),
+    ...musicOn(1, 'room-tone', 0.2),
     a11y: { summary: 'A wide night sky of mountains. The gold thread curves across them with the story words riding on it, and a small golden light bobs ahead of Mira.', instructions: 'Drag Glint to the right to pull the thread across the hills. It plucks a harp note as it goes. Without dragging: tap Glint to pull the thread a little further, or use the arrow keys.' },
     behaviors: [
       idle('p4-stars', 'stars', 'twinkle', 0.8),
@@ -468,7 +468,7 @@ function p12(): LivingPage {
   const K = pageKit(BOOK, 12);
   return page(12, {
     groups: { blanket: L('Golden blanket', 'Blanket stitches', 'Blanket glow'), blanketGlow: L('Blanket glow'), smoke: L('Smoke'), stars: L('Star'), glint: idsOf(K, GLINT), thread: L('Thread highlight', 'Thread twist'), mira: miraIds(K), eyes: EYES },
-    ...musicOn(6, 'night-crickets', 0.16),
+    ...musicOn(6, 'room-tone', 0.16),
     a11y: { summary: 'A wine-dark page with a single golden blanket glowing over the three hills at night, Mira small at the window of her house, Glint a tiny spark beside her.', instructions: 'Tap the blanket for a harp sparkle. Press and hold it to hum along: slide your finger up or down to bend the note.' },
     behaviors: [
       idle('p12-stars', 'stars', 'twinkle', 0.8),

@@ -22,10 +22,10 @@ const START_SONG: SongLine[] = [
   line('lis- ten how they start, oh my!', [9, 7, 5, 4, 5, 2, 0], [1, 1, 1, 1, 1, 1, 2]),
 ];
 const AT_SONG: SongLine[] = [
-  line('Cat in a hat with a bat,', [7, 4, 5, 7, 9, 7, 4], [1, 1, 1, 1, 1, 1, 2]),
-  line('sit- ting down up- on a mat!', [5, 4, 2, 4, 5, 2, 0], [1, 1, 1, 1, 1, 1, 2]),
-  line('Change the front and hear it chime,', [4, 5, 7, 7, 9, 7, 5], [1, 1, 1, 1, 1, 1, 2]),
-  line('words that end the same will rhyme!', [4, 4, 5, 4, 2, 2, 0], [1, 1, 1, 1, 1, 1, 2]),
+  line('Tap the mat now, pat, pat, pat,', [7, 4, 5, 7, 9, 7, 4], [1, 1, 1, 1, 1, 1, 2]),
+  line('here comes cat to have a chat!', [5, 4, 2, 4, 5, 2, 0], [1, 1, 1, 1, 1, 1, 2]),
+  line('Change the first sound, keep the end,', [4, 5, 7, 7, 9, 7, 5], [1, 1, 1, 1, 1, 1, 2]),
+  line('ev- ery rhyme can be your friend!', [4, 4, 5, 4, 2, 2, 0], [1, 1, 1, 1, 1, 1, 2]),
 ];
 
 export function sameStartPreK(seed: number | string): Segment {
@@ -33,7 +33,7 @@ export function sameStartPreK(seed: number | string): Segment {
   const order = rng.shuffle(['M', 'S', 'B'] as const);
   const beats: Beat[] = [
     { k: 'title', scene: 'title', dur: 5, title: 'Same Start', sub: 'Words that begin alike' },
-    { k: 'song', scene: 'title', lines: START_SONG, bpm: 96 },
+    { k: 'song', song: 'prek-same-start', scene: 'title', lines: START_SONG, bpm: 96 },
     say('tutto', 'Today we listen to how words start.', undefined, { mood: 'happy' }),
     say('chora', 'Use your best listening ears.', undefined, { dur: 5 }),
   ];
@@ -62,7 +62,7 @@ export function sameStartPreK(seed: number | string): Segment {
     { k: 'move', scene: 'move', text: 'Stretch up to the sun.', dur: 8, style: 'stretch' },
     say('tutto', 'Look around you. Say what you see.', undefined, { dur: 6 }),
     say('chora', 'Which words start the same?', undefined, { dur: 7, mood: 'think' }),
-    { k: 'song', scene: 'bye', lines: START_SONG.slice(0, 2), bpm: 96 },
+    { k: 'song', song: 'prek-same-start', scene: 'bye', lines: START_SONG.slice(0, 2), bpm: 96 },
     { k: 'title', scene: 'bye', dur: 6, title: 'Great listening!', sub: 'Find two words that start alike.' },
   );
   return { id: 'samestart', title: 'Same Start', age: 'prek', dayPart: 'morning', goal: 'Hear words that begin with the same sound', beats };
@@ -74,7 +74,7 @@ export function atFamilyK2(seed: number | string): Segment {
   const spell = (w: string) => row(...w.split('').map(letter));
   const beats: Beat[] = [
     { k: 'title', scene: 'title', dur: 5, title: 'The "at" Family', sub: 'Change one letter, make a new word' },
-    { k: 'song', scene: 'title', lines: AT_SONG, bpm: 100 },
+    { k: 'song', song: 'k2-at-family', scene: 'title', lines: AT_SONG, bpm: 100 },
     say('reello', 'I take pictures of word families.', undefined, { mood: 'happy' }),
     say('reello', 'This family always ends with A and T.', row(letter('a'), letter('t')), { dur: 5, mood: 'wow' }),
   ];
@@ -86,7 +86,7 @@ export function atFamilyK2(seed: number | string): Segment {
       say('tutto', `Read it with me. ${cap(w)}.`, spell(w), { dur: 5, mood: 'happy' }),
     );
   }
-  beats.push({ k: 'song', scene: 'garden', lines: AT_SONG.slice(0, 2), bpm: 100, board: row(...AT_WORDS.map((w) => pic(w, 'orange'))) });
+  beats.push({ k: 'song', song: 'k2-at-family', scene: 'garden', lines: AT_SONG.slice(0, 2), bpm: 100, board: row(...AT_WORDS.map((w) => pic(w, 'orange'))) });
   beats.push(
     say('reello', 'Look at the end of each word.', row(letter('a'), letter('t')), { dur: 6, mood: 'think' }),
     say('reello', 'Same end, same sound. That is rhyme.', row(...AT_WORDS.map((w) => pic(w, 'orange'))), { dur: 7, mood: 'happy' }),
@@ -114,7 +114,7 @@ export function atFamilyK2(seed: number | string): Segment {
     { k: 'move', scene: 'move', text: 'Swing a pretend bat. Slowly!', dur: 8, style: 'wiggle' },
     say('tutto', 'Cat, hat, bat, mat. You did it.', row(...AT_WORDS.map((w) => pic(w, 'orange'))), { dur: 6, mood: 'happy' }),
     say('chora', 'Can you think of one more?', row(letter('a'), letter('t')), { dur: 7, mood: 'think' }),
-    { k: 'song', scene: 'bye', lines: AT_SONG.slice(2), bpm: 100 },
+    { k: 'song', song: 'k2-at-family', scene: 'bye', lines: AT_SONG.slice(2), bpm: 100 },
     { k: 'title', scene: 'bye', dur: 6, title: 'Super reading!', sub: 'Write a word that ends in "at".' },
   );
   return { id: 'atfamily', title: 'The "at" Family', age: 'k2', dayPart: 'day', goal: 'Read and rhyme words ending in -at', beats };

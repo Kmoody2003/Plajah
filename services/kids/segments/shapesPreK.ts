@@ -35,7 +35,7 @@ export function shapesPreK(seed: number | string): Segment {
   const item = (s: Shape): Item => ({ kind: s, color: colour[order.indexOf(s)] });
   const beats: Beat[] = [
     { k: 'title', scene: 'title', dur: 5, title: "Chora's Shape Parade", sub: 'Circle, square, triangle' },
-    { k: 'song', scene: 'title', lines: PARADE, bpm: 100 },
+    { k: 'song', song: 'prek-parade', scene: 'title', lines: PARADE, bpm: 100 },
     { k: 'say', scene: 'drums', who: 'chora', text: 'Hi! I am Chora. I have a parade.', mood: 'happy' },
     { k: 'say', scene: 'drums', who: 'chora', text: 'But my parade is made of shapes!', mood: 'wow', board: { type: 'row', items: order.map(item) } },
   ];
@@ -52,7 +52,7 @@ export function shapesPreK(seed: number | string): Segment {
       { k: 'say', scene: 'drums', who: 'reello', text: `A ${s} can look like ${info.home}.`, dur: 5.5, board: big, mood: 'think' },
     );
   }
-  beats.push({ k: 'song', scene: 'garden', lines: SIDES, bpm: 96, board: { type: 'row', items: order.map(item) } });
+  beats.push({ k: 'song', song: 'prek-sides', scene: 'garden', lines: SIDES, bpm: 96, board: { type: 'row', items: order.map(item) } });
   // three rounds, each shape asked once, the row reshuffled every time
   for (const target of rng.shuffle(order)) {
     const row = rng.shuffle(order);
@@ -69,7 +69,7 @@ export function shapesPreK(seed: number | string): Segment {
     { k: 'move', scene: 'move', text: 'Breathe in. Breathe out. Nice and slow.', dur: 9, style: 'breathe' },
     { k: 'say', scene: 'garden', who: 'chora', text: 'What a parade. Circle, square, triangle.', mood: 'happy', board: { type: 'row', items: order.map(item) } },
     { k: 'say', scene: 'garden', who: 'tutto', text: 'Go on a shape hunt at home.', dur: 5, mood: 'wow', board: { type: 'row', items: order.map(item) } },
-    { k: 'song', scene: 'bye', lines: BYE, bpm: 92 },
+    { k: 'song', song: 'prek-bye', scene: 'bye', lines: BYE, bpm: 92 },
     { k: 'title', scene: 'bye', dur: 6, title: 'See you soon!', sub: 'Find a circle, a square and a triangle.' },
   );
   return { id: 'shapes', title: "Chora's Shape Parade", age: 'prek', dayPart: 'morning', goal: 'Name circle, square and triangle and count their sides', beats };

@@ -17,16 +17,19 @@ import {
 } from '../services/backendService';
 import { renderDiscussionMarkdown } from '../src/lib/discussionMarkdown';
 import SignInPrompt from './SignInPrompt';
+import { isChannelThread } from '../services/tv/alphaFeedback';
 
 interface Props {
   onBack: () => void;
   currentUser: any;
+  /** a link straight to a board (by slug) and, on it, the thread for a TV channel */
+  focus?: { board: string; channel?: string } | null;
 }
 
 type SortMode = 'hot' | 'new' | 'top';
 type DiscussionScreen = 'BOARDS' | 'HOME' | 'FEED' | 'POST';
 
-export default function DiscussionView({ onBack, currentUser }: Props) {
+export default function DiscussionView({ onBack, currentUser, focus }: Props) {
   const [screen, setScreen] = useState<DiscussionScreen>('BOARDS');
   const [boards, setBoards] = useState<any[]>([]);
   const [selectedBoard, setSelectedBoard] = useState<any | null>(null);
@@ -68,6 +71,25 @@ export default function DiscussionView({ onBack, currentUser }: Props) {
   useEffect(() => {
     loadBoards();
   }, []);
+
+  // follow a feedback link: open the board, then the channel's thread, once each
+  const followed = React.useRef({ board: false, thread: false });
+  useEffect(() => {
+    if (!focus || followed.current.board) return;
+    const board = boards.find((b) => b.slug === focus.board);
+    if (!board) return;
+    followed.current.board = true;
+    setSelectedBoard(board);
+    setScreen('FEED');
+  }, [boards, focus]);
+  useEffect(() => {
+    if (!focus?.channel || followed.current.thread || screen !== 'FEED') return;
+    const post = posts.find((p) => p.boardId === selectedBoard?.id && isChannelThread(p.title || '', focus.channel!));
+    if (!post) return;
+    followed.current.thread = true;
+    setSelectedPost(post);
+    setScreen('POST');
+  }, [posts, screen, focus, selectedBoard?.id]);
 
   useEffect(() => {
     if (currentUser) {

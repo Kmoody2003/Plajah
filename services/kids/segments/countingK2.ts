@@ -47,7 +47,7 @@ export function countingK2(seed: number | string): Segment {
 
   const beats: Beat[] = [
     { k: 'title', scene: 'title', dur: 5, title: "Tutto's Painting Day", sub: 'Counting on, with Chora and Reello' },
-    { k: 'song', scene: 'title', lines: HELLO, bpm: 104 },
+    { k: 'song', song: 'k2-hello', scene: 'title', lines: HELLO, bpm: 104 },
     say('garden', 'tutto', "Hi friends! I'm Tutto. Today I'm painting a garden.", board('flower', a, 0), { mood: 'happy' }),
     say('garden', 'chora', 'I came to help. I brought my music book.', board('flower', a, 0)),
     say('garden', 'reello', 'And I will take a picture when it is done.', board('flower', a, 0)),
@@ -58,7 +58,7 @@ export function countingK2(seed: number | string): Segment {
     ask('garden', 'tutto', `How many more flowers do we need to make ${w(a.total)}?`, 'flower', a),
     ...countOn('garden', 'tutto', 'flower', a),
     say('garden', 'reello', 'Click! That is a very full garden.', board('flower', a, a.total), { mood: 'wow' }),
-    { k: 'song', scene: 'garden', lines: ON_SONG, bpm: 100 },
+    { k: 'song', song: 'k2-count-on', scene: 'garden', lines: ON_SONG, bpm: 100 },
 
     say('butterflies', 'reello', `Look! Butterflies. I want ${w(b.total)} in my picture.`, board('butterfly', b, b.start), { mood: 'wow' }),
     say('butterflies', 'reello', `I can see ${w(b.start)} right now.`, board('butterfly', b, b.start)),
@@ -79,7 +79,7 @@ export function countingK2(seed: number | string): Segment {
     say('drums', 'reello', 'That was the best beat. Clap it again at home.', board('drum', c, c.total), { mood: 'wow' }),
     say('garden', 'tutto', 'Today we counted on. Keep a number in your head, then keep going.', board('flower', a, a.total), { mood: 'happy' }),
     say('garden', 'chora', 'Try it with spoons, or socks, or your toes.', board('flower', a, a.total)),
-    { k: 'song', scene: 'bye', lines: BYE, bpm: 92 },
+    { k: 'song', song: 'k2-bye', scene: 'bye', lines: BYE, bpm: 92 },
     { k: 'title', scene: 'bye', dur: 6, title: 'Bye for now!', sub: 'Go find something to count.' },
   ];
   return { id: 'counting', title: "Tutto's Painting Day", age: 'k2', dayPart: 'day', goal: 'Count on to find how many more (add within 10)', beats };

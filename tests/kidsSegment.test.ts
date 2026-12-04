@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { checkRound, makeRounds } from '../services/kids/countingOn';
 import { moveFocus, remoteAction, startFocus } from '../services/kids/remote';
 import { SEGMENTS } from '../services/kids/segments';
+import { pickTake, SONG_TAKES } from '../services/kids/songTakes';
+import { SONG_TIMINGS } from '../services/kids/songTimings';
 import { SAME_START } from '../services/kids/segments/phonics';
 import { newSession, record, summarize } from '../services/kids/sessionStats';
 import { beatSeconds, segmentSeconds, type Age, type Beat } from '../services/kids/types';
@@ -92,4 +94,17 @@ test('session stats add up, and shared watching is not credited to one child', (
   s = record(s, { type: 'finished', id: 'x' });
   assert.deepEqual(summarize(s), { minutes: 2, finished: 1, asked: 3, answered: 2, firstTry: 1, goals: ['g'], creditable: true });
   assert.equal(summarize(newSession({ id: 't', name: 'All', kind: 'together' }, 0)).creditable, false);
+});
+
+test('every song keeps two takes and either can be picked', () => {
+  assert.equal(Object.keys(SONG_TAKES).length, 18);
+  const ids = Object.values(SONG_TAKES).flat();
+  assert.equal(new Set(ids).size, 36);
+  for (const song of Object.keys(SONG_TAKES)) {
+    // a take that is not saved yet is never offered
+    const saved = SONG_TAKES[song].filter((clip) => clip in SONG_TIMINGS);
+    assert.equal(pickTake(song, () => 0)?.clip, saved[0]);
+    assert.equal(pickTake(song, () => 0.999)?.clip, saved[saved.length - 1]);
+  }
+  assert.equal(pickTake('nope'), null);
 });

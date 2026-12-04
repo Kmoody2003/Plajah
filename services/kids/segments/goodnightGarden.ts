@@ -29,7 +29,7 @@ export function goodnightGarden(seed: number | string): Segment {
     calm('tutto', 'The sun has gone to bed.', 7),
     calm('chora', 'My music is quiet now.', 7),
     calm('reello', 'I took my last picture.', 7),
-    { k: 'song', scene: 'night', lines: LULLABY, bpm: 62 },
+    { k: 'song', song: 'night-lullaby', scene: 'night', lines: LULLABY, bpm: 62 },
   ];
   for (const [kind, name, who] of friends) {
     const big: Board = { type: 'big', item: { kind } };
@@ -41,7 +41,7 @@ export function goodnightGarden(seed: number | string): Segment {
   beats.push(calm('tutto', 'Let us count five stars, slowly.', 8, stars(0)));
   ['One.', 'Two.', 'Three.', 'Four.', 'Five.'].forEach((t, i) => beats.push(calm('tutto', t, 5, stars(i + 1, true))));
   beats.push(
-    { k: 'song', scene: 'night', lines: STARS, bpm: 60, board: stars(5) },
+    { k: 'song', song: 'night-stars', scene: 'night', lines: STARS, bpm: 60, board: stars(5) },
     { k: 'move', scene: 'night', text: 'Breathe in, like smelling a flower.', dur: 12, style: 'breathe' },
     { k: 'move', scene: 'night', text: 'Breathe out, soft and slow.', dur: 12, style: 'breathe' },
     { k: 'move', scene: 'night', text: 'Let your arms get heavy.', dur: 12, style: 'breathe' },

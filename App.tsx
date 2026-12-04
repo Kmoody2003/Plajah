@@ -2349,6 +2349,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   const [showNewMembersPage, setShowNewMembersPage] = useState(false); // Welcome Package -> 'Say hi to people who just joined'
   const [welcomeFirstRun, setWelcomeFirstRun] = useState(false);
   const [selectedDebateId, setSelectedDebateId] = useState<string | null>(null);
+  const [discussionFocus, setDiscussionFocus] = useState<{ board: string; channel?: string } | null>(null);
   const [showAchievements, setShowAchievements] = useState(false);
   const [is3DDepthEnabled, setIs3DDepthEnabled] = useState(false);
   // Universal Video Player Overlay (Reello, Taleo, Local Files, Asset HQ)
@@ -3872,6 +3873,16 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       if (orgIdParam) {
         setOrgHubInitial({ orgId: orgIdParam, give: params.get('give') === '1' });
         setView('ORG_HUB');
+        setIsLoading(false);
+        return;
+      }
+
+      // Deep-link: ?discuss={board slug}&ch={channel number} — a feedback thread (the QR code on the alpha TV channels).
+      const discussParam = params.get('discuss');
+      if (discussParam) {
+        setDiscussionFocus({ board: discussParam, channel: params.get('ch') || undefined });
+        setIsPublicView(true);
+        setView('DISCUSSION');
         setIsLoading(false);
         return;
       }
@@ -9141,7 +9152,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             )}
             {view === 'DISCUSSION' && (
               <Suspense fallback={<div className="flex-1 flex items-center justify-center"><div className="w-8 h-8 rounded-full border-2 border-white/20 border-t-orange-400 animate-spin" /></div>}>
-                <DiscussionView onBack={() => setView('DASHBOARD')} currentUser={user} />
+                <DiscussionView onBack={() => setView('DASHBOARD')} currentUser={user} focus={discussionFocus} />
               </Suspense>
             )}
             {view === 'DEBATE_DETAIL' && selectedDebateId && (

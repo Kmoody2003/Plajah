@@ -112,6 +112,31 @@ export const PLAJAH_CHANNELS: readonly PlajahChannel[] = [
     kind: 'generative',
     onAir: false,
   },
+  // the kids channels (docs/kids-channel): drawn in code, no ads
+  {
+    id: 'kids-toddler',
+    sub: 5,
+    name: 'Plajah Toddler',
+    tagline: 'Songs, colours and bedtime. Watch together.',
+    kind: 'generative',
+    onAir: true,
+  },
+  {
+    id: 'kids-prek',
+    sub: 6,
+    name: 'Plajah Pre-K',
+    tagline: 'Shapes, sounds, kind words and stories that read themselves.',
+    kind: 'generative',
+    onAir: true,
+  },
+  {
+    id: 'kids-k2',
+    sub: 7,
+    name: 'Plajah K-2',
+    tagline: 'Counting, word families, friendship and story time.',
+    kind: 'generative',
+    onAir: true,
+  },
   {
     id: 'vigor',
     sub: 8,

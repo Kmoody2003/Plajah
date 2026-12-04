@@ -32,7 +32,7 @@ export function coloursToddler(seed: number | string): Segment {
   const all = order.map(balloon);
   const beats: Beat[] = [
     { k: 'title', scene: 'title', dur: 6, title: 'Balloon Colours', sub: 'Watch together' },
-    { k: 'song', scene: 'title', lines: HELLO, bpm: 80 },
+    { k: 'song', song: 'toddler-hello', scene: 'title', lines: HELLO, bpm: 80 },
     { k: 'say', scene: 'garden', who: 'tutto', text: 'Hello! It is me. Tutto.', dur: 5, mood: 'happy', grownup: 'Wave back together.' },
     { k: 'say', scene: 'garden', who: 'tutto', text: 'I have balloons!', dur: 5, mood: 'wow', board: { type: 'row', items: all } },
   ];
@@ -45,7 +45,7 @@ export function coloursToddler(seed: number | string): Segment {
       { k: 'say', scene: 'garden', who, text: `Can you say ${c}?`, dur: 8, board: big, grownup: `Say "${c}" together. Then wait.` },
       { k: 'say', scene: 'garden', who, text: `${c.charAt(0).toUpperCase() + c.slice(1)}! Yes.`, dur: 4, mood: 'happy', board: big, hop: true },
       { k: 'say', scene: 'garden', who, text: `${c.charAt(0).toUpperCase() + c.slice(1)}, like ${THINGS[c]}.`, dur: 5, board: big, grownup: `Find something ${c} near you.` },
-      { k: 'song', scene: 'garden', lines: colourSong(c), bpm: 76, board: big },
+      { k: 'song', song: `toddler-${c}`, scene: 'garden', lines: colourSong(c), bpm: 76, board: big },
     );
   });
   const find = rng.shuffle([0, 1, 2]);
@@ -62,7 +62,7 @@ export function coloursToddler(seed: number | string): Segment {
     { k: 'move', scene: 'move', text: 'Big breath in. Blow it out.', dur: 10, style: 'breathe' },
     { k: 'say', scene: 'garden', who: 'reello', text: 'Red. Blue. Yellow.', dur: 7, mood: 'happy', board: { type: 'row', items: ['red', 'blue', 'yellow'].map((c) => balloon(c as ColorName)) } },
     { k: 'say', scene: 'garden', who: 'tutto', text: 'You did it!', dur: 5, mood: 'wow', hop: true, grownup: 'Clap together.' },
-    { k: 'song', scene: 'bye', lines: BYE, bpm: 72 },
+    { k: 'song', song: 'toddler-bye', scene: 'bye', lines: BYE, bpm: 72 },
     { k: 'title', scene: 'bye', dur: 7, title: 'Bye-bye!', sub: 'Now go and play.' },
   );
   return { id: 'colours', title: 'Balloon Colours', age: 'toddler', dayPart: 'morning', goal: 'Hear and say red, blue and yellow', beats };

@@ -27,10 +27,10 @@ const SHARE_SONG: SongLine[] = [
   line('shar- ing makes a friend- ly me!', [9, 7, 5, 4, 2, 2, 0], [1, 1, 1, 1, 1, 1, 2]),
 ];
 const CALM_SONG: SongLine[] = [
-  line('Stop and breathe, one, two, three,', [4, 2, 0, 4, 5, 7], [1, 1, 1, 1, 1, 2]),
-  line('tell me how it feels to be.', [5, 4, 2, 4, 5, 4, 2], [1, 1, 1, 1, 1, 1, 2]),
-  line('I will lis- ten, then we try,', [4, 5, 7, 7, 9, 7, 5], [1, 1, 1, 1, 1, 1, 2]),
-  line('fix it to- geth- er, you and I.', [4, 5, 4, 2, 4, 2, 2, 0], [1, 1, 1, 1, 1, 1, 1, 2]),
+  line('When we both feel hot inside,', [4, 2, 0, 4, 5, 7], [1, 1, 1, 1, 1, 2]),
+  line('we can take a breath so wide.', [5, 4, 2, 4, 5, 4, 2], [1, 1, 1, 1, 1, 1, 2]),
+  line('You can talk and I will stay,', [4, 5, 7, 7, 9, 7, 5], [1, 1, 1, 1, 1, 1, 2]),
+  line('then we mend it side by side to- day!', [4, 5, 4, 2, 4, 2, 2, 0, 0], [1, 1, 1, 1, 1, 1, 1, 1, 2]),
 ];
 const KIND_SONG: SongLine[] = [
   line('Please and thank you, say them clear,', [0, 4, 7, 4, 7, 9, 7], [1, 1, 1, 1, 1, 1, 2]),
@@ -44,7 +44,7 @@ export function sharingPreK(seed: number | string): Segment {
   const drum = big({ kind: 'drum' });
   const beats: Beat[] = [
     { k: 'title', scene: 'title', dur: 5, title: 'One Drum, Two Friends', sub: 'A story about sharing' },
-    { k: 'song', scene: 'title', lines: SHARE_SONG, bpm: 96 },
+    { k: 'song', song: 'prek-sharing', scene: 'title', lines: SHARE_SONG, bpm: 96 },
     say('chora', 'I have a new red drum.', { board: drum, mood: 'happy' }),
     say('chora', 'Boom, boom! I love it so much.', { board: drum, mood: 'wow' }),
     say('reello', 'Wow. May I play it too?', { board: drum, mood: 'happy' }),
@@ -73,7 +73,7 @@ export function sharingPreK(seed: number | string): Segment {
     { k: 'move', scene: 'move', text: 'Drum on your knees. Now stop!', dur: 9, style: 'hop' },
     { k: 'move', scene: 'move', text: 'Breathe in while you wait. Breathe out.', dur: 10, style: 'breathe' },
     say('tutto', 'What can you share today?', { mood: 'think', dur: 7, grownup: 'Practise taking turns with one toy.' }),
-    { k: 'song', scene: 'bye', lines: SHARE_SONG, bpm: 96 },
+    { k: 'song', song: 'prek-sharing', scene: 'bye', lines: SHARE_SONG, bpm: 96 },
     { k: 'title', scene: 'bye', dur: 6, title: 'Take turns!', sub: 'My turn, then your turn.' },
   ];
   return { id: 'sharing', title: 'One Drum, Two Friends', age: 'prek', dayPart: 'day', goal: 'Share by taking turns and notice how a friend feels', beats };
@@ -85,7 +85,7 @@ export function spilledPaintK2(seed: number | string): Segment {
   const mad: Feel = { tutto: 'mad', reello: 'sad' };
   const beats: Beat[] = [
     { k: 'title', scene: 'title', dur: 5, title: 'The Spilled Paint', sub: 'Solving a problem between friends' },
-    { k: 'song', scene: 'title', lines: CALM_SONG, bpm: 88 },
+    { k: 'song', song: 'k2-calm', scene: 'title', lines: CALM_SONG, bpm: 88 },
     say('tutto', 'I painted all morning. Look!', { board: good, mood: 'happy' }),
     say('tutto', 'It is my best sunset ever.', { board: good, mood: 'wow' }),
     say('reello', 'Let me get a picture of it!', { board: good, mood: 'wow' }),
@@ -112,7 +112,7 @@ export function spilledPaintK2(seed: number | string): Segment {
     say('chora', 'Stop. Breathe. Tell. Listen. Fix.', { mood: 'think', dur: 7, board: good }),
     say('chora', 'Say it with me, nice and slow.', { mood: 'happy', dur: 5 }),
     say('chora', 'Stop. Breathe. Tell. Listen. Fix.', { mood: 'happy', dur: 8, grownup: 'Count the five steps on one hand.' }),
-    { k: 'song', scene: 'bye', lines: CALM_SONG, bpm: 88 },
+    { k: 'song', song: 'k2-calm', scene: 'bye', lines: CALM_SONG, bpm: 88 },
     { k: 'title', scene: 'bye', dur: 7, title: 'Friends fix things', sub: 'Stop, breathe, tell, listen, fix.' },
   ];
   return { id: 'spill', title: 'The Spilled Paint', age: 'k2', dayPart: 'day', goal: 'Use five steps to solve a problem with a friend', beats };
@@ -123,7 +123,7 @@ export function magicWordsPreK(seed: number | string): Segment {
   const book = big({ kind: 'book', color: 'purple' }), mug = big({ kind: 'mug', color: 'blue' });
   const beats: Beat[] = [
     { k: 'title', scene: 'title', dur: 5, title: 'Kind Words', sub: 'Please, thank you and sorry' },
-    { k: 'song', scene: 'title', lines: KIND_SONG, bpm: 96 },
+    { k: 'song', song: 'prek-kind-words', scene: 'title', lines: KIND_SONG, bpm: 96 },
     say('tutto', 'Some words help friends feel good.', { mood: 'happy' }),
     say('chora', 'I want that book. Give it!', { board: book, mood: 'mad', feel: { reello: 'sad' } }),
     feeling(rng, 'tutto', 'How does Reello feel?', 'sad', 'Reello', { reello: 'sad' }),
@@ -134,7 +134,7 @@ export function magicWordsPreK(seed: number | string): Segment {
     choose(rng, 'tutto', 'Reello gave it. What can Chora say?', book, 'Thank you', ['Go away', 'Finally'], 'Yes! Thank you.', 'Hmm. How would that feel? Try again.'),
     say('chora', 'Thank you, Reello.', { board: book, mood: 'happy', dur: 4.5, feel: { reello: 'happy' } }),
     say('reello', 'You are welcome.', { board: book, mood: 'happy', dur: 4 }),
-    { k: 'song', scene: 'garden', lines: KIND_SONG.slice(0, 2), bpm: 96 },
+    { k: 'song', song: 'prek-kind-words', scene: 'garden', lines: KIND_SONG.slice(0, 2), bpm: 96 },
     say('reello', 'Uh oh. I bumped your cup.', { board: mug, mood: 'wow', feel: { tutto: 'sad' } }),
     choose(rng, 'chora', 'What can Reello say?', mug, 'Sorry', ['So what', 'Not me'], 'Yes! Reello can say sorry.', 'Which one shows care? Try again.', { tutto: 'sad' }),
     say('reello', 'I am sorry. Are you okay?', { board: mug, mood: 'sad', feel: { tutto: 'think' } }),
@@ -150,7 +150,7 @@ export function magicWordsPreK(seed: number | string): Segment {
     { k: 'move', scene: 'move', text: 'Wave hello to someone near you.', dur: 8, style: 'stretch' },
     { k: 'move', scene: 'move', text: 'Give yourself a big hug.', dur: 9, style: 'breathe' },
     say('tutto', 'Who will you thank today?', { mood: 'think', dur: 8, grownup: 'Model it: thank your child for something.' }),
-    { k: 'song', scene: 'bye', lines: KIND_SONG.slice(2), bpm: 96 },
+    { k: 'song', song: 'prek-kind-words', scene: 'bye', lines: KIND_SONG.slice(2), bpm: 96 },
     { k: 'title', scene: 'bye', dur: 6, title: 'Be kind!', sub: 'Please. Thank you. Sorry.' },
   ];
   return { id: 'kindwords', title: 'Kind Words', age: 'prek', dayPart: 'morning', goal: 'Use please, thank you and sorry', beats };

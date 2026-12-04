@@ -5,7 +5,6 @@ import { watchIgnored } from './vite.watch-ignore.mjs';
 
 export default defineConfig({
   cacheDir: 'node_modules/.vite-kids-lab',
-  publicDir: false,
   plugins: [{
     // serve the lab at "/" so the server root does not load the whole Plajah app
     name: 'lab-root',
@@ -18,6 +17,7 @@ export default defineConfig({
       });
     },
   }],
-  optimizeDeps: { entries: ['kids-lab.html'] },
+  esbuild: { jsx: 'automatic' },
+  optimizeDeps: { entries: ['kids-lab.html', 'kids-channel-lab.html'] },
   server: { host: '127.0.0.1', port: 3330, strictPort: true, hmr: false, watch: { ignored: [watchIgnored, '**/dist*/**', '**/docs/**', '**/public/**', '**/.claude/**'] } },
 });

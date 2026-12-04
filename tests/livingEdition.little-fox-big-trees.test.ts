@@ -74,9 +74,9 @@ describe('little-fox-big-trees: what the brief asked for', () => {
     assert.ok(s.notes().length >= 6, 'three taps plus the three-note chord');
   });
 
-  it('page 4 is the hush page: everything ducks, crickets are the only bed, the music cue is almost silent, every sfx is quiet, and the lantern drags', async () => {
+  it('page 4 is the hush page: everything ducks, quiet night air is the only bed, the music cue is almost silent, every sfx is quiet, and the lantern drags', async () => {
     const p = page(4);
-    assert.equal(p.ambience?.bed, 'night-crickets');
+    assert.equal(p.ambience?.bed, 'room-tone');
     assert.ok(ons(4, 'enter').some(b => b.do.some(a => a.do === 'duck' && a.amount >= 0.5)));
     const cue = living.scores[p.music!.cue];
     assert.ok(cue.tracks.every(t => t.notes.every(n => (n.v ?? 0.7) <= 0.25)), 'hush cue velocities stay at or under 0.25');
@@ -112,11 +112,12 @@ describe('little-fox-big-trees: what the brief asked for', () => {
     assert.ok(s.sfx().includes('crunch'));
   });
 
-  it('plucked folk strings, forest wind and an owl: harp, pluck, kalimba and flute; forest-wind, crickets and forest-night beds; a distant quiet owl', () => {
+  it('plucked folk strings, forest wind and an owl: harp, pluck, kalimba and flute; forest-wind and room-tone beds and no crickets; a distant quiet owl', () => {
     const inst = new Set(Object.values(living.scores).flatMap(s => s.tracks.map(t => t.instrument)));
     for (const i of ['harp', 'pluck', 'kalimba', 'flute']) assert.ok(inst.has(i), `uses ${i}`);
     const beds = new Set(living.pages.map(p => p.ambience?.bed));
-    assert.ok(beds.has('forest-wind') && beds.has('night-crickets') && beds.has('forest-night'));
+    assert.ok(beds.has('forest-wind') && beds.has('room-tone'));
+    assert.ok(!beds.has('night-crickets') && !beds.has('forest-night'), 'no chirping beds');
     const owls = living.pages.flatMap(p => p.behaviors.flatMap(b => b.do.filter(a => a.do === 'sfx' && a.sound === 'owl-hoo')));
     assert.ok(owls.length >= 4);
     for (const o of owls) assert.ok(((o as { params?: { gain?: number } }).params?.gain ?? 1) <= 0.2, 'the owl stays distant and quiet');

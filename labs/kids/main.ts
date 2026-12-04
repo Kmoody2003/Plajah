@@ -1,5 +1,6 @@
 // Kids channel lab: plays the pilot segments. ?seg=shapes picks one, ?seed=3 its numbers and order; ?beat=12&t=1.5 opens a still.
 import { SEGMENTS } from '../../services/kids/segments';
+import { DIALOGUE_SEED } from '../../services/kids/voice';
 import { beatSeconds } from '../../services/kids/types';
 import { remoteAction } from '../../services/kids/remote';
 import { SegmentPlayer } from '../../components/tv/kids/segmentPlayer';
@@ -14,7 +15,7 @@ const SAMPLE_VIEWERS: Viewer[] = [
 const STORE = 'kids-lab.session';
 
 const q = new URLSearchParams(location.search);
-const seed = Number(q.get('seed') ?? 3);
+const seed = Number(q.get('seed') ?? DIALOGUE_SEED);
 const stage = document.getElementById('stage') as HTMLCanvasElement;
 const info = document.getElementById('info')!;
 const $ = (id: string) => document.getElementById(id) as HTMLButtonElement;

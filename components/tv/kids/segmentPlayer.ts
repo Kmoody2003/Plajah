@@ -5,6 +5,10 @@ import { canvas, ellipse, paperGrain, roundRect, vinyl, type Ctx } from './paint
 import { drawKith, LOOKS, REST_POSE, warmKith, type PuppetPose, type Viseme } from './kithPuppet';
 import { butterfly, drawItem, drawSet, drum, flower } from './gardenSet';
 import * as audio from './kidsAudio';
+import { recordedLine } from '../../../services/kids/voice';
+import { SongTrack, BedTrack } from './songTrack';
+import { beatsAt, mouthAt, songPosition } from '../../../services/kids/songSync';
+import { dance, leadFor } from '../../../services/kids/choreo';
 import { moveFocus, remoteAction, startFocus } from '../../../services/kids/remote';
 import type { KidsEvent } from '../../../services/kids/sessionStats';
 
@@ -45,6 +49,8 @@ export class SegmentPlayer {
   private buttons: { x: number; y: number; r: number; i: number; w: number }[] = [];
   private tries = 0;
   private unsent = 0;      // seconds watched not yet reported
+  private track = new SongTrack();
+  private bed = new BedTrack();
   /** hears what was watched and answered; the show works the same with nobody listening */
   onEvent: (e: KidsEvent) => void = () => {};
 
@@ -75,7 +81,7 @@ export class SegmentPlayer {
     this.raf = requestAnimationFrame(loop);
   }
 
-  pause() { this.playing = false; cancelAnimationFrame(this.raf); audio.hush(); this.report(); }
+  pause() { this.playing = false; cancelAnimationFrame(this.raf); audio.hush(); this.track.pause(); this.bed.pause(); this.report(); }
 
   private report() {
     if (this.unsent <= 0) return;
@@ -84,6 +90,8 @@ export class SegmentPlayer {
     this.unsent = 0;
   }
   setVoice(on: boolean) { this.voiced = on; if (!on) { audio.hush(); this.speaking = false; } }
+  /** the TV's mute: voices, songs, beds and effects together */
+  setMuted(muted: boolean) { this.setVoice(!muted); this.track.setMuted(muted); this.bed.setMuted(muted); audio.setMuted(muted); }
   dispose() { this.pause(); this.view.removeEventListener('pointerdown', this.tap); }
 
   /** show a given moment without playing (also used for review stills) */
@@ -91,6 +99,9 @@ export class SegmentPlayer {
     this.index = Math.max(0, Math.min(this.segment.beats.length - 1, index));
     this.t = seconds; this.clock = index * 3 + seconds; this.solved = answered; this.solvedAt = Math.max(0, seconds - 1);
     this.wrong.clear(); this.fired.clear(); this.resetFocus();
+    this.track.unload();
+    const b = this.beat;
+    if (b.k === 'song') this.track.load(this.index, b);
     if (this.playing) this.enter();
     this.draw();
   }
@@ -98,12 +109,31 @@ export class SegmentPlayer {
   private enter() {
     const b = this.beat;
     this.solved = false; this.wrong.clear(); this.fired.clear(); this.speaking = false; this.resetFocus(); this.tries = 0;
-    if ((b.k === 'say' || b.k === 'ask' || b.k === 'move') && this.voiced) {
-      this.speaking = true;
-      audio.say(b.k === 'move' ? 'tutto' : b.who, b.text, () => { this.speaking = false; });
+    if (b.k === 'song') { this.bed.pause(); this.track.load(this.index, b); this.track.play(this.t); }
+    else {
+      this.track.unload();
+      this.bed.play(this.night ? 'bedtime' : b.k === 'ask' ? 'thinking' : this.segment.age === 'toddler' ? 'toddler' : 'play', b.k === 'say' || b.k === 'ask' ? 0.12 : 0.28);
     }
+    if ((b.k === 'say' || b.k === 'ask' || b.k === 'move') && this.voiced) {
+      this.speak(b.k === 'move' ? 'tutto' : b.who, b.text);
+    }
+    this.preloadAhead();
     if (b.k === 'say' && b.sound === 'pop') audio.pop(b.board?.type === 'count' ? b.board.shown : 2);
     if (b.k === 'say' && b.sound === 'drum' && !(b.board?.type === 'count' && b.board.shown > 0 && !b.board.pop)) audio.thump();
+  }
+
+  /** the lines of this beat and the next few */
+  private preloadAhead() {
+    for (const b of this.segment.beats.slice(this.index, this.index + 5)) {
+      if (b.k === 'say') audio.preload(b.who, b.text);
+      if (b.k === 'move') audio.preload('tutto', b.text);
+      if (b.k === 'ask') for (const t of [b.text, b.praise, b.retry]) audio.preload(b.who, t);
+    }
+  }
+
+  private speak(who: Who, text: string) {
+    this.speaking = true;
+    audio.say(who, text, () => { this.speaking = false; });
   }
 
   private next() {
@@ -114,40 +144,31 @@ export class SegmentPlayer {
   }
 
   private step(dt: number) {
-    this.t += dt; this.clock += dt; this.unsent += dt;
+    this.clock += dt; this.unsent += dt;
     if (this.unsent >= 5) this.report();
     const b = this.beat;
+    if (b.k === 'song' && this.track.recorded) {
+      // the picture follows the recording, never the other way round
+      const at = this.track.time(dt);
+      if (at !== null) { this.t = at; if (this.track.over) this.next(); return; }
+      this.t = 0;          // the file would not play: sing it on the synth from the top
+    } else this.t += dt;
     if (b.k === 'song') this.sing(b);
     if (b.k === 'say' && b.sound === 'drum' && b.board?.type === 'count' && !b.board.pop) {
       // play back the beats already on show
       for (let i = 0; i < b.board.shown; i++) this.once(`d${i}`, this.t > 1.4 + i * 0.36, () => audio.thump());
     }
     if (b.k === 'ask') {
-      if (this.solved) { if (this.t - this.solvedAt > 3) this.next(); return; }
+      if (this.solved) { const u = this.t - this.solvedAt; if (u > 3 && (!this.speaking || u > 9)) this.next(); return; }
       // nobody answered: carry on kindly; the show never waits forever
       if (this.t > b.dur && (!this.speaking || this.t > b.dur + 4)) this.next();
       return;
     }
-    const len = beatSeconds(b);
+    const len = b.k === 'song' ? this.track.timing(b).seconds : beatSeconds(b);
     if (this.t >= len && (!this.speaking || this.t > len + 4)) this.next();
   }
 
   private once(key: string, when: boolean, fn: () => void) { if (when && !this.fired.has(key)) { this.fired.add(key); fn(); } }
-
-  private songAt(b: Extract<Beat, { k: 'song' }>) {
-    const spb = 60 / b.bpm;
-    let start = 0.6;
-    for (let l = 0; l < b.lines.length; l++) {
-      const line = b.lines[l], len = line.beats.reduce((x, y) => x + y, 0) * spb;
-      if (this.t < start + len || l === b.lines.length - 1) {
-        let wt = start, word = -1;
-        for (let w = 0; w < line.words.length; w++) { if (this.t >= wt) word = w; wt += line.beats[w] * spb; }
-        return { line: l, word, beat: Math.max(0, (this.t - 0.6) / spb) };
-      }
-      start += len;
-    }
-    return { line: 0, word: -1, beat: 0 };
-  }
 
   private sing(b: Extract<Beat, { k: 'song' }>) {
     const spb = 60 / b.bpm;
@@ -184,12 +205,12 @@ export class SegmentPlayer {
     this.tries++;
     if (i === b.answer) {
       this.solved = true; this.solvedAt = this.t; this.focus = i; audio.chime();
-      if (this.voiced) audio.say(b.who, b.praise, () => { this.speaking = false; });
+      if (this.voiced) this.speak(b.who, b.praise);
     } else {
       this.wrong.add(i); this.focus = startFocus(b.choices.length, this.wrong); audio.tryAgain();
       // a second try deserves time to think
       this.t = Math.min(this.t, Math.max(0, b.dur - 8));
-      if (this.voiced) audio.say(b.who, b.retry, () => { this.speaking = false; });
+      if (this.voiced) this.speak(b.who, b.retry);
     }
     if (!this.playing) this.draw();
   }
@@ -226,8 +247,10 @@ export class SegmentPlayer {
       p.mood = b.feel?.[who] ?? (mine ? mood : mood === 'wow' ? 'happy' : 'calm');
       p.lookX = mine ? 0 : Math.sign(HOME[b.who].x - HOME[who].x);
       if (mine) {
-        const spoken = b.text.length / 13;
-        if (this.t < spoken) { p.mouth = visemeAt(b.text, this.t); p.headTilt += Math.sin(this.t * 7) * 0.02; }
+        // the mouth runs for as long as the recording does, and by letter count when there is none
+        const guess = b.text.length / 13;
+        const spoken = recordedLine(b.who, b.text)?.seconds ?? guess;
+        if (this.t < spoken) { p.mouth = visemeAt(b.text, (this.t * guess) / spoken); p.headTilt += Math.sin(this.t * 7) * 0.02; }
         p.armR = who === 'reello' ? 0.15 : 2.0 + Math.sin(this.t * 3.2) * 0.18;
         if (p.armR > 0.5) p.armL = 0.55;
         if (b.k === 'say' && b.hop) { p.hop = Math.max(0, Math.sin(Math.min(1, this.t * 2) * Math.PI)) * 26; }
@@ -237,19 +260,13 @@ export class SegmentPlayer {
         p.hop = Math.abs(Math.sin(u * 6)) * 34 * Math.max(0, 1 - u / 2.4); p.armL = p.armR = 2.5; p.mood = 'happy';
       }
     } else if (b.k === 'song') {
-      const s = this.songAt(b);
-      const bounce = Math.abs(Math.sin(s.beat * Math.PI));
-      p.hop = bounce * 20; p.squash = 0.97 + bounce * 0.05;
-      p.headTilt = Math.sin((s.beat * Math.PI) / 2) * 0.12;
-      p.mood = 'happy';
-      const up = Math.floor(s.beat / 2) % 2 === 0;
-      p.armL = up ? 2.4 : 0.8; p.armR = up ? 0.8 : 2.4;
-      p.mouth = s.word >= 0 && this.t % 0.5 < 0.32 ? (s.word % 2 ? 'O' : 'A') : 'rest';
-      if (this.night) {
-        // lullaby: a slow sway, arms low, eyes closed
-        p.hop = 0; p.squash = 1; p.mood = 'calm'; p.blink = 1; p.armL = p.armR = 0.15; p.mouth = 'rest';
-        p.headTilt = Math.sin((s.beat * Math.PI) / 4) * 0.1; p.wag *= 0.4; p.wing *= 0.4;
-      }
+      const take = this.track.timing(b), at = songPosition(take, this.t);
+      const lead = leadFor(at.line, take.lines.length), singer = lead === null || lead === who;
+      Object.assign(p, dance(who, beatsAt(take, this.t, this.track.bpm(b)), this.night, this.segment.age === 'toddler'));
+      p.mood = this.night ? 'calm' : 'happy';
+      p.mouth = singer ? mouthAt(take, this.t) : 'rest';
+      // the others turn to whoever has the line
+      p.lookX = lead && !singer ? Math.sign(HOME[lead].x - HOME[who].x) : 0;
     } else if (b.k === 'move') {
       p.mood = 'happy';
       const u = this.t;
@@ -386,19 +403,22 @@ export class SegmentPlayer {
   }
 
   private lyrics(b: Extract<Beat, { k: 'song' }>) {
-    const s = this.songAt(b), c = this.ctx;
+    const take = this.track.timing(b), s = songPosition(take, this.t), c = this.ctx;
     this.panel(260, 70, 1400, 220, 46);
     [s.line, s.line + 1].forEach((li, row) => {
-      const line = b.lines[li];
+      const line = take.lines[li]?.map((w) => w[0]);
       if (!line) return;
-      const size = row ? 46 : 70;
+      let size = row ? 46 : 70;
       c.font = `800 ${size}px ${FONT}`;
-      const words = line.words.map((w, i) => (w.endsWith('-') ? w.slice(0, -1) : i === line.words.length - 1 ? w : `${w} `));
+      const wide = c.measureText(line.join(' ')).width;
+      if (wide > 1320) size = Math.floor((size * 1320) / wide);
+      c.font = `800 ${size}px ${FONT}`;
+      const words = line.map((w, i) => (w.endsWith('-') ? w.slice(0, -1) : i === line.length - 1 ? w : `${w} `));
       const widths = words.map((w) => c.measureText(w).width);
       let x = W / 2 - widths.reduce((a, v) => a + v, 0) / 2;
       const y = row ? 240 : 150;
       words.forEach((w, i) => {
-        const on = !row && i === s.word, past = !row && i < s.word;
+        const on = !row && i === s.word && s.singing, past = !row && i <= s.word && !on;
         this.text(w, x, y, size, on ? this.ink('#d81b6a', '#ffd27a') : past ? this.ink('#7a2fb8', '#c9a8ff') : row ? this.ink('rgba(58,29,85,0.45)', 'rgba(241,230,255,0.4)') : this.ink('#3a1d55', '#f1e6ff'), 'left');
         if (on) { c.fillStyle = '#ff9a2c'; c.fill(ellipse(x + c.measureText(w.trim()).width / 2, y - 58 - Math.abs(Math.sin(this.t * 7)) * 14, 15, 15)); }
         x += widths[i];

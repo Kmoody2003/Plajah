@@ -28,7 +28,8 @@ export interface SongLine { words: string[]; notes: number[]; beats: number[] }
 export type Beat =
   | { k: 'title'; scene: Scene; dur: number; title: string; sub: string; fade?: boolean }
   | { k: 'say'; scene: Scene; who: Who; text: string; dur?: number; mood?: Mood; board?: Board; sound?: 'pop' | 'drum'; hop?: boolean; grownup?: string; feel?: Feel }
-  | { k: 'song'; scene: Scene; lines: SongLine[]; bpm: number; board?: Board }
+  /** `song` names the recorded track (songTakes.ts); without a usable take the notes are played by the synth */
+  | { k: 'song'; scene: Scene; lines: SongLine[]; bpm: number; board?: Board; song?: string }
   | { k: 'ask'; scene: Scene; who: Who; text: string; dur: number; board: Board; choices: Choice[]; answer: number; praise: string; retry: string; feel?: Feel }
   | { k: 'move'; scene: Scene; text: string; dur: number; style: 'stretch' | 'hop' | 'wiggle' | 'breathe' };
 

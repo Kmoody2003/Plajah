@@ -3,7 +3,7 @@
 //     step plays the next note of a rising plucked tune and scrolls the trunks past (animations scrubbed by a variable, three depths of parallax)
 //   * tilt parallax between trunk layers (pages 1, 2, 4, 6, 8, 9, 11)
 //   * Crunch / Rustle / Peek (page 5): each panel makes its own sound and reveals its part
-//   * the HUSH page (page 4): music and ambience duck to almost nothing, crickets are all there is; silence is a tool
+//   * the HUSH page (page 4): music and ambience duck to almost nothing, the night air is all there is; silence is a tool
 //   * drag Tam along the gold path (page 8): a drag whose progress drives the scenery AND the music, fireflies gather as the friends walk
 //   * plucked folk strings (harp, pluck, kalimba, flute), forest wind, a distant owl
 // Every page has idle life, a music cue, sfx, read-aloud text (from the spread), keyboard names (`hint`) and reduced-motion twins. The flat rendition stands alone.
@@ -310,7 +310,7 @@ const seekFind = (): Score => makeScore({
 const SCORES: Record<string, Score> = Object.fromEntries([foxTheme(), forestWalk(), hushDusk(), crunchRustle(), dotHello(), braveSteps(), goldPath(), homeDen(), seekFind()].map(s => [s.id, s]));
 
 const wind = (gain = 0.26) => ({ bed: 'forest-wind', gain });
-const night = (gain = 0.24) => ({ bed: 'forest-night', gain });
+const night = (gain = 0.24) => ({ bed: 'forest-wind', gain });
 
 // ───────────────────────────── pages ─────────────────────────────
 const P1 = page(1, {
@@ -413,11 +413,11 @@ const P3 = page(3, {
   a11y: { summary: 'Tam walks through tall trunks. The big trunks are on the left, the story sign is on the right.', instructions: 'Tap the left side, then the right side, and keep going, left, right, left, right, to walk Tam through the forest. Each right step plays the next note of a tune and the trunks slide past. Tapping the same side twice only makes a soft tick. Tilt your device to shift the light.' },
 });
 
-// page 4: HUSH. All sound ducks to almost nothing; the crickets and a drone are all that is left. Silence is the tool.
+// page 4: HUSH. All sound ducks to almost nothing; only the soft night air is left. Silence is the tool.
 const P4 = page(4, {
   vars: { carry: 0, lit: false },
   music: { cue: 'hush-dusk', fadeMs: 2500 },
-  ambience: { bed: 'night-crickets', gain: 0.3 },
+  ambience: { bed: 'room-tone', gain: 0.3 },
   rate: 0.78,
   behaviors: [
     { id: 'hush-enter', label: 'Everything goes quiet', target: PAGE, on: { type: 'enter' }, do: [{ do: 'duck', amount: 0.55, ms: 4500 }] },
@@ -432,14 +432,14 @@ const P4 = page(4, {
       do: [{ do: 'haptic', pattern: 'soft' }, sfx('glass-chime', 0.18)], reduced: [sfx('glass-chime', 0.18)] },
     { id: 'lantern-lit', label: 'The fireflies gather', target: PAGE, on: { type: 'when', cond: ge('carry', 0.5) }, once: true,
       do: [setv('lit', true), note('glass', 'E5', 2000, 0.25), burst(grp('lanternLight'), 'fireflies', 10)] },
-    { id: 'hush-tap', target: grp('hush'), on: { type: 'tap' }, hint: 'Tap the word Hush and even the crickets stop for a moment.',
-      do: [{ do: 'ambience', bed: null, fadeMs: 500 }, anim(grp('hush'), { preset: 'pulse', amount: 0.3 }), wait(4500), { do: 'ambience', bed: 'night-crickets', gain: 0.3, fadeMs: 2000 }],
-      reduced: [{ do: 'ambience', bed: null, fadeMs: 500 }, wait(4500), { do: 'ambience', bed: 'night-crickets', gain: 0.3, fadeMs: 2000 }] },
+    { id: 'hush-tap', target: grp('hush'), on: { type: 'tap' }, hint: 'Tap the word Hush and even the night goes quiet for a moment.',
+      do: [{ do: 'ambience', bed: null, fadeMs: 500 }, anim(grp('hush'), { preset: 'pulse', amount: 0.3 }), wait(4500), { do: 'ambience', bed: 'room-tone', gain: 0.3, fadeMs: 2000 }],
+      reduced: [{ do: 'ambience', bed: null, fadeMs: 500 }, wait(4500), { do: 'ambience', bed: 'room-tone', gain: 0.3, fadeMs: 2000 }] },
     tapSound('tam-ear', grp('tam'), 'Tap tiny Tam: his ears go back', [sfx('hum', 0.15, 3)], { target: grp('tamEars'), anim: { preset: 'wiggle', amount: 1 } }, { fx: null }),
-    tapSound('cricket-tap', grp('treesNear'), 'Tap a dark trunk to hear one cricket', [sfx('cricket', 0.2)], null, { fx: null }),
+    tapSound('trunk-tap', grp('treesNear'), 'Tap a dark trunk to hear the leaves', [sfx('rustle', 0.2)], null, { fx: null }),
   ],
   goals: [{ id: 'lantern-carried', label: 'Carried the lantern through the dark', when: ge('carry', 0.5), celebrate: false }],
-  a11y: { summary: 'A nearly empty dark green page. Tiny Tam sits in the corner next to a small glowing lantern. The word Hush is on the page. All the sound is nearly gone, only crickets are left.', instructions: 'Drag the little lantern through the dark and the fireflies come with it. Tap the word Hush and even the crickets stop for a moment. Wait quietly and a far-off owl will call.' },
+  a11y: { summary: 'A nearly empty dark green page. Tiny Tam sits in the corner next to a small glowing lantern. The word Hush is on the page. All the sound is nearly gone, only the soft night air is left.', instructions: 'Drag the little lantern through the dark and the fireflies come with it. Tap the word Hush and even the night goes quiet for a moment. Wait quietly and a far-off owl will call.' },
 });
 
 // page 5: CRUNCH. RUSTLE. PEEK! Each panel makes its own sound and reveals its part.

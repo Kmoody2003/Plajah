@@ -141,6 +141,10 @@ test('Pulse is 8.3 and Opus is 8.4', () => {
   assert.equal(plajahNumber(opus!), '8.4');
 });
 
+test('the kids channels are 8.5 to 8.7', () => {
+  assert.deepEqual(['kids-toddler', 'kids-prek', 'kids-k2'].map((id) => plajahNumber(findPlajahChannel(id)!)), ['8.5', '8.6', '8.7']);
+});
+
 test('Vigor is 8.8, leaving 8.5 to 8.7 for the kids channels', () => {
   const vigor = findPlajahChannel('vigor');
   assert.ok(vigor, 'Vigor should be in the first-party lineup');

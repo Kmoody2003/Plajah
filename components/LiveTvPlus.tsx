@@ -29,13 +29,15 @@ import EndlessHourPlayer from './tv/EndlessHourPlayer';
 // The other two generative channels carry their own engines, so they load only when tuned.
 const PulsePlayer = React.lazy(() => import('./tv/PulsePlayer'));
 const OpusPlayer = React.lazy(() => import('./tv/OpusPlayer'));
+const KidsChannelPlayer = React.lazy(() => import('./tv/KidsChannelPlayer'));
+const AlphaFeedback = React.lazy(() => import('./tv/AlphaFeedback'));
 const VigorPlayer = React.lazy(() => import('./tv/VigorPlayer'));
 import { getPlatformInfo } from '../hooks/usePlatform';
 import { isShellFocused, setShellFocus } from '../hooks/useTvShellFocus';
 import { isTvOverlayOpen } from '../hooks/useTvOverlay';
 import { useTvLineup } from '../hooks/useTvLineup';
 import { useTvSpineInset } from './tv/TvSpine';
-import { PLAJAH_CHANNELS, UNNUMBERED, guideSortKey, legacyMajors, plajahNumber, type NumberRegistry } from '../services/fast/channelNumbers';
+import { PLAJAH_CHANNELS, findPlajahChannel, UNNUMBERED, guideSortKey, legacyMajors, plajahNumber, type NumberRegistry } from '../services/fast/channelNumbers';
 import { findSharedChannel, canManageChannel } from '../services/fast/channelSharing';
 import { isChannelFeed } from '../services/fast/guideLineup';
 import ShareButton from './ShareButton';
@@ -1534,12 +1536,18 @@ const LiveTvPlus: React.FC<{
         {/* A generative channel has no url and no file, so it does not go through ChannelPlayer
             at all — it renders itself from the clock. Mounted once and never keyed on a slot:
             re-mounting it would restart a session someone is inside. */}
+        {/* every generated channel is in alpha: labelled, with a way to say what is wrong */}
+        {playing?.plajahId && findPlajahChannel(playing.plajahId)?.kind === 'generative' && (
+          <React.Suspense fallback={null}><AlphaFeedback key={playing.plajahId} channelNumber={String(playing.number)} channelName={playing.name} forGrownups={playing.plajahId.startsWith('kids-')} /></React.Suspense>
+        )}
         {playing?.plajahId === 'endless-hour' ? (
           <EndlessHourPlayer muted={muted} />
         ) : playing?.plajahId === 'pulse' ? (
           <React.Suspense fallback={null}><PulsePlayer muted={muted} /></React.Suspense>
         ) : playing?.plajahId === 'opus' ? (
           <React.Suspense fallback={null}><OpusPlayer muted={muted} /></React.Suspense>
+        ) : playing?.plajahId?.startsWith('kids-') ? (
+          <React.Suspense fallback={null}><KidsChannelPlayer age={playing.plajahId.slice(5) as 'toddler' | 'prek' | 'k2'} muted={muted} /></React.Suspense>
         ) : playing?.plajahId === 'vigor' ? (
           <React.Suspense fallback={null}><VigorPlayer muted={muted} /></React.Suspense>
         ) : (

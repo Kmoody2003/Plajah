@@ -71,3 +71,39 @@ A 3-hour pilot per cohort needs about 90 minutes of unique material, aired about
 3. Which Tutto take is canon (four exist in Magnific; the puppet follows their shared features).
 4. Channel and series names.
 5. Who reviews as educator.
+
+## Story time: Living Books on the channel (asked 2026-12-03, not built)
+The children's Living Books air as programs that play themselves: each page animates, is read aloud with the words highlighted, then turns.
+
+| Book | Ages | Fits |
+|---|---|---|
+| Moon Blanket | 2–4 | toddler, bedtime |
+| Beep Block Street | 3–5 | toddler, pre-K |
+| Orbit Party! | 4–6 | pre-K |
+| Little Fox, Big Trees | 5–7 | pre-K, K–2 |
+| Below the Blue | 6–8 | K–2 |
+| The Golden Thread | 7–9 | older end of K–2 |
+
+**Already there:** page rendering and idle animation (`components/living/TelaLivePage.tsx`), per-page narration and an auto read-aloud setting, the six editions in `data/showcase/living/`.
+
+**To build** (size M):
+1. A TV book player that turns the page when the narration ends plus a short pause. Today the reader only turns on a tap; whether a "narration finished" signal exists still needs checking.
+2. Auto-play for touch moments: pages built around tap and drag need a scripted "show me" run, or they just wait. Without it they still animate and read.
+3. Title and end cards, remote pause/back, and a bed from the channel's music under pages with no score of their own.
+4. One chosen narrator voice (same decision as the characters' voices).
+5. Bedtime rules: dimmed, slower, no bursts.
+
+## Proof of concept status (2026-12-03, not committed, not shipped)
+
+Built: recorded songs drive lyrics, mouths and dancing (`services/kids/songSync.ts`, `choreo.ts`); instrumental beds under talk;
+self-playing Living Books (`components/tv/kids/StoryTime.tsx`); a three-hour loop per age (`services/kids/channel.ts`);
+`components/tv/KidsChannelPlayer.tsx` registered as 8.5 to 8.7. Labs: `kids-lab.html`, `kids-channel-lab.html` (port 3330).
+
+Open before the public sees it:
+- 11 of 36 song takes saved and timed (Balloon Colours complete, plus the Shape Parade opener). Other songs play the synth tune.
+- Child activity history fix is neither committed, deployed nor migrated.
+- No parental limit or age gate on these channels. No legal (COPPA) review. Scripts and songs not through the councils or an educator.
+- Talking voices are placeholders; book read-aloud uses `/api/aria/speak` or the device voice (cost and consistency not checked).
+- Not tried in the full app, a production build, or on TV hardware. Nobody has listened to the audio end to end.
+- Below the Blue page 2 text ran off the right edge in the lab (may be lab fonts).
+- Chora's resting brows read as cross.

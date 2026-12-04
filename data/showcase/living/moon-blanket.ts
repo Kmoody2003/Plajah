@@ -289,7 +289,7 @@ pages.push(page(8, {
 pages.push(page(9, {
   groups: { moon: [...MOONG, ...lab('Night pane*')], head: [...HEAD, ...EYES], tuck: lab('Blanket patch (moon-coloured felt)*', 'Bear paw*'), flit: lab('Moth*', 'Cream wing spot*', 'Feathery antenna barbs*') },
   vars: { pull: 0, tucked: false },
-  music: { cue: 'lullaby' }, ambience: { bed: 'night-crickets', gain: 0.22 },
+  music: { cue: 'lullaby' }, ambience: { bed: 'room-tone', gain: 0.22 },
   narration: narr(text(9)),
   goals: [goal('tucked-in', 'Tucked Bramble in, snug as a stitch', eq('tucked'))],
   a11y: { summary: 'Bramble and Flit are under the blanket, only their faces showing. The moon smiles at the window.', instructions: 'Drag the blanket up to Bramble\'s chin, or press Enter on it. The room gets sleepier. Tap the moon or Flit.' },
@@ -313,7 +313,7 @@ pages.push(page(9, {
 pages.push(page(10, {
   groups: { moon: MOONG, head: HEAD, flit: lab('Moth*', 'Cream wing spot*', 'Feathery antenna barbs*'), mound: lab('Blanket patch (moon-coloured felt)*'), smoke: lab('Smoke thread*') },
   vars: { bramble: false, flit: false, moon: false },
-  music: { cue: 'goodnight', fadeMs: 2500 }, ambience: { bed: 'night-crickets', gain: 0.22 },
+  music: { cue: 'goodnight', fadeMs: 2500 }, ambience: { bed: 'room-tone', gain: 0.22 },
   narration: narr(text(10)),
   goals: [goal('goodnights', 'Said goodnight to Bramble, Flit and the moon', all(eq('bramble'), eq('flit'), eq('moon')))],
   a11y: { summary: 'The moon sleeps in the sky. Below, the blanket mound rises and falls as Bramble and Flit sleep. A thin thread of candle smoke curls up.', instructions: 'Say goodnight: tap Bramble, tap Flit, and last of all tap the moon.' },
@@ -344,7 +344,7 @@ pages.push(page(10, {
 pages.push(page(11, {
   groups: { head: [...HEAD, ...EYES], candle: CANDLE, flame: FLAME, flit: FLIT },
   vars: { candleOut: false },
-  music: { cue: 'goodnight' }, ambience: { bed: 'night-crickets', gain: 0.2 },
+  music: { cue: 'goodnight' }, ambience: { bed: 'room-tone', gain: 0.2 },
   narration: narr(text(11)),
   a11y: { summary: 'The back cover: the story blurb on a felt patch, a stitched night sky, a candle, Bramble and Flit.', instructions: 'Tap the candle, Bramble, Flit or a star.' },
   behaviors: [
