@@ -61,7 +61,7 @@ How to read the numbers. The "real" values are typical figures from published in
 3. **Dynamics are flattened four times over.** (a) The score reader maps pp–ff to 0.36–0.88. (b) The renderer caps velocity at 0.78–0.90 and floors it at 0.14. (c) The bow and breath control (CC1) is held between 0.44 and 0.94, "never choked down to ppp". (d) `tuttiScale` *lowers* every chair as more chairs join, so a full-orchestra fortissimo comes out quieter per player than a duet. A real tutti gets louder.
 4. **A fixed lowpass and "tame" cut on every chair**, at 3.8 to 13 kHz. Brass and woodwinds lose 4–9 dB of air above 5 kHz compared with the raw engine. The engines' own physics already brighten with dynamics, so this cut takes away the brilliance that tells the ear it is a real instrument.
 5. **Articulation is set per section, not per note.** `applyArticulationIfChanged` changes the whole engine's mode. A staccato note in one voice re-articulates every note still ringing in that chair, and the pooled string ensemble can only play one articulation at a time.
-6. **Wrong instruments in some chairs.** Celesta and glockenspiel are the *concert grand piano* preset. Piccolo uses the concert-flute preset, contrabassoon the bassoon preset, and bass clarinet the clarinet preset, even though `aulos-bass-clarinet-thriller` exists.
+6. **Wrong instruments in some chairs.** ~~Celesta and glockenspiel are the *concert grand piano* preset.~~ Correction 2026-12-04: both load that preset but override `CL.MODEL` to 8, CLAVIS's real felt/steel-bar celesta model, so they are bar instruments. Piccolo uses the concert-flute preset, contrabassoon the bassoon preset, and bass clarinet the clarinet preset, even though `aulos-bass-clarinet-thriller` exists.
 7. **Rubato is a pair of sine waves** (4.8 s and 11.5 s) applied to everything, whatever the music is doing. A conductor stretches time at cadences, phrase ends, fermatas and climaxes, and nowhere else.
 8. **The hall is synthetic only.** It uses image-source reflections and a 16-line FDN. The repo already has measured hall impulse responses (`public/irs/openair/`), and the November orchestra demos sounded best through convolution with them.
 
@@ -106,3 +106,26 @@ Phase 1 fixes what you noticed (repeats) and is independent of the sound work. P
 2. ARCO strings cost more CPU than LYRA. On weak devices (the 32 kHz tier), should Opus drop to smaller sections or fall back to LYRA strings?
 3. Should the built-in excerpts stay on air as short interludes between full works, or come off the broadcast entirely?
 4. Which three works should be the A/B reference set? Suggested: Beethoven 5/i (orchestra), a Haydn quartet (strings), and Clair de lune (piano).
+
+## 7. Progress (2026-12-04)
+
+**Phase 1 done** (baa0d176). Complete works on air from the archive (615 works, ~120 h), reader fixes, orchestra scores mirrored to Firebase Storage `scores/v1`. Instrument Focus stretches also play complete works.
+
+**Phase 2 done in the renderer** (commit after baa0d176), measured in `D:/plajah-tmp/opus-audit/metrics-p2.tsv`:
+
+| Chair | Before | After |
+|---|---|---|
+| Violins / violas / cellos | LYRA solo, f0 sd 3 ¢, flux 0.09–0.15 | ARCO sections (3/2/2/2 players), f0 sd 11–12 ¢, flux 0.18–0.39 |
+| Flute | AULOS flux 0.046, brightRise 1.08, 4.3 dB | LYRA flux 0.22, brightRise 1.90, 15.7 dB, intonation corrected to −1 ¢ |
+| Clarinet / bass clarinet | AULOS flux 0.008, 4.4 dB | LYRA flux 0.05–0.08, brightRise 1.73–1.86, 16 dB |
+| Bassoon / contrabassoon | AULOS flux 0.015–0.05, 4 dB | LYRA brightRise 2.2–2.5, 19.7 dB |
+
+Kept: LYRA brass (CORNU still fails brightRise), LYRA oboe and cor anglais, AULOS piccolo (LYRA piccolo is ±28 ¢ unstable).
+
+**Engine leaks found and fixed** (Rust, uncommitted alongside another session's engine work):
+- AULOS flute/piccolo: the jet's speed floor kept breath noise driving the tube at −65 dB after release, so no flute voice ever ended (a 32-note line cost 228 % of real time). Jet drive now gated by breath pressure.
+- ARCO: a 2-player section playing two notes gives each note one player (divisi), which then counted as a solo and rang ~10 s. Section notes now fade once 30 dB under their peak or 1.5 s after release.
+- Result: Beethoven 5 finale 0.41× → ~1.0–1.1× real time at 48 kHz in Node; first movement 1.47× → 1.8×.
+
+**Still failing, for Phase 3–5:** string dynRange 1–7 dB (raw ARCO has 10–16; the renderer squashes it, Phase 3); ARCO brightRise ~1.05 even raw (engine, Phase 5); no audible vibrato on held flute/oboe notes (Phase 4); ARCO cello/bass attack ~360 ms (Phase 5); timpani cost ~20 % of real time per chair (rings 3 s, legitimate but expensive). Dense tuttis (Beethoven 9/i, 5/iv) drop to 32 kHz in the browser lab.
+
