@@ -25,6 +25,10 @@ export class FaceDriver {
   time = 0;
   /** how fast the performance runs (0 holds it at `time`, for scrubbing) */
   rate = 1;
+  /** effort, 0…1: a hard run or a fight brings blood to the face (the game sets it) */
+  exertion = 0;
+  /** the blood in the face now: −1 pale … +1 flushed */
+  flush = 0;
 
   private eyes: EyeRig[] = [];
   private head: { bone: THREE.Bone; bind: THREE.Quaternion; inverse: THREE.Matrix4; base: THREE.Quaternion; set: THREE.Quaternion } | null = null;
@@ -132,6 +136,11 @@ export class FaceDriver {
     for (const [n, v] of Object.entries(this.out)) { this.setShape(meshes, n, v); this.applied.add(n); }
     // the skin's creases, as deep as their muscles pull (skinMaterial.ts WRINKLES)
     const o = (n: string): number => this.out[n] ?? 0, cl = (v: number): number => Math.min(1, Math.max(0, v));
+    // blood: anger and effort bring it to the face, fear takes it away; it comes in a second or two and leaves slower
+    const fear = cl(o('browInnerUp') * (o('eyeWideLeft') + o('eyeWideRight')) / 2 * 1.3);
+    const anger = cl((o('browDownLeft') + o('browDownRight')) / 2 * (0.4 + 0.6 * Math.max(o('noseSneerLeft'), o('noseSneerRight'), o('mouthPressLeft'), o('mouthPressRight'), o('mouthFrownLeft'))));
+    const bloodWant = Math.min(1, Math.max(-1, 0.9 * anger * (1 - fear) - 0.85 * fear + this.exertion));
+    this.flush += (bloodWant - this.flush) * (snap ? 1 : 1 - Math.exp(-dt * (Math.abs(bloodWant) > Math.abs(this.flush) ? 1.1 : 0.4)));
     for (const m of meshes) {
       const wr = ((Array.isArray(m.material) ? m.material[0] : m.material) as THREE.Material | undefined)?.userData?.wrinkle?.value as number[] | undefined;
       if (!wr) continue;
@@ -141,6 +150,8 @@ export class FaceDriver {
       wr[3] = cl(o('eyeSquintRight') * 0.7 + o('cheekSquintRight') * 0.6 + o('mouthSmileRight') * 0.5);
       wr[4] = cl(o('mouthSmileLeft') * 0.8 + o('noseSneerLeft') * 0.6);
       wr[5] = cl(o('mouthSmileRight') * 0.8 + o('noseSneerRight') * 0.6);
+      const blood = (Array.isArray(m.material) ? m.material[0] : m.material).userData.blood as { value: number } | undefined;
+      if (blood) blood.value = this.flush;
     }
 
     // eyes: turned in the head's own frame, about the ball's centre

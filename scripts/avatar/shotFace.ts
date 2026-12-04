@@ -54,7 +54,7 @@ try {
       await pick(look);
       for (const e of EXPRESSIONS) {
         await page.evaluate((e) => { (window as any).designer.state.expression = e; }, e);
-        await page.waitForTimeout(700); await frame();
+        await page.waitForTimeout(Number(process.env.FACE_WAIT ?? 700)); await frame(Number(process.env.FACE_YAW ?? 0));   // FACE_WAIT: blood takes seconds to come; FACE_YAW: from the side (radians)
         await canvas.screenshot({ path: `${out}/${look}-${e}.png` });
       }
       await page.evaluate(() => { (window as any).designer.state.expression = 'neutral'; });

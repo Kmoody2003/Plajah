@@ -203,28 +203,94 @@ function faceCoords(map: BodyMap): { face: Float32Array; mm: [number, number] } 
   }
   return { face, mm: [half * 1000, tall * 1000] };
 }
+/**
+ * Flesh under the skin. Light does not stop at the skin's surface: it goes in, scatters through the flesh (red the
+ * furthest) and comes out a little way off, so the edge of a shadow on a face is soft and warm, and thin parts — the
+ * ears, the nose's wings — glow when lit from behind. The shader does both per light: a wrapped, red-leaning band
+ * past the shadow's edge, and light let through where the flesh is thin (`thin`, below).
+ *
+ * Blood. Skin's colour is partly the blood under it, and that moves: a face flushes in anger or effort and goes pale
+ * in fear, and where muscles bunch the skin up (the cheeks in a smile, between the brows in a frown) it reddens.
+ * faceDriver.ts writes the flush (−1 pale … +1 flushed) to the material's `userData.blood`; the bunching follows the
+ * same six amounts the wrinkles use.
+ *
+ * How thin the flesh is at each vertex of the head, 0…1: how far the point stands proud of the smoothed surface
+ * (ears, nose, lips stand out; the skull does not).
+ */
+function thinness(map: BodyMap): Float32Array {
+  const thin = new Float32Array(map.count), h = map.head, low = h.chinY - 0.03;
+  const id = new Int32Array(map.count).fill(-1), key = new Map<string, number>(), P: number[] = [];
+  for (let i = 0; i < map.count; i++) {
+    if (map.pos[i * 3 + 1] < low || map.region[i] === REGION.teeth || map.region[i] === REGION.tongue) continue;
+    const k = `${Math.round(map.pos[i * 3] * 2e4)},${Math.round(map.pos[i * 3 + 1] * 2e4)},${Math.round(map.pos[i * 3 + 2] * 2e4)}`;
+    let j = key.get(k);
+    if (j === undefined) { j = P.length / 3; key.set(k, j); P.push(map.pos[i * 3], map.pos[i * 3 + 1], map.pos[i * 3 + 2]); }
+    id[i] = j;
+  }
+  const n = P.length / 3, edges: number[] = [], deg = new Float32Array(n);
+  for (let t = 0; t + 2 < map.index.length; t += 3) for (let e = 0; e < 3; e++) {
+    const a = id[map.index[t + e]], b = id[map.index[t + (e + 1) % 3]];
+    if (a >= 0 && b >= 0 && a !== b) { edges.push(a, b); deg[a]++; deg[b]++; }
+  }
+  let S = Float32Array.from(P), acc = new Float32Array(n * 3);
+  for (let it = 0; it < 24; it++) {
+    acc.fill(0);
+    for (let e = 0; e < edges.length; e += 2) { const a = edges[e] * 3, b = edges[e + 1] * 3; for (let c = 0; c < 3; c++) { acc[a + c] += S[b + c]; acc[b + c] += S[a + c]; } }
+    for (let v = 0; v < n; v++) if (deg[v] > 0) for (let c = 0; c < 3; c++) acc[v * 3 + c] = 0.5 * S[v * 3 + c] + 0.5 * acc[v * 3 + c] / deg[v]; else for (let c = 0; c < 3; c++) acc[v * 3 + c] = S[v * 3 + c];
+    [S, acc] = [acc, S];
+  }
+  for (let i = 0; i < map.count; i++) {
+    const j = id[i]; if (j < 0) continue;
+    const proud = (map.pos[i * 3] - S[j * 3]) * map.normal[i * 3] + (map.pos[i * 3 + 1] - S[j * 3 + 1]) * map.normal[i * 3 + 1] + (map.pos[i * 3 + 2] - S[j * 3 + 2]) * map.normal[i * 3 + 2];
+    thin[i] = Math.min(1, Math.max(0, (proud - 0.001) / 0.005));
+  }
+  return thin;
+}
+const SCATTER_LIGHT = `
+	#ifdef PLAJAH_TEETH
+	{
+		float sNL = dot( geometryNormal, directLight.direction );
+		vec3 sW = vec3( 0.5, 0.2, 0.1 );                                // how far past the shadow's edge each colour comes out
+		vec3 sBand = clamp( ( sNL + sW ) / ( 1.0 + sW ), 0.0, 1.0 ) - dotNL;
+		vec3 sOut = directLight.color * sBand * vec3( 1.0, 0.5, 0.4 ) * 0.85 * plajahSkin;
+		sOut += directLight.color * vec3( 0.95, 0.2, 0.08 ) * plajahThin * clamp( 0.3 - 0.7 * sNL, 0.0, 1.0 );   // through thin flesh
+		reflectedLight.directDiffuse += sOut * BRDF_Lambert( material.diffuseContribution );
+	}
+	#endif
+`;
+const DIRECT_DIFFUSE = 'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseContribution );';
 const glslColor = (hex: string, k = 1): string => { const c = new THREE.Color(hex); return `vec3(${(c.r * k).toFixed(4)}, ${(c.g * k).toFixed(4)}, ${(c.b * k).toFixed(4)})`; };   // THREE.Color(hex) is already linear
 function drawTeeth(mat: THREE.MeshPhysicalMaterial): void {
   if (mat.userData.teeth) return;
   mat.userData.teeth = true;
-  mat.userData.wrinkle ??= { value: [0, 0, 0, 0, 0, 0] }; mat.userData.faceMm ??= { value: new THREE.Vector2(32, 65) };
+  mat.userData.wrinkle ??= { value: [0, 0, 0, 0, 0, 0] }; mat.userData.blood ??= { value: 0 }; mat.userData.faceMm ??= { value: new THREE.Vector2(32, 65) };
   mat.defines = { ...(mat.defines ?? {}), PLAJAH_TEETH: '' };
   const before = mat.onBeforeCompile;
   mat.onBeforeCompile = (sh, renderer) => {
     before?.call(mat, sh, renderer);
-    sh.uniforms.uWrinkle = mat.userData.wrinkle; sh.uniforms.uFaceMm = mat.userData.faceMm;
+    sh.uniforms.uWrinkle = mat.userData.wrinkle; sh.uniforms.uFlush = mat.userData.blood; sh.uniforms.uFaceMm = mat.userData.faceMm;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
 attribute vec3 tooth;
 attribute vec3 face;
+attribute float thin;
 varying vec3 vTooth;
-varying vec3 vFace;`).replace('#include <begin_vertex>', `#include <begin_vertex>
+varying vec3 vFace;
+varying float vThin;`).replace('#include <begin_vertex>', `#include <begin_vertex>
 vTooth = tooth;
 vFace = face;
+vThin = thin;
 if (tooth.z > 2.5) transformed += vec3(0.0, -0.006, -0.012);`);
+    const lights = THREE.ShaderChunk.lights_physical_pars_fragment;
+    if (lights.includes(DIRECT_DIFFUSE)) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_physical_pars_fragment>', lights.replace(DIRECT_DIFFUSE, DIRECT_DIFFUSE + SCATTER_LIGHT));
+    else console.warn('[skin] this three.js lights the skin differently: no light under the skin');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
 varying vec3 vTooth;
 varying vec3 vFace;
+varying float vThin;
 uniform float uWrinkle[6];
+uniform float uFlush;
+float plajahSkin = 1.0;
+float plajahThin = 0.0;
 uniform vec2 uFaceMm;
 float wrLine(float d, float w) { float q = d / w; return exp(-q * q); }
 // how deep the skin is creased here, in metres
@@ -249,6 +315,19 @@ float wrinkleDepth() {
 }`).replace('#include <color_fragment>', `#include <color_fragment>
 float wrDepth = wrinkleDepth();
 diffuseColor.rgb *= 1.0 - min(0.3, wrDepth * 420.0);              // a crease holds a little shade
+if (vTooth.z < 0.5) {                                              // skin: the blood under it
+  float bx = abs(vFace.x), by = vFace.y, bon = smoothstep(0.9, 1.0, vFace.z), bside = step(0.0, vFace.x);
+  float bcheek = exp(-(pow((bx - 1.25) / 0.7, 2.0) + pow((by + 0.5) / 0.45, 2.0)));
+  float bnose = exp(-(pow(bx / 0.45, 2.0) + pow((by + 0.45) / 0.3, 2.0)));
+  float bbrow = exp(-(pow(bx / 0.5, 2.0) + pow((by - 0.3) / 0.25, 2.0)));
+  float bear = vThin * smoothstep(1.7, 2.3, bx);
+  float blood = uFlush * bon * clamp(0.4 + 0.6 * bcheek + 0.4 * bnose + bear, 0.0, 1.0);
+  blood += bon * (0.3 * bcheek * mix(uWrinkle[5], uWrinkle[4], bside) + 0.35 * bbrow * uWrinkle[1]);   // bunched skin reddens
+  diffuseColor.rgb *= mix(vec3(1.0), vec3(1.04, 0.76, 0.76), clamp(blood, 0.0, 1.0));
+  float bpale = clamp(-blood, 0.0, 1.0), blum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+  diffuseColor.rgb = mix(diffuseColor.rgb, blum * vec3(1.1, 1.05, 0.93), 0.45 * bpale);
+  plajahThin = vThin;
+} else plajahSkin = 0.0;
 if (vTooth.z > 2.5) diffuseColor.rgb = ${glslColor('#8a3f48', 0.3)};                             // the tongue, in the mouth's shade
 else if (vTooth.z > 0.5) {
   float ts = abs(vTooth.x), tv = clamp(vTooth.y, 0.0, 1.0);
@@ -338,6 +417,7 @@ export async function applySkinTexture(map: BodyMap, sliders: Record<string, num
   const fc = faceCoords(map);
   g.setAttribute('tooth', new THREE.BufferAttribute(tooth ?? new Float32Array(map.count * 3), 3));
   g.setAttribute('face', new THREE.BufferAttribute(fc.face, 3));
+  g.setAttribute('thin', new THREE.BufferAttribute(thinness(map), 1));
   drawTeeth(mat);
   (mat.userData.faceMm.value as THREE.Vector2).set(fc.mm[0], fc.mm[1]);
   return name;
