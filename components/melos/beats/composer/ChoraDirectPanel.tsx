@@ -17,6 +17,7 @@ import {
   type SongBrief,
 } from '../../../../services/melos/direct/songBrief';
 import { applyBriefToDoc, buildBriefStudioHandoffs } from '../../../../services/melos/direct/applyBriefToDoc';
+import { SIGNATURE_COUNCILS, reviewWithCouncil, type SignatureCouncilId } from '../../../../services/melos/council/signatureCouncils';
 
 interface Props {
   doc: GrooveDoc;
@@ -72,6 +73,7 @@ export const ChoraDirectPanel: React.FC<Props> = ({
     'deep house, 122 bpm, F minor, warm rhodes, female vocal\n\n[Intro | 4 bars | mp]\n[Verse 1 | 8 bars | mf]\nCity lights are calling out my name~\n[Drop | 16 bars | ff]\nHold me in the ^mo-o-oment / tonight',
   );
   const [appliedMsg, setAppliedMsg] = useState('');
+  const [councils, setCouncils] = useState<SignatureCouncilId[]>([]);
 
   const { brief, notes, handoffs } = useMemo(() => {
     const parsed = splitBoxes
@@ -82,6 +84,9 @@ export const ChoraDirectPanel: React.FC<Props> = ({
     const h = buildBriefStudioHandoffs(b);
     return { brief: b, notes: n, handoffs: h };
   }, [splitBoxes, styleText, lyricText, singleText, title, doc.bpm]);
+
+  const councilReviews = useMemo(() => councils.map((c) => reviewWithCouncil(c, brief)), [councils, brief]);
+  const toggleCouncil = (c: SignatureCouncilId) => setCouncils((cur) => (cur.includes(c) ? cur.filter((x) => x !== c) : [...cur, c]));
 
   const applyToProject = () => {
     onMutate((d) => {
@@ -263,6 +268,44 @@ export const ChoraDirectPanel: React.FC<Props> = ({
             </div>
           </div>
         )}
+
+        {/* Composer + Producer Councils: original personas, each reading the brief through one tradition */}
+        <div className="space-y-1.5" data-testid="signature-councils">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] uppercase tracking-wider text-white/45 mr-1">Ask a council:</span>
+            {(Object.keys(SIGNATURE_COUNCILS) as SignatureCouncilId[]).map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => toggleCouncil(c)}
+                title={SIGNATURE_COUNCILS[c].tagline}
+                className={`h-6 px-2.5 rounded-full border text-[10px] font-semibold ${councils.includes(c) ? 'border-[#8B5CFF] bg-[#8B5CFF]/25 text-white' : 'border-white/15 text-white/60 hover:text-white hover:bg-white/10'}`}
+              >
+                {SIGNATURE_COUNCILS[c].name}
+              </button>
+            ))}
+          </div>
+          {councilReviews.map((r) => (
+            <div key={r.council} className="space-y-1">
+              <div className="text-[10px] uppercase tracking-wider text-[#D0BCFF]/80">{SIGNATURE_COUNCILS[r.council].name} ({r.notes.length})</div>
+              {r.notes.map((n, idx) => {
+                const { icon: Icon, cls } = levelBadge(n.level);
+                return (
+                  <div key={idx} className={`rounded-lg border px-2.5 py-1.5 flex items-start gap-2 text-[11px] ${cls}`}>
+                    <Icon size={13} className="shrink-0 mt-0.5" />
+                    <div><span className="font-semibold">{n.role}:</span> {n.message}</div>
+                  </div>
+                );
+              })}
+              {r.tensions.length > 0 && (
+                <div className="rounded-lg border border-amber-500/20 bg-amber-500/[0.05] px-2.5 py-1.5 text-[11px] text-white/65 space-y-0.5">
+                  <div className="text-[9px] font-semibold uppercase tracking-wider text-amber-300/80">Where they split</div>
+                  {r.tensions.map((t, i) => <p key={i}>{t.text}</p>)}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
 
         {appliedMsg && (
           <div className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 py-2 text-emerald-200 text-[11px] flex items-center gap-1.5">

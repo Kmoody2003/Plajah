@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true, "skipLibCheck": true, "incremental": false },
+  "include": [
+    "services/melos/council/signatureCouncils.ts",
+    "services/melos/council/signatureCouncilAi.ts",
+    "components/melos/beats/composer/ChoraDirectPanel.tsx",
+    "tests/signatureCouncils.test.ts"
+  ]
+}
