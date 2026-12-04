@@ -562,11 +562,20 @@ impl Engine {
             None
         };
 
+        // A drum struck again while it still rings is the same drum: SOMA re-strikes the ringing
+        // membrane (its trigger damps and re-excites the modes) instead of opening a new voice.
+        // A timpani roll used to stack 10–15 full voices. The strike lands at the block start
+        // (≤ 5 ms early), since a start delay would pause the ring and click.
+        let soma_restrike = if self.params.get(SOMA_BASE + SM_ENABLE) > 0.5 {
+            self.voices.iter().position(|v| v.active && (v.note - note).abs() < 0.01)
+        } else {
+            None
+        };
+        let frame_offset = if soma_restrike.is_some() { 0 } else { frame_offset };
+
         // Free voice, else steal the oldest released one, else the oldest outright.
-        let idx = self
-            .voices
-            .iter()
-            .position(|v| !v.active)
+        let idx = soma_restrike
+            .or_else(|| self.voices.iter().position(|v| !v.active))
             .or_else(|| {
                 self.voices
                     .iter()

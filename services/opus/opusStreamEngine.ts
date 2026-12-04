@@ -99,6 +99,9 @@ class OpusDeck {
   private _approachingFired = false;
 
   private resolveFirstChunk: (() => void) | null = null;
+  /** Pre-roll: chunks rendered before playback starts are held here, then queued back to back. */
+  private holding = false;
+  private held: Array<Extract<OpusWorkerOut, { type: 'chunk' }>> = [];
   private onApproachingEnd?: () => void;
   private onComplete?: () => void;
 
@@ -199,22 +202,44 @@ class OpusDeck {
     const mod = await loadPlajahWasmModule();
     if (this.disposed) return;
 
-    await this.bootWorker(mod, this.sampleRate, this.renderedUntilSec);
+    const startSec = this.renderedUntilSec;
+    await this.bootWorker(mod, this.sampleRate, startSec);
     if (this.disposed) return;
 
-    // Wait for fast opening chunk (2.5 s) so music begins cleanly with zero gap
-    await new Promise<void>((resolve) => {
-      this.resolveFirstChunk = resolve;
-      this.requestChunk(FIRST_CHUNK_SEC);
-      setTimeout(() => {
-        if (this.resolveFirstChunk) {
-          const fn = this.resolveFirstChunk;
-          this.resolveFirstChunk = null;
-          fn();
-        }
-      }, 6500);
-    });
-    if (this.disposed) return;
+    // Pre-roll. The opening chunk also creates every chair, so on a dense score it can render
+    // barely faster than it plays and the stream gapped right away (Beethoven 9/i, 5/iv). Hold
+    // the first chunks, measure the real speed, pick the rate BEFORE the music starts, and only
+    // start once enough is queued for that speed (a light score still starts after one chunk).
+    this.holding = true;
+    const t0 = Date.now();
+    let steppedDown = false;
+    for (;;) {
+      await this.renderHeld(this.held.length === 0 ? FIRST_CHUNK_SEC : 3.0);
+      if (this.disposed) return;
+      if (this.finished || this.held.length === 0) break;
+      const heldSec = this.held.reduce((a, c) => a + c.durationSec, 0);
+      // speed of the slowest chunk after the first (the first carries chair start-up)
+      const later = this.held.slice(1);
+      const rtf = later.length ? Math.min(...later.map((c) => c.rtf)) : this.held[0].rtf;
+      if (!steppedDown && this.sampleRate > 32000 && later.length > 0 && rtf < 1.12) {
+        // Too slow at this rate for a gap-free start: restart the pre-roll at 32 kHz now.
+        steppedDown = true;
+        this.held = [];
+        this.finished = false;
+        this.sampleRate = 32000;
+        this.qualityTier = 'salon-32k';
+        this.lastRateChangeMs = Date.now();
+        await this.bootWorker(mod, this.sampleRate, startSec);
+        if (this.disposed) return;
+        continue;
+      }
+      const want = rtf >= 1.8 ? 0 : rtf >= 1.3 ? 5.0 : 9.0;
+      if (heldSec >= FIRST_CHUNK_SEC + want || Date.now() - t0 > 9000) break;
+    }
+    this.holding = false;
+    const queued = this.held;
+    this.held = [];
+    for (const c of queued) this.scheduleAudioBuffer(c);
 
     const now = this.ctx.currentTime;
     this.outGain.gain.cancelScheduledValues(now);
@@ -261,6 +286,20 @@ class OpusDeck {
     });
   }
 
+  /** Render one chunk into the pre-roll hold (resolves on arrival, or after 6.5 s). */
+  private renderHeld(durationSec: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      this.resolveFirstChunk = resolve;
+      this.requestChunk(durationSec);
+      setTimeout(() => {
+        if (this.resolveFirstChunk === resolve) {
+          this.resolveFirstChunk = null;
+          resolve();
+        }
+      }, 6500);
+    });
+  }
+
   private requestChunk(durationSec: number): void {
     if (!this.worker || !this.workerReady || this.inFlight || this.finished || this.disposed) return;
     this.inFlight = true;
@@ -282,6 +321,16 @@ class OpusDeck {
     this._lastRtf = d.rtf;
     this.renderedUntilSec = d.startSec + d.durationSec;
     if (d.finished) this.finished = true;
+
+    if (this.holding) {
+      this.held.push(d);
+      if (this.resolveFirstChunk) {
+        const fn = this.resolveFirstChunk;
+        this.resolveFirstChunk = null;
+        fn();
+      }
+      return;
+    }
 
     this.scheduleAudioBuffer(d);
 

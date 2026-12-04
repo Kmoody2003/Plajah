@@ -443,7 +443,7 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
     // LYRA's jet sits ~10 ¢ flat through the first two octaves and runs sharp at the very top
     // (measured 2026-12-04, soft and loud): straightened per register.
     tuneCents: (n) => (n <= 84 ? 10 : n <= 91 ? 10 - ((n - 84) / 7) * 13 : -3 - ((Math.min(n, 96) - 91) / 5) * 22),
-    buildParams: () => lyraWind(6, 0, 'lyra-oboe-pastoral-solo', { vib: 0.30, bright: 0.50, noise: 0.30 }),
+    buildParams: () => lyraWind(6, 0, 'lyra-oboe-pastoral-solo', { vib: 0.64, bright: 0.50, noise: 0.30 }),
   },
   oboe: {
     id: 'oboe',
@@ -463,7 +463,7 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
       [LY.TONE]: 0.48,
       [LY.ATTACK]: 0.24,
       [LY.NOISE]: 0.26,
-      [LY.VIB_DEPTH]: 0.28,
+      [LY.VIB_DEPTH]: 0.64,
       [LY.VIB_DELAY]: 0.36,
       [LY.HERITAGE_AGE]: 0.58,
       [LY.LEGATO]: 1,
@@ -487,7 +487,7 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
       [LY.TONE]: 0.44,
       [LY.ATTACK]: 0.28,
       [LY.NOISE]: 0.24,
-      [LY.VIB_DEPTH]: 0.30,
+      [LY.VIB_DEPTH]: 0.58,
       [LY.VIB_DELAY]: 0.38,
       [LY.HERITAGE_AGE]: 0.64,
       [LY.LEGATO]: 1,
@@ -533,7 +533,7 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
     ceiling: 75,
     gain: 0.43, // level-matched to the chair it replaced (2026-12-04)
     tailSec: 2.4,
-    buildParams: () => lyraWind(8, 2, 'lyra-bassoon-lyric-tenor', { vib: 0.14, bright: 0.46, noise: 0.24 }),
+    buildParams: () => lyraWind(8, 2, 'lyra-bassoon-lyric-tenor', { vib: 0.24, bright: 0.46, noise: 0.24 }),
   },
   contrabassoon: {
     id: 'contrabassoon',

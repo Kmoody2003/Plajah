@@ -91,7 +91,8 @@ export interface MusicXmlParseOptions {
 
 /** Dynamic level → velocity. Wide on purpose: the score's own range must survive into the renderer. */
 const DYNAMIC_VELOCITY: Record<string, number> = {
-  pppp: 0.08, ppp: 0.12, pp: 0.22, p: 0.36, mp: 0.5, mf: 0.62, f: 0.76, ff: 0.88, fff: 0.95, ffff: 0.98,
+  // Phase 3: pp and fff pushed apart (pp 0.22 -> 0.16) so a written pp..ff spans 20+ dB on air.
+  pppp: 0.05, ppp: 0.09, pp: 0.16, p: 0.30, mp: 0.46, mf: 0.60, f: 0.75, ff: 0.88, fff: 0.96, ffff: 1.0,
 };
 /** Accent-type dynamics: a one-note push, the level itself does not change. */
 const ACCENT_DYNAMICS: Record<string, number> = { sf: 0.18, sfz: 0.2, sffz: 0.24, fz: 0.18, rfz: 0.14, rf: 0.12, sfp: 0.18 };

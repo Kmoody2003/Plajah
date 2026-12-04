@@ -488,11 +488,13 @@ impl SomaVoice {
     }
 
     pub fn trigger(&mut self, note_hz: f32, velocity: f32, params: &Params, rng: &mut Rng) {
+        // Striking a head that still rings: the mallet's contact takes some of the old motion
+        // out, the rest keeps sounding under the new stroke (so a roll builds, not restarts).
         for k in 0..NUM_MEMBRANE_MODES {
-            self.mode_w[k] *= 0.18;
-            self.mode_v[k] *= 0.18;
-            self.doublet_w[k] *= 0.18;
-            self.doublet_v[k] *= 0.18;
+            self.mode_w[k] *= 0.55;
+            self.mode_v[k] *= 0.55;
+            self.doublet_w[k] *= 0.55;
+            self.doublet_v[k] *= 0.55;
         }
 
         let vel = velocity.clamp(0.02, 1.0);

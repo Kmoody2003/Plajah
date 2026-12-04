@@ -220,6 +220,11 @@ interface ActiveChair {
   eqTame: StereoBiquad;
   eqRadLp: StereoBiquad;
   breathGain: number;
+  /** Struck percussion only: level of the latest stroke (the SOMA/METALLON engines move only
+   *  ~5 dB between pp and ff, a real timpani 25-35 dB). 1 = mf. */
+  strikeGain: number;
+  strikeTarget: number;
+  strikeFrame: number;
   // Per-chair one-pole distance air absorption state
   airStateL: number;
   airStateR: number;
@@ -336,23 +341,25 @@ function prepareExpressiveScore(score: SerializedOpusScore, chamberMode: boolean
     // Conductor role-aware orchestral balancing: melody sings effortlessly, inner voices glow warmly,
     // and brass sits inside its noble golden linear headroom!
     let roleScale = 1.0;
-    let velCap = 0.88;
+    // Caps only stop runaway velocities; the score's own pp..fff span must survive intact
+    // (Phase 3: the old 0.14 floor and 0.78-0.90 caps left strings 2-5 dB between pp and ff).
+    let velCap = 0.97;
     if (src.role === 'melody') {
       roleScale = 1.05;
-      velCap = 0.90;
+      velCap = 1.0;
     } else if (src.role === 'accompaniment' || src.role === 'harmony') {
       roleScale = 0.90;
-      velCap = 0.78;
+      velCap = 0.92;
     } else if (src.role === 'brass' || OPUS_RIGS[engineRig].engine === 'cornu') {
       roleScale = 0.92;
-      velCap = 0.80;
+      velCap = 0.95;
     }
 
     const ev: ScheduledOpusEvent = {
       ...src,
       engineRig,
       at: Math.max(0, src.at + rubato + tJitter),
-      velocity: Math.max(0.14, Math.min(velCap, src.velocity * roleScale * vJitter)),
+      velocity: Math.max(0.04, Math.min(velCap, src.velocity * roleScale * vJitter)),
       holdSec: Math.max(0.06, src.holdSec),
     };
     all.push(ev);
@@ -397,8 +404,8 @@ function prepareExpressiveScore(score: SerializedOpusScore, chamberMode: boolean
           const arch = 0.89 + 0.17 * Math.sin(frac * Math.PI);
           const apexLift = list[k].note >= maxNote - 1 && list[k].role === 'melody' ? 1.07 : 1.0;
           const endTaper = k === pEnd ? 0.84 : k === pEnd - 1 ? 0.93 : 1.0;
-          const cap = list[k].role === 'brass' ? 0.80 : 0.90;
-          list[k].velocity = Math.max(0.14, Math.min(cap, list[k].velocity * arch * apexLift * endTaper));
+          const cap = list[k].role === 'brass' ? 0.95 : 1.0;
+          list[k].velocity = Math.max(0.04, Math.min(cap, list[k].velocity * arch * apexLift * endTaper));
           if (apexLift > 1.0 && !DETACHED_ARTICS.has(list[k].articulation ?? '')) {
             list[k].holdSec += 0.018;
           }
@@ -548,9 +555,11 @@ function prepareExpressiveScore(score: SerializedOpusScore, chamberMode: boolean
       const span = Math.max(0.25, endSec - startSec);
       const peakFrac = Math.max(0.25, Math.min(0.78, (peakTime - startSec) / span));
       // Expressive messa di voce hairpin: blooms genuinely from soft start into radiant climax!
-      const baseDyn = Math.max(0.20, Math.min(0.62, avgVel * 0.66));
-      const peakDyn = Math.max(baseDyn + 0.18, Math.min(0.92, maxVel * 1.08 + 0.10));
-      const endDyn = Math.max(0.18, baseDyn * 0.72);
+      // The arc follows the written level: a pp phrase stays pp with a small swell, an ff phrase
+      // starts loud. (The old floors and +0.18 minimum swell pinned every phrase to 0.57-0.76.)
+      const baseDyn = Math.max(0.05, Math.min(0.92, avgVel * 0.92));
+      const peakDyn = Math.min(1.0, Math.max(baseDyn + 0.06, maxVel * 1.04 + 0.03));
+      const endDyn = Math.max(0.04, baseDyn * 0.78);
 
       arcs.push({ startSec, endSec: endSec + 0.28, startDyn: baseDyn, peakDyn, peakFrac, endDyn });
       idx = j;
@@ -586,8 +595,8 @@ function evaluatePhraseCC1(chair: ActiveChair, sec: number): number {
     dyn = p.peakDyn + (p.endDyn - p.peakDyn) * (u * u * (3 - 2 * u));
   }
   // Subtle organic breath/bow undulation (~0.35 Hz) so long tones never freeze statically
-  const breath = Math.sin(sec * 2.15 + p.startSec) * 0.032;
-  return Math.max(0.18, Math.min(0.98, dyn + breath));
+  const breath = Math.sin(sec * 2.15 + p.startSec) * 0.032 * (0.35 + 0.65 * dyn);
+  return Math.max(0.04, Math.min(1.0, dyn + breath));
 }
 
 export class OpusRendererCore {
@@ -755,6 +764,9 @@ export class OpusRendererCore {
       eqTame,
       eqRadLp,
       breathGain: 1.0,
+      strikeGain: 1.0,
+      strikeTarget: 1.0,
+      strikeFrame: -1,
       airStateL: 0,
       airStateR: 0,
       propBufL: new Float32Array(MAX_PROP),
@@ -989,6 +1001,13 @@ export class OpusRendererCore {
         const tune = OPUS_RIGS[chair.id].tuneCents;
         chair.x.pa_schedule_note_on(chair.eng, tune ? e.note + tune(e.note) / 100 : e.note, e.velocity, vid, onFrame);
         chair.x.pa_schedule_note_off(chair.eng, vid, offFrame);
+        const eng0 = OPUS_RIGS[chair.id].engine;
+        if (eng0 === 'soma' || eng0 === 'metallon') {
+          // mf = 1; pp ~ -15 dB, ff ~ +4 dB on top of the engine's own strike response.
+          const target = Math.max(0.06, Math.min(1.9, Math.pow(Math.max(0.04, e.velocity) / 0.62, 1.4)));
+          chair.strikeTarget = chair.strikeFrame === blockStartFrame ? Math.max(chair.strikeTarget, target) : target;
+          chair.strikeFrame = blockStartFrame;
+        }
         chair.lastNoteEndSec = Math.max(chair.lastNoteEndSec, e.at + e.holdSec);
 
         if (!activeMap.has(chair.id)) {
@@ -1010,7 +1029,7 @@ export class OpusRendererCore {
       // Gentle automatic tutti headroom ride when >4 orchestral chairs play simultaneously
       // (preserves wide solo/chamber clarity while keeping full 12-chair fortissimo tuttis 100% clean!)
       const activeCount = activeMap.size;
-      const tuttiScale = activeCount > 4 ? 1.0 / (1.0 + 0.052 * (activeCount - 4)) : 1.0;
+      const tuttiScale = activeCount > 4 ? 1.0 / (1.0 + 0.03 * (activeCount - 4)) : 1.0;
 
       for (const entry of activeMap.values()) {
         const ch = entry.chair;
@@ -1031,12 +1050,9 @@ export class OpusRendererCore {
           const engType = OPUS_RIGS[ch.id].engine;
           if (ch.usesWasmModDyn) {
             // Full singing acoustic bow/breath range (never choked down to dry sine-wave ppp!)
-            const modVal =
-              engType === 'arco' ? 0.44 + phraseDyn * 0.42 :
-              engType === 'cornu' ? 0.46 + phraseDyn * 0.46 :
-              engType === 'aulos' ? 0.46 + phraseDyn * 0.46 :
-              0.28 + phraseDyn * 0.66;
-            x.pa_set_mod_wheel(eng, Math.max(0.28, Math.min(0.94, modVal)));
+            // The wheel IS the dynamic on these engines (velocity only voices the attack), so it
+            // gets the phrase level straight, pp to fff.
+            x.pa_set_mod_wheel(eng, Math.max(0.05, Math.min(1.0, phraseDyn)));
           } else if (engType === 'lyra') {
             // Subtle warm vibrato bloom at phrase peaks on LYRA bowed strings/reeds (never synth wobble!)
             x.pa_set_mod_wheel(eng, Math.max(0.0, Math.min(0.22, (phraseDyn - 0.35) * 0.32)));
@@ -1044,7 +1060,12 @@ export class OpusRendererCore {
           const normDyn = Math.max(0, Math.min(1, (phraseDyn - 0.18) / 0.74));
           const lpHz = profile.lpMinHz + (profile.lpMaxHz - profile.lpMinHz) * normDyn;
           eqRadLp.setLowpass(sr, lpHz, profile.lpQ);
-          if (profile.breathDepth > 0 && !ch.usesWasmModDyn) {
+          if (engType === 'arco') {
+            // ARCO's bow speed spans only ~12 dB over a pp..ff phrase (its speed curve has a
+            // floor). Players also move toward the fingerboard and lighten the bow when soft, so
+            // ride the level with the phrase: 0 dB at mf, about -5 dB at pp, +3.5 dB at ff.
+            targetBreath = Math.pow(10, ((phraseDyn - 0.62) * 12) / 20);
+          } else if (profile.breathDepth > 0 && !ch.usesWasmModDyn) {
             targetBreath = (1 - profile.breathDepth * 0.55) + normDyn * profile.breathDepth;
           }
         }
@@ -1086,9 +1107,14 @@ export class OpusRendererCore {
             : 0.52;
         const monoW = 1 - stereoW;
 
+        let sg = ch.strikeGain;
+        const sgT = ch.strikeTarget;
+        // rise in ~1 ms with the new stroke, let a louder ring settle over ~100 ms
+        const sgK = sgT > sg ? 0.02 : 0.0002;
         for (let i = 0; i < n; i++) {
           bg += bgStep;
-          const sc = g * bg;
+          sg += (sgT - sg) * sgK;
+          const sc = g * bg * sg;
           const shapedL = eqRadLp.processL(eqTame.processL(eqBody.processL(vL[i] * sc)));
           const shapedR = eqRadLp.processR(eqTame.processR(eqBody.processR(vR[i] * sc)));
 
@@ -1118,6 +1144,7 @@ export class OpusRendererCore {
         }
 
         ch.breathGain = bg;
+        ch.strikeGain = sg;
         ch.airStateL = aL;
         ch.airStateR = aR;
         ch.propIdx = pi;

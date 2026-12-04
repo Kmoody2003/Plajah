@@ -1240,6 +1240,17 @@ export class OrchestraHallStage3D {
   };
   private animClock = 0;
   private lastPerfMs = 0;
+  /**
+   * Frame-budget governor. The sound is rendered in a worker but scheduled from this thread, so
+   * a stage that takes seconds per frame (soft shadows of every player + DoF on an integrated
+   * GPU measured 4-5 s main-thread stalls) drains the audio buffer and the concert gaps. When
+   * frames run long the stage sheds cost in steps: DoF, live shadows, resolution, frame rate.
+   */
+  private perfLevel = 0;
+  private frameEmaMs = 16;
+  private perfLevelChangedMs = 0;
+  private frameNo = 0;
+  private basePixelRatio = 1;
   private readonly beamStart = new THREE.Vector3(0, 10.6, 2.8);
   private readonly beamEnd = new THREE.Vector3(0, 1.4, -4.5);
   private readonly beamMid = new THREE.Vector3();
@@ -1273,7 +1284,8 @@ export class OrchestraHallStage3D {
 
     // 1. WebGLRenderer calibrated for dark, moody, high-contrast live concert cinema + auto-focus DoF!
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.basePixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(this.basePixelRatio);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
     this.renderer.shadowMap.enabled = true;
@@ -2006,6 +2018,12 @@ export class OrchestraHallStage3D {
 
   private tick = (nowMs: number): void => {
     if (this.disposed) return;
+    this.governFrameBudget(nowMs);
+    // Last step of the governor: draw every other frame.
+    if (this.perfLevel >= 4 && (this.frameNo++ & 1) === 1) {
+      this.rafId = requestAnimationFrame(this.tick);
+      return;
+    }
     const dt = Math.max(0.001, Math.min(0.08, (nowMs - this.lastPerfMs) * 0.001));
     this.lastPerfMs = nowMs;
     this.animClock += dt;
@@ -2230,7 +2248,7 @@ export class OrchestraHallStage3D {
     this.animateAudience(this.animClock, Boolean(inp.applauding));
 
     // 7. Live Cinematic Camera Depth of Field (auto-focus distance + focal-length-accurate aperture!)
-    if (this.composer && this.bokehPass && this.dofEnabled) {
+    if (this.composer && this.bokehPass && this.dofEnabled && this.perfLevel < 1) {
       this.focusWorldVec.set(directed.target[0], directed.target[1], directed.target[2]);
       const focusDist = Math.max(1.2, this.camera.position.distanceTo(this.focusWorldVec));
       const teleFactor = Math.max(0, Math.min(1, (54 - directed.hfovDeg) / 34));
@@ -2244,6 +2262,30 @@ export class OrchestraHallStage3D {
     }
     this.rafId = requestAnimationFrame(this.tick);
   };
+
+  private governFrameBudget(nowMs: number): void {
+    if (this.lastPerfMs > 0) {
+      const raw = Math.min(3000, Math.max(0, nowMs - this.lastPerfMs));
+      this.frameEmaMs = this.frameEmaMs * 0.85 + raw * 0.15;
+    }
+    const since = nowMs - this.perfLevelChangedMs;
+    let next = this.perfLevel;
+    if (this.frameEmaMs > 70 && since > 2500 && this.perfLevel < 4) next = this.perfLevel + 1;
+    else if (this.frameEmaMs < 24 && since > 30_000 && this.perfLevel > 0) next = this.perfLevel - 1;
+    if (next !== this.perfLevel) {
+      this.perfLevel = next;
+      this.perfLevelChangedMs = nowMs;
+      const sh = this.renderer.shadowMap;
+      sh.autoUpdate = next < 2;
+      const pr = next >= 3 ? Math.min(this.basePixelRatio, 0.67) : this.basePixelRatio;
+      if (this.renderer.getPixelRatio() !== pr) {
+        this.renderer.setPixelRatio(pr);
+        this.composer?.setPixelRatio(pr);
+      }
+    }
+    // Live shadows off: refresh them a few times a second instead of every frame.
+    if (this.perfLevel >= 2 && this.frameNo++ % 6 === 0) this.renderer.shadowMap.needsUpdate = true;
+  }
 
   /** Depress the exact sounding MIDI keys (`21..108`) on the 9-ft Steinway Concert Grand! */
   private animateConcertGrandKeys(notes: readonly LivePlayedNote[], dt: number): void {

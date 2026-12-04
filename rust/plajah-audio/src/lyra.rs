@@ -1884,7 +1884,10 @@ impl LyraVoice {
             MODEL_SAX | MODEL_REED => {
                 let (mut breath, drift) = self.breath(rng);
                 let vib = self.vibrato(mod_wheel);
-                let base = (self.glide() / bend) * drift * (1.0 + 0.002 * vib);
+                // Vibrato: ±17 ¢ at full depth (a real oboe or sax is ±10–20 ¢). The bore delay
+                // and the forced reed below move together; a longer delay is a lower note, so the
+                // delay takes the opposite sign (they used to cancel at ±0.2 %).
+                let base = (self.glide() / bend) * drift * (1.0 - 0.010 * vib);
                 breath += breath * 0.08 * vib;
                 let oz = 0.5 * (self.last1 + self.oz_x1);
                 self.oz_x1 = self.last1;
@@ -1895,7 +1898,7 @@ impl LyraVoice {
                 // the register; the reed curve keeps its give-and-take with the bore. Soft, the reed
                 // never shuts — round tone. Loud, it slams shut every cycle — the bright, buzzy
                 // beating-reed sound.
-                self.lp += self.f0 * bend * (1.0 + 0.002 * vib) / (self.sr * drift);
+                self.lp += self.f0 * bend * (1.0 + 0.010 * vib) / (self.sr * drift);
                 if self.lp >= 1.0 {
                     self.lp -= 1.0;
                 }
@@ -1965,7 +1968,8 @@ impl LyraVoice {
             MODEL_FLUTE => {
                 let (breath, drift) = self.breath(rng);
                 let vib = self.vibrato(mod_wheel);
-                let base = self.glide() / bend * drift * (1.0 + 0.002 * vib);
+                // Flute vibrato: ±17 ¢ at full depth with the breath pulsing with it.
+                let base = self.glide() / bend * drift * (1.0 - 0.010 * vib);
                 let breath = breath * (1.0 + 0.05 * vib);
                 self.lp = (1.0 - self.pole) * self.last1 + self.pole * self.lp;
                 let refl = -self.lp;
@@ -1983,7 +1987,8 @@ impl LyraVoice {
             MODEL_CLARINET => {
                 let (mut breath, drift) = self.breath(rng);
                 let vib = self.vibrato(mod_wheel);
-                let base = self.glide() / bend * drift * (1.0 + 0.002 * vib);
+                // Clarinet stays nearly straight (±3.5 ¢); delay and forced reed now agree in sign.
+                let base = self.glide() / bend * drift * (1.0 - 0.002 * vib);
                 breath += breath * 0.06 * vib;
                 let oz = 0.5 * (self.last1 + self.oz_x1);
                 self.oz_x1 = self.last1;

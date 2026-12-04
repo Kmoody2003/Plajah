@@ -129,3 +129,19 @@ Kept: LYRA brass (CORNU still fails brightRise), LYRA oboe and cor anglais, AULO
 
 **Still failing, for Phase 3–5:** string dynRange 1–7 dB (raw ARCO has 10–16; the renderer squashes it, Phase 3); ARCO brightRise ~1.05 even raw (engine, Phase 5); no audible vibrato on held flute/oboe notes (Phase 4); ARCO cello/bass attack ~360 ms (Phase 5); timpani cost ~20 % of real time per chair (rings 3 s, legitimate but expensive). Dense tuttis (Beethoven 9/i, 5/iv) drop to 32 kHz in the browser lab.
 
+
+### 7.1 Phase 3 and 4, and start-up (2026-12-04, uncommitted)
+
+Measured with the same harnesses (pp = velocity 0.22, ff = 0.88, six-note legato phrase through the full Opus chain, hall off):
+
+| Chair | pp→ff before | after |
+|---|---|---|
+| Violins / viola / cello / bass | 2.2–4.8 dB | 15–19 dB (audit B test: violin 22 dB) |
+| Flute / oboe / clarinet / bassoon | 14–18 dB | 15–19 dB, plus wider score velocities (pp 0.22 → 0.16) |
+| Timpani | 4.8 dB | 21.8 dB |
+
+- **Dynamics (renderer):** the velocity caps (0.78–0.90) and the 0.14 floor have been removed. Phrase arcs now follow the written level; before, every phrase was pinned to a CC1 of 0.57–0.76. ARCO's wheel receives the phrase level directly, plus a ±5 dB level ride, because ARCO's bow-speed curve has a floor. The tutti headroom ride is halved. Struck percussion gets a per-stroke level, since SOMA and METALLON move only about 5 dB on their own.
+- **Vibrato (engine, LYRA):** flute and double-reed pitch vibrato now reaches ±17 ¢ at full depth, up from ±3.5 ¢. In the reed and clarinet models the bore delay and the forced reed were moving in opposite directions and partly cancelled each other. Opus flute, oboe and cor anglais now measure f0 sd 7.7–9 ¢, up from about 1 ¢. DAW LYRA wind presets also get the vibrato their settings always asked for.
+- **Timpani cost (engine, SOMA):** a drum struck again while it still rings now re-strikes the same membrane instead of opening a new voice. On Beethoven 5/iv timpani cost dropped from 37 % to 14 % of real time, and the whole movement went from 0.72× to 1.09× at 48 kHz in Node (5/i from 1.14× to 1.66×). A roll keeps the same level and shape.
+- **Start-up (stream engine):** a pre-roll holds the first chunks, measures render speed, picks 32 kHz before the music starts if needed, and queues 0–9 s depending on the speed.
+- **Stage:** a frame-budget governor sheds DoF, live shadows, resolution and then frame rate when frames run long. In the browser lab the 3D stage's `renderer.render` took 3–4 s per frame while other sessions were loading the PC. Each such stall drains the audio queue. This is still open: profile the stage on an idle machine.
