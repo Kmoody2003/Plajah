@@ -1,0 +1,11 @@
+[package]
+name = "plajah-fx"
+version = "0.1.0"
+edition = "2024"
+description = "The Pressing — Plajah's insert/mastering effect suite (Melos/Chora, Fabula, Ambo, Pulse) in Rust. Compiles to wasm32 behind a flat C ABI: one AudioWorklet per device live, whole chains on plain buffers offline."
+license = "UNLICENSED"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# No dependencies, no wasm-bindgen: the host instantiates a bare module (see services/melos/beats/fx/rustFx.ts).

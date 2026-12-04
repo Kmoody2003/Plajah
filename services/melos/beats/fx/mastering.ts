@@ -1,8 +1,10 @@
 // The Pressing — the Melos mastering chain.
 //
-// Native Web Audio on purpose, same reasoning as Spectra (spectraEq.ts:1-12): the chain is
-// static or slowly automated, so biquads + a WaveShaper are the right, standard tools. The
-// signal path is the canonical mastering order (docs/MASTER_SUITE_RESEARCH.md §1):
+// It runs on Rust (rust/plajah-fx/src/master.rs, kind "mastering") through RustFxNode; the Web
+// Audio chain below is the stand-in while the worklet loads and the fallback where it can't. The
+// comments that follow describe the signal path, which both implement.
+//
+// The signal path is the canonical mastering order (docs/MASTER_SUITE_RESEARCH.md §1):
 //
 //   input → HP → LP → tilt (low+high shelf) → head bump → tape drive (asym waveshaper,
 //   4x oversampled, DC-blocked) → M/S width (bass kept mono below `monoBelowHz`) → analyser → out
@@ -13,6 +15,9 @@
 // Era profiles are DSP reconstructions of each decade's mastering practice (research digest §5,
 // sources therein). Pre-1990 loudness figures are equivalent-loudness estimates — LUFS didn't
 // exist — which is why the UI presents them as "pressing notes", not measurements.
+
+import type { FxDescriptor, FxNode } from './devices';
+import { createRustNode, RustFxNode } from './rustFx';
 
 export type NoiseType = 'none' | 'hiss' | 'crackle';
 
@@ -212,7 +217,7 @@ function makeNoiseBuffer(ctx: BaseAudioContext, type: Exclude<NoiseType, 'none'>
  * the texture stage is native nodes with AudioParam automation, so the offline render prints
  * the identical pressing (wow/flutter = LFO-modulated DelayNode, noise = looped buffer).
  */
-export class MasteringChain {
+class WebAudioMasteringChain {
   readonly input: GainNode;
   readonly output: GainNode;
   /** Post-chain spectrum tap for the Project view scopes. */
@@ -402,5 +407,102 @@ export class MasteringChain {
       this.noiseSrc, this.noiseGain,
     ];
     for (const n of nodes) { try { n?.disconnect(); } catch { /* */ } }
+  }
+}
+
+// ── The Rust-backed device ───────────────────────────────────────────────────────
+
+const NOISE_TYPES: NoiseType[] = ['none', 'hiss', 'crackle'];
+
+/** Flat parameter order of the Rust "mastering" kind (master.rs). */
+const MASTERING_PARAMS = [
+  ['on', 1], ['hpHz', 20], ['lpHz', 20000], ['tiltDb', 0], ['headBumpHz', 0], ['headBumpDb', 0],
+  ['drive', 0], ['driveAsym', 0], ['width', 1], ['monoBelowHz', 0], ['noiseType', 0], ['noiseDb', -100], ['wowPct', 0],
+] as const;
+
+function stateToParams(s: MasteringState): Record<string, number> {
+  return {
+    on: s.on ? 1 : 0, hpHz: s.hpHz, lpHz: s.lpHz, tiltDb: s.tiltDb, headBumpHz: s.headBumpHz, headBumpDb: s.headBumpDb,
+    drive: s.drive, driveAsym: s.driveAsym, width: s.width, monoBelowHz: s.monoBelowHz,
+    noiseType: Math.max(0, NOISE_TYPES.indexOf(s.noiseType ?? 'none')), noiseDb: s.noiseDb ?? -100, wowPct: s.wowPct ?? 0,
+  };
+}
+
+function paramsToState(p: Record<string, number>): MasteringState {
+  return {
+    ...defaultMastering(),
+    on: p.on > 0.5, hpHz: p.hpHz, lpHz: p.lpHz, tiltDb: p.tiltDb, headBumpHz: p.headBumpHz, headBumpDb: p.headBumpDb,
+    drive: p.drive, driveAsym: p.driveAsym, width: p.width, monoBelowHz: p.monoBelowHz,
+    noiseType: NOISE_TYPES[Math.round(p.noiseType)] ?? 'none', noiseDb: p.noiseDb, wowPct: p.wowPct,
+  };
+}
+
+/** The Web Audio chain as an FxNode (RustFxNode's stand-in / fallback). */
+class WebAudioMasteringFx implements FxNode {
+  private readonly chain: WebAudioMasteringChain;
+  constructor(ctx: BaseAudioContext) { this.chain = new WebAudioMasteringChain(ctx); }
+  get input(): AudioNode { return this.chain.input; }
+  get output(): AudioNode { return this.chain.output; }
+  setParams(p: Record<string, number>): void { this.chain.setState(paramsToState(p)); }
+  dispose(): void { this.chain.dispose(); }
+}
+
+const MASTERING_DESC: FxDescriptor = {
+  type: 'mastering', label: 'Pressing', category: 'utility', color: '#B8860B', blurb: 'Era mastering chain',
+  params: MASTERING_PARAMS.map(([key, def]) => ({ key, label: key, min: -1e9, max: 1e9, default: def })),
+  create: (ctx) => new WebAudioMasteringFx(ctx),
+};
+
+/**
+ * The mastering insert. Follows SpectraEQ's shape (input/output GainNodes, setState, dispose) so
+ * BeatsEngine and graph.ts treat both devices the same way. Bypassed (off), the input goes
+ * straight to the output; on, through the Rust device, then the analyser. Offline renders wait for
+ * the device through airwindowsSettled (or `ready()`).
+ */
+export class MasteringChain {
+  readonly input: GainNode;
+  readonly output: GainNode;
+  /** Post-chain spectrum tap for the Project view scopes. */
+  readonly analyser: AnalyserNode;
+  private readonly ctx: BaseAudioContext;
+  private readonly fx: FxNode;
+  private bypassed = true;
+
+  constructor(ctx: BaseAudioContext) {
+    this.ctx = ctx;
+    this.input = ctx.createGain();
+    this.output = ctx.createGain();
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 4096; this.analyser.smoothingTimeConstant = 0.75;
+    this.fx = createRustNode(ctx, MASTERING_DESC, () => new WebAudioMasteringFx(ctx));
+    this.fx.output.connect(this.analyser);
+    this.analyser.connect(this.output);
+    this.input.connect(this.output); // bypassed until setState turns it on
+  }
+
+  setState(s: MasteringState): void {
+    const wantBypass = !s.on;
+    if (wantBypass !== this.bypassed) {
+      try { this.input.disconnect(); } catch { /* */ }
+      this.input.connect(wantBypass ? this.output : this.fx.input);
+      this.bypassed = wantBypass;
+    }
+    this.fx.setParams(stateToParams(s));
+  }
+
+  /** Resolves once the Rust device is in the path (or it has settled on the Web Audio fallback). */
+  ready(): Promise<void> { return this.fx.ready?.() ?? Promise.resolve(); }
+
+  /** True when the Rust device is running (false on the Web Audio stand-in/fallback). */
+  get onRust(): boolean { return this.fx instanceof RustFxNode && this.fx.live; }
+
+  /** Post-chain magnitude spectrum for the scopes (dB values, analyser bin layout). */
+  spectrum(target: Float32Array): void { this.analyser.getFloatFrequencyData(target); }
+  get binCount(): number { return this.analyser.frequencyBinCount; }
+  get sampleRate(): number { return this.ctx.sampleRate; }
+
+  dispose(): void {
+    this.fx.dispose();
+    for (const n of [this.input, this.output, this.analyser]) { try { n.disconnect(); } catch { /* */ } }
   }
 }

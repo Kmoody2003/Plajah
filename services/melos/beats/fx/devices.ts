@@ -16,6 +16,7 @@ import { designHilbertFir } from './firEq';
 import { IR_LIBRARY, irByIndex, getCachedIr, loadIr } from './irLibrary';
 import { AIRWINDOWS, AIRWINDOWS_COMPILED, AirwindowsNode, airwindowsType, type AirwindowsGroup } from './airwindows';
 import { AW_RUST_GROUPS } from './airwindowsCatalog.generated';
+import { withRust, loadPressing, type Pressing } from './rustFx';
 
 export type FxCategory = 'eq' | 'dynamics' | 'saturation' | 'stereo' | 'space' | 'mod' | 'dj' | 'repair' | 'utility' | 'amp' | 'airwindows';
 
@@ -2753,6 +2754,8 @@ export const DEVICES: FxDescriptor[] = [
       { key: 'warmth', label: 'Warmth', min: 0, max: 0.4, default: 0.15, format: (v) => `${Math.round(v * 250)}%` },
       { key: 'mix', label: 'Mix', min: 0, max: 1, default: 0.5, format: (v) => `${Math.round(v * 100)}%` },
       { key: 'output', label: 'Output', min: -12, max: 12, default: 0, unit: 'dB' },
+      // Curve family (Rust engine; the Web Audio stand-in plays Classic for all of them).
+      { key: 'mode', label: 'Curve', min: 0, max: 4, default: 0, step: 1, format: (v) => ['Classic', 'Tube', 'Tape', 'Diode', 'Fold'][Math.round(v)] ?? 'Classic' },
     ],
     create: (ctx) => new SaturatorDevice(ctx),
   },
@@ -3219,7 +3222,14 @@ export const DEVICES: FxDescriptor[] = [
   })),
 ];
 
+// The Pressing on Rust: batch-1 devices run in rust/plajah-fx when the worklet is available, on the
+// Web Audio classes above otherwise (docs/chora/pressing-rust-port.md).
+for (const d of DEVICES) withRust(d);
+
 export const deviceByType = (type: string): FxDescriptor | undefined => DEVICES.find((d) => d.type === type);
+
+/** Main-thread Rust engine for offline buffer chains (Pulse, bounces). */
+export const loadPressingEngine = (): Promise<Pressing> => loadPressing((type) => deviceByType(type)?.params);
 
 // ── analytic response curves (for the rack overlay, drawn without reading audio) ──
 function biquadDb(type: BiquadFilterType, f0: number, gainDb: number, q: number, f: number, sr = 48000): number {

@@ -155,6 +155,15 @@ export async function airwindowsSettled(ctx: BaseAudioContext): Promise<void> {
   if (set?.size) await Promise.all([...set]);
 }
 
+/** Register another async insert (The Pressing's Rust devices) so airwindowsSettled waits for it. */
+export function trackAsyncInsert(ctx: BaseAudioContext, pending: Promise<void>): void {
+  let set = pendingByCtx.get(ctx);
+  if (!set) { set = new Set(); pendingByCtx.set(ctx, set); }
+  const s = set;
+  s.add(pending);
+  void pending.then(() => s.delete(pending));
+}
+
 const seed = () => ((Math.random() * 0xffffffff) | 0x10000) >>> 0;
 
 /**

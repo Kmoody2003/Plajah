@@ -75,6 +75,8 @@
     "audio:build": "cargo build --release --manifest-path rust/plajah-audio/Cargo.toml --target wasm32-unknown-unknown && node scripts/buildAudioWasm.mjs",
     "airwindows:build": "node scripts/buildAirwindowsWasm.mjs",
     "test:airwindows": "cargo test --release --manifest-path rust/Cargo.toml -p plajah-airwindows -- --nocapture && node --test rust/plajah-airwindows/test/wasm.test.mjs && node rust/plajah-airwindows/test/all-wasm.mjs",
+    "fx:build": "cargo build --release --manifest-path rust/Cargo.toml -p plajah-fx --target wasm32-unknown-unknown && node scripts/buildFxWasm.mjs",
+    "test:fx": "cargo test --release --manifest-path rust/Cargo.toml -p plajah-fx && node --test rust/plajah-fx/test/wasm.test.mjs",
     "text:build": "cargo build --release --manifest-path rust/Cargo.toml -p plajah-text --target wasm32-unknown-unknown && node scripts/buildTextWasm.mjs",
     "test:text": "npx tsx --test tests/textEngine*.test.ts",
     "test:screenplay": "npx tsx --test tests/screenplay.test.ts",

@@ -8,10 +8,15 @@
 //
 // A band can be DYNAMIC: a parallel band-pass detector watches that frequency, and when it crosses
 // the threshold the band's gain moves by `range` — an EQ and a multiband compressor in one curve.
-// The follower is driven live from the panel's rAF (tickDynamics); an offline bounce renders the
-// static curve (dynamics are a live feature in v1).
+//
+// The minimum-phase EQ runs on Rust (rust/plajah-fx/src/master.rs, kind "spectra"): the dynamic
+// bands follow sample-accurately inside the device, so they print in bounces too; tickDynamics()
+// only reads their meters. The Web Audio chain (biquads + an rAF-driven follower) is the stand-in
+// while the worklet loads and the fallback where it can't. Linear-phase mode stays a ConvolverNode.
 
 import { designLinearPhaseFir } from './firEq';
+import type { FxDescriptor, FxNode } from './devices';
+import { createRustNode, RustFxNode } from './rustFx';
 
 export type BandType = 'bell' | 'lowshelf' | 'highshelf' | 'highpass' | 'lowpass' | 'notch';
 
@@ -73,8 +78,8 @@ export function defaultSpectra(): SpectraState {
   return { on: true, mode: 5, bands: defaultBands5() };
 }
 
-/** The live device: a chain of biquads with pre/post analysers, plus per-dynamic-band detectors. */
-export class SpectraEQ {
+/** The Web Audio device: a chain of biquads with pre/post analysers, plus per-dynamic-band detectors. */
+class WebAudioSpectraEQ {
   readonly input: GainNode;
   readonly output: GainNode;
   private ctx: BaseAudioContext;
@@ -247,12 +252,21 @@ export function curveMagnitudeDb(bands: SpectraBand[], freq: number, sampleRate 
   return db;
 }
 
+/** The linear Q the filter really runs at: Web Audio's (and the Rust device's) highpass/lowpass Q
+ *  is a resonance in dB, and its shelves ignore Q (slope S = 1, i.e. Q = 1/√2). */
+function effectiveQ(b: SpectraBand): number {
+  const q = Math.max(0.1, Math.min(18, b.q));
+  if (b.type === 'highpass' || b.type === 'lowpass') return Math.pow(10, q / 20);
+  if (b.type === 'lowshelf' || b.type === 'highshelf') return Math.SQRT1_2;
+  return q;
+}
+
 function bandMagnitudeDb(b: SpectraBand, f: number, sr: number): number {
   const w = (2 * Math.PI * f) / sr;
   const cw = Math.cos(w), sw = Math.sin(w);
   const A = Math.pow(10, b.gain / 40);
-  const w0 = (2 * Math.PI * b.freq) / sr;
-  const alpha = Math.sin(w0) / (2 * Math.max(0.1, b.q));
+  const w0 = (2 * Math.PI * Math.max(20, Math.min(20000, b.freq))) / sr;
+  const alpha = Math.sin(w0) / (2 * effectiveQ(b));
   const c0 = Math.cos(w0);
   let b0 = 1, b1 = 0, b2 = 0, a0 = 1, a1 = 0, a2 = 0;
   switch (b.type) {
@@ -281,4 +295,140 @@ function bandMagnitudeDb(b: SpectraBand, f: number, sr: number): number {
   const denRe = a0 + a1 * cw + a2 * Math.cos(2 * w), denIm = -(a1 * sw + a2 * Math.sin(2 * w));
   const mag = Math.hypot(numRe, numIm) / Math.max(1e-9, Math.hypot(denRe, denIm));
   return 20 * Math.log10(Math.max(1e-6, mag));
+}
+
+// ── The Rust-backed device ───────────────────────────────────────────────────────
+
+/** Band slots of the Rust "spectra" kind (master.rs SPECTRA_BANDS); bands past this are ignored. */
+export const SPECTRA_MAX_BANDS = 48;
+const TYPE_INDEX: Record<BandType, number> = { bell: 0, lowshelf: 1, highshelf: 2, highpass: 3, lowpass: 4, notch: 5 };
+const BAND_FIELDS = [['on', 0], ['type', 0], ['freq', 1000], ['gain', 0], ['q', 1], ['dyn', 0], ['thr', -24], ['range', -6]] as const;
+
+const SPECTRA_DESC: FxDescriptor = {
+  type: 'spectra', label: 'Spectra', category: 'eq', color: '#00DAF3', blurb: 'Master EQ',
+  params: [
+    { key: 'on', label: 'on', min: 0, max: 1, default: 1 },
+    { key: 'solo', label: 'solo', min: -1, max: SPECTRA_MAX_BANDS - 1, default: -1 },
+    ...Array.from({ length: SPECTRA_MAX_BANDS }, (_, k) => BAND_FIELDS.map(([f, def]) => ({ key: `b${k}${f}`, label: `b${k}${f}`, min: -1e9, max: 1e9, default: def }))).flat(),
+  ],
+  create: (ctx) => new WebAudioSpectraFx(ctx),
+};
+
+function spectraParams(s: SpectraState): Record<string, number> {
+  const bands = s.bands.slice(0, SPECTRA_MAX_BANDS);
+  const solo = s.solo ? bands.findIndex((b) => b.id === s.solo) : -1;
+  // Solo listens even with the EQ off (as the Web Audio device did).
+  const p: Record<string, number> = { on: s.on || solo >= 0 ? 1 : 0, solo };
+  bands.forEach((b, k) => {
+    p[`b${k}on`] = b.on ? 1 : 0;
+    p[`b${k}type`] = TYPE_INDEX[b.type] ?? 0;
+    p[`b${k}freq`] = b.freq; p[`b${k}gain`] = b.gain; p[`b${k}q`] = b.q;
+    p[`b${k}dyn`] = b.dynamic?.on ? 1 : 0;
+    p[`b${k}thr`] = b.dynamic?.threshold ?? -24; p[`b${k}range`] = b.dynamic?.range ?? 0;
+  });
+  return p;
+}
+
+/** The Web Audio device as an FxNode stand-in; SpectraEQ hands it the state directly. */
+class WebAudioSpectraFx implements FxNode {
+  readonly eq: WebAudioSpectraEQ;
+  constructor(ctx: BaseAudioContext) { this.eq = new WebAudioSpectraEQ(ctx); }
+  get input(): AudioNode { return this.eq.input; }
+  get output(): AudioNode { return this.eq.output; }
+  setParams(): void { /* driven through setState by SpectraEQ */ }
+  dispose(): void { this.eq.dispose(); }
+}
+
+/** The live device: Rust minimum-phase EQ (or its Web Audio stand-in), or the linear-phase FIR. */
+export class SpectraEQ {
+  readonly input: GainNode;
+  readonly output: GainNode;
+  private readonly ctx: BaseAudioContext;
+  private readonly pre: AnalyserNode;
+  private readonly post: AnalyserNode;
+  private readonly fx: FxNode;
+  private stand: WebAudioSpectraFx | null = null;
+  private lin: WebAudioSpectraEQ | null = null;
+  private route: 'fx' | 'lin' | null = null;
+  private state: SpectraState | null = null;
+  private freqScratch = new Float32Array(0);
+  /** FIR latency in samples while linear-phase is engaged (0 in the minimum-phase default). */
+  latencySamples = 0;
+
+  constructor(ctx: BaseAudioContext) {
+    this.ctx = ctx;
+    this.input = ctx.createGain();
+    this.output = ctx.createGain();
+    this.pre = ctx.createAnalyser(); this.pre.fftSize = 2048; this.pre.smoothingTimeConstant = 0.6;
+    this.post = ctx.createAnalyser(); this.post.fftSize = 2048; this.post.smoothingTimeConstant = 0.6;
+    this.input.connect(this.pre);
+    this.output.connect(this.post);
+    this.fx = createRustNode(ctx, SPECTRA_DESC, () => (this.stand = new WebAudioSpectraFx(ctx)), { meters: SPECTRA_MAX_BANDS });
+    this.fx.output.connect(this.output);
+    this.setRoute('fx');
+  }
+
+  private setRoute(r: 'fx' | 'lin'): void {
+    if (r === this.route) return;
+    try { this.input.disconnect(); } catch { /* */ }
+    this.input.connect(this.pre);
+    if (r === 'lin') {
+      if (!this.lin) { this.lin = new WebAudioSpectraEQ(this.ctx); this.lin.output.connect(this.output); }
+      this.input.connect(this.lin.input);
+    } else {
+      this.input.connect(this.fx.input);
+    }
+    this.route = r;
+  }
+
+  private get rustLive(): boolean { return this.fx instanceof RustFxNode && this.fx.live; }
+
+  setState(state: SpectraState): void {
+    this.state = state;
+    const linear = !state.solo && state.on && !!state.linearPhase && state.bands.some((b) => b.on);
+    if (linear) {
+      this.setRoute('lin');
+      this.lin!.setState(state);
+      this.latencySamples = this.lin!.latencySamples;
+      this.fx.setParams({ on: 0, solo: -1 });
+      return;
+    }
+    this.setRoute('fx');
+    this.latencySamples = 0;
+    this.fx.setParams(spectraParams(state));
+    if (!this.rustLive) this.stand?.eq.setState(state);
+  }
+
+  /** Resolves once the Rust device is in the path (or it has settled on the Web Audio fallback). */
+  ready(): Promise<void> { return this.fx.ready?.() ?? Promise.resolve(); }
+
+  /** Per-band dynamic gain offset (dB) for the meter, keyed by band id. Call each animation frame
+   *  while live; on the Web Audio stand-in this also drives its follower. */
+  tickDynamics(): Record<string, number> {
+    const s = this.state;
+    if (!s || this.route === 'lin') return {};
+    if (!this.rustLive) return this.stand?.eq.tickDynamics() ?? {};
+    const m = (this.fx as RustFxNode).meters();
+    const out: Record<string, number> = {};
+    s.bands.slice(0, SPECTRA_MAX_BANDS).forEach((b, k) => {
+      if (b.on && b.dynamic?.on) out[b.id] = +(m?.[k] ?? 0).toFixed(2);
+    });
+    return out;
+  }
+
+  /** Frequency magnitude (dB) for drawing the spectrum. `post` = after the EQ, else the input. */
+  spectrum(which: 'pre' | 'post'): Float32Array {
+    const a = which === 'post' ? this.post : this.pre;
+    if (this.freqScratch.length !== a.frequencyBinCount) this.freqScratch = new Float32Array(a.frequencyBinCount);
+    a.getFloatFrequencyData(this.freqScratch);
+    return this.freqScratch;
+  }
+  get sampleRate(): number { return this.ctx.sampleRate; }
+  get binCount(): number { return this.pre.frequencyBinCount; }
+
+  dispose(): void {
+    this.fx.dispose();
+    this.lin?.dispose();
+    for (const n of [this.input, this.output, this.pre, this.post]) { try { n.disconnect(); } catch { /* */ } }
+  }
 }
