@@ -128,7 +128,7 @@ export async function delTrayTake(id: string): Promise<void> {
 
 // ── what Chora brings to a session ──────────────────────────────────────────
 
-const PRESET_TYPES: InstrumentType[] = ['onda', 'kera', 'vela', 'cantus', 'ison', 'pneuma', 'bajo', 'aura', 'volta', 'soma', 'lyra', 'tonos'];
+const PRESET_TYPES: InstrumentType[] = ['onda', 'kera', 'vela', 'cantus', 'ison', 'pneuma', 'bajo', 'aura', 'volta', 'clavis', 'elektra', 'soma', 'lyra', 'tonos', 'arco', 'cornu', 'aulos'];
 
 /** This device's shareable items: user presets (+ KERA programs as instruments) and Melos samples. */
 export function chorasRigItems(samples: Array<{ id: string; title: string; url: string }> = []): { instruments: RigItem[]; presets: RigItem[]; library: RigItem[] } {

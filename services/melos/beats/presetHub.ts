@@ -36,6 +36,14 @@ import { VOLTA_PRESETS, VOLTA_CATEGORY_LABELS } from '../instruments/volta/prese
 import {
   newVoltaPatch, deserializeVoltaPatch, serializeVoltaPatch,
 } from '../instruments/volta/patch';
+import { CLAVIS_PRESETS, CLAVIS_CATEGORY_LABELS } from '../instruments/clavis/presets';
+import {
+  newClavisPatch, deserializeClavisPatch, applyClavisPreset, serializeClavisPatch,
+} from '../instruments/clavis/patch';
+import { ELEKTRA_PRESETS, ELEKTRA_CATEGORY_LABELS } from '../instruments/elektra/presets';
+import {
+  newElektraPatch, deserializeElektraPatch, applyElektraPreset, serializeElektraPatch,
+} from '../instruments/elektra/patch';
 import { presetsForOrchestra } from '../instruments/orchestra/presets';
 import {
   newOrchestraPatch, deserializeOrchestraPatch, applyOrchestraPreset, serializeOrchestraPatch,
@@ -184,6 +192,20 @@ export function listPresets(type: InstrumentType): PresetEntry[] {
       category: VOLTA_CATEGORY_LABELS[p.category],
       description: p.circuitNotes,
     }));
+  } else if (type === 'clavis') {
+    factory = CLAVIS_PRESETS.map((p) => ({
+      id: `f_${p.id}`,
+      name: p.name,
+      category: CLAVIS_CATEGORY_LABELS[p.category],
+      description: p.description,
+    }));
+  } else if (type === 'elektra') {
+    factory = ELEKTRA_PRESETS.map((p) => ({
+      id: `f_${p.id}`,
+      name: p.name,
+      category: ELEKTRA_CATEGORY_LABELS[p.category],
+      description: p.description,
+    }));
   } else if (isSuite(type)) {
     const bank = type === 'vela' ? VELA_PRESETS : presetsFor(type);
     factory = bank.map((p) => ({
@@ -261,6 +283,22 @@ export function applyPresetToDoc(d: GrooveDoc, trackId: string, presetId: string
     const next = newVoltaPatch(preset);
     t.instrument.patch = serializeVoltaPatch(next) as Record<string, unknown>;
     applyPresetNoteFx(t, preset.arp, preset.gate);
+    t.instrument.presetName = preset.name;
+    t.name = preset.name;
+  } else if (type === 'clavis') {
+    const preset = CLAVIS_PRESETS.find((p) => p.id === fid);
+    if (!preset) return false;
+    const current = deserializeClavisPatch(t.instrument.patch);
+    const next = current ? applyClavisPreset(current, preset) : newClavisPatch(preset);
+    t.instrument.patch = serializeClavisPatch(next) as Record<string, unknown>;
+    t.instrument.presetName = preset.name;
+    t.name = preset.name;
+  } else if (type === 'elektra') {
+    const preset = ELEKTRA_PRESETS.find((p) => p.id === fid);
+    if (!preset) return false;
+    const current = deserializeElektraPatch(t.instrument.patch);
+    const next = current ? applyElektraPreset(current, preset) : newElektraPatch(preset);
+    t.instrument.patch = serializeElektraPatch(next) as Record<string, unknown>;
     t.instrument.presetName = preset.name;
     t.name = preset.name;
   } else if (type === 'soma') {

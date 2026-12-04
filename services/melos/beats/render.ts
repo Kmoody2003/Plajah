@@ -77,7 +77,8 @@ export async function renderGroove(
   automation.refresh(doc);
   graph.applyDoc(doc, automation.automated);
   // The Pressing renders too — the bounce must sound like the room did (quality gate #1 again).
-  // MasteringChain is context-agnostic native nodes, so the identical device rebuilds offline.
+  // MasteringChain is context-agnostic (the Rust device, or its Web Audio fallback), so the
+  // identical device rebuilds offline; airwindowsSettled below waits for it to come up.
   const masteringState = doc.mixer.master.mastering as unknown as MasteringState | undefined;
   if (masteringState?.on) {
     const chain = new MasteringChain(offline);
@@ -171,6 +172,14 @@ export async function renderGroove(
           const { deserializeVoltaPatch, applyVoltaPatch } = await import('../instruments/volta/patch');
           const p = deserializeVoltaPatch(track.instrument.patch);
           if (p) applyVoltaPatch(inst, p);
+        } else if (tType === 'clavis') {
+          const { deserializeClavisPatch, applyClavisPatch } = await import('../instruments/clavis/patch');
+          const p = deserializeClavisPatch(track.instrument.patch);
+          if (p) applyClavisPatch(inst, p);
+        } else if (tType === 'elektra') {
+          const { deserializeElektraPatch, applyElektraPatch } = await import('../instruments/elektra/patch');
+          const p = deserializeElektraPatch(track.instrument.patch);
+          if (p) applyElektraPatch(inst, p);
         } else if (tType === 'soma') {
           const { deserializeSomaPatch, applySomaPatch } = await import('../instruments/soma/patch');
           const p = deserializeSomaPatch(track.instrument.patch);
