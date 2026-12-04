@@ -44,7 +44,7 @@ export function herbCard(pick: number): Card {
     eyebrow: 'Herb of the half hour', title: h.name, subtitle: h.botanicalName, image: h.imageUrl,
     points: [
       { head: 'Traditionally', text: clip(h.traditionalEnergetics.historicalContext) },
-      { head: `Evidence: ${h.scientificResearch.evidenceLevel}`, text: clip(h.scientificResearch.summary) },
+      { head: 'Research notes, not medically reviewed', text: clip(h.scientificResearch.summary) },
       { head: 'How it is prepared', text: clip(`${h.preparationMethods[0]?.method}: ${h.preparationMethods[0]?.description}`) },
     ],
     // contraindications and interactions are never clipped: a cut-off warning is worse than none

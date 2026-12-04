@@ -26,6 +26,15 @@ import {
 type SubSection = 'all' | 'herbs' | 'minerals' | 'enzymes' | 'foods' | 'movement' | 'acupressure' | 'synthesis';
 type HealthGoal = 'all' | 'anxiety' | 'inflammation' | 'sleep' | 'cognition' | 'energy' | 'digestion' | 'immunity' | 'cardio';
 
+const NOT_ADVICE = 'General information, not medical advice. A clinician has not reviewed this library. Ask a doctor or pharmacist before taking any herb or supplement, especially if you are pregnant, take medicine or have a health condition. Do not stop a prescribed medicine. In an emergency, call your local emergency number.';
+
+const SafetyNotice: React.FC = () => (
+  <p role="note" className="flex gap-2 p-3 rounded-2xl bg-amber-300/[0.06] border border-amber-300/30 text-xs leading-relaxed text-amber-100">
+    <AlertTriangle size={14} className="shrink-0 mt-0.5 text-amber-300" />
+    <span>{NOT_ADVICE}</span>
+  </p>
+);
+
 export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({ onBackToFitness }) => {
   const [subSection, setSubSection] = useState<SubSection>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -225,25 +234,13 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
           </h2>
 
           <p className="text-sm text-stone-300/80 leading-relaxed font-normal">
-            Honoring thousands of years of traditional medicine across Ayurveda, Traditional Chinese Medicine, 
-            Indigenous wisdom, and Mediterranean herbalism — harmonized with modern double-blind clinical trials, 
-            phytochemical pathways, and neuro-fascial biology.
+            Traditional uses from Ayurveda, Traditional Chinese Medicine, Indigenous and Mediterranean herbalism,
+            set beside notes on what researchers have studied. Traditional use is not proof that something works.
           </p>
 
-          <div className="flex flex-wrap items-center gap-6 pt-2 text-xs font-semibold text-stone-400">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>{totalTreasuresCount} Validated Remedies & Practices</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Award size={13} className="text-amber-400" />
-              <span>Double-Blind Clinical Citations</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Scale size={13} className="text-teal-400" />
-              <span>Tradition & Science Parity</span>
-            </div>
-          </div>
+          <p className="text-xs font-semibold text-stone-400">{totalTreasuresCount} remedies and practices · research notes not yet reviewed</p>
+
+          <SafetyNotice />
         </div>
       </div>
 
@@ -408,12 +405,6 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
                       ))}
                     </div>
 
-                    {/* Scientific Badge */}
-                    <div className="absolute bottom-2 right-3">
-                      <span className="px-2 py-0.5 rounded-full text-[7px] font-black uppercase tracking-wider bg-emerald-500/20 backdrop-blur-md border border-emerald-500/30 text-emerald-300 flex items-center gap-1">
-                        <Award size={9} /> {herb.scientificResearch.evidenceLevel.split(' ')[0]} Clinical
-                      </span>
-                    </div>
                   </div>
 
                   {/* Content */}
@@ -747,7 +738,7 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
                   </p>
 
                   <div className="p-2.5 rounded-xl bg-white/[0.02] border border-white/5 space-y-1">
-                    <p className="text-[7px] font-black uppercase tracking-widest text-teal-400">Scientific Mechanism</p>
+                    <p className="text-[7px] font-black uppercase tracking-widest text-teal-400">Research notes (not reviewed)</p>
                     <p className="text-[8px] text-stone-300 line-clamp-2 leading-relaxed">
                       {point.scientificMechanism.clinicalEvidence}
                     </p>
@@ -770,7 +761,7 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
           <div className="flex items-center gap-2">
             <BookOpen size={14} className="text-amber-400" />
             <h3 className="text-xs font-black uppercase tracking-[0.3em] text-white">
-              The Grand Synthesis: Science Honoring Ancient Lineage
+              Essays: tradition and science
             </h3>
           </div>
 
@@ -825,6 +816,8 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
                 <X size={16} />
               </button>
 
+              <div className="pt-8"><SafetyNotice /></div>
+
               {/* Header with image */}
               <div className="relative h-56 -mx-6 -mt-6 sm:-mx-8 sm:-mt-8 rounded-t-[2.5rem] overflow-hidden bg-stone-900">
                 <img src={selectedHerb.imageUrl} alt={selectedHerb.name} className="w-full h-full object-cover" />
@@ -856,7 +849,7 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="p-4 rounded-2xl bg-indigo-950/20 border border-indigo-500/20 space-y-2">
                   <p className="text-[8px] font-black uppercase tracking-widest text-indigo-300 flex items-center gap-1.5">
-                    <Brain size={12} /> Mind & Neurochemical Impact
+                    <Brain size={12} /> Mind: traditional and studied uses
                   </p>
                   <ul className="space-y-1.5 text-xs text-stone-300">
                     {selectedHerb.mindBenefits.map((b, i) => (
@@ -870,7 +863,7 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
 
                 <div className="p-4 rounded-2xl bg-rose-950/20 border border-rose-500/20 space-y-2">
                   <p className="text-[8px] font-black uppercase tracking-widest text-rose-300 flex items-center gap-1.5">
-                    <Heart size={12} /> Body & Physiological Impact
+                    <Heart size={12} /> Body: traditional and studied uses
                   </p>
                   <ul className="space-y-1.5 text-xs text-stone-300">
                     {selectedHerb.bodyBenefits.map((b, i) => (
@@ -887,11 +880,8 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
               <div className="p-5 rounded-2xl bg-white/[0.03] border border-white/8 space-y-3">
                 <div className="flex items-center justify-between">
                   <p className="text-[9px] font-black uppercase tracking-widest text-emerald-400">
-                    Active Phytochemicals & Clinical Research
+                    Compounds and research notes (not reviewed)
                   </p>
-                  <span className="px-2 py-0.5 rounded-full text-[8px] font-bold bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
-                    {selectedHerb.scientificResearch.evidenceLevel}
-                  </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {selectedHerb.activePhytochemicals.map(p => (
@@ -905,8 +895,12 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
                   {selectedHerb.scientificResearch.summary}
                 </p>
                 <div className="space-y-1 text-[8px] text-stone-400 italic">
+                  <p className="not-italic font-bold">References listed in our library, not yet checked:</p>
                   {selectedHerb.scientificResearch.citations.map((c, i) => (
-                    <p key={i}>Ref: {c}</p>
+                    <p key={i}>
+                      {c}{' '}
+                      <a href={`https://pubmed.ncbi.nlm.nih.gov/?term=${encodeURIComponent(c)}`} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-white">Search PubMed</a>
+                    </p>
                   ))}
                 </div>
               </div>
@@ -970,6 +964,8 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
                 <X size={16} />
               </button>
 
+              <div className="pt-8"><SafetyNotice /></div>
+
               {/* Header */}
               <div className="flex items-start gap-4">
                 <div className="w-14 h-14 rounded-2xl bg-teal-500/20 border border-teal-500/40 flex items-center justify-center font-black text-teal-300 text-xl shrink-0">
@@ -1018,13 +1014,13 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
 
                 <div className="p-5 rounded-2xl bg-teal-950/20 border border-teal-500/25 space-y-2">
                   <p className="text-[8px] font-black uppercase tracking-widest text-teal-300 flex items-center gap-1.5">
-                    <Brain size={12} /> What Modern Science Says (Neuro-Fascial)
+                    <Brain size={12} /> Research notes (not reviewed)
                   </p>
                   <p className="text-xs text-stone-300 leading-relaxed">
                     {selectedPoint.scientificMechanism.clinicalEvidence}
                   </p>
                   <div className="pt-2 border-t border-white/5 space-y-1">
-                    <p className="text-[7px] font-bold uppercase tracking-wider text-teal-400">Validated Biomarkers:</p>
+                    <p className="text-[7px] font-bold uppercase tracking-wider text-teal-400">Proposed mechanisms, not established:</p>
                     <ul className="text-[8px] text-stone-400 space-y-0.5">
                       {selectedPoint.scientificMechanism.activeBiomarkers.map((b, i) => (
                         <li key={i}>• {b}</li>
@@ -1121,6 +1117,8 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
                 <X size={16} />
               </button>
 
+              <div className="pt-8"><SafetyNotice /></div>
+
               <div className="flex items-center gap-4">
                 <div className="w-14 h-14 rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center font-black text-amber-300 text-2xl">
                   {selectedMineral.elementSymbol}
@@ -1138,7 +1136,7 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
 
               {/* Bioavailability Forms */}
               <div className="space-y-2">
-                <p className="text-[8px] font-black uppercase tracking-widest text-amber-400">Bioavailable Forms & Therapeutic Uses</p>
+                <p className="text-[8px] font-black uppercase tracking-widest text-amber-400">Forms and what they are used for</p>
                 <div className="space-y-2">
                   {selectedMineral.formsAndBioavailability.map(f => (
                     <div key={f.form} className="p-3.5 rounded-xl bg-white/[0.02] border border-white/5 space-y-1">
@@ -1185,6 +1183,8 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
                 <X size={16} />
               </button>
 
+              <div className="pt-8"><SafetyNotice /></div>
+
               <div className="flex items-center gap-4">
                 <div className="w-14 h-14 rounded-2xl bg-teal-500/20 border border-teal-500/40 flex items-center justify-center font-black text-teal-300 text-2xl">
                   <Zap size={24} />
@@ -1204,7 +1204,7 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="p-4 rounded-2xl bg-rose-950/20 border border-rose-500/20 space-y-1.5">
                   <p className="text-[8px] font-black uppercase tracking-widest text-rose-300 flex items-center gap-1.5">
-                    <Heart size={12} /> Body & Tissue Benefits
+                    <Heart size={12} /> Body: reported uses
                   </p>
                   <ul className="space-y-1 text-xs text-stone-300">
                     {selectedEnzyme.bodyBenefits.map((b, i) => (
@@ -1218,7 +1218,7 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
 
                 <div className="p-4 rounded-2xl bg-indigo-950/20 border border-indigo-500/20 space-y-1.5">
                   <p className="text-[8px] font-black uppercase tracking-widest text-indigo-300 flex items-center gap-1.5">
-                    <Brain size={12} /> Cognitive & Brain Benefits
+                    <Brain size={12} /> Mind: reported uses
                   </p>
                   <ul className="space-y-1 text-xs text-stone-300">
                     {selectedEnzyme.mindBenefits.map((b, i) => (
@@ -1232,17 +1232,12 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
               </div>
 
               <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/5 space-y-2">
-                <p className="text-[8px] font-black uppercase tracking-widest text-teal-400">Clinical Research</p>
+                <p className="text-[8px] font-black uppercase tracking-widest text-teal-400">Research notes (not reviewed)</p>
                 <p className="text-xs text-stone-300 leading-relaxed">{selectedEnzyme.clinicalResearch.summary}</p>
-                <ul className="space-y-1 text-[9px] text-stone-400 list-disc pl-4">
-                  {selectedEnzyme.clinicalResearch.keyFindings.map((k, i) => (
-                    <li key={i}>{k}</li>
-                  ))}
-                </ul>
               </div>
 
               <div className="p-4 rounded-2xl bg-amber-950/20 border border-amber-500/20 space-y-1">
-                <p className="text-[8px] font-black uppercase tracking-widest text-amber-300">Optimal Administration Protocol</p>
+                <p className="text-[8px] font-black uppercase tracking-widest text-amber-300">How it is usually taken</p>
                 <p className="text-xs text-stone-200 leading-relaxed">{selectedEnzyme.optimalAdministration}</p>
                 <p className="text-[8px] text-rose-300 pt-1 font-semibold">{selectedEnzyme.safetyNotes}</p>
               </div>
@@ -1268,6 +1263,8 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
                 <X size={16} />
               </button>
 
+              <div className="pt-8"><SafetyNotice /></div>
+
               <div>
                 <span className="text-[9px] font-black uppercase tracking-widest text-rose-400">{selectedFood.category} · {selectedFood.originTradition}</span>
                 <h3 className="text-2xl font-black mt-1">{selectedFood.name}</h3>
@@ -1280,7 +1277,7 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
               </div>
 
               <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/8 space-y-1">
-                <p className="text-[8px] font-black uppercase tracking-widest text-rose-400">Scientific Validation & Bioactive Synergies</p>
+                <p className="text-[8px] font-black uppercase tracking-widest text-rose-400">Research notes (not reviewed)</p>
                 <p className="text-xs text-stone-200 leading-relaxed">{selectedFood.scientificBacking}</p>
                 <div className="pt-2 flex flex-wrap gap-1.5">
                   {selectedFood.keyCompounds.map((c, i) => (
@@ -1343,6 +1340,8 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
                 <X size={16} />
               </button>
 
+              <div className="pt-8"><SafetyNotice /></div>
+
               <div>
                 <span className="text-[9px] font-black uppercase tracking-widest text-sky-400">{selectedPractice.system} · {selectedPractice.lineage}</span>
                 <h3 className="text-2xl font-black mt-1">{selectedPractice.name}</h3>
@@ -1360,7 +1359,7 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
 
                 <div className="p-4 rounded-2xl bg-sky-950/20 border border-sky-500/20 space-y-1.5">
                   <p className="text-[8px] font-black uppercase tracking-widest text-sky-300 flex items-center gap-1.5">
-                    <Brain size={12} /> What Modern Science Says (Neuro-Vagal)
+                    <Brain size={12} /> Research notes (not reviewed)
                   </p>
                   <p className="text-xs text-stone-300 leading-relaxed">{selectedPractice.whatModernScienceSays}</p>
                 </div>

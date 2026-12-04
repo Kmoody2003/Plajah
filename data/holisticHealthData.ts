@@ -200,13 +200,13 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
     traditions: ['Ayurveda'],
     primaryActions: ['Adaptogen', 'Nervine Relaxant', 'Immunomodulator', 'Thyroid Modulator', 'Anti-inflammatory'],
     bodyBenefits: [
-      'Down-regulates hypothalamic-pituitary-adrenal (HPA) axis, dramatically reducing serum cortisol levels.',
+      'Studied for its effect on the stress hormone cortisol.',
       'Enhances cardiorespiratory endurance (VO2 max) and muscle strength in active adults.',
       'Supports male reproductive parameters and testosterone synthesis by mitigating oxidative testicular stress.',
-      'Helps normalize subclinical thyroid hormone levels (elevating T3 and T4 levels under chronic stress).'
+      'May change thyroid hormone levels; ask a doctor first if you have a thyroid condition.'
     ],
     mindBenefits: [
-      'GABA-mimetic activity produces significant anxiolytic and calming effects without sedation.',
+      'Traditionally used for calm; studied for stress and anxiety.',
       'Promotes neurogenesis and dendritic arborization via withanamides, supporting long-term memory.',
       'Deepens non-REM sleep architecture and shortens sleep latency via triethylene glycol compounds.',
       'Enhances mental clarity, executive function, and psychomotor speed under chronic stress.'
@@ -217,7 +217,7 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
       { name: 'Triethylene Glycol', mechanism: 'Hypnogenic natural molecule demonstrated to induce physiologic slow-wave non-REM sleep.' }
     ],
     scientificResearch: {
-      summary: 'Dozens of double-blind, randomized, placebo-controlled human clinical trials have established Ashwagandha (specifically full-spectrum KSM-66 and Shoden extracts) as a premier botanical for systemic stress reduction, cortisol suppression, cognitive enhancement, and endocrine balance.',
+      summary: 'Studied in human trials for stress and sleep. Plajah has not reviewed the strength of this evidence.',
       keyFindings: [
         'A 60-day randomized controlled trial in 64 stressed adults showed a 27.9% reduction in serum cortisol and a 44% reduction on the Perceived Stress Scale (PSS).',
         'Meta-analyses confirm significant improvements in VO2 max, muscle recovery, sleep efficiency, and subjective well-being compared to placebo.',
@@ -266,7 +266,6 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
     traditions: ['Ayurveda', 'Indigenous & Folk Herbalism'],
     primaryActions: ['Adaptogen', 'Antioxidant', 'Antimicrobial', 'Bronchodilator', 'Radioprotective', 'Cardioprotective'],
     bodyBenefits: [
-      'Normalizes physiological blood glucose and lipid panels through pancreatic beta-cell support.',
       'Acts as a natural bronchodilator and expectorant, clearing phlegm and supporting respiratory volume.',
       'Protects organs and cellular membranes from heavy metal toxicity and industrial environmental pollutants.',
       'Inhibits inflammatory COX-2 and 5-LOX enzymes, easing joint stiffness and systemic soreness.'
@@ -283,7 +282,7 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
       { name: 'Ursolic & Oleanolic Acids', mechanism: 'Triterpenes that promote metabolic homeostasis and cellular cytoprotection.' }
     ],
     scientificResearch: {
-      summary: 'Comprehensive clinical studies demonstrate that Tulsi acts as an environmental adaptogen, shielding the human organism from physical, chemical, metabolic, and psychological stress while enhancing cellular antioxidant defenses.',
+      summary: 'Tulsi is traditionally used as an adaptogen and is studied for stress and metabolic health. Plajah has not reviewed the strength of this evidence.',
       keyFindings: [
         'A comprehensive review of 24 human clinical studies showed consistent improvements in metabolic syndrome parameters, blood glucose regulation, and psychological stress scores.',
         'Double-blind studies demonstrated a 39% reduction in generalized anxiety symptoms, forgetfulness, and stress-related sleep disruptions.',
@@ -338,9 +337,7 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
       'Stimulates bile secretion from the gallbladder, optimizing fat digestion and liver detoxification pathways.'
     ],
     mindBenefits: [
-      'Crosses the blood-brain barrier to upregulate Brain-Derived Neurotrophic Factor (BDNF), reversing neurodegenerative decline.',
       'Binds to and assists in clearing amyloid-beta plaques associated with neuro-inflammatory cognitive decline.',
-      'Modulates dopamine and serotonin neurochemistry, demonstrating significant antidepressant efficacy in clinical trials.',
       'Protects cerebral micro-vessels against oxidative ischemic damage.'
     ],
     activePhytochemicals: [
@@ -349,7 +346,7 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
       { name: 'Turmerones (ar-turmerone)', mechanism: 'Volatile essential oils that stimulate neural stem cell proliferation and drastically enhance curcumin intestinal absorption.' }
     ],
     scientificResearch: {
-      summary: 'With over 15,000 published scientific papers and hundreds of human clinical trials, curcumin is one of the most thoroughly validated botanical compounds on Earth, exhibiting remarkable efficacy across rheumatoid conditions, metabolic syndrome, and cognitive longevity.',
+      summary: 'Curcumin has been widely studied, including for joint and metabolic conditions. Plajah has not reviewed the strength of this evidence.',
       keyFindings: [
         'A landmark randomized trial showed 1,000 mg of bio-enhanced curcumin was as effective as 50 mg diclofenac sodium for rheumatoid knee osteoarthritis, with zero gastrointestinal adverse events.',
         'A UCLA 18-month double-blind study revealed a 28% improvement in memory tests and significant reductions in amyloid and tau brain signals measured via PET scan.',
@@ -400,7 +397,7 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
     primaryActions: ['Primary Adaptogen', 'Nootropic Ergogenic', 'Mitochondrial Energizer', 'Dopaminergic Tonic', 'Anti-fatigue'],
     bodyBenefits: [
       'Increases cellular ATP synthesis in muscle and liver tissue during extreme physical exertion.',
-      'Prevents exercise-induced muscle damage and accelerates post-workout recovery intervals.',
+      'Studied for muscle damage and recovery after exercise.',
       'Improves cardiovascular efficiency under high-altitude hypoxic and physical stress conditions.',
       'Stimulates neuropeptide Y and heat shock proteins (Hsp70), protecting cells against oxidative damage.'
     ],
@@ -416,7 +413,7 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
       { name: 'Tyrosol', mechanism: 'Phenolic antioxidant that prevents lipid peroxidation and modulates cellular longevity pathways.' }
     ],
     scientificResearch: {
-      summary: 'Extensively studied by Soviet sports scientists, space program researchers, and modern Western clinical teams, Rhodiola is the definitive adaptogen for acute and chronic physical and mental fatigue.',
+      summary: 'Rhodiola is studied for physical and mental fatigue. Plajah has not reviewed the strength of this evidence.',
       keyFindings: [
         'Double-blind crossover trials on night-shift physicians and military cadets showed dramatic reductions in mental fatigue, with cognitive performance restored to near baseline within days.',
         'A Phase III clinical study in individuals with chronic burnout demonstrated significant improvements in emotional exhaustion, attentiveness, and fatigue within 12 weeks.',
@@ -467,8 +464,6 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
     bodyBenefits: [
       'Upregulates endothelial nitric oxide synthase (eNOS), enhancing microvascular perfusion and arterial elasticity.',
       'Supports healthy testosterone levels and erectile function by increasing cavernosal smooth muscle relaxation.',
-      'Enhances natural killer (NK) cell cytotoxicity and antibody production against viral pathogens.',
-      'Improves glucose clearance by enhancing cellular GLUT-4 transporter translocation.'
     ],
     mindBenefits: [
       'Enhances acetylcholine transmission in the hippocampus, boosting working memory and verbal recall.',
@@ -482,7 +477,7 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
       { name: 'Panaxans', mechanism: 'Polysaccharides with profound immunostimulatory and hypoglycemic properties.' }
     ],
     scientificResearch: {
-      summary: 'Renowned as the monarch of traditional Asian pharmacopeias, red ginseng is substantiated by rigorous clinical trials verifying its efficacy for cognitive performance, immune defense, and vascular vitality.',
+      summary: 'Red ginseng has a long history of use and is studied for thinking, immune and circulation effects. Plajah has not reviewed the strength of this evidence.',
       keyFindings: [
         'A meta-analysis of randomized controlled trials demonstrated significant improvements in psychomotor performance, sustained attention, and abstract reasoning.',
         'Randomized trials on Korean Red Ginseng demonstrated marked improvements in vascular erectile hardness and endothelial health without pharmaceutical side effects.',
@@ -539,8 +534,8 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
     mindBenefits: [
       'Crosses the blood-brain barrier to trigger synthesis of Nerve Growth Factor (NGF) and BDNF.',
       'Accelerates synaptic plasticity, dendrite growth, and new neural pathway formation.',
-      'Significantly improves mild cognitive impairment (MCI), memory retrieval, and mental processing speed in clinical trials.',
-      'Alleviates mild depressive symptoms and anxiety by calming neuroinflammation.'
+      'Studied for memory in adults with mild cognitive impairment.',
+      'Studied for low mood and anxiety. It is not a treatment for either.'
     ],
     activePhytochemicals: [
       { name: 'Hericenones (A–I)', mechanism: 'Aromatic compounds isolated from the fruiting body that stimulate the secretion of Nerve Growth Factor in brain astrocytes.' },
@@ -548,7 +543,7 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
       { name: 'Beta-(1,3)-(1,6)-D-Glucans', mechanism: 'Complex fungal polysaccharides that bind dectin-1 receptors on immune macrophages to coordinate immune homeostasis.' }
     ],
     scientificResearch: {
-      summary: 'Lion\'s Mane has emerged as the premier scientifically validated mycological agent for cognitive preservation, neural repair, and gut-mediated mental clarity.',
+      summary: 'Lion\'s Mane is studied for memory, nerves and mood. Plajah has not reviewed the strength of this evidence.',
       keyFindings: [
         'A double-blind, parallel-group clinical trial on adults with mild cognitive impairment showed significant score increases on the cognitive function scale throughout a 16-week Lion\'s Mane regimen.',
         'Clinical studies demonstrate improved sleep quality, reduction in anxiety and depression scores, and heightened subjective clarity within 4 weeks.',
@@ -597,15 +592,13 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
     traditions: ['Traditional Chinese Medicine', 'Daoist Internal Arts'],
     primaryActions: ['Supreme Calming Adaptogen', 'Shen Tonic (Spirit Pacifier)', 'Immunomodulator', 'Hepato-Renal Shield', 'Cardiovascular Tonic'],
     bodyBenefits: [
-      'Balances Th1/Th2 immune responses, calming allergies while enhancing anti-viral immune surveillance.',
+      'Studied for its effect on immune response.',
       'Protects hepatocytes from chemical and metabolic toxic insults via antioxidant ganoderic acids.',
-      'Inhibits ACE (angiotensin-converting enzyme), supporting healthy blood pressure and coronary perfusion.',
       'Mitigates histamine release from mast cells, alleviating seasonal respiratory hypersensitivities.'
     ],
     mindBenefits: [
       'Profoundly quietens racing thoughts, internal dialogue, and emotional turmoil (classic Shen nourishment).',
       'Extends deep slow-wave restorative sleep without morning grogginess or dependence.',
-      'Reduces subjective anxiety and depressive symptoms linked to systemic immune dysregulation.',
       'Cultivates an internal feeling of serene emotional centeredness, presence, and meditative stillness.'
     ],
     activePhytochemicals: [
@@ -614,7 +607,7 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
       { name: 'Ling Zhi-8 (LZ-8)', mechanism: 'Bioactive fungal immunomodulatory protein that prevents autoimmune hypersensitivity and protects organs.' }
     ],
     scientificResearch: {
-      summary: 'Celebrated across millennia of Asian medical texts, modern pharmacology confirms Reishi\'s unique dual capacity to simultaneously modulate immune defense and down-regulate central nervous system hyper-excitability.',
+      summary: 'Reishi has a long history of use and is studied for immune response. Plajah has not reviewed the strength of this evidence.',
       keyFindings: [
         'A comprehensive Cochrane systematic review documented significant improvements in immune response parameters and quality of life in clinical cohorts.',
         'Randomized trials demonstrated increased total sleep time, non-REM sleep latency reduction, and increased REM sleep duration through GABAergic modulation.',
@@ -680,7 +673,7 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
       { name: 'Bisabolol', mechanism: 'Anti-spasmodic, anti-ulcer, and antimicrobial monocyclic sesquiterpene alcohol.' }
     ],
     scientificResearch: {
-      summary: 'German Chamomile is one of the world\'s oldest and most reliably documented herbal medicines, supported by human trials verifying its efficacy for generalized anxiety disorder, insomnia, and gastrointestinal spasm.',
+      summary: 'German chamomile has a long history of use and is studied for anxiety, sleep and digestion. Plajah has not reviewed the strength of this evidence.',
       keyFindings: [
         'A randomized, double-blind, placebo-controlled trial in patients with Generalized Anxiety Disorder (GAD) demonstrated a clinically and statistically significant reduction in anxiety scores.',
         'Clinical studies in postpartum women and elderly cohorts demonstrated significant improvements in sleep quality and depressive symptoms.',
@@ -730,7 +723,7 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
     primaryActions: ['Master Hepatoprotective', 'Hepatic Cell Regenerator', 'Antioxidant', 'Phase I/II Detox Modulator'],
     bodyBenefits: [
       'Stimulates nucleolar polymerase A in hepatocytes, accelerating ribosome synthesis and liver tissue regeneration.',
-      'Acts as a membrane stabilizer, preventing liver cell uptake of environmental toxins, alcohol metabolites, and mycotoxins.',
+      'Studied as a liver-protective extract.',
       'Increases hepatic glutathione levels by up to 35%, fortifying primary intracellular antioxidant defense.',
       'Promotes healthy insulin sensitivity and reduces visceral adiposity by suppressing hepatic steatosis.'
     ],
@@ -746,7 +739,7 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
       { name: 'Taxifolin', mechanism: 'Powerful flavonoid precursor with anti-inflammatory and anti-glycation properties.' }
     ],
     scientificResearch: {
-      summary: 'Silymarin from Milk Thistle is the world\'s premier botanical medicine for liver pathologies, recognized in hospital emergency settings as an intravenous antidote for death-cap mushroom (Amanita phalloides) poisoning and substantiated by dozens of clinical trials.',
+      summary: 'Milk thistle is studied for liver conditions. A hospital medicine given by injection for death cap mushroom poisoning is made from this plant, but the herb or a supplement does not treat poisoning. Suspected poisoning is an emergency. Plajah has not reviewed the strength of this evidence.',
       keyFindings: [
         'Clinical trials in patients with non-alcoholic fatty liver disease (NAFLD) and viral hepatitis demonstrate significant reductions in ALT, AST, and liver stiffness markers.',
         'Randomized controlled trials confirm significant increases in serum superoxide dismutase (SOD) and glutathione peroxidase (GPx).',
@@ -797,7 +790,6 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
     bodyBenefits: [
       'Scavenges free radicals in lipid-rich central nervous system tissue, inhibiting lipid peroxidation.',
       'Exhibits gentle bronchodilator activity via calcium channel antagonism in pulmonary tissue.',
-      'Supports healthy blood pressure by stimulating cerebral microvascular nitric oxide release.',
       'Attenuates systemic stress response by regulating heat shock protein (Hsp70) expression.'
     ],
     mindBenefits: [
@@ -812,7 +804,7 @@ export const BOTANICAL_HERBS: BotanicalHerb[] = [
       { name: 'Luteolin & Apigenin', mechanism: 'Flavonoids that suppress microglial neuroinflammation and preserve cerebral vascular integrity.' }
     ],
     scientificResearch: {
-      summary: 'Supported by numerous randomized, double-blind, placebo-controlled human trials, Bacopa is universally recognized in modern neurobiology as one of the few botanical substances clinically proven to enhance memory retention and cognitive processing speed.',
+      summary: 'Bacopa is studied for memory and speed of thinking. Plajah has not reviewed the strength of this evidence.',
       keyFindings: [
         'A rigorous meta-analysis of randomized controlled trials confirmed that Bacopa significantly improves cognitive speed, attention span, and verbal learning retention after 8–12 weeks of continuous use.',
         'Human trials demonstrated a statistically significant reduction in the rate of forgetting newly acquired information in healthy adults.',
@@ -864,8 +856,8 @@ export const ESSENTIAL_MINERALS: MineralNutrient[] = [
     biologicalRole: 'Required cofactor in over 600 enzymatic reactions in the human body. Essential for cellular ATP synthesis, DNA/RNA replication, neuromuscular transmission, and cardiac rhythm stability.',
     bodyBenefits: [
       'Facilitates active transport of calcium and potassium across cellular membranes for muscle contraction and relaxation.',
-      'Promotes vascular smooth muscle dilation, normalizing blood pressure and reducing arterial stiffness.',
-      'Improves insulin receptor sensitivity, facilitating efficient glucose uptake into muscle cells.',
+      'Involved in relaxing the muscle in blood vessel walls.',
+      'Involved in how the body handles glucose.',
       'Essential structural component of hydroxyapatite crystal lattice in bone mineral matrix.'
     ],
     mindBenefits: [
@@ -883,7 +875,7 @@ export const ESSENTIAL_MINERALS: MineralNutrient[] = [
     dietarySources: ['Pumpkin seeds (pepitas)', 'Dark leafy greens (spinach, Swiss chard)', 'Raw cacao / 85%+ dark chocolate', 'Wild Atlantic salmon', 'Avocados', 'Black beans'],
     deficiencySigns: ['Muscle twitches, nocturnal leg cramps', 'Restless legs syndrome', 'Anxiety and heart palpitations', 'Insomnia and shallow sleep', 'Fatigue and carbohydrate cravings'],
     clinicalResearch: {
-      summary: 'Modern agricultural soil depletion has left an estimated 50–60% of the Western population magnesium-deficient. Clinical trials overwhelmingly validate magnesium supplementation for hypertension, glycemic control, migraine prophylaxis, and depression.',
+      summary: 'Magnesium is an essential mineral, studied for blood pressure, blood sugar, migraine and mood. It does not replace treatment. Plajah has not reviewed the strength of this evidence.',
       evidenceLevel: 'Extensive Human Clinical Trials',
       citations: [
         'Slutsky I et al., Neuron. 2010; 65(2): 165-177.',
@@ -903,25 +895,24 @@ export const ESSENTIAL_MINERALS: MineralNutrient[] = [
     biologicalRole: 'Structural component of over 3,000 zinc-finger transcription proteins regulating gene expression. Critical for DNA polymerase activity, cellular replication, wound re-epithelialization, and gustatory taste perception.',
     bodyBenefits: [
       'Catalyzes development and activation of T-lymphocytes (T-cells) and natural killer (NK) cells.',
-      'Inhibits viral replication within respiratory mucosal cells, significantly reducing duration of common colds.',
+      'Studied for how long common colds last.',
       'Essential cofactor for testicular Leydig cells and steroidogenesis for healthy testosterone synthesis.',
-      'Maintains integrity of the intestinal epithelial tight junctions, preventing leaky gut syndrome.'
+      'Involved in keeping the lining of the gut intact.'
     ],
     mindBenefits: [
       'Concentrated within synaptic vesicles of glutamatergic neurons, fine-tuning neurotransmission.',
       'Promotes conversion of vitamin B6 to its active P-5-P form, which synthesizes serotonin and GABA.',
       'Exhibits neuroprotective antioxidant activity in the hippocampus against heavy metal toxicity.',
-      'Clinical studies show meaningful reductions in depressive symptom scores when combined with antidepressants.'
     ],
     formsAndBioavailability: [
       { form: 'Zinc Picolinate', bestFor: 'Maximum systemic absorption and immune support', absorptionNotes: 'Bound to picolinic acid, a natural pancreatic chelator that optimizes intestinal absorption.' },
       { form: 'Zinc Bisglycinate', bestFor: 'Sensitive stomachs and daily nutritional maintenance', absorptionNotes: 'Chelated to two glycine molecules; bypasses competitive mineral absorption channels.' },
-      { form: 'Zinc Carnosine (Polaprezinc)', bestFor: 'Gastric ulcers, gastritis, and intestinal permeability', absorptionNotes: 'Adheres specifically to damaged stomach and intestinal mucosa to stimulate local tissue healing.' }
+      { form: 'Zinc Carnosine (Polaprezinc)', bestFor: 'Studied for stomach lining support', absorptionNotes: 'Adheres specifically to damaged stomach and intestinal mucosa to stimulate local tissue healing.' }
     ],
     dietarySources: ['Wild oysters (richest known food source)', 'Grass-fed beef', 'Pumpkin seeds', 'Lentils and chickpeas', 'Cashews', 'Egg yolks'],
     deficiencySigns: ['Loss of taste or smell acuity (hypogeusia)', 'White spots on fingernails (leukonychia)', 'Frequent respiratory infections', 'Impaired wound healing', 'Hair thinning and acne'],
     clinicalResearch: {
-      summary: 'The World Health Organization recognizes zinc deficiency as a major global contributor to immune impairment. Clinical trials demonstrate that zinc lozenges administered at cold onset reduce illness duration by 33%.',
+      summary: 'Zinc deficiency weakens immunity. Zinc lozenges are studied for shortening colds. Plajah has not reviewed the strength of this evidence.',
       evidenceLevel: 'Extensive Human Clinical Trials',
       citations: [
         'Hemilä H. JRSM Open. 2017; 8(5): 2054270417694291.',
@@ -942,7 +933,6 @@ export const ESSENTIAL_MINERALS: MineralNutrient[] = [
     bodyBenefits: [
       'Protects cellular membranes from reactive oxygen species and lipid hydroperoxides.',
       'Crucial for thyroid deiodinase enzymes converting inactive T4 hormone into active metabolic T3.',
-      'Reduces thyroid peroxidase (TPO) antibodies in patients with Hashimoto\'s autoimmune thyroiditis.',
       'Binds environmental mercury, cadmium, and lead, neutralizing their toxic enzymatic affinity.'
     ],
     mindBenefits: [
@@ -958,7 +948,7 @@ export const ESSENTIAL_MINERALS: MineralNutrient[] = [
     dietarySources: ['Brazil nuts (1–2 nuts provide 100% of daily requirement)', 'Wild yellowfin tuna', 'Halibut and sardines', 'Pasture-raised eggs', 'Shiitake mushrooms'],
     deficiencySigns: ['Hypothyroidism symptoms (fatigue, cold intolerance, weight gain)', 'Muscle weakness and cardiomyopathy (Keshan disease)', 'Weakened immunity and chronic viral susceptibility'],
     clinicalResearch: {
-      summary: 'Pivotal randomized clinical trials including the Swedish KiSel-10 study demonstrated that combined selenium and CoQ10 supplementation in older adults cut cardiovascular mortality by 54% and preserved physical vitality.',
+      summary: 'Selenium is an essential trace mineral, studied with CoQ10 for heart health in older adults. Too much is harmful. Plajah has not reviewed the strength of this evidence.',
       evidenceLevel: 'Extensive Human Clinical Trials',
       citations: [
         'Alehagen U et al., Int J Cardiol. 2013; 167(5): 1860-1866.',
@@ -977,25 +967,21 @@ export const ESSENTIAL_MINERALS: MineralNutrient[] = [
     imageUrl: '/holistic/potassium.jpg',
     biologicalRole: 'The major intracellular cation in human cells. Powers the cellular sodium-potassium pump (Na+/K+-ATPase), generating the resting membrane potential that allows nerve firing, heart muscle contraction, and fluid volume homeostasis.',
     bodyBenefits: [
-      'Directly antagonizes sodium retention, promoting vasodilation and significantly lowering systolic blood pressure.',
-      'Reduces risk of stroke, cardiac arrhythmias, and left ventricular hypertrophy.',
-      'Prevents calcium loss in urine, safeguarding bone mineral density and preventing kidney stone formation.',
+      'Helps balance sodium; diets rich in potassium are linked with healthier blood pressure.',
       'Essential for glycogen storage inside muscle cells, fueling athletic performance and explosive output.'
     ],
     mindBenefits: [
       'Ensures rapid, unhindered synaptic electrical transmission across cerebral neural networks.',
       'Mitigates the physical and neurological tremors associated with sympathetic nervous overload.',
-      'Assists in cerebral blood flow regulation, preventing dizziness and orthostatic hypotension.',
-      'Improves mental clarity by eliminating cellular metabolic acidity and lactic build-up.'
     ],
     formsAndBioavailability: [
-      { form: 'Potassium Citrate', bestFor: 'Systemic alkalinization, kidney stone prevention, blood pressure', absorptionNotes: 'Metabolizes to bicarbonate in the body, providing alkalizing systemic benefits.' },
+      { form: 'Potassium Citrate', bestFor: 'Only on medical advice', absorptionNotes: 'Metabolizes to bicarbonate in the body, providing alkalizing systemic benefits.' },
       { form: 'Potassium Chloride', bestFor: 'Electrolyte rehydration formulas and athletic replacement', absorptionNotes: 'Rapidly dissociates into elemental ions for immediate osmotic re-balancing.' }
     ],
     dietarySources: ['Avocados (twice the potassium of bananas)', 'Coconut water', 'Baked sweet potatoes with skin', 'Wild-caught salmon', 'Spinach and beet greens', 'Bananas'],
     deficiencySigns: ['Muscle cramps, weakness, and heavy limb sensations', 'Heart flutters and irregular heartbeat (arrhythmias)', 'Elevated blood pressure', 'Chronic fatigue and digestive constipation'],
     clinicalResearch: {
-      summary: 'Extensive epidemiological studies and clinical trials demonstrate that increasing potassium intake while reducing sodium is one of the most effective non-pharmacological interventions for hypertension and stroke reduction.',
+      summary: 'Diets higher in potassium and lower in sodium are widely advised for blood pressure. Supplements are different: ask a doctor first. Plajah has not reviewed the strength of this evidence.',
       evidenceLevel: 'Extensive Human Clinical Trials',
       citations: [
         'Aburto NJ et al., BMJ. 2013; 346: f1378.',
@@ -1018,7 +1004,7 @@ export const VITAL_ENZYMES: BioEnzyme[] = [
     type: 'Proteolytic / Systemic',
     naturalSource: 'Stems and juice of fresh Pineapple (Ananas comosus)',
     imageUrl: '/holistic/bromelain.jpg',
-    mechanismOfAction: 'A complex mixture of sulfhydryl-containing proteolytic enzymes that hydrolyze peptide bonds. When taken between meals, it is absorbed intact across the intestinal mucosa into the bloodstream, where it selectively degrades circulating immune complexes, inhibits inflammatory thromboxane, and down-regulates PGE2.',
+    mechanismOfAction: 'A mixture of protein-digesting enzymes from pineapple. How much reaches the bloodstream, and what it does there, is still being studied.',
     bodyBenefits: [
       'Accelerates healing and resolution of hematomas, swelling, and surgical trauma (frequently used post-cosmetic surgery).',
       'Breaks down excessive fibrin deposits in inflamed joints, easing pain in osteoarthritis.',
@@ -1027,11 +1013,10 @@ export const VITAL_ENZYMES: BioEnzyme[] = [
     ],
     mindBenefits: [
       'Reduces systemic cytokine-mediated neuroinflammation that contributes to fatigue and brain fog.',
-      'Improves cerebral micro-perfusion by reducing blood viscosity and micro-thrombi formation.',
       'Promotes post-concussion tissue recovery and reduces headaches originating from sinus inflammation.'
     ],
     clinicalResearch: {
-      summary: 'Decades of European and American orthopedic and ENT clinical trials validate oral bromelain as a potent, safe natural anti-inflammatory agent comparable to standard NSAIDs for acute musculoskeletal injuries.',
+      summary: 'Bromelain is studied for swelling and pain after injury or surgery. It does not replace prescribed medicine. Plajah has not reviewed the strength of this evidence.',
       keyFindings: [
         'Double-blind randomized trials show dramatic reductions in pain, facial swelling, and post-operative recovery time following third molar extraction.',
         'Meta-analyses support its effectiveness in reducing knee joint tenderness and swelling in osteoarthritis.',
@@ -1051,24 +1036,21 @@ export const VITAL_ENZYMES: BioEnzyme[] = [
     type: 'Proteolytic / Systemic',
     naturalSource: 'Originally isolated from the non-pathogenic enterobacterium Serratia E-15 inhabiting the silkworm gut',
     imageUrl: '/holistic/serrapeptase.jpg',
-    mechanismOfAction: 'A potent extracellular endopeptidase that binds to alpha-2-macroglobulin in blood, selectively cleaving dead, non-living necrotic tissue, dead arterial plaque, fibrotic scar tissue, and excess fibrin without harming living arterial walls or healthy connective tissue.',
+    mechanismOfAction: 'A protein-digesting enzyme. Claims that it clears arterial plaque or scar tissue are not established.',
     bodyBenefits: [
-      'Dissolves dead fibrotic scar tissue and micro-thrombi, supporting healthy arterial lumen flow.',
-      'Clears dense mucous and biofilm formations in the bronchial passages and sinus cavities.',
+      'Studied for mucus in sinus and airway conditions.',
       'Reduces pain by hydrolyzing bradykinin, the primary amine mediator responsible for triggering peripheral pain signals.',
       'Accelerates tissue healing in sports injuries, carpal tunnel syndrome, and fibrocystic breast tissue.'
     ],
     mindBenefits: [
       'Reduces vascular inflammation that hinders cerebral oxygen delivery.',
-      'Assists in breaking down protective bacterial biofilms that shelter chronic stealth pathogens.',
       'Eases tension headaches caused by suboccipital muscular spasms and micro-vascular congestion.'
     ],
     clinicalResearch: {
-      summary: 'Extensively prescribed in Japan and Germany for over 40 years as an ethical anti-inflammatory medicine, Serrapeptase has demonstrated robust clinical efficacy across respiratory, surgical, and otorhinolaryngological conditions.',
+      summary: 'Serrapeptase is studied for swelling and mucus. Plajah has not reviewed the strength of this evidence.',
       keyFindings: [
         'Multicenter double-blind trials demonstrate significant reduction in postoperative buccal swelling and pain.',
         'Clinical studies in chronic airway disease show marked reductions in sputum volume, viscosity, and neutrophil counts.',
-        'Demonstrates potent synergy with antibiotics by dismantling bacterial biofilm shields.'
       ],
       citations: [
         'Tachibana M et al., J Int Med Res. 1984; 12(1): 52-57.',
@@ -1084,12 +1066,8 @@ export const VITAL_ENZYMES: BioEnzyme[] = [
     type: 'Proteolytic / Systemic',
     naturalSource: 'Traditional Japanese fermented soybean dish Natto, produced by Bacillus subtilis var. natto',
     imageUrl: '/holistic/nattokinase.jpg',
-    mechanismOfAction: 'A serine protease of the subtilisin family that directly cleaves cross-linked fibrin meshes in blood clots, while simultaneously stimulating the release of tissue plasminogen activator (t-PA) and inactivating plasminogen activator inhibitor 1 (PAI-1).',
+    mechanismOfAction: 'A protein-digesting enzyme from natto, studied for its effect on fibrin, a protein involved in clotting.',
     bodyBenefits: [
-      'Directly dissolves intravascular fibrin clots and reduces whole blood viscosity.',
-      'Supports healthy blood pressure by cleaving angiotensin II and inhibiting plasma renin activity.',
-      'Prevents deep vein thrombosis (DVT) during long-haul flights and prolonged immobility.',
-      'Promotes arterial compliance and dissolves micro-thrombi in peripheral vascular disease.'
     ],
     mindBenefits: [
       'Enhances microvascular capillary blood flow in the cerebral cortex, reducing transient ischemic risk.',
@@ -1097,10 +1075,9 @@ export const VITAL_ENZYMES: BioEnzyme[] = [
       'Protects hippocampal tissue from ischemic reperfusion injury in neurovascular models.'
     ],
     clinicalResearch: {
-      summary: 'Discovered in 1980 by Dr. Hiroyuki Sumi at Chicago University, Nattokinase is regarded as one of the most potent natural fibrinolytic agents discovered, substantiated by human cardiovascular trials.',
+      summary: 'Nattokinase is studied for effects on clotting and blood pressure. It does not treat or prevent blood clots. Do not combine it with blood thinners without a doctor. Plajah has not reviewed the strength of this evidence.',
       keyFindings: [
         'A human clinical trial in 86 patients showed significant reductions in systolic and diastolic blood pressure after 8 weeks.',
-        'The LONFLIT randomized trial in high-risk airline passengers demonstrated that oral Nattokinase completely prevented deep vein thrombosis compared to controls.',
         'Studies verify long-lasting fibrinolytic activity in human blood persisting for over 8–12 hours after a single oral dose.'
       ],
       citations: [
@@ -1108,7 +1085,7 @@ export const VITAL_ENZYMES: BioEnzyme[] = [
         'Cesarone MR et al., Angiology. 2003; 54(5): 531-539.'
       ]
     },
-    optimalAdministration: '2,000 to 4,000 Fibrinolytic Units (FU) daily taken before bedtime on an empty stomach (fibrinolytic events most frequently occur during early morning sleep hours).',
+    optimalAdministration: '2,000 to 4,000 Fibrinolytic Units (FU) is the range usually sold. Ask a doctor before taking it.',
     safetyNotes: 'Do not combine with prescription blood thinners (Coumadin, Eliquis, Plavix) without strict hematological supervision. Ensure vitamin K2 is removed if taking vitamin K-sensitive anticoagulants.'
   },
   {
@@ -1119,23 +1096,22 @@ export const VITAL_ENZYMES: BioEnzyme[] = [
     imageUrl: '/holistic/coq10.jpg',
     mechanismOfAction: 'An essential lipid-soluble electron transporter in the mitochondrial electron transport chain (Complex I and II to Complex III), driving oxidative phosphorylation to generate over 95% of human cellular ATP energy. In its reduced form (Ubiquinol), it is the primary lipophilic antioxidant in cell membranes.',
     bodyBenefits: [
-      'Powers the ceaseless pumping action of myocardial cardiac muscle cells, improving ejection fraction in heart failure.',
+      'Studied alongside standard treatment for heart failure. It does not replace that treatment.',
       'Replenishes critical mitochondrial cofactors depleted by cholesterol-lowering statin drugs.',
       'Improves muscular endurance, reduces post-exercise lactic acid accumulation, and speeds recovery.',
       'Protects vascular endothelial cell walls from lipid peroxidation of low-density lipoproteins (ox-LDL).'
     ],
     mindBenefits: [
       'Restores mitochondrial bioenergetics in brain cortical neurons, combating chronic mental exhaustion.',
-      'Clinically proven to reduce frequency, duration, and severity of migraine headaches.',
+      'Studied for migraine.',
       'Shields striatal dopaminergic neurons from oxidative apoptosis.',
       'Enhances psychomotor speed and working focus in aging populations.'
     ],
     clinicalResearch: {
-      summary: 'The landmark Q-SYMBIO randomized double-blind clinical trial demonstrated that CoQ10 supplementation in chronic heart failure cut cardiovascular mortality in half and dramatically reduced hospitalizations.',
+      summary: 'CoQ10 is studied alongside standard care in chronic heart failure. It does not replace that care. Plajah has not reviewed the strength of this evidence.',
       keyFindings: [
         'The Q-SYMBIO trial in 420 patients demonstrated a 43% reduction in major adverse cardiovascular events and 50% lower cardiovascular mortality.',
         'Double-blind studies show a 50% or greater reduction in migraine attack frequency in over 47% of patients.',
-        'Reverses statin-induced myopathy (muscle aches and fatigue) in clinical cohorts.'
       ],
       citations: [
         'Mortensen SA et al., JACC Heart Fail. 2014; 2(6): 641-649.',
@@ -1144,7 +1120,7 @@ export const VITAL_ENZYMES: BioEnzyme[] = [
       ]
     },
     optimalAdministration: '100–300 mg daily of reduced Ubiquinol (3–8 times more bioavailable than oxidized ubiquinone), taken with a fat-containing meal.',
-    safetyNotes: 'Remarkably safe with virtually zero toxic threshold. May mildly lower blood sugar in diabetics.'
+    safetyNotes: 'Often well tolerated. May lower blood sugar and may interact with warfarin and blood pressure medicine.'
   }
 ];
 
@@ -1163,14 +1139,13 @@ export const FUNCTIONAL_FOODS: FunctionalFoodDrink[] = [
     bodyBenefits: [
       'Potent full-spectrum joint lubrication and cartilage inflammation relief.',
       'Soothes gastrointestinal mucosal inflammation and relieves evening bloating.',
-      'Regulates nocturnal glucose stability, preventing cortisol spikes during sleep.'
     ],
     mindBenefits: [
       'Gently promotes neurogenesis and calms evening rumination and mental chatter.',
       'Creates a grounding, comforting sensory ritual that triggers parasympathetic rest.'
     ],
     keyCompounds: ['Curcuminoids (Turmeric)', 'Gingerols (Fresh Ginger)', 'Piperine (Black Pepper)', 'Cinnamaldehyde (Ceylon Cinnamon)', 'Medium-Chain Triglycerides (Coconut oil / Ghee)'],
-    scientificBacking: 'Combining turmeric with black pepper (piperine) enhances systemic curcumin bioavailability by up to 2,000%, while healthy saturated fats in ghee or coconut milk allow hydrophobic polyphenols to form micelles for active lymph-system absorption.',
+    scientificBacking: 'Black pepper (piperine) and fat are studied as ways to improve how much curcumin the body absorbs. Plajah has not reviewed the strength of this evidence.',
     traditionalLore: 'Given for thousands of years by Indian grandmothers (Dadis) to family members experiencing aches, chills, or emotional grief. Revered as an embodiment of the golden light of the sun bottled in medicinal form.',
     recipeOrRitual: {
       ingredients: [
@@ -1202,7 +1177,6 @@ export const FUNCTIONAL_FOODS: FunctionalFoodDrink[] = [
     bodyBenefits: [
       'Highest known concentration of Epigallocatechin gallate (EGCG), a master longevity polyphenol.',
       'Accelerates cellular fat oxidation (thermogenesis) during exercise by up to 17%.',
-      'Provides rich chlorophyll for cellular detoxification and clean metabolic alkalinity.'
     ],
     mindBenefits: [
       'High concentrations of L-Theanine induce clean, coherent Alpha brainwaves (8–12 Hz).',
@@ -1210,7 +1184,7 @@ export const FUNCTIONAL_FOODS: FunctionalFoodDrink[] = [
       'Supports sustained focus, working memory, and creative flow states for 4–6 continuous hours.'
     ],
     keyCompounds: ['L-Theanine (Glutamic acid analog)', 'EGCG (Epigallocatechin Gallate)', 'Chlorophyll', 'Quercetin', 'Caffeine (complexed with tannins)'],
-    scientificBacking: 'Electroencephalogram (EEG) research verifies that the exact stoichiometric ratio of L-Theanine and caffeine in shaded green tea stimulates prefrontal alpha brainwave bands, enhancing task accuracy and calming the autonomic nervous system.',
+    scientificBacking: 'L-theanine with caffeine, both found in shaded green tea, is studied for calm attention. Plajah has not reviewed the strength of this evidence.',
     traditionalLore: 'Brought to Japan from China by Zen Master Eisai in 1191 CE. Monks consumed stone-ground powdered tea before prolonged 10-hour Zazen meditation sessions to keep the mind brilliantly sharp yet inwardly peaceful.',
     recipeOrRitual: {
       ingredients: [
@@ -1240,11 +1214,10 @@ export const FUNCTIONAL_FOODS: FunctionalFoodDrink[] = [
       'Nourishes the Kidney essence (Jing) in TCM, fortifying sexual stamina and adrenal resilience.'
     ],
     mindBenefits: [
-      'Eliminates systemic physical and mental fatigue resulting from over-work and chronic depletion.',
       'Supports steady, clean physiological drive and motivation without adrenal exhaustion.'
     ],
     keyCompounds: ['Cordycepin (3\'-deoxyadenosine)', 'Adenosine', 'Cordycepic Acid (D-mannitol)', 'Sterols (Ergosterol)', 'Polysaccharides'],
-    scientificBacking: 'Cordycepin structurally mimics cellular adenosine, directly stimulating the synthesis of ATP within mitochondrial matrices while relaxing bronchial smooth muscle for increased lung oxygen uptake.',
+    scientificBacking: 'Cordyceps is studied for exercise capacity and breathing. Plajah has not reviewed the strength of this evidence.',
     traditionalLore: 'Discovered centuries ago by Tibetan yak herders who noticed that when their yaks grazed on high alpine fungi at 14,000 feet, they became miraculously energetic, playful, and robust against sub-zero mountain blizzards.',
     recipeOrRitual: {
       ingredients: [
@@ -1269,7 +1242,7 @@ export const FUNCTIONAL_FOODS: FunctionalFoodDrink[] = [
     imageUrl: '/holistic/hibiscus.jpg',
     originTradition: 'Ancient Egyptian (Karkadeh) & Caribbean Sorrel Traditions',
     bodyBenefits: [
-      'Inhibits angiotensin-converting enzyme (ACE) naturally, significantly reducing high blood pressure.',
+      'Studied for its effect on blood pressure.',
       'Packed with natural bioflavonoids and vitamin C, stimulating collagen cross-linking and vascular integrity.',
       'Promotes gentle renal fluid clearance without disturbing electrolyte balance.'
     ],
@@ -1278,7 +1251,7 @@ export const FUNCTIONAL_FOODS: FunctionalFoodDrink[] = [
       'Protects cerebral capillary walls against oxidative micro-damage.'
     ],
     keyCompounds: ['Delphinidin & Cyanidin Anthocyanins', 'Hibiscic Acid', 'Natural Vitamin C Complex', 'Protocatechuic Acid'],
-    scientificBacking: 'Randomized controlled trials published in the Journal of Nutrition found that drinking 3 cups of hibiscus tea daily lowered systolic blood pressure by 7.2 mmHg, matching low-dose ACE inhibitor medications without side effects.',
+    scientificBacking: 'Trials of hibiscus tea have reported modest falls in blood pressure. It does not replace blood pressure medicine and may add to its effect. Plajah has not reviewed the strength of this evidence.',
     traditionalLore: 'Known as Karkadeh in the Nile Valley, where it was consumed by Pharaohs to maintain a cool, composed mind in desert heat. Served at joyful wedding celebrations throughout North Africa and the Caribbean.',
     recipeOrRitual: {
       ingredients: [
@@ -1324,7 +1297,7 @@ export const MIND_BODY_PRACTICES: MindBodyPractice[] = [
       'Reduces systemic cortisol and pro-inflammatory cytokines (IL-6, TNF-alpha) related to chronic anxiety.'
     ],
     whatTraditionSays: 'Taiji embodies the dynamic harmony of Yin (receptive, sinking, yielding) and Yang (expansive, rooting, expressing). The body moves from the Dantian (the internal lower energetic ocean below the navel). "Sink the Qi to the Dantian, suspend the crown of the head as if by a silk thread from heaven, and let movement originate from the waist like a wheel."',
-    whatModernScienceSays: 'Harvard Medical School neuroscientists describe Tai Chi as "moving medication." Research shows it activates the default mode network calming response, stimulates vagal tone, enhances heart rate variability (HRV), and releases BDNF through slow, complex bilateral motor coordination.',
+    whatModernScienceSays: 'Studied for its effects on calm, balance, coordination and heart rate variability.',
     coreMovementsOrTechniques: [
       {
         name: 'Opening the Stance (Qi Shi)',
@@ -1367,7 +1340,7 @@ export const MIND_BODY_PRACTICES: MindBodyPractice[] = [
       'Balances cerebral hemisphere synchronization through bilateral symmetric stretches.'
     ],
     whatTraditionSays: 'Each movement acts upon a specific organ and meridian network. "Two Hands Hold up the Heavens" regulates the Triple Burner (San Jiao); "Drawing the Bow" opens the Lung meridian and strengthens the kidneys; "Turning the Head to Look Behind" dispels the Five Fatigues and Seven Injuries.',
-    whatModernScienceSays: 'Clinical studies in medical journals confirm that regular practice of Ba Duan Jin significantly reduces systolic blood pressure, improves balance and lumbar flexibility, elevates mood, and stimulates endogenous immune interferon synthesis.',
+    whatModernScienceSays: 'Studies have looked at its effects on blood pressure, balance, flexibility and mood. Plajah has not reviewed the strength of this evidence.',
     coreMovementsOrTechniques: [
       {
         name: 'Two Hands Hold Up the Heavens (Shuang Shou Tuo Tian)',
@@ -1400,7 +1373,7 @@ export const MIND_BODY_PRACTICES: MindBodyPractice[] = [
     physicalImpact: [
       'Normalizes respiratory cadence to an optimal 4–6 breaths per minute, maximizing gas exchange efficiency.',
       'Stimulates the nasal cycle reflex, modulating cerebral arterial blood flow in opposing brain hemispheres.',
-      'Reduces resting heart rate and lowers systolic blood pressure within 5 minutes of practice.',
+      'May briefly slow the heart rate.',
       'Cleanses and humidifies the nasal passages while increasing nasal nitric oxide uptake.'
     ],
     neurologicalAndMentalImpact: [
@@ -1410,7 +1383,7 @@ export const MIND_BODY_PRACTICES: MindBodyPractice[] = [
       'Promotes deep mental clarity prior to meditation, study, or high-stakes decision making.'
     ],
     whatTraditionSays: 'Purifies the 72,000 Nadis (energy conduits). Inhaling through the left nostril (Ida Nadi) connects with the lunar, cooling, intuitive, parasympathetic current. Inhaling through the right nostril (Pingala Nadi) connects with the solar, warming, logical, sympathetic current. When balanced, energy ascends the central channel (Sushumna Nadi).',
-    whatModernScienceSays: 'Neuro-imaging and autonomic testing show that alternate nostril breathing rapidly modulates sympathetic and parasympathetic balance, stimulates the vagus nerve via baroreceptor sensitivity, and optimizes Heart Rate Variability (HRV).',
+    whatModernScienceSays: 'Studied for its effects on the nervous system and heart rate variability. Plajah has not reviewed the strength of this evidence.',
     coreMovementsOrTechniques: [
       {
         name: 'Vishnu Mudra Hand Position',
@@ -1433,11 +1406,10 @@ export const MIND_BODY_PRACTICES: MindBodyPractice[] = [
     system: 'Pranayama (Breath Science)',
     lineage: 'Classical Yogic Science (Gheranda Samhita)',
     imageUrl: zoneArt('Breath','','Breath'),
-    summary: 'A therapeutic breath practice where the practitioner produces a steady, low-frequency buzzing hum on a long exhalation, accompanied by closing the external senses (Shanmukhi Mudra). The internal acoustic vibration creates a massive surge in endogenous nasal nitric oxide.',
+    summary: 'A breath practice in which you hum steadily on a long exhale, often with the ears and eyes gently covered.',
     physicalImpact: [
-      'Generates a 15-fold increase in nasal airway Nitric Oxide (NO) production, a potent antiviral and vasodilator.',
+      'Humming raises the nitric oxide measured in the nose.',
       'Vibrates the cranial bones, clearing mucus and promoting micro-circulation in the paranasal sinuses.',
-      'Lowers systemic vascular resistance and reduces arterial blood pressure.',
       'Stimulates auricular branches of the vagus nerve in the external ear canal.'
     ],
     neurologicalAndMentalImpact: [
@@ -1447,7 +1419,7 @@ export const MIND_BODY_PRACTICES: MindBodyPractice[] = [
       'Soothes neurogenic tinnitus and tension headaches.'
     ],
     whatTraditionSays: '"The breath sounds like the gentle humming of a female black bee (Bhramari). Through this practice, bliss arises in the hearts of yogis, and the mind becomes completely dissolved in the divine sound (Nada)."',
-    whatModernScienceSays: 'Karolinska Institute researchers confirmed that nasal humming increases nasal nitric oxide exchange by 1500% compared to silent breathing. Nitric oxide dilates pulmonary capillaries and possesses direct antimicrobial and antiviral properties.',
+    whatModernScienceSays: 'Humming raises the nitric oxide measured in the nose. Health benefits from that are not established.',
     coreMovementsOrTechniques: [
       {
         name: 'Shanmukhi Mudra (Closing the Six Gates)',
@@ -1481,7 +1453,7 @@ export const ACUPRESSURE_POINTS: AcupressurePoint[] = [
     anatomicalLocation: 'On the dorsum of the hand, between the 1st and 2nd metacarpal bones, in the middle of the 2nd metacarpal bone on the radial side. At the highest point of the muscle mound when the thumb and index finger are brought together.',
     bodyZone: 'Wrists & Hands',
     imageUrl: zoneArt('Wrists & Hands','LI4','Union Valley'),
-    traditionalIndication: 'The supreme Yuan-Source point of the Large Intestine meridian and the commanding point for all disorders of the head, face, eyes, nose, mouth, and teeth. Clears exterior wind-heat, relieves acute and chronic pain, unblocks stagnation in the entire meridian, and induces labor.',
+    traditionalIndication: 'The supreme Yuan-Source point of the Large Intestine meridian and the commanding point for all disorders of the head, face, eyes, nose, mouth, and teeth. Clears exterior wind-heat, relieves acute and chronic pain, unblocks stagnation in the entire meridian.',
     scientificMechanism: {
       neurovascularPathway: 'Stimulates the first dorsal interosseous muscle, innervated by the deep branch of the ulnar nerve and sensory branches of the radial nerve. Impulses travel up the spinal cord to the periaqueductal gray (PAG) matter in the midbrain, triggering descending pain-inhibitory cascades.',
       activeBiomarkers: [
@@ -1489,7 +1461,7 @@ export const ACUPRESSURE_POINTS: AcupressurePoint[] = [
         'Inhibition of Substance P in spinal dorsal horn',
         'Functional MRI shows deactivation of limbic pain matrices'
       ],
-      clinicalEvidence: 'Extensive randomized trials confirm LI4 acupressure provides rapid, statistically significant relief for tension-type headaches, dental pain, dysmenorrhea, and post-operative nausea.'
+      clinicalEvidence: 'Studied for headache, dental pain, period pain and nausea. Plajah has not reviewed the strength of this evidence.'
     },
     howToStimulate: {
       technique: 'Pinch the fleshy web between thumb and index finger using the opposite thumb on top and index finger underneath. Apply firm, circular pressure toward the bone of the second finger.',
@@ -1518,7 +1490,7 @@ export const ACUPRESSURE_POINTS: AcupressurePoint[] = [
         'Elevates cardiac vagal tone and heart rate variability (HRV)',
         'Local adenosine A1 receptor release'
       ],
-      clinicalEvidence: 'World-renowned medical validation: Cochrane systematic reviews confirm PC6 acupressure and acupuncture are as effective as prescription anti-emetic medications (ondansetron/Zofran) for postoperative nausea, morning sickness, and chemotherapy nausea.'
+      clinicalEvidence: 'Reviews have studied PC6 stimulation for nausea. It does not replace prescribed anti-sickness medicine. Plajah has not reviewed the strength of this evidence.'
     },
     howToStimulate: {
       technique: 'Place three fingers of opposite hand across inner wrist crease to find the 2 cun distance. Press thumb deeply between the two prominent tendons. Massage with steady, firm circular pressure.',
@@ -1547,7 +1519,7 @@ export const ACUPRESSURE_POINTS: AcupressurePoint[] = [
         'Enhances dopamine secretion from adrenal chromaffin cells',
         'Accelerates gastric emptying and improves intestinal peristalsis'
       ],
-      clinicalEvidence: 'Substantiated in over 1,000 biomedical papers: enhances immune natural killer cell activity, speeds post-surgical ileus recovery, reduces fatigue in cancer patients, and strengthens lower limb neuromuscular stamina.'
+      clinicalEvidence: 'Studied for digestion, fatigue and immune measures. Plajah has not reviewed the strength of this evidence.'
     },
     howToStimulate: {
       technique: 'Use thumb or knuckles to apply deep, rhythmic, circular pressure into the tender depression lateral to the shinbone.',
@@ -1573,10 +1545,9 @@ export const ACUPRESSURE_POINTS: AcupressurePoint[] = [
       neurovascularPathway: 'Branches of the deep peroneal nerve and dorsal venous arch of foot. Stimulation decreases sympathetic vascular tone, dilates peripheral arterioles, and down-regulates stress-induced hypothalamic activation.',
       activeBiomarkers: [
         'Suppresses norepinephrine release from sympathetic nerve endings',
-        'Reduces blood pressure via endothelial nitric oxide release',
         'Normalizes EEG theta/alpha rhythms in emotional distress'
       ],
-      clinicalEvidence: 'Frequently paired with LI4 (the celebrated "Four Gates" / Si Guan combination) to treat generalized anxiety, intractable tension headaches, depression, and severe muscular spasms.'
+      clinicalEvidence: 'Traditionally paired with LI4 (the "Four Gates") for tension and headaches. Plajah has not reviewed the strength of this evidence.'
     },
     howToStimulate: {
       technique: 'Slide your index finger up the groove between big toe and second toe until it catches in the natural "V" notch between the bones. Press firmly downwards toward the sole of the foot.',
@@ -1605,7 +1576,7 @@ export const ACUPRESSURE_POINTS: AcupressurePoint[] = [
         'Relaxes uterine smooth muscle hyper-contractility',
         'Down-regulates central pelvic pain perception'
       ],
-      clinicalEvidence: 'Exhaustive clinical trials confirm SP6 acupressure dramatically reduces primary dysmenorrhea pain intensity and duration, shortens labor when applied at term, and alleviates menopausal hot flashes and insomnia.'
+      clinicalEvidence: 'Studied for period pain and menopause symptoms. Do not use it in pregnancy. Plajah has not reviewed the strength of this evidence.'
     },
     howToStimulate: {
       technique: 'Place four fingers above the inner ankle bone. Slide thumb directly behind the shinbone into the tender muscular groove. Apply sustained circular pressure.',
@@ -1634,7 +1605,7 @@ export const ACUPRESSURE_POINTS: AcupressurePoint[] = [
         'Improves cerebral basilar arterial blood flow',
         'Suppresses myofascial trigger point tension'
       ],
-      clinicalEvidence: 'Highly validated for tension-type headaches, cervicogenic vertigo, cervical spine spondylosis, visual fatigue from digital screens, and insomnia.'
+      clinicalEvidence: 'Studied for tension headaches, neck-related dizziness, eye strain and sleep. Plajah has not reviewed the strength of this evidence.'
     },
     howToStimulate: {
       technique: 'Interlace fingers behind the back of head, resting thumbs into the hollows beneath the skull base. Push thumbs upward toward the opposite eye while tilting head slightly backward.',
@@ -1663,7 +1634,7 @@ export const ACUPRESSURE_POINTS: AcupressurePoint[] = [
         'Normalizes parasympathetic-sympathetic balance',
         'Promotes subjective mental tranquility'
       ],
-      clinicalEvidence: 'Documented to elevate cognitive attention, ease symptoms of depression and anxiety, relieve orthostatic dizziness, and calm mental over-excitability.'
+      clinicalEvidence: 'Traditionally used to calm and focus. Plajah has not reviewed the strength of this evidence.'
     },
     howToStimulate: {
       technique: 'Place the tip of the middle finger or thumb directly on the crown center. Apply gentle, rhythmic circular pressure or light tapping.',
@@ -1692,7 +1663,7 @@ export const ACUPRESSURE_POINTS: AcupressurePoint[] = [
         'Promotes endogenous melatonin secretion',
         'Reduces salivary cortisol spikes'
       ],
-      clinicalEvidence: 'Extensively studied for sleep disorders: clinical trials demonstrate acupressure on HT7 significantly improves sleep efficiency, shortens sleep onset latency, and eases anxiety in coronary patients and elders.'
+      clinicalEvidence: 'Studied for sleep. Plajah has not reviewed the strength of this evidence.'
     },
     howToStimulate: {
       technique: 'Use thumb tip to press into the small notch directly behind the pisiform bone on the pinky-side wrist crease. Gently rotate thumb in micro-circles.',
@@ -1721,7 +1692,7 @@ export const ACUPRESSURE_POINTS: AcupressurePoint[] = [
         'Calms sympathetic fight-or-flight hyper-arousal',
         'Enhances somatosensory balance stability'
       ],
-      clinicalEvidence: 'Proven effective for reducing agitated delirium, lowering acute blood pressure spikes, relieving insomnia, and soothing sensory overload.'
+      clinicalEvidence: 'Traditionally used for restlessness and sleep. Agitation, confusion or a sudden rise in blood pressure needs medical care. Plajah has not reviewed the strength of this evidence.'
     },
     howToStimulate: {
       technique: 'Firmly press thumb or knuckle into the center depression of the sole. Rub with strong, warming friction until a deep sensation of heat radiates into the sole.',
