@@ -767,6 +767,16 @@ export class BeatsEngine {
           await import('../../instruments/volta/patch');
         const patch = deserializeVoltaPatch(track.instrument.patch);
         if (patch) applyVoltaPatch(inst, patch);
+      } else if (track.instrument?.type === 'clavis' && track.instrument?.patch) {
+        const { deserializeClavisPatch, applyClavisPatch } =
+          await import('../../instruments/clavis/patch');
+        const patch = deserializeClavisPatch(track.instrument.patch);
+        if (patch) applyClavisPatch(inst, patch);
+      } else if (track.instrument?.type === 'elektra' && track.instrument?.patch) {
+        const { deserializeElektraPatch, applyElektraPatch } =
+          await import('../../instruments/elektra/patch');
+        const patch = deserializeElektraPatch(track.instrument.patch);
+        if (patch) applyElektraPatch(inst, patch);
       } else if (track.instrument?.type === 'soma' && track.instrument?.patch) {
         const { deserializeSomaPatch, applySomaPatch } =
           await import('../../instruments/soma/patch');
@@ -1027,6 +1037,18 @@ export class BeatsEngine {
       const { deserializeVoltaPatch, applyVoltaPatch } = await import('../../instruments/volta/patch');
       const patch = deserializeVoltaPatch(track.instrument.patch);
       if (patch) applyVoltaPatch(inst, patch);
+      return;
+    }
+    if (track.instrument.type === 'clavis') {
+      const { deserializeClavisPatch, applyClavisPatch } = await import('../../instruments/clavis/patch');
+      const patch = deserializeClavisPatch(track.instrument.patch);
+      if (patch) applyClavisPatch(inst, patch);
+      return;
+    }
+    if (track.instrument.type === 'elektra') {
+      const { deserializeElektraPatch, applyElektraPatch } = await import('../../instruments/elektra/patch');
+      const patch = deserializeElektraPatch(track.instrument.patch);
+      if (patch) applyElektraPatch(inst, patch);
       return;
     }
     if (track.instrument.type === 'soma') {

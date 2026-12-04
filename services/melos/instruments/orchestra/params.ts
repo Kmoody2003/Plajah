@@ -93,6 +93,36 @@ export const AU = {
   WIDTH: 2318,
 } as const;
 
+/** METALLON (instrument 15): physical orchestral metallic percussion — block 2800. */
+export const MT = {
+  ENABLE: 2800,
+  MODEL: 2801,
+  SIZE: 2802,
+  BRIGHT: 2803,
+  DECAY: 2804,
+  SHIMMER: 2805,
+  MALLET: 2806,
+  ROLL: 2807,
+  CHOKE: 2808,
+  WIDTH: 2809,
+} as const;
+
+/** CHORUS (instrument 16): physical symphonic SATB concert choir — block 2900. */
+export const CH = {
+  ENABLE: 2900,
+  SECTION: 2901,
+  VOWEL: 2902,
+  SIZE: 2903,
+  BREATH: 2904,
+  VIBRATO: 2905,
+  BRIGHT: 2906,
+  ATTACK: 2907,
+  RELEASE: 2908,
+  LEGATO: 2909,
+  MOD_DYN: 2910,
+  WIDTH: 2911,
+} as const;
+
 // ── ARCO catalog (arco.rs) ─────────────────────────────────────────────────────────────────────
 export const ARCO_INSTRUMENTS = ['Violin', 'Viola', 'Cello', 'Double bass'] as const;
 export const ARCO_ENSEMBLES = [

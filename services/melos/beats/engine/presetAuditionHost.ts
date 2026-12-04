@@ -41,6 +41,18 @@ async function pushPatchToInstrument(inst: Instrument, track: ArrangeTrack): Pro
     if (p) applyVoltaPatch(inst, p);
     return;
   }
+  if (type === 'clavis') {
+    const { deserializeClavisPatch, applyClavisPatch } = await import('../../instruments/clavis/patch');
+    const p = deserializeClavisPatch(track.instrument.patch);
+    if (p) applyClavisPatch(inst, p);
+    return;
+  }
+  if (type === 'elektra') {
+    const { deserializeElektraPatch, applyElektraPatch } = await import('../../instruments/elektra/patch');
+    const p = deserializeElektraPatch(track.instrument.patch);
+    if (p) applyElektraPatch(inst, p);
+    return;
+  }
   if (type === 'soma') {
     const { deserializeSomaPatch, applySomaPatch } = await import('../../instruments/soma/patch');
     const p = deserializeSomaPatch(track.instrument.patch);

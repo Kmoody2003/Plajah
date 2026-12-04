@@ -28,6 +28,10 @@ mod soma;
 mod tonos;
 mod bodyconv;
 mod arco;
+mod clavis;
+mod elektra;
+mod metallon;
+mod chorus;
 mod orch;
 mod perform;
 mod cornu;
@@ -79,7 +83,9 @@ use spatial::{IamfRole, Layout, Position};
 /// LY_HERITAGE_AGE..LY_SYMPATHETIC, TN_HERITAGE_AGE..TN_CRAFT_ASYMMETRY), per-voice LFOs,
 /// and `pa_set_lfo_custom` for custom Curves and Steps.
 /// v21 adds VOLTA circuit-modeled vintage+modern super-synth (`VOLTA_BASE = 2500`) and `pa_volta_probe`.
-pub const ABI_VERSION: u32 = 21; // 21: VOLTA circuit-modeled super synth; 20: Heritage physics + custom/per-voice LFOs; 19: ARCO orchestral strings (block 2100+); 18: TONOS deep body; 17: TONOS world strings (block 2000+); 16: SOMA deep skin
+/// v22 adds CLAVIS (physically-modeled acoustic pianos, pipe organs & tonewheel/combo organs, `CLAVIS_BASE = 2600`)
+/// and ELEKTRA (physically-modeled classic electric keys: Rhodes, Wurlitzer 200A, Clavinet D6, CP-70, Pianet N, `ELEKTRA_BASE = 2700`).
+pub const ABI_VERSION: u32 = 23; // 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pa_abi_version() -> u32 {

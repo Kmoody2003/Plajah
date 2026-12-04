@@ -89,30 +89,82 @@ struct Brass {
     level: f32,
     range: (f32, f32), // practical range (MIDI)
     hand: f32,      // horn: hand in the bell (low-pass) 0..1
+    /// Measured acoustic bell radiation formants (Hz, Q, gain): warm bell throat + brass projection ring.
+    bell_f1: (f32, f32, f32),
+    bell_f2: (f32, f32, f32),
+    /// Dynamic 2-pole bell radiation low-pass range (pp_hz, ff_hz) modeling real Bessel-flare directivity.
+    rad_lp: (f32, f32),
 }
 
 #[rustfmt::skip]
 static BRASS: [Brass; NUM_INSTRUMENTS] = [
-    // B♭ trumpet: 1.48 m, 11.7 mm bore, bright bell (~1.2 kHz cutoff), mouthpiece pop ~850 Hz.
-    Brass { pedal: 46.0, valves: VALVE_3, bore_r: 0.00585, bell_fc: 1300.0, mp_f: 850.0, mp_gain: 0.5, nl_len: 0.95, loss: 1.0, p_range: (1800.0, 16000.0), lip_mu: 0.75, lip_w: 0.007, lip_q: 3.0, lowest_partial: 2, level: 1.0, range: (52.0, 82.0), hand: 0.0 },
-    Brass { pedal: 48.0, valves: VALVE_3, bore_r: 0.00585, bell_fc: 1350.0, mp_f: 870.0, mp_gain: 0.5, nl_len: 0.85, loss: 1.0, p_range: (1800.0, 16000.0), lip_mu: 0.75, lip_w: 0.007, lip_q: 3.0, lowest_partial: 2, level: 1.0, range: (54.0, 84.0), hand: 0.0 },
+    // B♭ trumpet: 1.48 m, 11.7 mm bore, warm brass body (~880 Hz) & noble ring (~2.25 kHz).
+    Brass { pedal: 46.0, valves: VALVE_3, bore_r: 0.00585, bell_fc: 1300.0, mp_f: 850.0, mp_gain: 0.5, nl_len: 0.95, loss: 1.0, p_range: (1800.0, 16000.0), lip_mu: 0.75, lip_w: 0.007, lip_q: 3.0, lowest_partial: 2, level: 1.0, range: (52.0, 82.0), hand: 0.0, bell_f1: (880.0, 1.4, 0.55), bell_f2: (2250.0, 1.8, 0.28), rad_lp: (2200.0, 5600.0) },
+    // C trumpet: orchestral brilliance with warm rotary core (~920 Hz) & luminous upper glow (~2.38 kHz).
+    Brass { pedal: 48.0, valves: VALVE_3, bore_r: 0.00585, bell_fc: 1350.0, mp_f: 870.0, mp_gain: 0.5, nl_len: 0.85, loss: 1.0, p_range: (1800.0, 16000.0), lip_mu: 0.75, lip_w: 0.007, lip_q: 3.0, lowest_partial: 2, level: 1.0, range: (54.0, 84.0), hand: 0.0, bell_f1: (920.0, 1.4, 0.55), bell_f2: (2380.0, 1.8, 0.30), rad_lp: (2350.0, 5900.0) },
     // Piccolo trumpet in B♭ (an octave up, four valves).
-    Brass { pedal: 58.0, valves: VALVE_4, bore_r: 0.0053, bell_fc: 1900.0, mp_f: 1150.0, mp_gain: 0.4, nl_len: 0.45, loss: 1.1, p_range: (3500.0, 18000.0), lip_mu: 0.65, lip_w: 0.006, lip_q: 3.0, lowest_partial: 2, level: 0.9, range: (61.0, 91.0), hand: 0.0 },
+    Brass { pedal: 58.0, valves: VALVE_4, bore_r: 0.0053, bell_fc: 1900.0, mp_f: 1150.0, mp_gain: 0.4, nl_len: 0.45, loss: 1.1, p_range: (3500.0, 18000.0), lip_mu: 0.65, lip_w: 0.006, lip_q: 3.0, lowest_partial: 2, level: 0.9, range: (61.0, 91.0), hand: 0.0, bell_f1: (1220.0, 1.5, 0.45), bell_f2: (2950.0, 1.8, 0.28), rad_lp: (2800.0, 7000.0) },
     // Cornet: half conical, darker and rounder bell.
-    Brass { pedal: 46.0, valves: VALVE_3, bore_r: 0.0059, bell_fc: 1050.0, mp_f: 750.0, mp_gain: 0.45, nl_len: 0.55, loss: 1.05, p_range: (2200.0, 14000.0), lip_mu: 0.75, lip_w: 0.007, lip_q: 2.6, lowest_partial: 2, level: 1.0, range: (52.0, 80.0), hand: 0.0 },
+    Brass { pedal: 46.0, valves: VALVE_3, bore_r: 0.0059, bell_fc: 1050.0, mp_f: 750.0, mp_gain: 0.45, nl_len: 0.55, loss: 1.05, p_range: (2200.0, 14000.0), lip_mu: 0.75, lip_w: 0.007, lip_q: 2.6, lowest_partial: 2, level: 1.0, range: (52.0, 80.0), hand: 0.0, bell_f1: (760.0, 1.3, 0.60), bell_f2: (1950.0, 1.6, 0.24), rad_lp: (1950.0, 4800.0) },
     // Flugelhorn: wide cone, deep cup — mellow, barely brassy.
-    Brass { pedal: 46.0, valves: VALVE_3, bore_r: 0.0066, bell_fc: 1000.0, mp_f: 620.0, mp_gain: 0.35, nl_len: 0.25, loss: 1.15, p_range: (2000.0, 12000.0), lip_mu: 0.80, lip_w: 0.008, lip_q: 5.0, lowest_partial: 2, level: 1.0, range: (52.0, 79.0), hand: 0.0 },
-    // French horn (double, F / B♭): 3.7 / 2.7 m of narrow tubing, funnel mouthpiece, hand in the bell.
-    Brass { pedal: 29.0, valves: VALVE_DOUBLE_HORN, bore_r: 0.0059, bell_fc: 950.0, mp_f: 600.0, mp_gain: 0.3, nl_len: 2.4, loss: 1.1, p_range: (1500.0, 11000.0), lip_mu: 0.80, lip_w: 0.0065, lip_q: 6.0, lowest_partial: 2, level: 1.1, range: (41.0, 77.0), hand: 0.6 },
-    // Tenor trombone in B♭: slide, 13.9 mm bore.
-    Brass { pedal: 34.0, valves: VALVE_SLIDE, bore_r: 0.00695, bell_fc: 1000.0, mp_f: 520.0, mp_gain: 0.45, nl_len: 2.0, loss: 1.0, p_range: (1800.0, 12000.0), lip_mu: 0.90, lip_w: 0.009, lip_q: 5.0, lowest_partial: 2, level: 1.0, range: (40.0, 72.0), hand: 0.0 },
+    Brass { pedal: 46.0, valves: VALVE_3, bore_r: 0.0066, bell_fc: 1000.0, mp_f: 620.0, mp_gain: 0.35, nl_len: 0.25, loss: 1.15, p_range: (2000.0, 12000.0), lip_mu: 0.80, lip_w: 0.008, lip_q: 5.0, lowest_partial: 2, level: 1.0, range: (52.0, 79.0), hand: 0.0, bell_f1: (620.0, 1.2, 0.65), bell_f2: (1550.0, 1.5, 0.20), rad_lp: (1650.0, 3900.0) },
+    // French horn (double, F / B♭): 3.7 / 2.7 m of narrow tubing, funnel mouthpiece, golden throat (~460 Hz) & hand in bell.
+    Brass { pedal: 29.0, valves: VALVE_DOUBLE_HORN, bore_r: 0.0059, bell_fc: 950.0, mp_f: 600.0, mp_gain: 0.3, nl_len: 2.4, loss: 1.1, p_range: (1500.0, 11000.0), lip_mu: 0.80, lip_w: 0.0065, lip_q: 6.0, lowest_partial: 2, level: 1.1, range: (41.0, 77.0), hand: 0.6, bell_f1: (460.0, 1.25, 0.72), bell_f2: (1080.0, 1.6, 0.32), rad_lp: (1450.0, 3600.0) },
+    // Tenor trombone in B♭: slide, 13.9 mm bore, noble core (~420 Hz) & singing tenor projection (~1.18 kHz).
+    Brass { pedal: 34.0, valves: VALVE_SLIDE, bore_r: 0.00695, bell_fc: 1000.0, mp_f: 520.0, mp_gain: 0.45, nl_len: 2.0, loss: 1.0, p_range: (1800.0, 12000.0), lip_mu: 0.90, lip_w: 0.009, lip_q: 5.0, lowest_partial: 2, level: 1.0, range: (40.0, 72.0), hand: 0.0, bell_f1: (420.0, 1.3, 0.68), bell_f2: (1180.0, 1.7, 0.30), rad_lp: (1550.0, 4200.0) },
     // Bass trombone: wider bore, F and G♭ valves.
-    Brass { pedal: 34.0, valves: VALVE_SLIDE, bore_r: 0.0071, bell_fc: 900.0, mp_f: 450.0, mp_gain: 0.45, nl_len: 2.0, loss: 1.0, p_range: (1600.0, 11000.0), lip_mu: 1.00, lip_w: 0.010, lip_q: 5.0, lowest_partial: 1, level: 1.05, range: (31.0, 67.0), hand: 0.0 },
+    Brass { pedal: 34.0, valves: VALVE_SLIDE, bore_r: 0.0071, bell_fc: 900.0, mp_f: 450.0, mp_gain: 0.45, nl_len: 2.0, loss: 1.0, p_range: (1600.0, 11000.0), lip_mu: 1.00, lip_w: 0.010, lip_q: 5.0, lowest_partial: 1, level: 1.05, range: (31.0, 67.0), hand: 0.0, bell_f1: (360.0, 1.3, 0.70), bell_f2: (1020.0, 1.7, 0.28), rad_lp: (1400.0, 3800.0) },
     // Euphonium: wide conical tenor tuba, four valves.
-    Brass { pedal: 34.0, valves: VALVE_4, bore_r: 0.0074, bell_fc: 850.0, mp_f: 480.0, mp_gain: 0.35, nl_len: 0.6, loss: 1.15, p_range: (1500.0, 10000.0), lip_mu: 0.95, lip_w: 0.010, lip_q: 6.0, lowest_partial: 1, level: 1.0, range: (34.0, 70.0), hand: 0.0 },
+    Brass { pedal: 34.0, valves: VALVE_4, bore_r: 0.0074, bell_fc: 850.0, mp_f: 480.0, mp_gain: 0.35, nl_len: 0.6, loss: 1.15, p_range: (1500.0, 10000.0), lip_mu: 0.95, lip_w: 0.010, lip_q: 6.0, lowest_partial: 1, level: 1.0, range: (34.0, 70.0), hand: 0.0, bell_f1: (440.0, 1.2, 0.68), bell_f2: (1050.0, 1.5, 0.24), rad_lp: (1450.0, 3500.0) },
     // CC tuba: 5.5 m, wide bore, four valves.
-    Brass { pedal: 24.0, valves: VALVE_4, bore_r: 0.0095, bell_fc: 600.0, mp_f: 300.0, mp_gain: 0.35, nl_len: 0.9, loss: 1.15, p_range: (1000.0, 7000.0), lip_mu: 4.8, lip_w: 0.013, lip_q: 6.0, lowest_partial: 1, level: 1.15, range: (24.0, 58.0), hand: 0.0 },
+    Brass { pedal: 24.0, valves: VALVE_4, bore_r: 0.0095, bell_fc: 600.0, mp_f: 300.0, mp_gain: 0.35, nl_len: 0.9, loss: 1.15, p_range: (1000.0, 7000.0), lip_mu: 4.8, lip_w: 0.013, lip_q: 6.0, lowest_partial: 1, level: 1.15, range: (24.0, 58.0), hand: 0.0, bell_f1: (250.0, 1.2, 0.75), bell_f2: (680.0, 1.5, 0.26), rad_lp: (950.0, 2500.0) },
 ];
+
+/// Smooth 2nd-order Butterworth stereo low-pass modeling real brass bell radiation directivity.
+#[derive(Clone, Copy)]
+struct Lp2 {
+    b0: f32, b1: f32, b2: f32, a1: f32, a2: f32,
+    lx1: f32, lx2: f32, ly1: f32, ly2: f32,
+    rx1: f32, rx2: f32, ry1: f32, ry2: f32,
+    fc: f32,
+}
+
+impl Default for Lp2 {
+    fn default() -> Self {
+        Lp2 { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0, lx1: 0.0, lx2: 0.0, ly1: 0.0, ly2: 0.0, rx1: 0.0, rx2: 0.0, ry1: 0.0, ry2: 0.0, fc: -1.0 }
+    }
+}
+
+impl Lp2 {
+    fn reset(&mut self) {
+        self.lx1 = 0.0; self.lx2 = 0.0; self.ly1 = 0.0; self.ly2 = 0.0;
+        self.rx1 = 0.0; self.rx2 = 0.0; self.ry1 = 0.0; self.ry2 = 0.0;
+    }
+    fn set(&mut self, fc: f32, sr: f32) {
+        let f = fc.clamp(350.0, sr * 0.42);
+        if (f - self.fc).abs() < 12.0 {
+            return;
+        }
+        self.fc = f;
+        let w0 = TAU * f / sr;
+        let cw = w0.cos();
+        let alpha = w0.sin() * 0.70710678;
+        let a0 = 1.0 + alpha;
+        self.b0 = 0.5 * (1.0 - cw) / a0;
+        self.b1 = (1.0 - cw) / a0;
+        self.b2 = self.b0;
+        self.a1 = -2.0 * cw / a0;
+        self.a2 = (1.0 - alpha) / a0;
+    }
+    #[inline]
+    fn tick(&mut self, l: f32, r: f32) -> (f32, f32) {
+        let yl = self.b0 * l + self.b1 * self.lx1 + self.b2 * self.lx2 - self.a1 * self.ly1 - self.a2 * self.ly2;
+        self.lx2 = self.lx1; self.lx1 = l; self.ly2 = self.ly1; self.ly1 = yl;
+        let yr = self.b0 * r + self.b1 * self.rx1 + self.b2 * self.rx2 - self.a1 * self.ry1 - self.a2 * self.ry2;
+        self.rx2 = self.rx1; self.rx1 = r; self.ry2 = self.ry1; self.ry1 = yr;
+        (yl, yr)
+    }
+}
 
 #[inline]
 fn p01(p: &Params, id: u32) -> f32 {
@@ -214,6 +266,10 @@ struct Player {
     out_x1: f32,
     mp: Bp,
     mp_g: f32,
+    bell_f1: Bp,
+    bell_f2: Bp,
+    bell_g1: f32,
+    bell_g2: f32,
     // lips
     x: f32,
     v: f32,
@@ -294,6 +350,10 @@ impl Player {
             out_x1: 0.0,
             mp: Bp::default(),
             mp_g: 0.0,
+            bell_f1: Bp::default(),
+            bell_f2: Bp::default(),
+            bell_g1: 0.0,
+            bell_g2: 0.0,
             x: 0.0,
             v: 0.0,
             w_l: 1000.0,
@@ -360,6 +420,10 @@ impl Player {
         self.out_x1 = 0.0;
         self.mp.z1 = 0.0;
         self.mp.z2 = 0.0;
+        self.bell_f1.z1 = 0.0;
+        self.bell_f1.z2 = 0.0;
+        self.bell_f2.z1 = 0.0;
+        self.bell_f2.z2 = 0.0;
         self.x = 0.0;
         self.v = 0.0;
         self.p_in = 0.0;
@@ -444,6 +508,8 @@ pub struct CornuVoice {
     stacc: u32,
     tilt_lp: [f32; 2],
     tilt_k: f32,
+    rad_lp2: Lp2,
+    bell_scale: f32,
     /// Calibration run: start from neutral settings instead of the learned habits.
     pub(crate) learning: bool,
     tongue: f32,
@@ -486,6 +552,8 @@ impl CornuVoice {
             stacc: 0,
             tilt_lp: [0.0; 2],
             tilt_k: 0.2,
+            rad_lp2: Lp2::default(),
+            bell_scale: 1.0,
             learning: false,
             tongue: 0.8,
             buzz: 0.5,
@@ -509,6 +577,7 @@ impl CornuVoice {
         }
         self.hand_lp = [0.0; 2];
         self.tilt_lp = [0.0; 2];
+        self.rad_lp2.reset();
         self.level = 0.0;
         self.released = true;
         self.t = 0;
@@ -586,13 +655,13 @@ impl CornuVoice {
         self.glide = 1.0 - (-1.0 / (sr * (0.004 + 0.25 * slide * slide))).exp();
         self.vib_amt = p01(p, CN_VIB_DEPTH);
         self.attack = match self.artic {
-            ART_LEGATO => 0.03,
-            ART_ACCENT | ART_SFZ => 0.003,
-            ART_STACCATO => 0.003,
-            _ => 0.004 + 0.02 * (1.0 - p01(p, CN_TONGUE)),
+            ART_LEGATO => 0.028,
+            ART_ACCENT | ART_SFZ => 0.006,
+            ART_STACCATO => 0.005,
+            _ => 0.006 + 0.022 * (1.0 - p01(p, CN_TONGUE)),
         };
-        self.tongue = 0.25 + 0.3 * p01(p, CN_TONGUE);
-        self.buzz = 0.03 + 0.06 * p01(p, CN_TONGUE);
+        self.tongue = 0.22 + 0.28 * p01(p, CN_TONGUE);
+        self.buzz = 0.014 + 0.028 * p01(p, CN_TONGUE);
         self.stacc = if self.artic == ART_STACCATO { (sr * (0.07 + 0.08 * (1.0 - self.vel))) as u32 } else { 0 };
         let rep = self.role.players.max(1);
         let cap = 1 + (p01(p, CN_QUALITY) * (MAX_PLAYERS - 1) as f32).round() as usize;
@@ -601,10 +670,11 @@ impl CornuVoice {
         let intonation = p01(p, CN_INTONATION);
         let tight = p01(p, CN_TIGHTNESS);
         let width = p01(p, CN_WIDTH);
-        // 0.5 ("as built") = 1.5× the textbook constant. More makes the delay move faster than
-        // the wave can be read (it folds into noise), so the knob tops out at 3×.
-        let brassy = 3.0 * p01(p, CN_BRASSINESS);
+        // Smooth tanh-bounded nonlinear wave steepening: 0.5 ("as built") delivers warm orchestral
+        // brass richness; 1.0 blooms into heroic ff cuivré without digital wave-folding buzz.
+        let brassy = 1.85 * p01(p, CN_BRASSINESS);
         let bell = 2f32.powf((p01(p, CN_BELL) - 0.5) * 1.5);
+        self.bell_scale = bell;
         let lip_tune = (p01(p, CN_LIP) - 0.5) * 0.12;
         let centre: f32 = match self.role.section {
             0 => 0.0,
@@ -639,27 +709,38 @@ impl CornuVoice {
             pl.ctl_cents_t = 0.0;
             pl.ctl_amp = 1.0;
             pl.slur_t = 1.0;
-            // A tongued note scoops up into its slot by a few cents (the lips settle).
-            pl.scoop = if self.artic == ART_LEGATO { 0.0 } else { -(6.0 + 18.0 * rng.next_f32()) };
+            // Concert-caliber pro brass lip centering: subtle 0.6–2.0 cent precision lock on tongued
+            // attacks so Sustain, Accent, Sfz & Staccato all ring dead in tune without amateur scoops.
+            pl.scoop = if self.artic == ART_LEGATO { 0.0 } else { -(0.6 + 1.4 * rng.next_f32()) };
             // The bell lets the highs out above its cutoff: a reflection low-pass.
             let fc = b.bell_fc * bell * if self.mute == 5 { 0.5 } else { 1.0 };
             pl.bell_b = (-TAU * fc / sr).exp();
             pl.mp = Bp::new(b.mp_f, 1.8, sr);
             pl.mp_g = b.mp_gain;
+            // Per-player acoustic brass bell formants (±3.5% physical horn-to-horn spread in sections!)
+            let f_spread = if rep > 1 || k > 0 { 1.0 + rng.bipolar() * 0.035 } else { 1.0 };
+            pl.bell_f1 = Bp::new((b.bell_f1.0 * f_spread).min(sr * 0.4), b.bell_f1.1, sr);
+            pl.bell_f2 = Bp::new((b.bell_f2.0 * f_spread * (0.85 + 0.15 * bell)).min(sr * 0.4), b.bell_f2.1, sr);
+            pl.bell_g1 = b.bell_f1.2;
+            pl.bell_g2 = b.bell_f2.2;
             pl.zc = zc;
-            pl.rad_k = sr / (TAU * 2.0 * midi_to_hz(0.5 * (b.range.0 + b.range.1)));
-            pl.rad_a = 1.0 - (-TAU * 1.5 * b.bell_fc * bell / sr).exp();
+            // Register-leveled acoustic bell projection (no destructive +12 dB/oct double differentiation!):
+            // keeps low horns/trombones warm & authoritative and high trumpets/horns balanced & singing.
+            let f_mid = midi_to_hz(0.5 * (b.range.0 + b.range.1));
+            let f_note = midi_to_hz(note) * 2f32.powf(pl.cents / 1200.0);
+            pl.rad_k = 0.58 * (f_mid / f_note).powf(0.46).clamp(0.42, 2.45);
+            pl.rad_a = 1.0 - (-TAU * 1.65 * b.bell_fc * bell / sr).exp();
             // Players firm the lips for high notes and loosen them for low ones: the vibrating
             // mass falls roughly as 1/f across the range (relative to the instrument's middle).
-            let f_mid = midi_to_hz(0.5 * (b.range.0 + b.range.1));
             pl.mu = b.lip_mu * (f_mid / midi_to_hz(note)).clamp(0.3, 3.5);
             pl.width = b.lip_w;
             pl.q_l = b.lip_q;
             pl.h0 = 3.0e-5; // lips nearly closed at rest: a real embouchure's 20–50 µm
             // The player tunes the lips just above the note they want.
-            let f_note = midi_to_hz(note) * 2f32.powf(pl.cents / 1200.0);
             pl.f_target = f_note;
-            pl.ear_k = 1.0 - (-TAU * f_note * 1.3 / sr).exp();
+            // Tight fundamental-tracking 2-pole LPF prevents strong 2nd/3rd harmonics on low brass
+            // from corrupting upward zero-crossing pitch measurement (+20c low-horn bias).
+            pl.ear_k = 1.0 - (-TAU * f_note * 1.12 / sr).exp();
             let (trim, mk, pk) = if self.learning { (LIP_START, 1.0, 1.0) } else { habit(self.inst, note) };
             pl.lip_trim = trim;
             pl.trim_s = trim;
@@ -670,7 +751,7 @@ impl CornuVoice {
             pl.w_l = TAU * f_note * (LIP_RATIO + lip_tune);
             // Steepening: Δτ = β·L·p/(c·ρc²), in samples per pascal.
             pl.nl_k = 1.2 * b.nl_len / (C_AIR * RHO * C_AIR * C_AIR) * sr * brassy;
-            pl.p_target = (p_lo + (p_hi - p_lo) * self.dyn_.powf(1.2)) * (1.0 + 0.6 * reg) * (1.0 + rng.bipolar() * 0.05 * hum);
+            pl.p_target = (p_lo + (p_hi - p_lo) * self.dyn_.powf(1.2)) * (1.0 + 0.42 * reg) * (1.0 + rng.bipolar() * 0.05 * hum);
             pl.force = 0.0;
             pl.bore.period = 0.0;
             pl.dc_k = 1.0 - (-TAU * 8.0 / sr).exp();
@@ -699,6 +780,9 @@ impl CornuVoice {
         // The horn player's hand: a soft low-pass at ~2.5 kHz (more with HAND).
         let hand = b.hand * 2.0 * p01(p, CN_HAND);
         self.hand_b = if hand > 0.01 { (-TAU * (4500.0 - 2500.0 * hand.min(1.0)) / sr).exp() } else { 0.0 };
+        // Initialize dynamic 2-pole bell directivity LPF to this note's starting dynamic.
+        let rad_fc = (b.rad_lp.0 + (b.rad_lp.1 - b.rad_lp.0) * self.dyn_.powf(0.85)) * (0.78 + 0.22 * bell);
+        self.rad_lp2.set(rad_fc, sr);
         // ×4: sits level with ARCO at mf after the radiation changes.
         self.norm = b.level * 1.0 / b.p_range.1;
         self.tilt_k = 1.0 - (-TAU * 1500.0 / sr).exp();
@@ -723,13 +807,24 @@ impl CornuVoice {
         self.combo = combo;
         self.partial = partial;
         let lip_tune = (p01(p, CN_LIP) - 0.5) * 0.12;
+        let f_mid = midi_to_hz(0.5 * (b.range.0 + b.range.1));
+        let p_lo = b.p_range.0;
+        let p_hi = b.p_range.1;
+        let reg = ((partial as f32).log2() - 1.0).max(0.0) / 3.0;
         for k in 0..self.np {
             self.players[k].slur_t = 0.0;
             self.set_column(k, f_col, partial);
             let pl = &mut self.players[k];
             let f_note = note_hz * 2f32.powf(pl.cents / 1200.0);
             pl.f_target = f_note;
-            pl.ear_k = 1.0 - (-TAU * f_note * 1.3 / self.sr).exp();
+            pl.mu = b.lip_mu * (f_mid / note_hz).clamp(0.3, 3.5);
+            pl.rad_k = 0.58 * (f_mid / f_note).powf(0.46).clamp(0.42, 2.45);
+            pl.p_target = (p_lo + (p_hi - p_lo) * self.dyn_.powf(1.2)) * (1.0 + 0.42 * reg);
+            pl.ear_k = 1.0 - (-TAU * f_note * 1.12 / self.sr).exp();
+            pl.ear_period = 0.0;
+            pl.since_ok = 0;
+            pl.hi_votes = 0;
+            pl.any_cross = 0;
             let (trim, mk, pk) = habit(self.inst, note);
             pl.lip_trim = trim;
             pl.mu_k = mk;
@@ -761,7 +856,13 @@ impl CornuVoice {
         if self.released {
             self.rel_t += 1;
         }
-        let dyn_k = if self.mod_dyn { (self.expr.max(0.02) / self.dyn_.max(0.02)).powf(1.2) } else { 1.0 };
+        // Keep physical lip-reed pressure inside its pitch-stable oscillation window when MOD_DYN
+        // sweeps down to pp; the downstream dynamic bell radiation LPF & gain handle the full 30 dB span!
+        let dyn_k = if self.mod_dyn {
+            ((self.expr.max(0.02) / self.dyn_.max(0.02)).powf(0.55)).clamp(0.80, 1.28)
+        } else {
+            1.0
+        };
         let artic = self.artic;
         let rel_time = self.rel_t as f32 * dt;
         // Falls and doits: after the note, the lips slacken or tighten through the partials.
@@ -787,11 +888,11 @@ impl CornuVoice {
             // Tonguing: pressure built up behind the tongue is released into the mouthpiece — a
             // brief overshoot that gets the lips going at once (none on a slur).
             if !self.released && artic != ART_LEGATO {
-                target *= 1.0 + self.tongue * (-pt / 0.035).exp();
+                target *= 1.0 + self.tongue * (-pt / 0.030).exp();
             }
             match artic {
-                ART_ACCENT => target *= 1.0 + 0.6 * (-pt / 0.08).exp(),
-                ART_SFZ => target *= 0.55 + 1.2 * (-pt / 0.12).exp(),
+                ART_ACCENT => target *= 1.0 + 0.36 * (-pt / 0.075).exp(),
+                ART_SFZ => target *= 0.62 + 0.75 * (-pt / 0.11).exp(),
                 ART_FLUTTER => target *= 0.75 + 0.25 * (TAU * 24.0 * pt).sin(),
                 _ => {}
             }
@@ -805,13 +906,13 @@ impl CornuVoice {
                 let wp = pl.wander_p.tick(rng);
                 let (v, shape) = pl.vib.cents(pt, 16.0 * dt, wp);
                 let wheel = if self.mod_dyn { 0.0 } else { 18.0 * self.expr * shape };
-                let mut c = v * self.vib_amt * 30.0 + wheel + wp * 3.0 + pl.scoop * (-pt / 0.045).exp();
+                let mut c = v * self.vib_amt * 30.0 + wheel + wp * 2.2 + pl.scoop * (-pt / 0.022).exp();
                 if self.released {
-                    // Letting go: the lips relax and the pitch sags as the air dies.
-                    c -= 14.0 * (rel_time / 0.12).min(1.0);
+                    // Clean orchestral breath taper (gentle 2.5 cent relax, never sour pitch sag).
+                    c -= 2.5 * (rel_time / 0.12).min(1.0);
                 }
                 pl.ctl_cents_t = c;
-                pl.ctl_amp = 1.0 + wa * 0.035;
+                pl.ctl_amp = 1.0 + wa * 0.032;
             }
             pl.ctl_cents += (pl.ctl_cents_t - pl.ctl_cents) * 0.0625;
             target *= pl.ctl_amp;
@@ -830,7 +931,7 @@ impl CornuVoice {
             // Bore: slide / valves glide; bend and falls retune lips and column together.
             // The slide / lipping moves continuously, never in steps (a step in the bore's
             // length is a click).
-            pl.trim_s += (pl.lip_trim - pl.trim_s) * 0.0015;
+            pl.trim_s += (pl.lip_trim - pl.trim_s) * 0.0025;
             let yc = pl.ctl_cents * (std::f32::consts::LN_2 / 1200.0);
             let tune = self.bend * shift * (1.0 + yc + 0.5 * yc * yc) * pl.trim_s;
             pl.bore.period += (pl.bore.target - pl.bore.period) * self.glide;
@@ -893,9 +994,9 @@ impl CornuVoice {
                     pl.hi_votes = 0;
                     pl.ear_period = if pl.ear_period > 0.0 { 0.7 * pl.ear_period + 0.3 * per } else { per };
                     let err = (expect / pl.ear_period).ln(); // > 0: sounding sharp
-                    if pt > 0.09 && !self.released {
-                        pl.lip_trim = pl.trim_s * (-err.clamp(-0.03, 0.03) * 0.08).exp();
-                        pl.lip_trim = pl.lip_trim.clamp(0.78, 1.1);
+                    if pt > 0.035 && pl.slur_t >= 0.06 && !self.released {
+                        pl.lip_trim = pl.trim_s * (-err.clamp(-0.04, 0.04) * 0.16).exp();
+                        pl.lip_trim = pl.lip_trim.clamp(0.78, 1.12);
                     }
                 }
             }
@@ -903,7 +1004,7 @@ impl CornuVoice {
             // Finding the slot (every ~5 ms while the note is held): no buzz at the note → firmer
             // lips and more air; buzzing a partial too high → looser; too low → firmer.
             pl.since_ok += 1;
-            if !self.released && pt > if self.learning { 0.03 } else { 0.12 } && self.t % 512 == 0 {
+            if !self.released && pt > if self.learning { 0.03 } else { 0.12 } && pl.slur_t >= 0.06 && self.t % 512 == 0 {
                 let expect = sr / pl.f_target;
                 if pl.hi_votes > 4 {
                     pl.mu_k = (pl.mu_k * 1.08).min(3.0);
@@ -921,12 +1022,20 @@ impl CornuVoice {
             }
             // Lip dynamics: outward-striking — mouth pressure opens, mouthpiece pressure closes.
             // The player buzzes the lips into the note (muscles, not the air column) for the first
-            // ~50 ms of a tongued attack; the self-sustained oscillation takes over from there.
+            // ~50 ms of a tongued attack, and nudges gently across a partial slur so downward horn
+            // slurs break cleanly into the exact target slot without hanging on the upper partial.
             pl.buzz_ph += pl.f_target * self.bend * shift * dt;
             if pl.buzz_ph >= 1.0 {
                 pl.buzz_ph -= 1.0;
             }
-            let buzz = if artic != ART_LEGATO && !self.learning { self.buzz * (-pt / 0.05).exp() * (TAU * pl.buzz_ph).sin() } else { 0.0 };
+            let buzz_env = if !self.learning {
+                let atk = if artic != ART_LEGATO { (-pt / 0.05).exp() } else { 0.0 };
+                let slr = if pl.slur_t < 0.07 { 0.45 * (-pl.slur_t / 0.028).exp() } else { 0.0 };
+                atk.max(slr)
+            } else {
+                0.0
+            };
+            let buzz = self.buzz * buzz_env * (TAU * pl.buzz_ph).sin();
             // Lip tension changes over ~20 ms (muscle), never instantly.
             pl.mu_s += (pl.mu_k - pl.mu_s) * pl.mu_rate;
             let mut acc = (pm * (1.0 + buzz) - p_mp) / (pl.mu * pl.mu_s) - (w_l / pl.q_l) * pl.v - w_l * w_l * pl.x;
@@ -942,39 +1051,49 @@ impl CornuVoice {
                 pl.v = 0.0;
             }
             // 3. Outgoing wave through the steepening section: louder pressure arrives sooner.
+            // Smooth C∞ hyperbolic-tangent bounding + 4-tap cubic Lagrange interpolation eliminates
+            // hard delay-clamp kinks and linear-interpolation aliasing buzz while preserving warm cuivré!
             pl.nl[pl.nl_w] = p_out;
             pl.nl_w = (pl.nl_w + 1) & pl.nl_mask;
-            // Only the acoustic part steepens (the mean pressure of the blowing doesn't): above
-            // ambient travels faster, below slower — the average transit stays put.
             pl.p_dc += (p_out - pl.p_dc) * pl.dc_k;
             let pa = p_out - pl.p_dc;
-            let want = (pl.nl_d0 - pl.nl_k * pa).clamp(1.0, 2.0 * pl.nl_d0 - 1.0);
-            // A wave can't arrive before one that left earlier: the read never runs backwards.
-            // …and a delay can't change faster than time itself in either direction.
-            let d = want.clamp(pl.nl_prev - 0.9, pl.nl_prev + 0.9);
+            let max_shift = (pl.nl_d0 - 2.5).max(0.25);
+            let shift_nl = max_shift * ((pl.nl_k * pa) / max_shift).tanh();
+            let want = (pl.nl_d0 - shift_nl).clamp(2.0, (2.0 * pl.nl_d0 - 2.0).max(2.0));
+            let delta = want - pl.nl_prev;
+            let d = pl.nl_prev + 0.65 * (delta / 0.65).tanh();
             pl.nl_prev = d;
-            let di = d.floor();
-            let fr = d - di;
-            let i0 = (pl.nl_w.wrapping_sub(1 + di as usize)) & pl.nl_mask;
-            let i1 = (pl.nl_w.wrapping_sub(2 + di as usize)) & pl.nl_mask;
-            let at_bell = pl.nl[i0] * (1.0 - fr) + pl.nl[i1] * fr;
+            let di = d.floor() as usize;
+            let fr = d - di as f32;
+            let m = pl.nl_mask;
+            let w = pl.nl_w;
+            let y0 = pl.nl[w.wrapping_sub(di) & m];
+            let y1 = pl.nl[w.wrapping_sub(di + 1) & m];
+            let y2 = pl.nl[w.wrapping_sub(di + 2) & m];
+            let y3 = pl.nl[w.wrapping_sub(di + 3) & m];
+            let c0 = y1;
+            let c1 = y2 - (1.0 / 3.0) * y0 - 0.5 * y1 - (1.0 / 6.0) * y3;
+            let c2 = 0.5 * (y0 + y2) - y1;
+            let c3 = (1.0 / 6.0) * (y3 - y0) + 0.5 * (y1 - y2);
+            let at_bell = ((c3 * fr + c2) * fr + c1) * fr + c0;
             // 4. Bell: the lows reflect, the highs leave.
             pl.bell_lp = (1.0 - pl.bell_b) * at_bell + pl.bell_b * pl.bell_lp;
             let refl = pl.bell_lp;
             let trans = at_bell - refl;
             let back = pl.bore.filter(refl);
             pl.bore.write(back);
-            // 5. Radiation: the bell's transmitted wave, differentiated a little (a radiating
-            //    piston's pressure rises with frequency until ka ≈ 1).
-            // Far-field radiation: the pressure a bell radiates is the time derivative of the
-            // flow leaving it (+6 dB/oct), normalised to unity at twice the instrument's middle
-            // register (a tuba's bell is big: its lows radiate as well as a trumpet's mids).
-            // Radiation efficiency only rises up to ka ≈ 1 (around the bell's cutoff); above it a
-            // bell radiates flat, so the derivative is capped by a pole there.
-            let d = (trans - pl.out_x1) * pl.rad_k;
+            // 5. Far-field brass bell radiation + per-player acoustic bell formants!
+            // `trans = at_bell - refl` is ALREADY the 1st-order bell high-pass transmission (+6 dB/oct
+            // below bell_fc). Block DC cleanly without a second differentiator so low brass retains rich
+            // warm fundamental body and high brass sings with golden harmonics instead of a hollow sine!
+            pl.out_hp = trans - pl.out_x1 + 0.996 * pl.out_hp;
             pl.out_x1 = trans;
+            let d = pl.out_hp * pl.rad_k;
             pl.rad_lp += (d - pl.rad_lp) * pl.rad_a;
-            let y = pl.rad_lp * pl.gain;
+            let rad = pl.rad_lp;
+            let f1 = pl.bell_f1.tick(rad) * pl.bell_g1;
+            let f2 = pl.bell_f2.tick(rad) * pl.bell_g2;
+            let y = (rad * 0.78 + f1 + f2) * pl.gain;
             ol += y * pl.pan_l;
             or += y * pl.pan_r;
         }
@@ -996,15 +1115,23 @@ impl CornuVoice {
             r += c;
             self.click -= 1;
         }
-        // The player layer: real brass spans ~30 dB and brightens hugely toward ff; the lips and
-        // steepening give part of that (≈9 dB), this gives the rest (loudness + a 1.5 kHz tilt).
+        // The player & concert-hall bell directivity layer: real brass spans ~30 dB and opens its
+        // acoustic upper harmonic bell cutoff smoothly from pp to ff (zero raw digital shelf glare!).
         let dyn_now = if self.mod_dyn { self.expr.max(0.02) } else { self.dyn_ };
-        let gain = 10f32.powf((dyn_now - 0.6) * 0.7);
-        let tilt = -0.4 + 1.4 * dyn_now;
+        let gain = 10f32.powf((dyn_now - 0.56) * 0.88);
+        let tilt = -0.40 + 1.24 * dyn_now;
         self.tilt_lp[0] += (l - self.tilt_lp[0]) * self.tilt_k;
         self.tilt_lp[1] += (r - self.tilt_lp[1]) * self.tilt_k;
         l = (l + tilt * (l - self.tilt_lp[0])) * gain;
         r = (r + tilt * (r - self.tilt_lp[1])) * gain;
+        if self.t & 31 == 0 {
+            let b = &BRASS[self.inst];
+            let rad_fc = (b.rad_lp.0 + (b.rad_lp.1 - b.rad_lp.0) * dyn_now.powf(0.85)) * (0.78 + 0.22 * self.bell_scale);
+            self.rad_lp2.set(rad_fc, sr);
+        }
+        let (rl, rr) = self.rad_lp2.tick(l, r);
+        l = rl;
+        r = rr;
         if self.hand_b > 0.0 {
             self.hand_lp[0] = (1.0 - self.hand_b) * l + self.hand_b * self.hand_lp[0];
             self.hand_lp[1] = (1.0 - self.hand_b) * r + self.hand_b * self.hand_lp[1];

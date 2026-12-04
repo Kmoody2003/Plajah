@@ -6,6 +6,10 @@
 //! smoothed so a control step never produces a zipper.
 
 use crate::bajo::{wob_eval, WobbleFrame};
+use crate::chorus::ChorusVoice;
+use crate::clavis::ClavisVoice;
+use crate::elektra::ElektraVoice;
+use crate::metallon::MetallonVoice;
 use crate::env::Envelope;
 use crate::exciter::{Exciter, ExciterSpec, ExciterType};
 use crate::filter::{Ladder, Svf, SvfMode};
@@ -135,6 +139,22 @@ pub struct Voice {
     /// VOLTA circuit-modeled vintage+modern super synth.
     pub(crate) volta: VoltaVoice,
     volta_active: bool,
+    /// CLAVIS physically-modeled acoustic pianos, pipe organs & tonewheel/combo organs (lazy-allocated).
+    pub(crate) clavis: Option<Box<ClavisVoice>>,
+    clavis_rng: Rng,
+    clavis_active: bool,
+    /// ELEKTRA physically-modeled classic electric keys (Rhodes, Wurlitzer, Clavinet, CP-70, Pianet; lazy-allocated).
+    pub(crate) elektra: Option<Box<ElektraVoice>>,
+    elektra_rng: Rng,
+    elektra_active: bool,
+    /// METALLON physically-modeled orchestral metallic percussion (Piatti cymbals, Tam-Tam, Triangle, Tambourine; lazy).
+    pub(crate) metallon: Option<Box<MetallonVoice>>,
+    metallon_rng: Rng,
+    metallon_active: bool,
+    /// CHORUS physically-modeled symphonic SATB concert choir (Sopranos, Altos, Tenors, Basses; lazy).
+    pub(crate) chorus: Option<Box<ChorusVoice>>,
+    chorus_rng: Rng,
+    chorus_active: bool,
 }
 
 impl Voice {
@@ -171,6 +191,18 @@ impl Voice {
             orch_active: false,
             volta: VoltaVoice::new(48000.0, seed),
             volta_active: false,
+            clavis: None,
+            clavis_rng: Rng((seed ^ 0x434C_4156) | 1),
+            clavis_active: false,
+            elektra: None,
+            elektra_rng: Rng((seed ^ 0x454C_454B) | 1),
+            elektra_active: false,
+            metallon: None,
+            metallon_rng: Rng((seed ^ 0x4D45_5441) | 1),
+            metallon_active: false,
+            chorus: None,
+            chorus_rng: Rng((seed ^ 0x4348_4F52) | 1),
+            chorus_active: false,
             active: false,
             note: 60.0,
             velocity: 0.8,
@@ -221,6 +253,52 @@ impl Voice {
         self.tonos.set_sample_rate(sr);
         self.orch.set_sample_rate(sr);
         self.volta.set_sample_rate(sr);
+        if let Some(c) = self.clavis.as_deref_mut() {
+            c.set_sample_rate(sr);
+        }
+        if let Some(e) = self.elektra.as_deref_mut() {
+            e.set_sample_rate(sr);
+        }
+        if let Some(m) = self.metallon.as_deref_mut() {
+            m.set_sample_rate(sr);
+        }
+        if let Some(ch) = self.chorus.as_deref_mut() {
+            ch.set_sample_rate(sr);
+        }
+    }
+
+    pub fn ensure_clavis(&mut self, sr: f32) {
+        let c = self.clavis.get_or_insert_with(|| Box::new(ClavisVoice::new(sr)));
+        c.set_sample_rate(sr);
+    }
+
+    pub fn ensure_elektra(&mut self, sr: f32) {
+        let e = self.elektra.get_or_insert_with(|| Box::new(ElektraVoice::new(sr)));
+        e.set_sample_rate(sr);
+    }
+
+    pub fn ensure_metallon(&mut self, sr: f32) {
+        let m = self.metallon.get_or_insert_with(|| Box::new(MetallonVoice::new(sr)));
+        m.set_sample_rate(sr);
+    }
+
+    pub fn ensure_chorus(&mut self, sr: f32) {
+        let ch = self.chorus.get_or_insert_with(|| Box::new(ChorusVoice::new(sr)));
+        ch.set_sample_rate(sr);
+    }
+
+    pub fn chorus_held(&self) -> Option<u32> {
+        if self.active && self.chorus_active {
+            self.chorus.as_deref().and_then(|c| c.is_held())
+        } else {
+            None
+        }
+    }
+
+    pub fn chorus_slur(&mut self, note: f32, vel: f32, p: &Params) {
+        if let Some(ch) = self.chorus.as_deref_mut() {
+            ch.slur(midi_to_hz(note), vel, p, &mut self.chorus_rng);
+        }
     }
 
     /// Assign a sample to this voice — call right after `note_on` for a KERA voice. `start_frame`
@@ -376,6 +454,56 @@ impl Voice {
             self.volta.set_sample_rate(sr_hint);
             self.volta.trigger(note, p, glide_from);
         }
+        self.clavis_active = !self.soma_active
+            && !self.lyra_active
+            && !self.tonos_active
+            && !self.orch_active
+            && !self.volta_active
+            && p.get(CLAVIS_BASE + CL_ENABLE) > 0.5;
+        if self.clavis_active {
+            let cv = self.clavis.get_or_insert_with(|| Box::new(ClavisVoice::new(sr_hint)));
+            cv.set_sample_rate(sr_hint);
+            cv.trigger(midi_to_hz(note), self.velocity, p, &mut self.clavis_rng);
+        }
+        self.elektra_active = !self.soma_active
+            && !self.lyra_active
+            && !self.tonos_active
+            && !self.orch_active
+            && !self.volta_active
+            && !self.clavis_active
+            && p.get(ELEKTRA_BASE + EL_ENABLE) > 0.5;
+        if self.elektra_active {
+            let ev = self.elektra.get_or_insert_with(|| Box::new(ElektraVoice::new(sr_hint)));
+            ev.set_sample_rate(sr_hint);
+            ev.trigger(midi_to_hz(note), self.velocity, p, &mut self.elektra_rng);
+        }
+        self.metallon_active = !self.soma_active
+            && !self.lyra_active
+            && !self.tonos_active
+            && !self.orch_active
+            && !self.volta_active
+            && !self.clavis_active
+            && !self.elektra_active
+            && p.get(METALLON_BASE + MT_ENABLE) > 0.5;
+        if self.metallon_active {
+            let mv = self.metallon.get_or_insert_with(|| Box::new(MetallonVoice::new(sr_hint)));
+            mv.set_sample_rate(sr_hint);
+            mv.trigger(midi_to_hz(note), self.velocity, p, &mut self.metallon_rng);
+        }
+        self.chorus_active = !self.soma_active
+            && !self.lyra_active
+            && !self.tonos_active
+            && !self.orch_active
+            && !self.volta_active
+            && !self.clavis_active
+            && !self.elektra_active
+            && !self.metallon_active
+            && p.get(CHORUS_BASE + CH_ENABLE) > 0.5;
+        if self.chorus_active {
+            let ch = self.chorus.get_or_insert_with(|| Box::new(ChorusVoice::new(sr_hint)));
+            ch.set_sample_rate(sr_hint);
+            ch.trigger(midi_to_hz(note), self.velocity, p, &mut self.chorus_rng);
+        }
 
         if self.modal_active {
             self.modal.reset();
@@ -400,6 +528,26 @@ impl Voice {
         if self.volta_active {
             self.volta.release();
         }
+        if self.clavis_active {
+            if let Some(cv) = self.clavis.as_deref_mut() {
+                cv.release();
+            }
+        }
+        if self.elektra_active {
+            if let Some(ev) = self.elektra.as_deref_mut() {
+                ev.release();
+            }
+        }
+        if self.metallon_active {
+            if let Some(mv) = self.metallon.as_deref_mut() {
+                mv.release();
+            }
+        }
+        if self.chorus_active {
+            if let Some(ch) = self.chorus.as_deref_mut() {
+                ch.release();
+            }
+        }
         for e in self.envs.iter_mut() {
             e.note_off();
         }
@@ -421,6 +569,22 @@ impl Voice {
         self.orch_active = false;
         self.volta.reset();
         self.volta_active = false;
+        if let Some(cv) = self.clavis.as_deref_mut() {
+            cv.reset();
+        }
+        self.clavis_active = false;
+        if let Some(ev) = self.elektra.as_deref_mut() {
+            ev.reset();
+        }
+        self.elektra_active = false;
+        if let Some(mv) = self.metallon.as_deref_mut() {
+            mv.reset();
+        }
+        self.metallon_active = false;
+        if let Some(ch) = self.chorus.as_deref_mut() {
+            ch.reset();
+        }
+        self.chorus_active = false;
     }
 
     #[inline]
@@ -439,6 +603,18 @@ impl Voice {
         }
         if self.volta_active {
             return self.volta.is_quiet();
+        }
+        if self.clavis_active {
+            return self.clavis.as_deref().map(|c| c.is_quiet()).unwrap_or(true);
+        }
+        if self.elektra_active {
+            return self.elektra.as_deref().map(|e| e.is_quiet()).unwrap_or(true);
+        }
+        if self.metallon_active {
+            return self.metallon.as_deref().map(|m| m.is_quiet()).unwrap_or(true);
+        }
+        if self.chorus_active {
+            return self.chorus.as_deref().map(|c| c.is_quiet()).unwrap_or(true);
         }
 
         if self.modal_active {
@@ -917,6 +1093,210 @@ impl Voice {
         }
     }
 
+    /// CLAVIS physical keyboards (Concert/Classical Pianos, Pipe Organs, Tonewheel & Combo Organs).
+    #[allow(clippy::too_many_arguments)]
+    fn render_clavis(
+        &mut self,
+        out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
+        frames: usize,
+        p: &Params,
+        globals: &ModValues,
+        layout: Layout,
+        base_pos: Position,
+        mut clavis_bus: Option<&mut [f32]>,
+    ) {
+        let Some(cv) = self.clavis.as_deref_mut() else {
+            self.active = false;
+            return;
+        };
+        let nch = layout.channels();
+        let mut gains = [0.0f32; MAX_CHANNELS];
+        pan_gains(base_pos, layout, 0.0, &mut gains);
+        if self.released {
+            cv.release();
+        }
+        let bend_range = (p.get(P_BEND_RANGE) * 24.0).max(2.0);
+        let total_bend = (globals.pitch_bend + self.expr.pitch_bend).clamp(-1.0, 1.0);
+        let bend = (2.0f32).powf((total_bend * bend_range) / 12.0);
+        let mod_wheel = (globals.mod_wheel + self.expr.pressure + self.expr.timbre * 0.5).clamp(0.0, 1.0);
+        let level = p.get(P_MASTER_GAIN).max(0.0);
+
+        for f in 0..frames {
+            if self.start_delay > 0 {
+                self.start_delay -= 1;
+                continue;
+            }
+            let (yl, yr) = cv.render_sample(p, bend, mod_wheel, &mut self.clavis_rng);
+            if let Some(bus) = clavis_bus.as_deref_mut() {
+                if f < bus.len() {
+                    bus[f] += cv.board_out * level;
+                }
+            }
+            if !yl.is_finite() || !yr.is_finite() {
+                continue;
+            }
+            if nch >= 2 {
+                out[0][f] += yl * level * gains[0] * 1.4142;
+                out[1][f] += yr * level * gains[1] * 1.4142;
+                for c in 2..nch {
+                    out[c][f] += 0.5 * (yl + yr) * level * gains[c];
+                }
+            } else if nch == 1 {
+                out[0][f] += 0.5 * (yl + yr) * level;
+            }
+        }
+        self.age += frames as u64;
+        if self.is_finished() {
+            self.active = false;
+        }
+    }
+
+    /// ELEKTRA classic electric keys (Rhodes, Wurlitzer 200A, Clavinet D6, CP-70, Pianet N).
+    #[allow(clippy::too_many_arguments)]
+    fn render_elektra(
+        &mut self,
+        out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
+        frames: usize,
+        p: &Params,
+        layout: Layout,
+        base_pos: Position,
+    ) {
+        let Some(ev) = self.elektra.as_deref_mut() else {
+            self.active = false;
+            return;
+        };
+        let nch = layout.channels();
+        let mut gains = [0.0f32; MAX_CHANNELS];
+        pan_gains(base_pos, layout, 0.0, &mut gains);
+        if self.released {
+            ev.release();
+        }
+        let level = p.get(P_MASTER_GAIN).max(0.0);
+
+        for f in 0..frames {
+            if self.start_delay > 0 {
+                self.start_delay -= 1;
+                continue;
+            }
+            let (yl, yr) = ev.render_sample(p, &mut self.elektra_rng);
+            if !yl.is_finite() || !yr.is_finite() {
+                continue;
+            }
+            if nch >= 2 {
+                out[0][f] += yl * level * gains[0] * 1.4142;
+                out[1][f] += yr * level * gains[1] * 1.4142;
+                for c in 2..nch {
+                    out[c][f] += 0.5 * (yl + yr) * level * gains[c];
+                }
+            } else if nch == 1 {
+                out[0][f] += 0.5 * (yl + yr) * level;
+            }
+        }
+        self.age += frames as u64;
+        if self.is_finished() {
+            self.active = false;
+        }
+    }
+
+    /// METALLON physically-modeled orchestral metallic percussion (Piatti, Suspended Cymbal, Tam-Tam, Triangle, Tambourine).
+    #[allow(clippy::too_many_arguments)]
+    fn render_metallon(
+        &mut self,
+        out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
+        frames: usize,
+        p: &Params,
+        globals: &ModValues,
+        layout: Layout,
+        base_pos: Position,
+    ) {
+        let Some(mv) = self.metallon.as_deref_mut() else {
+            self.active = false;
+            return;
+        };
+        let nch = layout.channels();
+        let mut gains = [0.0f32; MAX_CHANNELS];
+        pan_gains(base_pos, layout, 0.0, &mut gains);
+        if self.released {
+            mv.release();
+        }
+        let level = p.get(P_MASTER_GAIN).max(0.0);
+        let mod_w = globals.mod_wheel.clamp(0.0, 1.0);
+
+        for f in 0..frames {
+            if self.start_delay > 0 {
+                self.start_delay -= 1;
+                continue;
+            }
+            let (yl, yr) = mv.render_sample(mod_w, &mut self.metallon_rng);
+            if !yl.is_finite() || !yr.is_finite() {
+                continue;
+            }
+            if nch >= 2 {
+                out[0][f] += yl * level * gains[0] * 1.4142;
+                out[1][f] += yr * level * gains[1] * 1.4142;
+                for c in 2..nch {
+                    out[c][f] += 0.5 * (yl + yr) * level * gains[c];
+                }
+            } else if nch == 1 {
+                out[0][f] += 0.5 * (yl + yr) * level;
+            }
+        }
+        self.age += frames as u64;
+        if self.is_finished() {
+            self.active = false;
+        }
+    }
+
+    /// CHORUS physically-modeled symphonic SATB concert choir.
+    #[allow(clippy::too_many_arguments)]
+    fn render_chorus(
+        &mut self,
+        out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
+        frames: usize,
+        p: &Params,
+        globals: &ModValues,
+        layout: Layout,
+        base_pos: Position,
+    ) {
+        let Some(ch) = self.chorus.as_deref_mut() else {
+            self.active = false;
+            return;
+        };
+        let nch = layout.channels();
+        let mut gains = [0.0f32; MAX_CHANNELS];
+        pan_gains(base_pos, layout, 0.0, &mut gains);
+        if self.released {
+            ch.release();
+        }
+        let level = p.get(P_MASTER_GAIN).max(0.0);
+        let bend = 2f32.powf((globals.pitch_bend * 2.0 + self.expr.pitch_bend * 2.0) / 12.0);
+        let mod_w = globals.mod_wheel.clamp(0.0, 1.0);
+
+        for f in 0..frames {
+            if self.start_delay > 0 {
+                self.start_delay -= 1;
+                continue;
+            }
+            let (yl, yr) = ch.render_sample(p, bend, mod_w, &mut self.chorus_rng);
+            if !yl.is_finite() || !yr.is_finite() {
+                continue;
+            }
+            if nch >= 2 {
+                out[0][f] += yl * level * gains[0] * 1.4142;
+                out[1][f] += yr * level * gains[1] * 1.4142;
+                for c in 2..nch {
+                    out[c][f] += 0.5 * (yl + yr) * level * gains[c];
+                }
+            } else if nch == 1 {
+                out[0][f] += 0.5 * (yl + yr) * level;
+            }
+        }
+        self.age += frames as u64;
+        if self.is_finished() {
+            self.active = false;
+        }
+    }
+
     /// Render into an interleaved-by-channel scratch: `out[ch][frame]`.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
@@ -935,6 +1315,7 @@ impl Voice {
         base_pos: Position,
         wf: &WobbleFrame,
         bus: Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::arco::NBUS]>,
+        clavis_bus: Option<&mut [f32]>,
     ) {
         if !self.active {
             return;
@@ -945,6 +1326,22 @@ impl Voice {
         }
         if self.volta_active {
             self.render_volta(out, frames, p, matrix, globals, engine_lfos, beats_per_sec, sr, layout, base_pos);
+            return;
+        }
+        if self.clavis_active {
+            self.render_clavis(out, frames, p, globals, layout, base_pos, clavis_bus);
+            return;
+        }
+        if self.elektra_active {
+            self.render_elektra(out, frames, p, layout, base_pos);
+            return;
+        }
+        if self.metallon_active {
+            self.render_metallon(out, frames, p, globals, layout, base_pos);
+            return;
+        }
+        if self.chorus_active {
+            self.render_chorus(out, frames, p, globals, layout, base_pos);
             return;
         }
         if self.soma_active {

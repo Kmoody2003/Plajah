@@ -645,7 +645,13 @@ impl AulosVoice {
         let w = &WINDS[self.inst];
         let artic = self.artic;
         let dyn_now = if self.mod_dyn { self.expr.max(0.02) } else { self.dyn_ };
-        let dyn_k = if self.mod_dyn { (0.5 + 0.4 * dyn_now) / (0.5 + 0.4 * self.dyn_) } else { 1.0 };
+        // Keep physical air-column reed/jet pressure safely inside its pitch-locked sweet spot during
+        // live orchestral pp..ff MOD_DYN hairpins while the player dynamics & tilt curve carries full span!
+        let dyn_k = if self.mod_dyn {
+            ((0.5 + 0.4 * dyn_now) / (0.5 + 0.4 * self.dyn_)).clamp(0.78, 1.22)
+        } else {
+            1.0
+        };
         let jet = matches!(w.ex, EX_JET | EX_DUCT);
         let (mut ol, mut or) = (0.0f32, 0.0f32);
         for k in 0..self.np {
@@ -671,7 +677,8 @@ impl AulosVoice {
                 pl.ctl_vib = v * self.vib_amt + wheel;
                 let mut c = wp * 3.0 + pl.ctl_vib * 8.0;
                 if self.released {
-                    c -= 10.0 * (pl.rel_t / 0.1).min(1.0);
+                    // Clean orchestral woodwind release taper (never sour flat sag at phrase endings)
+                    c -= 2.8 * (pl.rel_t / 0.1).min(1.0);
                 }
                 pl.ctl_cents_t = c;
                 pl.ctl_amp = 1.0 + wa * 0.03;
@@ -736,7 +743,11 @@ impl AulosVoice {
                 let eta = pl.jet_flt * (b / uj) * self.jet_gain * inst_k;
                 pl.noise_lp += (rng.bipolar() - pl.noise_lp) * 0.6;
                 let turb = pl.noise_lp * w.breath * if artic == ART_BREATH { 3.0 } else { 1.0 };
-                let q = b * 0.010 * uj * ((eta - w.offset * b) / b + turb).tanh();
+                // No breath, no jet: `uj` has a floor for numerical safety, so without this gate the
+                // breath turbulence kept driving the tube at −65 dB forever after a release, the voice
+                // never went quiet, and every flute note stayed alive (CPU climbed note by note).
+                let breath_on = (pm.max(0.0) * 0.05).min(1.0);
+                let q = b * 0.010 * uj * breath_on * ((eta - w.offset * b) / b + turb).tanh();
                 // Jet drive: Δp = ρ·δ/S · dq/dt (δ ≈ 5 mm end correction of the hole).
                 let src = RHO * 0.005 / s_hole * (q - pl.q_prev) * sr;
                 pl.q_prev = q;
@@ -854,9 +865,9 @@ impl AulosVoice {
             r += c;
             self.click -= 1;
         }
-        // Player layer (as CORNU): loudness range and brightness toward ff.
-        let gain = 10f32.powf((dyn_now - 0.6) * 0.6);
-        let tilt = -0.3 + 1.0 * dyn_now;
+        // Player layer (as CORNU): expressive orchestral breath dynamics and warm wooden-bore bloom.
+        let gain = 10f32.powf((dyn_now - 0.56) * 0.80);
+        let tilt = -0.38 + 1.06 * dyn_now;
         self.tilt_lp[0] += (l - self.tilt_lp[0]) * self.tilt_k;
         self.tilt_lp[1] += (r - self.tilt_lp[1]) * self.tilt_k;
         l = (l + tilt * (l - self.tilt_lp[0])) * gain;

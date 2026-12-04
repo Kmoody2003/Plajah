@@ -21,7 +21,7 @@ function secToNorm(sec: number): number {
 
 /** 11 adds AURA (param block 1700+): 1960s & 1970s analogue synthesis circuitry. Bumping this
  *  is what stops a stale committed .wasm from loading against a host that expects the new parameters. */
-export const DSP_ABI_VERSION = 21; // 21: VOLTA circuit-modeled super synth; 20: Heritage acoustics (SOMA/TONOS/LYRA), per-voice & custom LFOs (pa_set_lfo_custom), live VELA ModMatrix, ADAA shaper & 4-stage ladder; 19: orchestral ARCO/CORNU/AULOS; 18: TONOS deep body
+export const DSP_ABI_VERSION = 23; // 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
 
 /** Output layouts — must mirror `spatial::Layout` in the Rust crate. */
 export enum SpatialLayout {
@@ -50,7 +50,7 @@ const workletLoaded = new WeakSet<BaseAudioContext>();
 /** The compiled DSP core, shared (also used on the main thread for SOMA deep-skin excitation). */
 export async function getModule(): Promise<WebAssembly.Module> {
   if (!modulePromise) {
-    const bustUrl = `${wasmUrl}${wasmUrl.includes('?') ? '&' : '?'}abi=${DSP_ABI_VERSION}`;
+    const bustUrl = `${wasmUrl}${wasmUrl.includes('?') ? '&' : '?'}abi=${DSP_ABI_VERSION}&rev=6`;
     modulePromise = fetch(bustUrl, { cache: 'no-cache' })
       .then((r) => {
         if (!r.ok) throw new Error(`DSP core fetch failed: ${r.status}`);
@@ -572,6 +572,11 @@ export class Instrument {
   paramsAt(frame: number, entries: Array<[number, number]>): void {
     if (!entries.length) return;
     this.post({ type: 'paramsAt', frame, ids: Int32Array.from(entries.map((e) => e[0])), values: Float32Array.from(entries.map((e) => e[1])) });
+  }
+
+  /** The stored value of a parameter as this host last set it (undefined if never set here). */
+  paramValue(id: number): number | undefined {
+    return this.params.get(id);
   }
 
   /** A modulator's write: reaches the engine but leaves the stored sound alone, so the patch keeps

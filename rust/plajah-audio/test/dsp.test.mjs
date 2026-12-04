@@ -1640,3 +1640,182 @@ test('VOLTA: Circuit-modeled dual-era synth renders live probes, era morph contr
   assert.ok(rmsOf(killed.afterPanic) < 1e-5, `Panic all_notes_off must silence VOLTA completely, got RMS=${rmsOf(killed.afterPanic)}`);
   assert.equal(killed.probeAfterPanic, 0, 'Panic must reset active VCO circuit node probe to 0');
 });
+
+test('CLAVIS: Acoustic Concert Grand D, Felt Upright, Harpsichord, Pipe Organ & Hammond B3 Leslie 122', async () => {
+  const CL = {
+    ENABLE: 2600, ENGINE: 2601, MODEL: 2602, HAMMER: 2603, BRIGHTNESS: 2604,
+    BODY: 2605, LID: 2606, SYMPATHETIC: 2607, PEDAL: 2608, ROTARY_ON: 2627, ROTARY_FAST: 2628,
+  };
+  const renderClavis = async (extra = {}, note = 60, vel = 0.85, panic = false) => {
+    const ctx = await boot();
+    const { x, eng } = ctx;
+    x.pa_set_param(eng, CL.ENABLE, 1);
+    x.pa_set_param(eng, 1207, 0); // dry off global Veil so CLAVIS soundboard/rotary is tested pure
+    for (const [k, v] of Object.entries(extra)) x.pa_set_param(eng, Number(k), v);
+    x.pa_note_on(eng, note, vel, 1, 0);
+    const sig = renderMono(ctx, 16384);
+    if (panic) {
+      x.pa_all_notes_off(eng, 1);
+      const afterPanic = renderMono(ctx, 2048);
+      return { sig, afterPanic };
+    }
+    return { sig };
+  };
+
+  const grand = (await renderClavis({ [CL.ENGINE]: 0, [CL.MODEL]: 0, [CL.BODY]: 0.78, [CL.LID]: 0.88 })).sig;
+  const felt = (await renderClavis({ [CL.ENGINE]: 0, [CL.MODEL]: 6, [CL.BRIGHTNESS]: 0.22, [CL.LID]: 0.35 })).sig;
+  const harpsichord = (await renderClavis({ [CL.ENGINE]: 0, [CL.MODEL]: 7, [CL.BRIGHTNESS]: 0.85 })).sig;
+  const pipeOrgan = (await renderClavis({ [CL.ENGINE]: 1, [CL.MODEL]: 0 })).sig;
+  const b3Leslie = (await renderClavis({ [CL.ENGINE]: 2, [CL.MODEL]: 0, [CL.ROTARY_ON]: 1, [CL.ROTARY_FAST]: 1 })).sig;
+
+  for (const [name, s] of [
+    ['Concert Grand D', grand],
+    ['Felt Upright', felt],
+    ['Harpsichord', harpsichord],
+    ['Cathedral Pipe Organ', pipeOrgan],
+    ['Hammond B3 Leslie', b3Leslie],
+  ]) {
+    assert.ok(s.every(Number.isFinite), `CLAVIS ${name} must be 100% finite`);
+    const r = rmsOf(s);
+    assert.ok(r > 0.015 && r < 1.2, `CLAVIS ${name} RMS (${r.toFixed(4)}) must be rich and bounded`);
+  }
+  assert.ok(meanAbsDiff(grand, felt) > 0.015, 'Concert Grand D and Felt Upright must differ clearly');
+  assert.ok(meanAbsDiff(grand, harpsichord) > 0.02, 'Concert Grand D and Harpsichord must differ clearly');
+  assert.ok(meanAbsDiff(pipeOrgan, b3Leslie) > 0.02, 'Cathedral Pipe Organ and Hammond B3 Leslie must differ clearly');
+
+  const killed = await renderClavis({ [CL.ENGINE]: 0, [CL.MODEL]: 0, [CL.PEDAL]: 1 }, 60, 0.9, true);
+  assert.ok(rmsOf(killed.afterPanic) < 1e-4, `Panic all_notes_off must silence CLAVIS soundboard & voices, got RMS=${rmsOf(killed.afterPanic)}`);
+});
+
+test('ELEKTRA: Rhodes Mk I bark, Wurlitzer 200A, Clavinet D6, CP-70 & Pianet N render cleanly', async () => {
+  const EL = {
+    ENABLE: 2700, MODEL: 2701, TINE: 2702, BARK: 2703,
+    WAH: 2712, PHASER: 2713, TREM_DEPTH: 2717,
+  };
+  const renderElektra = async (extra = {}, vel = 0.85, panic = false) => {
+    const ctx = await boot();
+    const { x, eng } = ctx;
+    x.pa_set_param(eng, EL.ENABLE, 1);
+    x.pa_set_param(eng, 1207, 0);
+    for (const [k, v] of Object.entries(extra)) x.pa_set_param(eng, Number(k), v);
+    x.pa_note_on(eng, 60, vel, 1, 0);
+    const sig = renderMono(ctx, 16384);
+    if (panic) {
+      x.pa_all_notes_off(eng, 1);
+      const afterPanic = renderMono(ctx, 2048);
+      return { sig, afterPanic };
+    }
+    return { sig };
+  };
+
+  const rhodes = (await renderElektra({ [EL.MODEL]: 0, [EL.TINE]: 0.55, [EL.BARK]: 0.55, [EL.PHASER]: 0.35 })).sig;
+  const wurli = (await renderElektra({ [EL.MODEL]: 1, [EL.BARK]: 0.65, [EL.TREM_DEPTH]: 0.45 })).sig;
+  const clav = (await renderElektra({ [EL.MODEL]: 2, [EL.WAH]: 0.55 })).sig;
+  const cp70 = (await renderElektra({ [EL.MODEL]: 3, [EL.TINE]: 0.62 })).sig;
+  const pianet = (await renderElektra({ [EL.MODEL]: 4 })).sig;
+
+  for (const [name, s] of [
+    ['Rhodes Mk I', rhodes],
+    ['Wurlitzer 200A', wurli],
+    ['Clavinet D6', clav],
+    ['Yamaha CP-70', cp70],
+    ['Hohner Pianet N', pianet],
+  ]) {
+    assert.ok(s.every(Number.isFinite), `ELEKTRA ${name} must be 100% finite`);
+    const r = rmsOf(s);
+    assert.ok(r > 0.012 && r < 1.2, `ELEKTRA ${name} RMS (${r.toFixed(4)}) must be rich and bounded`);
+  }
+  assert.ok(meanAbsDiff(rhodes, wurli) > 0.015, 'Rhodes Mk I and Wurlitzer 200A must differ clearly');
+  assert.ok(meanAbsDiff(rhodes, clav) > 0.02, 'Rhodes Mk I and Clavinet D6 must differ clearly');
+  assert.ok(meanAbsDiff(cp70, pianet) > 0.015, 'CP-70 and Pianet N must differ clearly');
+
+  const killed = await renderElektra({ [EL.MODEL]: 0 }, 0.9, true);
+  assert.ok(rmsOf(killed.afterPanic) < 1e-4, `Panic all_notes_off must silence ELEKTRA cleanly, got RMS=${rmsOf(killed.afterPanic)}`);
+});
+
+test('METALLON: Piatti crash cymbals, suspended cymbal swell, 36" Tam-Tam gong, forged triangle & tambourine', async () => {
+  const MT = {
+    ENABLE: 2800, MODEL: 2801, SIZE: 2802, BRIGHT: 2803, DECAY: 2804,
+    SHIMMER: 2805, MALLET: 2806, ROLL: 2807, CHOKE: 2808, WIDTH: 2809,
+  };
+  const renderMetallon = async (extra = {}, note = 60, vel = 0.88, panic = false) => {
+    const ctx = await boot();
+    const { x, eng } = ctx;
+    x.pa_set_param(eng, MT.ENABLE, 1);
+    x.pa_set_param(eng, 1207, 0);
+    for (const [k, v] of Object.entries(extra)) x.pa_set_param(eng, Number(k), v);
+    x.pa_note_on(eng, note, vel, 1, 0);
+    const sig = renderMono(ctx, 24576);
+    if (panic) {
+      x.pa_all_notes_off(eng, 1);
+      const afterPanic = renderMono(ctx, 2048);
+      return { sig, afterPanic };
+    }
+    return { sig };
+  };
+
+  const piatti = (await renderMetallon({ [MT.MODEL]: 0, [MT.SIZE]: 0.55, [MT.DECAY]: 0.62 })).sig;
+  const suspRoll = (await renderMetallon({ [MT.MODEL]: 1, [MT.ROLL]: 1, [MT.DECAY]: 0.70 })).sig;
+  const tamTam = (await renderMetallon({ [MT.MODEL]: 2, [MT.SIZE]: 0.82, [MT.SHIMMER]: 0.72, [MT.DECAY]: 0.84 }, 48)).sig;
+  const triangle = (await renderMetallon({ [MT.MODEL]: 3, [MT.SIZE]: 0.25, [MT.DECAY]: 0.65 }, 72)).sig;
+  const tambourine = (await renderMetallon({ [MT.MODEL]: 4, [MT.DECAY]: 0.40 }, 64)).sig;
+
+  for (const [name, s] of [
+    ['Piatti Cymbals', piatti],
+    ['Suspended Cymbal Roll', suspRoll],
+    ['36" Tam-Tam Gong', tamTam],
+    ['Forged Triangle', triangle],
+    ['Concert Tambourine', tambourine],
+  ]) {
+    assert.ok(s.every(Number.isFinite), `METALLON ${name} must be 100% finite`);
+    const r = rmsOf(s);
+    assert.ok(r > 0.008 && r < 1.2, `METALLON ${name} RMS (${r.toFixed(4)}) must be audible and bounded`);
+  }
+  assert.ok(meanAbsDiff(piatti, tamTam) > 0.01, 'Piatti crash and Tam-Tam gong must sound distinct');
+  assert.ok(meanAbsDiff(piatti, triangle) > 0.01, 'Piatti crash and Triangle must sound distinct');
+
+  const killed = await renderMetallon({ [MT.MODEL]: 2 }, 48, 0.9, true);
+  assert.ok(rmsOf(killed.afterPanic) < 1e-4, `Panic all_notes_off must silence METALLON cleanly, got RMS=${rmsOf(killed.afterPanic)}`);
+});
+
+test('CHORUS: Symphonic SATB Concert Choir vowels, Singer Formant, legato slur & clean release', async () => {
+  const CH = {
+    ENABLE: 2900, SECTION: 2901, VOWEL: 2902, SIZE: 2903, BREATH: 2904,
+    VIBRATO: 2905, BRIGHT: 2906, ATTACK: 2907, RELEASE: 2908, LEGATO: 2909,
+    MOD_DYN: 2910, WIDTH: 2911,
+  };
+  const renderChoir = async (vowel, note = 64, panic = false) => {
+    const ctx = await boot();
+    const { x, eng } = ctx;
+    x.pa_set_param(eng, CH.ENABLE, 1);
+    x.pa_set_param(eng, 1207, 0);
+    x.pa_set_param(eng, CH.SECTION, 0);
+    x.pa_set_param(eng, CH.VOWEL, vowel);
+    x.pa_set_param(eng, CH.SIZE, 0.72);
+    x.pa_set_param(eng, CH.BRIGHT, 0.65);
+    x.pa_set_param(eng, CH.ATTACK, 0.16);
+    x.pa_set_param(eng, CH.RELEASE, 0.28);
+    x.pa_note_on(eng, note, 0.85, 1, 0);
+    const sig = renderMono(ctx, 24576);
+    if (panic) {
+      x.pa_all_notes_off(eng, 1);
+      const afterPanic = renderMono(ctx, 2048);
+      return { sig, afterPanic };
+    }
+    return { sig };
+  };
+
+  const ah = (await renderChoir(0.50, 64)).sig; // Open "Ah"
+  const oo = (await renderChoir(0.05, 64)).sig; // Round "Oo"
+  const bass = (await renderChoir(0.50, 48)).sig; // Choral Bass C3
+
+  for (const [name, s] of [['Choir Ah', ah], ['Choir Oo', oo], ['Choir Bass', bass]]) {
+    assert.ok(s.every(Number.isFinite), `CHORUS ${name} must be 100% finite`);
+    const r = rmsOf(s);
+    assert.ok(r > 0.015 && r < 1.2, `CHORUS ${name} RMS (${r.toFixed(4)}) must be warm and bounded`);
+  }
+  assert.ok(meanAbsDiff(ah, oo) > 0.01, 'Choir vowels Ah and Oo must shape distinct formant spectra');
+
+  const killed = await renderChoir(0.5, 64, true);
+  assert.ok(rmsOf(killed.afterPanic) < 1e-4, `Panic all_notes_off must silence CHORUS cleanly, got RMS=${rmsOf(killed.afterPanic)}`);
+});

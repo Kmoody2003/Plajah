@@ -613,7 +613,99 @@ pub const VL_VEL_SENS: u32 = 42;      // 0..1 Velocity sensitivity
 pub const VL_UNISON: u32 = 43;        // 0..1 Stacked analog/hybrid voice doubling
 pub const VL_VOICE_MODE: u32 = 44;    // 0 = Poly, 1 = Mono Retrig, 2 = Legato
 
-pub const MAX_PARAM_ID: usize = 2600;
+// ── CLAVIS acoustic pianos, historical clavier, pipe organs & tonewheel/combo organs (2600..2699) ─
+pub const CLAVIS_BASE: u32 = 2600;
+pub const CL_ENABLE: u32 = 0;         // 0 = off, >0.5 = on
+pub const CL_ENGINE: u32 = 1;         // 0 = Acoustic Piano & Clavier, 1 = Pipe Organ, 2 = Tonewheel & Combo Organ
+pub const CL_MODEL: u32 = 2;          // Sub-model index within active engine (0..8 piano, 0..5 pipe, 0..5 organ)
+pub const CL_HAMMER: u32 = 3;         // 0..1 Felt hardness / pipe chiff / busbar key-click
+pub const CL_BRIGHTNESS: u32 = 4;     // 0..1 Treble luster / voicing brilliance
+pub const CL_DECAY: u32 = 5;          // 0..1 String sustain length / pipe release
+pub const CL_BODY: u32 = 6;           // 0..1 Sitka spruce soundboard convolution / windchest body
+pub const CL_LID: u32 = 7;            // 0..1 Piano lid open angle / Swell-box shutters
+pub const CL_UNISON: u32 = 8;         // 0..1 Trichord unison detune / Voix Céleste beat
+pub const CL_INHARM: u32 = 9;         // 0..1 Steel-wire stiffness inharmonicity B
+pub const CL_SYMPATHETIC: u32 = 10;   // 0..1 12-pitch-class sympathetic open-string harp resonance
+pub const CL_PEDAL: u32 = 11;         // 0..1 Damper sustain pedal (>0.5 lifts dampers)
+pub const CL_DUPLEX: u32 = 12;        // 0..1 Duplex scale aliquot shimmer
+pub const CL_KEY_NOISE: u32 = 13;     // 0..1 Hammer/keybed thump, damper release, chiff or key-click
+pub const CL_AGE: u32 = 14;           // 0..1 Seasoned spruce warmth / vintage tuning character
+pub const CL_VEL_SENS: u32 = 15;      // 0..1 Dynamic touch sensitivity
+pub const CL_WIDTH: u32 = 16;         // 0..1 Bass-to-treble stereo image / C-C# organ facade width
+pub const CL_DRAW_16: u32 = 17;       // 16' Subbass / Bourdon drawbar
+pub const CL_DRAW_513: u32 = 18;      // 5⅓' Quint / Sub-Nazard drawbar
+pub const CL_DRAW_8: u32 = 19;        // 8' Principal / Diapason / Fundamental drawbar
+pub const CL_DRAW_4: u32 = 20;        // 4' Octave drawbar
+pub const CL_DRAW_223: u32 = 21;      // 2⅔' Nazard / Twelfth drawbar
+pub const CL_DRAW_2: u32 = 22;        // 2' Superoctave / Fifteenth drawbar
+pub const CL_DRAW_135: u32 = 23;      // 1⅗' Tierce / Seventeenth drawbar
+pub const CL_DRAW_113: u32 = 24;      // 1⅓' Larigot / Mixture drawbar
+pub const CL_DRAW_1: u32 = 25;        // 1' Sifflöte / Mixture IV drawbar
+pub const CL_PERC: u32 = 26;          // Organ: 0=Off, 1=2nd, 2=3rd Perc | Pipe: 0..1 Posaune/Trumpet Reed mix
+pub const CL_PERC_FAST: u32 = 27;     // Organ: 0=Slow, 1=Fast Perc | Pipe: 0..1 Windchest sag depth
+pub const CL_VIBRATO: u32 = 28;       // 0..1 Scanner Chorus/Vibrato / Combo vibrato
+pub const CL_DRIVE: u32 = 29;         // 0..1 12AX7 Tube preamp warmth / rock organ overdrive
+pub const CL_ROTARY_ON: u32 = 30;     // 0/1 Physical dual-rotor Rotary Speaker (Leslie 122)
+pub const CL_ROTARY_FAST: u32 = 31;   // 0=Chorale slow, 1=Tremolo fast, 2=Brake stop
+pub const CL_ROTARY_MIX: u32 = 32;    // 0..1 Rotary cabinet depth & stereo spread
+pub const CL_SWELL: u32 = 33;         // 0..1 Swell expression pedal
+
+// ── ELEKTRA separate physically-modeled classic electric keys (2700..2799) ───────────────────────
+pub const ELEKTRA_BASE: u32 = 2700;
+pub const EL_ENABLE: u32 = 0;         // 0 = off, >0.5 = on
+pub const EL_MODEL: u32 = 1;          // 0=Rhodes Tine, 1=Wurlitzer 200A Reed, 2=Clavinet D6, 3=CP-70 Electric Grand, 4=Pianet N / Bell EP
+pub const EL_TINE: u32 = 2;           // 0..1 Bell/tine overtone prominence / Clavinet tangent brightness
+pub const EL_BARK: u32 = 3;           // 0..1 Pickup proximity asymmetric bark & electrostatic grit
+pub const EL_HAMMER: u32 = 4;         // 0..1 Neoprene hammer tip hardness / tangent snap
+pub const EL_DECAY: u32 = 5;          // 0..1 Tine / reed / string sustain length
+pub const EL_DAMP: u32 = 6;           // 0..1 Damper / Clavinet mute-bar felt slider
+pub const EL_PICKUP_MODE: u32 = 7;    // 0..3 Pickup switch (Clavinet A/B/C/D or Rhodes Stage/Suitcase/Dyno)
+pub const EL_BASS: u32 = 8;           // 0..1 Passive Baxandall bass EQ (0.5 = flat)
+pub const EL_TREBLE: u32 = 9;         // 0..1 Passive treble EQ (0.5 = flat)
+pub const EL_TREM_DEPTH: u32 = 10;    // 0..1 Suitcase stereo autopan / Wurlitzer amp vibrato depth
+pub const EL_TREM_RATE: u32 = 11;     // 0..1 Tremolo rate (0.8..10 Hz)
+pub const EL_TREM_STEREO: u32 = 12;   // 0 = Mono Wurlitzer amp vibrato, 1 = Stereo Suitcase autopan
+pub const EL_DRIVE: u32 = 13;         // 0..1 Vintage tube amp saturation
+pub const EL_PHASER: u32 = 14;        // 0..1 4-stage optical phaser mix
+pub const EL_PHASER_RATE: u32 = 15;   // 0..1 Phaser LFO speed
+pub const EL_CHORUS: u32 = 16;        // 0..1 Vintage BBD stereo chorus mix
+pub const EL_WAH: u32 = 17;           // 0..1 Touch-sensitive envelope Auto-Wah depth
+pub const EL_CAB: u32 = 18;           // 0=Direct DI, 1=Suitcase 4x10, 2=Twin 2x12, 3=Wurlitzer Internal
+pub const EL_PEDAL: u32 = 19;         // 0..1 Sustain damper pedal
+pub const EL_VEL_SENS: u32 = 20;      // 0..1 Dynamic velocity curve
+pub const EL_WIDTH: u32 = 21;         // 0..1 Stereo width
+pub const EL_AGE: u32 = 22;           // 0..1 Vintage tuning drift & circuit warmth
+pub const EL_KEY_NOISE: u32 = 23;     // 0..1 Mechanical key action & felt release thunk
+
+// ── METALLON physical orchestral metallic percussion (2800..2899) ──────────────────────────────
+pub const METALLON_BASE: u32 = 2800;
+pub const MT_ENABLE: u32 = 0;         // 0 = off, >0.5 = on
+pub const MT_MODEL: u32 = 1;          // 0=Piatti Crash Cymbals, 1=Suspended Cymbal, 2=36" Tam-Tam Gong, 3=Steel Triangle, 4=Tambourine
+pub const MT_SIZE: u32 = 2;           // 0..1 Plate diameter / tuning pitch
+pub const MT_BRIGHT: u32 = 3;         // 0..1 Bronze/steel harmonic shimmer brightness
+pub const MT_DECAY: u32 = 4;          // 0..1 Natural modal sustain length
+pub const MT_SHIMMER: u32 = 5;        // 0..1 Von Kármán nonlinear bronze energy transfer
+pub const MT_MALLET: u32 = 6;         // 0..1 Striker hardness (yarn/felt -> wood -> steel clash)
+pub const MT_ROLL: u32 = 7;           // 0/1 Continuous mallet roll / suspended cymbal swell
+pub const MT_CHOKE: u32 = 8;          // 0/1 Hand-damped choke on note release
+pub const MT_WIDTH: u32 = 9;          // 0..1 Stereo plate dispersion width
+
+// ── CHORUS physical symphonic SATB concert choir (2900..2999) ──────────────────────────────────
+pub const CHORUS_BASE: u32 = 2900;
+pub const CH_ENABLE: u32 = 0;         // 0 = off, >0.5 = on
+pub const CH_SECTION: u32 = 1;        // 0=SATB Auto, 1=Soprano, 2=Alto, 3=Tenor, 4=Bass
+pub const CH_VOWEL: u32 = 2;          // 0..1 Smooth vowel morph: Oo(0) -> Oh(0.25) -> Ah(0.5) -> Eh(0.75) -> Mm(1.0)
+pub const CH_SIZE: u32 = 3;           // 0..1 Chamber ensemble -> Grand 64-singer Philharmonic Chorus
+pub const CH_BREATH: u32 = 4;         // 0..1 Vocal breath aspiration air
+pub const CH_VIBRATO: u32 = 5;        // 0..1 Developing choral vibrato depth
+pub const CH_BRIGHT: u32 = 6;         // 0..1 Classical 3 kHz Singer's Formant ring
+pub const CH_ATTACK: u32 = 7;         // 0..1 Choral breath onset softness
+pub const CH_RELEASE: u32 = 8;        // 0..1 Choral breath release tail
+pub const CH_LEGATO: u32 = 9;         // 0/1 Choral single-breath pitch glide slur
+pub const CH_MOD_DYN: u32 = 10;       // 0/1 Live CC1 breath-pressure dynamics & Singer's Formant swell
+pub const CH_WIDTH: u32 = 11;         // 0..1 SATB choral loft stereo width
+
+pub const MAX_PARAM_ID: usize = 3000;
 
 /// Flat store. A plain array keeps `set_param` and the mod matrix's destination lookup O(1)
 /// with no hashing on the audio thread.
@@ -1043,6 +1135,94 @@ impl Params {
         self.set(VOLTA_BASE + VL_VEL_SENS, 0.72);
         self.set(VOLTA_BASE + VL_UNISON, 0.2);
         self.set(VOLTA_BASE + VL_VOICE_MODE, 0.0);
+
+        // CLAVIS defaults (1926 Concert Grand D)
+        self.set(CLAVIS_BASE + CL_ENABLE, 0.0);
+        self.set(CLAVIS_BASE + CL_ENGINE, 0.0);
+        self.set(CLAVIS_BASE + CL_MODEL, 0.0);
+        self.set(CLAVIS_BASE + CL_HAMMER, 0.48);
+        self.set(CLAVIS_BASE + CL_BRIGHTNESS, 0.54);
+        self.set(CLAVIS_BASE + CL_DECAY, 0.72);
+        self.set(CLAVIS_BASE + CL_BODY, 0.74);
+        self.set(CLAVIS_BASE + CL_LID, 0.85);
+        self.set(CLAVIS_BASE + CL_UNISON, 0.34);
+        self.set(CLAVIS_BASE + CL_INHARM, 0.46);
+        self.set(CLAVIS_BASE + CL_SYMPATHETIC, 0.56);
+        self.set(CLAVIS_BASE + CL_PEDAL, 0.0);
+        self.set(CLAVIS_BASE + CL_DUPLEX, 0.42);
+        self.set(CLAVIS_BASE + CL_KEY_NOISE, 0.28);
+        self.set(CLAVIS_BASE + CL_AGE, 0.35);
+        self.set(CLAVIS_BASE + CL_VEL_SENS, 0.84);
+        self.set(CLAVIS_BASE + CL_WIDTH, 0.70);
+        self.set(CLAVIS_BASE + CL_DRAW_16, 0.85);
+        self.set(CLAVIS_BASE + CL_DRAW_513, 0.60);
+        self.set(CLAVIS_BASE + CL_DRAW_8, 1.0);
+        self.set(CLAVIS_BASE + CL_DRAW_4, 0.75);
+        self.set(CLAVIS_BASE + CL_DRAW_223, 0.40);
+        self.set(CLAVIS_BASE + CL_DRAW_2, 0.55);
+        self.set(CLAVIS_BASE + CL_DRAW_135, 0.25);
+        self.set(CLAVIS_BASE + CL_DRAW_113, 0.35);
+        self.set(CLAVIS_BASE + CL_DRAW_1, 0.45);
+        self.set(CLAVIS_BASE + CL_PERC, 0.0);
+        self.set(CLAVIS_BASE + CL_PERC_FAST, 1.0);
+        self.set(CLAVIS_BASE + CL_VIBRATO, 0.22);
+        self.set(CLAVIS_BASE + CL_DRIVE, 0.14);
+        self.set(CLAVIS_BASE + CL_ROTARY_ON, 0.0);
+        self.set(CLAVIS_BASE + CL_ROTARY_FAST, 0.0);
+        self.set(CLAVIS_BASE + CL_ROTARY_MIX, 0.78);
+        self.set(CLAVIS_BASE + CL_SWELL, 0.85);
+
+        // ELEKTRA defaults ('73 Rhodes Suitcase 73)
+        self.set(ELEKTRA_BASE + EL_ENABLE, 0.0);
+        self.set(ELEKTRA_BASE + EL_MODEL, 0.0);
+        self.set(ELEKTRA_BASE + EL_TINE, 0.52);
+        self.set(ELEKTRA_BASE + EL_BARK, 0.44);
+        self.set(ELEKTRA_BASE + EL_HAMMER, 0.48);
+        self.set(ELEKTRA_BASE + EL_DECAY, 0.68);
+        self.set(ELEKTRA_BASE + EL_DAMP, 0.25);
+        self.set(ELEKTRA_BASE + EL_PICKUP_MODE, 1.0);
+        self.set(ELEKTRA_BASE + EL_BASS, 0.54);
+        self.set(ELEKTRA_BASE + EL_TREBLE, 0.56);
+        self.set(ELEKTRA_BASE + EL_TREM_DEPTH, 0.36);
+        self.set(ELEKTRA_BASE + EL_TREM_RATE, 0.42);
+        self.set(ELEKTRA_BASE + EL_TREM_STEREO, 1.0);
+        self.set(ELEKTRA_BASE + EL_DRIVE, 0.18);
+        self.set(ELEKTRA_BASE + EL_PHASER, 0.0);
+        self.set(ELEKTRA_BASE + EL_PHASER_RATE, 0.28);
+        self.set(ELEKTRA_BASE + EL_CHORUS, 0.16);
+        self.set(ELEKTRA_BASE + EL_WAH, 0.0);
+        self.set(ELEKTRA_BASE + EL_CAB, 1.0);
+        self.set(ELEKTRA_BASE + EL_PEDAL, 0.0);
+        self.set(ELEKTRA_BASE + EL_VEL_SENS, 0.86);
+        self.set(ELEKTRA_BASE + EL_WIDTH, 0.76);
+        self.set(ELEKTRA_BASE + EL_AGE, 0.32);
+
+        // METALLON defaults (Viennese Piatti Crash Cymbals)
+        self.set(METALLON_BASE + MT_ENABLE, 0.0);
+        self.set(METALLON_BASE + MT_MODEL, 0.0);
+        self.set(METALLON_BASE + MT_SIZE, 0.52);
+        self.set(METALLON_BASE + MT_BRIGHT, 0.62);
+        self.set(METALLON_BASE + MT_DECAY, 0.64);
+        self.set(METALLON_BASE + MT_SHIMMER, 0.72);
+        self.set(METALLON_BASE + MT_MALLET, 0.55);
+        self.set(METALLON_BASE + MT_ROLL, 0.0);
+        self.set(METALLON_BASE + MT_CHOKE, 0.0);
+        self.set(METALLON_BASE + MT_WIDTH, 0.76);
+
+        // CHORUS defaults (Symphonic SATB Concert Choir — warm Ah/Oh vowel)
+        self.set(CHORUS_BASE + CH_ENABLE, 0.0);
+        self.set(CHORUS_BASE + CH_SECTION, 0.0);
+        self.set(CHORUS_BASE + CH_VOWEL, 0.42);
+        self.set(CHORUS_BASE + CH_SIZE, 0.76);
+        self.set(CHORUS_BASE + CH_BREATH, 0.24);
+        self.set(CHORUS_BASE + CH_VIBRATO, 0.42);
+        self.set(CHORUS_BASE + CH_BRIGHT, 0.56);
+        self.set(CHORUS_BASE + CH_ATTACK, 0.28);
+        self.set(CHORUS_BASE + CH_RELEASE, 0.32);
+        self.set(CHORUS_BASE + CH_LEGATO, 1.0);
+        self.set(CHORUS_BASE + CH_MOD_DYN, 1.0);
+        self.set(CHORUS_BASE + CH_WIDTH, 0.84);
+        self.set(ELEKTRA_BASE + EL_KEY_NOISE, 0.26);
     }
 }
 

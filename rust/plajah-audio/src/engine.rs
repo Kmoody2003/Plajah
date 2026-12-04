@@ -1,6 +1,8 @@
 //! The instrument engine: voice allocation, parameter store, global modulation, output stage.
 
 use crate::aura::AuraRack;
+use crate::clavis::ClavisRack;
+use crate::elektra::ElektraRack;
 use crate::diffuser::{Diffuser, VeilSpec};
 use crate::bajo::BajoRack;
 use crate::lyra::LyraRack;
@@ -85,6 +87,10 @@ pub struct Engine {
     orch: OrchRack,
     /// VOLTA's dual-mode vintage BBD / modern stereo chorus & circuit telemetry rack.
     volta: VoltaRack,
+    /// CLAVIS's Sitka spruce soundboard convolver, 12-pitch-class sympathetic harp & dual-rotor Leslie 122 (lazy).
+    clavis: Option<Box<ClavisRack>>,
+    /// ELEKTRA's Baxandall EQ, envelope Auto-Wah, 4-stage optical phaser, BBD chorus, amp/cab & Suitcase autopan (lazy).
+    elektra: Option<Box<ElektraRack>>,
 
     events: Vec<ScheduledEvent>,
     events_dirty: bool,
@@ -129,6 +135,8 @@ impl Engine {
             tonos: TonosRack::new(sr_real),
             orch: OrchRack::new(),
             volta: VoltaRack::new(sr_real),
+            clavis: None,
+            elektra: None,
             voices,
             lfos: [Lfo::default(); NUM_LFO],
             tables,
@@ -325,6 +333,14 @@ impl Engine {
         self.params.set(id, value);
         if crate::orch::is_enable(id) && value > 0.5 {
             self.ensure_orch();
+        } else if id == CLAVIS_BASE + CL_ENABLE && value > 0.5 {
+            self.ensure_clavis();
+        } else if id == METALLON_BASE + MT_ENABLE && value > 0.5 {
+            self.ensure_metallon();
+        } else if id == CHORUS_BASE + CH_ENABLE && value > 0.5 {
+            self.ensure_chorus();
+        } else if id == ELEKTRA_BASE + EL_ENABLE && value > 0.5 {
+            self.ensure_elektra();
         }
     }
 
@@ -338,6 +354,40 @@ impl Engine {
             v.orch.set_sample_rate(self.sr);
         }
         self.orch.ensure(kind);
+    }
+
+    fn ensure_clavis(&mut self) {
+        let sr = self.sr;
+        for v in self.voices.iter_mut() {
+            v.ensure_clavis(sr);
+        }
+        if self.clavis.is_none() {
+            self.clavis = Some(Box::new(ClavisRack::new(sr)));
+        }
+    }
+
+    fn ensure_metallon(&mut self) {
+        let sr = self.sr;
+        for v in self.voices.iter_mut() {
+            v.ensure_metallon(sr);
+        }
+    }
+
+    fn ensure_chorus(&mut self) {
+        let sr = self.sr;
+        for v in self.voices.iter_mut() {
+            v.ensure_chorus(sr);
+        }
+    }
+
+    fn ensure_elektra(&mut self) {
+        let sr = self.sr;
+        for v in self.voices.iter_mut() {
+            v.ensure_elektra(sr);
+        }
+        if self.elektra.is_none() {
+            self.elektra = Some(Box::new(ElektraRack::new(sr)));
+        }
     }
 
     /// Orchestra family: give the new voice its role (instrument, seat, players) and re-voice the
@@ -390,7 +440,7 @@ impl Engine {
             let role = Role { inst: sc.inst, section: sc.seat, players: (sc.players / divisi.max(1)).max(1), bus: sc.bus };
             let vi = idx[order[k]];
             let changed = self.voices[vi].orch.set_role(role);
-            if vi != new_idx && changed {
+            if vi != new_idx && changed && self.voices[vi].orch.samples() == 0 {
                 let params = &self.params;
                 self.voices[vi].orch_retrigger(params);
             }
@@ -468,6 +518,21 @@ impl Engine {
                     v.velocity = vel.clamp(0.0, 1.0);
                     v.voice_id = voice_id;
                     v.orch_slur(note, vel, &self.params);
+                    return;
+                }
+            }
+        }
+
+        // Symphonic CHORUS legato: when a solo choir voice (not a 4-part chord) slides into a new pitch
+        if self.params.get(CHORUS_BASE + CH_ENABLE) > 0.5 && self.params.get(CHORUS_BASE + CH_LEGATO) > 0.5 {
+            let min_age = (self.sr * 0.08) as u32;
+            let mut held = self.voices.iter_mut().filter_map(|v| v.chorus_held().map(|t| (t, v)));
+            if let (Some((t, v)), None) = (held.next(), held.next()) {
+                if t > min_age {
+                    v.note = note;
+                    v.velocity = vel.clamp(0.0, 1.0);
+                    v.voice_id = voice_id;
+                    v.chorus_slur(note, vel, &self.params);
                     return;
                 }
             }
@@ -583,6 +648,12 @@ impl Engine {
             self.aura.clear();
             self.lyra.clear();
             self.volta.clear();
+            if let Some(c) = self.clavis.as_deref_mut() {
+                c.clear();
+            }
+            if let Some(e) = self.elektra.as_deref_mut() {
+                e.clear();
+            }
         }
     }
 
@@ -740,13 +811,23 @@ impl Engine {
         // Split the borrow: voices render into scratch while reading shared state immutably.
         // `veil`, `bajo` and `aura` come out in the same destructure because all three need
         // `scratch` and a second `let Engine { .. } = self` would be a double mutable borrow.
-        let Engine { voices, lfos, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, lyra, tonos, orch, volta, .. } = self;
+        if ClavisRack::active(&self.params) && self.clavis.is_none() {
+            self.clavis = Some(Box::new(ClavisRack::new(self.sr)));
+        }
+        if ElektraRack::active(&self.params) && self.elektra.is_none() {
+            self.elektra = Some(Box::new(ElektraRack::new(self.sr)));
+        }
+        let Engine { voices, lfos, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, lyra, tonos, orch, volta, clavis, elektra, .. } = self;
         let mut active_cnt = 0u32;
         orch.clear_bus(frames);
+        let mut clavis_bus = clavis.as_deref_mut().map(|r| {
+            r.clear_bus(frames);
+            &mut r.piano_bus[..frames]
+        });
         for v in voices.iter_mut() {
             if v.active {
                 active_cnt += 1;
-                v.render(scratch, frames, params, matrix, &globals, lfos, bps, tables, samples, *sr, *layout, *position, &wf, orch.bus());
+                v.render(scratch, frames, params, matrix, &globals, lfos, bps, tables, samples, *sr, *layout, *position, &wf, orch.bus(), clavis_bus.as_deref_mut());
             }
         }
         orch.process(scratch, frames, nch, params, *sr);
@@ -776,6 +857,16 @@ impl Engine {
             volta.process(scratch, frames, nch, params, active_cnt);
         }
 
+        if ClavisRack::active(params) {
+            if let Some(cr) = clavis.as_deref_mut() {
+                cr.process(scratch, frames, nch, params);
+            }
+        }
+        if ElektraRack::active(params) {
+            if let Some(er) = elektra.as_deref_mut() {
+                er.process(scratch, frames, nch, params);
+            }
+        }
         if LyraRack::active(params) {
             lyra.process(scratch, frames, nch, params);
         }

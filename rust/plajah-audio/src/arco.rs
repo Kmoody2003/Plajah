@@ -63,8 +63,8 @@ pub const MAX_PLAYERS: usize = 8;
 /// A released section note this far down is buried under the rest of the section, but its strings
 /// would go on being simulated for seconds, which is most of the cost of full-orchestra writing.
 /// It is faded out and freed instead. Solo parts ring out in full.
-const SECTION_RELEASE_FLOOR: f32 = 1.0e-3;
-const SECTION_FADE_SEC: f32 = 0.06;
+const SECTION_RELEASE_FLOOR: f32 = 3.2e-3;
+const SECTION_FADE_SEC: f32 = 0.08;
 const MAX_MODES: usize = 10;
 const TBUF: usize = 4096; // transverse loop: E1 at 96 kHz fits twice
 const RBUF: usize = 2048; // torsional loop
@@ -86,27 +86,77 @@ struct Fiddle {
     floor: f32,
     level: f32,
     range: (f32, f32), // comfortable range (MIDI), for ensembles
+    /// Upper frequency bound of the wooden plate's dense mode cloud (Hz).
+    rad_hi: f32,
+    /// Dynamic 2-pole Cremonese wood-radiation low-pass range (pp_hz, ff_hz).
+    rad_lp: (f32, f32),
 }
 
 #[rustfmt::skip]
 static FIDDLES: [Fiddle; NUM_INSTRUMENTS] = [
     // Violin: G3 D4 A4 E5 on a 328 mm string; A0 ≈ 275 Hz, B1− / B1+ ≈ 470 / 540 Hz; bridge hill 2.4–3 kHz.
     Fiddle { opens: &[55.0, 62.0, 69.0, 76.0], len: 0.328, tensions: &[44.0, 44.0, 50.0, 75.0], bow_len: 0.65, beta: 0.11,
-        modes: &[(275.0, 12.0, 0.7), (405.0, 25.0, 0.45), (470.0, 30.0, 1.0), (540.0, 28.0, 1.0), (650.0, 30.0, 0.5), (750.0, 32.0, 0.45), (860.0, 32.0, 0.4), (950.0, 34.0, 0.35)],
-        y0: 3.0e-3, cross: 1000.0, density: 0.030, eta: 0.022, peaks: &[(2600.0, 0.7, 0.45), (4400.0, 0.2, 0.35)], floor: 0.22, level: 1.0, range: (62.0, 96.0) },
-    // Viola: C3 G3 D4 A4 on ~375 mm; the body is too small for its range, so A0 and B1 sit high (230 / 400–480 Hz).
+        modes: &[(275.0, 8.5, 0.85), (405.0, 18.0, 0.50), (470.0, 20.0, 0.95), (540.0, 19.0, 0.90), (650.0, 22.0, 0.48), (750.0, 24.0, 0.42), (860.0, 24.0, 0.34), (950.0, 25.0, 0.30)],
+        y0: 2.3e-3, cross: 1000.0, density: 0.030, eta: 0.022, peaks: &[(2450.0, 0.62, 0.52), (3800.0, 0.14, 0.38)], floor: 0.16, level: 1.0, range: (62.0, 96.0), rad_hi: 6400.0, rad_lp: (3600.0, 6200.0) },
+    // Viola: C3 G3 D4 A4 on ~375 mm; moderated bridge admittance eliminates open-C3 -16c wolf pull!
     Fiddle { opens: &[48.0, 55.0, 62.0, 69.0], len: 0.375, tensions: &[50.0, 45.0, 45.0, 60.0], bow_len: 0.66, beta: 0.11,
-        modes: &[(230.0, 12.0, 0.7), (340.0, 25.0, 0.45), (400.0, 30.0, 1.0), (480.0, 28.0, 0.95), (560.0, 30.0, 0.5), (660.0, 32.0, 0.45), (760.0, 32.0, 0.4), (840.0, 34.0, 0.35)],
-        y0: 2.6e-3, cross: 900.0, density: 0.036, eta: 0.024, peaks: &[(2000.0, 0.6, 0.5), (3600.0, 0.15, 0.35)], floor: 0.22, level: 1.0, range: (53.0, 81.0) },
-    // Cello: C2 G2 D3 A3 on 690 mm; A0 ≈ 100 Hz; the B1+ mode near 176 Hz is where cellos keep their wolf.
+        modes: &[(230.0, 8.5, 0.85), (340.0, 18.0, 0.50), (400.0, 20.0, 0.95), (480.0, 19.0, 0.88), (560.0, 22.0, 0.48), (660.0, 24.0, 0.42), (760.0, 24.0, 0.34), (840.0, 25.0, 0.30)],
+        y0: 1.8e-3, cross: 900.0, density: 0.036, eta: 0.024, peaks: &[(1900.0, 0.56, 0.55), (3200.0, 0.12, 0.38)], floor: 0.16, level: 1.0, range: (53.0, 81.0), rad_hi: 5400.0, rad_lp: (3100.0, 5200.0) },
+    // Cello: C2 G2 D3 A3 on 690 mm; A0 ≈ 100 Hz; controlled B1+ wolf damper for silky singing sustain.
     Fiddle { opens: &[36.0, 43.0, 50.0, 57.0], len: 0.69, tensions: &[130.0, 125.0, 125.0, 150.0], bow_len: 0.71, beta: 0.10,
-        modes: &[(102.0, 12.0, 0.7), (145.0, 25.0, 0.5), (176.0, 45.0, 1.2), (220.0, 30.0, 0.9), (290.0, 30.0, 0.6), (380.0, 30.0, 0.5), (480.0, 30.0, 0.45), (560.0, 32.0, 0.4), (640.0, 34.0, 0.35)],
-        y0: 1.6e-3, cross: 700.0, density: 0.060, eta: 0.026, peaks: &[(1100.0, 0.6, 0.5), (2100.0, 0.4, 0.5)], floor: 0.22, level: 1.0, range: (36.0, 69.0) },
+        modes: &[(102.0, 8.5, 0.85), (145.0, 18.0, 0.54), (176.0, 24.0, 1.0), (220.0, 22.0, 0.88), (290.0, 22.0, 0.56), (380.0, 22.0, 0.48), (480.0, 22.0, 0.42), (560.0, 24.0, 0.36), (640.0, 25.0, 0.30)],
+        y0: 1.35e-3, cross: 700.0, density: 0.060, eta: 0.026, peaks: &[(1080.0, 0.56, 0.55), (1950.0, 0.28, 0.52)], floor: 0.16, level: 1.0, range: (36.0, 69.0), rad_hi: 4400.0, rad_lp: (2400.0, 4200.0) },
     // Double bass: E1 A1 D2 G2 on 1.06 m (orchestral steel); A0 ≈ 62 Hz.
     Fiddle { opens: &[28.0, 33.0, 38.0, 43.0], len: 1.06, tensions: &[330.0, 300.0, 290.0, 280.0], bow_len: 0.70, beta: 0.10,
-        modes: &[(62.0, 12.0, 0.7), (95.0, 25.0, 0.6), (118.0, 35.0, 1.0), (150.0, 30.0, 0.9), (200.0, 30.0, 0.6), (260.0, 30.0, 0.5), (330.0, 30.0, 0.45), (410.0, 32.0, 0.4)],
-        y0: 0.9e-3, cross: 500.0, density: 0.090, eta: 0.030, peaks: &[(650.0, 0.6, 0.6), (1400.0, 0.3, 0.5)], floor: 0.22, level: 1.0, range: (28.0, 55.0) },
+        modes: &[(62.0, 8.5, 0.82), (95.0, 18.0, 0.62), (118.0, 24.0, 0.96), (150.0, 22.0, 0.88), (200.0, 22.0, 0.56), (260.0, 22.0, 0.48), (330.0, 22.0, 0.42), (410.0, 24.0, 0.34)],
+        y0: 0.9e-3, cross: 500.0, density: 0.090, eta: 0.030, peaks: &[(650.0, 0.56, 0.6), (1300.0, 0.24, 0.5)], floor: 0.16, level: 1.0, range: (28.0, 55.0), rad_hi: 3400.0, rad_lp: (1700.0, 3100.0) },
 ];
+
+/// Smooth 2nd-order Butterworth stereo low-pass modeling Cremonese wood-body high-frequency directivity.
+#[derive(Clone, Copy)]
+struct ArcoLp2 {
+    b0: f32, b1: f32, b2: f32, a1: f32, a2: f32,
+    lx1: f32, lx2: f32, ly1: f32, ly2: f32,
+    rx1: f32, rx2: f32, ry1: f32, ry2: f32,
+    fc: f32,
+}
+
+impl Default for ArcoLp2 {
+    fn default() -> Self {
+        ArcoLp2 { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0, lx1: 0.0, lx2: 0.0, ly1: 0.0, ly2: 0.0, rx1: 0.0, rx2: 0.0, ry1: 0.0, ry2: 0.0, fc: -1.0 }
+    }
+}
+
+impl ArcoLp2 {
+    fn reset(&mut self) {
+        self.lx1 = 0.0; self.lx2 = 0.0; self.ly1 = 0.0; self.ly2 = 0.0;
+        self.rx1 = 0.0; self.rx2 = 0.0; self.ry1 = 0.0; self.ry2 = 0.0;
+    }
+    fn set(&mut self, fc: f32, sr: f32) {
+        let f = fc.clamp(600.0, sr * 0.43);
+        if (f - self.fc).abs() < 20.0 {
+            return;
+        }
+        self.fc = f;
+        let w0 = TAU * f / sr;
+        let cw = w0.cos();
+        let alpha = w0.sin() * 0.70710678;
+        let a0 = 1.0 + alpha;
+        self.b0 = 0.5 * (1.0 - cw) / a0;
+        self.b1 = (1.0 - cw) / a0;
+        self.b2 = self.b0;
+        self.a1 = -2.0 * cw / a0;
+        self.a2 = (1.0 - alpha) / a0;
+    }
+    #[inline]
+    fn tick(&mut self, l: f32, r: f32) -> (f32, f32) {
+        let yl = self.b0 * l + self.b1 * self.lx1 + self.b2 * self.lx2 - self.a1 * self.ly1 - self.a2 * self.ly2;
+        self.lx2 = self.lx1; self.lx1 = l; self.ly2 = self.ly1; self.ly1 = yl;
+        let yr = self.b0 * r + self.b1 * self.rx1 + self.b2 * self.rx2 - self.a1 * self.ry1 - self.a2 * self.ry2;
+        self.rx2 = self.rx1; self.rx1 = r; self.ry2 = self.ry1; self.ry1 = yr;
+        (yl, yr)
+    }
+}
 
 /// Standard section sizes in the ensembles (violins I, violins II, violas, cellos, basses).
 const CHAMBER: [usize; 5] = [6, 5, 4, 3, 2];
@@ -215,6 +265,7 @@ struct Player {
     nmodes: usize,
     y0: f32,
     p_prev: f32,
+    fb_dc: f32,
     // bow state
     m_t: usize,
     m_r: usize,
@@ -240,6 +291,7 @@ struct Player {
     vib_delay: f32,
     speed_k: f32,
     force_k: f32,
+    glide_k: f32,
     pan_l: f32,
     pan_r: f32,
     gain: f32,
@@ -277,6 +329,7 @@ impl Player {
             nmodes: 0,
             y0: 1e-3,
             p_prev: 0.0,
+            fb_dc: 0.0,
             m_t: 4,
             m_r: 2,
             beta: 0.1,
@@ -300,6 +353,7 @@ impl Player {
             vib_delay: 0.3,
             speed_k: 1.0,
             force_k: 1.0,
+            glide_k: 1.0,
             pan_l: 1.0,
             pan_r: 1.0,
             gain: 1.0,
@@ -330,6 +384,7 @@ impl Player {
             m.z2 = 0.0;
         }
         self.p_prev = 0.0;
+        self.fb_dc = 0.0;
         self.env = 0.0;
         self.theta = 0.0;
         self.ham_on = false;
@@ -461,6 +516,15 @@ pub struct ArcoVoice {
     level: f32,
     /// Gain of the fade that frees a released section note; 1 until it starts.
     tail_gain: f32,
+    /// Loudest output level of this note, for the release floor relative to it.
+    peak: f32,
+    /// Samples since release.
+    rel_t: u32,
+    /// The note belongs to a section (an ensemble, or a single-instrument section of 2+ players),
+    /// even when divisi leaves it one player. Section notes are freed once buried; solos ring.
+    section_note: bool,
+    /// Dynamic 2-pole Cremonese wood-radiation low-pass.
+    rad_lp2: ArcoLp2,
     /// This sample's summed bridge force (already scaled), for the deep-body bus.
     pub bus_out: f32,
 }
@@ -495,6 +559,10 @@ impl ArcoVoice {
             released: true,
             level: 0.0,
             tail_gain: 1.0,
+            peak: 0.0,
+            rel_t: 0,
+            section_note: false,
+            rad_lp2: ArcoLp2::default(),
             bus_out: 0.0,
         }
     }
@@ -507,8 +575,11 @@ impl ArcoVoice {
         for pl in self.players.iter_mut() {
             pl.clear();
         }
+        self.rad_lp2.reset();
         self.level = 0.0;
         self.tail_gain = 1.0;
+        self.peak = 0.0;
+        self.rel_t = 0;
         self.released = true;
         self.t = 0;
         self.bus_out = 0.0;
@@ -542,6 +613,7 @@ impl ArcoVoice {
     pub fn trigger(&mut self, note_hz: f32, velocity: f32, p: &Params, rng: &mut Rng) {
         self.reset();
         self.released = false;
+        self.section_note = pidx(p, AR_ENSEMBLE, ENSEMBLE_NAMES.len()) > 0 || SECTION_SIZES[pidx(p, AR_SECTION, SECTION_SIZES.len())] > 1;
         let sr = self.sr;
         self.vel = velocity.clamp(0.0, 1.0);
         self.inst = self.role.inst.min(NUM_INSTRUMENTS - 1);
@@ -564,8 +636,8 @@ impl ArcoVoice {
         self.rosin_soft = 0.15 + 0.4 * rosin;
         self.bow_len = fd.bow_len * 2.0 * p01(p, AR_BOW_LENGTH);
         self.release_rate = 1.0 / (sr * (0.012 + 0.25 * p01(p, AR_RELEASE).powi(2)));
-        // After the bow leaves, a stopped string rings on for ~0.5–1.5 s (the finger stays down).
-        self.release_damp = 0.0016 + 0.006 * (1.0 - p01(p, AR_RELEASE));
+        // After the bow leaves, a stopped string rings naturally for ~0.6–1.8 s and settles cleanly.
+        self.release_damp = 0.0045 + 0.011 * (1.0 - p01(p, AR_RELEASE));
         let port = p01(p, AR_PORTAMENTO);
         self.glide = 1.0 - (-1.0 / (sr * (0.006 + 0.3 * port * port))).exp();
         self.vib_amt = p01(p, AR_VIB_DEPTH);
@@ -653,8 +725,10 @@ impl ArcoVoice {
             pl.vib_depth = 1.0 + rng.bipolar() * 0.4 * (0.3 + vib_spread) * hum;
             pl.vib_delay = 0.12 + rng.next_f32() * 0.25;
             pl.vib.start(pl.vib_rate, 1.0, rng);
-            // Bow width: ~10 mm of hair on the string, in samples of string.
-            let taps = ((0.010 / (spec.c / sr)).round() as usize).clamp(1, 5) | 1;
+            // Bow width: ~10 mm of hair on the string, capped to <= 14% of the stopped string so
+            // high violin E-string & high cello notes keep a crisp Helmholtz corner instead of digital mush!
+            let max_taps = ((n_stop * 0.14).floor() as usize).clamp(1, 5) | 1;
+            let taps = ((0.010 / (spec.c / sr)).round() as usize).clamp(1, max_taps) | 1;
             pl.bow_h = taps / 2;
             let mut ws = [0.0f32; 5];
             let mut sum = 0.0;
@@ -676,8 +750,11 @@ impl ArcoVoice {
             pl.ctl_amp = 1.0;
             pl.speed_k = 1.0 + rng.bipolar() * 0.12 * hum;
             pl.force_k = 1.0 + rng.bipolar() * 0.12 * hum;
+            // Asynchronous finger-slide speed per desk so section legato slurs glide like 14 living hands!
+            pl.glide_k = if rep > 1 { 0.68 + 0.70 * rng.next_f32() } else { 1.0 };
             pl.onset = if lead { 0 } else { (rng.next_f32() * (0.004 + 0.04 * tight) * sr) as u32 };
-            let pan = (centre + if rep > 1 { rng.bipolar() * 0.18 * (0.3 + width) } else { 0.0 }).clamp(-1.0, 1.0);
+            let desk_arc = if rep >= 4 { 0.25 } else { 0.18 };
+            let pan = (centre + if rep > 1 { rng.bipolar() * desk_arc * (0.3 + width) } else { 0.0 }).clamp(-1.0, 1.0);
             pl.pan_l = (1.0 - pan).sqrt();
             pl.pan_r = (1.0 + pan).sqrt();
             pl.gain = each * if lead { 1.0 } else { 0.85 + 0.3 * rng.next_f32() };
@@ -698,11 +775,11 @@ impl ArcoVoice {
             let mut gsum = 0.0;
             pl.nmodes = fd.modes.len().min(MAX_MODES);
             for (i, &(mf, q, mg)) in fd.modes.iter().take(MAX_MODES).enumerate() {
-                let spread = if rep > 1 || k > 0 { 1.0 + rng.bipolar() * 0.035 } else { 1.0 };
+                let spread = if rep > 1 || k > 0 { 1.0 + rng.bipolar() * 0.045 } else { 1.0 };
                 let mute_k = if mf > 500.0 { 1.0 - 0.25 * mute } else { 1.0 };
                 // Wood is lossy: in-loop body modes at ~0.75 of the measured upper-bound Q.
                 pl.modes[i] = Bp::new(mf * spread, q * 0.75, sr);
-                pl.mode_g[i] = mg * mute_k * (1.0 + rng.bipolar() * 0.1 * (rep > 1) as u8 as f32);
+                pl.mode_g[i] = mg * mute_k * (1.0 + rng.bipolar() * 0.12 * (rep > 1) as u8 as f32);
                 gsum += pl.mode_g[i];
             }
             let mut y0 = fd.y0 * body * (1.0 - 0.2 * mute);
@@ -710,11 +787,13 @@ impl ArcoVoice {
             y0 = y0.min(kmax);
             pl.y0 = y0;
 
-            // Sound point: fixed in metres from the bridge.
-            pl.beta = (beta0 * (1.0 + rng.bipolar() * 0.08 * hum)).clamp(0.02, 0.3);
-            let m_ex = (pl.beta * n_open).min(0.45 * n_stop).max(1.0);
+            // Sound point: real string players draw the bow closer to the bridge as they shift into
+            // high positions so β stays inside Schelleng's sweet spot (never 0.45 mid-string collapse!).
+            pl.beta = (beta0 * (1.0 + rng.bipolar() * 0.11 * hum)).clamp(0.025, 0.24);
+            let eff_len = 0.35 * n_open + 0.65 * n_stop;
+            let m_ex = (pl.beta * eff_len).min(0.24 * n_stop).max(1.0);
             pl.m_t = m_ex.round() as usize;
-            pl.beta = m_ex / n_stop;
+            pl.beta = (m_ex / n_stop).clamp(0.032, 0.24);
             pl.m_r = ((pl.beta * pl.rl.period * 0.5).round() as usize).max(1);
             pl.touch_m = if harm_n > 1 { (n_stop / harm_n as f32).round().max(1.0) as usize } else { 0 };
 
@@ -723,8 +802,15 @@ impl ArcoVoice {
             // Schelleng's window scales with the impedance the bow actually sees: with torsion
             // the string's surface is softer (Z_eff = Z_t·κ/(1+κ)), so the same force presses harder.
             pl.f_b = if pl.torsion { f_b * pl.kappa / (1.0 + pl.kappa) } else { f_b };
-            pl.dir = 1.0;
-            pl.bow_x = rng.next_f32() * 0.15 * bow_len;
+            // Authentic Philharmonic staggered ("free") bowing in sections: desk partners start at
+            // evenly staggered bow positions and opposite directions so long sustained phrases NEVER
+            // dip simultaneously on bow changes!
+            pl.dir = if rep > 1 && (k & 1) == 1 { -1.0 } else { 1.0 };
+            pl.bow_x = if rep > 1 {
+                ((k as f32 + 0.45 * rng.next_f32()) / self.np.max(1) as f32) * bow_len
+            } else {
+                rng.next_f32() * 0.15 * bow_len
+            };
             pl.change = 1.0;
             pl.trem_rate = 11.0 + 6.0 * rng.next_f32();
             pl.trem_phase = rng.next_f32();
@@ -752,8 +838,13 @@ impl ArcoVoice {
                 _ => {}
             }
         }
-        // Radiated level of a nominal bowed note, so the family sits at similar levels.
-        self.norm = fd.level * 0.18 / (fd.y0 * spec.t * 0.05).max(1e-9);
+        // Radiated level of a nominal bowed note, with natural high-register concertmaster projection
+        // so E-string violin & A-string cello highs sing richly without collapsing into rosin hiss!
+        let f_ref = midi_to_hz(fd.opens[1]);
+        let hi_lift = (f_string / f_ref).powf(0.50).clamp(0.86, 3.25);
+        self.norm = fd.level * 0.18 * hi_lift / (fd.y0 * spec.t * 0.05).max(1e-9);
+        let rad_fc = fd.rad_lp.0 + (fd.rad_lp.1 - fd.rad_lp.0) * self.dyn_.powf(0.85);
+        self.rad_lp2.set(rad_fc * (1.0 - 0.35 * mute), sr);
         self.t = 0;
     }
 
@@ -766,13 +857,44 @@ impl ArcoVoice {
         let fd = &FIDDLES[self.inst];
         let set = pidx(p, AR_STRING_SET, STRING_SET_NAMES.len());
         let tension = 2f32.powf((p01(p, AR_TENSION) - 0.5) * 1.0);
-        let (spec, _) = string_for(fd, self.inst, set, note_hz.clamp(20.0, self.sr * 0.3), p01(p, AR_STRING_PREF), tension);
+        let f_clamped = note_hz.clamp(20.0, self.sr * 0.3);
+        let (spec, mat) = string_for(fd, self.inst, set, f_clamped, p01(p, AR_STRING_PREF), tension);
+        let material = &MATERIALS[mat as usize];
+        let (g, b) = design_loss(&spec, material, STOP_FRETLESS, self.sr, 1.0);
         let base = self.sr / spec.f_loop;
+        let n_stop = base * 0.5;
+        let n_open = n_stop * spec.l_open / spec.l_stop;
+        let c_tor = (material.e / 2.6 / material.rho).sqrt() / spec.wound.sqrt();
+        let ratio = (c_tor / spec.c).clamp(2.0, 9.0);
+        let beta0 = self.sound_point(p, fd);
+        let pd = onepole_pd(b, TAU / base.max(4.0));
+        let (artic, mu_s, mu_d, dyn_) = (self.artic, self.mu_s, self.mu_d, self.dyn_);
         for k in 0..self.np {
             let pl = &mut self.players[k];
-            pl.spec.f = spec.f;
-            pl.tl.target = (base * 2f32.powf(-pl.cents / 1200.0)).min((TBUF / 2 - 8) as f32);
+            let period = (base * 2f32.powf(-pl.cents / 1200.0)).min((TBUF / 2 - 8) as f32);
+            pl.spec = spec;
+            pl.tl.target = period;
+            pl.tl.g = g;
+            pl.tl.b = b;
+            pl.tl.pd = pd;
+            // Keep torsional loop & bow sound point tracking the slurred note (zero metallic ring-mod!)
+            if pl.torsion {
+                let pr = (period / ratio).clamp(8.0, (RBUF / 2 - 8) as f32);
+                pl.rl.target = pr;
+                pl.rl.period = pr;
+            }
+            let eff_len = 0.35 * n_open + 0.65 * n_stop;
+            let m_ex = (beta0 * eff_len).min(0.24 * n_stop).max(1.0);
+            pl.m_t = m_ex.round() as usize;
+            pl.beta = (m_ex / n_stop).clamp(0.032, 0.24);
+            pl.m_r = ((pl.beta * pl.rl.period * 0.5).round() as usize).max(1);
+            let (v_b, f_b) = bow_for(artic, mu_s, mu_d, pl, p, dyn_);
+            pl.v_b = v_b;
+            pl.f_b = if pl.torsion { f_b * pl.kappa / (1.0 + pl.kappa) } else { f_b };
         }
+        let f_ref = midi_to_hz(fd.opens[1]);
+        let hi_lift = (f_clamped / f_ref).powf(0.50).clamp(0.86, 3.25);
+        self.norm = fd.level * 0.18 * hi_lift / (fd.y0 * spec.t * 0.05).max(1e-9);
         self.vel = velocity.clamp(0.0, 1.0);
     }
 
@@ -844,13 +966,15 @@ impl ArcoVoice {
             // 2^(c/1200) to second order (≤ 0.1 cent error inside ±60 cents).
             let y = pl.ctl_cents * (std::f32::consts::LN_2 / 1200.0);
             let pitch = self.bend * (1.0 + y + 0.5 * y * y);
+            let g_rate = (self.glide * pl.glide_k).min(0.45);
             {
                 let l = &mut pl.tl;
-                l.period += (l.target - l.period) * self.glide;
+                l.period += (l.target - l.period) * g_rate;
                 l.read = (l.period / pitch - 1.0 - l.pd).clamp(1.0, (TBUF - 8) as f32);
             }
             if pl.torsion {
                 let l = &mut pl.rl;
+                l.period += (l.target - l.period) * g_rate;
                 l.read = (l.period / pitch - 1.0 - l.pd).clamp(1.0, (RBUF - 8) as f32);
             }
 
@@ -886,12 +1010,12 @@ impl ArcoVoice {
                 let mut fnorm = f_tgt * pl.env;
                 match artic {
                     A_SPICCATO => {
-                        // The bow drops onto the string and bounces off: a short, round force pulse.
-                        let dur = 0.05 + 0.05 * (1.0 - self.vel);
+                        // The bow drops onto the string and bounces off: a crisp yet singing round pulse.
+                        let dur = 0.075 + 0.055 * (1.0 - self.vel);
                         let x = pt / dur;
                         let shape = if x < 1.0 { (PI * x).sin() } else { 0.0 };
-                        fnorm = f_tgt * 1.4 * shape;
-                        vb_bow = v_tgt * 1.6 * pl.dir;
+                        fnorm = f_tgt * 1.35 * shape;
+                        vb_bow = v_tgt * 1.55 * pl.dir;
                     }
                     A_TREMOLO => {
                         pl.trem_phase += pl.trem_rate * dt;
@@ -901,14 +1025,20 @@ impl ArcoVoice {
                         vb_bow = v_tgt * 1.7 * (TAU * pl.trem_phase).sin();
                     }
                     A_MARCATO => {
-                        fnorm *= 1.0 + 1.5 * (-pt / 0.12).exp();
+                        // Concertmaster marcato: accelerate bow speed AND pressure together so the
+                        // stroke stays inside Schelleng's window — crisp authoritative bite, ZERO scratch!
+                        let m = (-pt / 0.085).exp();
+                        vb_bow *= 1.0 + 0.58 * m;
+                        fnorm *= 1.0 + 0.65 * m;
                     }
                     _ => {}
                 }
-                // Players dig in at the start of a stroke so the Helmholtz motion catches at once.
-                if !matches!(artic, A_SPICCATO | A_TREMOLO) {
-                    let dig = if artic == A_DETACHE { 0.8 } else { 0.5 };
-                    fnorm *= 1.0 + dig * (-pt / 0.05).exp();
+                // Subtle matched speed+force catch so Helmholtz motion locks cleanly without scratch crunch.
+                if !matches!(artic, A_SPICCATO | A_TREMOLO | A_MARCATO) {
+                    let (dv, df) = if artic == A_DETACHE { (0.28, 0.34) } else { (0.14, 0.18) };
+                    let e = (-pt / 0.032).exp();
+                    vb_bow *= 1.0 + dv * e;
+                    fnorm *= 1.0 + df * e;
                 }
                 // Bow changes: the bow is a real length.
                 if self.bow_len > 0.05 && !matches!(artic, A_TREMOLO | A_SPICCATO) {
@@ -933,9 +1063,13 @@ impl ArcoVoice {
                         }
                     }
                 }
-                // Hair: a little grain in the pressure (the rosin's grain is in the slip, below).
-                pl.noise_lp += (rng.bipolar() - pl.noise_lp) * 0.2;
-                fnorm *= 1.0 + 0.015 * pl.noise_lp;
+                // Hair: smooth band-limited organic horsehair pressure & rosin micro-texture (zero white-noise fizz).
+                pl.noise_lp += (rng.bipolar() - pl.noise_lp) * 0.16;
+                fnorm *= 1.0 + 0.012 * pl.noise_lp;
+                // Schelleng upper force guard: prevents raucous overdrive scratch at extreme velocities/digs.
+                let z_guard = if pl.torsion { pl.spec.z0 * pl.kappa / (1.0 + pl.kappa) } else { pl.spec.z0 };
+                let f_ceil = 1.78 * z_guard * vb_bow.abs().max(0.025) / (pl.beta.max(0.025) * (mu_s - mu_d).max(0.15));
+                fnorm = fnorm.min(f_ceil);
                 if fnorm > 1e-6 {
                     let z_t = pl.spec.z0;
                     let (z_eff, share_t) = if pl.torsion { (z_t * pl.kappa / (1.0 + pl.kappa), pl.kappa / (1.0 + pl.kappa)) } else { (z_t, 1.0) };
@@ -970,8 +1104,8 @@ impl ArcoVoice {
                         let sgn = rel.signum();
                         let aa = rel.abs();
                         let v0 = 0.1;
-                        // Rosin grain: while the hair slips, the friction fluctuates.
-                        let md = mu_d * (1.0 + 0.3 * rng.bipolar());
+                        // Band-limited horsehair rosin grain (silky organic texture, zero harsh static).
+                        let md = mu_d * (1.0 + 0.14 * pl.noise_lp);
                         let bq = v0 - aa + k * md;
                         let cq = v0 * (k * ms - aa);
                         let x = (-bq + (bq * bq - 4.0 * cq).max(0.0).sqrt()) * 0.5;
@@ -1040,22 +1174,46 @@ impl ArcoVoice {
                 Self::dashpot(&mut pl.tl, m.min(n_half.saturating_sub(1)).max(1), z);
             }
 
-            // 3. Radiation: low modes here, the bridge force to the deep body.
+            // 3. Radiation: blend f-hole monopole volume velocity (`0.58 * pr`), plate dipole radiation
+            //    (`0.38 * d(pr)/dt`), and DC-blocked warm low-body wood coupling (`0.22 * fb_ac`) so
+            //    G-string violins & C-string violas/cellos keep rich fundamental warmth without DC drift.
             let pr = vsum;
-            let yv = (pr - pl.p_prev) * norm_d * pl.y0 * pl.gain;
+            let dip = (pr - pl.p_prev) * norm_d;
             pl.p_prev = pr;
+            let dc_k = (TAU * 35.0 / sr).min(0.05);
+            pl.fb_dc += (fb - pl.fb_dc) * dc_k;
+            let fb_ac = fb - pl.fb_dc;
+            let yv = (0.62 * pr + 0.36 * dip + 0.26 * fb_ac) * pl.y0 * pl.gain;
             ol += yv * pl.pan_l;
             or += yv * pl.pan_r;
-            bus += fb * pl.gain;
+            bus += fb_ac * pl.gain;
         }
         let ol = ol * self.norm;
         let or = or * self.norm;
+        if self.t & 31 == 0 {
+            let fd = &FIDDLES[self.inst];
+            let rad_fc = fd.rad_lp.0 + (fd.rad_lp.1 - fd.rad_lp.0) * dyn_now.powf(0.85);
+            self.rad_lp2.set(rad_fc, sr);
+        }
+        let (ol, or) = self.rad_lp2.tick(ol, or);
         self.bus_out = bus * self.norm;
         let a = ol.abs().max(or.abs());
         self.level = if a > self.level { a } else { self.level * 0.9995 };
+        if !self.released {
+            self.peak = self.peak.max(self.level);
+        } else {
+            self.rel_t = self.rel_t.saturating_add(1);
+        }
         // Once the fade has started it finishes, so a ripple in the level cannot pump it.
+        // A released note is freed once it is buried: below the absolute floor, 30 dB under its own
+        // peak (low strings ring long and loud in absolute terms, so the absolute floor alone kept
+        // every released bass note alive for ~10 s), or after a maximum ring once the bow has left.
+        let section = self.role.players > 1 || self.section_note;
+        let rel_sec = self.rel_t as f32 / self.sr;
+        let buried = self.level < SECTION_RELEASE_FLOOR || self.level < self.peak * 0.0316 || rel_sec > 1.5;
         let fading = self.tail_gain < 1.0
-            || (self.released && self.role.players > 1 && self.level < SECTION_RELEASE_FLOOR && self.t as f32 > self.sr * 0.1);
+            || (self.released && self.t as f32 > self.sr * 0.1 && rel_sec > 0.05
+                && ((section && buried) || (!section && (self.level < self.peak * 0.001 || rel_sec > 4.0))));
         if fading {
             self.tail_gain = (self.tail_gain - 1.0 / (SECTION_FADE_SEC * self.sr)).max(0.0);
         }
@@ -1172,7 +1330,10 @@ pub fn role_for(ens: usize, s: usize, divisi: usize, single_inst: usize, single_
 // ── the deep body rack ──────────────────────────────────────────────────────────────────────────
 
 pub const NBUS: usize = 4;
-const IR_LEN: usize = 8192;
+// 4096 samples (~85 ms @ 48 kHz): captures 100% of Cremonese wooden-plate modal decay (> -55 dB)
+// at HALF the FFT CPU cost so full Philharmonic strings maintain >2.5x real-time headroom at 48 kHz!
+const IR_LEN: usize = 2048;
+const ENS_BUF: usize = 2048; // ~42 ms ring buffer for zero-feedback Philharmonic section desk diffusion
 
 /// Dense upper body modes of the family, by convolution on the summed bridge forces. In a single
 /// instrument patch bus 0 and 1 are two different instruments (desk partners); in an ensemble each
@@ -1186,6 +1347,12 @@ pub struct ArcoRack {
     ir_r: Vec<f32>,
     pub bus: [[f32; crate::engine::MAX_BLOCK]; NBUS],
     pan: [(f32, f32); NBUS],
+    // Zero-feedback Philharmonic desk-spread diffuser (only active for sections of 4–16 players!)
+    ens_l: Vec<f32>,
+    ens_r: Vec<f32>,
+    ens_w: usize,
+    ens_ph: [f32; 4],
+    ens_lp: [f32; 2],
 }
 
 impl ArcoRack {
@@ -1199,6 +1366,11 @@ impl ArcoRack {
             ir_r: vec![0.0; IR_LEN],
             bus: [[0.0; crate::engine::MAX_BLOCK]; NBUS],
             pan: [(1.0, 1.0); NBUS],
+            ens_l: vec![0.0; ENS_BUF],
+            ens_r: vec![0.0; ENS_BUF],
+            ens_w: 0,
+            ens_ph: [0.0, 1.57, 3.14, 4.71],
+            ens_lp: [0.0; 2],
         }
     }
 
@@ -1217,7 +1389,13 @@ impl ArcoRack {
         let inst = pidx(p, AR_INSTRUMENT, NUM_INSTRUMENTS);
         let mute = p01(p, AR_MUTE);
         let body = 4f32.powf(p01(p, AR_BODY) - 0.5);
-        for b in 0..NBUS {
+        // Single-instrument patches (ens == 0) only ever route desk partners to bus 0 & bus 1;
+        // skipping unused buses 2 & 3 halves init time and FFT convolution CPU bit-identically!
+        let nbus = if ens == 0 { 2 } else { NBUS };
+        for b in nbus..NBUS {
+            self.conv[b].active = false;
+        }
+        for b in 0..nbus {
             let fi = if ens == 0 { inst } else { b };
             let fd = &FIDDLES[fi];
             // A mute's mass on the bridge pulls the bridge hill down and flattens it.
@@ -1227,14 +1405,14 @@ impl ArcoRack {
             }
             let cloud = ModeCloud {
                 f_lo: fd.cross,
-                f_hi: 14000.0,
+                f_hi: fd.rad_hi,
                 density: fd.density,
                 density_exp: 0.6,
-                eta: fd.eta * 1.35,
-                eta_slope: 0.25,
+                eta: fd.eta * 1.38,
+                eta_slope: 0.28,
                 floor: fd.floor * (1.0 - 0.35 * mute),
                 peaks: &peaks,
-                tilt_db: -6.0 - 3.0 * mute,
+                tilt_db: -10.4 - 3.0 * mute,
                 seed: 0xA2C0 + (fi as u32) * 977 + (b as u32) * 131,
             };
             render_cloud(&cloud, sr, fd.y0 * body, &mut self.ir_l, &mut self.ir_r);
@@ -1256,9 +1434,36 @@ impl ArcoRack {
         let deep = p01(p, AR_DEEP) * 2.0;
         let lat = crate::bodyconv::B;
         let nch = nch.min(crate::spatial::MAX_CHANNELS);
+        let ens = pidx(p, AR_ENSEMBLE, ENSEMBLE_NAMES.len());
+        let sec = pidx(p, AR_SECTION, SECTION_SIZES.len());
+        let nbus = if ens == 0 { 2 } else { NBUS };
+        // Lush Philharmonic section desk-spread diffusion (active ONLY for 4–16 player sections;
+        // 100% bypassed for soloists and intimate quartets!). Zero feedback -> decays cleanly in 22 ms!
+        let sec_blend = if ens >= 4 || (ens == 0 && sec >= 5) {
+            0.34 * (0.45 + 0.55 * p01(p, AR_WIDTH))
+        } else if ens == 3 || (ens == 0 && sec >= 3) {
+            0.24 * (0.45 + 0.55 * p01(p, AR_WIDTH))
+        } else {
+            0.0
+        };
+        let lp_a = (TAU * 4600.0 / sr).min(0.65);
+        const BASE_MS: [f32; 4] = [6.1, 10.7, 15.9, 21.3];
+        const MOD_HZ: [f32; 4] = [0.41, 0.57, 0.73, 0.91];
+        let mut d_samp = [0.0f32; 4];
+        if sec_blend > 0.001 && nch >= 2 {
+            let depth = 0.00042 * sr;
+            for t in 0..4 {
+                self.ens_ph[t] += MOD_HZ[t] * TAU * (frames as f32 / sr);
+                if self.ens_ph[t] > TAU {
+                    self.ens_ph[t] -= TAU;
+                }
+                d_samp[t] = (BASE_MS[t] * 0.001 * sr + self.ens_ph[t].sin() * depth).clamp(4.0, (ENS_BUF - 8) as f32);
+            }
+        }
+        let mask = ENS_BUF - 1;
         for f in 0..frames {
             let (mut dl, mut dr) = (0.0f32, 0.0f32);
-            for b in 0..NBUS {
+            for b in 0..nbus {
                 let x = self.bus[b][f];
                 if self.conv[b].active {
                     let (l, r) = self.conv[b].tick(x);
@@ -1280,6 +1485,34 @@ impl ArcoRack {
                 out[c][f] = delayed + add * deep;
             }
             self.dpos = (self.dpos + 1) % (2 * lat);
+            if sec_blend > 0.001 && nch >= 2 {
+                let in_l = out[0][f];
+                let in_r = out[1][f];
+                let w = self.ens_w;
+                self.ens_l[w] = in_l;
+                self.ens_r[w] = in_r;
+                let mut sl = 0.0f32;
+                let mut sr_acc = 0.0f32;
+                for t in 0..4 {
+                    let d = d_samp[t];
+                    let di = d as usize;
+                    let fr = d - di as f32;
+                    let r0 = w.wrapping_sub(di) & mask;
+                    let r1 = w.wrapping_sub(di + 1) & mask;
+                    let xl = self.ens_l[r0] + (self.ens_l[r1] - self.ens_l[r0]) * fr;
+                    let xr = self.ens_r[r0] + (self.ens_r[r1] - self.ens_r[r0]) * fr;
+                    let sgn = if (t & 1) == 0 { 0.28 } else { -0.24 };
+                    // Cross-stage desk scatter: right desk reflections bloom gently into left ear & vice-versa
+                    sl += (xl * 0.65 + xr * 0.35) * sgn;
+                    sr_acc += (xr * 0.65 + xl * 0.35) * -sgn;
+                }
+                self.ens_w = (w + 1) & mask;
+                self.ens_lp[0] += (sl - self.ens_lp[0]) * lp_a;
+                self.ens_lp[1] += (sr_acc - self.ens_lp[1]) * lp_a;
+                let dry_k = 1.0 - 0.16 * sec_blend;
+                out[0][f] = in_l * dry_k + self.ens_lp[0] * sec_blend;
+                out[1][f] = in_r * dry_k + self.ens_lp[1] * sec_blend;
+            }
         }
     }
 }

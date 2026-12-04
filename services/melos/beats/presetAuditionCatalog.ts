@@ -7,6 +7,8 @@ import { applyPresetToDoc } from './presetHub';
 import { CHORDS } from '../theory';
 import { FACTORY_PRESETS as ONDA_PRESETS } from '../instruments/onda/presets';
 import { VOLTA_PRESETS, VOLTA_CATEGORY_LABELS } from '../instruments/volta/presets';
+import { CLAVIS_PRESETS, CLAVIS_CATEGORY_LABELS } from '../instruments/clavis/presets';
+import { ELEKTRA_PRESETS, ELEKTRA_CATEGORY_LABELS } from '../instruments/elektra/presets';
 import { AURA_PRESETS, AURA_CATEGORY_LABELS } from '../instruments/aura/presets';
 import { A as AURA_A } from '../instruments/aura/params';
 import { BAJO_PRESETS } from '../instruments/bajo/presets';
@@ -42,6 +44,8 @@ export interface AuditionEngineMeta {
 export const AUDITION_ENGINES: AuditionEngineMeta[] = [
   { id: 'onda', label: 'ONDA', shortRole: 'Wavetable & VA Flagship', group: 'synth', accent: '#00DAF3', defaultNote: 60 },
   { id: 'volta', label: 'VOLTA', shortRole: 'Circuit-Modeled Super-Synth', group: 'synth', accent: '#F59E0B', defaultNote: 60 },
+  { id: 'clavis', label: 'CLAVIS', shortRole: 'Concert Pianos, Pipe & B3 Organs', group: 'acoustic', accent: '#EAB308', defaultNote: 60 },
+  { id: 'elektra', label: 'ELEKTRA', shortRole: 'Rhodes, Wurlitzer, Clavinet & CP-70', group: 'acoustic', accent: '#38BDF8', defaultNote: 60 },
   { id: 'aura', label: 'AURA', shortRole: 'Vintage Analog & Tape Poly', group: 'synth', accent: '#F472B6', defaultNote: 60 },
   { id: 'bajo', label: 'BAJO', shortRole: 'Sub, 808 & Ghost-Gate Bass', group: 'synth', accent: '#FF6B35', defaultNote: 36 },
   { id: 'vela', label: 'VELA', shortRole: 'Modal Harmonic Synth', group: 'synth', accent: '#A78BFA', defaultNote: 60 },
@@ -190,6 +194,36 @@ export function getAuditionCatalog(): AuditionPresetItem[] {
       defaultNote: /\bbass\b|808|sub/i.test(`${cat} ${p.name}`) ? 36 : 60,
       hasArp: Boolean(p.arp?.enabled),
       hasGate: Boolean(p.gate || p.category === 'gated'),
+    }));
+  }
+
+  for (const p of CLAVIS_PRESETS) {
+    const cat = CLAVIS_CATEGORY_LABELS[p.category] ?? p.category;
+    out.push(makeItem({
+      engine: 'clavis',
+      presetId: `f_${p.id}`,
+      name: p.name,
+      category: cat,
+      tags: [p.category, 'piano', 'organ', 'keys', 'acoustic'],
+      description: p.description || '',
+      defaultNote: 60,
+      hasArp: false,
+      hasGate: false,
+    }));
+  }
+
+  for (const p of ELEKTRA_PRESETS) {
+    const cat = ELEKTRA_CATEGORY_LABELS[p.category] ?? p.category;
+    out.push(makeItem({
+      engine: 'elektra',
+      presetId: `f_${p.id}`,
+      name: p.name,
+      category: cat,
+      tags: [p.category, 'electric piano', 'keys', 'rhodes', 'wurlitzer', 'clavinet'],
+      description: p.description || '',
+      defaultNote: 60,
+      hasArp: false,
+      hasGate: false,
     }));
   }
 
