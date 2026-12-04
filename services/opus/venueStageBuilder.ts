@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { CONCERT_HALLS, type ConcertHallId, type ConcertHallSpec } from './concertVenues';
 import { buildOutdoorScenery, sandstoneFin, type OutdoorScenery } from './outdoorScenery';
+import { buildHallInterior } from './hallInterior';
 
 export interface BuiltVenueArchitecture {
   hall: ConcertHallSpec;
@@ -41,69 +42,6 @@ function makeSkyDomeTexture(topHex: number, horizonHex: number, addGlowBand = fa
   grad.addColorStop(1.0, '#050406');
   g.fillStyle = grad;
   g.fillRect(0, 0, 64, 512);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function makeCofferedCeilingTexture(baseHex: number, goldHex: number): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const g = c.getContext('2d')!;
-  const base = new THREE.Color(baseHex);
-  const dark = base.clone().multiplyScalar(0.68);
-  const gold = new THREE.Color(goldHex);
-  g.fillStyle = `#${base.getHexString()}`;
-  g.fillRect(0, 0, 512, 512);
-  const step = 128;
-  for (let y = 0; y < 4; y++) {
-    for (let x = 0; x < 4; x++) {
-      const px = x * step;
-      const py = y * step;
-      g.strokeStyle = `#${gold.getHexString()}`;
-      g.lineWidth = 4;
-      g.strokeRect(px + 8, py + 8, step - 16, step - 16);
-      g.fillStyle = `#${dark.getHexString()}`;
-      g.fillRect(px + 18, py + 18, step - 36, step - 36);
-      g.fillStyle = `#${gold.getHexString()}`;
-      g.beginPath();
-      g.arc(px + step * 0.5, py + step * 0.5, 8, 0, Math.PI * 2);
-      g.fill();
-    }
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 5);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function makeStainedGlassTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 256;
-  const g = c.getContext('2d')!;
-  const grad = g.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0.0, '#6a4dc4');
-  grad.addColorStop(0.35, '#d4954e');
-  grad.addColorStop(0.68, '#a63a4e');
-  grad.addColorStop(1.0, '#3a4a82');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 128, 256);
-  // Lead mullions & rosette rings
-  g.strokeStyle = '#18141a';
-  g.lineWidth = 5;
-  g.strokeRect(4, 4, 120, 248);
-  g.beginPath();
-  g.moveTo(64, 0);
-  g.lineTo(64, 256);
-  for (let y = 64; y < 256; y += 64) {
-    g.moveTo(0, y);
-    g.lineTo(128, y);
-  }
-  g.arc(64, 60, 34, 0, Math.PI * 2);
-  g.stroke();
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -203,12 +141,6 @@ export function buildVenueArchitecture(
     metalness: 0.85,
     clearcoat: 0.25,
   });
-  const velvetMat = new THREE.MeshPhysicalMaterial({
-    color: hall.velvetHex,
-    roughness: 0.86,
-    metalness: 0.02,
-    sheen: 0.58,
-  });
   const floorMat = new THREE.MeshStandardMaterial({
     color: hall.setting === 'outdoor'
       ? (hall.id === 'tanglewood-shed-berkshires' || hall.id === 'waldbuhne-forest-berlin' ? 0x162417 : 0x241f1c)
@@ -301,125 +233,11 @@ export function buildVenueArchitecture(
 
   // ── 4. Build Distinct Indoor Hall OR Outdoor Amphitheater Architecture! ───
   if (hall.setting === 'indoor') {
-    const cofferTex = makeCofferedCeilingTexture(hall.primaryWallHex, hall.accentMetalHex);
-    ownedTextures.push(cofferTex);
-    const cofferMat = new THREE.MeshStandardMaterial({ map: cofferTex, roughness: 0.52, metalness: 0.18 });
-
-    // Enclosing concert hall shell walls + ceiling
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(22.6, 14.2, 0.6), wallMat);
-    backWall.position.set(0, 7.1, -12.35);
-    group.add(backWall);
-
-    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(22.6, 36.4), cofferMat);
-    ceiling.rotation.x = Math.PI * 0.5;
-    ceiling.position.set(0, 13.2, 5.2);
-    group.add(ceiling);
-
-    for (const side of [-1, 1]) {
-      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.6, 14.2, 36.4), wallMat);
-      sideWall.position.set(side * 11.15, 7.1, 5.2);
-      group.add(sideWall);
-
-      const acousticWing = new THREE.Mesh(new THREE.BoxGeometry(0.35, 11.4, 11.8), trimMat);
-      acousticWing.position.set(side * 9.1, 6.0, -6.5);
-      acousticWing.rotation.y = side * -0.18;
-      group.add(acousticWing);
-
-      // Venue-specific indoor architectural character!
-      if (hall.id === 'suntory-vineyard-tokyo') {
-        // Warm cedar vineyard terraces & suspended oak acoustic clouds!
-        for (let b = 0; b < 5; b++) {
-          const terrace = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.15, 5.4), trimMat);
-          terrace.position.set(side * (9.5 - b * 0.15), 2.8 + b * 1.4, -3.0 + b * 4.5);
-          terrace.rotation.y = side * -0.16;
-          group.add(terrace);
-          const woodRail = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.12, 5.5), metalMat);
-          woodRail.position.set(side * (9.5 - b * 0.15), 3.45 + b * 1.4, -3.0 + b * 4.5);
-          woodRail.rotation.y = side * -0.16;
-          group.add(woodRail);
-        }
-      } else if (hall.id === 'elbtower-glass-hamburg') {
-        // Sculpted ivory wave-ribbed modern acoustic baffles!
-        for (let z = -10; z <= 18; z += 2.2) {
-          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.45, 12.6, 0.9), trimMat);
-          rib.position.set(side * 10.35, 6.4, z);
-          rib.rotation.y = side * Math.sin(z * 0.35) * 0.32;
-          group.add(rib);
-        }
-      } else if (hall.id === 'cathedral-nave-salzburg') {
-        // Soaring Gothic/Baroque stone piers + glowing stained-glass lancet windows!
-        const glassTex = makeStainedGlassTexture();
-        ownedTextures.push(glassTex);
-        const glassMat = new THREE.MeshBasicMaterial({ map: glassTex });
-        for (let z = -9.5; z <= 16.5; z += 5.2) {
-          const pier = new THREE.Mesh(new THREE.BoxGeometry(0.85, 13.0, 0.85), trimMat);
-          pier.position.set(side * 10.3, 6.5, z);
-          group.add(pier);
-          const windowMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 6.2), glassMat);
-          windowMesh.position.set(side * 10.75, 7.6, z + 2.6);
-          windowMesh.rotation.y = side * -Math.PI * 0.5;
-          group.add(windowMesh);
-        }
-      } else {
-        // Classic gilded Grand Concert Hall pilasters, drapes & side loge boxes!
-        const drape = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.92, 11.2, 14), velvetMat);
-        drape.position.set(side * 8.95, 6.1, -0.4);
-        group.add(drape);
-
-        for (let z = -10.5; z <= 18.5; z += 4.8) {
-          const col = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 12.2, 14), hall.id === 'musikverein-goldener-saal' ? metalMat : trimMat);
-          col.position.set(side * 10.45, 6.4, z);
-          group.add(col);
-          const cap = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.42, 0.78), metalMat);
-          cap.position.set(side * 10.45, 12.45, z);
-          group.add(cap);
-        }
-
-        for (const boxY of [4.2, 7.6]) {
-          const boxFront = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.05, 17.5), velvetMat);
-          boxFront.position.set(side * 9.55, boxY, 9.2);
-          group.add(boxFront);
-          const boxTrim = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.16, 17.6), metalMat);
-          boxTrim.position.set(side * 9.55, boxY + 0.54, 9.2);
-          group.add(boxTrim);
-          const boxFloor = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.24, 17.5), wallMat);
-          boxFloor.position.set(side * 10.2, boxY - 0.55, 9.2);
-          group.add(boxFloor);
-        }
-      }
-    }
-
-    // Proscenium Arch or Acoustic Cloud Canopy overhead
-    if (hall.id === 'suntory-vineyard-tokyo' || hall.id === 'elbtower-glass-hamburg') {
-      for (const [cx, cy, cz, w, d] of [
-        [0, 10.6, -5.8, 12.5, 3.2],
-        [0, 11.2, -1.6, 14.2, 3.0],
-        [0, 11.6, 3.2, 15.0, 2.8],
-      ] as const) {
-        const cloud = new THREE.Mesh(new THREE.BoxGeometry(w, 0.22, d), trimMat);
-        cloud.position.set(cx, cy, cz);
-        cloud.rotation.x = 0.08;
-        group.add(cloud);
-      }
-    } else {
-      const arch = new THREE.Mesh(new THREE.TorusGeometry(9.1, 0.36, 12, 52, Math.PI), metalMat);
-      arch.scale.set(1.0, 0.52, 1.0);
-      arch.position.set(0, 7.8, -0.4);
-      group.add(arch);
-    }
-
-    // Rear Curved Dress Circle & Grand Balcony Tiers
-    for (const [tierY, tierZ] of [[4.2, 15.8], [7.8, 18.0]] as const) {
-      const balcDeck = new THREE.Mesh(new THREE.BoxGeometry(20.6, 0.45, 7.2), wallMat);
-      balcDeck.position.set(0, tierY - 0.5, tierZ + 3.4);
-      group.add(balcDeck);
-      const balcFront = new THREE.Mesh(new THREE.BoxGeometry(20.4, 1.15, 0.36), velvetMat);
-      balcFront.position.set(0, tierY + 0.05, tierZ);
-      group.add(balcFront);
-      const balcGold = new THREE.Mesh(new THREE.BoxGeometry(20.5, 0.16, 0.44), metalMat);
-      balcGold.position.set(0, tierY + 0.65, tierZ);
-      group.add(balcGold);
-    }
+    // Shell, mouldings, coffers, balconies, organ and per-hall character in photoreal PBR
+    // surfaces, merged to one mesh per material (hallInterior.ts / hallSurfaces.ts).
+    const interior = buildHallInterior(hall, group, hallFloor);
+    ownedTextures.push(...interior.ownedTextures);
+    fixtureGlowMats.push(...interior.glowMats);
 
     // Lighting Fixtures per Indoor Hall
     if (hall.id === 'elbtower-glass-hamburg') {
