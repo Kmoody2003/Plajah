@@ -1,0 +1,56 @@
+{
+  "hollywood-bowl-shell": {
+    "file": "hollywood-bowl-shell.webp",
+    "skyMask": "hollywood-bowl-shell.sky.png",
+    "width": 2048,
+    "height": 1024,
+    "horizonFrac": 0.418,
+    "model": "flux-2-klein horizontal_2_1 2k",
+    "generated": "2026-12-04"
+  },
+  "tanglewood-shed-berkshires": {
+    "file": "tanglewood-shed-berkshires.webp",
+    "skyMask": "tanglewood-shed-berkshires.sky.png",
+    "width": 2048,
+    "height": 1024,
+    "horizonFrac": 0.689,
+    "model": "flux-2-klein horizontal_2_1 2k",
+    "generated": "2026-12-04"
+  },
+  "verona-roman-arena": {
+    "file": "verona-roman-arena.webp",
+    "skyMask": "verona-roman-arena.sky.png",
+    "width": 2048,
+    "height": 1024,
+    "horizonFrac": 0.434,
+    "model": "flux-2-klein horizontal_2_1 2k",
+    "generated": "2026-12-04"
+  },
+  "red-rocks-canyon": {
+    "file": "red-rocks-canyon.webp",
+    "skyMask": "red-rocks-canyon.sky.png",
+    "width": 2048,
+    "height": 1024,
+    "horizonFrac": 0.41,
+    "model": "flux-2-klein horizontal_2_1 2k",
+    "generated": "2026-12-04"
+  },
+  "sydney-harbor-pavilion": {
+    "file": "sydney-harbor-pavilion.webp",
+    "skyMask": "sydney-harbor-pavilion.sky.png",
+    "width": 2048,
+    "height": 1024,
+    "horizonFrac": 0.565,
+    "model": "flux-2-klein horizontal_2_1 2k",
+    "generated": "2026-12-04"
+  },
+  "waldbuhne-forest-berlin": {
+    "file": "waldbuhne-forest-berlin.webp",
+    "skyMask": "waldbuhne-forest-berlin.sky.png",
+    "width": 2048,
+    "height": 1024,
+    "horizonFrac": 0.549,
+    "model": "flux-2-klein horizontal_2_1 2k",
+    "generated": "2026-12-04"
+  }
+}

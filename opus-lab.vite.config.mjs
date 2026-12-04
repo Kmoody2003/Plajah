@@ -219,6 +219,18 @@ export default defineConfig({
         }
 
         // 5. Serve Plajah Character Designer avatar assets (`/games/apex/avatar/*`) cleanly inside the lab!
+        if (req.url?.startsWith('/opus/plates/')) {
+          // Outdoor venue background plates (public/opus/plates, scripts/opus/generateOutdoorPlates.mjs)
+          const plateRoot = path.resolve(process.cwd(), 'public/opus/plates');
+          const fullPath = path.resolve(plateRoot, req.url.split('?')[0].slice('/opus/plates/'.length));
+          if (fullPath.startsWith(plateRoot + path.sep) && fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+            const ext = path.extname(fullPath).toLowerCase();
+            res.setHeader('Content-Type', ext === '.json' ? 'application/json; charset=utf-8' : ext === '.webp' ? 'image/webp' : ext === '.png' ? 'image/png' : 'application/octet-stream');
+            res.setHeader('Cache-Control', 'no-cache');
+            fs.createReadStream(fullPath).pipe(res);
+            return;
+          }
+        }
         if (req.url?.startsWith('/games/apex/avatar/')) {
           const rawPath = req.url.split('?')[0];
           const avatarRoot = path.resolve(process.cwd(), 'public/games/apex/avatar');

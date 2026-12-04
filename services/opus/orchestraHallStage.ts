@@ -1150,6 +1150,9 @@ export interface OrchestraHallStageCallbacks {
   onLightingCue?: (cue: ConcertLightingCue, hallId: ConcertHallId, focusRig: OpusRigId | null) => void;
 }
 
+/** The channel's film look: the hall is drawn at 24 frames a second. */
+const FILM_FRAME_MS = 1000 / 24;
+
 export class OrchestraHallStage3D {
   readonly container: HTMLElement;
   readonly director = new ConcertCameraDirector();
@@ -1250,6 +1253,9 @@ export class OrchestraHallStage3D {
   private frameEmaMs = 16;
   private perfLevelChangedMs = 0;
   private frameNo = 0;
+  /** Film cadence: the stage draws 24 frames a second (3:2 pulldown on a 60 Hz screen). */
+  private nextFrameAt = 0;
+  private costEmaMs = 0;
   private basePixelRatio = 1;
   private readonly beamStart = new THREE.Vector3(0, 10.6, 2.8);
   private readonly beamEnd = new THREE.Vector3(0, 1.4, -4.5);
@@ -2018,15 +2024,20 @@ export class OrchestraHallStage3D {
 
   private tick = (nowMs: number): void => {
     if (this.disposed) return;
-    this.governFrameBudget(nowMs);
-    // Last step of the governor: draw every other frame.
-    if (this.perfLevel >= 4 && (this.frameNo++ & 1) === 1) {
+    // 24 fps film look (12 fps at the governor's last step). Frames are paced against a fixed
+    // grid so a 60 Hz screen gets the steady 2-3-2-3 film cadence, not random drops.
+    const frameIv = FILM_FRAME_MS * (this.perfLevel >= 4 ? 2 : 1);
+    if (this.nextFrameAt > 0 && nowMs < this.nextFrameAt - 4) {
       this.rafId = requestAnimationFrame(this.tick);
       return;
     }
+    this.nextFrameAt = this.nextFrameAt > 0 && nowMs - this.nextFrameAt < frameIv ? this.nextFrameAt + frameIv : nowMs + frameIv;
+    const tickStart = performance.now();
+    this.governFrameBudget(nowMs, frameIv);
     const dt = Math.max(0.001, Math.min(0.08, (nowMs - this.lastPerfMs) * 0.001));
     this.lastPerfMs = nowMs;
     this.animClock += dt;
+    this.activeVenue?.update?.(this.animClock);
 
     const inp = this.latestInput;
     const hasPiano = this.concertGrandGroup.visible;
@@ -2260,18 +2271,24 @@ export class OrchestraHallStage3D {
     } else {
       this.renderer.render(this.scene, this.camera);
     }
+    this.costEmaMs = this.costEmaMs * 0.85 + (performance.now() - tickStart) * 0.15;
     this.rafId = requestAnimationFrame(this.tick);
   };
 
-  private governFrameBudget(nowMs: number): void {
+  private governFrameBudget(nowMs: number, frameIv: number): void {
     if (this.lastPerfMs > 0) {
       const raw = Math.min(3000, Math.max(0, nowMs - this.lastPerfMs));
       this.frameEmaMs = this.frameEmaMs * 0.85 + raw * 0.15;
     }
     const since = nowMs - this.perfLevelChangedMs;
     let next = this.perfLevel;
-    if (this.frameEmaMs > 70 && since > 2500 && this.perfLevel < 4) next = this.perfLevel + 1;
-    else if (this.frameEmaMs < 24 && since > 30_000 && this.perfLevel > 0) next = this.perfLevel - 1;
+    // Drawn frames arrive late (GPU-bound) or the frame's own work eats most of the 24 fps budget
+    // (CPU-bound; the main thread must stay free to schedule the audio): shed a step. Climb back
+    // only when a frame costs a small part of the 24 fps budget, and not within 30 s.
+    const late = this.frameEmaMs > frameIv * 1.7;
+    const heavy = this.costEmaMs > FILM_FRAME_MS * 0.6;
+    if ((late || heavy) && since > 2500 && this.perfLevel < 4) next = this.perfLevel + 1;
+    else if (!late && this.costEmaMs < FILM_FRAME_MS * 0.25 && since > 30_000 && this.perfLevel > 0) next = this.perfLevel - 1;
     if (next !== this.perfLevel) {
       this.perfLevel = next;
       this.perfLevelChangedMs = nowMs;

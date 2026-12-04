@@ -7,6 +7,7 @@
 
 import * as THREE from 'three';
 import { CONCERT_HALLS, type ConcertHallId, type ConcertHallSpec } from './concertVenues';
+import { buildOutdoorScenery, sandstoneFin, type OutdoorScenery } from './outdoorScenery';
 
 export interface BuiltVenueArchitecture {
   hall: ConcertHallSpec;
@@ -15,6 +16,8 @@ export interface BuiltVenueArchitecture {
   /** Architectural wash uplights (shells, sandstone rocks, pillars, sails) synced to live music + Smart Home! */
   washLights: THREE.PointLight[];
   fixtureGlowMats: THREE.MeshBasicMaterial[];
+  /** Living outdoor scenery (sky plate, wind, fireflies); absent indoors. */
+  update?: (timeSec: number) => void;
   dispose: () => void;
 }
 
@@ -180,6 +183,7 @@ export function buildVenueArchitecture(
   const washLights: THREE.PointLight[] = [];
   const fixtureGlowMats: THREE.MeshBasicMaterial[] = [];
   const ownedTextures: THREE.Texture[] = [];
+  let scenery: OutdoorScenery | null = null;
 
   // Shared core stage materials tinted to this specific venue's wood & architectural palette
   const stageMat = new THREE.MeshPhysicalMaterial({
@@ -215,7 +219,8 @@ export function buildVenueArchitecture(
 
   // ── 1. Shared Elevated Symphonic Stage Deck, Apron & Tiered Risers ────────
   const hallFloor = new THREE.Mesh(
-    new THREE.PlaneGeometry(hall.setting === 'outdoor' ? 96 : 22.8, hall.setting === 'outdoor' ? 96 : 36.5),
+    // Outdoors the floor only sits under the venue; the terrain ring (outdoorScenery.ts) is the land.
+    new THREE.PlaneGeometry(hall.setting === 'outdoor' ? 30 : 22.8, hall.setting === 'outdoor' ? 50 : 36.5),
     floorMat,
   );
   hallFloor.rotation.x = -Math.PI * 0.5;
@@ -455,11 +460,13 @@ export function buildVenueArchitecture(
       hall.skyMode === 'golden-sunset' || hall.skyMode === 'canyon-alpenglow',
     );
     ownedTextures.push(skyTex);
-    const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(64, 24, 18),
-      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false }),
-    );
+    const skyDomeMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false });
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(64, 24, 18), skyDomeMat);
     group.add(skyDome);
+
+    // Photoreal living plate, terrain and instanced foliage (replaces the old primitive hills,
+    // cone pines and box skylines, which read as a computer simulation).
+    scenery = buildOutdoorScenery(hall, group, skyDomeMat);
 
     if (hall.skyMode !== 'golden-sunset') {
       addStarfield(group, 420, hall.id.length * 9137);
@@ -487,17 +494,10 @@ export function buildVenueArchitecture(
         arch.position.set(0, 1.4, z);
         group.add(arch);
       }
-      // Subtle dark rear shell backing behind art screen + distant hills horizon silhouette
+      // Subtle dark rear shell backing behind the art screen (the hills are the plate + terrain now)
       const backShell = new THREE.Mesh(new THREE.CircleGeometry(9.6, 36, 0, Math.PI), shellWhite);
       backShell.position.set(0, 1.4, -12.4);
       group.add(backShell);
-      const hillMat = new THREE.MeshStandardMaterial({ color: 0x101424, roughness: 0.96 });
-      for (const [hx, hz, rx, ry] of [[-22, -26, 24, 14], [18, -28, 28, 16], [0, -34, 34, 12]] as const) {
-        const hill = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), hillMat);
-        hill.scale.set(rx, ry, 10);
-        hill.position.set(hx, -2, hz);
-        group.add(hill);
-      }
     } else if (hall.id === 'tanglewood-shed-berkshires') {
       // Soaring open-air Dark-Pine Timber Music Shed pavilion + pine forest silhouette!
       const roof = new THREE.Mesh(new THREE.BoxGeometry(22.4, 0.45, 16.5), wallMat);
@@ -511,21 +511,7 @@ export function buildVenueArchitecture(
           group.add(post);
         }
       }
-      // Lush pine tree forest rim encircling the outdoor lawn!
-      const pineMat = new THREE.MeshStandardMaterial({ color: 0x172b1c, roughness: 0.92 });
-      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.9 });
-      for (let i = 0; i < 24; i++) {
-        const ang = (i / 24) * Math.PI * 1.45 - Math.PI * 1.22;
-        const dist = 22 + (i % 3) * 4.5;
-        const tx = Math.cos(ang) * dist;
-        const tz = Math.sin(ang) * dist - 4;
-        const h = 7.5 + (i % 4) * 2.2;
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 3.0, 6), trunkMat);
-        trunk.position.set(tx, 1.5, tz);
-        const foliage = new THREE.Mesh(new THREE.ConeGeometry(2.4, h, 8), pineMat);
-        foliage.position.set(tx, 3.0 + h * 0.45, tz);
-        group.add(trunk, foliage);
-      }
+      // The forest rim is instanced scenery now (outdoorScenery.ts).
     } else if (hall.id === 'verona-roman-arena') {
       // Curved Two-Story Ancient Rose-Limestone Amphitheater Arcades + Flickering Torch Braziers!
       const stoneMat = new THREE.MeshStandardMaterial({ color: 0x917c67, roughness: 0.85 });
@@ -559,7 +545,6 @@ export function buildVenueArchitecture(
       group.add(rearArch);
     } else if (hall.id === 'red-rocks-canyon') {
       // Towering Sculpted Terracotta-Red Sandstone Monolith Rock Fins flanking the stage!
-      const rockMat = new THREE.MeshStandardMaterial({ color: 0x8a3d28, roughness: 0.90 });
       const rockDark = new THREE.MeshStandardMaterial({ color: 0x662a1d, roughness: 0.92 });
       const fins: Array<[number, number, number, number, number, number, number]> = [
         [-14.5, 8.5, -5.0, 6.5, 22, 14, 0.34],
@@ -569,9 +554,12 @@ export function buildVenueArchitecture(
         [-8.8, 5.5, -16.5, 8.0, 14, 7.5, 0.14],
         [9.2, 6.0, -16.2, 8.5, 15, 7.5, -0.15],
       ];
+      const finMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0 });
       for (let i = 0; i < fins.length; i++) {
         const [rx, ry, rz, sx, sy, sz, rotZ] = fins[i];
-        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 1), i % 2 === 0 ? rockMat : rockDark);
+        // Carved, stratified sandstone (smooth dodecahedra read as plastic boulders).
+        const finGeo = sandstoneFin(31 + i * 17, i % 2 === 0 ? 0x8a3d28 : 0x6e2e1f);
+        const rock = new THREE.Mesh(finGeo, finMat);
         rock.scale.set(sx * 0.55, sy * 0.55, sz * 0.55);
         rock.position.set(rx, ry, rz);
         rock.rotation.set(0.15, i * 0.7, rotZ);
@@ -609,18 +597,7 @@ export function buildVenueArchitecture(
       harbor.rotation.x = -Math.PI * 0.5;
       harbor.position.set(0, 0.06, -34);
       group.add(harbor);
-      // Distant warm golden harbor skyline lights
-      const cityMat = new THREE.MeshBasicMaterial({ color: 0xffd284 });
-      fixtureGlowMats.push(cityMat);
-      for (let i = -14; i <= 14; i++) {
-        const h = 1.4 + ((Math.abs(i * 17) % 5) * 0.9);
-        const tower = new THREE.Mesh(new THREE.BoxGeometry(0.9, h, 0.6), new THREE.MeshBasicMaterial({ color: 0x0d1828 }));
-        tower.position.set(i * 2.6, h * 0.5, -48);
-        group.add(tower);
-        const win = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.65), cityMat);
-        win.position.set(i * 2.6, h * 0.72, -47.9);
-        group.add(win);
-      }
+      // The far skyline is in the photographic plate now (outdoorScenery.ts).
     } else if (hall.id === 'waldbuhne-forest-berlin') {
       // Sculpted Modern Summer-Dusk Canopy + Encircling Tall Oak & Birch Woodland + Warm Lanterns!
       const canopyMat = new THREE.MeshStandardMaterial({ color: 0xe6e1d5, roughness: 0.55 });
@@ -632,25 +609,16 @@ export function buildVenueArchitecture(
       canopy.rotation.x = 0.09;
       group.add(canopy);
 
-      const leafMat = new THREE.MeshStandardMaterial({ color: 0x162e20, roughness: 0.92 });
-      const barkMat = new THREE.MeshStandardMaterial({ color: 0x4b4238, roughness: 0.90 });
+      // Woodland is instanced scenery now (outdoorScenery.ts); the warm lanterns stay.
       const lanternMat = new THREE.MeshBasicMaterial({ color: 0xffd27a });
       fixtureGlowMats.push(lanternMat);
-      for (let i = 0; i < 28; i++) {
+      const lanternGeo = new THREE.SphereGeometry(0.22, 8, 6);
+      for (let i = 0; i < 28; i += 3) {
         const ang = (i / 28) * Math.PI * 2;
         const r = 20 + (i % 3) * 3.5;
-        const tx = Math.cos(ang) * r;
-        const tz = Math.sin(ang) * r + 2;
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 6.2, 6), barkMat);
-        trunk.position.set(tx, 3.1, tz);
-        const crown = new THREE.Mesh(new THREE.SphereGeometry(2.8 + (i % 3) * 0.7, 9, 8), leafMat);
-        crown.position.set(tx, 7.6 + (i % 3) * 1.1, tz);
-        group.add(trunk, crown);
-        if (i % 3 === 0) {
-          const lant = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), lanternMat);
-          lant.position.set(tx * 0.78, 3.4, tz * 0.78);
-          group.add(lant);
-        }
+        const lant = new THREE.Mesh(lanternGeo, lanternMat);
+        lant.position.set(Math.cos(ang) * r * 0.78, 3.4, (Math.sin(ang) * r + 2) * 0.78);
+        group.add(lant);
       }
     }
 
@@ -674,7 +642,9 @@ export function buildVenueArchitecture(
     houseLights,
     washLights,
     fixtureGlowMats,
+    update: scenery ? scenery.update : undefined,
     dispose: () => {
+      scenery?.dispose();
       group.traverse((obj) => {
         if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
         const m = (obj as THREE.Mesh).material;
