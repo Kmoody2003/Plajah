@@ -14,6 +14,10 @@ import { pickWgerImage, wgerText, type WgerCredit, type WgerImage } from '../ser
 import { canSeeDrafts } from './health/draftIllustrations/drafts';
 import { useWorkoutLog } from './health/useWorkoutLog';
 import * as workout from '../services/health/workoutLog';
+import { card, chip, ghost, grad, muted, searchBox } from './health/hub/ui';
+import { useWideScreen } from './health/hub/useWideScreen';
+import { WorkoutPanel } from './health/hub/WorkoutPanel';
+import { TodayPanel } from './health/hub/TodayPanel';
 
 const DraftIllustrations = React.lazy(() => import('./health/draftIllustrations/DraftIllustrations'));
 
@@ -115,30 +119,23 @@ const CreditLine: React.FC<{ label: string; credit: WgerCredit; changes?: string
 
 // ─── Exercise card ────────────────────────────────────────────────────────────
 const ExerciseCard: React.FC<{ exercise: Exercise; added: boolean; onAdd: () => void }> = ({ exercise, added, onAdd }) => (
-  <div className="group flex gap-3 p-4 bg-white/[0.03] border border-white/8 rounded-[1.5rem] hover:border-white/18 transition-all">
+  <div className="flex gap-4 p-4 rounded-[20px] border border-white/10 bg-white/[0.045]">
     {exercise.image ? (
       // object-contain: the picture is shown whole, so it is not altered by cropping
-      <img src={exercise.image.url} alt="" className="w-20 h-16 rounded-xl object-contain bg-white shrink-0 opacity-80 group-hover:opacity-100 transition-opacity" loading="lazy" />
+      <img src={exercise.image.url} alt="" className="w-20 h-20 rounded-2xl object-contain bg-white shrink-0" loading="lazy" />
     ) : (
-      <div className="w-20 h-16 rounded-xl bg-[#06D6A0]/8 border border-[#06D6A0]/15 flex items-center justify-center shrink-0">
-        <Dumbbell size={18} className="text-[#06D6A0]/50" />
+      <div className="w-20 h-20 rounded-2xl bg-white/[0.06] grid place-items-center shrink-0">
+        <Dumbbell size={24} className="text-[#8E8C9E]" />
       </div>
     )}
-    <div className="flex-1 min-w-0">
-      <p className="text-xs font-black text-white leading-tight">{exercise.name}</p>
-      {exercise.category && (
-        <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[7px] font-black uppercase tracking-widest bg-[#06D6A0]/10 text-[#06D6A0]/80">
-          {exercise.category}
-        </span>
-      )}
-      {exercise.muscles.length > 0 && (
-        <p className="text-[8px] text-white/30 mt-1.5">{exercise.muscles.slice(0, 3).join(' · ')}</p>
-      )}
-      {exercise.description && (
-        <p className="text-[8px] text-white/25 mt-1 line-clamp-2 leading-relaxed">{exercise.description}</p>
-      )}
+    <div className="flex-1 min-w-0 space-y-1">
+      <p className="text-[17px] font-semibold text-white leading-tight">{exercise.name}</p>
+      <p className="text-sm text-[#DAD8E6]">
+        {[exercise.category, exercise.muscles.filter(m => m !== exercise.category).slice(0, 3).join(', '), exercise.equipment.slice(0, 2).join(', ')].filter(Boolean).join(' · ')}
+      </p>
+      {exercise.description && <p className="text-[13px] text-[#A9A7B8] line-clamp-2 leading-relaxed">{exercise.description}</p>}
       {(exercise.textCredit || exercise.image) && (
-        <div className="mt-1.5 space-y-0.5">
+        <div className="space-y-0.5">
           {exercise.textCredit && <CreditLine label="Text" credit={exercise.textCredit} changes={exercise.textChanges} />}
           {exercise.image && <CreditLine label="Image" credit={exercise.image.credit} />}
         </div>
@@ -150,146 +147,32 @@ const ExerciseCard: React.FC<{ exercise: Exercise; added: boolean; onAdd: () => 
       disabled={added}
       aria-label={added ? `${exercise.name} is in today's workout` : `Add ${exercise.name} to today's workout`}
       title={added ? "In today's workout" : "Add to today's workout"}
-      className="self-start p-2 rounded-xl bg-[#06D6A0]/10 border border-[#06D6A0]/20 text-[#06D6A0] hover:bg-[#06D6A0]/20 transition-all shrink-0"
+      className={`self-center w-11 h-11 shrink-0 grid place-items-center rounded-full border transition-colors ${added
+        ? 'border-[#06D6A0]/40 bg-[#06D6A0]/15 text-[#06D6A0]'
+        : 'border-white/20 bg-white/[0.06] text-white hover:bg-white/[0.14]'}`}
     >
-      {added ? <Check size={13} /> : <Plus size={13} />}
+      {added ? <Check size={17} /> : <Plus size={17} />}
     </button>
   </div>
 );
-
-// ─── Fitness tracker ──────────────────────────────────────────────────────────
-const LOG_STATUS = {
-  device: 'Saved on this device only. Sign in to keep it on your account.',
-  saving: 'Saving to your account…',
-  saved: 'Saved to your account.',
-  error: 'Not saved to your account. This copy is on this device only for now.',
-} as const;
-
-const WorkoutTracker: React.FC<{ workoutLog: ReturnType<typeof useWorkoutLog> }> = ({ workoutLog }) => {
-  const { days: log, today, change, status } = workoutLog;
-  const [addExerciseName, setAddExerciseName] = useState('');
-
-  const addExercise = () => {
-    change(day => workout.addExercise(day, addExerciseName));
-    setAddExerciseName('');
-  };
-  const removeExercise = (i: number) => change(day => workout.removeExercise(day, i));
-  const addSet = (i: number) => change(day => workout.addSet(day, i));
-  const updateSet = (i: number, j: number, field: 'reps' | 'weight', val: number) => change(day => workout.updateSet(day, i, j, field, val));
-  const removeSet = (i: number, j: number) => change(day => workout.removeSet(day, i, j));
-
-  const totalVolume = today.exercises.reduce((sum, e) => sum + e.sets.reduce((s, set) => s + set.reps * (set.weight || 1), 0), 0);
-
-  return (
-    <div className="space-y-5">
-      <p role="status" className={`text-[10px] leading-snug ${status === 'error' ? 'text-red-300' : 'text-white/50'}`}>{LOG_STATUS[status]}</p>
-
-      {/* Quick stats */}
-      <div className="grid grid-cols-3 gap-3">
-        {[
-          { label: 'Exercises', value: today.exercises.length, color: '#06D6A0' },
-          { label: 'Total Sets', value: today.exercises.reduce((s, e) => s + e.sets.length, 0), color: '#FF8C00' },
-          { label: 'Vol. (lbs·reps)', value: totalVolume, color: '#748FFC' },
-        ].map(s => (
-          <div key={s.label} className="p-3 bg-white/[0.03] border border-white/8 rounded-2xl text-center">
-            <p className="text-xl font-black" style={{ color: s.color }}>{s.value}</p>
-            <p className="text-[7px] font-black uppercase tracking-widest text-white/30 mt-0.5">{s.label}</p>
-          </div>
-        ))}
-      </div>
-
-      {/* Add exercise */}
-      <div className="flex gap-2">
-        <input
-          value={addExerciseName}
-          onChange={e => setAddExerciseName(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter') addExercise(); }}
-          placeholder="Add exercise (e.g. Bench Press)…"
-          className="flex-1 px-3 py-2 bg-white/[0.03] border border-white/8 rounded-xl text-xs text-white placeholder:text-white/20 focus:outline-none focus:border-[#06D6A0]/40 transition-all"
-        />
-        <button onClick={addExercise} disabled={!addExerciseName.trim()}
-          className="px-4 py-2 bg-[#06D6A0] disabled:opacity-40 text-black rounded-xl text-[9px] font-black uppercase tracking-widest hover:bg-[#06D6A0]/80 transition-all">
-          Add
-        </button>
-      </div>
-
-      {/* Today's exercises */}
-      {today.exercises.length === 0 ? (
-        <div className="py-8 text-center">
-          <Dumbbell size={24} className="text-white/10 mx-auto mb-2" />
-          <p className="text-[9px] text-white/20">No exercises logged today</p>
-          <p className="text-[8px] text-white/12 mt-1">Add exercises above or use the library below</p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {today.exercises.map((ex, exIdx) => (
-            <div key={exIdx} className="p-4 bg-white/[0.03] border border-white/8 rounded-2xl space-y-3">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-black text-white">{ex.name}</p>
-                <button onClick={() => removeExercise(exIdx)}
-                  className="text-[7px] font-black uppercase tracking-widest text-red-400/50 hover:text-red-400 transition-colors">
-                  Remove
-                </button>
-              </div>
-              {/* Sets */}
-              <div className="space-y-1.5">
-                {ex.sets.map((set, setIdx) => (
-                  <div key={setIdx} className="flex items-center gap-2">
-                    <span className="text-[7px] font-black text-white/25 w-6">{setIdx + 1}</span>
-                    <div className="flex items-center gap-1">
-                      <span className="text-[8px] text-white/30">Reps</span>
-                      <input
-                        type="number" value={set.reps} min={0} max={999}
-                        onChange={e => updateSet(exIdx, setIdx, 'reps', parseInt(e.target.value) || 0)}
-                        className="w-12 px-2 py-1 bg-white/5 border border-white/10 rounded-lg text-xs text-white text-center focus:outline-none"
-                      />
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <span className="text-[8px] text-white/30">lbs</span>
-                      <input
-                        type="number" value={set.weight} min={0} max={9999} step={2.5}
-                        onChange={e => updateSet(exIdx, setIdx, 'weight', parseFloat(e.target.value) || 0)}
-                        className="w-14 px-2 py-1 bg-white/5 border border-white/10 rounded-lg text-xs text-white text-center focus:outline-none"
-                      />
-                    </div>
-                    <button onClick={() => removeSet(exIdx, setIdx)} className="text-white/20 hover:text-red-400 transition-colors ml-auto">
-                      <X size={10} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-              <button onClick={() => addSet(exIdx)}
-                className="flex items-center gap-1.5 text-[8px] font-black uppercase tracking-widest text-[#06D6A0]/60 hover:text-[#06D6A0] transition-colors">
-                <Plus size={10} /> Add Set
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Recent workout history (last 7 days) */}
-      {log.filter(d => d.date !== today.date && d.exercises.length > 0).slice(0, 5).length > 0 && (
-        <div className="space-y-2">
-          <p className="text-[8px] font-black uppercase tracking-widest text-white/30">Recent Sessions</p>
-          {log.filter(d => d.date !== today.date && d.exercises.length > 0).slice(0, 5).map(d => (
-            <div key={d.id} className="flex items-center gap-3 p-3 bg-white/[0.02] border border-white/5 rounded-xl">
-              <div>
-                <p className="text-[9px] font-black text-white/60">{new Date(d.date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</p>
-                <p className="text-[8px] text-white/30">{d.exercises.length} exercise{d.exercises.length !== 1 ? 's' : ''} · {d.exercises.reduce((s, e) => s + e.sets.length, 0)} sets</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-};
 
 // ─── Main view ────────────────────────────────────────────────────────────────
 interface Props {
   currentUser?: any;
   onBack?: () => void;
+  /** opens a Plajah channel in Live TV+; without it the Vigor card is left out */
+  onOpenVigor?: () => void;
 }
+
+type Tab = 'today' | 'fitness' | 'holistic' | 'health' | 'wellness';
+
+const TABS: { id: Tab; label: string; icon: typeof Sun }[] = [
+  { id: 'today',    label: 'Today',   icon: Sun },
+  { id: 'fitness',  label: 'Fitness', icon: Dumbbell },
+  { id: 'holistic', label: 'Herbal',  icon: Leaf },
+  { id: 'health',   label: 'Body',    icon: Heart },
+  { id: 'wellness', label: 'Mind',    icon: Sparkles },
+];
 
 const MINDSET_PRACTICES = [
   { label: 'Journaling', icon: Book, color: '#748FFC', desc: 'Daily written reflection can help you notice patterns and build self-awareness.', practice: 'Write 3 things you\'re grateful for and one thing you\'ll improve today.' },
@@ -399,7 +282,7 @@ const BreathworkModule: React.FC = () => {
           <p className="text-[9px] text-white/50 leading-relaxed">{pattern.desc}</p>
           <div className="flex flex-wrap gap-2">
             {pattern.phases.filter(Boolean).map((ph, i) => (
-              <div key={ph} className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[7px] font-black uppercase tracking-widest"
+              <div key={`${ph}-${i}`} className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[7px] font-black uppercase tracking-widest"
                 style={{ background: `${pattern.color}10`, border: `1px solid ${pattern.color}20`, color: running && pattern.phases[phase] === ph ? pattern.color : 'rgba(255,255,255,0.35)' }}>
                 {ph} {pattern.durations[i]}s
               </div>
@@ -433,8 +316,9 @@ const BreathworkModule: React.FC = () => {
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack }) => {
-  const [tab, setTab]                   = useState<'health' | 'fitness' | 'wellness' | 'holistic'>('holistic');
+const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack, onOpenVigor }) => {
+  const [tab, setTab]                   = useState<Tab>('today');
+  const [herbId, setHerbId]             = useState<string | undefined>(undefined);
   const [exercises, setExercises]       = useState<Exercise[]>([]);
   const [exLoading, setExLoading]       = useState(false);
   const [exSearch, setExSearch]         = useState('');
@@ -447,8 +331,9 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack }) => {
   const [healthLoading, setHealthLoading] = useState(false);
   const [showTracker, setShowTracker]   = useState(false);
   const workoutLog = useWorkoutLog(currentUser?.uid);
-  // On wide screens the sidebar already shows the tracker, except on the holistic tab.
-  const drawerOnly = tab === 'holistic' ? '' : 'xl:hidden';
+  // The workout sits in a side rail on wide screens (not beside the herbal library), otherwise in a sheet.
+  const wide = useWideScreen();
+  const rail = wide && tab !== 'holistic';
 
   // ── Fetch exercises from WGER ───────────────────────────────────────────────
   const fetchExercises = useCallback(async (offset = 0, reset = false) => {
@@ -593,83 +478,64 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack }) => {
     );
   }
 
+  const openTab = (next: Tab) => { setHerbId(undefined); setShowTracker(false); setTab(next); };
+  const date = new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  const count = workoutLog.today.exercises.length;
+  const workoutBlock = (
+    <>
+      <WorkoutPanel workoutLog={workoutLog} />
+    </>
+  );
+
   return (
     <div className="min-h-screen text-white">
-      {/* ── Sticky header ──────────────────────────────────────────────────────── */}
-      <div className="sticky top-0 z-30 bg-[#0a0a0a]/90 backdrop-blur-2xl border-b border-white/5 px-5 lg:px-10 py-3">
-        <div className="max-w-[1400px] mx-auto flex items-center justify-between gap-4">
+      {/* ── Sticky header and sections ─────────────────────────────────────────── */}
+      <div className="sticky top-0 z-30 bg-[#020202]/90 backdrop-blur-2xl border-b border-white/10 px-4 lg:px-10 py-3">
+        <div className="max-w-[1200px] mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             {onBack && (
-              <button onClick={onBack} className="text-white/30 hover:text-white transition-colors">
-                <ArrowLeft size={16} />
+              <button type="button" onClick={onBack} aria-label="Back" className={`${ghost} w-11 !px-0`}>
+                <ArrowLeft size={18} />
               </button>
             )}
-            <div className="w-8 h-8 rounded-xl bg-[#E63946]/12 flex items-center justify-center border border-[#E63946]/25">
-              <Heart size={14} className="text-[#E63946]" />
-            </div>
-            <h1 className="text-base font-black uppercase tracking-widest text-white">Plajah Health & Fitness</h1>
+            <h1 className="text-xl sm:text-2xl font-bold text-white">Health &amp; Fitness</h1>
           </div>
-          <button
-            onClick={() => setShowTracker(v => !v)}
-            className={`${drawerOnly} flex items-center gap-2 px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all border ${showTracker ? 'bg-[#06D6A0]/15 border-[#06D6A0]/30 text-[#06D6A0]' : 'bg-white/5 border-white/10 text-white/40 hover:text-white'}`}
-          >
-            <Activity size={12} /> Tracker
-          </button>
+          <nav aria-label="Health and fitness sections" className="flex max-w-full gap-1 overflow-x-auto no-scrollbar rounded-full border border-white/10 bg-white/[0.04] p-1">
+            {TABS.map(t => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => openTab(t.id)}
+                aria-current={tab === t.id ? 'page' : undefined}
+                className={`shrink-0 h-10 px-3.5 sm:px-4 inline-flex items-center gap-2 rounded-full text-sm font-semibold transition-colors ${tab === t.id ? `${grad} text-white` : 'text-[#C7C5D4] hover:text-white'}`}
+              >
+                <t.icon size={15} className="hidden sm:block" /> {t.label}
+              </button>
+            ))}
+          </nav>
         </div>
       </div>
 
-      <div className="max-w-[1400px] mx-auto px-5 lg:px-10 py-6 space-y-8">
-
-        {/* ── Hero ────────────────────────────────────────────────────────────── */}
-        <div className="relative overflow-hidden rounded-[2.5rem] h-52 sm:h-64">
-          <img
-            src="https://images.unsplash.com/photo-1571019613454-1cb2f99b2d8b?w=1400&q=80"
-            alt=""
-            className="w-full h-full object-cover"
-          />
-          <div className="absolute inset-0 bg-gradient-to-r from-black via-black/60 to-transparent" />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
-          <div className="absolute bottom-0 left-0 p-6 sm:p-8 max-w-2xl">
-            <span className="px-3 py-1 rounded-xl bg-[#E63946]/80 text-[8px] font-black uppercase tracking-widest text-white mb-3 inline-block">
-              Plajah Health & Fitness
-            </span>
-            <h2 className="text-3xl sm:text-4xl font-black uppercase tracking-tight leading-tight text-white">
-              Your Body.<br />Your Performance.
-            </h2>
-            <p className="text-sm text-white/50 mt-2">Explore body systems, exercise science, nutrition, and track your fitness journey.</p>
-          </div>
-        </div>
-
-        {/* ── Tab bar ─────────────────────────────────────────────────────────── */}
-        <div className="flex gap-2 border-b border-white/8 pb-px overflow-x-auto no-scrollbar">
-          {([
-            { id: 'holistic', label: 'Holistic & Botanical', icon: Leaf,     color: '#10B981' },
-            { id: 'health',   label: 'Health & Systems',     icon: Heart,    color: '#E63946' },
-            { id: 'fitness',  label: 'Fitness',              icon: Dumbbell, color: '#06D6A0' },
-            { id: 'wellness', label: 'Wellness',             icon: Sparkles, color: '#748FFC' },
-          ] as const).map(t => {
-            const Icon = t.icon;
-            return (
-              <button
-                key={t.id}
-                onClick={() => setTab(t.id)}
-                className={`flex items-center gap-2 px-5 py-2.5 rounded-t-2xl text-[10px] font-black uppercase tracking-widest transition-all border-b-2 ${tab === t.id ? 'border-current' : 'border-transparent text-white/30 hover:text-white/60'}`}
-                style={tab === t.id ? { color: t.color } : {}}
-              >
-                <Icon size={13} /> {t.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* ── Main content ─────────────────────────────────────────────────────── */}
-        <div className={`grid grid-cols-1 ${tab === 'holistic' ? 'xl:grid-cols-1' : 'xl:grid-cols-[1fr_340px]'} gap-8`}>
+      <div className="max-w-[1200px] mx-auto px-4 lg:px-10 py-6">
+        <div className={`grid grid-cols-1 gap-6 ${rail ? 'grid-cols-[minmax(0,1fr)_340px]' : ''}`}>
 
           <div className="space-y-8 min-w-0">
 
+            {/* ── TODAY TAB ────────────────────────────────────────────────── */}
+            {tab === 'today' && (
+              <TodayPanel
+                exerciseCount={count}
+                onFitness={() => openTab('fitness')}
+                onWorkout={wide ? undefined : () => setShowTracker(true)}
+                onBreathe={() => openTab('wellness')}
+                onHerb={id => { openTab('holistic'); setHerbId(id); }}
+                onVigor={onOpenVigor}
+              />
+            )}
+
             {/* ── HOLISTIC TAB ─────────────────────────────────────────────── */}
             {tab === 'holistic' && (
-              <HolisticHealthView onBackToFitness={() => setTab('fitness')} />
+              <HolisticHealthView initialHerbId={herbId} />
             )}
 
             {/* ── HEALTH TAB ───────────────────────────────────────────────── */}
@@ -751,43 +617,40 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack }) => {
             {tab === 'fitness' && (
               <div className="space-y-6">
 
-                {/* Category filter */}
-                <div className="space-y-2">
-                  <p className="text-[8px] font-black uppercase tracking-widest text-white/30">Filter by Category</p>
-                  <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-                    <button
-                      onClick={() => setCatFilter(null)}
-                      className={`shrink-0 px-3 py-1.5 rounded-full text-[8px] font-black uppercase tracking-widest transition-all border ${!categoryFilter ? 'bg-[#06D6A0] border-[#06D6A0] text-black' : 'bg-white/5 border-white/10 text-white/40 hover:text-white'}`}
-                    >
-                      All
-                    </button>
-                    {Object.entries(EXERCISE_CATEGORIES).map(([id, name]) => (
-                      <button
-                        key={id}
-                        onClick={() => { setCatFilter(Number(id)); setExOffset(0); }}
-                        className={`shrink-0 px-3 py-1.5 rounded-full text-[8px] font-black uppercase tracking-widest transition-all border ${categoryFilter === Number(id) ? 'bg-[#06D6A0] border-[#06D6A0] text-black' : 'bg-white/5 border-white/10 text-white/40 hover:text-white'}`}
-                      >
-                        {name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {canSeeDrafts(currentUser) && (
-                  <React.Suspense fallback={null}><DraftIllustrations /></React.Suspense>
-                )}
-
                 {/* Exercise search */}
                 <div className="relative">
-                  <Search size={14} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/25 pointer-events-none" />
+                  <Search size={17} className="absolute left-5 top-1/2 -translate-y-1/2 text-[#8E8C9E] pointer-events-none" />
                   <input
                     value={exSearch}
                     onChange={e => { setExSearch(e.target.value); setExOffset(0); }}
                     onKeyDown={e => { if (e.key === 'Enter') fetchExercises(0, true); }}
-                    placeholder="Search exercises (e.g. squat, bicep curl)…"
-                    className="w-full pl-10 pr-4 py-3 bg-white/[0.03] border border-white/8 rounded-2xl text-sm text-white placeholder:text-white/20 focus:outline-none focus:border-[#06D6A0]/40 transition-colors"
+                    placeholder="Search exercises, then press Enter"
+                    aria-label="Search exercises"
+                    className={searchBox}
                   />
                 </div>
+
+                {/* Category filter */}
+                <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                  <button type="button" onClick={() => setCatFilter(null)} aria-pressed={!categoryFilter} className={chip(!categoryFilter)}>All</button>
+                  {Object.entries(EXERCISE_CATEGORIES).map(([id, name]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => { setCatFilter(Number(id)); setExOffset(0); }}
+                      aria-pressed={categoryFilter === Number(id)}
+                      className={chip(categoryFilter === Number(id))}
+                    >
+                      {name}
+                    </button>
+                  ))}
+                </div>
+
+                <p className={`text-xs ${muted}`}>General information, not medical advice. Check with your doctor before you start or change how you exercise, and stop if something hurts.</p>
+
+                {canSeeDrafts(currentUser) && (
+                  <React.Suspense fallback={null}><DraftIllustrations /></React.Suspense>
+                )}
 
                 {/* Exercise list */}
                 {exLoading && exercises.length === 0 ? (
@@ -797,7 +660,7 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack }) => {
                 ) : exercises.length === 0 ? (
                   <div className="py-12 text-center space-y-2">
                     <Dumbbell size={28} className="text-white/10 mx-auto" />
-                    <p className="text-[9px] text-white/20">No exercises found — try a different search or category</p>
+                    <p className="text-sm text-[#A9A7B8]">No exercises found. Try a different search or category.</p>
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -808,9 +671,9 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack }) => {
                       <button
                         onClick={() => { const next = exOffset + 20; setExOffset(next); fetchExercises(next); }}
                         disabled={exLoading}
-                        className="w-full py-3 rounded-2xl bg-white/[0.03] border border-white/8 text-[9px] font-black uppercase tracking-widest text-white/40 hover:text-white hover:border-white/18 transition-all disabled:opacity-40"
+                        className={`${ghost} w-full`}
                       >
-                        {exLoading ? 'Loading…' : 'Load More Exercises'}
+                        {exLoading ? 'Loading…' : 'Load more'}
                       </button>
                     )}
                   </div>
@@ -827,7 +690,7 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack }) => {
 
                 {/* Fitness sources */}
                 <div className="space-y-3 pt-4 border-t border-white/5">
-                  <h3 className="text-[9px] font-black uppercase tracking-[0.4em] text-white/30">Fitness Resources</h3>
+                  <h3 className="text-base font-semibold text-white">Fitness resources</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {FITNESS_SOURCES.map(s => (
                       <a key={s.url} href={s.url} target="_blank" rel="noreferrer"
@@ -836,8 +699,8 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack }) => {
                           <Dumbbell size={11} style={{ color: s.color }} />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-[10px] font-black text-white">{s.label}</p>
-                          <p className="text-[7px] text-white/30 mt-0.5 leading-relaxed">{s.desc}</p>
+                          <p className="text-sm font-semibold text-white">{s.label}</p>
+                          <p className="text-xs text-[#A9A7B8] mt-0.5 leading-relaxed">{s.desc}</p>
                         </div>
                         <ExternalLink size={10} className="text-white/15 shrink-0 mt-0.5" />
                       </a>
@@ -961,96 +824,48 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack }) => {
             )}
           </div>
 
-          {/* ── Right sidebar ───────────────────────────────────────────────── */}
-          {tab !== 'holistic' && (
-            <aside className="space-y-5 hidden xl:block">
-
-              {/* Workout tracker sidebar */}
-              <div className="bg-white/[0.03] border border-white/8 rounded-[2rem] overflow-hidden">
-                <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <Activity size={13} className="text-[#06D6A0]" />
-                    <h3 className="text-[10px] font-black uppercase tracking-widest text-white">Today's Workout</h3>
-                  </div>
-                  <span className="text-[7px] font-black uppercase tracking-widest text-white/25">
-                    {new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
-                  </span>
+          {/* ── Side rail ───────────────────────────────────────────────────── */}
+          {rail && (
+            <aside className="min-w-0">
+              <section className={`${card} p-5 space-y-3`}>
+                <div className="flex items-baseline justify-between gap-2">
+                  <h2 className="text-lg font-semibold text-white">Today's workout</h2>
+                  <span className={`text-xs ${muted}`}>{date}</span>
                 </div>
-                <div className="p-4">
-                  <WorkoutTracker workoutLog={workoutLog} />
-                </div>
-              </div>
-
-              {/* Health targets reference */}
-              <div className="bg-white/[0.03] border border-white/8 rounded-[2rem] overflow-hidden">
-                <div className="px-5 py-4 border-b border-white/8 flex items-center gap-2.5">
-                  <Target size={13} className="text-[#FF8C00]" />
-                  <h3 className="text-[10px] font-black uppercase tracking-widest text-white">Health Targets</h3>
-                </div>
-                <div className="p-4 space-y-3">
-                  <p className="text-[10px] text-white/50 leading-snug">General guides for healthy adults, not personal advice. Your doctor may set different ones.</p>
-                  {[
-                    { label: 'Resting Heart Rate', target: '60–100 bpm', ideal: '50–70 bpm', color: '#E63946' },
-                    { label: 'Daily Steps', target: '7,000–10,000', ideal: '10,000+', color: '#FF8C00' },
-                    { label: 'Sleep (adults)', target: '7–9 hours', ideal: '8 hours', color: '#748FFC' },
-                    { label: 'Hydration', target: '2–3L daily', ideal: '0.033L × weight (kg)', color: '#00B4D8' },
-                    { label: 'Protein Intake', target: '0.8g/kg body wt', ideal: '1.6–2.2g/kg active', color: '#06D6A0' },
-                    { label: 'Cardio / Week', target: '150 min moderate', ideal: '75 min vigorous', color: '#40C057' },
-                    { label: 'Strength Training', target: '2–3× / week', ideal: 'Progressive overload', color: '#FFB514' },
-                  ].map(t => (
-                    <div key={t.label} className="p-3 rounded-xl bg-white/[0.02] border border-white/5 space-y-1">
-                      <p className="text-[9px] font-black text-white/80">{t.label}</p>
-                      <div className="flex items-center justify-between">
-                        <span className="text-[8px] text-white/35">{t.target}</span>
-                        <span className="text-[7px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded-full"
-                          style={{ background: `${t.color}15`, color: t.color }}>
-                          {t.ideal}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Connect fitness tracker placeholder */}
-              <div className="bg-white/[0.02] border border-dashed border-white/10 rounded-[2rem] p-5 text-center space-y-3">
-                <div className="w-10 h-10 rounded-2xl bg-white/5 flex items-center justify-center mx-auto">
-                  <Cpu size={16} className="text-white/20" />
-                </div>
-                <p className="text-[10px] font-black text-white/40">Connect Fitness Tracker</p>
-                <p className="text-[8px] text-white/20 leading-relaxed">Apple Health, Google Fit, Garmin, and Fitbit integrations coming soon</p>
-                <button disabled className="w-full py-2 rounded-xl bg-white/5 text-[8px] font-black uppercase tracking-widest text-white/20 cursor-not-allowed">
-                  Connect Device
-                </button>
-              </div>
+                {workoutBlock}
+              </section>
             </aside>
           )}
         </div>
+
+        {/* ── Workout button and sheet, when there is no rail ───────────────────── */}
+        {!wide && tab !== 'holistic' && !showTracker && (
+          <button type="button" onClick={() => setShowTracker(true)}
+            className={`sticky bottom-24 lg:bottom-6 mt-6 w-full h-14 px-6 flex items-center justify-between rounded-full text-white font-semibold shadow-2xl ${grad}`}>
+            <span>Today's workout</span>
+            <span className="text-sm">{count} move{count === 1 ? '' : 's'}</span>
+          </button>
+        )}
       </div>
 
-      {/* ── Mobile workout tracker drawer ──────────────────────────────────────── */}
       <AnimatePresence>
-        {showTracker && (
+        {!wide && showTracker && (
           <>
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              className={`fixed inset-0 z-40 bg-black/60 ${drawerOnly}`} onClick={() => setShowTracker(false)} />
+              className="fixed inset-0 z-[60] bg-black/70" onClick={() => setShowTracker(false)} />
             <motion.div
+              role="dialog" aria-label="Today's workout"
               initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
               transition={{ type: 'spring', stiffness: 350, damping: 40 }}
-              className={`fixed bottom-0 left-0 right-0 z-50 max-h-[80vh] bg-[#0d0d0d] border-t border-white/10 rounded-t-[2rem] overflow-hidden ${drawerOnly}`}
+              className="fixed bottom-0 left-0 right-0 z-[61] max-h-[85vh] flex flex-col bg-[#101017] border-t border-white/15 rounded-t-[28px]"
             >
-              <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <Activity size={13} className="text-[#06D6A0]" />
-                  <h3 className="text-[10px] font-black uppercase tracking-widest text-white">Today's Workout</h3>
-                </div>
-                <button onClick={() => setShowTracker(false)} className="text-white/30 hover:text-white transition-colors">
-                  <X size={16} />
+              <div className="px-5 py-3 flex items-center justify-between gap-3">
+                <h2 className="text-lg font-semibold text-white">Today's workout <span className={`text-xs font-normal ${muted}`}>{date}</span></h2>
+                <button type="button" onClick={() => setShowTracker(false)} aria-label="Close workout" className={`${ghost} w-11 !px-0`}>
+                  <X size={18} />
                 </button>
               </div>
-              <div className="p-4 overflow-y-auto max-h-[calc(80vh-60px)]">
-                <WorkoutTracker workoutLog={workoutLog} />
-              </div>
+              <div className="px-5 pb-8 overflow-y-auto">{workoutBlock}</div>
             </motion.div>
           </>
         )}

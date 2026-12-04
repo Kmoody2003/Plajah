@@ -22,20 +22,54 @@ import {
   AcupressurePoint,
   TraditionLineage
 } from '../../data/holisticHealthData';
+import { chip, ghost, primary, searchBox } from '../health/hub/ui';
 
 type SubSection = 'all' | 'herbs' | 'minerals' | 'enzymes' | 'foods' | 'movement' | 'acupressure' | 'synthesis';
 type HealthGoal = 'all' | 'anxiety' | 'inflammation' | 'sleep' | 'cognition' | 'energy' | 'digestion' | 'immunity' | 'cardio';
 
 const NOT_ADVICE = 'General information, not medical advice. A clinician has not reviewed this library. Ask a doctor or pharmacist before taking any herb or supplement, especially if you are pregnant, take medicine or have a health condition. Do not stop a prescribed medicine. In an emergency, call your local emergency number.';
 
+const NOT_EVALUATED = 'Statements about herbs, supplements, foods and practices here have not been evaluated by the Food and Drug Administration. They are not intended to diagnose, treat, cure or prevent any disease.';
+
 const SafetyNotice: React.FC = () => (
-  <p role="note" className="flex gap-2 p-3 rounded-2xl bg-amber-300/[0.06] border border-amber-300/30 text-xs leading-relaxed text-amber-100">
-    <AlertTriangle size={14} className="shrink-0 mt-0.5 text-amber-300" />
-    <span>{NOT_ADVICE}</span>
-  </p>
+  <div role="note" className="flex gap-3 p-3.5 rounded-2xl bg-amber-300/[0.07] border border-amber-300/35 text-[13px] leading-relaxed text-amber-100">
+    <AlertTriangle size={16} className="shrink-0 mt-0.5 text-amber-300" />
+    <div className="space-y-1">
+      <p>{NOT_ADVICE}</p>
+      <p className="text-amber-100/80">{NOT_EVALUATED}</p>
+    </div>
+  </div>
 );
 
-export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({ onBackToFitness }) => {
+// Asked once on each device, before the first remedy opens. Wording is a draft until legal review.
+const ACK_KEY = 'plajah_herbal_ack_v1';
+const readAck = () => { try { return !!window.localStorage.getItem(ACK_KEY); } catch { return false; } };
+
+const Acknowledge: React.FC<{ onAccept(): void; onClose(): void }> = ({ onAccept, onClose }) => (
+  <div className="fixed inset-0 z-[70] grid place-items-center p-4 bg-black/85 backdrop-blur-xl">
+    <div role="dialog" aria-modal="true" aria-label="Before you explore" className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl border border-white/15 bg-[#101017] p-6 space-y-4 text-white">
+      <h3 className="text-xl font-bold">Before you explore</h3>
+      <ul className="list-disc pl-5 space-y-2 text-sm leading-relaxed text-[#E4E2EE]">
+        <li>This library shares traditional uses and research notes so you can learn. It is not medical advice, diagnosis or treatment, and a clinician has not reviewed it.</li>
+        <li>Natural remedies can have side effects and can clash with medicines.</li>
+        <li>Talk to a doctor or pharmacist before you use one, especially if you are pregnant, nursing, take medicine or have a health condition.</li>
+        <li>Never stop or delay medical care or a prescribed medicine because of what you read here.</li>
+      </ul>
+      <p className="text-xs leading-relaxed text-[#A9A7B8]">{NOT_EVALUATED}</p>
+      <div className="flex gap-2">
+        <button type="button" onClick={onAccept} className={primary}>I understand</button>
+        <button type="button" onClick={onClose} className={ghost}>Not now</button>
+      </div>
+    </div>
+  </div>
+);
+
+// A remedy opens beside the list on wide screens, and as a full panel on small ones.
+const drawerShade = 'fixed inset-0 z-[60] flex items-end sm:items-center lg:items-stretch justify-center lg:justify-end p-3 lg:p-0 bg-black/80 lg:bg-black/55 backdrop-blur-sm';
+const drawerPanel = 'relative w-full max-h-[90vh] lg:max-h-none lg:h-full lg:max-w-xl overflow-y-auto bg-[#101017] border border-white/15 rounded-[28px] lg:rounded-r-none shadow-2xl p-6 space-y-6 text-white no-scrollbar';
+
+export const HolisticHealthView: React.FC<{ initialHerbId?: string }> = ({ initialHerbId }) => {
+  const [acknowledged, setAcknowledged] = useState(readAck);
   const [subSection, setSubSection] = useState<SubSection>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGoal, setSelectedGoal] = useState<HealthGoal>('all');
@@ -43,7 +77,7 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
   const [bodyZoneFilter, setBodyZoneFilter] = useState<string>('all');
 
   // Modal inspection state
-  const [selectedHerb, setSelectedHerb] = useState<BotanicalHerb | null>(null);
+  const [selectedHerb, setSelectedHerb] = useState<BotanicalHerb | null>(() => BOTANICAL_HERBS.find(h => h.id === initialHerbId) ?? null);
   const [selectedMineral, setSelectedMineral] = useState<MineralNutrient | null>(null);
   const [selectedEnzyme, setSelectedEnzyme] = useState<BioEnzyme | null>(null);
   const [selectedFood, setSelectedFood] = useState<FunctionalFoodDrink | null>(null);
@@ -214,89 +248,65 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
     ACUPRESSURE_POINTS.length;
 
   return (
-    <div className="space-y-8 pb-16">
-      {/* ── Sacred Hero Header ──────────────────────────────────────────────── */}
-      <div className="relative overflow-hidden rounded-[2.5rem] border border-emerald-500/20 bg-gradient-to-br from-emerald-950/40 via-stone-950/80 to-amber-950/30 p-6 sm:p-10 shadow-2xl backdrop-blur-xl">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-1/3 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 max-w-3xl space-y-4">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[9px] font-black uppercase tracking-widest">
-            <Leaf size={11} className="text-emerald-400" />
-            Holistic Medicine · Ancient Wisdom · Contemporary Science
-          </div>
-
-          <h2 className="text-3xl sm:text-5xl font-black uppercase tracking-tight text-white leading-tight">
-            The Living Herbal & <br />
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 via-teal-200 to-amber-300">
-              Mind-Body Sanctum
-            </span>
-          </h2>
-
-          <p className="text-sm text-stone-300/80 leading-relaxed font-normal">
-            Traditional uses from Ayurveda, Traditional Chinese Medicine, Indigenous and Mediterranean herbalism,
-            set beside notes on what researchers have studied. Traditional use is not proof that something works.
-          </p>
-
-          <p className="text-xs font-semibold text-stone-400">{totalTreasuresCount} remedies and practices · research notes not yet reviewed</p>
-
-          <SafetyNotice />
-        </div>
+    <div className="space-y-5 pb-16">
+      <div className="space-y-3">
+        <h2 className="text-2xl font-bold text-white">Herbal library</h2>
+        <p className="text-sm text-[#C7C5D4] leading-relaxed">
+          Benefits and natural remedies from Ayurveda, Traditional Chinese Medicine, Indigenous and Mediterranean herbalism,
+          with notes on what researchers have studied. Traditional use is not proof that something works.
+        </p>
+        <p className="text-xs text-[#A9A7B8]">{totalTreasuresCount} remedies and practices · research notes not yet reviewed</p>
+        <SafetyNotice />
       </div>
 
       {/* ── Sub-Section Tabs ────────────────────────────────────────────────── */}
-      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1 border-b border-white/8">
+      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
         {[
-          { id: 'all', label: 'All Treasures', icon: Sparkles, count: totalTreasuresCount },
-          { id: 'herbs', label: 'Herbs & Botanicals', icon: Leaf, count: BOTANICAL_HERBS.length },
-          { id: 'minerals', label: 'Minerals & Elements', icon: Shield, count: ESSENTIAL_MINERALS.length },
-          { id: 'enzymes', label: 'Enzymes & Catalysts', icon: Zap, count: VITAL_ENZYMES.length },
-          { id: 'foods', label: 'Functional Foods & Elixirs', icon: Droplets, count: FUNCTIONAL_FOODS.length },
-          { id: 'movement', label: 'Martial & Mind-Body Flow', icon: Wind, count: MIND_BODY_PRACTICES.length },
-          { id: 'acupressure', label: 'Meridians & Pressure Points', icon: Compass, count: ACUPRESSURE_POINTS.length },
-          { id: 'synthesis', label: 'Tradition & Science Dialogue', icon: BookOpen, count: HOLISTIC_SYNTHESIS_ESSAYS.length },
+          { id: 'all', label: 'All', icon: Sparkles, count: totalTreasuresCount },
+          { id: 'herbs', label: 'Herbs', icon: Leaf, count: BOTANICAL_HERBS.length },
+          { id: 'minerals', label: 'Minerals', icon: Shield, count: ESSENTIAL_MINERALS.length },
+          { id: 'enzymes', label: 'Enzymes', icon: Zap, count: VITAL_ENZYMES.length },
+          { id: 'foods', label: 'Foods', icon: Droplets, count: FUNCTIONAL_FOODS.length },
+          { id: 'movement', label: 'Movement', icon: Wind, count: MIND_BODY_PRACTICES.length },
+          { id: 'acupressure', label: 'Pressure points', icon: Compass, count: ACUPRESSURE_POINTS.length },
+          { id: 'synthesis', label: 'Essays', icon: BookOpen, count: HOLISTIC_SYNTHESIS_ESSAYS.length },
         ].map(tab => {
-          const Icon = tab.icon;
           const isActive = subSection === tab.id;
           return (
             <button
               key={tab.id}
+              type="button"
               onClick={() => setSubSection(tab.id as SubSection)}
-              className={`shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-2xl text-[9px] font-black uppercase tracking-widest transition-all border ${
-                isActive 
-                  ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 shadow-lg shadow-emerald-950/40' 
-                  : 'bg-white/[0.03] border-white/8 text-white/50 hover:text-white hover:border-white/18'
-              }`}
+              aria-pressed={isActive}
+              className={chip(isActive)}
             >
-              <Icon size={12} className={isActive ? 'text-emerald-400' : 'text-white/40'} />
-              {tab.label}
-              <span className={`text-[8px] px-1.5 py-0.5 rounded-full ${isActive ? 'bg-emerald-400/20 text-emerald-200' : 'bg-white/5 text-white/30'}`}>
-                {tab.count}
-              </span>
+              {tab.label} <span className="opacity-60">{tab.count}</span>
             </button>
           );
         })}
       </div>
 
       {/* ── Search & Filter Controls ────────────────────────────────────────── */}
-      <div className="space-y-3 bg-white/[0.02] border border-white/6 rounded-2xl p-4">
+      <div className="space-y-3">
         <div className="flex flex-col md:flex-row gap-3">
           {/* Search bar */}
           <div className="relative flex-1">
-            <Search size={14} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/30 pointer-events-none" />
+            <Search size={17} className="absolute left-5 top-1/2 -translate-y-1/2 text-[#8E8C9E] pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              placeholder="Search herbs, minerals, pressure points, active compounds (e.g. ashwagandha, cortisol, magnesium, LI4, digestion)…"
-              className="w-full pl-10 pr-4 py-2.5 bg-white/[0.03] border border-white/8 rounded-xl text-xs text-white placeholder:text-white/25 focus:outline-none focus:border-emerald-500/50 transition-colors"
+              placeholder="Search herbs, foods and practices"
+              aria-label="Search the herbal library"
+              className={searchBox}
             />
             {searchQuery && (
               <button 
                 onClick={() => setSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-white/30 hover:text-white"
+                aria-label="Clear search"
+                className="absolute right-4 top-1/2 -translate-y-1/2 text-[#A9A7B8] hover:text-white"
               >
-                <X size={12} />
+                <X size={15} />
               </button>
             )}
           </div>
@@ -306,7 +316,7 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
             <select
               value={selectedTradition}
               onChange={e => setSelectedTradition(e.target.value)}
-              className="px-3 py-2 bg-stone-900 border border-white/10 rounded-xl text-[9px] font-black uppercase tracking-widest text-emerald-300 focus:outline-none"
+              className="h-12 px-4 rounded-full bg-[#101017] border border-white/15 text-sm text-white focus:outline-none"
             >
               <option value="all">All Traditions</option>
               <option value="Ayurveda">Ayurveda</option>
@@ -322,7 +332,7 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
             <select
               value={bodyZoneFilter}
               onChange={e => setBodyZoneFilter(e.target.value)}
-              className="px-3 py-2 bg-stone-900 border border-white/10 rounded-xl text-[9px] font-black uppercase tracking-widest text-teal-300 focus:outline-none"
+              className="h-12 px-4 rounded-full bg-[#101017] border border-white/15 text-sm text-white focus:outline-none"
             >
               <option value="all">All Body Zones</option>
               <option value="Head & Neck">Head & Neck</option>
@@ -335,28 +345,24 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
 
         {/* Health Goal Filter Chips */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
-          <span className="text-[8px] font-black uppercase tracking-widest text-white/30 shrink-0 mr-1 flex items-center gap-1">
-            <Filter size={9} /> Target Goal:
-          </span>
+          <span className="text-sm text-[#A9A7B8] shrink-0 mr-1">Interested in</span>
           {[
-            { id: 'all', label: 'All Goals' },
-            { id: 'anxiety', label: '😌 Calm & Nervous System' },
-            { id: 'sleep', label: '🌙 Rest & Deep Sleep' },
-            { id: 'cognition', label: '🧠 Brain, Memory & Focus' },
-            { id: 'inflammation', label: '🔥 Anti-Inflammatory & Joints' },
-            { id: 'energy', label: '⚡ Energy & Cellular ATP' },
-            { id: 'immunity', label: '🛡️ Immune Resilience' },
-            { id: 'digestion', label: '🌿 Gut & Microbiome' },
-            { id: 'cardio', label: '❤️ Heart & Blood Flow' },
+            { id: 'all', label: 'Everything' },
+            { id: 'anxiety', label: 'Calm' },
+            { id: 'sleep', label: 'Sleep' },
+            { id: 'cognition', label: 'Focus' },
+            { id: 'inflammation', label: 'Joints' },
+            { id: 'energy', label: 'Energy' },
+            { id: 'immunity', label: 'Immunity' },
+            { id: 'digestion', label: 'Digestion' },
+            { id: 'cardio', label: 'Heart' },
           ].map(g => (
             <button
               key={g.id}
+              type="button"
               onClick={() => setSelectedGoal(g.id as HealthGoal)}
-              className={`shrink-0 px-2.5 py-1 rounded-full text-[8px] font-bold transition-all border ${
-                selectedGoal === g.id
-                  ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
-                  : 'bg-white/[0.02] border-white/5 text-white/40 hover:text-white/80'
-              }`}
+              aria-pressed={selectedGoal === g.id}
+              className={chip(selectedGoal === g.id)}
             >
               {g.label}
             </button>
@@ -410,43 +416,30 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
                   {/* Content */}
                   <div className="p-4 space-y-2">
                     <div>
-                      <h4 className="text-sm font-black text-white group-hover:text-emerald-300 transition-colors">
+                      <h4 className="text-base font-semibold text-white">
                         {herb.name}
                       </h4>
-                      <p className="text-[10px] text-stone-400 italic">
+                      <p className="text-[13px] text-[#A9A7B8] italic">
                         {herb.botanicalName} ({herb.plantFamily.split(' ')[0]})
                       </p>
                     </div>
 
-                    <p className="text-[9px] text-white/50 line-clamp-2 leading-relaxed">
-                      {herb.plantDescription}
-                    </p>
-
-                    {/* Active phytochemicals */}
-                    <div className="pt-1 flex flex-wrap gap-1">
-                      {herb.activePhytochemicals.slice(0, 2).map(p => (
-                        <span key={p.name} className="px-1.5 py-0.5 rounded bg-emerald-950/40 border border-emerald-500/20 text-emerald-300 text-[7px] font-bold">
-                          {p.name.split(' ')[0]}
-                        </span>
-                      ))}
-                    </div>
-
-                    {/* Mind & Body Tags */}
-                    <div className="pt-2 space-y-1 border-t border-white/5">
-                      <div className="flex items-center gap-1.5 text-[8px] text-stone-300">
-                        <Brain size={10} className="text-indigo-400 shrink-0" />
-                        <span className="line-clamp-1">{herb.mindBenefits[0]}</span>
+                    <p className="text-xs text-[#D0BCFF] font-semibold">{herb.primaryActions.slice(0, 3).join(' · ')}</p>
+                    <div className="pt-2 space-y-1.5 border-t border-white/10">
+                      <div className="flex items-start gap-2 text-[13px] leading-snug text-[#E4E2EE]">
+                        <Brain size={13} className="text-indigo-300 shrink-0 mt-0.5" />
+                        <span className="line-clamp-2">{herb.mindBenefits[0]}</span>
                       </div>
-                      <div className="flex items-center gap-1.5 text-[8px] text-stone-300">
-                        <Heart size={10} className="text-rose-400 shrink-0" />
-                        <span className="line-clamp-1">{herb.bodyBenefits[0]}</span>
+                      <div className="flex items-start gap-2 text-[13px] leading-snug text-[#E4E2EE]">
+                        <Heart size={13} className="text-rose-300 shrink-0 mt-0.5" />
+                        <span className="line-clamp-2">{herb.bodyBenefits[0]}</span>
                       </div>
                     </div>
                   </div>
                 </div>
 
                 <div className="px-4 py-2.5 bg-white/[0.02] border-t border-white/5 flex items-center justify-between text-[8px] font-black uppercase tracking-widest text-emerald-400 group-hover:text-emerald-300">
-                  <span>Explore Specimen Deep-Dive</span>
+                  <span>Benefits and cautions</span>
                   <ChevronRight size={11} className="group-hover:translate-x-0.5 transition-transform" />
                 </div>
               </motion.div>
@@ -802,24 +795,22 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
       {/* HERB DEEP DIVE MODAL */}
       <AnimatePresence>
         {selectedHerb && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl">
+          <div className={drawerShade}>
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-stone-950 border border-emerald-500/30 rounded-[2.5rem] shadow-2xl p-6 sm:p-8 space-y-6 text-white no-scrollbar"
+              className={drawerPanel}
             >
               <button
                 onClick={() => setSelectedHerb(null)}
-                className="absolute top-5 right-5 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white/60 hover:text-white transition-colors"
+                aria-label="Close" className="absolute top-5 right-5 z-10 p-2 rounded-full bg-black/60 hover:bg-white/20 text-white/60 hover:text-white transition-colors"
               >
                 <X size={16} />
               </button>
 
-              <div className="pt-8"><SafetyNotice /></div>
-
               {/* Header with image */}
-              <div className="relative h-56 -mx-6 -mt-6 sm:-mx-8 sm:-mt-8 rounded-t-[2.5rem] overflow-hidden bg-stone-900">
+              <div className="relative h-52 -mx-6 -mt-6 shrink-0 overflow-hidden bg-stone-900">
                 <img src={selectedHerb.imageUrl} alt={selectedHerb.name} className="w-full h-full object-cover" />
                 <div className="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/40 to-transparent" />
                 <div className="absolute bottom-5 left-6 sm:left-8">
@@ -834,6 +825,8 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
                   <p className="text-xs text-stone-300 italic">{selectedHerb.botanicalName} · {selectedHerb.plantFamily}</p>
                 </div>
               </div>
+
+              <p role="note" className="text-xs leading-relaxed text-amber-200">Not medical advice. Not evaluated by the Food and Drug Administration. Read “Before you use it” below the benefits.</p>
 
               {/* Plant anatomy & habitat */}
               <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/6 space-y-2">
@@ -874,6 +867,20 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
                     ))}
                   </ul>
                 </div>
+              </div>
+
+              {/* Safety first: straight after the benefits */}
+              <div className="p-4 rounded-2xl bg-amber-300/[0.07] border border-amber-300/35 space-y-2">
+                <p className="text-sm font-bold text-amber-200 flex items-center gap-2">
+                  <AlertTriangle size={15} /> Before you use it
+                </p>
+                {selectedHerb.safetyAndInteractions.pregnancyCaution && (
+                  <p className="text-[13px] text-amber-100"><strong>Pregnancy and nursing:</strong> do not use without your doctor's advice.</p>
+                )}
+                <p className="text-[13px] text-stone-200"><strong>Do not use, or ask first:</strong> {selectedHerb.safetyAndInteractions.contraindications.join('; ')}</p>
+                <p className="text-[13px] text-stone-200"><strong>Medicine interactions:</strong> {selectedHerb.safetyAndInteractions.potentialInteractions.join('; ')}</p>
+                <p className="text-xs text-stone-400 pt-1 border-t border-white/10"><strong>Sourcing:</strong> {selectedHerb.safetyAndInteractions.sourcingIntegrity}</p>
+                <p className="text-xs text-stone-400">Lists may be incomplete. A pharmacist can check your own medicines.</p>
               </div>
 
               {/* Phytochemistry & Research */}
@@ -931,17 +938,6 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
                 </div>
               </div>
 
-              {/* Safety & Contraindications */}
-              <div className="p-4 rounded-2xl bg-rose-950/20 border border-rose-500/20 space-y-2">
-                <p className="text-[8px] font-black uppercase tracking-widest text-rose-300 flex items-center gap-1.5">
-                  <AlertTriangle size={12} /> Safety, Interactions & Sourcing Integrity
-                </p>
-                <p className="text-xs text-stone-300"><strong>Contraindications:</strong> {selectedHerb.safetyAndInteractions.contraindications.join('; ')}</p>
-                <p className="text-xs text-stone-300"><strong>Medication Interactions:</strong> {selectedHerb.safetyAndInteractions.potentialInteractions.join('; ')}</p>
-                <p className="text-[9px] text-stone-400 pt-1 border-t border-white/5">
-                  <strong>Sourcing Standard:</strong> {selectedHerb.safetyAndInteractions.sourcingIntegrity}
-                </p>
-              </div>
             </motion.div>
           </div>
         )}
@@ -950,16 +946,16 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
       {/* ACUPRESSURE & MERIDIAN POINT MODAL WITH INTERACTIVE TIMER */}
       <AnimatePresence>
         {selectedPoint && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl">
+          <div className={drawerShade}>
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-stone-950 border border-teal-500/30 rounded-[2.5rem] shadow-2xl p-6 sm:p-8 space-y-6 text-white no-scrollbar"
+              className={drawerPanel}
             >
               <button
                 onClick={() => { stopAcupressureTimer(); setSelectedPoint(null); }}
-                className="absolute top-5 right-5 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white/60 hover:text-white transition-colors"
+                aria-label="Close" className="absolute top-5 right-5 z-10 p-2 rounded-full bg-black/60 hover:bg-white/20 text-white/60 hover:text-white transition-colors"
               >
                 <X size={16} />
               </button>
@@ -1103,16 +1099,16 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
       {/* MINERAL DEEP DIVE MODAL */}
       <AnimatePresence>
         {selectedMineral && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl">
+          <div className={drawerShade}>
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-stone-950 border border-amber-500/30 rounded-[2.5rem] shadow-2xl p-6 sm:p-8 space-y-6 text-white no-scrollbar"
+              className={drawerPanel}
             >
               <button
                 onClick={() => setSelectedMineral(null)}
-                className="absolute top-5 right-5 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white/60 hover:text-white"
+                aria-label="Close" className="absolute top-5 right-5 z-10 p-2 rounded-full bg-black/60 hover:bg-white/20 text-white/60 hover:text-white"
               >
                 <X size={16} />
               </button>
@@ -1169,16 +1165,16 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
       {/* ENZYME DEEP DIVE MODAL */}
       <AnimatePresence>
         {selectedEnzyme && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl">
+          <div className={drawerShade}>
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-stone-950 border border-teal-500/30 rounded-[2.5rem] shadow-2xl p-6 sm:p-8 space-y-6 text-white no-scrollbar"
+              className={drawerPanel}
             >
               <button
                 onClick={() => setSelectedEnzyme(null)}
-                className="absolute top-5 right-5 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white/60 hover:text-white"
+                aria-label="Close" className="absolute top-5 right-5 z-10 p-2 rounded-full bg-black/60 hover:bg-white/20 text-white/60 hover:text-white"
               >
                 <X size={16} />
               </button>
@@ -1249,16 +1245,16 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
       {/* FOOD & TONIC DEEP DIVE MODAL */}
       <AnimatePresence>
         {selectedFood && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl">
+          <div className={drawerShade}>
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-stone-950 border border-rose-500/30 rounded-[2.5rem] shadow-2xl p-6 sm:p-8 space-y-6 text-white no-scrollbar"
+              className={drawerPanel}
             >
               <button
                 onClick={() => setSelectedFood(null)}
-                className="absolute top-5 right-5 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white/60 hover:text-white"
+                aria-label="Close" className="absolute top-5 right-5 z-10 p-2 rounded-full bg-black/60 hover:bg-white/20 text-white/60 hover:text-white"
               >
                 <X size={16} />
               </button>
@@ -1326,16 +1322,16 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
       {/* MIND-BODY & MARTIAL MOVEMENT MODAL */}
       <AnimatePresence>
         {selectedPractice && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl">
+          <div className={drawerShade}>
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-stone-950 border border-sky-500/30 rounded-[2.5rem] shadow-2xl p-6 sm:p-8 space-y-6 text-white no-scrollbar"
+              className={drawerPanel}
             >
               <button
                 onClick={() => setSelectedPractice(null)}
-                className="absolute top-5 right-5 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white/60 hover:text-white"
+                aria-label="Close" className="absolute top-5 right-5 z-10 p-2 rounded-full bg-black/60 hover:bg-white/20 text-white/60 hover:text-white"
               >
                 <X size={16} />
               </button>
@@ -1400,7 +1396,7 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
             >
               <button
                 onClick={() => setActiveEssayId(null)}
-                className="absolute top-5 right-5 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white/60 hover:text-white"
+                aria-label="Close" className="absolute top-5 right-5 z-10 p-2 rounded-full bg-black/60 hover:bg-white/20 text-white/60 hover:text-white"
               >
                 <X size={16} />
               </button>
@@ -1432,6 +1428,20 @@ export const HolisticHealthView: React.FC<{ onBackToFitness?: () => void }> = ({
           </div>
         )}
       </AnimatePresence>
+
+      {!acknowledged && (selectedHerb || selectedMineral || selectedEnzyme || selectedFood || selectedPractice || selectedPoint || activeEssayId) && (
+        <Acknowledge
+          onAccept={() => {
+            try { window.localStorage.setItem(ACK_KEY, new Date().toISOString()); } catch { /* storage blocked: ask again next time */ }
+            setAcknowledged(true);
+          }}
+          onClose={() => {
+            setSelectedHerb(null); setSelectedMineral(null); setSelectedEnzyme(null); setSelectedFood(null);
+            setSelectedPractice(null); setSelectedPoint(null); setActiveEssayId(null);
+            stopAcupressureTimer();
+          }}
+        />
+      )}
     </div>
   );
 };

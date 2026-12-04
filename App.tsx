@@ -7390,7 +7390,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
 
             {view === 'HEALTH_FITNESS' && (
               <Suspense fallback={<div className="flex items-center justify-center h-full"><div className="w-8 h-8 border-2 border-[#E63946]/30 border-t-[#E63946] rounded-full animate-spin" /></div>}>
-                <PlajahHealthFitnessView currentUser={userProfile} />
+                <PlajahHealthFitnessView currentUser={userProfile} onOpenVigor={() => { setLiveChannelFocus({ plajahId: 'vigor', number: '8.8' }); setView('LIVE_HUB'); }} />
               </Suspense>
             )}
 
