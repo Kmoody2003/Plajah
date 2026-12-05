@@ -4032,6 +4032,15 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   const menuBarButton = 'h-7 px-2.5 rounded-[7px] text-[.68rem] font-semibold transition-colors';
   const menuBarItem = 'w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] text-left text-[.72rem] font-semibold text-white/78 hover:text-white hover:bg-white/[.075]';
 
+  // Plajah Make's bar follows the open doc. These hooks sit above the early returns below: React needs the
+  // same hooks on every render, and the first render has no doc yet (they used to sit below, React #310).
+  const makeRequestRef = useRef<(() => any) | null>(null);
+  useEffect(() => {
+    if (!doc || !makeRequestRef.current) return;
+    registerMakeRoom({ ...makeRequestRef.current(), surface: 'bar', onUse: (o: { url: string; mime: string }[]) => makeRequestRef.current?.().onUse(o) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc?.id, doc?.title]);
+
   if (!doc) {
     return (
       <div className="flex-1 w-full h-full min-h-0 grid place-items-center text-white/30 text-sm" style={{ background: 'var(--bg-color, #070609)' }}>
@@ -4167,8 +4176,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     onUse: async (outs: { url: string; mime: string }[]) => { const files = await Promise.all(outs.map((o, k) => outputToFile(o, `plajah-make-${Date.now()}-${k}`))); if (files.length) await insertAssetFiles(files); },
   });
   const openMakeForPage = () => openMake({ ...makeRequest(), surface: 'thread' });
-  const makeRequestRef = useRef(makeRequest); makeRequestRef.current = makeRequest;
-  useEffect(() => { registerMakeRoom({ ...makeRequestRef.current(), surface: 'bar', onUse: (o, m) => makeRequestRef.current().onUse(o) }); }, [doc?.id, doc?.title]);
+  makeRequestRef.current = makeRequest;
 
   if (argillaOpen) {
     return <React.Suspense fallback={<div className="fixed inset-0 grid place-items-center bg-[#0b0a0f] text-white/60">Loading Plajah 3D…</div>}>
