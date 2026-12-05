@@ -2233,7 +2233,6 @@ export const createPPVEvent = async (event: Partial<PPVEvent>) => {
     title: event.title || 'Untitled Event',
     description: event.description || '',
     thumbnailUrl: event.thumbnailUrl || 'https://picsum.photos/seed/concert/800/450',
-    streamUrl: event.streamUrl || '',
     price: event.price || 0,
     isExclusive: event.isExclusive || false,
     startTime: event.startTime || Date.now(),
@@ -2242,7 +2241,11 @@ export const createPPVEvent = async (event: Partial<PPVEvent>) => {
     purchasedBy: []
   };
   try {
-    await setDoc(doc(db, 'ppv_events', id), newEvent);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'ppv_events', id), newEvent);
+    // The event is public; the link goes where only the organizer and ticket holders can read it.
+    if (event.streamUrl) batch.set(doc(db, 'ppv_events', id, 'private', 'stream'), { url: event.streamUrl, ownerId: newEvent.ownerId });
+    await batch.commit();
     
     // Notify followers
     notifyFollowers(auth.currentUser.uid, 'CONTENT', 'New PPV Event', `${auth.currentUser.displayName} scheduled a new live event: ${newEvent.title}`, 'CONTENT', id);
@@ -2265,17 +2268,32 @@ export const fetchPPVEvents = async () => {
   }
 };
 
-export const purchasePPVEvent = async (eventId: string) => {
-  if (!auth.currentUser) return;
-  const path = `ppv_events/${eventId}`;
+/** The stream link, for the organizer and ticket holders (firestore.rules). Null for anyone else, or when none is set. */
+export const fetchPPVStreamUrl = async (eventId: string): Promise<string | null> => {
   try {
-    const eventRef = doc(db, 'ppv_events', eventId);
-    await updateDoc(eventRef, {
-      purchasedBy: arrayUnion(auth.currentUser.uid)
-    });
-  } catch (e) {
-    handleFirestoreError(e, OperationType.UPDATE, path);
+    const snap = await getDoc(doc(db, 'ppv_events', eventId, 'private', 'stream'));
+    return (snap.data()?.url as string | undefined) || null;
+  } catch {
+    return null;
   }
+};
+
+/**
+ * Get a ticket (server routes/ppv.ts). Free events are granted at once and resolve 'granted'. Paid events leave for
+ * Stripe Checkout and resolve 'checkout'; the ticket appears after Stripe confirms payment.
+ */
+export const purchasePPVEvent = async (eventId: string): Promise<'granted' | 'checkout'> => {
+  if (!auth.currentUser) throw new Error('Please sign in to get a ticket');
+  const res = await fetch(`/api/ppv/${encodeURIComponent(eventId)}/access`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await auth.currentUser.getIdToken()}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Could not get a ticket');
+  if (data.granted) return 'granted';
+  if (!data.url) throw new Error('Could not start checkout');
+  window.location.href = data.url;
+  return 'checkout';
 };
 
 // --- CLASSROOMS ---

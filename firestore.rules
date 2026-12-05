@@ -471,7 +471,7 @@ service cloud.firestore {
     }
 
     function isValidPPVEvent(data) {
-      return hasRequiredFields(['id', 'ownerId', 'ownerName', 'title', 'description', 'thumbnailUrl', 'streamUrl', 'price', 'isExclusive', 'startTime', 'duration', 'status']) &&
+      return hasRequiredFields(['id', 'ownerId', 'ownerName', 'title', 'description', 'thumbnailUrl', 'price', 'isExclusive', 'startTime', 'duration', 'status']) &&
              data.ownerId is string &&
              data.title is string && data.title.size() > 0 &&
              data.price is number && data.price >= 0 &&
@@ -2738,12 +2738,30 @@ service cloud.firestore {
 
     match /ppv_events/{eventId} {
       allow read: if true;
-      allow create: if isAuthenticated() && isValidPPVEvent(request.resource.data) && request.resource.data.ownerId == request.auth.uid;
-      allow update: if isAuthenticated() && (
-        (resource.data.ownerId == request.auth.uid && isValidPPVEvent(request.resource.data)) ||
-        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['purchasedBy']) && request.resource.data.purchasedBy.hasAll(resource.data.purchasedBy))
-      );
+      // purchasedBy is who has a ticket: only the server writes it (routes/ppv.ts), not even the organizer.
+      allow create: if isAuthenticated() && isValidPPVEvent(request.resource.data) && request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.get('purchasedBy', []) == [] && request.resource.data.get('streamUrl', '') == '';
+      allow update: if isAuthenticated() && resource.data.ownerId == request.auth.uid && request.resource.data.ownerId == request.auth.uid &&
+        isValidPPVEvent(request.resource.data) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['purchasedBy']) &&
+        request.resource.data.get('streamUrl', '') in ['', resource.data.get('streamUrl', '')];
       allow delete: if isAuthenticated() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      // The event is public, so the stream link lives here: organizer and ticket holders only.
+      // ownerId is stamped so a re-created event id cannot inherit an old link.
+      match /private/stream {
+        function ev() { return get(/databases/$(database)/documents/ppv_events/$(eventId)).data; }
+        allow get: if isAuthenticated() && ev().ownerId == resource.data.ownerId &&
+          (resource.data.ownerId == request.auth.uid || request.auth.uid in ev().get('purchasedBy', []));
+        function ok() {
+          let d = request.resource.data;
+          return isAuthenticated() && d.keys().hasOnly(['url', 'ownerId']) && d.url is string && d.url.size() < 2000 &&
+            d.url.matches('https://.*') && d.ownerId == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/ppv_events/$(eventId)).data.ownerId == request.auth.uid;
+        }
+        allow create: if ok();
+        allow update: if ok() && resource.data.ownerId == request.auth.uid;
+        allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      }
     }
 
     function validLiveClassSession(data) {

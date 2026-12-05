@@ -3824,7 +3824,8 @@ export interface PPVEvent {
   title: string;
   description: string;
   thumbnailUrl: string;
-  streamUrl: string;
+  /** Write-only input to createPPVEvent. Stored in ppv_events/{id}/private/stream; only old docs carry it here. */
+  streamUrl?: string;
   price: number;
   isExclusive: boolean; // Members only
   startTime: number;

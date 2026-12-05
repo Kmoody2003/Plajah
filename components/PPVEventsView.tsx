@@ -48,9 +48,13 @@ const PPVEventsView: React.FC<PPVEventsViewProps> = ({ onBack, user, onJoinPool,
 
   const handlePurchase = async (eventId: string) => {
     if (!user) return alert('Please sign in to purchase a ticket');
-    await purchasePPVEvent(eventId);
-    loadEvents();
-    alert('Ticket purchased! You can now access the event.');
+    try {
+      if ((await purchasePPVEvent(eventId)) !== 'granted') return; // leaving for Stripe Checkout
+      await loadEvents();
+      alert('You have a ticket. You can now access the event.');
+    } catch (e: any) {
+      alert(e?.message || 'Could not get a ticket');
+    }
   };
 
   const handleCreatePool = async (event: PPVEvent) => {
@@ -227,7 +231,7 @@ const PPVEventsView: React.FC<PPVEventsViewProps> = ({ onBack, user, onJoinPool,
                     ) : (
                       <>
                         <Ticket size={14} />
-                        Buy Ticket
+                        {event.price > 0 ? 'Buy Ticket' : 'Get Free Ticket'}
                       </>
                     )}
                   </button>

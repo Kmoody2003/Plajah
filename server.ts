@@ -121,6 +121,7 @@ import { plajahPlusBreakdown, saleBreakdown, splitEvenly, cleanCreatorPicks, sto
 import { planCreatorChange, currentCreators, creatorMetadata, CHANGE_FEE_CENTS } from './services/payments/creatorPicks';
 import { planPlusSplit, parsePlusSplitPlan, type PayableState, type PlusSplitPlan } from './services/payments/plusSplit';
 import { checkSaleRoute, feesFromMeta, fixedCutBreakdown, paymentRouting, saleMeta, subscriptionRouting, type RouteCheck, type SaleRoute } from './services/payments/directRoute';
+import { createPpvRouter, fulfilPpvCheckout, revokePpvOnRefund, PPV_TYPE, type PpvStoreDeps } from './routes/ppv';
 import { createTrainersRouter } from './routes/trainers';
 import { stripeIdentity, trainerIsMinor, trainerStore } from './routes/trainersIo';
 import { catalogItem, tierForPrice, itemForLookupKey, CATALOG as PLAN_CATALOG } from './services/payments/planCatalog';
@@ -2005,6 +2006,29 @@ async function firestoreArrayUnion(path: string, field: string, values: string[]
   }
 }
 
+/** The opposite of firestoreArrayUnion, for taking back access. Also safe to repeat. */
+async function firestoreArrayRemove(path: string, field: string, values: string[]): Promise<boolean> {
+  const docName = `projects/gen-lang-client-0665118474/databases/${dbIdFor(path)}/documents/${path}`;
+  try {
+    const res = await fetch(
+      `https://firestore.googleapis.com/v1/projects/gen-lang-client-0665118474/databases/${dbIdFor(path)}/documents:commit`,
+      {
+        method: 'POST',
+        headers: await firestoreAuthHeaders(),
+        body: JSON.stringify({ writes: [{
+          transform: { document: docName, fieldTransforms: [{ fieldPath: field, removeAllFromArray: { values: values.map(v => ({ stringValue: v })) } }] },
+          currentDocument: { exists: true },
+        }] }),
+      },
+    );
+    if (!res.ok) console.error(`[Firestore] arrayRemove ${path}.${field} failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+    return res.ok;
+  } catch (e: any) {
+    console.error(`[Firestore] arrayRemove ${path}.${field} threw:`, e?.message || e);
+    return false;
+  }
+}
+
 /** Grant a paid learner their seat (idempotent). Retries because the webhook that calls it cannot be retried. */
 async function enrollPaidLearner(courseId: string, uid: string, now = Date.now()): Promise<boolean> {
   let ok = false;
@@ -2253,6 +2277,7 @@ const CREATOR_PAYMENT_TYPES: Record<string, string> = {
   content_purchase: 'content_purchase',
   copy_pool: 'content_purchase',     // sponsored/gift copies of a book (routes/sponsorCopies.ts)
   event_ticket: 'other',
+  ppv_ticket: 'other',
 };
 const DESTINATION_CHARGE_TYPES = new Set(['live_tip']);
 const RECURRING_PAYMENT_TYPES = new Set(['plajahplus', 'sanctuary_membership', 'club_membership']);
@@ -2472,6 +2497,7 @@ async function recordCreatorSale(sale: { saleId: string; meta: Record<string, st
     meta.type === 'club_membership'       ? `Club Membership` :
     meta.type === 'seedraiser_pledge'     ? `SeedRaiser Pledge` :
     meta.type === 'event_ticket'          ? `Tickets${meta.tierName ? `: ${meta.tierName}` : ''}` :
+    meta.type === 'ppv_ticket'            ? `Pay-per-view${meta.title ? `: ${meta.title}` : ''}` :
     meta.type === 'copy_pool'             ? `Gift copies (${meta.quantity || '?'})${meta.title ? `: ${meta.title}` : ''}` :
     meta.type === 'content_purchase'      ? `${meta.kind === 'book' ? 'Book' : meta.kind === 'album' ? 'Album' : meta.kind === 'track' ? 'Track' : 'Film'} ${meta.grant === 'RENTAL' ? 'Rental' : 'Sale'}${meta.title ? `: ${meta.title}` : ''}` : 'Payment';
   const earningTitle = sale.renewal ? `${baseTitle} renewal` : baseTitle;
@@ -3320,6 +3346,16 @@ async function startServer() {
     now: () => Date.now(),
   };
 
+  // Pay-per-view tickets (routes/ppv.ts): shared by the webhook below and /api/ppv.
+  const ppvStore: PpvStoreDeps = {
+    addBuyer: (eventId, uid) => firestoreArrayUnion(`ppv_events/${eventId}`, 'purchasedBy', [uid]),
+    removeBuyer: (eventId, uid) => firestoreArrayRemove(`ppv_events/${eventId}`, 'purchasedBy', [uid]),
+    getPurchase: id => firestoreGetDeep('ppvPurchases', id),
+    savePurchase: (id, fields) => firestorePatchDeep('ppvPurchases', id, fields),
+    purchasesFor: async (eventId, uid) => (await fsQueryDocs('ppvPurchases', [{ field: 'eventId', op: 'EQUAL', value: eventId }, { field: 'uid', op: 'EQUAL', value: uid }], 50, true)).map(r => r.data),
+    now: () => Date.now(),
+  };
+
   // ── Stripe Webhook — MUST be raw body BEFORE express.json() ──────────────
   app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
     const sig = req.headers['stripe-signature'] as string;
@@ -3368,6 +3404,12 @@ async function startServer() {
               if (!genCloudPackDeps) throw new Error('gen-cloud not mounted');
               await onPackCheckoutCompleted(session, genCloudPackDeps);
             } catch (e: any) { console.error('[genCloud] pack not granted:', session.id, e?.message || e); needsRedelivery = true; }
+          }
+
+          // Pay-per-view ticket: the only way a paid event is unlocked. Idempotent, so Stripe can retry it.
+          if (meta.type === PPV_TYPE) {
+            try { if (!(await fulfilPpvCheckout(session, ppvStore))) needsRedelivery = true; }
+            catch (e: any) { console.error('[PPV] ticket not granted:', session.id, e?.message || e); needsRedelivery = true; }
           }
 
           // Store plans: org/Business, Film, District, storage add-ons, downloads top-ups (idempotent).
@@ -3971,6 +4013,12 @@ async function startServer() {
           await applyChargeRefund(event.data.object, false).catch((e: any) => console.error('[Elevate] charge.refunded failed:', e?.message));
           await revokeContentPurchase(event.data.object).catch((e: any) => console.error('[Content] refund revoke failed:', e?.message));
           await syncStoreRefund(event.data.object).catch((e: any) => console.error('[Store] refund sync failed:', e?.message));
+          try {
+            const charge = event.data.object;
+            let ppvMeta = charge.metadata || {};
+            if (!ppvMeta.type && charge.payment_intent) ppvMeta = (await getStripe().paymentIntents.retrieve(idOf(charge.payment_intent))).metadata || {};
+            if (!(await revokePpvOnRefund(charge, ppvMeta, ppvStore))) needsRedelivery = true;
+          } catch (e: any) { console.error('[PPV] refund revoke failed:', e?.message || e); needsRedelivery = true; }
           if (genCloudPackDeps) await onPackChargeRefunded(event.data.object, genCloudPackDeps).catch((e: any) => { console.error('[genCloud] refund revoke failed:', e?.message || e); needsRedelivery = true; });
           await onPlanCatalogRefund(event.data.object, planWebhookDeps).catch((e: any) => { console.error('[planStore] refund revoke failed:', e?.message || e); needsRedelivery = true; });
           await creatorPayouts.applyRefund(idOf(event.data.object.payment_intent) || '', Number(event.data.object.amount_refunded) || 0, Number(event.data.object.amount) || 0)
@@ -14451,6 +14499,16 @@ ${settings.contactEmail ? `<p class="m">Questions? <a href="mailto:${escHtml(set
       res.status(500).json({ error: err.message || 'Failed to create checkout session' });
     }
   });
+
+  // ── Pay-per-view: free grant or Stripe Checkout; the webhook grants paid tickets ──
+  app.use('/api/ppv', createPpvRouter({
+    ...ppvStore,
+    getEvent: eventId => firestoreGetDeep('ppv_events', eventId),
+    prepareSale: (sellerUid, grossCents) => prepareSale(sellerUid, 'other', grossCents, { noun: 'organizer' }),
+    createCheckout: params => getStripe().checkout.sessions.create(params),
+    origin: req => trustedRequestOrigin(req),
+    authMiddleware, requireRegisteredUser,
+  }));
 
   // ── Sanctuary: one-time campaign pledge (Kickstarter/GoFundMe) ────────────────
   // IMMEDIATE-PAYOUT crowdfunding — NO escrow, NO all-or-nothing. The pledge is a

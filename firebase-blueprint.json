@@ -235,7 +235,6 @@
         "title": { "type": "string" },
         "description": { "type": "string" },
         "thumbnailUrl": { "type": "string" },
-        "streamUrl": { "type": "string" },
         "price": { "type": "number" },
         "isExclusive": { "type": "boolean" },
         "startTime": { "type": "number" },
@@ -243,7 +242,13 @@
         "status": { "type": "string", "enum": ["UPCOMING", "LIVE", "ENDED"] },
         "purchasedBy": { "type": "array", "items": { "type": "string" } }
       },
-      "required": ["id", "ownerId", "ownerName", "title", "description", "thumbnailUrl", "streamUrl", "price", "isExclusive", "startTime", "duration", "status"]
+      "required": ["id", "ownerId", "ownerName", "title", "description", "thumbnailUrl", "price", "isExclusive", "startTime", "duration", "status"]
+    },
+    "PPVStream": {
+      "title": "PPVStream",
+      "type": "object",
+      "properties": { "url": { "type": "string" }, "ownerId": { "type": "string" } },
+      "required": ["url", "ownerId"]
     },
     "ProfileThemePreset": {
       "title": "ProfileThemePreset",
@@ -870,6 +875,10 @@
     "/ppv_events/{eventId}": {
       "schema": "PPVEvent",
       "description": "Collection of pay-per-view events"
+    },
+    "/ppv_events/{eventId}/private/stream": {
+      "schema": "PPVStream",
+      "description": "Stream link: organizer and ticket holders only"
     },
     "/classrooms/{classId}": {
       "schema": "Classroom",
