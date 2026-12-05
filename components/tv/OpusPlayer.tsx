@@ -431,3 +431,5 @@ export const OpusPlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) => 
     </div>
   );
 };
+
+export default OpusPlayer;
