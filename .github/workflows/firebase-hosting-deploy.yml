@@ -182,9 +182,15 @@ jobs:
 
       - name: Deploy Firestore rules
         # The Rules API 503s intermittently; retry the whole deploy (the verify steps below check what landed).
+        # A 503 often arrives AFTER the release went through, and the retry then fails with "409 release
+        # already exists". So after a failed attempt, check what is live: identical to the built files = done.
         run: |
           for attempt in 1 2 3 4; do
             npx firebase-tools@13.35.1 deploy --only firestore --project gen-lang-client-0665118474 --non-interactive --force && exit 0
+            if RULES_ACCESS_TOKEN=$(gcloud auth print-access-token) node scripts/verifyLiveRules.mjs plajah-prod:firestore.rules.min plajah-ops:firestore.ops.rules.min; then
+              echo "rules deploy attempt $attempt reported an error, but the live rules are the built ones: deploy landed."
+              exit 0
+            fi
             echo "rules deploy attempt $attempt failed; retrying"; sleep $((20 * attempt))
           done
           exit 1
