@@ -2474,7 +2474,7 @@ const toggleFavoriteTeam = async (team: string) => {
                   const t = activeTab === 'SOCIAL' ? 'Interstellar' :
                     activeTab === 'GLOBAL' ? 'Plajah Social' :
                     activeTab === 'LIVETALK' ? 'Live Talk' :
-                    activeTab === 'WATCH' ? 'Watch Now' :
+                    activeTab === 'WATCH' ? 'Watch & Play' :
                     activeTab === 'NEWS' ? 'Broadcast' :
                     activeTab === 'PULSE' ? 'Platform Pulse' : 'Signal';
                   const i = t.lastIndexOf(' ');
@@ -2507,8 +2507,8 @@ const toggleFavoriteTeam = async (team: string) => {
           <nav className="flex gap-1.5 px-0.5 overflow-x-auto no-scrollbar pb-1">
             {[
               { id: 'GLOBAL',   label: 'Plajah Social', icon: Cloud },
-              // Watch: Reello shorts, Cinema titles and live/FAST channels without leaving Social.
-              { id: 'WATCH',    label: 'Watch',         icon: Tv },
+              // Watch & Play: live/FAST channels, Reello shorts, Cinema titles and games without leaving Social.
+              { id: 'WATCH',    label: 'Watch & Play',  icon: Tv },
               { id: 'SOCIAL',   label: 'Interstellar', icon: Globe },
               { id: 'NEWS',     label: 'Broadcast',     icon: Newspaper },
               { id: 'LIVETALK', label: 'Live Talk',     icon: Mic },

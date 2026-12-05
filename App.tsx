@@ -3140,6 +3140,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       if (!user) { loginWithGoogle(); return; }
       setDashboardInitialTab('BROADCAST');
       setView('CREATOR');
+    } else if (target === 'GAME_PLAYER') {
+      // Launch a game directly (e.g. from Social's Watch & Play tab); counts the play like Games does.
+      if (params?.game) handleSelectGame(params.game);
+      else setView('GAMES');
     } else if (target === 'MOVIE_UX') {
       // Open a Cinema title page directly (e.g. from Social's Watch tab). Same item shape Cinema
       // itself passes: a public `videos` doc, album, or archive item.

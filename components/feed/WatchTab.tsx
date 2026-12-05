@@ -1,16 +1,16 @@
 /**
- * WatchTab — the "Watch" view inside Plajah Social.
+ * WatchTab — the "Watch & Play" view inside Plajah Social.
  *
- * Live channels, Reello shorts and Cinema titles on one page, so people sample those homes without
+ * Live channels, Reello shorts, Cinema titles and games on one page, so people sample those homes without
  * leaving Social. Every tile opens the real player in its home; each section ends with a way into
  * the full home. Data: services/fastChannelsCache (shared with the stories row), live_feeds,
  * watch history, and the public `videos` collection split by services/watchTabCore.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { Radio, Tv, Play, Film, ArrowRight, History } from 'lucide-react';
-import type { LiveFeed, Video } from '../../types';
+import { Radio, Tv, Play, Film, ArrowRight, History, Gamepad2 } from 'lucide-react';
+import type { LiveFeed, Video, Game } from '../../types';
 import type { FastChannelListing } from '../../services/backendService';
-import { fetchVideosByInterests, fetchAllVideos, fetchVideoById } from '../../services/backendService';
+import { fetchVideosByInterests, fetchAllVideos, fetchVideoById, fetchGames } from '../../services/backendService';
 import { collection, query, where, limit } from 'firebase/firestore';
 import { db } from '../../services/firebase';
 import { onSnapshot } from '../../services/safeSnapshot';
@@ -22,6 +22,7 @@ import { splitWatchable, resumePct, fmtDuration } from '../../services/watchTabC
 const nav = (target: string, params?: any) => window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target, params } }));
 const openShort = (v: { id: string }) => nav('RELLO', { videoId: v.id });
 const openTitle = (v: Video) => nav('MOVIE_UX', { movie: v });
+const playGame = (g: Game) => nav('GAME_PLAYER', { game: g });
 const playLive = (f: LiveFeed) => window.dispatchEvent(new CustomEvent('PLAY_LIVE_FEED', { detail: { feed: f } }));
 
 const Section: React.FC<{ icon: React.ReactNode; title: string; action?: { label: string; onClick: () => void }; children: React.ReactNode }> = ({ icon, title, action, children }) => (
@@ -50,6 +51,7 @@ const WatchTab: React.FC<{ viewerUid?: string }> = ({ viewerUid }) => {
   const [live, setLive] = useState<LiveFeed[]>([]);
   const [videos, setVideos] = useState<Video[] | null>(null);
   const [resume, setResume] = useState<WatchEntry[]>([]);
+  const [games, setGames] = useState<Game[] | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -57,6 +59,10 @@ const WatchTab: React.FC<{ viewerUid?: string }> = ({ viewerUid }) => {
     (viewerUid ? fetchVideosByInterests(viewerUid) : fetchAllVideos())
       .then(v => { if (alive) setVideos(v || []); })
       .catch(() => { if (alive) setVideos([]); });
+    // Most-played first (fetchGames orders by playCount); only games that can actually launch.
+    fetchGames()
+      .then(g => { if (alive) setGames((g || []).filter(x => x.url && x.title).slice(0, 12)); })
+      .catch(() => { if (alive) setGames([]); });
     getContinueWatching(undefined, 12)
       .then(e => { if (alive) setResume(e.filter(x => x.kind !== 'CHORA' && x.thumbnailUrl)); })
       .catch(() => {});
@@ -84,7 +90,7 @@ const WatchTab: React.FC<{ viewerUid?: string }> = ({ viewerUid }) => {
 
   return (
     <div className="pt-4 pb-24">
-      <p className="px-4 mb-5 text-sm text-white/50">Live channels, shorts and films — right here, without leaving Social.</p>
+      <p className="px-4 mb-5 text-sm text-white/50">Live channels, shorts, films and games — right here, without leaving Social.</p>
 
       {/* Live now: streams + FAST channels */}
       <Section icon={<Radio size={13} />} title="Live now" action={{ label: 'All channels', onClick: () => nav('LIVE_HUB') }}>
@@ -168,6 +174,29 @@ const WatchTab: React.FC<{ viewerUid?: string }> = ({ viewerUid }) => {
           <button onClick={() => nav('MOVIES_TV')} className="shrink-0 w-full max-w-md rounded-2xl border border-white/10 bg-white/[0.03] p-5 text-left hover:bg-white/[0.06]">
             <p className="text-sm font-bold text-white">Browse the Cinema</p>
             <p className="text-xs text-white/50 mt-1">Films, series and the public-domain classics vault.</p>
+          </button>
+        )}
+      </Section>
+
+      {/* Games */}
+      <Section icon={<Gamepad2 size={13} />} title="Play now" action={{ label: 'All games', onClick: () => nav('GAMES') }}>
+        {games === null ? <Skeleton w={200} h={150} /> : games.length ? games.map(g => (
+          <button key={g.id} onClick={() => playGame(g)} className="group shrink-0 w-[200px] text-left">
+            <div className="relative aspect-[16/10] rounded-2xl overflow-hidden bg-gradient-to-br from-[#1a0b2e] to-[#06222b] border border-white/10">
+              {g.thumbnailUrl
+                ? <img src={g.thumbnailUrl} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
+                : <div className="absolute inset-0 grid place-items-center"><Gamepad2 className="text-white/30" /></div>}
+              <div className="absolute inset-0 grid place-items-center opacity-0 group-hover:opacity-100 bg-black/45 transition-opacity">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-small-orange text-black text-[10px] font-black uppercase tracking-widest"><Play size={11} className="fill-black" /> Play</span>
+              </div>
+            </div>
+            <p className="mt-1.5 text-[13px] font-bold text-white line-clamp-1">{g.title}</p>
+            {g.playCount > 0 && <p className="text-[11px] text-white/45">{g.playCount.toLocaleString()} plays</p>}
+          </button>
+        )) : (
+          <button onClick={() => nav('GAMES')} className="shrink-0 w-full max-w-md rounded-2xl border border-white/10 bg-white/[0.03] p-5 text-left hover:bg-white/[0.06]">
+            <p className="text-sm font-bold text-white">Browse games</p>
+            <p className="text-xs text-white/50 mt-1">Play right in the browser — nothing to download.</p>
           </button>
         )}
       </Section>
