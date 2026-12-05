@@ -997,3 +997,58 @@ fn brass_held_render() {
     let y: Vec<f32> = x.iter().map(|v| v * 0.7 / pk).collect();
     write_wav(&dir.join(format!("held-{tag}.wav")), &y, &y, sr as u32);
 }
+
+/// LYRA's older trumpet/brass loudness vs the physical brass, per instrument (for BRASS_LEVEL).
+#[test]
+#[ignore]
+fn brass_lyra_level_match() {
+    use crate::lyra::{LyraVoice, MODEL_BRASS, MODEL_TRUMPET};
+    use crate::osc::Rng;
+    use crate::params::*;
+    let sr = 48000.0;
+    // (model, variant, brass.rs instrument)
+    let rows: [(u32, u32, usize); 8] = [(MODEL_TRUMPET, 0, 0), (MODEL_TRUMPET, 4, 1), (MODEL_BRASS, 0, 2), (MODEL_BRASS, 2, 3), (MODEL_BRASS, 3, 4), (MODEL_BRASS, 1, 5), (MODEL_BRASS, 4, 6), (MODEL_BRASS, 5, 7)];
+    let mut gains = Vec::new();
+    for (model, variant, inst) in rows {
+        let notes = BRASS_INSTS[inst].notes;
+        let mut ratio = Vec::new();
+        let mut mids = Vec::new();
+        for frac in [0.2f32, 0.4, 0.6, 0.8] {
+            let midi = notes[((notes.len() - 1) as f32 * frac) as usize].midi;
+            let mut rms = [0.0f32; 2];
+            for (k, classic) in [false, true].iter().enumerate() {
+                let mut p = Params::new();
+                p.set(LYRA_BASE + LY_ENABLE, 1.0);
+                p.set(LYRA_BASE + LY_MODEL, model as f32);
+                p.set(LYRA_BASE + LY_VARIANT, variant as f32);
+                p.set(LYRA_BASE + LY_PHYS, 1.0);
+                let mut vo = LyraVoice::new(sr);
+                vo.brass_classic = *classic;
+                let mut rng = Rng(99);
+                vo.trigger(440.0 * 2f32.powf((midi - 69.0) / 12.0), 0.7, &p, &mut rng);
+                let mut e = 0.0f64;
+                for i in 0..(1.0 * sr) as usize {
+                    let y = vo.render_sample(1.0, 0.0, &mut rng).0;
+                    assert!(y.is_finite());
+                    if i > (0.3 * sr) as usize {
+                        e += (y * y) as f64;
+                    }
+                }
+                rms[k] = (e / (0.7 * sr as f64)).sqrt() as f32;
+            }
+            ratio.push(rms[1] / rms[0].max(1e-9));
+            mids.push(midi);
+        }
+        // log-gain = a + b·(midi − centre), least squares
+        let centre = 0.5 * (notes[0].midi + notes[notes.len() - 1].midi);
+        let xs: Vec<f32> = mids.iter().map(|m| m - centre).collect();
+        let ys: Vec<f32> = ratio.iter().map(|r| r.ln()).collect();
+        let (mx, my) = (xs.iter().sum::<f32>() / 4.0, ys.iter().sum::<f32>() / 4.0);
+        let b = xs.iter().zip(&ys).map(|(x, y)| (x - mx) * (y - my)).sum::<f32>() / xs.iter().map(|x| (x - mx) * (x - mx)).sum::<f32>();
+        let a = my - b * mx;
+        let g = a.exp();
+        eprintln!("{}: classic/new per note {:?} → gain {:.3} at centre {centre}, tilt {:.2} dB/semitone", BRASS_NAMES[inst], ratio, g, 20.0 * b / std::f32::consts::LN_10);
+        gains.push((g, b, centre));
+    }
+    eprintln!("BRASS_LEVEL (gain at centre, ln-gain per semitone, centre) = {:?}", gains.iter().map(|g| ((g.0 * 1000.0).round() / 1000.0, (g.1 * 1000.0).round() / 1000.0, g.2)).collect::<Vec<_>>());
+}
