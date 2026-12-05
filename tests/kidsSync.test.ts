@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { beatsAt, linesFromAlignment, mouthAt, songPosition, tempoOf, timingFromLines } from '../services/kids/songSync';
+import { beatsAt, fadeVolume, linesFromAlignment, mouthAt, songPosition, tempoOf, timingFromLines } from '../services/kids/songSync';
 import { SONG_TIMINGS } from '../services/kids/songTimings';
 import { SONG_TAKES, pickTake } from '../services/kids/songTakes';
 import { dance, leadFor, MOVES } from '../services/kids/choreo';
@@ -40,7 +40,8 @@ test('only saved takes are picked', () => {
   assert.equal(pickTake('toddler-bye', () => 0.99)?.file, '/kids/songs/toddler-bye.1.mp3');
   assert.equal(pickTake('k2-hello'), null);
   assert.equal(pickTake('toddler-red', () => 0.99)?.file, '/kids/songs/toddler-red.2.mp3');
-  assert.equal(Object.keys(SONG_TAKES).length, 18);
+  assert.equal(Object.keys(SONG_TAKES).length, 31);
+  assert.equal(pickTake('visit-t-pretend', () => 0)?.file, '/kids/songs/visit-t-pretend.2.mp3');   // only the chosen take is saved
 });
 
 test('dancing moves smoothly, and bedtime stays still', () => {
@@ -56,4 +57,13 @@ test('dancing moves smoothly, and bedtime stays still', () => {
   }
   assert.equal(leadFor(0, 4), 'tutto');
   assert.equal(leadFor(2, 4), null);
+});
+
+test('a take stopped early fades out after its last word; others play at full volume', () => {
+  const take = SONG_TIMINGS['d6183357-103d-4ecd-bfd7-0f7ff95fed8c'];   // visit-t-bye
+  const last = take.lines[take.lines.length - 1].at(-1)![2];
+  assert.equal(fadeVolume(take, last + 1.5), 1);
+  assert.ok(fadeVolume(take, take.seconds - 0.75) < 0.6);
+  assert.equal(fadeVolume(take, take.seconds), 0);
+  assert.equal(fadeVolume(SONG_TIMINGS['ead408fb-3841-43d9-9e24-ecdca98c471b'], 25.9), 1);
 });

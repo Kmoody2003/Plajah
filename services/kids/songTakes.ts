@@ -23,6 +23,19 @@ export const SONG_TAKES: Record<string, readonly string[]> = {
   'k2-calm': ['f0ac002a-679e-4146-b0f6-b02f83c774df', 'c3954a43-a10b-416c-ba1b-7819ecd1240f'],
   'night-lullaby': ['7f6154f3-334d-45d4-9bbb-8a4aba5ccd75', '55d6513c-2d8e-4ce6-a881-9209fcf0980b'],
   'night-stars': ['966183d9-35ea-4a1e-ae5f-d957c1309342', 'a034f03f-571e-4a9b-a28c-97a046995d5e'],
+  'visit-t-hello': ['49c327e2-da1c-4760-b538-66b0ea37b330', '0deac420-359c-4827-ab86-af9e38151b7e'],
+  'visit-t-move': ['27bbc3d0-8f5d-4d87-b2db-bea18dd01a03', '981446ba-6260-4608-af00-c51876f8a3d1'],
+  'visit-t-pretend': ['21318b5d-aa75-498c-a4d8-c94178665696', '1c824ddf-9176-4f46-9444-add26c4e1719'],
+  'visit-t-calm': ['a8e4cba7-3264-4f74-90e9-0a8ccae86339', '12d2da00-6232-4272-a91e-94ffbb21245b'],
+  'visit-t-bye': ['d6183357-103d-4ecd-bfd7-0f7ff95fed8c', '2f7fd509-4446-475d-9abf-c2bbbaf4bebf'],
+  'visit-p-hello': ['7c8ffba9-602d-4ca1-a821-166dfa36a4e1', '0b144401-a213-447b-a554-13c29e1626cf'],
+  'visit-p-move': ['6df28f18-f049-44f7-8c9c-fbb4affd3910', '2ea01e3d-eb75-40b2-8c19-80fa9f4192ed'],
+  'visit-p-shadows': ['25f32bb4-dca9-4fa1-a5c6-36b4b3eaa3c7', 'f4020cdd-e2df-4f2f-95ff-d7949bdae786'],
+  'visit-p-stopgo': ['6431248e-eb53-404b-befe-c8f32ba25a4f', '3548486d-cb2e-4ad8-b9b5-b5f211aa2a12'],
+  'visit-p-bye': ['add3d3bc-1edd-4620-8011-d32ca17cc20f', '8d0b46b5-ad6d-4fc8-a042-427dd8c1c9d2'],
+  'visit-k-hello': ['d01e64a7-3d46-4836-9af3-c5d1a8f6eec1', 'c35e41c7-0d20-4045-864c-ec659b446dbc'],
+  'visit-k-move': ['ae8844d0-b5f4-4e08-a74f-758fc0bfdb7a', 'a1e9a1cf-bbe9-434f-a69f-132dec983339'],
+  'visit-k-bye': ['f32e7a9c-c83e-4c61-95a9-280e2fb9192a', '2bc394f7-0528-4ad7-b81e-3d19fe3f0771'],
 };
 
 /** ElevenLabs instrumental beds (made through Magnific), for time with no lyrics */

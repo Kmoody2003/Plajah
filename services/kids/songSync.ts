@@ -1,6 +1,9 @@
 // Sync for sung songs: which word is being sung, and what shape a mouth makes. Pure functions of time.
 export type Word = [text: string, start: number, end: number];
-export interface TakeTiming { seconds: number; lines: Word[][] }
+/** `seconds` is where playback stops; `fade` marks a take stopped before its file ends, so it fades out */
+export interface TakeTiming { seconds: number; lines: Word[][]; fade?: boolean }
+export const FADE_SECONDS = 1.5;
+export const fadeVolume = (take: TakeTiming, t: number) => (take.fade ? Math.min(1, Math.max(0, (take.seconds - t) / FADE_SECONDS)) : 1);
 export type Mouth = 'rest' | 'A' | 'E' | 'O' | 'M' | 'F';
 
 /** the aligner marks line breaks inside the word strings (",\nwe", "see!\n\n"); turn that into lines */

@@ -25,6 +25,11 @@ async function start() {
   const id = q.get('seg') && SEGMENTS[q.get('seg')!] ? q.get('seg')! : 'counting';
   const segment = SEGMENTS[id](seed);
   const pick = document.getElementById('seg') as HTMLSelectElement;
+  for (const [key, make] of Object.entries(SEGMENTS)) {
+    if ([...pick.options].some((o) => o.value === key)) continue;
+    const s = make(seed);
+    pick.add(new Option(`${{ toddler: 'Toddler', prek: 'Pre-K', k2: 'K–2' }[s.age]} visit · ${s.title}`, key));
+  }
   pick.value = id;
   pick.onchange = () => { location.search = `?seg=${pick.value}&seed=${seed}`; };
   // the sitting carries across segments in this tab until a new viewer is picked

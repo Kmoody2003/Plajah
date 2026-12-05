@@ -7,6 +7,7 @@ import { line, type Beat, type Board, type Item, type ItemKind, type Mood, type 
 export const SAME_START: Record<'M' | 'S' | 'B', ItemKind[]> = { M: ['moon', 'mug', 'map'], S: ['sun', 'sock', 'star'], B: ['ball', 'book', 'balloon'] };
 export const AT_WORDS = ['cat', 'hat', 'bat', 'mat'] as const;
 
+const SLIDE: Record<(typeof AT_WORDS)[number], string> = { mat: 'mmmmmaaat.', hat: 'hhhhaaat.', cat: 'kaaaat.', bat: 'baaaat.' };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const letter = (ch: string): Item => ({ kind: 'letter', letter: ch });
 const pic = (kind: ItemKind, color?: Item['color']): Item => ({ kind, color });
@@ -78,14 +79,23 @@ export function atFamilyK2(seed: number | string): Segment {
     say('reello', 'I take pictures of word families.', undefined, { mood: 'happy' }),
     say('reello', 'This family always ends with A and T.', row(letter('a'), letter('t')), { dur: 5, mood: 'wow' }),
   ];
-  for (const w of words) {
+  // each sound-out is the recorded line itself, so the caption shows the stretched word as it is heard
+  words.forEach((w, i) => {
+    const slow = SLIDE[w];
+    if (!i) beats.push(say('chora', 'Here is the ending: at.', row(letter('a'), letter('t')), { dur: 3.5, mood: 'think' }));
     beats.push(
-      say('chora', `Put ${w[0].toUpperCase()} in front.`, spell(w), { dur: 4, sound: 'pop' }),
-      say('chora', `${w[0].toUpperCase()}, A, T.`, spell(w), { dur: 4.5, mood: 'think' }),
-      say('tutto', `It says ${w}!`, big(pic(w, 'orange'), w), { dur: 4.5, mood: 'wow', sound: 'pop' }),
-      say('tutto', `Read it with me. ${cap(w)}.`, spell(w), { dur: 5, mood: 'happy' }),
+      say('chora', 'Now a new letter goes first.', spell(w), { dur: 3, sound: 'pop' }),
+      say('chora', slow, spell(w), { dur: 4, mood: 'think' }),
     );
-  }
+    if (!i) beats.push(say('reello', 'Your turn. Slide with me.', spell(w), { dur: 3, mood: 'happy' }));
+    beats.push(
+      // the extra seconds after the line are the child's turn
+      say('reello', slow, spell(w), { dur: w === 'cat' ? 9 : 7.5, mood: 'happy' }),
+      say('tutto', `Slide it together. ${cap(w)}!`, big(pic(w, 'orange'), w), { dur: 3.5, mood: 'wow', sound: 'pop' }),
+      say('tutto', `Read it with me. ${cap(w)}.`, spell(w), { dur: 4, mood: 'happy' }),
+    );
+  });
+  beats.push(say('reello', 'Now say it fast!', row(...words.map((w) => pic(w, 'orange'))), { dur: 4, mood: 'happy' }));
   beats.push({ k: 'song', song: 'k2-at-family', scene: 'garden', lines: AT_SONG.slice(0, 2), bpm: 100, board: row(...AT_WORDS.map((w) => pic(w, 'orange'))) });
   beats.push(
     say('reello', 'Look at the end of each word.', row(letter('a'), letter('t')), { dur: 6, mood: 'think' }),

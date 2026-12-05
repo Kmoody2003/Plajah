@@ -192,10 +192,10 @@ function drawThing(ctx: Ctx, item: Item, light: string, dark: string): boolean {
     case 'face': {
       const m = item.mood ?? 'happy';
       V(ellipse(0, 0, 66, 66), m === 'mad' ? ['#ff9a7a', '#e8503c'] : m === 'sad' ? ['#a9d2ff', '#5a8ad8'] : ['#ffe45a', '#f2ae12'], 'face' + m);
-      dot(-22, -12, 9); dot(22, -12, 9);
+      if (m === 'calm') { stroke('M -34 -12 Q -22 -2 -10 -12'); stroke('M 10 -12 Q 22 -2 34 -12'); } else { dot(-22, -12, 9); dot(22, -12, 9); }
       if (m === 'mad') { stroke('M -38 -36 L -10 -24'); stroke('M 38 -36 L 10 -24'); }
       if (m === 'sad') { stroke('M -36 -26 L -12 -36'); stroke('M 36 -26 L 12 -36'); dot(-30, 6, 6, '#2f6fd0'); }
-      stroke(m === 'happy' ? 'M -28 18 Q 0 46 28 18' : 'M -26 36 Q 0 12 26 36'); return true;
+      stroke(m === 'happy' ? 'M -28 18 Q 0 46 28 18' : m === 'calm' ? 'M -24 22 Q 0 36 24 22' : 'M -26 36 Q 0 12 26 36'); return true;
     }
     case 'moon': V('M 24 -66 C -50 -70 -84 10 -40 50 C -6 80 48 66 64 30 C 20 46 -22 20 -18 -18 C -16 -42 0 -60 24 -66 Z', ['#fff3cf', '#f0c860'], 'moon'); return true;
     case 'sun':

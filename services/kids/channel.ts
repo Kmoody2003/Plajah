@@ -10,18 +10,24 @@ export type Programme =
   | { kind: 'segment'; id: string; seed: number; title: string; seconds: number }
   | { kind: 'story'; book: StoryBookId; title: string; seconds: number };
 
-/** running order per age; segments by SEGMENTS key, books by id */
+// A visit is one complete sitting with a hello and a goodbye (docs/kids-channel/run-sheets-2h.md).
+// Segments by SEGMENTS key, books by id.
+const toddlerVisit = ['t-hello', 't-words', 't-move', 'book:beep-block-street', 't-pretend', 't-nowyou', 't-calm', 't-bye'];
+const prekVisit = (feelings: string, bookA: string, bookB: string) =>
+  ['p-hello', 'shapes', `book:${bookA}`, 'p-move', 'samestart', feelings, 'p-shadows', `book:${bookB}`, 'p-stopgo', 'p-bye'];
+const k2Visit = (book: string) => ['k-hello', 'atfamily', 'k-move', 'counting', `book:${book}`, 'k-breathe', 'spill', 'k-read', 'k-bye'];
+
+/** running order per age. No bedtime pictures: for toddlers that handoff is to be audio only. */
 export const LINEUPS: Record<Age, string[]> = {
-  toddler: ['colours'],
-  prek: ['shapes', 'book:beep-block-street', 'samestart', 'kindwords', 'book:orbit-party', 'sharing'],
-  k2: ['counting', 'book:little-fox-big-trees', 'atfamily', 'book:below-the-blue', 'spill', 'book:golden-thread'],
+  toddler: toddlerVisit,
+  prek: [
+    ...prekVisit('kindwords', 'beep-block-street', 'orbit-party'),
+    ...prekVisit('sharing', 'orbit-party', 'beep-block-street'),
+  ],
+  k2: [...k2Visit('little-fox-big-trees'), ...k2Visit('below-the-blue'), ...k2Visit('golden-thread')],
 };
-/** the bedtime handoff: airs once, closing the block */
-export const BEDTIME: Partial<Record<Age, string[]>> = {
-  toddler: ['book:moon-blanket', 'goodnight'],
-};
-/** one pass through the pilot */
-export const BLOCK_SECONDS = 3 * 3600;
+/** the demo loop */
+export const BLOCK_SECONDS = 2 * 3600;
 /** a fixed starting point for the clock (UTC) */
 export const CHANNEL_EPOCH = Date.UTC(2026, 11, 3);
 
@@ -36,18 +42,16 @@ function programme(key: string): Programme {
   return { kind: 'segment', id: key, seed, title: s.title, seconds: segmentSeconds(s) };
 }
 
-/** the programmes of one three-hour block */
+/** the programmes of one two-hour block */
 export function block(age: Age, number: number): Programme[] {
   const list: Programme[] = [];
   const lineup = LINEUPS[age];
-  const bedtime = (BEDTIME[age] ?? []).map(programme);
-  const until = BLOCK_SECONDS - bedtime.reduce((total, p) => total + p.seconds, 0);
-  for (let at = 0, i = 0; at < until; i++) {
+  for (let at = 0, i = 0; at < BLOCK_SECONDS; i++) {
     const p = programme(lineup[i % lineup.length]);
     list.push(p);
     at += p.seconds;
   }
-  return [...list, ...bedtime];
+  return list;
 }
 
 /** what is on at this moment, and how far into it we are */

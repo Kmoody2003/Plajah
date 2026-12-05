@@ -22,10 +22,11 @@ test('same seed gives the same segment', () => {
   for (const make of Object.values(SEGMENTS)) assert.deepEqual(make(7), make(7));
 });
 
-test('each segment is about four minutes', () => {
+test('lessons are about four minutes, visit pieces one to three', () => {
   for (const { id, seed, s } of all()) {
     const t = segmentSeconds(s);
-    assert.ok(t >= 220 && t <= 275, `${id} seed ${seed}: ${t.toFixed(0)}s`);
+    const [low, high] = /^[tpk]-/.test(id) ? [60, 200] : [220, 275];
+    assert.ok(t >= low && t <= high, `${id} seed ${seed}: ${t.toFixed(0)}s`);
     assert.ok(s.beats.every((b) => beatSeconds(b) > 0));
   }
 });
@@ -97,9 +98,9 @@ test('session stats add up, and shared watching is not credited to one child', (
 });
 
 test('every song keeps two takes and either can be picked', () => {
-  assert.equal(Object.keys(SONG_TAKES).length, 18);
+  assert.equal(Object.keys(SONG_TAKES).length, 31);   // 18 lesson songs, 13 visit songs
   const ids = Object.values(SONG_TAKES).flat();
-  assert.equal(new Set(ids).size, 36);
+  assert.equal(new Set(ids).size, 62);
   for (const song of Object.keys(SONG_TAKES)) {
     // a take that is not saved yet is never offered
     const saved = SONG_TAKES[song].filter((clip) => clip in SONG_TIMINGS);

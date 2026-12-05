@@ -110,6 +110,8 @@ export class SegmentPlayer {
     const b = this.beat;
     this.solved = false; this.wrong.clear(); this.fired.clear(); this.speaking = false; this.resetFocus(); this.tries = 0;
     if (b.k === 'song') { this.bed.pause(); this.track.load(this.index, b); this.track.play(this.t); }
+    // no music under speech for toddlers: it competes with the words they are learning
+    else if (b.k === 'say' && this.segment.age === 'toddler' && !this.night) { this.track.unload(); this.bed.pause(); }
     else {
       this.track.unload();
       this.bed.play(this.night ? 'bedtime' : b.k === 'ask' ? 'thinking' : this.segment.age === 'toddler' ? 'toddler' : 'play', b.k === 'say' || b.k === 'ask' ? 0.12 : 0.28);

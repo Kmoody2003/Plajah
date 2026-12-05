@@ -1,7 +1,7 @@
 // The recorded songs and background beds. A song that cannot be played falls back to the synth tune.
 import type { Beat } from '../../../services/kids/types';
 import { SONG_TIMINGS } from '../../../services/kids/songTimings';
-import { tempoOf, timingFromLines, type TakeTiming } from '../../../services/kids/songSync';
+import { fadeVolume, tempoOf, timingFromLines, type TakeTiming } from '../../../services/kids/songSync';
 import { BEDS, pickTake } from '../../../services/kids/songTakes';
 
 type SongBeat = Extract<Beat, { k: 'song' }>;
@@ -49,6 +49,7 @@ export class SongTrack {
     const now = this.el.currentTime;
     this.stalled = now === this.last && !this.el.ended ? this.stalled + dt : 0;
     this.last = now;
+    if (this.take) this.el.volume = fadeVolume(this.take, now);
     if (this.stalled > 5) { this.drop(); return null; }
     return now;
   }
