@@ -91,6 +91,8 @@ export const AUDIO_TIER_SPECS: Record<PulseAudioTier, AudioTierCapabilities> = {
 };
 
 const TIER_ORDER: PulseAudioTier[] = ['studio', 'tv-hybrid', 'tv-fast'];
+/** Clean, fast phrase renders in a row before Auto climbs back a tier. */
+export const CLIMB_AFTER_CLEAN = 4;
 
 /**
  * Pick the safe provisional starting tier before the first phrase is timed.
@@ -105,10 +107,34 @@ export function provisionalAudioTier(env: AudioBudgetEnv): PulseAudioTier {
   if (env.perfTier === 'low') return 'tv-fast';
   if (env.isTV) return 'tv-fast';
   if (env.isAndroid) return 'tv-fast';
-  if (env.perfTier === 'medium') return 'tv-fast';
-  if (typeof env.deviceMemory === 'number' && env.deviceMemory <= 4) return 'tv-fast';
-  if (typeof env.hardwareConcurrency === 'number' && env.hardwareConcurrency <= 4) return 'tv-fast';
+  if (env.perfTier === 'medium') return 'tv-hybrid';
+  if (typeof env.deviceMemory === 'number' && env.deviceMemory <= 4) return 'tv-hybrid';
+  if (typeof env.hardwareConcurrency === 'number' && env.hardwareConcurrency <= 4) return 'tv-hybrid';
+  // A capable computer starts at Hybrid. Full Studio renders slower than real time on a strong
+  // desktop (measured 1.1-1.2x on a 22-core PC, 2026-12-04), so live playback can't use it:
+  // it is for offline renders and the deck's manual pick.
   return 'tv-hybrid';
+}
+
+/**
+ * A computer strong enough to play Studio songs from a render-ahead buffer (services/fast/
+ * pulseBroadcast.ts): Studio with the live pad renders at about 0.9x real time on a strong desktop,
+ * so a song is printed ahead of its air time while the Hybrid songs between refill the buffer.
+ */
+export function canBufferStudio(env: AudioBudgetEnv): boolean {
+  if (env.hasAudioWorklet === false || env.isTV || env.isAndroid) return false;
+  if (env.perfTier === 'low' || env.perfTier === 'medium') return false;
+  if (typeof env.deviceMemory === 'number' && env.deviceMemory <= 4) return false;
+  if (typeof env.hardwareConcurrency === 'number' && env.hardwareConcurrency < 8) return false;
+  return true;
+}
+
+/** Where Auto starts. Computers try the best sound every session (a slow moment last time must
+ *  not stick); TVs and phones start where they last settled, so they never stall on a cold start. */
+export function startingPulseTier(env: AudioBudgetEnv): PulseAudioTier {
+  const fresh = provisionalAudioTier(env);
+  if (fresh !== 'tv-fast') return fresh;
+  return readStoredPulseTier() ?? fresh;
 }
 
 export interface BudgetSampleResult {
@@ -138,6 +164,7 @@ export class PulseAudioBudget {
     opts: { locked?: boolean; onPersist?: (tier: PulseAudioTier) => void } = {},
   ) {
     this.current = initialTier;
+    this.ceiling = initialTier;
     this.locked = Boolean(opts.locked);
     this.onPersist = opts.onPersist;
   }
@@ -150,10 +177,14 @@ export class PulseAudioBudget {
     return AUDIO_TIER_SPECS[this.current];
   }
 
+  /** The best tier Auto may climb back to. */
+  private ceiling: PulseAudioTier;
+
   setManualTier(tier: PulseAudioTier | 'auto', autoFallback: PulseAudioTier): void {
     if (tier === 'auto') {
       this.locked = false;
       this.current = autoFallback;
+      this.ceiling = autoFallback;
       this.slowStrikes = 0;
       this.cleanCount = 0;
     } else {
@@ -195,6 +226,15 @@ export class PulseAudioBudget {
       this.slowStrikes = Math.max(0, this.slowStrikes - 1);
       this.cleanCount++;
     }
+    // Headroom for a few phrases in a row: climb back one tier (never above where Auto started).
+    // It used to take 10 clean phrases (well over a minute of the cheap engine) after one slow spike.
+    const idx = TIER_ORDER.indexOf(this.current);
+    if (ratio < 0.35 && this.cleanCount >= CLIMB_AFTER_CLEAN && idx > TIER_ORDER.indexOf(this.ceiling)) {
+      this.cleanCount = 0;
+      this.current = TIER_ORDER[idx - 1];
+      this.onPersist?.(this.current);
+      return { tier: this.current, changed: true, ratio, reason: `render ratio ${ratio.toFixed(2)}x with headroom → stepped back up to ${this.current}` };
+    }
     return { tier: this.current, changed: false, ratio, reason: 'within-budget' };
   }
 
@@ -207,7 +247,7 @@ export class PulseAudioBudget {
 }
 
 // Bumped to v6 (real-measurement-only Auto tier + SIMD Chorus/Flanger -> locked Parallel Chora WASM!).
-const STORAGE_KEY = 'plajah:pulseAudioTier:v6';
+const STORAGE_KEY = 'plajah:pulseAudioTier:v7';
 
 export function readStoredPulseTier(): PulseAudioTier | null {
   try {

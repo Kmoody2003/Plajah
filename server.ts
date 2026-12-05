@@ -135,6 +135,7 @@ import { readRegistry as readEditionRegistry, licenceActive, entitledEditions, e
 import { createLedgerRouter, appendLedger } from './routes/ledger';
 import { createChoraContribRouter } from './routes/choraContrib';
 import { createPulseRemixRouter } from './routes/pulseRemix';
+import { createPulseTasteRouter } from './routes/pulseTaste';
 import { createLabelRouter } from './routes/labels';
 import { createBackShowRouter } from './routes/backShow';
 import { createLegalAcceptanceRouter } from './routes/legalAcceptance';
@@ -16110,6 +16111,8 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
     origin: req => trustedRequestOrigin(req),
     authMiddleware, requireRegisteredUser,
   }));
+  // Pulse 8.3 thumbs up / down: votes become a daily taste snapshot the composer leans on.
+  app.use('/api/pulse', express.json({ limit: '4kb' }), createPulseTasteRouter({ authMiddleware }));
   app.use('/api/labels', express.json({ limit: '10mb' }), createLabelRouter({ cas: restCas }));
   app.use('/api/back-show', express.json({ limit: '64kb' }), createBackShowRouter({
     cas: restCas, getStripe: () => getStripe(), trustedRequestOrigin: (req: any) => trustedRequestOrigin(req),

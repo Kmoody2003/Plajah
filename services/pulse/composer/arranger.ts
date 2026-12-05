@@ -30,6 +30,7 @@ import type { PulseStyleDef } from '../styles';
 import { composeUniqueMomentSection, UNIQUE_MIN_BARS, type UniqueMomentSpec, type UniqueShape } from '../uniqueMoment';
 import { fitForm, formBars, type GenreGrammar, type Layer, type LayerMode, type MusicLayer, type PhraseSpec, type SectionSpec } from './grammar';
 import { composeGrooveBar } from './grooveEngine';
+import type { ThemeTreatment } from './hookWriter';
 
 export interface ArrangedSection {
   section: PulseSectionKind;
@@ -114,7 +115,10 @@ export function arrangeTrack(inp: ArrangeInput): ArrangedTrack {
     // Section-level tension moves (risers, impacts, master sweeps). The arranger owns per-seat cutoff.
     const macro = composeSectionAutomationAndFx(style, sec.section, bar, secBars, dropCount, kickHz);
     automation.push(...macro.automation.filter((a) => !(a.target === 'cutoff' && a.seat !== 'master')));
-    fx.push(...macro.fx);
+    // A played band record (jazz, soul, rock, funk, boom-bap) gets no club ear candy: no risers,
+    // sub drops, downlifters or reverse crashes.
+    const band = style.mix === 'band';
+    if (!band) fx.push(...macro.fx);
 
     const isUnique = Boolean(sec.unique && uniqueMoment);
     if (isUnique) {
@@ -147,8 +151,8 @@ export function arrangeTrack(inp: ArrangeInput): ArrangedTrack {
     for (const ph of sec.phrases) {
       const phStart = bar;
       phraseAutomation(ph, phStart, automation);
-      if (ph.throwAtEnd) fx.push({ kind: 'delayThrow', beat: (phStart + ph.bars) * 4 - 2, len: 2, intensity: 0.72 });
-      if (ph.reverseCrashAtEnd) fx.push({ kind: 'reverseCrash', beat: (phStart + ph.bars) * 4 - 4, len: 4, intensity: 0.6 });
+      if (ph.throwAtEnd && !band) fx.push({ kind: 'delayThrow', beat: (phStart + ph.bars) * 4 - 2, len: 2, intensity: 0.72 });
+      if (ph.reverseCrashAtEnd && !band) fx.push({ kind: 'reverseCrash', beat: (phStart + ph.bars) * 4 - 4, len: 4, intensity: 0.6 });
 
       for (let b = 0; b < ph.bars; b++, bar++, barInSection++) {
         const rnd = mulberry32((inp.seed ^ Math.imul(bar + 1, 0x9e3779b1)) >>> 0);
@@ -177,8 +181,8 @@ export function arrangeTrack(inp: ArrangeInput): ArrangedTrack {
 
         // Material contexts: real drop indices inside drops, a clean drop-like loop elsewhere.
         const dropCtx: BarContext = isDrop
-          ? { bar, barInSection, sectionBars: secBars, section: 'drop', dropNumber, energy, chord, nextChord, keyPc, scaleId }
-          : { bar, barInSection: b % 4, sectionBars: 16, section: 'drop', dropNumber, energy: Math.max(energy, 0.85), chord, nextChord, keyPc, scaleId };
+          ? { bar, barInSection, sectionBars: secBars, section: 'drop', dropNumber, energy, songEnergy: energy, chord, nextChord, keyPc, scaleId }
+          : { bar, barInSection: b % 4, sectionBars: 16, section: 'drop', dropNumber, energy: Math.max(energy, 0.85), songEnergy: energy, chord, nextChord, keyPc, scaleId };
 
         // Bass
         const bassMode = ph.layers.bass ?? 'off';
@@ -219,9 +223,19 @@ export function arrangeTrack(inp: ArrangeInput): ArrangedTrack {
         // Lead: the written hook, shaped by the phrase's mode.
         const leadMode = ph.layers.lead ?? 'off';
         if (leadMode !== 'off' && motif.hook && !(callback && barInSection >= callbackFrom) && !isUnique) {
-          notes.push(...leadNotes(motif, style, bar, leadMode, isDrop && dropNumber >= 2));
+          notes.push(...leadNotes(motif, style, bar, leadMode, isDrop && dropNumber >= 2, themeTreatment(sec.section, leadMode), phStart, ph.bars));
         }
       }
+    }
+  }
+
+  // Triplet swing (jazz, shuffles, boom-bap): the band swings with the drums, so every pitched note on
+  // an off-beat 8th moves late with them. Notes already written on the triplet grid stay put.
+  if (grammar.swing8) {
+    const late = grammar.swing8 / 6;
+    for (const n of notes) {
+      const f = n.beat - Math.floor(n.beat);
+      if (Math.abs(f - 0.5) < 0.03) n.beat += late;
     }
   }
 
@@ -259,7 +273,15 @@ export function placeUniqueSection(form: SectionSpec[], shape: UniqueShape, gram
         out.forEach((s, i) => { if (i !== mid && s.phrases.length > 1 && secBars(s) > bestBars) { best = i; bestBars = secBars(s); } });
         from = best;
       }
-      if (from < 0) break;
+      if (from < 0) {
+        // Song forms at their shortest: drop an optional section whole (the second pre-chorus).
+        const opt = out.findIndex((s, i) => i !== mid && s.optional);
+        if (opt < 0) break;
+        over -= secBars(out[opt]);
+        out.splice(opt, 1);
+        if (opt < mid) mid--;
+        continue;
+      }
       const ps = out[from].phrases;
       const k = Math.max(0, ps.length - 2); // keep the section's ending
       if (ps[k].bars - over >= 4) { ps[k] = { ...ps[k], bars: ps[k].bars - over }; over = 0; break; }
@@ -316,11 +338,27 @@ function phraseAutomation(ph: PhraseSpec, startBar: number, automation: PulseAut
   }
 }
 
-function leadNotes(motif: TrackMotif, style: PulseStyleDef, bar: number, mode: LayerMode, isDrop2: boolean): PulseNoteEvent[] {
-  const evs = motif.hook!.notesForBar(bar);
-  if (mode === 'answer' && bar % 4 < 2) return [];
-  const list = mode === 'tease' ? evs.slice(0, 1) : evs;
-  const velScale = mode === 'soft' ? 0.62 : mode === 'tease' ? 0.5 : isDrop2 ? 0.88 : 0.82;
+/**
+ * One theme across the song: intros and grooves hint at the hook's head, builds fragment it,
+ * breakdowns play it at half speed, drops state it (hookWriter.develop). Anything else plays the
+ * hook as written, shaped by its mode.
+ */
+function themeTreatment(section: string, mode: LayerMode): ThemeTreatment | undefined {
+  if ((section === 'intro' || section === 'groove') && mode === 'tease') return 'hint';
+  if (section === 'build' && (mode === 'tease' || mode === 'on')) return 'fragment';
+  if (section === 'breakdown' && mode === 'soft') return 'augment';
+  return undefined;
+}
+
+function leadNotes(
+  motif: TrackMotif, style: PulseStyleDef, bar: number, mode: LayerMode, isDrop2: boolean,
+  treatment?: ThemeTreatment, phraseStart = bar, phraseBars = 8,
+): PulseNoteEvent[] {
+  // Developed sections carry their own levels; the written hook is scaled by its mode.
+  const evs = treatment ? motif.hook!.develop(bar, treatment, phraseStart, phraseBars) : motif.hook!.notesForBar(bar);
+  if (!treatment && mode === 'answer' && bar % 4 < 2) return [];
+  const list = !treatment && mode === 'tease' ? evs.slice(0, 1) : evs;
+  const velScale = treatment ? 1 : mode === 'soft' ? 0.62 : mode === 'tease' ? 0.5 : isDrop2 ? 0.88 : 0.82;
   const out: PulseNoteEvent[] = [];
   for (const ev of list) {
     const beat = bar * 4 + swungStepBeat(ev.step, style.swing);

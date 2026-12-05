@@ -56,6 +56,8 @@ export interface SectionSpec {
   energy: [number, number];
   /** This section belongs to the listener alone (Listener-Unique "only yours"). */
   unique?: boolean;
+  /** Song forms: the first section dropped whole when the slot is too short (e.g. the second pre-chorus). */
+  optional?: boolean;
 }
 
 export interface GrooveTemplate {
@@ -67,6 +69,9 @@ export interface GenreGrammar {
   styleId: string;
   /** 16th-note swing 0..0.3 applied to off-beat 16ths. */
   swing: number;
+  /** 8th-note swing 0..1 for jazz, shuffles and boom-bap: 1 puts the off-beat 8th on the last
+   *  triplet (a third of a beat late, minus nothing: 0.667 of the beat). Applied on top of `swing`. */
+  swing8?: number;
   /** Per-voice pocket in beats (+ = late / laid back). */
   pocket: Partial<Record<PulseDrumVoice, number>>;
   grooves: GrooveTemplate[];
@@ -146,7 +151,17 @@ export function fitForm(form: SectionSpec[], targetBars: number): SectionSpec[] 
       const b = s.phrases.reduce((a, p) => a + p.bars, 0);
       if (s.phrases.length > 1 && b > bestBars) { best = i; bestBars = b; }
     });
-    if (best < 0) break;
+    if (best < 0) {
+      // Every section is down to one phrase: drop an optional section whole (song forms).
+      const opt = out.findIndex((s) => s.optional);
+      if (opt < 0) break;
+      total -= out[opt].phrases.reduce((a, p) => a + p.bars, 0);
+      out.splice(opt, 1);
+      const d = drops.indexOf(opt);
+      if (d >= 0) drops.splice(d, 1);
+      for (let k = 0; k < drops.length; k++) if (drops[k] > opt) drops[k]--;
+      continue;
+    }
     const sec = out[best];
     // Remove the second-to-last phrase so the section keeps its ending (fill / drop-in).
     const idx = Math.max(0, sec.phrases.length - 2);

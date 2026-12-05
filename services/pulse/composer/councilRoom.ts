@@ -16,6 +16,7 @@
 // Pure and deterministic: the same plan always gets the same room, the same votes and the same song.
 // Only seat names (original) reach the credits; `inspiredBy` is never read here.
 
+import type { PulseTaste } from '../taste';
 import { SIGNATURE_COUNCILS, type SignatureSeat } from '../../melos/council/signatureCouncils';
 import type { PulseDrumHit, PulseNoteEvent } from '../algorithms';
 import type { PulseProgression } from '../harmony';
@@ -150,7 +151,7 @@ export function seatFit(seat: SignatureSeat, bpm: number): number {
 const NEUTRAL: Record<LeverId, number> = Object.fromEntries(LEVERS.map((l) => [l, 0.5])) as Record<LeverId, number>;
 
 /** Convene the room for one song. */
-export function conveneCouncil(opts: { seed: number; bpm: number; mode?: CouncilMode }): CouncilSession {
+export function conveneCouncil(opts: { seed: number; bpm: number; mode?: CouncilMode; taste?: PulseTaste | null }): CouncilSession {
   const mode = opts.mode ?? 'full';
   if (mode === 'off') return { mode, lead: null, seats: [], levers: { ...NEUTRAL }, changes: [] };
 
@@ -159,7 +160,8 @@ export function conveneCouncil(opts: { seed: number; bpm: number; mode?: Council
 
   // Lead producer: a weighted draw by fit so the best fits lead more often, but everyone gets songs.
   const r = rng(opts.seed ^ 0x51ed270b);
-  const fits = producers.map((s) => seatFit(s, opts.bpm));
+  // Listeners' votes lean the draw toward producers whose songs they liked (services/pulse/taste.ts).
+  const fits = producers.map((s) => seatFit(s, opts.bpm) * (opts.taste ? opts.taste.w(`lead:${s.id}`) : 1));
   let pick = r() * fits.reduce((a, b) => a + b, 0);
   let leadIdx = 0;
   for (; leadIdx < fits.length - 1; leadIdx++) { pick -= fits[leadIdx]; if (pick <= 0) break; }

@@ -184,6 +184,51 @@ function renderKickLayers(
     return;
   }
 
+  // Played bass drum (rock, jazz, soul) and its sampled, dusty boom-bap cousin: a tuned shell with only
+  // a small pitch drop, a second head mode, a felt beater and, for boom-bap, tape grit and a low-pass.
+  if ((arch === 'acoustic' || arch === 'boom-bap') && spec.drum === 'kick') {
+    const bap = arch === 'boom-bap';
+    const fs = Math.max(48, Math.min(74, f0));
+    const dec = (bap ? 0.36 : 0.30) * (kv % 2 ? 0.9 : 1.06);
+    const out: AudioNode = bap
+      ? (() => {
+        const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600 + kv * 180;
+        const sh = ctx.createWaveShaper(); sh.curve = getDrumClipCurve(0.5, 0.12);
+        sh.connect(lp).connect(ctx.destination);
+        return sh;
+      })()
+      : ctx.destination;
+    const shell = ctx.createOscillator(); shell.type = 'sine';
+    shell.frequency.setValueAtTime(fs * 1.7, t0);
+    shell.frequency.exponentialRampToValueAtTime(fs, t0 + 0.018);
+    const shellG = ctx.createGain();
+    shellG.gain.setValueAtTime(0.0005, t0);
+    shellG.gain.linearRampToValueAtTime(0.92 * v, t0 + 0.002);
+    shellG.gain.exponentialRampToValueAtTime(0.0008, t0 + dec);
+    shell.connect(shellG).connect(out);
+    shell.start(t0); shell.stop(t0 + dec + 0.03);
+    // Second head mode (inharmonic, short): the "boof" of a real drum.
+    const head = ctx.createOscillator(); head.type = 'sine';
+    head.frequency.setValueAtTime(fs * 2.3, t0);
+    head.frequency.exponentialRampToValueAtTime(fs * 1.59, t0 + 0.02);
+    const headG = ctx.createGain();
+    headG.gain.setValueAtTime(0.0005, t0);
+    headG.gain.linearRampToValueAtTime(0.36 * v, t0 + 0.002);
+    headG.gain.exponentialRampToValueAtTime(0.0008, t0 + dec * 0.38);
+    head.connect(headG).connect(out);
+    head.start(t0); head.stop(t0 + dec * 0.4 + 0.02);
+    // Felt beater: a soft, low noise thump, louder when hit hard.
+    const beat = ctx.createBufferSource(); beat.buffer = getCrispNoise(ctx);
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1400 + 900 * v; bp.Q.value = 0.9;
+    const bg = ctx.createGain();
+    bg.gain.setValueAtTime(0.001, t0);
+    bg.gain.linearRampToValueAtTime(0.30 * v * v, t0 + 0.0008);
+    bg.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.012);
+    beat.connect(bp).connect(bg).connect(out);
+    beat.start(t0, 0.03 * (kv + 1)); beat.stop(t0 + 0.016);
+    return;
+  }
+
   const is808 = arch === '808-booty' || arch === 'sub' || spec.drum === 'subKick';
   const isHeavy = arch === 'dubstep-heavy' || arch === 'anthem' || arch === 'rumble';
 

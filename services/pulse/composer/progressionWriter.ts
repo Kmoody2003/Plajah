@@ -72,16 +72,26 @@ function varyLoop(base: PulseProgression, keyPc: number, colour: 0 | 1 | 2 | 3, 
   return { ...base, id: `${base.id}~sub${i}`, name: `${base.name} (re-coloured)`, romanDisplay: display(chords), chords };
 }
 
-function markovLoop(pool: PulseProgression[], keyPc: number, colour: 0 | 1 | 2 | 3, r: () => number): PulseProgression | null {
-  const edges = new Map<string, string[]>();
-  const starts: string[] = [];
+function markovLoop(pool: PulseProgression[], keyPc: number, _colour: 0 | 1 | 2 | 3, r: () => number): PulseProgression | null {
+  // Nodes are the chord's root as an interval above the key, never its numeral text: chord packs
+  // write minor keys as "i VI III VII" (VI = the b6) while club charts write "bVI", so re-reading a
+  // numeral could put a chord a semitone off. Each node keeps the real chords the genre wrote on that
+  // root (Fmaj9, F7#11 …), so a walked loop keeps the genre's colour and is always in key.
+  const node = (c: ResolvedChord) => (((c.rootPc - keyPc) % 12) + 12) % 12;
+  const edges = new Map<number, number[]>();
+  const spellings = new Map<number, ResolvedChord[]>();
+  const starts: number[] = [];
   for (const p of pool) {
-    const nums = p.chords.map((c) => numeralOf(c.roman)).filter((x): x is string => Boolean(x));
-    if (nums.length < 2 || new Set(nums).size < 2) continue;
-    starts.push(nums[0]);
-    for (let i = 0; i < nums.length; i++) {
-      const a = nums[i];
-      const b = nums[(i + 1) % nums.length];
+    const nodes = p.chords.map(node);
+    p.chords.forEach((c, i) => {
+      if (!spellings.has(nodes[i])) spellings.set(nodes[i], []);
+      spellings.get(nodes[i])!.push(c);
+    });
+    if (nodes.length < 2 || new Set(nodes).size < 2) continue;
+    starts.push(nodes[0]);
+    for (let i = 0; i < nodes.length; i++) {
+      const a = nodes[i];
+      const b = nodes[(i + 1) % nodes.length];
       if (a === b) continue;
       if (!edges.has(a)) edges.set(a, []);
       edges.get(a)!.push(b);
@@ -99,10 +109,12 @@ function markovLoop(pool: PulseProgression[], keyPc: number, colour: 0 | 1 | 2 |
     if (seq.length < len || new Set(seq).size < Math.min(3, len)) continue;
     // The loop must turn around: last chord leads back to the first in the learned grammar.
     if (!(edges.get(seq[seq.length - 1]) ?? []).includes(seq[0])) continue;
-    const chords = seq.map((tok) => parseRomanToken(tok, keyPc, colour)).filter((c): c is ResolvedChord => Boolean(c));
-    if (chords.length !== seq.length) continue;
+    const chords = seq.map((n) => {
+      const opts = spellings.get(n)!;
+      return opts[Math.floor(r() * opts.length)];
+    });
     return {
-      id: `walk-${seq.join('-')}`,
+      id: `walk-${chords.map((c) => c.roman).join('-')}`,
       name: 'Pulse walk',
       source: 'pulse-club',
       romanDisplay: display(chords),
@@ -110,6 +122,43 @@ function markovLoop(pool: PulseProgression[], keyPc: number, colour: 0 | 1 | 2 |
     };
   }
   return null;
+}
+
+/**
+ * Which tonic a progression is written around: 'major' (has I, or leans on ii/iii/vi), 'minor' (has
+ * i, or leans on iv/v/bIII/bVI/bVII), or null when it can't tell. Club charts are parsed against the
+ * song's key note whatever its scale, so a major chart in a minor song would put the melody's b3 on
+ * top of a major tonic chord; the pool is filtered with this first.
+ */
+export function progressionMode(p: PulseProgression): 'major' | 'minor' | null {
+  const nums = p.chords.map((c) => numeralOf(c.roman)).filter((x): x is string => Boolean(x));
+  if (nums.includes('I')) return 'major';
+  if (nums.includes('i')) return 'minor';
+  let maj = 0;
+  let min = 0;
+  for (const n of nums) {
+    if (n === 'ii' || n === 'iii' || n === 'vi' || n === 'IV' || n === 'V') maj++;
+    if (n === 'iv' || n === 'v' || n === 'bIII' || n === 'bVI' || n === 'bVII') min++;
+  }
+  return maj > min ? 'major' : min > maj ? 'minor' : null;
+}
+
+/** The song's scale by its third: minor-third modes want minor-tonic loops, major-third modes major. */
+export function scaleTonicMode(scaleId: string): 'major' | 'minor' | null {
+  if (/^(minor|aeolian|dorian|phrygian|locrian|harmonic-minor|melodic-minor|minor-pentatonic|blues)/.test(scaleId)) return 'minor';
+  if (/^(major|ionian|lydian|mixolydian|major-pentatonic)/.test(scaleId)) return 'major';
+  return null;
+}
+
+/** The pool narrowed to loops whose tonic fits the song's scale (falls back to all if none fit). */
+export function poolForScale(pool: PulseProgression[], scaleId: string): PulseProgression[] {
+  const want = scaleTonicMode(scaleId);
+  if (!want) return pool;
+  const fit = pool.filter((p) => {
+    const m = progressionMode(p);
+    return m === null || m === want;
+  });
+  return fit.length ? fit : pool;
 }
 
 /**

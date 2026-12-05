@@ -1224,6 +1224,40 @@ export const GlobalPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ 
         usingDecodeFallbackRef.current = false;
       }
 
+      // A song saved from Pulse 8.3 has no audio file: it plays from its project, printed at full
+      // quality as it plays (services/pulse/savedSongs.ts SavedSongPlayer). It rides the same slot as
+      // the decode fallback, so pause, resume, seek and stop already reach it.
+      const pulseSong = (track as any).pulseSong;
+      if (isNewTrack && !track.url && pulseSong?.ticket) {
+        audio.pause();
+        setCurrentTrack(track); setCurrentAlbum(album); setCurrentVideo(null); setAudioSource(source);
+        setIsPlaying(false); setCurrentTime(0);
+        const ctx = audioContextRef.current;
+        if (!ctx) return;
+        try {
+          const { openSavedPulseSong } = await import('../services/pulse/savedSongs');
+          const player = await openSavedPulseSong(pulseSong, track.title, ctx, analyserRef.current ?? ctx.destination);
+          if (playbackRequest !== playbackRequestRef.current) { player.stop(); return; }
+          decodedPlayerRef.current = player;
+          usingDecodeFallbackRef.current = true;
+          setDuration(player.duration);
+          player.onEnded(() => {
+            setIsPlaying(false);
+            if (stateRef.current.repeatMode === 'ONE') player.play(0).then(() => setIsPlaying(true)).catch(() => {});
+            else setTimeout(() => { requestAdvance('ended'); }, 0);
+          });
+          updateMediaMetadata(track, album);
+          await player.play(startAt && startAt > 0 ? startAt : 0);
+          if (playbackRequest !== playbackRequestRef.current || decodedPlayerRef.current !== player || !intendedPlayingRef.current) return;
+          setIsPlaying(true);
+          setSessionPlaybackState('playing');
+        } catch (e) {
+          console.error(`[Plajah Audio] Could not play the saved Pulse song "${track.title}":`, e);
+          setIsPlaying(false);
+        }
+        return;
+      }
+
       if (isNewTrack) {
         // Catch missing/empty URLs immediately — never assign '' to audio.src
         if (!track.url) {
@@ -1702,6 +1736,13 @@ export const GlobalPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ 
       } else if (videoRef.current) {
         videoRef.current.currentTime = time;
       }
+    } else if (usingDecodeFallbackRef.current && decodedPlayerRef.current) {
+      // Decoded and saved-Pulse players seek by restarting at the new spot (a paused one stays paused).
+      const p = decodedPlayerRef.current;
+      if (intendedPlayingRef.current) p.play(time).catch(() => {});
+      else if ((p as any).seekTo) (p as any).seekTo(time);
+      else { p.pause(); void p.play(time).then(() => p.pause()).catch(() => {}); }
+      setCurrentTime(time);
     } else {
       audioRef.current.currentTime = time;
       setSessionPosition(audioRef.current);
@@ -1957,7 +1998,13 @@ export const GlobalPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ 
     stallRef.current = { lastT: -1, since: 0 };
     const tick = (now: number) => {
       const audio = audioRef.current;
-      if (audio && !audio.paused && !audio.ended) {
+      const decoded = usingDecodeFallbackRef.current ? decodedPlayerRef.current : null;
+      if (decoded) {
+        // The decode fallback and saved Pulse songs play outside the <audio> element.
+        const t = decoded.currentTime();
+        stateRef.current.currentTime = t;
+        if (now - lastUpdate >= 60) { lastUpdate = now; setCurrentTime(prev => (Math.abs(prev - t) >= 0.03 ? t : prev)); }
+      } else if (audio && !audio.paused && !audio.ended) {
         const t = audio.currentTime;
         stateRef.current.currentTime = t;              // exact, every frame
         // End-of-track stall watchdog. A raw WAV on a memory-pressured TV can freeze a beat before

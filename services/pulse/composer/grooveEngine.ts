@@ -44,7 +44,29 @@ function lanesOf(t: GrooveTemplate) {
   return p;
 }
 
-interface Hit { step: number; voice: PulseDrumVoice; vel: number; semis?: number; exact?: number; }
+interface Hit { step: number; voice: PulseDrumVoice; vel: number; semis?: number; exact?: number; pan?: number; human?: number; }
+
+/**
+ * One stroke of a played roll or fill. A real drummer's roll is not one velocity ramp:
+ *   • strokes on the beat are accented, 8ths a little less, the 16ths/32nds between are ghosted;
+ *   • hands alternate (right a touch stronger) and sit apart in the overheads (± pan);
+ *   • every stroke differs a little in level, pitch and timing, more as the roll gets faster.
+ * `k` is the stroke index, `perBeat` strokes per beat, `ramp` the crescendo level 0..1.
+ */
+function stroke(k: number, perBeat: number, ramp: number, rnd: () => number): { vel: number; pan: number; semis: number; human: number } {
+  const pos = k % perBeat;
+  const onBeat = pos === 0;
+  const on8th = perBeat >= 2 && pos === perBeat / 2;
+  const accent = onBeat ? 1 : on8th ? 0.86 : perBeat >= 8 ? 0.6 : 0.72;
+  const right = k % 2 === 0;
+  const hand = right ? 1 : 0.92;
+  const vel = (0.3 + 0.62 * ramp) * accent * hand * (1 + (rnd() - 0.5) * 0.16);
+  const pan = (right ? 0.09 : -0.09) + (rnd() - 0.5) * 0.04;
+  const semis = (rnd() - 0.5) * (0.06 + 0.06 * Math.min(1, perBeat / 8));
+  // Timing slop as a fraction of the stroke spacing.
+  const human = (rnd() - 0.5) * 0.12 / perBeat;
+  return { vel, pan, semis, human };
+}
 
 export function composeGrooveBar(inp: GrooveBarInput): { hits: PulseDrumHit[]; kicks: number[] } {
   const { grammar, bar, barInPhrase, phraseBars, layers, energy, rnd } = inp;
@@ -84,7 +106,9 @@ export function composeGrooveBar(inp: GrooveBarInput): { hits: PulseDrumHit[]; k
       const beatOff = k / perBeat;
       if (lastBar && beatOff >= 3.5) break; // a breath before the drop
       const prog = (barInPhrase + beatOff / 4) / phraseBars;
-      hits.push({ step: Math.floor(beatOff * 4), exact: beatOff, voice: grammar.rollVoice, vel: 0.32 + 0.6 * prog, semis });
+      // Crescendo eases in, then climbs hard into the drop (a drummer saves the push for the end).
+      const s = stroke(k, perBeat, Math.pow(prog, 1.4), rnd);
+      hits.push({ step: Math.floor(beatOff * 4), exact: beatOff, voice: grammar.rollVoice, vel: s.vel, semis: semis + s.semis, pan: s.pan, human: s.human });
     }
   }
 
@@ -97,12 +121,18 @@ export function composeGrooveBar(inp: GrooveBarInput): { hits: PulseDrumHit[]; k
     switch (inp.fill) {
       case 'snare16':
         clear(8, ['backbeat', 'perc']);
-        for (let s = 8; s < 16; s++) hits.push({ step: s, voice: bb, vel: 0.34 + ((s - 8) / 7) * 0.56 });
+        for (let s = 8; s < 16; s++) {
+          const st = stroke(s, 4, (s - 8) / 7, rnd);
+          hits.push({ step: s, voice: bb, vel: st.vel, pan: st.pan, semis: st.semis, human: st.human });
+        }
         break;
       case 'tom': {
         clear(10, ['backbeat', 'perc']);
         const semis = [7, 5, 3, 0, -3, -5];
-        for (let i = 0; i < 6; i++) hits.push({ step: 10 + i, voice: 'tom', vel: 0.68 + i * 0.04, semis: semis[i] });
+        for (let i = 0; i < 6; i++) {
+          const st = stroke(i, 2, 0.62 + i * 0.07, rnd);
+          hits.push({ step: 10 + i, voice: 'tom', vel: Math.max(0.5, st.vel), semis: semis[i] + st.semis, human: st.human });
+        }
         break;
       }
       case 'kickDrop':
@@ -118,7 +148,7 @@ export function composeGrooveBar(inp: GrooveBarInput): { hits: PulseDrumHit[]; k
         break;
       case 'snareFlam':
         clear(14, ['backbeat']);
-        hits.push({ step: 14, voice: bb, vel: 0.62 }, { step: 15, voice: bb, vel: 0.86 });
+        hits.push({ step: 14, voice: bb, vel: 0.62 * (1 + (rnd() - 0.5) * 0.1), pan: -0.08 }, { step: 15, voice: bb, vel: 0.86 * (1 + (rnd() - 0.5) * 0.1), pan: 0.08 });
         break;
     }
   }
@@ -132,11 +162,21 @@ export function composeGrooveBar(inp: GrooveBarInput): { hits: PulseDrumHit[]; k
     const pocket = grammar.pocket[h.voice] ?? 0;
     const anchor = (h.voice === 'kick' || h.voice === 'subKick') && h.step % 4 === 0;
     const micro = anchor ? 0 : pocket + (rnd() - 0.5) * 0.006;
+    // A stroke's slop never pulls the bar's first stroke into the previous phrase.
+    const human = h.human === undefined ? 0 : (h.exact ?? h.step / 4) === 0 ? Math.abs(h.human) : h.human;
     const beat = h.exact !== undefined
-      ? t + h.exact + (anchor ? 0 : (rnd() - 0.5) * 0.004)
-      : t + swungStepBeat(h.step, h.voice === 'kick' || h.voice === 'subKick' ? 0 : grammar.swing, micro);
+      ? t + h.exact + (anchor ? 0 : (rnd() - 0.5) * 0.004) + human
+      : t + swungStepBeat(h.step, h.voice === 'kick' || h.voice === 'subKick' ? 0 : grammar.swing, micro) + human
+        // Triplet swing on the off-beat 8th (jazz ride "ding-ding-a-ding", shuffles, lazy boom-bap).
+        + (h.step % 4 === 2 && grammar.swing8 ? grammar.swing8 / 6 : 0);
     const vel = Math.max(0.08, Math.min(1, h.vel * energyGain * (1 + (rnd() - 0.5) * 0.08)));
-    out.push({ beat, drum: h.voice, vel, ...(h.semis !== undefined ? { semis: h.semis } : {}) });
+    out.push({
+      beat,
+      drum: h.voice,
+      vel,
+      ...(h.semis !== undefined ? { semis: h.semis } : {}),
+      ...(h.pan !== undefined ? { pan: h.pan } : {}),
+    });
     if (h.voice === 'kick') kicks.push(beat);
   }
   return { hits: out, kicks };

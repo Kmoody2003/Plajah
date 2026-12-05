@@ -15,9 +15,14 @@ export type PulseKickArchetype =
   | 'sub'
   | '808-booty'
   | 'dubstep-heavy'
-  | 'hardstyle-tok';
+  | 'hardstyle-tok'
+  /** Played bass drum: rock, jazz, soul. */
+  | 'acoustic'
+  /** Dusty sampled kick of boom-bap hip-hop. */
+  | 'boom-bap';
 
-export type PulseSnareArchetype = 'crack' | 'tight' | 'anthem' | 'garage' | 'dubstep' | '808-snap';
+/** 'acoustic': a played snare (rock, jazz, soul, J-pop); 'brush': brushes on a jazz snare. */
+export type PulseSnareArchetype = 'crack' | 'tight' | 'anthem' | 'garage' | 'dubstep' | '808-snap' | 'acoustic' | 'brush';
 export type PulseClapArchetype = 'club' | 'wide' | '808-crisp';
 
 export type PulseDrumVoice =
@@ -118,6 +123,16 @@ export function makePulseKick(archetype: PulseKickArchetype, rootPc: number): Dr
         tune: kickTuneHzForPc(rootPc, false), decay: 0.48, pitchAmt: 42, pitchDecay: 0.018,
         click: 0.92, drive: 0.65, tone: 0.72, noise: 0.02, fm: 0.32,
       });
+    case 'acoustic':
+      return newDrumSynth('kick', 'acoustic', {
+        tune: Math.max(48, Math.min(74, tune)), decay: 0.30, pitchAmt: 8, pitchDecay: 0.018,
+        click: 0.30, drive: 0.06, tone: 0.42, noise: 0.10, fm: 0,
+      });
+    case 'boom-bap':
+      return newDrumSynth('kick', 'dusty', {
+        tune: Math.max(48, Math.min(74, tune)), decay: 0.38, pitchAmt: 12, pitchDecay: 0.03,
+        click: 0.28, drive: 0.34, tone: 0.36, noise: 0.12, fm: 0,
+      });
   }
 }
 
@@ -154,6 +169,17 @@ export function makePulseSnare(archetype: PulseSnareArchetype): DrumSynthPatch {
       return newDrumSynth('snare', 'analog', {
         tune: 205, decay: 0.12, noiseDecay: 0.24, mix: 0.72,
         tone: 0.78, snap: 0.74, pitchAmt: 6, detune: 1.52, drive: 0.24,
+      });
+    case 'acoustic':
+      return newDrumSynth('snare', 'acoustic', {
+        tune: 200, decay: 0.16, noiseDecay: 0.22, mix: 0.62,
+        tone: 0.62, snap: 0.62, pitchAmt: 4, detune: 1.59, drive: 0.08,
+      });
+    case 'brush':
+      // Brushes: almost no shell, a long soft wire wash.
+      return newDrumSynth('snare', 'acoustic', {
+        tune: 210, decay: 0.06, noiseDecay: 0.34, mix: 0.86,
+        tone: 0.40, snap: 0.18, pitchAmt: 1, detune: 1.5, drive: 0,
       });
   }
 }

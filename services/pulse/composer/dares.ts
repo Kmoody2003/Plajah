@@ -1,7 +1,7 @@
 // Pulse 8.3 — Dares: bite, rule-breaking and odd moves, so songs have character, not just polish.
 //
-// A well-made song can still be polite. Every Pulse song now gets an edge level (some songs stay
-// fairly clean, many push, a few go wild) and the room picks that many dares, each championed by
+// A well-made song can still be polite. Every Pulse song gets an edge level, and the edgier club
+// songs take one or two dares (pop at most one gentle lift, band genres none), each championed by
 // the seats whose taste it is. Every dare changes the music itself:
 //
 //   modulate    the last drop jumps up a step: the oldest trick in pop, still a lift
@@ -21,6 +21,7 @@
 import type { MixEngineerProfile } from '../../melos/council/edmKnowledge';
 import type { PulseDrumHit, PulseFxEvent, PulseNoteEvent, PulseSectionKind } from '../algorithms';
 import type { CouncilSession } from './councilRoom';
+import type { PulseTaste } from '../taste';
 
 export type DareId =
   | 'modulate' | 'beatSwitch' | 'stutter' | 'fakeDrop' | 'retrograde' | 'polymeter'
@@ -66,21 +67,32 @@ export interface Character {
   dares: Array<{ id: DareId; label: string; by: string[] }>;
 }
 
-/** Decide how far this song goes and which dares the room takes. */
-export function chooseDares(session: CouncilSession, seed: number, hasTwoDrops: boolean): Character {
+/** Pop songs only take the dares a listener hears as a lift, never as a mistake. */
+const POP_DARES: DareId[] = ['modulate', 'fakeDrop', 'tapeStop', 'beatSwitch', 'bite'];
+
+/**
+ * Decide how far this song goes and which dares the room takes. Dares are rare on purpose: on
+ * every song they stopped sounding like character and started sounding like random phrases.
+ *   club — none below edge 0.6, one up to 0.9, two above (about a third of songs take none)
+ *   pop  — at most one, from the gentle lifts, and only on the edgier half of songs
+ *   band — none: a backwards hook or a cluster stab in jazz, soul or boom-bap is just wrong
+ */
+export function chooseDares(session: CouncilSession, seed: number, hasTwoDrops: boolean, taste?: PulseTaste | null, mix: 'club' | 'pop' | 'band' = 'club'): Character {
   if (session.mode === 'off' || !session.lead) return { edge: 0, dares: [] };
   const r = rng(seed ^ 0x4cf5ad43);
-  const edge = Math.max(0.1, Math.min(1, 0.12 + 0.88 * Math.pow(r(), 0.85) + (LEAD_EDGE[session.lead.id] ?? 0)));
-  const count = edge < 0.3 ? 1 : edge < 0.6 ? 2 : edge < 0.85 ? 3 : 4;
+  const edge = Math.max(0.1, Math.min(1, 0.12 + 0.88 * Math.pow(r(), 0.85) + (LEAD_EDGE[session.lead.id] ?? 0) + (taste?.edgeShift ?? 0)));
+  const count = mix === 'band' ? 0 : mix === 'pop' ? (edge < 0.75 ? 0 : 1) : edge < 0.6 ? 0 : edge < 0.9 ? 1 : 2;
   const room = session.seats.filter((s) => s.council !== 'band');
   const total = room.reduce((a, s) => a + s.weight, 0) || 1;
   const weightOf = (id: DareId) => {
     const champs = room.filter((s) => DARES[id].champions.includes(s.id));
     const push = champs.reduce((a, s) => a + s.weight, 0) / total;
     const leadBonus = DARES[id].champions.includes(session.lead!.id) ? 1.5 : 0;
-    return 0.25 + push * 5 + leadBonus;
+    return (0.25 + push * 5 + leadBonus) * (taste ? taste.w(`dare:${id}`) : 1);
   };
-  const pool = DARE_IDS.filter((d) => hasTwoDrops || !['modulate', 'beatSwitch', 'retrograde', 'deadStop', 'tapeStop'].includes(d));
+  const pool = DARE_IDS
+    .filter((d) => mix !== 'pop' || POP_DARES.includes(d))
+    .filter((d) => hasTwoDrops || !['modulate', 'beatSwitch', 'retrograde', 'deadStop', 'tapeStop'].includes(d));
   const picked: DareId[] = [];
   while (picked.length < count && picked.length < pool.length) {
     const left = pool.filter((d) => !picked.includes(d));

@@ -18,6 +18,7 @@
 //
 // Pure and deterministic.
 
+import type { PulseTaste } from '../taste';
 import { playBar, type BandShared, type BarFrame, type Performance } from '../../melos/beats/band/performer';
 import { playerById, type BandPlayer, type Persona } from '../../melos/beats/band/roster';
 import { neutralDirection } from '../../melos/beats/band/direction';
@@ -281,10 +282,11 @@ export function influenceWeights(session: CouncilSession, styleId: string): Reco
 }
 
 /** One influence on every song, a second on about a third of them. */
-export function chooseInfluences(session: CouncilSession, styleId: string, seed: number): InfluenceId[] {
+export function chooseInfluences(session: CouncilSession, styleId: string, seed: number, taste?: PulseTaste | null): InfluenceId[] {
   if (session.mode === 'off') return [];
   const r = rng(seed ^ 0x1f83d9ab);
   const w = influenceWeights(session, styleId);
+  if (taste) for (const id of INFLUENCE_IDS) w[id] *= taste.w(`inf:${id}`);
   const draw = (exclude: InfluenceId[]): InfluenceId => {
     const ids = INFLUENCE_IDS.filter((i) => !exclude.includes(i));
     let pick = r() * ids.reduce((a, i) => a + w[i], 0);
@@ -334,13 +336,18 @@ function seatFor(player: BandPlayer, opt: GuestOption): SeatRecipe | undefined {
 }
 
 /** Pick who sits in: one melodic player for the main influence, plus Amara when it wants hands. */
-export function chooseGuests(influences: InfluenceId[], seed: number, swing16: number, swing8: number): GuestMusician[] {
+export function chooseGuests(influences: InfluenceId[], seed: number, swing16: number, swing8: number, taste?: PulseTaste | null): GuestMusician[] {
   const r = rng(seed ^ 0x6b43a9b5);
   const out: GuestMusician[] = [];
   for (const id of influences) {
     const inf = INFLUENCES[id];
     if (!out.some((g) => g.kind === 'melodic')) {
-      const opt = inf.guests[Math.floor(r() * inf.guests.length)];
+      // A weighted draw (uniform with no votes, so the same pick as before).
+      const gw = inf.guests.map((g) => (taste ? taste.w(`guest:${g.player}`) : 1));
+      let pick = r() * gw.reduce((a, b) => a + b, 0);
+      let gi = 0;
+      for (; gi < gw.length - 1; gi++) { pick -= gw[gi]; if (pick < 0) break; }
+      const opt = inf.guests[gi];
       const player = playerById(opt.player);
       const persona = player?.personas.find((p) => p.id === opt.persona) ?? player?.personas[0];
       const recipe = player ? seatFor(player, opt) : undefined;

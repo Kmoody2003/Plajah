@@ -20,11 +20,14 @@ import {
   buildPulseRemixProject, checkRemixWindow, parseRemixTicket, remixProjectId, scratchProductionId,
 } from '../services/pulse/remix';
 import { serializeGroove } from '../services/melos/beats/grooveDoc';
+import { makeTaste } from '../services/pulse/taste';
+import { defaultTasteIo, loadTasteSnapshot, type PulseTasteIo } from './pulseTaste';
 
 export interface PulseRemixRouterDeps {
   authMiddleware: any;
   /** Injected for tests. */
   now?: () => number;
+  tasteIo?: PulseTasteIo;
   io?: {
     get: (path: string) => Promise<Record<string, any> | null>;
     createOnce: (collection: string, id: string, data: Record<string, unknown>) => Promise<'created' | 'exists' | 'error'>;
@@ -68,7 +71,10 @@ export function createPulseRemixRouter(deps: PulseRemixRouterDeps): Router {
     }
 
     const grooveId = remixProjectId(ticket);
-    const { doc, origin } = buildPulseRemixProject(ticket, check.plan, uid, at);
+    // Rebuild with the same taste snapshot the player composed with, so the project is the song that aired.
+    const snap = ticket.tasteDay ? await loadTasteSnapshot(ticket.tasteDay, deps.tasteIo ?? defaultTasteIo, at) : null;
+    if (ticket.tasteDay && !snap) return res.status(503).json({ error: 'Could not reach Plajah. Try again.' });
+    const { doc, origin } = buildPulseRemixProject(ticket, check.plan, uid, at, snap ? makeTaste(snap) : null);
     const written = await io.createOnce(`melosProductions/${prodId}/grooves`, grooveId, {
       ...serializeGroove(doc),
       pulseOrigin: origin,

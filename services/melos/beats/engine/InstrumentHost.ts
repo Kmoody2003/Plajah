@@ -174,6 +174,30 @@ export class Instrument {
     return new Instrument(ctx, node, opts);
   }
 
+  /**
+   * An instrument with no audio graph: every message it would send to the worklet is recorded
+   * instead, in order. Replaying them through instrumentProcessor.worklet.js (see
+   * services/pulse/stemWorker.ts) renders the same audio off the audio thread, so several
+   * instruments can bounce at once on separate cores. Offline use only; `output` is not playable.
+   */
+  static createRecorder(sampleRate: number, opts: InstrumentOptions = {}): { inst: Instrument; messages: Array<Record<string, unknown>> } {
+    const messages: Array<Record<string, unknown>> = [];
+    const port = {
+      onmessage: null as ((e: { data: unknown }) => void) | null,
+      postMessage(m: Record<string, unknown>) {
+        // A ping is answered at once: the replay applies every message before it renders anyway.
+        if (m?.type === 'ping') { queueMicrotask(() => port.onmessage?.({ data: { type: 'pong', id: m.id } })); return; }
+        if (m?.type === 'dispose') return;
+        messages.push(structuredClone(m));
+      },
+      close() { /* nothing to close */ },
+    };
+    const node = { port, context: { sampleRate, currentTime: 0 }, connect() { /* no graph */ }, disconnect() { /* no graph */ } } as unknown as AudioWorkletNode;
+    const inst = new Instrument({} as BaseAudioContext, node, opts);
+    queueMicrotask(() => port.onmessage?.({ data: { type: 'ready' } }));
+    return { inst, messages };
+  }
+
   get output(): AudioNode {
     return this.outGain ?? this.node;
   }

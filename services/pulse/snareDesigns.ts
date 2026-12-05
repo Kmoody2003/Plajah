@@ -28,6 +28,8 @@ const ALLOWED: Record<PulseSnareArchetype, SnareCharacter[]> = {
   garage: ['garage-rim', 'breakbeat-dusty', 'tight-909', 'house-soft'],
   dubstep: ['dubstep-stomp', 'acoustic-crack', 'anthem-big', 'trap-snap'],
   '808-snap': ['fat-808', 'trap-snap', 'garage-rim'],
+  acoustic: ['acoustic-crack', 'breakbeat-dusty'],
+  brush: ['house-soft'],
 };
 
 /** The track's snare: one of its genre's designs, chosen by seed (stable for the whole track). */

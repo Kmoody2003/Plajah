@@ -19,7 +19,7 @@ import {
   PulseAudioBudget,
   detectDeviceAudioEnv,
   provisionalAudioTier,
-  readStoredPulseTier,
+  startingPulseTier,
   writeStoredPulseTier,
   type PulseAudioTier,
 } from '../../services/pulse/audioBudget';
@@ -77,7 +77,7 @@ const IMPRINT = buildDevicePulseImprint(DEV_SEED);
 void measurePerfTier();
 const PERF_TIER = getPerfTier();
 const DEVICE_ENV = detectDeviceAudioEnv(PERF_TIER);
-const AUTO_DEFAULT_TIER = readStoredPulseTier() ?? provisionalAudioTier(DEVICE_ENV);
+const AUTO_DEFAULT_TIER = startingPulseTier(DEVICE_ENV);
 
 // Pre-fetch & compile Plajah's Rust/WASM DSP core in the background on page load so clicking Play
 // starts Chora WASM with ZERO cold-compile stall!
@@ -243,7 +243,7 @@ async function pumpRenderQueue() {
       }
       try {
         const useTier = job.forceTier ?? budget.tier;
-        const res = await renderPulsePhrase(job.track, job.k, { tier: useTier });
+        const res = await renderPulsePhrase(job.track, job.k, { tier: useTier, lightPad: true });
         printed.set(job.key, res);
         pendingMap.delete(job.key);
         lastStats = res.stats;

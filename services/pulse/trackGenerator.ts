@@ -44,6 +44,8 @@ import {
 import { buildPulseKit, kickTuneHzForPc, type PulseKit } from './pulseKit';
 import { hookFamilyFor, writeHook, type CriticReport } from './composer/hookWriter';
 import { arrangeTrack, type ArrangedTrack } from './composer/arranger';
+import { poolForScale } from './composer/progressionWriter';
+import type { PulseTaste } from './taste';
 import { applyDares, chooseDares, type Character } from './composer/dares';
 import { conveneCouncil, councilProgression, hookTasteOf, councilGrammar, councilPolish, councilCredit, type CouncilMode, type CouncilSession } from './composer/councilRoom';
 import { grammarFor } from './composer/grammars';
@@ -133,6 +135,8 @@ export interface PulseTrack {
   feel: { swing16: number; swing8: number };
   /** How far this song goes (edge 0 polite … 1 wild) and the dares the room took. */
   character: Character;
+  /** The taste snapshot day this song was composed with, or null (no votes used). */
+  tasteDay: string | null;
 }
 
 const TITLE_ADJ = [
@@ -311,6 +315,9 @@ export interface GeneratePulseTrackOptions {
   council?: CouncilMode;
   /** false = the council plays it safe (no dares); for A/B listening. */
   dares?: boolean;
+  /** Listener taste from thumbs up / down (services/pulse/taste.ts); every screen passes the same
+   *  day's snapshot, so shared sections stay shared. */
+  taste?: PulseTaste | null;
 }
 
 /** Convenience builder when generating a standalone track (e.g. Lab genre pick or private fork). */
@@ -359,22 +366,23 @@ export function generatePulseTrack(
   const kit = buildPulseKit(plan.keyPc, style.kit);
 
   // Pull progressions directly from Plajah's Chora Direct StylePacks + theory/progressionRepo!
-  const progPool = buildStyleProgressionPool({
+  // Only loops whose tonic fits the song's scale (a major chart in a minor song clashes with the hook).
+  const progPool = poolForScale(buildStyleProgressionPool({
     stylePackId: style.stylePackId,
     repoIds: style.repoProgressions,
     extraCharts: style.clubCharts,
     keyPc: plan.keyPc,
     colour: style.colour,
-  });
+  }), plan.scaleId);
   const legacy = opts.composer === 'legacy';
   const legacyPick = r(); // drawn either way so everything composed after this stays on the same stream
-  const council = conveneCouncil({ seed: plan.seed, bpm: plan.bpm, mode: legacy ? 'off' : opts.council ?? 'full' });
+  const council = conveneCouncil({ seed: plan.seed, bpm: plan.bpm, mode: legacy ? 'off' : opts.council ?? 'full', taste: opts.taste });
   // The rest of music comes in (genre lean × the room's taste), and Session Band players sit in.
   // Everything here hangs off the track seed, never the device, so shared sections stay shared.
-  const influences = chooseInfluences(council, style.id, plan.seed);
+  const influences = chooseInfluences(council, style.id, plan.seed, opts.taste);
   const feel = influenceFeel(influences);
   style.swing = Math.min(0.45, style.swing + feel.swing16);
-  const guests = chooseGuests(influences, plan.seed, style.swing, feel.swing8);
+  const guests = chooseGuests(influences, plan.seed, style.swing, feel.swing8, opts.taste);
   seatInfluences(council, influences, guests);
   const progression = legacy
     ? progPool[Math.floor(legacyPick * progPool.length)]
@@ -630,7 +638,7 @@ export function generatePulseTrack(
   if (!legacy) hatLife(hits, sections, plan.seed);
 
   // Dares: the room's bold moves, so this song has its own character (composer/dares.ts).
-  const character = legacy || opts.dares === false ? { edge: 0, dares: [] } : chooseDares(council, plan.seed, sections.filter((s) => s.section === 'drop').length >= 2);
+  const character = legacy || opts.dares === false ? { edge: 0, dares: [] } : chooseDares(council, plan.seed, sections.filter((s) => s.section === 'drop').length >= 2, opts.taste, style.mix ?? 'club');
   for (const d of character.dares) council.changes.push({ what: `Dare: ${d.label}`, by: d.by });
   mixEngineer = applyDares(character, { sections, hits, notes, kicks, fx, mixEngineer, seed: plan.seed });
 
@@ -766,6 +774,7 @@ export function generatePulseTrack(
     guests: guests.map((g) => ({ id: g.player.id, name: g.player.name, instrument: g.player.instrument, persona: g.persona.name, kind: g.kind, influence: g.influence })),
     feel: { swing16: grammar?.swing ?? style.swing, swing8: feel.swing8 },
     character,
+    tasteDay: (!legacy && opts.taste?.day) || null,
     hookReport: motif.hook
       ? {
           ...motif.hook.critic,

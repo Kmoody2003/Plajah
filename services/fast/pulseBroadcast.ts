@@ -8,10 +8,11 @@ import { deviceSeed } from './deviceSignature';
 import { getPerfTier } from '../tvPerformance';
 import {
   PulseAudioBudget,
+  canBufferStudio,
   detectDeviceAudioEnv,
-  provisionalAudioTier,
-  readStoredPulseTier,
+  startingPulseTier,
   writeStoredPulseTier,
+  type PulseAudioTier,
 } from '../pulse/audioBudget';
 import { DjDeckMixer } from '../pulse/djDeckMixer';
 import { bpmAtRampSec, planDjTransition, secToRampBeat, type DjTransitionPlan } from '../pulse/djSync';
@@ -20,9 +21,16 @@ import { planSet, positionAt, type PlannedSet, type TrackPlan } from '../pulse/s
 import { generatePulseTrack, type PulseTrack } from '../pulse/trackGenerator';
 import { mintEphemeralSalt } from '../pulse/uniqueMoment';
 import type { PulseRemixTicket } from '../pulse/remix';
+import { primePulseTaste, pulseTasteForHour } from '../pulse/tasteClient';
 
 const HOUR_MS = 3_600_000;
-const MAX_PRINTED = 10;
+/** Printed phrases kept: the render-ahead buffer (about 90 s) plus the phrases a DJ blend reads. */
+const MAX_PRINTED = 28;
+/** On a computer that can buffer Studio, print this far ahead of the playhead (into the next song). */
+const STUDIO_LOOKAHEAD_SEC = 90;
+/** A song is printed at Studio only if at least this much is already printed ahead when it starts
+ *  printing; otherwise it plays at Hybrid, which renders about twice real time and refills the buffer. */
+const STUDIO_MIN_LEAD_SEC = 30;
 
 interface ActiveMix {
   track: PulseTrack;
@@ -74,6 +82,52 @@ export class PulseBroadcast {
   private busy = false;
   private emergency = new Set<string>();
   private waiting = new Map<string, () => void>();
+  /** This computer plays Studio songs from a render-ahead buffer (audioBudget.canBufferStudio). */
+  private readonly studioBuffered: boolean;
+  /** Each song's tier, set when its first phrase is printed. It never drops midway (a slow moment
+   *  is covered by fallback phrases), but it climbs as soon as the computer has room again: a song
+   *  that started on the cheap engine used to stay there for its whole five minutes. */
+  private readonly songTier = new WeakMap<PulseTrack, PulseAudioTier>();
+  /** The song the viewer joined: nothing is printed ahead yet, so it never starts at Studio. */
+  private joinedTrack: PulseTrack | null = null;
+
+  /** Tier for a song: Studio when this computer can buffer it and enough is printed ahead. */
+  private tierFor(track: PulseTrack): PulseAudioTier {
+    const set = this.songTier.get(track);
+    const base = this.budget.tier;
+    // Studio is decided once, when the song starts printing: it needs the buffer, and a Studio song
+    // that started at Hybrid would change character too much halfway. Hybrid ↔ fast can climb.
+    const tier: PulseAudioTier = set
+      ? (base === 'studio' ? 'tv-hybrid' : base)
+      : this.studioBuffered && base !== 'tv-fast' && track !== this.joinedTrack && this.bufferedAheadSec() >= STUDIO_MIN_LEAD_SEC
+        ? 'studio'
+        : base === 'studio' ? 'tv-hybrid' : base;
+    const rank = (t: PulseAudioTier) => (t === 'studio' ? 2 : t === 'tv-hybrid' ? 1 : 0);
+    if (set && rank(tier) <= rank(set)) return set;
+    this.songTier.set(track, tier);
+    return tier;
+  }
+
+  /** Seconds of audio printed ahead of the playhead, without gaps, running into the next song. */
+  private bufferedAheadSec(): number {
+    if (this.startCtx === Number.MAX_SAFE_INTEGER) return 0;
+    const phraseSec = (t: PulseTrack) => (PHRASE_BEATS * 60) / t.bpm;
+    const total = Math.ceil((this.track.bars * 4) / PHRASE_BEATS);
+    const slice = Math.floor(Math.max(0, this.beatAt(this.ctx.currentTime)) / PHRASE_BEATS);
+    let sec = 0;
+    for (let j = slice + 1; j < total; j++) {
+      if (!this.printed.has(this.keyOf(this.track, j))) return sec;
+      sec += phraseSec(this.track);
+    }
+    const nxt = this.next?.track;
+    if (!nxt) return sec;
+    const nTotal = Math.ceil((nxt.bars * 4) / PHRASE_BEATS);
+    for (let k = 0; k < nTotal; k++) {
+      if (!this.printed.has(this.keyOf(nxt, k))) return sec;
+      sec += phraseSec(nxt);
+    }
+    return sec;
+  }
 
   onTrack?: (track: PulseTrack, set: PlannedSet) => void;
   onError?: (message: string) => void;
@@ -82,14 +136,16 @@ export class PulseBroadcast {
     this.ctx = ctx;
     this.mixer = new DjDeckMixer(ctx);
     const env = detectDeviceAudioEnv(getPerfTier());
-    this.budget = new PulseAudioBudget(readStoredPulseTier() ?? provisionalAudioTier(env), {
+    this.budget = new PulseAudioBudget(startingPulseTier(env), {
       onPersist: writeStoredPulseTier,
     });
+    this.studioBuffered = canBufferStudio(env);
     const pos = positionAt(Date.now());
     this.set = pos.set;
     this.setHourMs = Math.floor(pos.nowMs / HOUR_MS) * HOUR_MS;
     this.plan = pos.track;
-    this.track = this.build(pos.track);
+    this.track = this.build(pos.track, this.setHourMs);
+    this.joinedTrack = this.track;
     const lastSlice = Math.max(0, Math.ceil((this.track.bars * 4) / PHRASE_BEATS) - 1);
     this.startBeat = Math.min(lastSlice, Math.floor(pos.beatInTrack / PHRASE_BEATS)) * PHRASE_BEATS;
   }
@@ -150,9 +206,10 @@ export class PulseBroadcast {
   private timeOf(beat: number): number { return this.startCtx + (beat - this.startBeat) * (60 / this.track.bpm); }
   private keyOf(t: PulseTrack, k: number): string { return `${t.seed}:${t.uniqueMoment?.momentSeed ?? 0}:${k}`; }
 
-  private build(plan: TrackPlan): PulseTrack {
+  private build(plan: TrackPlan, hourMs: number): PulseTrack {
     const ephemeralSalt = mintEphemeralSalt();
     const track = generatePulseTrack(plan, {
+      taste: pulseTasteForHour(hourMs),
       deviceSeed: this.seed,
       enableUniqueSection: true,
       ephemeralSalt,
@@ -168,7 +225,10 @@ export class PulseBroadcast {
 
   /** Which song is on air, for "Remix this song yourself". */
   remixTicket(): PulseRemixTicket {
-    return { hourMs: this.setHourMs, index: this.plan.index, deviceSeed: this.seed, ephemeralSalt: this.salts.get(this.track) };
+    return {
+      hourMs: this.setHourMs, index: this.plan.index, deviceSeed: this.seed, ephemeralSalt: this.salts.get(this.track),
+      ...(this.track.tasteDay ? { tasteDay: this.track.tasteDay } : {}),
+    };
   }
 
   /** The track after this one, rolling into the next hour's set when this set runs out. */
@@ -182,7 +242,8 @@ export class PulseBroadcast {
       set = planSet(hourMs);
       plan = set.tracks[0];
     }
-    this.next = { plan, track: this.build(plan), set, hourMs };
+    if (hourMs !== this.setHourMs) void primePulseTaste(hourMs);
+    this.next = { plan, track: this.build(plan, hourMs), set, hourMs };
     return this.next;
   }
 
@@ -208,10 +269,12 @@ export class PulseBroadcast {
       const urgentAt = this.queue.findIndex((j) => j.urgent);
       const job = this.queue.splice(Math.max(0, urgentAt), 1)[0];
       try {
-        const res = await renderPulsePhrase(job.track, job.k, { tier: this.budget.tier });
+        const tier = this.tierFor(job.track);
+        const res = await renderPulsePhrase(job.track, job.k, { tier, lightPad: true });
         if (this.stopped) break;
-        // The one-off drum cache warm-up is not representative of synth load.
-        this.budget.recordRender(Math.max(120, res.stats.ms - res.stats.drumWarmupMs), res.stats.audioSec);
+        // The one-off drum cache warm-up is not representative of synth load. Studio songs are
+        // guarded by the buffer, not the speed budget (they render near real time by design).
+        if (tier !== 'studio') this.budget.recordRender(Math.max(120, res.stats.ms - res.stats.drumWarmupMs), res.stats.audioSec);
         this.store(job.key, res);
       } catch (e) {
         console.warn('[pulse] phrase render failed:', e);
@@ -285,6 +348,24 @@ export class PulseBroadcast {
     this.request(incoming.track, bridge ? 1 : dj.deckBSlices.length);
   }
 
+  /** Queue phrases up to STUDIO_LOOKAHEAD_SEC ahead, running on into the next song (low priority,
+   *  in order, so the buffer grows without gaps). */
+  private printAhead(slice: number, total: number): void {
+    let sec = 0;
+    const phraseSec = (t: PulseTrack) => (PHRASE_BEATS * 60) / t.bpm;
+    for (let j = slice + 1; j < total && sec < STUDIO_LOOKAHEAD_SEC; j++) {
+      this.request(this.track, j);
+      sec += phraseSec(this.track);
+    }
+    if (sec >= STUDIO_LOOKAHEAD_SEC) return;
+    const nxt = this.ensureNext().track;
+    const nTotal = Math.ceil((nxt.bars * 4) / PHRASE_BEATS);
+    for (let k = 0; k < nTotal && sec < STUDIO_LOOKAHEAD_SEC; k++) {
+      this.request(nxt, k);
+      sec += phraseSec(nxt);
+    }
+  }
+
   private schedule(): void {
     const { ctx, mixer } = this;
     if (this.stopped || this.startCtx > ctx.currentTime + 10) return;
@@ -320,6 +401,7 @@ export class PulseBroadcast {
     const limit = this.mix ? Math.min(total - 1, this.mix.startSliceA - 1) : total - 1;
     const ahead = this.budget.spec.lookaheadSlices;
     for (let j = slice; j <= Math.min(limit, slice + ahead); j++) this.request(this.track, j, j === slice);
+    if (this.studioBuffered) this.printAhead(slice, total);
     if (slice <= limit && !this.plain(this.track, slice)) this.renderFallback(this.track, slice);
     for (let j = slice + 1; j <= Math.min(limit, slice + ahead); j++) {
       if (!this.plain(this.track, j) && j === slice + 1 && this.timeOf(j * PHRASE_BEATS) - ctx.currentTime < 1.5) {

@@ -1,12 +1,22 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "noEmit": true, "skipLibCheck": true, "incremental": false },
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "incremental": false
+  },
   "include": [
     "services/pulse/remix.ts",
     "routes/pulseRemix.ts",
     "components/tv/PulseRemixCard.tsx",
     "components/tv/PulsePlayer.tsx",
     "services/fast/pulseBroadcast.ts",
-    "tests/pulseRemix.test.ts"
+    "tests/pulseRemix.test.ts",
+    "services/pulse/taste.ts",
+    "services/pulse/tasteClient.ts",
+    "routes/pulseTaste.ts",
+    "components/tv/PulseVoteBar.tsx",
+    "tests/pulseTaste.test.ts",
+    "services/pulse/audioBudget.ts"
   ]
 }

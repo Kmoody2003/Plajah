@@ -155,8 +155,50 @@ function tensionForSemitone(semi: number, chordId: string): number {
   return 0.35;
 }
 
+/** Written chord suffixes that name one exact quality in the theory library, whatever the colour.
+ *  Covers jazz (6/9, altered dominants, minor-major), soul (7sus4, 9sus4, 13sus4), pop/anime
+ *  (add11, maj7♯11, sus2/4), rock (power chords) and dark/seductive colours (♭9, ♭13, m♭6). */
+const EXACT_SUFFIX: Record<string, { upper: string; lower: string }> = {
+  '5': { upper: 'pow', lower: 'pow' },
+  '6/9': { upper: 'maj69', lower: 'min69' },
+  '69': { upper: 'maj69', lower: 'min69' },
+  'm6/9': { upper: 'min69', lower: 'min69' },
+  '7sus4': { upper: '7sus4', lower: '7sus4' },
+  '7sus2': { upper: '7sus2', lower: '7sus2' },
+  '9sus4': { upper: '9sus4', lower: '9sus4' },
+  '9sus': { upper: '9sus4', lower: '9sus4' },
+  '13sus4': { upper: '13sus4', lower: '13sus4' },
+  'sus2/4': { upper: 'sus24', lower: 'sus24' },
+  'maj7sus4': { upper: 'maj7sus4', lower: 'maj7sus4' },
+  'add11': { upper: 'add11', lower: 'madd11' },
+  'add#11': { upper: 'adds11', lower: 'adds11' },
+  'add13': { upper: 'add13', lower: 'add13' },
+  'maj7#11': { upper: 'maj7s11', lower: 'maj7s11' },
+  'mM7': { upper: 'minmaj7', lower: 'minmaj7' },
+  'm(maj7)': { upper: 'minmaj7', lower: 'minmaj7' },
+  'mM9': { upper: 'minmaj9', lower: 'minmaj9' },
+  'ø9': { upper: 'hdim9', lower: 'hdim9' },
+  'm9b5': { upper: 'hdim9', lower: 'hdim9' },
+  '+7': { upper: 'aug7', lower: 'aug7' },
+  'aug7': { upper: 'aug7', lower: 'aug7' },
+  '+maj7': { upper: 'augmaj7', lower: 'augmaj7' },
+  '7b5': { upper: '7b5', lower: '7b5' },
+  '7b9': { upper: '7b9', lower: '7b9' },
+  '7#9': { upper: '7s9', lower: '7s9' },
+  '7#11': { upper: '7s11', lower: '7s11' },
+  '7b13': { upper: '7b13', lower: '7b13' },
+  '7alt': { upper: '7s5s9', lower: '7s5s9' },
+  '7#5#9': { upper: '7s5s9', lower: '7s5s9' },
+  '7b5b9': { upper: '7b5b9', lower: '7b5b9' },
+  '7#5b9': { upper: '7s5b9', lower: '7s5b9' },
+  'b5': { upper: 'b5', lower: 'b5' },
+  'dimM7': { upper: 'dimmaj7', lower: 'dimmaj7' },
+};
+
 function suffixToChordId(isLower: boolean, suffix: string, colour: 0 | 1 | 2 | 3): string {
   const s = suffix.trim();
+  const exact = EXACT_SUFFIX[s.replace(/♯/g, '#').replace(/♭/g, 'b')];
+  if (exact) return isLower ? exact.lower : exact.upper;
   if (s === 'maj9' || s === 'M9') return 'maj9';
   if (s === 'maj7' || s === 'M7') return colour >= 3 ? 'maj9' : 'maj7';
   if (s === 'maj11') return 'maj11';
@@ -188,7 +230,17 @@ function suffixToChordId(isLower: boolean, suffix: string, colour: 0 | 1 | 2 | 3
 
 /** Parse one Chora Direct Roman token (e.g. "bVImaj7", "iv9", "i", "V13", "bII") into a ResolvedChord. */
 export function parseRomanToken(token: string, keyPc: number, colour: 0 | 1 | 2 | 3 = 1): ResolvedChord | null {
-  const m = token.trim().match(/^([b#♭♯]?)(VII|VI|IV|V|III|II|I|vii|vi|iv|v|iii|ii|i)(.*)$/);
+  // Slash chords: "IV/V", "i/bVII", "I/iii". The part after the last "/" that reads as a numeral is the
+  // bass; "6/9" and "sus2/4" are qualities, not slashes.
+  let body = token.trim();
+  let bassRel: number | null = null;
+  const slash = body.match(/^(.*\S)\/([b#♭♯]?)(VII|VI|IV|V|III|II|I|vii|vi|iv|v|iii|ii|i)$/);
+  if (slash) {
+    const shiftB = slash[2] === 'b' || slash[2] === '♭' ? -1 : slash[2] === '#' || slash[2] === '♯' ? 1 : 0;
+    bassRel = ((ROMAN_SEMITONES[slash[3].toUpperCase()] + shiftB) % 12 + 12) % 12;
+    body = slash[1];
+  }
+  const m = body.match(/^([b#♭♯]?)(VII|VI|IV|V|III|II|I|vii|vi|iv|v|iii|ii|i)(.*)$/);
   if (!m) return null;
   const acc = m[1];
   const numeral = m[2];
@@ -202,12 +254,13 @@ export function parseRomanToken(token: string, keyPc: number, colour: 0 | 1 | 2 
   const chordId = suffixToChordId(isLower, suffix, colour);
   const def = chordById(chordId);
   const pcs = [...new Set(def.intervals.map((iv) => (rootPc + iv) % 12))];
+  const bassPc = bassRel === null ? rootPc : (keyPc + bassRel) % 12;
   return {
     rootPc,
-    bassPc: rootPc,
+    bassPc,
     chordId,
     pcs,
-    symbol: `${pcName(rootPc)}${def.symbol}`,
+    symbol: `${pcName(rootPc)}${def.symbol}${bassPc !== rootPc ? `/${pcName(bassPc)}` : ''}`,
     roman: token.trim(),
     tension: tensionForSemitone(relSemi, chordId),
   };

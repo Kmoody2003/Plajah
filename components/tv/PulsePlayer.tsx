@@ -11,6 +11,8 @@ import type { PulseSceneId } from '../../services/pulse/styles';
 import { FRAG_SRC, SCENE_INDEX, VERT_SRC } from '../../labs/pulse/shaders';
 import { useResumeAudio } from './useResumeAudio';
 import { PulseRemixCard, type PulseRemixSong } from './PulseRemixCard';
+import { PulseVoteBar } from './PulseVoteBar';
+import { primePulseTaste } from '../../services/pulse/tasteClient';
 
 /** The lab's colours for the song structure bar; gold marks the section made for this screen. */
 const SEG: Record<string, string> = {
@@ -63,6 +65,12 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
     if (!canvas) return;
     let alive = true;
     let raf = 0;
+    let liveAudio: AudioContext | undefined;
+    let liveStation: PulseBroadcast | undefined;
+    // Every screen composes with the same day's listener taste, so fetch it before the first song.
+    const boot = async () => {
+    await primePulseTaste();
+    if (!alive) return;
     let audio: AudioContext;
     let station: PulseBroadcast;
     try {
@@ -72,6 +80,8 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
       setFailed(String((e as Error)?.message ?? e));
       return;
     }
+    liveAudio = audio;
+    liveStation = station;
     stationRef.current = station;
     setCtx(audio);
 
@@ -161,13 +171,15 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
     raf = requestAnimationFrame(frame);
+    };
+    void boot();
 
     return () => {
       alive = false;
       cancelAnimationFrame(raf);
-      station.stop();
+      liveStation?.stop();
       stationRef.current = null;
-      void audio.close();
+      void liveAudio?.close();
     };
   }, []);
 
@@ -211,6 +223,7 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
         </div>
       )}
       <PulseRemixCard current={remix} />
+      <PulseVoteBar current={remix} />
       {(failed || needsGesture) && (
         <div className="absolute inset-x-0 top-1/2 text-center pointer-events-none" role="status">
           <p className="text-[13px] text-white/60">{failed ? `Pulse could not start — ${failed}` : 'Tap or press any key for sound'}</p>

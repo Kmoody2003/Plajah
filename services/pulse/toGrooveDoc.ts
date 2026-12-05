@@ -137,7 +137,7 @@ export function pulseTrackToGrooveDoc(track: PulseTrack, ownerId = 'pulse-8.3'):
   }
 
   // Create one editable Chora instrument track per active Plajah synth seat
-  const seatOrder: PulseSeatId[] = ['bass', 'harmony', 'lead', 'pad', 'unique'];
+  const seatOrder: PulseSeatId[] = ['bass', 'harmony', 'lead', 'pad', 'guest', 'unique'];
   for (const seatId of seatOrder) {
     const seatNotes = track.notes.filter((n) => n.seat === seatId);
     if (!seatNotes.length) continue;

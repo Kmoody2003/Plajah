@@ -10,6 +10,11 @@
 //   4. Write many candidates, score each with the critic, keep the best. Deterministic per seed, so
 //      every screen on the shared clock hears the same hook.
 //
+//   5. The critic also scores character (signature leap, leans that resolve, off-beat holds, one
+//      clear peak, varied lengths), so the best hook is memorable and not just the safest one.
+//   6. One theme for the whole song: `develop` hints at its head in the intro, fragments it in
+//      builds and slows it to half speed in breakdowns; drops state it in full.
+//
 // Self-contained on purpose: no runtime import from ../algorithms (it imports us).
 
 import { hookTasteBonus, type HookTaste } from './councilRoom';
@@ -67,7 +72,8 @@ const PROFILES: Record<HookFamily, FamilyProfile> = {
   flute: { onsets: [3, 5], lens: [0.5, 1.4], offbeat: 0.4, sixteenths: false, lo: 70, hi: 89, span: [7, 12], forms: ['AA2BC', 'ABAC', 'call'], legato: 0.9 },
 };
 
-interface CellNote { step: number; len: number; shape: number; }
+/** `leap`: this note is the hook's signature leap, so the realiser does not talk it down. */
+interface CellNote { step: number; len: number; shape: number; leap?: boolean; }
 interface Candidate {
   family: HookFamily;
   form: FormId;
@@ -76,6 +82,8 @@ interface Candidate {
   centre: number;
   slideProb: number;
   noise: number;
+  /** Chance a short note on the beat leans on a neighbour of the chord and resolves by step. */
+  lean: number;
 }
 
 export interface CriticReport {
@@ -85,15 +93,27 @@ export interface CriticReport {
   strongChordTonePct: number;
   span: number;
   notesPerBar: number;
+  /** Points for character (signature leap, leans, off-beat holds, one clear peak, varied lengths). */
+  character: number;
   /** The council room's bonus for this candidate (when a taste was given). */
   councilBonus?: number;
 }
+
+/**
+ * How a section plays the song's theme (developHook):
+ *   hint     — intro: only the head of the hook, once every 4 bars, quiet.
+ *   fragment — build: the head motif every bar, twice a bar over the phrase's last 2 bars, rising in level.
+ *   augment  — breakdown: the hook at half speed (each bar of the hook spread over two).
+ */
+export type ThemeTreatment = 'hint' | 'fragment' | 'augment';
 
 export interface WrittenHook {
   family: HookFamily;
   form: FormId;
   /** Notes for an absolute bar of the track (fitted to that bar's chord). */
   notesForBar(bar: number): HookEvent[];
+  /** The theme developed for a section, re-fitted to the chord at `bar`. */
+  develop(bar: number, treatment: ThemeTreatment, phraseStartBar: number, phraseBars: number): HookEvent[];
   /** Rhythm + interval fingerprint of the first 8-bar window (for freshness checks). */
   fingerprint: string;
   critic: CriticReport;
@@ -236,8 +256,19 @@ function buildCandidate(r: () => number, family: HookFamily): Candidate {
   const C = cellFromSteps(r, p, cSteps, walk);
   C[C.length - 1].len = Math.max(C[C.length - 1].len, Math.min(2.5, (16 - C[C.length - 1].step) / 4 * 0.95));
 
+  // A signature leap: one note of A jumps a 4th–6th and the next falls back part of the way. A
+  // recovered leap is what people remember a topline by; built into A, it returns with every A.
+  if (A.length >= 3 && family !== 'acid' && r() < 0.6) {
+    const i = randInt(r, 1, A.length - 2);
+    const up = randInt(r, 5, 8);
+    A[i] = { ...A[i], shape: A[i].shape + up, leap: true };
+    A[i + 1] = { ...A[i + 1], shape: A[i + 1].shape + Math.round(up * 0.5) };
+    A2[i] = { ...A2[i], shape: A[i].shape, leap: true };
+    if (A2[i + 1]) A2[i + 1] = { ...A2[i + 1], shape: A2[i + 1].shape + Math.round(up * 0.5) };
+  }
+
   // X: call-and-response closer (razor/flute): a short echo of A's head.
-  const X = A.slice(0, Math.max(1, Math.ceil(A.length / 2))).map((n) => ({ ...n, shape: n.shape + 2 }));
+  const X = A.slice(0, Math.max(1, Math.ceil(A.length / 2))).map((n) => ({ ...n, shape: n.shape + 2, leap: false }));
 
   const arcs = [
     [0, 1, 3, 0],
@@ -255,6 +286,7 @@ function buildCandidate(r: () => number, family: HookFamily): Candidate {
     centre,
     slideProb: family === 'acid' ? 0.3 : family === 'razor' ? 0.15 : 0,
     noise: 0.35 + r() * 0.4,
+    lean: r() < 0.45 ? 0 : 0.2 + r() * 0.25,
   };
 }
 
@@ -269,6 +301,8 @@ function realiseWindow(c: Candidate, startBar: number, chordAt: ChordAt, keyPc: 
   const r = rng(seed);
   const out: HookEvent[][] = [];
   let prev: number | undefined;
+  // A lean (appoggiatura) just played: the next note should resolve it by step onto a chord tone.
+  let pendingLean: number | undefined;
   for (let b = 0; b < 8; b++) {
     const phrase = b >> 2;
     const barInPhrase = b & 3;
@@ -285,10 +319,23 @@ function realiseWindow(c: Candidate, startBar: number, chordAt: ChordAt, keyPc: 
       const isLast = i === cell.length - 1;
       const strong = cn.step % 4 === 0 || cn.len >= 1;
       const target = centre + cn.shape;
+      const cadence = isCadenceBar && isLast && (cellId === 'C' || cellId === 'X' || cellId === 'B');
+      // Lean: a short note on the beat takes a scale neighbour of a chord tone (never one that rubs
+      // the bass), and the next note steps onto the chord. Only drawn when the candidate leans, so
+      // non-leaning candidates realise exactly as before.
+      const leans = c.lean > 0 && strong && cn.len < 0.5 && !isLast && !cadence && pendingLean === undefined && r() < c.lean;
       let allowed: number[];
-      if (isCadenceBar && isLast && (cellId === 'C' || cellId === 'X' || cellId === 'B')) {
+      if (cadence) {
         // Antecedent ends open (3rd or 5th), consequent closes on the root.
         allowed = closed ? [chord.rootPc] : [chord.pcs[1] ?? chord.rootPc, chord.pcs[2] ?? chord.rootPc];
+      } else if (leans) {
+        allowed = [];
+        for (let pc = 0; pc < 12; pc++) {
+          if (!inScale[pc] || chord.pcs.includes(pc)) continue;
+          if (pcDist(pc, chord.bassPc) === 1 || pcDist(pc, chord.bassPc) === 6) continue;
+          if (chord.pcs.slice(0, 3).some((t) => pcDist(pc, t) <= 2)) allowed.push(pc);
+        }
+        if (!allowed.length) allowed = coreTones(chord);
       } else if (strong) {
         // Held notes sit on the triad; a 7th is colour for short notes only (a held maj7 over its
         // own root rubs a semitone against the bass).
@@ -306,10 +353,16 @@ function realiseWindow(c: Candidate, startBar: number, chordAt: ChordAt, keyPc: 
         if (cn.step / 4 + cn.len > 4.05 && nextChord !== chord && heldRubs(m, nextChord)) continue;
         if (!strong && cn.len < 0.5 && pcDist(m, chord.bassPc) === 6) continue;
         const leap = prev === undefined ? 0 : Math.abs(m - prev);
-        const cost = Math.abs(m - target) + 0.55 * leap + (leap > 7 ? 3 : 0) + r() * c.noise;
+        // The signature leap is meant: only a leap past a 6th still costs.
+        let cost = Math.abs(m - target) + (cn.leap ? 0.12 * leap + (leap > 9 ? 3 : 0) : 0.55 * leap + (leap > 7 ? 3 : 0)) + r() * c.noise;
+        if (pendingLean !== undefined) {
+          const step = Math.abs(m - pendingLean);
+          if (!(step >= 1 && step <= 2 && chord.pcs.includes(pcOf(m)))) cost += 5;
+        }
         if (cost < bestCost) { bestCost = cost; best = m; }
       }
       if (!Number.isFinite(bestCost)) best = Math.max(p.lo, Math.min(p.hi, target));
+      pendingLean = leans && Number.isFinite(bestCost) && !chord.pcs.includes(pcOf(best)) ? best : undefined;
       const vel = (strong ? 0.86 : 0.72) * (barInPhrase === 2 ? 1.04 : barInPhrase === 1 ? 0.95 : 1) + (r() - 0.5) * 0.05;
       const ev: HookEvent = {
         step: cn.step,
@@ -365,6 +418,8 @@ function critique(c: Candidate, windows: HookEvent[][][], chordAt: ChordAt): Cri
   const span = Number.isFinite(hi - lo) ? hi - lo : 0;
   const bars = windows.length * 8;
   const perBar = count / Math.max(1, bars);
+  const character = characterOf(windows, chordAt);
+  score += character;
   score -= clashes * 10;
   score += strong ? (strongCt / strong) * 6 : 0;
   score -= leapsBig * 1.2 + unrecovered * 0.5 + repeats * 0.6;
@@ -381,7 +436,78 @@ function critique(c: Candidate, windows: HookEvent[][][], chordAt: ChordAt): Cri
     strongChordTonePct: strong ? Math.round((100 * strongCt) / strong) : 100,
     span,
     notesPerBar: Math.round(perBar * 10) / 10,
+    character: Math.round(character * 10) / 10,
   };
+}
+
+/** Most character points a hook can earn: a clash (−10) always costs more than all of them. */
+export const CHARACTER_MAX = 8;
+
+/**
+ * What makes a topline memorable rather than merely correct, averaged over the windows:
+ *   • a signature leap (a 4th–6th) that recovers by step, once or twice per 4-bar phrase (+1.2 each,
+ *     −1 for a window with no leap at all: a hook that only steps is a scale exercise);
+ *   • leans: a short off-chord note on the beat that resolves by step onto the chord (+0.7, up to 3);
+ *   • off-beat held notes, the push that makes a line groove (+0.5, up to 3);
+ *   • one clear peak: the window's highest note sounds at most twice and not in the first bar (+1.5);
+ *   • at least three different note lengths (+1).
+ */
+function characterOf(windows: HookEvent[][][], chordAt: ChordAt): number {
+  let total = 0;
+  windows.forEach((win, w) => {
+    const flat: Array<{ ev: HookEvent; bar: number }> = [];
+    win.forEach((bar, b) => bar.forEach((ev) => flat.push({ ev, bar: w * 8 + b })));
+    if (flat.length < 3) return;
+    let pts = 0;
+    const leapsPerPhrase = [0, 0];
+    let leans = 0;
+    let pushes = 0;
+    for (let i = 1; i < flat.length; i++) {
+      const iv = flat[i].ev.midi - flat[i - 1].ev.midi;
+      const nx = i + 1 < flat.length ? flat[i + 1].ev.midi - flat[i].ev.midi : 0;
+      if (Math.abs(iv) >= 5 && Math.abs(iv) <= 9 && nx !== 0 && Math.sign(nx) !== Math.sign(iv) && Math.abs(nx) <= 4) {
+        leapsPerPhrase[(flat[i].bar - w * 8) >> 2]++;
+      }
+    }
+    for (let i = 0; i < flat.length; i++) {
+      const { ev, bar } = flat[i];
+      const ch = chordAt(bar);
+      const next = flat[i + 1];
+      if (ev.step % 4 === 0 && ev.len < 0.5 && !ch.pcs.includes(pcOf(ev.midi)) && next) {
+        const st = Math.abs(next.ev.midi - ev.midi);
+        if (st >= 1 && st <= 2 && chordAt(next.bar).pcs.includes(pcOf(next.ev.midi))) leans++;
+      }
+      if (ev.step % 4 !== 0 && ev.len >= 0.5) pushes++;
+    }
+    for (const n of leapsPerPhrase) if (n >= 1 && n <= 2) pts += 1.2 * n;
+    if (leapsPerPhrase[0] + leapsPerPhrase[1] === 0) pts -= 1;
+    pts += Math.min(3, leans * 0.7);
+    pts += Math.min(3, pushes * 0.5);
+    const top = Math.max(...flat.map((f) => f.ev.midi));
+    const atTop = flat.filter((f) => f.ev.midi === top);
+    if (atTop.length <= 2 && atTop.every((f) => f.bar - w * 8 >= 1)) pts += 1.5;
+    if (new Set(flat.map((f) => Math.round(f.ev.len * 8))).size >= 3) pts += 1;
+    total += pts;
+  });
+  return Math.max(-2, Math.min(CHARACTER_MAX, total / Math.max(1, windows.length)));
+}
+
+/** Move a note onto the chord at a new bar when it would rub there (theme development re-fits). */
+function refit(midi: number, ch: ResolvedChord, held: boolean, lo: number, hi: number): number {
+  const bad = held ? heldRubs(midi, ch) : pcDist(midi, ch.bassPc) === 1 || pcDist(midi, ch.bassPc) === 6;
+  if (!bad) return midi;
+  let best = midi;
+  let bestD = 99;
+  for (const pc of coreTones(ch)) {
+    for (const o of [-12, 0, 12]) {
+      const m = midi - pcOf(midi) + pc + o;
+      if (m < lo - 2 || m > hi + 2) continue;
+      if (held && heldRubs(m, ch)) continue;
+      const d = Math.abs(m - midi);
+      if (d < bestD || (d === bestD && m < best)) { bestD = d; best = m; }
+    }
+  }
+  return best;
 }
 
 function fingerprintOf(win: HookEvent[][]): string {
@@ -429,6 +555,20 @@ export function writeHook(opts: {
   }
   const chosen = best!;
   const cache = new Map<number, HookEvent[][]>();
+  const prof = PROFILES[family];
+  // The theme as first stated (window 0) and its head: the opening gesture of the A bar.
+  const theme = chosen.win0;
+  const headSrc = theme.find((b) => b.length) ?? [];
+  const head = headSrc.slice(0, Math.min(3, Math.max(2, Math.ceil(headSrc.length / 2))));
+  const headEnd = head.length ? Math.max(...head.map((e) => e.step + e.len * 4)) : 16;
+  const placeHead = (bar: number, offset: number, vel: number): HookEvent[] =>
+    head
+      .filter((e) => e.step - head[0].step + offset < 16)
+      .map((e) => {
+        const step = e.step - head[0].step + offset;
+        const len = Math.min(e.len, (16 - step) / 4 * 0.95);
+        return { ...e, step, len, vel, midi: refit(e.midi, chordAt(bar), len >= 0.5, prof.lo, prof.hi), slide: undefined, graceMidi: undefined };
+      });
   return {
     family,
     form: chosen.c.form,
@@ -440,6 +580,32 @@ export function writeHook(opts: {
         cache.set(w, win);
       }
       return win[Math.max(0, bar) % 8];
+    },
+    develop(bar, treatment, phraseStartBar, phraseBars) {
+      const k = Math.max(0, bar - phraseStartBar);
+      const ch = chordAt(bar);
+      if (treatment === 'hint') {
+        // The head once every 4 bars, quiet; the phrase's last bar stays empty before what follows.
+        if (k % 4 !== 0 || k === phraseBars - 1) return [];
+        return placeHead(bar, head[0]?.step ?? 0, 0.52).slice(0, 2);
+      }
+      if (treatment === 'fragment') {
+        // The head motif every bar, rising in level; in the last 2 bars twice a bar (if it fits in
+        // half a bar), which is how a build tightens.
+        const lift = 0.56 + 0.32 * (k / Math.max(1, phraseBars - 1));
+        const tight = k >= phraseBars - 2 && headEnd - (head[0]?.step ?? 0) <= 8;
+        return tight ? [...placeHead(bar, 0, lift), ...placeHead(bar, 8, Math.min(1, lift + 0.04))] : placeHead(bar, head[0]?.step ?? 0, lift);
+      }
+      // augment: bar k plays half of theme bar floor(k/2) at half speed.
+      const src = theme[Math.floor(k / 2) % theme.length] ?? [];
+      const half = k % 2;
+      return src
+        .filter((e) => (e.step >= 8) === (half === 1))
+        .map((e) => {
+          const step = (e.step - half * 8) * 2;
+          const len = Math.min(e.len * 2, (16 - step) / 4 * 0.97);
+          return { ...e, step, len, vel: Math.min(0.8, e.vel * 0.78), midi: refit(e.midi, ch, len >= 0.5, prof.lo, prof.hi), slide: undefined, graceMidi: undefined };
+        });
     },
     fingerprint: fingerprintOf(chosen.win0),
     critic: chosen.report,

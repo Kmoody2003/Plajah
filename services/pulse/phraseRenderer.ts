@@ -13,6 +13,7 @@
 //   • Plajah "The Pressing" MasteringChain (M/S width + mono-sub fold below 90 Hz + 4x tanh drive)
 
 import { Instrument, getModule } from '../melos/beats/engine/InstrumentHost';
+import { renderStemInWorker, stemWorkersAvailable } from './stemPool';
 import {
   AIRWINDOWS,
   AirwindowsNode,
@@ -26,6 +27,7 @@ import {
   eraById,
 } from '../melos/beats/fx/mastering';
 import { findPreset as findOndaPreset } from '../melos/instruments/onda/presets';
+import { P as ONDA_P } from '../melos/instruments/onda/params';
 import { applyPatch as applyOndaPatch } from '../melos/instruments/onda/patch';
 import { findBajoPreset } from '../melos/instruments/bajo/presets';
 import { applyBajoPatch, newBajoPatch } from '../melos/instruments/bajo/patch';
@@ -64,6 +66,8 @@ import { scheduleNativeTvSeat } from './tvSynth';
 export type MixPart = 'saturation' | 'bass' | 'drumCrush' | 'master' | 'unmask' | 'space' | 'snares';
 
 export const PHRASE_BEATS = 16; // 4-bar render slice (~6.5–8s): fast seek & faster-than-realtime printing
+/** Live play caps the ONDA pad at this many unison copies (opts.lightPad). */
+export const LIVE_PAD_UNISON = 4;
 const TAIL_SEC = 1.8;           // reverb/delay/pad release rings seamlessly into the next slice
 const SR = 44100;
 
@@ -79,6 +83,8 @@ export interface PhraseRenderStats {
   /** Integrated RMS loudness over the musical slice (excluding tail) in dBFS. */
   rmsDb: number;
   enginesUsed: string[];
+  /** Wall time per Rust/WASM stem render, and the final mix render (ms), for finding slow parts. */
+  timings?: Record<string, number>;
   /** Seats whose cutoff lane rode the engine's own filter this phrase (Phase 3). */
   engineLaneSeats: PulseSeatId[];
   /** Real Plajah FX Rack devices active on seats, drums & master during this phrase. */
@@ -340,9 +346,19 @@ export async function renderPulsePhrase(
     pressingParts?: Partial<Record<'shapers' | 'air' | 'width' | 'glue', boolean>>;
     /** Diagnosis only: bypass single colour stages to measure what each adds. */
     bypass?: Partial<Record<'seatSat' | 'bassDrive' | 'drumCrush' | 'airwindows' | 'pressing' | 'limiter' | 'fxRack', boolean>>;
+    /** 'worker' (default where available): instrument stems render in Web Workers, one core each.
+     *  'worklet': the OfflineAudioContext bounce, kept for A/B and as the fallback. */
+    stemEngine?: 'worker' | 'worklet';
+    /** Live play: the ONDA pad renders with at most LIVE_PAD_UNISON unison copies (much faster). */
+    lightPad?: boolean;
+    /** Diagnosis only: receives each rendered instrument stem before the mix. */
+    onStem?: (seatId: PulseSeatId, stem: AudioBuffer) => void;
+    /** Diagnosis only: raw engine params set on a seat after its patch (e.g. to find a slow setting). */
+    seatParams?: Partial<Record<PulseSeatId, Array<[number, number]>>>;
   } = {},
 ): Promise<RenderedPhrase> {
   const t0 = performance.now();
+  const timings: Record<string, number> = {};
   const fullDepth = (opts.instrumentDepth ?? 'full') === 'full';
   const modernMix = fullDepth && opts.mix !== 'legacy';
   const mp = (k: MixPart) => modernMix && opts.mixParts?.[k] !== false;
@@ -1191,19 +1207,35 @@ export async function renderPulsePhrase(
   const activeMixFrames = Math.round(audioSec * SR);
   if (wasmSeats.length) {
     await getModule();
-    const stemResults = await Promise.all(
-      wasmSeats.map(async (seatId) => {
+    // Stems render in Web Workers (stemWorker.ts), one core each. Chrome runs every offline
+    // context's worklets on one thread, so the old Promise.all queued every stem behind the slowest.
+    const viaWorkers = opts.stemEngine !== 'worklet' && stemWorkersAvailable();
+    const renderSeat = async (seatId: PulseSeatId, inWorker: boolean) => {
+        const stemT0 = performance.now();
         const recipe = track.seats[seatId];
         const seatNotes = phraseNotes.filter((n) => n.seat === seatId);
         let inst: Instrument | null = null;
         try {
-          const stemOff = new OfflineAudioContext(2, totalFrames, SR);
-          inst = await Instrument.create(stemOff, {
-            onError: (msg) => console.warn(`[pulse] ${seatId}/${recipe.engine}:`, msg),
-          });
+          const onError = (msg: string) => console.warn(`[pulse] ${seatId}/${recipe.engine}:`, msg);
+          const stemOff = inWorker ? null : new OfflineAudioContext(2, totalFrames, SR);
+          const rec = inWorker ? Instrument.createRecorder(SR, { onError }) : null;
+          inst = rec ? rec.inst : await Instrument.create(stemOff!, { onError });
           await inst.whenReady();
           configureInstrumentSeat(inst, recipe, track.style.id, seatId, track.bpm);
-          inst.output.connect(stemOff.destination);
+          if (opts.seatParams?.[seatId]?.length) inst.setParams(opts.seatParams[seatId]!);
+          // Live play: the ONDA pad with at most LIVE_PAD_UNISON unison copies, its detune widened a
+          // little to keep the spread. The pad is most of Studio's render cost (8 copies × 10–15
+          // overlapping voices); saved songs render with the full patch.
+          if (opts.lightPad && seatId === 'pad' && recipe.engine === 'onda') {
+            const pp = findOndaPreset(recipe.preset)?.params ?? {};
+            const uni = pp[ONDA_P.UNISON_COUNT] ?? 0;
+            const liveUni = (LIVE_PAD_UNISON - 1) / 15;
+            if (uni > liveUni) {
+              const det = pp[ONDA_P.UNISON_DETUNE] ?? 0.2;
+              inst.setParams([[ONDA_P.UNISON_COUNT, liveUni], [ONDA_P.UNISON_DETUNE, Math.min(1, det * 1.25)]]);
+            }
+          }
+          if (stemOff) inst.output.connect(stemOff.destination);
           const engineSwept = part('lanes') && scheduleInstrumentLanes({
             inst, track, seatId, recipe, b0, b1, frameAt: (b) => Math.round(at(b) * SR),
           });
@@ -1285,7 +1317,17 @@ export async function renderPulsePhrase(
           }
 
           await inst.flush();
-          const stemBuf = await stemOff.startRendering();
+          let stemBuf: AudioBuffer;
+          if (rec) {
+            const { L, R } = await renderStemInWorker(rec.messages, totalFrames, SR);
+            stemBuf = new AudioBuffer({ numberOfChannels: 2, length: totalFrames, sampleRate: SR });
+            stemBuf.copyToChannel(L as Float32Array<ArrayBuffer>, 0);
+            stemBuf.copyToChannel(R as Float32Array<ArrayBuffer>, 1);
+          } else {
+            stemBuf = await stemOff!.startRendering();
+          }
+          timings[`${seatId}:${recipe.engine}`] = Math.round(performance.now() - stemT0);
+          opts.onStem?.(seatId, stemBuf);
           try { inst.dispose(); } catch { /* */ }
           return { seatId, recipe, stemBuf, engineSwept, ok: true as const };
         } catch (err) {
@@ -1293,6 +1335,12 @@ export async function renderPulsePhrase(
           console.warn(`[pulse] WASM stem fallback on ${seatId}/${recipe.engine}:`, err);
           return { seatId, recipe, stemBuf: null, engineSwept: false, ok: false as const };
         }
+    };
+    const stemResults = await Promise.all(
+      // A worker failure falls back to the worklet bounce, then to the native synth as before.
+      wasmSeats.map(async (seatId) => {
+        const r = await renderSeat(seatId, viaWorkers);
+        return r.ok || !viaWorkers ? r : renderSeat(seatId, false);
       }),
     );
 
@@ -1328,7 +1376,11 @@ export async function renderPulsePhrase(
 
   // ── 5. Pro Multi-Layer Club Drums + Sample-Accurate Kick Sidechain ─────────
 
-  const pumpScale = Math.max(0.55, Math.min(1.0, track.style.mastering.pumpDepth * eng.sidechainScale));
+  // Club records pump hard on every kick (fixed minimum depth); pop lighter; a played band record
+  // only as much as its own pumpDepth asks (none for jazz), and its lead never ducks.
+  const mixKind = track.style.mix ?? 'club';
+  const pumpFloor = mixKind === 'club' ? 0.55 : mixKind === 'pop' ? 0.25 : 0;
+  const pumpScale = Math.max(pumpFloor, Math.min(1.0, track.style.mastering.pumpDepth * eng.sidechainScale));
   const scRelease = Math.max(0.055, Math.min(0.14, spb * 0.24));
 
   const drumBoostFor = (d: string): number =>
@@ -1370,6 +1422,8 @@ export async function renderPulsePhrase(
       percToggle++;
       panVal = (percToggle % 2 === 0 ? 1 : -1) * (h.drum === 'shaker' ? 0.44 : 0.36);
     }
+    // Played rolls and fills carry their own stroke pan (left/right hands, grooveEngine.stroke).
+    if (h.pan !== undefined) panVal += h.pan;
     p.pan.value = h.drum === 'kick' || h.drum === 'subKick' ? 0 : Math.max(-0.85, Math.min(0.85, panVal));
 
     const src = off.createBufferSource();
@@ -1394,7 +1448,7 @@ export async function renderPulsePhrase(
     if (h.drum === 'kick') {
       const synthMin = Math.max(0.12, 1 - 0.80 * pumpScale);
       const bassMin = Math.max(0.16, 1 - 0.72 * (track.seats.bass.sidechain ?? 0.68));
-      const leadMin = Math.max(0.42, 1 - 0.44 * pumpScale);
+      const leadMin = mixKind === 'band' ? 1 : Math.max(0.42, 1 - 0.44 * pumpScale);
 
       const duckCurve = (param: AudioParam, minVal: number) => {
         param.setValueAtTime(1.0, t);
@@ -1851,7 +1905,9 @@ export async function renderPulsePhrase(
   // Worklet-hosted devices (Rust Pressing, Airwindows) must be in the path before the bounce.
   await Promise.all([kit?.ready(), pressing?.ready(), ...fxHosts.map((h) => h.ready())]);
   setPressingEngine(prevFxEngine);
+  const mixT0 = performance.now();
   const buffer = await off.startRendering();
+  timings.mix = Math.round(performance.now() - mixT0);
   kit?.dispose();
   for (const i of Object.values(instMap)) try { i?.dispose(); } catch { /* */ }
   for (const h of fxHosts) try { h.dispose(); } catch { /* */ }
@@ -1881,6 +1937,7 @@ export async function renderPulsePhrase(
     stats: {
       ms: performance.now() - t0,
       drumWarmupMs,
+      timings,
       audioSec,
       tier,
       peakDb: toDb(peak),

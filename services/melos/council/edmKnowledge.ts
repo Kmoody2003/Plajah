@@ -12,6 +12,8 @@
 //
 // Pure TypeScript data + deterministic selectors; zero DOM, zero network, zero cloud tokens.
 
+import { WIDE_PRESET_VAULT } from './wideVault';
+
 export type EdmEraId =
   | '80s-chicago-detroit'
   | '90s-rave-french-house'
@@ -1339,6 +1341,8 @@ export const EDM_PRESET_VAULT: Record<string, GenrePresetVault> = {
       { engine: 'volta', preset: 'volta-blade-runner-cs80', credit: 'VOLTA (CS-80 Cinema Brass)' },
     ],
   },
+  // The wider palette (hip-hop, R&B, rock, jazz, pop, latin, afro, funk, dark house, tribal).
+  ...WIDE_PRESET_VAULT,
 };
 
 /**

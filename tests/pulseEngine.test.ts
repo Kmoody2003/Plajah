@@ -58,6 +58,7 @@ import {
   sectionAt,
   PulseAudioBudget,
   provisionalAudioTier,
+  canBufferStudio,
   planDjTransition,
   beatToRampSec,
   secToRampBeat,
@@ -251,8 +252,8 @@ describe('Pulse 8.3 — 24/7 Broadcast Schedule & EPG', () => {
 });
 
 describe('Pulse 8.3 — Track Generation, Listener-Unique Sections & Chora/MIDI Export', () => {
-  it('generates rich multi-seat tracks and valid SMF Type-1 MIDI across all 26 EDM & Global House styles', () => {
-    assert.equal(PULSE_STYLES.length, 26);
+  it('generates rich multi-seat tracks and valid SMF Type-1 MIDI across every Pulse style (EDM, global house and the wider palette)', () => {
+    assert.equal(PULSE_STYLES.length, 38);
     for (const style of PULSE_STYLES) {
       const plan = makeStandalonePlan({ seed: 1000 + style.id.length * 97, styleId: style.id, bars: 80 });
       const track = generatePulseTrack(plan, { deviceSeed: 0xdeadbeef, ephemeralSalt: 42 });
@@ -262,9 +263,14 @@ describe('Pulse 8.3 — Track Generation, Listener-Unique Sections & Chora/MIDI 
       assert.ok(track.hits.some((h) => h.drum === 'crash'), `${style.id} should have crash cymbal accents`);
       assert.ok(track.notes.length > 150, `${style.id} should have rich multi-seat synth notes`);
       assert.ok(track.automation.length > 10, `${style.id} should have macro filter automation`);
-      assert.ok(track.fx.some((f) => f.kind === 'riser'), `${style.id} should include risers`);
-      assert.ok(track.fx.some((f) => f.kind === 'subImpact'), `${style.id} should include drop sub-impacts`);
-      assert.ok(track.fx.some((f) => f.kind === 'downlifter'), `${style.id} should include drop downlifters`);
+      if (style.mix === 'band') {
+        // A played band record (jazz, soul, rock, funk, boom-bap) carries no club ear candy.
+        assert.ok(!track.fx.some((f) => f.kind === 'riser' || f.kind === 'subImpact' || f.kind === 'downlifter' || f.kind === 'reverseCrash'), `${style.id} (band mix) should have no club FX`);
+      } else {
+        assert.ok(track.fx.some((f) => f.kind === 'riser'), `${style.id} should include risers`);
+        assert.ok(track.fx.some((f) => f.kind === 'subImpact'), `${style.id} should include drop sub-impacts`);
+        assert.ok(track.fx.some((f) => f.kind === 'downlifter'), `${style.id} should include drop downlifters`);
+      }
 
       // Verify all 5 seats participate
       const seats = new Set(track.notes.map((n) => n.seat));
@@ -466,6 +472,17 @@ describe('Pulse 8.3 — Smart TV & Android Adaptive Audio Budget', () => {
     assert.equal(provisionalAudioTier({ perfTier: 'low', isTV: false }), 'tv-fast');
     assert.equal(provisionalAudioTier({ perfTier: 'high', isTV: false, hasAudioWorklet: false }), 'tv-fast');
     assert.equal(provisionalAudioTier({ perfTier: 'high', isTV: false, hardwareConcurrency: 8, deviceMemory: 8 }), 'tv-hybrid');
+    assert.equal(provisionalAudioTier({ perfTier: 'medium', isTV: false }), 'tv-hybrid');
+  });
+
+  it('pre-buffers Studio songs only on capable computers', () => {
+    assert.equal(canBufferStudio({ perfTier: 'high', isTV: false, hardwareConcurrency: 22, deviceMemory: 16 }), true);
+    assert.equal(canBufferStudio({ perfTier: 'high', isTV: true, hardwareConcurrency: 22, deviceMemory: 16 }), false);
+    assert.equal(canBufferStudio({ perfTier: 'high', isTV: false, isAndroid: true, hardwareConcurrency: 8 }), false);
+    assert.equal(canBufferStudio({ perfTier: 'high', isTV: false, hardwareConcurrency: 22, deviceMemory: 4 }), false);
+    assert.equal(canBufferStudio({ perfTier: 'high', isTV: false, hardwareConcurrency: 6, deviceMemory: 16 }), false);
+    assert.equal(canBufferStudio({ perfTier: 'medium', isTV: false, hardwareConcurrency: 22 }), false);
+    assert.equal(canBufferStudio({ perfTier: 'high', isTV: false, hasAudioWorklet: false }), false);
   });
 
   it('auto-steps down from studio -> tv-hybrid -> tv-fast when renders approach real-time', () => {
@@ -493,6 +510,18 @@ describe('Pulse 8.3 — Smart TV & Android Adaptive Audio Budget', () => {
     const r3 = b.recordRender(180, 7.0);
     assert.equal(r3.changed, false);
     assert.equal(b.tier, 'tv-fast');
+  });
+
+  it('climbs back toward where Auto started once renders have headroom', () => {
+    const b = new PulseAudioBudget('studio');
+    b.recordRender(6600, 7.0);
+    assert.equal(b.tier, 'tv-hybrid');
+    for (let i = 0; i < 3; i++) b.recordRender(700, 7.0);
+    assert.equal(b.tier, 'tv-hybrid', 'not on the first clean phrases');
+    b.recordRender(700, 7.0);
+    assert.equal(b.tier, 'studio', 'back up after four clean phrases, not ten');
+    for (let i = 0; i < 20; i++) b.recordRender(700, 7.0);
+    assert.equal(b.tier, 'studio', 'never above the starting tier');
   });
 });
 
@@ -907,23 +936,30 @@ describe('Pulse 8.3 — Only yours: longer, and sometimes a whole verse or choru
 });
 
 describe('Pulse 8.3 — Dares: bite, rule-breaking and odd moves', () => {
-  it('spreads songs from polite to wild, with many different sets of dares', async () => {
+  it('keeps dares rare on club songs, at most one gentle lift on pop, none on band genres', async () => {
     const { makeStandalonePlan, generatePulseTrack } = await import('../services/pulse/trackGenerator');
-    const styles = ['deep-house', 'trance', 'dubstep-wobble', 'melodic-techno', 'tech-house', 'liquid-dnb'] as const;
+    const club = ['deep-house', 'trance', 'dubstep-wobble', 'melodic-techno', 'tech-house', 'liquid-dnb'] as const;
     const edges: number[] = [];
-    const sets = new Set<string>();
     const used = new Set<string>();
+    let none = 0;
     for (let i = 0; i < 48; i++) {
-      const t = generatePulseTrack(makeStandalonePlan({ seed: 900 + i * 13, styleId: styles[i % styles.length] }));
+      const t = generatePulseTrack(makeStandalonePlan({ seed: 900 + i * 13, styleId: club[i % club.length] }));
       edges.push(t.character.edge);
-      sets.add(t.character.dares.map((d) => d.id).sort().join('+'));
       for (const d of t.character.dares) used.add(d.id);
-      assert.ok(t.character.dares.length >= 1, 'every song takes at least one dare');
-      assert.ok(t.creditsLine.includes('Dares:'));
+      assert.ok(t.character.dares.length <= 2, 'a club song takes at most two dares');
+      if (!t.character.dares.length) { none++; assert.ok(!t.creditsLine.includes('Dares:')); }
+      else assert.ok(t.creditsLine.includes('Dares:'));
     }
     assert.ok(Math.min(...edges) < 0.35 && Math.max(...edges) > 0.8, `edge ${Math.min(...edges)}..${Math.max(...edges)}`);
-    assert.ok(sets.size >= 30, `${sets.size} different dare sets in 48 songs`);
-    assert.ok(used.size >= 10, `${used.size} of 11 dares used`);
+    assert.ok(none >= 8 && none <= 40, `${none} of 48 club songs take no dare`);
+    assert.ok(used.size >= 6, `${used.size} dares still in use on club songs`);
+    const gentle = new Set(['modulate', 'fakeDrop', 'tapeStop', 'beatSwitch', 'bite']);
+    for (let i = 0; i < 24; i++) {
+      const pop = generatePulseTrack(makeStandalonePlan({ seed: 400 + i * 7, styleId: (['kpop', 'anime-jpop', 'reggaeton', 'afrobeats'] as const)[i % 4] }));
+      assert.ok(pop.character.dares.length <= 1 && pop.character.dares.every((d) => gentle.has(d.id)), `pop ${pop.style.id}`);
+      const band = generatePulseTrack(makeStandalonePlan({ seed: 400 + i * 7, styleId: (['jazz-club', 'neo-soul', 'boom-bap', 'rock-drive', 'funk-disco', 'trap-soul'] as const)[i % 6] }));
+      assert.equal(band.character.dares.length, 0, `band ${band.style.id}`);
+    }
   });
 
   it('takes no dares with the council off, and the same dares on every device', async () => {

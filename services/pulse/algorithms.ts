@@ -38,6 +38,8 @@ export interface PulseDrumHit {
   vel: number;
   /** Optional pitch shift in semitones (build snare rolls, tuned log-drum/tom fills). */
   semis?: number;
+  /** Optional pan offset from the voice's own pan (-1..1), e.g. left/right hands in a roll. */
+  pan?: number;
 }
 
 export interface PulseNoteEvent {
@@ -627,6 +629,8 @@ export interface BarContext {
   section: PulseSectionKind;
   dropNumber: number; // 1 = Drop 1, 2 = Drop 2 (bigger!)
   energy: number;
+  /** The section's real energy when `energy` is lifted for drop-style writing (song verses). */
+  songEnergy?: number;
   chord: ResolvedChord;
   nextChord: ResolvedChord;
   keyPc: number;
@@ -1677,6 +1681,84 @@ export function composeBarBass(
   }
 
   switch (style.bassPattern) {
+    case 'walking-jazz': {
+      // Upright walking bass, four to the bar: root, a chord tone, a passing or chord tone, then a
+      // chromatic or scale step into the next chord's root. A ghosted triplet skip now and then.
+      const lo = 28, hi = 50;
+      const fit = (m: number) => { let x = m; while (x > hi) x -= 12; while (x < lo) x += 12; return x; };
+      const r0 = placePcInRange(ctx.chord.bassPc, 31, 43);
+      const tones = ctx.chord.pcs.map((pc) => fit(r0 + (((pc - ctx.chord.rootPc) % 12) + 12) % 12));
+      const third = tones[1] ?? r0 + 4;
+      const fifthT = tones[2] ?? r0 + 7;
+      const nr = placePcInRange(ctx.nextChord.bassPc, 31, 43);
+      const up = r() < 0.5;
+      const two = up ? fit(third) : fit(fifthT - 12 >= lo ? fifthT - 12 : fifthT);
+      const three = up ? fit(fifthT) : fit(snapToScale(two - 2, ctx.keyPc, ctx.scaleId || style.scales[0]));
+      const four = fit(r() < 0.6 ? (nr > three ? nr - 1 : nr + 1) : snapToScale(nr + (nr > three ? -2 : 2), ctx.keyPc, ctx.scaleId || style.scales[0]));
+      const line = [fit(r0), two, three, four];
+      for (let q = 0; q < 4; q++) {
+        out.push({ beat: t + q, seat: 'bass', midi: line[q], vel: clampVel((q === 0 ? 0.86 : q === 2 ? 0.8 : 0.74) + (r() - 0.5) * 0.08), len: 0.92 });
+      }
+      if (r() < 0.16) out.push({ beat: t + 2.667, seat: 'bass', midi: line[2], vel: 0.42, len: 0.25 });
+      break;
+    }
+    case 'rock-eighths': {
+      // Picked eighths on the root, accents on the beat; the last bar of four walks up to the change.
+      const barIn4 = ctx.bar % 4;
+      for (let e = 0; e < 8; e++) {
+        let m = root;
+        if (barIn4 === 3 && e >= 6) m = e === 6 ? fifth : approach;
+        push(e * 2, m, 0.4, (e % 2 === 0 ? 0.9 : 0.74) + (r() - 0.5) * 0.06, false, e === 0);
+      }
+      break;
+    }
+    case 'boom-bap-sub': {
+      // Sits with the kick and leaves the snare alone: a long root, a pickup, a late answer.
+      const barIn2 = ctx.bar % 2;
+      push(0, root, 1.3, 0.92, false, true);
+      push(7, barIn2 ? fifth : root, 0.45, 0.8);
+      push(10, root, 0.9, 0.86);
+      if (barIn2 && r() < 0.5) push(14, approach, 0.35, 0.72, true);
+      break;
+    }
+    case '808-glide': {
+      // Long tuned 808 notes that glide: up to the octave or down a fifth before the bar turns.
+      const barIn4 = ctx.bar % 4;
+      push(0, root, 2.4, 0.96, false, true);
+      if (barIn4 % 2 === 0) push(10, root, 1.2, 0.86);
+      else push(10, barIn4 === 3 ? approach : oct, 1.2, 0.88, true, false, undefined, undefined, undefined, false, barIn4 === 3 ? undefined : 12);
+      if (isDrop && barIn4 === 1) push(14, fifth, 0.4, 0.8, true);
+      break;
+    }
+    case 'dembow-bass': {
+      // Reggaeton: the bass breathes with the dembow, 3+3+2.
+      push(0, root, 0.7, 0.94, false, true);
+      push(6, root, 0.45, 0.82);
+      push(8, ctx.bar % 2 ? fifth : root, 0.7, 0.88);
+      push(14, ctx.bar % 4 === 3 ? approach : root, 0.4, 0.78, ctx.bar % 4 === 3);
+      break;
+    }
+    case 'pop-octave': {
+      // J-pop / K-pop: eighths bouncing root to octave in the chorus, held roots with pickups elsewhere.
+      if ((ctx.songEnergy ?? ctx.energy) >= 0.85) {
+        for (let e = 0; e < 8; e++) push(e * 2, e % 2 ? oct : root, 0.38, e % 2 ? 0.8 : 0.92, false, e === 0);
+      } else {
+        push(0, root, 1.4, 0.86, false, true);
+        push(6, root, 0.4, 0.74);
+        push(8, ctx.bar % 2 ? fifth : root, 1.2, 0.82);
+        if (ctx.bar % 4 === 3) push(14, approach, 0.4, 0.76, true);
+      }
+      break;
+    }
+    case 'neo-soul-slide': {
+      // Lazy and behind the beat: a long root, a slide into the fifth, a ghost on the "and" of four.
+      const late = 0.03;
+      out.push({ beat: t + late, seat: 'bass', midi: root, vel: 0.88, len: 1.5 });
+      out.push({ beat: t + 2.5 + late, seat: 'bass', midi: fifth - 1, vel: 0.6, len: 0.2 });
+      out.push({ beat: t + 2.75 + late, seat: 'bass', midi: fifth, vel: 0.82, len: 0.9, slide: true });
+      if (r() < 0.6) out.push({ beat: t + 3.5 + late, seat: 'bass', midi: approach, vel: 0.58, len: 0.4, slide: true });
+      break;
+    }
     case 'booty-808': {
       // Trunk-rattling Detroit / Miami Booty Bass 808: deep sustained sub booms + elastic octave pitch slides!
       const barIn4 = ctx.bar % 4;
@@ -2274,6 +2356,78 @@ export function composeBarHarmony(
   };
 
   switch (style.harmonyStyle) {
+    case 'jazz-comp': {
+      // Rootless voicings (the bass has the root), comped on the swing triplet grid: Charleston,
+      // off-beat pushes and anticipations, short and conversational, never the same two bars running.
+      const rootless = voicing.length > 3 ? voicing.slice(1) : voicing;
+      const pats: Array<Array<[number, number]>> = [
+        [[0, 0.5], [1.667, 0.9]],
+        [[0.667, 0.4], [2.667, 0.6]],
+        [[1.667, 0.5], [3.667, 0.3]],
+        [[0, 1.6], [2.667, 0.4]],
+        [[0.667, 0.3], [1.667, 0.3], [3.0, 0.6]],
+      ];
+      const pat = pats[(ctx.bar * 7 + (motif.hook ? 3 : 0)) % pats.length];
+      for (const [b, len] of pat) {
+        for (let i = 0; i < rootless.length; i++) {
+          notes.push({ beat: t + b + i * 0.006, seat: 'harmony', midi: rootless[i], vel: clampVel(velBase * (0.66 + (b % 1 === 0 ? 0.1 : 0.16))), len });
+        }
+      }
+      break;
+    }
+    case 'rock-power': {
+      // Power chords: palm-muted eighths in the verses, open ringing strums in the chorus.
+      const r0 = placePcInRange(ctx.chord.rootPc, 40, 51);
+      const pow = [r0, r0 + 7, r0 + 12];
+      if ((ctx.songEnergy ?? ctx.energy) >= 0.85) {
+        pushStrummedChord(0, pow, velBase * 0.98, 1.9, 0.01, true);
+        pushStrummedChord(8, pow, velBase * 0.9, 1.4, 0.01);
+        pushStrummedChord(14, pow, velBase * 0.84, 0.45, 0.008);
+      } else {
+        for (let e = 0; e < 8; e++) pushStrummedChord(e * 2, pow.slice(0, 2), velBase * (e % 2 ? 0.66 : 0.8), 0.22, 0.004, e === 0);
+      }
+      break;
+    }
+    case 'soul-keys': {
+      // Neo-soul / R&B keys: lush chord laid back, a re-hit on the "a" of two, and the next chord
+      // anticipated on the "and" of four, with a grace slide into the top voice.
+      const late = 0.03;
+      const top = voicing[voicing.length - 1];
+      notes.push({ beat: t + late, seat: 'harmony', midi: top - 1, vel: clampVel(velBase * 0.5), len: 0.08 });
+      for (let i = 0; i < voicing.length; i++) notes.push({ beat: t + late + 0.02 + i * 0.012, seat: 'harmony', midi: voicing[i], vel: clampVel(velBase * (0.78 + i * 0.04)), len: 1.55 });
+      for (let i = 0; i < voicing.length; i++) notes.push({ beat: t + 1.75 + late + i * 0.01, seat: 'harmony', midi: voicing[i], vel: clampVel(velBase * 0.58), len: 0.5 });
+      if (ctx.bar % 2 === 1) for (let i = 0; i < voicing.length; i++) notes.push({ beat: t + 3.5 + late + i * 0.012, seat: 'harmony', midi: voicing[i], vel: clampVel(velBase * 0.7), len: 0.45 });
+      break;
+    }
+    case 'pop-piano-drive': {
+      // J-pop / K-pop piano: busy eighths in the chorus with 3-3-2 accents and a top-octave sparkle,
+      // half-note chords with a syncopated push in the verses.
+      const sparkle = [...voicing, Math.min(88, (voicing[voicing.length - 1] ?? 72) + 12)];
+      if ((ctx.songEnergy ?? ctx.energy) >= 0.85) {
+        for (let e = 0; e < 8; e++) {
+          const acc = e === 0 || e === 3 || e === 6;
+          pushStrummedChord(e * 2, acc ? sparkle : voicing, velBase * (acc ? 0.96 : 0.7), acc ? 0.45 : 0.3, 0.006, acc);
+        }
+      } else {
+        pushStrummedChord(0, voicing, velBase * 0.86, 1.8, 0.01, true);
+        pushStrummedChord(6, voicing, velBase * 0.7, 0.4, 0.008);
+        pushStrummedChord(8, voicing, velBase * 0.8, 1.6, 0.01);
+      }
+      break;
+    }
+    case 'boom-bap-chop': {
+      // A chopped sample loop: the chord hit and held, then re-triggered short off the beat.
+      pushStrummedChord(0, voicing, velBase * 0.9, 1.4, 0.004, true);
+      pushStrummedChord(11, voicing, velBase * 0.72, 0.35, 0.004);
+      pushStrummedChord(14, voicing, velBase * 0.78, 0.4, 0.004);
+      break;
+    }
+    case 'dembow-plucks': {
+      // Reggaeton plucks on the dembow's off-beats, the second bar answering the first.
+      const steps = ctx.bar % 2 === 0 ? [3, 6, 11, 14] : [3, 8, 11];
+      for (const st of steps) pushStrummedChord(st, voicing, velBase * (st === 3 || st === 11 ? 0.88 : 0.72), 0.3, 0.012, st === 3);
+      break;
+    }
     case 'flute-counter': {
       // Dubstep Haunting Flute Call-and-Response: leaves Bars 0 & 2 clean for the Colossus Wobble
       // & Razor Stabs, then swoops into Bars 1 & 3 response pockets with a key-anchored singing motif!

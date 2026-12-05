@@ -12,6 +12,7 @@
 import { planSet, type TrackPlan } from './schedule';
 import { generatePulseTrack, type PulseTrack } from './trackGenerator';
 import { pulseTrackToGrooveDoc } from './toGrooveDoc';
+import { isTasteDay, tasteDayOf, type PulseTaste } from './taste';
 import type { GrooveDoc } from '../melos/beats/grooveDoc';
 
 /** How long after a song ends it can still be sent to Chora Studio. One constant, on purpose. */
@@ -34,6 +35,8 @@ export interface PulseRemixTicket {
   deviceSeed?: number;
   /** The one-time salt the player composed the song's unique section with. */
   ephemeralSalt?: number;
+  /** The taste snapshot day the player composed with (services/pulse/taste.ts), if any. */
+  tasteDay?: string;
 }
 
 export interface PulseSongWindow {
@@ -67,6 +70,11 @@ export function parseRemixTicket(raw: unknown): PulseRemixTicket | null {
     if (!isU32(r.ephemeralSalt)) return null;
     t.ephemeralSalt = r.ephemeralSalt;
   }
+  if (r.tasteDay !== undefined && r.tasteDay !== null) {
+    // A song composes with the snapshot of the day it starts on, nothing else.
+    if (!isTasteDay(r.tasteDay) || r.tasteDay !== tasteDayOf(hourMs + Math.round((planSet(hourMs).tracks[index]?.startSec ?? 0) * 1000))) return null;
+    t.tasteDay = r.tasteDay;
+  }
   return t;
 }
 
@@ -90,11 +98,11 @@ export function checkRemixWindow(ticket: Pick<PulseRemixTicket, 'hourMs' | 'inde
 }
 
 /** Rebuild the exact song the player composed (same options as services/fast/pulseBroadcast.ts). */
-export function rebuildPulseSong(ticket: PulseRemixTicket, plan: TrackPlan): PulseTrack {
+export function rebuildPulseSong(ticket: PulseRemixTicket, plan: TrackPlan, taste?: PulseTaste | null): PulseTrack {
   const personal = ticket.deviceSeed !== undefined;
   return generatePulseTrack(plan, personal
-    ? { deviceSeed: ticket.deviceSeed, enableUniqueSection: true, ephemeralSalt: ticket.ephemeralSalt, unrepeatable: true }
-    : {});
+    ? { deviceSeed: ticket.deviceSeed, enableUniqueSection: true, ephemeralSalt: ticket.ephemeralSalt, unrepeatable: true, taste }
+    : { taste });
 }
 
 /** One project per song per account: claiming twice opens the same project, never a copy. */
@@ -123,8 +131,9 @@ export function buildPulseRemixProject(
   plan: TrackPlan,
   ownerUid: string,
   claimedAtMs: number,
+  taste?: PulseTaste | null,
 ): { doc: GrooveDoc; origin: PulseRemixOrigin; track: PulseTrack } {
-  const track = rebuildPulseSong(ticket, plan);
+  const track = rebuildPulseSong(ticket, plan, taste);
   const doc = pulseTrackToGrooveDoc(track, ownerUid);
   doc.id = remixProjectId(ticket);
   doc.name = `${track.title} · Pulse 8.3 remix`;

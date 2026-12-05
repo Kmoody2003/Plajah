@@ -6,6 +6,7 @@
 // and The Pressing mastering chain.
 
 import type { PulseKitSpec } from './pulseKit';
+import { WIDE_STYLES } from './stylesWide';
 
 export type PulseStyleId =
   | 'deep-house'
@@ -33,7 +34,20 @@ export type PulseStyleId =
   | 'glitchcore'
   | 'trap-festival'
   | 'hardstyle'
-  | 'vyra-melodic';
+  | 'vyra-melodic'
+  // The wider palette (stylesWide.ts)
+  | 'boom-bap'
+  | 'trap-soul'
+  | 'neo-soul'
+  | 'rock-drive'
+  | 'jazz-club'
+  | 'dark-house'
+  | 'anime-jpop'
+  | 'kpop'
+  | 'tribal-techno'
+  | 'reggaeton'
+  | 'afrobeats'
+  | 'funk-disco';
 
 export type PulseSynthEngine = 'bajo' | 'onda' | 'aura' | 'volta' | 'lyra' | 'vela';
 export type PulseFormId = 'club' | 'anthem' | 'roller' | 'hypnotic' | 'halftime';
@@ -139,7 +153,14 @@ export interface PulseStyleDef {
     | 'riddim-chop'
     | 'grime-eski'
     | 'glitch-stutter'
-    | 'hardstyle-reverse';
+    | 'hardstyle-reverse'
+    | 'walking-jazz'
+    | 'rock-eighths'
+    | 'boom-bap-sub'
+    | '808-glide'
+    | 'dembow-bass'
+    | 'pop-octave'
+    | 'neo-soul-slide';
   /** Drum groove archetype. */
   drumGroove:
     | 'four-floor'
@@ -172,7 +193,13 @@ export interface PulseStyleDef {
     | 'ukg-organ'
     | 'amapiano-keys'
     | 'flute-counter'
-    | 'razor-stabs';
+    | 'razor-stabs'
+    | 'jazz-comp'
+    | 'rock-power'
+    | 'soul-keys'
+    | 'pop-piano-drive'
+    | 'boom-bap-chop'
+    | 'dembow-plucks';
   /** Lead / arp style. */
   leadStyle:
     | 'melodic-hook'
@@ -197,6 +224,12 @@ export interface PulseStyleDef {
   /** Visual scene preference & OKLCH hue bias. */
   scene: PulseSceneId;
   hueBias: number;
+  /**
+   * How the record is mixed. 'club' (default): kick-locked pumping with a fixed minimum depth,
+   * risers, sub drops and downlifters. 'pop': lighter pumping, risers kept. 'band': a played record
+   * (soul, jazz, rock, funk, boom-bap): no forced pump, the lead never ducks, no club ear candy.
+   */
+  mix?: 'club' | 'pop' | 'band';
   mastering: PulseMasteringRecipe;
   /** Session Band drummer persona credit for the showcase lower-third. */
   drummerCredit: string;
@@ -204,7 +237,7 @@ export interface PulseStyleDef {
 
 const C = 0, D = 2, Eb = 3, E = 4, F = 5, Fs = 6, G = 7, Ab = 8, A = 9, Bb = 10, B = 11;
 
-export const PULSE_STYLES: readonly PulseStyleDef[] = [
+const EDM_STYLES: readonly PulseStyleDef[] = [
   {
     id: 'deep-house',
     name: 'Deep House',
@@ -848,6 +881,10 @@ export const PULSE_STYLES: readonly PulseStyleDef[] = [
     clubCharts: [
       { name: 'Yearning Supersaw', chart: 'IVmaj9 | V | vi7 | iii7' },
       { name: 'Neon Horizon', chart: 'vi9 | IVmaj9 | Imaj9 | V' },
+      // Minor-key future bass, so minor songs get charts written for a minor tonic.
+      { name: 'Midnight Supersaw', chart: 'i9 | bVImaj9 | bIIImaj9 | bVII' },
+      { name: 'Glass Heart', chart: 'bVImaj9 | bVII | i9 | v7' },
+      { name: 'Rainy Signal', chart: 'i9 | iv9 | bVIImaj7 | bIIImaj9' },
     ],
     bpm: [142, 156],
     defaultBpm: 150,
@@ -1367,6 +1404,9 @@ export const PULSE_STYLES: readonly PulseStyleDef[] = [
     drummerCredit: 'VYRA · MEKA Pulse Kit',
   },
 ];
+
+/** Every style: the EDM registry above plus the wider palette (hip-hop, R&B, rock, jazz, pop, latin…). */
+export const PULSE_STYLES: readonly PulseStyleDef[] = [...EDM_STYLES, ...WIDE_STYLES];
 
 export const PULSE_STYLE_MAP: Record<PulseStyleId, PulseStyleDef> = Object.fromEntries(
   PULSE_STYLES.map((s) => [s.id, s]),
