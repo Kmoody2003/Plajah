@@ -53,14 +53,15 @@ export const DEFAULT_PERSONAS: Record<PersonaKey, PersonaConfig> = {
     brandColor: '#A855F7',
     haloClass: 'shadow-[0_-4px_24px_rgba(168,85,247,0.22)] border-t border-purple-500/30',
     gradient: 'linear-gradient(135deg, #6B0099 0%, #D40055 50%, #FF8C00 100%)',
-    defaultView: 'DASHBOARD',
+    defaultView: 'FEED',
     notificationCount: 2,
+    // Social first (the familiar starting point); every other home is under Explore.
     tabs: [
-      { id: 'DASHBOARD', label: 'Home', icon: Home },
+      { id: 'FEED', label: 'Social', icon: Rss },
       { id: 'MUSIC', label: 'Chora', icon: Music2 },
       { id: 'VIDEOS', label: 'Reello', icon: VideoIcon },
       { id: 'CHAT', label: 'Chat', icon: MessageSquare },
-      { id: 'FEED', label: 'Social', icon: Rss },
+      { id: 'DASHBOARD', label: 'Explore', icon: Compass },
     ],
   },
   business: {

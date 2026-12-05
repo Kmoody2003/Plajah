@@ -10,16 +10,23 @@ test('new UX opens the signed-in profile on desktop after login', () => {
   );
 });
 
-test('classic UX keeps desktop users on dashboard after login', () => {
+test('classic UX lands desktop users on Plajah Social after login', () => {
   assert.equal(
     resolvePostLoginDefaultView({ isTV: false, isMobileDevice: false, shellNextEnabled: false }),
-    'DASHBOARD'
+    'FEED'
   );
 });
 
-test('mobile users still land on music after login', () => {
+test('mobile users land on Plajah Social after login', () => {
   assert.equal(
     resolvePostLoginDefaultView({ isTV: false, isMobileDevice: true, shellNextEnabled: true }),
-    'MUSIC'
+    'FEED'
+  );
+});
+
+test('TV keeps its lean-back home', () => {
+  assert.equal(
+    resolvePostLoginDefaultView({ isTV: true, isMobileDevice: false, shellNextEnabled: true }),
+    'DASHBOARD'
   );
 });

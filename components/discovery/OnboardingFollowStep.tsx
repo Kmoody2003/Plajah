@@ -2,9 +2,10 @@
 // people (preselected, individually toggleable). Fully skippable — nothing here is a wall.
 // Seeds real `follows` docs via followUser (private accounts get a follow request instead).
 //
-// Mounted by components/Onboarding.tsx as its last page when a viewer profile is supplied.
+// Mounted by components/Onboarding.tsx as its second page when a viewer profile is supplied,
+// seeded with the interests picked on page one (skipInterests).
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Sparkles } from 'lucide-react';
 import type { UserProfile } from '../../types';
 import { followUser, updateUserProfile } from '../../services/backendService';
@@ -18,18 +19,33 @@ const INTERESTS = [
   'Fitness', 'Travel', 'Comedy', 'Fashion', 'Photography', 'Learning', 'Business', 'Nature',
 ];
 export const MIN_FOLLOWS = 5;
+
+/** Union of two interest lists, case-insensitive, keeping first-seen spelling and order. */
+function mergeInterests(a: string[], b: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const i of [...a, ...b]) {
+    const k = i.toLowerCase();
+    if (!seen.has(k)) { seen.add(k); out.push(i); }
+  }
+  return out;
+}
 const MAX_SEED = 12;
 
 export interface OnboardingFollowStepProps {
   viewer: UserProfile;
+  /** Interests already picked earlier in onboarding; merged with the viewer's saved ones. */
+  initialInterests?: string[];
+  /** Skip the interest chips and open straight on suggested people (interests came from an earlier step). */
+  skipInterests?: boolean;
   /** Called after following (count) or when the user skips (0). */
   onDone?: (followed: number) => void;
   className?: string;
 }
 
-const OnboardingFollowStep: React.FC<OnboardingFollowStepProps> = ({ viewer, onDone, className = '' }) => {
-  const [picked, setPicked] = useState<string[]>(viewer.publicInterests ?? []);
-  const [stage, setStage] = useState<'interests' | 'people'>('interests');
+const OnboardingFollowStep: React.FC<OnboardingFollowStepProps> = ({ viewer, initialInterests, skipInterests = false, onDone, className = '' }) => {
+  const [picked, setPicked] = useState<string[]>(() => mergeInterests(viewer.publicInterests ?? [], initialInterests ?? []));
+  const [stage, setStage] = useState<'interests' | 'people'>(skipInterests ? 'people' : 'interests');
   const [selected, setSelected] = useState<Set<string> | null>(null);
   const [busy, setBusy] = useState(false);
   const [followed, setFollowed] = useState<number | null>(null);
@@ -45,14 +61,27 @@ const OnboardingFollowStep: React.FC<OnboardingFollowStepProps> = ({ viewer, onD
     return next;
   });
 
-  const goPeople = async () => {
-    setStage('people');
-    // Interests are what other people match on, so saving them is the point; only write if changed.
+  // Interests are what other people match on, so saving them is the point; only write if changed.
+  const saveInterests = async (next: string[]) => {
     const prev = viewer.publicInterests ?? [];
-    if (picked.length && picked.join('|') !== prev.join('|')) {
-      try { await updateUserProfile(viewer.uid, { publicInterests: picked } as Partial<UserProfile>); clearDiscoveryCache(viewer.uid); } catch { /* non-fatal */ }
+    if (next.length && next.join('|') !== prev.join('|')) {
+      try { await updateUserProfile(viewer.uid, { publicInterests: next } as Partial<UserProfile>); clearDiscoveryCache(viewer.uid); } catch { /* non-fatal */ }
     }
   };
+
+  const goPeople = async () => {
+    setStage('people');
+    await saveInterests(picked);
+  };
+
+  // When interests came from an earlier onboarding step, persist them once on mount.
+  const savedOnMount = useRef(false);
+  useEffect(() => {
+    if (!skipInterests || savedOnMount.current) return;
+    savedOnMount.current = true;
+    void saveInterests(picked);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [skipInterests]);
 
   const followSelected = async () => {
     setBusy(true);

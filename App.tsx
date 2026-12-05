@@ -327,12 +327,14 @@ import {
 // school-provisioned/verified-teacher/school-admin) get an education-tailored bar —
 // Academia (their role landing) + Labs up front, Chat (education-scoped: canDM policy +
 // no Nibbles), and the media apps (Chora/Reello/…) demoted into the "More" overflow.
+// Social leads: it's the familiar starting point, and the full set of homes lives one tap
+// away under Explore (the all-homes dashboard) instead of competing for the first tap.
 const DEFAULT_BOTTOM_TABS = [
-  { id: 'MUSIC',     icon: Music2,        label: 'Chora'  },
-  { id: 'VIDEOS',    icon: VideoIcon,     label: 'Reello' },
-  { id: 'DASHBOARD', icon: Home,          label: 'Home'   },
-  { id: 'CHAT',      icon: MessageSquare, label: 'Chat'   },
-  { id: 'FEED',      icon: Rss,           label: 'Social' },
+  { id: 'FEED',      icon: Rss,           label: 'Social'  },
+  { id: 'MUSIC',     icon: Music2,        label: 'Chora'   },
+  { id: 'VIDEOS',    icon: VideoIcon,     label: 'Reello'  },
+  { id: 'CHAT',      icon: MessageSquare, label: 'Chat'    },
+  { id: 'DASHBOARD', icon: Compass,       label: 'Explore' },
 ];
 // The education bar is ROLE-AWARE. One bar for every school account meant a teacher and a
 // twelve-year-old got the identical five tabs, so neither got the one thing they open the app
@@ -1846,13 +1848,13 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   // Curated primary destinations for the compact top bar (Concept C). The full sidebar
   // config still lives in the vertical rail; the bar shows the headline pages + "More".
   const barPages: NavPage[] = [
-    { id: 'DASHBOARD', label: 'Home', icon: Home },
+    { id: 'FEED', label: 'Social', icon: Rss },
+    { id: 'DASHBOARD', label: 'Explore', icon: Compass },
     { id: 'MUSIC', label: 'Chora', icon: Music2 },
     { id: 'VIDEOS', label: 'Reello', icon: VideoIcon },
     { id: 'MOVIES_TV', label: 'Cinema', icon: Film },
     { id: 'PLAJAH_SPORTS', label: 'Sports', icon: Zap },
     { id: 'BOOKS', label: 'Lorea', icon: BookOpen },
-    { id: 'FEED', label: 'Social', icon: Rss },
     { id: 'CHAT', label: 'Chat', icon: MessageSquare },
     { id: 'GAMES', label: 'Games', icon: Gamepad2 },
     { id: 'APPS', label: 'Apps', icon: AppWindow },
@@ -3084,9 +3086,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         const pendingPortal = onLanding ? peekPortalSignIn() : null;
         const holdForChooser = onLanding && !pendingPortal && !getPlatformInfo().isTV && !isWindowsApp();
         if (holdForChooser) setPortalChooser(true);
-        // Immediately route away from LANDING — device-aware, with a dedicated
-        // profile landing for the enabled New UX shell. Otherwise new users end up
-        // on the dashboard and never see their own profile page after login.
+        // Immediately route away from LANDING — device-aware. Phones and the web open on
+        // Plajah Social (a familiar feed that points into the rest of Plajah) rather than
+        // the all-homes dashboard; the New UX shell keeps its profile landing on desktop.
         setViewInternal(prev => {
           if (prev === 'LANDING' && (pendingPortal || holdForChooser)) return prev;
           if (prev === 'LANDING') {
@@ -3112,11 +3114,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               setTheme('BIG_SCREEN');
               return getTvHome();
             }
-            if (isMobileDevice) {
-              setTheme('PHONE');
-              return 'MUSIC';
-            }
-            return 'DASHBOARD';
+            if (isMobileDevice) setTheme('PHONE');
+            return nextView;
           }
           return prev;
         });
@@ -8343,8 +8342,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           )}
 
           {/* First-login onboarding — runs AFTER the Welcome Package letter (its "Continue"
-              opens this). Two pages: "what brings you here?" + the Homes & Studios map,
-              then lands the user on their chosen home. */}
+              opens this). "What are you into?" → "Find your people" → the Homes & Studios
+              map, then lands the user on Plajah Social (or the dashboard via "show me everything"). */}
           {showFirstRunOnboarding && (
             <Suspense fallback={null}>
               <Onboarding viewer={userProfile} onDone={(home) => { setShowFirstRunOnboarding(false); handleGlobalNavigate(home); }} />
