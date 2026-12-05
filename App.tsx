@@ -3207,7 +3207,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
 
         if (p && !p.welcomeAchievementShown && firstTime('welcome_achievement')) {
           setShowWelcomeAchievement(true);
-          updateUserProfile(u.uid, { welcomeAchievementShown: true, totalPoints: (p.totalPoints || 0) + 100 } as any).catch(() => {});
+          // totalPoints is server-only: the server pays the 100 once (claim doc) and sets welcomeAchievementShown.
+          import('./services/pointsAwardClient').then(({ claimPointsAward }) => claimPointsAward('welcome')).catch(() => {});
         }
 
         if (p && !p.hasCompletedOnboarding && !LAUNCHED_VIA_SHARE && firstTime('welcome_package')) {

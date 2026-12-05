@@ -45,6 +45,8 @@
     "test:phi-rules": "node scripts/testPhiRules.mjs",
     "test:experiences": "npx tsx --test tests/dossierExperiences.test.ts",
     "test:experiences-rules": "node scripts/testExperiencesRules.mjs",
+    "test:points-rules": "node scripts/testPointsRules.mjs",
+    "test:points": "tsx --test tests/pointsAwardsRoute.test.ts",
     "dossier:upload-experiences": "npx tsx scripts/dossier/uploadExperiences.ts",
     "test:hq": "npx tsx --test tests/contentHqEntitlements.test.ts",
     "test:discovery": "npx tsx --test tests/discovery.test.ts",

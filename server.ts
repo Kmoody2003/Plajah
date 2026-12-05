@@ -69,6 +69,7 @@ import { createPodRouter, fulfillPodOrderFromStripe } from './routes/pod';
 import { createBookVaultRouter } from './routes/bookVault';
 import { createMusicDownloadRouter } from './routes/musicDownload';
 import { createFastVoteRouter } from './routes/fastVote';
+import { createPointsAwardsRouter, firestoreRestIO as pointsFirestoreIO } from './routes/pointsAwards';
 import { createMuseumRouter } from './routes/museum';
 import { createDataCommonsRouter } from './routes/dataCommons';
 import { createGrantsRouter } from './routes/grants';
@@ -13709,6 +13710,11 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   });
   fastVotePledgeHook = fastVote.onPledgeCheckoutCompleted;
   app.use(fastVote.router);
+  // users/{uid}.totalPoints is server-only (firestore.rules): client-triggered awards are verified and paid here.
+  app.use(createPointsAwardsRouter({
+    authMiddleware, requireRegisteredUser, limiter: apiLimiter,
+    ...pointsFirestoreIO(() => firestoreAuthHeaders()),
+  }));
   app.use(createMuseumRouter({ limiter: apiLimiter }));
   app.use(createDataCommonsRouter({ limiter: apiLimiter }));
   app.use(createGrantsRouter({ limiter: apiLimiter }));

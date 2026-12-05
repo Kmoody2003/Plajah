@@ -34,12 +34,15 @@ service cloud.firestore {
     }
 
     // Profile fields that carry platform privilege. Never settable or changeable by the account owner.
+    // totalPoints is SERVER-ONLY too: every award is paid by the server (routes/pointsAwards.ts), never a client.
     function noPlatformPrivilegeGrab(newData) {
-      return newData.get('role', 'user') == 'user' && newData.get('isAdmin', false) == false;
+      return newData.get('role', 'user') == 'user' && newData.get('isAdmin', false) == false
+          && newData.get('totalPoints', 0) == 0;
     }
     function platformPrivilegeUnchanged(newData, oldData) {
       return newData.get('role', null) == oldData.get('role', null)
-          && newData.get('isAdmin', null) == oldData.get('isAdmin', null);
+          && newData.get('isAdmin', null) == oldData.get('isAdmin', null)
+          && newData.get('totalPoints', 0) == oldData.get('totalPoints', 0);
     }
 
     // Child safety: the fields that decide whether an account is walled as a child. A child
@@ -1187,7 +1190,8 @@ service cloud.firestore {
                       // A managed employee profile is managed by its creator, or by the employer
                       // org's admins (roster/role/badge edits, and owner-initiated claim linking).
                       (isAuthenticated() &&
-                       resource.data.isEmployee == true && (
+                       resource.data.isEmployee == true &&
+                       request.resource.data.get('totalPoints', 0) == resource.data.get('totalPoints', 0) && (
                          resource.data.managedByUid == request.auth.uid ||
                          request.auth.uid in get(/databases/$(database)/documents/organizations/$(resource.data.employerOrgId)).data.admins
                        )) ||
