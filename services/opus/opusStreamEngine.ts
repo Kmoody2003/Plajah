@@ -14,6 +14,7 @@
 
 import type { SerializedOpusScore } from './opusRendererCore';
 import type { OpusWorkerIn, OpusWorkerOut } from './opusRender.worker';
+import type { SampledChairs } from './sampledChairs';
 import type { AcousticVenueId, OpusRigId, OpusScore, OpusTelemetry } from './types';
 
 async function loadPlajahWasmModule(): Promise<WebAssembly.Module> {
@@ -74,6 +75,7 @@ class OpusDeck {
   private venue: AcousticVenueId;
   private hallMix: number;
   private roomAir: boolean;
+  private readonly samples: SampledChairs | undefined;
 
   private running = false;
   private disposed = false;
@@ -114,10 +116,12 @@ class OpusDeck {
       venue?: AcousticVenueId;
       hallMix?: number;
       roomAir?: boolean;
+      samples?: SampledChairs;
       onApproachingEnd?: () => void;
       onComplete?: () => void;
     } = {},
   ) {
+    this.samples = opts.samples;
     this.ctx = ctx;
     this.score = score;
     const init = pickInitialSampleRate(ctx.sampleRate);
@@ -282,6 +286,7 @@ class OpusDeck {
         venue: this.venue,
         hallMix: this.hallMix,
         roomAir: this.roomAir,
+        samples: this.samples,
       };
       worker.postMessage(initMsg);
     });
@@ -537,6 +542,12 @@ export class OpusStreamEngine {
   private hallMix = 1.0;
   private roomAir = true;
   private transitionSeq = 0;
+  private samples: SampledChairs | undefined;
+
+  /** Recorded takes for some chairs (e.g. the 8.9 jazz kit). Used by the next score started. */
+  setSampledChairs(set: SampledChairs | undefined): void {
+    this.samples = set;
+  }
 
   onApproachingEnd?: (score: OpusScore) => void;
   onWorkEnded?: (score: OpusScore) => void;
@@ -594,6 +605,7 @@ export class OpusStreamEngine {
       venue,
       hallMix: this.hallMix,
       roomAir: this.roomAir,
+      samples: this.samples,
       onApproachingEnd: () => {
         if (this.activeDeck === incoming) this.onApproachingEnd?.(score);
       },

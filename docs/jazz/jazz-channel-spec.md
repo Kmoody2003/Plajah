@@ -100,6 +100,22 @@ Scores set `groove: true`, which turns off the conductor's rubato so the rhythm 
 - Levels set by measured stems: drums 5–12 dB under the band, bass 4–9 dB, soloists about 3–4 dB.
   Bass, baritone, soprano and vibraphone are in tune within 5 cents.
 
+### 3c. Recorded drums (2026-12-04)
+
+- The kick, stick snare, side stick, brush taps, toms, ride (bow and bell) and crash play recorded
+  takes from MEKA's factory kits: Karoryfer's Big Rusty (house kit) and the Frankensnare 14" brush,
+  both CC0 (`services/jazz/kitSamples.ts`). Pads are picked by name; two round robins per layer.
+- BANDSTAND still plays what one-shots can't: brush sweeps, press rolls, the hi-hat, the choke
+  cymbal, woodblocks, the bass and the vibraphone. A sampled chair runs both engines side by side
+  (`services/opus/sampledChairs.ts`); unlisted notes fall through to the physical one.
+- The player fetches about 6.7 MB of FLAC once, decodes it at 44.1 kHz (about 35 MB of PCM, copied
+  to each render worker) and waits up to 5 s for it before the first tune; if it can't load, the
+  physical kit plays everything.
+- Each recorded drum is levelled to within 1.5 dB of the physical stroke it replaces. Ride rings fade
+  after 2 s and crashes after 3 s, under the next stroke; the kit engine sleeps between strokes, so
+  rendering costs the same as before.
+- The player's bottom line credits the Weimar Jazz Database (ODbL) and, as a courtesy, Karoryfer.
+
 **Data credit (required by the licence).** Timing and phrasing statistics are derived from the
 Weimar Jazz Database (WJazzD 2.1), The Jazzomat Research Project, Hochschule für Musik Franz
 Liszt Weimar, made available under the Open Database License

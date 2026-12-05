@@ -26,6 +26,7 @@ import {
   type ChairProjection,
 } from './chamberAcoustics';
 import { OPUS_RIGS } from './orchestraRigs';
+import { pickTake, MAX_SAMPLE_SLOTS, type SampledChair, type SampledChairs } from './sampledChairs';
 import { AR, AU, CN, MT, orchestraNoteExpressionParams, type OrchestraFamily } from '../melos/instruments/orchestra/params';
 import { CL } from '../melos/instruments/clavis/params';
 import type {
@@ -64,6 +65,23 @@ export interface OpusRenderedChunk {
 }
 
 type WasmExports = Record<string, (...args: number[]) => number> & { memory: WebAssembly.Memory };
+
+/** Recorded takes behind a chair (sampledChairs.ts): a second engine playing KERA voices. */
+interface ChairKit {
+  x: WasmExports;
+  eng: number;
+  spec: SampledChair;
+  gain: number;
+  rr: Map<number, number>;
+  lenFrames: number[];
+  /** Frame the kit engine has rendered up to; it sleeps (no render) between strokes. */
+  syncedFrame: number;
+  /** Last frame any sampled voice can still sound (incl. release). */
+  busyUntil: number;
+  maxRingFrames: number;
+  mixL: Float32Array;
+  mixR: Float32Array;
+}
 
 const MAX_PROP = 1024; // covers up to 21 ms front-to-back stage propagation delay + stereo ITD!
 const BLOCK = 256;
@@ -238,6 +256,8 @@ interface ActiveChair {
   phrases: PhraseArc[];
   phraseCursor: number;
   pedalCues: PedalCue[];
+  /** Recorded takes for this chair, when the score's player loaded them. */
+  kit?: ChairKit;
   pedalCursor: number;
 }
 
@@ -614,6 +634,7 @@ export class OpusRendererCore {
   private readonly hall: ChamberAcousticsEngine;
   private readonly chairs = new Map<OpusRigId, ActiveChair>();
   private readonly chamberMode: boolean;
+  private readonly samples: SampledChairs | undefined;
 
   private cursorFrame: number;
   private nextEventIdx = 0;
@@ -632,9 +653,10 @@ export class OpusRendererCore {
     score: SerializedOpusScore,
     sampleRate: number,
     startSec = 0,
-    opts: { venue?: AcousticVenueId; hallMix?: number; roomAir?: boolean } = {},
+    opts: { venue?: AcousticVenueId; hallMix?: number; roomAir?: boolean; samples?: SampledChairs } = {},
   ) {
     this.mod = wasmModule;
+    this.samples = opts.samples;
     this.score = score;
     this.sampleRate = sampleRate;
     this.chamberMode = isChamberScore(score);
@@ -785,9 +807,62 @@ export class OpusRendererCore {
     if (isOrchestra) {
       x.pa_set_mod_wheel(eng, usesWasmModDyn ? 0.48 : 0);
     }
+    const kitSpec = this.samples?.[id];
+    if (kitSpec && kitSpec.takes.length) chair.kit = this.buildKit(kitSpec, spec);
 
     this.chairs.set(id, chair);
     return chair;
+  }
+
+  /** A second engine for a chair's recorded takes: the KERA sample voice with the filter out of
+   *  the way and the amp envelope wide open, so a take plays as recorded. */
+  private buildKit(spec: SampledChair, rig: (typeof OPUS_RIGS)[OpusRigId]): ChairKit {
+    const inst = new WebAssembly.Instance(this.mod, {});
+    const x = inst.exports as unknown as WasmExports;
+    const eng = x.pa_create(this.sampleRate);
+    x.pa_set_layout(eng, 0);
+    x.pa_set_position(eng, rig.stageX * 0.55, 0.08, -rig.stageDepth);
+    x.pa_set_param(eng, 500, 0); // filter 1 off
+    x.pa_set_param(eng, 600, 0); // filter 2 off
+    x.pa_set_param(eng, 700, 0); // attack
+    x.pa_set_param(eng, 701, 1); // decay (long)
+    x.pa_set_param(eng, 702, 1); // sustain
+    x.pa_set_param(eng, 703, Math.cbrt(0.25 / 12)); // release: a ring fading under the next stroke
+    const lenFrames: number[] = [];
+    const cap = x.pa_upload_capacity(eng);
+    spec.takes.forEach((t, slot) => {
+      if (slot >= MAX_SAMPLE_SLOTS) return;
+      const frames = t.channels[0]?.length ?? 0;
+      const chs = t.channels.length;
+      lenFrames.push(Math.ceil((frames / t.sampleRate) * this.sampleRate));
+      if (!frames || !chs || cap <= 0) return;
+      x.pa_sample_begin(eng, slot, frames, chs, t.sampleRate, 60, 0, 0, 0);
+      const total = frames * chs;
+      for (let off = 0; off < total; off += cap) {
+        const len = Math.min(cap, total - off);
+        // channel-major: copy the piece of each channel that falls in [off, off + len)
+        const view = new Float32Array(x.memory.buffer, x.pa_upload_ptr(eng), len);
+        let w = 0;
+        while (w < len) {
+          const at = off + w;
+          const c = Math.floor(at / frames);
+          const i = at - c * frames;
+          const n = Math.min(len - w, frames - i);
+          view.set(t.channels[c].subarray(i, i + n), w);
+          w += n;
+        }
+        x.pa_sample_chunk(eng, slot, off, len);
+      }
+      x.pa_sample_end(eng, slot);
+    });
+    x.pa_reset_transport(eng, this.cursorFrame);
+    x.pa_clear_schedule(eng);
+    return {
+      x, eng, spec, gain: Math.pow(10, (spec.gainDb ?? 0) / 20), rr: new Map(), lenFrames,
+      syncedFrame: this.cursorFrame, busyUntil: -1,
+      maxRingFrames: Math.round((spec.maxRingSec ?? 1e4) * this.sampleRate),
+      mixL: new Float32Array(BLOCK), mixR: new Float32Array(BLOCK),
+    };
   }
 
   /**
@@ -1003,8 +1078,26 @@ export class OpusRendererCore {
         const offFrame = Math.max(onFrame + 64, Math.round((e.at + e.holdSec) * sr));
         const vid = chair.nextVoiceId++;
         const tune = OPUS_RIGS[chair.id].tuneCents;
-        chair.x.pa_schedule_note_on(chair.eng, tune ? e.note + tune(e.note) / 100 : e.note, e.velocity, vid, onFrame);
-        chair.x.pa_schedule_note_off(chair.eng, vid, offFrame);
+        const kit = chair.kit;
+        const pad = kit?.spec.pads[e.note];
+        const hit = kit && pad ? pickTake(kit.spec, pad, e.velocity, kit.rr.get(e.note) ?? 0) : null;
+        if (kit && hit) {
+          // a recorded one-shot: it rings for its own length, not the written note's
+          kit.rr.set(e.note, (kit.rr.get(e.note) ?? 0) + 1);
+          if (kit.syncedFrame < blockStartFrame) {
+            // waking from sleep: bring the kit engine's clock up to now before queueing
+            kit.x.pa_reset_transport(kit.eng, blockStartFrame);
+            kit.syncedFrame = blockStartFrame;
+          }
+          const end = onFrame + Math.min(kit.lenFrames[hit.take], kit.maxRingFrames);
+          kit.busyUntil = Math.max(kit.busyUntil, end + Math.round(0.4 * sr));
+          kit.x.pa_schedule_note_on_sampled(kit.eng, 60, hit.engineVelocity, vid, onFrame, hit.take, 0, 0);
+          kit.x.pa_schedule_note_off(kit.eng, vid, end);
+          chair.lastNoteEndSec = Math.max(chair.lastNoteEndSec, end / sr);
+        } else {
+          chair.x.pa_schedule_note_on(chair.eng, tune ? e.note + tune(e.note) / 100 : e.note, e.velocity, vid, onFrame);
+          chair.x.pa_schedule_note_off(chair.eng, vid, offFrame);
+        }
         const eng0 = OPUS_RIGS[chair.id].engine;
         if (eng0 === 'soma' || eng0 === 'metallon') {
           // mf = 1; pp ~ -15 dB, ff ~ +4 dB on top of the engine's own strike response.
@@ -1079,8 +1172,26 @@ export class OpusRendererCore {
         const pL = x.pa_out_ptr(eng, 0);
         const pR = x.pa_out_ptr(eng, 1);
         const mem = x.memory.buffer;
-        const vL = new Float32Array(mem, pL, n);
-        const vR = new Float32Array(mem, pR, n);
+        let vL = new Float32Array(mem, pL, n);
+        let vR = new Float32Array(mem, pR, n);
+        if (ch.kit && ch.kit.busyUntil > blockStartFrame) {
+          // the recorded takes join the physical engine before the chair's EQ, air and stage
+          const k = ch.kit;
+          if (k.syncedFrame !== blockStartFrame) {
+            k.x.pa_reset_transport(k.eng, blockStartFrame);
+            k.syncedFrame = blockStartFrame;
+          }
+          k.x.pa_render(k.eng, n);
+          k.syncedFrame += n;
+          const kL = new Float32Array(k.x.memory.buffer, k.x.pa_out_ptr(k.eng, 0), n);
+          const kR = new Float32Array(k.x.memory.buffer, k.x.pa_out_ptr(k.eng, 1), n);
+          for (let i = 0; i < n; i++) {
+            k.mixL[i] = vL[i] + kL[i] * k.gain;
+            k.mixR[i] = vR[i] + kR[i] * k.gain;
+          }
+          vL = k.mixL.subarray(0, n);
+          vR = k.mixR.subarray(0, n);
+        }
 
         const g = entry.gain * tuttiScale;
         let bg = ch.breathGain;
@@ -1183,6 +1294,7 @@ export class OpusRendererCore {
       if (soonEngineRigs.has(id)) continue;
       if (endSec - chair.lastNoteEndSec > IDLE_RETIRE_SEC) {
         try { chair.x.pa_destroy(chair.eng); } catch { /* gone */ }
+        if (chair.kit) try { chair.kit.x.pa_destroy(chair.kit.eng); } catch { /* gone */ }
         this.chairs.delete(id);
       }
     }
@@ -1232,6 +1344,7 @@ export class OpusRendererCore {
     this.disposed = true;
     for (const chair of this.chairs.values()) {
       try { chair.x.pa_destroy(chair.eng); } catch { /* gone */ }
+      if (chair.kit) try { chair.kit.x.pa_destroy(chair.kit.eng); } catch { /* gone */ }
     }
     this.chairs.clear();
   }

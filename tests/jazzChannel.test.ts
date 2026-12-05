@@ -184,3 +184,59 @@ describe('the sound', () => {
     }
   });
 });
+
+describe('the recorded kit', () => {
+  it('maps every sampled stroke to a pad that exists, and credits the kits', async () => {
+    const { JAZZ_KIT_MAP, jazzKitPlan, jazzKitCredits, jazzTakeUrl } = await import('../services/jazz/kitSamples');
+    const plan = jazzKitPlan();
+    for (const [rig, notes] of Object.entries(JAZZ_KIT_MAP)) {
+      const chair = plan.chairs.find((c) => c.rig === rig);
+      assert.ok(chair, `${rig} has no recorded pads`);
+      for (const note of Object.keys(notes!)) assert.ok(chair!.notes.some((n) => n.note === Number(note)), `${rig} note ${note} found no pad`);
+    }
+    // strokes a one-shot can't play stay physical
+    const snare = plan.chairs.find((c) => c.rig === 'jzSnare')!;
+    assert.ok(!snare.notes.some((n) => n.note === 59 || n.note === 63));
+    assert.ok(!plan.chairs.some((c) => c.rig === 'jzHat' || c.rig === 'jzBass' || c.rig === 'jzVibes'));
+    assert.ok(plan.hashes.length > 20 && plan.hashes.length <= 128);
+    assert.match(jazzTakeUrl(plan.hashes[0]), /^https:\/\/firebasestorage\.googleapis\.com\/.+meka%2Fkits%2Fv1%2F[0-9a-f]{64}\.flac\?alt=media&token=/);
+    const credits = jazzKitCredits();
+    assert.ok(credits.length >= 1 && credits.every((c) => c.length > 10));
+    for (const k of plan.kits) if (k.license !== 'CC0-1.0') assert.ok(credits.includes(k.credit), `${k.id} needs its credit`);
+  });
+
+  it('plays recorded takes on sampled chairs and leaves the other strokes physical', async () => {
+    const { jazzKitPlan, buildChairs } = await import('../services/jazz/kitSamples');
+    const mod = new WebAssembly.Module(fs.readFileSync(path.resolve('services/melos/beats/engine/dsp/plajah_audio.wasm')));
+    const plan = jazzKitPlan();
+    // stand-in takes: a decaying 120 Hz thump, so the test needs no network
+    const fake = (sr: number) => {
+      const n = Math.round(sr * 0.6);
+      const c = new Float32Array(n);
+      for (let i = 0; i < n; i++) c[i] = 0.8 * Math.sin((2 * Math.PI * 120 * i) / sr) * Math.exp(-i / (sr * 0.12));
+      return { sampleRate: sr, channels: [c, c.slice()] };
+    };
+    const samples = buildChairs(plan, new Map(plan.hashes.map((h) => [h, fake(44100)])));
+    assert.ok(samples.jzKick && samples.jzRide);
+    const p = planTune(11, 'kc');
+    const score = tuneToOpusScore(p);
+    const head = p.sections.find((s) => s.kind === 'head')!;
+    const at = head.startBar * 4 * 60 / p.bpm;
+    const kickOnly = { ...score, events: score.events.filter((e) => e.rig === 'jzKick') };
+    const level = (smp?: typeof samples) => {
+      const c = new OpusRendererCore(mod, kickOnly, 22050, at, { venue: score.venue, samples: smp }).renderChunk(3);
+      let sum = 0;
+      for (let k = 0; k < c.frames; k++) { assert.ok(Number.isFinite(c.left[k])); sum += c.left[k] ** 2; }
+      return Math.sqrt(sum / c.frames);
+    };
+    const physical = level(), sampled = level(samples);
+    assert.ok(physical > 1e-4 && sampled > 1e-4, `silent: physical ${physical}, sampled ${sampled}`);
+    assert.ok(Math.abs(20 * Math.log10(sampled / physical)) > 0.5, 'the sampled kick sounds the same as the physical one');
+    // a brush sweep (59) is not a recorded pad, so it still sounds through BANDSTAND
+    const sweep = { ...score, events: [{ ...score.events.find((e) => e.rig === 'jzKick')!, rig: 'jzSnare' as const, note: 59, holdSec: 2, at }] };
+    const c = new OpusRendererCore(mod, sweep, 22050, at, { venue: score.venue, samples }).renderChunk(2);
+    let s2 = 0;
+    for (let k = 0; k < c.frames; k++) s2 += c.left[k] ** 2;
+    assert.ok(Math.sqrt(s2 / c.frames) > 1e-4, 'the sweep went silent');
+  });
+});

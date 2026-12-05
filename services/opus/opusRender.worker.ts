@@ -5,6 +5,7 @@
 // Stereo Float32 chunks are transferred zero-copy back to `OpusStreamEngine`.
 
 import { OpusRendererCore, type SerializedOpusScore } from './opusRendererCore';
+import type { SampledChairs } from './sampledChairs';
 import type { AcousticVenueId, OpusRigId } from './types';
 
 export type OpusWorkerIn =
@@ -17,6 +18,8 @@ export type OpusWorkerIn =
       venue: AcousticVenueId;
       hallMix?: number;
       roomAir?: boolean;
+      /** Recorded takes behind some chairs (decoded on the main thread). */
+      samples?: SampledChairs;
     }
   | {
       type: 'render';
@@ -79,6 +82,7 @@ self.onmessage = (ev: MessageEvent<OpusWorkerIn>) => {
         venue: msg.venue,
         hallMix: msg.hallMix,
         roomAir: msg.roomAir,
+        samples: msg.samples,
       });
       post({ type: 'ready', sampleRate: msg.sampleRate });
     } else if (msg.type === 'venue') {

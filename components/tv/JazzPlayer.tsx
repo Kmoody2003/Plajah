@@ -9,6 +9,7 @@ import { OpusStreamEngine } from '../../services/opus/opusStreamEngine';
 import { triggerHallApplause } from '../../services/opus/broadcastHost';
 import { ACOUSTIC_VENUES } from '../../services/opus/chamberAcoustics';
 import type { OpusRigId, OpusScore } from '../../services/opus/types';
+import type { SampledChairs } from '../../services/opus/sampledChairs';
 import {
   JAZZ_STYLES, RIG_LABEL, composeTune, jazzOnAir, planHour, tuneToOpusScore,
   type ComposedTune, type JazzStyle, type ScheduledTune, type TuneMarker,
@@ -20,6 +21,31 @@ interface NowPlaying {
   composed: ComposedTune;
   score: OpusScore;
 }
+
+// The recorded drum kit (services/jazz/kitSamples.ts), fetched once per page and shared by every
+// mount. Until it arrives (or if it can't), the physical BANDSTAND kit plays every stroke.
+let kitPromise: Promise<SampledChairs | undefined> | null = null;
+function loadKit(): Promise<SampledChairs | undefined> {
+  kitPromise ??= import('../../services/jazz/kitSamples')
+    .then(({ loadJazzKit }) => {
+      // decode at the takes' own 44.1 kHz (a live AudioContext would resample them up to 48 kHz,
+      // and every worker gets its own copy); the engine resamples each voice as it plays
+      const decoder = new OfflineAudioContext(2, 1, 44100);
+      return loadJazzKit(async (bytes) => {
+        const buf = await decoder.decodeAudioData(bytes);
+        return { sampleRate: buf.sampleRate, channels: Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c).slice()) };
+      });
+    })
+    .then((set) => (Object.keys(set).length ? set : undefined))
+    .catch(() => {
+      kitPromise = null; // try again on the next mount
+      return undefined;
+    });
+  return kitPromise;
+}
+
+/** Credits the licences ask for (Weimar Jazz Database: ODbL) and courtesy credits (CC0 drums). */
+const CREDITS = 'Timing statistics: Weimar Jazz Database (Jazzomat Research Project, ODbL) · Drums: Big Rusty Drums and Frankensnare by Karoryfer Lecolds (CC0)';
 
 const INTERMISSION_LOOK: JazzStyle['look'] = { bg: '#0d0b0a', glow: '#d8b27a', accent: '#6b4a2a', ink: '#f3e7d3', grain: 0.12, motif: 'lantern' };
 
@@ -234,8 +260,18 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
     void audio.resume().catch(() => {});
 
     let finishedId = '';
+    let kit: SampledChairs | undefined;
+    const kitLoad = loadKit().then((k) => { kit = k; return k; });
+    let first = true;
     const perform = async (tune: ScheduledTune, offsetSec: number, crossfadeSec: number) => {
       try {
+        if (first) {
+          // the first tune waits a moment for the recorded kit; later tunes take it when it's there
+          first = false;
+          await Promise.race([kitLoad, new Promise((r) => setTimeout(r, 5000))]);
+          if (!alive) return;
+        }
+        engine.setSampledChairs(kit);
         const composed = composeTune(tune.plan);
         const score = tuneToOpusScore(tune.plan, composed);
         const joinAt = offsetSec < 6 ? 0 : Math.min(offsetSec, Math.max(0, score.durationSec - 6));
@@ -402,6 +438,10 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
           <div className="text-[11px]" style={{ color: look.ink + '99' }}>{upNext.plan.band}{styleOf(upNext) ? ` · ${styleOf(upNext)!.stop}, ${upNext.plan.year}` : ''}</div>
         </div>
       )}
+
+      <div className="absolute inset-x-7 bottom-2 z-20 text-[9px] text-center select-none pointer-events-none truncate" style={{ color: look.ink + '55' }}>
+        {CREDITS}
+      </div>
 
       {(failed || needsGesture) && (
         <div className="absolute inset-x-0 top-1/2 text-center pointer-events-none z-30" role="status">
