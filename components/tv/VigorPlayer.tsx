@@ -14,9 +14,14 @@ import { positionAt, vigorEpg, type Position } from '../../services/vigor/schedu
 import { VigorAudio } from './vigor/audio';
 import { VigorStage, type StageView } from './vigor/stage';
 import { useResumeAudio } from './useResumeAudio';
+import type { ClassInfo } from '../health/HeartRateDock';
 
 interface Question { prompt: string; choices: string[]; answer: number; explanation: string }
-interface Props { muted?: boolean; /** lab only: a different "now" */ clock?: () => number }
+interface Props {
+  muted?: boolean;
+  /** lab only: a different "now" */ clock?: () => number;
+  /** the heart rate dock, supplied by the host (Live TV+, or a lab on a made-up account) */ healthDock?: (info: ClassInfo, over: boolean) => React.ReactNode;
+}
 
 const WARMUP_TEMPO_FALLBACK = 2;
 const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -73,7 +78,7 @@ const CardPanel: React.FC<{ card: Card }> = ({ card }) => (
   </Panel>
 );
 
-export const VigorPlayer: React.FC<Props> = ({ muted = false, clock }) => {
+export const VigorPlayer: React.FC<Props> = ({ muted = false, clock, healthDock }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<VigorAudio | null>(null);
@@ -299,6 +304,15 @@ export const VigorPlayer: React.FC<Props> = ({ muted = false, clock }) => {
           </div>
         </>
       )}
+      {now && healthDock && (() => {
+        const info: ClassInfo = { source: 'vigor', classId: `${now.pos.block.plan.id}:${now.pos.block.key}`, title: `${now.pos.block.plan.title} · ${now.pos.block.level}` };
+        // below the lab's controls and Live TV+'s top bar, clear of the exercise card on the left
+        return (
+          <div className="absolute right-[2%] top-16 bottom-[12%] z-20 flex items-start justify-end pointer-events-none [&>*]:pointer-events-auto">
+            {healthDock(info, !classOn)}
+          </div>
+        );
+      })()}
       {(failed || needsGesture) && (
         <div className="absolute inset-x-0 top-[7%] text-center pointer-events-none" role="status">
           <p className="text-[13px] text-white/60">{failed ? `Vigor could not start: ${failed}` : 'Tap or press any key for sound'}</p>

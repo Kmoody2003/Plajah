@@ -12,6 +12,7 @@ import CommunityPlaylistsView from './CommunityPlaylistsView';
 import HolisticHealthView from './holistic/HolisticHealthView';
 import { pickWgerImage, wgerText, type WgerCredit, type WgerImage } from '../services/health/wgerCredits';
 import { canSeeDrafts } from './health/draftIllustrations/drafts';
+import { healthEnabled } from '../services/health/healthPreview';
 import { trainersEnabled } from '../services/trainers/preview';
 import { useWorkoutLog } from './health/useWorkoutLog';
 import * as workout from '../services/health/workoutLog';
@@ -21,6 +22,7 @@ import { WorkoutPanel } from './health/hub/WorkoutPanel';
 import { TodayPanel } from './health/hub/TodayPanel';
 
 const DraftIllustrations = React.lazy(() => import('./health/draftIllustrations/DraftIllustrations'));
+const FitnessHealth = React.lazy(() => import('./health/SignedInHealth').then(m => ({ default: m.FitnessHealth })));
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -486,6 +488,11 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack, onOpenV
   const workoutBlock = (
     <>
       <WorkoutPanel workoutLog={workoutLog} />
+      {healthEnabled() && (
+        <div className="mt-4">
+          <React.Suspense fallback={null}><FitnessHealth /></React.Suspense>
+        </div>
+      )}
     </>
   );
 

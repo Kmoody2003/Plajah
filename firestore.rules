@@ -5268,6 +5268,29 @@ service cloud.firestore {
       allow read, write: if isOwner(userId);
     }
 
+    // ── Health records (services/health/healthStore.ts). Owner only: NO admin read, unlike userHealth
+    //    (that one is crash telemetry). Writing needs a proven adult: not a child account, and no
+    //    stored birth data that says or leaves open "under 18". Reading and deleting your own never expire.
+    function healthAdult(uid) {
+      let u = get(/databases/$(database)/documents/users/$(uid)).data;
+      let p = get(/databases/$(database)/documents/users/$(uid)/private/profile).data;
+      let by = p.get('birthYear', u.get('birthYear', null));
+      let dob = p.get('dateOfBirth', u.get('dateOfBirth', null));
+      return !isChildAccount(u) && !isChildAccount(p) &&
+             (by == null || request.time.year() - by >= 18) &&
+             (dob == null ? by != null && request.time.year() - by >= 19
+                          : dob <= request.time.toMillis() - 568080000000); // 6575 days
+    }
+    match /users/{userId}/health_profile/consent {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId) && healthAdult(userId);
+    }
+    match /users/{userId}/health_sessions/{sessionId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId) && healthAdult(userId) &&
+        exists(/databases/$(database)/documents/users/$(userId)/health_profile/consent);
+    }
+
     // ── Ambo party/event mesh + TV receivers (services/ambo/amboPartyEventService.ts,
     //    services/tv/tvReceiverService.ts). A user's own screens and the session that drives them.
     match /users/{userId}/event_devices/{deviceId} {

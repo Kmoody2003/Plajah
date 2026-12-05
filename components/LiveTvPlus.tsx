@@ -32,6 +32,7 @@ const OpusPlayer = React.lazy(() => import('./tv/OpusPlayer'));
 const KidsChannelPlayer = React.lazy(() => import('./tv/KidsChannelPlayer'));
 const AlphaFeedback = React.lazy(() => import('./tv/AlphaFeedback'));
 const VigorPlayer = React.lazy(() => import('./tv/VigorPlayer'));
+const VigorHeartRate = React.lazy(() => import('./health/SignedInHealth').then((m) => ({ default: m.SignedInDock })));
 import { getPlatformInfo } from '../hooks/usePlatform';
 import { isShellFocused, setShellFocus } from '../hooks/useTvShellFocus';
 import { isTvOverlayOpen } from '../hooks/useTvOverlay';
@@ -56,6 +57,7 @@ import { getFavoriteChannels, subscribeFavoriteChannels, toggleFavoriteChannel, 
 import { getLocalLastChannel, fetchRemoteLastChannel, saveLastChannel } from '../services/lastChannelService';
 import type { FavoriteChannel } from '../types';
 import type { GuideChannel } from './tv/PlajahEpgGuide';
+import { healthEnabled } from '../services/health/healthPreview';
 
 // The full grid guide opens over Live TV+ (OK / Guide key on a remote). Loaded on first open only.
 const PlajahEpgGuide = lazy(() => import('./tv/PlajahEpgGuide'));
@@ -1549,7 +1551,7 @@ const LiveTvPlus: React.FC<{
         ) : playing?.plajahId?.startsWith('kids-') ? (
           <React.Suspense fallback={null}><KidsChannelPlayer age={playing.plajahId.slice(5) as 'toddler' | 'prek' | 'k2'} muted={muted} /></React.Suspense>
         ) : playing?.plajahId === 'vigor' ? (
-          <React.Suspense fallback={null}><VigorPlayer muted={muted} /></React.Suspense>
+          <React.Suspense fallback={null}><VigorPlayer muted={muted} healthDock={healthEnabled() ? (info, over) => <React.Suspense fallback={null}><VigorHeartRate info={info} over={over} /></React.Suspense> : undefined} /></React.Suspense>
         ) : (
         <>
         {/* Keyed per scheduled slot so a repeat of the same url still reloads the player. */}

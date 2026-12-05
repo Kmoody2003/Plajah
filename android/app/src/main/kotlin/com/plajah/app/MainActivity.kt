@@ -145,6 +145,7 @@ class MainActivity : BridgeActivity() {
         registerPlugin(PlajahShellPlugin::class.java)
         registerPlugin(PlajahNativeAudioPlugin::class.java)
         registerPlugin(PlajahSpeechPlugin::class.java)
+        registerPlugin(PlajahHeartRatePlugin::class.java)
         registerPlugin(PlajahLaunchPlugin::class.java)
         registerPlugin(PlajahFilesPlugin::class.java)
         registerPlugin(PlajahSpeakersPlugin::class.java)

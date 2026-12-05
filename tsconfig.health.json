@@ -1,0 +1,7 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler", "jsx": "react-jsx", "strict": false, "strictNullChecks": true,
+    "noEmit": true, "skipLibCheck": true, "resolveJsonModule": true, "allowImportingTsExtensions": true, "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": ["vite/client"]
+  },
+  "include": ["services/health/health*.ts", "services/health/heartRateSource.ts", "components/health/Health*.tsx", "components/health/HeartRateDock.tsx", "components/health/SignedInHealth.tsx"]
+}
