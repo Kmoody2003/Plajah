@@ -7,6 +7,8 @@ import { motion, AnimatePresence } from 'motion/react';
 import { recoverFromStaleChunk } from './src/lib/staleChunk';
 import { startClockAutoSync } from './services/platformClock';
 import { resolvePostLoginDefaultView } from './services/postLoginRouting';
+import { markQuest, questForView } from './services/firstWeekQuests';
+import { readOnboardingPicks } from './services/onboardingPicks';
 
 // Suppress Firestore SDK internal assertion errors that occur during onSnapshot teardown.
 // This is a known Firestore SDK bug (ID: b815/ca9) where the watch stream delivers
@@ -580,6 +582,13 @@ const AD_DURATION: Record<AdSlot['kind'], number> = {
 
 // ~14-frame crossfade at 60 fps ≈ 233 ms
 const AD_CROSSFADE_MS = 233;
+
+/** Views handleGlobalNavigate may open directly (no params/setup). Deliberately a list, not a
+ *  catch-all: some callers pass targets that aren't views (e.g. 'QUEUE'), which must stay no-ops. */
+const PLAIN_NAV_VIEWS: ReadonlySet<string> = new Set([
+  'FEED', 'MUSIC', 'BOOKS', 'TELA', 'CLASSROOMS', 'PLAJAH_SPORTS', 'GAMES', 'MELOS', 'MOVIES_TV', 'VIDEOS',
+  'CLUBS', 'LIVE_HUB',
+]);
 
 // Left nav pillar: hover-open, auto-close (see isSidebarPinned in App).
 const SIDEBAR_PINNED_KEY = 'plajah_sidebar_pinned_v1';
@@ -2055,6 +2064,14 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   }, [isPlaying]);
   const floatingNanoHidden = railNanoMode && !nanoAwake;
 
+  // First-week checklist marks (services/firstWeekQuests): playing something, tuning a channel,
+  // visiting a picked home. Cheap — markQuest only writes the first time.
+  useEffect(() => { if (isPlaying) markQuest('listen'); }, [isPlaying]);
+  useEffect(() => {
+    const q = questForView(view, readOnboardingPicks()?.homes ?? []);
+    if (q) markQuest(q);
+  }, [view]);
+
   // Horizontal-bar (Concept C) nav: the floating nano player fights the top bar and hides the
   // transport — keep the full global bottom bar instead. If the user tries to turn nano ON here,
   // revert it and pop a red warning (rather than the controls silently vanishing). Switching INTO
@@ -3122,6 +3139,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       if (!user) { loginWithGoogle(); return; }
       setDashboardInitialTab('BROADCAST');
       setView('CREATOR');
+    } else if (PLAIN_NAV_VIEWS.has(target)) {
+      // Homes that need no setup. Without this, NAVIGATE to e.g. MUSIC or FEED fell through every
+      // branch and silently did nothing (onboarding's "take me to my feed", feed spotlight cards).
+      setView(target as AppView);
     }
   };
 

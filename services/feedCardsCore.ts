@@ -14,18 +14,18 @@ import { scoreText } from '../src/lib/scoreText';
 
 export type FeedCardKind =
   | 'LIVE_NOW' | 'NEW_RELEASE' | 'NEW_VIDEO' | 'CLUB_HIGHLIGHT' | 'LABS_DATAVIZ' | 'HISTORY_MOMENT' | 'EVENT_SOON'
-  | 'DEBATE' | 'ACHIEVEMENT' | 'SPORTS_MOMENT' | 'LOREA_NUGGET';
+  | 'DEBATE' | 'ACHIEVEMENT' | 'SPORTS_MOMENT' | 'LOREA_NUGGET' | 'HOME_SPOTLIGHT';
 
 export const FEED_CARD_KINDS: FeedCardKind[] = [
   'LIVE_NOW', 'NEW_RELEASE', 'NEW_VIDEO', 'CLUB_HIGHLIGHT', 'LABS_DATAVIZ', 'HISTORY_MOMENT', 'EVENT_SOON',
-  'DEBATE', 'ACHIEVEMENT', 'SPORTS_MOMENT', 'LOREA_NUGGET',
+  'DEBATE', 'ACHIEVEMENT', 'SPORTS_MOMENT', 'LOREA_NUGGET', 'HOME_SPOTLIGHT',
 ];
 
 export const FEED_CARD_LABELS: Record<FeedCardKind, string> = {
   LIVE_NOW: 'Live now', NEW_RELEASE: 'New music', NEW_VIDEO: 'New videos', CLUB_HIGHLIGHT: 'Club highlights',
   LABS_DATAVIZ: 'Labs data stories', HISTORY_MOMENT: 'History moments', EVENT_SOON: 'Upcoming events',
   DEBATE: 'Debates', ACHIEVEMENT: 'Friends\' achievements', SPORTS_MOMENT: 'Your teams',
-  LOREA_NUGGET: 'Writer\'s craft notes',
+  LOREA_NUGGET: 'Writer\'s craft notes', HOME_SPOTLIGHT: 'Explore Plajah',
 };
 
 export interface LiveNowData {
@@ -76,7 +76,18 @@ export interface FeedCardDataMap {
   LIVE_NOW: LiveNowData; NEW_RELEASE: NewReleaseData; NEW_VIDEO: NewVideoData; CLUB_HIGHLIGHT: ClubHighlightData;
   LABS_DATAVIZ: DataVizData; HISTORY_MOMENT: HistoryMomentData; EVENT_SOON: EventSoonData;
   DEBATE: DebateCardData; ACHIEVEMENT: AchievementCardData; SPORTS_MOMENT: SportsMomentData;
-  LOREA_NUGGET: LoreaNuggetData;
+  LOREA_NUGGET: LoreaNuggetData; HOME_SPOTLIGHT: HomeSpotlightData;
+}
+
+/** A pointer into one of Plajah's homes — how a newcomer's feed shows them the rest of the platform. */
+export interface HomeSpotlightData {
+  /** Catalog key, e.g. 'chora'. */
+  key: string;
+  /** AppView to open. */
+  home: string;
+  kicker: string; title: string; pitch: string; cta: string;
+  /** Matches one of the member's onboarding picks. */
+  picked: boolean;
 }
 
 /** A Lorea exhibit teaser; the renderer picks the nugget for (day, slot) at the reader's depth. */
@@ -510,4 +521,50 @@ export function interleaveCards<P extends { id: string }>(
     }
   });
   return out;
+}
+
+// ─── Home spotlights (newcomer discovery) ─────────────────────────────────────
+
+interface HomeSpotlightSpec { key: string; home: string; picks: string[]; kicker: string; title: string; pitch: string; cta: string }
+
+/** One card per home. `picks` = the onboarding pick keys (components/Onboarding PICKS) it serves. */
+export const HOME_SPOTLIGHTS: readonly HomeSpotlightSpec[] = [
+  { key: 'chora', home: 'MUSIC', picks: ['music'], kicker: 'On Chora', title: 'New music, straight from the artists', pitch: 'Stream releases and artist radio — creators keep 90% of what you spend.', cta: 'Open Chora' },
+  { key: 'melos', home: 'MELOS', picks: ['music'], kicker: 'In Melos', title: 'Make a beat in 60 seconds', pitch: 'The production room is built in — drums, synths and mixing, no install.', cta: 'Open Melos' },
+  { key: 'cinema', home: 'MOVIES_TV', picks: ['film'], kicker: 'On Plajah Cinema', title: 'Movies and series, tonight', pitch: 'Films, series and a public-domain classics vault in one place.', cta: 'Open Cinema' },
+  { key: 'reello', home: 'VIDEOS', picks: ['film'], kicker: 'On Reello', title: 'Shorts and channels from creators', pitch: 'Quick videos, full channels and creators going live.', cta: 'Open Reello' },
+  { key: 'live', home: 'LIVE_HUB', picks: ['film', 'sports'], kicker: 'FAST channels', title: 'Lean back — it\'s always on', pitch: 'Free, always-on channels programmed by creators. Flip through like TV.', cta: 'Tune in' },
+  { key: 'lorea', home: 'BOOKS', picks: ['books'], kicker: 'In Lorea', title: 'Find your next read', pitch: 'Novels, comics and manga from independent writers.', cta: 'Open Lorea' },
+  { key: 'tela', home: 'TELA', picks: ['books'], kicker: 'In Tela', title: 'Start writing — it publishes where you read', pitch: 'A writing and design canvas that sends your work straight to Lorea.', cta: 'Open Tela' },
+  { key: 'academia', home: 'CLASSROOMS', picks: ['learn'], kicker: 'In Academia', title: 'Learn something this week', pitch: 'Courses, classrooms and live lessons — with a record that follows you.', cta: 'Open Academia' },
+  { key: 'sports', home: 'PLAJAH_SPORTS', picks: ['sports'], kicker: 'Sports', title: 'Your teams, scores and highlights', pitch: 'Follow teams and their games show up right here in your feed.', cta: 'Open Sports' },
+  { key: 'games', home: 'GAMES', picks: ['games'], kicker: 'Games', title: 'Play right in the browser', pitch: 'Jump into a game with friends — nothing to download.', cta: 'Play now' },
+  { key: 'clubs', home: 'CLUBS', picks: [], kicker: 'Clubs', title: 'Find your people in a club', pitch: 'Fan clubs with chat, events and members-only drops.', cta: 'Browse clubs' },
+];
+
+/** Spotlights run for newcomers: this long after onboarding, or while the member follows fewer than this many. */
+export const HOME_SPOTLIGHT_WINDOW_DAYS = 21;
+export const HOME_SPOTLIGHT_THIN_FOLLOWS = 5;
+
+/**
+ * Cards pointing into Plajah's homes, picked homes first. Empty for settled members (onboarded more than
+ * HOME_SPOTLIGHT_WINDOW_DAYS ago AND following enough people) — by then their feed does the discovering.
+ */
+export function homeSpotlightCards(o: {
+  picks: readonly string[]; pickedAt?: number; followCount: number; now: number; max?: number;
+}): FeedCardItem[] {
+  const recent = !!o.pickedAt && o.now - o.pickedAt < HOME_SPOTLIGHT_WINDOW_DAYS * 24 * HOUR;
+  const thin = o.followCount < HOME_SPOTLIGHT_THIN_FOLLOWS;
+  if (!recent && !thin) return [];
+  const picked = new Set(o.picks);
+  const isPicked = (s: HomeSpotlightSpec) => s.picks.some(k => picked.has(k));
+  const ordered = [...HOME_SPOTLIGHTS.filter(isPicked), ...HOME_SPOTLIGHTS.filter(s => !isPicked(s))];
+  return ordered.slice(0, o.max ?? 6).map((s, i) => ({
+    kind: 'HOME_SPOTLIGHT' as const,
+    id: `home:${s.key}`,
+    timestamp: o.now - i,
+    // Below live/fresh releases, so real activity from people they follow still leads.
+    score: isPicked(s) ? 0.5 - i * 0.01 : 0.35 - i * 0.01,
+    data: { key: s.key, home: s.home, kicker: s.kicker, title: s.title, pitch: s.pitch, cta: s.cta, picked: isPicked(s) },
+  }));
 }

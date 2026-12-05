@@ -85,6 +85,8 @@ import SavedPostsView from './feed/posting/SavedPostsView';
 import TrendingTopicsCard from './feed/posting/TrendingTopicsCard';
 import WeeklyRecapCard from './feed/retention/WeeklyRecapCard';
 import MilestoneCard from './feed/retention/MilestoneCard';
+import FirstWeekChecklist from './feed/retention/FirstWeekChecklist';
+import { markQuest } from '../services/firstWeekQuests';
 import StreakChip from './feed/retention/StreakChip';
 import { fetchPendingMilestones } from '../services/retentionService';
 import { withAltText, linkPreviewMedia } from '../services/postingLogic';
@@ -1701,6 +1703,7 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
       case 'EVENT_SOON': nav('EVENT_DETAIL', { eventId: item.data.eventId }); break;
       case 'HISTORY_MOMENT': nav('CHORA_HISTORY'); break;
       case 'LOREA_NUGGET': window.dispatchEvent(new CustomEvent('plajah:openLoreaExhibit', { detail: {} })); break;
+      case 'HOME_SPOTLIGHT': nav(item.data.home); break;
     }
   }, [onVisitUser]);
 
@@ -1762,6 +1765,7 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
     );
     sessionPostTexts.current = [data.text, ...sessionPostTexts.current].slice(0, 10);
     setPostToToday(false);
+    if (newPostId) markQuest('post');
 
     // Share out AFTER the Plajah post exists: the server re-reads the stored post, so the Bluesky version links back
     // to the real post and records where it landed. A failure here never undoes the Plajah post.
@@ -3580,6 +3584,16 @@ const toggleFavoriteTeam = async (team: string) => {
             <HashtagFeedHeader tag={hashtagView} onBack={() => setHashtagView(null)} />
           ) : currentUser && plajahFilter !== 'LIKED' ? (
             <div className="px-3 sm:px-4 pt-3 space-y-3">
+              {viewerUid && (
+                <FirstWeekChecklist
+                  uid={viewerUid}
+                  profile={userProfile}
+                  followCount={following.list.length}
+                  clubCount={myClubIds.length}
+                  onFindPeople={() => setShowPeoplePage('default')}
+                  onCompose={() => { setComposerExpanded(true); feedScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                />
+              )}
               {userProfile && (
                 <MeetNewPeopleRow
                   viewer={userProfile}

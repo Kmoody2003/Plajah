@@ -14,16 +14,17 @@
  *   DEBATE          → open debate detail: item.data.debateId (the existing DEBATE_DETAIL view; notifications use link 'DEBATE_DETAIL' + targetId)
  *   ACHIEVEMENT     → open the achiever's profile: item.data.userId (or congratulate/like — lead's choice)
  *   SPORTS_MOMENT   → open the Sports view for item.data.league / item.data.gameId (PlajahSportsView; fall back to the sports tab)
+ *   HOME_SPOTLIGHT  → navigate to item.data.home (an AppView)
  */
 
 import { UserAvatar } from '../../avatar/UserAvatar';
 import React from 'react';
-import { Radio, Disc3, Play, Users, BarChart3, CalendarClock, Swords, Trophy, Activity } from 'lucide-react';
+import { Radio, Disc3, Play, Users, BarChart3, CalendarClock, Swords, Trophy, Activity, Music2, SlidersHorizontal, Film, Tv, BookOpen, PenTool, GraduationCap, Gamepad2, Compass } from 'lucide-react';
 import FeedCardFrame from './FeedCardFrame';
 import HistoryMomentPulseCard from '../../HistoryMomentPulseCard';
 import { LoreaNuggetView } from '../../lorea/exhibits/LoreaNugget';
 import { dailyNuggets, useLoreaDepth, useLoreaExhibits } from '../../../services/loreaExhibits/loreaExhibitStore';
-import type { LoreaNuggetData } from '../../../services/feedCardsCore';
+import type { LoreaNuggetData, HomeSpotlightData } from '../../../services/feedCardsCore';
 import type {
   FeedCardItem, LiveNowData, NewReleaseData, NewVideoData, ClubHighlightData, DataVizData, EventSoonData, HistoryMomentData,
   DebateCardData, AchievementCardData, SportsMomentData,
@@ -229,6 +230,24 @@ export const LoreaNuggetFeedCard: React.FC<{ item: Extract<FeedCardItem, { data:
   return <div style={{ padding: '10px 4px 4px' }}><LoreaNuggetView picked={picked} variant="card" /></div>;
 };
 
+const SPOTLIGHT_ICON: Record<string, React.ReactNode> = {
+  chora: <Music2 size={14} />, melos: <SlidersHorizontal size={14} />, cinema: <Film size={14} />, reello: <Play size={14} />,
+  live: <Tv size={14} />, lorea: <BookOpen size={14} />, tela: <PenTool size={14} />, academia: <GraduationCap size={14} />,
+  sports: <Trophy size={14} />, games: <Gamepad2 size={14} />, clubs: <Users size={14} />,
+};
+
+/** A pointer into one of Plajah's homes, for newcomers — "here's what else is here". */
+export const HomeSpotlightCard: React.FC<CardProps<HomeSpotlightData>> = ({ item, onOpen, onDismiss }) => {
+  const d = item.data;
+  return (
+    <FeedCardFrame icon={SPOTLIGHT_ICON[d.key] ?? <Compass size={14} />} kicker={d.picked ? `${d.kicker} · picked for you` : d.kicker} accent={d.picked ? 'orange' : 'cyan'}
+      cta={d.cta} onOpen={() => onOpen(item)} onDismiss={onDismiss && (() => onDismiss(item))}>
+      <Title>{d.title}</Title>
+      <p className="mt-1 text-xs opacity-60 leading-relaxed">{d.pitch}</p>
+    </FeedCardFrame>
+  );
+};
+
 /** Dispatcher — renders the right card for `item.kind`. */
 export const FeedCard: React.FC<{
   item: FeedCardItem;
@@ -247,6 +266,7 @@ export const FeedCard: React.FC<{
     case 'SPORTS_MOMENT': return <SportsMomentCard item={item} onOpen={onOpen} onDismiss={onDismiss} />;
     case 'HISTORY_MOMENT': return <HistoryMomentCard item={item} onOpen={onOpen} />;
     case 'LOREA_NUGGET': return <LoreaNuggetFeedCard item={item} />;
+    case 'HOME_SPOTLIGHT': return <HomeSpotlightCard item={item} onOpen={onOpen} onDismiss={onDismiss} />;
     default: return null;
   }
 };

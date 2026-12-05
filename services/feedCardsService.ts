@@ -52,10 +52,11 @@ import type { UserProfile } from '../types';
 import { chunk, IN_QUERY_LIMIT } from './feedPaginationCore';
 import {
   liveFeedToCard, albumToCard, videoToCard, clubPostToCard, eventToCard, dataVizPostToCard, historyMomentCard, loreaNuggetCards, filterCards,
-  debateToCard, achievementToCard, pickAchievementCards, sportsGameToCard, prioritizeAuthors,
+  debateToCard, achievementToCard, pickAchievementCards, sportsGameToCard, prioritizeAuthors, homeSpotlightCards,
   type FeedCardItem, type LiveFeedDoc, type AlbumDoc, type VideoDoc, type ClubPostDoc, type EventDoc, type PostWithDataViz,
   type DebateDoc, type PublicAchievementDoc,
 } from './feedCardsCore';
+import { readOnboardingPicks } from './onboardingPicks';
 import { loadFollowedTeams, type FollowedGame, type FollowedTeam } from './sportsPersonalization';
 import { scheduleUrls, parseFollowedSchedule } from './followedTeamSchedule';
 
@@ -276,7 +277,9 @@ export function useFeedCards(
     const c = new Set(clubKey ? clubKey.split(',') : []);
     const live = liveDocs.map(d => liveFeedToCard(d, now, { followingIds: f, clubIds: c, viewerId, clubNames })).filter((x): x is FeedCardItem => !!x);
     const viz = (candidatePosts ?? []).map(p => dataVizPostToCard(p, now)).filter((x): x is FeedCardItem => !!x).slice(0, 2);
-    return filterCards([...live, ...stat, ...viz, historyMomentCard(viewerId, now), ...loreaNuggetCards(now)], { hiddenUids, mutedKinds, viewerId });
+    const picks = readOnboardingPicks();
+    const spotlights = homeSpotlightCards({ picks: picks?.picks ?? [], pickedAt: picks?.at, followCount: f.size, now });
+    return filterCards([...live, ...stat, ...viz, historyMomentCard(viewerId, now), ...loreaNuggetCards(now), ...spotlights], { hiddenUids, mutedKinds, viewerId });
     // tick re-evaluates liveness without new data
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, viewerId, liveDocs, stat, candidatePosts, hiddenUids, mutedKinds, followKey, clubKey, clubNames, tick]);
