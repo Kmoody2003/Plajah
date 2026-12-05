@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveLaunch, appForRelease, readSocialReturn, markSocialReturn, clearSocialReturn, LAUNCH_APPS, type LaunchApp } from '../services/social/launch';
+import { resolveLaunch, appForRelease, openFrontRow, readSocialReturn, markSocialReturn, clearSocialReturn, LAUNCH_APPS, type LaunchApp } from '../services/social/launch';
 import { experienceView } from '../src/lib/launchTarget';
 
 // node has no sessionStorage/window: give launch.ts small stand-ins.
@@ -64,6 +64,18 @@ test('releases open in the app that owns their type', () => {
   assert.equal(appForRelease('BOOK'), 'lorea');
   assert.equal(appForRelease('GAME'), 'games');
   assert.equal(appForRelease(undefined), 'chora');
+});
+
+test('Front Row opens the site home and remembers the way back', () => {
+  clearSocialReturn();
+  let nav: any = null;
+  const on = (e: Event) => { nav = (e as CustomEvent).detail; };
+  window.addEventListener('NAVIGATE', on);
+  openFrontRow();
+  window.removeEventListener('NAVIGATE', on);
+  assert.deepEqual(nav, { target: 'DASHBOARD', params: undefined });
+  assert.equal(readSocialReturn()?.app, 'front');
+  clearSocialReturn();
 });
 
 test('a garbled marker reads as no trip', () => {

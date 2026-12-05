@@ -39,7 +39,9 @@ const REELLO_UPLOADER_EVENT = 'reello:open-uploader';
 const RETURN_KEY = 'plajah.social.return';
 const RETURN_TTL_MS = 30 * 60_000;
 
-export interface SocialReturn { app: LaunchApp; at: number }
+/** Where the trip went: one of the apps, or the site's Front Row home. */
+export type SocialTrip = LaunchApp | 'front';
+export interface SocialReturn { app: SocialTrip; at: number }
 
 const emit = (name: string, detail?: unknown) => {
   try { window.dispatchEvent(new CustomEvent(name, { detail })); } catch { /* no window */ }
@@ -48,7 +50,7 @@ const openExperience = (slug: string) => emit(OPEN_EXPERIENCE_EVENT, { slug });
 const navigate = (target: string, params?: Record<string, unknown>) => emit('NAVIGATE', { target, params });
 
 /** Remember that the user walked off Social into an app, so the app can offer the way back. */
-export function markSocialReturn(app: LaunchApp): void {
+export function markSocialReturn(app: SocialTrip): void {
   try { sessionStorage.setItem(RETURN_KEY, JSON.stringify({ app, at: Date.now() } satisfies SocialReturn)); } catch { /* */ }
   emit('plajah:social-return-changed');
 }
@@ -58,7 +60,7 @@ export function readSocialReturn(now = Date.now()): SocialReturn | null {
     const raw = sessionStorage.getItem(RETURN_KEY);
     if (!raw) return null;
     const v = JSON.parse(raw) as SocialReturn;
-    if (!v || !LAUNCH_APPS[v.app] || typeof v.at !== 'number' || now - v.at > RETURN_TTL_MS) return null;
+    if (!v || (v.app !== 'front' && !LAUNCH_APPS[v.app]) || typeof v.at !== 'number' || now - v.at > RETURN_TTL_MS) return null;
     return v;
   } catch { return null; }
 }
@@ -100,6 +102,12 @@ export function resolveLaunch(t: LaunchTarget): LaunchStep {
     }
   }
   return { kind: 'experience', slug: app.slug };
+}
+
+/** The Front Row tab: the site's Front Row home (carousels from across Plajah), with the way back to Social. */
+export function openFrontRow(): void {
+  markSocialReturn('front');
+  navigate('DASHBOARD');
 }
 
 /** Walk off Social into an app. The single entry point every door, card and menu item uses. */

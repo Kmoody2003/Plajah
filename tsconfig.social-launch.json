@@ -3,7 +3,7 @@
   "compilerOptions": { "allowJs": false, "noEmit": true },
   "include": [
     "services/social/launch.ts", "src/lib/launchTarget.ts",
-    "components/feed/SocialDoors.tsx", "components/feed/BackToSocial.tsx", "components/feed/SocialHeader.tsx", "components/feed/NowPanel.tsx", "components/feed/FrontRow.tsx",
+    "components/feed/SocialDoors.tsx", "components/feed/BackToSocial.tsx", "components/feed/SocialHeader.tsx", "components/feed/NowPanel.tsx",
     "tests/socialLaunch.test.ts"
   ]
 }

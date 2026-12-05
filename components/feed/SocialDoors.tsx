@@ -9,13 +9,9 @@ export interface DoorStatus {
   line?: string;
   /** The item the live line is about; tapping the line opens it. */
   id?: string;
-  /** Its cover art, shown on the Front Row page. */
-  cover?: string;
-  /** Its title alone, for the Front Row page. */
-  title?: string;
 }
 
-export const DOORS: Array<{ app: LaunchApp; label: string; tagline: string; icon: React.ReactNode }> = [
+const DOORS: Array<{ app: LaunchApp; label: string; tagline: string; icon: React.ReactNode }> = [
   { app: 'games',  label: 'Games',  tagline: 'Play now, solo or with friends', icon: <Gamepad2 size={18} /> },
   { app: 'chora',  label: 'Chora',  tagline: 'Music, radio and the studio',  icon: <Music2 size={18} /> },
   { app: 'reello', label: 'Reello', tagline: 'Shorts and creators',          icon: <Clapperboard size={18} /> },
