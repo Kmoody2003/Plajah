@@ -7,6 +7,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { OpusStreamEngine } from '../../services/opus/opusStreamEngine';
 import { triggerHallApplause } from '../../services/opus/broadcastHost';
+import { playJazzApplause, prefetchApplause } from '../../services/jazz/applause';
 import { ACOUSTIC_VENUES } from '../../services/opus/chamberAcoustics';
 import type { OpusRigId, OpusScore } from '../../services/opus/types';
 import type { SampledChairs } from '../../services/opus/sampledChairs';
@@ -326,6 +327,7 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
         await engine.transitionToScore(score, { offsetSec: joinAt, crossfadeSec, venue: score.venue, stems: take?.stems });
         if (!alive) return;
         startAudioRef.current = audio.currentTime - joinAt;
+        prefetchApplause(audio, score.venue);
         const np = { tune, composed, score, sung: !!take };
         nowRef.current = np;
         setNow(np);
@@ -342,7 +344,11 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
       if (!alive || finishedId === ended.id) return;
       finishedId = ended.id;
       applaudUntilRef.current = performance.now() + 4800;
-      if (!mutedRef.current && audio.state === 'running') triggerHallApplause(audio, { durationSec: 3.4, level: 0.1 });
+      if (!mutedRef.current && audio.state === 'running') {
+        // a recorded audience for the room; the synthesized one only if no take could load
+        const venue = nowRef.current?.score.venue;
+        void playJazzApplause(audio, venue).then((ok) => { if (!ok) triggerHallApplause(audio, { durationSec: 3.4, level: 0.1 }); });
+      }
       nextTimer = window.setTimeout(() => {
         if (!alive) return;
         const on = jazzOnAir(clockRef.current());
