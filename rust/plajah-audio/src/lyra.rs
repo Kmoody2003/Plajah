@@ -26,6 +26,9 @@ pub const MODEL_GUITAR: u32 = 0;
 pub const MODEL_PIANO: u32 = 1;
 pub const MODEL_VIOLIN: u32 = 2;
 pub const MODEL_SAX: u32 = 3;
+/// The physical sax's output matched to the older waveguide's loudness (measured over each
+/// horn's range at velocity 0.7 by `sax_lyra_level_match`): alto, tenor, baritone, soprano.
+const SAX_LEVEL: [f32; 4] = [10.1, 15.6, 13.8, 7.1];
 
 /// Per-saxophone constants (see `LyraVoice::sax_voice`).
 struct SaxVoice {
@@ -494,6 +497,11 @@ pub struct LyraVoice {
     level: f32,
     pan: f32,
     gain: f32,
+    /// The physical saxophone (bore impedance + reed + player), one per voice; allocated with
+    /// the delays. MODEL_SAX plays through it unless `sax_classic` (the older waveguide) is set.
+    sax: Option<Box<crate::sax::SaxCore>>,
+    sax_live: bool,
+    pub(crate) sax_classic: bool,
 }
 
 impl LyraVoice {
@@ -601,6 +609,9 @@ impl LyraVoice {
             level: 0.0,
             pan: 0.0,
             gain: 1.0,
+            sax: None,
+            sax_live: false,
+            sax_classic: false,
         };
         v.set_sample_rate(sr);
         v
@@ -621,6 +632,10 @@ impl LyraVoice {
         self.d1 = Delay::new(n);
         self.d2 = Delay::new(n);
         self.hist = Delay::new(n);
+        match self.sax.as_mut() {
+            Some(s) => s.set_sample_rate(sr),
+            None => self.sax = Some(Box::new(crate::sax::SaxCore::new(sr))),
+        }
     }
 
     pub fn reset(&mut self) {
@@ -866,6 +881,14 @@ impl LyraVoice {
         let v = lerp(0.7, velocity.clamp(0.0, 1.0), p01(p, LY_VEL_SENS));
         self.vel = v;
         self.dynv = v;
+        if self.model == MODEL_SAX && self.sax_live {
+            let ctl = self.sax_controls(p);
+            let seed = (self.note * 7919.0) as u32;
+            if let Some(s) = self.sax.as_mut() {
+                s.trigger(self.note, ctl, true, seed);
+            }
+            return;
+        }
         self.base_target = self.bore_len(self.f0);
         self.set_glide(p);
         self.max_drive = match self.model {
@@ -1313,7 +1336,47 @@ impl LyraVoice {
         }
     }
 
+    /// Test hook: force the sax's habit and fingering offset.
+    #[cfg(test)]
+    pub(crate) fn sax_override(&mut self, habit: (f64, f64, f64, f64), alt: i32) {
+        if let Some(s) = self.sax.as_mut() {
+            s.habit_override = habit;
+            s.alt_override = Some(alt);
+        }
+    }
+
+    /// LYRA's knobs as the sax player's controls.
+    fn sax_controls(&self, p: &Params) -> crate::sax::SaxControls {
+        crate::sax::SaxControls {
+            variant: self.variant.min(3) as usize,
+            dynamic: self.vel,
+            reed: p01(p, LY_EXCITE_HARD),
+            // LYRA's reed-position default (0.4) is the player's ordinary embouchure.
+            embouchure: (0.5 + 0.8 * (p01(p, LY_EXCITE_POS) - 0.4)).clamp(0.0, 1.0),
+            bright: p01(p, LY_BRIGHTNESS),
+            breath: p01(p, LY_NOISE),
+            growl: p01(p, LY_DRIVE),
+            attack: p01(p, LY_ATTACK),
+            release: p01(p, LY_DECAY),
+            vib_depth: p01(p, LY_VIB_DEPTH),
+            vib_rate_hz: lerp(3.0, 8.0, p01(p, LY_VIB_RATE)),
+            vib_delay_s: p01(p, LY_VIB_DELAY),
+        }
+    }
+
     fn trigger_sax(&mut self, p: &Params) {
+        self.sax_live = false;
+        if !self.sax_classic {
+            let ctl = self.sax_controls(p);
+            let seed = (self.note * 7919.0) as u32 ^ (self.vel * 65535.0) as u32;
+            if let Some(s) = self.sax.as_mut() {
+                s.trigger(self.note, ctl, false, seed);
+                self.sax_live = true;
+                self.gain = 1.0;
+                self.env = 1.0;
+                return;
+            }
+        }
         // STK Saxofony: a conical bore approximated by two delays either side of the reed point,
         // with the player layer (tongue, breath drift, slur) and a bell that opens with dynamics.
         let sr = self.sr;
@@ -1659,6 +1722,12 @@ impl LyraVoice {
             return;
         }
         self.released = true;
+        if self.model == MODEL_SAX && self.sax_live {
+            if let Some(s) = self.sax.as_mut() {
+                s.release();
+            }
+            return;
+        }
         let decay = p01(p, LY_DECAY);
         match self.model {
             MODEL_GUITAR => {
@@ -1893,6 +1962,15 @@ impl LyraVoice {
                 self.last2 = self.d2.process(nut_refl + new_vel, bridge_len);
                 self.body_tick(self.last2) * Self::loudness(self.dynv).sqrt()
             }
+            MODEL_SAX if self.sax_live => match self.sax.as_mut() {
+                Some(s) => {
+                    s.set_bend(bend);
+                    let y = s.render(mod_wheel) * SAX_LEVEL[self.variant.min(3) as usize];
+                    self.env = if s.is_quiet() { 0.0 } else { 1.0 };
+                    y
+                }
+                None => 0.0,
+            },
             MODEL_SAX | MODEL_REED => {
                 let (mut breath, drift) = self.breath(rng);
                 let vib = self.vibrato(mod_wheel);

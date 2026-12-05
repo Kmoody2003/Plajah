@@ -103,9 +103,9 @@ static FIDDLES: [Fiddle; NUM_INSTRUMENTS] = [
         modes: &[(230.0, 8.5, 0.85), (340.0, 18.0, 0.50), (400.0, 20.0, 0.95), (480.0, 19.0, 0.88), (560.0, 22.0, 0.48), (660.0, 24.0, 0.42), (760.0, 24.0, 0.34), (840.0, 25.0, 0.30)],
         y0: 1.8e-3, cross: 900.0, density: 0.036, eta: 0.024, peaks: &[(1900.0, 0.56, 0.55), (3200.0, 0.12, 0.38)], floor: 0.16, level: 1.0, range: (53.0, 81.0), rad_hi: 5400.0, rad_lp: (3100.0, 5200.0) },
     // Cello: C2 G2 D3 A3 on 690 mm; A0 ≈ 100 Hz; controlled B1+ wolf damper for silky singing sustain.
-    Fiddle { opens: &[36.0, 43.0, 50.0, 57.0], len: 0.69, tensions: &[130.0, 125.0, 125.0, 150.0], bow_len: 0.71, beta: 0.10,
+    Fiddle { opens: &[36.0, 43.0, 50.0, 57.0], len: 0.69, tensions: &[130.0, 125.0, 125.0, 150.0], bow_len: 0.71, beta: 0.125,
         modes: &[(102.0, 8.5, 0.85), (145.0, 18.0, 0.54), (176.0, 24.0, 1.0), (220.0, 22.0, 0.88), (290.0, 22.0, 0.56), (380.0, 22.0, 0.48), (480.0, 22.0, 0.42), (560.0, 24.0, 0.36), (640.0, 25.0, 0.30)],
-        y0: 1.35e-3, cross: 700.0, density: 0.060, eta: 0.026, peaks: &[(1080.0, 0.56, 0.55), (1950.0, 0.28, 0.52)], floor: 0.16, level: 1.0, range: (36.0, 69.0), rad_hi: 4400.0, rad_lp: (2400.0, 4200.0) },
+        y0: 1.35e-3, cross: 700.0, density: 0.060, eta: 0.026, peaks: &[(1080.0, 0.40, 0.55), (1950.0, 0.24, 0.52)], floor: 0.14, level: 1.0, range: (36.0, 69.0), rad_hi: 4000.0, rad_lp: (1900.0, 3600.0) },
     // Double bass: E1 A1 D2 G2 on 1.06 m (orchestral steel); A0 ≈ 62 Hz.
     Fiddle { opens: &[28.0, 33.0, 38.0, 43.0], len: 1.06, tensions: &[330.0, 300.0, 290.0, 280.0], bow_len: 0.70, beta: 0.10,
         modes: &[(62.0, 8.5, 0.82), (95.0, 18.0, 0.62), (118.0, 24.0, 0.96), (150.0, 22.0, 0.88), (200.0, 22.0, 0.56), (260.0, 22.0, 0.48), (330.0, 22.0, 0.42), (410.0, 24.0, 0.34)],
@@ -304,6 +304,7 @@ struct Player {
     trem_rate: f32,
     touch_m: usize,
     noise_lp: f32,
+    tremor: f32, // the bow arm's tremor (tens of Hz): cycle-to-cycle force
     bow_h: usize,
     bow_w: [f32; 5],
     bow_sw2: f32,
@@ -365,6 +366,7 @@ impl Player {
             trem_rate: 0.0,
             touch_m: 0,
             noise_lp: 0.0,
+            tremor: 0.0,
             bow_h: 0,
             bow_w: [1.0, 0.0, 0.0, 0.0, 0.0],
             bow_sw2: 1.0,
@@ -391,6 +393,7 @@ impl Player {
         self.y_ex = 0.0;
         self.change = 1.0;
         self.noise_lp = 0.0;
+        self.tremor = 0.0;
     }
 }
 
@@ -933,7 +936,7 @@ impl ArcoVoice {
         // Real string vibrato: ±15–30 cents, wider when playing out.
         let vib_depth_c = self.vib_amt * 40.0 * (0.5 + 0.7 * dyn_now);
         // How much a player's bow pressure / speed and intonation wander (sections a little more).
-        let life_amp = 0.045;
+        let life_amp = 0.075;
         let life_pitch = 2.5;
         let vib_extra = if self.mod_dyn { 0.0 } else { self.expr };
         let vib_wheel = 25.0 * vib_extra;
@@ -946,6 +949,9 @@ impl ArcoVoice {
         let mu_d = self.mu_d;
         let soft = self.rosin_soft;
         let norm_d = sr / (TAU * 400.0);
+        // A sustained stroke: the bow arm accelerates into the note — slower for the bigger
+        // instruments and for soft notes (a real legato onset is 50–150 ms, not a switch).
+        let sus_up = 1.0 / (sr * [0.035, 0.042, 0.06, 0.075][self.inst] * (1.0 + 0.8 * (1.0 - self.vel)));
         for k in 0..self.np {
             let pl = &mut self.players[k];
             if self.t < pl.onset {
@@ -1002,12 +1008,15 @@ impl ArcoVoice {
                 let target = if self.released { 0.0 } else { 1.0 };
                 let (up, dn) = match artic {
                     A_DETACHE | A_MARCATO => (1.0 / (sr * 0.006), self.release_rate * 2.0),
-                    _ => (1.0 / (sr * 0.018), self.release_rate),
+                    _ => (sus_up, self.release_rate),
                 };
                 pl.env += (target - pl.env).clamp(-dn, up);
+                // speed rises with the force (an S-curve), keeping the stroke inside the window
+                let e = pl.env;
+                let env_v = if matches!(artic, A_SUSTAIN | A_PONT | A_TASTO | A_HARMONIC) { 0.35 + 0.65 * e * e * (3.0 - 2.0 * e) } else { 1.0 };
                 let (v_tgt, f_tgt) = (pl.v_b * k_dyn * (1.0 + 0.5 * (pl.ctl_amp - 1.0)), pl.f_b * k_dyn * pl.ctl_amp);
-                let mut vb_bow = v_tgt * pl.dir;
-                let mut fnorm = f_tgt * pl.env;
+                let mut vb_bow = v_tgt * pl.dir * env_v;
+                let mut fnorm = f_tgt * pl.env * env_v;
                 match artic {
                     A_SPICCATO => {
                         // The bow drops onto the string and bounces off: a crisp yet singing round pulse.
@@ -1065,7 +1074,12 @@ impl ArcoVoice {
                 }
                 // Hair: smooth band-limited organic horsehair pressure & rosin micro-texture (zero white-noise fizz).
                 pl.noise_lp += (rng.bipolar() - pl.noise_lp) * 0.16;
-                fnorm *= 1.0 + 0.012 * pl.noise_lp;
+                pl.tremor += (rng.bipolar() - pl.tremor) * (TAU * 35.0 * dt);
+                // Helmholtz amplitude follows bow speed, so the tremor is mostly in the speed.
+                // (the arm is steady while it accelerates into the stroke; the tremor comes with the sustain)
+                let tr = pl.tremor * pl.env * pl.env;
+                fnorm *= 1.0 + 0.012 * pl.noise_lp + 0.8 * tr;
+                vb_bow *= 1.0 + 2.0 * tr;
                 // Schelleng upper force guard: prevents raucous overdrive scratch at extreme velocities/digs.
                 let z_guard = if pl.torsion { pl.spec.z0 * pl.kappa / (1.0 + pl.kappa) } else { pl.spec.z0 };
                 let f_ceil = 1.78 * z_guard * vb_bow.abs().max(0.025) / (pl.beta.max(0.025) * (mu_s - mu_d).max(0.15));

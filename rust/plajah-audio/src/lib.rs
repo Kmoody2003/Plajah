@@ -19,6 +19,16 @@ mod lyra;
 mod lyra_demos;
 #[cfg(test)]
 mod orch_demos;
+#[cfg(test)]
+mod realism_demos;
+mod sax;
+mod upright;
+mod sax_habits;
+mod sax_tables;
+#[cfg(test)]
+mod sax_design;
+#[cfg(test)]
+mod sax_tests;
 mod modal;
 mod modmatrix;
 mod osc;

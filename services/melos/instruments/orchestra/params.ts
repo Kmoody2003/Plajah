@@ -128,6 +128,8 @@ export const BS = {
   DAMP: 3009,
   WIDTH: 3010,
   BODY: 3011,
+  /** Upright bass: 1 = older waveguide bass (cheaper), 0 = physical upright. */
+  CLASSIC: 3012,
 } as const;
 
 /** CHORUS (instrument 16): physical symphonic SATB concert choir — block 2900. */

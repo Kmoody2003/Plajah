@@ -37,6 +37,8 @@ const TAU: f32 = 2.0 * PI;
 pub const NUM_PIECES: usize = 9;
 const NMODES: usize = 36;
 const STRING_MAX: usize = 4096;
+/// The physical bass's output matched to the older waveguide's loudness (`upright_level_match`).
+const BASS_LEVEL: f32 = 2.15;
 
 #[inline]
 fn p01(p: &Params, id: u32) -> f32 {
@@ -204,6 +206,10 @@ pub struct BandstandVoice {
     width: f32,
     level: f32,
     out_gain: f32,
+
+    /// The upright bass as physics (src/upright.rs); `classic_bass` keeps the older waveguide.
+    upright: Box<crate::upright::UprightBass>,
+    pub(crate) classic_bass: bool,
 }
 
 impl BandstandVoice {
@@ -262,6 +268,8 @@ impl BandstandVoice {
             width: 0.5,
             level: 0.0,
             out_gain: 1.0,
+            upright: Box::new(crate::upright::UprightBass::new(sr.max(8000.0))),
+            classic_bass: false,
         }
     }
 
@@ -326,6 +334,7 @@ impl BandstandVoice {
         let damp = p01(p, BS_DAMP);
         self.width = p01(p, BS_WIDTH);
         let body = p01(p, BS_BODY);
+        self.classic_bass = p.get(BANDSTAND_BASE + BS_CLASSIC) > 0.5;
         self.nmodes = 0;
         self.glide = 1.0;
         self.glide_modes = 0;
@@ -538,6 +547,14 @@ impl BandstandVoice {
                 self.out_gain = 0.9;
             }
             // ── upright bass ────────────────────────────────────────────────────────────────
+            7 if !self.classic_bass => {
+                let midi = 69.0 + 12.0 * (hz.clamp(30.0, 600.0) / 440.0).log2();
+                // BS_STRIKE up to 0.3 is the ordinary finger (its default); above that, the slap.
+                let slap = ((strike - 0.3) / 0.7).max(0.0);
+                let c = crate::upright::UprightControls { steel: era, bright, decay, slap, action: 0.5, body };
+                self.upright.pluck(midi, v, c, self.art.wrapping_mul(2654435761) ^ (v * 1.0e4) as u32);
+                self.out_gain = BASS_LEVEL;
+            }
             7 => {
                 let f0 = hz.clamp(30.0, 600.0);
                 // the loop: delay = period − the loss filter's phase delay at f0
@@ -645,6 +662,7 @@ impl BandstandVoice {
             }
             7 => {
                 // the left hand lifts: the note mutes over ~0.15 s
+                self.upright.release();
             }
             8 => {
                 if self.damper {
@@ -768,7 +786,11 @@ impl BandstandVoice {
         }
 
         // the upright bass string
-        if self.piece == 7 {
+        if self.piece == 7 && !self.classic_bass {
+            let out = self.upright.render();
+            l += out;
+            r += out;
+        } else if self.piece == 7 {
             let n = STRING_MAX;
             self.bloom *= self.bloom_dec;
             let len = self.len * (1.0 - self.bloom);

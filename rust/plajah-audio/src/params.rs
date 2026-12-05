@@ -719,6 +719,7 @@ pub const BS_SNARES: u32 = 8;   // 0..1 snare wires / ride rivets / vibraphone m
 pub const BS_DAMP: u32 = 9;     // 0..1 muffling; vibraphone: >0.5 damper pedal up
 pub const BS_WIDTH: u32 = 10;   // 0..1 stereo spread
 pub const BS_BODY: u32 = 11;    // 0..1 upright bass body size
+pub const BS_CLASSIC: u32 = 12; // upright bass: >0.5 = older waveguide bass (cheaper), else physical upright
 
 pub const MAX_PARAM_ID: usize = 3100;
 
