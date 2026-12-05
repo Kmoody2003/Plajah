@@ -1469,6 +1469,8 @@ impl Voice {
 
             // ── control rate: envelopes, per-voice LFOs, mod values, resolved parameters ──
             let mv = self.eval_mod_values(p, globals, engine_lfos, beats_per_sec, dt_ctl);
+            // Resolve the matrix once per block; every `matrix.amount_for` below reads the result.
+            let matrix = matrix.resolve(&mv);
             let total_bend = mv.pitch_bend;
 
             // Live ADSR modulation when any envelope parameter is targeted in the mod matrix.
@@ -1788,6 +1790,25 @@ impl Voice {
 
             let nch = layout.channels();
 
+            // Block-rate constants for the oscillator loops. The unison detune factor and each
+            // wavetable's anti-alias (mip) level depend only on block-rate values, so working them
+            // out once here instead of every sample gives the same output for far less work: powf
+            // and log2 are software routines in wasm, and they ran per oscillator, per unison
+            // voice, per sample (an 8-voice ONDA pad rendered at 1.8x real time, 2026-12-04).
+            let mut det_mul = [1.0f32; MAX_UNISON];
+            for u in 0..uni_count {
+                det_mul[u] = 1.0 + unison_detune_curve(u, uni_count) * uni_detune * 0.14;
+            }
+            let mut wt_lv = [[(0usize, 0usize, 0.0f32); MAX_UNISON]; NUM_OSC];
+            for o in 0..NUM_OSC {
+                if o_on[o] && o_wavetable[o] {
+                    let t = &tables[o_table[o]];
+                    for u in 0..uni_count {
+                        wt_lv[o][u] = t.level_for(o_inc[o] * det_mul[u]);
+                    }
+                }
+            }
+
             // ── audio rate ────────────────────────────────────────────────────────
             for s in 0..n {
                 let idx = frame + s;
@@ -1857,14 +1878,13 @@ impl Voice {
                     let t1 = &tables[o_table[1]];
 
                     for u in 0..uni_count {
-                        let det = unison_detune_curve(u, uni_count) * uni_detune * 0.14;
                         let fm_mult = if xmod_pitch > 0.0005 {
                             (2.0f32).powf(self.last_osc2[u] * xmod_pitch * 2.5)
                         } else {
                             1.0
                         };
-                        let inc0 = (o_inc[0] * (1.0 + det) * fm_mult).clamp(0.0, 0.48);
-                        let inc1 = (o_inc[1] * (1.0 + det)).clamp(0.0, 0.48);
+                        let inc0 = (o_inc[0] * det_mul[u] * fm_mult).clamp(0.0, 0.48);
+                        let inc1 = (o_inc[1] * det_mul[u]).clamp(0.0, 0.48);
 
                         let prev_ph0 = self.phasors[0][u].phase;
                         let r0 = if o_wavetable[0] {
@@ -1939,10 +1959,9 @@ impl Voice {
                         let table = &tables[o_table[2]];
                         let mut osc_sum = 0.0f32;
                         for u in 0..uni_count {
-                            let det = unison_detune_curve(u, uni_count) * uni_detune * 0.14;
-                            let inc = o_inc[2] * (1.0 + det);
+                            let inc = o_inc[2] * det_mul[u];
                             let raw = if o_wavetable[2] {
-                                self.phasors[2][u].wavetable(table, o_morph[2], inc)
+                                self.phasors[2][u].wavetable_lv(table, o_morph[2], inc, wt_lv[2][u])
                             } else {
                                 self.phasors[2][u].analog(o_shape[2], inc, o_pw[2])
                             };
@@ -1970,10 +1989,9 @@ impl Voice {
                         let table = &tables[o_table[o]];
                         let mut osc_sum = 0.0f32;
                         for u in 0..uni_count {
-                            let det = unison_detune_curve(u, uni_count) * uni_detune * 0.14;
-                            let inc = o_inc[o] * (1.0 + det);
+                            let inc = o_inc[o] * det_mul[u];
                             let raw = if o_wavetable[o] {
-                                self.phasors[o][u].wavetable(table, o_morph[o], inc)
+                                self.phasors[o][u].wavetable_lv(table, o_morph[o], inc, wt_lv[o][u])
                             } else {
                                 self.phasors[o][u].analog(o_shape[o], inc, o_pw[o])
                             };

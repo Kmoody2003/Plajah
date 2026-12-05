@@ -190,7 +190,14 @@ impl WaveTable {
     /// Sample the table. `phase` 0..1, `morph` 0..1 across frames, `inc` drives mip selection.
     #[inline]
     pub fn sample(&self, phase: f32, morph: f32, inc: f32) -> f32 {
-        let (lo, hi, xf) = self.level_for(inc);
+        self.sample_lv(phase, morph, self.level_for(inc))
+    }
+
+    /// `sample` with the mip level from `level_for` supplied by the caller (for loops where
+    /// `inc` holds still across a control block).
+    #[inline]
+    pub fn sample_lv(&self, phase: f32, morph: f32, lv: (usize, usize, f32)) -> f32 {
+        let (lo, hi, xf) = lv;
         let pos = phase * self.frame_size as f32;
         let pos = if pos >= self.frame_size as f32 { 0.0 } else { pos };
 

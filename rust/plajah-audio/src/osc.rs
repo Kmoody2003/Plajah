@@ -84,6 +84,14 @@ impl Phasor {
         s
     }
 
+    /// `wavetable` with the mip level already worked out (`WaveTable::level_for(inc)`).
+    #[inline]
+    pub fn wavetable_lv(&mut self, table: &WaveTable, morph: f32, inc: f32, lv: (usize, usize, f32)) -> f32 {
+        let s = table.sample_lv(self.phase, morph, lv);
+        self.advance(inc);
+        s
+    }
+
     #[inline]
     pub fn analog(&mut self, shape: AnalogShape, inc: f32, pulse_width: f32) -> f32 {
         let t = self.phase;

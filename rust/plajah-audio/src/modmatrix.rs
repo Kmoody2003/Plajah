@@ -158,4 +158,59 @@ impl ModMatrix {
         }
         acc
     }
+
+    /// Every destination's `amount_for` at once, for a control block whose mod values hold still.
+    /// A voice asks for ~50 destinations per block and each `amount_for` walks all 32 routes;
+    /// resolving once walks them once. Each destination still sums its routes from 0.0 in route
+    /// order, so the totals are bit-identical to `amount_for`.
+    pub fn resolve(&self, v: &ModValues) -> ModAmounts {
+        let mut out = ModAmounts::default();
+        for r in self.routes.iter() {
+            if !r.active {
+                continue;
+            }
+            let mut a = v.get(r.source) * r.depth;
+            if r.via != ModSource::None {
+                a *= v.get(r.via);
+            }
+            let i = match out.dests[..out.n].iter().position(|&d| d == r.dest) {
+                Some(i) => i,
+                None => {
+                    out.dests[out.n] = r.dest;
+                    out.n += 1;
+                    out.n - 1
+                }
+            };
+            out.vals[i] += a;
+        }
+        out
+    }
+}
+
+/// The resolved matrix for one control block (`ModMatrix::resolve`).
+#[derive(Clone, Copy)]
+pub struct ModAmounts {
+    dests: [u32; MAX_ROUTES],
+    vals: [f32; MAX_ROUTES],
+    n: usize,
+}
+
+impl Default for ModAmounts {
+    fn default() -> Self {
+        Self { dests: [0; MAX_ROUTES], vals: [0.0; MAX_ROUTES], n: 0 }
+    }
+}
+
+impl ModAmounts {
+    /// Same answer as `ModMatrix::amount_for(dest, v)` for the values it was resolved with.
+    /// (`_v` keeps call sites unchanged.)
+    #[inline]
+    pub fn amount_for(&self, dest: u32, _v: &ModValues) -> f32 {
+        for i in 0..self.n {
+            if self.dests[i] == dest {
+                return self.vals[i];
+            }
+        }
+        0.0
+    }
 }
