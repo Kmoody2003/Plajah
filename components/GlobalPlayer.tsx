@@ -42,6 +42,9 @@ interface GlobalPlayerProps {
   userProfile?: UserProfile | null;
   onUpdateUserProfile?: (updates: Partial<UserProfile>) => void;
   onOpenAria?: () => void;
+  /** Hide the floating nano (kept mounted so playback state survives) — App sets this while the
+   *  nav pillar is collapsed and nothing is playing; the rail's play button brings it back. */
+  nanoHidden?: boolean;
 }
 
 const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
@@ -55,6 +58,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
   onUpload,
   onOpenChat,
   onOpenAchievements,
+  nanoHidden = false,
   view,
   isMobile = false,
   userProfile,
@@ -441,7 +445,11 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
     return (
       <>
       {/* Expand button removed — use the Controller button in the left sidebar */}
-      <div className={`fixed fixed-bottom-safe fixed-left-safe z-[200] transition-opacity duration-1000 ${isUserActive ? 'opacity-100' : 'opacity-30'}`} style={{ perspective: '1200px' }}>
+      <div
+        aria-hidden={nanoHidden || undefined}
+        className={`fixed fixed-bottom-safe fixed-left-safe z-[200] transition-opacity ${nanoHidden ? 'duration-300 opacity-0 pointer-events-none invisible' : `duration-1000 ${isUserActive ? 'opacity-100' : 'opacity-30'}`}`}
+        style={{ perspective: '1200px' }}
+      >
         <motion.div
           drag
           dragMomentum={true}

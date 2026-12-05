@@ -587,6 +587,8 @@ const SIDEBAR_PINNED_KEY = 'plajah_sidebar_pinned_v1';
 const SIDEBAR_IDLE_CLOSE_MS = 8000;
 /** Close this long after the pointer leaves the pillar. */
 const SIDEBAR_LEAVE_CLOSE_MS = 1500;
+/** With the pillar collapsed, the floating mini player hides this long after playback stops. */
+const NANO_IDLE_HIDE_MS = 5000;
 
 // Theme base backgrounds — matched to index.css per-theme gradients.
 // Rendered as inline styles so they are immune to CSS cascade / Tailwind layer conflicts.
@@ -2023,15 +2025,35 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     if (isPublicView && view === 'PLAYER') { setIsNanoView(false); setIsNanoDocked(false); }
   }, [isPublicView, view, setIsNanoView, setIsNanoDocked]);
 
-  // Side-pillar collapse should not hide the player: the docked nano card drops to the
-  // bottom full-player state automatically so playback remains visible and accessible.
+  // Mini player vs the nav pillar. While the pillar rests collapsed (unpinned), there's no room
+  // to dock the nano card in it, so the nano FLOATS — but only while media is playing. When
+  // nothing has played for a few seconds it gets out of the way, and a play button in the rail
+  // brings it back. Pinning the pillar open re-docks the nano card in it.
+  const railNanoMode = !isPhoneMode && !isSidebarPinned && !isPublicView && !navLayout.isBar && !shellNext.enabled && !getPlatformInfo().isTV;
+  const railNanoModeRef = useRef<boolean | null>(null);
   useEffect(() => {
-    if (!isPhoneMode && isSidebarCollapsed && !isPublicView && !navLayout.isBar) {
+    const prev = railNanoModeRef.current;
+    railNanoModeRef.current = railNanoMode;
+    if (prev === railNanoMode) return;
+    if (railNanoMode) {
       setIsNanoDocked(false);
-      setIsNanoView(false);
-      setIsMinimized(false);
+      setIsNanoView(true);
+    } else if (prev === true && isSidebarPinned) {
+      // The user just pinned the pillar open: put the nano card back in it.
+      setIsNanoDocked(true);
+      setIsNanoView(true);
     }
-  }, [isPhoneMode, isSidebarCollapsed, isPublicView, navLayout.isBar, setIsNanoDocked, setIsNanoView, setIsMinimized]);
+  }, [railNanoMode, isSidebarPinned, setIsNanoDocked, setIsNanoView]);
+
+  // "Awake" = the floating nano is showing. Playback wakes it; it hides NANO_IDLE_HIDE_MS after
+  // playback stops. summonNano (the rail's play button) wakes it until the next play→stop cycle.
+  const [nanoAwake, setNanoAwake] = useState(false);
+  useEffect(() => {
+    if (isPlaying) { setNanoAwake(true); return; }
+    const t = setTimeout(() => setNanoAwake(false), NANO_IDLE_HIDE_MS);
+    return () => clearTimeout(t);
+  }, [isPlaying]);
+  const floatingNanoHidden = railNanoMode && !nanoAwake;
 
   // Horizontal-bar (Concept C) nav: the floating nano player fights the top bar and hides the
   // transport — keep the full global bottom bar instead. If the user tries to turn nano ON here,
@@ -5711,8 +5733,35 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 </div>
               </div>
 
-              {/* ── Docked Nano Player ── always above the profile card */}
-              {!isSidebarCollapsed && (
+              {/* Mini player is hidden (pillar collapsed, nothing playing) — this brings it back.
+                  With nothing loaded it opens Chora instead, since there's nothing to control. */}
+              {floatingNanoHidden && (
+                <div className={`pt-3 pb-2 border-t border-white/[0.06] ${isSidebarCollapsed ? 'flex justify-center' : 'px-2'}`}>
+                  <button
+                    onClick={() => {
+                      if (currentTrack) { setIsMinimized(false); setNanoAwake(true); }
+                      else setView('MUSIC');
+                    }}
+                    title={currentTrack ? `Show player — ${currentTrack.title || 'now loaded'}` : 'Play something on Chora'}
+                    aria-label={currentTrack ? 'Show mini player' : 'Open Chora'}
+                    className={`group/np relative flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] transition-all ${isSidebarCollapsed ? 'w-12 h-12 justify-center' : 'w-full h-12 px-3'}`}
+                  >
+                    <span className="relative w-8 h-8 rounded-xl overflow-hidden shrink-0 grid place-items-center bg-gradient-to-br from-[#6B0099] via-[#D40055] to-[#FF8C00]">
+                      {currentAlbum?.coverImage && <img src={currentAlbum.coverImage} alt="" className="absolute inset-0 w-full h-full object-cover opacity-60" />}
+                      <Play size={14} className="relative text-white fill-white ml-0.5" />
+                    </span>
+                    {!isSidebarCollapsed && (
+                      <span className="min-w-0 text-left">
+                        <span className="block text-[10px] font-black uppercase tracking-widest text-white/70 truncate">{currentTrack ? 'Show player' : 'Play music'}</span>
+                        {currentTrack?.title && <span className="block text-[10px] text-white/40 truncate">{currentTrack.title}</span>}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )}
+
+              {/* ── Docked Nano Player ── always above the profile card (only while docked) */}
+              {!isSidebarCollapsed && !railNanoMode && (
                 <div className="px-2 pt-3 pb-2 border-t border-white/[0.06]">
                   {(currentTrack || isNanoView) ? (() => {
                     const pct = duration > 0 ? (currentTime / duration) * 100 : 0;
@@ -8456,6 +8505,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           <Suspense fallback={null}>
           <GlobalPlayer
             onNavigate={handleGlobalNavigate}
+            nanoHidden={floatingNanoHidden}
             bottomOffset={(isMobile || theme === 'PHONE') ? "0px" : "0px"} 
             topOffset={undefined}
             isMobile={isMobile}
