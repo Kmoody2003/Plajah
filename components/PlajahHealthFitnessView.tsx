@@ -6,12 +6,13 @@ import {
   Target, TrendingUp, Award, Book, X, Check, Loader2,
   Droplets, Wind, Flame, Moon, Sun, Shield, Cpu,
   BarChart2, Bookmark, Share2, ArrowLeft, Filter, Sparkles,
-  Coffee, ListMusic, Music2, Play, Pause, Leaf,
+  Coffee, ListMusic, Music2, Play, Pause, Leaf, Users,
 } from 'lucide-react';
 import CommunityPlaylistsView from './CommunityPlaylistsView';
 import HolisticHealthView from './holistic/HolisticHealthView';
 import { pickWgerImage, wgerText, type WgerCredit, type WgerImage } from '../services/health/wgerCredits';
 import { canSeeDrafts } from './health/draftIllustrations/drafts';
+import { trainersEnabled } from '../services/trainers/preview';
 import { useWorkoutLog } from './health/useWorkoutLog';
 import * as workout from '../services/health/workoutLog';
 import { card, chip, ghost, grad, muted, searchBox } from './health/hub/ui';
@@ -164,7 +165,8 @@ interface Props {
   onOpenVigor?: () => void;
 }
 
-type Tab = 'today' | 'fitness' | 'holistic' | 'health' | 'wellness';
+type Tab = 'today' | 'fitness' | 'trainers' | 'holistic' | 'health' | 'wellness';
+const TrainersPanel = React.lazy(() => import('./health/trainers/TrainersPanel'));
 
 const TABS: { id: Tab; label: string; icon: typeof Sun }[] = [
   { id: 'today',    label: 'Today',   icon: Sun },
@@ -333,7 +335,7 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack, onOpenV
   const workoutLog = useWorkoutLog(currentUser?.uid);
   // The workout sits in a side rail on wide screens (not beside the herbal library), otherwise in a sheet.
   const wide = useWideScreen();
-  const rail = wide && tab !== 'holistic';
+  const rail = wide && tab !== 'holistic' && tab !== 'trainers';
 
   // ── Fetch exercises from WGER ───────────────────────────────────────────────
   const fetchExercises = useCallback(async (offset = 0, reset = false) => {
@@ -501,7 +503,7 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack, onOpenV
             <h1 className="text-xl sm:text-2xl font-bold text-white">Health &amp; Fitness</h1>
           </div>
           <nav aria-label="Health and fitness sections" className="flex max-w-full gap-1 overflow-x-auto no-scrollbar rounded-full border border-white/10 bg-white/[0.04] p-1">
-            {TABS.map(t => (
+            {(trainersEnabled() ? [...TABS.slice(0, 2), { id: 'trainers' as const, label: 'Trainers', icon: Users }, ...TABS.slice(2)] : TABS).map(t => (
               <button
                 key={t.id}
                 type="button"
@@ -531,6 +533,10 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack, onOpenV
                 onHerb={id => { openTab('holistic'); setHerbId(id); }}
                 onVigor={onOpenVigor}
               />
+            )}
+
+            {tab === 'trainers' && (
+              <React.Suspense fallback={null}><TrainersPanel /></React.Suspense>
             )}
 
             {/* ── HOLISTIC TAB ─────────────────────────────────────────────── */}

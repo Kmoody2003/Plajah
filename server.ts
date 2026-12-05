@@ -121,6 +121,8 @@ import { plajahPlusBreakdown, saleBreakdown, splitEvenly, cleanCreatorPicks, sto
 import { planCreatorChange, currentCreators, creatorMetadata, CHANGE_FEE_CENTS } from './services/payments/creatorPicks';
 import { planPlusSplit, parsePlusSplitPlan, type PayableState, type PlusSplitPlan } from './services/payments/plusSplit';
 import { checkSaleRoute, feesFromMeta, fixedCutBreakdown, paymentRouting, saleMeta, subscriptionRouting, type RouteCheck, type SaleRoute } from './services/payments/directRoute';
+import { createTrainersRouter } from './routes/trainers';
+import { stripeIdentity, trainerIsMinor, trainerStore } from './routes/trainersIo';
 import { catalogItem, tierForPrice, itemForLookupKey, CATALOG as PLAN_CATALOG } from './services/payments/planCatalog';
 import { checkoutPriceFor, creatorCentsFor, priceForLookupKey } from './services/payments/catalogStripe';
 import { createPlanStoreRouter, createPlanAlertsRouter, onPlanCatalogCheckout, onPlanCatalogSubscription, onPlanCatalogRefund, makeCasUpdate, type PlanWebhookDeps } from './routes/planStore';
@@ -16038,6 +16040,18 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   app.use('/api/chora/contrib', createChoraContribRouter({ authMiddleware }));
   // Pulse 8.3 "Remix this song yourself": sends the song on air to the user's Chora Studio, inside a server-checked window.
   app.use('/api/pulse/remix', express.json({ limit: '4kb' }), createPulseRemixRouter({ authMiddleware }));
+  // Health & Wellness trainer profiles + the paid Stripe Identity check. 404 until TRAINERS_ENABLED=1.
+  app.use('/api/trainers', express.json({ limit: '16kb' }), createTrainersRouter({
+    enabled: () => process.env.TRAINERS_ENABLED === '1',
+    store: trainerStore,
+    identity: stripeIdentity(getStripe, () => process.env.STRIPE_IDENTITY_KEY
+      ? new (Stripe as any)(process.env.STRIPE_IDENTITY_KEY, { apiVersion: '2024-12-18.acacia' })
+      : null),
+    isMinor: trainerIsMinor,
+    isAdmin: isPlatformAdminReq,
+    origin: req => trustedRequestOrigin(req),
+    authMiddleware, requireRegisteredUser,
+  }));
   app.use('/api/labels', express.json({ limit: '10mb' }), createLabelRouter({ cas: restCas }));
   app.use('/api/back-show', express.json({ limit: '64kb' }), createBackShowRouter({
     cas: restCas, getStripe: () => getStripe(), trustedRequestOrigin: (req: any) => trustedRequestOrigin(req),
