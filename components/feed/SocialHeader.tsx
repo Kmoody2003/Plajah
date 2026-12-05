@@ -1,9 +1,10 @@
 // Plajah Social header: wordmark, search and Create on top; For You / Following / News and Sources below.
 // Sticky inside the page scroller. Everything that used to be its own tab or chip lives in the two menus here.
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Bookmark, ChevronDown, Clock, Columns2, Gamepad2, Heart, MessageSquare, Mic, Plus, Radio, Search, SlidersHorizontal, Sparkles, User, Users, X } from 'lucide-react';
+import type { LaunchApp } from '../../services/social/launch';
+import { ArrowLeft, BookOpen, Bookmark, ChevronDown, Clapperboard, Clock, Columns2, Film, Gamepad2, Music2, Heart, MessageSquare, Mic, Plus, Radio, Search, SlidersHorizontal, Sparkles, User, Users, X } from 'lucide-react';
 
-export type SocialLens = 'ALL' | 'FOLLOWING' | 'NEWS';
+export type SocialLens = 'ALL' | 'FOLLOWING' | 'NEWS' | 'FRONT';
 export interface SocialSource { id: string; label: string; detail: string; color: string; on: boolean }
 
 const MenuItem: React.FC<{ icon: React.ReactNode; label: string; detail?: string; on?: boolean; onClick: () => void }> = ({ icon, label, detail, on, onClick }) => (
@@ -34,6 +35,8 @@ interface Props {
     post: () => void; today: () => void; story: () => void; room: () => void; talk: () => void; goLive: () => void;
     /** Post a Plajah game people can play right in the timeline. */
     game?: () => void;
+    /** Walk into an app's maker: Chora Studio, Reello upload, a Cinema watch party, Lorea's book studio. */
+    makeIn?: (app: LaunchApp) => void;
     myPosts: () => void; liked: () => void; saved: () => void; people: () => void; controls: () => void; dual: () => void; sync: () => void;
   };
 }
@@ -69,7 +72,7 @@ const SocialHeader: React.FC<Props> = ({
       </div>
       <div className="pj-social-sub">
         <nav className="pj-social-seg" aria-label="Feed views">
-          {([['ALL', 'For You'], ['FOLLOWING', 'Following'], ['NEWS', 'News']] as const).map(([id, label]) => (
+          {([['ALL', 'For You'], ['FOLLOWING', 'Following'], ['NEWS', 'News'], ['FRONT', 'Front Row']] as const).map(([id, label]) => (
             <button key={id} type="button" aria-current={lens === id ? 'page' : undefined} onClick={() => onLens(id)}>{label}</button>
           ))}
         </nav>
@@ -92,6 +95,15 @@ const SocialHeader: React.FC<Props> = ({
           <MenuItem icon={<Mic size={17} />} label="Start a live talk" detail="A hosted conversation" onClick={pick(on.talk)} />
           <MenuItem icon={<Radio size={17} />} label="Go live" detail="Video to your followers" onClick={pick(on.goLive)} />
           {on.game && <MenuItem icon={<Gamepad2 size={17} />} label="Post a game" detail="Playable right in the timeline" onClick={pick(on.game)} />}
+          {on.makeIn && (
+            <>
+              <h4>Make it in an app</h4>
+              <MenuItem icon={<Music2 size={17} />} label="Make a song" detail="Chora Studio" onClick={pick(() => on.makeIn!('chora'))} />
+              <MenuItem icon={<Clapperboard size={17} />} label="Post a video or short" detail="Reello upload" onClick={pick(() => on.makeIn!('reello'))} />
+              <MenuItem icon={<Film size={17} />} label="Start a watch party" detail="Pick a title in Cinema" onClick={pick(() => on.makeIn!('cinema'))} />
+              <MenuItem icon={<BookOpen size={17} />} label="Write" detail="Lorea book studio" onClick={pick(() => on.makeIn!('lorea'))} />
+            </>
+          )}
         </div>
       )}
 

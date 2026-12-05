@@ -1,0 +1,12 @@
+/* "Back to Social" pill shown inside an app after walking in from Social (components/feed/BackToSocial.tsx). */
+.pj-back-to-social {
+  position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); z-index: 90; transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: 4px; padding: 6px 6px 6px 12px;
+  border: 1px solid var(--m3-border-strong, rgba(255,255,255,.2)); border-radius: 999px;
+  background: rgba(14,12,19,.88); backdrop-filter: blur(16px); color: #F3EFF8;
+  font: 600 13px/1 var(--font-display, system-ui); box-shadow: 0 8px 28px rgba(0,0,0,.45);
+}
+.pj-back-to-social > button:first-child { display: inline-flex; align-items: center; gap: 6px; padding-block: 4px; }
+.pj-back-to-social > button:first-child:hover { color: var(--pj-lilac, #D0BCFF); }
+.pj-back-to-social-x { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; color: rgba(255,255,255,.55); }
+.pj-back-to-social-x:hover { background: rgba(255,255,255,.1); color: #fff; }

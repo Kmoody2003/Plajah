@@ -774,6 +774,8 @@ import MediaRepairApprovals from './components/MediaRepairApprovals';
 import AchievementListView from './components/AchievementListView';
 import UploadManager from './components/UploadManager';
 import ReelloUploadDock, { openReelloUploader } from './components/reello/upload/ReelloUploadDock';
+import BackToSocial from './components/feed/BackToSocial';
+import { OPEN_EXPERIENCE_EVENT } from './services/social/launch';
 import GenCloudDock from './components/genCloud/GenCloudDock';
 // Plajah Make (docs/plajah-make.md): one generation engine every room opens with openMake(). Lazy: off the main bundle.
 const AppMakeDock = retryLazy(() => import('./components/make/appMake'));
@@ -3150,6 +3152,18 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     setView(target);
   }), [setView]);
 
+  // Social's launch router (services/social/launch.ts) opens an app by the same slugs as the launcher icons.
+  useEffect(() => {
+    const open = (e: Event) => {
+      const target = experienceView((e as CustomEvent<{ slug?: string }>).detail?.slug);
+      if (!target) return;
+      setIsMediaPlajahMode(false);
+      setView(target);
+    };
+    window.addEventListener(OPEN_EXPERIENCE_EVENT, open);
+    return () => window.removeEventListener(OPEN_EXPERIENCE_EVENT, open);
+  }, [setView]);
+
   // Reello department channel pages (components/reello/ReelloDeptChannelPage) open videos and streams
   // from anywhere: 'plajah:open-video' { videoId } and 'plajah:open-live-feed' { feed }.
   const selectItemRef = useRef(handleSelectItem);
@@ -3182,7 +3196,18 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     window.addEventListener('plajah:open-video', onVideo);
     window.addEventListener('plajah:open-live-feed', onLive);
     window.addEventListener('plajah:open-movie', onMovie);
+    // A Lorea book opened from Social (services/social/launch.ts): straight into the reader, else the shelf.
+    const onBook = async (e: Event) => {
+      const id = (e as CustomEvent<{ id?: string }>).detail?.id;
+      if (!id) return;
+      const m = await import('./services/backendService');
+      const b = await m.fetchProjectFromCloud(id).catch(() => null);
+      if (b) { setSelectedAlbum(null); setSelectedVideo(null); setSelectedBook(b as Album); setView('BOOK_READER'); }
+      else setView('BOOKS');
+    };
+    window.addEventListener('plajah:open-book', onBook);
     return () => {
+      window.removeEventListener('plajah:open-book', onBook);
       window.removeEventListener('plajah:open-video', onVideo);
       window.removeEventListener('plajah:open-live-feed', onLive);
       window.removeEventListener('plajah:open-movie', onMovie);
@@ -9594,6 +9619,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         onRestoreCreator={() => setIsCreatorMinimized(false)}
       />
       <ReelloUploadDock />
+      <BackToSocial onSocial={view === 'FEED'} onBack={() => setView('FEED')} />
       <GenCloudDock />
       <Suspense fallback={null}><AppMakeDock /></Suspense>
       <LessonLibraryOverlay />

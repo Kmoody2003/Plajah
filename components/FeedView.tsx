@@ -34,6 +34,10 @@ import { openBluesky } from '../services/fediverse/blueskyNav';
 import { selectExternalForFeed, mergeExternalEntries } from '../services/feedMerge';
 import NowPanel, { type NowView } from './feed/NowPanel';
 import SocialHeader, { type SocialSource } from './feed/SocialHeader';
+import SocialDoors, { type DoorStatus } from './feed/SocialDoors';
+import FrontRow from './feed/FrontRow';
+import { launch, appForRelease, readSocialReturn, type LaunchApp } from '../services/social/launch';
+const SOCIAL_TAB_KEY = 'plajah.social.tab';
 import RightNowFeed, { PresenceSync } from './RightNowFeed';
 import { RightNowOnboardingController } from './RightNowOnboarding';
 import { updateUserProfile as _updatePresence } from '../services/backendService';
@@ -216,7 +220,7 @@ interface FeedViewProps {
   viewerProfile?: UserProfile | null;
 }
 
-type FeedTab = 'GLOBAL' | 'NEWS' | 'LIVETALK' | 'ONAIR' | 'NOW' | 'PULSE' | 'MINE' | 'TRENDING' | 'TOP_10' | 'MOST_SHARED';
+type FeedTab = 'GLOBAL' | 'NEWS' | 'FRONT' | 'LIVETALK' | 'ONAIR' | 'NOW' | 'PULSE' | 'MINE' | 'TRENDING' | 'TOP_10' | 'MOST_SHARED';
 const SPORT_LEAGUES = ['NBA', 'NFL', 'NHL', 'MLB', 'NCAA', 'FIFA', 'MLS', 'ESPORTS', 'F1', 'NASCAR', 'INDYCAR'] as const;
 const NEWS_TOPICS = [['HEADLINES', 'Top stories'], ['SPORTS', 'Your teams'], ['SCIENCE', 'Science'], ['FINANCE', 'Markets']] as const;
 
@@ -1424,6 +1428,8 @@ const RecommendedClubsEmptyState: React.FC = () => {
   );
 };
 
+const MAKE_IN_ACTION: Record<LaunchApp, string> = { games: 'play', chora: 'make a song', reello: 'post a video', cinema: 'start a watch party', lorea: 'write' };
+
 const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, onMessage, onSelectGame, viewerProfile }) => {
   const [feedItems, setFeedItems] = useState<FeedItem[]>([]);
   const [signInAction, setSignInAction] = useState<string | null>(null);
@@ -1453,7 +1459,11 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
   const [userAlbums, setUserAlbums] = useState<Album[]>([]);
   const [composerAlbumEmbed, setComposerAlbumEmbed] = useState<Album | null>(null);
   const [globalComposerTheme, setGlobalComposerTheme] = useState<FeedItem['theme']>('STANDARD');
-  const [activeTab, setActiveTab] = useState<FeedTab>('GLOBAL');
+  // Coming back from an app opened on Front Row returns to Front Row, not For You.
+  const [activeTab, setActiveTab] = useState<FeedTab>(() => {
+    try { return readSocialReturn() && sessionStorage.getItem(SOCIAL_TAB_KEY) === 'FRONT' ? 'FRONT' : 'GLOBAL'; } catch { return 'GLOBAL'; }
+  });
+  useEffect(() => { try { sessionStorage.setItem(SOCIAL_TAB_KEY, activeTab); } catch { /* */ } }, [activeTab]);
   // Shell "New Post" entry — the Creator Hub / pillar New Post lands here and pops
   // the composer open (bumping this key remounts the composer with autoExpand).
   const [composeSignal, setComposeSignal] = useState(0);
@@ -1747,6 +1757,8 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
     if (onMessage) onMessage(otherUid);
     else window.dispatchEvent(new CustomEvent('START_CHAT', { detail: { userId: otherUid } }));
   }, [onMessage]);
+  // openFeedCard is memoized above the scroll hook, so it reaches the current save() through a ref.
+  const saveFeedScrollRef = useRef<() => void>(() => {});
   const openFeedCard = useCallback((item: FeedCardItem) => {
     const nav = (target: string, params?: any) => window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target, params } }));
     switch (item.kind) {
@@ -1757,7 +1769,7 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
         } } }));
         break;
       case 'NEW_RELEASE':
-        fetchAlbumsByIds([item.data.albumId]).then(a => { if (a[0]) window.dispatchEvent(new CustomEvent('SELECT_ALBUM', { detail: { album: a[0] } })); }).catch(() => {});
+        fetchAlbumsByIds([item.data.albumId]).then(a => { if (a[0]) { saveFeedScrollRef.current(); launch({ app: appForRelease(a[0].type), id: a[0].id, depth: 'full' }); } }).catch(() => {});
         break;
       case 'NEW_VIDEO': nav('RELLO', { videoId: item.data.videoId }); break;
       case 'CLUB_HIGHLIGHT': nav('CLUBS'); break;
@@ -1777,10 +1789,11 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
   }, []);
 
   // Restore the reader's place after opening a post/profile and coming back.
-  useScrollRestoration(`feed:${activeTab}:${hashtagView ? `#${hashtagView}` : plajahFilter}`, {
+  const { save: saveFeedScroll } = useScrollRestoration(`feed:${activeTab}:${hashtagView ? `#${hashtagView}` : plajahFilter}`, {
     scrollRef: feedScrollRef,
     ready: activeTab === 'GLOBAL' && !feedLoading,
   });
+  saveFeedScrollRef.current = saveFeedScroll;
 
   // One celebratory card at a time above the feed: a pending milestone wins, otherwise the weekly recap.
   useEffect(() => {
@@ -1962,9 +1975,9 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
     return () => unsub?.();
   }, [activeTab, plajahFilter, hashtagView, currentUser?.uid]);
 
-  // Featured content for Today on Plajah discovery strip
+  // Featured content for Today on Plajah discovery strip, the doors and the Front Row page
   useEffect(() => {
-    if (activeTab !== 'GLOBAL') return;
+    if (activeTab !== 'GLOBAL' && activeTab !== 'FRONT') return;
     fetchAllPublicAlbums().then(albums => {
       const music = albums.find(a => a.type === 'MUSIC');
       const film  = albums.find(a => a.type === 'VIDEO');
@@ -2461,10 +2474,16 @@ const toggleFavoriteTeam = async (team: string) => {
     : activeTab === 'PULSE' ? 'Debates' : activeTab === 'MINE' ? 'My posts' : activeTab === 'GLOBAL' && plajahFilter === 'LIKED' && !hashtagView ? 'Liked' : null;
   const panelHidden = activeTab === 'GLOBAL' && feedPanelMode === 'DUAL';
   const isSportsTopic = selectedSportsTab === 'SPORTS' || (SPORT_LEAGUES as readonly string[]).includes(selectedSportsTab);
+  // What's happening inside each app, for the doors strip and the Front Row page.
+  const doorStatus: Partial<Record<LaunchApp, DoorStatus>> = {
+    chora: featuredMusic ? { line: `New · ${featuredMusic.title}`, id: featuredMusic.id, title: featuredMusic.title, cover: featuredMusic.coverImage } : undefined,
+    cinema: featuredFilm ? { line: `New · ${featuredFilm.title}`, id: featuredFilm.id, title: featuredFilm.title, cover: featuredFilm.coverImage } : undefined,
+    lorea: featuredBook ? { line: `Today · ${featuredBook.title}`, id: featuredBook.id, title: featuredBook.title, cover: featuredBook.coverImage } : undefined,
+  };
   const scrollFeedTop = () => requestAnimationFrame(() => { try { feedScrollRef.current?.scrollTo({ top: 0 }); } catch { /* */ } });
-  const openLens = (lens: 'ALL' | 'FOLLOWING' | 'NEWS') => {
+  const openLens = (lens: 'ALL' | 'FOLLOWING' | 'NEWS' | 'FRONT') => {
     setHashtagView(null);
-    if (lens === 'NEWS') setActiveTab('NEWS');
+    if (lens === 'NEWS' || lens === 'FRONT') setActiveTab(lens);
     else { setActiveTab('GLOBAL'); setPlajahFilter(lens); }
     scrollFeedTop();
   };
@@ -2509,7 +2528,7 @@ const toggleFavoriteTeam = async (team: string) => {
         which on a laptop left the posts region with no height — so the feed could not scroll at all. */}
     <div ref={feedScrollRef} className="plajah-social-signal relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
       <SocialHeader
-        lens={activeTab === 'NEWS' ? 'NEWS' : activeTab === 'GLOBAL' && !hashtagView && plajahFilter !== 'LIKED' ? plajahFilter : null}
+        lens={activeTab === 'NEWS' || activeTab === 'FRONT' ? activeTab : activeTab === 'GLOBAL' && !hashtagView && plajahFilter !== 'LIKED' ? plajahFilter : null}
         scopeLabel={socialScopeLabel}
         onClearScope={() => openLens('ALL')}
         onLens={openLens}
@@ -2531,6 +2550,7 @@ const toggleFavoriteTeam = async (team: string) => {
           room: () => requireUser('start a room', () => window.dispatchEvent(new CustomEvent('plajah:start-room'))),
           talk: () => requireUser('start a live talk', () => { setJoinTalkId(null); setShowStartTalk(true); }),
           goLive: () => requireUser('go live', () => setShowGoLive(true)),
+          makeIn: (app: LaunchApp) => requireUser(MAKE_IN_ACTION[app], () => { saveFeedScroll(); launch({ app, intent: 'create', depth: 'full' }); }),
           game: () => requireUser('post a game', () => { void import('../services/gamerNet/socialClient').then(m => m.postPlayableGame('ttt')); }),
           myPosts: () => setActiveTab('MINE'),
           liked: () => { setHashtagView(null); setActiveTab('GLOBAL'); setPlajahFilter(plajahFilter === 'LIKED' ? 'ALL' : 'LIKED'); },
@@ -2541,6 +2561,12 @@ const toggleFavoriteTeam = async (team: string) => {
           sync: () => setFeedSyncScroll(v => !v),
         }}
       />
+      {activeTab === 'GLOBAL' && !hashtagView && (
+        <SocialDoors
+          onLeave={saveFeedScroll}
+          status={doorStatus}
+        />
+      )}
       {fediverseAccounts.length > 0 && <BlueskyOverlayHost />}
       <div className={`pj-social-body ${isWide && !panelHidden ? 'with-panel' : ''}`}>
       <div className="pj-social-main">
@@ -2607,6 +2633,8 @@ const toggleFavoriteTeam = async (team: string) => {
             initialFeedType="X_FEED"
           />
         </div>
+      ) : activeTab === 'FRONT' ? (
+        <FrontRow status={doorStatus} onLeave={saveFeedScroll} onMake={app => requireUser(MAKE_IN_ACTION[app], () => { saveFeedScroll(); launch({ app, intent: 'create', depth: 'full' }); })} />
       ) : activeTab === 'NEWS' ? (
         <div className="w-full space-y-6 pb-20">
            <div className="pj-news-topics">

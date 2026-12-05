@@ -35,6 +35,8 @@ export const EXPERIENCE_VIEWS: Record<string, AppView> = {
   social: 'FEED',
   games: 'GAMES',
   live: 'LIVE_HUB',
+  // Social's Create menu (services/social/launch.ts): Lorea's maker.
+  lorea_studio: 'BOOK_STUDIO',
 };
 
 export function experienceView(slug: string | null | undefined): AppView | null {
