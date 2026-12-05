@@ -428,6 +428,7 @@ export async function createPlaykitMusicianAvatar(opts: {
   dresser.setLikeness(look.likeness ?? null);
   dresser.hairShape = look.hairShape ?? null;
   dresser.paintedHair = look.head ? look.outfit.hair : null;
+  dresser.staticShape = true;          // the shape is baked below (bakeStaticMorphsAndSlimFace)
 
   const concertOutfit = buildSymphonyConcertOutfit(look, opts.role, opts.slotIndex);
   dresser.apply(concertOutfit, look.skin, sliders);

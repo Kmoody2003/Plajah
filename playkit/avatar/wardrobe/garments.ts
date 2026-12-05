@@ -136,7 +136,9 @@ export function coverMask(map: BodyMap, cut: CutRule): Uint8Array {
 }
 
 /** Cut the covered triangles out of the body into a new skinned layer, offset along the normals. */
-export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpec): THREE.SkinnedMesh {
+/** `staticShape`: the body's shape won't change after dressing (a cast avatar whose shape is baked), so the garment
+ *  carries one blend shape, `body_static`, the body shapes in use now summed at their weights (weight 1). */
+export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpec, staticShape = false): THREE.SkinnedMesh {
   const body = map.body, g = body.geometry;
   const mask = coverMask(map, t.cut);
   const idx = map.index;
@@ -195,19 +197,33 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
   }
   // body-shape blend shapes only (the face's are not needed on clothes)
   const dict = body.morphTargetDictionary ?? {};
-  const names = Object.keys(dict).filter((k) => k.startsWith('body_') || k.startsWith('sculpt_'));
+  const names = Object.keys(dict).filter((k) => (k.startsWith('body_') || k.startsWith('sculpt_'))
+    && (!staticShape || Math.abs(body.morphTargetInfluences?.[dict[k]] ?? 0) > 1e-5));
   // the shapes' small detail (bust points, navel) is smoothed on the trunk only: arms and legs are thin enough that
   // averaging opposite sides would shrink them, and they carry no such detail
   const partNb = partNeighbours(map, tris, n, keep);
-  const torsoNb = partNb.map((list, j) => (partOf(map, keep[j]) === 0 ? list : []));
-  geo.morphAttributes.position = names.map((name) => {
+  const torso = t.slot !== 'feet' && t.slot !== 'hands'
+    ? packNeighbours(partNb.map((list, j) => (partOf(map, keep[j]) === 0 ? list : [])))
+    : null;
+  const shapes = names.map((name) => {
     const src = g.morphAttributes.position![dict[name]] as THREE.BufferAttribute;
     const out = new Float32Array(n * 3);
     for (let j = 0; j < n; j++) for (let c = 0; c < 3; c++) out[j * 3 + c] = src.array[keep[j] * 3 + c];
-    // cloth over a shape doesn't follow its small detail either (the bust's nipples, the navel): relax the shape too
-    if (t.slot !== 'feet' && t.slot !== 'hands') smoothField(out, torsoNb, n, 140);
-    return new THREE.BufferAttribute(out, 3);
+    return out;
   });
+  // a static shape is worn as one blend shape, the weighted sum of the ones in use (at weight 1): the smoothing is
+  // linear, so smoothing the sum once is the same as smoothing each and summing
+  const wts = names.map((k) => body.morphTargetInfluences?.[dict[k]] ?? 0);
+  if (staticShape && shapes.length) {
+    const sum = new Float32Array(n * 3);
+    shapes.forEach((f, k) => { const w = wts[k]; for (let i = 0; i < sum.length; i++) sum[i] += f[i] * w; });
+    shapes.length = 0; shapes.push(sum);
+    names.length = 0; names.push('body_static');
+    wts.length = 0; wts.push(1);
+  }
+  // cloth over a shape doesn't follow its small detail either (the bust's nipples, the navel): relax the shapes too
+  if (torso) smoothFields(shapes, torso, 140);
+  geo.morphAttributes.position = shapes.map((out) => new THREE.BufferAttribute(out, 3));
   geo.morphTargetsRelative = true;
   geo.setIndex(tris);
   const mat = fabricMaterial(fabric);
@@ -215,7 +231,7 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
   const mesh = new THREE.SkinnedMesh(geo, mat);
   mesh.name = `garment:${t.id}`;
   mesh.morphTargetDictionary = Object.fromEntries(names.map((k, i) => [k, i]));
-  mesh.morphTargetInfluences = names.map((k) => body.morphTargetInfluences?.[dict[k]] ?? 0);
+  mesh.morphTargetInfluences = wts;
   mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false;
   mesh.bind(body.skeleton, body.bindMatrix);
   mesh.userData.mask = mask;
@@ -388,21 +404,56 @@ function hang(pos: Float32Array, n: number, keep: number[], map: BodyMap, t: Gar
   }
 }
 
-/** Laplacian-smooth a per-vertex vec3 field over the garment's triangles, within each body part. */
-function smoothField(f: Float32Array, nb: number[][], n: number, iters: number): void {
-  const tmp = new Float32Array(f.length);
-  for (let it = 0; it < iters; it++) {
-    tmp.set(f);
-    for (let j = 0; j < n; j++) {
-      if (!nb[j].length) continue;
-      let x = 0, y = 0, z = 0;
-      for (const q of nb[j]) { x += f[q * 3]; y += f[q * 3 + 1]; z += f[q * 3 + 2]; }
-      const k = nb[j].length;
-      const lam = it % 2 === 0 ? 0.5 : -0.53;            // Taubin: no shrinking
-      tmp[j * 3] = f[j * 3] + (x / k - f[j * 3]) * lam; tmp[j * 3 + 1] = f[j * 3 + 1] + (y / k - f[j * 3 + 1]) * lam; tmp[j * 3 + 2] = f[j * 3 + 2] + (z / k - f[j * 3 + 2]) * lam;
-    }
-    f.set(tmp);
+/** Neighbour lists packed flat (CSR) over the vertices that have any: the smoothing's inner loop, run 140 times for
+ *  each of the body's ~120 blend shapes on every garment, was most of the time it takes to dress an avatar. */
+interface PackedNeighbours { active: Int32Array; start: Int32Array; nb: Int32Array }
+function packNeighbours(lists: number[][]): PackedNeighbours {
+  let m = 0, total = 0;
+  for (const l of lists) if (l.length) { m++; total += l.length; }
+  const active = new Int32Array(m), start = new Int32Array(m + 1), nb = new Int32Array(total);
+  let a = 0, o = 0;
+  for (let j = 0; j < lists.length; j++) {
+    const l = lists[j];
+    if (!l.length) continue;
+    active[a] = j; start[a] = o;
+    for (let i = 0; i < l.length; i++) nb[o++] = l[i];   // same order as the lists: the sums come out the same
+    a++;
   }
+  start[m] = o;
+  return { active, start, nb };
+}
+
+/** Laplacian-smooth per-vertex vec3 fields over the garment's triangles, within each body part (Taubin steps, so
+ *  nothing shrinks). Only vertices with neighbours move, and their neighbours are such vertices too, so a field that is
+ *  zero on all of them stays zero and is left as it is; the rest are smoothed together, interleaved, so each neighbour
+ *  lookup serves every field. Each field comes out exactly as smoothing it alone would leave it. */
+function smoothFields(fields: Float32Array[], p: PackedNeighbours, iters: number): void {
+  const { active, start, nb } = p, m = active.length;
+  const live = fields.filter((f) => {
+    for (let a = 0; a < m; a++) { const j = active[a] * 3; if (f[j] !== 0 || f[j + 1] !== 0 || f[j + 2] !== 0) return true; }
+    return false;
+  });
+  const K = live.length, W = K * 3;
+  if (!K || !m) return;
+  // the active vertices' values, interleaved: vertex a, field k, axis c at (a * K + k) * 3 + c
+  let cur = new Float32Array(m * W), nxt = new Float32Array(m * W);
+  const slot = new Int32Array(Math.max(...Array.from(active)) + 1);
+  for (let a = 0; a < m; a++) slot[active[a]] = a;
+  for (let k = 0; k < K; k++) { const f = live[k]; for (let a = 0; a < m; a++) { const j = active[a] * 3, o = a * W + k * 3; cur[o] = f[j]; cur[o + 1] = f[j + 1]; cur[o + 2] = f[j + 2]; } }
+  const nbs = new Int32Array(nb.length);
+  for (let i = 0; i < nb.length; i++) nbs[i] = slot[nb[i]] * W;
+  const acc = new Float64Array(W);
+  for (let it = 0; it < iters; it++) {
+    const lam = it % 2 === 0 ? 0.5 : -0.53;
+    for (let a = 0; a < m; a++) {
+      const s0 = start[a], s1 = start[a + 1], o = a * W, k = s1 - s0;
+      acc.fill(0);
+      for (let i = s0; i < s1; i++) { const q = nbs[i]; for (let c = 0; c < W; c++) acc[c] += cur[q + c]; }
+      for (let c = 0; c < W; c++) nxt[o + c] = cur[o + c] + (acc[c] / k - cur[o + c]) * lam;
+    }
+    const t = cur; cur = nxt; nxt = t;
+  }
+  for (let k = 0; k < K; k++) { const f = live[k]; for (let a = 0; a < m; a++) { const j = active[a] * 3, o = a * W + k * 3; f[j] = cur[o]; f[j + 1] = cur[o + 1]; f[j + 2] = cur[o + 2]; } }
 }
 
 /** Shoes: smooth the foot shell into a shoe (no toes), keeping the sole flat and the opening where it is. */

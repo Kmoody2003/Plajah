@@ -103,6 +103,9 @@ export class AvatarDresser {
     attr.needsUpdate = true;
     this.body.geometry.dispose();                     // morph textures are rebuilt from the new values
   }
+  /** the body's shape is set before apply() and never changes after (a cast avatar that bakes its shape): garments
+   *  then carry one summed body shape (body_static), which makes dressing several times faster */
+  staticShape = false;
   /** skirts as simulated cloth */
   cloth: ClothSim | null = null;
   map: BodyMap | null = null;
@@ -177,7 +180,7 @@ export class AvatarDresser {
     const parent = this.body.parent ?? this.scene;
     const hide = new Uint8Array(map.count);
     const wearItem = (item: { fabric: import('./fabrics').FabricSpec }, t: import('./garments').GarmentTemplate) => {
-      const mesh = buildGarment(map, t, item.fabric);
+      const mesh = buildGarment(map, t, item.fabric, this.staticShape);
       parent.add(mesh); this.items.push(mesh);
       const m = mesh.userData.mask as Uint8Array;
       for (let i = 0; i < map.count; i++) if (m[i]) hide[i] = 1;
@@ -187,7 +190,7 @@ export class AvatarDresser {
       const item = GARMENT_BY_ID.get(id);
       const t = item && TEMPLATES[item.template];
       if (!item || !t) return;
-      const mesh = t.slot === 'feet' ? buildShoes(map, t, item.fabric) : buildGarment(map, t, item.fabric);
+      const mesh = t.slot === 'feet' ? buildShoes(map, t, item.fabric) : buildGarment(map, t, item.fabric, this.staticShape);
       parent.add(mesh); this.items.push(mesh);
       if (t.id !== 'sandal' && t.id !== 'sportsBra') {
         const m = (mesh.userData.mask as Uint8Array | undefined) ?? coverMask(map, t.cut);

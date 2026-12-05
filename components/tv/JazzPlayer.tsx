@@ -17,6 +17,7 @@ import {
 import { useResumeAudio } from './useResumeAudio';
 import { prefetchVesper, vesperTake } from '../../services/singer/vesperPlayback';
 import { VESPER } from '../../services/singer/voices';
+import type { JazzClubStage } from '../../services/jazz/club/jazzClubStage';
 
 interface NowPlaying {
   tune: ScheduledTune;
@@ -50,6 +51,16 @@ function loadKit(): Promise<SampledChairs | undefined> {
 
 /** Credits the licences ask for (Weimar Jazz Database: ODbL) and courtesy credits (CC0 drums). */
 const CREDITS = 'Timing statistics: Weimar Jazz Database (Jazzomat Research Project, ODbL) · Drums: Big Rusty Drums and Frankensnare by Karoryfer Lecolds (CC0)';
+
+/** The 3D club (services/jazz/club) is on unless `?club=0` or localStorage `plajah.jazz.club` = 'off'. */
+function clubWanted(): boolean {
+  try {
+    if (new URLSearchParams(location.search).get('club') === '0') return false;
+    return localStorage.getItem('plajah.jazz.club') !== 'off';
+  } catch {
+    return true;
+  }
+}
 
 const INTERMISSION_LOOK: JazzStyle['look'] = { bg: '#0d0b0a', glow: '#d8b27a', accent: '#6b4a2a', ink: '#f3e7d3', grain: 0.12, motif: 'lantern' };
 
@@ -232,6 +243,11 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
   const clockRef = useRef(clock ?? Date.now);
   clockRef.current = clock ?? Date.now;
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const clubHostRef = useRef<HTMLDivElement>(null);
+  const clubRef = useRef<JazzClubStage | null>(null);
+  const applaudUntilRef = useRef(0);
+  const [clubReady, setClubReady] = useState(false);
+  const clubReadyRef = useRef(false);
   const engineRef = useRef<OpusStreamEngine | null>(null);
   const nowRef = useRef<NowPlaying | null>(null);
   const startAudioRef = useRef(0);
@@ -263,6 +279,29 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
     setCtx(audio);
     void audio.resume().catch(() => {});
 
+    // the 3D club: loaded on demand (three.js is a big chunk); the 2D picture stays until its first frame
+    const sendTune = (np: NowPlaying | null) => {
+      const club = clubRef.current;
+      if (!club || !np) return;
+      club.setTune({
+        id: np.tune.plan.id, venue: np.tune.plan.venue, style: styleOf(np.tune), bpm: np.tune.plan.bpm,
+        events: np.composed.events, markers: np.composed.markers,
+      }).catch((e) => console.warn('[jazz] 3D club could not set the tune:', e));
+    };
+    if (clubWanted() && clubHostRef.current) {
+      const host = clubHostRef.current;
+      void import('../../services/jazz/club/jazzClubStage')
+        .then(({ JazzClubStage }) => {
+          if (!alive) return;
+          const club = new JazzClubStage(host);
+          club.onReady = () => { if (alive) { clubReadyRef.current = true; setClubReady(true); } };
+          clubRef.current = club;
+          if (new URLSearchParams(location.search).has('clubDebug')) (window as unknown as { __jazzClub?: JazzClubStage }).__jazzClub = club;
+          sendTune(nowRef.current);
+        })
+        .catch((e) => console.warn('[jazz] 3D club unavailable, keeping the 2D picture:', e));
+    }
+
     let finishedId = '';
     let kit: SampledChairs | undefined;
     const kitLoad = loadKit().then((k) => { kit = k; return k; });
@@ -290,6 +329,7 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
         const np = { tune, composed, score, sung: !!take };
         nowRef.current = np;
         setNow(np);
+        sendTune(np);
         setFailed(null);
       } catch (e) {
         console.warn('[jazz] could not play:', e);
@@ -301,6 +341,7 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
     engine.onWorkEnded = (ended) => {
       if (!alive || finishedId === ended.id) return;
       finishedId = ended.id;
+      applaudUntilRef.current = performance.now() + 4800;
       if (!mutedRef.current && audio.state === 'running') triggerHallApplause(audio, { durationSec: 3.4, level: 0.1 });
       nextTimer = window.setTimeout(() => {
         if (!alive) return;
@@ -323,8 +364,15 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
       const tSec = cur ? Math.max(0, audio.currentTime - startAudioRef.current) : 0;
       const vis = engine.liveVisualState;
       const st = styleOf(cur?.tune ?? null);
+      const club = clubRef.current;
+      if (club) {
+        club.frame(ms, {
+          tSec, playing: !!cur && audio.state === 'running', applauding: ms < applaudUntilRef.current,
+          energy: vis.dynamicEnergy, chairLevels: vis.chairLevels,
+        });
+      }
       const cv = canvasRef.current;
-      const g = cv?.getContext('2d');
+      const g = clubReadyRef.current ? null : cv?.getContext('2d');
       if (cv && g) {
         if ((ms | 0) % 3 === 0) grain = (grain * 22695477 + 1) >>> 0;
         drawScene(g, cv.width, cv.height, st?.look ?? INTERMISSION_LOOK, ms / 1000, vis.dynamicEnergy, grain);
@@ -342,7 +390,10 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
         }
         setPlayers([...byLabel.entries()].map(([label, level]) => ({ label, level })).sort((a, b) => b.level - a.level).slice(0, 7));
         const soon = cur.score.durationSec - tSec < 40 ? jazzOnAir(clockRef.current() + 45_000).tune : null;
-        if (soon && soon.plan.id !== cur.tune.plan.id) prefetchVesper(soon, audio);
+        if (soon && soon.plan.id !== cur.tune.plan.id) {
+          prefetchVesper(soon, audio);
+          club?.prewarm(soon.plan.venue);
+        }
         setUpNext(cur.score.durationSec - tSec < 22 ? jazzOnAir(clockRef.current() + 25_000).tune : null);
       }
     };
@@ -354,6 +405,8 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
       window.clearTimeout(nextTimer);
       engine.dispose();
       engineRef.current = null;
+      clubRef.current?.dispose();
+      clubRef.current = null;
       void audio.close().catch(() => {});
     };
   }, []);
@@ -373,7 +426,10 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
 
   return (
     <div className="absolute inset-0 overflow-hidden" style={{ background: look.bg, color: look.ink }}>
-      <canvas ref={canvasRef} width={1280} height={720} className="absolute inset-0 w-full h-full object-cover" aria-hidden="true" />
+      <canvas ref={canvasRef} width={1280} height={720} className="absolute inset-0 w-full h-full object-cover" aria-hidden="true"
+        style={{ opacity: clubReady ? 0 : 1, transition: 'opacity 1.2s' }} />
+      {/* the 3D club fades in over the 2D picture once its first frame is drawn */}
+      <div ref={clubHostRef} className="absolute inset-0" aria-hidden="true" style={{ opacity: clubReady ? 1 : 0, transition: 'opacity 1.2s' }} />
 
       {/* channel bug */}
       <div className="absolute top-5 left-6 z-20 flex items-center gap-2 px-3 py-1 rounded-full bg-black/55 border text-[10px] tracking-[0.18em] uppercase select-none"
