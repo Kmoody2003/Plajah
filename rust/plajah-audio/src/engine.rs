@@ -337,6 +337,11 @@ impl Engine {
             self.ensure_clavis();
         } else if id == METALLON_BASE + MT_ENABLE && value > 0.5 {
             self.ensure_metallon();
+        } else if id == BANDSTAND_BASE + BS_ENABLE && value > 0.5 {
+            let sr = self.sr;
+            for v in self.voices.iter_mut() {
+                v.ensure_bandstand(sr);
+            }
         } else if id == CHORUS_BASE + CH_ENABLE && value > 0.5 {
             self.ensure_chorus();
         } else if id == ELEKTRA_BASE + EL_ENABLE && value > 0.5 {

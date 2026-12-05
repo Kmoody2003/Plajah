@@ -1,0 +1,415 @@
+// Channel 8.9, on screen: a night out from 1920 to 1959. The band (services/jazz) writes each tune
+// from the clock and the Opus stream engine plays it on the real WASM instruments. The picture is
+// drawn in code and changes with the decade: sepia sunbursts for New Orleans, a lantern for the
+// blues, Art Deco fans for the ballroom, marquee bulbs for Broadway, smoke for bebop, neon for the
+// 1950s. Spec: docs/jazz/jazz-channel-spec.md.
+
+import React, { useEffect, useRef, useState } from 'react';
+import { OpusStreamEngine } from '../../services/opus/opusStreamEngine';
+import { triggerHallApplause } from '../../services/opus/broadcastHost';
+import { ACOUSTIC_VENUES } from '../../services/opus/chamberAcoustics';
+import type { OpusRigId, OpusScore } from '../../services/opus/types';
+import {
+  JAZZ_STYLES, RIG_LABEL, composeTune, jazzOnAir, planHour, tuneToOpusScore,
+  type ComposedTune, type JazzStyle, type ScheduledTune, type TuneMarker,
+} from '../../services/jazz';
+import { useResumeAudio } from './useResumeAudio';
+
+interface NowPlaying {
+  tune: ScheduledTune;
+  composed: ComposedTune;
+  score: OpusScore;
+}
+
+const INTERMISSION_LOOK: JazzStyle['look'] = { bg: '#0d0b0a', glow: '#d8b27a', accent: '#6b4a2a', ink: '#f3e7d3', grain: 0.12, motif: 'lantern' };
+
+function styleOf(t: ScheduledTune | null): JazzStyle | null {
+  if (!t || t.plan.style === 'intermission') return null;
+  return JAZZ_STYLES[t.plan.style];
+}
+
+function markerAt(markers: TuneMarker[], sec: number): TuneMarker | null {
+  let cur: TuneMarker | null = null;
+  for (const m of markers) if (sec >= m.at - 0.05) cur = m;
+  return cur;
+}
+
+// ── the picture ───────────────────────────────────────────────────────────────────────────────
+
+function drawScene(g: CanvasRenderingContext2D, w: number, h: number, look: JazzStyle['look'], t: number, energy: number, grainSeed: number): void {
+  g.fillStyle = look.bg;
+  g.fillRect(0, 0, w, h);
+  const cx = w / 2;
+  const horizon = h * 0.62;
+  const glow = g.createRadialGradient(cx, horizon, 10, cx, horizon, w * 0.7);
+  glow.addColorStop(0, look.glow + 'aa');
+  glow.addColorStop(0.35, look.accent + '55');
+  glow.addColorStop(1, look.bg + '00');
+  g.fillStyle = glow;
+  g.fillRect(0, 0, w, h);
+
+  g.save();
+  switch (look.motif) {
+    case 'sunburst': {
+      // gold-leaf rays turning slowly behind the bandstand
+      const rays = 28;
+      for (let i = 0; i < rays; i++) {
+        const a0 = Math.PI + (i / rays) * Math.PI + t * 0.02;
+        const a1 = a0 + Math.PI / rays * 0.55;
+        g.beginPath();
+        g.moveTo(cx, horizon);
+        g.arc(cx, horizon, w, a0, a1);
+        g.closePath();
+        g.fillStyle = look.glow + (i % 2 ? '18' : '2a');
+        g.fill();
+      }
+      break;
+    }
+    case 'deco': {
+      // stacked Art Deco fans
+      for (let k = 0; k < 7; k++) {
+        const r = w * (0.12 + k * 0.075) * (1 + 0.015 * Math.sin(t * 1.2 + k));
+        g.beginPath();
+        g.arc(cx, horizon, r, Math.PI, 2 * Math.PI);
+        g.strokeStyle = look.glow + (k % 2 ? '40' : '70');
+        g.lineWidth = 3;
+        g.stroke();
+      }
+      for (let i = 0; i <= 16; i++) {
+        const a = Math.PI + (i / 16) * Math.PI;
+        g.beginPath();
+        g.moveTo(cx + Math.cos(a) * w * 0.12, horizon + Math.sin(a) * w * 0.12);
+        g.lineTo(cx + Math.cos(a) * w * 0.57, horizon + Math.sin(a) * w * 0.57);
+        g.strokeStyle = look.accent + '50';
+        g.lineWidth = 1.5;
+        g.stroke();
+      }
+      break;
+    }
+    case 'marquee': {
+      // a proscenium arch of chasing bulbs
+      const bulbs = 46;
+      for (let i = 0; i < bulbs; i++) {
+        const a = Math.PI + (i / (bulbs - 1)) * Math.PI;
+        const x = cx + Math.cos(a) * w * 0.42;
+        const y = horizon + Math.sin(a) * h * 0.5;
+        const on = (Math.floor(t * 6) + i) % 3 === 0;
+        g.beginPath();
+        g.arc(x, y, on ? 6 : 4, 0, Math.PI * 2);
+        g.fillStyle = on ? '#fff3c4' : look.glow + '66';
+        g.shadowColor = look.glow;
+        g.shadowBlur = on ? 16 : 0;
+        g.fill();
+      }
+      g.shadowBlur = 0;
+      // the curtain
+      for (let i = 0; i < 18; i++) {
+        const x = (i / 18) * w;
+        g.fillStyle = look.accent + (i % 2 ? '30' : '22');
+        g.fillRect(x, 0, w / 36, h * 0.18 + 10 * Math.sin(t + i));
+      }
+      break;
+    }
+    case 'smoke': {
+      for (let k = 0; k < 9; k++) {
+        const x = (k / 8) * w + 60 * Math.sin(t * 0.21 + k * 1.7);
+        const y = horizon - 80 - 120 * ((t * 0.04 + k * 0.13) % 1) * 3;
+        const sm = g.createRadialGradient(x, y, 0, x, y, 220);
+        sm.addColorStop(0, look.glow + '22');
+        sm.addColorStop(1, look.glow + '00');
+        g.fillStyle = sm;
+        g.fillRect(0, 0, w, h);
+      }
+      break;
+    }
+    case 'neon': {
+      g.lineWidth = 3;
+      g.shadowColor = look.glow;
+      g.shadowBlur = 18;
+      g.strokeStyle = look.glow + 'cc';
+      const flick = 0.85 + 0.15 * Math.sin(t * 17) * Math.sin(t * 3.1);
+      g.globalAlpha = flick;
+      g.beginPath();
+      for (let i = 0; i <= 40; i++) {
+        const x = w * 0.15 + (i / 40) * w * 0.7;
+        const y = h * 0.24 + Math.sin(i * 0.5 + t * 0.6) * 16;
+        if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+      g.stroke();
+      g.globalAlpha = 1;
+      g.shadowBlur = 0;
+      break;
+    }
+    case 'lantern': {
+      const sway = Math.sin(t * 0.7) * 10;
+      const lx = cx + sway, ly = h * 0.2;
+      const lg = g.createRadialGradient(lx, ly, 4, lx, ly, h * 0.6);
+      lg.addColorStop(0, '#fff0c8cc');
+      lg.addColorStop(0.15, look.glow + '66');
+      lg.addColorStop(1, look.bg + '00');
+      g.fillStyle = lg;
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = look.ink + '55';
+      g.beginPath();
+      g.moveTo(cx, 0);
+      g.lineTo(lx, ly - 14);
+      g.stroke();
+      break;
+    }
+  }
+  g.restore();
+
+  // the bandstand floor
+  const floor = g.createLinearGradient(0, horizon, 0, h);
+  floor.addColorStop(0, look.accent + '66');
+  floor.addColorStop(1, '#000000ee');
+  g.fillStyle = floor;
+  g.fillRect(0, horizon, w, h - horizon);
+  for (let i = -12; i <= 12; i++) {
+    g.beginPath();
+    g.moveTo(cx + i * 30, horizon);
+    g.lineTo(cx + i * 140, h);
+    g.strokeStyle = look.glow + '14';
+    g.stroke();
+  }
+  // a pulse with the band's energy
+  g.fillStyle = look.glow + Math.round(20 + 40 * energy).toString(16).padStart(2, '0');
+  g.fillRect(0, horizon - 2, w, 3);
+
+  // film grain and a vignette (heavier for older decades)
+  if (look.grain > 0) {
+    let s = grainSeed;
+    const dots = Math.round(1400 * look.grain);
+    for (let i = 0; i < dots; i++) {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      const x = (s & 0xffff) / 0xffff * w;
+      s = (s * 1664525 + 1013904223) >>> 0;
+      const y = (s & 0xffff) / 0xffff * h;
+      g.fillStyle = (s & 1) ? '#ffffff14' : '#00000020';
+      g.fillRect(x, y, 1.5, 1.5);
+    }
+  }
+  const vig = g.createRadialGradient(cx, h / 2, h * 0.3, cx, h / 2, w * 0.75);
+  vig.addColorStop(0, '#00000000');
+  vig.addColorStop(1, '#000000cc');
+  g.fillStyle = vig;
+  g.fillRect(0, 0, w, h);
+}
+
+// ── the player ────────────────────────────────────────────────────────────────────────────────
+
+export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast clock (ms). */ clock?: () => number }> = ({ muted = false, clock }) => {
+  const clockRef = useRef(clock ?? Date.now);
+  clockRef.current = clock ?? Date.now;
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const engineRef = useRef<OpusStreamEngine | null>(null);
+  const nowRef = useRef<NowPlaying | null>(null);
+  const startAudioRef = useRef(0);
+  const mutedRef = useRef(muted);
+  const [ctx, setCtx] = useState<AudioContext | null>(null);
+  const [now, setNow] = useState<NowPlaying | null>(null);
+  const [section, setSection] = useState<TuneMarker | null>(null);
+  const [chord, setChord] = useState('');
+  const [players, setPlayers] = useState<Array<{ label: string; level: number }>>([]);
+  const [upNext, setUpNext] = useState<ScheduledTune | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const needsGesture = useResumeAudio(ctx);
+
+  useEffect(() => {
+    let alive = true;
+    let raf = 0;
+    let nextTimer = 0;
+    let audio: AudioContext;
+    let engine: OpusStreamEngine;
+    try {
+      audio = new AudioContext({ latencyHint: 'playback' });
+      engine = new OpusStreamEngine(audio);
+    } catch (e) {
+      setFailed(String((e as Error)?.message ?? e));
+      return;
+    }
+    engineRef.current = engine;
+    engine.master.gain.value = mutedRef.current ? 0 : 1;
+    setCtx(audio);
+    void audio.resume().catch(() => {});
+
+    let finishedId = '';
+    const perform = async (tune: ScheduledTune, offsetSec: number, crossfadeSec: number) => {
+      try {
+        const composed = composeTune(tune.plan);
+        const score = tuneToOpusScore(tune.plan, composed);
+        const joinAt = offsetSec < 6 ? 0 : Math.min(offsetSec, Math.max(0, score.durationSec - 6));
+        finishedId = '';
+        await engine.transitionToScore(score, { offsetSec: joinAt, crossfadeSec, venue: score.venue });
+        if (!alive) return;
+        startAudioRef.current = audio.currentTime - joinAt;
+        const np = { tune, composed, score };
+        nowRef.current = np;
+        setNow(np);
+        setFailed(null);
+      } catch (e) {
+        console.warn('[jazz] could not play:', e);
+        if (alive) setFailed(String((e as Error)?.message ?? e));
+      }
+    };
+
+    engine.onApproachingEnd = () => {};
+    engine.onWorkEnded = (ended) => {
+      if (!alive || finishedId === ended.id) return;
+      finishedId = ended.id;
+      if (!mutedRef.current && audio.state === 'running') triggerHallApplause(audio, { durationSec: 3.4, level: 0.1 });
+      nextTimer = window.setTimeout(() => {
+        if (!alive) return;
+        const on = jazzOnAir(clockRef.current());
+        // finished early (still the same tune on air): start the next one from the top
+        if (on.tune.plan.id === ended.id) void perform(on.next, 0, 1.2);
+        else void perform(on.tune, on.offsetSec, 1.2);
+      }, 2600);
+    };
+
+    const join = jazzOnAir(clockRef.current());
+    void perform(join.tune, join.offsetSec, 0.8);
+
+    let lastUi = 0;
+    let grain = 1;
+    const frame = (ms: number) => {
+      if (!alive) return;
+      raf = requestAnimationFrame(frame);
+      const cur = nowRef.current;
+      const tSec = cur ? Math.max(0, audio.currentTime - startAudioRef.current) : 0;
+      const vis = engine.liveVisualState;
+      const st = styleOf(cur?.tune ?? null);
+      const cv = canvasRef.current;
+      const g = cv?.getContext('2d');
+      if (cv && g) {
+        if ((ms | 0) % 3 === 0) grain = (grain * 22695477 + 1) >>> 0;
+        drawScene(g, cv.width, cv.height, st?.look ?? INTERMISSION_LOOK, ms / 1000, vis.dynamicEnergy, grain);
+      }
+      if (cur && ms - lastUi > 250) {
+        lastUi = ms;
+        setSection(markerAt(cur.composed.markers, tSec));
+        const bar = Math.floor(tSec / ((60 / cur.tune.plan.bpm) * 4));
+        setChord(cur.composed.chordNames[Math.min(cur.composed.chordNames.length - 1, Math.max(0, bar))] ?? '');
+        // who is on the stand, by instrument, loudest first
+        const byLabel = new Map<string, number>();
+        for (const [rig, lvl] of Object.entries(vis.chairLevels) as Array<[OpusRigId, number]>) {
+          const label = RIG_LABEL[rig] ?? rig;
+          byLabel.set(label, Math.max(byLabel.get(label) ?? 0, lvl ?? 0));
+        }
+        setPlayers([...byLabel.entries()].map(([label, level]) => ({ label, level })).sort((a, b) => b.level - a.level).slice(0, 7));
+        setUpNext(cur.score.durationSec - tSec < 22 ? jazzOnAir(clockRef.current() + 25_000).tune : null);
+      }
+    };
+    raf = requestAnimationFrame(frame);
+
+    return () => {
+      alive = false;
+      cancelAnimationFrame(raf);
+      window.clearTimeout(nextTimer);
+      engine.dispose();
+      engineRef.current = null;
+      void audio.close().catch(() => {});
+    };
+  }, []);
+
+  useEffect(() => {
+    mutedRef.current = muted;
+    const e = engineRef.current;
+    if (e) e.master.gain.setTargetAtTime(muted ? 0 : 1, e.ctx.currentTime, 0.15);
+  }, [muted]);
+
+  const plan = now?.tune.plan;
+  const st = styleOf(now?.tune ?? null);
+  const look = st?.look ?? INTERMISSION_LOOK;
+  const venue = plan ? ACOUSTIC_VENUES[plan.venue] : null;
+  const hourTunes = now ? planHour(now.tune.hour) : [];
+  const serif = '"Playfair Display", Georgia, "Times New Roman", serif';
+
+  return (
+    <div className="absolute inset-0 overflow-hidden" style={{ background: look.bg, color: look.ink }}>
+      <canvas ref={canvasRef} width={1280} height={720} className="absolute inset-0 w-full h-full object-cover" aria-hidden="true" />
+
+      {/* channel bug */}
+      <div className="absolute top-5 left-6 z-20 flex items-center gap-2 px-3 py-1 rounded-full bg-black/55 border text-[10px] tracking-[0.18em] uppercase select-none"
+        style={{ borderColor: look.glow + '66', color: look.glow }}>
+        <span className="w-1.5 h-1.5 rounded-full" style={{ background: look.glow, boxShadow: `0 0 8px ${look.glow}` }} />
+        8.9 Blue Lantern · live band
+      </div>
+
+      {/* the year and the stop */}
+      {plan && (
+        <div className="absolute top-5 right-7 z-20 text-right select-none pointer-events-none">
+          <div className="text-[64px] leading-none font-bold tabular-nums" style={{ fontFamily: serif, color: look.glow, textShadow: `0 0 24px ${look.glow}88` }}>
+            {plan.year || '—'}
+          </div>
+          <div className="mt-1 text-[12px] tracking-[0.22em] uppercase" style={{ color: look.ink + 'cc' }}>{st ? st.stop : 'Intermission'}</div>
+          {st && <div className="text-[12px] italic" style={{ color: look.ink + '99', fontFamily: serif }}>{st.place}</div>}
+        </div>
+      )}
+
+      {/* now playing */}
+      {plan && (
+        <div className="absolute left-7 bottom-24 z-20 max-w-[58%] select-none pointer-events-none">
+          <div className="text-[11px] tracking-[0.24em] uppercase" style={{ color: look.glow }}>{section?.label ?? 'Now playing'}</div>
+          <div className="mt-1 text-[38px] leading-tight" style={{ fontFamily: serif, textShadow: '0 2px 18px #000' }}>{plan.title}</div>
+          <div className="text-[15px] mt-0.5" style={{ color: look.ink + 'cc' }}>{plan.band}</div>
+          <div className="text-[12px] mt-1 flex gap-3 flex-wrap" style={{ color: look.ink + '88' }}>
+            <span>{venue?.name}</span>
+            <span>♩ = {Math.round(plan.bpm)}</span>
+            {chord && <span style={{ color: look.glow + 'dd' }}>{chord}</span>}
+          </div>
+        </div>
+      )}
+
+      {/* who is playing */}
+      {players.length > 0 && (
+        <div className="absolute right-7 bottom-24 z-20 w-48 space-y-1 select-none pointer-events-none">
+          {players.map((p) => (
+            <div key={p.label} className="flex items-center gap-2 text-[11px]">
+              <span className="w-24 text-right truncate" style={{ color: look.ink + 'bb' }}>{p.label}</span>
+              <span className="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <span className="block h-full rounded-full" style={{ width: `${Math.min(100, Math.round(p.level * 260))}%`, background: look.glow, transition: 'width 0.25s' }} />
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* the trip: this hour's stops, 1920 → 1959 */}
+      {hourTunes.length > 0 && (
+        <div className="absolute inset-x-7 bottom-8 z-20 select-none pointer-events-none">
+          <div className="relative h-1 rounded-full bg-white/12">
+            {hourTunes.map((t) => (
+              <span key={t.index} className="absolute top-0 h-1 rounded-full"
+                style={{
+                  left: `${(t.startSec / 3600) * 100}%`,
+                  width: `${(t.plan.durationSec / 3600) * 100}%`,
+                  background: t.index === now?.tune.index ? look.glow : (styleOf(t)?.look.accent ?? '#666') + 'aa',
+                }} />
+            ))}
+          </div>
+          <div className="flex justify-between mt-1.5 text-[10px] tracking-[0.16em] uppercase" style={{ color: look.ink + '77' }}>
+            <span>1920 · New Orleans</span><span>Kansas City</span><span>Ballroom</span><span>Broadway</span><span>Bebop</span><span>1959 · After hours</span>
+          </div>
+        </div>
+      )}
+
+      {upNext && upNext.plan.id !== plan?.id && (
+        <div className="absolute left-1/2 -translate-x-1/2 top-24 z-20 px-4 py-2 rounded-lg bg-black/60 border text-center select-none pointer-events-none"
+          style={{ borderColor: look.glow + '55' }}>
+          <div className="text-[10px] tracking-[0.2em] uppercase" style={{ color: look.glow }}>Coming up</div>
+          <div className="text-[15px]" style={{ fontFamily: serif }}>{upNext.plan.title}</div>
+          <div className="text-[11px]" style={{ color: look.ink + '99' }}>{upNext.plan.band}{styleOf(upNext) ? ` · ${styleOf(upNext)!.stop}, ${upNext.plan.year}` : ''}</div>
+        </div>
+      )}
+
+      {(failed || needsGesture) && (
+        <div className="absolute inset-x-0 top-1/2 text-center pointer-events-none z-30" role="status">
+          <p className="text-[13px] text-white/80">{failed ? `The band could not start — ${failed}` : 'Tap or press any key for sound'}</p>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default JazzPlayer;

@@ -67,7 +67,7 @@ export const LYRA_VARIANTS: Record<LyraModel, string[]> = {
   guitar: ['Steel-string acoustic', 'Nylon-string classical', 'Electric · single coils', 'Electric · humbuckers'],
   piano: ['Concert grand', 'Upright'],
   violin: ['Violin', 'Viola', 'Cello', 'Double bass', 'String quartet (by register)'],
-  sax: ['Alto', 'Tenor'],
+  sax: ['Alto', 'Tenor', 'Baritone', 'Soprano'],
   trumpet: ['Open', 'Cup mute', 'Harmon mute', 'Straight mute'],
   tine: ['Stage tine piano', 'Reed electric piano', 'Dyno crystalline tine'],
   flute: ['Concert flute', 'Piccolo', 'Alto flute', 'Tin whistle'],

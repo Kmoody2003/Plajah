@@ -145,6 +145,15 @@ export const PLAJAH_CHANNELS: readonly PlajahChannel[] = [
     kind: 'generative',
     onAir: false,
   },
+  // docs/jazz: a live band, every hour a night out from 1920 to 1959 (working name)
+  {
+    id: 'blue-lantern',
+    sub: 9,
+    name: 'Blue Lantern',
+    tagline: 'Test channel, in development. A live band from 1920s New Orleans to 1950s cool, every hour.',
+    kind: 'generative',
+    onAir: false,
+  },
 ];
 
 /** The guide number for a first-party channel — always `8.N`. */

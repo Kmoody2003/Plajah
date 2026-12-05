@@ -18,7 +18,12 @@ export type AcousticVenueId =
   | 'vienna-salon'
   | 'baroque-chapel'
   | 'musikverein-hall'
-  | 'conservatory-stage';
+  | 'conservatory-stage'
+  // channel 8.9 (services/jazz): invented rooms, like every Opus venue
+  | 'crescent-dance-hall'
+  | 'starlight-ballroom'
+  | 'marquee-theatre'
+  | 'blue-cellar';
 
 export type PaintingStyleId =
   | 'baroque-chiaroscuro'
@@ -66,7 +71,42 @@ export type OpusRigId =
   | 'cymbals'
   | 'tamTam'
   | 'triangle'
-  | 'symphonicChoir';
+  | 'symphonicChoir'
+  | JazzRigId;
+
+/**
+ * The jazz band's chairs (channel 8.9, services/jazz). They live in the same rig table so the Opus
+ * renderer and stream engine play them, but they are not part of the orchestra (`ALL_OPUS_RIG_IDS`).
+ */
+export type JazzRigId =
+  | 'jzCornet'
+  | 'jzTrumpet'
+  | 'jzHarmon'
+  | 'jzTrumpets'
+  | 'jzClarinet'
+  | 'jzAlto'
+  | 'jzTenor'
+  | 'jzVelvet'
+  | 'jzBari'
+  | 'jzSaxes'
+  | 'jzTrombone'
+  | 'jzTrombones'
+  | 'jzTuba'
+  | 'jzBanjo'
+  | 'jzGuitar'
+  | 'jzBass'
+  | 'jzPiano'
+  | 'jzUpright'
+  | 'jzKick'
+  | 'jzSnare'
+  | 'jzBlock'
+  | 'jzRide'
+  | 'jzHat'
+  | 'jzCrash'
+  | 'jzTom'
+  | 'jzVibes'
+  | 'jzSoprano'
+  | 'jzElecGuitar';
 
 export type OpusArticulation =
   | 'legato'
@@ -184,6 +224,11 @@ export interface OpusScore {
   dedication?: string;
   movements: OpusMovement[];
   events: OpusNoteEvent[];
+  /**
+   * Groove music (the 8.9 jazz band): steady time. The renderer skips the conductor's rubato and
+   * timing jitter, because the score already carries the band's swing and pocket.
+   */
+  groove?: boolean;
 }
 
 export interface OpusVenueSpec {

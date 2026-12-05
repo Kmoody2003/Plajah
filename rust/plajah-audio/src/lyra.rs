@@ -26,6 +26,16 @@ pub const MODEL_GUITAR: u32 = 0;
 pub const MODEL_PIANO: u32 = 1;
 pub const MODEL_VIOLIN: u32 = 2;
 pub const MODEL_SAX: u32 = 3;
+
+/// Per-saxophone constants (see `LyraVoice::sax_voice`).
+struct SaxVoice {
+    beta_k: f32,
+    slope_k: f32,
+    body: [(f32, f32, f32); 3],
+    lo: (f32, f32),
+    hi: (f32, f32),
+    gain: f32,
+}
 pub const MODEL_TRUMPET: u32 = 4;
 pub const MODEL_TINE: u32 = 5;
 pub const MODEL_FLUTE: u32 = 6;
@@ -1290,6 +1300,19 @@ impl LyraVoice {
         }
     }
 
+    /// The four saxophones: reed-point and reed-stiffness scales, bore formants, the bell's
+    /// soft/loud corners (each a lerp pair over brightness) and output gain.
+    /// 0 alto, 1 tenor, 2 baritone (formants a fifth under the tenor, dark, big low end),
+    /// 3 soprano (formants above the alto, nasal and bright).
+    fn sax_voice(variant: u32) -> SaxVoice {
+        match variant {
+            1 => SaxVoice { beta_k: 0.90, slope_k: 0.90, body: [(480.0, 2.5, 0.6), (1350.0, 2.5, 0.45), (2700.0, 2.0, 0.2)], lo: (900.0, 1800.0), hi: (4500.0, 9000.0), gain: 2.2 },
+            2 => SaxVoice { beta_k: 0.84, slope_k: 0.84, body: [(330.0, 2.2, 0.7), (950.0, 2.4, 0.45), (2100.0, 2.0, 0.18)], lo: (620.0, 1250.0), hi: (3200.0, 6500.0), gain: 2.6 },
+            3 => SaxVoice { beta_k: 1.12, slope_k: 1.12, body: [(950.0, 2.8, 0.55), (2300.0, 2.8, 0.45), (3900.0, 2.2, 0.22)], lo: (1500.0, 3000.0), hi: (6500.0, 12500.0), gain: 1.7 },
+            _ => SaxVoice { beta_k: 1.06, slope_k: 1.08, body: [(700.0, 2.5, 0.6), (1800.0, 2.5, 0.45), (3300.0, 2.0, 0.2)], lo: (1200.0, 2400.0), hi: (5500.0, 11000.0), gain: 1.9 },
+        }
+    }
+
     fn trigger_sax(&mut self, p: &Params) {
         // STK Saxofony: a conical bore approximated by two delays either side of the reed point,
         // with the player layer (tongue, breath drift, slur) and a bell that opens with dynamics.
@@ -1305,27 +1328,16 @@ impl LyraVoice {
         self.growl = p01(p, LY_DRIVE);
         let bright = p01(p, LY_BRIGHTNESS);
         let age = self.heritage_age;
-        let tenor = self.variant == 1;
-        if tenor {
-            self.beta = (self.beta * 0.90).clamp(0.08, 0.42);
-            self.slope *= 0.90;
-        } else {
-            self.beta = (self.beta * 1.06).clamp(0.08, 0.45);
-            self.slope *= 1.08;
-        }
+        let sv = Self::sax_voice(self.variant);
+        self.beta = (self.beta * sv.beta_k).clamp(0.08, 0.45);
+        self.slope *= sv.slope_k;
         let size = lerp(1.15, 0.85, p01(p, LY_BODY_SIZE));
-        if tenor {
-            self.set_body(&[(480.0, 2.5, 0.6), (1350.0, 2.5, 0.45), (2700.0, 2.0, 0.2)], size, p01(p, LY_BODY) * (1.0 + 0.25 * age));
-            self.dyn_lo = lerp(900.0, 1800.0, bright) * (1.0 - 0.14 * age);
-            self.dyn_hi = lerp(4500.0, 9000.0, bright) * (1.0 - 0.22 * age);
-        } else {
-            self.set_body(&[(700.0, 2.5, 0.6), (1800.0, 2.5, 0.45), (3300.0, 2.0, 0.2)], size, p01(p, LY_BODY) * (1.0 + 0.25 * age));
-            self.dyn_lo = lerp(1200.0, 2400.0, bright) * (1.0 - 0.14 * age);
-            self.dyn_hi = lerp(5500.0, 11000.0, bright) * (1.0 - 0.22 * age);
-        }
+        self.set_body(&sv.body, size, p01(p, LY_BODY) * (1.0 + 0.25 * age));
+        self.dyn_lo = lerp(sv.lo.0, sv.lo.1, bright) * (1.0 - 0.14 * age);
+        self.dyn_hi = lerp(sv.hi.0, sv.hi.1, bright) * (1.0 - 0.22 * age);
         self.rad_amt = 0.55;
         self.direct = 0.7;
-        self.gain = if tenor { 2.2 } else { 1.9 };
+        self.gain = sv.gain;
     }
 
     fn trigger_trumpet(&mut self, p: &Params) {
@@ -1584,10 +1596,10 @@ impl LyraVoice {
             MODEL_SAX => {
                 self.growl = p01(p, LY_DRIVE);
                 self.slope_n = p01(p, LY_EXCITE_HARD);
-                let tenor = self.variant == 1;
-                self.slope = lerp(0.2, 0.42, self.slope_n) * if tenor { 0.90 } else { 1.08 };
-                self.dyn_lo = (if tenor { lerp(900.0, 1800.0, bright) } else { lerp(1200.0, 2400.0, bright) }) * (1.0 - 0.14 * age);
-                self.dyn_hi = (if tenor { lerp(4500.0, 9000.0, bright) } else { lerp(5500.0, 11000.0, bright) }) * (1.0 - 0.22 * age);
+                let sv = Self::sax_voice(self.variant);
+                self.slope = lerp(0.2, 0.42, self.slope_n) * sv.slope_k;
+                self.dyn_lo = lerp(sv.lo.0, sv.lo.1, bright) * (1.0 - 0.14 * age);
+                self.dyn_hi = lerp(sv.hi.0, sv.hi.1, bright) * (1.0 - 0.22 * age);
             }
             MODEL_FLUTE => {
                 let (base_pole, lo, hi) = match self.variant {

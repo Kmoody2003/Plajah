@@ -705,7 +705,22 @@ pub const CH_LEGATO: u32 = 9;         // 0/1 Choral single-breath pitch glide sl
 pub const CH_MOD_DYN: u32 = 10;       // 0/1 Live CC1 breath-pressure dynamics & Singer's Formant swell
 pub const CH_WIDTH: u32 = 11;         // 0..1 SATB choral loft stereo width
 
-pub const MAX_PARAM_ID: usize = 3000;
+// ── BANDSTAND jazz rhythm section + vibraphone (3000..3099) ─────────────────────────────────────
+pub const BANDSTAND_BASE: u32 = 3000;
+pub const BS_ENABLE: u32 = 0;   // 0 = off, >0.5 = on
+pub const BS_PIECE: u32 = 1;    // 0=Bass drum, 1=Snare, 2=Tom, 3=Hi-hat, 4=Ride, 5=Crash, 6=Woodblock, 7=Upright bass, 8=Vibraphone
+pub const BS_ERA: u32 = 2;      // 0..1 1920s calfskin/gut -> 1950s plastic heads/steel strings
+pub const BS_SIZE: u32 = 3;     // 0..1 drum/cymbal diameter
+pub const BS_TUNE: u32 = 4;     // 0..1 head tension / plate pitch
+pub const BS_DECAY: u32 = 5;    // 0..1 sustain
+pub const BS_BRIGHT: u32 = 6;   // 0..1 brightness
+pub const BS_STRIKE: u32 = 7;   // 0..1 beater/mallet hardness; upright bass: slap amount
+pub const BS_SNARES: u32 = 8;   // 0..1 snare wires / ride rivets / vibraphone motor speed
+pub const BS_DAMP: u32 = 9;     // 0..1 muffling; vibraphone: >0.5 damper pedal up
+pub const BS_WIDTH: u32 = 10;   // 0..1 stereo spread
+pub const BS_BODY: u32 = 11;    // 0..1 upright bass body size
+
+pub const MAX_PARAM_ID: usize = 3100;
 
 /// Flat store. A plain array keeps `set_param` and the mod matrix's destination lookup O(1)
 /// with no hashing on the audio thread.
@@ -1223,6 +1238,19 @@ impl Params {
         self.set(CHORUS_BASE + CH_MOD_DYN, 1.0);
         self.set(CHORUS_BASE + CH_WIDTH, 0.84);
         self.set(ELEKTRA_BASE + EL_KEY_NOISE, 0.26);
+        // BANDSTAND defaults (a swing-era kit piece: bass drum)
+        self.set(BANDSTAND_BASE + BS_ENABLE, 0.0);
+        self.set(BANDSTAND_BASE + BS_PIECE, 0.0);
+        self.set(BANDSTAND_BASE + BS_ERA, 0.5);
+        self.set(BANDSTAND_BASE + BS_SIZE, 0.5);
+        self.set(BANDSTAND_BASE + BS_TUNE, 0.5);
+        self.set(BANDSTAND_BASE + BS_DECAY, 0.5);
+        self.set(BANDSTAND_BASE + BS_BRIGHT, 0.5);
+        self.set(BANDSTAND_BASE + BS_STRIKE, 0.3);
+        self.set(BANDSTAND_BASE + BS_SNARES, 0.7);
+        self.set(BANDSTAND_BASE + BS_DAMP, 0.0);
+        self.set(BANDSTAND_BASE + BS_WIDTH, 0.5);
+        self.set(BANDSTAND_BASE + BS_BODY, 0.5);
     }
 }
 

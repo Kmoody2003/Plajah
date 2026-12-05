@@ -31,6 +31,7 @@ mod arco;
 mod clavis;
 mod elektra;
 mod metallon;
+mod bandstand;
 mod chorus;
 mod orch;
 mod perform;

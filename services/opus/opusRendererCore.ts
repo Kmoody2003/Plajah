@@ -44,6 +44,8 @@ export interface SerializedOpusScore {
   durationSec: number;
   movements: OpusMovement[];
   events: OpusNoteEvent[];
+  /** Steady time (8.9 jazz): no conductor rubato or jitter; see `OpusScore.groove`. */
+  groove?: boolean;
 }
 
 export interface OpusRenderedChunk {
@@ -333,9 +335,10 @@ function prepareExpressiveScore(score: SerializedOpusScore, chamberMode: boolean
     const src = score.events[i];
     const engineRig = routing.get(src.rig) ?? src.rig;
     const isPerc = OPUS_RIGS[engineRig].section === 'Percussion';
-    const rubato = conductorRubatoSec(src.at, score.seed, rubatoStrength);
+    // Groove scores (8.9 jazz) keep strict time: their swing and pocket are already in the notes.
+    const rubato = score.groove ? 0 : conductorRubatoSec(src.at, score.seed, rubatoStrength);
     // Natural human micro-breath (±2.4 ms subtle organic desk feel — warm, never robotic!)
-    const tJitter = isPerc ? 0 : (hashUnit(score.seed, i * 2) - 0.5) * 0.0048;
+    const tJitter = isPerc || score.groove ? 0 : (hashUnit(score.seed, i * 2) - 0.5) * 0.0048;
     const vJitter = 1 + (hashUnit(score.seed, i * 2 + 1) - 0.5) * 0.06;
 
     // Conductor role-aware orchestral balancing: melody sings effortlessly, inner voices glow warmly,
@@ -377,7 +380,7 @@ function prepareExpressiveScore(score: SerializedOpusScore, chamberMode: boolean
   for (const [logicalRig, list] of byLogicalRig.entries()) {
     const engineRig = routing.get(logicalRig) ?? logicalRig;
     const spec = OPUS_RIGS[engineRig];
-    const isSustainedLyra = spec.engine === 'lyra' && engineRig !== 'pedalHarp';
+    const isSustainedLyra = spec.engine === 'lyra' && engineRig !== 'pedalHarp' && !spec.plucked;
     const isOrchLine = spec.engine === 'arco' || spec.engine === 'aulos' || spec.engine === 'cornu' || spec.engine === 'chorus' || isSustainedLyra;
     const isPiano = engineRig === 'concertGrand' || engineRig === 'fortepiano';
     if ((!isOrchLine && !isPiano) || list.length < 2) continue;
@@ -520,8 +523,9 @@ function prepareExpressiveScore(score: SerializedOpusScore, chamberMode: boolean
   const phrasesByRig = new Map<OpusRigId, PhraseArc[]>();
   for (const [rig, list] of byEngineRig.entries()) {
     const eng = OPUS_RIGS[rig].engine;
-    const isSustainedLyra = eng === 'lyra' && rig !== 'pedalHarp';
-    if (eng !== 'arco' && eng !== 'aulos' && eng !== 'cornu' && eng !== 'chorus' && eng !== 'metallon' && !isSustainedLyra) continue;
+    const isSustainedLyra = eng === 'lyra' && rig !== 'pedalHarp' && !OPUS_RIGS[rig].plucked;
+    const struckMetal = eng === 'metallon' && OPUS_RIGS[rig].plucked; // jazz ride/hat/crash: no swells
+    if ((eng !== 'arco' && eng !== 'aulos' && eng !== 'cornu' && eng !== 'chorus' && eng !== 'metallon' && !isSustainedLyra) || struckMetal) continue;
 
     const arcs: PhraseArc[] = [];
     let idx = 0;
@@ -723,13 +727,13 @@ export class OpusRendererCore {
     x.pa_reset_transport(eng, this.cursorFrame);
     x.pa_clear_schedule(eng);
 
-    const isSustainedLyra = spec.engine === 'lyra' && id !== 'pedalHarp';
+    const isSustainedLyra = spec.engine === 'lyra' && id !== 'pedalHarp' && !spec.plucked;
     const isOrchestra =
       spec.engine === 'arco' ||
       spec.engine === 'aulos' ||
       spec.engine === 'cornu' ||
       spec.engine === 'chorus' ||
-      spec.engine === 'metallon' ||
+      (spec.engine === 'metallon' && !spec.plucked) ||
       isSustainedLyra;
     // Real physical MOD_DYN hairpins across ARCO/AULOS/CORNU/CHORUS/METALLON; LYRA uses smooth
     // acoustic breath/bow swell + subtle human vibrato bloom (`pa_set_mod_wheel` kept gentle!)

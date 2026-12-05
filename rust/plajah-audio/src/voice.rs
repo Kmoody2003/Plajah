@@ -7,6 +7,7 @@
 
 use crate::bajo::{wob_eval, WobbleFrame};
 use crate::chorus::ChorusVoice;
+use crate::bandstand::BandstandVoice;
 use crate::clavis::ClavisVoice;
 use crate::elektra::ElektraVoice;
 use crate::metallon::MetallonVoice;
@@ -155,6 +156,10 @@ pub struct Voice {
     pub(crate) chorus: Option<Box<ChorusVoice>>,
     chorus_rng: Rng,
     chorus_active: bool,
+    /// BANDSTAND jazz kit pieces, upright bass and vibraphone (lazy).
+    pub(crate) bandstand: Option<Box<BandstandVoice>>,
+    bandstand_rng: Rng,
+    bandstand_active: bool,
 }
 
 impl Voice {
@@ -203,6 +208,9 @@ impl Voice {
             chorus: None,
             chorus_rng: Rng((seed ^ 0x4348_4F52) | 1),
             chorus_active: false,
+            bandstand: None,
+            bandstand_rng: Rng((seed ^ 0x4241_4E44) | 1),
+            bandstand_active: false,
             active: false,
             note: 60.0,
             velocity: 0.8,
@@ -265,6 +273,14 @@ impl Voice {
         if let Some(ch) = self.chorus.as_deref_mut() {
             ch.set_sample_rate(sr);
         }
+        if let Some(b) = self.bandstand.as_deref_mut() {
+            b.set_sample_rate(sr);
+        }
+    }
+
+    pub fn ensure_bandstand(&mut self, sr: f32) {
+        let b = self.bandstand.get_or_insert_with(|| Box::new(BandstandVoice::new(sr)));
+        b.set_sample_rate(sr);
     }
 
     pub fn ensure_clavis(&mut self, sr: f32) {
@@ -504,6 +520,21 @@ impl Voice {
             ch.set_sample_rate(sr_hint);
             ch.trigger(midi_to_hz(note), self.velocity, p, &mut self.chorus_rng);
         }
+        self.bandstand_active = !self.soma_active
+            && !self.lyra_active
+            && !self.tonos_active
+            && !self.orch_active
+            && !self.volta_active
+            && !self.clavis_active
+            && !self.elektra_active
+            && !self.metallon_active
+            && !self.chorus_active
+            && p.get(BANDSTAND_BASE + BS_ENABLE) > 0.5;
+        if self.bandstand_active {
+            let bv = self.bandstand.get_or_insert_with(|| Box::new(BandstandVoice::new(sr_hint)));
+            bv.set_sample_rate(sr_hint);
+            bv.trigger(note, self.velocity, p, &mut self.bandstand_rng);
+        }
 
         if self.modal_active {
             self.modal.reset();
@@ -548,6 +579,11 @@ impl Voice {
                 ch.release();
             }
         }
+        if self.bandstand_active {
+            if let Some(bv) = self.bandstand.as_deref_mut() {
+                bv.release();
+            }
+        }
         for e in self.envs.iter_mut() {
             e.note_off();
         }
@@ -585,6 +621,10 @@ impl Voice {
             ch.reset();
         }
         self.chorus_active = false;
+        if let Some(bv) = self.bandstand.as_deref_mut() {
+            bv.reset();
+        }
+        self.bandstand_active = false;
     }
 
     #[inline]
@@ -615,6 +655,9 @@ impl Voice {
         }
         if self.chorus_active {
             return self.chorus.as_deref().map(|c| c.is_quiet()).unwrap_or(true);
+        }
+        if self.bandstand_active {
+            return self.bandstand.as_deref().map(|b| b.is_quiet()).unwrap_or(true);
         }
 
         if self.modal_active {
@@ -1297,6 +1340,51 @@ impl Voice {
         }
     }
 
+    /// BANDSTAND jazz kit pieces, upright bass and vibraphone.
+    fn render_bandstand(
+        &mut self,
+        out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
+        frames: usize,
+        p: &Params,
+        layout: Layout,
+        base_pos: Position,
+    ) {
+        let Some(bv) = self.bandstand.as_deref_mut() else {
+            self.active = false;
+            return;
+        };
+        let nch = layout.channels();
+        let mut gains = [0.0f32; MAX_CHANNELS];
+        pan_gains(base_pos, layout, 0.0, &mut gains);
+        if self.released {
+            bv.release();
+        }
+        let level = p.get(P_MASTER_GAIN).max(0.0);
+        for f in 0..frames {
+            if self.start_delay > 0 {
+                self.start_delay -= 1;
+                continue;
+            }
+            let (yl, yr) = bv.render_sample(&mut self.bandstand_rng);
+            if !yl.is_finite() || !yr.is_finite() {
+                continue;
+            }
+            if nch >= 2 {
+                out[0][f] += yl * level * gains[0] * 1.4142;
+                out[1][f] += yr * level * gains[1] * 1.4142;
+                for c in 2..nch {
+                    out[c][f] += 0.5 * (yl + yr) * level * gains[c];
+                }
+            } else if nch == 1 {
+                out[0][f] += 0.5 * (yl + yr) * level;
+            }
+        }
+        self.age += frames as u64;
+        if self.is_finished() {
+            self.active = false;
+        }
+    }
+
     /// Render into an interleaved-by-channel scratch: `out[ch][frame]`.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
@@ -1342,6 +1430,10 @@ impl Voice {
         }
         if self.chorus_active {
             self.render_chorus(out, frames, p, globals, layout, base_pos);
+            return;
+        }
+        if self.bandstand_active {
+            self.render_bandstand(out, frames, p, layout, base_pos);
             return;
         }
         if self.soma_active {

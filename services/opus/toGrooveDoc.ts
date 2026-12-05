@@ -19,7 +19,7 @@ function rigToGrooveInstrument(rigId: OpusRigId): InstrumentType {
   if (eng === 'arco' || eng === 'aulos' || eng === 'cornu' || eng === 'clavis' || eng === 'lyra' || eng === 'tonos' || eng === 'soma') {
     return eng;
   }
-  if (eng === 'metallon') return 'soma';
+  if (eng === 'metallon' || eng === 'bandstand') return 'soma';
   if (eng === 'chorus') return 'vela';
   return 'clavis';
 }

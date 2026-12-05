@@ -107,6 +107,29 @@ export const MT = {
   WIDTH: 2809,
 } as const;
 
+/**
+ * BANDSTAND (instrument 17): jazz kit pieces, upright bass and vibraphone — block 3000.
+ * PIECE: 0 bass drum, 1 snare, 2 tom, 3 hi-hat, 4 ride, 5 crash, 6 woodblock, 7 upright bass,
+ * 8 vibraphone. The note picks the stroke on drums: snare 59 brush sweep (held), 60 brush tap,
+ * 61 cross-stick, 62 stick, 63 press roll (held); hi-hat 78 foot, 80 closed, 82 open; ride 70 edge,
+ * 72 bow, 74 bell; crash 64 choke, 66 crash, 68 big crash; woodblock 72 high, 76 low.
+ * ERA 0 = 1920s calfskin and gut, 1 = late-50s plastic heads and steel strings.
+ */
+export const BS = {
+  ENABLE: 3000,
+  PIECE: 3001,
+  ERA: 3002,
+  SIZE: 3003,
+  TUNE: 3004,
+  DECAY: 3005,
+  BRIGHT: 3006,
+  STRIKE: 3007,
+  SNARES: 3008,
+  DAMP: 3009,
+  WIDTH: 3010,
+  BODY: 3011,
+} as const;
+
 /** CHORUS (instrument 16): physical symphonic SATB concert choir — block 2900. */
 export const CH = {
   ENABLE: 2900,

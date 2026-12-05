@@ -29,6 +29,7 @@ import EndlessHourPlayer from './tv/EndlessHourPlayer';
 // The other two generative channels carry their own engines, so they load only when tuned.
 const PulsePlayer = React.lazy(() => import('./tv/PulsePlayer'));
 const OpusPlayer = React.lazy(() => import('./tv/OpusPlayer'));
+const JazzPlayer = React.lazy(() => import('./tv/JazzPlayer'));
 const KidsChannelPlayer = React.lazy(() => import('./tv/KidsChannelPlayer'));
 const AlphaFeedback = React.lazy(() => import('./tv/AlphaFeedback'));
 const VigorPlayer = React.lazy(() => import('./tv/VigorPlayer'));
@@ -1548,6 +1549,8 @@ const LiveTvPlus: React.FC<{
           <React.Suspense fallback={null}><PulsePlayer muted={muted} /></React.Suspense>
         ) : playing?.plajahId === 'opus' ? (
           <React.Suspense fallback={null}><OpusPlayer muted={muted} /></React.Suspense>
+        ) : playing?.plajahId === 'blue-lantern' ? (
+          <React.Suspense fallback={null}><JazzPlayer muted={muted} /></React.Suspense>
         ) : playing?.plajahId?.startsWith('kids-') ? (
           <React.Suspense fallback={null}><KidsChannelPlayer age={playing.plajahId.slice(5) as 'toddler' | 'prek' | 'k2'} muted={muted} /></React.Suspense>
         ) : playing?.plajahId === 'vigor' ? (

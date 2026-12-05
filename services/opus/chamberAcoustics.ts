@@ -25,6 +25,67 @@
 import type { AcousticVenueId, OpusVenueSpec } from './types';
 
 export const ACOUSTIC_VENUES: Record<AcousticVenueId, OpusVenueSpec> = {
+  // ── Channel 8.9 jazz rooms (invented, like every Opus venue) ──
+  'crescent-dance-hall': {
+    id: 'crescent-dance-hall',
+    name: 'Crescent Dance Hall',
+    subtitle: 'Pine-Floored New Orleans Dance Hall · 22 × 13 × 6 m',
+    lengthM: 22.0,
+    widthM: 13.0,
+    heightM: 6.0,
+    rt60: 1.15,
+    earlyGain: 0.62,
+    lateGain: 0.52,
+    wallDamping: 0.34,
+    woodWarmthDb: 1.9,
+    roomAirLevel: 0.00034,
+    acousticNote: 'A long pine dance floor under a pressed-tin ceiling: lively, warm and close, with the band right on the floor.',
+  },
+  'starlight-ballroom': {
+    id: 'starlight-ballroom',
+    name: 'The Starlight Ballroom',
+    subtitle: 'Art Deco Ballroom · 40 × 24 × 11 m',
+    lengthM: 40.0,
+    widthM: 24.0,
+    heightM: 11.0,
+    rt60: 1.75,
+    earlyGain: 0.7,
+    lateGain: 0.78,
+    wallDamping: 0.3,
+    woodWarmthDb: 1.4,
+    roomAirLevel: 0.00026,
+    acousticNote: 'A sprung maple floor, plaster coves and a mirrored ceiling: the big band blooms but the brass still cuts.',
+  },
+  'marquee-theatre': {
+    id: 'marquee-theatre',
+    name: 'The Marquee Theatre',
+    subtitle: 'Broadway House with Orchestra Pit · 30 × 26 × 14 m',
+    lengthM: 30.0,
+    widthM: 26.0,
+    heightM: 14.0,
+    rt60: 1.45,
+    earlyGain: 0.66,
+    lateGain: 0.66,
+    wallDamping: 0.38,
+    woodWarmthDb: 1.6,
+    roomAirLevel: 0.00022,
+    acousticNote: 'Velvet seats and gilded boxes soak up the tail; the pit orchestra sounds clear, warm and present.',
+  },
+  'blue-cellar': {
+    id: 'blue-cellar',
+    name: 'The Blue Cellar',
+    subtitle: 'Basement Jazz Club · 14 × 7 × 3.2 m',
+    lengthM: 14.0,
+    widthM: 7.0,
+    heightM: 3.2,
+    rt60: 0.62,
+    earlyGain: 0.5,
+    lateGain: 0.3,
+    wallDamping: 0.46,
+    woodWarmthDb: 1.7,
+    roomAirLevel: 0.0004,
+    acousticNote: 'Brick walls, a low ceiling and a hundred people: dry, close and intimate, every brush stroke in your ear.',
+  },
   'orchestra-hall-detroit': {
     id: 'orchestra-hall-detroit',
     name: 'Orchestra Hall · Iron Port',
@@ -102,7 +163,10 @@ export const ACOUSTIC_VENUES: Record<AcousticVenueId, OpusVenueSpec> = {
   },
 };
 
-export const ALL_ACOUSTIC_VENUES: OpusVenueSpec[] = Object.values(ACOUSTIC_VENUES);
+/** The jazz band's rooms (channel 8.9). They share the table but are not Opus concert venues. */
+export const JAZZ_VENUE_IDS: readonly AcousticVenueId[] = ['crescent-dance-hall', 'starlight-ballroom', 'marquee-theatre', 'blue-cellar'];
+/** Opus's concert venues (the lab's hall picker and the venue tests). */
+export const ALL_ACOUSTIC_VENUES: OpusVenueSpec[] = Object.values(ACOUSTIC_VENUES).filter((v) => !JAZZ_VENUE_IDS.includes(v.id));
 
 class Biquad {
   private b0 = 1; private b1 = 0; private b2 = 0; private a1 = 0; private a2 = 0;

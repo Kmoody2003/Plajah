@@ -48,6 +48,7 @@ function serializeOpusScore(score: OpusScore): SerializedOpusScore {
     durationSec: score.durationSec,
     movements: score.movements,
     events: score.events,
+    groove: score.groove,
   };
 }
 

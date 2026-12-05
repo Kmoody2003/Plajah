@@ -20,20 +20,20 @@ import { clavisEngineParams, newClavisPatch } from '../melos/instruments/clavis/
 import { CL, RV as CLAVIS_RV } from '../melos/instruments/clavis/params';
 import { orchestraEngineParams, newOrchestraPatch } from '../melos/instruments/orchestra/patch';
 import { presetsForOrchestra } from '../melos/instruments/orchestra/presets';
-import { AR, AU, CN, MT, CH, RV as ORC_RV, type OrchestraFamily } from '../melos/instruments/orchestra/params';
+import { AR, AU, CN, MT, CH, BS, RV as ORC_RV, type OrchestraFamily } from '../melos/instruments/orchestra/params';
 import { somaEngineParams, newSomaPatch } from '../melos/instruments/soma/patch';
 import { SOMA_PRESETS } from '../melos/instruments/soma/presets';
 import { SM, RV as SOMA_RV } from '../melos/instruments/soma/params';
 import { tonosEngineParams, newTonosPatch } from '../melos/instruments/tonos/patch';
 import { TONOS_PRESETS } from '../melos/instruments/tonos/presets';
 import { TN, RV as TONOS_RV } from '../melos/instruments/tonos/params';
-import type { OpusArticulation, OpusRigId } from './types';
+import type { JazzRigId, OpusArticulation, OpusRigId } from './types';
 
 export interface OpusRigSpec {
   id: OpusRigId;
   name: string;
   section: 'Strings' | 'Woodwinds' | 'Brass' | 'Keyboards & Plucked' | 'Percussion' | 'Chorus';
-  engine: 'arco' | 'aulos' | 'cornu' | 'clavis' | 'lyra' | 'tonos' | 'soma' | 'metallon' | 'chorus';
+  engine: 'arco' | 'aulos' | 'cornu' | 'clavis' | 'lyra' | 'tonos' | 'soma' | 'metallon' | 'chorus' | 'bandstand';
   /** Matching instrument id in `data/instrumentPrimers.ts` for live Conservatory cards. */
   primerId: string;
   /** Physical stage lateral position (-1 = stage left / audience left, +1 = stage right). */
@@ -50,6 +50,8 @@ export interface OpusRigSpec {
   tailSec: number;
   /** Intonation correction in cents for a MIDI note (a model's measured pitch error, per register). */
   tuneCents?: (note: number) => number;
+  /** A plucked or struck LYRA voice (banjo, guitar, pizzicato bass, LYRA piano): no breath/bow phrasing. */
+  plucked?: boolean;
   /** Build flat `[paramId, value]` pairs for `plajah_audio.wasm`. */
   buildParams: (opts?: { chamber?: boolean; articulation?: OpusArticulation }) => Array<[number, number]>;
 }
@@ -178,6 +180,206 @@ function arcoSection(
     [AR.WIDTH]: chamber ? t.width * 0.6 : t.width,
   });
 }
+
+// ── Channel 8.9 jazz band chairs (services/jazz) ────────────────────────────────────────────────
+// A bandstand, not an orchestra: stageX is left/right across the stand, stageDepth is front line
+// (horns) to back line (drums). Horns that solo keep LYRA legato; section chairs (several notes at
+// once) turn it off. Plucked and struck voices are `plucked` so the renderer's breath/bow phrasing
+// leaves them alone. Timbres are first settings, to be tuned by ear.
+
+function jzHorn(preset: string, o: Record<number, number>): Array<[number, number]> {
+  return lyraWithOverrides(preset, { [LY.HERITAGE_AGE]: 0.72, ...o });
+}
+
+function jzKitPiece(preset: string, o: Record<number, number>): Array<[number, number]> {
+  return somaWithOverrides(preset, { [SM.HERITAGE_AGE]: 0.78, ...o });
+}
+
+function jzMetal(model: number, t: { size: number; bright: number; decay: number; shimmer: number; mallet: number; choke: number; width: number }): Array<[number, number]> {
+  return [
+    [ORC_RV.MIX, 0],
+    [MT.ENABLE, 1],
+    [MT.MODEL, model],
+    [MT.SIZE, t.size],
+    [MT.BRIGHT, t.bright],
+    [MT.DECAY, t.decay],
+    [MT.SHIMMER, t.shimmer],
+    [MT.MALLET, t.mallet],
+    [MT.ROLL, 0],
+    [MT.CHOKE, t.choke],
+    [MT.WIDTH, t.width],
+  ];
+}
+
+/** A BANDSTAND piece (bandstand.rs): one engine for the jazz kit, upright bass and vibraphone. */
+function jzBand(piece: number, t: Partial<Record<'era' | 'size' | 'tune' | 'decay' | 'bright' | 'strike' | 'snares' | 'damp' | 'width' | 'body', number>> = {}): Array<[number, number]> {
+  return [
+    [ORC_RV.MIX, 0],
+    [BS.ENABLE, 1],
+    [BS.PIECE, piece],
+    [BS.ERA, t.era ?? 0.45],
+    [BS.SIZE, t.size ?? 0.5],
+    [BS.TUNE, t.tune ?? 0.5],
+    [BS.DECAY, t.decay ?? 0.5],
+    [BS.BRIGHT, t.bright ?? 0.5],
+    [BS.STRIKE, t.strike ?? 0.3],
+    [BS.SNARES, t.snares ?? 0.7],
+    [BS.DAMP, t.damp ?? 0],
+    [BS.WIDTH, t.width ?? 0.5],
+    [BS.BODY, t.body ?? 0.5],
+  ];
+}
+
+const JAZZ_RIGS: Record<JazzRigId, OpusRigSpec> = {
+  jzCornet: {
+    id: 'jzCornet', name: 'New Orleans Cornet (LYRA)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
+    stageX: -0.05, stageDepth: 0.18, floor: 54, ceiling: 84, gain: 0.5, tailSec: 1.6,
+    buildParams: () => jzHorn('lyra-trumpet-open', { [LY.BRIGHTNESS]: 0.56, [LY.BODY]: 0.78, [LY.ATTACK]: 0.12, [LY.VIB_DEPTH]: 0.3, [LY.VIB_DELAY]: 0.2, [LY.NOISE]: 0.26, [LY.LEGATO]: 1 }),
+  },
+  jzTrumpet: {
+    id: 'jzTrumpet', name: 'Swing Trumpet, open bell (LYRA)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
+    stageX: 0.1, stageDepth: 0.2, floor: 54, ceiling: 86, gain: 0.48, tailSec: 1.6,
+    buildParams: () => jzHorn('lyra-trumpet-open', { [LY.BRIGHTNESS]: 0.66, [LY.ATTACK]: 0.08, [LY.VIB_DEPTH]: 0.2, [LY.LEGATO]: 1 }),
+  },
+  jzHarmon: {
+    id: 'jzHarmon', name: 'Harmon-Mute Trumpet (LYRA)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
+    stageX: 0.08, stageDepth: 0.16, floor: 54, ceiling: 84, gain: 0.56, tailSec: 1.6,
+    buildParams: () => jzHorn('lyra-miles-59-harmon', { [LY.LEGATO]: 1 }),
+  },
+  jzTrumpets: {
+    id: 'jzTrumpets', name: 'Trumpet Section, 4 (LYRA cup/open)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
+    stageX: 0.18, stageDepth: 0.62, floor: 56, ceiling: 86, gain: 0.34, tailSec: 1.8,
+    buildParams: () => jzHorn('lyra-trumpet-cup-section', { [LY.LEGATO]: 0, [LY.BRIGHTNESS]: 0.6 }),
+  },
+  jzClarinet: {
+    id: 'jzClarinet', name: 'Albert-System Clarinet (LYRA)', section: 'Woodwinds', engine: 'lyra', primerId: 'clarinet',
+    stageX: -0.3, stageDepth: 0.2, floor: 52, ceiling: 91, gain: 0.5, tailSec: 1.4,
+    buildParams: () => jzHorn('lyra-klezmer-clarinet', { [LY.VIB_DEPTH]: 0.3, [LY.BRIGHTNESS]: 0.62, [LY.LEGATO]: 1 }),
+  },
+  jzAlto: {
+    id: 'jzAlto', name: 'Alto Saxophone (LYRA)', section: 'Woodwinds', engine: 'lyra', primerId: 'saxophone',
+    stageX: -0.2, stageDepth: 0.18, floor: 49, ceiling: 81, gain: 0.5, tailSec: 1.5,
+    buildParams: () => jzHorn('lyra-alto-bebop-edge', { [LY.LEGATO]: 1 }),
+  },
+  jzTenor: {
+    id: 'jzTenor', name: 'Tenor Saxophone (LYRA)', section: 'Woodwinds', engine: 'lyra', primerId: 'saxophone',
+    stageX: -0.12, stageDepth: 0.2, floor: 44, ceiling: 75, gain: 0.52, tailSec: 1.6,
+    buildParams: () => jzHorn('lyra-mark-vi-jazz-tenor', { [LY.LEGATO]: 1 }),
+  },
+  jzVelvet: {
+    id: 'jzVelvet', name: 'Velvet Alto, after hours (LYRA)', section: 'Woodwinds', engine: 'lyra', primerId: 'saxophone',
+    stageX: -0.16, stageDepth: 0.16, floor: 49, ceiling: 81, gain: 0.52, tailSec: 1.8,
+    buildParams: () => jzHorn('lyra-alto-smooth-jazz', { [LY.LEGATO]: 1 }),
+  },
+  jzBari: {
+    id: 'jzBari', name: 'Baritone Saxophone (LYRA)', section: 'Woodwinds', engine: 'lyra', primerId: 'saxophone',
+    stageX: -0.42, stageDepth: 0.58, floor: 36, ceiling: 69, gain: 0.55, tailSec: 1.6,
+    buildParams: () => jzHorn('lyra-tenor-ballad', { [LY.VARIANT]: 2, [LY.BODY_SIZE]: 0.6, [LY.BRIGHTNESS]: 0.42, [LY.NOISE]: 0.45, [LY.LEGATO]: 1 }),
+  },
+  jzSoprano: {
+    id: 'jzSoprano', name: 'Soprano Saxophone (LYRA)', section: 'Woodwinds', engine: 'lyra', primerId: 'saxophone',
+    stageX: 0.06, stageDepth: 0.4, floor: 56, ceiling: 88, gain: 0.75, tailSec: 1.4,
+    buildParams: () => jzHorn('lyra-tenor-ballad', { [LY.VARIANT]: 3, [LY.BRIGHTNESS]: 0.5, [LY.NOISE]: 0.35, [LY.VIB_DEPTH]: 0.55, [LY.VIB_RATE]: 0.55, [LY.LEGATO]: 1 }),
+  },
+  jzSaxes: {
+    id: 'jzSaxes', name: 'Saxophone Section, 5 (LYRA)', section: 'Woodwinds', engine: 'lyra', primerId: 'saxophone',
+    stageX: -0.3, stageDepth: 0.52, floor: 44, ceiling: 81, gain: 0.3, tailSec: 1.6,
+    buildParams: () => jzHorn('lyra-alto-smooth-jazz', { [LY.LEGATO]: 0, [LY.VIB_DEPTH]: 0.3 }),
+  },
+  jzTrombone: {
+    id: 'jzTrombone', name: 'Tailgate Trombone (LYRA)', section: 'Brass', engine: 'lyra', primerId: 'trombone',
+    stageX: 0.3, stageDepth: 0.22, floor: 40, ceiling: 72, gain: 0.5, tailSec: 1.8,
+    buildParams: () => jzHorn('lyra-trombone-big-band', { [LY.LEGATO]: 1, [LY.BRIGHTNESS]: 0.6 }),
+  },
+  jzTrombones: {
+    id: 'jzTrombones', name: 'Trombone Section, 3 (LYRA)', section: 'Brass', engine: 'lyra', primerId: 'trombone',
+    stageX: 0.28, stageDepth: 0.68, floor: 40, ceiling: 72, gain: 0.34, tailSec: 1.8,
+    buildParams: () => jzHorn('lyra-trombone-big-band', { [LY.LEGATO]: 0 }),
+  },
+  jzTuba: {
+    id: 'jzTuba', name: 'Sousaphone (LYRA)', section: 'Brass', engine: 'lyra', primerId: 'tuba',
+    stageX: 0.46, stageDepth: 0.7, floor: 28, ceiling: 55, gain: 0.6, tailSec: 1.4,
+    buildParams: () => jzHorn('lyra-tuba-sousaphone-brass', { [LY.LEGATO]: 0, [LY.ATTACK]: 0.1 }),
+  },
+  jzBanjo: {
+    id: 'jzBanjo', name: 'Tenor Banjo (LYRA)', section: 'Keyboards & Plucked', engine: 'lyra', primerId: 'banjo', plucked: true,
+    stageX: 0.5, stageDepth: 0.56, floor: 48, ceiling: 79, gain: 0.6, tailSec: 1.2,
+    buildParams: () => jzHorn('lyra-banjo-tenor-irish', { [LY.LEGATO]: 0 }),
+  },
+  jzGuitar: {
+    id: 'jzGuitar', name: 'Acoustic Archtop, rhythm (LYRA)', section: 'Keyboards & Plucked', engine: 'lyra', primerId: 'guitar', plucked: true,
+    stageX: 0.48, stageDepth: 0.6, floor: 40, ceiling: 76, gain: 0.32, tailSec: 1.0,
+    buildParams: () => jzHorn('lyra-jazz-box', { [LY.VARIANT]: 0, [LY.BRIGHTNESS]: 0.42, [LY.DECAY]: 0.3, [LY.LEGATO]: 0 }),
+  },
+  jzElecGuitar: {
+    id: 'jzElecGuitar', name: 'Electric Archtop, neck pickup (LYRA)', section: 'Keyboards & Plucked', engine: 'lyra', primerId: 'guitar', plucked: true,
+    stageX: 0.44, stageDepth: 0.52, floor: 43, ceiling: 84, gain: 1.15, tailSec: 1.2,
+    // late-30s to 50s: humbucker-ish neck pickup through a small clean tube amp, tone rolled back
+    buildParams: () => jzHorn('lyra-jazz-box', { [LY.VARIANT]: 3, [LY.BRIGHTNESS]: 0.38, [LY.TONE]: 0.3, [LY.DRIVE]: 0.14, [LY.EXCITE_HARD]: 0.38, [LY.LEGATO]: 0 }),
+  },
+  jzBass: {
+    id: 'jzBass', name: 'Upright Bass, gut strings (BANDSTAND)', section: 'Strings', engine: 'bandstand', primerId: 'double-bass', plucked: true,
+    stageX: 0.32, stageDepth: 0.64, floor: 28, ceiling: 67, gain: 0.42, tailSec: 1.4,
+    // measured: the string runs a little sharp up the neck (+2 ¢ at E1, +8 ¢ at E2, +21 ¢ at E4)
+    tuneCents: (n) => -(n <= 40 ? 2 + (n - 28) * 0.5 : n <= 52 ? 8 - (n - 40) * 0.08 : 7 + (n - 52) * 1.17),
+    buildParams: () => jzBand(7, { era: 0.35, decay: 0.5, bright: 0.38, strike: 0.15, body: 0.6 }),
+  },
+  jzPiano: {
+    id: 'jzPiano', name: 'Jazz Club Grand (CLAVIS)', section: 'Keyboards & Plucked', engine: 'clavis', primerId: 'piano',
+    stageX: -0.46, stageDepth: 0.48, floor: 21, ceiling: 108, gain: 0.62, tailSec: 2.6,
+    buildParams: () => clavisWithOverrides('concert-grand-d', {
+      [CL.ENGINE]: 0, [CL.MODEL]: 0, [CL.HAMMER]: 0.5, [CL.BRIGHTNESS]: 0.5, [CL.DECAY]: 0.62, [CL.BODY]: 0.7,
+      [CL.LID]: 0.55, [CL.UNISON]: 0.5, [CL.SYMPATHETIC]: 0.6, [CL.PEDAL]: 0, [CL.KEY_NOISE]: 0.5, [CL.AGE]: 0.42,
+      [CL.VEL_SENS]: 0.9, [CL.WIDTH]: 0.5,
+    }),
+  },
+  jzUpright: {
+    id: 'jzUpright', name: 'Barrelhouse Upright (LYRA)', section: 'Keyboards & Plucked', engine: 'lyra', primerId: 'piano', plucked: true,
+    stageX: -0.5, stageDepth: 0.5, floor: 21, ceiling: 108, gain: 0.62, tailSec: 2.2,
+    buildParams: () => jzHorn('lyra-upright', { [LY.LEGATO]: 0 }),
+  },
+  jzKick: {
+    id: 'jzKick', name: '22" Bass Drum, felt beater (BANDSTAND)', section: 'Percussion', engine: 'bandstand', primerId: 'timpani', plucked: true,
+    stageX: 0.04, stageDepth: 0.86, floor: 24, ceiling: 48, gain: 1.4, tailSec: 1.2,
+    buildParams: () => jzBand(0, { size: 0.55, decay: 0.4, bright: 0.4 }),
+  },
+  jzSnare: {
+    id: 'jzSnare', name: 'Snare: brushes, sticks, press rolls (BANDSTAND)', section: 'Percussion', engine: 'bandstand', primerId: 'snare-drum', plucked: true,
+    stageX: -0.04, stageDepth: 0.84, floor: 59, ceiling: 63, gain: 1.8, tailSec: 0.9,
+    buildParams: () => jzBand(1, { decay: 0.45, bright: 0.5, snares: 0.65 }),
+  },
+  jzTom: {
+    id: 'jzTom', name: 'Rack and Floor Toms (BANDSTAND)', section: 'Percussion', engine: 'bandstand', primerId: 'snare-drum', plucked: true,
+    stageX: 0.1, stageDepth: 0.86, floor: 40, ceiling: 55, gain: 1.4, tailSec: 1.2,
+    buildParams: () => jzBand(2, { decay: 0.45, bright: 0.45 }),
+  },
+  jzBlock: {
+    id: 'jzBlock', name: 'Woodblocks (BANDSTAND)', section: 'Percussion', engine: 'bandstand', primerId: 'snare-drum', plucked: true,
+    stageX: -0.14, stageDepth: 0.84, floor: 72, ceiling: 76, gain: 1.0, tailSec: 0.4,
+    buildParams: () => jzBand(6, { bright: 0.55 }),
+  },
+  jzRide: {
+    id: 'jzRide', name: '20" Ride Cymbal, riveted (BANDSTAND)', section: 'Percussion', engine: 'bandstand', primerId: 'cymbals', plucked: true,
+    stageX: 0.16, stageDepth: 0.82, floor: 70, ceiling: 74, gain: 1.0, tailSec: 3.2,
+    buildParams: () => jzBand(4, { size: 0.5, decay: 0.55, bright: 0.5, snares: 0.35 }),
+  },
+  jzHat: {
+    id: 'jzHat', name: '14" Hi-Hat (BANDSTAND)', section: 'Percussion', engine: 'bandstand', primerId: 'cymbals', plucked: true,
+    stageX: -0.2, stageDepth: 0.84, floor: 78, ceiling: 82, gain: 1.1, tailSec: 0.6,
+    buildParams: () => jzBand(3, { bright: 0.5, decay: 0.4 }),
+  },
+  jzCrash: {
+    id: 'jzCrash', name: 'Crash / Choke Cymbal (BANDSTAND)', section: 'Percussion', engine: 'bandstand', primerId: 'cymbals', plucked: true,
+    stageX: -0.26, stageDepth: 0.86, floor: 64, ceiling: 68, gain: 1.3, tailSec: 3.6,
+    buildParams: () => jzBand(5, { size: 0.5, decay: 0.5, bright: 0.5 }),
+  },
+  jzVibes: {
+    id: 'jzVibes', name: 'Vibraphone, motor on (BANDSTAND)', section: 'Percussion', engine: 'bandstand', primerId: 'cymbals', plucked: true,
+    stageX: 0.38, stageDepth: 0.6, floor: 53, ceiling: 89, gain: 1.05, tailSec: 3.0,
+    // damper pedal up: each bar is stopped when its note ends, so lines articulate
+    buildParams: () => jzBand(8, { snares: 0.55, decay: 0.55, bright: 0.45, strike: 0.25, damp: 1 }),
+  },
+};
 
 /**
  * Complete European Classical & Symphonic Stage Roster.
@@ -1039,9 +1241,12 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
       [CH.WIDTH, 0.88],
     ],
   },
+  ...JAZZ_RIGS,
 };
 
-export const ALL_OPUS_RIG_IDS = Object.keys(OPUS_RIGS) as OpusRigId[];
+/** The orchestra's chairs (the jazz band's `jz*` chairs share the table but are not orchestra). */
+export const ALL_OPUS_RIG_IDS = (Object.keys(OPUS_RIGS) as OpusRigId[]).filter((id) => !(id in JAZZ_RIGS));
+export const ALL_JAZZ_RIG_IDS = Object.keys(JAZZ_RIGS) as JazzRigId[];
 
 /** Fold any pitch cleanly into the acoustic instrument's playable compass without leaving pitch class. */
 export function fitPitchToRig(midi: number, rigId: OpusRigId): number {
