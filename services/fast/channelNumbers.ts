@@ -85,7 +85,7 @@ export const PLAJAH_CHANNELS: readonly PlajahChannel[] = [
     name: 'The Endless Hour',
     tagline: 'Made as you watch. Some of it only for you.',
     kind: 'generative',
-    onAir: false,
+    onAir: true,
   },
   {
     id: 'horror-classics',
@@ -102,7 +102,7 @@ export const PLAJAH_CHANNELS: readonly PlajahChannel[] = [
     name: 'Pulse',
     tagline: 'A DJ set made live on your screen. Ask for the drop.',
     kind: 'generative',
-    onAir: false,
+    onAir: true,
   },
   {
     id: 'opus',
@@ -110,7 +110,7 @@ export const PLAJAH_CHANNELS: readonly PlajahChannel[] = [
     name: 'Opus',
     tagline: 'Public-domain masterworks and whole symphonies composed for your room.',
     kind: 'generative',
-    onAir: false,
+    onAir: true,
   },
   // the kids channels (docs/kids-channel): drawn in code, no ads
   {
@@ -143,7 +143,7 @@ export const PLAJAH_CHANNELS: readonly PlajahChannel[] = [
     name: 'Vigor',
     tagline: 'Test channel, in development. Coached classes, herbs, the body and health headlines.',
     kind: 'generative',
-    onAir: false,
+    onAir: true,
   },
   // docs/jazz: a live band, every hour a night out from 1920 to 1959 (working name)
   {
@@ -152,7 +152,7 @@ export const PLAJAH_CHANNELS: readonly PlajahChannel[] = [
     name: 'Blue Lantern',
     tagline: 'Test channel, in development. A live band from 1920s New Orleans to 1950s cool, every hour.',
     kind: 'generative',
-    onAir: false,
+    onAir: true,
   },
 ];
 
