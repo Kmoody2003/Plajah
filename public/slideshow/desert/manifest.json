@@ -1,0 +1,4174 @@
+{
+ "version": 1,
+ "theme": "mesa-lights",
+ "assets": [
+  {
+   "id": "ml-abandoned-frontier-street",
+   "src": "/slideshow/desert/ml-abandoned-frontier-street.jpg",
+   "from": "Abandoned_frontier_street_at_dusk_806d1db1.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "soft"
+  },
+  {
+   "id": "ml-abandoned-frontier-town",
+   "src": "/slideshow/desert/ml-abandoned-frontier-town.jpg",
+   "from": "Abandoned_frontier_town_at_dusk_dd434ae6.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "soft"
+  },
+  {
+   "id": "ml-aerial-drone-view",
+   "src": "/slideshow/desert/ml-aerial-drone-view.jpg",
+   "from": "Aerial_drone_view_of_wheat_7aa1f219.jpg",
+   "treat": "wheat",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.25706,
+      0.44698,
+      0.72802,
+      0.44282,
+      0.72864,
+      0.669,
+      0.25768,
+      0.67316
+     ],
+     "lum": 0.4863,
+     "edge": false,
+     "partial": false,
+     "height": 0.2303,
+     "feature": true,
+     "kind": "ellipse",
+     "ref": [
+      0.4863,
+      0.4706,
+      0.4275
+     ],
+     "ring": [
+      0.6706,
+      0.4667,
+      0.2
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-aerial-view-desert",
+   "src": "/slideshow/desert/ml-aerial-view-desert.mp4",
+   "from": "Aerial_view_of_desert_crop_12ca8a5c.mp4",
+   "treat": "wheat",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-aerial-view-desert.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.2824,
+      0.2863,
+      0.2588
+     ],
+     "ring": [
+      0.2196,
+      0.1961,
+      0.1333
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-aerial-view-wheat",
+   "src": "/slideshow/desert/ml-aerial-view-wheat.jpg",
+   "from": "Aerial_view_of_wheat_field_20e6f59e.jpg",
+   "treat": "wheat",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.50505,
+      0.52636,
+      0.76318,
+      0.52648,
+      0.76316,
+      0.67843,
+      0.50503,
+      0.67831
+     ],
+     "lum": 0.4745,
+     "edge": false,
+     "partial": false,
+     "height": 0.1521,
+     "feature": true,
+     "kind": "ellipse",
+     "ref": [
+      0.4745,
+      0.4745,
+      0.4706
+     ],
+     "ring": [
+      0.2863,
+      0.2627,
+      0.2039
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-aerial-view-wheat-2",
+   "src": "/slideshow/desert/ml-aerial-view-wheat-2.jpg",
+   "from": "Aerial_view_of_wheat_field_5ca9d7bb.jpg",
+   "treat": "wheat",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "soft"
+  },
+  {
+   "id": "ml-aerial-view-wheat-3",
+   "src": "/slideshow/desert/ml-aerial-view-wheat-3.jpg",
+   "from": "Aerial_view_of_wheat_field_8bd6c566.jpg",
+   "treat": "wheat",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.28897,
+      0.36134,
+      0.70953,
+      0.36506,
+      0.70873,
+      0.6561,
+      0.28816,
+      0.65237
+     ],
+     "lum": 0.4392,
+     "edge": false,
+     "partial": false,
+     "height": 0.2948,
+     "feature": true,
+     "kind": "ellipse",
+     "ref": [
+      0.4431,
+      0.4353,
+      0.4
+     ],
+     "ring": [
+      0.698,
+      0.5059,
+      0.2667
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-aged-poster-wooden",
+   "src": "/slideshow/desert/ml-aged-poster-wooden.jpg",
+   "from": "Aged_poster_on_wooden_wall_4d776b7d.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.37645,
+      0.29688,
+      0.63517,
+      0.29948,
+      0.63372,
+      0.68359,
+      0.37573,
+      0.67708
+     ],
+     "lum": 0.4706,
+     "edge": false,
+     "partial": false,
+     "height": 0.3867,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4706,
+      0.4431,
+      0.3804
+     ],
+     "ring": [
+      0.7059,
+      0.549,
+      0.3608
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-ancient-cave-drawings",
+   "src": "/slideshow/desert/ml-ancient-cave-drawings.jpg",
+   "from": "Ancient_cave_drawings_on_rock_070906f8.jpg",
+   "treat": "cave",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.52907,
+      0.34505,
+      0.78125,
+      0.29557,
+      0.78198,
+      0.70703,
+      0.52762,
+      0.68099
+     ],
+     "lum": 0.3686,
+     "edge": false,
+     "partial": false,
+     "height": 0.4115,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.3686,
+      0.3333,
+      0.3059
+     ],
+     "ring": [
+      0.4118,
+      0.2863,
+      0.2078
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-ancient-pictographs-sandstone",
+   "src": "/slideshow/desert/ml-ancient-pictographs-sandstone.jpg",
+   "from": "Ancient_pictographs_on_sandstone\u2026_7bb02807.jpg",
+   "treat": "cave",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.43823,
+      0.36849,
+      0.5843,
+      0.35417,
+      0.59012,
+      0.69792,
+      0.44404,
+      0.70443
+     ],
+     "lum": 0.451,
+     "edge": false,
+     "partial": false,
+     "height": 0.3503,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.451,
+      0.451,
+      0.451
+     ],
+     "ring": [
+      0.5176,
+      0.3059,
+      0.1843
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-ancient-pictographs-sandstone-2",
+   "src": "/slideshow/desert/ml-ancient-pictographs-sandstone-2.jpg",
+   "from": "Ancient_pictographs_on_sandstone\u2026_957fe30b.jpg",
+   "treat": "cave",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.52484,
+      0.30653,
+      0.71118,
+      0.33478,
+      0.69531,
+      0.67081,
+      0.50897,
+      0.64256
+     ],
+     "lum": 0.5451,
+     "edge": false,
+     "partial": false,
+     "height": 0.3643,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5451,
+      0.4784,
+      0.4118
+     ],
+     "ring": [
+      0.5804,
+      0.3647,
+      0.2275
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-antique-frame-beside",
+   "src": "/slideshow/desert/ml-antique-frame-beside.jpg",
+   "from": "Antique_frame_beside_burning_candle_2807767f.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.25436,
+      0.40234,
+      0.37645,
+      0.40104,
+      0.40044,
+      0.73177,
+      0.27689,
+      0.75391
+     ],
+     "lum": 0.4275,
+     "edge": false,
+     "partial": false,
+     "height": 0.3529,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4314,
+      0.3961,
+      0.3412
+     ],
+     "ring": [
+      0.2745,
+      0.2039,
+      0.1137
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-antique-frame-table",
+   "src": "/slideshow/desert/ml-antique-frame-table.mp4",
+   "from": "Antique_frame_on_table_1e32f6d1.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-antique-frame-table.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.3216,
+      0.302,
+      0.3255
+     ],
+     "ring": [
+      0.2039,
+      0.1373,
+      0.0941
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-antique-frame-wooden",
+   "src": "/slideshow/desert/ml-antique-frame-wooden.jpg",
+   "from": "Antique_frame_on_wooden_wall_f5abc2ef.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.59012,
+      0.3125,
+      0.84448,
+      0.24479,
+      0.85029,
+      0.73438,
+      0.59012,
+      0.69531
+     ],
+     "lum": 0.5137,
+     "edge": false,
+     "partial": false,
+     "height": 0.4896,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5137,
+      0.451,
+      0.3569
+     ],
+     "ring": [
+      0.2706,
+      0.1765,
+      0.0784
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-antique-frame-resting",
+   "src": "/slideshow/desert/ml-antique-frame-resting.jpg",
+   "from": "Antique_frame_resting_on_table_1f71a40b.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.24273,
+      0.3737,
+      0.38517,
+      0.38542,
+      0.41788,
+      0.77604,
+      0.27108,
+      0.79948
+     ],
+     "lum": 0.3294,
+     "edge": false,
+     "partial": false,
+     "height": 0.4258,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.3255,
+      0.3059,
+      0.3333
+     ],
+     "ring": [
+      0.2235,
+      0.149,
+      0.1059
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-antique-metal-photograph",
+   "src": "/slideshow/desert/ml-antique-metal-photograph.mp4",
+   "from": "Antique_metal_photograph_frame_i\u2026_26912886.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-antique-metal-photograph.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.5098,
+      0.4549,
+      0.3882
+     ],
+     "ring": [
+      0.3176,
+      0.2627,
+      0.1922
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-blue-hour-wheat",
+   "src": "/slideshow/desert/ml-blue-hour-wheat.jpg",
+   "from": "Blue_hour_wheat_field_aerial_00a2552c.jpg",
+   "treat": "wheat",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "soft"
+  },
+  {
+   "id": "ml-brass-frame-stone",
+   "src": "/slideshow/desert/ml-brass-frame-stone.mp4",
+   "from": "Brass_frame_on_stone_mantel_4e002c90.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-brass-frame-stone.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.4118,
+      0.3882,
+      0.3255
+     ],
+     "ring": [
+      0.2863,
+      0.2157,
+      0.1255
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-brass-frame-stone-2",
+   "src": "/slideshow/desert/ml-brass-frame-stone-2.jpg",
+   "from": "Brass_frame_on_stone_mantel_662133e0.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.49684,
+      0.32527,
+      0.78383,
+      0.21212,
+      0.83588,
+      0.63588,
+      0.54888,
+      0.74903
+     ],
+     "lum": 0.4196,
+     "edge": false,
+     "partial": false,
+     "height": 0.5369,
+     "feature": true,
+     "kind": "ellipse",
+     "ref": [
+      0.4157,
+      0.3882,
+      0.3294
+     ],
+     "ring": [
+      0.2941,
+      0.2314,
+      0.1373
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-brass-pocket-locket",
+   "src": "/slideshow/desert/ml-brass-pocket-locket.jpg",
+   "from": "Brass_pocket_locket_on_map_79e2139d.jpg",
+   "treat": "tintype",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.51004,
+      0.47696,
+      0.71609,
+      0.25272,
+      0.80257,
+      0.50778,
+      0.59652,
+      0.73202
+     ],
+     "lum": 0.5059,
+     "edge": false,
+     "partial": false,
+     "height": 0.4793,
+     "feature": true,
+     "kind": "ellipse",
+     "ref": [
+      0.502,
+      0.4314,
+      0.3804
+     ],
+     "ring": [
+      0.2784,
+      0.2196,
+      0.1647
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-campfire-embers-rising",
+   "src": "/slideshow/desert/ml-campfire-embers-rising.mp4",
+   "from": "Campfire_embers_rising_into_sky_c838e7fe.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "bokeh"
+  },
+  {
+   "id": "ml-candle-and-antique",
+   "src": "/slideshow/desert/ml-candle-and-antique.mp4",
+   "from": "Candle_and_antique_photo_frame_2c90335b.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-candle-and-antique.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.4275,
+      0.4039,
+      0.349
+     ],
+     "ring": [
+      0.2627,
+      0.1961,
+      0.1176
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-candle-flickering-stone",
+   "src": "/slideshow/desert/ml-candle-flickering-stone.mp4",
+   "from": "Candle_flickering_on_stone_mantle_de8ebcd3.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-candle-flickering-stone.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.3529,
+      0.3922,
+      0.4157
+     ],
+     "ring": [
+      0.2745,
+      0.2627,
+      0.2353
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-carved-wood-frame",
+   "src": "/slideshow/desert/ml-carved-wood-frame.jpg",
+   "from": "Carved_wood_frame_on_windowsill_25ea8b5c.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.52326,
+      0.30469,
+      0.70276,
+      0.32031,
+      0.73328,
+      0.64974,
+      0.55233,
+      0.67839
+     ],
+     "lum": 0.4627,
+     "edge": false,
+     "partial": false,
+     "height": 0.3737,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4627,
+      0.4471,
+      0.3882
+     ],
+     "ring": [
+      0.2275,
+      0.1804,
+      0.1255
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-cave-rock-painted",
+   "src": "/slideshow/desert/ml-cave-rock-painted.jpg",
+   "from": "Cave_rock_painted_with_figures_f92d1acd.jpg",
+   "treat": "cave",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.44913,
+      0.40365,
+      0.5734,
+      0.39714,
+      0.57413,
+      0.60156,
+      0.45131,
+      0.59245
+     ],
+     "lum": 0.5686,
+     "edge": false,
+     "partial": false,
+     "height": 0.2044,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5686,
+      0.5569,
+      0.502
+     ],
+     "ring": [
+      0.7725,
+      0.6235,
+      0.4431
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-clouds-racing-mesa",
+   "src": "/slideshow/desert/ml-clouds-racing-mesa.mp4",
+   "from": "Clouds_racing_over_mesa_3c6bdc67.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "bokeh"
+  },
+  {
+   "id": "ml-desert-heat-shimmer",
+   "src": "/slideshow/desert/ml-desert-heat-shimmer.mp4",
+   "from": "Desert_heat_shimmer_over_mesas_d255843b.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "bokeh"
+  },
+  {
+   "id": "ml-drone-gliding-canyon",
+   "src": "/slideshow/desert/ml-drone-gliding-canyon.mp4",
+   "from": "Drone_gliding_over_canyon_sunrise_c7b0a5c4.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "opening"
+  },
+  {
+   "id": "ml-drone-skimming-red",
+   "src": "/slideshow/desert/ml-drone-skimming-red.mp4",
+   "from": "Drone_skimming_over_red_desert_b3eb8ded.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "opening"
+  },
+  {
+   "id": "ml-dust-drifting-slot",
+   "src": "/slideshow/desert/ml-dust-drifting-slot.mp4",
+   "from": "Dust_drifting_in_slot_canyon_2a832b72.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "bokeh"
+  },
+  {
+   "id": "ml-dust-drifting-through",
+   "src": "/slideshow/desert/ml-dust-drifting-through.mp4",
+   "from": "Dust_drifting_through_sunlit_grotto_cabb9cc8.mp4",
+   "treat": "cave",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "bokeh"
+  },
+  {
+   "id": "ml-frontier-saloon-interior",
+   "src": "/slideshow/desert/ml-frontier-saloon-interior.jpg",
+   "from": "Frontier_saloon_interior_with_fr\u2026_14b42972.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.21584,
+      0.14844,
+      0.30669,
+      0.18229,
+      0.30087,
+      0.41667,
+      0.21148,
+      0.39974
+     ],
+     "lum": 0.4,
+     "edge": false,
+     "partial": false,
+     "height": 0.2682,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4,
+      0.3843,
+      0.3569
+     ],
+     "ring": [
+      0.3725,
+      0.298,
+      0.2157
+     ]
+    },
+    {
+     "id": 1,
+     "quad": [
+      0.36628,
+      0.11068,
+      0.42297,
+      0.13542,
+      0.42151,
+      0.28776,
+      0.36628,
+      0.27214
+     ],
+     "lum": 0.4,
+     "edge": false,
+     "partial": false,
+     "height": 0.1771,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4,
+      0.3843,
+      0.3569
+     ],
+     "ring": [
+      0.3647,
+      0.251,
+      0.1176
+     ]
+    },
+    {
+     "id": 2,
+     "quad": [
+      0.38154,
+      0.37891,
+      0.41352,
+      0.38411,
+      0.41061,
+      0.49479,
+      0.38009,
+      0.49089
+     ],
+     "lum": 0.4745,
+     "edge": false,
+     "partial": false,
+     "height": 0.1159,
+     "feature": false,
+     "kind": "quad",
+     "ref": [
+      0.4745,
+      0.4588,
+      0.4314
+     ],
+     "ring": [
+      0.3373,
+      0.251,
+      0.1451
+     ]
+    },
+    {
+     "id": 3,
+     "quad": [
+      0.47311,
+      0.19531,
+      0.5436,
+      0.22526,
+      0.54142,
+      0.44661,
+      0.47166,
+      0.4349
+     ],
+     "lum": 0.502,
+     "edge": false,
+     "partial": false,
+     "height": 0.2513,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.502,
+      0.4863,
+      0.451
+     ],
+     "ring": [
+      0.3333,
+      0.2471,
+      0.149
+     ]
+    },
+    {
+     "id": 4,
+     "quad": [
+      0.5843,
+      0.20833,
+      0.6141,
+      0.22005,
+      0.61265,
+      0.33984,
+      0.58358,
+      0.33203
+     ],
+     "lum": 0.4784,
+     "edge": false,
+     "partial": false,
+     "height": 0.1315,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4745,
+      0.4588,
+      0.4353
+     ],
+     "ring": [
+      0.2863,
+      0.2353,
+      0.1451
+     ]
+    },
+    {
+     "id": 5,
+     "quad": [
+      0.58503,
+      0.41276,
+      0.61337,
+      0.41797,
+      0.61265,
+      0.52083,
+      0.58358,
+      0.51953
+     ],
+     "lum": 0.5333,
+     "edge": false,
+     "partial": false,
+     "height": 0.1081,
+     "feature": false,
+     "kind": "quad",
+     "ref": [
+      0.5333,
+      0.5216,
+      0.498
+     ],
+     "ring": [
+      0.5333,
+      0.4157,
+      0.2627
+     ]
+    },
+    {
+     "id": 6,
+     "quad": [
+      0.65044,
+      0.32292,
+      0.68169,
+      0.33464,
+      0.68023,
+      0.47135,
+      0.64826,
+      0.46615
+     ],
+     "lum": 0.5725,
+     "edge": false,
+     "partial": false,
+     "height": 0.1484,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5725,
+      0.5608,
+      0.5333
+     ],
+     "ring": [
+      0.3843,
+      0.2784,
+      0.1608
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-frontier-saloon-wall",
+   "src": "/slideshow/desert/ml-frontier-saloon-wall.jpg",
+   "from": "Frontier_saloon_wall_frame_4eaac0e6.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.42184,
+      0.22672,
+      0.57517,
+      0.22951,
+      0.57214,
+      0.76306,
+      0.41881,
+      0.76026
+     ],
+     "lum": 0.5412,
+     "edge": false,
+     "partial": false,
+     "height": 0.5363,
+     "feature": true,
+     "kind": "ellipse",
+     "ref": [
+      0.5137,
+      0.5294,
+      0.5255
+     ],
+     "ring": [
+      0.3137,
+      0.2314,
+      0.1804
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-frontier-saloon-wall-2",
+   "src": "/slideshow/desert/ml-frontier-saloon-wall-2.jpg",
+   "from": "Frontier_saloon_wall_with_frames_7e6004d9.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.23602,
+      0.25718,
+      0.38264,
+      0.26555,
+      0.37456,
+      0.72007,
+      0.22794,
+      0.71171
+     ],
+     "lum": 0.4235,
+     "edge": false,
+     "partial": false,
+     "height": 0.4629,
+     "feature": true,
+     "kind": "ellipse",
+     "ref": [
+      0.4196,
+      0.3843,
+      0.3333
+     ],
+     "ring": [
+      0.2392,
+      0.1725,
+      0.0941
+     ]
+    },
+    {
+     "id": 1,
+     "quad": [
+      0.48837,
+      0.28776,
+      0.58794,
+      0.32422,
+      0.58285,
+      0.67969,
+      0.48619,
+      0.66016
+     ],
+     "lum": 0.4824,
+     "edge": false,
+     "partial": false,
+     "height": 0.3919,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4824,
+      0.4588,
+      0.4314
+     ],
+     "ring": [
+      0.3608,
+      0.3255,
+      0.2706
+     ]
+    },
+    {
+     "id": 2,
+     "quad": [
+      0.66424,
+      0.42318,
+      0.70567,
+      0.42578,
+      0.70058,
+      0.63542,
+      0.65988,
+      0.63802
+     ],
+     "lum": 0.5725,
+     "edge": false,
+     "partial": false,
+     "height": 0.2148,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5451,
+      0.5608,
+      0.5725
+     ],
+     "ring": [
+      0.7216,
+      0.6549,
+      0.6078
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-ghost-town-lit",
+   "src": "/slideshow/desert/ml-ghost-town-lit.jpg",
+   "from": "Ghost_town_lit_at_night_dc704d22.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "closing"
+  },
+  {
+   "id": "ml-ghost-town-street",
+   "src": "/slideshow/desert/ml-ghost-town-street.jpg",
+   "from": "Ghost_town_street_at_night_69863df2.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "closing"
+  },
+  {
+   "id": "ml-glowing-light-orb",
+   "src": "/slideshow/desert/ml-glowing-light-orb.mp4",
+   "from": "Glowing_light_orb_over_cactus_6fe59be8.mp4",
+   "treat": "wanted",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-glowing-light-orb.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.4039,
+      0.4039,
+      0.3843
+     ],
+     "ring": [
+      0.5922,
+      0.5373,
+      0.4667
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-glowing-orb-streak",
+   "src": "/slideshow/desert/ml-glowing-orb-streak.jpg",
+   "from": "Glowing_orb_streak_over_cactus_64222735.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.67442,
+      0.35807,
+      0.80087,
+      0.34375,
+      0.80233,
+      0.60677,
+      0.67151,
+      0.60807
+     ],
+     "lum": 0.4,
+     "edge": false,
+     "partial": false,
+     "height": 0.2643,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4,
+      0.3961,
+      0.3804
+     ],
+     "ring": [
+      0.5922,
+      0.5333,
+      0.4627
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-glowing-orbs-desert",
+   "src": "/slideshow/desert/ml-glowing-orbs-desert.jpg",
+   "from": "Glowing_orbs_over_desert_landscape_81a5b7a8.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "soft"
+  },
+  {
+   "id": "ml-glowing-sphere-hovering",
+   "src": "/slideshow/desert/ml-glowing-sphere-hovering.mp4",
+   "from": "Glowing_sphere_hovering_over_ridge_70328810.mp4",
+   "treat": "wanted",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-glowing-sphere-hovering.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.3333,
+      0.349,
+      0.3725
+     ],
+     "ring": [
+      0.4784,
+      0.4706,
+      0.4353
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-glowing-sphere-hovering-2",
+   "src": "/slideshow/desert/ml-glowing-sphere-hovering-2.jpg",
+   "from": "Glowing_sphere_hovering_over_ridge_b74c5810.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.25872,
+      0.3112,
+      0.35538,
+      0.36979,
+      0.35538,
+      0.63411,
+      0.25872,
+      0.65755
+     ],
+     "lum": 0.3686,
+     "edge": false,
+     "partial": false,
+     "height": 0.3464,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.3373,
+      0.3529,
+      0.3686
+     ],
+     "ring": [
+      0.4784,
+      0.4667,
+      0.4392
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-lamp-flame-flickering",
+   "src": "/slideshow/desert/ml-lamp-flame-flickering.mp4",
+   "from": "Lamp_flame_flickering_in_saloon_ebb6609a.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-lamp-flame-flickering.tracks.json",
+   "windowCount": 6,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.3961,
+      0.3882,
+      0.3647
+     ],
+     "ring": [
+      0.3608,
+      0.2941,
+      0.2157
+     ]
+    },
+    {
+     "id": 1,
+     "ref": [
+      0.4784,
+      0.4667,
+      0.4314
+     ],
+     "ring": [
+      0.302,
+      0.2235,
+      0.1255
+     ]
+    },
+    {
+     "id": 2,
+     "ref": [
+      0.5059,
+      0.4941,
+      0.4588
+     ],
+     "ring": [
+      0.3176,
+      0.2431,
+      0.1529
+     ]
+    },
+    {
+     "id": 3,
+     "ref": [
+      0.4824,
+      0.4706,
+      0.4392
+     ],
+     "ring": [
+      0.2784,
+      0.2275,
+      0.1451
+     ]
+    },
+    {
+     "id": 4,
+     "ref": [
+      0.5412,
+      0.5294,
+      0.498
+     ],
+     "ring": [
+      0.5333,
+      0.4235,
+      0.2784
+     ]
+    },
+    {
+     "id": 5,
+     "ref": [
+      0.5804,
+      0.5725,
+      0.5451
+     ],
+     "ring": [
+      0.3725,
+      0.2784,
+      0.1765
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-lantern-lit-cave",
+   "src": "/slideshow/desert/ml-lantern-lit-cave.jpg",
+   "from": "Lantern_lit_cave_interior_a98df901.jpg",
+   "treat": "cave",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.34157,
+      0.27214,
+      0.44622,
+      0.32161,
+      0.43314,
+      0.55078,
+      0.32413,
+      0.54297
+     ],
+     "lum": 0.3294,
+     "edge": false,
+     "partial": false,
+     "height": 0.2786,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.3255,
+      0.3255,
+      0.3216
+     ],
+     "ring": [
+      0.2745,
+      0.1216,
+      0.0471
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-light-orb-drifting",
+   "src": "/slideshow/desert/ml-light-orb-drifting.jpg",
+   "from": "Light_orb_drifting_in_cave_b4fff0ec.jpg",
+   "treat": "cave",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.18837,
+      0.38571,
+      0.29632,
+      0.38126,
+      0.29961,
+      0.63759,
+      0.19166,
+      0.64204
+     ],
+     "lum": 0.3569,
+     "edge": false,
+     "partial": false,
+     "height": 0.2608,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.3529,
+      0.3529,
+      0.3373
+     ],
+     "ring": [
+      0.4039,
+      0.2471,
+      0.1529
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-light-orb-floating",
+   "src": "/slideshow/desert/ml-light-orb-floating.mp4",
+   "from": "Light_orb_floating_in_cave_0f6ebcfd.mp4",
+   "treat": "cave",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-light-orb-floating.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.3412,
+      0.349,
+      0.3294
+     ],
+     "ring": [
+      0.3882,
+      0.2314,
+      0.1412
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-light-orb-floating-2",
+   "src": "/slideshow/desert/ml-light-orb-floating-2.mp4",
+   "from": "Light_orb_floating_in_desert_292e1480.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-light-orb-floating-2.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.3608,
+      0.4039,
+      0.4078
+     ],
+     "ring": [
+      0.2745,
+      0.2667,
+      0.251
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-light-orb-sandstone",
+   "src": "/slideshow/desert/ml-light-orb-sandstone.jpg",
+   "from": "Light_orb_near_sandstone_spire_77761d48.jpg",
+   "treat": "tintype",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.63663,
+      0.40755,
+      0.84157,
+      0.41797,
+      0.81177,
+      0.69661,
+      0.60538,
+      0.65365
+     ],
+     "lum": 0.4,
+     "edge": false,
+     "partial": false,
+     "height": 0.2891,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.3529,
+      0.3922,
+      0.4
+     ],
+     "ring": [
+      0.2824,
+      0.2706,
+      0.2471
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-light-orbs-hovering",
+   "src": "/slideshow/desert/ml-light-orbs-hovering.mp4",
+   "from": "Light_orbs_hovering_over_canyon_0beb23b9.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-light-orbs-hovering.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.3804,
+      0.3686,
+      0.3373
+     ],
+     "ring": [
+      0.1686,
+      0.149,
+      0.1176
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-light-orbs-hovering-2",
+   "src": "/slideshow/desert/ml-light-orbs-hovering-2.jpg",
+   "from": "Light_orbs_hovering_over_wheat_862421a0.jpg",
+   "treat": "wheat",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.354,
+      0.62137,
+      0.64489,
+      0.62126,
+      0.64491,
+      0.75256,
+      0.35401,
+      0.75266
+     ],
+     "lum": 0.3059,
+     "edge": false,
+     "partial": false,
+     "height": 0.1314,
+     "feature": true,
+     "kind": "ellipse",
+     "ref": [
+      0.298,
+      0.302,
+      0.2745
+     ],
+     "ring": [
+      0.2431,
+      0.2157,
+      0.1529
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-light-orbs-desert",
+   "src": "/slideshow/desert/ml-light-orbs-desert.jpg",
+   "from": "Light_orbs_over_desert_canyon_06629b2e.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.20785,
+      0.23568,
+      0.33721,
+      0.29688,
+      0.32922,
+      0.73307,
+      0.19549,
+      0.76172
+     ],
+     "lum": 0.3804,
+     "edge": false,
+     "partial": false,
+     "height": 0.526,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.3804,
+      0.3686,
+      0.3373
+     ],
+     "ring": [
+      0.1843,
+      0.1569,
+      0.1216
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-lights-drifting-desert",
+   "src": "/slideshow/desert/ml-lights-drifting-desert.mp4",
+   "from": "Lights_drifting_over_desert_ridge_a798e20b.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "bokeh"
+  },
+  {
+   "id": "ml-lights-rising-desert",
+   "src": "/slideshow/desert/ml-lights-rising-desert.mp4",
+   "from": "Lights_rising_above_desert_mesa_d7f936df.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "closing"
+  },
+  {
+   "id": "ml-lone-highway-toward",
+   "src": "/slideshow/desert/ml-lone-highway-toward.mp4",
+   "from": "Lone_highway_toward_distant_mesa_becb595e.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "opening"
+  },
+  {
+   "id": "ml-lone-horse-looking",
+   "src": "/slideshow/desert/ml-lone-horse-looking.mp4",
+   "from": "Lone_horse_looking_at_sky_af076aab.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "closing"
+  },
+  {
+   "id": "ml-mantel-stone-fireplace",
+   "src": "/slideshow/desert/ml-mantel-stone-fireplace.jpg",
+   "from": "Mantel_above_stone_fireplace_b32dfca9.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.1553,
+      0.26749,
+      0.22924,
+      0.24465,
+      0.25811,
+      0.54473,
+      0.18418,
+      0.56757
+     ],
+     "lum": 0.4745,
+     "edge": false,
+     "partial": false,
+     "height": 0.3229,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4745,
+      0.4471,
+      0.3725
+     ],
+     "ring": [
+      0.3804,
+      0.2471,
+      0.1569
+     ]
+    },
+    {
+     "id": 1,
+     "quad": [
+      0.28273,
+      0.28552,
+      0.37756,
+      0.26125,
+      0.39926,
+      0.53341,
+      0.30443,
+      0.55768
+     ],
+     "lum": 0.4549,
+     "edge": false,
+     "partial": false,
+     "height": 0.2964,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4549,
+      0.4314,
+      0.3608
+     ],
+     "ring": [
+      0.302,
+      0.2275,
+      0.149
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-mantel-ranch-house",
+   "src": "/slideshow/desert/ml-mantel-ranch-house.jpg",
+   "from": "Mantel_in_ranch_house_with_26e4d499.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.62161,
+      0.31068,
+      0.687,
+      0.33115,
+      0.66413,
+      0.56566,
+      0.59873,
+      0.54519
+     ],
+     "lum": 0.6235,
+     "edge": false,
+     "partial": false,
+     "height": 0.255,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.6196,
+      0.5569,
+      0.4549
+     ],
+     "ring": [
+      0.5451,
+      0.3373,
+      0.1882
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-mesas-and-buttes",
+   "src": "/slideshow/desert/ml-mesas-and-buttes.jpg",
+   "from": "Mesas_and_buttes_at_sunset_5b9620de.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "soft"
+  },
+  {
+   "id": "ml-mesas-and-buttes-2",
+   "src": "/slideshow/desert/ml-mesas-and-buttes-2.jpg",
+   "from": "Mesas_and_buttes_at_sunset_882ba29c.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "soft"
+  },
+  {
+   "id": "ml-milky-way-desert",
+   "src": "/slideshow/desert/ml-milky-way-desert.mp4",
+   "from": "Milky_Way_over_desert_landscape_1b8fec90.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "bokeh"
+  },
+  {
+   "id": "ml-open-tintype-case",
+   "src": "/slideshow/desert/ml-open-tintype-case.mp4",
+   "from": "Open_tintype_case_on_desk_56b81085.mp4",
+   "treat": "tintype",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-open-tintype-case.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.5569,
+      0.502,
+      0.4
+     ],
+     "ring": [
+      0.2588,
+      0.1725,
+      0.0941
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-open-tintype-case-2",
+   "src": "/slideshow/desert/ml-open-tintype-case-2.jpg",
+   "from": "Open_tintype_case_on_table_13edd5f9.jpg",
+   "treat": "tintype",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.67346,
+      0.29627,
+      0.81197,
+      0.49502,
+      0.64105,
+      0.87741,
+      0.50253,
+      0.67866
+     ],
+     "lum": 0.5059,
+     "edge": false,
+     "partial": false,
+     "height": 0.5811,
+     "feature": true,
+     "kind": "ellipse",
+     "ref": [
+      0.502,
+      0.4353,
+      0.3294
+     ],
+     "ring": [
+      0.3922,
+      0.2549,
+      0.1412
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-opened-leather-case",
+   "src": "/slideshow/desert/ml-opened-leather-case.jpg",
+   "from": "Opened_leather_case_on_table_67957b7b.jpg",
+   "treat": "tintype",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.55305,
+      0.67578,
+      0.69695,
+      0.67969,
+      0.74419,
+      0.8099,
+      0.55959,
+      0.80469
+     ],
+     "lum": 0.5216,
+     "edge": false,
+     "partial": false,
+     "height": 0.1341,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5216,
+      0.4667,
+      0.3725
+     ],
+     "ring": [
+      0.4941,
+      0.4078,
+      0.2941
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-photograph-frame-blank",
+   "src": "/slideshow/desert/ml-photograph-frame-blank.jpg",
+   "from": "Photograph_frame_with_blank_card_7bc468ad.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.57707,
+      0.18345,
+      0.77779,
+      0.26237,
+      0.70909,
+      0.82322,
+      0.50838,
+      0.7443
+     ],
+     "lum": 0.5216,
+     "edge": false,
+     "partial": false,
+     "height": 0.6398,
+     "feature": true,
+     "kind": "ellipse",
+     "ref": [
+      0.5098,
+      0.451,
+      0.3843
+     ],
+     "ring": [
+      0.3373,
+      0.2784,
+      0.2039
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-pictographs-inside-sandstone-2",
+   "src": "/slideshow/desert/ml-pictographs-inside-sandstone-2.jpg",
+   "from": "Pictographs_inside_sandstone_cave_a7c38321.jpg",
+   "treat": "cave",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.40334,
+      0.38151,
+      0.59084,
+      0.32812,
+      0.60756,
+      0.65104,
+      0.4186,
+      0.64453
+     ],
+     "lum": 0.4706,
+     "edge": false,
+     "partial": false,
+     "height": 0.3229,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4745,
+      0.4588,
+      0.4392
+     ],
+     "ring": [
+      0.6,
+      0.3804,
+      0.2275
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-pictographs-red-sandstone",
+   "src": "/slideshow/desert/ml-pictographs-red-sandstone.jpg",
+   "from": "Pictographs_on_red_sandstone_wall_7d79e62d.jpg",
+   "treat": "cave",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.60465,
+      0.34375,
+      0.72456,
+      0.30599,
+      0.73765,
+      0.63802,
+      0.61337,
+      0.65234
+     ],
+     "lum": 0.4471,
+     "edge": false,
+     "partial": false,
+     "height": 0.3464,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4471,
+      0.3765,
+      0.3098
+     ],
+     "ring": [
+      0.5882,
+      0.2902,
+      0.1373
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-poster-fluttering-building",
+   "src": "/slideshow/desert/ml-poster-fluttering-building.jpg",
+   "from": "Poster_fluttering_on_building_wall_7ab6fddf.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.24419,
+      0.29167,
+      0.29288,
+      0.29036,
+      0.2936,
+      0.34375,
+      0.23837,
+      0.33984
+     ],
+     "lum": 0.5255,
+     "edge": false,
+     "partial": false,
+     "height": 0.0534,
+     "feature": false,
+     "kind": "quad",
+     "ref": [
+      0.5216,
+      0.4588,
+      0.4431
+     ],
+     "ring": [
+      0.7725,
+      0.6392,
+      0.4706
+     ]
+    },
+    {
+     "id": 1,
+     "quad": [
+      0.57994,
+      0.32292,
+      0.70494,
+      0.3125,
+      0.70203,
+      0.66016,
+      0.57485,
+      0.63672
+     ],
+     "lum": 0.5059,
+     "edge": false,
+     "partial": false,
+     "height": 0.3477,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5059,
+      0.502,
+      0.4824
+     ],
+     "ring": [
+      0.7451,
+      0.5882,
+      0.3863
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-poster-glued-saloon",
+   "src": "/slideshow/desert/ml-poster-glued-saloon.jpg",
+   "from": "Poster_glued_to_saloon_wall_b0e94b96.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.57195,
+      0.31901,
+      0.74637,
+      0.31641,
+      0.74055,
+      0.6888,
+      0.56613,
+      0.62891
+     ],
+     "lum": 0.5294,
+     "edge": false,
+     "partial": false,
+     "height": 0.3724,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5294,
+      0.5176,
+      0.4824
+     ],
+     "ring": [
+      0.7725,
+      0.6941,
+      0.5804
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-poster-hanging-wooden",
+   "src": "/slideshow/desert/ml-poster-hanging-wooden.jpg",
+   "from": "Poster_hanging_on_wooden_wall_cac2a79d.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.53852,
+      0.32812,
+      0.65044,
+      0.32031,
+      0.64826,
+      0.64193,
+      0.53634,
+      0.6237
+     ],
+     "lum": 0.5216,
+     "edge": false,
+     "partial": false,
+     "height": 0.3216,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5216,
+      0.4941,
+      0.4314
+     ],
+     "ring": [
+      0.7451,
+      0.6314,
+      0.4824
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-poster-hanging-wooden-2",
+   "src": "/slideshow/desert/ml-poster-hanging-wooden-2.jpg",
+   "from": "Poster_hanging_on_wooden_wall_ef90fe46.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.32994,
+      0.29297,
+      0.48401,
+      0.34635,
+      0.48547,
+      0.6263,
+      0.32631,
+      0.65625
+     ],
+     "lum": 0.5059,
+     "edge": false,
+     "partial": false,
+     "height": 0.3633,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5059,
+      0.4745,
+      0.4118
+     ],
+     "ring": [
+      0.7882,
+      0.6902,
+      0.549
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-poster-desert-building",
+   "src": "/slideshow/desert/ml-poster-desert-building.jpg",
+   "from": "Poster_on_desert_building_wall_64971964.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.56177,
+      0.35677,
+      0.7391,
+      0.34375,
+      0.73837,
+      0.62891,
+      0.56177,
+      0.61458
+     ],
+     "lum": 0.4667,
+     "edge": false,
+     "partial": false,
+     "height": 0.2852,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4667,
+      0.4353,
+      0.3961
+     ],
+     "ring": [
+      0.5255,
+      0.4039,
+      0.2902
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-poster-sheriff-office",
+   "src": "/slideshow/desert/ml-poster-sheriff-office.jpg",
+   "from": "Poster_on_sheriff_office_wall_0f7f3248.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.43677,
+      0.28385,
+      0.56977,
+      0.29948,
+      0.57122,
+      0.64714,
+      0.4375,
+      0.66536
+     ],
+     "lum": 0.502,
+     "edge": false,
+     "partial": false,
+     "height": 0.3815,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.498,
+      0.502,
+      0.498
+     ],
+     "ring": [
+      0.5922,
+      0.5216,
+      0.4314
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-poster-wooden-wall",
+   "src": "/slideshow/desert/ml-poster-wooden-wall.jpg",
+   "from": "Poster_on_wooden_wall_83ec744a.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.44913,
+      0.33984,
+      0.58067,
+      0.33854,
+      0.58212,
+      0.61849,
+      0.44985,
+      0.61849
+     ],
+     "lum": 0.4941,
+     "edge": false,
+     "partial": false,
+     "height": 0.2799,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4941,
+      0.4784,
+      0.4431
+     ],
+     "ring": [
+      0.5882,
+      0.5255,
+      0.4471
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-poster-tacked-wooden",
+   "src": "/slideshow/desert/ml-poster-tacked-wooden.jpg",
+   "from": "Poster_tacked_to_wooden_wall_325601e5.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.53052,
+      0.31771,
+      0.73401,
+      0.30208,
+      0.73183,
+      0.67839,
+      0.52907,
+      0.65104
+     ],
+     "lum": 0.498,
+     "edge": false,
+     "partial": false,
+     "height": 0.3763,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.498,
+      0.4863,
+      0.4588
+     ],
+     "ring": [
+      0.7608,
+      0.6196,
+      0.4667
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-rock-art-dark",
+   "src": "/slideshow/desert/ml-rock-art-dark.jpg",
+   "from": "Rock_art_in_dark_grotto_60fa6567.jpg",
+   "treat": "cave",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.54142,
+      0.27083,
+      0.72892,
+      0.23698,
+      0.74927,
+      0.61979,
+      0.54142,
+      0.60026
+     ],
+     "lum": 0.3922,
+     "edge": false,
+     "partial": false,
+     "height": 0.3828,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4,
+      0.3451,
+      0.2902
+     ],
+     "ring": [
+      0.4549,
+      0.302,
+      0.2078
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-saloon-interior-antique",
+   "src": "/slideshow/desert/ml-saloon-interior-antique.jpg",
+   "from": "Saloon_interior_with_antique_frames_b7f5ca4f.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.24346,
+      0.26953,
+      0.30451,
+      0.25521,
+      0.30305,
+      0.46745,
+      0.24201,
+      0.47396
+     ],
+     "lum": 0.498,
+     "edge": false,
+     "partial": false,
+     "height": 0.2188,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.498,
+      0.498,
+      0.4941
+     ],
+     "ring": [
+      0.5882,
+      0.4196,
+      0.2157
+     ]
+    },
+    {
+     "id": 1,
+     "quad": [
+      0.35538,
+      0.17969,
+      0.39172,
+      0.16927,
+      0.39172,
+      0.29297,
+      0.35538,
+      0.29818
+     ],
+     "lum": 0.4863,
+     "edge": false,
+     "partial": false,
+     "height": 0.1289,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4863,
+      0.4863,
+      0.4863
+     ],
+     "ring": [
+      0.4314,
+      0.2706,
+      0.102
+     ]
+    },
+    {
+     "id": 2,
+     "quad": [
+      0.35538,
+      0.38932,
+      0.39317,
+      0.38281,
+      0.39317,
+      0.50521,
+      0.3561,
+      0.50911
+     ],
+     "lum": 0.5922,
+     "edge": false,
+     "partial": false,
+     "height": 0.1263,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5922,
+      0.5922,
+      0.5882
+     ],
+     "ring": [
+      0.3725,
+      0.2431,
+      0.1216
+     ]
+    },
+    {
+     "id": 3,
+     "quad": [
+      0.44477,
+      0.18359,
+      0.53997,
+      0.15885,
+      0.5407,
+      0.44792,
+      0.44477,
+      0.45573
+     ],
+     "lum": 0.4863,
+     "edge": false,
+     "partial": false,
+     "height": 0.2969,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4863,
+      0.4863,
+      0.4824
+     ],
+     "ring": [
+      0.2627,
+      0.1804,
+      0.102
+     ]
+    },
+    {
+     "id": 4,
+     "quad": [
+      0.59884,
+      0.11589,
+      0.64462,
+      0.10417,
+      0.64608,
+      0.24089,
+      0.59956,
+      0.2474
+     ],
+     "lum": 0.3765,
+     "edge": false,
+     "partial": false,
+     "height": 0.1432,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.3725,
+      0.3765,
+      0.3725
+     ],
+     "ring": [
+      0.2471,
+      0.1412,
+      0.0392
+     ]
+    },
+    {
+     "id": 5,
+     "quad": [
+      0.60538,
+      0.35807,
+      0.64026,
+      0.35156,
+      0.64172,
+      0.46875,
+      0.6061,
+      0.47135
+     ],
+     "lum": 0.451,
+     "edge": false,
+     "partial": false,
+     "height": 0.1198,
+     "feature": false,
+     "kind": "quad",
+     "ref": [
+      0.4471,
+      0.4471,
+      0.4471
+     ],
+     "ring": [
+      0.3843,
+      0.2392,
+      0.098
+     ]
+    },
+    {
+     "id": 6,
+     "quad": [
+      0.7064,
+      0.1901,
+      0.79506,
+      0.17318,
+      0.79797,
+      0.38281,
+      0.7093,
+      0.39193
+     ],
+     "lum": 0.3569,
+     "edge": false,
+     "partial": false,
+     "height": 0.2188,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.3529,
+      0.3529,
+      0.3529
+     ],
+     "ring": [
+      0.2118,
+      0.1373,
+      0.0588
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-saloon-wall-framed",
+   "src": "/slideshow/desert/ml-saloon-wall-framed.jpg",
+   "from": "Saloon_wall_with_framed_card_545a456a.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.29202,
+      0.21873,
+      0.46077,
+      0.21768,
+      0.46184,
+      0.77281,
+      0.29309,
+      0.77385
+     ],
+     "lum": 0.4941,
+     "edge": false,
+     "partial": false,
+     "height": 0.5562,
+     "feature": true,
+     "kind": "ellipse",
+     "ref": [
+      0.4902,
+      0.4588,
+      0.4
+     ],
+     "ring": [
+      0.3216,
+      0.2078,
+      0.098
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-saloon-wall-picture",
+   "src": "/slideshow/desert/ml-saloon-wall-picture.jpg",
+   "from": "Saloon_wall_with_picture_frames_ecb13c4c.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.15394,
+      0.27615,
+      0.30825,
+      0.28639,
+      0.29961,
+      0.70454,
+      0.14529,
+      0.6943
+     ],
+     "lum": 0.5294,
+     "edge": false,
+     "partial": false,
+     "height": 0.4284,
+     "feature": true,
+     "kind": "ellipse",
+     "ref": [
+      0.5255,
+      0.4941,
+      0.4431
+     ],
+     "ring": [
+      0.3255,
+      0.2431,
+      0.1529
+     ]
+    },
+    {
+     "id": 1,
+     "quad": [
+      0.46148,
+      0.28516,
+      0.61337,
+      0.30859,
+      0.60102,
+      0.69531,
+      0.44767,
+      0.67708
+     ],
+     "lum": 0.4745,
+     "edge": false,
+     "partial": false,
+     "height": 0.4102,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4784,
+      0.4314,
+      0.3725
+     ],
+     "ring": [
+      0.1882,
+      0.149,
+      0.098
+     ]
+    },
+    {
+     "id": 2,
+     "quad": [
+      0.76017,
+      0.38281,
+      0.84012,
+      0.38281,
+      0.84302,
+      0.61458,
+      0.7609,
+      0.61719
+     ],
+     "lum": 0.4275,
+     "edge": false,
+     "partial": false,
+     "height": 0.2344,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4275,
+      0.4,
+      0.3608
+     ],
+     "ring": [
+      0.6706,
+      0.5569,
+      0.4431
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-sunlight-illuminates-deep",
+   "src": "/slideshow/desert/ml-sunlight-illuminates-deep.jpg",
+   "from": "Sunlight_illuminates_deep_desert\u2026_f9566de2.jpg",
+   "treat": "cave",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.17274,
+      0.35788,
+      0.28871,
+      0.38594,
+      0.26988,
+      0.63584,
+      0.15391,
+      0.60778
+     ],
+     "lum": 0.4549,
+     "edge": false,
+     "partial": false,
+     "height": 0.278,
+     "feature": true,
+     "kind": "ellipse",
+     "ref": [
+      0.4471,
+      0.3294,
+      0.2431
+     ],
+     "ring": [
+      0.3843,
+      0.2627,
+      0.1647
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-sunlight-illuminating-desert",
+   "src": "/slideshow/desert/ml-sunlight-illuminating-desert.jpg",
+   "from": "Sunlight_illuminating_desert_grotto_1ea8c50b.jpg",
+   "treat": "cave",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.67006,
+      0.41927,
+      0.75727,
+      0.36979,
+      0.7936,
+      0.60938,
+      0.70276,
+      0.63281
+     ],
+     "lum": 0.3961,
+     "edge": false,
+     "partial": false,
+     "height": 0.263,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.3961,
+      0.3608,
+      0.3333
+     ],
+     "ring": [
+      0.3765,
+      0.1804,
+      0.0706
+     ]
+    },
+    {
+     "id": 1,
+     "quad": [
+      0.78997,
+      0.38151,
+      0.90407,
+      0.32161,
+      0.94695,
+      0.60286,
+      0.82849,
+      0.63021
+     ],
+     "lum": 0.2863,
+     "edge": false,
+     "partial": false,
+     "height": 0.3086,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.2863,
+      0.2667,
+      0.251
+     ],
+     "ring": [
+      0.1686,
+      0.0863,
+      0.0314
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-tabletop-frame-windowsill",
+   "src": "/slideshow/desert/ml-tabletop-frame-windowsill.mp4",
+   "from": "Tabletop_frame_on_windowsill_ff0f4d7c.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-tabletop-frame-windowsill.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.4667,
+      0.4549,
+      0.4
+     ],
+     "ring": [
+      0.2039,
+      0.1608,
+      0.1059
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-three-wanted-posters",
+   "src": "/slideshow/desert/ml-three-wanted-posters.jpg",
+   "from": "Three_wanted_posters_on_saguaros_c1144a34.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.19041,
+      0.25,
+      0.25872,
+      0.25781,
+      0.25799,
+      0.41927,
+      0.18895,
+      0.41536
+     ],
+     "lum": 0.4667,
+     "edge": false,
+     "partial": false,
+     "height": 0.1693,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4627,
+      0.4667,
+      0.4471
+     ],
+     "ring": [
+      0.5098,
+      0.4392,
+      0.3647
+     ]
+    },
+    {
+     "id": 1,
+     "quad": [
+      0.48692,
+      0.3099,
+      0.53416,
+      0.3099,
+      0.53488,
+      0.42578,
+      0.48765,
+      0.42578
+     ],
+     "lum": 0.4667,
+     "edge": false,
+     "partial": false,
+     "height": 0.1159,
+     "feature": false,
+     "kind": "quad",
+     "ref": [
+      0.4627,
+      0.4667,
+      0.4471
+     ],
+     "ring": [
+      0.4353,
+      0.3608,
+      0.2784
+     ]
+    },
+    {
+     "id": 2,
+     "quad": [
+      0.72602,
+      0.37891,
+      0.75799,
+      0.3776,
+      0.75945,
+      0.45703,
+      0.72674,
+      0.45833
+     ],
+     "lum": 0.4667,
+     "edge": false,
+     "partial": false,
+     "height": 0.0807,
+     "feature": false,
+     "kind": "quad",
+     "ref": [
+      0.4627,
+      0.4667,
+      0.4471
+     ],
+     "ring": [
+      0.4431,
+      0.3529,
+      0.2667
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-three-wanted-posters-2",
+   "src": "/slideshow/desert/ml-three-wanted-posters-2.jpg",
+   "from": "Three_wanted_posters_on_saguaros_c68161eb.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.49273,
+      0.38151,
+      0.52689,
+      0.375,
+      0.52762,
+      0.46875,
+      0.49346,
+      0.47005
+     ],
+     "lum": 0.5176,
+     "edge": false,
+     "partial": false,
+     "height": 0.0951,
+     "feature": false,
+     "kind": "quad",
+     "ref": [
+      0.5216,
+      0.498,
+      0.451
+     ],
+     "ring": [
+      0.7843,
+      0.6471,
+      0.4431
+     ]
+    },
+    {
+     "id": 1,
+     "quad": [
+      0.72602,
+      0.28776,
+      0.79869,
+      0.27865,
+      0.79942,
+      0.46354,
+      0.72674,
+      0.46484
+     ],
+     "lum": 0.5098,
+     "edge": false,
+     "partial": false,
+     "height": 0.1862,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5137,
+      0.4863,
+      0.4431
+     ],
+     "ring": [
+      0.8314,
+      0.7059,
+      0.5098
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-tin-photo-frame",
+   "src": "/slideshow/desert/ml-tin-photo-frame.mp4",
+   "from": "Tin_photo_frame_on_table_54216d85.mp4",
+   "treat": "tintype",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-tin-photo-frame.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.5373,
+      0.5137,
+      0.4667
+     ],
+     "ring": [
+      0.5216,
+      0.5059,
+      0.4627
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-tumbleweed-rolls-sheriff",
+   "src": "/slideshow/desert/ml-tumbleweed-rolls-sheriff.mp4",
+   "from": "Tumbleweed_rolls_past_sheriff_of\u2026_8e7f07b6.mp4",
+   "treat": "wanted",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-tumbleweed-rolls-sheriff.tracks.json",
+   "windowCount": 3,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.4941,
+      0.4902,
+      0.4549
+     ],
+     "ring": [
+      0.4941,
+      0.4902,
+      0.4549
+     ]
+    },
+    {
+     "id": 1,
+     "ref": [
+      0.4902,
+      0.4902,
+      0.451
+     ],
+     "ring": [
+      0.4941,
+      0.4902,
+      0.4549
+     ]
+    },
+    {
+     "id": 2,
+     "ref": [
+      0.498,
+      0.4902,
+      0.4549
+     ],
+     "ring": [
+      0.6039,
+      0.4902,
+      0.4549
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-ufo-hovering-desert",
+   "src": "/slideshow/desert/ml-ufo-hovering-desert.jpg",
+   "from": "UFO_hovering_above_desert_post_3d5d8505.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.69985,
+      0.32292,
+      0.80305,
+      0.31641,
+      0.80233,
+      0.56901,
+      0.70058,
+      0.5651
+     ],
+     "lum": 0.4157,
+     "edge": false,
+     "partial": false,
+     "height": 0.2526,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4,
+      0.3882,
+      0.4157
+     ],
+     "ring": [
+      0.3451,
+      0.302,
+      0.302
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-ufo-hovering-desert-2",
+   "src": "/slideshow/desert/ml-ufo-hovering-desert-2.mp4",
+   "from": "UFO_hovering_over_desert_poster_af8cf2ae.mp4",
+   "treat": "wanted",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-ufo-hovering-desert-2.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.4,
+      0.3961,
+      0.4157
+     ],
+     "ring": [
+      0.3294,
+      0.2902,
+      0.2863
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-vintage-photo-frame",
+   "src": "/slideshow/desert/ml-vintage-photo-frame.jpg",
+   "from": "Vintage_photo_frame_on_table_e0fb843f.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.58866,
+      0.3151,
+      0.72602,
+      0.30469,
+      0.67515,
+      0.76302,
+      0.53924,
+      0.72656
+     ],
+     "lum": 0.5294,
+     "edge": false,
+     "partial": false,
+     "height": 0.4583,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5294,
+      0.498,
+      0.4549
+     ],
+     "ring": [
+      0.4,
+      0.3333,
+      0.2667
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-walking-through-slot",
+   "src": "/slideshow/desert/ml-walking-through-slot.mp4",
+   "from": "Walking_through_slot_canyon_44086e33.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "bokeh"
+  },
+  {
+   "id": "ml-wanted-poster-design",
+   "src": "/slideshow/desert/ml-wanted-poster-design.jpg",
+   "from": "Wanted_poster_design_sheet_9eb5cdfe.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.38372,
+      0.27604,
+      0.61846,
+      0.27865,
+      0.62427,
+      0.73828,
+      0.375,
+      0.73568
+     ],
+     "lum": 0.498,
+     "edge": false,
+     "partial": false,
+     "height": 0.4622,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.498,
+      0.498,
+      0.498
+     ],
+     "ring": [
+      0.8431,
+      0.7686,
+      0.6235
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-wanted-poster-design-2",
+   "src": "/slideshow/desert/ml-wanted-poster-design-2.jpg",
+   "from": "Wanted_poster_design_sheet_b7049213.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.38881,
+      0.22656,
+      0.60828,
+      0.22917,
+      0.60756,
+      0.60547,
+      0.38808,
+      0.60417
+     ],
+     "lum": 0.5098,
+     "edge": false,
+     "partial": false,
+     "height": 0.3789,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5098,
+      0.5098,
+      0.5098
+     ],
+     "ring": [
+      0.8549,
+      0.7686,
+      0.6157
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-wanted-poster-flapping",
+   "src": "/slideshow/desert/ml-wanted-poster-flapping.mp4",
+   "from": "Wanted_poster_flapping_on_cactus_3a08a845.mp4",
+   "treat": "wanted",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 8.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-wanted-poster-flapping.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.4314,
+      0.4314,
+      0.3882
+     ],
+     "ring": [
+      0.4196,
+      0.3804,
+      0.3059
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-wanted-poster-cactus",
+   "src": "/slideshow/desert/ml-wanted-poster-cactus.jpg",
+   "from": "Wanted_poster_on_cactus_de286051.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.59666,
+      0.32422,
+      0.71875,
+      0.3724,
+      0.67151,
+      0.65755,
+      0.55378,
+      0.59896
+     ],
+     "lum": 0.4235,
+     "edge": false,
+     "partial": false,
+     "height": 0.3333,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4235,
+      0.4235,
+      0.3922
+     ],
+     "ring": [
+      0.4314,
+      0.3843,
+      0.3059
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-wanted-poster-wooden",
+   "src": "/slideshow/desert/ml-wanted-poster-wooden.jpg",
+   "from": "Wanted_poster_on_wooden_post_1111af50.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.26599,
+      0.32031,
+      0.4186,
+      0.33594,
+      0.41933,
+      0.64453,
+      0.26599,
+      0.65234
+     ],
+     "lum": 0.5255,
+     "edge": false,
+     "partial": false,
+     "height": 0.332,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5255,
+      0.4863,
+      0.4157
+     ],
+     "ring": [
+      0.8667,
+      0.6824,
+      0.451
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-wanted-poster-wooden-2",
+   "src": "/slideshow/desert/ml-wanted-poster-wooden-2.jpg",
+   "from": "Wanted_poster_on_wooden_post_6ae99224.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.46076,
+      0.35938,
+      0.55887,
+      0.36198,
+      0.56177,
+      0.61328,
+      0.46366,
+      0.61849
+     ],
+     "lum": 0.4588,
+     "edge": false,
+     "partial": false,
+     "height": 0.2591,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4588,
+      0.4314,
+      0.3922
+     ],
+     "ring": [
+      0.5373,
+      0.4431,
+      0.3373
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-wanted-poster-pinned",
+   "src": "/slideshow/desert/ml-wanted-poster-pinned.jpg",
+   "from": "Wanted_poster_pinned_on_cactus_ae389f58.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.54142,
+      0.32292,
+      0.68532,
+      0.38411,
+      0.61265,
+      0.72266,
+      0.47238,
+      0.65365
+     ],
+     "lum": 0.4196,
+     "edge": false,
+     "partial": false,
+     "height": 0.3997,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4196,
+      0.4078,
+      0.3725
+     ],
+     "ring": [
+      0.5373,
+      0.4353,
+      0.3176
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-wanted-posters-outside",
+   "src": "/slideshow/desert/ml-wanted-posters-outside.jpg",
+   "from": "Wanted_posters_outside_sheriff_o\u2026_9f87fa16.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.42078,
+      0.41797,
+      0.46439,
+      0.40495,
+      0.46512,
+      0.60286,
+      0.42224,
+      0.60156
+     ],
+     "lum": 0.4549,
+     "edge": false,
+     "partial": false,
+     "height": 0.1979,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.451,
+      0.4549,
+      0.4314
+     ],
+     "ring": [
+      0.7333,
+      0.6157,
+      0.4588
+     ]
+    },
+    {
+     "id": 1,
+     "quad": [
+      0.50872,
+      0.34635,
+      0.56613,
+      0.33464,
+      0.56395,
+      0.54948,
+      0.50872,
+      0.54818
+     ],
+     "lum": 0.451,
+     "edge": false,
+     "partial": false,
+     "height": 0.2148,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4431,
+      0.4471,
+      0.4235
+     ],
+     "ring": [
+      0.7059,
+      0.5804,
+      0.4196
+     ]
+    },
+    {
+     "id": 2,
+     "quad": [
+      0.60828,
+      0.44401,
+      0.68459,
+      0.4375,
+      0.68387,
+      0.6901,
+      0.60828,
+      0.67578
+     ],
+     "lum": 0.4392,
+     "edge": false,
+     "partial": false,
+     "height": 0.2526,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4353,
+      0.4392,
+      0.4157
+     ],
+     "ring": [
+      0.7176,
+      0.6,
+      0.4431
+     ]
+    },
+    {
+     "id": 3,
+     "quad": [
+      0.74927,
+      0.36068,
+      0.85247,
+      0.34505,
+      0.8532,
+      0.6276,
+      0.74927,
+      0.61849
+     ],
+     "lum": 0.4353,
+     "edge": false,
+     "partial": false,
+     "height": 0.2826,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4314,
+      0.4353,
+      0.4118
+     ],
+     "ring": [
+      0.6157,
+      0.5216,
+      0.3961
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-wanted-posters-outside-2",
+   "src": "/slideshow/desert/ml-wanted-posters-outside-2.jpg",
+   "from": "Wanted_posters_outside_sheriff_o\u2026_bb494a06.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.48256,
+      0.36198,
+      0.53634,
+      0.34635,
+      0.53052,
+      0.5599,
+      0.4811,
+      0.5599
+     ],
+     "lum": 0.4824,
+     "edge": false,
+     "partial": false,
+     "height": 0.2135,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4824,
+      0.4824,
+      0.451
+     ],
+     "ring": [
+      0.8314,
+      0.7294,
+      0.5765
+     ]
+    },
+    {
+     "id": 1,
+     "quad": [
+      0.57994,
+      0.39062,
+      0.65189,
+      0.38802,
+      0.64535,
+      0.63281,
+      0.5734,
+      0.61589
+     ],
+     "lum": 0.4824,
+     "edge": false,
+     "partial": false,
+     "height": 0.2448,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4824,
+      0.4824,
+      0.451
+     ],
+     "ring": [
+      0.7725,
+      0.6549,
+      0.5059
+     ]
+    },
+    {
+     "id": 2,
+     "quad": [
+      0.70203,
+      0.3112,
+      0.79797,
+      0.29036,
+      0.79724,
+      0.58073,
+      0.6984,
+      0.57552
+     ],
+     "lum": 0.4824,
+     "edge": false,
+     "partial": false,
+     "height": 0.2904,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4824,
+      0.4824,
+      0.451
+     ],
+     "ring": [
+      0.7373,
+      0.6157,
+      0.4745
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-weathered-poster-wooden",
+   "src": "/slideshow/desert/ml-weathered-poster-wooden.jpg",
+   "from": "Weathered_poster_on_wooden_building_ed3ca696.jpg",
+   "treat": "wanted",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.49491,
+      0.32161,
+      0.73837,
+      0.30339,
+      0.73474,
+      0.73568,
+      0.49128,
+      0.70312
+     ],
+     "lum": 0.4039,
+     "edge": false,
+     "partial": false,
+     "height": 0.4323,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.4,
+      0.4,
+      0.3804
+     ],
+     "ring": [
+      0.5647,
+      0.5216,
+      0.4706
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-wheat-field-canyon",
+   "src": "/slideshow/desert/ml-wheat-field-canyon.jpg",
+   "from": "Wheat_field_in_canyon_8ce79355.jpg",
+   "treat": "wheat",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.43525,
+      0.44503,
+      0.56271,
+      0.44122,
+      0.56398,
+      0.57708,
+      0.43651,
+      0.58089
+     ],
+     "lum": 0.3765,
+     "edge": false,
+     "partial": false,
+     "height": 0.1397,
+     "feature": true,
+     "kind": "ellipse",
+     "ref": [
+      0.3255,
+      0.3647,
+      0.3725
+     ],
+     "ring": [
+      0.3059,
+      0.2667,
+      0.1882
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-wheat-field-desert",
+   "src": "/slideshow/desert/ml-wheat-field-desert.jpg",
+   "from": "Wheat_field_in_desert_valley_a40b2261.jpg",
+   "treat": "wheat",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.28185,
+      0.38351,
+      0.69796,
+      0.37922,
+      0.69909,
+      0.73245,
+      0.28298,
+      0.73675
+     ],
+     "lum": 0.4745,
+     "edge": false,
+     "partial": false,
+     "height": 0.3575,
+     "feature": true,
+     "kind": "ellipse",
+     "ref": [
+      0.4706,
+      0.4706,
+      0.451
+     ],
+     "ring": [
+      0.4392,
+      0.3333,
+      0.2039
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-wooden-frame-plank",
+   "src": "/slideshow/desert/ml-wooden-frame-plank.mp4",
+   "from": "Wooden_frame_on_plank_wall_145e8b32.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-wooden-frame-plank.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.6235,
+      0.5608,
+      0.4627
+     ],
+     "ring": [
+      0.5843,
+      0.5255,
+      0.4275
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-wooden-frame-plank-2",
+   "src": "/slideshow/desert/ml-wooden-frame-plank-2.jpg",
+   "from": "Wooden_frame_on_plank_wall_9b9eb961.jpg",
+   "treat": "print",
+   "kind": "image",
+   "width": 1376,
+   "height": 768,
+   "role": "plate",
+   "windows": [
+    {
+     "id": 0,
+     "quad": [
+      0.36773,
+      0.28646,
+      0.61919,
+      0.32031,
+      0.62064,
+      0.70833,
+      0.36773,
+      0.72396
+     ],
+     "lum": 0.5843,
+     "edge": false,
+     "partial": false,
+     "height": 0.4375,
+     "feature": true,
+     "kind": "quad",
+     "ref": [
+      0.5882,
+      0.5255,
+      0.4353
+     ],
+     "ring": [
+      0.2863,
+      0.2471,
+      0.2314
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ml-wooden-frame-saloon-2",
+   "src": "/slideshow/desert/ml-wooden-frame-saloon-2.mp4",
+   "from": "Wooden_frame_on_saloon_wall_d5200d22.mp4",
+   "treat": "print",
+   "kind": "video",
+   "width": 1280,
+   "height": 720,
+   "duration": 15.0,
+   "role": "plateLoop",
+   "tracks": "/slideshow/desert/ml-wooden-frame-saloon-2.tracks.json",
+   "windowCount": 1,
+   "windowRefs": [
+    {
+     "id": 0,
+     "ref": [
+      0.5098,
+      0.4549,
+      0.3569
+     ],
+     "ring": [
+      0.2471,
+      0.1647,
+      0.0824
+     ]
+    }
+   ]
+  }
+ ]
+}

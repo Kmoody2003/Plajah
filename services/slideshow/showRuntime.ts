@@ -37,7 +37,7 @@ export class ShowRuntime {
     this.plan = buildPlan(spec);
     this.impl = spec.theme === 'classic'
       ? new ClassicRenderer(spec, this.plan, this.renderer)
-      : spec.theme === 'backyard'
+      : spec.theme === 'backyard' || spec.theme === 'mesa-lights'
         ? new BackyardRenderer(spec, this.plan, this.renderer)
         : new LanternRenderer(spec, this.plan, this.renderer);
     this.resize(opts.width, opts.height);

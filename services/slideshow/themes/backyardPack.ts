@@ -6,6 +6,7 @@
 // windows at runtime, so no stand-in photo is ever shown.
 
 import manifest from './backyard.manifest.json';
+import desertManifest from './desert.manifest.json';
 
 export type PackRole = 'plate' | 'plateLoop' | 'opening' | 'soft' | 'closing' | 'bokeh';
 
@@ -21,7 +22,15 @@ export interface PackWindow {
   height: number;
   /** Big and whole enough to lean into and lift to full page. */
   feature: boolean;
+  /** The card's own colour (0..1 sRGB). Warm-lit cards are white-balanced against it. */
+  ref?: number[];
+  /** The colour just outside the card (paper, rock, wheat) for the treatments. */
+  ring?: number[];
+  kind?: 'quad' | 'ellipse';
 }
+
+/** How a photo is put into a window: a plain print, or one of the Mesa Lights looks. */
+export type WindowTreat = 'print' | 'tintype' | 'wanted' | 'cave' | 'wheat';
 
 export interface PackAsset {
   id: string;
@@ -36,6 +45,9 @@ export interface PackAsset {
   windowCount?: number;
   table?: boolean;
   coverage?: number;
+  treat?: WindowTreat;
+  /** Loops: card and surround colours per tracked window. */
+  windowRefs?: { id: number; ref: number[]; ring: number[] }[];
 }
 
 export interface LoopTracks {
@@ -47,21 +59,42 @@ export interface LoopTracks {
   windows: { id: number; lum: number; edge: boolean; height: number; quads: number[] }[];
 }
 
-export const BACKYARD: { version: number; theme: string; assets: PackAsset[] } = manifest as any;
+type Pack = { version: number; theme: string; assets: PackAsset[] };
+export const BACKYARD: Pack = manifest as any;
+/** Mesa Lights (desert Southwest): built by scripts/slideshow/build_desert_theme.py. */
+export const DESERT: Pack = desertManifest as any;
 
-export const byId = (id: string) => BACKYARD.assets.find((a) => a.id === id)!;
-export const byRole = (role: PackRole) => BACKYARD.assets.filter((a) => a.role === role);
+/** Themes that play on photographic plates, and their packs. */
+export const PLATE_PACKS: Record<string, Pack> = { 'backyard': BACKYARD, 'mesa-lights': DESERT };
+export const isPlateTheme = (theme: string) => theme in PLATE_PACKS;
+const packOf = (theme: string) => PLATE_PACKS[theme] || BACKYARD;
+
+// asset ids are unique across packs (desert ids start with "ml-")
+const allAssets = Object.values(PLATE_PACKS).flatMap((p) => p.assets);
+export const byId = (id: string) => allAssets.find((a) => a.id === id)!;
+export const byRole = (role: PackRole, theme = 'backyard') => packOf(theme).assets.filter((a) => a.role === role);
 
 /** Stills with windows the camera can lean into, by how many featured windows they hold. */
-export function featurePlates() {
-  return byRole('plate')
+export function featurePlates(theme = 'backyard') {
+  return deal(byRole('plate', theme), theme)
     .map((a) => ({ asset: a, feature: (a.windows || []).filter((w) => w.feature) }))
     .filter((p) => p.feature.length > 0 && p.feature.length <= 6);
 }
 
+/** Mesa Lights: deal plates round-robin by look so even a short show visits every world. */
+function deal(plates: PackAsset[], theme: string) {
+  if (theme === 'backyard') return plates;
+  const order = ['wanted', 'print', 'cave', 'tintype', 'wheat'];
+  const groups = order.map((t) => plates.filter((a) => (a.treat || 'print') === t));
+  const out: PackAsset[] = [];
+  for (let i = 0; out.length < plates.length; i++) for (const g of groups) if (g[i]) out.push(g[i]);
+  return out;
+}
+
 /** Plates and loops used as wide "breaths" (lots of photos at once). */
-export function breathPlates() {
-  return [...byRole('plateLoop'), ...byRole('plate').filter((a) => (a.windows || []).length > 6)];
+export function breathPlates(theme = 'backyard') {
+  const many = theme === 'backyard' ? 6 : 2;
+  return [...byRole('plateLoop', theme), ...byRole('plate', theme).filter((a) => (a.windows || []).length > many)];
 }
 
 const trackCache = new Map<string, Promise<LoopTracks>>();

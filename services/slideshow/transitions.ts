@@ -20,6 +20,7 @@ export const transitionById = (id: string) => PHASE3_TRANSITIONS.find((t) => t.i
  */
 export const THEME_TRANSITIONS: Record<ShowThemeId, [string, string?][]> = {
   'backyard': [['exposure-blur', 'bloom'], ['dissolve-diffuse'], ['glint-dissolve'], ['dolly-fade'], ['exposure-blur', 'cool-haze']],
+  'mesa-lights': [['exposure-blur', 'bloom'], ['dolly-fade'], ['dissolve-diffuse'], ['film-burn'], ['glint-dissolve']],
   'lantern-garden': [['exposure-blur', 'bloom'], ['glint-dissolve'], ['dissolve-diffuse']],
   'classic': [['dolly-fade'], ['exposure-blur', 'bloom'], ['dissolve-diffuse'], ['glint-dissolve'], ['film-burn']],
 };

@@ -34,7 +34,7 @@ const CLASSIC_CYCLE: string[] = ['dolly-fade', 'crossfade', 'exposure-blur:bloom
 
 export function buildPlan(spec: ShowSpec): ShowPlan {
   if (spec.theme === 'classic') return buildClassicPlan(spec);
-  if (spec.theme === 'backyard') return buildBackyardPlan(spec);
+  if (spec.theme === 'backyard' || spec.theme === 'mesa-lights') return buildBackyardPlan(spec);
   const pace = clamp(spec.pace || 1, 0.6, 1.8);
   const n = spec.photos.length;
   const wideEvery = Math.max(3, Math.round(spec.wideEvery || 6));
@@ -120,11 +120,13 @@ function buildBackyardPlan(spec: ShowSpec): ShowPlan {
   let dwells = spec.photos.map((p) => p.dwellOverride ?? baseDwell(p.interest, p.faces, pace) * (spec.director?.enabled ? p.directorWeight ?? 1 : 1));
 
   // plate sequence: variety by size, never the same plate twice in a row
-  const plates = featurePlates();
+  const theme = spec.theme;
+  const plates = featurePlates(theme);
   const bySize = new Map<number, typeof plates>();
   for (const p of plates) { const k = p.feature.length; bySize.set(k, [...(bySize.get(k) || []), p]); }
   const sizes = [...bySize.keys()].sort((a, b) => a - b);
-  const pattern = [1, 3, 2, 5, 1, 2, 3, 5].map((k) => sizes.reduce((best, s) => (Math.abs(s - k) < Math.abs(best - k) ? s : best), sizes[0]));
+  // Mesa Lights is mostly single-window plates (posters, caves, tintypes, crop circles): favour them
+  const pattern = (theme === 'backyard' ? [1, 3, 2, 5, 1, 2, 3, 5] : [1, 1, 3, 1, 1, 2, 1, 1, 4]).map((k) => sizes.reduce((best, s) => (Math.abs(s - k) < Math.abs(best - k) ? s : best), sizes[0]));
   const used = new Map<number, number>();
   const printCount = spec.photos.filter((p) => !isFullFrame(p)).length;
   const pickPlate = (k: number, remaining: number) => {
@@ -169,9 +171,9 @@ function buildBackyardPlan(spec: ShowSpec): ShowPlan {
   const segments: ShowSegment[] = [];
   let t = 0;
   const push = (s: Omit<ShowSegment, 'start'>) => { segments.push({ ...s, start: t }); t += s.duration; };
-  const openings = byRole('opening'), closings = byRole('closing');
-  const bokeh = byRole('bokeh').filter((b) => (b.duration || 0) >= 14);
-  const breaths = breathPlates();
+  const openings = byRole('opening', theme), closings = byRole('closing', theme);
+  const bokeh = byRole('bokeh', theme).filter((b) => (b.duration || 0) >= (theme === 'backyard' ? 14 : 8));
+  const breaths = breathPlates(theme);
   const seed = Math.floor((spec.createdAt || 0) / 1000);
   push({ id: 'intro', kind: 'intro', duration: P.intro * pace, plate: { asset: openings[seed % Math.max(1, openings.length)]?.id || 'open-crane', assign: [] } });
 
@@ -191,7 +193,7 @@ function buildBackyardPlan(spec: ShowSpec): ShowPlan {
     const dir = !!spec.director?.enabled;
     if (isFullFrame(spec.photos[i])) {
       // a poster / obituary cover / flyer: shown whole, full screen, over a soft lantern plate
-      const softs = byRole('soft');
+      const softs = byRole('soft', theme);
       const soft = softs[(i + seed) % Math.max(1, softs.length)];
       const v: VisitTiming = { travel: P.dissolve * pace, approach: 0.6 * pace, dwell: dwells[i], retreat: 1.6 * pace };
       const prevPhoto = segments.length ? segments[segments.length - 1].photoIndex : undefined;
@@ -243,7 +245,7 @@ function buildBackyardPlan(spec: ShowSpec): ShowPlan {
     let cut = seed;
     for (const s of segments) {
       if (s.kind === 'intro' || (s.kind === 'visit' && s.plate?.same)) continue;
-      s.transitionIn = pinned || autoTransition('backyard', cut++);
+      s.transitionIn = pinned || autoTransition(spec.theme, cut++);
     }
   }
 

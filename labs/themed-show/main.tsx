@@ -139,7 +139,15 @@ function Lab() {
   const preset = new URLSearchParams(location.search).get('preset');
   const real = (window as any).showLab.realCount || 0;
   // ?preset=N → first N painted samples; ?real → the real photos + the obituary cover
-  const initial = new URLSearchParams(location.search).has('real') ? library.slice(0, real) : preset ? library.slice(real, real + (Number(preset) || 8)) : undefined;
+  // ?people → a stand-in album of real photographs with people in them (archival, public domain
+  // in the dossier packs): single portraits, groups and street scenes, the way a family album mixes them
+  const PEOPLE = ['/dossier/partition/archival/a-radcliffe-portrait.jpg', '/dossier/persia/archival/a-fiske-portrait.jpg',
+    '/dossier/ford/archival/ref-1920-fishing.jpg', '/dossier/ford/archival/ref-1915-firestone-group.jpg',
+    '/dossier/ford/archival/ph-willow-riveting-1943.jpg', '/dossier/ford/archival/ref-1928-edsel.jpg',
+    '/dossier/ford/archival/ph-woodward-1910.jpg', '/dossier/ford/archival/ph-piquette-1906.jpg',
+    '/dossier/ford/archival/ref-1938-car.jpg', '/dossier/ford/archival/ph-eagle-1919.jpg'];
+  const people: ShowSourcePhoto[] = PEOPLE.map((url, i) => ({ id: `people_${i}`, url, title: url.split('/').pop()!.replace(/\.\w+$/, ''), takenAt: Date.UTC(1975 + i * 4, 5, 10), timeSource: 'user' }));
+  const initial = new URLSearchParams(location.search).has('people') ? people : new URLSearchParams(location.search).has('real') ? library.slice(0, real) : preset ? library.slice(real, real + (Number(preset) || 8)) : undefined;
   if (new URLSearchParams(location.search).has('explorer')) {
     // the Photos file explorer as Photos mounts it (mirrored folder + subfolders) + the studio host
     const photos = library.map((p, i) => ({ id: p.id, url: p.url, title: `${p.title || p.id}.jpg`, description: `D:/Pictures/${i < real ? 'Family' : 'Samples'}/${p.title || p.id}.jpg`, ownerId: 'local', timestamp: p.takenAt || Date.now(), mediaType: 'IMAGE', tags: [] } as any));
@@ -147,7 +155,9 @@ function Lab() {
     return <ExplorerLab photos={photos} inSub={inSub} />;
   }
   if (new URLSearchParams(location.search).has('entry')) return <EntryLab library={library} />;
-  return <ThemedShowStudio library={library} initial={initial} />;
+  // ?theme=mesa-lights opens on that theme
+  const initialTheme = (new URLSearchParams(location.search).get('theme') || undefined) as any;
+  return <ThemedShowStudio library={library} initial={initial} initialTheme={initialTheme} />;
 }
 
 function ExplorerLab({ photos, inSub }: { photos: any[]; inSub: (s: string | null) => any[] }) {
@@ -156,6 +166,7 @@ function ExplorerLab({ photos, inSub }: { photos: any[]; inSub: (s: string | nul
     <PhotoCatalogWorkspace photos={inSub(sub)} folderPhotos={inSub} onEdit={() => {}} folderPath="D:/Pictures" folderName="Pictures" subfolders={['Family', 'Samples']} activeSubfolder={sub} onSelectSubfolder={setSub} initialView="catalog" />
     <SendToShowHost />
   </div>;
+}
 
 /** ?entry — the shared openShowStudio() bus: callers open the studio over themselves and get the show back. */
 function EntryLab({ library }: { library: ShowSourcePhoto[] }) {

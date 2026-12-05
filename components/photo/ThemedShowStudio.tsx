@@ -101,6 +101,8 @@ interface Props {
   onClose?: () => void;
   /** Start with these already chosen (e.g. an album). */
   initial?: ShowSourcePhoto[];
+  /** Theme selected when the studio opens (default Back Yard). */
+  initialTheme?: ShowThemeId;
   /** The signed-in account that owns new shows (saved into the project for cloud sync). */
   owner?: { uid: string; handle?: string };
   /** Open this saved show (local project id) on mount. */
@@ -121,6 +123,7 @@ interface Props {
 
 const THEMES: { id: ShowThemeId; name: string; blurb: string; tone: string }[] = [
   { id: 'backyard', name: 'Back Yard', blurb: 'Your photos printed as polaroids on twine and lantern lines in a real dusk back yard — swaying loops, close-ups, lifted to full page over drifting bokeh.', tone: 'from-orange-400/30 to-emerald-950/50' },
+  { id: 'mesa-lights', name: 'Mesa Lights', blurb: 'A cinematic journey through the desert Southwest: your photos as tintypes on saloon walls, wanted posters on saguaros, ochre paintings in canyon caves and crop circles pressed into wheat, under strange lights over the mesa.', tone: 'from-orange-600/35 to-indigo-950/50' },
   { id: 'lantern-garden', name: 'Lantern Garden', blurb: 'Polaroids hanging from lanterns in a back yard at dusk. The camera drifts through, leans in, goes full page, and breathes back out.', tone: 'from-amber-500/30 to-indigo-900/40' },
   { id: 'classic', name: 'Classic', blurb: 'Full-screen photos with Ken Burns moves, a gentle depth parallax and graceful fades, drifts and wipes.', tone: 'from-zinc-400/20 to-zinc-900/40' },
 ];
@@ -130,8 +133,8 @@ const TRANSITIONS: (ClassicTransition | 'auto')[] = ['auto', 'crossfade', 'dip',
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const uid = () => Math.random().toString(36).slice(2, 10);
 
-export default function ThemedShowStudio({ library = [], onClose, initial, owner, openShowId, openShow, openRef, onDone, doneLabel = 'Done', publishOnDone, returnLabel }: Props) {
-  const [theme, setTheme] = useState<ShowThemeId>('backyard');
+export default function ThemedShowStudio({ library = [], onClose, initial, initialTheme, owner, openShowId, openShow, openRef, onDone, doneLabel = 'Done', publishOnDone, returnLabel }: Props) {
+  const [theme, setTheme] = useState<ShowThemeId>(initialTheme || 'backyard');
   const [title, setTitle] = useState('A life remembered');
   const [heading, setHeading] = useState('In loving memory of');
   const [name, setName] = useState('');
@@ -193,7 +196,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, owner
   const createdAt = useRef(Date.now());
   const showId = useRef(`show_${uid()}`);
 
-  useEffect(() => { if (!directorTouched) setDirectorOn(theme !== 'backyard'); }, [theme, directorTouched]);
+  useEffect(() => { if (!directorTouched) setDirectorOn(theme !== 'backyard' && theme !== 'mesa-lights'); }, [theme, directorTouched]);
 
   // the director re-reads the album whenever photos, their understanding or the style change
   const directorKey = photos.map((p) => `${p.id}:${p.quarterTurns || 0}:${p.context ? 1 : 0}:${p.pinned ? 1 : 0}`).join('|') + style;
@@ -225,6 +228,8 @@ export default function ThemedShowStudio({ library = [], onClose, initial, owner
   }), [theme, title, heading, name, dates, closing, showPhotos, directorOn, direction, style, look, musicMode, tracks, fitToMusic, pace, wideEvery, transition, xfSeconds, parallax]);
 
   const plan = useMemo(() => buildPlan(spec), [spec]);
+  // the lab (labs/themed-show) reads the live spec to pin exact frames for review
+  useEffect(() => { const lab = (window as any).showLab; if (lab) lab.spec = spec; }, [spec]);
 
   // --- saving -------------------------------------------------------------------------
   // What gets saved: the owner's own photo order (the director re-reads it on open), every

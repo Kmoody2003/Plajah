@@ -20,6 +20,7 @@ import { TransitionPass } from '../transitions';
 import { FinishPass, lookFor } from '../finish';
 
 interface Cam { cx: number; cy: number; z: number }
+interface WinLook { ref?: number[]; ring?: number[]; treat?: string }
 interface LayerState { asset: PackAsset; assign: number[]; cam: Cam; time: number }
 interface Frame {
   A: LayerState | null;
@@ -41,15 +42,24 @@ void main(){ vec4 c = texture2D(uMap, vec2(vPos.x, 1.0 - vPos.y)); gl_FragColor 
 #include <colorspace_fragment>
 }`;
 const WIN_FS = `uniform sampler2D uPlate; uniform sampler2D uPhoto; uniform mat3 uH; uniform float uLum; uniform float uOpacity; uniform vec4 uCrop;
+uniform vec3 uRef; uniform vec3 uRing; uniform float uTreat; uniform float uSeed;
 varying vec2 vPos;
 vec3 toSrgb(vec3 c){ return pow(max(c, vec3(0.0)), vec3(1.0/2.2)); }
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+  return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
+float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++){ s += a*noise(p); p *= 2.03; a *= 0.5; } return s; }
+float luma(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
 void main(){
   vec3 plate = texture2D(uPlate, vec2(vPos.x, 1.0 - vPos.y)).rgb;
   vec3 ps = toSrgb(plate);
-  float mx = max(ps.r, max(ps.g, ps.b)), mn = min(ps.r, min(ps.g, ps.b));
+  float lum = luma(ps);
+  // white-balance against the card's own colour, so a warm lamp-lit card masks like neutral grey
+  vec3 refC = uRef / max(luma(uRef), 0.05);
+  vec3 wb = ps / max(refC, vec3(0.05));
+  float mx = max(wb.r, max(wb.g, wb.b)), mn = min(wb.r, min(wb.g, wb.b));
   float sat = mx > 0.001 ? (mx - mn) / mx : 0.0;
-  float lum = dot(ps, vec3(0.299, 0.587, 0.114));
-  // only the flat placeholder grey takes the photo — anything on top of it stays
+  // only the flat placeholder takes the photo — anything on top of it stays
   float m = (1.0 - smoothstep(0.11, 0.21, sat)) * (1.0 - smoothstep(0.17, 0.32, abs(lum - uLum)));
   vec3 h = uH * vec3(vPos, 1.0);
   vec2 uv = clamp(h.xy / h.z, 0.002, 0.998);
@@ -57,11 +67,58 @@ void main(){
   vec3 photo = texture2D(uPhoto, vec2(puv.x, 1.0 - puv.y)).rgb;
   float shade = clamp(lum / max(uLum, 0.05), 0.55, 1.35);
   vec3 tint = mix(vec3(1.0), ps / max(lum, 0.05), 0.55);
-  vec3 col = photo * mix(1.0, shade, 0.85) * tint;
-  col = mix(col, vec3(dot(col, vec3(0.3333))), 0.06);
+  // treatments work in display space: the card/surround colours are stored as sRGB, the photo
+  // texture decodes to linear; output is linear (three encodes it)
+  float y = pow(clamp(luma(photo), 0.0, 1.0), 1.0 / 2.2);
+  vec3 ring = pow(clamp(uRing, 0.0, 1.0), vec3(2.2));
+  vec3 col;
+  if (uTreat < 0.5) {                       // print
+    col = photo * mix(1.0, shade, 0.85) * tint;
+    col = mix(col, vec3(dot(col, vec3(0.3333))), 0.06);
+  } else if (uTreat < 1.5) {                // tintype: collodion on dark tin, silvered, vignetted
+    float yy = smoothstep(0.06, 0.92, y);
+    yy = yy * yy * (3.0 - 2.0 * yy);
+    vec3 tone = mix(vec3(0.004, 0.003, 0.002), vec3(0.70, 0.60, 0.43), yy * yy);
+    float vig = smoothstep(0.75, 0.25, length(uv - 0.5));
+    float scratch = step(0.995, hash(vec2(floor(uv.x * 300.0 + uSeed), floor(uv.y * 6.0)))) * 0.12;
+    tone = tone * mix(0.45, 1.0, vig) + scratch + (fbm(uv * 9.0 + uSeed) - 0.5) * 0.03;
+    col = tone * mix(1.0, shade, 0.85) * tint;
+  } else if (uTreat < 2.5) {                // wanted: engraved line portrait printed on the poster paper
+    float yy = smoothstep(0.12, 0.88, y);
+    vec2 r = mat2(0.866, -0.5, 0.5, 0.866) * (uv * vec2(1.0, 1.25));
+    float lines = 0.5 + 0.5 * sin(r.y * 150.0 + (fbm(uv * 14.0) - 0.5) * 3.0);
+    float ink = 1.0 - smoothstep(yy - 0.18, yy + 0.18, lines);
+    ink = max(ink, 1.0 - smoothstep(0.0, 0.22, yy));                    // deep shadows go solid
+    vec3 paper = ring * (0.94 + 0.1 * fbm(uv * 20.0 + uSeed));
+    vec3 inkC = ring * vec3(0.05, 0.035, 0.025);
+    col = mix(paper, inkC, ink);
+    col *= smoothstep(0.95, 0.35, length(uv - 0.5)) * 0.2 + 0.8;        // foxing toward the edges
+  } else if (uTreat < 3.5) {                // cave: ochre and charcoal pigment soaked into the rock
+    vec3 rock = ring * 0.72 * (0.8 + 0.4 * fbm(uv * 7.0 + uSeed)) * (0.9 + 0.2 * noise(uv * 60.0));
+    float d = 1.0 - smoothstep(0.1, 0.85, y);                          // darkness = pigment
+    float lv = floor(d * 3.999) / 3.0;                                  // 4 flat bands, like daubed paint
+    float wear = smoothstep(0.3, 0.7, fbm(uv * 16.0 + 3.1 + uSeed));
+    vec3 ochre = vec3(0.95, 0.22, 0.08), charcoal = vec3(0.06, 0.05, 0.045);
+    vec3 pig = lv > 0.9 ? charcoal : mix(vec3(1.0), ochre, lv * 1.5);
+    float edge = smoothstep(0.0, 0.15, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+    col = rock * mix(vec3(1.0), pig, (0.6 + 0.4 * wear) * edge);
+  } else {                                  // wheat: standing (dark) and laid (light) crop, seen from above
+    vec2 c = uv - 0.5; float ang = atan(c.y, c.x), rad = length(c);
+    float yy = smoothstep(0.2, 0.75, y);
+    float laid = smoothstep(0.4, 0.6, yy + (noise(uv * 40.0) - 0.5) * 0.1);
+    float swirl = 0.5 + 0.5 * sin(ang * 40.0 + rad * 90.0);
+    float stalks = noise(uv * vec2(260.0, 90.0) + uSeed);
+    vec3 standing = ring * vec3(0.55, 0.42, 0.24) * (0.7 + 0.45 * stalks);
+    vec3 laidC = mix(ring, vec3(luma(ring)), 0.3) * 1.45 * (0.92 + 0.12 * swirl);
+    col = mix(standing, laidC, laid);
+    float rim = smoothstep(0.47, 0.5, rad) * (1.0 - smoothstep(0.5, 0.53, rad));
+    col = mix(col, ring * 0.5, rim * 0.6);
+  }
   gl_FragColor = vec4(col, m * uOpacity);
   #include <colorspace_fragment>
 }`;
+
+const TREATS: Record<string, number> = { print: 0, tintype: 1, wanted: 2, cave: 3, wheat: 4 };
 
 class WindowMesh {
   geo = new THREE.BufferGeometry();
@@ -74,13 +131,14 @@ class WindowMesh {
     this.geo.setIndex([0, 1, 2, 0, 2, 3]);
     this.mat = new THREE.ShaderMaterial({
       transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
-      uniforms: { uPlate: { value: null }, uPhoto: { value: null }, uH: { value: this.h }, uLum: { value: 0.55 }, uOpacity: { value: 1 }, uCrop: { value: new THREE.Vector4(0, 0, 1, 1) } },
+      uniforms: { uPlate: { value: null }, uPhoto: { value: null }, uH: { value: this.h }, uLum: { value: 0.55 }, uOpacity: { value: 1 }, uCrop: { value: new THREE.Vector4(0, 0, 1, 1) },
+        uRef: { value: new THREE.Vector3(0.5, 0.5, 0.5) }, uRing: { value: new THREE.Vector3(0.5, 0.5, 0.5) }, uTreat: { value: 0 }, uSeed: { value: 0 } },
       vertexShader: PLATE_VS, fragmentShader: WIN_FS,
     });
     this.mesh = new THREE.Mesh(this.geo, this.mat);
     this.mesh.frustumCulled = false;
   }
-  set(quad: number[], plate: THREE.Texture, photo: THREE.Texture, crop: { x: number; y: number; w: number; h: number }, lum: number, opacity: number, order: number) {
+  set(quad: number[], plate: THREE.Texture, photo: THREE.Texture, crop: { x: number; y: number; w: number; h: number }, lum: number, opacity: number, order: number, look?: WinLook) {
     // mesh 10% larger than the detected quad (bent or tilted prints spill past it) — the grey mask decides the true edge
     const c = quadCentre(quad);
     for (let i = 0; i < 4; i++) {
@@ -93,6 +151,12 @@ class WindowMesh {
     const u = this.mat.uniforms;
     u.uPlate.value = plate; u.uPhoto.value = photo; u.uLum.value = lum; u.uOpacity.value = opacity;
     u.uCrop.value.set(crop.x, crop.y, crop.w, crop.h);
+    // Back Yard: neutral reference (identical to the old grey test) and a plain print
+    if (look?.ref) { u.uRef.value.fromArray(look.ref); u.uLum.value = 0.299 * look.ref[0] + 0.587 * look.ref[1] + 0.114 * look.ref[2]; }
+    else u.uRef.value.set(lum, lum, lum);
+    if (look?.ring) u.uRing.value.fromArray(look.ring);
+    u.uTreat.value = TREATS[look?.treat || 'print'] ?? 0;
+    u.uSeed.value = order * 1.7;
     this.mesh.visible = true;
     this.mesh.renderOrder = order;
   }
@@ -339,7 +403,7 @@ export class BackyardRenderer implements ShowRenderer {
       const photo = pi >= 0 ? this.photoTex.get(pi) : null;
       if (!photo) continue;
       const p = this.spec.photos[pi];
-      layer.win(k++).set(w.quad, tex, photo, squareInside(p), w.lum, opacity, 1 + k);
+      layer.win(k++).set(w.quad, tex, photo, squareInside(p), w.lum, opacity, 1 + k, { ref: w.ref, ring: w.ring, treat: L.asset.treat });
     }
     for (; k < layer.wins.length; k++) layer.wins[k].mesh.visible = false;
   }
@@ -353,13 +417,14 @@ export class BackyardRenderer implements ShowRenderer {
     return pool[Math.abs(salt) % pool.length];
   }
 
-  private windowsOf(L: LayerState, shown: number): { id: number; quad: number[]; lum: number }[] {
+  private windowsOf(L: LayerState, shown: number): { id: number; quad: number[]; lum: number; ref?: number[]; ring?: number[] }[] {
     if (L.asset.role === 'plateLoop') {
       const tr = this.tracks.get(L.asset.id);
       if (!tr) return [];
-      return tr.windows.map((w) => ({ id: w.id, quad: trackedQuad(tr, w, shown, new Array(8)), lum: w.lum }));
+      const refs = L.asset.windowRefs;
+      return tr.windows.map((w) => { const r = refs?.find((x) => x.id === w.id); return { id: w.id, quad: trackedQuad(tr, w, shown, new Array(8)), lum: w.lum, ref: r?.ref, ring: r?.ring }; });
     }
-    return (L.asset.windows || []).map((w) => ({ id: w.id, quad: w.quad, lum: w.lum }));
+    return (L.asset.windows || []).map((w) => ({ id: w.id, quad: w.quad, lum: w.lum, ref: w.ref, ring: w.ring }));
   }
 
   private paint(f: Frame) {

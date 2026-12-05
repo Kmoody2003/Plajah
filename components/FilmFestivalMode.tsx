@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import {
   createClub, createClubEvent, fetchUserAlbums,
-  purchasePPVEvent, auth,
+  auth,
 } from '../services/backendService';
 import type { Album } from '../types';
 

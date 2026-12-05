@@ -9,7 +9,7 @@
 //   • placed on a Fabula timeline as editable "interactive scene" clips that the
 //     Fabula preview re-renders at any time.
 
-export type ShowThemeId = 'lantern-garden' | 'classic' | 'backyard';
+export type ShowThemeId = 'lantern-garden' | 'classic' | 'backyard' | 'mesa-lights';
 
 /** Classic transition styles (the planner picks per cut unless the owner pins one). */
 export type ClassicTransition = 'crossfade' | 'dip' | 'drift' | 'parallax-push' | 'soft-wipe';
