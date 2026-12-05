@@ -86,7 +86,7 @@ import TrendingTopicsCard from './feed/posting/TrendingTopicsCard';
 import WeeklyRecapCard from './feed/retention/WeeklyRecapCard';
 import MilestoneCard from './feed/retention/MilestoneCard';
 import FirstWeekChecklist from './feed/retention/FirstWeekChecklist';
-import { markQuest } from '../services/firstWeekQuests';
+import { recordQuest } from '../services/firstWeekApi';
 import StreakChip from './feed/retention/StreakChip';
 import { fetchPendingMilestones } from '../services/retentionService';
 import { withAltText, linkPreviewMedia } from '../services/postingLogic';
@@ -1765,7 +1765,7 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
     );
     sessionPostTexts.current = [data.text, ...sessionPostTexts.current].slice(0, 10);
     setPostToToday(false);
-    if (newPostId) markQuest('post');
+    if (newPostId) recordQuest('post');
 
     // Share out AFTER the Plajah post exists: the server re-reads the stored post, so the Bluesky version links back
     // to the real post and records where it landed. A failure here never undoes the Plajah post.

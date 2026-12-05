@@ -7,7 +7,8 @@ import { motion, AnimatePresence } from 'motion/react';
 import { recoverFromStaleChunk } from './src/lib/staleChunk';
 import { startClockAutoSync } from './services/platformClock';
 import { resolvePostLoginDefaultView } from './services/postLoginRouting';
-import { markQuest, questForView } from './services/firstWeekQuests';
+import { questForView } from './services/firstWeekQuests';
+import { recordQuest } from './services/firstWeekApi';
 import { readOnboardingPicks } from './services/onboardingPicks';
 
 // Suppress Firestore SDK internal assertion errors that occur during onSnapshot teardown.
@@ -2064,12 +2065,12 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   }, [isPlaying]);
   const floatingNanoHidden = railNanoMode && !nanoAwake;
 
-  // First-week checklist marks (services/firstWeekQuests): playing something, tuning a channel,
-  // visiting a picked home. Cheap — markQuest only writes the first time.
-  useEffect(() => { if (isPlaying) markQuest('listen'); }, [isPlaying]);
+  // First-week checklist marks: playing something, tuning a channel, visiting a picked home. Saved on
+  // the device and the account (services/firstWeekApi); only the first time hits the network.
+  useEffect(() => { if (isPlaying) recordQuest('listen'); }, [isPlaying]);
   useEffect(() => {
     const q = questForView(view, readOnboardingPicks()?.homes ?? []);
-    if (q) markQuest(q);
+    if (q) recordQuest(q);
   }, [view]);
 
   // Horizontal-bar (Concept C) nav: the floating nano player fights the top bar and hides the

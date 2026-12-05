@@ -1,10 +1,12 @@
 /**
  * firstWeekQuests — the newcomer checklist on Plajah Social.
  *
- * Six small quests, each one teaching a part of the platform. Some are derived live (follows, clubs);
- * the rest are marked on this device when the member does the thing (App.tsx marks `listen` when
- * playback starts and `watch`/`explore` on navigation; FeedView marks `post` after publishing).
- * The pure functions here are covered by tests/firstWeekQuests.test.ts.
+ * Six small quests, each one teaching a part of the platform. Progress is kept on the ACCOUNT by
+ * routes/firstWeek.ts (follow / club / post verified from server records; listen / watch / explore
+ * reported by the browser via services/firstWeekApi.recordQuest). The device copy below is only for
+ * instant feedback. The completion bonus is paid by the server, never from the client.
+ * The pure functions here are covered by tests/firstWeekQuests.test.ts. Imported by the server too,
+ * so keep it free of Firebase-client imports.
  */
 
 export type QuestId = 'follow' | 'listen' | 'watch' | 'club' | 'post' | 'explore';
@@ -19,6 +21,24 @@ export const FIRST_WEEK_QUESTS: readonly QuestSpec[] = [
   { id: 'club', label: 'Join a club', hint: 'Chat and events with fans' },
   { id: 'post', label: 'Share your first post', hint: 'Say hi to Plajah' },
 ];
+
+/**
+ * Quests the SERVER verifies from its own records (follows, clubMemberships, posts) — a client can't
+ * fake these by writing a flag. The rest happen only in the browser (playback, navigation), so the
+ * client reports them to POST /api/first-week/mark and the server stores them on the account.
+ */
+export const SERVER_VERIFIED_QUESTS: readonly QuestId[] = ['follow', 'club', 'post'];
+export const CLIENT_REPORTED_QUESTS: readonly QuestId[] = ['listen', 'watch', 'explore'];
+export const isClientReportedQuest = (q: unknown): q is QuestId =>
+  typeof q === 'string' && (CLIENT_REPORTED_QUESTS as readonly string[]).includes(q);
+
+/** Server-side: every quest is done — verified facts for the server-checked ones, stored marks for the rest. */
+export function allQuestsComplete(
+  marks: Partial<Record<QuestId, number>>,
+  verified: { follow: boolean; club: boolean; post: boolean },
+): boolean {
+  return verified.follow && verified.club && verified.post && CLIENT_REPORTED_QUESTS.every(q => !!marks[q]);
+}
 
 export const FIRST_WEEK_DAYS = 7;
 export const FIRST_WEEK_REWARD_POINTS = 250;
@@ -68,11 +88,20 @@ function writeFirstWeek(s: FirstWeekState) {
   try { window.dispatchEvent(new CustomEvent(FIRST_WEEK_EVENT)); } catch { /* non-browser */ }
 }
 
-/** Mark a quest done (idempotent; only writes the first time). */
-export function markQuest(id: QuestId, now = Date.now()): void {
+/** Mark a quest done on this device (idempotent). Returns true only the first time. */
+export function markQuest(id: QuestId, now = Date.now()): boolean {
   const s = readFirstWeek();
-  if (s.done[id]) return;
+  if (s.done[id]) return false;
   writeFirstWeek({ ...s, done: { ...s.done, [id]: now } });
+  return true;
+}
+
+/** Fold the account's marks into the device copy (so another device's progress shows here). */
+export function mergeServerMarks(marks: Partial<Record<QuestId, number>>): void {
+  const s = readFirstWeek();
+  const missing = Object.entries(marks).filter(([k, v]) => v && !s.done[k as QuestId]);
+  if (!missing.length) return;
+  writeFirstWeek({ ...s, done: { ...s.done, ...Object.fromEntries(missing) } });
 }
 
 export function dismissFirstWeek(): void {

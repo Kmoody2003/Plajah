@@ -69,6 +69,7 @@ import { createPodRouter, fulfillPodOrderFromStripe } from './routes/pod';
 import { createBookVaultRouter } from './routes/bookVault';
 import { createMusicDownloadRouter } from './routes/musicDownload';
 import { createFastVoteRouter } from './routes/fastVote';
+import { createFirstWeekRouter } from './routes/firstWeek';
 import { createMuseumRouter } from './routes/museum';
 import { createDataCommonsRouter } from './routes/dataCommons';
 import { createGrantsRouter } from './routes/grants';
@@ -13709,6 +13710,14 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   });
   fastVotePledgeHook = fastVote.onPledgeCheckoutCompleted;
   app.use(fastVote.router);
+  // First-week checklist: progress on the account, completion bonus paid server-side exactly once.
+  app.use(createFirstWeekRouter({
+    authMiddleware, requireRegisteredUser, limiter: apiLimiter,
+    firestoreAuthHeaders: () => firestoreAuthHeaders(),
+    read: (c, id) => firestoreGetDeep(c, id),
+    patch: (c, id, f) => firestorePatchDeep(c, id, f),
+    query: (c, f, n) => fsQueryDocs(c, f, n),
+  }));
   app.use(createMuseumRouter({ limiter: apiLimiter }));
   app.use(createDataCommonsRouter({ limiter: apiLimiter }));
   app.use(createGrantsRouter({ limiter: apiLimiter }));
