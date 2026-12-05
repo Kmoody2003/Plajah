@@ -59,7 +59,8 @@ const MAX_RING_SEC: Partial<Record<JazzRigId, number>> = { jzRide: 2.0, jzCrash:
 
 const MAX_RR = 2;
 /** Fewer round robins where strokes are rare (toms only play fills). */
-const RR_FOR: Partial<Record<JazzRigId, number>> = { jzTom: 1 };
+// The snare plays all night: every take the library has (brush taps have 2 a layer, sticks 3).
+const RR_FOR: Partial<Record<JazzRigId, number>> = { jzTom: 1, jzSnare: 4 };
 
 function findPad(pick: PadPick): { kit: FactoryKit; pad: FactoryPad } | null {
   const kit = FACTORY_KITS.find((k) => k.id === pick.kit);

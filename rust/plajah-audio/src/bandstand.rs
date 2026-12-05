@@ -178,6 +178,15 @@ pub struct BandstandVoice {
     // brush sweep and press roll (held articulations)
     sweep_phase: f32,
     sweep_env: f32,
+    /// circles per second, colour scale, attack/release coefficients: drawn fresh for each stroke
+    sweep_rate: f32,
+    sweep_col: f32,
+    sweep_atk: f32,
+    sweep_rel: f32,
+    /// the hand's pressure, wandering, and the bristles' uneven grain on the coated head
+    sweep_wander: f32,
+    sweep_wtarget: f32,
+    sweep_grain: f32,
     buzz_phase: f32,
     buzz_rate: f32,
     buzz_amp: f32,
@@ -245,6 +254,13 @@ impl BandstandVoice {
             click_bp: Bp::default(),
             sweep_phase: 0.0,
             sweep_env: 0.0,
+            sweep_rate: 0.85,
+            sweep_col: 1.0,
+            sweep_atk: 0.0,
+            sweep_rel: 0.0,
+            sweep_wander: 1.0,
+            sweep_wtarget: 1.0,
+            sweep_grain: 0.0,
             buzz_phase: 0.0,
             buzz_rate: 0.0,
             buzz_amp: 0.0,
@@ -418,6 +434,26 @@ impl BandstandVoice {
                     self.nz_peak = 1.0;
                     self.nz_dec = (-1.0 / ((if self.art == 59 { 0.5 } else { 0.05 }) * sr)).exp();
                     self.nz_rel = (-1.0 / (0.12 * sr)).exp();
+                    if self.art == 59 {
+                        // A sweep is no pat: the brush settles onto the head and circles. Every
+                        // stroke draws its own circle (start, speed, colour, how fast it lands and
+                        // lifts), so no two sound alike, and the lift is slow enough to overlap
+                        // the next stroke: the brush never leaves the head.
+                        self.nz_peak = 0.0;
+                        self.sweep_phase = rng.next_f32();
+                        self.sweep_rate = 0.7 + 0.45 * rng.next_f32();
+                        self.sweep_col = 0.8 + 0.4 * rng.next_f32();
+                        self.sweep_atk = 1.0 - (-1.0 / ((0.07 + 0.12 * rng.next_f32()) * sr)).exp();
+                        self.sweep_rel = 1.0 - (-1.0 / ((0.14 + 0.14 * rng.next_f32()) * sr)).exp();
+                        self.sweep_wander = 0.85 + 0.3 * rng.next_f32();
+                        self.sweep_wtarget = self.sweep_wander;
+                        self.sweep_grain = 0.0;
+                        // the head hardly rings under a sweep, and the wires only whisper
+                        for m in self.modes.iter_mut().take(self.nmodes) {
+                            m.s *= 0.12;
+                        }
+                        self.wire_env *= 0.3;
+                    }
                 }
                 if self.art == 63 {
                     // press roll: the stick bouncing ~28 times a second for as long as it's held
@@ -745,17 +781,28 @@ impl BandstandVoice {
             let mut n = rng.bipolar();
             // brush sweep: a slow circle, the colour moving with it
             if self.piece == 1 && self.art == 59 {
-                let target = if self.released { 0.0 } else { 1.0 };
-                self.sweep_env += (target - self.sweep_env) * (1.0 / (0.06 * sr));
-                self.sweep_phase += 0.85 / sr;
+                let (target, k) = if self.released { (0.0, self.sweep_rel) } else { (1.0, self.sweep_atk) };
+                self.sweep_env += (target - self.sweep_env) * k;
+                self.sweep_phase += self.sweep_rate / sr;
                 if self.sweep_phase >= 1.0 {
                     self.sweep_phase -= 1.0;
                 }
                 let s = (TAU * self.sweep_phase).sin();
                 if self.t % 64 == 0 {
-                    self.nz[0].retune(3400.0 + 1800.0 * s, 0.6, sr);
+                    // the hand's pressure drifts: the circle is never drawn the same twice
+                    if self.t % 2048 == 0 {
+                        self.sweep_wtarget = 0.7 + 0.6 * rng.next_f32();
+                    }
+                    self.sweep_wander += (self.sweep_wtarget - self.sweep_wander) * 0.04;
+                    let col = (3000.0 + 1500.0 * s) * self.sweep_col * (0.9 + 0.15 * self.sweep_wander);
+                    self.nz[0].retune(col, 0.55, sr);
                 }
-                n *= self.sweep_env * (0.55 + 0.45 * s.abs()) * 0.5;
+                // bristle grain: the wires catch the coating unevenly (noise smoothed to ~10 Hz)
+                self.sweep_grain += (rng.bipolar() - self.sweep_grain) * (60.0 / sr);
+                // louder on the push, softer through the turn, never gone
+                let stroke = 0.62 + 0.38 * (0.5 + 0.5 * s);
+                let grain = (1.0 + 4.0 * self.sweep_grain).max(0.3);
+                n *= self.sweep_env * stroke * self.sweep_wander * grain * 0.5;
                 self.nz_env = self.nz_env.max(self.sweep_env * 0.6);
             }
             let a = self.nz[0].tick(n) * self.nz_gain[0] + self.nz[1].tick(n) * self.nz_gain[1];

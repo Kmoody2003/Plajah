@@ -187,11 +187,23 @@ class Session {
     const v = voiceStrings(c, this.strPrev, top, modern);
     this.strPrev = v;
     for (const k of parts) {
-      // the inner parts sit a touch under the outer ones; the cellos carry the bass
-      const lvl = k === 3 ? 1.04 : k === 0 ? 1.02 : 0.94;
-      this.note(STRING_CHAIRS[k], v[k], bar, beat, len, vel * lvl, { straight: true, fit: false });
+      const prev = this.strHeld[k];
+      const start = this.time(bar, beat, true);
+      // a common tone stays on the string: the bow carries on instead of re-attacking
+      if (prev && prev.note === v[k] && Math.abs(prev.at + prev.holdSec + 0.012 - start) < 0.09 && prev.holdSec < 9) {
+        prev.holdSec = Math.max(prev.holdSec, this.time(bar, beat + len, true) - prev.at - 0.012);
+        continue;
+      }
+      // the inner parts sit a touch under the outer ones; the cellos carry the bass. Sections
+      // never move as one: each lands a little early or late, and leans in by its own amount.
+      const lvl = (k === 3 ? 1.04 : k === 0 ? 1.02 : 0.94) * (0.9 + this.r() * 0.2);
+      const late = (this.r() - 0.35) * 0.09;
+      // written legato: the renderer would otherwise turn soft held notes into sul tasto (glassy)
+      this.note(STRING_CHAIRS[k], v[k], bar, beat + late, len - late, vel * lvl, { straight: true, fit: false, artic: 'legato' });
+      this.strHeld[k] = this.events[this.events.length - 1];
     }
   }
+  private strHeld: (OpusNoteEvent | undefined)[] = [];
 }
 
 const isBluesForm = (p: TunePlan) => p.form === 'blues12' || p.form === 'jazzBlues' || p.form === 'minorBlues';
@@ -300,12 +312,19 @@ function drums(s: Session, st: JazzStyle | null, b: Bar, bars: Bar[], hits: Map<
       break;
     }
     case 'brushes': {
-      // the left hand circles the head (one sweep per half bar); the right taps 2 and 4 and the skip
-      s.note('jzSnare', 59, i, 0, 1.9, 0.15 + 0.08 * e);
-      s.note('jzSnare', 59, i, 2, 1.9, 0.15 + 0.08 * e);
+      // The left hand circles the head and never leaves it: each stroke lifts while the next
+      // lands (the holds overlap), one circle a bar at ballad tempos, two above. No two strokes
+      // weigh the same, and the stroke into 2 and 4 leans a little.
+      const circle = plan.bpm < 92 ? 4 : 2;
+      for (let q = 0; q < 4; q += circle) {
+        const lean = q === 2 || circle === 4 ? 1.08 : 0.94;
+        s.note('jzSnare', 59, i, q + (r() - 0.5) * 0.05, circle + 0.3, (0.13 + 0.08 * e) * lean * (0.82 + 0.36 * r()), { straight: true });
+      }
+      // the right hand taps 2 and 4, the skip note mostly, now and then a ghost on the "and" of 1 or 3
       for (const q of [1, 3]) {
-        s.note('jzSnare', 60, i, q, 0.4, 0.3 + 0.1 * e);
-        if (r() < 0.7) s.note('jzSnare', 60, i, q + 0.5, 0.3, 0.16);
+        s.note('jzSnare', 60, i, q, 0.4, (0.3 + 0.1 * e) * (0.86 + 0.28 * r()));
+        if (r() < 0.7) s.note('jzSnare', 60, i, q + 0.5, 0.3, 0.12 + 0.08 * r());
+        if (r() < 0.12) s.note('jzSnare', 60, i, q - 0.5, 0.25, 0.09 + 0.05 * r());
       }
       for (let q = 0; q < 4; q++) s.note('jzKick', 36, i, q, 0.4, 0.13);
       s.note('jzHat', 78, i, 1, 0.4, 0.28);

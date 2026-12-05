@@ -333,9 +333,15 @@ const JAZZ_RIGS: Record<JazzRigId, OpusRigSpec> = {
     }),
   },
   jzUpright: {
-    id: 'jzUpright', name: 'Barrelhouse Upright (LYRA)', section: 'Keyboards & Plucked', engine: 'lyra', primerId: 'piano', plucked: true,
+    // A real hammered piano (CLAVIS upright) voiced barroom: hard worn hammers, detuned unisons, an
+    // old case. It was a LYRA plucked string, which sounded like pizzicato, not a piano (12-05).
+    id: 'jzUpright', name: 'Barrelhouse Upright (CLAVIS)', section: 'Keyboards & Plucked', engine: 'clavis', primerId: 'piano',
     stageX: -0.5, stageDepth: 0.5, floor: 21, ceiling: 108, gain: 0.62, tailSec: 2.2,
-    buildParams: () => jzHorn('lyra-upright', { [LY.LEGATO]: 0 }),
+    buildParams: () => clavisWithOverrides('nordic-felt-upright', {
+      [CL.ENGINE]: 0, [CL.MODEL]: 6, [CL.HAMMER]: 0.74, [CL.BRIGHTNESS]: 0.6, [CL.DECAY]: 0.5, [CL.BODY]: 0.72,
+      [CL.LID]: 0.5, [CL.UNISON]: 0.8, [CL.INHARM]: 0.62, [CL.SYMPATHETIC]: 0.5, [CL.PEDAL]: 0, [CL.KEY_NOISE]: 0.62,
+      [CL.AGE]: 0.8, [CL.VEL_SENS]: 0.88, [CL.WIDTH]: 0.45,
+    }),
   },
   jzKick: {
     id: 'jzKick', name: '22" Bass Drum, felt beater (BANDSTAND)', section: 'Percussion', engine: 'bandstand', primerId: 'timpani', plucked: true,
