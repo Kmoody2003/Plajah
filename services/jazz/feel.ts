@@ -46,7 +46,7 @@ export type FeelClass = 'drums' | 'bass' | 'comp' | 'horn';
 
 const HORNS = new Set<OpusRigId>([
   'jzCornet', 'jzTrumpet', 'jzHarmon', 'jzClarinet', 'jzAlto', 'jzTenor', 'jzVelvet', 'jzBari', 'jzSoprano', 'jzElecGuitar', 'jzTrombone',
-  'jzSaxes', 'jzTrumpets', 'jzTrombones', 'stringOrchestra', 'frenchHorn', 'jzVibes', // a soloing vibraphonist phrases like a horn
+  'jzSaxes', 'jzTrumpets', 'jzTrombones', 'stringOrchestra', 'violin1', 'violin2', 'frenchHorn', 'jzVibes', // a soloing vibraphonist phrases like a horn
 ]);
 const DRUMS = new Set<OpusRigId>(['jzKick', 'jzSnare', 'jzBlock', 'jzRide', 'jzHat', 'jzCrash', 'jzTom']);
 const BASS = new Set<OpusRigId>(['jzBass', 'jzTuba']);
@@ -98,7 +98,7 @@ export function eraFor(style: string): Era {
 /** Each horn's personal lean on top of the shared lag (some players sit further back). */
 export const HORN_CHARACTER: Partial<Record<OpusRigId, number>> = {
   jzTenor: 1.15, jzVelvet: 1.2, jzHarmon: 1.15, jzBari: 1.05, jzSoprano: 0.9, jzElecGuitar: 0.95, jzTrombone: 1.05, jzCornet: 0.95, jzClarinet: 0.9,
-  jzAlto: 0.9, jzTrumpet: 0.95, jzSaxes: 0.7, jzTrumpets: 0.55, jzTrombones: 0.65, stringOrchestra: 0.5, frenchHorn: 0.6, jzVibes: 0.85,
+  jzAlto: 0.9, jzTrumpet: 0.95, jzSaxes: 0.7, jzTrumpets: 0.55, jzTrombones: 0.65, stringOrchestra: 0.5, violin1: 0.5, violin2: 0.5, frenchHorn: 0.6, jzVibes: 0.85,
 };
 
 /** Rhythm-section pocket in ms: bass on top, piano a hair behind, guitar dead centre. */

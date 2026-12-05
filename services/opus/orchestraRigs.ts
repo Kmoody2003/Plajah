@@ -278,7 +278,7 @@ const JAZZ_RIGS: Record<JazzRigId, OpusRigSpec> = {
   },
   jzSoprano: {
     id: 'jzSoprano', name: 'Soprano Saxophone (LYRA)', section: 'Woodwinds', engine: 'lyra', primerId: 'saxophone',
-    stageX: 0.06, stageDepth: 0.4, floor: 56, ceiling: 88, gain: 0.75, tailSec: 1.4,
+    stageX: 0.06, stageDepth: 0.4, floor: 56, ceiling: 83, gain: 1.0, tailSec: 1.4, // the physical sax breaks to the lower octave from C6 (12-05)
     buildParams: () => jzHorn('lyra-tenor-ballad', { [LY.VARIANT]: 3, [LY.BRIGHTNESS]: 0.5, [LY.NOISE]: 0.35, [LY.VIB_DEPTH]: 0.55, [LY.VIB_RATE]: 0.55, [LY.LEGATO]: 1 }),
   },
   jzSaxes: {
@@ -319,10 +319,9 @@ const JAZZ_RIGS: Record<JazzRigId, OpusRigSpec> = {
   },
   jzBass: {
     id: 'jzBass', name: 'Upright Bass, gut strings (BANDSTAND)', section: 'Strings', engine: 'bandstand', primerId: 'double-bass', plucked: true,
-    stageX: 0.32, stageDepth: 0.64, floor: 28, ceiling: 67, gain: 0.42, tailSec: 1.4,
-    // measured: the string runs a little sharp up the neck (+2 ¢ at E1, +8 ¢ at E2, +21 ¢ at E4)
-    tuneCents: (n) => -(n <= 40 ? 2 + (n - 28) * 0.5 : n <= 52 ? 8 - (n - 40) * 0.08 : 7 + (n - 52) * 1.17),
-    buildParams: () => jzBand(7, { era: 0.35, decay: 0.5, bright: 0.38, strike: 0.15, body: 0.6 }),
+    stageX: 0.32, stageDepth: 0.64, floor: 28, ceiling: 67, gain: 0.5, tailSec: 1.4,
+    // the physical upright (upright.rs) plays in tune by itself: within 3 ¢ from E1 to G3, B♭2 +6 ¢ (measured 12-05)
+    buildParams: () => jzBand(7, { era: 0.35, decay: 0.62, bright: 0.38, strike: 0.15, body: 0.6 }),
   },
   jzPiano: {
     id: 'jzPiano', name: 'Jazz Club Grand (CLAVIS)', section: 'Keyboards & Plucked', engine: 'clavis', primerId: 'piano',

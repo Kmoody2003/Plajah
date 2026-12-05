@@ -27,6 +27,7 @@ import { HORN_CHARACTER, POCKET_MS, eraFor, feelClass, hornLagMs, soloOffbeat } 
 import { shoutRiff, writeHead, type MelodyNote } from './heads';
 import { dialectFor, improvise, type Dialect, type LineContext, type LineMemory, type LineNote } from './vocab';
 import { JAZZ_HORN_FEEL } from '../opus/hornExpression';
+import { STRING_CHAIRS, voiceStrings } from './strings';
 
 // ── the bar timeline ──────────────────────────────────────────────────────────────────────────
 
@@ -110,6 +111,7 @@ const ROLE: Partial<Record<OpusRigId, OpusEventRole>> = {
   jzBass: 'bass', jzTuba: 'bass', jzKick: 'percussion', jzSnare: 'percussion', jzBlock: 'percussion', jzRide: 'percussion',
   jzHat: 'percussion', jzCrash: 'percussion', jzTom: 'percussion', jzVibes: 'melody', jzPiano: 'accompaniment', jzUpright: 'accompaniment', jzGuitar: 'accompaniment',
   jzBanjo: 'accompaniment', jzTrumpets: 'brass', jzTrombones: 'brass', jzSaxes: 'harmony', frenchHorn: 'harmony', stringOrchestra: 'melody',
+  violin1: 'melody', violin2: 'harmony', viola: 'harmony', cello: 'harmony',
 };
 
 class Session {
@@ -173,6 +175,22 @@ class Session {
 
   chord(rig: OpusRigId, notes: number[], bar: number, beat: number, len: number, vel: number, roll = 0): void {
     notes.forEach((n, i) => this.note(rig, n, bar, beat + i * roll, len - i * roll, vel * (i === notes.length - 1 ? 1.06 : 1)));
+  }
+
+  /** The last string voicing, so the next chord is led from it (strings.ts). */
+  private strPrev: number[] | null = null;
+  /**
+   * A chord for the four string sections, each part led to its nearest note. `parts` picks which
+   * sections play (0 cellos … 3 1st violins), e.g. [0, 1] for violas and cellos under a melody.
+   */
+  strings(c: Chord, bar: number, beat: number, len: number, vel: number, top: number, modern: boolean, parts: number[] = [0, 1, 2, 3]): void {
+    const v = voiceStrings(c, this.strPrev, top, modern);
+    this.strPrev = v;
+    for (const k of parts) {
+      // the inner parts sit a touch under the outer ones; the cellos carry the bass
+      const lvl = k === 3 ? 1.04 : k === 0 ? 1.02 : 0.94;
+      this.note(STRING_CHAIRS[k], v[k], bar, beat, len, vel * lvl, { straight: true, fit: false });
+    }
   }
 }
 
@@ -488,12 +506,23 @@ function comp(s: Session, st: JazzStyle | null, b: Bar, hits: Map<number, number
     s.chord(rig, [atOrAbove(c.root, 40), ...rootlessVoicing(c, 62, modern, 3)], i, 0, 0.5, 0.5);
     return;
   }
+  // rhythm guitar or banjo, four to the bar (it keeps going under a piano solo too)
+  const strum = () => {
+    if (!st?.rhythmGuitar) return;
+    const g = st.rhythmGuitar;
+    for (let q = 0; q < 4; q++) {
+      const c = chordAt(b.chords, q);
+      const voicing = g === 'jzBanjo' ? rootlessVoicing(c, 62, false, 4) : shellVoicing(c, 40);
+      s.chord(g, voicing, i, q, g === 'jzBanjo' ? 0.4 : 0.5, (q % 2 ? 0.34 : 0.28) + 0.08 * b.energy, 0.008);
+    }
+  };
   if (pianoSolo) {
     // left hand only under its own solo
     for (const slot of b.chords.chords) {
       s.chord(rig, shellVoicing(slot.chord, 43), i, slot.beat, 1.2, 0.34);
       if (slot.beats >= 4 && r() < 0.6) s.chord(rig, shellVoicing(slot.chord, 43), i, 2.5, 0.6, 0.28);
     }
+    strum();
     return;
   }
   const under = b.sec.kind === 'solo' || b.sec.kind === 'trade';
@@ -562,15 +591,7 @@ function comp(s: Session, st: JazzStyle | null, b: Bar, hits: Map<number, number
       }
     }
   }
-  // rhythm guitar or banjo, four to the bar
-  if (st?.rhythmGuitar) {
-    const g = st.rhythmGuitar;
-    for (let q = 0; q < 4; q++) {
-      const c = chordAt(b.chords, q);
-      const voicing = g === 'jzBanjo' ? rootlessVoicing(c, 62, false, 4) : shellVoicing(c, 40);
-      s.chord(g, voicing, i, q, g === 'jzBanjo' ? 0.4 : 0.5, (q % 2 ? 0.34 : 0.28) + 0.08 * b.energy, 0.008);
-    }
-  }
+  strum();
   void hits;
 }
 
@@ -681,11 +702,17 @@ function brassPunches(s: Session, b: Bar, hits: Map<number, number[]>, vel: numb
   hits.set(b.index, [...(hits.get(b.index) ?? []), ...pos]);
 }
 
-function harmonise(s: Session, rig: OpusRigId, mel: Array<{ bar: number; beat: number; len: number; midi: number; vel: number }>, chordOf: (bar: number, beat: number) => Chord, parts: number, vel: number, drop2 = true, bari = false): void {
+function harmonise(s: Session, rig: OpusRigId, mel: Array<{ bar: number; beat: number; len: number; midi: number; vel: number }>, chordOf: (bar: number, beat: number) => Chord, parts: number, vel: number, drop2 = true, bari = false, tenors = false): void {
   for (const n of mel) {
     const c = chordOf(n.bar, n.beat);
     const v = sectionVoicing(c, n.midi, parts, true, drop2);
-    s.chord(rig, v, n.bar, n.beat, n.len * 0.9, n.vel * vel);
+    if (tenors && v.length >= 4) {
+      // a real sax section: two altos on top, two tenors under them (and the bari below)
+      s.chord(rig, v.slice(0, 2), n.bar, n.beat, n.len * 0.9, n.vel * vel);
+      s.chord('jzTenor', v.slice(2), n.bar, n.beat, n.len * 0.9, n.vel * vel * 0.72); // the solo chair sits ~5 dB above the section's
+    } else {
+      s.chord(rig, v, n.bar, n.beat, n.len * 0.9, n.vel * vel);
+    }
     if (bari) s.note('jzBari', nearest(c.root, v[v.length - 1] - 7), n.bar, n.beat, n.len * 0.9, n.vel * vel);
   }
 }
@@ -716,6 +743,7 @@ export function composeTune(plan: TunePlan): ComposedTune {
   const leadCentre = st?.sections ? 74 : st?.pit ? 76 : leadRig === 'jzTenor' ? 63 : leadRig === 'jzBari' ? 52 : leadRig === 'jzPiano' ? 74 : 70;
   const head = writeHead(plan, st, leadCentre);
   const shout = st?.sections ? shoutRiff(plan, st, 80) : [];
+  const counterRiff = st?.sections ? shoutRiff({ ...plan, seed: (plan.seed ^ 0x5a5) >>> 0 }, st, 68) : [];
   const L = plan.chorus.length;
   const bassMem = { last: 0 };
   const clMem = { prev: 78 };
@@ -742,17 +770,20 @@ export function composeTune(plan: TunePlan): ComposedTune {
         if (st?.sections && sec.kind !== 'shout') {
           // saxes play the tune in four parts with the baritone underneath; brass punches
           const shifted = head.map((n) => ({ ...n, bar: off + n.bar - opts.chartOffset })).filter((n) => n.bar >= from && n.bar < to);
-          harmonise(s, 'jzSaxes', shifted, (bar, beat) => chordAt(bars[bar].chords, beat), 4, 0.95, true, true);
+          harmonise(s, 'jzSaxes', shifted, (bar, beat) => chordAt(bars[bar].chords, beat), 4, 0.95, true, true, true);
         } else if (st?.sections && sec.kind === 'shout') {
           // shout: trumpets on top of a riffed tune an octave up, trombones under, saxes answer
           const riff = shout.map((n) => ({ ...n, bar: off + n.bar, vel: Math.min(0.92, n.vel + 0.2) })).filter((n) => n.bar >= from && n.bar < to);
           harmonise(s, 'jzTrumpets', riff, (bar, beat) => chordAt(bars[bar].chords, beat), 4, 1, false);
           harmonise(s, 'jzTrombones', riff.map((n) => ({ ...n, midi: n.midi - 12 })), (bar, beat) => chordAt(bars[bar].chords, beat), 3, 0.92, true);
           for (const n of riff) hits.set(n.bar, [...(hits.get(n.bar) ?? []), n.beat].filter((x) => x % 1 !== 0 || x === 0));
+          // the saxes answer the brass with their own riff underneath
+          const answer = counterRiff.map((n) => ({ ...n, bar: off + n.bar, vel: Math.min(0.9, n.vel + 0.1) })).filter((n) => n.bar >= from && n.bar < to);
+          harmonise(s, 'jzSaxes', answer, (bar, beat) => chordAt(bars[bar].chords, beat), 4, 0.85, true, true, true);
         } else if (st?.pit) {
           playMelody(s, st.pit.strings, head, off, L, from, to, opts);
-          playMelody(s, st.pit.strings, head, off, L, from, to, { ...opts, octave: -12, vel: 0.8 });
-          playMelody(s, st.pit.winds, head, off, L, from, to, { ...opts, octave: 12, vel: 0.62 });
+          playMelody(s, st.pit.second ?? st.pit.strings, head, off, L, from, to, { ...opts, octave: -12, vel: 0.8 });
+          playMelody(s, st.pit.winds, head, off, L, from, to, { ...opts, octave: 0, vel: 0.62 });
         } else {
           playMelody(s, leadRig, head, off, L, from, to, opts);
           if (st?.counter?.high === 'jzTrumpet' && plan.style === 'bebop') playMelody(s, 'jzTrumpet', head, off, L, from, to, { ...opts, vel: 0.9 });
@@ -764,7 +795,7 @@ export function composeTune(plan: TunePlan): ComposedTune {
       const ctx = lineContext(plan, bars, 'jzAlto', 74, isBluesForm(plan));
       const line = improvise(ctx, from * 4, to * 4, 'swing', rng(hashSeed(plan.seed, 'soli')), { prev: 74, lastPhrase: [] }, 1.15);
       const mel = line.map((n) => { const bar = Math.floor(n.at / 4 + 1e-6); return { bar, beat: n.at - bar * 4, len: n.len, midi: n.midi, vel: n.vel }; });
-      harmonise(s, 'jzSaxes', mel, (bar, beat) => chordAt(bars[bar].chords, beat), 4, 1.0, true, true);
+      harmonise(s, 'jzSaxes', mel, (bar, beat) => chordAt(bars[bar].chords, beat), 4, 1.0, true, true, true);
     }
     if (sec.kind === 'solo' || sec.kind === 'trade') {
       // the solo: one long improvised line across the section, in the player's dialect
@@ -801,6 +832,8 @@ export function composeTune(plan: TunePlan): ComposedTune {
   const bgRiff = st && (st.sections || plan.style === 'kc') ? shoutRiff({ ...plan, seed: (plan.seed ^ 0xb6) >>> 0 }, st, 68) : [];
   for (const sec of plan.sections) {
     if (sec.kind !== 'solo' || !bgRiff.length) continue;
+    // the band lays out behind a piano, guitar or vibes solo (horn riffs would bury it)
+    if (sec.soloist && COMP_RIGS.has(sec.soloist)) continue;
     const startChorus = sec.bars > L ? 1 : 0;
     const from = sec.startBar + startChorus * L + (startChorus ? 0 : Math.floor(L / 2));
     const to = sec.startBar + sec.bars;
@@ -831,7 +864,7 @@ export function composeTune(plan: TunePlan): ComposedTune {
         const midi = strong && !chordPcs(c).includes(pc(n.midi)) ? nearest(guideTones(c)[0], n.midi) : n.midi;
         return { ...n, bar, midi, len: Math.min(n.len, 2) };
       }).filter((n) => n.bar < sec.startBar + sec.bars);
-      if (st?.sections) harmonise(s, 'jzSaxes', notes, (bar, beat) => chordAt(bars[bar].chords, beat), 4, 1, true, true);
+      if (st?.sections) harmonise(s, 'jzSaxes', notes, (bar, beat) => chordAt(bars[bar].chords, beat), 4, 1, true, true, true);
       else if (st?.pit) playMelody(s, st.pit.strings, notes, 0, L, sec.startBar, sec.startBar + sec.bars);
       else playMelody(s, leadRig, notes, 0, L, sec.startBar, sec.startBar + sec.bars);
     }
@@ -860,13 +893,16 @@ export function composeTune(plan: TunePlan): ComposedTune {
     }
     // big band: brass punches behind the head, saxes pad behind solos
     if (st?.sections && (k === 'head' || k === 'headOut' || k === 'tag')) brassPunches(s, b, hits, 0.56 + 0.2 * b.energy);
-    if (st?.sections && k === 'solo' && b.chorusNo === 0 && (b.chartBar % 8) >= 4) {
+    if (st?.sections && k === 'solo' && b.chorusNo === 0 && (b.chartBar % 8) >= 4 && !(b.sec.soloist && COMP_RIGS.has(b.sec.soloist))) {
       const c = b.chords.chords[0].chord;
       s.chord('jzSaxes', rootlessVoicing(c, 64, true, 4), b.index, 0, 3.8, 0.3);
     }
     // Broadway: horns pad, brass hits close each phrase
     if (st?.pit && (k === 'head' || k === 'headOut' || k === 'solo' || k === 'tag')) {
       for (const slot of b.chords.chords) s.chord(st.pit.horns, guideTones(slot.chord).map((p) => nearest(p, 58)), b.index, slot.beat, slot.beats * 0.95, 0.32);
+      // violas and cellos hold the harmony under the violins' tune (in solos, the whole section, softly)
+      if (k === 'solo') for (const slot of b.chords.chords) s.strings(slot.chord, b.index, slot.beat, slot.beats * 0.97, 0.2, 76, !!st.modernHarmony);
+      else for (const slot of b.chords.chords) s.strings(slot.chord, b.index, slot.beat, slot.beats * 0.97, 0.3, 62, !!st.modernHarmony, [0, 1]); // under the 2nd violins' octave
       if ((b.chartBar % 8) === 7) {
         const c = chordAt(b.chords, 2.5);
         s.chord('jzTrumpets', sectionVoicing(c, nearest(guideTones(c)[1], 76), 4, true, false), b.index, 2.5, 0.5, 0.6);
@@ -875,7 +911,7 @@ export function composeTune(plan: TunePlan): ComposedTune {
     }
     // after hours: a soft string pad underneath everything
     if (plan.style === 'after-hours' && k !== 'intro') {
-      for (const slot of b.chords.chords) s.chord('stringOrchestra', rootlessVoicing(slot.chord, 60, true, 4), b.index, slot.beat, slot.beats * 0.98, 0.22);
+      for (const slot of b.chords.chords) s.strings(slot.chord, b.index, slot.beat, slot.beats * 0.98, 0.22, 72, true);
     }
     // trades: the drummer's four bars answer the soloist's
     if (k === 'trade' && Math.floor(b.inSec / 4) % 2 === 1) {
@@ -892,7 +928,7 @@ export function composeTune(plan: TunePlan): ComposedTune {
         s.chord('jzTrombones', sectionVoicing(c, top - 7, 3, true, true), b.index, 0, 7, 0.78);
         s.chord('jzSaxes', sectionVoicing(c, top - 3, 4, true, true), b.index, 0, 7, 0.74);
       } else if (st?.pit) {
-        s.chord(st.pit.strings, sectionVoicing(c, top, 4, true, true), b.index, 0, 7.5, 0.72);
+        s.strings(c, b.index, 0, 7.5, 0.72, top, true);
         s.chord(st.pit.horns, guideTones(c).map((p) => nearest(p, 58)), b.index, 0, 7.5, 0.6);
       } else if (st) {
         s.note(leadRig, nearest(pc(c.root + (r3(c))), leadCentre), b.index, 0, 7, 0.66);
@@ -946,7 +982,7 @@ function textureAt(b: Bar): SectionTexture | undefined {
   return inside ? tex : undefined;
 }
 
-const COMP_RIGS = new Set<OpusRigId>(['jzPiano', 'jzUpright', 'jzGuitar', 'jzBanjo', 'jzVibes', 'jzElecGuitar', 'stringOrchestra']);
+const COMP_RIGS = new Set<OpusRigId>(['jzPiano', 'jzUpright', 'jzGuitar', 'jzBanjo', 'jzVibes', 'jzElecGuitar', 'stringOrchestra', 'violin1']);
 
 function memberPlays(m: TextureMember, rig: OpusRigId, lead: OpusRigId, st: JazzStyle | null): boolean {
   switch (m) {

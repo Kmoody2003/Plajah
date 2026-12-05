@@ -34,7 +34,7 @@ export interface JazzStyle {
   /** Big-band sections; when present the head is harmonised and there is a shout chorus. */
   sections?: { saxes: true; trumpets: true; trombones: true; bari?: true };
   /** Broadway pit: strings play the tune, winds double, horns pad. */
-  pit?: { strings: OpusRigId; winds: OpusRigId; horns: OpusRigId };
+  pit?: { strings: OpusRigId; second?: OpusRigId; winds: OpusRigId; horns: OpusRigId };
   bass: { rig: JazzRigId; feel: BassFeel };
   comp: { rig: JazzRigId; feel: CompFeel };
   /** Four-to-the-bar chord strummer (banjo in the 1920s, guitar in the swing era). */
@@ -100,8 +100,8 @@ export const JAZZ_STYLES: Record<JazzStyleId, JazzStyle> = {
   broadway: {
     id: 'broadway', stop: 'Broadway', place: 'Eight o’clock curtain on the Great Street', years: [1927, 1957],
     bpm: [108, 160], swing: [0.56, 0.62], forms: ['abac', 'aaba'], soloChoruses: [0, 1],
-    lead: 'stringOrchestra', soloists: ['jzClarinet', 'jzTrumpet', 'jzAlto'],
-    pit: { strings: 'stringOrchestra', winds: 'flute', horns: 'frenchHorn' },
+    lead: 'violin1', soloists: ['jzClarinet', 'jzTrumpet', 'jzAlto'],
+    pit: { strings: 'violin1', second: 'violin2', winds: 'flute', horns: 'frenchHorn' },
     bass: { rig: 'jzBass', feel: 'two-beat' }, comp: { rig: 'jzPiano', feel: 'charleston' },
     drums: 'show', modernHarmony: true, blues: false, venue: 'marquee-theatre',
     look: { bg: '#140a12', glow: '#ffcf6e', accent: '#d2344e', ink: '#fff2dc', grain: 0.08, motif: 'marquee' },
@@ -180,5 +180,5 @@ export const RIG_LABEL: Partial<Record<OpusRigId, string>> = {
   jzSaxes: 'saxophones', jzTrombone: 'trombone', jzTrombones: 'trombones', jzTuba: 'sousaphone',
   jzBanjo: 'banjo', jzGuitar: 'guitar', jzBass: 'bass', jzPiano: 'piano', jzUpright: 'piano',
   jzKick: 'drums', jzSnare: 'drums', jzBlock: 'drums', jzRide: 'drums', jzHat: 'drums', jzCrash: 'drums', jzTom: 'drums', jzVibes: 'vibraphone',
-  stringOrchestra: 'strings', flute: 'flute', frenchHorn: 'horns',
+  stringOrchestra: 'strings', violin1: 'strings', violin2: 'strings', viola: 'strings', cello: 'strings', flute: 'flute', frenchHorn: 'horns',
 };
