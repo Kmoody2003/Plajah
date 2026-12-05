@@ -2961,19 +2961,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         || (p as any)?.childState === 'SCHOOL_PROVISIONED' || !!(p as any)?.provisionedByTeacherUid;
       return { view: studentLike ? 'STUDENT_HOME' : 'ACADEMIA_HOME', theme };
     }
-    const isMobileDevice = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 640;
-    if (isMobileDevice) return { view: 'MUSIC', theme: 'PHONE' };
-    const expRouteMap: Record<ExperienceMode, AppView> = {
-      RAW_DOG:          'DASHBOARD',
-      MUSIC_CREATOR:    'MUSIC',
-      WRITER:           'BOOKS',
-      SPORTS_FAN:       'PLAJAH_SPORTS',
-      STORY_TELLER:     'MOVIES_TV',
-      CONTENT_CREATOR:  'VIDEOS',
-      SCIENCE_ENGINEER: 'PLAJAH_LABS',
-    };
-    const expMode = userProfile?.experienceMode;
-    return { view: expMode ? (expRouteMap[expMode] ?? 'DASHBOARD') : 'DASHBOARD', theme };
+    // Plajah Social is the main street (12-05): phones and desktops open on the feed; Front Row,
+    // Chora and every other app are launch points off it.
+    return { view: 'FEED', theme };
   };
 
   const handleEnterApp = () => {
@@ -3599,15 +3589,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               shellNextEnabled: shellNext.enabled,
             });
 
-            if (nextView === 'USER_PROFILE') {
-              setViewedUserId(u.uid);
-              setInitialProfileTab(undefined);
-              return 'USER_PROFILE';
-            }
-
             if (getPlatformInfo().isTV) return getTvHome();
-            if (isMobileDevice) return 'MUSIC';
-            return 'DASHBOARD';
+            return nextView;
           }
           return prev;
         });
@@ -3648,7 +3631,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             || (p as any)?.childState === 'SCHOOL_PROVISIONED' || !!(p as any)?.provisionedByTeacherUid;
           const landing: AppView = studentLike ? 'STUDENT_HOME' : 'ACADEMIA_HOME';
           setViewInternal(prev => {
-            if (prev === 'DASHBOARD' || prev === 'MUSIC') {
+            if (prev === 'DASHBOARD' || prev === 'MUSIC' || prev === 'FEED') {
               if (historyStackRef.current.length <= 1) {
                 historyStackRef.current = [landing];
                 window.history.replaceState({ view: landing }, '', window.location.pathname + window.location.search + window.location.hash);
@@ -5450,22 +5433,11 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 </Suspense>
               ) : (
               <>
-              {((n: number) => {
-                // Elevate pages keep one ad under the org news. Everywhere else the column is two cells, always two
-                // different ads: the top one follows the person in view when there is one.
-                const topIdx = adSlotIdx % n;
-                let bottom = adSlotIdx2;
-                for (let k = 0; k < n && adSlots.length > 1; k++) {
-                  const cand = adSlots[bottom % n] as any;
-                  const sameAsTop = bottom % n === topIdx;
-                  const sameAsCtx = !!(ctxSlot && cand?.profile?.uid && cand.profile.uid === (ctxSlot as any).profile?.uid);
-                  if (!sameAsTop && !sameAsCtx) break;
-                  bottom++;
-                }
-                return railOrg
-                  ? [{ idx: adSlotIdx, forced: undefined as AdSlot | undefined }]
-                  : [{ idx: adSlotIdx, forced: (ctxSlot || undefined) as AdSlot | undefined }, { idx: bottom, forced: undefined as AdSlot | undefined }];
-              })(adSlots.length || 1).map((cell, cellN, cells) => (
+              {(() => {
+                // One full-height ad in the column (Kenne, 12-05). It follows the person in view when there is one;
+                // Elevate pages keep their single ad under the org news.
+                return [{ idx: adSlotIdx, forced: (railOrg ? undefined : (ctxSlot || undefined)) as AdSlot | undefined }];
+              })().map((cell, cellN, cells) => (
               <div
                 key={cellN}
                 // pj-dark-stage: every rail ad is full-bleed artwork, so its text stays light in Light/Pastel too.
