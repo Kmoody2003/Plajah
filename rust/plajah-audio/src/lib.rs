@@ -55,6 +55,13 @@ mod spatial;
 mod tables;
 mod voice;
 mod volta;
+mod brass;
+mod brass_tables;
+mod brass_habits;
+#[cfg(test)]
+mod brass_tests;
+#[cfg(test)]
+mod brass_design;
 
 use engine::Engine;
 use spatial::{IamfRole, Layout, Position};
