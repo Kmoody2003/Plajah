@@ -487,3 +487,29 @@ fn sax_fix_one_note() {
     }
     eprintln!("BEST {best:?}");
 }
+
+/// Cost of one held SaxCore voice (native), per audio second: `cargo test --release sax_cost -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn sax_cost() {
+    let sr = 44100.0f32;
+    for variant in 0..4usize {
+        let mut s = SaxCore::new(sr);
+        let c = SaxControls { variant, dynamic: 0.6, vib_depth: 0.4, vib_delay_s: 0.2, ..Default::default() };
+        s.trigger([65.0, 58.0, 46.0, 72.0][variant], c, false, 99);
+        let n = (4.0 * sr) as usize;
+        let t0 = std::time::Instant::now();
+        let mut acc = 0.0f32;
+        for _ in 0..n {
+            acc += s.render(0.0);
+        }
+        let held = t0.elapsed().as_secs_f32() / 4.0;
+        s.release();
+        let t0 = std::time::Instant::now();
+        for _ in 0..n {
+            acc += s.render(0.0);
+        }
+        let tail = t0.elapsed().as_secs_f32() / 4.0;
+        eprintln!("sax {}: held {held:.4} s/s, after release {tail:.4} s/s, quiet {} ({acc:.1})", SAX_NAMES[variant], s.is_quiet());
+    }
+}

@@ -194,6 +194,10 @@ struct Bank {
     a: [C64; MAXM],
     e: [C64; MAXM],
     x: [C64; MAXM],
+    w: [C64; MAXM],      // e·(x + h0) from v(), reused by step()
+    e_base: [C64; MAXM], // exact exp(s·dt·scale0)
+    scale0: f64,
+    a_re_sum: f64,
     r0: f64,
     zeff: f64,
     scale: f64, // the frequency scale the E's were computed for
@@ -202,7 +206,7 @@ struct Bank {
 
 impl Bank {
     fn empty() -> Self {
-        Bank { n: 0, sig: [0.0; MAXM], om: [0.0; MAXM], a: [C64::ZERO; MAXM], e: [C64::ZERO; MAXM], x: [C64::ZERO; MAXM], r0: 0.0, zeff: 0.0, scale: 0.0, note: 0 }
+        Bank { n: 0, sig: [0.0; MAXM], om: [0.0; MAXM], a: [C64::ZERO; MAXM], e: [C64::ZERO; MAXM], x: [C64::ZERO; MAXM], w: [C64::ZERO; MAXM], e_base: [C64::ZERO; MAXM], scale0: 0.0, a_re_sum: 0.0, r0: 0.0, zeff: 0.0, scale: 0.0, note: 0 }
     }
     fn load(&mut self, note: &SaxNote, idx: usize) {
         self.n = note.modes.len().min(MAXM);
@@ -213,7 +217,9 @@ impl Bank {
             self.x[i] = C64::ZERO;
         }
         self.r0 = note.r0 as f64;
+        self.a_re_sum = (0..self.n).map(|i| self.a[i].re).sum();
         self.scale = 0.0;
+        self.scale0 = 0.0;
         self.note = idx;
     }
     /// Discretise at step dt with all resonances scaled by `scale` (embouchure / bend).
@@ -222,32 +228,47 @@ impl Bank {
             return;
         }
         self.scale = scale;
-        let mut z = self.r0.max(0.0);
-        for i in 0..self.n {
-            let s = C64::new(self.sig[i] * scale, self.om[i] * scale);
-            self.e[i] = (s * dt).exp();
-            // Residues scale with the frequency (Z keeps its shape when every resonance moves).
-            z += 2.0 * (self.a[i] * scale).re * 0.5 * dt;
+        // Exact exponentials only when the scale has moved far; in between, the change is a small
+        // factor exp(s·dt·δ) taken to third order (relative error < 1e-10 for |δ| < 0.004), so
+        // vibrato and bends cost a few multiplies per mode instead of an exp, cos and sin.
+        let d = scale - self.scale0;
+        if self.scale0 == 0.0 || d.abs() > 0.004 {
+            self.scale0 = scale;
+            for i in 0..self.n {
+                let s = C64::new(self.sig[i] * scale, self.om[i] * scale);
+                self.e_base[i] = (s * dt).exp();
+                self.e[i] = self.e_base[i];
+            }
+        } else {
+            let k = dt * d;
+            for i in 0..self.n {
+                let x = C64::new(self.sig[i] * k, self.om[i] * k);
+                let x2 = x * x;
+                let f = C64::new(1.0 + x.re + 0.5 * x2.re, x.im + 0.5 * x2.im) + x2 * x * (1.0 / 6.0);
+                self.e[i] = self.e_base[i] * f;
+            }
         }
-        self.zeff = z.max(0.02);
+        // Residues scale with the frequency (Z keeps its shape when every resonance moves).
+        self.zeff = (self.r0.max(0.0) + scale * dt * self.a_re_sum).max(0.02);
     }
     /// Past-only part of p: p = v + zeff·u.
     #[inline]
-    fn v(&self, u_prev: f64, dt: f64) -> f64 {
+    fn v(&mut self, u_prev: f64, dt: f64) -> f64 {
         let mut v = 0.0;
         let h = 0.5 * dt * u_prev;
         for i in 0..self.n {
             let w = self.e[i] * (self.x[i] + C64::new(h, 0.0));
-            v += 2.0 * (self.a[i] * self.scale * w).re;
+            self.w[i] = w;
+            v += self.a[i].re * w.re - self.a[i].im * w.im;
         }
-        v
+        2.0 * self.scale * v
     }
     #[inline]
-    fn step(&mut self, u_prev: f64, u: f64, dt: f64) {
-        let h0 = 0.5 * dt * u_prev;
+    /// Advance the modes; needs the `w` that `v()` just computed for the same `u_prev`.
+    fn step(&mut self, u: f64, dt: f64) {
         let h1 = 0.5 * dt * u;
         for i in 0..self.n {
-            self.x[i] = self.e[i] * (self.x[i] + C64::new(h0, 0.0)) + C64::new(h1, 0.0);
+            self.x[i] = C64::new(self.w[i].re + h1, self.w[i].im);
         }
     }
 }
@@ -299,14 +320,16 @@ pub struct SaxCore {
     bend: f64,
     bend_target: f64,
     // output
-    hb: [f64; HB_N],
+    hb: [f32; 2 * HB_N],
     hb_pos: usize,
     hb_phase: bool,
-    hb_taps: [f64; HB_N],
+    hb_taps: [f32; HB_N],
     fir: [[f64; FIR_N]; 2],
+    /// the same taps reversed, in f32, for the per-sample dot product (vectorizes)
+    firr: [[f32; FIR_N]; 2],
     fir_cur: usize,
     fir_x: f64, // crossfade weight for the new FIR
-    hist: [f64; FIR_N],
+    hist: [f32; 2 * FIR_N],
     hist_pos: usize,
     norm: f64,
     level: f64,
@@ -361,14 +384,15 @@ impl SaxCore {
             period_est: 0.0,
             bend: 1.0,
             bend_target: 1.0,
-            hb: [0.0; HB_N],
+            hb: [0.0; 2 * HB_N],
             hb_pos: 0,
             hb_phase: false,
             hb_taps: [0.0; HB_N],
             fir: [[0.0; FIR_N]; 2],
+            firr: [[0.0; FIR_N]; 2],
             fir_cur: 0,
             fir_x: 1.0,
-            hist: [0.0; FIR_N],
+            hist: [0.0; 2 * FIR_N],
             hist_pos: 0,
             norm: 1.0,
             level: 0.0,
@@ -388,16 +412,17 @@ impl SaxCore {
         self.dt = 0.5 / self.sr;
         // Halfband lowpass at a quarter of the core rate: windowed sinc.
         let m = (HB_N - 1) as f64 / 2.0;
+        let mut taps = [0.0f64; HB_N];
         let mut sum = 0.0;
         for i in 0..HB_N {
             let x = i as f64 - m;
             let sinc = if x == 0.0 { 1.0 } else { (std::f64::consts::PI * x * 0.45).sin() / (std::f64::consts::PI * x * 0.45) };
             let w = 0.42 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (HB_N - 1) as f64).cos() + 0.08 * (4.0 * std::f64::consts::PI * i as f64 / (HB_N - 1) as f64).cos();
-            self.hb_taps[i] = sinc * w;
-            sum += self.hb_taps[i];
+            taps[i] = sinc * w;
+            sum += taps[i];
         }
-        for t in self.hb_taps.iter_mut() {
-            *t /= sum;
+        for i in 0..HB_N {
+            self.hb_taps[i] = (taps[i] / sum) as f32;
         }
     }
 
@@ -478,6 +503,7 @@ impl SaxCore {
         for i in 0..FIR_N {
             let fade = if i > FIR_N * 3 / 4 { 0.5 + 0.5 * (std::f64::consts::PI * (i - FIR_N * 3 / 4) as f64 / (FIR_N / 4) as f64).cos() } else { 1.0 };
             self.fir[slot][i] = self.fft_a[i].re / FFT_N as f64 * fade;
+            self.firr[slot][FIR_N - 1 - i] = self.fir[slot][i] as f32;
         }
     }
 
@@ -580,27 +606,23 @@ impl SaxCore {
 
     /// One host-rate sample.
     pub fn render(&mut self, mod_wheel: f32) -> f32 {
+        if self.is_quiet() {
+            return 0.0; // rung out: nothing left to compute until the next note
+        }
         let a = self.core_sample(mod_wheel);
-        self.push_hb(a);
+        self.store_hb(a); // the decimator's output is only needed every other core sample
         let b = self.core_sample(mod_wheel);
         let y = self.push_hb(b);
-        // radiation filter (with a crossfade after a slur)
-        self.hist[self.hist_pos] = y;
-        let mut o_new = 0.0;
-        let mut o_old = 0.0;
-        let fc = &self.fir[self.fir_cur];
-        let fo = &self.fir[1 - self.fir_cur];
+        // radiation filter (with a crossfade after a slur); history kept twice so the
+        // convolution runs over one contiguous slice, newest last
+        let p = self.hist_pos;
+        self.hist[p] = y as f32;
+        self.hist[p + FIR_N] = y as f32;
+        let win = &self.hist[p + 1..p + 1 + FIR_N];
         let crossing = self.fir_x < 1.0;
-        let mut j = self.hist_pos;
-        for i in 0..FIR_N {
-            let h = self.hist[j];
-            o_new += fc[i] * h;
-            if crossing {
-                o_old += fo[i] * h;
-            }
-            j = if j == 0 { FIR_N - 1 } else { j - 1 };
-        }
-        self.hist_pos = (self.hist_pos + 1) % FIR_N;
+        let o_new = dot(&self.firr[self.fir_cur], win) as f64;
+        let o_old = if crossing { dot(&self.firr[1 - self.fir_cur], win) as f64 } else { 0.0 };
+        self.hist_pos = if p + 1 == FIR_N { 0 } else { p + 1 };
         let out = if crossing {
             self.fir_x = (self.fir_x + 1.0 / (0.012 * self.sr)).min(1.0);
             o_new * self.fir_x + o_old * (1.0 - self.fir_x)
@@ -614,16 +636,17 @@ impl SaxCore {
     }
 
     #[inline]
+    fn store_hb(&mut self, x: f64) {
+        let p = self.hb_pos;
+        self.hb[p] = x as f32;
+        self.hb[p + HB_N] = x as f32;
+        self.hb_pos = if p + 1 == HB_N { 0 } else { p + 1 };
+    }
+    #[inline]
     fn push_hb(&mut self, x: f64) -> f64 {
-        self.hb[self.hb_pos] = x;
-        self.hb_pos = (self.hb_pos + 1) % HB_N;
-        let mut s = 0.0;
-        let mut j = self.hb_pos;
-        for i in 0..HB_N {
-            s += self.hb_taps[i] * self.hb[j];
-            j = (j + 1) % HB_N;
-        }
-        s
+        self.store_hb(x);
+        // oldest first, as the taps were laid out
+        dot(&self.hb_taps, &self.hb[self.hb_pos..self.hb_pos + HB_N]) as f64
     }
 
     #[inline]
@@ -733,9 +756,9 @@ impl SaxCore {
         };
         let u = ub + u_r;
         let p = v + z * u;
-        self.banks[bc].step(self.u_prev, u, dt);
+        self.banks[bc].step(u, dt);
         if w < 1.0 && self.banks[bo].n > 0 {
-            self.banks[bo].step(self.u_prev, u, dt);
+            self.banks[bo].step(u, dt);
         }
         if w < 1.0 {
             self.xfade = (w + self.xfade_inc).min(1.0);
@@ -774,6 +797,27 @@ impl SaxCore {
         }
         self.zc_last = self.zc_lp;
     }
+}
+
+/// Dot product with eight running sums, so the compiler can use SIMD (a single running sum
+/// has to be added strictly in order and can't be vectorized).
+#[inline]
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let n = a.len().min(b.len());
+    let (a, b) = (&a[..n], &b[..n]);
+    let mut acc = [0.0f32; 8];
+    let mut ca = a.chunks_exact(8);
+    let mut cb = b.chunks_exact(8);
+    for (x, y) in (&mut ca).zip(&mut cb) {
+        for k in 0..8 {
+            acc[k] += x[k] * y[k];
+        }
+    }
+    let mut s = 0.0;
+    for (x, y) in ca.remainder().iter().zip(cb.remainder()) {
+        s += x * y;
+    }
+    s + (acc[0] + acc[4]) + (acc[1] + acc[5]) + (acc[2] + acc[6]) + (acc[3] + acc[7])
 }
 
 /// In-place radix-2 FFT (forward when `fwd`), `tmp` scratch of the same length.
