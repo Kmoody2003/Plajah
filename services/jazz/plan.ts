@@ -16,7 +16,117 @@ import { swingAt } from './feel';
 import { HOUR_STOPS, JAZZ_STYLES, NIGHT_STOPS, RIG_LABEL, type JazzStyleId } from './styles';
 import type { AcousticVenueId, OpusRigId } from '../opus/types';
 
-export type SectionKind = 'intro' | 'verse' | 'head' | 'ensemble' | 'solo' | 'soli' | 'trade' | 'shout' | 'headOut' | 'rideOut' | 'tag' | 'ending';
+export type SectionKind = 'intro' | 'verse' | 'head' | 'ensemble' | 'solo' | 'soli' | 'trade' | 'shout' | 'headOut' | 'rideOut' | 'tag' | 'cadenza' | 'ending';
+
+/** Who plays in a thinned-out stretch (everyone else lays out). `lead` is the featured player. */
+export type TextureMember = 'lead' | 'bass' | 'drums' | 'comp' | 'piano';
+
+/**
+ * An arranger's texture: the first `bars` bars of a section (all of it if unset) played by only
+ * some of the band. A solo piano intro, a horn and bass alone for the first eight, a chorus where
+ * the piano strolls, a drum break into the shout, an unaccompanied cadenza.
+ */
+export interface SectionTexture {
+  keep: TextureMember[];
+  lead: OpusRigId;
+  bars?: number;
+  /** The lead improvises a line here (intros and cadenzas have no written part for it). */
+  line?: boolean;
+  /** The texture covers the section's last `bars` bars instead of its first. */
+  atEnd?: boolean;
+}
+
+// ── The arranger ──────────────────────────────────────────────────────────────────────────────
+// Not every chorus is the whole band. Each tune gets a few textural choices, the kind an arranger
+// or a band leader calls on the stand, weighted by era: ballads open on solo piano and close on
+// an unaccompanied cadenza, bebop heads start with bass and drums, cool soloists stroll without
+// the piano, a big band stops dead for a drum break before the shout.
+
+type IntroKind = 'band' | 'piano' | 'rhythm' | 'horn' | 'duo';
+const INTRO_LABEL: Record<IntroKind, string> = {
+  band: 'Intro', piano: 'Intro, piano alone', rhythm: 'Intro, bass and drums', horn: 'Intro, the horn alone', duo: 'Intro, piano and bass',
+};
+
+interface Arrangement {
+  introKind: IntroKind;
+  intro?: Omit<SectionTexture, 'lead'> & { lead: OpusRigId | 'lead' };
+  headOpen?: { keep: TextureMember[]; label: string };
+  /** Per solo: how its first stretch is thinned (decided as the solos are laid out). */
+  soloDraw: number[];
+  drumBreak: boolean;
+  cadenza?: OpusRigId | 'lead';
+}
+
+type Weights<T extends string> = Partial<Record<T, number>>;
+function choose<T extends string>(r: () => number, w: Weights<T>, fallback: T): T {
+  let x = r();
+  for (const [k, v] of Object.entries(w) as Array<[T, number]>) { if ((x -= v) < 0) return k; }
+  return fallback;
+}
+
+function arrangeTune(seed: number, styleId: JazzStyleId, slow: boolean, blues: boolean): Arrangement {
+  const r = rng(hashSeed(seed, 'arranger'));
+  const st = JAZZ_STYLES[styleId];
+  const small = !st.sections && !st.pit;
+  const introW: Record<JazzStyleId, Weights<IntroKind>> = {
+    nola: { piano: 0.08, horn: 0.06 },
+    'classic-blues': { piano: 0.35, horn: 0.08 },
+    kc: { piano: 0.32, rhythm: 0.12 },
+    'big-band': { piano: 0.22, rhythm: 0.1 },
+    broadway: { piano: 0.15 },
+    bebop: { rhythm: 0.25, piano: 0.08, horn: 0.06 },
+    cool: { piano: 0.25, duo: 0.15, rhythm: 0.12 },
+    'after-hours': { piano: 0.38, rhythm: 0.12 },
+  };
+  const w = { ...introW[styleId] };
+  if (slow) w.piano = Math.min(0.45, (w.piano ?? 0) + 0.08);
+  const introKind = choose<IntroKind>(r, w, 'band');
+  const intro: Arrangement['intro'] =
+    introKind === 'piano' ? { keep: ['lead'], lead: st.comp.rig, line: true }
+    : introKind === 'rhythm' ? { keep: ['bass', 'drums'], lead: 'jzBass' }
+    : introKind === 'horn' ? { keep: ['lead'], lead: 'lead', line: true }
+    : introKind === 'duo' ? { keep: ['lead', 'bass'], lead: st.comp.rig, line: true }
+    : undefined;
+
+  // the first eight of the head, lighter: horn with bass, or with the piano on a ballad
+  let headOpen: Arrangement['headOpen'];
+  const ho = r();
+  if (small && st.lead !== 'jzPiano') {
+    if (slow && ho < 0.3) headOpen = { keep: ['lead', 'piano'], label: 'horn and piano' };
+    else if ((styleId === 'cool' || styleId === 'after-hours' || styleId === 'bebop') && ho < 0.22) headOpen = { keep: ['lead', 'bass'], label: 'horn and bass' };
+    else if (styleId === 'bebop' && ho < 0.34) headOpen = { keep: ['lead', 'bass', 'drums'], label: 'no piano' };
+  }
+
+  // only some tunes thin out a solo at all (bebop and cool most, the dance bands least)
+  const gate: Record<JazzStyleId, number> = { nola: 0.3, 'classic-blues': 0.35, kc: 0.38, 'big-band': 0.25, broadway: 0.15, bebop: 0.5, cool: 0.45, 'after-hours': 0.25 };
+  const thinSolos = r() < gate[styleId];
+  const soloDraw = Array.from({ length: 8 }, () => (thinSolos ? r() : 1));
+  const drumBreak = (st.sections ? r() < 0.35 : styleId === 'kc' ? r() < 0.22 : styleId === 'nola' ? r() < 0.25 : styleId === 'bebop' ? r() < 0.1 : false) && !blues;
+  const cad = r();
+  const cadOdds = slow ? 0.3 : styleId === 'cool' || styleId === 'after-hours' || styleId === 'broadway' ? 0.22 : styleId === 'bebop' ? 0.06 : 0.1;
+  // one player alone: in a big band, a sax soloist steps out of the section
+  const cadHorn = st.sections ? st.soloists.find((x) => x === 'jzTenor' || x === 'jzAlto') ?? st.soloists[0] : 'lead';
+  const cadenza = cad < cadOdds && !st.pit ? (r() < 0.25 && small ? st.comp.rig : cadHorn) : undefined;
+  return { introKind, intro, headOpen, soloDraw, drumBreak, cadenza };
+}
+
+/** A solo's first stretch: unaccompanied stride, strolling without the piano, or horn and bass. */
+function soloTexture(arr: Arrangement, who: OpusRigId, i: number, L: number, styleId: JazzStyleId): { texture: SectionTexture; label: string } | null {
+  const x = arr.soloDraw[i % arr.soloDraw.length];
+  const span = Math.min(L, L >= 32 ? 16 : L);
+  const comping = who === 'jzPiano' || who === 'jzUpright' || who === 'jzGuitar' || who === 'jzElecGuitar' || who === 'jzVibes' || who === 'jzBanjo';
+  if (who === 'jzPiano' || who === 'jzUpright') {
+    const odds = styleId === 'nola' || styleId === 'classic-blues' || styleId === 'kc' ? 0.25 : styleId === 'after-hours' || styleId === 'cool' ? 0.18 : 0.08;
+    if (x < odds) return { texture: { keep: ['lead'], lead: who, bars: span }, label: 'alone' };
+    if (x < odds + 0.15) return { texture: { keep: ['lead', 'bass'], lead: who, bars: span }, label: 'with bass' };
+    return null;
+  }
+  if (comping) return null;
+  const stroll = styleId === 'bebop' || styleId === 'cool' ? 0.3 : styleId === 'kc' ? 0.15 : styleId === 'after-hours' ? 0.1 : 0;
+  if (x < stroll) return { texture: { keep: ['lead', 'bass', 'drums'], lead: who, bars: L }, label: 'strolling, no piano' };
+  if (x < stroll + (styleId === 'bebop' || styleId === 'cool' ? 0.1 : 0.04)) return { texture: { keep: ['lead', 'bass'], lead: who, bars: Math.min(8, L) }, label: 'with bass' };
+  return null;
+}
 
 export interface TuneSection {
   kind: SectionKind;
@@ -29,6 +139,7 @@ export interface TuneSection {
   /** Semitones the section is lifted (Broadway's last eight). */
   keyShift: number;
   label: string;
+  texture?: SectionTexture;
 }
 
 export interface TunePlan {
@@ -164,6 +275,7 @@ export function planTune(seed: number, styleId: JazzStyleId, opts: PlanOptions =
 
   // a tag ending (the turnaround three times and out) on about a third of the swing-era tunes
   const tag = !isBlues && styleId !== 'nola' && styleId !== 'classic-blues' && r() < 0.35;
+  const arr = arrangeTune(seed, styleId, ballad || bpm < 84, isBlues);
   const build = (soloChorusesEach: number[], withExtras: boolean): TuneSection[] => {
     const out: TuneSection[] = [];
     let bar = 0;
@@ -171,18 +283,30 @@ export function planTune(seed: number, styleId: JazzStyleId, opts: PlanOptions =
       out.push({ kind, startBar: bar, bars, chartOffset: 0, keyShift: 0, label: '', ...extra });
       bar += bars;
     };
-    add('intro', intro.length, { label: 'Intro' });
+    let thinnedSolo = false;
+    const introTex = arr.intro ? { ...arr.intro, lead: arr.intro.lead === 'lead' ? st.lead : arr.intro.lead } : undefined;
+    add('intro', intro.length, { label: introTex ? INTRO_LABEL[arr.introKind] : 'Intro', texture: introTex });
     if (verse.length) add('verse', verse.length, { label: 'The verse' });
-    add('head', L * (isBlues ? 2 : 1), { label: 'The head' });
+    add('head', L * (isBlues ? 2 : 1), {
+      label: arr.headOpen ? `The head (${arr.headOpen.label})` : 'The head',
+      texture: arr.headOpen ? { keep: arr.headOpen.keep, lead: st.lead, bars: isBlues ? 4 : Math.min(8, L) } : undefined,
+    });
     if (styleId === 'nola' && withExtras) add('ensemble', L, { label: 'Everybody in' });
     soloChorusesEach.forEach((n, i) => {
       const who = order[i % order.length];
       if (n <= 0) return;
-      add('solo', L * n, { soloist: who, label: `${players[who] ?? 'Solo'}, ${RIG_LABEL[who] ?? 'solo'}` });
+      const tex = thinnedSolo ? null : soloTexture(arr, who, i, L, styleId);
+      if (tex) thinnedSolo = true;
+      add('solo', L * n, { soloist: who, label: `${players[who] ?? 'Solo'}, ${RIG_LABEL[who] ?? 'solo'}${tex ? ` (${tex.label})` : ''}`, texture: tex?.texture });
       if (st.sections && i === 0 && withExtras) add('soli', L, { label: 'Saxophone soli' });
     });
     if ((styleId === 'bebop' || styleId === 'kc') && withExtras) {
       add('trade', L, { soloist: order[0], label: 'Trading fours with the drums' });
+    }
+    if (arr.drumBreak && withExtras) {
+      // the bar before the out-chorus: the band stops and the drummer sets it up alone
+      const prev = out[out.length - 1];
+      if (prev && !prev.texture && prev.bars >= 4) out[out.length - 1] = { ...prev, texture: { keep: ['drums'], lead: 'jzSnare', bars: 1, atEnd: true } };
     }
     if (st.sections) {
       add('shout', L, { label: 'The shout chorus' });
@@ -195,6 +319,10 @@ export function planTune(seed: number, styleId: JazzStyleId, opts: PlanOptions =
       add('headOut', L * (isBlues ? 1 : 1), { label: 'The head, one more time' });
     }
     if (tag && withExtras) add('tag', 4, { label: 'The tag' });
+    if (arr.cadenza && withExtras) {
+      const who = arr.cadenza === 'lead' ? st.lead : arr.cadenza;
+      add('cadenza', 2, { soloist: who, label: `${players[who] ?? leader}, alone`, texture: { keep: ['lead'], lead: who, line: true } });
+    }
     add('ending', 2, { label: 'Ending' });
     return out;
   };

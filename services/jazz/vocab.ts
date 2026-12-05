@@ -428,14 +428,27 @@ export function improvise(ctx: LineContext, from: number, to: number, dialect: D
       last.midi = target(cEnd, last.midi, lo, hi, false);
     }
 
-    // dynamics: swing eighth weighting, peaks accented, energy lifts everything
+    // dynamics, the way a player tells it: each phrase has its own level (some said quietly,
+    // some leaned on), the line gets louder as it climbs and into its peak, swing eighths lean
+    // on the offbeat, inner on-beat notes of a run are ghosted, and the entrance is attacked.
     const top = Math.max(...phrase.map((n) => n.midi));
+    const bottom = Math.min(...phrase.map((n) => n.midi));
+    const span = Math.max(4, top - bottom);
+    const peakK = phrase.findIndex((n) => n.midi === top);
+    const said = 0.5 + 0.16 * e + (r() - 0.5) * 0.2;
     phrase.forEach((n, k) => {
       const off = n.at % 1 !== 0 && n.len <= 0.5;
       const mid = k > 0 && k < phrase.length - 1 && n.len <= 0.5;
-      n.vel = Math.max(0.3, Math.min(0.92, 0.52 + 0.16 * e + eighthAccent(off, mid, n.midi === top, r())));
+      const climb = ((n.midi - bottom) / span - 0.5) * 0.12;
+      const arc = k <= peakK ? (peakK ? 0.05 * (k / peakK) : 0.05) : 0.05 - 0.09 * ((k - peakK) / Math.max(1, phrase.length - 1 - peakK));
+      let v = said + climb + arc + eighthAccent(off, mid, n.midi === top, r());
+      // a ghosted note: on the beat, inside a run, below its neighbours
+      const lower = mid && n.midi < phrase[k - 1].midi && n.midi <= phrase[k + 1].midi;
+      if (lower && !off && r() < 0.5) v -= 0.16;
+      if (k === 0 && n.len <= 1) v += 0.05;
+      n.vel = Math.max(0.2, Math.min(0.95, v));
     });
-    last.vel = Math.min(0.92, last.vel + (held ? -0.02 : 0.08));
+    last.vel = Math.min(0.95, last.vel + (held ? -0.02 : 0.08));
 
     out.push(...phrase);
     mem.prev = last.midi;

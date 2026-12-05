@@ -229,6 +229,9 @@ export interface OpusScore {
    * timing jitter, because the score already carries the band's swing and pocket.
    */
   groove?: boolean;
+  /** How the wind and brass chairs move a held note (vibrato, scoops, falls, breath); see
+   *  `services/opus/hornExpression.ts`. Unset = the engine's own fixed vibrato. */
+  hornFeel?: import('./hornExpression').HornFeel;
 }
 
 export interface OpusVenueSpec {

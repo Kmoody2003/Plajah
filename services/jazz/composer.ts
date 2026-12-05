@@ -21,11 +21,12 @@ import {
   TAGS, atOrAbove, chordAt, chordName, parseChart, chordPcs, chordScale, guideTones, nearest, pc, rootlessVoicing, sectionVoicing, shellVoicing,
   type Chord, type ChordBar,
 } from './harmony';
-import { BEATS_PER_BAR, ENDING_RING_SEC, hashSeed, rng, type SectionKind, type TunePlan, type TuneSection } from './plan';
+import { BEATS_PER_BAR, ENDING_RING_SEC, hashSeed, rng, type SectionKind, type TunePlan, type TuneSection, type SectionTexture, type TextureMember } from './plan';
 import { JAZZ_STYLES, RIG_LABEL, type JazzStyle } from './styles';
 import { HORN_CHARACTER, POCKET_MS, eraFor, feelClass, hornLagMs, soloOffbeat } from './feel';
 import { shoutRiff, writeHead, type MelodyNote } from './heads';
 import { dialectFor, improvise, type Dialect, type LineContext, type LineMemory, type LineNote } from './vocab';
+import { JAZZ_HORN_FEEL } from '../opus/hornExpression';
 
 // ── the bar timeline ──────────────────────────────────────────────────────────────────────────
 
@@ -45,7 +46,7 @@ interface Bar {
 }
 
 const ENERGY: Record<SectionKind, number> = {
-  intro: 0.5, verse: 0.38, head: 0.62, ensemble: 0.7, solo: 0.58, soli: 0.7, trade: 0.74, shout: 0.95, headOut: 0.7, rideOut: 0.92, tag: 0.8, ending: 0.85,
+  intro: 0.5, verse: 0.38, head: 0.62, ensemble: 0.7, solo: 0.58, soli: 0.7, trade: 0.74, shout: 0.95, headOut: 0.7, rideOut: 0.92, tag: 0.8, cadenza: 0.45, ending: 0.85,
 };
 
 function transposeBar(b: ChordBar, k: number): ChordBar {
@@ -67,6 +68,12 @@ function buildTimeline(plan: TunePlan): Bar[] {
         const prevShift = plan.sections[si - 1]?.keyShift ?? 0;
         chart = parseChart(TAGS[hashSeed(plan.seed, 'tag') % TAGS.length], pc(plan.keyPc + prevShift));
         at = k % 2;
+      }
+      else if (sec.kind === 'cadenza') {
+        // alone over the dominant, before the band's last chord
+        const prevShift = plan.sections[si - 1]?.keyShift ?? 0;
+        chart = [{ chords: [{ beat: 0, beats: 4, chord: { root: pc(plan.keyPc + prevShift + 7), quality: '7' as const } }] }];
+        at = 0;
       }
       else if (sec.kind === 'ending') {
         const prevShift = plan.sections[si - 1]?.keyShift ?? 0;
@@ -204,6 +211,15 @@ function drums(s: Session, st: JazzStyle | null, b: Bar, bars: Bar[], hits: Map<
   const brk = isBreak(plan, b);
   const ending = b.sec.kind === 'ending';
 
+  const alone = textureAt(b);
+  if (alone && alone.keep.length === 1 && alone.keep[0] === 'drums') {
+    // a drum break: the band stops and the drummer builds a bar into the out-chorus
+    s.note('jzKick', 36, i, 0, 0.5, 0.5);
+    for (let k = 0; k < 6; k++) s.note('jzSnare', 62, i, k / 3, 0.3, 0.22 + 0.04 * k + (k % 3 === 0 ? 0.06 : 0), { straight: true });
+    [62, 62, 50, 50, 43, 43].forEach((n, k) => s.note(n === 62 ? 'jzSnare' : 'jzTom', n, i, 2 + k / 3, 0.3, 0.36 + 0.05 * k, { straight: true }));
+    s.note('jzKick', 36, i, 3.667, 0.3, 0.6);
+    return;
+  }
   if (ending) {
     if (b.inSec === 0) {
       s.note('jzKick', 36, i, 0, 2, 0.7);
@@ -421,7 +437,15 @@ function bass(s: Session, st: JazzStyle | null, b: Bar, mem: { last: number }): 
         line.forEach((n, k) => plan4.push(n));
         prev = line[line.length - 1];
       });
-      plan4.forEach((n, k) => s.note(rig, n, i, k, 0.95, vel + (k === 0 ? 0.06 : 0) + (k % 2 ? 0.02 : 0)));
+      // a walking bassist leans on 2 and 4 a touch, lands the downbeat, and now and then lets a
+      // passing note go nearly dead (a ghost) or digs one in
+      plan4.forEach((n, k) => {
+        let v = vel + (k === 0 ? 0.06 : 0) + (k % 2 ? 0.04 : -0.02) + (r() - 0.5) * 0.08;
+        const roll = r();
+        if (k === 2 && roll < 0.12) v -= 0.2;
+        else if (roll > 0.94) v += 0.1;
+        s.note(rig, n, i, k, k === 2 && v < vel - 0.12 ? 0.5 : 0.95, Math.max(0.2, v));
+      });
       mem.last = plan4[plan4.length - 1];
       break;
     }
@@ -753,6 +777,15 @@ export function composeTune(plan: TunePlan): ComposedTune {
       if (sec.kind === 'trade') line = line.filter((n) => Math.floor((Math.floor(n.at / 4) - from) / 4) % 2 === 0 && (n.at + n.len) <= (Math.floor((Math.floor(n.at / 4) - from) / 4) * 4 + from + 4) * 4);
       playLine(s, who, line);
     }
+    if (sec.texture?.line) {
+      // an intro or a cadenza with nobody's part written: the featured player makes one up
+      const who = sec.texture.lead;
+      const ctx = lineContext(plan, bars, who, centreFor(who), isBluesForm(plan) || !!st?.blues);
+      const slow = plan.form === 'ballad' || plan.bpm < 84;
+      const dialect: Dialect = dialectFor(plan.style, who, slow || sec.kind === 'cadenza');
+      const line = improvise(ctx, from * 4, to * 4, dialect, rng(hashSeed(plan.seed, 'feature', sec.startBar)), { prev: centreFor(who), lastPhrase: [] }, sec.kind === 'cadenza' ? 1.3 : densityFor(st) * 0.8);
+      playLine(s, who, line, sec.kind === 'cadenza' ? 0.95 : 0.85);
+    }
     if (st?.counter?.high === 'jzClarinet' && plan.style === 'classic-blues' && (sec.kind === 'head' || sec.kind === 'headOut')) {
       // the clarinet answers the cornet's riff in the last two bars of every line
       const ctx = lineContext(plan, bars, 'jzClarinet', 76, true);
@@ -869,9 +902,28 @@ export function composeTune(plan: TunePlan): ComposedTune {
     }
   }
 
+  // solo piano without a bassist: the left hand takes the roots (stride already has them)
+  for (const b of bars) {
+    const tex = textureAt(b);
+    if (!tex || tex.keep.includes('bass') || !(tex.lead === 'jzPiano' || tex.lead === 'jzUpright') || st?.comp.feel === 'stride') continue;
+    if (b.sec.kind === 'cadenza') continue;
+    b.chords.chords.forEach((slot, k) => {
+      s.note(tex.lead, atOrAbove(slot.chord.root, 36), b.index, slot.beat, Math.min(slot.beats, 2) * 0.95, 0.46 + (k === 0 ? 0.04 : 0));
+      if (slot.beats === 4) s.note(tex.lead, atOrAbove(pc(slot.chord.root + 7), 40), b.index, slot.beat + 2, 1.9, 0.4);
+    });
+  }
+
+  // the arranger's textures: in a thinned stretch, everyone not named lays out
+  const barSec = BEATS_PER_BAR * s.beatSec;
+  const kept = s.events.filter((e) => {
+    const b = bars[Math.max(0, Math.min(bars.length - 1, Math.floor((e.at + 0.04) / barSec)))];
+    const tex = textureAt(b);
+    return !tex || tex.keep.some((m) => memberPlays(m, e.rig, tex.lead, st));
+  });
+
   // keep everything inside the tune
   const end = plan.totalBars * BEATS_PER_BAR * s.beatSec + ENDING_RING_SEC;
-  const events = s.events.filter((e) => e.at < end - 0.2).map((e) => ({ ...e, holdSec: Math.min(e.holdSec, end - e.at) }));
+  const events = kept.filter((e) => e.at < end - 0.2).map((e) => ({ ...e, holdSec: Math.min(e.holdSec, end - e.at) }));
   events.sort((a, b) => a.at - b.at || a.note - b.note);
 
   const markers: TuneMarker[] = plan.sections.map((sec) => ({
@@ -883,6 +935,27 @@ export function composeTune(plan: TunePlan): ComposedTune {
   }));
   const chordNames = bars.map((b) => b.chords.chords.map((x) => chordName(x.chord)).join(' '));
   return { events, markers, chordNames };
+}
+
+/** The texture over a bar, if the arranger thinned the band there. */
+function textureAt(b: Bar): SectionTexture | undefined {
+  const tex = b.sec.texture;
+  if (!tex) return undefined;
+  const n = tex.bars ?? b.sec.bars;
+  const inside = tex.atEnd ? b.inSec >= b.sec.bars - n : b.inSec < n;
+  return inside ? tex : undefined;
+}
+
+const COMP_RIGS = new Set<OpusRigId>(['jzPiano', 'jzUpright', 'jzGuitar', 'jzBanjo', 'jzVibes', 'jzElecGuitar', 'stringOrchestra']);
+
+function memberPlays(m: TextureMember, rig: OpusRigId, lead: OpusRigId, st: JazzStyle | null): boolean {
+  switch (m) {
+    case 'lead': return rig === lead;
+    case 'bass': return rig === (st?.bass.rig ?? 'jzBass') || rig === 'jzBass' || rig === 'jzTuba';
+    case 'drums': return ROLE[rig] === 'percussion';
+    case 'piano': return rig === 'jzPiano' || rig === 'jzUpright';
+    case 'comp': return COMP_RIGS.has(rig);
+  }
 }
 
 function r3(c: Chord): number {
@@ -952,5 +1025,6 @@ export function tuneToOpusScore(plan: TunePlan, composed: ComposedTune = compose
     movements: [movement],
     events: composed.events,
     groove: true,
+    hornFeel: plan.style === 'intermission' ? undefined : JAZZ_HORN_FEEL[plan.style],
   };
 }

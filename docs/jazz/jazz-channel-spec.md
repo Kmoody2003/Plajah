@@ -116,6 +116,25 @@ Scores set `groove: true`, which turns off the conductor's rubato so the rhythm 
   rendering costs the same as before.
 - The player's bottom line credits the Weimar Jazz Database (ODbL) and, as a courtesy, Karoryfer.
 
+### 3d. Expression and arrangement (2026-12-04)
+
+- **Horns breathe** (`services/opus/hornExpression.ts`): each held wind or brass note gets its own
+  intonation, a scoop from below on some notes, a vibrato that starts late and varies in width
+  and speed, a fall or doit on some phrase ends, and a breath shape (swell, sag, taper, slight
+  unsteadiness, running short of air late in a long phrase). The renderer drives it every block
+  through per-voice pitch bend and the chair's level; the engine's fixed vibrato is turned off on
+  these chairs. Each stop has its own habits (`OpusScore.hornFeel`): wide and quick in the 1920s,
+  nearly straight in bebop and cool, slow and lush after hours.
+- **Dynamics in the lines**: each solo phrase has its own level, lines get louder as they climb
+  and into their peak, inner on-beat notes of a run are ghosted; the walking bass leans on 2 and 4
+  and now and then lets a note go dead.
+- **Arranger textures** (`plan.ts` `SectionTexture`): some tunes open on solo piano, bass and drums,
+  or the horn alone; ballads may play the first eight as horn and piano, and close on an
+  unaccompanied cadenza; bebop and cool soloists sometimes stroll without the piano; a big band
+  may stop dead for a drum break into the shout. Only some tunes thin out, weighted by era.
+- The horns' core tone is still LYRA's. The new saxophone engine (in progress) replaces the sax
+  chairs when it lands; brass needs an engine of the same depth.
+
 **Data credit (required by the licence).** Timing and phrasing statistics are derived from the
 Weimar Jazz Database (WJazzD 2.1), The Jazzomat Research Project, Hochschule für Musik Franz
 Liszt Weimar, made available under the Open Database License

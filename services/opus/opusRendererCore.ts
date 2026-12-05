@@ -26,6 +26,8 @@ import {
   type ChairProjection,
 } from './chamberAcoustics';
 import { OPUS_RIGS } from './orchestraRigs';
+import { hornAt, hornRng, isBreathingHorn, planHornNote, type HornFeel, type HornNoteShape } from './hornExpression';
+import { LY } from '../melos/instruments/lyra/params';
 import { pickTake, MAX_SAMPLE_SLOTS, type SampledChair, type SampledChairs } from './sampledChairs';
 import { AR, AU, CN, MT, orchestraNoteExpressionParams, type OrchestraFamily } from '../melos/instruments/orchestra/params';
 import { CL } from '../melos/instruments/clavis/params';
@@ -47,6 +49,7 @@ export interface SerializedOpusScore {
   events: OpusNoteEvent[];
   /** Steady time (8.9 jazz): no conductor rubato or jitter; see `OpusScore.groove`. */
   groove?: boolean;
+  hornFeel?: import('./hornExpression').HornFeel;
 }
 
 export interface OpusRenderedChunk {
@@ -258,12 +261,66 @@ interface ActiveChair {
   pedalCues: PedalCue[];
   /** Recorded takes for this chair, when the score's player loaded them. */
   kit?: ChairKit;
+  /** Breathing horn: the notes it is moving now, and the breath level it last played at. */
+  horn?: { voices: Array<{ vid: number; shape: HornNoteShape }>; db: number };
   pedalCursor: number;
 }
 
 interface ScheduledOpusEvent extends OpusNoteEvent {
   /** Underlying WASM chair that renders this note (may pool inner strings into ARCO ensemble). */
   engineRig: OpusRigId;
+  /** Wind and brass (scores with `hornFeel`): how the player moves this note once it sounds. */
+  horn?: HornNoteShape;
+}
+
+/** Pitch-bend range on breathing horns (semitones): room for a fall-off. */
+const HORN_BEND_SEMIS = 4;
+
+/** Plan every wind/brass note's vibrato, scoop, fall and breath (deterministic from the seed). */
+function assignHornShapes(events: ScheduledOpusEvent[], feel: HornFeel, seed: number): void {
+  const byChair = new Map<OpusRigId, number[]>();
+  events.forEach((e, i) => {
+    if (!isBreathingHorn(e.engineRig)) return;
+    const list = byChair.get(e.engineRig);
+    if (list) list.push(i); else byChair.set(e.engineRig, [i]);
+  });
+  for (const idx of byChair.values()) {
+    // phrases: runs of notes with less than 0.3 s of air between them
+    const phraseOf: number[] = [];
+    const bounds: Array<[number, number]> = [];
+    let pStart = 0;
+    let reach = -1;
+    for (let k = 0; k < idx.length; k++) {
+      const e = events[idx[k]];
+      if (k > 0 && e.at - reach > 0.3) { bounds.push([pStart, k - 1]); pStart = k; }
+      phraseOf.push(bounds.length);
+      reach = Math.max(reach, e.at + e.holdSec);
+    }
+    bounds.push([pStart, idx.length - 1]);
+    let prevEnd = -99;
+    for (let k = 0; k < idx.length; k++) {
+      const e = events[idx[k]];
+      let nextAt = 1e9;
+      for (let j = k + 1; j < idx.length; j++) {
+        const n = events[idx[j]];
+        if (n.at > e.at + 0.01) { nextAt = n.at; break; }
+      }
+      const [a, b] = bounds[phraseOf[k]];
+      const t0 = events[idx[a]].at;
+      const t1 = events[idx[b]].at + events[idx[b]].holdSec;
+      const r = hornRng((seed ^ Math.imul(idx[k] + 1, 0x9e3779b1)) >>> 0);
+      e.horn = planHornNote(e.rig, {
+        at: e.at,
+        hold: e.holdSec,
+        velocity: e.velocity,
+        gapBefore: e.at - prevEnd,
+        gapAfter: nextAt - (e.at + e.holdSec),
+        phrasePos: b > a ? (e.at - t0) / Math.max(0.05, t1 - t0) : 0,
+        phraseSec: t1 - t0,
+      }, feel, r);
+      prevEnd = Math.max(prevEnd, e.at + e.holdSec);
+    }
+  }
 }
 
 function isChamberScore(score: SerializedOpusScore): boolean {
@@ -666,6 +723,7 @@ export class OpusRendererCore {
     this.phrasesByRig = prepared.phrasesByRig;
     this.pedalByRig = prepared.pedalByRig;
     this.routing = prepared.routing;
+    if (score.hornFeel) assignHornShapes(this.events, score.hornFeel, score.seed);
 
     this.hall = new ChamberAcousticsEngine({
       sampleRate,
@@ -700,6 +758,7 @@ export class OpusRendererCore {
         const chair = this.ensureChair(e.engineRig, renderOriginSec);
         const vid = chair.nextVoiceId++;
         chair.x.pa_schedule_note_on(chair.eng, e.note, e.velocity * 0.85, vid, this.cursorFrame);
+        if (chair.horn && e.horn) chair.horn.voices.push({ vid, shape: e.horn });
         chair.x.pa_schedule_note_off(chair.eng, vid, Math.round((e.at + e.holdSec) * sampleRate));
         chair.lastNoteEndSec = Math.max(chair.lastNoteEndSec, e.at + e.holdSec);
       }
@@ -806,6 +865,13 @@ export class OpusRendererCore {
 
     if (isOrchestra) {
       x.pa_set_mod_wheel(eng, usesWasmModDyn ? 0.48 : 0);
+    }
+    if (this.score.hornFeel && isBreathingHorn(id) && spec.engine === 'lyra') {
+      // the renderer plays the vibrato and bends per note; the engine's fixed vibrato steps aside
+      x.pa_set_param(eng, 3, HORN_BEND_SEMIS / 24); // P_BEND_RANGE
+      x.pa_set_param(eng, LY.VIB_DEPTH, 0);
+      x.pa_set_mod_wheel(eng, 0);
+      chair.horn = { voices: [], db: 0 };
     }
     const kitSpec = this.samples?.[id];
     if (kitSpec && kitSpec.takes.length) chair.kit = this.buildKit(kitSpec, spec);
@@ -1097,6 +1163,7 @@ export class OpusRendererCore {
         } else {
           chair.x.pa_schedule_note_on(chair.eng, tune ? e.note + tune(e.note) / 100 : e.note, e.velocity, vid, onFrame);
           chair.x.pa_schedule_note_off(chair.eng, vid, offFrame);
+          if (chair.horn && e.horn) chair.horn.voices.push({ vid, shape: e.horn });
         }
         const eng0 = OPUS_RIGS[chair.id].engine;
         if (eng0 === 'soma' || eng0 === 'metallon') {
@@ -1142,6 +1209,28 @@ export class OpusRendererCore {
 
         // 3. Live physical musical phrasing (`pa_set_mod_wheel`) on every 256-sample block!
         let targetBreath = 1.0;
+        // Breathing horns: each sounding note's own bend (scoop, vibrato, fall) and the breath
+        // level of the newest one. After a release the level holds, so the tail doesn't swell.
+        let hornDb = 0;
+        const hz = ch.horn;
+        if (hz) {
+          const mid = blockSec + n / (2 * sr);
+          let newest = -1;
+          let k = 0;
+          for (const v of hz.voices) {
+            if (mid > v.shape.start + v.shape.hold + 0.8) continue;
+            hz.voices[k++] = v;
+            if (mid < v.shape.start) continue;
+            const h = hornAt(v.shape, Math.min(mid, v.shape.start + v.shape.hold));
+            x.pa_set_expression(eng, v.vid, Math.max(-1, Math.min(1, h.cents / (100 * HORN_BEND_SEMIS))), 0, 0);
+            if (mid <= v.shape.start + v.shape.hold && v.vid > newest) {
+              newest = v.vid;
+              hz.db = v.shape.section ? h.db * 0.7 : h.db;
+            }
+          }
+          hz.voices.length = k;
+          hornDb = Math.max(-14, Math.min(6, hz.db));
+        }
         if (ch.isOrchestra && ch.phrases.length > 0) {
           const phraseDyn = evaluatePhraseCC1(ch, blockSec);
           const engType = OPUS_RIGS[ch.id].engine;
@@ -1150,11 +1239,11 @@ export class OpusRendererCore {
             // The wheel IS the dynamic on these engines (velocity only voices the attack), so it
             // gets the phrase level straight, pp to fff.
             x.pa_set_mod_wheel(eng, Math.max(0.05, Math.min(1.0, phraseDyn)));
-          } else if (engType === 'lyra') {
+          } else if (engType === 'lyra' && !hz) {
             // Subtle warm vibrato bloom at phrase peaks on LYRA bowed strings/reeds (never synth wobble!)
             x.pa_set_mod_wheel(eng, Math.max(0.0, Math.min(0.22, (phraseDyn - 0.35) * 0.32)));
           }
-          const normDyn = Math.max(0, Math.min(1, (phraseDyn - 0.18) / 0.74));
+          const normDyn = Math.max(0, Math.min(1, (phraseDyn - 0.18) / 0.74 + hornDb / 14));
           const lpHz = profile.lpMinHz + (profile.lpMaxHz - profile.lpMinHz) * normDyn;
           eqRadLp.setLowpass(sr, lpHz, profile.lpQ);
           if (engType === 'arco') {
@@ -1167,6 +1256,7 @@ export class OpusRendererCore {
           }
         }
 
+        if (hornDb !== 0) targetBreath *= Math.pow(10, hornDb / 20);
         x.pa_render(eng, n);
         ch.syncedFrame += n;
         const pL = x.pa_out_ptr(eng, 0);
