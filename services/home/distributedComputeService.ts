@@ -29,7 +29,11 @@ export interface ComputeWorkerNode {
   fpsRenderRate: number;
 }
 
-export type DistributedWorkloadType = 'fabula-video-render' | 'fabula-3d-sequence' | 'ai-model-generation';
+export type DistributedWorkloadType =
+  | 'fabula-video-render'
+  | 'fabula-3d-sequence'
+  | 'ai-model-generation'
+  | 'opus-audio-offload';
 
 export interface WorkloadChunk {
   chunkIndex: number;
