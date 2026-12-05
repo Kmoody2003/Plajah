@@ -4,7 +4,7 @@
 // off the UI main thread and completely off the real-time AudioContext render thread.
 // Stereo Float32 chunks are transferred zero-copy back to `OpusStreamEngine`.
 
-import { OpusRendererCore, type SerializedOpusScore } from './opusRendererCore';
+import { OpusRendererCore, type AudioStem, type SerializedOpusScore } from './opusRendererCore';
 import type { SampledChairs } from './sampledChairs';
 import type { AcousticVenueId, OpusRigId } from './types';
 
@@ -20,6 +20,8 @@ export type OpusWorkerIn =
       roomAir?: boolean;
       /** Recorded takes behind some chairs (decoded on the main thread). */
       samples?: SampledChairs;
+      /** Pre-rendered audio on the score clock (the 8.9 singer). */
+      stems?: AudioStem[];
     }
   | {
       type: 'render';
@@ -83,6 +85,7 @@ self.onmessage = (ev: MessageEvent<OpusWorkerIn>) => {
         hallMix: msg.hallMix,
         roomAir: msg.roomAir,
         samples: msg.samples,
+        stems: msg.stems,
       });
       post({ type: 'ready', sampleRate: msg.sampleRate });
     } else if (msg.type === 'venue') {

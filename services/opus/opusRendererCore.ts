@@ -680,6 +680,40 @@ function evaluatePhraseCC1(chair: ActiveChair, sec: number): number {
   return Math.max(0.04, Math.min(1.0, dyn + breath));
 }
 
+/**
+ * Pre-rendered audio placed on a score's timeline: `channels` (1 or 2, channel-major) at their own
+ * `sampleRate`, starting at score time `startSec`. Mixed after the hall, so it is heard exactly where
+ * the score says, whatever the playback device does (underruns move band and stem together).
+ */
+export interface AudioStem {
+  startSec: number;
+  sampleRate: number;
+  channels: Float32Array[];
+  /** Linear gain (default 1). */
+  gain?: number;
+}
+
+function mixStem(stem: AudioStem, left: Float32Array, right: Float32Array, startSec: number, sr: number): void {
+  const L = stem.channels[0];
+  const R = stem.channels[1] ?? L;
+  if (!L?.length) return;
+  const g = stem.gain ?? 1;
+  const ratio = stem.sampleRate / sr;
+  const n = left.length;
+  // position in the stem (its frames) of this chunk's first sample
+  const p0 = (startSec - stem.startSec) * stem.sampleRate;
+  if (p0 + n * ratio < 0 || p0 >= L.length) return;
+  for (let i = 0; i < n; i++) {
+    const p = p0 + i * ratio;
+    if (p < 0) continue;
+    const k = p | 0;
+    if (k + 1 >= L.length) break;
+    const f = p - k;
+    left[i] += (L[k] + (L[k + 1] - L[k]) * f) * g;
+    right[i] += (R[k] + (R[k + 1] - R[k]) * f) * g;
+  }
+}
+
 export class OpusRendererCore {
   readonly sampleRate: number;
   private readonly mod: WebAssembly.Module;
@@ -692,6 +726,8 @@ export class OpusRendererCore {
   private readonly chairs = new Map<OpusRigId, ActiveChair>();
   private readonly chamberMode: boolean;
   private readonly samples: SampledChairs | undefined;
+  /** Pre-rendered audio laid on the score's own clock (8.9: the singer). */
+  private readonly stems: AudioStem[];
 
   private cursorFrame: number;
   private nextEventIdx = 0;
@@ -710,10 +746,11 @@ export class OpusRendererCore {
     score: SerializedOpusScore,
     sampleRate: number,
     startSec = 0,
-    opts: { venue?: AcousticVenueId; hallMix?: number; roomAir?: boolean; samples?: SampledChairs } = {},
+    opts: { venue?: AcousticVenueId; hallMix?: number; roomAir?: boolean; samples?: SampledChairs; stems?: AudioStem[] } = {},
   ) {
     this.mod = wasmModule;
     this.samples = opts.samples;
+    this.stems = opts.stems ?? [];
     this.score = score;
     this.sampleRate = sampleRate;
     this.chamberMode = isChamberScore(score);
@@ -1409,6 +1446,9 @@ export class OpusRendererCore {
         activeLogicalRigs.add(entry.chair.id);
       }
     }
+
+    // pre-rendered stems (a singer) ride the score clock, after the hall: they carry their own room
+    for (const stem of this.stems) mixStem(stem, left, right, startSec, sr);
 
     const totalRms = Math.sqrt(chunkEnergySq / Math.max(1, frames * 2));
     const dynamicEnergy = Math.min(1, Math.max(0, totalRms * 4.2));

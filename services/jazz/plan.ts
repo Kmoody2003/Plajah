@@ -15,6 +15,8 @@ import { bandName, playerName, tuneTitle } from './names';
 import { swingAt } from './feel';
 import { HOUR_STOPS, JAZZ_STYLES, NIGHT_STOPS, RIG_LABEL, type JazzStyleId } from './styles';
 import type { AcousticVenueId, OpusRigId } from '../opus/types';
+import { vocalSlot, type VocalSlot } from '../singer/rotation';
+import { vocalWindows } from '../singer/jazzVocals';
 
 export type SectionKind = 'intro' | 'verse' | 'head' | 'ensemble' | 'solo' | 'soli' | 'trade' | 'shout' | 'headOut' | 'rideOut' | 'tag' | 'cadenza' | 'ending';
 
@@ -166,6 +168,8 @@ export interface TunePlan {
   /** Bars + the ring of the last chord. */
   durationSec: number;
   venue: AcousticVenueId;
+  /** Set when Vesper Hale sings this tune (services/singer/rotation.ts): which rendition. */
+  vocal?: { songId: string; style: string; mode: string; voice: string; week: number; frameSeed: number };
 }
 
 export const BEATS_PER_BAR = 4;
@@ -402,6 +406,7 @@ export function planHour(hour: number): ScheduledTune[] {
   const stops = hourUtc < 6 ? NIGHT_STOPS : HOUR_STOPS;
   const out: ScheduledTune[] = [];
   const recent = new Set<string>();
+  const sungHalves = new Set<number>();
   let t = 0;
   let i = 0;
   let k = 0; // current stop
@@ -424,14 +429,19 @@ export function planHour(hour: number): ScheduledTune[] {
     if (left < MIN_TUNE_SEC) {
       plan = planIntermission(hashSeed('jazz-int', hour, i), left);
     } else {
+      // Vesper's turn this half hour? (heavy rotation: once a half hour, first stop with a sung version)
+      const half = hour * 2 + (t >= 1800 ? 1 : 0);
+      const slot = sungHalves.has(half) ? null : vocalSlot(half, hour, style);
+      const sung = slot ? vesperTune(slot, style, hour, i, budget) : null;
+      if (sung) sungHalves.add(half);
       let seed = hashSeed('jazz', hour, i);
-      plan = planTune(seed, style, { stopProgress, maxSec: budget });
-      for (let tries = 0; recent.has(plan.title) && tries < 4; tries++) {
+      plan = sung ?? planTune(seed, style, { stopProgress, maxSec: budget });
+      for (let tries = 0; !sung && recent.has(plan.title) && tries < 4; tries++) {
         seed = hashSeed('jazz', hour, i, tries);
         plan = planTune(seed, style, { stopProgress, maxSec: budget });
       }
       // too long for what is left of the hour: try a few other tunes before calling the pianist
-      for (let tries = 0; plan.durationSec > budget && tries < 6; tries++) {
+      for (let tries = 0; !sung && plan.durationSec > budget && tries < 6; tries++) {
         plan = planTune(hashSeed('jazz-fit', hour, i, tries), style, { stopProgress, maxSec: budget });
       }
       if (plan.durationSec > left) plan = planIntermission(hashSeed('jazz-int', hour, i), left);
@@ -445,6 +455,39 @@ export function planHour(hour: number): ScheduledTune[] {
   if (hourCache.size > 6) hourCache.delete(hourCache.keys().next().value as number);
   hourCache.set(hour, out);
   return out;
+}
+
+// One frame per rendition (song × style × week): same key, tempo, chart and sections every airing.
+const frameCache = new Map<string, TunePlan | null>();
+/** Longest frame we'll use, so her tune still fits inside a stop. */
+const VESPER_MAX_SEC = 330;
+/** Fastest tempo she sings a lyric at (two bars a line); faster frames are skipped. */
+const VESPER_MAX_BPM = 176;
+
+function vesperFrame(slot: VocalSlot, style: JazzStyleId): TunePlan | null {
+  const k = `${slot.week}|${slot.song.id}|${style}|${slot.version.mode}`;
+  if (frameCache.has(k)) return frameCache.get(k)!;
+  let frame: TunePlan | null = null;
+  for (const seed of slot.frameSeeds) {
+    const p = planTune(seed, style, { stopProgress: 0.5, maxSec: VESPER_MAX_SEC });
+    if (p.durationSec <= VESPER_MAX_SEC && p.bpm <= VESPER_MAX_BPM && vocalWindows(p)) { frame = p; break; }
+  }
+  if (frameCache.size > 200) frameCache.delete(frameCache.keys().next().value as string);
+  frameCache.set(k, frame);
+  return frame;
+}
+
+/** Her rendition's frame with a new band for this airing (the band is always new; the vocal is not). */
+function vesperTune(slot: VocalSlot, style: JazzStyleId, hour: number, i: number, budget: number): TunePlan | null {
+  const frame = vesperFrame(slot, style);
+  if (!frame || frame.durationSec > budget) return null;
+  return {
+    ...frame,
+    id: `${frame.id}-v${hour.toString(36)}.${i}`,
+    seed: hashSeed('jazz', hour, i),
+    title: slot.song.title,
+    vocal: { songId: slot.song.id, style, mode: slot.version.mode, voice: slot.voice, week: slot.week, frameSeed: frame.seed },
+  };
 }
 
 /** What is on air at `ms`, and how far into it. */

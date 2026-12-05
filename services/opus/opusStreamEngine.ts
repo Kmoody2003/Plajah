@@ -12,7 +12,7 @@
 //   • Dual-Deck Concert Stage Crossfade (`transitionToScore`): boots & pre-renders the next work's
 //     opening chunk on Deck B BEFORE smoothly fading Deck A's hall tail out over 2.4 s — ZERO gaps!
 
-import type { SerializedOpusScore } from './opusRendererCore';
+import type { AudioStem, SerializedOpusScore } from './opusRendererCore';
 import type { OpusWorkerIn, OpusWorkerOut } from './opusRender.worker';
 import type { SampledChairs } from './sampledChairs';
 import type { AcousticVenueId, OpusRigId, OpusScore, OpusTelemetry } from './types';
@@ -77,6 +77,7 @@ class OpusDeck {
   private hallMix: number;
   private roomAir: boolean;
   private readonly samples: SampledChairs | undefined;
+  private readonly stems: AudioStem[] | undefined;
 
   private running = false;
   private disposed = false;
@@ -118,11 +119,13 @@ class OpusDeck {
       hallMix?: number;
       roomAir?: boolean;
       samples?: SampledChairs;
+      stems?: AudioStem[];
       onApproachingEnd?: () => void;
       onComplete?: () => void;
     } = {},
   ) {
     this.samples = opts.samples;
+    this.stems = opts.stems;
     this.ctx = ctx;
     this.score = score;
     const init = pickInitialSampleRate(ctx.sampleRate);
@@ -288,6 +291,7 @@ class OpusDeck {
         hallMix: this.hallMix,
         roomAir: this.roomAir,
         samples: this.samples,
+        stems: this.stems,
       };
       worker.postMessage(initMsg);
     });
@@ -596,7 +600,7 @@ export class OpusStreamEngine {
    */
   async transitionToScore(
     score: OpusScore,
-    opts: { offsetSec?: number; crossfadeSec?: number; venue?: AcousticVenueId } = {},
+    opts: { offsetSec?: number; crossfadeSec?: number; venue?: AcousticVenueId; stems?: AudioStem[] } = {},
   ): Promise<void> {
     const seq = ++this.transitionSeq;
     const venue = opts.venue ?? this.venueOverride ?? score.venue;
@@ -607,6 +611,7 @@ export class OpusStreamEngine {
       hallMix: this.hallMix,
       roomAir: this.roomAir,
       samples: this.samples,
+      stems: opts.stems,
       onApproachingEnd: () => {
         if (this.activeDeck === incoming) this.onApproachingEnd?.(score);
       },

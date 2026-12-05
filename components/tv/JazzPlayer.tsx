@@ -15,11 +15,15 @@ import {
   type ComposedTune, type JazzStyle, type ScheduledTune, type TuneMarker,
 } from '../../services/jazz';
 import { useResumeAudio } from './useResumeAudio';
+import { prefetchVesper, vesperTake } from '../../services/singer/vesperPlayback';
+import { VESPER } from '../../services/singer/voices';
 
 interface NowPlaying {
   tune: ScheduledTune;
   composed: ComposedTune;
   score: OpusScore;
+  /** Vesper Hale is singing this one (her vocal loaded). */
+  sung?: boolean;
 }
 
 // The recorded drum kit (services/jazz/kitSamples.ts), fetched once per page and shared by every
@@ -273,13 +277,17 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
         }
         engine.setSampledChairs(kit);
         const composed = composeTune(tune.plan);
+        // Vesper's tunes: her rendered vocal rides the score clock and the lead horn lays out under
+        // her; if it isn't there (not rendered yet, offline), the tune plays as written
+        const take = tune.plan.vocal ? await vesperTake(tune, composed, audio) : null;
+        if (!alive) return;
         const score = tuneToOpusScore(tune.plan, composed);
         const joinAt = offsetSec < 6 ? 0 : Math.min(offsetSec, Math.max(0, score.durationSec - 6));
         finishedId = '';
-        await engine.transitionToScore(score, { offsetSec: joinAt, crossfadeSec, venue: score.venue });
+        await engine.transitionToScore(score, { offsetSec: joinAt, crossfadeSec, venue: score.venue, stems: take?.stems });
         if (!alive) return;
         startAudioRef.current = audio.currentTime - joinAt;
-        const np = { tune, composed, score };
+        const np = { tune, composed, score, sung: !!take };
         nowRef.current = np;
         setNow(np);
         setFailed(null);
@@ -333,6 +341,8 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
           byLabel.set(label, Math.max(byLabel.get(label) ?? 0, lvl ?? 0));
         }
         setPlayers([...byLabel.entries()].map(([label, level]) => ({ label, level })).sort((a, b) => b.level - a.level).slice(0, 7));
+        const soon = cur.score.durationSec - tSec < 40 ? jazzOnAir(clockRef.current() + 45_000).tune : null;
+        if (soon && soon.plan.id !== cur.tune.plan.id) prefetchVesper(soon, audio);
         setUpNext(cur.score.durationSec - tSec < 22 ? jazzOnAir(clockRef.current() + 25_000).tune : null);
       }
     };
@@ -388,7 +398,7 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
         <div className="absolute left-7 bottom-24 z-20 max-w-[58%] select-none pointer-events-none">
           <div className="text-[11px] tracking-[0.24em] uppercase" style={{ color: look.glow }}>{section?.label ?? 'Now playing'}</div>
           <div className="mt-1 text-[38px] leading-tight" style={{ fontFamily: serif, textShadow: '0 2px 18px #000' }}>{plan.title}</div>
-          <div className="text-[15px] mt-0.5" style={{ color: look.ink + 'cc' }}>{plan.band}</div>
+          <div className="text-[15px] mt-0.5" style={{ color: look.ink + 'cc' }}>{now?.sung ? `${VESPER.name} with ${plan.band}` : plan.band}</div>
           <div className="text-[12px] mt-1 flex gap-3 flex-wrap" style={{ color: look.ink + '88' }}>
             <span>{venue?.name}</span>
             <span>♩ = {Math.round(plan.bpm)}</span>
