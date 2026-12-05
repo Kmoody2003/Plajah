@@ -1,8 +1,9 @@
 ﻿import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Plus, Camera } from 'lucide-react';
+import { Plus, Camera, Tv } from 'lucide-react';
 import { Story } from '../types';
-import { listenToFollowedStories, listenToUserStories } from '../services/backendService';
+import { listenToFollowedStories, listenToUserStories, fetchAllFastChannels, type FastChannelListing } from '../services/backendService';
+import { interleaveChannels, dailyRotate } from '../services/storiesMix';
 import { listenToSeenStories } from '../services/storyAudience';
 import StoryViewer from './StoryViewer';
 import StoryCreator from './StoryCreator';
@@ -25,6 +26,14 @@ interface StoryGroup {
   closeFriends?: boolean;
 }
 
+// FAST channels change rarely; fetch once per session and share across remounts.
+let fastChannelsCache: Promise<FastChannelListing[]> | null = null;
+const loadFastChannels = () => (fastChannelsCache ??= fetchAllFastChannels(60).catch(() => { fastChannelsCache = null; return []; }));
+
+/** Tune the Live Hub to a FAST channel (handled by App's NAVIGATE listener). */
+const tuneChannel = (ch: FastChannelListing) =>
+  window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: 'LIVE_HUB', params: { focus: { ownerId: ch.ownerId } } } }));
+
 const StoriesBar: React.FC<Props> = ({ currentUserId, currentUserName, currentUserPhoto, followedUids, onVisitUser }) => {
   const [myStories, setMyStories]       = useState<Story[]>([]);
   const [feedStories, setFeedStories]   = useState<Story[]>([]);
@@ -36,6 +45,12 @@ const StoriesBar: React.FC<Props> = ({ currentUserId, currentUserName, currentUs
   useEffect(() => listenToFollowedStories(followedUids, setFeedStories), [followedUids.join(',')]);
   const [seen, setSeen] = useState<Set<string>>(new Set());
   useEffect(() => listenToSeenStories(setSeen), [currentUserId]);
+  const [channels, setChannels] = useState<FastChannelListing[]>([]);
+  useEffect(() => {
+    let alive = true;
+    loadFastChannels().then(list => { if (alive) setChannels(dailyRotate(list.filter(c => c.ownerId !== currentUserId))); });
+    return () => { alive = false; };
+  }, [currentUserId]);
 
   const groups: StoryGroup[] = React.useMemo(() => {
     const map = new Map<string, Story[]>();
@@ -53,6 +68,9 @@ const StoriesBar: React.FC<Props> = ({ currentUserId, currentUserName, currentUs
       closeFriends: stories.some(s => s.audience === 'CLOSE_FRIENDS' && !seen.has(s.id)),
     }));
   }, [feedStories, currentUserId, seen]);
+
+  // Stories first, with a FAST channel after every couple of bubbles so channels get discovered.
+  const row = React.useMemo(() => interleaveChannels(groups, channels, 2, 8), [groups, channels]);
 
   return (
     <>
@@ -78,8 +96,28 @@ const StoriesBar: React.FC<Props> = ({ currentUserId, currentUserName, currentUs
             </span>
           </div>
 
-          {/* Followed story bubbles */}
-          {groups.map(g => (
+          {/* Followed story bubbles, with FAST channels mixed in */}
+          {row.map(r => r.kind === 'channel' ? (
+            <button
+              key={`ch-${r.item.ownerId}`}
+              onClick={() => tuneChannel(r.item)}
+              className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer"
+              title={`Tune in to ${r.item.name}`}
+            >
+              <motion.div whileTap={{ scale: 0.92 }} className="relative w-16 h-16 rounded-full p-[2.5px] bg-gradient-to-tr from-[#00DAF3] via-[#2E7BFF] to-[#6B0099]">
+                <div className="w-full h-full rounded-full overflow-hidden bg-[#111] border-[2px] border-black flex items-center justify-center">
+                  {r.item.logoUrl
+                    ? <img loading="lazy" decoding="async" src={r.item.logoUrl} className="w-full h-full object-cover" alt={r.item.name} />
+                    : <Tv size={22} className="text-white/60" />
+                  }
+                </div>
+                <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-full bg-[#00DAF3] border-2 border-black text-[7px] font-black uppercase tracking-widest text-black whitespace-nowrap">
+                  {r.item.number != null ? `CH ${r.item.number}` : 'TV'}
+                </span>
+              </motion.div>
+              <span className="text-[9px] font-black uppercase tracking-widest text-[#7FE9F7] truncate max-w-[64px] text-center">{r.item.name}</span>
+            </button>
+          ) : (() => { const g = r.item; return (
             <div key={g.uid} className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer" onClick={() => setViewingGroup(g)}>
               <motion.div whileTap={{ scale: 0.92 }} className={`w-16 h-16 rounded-full p-[2.5px] ${g.closeFriends ? 'bg-green-500' : g.hasUnviewed ? 'bg-gradient-to-tr from-small-orange via-pink-500 to-purple-600' : 'bg-white/20'}`}>
                 <div className="w-full h-full rounded-full overflow-hidden bg-[#111] border-[2px] border-black">
@@ -91,7 +129,7 @@ const StoriesBar: React.FC<Props> = ({ currentUserId, currentUserName, currentUs
               </motion.div>
               <span className="text-[9px] font-black uppercase tracking-widest text-white/50 truncate max-w-[60px] text-center">{g.name.split(' ')[0]}</span>
             </div>
-          ))}
+          ); })())}
         </div>
         {/* Fade edges */}
         <div className="pointer-events-none absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-black to-transparent" />

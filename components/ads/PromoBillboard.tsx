@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Volume2, VolumeX, Tv, Plus, Check } from 'lucide-react';
+import { Volume2, VolumeX, Tv, Plus, Check, ArrowRight } from 'lucide-react';
 import { addToWatchlist } from '../../services/backendService';
 import { isPilotChannel, type PlajahPromo } from '../../services/promos/platformPromos';
 
@@ -10,20 +10,31 @@ import { isPilotChannel, type PlajahPromo } from '../../services/promos/platform
  * fills the rest of the background. It plays muted and unmutes while the pointer is over it (a tap
  * toggles sound on touch screens). When the spot sells a pilot channel it offers Tune in now / Add to
  * watchlist for it.
+ *
+ * Clicking the spot takes the viewer to what it advertises: the pilot channel if there is one,
+ * otherwise the promo's `destination` (Chora, Lorea, Cinema…). Sound is the speaker button's job.
  */
 
 interface Props {
   promo: PlajahPromo;
   onTune?: (channel: NonNullable<PlajahPromo['channel']>) => void;
+  /** Navigate to an AppView — used for the promo's `destination`. */
+  onOpen?: (view: string) => void;
   dotCount?: number;
   dotIdx?: number;
 }
 
-const PromoBillboard: React.FC<Props> = ({ promo, onTune, dotCount = 0, dotIdx = 0 }) => {
+const PromoBillboard: React.FC<Props> = ({ promo, onTune, onOpen, dotCount = 0, dotIdx = 0 }) => {
   const fg = useRef<HTMLVideoElement>(null);
   const [sound, setSound] = useState(false);
   const [saved, setSaved] = useState(false);
   const ch = promo.channel && isPilotChannel({ plajahId: promo.channel.plajahId, name: promo.channel.name }) ? promo.channel : null;
+  const dest = !ch ? promo.destination : undefined;
+  const go = () => {
+    if (ch) onTune?.(ch);
+    else if (dest) onOpen?.(dest.view);
+  };
+  const clickable = !!ch || !!dest;
 
   // Sound follows the pointer. A browser may refuse to unmute before the viewer has interacted with
   // the page; then the speaker stays crossed out and a click (below) tries again.
@@ -45,15 +56,32 @@ const PromoBillboard: React.FC<Props> = ({ promo, onTune, dotCount = 0, dotIdx =
         className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl brightness-50 saturate-125" />
       {/* the spot itself, scaled to fit */}
       <video ref={fg} src={promo.url} autoPlay muted loop playsInline
-        onClick={() => setSound(s => !s)}
+        onClick={clickable ? go : () => setSound(s => !s)}
+        title={dest ? dest.label : ch ? `Tune in to ${ch.name}` : undefined}
         className="absolute inset-0 w-full h-full object-contain cursor-pointer" />
 
       <div className="absolute top-3 left-3 flex items-center gap-2 pointer-events-none">
         <span className="px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-[8px] font-black uppercase tracking-widest text-white/70 border border-white/15">Plajah</span>
       </div>
-      <div className="absolute top-3 right-3 w-7 h-7 rounded-full bg-black/55 backdrop-blur-sm grid place-items-center text-white/80 pointer-events-none" title={sound ? 'Sound on' : 'Hover for sound'}>
+      <button
+        onClick={() => setSound(s => !s)}
+        className="absolute top-3 right-3 w-7 h-7 rounded-full bg-black/55 backdrop-blur-sm grid place-items-center text-white/80 hover:bg-black/75"
+        title={sound ? 'Mute' : 'Sound on'}
+        aria-label={sound ? 'Mute' : 'Sound on'}
+      >
         {sound ? <Volume2 size={14} /> : <VolumeX size={14} />}
-      </div>
+      </button>
+
+      {dest && (
+        <div className="absolute inset-x-0 bottom-0 pt-10 pb-8 px-3 bg-gradient-to-t from-black/90 via-black/60 to-transparent">
+          <p className="text-[8px] font-black uppercase tracking-[0.3em] text-small-orange mb-0.5">Now on Plajah</p>
+          <p className="text-white font-black text-sm leading-tight mb-2 line-clamp-2">{promo.title}</p>
+          <button
+            onClick={go}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-small-orange text-black text-[10px] font-black uppercase tracking-widest hover:scale-105 transition-transform"
+          >{dest.label} <ArrowRight size={12} /></button>
+        </div>
+      )}
 
       {ch && (
         <div className="absolute inset-x-0 bottom-0 pt-10 pb-8 px-3 bg-gradient-to-t from-black/90 via-black/60 to-transparent">

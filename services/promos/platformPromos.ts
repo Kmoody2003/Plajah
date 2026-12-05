@@ -19,6 +19,11 @@ export interface PlajahPromo {
   channel?: { plajahId?: string; ownerId?: string; name: string };
   /** Plays this many times per rotation pass in the panel and in breaks everywhere (default 1). */
   weight?: number;
+  /**
+   * Where a click on the spot in the side panel takes the viewer — the thing the spot is selling.
+   * Every panel promo must have one (or a pilot `channel`): a click that goes nowhere reads as broken.
+   */
+  destination?: { view: string; label: string };
 }
 
 export const PLAJAH_PROMOS: readonly PlajahPromo[] = [
@@ -28,9 +33,17 @@ export const PLAJAH_PROMOS: readonly PlajahPromo[] = [
     title: 'Plajah Horror Classics',
     durationSec: 30,
     channel: { plajahId: 'horror-classics', name: 'Plajah Horror Classics' },
+    // Fallback when the channel isn't in the pilot: Plajah Cinema.
+    destination: { view: 'MOVIES_TV', label: 'Watch on Plajah Cinema' },
   },
-  { id: 'chora-30s', url: '/promos/plajah-chora-promo-30s-v3.mp4', title: 'Plajah Chora', durationSec: 30 },
-  { id: 'lorea-30s', url: '/promos/plajah-lorea-promo-30s-v4.mp4', title: 'Plajah Lorea', durationSec: 30 },
+  {
+    id: 'chora-30s', url: '/promos/plajah-chora-promo-30s-v3.mp4', title: 'Plajah Chora', durationSec: 30,
+    destination: { view: 'MUSIC', label: 'Open Chora' },
+  },
+  {
+    id: 'lorea-30s', url: '/promos/plajah-lorea-promo-30s-v4.mp4', title: 'Plajah Lorea', durationSec: 30,
+    destination: { view: 'BOOKS', label: 'Open Lorea' },
+  },
 ];
 
 /**

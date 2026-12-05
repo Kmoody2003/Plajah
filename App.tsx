@@ -581,6 +581,13 @@ const AD_DURATION: Record<AdSlot['kind'], number> = {
 // ~14-frame crossfade at 60 fps ≈ 233 ms
 const AD_CROSSFADE_MS = 233;
 
+// Left nav pillar: hover-open, auto-close (see isSidebarPinned in App).
+const SIDEBAR_PINNED_KEY = 'plajah_sidebar_pinned_v1';
+/** Close after this long with no pointer activity inside the open pillar. */
+const SIDEBAR_IDLE_CLOSE_MS = 8000;
+/** Close this long after the pointer leaves the pillar. */
+const SIDEBAR_LEAVE_CLOSE_MS = 1500;
+
 // Theme base backgrounds — matched to index.css per-theme gradients.
 // Rendered as inline styles so they are immune to CSS cascade / Tailwind layer conflicts.
 const THEME_BG: Record<string, string> = {
@@ -1679,7 +1686,40 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedWorld, setSelectedWorld] = useState<IPWorld | null>(null);
   const [worldFocus, setWorldFocus] = useState<{ worldId: string; characterId?: string } | null>(null);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  // The left nav pillar rests COLLAPSED (icons only) so a newcomer isn't met by every page at
+  // once. Hovering opens it over the content; it closes itself after a short spell of no pointer
+  // activity. Clicking the logo pins it open (or unpins it) — that choice is remembered.
+  const [isSidebarPinned, setIsSidebarPinned] = useState<boolean>(() => {
+    try { return localStorage.getItem(SIDEBAR_PINNED_KEY) === '1'; } catch { return false; }
+  });
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => !isSidebarPinned);
+  const sidebarIdleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearSidebarIdle = () => { if (sidebarIdleTimer.current) { clearTimeout(sidebarIdleTimer.current); sidebarIdleTimer.current = null; } };
+  const scheduleSidebarClose = (ms: number) => {
+    clearSidebarIdle();
+    sidebarIdleTimer.current = setTimeout(() => setIsSidebarCollapsed(true), ms);
+  };
+  const onSidebarHoverIn = () => {
+    if (isSidebarPinned) return;
+    setIsSidebarCollapsed(false);
+    scheduleSidebarClose(SIDEBAR_IDLE_CLOSE_MS);
+  };
+  const onSidebarActivity = () => {
+    if (isSidebarPinned || isSidebarCollapsed) return;
+    scheduleSidebarClose(SIDEBAR_IDLE_CLOSE_MS);
+  };
+  const onSidebarHoverOut = () => {
+    if (isSidebarPinned) return;
+    scheduleSidebarClose(SIDEBAR_LEAVE_CLOSE_MS);
+  };
+  const toggleSidebarPinned = () => {
+    clearSidebarIdle();
+    const next = !isSidebarPinned;
+    setIsSidebarPinned(next);
+    setIsSidebarCollapsed(!next);
+    try { localStorage.setItem(SIDEBAR_PINNED_KEY, next ? '1' : '0'); } catch { /* non-fatal */ }
+  };
+  useEffect(() => () => clearSidebarIdle(), []);
   const [isDockedFlipped, setIsDockedFlipped] = useState(false);
   const [sidebarMode, setSidebarMode] = useState<'og' | 'grouped' | 'pinned'>(() =>
     (localStorage.getItem('plajah_sidebar_mode_v1') as 'og' | 'grouped' | 'pinned') || 'og'
@@ -4331,14 +4371,23 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     }).catch(() => {});
   }, []);
 
-  // Variable-duration timer: profile = 15s, album = 45s, plus = 25s
+  // Variable-duration timer: profile = 15s, album = 45s, plus = 25s; a promo spot runs its full
+  // length. The rotation holds while the tab is hidden, so nobody comes back to a skipped queue.
+  const [docHidden, setDocHidden] = useState(() => typeof document !== 'undefined' && document.hidden);
   useEffect(() => {
-    if (adSlots.length === 0) return;
+    const onVis = () => setDocHidden(document.hidden);
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+  useEffect(() => {
+    if (adSlots.length === 0 || docHidden) return;
     const current = adSlots[adSlotIdx % adSlots.length];
-    const duration = AD_DURATION[current.kind];
+    const duration = current.kind === 'promo' && current.promo.durationSec
+      ? current.promo.durationSec * 1000
+      : AD_DURATION[current.kind];
     const t = setTimeout(() => setAdSlotIdx(i => i + 1), duration);
     return () => clearTimeout(t);
-  }, [adSlotIdx, adSlots]);
+  }, [adSlotIdx, adSlots, docHidden]);
 
   // A shared link keeps the loader up (never the globe launch page) until the shared item has
   // taken over the screen: ends once something other than LANDING shows, or after 8s.
@@ -4653,7 +4702,11 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                   <EducationRail uid={userProfile?.uid} onNavigate={(v) => setView(v as AppView)} />
                 </Suspense>
               ) : (
-              <AnimatePresence mode="sync">
+              /* Exactly ONE ad is mounted at a time. This used to crossfade through AnimatePresence,
+                 but exit animations stall while the tab is in the background (no animation frames)
+                 even though the rotation timer keeps ticking — so old spots piled up underneath the
+                 new one, several videos deep. Now the new spot simply fades in over nothing. */
+              <>
               {(() => {
                 const slots = adSlots.length > 0 ? adSlots : [{ kind: 'plus' as const }];
                 const currentSlot = slots[adSlotIdx % slots.length];
@@ -4674,6 +4727,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                       dotCount={dotTotal}
                       dotIdx={dotActive}
                       onTune={ch => { setLiveChannelFocus({ plajahId: ch.plajahId, ownerId: ch.ownerId }); setView('LIVE_HUB' as AppView); }}
+                      onOpen={v => setView(v as AppView)}
                     />
                   );
                 } else if (currentSlot.kind === 'custom_ad') {
@@ -4943,14 +4997,13 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                     className="absolute inset-0"
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
                     transition={{ duration: fadeS, ease: 'linear' }}
                   >
                     {slotContent}
                   </motion.div>
                 );
               })()}
-              </AnimatePresence>
+              </>
               )}
             </aside>
           )}
@@ -5058,12 +5111,24 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 slim={navLayout.isSlim || navLayout.isSplit}
               />
             ) : (
-            <aside className={`${isSidebarCollapsed ? 'w-24' : (theme === 'BIG_SCREEN' ? 'w-24 hover:w-80' : (navLayout.isSlim || navLayout.isSplit) ? 'w-52' : 'w-80')} border-r border-white/[0.07] hidden lg:flex flex-col ${(navLayout.isSlim || navLayout.isSplit) && !isSidebarCollapsed ? 'p-3 lg:p-4' : 'p-4 lg:p-6'} sticky top-0 h-screen glass-high transition-colors duration-300 group/sidebar z-50 overflow-x-hidden shrink-0`}>
+            /* The wrapper holds the layout width: the icon rail (w-24) unless pinned open. The
+               pillar itself is absolutely positioned, so hover-opening it floats over the content
+               instead of shoving the page sideways. */
+            <div
+              className={`hidden lg:block sticky top-0 h-screen z-50 shrink-0 transition-[width] duration-300 ${isSidebarPinned && theme !== 'BIG_SCREEN' ? ((navLayout.isSlim || navLayout.isSplit) ? 'w-52' : 'w-80') : 'w-24'}`}
+              onMouseEnter={theme === 'BIG_SCREEN' ? undefined : onSidebarHoverIn}
+              onMouseMove={theme === 'BIG_SCREEN' ? undefined : onSidebarActivity}
+              onPointerDown={theme === 'BIG_SCREEN' ? undefined : onSidebarActivity}
+              onWheel={theme === 'BIG_SCREEN' ? undefined : onSidebarActivity}
+              onMouseLeave={theme === 'BIG_SCREEN' ? undefined : onSidebarHoverOut}
+            >
+            <aside className={`${isSidebarCollapsed ? 'w-24' : (theme === 'BIG_SCREEN' ? 'w-24 hover:w-80' : (navLayout.isSlim || navLayout.isSplit) ? 'w-52' : 'w-80')} ${!isSidebarCollapsed && !isSidebarPinned ? 'shadow-[12px_0_40px_rgba(0,0,0,0.55)]' : ''} border-r border-white/[0.07] hidden lg:flex flex-col ${(navLayout.isSlim || navLayout.isSplit) && !isSidebarCollapsed ? 'p-3 lg:p-4' : 'p-4 lg:p-6'} absolute top-0 left-0 h-screen glass-high transition-[width,box-shadow] duration-300 group/sidebar z-50 overflow-x-hidden`}>
               <div className={`flex items-center gap-4 mb-10 px-1 h-14 ${isSidebarCollapsed ? 'justify-center' : (theme === 'BIG_SCREEN' ? 'justify-center group-hover/sidebar:justify-start' : '')}`}>
                 <button 
-                  onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-                  className="w-12 h-12 rounded-xl bg-transparent flex items-center justify-center shadow-2xl hover:bg-white/5 transition-all shrink-0 border border-white/20 cursor-pointer hover:scale-105"
-                  title={isSidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+                  onClick={toggleSidebarPinned}
+                  className={`w-12 h-12 rounded-xl bg-transparent flex items-center justify-center shadow-2xl hover:bg-white/5 transition-all shrink-0 border cursor-pointer hover:scale-105 ${isSidebarPinned ? 'border-small-orange/60' : 'border-white/20'}`}
+                  title={isSidebarPinned ? 'Unpin sidebar (opens on hover)' : 'Pin sidebar open'}
+                  aria-pressed={isSidebarPinned}
                 >
                   <Logo size={28} />
                 </button>
@@ -5958,6 +6023,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 </p>
               </div>
             </aside>
+            </div>
             )
           )}
 
