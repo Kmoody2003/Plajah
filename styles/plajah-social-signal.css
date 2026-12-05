@@ -254,7 +254,8 @@ button.pj-social-door-line:hover { color: #fff; text-decoration: underline; text
 }
 
 @media (max-width: 639px) {
-  .pj-social-seg { overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+  .pj-social-seg { overflow-x: auto; scrollbar-width: none; max-width: 100%; min-width: 0;
+    -webkit-mask-image: linear-gradient(90deg, #000 82%, transparent); mask-image: linear-gradient(90deg, #000 82%, transparent); }
   .pj-social-seg::-webkit-scrollbar { display: none; }
   .pj-social-seg button { padding: 6px 8px; font-size: 13px; }
 }

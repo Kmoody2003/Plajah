@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveLaunch, appForRelease, openFrontRow, readSocialReturn, markSocialReturn, clearSocialReturn, LAUNCH_APPS, type LaunchApp } from '../services/social/launch';
+import { resolveLaunch, resolvePlace, appForRelease, openFrontRow, readSocialReturn, markSocialReturn, clearSocialReturn, LAUNCH_APPS, type LaunchApp } from '../services/social/launch';
 import { experienceView } from '../src/lib/launchTarget';
 
 // node has no sessionStorage/window: give launch.ts small stand-ins.
@@ -75,6 +75,19 @@ test('Front Row opens the site home and remembers the way back', () => {
   window.removeEventListener('NAVIGATE', on);
   assert.deepEqual(nav, { target: 'DASHBOARD', params: undefined });
   assert.equal(readSocialReturn()?.app, 'front');
+  clearSocialReturn();
+});
+
+test('tabs and makers go to the right places', () => {
+  assert.deepEqual(resolvePlace('learn', true), { kind: 'navigate', target: 'PORTAL', params: { portal: 'academia' } });
+  assert.deepEqual(resolvePlace('elevate', true), { kind: 'navigate', target: 'PORTAL', params: { portal: 'elevate' } });
+  assert.equal(experienceView((resolvePlace('learn', false) as any).slug), 'ACADEMIA_LANDING');
+  assert.equal(experienceView((resolvePlace('elevate', false) as any).slug), 'PLAJAH_ELEVATE');
+  assert.equal(experienceView((resolvePlace('fabula', true) as any).slug), 'FABULA');
+  assert.equal(experienceView((resolvePlace('build', true) as any).slug), 'PLAJAH_BUILD');
+  assert.deepEqual(resolvePlace('doc', true), { kind: 'event', name: 'plajah:openTela', detail: { newDoc: true } });
+  markSocialReturn('elevate');
+  assert.equal(readSocialReturn()?.app, 'elevate');
   clearSocialReturn();
 });
 

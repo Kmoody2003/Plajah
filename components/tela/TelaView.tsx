@@ -475,9 +475,11 @@ interface TelaViewProps {
   classwork?: TelaClassworkContext | null;
   /** Shows a "Back to …" button that returns to the screen that opened Tela. */
   returnTo?: TelaReturnTarget | null;
+  /** Open straight into a new blank document (Social's Create › New document). */
+  startNew?: boolean;
 }
 
-const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentChange, classwork = null, returnTo = null }) => {
+const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentChange, classwork = null, returnTo = null, startNew = false }) => {
   const [doc, setDoc] = useState<TelaDoc | null>(null);
   const telaWorkApi = useMemo(() => workStatusApi(), []);
   useEffect(() => { if (doc) onDocumentChange?.(doc); }, [doc, onDocumentChange]);
@@ -766,6 +768,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       // Photos › Made "Start a project": a new doc with the result on it.
       const handoff = initialDocId ? null : takeTelaHandoff();
       if (handoff) { makeHandoff.current = handoff; setShowHome(false); openDoc(makeNewDoc(auth.currentUser?.uid || 'local')); return; }
+      if (!initialDocId && startNew) { setShowHome(false); openDoc(makeNewDoc(auth.currentUser?.uid || 'local')); return; }
       const requestedId = initialDocId || metas[0]?.id;
       if (initialDocId) setShowHome(false);
       if (requestedId) {

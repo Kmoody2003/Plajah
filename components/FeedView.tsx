@@ -35,7 +35,7 @@ import { selectExternalForFeed, mergeExternalEntries } from '../services/feedMer
 import NowPanel, { type NowView } from './feed/NowPanel';
 import SocialHeader, { type SocialSource } from './feed/SocialHeader';
 import SocialDoors, { type DoorStatus } from './feed/SocialDoors';
-import { launch, appForRelease, openFrontRow, type LaunchApp } from '../services/social/launch';
+import { launch, appForRelease, openPlace, type LaunchApp } from '../services/social/launch';
 import RightNowFeed, { PresenceSync } from './RightNowFeed';
 import { RightNowOnboardingController } from './RightNowOnboarding';
 import { updateUserProfile as _updatePresence } from '../services/backendService';
@@ -2475,9 +2475,13 @@ const toggleFavoriteTeam = async (team: string) => {
     lorea: featuredBook ? { line: `Today · ${featuredBook.title}`, id: featuredBook.id } : undefined,
   };
   const scrollFeedTop = () => requestAnimationFrame(() => { try { feedScrollRef.current?.scrollTo({ top: 0 }); } catch { /* */ } });
-  const openLens = (lens: 'ALL' | 'FOLLOWING' | 'NEWS' | 'FRONT') => {
-    // Front Row is the site's home page, not a feed view: leave Social for it (the pill brings you back here).
-    if (lens === 'FRONT') { saveFeedScroll(); openFrontRow(); return; }
+  const openLens = (lens: 'ALL' | 'FOLLOWING' | 'NEWS' | 'FRONT' | 'LEARN' | 'ELEVATE') => {
+    // Front Row, Learn and Elevate are destinations, not feed views: leave Social for them (the pill brings you back here).
+    if (lens === 'FRONT' || lens === 'LEARN' || lens === 'ELEVATE') {
+      saveFeedScroll();
+      openPlace(lens === 'FRONT' ? 'front' : lens === 'LEARN' ? 'learn' : 'elevate', !!currentUser);
+      return;
+    }
     setHashtagView(null);
     if (lens === 'NEWS') setActiveTab('NEWS');
     else { setActiveTab('GLOBAL'); setPlajahFilter(lens); }
@@ -2546,6 +2550,9 @@ const toggleFavoriteTeam = async (team: string) => {
           room: () => requireUser('start a room', () => window.dispatchEvent(new CustomEvent('plajah:start-room'))),
           talk: () => requireUser('start a live talk', () => { setJoinTalkId(null); setShowStartTalk(true); }),
           goLive: () => requireUser('go live', () => setShowGoLive(true)),
+          newDoc: () => { saveFeedScroll(); openPlace('doc', !!currentUser); },
+          movie: () => requireUser('make a movie', () => { saveFeedScroll(); openPlace('fabula', true); }),
+          build: () => requireUser('build something', () => { saveFeedScroll(); openPlace('build', true); }),
           makeIn: (app: LaunchApp) => requireUser(MAKE_IN_ACTION[app], () => { saveFeedScroll(); launch({ app, intent: 'create', depth: 'full' }); }),
           game: () => requireUser('post a game', () => { void import('../services/gamerNet/socialClient').then(m => m.postPlayableGame('ttt')); }),
           myPosts: () => setActiveTab('MINE'),

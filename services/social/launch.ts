@@ -39,8 +39,14 @@ const REELLO_UPLOADER_EVENT = 'reello:open-uploader';
 const RETURN_KEY = 'plajah.social.return';
 const RETURN_TTL_MS = 30 * 60_000;
 
-/** Where the trip went: one of the apps, or the site's Front Row home. */
-export type SocialTrip = LaunchApp | 'front';
+/**
+ * Places off Social that aren't one of the five apps: the Front Row / Learn / Elevate tabs and the Create
+ * menu's New document (Tela), Make a movie or video (Fabula) and Build something real (Plajah Build).
+ */
+export type SocialPlace = 'front' | 'learn' | 'elevate' | 'doc' | 'fabula' | 'build';
+const PLACES: Record<SocialPlace, true> = { front: true, learn: true, elevate: true, doc: true, fabula: true, build: true };
+/** Where the trip went: one of the apps or one of the places. */
+export type SocialTrip = LaunchApp | SocialPlace;
 export interface SocialReturn { app: SocialTrip; at: number }
 
 const emit = (name: string, detail?: unknown) => {
@@ -60,7 +66,7 @@ export function readSocialReturn(now = Date.now()): SocialReturn | null {
     const raw = sessionStorage.getItem(RETURN_KEY);
     if (!raw) return null;
     const v = JSON.parse(raw) as SocialReturn;
-    if (!v || (v.app !== 'front' && !LAUNCH_APPS[v.app]) || typeof v.at !== 'number' || now - v.at > RETURN_TTL_MS) return null;
+    if (!v || (!LAUNCH_APPS[v.app as LaunchApp] && !PLACES[v.app as SocialPlace]) || typeof v.at !== 'number' || now - v.at > RETURN_TTL_MS) return null;
     return v;
   } catch { return null; }
 }
@@ -104,16 +110,20 @@ export function resolveLaunch(t: LaunchTarget): LaunchStep {
   return { kind: 'experience', slug: app.slug };
 }
 
-/** The Front Row tab: the site's Front Row home (carousels from across Plajah), with the way back to Social. */
-export function openFrontRow(): void {
-  markSocialReturn('front');
-  navigate('DASHBOARD');
+/** What opening a place resolves to. Learn and Elevate use App's portal doors when signed in, so each person
+ *  lands on their own home (student home, org hub); signed out, the public pages. */
+export function resolvePlace(place: SocialPlace, signedIn: boolean): LaunchStep {
+  switch (place) {
+    case 'front':   return { kind: 'navigate', target: 'DASHBOARD' };
+    case 'learn':   return signedIn ? { kind: 'navigate', target: 'PORTAL', params: { portal: 'academia' } } : { kind: 'experience', slug: 'learn' };
+    case 'elevate': return signedIn ? { kind: 'navigate', target: 'PORTAL', params: { portal: 'elevate' } } : { kind: 'experience', slug: 'elevate' };
+    case 'doc':     return { kind: 'event', name: 'plajah:openTela', detail: { newDoc: true } };
+    case 'fabula':  return { kind: 'experience', slug: 'fabula' };
+    case 'build':   return { kind: 'experience', slug: 'build' };
+  }
 }
 
-/** Walk off Social into an app. The single entry point every door, card and menu item uses. */
-export function launch(t: LaunchTarget): void {
-  const step = resolveLaunch(t);
-  markSocialReturn(t.app);
+function run(step: LaunchStep): void {
   switch (step.kind) {
     case 'experience': openExperience(step.slug); break;
     case 'navigate': navigate(step.target, step.params); break;
@@ -122,4 +132,19 @@ export function launch(t: LaunchTarget): void {
       emit(step.name, step.detail);
       break;
   }
+}
+
+/** Leave Social for a tab destination or a Create-menu maker, with the way back. */
+export function openPlace(place: SocialPlace, signedIn: boolean): void {
+  markSocialReturn(place);
+  run(resolvePlace(place, signedIn));
+}
+
+/** The Front Row tab: the site's Front Row home (carousels from across Plajah). */
+export function openFrontRow(): void { openPlace('front', true); }
+
+/** Walk off Social into an app. The single entry point every door, card and menu item uses. */
+export function launch(t: LaunchTarget): void {
+  markSocialReturn(t.app);
+  run(resolveLaunch(t));
 }

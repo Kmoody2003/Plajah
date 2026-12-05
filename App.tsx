@@ -968,6 +968,8 @@ const App: React.FC = () => {
   // Shared links must never flash the globe launch page while the shared item is fetched.
   const [shareResolving, setShareResolving] = useState<boolean>(hasDeepLink && !channelShareOnLoad);
   const [telaRequestedDocId, setTelaRequestedDocId] = useState<string | null>(null);
+  // Social's Create › New document opens Tela on a blank page; cleared once Tela is left.
+  const [telaStartNew, setTelaStartNew] = useState(false);
   /** Where Tela was opened from (a class, the Education hub, My Desk): drives Tela's "Back to …" button. */
   const [telaReturnTo, setTelaReturnTo] = useState<{ label: string; programId?: string; view?: AppView } | null>(null);
   const [telaClasswork, setTelaClasswork] = useState<TelaClassworkContext | null>(null);
@@ -1180,6 +1182,7 @@ const App: React.FC = () => {
     const h = (event: Event) => {
       const detail = (event as CustomEvent)?.detail || {};
       setTelaRequestedDocId(detail.docId || null);
+      setTelaStartNew(!!detail.newDoc && !detail.docId);
       const cw = detail.classwork as TelaClassworkContext | undefined;
       setTelaClasswork(cw || null);
       setTelaReturnTo(
@@ -3151,6 +3154,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     setActivatedNativeFile(null);
     setView(target);
   }), [setView]);
+
+  useEffect(() => { if (view !== 'TELA') setTelaStartNew(false); }, [view]);
 
   // Social's launch router (services/social/launch.ts) opens an app by the same slugs as the launcher icons.
   useEffect(() => {
@@ -8958,6 +8963,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               <Suspense fallback={<div className="flex-1 flex items-center justify-center text-white/20 text-sm">Opening Tela…</div>}>
                 <TelaView
                   initialDocId={telaRequestedDocId}
+                  startNew={telaStartNew}
                   onBack={() => goBack('CREATOR_HUB')}
                   classwork={telaClasswork}
                   returnTo={telaReturnTo ? {

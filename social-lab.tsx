@@ -17,7 +17,7 @@ const viewer: any = signedIn ? { uid: 'social-lab-viewer', displayName: 'Lab Vie
 
 // Stand-in for App's routing: launches from Social land on a placeholder "app" screen,
 // so the whole trip (door → app → Back to Social → same scroll spot) can be walked here.
-const LAUNCH_EVENTS = [OPEN_EXPERIENCE_EVENT, 'NAVIGATE', 'plajah:open-movie', 'plajah:open-book', 'reello:open-uploader'];
+const LAUNCH_EVENTS = [OPEN_EXPERIENCE_EVENT, 'NAVIGATE', 'plajah:open-movie', 'plajah:open-book', 'reello:open-uploader', 'plajah:openTela'];
 const Lab: React.FC = () => {
   const [opened, setOpened] = React.useState<string | null>(null);
   React.useEffect(() => {
