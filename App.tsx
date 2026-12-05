@@ -3140,6 +3140,11 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       if (!user) { loginWithGoogle(); return; }
       setDashboardInitialTab('BROADCAST');
       setView('CREATOR');
+    } else if (target === 'MOVIE_UX') {
+      // Open a Cinema title page directly (e.g. from Social's Watch tab). Same item shape Cinema
+      // itself passes: a public `videos` doc, album, or archive item.
+      if (params?.movie) { setSelectedMovieItem(params.movie); setView('MOVIE_UX'); }
+      else setView('MOVIES_TV');
     } else if (PLAIN_NAV_VIEWS.has(target)) {
       // Homes that need no setup. Without this, NAVIGATE to e.g. MUSIC or FEED fell through every
       // branch and silently did nothing (onboarding's "take me to my feed", feed spotlight cards).

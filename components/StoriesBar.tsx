@@ -2,7 +2,8 @@
 import { motion, AnimatePresence } from 'motion/react';
 import { Plus, Camera, Tv } from 'lucide-react';
 import { Story } from '../types';
-import { listenToFollowedStories, listenToUserStories, fetchAllFastChannels, type FastChannelListing } from '../services/backendService';
+import { listenToFollowedStories, listenToUserStories, type FastChannelListing } from '../services/backendService';
+import { loadFastChannels, tuneFastChannel as tuneChannel } from '../services/fastChannelsCache';
 import { interleaveChannels, dailyRotate } from '../services/storiesMix';
 import { listenToSeenStories } from '../services/storyAudience';
 import StoryViewer from './StoryViewer';
@@ -25,14 +26,6 @@ interface StoryGroup {
   /** An unseen story was shared to Close Friends — green ring, as on Instagram. */
   closeFriends?: boolean;
 }
-
-// FAST channels change rarely; fetch once per session and share across remounts.
-let fastChannelsCache: Promise<FastChannelListing[]> | null = null;
-const loadFastChannels = () => (fastChannelsCache ??= fetchAllFastChannels(60).catch(() => { fastChannelsCache = null; return []; }));
-
-/** Tune the Live Hub to a FAST channel (handled by App's NAVIGATE listener). */
-const tuneChannel = (ch: FastChannelListing) =>
-  window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: 'LIVE_HUB', params: { focus: { ownerId: ch.ownerId } } } }));
 
 const StoriesBar: React.FC<Props> = ({ currentUserId, currentUserName, currentUserPhoto, followedUids, onVisitUser }) => {
   const [myStories, setMyStories]       = useState<Story[]>([]);

@@ -86,6 +86,7 @@ import TrendingTopicsCard from './feed/posting/TrendingTopicsCard';
 import WeeklyRecapCard from './feed/retention/WeeklyRecapCard';
 import MilestoneCard from './feed/retention/MilestoneCard';
 import FirstWeekChecklist from './feed/retention/FirstWeekChecklist';
+const WatchTab = React.lazy(() => import('./feed/WatchTab'));
 import { recordQuest } from '../services/firstWeekApi';
 import StreakChip from './feed/retention/StreakChip';
 import { fetchPendingMilestones } from '../services/retentionService';
@@ -213,7 +214,7 @@ interface FeedViewProps {
   viewerProfile?: UserProfile | null;
 }
 
-type FeedTab = 'SOCIAL' | 'GLOBAL' | 'NEWS' | 'LIVETALK' | 'TRENDING' | 'TOP_10' | 'MOST_SHARED' | 'NOW' | 'PULSE';
+type FeedTab = 'SOCIAL' | 'GLOBAL' | 'WATCH' | 'NEWS' | 'LIVETALK' | 'TRENDING' | 'TOP_10' | 'MOST_SHARED' | 'NOW' | 'PULSE';
 
 const LiveTalkDiscovery: React.FC<{
   currentUser: FirebaseUser | null;
@@ -2473,6 +2474,7 @@ const toggleFavoriteTeam = async (team: string) => {
                   const t = activeTab === 'SOCIAL' ? 'Interstellar' :
                     activeTab === 'GLOBAL' ? 'Plajah Social' :
                     activeTab === 'LIVETALK' ? 'Live Talk' :
+                    activeTab === 'WATCH' ? 'Watch Now' :
                     activeTab === 'NEWS' ? 'Broadcast' :
                     activeTab === 'PULSE' ? 'Platform Pulse' : 'Signal';
                   const i = t.lastIndexOf(' ');
@@ -2505,6 +2507,8 @@ const toggleFavoriteTeam = async (team: string) => {
           <nav className="flex gap-1.5 px-0.5 overflow-x-auto no-scrollbar pb-1">
             {[
               { id: 'GLOBAL',   label: 'Plajah Social', icon: Cloud },
+              // Watch: Reello shorts, Cinema titles and live/FAST channels without leaving Social.
+              { id: 'WATCH',    label: 'Watch',         icon: Tv },
               { id: 'SOCIAL',   label: 'Interstellar', icon: Globe },
               { id: 'NEWS',     label: 'Broadcast',     icon: Newspaper },
               { id: 'LIVETALK', label: 'Live Talk',     icon: Mic },
@@ -2644,6 +2648,12 @@ const toggleFavoriteTeam = async (team: string) => {
               <p className="text-[10px] font-black uppercase tracking-[0.2em] text-white/25">Sign in to see Platform Pulse</p>
             </div>
           )}
+        </div>
+      ) : activeTab === 'WATCH' ? (
+        <div className="max-w-[1600px] mx-auto w-full">
+          <Suspense fallback={null}>
+            <WatchTab viewerUid={viewerUid} />
+          </Suspense>
         </div>
       ) : activeTab === 'NOW' ? (
         <div className="flex-1 overflow-y-auto">
