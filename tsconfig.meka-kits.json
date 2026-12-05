@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": [
+    "services/melos/beats/kits/factoryKits.ts",
+    "services/melos/beats/kits/factoryKitData.ts",
+    "services/melos/beats/engine/voices.ts",
+    "services/melos/beats/grooveFile.ts",
+    "services/melos/beats/channelOps.ts",
+    "components/melos/beats/machine/FactoryKitShelf.tsx",
+    "components/melos/beats/machine/KitLibrary.tsx",
+    "components/melos/beats/useBeatsDoc.ts"
+  ]
+}

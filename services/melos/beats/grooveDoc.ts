@@ -16,6 +16,16 @@ export interface SampleRef {
   lockerUrl?: string;   // durable copy in the private locker — re-hydrates an OPFS miss
 }
 
+/**
+ * A velocity layer of a recorded drum (factory kits from multi-sampled libraries). Layers are
+ * listed soft → hard; a hit plays the first layer whose `maxVel` (1..127) is at or above its
+ * velocity, picking one of the layer's round-robin takes so repeated hits never machine-gun.
+ */
+export interface PadLayer {
+  maxVel: number;
+  samples: SampleRef[];
+}
+
 import type { NoteFxDevice } from './noteFx';
 import type { ChordAssist } from './chordAssist';
 import type { Modulator } from './modulators';
@@ -29,6 +39,10 @@ export interface PadConfig {
   color: string;
   source: 'sample' | 'synth' | 'instrument';
   sample: SampleRef | null;
+  /** Velocity layers + round robins for a recorded drum. Only used while `sample` is one of the
+   *  layer takes — loading any other sample onto the pad quietly turns the layers off, so every
+   *  existing "replace the sample" path stays correct without having to know about layers. */
+  layers?: PadLayer[];
   synthVoice?: SynthVoiceId;
   /** source 'synth' — a parametric Drum Synth patch (drumSynth.ts). Absent = the legacy
    *  `synthVoice` starter voice, which becomes a patch the first time it's edited. */
@@ -771,3 +785,18 @@ export function deserializeGroove(raw: unknown): GrooveDoc | null {
 }
 
 export const grooveUid = uid;
+
+/** Is this pad's layer set live (its `sample` is still one of the layer takes)? */
+export function padLayersLive(pad: Pick<PadConfig, 'sample' | 'layers'>): boolean {
+  const key = pad.sample?.key;
+  return !!key && !!pad.layers?.some((l) => l.samples.some((s) => s.key === key));
+}
+
+/** Every sample a pad can play: the main sample plus live layer takes (hydration, export, backup). */
+export function padSampleRefs(pad: Pick<PadConfig, 'sample' | 'layers'>): SampleRef[] {
+  if (!pad.sample) return [];
+  if (!padLayersLive(pad)) return [pad.sample];
+  const seen = new Map<string, SampleRef>([[pad.sample.key, pad.sample]]);
+  for (const l of pad.layers!) for (const s of l.samples) if (!seen.has(s.key)) seen.set(s.key, s);
+  return [...seen.values()];
+}

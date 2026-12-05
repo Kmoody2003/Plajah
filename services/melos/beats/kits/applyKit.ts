@@ -26,6 +26,7 @@ export function setGroupMeta(doc: GrooveDoc, bank: number, patch: Partial<GroupM
 export function applyPadSpec(pad: PadConfig, spec: KitPadSpec, ref: SampleRef): void {
   pad.source = 'sample';
   pad.sample = ref;
+  pad.layers = undefined;
   pad.empty = false;
   pad.mute = false;
   pad.name = spec.name.slice(0, 18);

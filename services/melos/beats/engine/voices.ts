@@ -3,7 +3,7 @@
 // it arrived in. Trigger lineage: components/DJModeView.tsx:573-620, upgraded with polyphony
 // caps, envelopes, click-free chokes, and sustain (held pads + legato-gated steps).
 
-import type { GrooveDoc, PadConfig } from '../grooveDoc';
+import { padLayersLive, type GrooveDoc, type PadConfig, type SampleRef } from '../grooveDoc';
 import type { BeatsGraph } from './graph';
 import { playSynthVoiceHit } from './synthVoices';
 import { playDrumSynthHit } from './drumSynthVoice';
@@ -28,12 +28,24 @@ const MAX_HOLD_SEC = 30;   // safety cap for a held pad nobody releases
 export function applyVelCurve(pad: PadConfig, vel127: number): number {
   const v = Math.max(0, Math.min(1, vel127 / 127));
   const curved = pad.velCurve === 'soft' ? Math.sqrt(v) : pad.velCurve === 'hard' ? v * v : v;
-  return Math.pow(curved, 1.6); // perceptual gain taper
+  // A layered (multi-sampled) pad already carries the dynamics in its recordings: a soft hit plays
+  // a softly struck take. A full taper on top would bury the soft layers, so it gets a gentle one.
+  return Math.pow(curved, padLayersLive(pad) ? 0.6 : 1.6); // perceptual gain taper
+}
+
+/** The take a hit plays on a layered pad: velocity picks the layer, a rotating counter the round robin. */
+export function pickLayerSample(pad: PadConfig, vel127: number, rr: number): SampleRef | null {
+  if (!padLayersLive(pad)) return pad.sample;
+  const layers = pad.layers!;
+  const layer = layers.find((l) => vel127 <= l.maxVel) ?? layers[layers.length - 1];
+  if (!layer?.samples.length) return pad.sample;
+  return layer.samples[rr % layer.samples.length];
 }
 
 export class VoiceBank {
   private live: LiveVoice[] = [];
   private buffers = new Map<string, AudioBuffer>(); // SampleRef.key → decoded buffer
+  private rr = new Map<number, number>();            // pad → round-robin counter (layered pads)
 
   constructor(private graph: BeatsGraph) {}
 
@@ -152,7 +164,16 @@ export class VoiceBank {
       return;
     }
 
-    const buf = this.buffers.get(pad.sample.key);
+    // Layered pad: velocity layer + round robin. A take that isn't resident yet falls back to the
+    // pad's main sample rather than dropping the hit.
+    let buf: AudioBuffer | undefined;
+    if (pad.layers) {
+      const n = this.rr.get(padIdx) ?? 0;
+      this.rr.set(padIdx, n + 1);
+      const take = pickLayerSample(pad, vel127, n);
+      if (take) buf = this.buffers.get(take.key);
+    }
+    buf ??= this.buffers.get(pad.sample.key);
     if (!buf) { try { vGain.disconnect(); } catch { /* */ } return; } // not resident — silent miss beats a late hit
 
     const src = ctx.createBufferSource();

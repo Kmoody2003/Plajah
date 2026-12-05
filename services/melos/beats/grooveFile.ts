@@ -6,7 +6,7 @@
 // tiny header so the importer can recognise it. Opening one brings it in as a NEW groove (fresh id)
 // so it never overwrites an existing project.
 
-import { serializeGroove, deserializeGroove, type GrooveDoc } from './grooveDoc';
+import { serializeGroove, deserializeGroove, padSampleRefs, type GrooveDoc } from './grooveDoc';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { getBytes, putBytes } from '../../fabula/mediaStore';
 
@@ -16,7 +16,7 @@ const uid = () => Math.random().toString(36).slice(2, 10) + Math.random().toStri
 /** Download the current groove as a `.melos` file. */
 export async function exportGrooveFile(doc: GrooveDoc): Promise<void> {
   const refs = new Map<string, string>();
-  for (const pad of doc.kit) if (pad.sample) refs.set(pad.sample.key, pad.sample.name);
+  for (const pad of doc.kit) for (const r of padSampleRefs(pad)) refs.set(r.key, r.name);
   for (const track of doc.arrangement) for (const clip of track.clips) if (clip.audio) refs.set(clip.audio.sampleKey, clip.audio.name);
   const files: Record<string, Uint8Array> = {};
   const assets: { key: string; path: string; name: string }[] = [];

@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { auth } from '../../../services/firebase';
 import { BeatsEngine } from '../../../services/melos/beats/engine/BeatsEngine';
-import { newGrooveDoc, deserializeGroove, type GrooveDoc } from '../../../services/melos/beats/grooveDoc';
+import { newGrooveDoc, deserializeGroove, padSampleRefs, type GrooveDoc } from '../../../services/melos/beats/grooveDoc';
 import {
   ensureScratchProduction, saveGroove, loadGroove, listGrooves, deleteGroove, type GrooveSummary,
 } from '../../../services/melos/beats/grooveStore';
@@ -58,7 +58,7 @@ export interface BeatsDocApi {
 
 function sampleKeys(doc: GrooveDoc): string {
   const keys: string[] = [];
-  for (const p of doc.kit) if (p.sample) keys.push(p.sample.key);
+  for (const p of doc.kit) for (const r of padSampleRefs(p)) keys.push(r.key);
   for (const t of doc.arrangement) for (const c of t.clips) if (c.audio) keys.push(c.audio.sampleKey);
   return keys.sort().join('|');
 }
@@ -100,7 +100,7 @@ async function hydrateDocSamples(doc: GrooveDoc): Promise<void> {
   const ctx = engine.getContext();
   if (!ctx) return;
   const refs = [
-    ...doc.kit.filter((p) => p.sample).map((p) => p.sample!),
+    ...doc.kit.flatMap((p) => padSampleRefs(p)),
     ...doc.arrangement.flatMap((t) => t.clips.filter((c) => c.audio).map((c) => ({
       key: c.audio!.sampleKey, name: c.audio!.name, durationSec: c.audio!.durationSec, lockerUrl: c.audio!.lockerUrl,
     }))),

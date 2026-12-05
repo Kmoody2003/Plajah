@@ -97,6 +97,7 @@ export function clearPad(doc: GrooveDoc, padIdx: number): void {
   if (!pad) return;
   pad.source = 'synth';
   pad.sample = null;
+  pad.layers = undefined;
   pad.empty = true;
   pad.name = 'Empty';
   pad.color = '#2A2431';

@@ -6,6 +6,7 @@
 //            one replaces the 16 pads of the current Group (or a new one), like Maschine.
 //   Sounds — one-shots by type (Kick, Snare, Hat…), click to hear, load onto the selected pad.
 //   Mine   — Groups saved from MEKA ("Save Group").
+//   Plajah kits (above the tabs, every browser) — MEKA's own recorded kits (FactoryKitShelf).
 //   Keys   — melodic multisample instruments (SFZ, Decent Sampler, SoundFont, Bitwig .multisample,
 //            Logic EXS24, unencrypted Kontakt, folders named by note) played by KERA across the
 //            keys — onto the selected pad, or as a new Timeline track.
@@ -13,7 +14,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FolderPlus, RefreshCw, Plug, Play, X, Layers, Music2, Star, Trash2, Info, Piano, Lock } from 'lucide-react';
 import type { GrooveDoc, SampleRef } from '../../../../services/melos/beats/grooveDoc';
-import { BANK_LETTERS, bankCount } from '../../../../services/melos/beats/grooveDoc';
+import { BANK_LETTERS, bankCount, padSampleRefs } from '../../../../services/melos/beats/grooveDoc';
 import { BeatsEngine } from '../../../../services/melos/beats/engine/BeatsEngine';
 import { ingestSample, backupToLocker, hydrateSample } from '../../../../services/melos/beats/sampleStore';
 import {
@@ -29,6 +30,7 @@ import { KONTAKT_LOCKED_NOTE } from '../../../../services/melos/beats/kits/instr
 import { makeInstrumentTrack } from '../../../../services/melos/beats/instrumentFactory';
 import { backupKeraSamples, serializeKeraProgram } from '../../../../services/melos/instruments/kera/persist';
 import { PLAYHEAD, SELECT } from '../theme';
+import { FactoryKitShelf } from './FactoryKitShelf';
 
 type Tab = 'groups' | 'sounds' | 'instruments' | 'mine';
 
@@ -267,15 +269,22 @@ export const KitLibrary: React.FC<Props> = ({ doc, selectedPad, bank, onMutate, 
     const engine = BeatsEngine.get();
     await engine.init();
     const ctx = engine.getContext();
-    if (ctx) for (const p of k.pads) if (p?.sample) { const b = await hydrateSample(p.sample, ctx); if (b) engine.setSampleBuffer(p.sample.key, b); }
+    if (ctx) for (const p of k.pads) if (p) for (const r of padSampleRefs(p)) { const b = await hydrateSample(r, ctx); if (b) engine.setSampleBuffer(r.key, b); }
     onMutate((d) => applyUserKit(d, targetBank, k));
     engine.syncInstruments();
     onSelectPad(targetBank * 16);
     setStatus(`${k.name} → Group ${BANK_LETTERS[targetBank]}`);
   }, [onMutate, onSelectPad]);
 
+  const shelf = <FactoryKitShelf doc={doc} bank={bank} onMutate={onMutate} onSelectPad={onSelectPad} />;
+
   if (!kitLibrarySupported()) {
-    return <p className="text-[10px] text-white/30 leading-relaxed">The Library reads kit folders through the File System Access API — use Chrome, Edge or the Plajah desktop app.</p>;
+    return (
+      <div className="flex flex-col gap-2 min-h-0 h-full overflow-y-auto">
+        {shelf}
+        <p className="text-[10px] text-white/30 leading-relaxed">Your own kit folders are read through the File System Access API. Use Chrome, Edge or the Plajah desktop app to add them.</p>
+      </div>
+    );
   }
 
   const newBank = bankCount(doc.kit);
@@ -283,6 +292,7 @@ export const KitLibrary: React.FC<Props> = ({ doc, selectedPad, bank, onMutate, 
 
   return (
     <div className="flex flex-col gap-2 min-h-0 h-full">
+      {shelf}
       {/* Library folders */}
       <div className="flex items-center gap-1.5 flex-none">
         <button onClick={() => void addFolder()} className="h-7 px-2 rounded-lg border border-white/15 text-[10px] text-white/60 hover:text-white flex items-center gap-1.5" title="Add a folder: Native Instruments content, MPC expansions, sample packs…">
