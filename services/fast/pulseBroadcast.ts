@@ -31,6 +31,13 @@ const STUDIO_LOOKAHEAD_SEC = 90;
 /** A song is printed at Studio only if at least this much is already printed ahead when it starts
  *  printing; otherwise it plays at Hybrid, which renders about twice real time and refills the buffer. */
 const STUDIO_MIN_LEAD_SEC = 30;
+/** Studio renders at about real time, so its buffer only drains. Below this much printed ahead, a
+ *  Studio song's next phrases print at Hybrid (about twice real time) until the buffer recovers:
+ *  a phrase that sounds a little lighter beats a phrase that arrives late and plays in pieces. */
+const STUDIO_FLOOR_SEC = 15;
+/** Studio print speed (render seconds per audio second) at which this computer stops starting
+ *  new Studio songs for the session: it can't keep a buffer at that rate. */
+const STUDIO_TOO_SLOW = 0.9;
 
 interface ActiveMix {
   track: PulseTrack;
@@ -90,16 +97,25 @@ export class PulseBroadcast {
   private readonly songTier = new WeakMap<PulseTrack, PulseAudioTier>();
   /** The song the viewer joined: nothing is printed ahead yet, so it never starts at Studio. */
   private joinedTrack: PulseTrack | null = null;
+  /** Smoothed Studio print speed (render s / audio s). Studio prints are kept out of the speed
+   *  budget, so without this a computer that can't keep up stayed on Studio and played in pieces. */
+  private studioRatio = 0;
+  private studioOff = false;
 
-  /** Tier for a song: Studio when this computer can buffer it and enough is printed ahead. */
-  private tierFor(track: PulseTrack): PulseAudioTier {
+  /** Tier for a phrase: Studio when this computer can buffer it and enough is printed ahead. */
+  private tierFor(track: PulseTrack, urgent = false): PulseAudioTier {
     const set = this.songTier.get(track);
     const base = this.budget.tier;
+    // A Studio song whose buffer ran low (or a phrase that is already due) prints at Hybrid for
+    // now. The song keeps its Studio mark, so it goes back to Studio once the buffer recovers.
+    if (set === 'studio' && (this.studioOff || urgent || this.bufferedAheadSec() < STUDIO_FLOOR_SEC)) {
+      return base === 'tv-fast' ? 'tv-fast' : 'tv-hybrid';
+    }
     // Studio is decided once, when the song starts printing: it needs the buffer, and a Studio song
     // that started at Hybrid would change character too much halfway. Hybrid ↔ fast can climb.
     const tier: PulseAudioTier = set
       ? (base === 'studio' ? 'tv-hybrid' : base)
-      : this.studioBuffered && base !== 'tv-fast' && track !== this.joinedTrack && this.bufferedAheadSec() >= STUDIO_MIN_LEAD_SEC
+      : this.studioBuffered && !this.studioOff && !urgent && base !== 'tv-fast' && track !== this.joinedTrack && this.bufferedAheadSec() >= STUDIO_MIN_LEAD_SEC
         ? 'studio'
         : base === 'studio' ? 'tv-hybrid' : base;
     const rank = (t: PulseAudioTier) => (t === 'studio' ? 2 : t === 'tv-hybrid' ? 1 : 0);
@@ -269,12 +285,13 @@ export class PulseBroadcast {
       const urgentAt = this.queue.findIndex((j) => j.urgent);
       const job = this.queue.splice(Math.max(0, urgentAt), 1)[0];
       try {
-        const tier = this.tierFor(job.track);
+        const tier = this.tierFor(job.track, job.urgent);
         const res = await renderPulsePhrase(job.track, job.k, { tier, lightPad: true });
         if (this.stopped) break;
         // The one-off drum cache warm-up is not representative of synth load. Studio songs are
         // guarded by the buffer, not the speed budget (they render near real time by design).
         if (tier !== 'studio') this.budget.recordRender(Math.max(120, res.stats.ms - res.stats.drumWarmupMs), res.stats.audioSec);
+        else this.recordStudio((res.stats.ms - res.stats.drumWarmupMs) / 1000, res.stats.audioSec);
         this.store(job.key, res);
       } catch (e) {
         console.warn('[pulse] phrase render failed:', e);
@@ -289,6 +306,18 @@ export class PulseBroadcast {
       }
     }
     this.busy = false;
+  }
+
+  /** Studio may run near real time while the buffer is full, but a computer that prints it
+   *  slower than STUDIO_TOO_SLOW can't hold a buffer: no new Studio songs this session. */
+  private recordStudio(renderSec: number, audioSec: number): void {
+    if (!(audioSec > 0)) return;
+    const r = Math.max(0, renderSec) / audioSec;
+    this.studioRatio = this.studioRatio ? this.studioRatio * 0.6 + r * 0.4 : r;
+    if (this.studioRatio >= STUDIO_TOO_SLOW && !this.studioOff) {
+      this.studioOff = true;
+      console.info(`[pulse] Studio prints at ${this.studioRatio.toFixed(2)}x real time here; staying on Hybrid this session.`);
+    }
   }
 
   /** A phrase is due and not printed: print a cheap native one rather than leave a hole. */
