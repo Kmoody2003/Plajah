@@ -35,7 +35,9 @@ import {
   Disc,
   Factory,
   Gamepad2,
+  Clapperboard,
 } from 'lucide-react';
+import { openShowStudio } from '../services/slideshow/showStudioBus';
 import { fetchGlobalApps, fetchUserApps, saveWebApp, fetchAppReviews, submitAppReview, updateAppStats } from '../services/backendService';
 import { ERA_CLASH_WEB_APP } from '../packages/first-party-games/games/era-clash/registry';
 import Logo from './Logo';
@@ -674,6 +676,32 @@ const AppsView: React.FC<AppsViewProps> = ({ onBack, currentUser, initialAppId, 
                   <div className="space-y-2 px-2">
                     <h3 className="text-lg font-black uppercase tracking-tight text-white truncate">Media Converter</h3>
                     <p className="text-[10px] font-bold uppercase tracking-widest text-white/30">Audio · Image · Video · runs in-browser</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Native platform app — Slideshow (Themed Shows studio, mounted app-wide in App.tsx) */}
+              {activeTab === 'DISCOVER' && ('slideshow slide show themed shows photos memories back yard mesa lights lantern'.includes(searchQuery.toLowerCase()) || searchQuery === '') && (
+                <div
+                  key="native-slideshow"
+                  onClick={() => openShowStudio({ source: 'apps', returnLabel: 'Apps' }).catch(() => alert('The slideshow maker is not available here yet.'))}
+                  className="group cursor-pointer space-y-6"
+                >
+                  <div className="relative aspect-square rounded-[2.5rem] overflow-hidden border border-fuchsia-400/25 shadow-2xl transition-all group-hover:scale-105 group-hover:-translate-y-2 bg-[#0A0A0D]">
+                    <div className="absolute inset-0" style={{ background: 'linear-gradient(135deg, rgba(107,0,153,0.38), rgba(212,0,85,0.26) 55%, rgba(255,140,0,0.2))' }} />
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 text-center p-8">
+                      <Clapperboard size={56} className="text-white drop-shadow-[0_0_24px_rgba(212,0,85,0.55)]" />
+                      <p className="text-2xl font-black uppercase tracking-tighter italic text-white">Slideshow</p>
+                    </div>
+                    <div className="absolute top-4 left-4 px-2.5 py-1 rounded-md bg-white/90 text-black text-[8px] font-black uppercase tracking-widest">Native</div>
+                    <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-all flex flex-col items-center justify-center backdrop-blur-sm">
+                      <Play fill="white" size={48} className="mb-4 text-white scale-75 group-hover:scale-100 transition-transform" />
+                      <p className="text-[10px] font-black uppercase tracking-widest">Make a show</p>
+                    </div>
+                  </div>
+                  <div className="space-y-2 px-2">
+                    <h3 className="text-lg font-black uppercase tracking-tight text-white truncate">Slideshow</h3>
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-white/30">Themed shows from your photos · music · share</p>
                   </div>
                 </div>
               )}

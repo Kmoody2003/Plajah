@@ -83,16 +83,26 @@ void main(){
     float scratch = step(0.995, hash(vec2(floor(uv.x * 300.0 + uSeed), floor(uv.y * 6.0)))) * 0.12;
     tone = tone * mix(0.45, 1.0, vig) + scratch + (fbm(uv * 9.0 + uSeed) - 0.5) * 0.03;
     col = tone * mix(1.0, shade, 0.85) * tint;
-  } else if (uTreat < 2.5) {                // wanted: engraved line portrait printed on the poster paper
-    float yy = smoothstep(0.12, 0.88, y);
+  } else if (uTreat < 2.5) {                // wanted: a black-and-white photo printed on the poster
+    // neutral silver tones with a firm S-curve — the photo stays fully readable
+    float g = smoothstep(0.03, 0.97, y);
+    g = mix(g, g * g * (3.0 - 2.0 * g), 0.55);
+    float ink = 1.0 - g;
+    // fine print screen: ~110 lines across the picture, faded out wherever it would get finer
+    // than ~3 screen pixels (no moiré on small posters), and only ever a light texture
     vec2 r = mat2(0.866, -0.5, 0.5, 0.866) * (uv * vec2(1.0, 1.25));
-    float lines = 0.5 + 0.5 * sin(r.y * 150.0 + (fbm(uv * 14.0) - 0.5) * 3.0);
-    float ink = 1.0 - smoothstep(yy - 0.18, yy + 0.18, lines);
-    ink = max(ink, 1.0 - smoothstep(0.0, 0.22, yy));                    // deep shadows go solid
-    vec3 paper = ring * (0.94 + 0.1 * fbm(uv * 20.0 + uSeed));
-    vec3 inkC = ring * vec3(0.05, 0.035, 0.025);
-    col = mix(paper, inkC, ink);
-    col *= smoothstep(0.95, 0.35, length(uv - 0.5)) * 0.2 + 0.8;        // foxing toward the edges
+    float ph = r.y * 110.0;
+    float cpp = fwidth(ph);                                             // cycles per pixel
+    float amp = 0.32 * (1.0 - smoothstep(0.22, 0.4, cpp));
+    float tri = abs(fract(ph) - 0.5) * 2.0;                             // 0 at a line's centre
+    float w = max(cpp * 1.5, 0.02);
+    float screen = 1.0 - smoothstep(ink - w, ink + w, tri);             // line thickness follows tone
+    ink = mix(ink, screen, amp);
+    // paper: mostly neutral, keeps the plate's light level and a hint of its warmth
+    vec3 paper = mix(vec3(luma(ring)), ring, 0.2) * (0.95 + 0.07 * fbm(uv * 20.0 + uSeed));
+    float v = 1.0 - ink * 0.92;                                         // display-space print density
+    col = paper * pow(v, 2.2) * 1.08;
+    col *= smoothstep(0.95, 0.35, length(uv - 0.5)) * 0.12 + 0.88;      // light foxing toward the edges
   } else if (uTreat < 3.5) {                // cave: ochre and charcoal pigment soaked into the rock
     vec3 rock = ring * 0.72 * (0.8 + 0.4 * fbm(uv * 7.0 + uSeed)) * (0.9 + 0.2 * noise(uv * 60.0));
     float d = 1.0 - smoothstep(0.1, 0.85, y);                          // darkness = pigment

@@ -24,6 +24,9 @@ const PROMPT_TOKENS = 320;
 const OUT_TOKENS_PER = 110;
 
 
+/** Not read yet, or read before the age guess existed (re-read once so Baby first can use it). */
+export const needsRead = (p: ShowPhoto) => !p.context || !p.context.ageRead;
+
 export function visionEstimate(count: number) {
   const calls = Math.ceil(count / BATCH);
   const model = MODEL;
@@ -42,11 +45,11 @@ async function thumb(p: ShowPhoto): Promise<string> {
 }
 
 const SYSTEM = `You are the story editor for a memorial photo slideshow. For each photo, describe only what is visible.
-Never guess names or identities. Return JSON: {"photos":[{"i":<index>,"kind":"<photo or graphic (poster, obituary or program cover, flyer, card, screenshot, document)>","caption":"<one short sentence>","setting":"<place type>","occasion":"<one of: wedding, birthday, holiday, christmas, graduation, baby, vacation, beach, party, church, sports, reunion, everyday, portrait, unknown>","people":<number>,"mood":"<one or two words>","era":"<decade guess from the photo's look, e.g. 1970s>","emotion":<0..1 how much feeling the picture carries>,"energy":<0..1 celebration/motion vs stillness>,"tags":["<up to 4 short tags>"]}]}`;
+Never guess names or identities. Return JSON: {"photos":[{"i":<index>,"kind":"<photo or graphic (poster, obituary or program cover, flyer, card, screenshot, document)>","caption":"<one short sentence>","setting":"<place type>","occasion":"<one of: wedding, birthday, holiday, christmas, graduation, baby, vacation, beach, party, church, sports, reunion, everyday, portrait, unknown>","people":<number>,"mood":"<one or two words>","era":"<decade guess from the photo's look, e.g. 1970s>","subjectAge":<best guess of the main person's age in years from how they look (0 for a baby under one); null if no person>,"emotion":<0..1 how much feeling the picture carries>,"energy":<0..1 celebration/motion vs stillness>,"tags":["<up to 4 short tags>"]}]}`;
 
 export async function readPhotos(photos: ShowPhoto[], onProgress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<Map<string, VisionContext>> {
   const out = new Map<string, VisionContext>();
-  const todo = photos.filter((p) => !p.context);
+  const todo = photos.filter(needsRead);
   let done = 0;
   for (let k = 0; k < todo.length; k += BATCH) {
     if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
@@ -72,6 +75,8 @@ export async function readPhotos(photos: ShowPhoto[], onProgress?: (done: number
           emotion: clamp01(+r.emotion), energy: clamp01(+r.energy),
           tags: Array.isArray(r.tags) ? r.tags.slice(0, 4).map(String) : undefined,
           kind: r.kind === 'graphic' ? 'graphic' : 'photo',
+          subjectAge: r.subjectAge != null && r.subjectAge !== '' && Number.isFinite(+r.subjectAge) ? Math.max(0, Math.min(110, +r.subjectAge)) : undefined,
+          ageRead: true,
         });
       }
     } catch (e: any) {

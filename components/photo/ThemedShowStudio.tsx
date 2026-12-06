@@ -27,7 +27,7 @@ import { renderShowVideo, probeTrackDurations } from '../../services/slideshow/r
 import { openShowComposer, openRenderedVideoComposer } from '../../services/slideshow/showPosts';
 import { openShowInFabula } from '../../services/slideshow/fabulaShow';
 import { directShow, applyDirection, type DirectorResult, type DirectorStyle } from '../../services/slideshow/director';
-import { readPhotos, visionEstimate } from '../../services/slideshow/directorVision';
+import { readPhotos, visionEstimate, needsRead } from '../../services/slideshow/directorVision';
 import { parseExifFromBuffer } from '../../services/exifService';
 import { isHeicFile, convertImageBlob } from '../../services/crossover/imageConvert';
 import { describeFileName, shownCaption } from '../../services/slideshow/fileNames';
@@ -199,7 +199,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
   useEffect(() => { if (!directorTouched) setDirectorOn(theme !== 'backyard' && theme !== 'mesa-lights'); }, [theme, directorTouched]);
 
   // the director re-reads the album whenever photos, their understanding or the style change
-  const directorKey = photos.map((p) => `${p.id}:${p.quarterTurns || 0}:${p.context ? 1 : 0}:${p.pinned ? 1 : 0}`).join('|') + style;
+  const directorKey = photos.map((p) => `${p.id}:${p.quarterTurns || 0}:${p.context ? (p.context.ageRead ? 2 : 1) : 0}:${p.pinned ? 1 : 0}`).join('|') + style;
   useEffect(() => {
     if (!directorOn || !photos.length) { setDirection(null); return; }
     let alive = true;
@@ -455,7 +455,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
 
   const runVision = async () => {
     setAskVision(false);
-    setVision({ done: 0, total: photos.filter((p) => !p.context).length });
+    setVision({ done: 0, total: photos.filter(needsRead).length });
     try {
       const got = await readPhotos(photos, (done, total) => setVision({ done, total }));
       setPhotos((ps) => ps.map((p) => {
@@ -627,7 +627,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
   const libraryChosen = new Set(photos.map((p) => p.id));
   const selIndex = selectedId ? showPhotos.findIndex((p) => p.id === selectedId) : -1;
   const sel = selIndex >= 0 ? showPhotos[selIndex] : null;
-  const est = visionEstimate(photos.filter((p) => !p.context).length);
+  const est = visionEstimate(photos.filter(needsRead).length);
 
   // --- timeline editing ----------------------------------------------------------------
   // Edits act on the order on screen. With the director on that is its order, so a hand edit
@@ -918,15 +918,21 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
               <input type="checkbox" checked={directorOn} onChange={(e) => { setDirectorTouched(true); setDirectorOn(e.target.checked); }} aria-label="Film director" />
             </label>
             <p className="type-body-sm" style={{ color: 'var(--on-surface-variant)' }}>
-              {directorOn
+              {directorOn && style === 'life'
+                ? 'Baby first: puts the baby pictures at the start and walks the life in order — childhood, school years, grown up, today — ending on the latest photo.'
+                : directorOn
                 ? 'Finds the events in your photos, orders them for feeling, opens each scene wide, ends it on its strongest moment and closes the show on the best portrait.'
                 : theme === 'backyard' ? 'Off for Back Yard by default: photos play in your order. Turn it on to let the director shape the show.' : 'Off: photos play in your order.'}
             </p>
             {directorOn && (<>
-              <div className="flex gap-1">
-                <Chip interactive selected={style === 'story'} onClick={() => setStyle('story')}>Life story</Chip>
+              <div className="flex flex-wrap gap-1">
+                <Chip interactive selected={style === 'life'} onClick={() => setStyle('life')}>Baby first</Chip>
+                <Chip interactive selected={style === 'story'} onClick={() => setStyle('story')}>By date</Chip>
                 <Chip interactive selected={style === 'feeling'} onClick={() => setStyle('feeling')}>For feeling</Chip>
               </div>
+              {style === 'life' && photos.some(needsRead) && !vision && (
+                <div className="type-body-sm" style={{ color: 'var(--on-surface-variant)' }}>Without dates, baby pictures are found by reading the photos — use "Read photos with a vision model" below.</div>
+              )}
               {directing && <div className="flex items-center gap-2 type-body-sm"><Loader2 size={12} className="animate-spin" /> Reading the album…</div>}
               {direction && !directing && (
                 <div className="flex flex-col gap-1 type-body-sm" style={{ color: 'var(--on-surface-variant)' }}>
@@ -940,10 +946,10 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
                 {vision ? <div className="flex items-center gap-2 type-body-sm"><Loader2 size={12} className="animate-spin" /> Reading {vision.done}/{vision.total}…</div>
                   : askVision ? (
                     <Surface level={3} className="flex flex-col gap-2 type-body-sm" style={{ padding: 'var(--pj-space-3)' }}>
-                      <div>Sends {photos.filter((p) => !p.context).length} small thumbnails (384 px) to Google Gemini through Plajah. About {est.usd != null ? `$${Math.max(0.001, est.usd).toFixed(3)}` : 'a fraction of a cent'} and ~{est.seconds}s. Nothing else leaves this device.</div>
+                      <div>Sends {photos.filter(needsRead).length} small thumbnails (384 px) to Google Gemini through Plajah. About {est.usd != null ? `$${Math.max(0.001, est.usd).toFixed(3)}` : 'a fraction of a cent'} and ~{est.seconds}s. Nothing else leaves this device.</div>
                       <Actions><Button size="sm" variant="ghost" onClick={() => setAskVision(false)}>Not now</Button><Button size="sm" variant="secondary" onClick={runVision}>Read them</Button></Actions>
                     </Surface>
-                  ) : <Button size="sm" variant="secondary" className="self-start" disabled={!photos.some((p) => !p.context)} onClick={() => setAskVision(true)}>{photos.length && !photos.some((p) => !p.context) ? 'All photos read ✓' : 'Read photos with a vision model…'}</Button>}
+                  ) : <Button size="sm" variant="secondary" className="self-start" disabled={!photos.some(needsRead)} onClick={() => setAskVision(true)}>{photos.length && !photos.some(needsRead) ? 'All photos read ✓' : 'Read photos with a vision model…'}</Button>}
               </div>
             </>)}
           </Section>

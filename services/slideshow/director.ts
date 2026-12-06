@@ -17,7 +17,8 @@
 import type { ShowPhoto } from './types';
 import { uprightTrimmed } from './photoPrep';
 
-export type DirectorStyle = 'story' | 'feeling';
+/** story = by date · feeling = emotional arc · life = baby pictures first, then the life in order. */
+export type DirectorStyle = 'story' | 'feeling' | 'life';
 export type DirectorRole = 'opening' | 'establish' | 'moment' | 'button' | 'peak' | 'hero';
 
 export interface VisionContext {
@@ -34,6 +35,10 @@ export interface VisionContext {
   tags?: string[];
   /** The vision model's read: a photograph, or a designed graphic. */
   kind?: 'photo' | 'graphic';
+  /** Best guess of the main person's age in years (0 = a baby); undefined when nobody is in it. */
+  subjectAge?: number;
+  /** True once a read that asks for subjectAge has run (older reads lack it and are re-read once). */
+  ageRead?: boolean;
 }
 
 export interface PhotoFeatures {
@@ -115,7 +120,7 @@ export function likeness(a: PhotoFeatures, b: PhotoFeatures) {
 const SEASONS = ['Winter', 'Winter', 'Spring', 'Spring', 'Spring', 'Summer', 'Summer', 'Summer', 'Autumn', 'Autumn', 'Autumn', 'Winter'];
 
 function eventLabel(times: number[], occasion?: string) {
-  const dated = times.filter((t) => t > 0);
+  const dated = times.filter((t) => t !== 0);
   let when = '';
   if (dated.length) {
     const d0 = new Date(Math.min(...dated)), d1 = new Date(Math.max(...dated));
@@ -164,8 +169,8 @@ export async function directShow(photos: ShowPhoto[], opts: DirectOptions = {}):
   if (fileTimes.length && !fileUseful) notes.push('File dates look like copy times, so they were ignored.');
 
   // 1. events ----------------------------------------------------------------------------
-  const dated = idx.filter((i) => time(i) > 0).sort((a, b) => time(a) - time(b));
-  const undated = idx.filter((i) => !(time(i) > 0));
+  const dated = idx.filter((i) => time(i) !== 0).sort((a, b) => time(a) - time(b));
+  const undated = idx.filter((i) => time(i) === 0);
   const gaps = dated.slice(1).map((i, k) => time(i) - time(dated[k]));
   const med = gaps.length ? [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 2)] : 0;
   const H = 3600_000;
@@ -199,14 +204,36 @@ export async function directShow(photos: ShowPhoto[], opts: DirectOptions = {}):
   };
   const events: DirectedEvent[] = groups.map((g, k) => {
     const ts = g.map(time);
-    const dts = ts.filter((t) => t > 0);
+    const dts = ts.filter((t) => t !== 0);
     return { id: `ev${k}`, label: eventLabel(ts, occasionOf(g)), photos: g.map((i) => photos[i].id), start: dts.length ? Math.min(...dts) : undefined, end: dts.length ? Math.max(...dts) : undefined, occasion: occasionOf(g) };
   });
 
+  // life timeline: the main person's age at each photo ------------------------------------
+  // The vision read's age guess wins; a dated (or era-guessed) photo gets an age from the
+  // median birth year of photos that carry both; with no ages at all it falls back to the year.
+  const yearOf = (i: number) => {
+    const t = time(i);
+    if (t !== 0) return new Date(t).getFullYear();
+    const m = /(1[89]\d\d|20\d\d)/.exec(photos[i].context?.era || '');
+    return m ? +m[1] + 5 : NaN;   // "1970s" → mid-decade
+  };
+  const ageRead = (i: number) => { const a = photos[i].context?.subjectAge; return a != null && Number.isFinite(a) ? a : NaN; };
+  const births = idx.map((i) => yearOf(i) - ageRead(i)).filter(Number.isFinite).sort((a, b) => a - b);
+  const birth = births.length ? births[Math.floor(births.length / 2)] : NaN;
+  const lifeAge = idx.map((i) => {
+    const a = ageRead(i);
+    if (Number.isFinite(a)) return a;
+    if (photos[i].context?.occasion === 'baby') return 0.5;
+    const y = yearOf(i);
+    return Number.isFinite(y) && Number.isFinite(birth) ? Math.max(0, y - birth) : NaN;
+  });
+  const anyAge = lifeAge.some(Number.isFinite);
+
   // 2. the hero: the strongest single portrait closes the show ---------------------------
+  // (not in a life timeline — there the last photo is simply the latest one)
   const fe = idx.map((i) => feeling(photos[i], F(i)));
   let hero = -1, hs = -1;
-  for (const i of idx) {
+  for (const i of style === 'life' ? [] : idx) {
     const s = fe[i].portrait * 1.2 + fe[i].emotion + photos[i].interest * 0.5 + (photos[i].pinned ? 2 : 0);
     if (fe[i].portrait > 0 && s > hs) { hs = s; hero = i; }
   }
@@ -216,7 +243,7 @@ export async function directShow(photos: ShowPhoto[], opts: DirectOptions = {}):
   const weights: Record<string, number> = {};
   const evOrder: number[][] = groups.map((g) => {
     let seq = [...g].filter((i) => i !== hero);
-    if (!opts.respectOrder) seq.sort((a, b) => (time(a) || 0) - (time(b) || 0) || photos.indexOf(photos[a]) - photos.indexOf(photos[b]));
+    if (!opts.respectOrder) seq.sort((a, b) => (style === 'life' && Number.isFinite(lifeAge[a]) && Number.isFinite(lifeAge[b]) ? lifeAge[a] - lifeAge[b] : 0) || (time(a) || 0) - (time(b) || 0) || a - b);
     if (seq.length >= 3 && !opts.respectOrder) {
       // establishing shot: fewest people, most scene
       let est = seq[0], es = Infinity;
@@ -234,11 +261,28 @@ export async function directShow(photos: ShowPhoto[], opts: DirectOptions = {}):
 
   // 4. order the events -------------------------------------------------------------------
   const evIdx = evOrder.map((_, k) => k);
-  const evTime = (k: number) => { const ts = evOrder[k].map(time).filter((t) => t > 0); return ts.length ? Math.min(...ts) : NaN; };
+  const evTime = (k: number) => { const ts = evOrder[k].map(time).filter((t) => t !== 0); return ts.length ? Math.min(...ts) : NaN; };
   const evEnergy = (k: number) => evOrder[k].reduce((s, i) => s + fe[i].energy + fe[i].emotion * 0.5, 0) / evOrder[k].length;
   const evMono = (k: number) => evOrder[k].filter((i) => F(i).mono).length / evOrder[k].length;
   let ordered: number[];
-  if (style === 'story') {
+  if (style === 'life') {
+    // one key per event: its median age (or its year when no ages were read at all)
+    const key = (k: number) => {
+      const v = evOrder[k].map((i) => (anyAge ? lifeAge[i] : yearOf(i))).filter(Number.isFinite).sort((a, b) => a - b);
+      return v.length ? v[Math.floor(v.length / 2)] : NaN;
+    };
+    const keys = evIdx.map(key);
+    const known = evIdx.filter((k) => Number.isFinite(keys[k])).sort((a, b) => keys[a] - keys[b] || a - b);
+    // events with no age or year: old-looking (black & white) prints open, the rest close
+    const unknown = evIdx.filter((k) => !Number.isFinite(keys[k]));
+    ordered = [...unknown.filter((k) => evMono(k) > 0.5), ...known, ...unknown.filter((k) => evMono(k) <= 0.5)];
+    const babies = idx.filter((i) => Number.isFinite(lifeAge[i]) && lifeAge[i] < 2).length;
+    notes.push(anyAge
+      ? `Life timeline: baby pictures first${babies ? ` (${babies} found)` : ''}, then the years in order, ending on the latest photo.`
+      : 'Life timeline by date and photo age. Read the photos with the vision model to find baby pictures even without dates.');
+    const nUnknown = unknown.reduce((s, k) => s + evOrder[k].length, 0);
+    if (nUnknown) notes.push(`${nUnknown} photo${nUnknown > 1 ? 's' : ''} had no age or date to go on.`);
+  } else if (style === 'story') {
     // chronological; undated events slot in by era (older-looking prints earlier)
     ordered = [...evIdx].sort((a, b) => {
       const ta = evTime(a), tb = evTime(b);
