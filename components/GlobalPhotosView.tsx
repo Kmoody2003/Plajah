@@ -6,6 +6,7 @@ import { useContextMenu, type MenuNode } from './ui/ContextMenu';
 import ShowStudioHost from './photo/show/ShowStudioHost';
 import { sendToShowNode, useRecentShows } from './photo/show/sendToShowMenu';
 import { sendToShow, toSendItems } from '../services/slideshow/sendTo';
+import { openShowStudio } from '../services/slideshow/showStudioBus';
 import AnchoredPopover from './ui/AnchoredPopover';
 import PageHeader from './PageHeader';
 import { 
@@ -316,6 +317,13 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
 
   // ── Image Converter (HEIC → JPEG/PNG, single or batch) ──────────────────────
   const [converterSources, setConverterSources] = useState<ConvertSource[] | null>(null);
+  // Themed Shows studio (mounted app-wide in App.tsx) — your library comes with it.
+  const openSlideshow = useCallback(() => {
+    openShowStudio({ source: 'photos', returnLabel: 'Photos' }).catch(() => {
+      alert('The slideshow maker is not available here yet.');
+    });
+  }, []);
+
   const openImageConverter = useCallback(() => {
     // In the Windows library, the converter starts with this folder's images, HEIC pre-selected.
     const local = mode === 'WINDOWS_PHOTOS'
@@ -1394,6 +1402,13 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
               <Plus size={14} /> <span className="hidden sm:inline">Create&nbsp;</span>Gallery
             </button>
             <button
+              onClick={openSlideshow}
+              className="pj-btn pj-btn--sm pj-btn--secondary"
+              title="Make a themed slideshow from your photos"
+            >
+              <Film size={14} /> <span className="hidden sm:inline">Slideshow</span>
+            </button>
+            <button
               onClick={openImageConverter}
               className="pj-btn pj-btn--sm pj-btn--secondary"
               title="Convert images — HEIC to JPEG or PNG, one or a batch"
@@ -1498,6 +1513,13 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
                 title="Open, edit or share your saved galleries"
               >
                 <Images size={14} /> My Galleries
+              </button>
+              <button
+                onClick={openSlideshow}
+                className="flex items-center gap-2 px-6 py-3 bg-white/5 border border-white/10 rounded-full text-[10px] font-black uppercase tracking-widest hover:bg-white/10 transition-all"
+                title="Make a themed slideshow from your photos"
+              >
+                <Film size={14} /> Slideshow
               </button>
               <button
                 onClick={openImageConverter}
