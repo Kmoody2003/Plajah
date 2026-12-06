@@ -125,14 +125,14 @@ export default function ShowCropTool({ photo, onClose, onApply }: Props) {
 
   return (
     <div className="fixed inset-0 z-[330] bg-black/85 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-zinc-950 rounded-2xl p-4 w-full max-w-5xl flex flex-col gap-3 text-white" onClick={(e) => e.stopPropagation()}>
+      <div className="rounded-2xl p-4 w-full max-w-5xl flex flex-col gap-3 border border-[var(--pj-border)]" style={{ background: 'var(--bg-color)', color: 'var(--text-primary)' }} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between">
-          <div className="flex p-1 bg-white/5 rounded-full text-[10px] font-black uppercase tracking-widest">
+          <div className="flex p-1 bg-[var(--pj-glass-2)] rounded-full text-[10px] font-black uppercase tracking-widest">
             {(['picture', 'polaroid'] as Mode[]).map((m) => (
-              <button key={m} onClick={() => setMode(m)} className={`px-4 py-1.5 rounded-full ${mode === m ? 'bg-white text-black' : 'text-white/50'}`}>{m === 'picture' ? 'Crop picture' : 'Polaroid window'}</button>
+              <button key={m} onClick={() => setMode(m)} className={`px-4 py-1.5 rounded-full ${mode === m ? 'bg-[var(--text-primary)] text-[var(--bg-color)]' : 'text-[var(--on-surface-variant)]'}`}>{m === 'picture' ? 'Crop picture' : 'Polaroid window'}</button>
             ))}
           </div>
-          <button onClick={onClose} aria-label="Close" className="p-2 rounded-full hover:bg-white/10"><X size={16} /></button>
+          <button onClick={onClose} aria-label="Close" className="p-2 rounded-full hover:bg-[var(--pj-glass-3)]"><X size={16} /></button>
         </div>
 
         <div className="flex items-center justify-center bg-black/40 rounded-xl p-3 select-none touch-none"
@@ -150,35 +150,35 @@ export default function ShowCropTool({ photo, onClose, onApply }: Props) {
                 <div className={`${handle} -right-2 -bottom-2 cursor-nwse-resize`} onPointerDown={(e) => drag(e, 'br')} />
               </div>
             </div>
-          ) : <div className="h-64 flex items-center text-white/40 text-sm">Loading…</div>}
+          ) : <div className="h-64 flex items-center text-[var(--on-surface-variant)] text-sm">Loading…</div>}
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs">
           {mode === 'picture' && (
             <div className="flex flex-wrap gap-1">
               {ASPECTS.map((a) => (
-                <button key={a.id} onClick={() => applyAspect(a.id)} className={`px-2.5 py-1 rounded-full ${aspect === a.id ? 'bg-white text-black' : 'bg-white/10 hover:bg-white/20'}`}>{a.label}</button>
+                <button key={a.id} onClick={() => applyAspect(a.id)} className={`px-2.5 py-1 rounded-full ${aspect === a.id ? 'bg-[var(--text-primary)] text-[var(--bg-color)]' : 'bg-[var(--pj-glass-3)] hover:bg-[var(--pj-glass-4)]'}`}>{a.label}</button>
               ))}
             </div>
           )}
-          {mode === 'polaroid' && <span className="text-white/50">The square that goes in the print. Drag it onto the faces you want.</span>}
+          {mode === 'polaroid' && <span className="text-[var(--on-surface-variant)]">The square that goes in the print. Drag it onto the faces you want.</span>}
           <label className="flex items-center gap-2">Zoom
             <input type="range" min={0} max={100} value={Math.round((1 - Math.min(rect.w, rect.h * (lockR ?? rect.w / rect.h))) * 100)}
               onChange={(e) => { const target = 1 - +e.target.value / 100; const cur = Math.min(rect.w, rect.h * (lockR ?? rect.w / rect.h)); if (cur > 0) zoomRect(Math.max(0.05, target) / cur); }} />
           </label>
           <button onClick={() => { if (mode === 'picture') { setCrop(photo.trim && photo.trimReason !== 'manual' ? photo.trim : { x: 0, y: 0, w: 1, h: 1 }); setCropAuto(true); setAspect('free'); } else { setPol(photo.polaroidCrop); setPolAuto(true); } }}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20"><RotateCcw size={12} /> Auto</button>
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--pj-glass-3)] hover:bg-[var(--pj-glass-4)]"><RotateCcw size={12} /> Auto</button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--pj-border)] pt-3 text-xs">
           <label className="flex items-center gap-2" title="How large the photo sits on screen when it goes full page">
             Full-page size {Math.round(scale * 100)}%
             <input type="range" min={60} max={100} value={Math.round(scale * 100)} onChange={(e) => setScale(+e.target.value / 100)} />
           </label>
           <div className="flex gap-2">
-            <button onClick={onClose} className="px-4 py-2 rounded-full bg-white/10 hover:bg-white/20">Cancel</button>
+            <button onClick={onClose} className="px-4 py-2 rounded-full bg-[var(--pj-glass-3)] hover:bg-[var(--pj-glass-4)]">Cancel</button>
             <button onClick={() => onApply({ manualCrop: cropAuto ? null : crop, manualPolaroid: polAuto ? null : pol, fullScale: scale })}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-black font-bold"><Check size={14} /> Apply</button>
+              className="pj-btn pj-btn--primary pj-btn--sm"><Check size={14} /> Apply</button>
           </div>
         </div>
       </div>

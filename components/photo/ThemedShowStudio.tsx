@@ -28,6 +28,7 @@ import { openShowComposer, openRenderedVideoComposer } from '../../services/slid
 import { openShowInFabula } from '../../services/slideshow/fabulaShow';
 import { directShow, applyDirection, type DirectorResult, type DirectorStyle } from '../../services/slideshow/director';
 import { readPhotos, visionEstimate, needsRead } from '../../services/slideshow/directorVision';
+import { setLookPreview } from '../../services/slideshow/finish';
 import { parseExifFromBuffer } from '../../services/exifService';
 import { isHeicFile, convertImageBlob } from '../../services/crossover/imageConvert';
 import { describeFileName, shownCaption } from '../../services/slideshow/fileNames';
@@ -588,6 +589,13 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
   }, [mode]);
 
   const seek = (t: number) => { setScrubT(t); void rtRef.current?.seekPlan(t); };
+  // hover a LUT or lens in the Look menus: the running show wears it at once (paused frames redraw)
+  const previewLook = useCallback((l: ShowLook | undefined | null, photoId?: string) => {
+    setLookPreview(l === null ? null : { look: l ?? null, photoId });
+    const rt = rtRef.current;
+    if (rt && mode === 'scrub' && !rt.planPlaying) void rt.seekPlan(rt.planTime);
+  }, [mode]);
+
   const togglePlan = () => { const rt = rtRef.current; if (!rt) return; if (rt.planPlaying) rt.pausePlan(); else rt.playPlan(scrubT); };
 
   const fullscreen = () => { const s = stageRef.current; if (!s) return; if (document.fullscreenElement) void document.exitFullscreen(); else void s.requestFullscreen?.(); };
@@ -687,7 +695,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false); }}
       onDrop={onDrop}>
       {dragOver && (
-        <div className="absolute inset-0 z-50 rounded-sheet border-2 border-dashed border-[var(--pj-orange)] bg-black/70 flex flex-col items-center justify-center gap-2 pointer-events-none">
+        <div style={{ background: 'color-mix(in srgb, var(--bg-color) 88%, transparent)' }} className="absolute inset-0 z-50 rounded-sheet border-2 border-dashed border-[var(--pj-orange)] flex flex-col items-center justify-center gap-2 pointer-events-none">
           <Upload size={28} className="text-brand-orange" />
           <div className="type-headline-sm">Drop photos or a whole folder</div>
           <div className="type-body-sm" style={{ color: 'var(--on-surface-variant)' }}>Music files dropped here are added to the soundtrack.</div>
@@ -699,7 +707,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
         <div className="min-w-0">
           <Eyebrow className="flex items-center gap-2"><Sparkles size={12} /> Themed Shows</Eyebrow>
           <input value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Show title"
-            className="type-headline-sm bg-transparent outline-none border-b border-transparent focus:border-[var(--m3-border-strong)] w-full max-w-[28rem]" />
+            className="type-headline-sm bg-transparent outline-none border-b border-transparent focus:border-[var(--pj-border-strong)] w-full max-w-[28rem]" />
           <div className="type-body-sm" style={{ color: 'var(--on-surface-variant)' }}>
             {photos.length} photo{photos.length === 1 ? '' : 's'} · {fmt(plan.duration)} planned{plan.fullPage.length ? ` · ${(plan.fullPage.reduce((a, b) => a + b, 0) / plan.fullPage.length).toFixed(1)}s full page on average` : ''}
           </div>
@@ -733,14 +741,14 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
           {driveSupported() && <Button size="sm" variant="ghost" fullWidth icon={<HardDrive />} className="!justify-start" onClick={() => { setOpenAnchor(null); void openDrive(); }}>Open a show folder from your drive…</Button>}
           {accountShows.length > 0 && <p className="pj-eyebrow px-3 pt-3 pb-1 flex items-center gap-1.5"><Cloud size={11} /> In your account</p>}
           {accountShows.map((h) => (
-            <button key={h.id} type="button" onClick={() => void openFromAccount(h.localId)} className={`w-full text-left px-3 py-2 rounded-[var(--pj-radius-sm)] hover:bg-white/5 ${h.localId === showId.current ? 'text-brand-orange' : ''}`}>
+            <button key={h.id} type="button" onClick={() => void openFromAccount(h.localId)} className={`w-full text-left px-3 py-2 rounded-[var(--pj-radius-sm)] hover:bg-[var(--pj-glass-2)] ${h.localId === showId.current ? 'text-brand-orange' : ''}`}>
               <div className="type-title-sm truncate">{h.title}</div>
               <div className="type-body-sm flex items-center gap-1" style={{ color: 'var(--on-surface-variant)' }}><Clock3 size={11} /> {new Date(h.updatedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}{h.updatedByDeviceLabel ? ` · ${h.updatedByDeviceLabel}` : ''}</div>
             </button>
           ))}
           {recent.length > 0 && <p className="pj-eyebrow px-3 pt-3 pb-1">On this device</p>}
           {recent.map((r) => (
-            <button key={r.id} type="button" onClick={() => { setOpenAnchor(null); void openSaved(r.id); }} className={`w-full text-left px-3 py-2 rounded-[var(--pj-radius-sm)] hover:bg-white/5 ${r.id === showId.current ? 'text-brand-orange' : ''}`}>
+            <button key={r.id} type="button" onClick={() => { setOpenAnchor(null); void openSaved(r.id); }} className={`w-full text-left px-3 py-2 rounded-[var(--pj-radius-sm)] hover:bg-[var(--pj-glass-2)] ${r.id === showId.current ? 'text-brand-orange' : ''}`}>
               <div className="type-title-sm truncate">{r.title}</div>
               <div className="type-body-sm flex items-center gap-1" style={{ color: 'var(--on-surface-variant)' }}><Clock3 size={11} /> {new Date(r.savedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · {r.photos} photos · {r.theme}</div>
             </button>
@@ -751,8 +759,8 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
       <div className="grid lg:grid-cols-[minmax(0,1fr)_380px] gap-4 items-start">
         {/* left: the show + transport + timeline — pinned so they stay in view */}
         <div className="flex flex-col gap-3 min-w-0 lg:sticky lg:top-3">
-          <div ref={stageRef} className="relative mx-auto aspect-video bg-black rounded-card overflow-hidden ring-1 ring-[var(--m3-border)]"
-            style={{ width: 'min(100%, calc((100dvh - 26rem) * 16 / 9))', minWidth: 'min(100%, 420px)' }}>
+          <div ref={stageRef} className="relative mx-auto aspect-video rounded-card overflow-hidden ring-1 ring-[var(--pj-border)]"
+            style={{ width: 'min(100%, calc((100dvh - 26rem) * 16 / 9))', minWidth: 'min(100%, 420px)', background: photos.length || prep ? '#000' : 'var(--pj-glass-1)' }}>
             <div ref={hostRef} className="absolute inset-0" />
             {!photos.length && !prep && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6 text-center">
@@ -774,10 +782,10 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
               </div>
             )}
             {(loading || prep || hydrating) && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 type-body-md">
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 type-body-md" style={{ background: 'rgba(0,0,0,0.6)', color: '#fff' }}>
                 <Loader2 className="animate-spin" size={20} />
                 <div>{prep ? `Preparing photos ${prep.done}/${prep.total}: turning upright, finding faces, a gentle tone fix` : hydrating ? 'Opening the show…' : loading?.label}</div>
-                {loading && <div className="w-48 h-1 bg-white/10 rounded-full"><div className="h-1 rounded-full bg-[var(--pj-orange)]" style={{ width: `${Math.round(loading.k * 100)}%` }} /></div>}
+                {loading && <div className="w-48 h-1 rounded-full" style={{ background: 'rgba(255,255,255,0.15)' }}><div className="h-1 rounded-full bg-[var(--pj-orange)]" style={{ width: `${Math.round(loading.k * 100)}%` }} /></div>}
               </div>
             )}
           </div>
@@ -810,7 +818,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
             </div>
             {mode === 'scrub' && (
               <div className="relative h-7 select-none">
-                <div className="absolute inset-x-0 top-1 h-5 rounded-[var(--pj-radius-xs)] overflow-hidden bg-black/35">
+                <div className="absolute inset-x-0 top-1 h-5 rounded-[var(--pj-radius-xs)] overflow-hidden bg-[var(--pj-glass-3)]">
                   {plan.segments.map((s, k) => {
                     const next = plan.segments[k + 1];
                     const len = (next ? next.start : plan.duration) - s.start;
@@ -819,10 +827,10 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
                       <div key={s.id} title={s.kind === 'visit' ? `Photo ${s.photoIndex! + 1}` : s.kind}
                         className="absolute top-0 h-full border-l border-black/60"
                         style={{ left: `${(s.start / plan.duration) * 100}%`, width: `${(len / plan.duration) * 100}%`,
-                          background: on ? 'var(--pj-orange)' : s.kind === 'visit' ? (s.chapter ? 'rgba(255,140,0,0.55)' : 'rgba(255,140,0,0.32)') : s.kind === 'wide' ? 'rgba(0,218,243,0.4)' : 'rgba(255,255,255,0.22)' }} />
+                          background: on ? 'var(--pj-orange)' : s.kind === 'visit' ? (s.chapter ? 'rgba(255,140,0,0.55)' : 'rgba(255,140,0,0.32)') : s.kind === 'wide' ? 'rgba(0,218,243,0.4)' : 'var(--pj-glass-5)' }} />
                     );
                   })}
-                  <div className="absolute top-0 h-full w-0.5 bg-white shadow-[0_0_6px_rgba(255,255,255,0.8)] pointer-events-none" style={{ left: `${(Math.min(scrubT, plan.duration) / Math.max(0.01, plan.duration)) * 100}%` }} />
+                  <div className="absolute top-0 h-full w-0.5 bg-[var(--text-primary)] shadow-[0_0_6px_var(--pj-orange)] pointer-events-none" style={{ left: `${(Math.min(scrubT, plan.duration) / Math.max(0.01, plan.duration)) * 100}%` }} />
                 </div>
                 <input type="range" min={0} max={plan.duration} step={1 / 30} value={Math.min(scrubT, plan.duration)} onChange={(e) => seek(+e.target.value)}
                   className="absolute inset-x-0 top-0 h-7 w-full opacity-0 cursor-pointer" aria-label="Show timeline" />
@@ -892,7 +900,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
               </div>
               <div className="pt-1">
                 <p className="pj-eyebrow pb-1.5">This photo's look</p>
-                <LookPicker inherits look={sel.look} onChange={(l) => updatePhoto(selectedId, { look: l })} />
+                <LookPicker inherits look={sel.look} onChange={(l) => updatePhoto(selectedId, { look: l })} onPreview={(l) => previewLook(l, selectedId!)} />
               </div>
             </Section>
           )}
@@ -900,10 +908,14 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
           <Section title="Theme">
             <div className="grid gap-2">
               {THEMES.map((t) => (
-                <button key={t.id} type="button" onClick={() => setTheme(t.id)}
-                  className={`pj-surface text-left p-3 bg-gradient-to-br ${t.tone} ${theme === t.id ? 'pj-surface--brand' : ''}`} style={{ padding: 'var(--pj-space-3)' }}>
-                  <div className="type-title-md">{t.name}</div>
-                  <div className="type-body-sm mt-1" style={{ color: 'var(--on-surface-variant)' }}>{t.blurb}</div>
+                <button key={t.id} type="button" onClick={() => setTheme(t.id)} aria-pressed={theme === t.id}
+                  className={`pj-surface text-left flex gap-3 items-start ${theme === t.id ? 'pj-surface--brand' : ''}`} style={{ padding: 'var(--pj-space-3)', color: 'var(--text-primary)' }}>
+                  {/* the theme's own colours live in a swatch, so the text always sits on the platform surface */}
+                  <span aria-hidden className={`shrink-0 w-10 h-10 rounded-[var(--pj-radius-sm)] bg-gradient-to-br ${t.tone} ring-1 ring-[var(--pj-border)]`} style={{ backgroundColor: '#1a1420' }} />
+                  <span className="min-w-0">
+                    <span className="block type-title-md">{t.name}</span>
+                    <span className="block type-body-sm mt-1" style={{ color: 'var(--on-surface-variant)' }}>{t.blurb}</span>
+                  </span>
                 </button>
               ))}
             </div>
@@ -920,7 +932,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
 
           <Section title="Look">
             <p className="type-body-sm" style={{ color: 'var(--on-surface-variant)' }}>A grade and lens over the whole show. A photo's own look wins on its shots. Text is never graded.</p>
-            <LookPicker look={look} onChange={setLook} />
+            <LookPicker look={look} onChange={setLook} onPreview={(l) => previewLook(l)} />
           </Section>
 
           <Section title="Director">
@@ -951,7 +963,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
                   <div className="flex flex-wrap gap-1 mt-1">{direction.events.filter((e) => e.label).map((e) => <Chip key={e.id}>{e.label} · {e.photos.length}</Chip>)}</div>
                 </div>
               )}
-              <div className="border-t border-[var(--m3-border)] pt-2 flex flex-col gap-1.5">
+              <div className="border-t border-[var(--pj-border)] pt-2 flex flex-col gap-1.5">
                 <div className="flex items-center gap-2 type-title-sm"><Eye size={13} /> Understand what is in each photo</div>
                 <p className="type-body-sm" style={{ color: 'var(--on-surface-variant)' }}>Dates, faces and look are read on this device. A vision model can also read occasions, places and mood, so the events and order follow what is actually happening.</p>
                 {vision ? <div className="flex items-center gap-2 type-body-sm"><Loader2 size={12} className="animate-spin" /> Reading {vision.done}/{vision.total}…</div>
@@ -1022,7 +1034,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
             <p className="type-body-sm" style={{ color: 'var(--on-surface-variant)' }}>{musicMode === 'loop' ? 'The first track repeats until every photo has had its time.' : musicMode === 'playlist' ? 'Tracks play in order, then start again if photos still need time.' : 'Silent. You can still add music later in Fabula.'}</p>
             {musicMode !== 'none' && (<>
               {tracks.map((t, i) => (
-                <div key={t.id} className="flex items-center gap-2 type-body-sm px-2 py-1 rounded-[var(--pj-radius-sm)] bg-black/25">
+                <div key={t.id} className="flex items-center gap-2 type-body-sm px-2 py-1 rounded-[var(--pj-radius-sm)] bg-[var(--pj-glass-2)]">
                   <Music size={12} /><span className="flex-1 truncate">{t.title}</span><span className="font-mono" style={{ color: 'var(--on-surface-variant)' }}>{t.duration ? fmt(t.duration) : '…'}</span>
                   <IconButton size="xs" variant="ghost" aria-label="Remove track" onClick={() => setTracks((ts) => ts.filter((_, k) => k !== i))}><X /></IconButton>
                 </div>
@@ -1041,7 +1053,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
               <Button size="sm" variant="secondary" icon={<Film />} disabled={!photos.length || !!render} onClick={() => doRender(1080, false, 'mp4')}>No music</Button>
               <Button size="sm" variant="secondary" icon={<Clapperboard />} disabled={!photos.length} onClick={toFabula}>Open in Fabula</Button>
             </div>
-            <div className="border-t border-[var(--m3-border)] pt-2.5 flex flex-col gap-2">
+            <div className="border-t border-[var(--pj-border)] pt-2.5 flex flex-col gap-2">
               <p className="type-body-sm" style={{ color: 'var(--on-surface-variant)' }}>Share without rendering: the show plays live in a post, in Stage or in a Tela document, as a timeline or interactively.</p>
               <div className="flex flex-wrap gap-1.5">
                 <Button size="sm" variant="secondary" icon={<Tv />} disabled={!photos.length} onClick={() => setPreviewing(true)}>Preview player</Button>
@@ -1064,7 +1076,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
             {render && (
               <div className="flex flex-col gap-1 type-body-sm">
                 <div className="flex justify-between items-center"><span>{render.label}</span><Button size="xs" variant="ghost" onClick={() => abortRef.current?.abort()}>Cancel</Button></div>
-                <div className="h-1 bg-white/10 rounded-full"><div className="h-1 rounded-full bg-[var(--pj-orange)]" style={{ width: `${Math.round(render.k * 100)}%` }} /></div>
+                <div className="h-1 bg-[var(--pj-glass-3)] rounded-full"><div className="h-1 rounded-full bg-[var(--pj-orange)]" style={{ width: `${Math.round(render.k * 100)}%` }} /></div>
               </div>
             )}
             {video && (

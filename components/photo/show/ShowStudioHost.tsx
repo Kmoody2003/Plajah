@@ -27,7 +27,7 @@ export default function ShowStudioHost() {
 
   return (
     <div className="fixed inset-0 z-[280] bg-black/80 backdrop-blur-sm overflow-y-auto" role="dialog" aria-modal aria-label="Themed Shows">
-      <div className="min-h-full p-3 md:p-5" style={{ background: 'var(--bg-color, #08090b)' }}>
+      <div className="min-h-full p-3 md:p-5" style={{ background: 'var(--bg-color, #08090b)', color: 'var(--text-primary)' }}>
         <Suspense fallback={<div className="flex items-center justify-center gap-2 py-32 type-body-md"><Loader2 className="animate-spin" size={18} /> Opening Themed Shows…</div>}>
           <ThemedShowStudio
             key={open.key}

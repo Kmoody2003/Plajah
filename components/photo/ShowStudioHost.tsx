@@ -38,9 +38,9 @@ export default function ShowStudioHost({ profile }: { profile: UserProfile | nul
   const finish = (r: ShowStudioResult | null) => { req.resolve(r); setReq(null); };
 
   return (
-    <div className="fixed inset-0 z-[400] overflow-y-auto" style={{ background: 'var(--surface, #0b0a0f)' }} role="dialog" aria-modal="true" aria-label="Themed Shows studio">
+    <div className="fixed inset-0 z-[400] overflow-y-auto" style={{ background: 'var(--bg-color)', color: 'var(--text-primary)' }} role="dialog" aria-modal="true" aria-label="Themed Shows studio">
       <div className="max-w-[1600px] mx-auto p-3 sm:p-5">
-        <Suspense fallback={<div className="flex items-center gap-2 type-body-sm p-6"><Loader2 size={14} className="animate-spin" /> Opening Themed Shows…</div>}>
+        <Suspense fallback={<div className="flex items-center gap-2 type-body-sm p-6" style={{ color: 'var(--on-surface-variant)' }}><Loader2 size={14} className="animate-spin" /> Opening Themed Shows…</div>}>
           <ThemedShowStudio
             key={req.requestId}
             owner={profile ? { uid: profile.uid, handle: (profile as any).username || profile.displayName } : undefined}
