@@ -5881,6 +5881,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 orgKey={pillarOrg?.org.id}
                 orgName={pillarOrg?.org.name}
                 orgPinnedIds={ORG_PINNED_NAV as string[]}
+                homeOrg={homeOrg?.org ? { id: homeOrg.org.id, name: homeOrg.org.name, logoUrl: (homeOrg.org as any).logoUrl } : null}
+                onOpenHomeOrg={openOrgFromPillar}
                 topSlot={pillarOrg ? (
                   <ElevateScopePillar
                     org={pillarOrg.org}

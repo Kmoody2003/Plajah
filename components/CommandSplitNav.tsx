@@ -185,6 +185,9 @@ export interface CommandSplitNavProps {
   footerSlot?: React.ReactNode;
   /** Experience scope (services/experienceScope): only these destinations show. null = everything. */
   allowedIds?: Set<string> | null;
+  /** The person's own Elevate org — shown as an avatar under the P so one click gets them back to it. */
+  homeOrg?: { id: string; name: string; logoUrl?: string } | null;
+  onOpenHomeOrg?: (orgId: string) => void;
 }
 
 /** Lean-back surfaces where the section panel folds to the icon rail on arrival. */
@@ -195,7 +198,7 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   view, onNavigate, hasUser, displayName, subtitle, avatarUrl, accountSlot, linkedAccounts = [], playerController,
   notificationCount = 0, onOpenAria, onGoLive, onOpenNotifications, onOpenAccountSwitcher,
   onSignOut, onExitNew, slim, onVisitUser, onSelectItem, onSelectArticle, onSelectGame, onSelectLiveFeed,
-  topSlot, footerSlot, allowedIds, orgKey, orgName, orgPinnedIds,
+  topSlot, footerSlot, allowedIds, orgKey, orgName, orgPinnedIds, homeOrg, onOpenHomeOrg,
 }) => {
   const [catPicked, setCatPicked] = useState(false);
   // Arriving on an org (or the Elevate directory) always opens the org view, even for the same org as before.
@@ -251,6 +254,19 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   const openLauncher = () => { setLauncher(true); setQuery(''); setTimeout(() => inputRef.current?.focus(), 40); };
 
   const go = (id: ViewId) => { setLauncher(false); setFlyoutOpen(false); onNavigate(id); };
+
+  // The P is home: Plajah Social (Kenne, 12-05). Already on the feed → back to the top.
+  // A scoped rail without Social falls back to its own home.
+  const goHome = () => {
+    if (view === 'FEED') {
+      setLauncher(false); setFlyoutOpen(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      document.querySelectorAll<HTMLElement>('main, [data-scroll-root]').forEach(el => el.scrollTo?.({ top: 0, behavior: 'smooth' }));
+      return;
+    }
+    go(allowed('FEED') ? 'FEED' : 'DASHBOARD');
+  };
+  const onOrgHome = !!homeOrg && view === 'ORG_HUB' && orgKey === homeOrg.id;
 
   const visibleSection = (s: NavSection): NavDest[] => s.items.filter(i => (!i.requiresUser || hasUser) && allowed(i.id));
   // A scoped rail pins exactly its spaces; otherwise the usual pins.
@@ -364,9 +380,28 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
             className="grid place-items-center w-10 h-6 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] mb-1">
             {collapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
           </button>
-          <button onClick={() => go('DASHBOARD')} title="Home"
-            className="w-10 h-10 rounded-xl grid place-items-center font-display italic text-white text-[1rem] mb-1"
-            style={{ background: 'linear-gradient(135deg,#6B0099 0%,#D40055 55%,#FF8C00 100%)' }}>P</button>
+          <button onClick={goHome} title="Plajah Social (Home)" aria-label="Plajah Social — home"
+            aria-current={view === 'FEED' ? 'page' : undefined}
+            className="pj-home-p w-11 h-11 rounded-[13px] grid place-items-center mb-1 bg-white transition-transform hover:-translate-y-px hover:scale-[1.04] active:scale-95"
+            style={{ boxShadow: view === 'FEED' ? '0 0 0 2px #D40055, 0 6px 20px rgba(212,0,85,.38)' : '0 4px 16px rgba(107,0,153,.30)' }}>
+            <span aria-hidden style={{
+              fontFamily: 'var(--font-display, "Outfit", "Space Grotesk", sans-serif)', fontWeight: 900, fontSize: '1.7rem', lineHeight: 1,
+              letterSpacing: '-0.04em', transform: 'translateY(-1px)',
+              background: 'linear-gradient(135deg,#6B0099 0%,#D40055 55%,#FF8C00 100%)',
+              WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent', WebkitTextFillColor: 'transparent',
+            }}>P</span>
+          </button>
+          {homeOrg && onOpenHomeOrg && (
+            <button onClick={() => { setLauncher(false); setFlyoutOpen(false); onOpenHomeOrg(homeOrg.id); }}
+              title={`${homeOrg.name} (your org home)`} aria-label={`Back to ${homeOrg.name}`}
+              aria-current={onOrgHome ? 'page' : undefined}
+              className="relative w-10 h-10 rounded-full overflow-hidden grid place-items-center mb-1 transition-transform hover:scale-[1.06] active:scale-95 bg-white/[0.10]"
+              style={{ boxShadow: onOrgHome ? '0 0 0 2px #D40055' : '0 0 0 1.5px rgba(255,255,255,.22)' }}>
+              {homeOrg.logoUrl
+                ? <img src={homeOrg.logoUrl} alt="" className="w-full h-full object-cover" />
+                : <span className="text-white font-black text-[.95rem]" style={{ fontFamily: 'var(--font-display, sans-serif)' }}>{homeOrg.name.trim().charAt(0).toUpperCase() || <Landmark size={16} />}</span>}
+            </button>
+          )}
           <div className="w-10 h-px bg-white/[0.08] my-2" />
           {NAV_SECTIONS.map((s, i) => !sectionShown(i) ? null : (
             <button key={s.key} title={s.key}
