@@ -1949,7 +1949,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedWorld, setSelectedWorld] = useState<IPWorld | null>(null);
   const [worldFocus, setWorldFocus] = useState<{ worldId: string; characterId?: string } | null>(null);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  // The side pillar starts folded to its icon strip everywhere (Kenne, 12-05).
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
   const [isDockedFlipped, setIsDockedFlipped] = useState(false);
   const [sidebarMode, setSidebarMode] = useState<'og' | 'grouped' | 'pinned'>(() =>
     (localStorage.getItem('plajah_sidebar_mode_v1') as 'og' | 'grouped' | 'pinned') || 'og'

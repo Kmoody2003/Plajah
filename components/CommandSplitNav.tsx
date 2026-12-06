@@ -189,6 +189,7 @@ export interface CommandSplitNavProps {
 
 /** Lean-back surfaces where the section panel folds to the icon rail on arrival. */
 const LEAN_BACK_VIEWS = new Set<string>(['LIVE_HUB']);
+const CMDSPLIT_COLLAPSED_KEY = 'plajah_cmdsplit_collapsed_v2';
 
 const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   view, onNavigate, hasUser, displayName, subtitle, avatarUrl, accountSlot, linkedAccounts = [], playerController,
@@ -201,10 +202,11 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   useEffect(() => { setCatPicked(false); }, [orgKey]);
   useEffect(() => { if (view === 'ORG_HUB' || view === 'PLAJAH_ELEVATE') setCatPicked(false); }, [view]);
   const allowed = (id: string) => !allowedIds || allowedIds.has(id);
-  // The person's own expand/collapse choice (saved). Lean-back views — Live TV+ — fold the panel to
-  // the icon rail on top of that without touching the saved choice, and it returns on the way out.
+  // The person's own expand/collapse choice (saved). Collapsed to the icon rail by default everywhere
+  // (Kenne, 12-05); a fresh key because the old one stored "open" for nearly everyone. Lean-back views
+  // — Live TV+ — fold the panel on top of that without touching the saved choice.
   const [savedCollapsed, setSavedCollapsed] = useState<boolean>(() => {
-    try { return localStorage.getItem('plajah_cmdsplit_collapsed') === '1'; } catch { return false; }
+    try { return localStorage.getItem(CMDSPLIT_COLLAPSED_KEY) !== '0'; } catch { return true; }
   });
   const leanBack = LEAN_BACK_VIEWS.has(view as string);
   const [leanOpen, setLeanOpen] = useState(false);
@@ -242,7 +244,7 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   }, []);
 
   useEffect(() => {
-    try { localStorage.setItem('plajah_cmdsplit_collapsed', savedCollapsed ? '1' : '0'); } catch { /* */ }
+    try { localStorage.setItem(CMDSPLIT_COLLAPSED_KEY, savedCollapsed ? '1' : '0'); } catch { /* */ }
   }, [savedCollapsed]);
   useEffect(() => { if (!collapsed) setFlyoutOpen(false); }, [collapsed]);
 
