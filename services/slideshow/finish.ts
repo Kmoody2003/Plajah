@@ -13,12 +13,20 @@ import * as THREE from 'three';
 import { applyLutToRgba, getLutById } from '../color/cinematicLutLibrary';
 import type { ShowLook, ShowPhoto, ShowSpec } from './types';
 
+/** A look being tried on (hovering a LUT or lens in the studio's menus). Read every frame, so
+ *  the running show changes instantly without a rebuild. photoId set = that photo only;
+ *  otherwise it stands in for the show's look (a photo's own look still wins). */
+let preview: { look: ShowLook | null; photoId?: string } | null = null;
+export function setLookPreview(p: { look: ShowLook | null; photoId?: string } | null) { preview = p; }
+
+const real = (l?: ShowLook | null) => !!l && (!!l.lut || (!!l.lens && l.lens !== 'none'));
+
 /** The look in force for a shot: the photo's own, else the show's. */
 export function lookFor(spec: ShowSpec, photo?: ShowPhoto | null): ShowLook | null {
-  const own = photo?.look;
-  const show = spec.look;
-  if (own && (own.lut || (own.lens && own.lens !== 'none'))) return own;
-  return show && (show.lut || (show.lens && show.lens !== 'none')) ? show : null;
+  const show = preview && !preview.photoId ? preview.look : spec.look;
+  const own = preview?.photoId && photo && preview.photoId === photo.id ? preview.look : photo?.look;
+  if (real(own)) return own!;
+  return real(show) ? show! : null;
 }
 
 const N = 17;
