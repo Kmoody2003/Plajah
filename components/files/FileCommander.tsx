@@ -992,7 +992,7 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
                     onClick={() => resumeJob(j.id)}
                     className="px-2 py-0.5 rounded-md text-white text-[10px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
                     style={{ background: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))' }}
-                    title="Pick up where it stopped: files already there are skipped, unfinished ones are sent again"
+                    title="Pick up where it stopped: files already there are skipped, a half-sent file over FTP carries on from its last byte"
                   >
                     <RotateCw size={11} /> Resume
                   </button>

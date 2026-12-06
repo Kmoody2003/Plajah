@@ -339,6 +339,7 @@ function connectorAdapter(loc: ConnectedLocationMeta): SourceAdapter {
   };
   const remoteJoin = (parent: string, name: string) => `${(parent || '/').replace(/\/+$/, '')}/${name}`;
   const isWebDav = loc.protocol === 'webdav' || loc.protocol === 'webdavs';
+  const isFtp = /^ftp/i.test(String(loc.protocol || ''));
 
   return {
     placeId: `conn:${loc.id}`,
@@ -385,12 +386,18 @@ function connectorAdapter(loc: ConnectedLocationMeta): SourceAdapter {
       // A full path as the new name moves it between folders on the same server.
       await op('rename', { remotePath: entry.path, newName: remoteJoin(dstParent, newName) });
     },
-    async toLocalFile(entry, wantedPath, onBytes) {
-      const r = await op('download_to_local', { remotePath: entry.path, localPath: wantedPath }, onBytes);
+    // FTP can start mid-file both ways (REST on download, APPE on upload). An older Windows app ignores
+    // `offset` and sends the whole file, which is still correct, just slower.
+    resumableDownload: isFtp,
+    resumableUpload: isFtp,
+    async toLocalFile(entry, wantedPath, onBytes, resumeFrom) {
+      const offset = isFtp && wantedPath && resumeFrom ? resumeFrom : undefined;
+      const r = await op('download_to_local', { remotePath: entry.path, localPath: wantedPath, offset }, onBytes);
       return { localPath: r.localPath || wantedPath || '', temp: true };
     },
-    async fromLocalFile(localPath, dstParent, name, onBytes) {
-      await op('upload_from_local', { localPath, remotePath: remoteJoin(dstParent, name) }, onBytes);
+    async fromLocalFile(localPath, dstParent, name, onBytes, _size, resumeFrom) {
+      const offset = isFtp && resumeFrom ? resumeFrom : undefined;
+      await op('upload_from_local', { localPath, remotePath: remoteJoin(dstParent, name), offset }, onBytes);
     },
     async toBlob(entry) {
       const urls = await remotePreviewUrls(loc, entry.path, entry.name);
