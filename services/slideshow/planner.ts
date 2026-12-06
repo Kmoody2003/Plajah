@@ -121,7 +121,8 @@ function buildBackyardPlan(spec: ShowSpec): ShowPlan {
 
   // plate sequence: variety by size, never the same plate twice in a row
   const theme = spec.theme;
-  const plates = featurePlates(theme);
+  const plateFilter = { noWanted: !!spec.noWanted };
+  const plates = featurePlates(theme, plateFilter);
   const bySize = new Map<number, typeof plates>();
   for (const p of plates) { const k = p.feature.length; bySize.set(k, [...(bySize.get(k) || []), p]); }
   const sizes = [...bySize.keys()].sort((a, b) => a - b);
@@ -173,7 +174,7 @@ function buildBackyardPlan(spec: ShowSpec): ShowPlan {
   const push = (s: Omit<ShowSegment, 'start'>) => { segments.push({ ...s, start: t }); t += s.duration; };
   const openings = byRole('opening', theme), closings = byRole('closing', theme);
   const bokeh = byRole('bokeh', theme).filter((b) => (b.duration || 0) >= (theme === 'backyard' ? 14 : 8));
-  const breaths = breathPlates(theme);
+  const breaths = breathPlates(theme, plateFilter);
   const seed = Math.floor((spec.createdAt || 0) / 1000);
   push({ id: 'intro', kind: 'intro', duration: P.intro * pace, plate: { asset: openings[seed % Math.max(1, openings.length)]?.id || 'open-crane', assign: [] } });
 

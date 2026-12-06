@@ -152,6 +152,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
   const [transition, setTransition] = useState<string>('auto');
   const [xfSeconds, setXfSeconds] = useState(1.4);
   const [parallax, setParallax] = useState(0.6);
+  const [noWanted, setNoWanted] = useState(false);
   const [mode, setMode] = useState<'live' | 'scrub'>('scrub');
   // parked just past the opening fade so the paused stage shows a real frame, not black
   const [scrubT, setScrubT] = useState(3);
@@ -224,8 +225,9 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
     pace, wideEvery,
     transition: { style: transition, seconds: xfSeconds },
     parallax,
+    noWanted,
     createdAt: createdAt.current, updatedAt: Date.now(),
-  }), [theme, title, heading, name, dates, closing, showPhotos, directorOn, direction, style, look, musicMode, tracks, fitToMusic, pace, wideEvery, transition, xfSeconds, parallax]);
+  }), [theme, title, heading, name, dates, closing, showPhotos, directorOn, direction, style, look, musicMode, tracks, fitToMusic, pace, wideEvery, transition, xfSeconds, parallax, noWanted]);
 
   const plan = useMemo(() => buildPlan(spec), [spec]);
   // the lab (labs/themed-show) reads the live spec to pin exact frames for review
@@ -244,7 +246,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
     setPhotos(s.photos);
     setMusicMode(s.music.mode); setTracks(s.music.tracks); setFitToMusic(!!s.music.fitToMusic);
     setPace(s.pace); setWideEvery(s.wideEvery);
-    setTransition(s.transition?.style || 'auto'); setXfSeconds(s.transition?.seconds ?? 1.4); setParallax(s.parallax ?? 0.6);
+    setTransition(s.transition?.style || 'auto'); setXfSeconds(s.transition?.seconds ?? 1.4); setParallax(s.parallax ?? 0.6); setNoWanted(!!s.noWanted);
     setDirectorTouched(true); setDirectorOn(!!s.director?.enabled); setStyle(s.director?.style || 'story');
     setLook(s.look); setSelection([]);
     setSelectedId(null); setVideo(null); setScrubT(3);
@@ -905,6 +907,15 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
                 </button>
               ))}
             </div>
+            {theme === 'mesa-lights' && (
+              <label className="flex items-center justify-between gap-2 type-title-sm mt-2">
+                <span>No wanted posters</span>
+                <input type="checkbox" checked={noWanted} onChange={(e) => setNoWanted(e.target.checked)} aria-label="No wanted posters" />
+              </label>
+            )}
+            {theme === 'mesa-lights' && noWanted && (
+              <p className="type-body-sm" style={{ color: 'var(--on-surface-variant)' }}>Your photos skip the wanted-poster scenes and play in frames, tintypes, cave walls and wheat fields instead.</p>
+            )}
           </Section>
 
           <Section title="Look">

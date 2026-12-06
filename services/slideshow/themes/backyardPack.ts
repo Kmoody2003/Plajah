@@ -74,9 +74,14 @@ const allAssets = Object.values(PLATE_PACKS).flatMap((p) => p.assets);
 export const byId = (id: string) => allAssets.find((a) => a.id === id)!;
 export const byRole = (role: PackRole, theme = 'backyard') => packOf(theme).assets.filter((a) => a.role === role);
 
+/** Plate choices the person can switch off. noWanted = leave out every wanted-poster plate
+ *  (stills and videos alike); other plates keep whatever signs they have. */
+export interface PlateFilter { noWanted?: boolean }
+const keep = (f?: PlateFilter) => (a: PackAsset) => !(f?.noWanted && a.treat === 'wanted');
+
 /** Stills with windows the camera can lean into, by how many featured windows they hold. */
-export function featurePlates(theme = 'backyard') {
-  return deal(byRole('plate', theme), theme)
+export function featurePlates(theme = 'backyard', filter?: PlateFilter) {
+  return deal(byRole('plate', theme).filter(keep(filter)), theme)
     .map((a) => ({ asset: a, feature: (a.windows || []).filter((w) => w.feature) }))
     .filter((p) => p.feature.length > 0 && p.feature.length <= 6);
 }
@@ -92,9 +97,9 @@ function deal(plates: PackAsset[], theme: string) {
 }
 
 /** Plates and loops used as wide "breaths" (lots of photos at once). */
-export function breathPlates(theme = 'backyard') {
+export function breathPlates(theme = 'backyard', filter?: PlateFilter) {
   const many = theme === 'backyard' ? 6 : 2;
-  return [...byRole('plateLoop', theme), ...byRole('plate', theme).filter((a) => (a.windows || []).length > many)];
+  return [...byRole('plateLoop', theme), ...byRole('plate', theme).filter((a) => (a.windows || []).length > many)].filter(keep(filter));
 }
 
 const trackCache = new Map<string, Promise<LoopTracks>>();

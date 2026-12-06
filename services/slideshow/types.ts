@@ -153,6 +153,8 @@ export interface ShowSpec {
   director?: { enabled: boolean; style: import('./director').DirectorStyle; notes?: string[] };
   /** Classic theme: depth parallax strength 0..1 (0 = flat Ken Burns only). */
   parallax?: number;
+  /** Mesa Lights: leave out the wanted-poster plates (stills and videos); other scenes keep their signs. */
+  noWanted?: boolean;
   createdAt: number;
   updatedAt: number;
 }
