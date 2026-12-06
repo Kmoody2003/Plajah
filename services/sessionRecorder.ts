@@ -24,6 +24,9 @@ export interface SessionRecorderOptions {
   /** Fired for every recorded chunk as it arrives — used to stream a durable
    *  on-device copy (crash/upload-failure safe) in parallel with the in-memory buffer. */
   onData?: (chunk: Blob) => void;
+  /** Recording video bitrate. Defaults lower on phones: the recording is uploaded live, so on a
+   *  phone it competes with the broadcast for the same uplink. */
+  videoBitsPerSecond?: number;
 }
 
 type StreamsProvider = () => MediaStream[];
@@ -47,6 +50,7 @@ export class SessionRecorder {
   recording = false;
 
   private onData: ((chunk: Blob) => void) | null;
+  private videoBps: number;
 
   constructor(options: SessionRecorderOptions = {}) {
     this.opts = {
@@ -56,6 +60,8 @@ export class SessionRecorder {
       onData: options.onData ?? (() => {}),
     };
     this.onData = options.onData ?? null;
+    const mobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+    this.videoBps = options.videoBitsPerSecond ?? (mobile ? 2_500_000 : 6_000_000);
   }
 
   /** How many seconds have been recorded so far. */
@@ -96,7 +102,7 @@ export class SessionRecorder {
           const mixed = new MediaStream([...canvasStream.getVideoTracks(), ...this.dest.stream.getAudioTracks()]);
           this.setProgram(mixed);
           const mime = this.pickMime();
-          this.recorder = new MediaRecorder(mixed, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 256_000, videoBitsPerSecond: 8_000_000 });
+          this.recorder = new MediaRecorder(mixed, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 256_000, videoBitsPerSecond: this.videoBps });
           this.chunks = [];
           this.recorder.ondataavailable = e => { if (e.data.size > 0) { this.chunks.push(e.data); this.onData?.(e.data); } };
           this.recorder.start(1000);

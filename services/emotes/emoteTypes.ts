@@ -154,6 +154,9 @@ export interface StreamEmoteSettings {
   hiddenPacks?: EmotePackId[];
   /** Draw emotes INTO the published video (for recordings / restreams). Viewers then only draw their own taps. */
   bake?: boolean;
+  /** Read-only, host-written (`streams/{id}.emoteBakeLive`): emotes are ACTUALLY being drawn into the
+   *  published video right now. Viewers only skip their overlay when this is true, never on `bake` alone. */
+  bakeLive?: boolean;
   /** Set by the host on busy streams: viewers read the host's one-doc relay instead of every event. */
   relay?: boolean;
 }

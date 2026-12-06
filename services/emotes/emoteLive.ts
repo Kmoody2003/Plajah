@@ -119,7 +119,7 @@ export function useStreamEmoteFeed(streamId: string | null, h: EmoteFeedHandlers
     let lastTs = Date.now();
     return onSnapshot(doc(db, 'streams', streamId), (snap: any) => {
       const data = snap.data() || {};
-      setSettings(data.emotes || {});
+      setSettings({ ...(data.emotes || {}), bakeLive: data.emoteBakeLive === true });
       const c = data.emoteChorus as ChorusState | undefined;
       if (c && c.ts > lastTs) {
         lastTs = c.ts;
@@ -172,7 +172,8 @@ export function useEmoteRelay(streamId: string | null, enabled: boolean) {
 }
 
 export async function saveStreamEmoteSettings(streamId: string, s: StreamEmoteSettings) {
-  await updateDoc(doc(db, 'streams', streamId), { emotes: s });
+  const { bakeLive: _derived, ...rest } = s;   // bakeLive is host-derived (streams/{id}.emoteBakeLive), not a setting
+  await updateDoc(doc(db, 'streams', streamId), { emotes: rest });
 }
 
 // ── crowd light → the creator's real lights ──────────────────────────────────────────────────────

@@ -2316,6 +2316,9 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   const [viewerCount, setViewerCount] = useState(0);
   const [reactions, setReactions] = useState<Reaction[]>([]);
   const [muted, setMuted] = useState(false);
+  // Mobile browsers block autoplay WITH sound, which left the audience on a black, paused video.
+  // We always start playback (muted if we must) and offer a one-tap unmute.
+  const [needsUnmute, setNeedsUnmute] = useState(false);
   const [liked, setLiked] = useState(false);
   // Viewer-side lens: filters what THIS viewer sees; never changes the broadcast.
   const [lensId, setLensId] = useState<LensId>('none');
@@ -2527,16 +2530,40 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
     return detach;
   }, [onMux, hlsSource]);
 
+  const startPlayback = useCallback((v: HTMLVideoElement | null) => {
+    if (!v) return;
+    v.play().catch(err => {
+      if (err?.name === 'AbortError') return;          // a newer source replaced this one — it will play itself
+      v.muted = true;
+      v.play().then(() => setNeedsUnmute(true)).catch(() => setNeedsUnmute(true));
+    });
+  }, []);
+
   useEffect(() => {
     if (onMux) return;
     const host = rtc.remotePeers.find(p => p.role === 'host');
     const main = host?.stream || rtc.remotePeers[0]?.stream;
     if (videoRef.current && main) {
-      if (videoRef.current.srcObject !== main) videoRef.current.srcObject = main;
+      if (videoRef.current.srcObject !== main) {
+        videoRef.current.srcObject = main;
+        startPlayback(videoRef.current);
+      }
       setConnected(true);
       setConnecting(false);
     }
-  }, [rtc.remotePeers, onMux]);
+  }, [rtc.remotePeers, onMux, startPlayback]);
+
+  // Phones pause <video> when the app is backgrounded / screen locks — resume on return, and kick
+  // playback again if the decoder stalls on a live MediaStream (iOS sometimes freezes on track swap).
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    const onVis = () => { if (document.visibilityState === 'visible' && v.paused && (v.srcObject || v.src)) startPlayback(v); };
+    const onPause = () => { if (document.visibilityState === 'visible' && (v.srcObject || v.src)) setTimeout(() => { if (v.paused) startPlayback(v); }, 300); };
+    document.addEventListener('visibilitychange', onVis);
+    v.addEventListener('pause', onPause);
+    return () => { document.removeEventListener('visibilitychange', onVis); v.removeEventListener('pause', onPause); };
+  }, [startPlayback]);
 
   // Stop the spinner after a grace period even if nothing connects.
   useEffect(() => {
@@ -2545,8 +2572,13 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   }, []);
 
   useEffect(() => {
-    if (videoRef.current) videoRef.current.muted = muted;
-  }, [muted]);
+    if (videoRef.current && !needsUnmute) videoRef.current.muted = muted;
+  }, [muted, needsUnmute]);
+  const unmuteNow = () => {
+    const v = videoRef.current;
+    setNeedsUnmute(false); setMuted(false);
+    if (v) { v.muted = false; v.play().catch(() => { v.muted = true; setNeedsUnmute(true); }); }
+  };
 
   const addReaction = (emoji: string) => {
     const r: Reaction = { id: uid4(), emoji, x: 10 + Math.random() * 70 };
@@ -2586,7 +2618,9 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
         ref={videoRef}
         autoPlay
         playsInline
+        onLoadedMetadata={e => startPlayback(e.currentTarget)}
         onPointerUp={e => {
+          if (needsUnmute) { unmuteNow(); return; }
           if (!auraOn || !streamLive) return;
           const now = Date.now();
           if (now - lastOrbTapRef.current < 180) return;           // thumbs are fast; the host is rate-limited too
@@ -2601,6 +2635,13 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
         className="absolute inset-0 w-full h-full object-cover"
       />
       <LensVideoOverlay videoRef={videoRef} lens={lensId} fit="cover" onStatus={setLensStatus} />
+      {needsUnmute && (
+        <button type="button" onClick={unmuteNow}
+          className="absolute left-1/2 -translate-x-1/2 z-[30] px-4 py-2 rounded-full bg-white text-black text-[12px] font-black uppercase tracking-widest shadow-lg"
+          style={{ top: 'calc(max(env(safe-area-inset-top), 12px) + 64px)' }}>
+          🔇 Tap to unmute
+        </button>
+      )}
       {ripples.map(r => (
         <motion.div key={r.id} initial={{ scale: 0.3, opacity: 0.9 }} animate={{ scale: 1.6, opacity: 0 }} transition={{ duration: 0.5 }}
           className="absolute w-14 h-14 -ml-7 -mt-7 rounded-full border-2 border-white/80 pointer-events-none z-10"
