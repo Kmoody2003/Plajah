@@ -325,7 +325,7 @@ export class LiveComposer {
   clearLut() { this.useLut = false; }
 
   /** Night mode: real low-light help in the browser. Three layers stacked —
-   *  1) camera: 15fps (≈2× sensor integration time) + max exposure compensation,
+   *  1) camera: stream frame rate (floor 24) + max exposure compensation,
    *  2) temporal frame-blend in draw() (the same trick native night modes use for noise),
    *  3) shader shadow-lift before the look/LUT.
    *  Especially for front cameras, which have far smaller sensors than the rear. */
@@ -343,7 +343,11 @@ export class LiveComposer {
           const neutral = Math.min(Math.max(0, caps.exposureCompensation.min), caps.exposureCompensation.max);
           adv.push({ exposureCompensation: on ? caps.exposureCompensation.max : neutral });
         }
-        await t.applyConstraints({ frameRate: on ? 15 : (broadcastFps() ?? 30), ...(adv.length ? { advanced: adv } : {}) } as any);
+        // Night no longer drops the camera to 15 fps: that halved the motion rate and (with the frame
+        // blend) made movement smear and lag in the camera view itself. It keeps the stream's frame
+        // rate (floor 24) and leans on exposure compensation + the shader lift for brightness.
+        const fps = broadcastFps() ?? 30;
+        await t.applyConstraints({ frameRate: on ? { ideal: fps, min: Math.min(24, fps) } : fps, ...(adv.length ? { advanced: adv } : {}) } as any);
       } catch { /* per-device — the shader+temporal layers still apply */ }
     }
   }
@@ -631,7 +635,9 @@ export class LiveComposer {
     const c = this.wctx, W = this.work.width, H = this.work.height;
     // Night: skip the clear and blend the new frame over the previous one (exponential
     // moving average) — temporal noise reduction, the core of every native night mode.
-    if (this.night && this.lensId === 'none') c.globalAlpha = 0.62;
+    // 0.62 kept 38% of the previous frame — visible motion trails. 0.82 still averages sensor noise
+    // but lets movement read cleanly.
+    if (this.night && this.lensId === 'none') c.globalAlpha = 0.82;
     else { c.fillStyle = '#000'; c.fillRect(0, 0, W, H); }
     if (this.mode === 'front') coverDraw(c, this.frontEl, 0, 0, W, H);
     else if (this.mode === 'rear') coverDraw(c, this.rearEl, 0, 0, W, H);

@@ -677,6 +677,68 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
   const composerPublishedRef = useRef(false);
   const rigFacingRef = useRef<string>('user');
   const lastTapRef = useRef(0);      // double-tap-to-flip detector (onDoubleClick doesn't fire on mobile touch)
+  // Pinch-to-zoom: two fingers on the preview drive the rig's virtual zoom (.5 ultra-wide → 1 → tele).
+  const pinchPtsRef = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<{ d0: number; z0: number } | null>(null);
+  const pinchedRef = useRef(false);   // a pinch just ended → its finger-lift isn't a tap
+  const [zoomBadge, setZoomBadge] = useState<string | null>(null);
+  const zoomBadgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showZoom = (v: number) => {
+    setZoomBadge(`${v < 1 ? v.toFixed(1).replace(/^0/, '') : v.toFixed(1)}×`);
+    if (zoomBadgeTimer.current) clearTimeout(zoomBadgeTimer.current);
+    zoomBadgeTimer.current = setTimeout(() => setZoomBadge(null), 900);
+  };
+  const pinchDist = () => { const [a, b] = [...pinchPtsRef.current.values()]; return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0; };
+  // With effects on, the composer owns the camera: pinch drives that track's hardware zoom directly.
+  const fxCamZoom = (): { track: MediaStreamTrack; min: number; max: number; value: number } | null => {
+    const t = composerPublishedRef.current ? composerRef.current?.getActiveCameraTrack() : null;
+    const c: any = t?.getCapabilities?.() ?? {};
+    if (!t || !c.zoom || typeof c.zoom.max !== 'number') return null;
+    return { track: t, min: c.zoom.min ?? 1, max: Math.min(c.zoom.max, 10), value: (t.getSettings() as any).zoom ?? c.zoom.min ?? 1 };
+  };
+  const fxZoomBusy = useRef(false);
+  const fxZoomWant = useRef<number | null>(null);
+  const fxZoomTo = (track: MediaStreamTrack, v: number) => {
+    fxZoomWant.current = v;
+    if (fxZoomBusy.current) return;
+    fxZoomBusy.current = true;
+    const step = () => {
+      const z = fxZoomWant.current; fxZoomWant.current = null;
+      if (z == null) { fxZoomBusy.current = false; return; }
+      track.applyConstraints({ advanced: [{ zoom: z } as any] }).catch(() => {}).finally(() => requestAnimationFrame(step));
+    };
+    step();
+  };
+  const onPreviewPointerDown = (e: React.PointerEvent) => {
+    pinchPtsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinchPtsRef.current.size !== 2) return;
+    const fx = fxCamZoom();
+    const z0 = fx ? fx.value : (!composerPublishedRef.current && rigRef.current ? rigRef.current.virtualZoom() : null);
+    if (z0 == null) return;
+    pinchRef.current = { d0: Math.max(1, pinchDist()), z0 };
+    pinchedRef.current = true;
+  };
+  const onPreviewPointerMove = (e: React.PointerEvent) => {
+    if (!pinchPtsRef.current.has(e.pointerId)) return;
+    pinchPtsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const p = pinchRef.current;
+    if (!p || pinchPtsRef.current.size < 2) return;
+    const fx = fxCamZoom();
+    if (fx) {
+      const v = Math.min(fx.max, Math.max(fx.min, p.z0 * (pinchDist() / p.d0)));
+      fxZoomTo(fx.track, v); showZoom(v);
+      return;
+    }
+    const rig = rigRef.current;
+    if (!rig || composerPublishedRef.current) return;
+    const { min, max } = rig.zoomRange();
+    const v = Math.min(max, Math.max(min, p.z0 * (pinchDist() / p.d0)));
+    rig.zoomTo(v); showZoom(v);
+  };
+  const onPreviewPointerEnd = (e: React.PointerEvent) => {
+    pinchPtsRef.current.delete(e.pointerId);
+    if (pinchPtsRef.current.size < 2) pinchRef.current = null;
+  };
   const [camMode, setCamMode] = useState<ComposerMode>('front');
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [lensRowOpen, setLensRowOpen] = useState(false);
@@ -1534,7 +1596,13 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
         autoPlay
         muted
         playsInline
+        onPointerDown={onPreviewPointerDown}
+        onPointerMove={onPreviewPointerMove}
+        onPointerCancel={onPreviewPointerEnd}
         onPointerUp={e => {
+          onPreviewPointerEnd(e);
+          // The fingers lifting at the end of a pinch are not taps (no accidental double-tap flip).
+          if (pinchedRef.current) { if (pinchPtsRef.current.size === 0) pinchedRef.current = false; lastTapRef.current = 0; return; }
           // Aura lens: a tap that lands on an orb collects it (and is NOT the first half of a flip double-tap).
           if (lensId === 'aura' && composerRef.current) {
             const pt = tapToFrame(e, e.currentTarget, mirror, previewFit);
@@ -1548,8 +1616,12 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
           else { lastTapRef.current = now; }
         }}
         className={`absolute top-0 left-0 right-0 w-full ${previewFit === 'cover' ? 'object-cover' : 'object-contain'} bg-black transition-[height,filter] duration-200`}
-        style={{ height: step === 'live' && (showChat || modeMenuOpen) ? `calc(100% - ${bottomH}px)` : '100%', transform: mirror ? 'scaleX(-1)' : 'none', filter: rigState.phase === 'opening' ? 'blur(14px) brightness(.8)' : 'none' }}
+        style={{ height: step === 'live' && (showChat || modeMenuOpen) ? `calc(100% - ${bottomH}px)` : '100%', transform: mirror ? 'scaleX(-1)' : 'none', filter: rigState.phase === 'opening' ? 'blur(14px) brightness(.8)' : 'none', touchAction: 'none' }}
       />
+      {zoomBadge && (
+        <div className="absolute left-1/2 -translate-x-1/2 z-[7] pointer-events-none px-3 py-1.5 rounded-full bg-black/55 backdrop-blur text-[14px] font-black text-amber-300"
+          style={{ top: '42%' }}>{zoomBadge}</div>
+      )}
       {(permError || rigState.phase === 'failed') && step !== 'ended' && (
         <CameraProblem message={rigState.error || permError}
           onRetry={() => { setPermError(''); if (rigState.phase === 'failed') void rigRef.current?.retry(); else rtc.rejoin(); }} onClose={onClose} />
