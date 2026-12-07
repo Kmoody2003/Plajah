@@ -1,12 +1,20 @@
 import * as T from 'three';
 
-export type CourseId =
+/** Ids of the six shipped courses. */
+export type BuiltinCourseId =
  | 'crestfall-gardens'
  | 'abyssal-trench'
  | 'dune-canyon'
  | 'polar-vortex'
  | 'amazon-canopy'
  | 'ember-ridge';
+
+/** Any course id: a shipped one or a custom course registered with `registerCustomCourse`. */
+export type CourseId = string;
+
+/** Art themes (scenery kit, sky effects, music) — one per shipped course; a custom course picks one. */
+export const COURSE_THEME_IDS = ['crestfall-gardens', 'abyssal-trench', 'dune-canyon', 'polar-vortex', 'amazon-canopy', 'ember-ridge'] as const;
+export type CourseTheme = typeof COURSE_THEME_IDS[number];
 
 export interface LoopZone {
  centerT: number;
@@ -44,6 +52,12 @@ export interface TrackHazard {
 
 export interface CourseDef {
  id: CourseId;
+ /** Which shipped art theme dresses this course. Shipped courses use their own id. */
+ theme: CourseTheme;
+ /** true for circuits (the spline loops back to the start); false for point-to-point sprints. */
+ closed: boolean;
+ /** Spline control points [x, y, z] in metres; corner-cut twice then joined with a centripetal Catmull-Rom. */
+ routePoints: [number, number, number][];
  /** 'circuit' = closed loop raced for `laps`; 'sprint' = point to point, start and finish in different places */
  kind: 'circuit' | 'sprint';
  laps: number;
@@ -81,6 +95,22 @@ export interface CourseDef {
 export const COURSES: CourseDef[] = [
  {
   id: 'crestfall-gardens',
+  theme: 'crestfall-gardens',
+  // 1. CRESTFALL GARDENS: Grand Crescent with Northern S-Bend Valley (Kidney / Crescent shape)
+  closed: true,
+  routePoints: [
+   [0, 3, -105],
+   [78, 5, -98],
+   [138, 12, -45],
+   [142, 20, 36],
+   [96, 24, 98],
+   [32, 17, 64],
+   [-28, 15, 42],
+   [-92, 19, 92],
+   [-142, 12, 42],
+   [-132, 6, -42],
+   [-76, 3, -95],
+  ],
   kind: 'circuit', laps: 3,
   tunnels: [{startT: 0.14, endT: 0.215, style: 'rock'}],
   bridges: [{startT: 0.465, endT: 0.535, style: 'arch'}],
@@ -125,6 +155,23 @@ export const COURSES: CourseDef[] = [
  },
  {
   id: 'abyssal-trench',
+  theme: 'abyssal-trench',
+  // 2. ABYSSAL GLASS TRENCH: 3-Lobed Manta Serpentine with Deep Marianas Plunge
+  closed: true,
+  routePoints: [
+   [0, 20, -118],
+   [78, 22, -106],
+   [148, 8, -48],
+   [152, -14, 34],
+   [92, -18, 68],
+   [36, -10, 36],
+   [-12, -20, 108],
+   [-82, -16, 118],
+   [-94, -6, 46],
+   [-148, 4, -12],
+   [-128, 15, -84],
+   [-64, 19, -112],
+  ],
   kind: 'circuit', laps: 3,
   tunnels: [{startT: 0.12, endT: 0.3, style: 'glass'}, {startT: 0.44, endT: 0.53, style: 'glass'}],
   bridges: [{startT: 0.88, endT: 0.965, style: 'suspension'}],
@@ -169,6 +216,23 @@ export const COURSES: CourseDef[] = [
  },
  {
   id: 'dune-canyon',
+  theme: 'dune-canyon',
+  // 3. DUNE WORM CANYON: True 3D Figure-8 Overpass (Bridge at y=+26m over Canyon Floor at y=+1m)
+  closed: true,
+  routePoints: [
+   [-56, 15, -52],
+   [0, 26, 0],        // Upper Overpass Bridge crossing (+X, +Z) at y = 26m!
+   [58, 22, 54],
+   [128, 14, 92],
+   [162, 8, 26],
+   [128, 4, -64],
+   [58, 2, -54],
+   [0, 1, 0],         // Lower Canyon Underpass crossing (-X, +Z) at y = 1m (25m below bridge!)
+   [-58, 4, 54],
+   [-128, 12, 92],
+   [-162, 18, 24],
+   [-126, 14, -64],
+  ],
   kind: 'circuit', laps: 3,
   tunnels: [{startT: 0.515, endT: 0.595, style: 'rock'}],
   bridges: [{startT: 0.03, endT: 0.115, style: 'arch'}],
@@ -213,6 +277,19 @@ export const COURSES: CourseDef[] = [
  },
  {
   id: 'polar-vortex',
+  theme: 'polar-vortex',
+  // 4. POLAR VORTEX CITADEL: 4-Pointed Arctic Star / Clover Circuit
+  closed: true,
+  routePoints: [
+   [0, 6, -142],      // South Star Tip
+   [68, 10, -74],     // SE Inner Waist
+   [146, 18, -12],    // East Star Tip
+   [76, 25, 62],      // NE Inner Waist
+   [10, 30, 142],     // North Star Tip (High Glacier Peak)
+   [-68, 22, 72],     // NW Inner Waist
+   [-146, 14, 8],     // West Star Tip
+   [-72, 8, -68],     // SW Inner Waist
+  ],
   kind: 'circuit', laps: 3,
   tunnels: [{startT: 0.795, endT: 0.885, style: 'ice'}],
   bridges: [{startT: 0.04, endT: 0.125, style: 'ice'}],
@@ -258,6 +335,21 @@ export const COURSES: CourseDef[] = [
  },
  {
   id: 'amazon-canopy',
+  theme: 'amazon-canopy',
+  // 5. AMAZON CANOPY LOOP: Elongated Jungle Mountain Climb with 3 Long Straightaways for the 360° Loops
+  closed: true,
+  routePoints: [
+   [-48, 4, -112],
+   [42, 6, -112],     // Loop 1 approach straight
+   [124, 12, -78],
+   [158, 20, -4],
+   [118, 28, 74],     // Loop 2 approach straight
+   [32, 32, 112],
+   [-62, 26, 106],
+   [-136, 18, 56],    // Loop 3 approach straight
+   [-152, 10, -26],
+   [-108, 5, -92],
+  ],
   kind: 'circuit', laps: 3,
   tunnels: [{startT: 0.355, endT: 0.44, style: 'jungle'}],
   bridges: [{startT: 0.6, endT: 0.7, style: 'rope'}],
@@ -304,6 +396,27 @@ export const COURSES: CourseDef[] = [
  },
  {
   id: 'ember-ridge',
+  theme: 'ember-ridge',
+  // 6. EMBER RIDGE RUN: open point-to-point descent, crater rim (y 74) down to the coast (y 4)
+  closed: false,
+  routePoints: [
+   [-40, 74, -230],
+   [40, 72, -236],
+   [118, 68, -214],
+   [172, 62, -150],
+   [182, 56, -70],
+   [140, 50, 0],
+   [66, 46, 22],
+   [-6, 42, 52],
+   [-52, 36, 118],
+   [-34, 30, 196],
+   [36, 24, 244],
+   [124, 18, 250],
+   [204, 13, 204],
+   [244, 9, 124],
+   [236, 6, 40],
+   [210, 4, -30],
+  ],
   kind: 'sprint', laps: 1,
   name: 'Ember Ridge Run',
   subtitle: 'Point-to-Point Sprint · Crater Rim to the Black Sand Coast',
@@ -351,11 +464,102 @@ export const COURSES: CourseDef[] = [
  },
 ];
 
-export const courseById = (id?: CourseId): CourseDef =>
- COURSES.find(c => c.id === id) || COURSES[0];
+// ---------------------------------------------------------------------------------------------
+// Course registry: the six shipped courses plus any custom courses registered at runtime
+// (Game Studio). A custom course is pure data: a CourseDef with its own id, spline and features,
+// dressed by one of the shipped art themes.
+// ---------------------------------------------------------------------------------------------
+
+const customCourses = new Map<CourseId, CourseDef>();
+const courseListeners = new Set<(id: CourseId) => void>();
+
+export const isBuiltinCourseId = (id: string): id is BuiltinCourseId => COURSES.some(c => c.id === id);
+export const isCourseTheme = (theme: string): theme is CourseTheme => (COURSE_THEME_IDS as readonly string[]).includes(theme);
+
+/** Looks up a shipped or registered custom course; unknown ids fall back to the first shipped course. */
+export function courseById(id?: CourseId): CourseDef {
+ if (id !== undefined) {
+  const custom = customCourses.get(id);
+  if (custom) return custom;
+ }
+ return COURSES.find(c => c.id === id) || COURSES[0];
+}
+
+/** The art theme that dresses a course (scenery kit, sky effects, music). */
+export const courseTheme = (id?: CourseId): CourseTheme => courseById(id).theme;
+
+/** Shipped courses followed by registered custom courses. */
+export const allCourses = (): CourseDef[] => [...COURSES, ...customCourses.values()];
+export const customCourseIds = (): CourseId[] => [...customCourses.keys()];
+
+/** Called with a course id whenever that course's data changes, so modules holding per-course caches can drop them. */
+export function onCourseChanged(fn: (id: CourseId) => void): () => void {
+ courseListeners.add(fn);
+ return () => { courseListeners.delete(fn); };
+}
+
+function invalidateCourse(id: CourseId) {
+ routeCache.delete(id);
+ lengthCache.delete(id);
+ sampleCache.delete(id);
+ shortcutCache.delete(id);
+ morphZoneCache.delete(id);
+ morphLive.delete(id);
+ curvCache.delete(id);
+ twistCache.delete(id);
+ courseListeners.forEach(fn => fn(id));
+}
+
+const finitePoint = (p: unknown) => Array.isArray(p) && p.length === 3 && p.every(v => typeof v === 'number' && Number.isFinite(v));
+
+/** Lists what stops `def` from being raced (empty when it is valid). */
+export function validateCourseDef(def: CourseDef): string[] {
+ const errs: string[] = [];
+ if (!def || typeof def !== 'object') return ['course must be an object'];
+ if (typeof def.id !== 'string' || !def.id.trim()) errs.push('id must be a non-empty string');
+ if (!isCourseTheme(def.theme)) errs.push(`theme must be one of ${COURSE_THEME_IDS.join(', ')}`);
+ if (def.kind !== 'circuit' && def.kind !== 'sprint') errs.push("kind must be 'circuit' or 'sprint'");
+ if (def.closed !== (def.kind === 'circuit')) errs.push('closed must be true for a circuit and false for a sprint');
+ if (!Number.isInteger(def.laps) || def.laps < 1) errs.push('laps must be a whole number of at least 1');
+ if (!Array.isArray(def.routePoints) || def.routePoints.length < 4) errs.push('routePoints needs at least 4 points');
+ else if (!def.routePoints.every(finitePoint)) errs.push('every route point must be [x, y, z] finite numbers');
+ for (const key of ['tunnels', 'bridges', 'obstacles', 'itemRows', 'boostPads', 'loops', 'jumps', 'hazards'] as const) {
+  if (!Array.isArray(def[key])) errs.push(`${key} must be an array`);
+ }
+ return errs;
+}
 
 /**
- * 5 Distinct Macro-Scale 3D Circuit Splines.
+ * Registers (or replaces) a custom course so every course function, the world builder and the
+ * race engine can use it by id. Shipped course ids are reserved. The def is copied, so later
+ * edits to the caller's object need another register call; that call clears all derived caches.
+ */
+export function registerCustomCourse(def: CourseDef): CourseDef {
+ const errs = validateCourseDef(def);
+ if (isBuiltinCourseId(def?.id)) errs.unshift(`"${def.id}" is a shipped course id`);
+ if (errs.length) throw new Error(`Invalid custom course: ${errs.join('; ')}`);
+ const copy: CourseDef = JSON.parse(JSON.stringify(def));
+ customCourses.set(copy.id, copy);
+ invalidateCourse(copy.id);
+ return copy;
+}
+
+/** Resolves a launch request: a known course id is returned as-is, a CourseDef is registered as a custom course. */
+export function resolveCourseRef(ref?: CourseId | CourseDef): CourseId | undefined {
+ if (!ref) return undefined;
+ if (typeof ref === 'string') return courseById(ref).id === ref ? ref : undefined;
+ return registerCustomCourse(ref).id;
+}
+
+export function unregisterCustomCourse(id: CourseId): boolean {
+ if (!customCourses.delete(id)) return false;
+ invalidateCourse(id);
+ if (activeCourseId === id) activeCourseId = COURSES[0].id;
+ return true;
+}
+
+/**
+ * Course splines are built from each CourseDef's `routePoints` (see courseRoute).
  * We apply 2 passes of Chaikin corner-cutting on the control polygon before building the
  * centripetal Catmull-Rom spline so curvature is C2-smooth and minimum turn radius is always > 28m
  * (guaranteeing the ±13.3m wide road ribbon NEVER folds, creases, or tears!).
@@ -380,100 +584,15 @@ function buildRoute(pts: [number, number, number][], closed = true): T.CatmullRo
  return curve;
 }
 
-const ROUTES: Record<CourseId, T.CatmullRomCurve3> = {
- // 1. CRESTFALL GARDENS: Grand Crescent with Northern S-Bend Valley (Kidney / Crescent shape)
- 'crestfall-gardens': buildRoute([
-  [0, 3, -105],
-  [78, 5, -98],
-  [138, 12, -45],
-  [142, 20, 36],
-  [96, 24, 98],
-  [32, 17, 64],
-  [-28, 15, 42],
-  [-92, 19, 92],
-  [-142, 12, 42],
-  [-132, 6, -42],
-  [-76, 3, -95],
- ]),
+/** Spline for a course, built from its `routePoints` on first use and cached until the course changes. */
+const routeCache = new Map<CourseId, T.CatmullRomCurve3>();
+export function courseRoute(courseId: CourseId = activeCourseId): T.CatmullRomCurve3 {
+ const def = courseById(courseId);
+ let route = routeCache.get(def.id);
+ if (!route) { route = buildRoute(def.routePoints, def.closed); routeCache.set(def.id, route); }
+ return route;
+}
 
- // 2. ABYSSAL GLASS TRENCH: 3-Lobed Manta Serpentine with Deep Marianas Plunge
- 'abyssal-trench': buildRoute([
-  [0, 20, -118],
-  [78, 22, -106],
-  [148, 8, -48],
-  [152, -14, 34],
-  [92, -18, 68],
-  [36, -10, 36],
-  [-12, -20, 108],
-  [-82, -16, 118],
-  [-94, -6, 46],
-  [-148, 4, -12],
-  [-128, 15, -84],
-  [-64, 19, -112],
- ]),
-
- // 3. DUNE WORM CANYON: True 3D Figure-8 Overpass (Bridge at y=+26m over Canyon Floor at y=+1m)
- 'dune-canyon': buildRoute([
-  [-56, 15, -52],
-  [0, 26, 0],        // Upper Overpass Bridge crossing (+X, +Z) at y = 26m!
-  [58, 22, 54],
-  [128, 14, 92],
-  [162, 8, 26],
-  [128, 4, -64],
-  [58, 2, -54],
-  [0, 1, 0],         // Lower Canyon Underpass crossing (-X, +Z) at y = 1m (25m below bridge!)
-  [-58, 4, 54],
-  [-128, 12, 92],
-  [-162, 18, 24],
-  [-126, 14, -64],
- ]),
-
- // 4. POLAR VORTEX CITADEL: 4-Pointed Arctic Star / Clover Circuit
- 'polar-vortex': buildRoute([
-  [0, 6, -142],      // South Star Tip
-  [68, 10, -74],     // SE Inner Waist
-  [146, 18, -12],    // East Star Tip
-  [76, 25, 62],      // NE Inner Waist
-  [10, 30, 142],     // North Star Tip (High Glacier Peak)
-  [-68, 22, 72],     // NW Inner Waist
-  [-146, 14, 8],     // West Star Tip
-  [-72, 8, -68],     // SW Inner Waist
- ]),
-
- // 5. AMAZON CANOPY LOOP: Elongated Jungle Mountain Climb with 3 Long Straightaways for the 360° Loops
- 'amazon-canopy': buildRoute([
-  [-48, 4, -112],
-  [42, 6, -112],     // Loop 1 approach straight
-  [124, 12, -78],
-  [158, 20, -4],
-  [118, 28, 74],     // Loop 2 approach straight
-  [32, 32, 112],
-  [-62, 26, 106],
-  [-136, 18, 56],    // Loop 3 approach straight
-  [-152, 10, -26],
-  [-108, 5, -92],
- ]),
-
- // 6. EMBER RIDGE RUN: open point-to-point descent, crater rim (y 74) down to the coast (y 4)
- 'ember-ridge': buildRoute([
-  [-40, 74, -230],
-  [40, 72, -236],
-  [118, 68, -214],
-  [172, 62, -150],
-  [182, 56, -70],
-  [140, 50, 0],
-  [66, 46, 22],
-  [-6, 42, 52],
-  [-52, 36, 118],
-  [-34, 30, 196],
-  [36, 24, 244],
-  [124, 18, 250],
-  [204, 13, 204],
-  [244, 9, 124],
-  [236, 6, 40],
-  [210, 4, -30],
- ], false),
-};
 
 /** Normalised track parameter: wraps on circuits, clamps on point-to-point sprints. */
 export function normT(progress: number, courseId: CourseId = activeCourseId): number {
@@ -502,7 +621,7 @@ const lengthCache = new Map<CourseId, number>();
 /** Centre-line length in metres. */
 export function courseLength(courseId: CourseId = activeCourseId): number {
  let L = lengthCache.get(courseId);
- if (L === undefined) { L = ROUTES[courseById(courseId).id].getLength(); lengthCache.set(courseId, L); }
+ if (L === undefined) { L = courseRoute(courseId).getLength(); lengthCache.set(courseId, L); }
  return L;
 }
 
@@ -573,7 +692,7 @@ export function getActiveCourse(): CourseId {
 /** Smooth 5-tap Gaussian curvature banking so there are never C1 kinks at spline control points. */
 export function trackBanking(progress: number, courseId: CourseId = activeCourseId): number {
  const def = courseById(courseId);
- const route = ROUTES[def.id];
+ const route = courseRoute(def.id);
  const t = normT(progress, def.id);
 
  // Smoothly feather banking to 0 approaching any 360-degree vertical loop
@@ -627,7 +746,7 @@ export function jumpFactorAt(progress: number, courseId: CourseId = activeCourse
 /** The unmorphed road frame (see trackFrame for the morph-aware one). */
 function baseTrackFrame(progress: number, lane = 0, courseId: CourseId = activeCourseId) {
  const def = courseById(courseId);
- const route = ROUTES[def.id];
+ const route = courseRoute(def.id);
  const t = normT(progress, def.id);
  const baseCenter = route.getPointAt(t);
  const baseTangent = route.getTangentAt(t).normalize();
@@ -986,7 +1105,7 @@ export function morphState(courseId: CourseId = activeCourseId): MorphLive[] {
 const morphWindow = (u: number) => { const a = Math.min(1, u / .3), b = Math.min(1, (1 - u) / .3); const s = (x: number) => x * x * (3 - 2 * x); return s(Math.max(0, a)) * s(Math.max(0, b)); };
 
 function morphCenter(courseId: CourseId, z: MorphZone, live: MorphLive, t: number, m = live.m): T.Vector3 {
- const route = ROUTES[courseById(courseId).id];
+ const route = courseRoute(courseId);
  const base = route.getPointAt(t);
  if (m <= 0) return base;
  const u = (t - z.startT) / (z.endT - z.startT);
@@ -1113,7 +1232,7 @@ const twistCache = new Map<CourseId, TwistZone[]>();
 /** Two per course, auto-placed on straight-ish road clear of jumps, loops, tunnels, bridges, pads and hazards. */
 export function courseTwists(courseId: CourseId = activeCourseId): TwistZone[] {
  const hit = twistCache.get(courseId); if (hit) return hit;
- const def = courseById(courseId), route = ROUTES[def.id], L = route.getLength();
+ const def = courseById(courseId), route = courseRoute(def.id), L = route.getLength();
  const len = TWIST_LEN / L, tail = 26 / L, kick = 22 / L;
  // hard: road geometry a twist can't share. soft: things that may sit on the run-up but not on the kicker / landing.
  const blocked: [number, number][] = [], soft: number[] = [];
