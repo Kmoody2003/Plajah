@@ -294,7 +294,7 @@ export async function invokeWindowsConnectorOp(
     secret?: string | null;
     /** Live byte progress for downloads/uploads (see onWindowsTransferProgress). */
     progressId?: string;
-    /** FTP resume: bytes already on the receiving side; only the rest is sent (REST / APPE). */
+    /** Resume: bytes already on the receiving side; only the rest is sent (FTP, SFTP, NAS, WebDAV). */
     offset?: number;
   } = {},
 ): Promise<{

@@ -15,7 +15,7 @@ import type { UnifiedEntry } from './unifiedVfs';
 
 /**
  * 'resume' = pick up an interrupted transfer: a file already at the destination with the same size is
- * done (skipped). A shorter one is a broken partial: when both ends can resume (FTP ⇄ this PC) the rest
+ * done (skipped). A shorter one is a broken partial: when both ends can resume (a server ⇄ this PC) the rest
  * is appended from where it stopped, otherwise it is sent again (replaced).
  */
 export type ConflictPolicy = 'keepBoth' | 'replace' | 'skip' | 'resume';
@@ -290,7 +290,7 @@ export async function runTransfer(
     report();
   };
 
-  // Resuming mid-file works for one hop between this PC and a server that supports it (FTP).
+  // Resuming mid-file works for one hop between this PC and a server that supports it (FTP, SFTP, NAS, WebDAV).
   const canAppend = route === 'viaDisk' && (
     (src.onDisk && !dst.onDisk && Boolean(dst.resumableUpload))
     || (!src.onDisk && dst.onDisk && Boolean(src.resumableDownload)));
