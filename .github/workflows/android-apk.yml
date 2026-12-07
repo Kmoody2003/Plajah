@@ -1,0 +1,57 @@
+name: Android APK
+
+# Builds the Android app and attaches it to the run as a downloadable artifact ("plajah-apk").
+# Run it from the Actions tab (Run workflow) or by pushing a change under android/.
+on:
+  workflow_dispatch:
+  push:
+    branches: [master, 'claude/**']
+    paths:
+      - 'android/**'
+      - 'capacitor.config.ts'
+      - 'cap-shell/**'
+      - '.github/workflows/android-apk.yml'
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install JS deps (Capacitor plugins live in node_modules)
+        run: npm ci --no-audit --no-fund
+      - name: Fetch the embedded Node runtime for the hub (gitignored, ~120 MB)
+        run: node scripts/fetchNodejsMobile.mjs
+      - name: Sync Capacitor into the Android project
+        run: npx cap sync android
+      - name: Build debug APK
+        working-directory: android
+        run: chmod +x gradlew && ./gradlew :app:assembleDebug --no-daemon --stacktrace
+      - name: Name the APK by version
+        id: apk
+        run: |
+          v=$(grep -oP 'versionName "\K[^"]+' android/app/build.gradle)
+          f=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)
+          mv "$f" "android/app/build/outputs/apk/debug/plajah-$v.apk"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          ls -la android/app/build/outputs/apk/debug/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plajah-apk-${{ steps.apk.outputs.version }}
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 30
+          compression-level: 0

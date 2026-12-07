@@ -15,8 +15,8 @@ android {
         applicationId "com.plajah.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 121
-        versionName "1.0.121.0"
+        versionCode 122
+        versionName "1.0.122.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
@@ -40,7 +40,21 @@ android {
         targetCompatibility JavaVersion.VERSION_21
     }
 
+    // One shared debug key (android/ci-debug.keystore, the standard "android" debug passwords) so an APK
+    // built by CI and one built on a laptop update each other instead of needing an uninstall.
+    signingConfigs {
+        shared {
+            storeFile rootProject.file('ci-debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig signingConfigs.shared
+        }
         release {
             // R8 shrink + resource shrink: drops the unused parts of Compose / material-icons-extended /
             // Cast / Media3 (the app dex is ~80MB unshrunk). Keep rules for Capacitor plugins (found by

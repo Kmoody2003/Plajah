@@ -61,7 +61,7 @@ import { useRtcSession } from '../hooks/useRtcSession';
 import { HQ_AUDIO, IS_MOBILE_DEVICE, tuneVideoTrack } from '../services/rtcCore';
 import { beginBroadcastProfile, endBroadcastProfile, fpsBitrateFactor, setStreamFps, STREAM_FPS_OPTIONS, type StreamFps } from '../services/streamFps';
 import { CameraRig, isPhoneLike, type RigState } from '../services/camera/cameraRig';
-import { CameraProblem, CameraSheet, LensPills, LensRow, SheetToggle } from './live/CameraDeck';
+import { CameraProblem, CameraSheet, CamModeToggle, LensPills, LensRow, loadCamUiMode, PillChoice, ProPanel, saveCamUiMode, SheetToggle, type CamUiMode, type ProTab } from './live/CameraDeck';
 import { set as idbSet } from 'idb-keyval';
 
 // Bump on each camera/flip change so we can confirm on-device which build is actually running
@@ -742,6 +742,10 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
   const [camMode, setCamMode] = useState<ComposerMode>('front');
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [lensRowOpen, setLensRowOpen] = useState(false);
+  // Simple: camera + zoom + Go Live. Pro: everything, in one tabbed panel.
+  const [camUi, setCamUiState] = useState<CamUiMode>(loadCamUiMode);
+  const setCamUi = (m: CamUiMode) => { setCamUiState(m); saveCamUiMode(m); };
+  const [proTab, setProTab] = useState<ProTab>('camera');
   // Phones fill the screen like a native camera. A desktop window shows the whole frame.
   const [previewFit] = useState<'cover' | 'contain'>(() => (isPhoneLike() ? 'cover' : 'contain'));
   const shownMode: ComposerMode = camMode === 'front' && rigFacingRef.current === 'environment' ? 'rear' : camMode;
@@ -1586,6 +1590,67 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
     }
   };
 
+  const lensPills = <LensPills rig={rigState} onLens={id => rigRef.current?.selectCamera(id)} onZoom={z => rigRef.current?.setZoom(z)} />;
+  const proTabs: Partial<Record<ProTab, React.ReactNode>> = {
+    camera: (
+      <div className="space-y-3">
+        <div className="flex justify-center">{lensPills}</div>
+        {step === 'setup' && (
+          <PillChoice label="720p" options={STREAM_FPS_OPTIONS} value={streamFps} onPick={pickFps} render={f => `${f} fps`} />
+        )}
+        {fpsNote && step === 'setup' && <p className="text-[11px] text-amber-300">{fpsNote}</p>}
+        <button onClick={async () => { const on = !nightOn; setNightOn(on); await (await ensureComposer()).setNightMode(on); }} role="switch" aria-checked={nightOn}
+          className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left ${nightOn ? 'bg-indigo-500/25' : 'bg-white/[0.06]'}`}>
+          <span className="text-[16px]">🌙</span>
+          <span className="flex-1 text-[13px] font-bold text-white">Low light</span>
+          <span className={`text-[10px] font-black uppercase ${nightOn ? 'text-indigo-300' : 'text-white/35'}`}>{nightOn ? 'On' : 'Off'}</span>
+        </button>
+        {rigState.cameras.length > 1 && (
+          <div className="flex flex-wrap gap-1.5">
+            {rigState.cameras.map((c, i) => (
+              <button key={c.deviceId} onClick={() => pickCameraDevice(c.deviceId)} aria-pressed={rigState.deviceId === c.deviceId}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold max-w-[160px] truncate ${rigState.deviceId === c.deviceId ? 'bg-white text-black' : 'bg-white/10 text-white/80'}`}>
+                {c.label || `Camera ${i + 1}`}
+              </button>
+            ))}
+          </div>
+        )}
+        <CameraProControls track={getActiveCamTrack()} />
+      </div>
+    ),
+    look: (
+      <div className="space-y-2">
+        <div className="flex flex-wrap gap-1.5">
+          {LOOKS.map(l => (
+            <button key={l.id} onClick={() => applyLook(l.id)}
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold ${lookId === l.id ? 'bg-white text-black' : 'bg-white/10 text-white/80'}`}>{l.label}</button>
+          ))}
+          <button onClick={() => cubeInputRef.current?.click()}
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold ${lookId === 'custom' ? 'bg-white text-black' : 'bg-white/10 text-white/80'}`}>+ .cube LUT</button>
+        </div>
+        <LutStrip lookId={lookId} onPick={applyPlatformLut} />
+      </div>
+    ),
+    effects: <div className="-mx-3"><LensRow value={lensId} onChange={pickLens} status={lensStatus} /></div>,
+    audio: (
+      <div className="space-y-2">
+        <div className="flex items-center gap-2">
+          <Mic size={14} className="text-white/60 shrink-0" />
+          <select aria-label="Microphone" value={(micDeviceId ?? rtc.activeDevices.micId) || ''}
+            onFocus={() => rtc.refreshDevices()} onChange={e => pickMicDevice(e.target.value)}
+            className="flex-1 min-w-0 bg-transparent text-[12px] font-bold text-white focus:outline-none [&>option]:bg-zinc-900">
+            {rtc.devices.mics.length === 0 && <option value="">Default microphone</option>}
+            {rtc.devices.mics.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `Microphone ${i + 1}`}</option>)}
+          </select>
+        </div>
+        <LevelMeter source={rtc.localAudioTrack} label="Level" muted={!micOn} />
+        <button onClick={() => setMicOn(m => !m)} className={`w-full py-2 rounded-xl text-[12px] font-bold ${micOn ? 'bg-white/10 text-white' : 'bg-red-500/90 text-white'}`}>
+          {micOn ? 'Mic on' : 'Mic muted'}
+        </button>
+      </div>
+    ),
+  };
+
   return (
     <div className="fixed inset-0 bg-black z-[200] flex flex-col select-none overflow-hidden" style={{ height: '100dvh' }}>
       <input ref={cubeInputRef} type="file" accept=".cube" className="hidden"
@@ -1654,6 +1719,7 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
             <button onClick={onClose} aria-label="Close" className="w-11 h-11 rounded-full bg-black/35 backdrop-blur flex items-center justify-center">
               <X size={20} className="text-white" />
             </button>
+            <div className="pt-1.5"><CamModeToggle value={camUi} onChange={setCamUi} /></div>
             <div className="flex flex-col items-center gap-2">
               <button onClick={flipCamera} title="Switch camera" aria-label="Switch camera" className="w-11 h-11 rounded-full bg-black/35 backdrop-blur flex items-center justify-center active:scale-90 transition-transform">
                 <FlipHorizontal2 size={20} className="text-white" />
@@ -1669,24 +1735,15 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
             </div>
           </div>
           <div className="pointer-events-auto flex flex-col items-center gap-3 bg-gradient-to-t from-black/70 via-black/25 to-transparent pt-10" style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom))' }}>
-            <LensPills rig={rigState} onLens={id => rigRef.current?.selectCamera(id)} onZoom={z => rigRef.current?.setZoom(z)} />
-            <LensRow value={lensId} onChange={pickLens} status={lensStatus} />
+            {camUi === 'pro'
+              ? <div className="w-full px-3"><ProPanel tab={proTab} onTab={setProTab}>{proTabs}</ProPanel></div>
+              : lensPills}
             <div className="w-full max-w-md px-4 flex flex-col gap-2.5">
               <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Add a title" maxLength={80} aria-label="Stream title"
                 className="w-full bg-transparent text-center text-[15px] font-semibold text-white placeholder-white/60 focus:outline-none py-1 drop-shadow" />
               {(goLiveError || fxError || rigState.error) && (
                 <button onClick={() => { setFxError(null); }} className="text-[12px] font-semibold text-white bg-red-500/85 rounded-xl px-3 py-2 text-center">{goLiveError || fxError || rigState.error}</button>
               )}
-              <div className="flex items-center justify-center gap-1.5" role="radiogroup" aria-label="Frame rate">
-                <span className="text-[11px] font-semibold text-white/70 mr-1 drop-shadow">720p</span>
-                {STREAM_FPS_OPTIONS.map(f => (
-                  <button key={f} type="button" role="radio" aria-checked={streamFps === f} onClick={() => pickFps(f)}
-                    className={`px-3 py-1.5 rounded-full text-[12px] font-bold backdrop-blur ${streamFps === f ? 'bg-white text-black' : 'bg-black/40 text-white'}`}>
-                    {f} fps
-                  </button>
-                ))}
-              </div>
-              {fpsNote && <p className="text-[11px] text-amber-300 text-center drop-shadow">{fpsNote}</p>}
               <button onClick={goLive} disabled={!rtc.localStream}
                 className="w-full py-3.5 rounded-full bg-red-500 active:scale-[.98] transition-transform font-bold text-white text-[15px] flex items-center justify-center gap-2 disabled:opacity-50">
                 <Radio size={17} /> Go Live
@@ -1697,44 +1754,11 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
       )}
       {step === 'setup' && setupFxOpen && (
         <CameraSheet title="Stream settings" onClose={() => setSetupFxOpen(false)}>
-          <div className="rounded-2xl bg-white/[0.05] px-3 py-3 space-y-2">
-            <p className="text-[11px] font-semibold text-white/50">Microphone</p>
-              <div className="flex items-center gap-2">
-                <Mic size={14} className="text-white/60 shrink-0" />
-                <select aria-label="Microphone" value={(micDeviceId ?? rtc.activeDevices.micId) || ''}
-                  onFocus={() => rtc.refreshDevices()} onChange={e => pickMicDevice(e.target.value)}
-                  className="flex-1 min-w-0 bg-transparent text-[12px] font-bold text-white focus:outline-none [&>option]:bg-zinc-900">
-                  {rtc.devices.mics.length === 0 && <option value="">Default microphone</option>}
-                  {rtc.devices.mics.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `Microphone ${i + 1}`}</option>)}
-                </select>
-              </div>
-              <LevelMeter source={rtc.localAudioTrack} label="Level" muted={!micOn} />
-          </div>
-          {rigState.cameras.length > 0 && (
-            <div className="rounded-2xl bg-white/[0.05] p-2">
-              <p className="text-[11px] font-semibold text-white/50 px-1 pb-1">Camera</p>
-              {rigState.cameras.map(c => (
-                <button key={c.deviceId} onClick={() => pickCameraDevice(c.deviceId)} aria-pressed={rigState.deviceId === c.deviceId}
-                  className={`w-full flex items-center gap-2 px-2 py-2 rounded-xl text-left text-[13px] font-semibold text-white ${rigState.deviceId === c.deviceId ? 'bg-white/10' : ''}`}>
-                  <Camera size={15} className="text-white/60 shrink-0" /><span className="flex-1 truncate">{c.label || 'Camera'}</span>
-                  {rigState.deviceId === c.deviceId && <Check size={15} />}
-                </button>
-              ))}
-              <div className="pt-1 border-t border-white/10 mt-1"><CameraProControls track={getActiveCamTrack()} /></div>
-            </div>
-          )}
-          <div className="rounded-2xl bg-white/[0.05] p-3 space-y-2">
-            <p className="text-[11px] font-semibold text-white/50">Color</p>
-            <div className="flex flex-wrap gap-1.5">
-              {LOOKS.map(l => (
-                <button key={l.id} onClick={() => applyLook(l.id)}
-                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all ${lookId === l.id ? 'bg-white text-black' : 'bg-white/[0.08] text-white/80'}`}>{l.label}</button>
-              ))}
-              <button onClick={() => cubeInputRef.current?.click()}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all ${lookId === 'custom' ? 'bg-white text-black' : 'bg-white/[0.08] text-white/80'}`}>+ .cube LUT</button>
-            </div>
-            <LutStrip lookId={lookId} onPick={applyPlatformLut} />
-          </div>
+          <button onClick={() => { setSetupFxOpen(false); setCamUi('pro'); }} className="w-full flex items-center gap-3 px-3 py-3 text-left rounded-2xl bg-white/[0.05]">
+            <Camera size={18} className="text-white/60" />
+            <span className="flex-1"><span className="block text-[13px] font-semibold text-white">Camera, look, effects &amp; audio</span><span className="block text-[11px] text-white/45">In Pro mode, under the picture</span></span>
+            <span className="text-white/50">›</span>
+          </button>
           <SheetToggle on={storeLocal} onToggle={() => setStoreLocal(v => !v)} icon={<HardDriveDownload size={18} />}
             title="Save a copy on this device" hint="Recorded as you stream, so a failed upload never loses it." />
               {storeLocal && supportsFilePicker() && (
@@ -2237,8 +2261,9 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
             </AnimatePresence>
             {lensRowOpen && !modeMenuOpen && (
               <div className="w-full flex flex-col items-center gap-2">
-                <LensPills rig={rigState} onLens={id => rigRef.current?.selectCamera(id)} onZoom={z => rigRef.current?.setZoom(z)} />
-                <LensRow value={lensId} onChange={pickLens} status={lensStatus} />
+                {camUi === 'pro'
+                  ? <div className="w-full px-1"><ProPanel tab={proTab} onTab={setProTab}>{proTabs}</ProPanel></div>
+                  : <>{lensPills}<LensRow value={lensId} onChange={pickLens} status={lensStatus} /></>}
               </div>
             )}
             {/* Controls */}
