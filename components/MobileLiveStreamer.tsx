@@ -59,6 +59,7 @@ import { HEARTBEAT_INTERVAL_MS } from '../services/liveFeedLiveness';
 import { buildShareUrl } from '../services/deepLinkService';
 import { useRtcSession } from '../hooks/useRtcSession';
 import { HQ_AUDIO, IS_MOBILE_DEVICE, tuneVideoTrack } from '../services/rtcCore';
+import { fpsBitrateFactor, getStreamFps, setStreamFps, STREAM_FPS_OPTIONS, type StreamFps } from '../services/streamFps';
 import { CameraRig, isPhoneLike, type RigState } from '../services/camera/cameraRig';
 import { CameraProblem, CameraSheet, LensPills, LensRow, SheetToggle } from './live/CameraDeck';
 import { set as idbSet } from 'idb-keyval';
@@ -421,7 +422,6 @@ const CameraProControls: React.FC<{ track: MediaStreamTrack | null }> = ({ track
   const [caps, setCaps] = useState<any>(null);
   const [vals, setVals] = useState<Record<string, number>>({});
   const [torch, setTorch] = useState(false);
-  const [fps, setFps] = useState(30);
 
   useEffect(() => {
     if (!track || track.kind !== 'video') { setCaps(null); return; }
@@ -431,7 +431,7 @@ const CameraProControls: React.FC<{ track: MediaStreamTrack | null }> = ({ track
       setCaps(c);
       const v: Record<string, number> = {};
       PRO_CAPS.forEach(({ key }) => { if (c[key]) v[key] = typeof s[key] === 'number' ? s[key] : c[key].min; });
-      setVals(v); setTorch(!!s.torch); setFps(Math.round(s.frameRate || 30));
+      setVals(v); setTorch(!!s.torch);
     } catch { setCaps(null); }
   }, [track]);
 
@@ -439,15 +439,15 @@ const CameraProControls: React.FC<{ track: MediaStreamTrack | null }> = ({ track
   const apply = (adv: any) => { track.applyConstraints({ advanced: [adv] }).catch(() => {}); };
   const numeric = caps ? PRO_CAPS.filter(({ key }) => caps[key] && typeof caps[key].min === 'number' && caps[key].max > caps[key].min) : [];
   const hasTorch = !!caps?.torch;
-  const has60 = caps && !Array.isArray(caps.frameRate) && (caps.frameRate?.max ?? 0) >= 50;
-  if (!numeric.length && !hasTorch && !has60) return <p className="text-[11px] text-white/40 px-3 py-2">This camera doesn't expose manual controls in the browser.</p>;
+  // Frame rate lives in the stream picker (24/30/60), which sets it for the whole pipeline — a
+  // camera-only switch here left the program/encoder at another rate (judder).
+  if (!numeric.length && !hasTorch) return <p className="text-[11px] text-white/40 px-3 py-2">This camera doesn't expose manual controls in the browser.</p>;
 
   return (
     <div className="px-1 pb-1 space-y-3">
-      {(hasTorch || has60) && (
+      {hasTorch && (
         <div className="flex gap-2">
-          {hasTorch && <button onClick={() => { const t = !torch; setTorch(t); apply({ torch: t }); }} className={`flex-1 py-2 rounded-lg text-[11px] font-bold ${torch ? 'bg-orange-500 text-black' : 'bg-white/8 text-white'}`}>Torch {torch ? 'on' : 'off'}</button>}
-          {has60 && [30, 60].map(f => <button key={f} onClick={() => { setFps(f); track.applyConstraints({ frameRate: f }).catch(() => {}); }} className={`flex-1 py-2 rounded-lg text-[11px] font-bold ${fps === f ? 'bg-orange-500 text-black' : 'bg-white/8 text-white'}`}>{f} fps</button>)}
+          <button onClick={() => { const t = !torch; setTorch(t); apply({ torch: t }); }} className={`flex-1 py-2 rounded-lg text-[11px] font-bold ${torch ? 'bg-orange-500 text-black' : 'bg-white/8 text-white'}`}>Torch {torch ? 'on' : 'off'}</button>
         </div>
       )}
       {numeric.map(({ key, label, mode }) => {
@@ -581,6 +581,9 @@ export const LiveViewer: React.FC<{
 
 function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio, initialTitle, programOverlay, onLive }: { onClose: () => void; clubId?: string; isPrivate?: boolean; liveOverlay?: (streamId: string) => React.ReactNode; onOpenStudio?: () => void; initialTitle?: string; programOverlay?: (ctx: CanvasRenderingContext2D, W: number, H: number, dt: number) => void; onLive?: (streamId: string) => void }) {
   const [step, setStep] = useState<'setup' | 'live' | 'ended'>('setup');
+  // Broadcast frame rate (24/30/60, default 30) at 720p — one setting for the whole pipeline.
+  const [streamFps, setStreamFpsState] = useState<StreamFps>(getStreamFps());
+  const [fpsNote, setFpsNote] = useState('');
   const [title, setTitle] = useState(initialTitle ?? '');
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
@@ -1198,6 +1201,15 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
 
   // (Recording is handled by the rtcCore backbone — rtc.startRecording/stopRecording.)
 
+  const pickFps = (f: StreamFps) => {
+    setStreamFps(f); setStreamFpsState(f);
+    const cams = [rtc.localStream?.getVideoTracks()[0], composerRef.current?.getActiveCameraTrack?.()].filter(Boolean) as MediaStreamTrack[];
+    Promise.all(cams.map(t => t.applyConstraints({ frameRate: { ideal: f, max: f } }).catch(() => {}))).then(() => {
+      const got = Math.round(cams[0]?.getSettings?.().frameRate || f);
+      setFpsNote(f === 60 && got < 50 ? `This camera tops out at ${got} fps — streaming at ${got}.` : '');
+    });
+  };
+
   const goLive = async () => {
     const user = auth.currentUser;
     if (!user) { setGoLiveError('Sign in to go live.'); return; }
@@ -1247,7 +1259,13 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
     // stream needs no big device upload. The on-device sink stays as the high-quality backup.
     try { cloudSinkRef.current = startCloudRecording({ streamId: id, mime: 'video/webm' }); } catch { cloudSinkRef.current = null; }
     // Feed every chunk to BOTH sinks (cloud primary + local backup). Always request onData now.
-    rtc.startRecording({ onData: c => { localSinkRef.current?.write(c); cloudSinkRef.current?.write(c); } });
+    // Program/recording canvas runs at the broadcast rate (it was a fixed 24 fps, which the relay then
+    // re-timed to 30 — the judder viewers saw). Bitrate scales with the rate.
+    rtc.startRecording({
+      fps: streamFps,
+      videoBitsPerSecond: Math.round((IS_MOBILE_DEVICE ? 2_500_000 : 6_000_000) * fpsBitrateFactor(streamFps)),
+      onData: c => { localSinkRef.current?.write(c); cloudSinkRef.current?.write(c); },
+    });
     if (!isPrivate && !clubId) {
       relayRef.current?.stop();
       relayRef.current = startMuxRelay({
@@ -1257,7 +1275,8 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
         onStatus: (st, d) => { setRelayStatus(st); setRelayDetail(d || ''); },
         // Phones share one (often cellular) uplink with the live recording upload — a lighter relay
         // keeps the audience feed flowing instead of backing up and restarting.
-        videoBitsPerSecond: IS_MOBILE_DEVICE ? 1_600_000 : 2_500_000,
+        videoBitsPerSecond: Math.round((IS_MOBILE_DEVICE ? 1_600_000 : 2_500_000) * fpsBitrateFactor(streamFps)),
+        fps: streamFps,
       });
     }
 
@@ -1566,6 +1585,16 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
               {(goLiveError || fxError || rigState.error) && (
                 <button onClick={() => { setFxError(null); }} className="text-[12px] font-semibold text-white bg-red-500/85 rounded-xl px-3 py-2 text-center">{goLiveError || fxError || rigState.error}</button>
               )}
+              <div className="flex items-center justify-center gap-1.5" role="radiogroup" aria-label="Frame rate">
+                <span className="text-[11px] font-semibold text-white/70 mr-1 drop-shadow">720p</span>
+                {STREAM_FPS_OPTIONS.map(f => (
+                  <button key={f} type="button" role="radio" aria-checked={streamFps === f} onClick={() => pickFps(f)}
+                    className={`px-3 py-1.5 rounded-full text-[12px] font-bold backdrop-blur ${streamFps === f ? 'bg-white text-black' : 'bg-black/40 text-white'}`}>
+                    {f} fps
+                  </button>
+                ))}
+              </div>
+              {fpsNote && <p className="text-[11px] text-amber-300 text-center drop-shadow">{fpsNote}</p>}
               <button onClick={goLive} disabled={!rtc.localStream}
                 className="w-full py-3.5 rounded-full bg-red-500 active:scale-[.98] transition-transform font-bold text-white text-[15px] flex items-center justify-center gap-2 disabled:opacity-50">
                 <Radio size={17} /> Go Live

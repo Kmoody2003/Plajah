@@ -47,17 +47,21 @@ export interface MuxRelayDeps {
 }
 
 /** ffmpeg args: WebM (VP8/VP9/H.264 + Opus) on stdin → H.264/AAC FLV over RTMPS. Exported for tests. */
-export function ffmpegArgs(rtmpUrl: string): string[] {
+export function ffmpegArgs(rtmpUrl: string, fps = 30): string[] {
+  // Encode at the host's own program rate (24/30/60). Forcing 30 re-timed a 24 fps program by
+  // duplicating every 4th frame — uneven cadence the audience saw as judder. GOP stays 2 s.
+  const r = fps === 24 || fps === 60 ? fps : 30;
+  const kbps = r === 60 ? 3800 : r === 24 ? 2200 : 2500;
   return [
     '-hide_banner', '-loglevel', 'warning',
     '-fflags', '+genpts+discardcorrupt', '-thread_queue_size', '1024',
     '-i', 'pipe:0',
     '-map', '0:v:0?', '-map', '0:a:0?',
-    // Even dimensions (x264 requirement) and a steady 30 fps; 2 s GOPs so Mux can segment for low latency.
-    '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=30',
+    // Even dimensions (x264 requirement) and a steady frame rate; 2 s GOPs so the origin segments cleanly.
+    '-vf', `scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=${r}`,
     '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-profile:v', 'main', '-pix_fmt', 'yuv420p',
-    '-g', '60', '-keyint_min', '60', '-sc_threshold', '0',
-    '-b:v', '2500k', '-maxrate', '3000k', '-bufsize', '6000k',
+    '-g', String(r * 2), '-keyint_min', String(r * 2), '-sc_threshold', '0',
+    '-b:v', `${kbps}k`, '-maxrate', `${Math.round(kbps * 1.2)}k`, '-bufsize', `${Math.round(kbps * 2.4)}k`,
     '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2',
     '-f', 'flv', rtmpUrl,
   ];
@@ -109,6 +113,7 @@ export function attachLiveMuxRelay(server: Server, deps: MuxRelayDeps, opts: {
   function session(ws: WebSocket, streamId: string) {
     let ff: ChildProcessWithoutNullStreams | null = null;
     let started = false;
+    let fps = 30;
     let ended = false;
     let mux: any = null;
     let liveStreamId = '';
@@ -138,6 +143,7 @@ export function attachLiveMuxRelay(server: Server, deps: MuxRelayDeps, opts: {
       if (msg?.type !== 'hello' || started) return;
       started = true;
       clearTimeout(helloTimer);
+      fps = msg.fps === 24 || msg.fps === 60 ? msg.fps : 30;
       try {
         const who = typeof msg.token === 'string' ? await deps.verifyToken(msg.token) : null;
         if (!who) return refuse(ws, 'denied', 'Sign in again to go live.');
@@ -222,7 +228,7 @@ export function attachLiveMuxRelay(server: Server, deps: MuxRelayDeps, opts: {
     });
 
     function startEncoder(target: string) {
-      const proc = spawnEncoder(ffmpegArgs(target));
+      const proc = spawnEncoder(ffmpegArgs(target, fps));
       ff = proc;
       active.set(streamId, { ws, ff: proc });
       // Never log the target: for the origin it carries the publish token.

@@ -18,6 +18,7 @@
 // uploaded .cube 3D LUT. Grading runs on WebGL2; if unavailable it passes through.
 
 import type { VTuberHandle } from './vtuber/vtuberEngine';
+import { getStreamFps, STREAM_HEIGHT, STREAM_WIDTH } from './streamFps';
 import type { AvatarDescriptor } from './vtuber/avatarFactory';
 import type { LensEngine, LensId } from './lenses/lensEngine';
 import type { Collect } from './lenses/auraOrbs';
@@ -90,7 +91,8 @@ const LOOK_FILTERS: Record<LookId, string> = {
   arctic: 'saturate(0.92) contrast(1.08) brightness(1.05) hue-rotate(8deg)',
 };
 
-const HQ: MediaTrackConstraints = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+// 720p default; the frame rate follows the broadcast setting (read when a camera opens).
+const hqCam = (): MediaTrackConstraints => ({ width: { ideal: STREAM_WIDTH }, height: { ideal: STREAM_HEIGHT }, frameRate: { ideal: getStreamFps() } });
 
 // ── Fun FX layer: emoji particles drawn ON the published output (bursts triggered by the
 //    streamer or the audience, plus continuous ambient effects). Drawn AFTER the grade so
@@ -248,7 +250,9 @@ export class LiveComposer {
   }
 
   getStream(): MediaStream {
-    if (!this.out) { this.out = this.canvas.captureStream(30); if (!this.raf) this.loop(); }
+    // No fixed rate: a frame is captured each time the loop paints, so the output follows the
+    // broadcast frame rate (24/30/60) set in services/streamFps — even if it changes mid-stream.
+    if (!this.out) { this.out = this.canvas.captureStream(); if (!this.raf) this.loop(); }
     return this.out;
   }
   getMode() { return this.mode; }
@@ -482,14 +486,14 @@ export class LiveComposer {
   getFrontTrack(): MediaStreamTrack | null { return this.frontStream?.getVideoTracks()[0] ?? null; }
   private async ensureFront() {
     if (this.frontStream?.getVideoTracks()[0]?.readyState === 'live') return;
-    this.frontStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...HQ, facingMode: 'user' } });
+    this.frontStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...hqCam(), facingMode: 'user' } });
     this.frontEl.srcObject = this.frontStream; await this.frontEl.play().catch(() => {});
   }
   private async ensureRear() {
     if (this.rearStream?.getVideoTracks()[0]?.readyState === 'live') return;
     this.releaseRear();
-    try { this.rearStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...HQ, facingMode: { exact: 'environment' } } }); }
-    catch { this.rearStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...HQ, facingMode: 'environment' } }); }
+    try { this.rearStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...hqCam(), facingMode: { exact: 'environment' } } }); }
+    catch { this.rearStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...hqCam(), facingMode: 'environment' } }); }
     this.rearEl.srcObject = this.rearStream; await this.rearEl.play().catch(() => {});
   }
   private async ensureScreen() {
@@ -794,10 +798,10 @@ export class LiveComposer {
 
   private loop = () => {
     this.raf = requestAnimationFrame(this.loop);
-    // Cap to ~30fps. RAF fires at 60–120Hz; drawing + WebGL grade + captureStream at that
-    // rate is pure wasted GPU heat when the published/recorded stream is 30fps anyway.
+    // Cap to the broadcast frame rate (24/30/60). RAF fires at 60–120Hz; painting faster than the
+    // stream's rate is pure wasted GPU heat. (-2 ms slack so a 60 Hz display still hits 60 fps.)
     const t = performance.now();
-    if (t - this.lastFxT < 31) return;
+    if (t - this.lastFxT < 1000 / getStreamFps() - 2) return;
     try {
       const dt = Math.min(0.05, this.lastFxT ? (t - this.lastFxT) / 1000 : 0.016);
       this.lastFxT = t;

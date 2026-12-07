@@ -50,6 +50,16 @@ test('ffmpegArgs targets RTMPS with H.264/AAC and 2 s GOPs', () => {
   assert.equal(a[a.indexOf('-g') + 1], '60');
 });
 
+test('ffmpegArgs encodes at the host program rate (24/30/60) with 2 s GOPs, never re-timing to 30', () => {
+  for (const [fps, gop] of [[24, '48'], [30, '60'], [60, '120']] as const) {
+    const a = ffmpegArgs('rtmp://origin/live/x/src', fps);
+    assert.ok(a[a.indexOf('-vf') + 1].endsWith(`fps=${fps}`));
+    assert.equal(a[a.indexOf('-g') + 1], gop);
+  }
+  const bogus = ffmpegArgs('rtmp://origin/live/x/src', 999);
+  assert.ok(bogus[bogus.indexOf('-vf') + 1].endsWith('fps=30'));
+});
+
 test('host is relayed: ready → bytes reach the encoder → end tears the Mux stream down', async () => {
   const t = await setup({ stream1: { ownerUid: 'host', isLive: true } });
   const ws = t.open('stream1');
