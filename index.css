@@ -163,8 +163,8 @@ body.theme-light {
    glass lives in styles/theme-system.css. */
 .theme-light .m3-card,
 .theme-light .glass-morphism,
-.theme-light :is([class^="bg-white/"], [class*=" bg-white/"]),
-.theme-light :is([class^="bg-black/"], [class*=" bg-black/"]) {
+.theme-light :is([class^="bg-white/"], [class*=" bg-white/"]):not(img, video, canvas, .pj-no-frost, [data-keep-dark], .absolute.inset-0, [class*="aspect-"] *, [class*="thumb" i] *, [class*="poster" i] *, figure *),
+.theme-light :is([class^="bg-black/"], [class*=" bg-black/"]):not(img, video, canvas, .pj-no-frost, [data-keep-dark], .absolute.inset-0, [class*="aspect-"] *, [class*="thumb" i] *, [class*="poster" i] *, figure *) {
   background-color: var(--card-bg) !important;
   backdrop-filter: blur(16px) saturate(180%) !important;
   -webkit-backdrop-filter: blur(16px) saturate(180%) !important;

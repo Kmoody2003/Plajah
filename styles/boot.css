@@ -102,6 +102,12 @@ html.zfold-cover #root .min-h-dvh    { min-height: calc(100dvh / var(--cover-zoo
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 22px; background: #04030A;
 }
+/* Light looks get a light splash (index.html sets the class before first paint), so the hand-off
+   to the app is light → light, never a dark slab that then flips. Matches theme-system.css. */
+body:is(.theme-light, .theme-pastel) { background-color: #dde3ea; color: #0f172a; }
+body:is(.theme-light, .theme-pastel) :is(#pj-boot, #pj-load) { background: #dde3ea; }
+body:is(.theme-light, .theme-pastel) :is(#pj-boot-bar, #pj-load-bar) { background: rgba(15, 23, 42, 0.10); }
+body:is(.theme-light, .theme-pastel) #pj-boot-ver { color: rgba(15, 23, 42, 0.45); }
 #pj-boot svg, #pj-load svg { filter: drop-shadow(0 6px 22px rgba(212,0,85,0.34)); }
 #pj-boot-bar, #pj-load-bar {
   width: 132px; height: 3px; border-radius: 3px;
