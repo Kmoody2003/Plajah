@@ -188,7 +188,15 @@ export const OpusPlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) => 
         }
       } catch (e) {
         console.warn('[opus] could not perform:', e);
-        if (alive) setFailed(String((e as Error)?.message ?? e));
+        if (!alive) return;
+        setFailed(String((e as Error)?.message ?? e));
+        // Don't sit on the error card: rejoin whatever is on air in a few seconds
+        window.clearTimeout(nextTimer);
+        nextTimer = window.setTimeout(() => {
+          if (!alive) return;
+          const join = onAirJoinPoint(Date.now());
+          void perform(join.item, join.offsetSec, 1.0, false);
+        }, 12_000);
       }
     };
 

@@ -339,6 +339,9 @@ function connectorAdapter(loc: ConnectedLocationMeta): SourceAdapter {
   };
   const remoteJoin = (parent: string, name: string) => `${(parent || '/').replace(/\/+$/, '')}/${name}`;
   const isWebDav = loc.protocol === 'webdav' || loc.protocol === 'webdavs';
+  // Every location type can carry on mid-file: FTP (REST / APPE), SFTP (reget / reput), NAS shares (seek),
+  // WebDAV (Range down; append up when the server allows it, else a full send).
+  const canResume = /^(ftp|sftp|smb|webdav)/i.test(String(loc.protocol || ''));
 
   return {
     placeId: `conn:${loc.id}`,
@@ -385,12 +388,17 @@ function connectorAdapter(loc: ConnectedLocationMeta): SourceAdapter {
       // A full path as the new name moves it between folders on the same server.
       await op('rename', { remotePath: entry.path, newName: remoteJoin(dstParent, newName) });
     },
-    async toLocalFile(entry, wantedPath, onBytes) {
-      const r = await op('download_to_local', { remotePath: entry.path, localPath: wantedPath }, onBytes);
+    // An older Windows app ignores `offset` and sends the whole file, which is still correct, just slower.
+    resumableDownload: canResume,
+    resumableUpload: canResume,
+    async toLocalFile(entry, wantedPath, onBytes, resumeFrom) {
+      const offset = canResume && wantedPath && resumeFrom ? resumeFrom : undefined;
+      const r = await op('download_to_local', { remotePath: entry.path, localPath: wantedPath, offset }, onBytes);
       return { localPath: r.localPath || wantedPath || '', temp: true };
     },
-    async fromLocalFile(localPath, dstParent, name, onBytes) {
-      await op('upload_from_local', { localPath, remotePath: remoteJoin(dstParent, name) }, onBytes);
+    async fromLocalFile(localPath, dstParent, name, onBytes, _size, resumeFrom) {
+      const offset = canResume && resumeFrom ? resumeFrom : undefined;
+      await op('upload_from_local', { localPath, remotePath: remoteJoin(dstParent, name), offset }, onBytes);
     },
     async toBlob(entry) {
       const urls = await remotePreviewUrls(loc, entry.path, entry.name);

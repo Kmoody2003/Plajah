@@ -9,7 +9,7 @@
 import * as T from 'three';
 import {mergeGeometries, mergeVertices} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import {type CourseDef, type CourseId, type TunnelZone, courseById, courseMorphs, trackFrame, worldPoint, isGapAt, ensureOffTrackXZ} from './course3d';
+import {type CourseDef, type CourseId, type CourseTheme, type TunnelZone, courseById, courseTheme, courseMorphs, trackFrame, worldPoint, isGapAt, ensureOffTrackXZ} from './course3d';
 
 // ---------------------------------------------------------------- themes
 export interface KitTheme {
@@ -32,7 +32,7 @@ export interface KitTheme {
  * World-only upgrades on top of kitTheme(): the race worlds get the full Crestfall-grade dressing in their own
  * palette, while tennis/kombat arenas and road dressing keep reading the plain kitTheme() counts.
  */
-const WORLD_UPGRADE: Partial<Record<CourseId, Partial<KitTheme>>> = {
+const WORLD_UPGRADE: Partial<Record<CourseTheme, Partial<KitTheme>>> = {
  'amazon-canopy': {masks: 4, arcs: 2, viaducts: 3, shrines: 8, peaks: 24, grove: 'jungle', groveCount: 64, canopyGlow: .04, blossom: ['#1f6a2c', '#4fa83f', '#ff5fa8']},
  'dune-canyon': {masks: 4, arcs: 2, viaducts: 3, shrines: 8, peaks: 26, water: true, waterTint: '#ffffff', falls: 'sand', grove: 'palm', groveCount: 64},
  'polar-vortex': {masks: 3, arcs: 2, viaducts: 2, shrines: 8, peaks: 30, grove: 'pine', groveCount: 72, strata: ['#3f6684', '#5e86a6', '#2f5270', '#86aac4']},
@@ -40,10 +40,12 @@ const WORLD_UPGRADE: Partial<Record<CourseId, Partial<KitTheme>>> = {
   stone: '#5fa3bd', stoneDark: '#1d4a66', strata: ['#1f5574', '#2f7590', '#1a4262', '#4a8fa6', '#3a3f7a']},
  'ember-ridge': {massifs: 12, masks: 3, shrines: 8, peaks: 22, water: true, waterTint: '#ffffff', falls: 'lava', grove: 'charred', groveCount: 48, mountainKit: true},
 };
-export function worldTheme(id: CourseId): KitTheme { return {...kitTheme(id), ...(WORLD_UPGRADE[id] || {})}; }
+/** Kit + world upgrade for a course, chosen by the course's art theme. */
+export function worldTheme(id: CourseId): KitTheme { return {...kitTheme(id), ...(WORLD_UPGRADE[courseTheme(id)] || {})}; }
 
+/** Scenery kit palette and counts for a course, chosen by the course's art theme. */
 export function kitTheme(id: CourseId): KitTheme {
- switch (id) {
+ switch (courseTheme(id)) {
   case 'crestfall-gardens': return {stone: '#efe4d6', stoneDark: '#b9a7b8', strata: ['#a993b4', '#c4b0c6', '#8f7aa0', '#d8c6cf', '#9d86a8'], grass: ['#6aa64f', '#a8d86e'], moss: '#4f8a45',
    glow: '#ff9a1f', flame: '#ffc04a', cloth: '#5b2a8c', clothDark: '#341552', trim: '#f2b632', crystal: ['#ff5a1f', '#ff9a2e', '#ffe2a8'], blossom: ['#d8579b', '#f490c4', '#ffd8ec'], trunk: '#4a3550',
    water: true, waterTint: '#bff6ff', grassCaps: true, haze: '#b7a2d8', massifs: 16, viaducts: 3, peaks: 26, sakura: true, shrines: 10, masks: 4, arcs: 2};

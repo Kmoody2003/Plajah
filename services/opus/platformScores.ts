@@ -540,20 +540,22 @@ export async function loadPlatformScoreToOpus(
   }
 
   let bytes: Uint8Array | null = null;
-  let lastErr: unknown;
-  for (const u of urls) {
+  let firstErr: unknown;
+  for (let i = 0; i < urls.length; i++) {
     try {
-      const res = await fetch(u, { signal: signal ?? AbortSignal.timeout(12_000) });
+      // Our own mirror gets the most time: slow TVs load the 3D hall at the same moment
+      const res = await fetch(urls[i], { signal: signal ?? AbortSignal.timeout(i === 0 ? 25_000 : 15_000) });
       if (res.ok) {
         bytes = new Uint8Array(await res.arrayBuffer());
         break;
       }
-      lastErr = new Error(`HTTP ${res.status}`);
+      firstErr ??= new Error(`HTTP ${res.status}`);
     } catch (e) {
-      lastErr = e;
+      firstErr ??= e;
     }
   }
-  if (!bytes) throw lastErr ?? new Error(`Could not fetch score ${entry.id}`);
+  // Report the first (most telling) failure, not the last fallback's
+  if (!bytes) throw new Error(`Score ${entry.id} could not load (${(firstErr as Error)?.message ?? 'network'})`);
   return opusScoreFromScoreBytes(entry, kind, bytes);
 }
 

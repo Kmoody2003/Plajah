@@ -20,6 +20,8 @@ import type { SessionState } from '../../services/ora/stillness/emotionalEngine'
 import type { TalkLine } from '../../services/ora/stillness/hymnBand';
 import { parseGuide } from '../../services/ora/stillness/guidedBreath';
 import BreathGuide, { type BreathSource } from '../../components/tv/BreathGuide';
+import MantraColumn from '../../components/tv/MantraColumn';
+import { guideContextFor } from '../../services/ora/stillness/guideContext';
 import { pcName } from '../../services/melos/theory';
 
 import guideMd from '../../docs/endless-hour/guided-breathing.md?raw';
@@ -158,7 +160,7 @@ const Lab: React.FC = () => {
       (st, playing, talk, sess) => {
         fromMusic.current = { depth: st.depth, breath: 0.5 - 0.5 * Math.cos(st.breathPhase * Math.PI * 2), bloom: st.bloom };
         if (st.phase === 'settling' && settling.current === undefined) settling.current = st.t;
-        breathSrc.current = { state: st, at: performance.now(), seed: 1, settlingAt: settling.current };
+        breathSrc.current = { state: st, at: performance.now(), seed: 1, settlingAt: settling.current, ctx: guideContextFor(sess.score?.movementAt(st.t) ?? null, st.t) };
         const now = performance.now();
         if (now - last > 250) {
           last = now;
@@ -277,7 +279,7 @@ const Lab: React.FC = () => {
         </select>
         <button onClick={() => setShowInspector((v) => !v)} style={{ background: showInspector ? '#312e81' : '#111a', color: '#eee', border: '1px solid #444', borderRadius: 6, padding: '4px 8px' }}>{showInspector ? 'Hide Score Panel' : 'Show Score Panel'}</button>
         {musicState && <span style={{ color: '#ddd', fontSize: 12, background: '#000a', padding: '4px 8px', borderRadius: 6, border: '1px solid #333' }}>{musicState}</span>}
-        <button id="play-channel" onClick={() => setPlayer((p) => !p)} style={{ background: '#111c', color: '#eee', border: '1px solid #444', borderRadius: 6, padding: '4px 8px' }}>{player ? 'Stop channel' : 'Play the channel'}</button>
+        <button id="play-channel" onClick={() => { if (!player && music) toggleMusic(); setPlayer((p) => !p); }} style={{ background: '#111c', color: '#eee', border: '1px solid #444', borderRadius: 6, padding: '4px 8px' }}>{player ? 'Stop channel' : 'Play the channel'}</button>
         <label style={{ color: '#ddd', fontSize: 12, display: 'flex', alignItems: 'center', gap: 4, background: '#0008', padding: '2px 8px', borderRadius: 6 }}>depth <input type="range" min={0} max={1} step={0.01} value={depth} onChange={(e) => setDepth(Number(e.target.value))} /></label>
       </div>
       )}
@@ -389,7 +391,9 @@ const Lab: React.FC = () => {
         )}
       </div>
       )}
-      {music && !hideUi && <BreathGuide source={breathSrc} script={GUIDE} />}
+      {/* The channel player draws its own guide and mantras; never stack the lab's on top of it. */}
+      {music && !hideUi && !player && <BreathGuide source={breathSrc} script={GUIDE} />}
+      {music && !hideUi && !player && <MantraColumn source={breathSrc} script={GUIDE} />}
       {audioLog.length > 0 && !hideUi && <pre id="audio-log" style={{ position: 'absolute', top: 60, right: 10, background: '#000c', padding: 8, fontSize: 11 }}>{audioLog.join(String.fromCharCode(10))}</pre>}
       {!hideUi && (
       <div style={{ position: 'absolute', bottom: 10, left: 10, display: 'flex', gap: 4, alignItems: 'center' }}>

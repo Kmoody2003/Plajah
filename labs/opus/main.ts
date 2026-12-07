@@ -506,6 +506,9 @@ function fireConcertApplause(durationSec = 4.6) {
   }, durationSec * 1000);
 }
 
+// Lab-only perf hook: `__opusStage.getRenderStats()` in the console.
+Object.defineProperty(window, '__opusStage', { get: () => stage3d, configurable: true });
+
 // ── 3D 12-Venue Concert Hall Broadcast Stage Initialization ──────────────────
 let lastSpotlightLabel = '';
 let lastCssSwatchHex = '';

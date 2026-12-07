@@ -3,7 +3,7 @@ import {kithGltfLoader} from './kithGltf';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {crestGeometry} from './karts3d';
-import {type CourseId, courseById, trackFrame, worldPoint, ensureOffTrackXZ, isSupportPillarSafe} from './course3d';
+import {type CourseId, type CourseTheme, courseById, courseTheme, onCourseChanged, trackFrame, worldPoint, ensureOffTrackXZ, isSupportPillarSafe} from './course3d';
 import {buildKitScenery, type KitForest} from './sanctuaryKit3d';
 
 /** Shared cached loader for Blender-sculpted monuments.glb */
@@ -199,8 +199,8 @@ function finishTerrain(scene:T.Scene,courseId:CourseId,geo:T.BufferGeometry,SIZE
  const mat=new T.MeshStandardMaterial({
   map:makeTerrainDetailTexture(),
   vertexColors:true,
-  roughness:courseId==='polar-vortex'?0.36:0.88,
-  metalness:courseId==='polar-vortex'?0.12:0.0,
+  roughness:courseTheme(courseId)==='polar-vortex'?0.36:0.88,
+  metalness:courseTheme(courseId)==='polar-vortex'?0.12:0.0,
   envMapIntensity:0.8,
  });
  // second, much larger-scale sample of the detail map hides tiling
@@ -263,7 +263,8 @@ function buildInstancedHillForest(scene:T.Scene,courseId:CourseId,heightAt?:(x:n
  crowns.castShadow=true;crowns.receiveShadow=true;
 
  const dummy=new T.Object3D();
- const baseFloor=courseId==='abyssal-trench'?-30:courseId==='dune-canyon'?-6:-8;
+ const theme=courseTheme(courseId);
+ const baseFloor=theme==='abyssal-trench'?-30:theme==='dune-canyon'?-6:-8;
  for(let i=0;i<count;i++){
   const a=i*2.39996, rad=45+(i%11)*22;
   const rawX=Math.cos(a)*rad, rawZ=Math.sin(a)*rad;
@@ -279,7 +280,7 @@ function buildInstancedHillForest(scene:T.Scene,courseId:CourseId,heightAt?:(x:n
   trunks.setMatrixAt(i,dummy.matrix);
 
   dummy.position.set(safe.x,y+4.2*sc,safe.z);
-  dummy.scale.set(sc*1.15,sc*(courseId==='polar-vortex'?1.35:0.95),sc*1.15);
+  dummy.scale.set(sc*1.15,sc*(theme==='polar-vortex'?1.35:0.95),sc*1.15);
   dummy.updateMatrix();
   crowns.setMatrixAt(i,dummy.matrix);
  }
@@ -320,11 +321,12 @@ function makeLegacyWorld(
   const d=b.clone().sub(a);shape(new T.CylinderGeometry(r*.72,r,d.length(),7),material(color,glow),a.clone().add(b).multiplyScalar(.5),vec(1,1,1),new T.Euler().setFromQuaternion(new T.Quaternion().setFromUnitVectors(vec(0,1,0),d.normalize())));
  };
 
- // Dispatch to the specialized 3D world builder for each of the 4 additional courses
- if(courseId==='abyssal-trench') return buildAbyssalWorld(scene,point,batches,material,crystal,shape,vec,ell,stem);
- if(courseId==='dune-canyon') return buildDuneWorld(scene,point,batches,material,crystal,shape,vec,ell,stem);
- if(courseId==='polar-vortex') return buildPolarWorld(scene,point,batches,material,crystal,shape,vec,ell,stem);
- if(courseId==='amazon-canopy') return buildAmazonWorld(scene,point,batches,material,crystal,shape,vec,ell,stem);
+ // Dispatch on the art theme; the builders place everything against the real course's road (courseId)
+ const theme=courseTheme(courseId);
+ if(theme==='abyssal-trench') return buildAbyssalWorld(scene,point,batches,material,crystal,shape,vec,ell,stem,courseId);
+ if(theme==='dune-canyon') return buildDuneWorld(scene,point,batches,material,crystal,shape,vec,ell,stem,courseId);
+ if(theme==='polar-vortex') return buildPolarWorld(scene,point,batches,material,crystal,shape,vec,ell,stem,courseId);
+ if(theme==='amazon-canopy') return buildAmazonWorld(scene,point,batches,material,crystal,shape,vec,ell,stem,courseId);
 
  // ============================================================================
  // COURSE 1: CRESTFALL GARDENS (Concept Art Kith Sanctuary — Zero Track Obstructions)
@@ -349,7 +351,7 @@ function makeLegacyWorld(
  const water=new T.MeshStandardMaterial({map:waterMap,color:'#c8fcff',emissive:'#28bfe6',emissiveIntensity:.95,roughness:.12,metalness:.12,envMapIntensity:1.3,side:T.DoubleSide,transparent:true,opacity:.94});
 
  function addWaterfall(rawX:number,topY:number,rawZ:number,width:number,height:number,rotY=0){
-  const safe=ensureOffTrackXZ(rawX,rawZ,width+4,'crestfall-gardens');
+  const safe=ensureOffTrackXZ(rawX,rawZ,width+4,courseId);
   const fall=new T.Mesh(new T.PlaneGeometry(width,height,2,1),water);
   fall.position.set(safe.x,topY-height/2,safe.z);
   fall.rotation.y=rotY;
@@ -358,7 +360,7 @@ function makeLegacyWorld(
  }
 
  function island(rawX:number,rawZ:number,r:number,y:number,seed:number,waterfall=false){
-  const safe=ensureOffTrackXZ(rawX,rawZ,r+5,'crestfall-gardens');
+  const safe=ensureOffTrackXZ(rawX,rawZ,r+5,courseId);
   const x=safe.x, z=safe.z;
   const rock=new T.CylinderGeometry(r,r*.38,r*1.65,20,5),vertices=rock.getAttribute('position');
   for(let i=0;i<vertices.count;i++){
@@ -400,7 +402,7 @@ function makeLegacyWorld(
  const mesaAnchors:T.Group[]=[];
  for(let i=0;i<skyIslands.length;i++){
   const isl=skyIslands[i];
-  const safe=ensureOffTrackXZ(isl.x,isl.z,isl.r+8,'crestfall-gardens');
+  const safe=ensureOffTrackXZ(isl.x,isl.z,isl.r+8,courseId);
   isl.x=safe.x;isl.z=safe.z;
   const anchor=new T.Group();
   anchor.position.set(isl.x,isl.y,isl.z);
@@ -430,7 +432,7 @@ function makeLegacyWorld(
   {pos:vec(-35,24,148),lookAt:vec(20,16,50),scale:1.1},
  ];
  for(const spot of guardianSpots){
-  const safe=ensureOffTrackXZ(spot.pos.x,spot.pos.z,18,'crestfall-gardens');
+  const safe=ensureOffTrackXZ(spot.pos.x,spot.pos.z,18,courseId);
   const gGroup=new T.Group();
   gGroup.position.set(safe.x,spot.pos.y,safe.z);
   gGroup.scale.setScalar(spot.scale);
@@ -603,16 +605,17 @@ function buildAbyssalWorld(
  shape:(g:T.BufferGeometry,m:T.Material,p:T.Vector3,s?:T.Vector3,r?:T.Euler)=>void,
  vec:(x:number,y:number,z:number)=>T.Vector3,
  ell:(x:number,y:number,z:number,sx:number,sy:number,sz:number,c:string,g?:number)=>void,
- stem:(a:T.Vector3,b:T.Vector3,r:number,c:string,g?:number)=>void
+ stem:(a:T.Vector3,b:T.Vector3,r:number,c:string,g?:number)=>void,
+ courseId:CourseId
 ){
  // 1. Frame-Aligned Transparent Underwater Glass Canopy Dome encasing the track!
- buildFrameAlignedGlassCanopy(scene,'abyssal-trench');
+ buildFrameAlignedGlassCanopy(scene,courseId);
 
  // Glowing structural glass-tunnel ribs & neon rails oriented with exact 3D basis
  const basisMat=new T.Matrix4(), ribEuler=new T.Euler();
  for(let i=0;i<76;i++){
   const t=i/76;
-  const f=trackFrame(t,0,'abyssal-trench');
+  const f=trackFrame(t,0,courseId);
   basisMat.makeBasis(f.right,f.normal,f.tangent);
   ribEuler.setFromRotationMatrix(basisMat);
   const ribCol=i%3===0?'#ff2e93':'#00f0ff';
@@ -623,7 +626,7 @@ function buildAbyssalWorld(
  const coralColors=['#00f5ff','#ff2a9d','#9d4edd','#38ff9c','#ffb703'];
  for(let i=0;i<52;i++){
   const a=i*2.399, r=95+(i%5)*35;
-  const safe=ensureOffTrackXZ(Math.cos(a)*r,Math.sin(a)*r,12+(i%4)*4+3,'abyssal-trench');
+  const safe=ensureOffTrackXZ(Math.cos(a)*r,Math.sin(a)*r,12+(i%4)*4+3,courseId);
   if(!safe.safe)continue;
   const x=safe.x, z=safe.z, y=-28+(i%6)*5;
   shape(new T.ConeGeometry(12+(i%4)*4,28+(i%3)*12,7),material('#0c213d'),vec(x,y,z));
@@ -641,7 +644,7 @@ function buildAbyssalWorld(
  for(let i=0;i<72;i++){
   const t=i/72, side=i%2?1:-1;
   const rawP=point(t,side*108,-3);
-  const safe=ensureOffTrackXZ(rawP.x,rawP.z,6,'abyssal-trench');
+  const safe=ensureOffTrackXZ(rawP.x,rawP.z,6,courseId);
   const p=vec(safe.x,rawP.y,safe.z);
   const cCol=coralColors[i%coralColors.length];
   shape(crestGeometry(),crystal(cCol,1.25),p,vec(3.4,5.5+(i%3)*2.2,3.4),new T.Euler(0,i*0.9,side*0.18));
@@ -671,7 +674,7 @@ function buildAbyssalWorld(
  for(let i=0;i<22;i++){
   const t=i/22, side=i%2?1:-1;
   const rawP=point(t,side*(104+(i%3)*18),8+(i%4)*5);
-  const safe=ensureOffTrackXZ(rawP.x,rawP.z,6,'abyssal-trench');
+  const safe=ensureOffTrackXZ(rawP.x,rawP.z,6,courseId);
   const jg=new T.Group();
   jg.position.set(safe.x,rawP.y,safe.z);
   const jCol=i%3===0?'#ff2e93':i%3===1?'#00f5ff':'#b54cff';
@@ -780,17 +783,18 @@ function buildDuneWorld(
  shape:(g:T.BufferGeometry,m:T.Material,p:T.Vector3,s?:T.Vector3,r?:T.Euler)=>void,
  vec:(x:number,y:number,z:number)=>T.Vector3,
  ell:(x:number,y:number,z:number,sx:number,sy:number,sz:number,c:string,g?:number)=>void,
- _stem:(a:T.Vector3,b:T.Vector3,r:number,c:string,g?:number)=>void
+ _stem:(a:T.Vector3,b:T.Vector3,r:number,c:string,g?:number)=>void,
+ courseId:CourseId
 ){
  // 1. Sweeping Golden Sand Dunes & Red-Rock Sandstone Canyon Mesas (all verified off-track!)
  for(let i=0;i<44;i++){
   const a=i*Math.PI*2/44, r=175+(i%4)*26;
   const dsx=26+(i%3)*6,dsz=22+(i%2)*6;
-  const safe=ensureOffTrackXZ(Math.cos(a)*r,Math.sin(a)*r,Math.max(dsx,dsz)+3,'dune-canyon');
+  const safe=ensureOffTrackXZ(Math.cos(a)*r,Math.sin(a)*r,Math.max(dsx,dsz)+3,courseId);
   if(safe.safe)ell(safe.x,-4+(i%3)*3,safe.z,dsx,8+(i%4)*3.5,dsz,i%2?'#e09145':'#cf7932');
   if(i%2===0){
    const mr=225+(i%3)*24;
-   const msafe=ensureOffTrackXZ(Math.cos(a)*mr,Math.sin(a)*mr,24+(i%4)*5+3,'dune-canyon');
+   const msafe=ensureOffTrackXZ(Math.cos(a)*mr,Math.sin(a)*mr,24+(i%4)*5+3,courseId);
    const mh=44+(i%4)*16;
    if(msafe.safe)shape(new T.CylinderGeometry(10+(i%3)*4,24+(i%4)*5,mh,7),material(i%4===0?'#b5482a':'#9c3b24'),vec(msafe.x,mh/2-12,msafe.z));
   }
@@ -806,13 +810,13 @@ function buildDuneWorld(
  for(let i=0;i<36;i++){
   const t=i/36, side=i%2?1:-1;
   const rawP=point(t,side*96);
-  const safe=ensureOffTrackXZ(rawP.x,rawP.z,6,'dune-canyon');
+  const safe=ensureOffTrackXZ(rawP.x,rawP.z,6,courseId);
   const p=vec(safe.x,rawP.y,safe.z);
-  const f=trackFrame(t,0,'dune-canyon');
+  const f=trackFrame(t,0,courseId);
   const yaw=Math.atan2(f.tangent.x,f.tangent.z);
   shape(crestGeometry(),material('#c97236'),p,vec(3.5,7.5+(i%3)*3,3.5),new T.Euler(0,yaw,-side*0.15));
   shape(crestGeometry(),crystal('#ff9500',1.2),p.clone().add(vec(0,4.5,0)),vec(1.6,3.2,1.6),new T.Euler(0,yaw,0));
-  if(i%6===0&&isSupportPillarSafe(t,'dune-canyon')){
+  if(i%6===0&&isSupportPillarSafe(t,courseId)){
    // Wide Sandstone Canyon Arch spanning cleanly outside the ±12m road at 16.8m radius
    basisMat.makeBasis(f.right,f.normal,f.tangent);
    archEuler.setFromRotationMatrix(basisMat);
@@ -923,7 +927,8 @@ function buildPolarWorld(
  shape:(g:T.BufferGeometry,m:T.Material,p:T.Vector3,s?:T.Vector3,r?:T.Euler)=>void,
  vec:(x:number,y:number,z:number)=>T.Vector3,
  _ell:(x:number,y:number,z:number,sx:number,sy:number,sz:number,c:string,g?:number)=>void,
- _stem:(a:T.Vector3,b:T.Vector3,r:number,c:string,g?:number)=>void
+ _stem:(a:T.Vector3,b:T.Vector3,r:number,c:string,g?:number)=>void,
+ courseId:CourseId
 ){
  // 1. Swirling North Pole Polar Vortex Funnel Cloud in the center of the 4-Star Circuit (0, y, 0)!
  const vortexRings:T.Mesh[]=[];
@@ -947,7 +952,7 @@ function buildPolarWorld(
   vec(48,18,178),
  ];
  for(const pos of citadelPositions){
-  const safe=ensureOffTrackXZ(pos.x,pos.z,16,'polar-vortex');
+  const safe=ensureOffTrackXZ(pos.x,pos.z,16,courseId);
   const g=new T.Group();
   g.position.set(safe.x,pos.y,safe.z);
   scene.add(g);
@@ -974,7 +979,7 @@ function buildPolarWorld(
 
  for(let i=0;i<36;i++){
   const a=i*Math.PI*2/36, r=178+(i%3)*26;
-  const safe=ensureOffTrackXZ(Math.cos(a)*r,Math.sin(a)*r,14+(i%3)*4+3,'polar-vortex');
+  const safe=ensureOffTrackXZ(Math.cos(a)*r,Math.sin(a)*r,14+(i%3)*4+3,courseId);
   if(!safe.safe)continue;
   const h=28+(i%4)*14;
   shape(new T.ConeGeometry(14+(i%3)*4,h,6),material(i%2?'#9cc8ea':'#5f95c4'),vec(safe.x,h/2-10,safe.z));
@@ -989,9 +994,9 @@ function buildPolarWorld(
  for(let i=0;i<44;i++){
   const t=i/44, side=i%2?1:-1;
   const rawP=point(t,side*92);
-  const safe=ensureOffTrackXZ(rawP.x,rawP.z,5,'polar-vortex');
+  const safe=ensureOffTrackXZ(rawP.x,rawP.z,5,courseId);
   const p=vec(safe.x,rawP.y,safe.z);
-  const f=trackFrame(t,0,'polar-vortex');
+  const f=trackFrame(t,0,courseId);
   const yaw=Math.atan2(f.tangent.x,f.tangent.z);
   shape(crestGeometry(),crystal(i%2?'#00e5ff':'#9fdcff',.65),p,vec(2.8,6.2+(i%3)*2.5,2.8),new T.Euler(0,yaw,-side*0.24));
   if(i%4===0){
@@ -1053,12 +1058,13 @@ function buildAmazonWorld(
  shape:(g:T.BufferGeometry,m:T.Material,p:T.Vector3,s?:T.Vector3,r?:T.Euler)=>void,
  vec:(x:number,y:number,z:number)=>T.Vector3,
  ell:(x:number,y:number,z:number,sx:number,sy:number,sz:number,c:string,g?:number)=>void,
- stem:(a:T.Vector3,b:T.Vector3,r:number,c:string,g?:number)=>void
+ stem:(a:T.Vector3,b:T.Vector3,r:number,c:string,g?:number)=>void,
+ courseId:CourseId
 ){
- const def=courseById('amazon-canopy');
+ const def=courseById(courseId);
 
  function jungleTree(rawX:number,y:number,rawZ:number,scale:number,seed:number){
-  const safe=ensureOffTrackXZ(rawX,rawZ,6*scale,'amazon-canopy');
+  const safe=ensureOffTrackXZ(rawX,rawZ,6*scale,courseId);
   const x=safe.x, z=safe.z;
   stem(vec(x,y,z),vec(x,y+8.5*scale,z),0.85*scale,'#4d331f');
   ell(x,y+9.2*scale,z,5.2*scale,2.4*scale,5.2*scale,'#246b35');
@@ -1073,7 +1079,7 @@ function buildAmazonWorld(
  // 1. Lush Rainforest Mountainside Peaks & Kapok Canopy (all verified off-track!)
  for(let i=0;i<38;i++){
   const a=i*Math.PI*2/38, r=175+(i%4)*24;
-  const safe=ensureOffTrackXZ(Math.cos(a)*r,Math.sin(a)*r,16+(i%3)*5+3,'amazon-canopy');
+  const safe=ensureOffTrackXZ(Math.cos(a)*r,Math.sin(a)*r,16+(i%3)*5+3,courseId);
   if(!safe.safe)continue;
   const y=-6+(i%5)*6;
   shape(new T.ConeGeometry(16+(i%3)*5,34+(i%4)*12,7),material(i%2?'#295939':'#1e472c'),vec(safe.x,y+8,safe.z));
@@ -1088,7 +1094,7 @@ function buildAmazonWorld(
  }
  for(let i=0;i<72;i++){
   const t=i/72;
-  const f=trackFrame(t,0,'amazon-canopy');
+  const f=trackFrame(t,0,courseId);
   if(!f.inLoop&&i%2===0){
    for(const side of [-1,1]){
     const postPos=point(t,side*68);
@@ -1107,7 +1113,7 @@ function buildAmazonWorld(
  const basisMat=new T.Matrix4(), archEuler=new T.Euler();
  const tunnelTs=[0.06, 0.34, 0.64, 0.92];
  for(const t of tunnelTs){
-  const f=trackFrame(t,0,'amazon-canopy');
+  const f=trackFrame(t,0,courseId);
   basisMat.makeBasis(f.right,f.normal,f.tangent);
   archEuler.setFromRotationMatrix(basisMat);
   // Wide ceremonial archway spanning 17m radius (34m across, 100% clear of the 22.6m road!)
@@ -1116,7 +1122,7 @@ function buildAmazonWorld(
   // Place flanking temple monuments safely outside the road at lane ±98
   for(const side of [-1,1]){
    const rawP=point(t,side*98);
-   const safe=ensureOffTrackXZ(rawP.x,rawP.z,7,'amazon-canopy');
+   const safe=ensureOffTrackXZ(rawP.x,rawP.z,7,courseId);
    const g=new T.Group();
    g.position.set(safe.x,rawP.y,safe.z);
    g.lookAt(f.position);
@@ -1130,7 +1136,7 @@ function buildAmazonWorld(
  for(const loop of def.loops){
   for(let k=0;k<=8;k++){
    const lt=loop.centerT-loop.halfWidth+(k/8)*(loop.halfWidth*2);
-   const lf=trackFrame(lt,0,'amazon-canopy');
+   const lf=trackFrame(lt,0,courseId);
    const hoop=new T.Mesh(
     new T.TorusGeometry(16.5,0.38,8,24),
     crystal(k%2===0?'#a8ff2e':'#ffae00',1.45)
@@ -1196,10 +1202,12 @@ function buildAmazonWorld(
 // GRAPHICS PASS: shared world layers for every course (wind foliage, water/lava, festival start)
 // ============================================================================
 
-const KNOWN_WORLDS:CourseId[]=['crestfall-gardens','abyssal-trench','dune-canyon','polar-vortex','amazon-canopy'];
+/** Themes with a bespoke legacy world builder (makeLegacyWorld). */
+const KNOWN_WORLDS:CourseTheme[]=['crestfall-gardens','abyssal-trench','dune-canyon','polar-vortex','amazon-canopy'];
 
 function terrainBaseFloor(courseId:CourseId){
- return courseId==='abyssal-trench'?-34:courseId==='dune-canyon'?-8:-10;
+ const theme=courseTheme(courseId);
+ return theme==='abyssal-trench'?-34:theme==='dune-canyon'?-8:-10;
 }
 
 interface WorldPalette {
@@ -1213,7 +1221,7 @@ interface WorldPalette {
 /** Per-world art direction; new courses get a palette derived from their CourseDef. */
 function worldPalette(courseId:CourseId):WorldPalette{
  const def=courseById(courseId);
- switch(courseId){
+ switch(courseTheme(courseId)){
   case 'crestfall-gardens':return {rock:'#8e7a9a',crest:'#b9d98a',damp:'#3f6a45',grass:['#4f8f3f','#a6d96a'],flowers:['#ff8fc8','#fff1f8','#ffd25a','#c49bff'],flowerDensity:.35,tuftScale:1,tuftDensity:1,tuftEmissive:0,trunk:'#5c4566',crown:'#f28bc2',crownEmissive:.18,conifer:false,water:{deep:'#13607a',shallow:'#3fd2e0',sky:'#ffe2f0',level:-7},flags:['#ff8c00','#ff388f','#fff4e6']};
   case 'amazon-canopy':return {rock:'#5a5040',crest:'#5f9a3c',damp:'#1f3d22',grass:['#2f7a36','#77c24a'],flowers:['#ff5a3c','#ffd23f','#ff7ad1'],flowerDensity:.18,tuftScale:1.5,tuftDensity:1.25,tuftEmissive:0,trunk:'#4d331f',crown:'#2e8540',crownEmissive:0,conifer:false,water:{deep:'#1b4a33',shallow:'#5fae7e',sky:'#d9f296',level:-7},flags:['#9dff2e','#ffe866','#ff7a2a']};
   case 'dune-canyon':return {rock:'#a8552e',crest:'#f2c27e',damp:'#b8642e',grass:['#c9a04a','#e8c070'],flowers:['#ff6a3d','#ffd27a'],flowerDensity:.06,tuftScale:.8,tuftDensity:.45,tuftEmissive:0,trunk:'#8c4a27',crown:'#d97e38',crownEmissive:0,conifer:false,flags:['#ff6a00','#ffaa00','#3d1536']};
@@ -1326,7 +1334,7 @@ function minTrackDist(samples:{x:number;z:number}[],x:number,z:number){
 /** Thousands of instanced, wind-swept grass/kelp tufts and flowers hugging the terrain off the corridor. */
 function buildFoliage(scene:T.Scene,courseId:CourseId,pal:WorldPalette,heightAt:(x:number,z:number)=>number,wind:{value:number},waterLevel:number|null){
  const samples=trackSampleXZ(courseId);
- const isKelp=courseId==='abyssal-trench';
+ const isKelp=courseTheme(courseId)==='abyssal-trench';
  const tuftCount=Math.round(6500*pal.tuftDensity);
  const flowerCount=Math.round(tuftCount*pal.flowerDensity);
  const rnd=(()=>{let s=1337+courseId.length*97;return()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};})();
@@ -1642,7 +1650,7 @@ function buildGenericWorld(scene:T.Scene,courseId:CourseId,pal:WorldPalette,heig
 // ---------------------------------------------------------------------------------------------
 
 function isMountainWorld(courseId:CourseId){
- if(KNOWN_WORLDS.includes(courseId)) return false;
+ if(KNOWN_WORLDS.includes(courseTheme(courseId))) return false;
  let lo=Infinity,hi=-Infinity;
  for(let i=0;i<=40;i++){const y=trackFrame(i/40*.999,0,courseId).position.y;lo=Math.min(lo,y);hi=Math.max(hi,y);}
  return hi-lo>30;
@@ -1650,6 +1658,7 @@ function isMountainWorld(courseId:CourseId){
 
 interface Channel {a:T.Vector2;b:T.Vector2;bedY:number;t:number}
 const mountainCache=new Map<CourseId,ReturnType<typeof buildMountainModel>>();
+onCourseChanged(id=>mountainCache.delete(id));
 function mountainModel(courseId:CourseId){
  let m=mountainCache.get(courseId);
  if(!m){m=buildMountainModel(courseId);mountainCache.set(courseId,m);}
@@ -1671,7 +1680,7 @@ function buildMountainModel(courseId:CourseId){
   S.push({x:c.x,z:c.z,y:c.y,edgeY:Math.min(c.y,l.y,r.y),deep});
  }
  const minEdge=Math.min(...S.map(s=>s.edgeY));
- const seaLevel=Math.min(courseById(courseId).id==='ember-ridge'?1:worldPalette(courseId).water?.level??1,minEdge-3);
+ const seaLevel=Math.min(courseTheme(courseId)==='ember-ridge'?1:worldPalette(courseId).water?.level??1,minEdge-3);
  // Lava channels cut across every chasm (perpendicular to the road), bed well below the deck
  const channels:Channel[]=deepRanges.map(([a,b])=>{
   const tc=(a+b)/2;
@@ -1918,8 +1927,9 @@ export function makeGardenWorld(
  const terrain=buildSculptedValleyTerrain(scene,courseId);
  const mountain=isMountainWorld(courseId);
  const kit=buildKitScenery(scene,courseId,terrain.heightAt,{mountain});
- const base=KNOWN_WORLDS.includes(courseId)?makeLegacyWorld(scene,point,courseId,courseId==='crestfall-gardens'?kit.forest:undefined)
-  :courseId==='ember-ridge'||(mountain&&pal.volcanic)?buildEmberWorld(scene,courseId,terrain.heightAt)
+ const theme=courseTheme(courseId);
+ const base=KNOWN_WORLDS.includes(theme)?makeLegacyWorld(scene,point,courseId,theme==='crestfall-gardens'?kit.forest:undefined)
+  :theme==='ember-ridge'||(mountain&&pal.volcanic)?buildEmberWorld(scene,courseId,terrain.heightAt)
   :buildGenericWorld(scene,courseId,pal,terrain.heightAt);
  let minTrackY=Infinity;
  for(let i=0;i<200;i++) minTrackY=Math.min(minTrackY,trackFrame(i/200*.999,0,courseId).position.y);
@@ -1929,7 +1939,7 @@ export function makeGardenWorld(
  const water=pal.water&&waterLevel!==null?buildWater(scene,pal,waterLevel):null;
  const foliage=buildFoliage(scene,courseId,pal,terrain.heightAt,wind,waterLevel);
  const fest=buildStartFestival(scene,courseId,pal,terrain.heightAt,wind);
- if(courseId==='crestfall-gardens') sakuraHills(kit.forest,courseId,terrain.heightAt);
+ if(theme==='crestfall-gardens') sakuraHills(kit.forest,courseId,terrain.heightAt);
  else buildInstancedHillForest(scene,courseId,terrain.heightAt,wind);
  kit.flushForest();
  return {

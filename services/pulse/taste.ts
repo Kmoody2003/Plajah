@@ -18,6 +18,8 @@
 // snapshot and passes `makeTaste(snapshot)` to generatePulseTrack.
 
 import type { PulseTrack } from './trackGenerator';
+import { designShow } from './vjCouncil';
+import { REVIEW_BAR, type ReviewDimension } from './composer/review';
 
 export const TASTE_HALF_LIFE_DAYS = 21;
 export const TASTE_MIN = 0.5;
@@ -65,7 +67,10 @@ export const edgeBucket = (edge: number): 'low' | 'mid' | 'high' => (edge < 0.4 
 
 /** The choices a vote on this song counts for. Only shared choices: never the listener's own
  *  section, so a vote teaches the channel, not one device. */
-export function songFeatures(track: Pick<PulseTrack, 'style' | 'council' | 'influences' | 'guests' | 'character' | 'hookReport'>): string[] {
+export function songFeatures(
+  track: Pick<PulseTrack, 'style' | 'council' | 'influences' | 'guests' | 'character' | 'hookReport'> & Partial<Pick<PulseTrack, 'review' | 'sections' | 'seed'>>,
+  ctx: { booth?: { lead: { id: string }; journey: { id: string } }; taste?: PulseTaste | null } = {},
+): string[] {
   const out = [`style:${track.style.id}`];
   if (track.council?.lead) out.push(`lead:${track.council.lead.id}`);
   for (const i of track.influences ?? []) out.push(`inf:${i}`);
@@ -73,6 +78,16 @@ export function songFeatures(track: Pick<PulseTrack, 'style' | 'council' | 'infl
   for (const d of track.character?.dares ?? []) out.push(`dare:${d.id}`);
   if (track.character && track.council?.lead) out.push(`edge:${edgeBucket(track.character.edge)}`);
   if (track.hookReport?.family) out.push(`hook:${track.hookReport.family}`);
+  // The councils that shaped the hour and the picture, and how the listening room heard the song:
+  // so votes also teach which DJs, journeys, VJs and artists land, and which review bars matter.
+  if (ctx.booth) out.push(`dj:${ctx.booth.lead.id}`, `journey:${ctx.booth.journey.id}`);
+  if (track.sections?.length && track.seed !== undefined) {
+    const show = designShow(track as PulseTrack, { taste: ctx.taste });
+    out.push(`vj:${show.vj.id}`, `artist:${show.artist.id}`);
+  }
+  if (track.review) {
+    for (const [dim, score] of Object.entries(track.review.scores) as Array<[ReviewDimension, number]>) out.push(`review:${dim}-${score >= REVIEW_BAR ? 'hi' : 'lo'}`);
+  }
   return [...new Set(out)];
 }
 
@@ -168,4 +183,26 @@ export function parseTasteSnapshot(raw: unknown): PulseTasteSnapshot | null {
 /** A weighted draw that uses taste (pure helper the composer modules share). */
 export function tasteWeighted<T>(items: T[], base: (t: T) => number, key: (t: T) => string, taste?: PulseTaste | null): number[] {
   return items.map((t) => base(t) * (taste ? taste.w(key(t)) : 1));
+}
+
+// ── Trends: what the channel has learned, by council ────────────────────────
+
+export interface TasteTrend { key: string; id: string; weight: number; up: number; down: number }
+
+/** The snapshot as trends: for each group (style, lead producer, DJ, journey, VJ, artist, review
+ *  bar, dare …) the choices listeners lean toward and away from, strongest first. */
+export function tasteTrends(snap: PulseTasteSnapshot, perGroup = 6): Record<string, { up: TasteTrend[]; down: TasteTrend[] }> {
+  const groups: Record<string, TasteTrend[]> = {};
+  for (const [key, c] of Object.entries(snap.counts)) {
+    const [group, id] = key.split(':');
+    (groups[group] ??= []).push({ key, id, weight: Math.round(weightFor(c) * 100) / 100, up: Math.round(c.u), down: Math.round(c.d) });
+  }
+  const out: Record<string, { up: TasteTrend[]; down: TasteTrend[] }> = {};
+  for (const [g, list] of Object.entries(groups)) {
+    out[g] = {
+      up: list.filter((t) => t.weight > 1.02).sort((a, b) => b.weight - a.weight).slice(0, perGroup),
+      down: list.filter((t) => t.weight < 0.98).sort((a, b) => a.weight - b.weight).slice(0, perGroup),
+    };
+  }
+  return out;
 }

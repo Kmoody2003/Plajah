@@ -119,7 +119,7 @@ const SourcesRoom: React.FC = () => {
             initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }}
             role="status"
             className="fixed bottom-6 right-6 z-[131] px-4 py-3 rounded-card border border-theme text-sm shadow-elev-4"
-            style={{ background: 'var(--card-bg)', backdropFilter: 'var(--blur-lg)' }}
+            style={{ background: 'var(--card-bg)', backdropFilter: 'var(--pj-glass-blur-lg)' }}
           >
             <span className="text-state-success">{notice}</span>
           </motion.div>
@@ -423,7 +423,7 @@ const RecordEditor: React.FC<{
         style={{ padding: 0 }}
       >
         <div className="px-6 py-4 border-b border-theme flex items-center justify-between sticky top-0 z-10"
-             style={{ background: 'var(--card-bg)', backdropFilter: 'var(--blur-lg)' }}>
+             style={{ background: 'var(--card-bg)', backdropFilter: 'var(--pj-glass-blur-lg)' }}>
           <h2 className="type-title-md">{record ? 'Edit source' : 'Add a source'}</h2>
           <IconButton variant="ghost" size="sm" aria-label="Close" onClick={onClose}><X /></IconButton>
         </div>
@@ -478,7 +478,7 @@ const RecordEditor: React.FC<{
         </div>
 
         <div className="px-6 py-4 border-t border-theme flex justify-end gap-2.5 sticky bottom-0"
-             style={{ background: 'var(--card-bg)', backdropFilter: 'var(--blur-lg)' }}>
+             style={{ background: 'var(--card-bg)', backdropFilter: 'var(--pj-glass-blur-lg)' }}>
           <Button variant="ghost" size="md" onClick={onClose}>Cancel</Button>
           <Button variant="primary" size="md" onClick={save} loading={busy} icon={<ShieldCheck />}>Save</Button>
         </div>

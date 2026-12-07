@@ -260,8 +260,8 @@
   background-color: var(--pj-glass-3);
   color: var(--text-primary);
   border-color: var(--pj-border);
-  -webkit-backdrop-filter: var(--blur-sm);
-  backdrop-filter: var(--blur-sm);
+  -webkit-backdrop-filter: var(--pj-glass-blur-sm);
+  backdrop-filter: var(--pj-glass-blur-sm);
 }
 .pj-btn--secondary:hover:not(:disabled) { background-color: var(--pj-glass-4); border-color: var(--pj-border-strong); }
 
@@ -331,9 +331,9 @@
   box-shadow: var(--pj-elev-1);
 }
 .pj-surface--2 { background-color: var(--pj-glass-2); box-shadow: var(--pj-elev-2); }
-.pj-surface--3 { background-color: var(--pj-glass-3); box-shadow: var(--pj-elev-3); -webkit-backdrop-filter: var(--blur-md); backdrop-filter: var(--blur-md); }
-.pj-surface--4 { background-color: var(--pj-glass-4); box-shadow: var(--pj-elev-4); -webkit-backdrop-filter: var(--blur-lg); backdrop-filter: var(--blur-lg); border-color: var(--pj-border-strong); }
-.pj-surface--5 { background-color: var(--pj-glass-5); box-shadow: var(--pj-elev-5); -webkit-backdrop-filter: var(--blur-xl); backdrop-filter: var(--blur-xl); border-color: var(--pj-border-strong); }
+.pj-surface--3 { background-color: var(--pj-glass-3); box-shadow: var(--pj-elev-3); -webkit-backdrop-filter: var(--pj-glass-blur-md); backdrop-filter: var(--pj-glass-blur-md); }
+.pj-surface--4 { background-color: var(--pj-glass-4); box-shadow: var(--pj-elev-4); -webkit-backdrop-filter: var(--pj-glass-blur-lg); backdrop-filter: var(--pj-glass-blur-lg); border-color: var(--pj-border-strong); }
+.pj-surface--5 { background-color: var(--pj-glass-5); box-shadow: var(--pj-elev-5); -webkit-backdrop-filter: var(--pj-glass-blur-xl); backdrop-filter: var(--pj-glass-blur-xl); border-color: var(--pj-border-strong); }
 
 /* Sheets and modals sit one step rounder than cards */
 .pj-surface--sheet { border-radius: var(--pj-radius-xl); }
@@ -475,8 +475,8 @@ textarea.pj-input { height: auto; min-height: 96px; padding-block: var(--pj-spac
   max-width: 320px;
   padding: var(--pj-space-1);
   background: var(--pj-menu-bg);
-  -webkit-backdrop-filter: var(--blur-lg, blur(18px)) saturate(1.4);
-  backdrop-filter: var(--blur-lg, blur(18px)) saturate(1.4);
+  -webkit-backdrop-filter: var(--pj-glass-blur-lg, blur(18px)) saturate(1.4);
+  backdrop-filter: var(--pj-glass-blur-lg, blur(18px)) saturate(1.4);
   border: 1px solid var(--pj-border-strong);
   border-radius: var(--pj-radius-sm);
   box-shadow: var(--pj-elev-5);

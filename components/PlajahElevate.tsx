@@ -306,7 +306,7 @@ const ElevateOrgCard: React.FC<{
 };
 
 const PlajahElevate: React.FC<PlajahElevateProps> = ({ onOpenOrg, onCreate, onNavigate, isSignedIn }) => {
-  const [elevateTheme, setElevateTheme] = useState<'plajah' | 'dark' | 'pastel'>('plajah');
+  const [elevateTheme] = useState<'plajah' | 'dark' | 'pastel'>('plajah'); // theme chips removed 12-06; Plajah look only
   const [visualConfig, setVisualConfig] = useState<PageVisualConfig | null>(null);
   const [editMode, setEditMode] = useState<boolean>(() => isGlobalEditModeEnabled());
   const [showAddCarouselCard, setShowAddCarouselCard] = useState(false);
@@ -480,22 +480,6 @@ const PlajahElevate: React.FC<PlajahElevateProps> = ({ onOpenOrg, onCreate, onNa
           </button>
 
           <div className="ml-auto flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            {/* Theme pill switcher (from Lorea) */}
-            <div className="hidden xl:flex items-center gap-1 bg-white/[0.04] border border-white/10 rounded-full p-1">
-              {(['plajah', 'dark', 'pastel'] as const).map(th => (
-                <button
-                  key={th}
-                  type="button"
-                  onClick={() => setElevateTheme(th)}
-                  className={`px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-widest transition-all ${
-                    elevateTheme === th ? 'bg-[#D40055] text-white' : 'text-white/45 hover:text-white'
-                  }`}
-                >
-                  {th}
-                </button>
-              ))}
-            </div>
-
             <div className="relative hidden sm:block">
               <Search size={13} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/35" />
               <input

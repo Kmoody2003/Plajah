@@ -169,10 +169,10 @@ const RatingBadge: React.FC<{ rating: string }> = ({ rating }) => {
   return (
     <span
       title={`Content rating: ${label}`}
-      className={`px-1.5 py-0.5 rounded-md backdrop-blur-sm border text-[7px] font-black uppercase tracking-widest ${
+      className={`px-1.5 py-0.5 rounded-full border text-[7px] font-black uppercase tracking-widest ${
         mature
-          ? 'bg-rose-950/70 border-rose-400/40 text-rose-200'
-          : 'bg-black/60 border-white/15 text-white/60'
+          ? 'bg-rose-950/80 border-rose-400/40 text-rose-200'
+          : 'bg-[#020202]/70 border-white/[0.09] text-white/70'
       }`}
     >
       {label}
@@ -259,6 +259,7 @@ const PosterCard: React.FC<{
           preview={preview}
           accent={accentBorder ? '#D0BCFF' : '#FFB68D'}
           aspectClass="aspect-[2/3]"
+          roundClass="rounded-[16px]"
           onClick={onPlay}
           fallbackIcon={<Film size={28} className="text-white/10" />}
         />
@@ -269,26 +270,28 @@ const PosterCard: React.FC<{
   }
   return (
     <motion.div whileHover={{ y: -5 }} onClick={onPlay} className={`group cursor-pointer ${width}`}>
-      <div className={`aspect-[2/3] rounded-xl overflow-hidden bg-white/5 relative border transition-all duration-300 ${accentBorder ? 'border-[#D0BCFF]/20 group-hover:border-[#D0BCFF]/50' : 'border-white/8 group-hover:border-white/20'}`}>
+      {/* Opaque #020202 ground + full-opacity poster: the old 85% poster on a 5% white card let the page
+          gradient wash through it. isolate keeps everything clipped to the 16px corners. */}
+      <div className={`aspect-[2/3] rounded-[16px] overflow-hidden isolate bg-[#020202] relative border transition-colors duration-300 ${accentBorder ? 'border-[#D0BCFF]/20 group-hover:border-[#D0BCFF]/50' : 'border-white/[0.09] group-hover:border-white/20'}`}>
         {image ? (
-          <img src={thumb(image, THUMB.card) || undefined} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={onThumbError(image)} className="w-full h-full object-cover opacity-85 group-hover:opacity-100 transition-all duration-500" alt={title} />
+          <img src={thumb(image, THUMB.card) || undefined} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={onThumbError(image)} className="w-full h-full object-cover" alt={title} />
         ) : (
           <div className="w-full h-full flex items-center justify-center">
             <Film size={28} className="text-white/10" />
           </div>
         )}
-        <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-          <div className="w-11 h-11 rounded-full bg-white/15 border border-white/30 flex items-center justify-center backdrop-blur-sm">
+        <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+          <div className="w-11 h-11 rounded-full bg-[#020202]/55 border border-white/40 flex items-center justify-center">
             <Play fill="white" size={17} className="ml-0.5" />
           </div>
         </div>
         {genre && (
-          <div className="absolute top-2 left-2 px-2 py-0.5 bg-black/60 backdrop-blur-sm rounded-md">
-            <span className="text-[7px] font-black uppercase tracking-widest text-white/50">{genre}</span>
+          <div className="absolute top-2 left-2 max-w-[calc(100%-1rem)] px-2 py-0.5 bg-[#020202]/70 border border-white/[0.09] rounded-full">
+            <span className="block truncate text-[7px] font-black uppercase tracking-widest text-white/70">{genre}</span>
           </div>
         )}
         {hasStoryIntel && (
-          <div className="absolute bottom-2 left-2 px-1.5 py-0.5 bg-orange-500/85 backdrop-blur-sm rounded text-[6.5px] font-black uppercase tracking-widest text-black shadow">
+          <div className="absolute bottom-2 left-2 px-1.5 py-0.5 bg-orange-500/90 rounded-full text-[6.5px] font-black uppercase tracking-widest text-black">
             Story Intel + Cast
           </div>
         )}
@@ -758,12 +761,12 @@ const HomeView: React.FC<{
                 const pct = e.durationSec > 0 ? Math.min(100, (e.positionSec / e.durationSec) * 100) : 0;
                 return (
                   <motion.div key={e.id} whileHover={{ y: -5 }} onClick={() => resumeItem(e)} className="w-56 flex-shrink-0 group cursor-pointer relative">
-                    <div className="aspect-video rounded-xl overflow-hidden bg-white/5 relative border border-white/8 group-hover:border-[#3FBE85]/40 transition-all">
+                    <div className="aspect-video rounded-[24px] overflow-hidden isolate bg-[#020202] relative border border-white/[0.09] group-hover:border-[#3FBE85]/40 transition-colors">
                       {e.thumbnailUrl
-                        ? <img src={e.thumbnailUrl} loading="lazy" className="w-full h-full object-cover opacity-85 group-hover:opacity-100 transition-all" alt={e.title || ''} />
+                        ? <img src={e.thumbnailUrl} loading="lazy" className="w-full h-full object-cover" alt={e.title || ''} />
                         : <div className="w-full h-full flex items-center justify-center"><Film size={26} className="text-white/10" /></div>}
-                      <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                        <div className="w-11 h-11 rounded-full bg-white/15 border border-white/30 flex items-center justify-center backdrop-blur-sm"><Play fill="white" size={17} className="ml-0.5" /></div>
+                      <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                        <div className="w-11 h-11 rounded-full bg-[#020202]/55 border border-white/40 flex items-center justify-center"><Play fill="white" size={17} className="ml-0.5" /></div>
                       </div>
                       <button
                         type="button"
@@ -3363,22 +3366,22 @@ const MoviesTVView: React.FC<MoviesTVViewProps> = ({ onBack, onSelectMovie, onNa
                           setSearchQuery('');
                         }}
                       >
-                        <div className="aspect-[2/3] rounded-xl overflow-hidden bg-white/5 border border-white/8 group-hover:border-white/20 transition-all relative">
+                        <div className="aspect-[2/3] rounded-[16px] overflow-hidden isolate bg-[#020202] border border-white/[0.09] group-hover:border-white/20 transition-colors relative">
                           {item.thumbnailUrl ? (
-                            <img src={thumb(item.thumbnailUrl, THUMB.card) || undefined} loading="lazy" decoding="async" onError={onThumbError(item.thumbnailUrl)} className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity" alt={item.title} />
+                            <img src={thumb(item.thumbnailUrl, THUMB.card) || undefined} loading="lazy" decoding="async" onError={onThumbError(item.thumbnailUrl)} className="w-full h-full object-cover" alt={item.title} />
                           ) : (
                             <div className="w-full h-full flex items-center justify-center">
                               <Film size={32} className="text-white/10" />
                             </div>
                           )}
-                          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                            <div className="w-10 h-10 rounded-full bg-white/15 border border-white/30 flex items-center justify-center backdrop-blur-sm">
+                          <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                            <div className="w-10 h-10 rounded-full bg-[#020202]/55 border border-white/40 flex items-center justify-center">
                               <Play fill="white" size={16} className="ml-0.5" />
                             </div>
                           </div>
                           {item.genre && (
-                            <div className="absolute top-2 left-2 px-2 py-0.5 bg-black/60 backdrop-blur-sm rounded-md">
-                              <span className="text-[7px] font-black uppercase tracking-widest text-white/50">{item.genre}</span>
+                            <div className="absolute top-2 left-2 max-w-[calc(100%-1rem)] px-2 py-0.5 bg-[#020202]/70 border border-white/[0.09] rounded-full">
+                              <span className="block truncate text-[7px] font-black uppercase tracking-widest text-white/70">{item.genre}</span>
                             </div>
                           )}
                         </div>

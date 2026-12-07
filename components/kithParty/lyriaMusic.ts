@@ -18,7 +18,7 @@
  */
 
 import { GoogleGenAI, Scale } from '@google/genai';
-import type { CourseId } from './course3d';
+import { type CourseId, type CourseTheme, courseTheme } from './course3d';
 import type { MusicTrack } from './audio';
 
 export interface MusicNoteEvent {
@@ -71,7 +71,8 @@ const SCALE_TO_LYRIA: Record<MusicNoteEvent['scaleName'], Scale> = {
  F_MINOR: Scale.A_FLAT_MAJOR_F_MINOR,
 };
 
-const COURSE_LYRIA_PROMPTS: Record<CourseId, string> = {
+/** Lyria prompt per art theme; a custom course uses its theme's prompt. */
+const COURSE_LYRIA_PROMPTS: Record<CourseTheme, string> = {
  'crestfall-gardens': 'Upbeat Mario Kart style orchestral synth-funk, bright brassy lead, slap bass, cherry blossom bell arpeggios, infectious happy racing groove',
  'abyssal-trench': 'Deep sea bioluminescent electronic racing soundtrack, liquid FM synth plucks, driving sub bass, shimmering crystal pads, high-energy arcade breakbeat',
  'dune-canyon': 'Desert canyon overdrive arcade racing theme, clavinet funk riff, warm analog brass, driving percussion, cinematic adventure synth hook',
@@ -429,7 +430,7 @@ export class LyriaMusicController {
    ? 'Bouncy cheerful Nintendo-style party lobby groove, warm electric piano, Rhodes chords, playful bassline'
    : ev.track === 'groove'
    ? 'Infectious upbeat arcade funk-pop groove, slap bass, crisp drums, bright clavinet and synth brass'
-   : COURSE_LYRIA_PROMPTS[ev.courseId] || COURSE_LYRIA_PROMPTS['crestfall-gardens'];
+   : COURSE_LYRIA_PROMPTS[courseTheme(ev.courseId)] || COURSE_LYRIA_PROMPTS['crestfall-gardens'];
 
   const motifNotes = this.recentNotes.slice(-6).join('-');
   const noteSteerPrompt = `Melodic motif notes ${motifNotes || 'A4-C5-E5'} in ${ev.scaleName.replace('_', ' ')}, chord root ${midiToNoteName(ev.bassNote)}`;

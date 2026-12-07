@@ -31,7 +31,7 @@ const DisclosurePanel: React.FC<{ onClose: () => void }> = ({ onClose }) => (
     >
       <div
         className="px-6 py-4 border-b border-theme flex items-center justify-between sticky top-0 z-10"
-        style={{ background: 'var(--card-bg)', backdropFilter: 'var(--blur-lg)' }}
+        style={{ background: 'var(--card-bg)', backdropFilter: 'var(--pj-glass-blur-lg)' }}
       >
         <h2 className="type-title-md">How Source Mode protects you</h2>
         <IconButton variant="ghost" size="sm" aria-label="Close" onClick={onClose}><X /></IconButton>

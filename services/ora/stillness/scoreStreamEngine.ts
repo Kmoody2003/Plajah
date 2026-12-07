@@ -17,7 +17,8 @@
 import { getModule } from '../../melos/beats/engine/InstrumentHost';
 import { getTuning, tuningVersion } from './soundTuning';
 import type { EndlessScore } from './scoreComposer';
-import type { SerializedEndlessScore } from './scoreRendererCore';
+import type { SerializedEndlessScore, StemBuffer } from './scoreRendererCore';
+import { STEMS_PUBLISHED, stemUrl } from './vocalStems';
 import type { ScoreWorkerIn, ScoreWorkerOut } from './scoreRender.worker';
 
 export interface ScoreStreamTelemetry {
@@ -45,6 +46,26 @@ function pickInitialSampleRate(ctxRate: number): number {
   // meditation music and 1.5× faster in WASM!). Normal devices render native 48 kHz.
   if (cores <= 3 || mem <= 2) return 32000;
   return ctxRate >= 44100 && ctxRate <= 48000 ? ctxRate : 48000;
+}
+
+// Vocal stems: fetched and decoded on the main thread (Web Workers have no audio decoder), kept for
+// the page's life, and handed to each render worker. A stem that hasn't arrived plays its fallback.
+const stemCache = new Map<string, Promise<StemBuffer | null>>();
+let stemDecoder: BaseAudioContext | null = null;
+function fetchStem(id: string, fallbackCtx: BaseAudioContext): Promise<StemBuffer | null> {
+  let p = stemCache.get(id);
+  if (!p) {
+    try { stemDecoder ??= new OfflineAudioContext(1, 1, 24000); } catch { stemDecoder = fallbackCtx; }
+    const dec = stemDecoder;
+    p = fetch(stemUrl(id))
+      .then((r) => (r.ok ? r.arrayBuffer() : null))
+      .then((b) => (b ? dec.decodeAudioData(b) : null))
+      .then((buf) => (buf ? { id, sampleRate: buf.sampleRate, data: buf.getChannelData(0).slice() } : null))
+      .catch(() => null);
+    stemCache.set(id, p);
+    void p.then((b) => { if (!b) setTimeout(() => stemCache.delete(id), 120_000); });
+  }
+  return p;
 }
 
 function serializeScore(score: EndlessScore): SerializedEndlessScore {
@@ -128,6 +149,7 @@ export class ScoreStreamEngine {
 
     await this.bootWorker(mod, this.sampleRate, this.renderedUntilSec);
     if (this.disposed) return;
+    this.sendStems();
 
     // Wait for fast Chunk 0 (3.0 s) so playback begins immediately and cleanly
     await new Promise<void>((resolve) => {
@@ -185,6 +207,22 @@ export class ScoreStreamEngine {
       this.lastTuningVer = tuningVersion();
       worker.postMessage(initMsg);
     });
+  }
+
+  /** Load the stems this score sings (soonest first, one at a time) and post each to the worker. */
+  private sendStems(): void {
+    if (!STEMS_PUBLISHED) return;
+    const from = this.renderedUntilSec - 15;
+    const ids: string[] = [];
+    for (const e of this.score.events) if (e.stem && e.at >= from && !ids.includes(e.stem)) ids.push(e.stem);
+    const worker = this.worker;
+    void (async () => {
+      for (const id of ids) {
+        const buf = await fetchStem(id, this.ctx);
+        if (this.disposed || this.worker !== worker || !worker) return;
+        if (buf) worker.postMessage({ type: 'stems', stems: [buf] } satisfies ScoreWorkerIn);
+      }
+    })();
   }
 
   private requestChunk(durationSec: number): void {
@@ -254,6 +292,7 @@ export class ScoreStreamEngine {
       if (this.disposed) return;
       this.sampleRate = 32000;
       await this.bootWorker(mod, this.sampleRate, this.renderedUntilSec);
+      this.sendStems();
       this.pump();
     } catch (e) {
       console.warn('[endless-hour] sample-rate step-down failed:', e);

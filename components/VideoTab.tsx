@@ -160,7 +160,9 @@ const VideoCard: React.FC<{
     >
       {menu.node}
       {/* Thumbnail */}
-      <div className={`relative overflow-hidden rounded-2xl bg-white/5 ring-1 ring-white/5 mb-3 ${
+      {/* Card radius 24 (plajah-ds --pj-radius-lg). Opaque #020202 ground so nothing behind the card shows
+          through the image; isolate keeps the hover scale clipped to the rounded corners. */}
+      <div className={`relative overflow-hidden isolate rounded-[24px] bg-[#020202] ring-1 ring-white/[0.09] mb-3 ${
         size === 'wide' ? 'aspect-[16/7]' : 'aspect-video'
       }`}>
         <MediaThumb
@@ -177,23 +179,23 @@ const VideoCard: React.FC<{
             loading="lazy"
           />
         )}
-        {/* Hover glass overlay */}
-        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-all duration-300 flex items-center justify-center backdrop-blur-0 group-hover:backdrop-blur-[1px]">
-          <div className="w-12 h-12 rounded-full bg-white/0 group-hover:bg-white/20 border-2 border-white/0 group-hover:border-white/60 flex items-center justify-center transition-all duration-300 scale-75 group-hover:scale-100">
+        {/* Hover: a light dim and a glass play button. The thumbnail itself is never blurred. */}
+        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors duration-300 flex items-center justify-center">
+          <div className="w-12 h-12 rounded-full bg-[#020202]/0 group-hover:bg-[#020202]/55 border border-white/0 group-hover:border-white/40 flex items-center justify-center transition-all duration-300 scale-75 group-hover:scale-100">
             <Play fill="white" size={18} className="ml-0.5 opacity-0 group-hover:opacity-100 transition-opacity" />
           </div>
         </div>
         {/* Badges */}
         {isLive && (
-          <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 px-2.5 py-1 bg-red-600 rounded-lg text-[8px] font-black uppercase tracking-widest shadow-xl">
+          <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 px-2.5 py-1 bg-red-600 rounded-full text-[8px] font-black uppercase tracking-widest shadow-xl">
             <div className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" /> Live
           </div>
         )}
         {isReplay && (
-          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-black/70 backdrop-blur-md rounded-lg text-[8px] font-black uppercase tracking-widest shadow-xl">Replay</div>
+          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-[#020202]/70 border border-white/[0.09] rounded-full text-[8px] font-black uppercase tracking-widest">Replay</div>
         )}
         {isMV && !isReplay && (
-          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-small-orange/90 backdrop-blur-md rounded-lg text-[8px] font-black uppercase tracking-widest shadow-xl">
+          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-small-orange/90 rounded-full text-[8px] font-black uppercase tracking-widest">
             MV
           </div>
         )}
@@ -202,7 +204,7 @@ const VideoCard: React.FC<{
           <div className="absolute bottom-9 left-2.5"><ScheduledBadge video={video as any} /></div>
         )}
         {/* Duration / views pill */}
-        <div className="absolute bottom-2.5 right-2.5 px-2 py-1 bg-black/70 backdrop-blur-md rounded-md text-[8px] font-black tracking-widest text-white/80">
+        <div className="absolute bottom-2.5 right-2.5 px-2 py-1 bg-[#020202]/70 border border-white/[0.09] rounded-full text-[8px] font-black tracking-widest text-white/80">
           {(video as any).playsCount ? `${(video as any).playsCount}` : '—'} views
         </div>
         {/* Edit details: title, description, thumbnail, visibility, Shorts, playlists, Story Intelligence (owner only) */}
@@ -210,7 +212,7 @@ const VideoCard: React.FC<{
           <button
             onClick={(e) => { e.stopPropagation(); openVideoStudio(video.id); }}
             aria-label="Edit details"
-            className="absolute top-2.5 right-12 w-8 h-8 rounded-xl bg-black/60 backdrop-blur-md border border-white/20 flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-small-orange/80 hover:border-small-orange/60"
+            className="absolute top-2.5 right-12 w-8 h-8 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-small-orange/80 hover:border-small-orange/60"
             title="Edit details"
           >
             <Pencil size={13} className="text-white" />
@@ -220,7 +222,7 @@ const VideoCard: React.FC<{
         {isCardOwner && !isLive && (
           <label
             onClick={(e) => e.stopPropagation()}
-            className="absolute top-2.5 right-2.5 w-8 h-8 rounded-xl bg-black/60 backdrop-blur-md border border-white/20 flex items-center justify-center cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity hover:bg-small-orange/80 hover:border-small-orange/60"
+            className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity hover:bg-small-orange/80 hover:border-small-orange/60"
             title="Change Thumbnail"
           >
             <Camera size={13} className="text-white" />

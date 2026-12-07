@@ -62,6 +62,34 @@ interface ActiveRig {
   nextVoiceId: number;
 }
 
+/** A decoded vocal stem (vocalStems.ts), mono PCM at its own rate. */
+export interface StemBuffer { id: string; sampleRate: number; data: Float32Array }
+
+interface StemVoice {
+  data: Float32Array;
+  pos: number;
+  step: number;
+  startFrame: number;
+  fadeStart: number;
+  fadeLen: number;
+  gL: number;
+  gR: number;
+  rev: number;
+}
+
+/** LAME's encoder + decoder delay at 24 kHz, which decodeAudioData keeps. */
+const STEM_MP3_DELAY_SEC = 0.048;
+const STEM_FADE_SEC = 1.5;
+
+/** Fold a note into a rig's range by octaves (fallback voices have their own ranges). */
+function foldToRig(note: number, id: ChannelRigId): number {
+  const spec = CHANNEL_RIGS[id];
+  let n = note;
+  while (n > spec.ceiling) n -= 12;
+  while (n < spec.floor) n += 12;
+  return n;
+}
+
 const BLOCK = 256;
 /** Retire idle WASM instances after 10 s of silence so memory stays lean. */
 const IDLE_RETIRE_SEC = 10;
@@ -81,6 +109,8 @@ export class ScoreRendererCore {
   private readonly bowls: SanctuaryBowlEngine;
   private readonly rigs = new Map<ChannelRigId, ActiveRig>();
   private readonly sanctuaryUsed = new Set<SanctuaryVoiceKind>();
+  private readonly stems = new Map<string, StemBuffer>();
+  private stemVoices: StemVoice[] = [];
   private tuning: SoundTuning;
 
   /** Global sample clock from t = 0 of the score (monotonically advances per chunk). */
@@ -139,10 +169,13 @@ export class ScoreRendererCore {
 
     if (preRollSec > 0) {
       // Seed any sustained pad/drone/bowl/bass notes that began before renderOriginSec and are still held
-      for (const e of score.events) {
-        if (e.at >= renderOriginSec) break;
-        const left = e.at + e.holdSec - renderOriginSec;
+      for (const e0 of score.events) {
+        if (e0.at >= renderOriginSec) break;
+        const left = e0.at + e0.holdSec - renderOriginSec;
         if (left < 1.0) continue;
+        // a stem already under way when we join: its CANTUS fallback carries the rest of the breath
+        if (e0.rig === 'vocalStem' && !e0.fallback) continue;
+        const e = e0.rig === 'vocalStem' ? { ...e0, rig: e0.fallback!, note: foldToRig(e0.note, e0.fallback!) } : e0;
         if (isSanctuaryRig(e.rig)) {
           this.bowls.scheduleNote(
             e.rig, e.note, e.velocity * 0.85, e.pan,
@@ -160,6 +193,66 @@ export class ScoreRendererCore {
       // Run the silent pre-roll to warm WASM state, bowls, and hall reverb tail
       this.renderChunk(preRollSec);
     }
+  }
+
+  /** Hand over decoded vocal stems; events reaching a stem that isn't here use their fallback. */
+  setStems(list: StemBuffer[]): void {
+    for (const b of list) if (b && b.data?.length) this.stems.set(b.id, b);
+  }
+
+  get stemCount(): number {
+    return this.stems.size;
+  }
+
+  /** Start a vocal stem voice for this event; false when the stem isn't loaded. */
+  private scheduleStem(e: ScoreEvent, onFrame: number, offFrame: number, knob: number): boolean {
+    const buf = e.stem ? this.stems.get(e.stem) : undefined;
+    if (!buf) return false;
+    const spec = CHANNEL_RIGS.vocalStem;
+    const sr = this.sampleRate;
+    const g = spec.gain * knob * Math.min(1.4, e.velocity / 0.45) * 1.18;
+    const [pL, pR] = panGains(e.pan * 0.45);
+    this.stemVoices.push({
+      data: buf.data,
+      pos: STEM_MP3_DELAY_SEC * buf.sampleRate,
+      step: (buf.sampleRate / sr) * Math.pow(2, (e.stemSemis ?? 0) / 12),
+      startFrame: onFrame,
+      fadeStart: offFrame,
+      fadeLen: Math.round(STEM_FADE_SEC * sr),
+      gL: g * pL,
+      gR: g * pR,
+      rev: spec.reverbSend,
+    });
+    return true;
+  }
+
+  /** Mix the active stem voices into the dry/wet buses for one block starting at `frame0`. */
+  private renderStemBlock(frame0: number, n: number): void {
+    if (!this.stemVoices.length) return;
+    let alive = 0;
+    for (let v = 0; v < this.stemVoices.length; v++) {
+      const sv = this.stemVoices[v];
+      const d = sv.data;
+      let ended = false;
+      for (let i = 0; i < n; i++) {
+        const f = frame0 + i;
+        if (f < sv.startFrame) continue;
+        const i0 = sv.pos | 0;
+        if (i0 + 1 >= d.length) { ended = true; break; }
+        let s = d[i0] + (d[i0 + 1] - d[i0]) * (sv.pos - i0);
+        if (f >= sv.fadeStart) {
+          const k = 1 - (f - sv.fadeStart) / sv.fadeLen;
+          if (k <= 0) { ended = true; break; }
+          s *= k * k;
+        }
+        sv.pos += sv.step;
+        const sL = s * sv.gL, sR = s * sv.gR;
+        this.dryL[i] += sL; this.dryR[i] += sR;
+        this.wetL[i] += sL * sv.rev; this.wetR[i] += sR * sv.rev;
+      }
+      if (!ended) this.stemVoices[alive++] = sv;
+    }
+    this.stemVoices.length = alive;
   }
 
   get currentTimeSec(): number {
@@ -273,6 +366,7 @@ export class ScoreRendererCore {
 
     // Track which WASM rigs receive a fresh event inside this chunk
     const chunkActiveWasm = new Set<ChannelRigId>();
+    let stemStarted = false;
     this.sanctuaryUsed.clear();
 
     // Schedule all score events landing in [startSec, endSec)
@@ -289,6 +383,14 @@ export class ScoreRendererCore {
       const onFrame = Math.max(startFrame, Math.round(e.at * sr));
       const offFrame = Math.max(onFrame + 64, Math.round((e.at + e.holdSec) * sr));
 
+      // Vocal stems: the sung sample if it's loaded, else the CANTUS fallback (runs just rest).
+      if (e.rig === 'vocalStem') {
+        if (this.scheduleStem(e, onFrame, offFrame, knob)) { stemStarted = true; continue; }
+        if (!e.fallback) continue;
+        this.scheduleWasm({ ...e, rig: e.fallback, note: foldToRig(e.note, e.fallback) }, mov, startSec, startFrame, onFrame, offFrame, chunkActiveWasm);
+        continue;
+      }
+
       // Pure-DSP Sanctuary Sound-Healing voices (crystalBowl, tibetanBowl, breathDrone, softPulse)
       if (isSanctuaryRig(e.rig)) {
         const spec = CHANNEL_RIGS[e.rig];
@@ -304,18 +406,7 @@ export class ScoreRendererCore {
         continue;
       }
 
-      const evMov = this.movementAt(e.at) ?? mov;
-      const rig = this.ensureRig(e.rig, evMov, startSec);
-      // If this WASM rig was skipped during prior silent chunks, fast-forward its transport cleanly!
-      if (rig.syncedFrame < startFrame) {
-        rig.x.pa_reset_transport(rig.eng, startFrame);
-        rig.syncedFrame = startFrame;
-      }
-      const vid = rig.nextVoiceId++;
-      rig.x.pa_schedule_note_on(rig.eng, e.note, e.velocity, vid, onFrame);
-      rig.x.pa_schedule_note_off(rig.eng, vid, offFrame);
-      rig.lastNoteEndSec = Math.max(rig.lastNoteEndSec, e.at + e.holdSec);
-      chunkActiveWasm.add(e.rig);
+      this.scheduleWasm(e, mov, startSec, startFrame, onFrame, offFrame, chunkActiveWasm);
     }
 
     // Snapshot ONLY WASM rigs that actually have active sound or ringing tails in [startSec, endSec)!
@@ -354,6 +445,9 @@ export class ScoreRendererCore {
 
       // 1. Sanctuary Singing Bowls, Breath-Paced Drone & Organic Felt Pulse (>20,000× RT!)
       this.bowls.renderBlock(this.dryL, this.dryR, this.wetL, this.wetR, n, 1.0, 0.76);
+
+      // 1b. Vocal stems (sung samples, resampled + repitched)
+      this.renderStemBlock(startFrame + done, n);
 
       // 2. Active Chora WASM instruments (AURA, ONDA, VOLTA, LYRA, ARCO, BAJO, SOMA)
       for (let rIdx = 0; rIdx < activeList.length; rIdx++) {
@@ -419,6 +513,7 @@ export class ScoreRendererCore {
     const activeIds: ChannelRigId[] = [
       ...this.sanctuaryUsed.values(),
       ...activeList.map((a) => a.rig.id),
+      ...(stemStarted || this.stemVoices.length ? (['vocalStem'] as ChannelRigId[]) : []),
     ];
 
     return {
@@ -435,10 +530,31 @@ export class ScoreRendererCore {
     };
   }
 
+  /** Schedule one note on its WASM rig (creating / fast-forwarding the instance as needed). */
+  private scheduleWasm(
+    e: ScoreEvent, mov: ScoreMovement | null, startSec: number, startFrame: number,
+    onFrame: number, offFrame: number, active: Set<ChannelRigId>,
+  ): void {
+    const evMov = this.movementAt(e.at) ?? mov;
+    const rig = this.ensureRig(e.rig, evMov, startSec);
+    // If this WASM rig was skipped during prior silent chunks, fast-forward its transport cleanly!
+    if (rig.syncedFrame < startFrame) {
+      rig.x.pa_reset_transport(rig.eng, startFrame);
+      rig.syncedFrame = startFrame;
+    }
+    const vid = rig.nextVoiceId++;
+    rig.x.pa_schedule_note_on(rig.eng, e.note, e.velocity, vid, onFrame);
+    rig.x.pa_schedule_note_off(rig.eng, vid, offFrame);
+    rig.lastNoteEndSec = Math.max(rig.lastNoteEndSec, e.at + e.holdSec);
+    active.add(e.rig);
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.bowls.clear();
+    this.stemVoices = [];
+    this.stems.clear();
     for (const rig of this.rigs.values()) {
       try { rig.x.pa_destroy(rig.eng); } catch { /* gone */ }
     }

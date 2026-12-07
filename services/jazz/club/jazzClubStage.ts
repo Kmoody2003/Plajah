@@ -27,6 +27,7 @@ import { ClubCast } from './clubCast';
 import { createClubMats, type ClubMats } from './clubInstruments';
 import { ClubLights } from './clubLighting';
 import { buildClubRoom, type ClubRoom } from './clubRoom';
+import { ClubSinger } from './clubSinger';
 import { clubVenueFor, type ClubVenueId, type ClubVenueSpec } from './clubVenues';
 
 export interface ClubTune {
@@ -110,6 +111,8 @@ export class JazzClubStage {
   private readonly director = new ClubCameraDirector();
   private readonly mats: ClubMats;
   private cast: ClubCast;
+  private singer: ClubSinger;
+  private singerTimer = 0;
   private readonly rooms = new Map<ClubVenueId, Promise<ClubRoom>>();
   private room: ClubRoom | null = null;
   private spec: ClubVenueSpec = clubVenueFor('blue-cellar');
@@ -161,6 +164,8 @@ export class JazzClubStage {
     this.mats = createClubMats(undefined);
     this.cast = new ClubCast(this.mats);
     this.scene.add(this.cast.group);
+    this.singer = new ClubSinger(this.mats, this.cast.instrGeos);
+    this.scene.add(this.singer.group);
     this.applyLevel();
     this.resizeObs = new ResizeObserver(() => this.resize());
     this.resizeObs.observe(container);
@@ -184,6 +189,9 @@ export class JazzClubStage {
       (this.mats.bandFront as THREE.MeshStandardMaterial).map = (room.group.userData.bandFront as THREE.Texture) ?? null;
       (this.mats.bandFront as THREE.MeshStandardMaterial).needsUpdate = true;
     }
+    this.singer.setVenue(spec);
+    // the singer is dressed in the background once the band has had its turn, ready for her first song
+    if (!this.singerTimer) this.singerTimer = window.setTimeout(() => { if (!this.disposed) void this.singer.preload(); }, 12000);
     room.setAccent(tune.style?.look.glow ?? '#6aa0ff');
     const rigs = [...new Set(tune.events.map((e) => e.rig))].sort();
     const key = `${spec.id}|${rigs.join(',')}`;
@@ -207,6 +215,11 @@ export class JazzClubStage {
     return p;
   }
 
+  /** The singer walks on (true) or off (false) now; `instant` puts her there (a viewer joining mid-song). */
+  cueSinger(on: boolean, instant = false): void {
+    this.singer.cue(on, instant);
+  }
+
   /** Warm the next stop's room in the background (between tunes), so the swap is instant. */
   prewarm(venue: string): void {
     void this.roomFor(clubVenueFor(venue));
@@ -226,6 +239,7 @@ export class JazzClubStage {
     const shadows = this.level === 0;
     this.lights.setShadows(shadows);
     this.cast.setShadows(shadows);
+    this.singer.setShadows(shadows);
     this.renderer.shadowMap.enabled = shadows;
     this.resize();
   }
@@ -290,11 +304,21 @@ export class JazzClubStage {
       playing, applauding: inp.applauding, brushes: st?.drums === 'brushes', perfLevel: this.level, frameNo: this.frameNo,
     });
 
-    const focus = this.cast.headOf(focusRig);
-    const anchors = this.anchors(focus, focusRig);
+    this.singer.update({
+      t: wall, dt, beatSec, energy: inp.energy, kind: marker?.kind ?? null, playing, applauding: inp.applauding,
+    });
+
+    // the singer takes the light while she walks and while she sings (the lead horn lays out under her)
+    const sg = this.singer;
+    const singerLit = sg.present && (sg.walking || sg.leaving || sg.singing(marker?.kind ?? null));
+    const focus = singerLit ? sg.headPos() : this.cast.headOf(focusRig);
+    const anchors = this.anchors(focus, singerLit ? null : focusRig);
+    if (singerLit) anchors.focusKind = 'horn';
     this.lights.update({
       t: wall, dt, energy: inp.energy, beat, kind: marker?.kind ?? null, sectionAge, focus,
       standCentre: anchors.standCentre, playing, applauding: inp.applauding,
+      // picked up as she enters, a slow fade as she leaves
+      follow: sg.leaving ? { level: 0, fadeSec: 2.6 } : sg.walking ? { level: 0.85, fadeSec: 1.0 } : undefined,
     });
     const cam = this.director.update({
       t: wall, dt, spec: this.spec, bounds: this.room.bounds, anchors, sectionIndex: mIdx, kind: marker?.kind ?? null,
@@ -368,7 +392,9 @@ export class JazzClubStage {
   dispose(): void {
     this.disposed = true;
     this.resizeObs.disconnect();
+    window.clearTimeout(this.singerTimer);
     this.cast.dispose();
+    this.singer.dispose();
     this.lights.dispose();
     for (const p of this.rooms.values()) void p.then((r) => r.dispose());
     this.envMap.dispose();

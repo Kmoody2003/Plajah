@@ -1,9 +1,10 @@
 // Plajah Social header: wordmark, search and Create on top; For You / Following / News and Sources below.
 // Sticky inside the page scroller. Everything that used to be its own tab or chip lives in the two menus here.
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Bookmark, ChevronDown, Clock, Columns2, Gamepad2, Heart, MessageSquare, Mic, Plus, Radio, Search, SlidersHorizontal, Sparkles, User, Users, X } from 'lucide-react';
+import type { LaunchApp } from '../../services/social/launch';
+import { ArrowLeft, BookOpen, Bookmark, ChevronDown, Clapperboard, Clock, Columns2, Factory, FilePlus2, Film, Gamepad2, Music2, Video, Heart, MessageSquare, Mic, Plus, Radio, Search, SlidersHorizontal, Sparkles, User, Users, X } from 'lucide-react';
 
-export type SocialLens = 'ALL' | 'FOLLOWING' | 'NEWS';
+export type SocialLens = 'ALL' | 'FOLLOWING' | 'NEWS' | 'FRONT' | 'LEARN' | 'ELEVATE';
 export interface SocialSource { id: string; label: string; detail: string; color: string; on: boolean }
 
 const MenuItem: React.FC<{ icon: React.ReactNode; label: string; detail?: string; on?: boolean; onClick: () => void }> = ({ icon, label, detail, on, onClick }) => (
@@ -34,6 +35,10 @@ interface Props {
     post: () => void; today: () => void; story: () => void; room: () => void; talk: () => void; goLive: () => void;
     /** Post a Plajah game people can play right in the timeline. */
     game?: () => void;
+    /** Walk into an app's maker: Chora Studio, Reello upload, a Cinema watch party, Lorea's book studio. */
+    makeIn?: (app: LaunchApp) => void;
+    /** New document (Tela), Make a movie or video (Fabula), Build something real (Plajah Build). */
+    newDoc?: () => void; movie?: () => void; build?: () => void;
     myPosts: () => void; liked: () => void; saved: () => void; people: () => void; controls: () => void; dual: () => void; sync: () => void;
   };
 }
@@ -69,7 +74,7 @@ const SocialHeader: React.FC<Props> = ({
       </div>
       <div className="pj-social-sub">
         <nav className="pj-social-seg" aria-label="Feed views">
-          {([['ALL', 'For You'], ['FOLLOWING', 'Following'], ['NEWS', 'News']] as const).map(([id, label]) => (
+          {([['ALL', 'For You'], ['FOLLOWING', 'Following'], ['NEWS', 'News'], ['FRONT', 'Front Row'], ['LEARN', 'Learn'], ['ELEVATE', 'Elevate']] as const).map(([id, label]) => (
             <button key={id} type="button" aria-current={lens === id ? 'page' : undefined} onClick={() => onLens(id)}>{label}</button>
           ))}
         </nav>
@@ -85,6 +90,7 @@ const SocialHeader: React.FC<Props> = ({
 
       {menu === 'create' && (
         <div className="pj-social-menu" role="menu">
+          {on.newDoc && <MenuItem icon={<FilePlus2 size={17} />} label="New document" detail="A blank page in Tela" onClick={pick(on.newDoc)} />}
           <MenuItem icon={<MessageSquare size={17} />} label="Post" detail="Share with your audience" onClick={pick(on.post)} />
           <MenuItem icon={<Clock size={17} />} label="Today" detail="Gone in 24 hours" onClick={pick(on.today)} />
           <MenuItem icon={<Sparkles size={17} />} label="Story" detail="Photos and clips at the top" onClick={pick(on.story)} />
@@ -92,6 +98,17 @@ const SocialHeader: React.FC<Props> = ({
           <MenuItem icon={<Mic size={17} />} label="Start a live talk" detail="A hosted conversation" onClick={pick(on.talk)} />
           <MenuItem icon={<Radio size={17} />} label="Go live" detail="Video to your followers" onClick={pick(on.goLive)} />
           {on.game && <MenuItem icon={<Gamepad2 size={17} />} label="Post a game" detail="Playable right in the timeline" onClick={pick(on.game)} />}
+          {on.makeIn && (
+            <>
+              <h4>Make it in an app</h4>
+              <MenuItem icon={<Music2 size={17} />} label="Make a song" detail="Chora Studio" onClick={pick(() => on.makeIn!('chora'))} />
+              <MenuItem icon={<Clapperboard size={17} />} label="Post a video or short" detail="Reello upload" onClick={pick(() => on.makeIn!('reello'))} />
+              {on.movie && <MenuItem icon={<Video size={17} />} label="Make a movie or video" detail="Edit and produce in Fabula" onClick={pick(on.movie)} />}
+              <MenuItem icon={<Film size={17} />} label="Start a watch party" detail="Pick a title in Cinema" onClick={pick(() => on.makeIn!('cinema'))} />
+              <MenuItem icon={<BookOpen size={17} />} label="Write" detail="Lorea book studio" onClick={pick(() => on.makeIn!('lorea'))} />
+              {on.build && <MenuItem icon={<Factory size={17} />} label="Build something real" detail="Plajah Build" onClick={pick(on.build)} />}
+            </>
+          )}
         </div>
       )}
 

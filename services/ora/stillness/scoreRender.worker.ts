@@ -4,7 +4,7 @@
 // completely off the real-time AudioContext render thread. Rendered Float32 stereo chunks are
 // transferred zero-copy back to ScoreStreamEngine for sample-exact AudioBufferSourceNode playback.
 
-import { ScoreRendererCore, type SerializedEndlessScore } from './scoreRendererCore';
+import { ScoreRendererCore, type SerializedEndlessScore, type StemBuffer } from './scoreRendererCore';
 import type { SoundTuning } from './soundTuning';
 
 export type ScoreWorkerIn =
@@ -25,6 +25,11 @@ export type ScoreWorkerIn =
   | {
       type: 'tuning';
       tuning: Partial<SoundTuning>;
+    }
+  | {
+      /** Decoded vocal stems (PCM transferred); kept across re-inits at a new sample rate. */
+      type: 'stems';
+      stems: StemBuffer[];
     }
   | {
       type: 'dispose';
@@ -56,6 +61,7 @@ export type ScoreWorkerOut =
     };
 
 let core: ScoreRendererCore | null = null;
+const stemBank: StemBuffer[] = [];
 
 const post = (msg: ScoreWorkerOut, transfer?: Transferable[]) => {
   (self as unknown as { postMessage: (m: unknown, t?: Transferable[]) => void }).postMessage(msg, transfer);
@@ -68,7 +74,11 @@ self.onmessage = (ev: MessageEvent<ScoreWorkerIn>) => {
     if (msg.type === 'init') {
       core?.dispose();
       core = new ScoreRendererCore(msg.module, msg.score, msg.sampleRate, msg.startSec, msg.tuning);
+      if (stemBank.length) core.setStems(stemBank);
       post({ type: 'ready', sampleRate: msg.sampleRate });
+    } else if (msg.type === 'stems') {
+      stemBank.push(...msg.stems);
+      core?.setStems(msg.stems);
     } else if (msg.type === 'tuning') {
       core?.updateTuning(msg.tuning);
     } else if (msg.type === 'render') {

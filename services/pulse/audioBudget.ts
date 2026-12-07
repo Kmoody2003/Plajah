@@ -28,6 +28,9 @@ export interface AudioBudgetEnv {
   hasAudioWorklet?: boolean;
   hardwareConcurrency?: number;
   deviceMemory?: number;
+  /** An Android phone/tablet on flagship silicon (Snapdragon 8 Gen 2+, Dimensity 9000+, Tensor G3+)
+   *  with 8 GB+ RAM and WebAssembly SIMD: strong enough to start on the real WASM instruments. */
+  strongMobile?: boolean;
 }
 
 export interface AudioTierCapabilities {
@@ -106,6 +109,9 @@ export function provisionalAudioTier(env: AudioBudgetEnv): PulseAudioTier {
   if (env.hasAudioWorklet === false) return 'tv-fast';
   if (env.perfTier === 'low') return 'tv-fast';
   if (env.isTV) return 'tv-fast';
+  // Flagship Android starts on the real instruments; the Auto ladder still steps it down (and
+  // remembers that) if a phrase prints too slowly or the phone heats up.
+  if (env.isAndroid && env.strongMobile) return 'tv-hybrid';
   if (env.isAndroid) return 'tv-fast';
   if (env.perfTier === 'medium') return 'tv-hybrid';
   if (typeof env.deviceMemory === 'number' && env.deviceMemory <= 4) return 'tv-hybrid';
@@ -133,7 +139,8 @@ export function canBufferStudio(env: AudioBudgetEnv): boolean {
  *  not stick); TVs and phones start where they last settled, so they never stall on a cold start. */
 export function startingPulseTier(env: AudioBudgetEnv): PulseAudioTier {
   const fresh = provisionalAudioTier(env);
-  if (fresh !== 'tv-fast') return fresh;
+  // Phones keep where they last settled, so a flagship that had to step down doesn't re-stall.
+  if (fresh !== 'tv-fast' && !env.strongMobile) return fresh;
   return readStoredPulseTier() ?? fresh;
 }
 
@@ -286,5 +293,32 @@ export function detectDeviceAudioEnv(perfTier: PerfTier): AudioBudgetEnv {
     hasAudioWorklet,
     hardwareConcurrency: navigator.hardwareConcurrency,
     deviceMemory: nav.deviceMemory,
+    strongMobile: isAndroid && !isTV && hasAudioWorklet && simdOk() && isFlagshipAndroidSilicon(readAndroidHardware()),
   };
+}
+
+interface InjectedAndroidHardware {
+  socModel?: string; socManufacturer?: string; hardware?: string; gpuRenderer?: string; totalMemMb?: number;
+}
+
+/** The SoC snapshot the Plajah APK injects (PlajahGameRuntimePlugin.kt). Absent in plain Chrome. */
+function readAndroidHardware(): InjectedAndroidHardware | null {
+  if (typeof window === 'undefined') return null;
+  const hw = (window as unknown as { __plajahAndroidHardware?: InjectedAndroidHardware }).__plajahAndroidHardware;
+  return hw && typeof hw === 'object' ? hw : null;
+}
+
+const SIMD_PROBE = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
+function simdOk(): boolean {
+  try { return typeof WebAssembly !== 'undefined' && WebAssembly.validate(SIMD_PROBE); } catch { return false; }
+}
+
+/** Snapdragon 8 Gen 2 and newer (SM855x+, Adreno 740+/8xx), MediaTek Dimensity 9000+ (MT698x/699x),
+ *  Google Tensor G3+, Samsung Exynos 2400+ — with at least 8 GB of RAM. 8 Gen 1 and older throttle
+ *  too hard for sustained WASM synthesis and stay on TV Native. */
+export function isFlagshipAndroidSilicon(hw: InjectedAndroidHardware | null): boolean {
+  if (!hw) return false;
+  if (typeof hw.totalMemMb === 'number' && hw.totalMemMb < 7200) return false;
+  const s = `${hw.socModel ?? ''} ${hw.socManufacturer ?? ''} ${hw.hardware ?? ''} ${hw.gpuRenderer ?? ''}`.toLowerCase();
+  return /\bsm8(5[5-9]|[6-9]\d)\d\b|adreno[^0-9]*(7[4-9]\d|8\d\d)|snapdragon\s*8\s*(gen\s*[2-9]|elite)|\bmt69(8|9)\d\b|dimensity\s*9\d{3}|tensor\s*g[3-9]|\bzuma|\blaguna|exynos\s*2[4-9]\d\d|\bs5e99[4-9]\d\b/.test(s);
 }

@@ -1,5 +1,6 @@
 import type { GameId as KithGameId } from '../components/kithParty/catalog';
 import type { AnyLiveKind } from '../services/liveGames/client';
+import { LEGEND_OF_ELOHIM_WORLD_ID } from './officialWorlds';
 
 export type PlajahGameCategory =
   | 'ERA_CLASH'
@@ -67,6 +68,8 @@ export interface PlajahGameEntry {
   coverGlyph?: string;
   /** Captured gameplay commercial (MP4/WebM). Until it exists the page shows the animated scene spot. */
   commercialVideoUrl?: string;
+  /** The Plajah World this game lives in (worlds/{id}). The game <-> world link runs through services/gameWorldBridge.ts. */
+  worldId?: string;
 }
 
 export const PLAJAH_GAMES_CATALOG: PlajahGameEntry[] = [
@@ -150,6 +153,7 @@ export const PLAJAH_GAMES_CATALOG: PlajahGameEntry[] = [
   // ── ERA CLASH: 3D CAMPAIGN MODE ───────────────────────────────────────────
   {
     id: 'era-clash-3d',
+    worldId: LEGEND_OF_ELOHIM_WORLD_ID,
     commercialVideoUrl: '/games/commercials/era-clash-3d.mp4',
     title: 'Era Clash: Tales of the Ages (3D)',
     subtitle: 'Full 3D Action-Adventure Campaign · WebGPU / Three.js',
@@ -227,6 +231,7 @@ export const PLAJAH_GAMES_CATALOG: PlajahGameEntry[] = [
   // ── RAVENCREST (CURRENT LIVE BUILD) ───────────────────────────────────────
   {
     id: 'ravencrest',
+    worldId: LEGEND_OF_ELOHIM_WORLD_ID,
     commercialVideoUrl: '/games/commercials/ravencrest.mp4',
     title: 'Ravencrest',
     subtitle: 'Gothic 3D Horror-Adventure · Current Live Build',
@@ -303,6 +308,7 @@ export const PLAJAH_GAMES_CATALOG: PlajahGameEntry[] = [
   // ── PLAJAH MOTORSPORT: APEX (open-world racing, Plajah first-party; id stays apex-elohim for saves and links) ─────────────────────────
   {
     id: 'apex-elohim',
+    worldId: LEGEND_OF_ELOHIM_WORLD_ID,
     title: 'Plajah Motorsport: Apex',
     subtitle: 'Pre-alpha · Open-world racing · Ironport streets, the Great Lakes coast, dynamic weather · Plajah Music Festival coming',
     category: 'ADVENTURE_3D',
@@ -354,6 +360,7 @@ export const PLAJAH_GAMES_CATALOG: PlajahGameEntry[] = [
   // ── RIFT REALM (rhythm shooter, Plajah first-party; bridge config 'rift-realm' in first-party-games) ─────────────────
   {
     id: 'rift-realm',
+    worldId: LEGEND_OF_ELOHIM_WORLD_ID,
     title: 'Vesselbound',
     subtitle: 'Very early build · Third-person rhythm shooter · Elderwood Hollow under a nebula and aurora sky',
     category: 'ADVENTURE_3D',
@@ -452,6 +459,7 @@ export const PLAJAH_GAMES_CATALOG: PlajahGameEntry[] = [
   // ── PROJECT FIRSTLIGHT (Plajah Sports 3D football; same game as the Sports page) ─────────────────
   {
     id: 'firstlight',
+    worldId: LEGEND_OF_ELOHIM_WORLD_ID,
     title: 'Project Firstlight',
     subtitle: 'Early build · Plajah Sports 3D football · SOL League simulation and Fever Jam arcade',
     category: 'ADVENTURE_3D',

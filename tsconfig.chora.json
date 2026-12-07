@@ -1,0 +1,26 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "incremental": false
+  },
+  "include": [
+    "services/chora/journeyShape.ts",
+    "services/chora/discoverCuration.ts",
+    "components/chora/EnergyCurve.tsx",
+    "components/chora/ChoraDiscover.tsx",
+    "components/chora/JourneyBuilder.tsx",
+    "tests/choraJourneys.test.ts",
+    "components/chora/ArtistElsewhere.tsx",
+    "components/AudiusArtistPage.tsx",
+    "components/ChoraArtistPage.tsx",
+    "services/musicRecommender.ts",
+    "services/chora/artistEvents.ts",
+    "components/chora/ArtistEventsList.tsx",
+    "components/PersonalArtistPage.tsx",
+    "services/musicEnrichment.ts",
+    "tests/choraArtistEvents.test.ts",
+    "tests/choraPairings.test.ts"
+  ]
+}

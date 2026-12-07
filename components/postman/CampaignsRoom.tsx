@@ -167,7 +167,7 @@ const CampaignsRoom: React.FC<{ userEmail?: string }> = ({ userEmail }) => {
             initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }}
             role={notice.kind === 'error' ? 'alert' : 'status'}
             className="fixed bottom-6 right-6 z-[130] px-4 py-3 rounded-card border border-theme text-sm shadow-elev-4"
-            style={{ background: 'var(--card-bg)', backdropFilter: 'var(--blur-lg)' }}
+            style={{ background: 'var(--card-bg)', backdropFilter: 'var(--pj-glass-blur-lg)' }}
           >
             <span className={notice.kind === 'error' ? 'text-state-danger' : 'text-state-success'}>{notice.text}</span>
           </motion.div>

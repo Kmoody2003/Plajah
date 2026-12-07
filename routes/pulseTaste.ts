@@ -22,7 +22,7 @@ import { fsCreateOnce } from '../services/safety/safetyServerIo';
 import { planSet } from '../services/pulse/schedule';
 import { checkRemixWindow, parseRemixTicket, rebuildPulseSong } from '../services/pulse/remix';
 import {
-  isTasteDay, makeTaste, parseTasteSnapshot, rollTaste, shiftDay, songFeatures, tallyFromDoc, tasteDayOf, voteDelta,
+  isTasteDay, makeTaste, tasteTrends, parseTasteSnapshot, rollTaste, shiftDay, songFeatures, tallyFromDoc, tasteDayOf, voteDelta,
   type PulseTasteSnapshot,
 } from '../services/pulse/taste';
 
@@ -93,6 +93,15 @@ export function createPulseTasteRouter(deps: { authMiddleware: any; now?: () => 
     res.json({ day: snap.day, counts: snap.counts, votes: snap.votes });
   });
 
+  // What the channel has learned so far (today's frozen snapshot, aggregate counts only).
+  r.get('/trends', async (_req, res) => {
+    const day = tasteDayOf(now());
+    const snap = await loadTasteSnapshot(day, io, now());
+    if (!snap) return res.status(503).json({ error: 'No taste yet.' });
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    res.json({ day: snap.day, votes: Math.round(snap.votes), trends: tasteTrends(snap) });
+  });
+
   r.post('/vote', deps.authMiddleware, async (req: any, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     const uid = String(req.uid || '');
@@ -105,13 +114,15 @@ export function createPulseTasteRouter(deps: { authMiddleware: any; now?: () => 
     const at = now();
     const win = checkRemixWindow(ticket, at);
     if ('reason' in win && win.reason !== 'closed') return res.status(400).json({ error: 'That song has not played yet.' });
-    const plan = planSet(ticket.hourMs).tracks[ticket.index];
+    const hourSet = planSet(ticket.hourMs);
+    const plan = hourSet.tracks[ticket.index];
     const endMs = ticket.hourMs + Math.round((plan.startSec + plan.durationSec) * 1000);
     if (at > endMs + PULSE_VOTE_GRACE_MS) return res.status(410).json({ error: 'Voting on that song has closed.' });
 
     const taste = ticket.tasteDay ? await loadTasteSnapshot(ticket.tasteDay, io, at) : null;
     if (ticket.tasteDay && !taste) return res.status(503).json({ error: 'Could not reach Plajah. Try again.' });
-    const features = songFeatures(rebuildPulseSong({ hourMs: ticket.hourMs, index: ticket.index }, plan, taste ? makeTaste(taste) : null));
+    const songTaste = taste ? makeTaste(taste) : null;
+    const features = songFeatures(rebuildPulseSong({ hourMs: ticket.hourMs, index: ticket.index }, plan, songTaste), { booth: hourSet.booth, taste: songTaste });
 
     const voteId = `${uid}_${ticket.hourMs}_${ticket.index}`;
     const prev = await io.get(`pulseVotes/${voteId}`);

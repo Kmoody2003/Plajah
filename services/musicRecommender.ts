@@ -19,6 +19,7 @@ import {
 } from './audiusService';
 import { fetchAudiusLibrary, followedAudiusOwnerIds } from './audiusLibrary';
 import { getTasteVector, type TasteVector } from './tasteService';
+import { shapeJourney, estimateEnergy } from './chora/journeyShape';
 
 export interface UpNextItem { track: Track; album: Album; native: boolean; reason: string; }
 
@@ -266,7 +267,17 @@ export async function buildRadioQueue(
     audius = diversifyByKey(rawAudius, it => it.album.ownerId || norm(it.track.artist || it.album.artist));
   } catch { audius = []; }
 
-  return interleaveNativeFirst(native, audius, limit, nativePerAudius);
+  const picked = interleaveNativeFirst(native, audius, limit, nativePerAudius);
+  // Shape the picks into a journey: keep the same native/Audius blend, but order it so energy flows
+  // smoothly from the song that just played instead of jumping around.
+  const nativeShare = picked.length ? picked.filter(i => i.native).length / picked.length : 0;
+  const shaped = shapeJourney(picked, {
+    shape: 'steady',
+    length: picked.length,
+    share: nativeShare,
+    base: estimateEnergy(seedTrack),
+  });
+  return shaped.length === picked.length ? shaped.map(({ energy, mood, ...item }) => item as UpNextItem) : picked;
 }
 
 /** Drop the cached native catalog / signals (e.g. after a new upload or follow). */

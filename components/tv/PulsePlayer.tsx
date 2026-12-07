@@ -1,6 +1,8 @@
 // Channel 8.3, on screen. Like Endless Hour there is no url and no file: the set is made here.
 // Playout lives in services/fast/pulseBroadcast.ts; the picture is the Pulse lab's shader, behind
-// the same flash governor.
+// the same flash governor. The VJ council (services/pulse/vjCouncil.ts) designs a show per song:
+// each section plays either NoteField, drawn from the song's own notes, or one of the lab's
+// scenes, and arrives with a cut on the downbeat or a fade.
 
 import React, { useEffect, useRef, useState } from 'react';
 import { PulseBroadcast } from '../../services/fast/pulseBroadcast';
@@ -13,6 +15,12 @@ import { useResumeAudio } from './useResumeAudio';
 import { PulseRemixCard, type PulseRemixSong } from './PulseRemixCard';
 import { PulseVoteBar } from './PulseVoteBar';
 import { primePulseTaste } from '../../services/pulse/tasteClient';
+import { cueAt, designShow, type VjCue, type VjShow } from '../../services/pulse/vjCouncil';
+import { NoteFieldRenderer } from '../../services/visual/notefield/renderer';
+import { packFrame, type NoteFieldFrame } from '../../services/visual/notefield/score';
+import { noteFieldFromPulse } from '../../services/visual/notefield/fromPulse';
+import { LibraryRenderer, loadLibrary, workFor, type LibraryWork } from '../../services/visual/notefield/library';
+import { scoreSpectrum, type ScoreSpectrum } from '../../services/visual/notefield/scoreSpectrum';
 
 /** The lab's colours for the song structure bar; gold marks the section made for this screen. */
 const SEG: Record<string, string> = {
@@ -43,7 +51,16 @@ function createProgram(gl: WebGLRenderingContext) {
   const p = gl.getAttribLocation(prog, 'p');
   gl.enableVertexAttribArray(p);
   gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0);
-  return Object.fromEntries(UNIFORMS.map((n) => [n, gl.getUniformLocation(prog, n)])) as Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>;
+  const buf = gl.getParameter(gl.ARRAY_BUFFER_BINDING) as WebGLBuffer;
+  const U = Object.fromEntries(UNIFORMS.map((n) => [n, gl.getUniformLocation(prog, n)])) as Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>;
+  /** Make this program current again after another one (NoteField) drew. */
+  const bind = () => {
+    gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.enableVertexAttribArray(p);
+    gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0);
+  };
+  return { U, bind };
 }
 
 export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) => {
@@ -54,7 +71,7 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
   const [song, setSong] = useState<PulseTrack | null>(null);
   const [yours, setYours] = useState(false);
   const [ctx, setCtx] = useState<AudioContext | null>(null);
-  const [now, setNow] = useState<{ title: string; line: string } | null>(null);
+  const [now, setNow] = useState<{ title: string; line: string; liner?: string; show?: string } | null>(null);
   const [caption, setCaption] = useState<{ who: string; text: string } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [remix, setRemix] = useState<PulseRemixSong | null>(null);
@@ -89,20 +106,50 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
     const paletteFor = (t: PulseTrack): PulsePalette =>
       buildPulsePalette(station.seed, t.seed, { keyPc: t.keyPc, isVyra: t.isVyraSet, styleHueBias: t.style.hueBias });
     let palette = paletteFor(station.track);
+    // The VJ council's show for each song. A low-power screen gets the all-NoteField version.
+    const shows = new WeakMap<PulseTrack, VjShow>();
+    const showFor = (t: PulseTrack): VjShow => {
+      let sh = shows.get(t);
+      if (!sh) { sh = designShow(t, { role: station.role, lowPower: station.audioTier === 'tv-fast', taste: station.tasteFor(t), library: !!gl2 }); shows.set(t, sh); }
+      return sh;
+    };
     station.onTrack = (track, set) => {
       palette = paletteFor(track);
       setSong(track);
       setRemix({ ticket: station.remixTicket(), title: track.title });
-      setNow({ title: `${track.title} · ${track.style.name}`, line: `${set.title} · ${set.daypart.hosts}` });
+      const show = showFor(track);
+      setNow({
+        title: `${track.title} · ${track.style.name}`,
+        line: `${set.title} · ${set.daypart.hosts}${set.booth ? ` · DJ ${set.booth.lead.name}` : ''}`,
+        liner: set.booth ? `${set.tracks.find((p) => p.seed === track.seed)?.chapter ?? set.booth.chapters[0].name} · ${set.booth.liner}` : undefined,
+        show: `Visuals: ${show.vj.name} with ${show.artist.name}`,
+      });
     };
     station.onError = (m) => setFailed(m);
     station.setMuted(mutedRef.current);
     void audio.resume().catch(() => {});
     void station.start().catch((e) => { if (alive) setFailed(String((e as Error)?.message ?? e)); });
 
-    const governor = new FlashGovernor({ calm: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false });
-    const gl = canvas.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'low-power' });
-    const U = gl ? createProgram(gl) : null;
+    const calmMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const governor = new FlashGovernor({ calm: calmMotion });
+    // WebGL2 when the screen has it: it still runs the WebGL1 scenes and NoteField, and it can also
+    // play the visualizer library. Low-power screens stay on WebGL1 and never load the library.
+    const glOpts = { antialias: false, alpha: false, powerPreference: 'low-power' as const };
+    const gl2 = station.audioTier === 'tv-fast' ? null : (canvas.getContext('webgl2', glOpts) as WebGL2RenderingContext | null);
+    // WebGL2 runs every WebGL1 call, so the scenes and NoteField treat either as WebGL1.
+    const gl = (gl2 ?? canvas.getContext('webgl', glOpts)) as WebGLRenderingContext | null;
+    const pulseProg = gl ? createProgram(gl) : null;
+    const U = pulseProg?.U ?? null;
+    let field: NoteFieldRenderer | null = null;
+    try { field = gl ? new NoteFieldRenderer(gl) : null; } catch (e) { console.warn('[pulse] NoteField unavailable here:', e); }
+    let nfFrame: NoteFieldFrame | undefined;
+    // The visualizer library, loaded in the background the first time a WebGL2 screen starts.
+    let lib: { renderer: LibraryRenderer; bySet: Map<string, LibraryWork[]> } | null = null;
+    let spec: ScoreSpectrum | undefined;
+    if (gl2) void loadLibrary().then((l) => { if (alive) lib = { renderer: new LibraryRenderer(gl2, l.kit), bySet: l.bySet }; }).catch((e) => console.warn('[pulse] library unavailable:', e));
+    let cueNow: VjCue | null = null;
+    let cuePrev: VjCue | null = null;
+    let cueMix = 1;
     let sceneA: PulseSceneId = station.track.style.scene;
     let sceneB: PulseSceneId = sceneA;
     let blend = 1;
@@ -129,7 +176,7 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
       const unique = !!span.isUnique && !clock.inMix;
       if (unique !== inYours) { inYours = unique; setYours(unique); }
 
-      if (!gl || !U) return;
+      if (!gl || !U || !pulseProg) return;
       const safe = governor.step({
         timeSec: ms / 1000,
         bpm: clock.bpm,
@@ -151,24 +198,70 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
         canvas.height = h;
         gl.viewport(0, 0, w, h);
       }
-      gl.uniform2f(U.res, w, h);
-      gl.uniform1f(U.time, ms / 1000);
-      gl.uniform1f(U.beat, safe.beatVis);
-      gl.uniform1f(U.energy, safe.energy);
-      gl.uniform1f(U.kickM, safe.kickMotion);
-      gl.uniform1f(U.kickL, safe.kickLuma);
-      gl.uniform1f(U.drop, safe.drop);
-      gl.uniform1f(U.riser, safe.riser);
-      gl.uniform1f(U.uniqueAmt, safe.uniqueAura);
-      gl.uniform1f(U.variant, imprint.prismVariant);
-      gl.uniform1f(U.sceneA, SCENE_INDEX[sceneA]);
-      gl.uniform1f(U.sceneB, SCENE_INDEX[sceneB]);
-      gl.uniform1f(U.sceneMix, blend);
-      gl.uniform3fv(U.colA, palette.primary);
-      gl.uniform3fv(U.colB, palette.secondary);
-      gl.uniform3fv(U.colDeep, palette.deep);
-      gl.uniform3fv(U.colU, palette.uniqueAccent);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      // The show: which source this section plays, and how it arrives.
+      const cue = clock.inMix ? cueNow : cueAt(showFor(track), beat);
+      if (cue && cue !== cueNow) {
+        cuePrev = cueNow;
+        cueNow = cue;
+        cueMix = cue.arrive === 'cut' || !cuePrev ? 1 : 0;
+      }
+      cueMix = Math.min(1, cueMix + (clock.bpm / 60) / (station.targetFps * 1.5)); // a fade lasts 1.5 beats
+
+      const drawPulse = () => {
+        pulseProg.bind();
+        gl.uniform2f(U.res, w, h);
+        gl.uniform1f(U.time, ms / 1000);
+        gl.uniform1f(U.beat, safe.beatVis);
+        gl.uniform1f(U.energy, safe.energy);
+        gl.uniform1f(U.kickM, safe.kickMotion);
+        gl.uniform1f(U.kickL, safe.kickLuma);
+        gl.uniform1f(U.drop, safe.drop);
+        gl.uniform1f(U.riser, safe.riser);
+        gl.uniform1f(U.uniqueAmt, safe.uniqueAura);
+        gl.uniform1f(U.variant, imprint.prismVariant);
+        gl.uniform1f(U.sceneA, SCENE_INDEX[sceneA]);
+        gl.uniform1f(U.sceneB, SCENE_INDEX[sceneB]);
+        gl.uniform1f(U.sceneMix, blend);
+        gl.uniform3fv(U.colA, palette.primary);
+        gl.uniform3fv(U.colB, palette.secondary);
+        gl.uniform3fv(U.colDeep, palette.deep);
+        gl.uniform3fv(U.colU, palette.uniqueAccent);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      };
+      const drawField = (c: VjCue) => {
+        if (!field) return drawPulse();
+        nfFrame = packFrame(noteFieldFromPulse(track), beat, station.audioTier === 'tv-fast' ? 'low' : station.audioTier === 'tv-hybrid' ? 'medium' : 'high', nfFrame);
+        // Drum light goes through the flash governor like everything else on 8.3.
+        nfFrame.kick = safe.kickMotion;
+        field.draw(nfFrame, {
+          width: w, height: h, timeSec: ms / 1000, beat,
+          colA: palette.primary, colB: palette.secondary, colDeep: palette.deep, colU: palette.uniqueAccent,
+          lumaCap: calmMotion ? 0.35 : 0.7, unique: safe.uniqueAura, fade: 1, look: c.look,
+        });
+      };
+      const drawLibrary = (c: VjCue) => {
+        const work = lib && c.library ? workFor(lib.bySet, c.library.set, c.library.pick) : null;
+        if (!lib || !work) return drawField(c); // not loaded yet, or no such set: NoteField stands in
+        spec = scoreSpectrum(noteFieldFromPulse(track), beat, spec);
+        if (!lib.renderer.draw(work, spec, { width: w, height: h, timeSec: ms / 1000, fade: 1 })) drawField(c);
+      };
+      const drawCue = (c: VjCue | null) => (!c ? drawPulse() : c.source === 'notefield' ? drawField(c) : c.source === 'library' ? drawLibrary(c) : drawPulse());
+
+      if (cueMix >= 1 || !cuePrev) {
+        gl.disable(gl.BLEND);
+        drawCue(cueNow);
+      } else {
+        // Cross-fade any two sources: the old one scaled down, the new one added on top.
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.CONSTANT_ALPHA, gl.ZERO);
+        gl.blendColor(0, 0, 0, 1 - cueMix);
+        drawCue(cuePrev);
+        gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE);
+        gl.blendColor(0, 0, 0, cueMix);
+        drawCue(cueNow);
+        gl.disable(gl.BLEND);
+      }
     };
     raf = requestAnimationFrame(frame);
     };
@@ -195,6 +288,8 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
         <div className="text-[10px] tracking-[0.18em] text-white/40 uppercase">8.3 · Pulse</div>
         {now && <div className="text-[15px] text-white/80 mt-0.5">{now.title}</div>}
         {now && <div className="text-[11px] text-white/40 mt-0.5">{now.line}</div>}
+        {now?.liner && <div className="text-[11px] italic text-white/35 mt-0.5 max-w-[640px]">{now.liner}</div>}
+        {now?.show && <div className="text-[10px] text-white/30 mt-0.5">{now.show}</div>}
         {song && (
           <div className="relative flex gap-[3px] mt-2.5 h-[22px]" aria-hidden="true">
             {song.sections.map((s, i) => (

@@ -386,33 +386,44 @@ export function useScrollRestoration(key: string, opts: ScrollRestorationOptions
     } catch { /* storage unavailable — best effort */ }
   }, [key, getEl, itemAttr]);
 
-  const restore = useCallback((): boolean => {
+  // One attempt. 'wait' = the saved place isn't reachable yet (the posts are still loading), try again shortly.
+  const attempt = useCallback((): 'done' | 'restored' | 'wait' => {
     try {
-      const raw = sessionStorage.getItem(SCROLL_PREFIX + key); if (!raw) return false;
+      const raw = sessionStorage.getItem(SCROLL_PREFIX + key); if (!raw) return 'done';
       const v = JSON.parse(raw) as SavedScroll;
-      const el = getEl(); if (!el) return false;
-      if (el.scrollTop > 50) return false;                      // user already moved; don't yank
+      const el = getEl(); if (!el) return 'wait';
+      if (el.scrollTop > 50) return 'done';                     // user already moved; don't yank
       if (v.anchorId) {
         const a = el.querySelector<HTMLElement>(`[${itemAttr}="${(window as any).CSS?.escape ? CSS.escape(v.anchorId) : v.anchorId}"]`);
         if (a) {
           const box = el.getBoundingClientRect();
           el.scrollTop += a.getBoundingClientRect().top - box.top - (v.anchorOffset ?? 0);
-          return true;
+          return 'restored';
         }
       }
+      // Too short to reach the old place: setting it now would clamp to the top and lose it.
+      if (el.scrollHeight - el.clientHeight < v.top) return 'wait';
       el.scrollTop = v.top;
-      return true;
-    } catch { return false; }
+      return 'restored';
+    } catch { return 'done'; }
   }, [key, getEl, itemAttr]);
 
-  // restore once when the list becomes ready (two frames so the cards have laid out)
+  const restore = useCallback((): boolean => attempt() === 'restored', [attempt]);
+
+  // Restore when the list becomes ready. "Ready" can come before the cards have laid out (or before the
+  // first page arrives), so keep trying every 150 ms for up to 4 s until the anchor card is there.
   useEffect(() => {
     if (!ready || restoredKey.current === key) return;
     restoredKey.current = key;
-    let r2 = 0;
-    const r1 = requestAnimationFrame(() => { r2 = requestAnimationFrame(() => { restore(); }); });
-    return () => { cancelAnimationFrame(r1); if (r2) cancelAnimationFrame(r2); };
-  }, [ready, restore, key]);
+    const started = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let raf = 0;
+    const tick = () => {
+      if (attempt() === 'wait' && Date.now() - started < 4000) timer = setTimeout(() => { raf = requestAnimationFrame(tick); }, 150);
+    };
+    raf = requestAnimationFrame(() => { raf = requestAnimationFrame(tick); });
+    return () => { cancelAnimationFrame(raf); if (timer) clearTimeout(timer); };
+  }, [ready, attempt, key]);
 
   // save while scrolling (throttled). No save on unmount: by then the container may already be detached
   // and would record scrollTop 0 over the good value.

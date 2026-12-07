@@ -9,13 +9,15 @@
 
 import React, { useEffect, useRef } from 'react';
 import type { SessionState } from '../../services/ora/stillness/emotionalEngine';
-import { cueAt, type GuideScript } from '../../services/ora/stillness/guidedBreath';
+import { breathShape, cueAt, practiceAt, type GuideContext, type GuideScript } from '../../services/ora/stillness/guidedBreath';
 
-export interface BreathSource { state: SessionState; at: number; seed: number; settlingAt?: number }
+export interface BreathSource { state: SessionState; at: number; seed: number; settlingAt?: number; ctx?: GuideContext }
 
-/** The technique the session is breathing, named plainly, with what it helps with. */
-export function techniqueFor(state: SessionState): { name: string; pace: string; helps: string } | null {
+/** The practice the session is in, named plainly, with what it helps with. */
+export function techniqueFor(state: SessionState, seed = 0, ctx: GuideContext = {}): { name: string; pace: string; helps: string } | null {
   const bpm = 60 / Math.max(1, state.breathRate);
+  const pr = practiceAt(state, seed, ctx);
+  if (pr.id !== 'resonance' && pr.id !== 'arrive') return { name: pr.name, pace: pr.pace.replace('{bpm}', String(Math.round(bpm))), helps: pr.helps };
   if (state.phase === 'arrival' && !state.pacing) {
     return { name: 'Arriving', pace: 'just notice the breath — no need to change it yet', helps: 'Noticing first lets the body slow on its own' };
   }
@@ -31,12 +33,8 @@ export function techniqueFor(state: SessionState): { name: string; pace: string;
   return { name: 'Easing the breath', pace: `slowing from ${Math.round(bpm)} breaths a minute`, helps: 'Meets you where you are, then slows a little each minute' };
 }
 
-const INHALE = 0.4;
-/** The breath curve: rises over the inhale, falls (longer) over the exhale. 0..1. */
-const curve = (p: number) => {
-  const x = ((p % 1) + 1) % 1;
-  return x < INHALE ? 0.5 - 0.5 * Math.cos((x / INHALE) * Math.PI) : 0.5 + 0.5 * Math.cos(((x - INHALE) / (1 - INHALE)) * Math.PI);
-};
+// The breath curve comes from the current practice's pattern (guidedBreath.breathShape): a box
+// breath draws flat holds, a cyclic sigh its double in-breath.
 
 export const BreathGuide: React.FC<{ source: React.MutableRefObject<BreathSource | null>; script: GuideScript; enabled?: boolean }> = ({ source, script, enabled = true }) => {
   const canvas = useRef<HTMLCanvasElement | null>(null);
@@ -66,7 +64,10 @@ export const BreathGuide: React.FC<{ source: React.MutableRefObject<BreathSource
       const dt = Math.min(2, (now - src.at) / 1000);
       const B = Math.max(4, src.state.breathRate);
       const st: SessionState = { ...src.state, t: src.state.t + dt, breathPhase: (src.state.breathPhase + dt / B) % 1 };
-      const cue = cueAt(st, script, src.seed, src.settlingAt);
+      const ctx = src.ctx ?? {};
+      const cue = cueAt(st, script, src.seed, src.settlingAt, ctx);
+      const pattern = cue.practice.pattern;
+      const curve = (ph: number) => breathShape(ph, pattern).fullness;
       const ease = (cur: number, target: number, rate: number) => cur + (target - cur) * (1 - Math.exp(-dtFrame * rate));
 
       // ── words: two layers, cross-faded ──
@@ -85,7 +86,7 @@ export const BreathGuide: React.FC<{ source: React.MutableRefObject<BreathSource
       a.style.transform = b.style.transform = `translateY(${((1 - cue.breath) * 3).toFixed(2)}px) scale(${s.toFixed(4)})`;
 
       // ── technique ──
-      const tq = techniqueFor(st);
+      const tq = techniqueFor(st, src.seed, ctx);
       if (tq && tq.name !== lastTech) { lastTech = tq.name; techName.current!.textContent = tq.name; techSub.current!.textContent = `${tq.pace} — ${tq.helps}`; }
       techOp = ease(techOp, tq ? 0.78 : 0, 1.2);
       tech.current!.style.opacity = techOp.toFixed(3);
@@ -165,8 +166,10 @@ export const BreathGuide: React.FC<{ source: React.MutableRefObject<BreathSource
       g.shadowColor = 'rgba(0,0,0,0.75)';
       g.shadowBlur = 8;
       g.textAlign = 'center';
-      const inhaling = st.breathPhase < INHALE;
-      g.fillText(inhaling ? 'in' : 'out', nowX, inhaling ? oy - r * 2.1 - 10 : oy + r * 2.1 + 18);
+      const part = cue.part;
+      const label = part === 'in' ? 'in' : part === 'topUp' ? 'a little more' : part === 'holdIn' ? 'hold' : part === 'holdOut' ? 'rest' : 'out';
+      const above = part === 'in' || part === 'topUp' || part === 'holdIn';
+      g.fillText(label, nowX, above ? oy - r * 2.1 - 10 : oy + r * 2.1 + 18);
       g.shadowBlur = 0;
 
       // Gentle edge-only horizontal fade mask: keeps full brightness across the wave with ZERO edge clips!

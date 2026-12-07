@@ -11,6 +11,7 @@ import {
   ArtistProfile, ReleaseGroup, NewsItem, ArtistEvent, ArtistVideo,
 } from '../services/musicEnrichment';
 import { fetchPersonalTracks } from '../services/backendService';
+import ArtistEventsList from './chora/ArtistEventsList';
 import { useGlobalPlayer } from '../contexts/GlobalPlayerContext';
 
 /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -159,7 +160,7 @@ const PersonalArtistPage: React.FC<Props> = ({ artistName, lockerTracks: lockerT
 
   // Hide tabs that have no data
   const visibleTabs = TABS.filter(tab => {
-    if (tab.id === 'EVENTS' && events.length === 0 && !loading) return false;
+    // Events always shows: Plajah events naming the artist, then concerts found elsewhere.
     if (tab.id === 'VIDEOS' && videos.length === 0 && !loading) return false;
     return true;
   });
@@ -459,33 +460,8 @@ const PersonalArtistPage: React.FC<Props> = ({ artistName, lockerTracks: lockerT
 
             {/* ── EVENTS tab ── */}
             {activeTab === 'EVENTS' && (
-              <div className="max-w-3xl space-y-3">
-                <h3 className="text-[10px] font-black uppercase tracking-[0.3em] text-white/30 mb-4">Upcoming Tour Dates</h3>
-                {events.map((event, i) => (
-                  <a key={i} href={event.url} target="_blank" rel="noopener noreferrer"
-                    className="flex items-start gap-4 p-4 rounded-xl group transition-all hover:bg-white/[0.03]"
-                    style={{ border: '1px solid rgba(255,255,255,0.04)' }}>
-                    <div className="shrink-0 w-14 h-14 rounded-xl flex flex-col items-center justify-center"
-                      style={{ background: 'rgba(255,140,0,0.15)', border: '1px solid rgba(255,140,0,0.2)' }}>
-                      <span className="text-[9px] font-black uppercase tracking-wider text-orange-300">
-                        {event.date ? new Date(event.date).toLocaleDateString('en-US', { month: 'short' }) : ''}
-                      </span>
-                      <span className="text-lg font-black text-orange-200">
-                        {event.date ? new Date(event.date).getDate() : '?'}
-                      </span>
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <h4 className="text-sm font-bold leading-snug group-hover:text-cyan-300 transition-colors truncate">
-                        {event.title}
-                      </h4>
-                      <div className="flex items-center gap-1.5 mt-1">
-                        <MapPin size={10} className="text-white/25 shrink-0" />
-                        <span className="text-[10px] text-white/40 truncate">{event.venue} · {event.city}{event.country ? `, ${event.country}` : ''}</span>
-                      </div>
-                    </div>
-                    <Ticket size={14} className="text-white/15 shrink-0 mt-1 group-hover:text-orange-300 transition-colors" />
-                  </a>
-                ))}
+              <div className="max-w-3xl">
+                <ArtistEventsList artistName={artistName} inCollection />
               </div>
             )}
 

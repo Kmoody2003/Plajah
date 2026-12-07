@@ -150,6 +150,9 @@ import { telaPdfRouter } from './routes/telaPdf';
 import { createGamerRouter } from './routes/gamerNet';
 import { OWNER_EMAILS } from './services/roleLens';
 import { createGameTelemetryRouter } from './routes/gameTelemetry';
+import { createGameWorldsRouter } from './routes/gameWorlds';
+import { createUserCoursesRouter, restCourseStore } from './routes/userCourses';
+import { fsGetStrict as gwGet, fsList as gwList, fsQuery as gwQuery } from './services/firebaseAdminRest';
 import { liveGamerStore } from './services/gamerNet/liveStore';
 import { verifyIdToken as verifyGamerToken, verifyIdTokenDetailed, fsGetUser as gamerUserDoc } from './services/firebaseAdminRest';
 import { createLiveGameRouter } from './routes/liveGames';
@@ -5586,6 +5589,94 @@ async function startServer() {
   });
 
   // Get event by ID (public)
+  // ── Artist shows ───────────────────────────────────────────────────────────
+  // Plajah events for an artist page: their own (creatorUid) plus public upcoming Plajah events whose
+  // title / subtitle / host names them. Public statuses only. Both are single-filter queries already
+  // used by /api/events/creator and /api/events/list, so no new index.
+  app.get('/api/events/artist', apiLimiter, async (req: any, res) => {
+    const uid = String(req.query.uid || '').slice(0, 128).trim();
+    const name = String(req.query.name || '').slice(0, 120).trim();
+    if (!uid && !name) return res.status(400).json({ error: 'missing uid or name' });
+    try {
+      const url = 'https://firestore.googleapis.com/v1/projects/gen-lang-client-0665118474/databases/plajah-prod/documents:runQuery';
+      const PUBLIC = new Set(['PUBLISHED', 'ON_SALE', 'SOLD_OUT']);
+      const run = async (structuredQuery: any): Promise<any[]> => {
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ structuredQuery }) });
+        const d: any = await r.json();
+        return Array.isArray(d) ? d.filter((x: any) => x.document) : [];
+      };
+      const map = (d: any) => {
+        const f = d.document.fields || {};
+        return {
+          id: d.document.name.split('/').pop(), title: f.title?.stringValue, subtitle: f.subtitle?.stringValue, type: f.type?.stringValue,
+          status: f.status?.stringValue, startDate: parseInt(f.startDate?.integerValue ?? '0'), coverImage: f.coverImage?.stringValue,
+          city: f.city?.stringValue, country: f.country?.stringValue, venueName: f.venueName?.stringValue,
+          creatorUid: f.creatorUid?.stringValue, creatorName: f.creatorName?.stringValue,
+        };
+      };
+      const lists = await Promise.all([
+        uid ? run({ from: [{ collectionId: 'plajahEvents' }], where: { fieldFilter: { field: { fieldPath: 'creatorUid' }, op: 'EQUAL', value: { stringValue: uid } } }, limit: 50 }) : Promise.resolve([]),
+        name ? run({ from: [{ collectionId: 'plajahEvents' }], where: { fieldFilter: { field: { fieldPath: 'status' }, op: 'IN', value: { arrayValue: { values: [{ stringValue: 'ON_SALE' }, { stringValue: 'PUBLISHED' }] } } } }, orderBy: [{ field: { fieldPath: 'startDate' }, direction: 'ASCENDING' }], limit: 200 }) : Promise.resolve([]),
+      ]);
+      const needle = name.toLowerCase();
+      const now = Date.now() - 6 * 3600_000;
+      const seen = new Set<string>();
+      const events = [...lists[0].map(map), ...lists[1].map(map).filter((e: any) =>
+        [e.title, e.subtitle, e.creatorName].some((s: string | undefined) => (s || '').toLowerCase().includes(needle)))]
+        .filter((e: any) => PUBLIC.has(e.status) && e.startDate >= now && !seen.has(e.id) && seen.add(e.id))
+        .sort((a: any, b: any) => a.startDate - b.startDate);
+      res.json({ events });
+    } catch (err: any) { res.status(500).json({ error: err.message }); }
+  });
+
+  // Concerts found off-platform for an artist name (Bandsintown and/or Ticketmaster Discovery).
+  // Keys stay server-side: BANDSINTOWN_APP_ID (a registered app id; the free anonymous one now 403s)
+  // and/or TICKETMASTER_API_KEY (free Discovery key). Neither set → { events: [], reason: 'no-key' }.
+  // Cached 6 h per name.
+  const _concertCache = new Map<string, { t: number; events: any[] }>();
+  app.get('/api/concerts/artist', apiLimiter, async (req: any, res) => {
+    const name = String(req.query.name || '').slice(0, 120).trim();
+    if (!name) return res.status(400).json({ events: [], error: 'missing name' });
+    const bit = process.env.BANDSINTOWN_APP_ID;
+    const tm = process.env.TICKETMASTER_API_KEY;
+    if (!bit && !tm) return res.json({ events: [], reason: 'no-key' });
+    const key = name.toLowerCase();
+    const hit = _concertCache.get(key);
+    if (hit && Date.now() - hit.t < 6 * 3600_000) return res.json({ events: hit.events, cached: true });
+    const out: any[] = [];
+    await Promise.all([
+      bit ? (async () => {
+        try {
+          const r = await fetch(`https://rest.bandsintown.com/artists/${encodeURIComponent(name)}/events?app_id=${encodeURIComponent(bit)}&date=upcoming`, { headers: { Accept: 'application/json' } });
+          const d: any = r.ok ? await r.json() : [];
+          if (Array.isArray(d)) for (const e of d.slice(0, 25)) out.push({
+            id: String(e.id || ''), source: 'bandsintown', title: e.title || `${name} live`, date: e.datetime || e.starts_at || '',
+            venue: e.venue?.name || '', city: e.venue?.city || '', country: e.venue?.country || '', url: e.url || '',
+          });
+        } catch { /* skip */ }
+      })() : Promise.resolve(),
+      tm ? (async () => {
+        try {
+          const r = await fetch(`https://app.ticketmaster.com/discovery/v2/events.json?keyword=${encodeURIComponent(name)}&classificationName=music&sort=date,asc&size=40&apikey=${encodeURIComponent(tm)}`);
+          const d: any = r.ok ? await r.json() : {};
+          for (const e of d?._embedded?.events || []) {
+            // keyword search is loose: keep only events where this artist is a billed attraction
+            const billed = (e._embedded?.attractions || []).some((a: any) => (a?.name || '').toLowerCase() === key);
+            if (!billed) continue;
+            const v = e._embedded?.venues?.[0] || {};
+            out.push({
+              id: String(e.id || ''), source: 'ticketmaster', title: e.name || `${name} live`,
+              date: e.dates?.start?.dateTime || e.dates?.start?.localDate || '',
+              venue: v.name || '', city: v.city?.name || '', country: v.country?.countryCode || '', url: e.url || '',
+            });
+          }
+        } catch { /* skip */ }
+      })() : Promise.resolve(),
+    ]);
+    _concertCache.set(key, { t: Date.now(), events: out });
+    res.json({ events: out });
+  });
+
   app.get('/api/events/list', async (req, res) => {
     try {
       const projectId = 'gen-lang-client-0665118474';
@@ -10392,6 +10483,43 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     });
     if (!saved) return res.status(500).json({ ok: false, message: 'Could not sign in this TV. Try again shortly.' });
     res.json({ ok: true });
+  });
+
+  /**
+   * Opus 8.4 score fallback: same-origin copy of a public-domain score file when the browser can't
+   * reach it directly (Mutopia sends no CORS headers; our Storage mirror can time out on slow TVs).
+   * Allowlisted hosts only, redirects re-checked against the list, 25 MB cap.
+   */
+  const OPUS_SCORE_HOSTS = new Set(['raw.githubusercontent.com', 'www.mutopiaproject.org', 'mutopiaproject.org', 'firebasestorage.googleapis.com']);
+  const opusScoreUrlOk = (u: URL) => u.protocol === 'https:' && OPUS_SCORE_HOSTS.has(u.hostname)
+    && (u.hostname !== 'firebasestorage.googleapis.com' || /^\/v0\/b\/[^/]+\/o\/scores%2F/i.test(u.pathname));
+  app.get('/api/opus/score-file', apiLimiter, async (req: any, res) => {
+    let target: URL;
+    try { target = new URL(String(req.query.url || '')); } catch { return res.status(400).send('Bad score url'); }
+    if (!opusScoreUrlOk(target)) return res.status(403).send('Forbidden score host');
+    try {
+      let upstream: Response | null = null;
+      for (let hop = 0; hop < 3; hop++) {
+        upstream = await fetch(target.toString(), {
+          headers: { 'User-Agent': 'Plajah-Opus/8.4 (public-domain score loader)' },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(20_000),
+        });
+        const loc = upstream.status >= 300 && upstream.status < 400 ? upstream.headers.get('location') : null;
+        if (!loc) break;
+        const next = new URL(loc, target);
+        if (!opusScoreUrlOk(next)) return res.status(403).send('Forbidden score redirect');
+        target = next;
+      }
+      if (!upstream || !upstream.ok) return res.status(upstream?.status && upstream.status >= 400 ? upstream.status : 502).send('Upstream score unavailable');
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (buf.byteLength > 25 * 1024 * 1024) return res.status(413).send('Score too large');
+      res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/octet-stream');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(buf);
+    } catch {
+      res.status(502).send('Score proxy unavailable');
+    }
   });
 
   /** TV polls. Hands the token over exactly once, then destroys the pairing. */
@@ -16211,6 +16339,35 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
         get: (collection, id) => firestoreGetDeep(collection, id),
       },
     }));
+  // Games <-> Plajah Worlds (routes/gameWorlds.ts, services/gameWorldBridge.ts): Studio stories, campaign milestones, festival /
+  // store events into a world's lore and timeline; a world back out as Game Studio cast, briefs and beats. Admin only (Game
+  // Studio is admin-only); writes use the service account, so no Firestore rules change. Lists read strictly: a failed read
+  // aborts the sync instead of looking like an empty world.
+  app.use('/api/admin/game-worlds', apiLimiter, express.json({ limit: '256kb' }), createGameWorldsRouter({
+    adminGate: [authMiddleware, requireVerifiedAdmin],
+    store: {
+      get: gwGet,
+      list: c => gwList(c, { maxDocs: 5000, strict: true }),
+      set: async (p, d) => { if (!(await fsSet(p, d))) throw new Error(`write ${p} failed`); },
+      patch: async (p, d) => { if (!(await fsPatch(p, d))) throw new Error(`write ${p} failed`); },
+    },
+    telemetryGet: (collection, id) => firestoreGetDeep(collection, id),
+    products: async worldId => (await gwQuery('storeProducts', [{ field: 'worldId', value: worldId }], 200)).map(d => ({ ...d.data, id: d.id }) as any),
+  }));
+  // User-made courses (routes/userCourses.ts, services/gamestudio/userTemplates.ts): a user's own copy of the one user
+  // template (a Kith Kart course) published under their account and shown as user-made. First-party games can't be
+  // published; writes go through the service account into userGameCourses (no client rule allows it).
+  app.use('/api/games/user-courses', apiLimiter, express.json({ limit: '512kb' }), createUserCoursesRouter({
+    store: restCourseStore({ get: gwGet, set: fsSet, patch: fsPatch, query: gwQuery }),
+    auth: authMiddleware,
+    optionalAuth: async (req: any, _res, next) => {
+      const h = req.headers.authorization;
+      if (h?.startsWith('Bearer ')) { const v = await verifyFirebaseToken(h.slice(7)).catch(() => null); if (v) { req.uid = v.uid; req.isAnonymous = v.isAnonymous; req.email = v.email; req.emailVerified = v.emailVerified === true; } }
+      next();
+    },
+    isAdmin: isPlatformAdminReq,
+    ownerName: async uid => { const u = await gwGet(`users/${uid}`).catch(() => null); return typeof u?.displayName === 'string' ? u.displayName : undefined; },
+  }));
   // Plajah Gamer Network: profiles, gamer ledger, matchmaking, refereed matches, leaderboards (routes/gamerNet.ts, docs/GAMER_NETWORK.md).
   const gamerRouter = createGamerRouter({
     store: liveGamerStore(restCas),
