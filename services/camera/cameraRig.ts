@@ -49,9 +49,17 @@ export interface RigOptions {
   openTimeoutMs?: number;
 }
 
+import { broadcastFps, STREAM_HEIGHT, STREAM_WIDTH } from '../streamFps';
+
 type Target = { deviceId: string } | { facing: 'user' | 'environment' };
 
-const HQ: MediaTrackConstraints = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 60 } };
+// While live: 720p at the broadcast fps (so a flip keeps 60 when 60 was picked). Otherwise full HD.
+const hq = (): MediaTrackConstraints => {
+  const fps = broadcastFps();
+  return fps == null
+    ? { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 60 } }
+    : { width: { ideal: STREAM_WIDTH }, height: { ideal: STREAM_HEIGHT }, frameRate: { ideal: fps } };
+};
 const RELEASE_BACKOFF_MS = [120, 300, 600];
 const MUTE_GRACE_MS = 2500;
 
@@ -266,6 +274,7 @@ export class CameraRig {
 
   /** Open a target, working down from exact + full HD to whatever the device will give. */
   private async open(target: Target): Promise<MediaStreamTrack> {
+    const HQ = hq();
     const attempts: MediaTrackConstraints[] = 'deviceId' in target
       ? [{ ...HQ, deviceId: { exact: target.deviceId } }, { deviceId: { exact: target.deviceId } }, { deviceId: target.deviceId }]
       : [{ ...HQ, facingMode: { exact: target.facing } }, { ...HQ, facingMode: target.facing }, { facingMode: target.facing }];

@@ -59,7 +59,7 @@ import { HEARTBEAT_INTERVAL_MS } from '../services/liveFeedLiveness';
 import { buildShareUrl } from '../services/deepLinkService';
 import { useRtcSession } from '../hooks/useRtcSession';
 import { HQ_AUDIO, IS_MOBILE_DEVICE, tuneVideoTrack } from '../services/rtcCore';
-import { fpsBitrateFactor, setStreamFps, STREAM_FPS_OPTIONS, type StreamFps } from '../services/streamFps';
+import { beginBroadcastProfile, endBroadcastProfile, fpsBitrateFactor, setStreamFps, STREAM_FPS_OPTIONS, type StreamFps } from '../services/streamFps';
 import { CameraRig, isPhoneLike, type RigState } from '../services/camera/cameraRig';
 import { CameraProblem, CameraSheet, LensPills, LensRow, SheetToggle } from './live/CameraDeck';
 import { set as idbSet } from 'idb-keyval';
@@ -592,7 +592,8 @@ export const LiveViewer: React.FC<{
 function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio, initialTitle, programOverlay, onLive }: { onClose: () => void; clubId?: string; isPrivate?: boolean; liveOverlay?: (streamId: string) => React.ReactNode; onOpenStudio?: () => void; initialTitle?: string; programOverlay?: (ctx: CanvasRenderingContext2D, W: number, H: number, dt: number) => void; onLive?: (streamId: string) => void }) {
   const [step, setStep] = useState<'setup' | 'live' | 'ended'>('setup');
   // Broadcast frame rate (24/30/60, default 30) at 720p — one setting for the whole pipeline.
-  const [streamFps, setStreamFpsState] = useState<StreamFps>(() => { setStreamFps(30); return 30; });
+  const [streamFps, setStreamFpsState] = useState<StreamFps>(() => { setStreamFps(30); beginBroadcastProfile(); return 30; });
+  useEffect(() => { beginBroadcastProfile(); return () => endBroadcastProfile(); }, []);
   const [fpsNote, setFpsNote] = useState('');
   const [title, setTitle] = useState(initialTitle ?? '');
   const [micOn, setMicOn] = useState(true);
@@ -1221,8 +1222,9 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
 
   const pickFps = (f: StreamFps) => {
     setStreamFps(f); setStreamFpsState(f);
-    const cams = [rtc.localStream?.getVideoTracks()[0], composerRef.current?.getActiveCameraTrack?.()].filter(Boolean) as MediaStreamTrack[];
-    Promise.all(cams.map(t => t.applyConstraints({ frameRate: { ideal: f, max: f } }).catch(() => {}))).then(() => {
+    // The physical camera first (when effects are on, rtc's track is the composer canvas, which has no real fps).
+    const cams = [composerRef.current?.getActiveCameraTrack?.(), rtc.localStream?.getVideoTracks()[0]].filter(Boolean) as MediaStreamTrack[];
+    Promise.all(cams.map(t => t.applyConstraints({ frameRate: { ideal: f } }).catch(() => {}))).then(() => {
       const got = Math.round(cams[0]?.getSettings?.().frameRate || f);
       setFpsNote(f === 60 && got < 50 ? `This camera tops out at ${got} fps — streaming at ${got}.` : '');
     });
@@ -2415,6 +2417,7 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   const [hlsPlaying, setHlsPlaying] = useState(false);
   const onMux = hlsWanted && hlsPlaying;
   const hlsVideoRef = useRef<HTMLVideoElement>(null);
+  const onMuxRef = useRef(false); onMuxRef.current = onMux;
   // A failed HLS attempt falls back to direct, then tries the CDN again shortly after.
   useEffect(() => {
     if (!hlsFailed) return;
@@ -2594,16 +2597,25 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
     const clearStall = () => { if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; } };
     const onPlaying = () => { clearStall(); setHlsPlaying(true); setConnected(true); setConnecting(false); };
     // A stall longer than this hands the viewer back to the direct feed while HLS keeps trying.
-    const onWaiting = () => { clearStall(); stallTimer = setTimeout(() => setHlsPlaying(false), 8000); };
+    // ('stalled' can fire while playback carries on — iOS native HLS does this — so only fall back if the
+    // video has genuinely stopped, and any forward progress cancels the countdown.)
+    const onWaiting = () => {
+      clearStall();
+      stallTimer = setTimeout(() => { if (v.paused || v.readyState < 3) setHlsPlaying(false); }, 8000);
+    };
+    let lastT = -1;
+    const onProgress = () => { if (v.currentTime !== lastT) { lastT = v.currentTime; clearStall(); if (!v.paused) setHlsPlaying(true); } };
     v.addEventListener('playing', onPlaying);
     v.addEventListener('waiting', onWaiting);
     v.addEventListener('stalled', onWaiting);
+    v.addEventListener('timeupdate', onProgress);
     const detach = attachLiveHls(v, hlsSource, () => { setHlsPlaying(false); setHlsFailed(true); });
     return () => {
       clearStall();
       v.removeEventListener('playing', onPlaying);
       v.removeEventListener('waiting', onWaiting);
       v.removeEventListener('stalled', onWaiting);
+      v.removeEventListener('timeupdate', onProgress);
       detach();
       setHlsPlaying(false);
     };
@@ -2613,7 +2625,9 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
     const v = hlsVideoRef.current;
     if (!v) return;
     if (!onMux) { v.muted = true; return; }
-    if (muted) { v.muted = true; return; }
+    // The direct feed is gone once we're on the CDN — drop its dead stream so nothing tries to replay it.
+    if (videoRef.current && videoRef.current.srcObject) { videoRef.current.pause(); videoRef.current.srcObject = null; }
+    if (muted || needsUnmute) { v.muted = true; return; }
     v.muted = false;
     v.play().catch(() => { v.muted = true; v.play().catch(() => {}); setNeedsUnmute(true); });
   }, [onMux]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2621,7 +2635,7 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   const startPlayback = useCallback((v: HTMLVideoElement | null) => {
     if (!v) return;
     v.play().catch(err => {
-      if (err?.name === 'AbortError') return;          // a newer source replaced this one — it will play itself
+      if (err?.name !== 'NotAllowedError') return;     // only an autoplay block means "tap to unmute"
       v.muted = true;
       v.play().then(() => setNeedsUnmute(true)).catch(() => setNeedsUnmute(true));
     });
@@ -2646,9 +2660,11 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   useEffect(() => {
     const vids = [videoRef.current, hlsVideoRef.current].filter(Boolean) as HTMLVideoElement[];
     const hasSrc = (v: HTMLVideoElement) => !!(v.srcObject || v.src || v.currentSrc);
-    const onVis = () => { if (document.visibilityState === 'visible') vids.forEach(v => { if (v.paused && hasSrc(v)) startPlayback(v); }); };
+    // Only resume the feed the viewer is actually watching (the hidden one is managed by its own path).
+    const visible = (v: HTMLVideoElement) => (v === hlsVideoRef.current) === onMuxRef.current;
+    const onVis = () => { if (document.visibilityState === 'visible') vids.forEach(v => { if (visible(v) && v.paused && hasSrc(v)) startPlayback(v); }); };
     const offs = vids.map(v => {
-      const onPause = () => { if (document.visibilityState === 'visible' && hasSrc(v)) setTimeout(() => { if (v.paused) startPlayback(v); }, 300); };
+      const onPause = () => { if (document.visibilityState === 'visible' && visible(v) && hasSrc(v)) setTimeout(() => { if (v.paused && visible(v)) startPlayback(v); }, 300); };
       v.addEventListener('pause', onPause);
       return () => v.removeEventListener('pause', onPause);
     });
@@ -2663,7 +2679,7 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   }, []);
 
   useEffect(() => {
-    if (needsUnmute) return;
+    if (needsUnmute) return;                                            // the browser holds it muted until a tap
     if (videoRef.current) videoRef.current.muted = muted || onMux;      // only the visible feed plays sound
     if (hlsVideoRef.current) hlsVideoRef.current.muted = muted || !onMux;
   }, [muted, needsUnmute, onMux]);
@@ -2707,7 +2723,7 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   const { poll, counts, myVote } = usePoll(streamId);
 
   const onVideoTap = (e: React.PointerEvent<HTMLVideoElement>) => {
-    if (needsUnmute) { unmuteNow(); return; }
+    if (needsUnmute) unmuteNow();                                       // first tap also unmutes (orb taps still count)
     if (!auraOn || !streamLive) return;
     const now = Date.now();
     if (now - lastOrbTapRef.current < 180) return;           // thumbs are fast; the host is rate-limited too
@@ -2815,7 +2831,7 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
             <span className="text-[11px] font-bold text-white/80">{viewerCount}</span>
           </div>
         </div>
-        <button onClick={() => setMuted(m => !m)}
+        <button onClick={() => { if (needsUnmute) unmuteNow(); else setMuted(m => !m); }}
           className="w-9 h-9 rounded-full bg-black/60 backdrop-blur flex items-center justify-center">
           {muted ? <VolumeX size={16} className="text-red-400" /> : <Volume2 size={16} className="text-white" />}
         </button>

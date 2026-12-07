@@ -63,6 +63,8 @@ export function attachLiveHls(video: HTMLVideoElement, source: string, onFatal?:
           onFatal?.();
         });
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        // Native HLS (iOS): surface load failures too, so the caller can fall back and retry later.
+        video.addEventListener('error', () => { if (!disposed) onFatal?.(); }, { once: true });
         video.src = url;
         play();
       } else {

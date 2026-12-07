@@ -24,8 +24,8 @@ export interface SessionRecorderOptions {
   /** Fired for every recorded chunk as it arrives — used to stream a durable
    *  on-device copy (crash/upload-failure safe) in parallel with the in-memory buffer. */
   onData?: (chunk: Blob) => void;
-  /** Recording video bitrate. Defaults lower on phones: the recording is uploaded live, so on a
-   *  phone it competes with the broadcast for the same uplink. */
+  /** Recording video bitrate (default 8 Mbps). The live broadcaster passes a lower, phone-aware rate,
+   *  since its recording uploads live and competes with the broadcast for the same uplink. */
   videoBitsPerSecond?: number;
 }
 
@@ -50,7 +50,6 @@ export class SessionRecorder {
   recording = false;
 
   private onData: ((chunk: Blob) => void) | null;
-  private videoBps: number;
 
   constructor(options: SessionRecorderOptions = {}) {
     this.opts = {
@@ -58,10 +57,10 @@ export class SessionRecorder {
       fps: options.fps ?? 24,
       maxSize: options.maxSize ?? 1280,
       onData: options.onData ?? (() => {}),
+      videoBitsPerSecond: options.videoBitsPerSecond ?? 8_000_000,
     };
     this.onData = options.onData ?? null;
-    const mobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
-    this.videoBps = options.videoBitsPerSecond ?? (mobile ? 2_500_000 : 6_000_000);
+
   }
 
   /** How many seconds have been recorded so far. */
@@ -94,12 +93,13 @@ export class SessionRecorder {
         // Paint at the recording's frame rate, not the display's (60–120 Hz on modern phones):
         // drawing a 720p frame every refresh while capturing 30 fps was pure heat and made the
         // broadcaster's camera lag on Android. (-2 ms slack so a 60 Hz display still hits 60 fps.)
-        let lastPaint = 0;
-        const frameMs = 1000 / Math.max(1, this.opts.fps) - 2;
+        // Running schedule (next += interval) so the rate doesn't round down to a refresh multiple.
+        let next = 0;
+        const interval = 1000 / Math.max(1, this.opts.fps);
         const draw = (t: number) => {
           this.raf = requestAnimationFrame(draw);
-          if (t - lastPaint < frameMs) return;
-          lastPaint = t;
+          if (t + 1 < next) return;
+          next = t - next > interval ? t + interval : next + interval;
           this.drawGrid();
         };
         this.raf = requestAnimationFrame(draw);
@@ -112,7 +112,7 @@ export class SessionRecorder {
           const mixed = new MediaStream([...canvasStream.getVideoTracks(), ...this.dest.stream.getAudioTracks()]);
           this.setProgram(mixed);
           const mime = this.pickMime();
-          this.recorder = new MediaRecorder(mixed, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 256_000, videoBitsPerSecond: this.videoBps });
+          this.recorder = new MediaRecorder(mixed, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 256_000, videoBitsPerSecond: this.opts.videoBitsPerSecond });
           this.chunks = [];
           this.recorder.ondataavailable = e => { if (e.data.size > 0) { this.chunks.push(e.data); this.onData?.(e.data); } };
           this.recorder.start(1000);

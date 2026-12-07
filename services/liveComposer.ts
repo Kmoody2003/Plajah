@@ -18,7 +18,7 @@
 // uploaded .cube 3D LUT. Grading runs on WebGL2; if unavailable it passes through.
 
 import type { VTuberHandle } from './vtuber/vtuberEngine';
-import { getStreamFps, STREAM_HEIGHT, STREAM_WIDTH } from './streamFps';
+import { broadcastFps, getStreamFps, STREAM_HEIGHT, STREAM_WIDTH } from './streamFps';
 import type { AvatarDescriptor } from './vtuber/avatarFactory';
 import type { LensEngine, LensId } from './lenses/lensEngine';
 import type { Collect } from './lenses/auraOrbs';
@@ -92,7 +92,12 @@ const LOOK_FILTERS: Record<LookId, string> = {
 };
 
 // 720p default; the frame rate follows the broadcast setting (read when a camera opens).
-const hqCam = (): MediaTrackConstraints => ({ width: { ideal: STREAM_WIDTH }, height: { ideal: STREAM_HEIGHT }, frameRate: { ideal: getStreamFps() } });
+const hqCam = (): MediaTrackConstraints => {
+  const fps = broadcastFps();
+  return fps == null
+    ? { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }
+    : { width: { ideal: STREAM_WIDTH }, height: { ideal: STREAM_HEIGHT }, frameRate: { ideal: fps } };
+};
 
 // ── Fun FX layer: emoji particles drawn ON the published output (bursts triggered by the
 //    streamer or the audience, plus continuous ambient effects). Drawn AFTER the grade so
@@ -205,6 +210,7 @@ export class LiveComposer {
   private ambient: AmbientFx = 'none';
   private emitAcc = 0;
   private lastFxT = 0;
+  private nextPaintT = 0;
   private composedFrame = false;
 
   constructor(private onScreenEnded?: () => void) {
@@ -337,7 +343,7 @@ export class LiveComposer {
           const neutral = Math.min(Math.max(0, caps.exposureCompensation.min), caps.exposureCompensation.max);
           adv.push({ exposureCompensation: on ? caps.exposureCompensation.max : neutral });
         }
-        await t.applyConstraints({ frameRate: on ? 15 : 30, ...(adv.length ? { advanced: adv } : {}) } as any);
+        await t.applyConstraints({ frameRate: on ? 15 : (broadcastFps() ?? 30), ...(adv.length ? { advanced: adv } : {}) } as any);
       } catch { /* per-device — the shader+temporal layers still apply */ }
     }
   }
@@ -800,8 +806,13 @@ export class LiveComposer {
     this.raf = requestAnimationFrame(this.loop);
     // Cap to the broadcast frame rate (24/30/60). RAF fires at 60–120Hz; painting faster than the
     // stream's rate is pure wasted GPU heat. (-2 ms slack so a 60 Hz display still hits 60 fps.)
+    // Paces on a running schedule (next += interval), not "time since the last paint": paints only land
+    // on display refreshes, so the old check rounded DOWN (24 fps on 60 Hz painted every 50 ms = 20 fps,
+    // 60 fps on 90 Hz = 45 fps) and the encoder then duplicated frames — judder again.
     const t = performance.now();
-    if (t - this.lastFxT < 1000 / getStreamFps() - 2) return;
+    const interval = 1000 / getStreamFps();
+    if (t + 1 < this.nextPaintT) return;
+    this.nextPaintT = t - this.nextPaintT > interval ? t + interval : this.nextPaintT + interval;
     try {
       const dt = Math.min(0.05, this.lastFxT ? (t - this.lastFxT) / 1000 : 0.016);
       this.lastFxT = t;

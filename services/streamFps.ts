@@ -15,6 +15,14 @@ export const STREAM_HEIGHT = 720;
 // deliberately not remembered, so one 60 fps session on Wi-Fi doesn't make the next one lag on cell.
 let current: StreamFps = 30;
 
+// The broadcast profile (720p + chosen fps + live bitrates) applies ONLY while the Go Live screen is
+// open. Calls, rooms, meetings and recordings elsewhere keep their own defaults untouched.
+let broadcasting = false;
+export function beginBroadcastProfile(): void { broadcasting = true; }
+export function endBroadcastProfile(): void { broadcasting = false; current = 30; }
+/** The live broadcast's fps, or null when no Go Live screen is open (callers keep their defaults). */
+export function broadcastFps(): StreamFps | null { return broadcasting ? current : null; }
+
 export function getStreamFps(): StreamFps { return current; }
 export function setStreamFps(f: StreamFps): void {
   if (!STREAM_FPS_OPTIONS.includes(f)) return;
