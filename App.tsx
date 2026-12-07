@@ -144,6 +144,7 @@ import InAppBrowserPrompt from './components/InAppBrowserPrompt';
 import AutoPlayCountdown from './components/AutoPlayCountdown';
 import TVNavigationLayer from './components/TVNavigationLayer';
 import { getPlatformInfo } from './hooks/usePlatform';
+import { useViewport } from './hooks/useViewport';
 import { resolveTheme, subscribeThemePrefs, setOverallChoice, setAppPrefs } from './services/theme/themePrefs';
 import PlatformBumperPlayer from './components/tv/PlatformBumperPlayer';
 import LiveFollowPills from './components/LiveFollowPills';
@@ -1996,7 +1997,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   // carries its own commercial breaks, players have pre-rolls, and creative tools need the room —
   // a rotating billboard beside any of them is just noise. It comes back on browse/social pages.
   const watchingVideo = useWatchingVideo();
-  const adRailRetracted = AD_RAIL_QUIET_VIEWS.has(view as string) || watchingVideo;
+  // The rail is `hidden lg:block`: below 1024 px CSS hid it but React still mounted it, so phones
+  // kept its two autoplay billboard videos decoding off-screen. Only mount it where it shows.
+  const adRailFits = useViewport().width >= 1024;
+  const adRailRetracted = AD_RAIL_QUIET_VIEWS.has(view as string) || watchingVideo || !adRailFits;
   // Live TV+ is a lean-back surface: the side navigation pillar folds to its icon strip on the way
   // in and goes back to however the person had it on the way out. If they expand it while
   // watching, that choice stands and is left alone when they leave.

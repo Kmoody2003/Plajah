@@ -23,7 +23,12 @@ function pool(): Worker[] {
   if (workers) return workers;
   const cores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
   // One per instrument seat a phrase can have (6), leaving cores for the page and the mix.
-  const n = Math.max(2, Math.min(6, cores - 2));
+  // Phones are big.LITTLE: 8 "cores" is often 1 prime + 3 big + 4 little. Workers past the big
+  // cores land on little cores, run 3–4× slower and wake the whole cluster (heat → throttle), so
+  // phones and tablets get at most 3.
+  const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  const phone = /Android|iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1);
+  const n = Math.max(2, Math.min(phone ? 3 : 6, cores - 2));
   load = new Array(n).fill(0);
   workers = Array.from({ length: n }, () => {
     const w = new Worker(new URL('./stemWorker.ts', import.meta.url), { type: 'module' });
