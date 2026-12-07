@@ -324,7 +324,7 @@ const PostmanApp: React.FC<PostmanAppProps> = ({ embedded = false }) => {
             exit={{ opacity: 0, y: 12 }}
             role={notice.kind === 'error' ? 'alert' : 'status'}
             className="fixed bottom-6 right-6 z-[130] px-4 py-3 rounded-card border border-theme text-sm shadow-elev-4"
-            style={{ background: 'var(--card-bg)', backdropFilter: 'var(--blur-lg)' }}
+            style={{ background: 'var(--card-bg)', backdropFilter: 'var(--pj-glass-blur-lg)' }}
           >
             <span className={notice.kind === 'error' ? 'text-state-danger' : 'text-state-success'}>
               {notice.text}
@@ -419,7 +419,7 @@ const SettingsSheet: React.FC<{
         style={{ padding: 0 }}
       >
         <div className="px-6 py-4 border-b border-theme flex items-center justify-between sticky top-0 z-10"
-             style={{ background: 'var(--card-bg)', backdropFilter: 'var(--blur-lg)' }}>
+             style={{ background: 'var(--card-bg)', backdropFilter: 'var(--pj-glass-blur-lg)' }}>
           <h2 className="type-title-md">Settings</h2>
           <IconButton variant="ghost" size="sm" aria-label="Close settings" onClick={onClose}><X /></IconButton>
         </div>
