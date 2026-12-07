@@ -28,7 +28,8 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
+import { SceneDepthBokehPass, makeDepthComposerTarget } from './sceneDepthBokehPass';
+import { StageMeshBatcher } from './stageBatching';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { buildHumanAnatomy, type HumanAnatomy } from '../argilla/creature/human';
 import { LM } from '../vtuber/rigBuilder/arkitShapes';
@@ -898,7 +899,6 @@ function buildMusicianRig(
 
   // Unique sculpted 468-vertex MediaPipe Face Mesh (`LM` jaw/chin/nose/cheek/brow/lip variations!)
   const canonicalFace = new THREE.Mesh(arch.faceGeo, faceMat);
-  canonicalFace.castShadow = true;
   head.add(canonicalFace);
 
   // Individual seated eyes with unique iris colors!
@@ -1178,7 +1178,14 @@ export class OrchestraHallStage3D {
   private readonly stageWashRight: THREE.PointLight;
   private readonly backRimLight: THREE.DirectionalLight;
   private composer: EffectComposer | null = null;
-  private bokehPass: BokehPass | null = null;
+  private bokehPass: SceneDepthBokehPass | null = null;
+  /** Orchestra, instruments, stands, piano (built once; hydrated avatars join incrementally). */
+  private readonly batcher: StageMeshBatcher;
+  /** The venue architecture (rebuilt when the hall changes). */
+  private readonly venueBatcher: StageMeshBatcher;
+  private stageBatchesBuilt = false;
+  private venueBatchesDirty = true;
+  private readonly pendingBatchRoots: THREE.Object3D[] = [];
   private dofEnabled = true;
   private readonly focusWorldVec = new THREE.Vector3();
   private activeLightShow: LightShow | null = null;
@@ -1295,6 +1302,7 @@ export class OrchestraHallStage3D {
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.cursor = 'pointer';
     container.appendChild(this.renderer.domElement);
+    this.installRenderStats();
 
     // 2. Scene, Warm Concert Hall PMREM Reflections & Calibrated Camera
     this.scene = new THREE.Scene();
@@ -1311,10 +1319,11 @@ export class OrchestraHallStage3D {
     try {
       const w0 = Math.max(2, container.clientWidth || 1280);
       const h0 = Math.max(2, container.clientHeight || 720);
-      const comp = new EffectComposer(this.renderer);
+      const pr0 = this.renderer.getPixelRatio();
+      const comp = new EffectComposer(this.renderer, makeDepthComposerTarget(Math.round(w0 * pr0), Math.round(h0 * pr0)));
       comp.setSize(w0, h0);
       comp.addPass(new RenderPass(this.scene, this.camera));
-      const bokeh = new BokehPass(this.scene, this.camera, {
+      const bokeh = new SceneDepthBokehPass(this.camera, {
         focus: 3.2,
         aperture: 0.00035,
         maxblur: 0.0085,
@@ -1433,6 +1442,14 @@ export class OrchestraHallStage3D {
     this.buildFullRiggedOrchestra(castPool, instrGeos);
     this.buildInstancedAudience();
 
+    // 6a. Fold every rigid stage mesh into a few BatchedMeshes (see stageBatching.ts). The scene's
+    //     world matrices are updated once per frame in `tick` (before syncing the batches), so the
+    //     composer's render calls don't each re-walk the graph.
+    this.batcher = new StageMeshBatcher(this.scene);
+    this.venueBatcher = new StageMeshBatcher(this.scene);
+    this.scene.matrixWorldAutoUpdate = false;
+    this.renderer.shadowMap.autoUpdate = false;
+
     // 6b. Progressively hydrate real Plajah Character Designer avatars (`playkit/avatar/*`, delighted
     //     photographic heads, real-size eyes, subsurface skin shader, FACS expressions & IK) into
     //     the hero & section orchestra seats without blocking first-frame startup!
@@ -1455,6 +1472,8 @@ export class OrchestraHallStage3D {
     const hall = CONCERT_HALLS[hallId] ?? CONCERT_HALLS['orchestra-hall-detroit'];
     if (this.activeVenue && this.activeHallId === hall.id) return;
     if (this.activeVenue) {
+      // Hand the old hall's meshes back before they are disposed.
+      this.venueBatcher?.clear();
       this.scene.remove(this.activeVenue.group);
       this.activeVenue.dispose();
       this.activeVenue = null;
@@ -1462,6 +1481,7 @@ export class OrchestraHallStage3D {
     this.activeHallId = hall.id;
     this.activeVenue = buildVenueArchitecture(hall.id, this.woodTex, this.woodRough, this.artTexture);
     this.scene.add(this.activeVenue.group);
+    this.venueBatchesDirty = true;
     this.scene.background = new THREE.Color(hall.bgHex);
     this.scene.fog = new THREE.FogExp2(hall.fogHex, hall.fogDensity);
   }
@@ -1744,6 +1764,8 @@ export class OrchestraHallStage3D {
         m.playkit = av;
         m.playkitSlot = slot;
         m.root.add(av.container);
+        // Fold the avatar's instrument and bow into the existing batches on the next frame.
+        this.pendingBatchRoots.push(av.container);
         // Pose immediately on mount so no musician ever shows a single frame of T-pose!
         posePlaykitMusician(av, {
           t: this.animClock,
@@ -1770,8 +1792,9 @@ export class OrchestraHallStage3D {
           leadNoteMidi: null,
         });
         m.proxyBody.visible = false;
-      } catch {
+      } catch (err) {
         // Keep fast proxy body intact if a single hydration fails
+        console.warn(`[opus-stage] avatar hydration failed for ${m.rigId}:`, err);
       }
       await nextFrame();
     }
@@ -2006,6 +2029,77 @@ export class OrchestraHallStage3D {
     }
   };
 
+  /**
+   * Per-frame draw counts, split by pass. `renderer.info` resets on every `render()` call (the
+   * composer makes several per frame), so counting is manual: reset once per frame, then record
+   * the delta of each `render()` and of the shadow-map pass inside it.
+   */
+  private installRenderStats(): void {
+    const r = this.renderer;
+    const info = r.info;
+    info.autoReset = false;
+    const origRender = r.render.bind(r);
+    r.render = (scene: THREE.Object3D, camera: THREE.Camera) => {
+      const c0 = info.render.calls;
+      const t0 = info.render.triangles;
+      const s0 = this.frameStats.shadowCalls;
+      origRender(scene, camera);
+      const shadowDelta = this.frameStats.shadowCalls - s0;
+      this.frameStats.passes.push({
+        calls: info.render.calls - c0 - shadowDelta,
+        triangles: info.render.triangles - t0,
+      });
+    };
+    const sm = r.shadowMap as unknown as { render: (...args: unknown[]) => void };
+    const origShadow = sm.render.bind(sm);
+    sm.render = (...args: unknown[]) => {
+      const c0 = info.render.calls;
+      const t0 = info.render.triangles;
+      origShadow(...args);
+      this.frameStats.shadowCalls += info.render.calls - c0;
+      this.frameStats.shadowTriangles += info.render.triangles - t0;
+    };
+  }
+
+  private frameStats = { passes: [] as Array<{ calls: number; triangles: number }>, shadowCalls: 0, shadowTriangles: 0 };
+  private lastFrameStats: Record<string, unknown> = {};
+
+  private readonly cullFrustum = new THREE.Frustum();
+  private readonly cullMatrix = new THREE.Matrix4();
+  private readonly cullSphere = new THREE.Sphere(new THREE.Vector3(), 1.5);
+  private avatarsCulled = 0;
+
+  /**
+   * Character Designer avatars are skinned (`frustumCulled = false`, their bind-pose bounds don't
+   * follow the pose), so every one of them drew even when the telephoto camera framed a single
+   * player. Cull each avatar as a whole against a sphere around the seat instead; posing still runs,
+   * so an avatar that comes into frame is already in the right pose.
+   */
+  private cullOffscreenAvatars(): void {
+    this.camera.updateMatrixWorld();
+    this.cullMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.cullFrustum.setFromProjectionMatrix(this.cullMatrix);
+    let culled = 0;
+    const test = (m: RiggedMusician) => {
+      const av = m.playkit;
+      if (!av) return;
+      // A bounding sphere around the seated / standing player and the instrument (a standing bass is ~2 m).
+      this.cullSphere.center.setFromMatrixPosition(m.root.matrixWorld);
+      this.cullSphere.center.y += 1.0;
+      const inView = this.cullFrustum.intersectsSphere(this.cullSphere);
+      av.avatarScene.visible = inView;
+      if (!inView) culled++;
+    };
+    test(this.conductor);
+    for (const cluster of this.clusters.values()) for (const m of cluster.musicians) test(m);
+    this.avatarsCulled = culled;
+  }
+
+  /** Last rendered frame: draw calls and triangles per pass (shadow, scene, post) plus CPU time. */
+  getRenderStats(): Record<string, unknown> {
+    return { ...this.lastFrameStats, perfLevel: this.perfLevel, frameEmaMs: Number(this.frameEmaMs.toFixed(1)) };
+  }
+
   private resize(): void {
     if (this.disposed) return;
     const w = Math.max(1, this.container.clientWidth);
@@ -2018,6 +2112,7 @@ export class OrchestraHallStage3D {
 
   private tick = (nowMs: number): void => {
     if (this.disposed) return;
+    const nowTickStart = performance.now();
     this.governFrameBudget(nowMs);
     // Last step of the governor: draw every other frame.
     if (this.perfLevel >= 4 && (this.frameNo++ & 1) === 1) {
@@ -2248,6 +2343,30 @@ export class OrchestraHallStage3D {
     this.animateAudience(this.animClock, Boolean(inp.applauding));
 
     // 7. Live Cinematic Camera Depth of Field (auto-focus distance + focal-length-accurate aperture!)
+    const renderT0 = performance.now();
+    this.scene.updateMatrixWorld();
+    if (!this.stageBatchesBuilt) {
+      this.stageBatchesBuilt = true;
+      this.batcher.rebuild([this.scene], new Set(this.activeVenue ? [this.activeVenue.group] : []));
+    }
+    if (this.venueBatchesDirty) {
+      this.venueBatchesDirty = false;
+      this.venueBatcher.rebuild(this.activeVenue ? [this.activeVenue.group] : []);
+    }
+    if (this.pendingBatchRoots.length > 0) {
+      this.batcher.add(this.pendingBatchRoots.filter((r) => r.parent));
+      this.pendingBatchRoots.length = 0;
+    }
+    this.batcher.sync();
+    this.venueBatcher.sync();
+    this.cullOffscreenAvatars();
+    // One shadow-map pass per frame (with auto-update the composer's extra render calls redid it);
+    // past governor level 2 the governor refreshes it every 6th frame instead.
+    if (this.perfLevel < 2) this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.info.reset();
+    this.frameStats.passes.length = 0;
+    this.frameStats.shadowCalls = 0;
+    this.frameStats.shadowTriangles = 0;
     if (this.composer && this.bokehPass && this.dofEnabled && this.perfLevel < 1) {
       this.focusWorldVec.set(directed.target[0], directed.target[1], directed.target[2]);
       const focusDist = Math.max(1.2, this.camera.position.distanceTo(this.focusWorldVec));
@@ -2260,6 +2379,21 @@ export class OrchestraHallStage3D {
     } else {
       this.renderer.render(this.scene, this.camera);
     }
+    const renderMs = performance.now() - renderT0;
+    const fs = this.frameStats;
+    this.lastFrameStats = {
+      totalCalls: this.renderer.info.render.calls,
+      totalTriangles: this.renderer.info.render.triangles,
+      shadowCalls: fs.shadowCalls,
+      shadowTriangles: fs.shadowTriangles,
+      passes: fs.passes.map((p) => ({ ...p })),
+      renderCpuMs: Number(renderMs.toFixed(2)),
+      tickCpuMs: Number((performance.now() - nowTickStart).toFixed(2)),
+      programs: this.renderer.info.programs?.length ?? 0,
+      batches: this.batcher.stats,
+      venueBatches: this.venueBatcher.stats,
+      avatarsCulled: this.avatarsCulled,
+    };
     this.rafId = requestAnimationFrame(this.tick);
   };
 
@@ -2275,8 +2409,6 @@ export class OrchestraHallStage3D {
     if (next !== this.perfLevel) {
       this.perfLevel = next;
       this.perfLevelChangedMs = nowMs;
-      const sh = this.renderer.shadowMap;
-      sh.autoUpdate = next < 2;
       const pr = next >= 3 ? Math.min(this.basePixelRatio, 0.67) : this.basePixelRatio;
       if (this.renderer.getPixelRatio() !== pr) {
         this.renderer.setPixelRatio(pr);
@@ -2626,6 +2758,8 @@ export class OrchestraHallStage3D {
     this.envMap.dispose();
     this.composer?.dispose();
     this.bokehPass?.dispose();
+    this.batcher.dispose();
+    this.venueBatcher.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);

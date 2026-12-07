@@ -31,6 +31,7 @@ import {
   type InstrumentMaterialPack,
   type SharedInstrumentGeos,
 } from './instrumentModels3D';
+import { mergeFurShellLayers, mergeSkinnedSameLook } from './stageBatching';
 import type { OpusRigId } from './types';
 
 const BODY_URL = '/games/apex/avatar/body.glb';
@@ -470,11 +471,17 @@ export async function createPlaykitMusicianAvatar(opts: {
   avatarScene.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
-    m.castShadow = opts.isHero;
+    // Shadows from the big shapes only (body, clothes); eyes, soles, jewellery and hair layers add
+    // draw calls to the shadow pass without a visible shadow.
+    m.castShadow = opts.isHero && (m === bodyMesh || /^garment:/.test(m.name));
     m.receiveShadow = true;
     m.frustumCulled = false;
     bakeStaticMorphsAndSlimFace(m, m === bodyMesh);
   });
+  // Hair, brow and beard fur shells: one draw per stack instead of one per layer (up to 32).
+  mergeFurShellLayers(avatarScene);
+  // Parts that look alike apart from colour (shoes, soles, collars, jewellery): one draw per look.
+  mergeSkinnedSameLook(avatarScene, new Set<THREE.Object3D>([bodyMesh, ...eyes]));
 
   const container = new THREE.Group();
   container.name = `PlaykitMusician:${look.id}:${opts.rigId}`;
