@@ -317,6 +317,106 @@ Not yet: an edit-mode World view (Lexicon's `studio.html` equivalent, marker dra
 word bank as project data instead of `games/lexicon/src/content.ts`, art pass (Character Forge villagers and
 Scribe, Plajah Terrain, vegetation kit; today's art is primitives), recorded audio, touch controls.
 
+## 7d. Games and Plajah Worlds: the two-way link (phase I, 2026-11-28)
+
+Kenne's rule: games link natively and in both directions with Plajah Worlds. A world is where a universe's
+characters, places, lore and history live; games write into it and read from it. Nothing links them before this.
+
+**Games → Worlds.** `services/gameWorldBridge.ts` turns game data into world entries, all tagged
+`sourceApp: 'GAME'` (new `WorldSourceApp` value) with a stable `sourceRefId`, the same World Hub tagging Lorea,
+Fabula and Story Intelligence use:
+
+| Game data | World entry |
+|---|---|
+| Studio story cast / places / items (`GameStory`) | Characters / LOCATION lore / ITEM lore |
+| Studio story levels, in play order | Events on the game's campaign timeline (`game-<id>`, year = order) |
+| Telemetry rollups (`lvl.*.done`, `boss_down`, chapter wins, campaign steps) | Milestones on the world's **Live in the games** timeline (`games-live`), counts and first dates only |
+| Gamer-ledger achievements and live games | Aggregate milestones on `games-live`, no player ids |
+| In-game world events (Chora Fest openings, seasons, store drops) | `games-live` events, placed at a site when given one |
+| Apex Chora Fest sites (`festival.json`) | LOCATION lore with game coordinates |
+| Store products with `worldId` | ITEM lore tagged `store` + the world's shelf (`worldShelf`) |
+
+**Worlds → Studio.** `worldToStudioKit()` reads a world and hands the Studio: cast (`StoryCast.worldRef`), places
+(`StoryPlace.worldRef`), items, **Character Forge seeds** (the world's own description + reference images, never an
+invented one), **level briefs** (locations), **prop briefs** (lore items), and **campaign beats** (timeline events,
+with a suggested beat). `applyKitToStory()` merges a kit into a Game Story by `worldRef`, so pulling again refreshes
+names instead of adding copies. Play history (`games-live`) never comes back as story, and a game can ask not to be
+handed its own entries back. The Studio's Worlds tab calls these; no Studio UI is in this change.
+
+**Rules.** Safe to re-run: entries match on (GAME, sourceRefId) and new ones are created at deterministic ids.
+Everything new is private (`isPublished: false`); `publishGameEntries` publishes a game's entries and keeps
+**draft-canon** ones private unless asked. Text its source calls a placeholder or "(proposed)" is tagged
+`draft-canon`; canon that names an open question stays canon. A discarded (merged) entry is never rewritten,
+an empty game field never blanks the world's text, and a failed list read aborts the sync. Kenne owns the Legend
+of Elohim canon: the bridge and the seed import only what is written.
+
+**Admin routes** (`routes/gameWorlds.ts`, mounted at `/api/admin/game-worlds`, `authMiddleware` +
+`requireVerifiedAdmin`): `GET /games`, `GET /worlds/:id/studio-kit?game=`, `GET /worlds/:id/shelf`,
+`POST /worlds/:id/sync/story|telemetry|events|store`, `POST /worlds/:id/publish`. Writes use the service account
+(`services/firebaseAdminRest.ts`), so `firestore.rules` does not grow.
+
+**The official world.** `data/officialWorlds.ts` fixes `legend-of-elohim`; the games catalog now carries
+`worldId` on Vesselbound, Era Clash 3D, Ravencrest, Apex and Firstlight. `scripts/seedElohimWorld.ts` builds the
+world from the repo (Vesselbound §0 canon and campaign chapters, The Falling Petal, the Ravencrest campaign draft,
+Chora Fest sites, catalog prose). Only Vesselbound §0 goes in as canon; the rest is draft canon, and Apex and
+Firstlight are marked "place in the canon not decided yet". Dry run by default:
+
+    npx tsx scripts/seedElohimWorld.ts                       # counts + drafts, writes nothing
+    npx tsx scripts/seedElohimWorld.ts --write --owner <uid> [--database <dbId>]
+
+Tests: `npm run test:game-worlds`.
+
+Not yet: the Studio's Worlds tab UI; calling `/sync/events` from Apex when an outpost opens; a scheduled
+telemetry → world sync; legacy `merch` items with `worldId` on the shelf (only `storeProducts` today); the world
+page showing its shelf and the `games-live` timeline.
+
+## 7e. Who can change what: first-party lock, the Kith Kart copy, user-made courses (2026-11-29)
+
+Kenne's rule: only Plajah changes its own games. A user gets the ONE Kith Kart course as their own copy to learn on, and
+anything they publish from it is theirs and shows up as a user-made course.
+
+**First-party games are locked (checked 2026-11-29):**
+
+| What | Who can change it | Enforced by |
+|---|---|---|
+| Game code and play bundles (`games/*`, `public/games/*`) | Plajah, by a push to master | Git + deploy; static hosting serves them read-only |
+| Game Studio API: story, jobs, library, Forge, game-worlds | Verified platform admins | `authMiddleware` + `requireVerifiedAdmin` in `server.ts` (only `GET /api/gamestudio/access` is open, and it only answers yes/no) |
+| Studio library files (Plajah's characters, props, motion) | Verified platform admins | The same admin gate; user courses may not use library pieces |
+| First-party starters (Vesselbound, Lexicon) in the Studio | Admins only | `STARTERS[].firstParty` (UI); a user who imports a first-party project only edits their own copy, and the server refuses to publish it (`checkPublishable`) |
+| A Studio project save | Its owner only | `creativeProjects` rules: owner-only (a copy can't touch anyone else's project, or the game) |
+
+**The Kith Kart copy:** `copyUserTemplate()` in `services/gamestudio/userTemplates.ts` gives the user a deep copy with
+a new id, only the template course (`kith-circuit.crestfall`, Crestfall Gardens until Kenne picks another), marked
+`fromTemplate: 'kith-kart'`. It saves to the user's account like any creative project. The template itself is never
+written.
+
+**Publishing:** `routes/userCourses.ts` at `/api/games/user-courses`:
+
+    GET  /?game=kith-circuit   published user-made courses (cards)     public
+    GET  /mine                 my courses                               signed in
+    GET  /:id                  one course with its project, to play     public (owner/admin see unpublished)
+    POST /                     { project, title?, description? }        registered account (no guests)
+    POST /:id/unpublish        owner, or a platform admin (moderation)
+
+The owner always comes from the verified token, never the request body. Course ids are `{uid}__{projectId}`, so
+publishing again updates your own course and can never overwrite someone else's. `checkPublishable` refuses
+first-party runtimes, more than one level, any module but the template course, Studio library pieces, its own asset
+files, and anything over 400 KB. Every course is stored and shown with `userMade: true` and the maker's name. Storage:
+`userGameCourses/{id}` holds the card, and `…/body/project` holds the project as JSON. The service account writes it
+and no client rule allows it, so the rules file (over its size cap) doesn't grow.
+
+Tests: `npm run test:user-courses`.
+
+Not yet (needs phase H, the Kith Kart runtime and courses as data):
+- a `kith-circuit` entry in `RUNTIMES`;
+- the Kith Kart starter in the Studio, which calls `copyUserTemplate`;
+- a Publish button;
+- a "User-made courses" shelf in Kith Racing, which reads `GET /?game=kith-circuit` and plays a course from `GET /:id`.
+
+Users can't reach the template until the Studio opens beyond admins. Separately, the old arcade `games` collection lets
+any signed-in user create a doc without pinning `ownerId` to themselves. That isn't first-party game files, but tightening
+it adds rules bytes, so it waits for the rules split.
+
 ## 8. Decisions for Kenne
 
 1. **Pilot game:** Rift Realm (recommended) or Era Clash Chapter I.

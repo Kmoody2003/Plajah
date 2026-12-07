@@ -45,6 +45,8 @@
     "test:apex-kit": "npx tsx --test games/apex/tests/carKit.test.ts && node ./node_modules/typescript/bin/tsc -p games/apex/tsconfig.kit.json",
     "test:game-saves": "npx tsx --test tests/gameSaves.test.ts games/apex/tests/garage.test.ts",
     "test:game-packages": "npx tsx --test tests/gamePackages.test.ts",
+    "test:game-worlds": "npx tsx --test tests/gameWorlds.test.ts",
+    "test:user-courses": "npx tsx --test tests/userCourses.test.ts",
     "test:gamestudio": "npx tsx --test tests/gameStudio.test.ts tests/gameStory.test.ts tests/rulePlayer.test.ts tests/gameStudioAccess.test.ts tests/gameStudioRooms.test.ts tests/gameStudioJobs.test.ts tests/gameStudioLibrary.test.ts tests/gameStudioProps.test.ts tests/gameStudioLogic.test.ts tests/gameStudioLevel.test.ts tests/gameStudioScatter.test.ts tests/gameStudioPaths.test.ts tests/gameStudioSculpt.test.ts tests/gameStudioGrading.test.ts",
     "test:band": "npx tsx --test tests/sessionBand.test.ts",
     "test:musicians": "tsx --test tests/musicianMindAndEar.test.ts",
