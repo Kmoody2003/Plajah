@@ -58,7 +58,7 @@ import { publishLiveDiscovery, endLiveDiscovery, endLiveDiscoveryByStream, saveS
 import { HEARTBEAT_INTERVAL_MS } from '../services/liveFeedLiveness';
 import { buildShareUrl } from '../services/deepLinkService';
 import { useRtcSession } from '../hooks/useRtcSession';
-import { HQ_AUDIO, tuneVideoTrack } from '../services/rtcCore';
+import { HQ_AUDIO, IS_MOBILE_DEVICE, tuneVideoTrack } from '../services/rtcCore';
 import { CameraRig, isPhoneLike, type RigState } from '../services/camera/cameraRig';
 import { CameraProblem, CameraSheet, LensPills, LensRow, SheetToggle } from './live/CameraDeck';
 import { set as idbSet } from 'idb-keyval';
@@ -1255,6 +1255,9 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
         program: () => rtc.programStream(),
         getToken: () => auth.currentUser?.getIdToken() ?? Promise.resolve(null),
         onStatus: (st, d) => { setRelayStatus(st); setRelayDetail(d || ''); },
+        // Phones share one (often cellular) uplink with the live recording upload — a lighter relay
+        // keeps the audience feed flowing instead of backing up and restarting.
+        videoBitsPerSecond: IS_MOBILE_DEVICE ? 1_600_000 : 2_500_000,
       });
     }
 
@@ -2356,7 +2359,20 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   const [muxLive, setMuxLive] = useState<{ playbackId?: string; playbackUrl?: string; state?: string } | null>(null);
   const hlsSource = muxLive?.playbackUrl || muxLive?.playbackId || '';
   const [hlsFailed, setHlsFailed] = useState(false);
-  const onMux = !isGuest && !hlsFailed && !!hlsSource && (muxLive?.state === 'live' || muxLive?.state === 'reconnecting');
+  // The CDN (Bunny) program is WARMED on its own hidden <video> while the viewer keeps the direct
+  // feed. Only once that HLS video is really playing do we switch over and drop the direct feed —
+  // switching on the doc flag alone left viewers on a black screen while the first segments loaded
+  // (or forever, when the CDN wasn't serving yet). If HLS stalls, the direct feed comes back.
+  const hlsWanted = !isGuest && !hlsFailed && !!hlsSource && (muxLive?.state === 'live' || muxLive?.state === 'reconnecting');
+  const [hlsPlaying, setHlsPlaying] = useState(false);
+  const onMux = hlsWanted && hlsPlaying;
+  const hlsVideoRef = useRef<HTMLVideoElement>(null);
+  // A failed HLS attempt falls back to direct, then tries the CDN again shortly after.
+  useEffect(() => {
+    if (!hlsFailed) return;
+    const t = setTimeout(() => setHlsFailed(false), 20_000);
+    return () => clearTimeout(t);
+  }, [hlsFailed]);
   usePresence(streamLive ? `live_${streamId}` : null);   // the host counts Mux viewers from presence
 
   // 'stage' topology: normally a recv-only viewer, but once the host brings me on I re-key as a
@@ -2523,12 +2539,36 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   // stage there are multiple publishers; the first could be a guest). Falls back to any stream.
   // Mux program → the same <video> (lenses, emotes and taps stay bound to it).
   useEffect(() => {
-    const v = videoRef.current;
-    if (!onMux || !v || !hlsSource) return;
-    const detach = attachLiveHls(v, hlsSource, () => setHlsFailed(true));
-    setConnected(true); setConnecting(false);
-    return detach;
-  }, [onMux, hlsSource]);
+    const v = hlsVideoRef.current;
+    if (!hlsWanted || !v || !hlsSource) return;
+    v.muted = true;                                   // warm-up is silent; sound follows the switch
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearStall = () => { if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; } };
+    const onPlaying = () => { clearStall(); setHlsPlaying(true); setConnected(true); setConnecting(false); };
+    // A stall longer than this hands the viewer back to the direct feed while HLS keeps trying.
+    const onWaiting = () => { clearStall(); stallTimer = setTimeout(() => setHlsPlaying(false), 8000); };
+    v.addEventListener('playing', onPlaying);
+    v.addEventListener('waiting', onWaiting);
+    v.addEventListener('stalled', onWaiting);
+    const detach = attachLiveHls(v, hlsSource, () => { setHlsPlaying(false); setHlsFailed(true); });
+    return () => {
+      clearStall();
+      v.removeEventListener('playing', onPlaying);
+      v.removeEventListener('waiting', onWaiting);
+      v.removeEventListener('stalled', onWaiting);
+      detach();
+      setHlsPlaying(false);
+    };
+  }, [hlsWanted, hlsSource]);
+  // On the switch, the CDN video takes over the sound (muted if the browser blocks autoplay audio).
+  useEffect(() => {
+    const v = hlsVideoRef.current;
+    if (!v) return;
+    if (!onMux) { v.muted = true; return; }
+    if (muted) { v.muted = true; return; }
+    v.muted = false;
+    v.play().catch(() => { v.muted = true; v.play().catch(() => {}); setNeedsUnmute(true); });
+  }, [onMux]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const startPlayback = useCallback((v: HTMLVideoElement | null) => {
     if (!v) return;
@@ -2556,13 +2596,16 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   // Phones pause <video> when the app is backgrounded / screen locks — resume on return, and kick
   // playback again if the decoder stalls on a live MediaStream (iOS sometimes freezes on track swap).
   useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    const onVis = () => { if (document.visibilityState === 'visible' && v.paused && (v.srcObject || v.src)) startPlayback(v); };
-    const onPause = () => { if (document.visibilityState === 'visible' && (v.srcObject || v.src)) setTimeout(() => { if (v.paused) startPlayback(v); }, 300); };
+    const vids = [videoRef.current, hlsVideoRef.current].filter(Boolean) as HTMLVideoElement[];
+    const hasSrc = (v: HTMLVideoElement) => !!(v.srcObject || v.src || v.currentSrc);
+    const onVis = () => { if (document.visibilityState === 'visible') vids.forEach(v => { if (v.paused && hasSrc(v)) startPlayback(v); }); };
+    const offs = vids.map(v => {
+      const onPause = () => { if (document.visibilityState === 'visible' && hasSrc(v)) setTimeout(() => { if (v.paused) startPlayback(v); }, 300); };
+      v.addEventListener('pause', onPause);
+      return () => v.removeEventListener('pause', onPause);
+    });
     document.addEventListener('visibilitychange', onVis);
-    v.addEventListener('pause', onPause);
-    return () => { document.removeEventListener('visibilitychange', onVis); v.removeEventListener('pause', onPause); };
+    return () => { document.removeEventListener('visibilitychange', onVis); offs.forEach(f => f()); };
   }, [startPlayback]);
 
   // Stop the spinner after a grace period even if nothing connects.
@@ -2572,10 +2615,12 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   }, []);
 
   useEffect(() => {
-    if (videoRef.current && !needsUnmute) videoRef.current.muted = muted;
-  }, [muted, needsUnmute]);
+    if (needsUnmute) return;
+    if (videoRef.current) videoRef.current.muted = muted || onMux;      // only the visible feed plays sound
+    if (hlsVideoRef.current) hlsVideoRef.current.muted = muted || !onMux;
+  }, [muted, needsUnmute, onMux]);
   const unmuteNow = () => {
-    const v = videoRef.current;
+    const v = onMux ? hlsVideoRef.current : videoRef.current;
     setNeedsUnmute(false); setMuted(false);
     if (v) { v.muted = false; v.play().catch(() => { v.muted = true; setNeedsUnmute(true); }); }
   };
@@ -2611,30 +2656,41 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
 
   const { poll, counts, myVote } = usePoll(streamId);
 
+  const onVideoTap = (e: React.PointerEvent<HTMLVideoElement>) => {
+    if (needsUnmute) { unmuteNow(); return; }
+    if (!auraOn || !streamLive) return;
+    const now = Date.now();
+    if (now - lastOrbTapRef.current < 180) return;           // thumbs are fast; the host is rate-limited too
+    const pt = tapToFrame(e, e.currentTarget, false, 'cover');
+    if (!pt) return;
+    lastOrbTapRef.current = now;
+    sendOrbTap(streamId, +pt.x.toFixed(4), +pt.y.toFixed(4)).catch(() => {});
+    const id = now, x = e.clientX, y = e.clientY;
+    setRipples(r => [...r.slice(-5), { id, x, y }]);          // instant local feedback while the host decides
+    setTimeout(() => setRipples(r => r.filter(q => q.id !== id)), 500);
+  };
+
   return (
     <div className="fixed inset-0 bg-black z-[200] flex flex-col overflow-hidden" style={{ height: '100dvh' }}>
       {/* Video */}
+      {/* CDN (Bunny) program — warmed underneath, shown once it is actually playing */}
+      <video
+        ref={hlsVideoRef}
+        autoPlay
+        playsInline
+        muted
+        onPointerUp={onVideoTap}
+        className={`absolute inset-0 w-full h-full object-cover ${onMux ? '' : 'opacity-0 pointer-events-none'}`}
+      />
       <video
         ref={videoRef}
         autoPlay
         playsInline
         onLoadedMetadata={e => startPlayback(e.currentTarget)}
-        onPointerUp={e => {
-          if (needsUnmute) { unmuteNow(); return; }
-          if (!auraOn || !streamLive) return;
-          const now = Date.now();
-          if (now - lastOrbTapRef.current < 180) return;           // thumbs are fast; the host is rate-limited too
-          const pt = tapToFrame(e, e.currentTarget, false, 'cover');
-          if (!pt) return;
-          lastOrbTapRef.current = now;
-          sendOrbTap(streamId, +pt.x.toFixed(4), +pt.y.toFixed(4)).catch(() => {});
-          const id = now, x = e.clientX, y = e.clientY;
-          setRipples(r => [...r.slice(-5), { id, x, y }]);          // instant local feedback while the host decides
-          setTimeout(() => setRipples(r => r.filter(q => q.id !== id)), 500);
-        }}
-        className="absolute inset-0 w-full h-full object-cover"
+        onPointerUp={onVideoTap}
+        className={`absolute inset-0 w-full h-full object-cover ${onMux ? 'opacity-0 pointer-events-none' : ''}`}
       />
-      <LensVideoOverlay videoRef={videoRef} lens={lensId} fit="cover" onStatus={setLensStatus} />
+      <LensVideoOverlay videoRef={onMux ? hlsVideoRef : videoRef} lens={lensId} fit="cover" onStatus={setLensStatus} />
       {needsUnmute && (
         <button type="button" onClick={unmuteNow}
           className="absolute left-1/2 -translate-x-1/2 z-[30] px-4 py-2 rounded-full bg-white text-black text-[12px] font-black uppercase tracking-widest shadow-lg"
