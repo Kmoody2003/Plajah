@@ -1253,7 +1253,10 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
   const nativeLiveRef = useRef<NativeLiveHandle | null>(null);
   const stepRef = useRef(step); stepRef.current = step;
   const streamFpsRef = useRef(streamFps); streamFpsRef.current = streamFps;
-  const wantNative = nativeOk && camUi === 'simple' && !isPrivate && !clubId && !programOverlay && step !== 'ended';
+  // Wait for the WebView's own first camera open to settle, so it can't grab the camera after native has it.
+  const [webCamSettled, setWebCamSettled] = useState(false);   // latched: once settled, stays settled
+  useEffect(() => { if (rtc.localStream || rtc.error) setWebCamSettled(true); }, [rtc.localStream, rtc.error]);
+  const wantNative = nativeOk && webCamSettled && camUi === 'simple' && !isPrivate && !clubId && !programOverlay && step !== 'ended';
   useEffect(() => {
     if (!wantNative) return;
     let cancelled = false;
@@ -1279,6 +1282,8 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantNative]);
   useEffect(() => { if (nat?.open) void setNativeMute({ audio: !micOn, video: !camOn }); }, [micOn, camOn, nat?.open]);
+  // A WebView capture that shows up while native owns the camera (e.g. a session restart) is let go at once.
+  useEffect(() => { if (wantNative) rtc.localStream?.getTracks().forEach(t => { if (t.readyState === 'live') t.stop(); }); }, [rtc.localStream, wantNative]);
 
   const flipCamera = () => {
     if (nativeRef.current?.open) { void flipNativeLive().then(setNat).catch(() => {}); return; }
