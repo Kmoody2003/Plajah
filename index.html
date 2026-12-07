@@ -110,6 +110,28 @@
     <script async id="google-cast-sender-sdk" src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
 </head>
 <body>
+    <script>
+      // ── Theme before first paint ── the person's look goes on <body> before anything draws, so
+      // the splash and the app open already themed instead of flashing dark → light.
+      // Mirror of resolveTheme() in services/theme/themePrefs.ts (no view known yet: App.tsx
+      // corrects per-app looks in a layout effect, still before the app's first frame).
+      (function () {
+        try {
+          var cls = { LIGHT: 'theme-light', PASTEL: 'theme-pastel', PLAJAH: 'theme-plajah', PHONE: 'theme-phone',
+                      ETHEREAL: 'theme-ethereal', NEBULA: 'theme-nebula', CITRUS: 'theme-citrus', DARK: '' };
+          var ua = navigator.userAgent;
+          var mobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua)
+            || (ua.indexOf('Mac') > -1 && navigator.maxTouchPoints > 1) || window.innerWidth < 768;
+          var v = null; try { v = localStorage.getItem('plajah:theme'); } catch (e) {}
+          var t = v && v !== 'AUTO' && v !== 'BIG_SCREEN' && cls.hasOwnProperty(v) ? v : null;
+          if (!t) t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'LIGHT' : (mobile ? 'PHONE' : 'PLAJAH');
+          if (cls[t]) document.body.className = cls[t];
+          if (t === 'LIGHT' || t === 'PASTEL') {
+            var m = document.querySelector('meta[name="color-scheme"]'); if (m) m.setAttribute('content', 'light');
+          }
+        } catch (e) { /* default dark look */ }
+      })();
+    </script>
     <!-- Pre-mount splash.
          #root was empty, so from first paint until the app bundle parsed there was nothing to
          look at — a white flash on every cold launch, worst on the TV APK, which is a thin shell

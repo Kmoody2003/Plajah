@@ -136,7 +136,9 @@ html body.theme-light svg { color: inherit !important; stroke: currentColor !imp
 
 /* ── Frosted glass surfaces (Light) ──────────────────────────────────────── */
 /* Token-START matching (^= / " x"): the old [class*=] form also hit hover:bg-white/… and
-   turned every nav row into a bordered grey slab. */
+   turned every nav row into a bordered grey slab.
+   Media overlays are left alone (scrims over a picture, anything inside a thumbnail/aspect frame):
+   frosting them blurred every Reello/Cinema thumbnail in light theme. Same exclusions as the dark rule. */
 html body.theme-light .m3-card,
 html body.theme-light .glass-morphism,
 html body.theme-light :is(
@@ -146,7 +148,7 @@ html body.theme-light :is(
   [class^="bg-zinc-9"], [class*=" bg-zinc-9"], [class^="bg-gray-9"], [class*=" bg-gray-9"],
   [class^="bg-neutral-9"], [class*=" bg-neutral-9"], [class^="bg-slate-9"], [class*=" bg-slate-9"],
   [class^="bg-zinc-8"], [class*=" bg-zinc-8"], [class^="bg-gray-8"], [class*=" bg-gray-8"]
-) {
+):not(img, video, canvas, .pj-no-frost, [data-keep-dark], .absolute.inset-0, [class*="aspect-"] *, [class*="thumb" i] *, [class*="poster" i] *, figure *) {
   background-color: var(--pj-surface) !important;
   -webkit-backdrop-filter: blur(var(--pj-glass-blur)) saturate(165%) !important;
   backdrop-filter: blur(var(--pj-glass-blur)) saturate(165%) !important;

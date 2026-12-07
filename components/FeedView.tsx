@@ -2543,6 +2543,7 @@ const toggleFavoriteTeam = async (team: string) => {
         dual={feedPanelMode === 'DUAL'}
         syncScroll={feedSyncScroll}
         streak={<StreakChip uid={viewerUid} />}
+        doors={activeTab === 'GLOBAL' && !hashtagView ? <SocialDoors onLeave={saveFeedScroll} status={doorStatus} /> : null}
         on={{
           post: () => openComposer(),
           today: () => { setPostToToday(true); openComposer(); },
@@ -2564,12 +2565,6 @@ const toggleFavoriteTeam = async (team: string) => {
           sync: () => setFeedSyncScroll(v => !v),
         }}
       />
-      {activeTab === 'GLOBAL' && !hashtagView && (
-        <SocialDoors
-          onLeave={saveFeedScroll}
-          status={doorStatus}
-        />
-      )}
       {fediverseAccounts.length > 0 && <BlueskyOverlayHost />}
       <div className={`pj-social-body ${isWide && !panelHidden ? 'with-panel' : ''}`}>
       <div className="pj-social-main">

@@ -31,6 +31,8 @@ interface Props {
   dual: boolean;
   syncScroll: boolean;
   streak?: React.ReactNode;
+  /** App doors (Games, Chora, Reello...) pinned under the views row so they never scroll away. */
+  doors?: React.ReactNode;
   on: {
     post: () => void; today: () => void; story: () => void; room: () => void; talk: () => void; goLive: () => void;
     /** Post a Plajah game people can play right in the timeline. */
@@ -45,7 +47,7 @@ interface Props {
 
 const SocialHeader: React.FC<Props> = ({
   lens, scopeLabel, onClearScope, onLens, onBack, signedIn, sources, onToggleSource, onConnect,
-  blueskyConnected, onSearchBluesky, liked, dual, syncScroll, streak, on,
+  blueskyConnected, onSearchBluesky, liked, dual, syncScroll, streak, doors, on,
 }) => {
   const [menu, setMenu] = useState<null | 'create' | 'sources'>(null);
   const root = useRef<HTMLElement>(null);
@@ -137,6 +139,7 @@ const SocialHeader: React.FC<Props> = ({
           )}
         </div>
       )}
+      {doors}
     </header>
   );
 };

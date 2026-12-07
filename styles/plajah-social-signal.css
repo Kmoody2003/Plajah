@@ -207,9 +207,10 @@ html[data-fold-layout="book"] .pj-social-body.with-panel > .pj-now-panel { paddi
 }
 .pj-social-streak:empty { display: none; }
 
-/* Doors on the main street: Chora, Reello, Cinema, Lorea (components/feed/SocialDoors.tsx). */
+/* Doors on the main street: Chora, Reello, Cinema, Lorea (components/feed/SocialDoors.tsx).
+   They live inside the sticky header, so they stay put while the feed scrolls. */
 .pj-social-doors {
-  max-width: 1160px; margin: 14px auto 4px; padding-inline: 24px;
+  max-width: 1160px; margin: 0 auto; padding: 0 24px 10px;
   display: grid; grid-template-columns: 1.25fr repeat(4, minmax(0, 1fr)); gap: 10px;
 }
 .pj-social-door {
@@ -246,7 +247,7 @@ button.pj-social-door-line:hover { color: #fff; text-decoration: underline; text
   .pj-social-doors::-webkit-scrollbar { display: none; }
 }
 @media (max-width: 639px) {
-  .pj-social-doors { padding-inline: 12px; margin-top: 10px; gap: 8px; grid-template-columns: 164px repeat(4, 148px); }
+  .pj-social-doors { padding-inline: 12px; gap: 8px; grid-template-columns: 164px repeat(4, 148px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .pj-social-door { transition: none; }
@@ -259,3 +260,6 @@ button.pj-social-door-line:hover { color: #fff; text-decoration: underline; text
   .pj-social-seg::-webkit-scrollbar { display: none; }
   .pj-social-seg button { padding: 6px 8px; font-size: 13px; }
 }
+
+/* With the doors pinned the header is taller; keep the Now panel clear of it. */
+.plajah-social-signal:has(.pj-social-doors) .pj-now-panel { top: 200px; max-height: calc(100dvh - 228px); }

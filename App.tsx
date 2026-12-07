@@ -1,6 +1,6 @@
 import { acceptHandoff } from './services/crossover/handoff';
 import { UserAvatar } from './components/avatar/UserAvatar';
-import React, { useState, useEffect, lazy, Suspense, useCallback, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, lazy, Suspense, useCallback, useRef, useMemo } from 'react';
 import { Album, Track, AppView, ThemeType, Game, IPWorld, LiveFeed, PhotoGallery, Photo } from './types';
 import { fetchGallery } from './services/galleryService';
 import Logo from './components/Logo';
@@ -1820,7 +1820,17 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   useEffect(() => {
     startPresenceHeartbeat(view, user, userProfile);
   }, [view, user, userProfile]);
-  const [theme, setTheme] = useState<ThemeType>('PLAJAH');
+  // Resolved synchronously (localStorage + the device's light/dark), so the very first frame is
+  // already in the right theme. Starting at 'PLAJAH' and correcting in an effect painted the dark
+  // look first and then swapped everything over — the "pop-in" on every load.
+  const [theme, setTheme] = useState<ThemeType>(() => {
+    try {
+      const ua = navigator.userAgent;
+      const mobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua)
+        || (ua.includes('Mac') && navigator.maxTouchPoints > 1) || window.innerWidth < 768;
+      return resolveTheme({ view: initialView, isMobile: mobile, isTV: getPlatformInfo().isTV }) as ThemeType;
+    } catch { return 'PLAJAH'; }
+  });
   // Remember the user's desktop theme so we can restore it when the window is resized
   // back up from a mobile/PHONE width (checkDevice forces PHONE going down).
   const lastDesktopThemeRef = useRef<ThemeType>('PLAJAH');
@@ -4293,14 +4303,16 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   // CSS-level blur kill switch. index.css has ~30 backdrop-filter declarations, many !important,
   // that no component-level gate can reach — and backdrop-filter is the single worst offender on
   // a TV compositor. One class on <html> lets one stylesheet rule switch them all off.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('perf-no-blur', !shouldEnableEffect('blur'));
     root.classList.toggle('perf-low', getPerfTier() === 'low');
   });
 
   const effectiveSpec = useEffectiveThemeSpec();
-  useEffect(() => {
+  // Layout effects (before paint), not effects: the theme class and palette must be on the page
+  // in the same frame the app first draws, or every surface flashes from one look to the other.
+  useLayoutEffect(() => {
     const themeClasses: Record<ThemeType, string> = {
       'DARK': '',
       'LIGHT': 'theme-light',
@@ -4337,7 +4349,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   // four accent levels are written as CSS variables with auto-readable ink variants.
   useEffect(() => { setUserThemeSpec(userProfile?.themeSpec ?? null); }, [userProfile?.themeSpec]);
   useEffect(() => { setUserBaseTheme(theme); }, [theme]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (getPlatformInfo().isTV || !themesAllowed()) { applyPalette(null, 'BIG_SCREEN'); return; }
     applyPalette(effectiveSpec?.palette, theme);
   }, [effectiveSpec?.palette, theme]);

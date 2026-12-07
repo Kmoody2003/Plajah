@@ -1,5 +1,5 @@
 // The doors on Social's main street: one per app, each saying what's happening inside right now.
-// Sits under the sticky header and scrolls away with the feed. Every door goes through launch().
+// Pinned inside the sticky header so it stays on screen while the feed scrolls. Every door goes through launch().
 import React from 'react';
 import { BookOpen, Clapperboard, Film, Gamepad2, Music2 } from 'lucide-react';
 import { launch, type LaunchApp } from '../../services/social/launch';
