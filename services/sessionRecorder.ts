@@ -91,7 +91,17 @@ export class SessionRecorder {
         // source aspect on the first ready frame — but ONLY before MediaRecorder starts.
         this.canvas = document.createElement('canvas');
         this.canvas.width = 720; this.canvas.height = 1280;
-        const draw = () => { this.drawGrid(); this.raf = requestAnimationFrame(draw); };
+        // Paint at the recording's frame rate, not the display's (60–120 Hz on modern phones):
+        // drawing a 720p frame every refresh while capturing 30 fps was pure heat and made the
+        // broadcaster's camera lag on Android. (-2 ms slack so a 60 Hz display still hits 60 fps.)
+        let lastPaint = 0;
+        const frameMs = 1000 / Math.max(1, this.opts.fps) - 2;
+        const draw = (t: number) => {
+          this.raf = requestAnimationFrame(draw);
+          if (t - lastPaint < frameMs) return;
+          lastPaint = t;
+          this.drawGrid();
+        };
         this.raf = requestAnimationFrame(draw);
         // Deferred: capture the canvas + start MediaRecorder ONLY once the canvas is locked
         // to the source's real aspect. Starting before that (then resizing the canvas)
