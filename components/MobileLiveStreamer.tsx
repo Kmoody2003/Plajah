@@ -59,7 +59,7 @@ import { HEARTBEAT_INTERVAL_MS } from '../services/liveFeedLiveness';
 import { buildShareUrl } from '../services/deepLinkService';
 import { useRtcSession } from '../hooks/useRtcSession';
 import { HQ_AUDIO, IS_MOBILE_DEVICE, tuneVideoTrack } from '../services/rtcCore';
-import { fpsBitrateFactor, getStreamFps, setStreamFps, STREAM_FPS_OPTIONS, type StreamFps } from '../services/streamFps';
+import { fpsBitrateFactor, setStreamFps, STREAM_FPS_OPTIONS, type StreamFps } from '../services/streamFps';
 import { CameraRig, isPhoneLike, type RigState } from '../services/camera/cameraRig';
 import { CameraProblem, CameraSheet, LensPills, LensRow, SheetToggle } from './live/CameraDeck';
 import { set as idbSet } from 'idb-keyval';
@@ -155,15 +155,25 @@ function useLiveChat(streamId: string | null) {
   return msgs;
 }
 
-async function sendChat(streamId: string, text: string) {
+/** Sends a chat line. Resolves to null on success, or a message to show — never fails silently
+ *  (a signed-out viewer or a rejected write used to just make the message vanish). */
+async function sendChat(streamId: string, text: string): Promise<string | null> {
   const user = auth.currentUser;
-  if (!user || !text.trim()) return;
-  await addDoc(collection(db, 'streams', streamId, 'chat'), {
-    user: user.displayName || 'Viewer',
-    text: text.trim(),
-    ts: Date.now(),
-    uid: user.uid,
-  });
+  const body = text.trim().slice(0, 500);
+  if (!body) return null;
+  if (!user) return 'Sign in to chat.';
+  try {
+    await addDoc(collection(db, 'streams', streamId, 'chat'), {
+      user: user.displayName || 'Viewer',
+      text: body,
+      ts: Date.now(),
+      uid: user.uid,
+    });
+    return null;
+  } catch (e: any) {
+    console.warn('[live chat] send failed', e?.code || e?.message);
+    return e?.code === 'permission-denied' ? "You can't chat in this stream." : "Message didn't send — check your connection and try again.";
+  }
 }
 
 // ─── Audience emotes + polls (Twitch-style, on the same Firestore rails as chat) ──────
@@ -582,7 +592,7 @@ export const LiveViewer: React.FC<{
 function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio, initialTitle, programOverlay, onLive }: { onClose: () => void; clubId?: string; isPrivate?: boolean; liveOverlay?: (streamId: string) => React.ReactNode; onOpenStudio?: () => void; initialTitle?: string; programOverlay?: (ctx: CanvasRenderingContext2D, W: number, H: number, dt: number) => void; onLive?: (streamId: string) => void }) {
   const [step, setStep] = useState<'setup' | 'live' | 'ended'>('setup');
   // Broadcast frame rate (24/30/60, default 30) at 720p — one setting for the whole pipeline.
-  const [streamFps, setStreamFpsState] = useState<StreamFps>(getStreamFps());
+  const [streamFps, setStreamFpsState] = useState<StreamFps>(() => { setStreamFps(30); return 30; });
   const [fpsNote, setFpsNote] = useState('');
   const [title, setTitle] = useState(initialTitle ?? '');
   const [micOn, setMicOn] = useState(true);
@@ -1200,6 +1210,14 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
   const fmt = (s: number) => `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
   // (Recording is handled by the rtcCore backbone — rtc.startRecording/stopRecording.)
+
+  const [hostChatError, setHostChatError] = useState<string | null>(null);
+  const hostSendChat = () => {
+    const text = chatInput;
+    if (!text.trim()) return;
+    setChatInput(''); setHostChatError(null);
+    sendChat(streamId, text).then(err => { if (err) { setHostChatError(err); setChatInput(t => t || text); } });
+  };
 
   const pickFps = (f: StreamFps) => {
     setStreamFps(f); setStreamFpsState(f);
@@ -1902,16 +1920,17 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
                     ))}
                     <div ref={chatEndRef} />
                   </div>
+                  {hostChatError && <p className="px-4 pt-2 text-[11px] text-amber-300">{hostChatError}</p>}
                   <div className="flex items-center gap-2 px-4 py-3 border-t border-white/10 shrink-0">
                     <input
                       value={chatInput}
                       onChange={e => setChatInput(e.target.value)}
-                      onKeyDown={e => { if (e.key === 'Enter' && chatInput.trim()) { sendChat(streamId, chatInput); setChatInput(''); } }}
+                      onKeyDown={e => { if (e.key === 'Enter') hostSendChat(); }}
                       placeholder="Say something…"
                       className="flex-1 bg-white/10 border border-white/15 rounded-full px-4 py-2.5 text-sm text-white placeholder-white/30 focus:outline-none"
                     />
                     <button
-                      onClick={() => { if (chatInput.trim()) { sendChat(streamId, chatInput); setChatInput(''); } }}
+                      onClick={hostSendChat}
                       className="w-10 h-10 rounded-full bg-orange-500 flex items-center justify-center shrink-0"
                     >
                       <Send size={16} className="text-white" />
@@ -2657,7 +2676,7 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   const addReaction = (emoji: string) => {
     const r: Reaction = { id: uid4(), emoji, x: 10 + Math.random() * 70 };
     setReactions(prev => [...prev, r]);
-    sendChat(streamId, emoji).catch(() => {});
+    sendChat(streamId, emoji).catch(() => null);
     setTimeout(() => setReactions(prev => prev.filter(x => x.id !== r.id)), 2500);
   };
 
@@ -2673,7 +2692,9 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
       : emoteOnlyBlock(chatInput, emoteSettings, channelEmotes);
     setChatBlock(block);
     if (block) return;
-    sendChat(streamId, chatInput); setChatInput(''); setChatCaret(0);
+    const text = chatInput;
+    setChatInput(''); setChatCaret(0);
+    sendChat(streamId, text).then(err => { if (err) { setChatBlock(err); setChatInput(t => t || text); } });
   };
   const insertEmote = (code: string) => {
     const el = chatInputRef.current, caret = el?.selectionStart ?? chatInput.length;

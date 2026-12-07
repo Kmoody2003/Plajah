@@ -11,17 +11,14 @@ export const STREAM_FPS_OPTIONS: StreamFps[] = [24, 30, 60];
 export const STREAM_WIDTH = 1280;
 export const STREAM_HEIGHT = 720;
 
+// Every stream starts at 30 fps (smooth on phones and cellular); 60/24 are a per-stream choice and
+// deliberately not remembered, so one 60 fps session on Wi-Fi doesn't make the next one lag on cell.
 let current: StreamFps = 30;
-try {
-  const saved = Number(typeof localStorage !== 'undefined' ? localStorage.getItem('plajah.live.fps') : null);
-  if (saved === 24 || saved === 30 || saved === 60) current = saved;
-} catch { /* storage unavailable */ }
 
 export function getStreamFps(): StreamFps { return current; }
 export function setStreamFps(f: StreamFps): void {
   if (!STREAM_FPS_OPTIONS.includes(f)) return;
   current = f;
-  try { localStorage.setItem('plajah.live.fps', String(f)); } catch { /* */ }
 }
 export function isStreamFps(v: unknown): v is StreamFps { return v === 24 || v === 30 || v === 60; }
 
