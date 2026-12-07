@@ -14,6 +14,7 @@ import {
   writeStoredPulseTier,
   type PulseAudioTier,
 } from '../pulse/audioBudget';
+import type { TrackRole } from '../pulse/djCouncil';
 import { DjDeckMixer } from '../pulse/djDeckMixer';
 import { bpmAtRampSec, planDjTransition, secToRampBeat, type DjTransitionPlan } from '../pulse/djSync';
 import { PHRASE_BEATS, renderPulsePhrase, type RenderedPhrase } from '../pulse/phraseRenderer';
@@ -22,6 +23,7 @@ import { generatePulseTrack, type PulseTrack } from '../pulse/trackGenerator';
 import { mintEphemeralSalt } from '../pulse/uniqueMoment';
 import type { PulseRemixTicket } from '../pulse/remix';
 import { primePulseTaste, pulseTasteForHour } from '../pulse/tasteClient';
+import { dayStartMs, type PulseTaste } from '../pulse/taste';
 
 const HOUR_MS = 3_600_000;
 /** Printed phrases kept: the render-ahead buffer (about 90 s) plus the phrases a DJ blend reads. */
@@ -168,6 +170,12 @@ export class PulseBroadcast {
 
   get gpuScale(): number { return this.budget.spec.gpuScale; }
   get targetFps(): number { return this.budget.spec.targetFps; }
+  /** The sound tier right now (the picture goes all NoteField on 'tv-fast'). */
+  get audioTier(): PulseAudioTier { return this.budget.tier; }
+  /** The taste snapshot a song composed with (the gallery uses the same one, as the server does). */
+  tasteFor(track: PulseTrack): PulseTaste | null { return track.tasteDay ? pulseTasteForHour(dayStartMs(track.tasteDay)) : null; }
+  /** This song's job in the DJ council's journey for the hour. */
+  get role(): TrackRole | undefined { return this.plan.role; }
 
   setMuted(muted: boolean): void {
     this.mixer.master.gain.setTargetAtTime(muted ? 0 : 1, this.ctx.currentTime, 0.15);
