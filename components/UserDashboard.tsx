@@ -2146,7 +2146,7 @@ const UserDashboard: React.FC<UserDashboardProps> = ({ user, onBack, currentThem
                 </div>
 
                 <div className="p-6 rounded-[2rem] space-y-5"
-                  style={{ background: profile?.uiSettings?.audiusEnabled ? 'rgba(126,34,206,0.12)' : 'rgba(255,255,255,0.03)', border: profile?.uiSettings?.audiusEnabled ? '1px solid rgba(168,85,247,0.4)' : '1px solid rgba(255,255,255,0.08)' }}>
+                  style={{ background: (profile?.uiSettings?.audiusEnabled !== false) ? 'rgba(126,34,206,0.12)' : 'rgba(255,255,255,0.03)', border: (profile?.uiSettings?.audiusEnabled !== false) ? '1px solid rgba(168,85,247,0.4)' : '1px solid rgba(255,255,255,0.08)' }}>
 
                   {/* Enable / Disable toggle */}
                   <div className="flex items-center justify-between">
@@ -2157,24 +2157,24 @@ const UserDashboard: React.FC<UserDashboardProps> = ({ user, onBack, currentThem
                       <div>
                         <p className="text-xs font-black uppercase tracking-widest">Audius Mode in Chora</p>
                         <p className="text-[9px] font-bold uppercase tracking-widest mt-0.5" style={{ color: 'rgba(168,85,247,0.6)' }}>
-                          {profile?.uiSettings?.audiusEnabled ? 'ON — Audius curations injected into all music tabs' : 'OFF — Plajah-only content'}
+                          {(profile?.uiSettings?.audiusEnabled !== false) ? 'ON (default) — Audius woven into Chora alongside Plajah artists' : 'OFF — Plajah-only content'}
                         </p>
                       </div>
                     </div>
-                    <button
+                    <button role="switch" aria-checked={profile?.uiSettings?.audiusEnabled !== false} aria-label="Audius in Chora"
                       type="button"
                       onClick={async () => {
                         if (!profile) return;
-                        const next = !profile.uiSettings?.audiusEnabled;
+                        const next = profile.uiSettings?.audiusEnabled === false;
                         const updated = { ...profile, uiSettings: { ...profile.uiSettings, audiusEnabled: next } };
                         setProfile(updated);
                         localStorage.setItem('chora_audiusEnabled', JSON.stringify(next));
                         await updateUserProfile(user.uid, { uiSettings: updated.uiSettings });
                       }}
                       className="w-12 h-7 rounded-full transition-all relative shrink-0"
-                      style={{ background: profile?.uiSettings?.audiusEnabled ? '#7e22ce' : 'rgba(255,255,255,0.1)' }}
+                      style={{ background: (profile?.uiSettings?.audiusEnabled !== false) ? '#7e22ce' : 'rgba(255,255,255,0.1)' }}
                     >
-                      <div className={`absolute top-0.5 w-6 h-6 bg-white rounded-full transition-all ${profile?.uiSettings?.audiusEnabled ? 'left-5' : 'left-0.5'}`} />
+                      <div className={`absolute top-0.5 w-6 h-6 bg-white rounded-full transition-all ${(profile?.uiSettings?.audiusEnabled !== false) ? 'left-5' : 'left-0.5'}`} />
                     </button>
                   </div>
 

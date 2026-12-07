@@ -66,6 +66,12 @@ export interface AudiusArtist {
   coverPhoto?: string;
   bio?: string;
   verified: boolean;
+  /** Where the artist lives elsewhere, as they set it on Audius (all optional). */
+  twitterHandle?: string;
+  instagramHandle?: string;
+  tiktokHandle?: string;
+  website?: string;
+  donation?: string;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -78,7 +84,8 @@ function mapTrack(t: any, host: string): ArchiveTrack {
     ? `https://audius.co${t.permalink}`
     : (handle ? `https://audius.co/${handle}` : 'https://audius.co/');
   // playCount rides along (not part of ArchiveTrack) so Chora's sky can size Audius comets by real plays.
-  return Object.assign(mapTrackFields(t, host, handle, sourcePageUrl), t.play_count != null ? { playCount: Number(t.play_count) } : {});
+  // mood rides along too: Chora's journeys read it to estimate each song's energy.
+  return Object.assign(mapTrackFields(t, host, handle, sourcePageUrl), t.play_count != null ? { playCount: Number(t.play_count) } : {}, t.mood ? { mood: String(t.mood) } : {});
 }
 
 function mapTrackFields(t: any, host: string, handle: string, sourcePageUrl: string): ArchiveTrack {
@@ -124,6 +131,11 @@ function mapArtist(u: any): AudiusArtist {
     coverPhoto: u.cover_photo?.['2000x'] ?? u.cover_photo?.['640x'] ?? undefined,
     bio: u.bio ?? undefined,
     verified: u.is_verified ?? false,
+    twitterHandle: u.twitter_handle || undefined,
+    instagramHandle: u.instagram_handle || undefined,
+    tiktokHandle: u.tiktok_handle || undefined,
+    website: u.website || undefined,
+    donation: u.donation || undefined,
   };
 }
 
@@ -344,6 +356,21 @@ export async function fetchAudiusAlbumById(albumId: string): Promise<AudiusAlbum
   } catch (err) {
     console.error('[Audius] fetchAudiusAlbumById:', err);
     return null;
+  }
+}
+
+/** What an artist has been reposting on Audius lately: their social feed, tracks only. */
+export async function fetchAudiusArtistReposts(userId: string, limit = 8): Promise<ArchiveTrack[]> {
+  try {
+    const host = await getAudiusHost();
+    const data = await audiusFetch(`/v1/users/${encodeURIComponent(userId)}/reposts`, { limit: String(limit * 2) });
+    return (data.data ?? [])
+      .filter((r: any) => (r.item_type === 'track' || r.itemType === 'track') && r.item)
+      .slice(0, limit)
+      .map((r: any) => mapTrack(r.item, host));
+  } catch (err) {
+    console.error('[Audius] fetchAudiusArtistReposts:', err);
+    return [];
   }
 }
 

@@ -5586,6 +5586,94 @@ async function startServer() {
   });
 
   // Get event by ID (public)
+  // ── Artist shows ───────────────────────────────────────────────────────────
+  // Plajah events for an artist page: their own (creatorUid) plus public upcoming Plajah events whose
+  // title / subtitle / host names them. Public statuses only. Both are single-filter queries already
+  // used by /api/events/creator and /api/events/list, so no new index.
+  app.get('/api/events/artist', apiLimiter, async (req: any, res) => {
+    const uid = String(req.query.uid || '').slice(0, 128).trim();
+    const name = String(req.query.name || '').slice(0, 120).trim();
+    if (!uid && !name) return res.status(400).json({ error: 'missing uid or name' });
+    try {
+      const url = 'https://firestore.googleapis.com/v1/projects/gen-lang-client-0665118474/databases/plajah-prod/documents:runQuery';
+      const PUBLIC = new Set(['PUBLISHED', 'ON_SALE', 'SOLD_OUT']);
+      const run = async (structuredQuery: any): Promise<any[]> => {
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ structuredQuery }) });
+        const d: any = await r.json();
+        return Array.isArray(d) ? d.filter((x: any) => x.document) : [];
+      };
+      const map = (d: any) => {
+        const f = d.document.fields || {};
+        return {
+          id: d.document.name.split('/').pop(), title: f.title?.stringValue, subtitle: f.subtitle?.stringValue, type: f.type?.stringValue,
+          status: f.status?.stringValue, startDate: parseInt(f.startDate?.integerValue ?? '0'), coverImage: f.coverImage?.stringValue,
+          city: f.city?.stringValue, country: f.country?.stringValue, venueName: f.venueName?.stringValue,
+          creatorUid: f.creatorUid?.stringValue, creatorName: f.creatorName?.stringValue,
+        };
+      };
+      const lists = await Promise.all([
+        uid ? run({ from: [{ collectionId: 'plajahEvents' }], where: { fieldFilter: { field: { fieldPath: 'creatorUid' }, op: 'EQUAL', value: { stringValue: uid } } }, limit: 50 }) : Promise.resolve([]),
+        name ? run({ from: [{ collectionId: 'plajahEvents' }], where: { fieldFilter: { field: { fieldPath: 'status' }, op: 'IN', value: { arrayValue: { values: [{ stringValue: 'ON_SALE' }, { stringValue: 'PUBLISHED' }] } } } }, orderBy: [{ field: { fieldPath: 'startDate' }, direction: 'ASCENDING' }], limit: 200 }) : Promise.resolve([]),
+      ]);
+      const needle = name.toLowerCase();
+      const now = Date.now() - 6 * 3600_000;
+      const seen = new Set<string>();
+      const events = [...lists[0].map(map), ...lists[1].map(map).filter((e: any) =>
+        [e.title, e.subtitle, e.creatorName].some((s: string | undefined) => (s || '').toLowerCase().includes(needle)))]
+        .filter((e: any) => PUBLIC.has(e.status) && e.startDate >= now && !seen.has(e.id) && seen.add(e.id))
+        .sort((a: any, b: any) => a.startDate - b.startDate);
+      res.json({ events });
+    } catch (err: any) { res.status(500).json({ error: err.message }); }
+  });
+
+  // Concerts found off-platform for an artist name (Bandsintown and/or Ticketmaster Discovery).
+  // Keys stay server-side: BANDSINTOWN_APP_ID (a registered app id; the free anonymous one now 403s)
+  // and/or TICKETMASTER_API_KEY (free Discovery key). Neither set → { events: [], reason: 'no-key' }.
+  // Cached 6 h per name.
+  const _concertCache = new Map<string, { t: number; events: any[] }>();
+  app.get('/api/concerts/artist', apiLimiter, async (req: any, res) => {
+    const name = String(req.query.name || '').slice(0, 120).trim();
+    if (!name) return res.status(400).json({ events: [], error: 'missing name' });
+    const bit = process.env.BANDSINTOWN_APP_ID;
+    const tm = process.env.TICKETMASTER_API_KEY;
+    if (!bit && !tm) return res.json({ events: [], reason: 'no-key' });
+    const key = name.toLowerCase();
+    const hit = _concertCache.get(key);
+    if (hit && Date.now() - hit.t < 6 * 3600_000) return res.json({ events: hit.events, cached: true });
+    const out: any[] = [];
+    await Promise.all([
+      bit ? (async () => {
+        try {
+          const r = await fetch(`https://rest.bandsintown.com/artists/${encodeURIComponent(name)}/events?app_id=${encodeURIComponent(bit)}&date=upcoming`, { headers: { Accept: 'application/json' } });
+          const d: any = r.ok ? await r.json() : [];
+          if (Array.isArray(d)) for (const e of d.slice(0, 25)) out.push({
+            id: String(e.id || ''), source: 'bandsintown', title: e.title || `${name} live`, date: e.datetime || e.starts_at || '',
+            venue: e.venue?.name || '', city: e.venue?.city || '', country: e.venue?.country || '', url: e.url || '',
+          });
+        } catch { /* skip */ }
+      })() : Promise.resolve(),
+      tm ? (async () => {
+        try {
+          const r = await fetch(`https://app.ticketmaster.com/discovery/v2/events.json?keyword=${encodeURIComponent(name)}&classificationName=music&sort=date,asc&size=40&apikey=${encodeURIComponent(tm)}`);
+          const d: any = r.ok ? await r.json() : {};
+          for (const e of d?._embedded?.events || []) {
+            // keyword search is loose: keep only events where this artist is a billed attraction
+            const billed = (e._embedded?.attractions || []).some((a: any) => (a?.name || '').toLowerCase() === key);
+            if (!billed) continue;
+            const v = e._embedded?.venues?.[0] || {};
+            out.push({
+              id: String(e.id || ''), source: 'ticketmaster', title: e.name || `${name} live`,
+              date: e.dates?.start?.dateTime || e.dates?.start?.localDate || '',
+              venue: v.name || '', city: v.city?.name || '', country: v.country?.countryCode || '', url: e.url || '',
+            });
+          }
+        } catch { /* skip */ }
+      })() : Promise.resolve(),
+    ]);
+    _concertCache.set(key, { t: Date.now(), events: out });
+    res.json({ events: out });
+  });
+
   app.get('/api/events/list', async (req, res) => {
     try {
       const projectId = 'gen-lang-client-0665118474';

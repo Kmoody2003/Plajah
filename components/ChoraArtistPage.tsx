@@ -3,6 +3,8 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Album, Track, Video, UserProfile } from '../types';
 import { fetchArtistAlbums, fetchUserVideos, fetchUserProfile, followUser, unfollowUser, isFollowing, auth, uploadImageWithDerivatives, updateUserProfile } from '../services/backendService';
 import { filterReleased } from '../services/releases/visibility';
+import ArtistElsewhere, { socialLinksFrom } from './chora/ArtistElsewhere';
+import ArtistEventsList from './chora/ArtistEventsList';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowLeft, Play, Pause, Share2, UserPlus, UserMinus, ExternalLink,
@@ -380,6 +382,16 @@ const ChoraArtistPage: React.FC<Props> = ({ artistId, onBack, onSelectAlbum, onV
 
               {/* Appears On (albums where artist is credited but not owner) */}
               {/* TODO: Implement collaborative album query */}
+
+              {/* Beyond the stream: vinyl and CD links and the artist's own socials */}
+              <div className="mt-10">
+                <ArtistElsewhere
+                  artistName={artistName}
+                  socials={socialLinksFrom({ socialLinks: albums[0]?.socialLinks as Record<string, string | undefined> | undefined })}
+                  latestAlbum={albums[0]?.title}
+                  inCollection={following}
+                />
+              </div>
             </motion.div>
           )}
 
@@ -483,11 +495,7 @@ const ChoraArtistPage: React.FC<Props> = ({ artistId, onBack, onSelectAlbum, onV
           {/* ── EVENTS TAB ── */}
           {activeTab === 'EVENTS' && (
             <motion.div key="events" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}>
-              <div className="flex flex-col items-center justify-center py-20 text-white/30">
-                <CalendarDays size={40} className="mb-3" />
-                <p className="text-sm font-bold">No upcoming events</p>
-                <p className="text-[11px] mt-1">Check back later for live shows and appearances</p>
-              </div>
+              <ArtistEventsList artistName={artistName} artistUid={artistId} inCollection={following} />
             </motion.div>
           )}
 
