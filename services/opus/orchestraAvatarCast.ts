@@ -371,11 +371,15 @@ export async function createPlaykitMusicianAvatar(opts: {
   isHero: boolean;
   mats: InstrumentMaterialPack;
   instrGeos: SharedInstrumentGeos;
+  /** a particular person instead of the slot's (e.g. a featured singer) */
+  look?: Look;
+  /** their own clothes instead of concert black */
+  outfit?: OutfitSelection;
 }): Promise<PlaykitMusicianInstance | null> {
   const tpl = await loadOrchestraAvatarTemplate();
   if (!tpl) return null;
 
-  const look = pickOrchestraLook(opts.slotIndex);
+  const look = opts.look ?? pickOrchestraLook(opts.slotIndex);
   const avatarScene = cloneSkinned(tpl.scene) as THREE.Group;
 
   // Give EVERY musician their own independent skin & eye materials (never stomp other musicians!)
@@ -430,7 +434,7 @@ export async function createPlaykitMusicianAvatar(opts: {
   dresser.paintedHair = look.head ? look.outfit.hair : null;
   dresser.staticShape = true;          // the shape is baked below (bakeStaticMorphsAndSlimFace)
 
-  const concertOutfit = buildSymphonyConcertOutfit(look, opts.role, opts.slotIndex);
+  const concertOutfit = opts.outfit ?? buildSymphonyConcertOutfit(look, opts.role, opts.slotIndex);
   dresser.apply(concertOutfit, look.skin, sliders);
   // Seated orchestral players don't need soft-body jiggle morphs (frees 5+ morph channels per player!)
   dresser.soft = null;

@@ -156,6 +156,9 @@ export const GARMENTS: GarmentItem[] = [
   g('shirt-check', 'Check shirt', 'shirt', '#8b7d66', 'plaid', 'Elderly man turnaround', { color2: '#5a4e3e', color3: '#c4b59a' }),
   g('dress-top-rust', 'Rust floral wrap dress', 'blouse', '#9b4220', 'floral', 'Woman turnaround views for game', { color2: '#2a1810', color3: '#d9883a' }),
   g('dress-skirt-rust', 'Rust floral wrap dress (skirt)', 'skirtMidi', '#9b4220', 'floral', 'Woman turnaround views for game', { color2: '#2a1810', color3: '#d9883a' }),
+  // evening gown: a sleeveless satin bodice over a flared midi skirt in the same cloth (Vesper Hale's on 8.9)
+  g('gown-top-garnet', 'Garnet satin evening gown', 'tank', '#5a0f22', 'plain', 'Blue Lantern 8.9', { roughness: 0.32, sheen: 0.8 }),
+  g('gown-skirt-garnet', 'Garnet satin evening gown (skirt)', 'skirtMidi', '#5a0f22', 'plain', 'Blue Lantern 8.9', { roughness: 0.32, sheen: 0.8 }),
   g('hightop-black', 'Black canvas high-top', 'hightop', '#26272a', 'canvas', 'Game avatar turnaround'),
   g('lowtop-white', 'White canvas low-top', 'sneaker', '#ebe8e1', 'canvas', 'Young male avatar turnaround'),
   g('trainer-black', 'Black trainer', 'sneaker', '#1d1d1f', 'canvas', 'Athletic female turnaround'),

@@ -39,6 +39,9 @@ export type SeatKind =
   | 'sax' | 'clarinet' | 'trumpet' | 'trombone' | 'tuba' | 'bass' | 'grand' | 'upright' | 'drums' | 'vibes'
   | 'guitar' | 'elecGuitar' | 'banjo' | 'violin' | 'viola' | 'cello' | 'flute' | 'horn';
 
+/** The orchestra look roster slot whose person is the club's singer (clubSinger.ts): the band skips it. */
+export const SINGER_LOOK_SLOT = 2;
+
 export const DRUM_RIGS: readonly OpusRigId[] = ['jzKick', 'jzSnare', 'jzTom', 'jzBlock', 'jzRide', 'jzHat', 'jzCrash'];
 
 interface SeatSpec {
@@ -261,7 +264,7 @@ export class ClubCast {
   readonly group = new THREE.Group();
   private seats: Seat[] = [];
   private readonly pool = new Map<string, PlaykitMusicianInstance>();
-  private readonly instrGeos: SharedInstrumentGeos;
+  readonly instrGeos: SharedInstrumentGeos;
   private loadToken = 0;
   private disposed = false;
   private shadowSeat: Seat | null = null;
@@ -432,6 +435,7 @@ export class ClubCast {
       let slot = this.slotOf.get(seat.key);
       if (slot === undefined) {
         slot = this.nextSlot++;
+        if (this.nextSlot === SINGER_LOOK_SLOT) this.nextSlot++;   // that face is the singer's: never in the band too
         if (this.nextSlot > 33) this.nextSlot = 1;
         this.slotOf.set(seat.key, slot);
       }

@@ -9,7 +9,9 @@
 // heads bring the stand up warm with the follow spot on the lead; a solo pulls the wash down and
 // puts the follow spot on the soloist; trades swing it between the soloist and the drummer every
 // four bars; a shout chorus floods the stand and lifts the blue; a cadenza leaves one spot; the
-// ending fades to the soloist, then the house comes up a touch for the applause.
+// ending fades to the soloist, then the house comes up a touch for the applause. The singer's
+// walk on and off is lit by the stage (jazzClubStage passes `follow`): picked up as she enters,
+// a slow fade as she leaves.
 
 import * as THREE from 'three';
 import type { SectionKind } from '../plan';
@@ -31,6 +33,9 @@ export interface ClubCueInput {
   standCentre: THREE.Vector3;
   playing: boolean;
   applauding: boolean;
+  /** The follow spot's level and fade, set outright (the singer's entrance and exit, which run through the
+   *  applause when the spot would otherwise be down). */
+  follow?: { level: number; fadeSec: number };
 }
 
 interface Beam {
@@ -161,7 +166,8 @@ export class ClubLights {
     }
     // a lighting operator's fades: ~1.2 s, a touch faster for the follow spot
     const a = 1 - Math.exp(-c.dt / 1.2);
-    const af = 1 - Math.exp(-c.dt / 0.7);
+    if (c.follow) target.follow = c.follow.level;
+    const af = 1 - Math.exp(-c.dt / (c.follow?.fadeSec ?? 0.7));
     this.lv.house += (target.house - this.lv.house) * a;
     this.lv.wash += (target.wash - this.lv.wash) * a;
     this.lv.follow += (target.follow - this.lv.follow) * af;
