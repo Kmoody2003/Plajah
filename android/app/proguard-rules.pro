@@ -52,3 +52,7 @@
 # JNA (PlajahHubService -> nodejs-mobile libnode.so): JNA reflects on its own classes from native code.
 -keep class com.sun.jna.** { *; }
 -dontwarn java.awt.**
+
+# RootEncoder (native live camera) — encoders/GL filters are looked up reflectively in places.
+-keep class com.pedro.** { *; }
+-dontwarn com.pedro.**

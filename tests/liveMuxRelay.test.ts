@@ -194,3 +194,43 @@ test('livewire: a reconnect republishes to the same path and stays live', async 
   await new Promise(r => ws.once('close', r));
   t.server.close();
 });
+
+test('native camera: ready hands the owner a signed origin URL, no encoder runs, presence drives the state', async () => {
+  let originUp = false;
+  const t = await setup({ nat1stream: { ownerUid: 'host', isLive: true } }, {
+    provider: () => 'livewire', originConfig: () => ORIGIN, originIsLive: async () => originUp,
+  });
+  const ws = t.open('nat1stream');
+  await new Promise(r => ws.once('open', r));
+  ws.send(JSON.stringify({ type: 'hello', token: 'tok-host', native: true, fps: 60 }));
+  const ready = await t.next(ws);
+  assert.equal(ready.type, 'ready');
+  assert.match(ready.rtmpUrl, /^rtmp:\/\/203\.0\.113\.9\/live\/nat1stream\/src\?user=pub&pass=/);
+  assert.equal(ready.playbackUrl, 'https://plajahlive.b-cdn.net/live/nat1stream/src/index.m3u8');
+  assert.equal(t.spawned.length, 0);
+  assert.equal(t.docs.nat1stream.muxLive.state, 'connecting');
+  originUp = true;
+  await new Promise(r => setTimeout(r, 3300));
+  assert.equal(t.docs.nat1stream.muxLive.state, 'live');
+  ws.send(JSON.stringify({ type: 'end' }));
+  await new Promise(r => ws.once('close', r));
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(t.docs.nat1stream.muxLive.state, 'ended');
+  t.server.close();
+});
+
+test('native camera: refused for non-owners and on Mux (the app falls back to the WebView path)', async () => {
+  const t = await setup({ nat2stream: { ownerUid: 'host', isLive: true } });
+  const a = t.open('nat2stream');
+  await new Promise(r => a.once('open', r));
+  a.send(JSON.stringify({ type: 'hello', token: 'tok-host', native: true }));
+  assert.equal((await t.next(a)).type, 'unavailable');
+  const lw = await setup({ nat3stream: { ownerUid: 'host', isLive: true } }, { provider: () => 'livewire', originConfig: () => ORIGIN, originIsLive: async () => false });
+  const b = lw.open('nat3stream');
+  await new Promise(r => b.once('open', r));
+  b.send(JSON.stringify({ type: 'hello', token: 'tok-guest', native: true }));
+  const m = await lw.next(b);
+  assert.equal(m.type, 'denied');
+  assert.equal(m.rtmpUrl, undefined);
+  t.server.close(); lw.server.close();
+});

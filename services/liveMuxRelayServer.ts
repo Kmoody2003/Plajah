@@ -11,6 +11,10 @@
 //   server → {"type":"ready"}                         start sending binary MediaRecorder chunks
 //            {"type":"unavailable"|"busy"|"denied","reason"}   → client stays on P2P only
 //   client → {"type":"end"}                           host ended the live: tear the Mux stream down
+// Native camera (Android app, PlajahLiveCamera): hello carries "native":true. The phone publishes RTMP to
+// our origin itself (hardware H.264), so the server runs no ffmpeg: ready carries a signed "rtmpUrl" and
+// the socket only tracks presence (connecting → live → reconnecting → ended, exactly as above).
+// Livewire only; with Mux the server answers "unavailable" and the app uses the WebView path.
 // A dropped socket is NOT the end: the host reconnects (Cloud Run caps a request at its --timeout) and
 // pushes to the SAME Mux live stream inside its reconnect window, so viewers keep one continuous live.
 //
@@ -116,6 +120,7 @@ export function attachLiveMuxRelay(server: Server, deps: MuxRelayDeps, opts: {
     let ff: ChildProcessWithoutNullStreams | null = null;
     let started = false;
     let fps = 30;
+    let nativeCam = false;
     let ended = false;
     let mux: any = null;
     let liveStreamId = '';
@@ -146,6 +151,7 @@ export function attachLiveMuxRelay(server: Server, deps: MuxRelayDeps, opts: {
       started = true;
       clearTimeout(helloTimer);
       fps = msg.fps === 24 || msg.fps === 60 ? msg.fps : 30;
+      nativeCam = msg.native === true;
       try {
         const who = typeof msg.token === 'string' ? await deps.verifyToken(msg.token) : null;
         if (!who) return refuse(ws, 'denied', 'Sign in again to go live.');
@@ -154,7 +160,8 @@ export function attachLiveMuxRelay(server: Server, deps: MuxRelayDeps, opts: {
         if (doc.isLive === false) return refuse(ws, 'denied', 'This stream has ended.');
         if (!(await deps.canGoLive(who.uid))) return refuse(ws, 'denied', "Your account can't go live right now — see the Appeal Center.");
         if (active.has(streamId)) { try { active.get(streamId)!.ws.terminate(); } catch { /* */ } active.delete(streamId); }
-        if (active.size >= maxRelays) return refuse(ws, 'busy', 'Relay at capacity — staying on direct connections.');
+        // Only transcodes count against capacity (a native publisher costs this instance nothing).
+        if (!nativeCam && [...active.values()].filter(a => a.ff).length >= maxRelays) return refuse(ws, 'busy', 'Relay at capacity — staying on direct connections.');
 
         // Our own origin: no stream to create — the path is the Plajah stream id, and a reconnect just
         // publishes to the same path again (MediaMTX overridePublisher), so viewers keep one live.
@@ -166,12 +173,18 @@ export function attachLiveMuxRelay(server: Server, deps: MuxRelayDeps, opts: {
           playbackUrl = originPlaybackUrl(cfg, streamId);
           const timer = abandonTimers.get(streamId); if (timer) { clearTimeout(timer); abandonTimers.delete(streamId); }
           await setState(prev?.state === 'live' && prev?.liveStreamId === liveStreamId ? 'live' : 'connecting');
-          startEncoder(originIngest(cfg, streamId, who.uid).rtmpUrl);
-          send(ws, { type: 'ready', playbackId, playbackUrl });
+          if (nativeCam) {
+            active.set(streamId, { ws, ff: null });
+            send(ws, { type: 'ready', playbackId, playbackUrl, rtmpUrl: originIngest(cfg, streamId, who.uid).rtmpUrl });
+          } else {
+            startEncoder(originIngest(cfg, streamId, who.uid).rtmpUrl);
+            send(ws, { type: 'ready', playbackId, playbackUrl });
+          }
           watchActive(streamId, () => checkOrigin(cfg, streamId), liveFields);
           return;
         }
 
+        if (nativeCam) return refuse(ws, 'unavailable', 'Native publishing needs the Livewire origin.');
         mux = await getMux();
         if (!mux) return refuse(ws, 'unavailable', 'Live streaming is not configured on this server.');
 

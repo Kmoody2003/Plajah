@@ -147,3 +147,24 @@ export function PillChoice<T extends string | number>({ label, options, value, o
     </div>
   );
 }
+
+/** Native camera (Android app): one zoom that walks the phone's lenses. Shows the stops the phone has. */
+export const NativeZoomPills: React.FC<{ status: { zoom?: number; zoomMin?: number; zoomMax?: number }; onZoom: (v: number) => void }> = ({ status, onZoom }) => {
+  const min = status.zoomMin ?? 1, max = status.zoomMax ?? 1, z = status.zoom ?? 1;
+  const stops = [min < 0.95 ? Math.max(min, 0.5) : null, 1, max >= 2 ? 2 : null, max >= 5 ? 5 : max >= 3 ? 3 : null].filter((v): v is number => v != null);
+  if (stops.length < 2) return null;
+  // The pill nearest the current zoom is lit, and shows the exact value while pinching between stops.
+  const near = stops.reduce((a, b) => (Math.abs(b - z) < Math.abs(a - z) ? b : a), stops[0]);
+  const label = (v: number) => (v < 1 ? `.${Math.round(v * 10)}` : `${v}`);
+  const base = 'min-w-9 h-9 px-1.5 rounded-full text-[12px] font-black grid place-items-center transition-colors active:scale-90';
+  return (
+    <div className="flex items-center gap-1 p-1 rounded-full bg-black/35 backdrop-blur" data-lens-pills>
+      {stops.map(v => {
+        const on = v === near;
+        const shown = on && Math.abs(z - v) > 0.05 ? `${z < 1 ? z.toFixed(1).replace(/^0/, '') : z.toFixed(1)}×` : label(v);
+        return <button key={v} onClick={() => onZoom(v)} aria-label={`Zoom ${v}x`} aria-pressed={on}
+          className={`${base} ${on ? 'bg-white text-black' : 'text-white'}`}>{shown}</button>;
+      })}
+    </div>
+  );
+};

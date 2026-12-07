@@ -21,6 +21,11 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // RootEncoder (native live camera: Camera2 + hardware H.264 + RTMP). Scoped to that group only.
+        maven {
+            url 'https://jitpack.io'
+            content { includeGroupByRegex 'com\\.github\\.pedroSG94.*' }
+        }
     }
 }
 
