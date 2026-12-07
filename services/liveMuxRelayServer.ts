@@ -50,7 +50,9 @@ export interface MuxRelayDeps {
 export function ffmpegArgs(rtmpUrl: string): string[] {
   return [
     '-hide_banner', '-loglevel', 'warning',
-    '-fflags', '+genpts+discardcorrupt', '-thread_queue_size', '1024',
+    // No -thread_queue_size: Alpine's ffmpeg 8 rejects it on a pipe input ("Error parsing options for
+    // input file pipe:0") and the relay died on start, so every in-app Go Live looped reconnecting.
+    '-fflags', '+genpts+discardcorrupt',
     '-i', 'pipe:0',
     '-map', '0:v:0?', '-map', '0:a:0?',
     // Even dimensions (x264 requirement) and a steady 30 fps; 2 s GOPs so Mux can segment for low latency.
