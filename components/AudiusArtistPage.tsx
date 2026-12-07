@@ -17,6 +17,8 @@ import {
 import { getAudiusSession, startAudiusAuth } from '../services/audiusAuth';
 import { fetchAudiusLibrary, invalidateAudiusLibrary } from '../services/audiusLibrary';
 import type { ArchiveTrack } from '../services/archiveContentService';
+import ArtistElsewhere, { socialLinksFrom } from './chora/ArtistElsewhere';
+import ArtistEventsList from './chora/ArtistEventsList';
 import { thumb, onThumbError, THUMB } from '../src/lib/imageThumb';
 
 interface Props {
@@ -89,13 +91,13 @@ const AudiusArtistPage: React.FC<Props> = ({ artist, onBack, onSelectAlbum }) =>
     if (followBusy) return;
     setFollowBusy(true);
     try {
-      const session = await ensureWriteSession();
+      await ensureWriteSession(); // signs in if needed; the write calls read the session themselves
       const next = !isFollowingArtist;
       setIsFollowingArtist(next);
       setFollowerDelta(d => d + (next ? 1 : -1));
       const ok = next
-        ? await followAudiusUser(artist.id, session.accessToken, session.userId)
-        : await unfollowAudiusUser(artist.id, session.accessToken, session.userId);
+        ? await followAudiusUser(artist.id)
+        : await unfollowAudiusUser(artist.id);
       if (ok) invalidateAudiusLibrary();
       else {
         setIsFollowingArtist(!next);
@@ -112,7 +114,7 @@ const AudiusArtistPage: React.FC<Props> = ({ artist, onBack, onSelectAlbum }) =>
     e.stopPropagation();
     const audiusId = rawTrackId.replace(/^audius_/, '');
     try {
-      const session = await ensureWriteSession();
+      await ensureWriteSession(); // signs in if needed; the write calls read the session themselves
       const wasFav = favoritedIds.has(rawTrackId);
       setFavoritedIds(prev => {
         const next = new Set(prev);
@@ -120,8 +122,8 @@ const AudiusArtistPage: React.FC<Props> = ({ artist, onBack, onSelectAlbum }) =>
         return next;
       });
       const ok = wasFav
-        ? await unfavoriteAudiusTrack(audiusId, session.accessToken, session.userId)
-        : await favoriteAudiusTrack(audiusId, session.accessToken, session.userId);
+        ? await unfavoriteAudiusTrack(audiusId)
+        : await favoriteAudiusTrack(audiusId);
       if (ok) invalidateAudiusLibrary();
     } catch { /* ignore */ }
   };
@@ -130,7 +132,7 @@ const AudiusArtistPage: React.FC<Props> = ({ artist, onBack, onSelectAlbum }) =>
     e.stopPropagation();
     const audiusId = rawTrackId.replace(/^audius_/, '');
     try {
-      const session = await ensureWriteSession();
+      await ensureWriteSession(); // signs in if needed; the write calls read the session themselves
       const wasRep = repostedIds.has(rawTrackId);
       setRepostedIds(prev => {
         const next = new Set(prev);
@@ -138,8 +140,8 @@ const AudiusArtistPage: React.FC<Props> = ({ artist, onBack, onSelectAlbum }) =>
         return next;
       });
       const ok = wasRep
-        ? await unrepostAudiusTrack(audiusId, session.accessToken, session.userId)
-        : await repostAudiusTrack(audiusId, session.accessToken, session.userId);
+        ? await unrepostAudiusTrack(audiusId)
+        : await repostAudiusTrack(audiusId);
       if (ok) invalidateAudiusLibrary();
     } catch { /* ignore */ }
   };
@@ -502,6 +504,22 @@ const AudiusArtistPage: React.FC<Props> = ({ artist, onBack, onSelectAlbum }) =>
               </motion.div>
             )}
           </AnimatePresence>
+        )}
+
+        {/* Beyond the stream: vinyl and CD, socials, and what they're sharing on Audius */}
+        {!loading && (
+          <ArtistElsewhere
+            artistName={artist.name}
+            socials={socialLinksFrom(artist)}
+            latestAlbum={albums[0]?.title}
+            audiusUserId={artist.id}
+            inCollection={isFollowingArtist || tracks.some(t => favoritedIds.has(t.id.replace(/^audius_/, '')) || favoritedIds.has(t.id))}
+          />
+        )}
+
+        {/* Live: Plajah events naming them first, then concerts found elsewhere */}
+        {!loading && (
+          <ArtistEventsList artistName={artist.name} inCollection={isFollowingArtist} />
         )}
 
         {/* ── Related Artists ── */}

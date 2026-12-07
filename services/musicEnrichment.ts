@@ -325,25 +325,20 @@ export async function fetchArtistNews(artistName: string, limit = 5): Promise<Ne
   }
 }
 
-/** Upcoming events / tour dates from Bandsintown (free, no API key). */
+/** Upcoming tour dates, found server-side (/api/concerts/artist: Bandsintown and/or Ticketmaster). */
 export async function fetchArtistEvents(artistName: string, limit = 8): Promise<ArtistEvent[]> {
   try {
-    // Bandsintown public API — app_id is required but can be any non-empty string
-    const encoded = encodeURIComponent(artistName.trim());
-    const res = await fetch(`https://rest.bandsintown.com/artists/${encoded}/events?app_id=plajah&date=upcoming`, {
-      headers: { Accept: 'application/json' },
-    });
+    const res = await fetch(`/api/concerts/artist?name=${encodeURIComponent(artistName.trim())}`);
     if (!res.ok) return [];
-    const data: any[] = await res.json();
-    if (!Array.isArray(data)) return [];
-    return data.slice(0, limit).map((e: any) => ({
+    const data: any = await res.json();
+    const list: any[] = Array.isArray(data?.events) ? data.events : [];
+    return list.slice(0, limit).map((e: any) => ({
       title: e.title || `${artistName} Live`,
-      venue: e.venue?.name || 'TBA',
-      city: e.venue?.city || '',
-      country: e.venue?.country || '',
-      date: e.datetime || '',
+      venue: e.venue || 'TBA',
+      city: e.city || '',
+      country: e.country || '',
+      date: e.date || '',
       url: e.url || '',
-      lineup: e.lineup,
     }));
   } catch {
     return [];

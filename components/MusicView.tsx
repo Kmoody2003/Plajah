@@ -25,13 +25,15 @@ import { fetchAllPublicAlbums, fetchUpcomingAlbums, fetchUserProfile, searchUser
 import SignInPrompt from './SignInPrompt';
 import ChipRail from './ui/ChipRail';
 import ChoraMarquee, { SourceBadge, type MarqueeItem } from './chora/ChoraMarquee';
-import ChoraSkyBand from './chora/ChoraSkyBand';
 import { fetchTopPodcasts, type PodcastShow } from '../services/podcastDirectory';
 import { getFollowedPodcasts, subscribePodcastLibrary } from '../services/podcastLibraryService';
 import { useChoraNext } from '../hooks/useChoraNext';
 import { useFoldLayout } from '../hooks/useFoldLayout';
 import FoldNowPlaying from './chora/FoldNowPlaying';
 import PlaylistPickerModal from './PlaylistPickerModal';
+import ChoraDiscover from './chora/ChoraDiscover';
+import { setAudiusAllowed } from '../services/chora/discoverCuration';
+import JourneyBuilder from './chora/JourneyBuilder';
 import { useGlobalPlayerState } from '../contexts/GlobalPlayerContext';
 import MyLibraryView from './MyLibraryView';
 import VaultInterviewView from './VaultInterviewView';
@@ -259,10 +261,10 @@ import { useFollowing } from '../hooks/useFollowing';
 /** Which Chora tabs this device shows. */
 const CHORA_TABS = (): readonly TabType[] =>
   getPlatformInfo().isTV
-    ? (['NEW', 'FOR_YOU', 'RADIO', 'MY_LIBRARY', 'ARTISTS', 'ALBUMS', 'MIXES', 'GENRES', 'VAULT', 'PODCASTS', 'AUDIO_BOOKS', 'PLAYLISTS'] as const)
-    : (['NEW', 'FOR_YOU', 'RADIO', 'ARTISTS', 'ALBUMS', 'MIXES', 'GENRES', 'VAULT', 'PODCASTS', 'AUDIO_BOOKS', 'MY_LIBRARY', 'PLAYLISTS'] as const);
+    ? (['NEW', 'RADIO', 'MY_LIBRARY', 'PLAJAH', 'ARTISTS', 'ALBUMS', 'MIXES', 'GENRES', 'VAULT', 'PODCASTS', 'AUDIO_BOOKS', 'PLAYLISTS'] as const)
+    : (['NEW', 'RADIO', 'PLAJAH', 'ARTISTS', 'ALBUMS', 'MIXES', 'GENRES', 'VAULT', 'PODCASTS', 'AUDIO_BOOKS', 'MY_LIBRARY', 'PLAYLISTS'] as const);
 
-type TabType = 'NEW' | 'FOR_YOU' | 'ARTISTS' | 'ALBUMS' | 'MIXES' | 'GENRES' | 'VAULT' | 'PODCASTS' | 'AUDIO_BOOKS' | 'MY_LIBRARY' | 'PLAYLISTS' | 'RADIO';
+type TabType = 'NEW' | 'FOR_YOU' | 'PLAJAH' | 'ARTISTS' | 'ALBUMS' | 'MIXES' | 'GENRES' | 'VAULT' | 'PODCASTS' | 'AUDIO_BOOKS' | 'MY_LIBRARY' | 'PLAYLISTS' | 'RADIO';
 
 interface MusicViewProps {
   onBack: () => void;
@@ -286,7 +288,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
   // entered via the "Try the new Chora" pill, exit via Switch back. Not on TV.
   const choraNext = useChoraNext();
   const choraNextOn = choraNext.enabled && !isTvUi;
-  const [activeTab, setActiveTab] = useState<TabType>(initialTab ?? 'NEW');
+  const [activeTab, setActiveTab] = useState<TabType>(initialTab && initialTab !== 'FOR_YOU' ? initialTab : 'NEW'); // For You now lives inside Discover
   const [isLoading, setIsLoading] = useState(true);
   const [sortOrder, setSortOrder] = useState<'RECENT' | 'ALPHA'>('RECENT');
   // 3-way source filter for the Artists/Albums browse:
@@ -318,11 +320,10 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
   const [album3D, setAlbum3D] = useState<Album | null>(null);
   const [vaultSearchQuery, setVaultSearchQuery] = useState('');
   const [audiusSearchResults, setAudiusSearchResults] = useState<ArchiveTrack[]>([]);
-  const [audiusEnabled, setAudiusEnabled] = useState(() => {
-    // Fast localStorage seed; profile value wins once loaded. Default to true so Audius discovery is woven into Chora out of the box.
-    const saved = localStorage.getItem('chora_audiusEnabled');
-    return saved !== null ? JSON.parse(saved) : (userProfile?.uiSettings?.audiusEnabled ?? true);
-  });
+  // Audius is on for everyone. Only a signed-in listener can turn it off, and only in Settings
+  // (UserDashboard); there is no switch on the music pages themselves.
+  const audiusEnabled = !userProfile || userProfile.uiSettings?.audiusEnabled !== false;
+  setAudiusAllowed(audiusEnabled); // Discover + the Radio dial's journeys follow the Settings choice
   const [audiusCuration, setAudiusCuration] = useState<AudiusCuration | null>(null);
   const [audiusLoading, setAudiusLoading] = useState(false);
   const [selectedArchiveArtist, setSelectedArchiveArtist] = useState<string | null>(null);
@@ -626,36 +627,15 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
     return () => clearTimeout(id);
   }, [vaultSearchQuery, vaultSource]);
 
-  // Sync profile's audiusEnabled into state once profile loads (wins over localStorage seed)
+  // Load the Audius curation (on by default; off only when the listener chose so in Settings)
   useEffect(() => {
-    if (userProfile?.uiSettings?.audiusEnabled !== undefined) {
-      setAudiusEnabled(userProfile.uiSettings.audiusEnabled);
-    }
-  }, [userProfile?.uid]);
-
-  // Load full Audius curation when Audius mode enabled or when browsing For You discovery
-  useEffect(() => {
-    if ((!audiusEnabled && activeTab !== 'FOR_YOU') || audiusCuration) return;
+    if (!audiusEnabled || audiusCuration) return;
     setAudiusLoading(true);
     loadAudiusCuration(['Electronic', 'Hip-Hop/Rap', 'Pop', 'R&B/Soul', 'Rock', 'Jazz'])
       .then(setAudiusCuration)
       .finally(() => setAudiusLoading(false));
   }, [audiusEnabled, activeTab, audiusCuration]);
 
-  const toggleAudiusEnabled = async () => {
-    const next = !audiusEnabled;
-    setAudiusEnabled(next);
-    localStorage.setItem('chora_audiusEnabled', JSON.stringify(next));
-    if (auth.currentUser) {
-      try {
-        await updateUserProfile(auth.currentUser.uid, {
-          uiSettings: { ...userProfile?.uiSettings, audiusEnabled: next },
-        });
-      } catch (err) {
-        console.error('[Chora] Failed to persist audiusEnabled:', err);
-      }
-    }
-  };
 
   const getThemeStyles = () => {
     switch (theme) {
@@ -1931,7 +1911,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
             <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-4">
             <div className="min-w-0 flex-1">
               <ChipRail
-                items={(CHORA_TABS()).map(tab => ({ id: tab, label: tab === 'VAULT' ? 'The Vault' : tab.replace('_', ' ') }))}
+                items={(CHORA_TABS()).map(tab => ({ id: tab, label: tab === 'VAULT' ? 'The Vault' : tab === 'NEW' ? 'Discover' : tab === 'PLAJAH' ? 'Plajah' : tab.replace('_', ' ') }))}
                 activeId={activeTab}
                 onSelect={(id) => { setActiveTab(id as TabType); setSelectedArchiveArtist(null); setSelectedAudiusArtist(null); setSelectedAudiusAlbum(null); setSelectedInterviewTrack(null); setSelectedAudiobookTrack(null); setSelectedSpeechTrack(null); setShowConservatory(false); }}
               />
@@ -1984,11 +1964,6 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                           {pendingSyncReqs > 0 && <span className="ml-auto text-[11px] font-bold text-[#06040A] bg-[#FF8C00] px-2 py-0.5 rounded-full">{pendingSyncReqs}</span>}
                         </button>
                       )}
-                      <div className="my-1.5 border-t border-white/10" />
-                      <button role="menuitemcheckbox" aria-checked={audiusEnabled} type="button" onClick={() => { void toggleAudiusEnabled(); }} className="w-full h-11 px-3 rounded-xl flex items-center gap-3 text-left text-sm font-medium text-white/90 hover:bg-white/[0.07]">
-                        <Music2 size={16} style={{ color: '#C084FC' }} /> Audius discovery
-                        <span className="ml-auto text-xs font-semibold" style={{ color: audiusEnabled ? '#C084FC' : 'rgba(255,255,255,0.45)' }}>{audiusLoading ? 'Loading…' : audiusEnabled ? 'On' : 'Off'}</span>
-                      </button>
                     </div>
                   )}
                 </div>
@@ -1999,16 +1974,232 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
 
           {activeTab === 'NEW' && !selectedArchiveArtist && (
             <>
-            {/* ── L1 Marquee: the stage, then Tonight's sky (both catalogs), then Audius, your circle, Selects ── */}
-            <ChoraMarquee items={marqueeItems} />
-            <ChoraSkyBand
-              albums={albums.filter(a => !isAudiusOwner(a.ownerId))}
-              upcomingAlbums={upcomingAlbums}
-              audiusTrending={audiusEnabled ? (audiusCuration?.trending ?? []) : []}
-              isNight={choraNext.isNight}
+            {/* ── Discover: built-for-you journey, moments, playlists, charts, pairings, all of music ── */}
+            <ChoraDiscover
+              key={audiusEnabled ? 'audius-on' : 'audius-off'}
+              audiusOn={audiusEnabled}
+              albums={albums}
+              userProfile={userProfile}
+              curatedPlaylists={curatedPlaylists}
+              audiusPlaylists={audiusCuration?.playlists ?? []}
               onSelectAlbum={onSelectAlbum}
-              onPlayAudius={handlePlayVaultTrack}
+              onVisitUser={onVisitUser}
+              onPlayAudiusPlaylist={handlePlayAudiusPlaylist}
+              onOpenTab={(t) => setActiveTab(t as TabType)}
+              onOpenConservatory={() => setShowConservatory(true)}
+              onNavigate={onNavigate}
             />
+
+          {/* ── Made for you (was the For You tab): daily mix, picks, follows ── */}
+          {userProfile && (
+             <div className="px-4 sm:px-6 lg:px-12 pt-8 mb-6 space-y-12 animate-in fade-in">
+               <h2 className="m-0 text-white normal-case" style={{ fontFamily: "'Outfit', var(--font-display), sans-serif", fontWeight: 800, fontSize: 'clamp(22px, 2.4vw, 28px)', letterSpacing: '-0.02em' }}>Made for you</h2>
+
+               {/* ── Your Daily Mix — Chora curates a ≤40-min mix from your taste ── */}
+               {userProfile && <RecentRail kind="JUMP" showEmpty albums={albums} uid={userProfile.uid} remote={userProfile.choraRecents} onSelectAlbum={onSelectAlbum} onVisitUser={onVisitUser} />}
+               <DailyMixCard onSelectAlbum={onSelectAlbum} onVisitUser={onVisitUser} />
+
+               {/* ── Recommended For You (Native Plajah Chora First + Audius Discovery) ── */}
+               {forYouRecommendations.length > 0 && (
+                 <section>
+                   <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
+                     <div className="flex items-center gap-3">
+                       <span className="w-0.5 h-4 rounded-full bg-gradient-to-b from-small-orange to-[#7E1BCC] shrink-0" />
+                       <h2 className="text-[10px] font-black uppercase tracking-[0.4em] text-white">Recommended For You</h2>
+                     </div>
+                     <span className="text-[8px] font-black uppercase tracking-[0.22em] text-white/40">
+                       Chora First · Audius Discovery Mix
+                     </span>
+                   </div>
+                   <AdaptiveGrid phone={2} tablet={3} desktop={5} gap="1.5rem">
+                     {forYouRecommendations.map((item) => {
+                       if (item.kind === 'native') {
+                         const album = item.album;
+                         return (
+                           <div key={`rec_native_${album.id}`} onClick={() => onSelectAlbum(album)} className="group cursor-pointer">
+                             <div className="aspect-square rounded-[2rem] overflow-hidden mb-3 border border-white/10 shadow-xl relative">
+                               <ThreeDImage src={thumb(coverGridSrc(album), THUMB.card)} className="w-full h-full object-cover transition-transform group-hover:scale-105" />
+                               <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/75 border border-small-orange/40 text-[7px] font-black uppercase tracking-widest text-small-orange">
+                                 Chora
+                               </span>
+                             </div>
+                             <h4 className="text-[10px] font-black uppercase tracking-widest truncate group-hover:text-small-orange transition-colors">{album.title}</h4>
+                             <p
+                               onClick={e => {
+                                 if (album.ownerId) {
+                                   e.stopPropagation();
+                                   onVisitUser(album.ownerId, 'CONTENT');
+                                 }
+                               }}
+                               className="text-[8px] font-bold text-white/45 hover:text-white uppercase tracking-widest truncate"
+                             >
+                               {album.artist}
+                             </p>
+                           </div>
+                         );
+                       }
+                       const track = item.track;
+                       return (
+                         <div key={`rec_audius_${track.id}`} onClick={() => handlePlayVaultTrack(track)} className="group cursor-pointer">
+                           <div className="aspect-square rounded-[2rem] overflow-hidden mb-3 border border-[#7E1BCC]/35 shadow-xl relative bg-white/5">
+                             {track.thumbnailUrl ? (
+                               <img
+                                 src={thumb(track.thumbnailUrl, THUMB.card) || undefined}
+                                 onError={onThumbError(track.thumbnailUrl)}
+                                 loading="lazy"
+                                 decoding="async"
+                                 className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                               />
+                             ) : null}
+                             <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-[#7E1BCC]/90 border border-[#C56BFF]/40 text-[7px] font-black uppercase tracking-widest text-white shadow">
+                               {item.isUnderground ? 'Audius Underground' : 'Audius Discovery'}
+                             </span>
+                           </div>
+                           <h4 className="text-[10px] font-black uppercase tracking-widest truncate group-hover:text-[#C56BFF] transition-colors">{track.title}</h4>
+                           <p
+                             onClick={e => {
+                               if (track.artistId) {
+                                 e.stopPropagation();
+                                 onVisitUser(`audius:${track.artistId}`, 'CONTENT');
+                               }
+                             }}
+                             className="text-[8px] font-bold text-white/45 hover:text-[#C56BFF] uppercase tracking-widest truncate"
+                           >
+                             {track.artist}
+                           </p>
+                         </div>
+                       );
+                     })}
+                   </AdaptiveGrid>
+                 </section>
+               )}
+
+               {userProfile && <RecentRail kind="SONGS" albums={albums} uid={userProfile.uid} remote={userProfile.choraRecents} onSelectAlbum={onSelectAlbum} onVisitUser={onVisitUser} />}
+               {userProfile && <RecentRail kind="ARTISTS" albums={albums} uid={userProfile.uid} remote={userProfile.choraRecents} onSelectAlbum={onSelectAlbum} onVisitUser={onVisitUser} />}
+               {userProfile && <RecentRail kind="ALBUMS" albums={albums} uid={userProfile.uid} remote={userProfile.choraRecents} onSelectAlbum={onSelectAlbum} onVisitUser={onVisitUser} />}
+               {userProfile && <RecentRail kind="PLAYLISTS" albums={albums} uid={userProfile.uid} remote={userProfile.choraRecents} onSelectAlbum={onSelectAlbum} onVisitUser={onVisitUser} />}
+               {userProfile && <RecentRail kind="MOST_PLAYED" albums={albums} uid={userProfile.uid} remote={userProfile.choraRecents} onSelectAlbum={onSelectAlbum} onVisitUser={onVisitUser} />}
+
+               {/* ── Coming Soon ── */}
+               {upcomingAlbums.length > 0 && (
+                 <section>
+                   <div className="flex items-center gap-3 mb-6">
+                     <span className="w-0.5 h-4 rounded-full bg-gradient-to-b from-small-orange to-[#D40055] shrink-0" />
+                     <h2 className="text-[10px] font-black uppercase tracking-[0.4em] text-white">Coming Soon</h2>
+                     <div className="h-px flex-1 bg-gradient-to-r from-white/10 to-transparent" />
+                   </div>
+                   <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2 -mx-1 px-1">
+                     {upcomingAlbums.map(album => (
+                       <motion.div key={album.id} whileHover={{ y: -5, scale: 1.02 }} transition={{ type: 'spring', stiffness: 300, damping: 20 }}
+                         onClick={() => onSelectAlbum(album)}
+                         className="flex-shrink-0 w-44 cursor-pointer group">
+                         <div className="relative aspect-square rounded-[1.5rem] overflow-hidden mb-3 border border-white/5 shadow-2xl">
+                           <img src={thumb(coverGridSrc(album), THUMB.card)} onError={onThumbError(album.coverImage)} className="w-full h-full object-cover scale-105 group-hover:scale-110 transition-transform duration-700" loading="lazy" />
+                           <div className="absolute inset-0" style={{ background: 'linear-gradient(to bottom, transparent 30%, rgba(0,0,0,0.88) 100%)' }} />
+                           <div className="absolute top-2 left-2 flex items-center gap-1 px-2 py-1 rounded-full text-[7px] font-black uppercase tracking-widest"
+                             style={{ background: 'rgba(255,140,0,0.92)', color: '#000' }}>
+                             <Clock size={8} /> {timeUntil(album.releaseDate!)}
+                           </div>
+                           <div className="absolute bottom-3 inset-x-3 text-center">
+                             <p className="text-[8px] font-black text-white/60 uppercase tracking-widest">{fmtDate(album.releaseDate!)}</p>
+                           </div>
+                         </div>
+                         <h4 className="text-[10px] font-black uppercase tracking-widest truncate group-hover:text-small-orange transition-colors">{album.title}</h4>
+                         <p className="text-[8px] font-bold text-white/40 uppercase tracking-widest truncate">{album.artist}</p>
+                       </motion.div>
+                     ))}
+                   </div>
+                 </section>
+               )}
+
+               {forYouFollowedReleases.length > 0 && (
+                 <section>
+                   <h2 className="text-[10px] font-black uppercase tracking-[0.4em] text-white/40 mb-6">From Authors You Follow</h2>
+                   <AdaptiveGrid phone={2} tablet={3} desktop={5} gap="1.5rem">
+                     {forYouFollowedReleases.map((item) => {
+                       if (item.kind === 'native') {
+                         const album = item.album;
+                         return (
+                           <div key={`follow_native_${album.id}`} onClick={() => onSelectAlbum(album)} className="group cursor-pointer">
+                             <div className="aspect-square rounded-[2rem] overflow-hidden mb-3 border border-white/5 shadow-xl relative">
+                               <ThreeDImage src={thumb(coverGridSrc(album), THUMB.card)} className="w-full h-full object-cover transition-transform group-hover:scale-105" />
+                             </div>
+                             <h4 className="text-[10px] font-black uppercase tracking-widest truncate">{album.title}</h4>
+                             <p className="text-[8px] font-bold text-white/40 uppercase tracking-widest truncate">{album.artist}</p>
+                           </div>
+                         );
+                       }
+                       const track = item.track;
+                       return (
+                         <div key={`follow_audius_${track.id}`} onClick={() => handlePlayVaultTrack(track)} className="group cursor-pointer">
+                           <div className="aspect-square rounded-[2rem] overflow-hidden mb-3 border border-[#7E1BCC]/35 shadow-xl relative bg-white/5">
+                             {track.thumbnailUrl ? (
+                               <img
+                                 src={thumb(track.thumbnailUrl, THUMB.card) || undefined}
+                                 onError={onThumbError(track.thumbnailUrl)}
+                                 loading="lazy"
+                                 decoding="async"
+                                 className="w-full h-full object-cover transition-transform group-hover:scale-105"
+                               />
+                             ) : null}
+                             <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-[#7E1BCC]/90 text-[7px] font-black uppercase tracking-widest text-white">
+                               Audius
+                             </span>
+                           </div>
+                           <h4 className="text-[10px] font-black uppercase tracking-widest truncate">{track.title}</h4>
+                           <p className="text-[8px] font-bold text-white/40 uppercase tracking-widest truncate">{track.artist}</p>
+                         </div>
+                       );
+                     })}
+                   </AdaptiveGrid>
+                 </section>
+               )}
+
+               <section>
+                 <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
+                   <h2 className="text-[10px] font-black uppercase tracking-[0.4em] text-white/40">Suggested Creators</h2>
+                   <span className="text-[8px] font-black uppercase tracking-[0.22em] text-white/30">
+                     Chora Artists First · Plus Audius Discovery
+                   </span>
+                 </div>
+                 <div className="flex gap-4 overflow-x-auto no-scrollbar pb-4 mask-fade-edges">
+                   {forYouSuggestedCreators.map(item => {
+                     if (item.kind === 'native') {
+                       const artist = item.artist;
+                       return (
+                         <div key={`creator_native_${artist.uid}`} onClick={() => onVisitUser(artist.uid, 'CONTENT')} className="min-w-[140px] text-center group cursor-pointer flex-shrink-0">
+                           <div className="aspect-square rounded-full overflow-hidden mb-4 border-2 border-small-orange/30 p-1 relative">
+                             <img src={thumb((artist as any).choraPhotoURL || artist.photoURL, THUMB.card) || undefined} onError={onThumbError(artist.photoURL)} className="w-full h-full object-cover rounded-full group-hover:scale-110 transition-transform" loading="lazy" decoding="async" />
+                           </div>
+                           <h4 className="text-[10px] font-black uppercase tracking-widest truncate">{artist.displayName}</h4>
+                           <span className="text-[8px] font-bold text-small-orange uppercase tracking-widest bg-small-orange/10 px-2 py-1 rounded-full mt-2 inline-block">Chora Artist</span>
+                         </div>
+                       );
+                     }
+                     const audiusArtist = item.audiusArtist;
+                     return (
+                       <div key={`creator_audius_${audiusArtist.id}`} onClick={() => handleOpenAudiusArtist(audiusArtist)} className="min-w-[140px] text-center group cursor-pointer flex-shrink-0">
+                         <div className="aspect-square rounded-full overflow-hidden mb-4 border-2 border-[#7E1BCC]/50 p-1 relative">
+                           {audiusArtist.profilePicture ? (
+                             <img src={thumb(audiusArtist.profilePicture, THUMB.card) || undefined} onError={onThumbError(audiusArtist.profilePicture)} className="w-full h-full object-cover rounded-full group-hover:scale-110 transition-transform" loading="lazy" decoding="async" />
+                           ) : (
+                             <div className="w-full h-full rounded-full bg-[#7E1BCC]/30 flex items-center justify-center text-white font-black text-lg">
+                               {(audiusArtist.name || 'A')[0]}
+                             </div>
+                           )}
+                         </div>
+                         <h4 className="text-[10px] font-black uppercase tracking-widest truncate group-hover:text-[#C56BFF] transition-colors">{audiusArtist.name}</h4>
+                         <span className="text-[8px] font-bold text-[#C56BFF] uppercase tracking-widest bg-[#7E1BCC]/20 border border-[#C56BFF]/30 px-2 py-1 rounded-full mt-2 inline-block">
+                           Audius Artist
+                         </span>
+                       </div>
+                     );
+                   })}
+                 </div>
+               </section>
+             </div>
+          )}
+
 
             {/* ── The Conservatory — Chora's marquee room, billed right under the sky ── */}
             <div className="px-4 sm:px-6 lg:px-12 pt-9 normal-case">
@@ -2049,46 +2240,6 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
             </div>
 
             <div className="px-4 sm:px-6 lg:px-12 normal-case">
-              {audiusEnabled && (
-                <section className="pt-9" aria-label="On Audius now">
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                    <span aria-hidden="true" className="w-7 h-7 rounded-lg grid place-items-center text-[13px] font-extrabold text-white" style={{ background: '#7E1BCC' }}>A</span>
-                    <h2 className="text-white" style={{ fontFamily: "'Bricolage Grotesque', var(--font-display), sans-serif", fontWeight: 800, fontSize: 26 }}>On Audius now</h2>
-                    <span className="text-sm text-white/60">Trending across the open music network</span>
-                    <div className="flex-1" />
-                    <button type="button" onClick={() => { setVaultSource('AUDIUS'); setActiveTab('VAULT'); }} className="h-10 px-2 text-sm font-semibold transition-colors" style={{ color: '#D8B4FE' }}>See all trending</button>
-                    {!audiusSession && (
-                      <button type="button" onClick={connectAudius} disabled={audiusConnecting} className="h-10 px-4 rounded-full text-[13px] font-bold border transition-colors disabled:opacity-50" style={{ borderColor: 'rgba(168,85,247,0.5)', background: 'rgba(126,27,204,0.2)', color: '#E9D5FF' }}>
-                        {audiusConnecting ? 'Connecting…' : 'Connect your Audius'}
-                      </button>
-                    )}
-                  </div>
-                  <div className="mt-4 grid gap-5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(160px, 42vw), 1fr))' }}>
-                    {(audiusCuration?.trending ?? []).slice(0, 6).map((track, i) => (
-                      <div key={track.id} className="group min-w-0">
-                        <button type="button" onClick={() => handlePlayVaultTrack(track)} aria-label={`Play ${track.title} by ${track.artist}`} className="relative block w-full aspect-square rounded-[18px] overflow-hidden shadow-[0_16px_40px_rgba(0,0,0,0.45)]">
-                          <img src={thumb(track.thumbnailUrl, THUMB.card) || track.thumbnailUrl || undefined} onError={onThumbError(track.thumbnailUrl)} alt="" loading="lazy" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
-                          <span className="absolute left-2.5 top-2.5 h-6 px-2 rounded-full text-[11px] text-white inline-flex items-center tabular-nums" style={{ background: 'rgba(6,4,10,0.72)', fontFamily: "'JetBrains Mono', monospace" }}>#{i + 1}</span>
-                          <span className="absolute inset-0 grid place-items-center bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity"><PlayCircle size={44} style={{ color: '#E9D5FF' }} /></span>
-                        </button>
-                        <p className="mt-2.5 text-sm font-bold text-white truncate">{track.title}</p>
-                        <button type="button" onClick={() => { if (track.artistId) onVisitUser(`audius:${track.artistId}`); }} className="block max-w-full text-[13px] text-white/60 hover:text-white truncate transition-colors">{track.artist}</button>
-                      </div>
-                    ))}
-                    {!audiusCuration && audiusLoading && Array.from({ length: 6 }, (_, i) => (
-                      <div key={i} className="aspect-square rounded-[18px] bg-white/[0.05] animate-pulse" />
-                    ))}
-                  </div>
-                  {audiusSession && (
-                    <div className="mt-6">
-                      <Suspense fallback={null}>
-                        <AudiusLibraryPanel onOpenCollection={openAudiusAlbumNative} onPlayTrack={handlePlayVaultTrack} onOpenArtist={handleOpenAudiusArtist} />
-                      </Suspense>
-                    </div>
-                  )}
-                </section>
-              )}
-
               <section className="pt-11 grid gap-8 lg:gap-10" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(380px, 100%), 1fr))' }}>
                 {/* Your circle — only real signal: who you follow, what they released, who to follow next */}
                 <div className="rounded-3xl px-6 py-5 border" style={{ background: 'linear-gradient(135deg, rgba(107,0,153,0.32), rgba(212,0,85,0.14))', borderColor: 'rgba(208,188,255,0.22)' }}>
@@ -2164,37 +2315,6 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                 </div>
               </section>
 
-              {forYouRecommendations.length > 0 && (
-                <section className="pt-11" aria-label="Chora Selects">
-                  <div className="flex flex-wrap items-baseline gap-x-3.5">
-                    <h2 className="text-white" style={{ fontFamily: "'Bricolage Grotesque', var(--font-display), sans-serif", fontWeight: 800, fontSize: 26 }}>Chora Selects</h2>
-                    <span style={{ fontFamily: 'Newsreader, Georgia, serif', fontStyle: 'italic', fontSize: 17, color: '#FFB86B' }}>picked for you, from both catalogs</span>
-                  </div>
-                  <div className="mt-4 grid gap-5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(180px, 42vw), 1fr))' }}>
-                    {forYouRecommendations.slice(0, 10).map(item => {
-                      const isNative = item.kind === 'native';
-                      const art = isNative ? (thumb(coverGridSrc(item.album), THUMB.card) || item.album.coverImage) : item.track.thumbnailUrl;
-                      const why = isNative
-                        ? (musicFollowing.ids.has(item.album.ownerId || '') ? 'From an artist you follow'
-                          : Date.now() - (item.album.createdAt || 0) < 7 * 86_400_000 ? 'New on Chora this week'
-                          : (item.album.playCount || 0) > 0 ? 'Popular on Chora' : 'From the Chora catalog')
-                        : (item.isUnderground ? 'Rising in the Audius underground' : 'Trending on Audius');
-                      return (
-                        <button key={`sel_${item.id}`} type="button" onClick={() => isNative ? onSelectAlbum(item.album) : handlePlayVaultTrack(item.track)} className="group text-left min-w-0">
-                          <span className="relative block aspect-square rounded-[18px] overflow-hidden">
-                            <img src={art || undefined} alt="" loading="lazy" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
-                            <SourceBadge source={isNative ? 'CHORA' : 'AUDIUS'} className="absolute left-2.5 top-2.5" />
-                          </span>
-                          <span className="mt-2.5 block text-sm font-bold text-white truncate">{isNative ? item.album.title : item.track.title}</span>
-                          <span className="block text-[13px] text-white/60 truncate">{isNative ? item.album.artist : item.track.artist}</span>
-                          <span className="mt-1 block text-white/70 truncate" style={{ fontFamily: 'Newsreader, Georgia, serif', fontStyle: 'italic', fontSize: 14 }}>{why}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-
               {/* ── Beyond music: podcasts, audiobooks and today's Vault shelf ── */}
               {landingPodcasts.length > 0 && (
                 <section className="pt-11" aria-label="Podcasts for you">
@@ -2269,7 +2389,13 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                 </section>
               )}
             </div>
+            </>
+          )}
 
+          {/* ── Plajah: native charts, new releases, coming soon, staff picks, the rooms ── */}
+          {activeTab === 'PLAJAH' && !selectedArchiveArtist && (
+            <>
+            <div className="px-4 sm:px-6 lg:px-12 pt-8">{tabWordmark('Plajah')}</div>
             <div className="px-4 sm:px-6 lg:px-12 pt-12 mb-6">
               <AdaptiveGrid phone={1} tablet={2} desktop={3} gap="2rem">
               <div className="lg:col-span-2 space-y-12">
@@ -2343,59 +2469,6 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                   <FeaturedCarousel items={artists.slice(0, 5).map(artist => ({ id: artist.uid, title: artist.displayName, subtitle: "Featured Artist", imageUrl: (artist as any).choraPhotoURL || artist.coverArt || artist.featuredArtistPhoto || artist.photoURL || `https://picsum.photos/seed/${artist.uid}/1280/720`, onClick: () => onVisitUser(artist.uid, 'CONTENT') }))} />
                 </section>
                 
-                {/* ── Audius Playlists ── */}
-                {audiusEnabled && audiusCuration && audiusCuration.playlists.length > 0 && (
-                  <section className="animate-in fade-in duration-500">
-                    <div className="flex items-center gap-3 mb-4">
-                      <div className="w-5 h-5 rounded-full flex items-center justify-center shrink-0" style={{ background: '#7e22ce' }}><ListMusic size={10} className="text-purple-200" /></div>
-                      <h2 className="text-[10px] font-black uppercase tracking-[0.4em]" style={{ color: '#a855f7' }}>Audius Featured Playlists</h2>
-                    </div>
-                    <AdaptiveGrid phone={2} tablet={4} desktop={6} gap="1rem">
-                      {audiusCuration.playlists.map(pl => (
-                        <motion.div key={pl.id} whileHover={{ y: -4 }}
-                          className="group cursor-pointer rounded-2xl p-3 transition-all"
-                          style={{ background: 'rgba(126,34,206,0.08)', border: '1px solid rgba(168,85,247,0.15)' }}
-                          onClick={() => handlePlayAudiusPlaylist(pl)}>
-                          <div className="aspect-square rounded-xl overflow-hidden mb-3 relative">
-                            {pl.artworkUrl ? <img src={thumb(pl.artworkUrl, THUMB.card) || undefined} onError={onThumbError(pl.artworkUrl)} className="w-full h-full object-cover group-hover:scale-110 transition-transform" loading="lazy" decoding="async" /> : <div className="w-full h-full flex items-center justify-center" style={{ background: 'rgba(126,34,206,0.3)' }}><ListMusic size={24} style={{ color: '#a855f7' }} /></div>}
-                            <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.4)' }}>
-                              <div className="w-8 h-8 rounded-full flex items-center justify-center" style={{ background: '#7e22ce' }}><Play size={14} fill="currentColor" className="text-purple-100 ml-0.5" /></div>
-                            </div>
-                          </div>
-                          <p className="text-[9px] font-black uppercase tracking-widest truncate">{pl.title}</p>
-                          <p className="text-[8px] truncate mt-0.5" style={{ color: 'rgba(168,85,247,0.7)' }}>by {pl.curator} · {pl.trackCount} tracks</p>
-                        </motion.div>
-                      ))}
-                    </AdaptiveGrid>
-                  </section>
-                )}
-
-                {/* ── Audius Underground ── */}
-                {audiusEnabled && audiusCuration && audiusCuration.underground.length > 0 && (
-                  <section className="animate-in fade-in duration-500">
-                    <div className="flex items-center gap-3 mb-4">
-                      <div className="w-5 h-5 rounded-full flex items-center justify-center shrink-0" style={{ background: '#7e22ce' }}><Zap size={10} className="text-purple-200" /></div>
-                      <h2 className="text-[10px] font-black uppercase tracking-[0.4em]" style={{ color: '#a855f7' }}>Audius Underground</h2>
-                    </div>
-                    <div className="space-y-1">
-                      {audiusCuration.underground.slice(0, 8).map((track, idx) => (
-                        <div key={track.id} onClick={() => handlePlayVaultTrack(track)}
-                          className="flex items-center gap-4 p-3 rounded-xl cursor-pointer group transition-all hover:bg-purple-900/20">
-                          <span className="text-lg font-black w-6 text-center shrink-0" style={{ color: 'rgba(168,85,247,0.4)' }}>#{idx + 1}</span>
-                          <img src={thumb(track.thumbnailUrl, THUMB.small)} className="w-10 h-10 rounded-lg object-cover shrink-0" loading="lazy" />
-                          <div className="flex-1 min-w-0">
-                            <p className="text-[10px] font-black uppercase tracking-widest truncate group-hover:text-purple-400 transition-colors">{track.title}</p>
-                            <p className="text-[8px] truncate" style={{ color: 'rgba(168,85,247,0.6)' }}>
-                              <span className="cursor-pointer hover:underline" onClick={(e) => { e.stopPropagation(); if (track.artistId) onVisitUser(`audius:${track.artistId}`); }}>{track.artist}</span> {track.genre ? `· ${track.genre}` : ''}
-                            </p>
-                          </div>
-                          <Play size={12} style={{ color: 'rgba(168,85,247,0.5)' }} className="shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                )}
-
                 {curatedPlaylists.length > 0 && (
                   <section className="animate-in fade-in duration-700">
                     <div className="flex items-center gap-3 mb-6">
@@ -2668,215 +2741,6 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
             </>
           )}
 
-          {activeTab === 'FOR_YOU' && !selectedArchiveArtist && userProfile && (
-             <div className="px-4 sm:px-6 lg:px-12 pt-8 mb-6 space-y-12 animate-in fade-in">
-               {tabWordmark('For You')}
-
-               {/* ── Your Daily Mix — Chora curates a ≤40-min mix from your taste ── */}
-               {userProfile && <RecentRail kind="JUMP" showEmpty albums={albums} uid={userProfile.uid} remote={userProfile.choraRecents} onSelectAlbum={onSelectAlbum} onVisitUser={onVisitUser} />}
-               <DailyMixCard onSelectAlbum={onSelectAlbum} onVisitUser={onVisitUser} />
-
-               {/* ── Recommended For You (Native Plajah Chora First + Audius Discovery) ── */}
-               {forYouRecommendations.length > 0 && (
-                 <section>
-                   <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
-                     <div className="flex items-center gap-3">
-                       <span className="w-0.5 h-4 rounded-full bg-gradient-to-b from-small-orange to-[#7E1BCC] shrink-0" />
-                       <h2 className="text-[10px] font-black uppercase tracking-[0.4em] text-white">Recommended For You</h2>
-                     </div>
-                     <span className="text-[8px] font-black uppercase tracking-[0.22em] text-white/40">
-                       Chora First · Audius Discovery Mix
-                     </span>
-                   </div>
-                   <AdaptiveGrid phone={2} tablet={3} desktop={5} gap="1.5rem">
-                     {forYouRecommendations.map((item) => {
-                       if (item.kind === 'native') {
-                         const album = item.album;
-                         return (
-                           <div key={`rec_native_${album.id}`} onClick={() => onSelectAlbum(album)} className="group cursor-pointer">
-                             <div className="aspect-square rounded-[2rem] overflow-hidden mb-3 border border-white/10 shadow-xl relative">
-                               <ThreeDImage src={thumb(coverGridSrc(album), THUMB.card)} className="w-full h-full object-cover transition-transform group-hover:scale-105" />
-                               <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/75 border border-small-orange/40 text-[7px] font-black uppercase tracking-widest text-small-orange">
-                                 Chora
-                               </span>
-                             </div>
-                             <h4 className="text-[10px] font-black uppercase tracking-widest truncate group-hover:text-small-orange transition-colors">{album.title}</h4>
-                             <p
-                               onClick={e => {
-                                 if (album.ownerId) {
-                                   e.stopPropagation();
-                                   onVisitUser(album.ownerId, 'CONTENT');
-                                 }
-                               }}
-                               className="text-[8px] font-bold text-white/45 hover:text-white uppercase tracking-widest truncate"
-                             >
-                               {album.artist}
-                             </p>
-                           </div>
-                         );
-                       }
-                       const track = item.track;
-                       return (
-                         <div key={`rec_audius_${track.id}`} onClick={() => handlePlayVaultTrack(track)} className="group cursor-pointer">
-                           <div className="aspect-square rounded-[2rem] overflow-hidden mb-3 border border-[#7E1BCC]/35 shadow-xl relative bg-white/5">
-                             {track.thumbnailUrl ? (
-                               <img
-                                 src={thumb(track.thumbnailUrl, THUMB.card) || undefined}
-                                 onError={onThumbError(track.thumbnailUrl)}
-                                 loading="lazy"
-                                 decoding="async"
-                                 className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                               />
-                             ) : null}
-                             <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-[#7E1BCC]/90 border border-[#C56BFF]/40 text-[7px] font-black uppercase tracking-widest text-white shadow">
-                               {item.isUnderground ? 'Audius Underground' : 'Audius Discovery'}
-                             </span>
-                           </div>
-                           <h4 className="text-[10px] font-black uppercase tracking-widest truncate group-hover:text-[#C56BFF] transition-colors">{track.title}</h4>
-                           <p
-                             onClick={e => {
-                               if (track.artistId) {
-                                 e.stopPropagation();
-                                 onVisitUser(`audius:${track.artistId}`, 'CONTENT');
-                               }
-                             }}
-                             className="text-[8px] font-bold text-white/45 hover:text-[#C56BFF] uppercase tracking-widest truncate"
-                           >
-                             {track.artist}
-                           </p>
-                         </div>
-                       );
-                     })}
-                   </AdaptiveGrid>
-                 </section>
-               )}
-
-               {userProfile && <RecentRail kind="SONGS" albums={albums} uid={userProfile.uid} remote={userProfile.choraRecents} onSelectAlbum={onSelectAlbum} onVisitUser={onVisitUser} />}
-               {userProfile && <RecentRail kind="ARTISTS" albums={albums} uid={userProfile.uid} remote={userProfile.choraRecents} onSelectAlbum={onSelectAlbum} onVisitUser={onVisitUser} />}
-               {userProfile && <RecentRail kind="ALBUMS" albums={albums} uid={userProfile.uid} remote={userProfile.choraRecents} onSelectAlbum={onSelectAlbum} onVisitUser={onVisitUser} />}
-               {userProfile && <RecentRail kind="PLAYLISTS" albums={albums} uid={userProfile.uid} remote={userProfile.choraRecents} onSelectAlbum={onSelectAlbum} onVisitUser={onVisitUser} />}
-               {userProfile && <RecentRail kind="MOST_PLAYED" albums={albums} uid={userProfile.uid} remote={userProfile.choraRecents} onSelectAlbum={onSelectAlbum} onVisitUser={onVisitUser} />}
-
-               {/* ── Coming Soon ── */}
-               {upcomingAlbums.length > 0 && (
-                 <section>
-                   <div className="flex items-center gap-3 mb-6">
-                     <span className="w-0.5 h-4 rounded-full bg-gradient-to-b from-small-orange to-[#D40055] shrink-0" />
-                     <h2 className="text-[10px] font-black uppercase tracking-[0.4em] text-white">Coming Soon</h2>
-                     <div className="h-px flex-1 bg-gradient-to-r from-white/10 to-transparent" />
-                   </div>
-                   <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2 -mx-1 px-1">
-                     {upcomingAlbums.map(album => (
-                       <motion.div key={album.id} whileHover={{ y: -5, scale: 1.02 }} transition={{ type: 'spring', stiffness: 300, damping: 20 }}
-                         onClick={() => onSelectAlbum(album)}
-                         className="flex-shrink-0 w-44 cursor-pointer group">
-                         <div className="relative aspect-square rounded-[1.5rem] overflow-hidden mb-3 border border-white/5 shadow-2xl">
-                           <img src={thumb(coverGridSrc(album), THUMB.card)} onError={onThumbError(album.coverImage)} className="w-full h-full object-cover scale-105 group-hover:scale-110 transition-transform duration-700" loading="lazy" />
-                           <div className="absolute inset-0" style={{ background: 'linear-gradient(to bottom, transparent 30%, rgba(0,0,0,0.88) 100%)' }} />
-                           <div className="absolute top-2 left-2 flex items-center gap-1 px-2 py-1 rounded-full text-[7px] font-black uppercase tracking-widest"
-                             style={{ background: 'rgba(255,140,0,0.92)', color: '#000' }}>
-                             <Clock size={8} /> {timeUntil(album.releaseDate!)}
-                           </div>
-                           <div className="absolute bottom-3 inset-x-3 text-center">
-                             <p className="text-[8px] font-black text-white/60 uppercase tracking-widest">{fmtDate(album.releaseDate!)}</p>
-                           </div>
-                         </div>
-                         <h4 className="text-[10px] font-black uppercase tracking-widest truncate group-hover:text-small-orange transition-colors">{album.title}</h4>
-                         <p className="text-[8px] font-bold text-white/40 uppercase tracking-widest truncate">{album.artist}</p>
-                       </motion.div>
-                     ))}
-                   </div>
-                 </section>
-               )}
-
-               {forYouFollowedReleases.length > 0 && (
-                 <section>
-                   <h2 className="text-[10px] font-black uppercase tracking-[0.4em] text-white/40 mb-6">From Authors You Follow</h2>
-                   <AdaptiveGrid phone={2} tablet={3} desktop={5} gap="1.5rem">
-                     {forYouFollowedReleases.map((item) => {
-                       if (item.kind === 'native') {
-                         const album = item.album;
-                         return (
-                           <div key={`follow_native_${album.id}`} onClick={() => onSelectAlbum(album)} className="group cursor-pointer">
-                             <div className="aspect-square rounded-[2rem] overflow-hidden mb-3 border border-white/5 shadow-xl relative">
-                               <ThreeDImage src={thumb(coverGridSrc(album), THUMB.card)} className="w-full h-full object-cover transition-transform group-hover:scale-105" />
-                             </div>
-                             <h4 className="text-[10px] font-black uppercase tracking-widest truncate">{album.title}</h4>
-                             <p className="text-[8px] font-bold text-white/40 uppercase tracking-widest truncate">{album.artist}</p>
-                           </div>
-                         );
-                       }
-                       const track = item.track;
-                       return (
-                         <div key={`follow_audius_${track.id}`} onClick={() => handlePlayVaultTrack(track)} className="group cursor-pointer">
-                           <div className="aspect-square rounded-[2rem] overflow-hidden mb-3 border border-[#7E1BCC]/35 shadow-xl relative bg-white/5">
-                             {track.thumbnailUrl ? (
-                               <img
-                                 src={thumb(track.thumbnailUrl, THUMB.card) || undefined}
-                                 onError={onThumbError(track.thumbnailUrl)}
-                                 loading="lazy"
-                                 decoding="async"
-                                 className="w-full h-full object-cover transition-transform group-hover:scale-105"
-                               />
-                             ) : null}
-                             <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-[#7E1BCC]/90 text-[7px] font-black uppercase tracking-widest text-white">
-                               Audius
-                             </span>
-                           </div>
-                           <h4 className="text-[10px] font-black uppercase tracking-widest truncate">{track.title}</h4>
-                           <p className="text-[8px] font-bold text-white/40 uppercase tracking-widest truncate">{track.artist}</p>
-                         </div>
-                       );
-                     })}
-                   </AdaptiveGrid>
-                 </section>
-               )}
-
-               <section>
-                 <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
-                   <h2 className="text-[10px] font-black uppercase tracking-[0.4em] text-white/40">Suggested Creators</h2>
-                   <span className="text-[8px] font-black uppercase tracking-[0.22em] text-white/30">
-                     Chora Artists First · Plus Audius Discovery
-                   </span>
-                 </div>
-                 <div className="flex gap-4 overflow-x-auto no-scrollbar pb-4 mask-fade-edges">
-                   {forYouSuggestedCreators.map(item => {
-                     if (item.kind === 'native') {
-                       const artist = item.artist;
-                       return (
-                         <div key={`creator_native_${artist.uid}`} onClick={() => onVisitUser(artist.uid, 'CONTENT')} className="min-w-[140px] text-center group cursor-pointer flex-shrink-0">
-                           <div className="aspect-square rounded-full overflow-hidden mb-4 border-2 border-small-orange/30 p-1 relative">
-                             <img src={thumb((artist as any).choraPhotoURL || artist.photoURL, THUMB.card) || undefined} onError={onThumbError(artist.photoURL)} className="w-full h-full object-cover rounded-full group-hover:scale-110 transition-transform" loading="lazy" decoding="async" />
-                           </div>
-                           <h4 className="text-[10px] font-black uppercase tracking-widest truncate">{artist.displayName}</h4>
-                           <span className="text-[8px] font-bold text-small-orange uppercase tracking-widest bg-small-orange/10 px-2 py-1 rounded-full mt-2 inline-block">Chora Artist</span>
-                         </div>
-                       );
-                     }
-                     const audiusArtist = item.audiusArtist;
-                     return (
-                       <div key={`creator_audius_${audiusArtist.id}`} onClick={() => handleOpenAudiusArtist(audiusArtist)} className="min-w-[140px] text-center group cursor-pointer flex-shrink-0">
-                         <div className="aspect-square rounded-full overflow-hidden mb-4 border-2 border-[#7E1BCC]/50 p-1 relative">
-                           {audiusArtist.profilePicture ? (
-                             <img src={thumb(audiusArtist.profilePicture, THUMB.card) || undefined} onError={onThumbError(audiusArtist.profilePicture)} className="w-full h-full object-cover rounded-full group-hover:scale-110 transition-transform" loading="lazy" decoding="async" />
-                           ) : (
-                             <div className="w-full h-full rounded-full bg-[#7E1BCC]/30 flex items-center justify-center text-white font-black text-lg">
-                               {(audiusArtist.name || 'A')[0]}
-                             </div>
-                           )}
-                         </div>
-                         <h4 className="text-[10px] font-black uppercase tracking-widest truncate group-hover:text-[#C56BFF] transition-colors">{audiusArtist.name}</h4>
-                         <span className="text-[8px] font-bold text-[#C56BFF] uppercase tracking-widest bg-[#7E1BCC]/20 border border-[#C56BFF]/30 px-2 py-1 rounded-full mt-2 inline-block">
-                           Audius Artist
-                         </span>
-                       </div>
-                     );
-                   })}
-                 </div>
-               </section>
-             </div>
-          )}
-
           <div className="px-4 sm:px-6 lg:px-12 space-y-16">
             {selectedArchiveArtist ? renderArchiveArtistInfo() : (
               <>
@@ -2887,6 +2751,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                     the app you're in reads as broken. */}
                 {activeTab === 'RADIO' && (
                   <React.Suspense fallback={<div className="py-20 text-center text-white/30 text-xs font-black uppercase tracking-widest">Loading radio…</div>}>
+                    <div className="mb-10"><JourneyBuilder albums={albums} onSelectAlbum={onSelectAlbum} /></div>
                     <ChoraRadio onBack={() => setActiveTab('NEW')} />
                   </React.Suspense>
                 )}
