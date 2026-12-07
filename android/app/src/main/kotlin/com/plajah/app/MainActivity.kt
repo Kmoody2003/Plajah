@@ -180,6 +180,7 @@ class MainActivity : BridgeActivity() {
             val activeBridge = bridge
             if (activeBridge != null) {
                 val bundleManager = PlajahGameBundleManager(this)
+                val landingClips = PlajahLandingClips(this)
                 val injectHwJs = { wv: WebView? ->
                     val js = PlajahGameRuntimePlugin.buildHardwareInjectionJs(this) + bundleManager.buildInjectedBundlesJs()
                     wv?.post { wv.evaluateJavascript(js, null) }
@@ -188,6 +189,7 @@ class MainActivity : BridgeActivity() {
                     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                         if (request != null) {
                             bundleManager.interceptGameRequest(request)?.let { return it }
+                            landingClips.intercept(request)?.let { return it }
                         }
                         return super.shouldInterceptRequest(view, request)
                     }

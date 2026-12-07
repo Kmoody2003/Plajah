@@ -1,0 +1,195 @@
+/* Landing sign-in — one tagline, one Sign in, a frosted-glass menu over the background video.
+   Desktop: the Sign in pill grows into a glass dock (Dock). Phone: a glass sheet rises out of the
+   bottom button (Corner). Every rule is scoped under .pj-ld-root and colours carry !important at a
+   higher specificity than theme-system.css's light-theme remaps, which would otherwise repaint this
+   page's text and glass. Tone (light/dark) follows the person's theme; light is the default. */
+
+.pj-ld-root {
+  --ld-edge: 236, 240, 246;
+  --ld-ink: #0b0b12;
+  --ld-ink-soft: rgba(11, 11, 18, 0.62);
+  --ld-glass: rgba(255, 255, 255, 0.55);
+  --ld-glass-line: rgba(255, 255, 255, 0.78);
+  --ld-glass-shadow: 0 24px 70px rgba(30, 20, 60, 0.18);
+  --ld-row-hover: rgba(255, 255, 255, 0.65);
+  --ld-halo: 0 0 24px rgba(255, 255, 255, 0.9), 0 0 60px rgba(255, 255, 255, 0.6);
+  --ld-grad: linear-gradient(135deg, #6B0099 0%, #D40055 55%, #FF8C00 100%);
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.pj-ld-root[data-tone="dark"] {
+  --ld-edge: 2, 2, 2;
+  --ld-ink: #ffffff;
+  --ld-ink-soft: rgba(255, 255, 255, 0.68);
+  --ld-glass: rgba(18, 18, 24, 0.45);
+  --ld-glass-line: rgba(255, 255, 255, 0.14);
+  --ld-glass-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+  --ld-row-hover: rgba(255, 255, 255, 0.08);
+  --ld-halo: 0 2px 24px rgba(0, 0, 0, 0.7);
+}
+
+/* ── Background: crossfading clips + the theme vignette ───────────────────── */
+.pj-ld-bg { position: fixed; inset: 0; z-index: 0; background: rgb(var(--ld-edge)); overflow: hidden; }
+.pj-ld-bg video,
+.pj-ld-bg img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.pj-ld-poster { transform: scale(1.04); }
+.pj-ld-clip { opacity: 0; transform: scale(1.04); z-index: 0; }
+/* The incoming clip fades in on top; the outgoing one stays fully visible underneath until it's covered. */
+.pj-ld-clip.is-on { opacity: 1; z-index: 2; transition: opacity 1.2s ease-in-out; }
+.pj-ld-clip.is-under { opacity: 1; z-index: 1; }
+.pj-ld-root[data-tone="light"] :is(.pj-ld-clip, .pj-ld-poster) { filter: saturate(1.05) brightness(1.06); }
+.pj-ld-vignette {
+  position: absolute; inset: 0; pointer-events: none; z-index: 3;
+  background:
+    radial-gradient(ellipse 75% 70% at 50% 50%, rgba(var(--ld-edge), 0) 35%, rgba(var(--ld-edge), 0.55) 72%, rgba(var(--ld-edge), 0.96) 100%),
+    linear-gradient(to bottom, rgba(var(--ld-edge), 0.12), rgba(var(--ld-edge), 0) 22%, rgba(var(--ld-edge), 0) 70%, rgba(var(--ld-edge), 0.45));
+}
+.pj-ld-phone .pj-ld-vignette {
+  background:
+    radial-gradient(ellipse 90% 60% at 50% 40%, rgba(var(--ld-edge), 0) 40%, rgba(var(--ld-edge), 0.5) 80%, rgba(var(--ld-edge), 0.9) 100%),
+    linear-gradient(to bottom, rgba(var(--ld-edge), 0.2), rgba(var(--ld-edge), 0) 20%, rgba(var(--ld-edge), 0) 72%, rgba(var(--ld-edge), 0.6));
+}
+
+/* ── Shared pieces ────────────────────────────────────────────────────────── */
+html body .pj-ld-root .pj-ld-tagline {
+  margin: 0;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+  color: var(--ld-ink) !important;
+  text-shadow: var(--ld-halo);
+}
+/* The hero words (Plajah + tagline) are white on every theme: they sit on the picture, not the page. */
+html body .pj-ld-root .pj-ld-tagline,
+html body .pj-ld-root .pj-ld-wordmark {
+  color: #ffffff !important;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.pj-ld-glass {
+  background: var(--ld-glass);
+  border: 1px solid var(--ld-glass-line);
+  box-shadow: var(--ld-glass-shadow);
+  -webkit-backdrop-filter: blur(28px) saturate(1.6);
+  backdrop-filter: blur(28px) saturate(1.6);
+}
+html body .pj-ld-root button { font: inherit; cursor: pointer; border: 0; background: none; padding: 0; color: inherit; }
+html body .pj-ld-root .pj-ld-pill {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  height: 56px; padding: 0 34px; border-radius: 999px;
+  font-size: 15px; font-weight: 700; letter-spacing: 0.01em; white-space: nowrap;
+  transition: transform 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
+}
+html body .pj-ld-root .pj-ld-pill:active { transform: scale(0.97); }
+html body .pj-ld-root .pj-ld-pill--grad {
+  color: #fff !important; background: var(--ld-grad); box-shadow: 0 12px 34px rgba(212, 0, 85, 0.32);
+}
+html body .pj-ld-root .pj-ld-pill--grad:hover { transform: translateY(-1px); box-shadow: 0 16px 40px rgba(212, 0, 85, 0.4); }
+html body .pj-ld-root .pj-ld-pill--glass { color: var(--ld-ink) !important; }
+.pj-ld-avatar { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; }
+
+html body .pj-ld-root .pj-ld-row {
+  display: flex; align-items: center; gap: 14px; width: 100%;
+  padding: 10px 14px 10px 10px; border-radius: 18px; text-align: left;
+  font-size: 15px; font-weight: 650; color: var(--ld-ink) !important;
+  transition: background 0.2s ease, transform 0.2s ease;
+}
+html body .pj-ld-root .pj-ld-row:hover { background: var(--ld-row-hover); }
+html body .pj-ld-root .pj-ld-row:focus-visible,
+html body .pj-ld-root .pj-ld-pill:focus-visible,
+html body .pj-ld-root .pj-ld-mini:focus-visible { outline: 2px solid #D40055; outline-offset: 2px; }
+.pj-ld-dot { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; flex: none; color: #fff; }
+.pj-ld-row-label { flex: 1; min-width: 0; }
+html body .pj-ld-root .pj-ld-row-arrow { color: var(--ld-ink-soft) !important; flex: none; }
+
+html body .pj-ld-root .pj-ld-quiet { font-size: 12px; font-weight: 600; color: var(--ld-ink-soft) !important; }
+.pj-ld-justme { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.pj-ld-minis { display: flex; gap: 8px; }
+html body .pj-ld-root .pj-ld-mini {
+  position: relative; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+  transition: transform 0.2s ease; color: #fff !important;
+}
+html body .pj-ld-root .pj-ld-mini:hover { transform: scale(1.08); }
+html body .pj-ld-root .pj-ld-mini.is-current { box-shadow: 0 0 0 2px rgb(var(--ld-edge)), 0 0 0 4px #FF8C00; }
+html body .pj-ld-root .pj-ld-mini:disabled { opacity: 0.6; cursor: default; }
+html body .pj-ld-root .pj-ld-mini--email { background: var(--ld-row-hover); border: 1px solid var(--ld-glass-line); color: var(--ld-ink) !important; }
+
+/* The arrow hangs outside the text box, so the words themselves sit on the centre line. */
+html body .pj-ld-root .pj-ld-link {
+  position: relative;
+  font-size: 13px; font-weight: 600; color: var(--ld-ink-soft) !important; text-shadow: var(--ld-halo);
+  transition: color 0.2s ease;
+}
+html body .pj-ld-root .pj-ld-link:hover { color: var(--ld-ink) !important; }
+.pj-ld-link-arrow { position: absolute; left: 100%; top: 0; padding-left: 0.35em; transition: transform 0.2s ease; }
+.pj-ld-link:hover .pj-ld-link-arrow { transform: translateX(2px); }
+/* Desktop: the circles sit centred under the dock; "Just me" hangs off to their left. */
+.pj-ld-desk .pj-ld-justme { position: relative; justify-content: center; }
+.pj-ld-desk .pj-ld-justme .pj-ld-quiet { position: absolute; right: 100%; padding-right: 12px; white-space: nowrap; }
+
+html body .pj-ld-root .pj-ld-error {
+  max-width: 420px; padding: 10px 14px; border-radius: 14px; font-size: 12px; line-height: 1.4;
+  color: #b91c1c !important; background: rgba(254, 226, 226, 0.85); border: 1px solid rgba(239, 68, 68, 0.35);
+}
+.pj-ld-root[data-tone="dark"] .pj-ld-error { color: #fecaca !important; background: rgba(127, 29, 29, 0.5); }
+
+/* A door's room: back, the door's circle and name, then its choices. */
+.pj-ld-room-head { display: flex; align-items: center; gap: 12px; padding: 4px 6px 10px; }
+html body .pj-ld-root .pj-ld-back {
+  width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: none;
+  background: var(--ld-row-hover); color: var(--ld-ink) !important;
+}
+html body .pj-ld-root .pj-ld-room-title { font-size: 17px; font-weight: 800; color: var(--ld-ink) !important; letter-spacing: -0.01em; }
+.pj-ld-extras { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px 10px 2px; }
+html body .pj-ld-root .pj-ld-extra { font-size: 12px; font-weight: 650; color: var(--ld-ink-soft) !important; }
+html body .pj-ld-root .pj-ld-extra:hover { color: var(--ld-ink) !important; }
+
+.pj-ld-catcher { position: fixed; inset: 0; z-index: 1; }
+
+/* ── Desktop: Dock ────────────────────────────────────────────────────────── */
+.pj-ld-desk .pj-ld-hero {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 2;
+  display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 18vh 24px 0; text-align: center;
+}
+/* The chevron's square carries ~21% empty space each side. Trim it so the group's box is its ink:
+   then centring the box centres what people see, and the chevron sits close to the word. */
+.pj-ld-lockup { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.pj-ld-lockup > :last-child { margin: 0 -18px 0 -17px; }
+html body .pj-ld-root .pj-ld-desk .pj-ld-wordmark,
+html body .pj-ld-root.pj-ld-desk .pj-ld-wordmark { font-size: clamp(48px, 5.4vw, 72px); }
+.pj-ld-desk .pj-ld-tagline { font-size: clamp(30px, 4vw, 56px); max-width: 18ch; }
+.pj-ld-desk .pj-ld-bottom {
+  position: absolute; left: 50%; bottom: 8vh; transform: translateX(-50%); z-index: 2;
+  display: flex; flex-direction: column; align-items: center; gap: 16px;
+}
+/* Content stays centred while the dock grows and shrinks, so the Sign in pill never slides in from a side. */
+.pj-ld-dock { overflow: hidden; display: flex; justify-content: center; align-items: center; }
+.pj-ld-dock.is-closed { background: transparent; border-color: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.pj-ld-doors-row { display: flex; align-items: center; gap: 6px; padding: 10px 12px; }
+.pj-ld-doors-row .pj-ld-row { width: auto; padding-right: 22px; white-space: nowrap; }
+.pj-ld-room { width: min(460px, 90vw); padding: 12px; }
+
+/* ── Phone: Corner ────────────────────────────────────────────────────────── */
+.pj-ld-phone .pj-ld-brand {
+  position: absolute; top: max(20px, env(safe-area-inset-top)); left: 22px; z-index: 2;
+  display: flex; align-items: center; gap: 8px;
+}
+.pj-ld-phone .pj-ld-brand > :last-child { margin: 0 -8px 0 -8px; } /* trim the chevron square to its ink */
+html body .pj-ld-root .pj-ld-wordmark { font-size: 25px; font-weight: 900; font-style: italic; letter-spacing: -0.02em; }
+.pj-ld-phone .pj-ld-tagline { position: absolute; left: 22px; right: 22px; bottom: calc(150px + env(safe-area-inset-bottom)); z-index: 2; font-size: clamp(34px, 10vw, 46px); max-width: 12ch; }
+.pj-ld-phone .pj-ld-beat { display: block; }
+.pj-ld-phone .pj-ld-bottom {
+  position: absolute; left: 22px; right: 22px; bottom: max(22px, env(safe-area-inset-bottom)); z-index: 2;
+  display: flex; flex-direction: column; align-items: stretch; gap: 14px;
+}
+.pj-ld-phone .pj-ld-pill { width: 100%; }
+.pj-ld-phone .pj-ld-link { align-self: center; }
+.pj-ld-sheet { border-radius: 28px; padding: 10px; touch-action: none; }
+.pj-ld-sheet .pj-ld-justme { padding: 12px 8px 4px; margin-top: 6px; border-top: 1px solid var(--ld-glass-line); }
+.pj-ld-grip { width: 38px; height: 4px; border-radius: 4px; margin: 2px auto 8px; background: var(--ld-ink-soft); opacity: 0.35; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pj-ld-clip { transition: none; }
+}

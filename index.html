@@ -87,16 +87,16 @@
     <link rel="preconnect" href="https://stream.mux.com">
     <link rel="preconnect" href="https://image.mux.com">
     <script>
-      // Landing background: preload the cached poster (written by LandingPage) so the first paint
-      // is the video's own frame, not a blank backdrop waiting on the bundle and Firestore.
+      // Landing background: preload the opening clip's poster before the bundle loads,
+      // so the first paint is already the picture. The lead slug is written by services/landing/clips.ts;
+      // its default must match IN_APP[0] there. Phones get the portrait crop (same rule as LandingPage).
       try {
         if (location.pathname === '/') {
-          var bg = JSON.parse(localStorage.getItem('plajah.landingBg.v1') || 'null');
-          var a = bg && bg.assets && bg.assets.filter(function (x) { return x.isSelected; })[0];
-          var poster = a && (a.type === 'photo' ? a.url : a.thumbnailUrl || (a.muxPlaybackId && 'https://image.mux.com/' + a.muxPlaybackId + '/thumbnail.webp?time=0&width=1920'));
-          if (poster && bg.mode !== 'EARTH') {
+          var lead = localStorage.getItem('plajah.landingLead.v1') || 'sunrise-over-city-skyline-f3cb5a7c';
+          if (/^[a-z0-9-]+$/.test(lead)) {
+            var tier = matchMedia('(max-width: 639px)').matches ? 'm' : 'd';
             var l = document.createElement('link');
-            l.rel = 'preload'; l.as = 'image'; l.href = poster; l.fetchPriority = 'high';
+            l.rel = 'preload'; l.as = 'image'; l.href = '/landing/' + tier + '/' + lead + '.webp'; l.fetchPriority = 'high';
             document.head.appendChild(l);
           }
         }

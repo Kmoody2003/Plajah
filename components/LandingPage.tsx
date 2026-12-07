@@ -1,19 +1,15 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import EarlyAccessNotice from './EarlyAccessNotice';
 import { motion, AnimatePresence } from 'motion/react';
-import { loginWithGoogle, loginWithTwitter, loginWithFacebook, loginWithMicrosoft, fetchRandomActiveUser, fetchLandingBgConfig, auth } from '../services/backendService';
-import { ArrowRight, Sparkles, Mail, GraduationCap, User as UserIcon, Rocket, Loader2, AlertCircle, LogIn, Church, HeartHandshake, KeyRound, Search, Briefcase, BadgeCheck, Clapperboard, Wand2, X } from 'lucide-react';
+import { loginWithGoogle, loginWithTwitter, loginWithFacebook, loginWithMicrosoft, auth } from '../services/backendService';
+import { Mail, GraduationCap, User as UserIcon, HeartHandshake, KeyRound, Search, Briefcase, BadgeCheck, Clapperboard, Wand2, X } from 'lucide-react';
 import { type PortalEntry, PORTALS, beginPortalSignIn, consumePortalSignIn } from '../services/portalEntry';
 import { GoogleIcon, FacebookIcon, MicrosoftIcon, XIcon } from './ui/ProviderIcons';
-import { LandingBgAsset, LandingBgConfig, UserProfile } from '../types';
-import ThreeDImage from './ThreeDImage';
-// Lazy: EarthGlobe pulls three + @react-three/fiber/drei into whatever chunk imports it.
-const EarthGlobe = lazy(() => import('./EarthGlobe'));
-import Logo from './Logo';
 import SignInPrompt from './SignInPrompt';
 import AuthExperience from './AuthExperience';
+import type { OrgDoor } from './landing/OrgDoors';
+import SignInStage, { type StageProvider } from './landing/SignInStage';
+import LandingClips from './landing/LandingClips';
 // Lazy: the Elevate door pulls org services; only loaded when someone opens it.
-import OrgDoors from './landing/OrgDoors';
 const ElevateGateway = lazy(() => import('./elevate/ElevateGateway'));
 
 interface LandingPageProps {
@@ -91,153 +87,16 @@ const DoorChooser: React.FC<{ name: string; homeLabel: string; onPick: (entry: P
   );
 };
 
-// ── Dynamic Background ──────────────────────────────────────────────────────────
-
-// The background config is cached so a returning visitor's video starts before Firebase has even
-// booted; index.html reads the same key to preload the poster. First visits wait on one doc read.
-const BG_CACHE_KEY = 'plajah.landingBg.v1';
-
-const readCachedBg = (): LandingBgConfig | null => {
-  try {
-    const raw = localStorage.getItem(BG_CACHE_KEY);
-    return raw ? JSON.parse(raw) as LandingBgConfig : null;
-  } catch { return null; }
-};
-
-const writeCachedBg = (config: LandingBgConfig) => {
-  try { localStorage.setItem(BG_CACHE_KEY, JSON.stringify(config)); } catch { /* private mode */ }
-};
-
-const posterFor = (asset: LandingBgAsset) =>
-  asset.thumbnailUrl || (asset.muxPlaybackId ? `https://image.mux.com/${asset.muxPlaybackId}/thumbnail.webp?time=0&width=1920` : undefined);
-
-/** Mux HLS when the asset has a playback id (native on Safari, hls.js elsewhere — loaded only
- *  then), the Storage MP4 otherwise or if the stream fails. Starts on the lowest rendition so the
- *  first frame is quick, then climbs. The poster covers the gap. */
-const BgVideo: React.FC<{ asset: LandingBgAsset }> = ({ asset }) => {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const [useMp4, setUseMp4] = useState(!asset.muxPlaybackId);
-
-  useEffect(() => { setUseMp4(!asset.muxPlaybackId); }, [asset.muxPlaybackId]);
-
+/** Light or dark, from the theme class App puts on <body> (light is the default under Auto). */
+const useLandingTone = (): 'light' | 'dark' => {
+  const read = () => (typeof document !== 'undefined' && /\btheme-(light|pastel)\b/.test(document.body.className) ? 'light' : 'dark');
+  const [tone, setTone] = useState<'light' | 'dark'>(read);
   useEffect(() => {
-    const video = videoRef.current;
-    if (!video || useMp4 || !asset.muxPlaybackId) return;
-    const src = `https://stream.mux.com/${asset.muxPlaybackId}.m3u8`;
-    if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = src;
-      return;
-    }
-    let hls: any;
-    let cancelled = false;
-    import('hls.js').then(({ default: Hls }) => {
-      if (cancelled) return;
-      if (!Hls.isSupported()) { setUseMp4(true); return; }
-      hls = new Hls({ startLevel: 0, capLevelToPlayerSize: true, maxBufferLength: 10 });
-      hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => { if (data?.fatal) setUseMp4(true); });
-      hls.loadSource(src);
-      hls.attachMedia(video);
-    }).catch(() => setUseMp4(true));
-    return () => { cancelled = true; hls?.destroy(); };
-  }, [asset.muxPlaybackId, useMp4]);
-
-  return (
-    <video
-      ref={videoRef}
-      key={useMp4 ? 'mp4' : 'hls'}
-      src={useMp4 ? asset.url : undefined}
-      poster={posterFor(asset)}
-      autoPlay muted loop playsInline
-      preload="auto"
-      className="absolute inset-0 w-full h-full object-cover"
-      onCanPlay={e => { (e.target as HTMLVideoElement).play().catch(() => {}); }}
-      onError={() => { if (!useMp4) setUseMp4(true); }}
-    />
-  );
-};
-
-const LandingBackground: React.FC<{ config: LandingBgConfig }> = ({ config }) => {
-  const selected = config.assets.filter(a => a.isSelected);
-  const [slideIdx, setSlideIdx] = useState(0);
-
-  useEffect(() => {
-    if (config.mode !== 'SLIDESHOW' || selected.length < 2) return;
-    const id = setInterval(
-      () => setSlideIdx(i => (i + 1) % selected.length),
-      config.slideshowIntervalMs
-    );
-    return () => clearInterval(id);
-  }, [config.mode, config.slideshowIntervalMs, selected.length]);
-
-  const overlayStyle: React.CSSProperties = {
-    background: `linear-gradient(to bottom, rgba(0,0,0,${config.overlayOpacity / 100 * 0.3}) 0%, rgba(2,2,2,${config.overlayOpacity / 100}) 100%)`
-  };
-
-  if (config.mode === 'EARTH' || selected.length === 0) {
-    return (
-      <>
-        <Suspense fallback={null}><EarthGlobe /></Suspense>
-        <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-[#1a0026]/30 to-[#020202]" />
-      </>
-    );
-  }
-
-  if (config.mode === 'PHOTO') {
-    const asset = selected.find(a => a.type === 'photo') ?? selected[0];
-    return (
-      <>
-        <img src={asset.url} alt="" className="absolute inset-0 w-full h-full object-cover" />
-        <div className="absolute inset-0" style={overlayStyle} />
-      </>
-    );
-  }
-
-  if (config.mode === 'VIDEO') {
-    const asset = selected.find(a => a.type === 'video') ?? selected[0];
-    return (
-      <>
-        <BgVideo asset={asset} />
-        <div className="absolute inset-0" style={overlayStyle} />
-      </>
-    );
-  }
-
-  // SLIDESHOW
-  const current = selected[slideIdx] ?? selected[0];
-  return (
-    <>
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={current.id}
-          className="absolute inset-0"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 1.2, ease: 'easeInOut' }}
-        >
-          {current.type === 'video' ? (
-            <BgVideo asset={current} />
-          ) : (
-            <img src={current.url} alt="" className="absolute inset-0 w-full h-full object-cover" />
-          )}
-        </motion.div>
-      </AnimatePresence>
-      <div className="absolute inset-0" style={overlayStyle} />
-
-      {/* Slide dots */}
-      {selected.length > 1 && (
-        <div className="absolute bottom-20 left-1/2 -translate-x-1/2 flex gap-1.5 z-10">
-          {selected.map((_, i) => (
-            <button
-              key={i}
-              onClick={() => setSlideIdx(i)}
-              className={`w-1.5 h-1.5 rounded-full transition-all ${i === slideIdx ? 'bg-white w-4' : 'bg-white/30 hover:bg-white/60'}`}
-            />
-          ))}
-        </div>
-      )}
-    </>
-  );
+    const mo = new MutationObserver(() => setTone(read()));
+    mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    return () => mo.disconnect();
+  }, []);
+  return tone;
 };
 
 // ── Identity providers ────────────────────────────────────────────────────────
@@ -245,10 +104,10 @@ const LandingBackground: React.FC<{ config: LandingBgConfig }> = ({ config }) =>
 // belongs to it — that's what turns "sign in with Google" into "you're in, come on through".
 
 const PROVIDERS = [
-  { id: 'google.com',    label: 'Google',      Icon: GoogleIcon,    bg: 'bg-white text-black shadow-[0_10px_30px_rgba(255,255,255,0.1)]' },
-  { id: 'facebook.com',  label: 'Facebook',    Icon: FacebookIcon,  bg: 'bg-[#1877F2] text-white shadow-[0_10px_30px_rgba(24,119,242,0.3)]' },
-  { id: 'microsoft.com', label: 'Microsoft',   Icon: MicrosoftIcon, bg: 'bg-[#2f2f2f] border border-white/15 text-white shadow-[0_10px_30px_rgba(0,0,0,0.4)]' },
-  { id: 'twitter.com',   label: 'X (Twitter)', Icon: XIcon,         bg: 'bg-black border border-white/20 text-white shadow-[0_10px_30px_rgba(0,0,0,0.5)]' },
+  { id: 'google.com',    label: 'Google',      Icon: GoogleIcon,    circle: '#ffffff', fg: '#000000' },
+  { id: 'facebook.com',  label: 'Facebook',    Icon: FacebookIcon,  circle: '#1877F2', fg: '#ffffff' },
+  { id: 'microsoft.com', label: 'Microsoft',   Icon: MicrosoftIcon, circle: '#2f2f2f', fg: '#ffffff' },
+  { id: 'twitter.com',   label: 'X (Twitter)', Icon: XIcon,         circle: '#000000', fg: '#ffffff' },
 ] as const;
 
 const PROVIDER_FN: Record<string, () => Promise<any>> = {
@@ -260,9 +119,8 @@ const PROVIDER_FN: Record<string, () => Promise<any>> = {
 
 // ── Landing Page ────────────────────────────────────────────────────────────────
 
-const LandingPage: React.FC<LandingPageProps> = ({ onEnter, onVisitUser, onEnterPortal, chooser, onDismissChooser, homeLabel = 'your home' }) => {
-  const [leftAdUser, setLeftAdUser] = useState<UserProfile | null>(null);
-  const [rightAdUser, setRightAdUser] = useState<UserProfile | null>(null);
+const LandingPage: React.FC<LandingPageProps> = ({ onEnter, onEnterPortal, chooser, onDismissChooser, homeLabel = 'your home' }) => {
+  const tone = useLandingTone();
   const [showStudent, setShowStudent] = useState(false);
   // Plajah Elevate door: claim a pre-provisioned church/ministry account, find & join one, or set one up.
   // A join link / QR (?elevateJoin=<org>[&claim=1&member=ID]) opens the door straight away, targeted at that org.
@@ -287,22 +145,8 @@ const LandingPage: React.FC<LandingPageProps> = ({ onEnter, onVisitUser, onEnter
   const [signedIn, setSignedIn] = useState<{ name: string; photo: string; providers: string[] } | null>(null);
   const [busyProvider, setBusyProvider] = useState<string | null>(null);
   const [authError, setAuthError] = useState('');
-  // null = not known yet (first visit, doc still loading): render the plain backdrop rather than
-  // booting the globe only to swap it out for a video a moment later.
-  const [bgConfig, setBgConfig] = useState<LandingBgConfig | null>(readCachedBg);
-
-  useEffect(() => {
-    // The background doesn't wait on the featured-user queries.
-    fetchLandingBgConfig().then(bg => {
-      const next = bg ?? { mode: 'EARTH' as const, slideshowIntervalMs: 5000, overlayOpacity: 40, assets: [] };
-      writeCachedBg(next);
-      setBgConfig(prev => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
-    });
-    Promise.all([fetchRandomActiveUser(), fetchRandomActiveUser()]).then(([u1, u2]) => {
-      setLeftAdUser(u1);
-      setRightAdUser(u2);
-    });
-  }, []);
+  // Phone clips are a portrait crop; chosen once (same rule index.html uses to preload the poster).
+  const [clipTier] = useState<'d' | 'm'>(() => (typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches ? 'm' : 'd'));
 
   // auth.onAuthStateChanged, not the app's onAuthUpdate wrapper: the wrapper re-syncs the
   // user's Firestore profile on every subscription, and this component only wants to LOOK.
@@ -355,277 +199,70 @@ const LandingPage: React.FC<LandingPageProps> = ({ onEnter, onVisitUser, onEnter
     setElevate(mode);
   };
 
-  const handleAdClick = (user: UserProfile) => {
-    if (user.liveStreamConfig?.isActive) {
-      const streamUrl = user.liveStreamConfig.activeStreamType === 'FAST' 
-        ? user.liveStreamConfig.fastChannelUrl 
-        : user.liveStreamConfig.streamUrl;
-      if (streamUrl) {
-        window.open(streamUrl, '_blank');
-        return;
-      }
-    }
-    if (onVisitUser) {
-      onVisitUser(user.uid);
-    } else {
-      onEnter(); // Fallback
-    }
-  };
+  // The four entry points. Each opens its room of choices inside the sign-in glass.
+  const doors: OrgDoor[] = [
+    {
+      key: 'academia', brand: 'Academia', noun: 'School', who: 'Students, teachers & families',
+      color: '#3FB98E', tint: '#86EFAC', Icon: GraduationCap, welcome: 'Welcome to class',
+      choices: [
+        { label: 'I’m a student', hint: 'Sign in with the code or account your teacher gave you', Icon: UserIcon,
+          onPick: () => { if (signedIn && onEnterPortal) { onDismissChooser?.(); onEnterPortal({ portal: 'academia', intent: 'student' }); return; } beginPortalSignIn({ portal: 'academia', intent: 'student' }); setShowStudent(true); } },
+        { label: 'I’m a teacher or school staff', hint: 'Classes, lessons, grades and family updates', Icon: Mail,
+          onPick: () => openDoor({ portal: 'academia', intent: 'teacher' }) },
+      ],
+      extras: [{ label: 'Take a tour — no sign-up', onPick: () => { onEnter(); setTimeout(() => window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: 'ACADEMIA_DEMOS' } })), 500); } }],
+    },
+    {
+      key: 'elevate', brand: 'Elevate', noun: 'Faith, Causes & Nonprofit', who: 'Members, staff & volunteers',
+      color: '#8B5CF6', tint: '#C4B5FD', Icon: HeartHandshake, welcome: 'Welcome to your community',
+      choices: [
+        { label: 'My organization added me', hint: 'Claim your account with your member ID or email', Icon: KeyRound, onPick: () => openElevateFlow('claim') },
+        { label: 'Find & join my organization', hint: 'Churches, charities, cultural groups & nonprofits', Icon: Search, onPick: () => openElevateFlow('join') },
+      ],
+      extras: [
+        { label: signedIn ? 'Open my Elevate hub' : 'Already a member? Sign in', onPick: () => openDoor({ portal: 'elevate', intent: 'hub' }) },
+        { label: 'Set up an organization', onPick: () => openElevateFlow('create') },
+      ],
+    },
+    {
+      key: 'business', brand: 'Business', noun: 'Work', who: 'Owners & employees',
+      color: '#0EA5C6', tint: '#A5F3FC', Icon: Briefcase, welcome: 'Welcome to work',
+      choices: [
+        { label: signedIn ? 'Open my business' : 'I own or run a business', hint: 'Storefront, staff, sales and payroll', Icon: Briefcase, onPick: () => openDoor({ portal: 'business', intent: 'owner' }) },
+        { label: signedIn ? 'Open my workplace' : 'I work for a business', hint: 'Use the seat your employer set up — clock in, shifts, pay', Icon: BadgeCheck, onPick: () => openDoor({ portal: 'business', intent: 'employee' }) },
+      ],
+    },
+    {
+      key: 'productions', brand: 'Productions', noun: 'Studio', who: 'Creators, crews & film',
+      color: '#E11D8F', tint: '#F9A8D4', Icon: Clapperboard, welcome: 'Welcome to the studio',
+      choices: [
+        { label: 'Creators hub', hint: 'Music, video, books and live — make it and release it', Icon: Wand2, onPick: () => openDoor({ portal: 'productions', intent: 'creators' }) },
+        { label: 'Film production', hint: 'Take a film from script to screen with your crew', Icon: Clapperboard, onPick: () => openDoor({ portal: 'productions', intent: 'film' }) },
+      ],
+    },
+  ];
 
-  const AdSquare = ({ user, side }: { user: UserProfile | null, side: 'left' | 'right' }) => {
-    if (!user) return null;
-    return (
-      <motion.div 
-        initial={{ x: side === 'left' ? -100 : 100, opacity: 0 }}
-        animate={{ x: 0, opacity: 1 }}
-        className={`fixed top-1/2 -translate-y-1/2 z-50 hidden xl:block ${side === 'left' ? 'left-8' : 'right-8'}`}
-      >
-        <button 
-          onClick={() => handleAdClick(user)}
-          className="group relative w-48 h-48 bg-white/5 backdrop-blur-3xl border border-white/10 rounded-[2rem] overflow-hidden shadow-2xl hover:scale-105 transition-all"
-        >
-          <ThreeDImage 
-            src={user.coverArt || user.featuredArtistPhoto || user.photoURL || `https://picsum.photos/seed/${user.uid}/400/400`} 
-            className="w-full h-full object-cover opacity-60 group-hover:opacity-100 transition-opacity"
-            alt="Ad"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-          <div className="absolute bottom-4 left-4 right-4 text-left">
-            <p className="text-[8px] font-black uppercase tracking-widest text-small-orange mb-1">Featured Artist</p>
-            <h4 className="text-xs font-black uppercase tracking-tight text-white truncate">Discover and Join {user.displayName}'s playground</h4>
-            {user.liveStreamConfig?.isActive && (
-              <div className="mt-2 flex items-center gap-2">
-                <div className="w-1.5 h-1.5 bg-red-600 rounded-full animate-pulse" />
-                <span className="text-[7px] font-black uppercase tracking-widest text-red-500">Live Now</span>
-              </div>
-            )}
-          </div>
-          <div className="absolute top-4 right-4 p-2 bg-black/40 backdrop-blur-md rounded-lg opacity-0 group-hover:opacity-100 transition-opacity">
-            <Sparkles size={12} className="text-small-orange" />
-          </div>
-        </button>
-      </motion.div>
-    );
-  };
+  const providers: StageProvider[] = PROVIDERS.map(({ id, label, Icon, circle, fg }) => ({
+    id, label, Icon, bg: circle, fg,
+    busy: busyProvider === id,
+    current: !!signedIn?.providers.includes(id),
+    onPick: runProvider(id, () => PROVIDER_FN[id]()),
+  }));
 
   return (
-    <div className="relative min-h-screen w-full overflow-hidden bg-transparent flex flex-col items-center justify-center p-6">
-      {/* Ad Squares */}
-      <AdSquare user={leftAdUser} side="left" />
-      <AdSquare user={rightAdUser} side="right" />
-      {/* Dynamic background */}
-      <div className="absolute inset-0 z-0" style={{ width: '100%', height: '100%' }}>
-        {bgConfig
-          ? <LandingBackground config={bgConfig} />
-          : <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-[#1a0026]/30 to-[#020202]" />}
-      </div>
-
-      {/* Content */}
-      <div className="relative z-10 max-w-4xl w-full text-center flex flex-col items-center gap-10 py-6">
-        <motion.div
-          initial={{ y: -50, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          transition={{ duration: 1, ease: "easeOut" }}
-          className="flex flex-col items-center gap-6"
-        >
-          {/* Pulsing Plajah Logo */}
-          <motion.div
-            animate={{ scale: [1, 1.07, 1], opacity: [0.85, 1, 0.85] }}
-            transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
-            className="relative"
-          >
-            <div className="absolute inset-0 rounded-[2.5rem] bg-gradient-to-br from-[#6B0099] via-[#D40055] to-[#FF8C00] blur-2xl opacity-60 scale-125" />
-            <div className="relative w-20 h-20 md:w-24 md:h-24 bg-gradient-to-br from-[#6B0099] via-[#D40055] to-[#FF8C00] rounded-[2rem] md:rounded-[2.5rem] flex items-center justify-center shadow-[0_0_60px_rgba(107,0,153,0.5)]">
-              <Logo size={56} fluid />
-            </div>
-          </motion.div>
-
-          <h1 className="text-6xl md:text-[8.5rem] font-black uppercase tracking-tighter text-white leading-[0.8] italic select-none">
-            Plajah
-          </h1>
-          {/* The brand line — loud, right under the wordmark. */}
-          <p className="-mt-2 text-2xl sm:text-4xl font-black uppercase italic tracking-tight leading-none text-[#FFB020] [text-shadow:0_3px_18px_rgba(0,0,0,0.8),0_0_30px_rgba(255,140,0,0.35)]">
-            The world’s next stage
-          </p>
-          <p className="text-center text-xl lg:text-3xl font-black tracking-tight text-white max-w-2xl px-4 [text-shadow:0_2px_14px_rgba(0,0,0,0.65)]">
-            One home for everything you’re part of.
-          </p>
-          {/* The whole platform in one line each: make, learn, gather, work. */}
-          <ul className="grid grid-cols-2 sm:flex sm:flex-wrap justify-center gap-x-5 gap-y-1.5 text-[12px] sm:text-sm font-semibold text-white/80 px-2 [text-shadow:0_2px_10px_rgba(0,0,0,0.7)]">
-            <li><span className="text-[#F9A8D4]">●</span> Make music, film, books &amp; live shows</li>
-            <li><span className="text-[#3FB98E]">●</span> Learn with your class</li>
-            <li><span className="text-[#C4B5FD]">●</span> Gather with your faith community or cause</li>
-            <li><span className="text-[#67E8F9]">●</span> Run a business or clock in at work</li>
-          </ul>
-          <div className="h-px w-24 bg-gradient-to-r from-transparent via-small-orange to-transparent" />
-        </motion.div>
-
-        {/* Personal account — just you. Stays first; the organization doors sit below it. */}
-        <motion.div
-          initial={{ y: 30, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          transition={{ duration: 1, delay: 0.5, ease: "easeOut" }}
-          className="w-full max-w-2xl flex flex-col items-center gap-3 -mt-4"
-        >
-          {/* The way into Plajah itself: a new world to explore and create in. One bold line, then
-              one line for each audience — the people who come to explore, and the creators. */}
-          <div className="flex flex-col items-center gap-2 text-center [text-shadow:0_2px_14px_rgba(0,0,0,0.75)]">
-            <h2 className="text-3xl sm:text-5xl font-black uppercase italic tracking-tighter leading-[0.9] pr-2 text-transparent bg-clip-text bg-gradient-to-r from-[#C084FC] via-[#FF4D8D] to-[#FFB020] [text-shadow:none] drop-shadow-[0_2px_12px_rgba(0,0,0,0.6)]">
-              Step into a new world
-            </h2>
-            <p className="text-[13px] sm:text-[15px] font-bold text-white/90">
-              Explore it. Create in it. Make it yours.
-            </p>
-            <div className="flex flex-col sm:flex-row items-center gap-1.5 sm:gap-4 mt-1 text-[11px] sm:text-[12px] font-semibold text-white/75">
-              <span><span className="font-black text-white">Explorers</span> — a social world that actually feels new</span>
-              <span className="hidden sm:inline text-white/30">|</span>
-              <span><span className="font-black text-white">Creators</span> — your work, your fans, your money</span>
-            </div>
-          </div>
-          {signedIn ? (
-            <>
-              <button
-                onClick={onEnter}
-                className="w-full max-w-md group relative flex items-center justify-center gap-3 px-6 py-4 rounded-2xl bg-gradient-to-r from-[#6B0099] via-[#D40055] to-[#FF8C00] text-white font-black text-sm uppercase tracking-[0.15em] shadow-[0_10px_40px_rgba(212,0,85,0.4)] hover:scale-[1.03] active:scale-95 transition-all duration-300"
-              >
-                {signedIn.photo
-                  ? <img src={signedIn.photo} alt="" className="w-6 h-6 rounded-full object-cover ring-1 ring-white/40" />
-                  : <LogIn size={17} />}
-                <span className="truncate">Continue as {signedIn.name}</span>
-                <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform shrink-0" />
-              </button>
-              <p className="text-[9px] font-black uppercase tracking-[0.3em] text-white/25 mt-1">
-                You’re already signed in — or switch accounts below
-              </p>
-            </>
-          ) : (
-            <>
-              <button
-                onClick={() => { setAuthPortal(null); consumePortalSignIn(); setAuthMode('REGISTER'); }}
-                className="w-full max-w-md group relative flex items-center justify-center gap-3 px-6 py-4 rounded-2xl bg-gradient-to-r from-[#6B0099] via-[#D40055] to-[#FF8C00] text-white font-black text-sm uppercase tracking-[0.15em] shadow-[0_10px_40px_rgba(212,0,85,0.4)] hover:scale-[1.03] active:scale-95 transition-all duration-300"
-              >
-                <Mail size={17} /> Join free <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
-              </button>
-              {/* Said plainly, because getting this wrong is the #1 way people lock themselves
-                  out: the email form only serves accounts that were CREATED with an email. */}
-              <p className="text-[11px] font-semibold text-white/70 text-center leading-relaxed [text-shadow:0_1px_8px_rgba(0,0,0,0.8)]">
-                Made your account with an email?{' '}
-                <button onClick={() => { setAuthPortal(null); consumePortalSignIn(); setAuthMode('SIGN_IN'); }} className="font-black text-white/85 underline underline-offset-2 hover:text-white">Sign in with email</button>
-                
-              </p>
-            </>
-          )}
-          <EarlyAccessNotice />
-          {authError && (
-            <div className="w-full flex items-start gap-2 text-[11px] text-red-200 bg-red-500/12 border border-red-500/30 rounded-xl px-3 py-2.5 text-left">
-              <AlertCircle size={14} className="shrink-0 mt-0.5" /><span>{authError}</span>
-            </div>
-          )}
-        </motion.div>
-
-        {/* Provider sign-in as a row of round icons; the name is in the tooltip and screen-reader label. */}
-        <motion.div
-          initial={{ y: 30, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          transition={{ duration: 1, delay: 0.6, ease: "easeOut" }}
-          className="flex flex-col items-center gap-4 -mt-3"
-        >
-          <p className="text-[11px] font-semibold text-white/70 [text-shadow:0_1px_8px_rgba(0,0,0,0.8)]">or sign in with</p>
-          <div className="flex items-center justify-center gap-4 sm:gap-5">
-            {PROVIDERS.map(({ id, label, Icon, bg }) => {
-              const isCurrent = !!signedIn?.providers.includes(id);
-              return (
-                <button
-                  key={id}
-                  onClick={runProvider(id, () => PROVIDER_FN[id]())}
-                  disabled={!!busyProvider}
-                  title={isCurrent ? `Continue with ${label} — you’re already signed in` : `Sign in with ${label}`}
-                  aria-label={isCurrent ? `Continue with ${label}` : `Sign in with ${label}`}
-                  className={`group relative w-14 h-14 rounded-full grid place-items-center hover:scale-110 active:scale-95 transition-all duration-300 disabled:opacity-60 disabled:hover:scale-100 ${bg} ${isCurrent ? 'ring-2 ring-small-orange ring-offset-2 ring-offset-black/60' : ''}`}
-                >
-                  {busyProvider === id
-                    ? <Loader2 size={22} className="animate-spin" />
-                    : <Icon size={22} />}
-                  {/* A signed-in provider says so, so the button never looks like a dead end. */}
-                  {isCurrent && <span className="absolute -top-2 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-small-orange text-black text-[7px] font-black uppercase tracking-widest whitespace-nowrap">Signed in</span>}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Plain "Enter": browsing without an account is a first-class door, not a
-              consolation prize, and calling it "guest" made people think it was lesser. */}
-          <button
-            onClick={onEnter}
-            className="group inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white/5 border border-white/15 text-white text-[12px] font-black uppercase tracking-[0.15em] hover:bg-white/10 active:scale-95 transition-all"
-          >
-            Enter without signing in <ArrowRight size={14} className="group-hover:translate-x-1 transition-transform" />
-          </button>
-        </motion.div>
-
-        {/* Organization doors — separate from the personal account above. Each door is for one kind
-            of place you belong to; its room asks who you are there and signs you in to that hub. */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 1, delay: 0.85 }}
-          className="w-full max-w-4xl flex flex-col items-center gap-6 sm:gap-8"
-        >
-          <div className="w-full flex items-center gap-4">
-            <div className="flex-1 h-px bg-white/20" />
-            <span className="text-[10px] sm:text-[11px] font-black uppercase tracking-[0.3em] text-white/70">or</span>
-            <div className="flex-1 h-px bg-white/20" />
-          </div>
-          <div className="text-center px-2 -mt-1">
-            <h2 className="text-xl sm:text-3xl font-black text-white leading-tight [text-shadow:0_2px_14px_rgba(0,0,0,0.65)]">Here for a school, faith community, cause, job or studio?</h2>
-            <p className="text-[12px] sm:text-[14px] text-white/65 mt-1.5 max-w-xl mx-auto leading-snug">
-              Go through its door. That’s where you sign in as part of the organization — or claim the account it already set up for you.
-            </p>
-          </div>
-          <OrgDoors doors={[
-            {
-              key: 'academia', brand: 'Academia', noun: 'School', who: 'Students, teachers & families',
-              color: '#3FB98E', tint: '#86EFAC', Icon: GraduationCap, welcome: 'Welcome to class',
-              choices: [
-                { label: 'I’m a student', hint: 'Sign in with the code or account your teacher gave you', Icon: UserIcon,
-                  onPick: () => { if (signedIn && onEnterPortal) { onDismissChooser?.(); onEnterPortal({ portal: 'academia', intent: 'student' }); return; } beginPortalSignIn({ portal: 'academia', intent: 'student' }); setShowStudent(true); } },
-                { label: 'I’m a teacher or school staff', hint: 'Classes, lessons, grades and family updates', Icon: Mail,
-                  onPick: () => openDoor({ portal: 'academia', intent: 'teacher' }) },
-              ],
-              extras: [{ label: 'Take a tour — no sign-up', onPick: () => { onEnter(); setTimeout(() => window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: 'ACADEMIA_DEMOS' } })), 500); } }],
-            },
-            {
-              key: 'elevate', brand: 'Elevate', noun: 'Faith, Causes & Nonprofit', who: 'Members, staff & volunteers',
-              color: '#8B5CF6', tint: '#C4B5FD', Icon: HeartHandshake, welcome: 'Welcome to your community',
-              choices: [
-                { label: 'My organization added me', hint: 'Claim your account with your member ID or email', Icon: KeyRound, onPick: () => openElevateFlow('claim') },
-                { label: 'Find & join my organization', hint: 'Churches, charities, cultural groups & nonprofits', Icon: Search, onPick: () => openElevateFlow('join') },
-              ],
-              extras: [
-                { label: signedIn ? 'Open my Elevate hub' : 'Already a member? Sign in', onPick: () => openDoor({ portal: 'elevate', intent: 'hub' }) },
-                { label: 'Set up an organization', onPick: () => openElevateFlow('create') },
-              ],
-            },
-            {
-              key: 'business', brand: 'Business', noun: 'Work', who: 'Owners & employees',
-              color: '#22D3EE', tint: '#A5F3FC', Icon: Briefcase, welcome: 'Welcome to work',
-              choices: [
-                { label: signedIn ? 'Open my business' : 'I own or run a business', hint: 'Storefront, staff, sales and payroll', Icon: Briefcase, onPick: () => openDoor({ portal: 'business', intent: 'owner' }) },
-                { label: signedIn ? 'Open my workplace' : 'I work for a business', hint: 'Use the seat your employer set up — clock in, shifts, pay', Icon: BadgeCheck, onPick: () => openDoor({ portal: 'business', intent: 'employee' }) },
-              ],
-            },
-            {
-              key: 'productions', brand: 'Productions', noun: 'Studio', who: 'Creators, crews & film',
-              color: '#E11D8F', tint: '#F9A8D4', Icon: Clapperboard, welcome: 'Welcome to the studio',
-              choices: [
-                { label: 'Creators hub', hint: 'Music, video, books and live — make it and release it', Icon: Wand2, onPick: () => openDoor({ portal: 'productions', intent: 'creators' }) },
-                { label: 'Film production', hint: 'Take a film from script to screen with your crew', Icon: Clapperboard, onPick: () => openDoor({ portal: 'productions', intent: 'film' }) },
-              ],
-            },
-          ]} />
-        </motion.div>
-
-      </div>
+    <div className="relative min-h-screen w-full overflow-hidden">
+      <SignInStage
+        tone={tone}
+        doors={doors}
+        providers={providers}
+        anyBusy={!!busyProvider}
+        onEmail={() => { setAuthPortal(null); consumePortalSignIn(); setAuthMode('SIGN_IN'); }}
+        onEnterWithout={onEnter}
+        signedIn={signedIn}
+        onContinue={onEnter}
+        error={authError}
+        background={<LandingClips tier={clipTier} />}
+      />
 
       <AnimatePresence>
         {chooser && signedIn && !authMode && !elevate && (
