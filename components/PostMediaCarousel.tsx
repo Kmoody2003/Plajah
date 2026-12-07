@@ -107,7 +107,7 @@ const Slide: React.FC<SlideProps> = ({ item, onFull }) => {
         }}
         title="View full screen or bigger"
         aria-label="View full screen"
-        className="absolute top-3 right-3 w-9 h-9 rounded-full bg-black/65 backdrop-blur-md border border-white/20 flex items-center justify-center text-white/90 hover:text-white hover:bg-black/90 hover:scale-105 transition-all z-20 shadow-lg"
+        className="absolute top-3 right-3 w-9 h-9 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center text-white/90 hover:text-white hover:bg-black/90 hover:scale-105 transition-all z-20 shadow-lg"
       >
         <Maximize2 size={15} />
       </button>
@@ -422,7 +422,7 @@ const PostMediaCarousel: React.FC<PostMediaCarouselProps> = ({ items, accent = '
         </div>
 
         {/* Counter Badge */}
-        <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-white/90 text-[11px] font-black tabular-nums pointer-events-none z-20 shadow-md">
+        <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-[#020202]/70 border border-white/[0.09] text-white/90 text-[11px] font-black tabular-nums pointer-events-none z-20 shadow-md">
           {index + 1} / {items.length}
         </div>
 
@@ -431,7 +431,7 @@ const PostMediaCarousel: React.FC<PostMediaCarouselProps> = ({ items, accent = '
           <button
             onClick={() => scrollTo(index - 1)}
             aria-label="Previous image"
-            className="absolute left-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/65 backdrop-blur-md border border-white/15 flex items-center justify-center text-white/90 hover:text-white opacity-0 group-hover/carousel:opacity-100 transition-all z-20 hidden sm:flex hover:scale-105 shadow-md"
+            className="absolute left-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center text-white/90 hover:text-white opacity-0 group-hover/carousel:opacity-100 transition-all z-20 hidden sm:flex hover:scale-105 shadow-md"
           >
             <ChevronLeft size={18} />
           </button>
@@ -440,7 +440,7 @@ const PostMediaCarousel: React.FC<PostMediaCarouselProps> = ({ items, accent = '
           <button
             onClick={() => scrollTo(index + 1)}
             aria-label="Next image"
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/65 backdrop-blur-md border border-white/15 flex items-center justify-center text-white/90 hover:text-white opacity-0 group-hover/carousel:opacity-100 transition-all z-20 hidden sm:flex hover:scale-105 shadow-md"
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center text-white/90 hover:text-white opacity-0 group-hover/carousel:opacity-100 transition-all z-20 hidden sm:flex hover:scale-105 shadow-md"
           >
             <ChevronRight size={18} />
           </button>

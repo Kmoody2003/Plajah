@@ -628,13 +628,13 @@ const HomeView: React.FC<{
           <>
             <button
               onClick={() => setHeroIdx(i => (i - 1 + heroItems.length) % heroItems.length)}
-              className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/40 backdrop-blur-sm border border-white/10 flex items-center justify-center text-white/60 hover:text-white hover:bg-black/60 transition-all"
+              className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center text-white/60 hover:text-white hover:bg-[#020202]/85 transition-all"
             >
               <ChevronLeft size={20} />
             </button>
             <button
               onClick={() => setHeroIdx(i => (i + 1) % heroItems.length)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/40 backdrop-blur-sm border border-white/10 flex items-center justify-center text-white/60 hover:text-white hover:bg-black/60 transition-all"
+              className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center text-white/60 hover:text-white hover:bg-[#020202]/85 transition-all"
             >
               <ChevronRight size={20} />
             </button>
@@ -2313,7 +2313,7 @@ const HalloweenShowcaseView: React.FC<{
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#131314] via-black/30 to-transparent" />
                       <div className="absolute top-3 left-3 flex items-center gap-1.5 flex-wrap">
-                        <span className="px-2.5 py-0.5 rounded-md bg-black/75 backdrop-blur-sm border border-orange-400/30 text-[8px] font-black uppercase tracking-widest text-orange-300">
+                        <span className="px-2.5 py-0.5 rounded-md bg-[#020202]/75 border border-orange-400/30 text-[8px] font-black uppercase tracking-widest text-orange-300">
                           {film.year} · {film.runtime}
                         </span>
                         {intel && (

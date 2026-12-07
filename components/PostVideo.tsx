@@ -318,11 +318,11 @@ const PostVideo: React.FC<PostVideoProps> = ({ url, id, muxPlaybackId, poster, t
 
         {/* Top-left Reello Universal mini header badge */}
         <div className="absolute top-3 left-3 pr-12 z-10 flex items-center gap-1.5 max-w-[calc(100%-3.5rem)] pointer-events-none">
-          <span className="text-[9px] uppercase font-black tracking-wider px-2 py-0.5 rounded-full bg-black/70 backdrop-blur-md text-[var(--ua)] border border-[#D40055]/45 shadow-md shrink-0">
+          <span className="text-[9px] uppercase font-black tracking-wider px-2 py-0.5 rounded-full bg-[#020202]/70 text-[var(--ua)] border border-[#D40055]/45 shadow-md shrink-0">
             Reello Universal
           </span>
           {playbackId && (
-            <span className="text-[8px] uppercase font-black tracking-widest px-1.5 py-0.5 rounded-full bg-black/65 backdrop-blur-md text-emerald-300 border border-emerald-400/35 shrink-0">
+            <span className="text-[8px] uppercase font-black tracking-widest px-1.5 py-0.5 rounded-full bg-[#020202]/70 text-emerald-300 border border-emerald-400/35 shrink-0">
               MUX
             </span>
           )}
@@ -335,7 +335,7 @@ const PostVideo: React.FC<PostVideoProps> = ({ url, id, muxPlaybackId, poster, t
 
         {hasSource ? (
           <span className="absolute inset-0 flex items-center justify-center">
-            <span className="w-16 h-16 rounded-full bg-black/65 backdrop-blur-md border border-[#D40055]/50 flex items-center justify-center group-hover:scale-110 group-hover:bg-[#D40055]/25 transition-all shadow-[0_0_30px_rgba(212,0,85,0.45)]">
+            <span className="w-16 h-16 rounded-full bg-[#020202]/70 border border-[#D40055]/50 flex items-center justify-center group-hover:scale-110 group-hover:bg-[#D40055]/25 transition-all shadow-[0_0_30px_rgba(212,0,85,0.45)]">
               <Play size={26} className="text-[#D40055] ml-1" fill="currentColor" />
             </span>
           </span>
@@ -411,7 +411,7 @@ const PostVideo: React.FC<PostVideoProps> = ({ url, id, muxPlaybackId, poster, t
           type="button"
           onClick={togglePlay}
           aria-label="Play video"
-          className="absolute z-20 w-14 h-14 rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-[#D40055]/50 flex items-center justify-center text-white transition-all shadow-[0_0_25px_rgba(212,0,85,0.45)] hover:scale-105"
+          className="absolute z-20 w-14 h-14 rounded-full bg-[#020202]/70 hover:bg-[#020202]/85 border border-[#D40055]/50 flex items-center justify-center text-white transition-all shadow-[0_0_25px_rgba(212,0,85,0.45)] hover:scale-105"
         >
           <Play size={24} className="ml-1 text-[#D40055]" fill="currentColor" />
         </button>

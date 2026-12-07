@@ -113,7 +113,7 @@ export interface MusicPostActionsProps {
 }
 
 const pill = 'tap inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-[11px] font-black uppercase tracking-wider transition-all disabled:opacity-50';
-const off = 'border-white/15 bg-black/35 text-white/70 hover:text-white hover:border-white/35 backdrop-blur-sm';
+const off = 'border-white/[0.09] bg-[#020202]/70 text-white/70 hover:text-white hover:border-white/35';
 
 export const MusicPostActions: React.FC<MusicPostActionsProps> = ({ track, album, artist, favorite, accent = '#FF6B2C' }) => {
   const signedIn = Boolean(auth.currentUser);

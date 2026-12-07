@@ -1299,15 +1299,15 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black via-black/60 to-black/10" />
                     <div className="absolute top-6 left-6 flex items-center gap-2">
-                      <span className="px-3 py-1.5 bg-small-orange/90 backdrop-blur-md rounded-xl text-[9px] font-black uppercase tracking-widest text-white shadow-lg">
+                      <span className="px-3 py-1.5 bg-small-orange/90 rounded-xl text-[9px] font-black uppercase tracking-widest text-white shadow-lg">
                         Featured
                       </span>
-                      <span className="px-3 py-1.5 bg-white/10 backdrop-blur-md rounded-xl text-[9px] font-black uppercase tracking-widest text-white/80 border border-white/10">
+                      <span className="px-3 py-1.5 bg-[#020202]/70 rounded-xl text-[9px] font-black uppercase tracking-widest text-white/80 border border-white/[0.09]">
                         {genre}
                       </span>
                     </div>
                     <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all">
-                      <div className="w-20 h-20 rounded-full bg-white/20 backdrop-blur-md border-2 border-white/50 flex items-center justify-center shadow-2xl">
+                      <div className="w-20 h-20 rounded-full bg-[#020202]/60 border-2 border-white/50 flex items-center justify-center shadow-2xl">
                         <Play fill="white" size={32} className="ml-1" />
                       </div>
                     </div>
@@ -1514,7 +1514,7 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
                       <div className="relative aspect-video rounded-2xl overflow-hidden shadow-2xl group cursor-pointer" onClick={() => handlePlay(interestVideos[0])}>
                         <MediaThumb src={thumbUrl(interestVideos[0].thumbnailUrl, THUMB.large) || `https://picsum.photos/seed/${interestVideos[0].id}/1280/720`} onError={onThumbError(interestVideos[0].thumbnailUrl)} decoding="async" alt="" loading="lazy" />
                         <div className="absolute inset-0 bg-black/30 group-hover:bg-black/10 transition-all flex items-center justify-center">
-                          <div className="w-16 h-16 rounded-full bg-white/20 backdrop-blur-md border border-white/30 flex items-center justify-center shadow-2xl">
+                          <div className="w-16 h-16 rounded-full bg-[#020202]/60 border border-white/30 flex items-center justify-center shadow-2xl">
                             <Play fill="white" size={24} className="ml-1" />
                           </div>
                         </div>
@@ -1653,24 +1653,24 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
                   <img src={thumbUrl(thumb, THUMB.large)} loading="lazy" decoding="async" onError={onThumbError(thumb)} className="absolute inset-0 w-full h-full object-contain z-[1]" alt={short?.title} />
                   <div className="absolute inset-0 z-[2]" style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.88) 0%, transparent 50%, rgba(0,0,0,0.25) 100%)' }} />
                   <button className="absolute inset-0 z-[3] flex items-center justify-center" onClick={() => handlePlay(short)}>
-                    <div className="w-16 h-16 rounded-full bg-white/20 backdrop-blur-md border-2 border-white/50 flex items-center justify-center shadow-2xl hover:bg-white/30 transition-all">
+                    <div className="w-16 h-16 rounded-full bg-[#020202]/60 border-2 border-white/50 flex items-center justify-center shadow-2xl hover:bg-[#020202]/80 transition-all">
                       <Play fill="white" size={24} className="ml-1" />
                     </div>
                   </button>
                   <div className="absolute right-4 bottom-28 z-[4] flex flex-col items-center gap-5">
                     <button className="flex flex-col items-center gap-1 group" onClick={() => { if (!auth.currentUser) setSignInAction('like videos'); }}>
-                      <div className="w-11 h-11 rounded-full bg-white/10 backdrop-blur-md flex items-center justify-center group-hover:bg-white/20 transition-all"><Heart size={20} className="text-white" /></div>
+                      <div className="w-11 h-11 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center group-hover:bg-[#020202]/85 transition-all"><Heart size={20} className="text-white" /></div>
                       <span className="text-[9px] font-black text-white/60">{(short?.likesCount || 0) > 999 ? `${((short?.likesCount||0)/1000).toFixed(1)}k` : (short?.likesCount||0)}</span>
                     </button>
                     <button className="flex flex-col items-center gap-1 group" onClick={() => handlePlay(short)}>
-                      <div className="w-11 h-11 rounded-full bg-white/10 backdrop-blur-md flex items-center justify-center group-hover:bg-white/20 transition-all"><MessageCircle size={20} className="text-white" /></div>
+                      <div className="w-11 h-11 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center group-hover:bg-[#020202]/85 transition-all"><MessageCircle size={20} className="text-white" /></div>
                       <span className="text-[9px] font-black text-white/60">{short?.commentsCount || 0}</span>
                     </button>
                     <button className="flex flex-col items-center gap-1 group">
-                      <div className="w-11 h-11 rounded-full bg-white/10 backdrop-blur-md flex items-center justify-center group-hover:bg-white/20 transition-all"><Share2 size={20} className="text-white" /></div>
+                      <div className="w-11 h-11 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center group-hover:bg-[#020202]/85 transition-all"><Share2 size={20} className="text-white" /></div>
                       <span className="text-[9px] font-black text-white/60">Share</span>
                     </button>
-                    <button onClick={() => setShortsMuted(v => !v)} className="w-11 h-11 rounded-full bg-white/10 backdrop-blur-md flex items-center justify-center hover:bg-white/20 transition-all">
+                    <button onClick={() => setShortsMuted(v => !v)} className="w-11 h-11 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center hover:bg-[#020202]/85 transition-all">
                       {shortsMuted ? <VolumeX size={18} className="text-white" /> : <Volume2 size={18} className="text-white" />}
                     </button>
                   </div>
@@ -1788,7 +1788,7 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="max-w-4xl w-full max-h-[92vh] bg-[#0a0a0a]/98 backdrop-blur-3xl border border-white/10 rounded-[2.5rem] overflow-hidden shadow-[0_40px_80px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.06)] flex flex-col"
+              className="max-w-4xl w-full max-h-[92vh] bg-[#0a0a0a]/98 border border-white/10 rounded-[2.5rem] overflow-hidden shadow-[0_40px_80px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.06)] flex flex-col"
             >
               {/* Header */}
               <div className="flex items-center justify-between px-4 sm:px-8 pt-6 sm:pt-8 pb-5 border-b border-white/5 shrink-0">
