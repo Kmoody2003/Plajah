@@ -23,6 +23,7 @@
 // stream WILL be at the crossfade second, because the shared stream is a function, not a feed.
 
 import { StillnessSession } from '../ora/stillness/sessionRunner';
+import type { ScoreMovement } from '../ora/stillness/scoreComposer';
 import { StillnessDriverSampler } from '../../components/plajahPixels/engine/stillnessDrivers';
 import type { SessionState } from '../ora/stillness/emotionalEngine';
 import { SolaController, provisionalTier, type SolaMode } from './solaController';
@@ -69,6 +70,8 @@ export interface EndlessHourFrame {
   /** True while what you are seeing exists only on this device. */
   isSola: boolean;
   programme: GenerativeProgramme;
+  /** What the score is playing now (the shared render's), for the guide to follow. */
+  movement?: ScoreMovement | null;
 }
 
 /**
@@ -346,7 +349,7 @@ export class EndlessHour {
   frame(): EndlessHourFrame | null {
     const state = this.frameState(this.clock());
     if (!state) return null;
-    return { state, sampler: this.sampler, isSola: this.isSola, programme: this.programme };
+    return { state, sampler: this.sampler, isSola: this.isSola, programme: this.programme, movement: this.shared?.score?.movementAt(state.t) ?? null };
   }
 
   stop(): void {

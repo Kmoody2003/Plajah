@@ -31,6 +31,8 @@ import { somaEngineParams, newSomaPatch } from '../../melos/instruments/soma/pat
 import { SOMA_PRESETS } from '../../melos/instruments/soma/presets';
 import { SM, RV as SOMA_RV } from '../../melos/instruments/soma/params';
 import { meditationPluck } from './meditationSynths';
+import { findSuitePreset } from '../../melos/instruments/vela/suite';
+import { M as VM, V as VV } from '../../melos/instruments/vela/params';
 import type { SoundTuning } from './soundTuning';
 
 export type ChannelRigId =
@@ -56,13 +58,19 @@ export type ChannelRigId =
   | 'warmSub'
   | 'somaHeartbeat'
   | 'somaUdu'
-  | 'frameDrum';
+  | 'frameDrum'
+  | 'velvetSax'
+  | 'fretlessBass'
+  | 'monkChant'
+  | 'overtoneChant'
+  | 'vocalStem';
 
 export interface ChannelRigSpec {
   id: ChannelRigId;
   name: string;
   performer: string;
-  engine: 'sanctuary' | 'aura' | 'onda' | 'volta' | 'lyra' | 'arco' | 'bajo' | 'soma';
+  /** `stem` = a sung sample from the vocal-stem library (vocalStems.ts), not a WASM engine. */
+  engine: 'sanctuary' | 'aura' | 'onda' | 'volta' | 'lyra' | 'arco' | 'bajo' | 'soma' | 'vela' | 'stem';
   /** Highest allowed MIDI pitch (folded down by octaves if exceeded). Never > 76 (E5). */
   ceiling: number;
   /** Lowest comfortable MIDI pitch. */
@@ -212,6 +220,17 @@ function bajoWithOverrides(presetId: string, overrides: Record<number, number> =
   map.set(BAJO_RV.MIX, 0);
   map.set(P.GLIDE, 0);
   for (const [k, v] of Object.entries(overrides)) map.set(Number(k), v);
+  return [...map.entries()];
+}
+
+/** A CANTUS voice from the VELA suite: the preset's own vocal-tract params ONLY. Never layer the
+ *  bowl/modal session setup on a voice — measured 2026-12-05: these render 95–100% harmonic, with
+ *  zero strike transient and a slow bloom, i.e. a voice, not a bell. */
+function cantusVoice(presetId: string): Array<[number, number]> {
+  const found = findSuitePreset(presetId);
+  const map = new Map<number, number>(found ? Object.entries(found.preset.params).map(([k, v]) => [Number(k), v as number]) : []);
+  map.set(VM.SWELL, 0.5);   // bloom in, never speak like a strike
+  map.set(VV.MIX, 0);       // the AetherHall is the room
   return [...map.entries()];
 }
 
@@ -603,6 +622,95 @@ export const CHANNEL_RIGS: Record<ChannelRigId, ChannelRigSpec> = {
       [SM.STRIKER_HARDNESS]: 0.16,
       [SM.MEMBRANE_DAMP_HF]: 0.62,
     }),
+  },
+  // ── Elevated sessions (2026-12-05): the Velvet Groove lifts and the Transcendence Session ──
+  // The physical SaxCore tenor (LYRA MODEL_SAX): warm, full-blown chest tone with a little air on top,
+  // slow bloomed vibrato, no growl. (The first voicing, NOISE 0.56 / soft attack / soft blow, read as a
+  // player out of breath. 2026-12-06.)
+  velvetSax: {
+    id: 'velvetSax',
+    name: 'Midnight Tenor Sax (SaxCore)',
+    performer: 'Marcus (LYRA SaxCore)',
+    engine: 'lyra',
+    ceiling: 70, // A#4 sounding: warm tenor chest voice, never a squeal
+    floor: 46,
+    gain: 0.78,
+    pan: 0.12,
+    reverbSend: 0.6,
+    echoSend: 0.26,
+    knob: 'solo',
+    buildParams: (opts) => lyraWithOverrides('lyra-rnb-midnight-sax', {
+      [LY.BRIGHTNESS]: 0.34 + clamp01(opts?.brightness ?? 0.4) * 0.12,
+      [LY.NOISE]: 0.22,       // a touch of air, not a sigh
+      [LY.DRIVE]: 0.06,       // no honk
+      [LY.EXCITE_HARD]: 0.52, // a supported, centred reed
+      [LY.ATTACK]: 0.12,      // a soft tongue, so the note speaks at once
+      [LY.VIB_DEPTH]: 0.3,
+      [LY.VIB_DELAY]: 0.3,    // straight, then the vibrato opens on long notes
+      [LY.LEGATO]: 1,
+    }),
+  },
+  // BAJO Fretless Glass: a singing, gliding line for the groove, not a sub drone.
+  fretlessBass: {
+    id: 'fretlessBass',
+    name: 'Fretless Glass Bass',
+    performer: 'Dwayne (BAJO)',
+    engine: 'bajo',
+    ceiling: 55,
+    floor: 31,
+    gain: 0.5,
+    pan: 0.0,
+    reverbSend: 0.12,
+    echoSend: 0.0,
+    knob: 'bass',
+    buildParams: () => bajoWithOverrides('fretless-glass', { [P.GLIDE]: 0.07, [flt(0, F.CUTOFF)]: 0.36 }),
+  },
+  // Monk tones (2026-12-05): deep throat singing on the tonic, sung on the exhale. Only works low.
+  monkChant: {
+    id: 'monkChant',
+    name: 'Kargyraa Monk Chant (CANTUS)',
+    performer: 'The Schola (CANTUS)',
+    engine: 'vela',
+    ceiling: 45,
+    floor: 31,
+    gain: 0.3,
+    pan: 0.0,
+    reverbSend: 0.55,
+    echoSend: 0.0,
+    knob: 'voices',
+    buildParams: () => cantusVoice('cantus-kargyraa'),
+  },
+  overtoneChant: {
+    id: 'overtoneChant',
+    name: 'Overtone Chant (CANTUS)',
+    performer: 'The Schola (CANTUS)',
+    engine: 'vela',
+    ceiling: 45,
+    floor: 31,
+    gain: 0.26,
+    pan: 0.0,
+    reverbSend: 0.6,
+    echoSend: 0.0,
+    knob: 'voices',
+    buildParams: () => cantusVoice('cantus-overtone'),
+  },
+  // Vocal stems (2026-12-05): wordless voices sung by the Plajah singer (SoulX-Singer) and played
+  // back as samples: low monk om/hum/ah tones and slow pentatonic runs. docs/endless-hour/vocal-stems.md.
+  // `note` on its events is the heard root; the renderer plays the stem named on the event and falls
+  // back to the event's CANTUS rig when the stem isn't loaded.
+  vocalStem: {
+    id: 'vocalStem',
+    name: 'Wordless Voices (Plajah Singer stems)',
+    performer: 'The Schola & Vesper Hale',
+    engine: 'stem',
+    ceiling: 70, // runs top out at G#4 (root A#3 + b7)
+    floor: 40,
+    gain: 0.62,
+    pan: 0.0,
+    reverbSend: 0.5,
+    echoSend: 0.0,
+    knob: 'voices',
+    buildParams: () => [],
   },
 };
 
