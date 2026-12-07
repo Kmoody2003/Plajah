@@ -29,7 +29,19 @@ internal sealed class WindowsStorageConnectorService
 
     /// <summary>Byte progress for the transfer this op belongs to (flows into Task.Run with the op).</summary>
     private static readonly System.Threading.AsyncLocal<FastTransferService.Progress?> CurrentProgress = new();
+    /// <summary>FTP resume: bytes the receiving side already holds (download: the local file; upload: the server file).</summary>
+    private static readonly System.Threading.AsyncLocal<long> CurrentOffset = new();
     private static readonly HttpClient DavClient = new() { Timeout = TimeSpan.FromSeconds(45) };
+    /// <summary>
+    /// WebDAV file transfers: no overall time limit (a big upload takes far longer than 45 s, and the old cap
+    /// cut every one of them off). A dead host still fails fast on connect.
+    /// </summary>
+    private static readonly HttpClient DavTransferClient = new(new SocketsHttpHandler
+    {
+        ConnectTimeout = TimeSpan.FromSeconds(30),
+        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+    })
+    { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
 
     public object ReadDefaultFileZillaXml()
     {
@@ -120,8 +132,10 @@ internal sealed class WindowsStorageConnectorService
         string? newName,
         string? localPath,
         string? secretOverride,
-        string? progressId = null)
+        string? progressId = null,
+        long offset = 0)
     {
+        CurrentOffset.Value = offset > 0 && op is "download_to_local" or "upload_from_local" ? offset : 0;
         CurrentProgress.Value = progressId != null && op is "download_to_local" or "upload_from_local"
             ? new FastTransferService.Progress(progressId, 0)
             : null;
@@ -242,18 +256,98 @@ internal sealed class WindowsStorageConnectorService
             {
                 var dir = Path.GetDirectoryName(localPath);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                CopyFileWithProgress(unc, localPath);
-                return new { success = true, localPath };
+                var from = CopyFileWithProgress(unc, localPath, CurrentOffset.Value);
+                return new { success = true, localPath, resumedFrom = from };
             }
             if (op == "upload_from_local" && !string.IsNullOrWhiteSpace(localPath) && File.Exists(localPath))
             {
                 var dir = Path.GetDirectoryName(unc);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                CopyFileWithProgress(localPath, unc);
-                return new { success = true };
+                var from = CopyFileWithProgress(localPath, unc, CurrentOffset.Value);
+                return new { success = true, resumedFrom = from };
             }
             return new { success = false, error = $"Unsupported SMB op: {op}" };
         });
+    }
+
+    private static void DavAuth(HttpRequestMessage req, string user, string? secret)
+    {
+        if (!string.IsNullOrEmpty(user) || !string.IsNullOrEmpty(secret))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:{secret ?? ""}")));
+    }
+
+    /// <summary>A WebDAV file's size (HEAD, then PROPFIND), or -1 when the server won't say.</summary>
+    private static async Task<long> DavRemoteSizeAsync(string url, string user, string? secret)
+    {
+        try
+        {
+            using var head = new HttpRequestMessage(HttpMethod.Head, url);
+            DavAuth(head, user, secret);
+            using var hr = await DavClient.SendAsync(head);
+            if (hr.IsSuccessStatusCode && hr.Content.Headers.ContentLength is long len) return len;
+            using var pf = new HttpRequestMessage(new HttpMethod("PROPFIND"), url);
+            DavAuth(pf, user, secret);
+            pf.Headers.Add("Depth", "0");
+            pf.Content = new StringContent("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:propfind xmlns:D=\"DAV:\"><D:prop><D:getcontentlength/></D:prop></D:propfind>", Encoding.UTF8, "application/xml");
+            using var pr = await DavClient.SendAsync(pf);
+            if (!pr.IsSuccessStatusCode) return -1;
+            var v = XDocument.Parse(await pr.Content.ReadAsStringAsync()).Descendants().FirstOrDefault(x => x.Name.LocalName == "getcontentlength")?.Value;
+            return long.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : -1;
+        }
+        catch
+        {
+            return -1;
+        }
+    }
+
+    /// <summary>
+    /// Add bytes [offset, total) of a local file to the end of the partial file on a WebDAV server.
+    /// WebDAV has no single standard for this, so try the two common ones — sabre/dav's PATCH
+    /// (X-Update-Range: append) and PUT with Content-Range (Apache mod_dav and others) — and only count it
+    /// when the server's size afterwards is exactly the whole file. False = send the whole file instead.
+    /// </summary>
+    private static async Task<bool> DavTryAppendAsync(string url, string user, string? secret, string localPath, long offset, long total)
+    {
+        if (await DavRemoteSizeAsync(url, user, secret) != offset) return false;
+        foreach (var style in new[] { "sabre", "content-range" })
+        {
+            await using var fs = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20);
+            fs.Seek(offset, SeekOrigin.Begin);
+            var progress = CurrentProgress.Value;
+            progress?.Reset(progress.Done);
+            progress?.Add(offset);
+            var content = new StreamContent(new ProgressReadStream(fs, progress), 1 << 20);
+            HttpRequestMessage req;
+            if (style == "sabre")
+            {
+                req = new HttpRequestMessage(new HttpMethod("PATCH"), url) { Content = content };
+                req.Headers.Add("X-Update-Range", "append");
+                content.Headers.ContentType = new MediaTypeHeaderValue("application/x-sabredav-partialupdate");
+            }
+            else
+            {
+                req = new HttpRequestMessage(HttpMethod.Put, url) { Content = content };
+                content.Headers.ContentRange = new ContentRangeHeaderValue(offset, total - 1, total);
+            }
+            DavAuth(req, user, secret);
+            try
+            {
+                using var res = await DavTransferClient.SendAsync(req);
+                if (res.IsSuccessStatusCode && await DavRemoteSizeAsync(url, user, secret) == total) return true;
+            }
+            catch
+            {
+                if (await DavRemoteSizeAsync(url, user, secret) == total) return true;
+            }
+            finally
+            {
+                req.Dispose();
+            }
+            // A server that ignored the range may have replaced the file with just the tail: then there is
+            // nothing left to append to, so stop and send it whole.
+            if (await DavRemoteSizeAsync(url, user, secret) != offset) return false;
+        }
+        return false;
     }
 
     private static async Task<object> HandleWebDavAsync(
@@ -267,27 +361,56 @@ internal sealed class WindowsStorageConnectorService
 
         if (op == "download_to_local" && !string.IsNullOrWhiteSpace(localPath))
         {
+            // Resume: the local file already holds the first `offset` bytes — ask for the rest (Range).
+            var offset = CurrentOffset.Value;
+            var wantRange = offset > 0 && File.Exists(localPath) && new FileInfo(localPath).Length == offset;
             using var dlReq = new HttpRequestMessage(HttpMethod.Get, fullUrl);
-            if (!string.IsNullOrEmpty(user) || !string.IsNullOrEmpty(secret))
-                dlReq.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:{secret ?? ""}")));
-            using var dlRes = await DavClient.SendAsync(dlReq, HttpCompletionOption.ResponseHeadersRead);
+            DavAuth(dlReq, user, secret);
+            if (wantRange) dlReq.Headers.Range = new RangeHeaderValue(offset, null);
+            using var dlRes = await DavTransferClient.SendAsync(dlReq, HttpCompletionOption.ResponseHeadersRead);
+            // 416 = nothing left past `offset`: the local copy is already whole.
+            if (wantRange && dlRes.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+                return new { success = true, localPath, resumedFrom = offset };
             if (!dlRes.IsSuccessStatusCode) return new { success = false, error = $"WebDAV HTTP {(int)dlRes.StatusCode}" };
+            // 206 = the server honoured the range; a plain 200 means it sent the whole file, so start over.
+            var resumed = wantRange && dlRes.StatusCode == HttpStatusCode.PartialContent;
             var dir = Path.GetDirectoryName(localPath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             await using var rs = await dlRes.Content.ReadAsStreamAsync();
-            await using var fs = new FileStream(localPath, FileMode.Create, FileAccess.Write, FileShare.None);
-            if (CurrentProgress.Value is { } dp && dlRes.Content.Headers.ContentLength is long dl) dp.Total = dl;
+            await using var fs = new FileStream(localPath, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+            if (CurrentProgress.Value is { } dp)
+            {
+                if (dlRes.Content.Headers.ContentLength is long dl) dp.Total = (resumed ? offset : 0) + dl;
+                if (resumed) dp.Add(offset);
+            }
             await FastTransferService.CopyAsync(rs, fs, CurrentProgress.Value, default);
-            return new { success = true, localPath };
+            return new { success = true, localPath, resumedFrom = resumed ? offset : 0 };
         }
         if (op == "upload_from_local" && !string.IsNullOrWhiteSpace(localPath) && File.Exists(localPath))
         {
-            await using var fs = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var total = new FileInfo(localPath).Length;
+            var offset = CurrentOffset.Value;
+            if (offset > 0 && offset < total)
+            {
+                var appended = await DavTryAppendAsync(fullUrl, user, secret, localPath, offset, total);
+                if (appended) return new { success = true, resumedFrom = offset };
+                // The server can't add to a file: send the whole thing over the top.
+                CurrentProgress.Value?.Reset(CurrentProgress.Value.Done);
+            }
+            await using var fs = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20);
             using var upReq = new HttpRequestMessage(HttpMethod.Put, fullUrl) { Content = new StreamContent(new ProgressReadStream(fs, CurrentProgress.Value), 1 << 20) };
-            if (!string.IsNullOrEmpty(user) || !string.IsNullOrEmpty(secret))
-                upReq.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:{secret ?? ""}")));
-            using var upRes = await DavClient.SendAsync(upReq);
-            return upRes.IsSuccessStatusCode ? new { success = true } : new { success = false, error = $"WebDAV HTTP {(int)upRes.StatusCode}" };
+            DavAuth(upReq, user, secret);
+            try
+            {
+                using var upRes = await DavTransferClient.SendAsync(upReq);
+                return upRes.IsSuccessStatusCode ? new { success = true } : new { success = false, error = $"WebDAV HTTP {(int)upRes.StatusCode}" };
+            }
+            catch (Exception)
+            {
+                // Every byte landed but the reply got lost: the file is whole.
+                if (await DavRemoteSizeAsync(fullUrl, user, secret) == total) return new { success = true, verifiedBySize = true };
+                throw;
+            }
         }
 
         using var req = new HttpRequestMessage(new HttpMethod(op switch
@@ -575,11 +698,16 @@ internal sealed class WindowsStorageConnectorService
             if (op == "download_to_local" && !string.IsNullOrWhiteSpace(localPath))
             {
                 SendFtpCmd(writer, reader, "TYPE I");
+                var offset = CurrentOffset.Value;
+                var resume = offset > 0 && File.Exists(localPath) && new FileInfo(localPath).Length == offset;
                 using var dataClient = OpenPasvDataClient(writer, reader, host);
+                // Resume: REST tells the server to start the next RETR at this byte.
+                if (resume && SendFtpCmd(writer, reader, $"REST {offset.ToString(CultureInfo.InvariantCulture)}").Code != 350) resume = false;
                 var retr = SendFtpCmd(writer, reader, $"RETR {clean}");
                 if (retr.Code is not (125 or 150)) return new { success = false, error = retr.Message };
                 var dir = Path.GetDirectoryName(localPath);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                if (resume) CurrentProgress.Value?.Add(offset);
                 Stream dataStream = dataClient.GetStream();
                 if (useSsl)
                 {
@@ -588,19 +716,28 @@ internal sealed class WindowsStorageConnectorService
                     dataStream = dataSsl;
                 }
                 using (dataStream)
-                using (var fs = new FileStream(localPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                using (var fs = new FileStream(localPath, resume ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None))
                 {
                     FastTransferService.Copy(dataStream, fs, CurrentProgress.Value);
                 }
                 ReadFtpReply(reader);
-                return new { success = true, localPath };
+                return new { success = true, localPath, resumedFrom = resume ? offset : 0 };
             }
 
             if (op == "upload_from_local" && !string.IsNullOrWhiteSpace(localPath) && File.Exists(localPath))
             {
                 SendFtpCmd(writer, reader, "TYPE I");
+                var total = new FileInfo(localPath).Length;
+                var offset = CurrentOffset.Value;
+                var resume = offset > 0 && offset < total;
                 using var dataClient = OpenPasvDataClient(writer, reader, host);
-                var stor = SendFtpCmd(writer, reader, $"STOR {clean}");
+                // Resume: APPE adds to the end of the partial file already on the server.
+                var stor = SendFtpCmd(writer, reader, resume ? $"APPE {clean}" : $"STOR {clean}");
+                if (resume && stor.Code >= 500)
+                {
+                    resume = false;
+                    stor = SendFtpCmd(writer, reader, $"STOR {clean}");
+                }
                 if (stor.Code is not (125 or 150)) return new { success = false, error = stor.Message };
                 Stream dataStream = dataClient.GetStream();
                 if (useSsl)
@@ -612,10 +749,15 @@ internal sealed class WindowsStorageConnectorService
                 using (dataStream)
                 using (var fs = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 {
+                    if (resume)
+                    {
+                        fs.Seek(offset, SeekOrigin.Begin);
+                        CurrentProgress.Value?.Add(offset);
+                    }
                     FastTransferService.Copy(fs, dataStream, CurrentProgress.Value);
                 }
                 ReadFtpReply(reader);
-                return new { success = true };
+                return new { success = true, resumedFrom = resume ? offset : 0 };
             }
 
             if (op == "mkdir")
@@ -679,26 +821,82 @@ internal sealed class WindowsStorageConnectorService
             }
             catch { /* SIZE not supported: plain download */ }
             if (CurrentProgress.Value is { } fp && size > 0) fp.Total = size;
+            // Resume: the local file already holds the first `offset` bytes — fetch only the rest (REST).
+            var offset = CurrentOffset.Value;
+            var have = File.Exists(localPath) ? new FileInfo(localPath!).Length : 0;
+            var resume = offset > 0 && have == offset && (size <= 0 || offset < size);
+            if (offset > 0 && size > 0 && have == size)
+                return new { success = true, localPath, resumedFrom = size };
             // Big files: several connections each fetch a slice (REST offset) — much faster on long-distance links.
-            if (size >= SegmentedFtpFromBytes && TrySegmentedFtpDownload(uri, useSsl, usePassive, user, secret, size, localPath!))
+            if (!resume && size >= SegmentedFtpFromBytes && TrySegmentedFtpDownload(uri, useSsl, usePassive, user, secret, size, localPath!))
                 return new { success = true, localPath, segmented = true };
             req.Method = WebRequestMethods.Ftp.DownloadFile;
+            if (resume)
+            {
+                req.ContentOffset = offset;
+                CurrentProgress.Value?.Add(offset);
+            }
             using var dlRes = (FtpWebResponse)req.GetResponse();
             using var rs = dlRes.GetResponseStream() ?? Stream.Null;
-            using var fs = new FileStream(localPath!, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+            using var fs = new FileStream(localPath!, resume ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
             FastTransferService.Copy(rs, fs, CurrentProgress.Value);
-            return new { success = true, localPath };
+            return new { success = true, localPath, resumedFrom = resume ? offset : 0 };
         }
         if (op == "upload_from_local" && !string.IsNullOrWhiteSpace(localPath) && File.Exists(localPath))
         {
-            req.Method = WebRequestMethods.Ftp.UploadFile;
             using var fs = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20);
-            req.ContentLength = fs.Length;
-            using var reqStream = req.GetRequestStream();
-            FastTransferService.Copy(fs, reqStream, CurrentProgress.Value);
-            reqStream.Close();
-            using var _ = (FtpWebResponse)req.GetResponse();
-            return new { success = true };
+            var total = fs.Length;
+            // Resume: the server already holds the first `offset` bytes — append the rest (APPE).
+            var offset = CurrentOffset.Value;
+            var resume = offset > 0 && offset < total;
+            Stream reqStream;
+            if (resume)
+            {
+                try
+                {
+                    req.Method = WebRequestMethods.Ftp.AppendFile;
+                    req.ContentLength = total - offset;
+                    reqStream = req.GetRequestStream();
+                    fs.Seek(offset, SeekOrigin.Begin);
+                    CurrentProgress.Value?.Add(offset);
+                }
+                catch (WebException wex) when (wex.Response is FtpWebResponse r && (int)r.StatusCode >= 500)
+                {
+                    // Server won't append: send the whole file over the top instead.
+                    resume = false;
+                    req = NewFtpRequest(uri, useSsl, usePassive, user, secret, WebRequestMethods.Ftp.UploadFile);
+                    req.ContentLength = total;
+                    reqStream = req.GetRequestStream();
+                }
+            }
+            else
+            {
+                req.Method = WebRequestMethods.Ftp.UploadFile;
+                req.ContentLength = total;
+                reqStream = req.GetRequestStream();
+            }
+            try
+            {
+                FastTransferService.Copy(fs, reqStream, CurrentProgress.Value);
+            }
+            catch
+            {
+                try { reqStream.Dispose(); } catch { /* already broken */ }
+                throw;
+            }
+            // Closing the data stream waits for the server's final reply, so it sits inside the check below.
+            try
+            {
+                reqStream.Close();
+                using var _ = (FtpWebResponse)req.GetResponse();
+            }
+            catch (Exception) when (FtpRemoteSize(uri, useSsl, usePassive, user, secret) == total)
+            {
+                // Every byte landed but the "226 Transfer complete" reply got lost (the idle control
+                // connection is often cut on long uploads). The file is whole — don't make the page resend it.
+                return new { success = true, verifiedBySize = true, resumedFrom = resume ? offset : 0 };
+            }
+            return new { success = true, resumedFrom = resume ? offset : 0 };
         }
 
         if (op == "list")
@@ -860,10 +1058,13 @@ internal sealed class WindowsStorageConnectorService
             case "download_to_local" when !string.IsNullOrWhiteSpace(localPath):
                 var dir = Path.GetDirectoryName(localPath);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                lines.Add($"get {Q(clean)} {Q(localPath!)}");
+                // Resume: reget carries on from the local partial file's size.
+                var dlResume = CurrentOffset.Value > 0 && File.Exists(localPath) && new FileInfo(localPath!).Length == CurrentOffset.Value;
+                lines.Add($"{(dlResume ? "reget" : "get")} {Q(clean)} {Q(localPath!)}");
                 break;
             case "upload_from_local" when !string.IsNullOrWhiteSpace(localPath) && File.Exists(localPath):
-                lines.Add($"put {Q(localPath!)} {Q(clean)}");
+                // Resume: reput carries on from the server's partial file's size.
+                lines.Add($"{(CurrentOffset.Value > 0 ? "reput" : "put")} {Q(localPath!)} {Q(clean)}");
                 break;
             case "mkdir":
                 lines.Add($"mkdir {Q(clean)}");
@@ -896,21 +1097,34 @@ internal sealed class WindowsStorageConnectorService
         proc.StandardOutput.ReadToEnd();
         proc.WaitForExit(10 * 60_000);
         var stderr = stderrTask.Result;
-        if (op == "download_to_local") return File.Exists(localPath) ? (object)new { success = true, localPath } : new { success = false, error = stderr.Trim() is { Length: > 0 } e1 ? e1 : "SFTP download failed" };
+        // A failed get can leave a partial file behind, so the exit code decides, not the file being there.
+        if (op == "download_to_local") return proc.ExitCode == 0 && File.Exists(localPath) ? (object)new { success = true, localPath, resumedFrom = CurrentOffset.Value } : new { success = false, error = stderr.Trim() is { Length: > 0 } e1 ? e1 : "SFTP download failed" };
         return proc.ExitCode == 0 ? (object)new { success = true } : new { success = false, error = stderr.Trim() is { Length: > 0 } e2 ? e2 : "SFTP command failed" };
     }
 
     private const long SegmentedFtpFromBytes = 48L * 1024 * 1024;
     private const int FtpSegments = 4;
 
-    private static void CopyFileWithProgress(string from, string to)
+    /// <summary>
+    /// Copy a file (SMB share ⇄ this PC). `resumeFrom` > 0 and `to` already holding exactly that many bytes
+    /// = copy only the rest onto its end. Returns the byte it started from.
+    /// </summary>
+    private static long CopyFileWithProgress(string from, string to, long resumeFrom = 0)
     {
         var dir = Path.GetDirectoryName(to);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         using var src = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20, FileOptions.SequentialScan);
         if (CurrentProgress.Value is { } p) p.Total = src.Length;
-        using var dst = new FileStream(to, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+        var resume = resumeFrom > 0 && resumeFrom < src.Length && File.Exists(to) && new FileInfo(to).Length == resumeFrom;
+        using var dst = new FileStream(to, resume ? FileMode.Open : FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+        if (resume)
+        {
+            src.Seek(resumeFrom, SeekOrigin.Begin);
+            dst.Seek(resumeFrom, SeekOrigin.Begin);
+            CurrentProgress.Value?.Add(resumeFrom);
+        }
         FastTransferService.Copy(src, dst, CurrentProgress.Value);
+        return resume ? resumeFrom : 0;
     }
 
     /// <summary>Reports bytes as HttpClient pulls an upload body.</summary>
@@ -934,6 +1148,21 @@ internal sealed class WindowsStorageConnectorService
     }
 
 #pragma warning disable SYSLIB0014
+    /// <summary>The server's size for a file (SIZE), or -1 when it can't say.</summary>
+    private static long FtpRemoteSize(string uri, bool useSsl, bool usePassive, string user, string? secret)
+    {
+        try
+        {
+            var r = NewFtpRequest(uri, useSsl, usePassive, user, secret, WebRequestMethods.Ftp.GetFileSize);
+            using var res = (FtpWebResponse)r.GetResponse();
+            return res.ContentLength;
+        }
+        catch
+        {
+            return -1;
+        }
+    }
+
     private static FtpWebRequest NewFtpRequest(string uri, bool useSsl, bool usePassive, string user, string? secret, string method)
     {
         var r = (FtpWebRequest)WebRequest.Create(uri);

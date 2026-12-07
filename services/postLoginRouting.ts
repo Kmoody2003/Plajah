@@ -4,13 +4,11 @@ export type PostLoginRoutingInput = {
   shellNextEnabled: boolean;
 };
 
+// Plajah Social is the main street (12-05): every signed-in phone and desktop lands on the feed.
+// TV keeps its lean-back home; Front Row, Chora and the rest are one tap away from Social.
 export function resolvePostLoginDefaultView({
   isTV,
-  isMobileDevice,
-  shellNextEnabled,
-}: PostLoginRoutingInput): 'USER_PROFILE' | 'DASHBOARD' | 'MUSIC' | 'ACADEMIA_HOME' | 'DASHBOARD' {
+}: PostLoginRoutingInput): 'FEED' | 'DASHBOARD' {
   if (isTV) return 'DASHBOARD';
-  if (isMobileDevice) return 'MUSIC';
-  if (shellNextEnabled) return 'USER_PROFILE';
-  return 'DASHBOARD';
+  return 'FEED';
 }

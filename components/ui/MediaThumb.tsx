@@ -92,20 +92,20 @@ const MediaThumb: React.FC<MediaThumbProps> = ({
     <div ref={boxRef} className={`absolute inset-0 overflow-hidden ${containerClassName}`}>
       {!src && fallback}
 
-      {/* Blurred fill — the same frame, scaled past the edges so the blur has pixels to pull from. */}
+      {/* Blurred fill — the same frame, scaled past the edges so the blur has pixels to pull from.
+          Fully opaque on a #020202 ground and darkened with brightness(), not opacity: a translucent
+          fill let the page gradient behind the card bleed through as a pink/grey fog. */}
       {src && letterbox && (
-        <>
+        <div aria-hidden className="absolute inset-0 bg-[#020202]">
           <img
             src={src}
             alt=""
-            aria-hidden
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl saturate-150 opacity-60"
+            className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl brightness-[0.45] saturate-125"
           />
-          <div className="absolute inset-0 bg-black/30" />
-        </>
+        </div>
       )}
 
       {src && (

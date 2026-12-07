@@ -144,6 +144,7 @@ import InAppBrowserPrompt from './components/InAppBrowserPrompt';
 import AutoPlayCountdown from './components/AutoPlayCountdown';
 import TVNavigationLayer from './components/TVNavigationLayer';
 import { getPlatformInfo } from './hooks/usePlatform';
+import { useViewport } from './hooks/useViewport';
 import { resolveTheme, subscribeThemePrefs, setOverallChoice, setAppPrefs } from './services/theme/themePrefs';
 import PlatformBumperPlayer from './components/tv/PlatformBumperPlayer';
 import LiveFollowPills from './components/LiveFollowPills';
@@ -774,6 +775,8 @@ import MediaRepairApprovals from './components/MediaRepairApprovals';
 import AchievementListView from './components/AchievementListView';
 import UploadManager from './components/UploadManager';
 import ReelloUploadDock, { openReelloUploader } from './components/reello/upload/ReelloUploadDock';
+import BackToSocial from './components/feed/BackToSocial';
+import { OPEN_EXPERIENCE_EVENT } from './services/social/launch';
 import GenCloudDock from './components/genCloud/GenCloudDock';
 // Plajah Make (docs/plajah-make.md): one generation engine every room opens with openMake(). Lazy: off the main bundle.
 const AppMakeDock = retryLazy(() => import('./components/make/appMake'));
@@ -966,6 +969,8 @@ const App: React.FC = () => {
   // Shared links must never flash the globe launch page while the shared item is fetched.
   const [shareResolving, setShareResolving] = useState<boolean>(hasDeepLink && !channelShareOnLoad);
   const [telaRequestedDocId, setTelaRequestedDocId] = useState<string | null>(null);
+  // Social's Create › New document opens Tela on a blank page; cleared once Tela is left.
+  const [telaStartNew, setTelaStartNew] = useState(false);
   /** Where Tela was opened from (a class, the Education hub, My Desk): drives Tela's "Back to …" button. */
   const [telaReturnTo, setTelaReturnTo] = useState<{ label: string; programId?: string; view?: AppView } | null>(null);
   const [telaClasswork, setTelaClasswork] = useState<TelaClassworkContext | null>(null);
@@ -1178,6 +1183,7 @@ const App: React.FC = () => {
     const h = (event: Event) => {
       const detail = (event as CustomEvent)?.detail || {};
       setTelaRequestedDocId(detail.docId || null);
+      setTelaStartNew(!!detail.newDoc && !detail.docId);
       const cw = detail.classwork as TelaClassworkContext | undefined;
       setTelaClasswork(cw || null);
       setTelaReturnTo(
@@ -1944,7 +1950,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedWorld, setSelectedWorld] = useState<IPWorld | null>(null);
   const [worldFocus, setWorldFocus] = useState<{ worldId: string; characterId?: string } | null>(null);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  // The side pillar starts folded to its icon strip everywhere (Kenne, 12-05).
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
   const [isDockedFlipped, setIsDockedFlipped] = useState(false);
   const [sidebarMode, setSidebarMode] = useState<'og' | 'grouped' | 'pinned'>(() =>
     (localStorage.getItem('plajah_sidebar_mode_v1') as 'og' | 'grouped' | 'pinned') || 'og'
@@ -1990,7 +1997,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   // carries its own commercial breaks, players have pre-rolls, and creative tools need the room —
   // a rotating billboard beside any of them is just noise. It comes back on browse/social pages.
   const watchingVideo = useWatchingVideo();
-  const adRailRetracted = AD_RAIL_QUIET_VIEWS.has(view as string) || watchingVideo;
+  // The rail is `hidden lg:block`: below 1024 px CSS hid it but React still mounted it, so phones
+  // kept its two autoplay billboard videos decoding off-screen. Only mount it where it shows.
+  const adRailFits = useViewport().width >= 1024;
+  const adRailRetracted = AD_RAIL_QUIET_VIEWS.has(view as string) || watchingVideo || !adRailFits;
   // Live TV+ is a lean-back surface: the side navigation pillar folds to its icon strip on the way
   // in and goes back to however the person had it on the way out. If they expand it while
   // watching, that choice stands and is left alone when they leave.
@@ -2956,19 +2966,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         || (p as any)?.childState === 'SCHOOL_PROVISIONED' || !!(p as any)?.provisionedByTeacherUid;
       return { view: studentLike ? 'STUDENT_HOME' : 'ACADEMIA_HOME', theme };
     }
-    const isMobileDevice = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 640;
-    if (isMobileDevice) return { view: 'MUSIC', theme: 'PHONE' };
-    const expRouteMap: Record<ExperienceMode, AppView> = {
-      RAW_DOG:          'DASHBOARD',
-      MUSIC_CREATOR:    'MUSIC',
-      WRITER:           'BOOKS',
-      SPORTS_FAN:       'PLAJAH_SPORTS',
-      STORY_TELLER:     'MOVIES_TV',
-      CONTENT_CREATOR:  'VIDEOS',
-      SCIENCE_ENGINEER: 'PLAJAH_LABS',
-    };
-    const expMode = userProfile?.experienceMode;
-    return { view: expMode ? (expRouteMap[expMode] ?? 'DASHBOARD') : 'DASHBOARD', theme };
+    // Plajah Social is the main street (12-05): phones and desktops open on the feed; Front Row,
+    // Chora and every other app are launch points off it.
+    return { view: 'FEED', theme };
   };
 
   const handleEnterApp = () => {
@@ -3150,6 +3150,20 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     setView(target);
   }), [setView]);
 
+  useEffect(() => { if (view !== 'TELA') setTelaStartNew(false); }, [view]);
+
+  // Social's launch router (services/social/launch.ts) opens an app by the same slugs as the launcher icons.
+  useEffect(() => {
+    const open = (e: Event) => {
+      const target = experienceView((e as CustomEvent<{ slug?: string }>).detail?.slug);
+      if (!target) return;
+      setIsMediaPlajahMode(false);
+      setView(target);
+    };
+    window.addEventListener(OPEN_EXPERIENCE_EVENT, open);
+    return () => window.removeEventListener(OPEN_EXPERIENCE_EVENT, open);
+  }, [setView]);
+
   // Reello department channel pages (components/reello/ReelloDeptChannelPage) open videos and streams
   // from anywhere: 'plajah:open-video' { videoId } and 'plajah:open-live-feed' { feed }.
   const selectItemRef = useRef(handleSelectItem);
@@ -3182,7 +3196,18 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     window.addEventListener('plajah:open-video', onVideo);
     window.addEventListener('plajah:open-live-feed', onLive);
     window.addEventListener('plajah:open-movie', onMovie);
+    // A Lorea book opened from Social (services/social/launch.ts): straight into the reader, else the shelf.
+    const onBook = async (e: Event) => {
+      const id = (e as CustomEvent<{ id?: string }>).detail?.id;
+      if (!id) return;
+      const m = await import('./services/backendService');
+      const b = await m.fetchProjectFromCloud(id).catch(() => null);
+      if (b) { setSelectedAlbum(null); setSelectedVideo(null); setSelectedBook(b as Album); setView('BOOK_READER'); }
+      else setView('BOOKS');
+    };
+    window.addEventListener('plajah:open-book', onBook);
     return () => {
+      window.removeEventListener('plajah:open-book', onBook);
       window.removeEventListener('plajah:open-video', onVideo);
       window.removeEventListener('plajah:open-live-feed', onLive);
       window.removeEventListener('plajah:open-movie', onMovie);
@@ -3569,15 +3594,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               shellNextEnabled: shellNext.enabled,
             });
 
-            if (nextView === 'USER_PROFILE') {
-              setViewedUserId(u.uid);
-              setInitialProfileTab(undefined);
-              return 'USER_PROFILE';
-            }
-
             if (getPlatformInfo().isTV) return getTvHome();
-            if (isMobileDevice) return 'MUSIC';
-            return 'DASHBOARD';
+            return nextView;
           }
           return prev;
         });
@@ -3618,7 +3636,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             || (p as any)?.childState === 'SCHOOL_PROVISIONED' || !!(p as any)?.provisionedByTeacherUid;
           const landing: AppView = studentLike ? 'STUDENT_HOME' : 'ACADEMIA_HOME';
           setViewInternal(prev => {
-            if (prev === 'DASHBOARD' || prev === 'MUSIC') {
+            if (prev === 'DASHBOARD' || prev === 'MUSIC' || prev === 'FEED') {
               if (historyStackRef.current.length <= 1) {
                 historyStackRef.current = [landing];
                 window.history.replaceState({ view: landing }, '', window.location.pathname + window.location.search + window.location.hash);
@@ -5420,22 +5438,11 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 </Suspense>
               ) : (
               <>
-              {((n: number) => {
-                // Elevate pages keep one ad under the org news. Everywhere else the column is two cells, always two
-                // different ads: the top one follows the person in view when there is one.
-                const topIdx = adSlotIdx % n;
-                let bottom = adSlotIdx2;
-                for (let k = 0; k < n && adSlots.length > 1; k++) {
-                  const cand = adSlots[bottom % n] as any;
-                  const sameAsTop = bottom % n === topIdx;
-                  const sameAsCtx = !!(ctxSlot && cand?.profile?.uid && cand.profile.uid === (ctxSlot as any).profile?.uid);
-                  if (!sameAsTop && !sameAsCtx) break;
-                  bottom++;
-                }
-                return railOrg
-                  ? [{ idx: adSlotIdx, forced: undefined as AdSlot | undefined }]
-                  : [{ idx: adSlotIdx, forced: (ctxSlot || undefined) as AdSlot | undefined }, { idx: bottom, forced: undefined as AdSlot | undefined }];
-              })(adSlots.length || 1).map((cell, cellN, cells) => (
+              {(() => {
+                // One full-height ad in the column (Kenne, 12-05). It follows the person in view when there is one;
+                // Elevate pages keep their single ad under the org news.
+                return [{ idx: adSlotIdx, forced: (railOrg ? undefined : (ctxSlot || undefined)) as AdSlot | undefined }];
+              })().map((cell, cellN, cells) => (
               <div
                 key={cellN}
                 // pj-dark-stage: every rail ad is full-bleed artwork, so its text stays light in Light/Pastel too.
@@ -5878,6 +5885,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 orgKey={pillarOrg?.org.id}
                 orgName={pillarOrg?.org.name}
                 orgPinnedIds={ORG_PINNED_NAV as string[]}
+                homeOrg={homeOrg?.org ? { id: homeOrg.org.id, name: homeOrg.org.name, logoUrl: (homeOrg.org as any).logoUrl } : null}
+                onOpenHomeOrg={openOrgFromPillar}
                 topSlot={pillarOrg ? (
                   <ElevateScopePillar
                     org={pillarOrg.org}
@@ -8933,6 +8942,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               <Suspense fallback={<div className="flex-1 flex items-center justify-center text-white/20 text-sm">Opening Tela…</div>}>
                 <TelaView
                   initialDocId={telaRequestedDocId}
+                  startNew={telaStartNew}
                   onBack={() => goBack('CREATOR_HUB')}
                   classwork={telaClasswork}
                   returnTo={telaReturnTo ? {
@@ -9594,6 +9604,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         onRestoreCreator={() => setIsCreatorMinimized(false)}
       />
       <ReelloUploadDock />
+      <BackToSocial onSocial={view === 'FEED'} onBack={() => setView('FEED')} />
       <GenCloudDock />
       <Suspense fallback={null}><AppMakeDock /></Suspense>
       <LessonLibraryOverlay />

@@ -626,7 +626,8 @@ describe('Pulse 8.3 — Composer: chord-aware hooks, genre grammars & arrangemen
     for (const styleId of GRAMMAR_STYLES) {
       const prints = new Set<string>();
       for (let s = 1; s <= 10; s++) {
-        prints.add(generatePulseTrack(makeStandalonePlan({ seed: s * 7919, styleId })).hookReport!.fingerprint);
+        // The hook writer itself (the listening room may later rewrite a hook on a derived seed).
+        prints.add(generatePulseTrack(makeStandalonePlan({ seed: s * 7919, styleId }), { review: false }).hookReport!.fingerprint);
       }
       assert.equal(prints.size, 10, `${styleId}: ${prints.size}/10 distinct hooks`);
     }

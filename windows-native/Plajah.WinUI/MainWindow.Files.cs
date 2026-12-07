@@ -274,7 +274,8 @@ public sealed partial class MainWindow
                     var localPath = root.TryGetProperty("localPath", out var lp) ? lp.GetString() : null;
                     var secretOverride = root.TryGetProperty("secret", out var sec) ? sec.GetString() : null;
                     var progressId = GetStr(root, "progressId") is { Length: > 0 } cpid ? cpid : null;
-                    var res = await _connectors.InvokeOpAsync(locationCopy, op, remotePath, newName, localPath, secretOverride, progressId);
+                    var offset = root.TryGetProperty("offset", out var offEl) && offEl.ValueKind == JsonValueKind.Number && offEl.TryGetInt64(out var ov) ? ov : 0L;
+                    var res = await _connectors.InvokeOpAsync(locationCopy, op, remotePath, newName, localPath, secretOverride, progressId, offset);
                     PostBridgeResult(responseType, reqId, res);
                     return true;
                 }

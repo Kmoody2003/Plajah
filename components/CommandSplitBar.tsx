@@ -93,9 +93,17 @@ const CommandSplitBar: React.FC<CommandSplitBarProps> = ({
 
         {/* ── Row 1 — brand · category chips · tools (≈56px) ── */}
         <div className="flex items-center gap-2 h-14 px-2.5">
-          <button onClick={() => go('DASHBOARD')} title="Home"
-            className="shrink-0 w-9 h-9 rounded-xl grid place-items-center font-display italic text-white text-[.95rem]"
-            style={{ background: 'linear-gradient(135deg,#6B0099 0%,#D40055 55%,#FF8C00 100%)' }}>P</button>
+          {/* The P is home: Plajah Social (12-05). White tile, brand-gradient P. */}
+          <button onClick={() => go('FEED')} title="Plajah Social (Home)" aria-label="Plajah Social — home"
+            className="shrink-0 w-9 h-9 rounded-xl grid place-items-center bg-white transition-transform hover:scale-[1.04] active:scale-95"
+            style={{ boxShadow: '0 4px 14px rgba(107,0,153,.30)' }}>
+            <span aria-hidden style={{
+              fontFamily: 'var(--font-display, "Outfit", "Space Grotesk", sans-serif)', fontWeight: 900, fontSize: '1.4rem', lineHeight: 1,
+              letterSpacing: '-0.04em', transform: 'translateY(-1px)',
+              background: 'linear-gradient(135deg,#6B0099 0%,#D40055 55%,#FF8C00 100%)',
+              WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent', WebkitTextFillColor: 'transparent',
+            }}>P</span>
+          </button>
 
           {/* scrolling category chips */}
           <div className="flex-1 min-w-0 overflow-x-auto custom-scrollbar">

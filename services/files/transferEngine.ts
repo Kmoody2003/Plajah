@@ -15,7 +15,8 @@ import type { UnifiedEntry } from './unifiedVfs';
 
 /**
  * 'resume' = pick up an interrupted transfer: a file already at the destination with the same size is
- * done (skipped), a shorter/different one is a broken partial and is sent again (replaced).
+ * done (skipped). A shorter one is a broken partial: when both ends can resume (a server ⇄ this PC) the rest
+ * is appended from where it stopped, otherwise it is sent again (replaced).
  */
 export type ConflictPolicy = 'keepBoth' | 'replace' | 'skip' | 'resume';
 export type TransferMode = 'copy' | 'move';
@@ -46,10 +47,20 @@ export interface SourceAdapter {
   moveWithin?(entry: UnifiedEntry, dstParent: string, newName: string): Promise<void>;
   /** Disk → same disk: copy/move these entries (files or whole folders) into dstDir. */
   copyLocalInto?(entries: UnifiedEntry[], dstDir: string, mode: TransferMode): Promise<void>;
-  /** Put this file on disk; `wantedPath` is the final spot when the destination is this PC. */
-  toLocalFile?(entry: UnifiedEntry, wantedPath?: string, onBytes?: (moved: number) => void): Promise<LocalFileHandle>;
-  /** `size` is the file's size when the engine knows it (saves a lookup before a Drive upload). */
-  fromLocalFile?(localPath: string, dstParent: string, name: string, onBytes?: (sent: number) => void, size?: number): Promise<void>;
+  /**
+   * Put this file on disk; `wantedPath` is the final spot when the destination is this PC.
+   * `resumeFrom` > 0 = `wantedPath` already holds that many bytes: fetch only the rest and append.
+   */
+  toLocalFile?(entry: UnifiedEntry, wantedPath?: string, onBytes?: (moved: number) => void, resumeFrom?: number): Promise<LocalFileHandle>;
+  /**
+   * `size` is the file's size when the engine knows it (saves a lookup before a Drive upload).
+   * `resumeFrom` > 0 = the far side already holds that many bytes of this file: send only the rest.
+   */
+  fromLocalFile?(localPath: string, dstParent: string, name: string, onBytes?: (sent: number) => void, size?: number, resumeFrom?: number): Promise<void>;
+  /** toLocalFile honours `resumeFrom` (an FTP download can start mid-file). */
+  readonly resumableDownload?: boolean;
+  /** fromLocalFile honours `resumeFrom` (an FTP upload can append to a partial file). */
+  readonly resumableUpload?: boolean;
   toBlob?(entry: UnifiedEntry): Promise<Blob>;
   fromBlob?(blob: Blob, dstParent: string, name: string, onBytes?: (sent: number) => void): Promise<void>;
   /** Remove a staging file made by toLocalFile. */
@@ -181,7 +192,7 @@ export async function runTransfer(
   };
 
   /** Settle the destination name for one item; null = skip it. */
-  const resolveName = async (dir: string, name: string, isDir: boolean, size?: number): Promise<{ name: string; replace?: UnifiedEntry; merge?: UnifiedEntry } | null> => {
+  const resolveName = async (dir: string, name: string, isDir: boolean, size?: number, canAppend = false): Promise<{ name: string; replace?: UnifiedEntry; merge?: UnifiedEntry; resumeFrom?: number } | null> => {
     const { existing, taken } = await loadDst(dir);
     const clash = existing.get(name.toLowerCase());
     if (!clash) { taken.add(name.toLowerCase()); return { name }; }
@@ -191,6 +202,10 @@ export async function runTransfer(
     if (opts.conflict === 'resume') {
       // Same size = it already made it across. Unknown sizes (0) are re-sent: better twice than half a file.
       if (!isDir && !clash.isDirectory && size && (clash.size || 0) === size) return null;
+      // A shorter partial: carry on from its last byte when both ends can.
+      if (canAppend && !isDir && !clash.isDirectory && size && clash.size && clash.size > 0 && clash.size < size) {
+        return { name, resumeFrom: clash.size };
+      }
       return { name, replace: clash };
     }
     if (opts.conflict === 'replace') return { name, replace: clash };
@@ -275,15 +290,36 @@ export async function runTransfer(
     report();
   };
 
+  // Resuming mid-file works for one hop between this PC and a server that supports it (FTP, SFTP, NAS, WebDAV).
+  const canAppend = route === 'viaDisk' && (
+    (src.onDisk && !dst.onDisk && Boolean(dst.resumableUpload))
+    || (!src.onDisk && dst.onDisk && Boolean(src.resumableDownload)));
+
+  /**
+   * Did the file arrive after all? Servers often drop the final "transfer complete" reply on big files
+   * (an idle control connection gets cut while the data is still flowing) even though every byte landed.
+   */
+  const arrivedWhole = async (dir: string, name: string, size: number): Promise<boolean> => {
+    if (!size) return false;
+    try {
+      const there = (await dst.list(dir)).find(x => !x.isDirectory && x.name.toLowerCase() === name.toLowerCase());
+      return Boolean(there && there.size === size);
+    } catch {
+      return false;
+    }
+  };
+
   const sendFile = async (e: UnifiedEntry, dir: string): Promise<boolean> => {
     const size = e.size || 0;
-    const settled = await resolveName(dir, e.name, false, size);
+    const settled = await resolveName(dir, e.name, false, size, canAppend);
     if (!settled) { progress.skipped++; settledBytes += size; syncBytes(); return false; }
     progress.current = e.name;
-    inflight.set(e, 0);
+    const resumeFrom = settled.resumeFrom || 0;
+    inflight.set(e, resumeFrom);
     // A file staged through this PC crosses the wire twice; each hop counts for half of its size.
+    // A resumed hop already holds `resumeFrom` bytes; never let a progress report move the bar backwards.
     const hop = (share: number, offset: number) => (n: number) => {
-      inflight.set(e, offset + Math.min(n, size || n) * share);
+      inflight.set(e, Math.max(offset + Math.min(n, size || n) * share, resumeFrom));
       syncBytes();
     };
     try {
@@ -293,10 +329,10 @@ export async function runTransfer(
         const finalSpot = dst.onDisk ? dst.childPath(dir, settled.name) : undefined;
         const twoHops = !src.onDisk && !dst.onDisk;
         const wanted = finalSpot ?? (src.onDisk ? undefined : `${await ensureTemp()}\\${settled.name}`);
-        const staged = await src.toLocalFile!(e, wanted, src.onDisk ? undefined : hop(twoHops ? 0.5 : 1, 0));
+        const staged = await src.toLocalFile!(e, wanted, src.onDisk ? undefined : hop(twoHops ? 0.5 : 1, 0), !src.onDisk && resumeFrom ? resumeFrom : undefined);
         const placed = Boolean(staged.placed) || (finalSpot !== undefined && samePath(staged.localPath, finalSpot));
         try {
-          if (!placed) await dst.fromLocalFile!(staged.localPath, dir, settled.name, hop(twoHops ? 0.5 : 1, twoHops ? size / 2 : 0), size || undefined);
+          if (!placed) await dst.fromLocalFile!(staged.localPath, dir, settled.name, hop(twoHops ? 0.5 : 1, twoHops ? size / 2 : 0), size || undefined, src.onDisk && resumeFrom ? resumeFrom : undefined);
         } finally {
           if (staged.temp && !placed) await src.cleanupTemp?.(staged.localPath).catch(() => {});
         }
@@ -307,6 +343,11 @@ export async function runTransfer(
       progress.filesDone++;
       return true;
     } catch (err: any) {
+      // Every byte made it but the server's last word got lost: count it, don't send it again.
+      if (!cancelled() && await arrivedWhole(dir, settled.name, size)) {
+        progress.filesDone++;
+        return true;
+      }
       progress.failed.push({ name: e.name, error: err?.message || String(err) });
       return false;
     } finally {

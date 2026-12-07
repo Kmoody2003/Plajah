@@ -381,15 +381,11 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
   ]);
 
   // Lorea Landing interactive state — Hero right-hand book uses the real "The Golden Thread" living picture book
-  // Lorea follows the platform theme unless the reader pins one of the chips below.
-  type LoreaPick = 'auto' | 'plajah' | 'dark' | 'light' | 'pastel';
+  // Lorea follows the platform theme. Its own theme chips are gone (Kenne, 12-06: less noise), so an
+  // old pinned pick is ignored — nobody stays stuck on a look they can no longer change here.
   const platformLook = useBodyLook();
-  const [loreaPick, setLoreaPickState] = useState<LoreaPick>(() => {
-    try { return (localStorage.getItem('lorea:theme') as LoreaPick) || 'auto'; } catch { return 'auto'; }
-  });
-  const setLoreaTheme = (v: LoreaPick) => { setLoreaPickState(v); try { v === 'auto' ? localStorage.removeItem('lorea:theme') : localStorage.setItem('lorea:theme', v); } catch { /* private mode */ } };
-  const loreaTheme: 'plajah' | 'dark' | 'light' | 'pastel' = loreaPick !== 'auto' ? loreaPick
-    : platformLook === 'light' ? 'light' : platformLook === 'pastel' ? 'pastel' : platformLook === 'dark' ? 'dark' : 'plajah';
+  const loreaTheme: 'plajah' | 'dark' | 'light' | 'pastel' =
+    platformLook === 'light' ? 'light' : platformLook === 'pastel' ? 'pastel' : platformLook === 'dark' ? 'dark' : 'plajah';
   const loreaLightish = loreaTheme === 'pastel' || loreaTheme === 'light';
   const [goldenSpreadIdx, setGoldenSpreadIdx] = useState<number>(2); // Start on Spread 3 ("One night, the thread gave a tug. Tug, tug, tug...")
   const [bookFlipped, setBookFlipped] = useState(false);
@@ -1424,18 +1420,6 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
           </div>
           <div className="themes" role="group" aria-label="Preview theme">
             <PlajahPlusBanner variant="PILL" />
-            <span style={{ marginLeft: 8 }}>Theme</span>
-            {(['auto', 'plajah', 'dark', 'light', 'pastel'] as const).map(th => (
-              <button
-                key={th}
-                type="button"
-                aria-pressed={loreaPick === th}
-                title={th === 'auto' ? 'Match the platform theme' : undefined}
-                onClick={() => setLoreaTheme(th)}
-              >
-                {th === 'auto' ? 'Match site' : th === 'plajah' ? 'Plajah' : th === 'dark' ? 'Dark' : th === 'light' ? 'Light' : 'Pastel'}
-              </button>
-            ))}
           </div>
         </nav>
 

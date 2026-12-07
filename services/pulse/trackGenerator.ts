@@ -47,6 +47,8 @@ import { arrangeTrack, type ArrangedTrack } from './composer/arranger';
 import { poolForScale } from './composer/progressionWriter';
 import type { PulseTaste } from './taste';
 import { applyDares, chooseDares, type Character } from './composer/dares';
+import { applyBoothRole } from './djCouncil';
+import { reviewAndRevise, stampReview, type SongReview } from './composer/review';
 import { conveneCouncil, councilProgression, hookTasteOf, councilGrammar, councilPolish, councilCredit, type CouncilMode, type CouncilSession } from './composer/councilRoom';
 import { grammarFor } from './composer/grammars';
 import { hatLife } from './composer/hatLife';
@@ -123,6 +125,8 @@ export interface PulseTrack {
   uniqueMoment: UniqueMomentSpec | null;
   /** How the critic rated the chosen hook (also the hook's freshness fingerprint). */
   hookReport: (CriticReport & { form: string; family: string; fingerprint: string }) | null;
+  /** The listening room's review of the finished song (composer/review.ts); absent when skipped. */
+  review?: SongReview;
   /** Which arranger built the track: a genre grammar id, or 'legacy'. */
   arrangement: string;
   /** The council room that produced this song: lead producer, every seat's weight, the levers and what changed. */
@@ -318,6 +322,16 @@ export interface GeneratePulseTrackOptions {
   /** Listener taste from thumbs up / down (services/pulse/taste.ts); every screen passes the same
    *  day's snapshot, so shared sections stay shared. */
   taste?: PulseTaste | null;
+  /** false = skip the listening room (composer/review.ts): no review, no revision. For A/B and tests. */
+  review?: boolean;
+  /** Set by the listening room only: a revision rewrites the hook or re-picks the progression on a
+   *  derived seed, leaving the rest of the song as it was. */
+  revision?: PulseRevision;
+}
+
+export interface PulseRevision {
+  hookSalt?: number;
+  progressionSalt?: number;
 }
 
 /** Convenience builder when generating a standalone track (e.g. Lab genre pick or private fork). */
@@ -353,9 +367,27 @@ export function makeStandalonePlan(opts: {
 }
 
 /**
- * Compose a complete, deterministic, broadcast-ready Pulse 8.3 track on Plajah's Chora music stack.
+ * Compose a complete, deterministic, broadcast-ready Pulse 8.3 track on Plajah's Chora music stack,
+ * then send it through the listening room (composer/review.ts): the finished song is scored, and
+ * the lead producer's notes can send the hook or the progression back for one rewrite.
  */
 export function generatePulseTrack(
+  plan: TrackPlan,
+  opts: GeneratePulseTrackOptions = {},
+): PulseTrack {
+  if (opts.review === false || opts.composer === 'legacy' || opts.council === 'off') return composePulseTrack(plan, opts);
+  // The room always listens to the shared song (no listener's own section), so every screen makes
+  // the same decision; a personal copy is then composed with that decision.
+  const { deviceSeed, enableUniqueSection, ephemeralSalt, unrepeatable, ...shared } = opts;
+  void enableUniqueSection; void ephemeralSalt; void unrepeatable;
+  const sharedSong = reviewAndRevise((revision) => composePulseTrack(plan, revision ? { ...shared, revision } : shared), plan.seed, opts.taste);
+  if (deviceSeed === undefined) return sharedSong;
+  const review = sharedSong.review!;
+  return stampReview(composePulseTrack(plan, { ...opts, revision: review.revision }), review);
+}
+
+/** One pass of the composer, no review. */
+export function composePulseTrack(
   plan: TrackPlan,
   opts: GeneratePulseTrackOptions = {},
 ): PulseTrack {
@@ -386,7 +418,7 @@ export function generatePulseTrack(
   seatInfluences(council, influences, guests);
   const progression = legacy
     ? progPool[Math.floor(legacyPick * progPool.length)]
-    : councilProgression(council, { pool: progPool, keyPc: plan.keyPc, colour: style.colour, seed: plan.seed });
+    : councilProgression(council, { pool: progPool, keyPc: plan.keyPc, colour: style.colour, seed: (plan.seed ^ (opts.revision?.progressionSalt ?? 0)) >>> 0 });
   const motif = generateTrackMotif(style, plan.seed);
   // Write the hook against the real chords (best of N candidates, scored by the critic).
   if (!legacy) motif.hook = writeHook({
@@ -395,7 +427,7 @@ export function generatePulseTrack(
     barsPerChord: motif.producerArc.barsPerChord,
     keyPc: plan.keyPc,
     scaleId: influenceScale(influences, plan.scaleId) ?? plan.scaleId,
-    seed: plan.seed,
+    seed: (plan.seed ^ (opts.revision?.hookSalt ?? 0)) >>> 0,
     taste: hookTasteOf(council),
   });
 
@@ -469,7 +501,10 @@ export function generatePulseTrack(
   // Genres with a grammar are arranged phrase by phrase (composer/arranger.ts); the rest keep the
   // legacy bar-by-bar form below until they are ported.
   const baseGrammar = legacy ? undefined : grammarFor(style.id);
-  const councilled = baseGrammar ? councilGrammar(council, baseGrammar) : undefined;
+  // The booth's brief: the song's job in the hour and the energy the set wants here (djCouncil.ts).
+  const booth = baseGrammar ? applyBoothRole(councilGrammar(council, baseGrammar), plan.role, plan.targetEnergy) : null;
+  for (const what of booth?.changes ?? []) council.changes.push({ what: `Booth: ${what}`, by: [] });
+  const councilled = booth?.grammar;
   const grammar = councilled && feel.swing16 ? { ...councilled, swing: Math.min(0.45, councilled.swing + feel.swing16) } : councilled;
   let arranged: ArrangedTrack | null = null;
   if (grammar) {
@@ -638,7 +673,8 @@ export function generatePulseTrack(
   if (!legacy) hatLife(hits, sections, plan.seed);
 
   // Dares: the room's bold moves, so this song has its own character (composer/dares.ts).
-  const character = legacy || opts.dares === false ? { edge: 0, dares: [] } : chooseDares(council, plan.seed, sections.filter((s) => s.section === 'drop').length >= 2, opts.taste, style.mix ?? 'club');
+  // A breather is where the set rests: no dares in it.
+  const character = legacy || opts.dares === false || plan.role === 'breather' ? { edge: 0, dares: [] } : chooseDares(council, plan.seed, sections.filter((s) => s.section === 'drop').length >= 2, opts.taste, style.mix ?? 'club');
   for (const d of character.dares) council.changes.push({ what: `Dare: ${d.label}`, by: d.by });
   mixEngineer = applyDares(character, { sections, hits, notes, kicks, fx, mixEngineer, seed: plan.seed });
 

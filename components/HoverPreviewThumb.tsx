@@ -121,7 +121,7 @@ const HoverPreviewThumb: React.FC<Props> = ({
       onClick={onClick}
       onMouseEnter={onEnter}
       onMouseLeave={stop}
-      className={`group relative ${aspectClass} ${roundClass} overflow-hidden bg-white/[0.04] border border-white/[0.08] cursor-pointer shadow-lg text-left w-full transition-transform hover:-translate-y-1`}
+      className={`group relative ${aspectClass} ${roundClass} overflow-hidden isolate bg-[#020202] border border-white/[0.09] cursor-pointer shadow-lg text-left w-full transition-transform hover:-translate-y-1`}
       style={{ ['--accent' as any]: accent }}
     >
       {poster
@@ -137,7 +137,7 @@ const HoverPreviewThumb: React.FC<Props> = ({
 
       {/* Hover affordance / now-previewing badge */}
       <div className={`absolute inset-0 flex items-center justify-center transition-opacity ${playing ? 'opacity-0' : 'opacity-0 group-hover:opacity-100'}`}>
-        <div className="w-10 h-10 rounded-full bg-white/15 border border-white/30 flex items-center justify-center backdrop-blur-sm">
+        <div className="w-10 h-10 rounded-full bg-[#020202]/55 border border-white/40 flex items-center justify-center">
           {preview?.kind === 'audio' ? <Volume2 size={16} className="text-white" /> : <Play size={16} fill="white" className="text-white ml-0.5" />}
         </div>
       </div>

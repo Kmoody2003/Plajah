@@ -11,6 +11,7 @@ import { useBroadcastDirectory } from '../../hooks/useBroadcastDirectory';
 import { talkCapacityLabel } from '../../services/liveTalk/liveTalkCore';
 import { thumb, THUMB, onThumbError } from '../../src/lib/imageThumb';
 import { UserAvatar } from '../avatar/UserAvatar';
+import { launch, appForRelease } from '../../services/social/launch';
 
 export type NowView = 'LIVETALK' | 'ONAIR' | 'NOW' | 'PULSE';
 export const LEAGUE_ENDPOINTS: Record<string, string> = {
@@ -19,7 +20,8 @@ export const LEAGUE_ENDPOINTS: Record<string, string> = {
 };
 
 const nav = (target: string) => window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target } }));
-const openAlbum = (album: Album) => window.dispatchEvent(new CustomEvent('SELECT_ALBUM', { detail: { album } }));
+// Releases open through Social's launch router (nothing listens for the old SELECT_ALBUM event).
+const openAlbum = (album: Album) => launch({ app: appForRelease(album.type), id: album.id, depth: 'full' });
 
 const presenceLine = (e: NowActiveEntry) => {
   if (e.type === 'TRACK') return { title: e.trackTitle || 'A track', sub: `Listening${e.trackArtist ? `, ${e.trackArtist}` : ''}` };

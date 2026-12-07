@@ -105,7 +105,7 @@ export const ArticleDesk: React.FC<Props> = (p) => {
 
   return (
     <aside role="dialog" aria-label="Journalist tools" className="fixed inset-y-0 right-0 z-[120] w-full sm:w-[460px] flex flex-col shadow-2xl border-l"
-      style={{ background: 'var(--card-bg, #14110d)', borderColor: 'var(--pj-border, rgba(255,255,255,.12))', backdropFilter: 'var(--blur-lg, blur(24px))' }}>
+      style={{ background: 'var(--card-bg, #14110d)', borderColor: 'var(--pj-border, rgba(255,255,255,.12))', backdropFilter: 'var(--pj-glass-blur-lg, blur(24px))' }}>
       <div className="flex items-center gap-2 p-3 border-b" style={{ borderColor: 'var(--pj-border, rgba(255,255,255,.12))' }}>
         <div className="flex gap-1 overflow-x-auto no-scrollbar flex-1">
           {tabs.map(([id, label]) => <Chip key={id} interactive selected={p.tab === id} onClick={() => p.setTab(id)}>{label}</Chip>)}

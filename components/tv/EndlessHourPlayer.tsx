@@ -22,6 +22,8 @@ import { STILLNESS_SHADERS, type StillnessShader } from '../plajahPixels/engine/
 import guideMd from '../../docs/endless-hour/guided-breathing.md?raw';
 import { parseGuide } from '../../services/ora/stillness/guidedBreath';
 import BreathGuide, { type BreathSource } from './BreathGuide';
+import MantraColumn from './MantraColumn';
+import { guideContextFor } from '../../services/ora/stillness/guideContext';
 
 import { channelFieldFor, sceneCycleSlot, type SceneIntention } from '../plajahPixels/engine/presets/scenescapes';
 import { visualSignature } from '../../services/fast/deviceSignature';
@@ -256,7 +258,7 @@ export const EndlessHourPlayer: React.FC<Props> = ({ muted = false, noticesEnabl
             // Guided breathing follows the same breath the music is composed to (see BreathGuide).
             if (f.state.phase === 'settling' && phaseRef.current !== 'settling') settlingAt.current = f.state.t;
             if (f.state.phase === 'arrival') settlingAt.current = undefined;
-            breathSrc.current = { state: f.state, at: performance.now(), seed: f.programme.seed, settlingAt: settlingAt.current };
+            breathSrc.current = { state: f.state, at: performance.now(), seed: f.programme.seed, settlingAt: settlingAt.current, ctx: guideContextFor(f.movement, f.state.t) };
             const slot = sceneCycleSlot();
             const cycled = slot !== cycleSlotRef.current;
             if (f.state.phase !== phaseRef.current || cycled) {
@@ -464,6 +466,7 @@ export const EndlessHourPlayer: React.FC<Props> = ({ muted = false, noticesEnabl
         </div>
       )}
       <BreathGuide source={breathSrc} script={GUIDE} enabled={guide} />
+      <MantraColumn source={breathSrc} script={GUIDE} enabled={guide} />
       {tunedAt !== null && (
         <>
         <style>{'@keyframes ehTunedFade{0%{opacity:0}18%{opacity:1}72%{opacity:1}100%{opacity:0}}'}</style>

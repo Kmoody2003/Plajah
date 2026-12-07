@@ -6,6 +6,7 @@
 // hence no COEP, hence Audius playback keeps working).
 
 import wasmUrl from './dsp/plajah_audio.wasm?url';
+import wasmSimdUrl from './dsp/plajah_audio.simd.wasm?url';
 import workletUrl from './instrumentProcessor.worklet.js?url';
 import { selectZones, type KeraProgram } from '../../instruments/kera/zones';
 import { DEEP_VARIANTS, deepVelBucket, lookupDeep, requestDeep, somaDeepSupported, somaParamsKey, type DeepHit } from '../../instruments/soma/deep/somaDeep';
@@ -47,16 +48,36 @@ export interface SpatialState {
 let modulePromise: Promise<WebAssembly.Module> | null = null;
 const workletLoaded = new WeakSet<BaseAudioContext>();
 
-/** The compiled DSP core, shared (also used on the main thread for SOMA deep-skin excitation). */
+/** A 31-byte module that only validates where WebAssembly fixed-width SIMD (simd128) exists:
+ *  Chrome/Android WebView 91+, Safari/iOS 16.4+, Firefox 89+. Old TV browsers fail it. */
+const SIMD_PROBE = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
+
+/** True when this browser can run the SIMD build of the DSP core (2–4× faster on phone cores). */
+export function wasmSimdSupported(): boolean {
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('plajah.dsp.simd') === 'off') return false;
+  } catch { /* storage blocked: probe anyway */ }
+  try { return WebAssembly.validate(SIMD_PROBE); } catch { return false; }
+}
+
+function fetchCompile(url: string): Promise<WebAssembly.Module> {
+  const bustUrl = `${url}${url.includes('?') ? '&' : '?'}abi=${DSP_ABI_VERSION}&rev=6`;
+  return fetch(bustUrl, { cache: 'no-cache' })
+    .then((r) => {
+      if (!r.ok) throw new Error(`DSP core fetch failed: ${r.status}`);
+      return r.arrayBuffer();
+    })
+    .then((bytes) => WebAssembly.compile(bytes));
+}
+
+/** The compiled DSP core, shared (also used on the main thread for SOMA deep-skin excitation).
+ *  Picks the SIMD build when the browser supports it; any failure falls back to the scalar build,
+ *  which stays byte-for-byte the same engine. */
 export async function getModule(): Promise<WebAssembly.Module> {
   if (!modulePromise) {
-    const bustUrl = `${wasmUrl}${wasmUrl.includes('?') ? '&' : '?'}abi=${DSP_ABI_VERSION}&rev=6`;
-    modulePromise = fetch(bustUrl, { cache: 'no-cache' })
-      .then((r) => {
-        if (!r.ok) throw new Error(`DSP core fetch failed: ${r.status}`);
-        return r.arrayBuffer();
-      })
-      .then((bytes) => WebAssembly.compile(bytes));
+    modulePromise = wasmSimdSupported()
+      ? fetchCompile(wasmSimdUrl).catch(() => fetchCompile(wasmUrl))
+      : fetchCompile(wasmUrl);
   }
   return modulePromise;
 }

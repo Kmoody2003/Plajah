@@ -10485,6 +10485,43 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
     res.json({ ok: true });
   });
 
+  /**
+   * Opus 8.4 score fallback: same-origin copy of a public-domain score file when the browser can't
+   * reach it directly (Mutopia sends no CORS headers; our Storage mirror can time out on slow TVs).
+   * Allowlisted hosts only, redirects re-checked against the list, 25 MB cap.
+   */
+  const OPUS_SCORE_HOSTS = new Set(['raw.githubusercontent.com', 'www.mutopiaproject.org', 'mutopiaproject.org', 'firebasestorage.googleapis.com']);
+  const opusScoreUrlOk = (u: URL) => u.protocol === 'https:' && OPUS_SCORE_HOSTS.has(u.hostname)
+    && (u.hostname !== 'firebasestorage.googleapis.com' || /^\/v0\/b\/[^/]+\/o\/scores%2F/i.test(u.pathname));
+  app.get('/api/opus/score-file', apiLimiter, async (req: any, res) => {
+    let target: URL;
+    try { target = new URL(String(req.query.url || '')); } catch { return res.status(400).send('Bad score url'); }
+    if (!opusScoreUrlOk(target)) return res.status(403).send('Forbidden score host');
+    try {
+      let upstream: Response | null = null;
+      for (let hop = 0; hop < 3; hop++) {
+        upstream = await fetch(target.toString(), {
+          headers: { 'User-Agent': 'Plajah-Opus/8.4 (public-domain score loader)' },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(20_000),
+        });
+        const loc = upstream.status >= 300 && upstream.status < 400 ? upstream.headers.get('location') : null;
+        if (!loc) break;
+        const next = new URL(loc, target);
+        if (!opusScoreUrlOk(next)) return res.status(403).send('Forbidden score redirect');
+        target = next;
+      }
+      if (!upstream || !upstream.ok) return res.status(upstream?.status && upstream.status >= 400 ? upstream.status : 502).send('Upstream score unavailable');
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (buf.byteLength > 25 * 1024 * 1024) return res.status(413).send('Score too large');
+      res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/octet-stream');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(buf);
+    } catch {
+      res.status(502).send('Score proxy unavailable');
+    }
+  });
+
   /** TV polls. Hands the token over exactly once, then destroys the pairing. */
   app.get('/api/tv/pair/poll', apiLimiter, async (req: any, res) => {
     const code = String(req.query?.code || '').trim().toUpperCase();

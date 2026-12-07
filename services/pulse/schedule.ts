@@ -7,6 +7,7 @@
 import { fnv1a, mulberry32 } from './algorithms';
 import { camelotCompatibility, pcName, toCamelot, type CamelotKey } from './harmony';
 import { pulseStyleById, type PulseStyleId } from './styles';
+import { boothEnergyAt, chapterAt, conveneBooth, energyFit, keyMoveBonus, roleFor, type DjSession, type TrackRole } from './djCouncil';
 
 export type PulseTransitionType =
   | 'blend'
@@ -256,6 +257,10 @@ export interface TrackPlan {
   transitionIn: PulseTransitionType;
   /** True during Friday/Saturday VYRA sets (ownership & visor rule, spec §8.1b). */
   isVyraSet: boolean;
+  /** This track's job in the DJ council's journey for the hour (djCouncil.ts). */
+  role?: TrackRole;
+  /** The chapter of the hour the track opens in. */
+  chapter?: string;
 }
 
 export interface PlannedSet {
@@ -266,6 +271,8 @@ export interface PlannedSet {
   title: string;
   tracks: TrackPlan[];
   totalSec: number;
+  /** The DJ council's design for the hour: lead DJ, journey, chapters and liner note. */
+  booth: DjSession;
 }
 
 export interface PulsePosition {
@@ -291,6 +298,8 @@ export interface PulseEpgEntry {
   hosts: string;
   bpmRange: [number, number];
   isVyra: boolean;
+  /** The DJ council's design for the hour. */
+  dj?: { name: string; title: string; journey: string; liner: string; chapters: string[] };
 }
 
 export function utcDateKey(ms: number): string {
@@ -348,6 +357,10 @@ export function planSet(ms: number): PlannedSet {
   const slotSeed = fnv1a(`pulse:${dKey}:${utcHour}`);
   const title = programmeTitleFor(daypart, slotSeed);
   const r = mulberry32(slotSeed);
+  // The booth designs the hour (own random stream, so planSet's draws are unchanged).
+  const booth = conveneBooth(slotSeed, daypart);
+  const bpmMids = daypart.styles.map((c) => { const b = pulseStyleById(c.id).bpm; return (b[0] + b[1]) / 2; });
+  const bpmLo = Math.min(...bpmMids), bpmHi = Math.max(...bpmMids);
 
   const tracks: TrackPlan[] = [];
   let cursorSec = 0;
@@ -357,7 +370,7 @@ export function planSet(ms: number): PlannedSet {
     const prev = tracks.length ? tracks[tracks.length - 1] : null;
     const prev2 = tracks.length >= 2 ? tracks[tracks.length - 2] : null;
     const setProgress = cursorSec / 3600;
-    const targetEnergy = daypart.energyAt(setProgress);
+    const targetEnergy = boothEnergyAt(booth, setProgress);
 
     // Score candidate styles: respect variety (no 3 identical in a row) AND favor styles whose BPM
     // range sits within ±10% of the previous track so live DJ sets flow in continuous tempo-synced blends!
@@ -367,8 +380,10 @@ export function planSet(ms: number): PlannedSet {
       }
       return true;
     }).map((c) => {
-      if (!prev) return { ...c, effWeight: c.weight };
       const st = pulseStyleById(c.id);
+      // The booth wants this much energy here: in this daypart, faster styles carry more.
+      const fit = energyFit(targetEnergy, booth.band, (st.bpm[0] + st.bpm[1]) / 2, bpmLo, bpmHi);
+      if (!prev) return { ...c, effWeight: c.weight * fit };
       const nearestBpm = Math.max(st.bpm[0], Math.min(st.bpm[1], prev.bpm));
       const directGap = Math.abs(nearestBpm - prev.bpm) / prev.bpm;
       const halfGap = Math.min(
@@ -378,7 +393,7 @@ export function planSet(ms: number): PlannedSet {
       const bestGap = Math.min(directGap, halfGap);
       // 3x boost for beatmatch-compatible styles (<= 10% BPM gap); still allows occasional genre bridges
       const compatBoost = bestGap <= 0.08 ? 3.2 : bestGap <= 0.12 ? 1.8 : 0.35;
-      return { ...c, effWeight: c.weight * compatBoost };
+      return { ...c, effWeight: c.weight * compatBoost * fit };
     });
     const totalW = candidates.reduce((s, c) => s + c.effWeight, 0);
     let pickRoll = r() * totalW;
@@ -407,7 +422,8 @@ export function planSet(ms: number): PlannedSet {
       .filter((pc) => !prev || pc !== prev.keyPc) // Spec §3.3: no repeat of key twice in a row
       .map((pc) => {
         const cam = toCamelot(pc, scaleId);
-        const score = prev ? camelotCompatibility(prev.camelot, cam) : 1;
+        // The lead DJ's habit: stay home, climb the wheel, or make the bold relative turn.
+        const score = prev ? camelotCompatibility(prev.camelot, cam) + keyMoveBonus(booth.keyHabit, prev.camelot.num, prev.camelot.letter, cam.num, cam.letter) : 1;
         return { pc, cam, score };
       })
       .sort((a, b) => b.score - a.score);
@@ -424,7 +440,8 @@ export function planSet(ms: number): PlannedSet {
 
     // If adding another track after this would leave a tiny sliver (< 160 s), fit this track to close the hour!
     const remaining = 3600 - cursorSec;
-    if (remaining - durSec < 160) {
+    const closing = remaining - durSec < 160;
+    if (closing) {
       const exactBars = (remaining * bpm) / 240;
       bars = Math.max(48, Math.round(exactBars / 8) * 8);
       // Spec §2: fine BPM fit so the final track lands cleanly on 3600 s
@@ -450,6 +467,8 @@ export function planSet(ms: number): PlannedSet {
       targetEnergy,
       transitionIn,
       isVyraSet: Boolean(daypart.isVyra),
+      role: roleFor(booth, cursorSec / 3600, (cursorSec + durSec) / 3600, idx === 0, closing),
+      chapter: chapterAt(booth, cursorSec / 3600).name,
     });
 
     cursorSec += durSec;
@@ -465,6 +484,7 @@ export function planSet(ms: number): PlannedSet {
     title,
     tracks,
     totalSec: tracks.reduce((s, t) => s + t.durationSec, 0),
+    booth,
   };
 }
 
@@ -514,11 +534,19 @@ export function pulseEpg(nowMs: number, hoursAhead = 24): PulseEpgEntry[] {
       endMs: startMs + 3_600_000,
       daypartId: set.daypart.id,
       title: set.title,
-      synopsis: set.daypart.synopsis,
+      // The lead DJ's liner note first, then what the daypart plays.
+      synopsis: `${set.booth.liner} ${set.daypart.synopsis}`,
       categories: set.daypart.isVyra ? ['Music', 'Dance', 'VYRA'] : ['Music', 'Dance'],
-      hosts: set.daypart.hosts,
+      hosts: `${set.daypart.hosts} · DJ ${set.booth.lead.name}`,
       bpmRange: [Math.round(Math.min(...bpms)), Math.round(Math.max(...bpms))],
       isVyra: Boolean(set.daypart.isVyra),
+      dj: {
+        name: set.booth.lead.name,
+        title: set.booth.lead.title,
+        journey: set.booth.journey.name,
+        liner: set.booth.liner,
+        chapters: set.booth.chapters.map((c) => c.name),
+      },
     });
   }
   return entries;

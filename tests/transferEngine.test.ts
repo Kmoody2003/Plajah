@@ -324,3 +324,93 @@ describe('removeEntries', () => {
     assert.equal(fs.nodes.has('/b.txt'), false);
   });
 });
+
+/** This PC: files are their own local paths (the MemFs path doubles as the disk path). */
+function pcAdapter(fs: MemFs): SourceAdapter {
+  return {
+    placeId: 'pc', label: 'pc', onDisk: true,
+    async list(dir) { return fs.children(dir).map(p => fs.entry(p, 'local')); },
+    async mkdir(parent, name) { const p = join(parent, name); fs.mkdirp(p); return p; },
+    async remove(e) { fs.removeTree(e.path); },
+    async rename() { /* unused */ },
+    childPath: join,
+    async toLocalFile(e) { return { localPath: e.path, temp: false }; },
+    async fromLocalFile() { throw new Error('unused'); },
+  };
+}
+
+/** An FTP-like server that can resume (APPE up, REST down); the PC side is `pc`. */
+function ftpAdapter(fs: MemFs, pc: MemFs, calls: string[] = [], opts: { loseFinalReply?: boolean } = {}): SourceAdapter {
+  return {
+    placeId: 'ftp', label: 'ftp', onDisk: false, resumableUpload: true, resumableDownload: true,
+    async list(dir) { return fs.children(dir).map(p => fs.entry(p, 'connector')); },
+    async mkdir(parent, name) { const p = join(parent, name); fs.mkdirp(p); return p; },
+    async remove(e) { fs.removeTree(e.path); calls.push(`rm ${e.path}`); },
+    async rename() { /* unused */ },
+    childPath: join,
+    async toLocalFile(e, wanted, onBytes, resumeFrom) {
+      const data = fs.read(e.path)!;
+      const from = resumeFrom || 0;
+      const have = from ? pc.read(wanted!)! : '';
+      pc.nodes.set(wanted!, { data: have + data.slice(from) });
+      onBytes?.(data.length);
+      calls.push(`get ${e.path} from ${from}`);
+      return { localPath: wanted!, temp: true, placed: true };
+    },
+    async fromLocalFile(lp, parent, name, onBytes, _size, resumeFrom) {
+      const data = pc.read(lp)!;
+      const from = resumeFrom || 0;
+      const p = join(parent, name);
+      const have = from ? fs.read(p)! : '';
+      fs.nodes.set(p, { data: have + data.slice(from) });
+      onBytes?.(data.length);
+      calls.push(`put ${p} from ${from}`);
+      if (opts.loseFinalReply) throw new Error('The underlying connection was closed: An unexpected error occurred on a receive.');
+    },
+  };
+}
+
+describe('FTP resume and lost final replies', () => {
+  test('upload: a half-sent file carries on from its last byte instead of starting over', async () => {
+    const pc = new MemFs({ '/C/show.mxf': '0123456789' });
+    const srv = new MemFs({ '/up/show.mxf': '0123' });
+    const calls: string[] = [];
+    const r = await runTransfer(pcAdapter(pc), ftpAdapter(srv, pc, calls), [pc.entry('/C/show.mxf', 'local')], '/up', { mode: 'copy', conflict: 'resume' });
+    assert.equal(r.failed.length, 0);
+    assert.equal(srv.read('/up/show.mxf'), '0123456789');
+    assert.deepEqual(calls, ['put /up/show.mxf from 4'], 'not deleted, appended from byte 4');
+  });
+
+  test('download: a partial local file carries on from its last byte', async () => {
+    const pc = new MemFs({ '/C/dl/show.mxf': 'abc' });
+    const srv = new MemFs({ '/show.mxf': 'abcdefgh' });
+    const calls: string[] = [];
+    const r = await runTransfer(ftpAdapter(srv, pc, calls), pcAdapter(pc), [srv.entry('/show.mxf', 'connector')], '/C/dl', { mode: 'copy', conflict: 'resume' });
+    assert.equal(r.failed.length, 0);
+    assert.equal(pc.read('/C/dl/show.mxf'), 'abcdefgh');
+    assert.deepEqual(calls, ['get /show.mxf from 3']);
+  });
+
+  test('a file whose bytes all landed but whose final reply was lost counts as sent (no resend loop)', async () => {
+    const pc = new MemFs({ '/C/big.mov': 'BIGFILEBYTES' });
+    const srv = new MemFs({}, ['/up']);
+    const calls: string[] = [];
+    const r = await runTransfer(pcAdapter(pc), ftpAdapter(srv, pc, calls, { loseFinalReply: true }), [pc.entry('/C/big.mov', 'local')], '/up', { mode: 'copy', conflict: 'keepBoth' });
+    assert.equal(r.failed.length, 0, 'not reported as a dropped connection');
+    assert.equal(r.filesDone, 1);
+    assert.equal(srv.read('/up/big.mov'), 'BIGFILEBYTES');
+    // A resume pass afterwards leaves it alone.
+    const again = await runTransfer(pcAdapter(pc), ftpAdapter(srv, pc, calls), [pc.entry('/C/big.mov', 'local')], '/up', { mode: 'copy', conflict: 'resume' });
+    assert.equal(again.skipped, 1);
+    assert.ok(!calls.some(c => c.startsWith('rm')), 'never deleted');
+  });
+
+  test('a cut-off upload that did not land whole is still reported as failed', async () => {
+    const pc = new MemFs({ '/C/a.bin': 'ABCDEFGH' });
+    const srv = new MemFs({}, ['/up']);
+    const dst = ftpAdapter(srv, pc);
+    dst.fromLocalFile = async (_lp, parent, name) => { srv.nodes.set(join(parent, name), { data: 'ABC' }); throw new Error('Connection reset'); };
+    const r = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/a.bin', 'local')], '/up', { mode: 'copy', conflict: 'keepBoth' });
+    assert.equal(r.failed.length, 1);
+  });
+});

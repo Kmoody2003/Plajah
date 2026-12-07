@@ -389,7 +389,8 @@ export const GlobalPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const stateRef = useRef({ repeatMode, isShuffle, currentAlbum, currentTrack, currentVideo, isPlaying, audioSource, currentTime, ytPlayer: null as any });
   const audioRef = useRef<HTMLAudioElement>(audioElement);
   const choraHistoryRef = useRef(0);
-  const preloaderAudioRef = useRef<HTMLAudioElement>(new Audio());
+  // Lazy: `useRef(new Audio())` built (and dropped) a fresh HTMLAudioElement on every render.
+  const preloaderAudioRef = useRef<HTMLAudioElement | null>(null);
   const hlsRef = useRef<Hls | null>(null); // active hls.js instance (transcoded HLS streams)
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -511,8 +512,10 @@ export const GlobalPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ 
     // cached at upload). The waveform falls back to its synthetic render on these surfaces; the DJ
     // decks (which need real peaks) do their own decode on demand. Biggest lever for cool, smooth
     // playback on TV + phone.
+    // Phone browsers too: a 10 MB MP3 decodes to ~200 MB of transient heap, which is enough to get
+    // the tab killed on a 4–6 GB phone.
     const plat = getPlatformInfo();
-    if (plat.isTV || plat.isNative) return;
+    if (plat.isTV || plat.isNative || plat.isMobile) return;
     let cancelled = false;
     const id = setTimeout(() => { if (!cancelled) getOrComputeAnalysis(t).catch(() => {}); }, 4000);
     return () => { cancelled = true; clearTimeout(id); };
@@ -1602,6 +1605,7 @@ export const GlobalPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ 
           // Warm the next track's connection + metadata only — NOT a full 'auto' download.
           // Eagerly downloading the whole next file competed with the playing stream on
           // cellular/in-car and starved it, causing the track to stall at random points.
+          if (!preloaderAudioRef.current) preloaderAudioRef.current = new Audio();
           preloaderAudioRef.current.src = nextSrc;
           preloaderAudioRef.current.preload = 'metadata';
           preloaderAudioRef.current.load();

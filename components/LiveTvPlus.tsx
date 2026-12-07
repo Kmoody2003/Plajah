@@ -39,6 +39,7 @@ import { isShellFocused, setShellFocus } from '../hooks/useTvShellFocus';
 import { isTvOverlayOpen } from '../hooks/useTvOverlay';
 import { useTvLineup } from '../hooks/useTvLineup';
 import { useTvSpineInset } from './tv/TvSpine';
+import { pulseGuideLine } from '../services/pulse/guideLine';
 import { PLAJAH_CHANNELS, findPlajahChannel, UNNUMBERED, guideSortKey, legacyMajors, plajahNumber, type NumberRegistry } from '../services/fast/channelNumbers';
 import { findSharedChannel, canManageChannel } from '../services/fast/channelSharing';
 import { isChannelFeed } from '../services/fast/guideLineup';
@@ -573,7 +574,7 @@ const LiveTvPlus: React.FC<{
         badge: 'FAST',
         kind: 'fast',
         playUrl: '',
-        now: pc.onAir ? pc.tagline : 'Not yet on air',
+        now: !pc.onAir ? 'Not yet on air' : pc.id === 'pulse' ? pulseGuideLine(Date.now()) : pc.tagline,
         plajahId: pc.id,
         // Scheduled first-party channels load their schedule like any FAST channel.
         ...(pc.scheduleId ? { ownerId: pc.scheduleId, scheduleOwner: pc.scheduleId } : {}),
