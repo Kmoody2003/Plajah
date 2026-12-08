@@ -5,6 +5,7 @@ import { auth } from '../firebase';
 import type { MatchDoc } from './match';
 import type { GamerEntry } from './ledger';
 import type { ScoreCard, GameStats } from './score';
+import type { SyncedStyle } from './cosmetics/sync';
 
 const base = () => `${(import.meta as any).env?.VITE_APP_URL ?? window.location.origin}/api/gamer`;
 
@@ -13,6 +14,7 @@ export interface GamerProfile {
   games: Record<string, GameStats>; achievements: string[]; platforms: string[]; externalHours: number; localPlays: number;
   ledger: { length: number; head: string }; since?: number;
 }
+export interface TourneyRow { id: string; name: string; format: 'swiss' | 'elim'; status: string; startsAt: number; players: number; maxPlayers: number; round: number; rounds: number; gate: { minTier: string; minDedication: number }; reward: { title: string } }
 export interface MatchView { match: MatchDoc; you: number; serverNow: number }
 export interface LeaderRow { rank: number; uid: string; name: string; photo: string; score: number; rating?: number; wins?: number; losses?: number; draws?: number }
 
@@ -47,6 +49,15 @@ async function call<T>(method: string, path: string, body?: object): Promise<Res
 
 export const gamer = {
   me: () => call<{ profile: GamerProfile; public: boolean }>('GET', '/me'),
+  parlor: () => call<{ style: SyncedStyle }>('GET', '/parlor'),
+  saveParlor: (style: SyncedStyle) => call<{ style: SyncedStyle }>('PUT', '/parlor', { style }),
+  tourneys: (game: string) => call<{ tourneys: TourneyRow[] }>('GET', `/tourney?game=${encodeURIComponent(game)}`),
+  tourney: (id: string) => call<{ tourney: { standings: Array<{ uid: string; name: string; place: number; points?: number }> }; me: { registered: boolean; eligible: boolean; problem: string } | null }>('GET', `/tourney/${encodeURIComponent(id)}`),
+  tourneyMe: (id: string) => call<{ status: string; round: number; rounds: number; registered: boolean; matchId: string; bye: boolean; result: string; place: number; opponent: { name: string } | null }>('GET', `/tourney/${encodeURIComponent(id)}/me`),
+  tourneyAct: (id: string, act: 'register' | 'unregister' | 'start' | 'cancel') => call<{}>('POST', `/tourney/${encodeURIComponent(id)}/${act}`, {}),
+  tourneyCreate: (input: object) => call<{}>('POST', '/tourney', input),
+  ladder: (game: string) => call<{ players: Array<{ place: number; uid: string; name: string; tier: string; rating: number; wins: number; losses: number; dedication: number }> }>('GET', `/tourney/ladder?game=${encodeURIComponent(game)}`),
+  ranks: (uid: string) => call<{ ranks: Array<{ game: string; status: string; tier: string | null; rating: number; placementLeft: number }>; dedication: { score: number; games30: number; days30: number; dayStreak: number }; titles: unknown[] }>('GET', `/tourney/ranks/${encodeURIComponent(uid)}`),
   /** admin + every game played: what play-gated content (Apex's characters) may unlock */
   unlocks: () => call<{ admin: boolean; played: string[] }>('GET', '/unlocks'),
   profile: (uid: string) => call<{ profile: GamerProfile }>('GET', `/profile/${encodeURIComponent(uid)}`),

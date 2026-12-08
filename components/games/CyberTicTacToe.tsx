@@ -11,6 +11,8 @@ import * as T from '../../services/gamerNet/games/ticTacToe';
 import { gamer, isSignedIn, failed, type MatchView } from '../../services/gamerNet/client';
 import { PostGameButton } from './social/PostGameButton';
 import { MatchTogether } from './together/MatchTogether';
+import HowToPlay from './howto/HowToPlay';
+import { GraduationCap } from 'lucide-react';
 
 const ParlorStage3D = lazy(() => import('../liveGames/ParlorStage3D').then(m => ({ default: m.ParlorStage3D })));
 
@@ -84,6 +86,7 @@ function Tally({ x, o, d, xLabel, oLabel }: { x: number; o: number; d: number; x
 export default function CyberTicTacToe({ onExit, onOpenLeaderboard }: Props) {
   const [screen, setScreen] = useState<Screen>('menu');
   const [level, setLevel] = useState<T.CpuLevel>('medium');
+  const [learn, setLearn] = useState(false);
   const [faceToFace, setFaceToFace] = useState(false);
   const [stage3d, setStage3d] = useState(true);
 
@@ -268,6 +271,7 @@ export default function CyberTicTacToe({ onExit, onOpenLeaderboard }: Props) {
       <div className="ctt-menu">
         <div className="ctt-logo"><span className="ctt-cyan-t">CYBER</span><span className="ctt-pink-t">TIC·TAC·TOE</span></div>
         <p className="ctt-sub">Three in a row on the neon grid.</p>
+        <button className="ctt-option" onClick={() => setLearn(true)} data-testid="howto-open"><GraduationCap size={22} /><span><b>How to play</b><small>Rules and a quick interactive lesson</small></span></button>
         <button className="ctt-option" onClick={() => startOffline('cpu')}><Cpu size={22} /><span><b>Play the CPU</b><small>Easy, medium or unbeatable</small></span></button>
         <div className="ctt-levels" role="radiogroup" aria-label="CPU difficulty">
           {(['easy', 'medium', 'hard'] as const).map(l => (
@@ -390,6 +394,7 @@ export default function CyberTicTacToe({ onExit, onOpenLeaderboard }: Props) {
         <button type="button" className="ctt-stage-btn" onClick={() => setStage3d(v => !v)}>{stage3d ? '3D On' : '3D Off'}</button>
       </header>
       <main className="ctt-main">{body}</main>
+      {learn && <HowToPlay gameId="ttt" onClose={() => setLearn(false)} onPractice={() => startOffline('cpu')} />}
     </div>
   );
 }

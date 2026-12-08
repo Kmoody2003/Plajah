@@ -1,0 +1,161 @@
+/* Plajah playing cards — every deck skin, size and tier. Colours arrive as CSS variables from PlayingCard. */
+.pc {
+  --pc-w: 4.25rem;
+  position: relative; isolation: isolate; flex-shrink: 0; display: block; width: var(--pc-w); height: calc(var(--pc-w) * 1.4);
+  border-radius: calc(var(--pc-w) * 0.1); overflow: hidden; padding: 0; text-align: left;
+  font-size: calc(var(--pc-w) * 0.26); line-height: 1; font-weight: 800; font-family: Georgia, 'Times New Roman', serif;
+  color: var(--pc-black);
+  background:
+    radial-gradient(120% 90% at 30% 15%, rgba(255,255,255,.55), transparent 55%),
+    linear-gradient(180deg, color-mix(in srgb, var(--pc-face) 100%, #fff 0%), color-mix(in srgb, var(--pc-face) 88%, var(--pc-edge)));
+  border: 1px solid var(--pc-edge);
+  box-shadow: 0 1px 0 rgba(255,255,255,.7) inset, 0 calc(var(--pc-w) * .05) calc(var(--pc-w) * .14) rgba(0,0,0,.5), 0 1px 2px rgba(0,0,0,.35);
+  transition: transform .16s cubic-bezier(.2,.8,.2,1), box-shadow .16s, opacity .16s, filter .16s;
+  -webkit-tap-highlight-color: transparent;
+}
+.pc-xs { --pc-w: 2.5rem; }
+.pc-sm { --pc-w: 3.2rem; }
+.pc-md { --pc-w: 4rem; }
+.pc-lg { --pc-w: 5.2rem; }
+@media (min-width: 640px) { .pc-md { --pc-w: 4.5rem; } .pc-lg { --pc-w: 6rem; } }
+.pc-red { color: var(--pc-red); }
+.pc-live { cursor: pointer; }
+.pc-live:hover { transform: translateY(calc(var(--pc-w) * -.14)); box-shadow: 0 1px 0 rgba(255,255,255,.7) inset, 0 calc(var(--pc-w) * .16) calc(var(--pc-w) * .3) rgba(0,0,0,.55); }
+.pc-live:focus-visible { outline: 3px solid #fbbf24; outline-offset: 2px; }
+.pc-dim { opacity: .38; filter: saturate(.5); }
+.pc-raised { transform: translateY(calc(var(--pc-w) * -.2)); box-shadow: 0 0 0 3px #fbbf24, 0 calc(var(--pc-w) * .2) calc(var(--pc-w) * .35) rgba(245,158,11,.35); }
+.pc-glow { box-shadow: 0 0 0 2px rgba(52,211,153,.85), 0 0 calc(var(--pc-w) * .3) rgba(52,211,153,.55); }
+.pc-mark-right { box-shadow: 0 0 0 4px #34d399, 0 0 18px rgba(52,211,153,.6); }
+.pc-mark-wrong { box-shadow: 0 0 0 4px #f43f5e; opacity: .7; }
+
+/* corners */
+.pc-corner { position: absolute; display: flex; flex-direction: column; align-items: center; gap: .04em; z-index: 2; letter-spacing: -.04em; }
+.pc-corner b { font-size: 1em; font-weight: 800; }
+.pc-corner i { font-style: normal; font-size: .82em; }
+.pc-corner.tl { left: 6%; top: 4.5%; }
+.pc-corner.br { right: 6%; bottom: 4.5%; transform: rotate(180deg); }
+.pc-xs .pc-corner.br { display: none; }
+
+/* art area */
+.pc-art { position: absolute; inset: 14% 17%; display: flex; align-items: center; justify-content: center; }
+.pc-pips .pc-pip { position: absolute; transform: translate(-50%, -50%); font-size: 1.05em; line-height: 1; }
+.pc-pips .pc-pip.flip { transform: translate(-50%, -50%) rotate(180deg); }
+.pc-ace-suit { font-size: 2.6em; line-height: 1; position: relative; z-index: 1; filter: drop-shadow(0 1px 0 rgba(255,255,255,.4)); }
+.pc-ace-suit.small { font-size: 1.9em; }
+.pc-xs .pc-ace-suit.small { font-size: 1.5em; }
+.pc-ace-ring { position: absolute; width: 92%; aspect-ratio: 1; border-radius: 50%; border: 1px solid var(--pc-accent); opacity: .55;
+  background: radial-gradient(circle, color-mix(in srgb, var(--pc-accent) 14%, transparent), transparent 70%); }
+
+/* court cards */
+.pc-court-frame { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  border: 1px solid var(--pc-accent); border-radius: .25em; gap: .02em; overflow: hidden;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--pc-accent) 16%, transparent), color-mix(in srgb, var(--pc-accent) 4%, transparent)); }
+.pc-court-crown { font-size: .8em; color: var(--pc-accent); }
+.pc-court-letter { font-size: 2.1em; line-height: .95; font-style: italic; font-weight: 700; }
+.pc-court-suit { font-size: .95em; }
+.pc-xs .pc-court-crown, .pc-xs .pc-court-suit { display: none; }
+.pc-xs .pc-court-letter { font-size: 1.5em; }
+
+/* jokers */
+.pc-joker { flex-direction: column; }
+.pc-joker-star { font-size: 2.4em; color: var(--pc-accent); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--pc-accent) 60%, transparent)); }
+.pc-red .pc-joker-star { color: var(--pc-red); }
+.pc-joker-word { font-size: .5em; letter-spacing: .25em; margin-top: .3em; }
+
+/* backs */
+.pc-down { background: var(--pc-back2); border-color: color-mix(in srgb, var(--pc-accent) 60%, #000); }
+.pc-backart { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+/* stacks */
+.pc-stack { display: inline-flex; align-items: center; gap: .4rem; font: 700 .72rem/1 system-ui, sans-serif; color: rgba(254,243,199,.8); }
+.pc-stack-cards { position: relative; display: inline-block; }
+.pc-stack-cards > .pc { position: relative; }
+.pc-stack-cards > .pc-stack-1 { position: absolute; left: 3px; top: -2px; }
+.pc-stack-cards > .pc-stack-2 { position: absolute; left: 6px; top: -4px; }
+.pc-stack-cards > .pc:last-child { z-index: 2; }
+
+/* ───────────── court styles per skin ───────────── */
+.pc-court-engraved .pc-court-frame { background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--pc-accent) 12%, transparent) 0 1px, transparent 1px 4px); }
+.pc-court-deco .pc-court-letter, .pc-court-deco .pc-corner b { font-family: 'Futura', 'Century Gothic', 'Avenir Next', 'Trebuchet MS', sans-serif; font-style: normal; letter-spacing: .02em; }
+.pc-court-deco .pc-court-frame { border-width: 2px; border-style: double; border-radius: 0;
+  background: conic-gradient(from 180deg at 50% 100%, transparent 0 25%, color-mix(in srgb, var(--pc-accent) 22%, transparent) 25% 27%, transparent 27% 31%, color-mix(in srgb, var(--pc-accent) 22%, transparent) 31% 33%, transparent 33% 67%, color-mix(in srgb, var(--pc-accent) 22%, transparent) 67% 69%, transparent 69% 73%, color-mix(in srgb, var(--pc-accent) 22%, transparent) 73% 75%, transparent 75%); }
+.pc-court-brush .pc-court-letter { font-family: 'Brush Script MT', 'Segoe Script', 'Lucida Handwriting', cursive; font-size: 2.5em; font-style: normal; }
+.pc-court-brush .pc-court-frame { border: none; background: radial-gradient(60% 45% at 50% 55%, rgba(0,0,0,.09), transparent 70%); }
+.pc-court-brush .pc-court-crown { width: 1.1em; height: 1.1em; background: var(--pc-red); color: #f3eee2; border-radius: .12em; display: grid; place-items: center; font-size: .6em; }
+.pc-court-brush .pc-ace-ring { border: none; background: radial-gradient(circle, rgba(0,0,0,.12), transparent 65%); }
+.pc-court-leaded .pc-court-frame { border: 2px solid #3c3a33;
+  background: conic-gradient(from 0deg, rgba(192,38,61,.28), rgba(47,98,208,.28), rgba(224,165,38,.28), rgba(47,143,91,.28), rgba(192,38,61,.28)); }
+.pc-court-leaded .pc-court-letter { color: #1d1b16; text-shadow: 0 0 6px rgba(255,255,255,.8); }
+.pc-court-leaded .pc-ace-ring { border: 2px solid #3c3a33; background: conic-gradient(rgba(192,38,61,.25), rgba(47,98,208,.25), rgba(224,165,38,.25), rgba(47,143,91,.25), rgba(192,38,61,.25)); opacity: .8; }
+.pc-court-chrome .pc-court-letter, .pc-court-chrome .pc-corner b { font-family: 'Arial Black', 'Helvetica Neue', Impact, sans-serif; font-style: normal; }
+.pc-court-chrome .pc-court-letter { background: linear-gradient(180deg, #fafbfc 0%, #8f99a3 45%, #2c3238 52%, #c9d1d8 100%); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-stroke: .5px #2c3238; }
+.pc-court-chrome .pc-court-frame { border-color: #8a96a3; background: repeating-linear-gradient(90deg, rgba(0,0,0,.04) 0 1px, transparent 1px 3px), linear-gradient(180deg, #eef1f4, #c9d0d7); }
+.pc-court-chrome.pc-black .pc-pip, .pc-court-chrome.pc-black .pc-ace-suit { color: #2a3036; }
+.pc-court-botanical .pc-court-frame { border-radius: 50% 50% .3em .3em; background: radial-gradient(70% 60% at 50% 40%, color-mix(in srgb, var(--pc-accent) 22%, transparent), transparent 70%); }
+.pc-court-botanical .pc-court-crown { color: #7f9a6b; }
+.pc-court-neon .pc-corner, .pc-court-neon .pc-art { text-shadow: 0 0 4px currentColor, 0 0 10px currentColor; }
+.pc-court-neon .pc-court-letter, .pc-court-neon .pc-corner b { font-family: 'Trebuchet MS', 'Segoe UI', sans-serif; font-style: normal; }
+.pc-court-neon .pc-court-frame { border-color: currentColor; box-shadow: 0 0 6px currentColor inset; background: none; }
+.pc-dark { background: radial-gradient(120% 90% at 30% 10%, #1b2036, var(--pc-face) 60%); }
+.pc-court-holo { background:
+  linear-gradient(125deg, rgba(126,249,209,.18), rgba(179,136,255,.22) 35%, rgba(127,212,255,.18) 65%, rgba(255,170,220,.2)),
+  linear-gradient(180deg, var(--pc-face), color-mix(in srgb, var(--pc-face) 85%, var(--pc-edge))); }
+.pc-court-holo .pc-court-letter { background: linear-gradient(120deg, #6c4bd8, #1f9bb3, #c2185b); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+/* ───────────── tiers ───────────── */
+.pc-tier2:not(.pc-down), .pc-tier3:not(.pc-down) { border: 1.5px solid #c9a24a; box-shadow: 0 0 0 1px rgba(255,236,170,.5) inset, 0 calc(var(--pc-w) * .05) calc(var(--pc-w) * .14) rgba(0,0,0,.5); }
+.pc-tier2.pc-down, .pc-tier3.pc-down { border: 1.5px solid #d8b45a; }
+.pc-sheen { position: absolute; inset: 0; z-index: 3; pointer-events: none; border-radius: inherit; mix-blend-mode: soft-light;
+  background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,.85) 47%, rgba(255,244,200,.6) 52%, transparent 68%);
+  background-size: 260% 100%; background-position: 130% 0; transition: background-position .7s ease; }
+.pc-tier2:hover .pc-sheen, .pc-tier2.pc-raised .pc-sheen { background-position: -40% 0; }
+.pc-tier3 .pc-sheen { animation: pc-sheen 5.5s ease-in-out infinite; }
+.pc-tier3 { box-shadow: 0 0 0 1px rgba(255,236,170,.5) inset, 0 0 calc(var(--pc-w) * .22) color-mix(in srgb, var(--pc-accent) 45%, transparent), 0 calc(var(--pc-w) * .05) calc(var(--pc-w) * .14) rgba(0,0,0,.5) !important; }
+@keyframes pc-sheen { 0%, 55% { background-position: 130% 0; } 85%, 100% { background-position: -40% 0; } }
+
+/* Living backs */
+.pc-tier3 .pcb-rays { animation: pcb-pulse 3.2s ease-in-out infinite; }
+.pc-tier3 .pcb-rose { animation: pcb-spin 40s linear infinite; transform-origin: 25px 35px; transform-box: view-box; }
+.pc-tier3 .pcb-brush { stroke-dasharray: 60; animation: pcb-draw 4s ease-in-out infinite alternate; }
+.pc-tier3 .pcb-glint { animation: pcb-glint 2.6s ease-in-out infinite; }
+.pc-tier3 .pcb-grid { animation: pcb-pulse 1.6s ease-in-out infinite; }
+.pc-tier3 .pcb-neon, .pc-court-neon.pc-tier3 .pc-art { animation: pcb-flicker 4s steps(1) infinite; }
+.pc-tier3 .pcb-aurora { animation: pcb-hue 8s linear infinite; }
+.pc-tier3 .pcb-wave { animation: pcb-wave 5s ease-in-out infinite alternate; }
+.pc-court-holo.pc-tier3:not(.pc-down) { animation: pcb-hue 10s linear infinite; }
+@keyframes pcb-pulse { 50% { opacity: .45; } }
+@keyframes pcb-spin { to { transform: rotate(360deg); } }
+@keyframes pcb-draw { from { stroke-dashoffset: 60; } to { stroke-dashoffset: 0; } }
+@keyframes pcb-glint { 0%, 70% { opacity: 0; } 80% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes pcb-flicker { 0%, 100% { opacity: 1; } 47% { opacity: .55; } 49% { opacity: 1; } 51% { opacity: .7; } }
+@keyframes pcb-hue { to { filter: hue-rotate(360deg); } }
+@keyframes pcb-wave { to { transform: translateY(-3px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .pc, .pc-sheen { transition: none; }
+  .pc-tier3 .pc-sheen, .pc-tier3 [class^='pcb-'], .pc-tier3 [class*=' pcb-'], .pc-court-holo.pc-tier3, .pc-court-neon.pc-tier3 .pc-art { animation: none !important; }
+}
+
+/* ───────────── the hand (HandFan): fits any width, fans into an arc, docks on phones ───────────── */
+.hand-dock { margin-top: .6rem; border-radius: 1rem; border: 1px solid rgba(255,255,255,.1); background: rgba(0,0,0,.3);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); padding: .9rem .6rem .6rem; }
+.hand-fan { --hf-w: 3.7rem; container-type: inline-size; display: flex; justify-content: center; align-items: flex-end;
+  padding: calc(var(--hf-w) * .24) calc(var(--hf-w) * .16) 0; }
+@media (min-width: 640px) { .hand-fan { --hf-w: 4.4rem; } }
+@media (min-width: 1024px) { .hand-fan { --hf-w: 4.6rem; } }
+.hand-fan .pc { --pc-w: var(--hf-w); }
+.hf-slot { position: relative; flex-shrink: 0; transform-origin: 50% 120%;
+  transform: translateY(var(--dy, 0)) rotate(var(--rot, 0deg)); transition: transform .25s cubic-bezier(.2,.9,.3,1.2); }
+.hf-slot + .hf-slot { margin-left: clamp(calc(var(--hf-w) * -.74), calc((100cqw - var(--n) * var(--hf-w)) / max(1, var(--n) - 1)), .4rem); }
+@media (hover: hover) { .hf-slot:hover { z-index: 40 !important; } .hf-slot:hover .pc-live:not(.pc-raised) { transform: translateY(calc(var(--pc-w) * -.14)); } }
+.hf-slot:has(.pc-raised) { z-index: 30 !important; }
+/* Phones: the hand sits at the bottom of the screen, over a soft fade, clear of the home indicator. */
+.hand-spacer { display: none; }
+@media (max-width: 639px) {
+  .hand-dock-sticky { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; margin: 0; border-radius: 1.25rem 1.25rem 0 0;
+    border-width: 1px 0 0; padding: .7rem .25rem calc(.55rem + env(safe-area-inset-bottom));
+    background: linear-gradient(to top, rgba(0,0,0,.86), rgba(0,0,0,.55)); box-shadow: 0 -12px 30px rgba(0,0,0,.45); }
+  /* Keeps the page's last rows (log, controls) scrollable above the docked hand. */
+  .hand-spacer { display: block; height: calc(var(--hf-w, 3.7rem) * 1.4 + 2.6rem + env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) { .hf-slot { transition: none; } }

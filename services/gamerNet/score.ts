@@ -20,9 +20,11 @@ import { START_RATING } from './rating';
 
 export const SOURCE_TRUST: Readonly<Record<GamerSource, number>> = { 'first-party': 1, partner: 0.8, linked: 0.6, self: 0 };
 export const PAIR_DAILY_CAP = 5;
+/** Days of rated-game activity kept in the fold (Dedication reads the last 30). */
+export const ACTIVITY_DAYS = 45;
 export const LIVE_DAILY_CAP = 5;
 
-export interface GameStats { rating: number; rated: number; wins: number; losses: number; draws: number; streak: number; best: number }
+export interface GameStats { rating: number; rated: number; wins: number; losses: number; draws: number; streak: number; best: number; /** When the last rated game in this game finished (ranks decay without one). */ lastAt?: number }
 export interface GamerFold {
   events: number;
   play: number;
@@ -46,6 +48,12 @@ export interface GamerFold {
   /** Every game this player has played (any LOCAL_PLAY, MATCH_RESULT or LIVE_GAME), first seen first. Apex unlocks a
    *  game's characters from it. Absent on profiles folded before it existed: /unlocks backfills it from the chain. */
   played?: string[];
+  /** UTC day → rated games that day, last ACTIVITY_DAYS days only (Dedication, services/gamerNet/tourney/ranks.ts). */
+  activity?: Record<string, number>;
+  /** Tournaments: how many finished, titles won (shown on the profile) and tournament-only reward ids unlocked. */
+  tourneys?: number;
+  titles?: string[];
+  rewards?: string[];
 }
 
 export const emptyFold = (): GamerFold => ({ events: 0, play: 0, achievements: 0, external: 0, games: {}, pairDay: {}, pairDayKey: '', achievementIds: [], localPlays: 0, externalHours: 0, platforms: [], extGames: {}, played: [] });
@@ -64,7 +72,13 @@ export function applyEvent(prev: GamerFold, e: GamerEntry): GamerFold {
       if (e.result === 'win') { g.wins++; g.streak++; g.best = Math.max(g.best, g.streak); }
       else if (e.result === 'loss') { g.losses++; g.streak = 0; }
       else { g.draws++; }
-      if (e.rated && typeof e.ratingAfter === 'number') { g.rating = e.ratingAfter; g.rated++; }
+      if (e.rated && typeof e.ratingAfter === 'number') {
+        g.rating = e.ratingAfter; g.rated++; g.lastAt = e.at;
+        const cut = utcDay(e.at - ACTIVITY_DAYS * 86_400_000), day = utcDay(e.at);
+        const act = Object.fromEntries(Object.entries(prev.activity ?? {}).filter(([d]) => d > cut));
+        act[day] = (act[day] ?? 0) + 1;
+        f.activity = act;
+      }
       f.games[e.game] = g;
       const day = utcDay(e.at);
       if (day !== f.pairDayKey) { f.pairDay = {}; f.pairDayKey = day; }
@@ -81,6 +95,13 @@ export function applyEvent(prev: GamerFold, e: GamerEntry): GamerFold {
       break;
     }
     case 'LOCAL_PLAY': f.localPlays++; break;
+    case 'TOURNEY_RESULT': {
+      // Rewards are titles and tournament-only cosmetics — never points, money or prizes.
+      f.tourneys = (f.tourneys ?? 0) + 1;
+      if (e.title && !(f.titles ?? []).includes(e.title)) f.titles = [...(f.titles ?? []), e.title].slice(-50);
+      if (e.rewardId && !(f.rewards ?? []).includes(e.rewardId)) f.rewards = [...(f.rewards ?? []), e.rewardId];
+      break;
+    }
     case 'LIVE_GAME': {
       f.livePlays = (f.livePlays ?? 0) + 1;
       const day = utcDay(e.at);

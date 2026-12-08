@@ -317,6 +317,6 @@ test('router: a spectator sees no hands at all', async () => {
 });
 
 test('table: every game has a title, clock and CPU', () => {
-  assert.equal(TABLE_GAMES.length, 6);
+  assert.equal(TABLE_GAMES.length, 9);
   for (const g of TABLE_GAMES) { assert.ok(g.title && g.moveTimeMs >= 30_000 && typeof g.botMove === 'function'); }
 });

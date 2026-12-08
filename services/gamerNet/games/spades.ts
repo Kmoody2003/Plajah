@@ -69,6 +69,7 @@ function scoreHand(t: SpadesState): SpadesState {
   const [a, b] = scores;
   if (a <= FLOOR && b > FLOOR) over = { winner: 1 };
   else if (b <= FLOOR && a > FLOOR) over = { winner: 0 };
+  else if (a <= FLOOR && b <= FLOOR && a !== b) over = { winner: a > b ? 0 : 1 }; // both under the floor: higher score wins
   else if ((a >= TARGET || b >= TARGET) && a !== b) over = { winner: a > b ? 0 : 1 };
   const done: SpadesState = { ...t, scores, bags, lastHand: { points, tricks: [...t.won], bids: t.bids.map(x => x ?? 0) }, over };
   pushLog(done, `Hand ${t.handNo} scored`);

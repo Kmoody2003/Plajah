@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "allowJs": false, "noEmit": true, "types": ["vite/client", "node"] },
-  "include": ["services/gamerNet/**/*.ts", "routes/gamerNet.ts", "components/games/*.tsx", "components/games/table/*.tsx", "components/GamesView.tsx", "components/GamePlayerView.tsx", "tests/gamerNet.test.ts", "tests/gamerTable.test.ts"]
+  "include": ["services/gamerNet/**/*.ts", "routes/gamerNet.ts", "routes/gamerTourney.ts", "components/games/*.tsx", "components/games/table/*.tsx", "components/games/cards/*.tsx", "components/games/howto/*.tsx", "components/games/solo/*.tsx", "components/GamesView.tsx", "components/GamePlayerView.tsx", "tests/gamerNet.test.ts", "tests/gamerTable.test.ts", "tests/gamerTunkPoker.test.ts", "tests/gamerHearts.test.ts", "tests/parlorSync.test.ts", "tests/gamerTourney.test.ts", "tests/gameRulesAudit.test.ts", "tests/howToPlay.test.ts", "tests/soloCards.test.ts"]
 }

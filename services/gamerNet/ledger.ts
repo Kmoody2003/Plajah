@@ -14,7 +14,8 @@ export type GamerEvent =
   | 'ACHIEVEMENT'      // earned in a first-party game (server-verified) or imported
   | 'LOCAL_PLAY'       // same-device / vs-CPU game: history only, never scored
   | 'EXTERNAL_IMPORT'  // playtime/achievements from another platform (Steam, Xbox, PSN, a partner game …)
-  | 'LIVE_GAME';       // a refereed live party game on a stream (Sketch Rush …): in-game points + final rank
+  | 'LIVE_GAME'        // a refereed live party game on a stream (Sketch Rush …): in-game points + final rank
+  | 'TOURNEY_RESULT';  // a finished tournament: final place, plus the title / reward id the winner unlocked (never money)
 
 /** How much the network trusts where a record came from. Scored by score.ts → SOURCE_TRUST. */
 export type GamerSource = 'first-party' | 'partner' | 'linked' | 'self';
@@ -40,7 +41,11 @@ export interface GamerEventBody {
   externalGameId?: string;
   hours?: number;
   achievementsUnlocked?: number;
-  /** LIVE_GAME: final place and how many people played. */
+  /** TOURNEY_RESULT: the tournament, the title earned (winner) and the tournament-only reward id unlocked. */
+  tourneyId?: string;
+  title?: string;
+  rewardId?: string;
+  /** LIVE_GAME / TOURNEY_RESULT: final place and how many people played. */
   rank?: number;
   players?: number;
   note?: string;
