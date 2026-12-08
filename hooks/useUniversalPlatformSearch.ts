@@ -5,13 +5,14 @@ import {
 import { searchUsersSafe as searchUsers } from '../services/searchUsersSafe';
 import { isFeedLive } from '../services/liveFeedLiveness';
 import { semanticSearch, type AzureSearchResult } from '../services/microsoftAIService';
+import type { SearchHit } from '../services/search/semanticCore';
 import { diversifyPublicSearchResults, maxPublicSearchScore, normalizePublicSearchQuery } from '../services/platformSearchService';
 import type { Album, Post, UserProfile, Video } from '../types';
 
-export type UniversalResultType = 'USER' | 'MUSIC' | 'PODCAST' | 'BOOK' | 'VIDEO' | 'MOVIE' | 'TV' | 'ARTICLE' | 'GAME' | 'WORLD' | 'LIVE' | 'DISCUSSION' | 'PHOTO' | 'APP' | 'POST';
+export type UniversalResultType = 'USER' | 'MUSIC' | 'PODCAST' | 'BOOK' | 'VIDEO' | 'MOVIE' | 'TV' | 'ARTICLE' | 'GAME' | 'WORLD' | 'LIVE' | 'DISCUSSION' | 'PHOTO' | 'APP' | 'POST' | 'ORG';
 export interface UniversalPlatformResult { id: string; title: string; subtitle?: string; thumbnail?: string; type: UniversalResultType; raw: any; _score: number }
 
-const ORDER: Record<UniversalResultType, number> = { USER: 0, MUSIC: 1, PODCAST: 2, MOVIE: 3, TV: 4, VIDEO: 5, ARTICLE: 6, POST: 7, GAME: 8, LIVE: 9, WORLD: 10, BOOK: 11, DISCUSSION: 12, APP: 13, PHOTO: 14 };
+const ORDER: Record<UniversalResultType, number> = { USER: 0, MUSIC: 1, PODCAST: 2, MOVIE: 3, TV: 4, VIDEO: 5, ARTICLE: 6, POST: 7, GAME: 8, LIVE: 9, WORLD: 10, BOOK: 11, DISCUSSION: 12, APP: 13, PHOTO: 14, ORG: 15 };
 const albumType = (album: Album): UniversalResultType => {
   const sub = String((album as any).subType || '').toUpperCase();
   if (album.type === 'BOOK' || ['NOVEL', 'GRAPHIC_NOVEL'].includes(sub)) return 'BOOK';
@@ -25,6 +26,7 @@ export function useUniversalPlatformSearch(query: string) {
   const [catalogs, setCatalogs] = useState<{ albums: Album[]; videos: Video[]; articles: any[]; games: any[]; worlds: any[]; apps: any[]; photos: any[]; live: any[]; discussions: any[]; posts: Post[] }>({ albums: [], videos: [], articles: [], games: [], worlds: [], apps: [], photos: [], live: [], discussions: [], posts: [] });
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [semantic, setSemantic] = useState<AzureSearchResult[]>([]);
+  const [serverHits, setServerHits] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(true);
   const request = useRef(0);
   useEffect(() => {
@@ -35,14 +37,28 @@ export function useUniversalPlatformSearch(query: string) {
   }, []);
   useEffect(() => {
     const q = normalizePublicSearchQuery(query); const id = ++request.current;
-    if (q.length < 2) { setUsers([]); setSemantic([]); return; }
+    if (q.length < 2) { setUsers([]); setSemantic([]); setServerHits([]); return; }
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = setTimeout(async () => {
-      const [people, semanticRows] = await Promise.all([searchUsers(q).catch(() => []), semanticSearch(q).catch(() => [])]);
+      const fetchServer = async (): Promise<SearchHit[]> => {
+        try {
+          const r = await fetch(`/api/search?q=${encodeURIComponent(q)}`, ctrl ? { signal: ctrl.signal } : undefined);
+          if (!r.ok) return [];
+          const d = await r.json();
+          return Array.isArray(d?.hits) ? d.hits : [];
+        } catch { return []; }
+      };
+      const [people, semanticRows, apiHits] = await Promise.all([
+        searchUsers(q).catch(() => []),
+        semanticSearch(q).catch(() => []),
+        fetchServer(),
+      ]);
       if (id !== request.current) return;
       setUsers(people.filter(user => !(user as any).isChild && user.accountType !== 'CHILD'));
       setSemantic(semanticRows || []);
+      setServerHits(apiHits || []);
     }, 220);
-    return () => clearTimeout(timer);
+    return () => { clearTimeout(timer); ctrl?.abort(); };
   }, [query]);
   const results = useMemo(() => {
     const q = normalizePublicSearchQuery(query); if (q.length < 2) return [] as UniversalPlatformResult[];
@@ -60,7 +76,22 @@ export function useUniversalPlatformSearch(query: string) {
     catalogs.discussions.forEach(post => add('DISCUSSION', post, post.id, post.title || 'Discussion post', post.displayName, undefined, [post.title, post.body, post.displayName]));
     catalogs.posts.forEach(post => { const mediaTitles = (post.media || []).map(media => media.title || media.linkPreview?.title || ''); add('POST', post, post.id, post.text.trim().slice(0, 90) || mediaTitles.find(Boolean) || 'Public post', post.authorName, post.contentLabels?.length ? undefined : post.media?.find(media => media.thumbnail)?.thumbnail || post.media?.find(media => media.type === 'PHOTO')?.url, [post.text, post.authorName, ...(post.tags || []), ...mediaTitles]); });
     semantic.forEach(item => { const type: UniversalResultType = item.type === 'BOOK' ? 'BOOK' : item.type === 'ALBUM' ? 'MUSIC' : item.type === 'VIDEO' ? 'VIDEO' : 'ARTICLE'; if (!rows.some(row => row.id === item.id && row.type === type)) rows.push({ id: item.id, title: item.title || item.id, subtitle: item.snippet, type, raw: item, _score: item.score || .5 }); });
+    const rawFor = (hit: SearchHit) => {
+      if (hit.type === 'MUSIC' || hit.type === 'PODCAST' || hit.type === 'BOOK') return catalogs.albums.find(a => a.id === hit.id) ?? hit;
+      if (hit.type === 'VIDEO' || hit.type === 'MOVIE' || hit.type === 'TV') return catalogs.videos.find(v => v.id === hit.id) ?? catalogs.albums.find(a => a.id === hit.id) ?? hit;
+      if (hit.type === 'ARTICLE') return catalogs.articles.find(a => a.id === hit.id) ?? hit;
+      if (hit.type === 'GAME') return catalogs.games.find(g => g.id === hit.id) ?? hit;
+      if (hit.type === 'WORLD') return catalogs.worlds.find(w => w.id === hit.id) ?? hit;
+      if (hit.type === 'APP') return catalogs.apps.find(a => a.id === hit.id) ?? hit;
+      return hit;
+    };
+    serverHits.forEach(hit => {
+      const type = hit.type as UniversalResultType;
+      const existing = rows.find(row => row.id === hit.id && row.type === type);
+      if (existing) existing._score = Math.max(existing._score, hit.score);
+      else rows.push({ id: hit.id, title: hit.title, subtitle: hit.subtitle, thumbnail: hit.thumbnail, type, raw: rawFor(hit), _score: hit.score });
+    });
     return diversifyPublicSearchResults(rows, ORDER, 20, 4);
-  }, [query, catalogs, users, semantic]);
+  }, [query, catalogs, users, semantic, serverHits]);
   return { results, loading: loading && normalizePublicSearchQuery(query).length >= 2 };
 }
