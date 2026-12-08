@@ -12,7 +12,7 @@
 //
 // Server-only. Talks Firestore REST with the caller's service-account headers, like the rest of server.ts.
 
-import { OPS_DATABASE_ID, OPS_MIRRORED_COLLECTIONS, PROD_DATABASE_ID } from './opsCollections';
+import { OPS_MIRRORED_COLLECTIONS, PROD_DATABASE_ID, SECONDARY_DATABASE_IDS } from './opsCollections';
 
 const PROJECT_ID = 'gen-lang-client-0665118474';
 const root = (db: string) => `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/${db}/documents`;
@@ -24,7 +24,7 @@ export type AuthHeaders = () => Promise<Record<string, string>>;
 export const isMirroredPath = (collection: string, id: string) =>
   MIRRORED.has(collection) && !!id && !id.includes('/');
 
-/** Copy plajah-prod/{collection}/{id} into plajah-ops, or delete the copy if the source is gone. */
+/** Copy plajah-prod/{collection}/{id} into every secondary database, or delete the copy if the source is gone. */
 export async function mirrorDoc(authHeaders: AuthHeaders, collection: string, id: string): Promise<'copied' | 'deleted' | 'skipped' | 'error'> {
   if (!isMirroredPath(collection, id)) return 'skipped';
   const h = await authHeaders();
@@ -32,12 +32,12 @@ export async function mirrorDoc(authHeaders: AuthHeaders, collection: string, id
   try {
     const src = await fetch(`${root(PROD_DATABASE_ID)}/${path}`, { headers: h });
     if (src.status === 404) {
-      const del = await fetch(`${root(OPS_DATABASE_ID)}/${path}`, { method: 'DELETE', headers: h });
-      return del.ok || del.status === 404 ? 'deleted' : 'error';
+      const results = await Promise.all(SECONDARY_DATABASE_IDS.map(dbId => fetch(`${root(dbId)}/${path}`, { method: 'DELETE', headers: h })));
+      return results.every(del => del.ok || del.status === 404) ? 'deleted' : 'error';
     }
     if (!src.ok) return 'error';
     const j = await src.json() as { fields?: Record<string, unknown> };
-    // Business seats live on private/staff; the ops rules still read them here, on the mirror only.
+    // Business seats live on private/staff; the secondary rules still read them here, on the mirror only.
     if (collection === 'businessPages') {
       const seats = await fetch(`${root(PROD_DATABASE_ID)}/${path}/private/staff`, { headers: h });
       if (seats.ok) {
@@ -46,10 +46,11 @@ export async function mirrorDoc(authHeaders: AuthHeaders, collection: string, id
       } else if (seats.status !== 404) return 'error';
     }
     // PATCH without an update mask replaces the whole document, so removed fields are removed here too.
-    const put = await fetch(`${root(OPS_DATABASE_ID)}/${path}`, {
-      method: 'PATCH', headers: { ...h, 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: j.fields || {} }),
-    });
-    return put.ok ? 'copied' : 'error';
+    const body = JSON.stringify({ fields: j.fields || {} });
+    const results = await Promise.all(SECONDARY_DATABASE_IDS.map(dbId => fetch(`${root(dbId)}/${path}`, {
+      method: 'PATCH', headers: { ...h, 'Content-Type': 'application/json' }, body,
+    })));
+    return results.every(put => put.ok) ? 'copied' : 'error';
   } catch { return 'error'; }
 }
 
@@ -74,11 +75,15 @@ export async function reconcileMirrors(authHeaders: AuthHeaders): Promise<Record
     const tally = { copied: 0, deleted: 0, errors: 0 };
     out[collection] = tally;
     const h = await authHeaders();
-    const [prodIds, opsIds] = await Promise.all([listIds(h, PROD_DATABASE_ID, collection), listIds(h, OPS_DATABASE_ID, collection)]);
-    if (!prodIds || !opsIds) { tally.errors++; continue; }
+    const [prodIds, ...secLists] = await Promise.all([
+      listIds(h, PROD_DATABASE_ID, collection),
+      ...SECONDARY_DATABASE_IDS.map(dbId => listIds(h, dbId, collection)),
+    ]);
+    if (!prodIds || secLists.some(x => !x)) { tally.errors++; continue; }
     const live = new Set(prodIds);
+    const stale = secLists.flatMap(xs => xs!.filter(x => !live.has(x)));
     // mirrorDoc deletes the copy when its source is missing, so one pass over both sets covers both cases.
-    for (const id of new Set([...prodIds, ...opsIds.filter(x => !live.has(x))])) {
+    for (const id of new Set([...prodIds, ...stale])) {
       const r = await mirrorDoc(authHeaders, collection, id);
       if (r === 'copied') tally.copied++; else if (r === 'deleted') tally.deleted++; else if (r === 'error') tally.errors++;
     }

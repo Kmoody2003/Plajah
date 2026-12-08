@@ -33,7 +33,7 @@ export function parseExpr(toks, start, stopAt) {
       for (; i < toks.length; i++) {
         if (toks[i].t === '(') d++;
         else if (toks[i].t === ')') { if (d === 0) break; d--; }
-        else if (toks[i].t === ',' && d === 0) break;
+        else if ((toks[i].t === ',' || toks[i].t === ';') && d === 0) break;
       }
       return { type: 'path', toks: toks.slice(s, i) };
     }

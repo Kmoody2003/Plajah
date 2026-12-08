@@ -45,13 +45,44 @@ test('let bindings and ternaries survive renaming', () => {
   ].join('\n')));
 });
 
-test('identical allows merge and false allows drop without emptying a block', () => {
+test('identical allows merge, methods collapse, and dead pure-deny leaves drop safely', () => {
   const out = same(wrap([
     'match /x/{id} { allow read: if request.auth != null; allow update: if request.auth != null; allow delete: if false; }',
+    'match /w/{id} { allow create: if request.auth != null; allow update: if request.auth != null; allow delete: if request.auth != null; }',
     'match /locked/{id} { allow read, write: if false; }',
   ].join('\n')));
   assert.match(out, /allow read, update: if/);
-  assert.match(out, /match \/locked\/\{\w+\} \{ allow get: if false; \}/);
+  assert.match(out, /allow write: if/);
+  assert.ok(!/match \/locked\//.test(out), 'dead deny-only leaf block should be pruned when no outer recursive wildcard exists');
+});
+
+test('identical sibling leaf collections fold into one wildcard match with collection guard', () => {
+  const out = same(wrap([
+    'function isAdmin() { return request.auth != null && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }',
+    'match /alpha/{docId} { allow read: if true; allow write: if isAdmin(); }',
+    'match /beta/{docId} { allow read: if true; allow write: if isAdmin(); }',
+    'match /gamma/{docId} { allow read: if true; allow write: if isAdmin(); }',
+  ].join('\n')));
+  assert.ok(!/match \/alpha\//.test(out) && !/match \/beta\//.test(out), 'identical sibling collections should fold');
+  assert.match(out, /in \['alpha', 'beta', 'gamma'\]/);
+});
+
+test('duplicate prefix subcollection matches nest inside their parent and AST idioms round-trip', () => {
+  const out = same(wrap([
+    'function isOwner(u) { return request.auth != null && request.auth.uid == u; }',
+    'match /users/{userId} { allow read: if true; match /a/{id} { allow read, write: if isOwner(userId); } }',
+    'match /users/{userId}/b/{id} { allow read, write: if isOwner(userId); }',
+    'match /users/{userId}/c/{id} { allow read, write: if isOwner(userId); }',
+    'match /items/{id} { allow create: if request.resource.data.ownerId == request.auth.uid && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() < 100; allow update: if resource.data.ownerId == request.auth.uid && request.resource.data.ownerId == resource.data.ownerId && request.resource.data.diff(resource.data).affectedKeys().hasOnly([\'title\']); }',
+  ].join('\n')));
+  // Users subcollections a, b, c all nested under /users/{u} and folded together!
+  assert.match(out, /in \['a', 'b', 'c'\]/);
+});
+
+test('real firestore.ops.rules also compacts to the exact same grants', () => {
+  const min = minifyRules(readFileSync('firestore.ops.rules', 'utf8'));
+  const out = same(min);
+  assert.ok(Buffer.byteLength(out) < Buffer.byteLength(min) * 0.65, 'expected strong ops compaction');
 });
 
 test('generated names never collide with reserved words', () => {

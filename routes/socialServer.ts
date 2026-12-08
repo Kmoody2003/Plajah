@@ -32,14 +32,14 @@ import {
 import { normalizeHashtag } from '../services/postingLogic';
 import { serverSpamCheck, profileCreatedMs } from '../services/trust/serverSpamGate';
 import { recordSecurityEvent } from '../services/securityEvents';
-import { OPS_COLLECTIONS, OPS_DATABASE_ID } from '../services/opsCollections';
+import { dbIdFor } from '../services/opsCollections';
 
 export const socialServerRouter = Router();
 
 const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0665118474';
 const DB_ID = process.env.FIREBASE_DB_ID || 'plajah-prod';
-// Back-office collections (scheduled_posts …) live in plajah-ops — route every path by its first segment.
-const DOC_ROOT = (path: string) => `projects/${PROJECT_ID}/databases/${OPS_COLLECTIONS.has(path.split('/')[0]) ? OPS_DATABASE_ID : DB_ID}/documents`;
+// Back-office & domain collections live in secondary databases — route every path via dbIdFor.
+const DOC_ROOT = (path: string) => `projects/${PROJECT_ID}/databases/${dbIdFor(path, DB_ID)}/documents`;
 const FS = (path: string) => `https://firestore.googleapis.com/v1/${DOC_ROOT(path)}`;
 
 // ── Firestore REST (typed values; nulls kept, undefined dropped) ──────────────

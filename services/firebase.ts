@@ -4,7 +4,7 @@ import { getAuth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../firebase-applet-config.json';
-import { OPS_COLLECTIONS, OPS_DATABASE_ID } from './opsCollections';
+import { dbIdFor, OPS_DATABASE_ID, PROD_DATABASE_ID } from './opsCollections';
 
 const app = initializeApp(firebaseConfig);
 
@@ -51,8 +51,18 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 /** The org back-office database (services/opsCollections.ts). A batch or transaction can't span
  *  databases, so writes touching both go as two commits. */
 export const opsDb = getFirestore(app, OPS_DATABASE_ID);
-/** The database a collection (or 'collection/doc/…' path) lives in. */
-export const dbFor = (collectionOrPath: string) => (OPS_COLLECTIONS.has(collectionOrPath.split('/')[0]) ? opsDb : db);
+const _extraDbs = new Map<string, ReturnType<typeof getFirestore>>([
+  [PROD_DATABASE_ID, db],
+  [firebaseConfig.firestoreDatabaseId, db],
+  [OPS_DATABASE_ID, opsDb],
+]);
+/** The database a collection (or 'collection/doc/…' path) lives in. Scales across any DB in opsCollections.ts. */
+export const dbFor = (collectionOrPath: string) => {
+  const id = dbIdFor(collectionOrPath, firebaseConfig.firestoreDatabaseId);
+  let inst = _extraDbs.get(id);
+  if (!inst) { inst = getFirestore(app, id); _extraDbs.set(id, inst); }
+  return inst;
+};
 export const storage = getStorage(app);
 export const auth = getAuth(app);
 
