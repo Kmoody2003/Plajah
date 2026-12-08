@@ -18,6 +18,7 @@
 // uploaded .cube 3D LUT. Grading runs on WebGL2; if unavailable it passes through.
 
 import type { VTuberHandle } from './vtuber/vtuberEngine';
+import { broadcastFps, getStreamFps, STREAM_HEIGHT, STREAM_WIDTH } from './streamFps';
 import type { AvatarDescriptor } from './vtuber/avatarFactory';
 import type { LensEngine, LensId } from './lenses/lensEngine';
 import type { Collect } from './lenses/auraOrbs';
@@ -90,7 +91,13 @@ const LOOK_FILTERS: Record<LookId, string> = {
   arctic: 'saturate(0.92) contrast(1.08) brightness(1.05) hue-rotate(8deg)',
 };
 
-const HQ: MediaTrackConstraints = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+// 720p default; the frame rate follows the broadcast setting (read when a camera opens).
+const hqCam = (): MediaTrackConstraints => {
+  const fps = broadcastFps();
+  return fps == null
+    ? { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }
+    : { width: { ideal: STREAM_WIDTH }, height: { ideal: STREAM_HEIGHT }, frameRate: { ideal: fps } };
+};
 
 // ── Fun FX layer: emoji particles drawn ON the published output (bursts triggered by the
 //    streamer or the audience, plus continuous ambient effects). Drawn AFTER the grade so
@@ -203,6 +210,7 @@ export class LiveComposer {
   private ambient: AmbientFx = 'none';
   private emitAcc = 0;
   private lastFxT = 0;
+  private nextPaintT = 0;
   private composedFrame = false;
 
   constructor(private onScreenEnded?: () => void) {
@@ -248,7 +256,9 @@ export class LiveComposer {
   }
 
   getStream(): MediaStream {
-    if (!this.out) { this.out = this.canvas.captureStream(30); if (!this.raf) this.loop(); }
+    // No fixed rate: a frame is captured each time the loop paints, so the output follows the
+    // broadcast frame rate (24/30/60) set in services/streamFps — even if it changes mid-stream.
+    if (!this.out) { this.out = this.canvas.captureStream(); if (!this.raf) this.loop(); }
     return this.out;
   }
   getMode() { return this.mode; }
@@ -315,7 +325,7 @@ export class LiveComposer {
   clearLut() { this.useLut = false; }
 
   /** Night mode: real low-light help in the browser. Three layers stacked —
-   *  1) camera: 15fps (≈2× sensor integration time) + max exposure compensation,
+   *  1) camera: stream frame rate (floor 24) + max exposure compensation,
    *  2) temporal frame-blend in draw() (the same trick native night modes use for noise),
    *  3) shader shadow-lift before the look/LUT.
    *  Especially for front cameras, which have far smaller sensors than the rear. */
@@ -333,7 +343,11 @@ export class LiveComposer {
           const neutral = Math.min(Math.max(0, caps.exposureCompensation.min), caps.exposureCompensation.max);
           adv.push({ exposureCompensation: on ? caps.exposureCompensation.max : neutral });
         }
-        await t.applyConstraints({ frameRate: on ? 15 : 30, ...(adv.length ? { advanced: adv } : {}) } as any);
+        // Night no longer drops the camera to 15 fps: that halved the motion rate and (with the frame
+        // blend) made movement smear and lag in the camera view itself. It keeps the stream's frame
+        // rate (floor 24) and leans on exposure compensation + the shader lift for brightness.
+        const fps = broadcastFps() ?? 30;
+        await t.applyConstraints({ frameRate: on ? { ideal: fps, min: Math.min(24, fps) } : fps, ...(adv.length ? { advanced: adv } : {}) } as any);
       } catch { /* per-device — the shader+temporal layers still apply */ }
     }
   }
@@ -482,14 +496,14 @@ export class LiveComposer {
   getFrontTrack(): MediaStreamTrack | null { return this.frontStream?.getVideoTracks()[0] ?? null; }
   private async ensureFront() {
     if (this.frontStream?.getVideoTracks()[0]?.readyState === 'live') return;
-    this.frontStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...HQ, facingMode: 'user' } });
+    this.frontStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...hqCam(), facingMode: 'user' } });
     this.frontEl.srcObject = this.frontStream; await this.frontEl.play().catch(() => {});
   }
   private async ensureRear() {
     if (this.rearStream?.getVideoTracks()[0]?.readyState === 'live') return;
     this.releaseRear();
-    try { this.rearStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...HQ, facingMode: { exact: 'environment' } } }); }
-    catch { this.rearStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...HQ, facingMode: 'environment' } }); }
+    try { this.rearStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...hqCam(), facingMode: { exact: 'environment' } } }); }
+    catch { this.rearStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...hqCam(), facingMode: 'environment' } }); }
     this.rearEl.srcObject = this.rearStream; await this.rearEl.play().catch(() => {});
   }
   private async ensureScreen() {
@@ -621,7 +635,9 @@ export class LiveComposer {
     const c = this.wctx, W = this.work.width, H = this.work.height;
     // Night: skip the clear and blend the new frame over the previous one (exponential
     // moving average) — temporal noise reduction, the core of every native night mode.
-    if (this.night && this.lensId === 'none') c.globalAlpha = 0.62;
+    // 0.62 kept 38% of the previous frame — visible motion trails. 0.82 still averages sensor noise
+    // but lets movement read cleanly.
+    if (this.night && this.lensId === 'none') c.globalAlpha = 0.82;
     else { c.fillStyle = '#000'; c.fillRect(0, 0, W, H); }
     if (this.mode === 'front') coverDraw(c, this.frontEl, 0, 0, W, H);
     else if (this.mode === 'rear') coverDraw(c, this.rearEl, 0, 0, W, H);
@@ -794,10 +810,15 @@ export class LiveComposer {
 
   private loop = () => {
     this.raf = requestAnimationFrame(this.loop);
-    // Cap to ~30fps. RAF fires at 60–120Hz; drawing + WebGL grade + captureStream at that
-    // rate is pure wasted GPU heat when the published/recorded stream is 30fps anyway.
+    // Cap to the broadcast frame rate (24/30/60). RAF fires at 60–120Hz; painting faster than the
+    // stream's rate is pure wasted GPU heat. (-2 ms slack so a 60 Hz display still hits 60 fps.)
+    // Paces on a running schedule (next += interval), not "time since the last paint": paints only land
+    // on display refreshes, so the old check rounded DOWN (24 fps on 60 Hz painted every 50 ms = 20 fps,
+    // 60 fps on 90 Hz = 45 fps) and the encoder then duplicated frames — judder again.
     const t = performance.now();
-    if (t - this.lastFxT < 31) return;
+    const interval = 1000 / getStreamFps();
+    if (t + 1 < this.nextPaintT) return;
+    this.nextPaintT = t - this.nextPaintT > interval ? t + interval : this.nextPaintT + interval;
     try {
       const dt = Math.min(0.05, this.lastFxT ? (t - this.lastFxT) / 1000 : 0.016);
       this.lastFxT = t;

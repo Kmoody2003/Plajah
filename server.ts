@@ -150,6 +150,9 @@ import { telaPdfRouter } from './routes/telaPdf';
 import { createGamerRouter } from './routes/gamerNet';
 import { OWNER_EMAILS } from './services/roleLens';
 import { createGameTelemetryRouter } from './routes/gameTelemetry';
+import { createGameWorldsRouter } from './routes/gameWorlds';
+import { createUserCoursesRouter, restCourseStore } from './routes/userCourses';
+import { fsGetStrict as gwGet, fsList as gwList, fsQuery as gwQuery } from './services/firebaseAdminRest';
 import { liveGamerStore } from './services/gamerNet/liveStore';
 import { verifyIdToken as verifyGamerToken, verifyIdTokenDetailed, fsGetUser as gamerUserDoc } from './services/firebaseAdminRest';
 import { createLiveGameRouter } from './routes/liveGames';
@@ -7257,7 +7260,8 @@ async function startServer() {
   };
   const slotsFor = async (ownerId: string): Promise<EpgSlot[]> => {
     const sched: any = await firestoreRead('fast_channel_schedules', ownerId);
-    const slots: any[] = Array.isArray(sched?.slots) ? sched.slots : [];
+    // A schedule can hold an empty slot (a removed item); one of those must not take the whole guide down.
+    const slots: any[] = Array.isArray(sched?.slots) ? sched.slots.filter(Boolean) : [];
     return slots
       .map(s => ({
         title: s.videoTitle || s.bumperTitle || (s.type === 'AD_BREAK' ? 'Ad Break' : s.type === 'LIVE_INTERRUPT' ? 'Live' : 'Program'),
@@ -7343,7 +7347,7 @@ async function startServer() {
   };
   const rawSlotsFor = async (ownerId: string): Promise<any[]> => {
     const sched: any = await firestoreRead('fast_channel_schedules', ownerId);
-    return Array.isArray(sched?.slots) ? sched.slots : [];
+    return Array.isArray(sched?.slots) ? sched.slots.filter(Boolean) : [];
   };
 
   // GET /api/fast/lineup.m3u8 — standards M3U channel lineup (companion to epg.xml; tvg-id matches).
@@ -16766,6 +16770,35 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
         get: (collection, id) => firestoreGetDeep(collection, id),
       },
     }));
+  // Games <-> Plajah Worlds (routes/gameWorlds.ts, services/gameWorldBridge.ts): Studio stories, campaign milestones, festival /
+  // store events into a world's lore and timeline; a world back out as Game Studio cast, briefs and beats. Admin only (Game
+  // Studio is admin-only); writes use the service account, so no Firestore rules change. Lists read strictly: a failed read
+  // aborts the sync instead of looking like an empty world.
+  app.use('/api/admin/game-worlds', apiLimiter, express.json({ limit: '256kb' }), createGameWorldsRouter({
+    adminGate: [authMiddleware, requireVerifiedAdmin],
+    store: {
+      get: gwGet,
+      list: c => gwList(c, { maxDocs: 5000, strict: true }),
+      set: async (p, d) => { if (!(await fsSet(p, d))) throw new Error(`write ${p} failed`); },
+      patch: async (p, d) => { if (!(await fsPatch(p, d))) throw new Error(`write ${p} failed`); },
+    },
+    telemetryGet: (collection, id) => firestoreGetDeep(collection, id),
+    products: async worldId => (await gwQuery('storeProducts', [{ field: 'worldId', value: worldId }], 200)).map(d => ({ ...d.data, id: d.id }) as any),
+  }));
+  // User-made courses (routes/userCourses.ts, services/gamestudio/userTemplates.ts): a user's own copy of the one user
+  // template (a Kith Kart course) published under their account and shown as user-made. First-party games can't be
+  // published; writes go through the service account into userGameCourses (no client rule allows it).
+  app.use('/api/games/user-courses', apiLimiter, express.json({ limit: '512kb' }), createUserCoursesRouter({
+    store: restCourseStore({ get: gwGet, set: fsSet, patch: fsPatch, query: gwQuery }),
+    auth: authMiddleware,
+    optionalAuth: async (req: any, _res, next) => {
+      const h = req.headers.authorization;
+      if (h?.startsWith('Bearer ')) { const v = await verifyFirebaseToken(h.slice(7)).catch(() => null); if (v) { req.uid = v.uid; req.isAnonymous = v.isAnonymous; req.email = v.email; req.emailVerified = v.emailVerified === true; } }
+      next();
+    },
+    isAdmin: isPlatformAdminReq,
+    ownerName: async uid => { const u = await gwGet(`users/${uid}`).catch(() => null); return typeof u?.displayName === 'string' ? u.displayName : undefined; },
+  }));
   // Plajah Gamer Network: profiles, gamer ledger, matchmaking, refereed matches, leaderboards (routes/gamerNet.ts, docs/GAMER_NETWORK.md).
   const gamerRouter = createGamerRouter({
     store: liveGamerStore(restCas),

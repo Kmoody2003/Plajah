@@ -93,8 +93,8 @@ export function buildTrackFeatures(scene: T.Scene, def: CourseDef): TrackFeature
  const disposables: {dispose(): void}[] = [];
  const std = (o: T.MeshStandardMaterialParameters) => { const m = new T.MeshStandardMaterial(o); disposables.push(m); return m; };
  const phys = (o: T.MeshPhysicalMaterialParameters) => { const m = new T.MeshPhysicalMaterial(o); disposables.push(m); return m; };
- const lavaWorld = def.id === 'ember-ridge';
- const gapIsWater = !lavaWorld && def.id !== 'dune-canyon';
+ const lavaWorld = def.theme === 'ember-ridge';
+ const gapIsWater = !lavaWorld && def.theme !== 'dune-canyon';
 
  // ---------- ROAD BARRIERS (both edges, broken at gaps, tunnels supply their own walls) ----------
  const barrierMat = std({color: def.copingColor, roughness: .55, metalness: .2});
@@ -149,7 +149,7 @@ export function buildTrackFeatures(scene: T.Scene, def: CourseDef): TrackFeature
    const span = lipF.position.distanceTo(landF.position);
    const liquid = lavaWorld
     ? std({color: '#ff4a12', emissive: '#ff3a00', emissiveIntensity: 2.2, roughness: .6})
-    : gapIsWater ? phys({color: def.id === 'polar-vortex' ? '#7fd8ff' : def.id === 'abyssal-trench' ? '#0a6aa8' : '#2fa8c8', roughness: .06, metalness: .1, transmission: 0, transparent: true, opacity: .86, clearcoat: 1, envMapIntensity: 1.6})
+    : gapIsWater ? phys({color: def.theme === 'polar-vortex' ? '#7fd8ff' : def.theme === 'abyssal-trench' ? '#0a6aa8' : '#2fa8c8', roughness: .06, metalness: .1, transmission: 0, transparent: true, opacity: .86, clearcoat: 1, envMapIntensity: 1.6})
     : std({color: '#c97a3a', roughness: 1});
    liquidMats.push(liquid);
    const pool = new T.Mesh(new T.PlaneGeometry(64, span + 40, 24, 24), liquid);
@@ -335,7 +335,7 @@ export function buildTrackFeatures(scene: T.Scene, def: CourseDef): TrackFeature
  }
 
  // ---------- SHORTCUTS ----------
- const dirtTex = noiseTexture(lavaWorld ? '#3a2620' : def.id === 'polar-vortex' ? '#c8dcea' : def.id === 'abyssal-trench' ? '#1e3a52' : '#8a5a34', ['rgba(0,0,0,.25)', 'rgba(255,240,220,.12)', 'rgba(60,30,10,.3)'], 256, 5000, 1);
+ const dirtTex = noiseTexture(lavaWorld ? '#3a2620' : def.theme === 'polar-vortex' ? '#c8dcea' : def.theme === 'abyssal-trench' ? '#1e3a52' : '#8a5a34', ['rgba(0,0,0,.25)', 'rgba(255,240,220,.12)', 'rgba(60,30,10,.3)'], 256, 5000, 1);
  disposables.push(dirtTex);
  const dirtMat = std({map: dirtTex, roughness: 1, metalness: 0});
  const fenceMat = std({color: '#e8d6b4', roughness: .8});
@@ -361,7 +361,7 @@ export function buildTrackFeatures(scene: T.Scene, def: CourseDef): TrackFeature
  // ---------- OBSTACLES ----------
  interface ObstacleView { o: Obstacle; obj: T.Object3D; parts: Record<string, T.Object3D>; frame: Frame; }
  const obstacleViews: ObstacleView[] = [];
- const stoneTex = noiseTexture(lavaWorld ? '#3a2a26' : def.id === 'polar-vortex' ? '#a8d4f0' : '#8a7f78', ['rgba(0,0,0,.3)', 'rgba(255,255,255,.1)'], 128, 1400, 1); disposables.push(stoneTex);
+ const stoneTex = noiseTexture(lavaWorld ? '#3a2a26' : def.theme === 'polar-vortex' ? '#a8d4f0' : '#8a7f78', ['rgba(0,0,0,.3)', 'rgba(255,255,255,.1)'], 128, 1400, 1); disposables.push(stoneTex);
  const stoneMat = std({map: stoneTex, roughness: .9, metalness: .05, color: '#ffffff'});
  const eyeMat = std({color: def.accent, emissive: def.accent, emissiveIntensity: 3});
  const metalMat = std({color: '#5a5a66', roughness: .35, metalness: .85});
@@ -385,7 +385,7 @@ export function buildTrackFeatures(scene: T.Scene, def: CourseDef): TrackFeature
    obj.add(gantry);
    const arm = new T.Group(); arm.position.y = 13.6;
    const chain = new T.Mesh(new T.CylinderGeometry(.12, .12, 11.6, 6), metalMat); chain.position.y = -5.8; arm.add(chain);
-   const ball = new T.Mesh(new T.IcosahedronGeometry(1.7, 1), def.id === 'crestfall-gardens' ? std({color: '#ff7a3a', emissive: '#ff5a1a', emissiveIntensity: 1.2, roughness: .4}) : spikeMat);
+   const ball = new T.Mesh(new T.IcosahedronGeometry(1.7, 1), def.theme === 'crestfall-gardens' ? std({color: '#ff7a3a', emissive: '#ff5a1a', emissiveIntensity: 1.2, roughness: .4}) : spikeMat);
    ball.position.y = -12.2; ball.castShadow = true; arm.add(ball);
    for (let k = 0; k < 12; k++) { const sp = new T.Mesh(new T.ConeGeometry(.28, 1.1, 6), spikeMat); const d = new T.Vector3().setFromSphericalCoords(1, Math.acos(1 - 2 * (k + .5) / 12), k * 2.4); sp.position.copy(ball.position).addScaledVector(d, 1.8); sp.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), d); arm.add(sp); }
    parts.arm = arm; obj.add(arm);
@@ -397,7 +397,7 @@ export function buildTrackFeatures(scene: T.Scene, def: CourseDef): TrackFeature
    const ring = new T.Mesh(new T.TorusGeometry(o.width * .09, .12, 6, 24), eyeMat); ring.rotation.x = Math.PI / 2; ring.position.y = .22; obj.add(ring);
    const plume = new T.Mesh(new T.ConeGeometry(o.width * .085, 9, 14, 1, true), hotMat); plume.position.y = 4.5; plume.rotation.x = Math.PI; parts.plume = plume; obj.add(plume);
   } else {
-   const slick = new T.Mesh(new T.CircleGeometry(o.width * .1, 24), phys({color: def.id === 'crestfall-gardens' ? '#ff9ad0' : '#1a1020', roughness: .05, clearcoat: 1, iridescence: 1, transparent: true, opacity: .85}));
+   const slick = new T.Mesh(new T.CircleGeometry(o.width * .1, 24), phys({color: def.theme === 'crestfall-gardens' ? '#ff9ad0' : '#1a1020', roughness: .05, clearcoat: 1, iridescence: 1, transparent: true, opacity: .85}));
    slick.rotation.x = -Math.PI / 2; slick.position.y = .04; obj.add(slick);
   }
   root.add(obj);
@@ -441,7 +441,7 @@ export function buildTrackFeatures(scene: T.Scene, def: CourseDef): TrackFeature
      const b = v.parts.ball as T.Mesh; b.position.y = 1.9; b.rotation.z = -st.lane * .18 / 1.9;
     } else if (v.o.kind === 'fire-jet') {
      const plume = v.parts.plume as T.Mesh; plume.scale.set(1, Math.max(.02, st.amount), 1); plume.position.y = 4.5 * Math.max(.02, st.amount); plume.visible = st.amount > .02;
-     if (fx && st.amount > .5) fx.emit('flame', f.position.clone().addScaledVector(f.normal, .4), f.normal.clone().multiplyScalar(14), 3, lavaWorld ? '#ff5a1a' : def.id === 'dune-canyon' ? '#ffcf8a' : '#ffa040', 2.4);
+     if (fx && st.amount > .5) fx.emit('flame', f.position.clone().addScaledVector(f.normal, .4), f.normal.clone().multiplyScalar(14), 3, lavaWorld ? '#ff5a1a' : def.theme === 'dune-canyon' ? '#ffcf8a' : '#ffa040', 2.4);
      else if (fx && st.amount > 0 && Math.random() < .3) fx.emit('smoke', f.position.clone().addScaledVector(f.normal, .4), f.normal.clone().multiplyScalar(3), 1);
     }
    }

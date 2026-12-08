@@ -14,6 +14,8 @@ import { CrowdLight, relayWanted } from '../../services/emotes/emoteEngine';
 import { EmoteStage } from '../../services/emotes/emoteStage';
 import { CrowdRoomLights, saveStreamEmoteSettings, useChorusAuthority, useEmoteRelay, useEmoteSender, useStreamEmoteFeed } from '../../services/emotes/emoteLive';
 import { EmoteOverlay, type EmoteOverlayHandle } from './EmoteOverlay';
+import { doc, updateDoc } from 'firebase/firestore';
+import { db } from '../../services/firebase';
 
 export interface LiveEmoteLayerHandle {
   send: (def: EmoteDef, n?: number) => void;
@@ -66,10 +68,13 @@ export const LiveEmoteLayer = forwardRef<LiveEmoteLayerHandle, LiveEmoteLayerPro
       onEmote: (def, n, uid, mine) => {
         if (host) { chorusVote(def, uid, c => showChorus(def, c.tier, c.count)); relay(def, n); }
         if (mine) return;                                   // already drawn when tapped
-        if (!host && settingsRef.current.bake) { crowd.add(def.gel, n); return; }   // it's in the video
+        // Only skip drawing when the host is REALLY baking emotes into the video. Keying this off the
+        // `bake` switch alone hid every emote from the audience whenever the effects engine wasn't
+        // running (or the video hadn't started) — emotes then only showed on the broadcaster's side.
+        if (!host && settingsRef.current.bakeLive) { crowd.add(def.gel, n); return; }   // it's in the video
         show(def, n);
       },
-      onChorus: (c, def) => { if (!host && !settingsRef.current.bake) showChorus(def, c.tier, c.count); },
+      onChorus: (c, def) => { if (!host && !settingsRef.current.bakeLive) showChorus(def, c.tier, c.count); },
     }, role);
     settingsRef.current = settings;
     useEffect(() => { onSettings?.(settings); }, [settings, onSettings]);
@@ -80,6 +85,14 @@ export const LiveEmoteLayer = forwardRef<LiveEmoteLayerHandle, LiveEmoteLayerPro
       const want = relayWanted(audience, !!settings.relay);
       if (want !== !!settings.relay) saveStreamEmoteSettings(streamId, { ...settings, relay: want }).catch(() => {});
     }, [host, streamId, audience, settings]);
+
+    // host: tell viewers whether emotes are actually in the published frame right now
+    const bakingNow = host && !!settings.bake && !!composer;
+    useEffect(() => {
+      if (!host || !streamId) return;
+      if (bakingNow === !!settings.bakeLive) return;
+      updateDoc(doc(db, 'streams', streamId), { emoteBakeLive: bakingNow }).catch(() => {});
+    }, [host, streamId, bakingNow, settings.bakeLive]);
 
     // layer switches from the stream settings
     const layers = { crowdLight: settings.crowdLight !== false, chorus: settings.chorus !== false, summons: settings.summons !== false };

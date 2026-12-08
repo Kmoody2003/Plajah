@@ -58,7 +58,8 @@ import { publishLiveDiscovery, endLiveDiscovery, endLiveDiscoveryByStream, saveS
 import { HEARTBEAT_INTERVAL_MS } from '../services/liveFeedLiveness';
 import { buildShareUrl } from '../services/deepLinkService';
 import { useRtcSession } from '../hooks/useRtcSession';
-import { HQ_AUDIO, tuneVideoTrack } from '../services/rtcCore';
+import { HQ_AUDIO, IS_MOBILE_DEVICE, tuneVideoTrack } from '../services/rtcCore';
+import { beginBroadcastProfile, endBroadcastProfile, fpsBitrateFactor, setStreamFps, STREAM_FPS_OPTIONS, type StreamFps } from '../services/streamFps';
 import { CameraRig, isPhoneLike, type RigState } from '../services/camera/cameraRig';
 import { CameraProblem, CameraSheet, LensPills, LensRow, SheetToggle } from './live/CameraDeck';
 import { set as idbSet } from 'idb-keyval';
@@ -154,15 +155,25 @@ function useLiveChat(streamId: string | null) {
   return msgs;
 }
 
-async function sendChat(streamId: string, text: string) {
+/** Sends a chat line. Resolves to null on success, or a message to show — never fails silently
+ *  (a signed-out viewer or a rejected write used to just make the message vanish). */
+async function sendChat(streamId: string, text: string): Promise<string | null> {
   const user = auth.currentUser;
-  if (!user || !text.trim()) return;
-  await addDoc(collection(db, 'streams', streamId, 'chat'), {
-    user: user.displayName || 'Viewer',
-    text: text.trim(),
-    ts: Date.now(),
-    uid: user.uid,
-  });
+  const body = text.trim().slice(0, 500);
+  if (!body) return null;
+  if (!user) return 'Sign in to chat.';
+  try {
+    await addDoc(collection(db, 'streams', streamId, 'chat'), {
+      user: user.displayName || 'Viewer',
+      text: body,
+      ts: Date.now(),
+      uid: user.uid,
+    });
+    return null;
+  } catch (e: any) {
+    console.warn('[live chat] send failed', e?.code || e?.message);
+    return e?.code === 'permission-denied' ? "You can't chat in this stream." : "Message didn't send — check your connection and try again.";
+  }
 }
 
 // ─── Audience emotes + polls (Twitch-style, on the same Firestore rails as chat) ──────
@@ -421,7 +432,6 @@ const CameraProControls: React.FC<{ track: MediaStreamTrack | null }> = ({ track
   const [caps, setCaps] = useState<any>(null);
   const [vals, setVals] = useState<Record<string, number>>({});
   const [torch, setTorch] = useState(false);
-  const [fps, setFps] = useState(30);
 
   useEffect(() => {
     if (!track || track.kind !== 'video') { setCaps(null); return; }
@@ -431,7 +441,7 @@ const CameraProControls: React.FC<{ track: MediaStreamTrack | null }> = ({ track
       setCaps(c);
       const v: Record<string, number> = {};
       PRO_CAPS.forEach(({ key }) => { if (c[key]) v[key] = typeof s[key] === 'number' ? s[key] : c[key].min; });
-      setVals(v); setTorch(!!s.torch); setFps(Math.round(s.frameRate || 30));
+      setVals(v); setTorch(!!s.torch);
     } catch { setCaps(null); }
   }, [track]);
 
@@ -439,15 +449,15 @@ const CameraProControls: React.FC<{ track: MediaStreamTrack | null }> = ({ track
   const apply = (adv: any) => { track.applyConstraints({ advanced: [adv] }).catch(() => {}); };
   const numeric = caps ? PRO_CAPS.filter(({ key }) => caps[key] && typeof caps[key].min === 'number' && caps[key].max > caps[key].min) : [];
   const hasTorch = !!caps?.torch;
-  const has60 = caps && !Array.isArray(caps.frameRate) && (caps.frameRate?.max ?? 0) >= 50;
-  if (!numeric.length && !hasTorch && !has60) return <p className="text-[11px] text-white/40 px-3 py-2">This camera doesn't expose manual controls in the browser.</p>;
+  // Frame rate lives in the stream picker (24/30/60), which sets it for the whole pipeline — a
+  // camera-only switch here left the program/encoder at another rate (judder).
+  if (!numeric.length && !hasTorch) return <p className="text-[11px] text-white/40 px-3 py-2">This camera doesn't expose manual controls in the browser.</p>;
 
   return (
     <div className="px-1 pb-1 space-y-3">
-      {(hasTorch || has60) && (
+      {hasTorch && (
         <div className="flex gap-2">
-          {hasTorch && <button onClick={() => { const t = !torch; setTorch(t); apply({ torch: t }); }} className={`flex-1 py-2 rounded-lg text-[11px] font-bold ${torch ? 'bg-orange-500 text-black' : 'bg-white/8 text-white'}`}>Torch {torch ? 'on' : 'off'}</button>}
-          {has60 && [30, 60].map(f => <button key={f} onClick={() => { setFps(f); track.applyConstraints({ frameRate: f }).catch(() => {}); }} className={`flex-1 py-2 rounded-lg text-[11px] font-bold ${fps === f ? 'bg-orange-500 text-black' : 'bg-white/8 text-white'}`}>{f} fps</button>)}
+          <button onClick={() => { const t = !torch; setTorch(t); apply({ torch: t }); }} className={`flex-1 py-2 rounded-lg text-[11px] font-bold ${torch ? 'bg-orange-500 text-black' : 'bg-white/8 text-white'}`}>Torch {torch ? 'on' : 'off'}</button>
         </div>
       )}
       {numeric.map(({ key, label, mode }) => {
@@ -581,6 +591,10 @@ export const LiveViewer: React.FC<{
 
 function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio, initialTitle, programOverlay, onLive }: { onClose: () => void; clubId?: string; isPrivate?: boolean; liveOverlay?: (streamId: string) => React.ReactNode; onOpenStudio?: () => void; initialTitle?: string; programOverlay?: (ctx: CanvasRenderingContext2D, W: number, H: number, dt: number) => void; onLive?: (streamId: string) => void }) {
   const [step, setStep] = useState<'setup' | 'live' | 'ended'>('setup');
+  // Broadcast frame rate (24/30/60, default 30) at 720p — one setting for the whole pipeline.
+  const [streamFps, setStreamFpsState] = useState<StreamFps>(() => { setStreamFps(30); beginBroadcastProfile(); return 30; });
+  useEffect(() => { beginBroadcastProfile(); return () => endBroadcastProfile(); }, []);
+  const [fpsNote, setFpsNote] = useState('');
   const [title, setTitle] = useState(initialTitle ?? '');
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
@@ -663,6 +677,68 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
   const composerPublishedRef = useRef(false);
   const rigFacingRef = useRef<string>('user');
   const lastTapRef = useRef(0);      // double-tap-to-flip detector (onDoubleClick doesn't fire on mobile touch)
+  // Pinch-to-zoom: two fingers on the preview drive the rig's virtual zoom (.5 ultra-wide → 1 → tele).
+  const pinchPtsRef = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<{ d0: number; z0: number } | null>(null);
+  const pinchedRef = useRef(false);   // a pinch just ended → its finger-lift isn't a tap
+  const [zoomBadge, setZoomBadge] = useState<string | null>(null);
+  const zoomBadgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showZoom = (v: number) => {
+    setZoomBadge(`${v < 1 ? v.toFixed(1).replace(/^0/, '') : v.toFixed(1)}×`);
+    if (zoomBadgeTimer.current) clearTimeout(zoomBadgeTimer.current);
+    zoomBadgeTimer.current = setTimeout(() => setZoomBadge(null), 900);
+  };
+  const pinchDist = () => { const [a, b] = [...pinchPtsRef.current.values()]; return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0; };
+  // With effects on, the composer owns the camera: pinch drives that track's hardware zoom directly.
+  const fxCamZoom = (): { track: MediaStreamTrack; min: number; max: number; value: number } | null => {
+    const t = composerPublishedRef.current ? composerRef.current?.getActiveCameraTrack() : null;
+    const c: any = t?.getCapabilities?.() ?? {};
+    if (!t || !c.zoom || typeof c.zoom.max !== 'number') return null;
+    return { track: t, min: c.zoom.min ?? 1, max: Math.min(c.zoom.max, 10), value: (t.getSettings() as any).zoom ?? c.zoom.min ?? 1 };
+  };
+  const fxZoomBusy = useRef(false);
+  const fxZoomWant = useRef<number | null>(null);
+  const fxZoomTo = (track: MediaStreamTrack, v: number) => {
+    fxZoomWant.current = v;
+    if (fxZoomBusy.current) return;
+    fxZoomBusy.current = true;
+    const step = () => {
+      const z = fxZoomWant.current; fxZoomWant.current = null;
+      if (z == null) { fxZoomBusy.current = false; return; }
+      track.applyConstraints({ advanced: [{ zoom: z } as any] }).catch(() => {}).finally(() => requestAnimationFrame(step));
+    };
+    step();
+  };
+  const onPreviewPointerDown = (e: React.PointerEvent) => {
+    pinchPtsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinchPtsRef.current.size !== 2) return;
+    const fx = fxCamZoom();
+    const z0 = fx ? fx.value : (!composerPublishedRef.current && rigRef.current ? rigRef.current.virtualZoom() : null);
+    if (z0 == null) return;
+    pinchRef.current = { d0: Math.max(1, pinchDist()), z0 };
+    pinchedRef.current = true;
+  };
+  const onPreviewPointerMove = (e: React.PointerEvent) => {
+    if (!pinchPtsRef.current.has(e.pointerId)) return;
+    pinchPtsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const p = pinchRef.current;
+    if (!p || pinchPtsRef.current.size < 2) return;
+    const fx = fxCamZoom();
+    if (fx) {
+      const v = Math.min(fx.max, Math.max(fx.min, p.z0 * (pinchDist() / p.d0)));
+      fxZoomTo(fx.track, v); showZoom(v);
+      return;
+    }
+    const rig = rigRef.current;
+    if (!rig || composerPublishedRef.current) return;
+    const { min, max } = rig.zoomRange();
+    const v = Math.min(max, Math.max(min, p.z0 * (pinchDist() / p.d0)));
+    rig.zoomTo(v); showZoom(v);
+  };
+  const onPreviewPointerEnd = (e: React.PointerEvent) => {
+    pinchPtsRef.current.delete(e.pointerId);
+    if (pinchPtsRef.current.size < 2) pinchRef.current = null;
+  };
   const [camMode, setCamMode] = useState<ComposerMode>('front');
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [lensRowOpen, setLensRowOpen] = useState(false);
@@ -1198,6 +1274,24 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
 
   // (Recording is handled by the rtcCore backbone — rtc.startRecording/stopRecording.)
 
+  const [hostChatError, setHostChatError] = useState<string | null>(null);
+  const hostSendChat = () => {
+    const text = chatInput;
+    if (!text.trim()) return;
+    setChatInput(''); setHostChatError(null);
+    sendChat(streamId, text).then(err => { if (err) { setHostChatError(err); setChatInput(t => t || text); } });
+  };
+
+  const pickFps = (f: StreamFps) => {
+    setStreamFps(f); setStreamFpsState(f);
+    // The physical camera first (when effects are on, rtc's track is the composer canvas, which has no real fps).
+    const cams = [composerRef.current?.getActiveCameraTrack?.(), rtc.localStream?.getVideoTracks()[0]].filter(Boolean) as MediaStreamTrack[];
+    Promise.all(cams.map(t => t.applyConstraints({ frameRate: { ideal: f } }).catch(() => {}))).then(() => {
+      const got = Math.round(cams[0]?.getSettings?.().frameRate || f);
+      setFpsNote(f === 60 && got < 50 ? `This camera tops out at ${got} fps — streaming at ${got}.` : '');
+    });
+  };
+
   const goLive = async () => {
     const user = auth.currentUser;
     if (!user) { setGoLiveError('Sign in to go live.'); return; }
@@ -1247,7 +1341,13 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
     // stream needs no big device upload. The on-device sink stays as the high-quality backup.
     try { cloudSinkRef.current = startCloudRecording({ streamId: id, mime: 'video/webm' }); } catch { cloudSinkRef.current = null; }
     // Feed every chunk to BOTH sinks (cloud primary + local backup). Always request onData now.
-    rtc.startRecording({ onData: c => { localSinkRef.current?.write(c); cloudSinkRef.current?.write(c); } });
+    // Program/recording canvas runs at the broadcast rate (it was a fixed 24 fps, which the relay then
+    // re-timed to 30 — the judder viewers saw). Bitrate scales with the rate.
+    rtc.startRecording({
+      fps: streamFps,
+      videoBitsPerSecond: Math.round((IS_MOBILE_DEVICE ? 2_500_000 : 6_000_000) * fpsBitrateFactor(streamFps)),
+      onData: c => { localSinkRef.current?.write(c); cloudSinkRef.current?.write(c); },
+    });
     if (!isPrivate && !clubId) {
       relayRef.current?.stop();
       relayRef.current = startMuxRelay({
@@ -1255,6 +1355,10 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
         program: () => rtc.programStream(),
         getToken: () => auth.currentUser?.getIdToken() ?? Promise.resolve(null),
         onStatus: (st, d) => { setRelayStatus(st); setRelayDetail(d || ''); },
+        // Phones share one (often cellular) uplink with the live recording upload — a lighter relay
+        // keeps the audience feed flowing instead of backing up and restarting.
+        videoBitsPerSecond: Math.round((IS_MOBILE_DEVICE ? 1_600_000 : 2_500_000) * fpsBitrateFactor(streamFps)),
+        fps: streamFps,
       });
     }
 
@@ -1492,7 +1596,13 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
         autoPlay
         muted
         playsInline
+        onPointerDown={onPreviewPointerDown}
+        onPointerMove={onPreviewPointerMove}
+        onPointerCancel={onPreviewPointerEnd}
         onPointerUp={e => {
+          onPreviewPointerEnd(e);
+          // The fingers lifting at the end of a pinch are not taps (no accidental double-tap flip).
+          if (pinchedRef.current) { if (pinchPtsRef.current.size === 0) pinchedRef.current = false; lastTapRef.current = 0; return; }
           // Aura lens: a tap that lands on an orb collects it (and is NOT the first half of a flip double-tap).
           if (lensId === 'aura' && composerRef.current) {
             const pt = tapToFrame(e, e.currentTarget, mirror, previewFit);
@@ -1506,8 +1616,12 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
           else { lastTapRef.current = now; }
         }}
         className={`absolute top-0 left-0 right-0 w-full ${previewFit === 'cover' ? 'object-cover' : 'object-contain'} bg-black transition-[height,filter] duration-200`}
-        style={{ height: step === 'live' && (showChat || modeMenuOpen) ? `calc(100% - ${bottomH}px)` : '100%', transform: mirror ? 'scaleX(-1)' : 'none', filter: rigState.phase === 'opening' ? 'blur(14px) brightness(.8)' : 'none' }}
+        style={{ height: step === 'live' && (showChat || modeMenuOpen) ? `calc(100% - ${bottomH}px)` : '100%', transform: mirror ? 'scaleX(-1)' : 'none', filter: rigState.phase === 'opening' ? 'blur(14px) brightness(.8)' : 'none', touchAction: 'none' }}
       />
+      {zoomBadge && (
+        <div className="absolute left-1/2 -translate-x-1/2 z-[7] pointer-events-none px-3 py-1.5 rounded-full bg-black/55 backdrop-blur text-[14px] font-black text-amber-300"
+          style={{ top: '42%' }}>{zoomBadge}</div>
+      )}
       {(permError || rigState.phase === 'failed') && step !== 'ended' && (
         <CameraProblem message={rigState.error || permError}
           onRetry={() => { setPermError(''); if (rigState.phase === 'failed') void rigRef.current?.retry(); else rtc.rejoin(); }} onClose={onClose} />
@@ -1563,6 +1677,16 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
               {(goLiveError || fxError || rigState.error) && (
                 <button onClick={() => { setFxError(null); }} className="text-[12px] font-semibold text-white bg-red-500/85 rounded-xl px-3 py-2 text-center">{goLiveError || fxError || rigState.error}</button>
               )}
+              <div className="flex items-center justify-center gap-1.5" role="radiogroup" aria-label="Frame rate">
+                <span className="text-[11px] font-semibold text-white/70 mr-1 drop-shadow">720p</span>
+                {STREAM_FPS_OPTIONS.map(f => (
+                  <button key={f} type="button" role="radio" aria-checked={streamFps === f} onClick={() => pickFps(f)}
+                    className={`px-3 py-1.5 rounded-full text-[12px] font-bold backdrop-blur ${streamFps === f ? 'bg-white text-black' : 'bg-black/40 text-white'}`}>
+                    {f} fps
+                  </button>
+                ))}
+              </div>
+              {fpsNote && <p className="text-[11px] text-amber-300 text-center drop-shadow">{fpsNote}</p>}
               <button onClick={goLive} disabled={!rtc.localStream}
                 className="w-full py-3.5 rounded-full bg-red-500 active:scale-[.98] transition-transform font-bold text-white text-[15px] flex items-center justify-center gap-2 disabled:opacity-50">
                 <Radio size={17} /> Go Live
@@ -1870,16 +1994,17 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
                     ))}
                     <div ref={chatEndRef} />
                   </div>
+                  {hostChatError && <p className="px-4 pt-2 text-[11px] text-amber-300">{hostChatError}</p>}
                   <div className="flex items-center gap-2 px-4 py-3 border-t border-white/10 shrink-0">
                     <input
                       value={chatInput}
                       onChange={e => setChatInput(e.target.value)}
-                      onKeyDown={e => { if (e.key === 'Enter' && chatInput.trim()) { sendChat(streamId, chatInput); setChatInput(''); } }}
+                      onKeyDown={e => { if (e.key === 'Enter') hostSendChat(); }}
                       placeholder="Say something…"
                       className="flex-1 bg-white/10 border border-white/15 rounded-full px-4 py-2.5 text-sm text-white placeholder-white/30 focus:outline-none"
                     />
                     <button
-                      onClick={() => { if (chatInput.trim()) { sendChat(streamId, chatInput); setChatInput(''); } }}
+                      onClick={hostSendChat}
                       className="w-10 h-10 rounded-full bg-orange-500 flex items-center justify-center shrink-0"
                     >
                       <Send size={16} className="text-white" />
@@ -2316,6 +2441,9 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   const [viewerCount, setViewerCount] = useState(0);
   const [reactions, setReactions] = useState<Reaction[]>([]);
   const [muted, setMuted] = useState(false);
+  // Mobile browsers block autoplay WITH sound, which left the audience on a black, paused video.
+  // We always start playback (muted if we must) and offer a one-tap unmute.
+  const [needsUnmute, setNeedsUnmute] = useState(false);
   const [liked, setLiked] = useState(false);
   // Viewer-side lens: filters what THIS viewer sees; never changes the broadcast.
   const [lensId, setLensId] = useState<LensId>('none');
@@ -2353,7 +2481,21 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   const [muxLive, setMuxLive] = useState<{ playbackId?: string; playbackUrl?: string; state?: string } | null>(null);
   const hlsSource = muxLive?.playbackUrl || muxLive?.playbackId || '';
   const [hlsFailed, setHlsFailed] = useState(false);
-  const onMux = !isGuest && !hlsFailed && !!hlsSource && (muxLive?.state === 'live' || muxLive?.state === 'reconnecting');
+  // The CDN (Bunny) program is WARMED on its own hidden <video> while the viewer keeps the direct
+  // feed. Only once that HLS video is really playing do we switch over and drop the direct feed —
+  // switching on the doc flag alone left viewers on a black screen while the first segments loaded
+  // (or forever, when the CDN wasn't serving yet). If HLS stalls, the direct feed comes back.
+  const hlsWanted = !isGuest && !hlsFailed && !!hlsSource && (muxLive?.state === 'live' || muxLive?.state === 'reconnecting');
+  const [hlsPlaying, setHlsPlaying] = useState(false);
+  const onMux = hlsWanted && hlsPlaying;
+  const hlsVideoRef = useRef<HTMLVideoElement>(null);
+  const onMuxRef = useRef(false); onMuxRef.current = onMux;
+  // A failed HLS attempt falls back to direct, then tries the CDN again shortly after.
+  useEffect(() => {
+    if (!hlsFailed) return;
+    const t = setTimeout(() => setHlsFailed(false), 20_000);
+    return () => clearTimeout(t);
+  }, [hlsFailed]);
   usePresence(streamLive ? `live_${streamId}` : null);   // the host counts Mux viewers from presence
 
   // 'stage' topology: normally a recv-only viewer, but once the host brings me on I re-key as a
@@ -2520,23 +2662,87 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   // stage there are multiple publishers; the first could be a guest). Falls back to any stream.
   // Mux program → the same <video> (lenses, emotes and taps stay bound to it).
   useEffect(() => {
-    const v = videoRef.current;
-    if (!onMux || !v || !hlsSource) return;
-    const detach = attachLiveHls(v, hlsSource, () => setHlsFailed(true));
-    setConnected(true); setConnecting(false);
-    return detach;
-  }, [onMux, hlsSource]);
+    const v = hlsVideoRef.current;
+    if (!hlsWanted || !v || !hlsSource) return;
+    v.muted = true;                                   // warm-up is silent; sound follows the switch
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearStall = () => { if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; } };
+    const onPlaying = () => { clearStall(); setHlsPlaying(true); setConnected(true); setConnecting(false); };
+    // A stall longer than this hands the viewer back to the direct feed while HLS keeps trying.
+    // ('stalled' can fire while playback carries on — iOS native HLS does this — so only fall back if the
+    // video has genuinely stopped, and any forward progress cancels the countdown.)
+    const onWaiting = () => {
+      clearStall();
+      stallTimer = setTimeout(() => { if (v.paused || v.readyState < 3) setHlsPlaying(false); }, 8000);
+    };
+    let lastT = -1;
+    const onProgress = () => { if (v.currentTime !== lastT) { lastT = v.currentTime; clearStall(); if (!v.paused) setHlsPlaying(true); } };
+    v.addEventListener('playing', onPlaying);
+    v.addEventListener('waiting', onWaiting);
+    v.addEventListener('stalled', onWaiting);
+    v.addEventListener('timeupdate', onProgress);
+    const detach = attachLiveHls(v, hlsSource, () => { setHlsPlaying(false); setHlsFailed(true); });
+    return () => {
+      clearStall();
+      v.removeEventListener('playing', onPlaying);
+      v.removeEventListener('waiting', onWaiting);
+      v.removeEventListener('stalled', onWaiting);
+      v.removeEventListener('timeupdate', onProgress);
+      detach();
+      setHlsPlaying(false);
+    };
+  }, [hlsWanted, hlsSource]);
+  // On the switch, the CDN video takes over the sound (muted if the browser blocks autoplay audio).
+  useEffect(() => {
+    const v = hlsVideoRef.current;
+    if (!v) return;
+    if (!onMux) { v.muted = true; return; }
+    // The direct feed is gone once we're on the CDN — drop its dead stream so nothing tries to replay it.
+    if (videoRef.current && videoRef.current.srcObject) { videoRef.current.pause(); videoRef.current.srcObject = null; }
+    if (muted || needsUnmute) { v.muted = true; return; }
+    v.muted = false;
+    v.play().catch(() => { v.muted = true; v.play().catch(() => {}); setNeedsUnmute(true); });
+  }, [onMux]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const startPlayback = useCallback((v: HTMLVideoElement | null) => {
+    if (!v) return;
+    v.play().catch(err => {
+      if (err?.name !== 'NotAllowedError') return;     // only an autoplay block means "tap to unmute"
+      v.muted = true;
+      v.play().then(() => setNeedsUnmute(true)).catch(() => setNeedsUnmute(true));
+    });
+  }, []);
 
   useEffect(() => {
     if (onMux) return;
     const host = rtc.remotePeers.find(p => p.role === 'host');
     const main = host?.stream || rtc.remotePeers[0]?.stream;
     if (videoRef.current && main) {
-      if (videoRef.current.srcObject !== main) videoRef.current.srcObject = main;
+      if (videoRef.current.srcObject !== main) {
+        videoRef.current.srcObject = main;
+        startPlayback(videoRef.current);
+      }
       setConnected(true);
       setConnecting(false);
     }
-  }, [rtc.remotePeers, onMux]);
+  }, [rtc.remotePeers, onMux, startPlayback]);
+
+  // Phones pause <video> when the app is backgrounded / screen locks — resume on return, and kick
+  // playback again if the decoder stalls on a live MediaStream (iOS sometimes freezes on track swap).
+  useEffect(() => {
+    const vids = [videoRef.current, hlsVideoRef.current].filter(Boolean) as HTMLVideoElement[];
+    const hasSrc = (v: HTMLVideoElement) => !!(v.srcObject || v.src || v.currentSrc);
+    // Only resume the feed the viewer is actually watching (the hidden one is managed by its own path).
+    const visible = (v: HTMLVideoElement) => (v === hlsVideoRef.current) === onMuxRef.current;
+    const onVis = () => { if (document.visibilityState === 'visible') vids.forEach(v => { if (visible(v) && v.paused && hasSrc(v)) startPlayback(v); }); };
+    const offs = vids.map(v => {
+      const onPause = () => { if (document.visibilityState === 'visible' && visible(v) && hasSrc(v)) setTimeout(() => { if (v.paused && visible(v)) startPlayback(v); }, 300); };
+      v.addEventListener('pause', onPause);
+      return () => v.removeEventListener('pause', onPause);
+    });
+    document.addEventListener('visibilitychange', onVis);
+    return () => { document.removeEventListener('visibilitychange', onVis); offs.forEach(f => f()); };
+  }, [startPlayback]);
 
   // Stop the spinner after a grace period even if nothing connects.
   useEffect(() => {
@@ -2545,13 +2751,20 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
   }, []);
 
   useEffect(() => {
-    if (videoRef.current) videoRef.current.muted = muted;
-  }, [muted]);
+    if (needsUnmute) return;                                            // the browser holds it muted until a tap
+    if (videoRef.current) videoRef.current.muted = muted || onMux;      // only the visible feed plays sound
+    if (hlsVideoRef.current) hlsVideoRef.current.muted = muted || !onMux;
+  }, [muted, needsUnmute, onMux]);
+  const unmuteNow = () => {
+    const v = onMux ? hlsVideoRef.current : videoRef.current;
+    setNeedsUnmute(false); setMuted(false);
+    if (v) { v.muted = false; v.play().catch(() => { v.muted = true; setNeedsUnmute(true); }); }
+  };
 
   const addReaction = (emoji: string) => {
     const r: Reaction = { id: uid4(), emoji, x: 10 + Math.random() * 70 };
     setReactions(prev => [...prev, r]);
-    sendChat(streamId, emoji).catch(() => {});
+    sendChat(streamId, emoji).catch(() => null);
     setTimeout(() => setReactions(prev => prev.filter(x => x.id !== r.id)), 2500);
   };
 
@@ -2567,7 +2780,9 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
       : emoteOnlyBlock(chatInput, emoteSettings, channelEmotes);
     setChatBlock(block);
     if (block) return;
-    sendChat(streamId, chatInput); setChatInput(''); setChatCaret(0);
+    const text = chatInput;
+    setChatInput(''); setChatCaret(0);
+    sendChat(streamId, text).then(err => { if (err) { setChatBlock(err); setChatInput(t => t || text); } });
   };
   const insertEmote = (code: string) => {
     const el = chatInputRef.current, caret = el?.selectionStart ?? chatInput.length;
@@ -2579,28 +2794,48 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
 
   const { poll, counts, myVote } = usePoll(streamId);
 
+  const onVideoTap = (e: React.PointerEvent<HTMLVideoElement>) => {
+    if (needsUnmute) unmuteNow();                                       // first tap also unmutes (orb taps still count)
+    if (!auraOn || !streamLive) return;
+    const now = Date.now();
+    if (now - lastOrbTapRef.current < 180) return;           // thumbs are fast; the host is rate-limited too
+    const pt = tapToFrame(e, e.currentTarget, false, 'cover');
+    if (!pt) return;
+    lastOrbTapRef.current = now;
+    sendOrbTap(streamId, +pt.x.toFixed(4), +pt.y.toFixed(4)).catch(() => {});
+    const id = now, x = e.clientX, y = e.clientY;
+    setRipples(r => [...r.slice(-5), { id, x, y }]);          // instant local feedback while the host decides
+    setTimeout(() => setRipples(r => r.filter(q => q.id !== id)), 500);
+  };
+
   return (
     <div className="fixed inset-0 bg-black z-[200] flex flex-col overflow-hidden" style={{ height: '100dvh' }}>
       {/* Video */}
+      {/* CDN (Bunny) program — warmed underneath, shown once it is actually playing */}
+      <video
+        ref={hlsVideoRef}
+        autoPlay
+        playsInline
+        muted
+        onPointerUp={onVideoTap}
+        className={`absolute inset-0 w-full h-full object-cover ${onMux ? '' : 'opacity-0 pointer-events-none'}`}
+      />
       <video
         ref={videoRef}
         autoPlay
         playsInline
-        onPointerUp={e => {
-          if (!auraOn || !streamLive) return;
-          const now = Date.now();
-          if (now - lastOrbTapRef.current < 180) return;           // thumbs are fast; the host is rate-limited too
-          const pt = tapToFrame(e, e.currentTarget, false, 'cover');
-          if (!pt) return;
-          lastOrbTapRef.current = now;
-          sendOrbTap(streamId, +pt.x.toFixed(4), +pt.y.toFixed(4)).catch(() => {});
-          const id = now, x = e.clientX, y = e.clientY;
-          setRipples(r => [...r.slice(-5), { id, x, y }]);          // instant local feedback while the host decides
-          setTimeout(() => setRipples(r => r.filter(q => q.id !== id)), 500);
-        }}
-        className="absolute inset-0 w-full h-full object-cover"
+        onLoadedMetadata={e => startPlayback(e.currentTarget)}
+        onPointerUp={onVideoTap}
+        className={`absolute inset-0 w-full h-full object-cover ${onMux ? 'opacity-0 pointer-events-none' : ''}`}
       />
-      <LensVideoOverlay videoRef={videoRef} lens={lensId} fit="cover" onStatus={setLensStatus} />
+      <LensVideoOverlay videoRef={onMux ? hlsVideoRef : videoRef} lens={lensId} fit="cover" onStatus={setLensStatus} />
+      {needsUnmute && (
+        <button type="button" onClick={unmuteNow}
+          className="absolute left-1/2 -translate-x-1/2 z-[30] px-4 py-2 rounded-full bg-white text-black text-[12px] font-black uppercase tracking-widest shadow-lg"
+          style={{ top: 'calc(max(env(safe-area-inset-top), 12px) + 64px)' }}>
+          🔇 Tap to unmute
+        </button>
+      )}
       {ripples.map(r => (
         <motion.div key={r.id} initial={{ scale: 0.3, opacity: 0.9 }} animate={{ scale: 1.6, opacity: 0 }} transition={{ duration: 0.5 }}
           className="absolute w-14 h-14 -ml-7 -mt-7 rounded-full border-2 border-white/80 pointer-events-none z-10"
@@ -2668,7 +2903,7 @@ function MobileViewer({ streamId, title, ownerName, onClose }: {
             <span className="text-[11px] font-bold text-white/80">{viewerCount}</span>
           </div>
         </div>
-        <button onClick={() => setMuted(m => !m)}
+        <button onClick={() => { if (needsUnmute) unmuteNow(); else setMuted(m => !m); }}
           className="w-9 h-9 rounded-full bg-black/60 backdrop-blur flex items-center justify-center">
           {muted ? <VolumeX size={16} className="text-red-400" /> : <Volume2 size={16} className="text-white" />}
         </button>

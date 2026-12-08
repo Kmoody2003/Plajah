@@ -14,7 +14,7 @@
  * - RaceSoundscape (bottom of file): per-kart engines, tyre screech, boost roar, race one-shots
  */
 
-import type { CourseId } from './course3d';
+import { type CourseId, type CourseTheme, courseTheme } from './course3d';
 import { lyriaMusic, type MusicNoteEvent } from './lyriaMusic';
 /** Phones/tablets: fewer, cheaper DSP nodes and a larger output buffer. */
 const LOW_POWER_AUDIO = typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)));
@@ -82,7 +82,7 @@ const GROOVE_BASS: (number | null)[] = [
 ];
 
 // 5 COURSE-SPECIFIC RACE THEMES
-const BASE_THEMES: Record<Exclude<CourseId, 'ember-ridge'>, CourseMusicTheme> = {
+const BASE_THEMES: Record<Exclude<CourseTheme, 'ember-ridge'>, CourseMusicTheme> = {
  // 1. Crestfall Gardens: Heroic Sakura Grand Prix Anthem (A Minor / C Major lift, 134 BPM)
  'crestfall-gardens': {
   bpm: 134,
@@ -254,7 +254,8 @@ const BASE_THEMES: Record<Exclude<CourseId, 'ember-ridge'>, CourseMusicTheme> = 
  },
 };
 // 6. Ember Ridge Run: the canyon theme pushed into a hotter, faster volcanic sprint
-const COURSE_THEMES: Record<CourseId, CourseMusicTheme> = {
+/** Race music per art theme; a custom course plays its theme's music. */
+const COURSE_THEMES: Record<CourseTheme, CourseMusicTheme> = {
  ...BASE_THEMES,
  'ember-ridge': {...BASE_THEMES['dune-canyon'], bpm: 148, leadWaveA: 'square', leadWaveB: 'sawtooth', detuneCents: 14, cutoffBase: 2300},
 };
@@ -564,7 +565,7 @@ export class GameAudio {
     cutoffBase: 2700,
    };
   }
-  return COURSE_THEMES[this.courseId] || COURSE_THEMES['crestfall-gardens'];
+  return COURSE_THEMES[courseTheme(this.courseId)] || COURSE_THEMES['crestfall-gardens'];
  }
 
  private pump(): void {

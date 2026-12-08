@@ -31,6 +31,7 @@ import {
   type InstrumentMaterialPack,
   type SharedInstrumentGeos,
 } from './instrumentModels3D';
+import { mergeFurShellLayers, mergeSkinnedSameLook } from './stageBatching';
 import type { OpusRigId } from './types';
 
 const BODY_URL = '/games/apex/avatar/body.glb';
@@ -371,11 +372,15 @@ export async function createPlaykitMusicianAvatar(opts: {
   isHero: boolean;
   mats: InstrumentMaterialPack;
   instrGeos: SharedInstrumentGeos;
+  /** a particular person instead of the slot's (e.g. a featured singer) */
+  look?: Look;
+  /** their own clothes instead of concert black */
+  outfit?: OutfitSelection;
 }): Promise<PlaykitMusicianInstance | null> {
   const tpl = await loadOrchestraAvatarTemplate();
   if (!tpl) return null;
 
-  const look = pickOrchestraLook(opts.slotIndex);
+  const look = opts.look ?? pickOrchestraLook(opts.slotIndex);
   const avatarScene = cloneSkinned(tpl.scene) as THREE.Group;
 
   // Give EVERY musician their own independent skin & eye materials (never stomp other musicians!)
@@ -430,7 +435,7 @@ export async function createPlaykitMusicianAvatar(opts: {
   dresser.paintedHair = look.head ? look.outfit.hair : null;
   dresser.staticShape = true;          // the shape is baked below (bakeStaticMorphsAndSlimFace)
 
-  const concertOutfit = buildSymphonyConcertOutfit(look, opts.role, opts.slotIndex);
+  const concertOutfit = opts.outfit ?? buildSymphonyConcertOutfit(look, opts.role, opts.slotIndex);
   dresser.apply(concertOutfit, look.skin, sliders);
   // Seated orchestral players don't need soft-body jiggle morphs (frees 5+ morph channels per player!)
   dresser.soft = null;
@@ -471,11 +476,17 @@ export async function createPlaykitMusicianAvatar(opts: {
   avatarScene.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
-    m.castShadow = opts.isHero;
+    // Shadows from the big shapes only (body, clothes); eyes, soles, jewellery and hair layers add
+    // draw calls to the shadow pass without a visible shadow.
+    m.castShadow = opts.isHero && (m === bodyMesh || /^garment:/.test(m.name));
     m.receiveShadow = true;
     m.frustumCulled = false;
     bakeStaticMorphsAndSlimFace(m, m === bodyMesh);
   });
+  // Hair, brow and beard fur shells: one draw per stack instead of one per layer (up to 32).
+  mergeFurShellLayers(avatarScene);
+  // Parts that look alike apart from colour (shoes, soles, collars, jewellery): one draw per look.
+  mergeSkinnedSameLook(avatarScene, new Set<THREE.Object3D>([bodyMesh, ...eyes]));
 
   const container = new THREE.Group();
   container.name = `PlaykitMusician:${look.id}:${opts.rigId}`;

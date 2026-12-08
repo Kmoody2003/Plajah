@@ -24,6 +24,9 @@ export interface SessionRecorderOptions {
   /** Fired for every recorded chunk as it arrives — used to stream a durable
    *  on-device copy (crash/upload-failure safe) in parallel with the in-memory buffer. */
   onData?: (chunk: Blob) => void;
+  /** Recording video bitrate (default 8 Mbps). The live broadcaster passes a lower, phone-aware rate,
+   *  since its recording uploads live and competes with the broadcast for the same uplink. */
+  videoBitsPerSecond?: number;
 }
 
 type StreamsProvider = () => MediaStream[];
@@ -54,8 +57,10 @@ export class SessionRecorder {
       fps: options.fps ?? 24,
       maxSize: options.maxSize ?? 1280,
       onData: options.onData ?? (() => {}),
+      videoBitsPerSecond: options.videoBitsPerSecond ?? 8_000_000,
     };
     this.onData = options.onData ?? null;
+
   }
 
   /** How many seconds have been recorded so far. */
@@ -85,7 +90,18 @@ export class SessionRecorder {
         // source aspect on the first ready frame — but ONLY before MediaRecorder starts.
         this.canvas = document.createElement('canvas');
         this.canvas.width = 720; this.canvas.height = 1280;
-        const draw = () => { this.drawGrid(); this.raf = requestAnimationFrame(draw); };
+        // Paint at the recording's frame rate, not the display's (60–120 Hz on modern phones):
+        // drawing a 720p frame every refresh while capturing 30 fps was pure heat and made the
+        // broadcaster's camera lag on Android. (-2 ms slack so a 60 Hz display still hits 60 fps.)
+        // Running schedule (next += interval) so the rate doesn't round down to a refresh multiple.
+        let next = 0;
+        const interval = 1000 / Math.max(1, this.opts.fps);
+        const draw = (t: number) => {
+          this.raf = requestAnimationFrame(draw);
+          if (t + 1 < next) return;
+          next = t - next > interval ? t + interval : next + interval;
+          this.drawGrid();
+        };
         this.raf = requestAnimationFrame(draw);
         // Deferred: capture the canvas + start MediaRecorder ONLY once the canvas is locked
         // to the source's real aspect. Starting before that (then resizing the canvas)
@@ -96,7 +112,7 @@ export class SessionRecorder {
           const mixed = new MediaStream([...canvasStream.getVideoTracks(), ...this.dest.stream.getAudioTracks()]);
           this.setProgram(mixed);
           const mime = this.pickMime();
-          this.recorder = new MediaRecorder(mixed, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 256_000, videoBitsPerSecond: 8_000_000 });
+          this.recorder = new MediaRecorder(mixed, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 256_000, videoBitsPerSecond: this.opts.videoBitsPerSecond });
           this.chunks = [];
           this.recorder.ondataavailable = e => { if (e.data.size > 0) { this.chunks.push(e.data); this.onData?.(e.data); } };
           this.recorder.start(1000);

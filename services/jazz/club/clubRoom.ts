@@ -527,6 +527,8 @@ export async function buildClubRoom(spec: ClubVenueSpec, yieldFn: () => Promise<
         if (dance && Math.abs(jx) < dance.xHalf + 0.9 && jz > dance.z0 - 0.6 && jz < dance.z1 + 0.6) continue;
         if (barCentre && jx < barCentre.x + 1.25 && Math.abs(jz - barCentre.z) < 3.6) continue;
         if (jz < 1.5 && Math.abs(jx) < spec.bandW / 2) continue;
+        // the singer's aisle from the house to the bandstand steps (clubSinger.ts walks it)
+        if (Math.abs(jx - (spec.bandW / 2 - 0.15)) < 1.05 && jz < 4.6) continue;
         cand.push([jx, jz]);
       }
     }

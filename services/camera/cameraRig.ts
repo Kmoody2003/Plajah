@@ -49,9 +49,17 @@ export interface RigOptions {
   openTimeoutMs?: number;
 }
 
+import { broadcastFps, STREAM_HEIGHT, STREAM_WIDTH } from '../streamFps';
+
 type Target = { deviceId: string } | { facing: 'user' | 'environment' };
 
-const HQ: MediaTrackConstraints = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 60 } };
+// While live: 720p at the broadcast fps (so a flip keeps 60 when 60 was picked). Otherwise full HD.
+const hq = (): MediaTrackConstraints => {
+  const fps = broadcastFps();
+  return fps == null
+    ? { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 60 } }
+    : { width: { ideal: STREAM_WIDTH }, height: { ideal: STREAM_HEIGHT }, frameRate: { ideal: fps } };
+};
 const RELEASE_BACKOFF_MS = [120, 300, 600];
 const MUTE_GRACE_MS = 2500;
 
@@ -197,6 +205,63 @@ export class CameraRig {
     } catch { /* this driver refused it; keep the current zoom */ }
   }
 
+  // ── Pinch-to-zoom across the rear lenses ────────────────────────────────────────────────────
+  // One "virtual" zoom number like the native camera app: 0.5 = ultra-wide, 1 = main, 2+ = tele.
+  // Most of the range is HARDWARE zoom on the main (logical) camera: the phone's own pipeline moves
+  // between wide and tele itself, smoothly, with no reopen. Below 1× we hand off to the ultra-wide
+  // when the OS exposes it as its own camera (a brief reopen, like the native app's lens jump).
+  // Zoom writes are coalesced to one per frame: Android's applyConstraints is slow, and a pinch
+  // fires dozens of moves per second — queuing them all made zoom (and the preview) stutter.
+  private zoomWant: number | null = null;
+  private zoomBusy = false;
+
+  /** The current virtual zoom (0.5 on the ultra-wide, else the main camera's hardware zoom). */
+  virtualZoom(): number {
+    const cur = this.state.cameras.find(c => c.deviceId === this.state.deviceId);
+    const hw = this.state.zoom?.value ?? 1;
+    return cur?.role === 'ultrawide' ? 0.5 * hw : hw;
+  }
+  /** The virtual zoom range this side of the phone can reach. */
+  zoomRange(): { min: number; max: number } {
+    const side = this.state.cameras.filter(c => c.facing === this.state.facing);
+    const hasUltra = this.state.facing === 'environment' && side.some(c => c.role === 'ultrawide');
+    const cur = side.find(c => c.deviceId === this.state.deviceId);
+    const hwMax = cur?.role === 'ultrawide' ? 8 : (this.state.zoom?.max ?? 1);
+    return { min: hasUltra ? 0.5 : (this.state.zoom?.min ?? 1), max: Math.max(1, Math.min(hwMax, 10)) };
+  }
+
+  zoomTo(virtual: number) {
+    this.zoomWant = virtual;
+    if (this.zoomBusy) return;
+    this.zoomBusy = true;
+    const step = async () => {
+      const v = this.zoomWant; this.zoomWant = null;
+      if (v == null || this.disposed) { this.zoomBusy = false; return; }
+      try { await this.applyVirtualZoom(v); } catch { /* keep going */ }
+      if (this.zoomWant != null) requestAnimationFrame(() => { void step(); });
+      else this.zoomBusy = false;
+    };
+    void step();
+  }
+
+  private async applyVirtualZoom(v: number) {
+    const side = this.state.cameras.filter(c => c.facing === this.state.facing);
+    const cur = side.find(c => c.deviceId === this.state.deviceId);
+    const ultra = this.state.facing === 'environment' ? side.find(c => c.role === 'ultrawide') : undefined;
+    const main = side.find(c => c.role === 'wide') ?? side.find(c => c.role !== 'ultrawide' && c.role !== 'tele');
+    // Hysteresis so a pinch hovering around 1× doesn't bounce between lenses.
+    if (ultra && cur?.deviceId !== ultra.deviceId && v < 0.9 && this.state.phase === 'live') {
+      await this.request({ deviceId: ultra.deviceId });
+      return;
+    }
+    if (cur?.role === 'ultrawide' && v >= 1.05 && main) {
+      await this.request({ deviceId: main.deviceId });
+      await this.setZoom(v);
+      return;
+    }
+    await this.setZoom(cur?.role === 'ultrawide' ? v / 0.5 : v);
+  }
+
   private async request(t: Target) {
     this.want = t;           // the newest tap replaces any queued one
     this.emit({ phase: 'opening', error: null });
@@ -266,6 +331,7 @@ export class CameraRig {
 
   /** Open a target, working down from exact + full HD to whatever the device will give. */
   private async open(target: Target): Promise<MediaStreamTrack> {
+    const HQ = hq();
     const attempts: MediaTrackConstraints[] = 'deviceId' in target
       ? [{ ...HQ, deviceId: { exact: target.deviceId } }, { deviceId: { exact: target.deviceId } }, { deviceId: target.deviceId }]
       : [{ ...HQ, facingMode: { exact: target.facing } }, { ...HQ, facingMode: target.facing }, { facingMode: target.facing }];

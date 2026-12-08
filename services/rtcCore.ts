@@ -33,6 +33,7 @@ import {
   serverTimestamp, getDocs,
 } from 'firebase/firestore';
 import { getIceServers, resolveIceServers } from './iceConfig';
+import { broadcastFps, fpsBitrateFactor, STREAM_HEIGHT, STREAM_WIDTH } from './streamFps';
 
 export type RtcTopology =
   | 'mesh'       // everyone publishes + subscribes (video rooms, group calls)
@@ -138,17 +139,27 @@ const defined = <T extends object>(o: T): T => JSON.parse(JSON.stringify(o));
 // We now ask for full-HD capture, tune the device's own image pipeline (continuous
 // autofocus / auto-exposure / auto-white-balance for rich, sharp color), hint the
 // encoder toward detail, and give the sender real bitrate headroom.
-const HQ_VIDEO: MediaTrackConstraints = {
-  width:  { ideal: 1920 },
-  height: { ideal: 1080 },
-  frameRate: { ideal: 30, max: 60 },
-};
+/** Phones/tablets: hardware encoders, thin + flaky uplinks, thermal limits. Everything that
+ *  publishes from one gets a lighter profile (720p, H.264 first, adaptive bitrate) so the stream
+ *  stays smooth and connected instead of choking the uplink and dropping frames. */
+export const IS_MOBILE_DEVICE: boolean = typeof navigator !== 'undefined' && (
+  /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')
+  || (navigator.platform === 'MacIntel' && (navigator as any).maxTouchPoints > 1));
+// 720p by default on every device; frame rate follows the broadcast setting (services/streamFps).
+// Outside a live broadcast (calls, rooms, meetings) the original full-HD profile is unchanged.
+function hqVideoBase(): MediaTrackConstraints {
+  const fps = broadcastFps();
+  if (fps == null) return { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 60 } };
+  // `ideal` only — a hard max could be over-constrained on cameras that only offer 30; the composer
+  // and program canvas pace frames to the exact broadcast rate anyway.
+  return { width: { ideal: STREAM_WIDTH }, height: { ideal: STREAM_HEIGHT }, frameRate: { ideal: fps } };
+}
 /** Merge full-HD/framerate targets into the caller's video constraints (facingMode/
  *  deviceId win; HQ fills the rest). `false` stays false. */
 export function hqVideo(v: boolean | MediaTrackConstraints | undefined): boolean | MediaTrackConstraints {
   if (v === false) return false;
-  if (v === true || v == null) return { ...HQ_VIDEO };
-  return { ...HQ_VIDEO, ...v };
+  if (v === true || v == null) return hqVideoBase();
+  return { ...hqVideoBase(), ...v };
 }
 // High-fidelity MIC capture profile. The browser's default `audio: true` applies the voice-call
 // DSP (echo cancellation + noise suppression + auto-gain), which downsamples toward ~16 kHz mono
@@ -256,14 +267,29 @@ async function applyTuning(track: MediaStreamTrack): Promise<void> {
 }
 /** Give the outbound video real bitrate + keep resolution over framerate so the
  *  picture stays sharp instead of collapsing to a soft, blocky 1 Mbps stream. */
-function boostVideoSender(pc: RTCPeerConnection): void {
+function boostVideoSender(pc: RTCPeerConnection, peerCount = 1): void {
   const sender = pc.getSenders().find(s => s.track?.kind === 'video');
   if (!sender) return;
   try {
     const params = sender.getParameters();
-    (params as any).degradationPreference = 'maintain-resolution';
+    // Phones: 'balanced' lets the encoder trade a little resolution for smooth motion when the
+    // uplink dips; 'maintain-resolution' made frames freeze/stutter on cellular. The per-viewer cap
+    // shrinks as the direct audience grows, so one phone uplink isn't split N ways at full rate.
+    const fps = broadcastFps();
+    if (fps == null) {
+      // Not a live broadcast: the original call profile.
+      (params as any).degradationPreference = 'maintain-resolution';
+      if (params.encodings && params.encodings.length) params.encodings.forEach(e => { e.maxBitrate = 3_800_000; (e as any).maxFramerate = 30; });
+      sender.setParameters(params).catch(() => {});
+      return;
+    }
+    (params as any).degradationPreference = IS_MOBILE_DEVICE ? 'balanced' : 'maintain-resolution';
+    const k = fpsBitrateFactor(fps);
+    const cap = IS_MOBILE_DEVICE
+      ? Math.round(k * Math.max(500_000, Math.min(1_500_000, Math.floor(3_000_000 / Math.max(1, peerCount)))))
+      : Math.round(k * Math.max(1_200_000, Math.min(3_800_000, Math.floor(12_000_000 / Math.max(1, peerCount)))));
     if (params.encodings && params.encodings.length) {
-      params.encodings.forEach(e => { e.maxBitrate = 3_800_000; (e as any).maxFramerate = 30; });
+      params.encodings.forEach(e => { e.maxBitrate = cap; (e as any).maxFramerate = fps; });
     }
     sender.setParameters(params).catch(() => {});
   } catch { /* encodings not negotiated yet — retried on connect */ }
@@ -277,6 +303,8 @@ function preferVideoCodecs(pc: RTCPeerConnection): void {
     if (!caps?.codecs) return;
     const rank = (mime: string) => {
       const m = mime.toLowerCase();
+      // Phones encode H.264 in hardware; VP9 is usually software there (hot, choppy).
+      if (IS_MOBILE_DEVICE) { if (m === 'video/h264') return 0; if (m === 'video/vp8') return 1; if (m === 'video/vp9') return 2; }
       if (m === 'video/vp9') return 0;
       if (m === 'video/h264') return 1;
       if (m === 'video/vp8') return 2;
@@ -550,7 +578,10 @@ export class RtcSession {
       const st = pc.connectionState;
       // Apply bitrate/maintain-resolution encoding once the sender's encodings
       // exist (post-negotiation) — this is where the sharpness win lands.
-      if (st === 'connected' && publishes) { boostVideoSender(pc); boostAudioSender(pc, this.cfg.audioBitrate ?? defaultAudioBitrate(this.cfg.topology)); }
+      // Re-apply the cap to EVERY connected peer as the audience grows, so early viewers don't keep
+      // the high single-viewer rate and the total stays bounded.
+      if (st === 'connected' && publishes) this.peers.forEach(p => { if (p.pc.connectionState === 'connected') boostVideoSender(p.pc, this.peers.size); });
+      if (st === 'connected' && publishes) { boostAudioSender(pc, this.cfg.audioBitrate ?? defaultAudioBitrate(this.cfg.topology)); }
       if (peer.restartTimer) { clearTimeout(peer.restartTimer); peer.restartTimer = undefined; }
       if (st === 'failed') restartIce();
       // 'disconnected' often recovers by itself (wifi→cell handover); give it 4s first.

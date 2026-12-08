@@ -308,6 +308,7 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
     const kitLoad = loadKit().then((k) => { kit = k; return k; });
     let first = true;
     const perform = async (tune: ScheduledTune, offsetSec: number, crossfadeSec: number) => {
+      const joining = !nowRef.current;   // the viewer's first tune (tuned in mid-song: the singer is already on)
       try {
         if (first) {
           // the first tune waits a moment for the recorded kit; later tunes take it when it's there
@@ -332,6 +333,8 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
         nowRef.current = np;
         setNow(np);
         sendTune(np);
+        // the singer on the stand for her tunes (already walking on from the applause); off if her vocal didn't load
+        clubRef.current?.cueSinger(np.sung, joining && joinAt > 0);
         setFailed(null);
       } catch (e) {
         console.warn('[jazz] could not play:', e);
@@ -343,6 +346,10 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
     engine.onWorkEnded = (ended) => {
       if (!alive || finishedId === ended.id) return;
       finishedId = ended.id;
+      // through the applause the singer walks on for a sung tune coming up, or off after hers when the next isn't
+      // (back-to-back songs: she stays at the mic). The same next tune the timer below will start.
+      const after = jazzOnAir(clockRef.current() + 2600);
+      clubRef.current?.cueSinger(!!(after.tune.plan.id === ended.id ? after.next : after.tune).plan.vocal);
       applaudUntilRef.current = performance.now() + 4800;
       if (!mutedRef.current && audio.state === 'running') {
         // a recorded audience for the room; the synthesized one only if no take could load

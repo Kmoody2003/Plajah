@@ -154,14 +154,12 @@ jobs:
           export RULES_ACCESS_TOKEN=$(gcloud auth print-access-token)
           node scripts/verifyLiveRules.mjs --all
 
-      # Firestore composite indexes deploy independently from rules so an index hiccup never touches rules.
+      # Firestore composite indexes deploy independently from rules via direct Firestore Admin REST API
+      # (scripts/deployIndexes.mjs), avoiding firebase-tools@13.35.1's multi-database `--only firestore:indexes` crash.
       - name: Deploy Firestore indexes
         run: |
-          for attempt in 1 2 3 4; do
-            npx firebase-tools@13.35.1 deploy --only firestore:indexes --project gen-lang-client-0665118474 --non-interactive --force && exit 0
-            echo "indexes deploy attempt $attempt failed; retrying"; sleep $((20 * attempt))
-          done
-          exit 1
+          export RULES_ACCESS_TOKEN=$(gcloud auth print-access-token)
+          node scripts/deployIndexes.mjs
 
 
   # ── Second copy of moved collections, after the new app + rules are live ─────

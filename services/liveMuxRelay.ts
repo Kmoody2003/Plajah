@@ -48,6 +48,8 @@ export function startMuxRelay(opts: {
   getToken: () => Promise<string | null>;
   onStatus?: (s: MuxRelayStatus, detail?: string) => void;
   videoBitsPerSecond?: number;
+  /** Program frame rate (24/30/60) — the server encodes at exactly this rate (no re-timing judder). */
+  fps?: number;
 }): MuxRelayHandle {
   let ws: WebSocket | null = null;
   let rec: MediaRecorder | null = null;
@@ -74,7 +76,7 @@ export function startMuxRelay(opts: {
     ws = sock;
     let ready = false;
     let terminal = false;
-    sock.onopen = () => sock.send(JSON.stringify({ type: 'hello', token, mime }));
+    sock.onopen = () => sock.send(JSON.stringify({ type: 'hello', token, mime, ...(opts.fps ? { fps: opts.fps } : {}) }));
     sock.onmessage = ev => {
       if (typeof ev.data !== 'string') return;
       let msg: any; try { msg = JSON.parse(ev.data); } catch { return; }

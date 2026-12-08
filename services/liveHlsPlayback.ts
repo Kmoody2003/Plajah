@@ -12,6 +12,10 @@ export function liveHlsUrl(source: string): string {
 
 export function attachLiveHls(video: HTMLVideoElement, source: string, onFatal?: () => void): () => void {
   const url = liveHlsUrl(source);
+  // Plajah's own origin (Livewire → Bunny) serves standard 2 s fMP4 segments, NOT Mux LL-HLS. Sitting
+  // 2 segments (~4 s) behind the edge with LL tuning stalled on every slow mobile segment = choppy.
+  // Give the CDN path a real buffer: ~3 segments behind, catch up only past ~8.
+  const ownOrigin = /^https:\/\//.test(source);
   let hls: any = null;
   let disposed = false;
   video.srcObject = null;
@@ -22,7 +26,19 @@ export function attachLiveHls(video: HTMLVideoElement, source: string, onFatal?:
       const { default: Hls } = await import('hls.js');
       if (disposed) return;
       if (Hls.isSupported()) {
-        hls = new Hls({
+        hls = new Hls(ownOrigin ? {
+          lowLatencyMode: false,
+          liveSyncDurationCount: 3,          // ~6 s behind the edge: room to ride out a slow mobile segment
+          liveMaxLatencyDurationCount: 8,    // catch up (gently) only if we drift past ~16 s
+          maxLiveSyncPlaybackRate: 1.1,
+          maxBufferLength: 20,
+          backBufferLength: 10,              // phones: keep memory low
+          capLevelToPlayerSize: true,
+          manifestLoadingMaxRetry: 10,
+          levelLoadingMaxRetry: 10,
+          fragLoadingMaxRetry: 8,
+          manifestLoadingRetryDelay: 1000,
+        } : {
           lowLatencyMode: true,
           liveSyncDurationCount: 2,          // sit ~2 segments behind the live edge
           liveMaxLatencyDurationCount: 6,    // catch up if we drift further than that
@@ -35,6 +51,9 @@ export function attachLiveHls(video: HTMLVideoElement, source: string, onFatal?:
         hls.attachMedia(video);
         hls.on(Hls.Events.MANIFEST_PARSED, play);
         let recovered = 0;
+        // A healthy stretch resets the recovery budget, so a long live survives several bad patches
+        // on a phone network instead of giving up after the 4th blip of the whole session.
+        hls.on(Hls.Events.FRAG_BUFFERED, () => { recovered = 0; });
         hls.on(Hls.Events.ERROR, (_: any, data: any) => {
           if (!data?.fatal) return;
           if (recovered++ < 4) {
@@ -44,6 +63,8 @@ export function attachLiveHls(video: HTMLVideoElement, source: string, onFatal?:
           onFatal?.();
         });
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        // Native HLS (iOS): surface load failures too, so the caller can fall back and retry later.
+        video.addEventListener('error', () => { if (!disposed) onFatal?.(); }, { once: true });
         video.src = url;
         play();
       } else {

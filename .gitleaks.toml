@@ -1,0 +1,11 @@
+title = "Plajah gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow Plajah client-side browser storage key names (localStorage/sessionStorage)"
+regexTarget = "secret"
+regexes = [
+  '''^plajah[._][a-zA-Z0-9._-]+[._]v\d+$''',
+]
