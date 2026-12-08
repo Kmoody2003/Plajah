@@ -1141,7 +1141,8 @@ const PlayerView: React.FC<PlayerViewProps> = ({
   }, [currentTrack, album]);
   const currentUid = user?.uid || auth.currentUser?.uid;
   const isOwner = Boolean(currentUid && (album.ownerId === currentUid || (album as any).artistId === currentUid || (album as any).creatorId === currentUid));
-  const isLockerRelease = Boolean(album.isPrivate || album.id.startsWith('locker-') || album.id.startsWith('palbum_'));
+  const albumId = typeof album?.id === 'string' ? album.id : '';
+  const isLockerRelease = Boolean(album?.isPrivate || albumId.startsWith('locker-') || albumId.startsWith('palbum_'));
   const [isLockerEditOpen, setIsLockerEditOpen] = useState(false);
 
   const handleOpenEdit = () => {
@@ -1166,8 +1167,8 @@ const PlayerView: React.FC<PlayerViewProps> = ({
       coverImage: updated.coverUrl,
       tracks: updated.tracks,
     };
-    if (album.id.startsWith('palbum_')) {
-      await updatePersonalAlbum(album.id, updates);
+    if (albumId.startsWith('palbum_')) {
+      await updatePersonalAlbum(albumId, updates);
     }
     setLocalTracks(updated.tracks);
     if (onUpdate) {
