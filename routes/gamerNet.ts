@@ -9,6 +9,8 @@
 //   POST   /recalculate                   replace my cached score with the recomputed one
 //   GET    /leaderboard?game=all|ttt      top players by universal score or game rating
 //   POST   /local       {game,result,vs}  same-device / vs-CPU game → history only
+//   GET    /parlor                        my Parlor style (decks, tables, Parlor XP) → { style }
+//   PUT    /parlor      {style}           merge a device's style into mine → { style }
 //   POST   /queue       {game}            join matchmaking   → { status, matchId? }
 //   GET    /queue?game=ttt                poll (also tries to pair)
 //   DELETE /queue?game=ttt                leave
@@ -18,6 +20,7 @@
 //   POST   /match/:id/move  {move, v}
 //   POST   /match/:id/resign
 //   POST   /match/:id/rematch
+//   /tourney/*                           ranks, ladders and tournaments (routes/gamerTourney.ts)
 //   GET    /links                         my linked platforms + what can be linked
 //   POST   /links/steam/start {returnPath} → { url } Steam sign-in (OpenID); state is one-time, 10 min
 //   GET    /links/steam/return            Steam redirects here: verify, link, first import, redirect back
@@ -42,6 +45,8 @@ import * as Steam from '../services/gamerNet/links/steam';
 import { LINKABLE } from '../services/gamerNet/links/platforms';
 import { createRealtimeRoutes, type RealtimeConfig } from './gamerRealtime';
 import { realtimeGame } from '../services/realtime/games';
+import { cleanStyle, mergeStyle } from '../services/gamerNet/cosmetics/sync';
+import { createTourneyRouter, type TourneyDeps } from './gamerTourney';
 
 export interface UserCard { name: string; photo?: string; isChild?: boolean }
 export interface GamerDeps {
@@ -241,6 +246,27 @@ export function createGamerRouter(deps: GamerDeps): Router & { appendEvent: Game
     res.json({ ok: !!out });
   });
 
+  // Parlor style: cosmetic progress saved to the account so every device shows the same decks, tables and level.
+  // Progress only grows on merge; the deck/table chosen most recently wins (services/gamerNet/cosmetics/sync.ts).
+  r.get('/parlor', async (req, res) => {
+    const uid = await needUid(req, res); if (!uid) return;
+    const p = await ensureProfile(uid); if (!p) { res.status(503).json({ error: 'Profile store unavailable' }); return; }
+    res.json({ style: cleanStyle(p.parlor) });
+  });
+  r.put('/parlor', async (req, res) => {
+    const uid = await needUid(req, res); if (!uid) return;
+    const profiles = store.cas(PROFILES);
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const cur = await profiles.get(uid);
+      if (!cur) { if (!(await ensureProfile(uid))) break; continue; }
+      const style = mergeStyle(cur.data.parlor, req.body?.style);
+      const put = await profiles.put(uid, { parlor: style }, cur.version);
+      if (put === 'ok') { res.json({ style }); return; }
+      if (put === 'error') break;
+    }
+    res.status(503).json({ error: 'Could not save your style — it is kept on this device' });
+  });
+
   // ───────────────────────────────────────────── matches
   async function card(uid: string, game: string): Promise<M.PlayerCard> {
     const p = await ensureProfile(uid);
@@ -267,8 +293,19 @@ export function createGamerRouter(deps: GamerDeps): Router & { appendEvent: Game
         await appendEvent(uid, { event: 'ACHIEVEMENT', uid, at: doc.updatedAt, key: `ach:${a.id}`, source: 'first-party', game: doc.game, achievementId: a.id, points: a.points, note: a.title });
       }
     }
-    await casUpdate(store.cas(MATCHES), doc.id, cur => (cur && !cur.settled ? { patch: { settled: true }, result: true } : { abort: true, result: false }));
+    const marked = await casUpdate(store.cas(MATCHES), doc.id, cur => (cur && !cur.settled ? { patch: { settled: true }, result: true } : { abort: true, result: false }));
+    // A tournament match reports to its tournament once: only the settle that flips `settled` calls the hook
+    // (and the tournament records a pairing's result only while it is empty, so a missed call is healed by polling).
+    if (marked.ok && doc.tourneyId) await tourneyHook.settled?.(doc).catch(() => undefined);
   }
+
+  // ───────────────────────────────────────────── tournaments (routes/gamerTourney.ts)
+  const tourneyHook: TourneyDeps['hook'] = {};
+  const createTourneyMatch: TourneyDeps['createMatch'] = async p => {
+    const doc = M.newMatch({ id: p.id, game: p.game, rated: true, now: now(), seat0: await card(p.seat0, p.game), seat1: await card(p.seat1, p.game) });
+    return !!doc && (await store.createOnce(MATCHES, p.id, { ...doc, tourneyId: p.tourneyId, tourneyRound: p.round } as unknown as Record<string, unknown>)) !== 'error';
+  };
+  const pokeMatch: TourneyDeps['pokeMatch'] = async id => { const out = await step(id, d => M.timeout(d, now())); return 'error' in out ? null : out.doc; };
 
   /** Advance a match through a pure step inside a CAS; settle it if this step finished it. */
   async function step(id: string, fn: (doc: M.MatchDoc) => M.Step | null): Promise<{ doc: M.MatchDoc } | { error: string; status: number }> {
@@ -587,6 +624,8 @@ export function createGamerRouter(deps: GamerDeps): Router & { appendEvent: Game
     const out = await casUpdate(store.cas(LINKS), linkId(uid, 'steam'), cur => (cur?.status === 'linked' ? { patch: { status: 'unlinked', unlinkedAt: now(), leaseUntil: 0 }, result: true } : { abort: true, result: false }));
     res.json({ ok: out.ok });
   });
+
+  r.use('/tourney', createTourneyRouter({ store, now, needUid, uidOf, isAdmin: deps.isAdmin, profile: ensureProfile, appendEvent, createMatch: createTourneyMatch, pokeMatch, hook: tourneyHook }));
 
   // ───────────────────────────────────────────── realtime games (/rt/*)
   if (deps.realtime) r.use('/rt', createRealtimeRoutes({ ...deps.realtime, store, now, needUid, profile: ensureProfile, appendEvent }));

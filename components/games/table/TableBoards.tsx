@@ -6,6 +6,8 @@ import { Chess, type Square } from 'chess.js';
 import * as CK from '../../../services/gamerNet/games/checkers';
 import * as DM from '../../../services/gamerNet/games/dominoes';
 import type { BoardProps } from './TableGame';
+import { FeltTable } from '../cards/VenueBackdrop';
+import { useParlorLook } from '../../../services/gamerNet/cosmetics/store';
 
 /** Crisp layered Staunton SVG chess pieces (ivory white with warm gold shadow vs obsidian black with silver trim). */
 function ChessPieceSvg({ color, type }: { color: 'w' | 'b'; type: 'k' | 'q' | 'r' | 'b' | 'n' | 'p' }) {
@@ -13,7 +15,7 @@ function ChessPieceSvg({ color, type }: { color: 'w' | 'b'; type: 'k' | 'q' | 'r
   const stroke = color === 'w' ? '#52381c' : '#d6c39c';
   const hi = color === 'w' ? '#ffffff' : '#3d475e';
   return (
-    <svg viewBox="0 0 45 45" className="h-[82%] w-[82%] drop-shadow-[0_3px_3px_rgba(0,0,0,0.55)] transition-transform duration-150" aria-hidden>
+    <svg viewBox="0 0 45 45" data-piece="" className="h-[82%] w-[82%] drop-shadow-[0_3px_3px_rgba(0,0,0,0.55)] transition-transform duration-150" aria-hidden>
       {type === 'p' && (
         <g fill={fill} stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
           <circle cx="22.5" cy="13.5" r="4.5" />
@@ -129,6 +131,7 @@ export function ChessBoard({ state, you, myTurn, names, onMove }: BoardProps) {
                 key={sq}
                 type="button"
                 data-sq={sq}
+                data-last={isLast ? '1' : undefined}
                 onClick={() => click(sq)}
                 className={`relative flex items-center justify-center transition-colors ${
                   dark ? 'bg-[#7d5235]' : 'bg-[#e7d3b1]'
@@ -146,7 +149,7 @@ export function ChessBoard({ state, you, myTurn, names, onMove }: BoardProps) {
                     {sq[0]}
                   </span>
                 )}
-                {p && <ChessPieceSvg color={p.color} type={p.type} />}
+                {p && <ChessPieceSvg key={`${p.color}${p.type}`} color={p.color} type={p.type} />}
                 {isTarget && !p && <span className="pointer-events-none absolute h-3.5 w-3.5 rounded-full bg-emerald-400/80 shadow-[0_0_10px_rgba(52,211,153,0.9)]" />}
                 {isTarget && p && <span className="pointer-events-none absolute inset-1 rounded-full border-4 border-emerald-400/85 shadow-[0_0_12px_rgba(52,211,153,0.75)]" />}
               </button>
@@ -202,10 +205,12 @@ export function CheckersBoard({ state, you, myTurn, names, onMove }: BoardProps)
             const isBlack = ch.toLowerCase() === 'b';
             const isKing = ch === 'B' || ch === 'R';
             return (
-              <button key={sq} type="button" data-sq={sq} onClick={() => click(sq)}
+              <button key={sq} type="button" data-sq={sq} data-last={lastHit ? '1' : undefined} onClick={() => click(sq)}
                 className={`relative flex items-center justify-center ${dark ? 'bg-[#2a3b34]' : 'bg-[#e5d4b3]'} ${lastHit ? 'after:pointer-events-none after:absolute after:inset-0 after:bg-amber-300/25' : ''}`}>
                 {ch !== '.' && (
                   <span
+                    key={ch}
+                    data-piece=""
                     className={`relative flex h-[80%] w-[80%] items-center justify-center rounded-full shadow-[0_5px_10px_rgba(0,0,0,0.65),inset_0_2px_4px_rgba(255,255,255,0.28)] transition-transform ${
                       isBlack
                         ? 'border-2 border-slate-500/80 bg-gradient-to-b from-slate-700 via-slate-900 to-black text-amber-300'
@@ -253,40 +258,42 @@ const PIP_COLOR: Record<number, string> = {
   5: 'bg-violet-700',
   6: 'bg-slate-900',
 };
-function Half({ n }: { n: number }) {
+function Half({ n, big }: { n: number; big?: boolean }) {
   return (
-    <span className="grid h-7 w-7 grid-cols-3 grid-rows-3 p-1 sm:h-9 sm:w-9">
+    <span className={`grid grid-cols-3 grid-rows-3 p-1 ${big ? 'h-10 w-10 sm:h-11 sm:w-11' : 'h-7 w-7 sm:h-9 sm:w-9'}`}>
       {Array.from({ length: 9 }, (_, i) => (
         <span key={i} className="flex items-center justify-center">
           {PIP_POS[n].some(([r, c]) => r * 3 + c === i) && (
-            <span className={`h-1.5 w-1.5 rounded-full shadow-[inset_0_1px_1px_rgba(0,0,0,0.4)] sm:h-2 sm:w-2 ${PIP_COLOR[n] ?? 'bg-slate-900'}`} />
+            <span className={`rounded-full shadow-[inset_0_1px_1px_rgba(0,0,0,0.4)] ${big ? 'h-2 w-2 sm:h-2.5 sm:w-2.5' : 'h-1.5 w-1.5 sm:h-2 sm:w-2'} ${PIP_COLOR[n] ?? 'bg-slate-900'}`} />
           )}
         </span>
       ))}
     </span>
   );
 }
-function Bone({ a, b, vertical, selected, dim, onClick }: { a: number; b: number; vertical?: boolean; selected?: boolean; dim?: boolean; onClick?(): void }) {
+function Bone({ a, b, vertical, selected, dim, onClick, big }: { a: number; b: number; vertical?: boolean; selected?: boolean; dim?: boolean; onClick?(): void; big?: boolean }) {
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={!onClick}
       data-tile={`${Math.min(a, b)}-${Math.max(a, b)}`}
+      data-piece=""
       className={`relative inline-flex ${vertical ? 'flex-col' : ''} items-center rounded-lg border border-amber-200/80 bg-gradient-to-b from-[#fffdf7] via-[#f6efe0] to-[#e6dbc5] shadow-[0_4px_10px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.9)] transition ${
         selected ? '-translate-y-2 ring-4 ring-amber-400' : onClick ? 'hover:-translate-y-1.5 hover:shadow-[0_8px_18px_rgba(0,0,0,0.55)]' : ''
       } ${dim ? 'opacity-40' : ''}`}
     >
-      <Half n={a} />
-      <span className={`relative flex items-center justify-center ${vertical ? 'h-[1.5px] w-6 sm:w-7' : 'h-6 w-[1.5px] sm:h-7'} bg-amber-900/35`}>
+      <Half n={a} big={big} />
+      <span className={`relative flex items-center justify-center ${vertical ? `h-[1.5px] ${big ? 'w-8 sm:w-9' : 'w-6 sm:w-7'}` : 'h-6 w-[1.5px] sm:h-7'} bg-amber-900/35`}>
         {/* classic brass spinner rivet */}
         <span className="h-1.5 w-1.5 rounded-full bg-gradient-to-br from-amber-300 to-amber-700 ring-1 ring-amber-900/40" />
       </span>
-      <Half n={b} />
+      <Half n={b} big={big} />
     </button>
   );
 }
 export function DominoTable({ state, you, myTurn, names, onMove }: BoardProps) {
+  const look = useParlorLook();
   const st = JSON.parse(state) as DM.DominoState & { counts: number[]; boneCount: number };
   const hand = st.hands[you] ?? [];
   const [sel, setSel] = useState<string | null>(null);
@@ -308,12 +315,12 @@ export function DominoTable({ state, you, myTurn, names, onMove }: BoardProps) {
         <span className="rounded-full border border-white/10 bg-black/35 px-3 py-1 backdrop-blur-md">Boneyard: <b>{st.boneCount ?? 0}</b></span>
         <span className="rounded-full border border-amber-400/25 bg-amber-500/15 px-3 py-1 text-amber-200 backdrop-blur-md">First to <b>{DM.TARGET}</b></span>
       </div>
-      <div className="my-3 rounded-3xl border-[6px] border-[#422414] bg-gradient-to-b from-[#0e5a42] via-[#0a4633] to-[#073325] p-1 shadow-[0_22px_55px_rgba(0,0,0,0.6),inset_0_0_40px_rgba(0,0,0,0.45)]">
-        <div className="flex min-h-[120px] flex-wrap items-center justify-center gap-1.5 rounded-[18px] border border-amber-300/20 p-4" data-testid="domino-line">
+      <FeltTable venue={look.venue} shape="rect" className="my-3">
+        <div className="relative flex min-h-[clamp(160px,calc(100dvh-470px),420px)] flex-wrap content-center items-center justify-center gap-1.5 p-4 sm:min-h-[200px]" data-testid="domino-line">
           {st.line.length === 0 && <span className="text-sm font-medium text-emerald-100/70">{myTurn ? 'Lead any domino onto the felt' : 'Waiting for the opening tile…'}</span>}
-          {st.line.map(([a, b], i) => <Bone key={i} a={a} b={b} vertical={a === b} />)}
+          {st.line.map(([a, b]) => <Bone key={`${Math.min(a, b)}-${Math.max(a, b)}`} a={a} b={b} vertical={a === b} />)}
         </div>
-      </div>
+      </FeltTable>
       {st.lastHand && (
         <div className="mb-2.5 text-center">
           <span className="inline-block rounded-full border border-amber-400/30 bg-black/45 px-3.5 py-1 text-xs font-semibold text-amber-200 backdrop-blur-md">
@@ -322,8 +329,10 @@ export function DominoTable({ state, you, myTurn, names, onMove }: BoardProps) {
         </div>
       )}
       {P.bottom}
-      <div className="mt-3 flex flex-wrap justify-center gap-2 rounded-2xl border border-white/10 bg-black/30 p-3 backdrop-blur-md" data-testid="domino-hand">
-        {hand.map(t => { const [a, b] = DM.tileOf(t); const ok = myTurn && playable(t).length > 0; return <Bone key={t} a={a} b={b} vertical selected={sel === t} dim={myTurn && !ok} onClick={ok ? () => choose(t) : undefined} />; })}
+      <div className="hand-dock hand-dock-sticky">
+        <div className="flex gap-2 overflow-x-auto px-1 pb-1 pt-2 sm:flex-wrap sm:overflow-visible" style={{ justifyContent: 'safe center' }} data-testid="domino-hand">
+          {hand.map(t => { const [a, b] = DM.tileOf(t); const ok = myTurn && playable(t).length > 0; return <Bone key={t} big a={a} b={b} vertical selected={sel === t} dim={myTurn && !ok} onClick={ok ? () => choose(t) : undefined} />; })}
+        </div>
       </div>
       {sel && (
         <div className="mt-3 flex justify-center gap-2.5">
@@ -338,6 +347,7 @@ export function DominoTable({ state, you, myTurn, names, onMove }: BoardProps) {
             : <button type="button" onClick={() => onMove({ pass: true })} data-testid="pass" className="rounded-xl border border-white/20 bg-white/15 px-5 py-2.5 font-semibold hover:bg-white/25">Pass Turn</button>}
         </div>
       )}
+      <div className="hand-spacer" aria-hidden="true" style={{ height: 'calc(8.5rem + env(safe-area-inset-bottom))' }} />
     </div>
   );
 }

@@ -1,18 +1,32 @@
 // Table games on the Gamer Network (chess, checkers, dominoes, Spades, Euchre, Bid Whist): one shell for
 // local play against the CPU and server-refereed online matches (quick match, invite code, rematch). The rules
 // modules in services/gamerNet/games are shared with the server, so the board only offers moves the referee accepts.
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, Cpu, Globe, Sparkles, Trophy, Users } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Copy, Cpu, Globe, GraduationCap, Lightbulb, Palette, Sparkles, Trophy, Users } from 'lucide-react';
 import { gamer, isSignedIn, failed, type MatchView } from '../../../services/gamerNet/client';
 import { tableGame } from '../../../services/gamerNet/games/table';
 import { ChessBoard, CheckersBoard, DominoTable } from './TableBoards';
 import CardTable from './CardTable';
+import TunkTable from './TunkTable';
+import PokerTable from './PokerTable';
+import HeartsTable from './HeartsTable';
+import * as HT from '../../../services/gamerNet/games/hearts';
+import * as TK from '../../../services/gamerNet/games/tunk';
+import * as HE from '../../../services/gamerNet/games/holdem';
 import { MatchTogether } from '../together/MatchTogether';
+import HowToPlay from '../howto/HowToPlay';
+import SoloTable, { SOLO_GAMES } from './SoloTable';
+import TourneyHub from './TourneyHub';
+import { coachTip, howTo, isNewTo } from '../../../services/gamerNet/howto';
+import { VenueBackdrop } from '../cards/VenueBackdrop';
+import ParlorLocker from '../cards/ParlorLocker';
+import { applyLedger, recordParlor, useNitro, useParlorLook } from '../../../services/gamerNet/cosmetics/store';
+import { NitroBurst, NitroToggle } from '../cards/NitroBurst';
+import { startParlorSync } from '../../../services/gamerNet/cosmetics/cloud';
 
-const ParlorStage3D = lazy(() => import('../../liveGames/ParlorStage3D').then(m => ({ default: m.ParlorStage3D })));
 
 const GAME_EMBLEM: Record<string, string> = {
-  chess: '♞', checkers: '⛀', dominoes: '🁫', spades: '♠', euchre: '♣', bidwhist: '♦',
+  chess: '♞', checkers: '⛀', dominoes: '🁫', spades: '♠', euchre: '♣', bidwhist: '♦', tunk: '🃏', holdem: '♠', hearts: '♥',
 };
 
 export interface BoardProps { game: string; state: string; you: 0 | 1; myTurn: boolean; names: [string, string]; onMove(move: unknown): void }
@@ -21,23 +35,56 @@ function Board(p: BoardProps) {
   if (p.game === 'chess') return <ChessBoard {...p} />;
   if (p.game === 'checkers') return <CheckersBoard {...p} />;
   if (p.game === 'dominoes') return <DominoTable {...p} />;
+  if (p.game === 'tunk') return <TunkTable {...p} />;
+  if (p.game === 'hearts') return <HeartsTable {...p} />;
+  if (p.game === 'holdem') return <PokerTable {...p} />;
   return <CardTable {...p} />;
 }
 
 type Screen = 'lobby' | 'cpu' | 'online';
 
-export default function TableGame({ gameId, onExit, onOpenLeaderboard }: { gameId: string; onExit(): void; onOpenLeaderboard?(): void }) {
+/** Coach line for the vs-CPU table. Tunk and Hold'em ship their own coach next to their rules. */
+function tipFor(game: string, view: string, you: number): string {
+  if (game === 'tunk') return TK.coachTip(view, you);
+  if (game === 'hearts') return HT.coachTip(view, you);
+  if (game === 'holdem') return HE.coachTip(view, you);
+  return coachTip(game, view, you);
+}
+
+type TableProps = { gameId: string; onExit(): void; onOpenLeaderboard?(): void };
+
+/** Table games (2 seats, vs CPU or online) and solo card games share one entry point. */
+export default function TableGame(p: TableProps) {
+  if (SOLO_GAMES[p.gameId]) return <SoloTable gameId={p.gameId} onExit={p.onExit} />;
+  if (!tableGame(p.gameId)) return null;
+  return <PairTable {...p} />;
+}
+
+function PairTable({ gameId, onExit, onOpenLeaderboard }: TableProps) {
   const g = tableGame(gameId)!;
+  const [learn, setLearn] = useState(false);
+  const [coach, setCoach] = useState(() => isNewTo(gameId));
+  const newHere = useMemo(() => isNewTo(gameId), [gameId, learn]); // eslint-disable-line react-hooks/exhaustive-deps
   const [screen, setScreen] = useState<Screen>('lobby');
   const [stage3d, setStage3d] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [locker, setLocker] = useState(false);
+  const [tourney, setTourney] = useState(false);
+  const look = useParlorLook();
+  const [nitro, setNitro] = useNitro();
+  const cpuGame = useRef(0);
+  // Signed-in players: verified ledger plays set a floor under Parlor XP, so the look follows them across devices.
+  useEffect(() => { startParlorSync(); }, []);
+  useEffect(() => { if (!isSignedIn()) return; void gamer.me().then(r => { if (!failed(r)) applyLedger(r.profile.games ?? {}, r.profile.localPlays ?? 0); }); }, []);
 
   // ───────────── local vs CPU (you are seat 0)
   const [local, setLocal] = useState<string>('');
   const localOutcome = local ? g.outcome(local) : null;
   const localTurn = local && !localOutcome ? g.seatToMove(local) : -1;
   const recorded = useRef(false);
-  const startCpu = () => { recorded.current = false; setLocal(g.initial()); setScreen('cpu'); };
+  const startCpu = () => { recorded.current = false; cpuGame.current += 1; setLocal(g.initial()); setScreen('cpu'); };
+  const localView = local ? (g.viewFor ? g.viewFor(local, 0) : local) : '';
+  const cpuTip = useMemo(() => (coach && screen === 'cpu' && localView && localTurn === 0 ? tipFor(g.id, localView, 0) : ''), [coach, screen, localView, localTurn, g.id]);
   const localMove = (mv: unknown) => { if (localTurn !== 0) return; const n = g.apply(local, 0, mv); if (n) setLocal(n); };
   useEffect(() => {
     if (screen !== 'cpu' || localTurn !== 1) return;
@@ -51,6 +98,7 @@ export default function TableGame({ gameId, onExit, onOpenLeaderboard }: { gameI
   useEffect(() => {
     if (screen !== 'cpu' || !localOutcome || recorded.current) return;
     recorded.current = true;
+    recordParlor(!localOutcome.draw && localOutcome.winnerSeat === 0 ? 'win' : 'play');
     if (isSignedIn()) void gamer.local(g.id, localOutcome.draw ? 'draw' : localOutcome.winnerSeat === 0 ? 'win' : 'loss', 'cpu');
   }, [screen, localOutcome, g.id]);
 
@@ -153,6 +201,13 @@ export default function TableGame({ gameId, onExit, onOpenLeaderboard }: { gameI
     if (screen === 'lobby') onExit(); else setScreen('lobby');
   };
 
+  const onlineDone = useRef<string | null>(null);
+  useEffect(() => {
+    if (!m || m.status !== 'done' || !matchId || you < 0 || onlineDone.current === matchId) return;
+    onlineDone.current = matchId;
+    recordParlor(m.winnerSeat === you ? 'win' : 'play');
+  }, [m, matchId, you]);
+
   const names = useMemo<[string, string]>(() => (m?.cards?.length ? [m.cards[0]?.name || 'Player', m.cards[1]?.name || 'Waiting…'] : ['You', 'CPU']), [m?.cards]);
 
   const endLine = (winnerSeat: number | null | undefined, draw: boolean, me: number, reason?: string) => {
@@ -174,34 +229,39 @@ export default function TableGame({ gameId, onExit, onOpenLeaderboard }: { gameI
   };
 
   return (
-    <div className="relative min-h-full w-full overflow-hidden bg-gradient-to-b from-[#07110e] via-[#070e12] to-[#05080f] text-white" data-testid={`table-${g.id}`}>
-      {stage3d && (
-        <Suspense fallback={null}>
-          <ParlorStage3D venue="lounge" tension={tension} className="pointer-events-none fixed inset-0 z-0 opacity-50" />
-        </Suspense>
-      )}
-      <header className="relative z-10 flex flex-wrap items-center gap-3 border-b border-amber-400/20 bg-black/45 px-4 py-3 backdrop-blur-md">
-        <button type="button" onClick={back} className="rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-sm font-semibold transition hover:bg-white/15">← {screen === 'lobby' ? 'Games' : 'Leave'}</button>
+    <div className={`relative min-h-full w-full overflow-hidden bg-gradient-to-b from-[#07110e] via-[#070e12] to-[#05080f] text-white${nitro ? ' nitro' : ''}${nitro && ((screen === 'cpu' && localTurn === 0) || (screen === 'online' && myTurn)) ? ' nitro-myturn' : ''}`} data-testid={`table-${g.id}`}>
+      {nitro && <NitroBurst
+        fire={screen === 'cpu' && localOutcome && !localOutcome.draw && localOutcome.winnerSeat === 0 ? `cpu-${cpuGame.current}` : screen === 'online' && m?.status === 'done' && you >= 0 && m.winnerSeat === you ? `online-${matchId}` : ''}
+        title={g.partnered ? 'TEAM WINS' : 'YOU WIN'} />}
+      <VenueBackdrop venue={look.venue} stage3dEnabled={stage3d} tension={tension} className="pointer-events-none fixed inset-0 z-0" />
+      {locker && <ParlorLocker onClose={() => setLocker(false)} />}
+      {tourney && <TourneyHub gameId={g.id} gameTitle={g.title} onClose={() => setTourney(false)} onPlayMatch={id => { setTourney(false); setMv(null); setInviteCode(''); setMatchId(id); setScreen('online'); }} />}
+      <header className="relative z-10 flex items-center gap-2 border-b border-amber-400/20 bg-black/45 px-2.5 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur-md sm:gap-3 sm:px-4 sm:py-3">
+        <button type="button" onClick={back} aria-label={screen === 'lobby' ? 'Back to games' : 'Leave table'} className="shrink-0 rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-sm font-semibold transition hover:bg-white/15 sm:px-3">←<span className="hidden sm:inline"> {screen === 'lobby' ? 'Games' : 'Leave'}</span></button>
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-400/35 bg-gradient-to-br from-amber-500/25 to-emerald-600/20 text-xl text-amber-200 shadow-inner">
+          <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-400/35 bg-gradient-to-br from-amber-500/25 to-emerald-600/20 text-xl text-amber-200 shadow-inner sm:flex">
             {GAME_EMBLEM[g.id] ?? '★'}
           </span>
           <div className="min-w-0">
-            <h1 className="truncate text-lg font-bold tracking-tight text-amber-50">{g.title}</h1>
-            <p className="truncate text-xs text-white/60">{g.blurb}</p>
+            <h1 className="truncate text-base font-bold tracking-tight text-amber-50 sm:text-lg">{g.title}</h1>
+            <p className="hidden truncate text-xs text-white/60 sm:block">{g.blurb}</p>
           </div>
         </div>
-        <div className="ml-auto flex items-center gap-2">
-          <button
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {howTo(g.id) && <button type="button" onClick={() => setLearn(true)} aria-label="How to play" title="How to play" className="inline-flex items-center gap-1.5 rounded-full border border-sky-300/40 bg-sky-500/15 px-2.5 py-1 text-xs font-bold text-sky-100 hover:bg-sky-500/25"><GraduationCap size={14} /><span className="hidden sm:inline">Rules</span></button>}
+          {screen === 'cpu' && <button type="button" onClick={() => setCoach(v => !v)} aria-pressed={coach} data-testid="coach-toggle" className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${coach ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100' : 'border-white/15 bg-black/40 text-white/70'}`}><Lightbulb size={14} /><span className="hidden sm:inline">Coach {coach ? 'on' : 'off'}</span></button>}
+          <NitroToggle on={nitro} onChange={setNitro} />
+          <button type="button" onClick={() => setLocker(true)} data-testid="style-open" title="Decks and tables" className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/45 bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-100 hover:bg-amber-500/25"><Palette size={14} /><span className="hidden sm:inline">Style</span></button>
+          {look.venue.stage3d && <button
             type="button"
             onClick={() => setStage3d(v => !v)}
-            className="rounded-full border border-amber-300/25 bg-black/40 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-100/80 transition hover:bg-black/65"
+            className="hidden rounded-full border border-amber-300/25 bg-black/40 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-100/80 transition hover:bg-black/65 md:block"
           >
             {stage3d ? '3D Lounge: On' : '3D Lounge: Off'}
-          </button>
+          </button>}
           {screen === 'online' && m?.status === 'active' && (
             <div className={`rounded-full border px-3 py-1 text-sm font-bold tabular-nums ${myTurn ? (clock <= 15 ? 'animate-pulse border-rose-400/60 bg-rose-500/25 text-rose-200' : 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200') : 'border-white/15 bg-white/10 text-white/75'}`} data-testid="turn">
-              {myTurn ? `Your move · ${clock}s` : `Their move · ${clock}s`}
+              {myTurn ? <>Your move<span className="hidden sm:inline"> · {clock}s</span></> : <>Their move<span className="hidden sm:inline"> · {clock}s</span></>}<span className="sm:hidden"> {clock}s</span>
             </div>
           )}
         </div>
@@ -213,16 +273,32 @@ export default function TableGame({ gameId, onExit, onOpenLeaderboard }: { gameI
             <div className="mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/40 bg-gradient-to-br from-amber-500/25 via-emerald-500/20 to-black/60 text-3xl text-amber-200 shadow-lg">
               {GAME_EMBLEM[g.id] ?? '★'}
             </div>
-            <div className="text-[10px] font-extrabold uppercase tracking-[0.22em] text-amber-300/80">Plajah Grand Parlor</div>
+            <div className="text-[10px] font-extrabold uppercase tracking-[0.22em] text-amber-300/80">{look.venue.name}</div>
             <h2 className="mt-1 text-2xl font-black tracking-tight text-white">{g.title}</h2>
             <p className="mt-1 text-xs text-white/65">{g.blurb}</p>
           </div>
 
+          {howTo(g.id) && (
+            <button type="button" onClick={() => setLearn(true)} data-testid="howto-open" className={`flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 text-left font-bold backdrop-blur-md transition ${newHere ? 'border-sky-300/60 bg-sky-500/20 shadow-lg shadow-sky-500/10 hover:bg-sky-500/30' : 'border-white/15 bg-black/40 hover:border-sky-300/40 hover:bg-black/55'}`}>
+              <GraduationCap size={22} className="shrink-0 text-sky-300" />
+              <span>
+                <span className="block text-base">{newHere ? `New to ${g.title}? Learn to play` : 'How to play'}</span>
+                <span className="block text-xs font-normal text-white/70">Rules, interactive lessons, then practice with a coach</span>
+              </span>
+            </button>
+          )}
+          <button type="button" onClick={() => setLocker(true)} data-testid="style-lobby" className="flex items-center gap-3.5 rounded-2xl border border-white/15 bg-black/40 px-4 py-3 text-left font-bold backdrop-blur-md transition hover:border-amber-300/45 hover:bg-black/55">
+            <Palette size={22} className="shrink-0 text-amber-300" />
+            <span className="min-w-0">
+              <span className="block text-base">Decks &amp; tables</span>
+              <span className="block truncate text-xs font-normal text-white/65">{look.skin.name} deck · {look.venue.name} · play to unlock more</span>
+            </span>
+          </button>
           <button type="button" onClick={startCpu} className="flex items-center gap-3.5 rounded-2xl border border-amber-300/45 bg-gradient-to-r from-amber-400 via-amber-500 to-yellow-500 px-4 py-3.5 text-left font-bold text-slate-950 shadow-lg shadow-amber-500/20 transition hover:brightness-105 active:scale-[0.99]">
             <Cpu size={22} className="shrink-0" />
             <span>
               <span className="block text-base">Play vs CPU</span>
-              <span className="block text-xs font-medium opacity-80">{g.partnered ? 'You and a CPU partner against two CPUs' : 'Practice table — not rated'}</span>
+              <span className="block text-xs font-medium opacity-80">{g.partnered ? 'You and a CPU partner against two CPUs' : g.id === 'holdem' ? 'Practice table — play chips only, not rated' : g.id === 'hearts' ? 'You against three CPUs — not rated' : 'Practice table — not rated'}</span>
             </span>
           </button>
           {isSignedIn() ? (
@@ -255,6 +331,9 @@ export default function TableGame({ gameId, onExit, onOpenLeaderboard }: { gameI
               </div>
             </>
           ) : <p className="rounded-xl border border-amber-400/25 bg-black/40 p-3 text-center text-sm text-amber-100/75 backdrop-blur-md">Sign in to play ranked online matches and climb the ledger.</p>}
+          <button type="button" onClick={() => setTourney(true)} data-testid="tourney-open" className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-amber-300/45 bg-amber-500/15 px-4 py-2 text-xs font-bold uppercase tracking-wider text-amber-100 backdrop-blur-md hover:bg-amber-500/25">
+            <Trophy size={13} /> Ranks &amp; tournaments
+          </button>
           {onOpenLeaderboard && (
             <button type="button" onClick={onOpenLeaderboard} className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-amber-300/25 bg-black/35 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-amber-200 backdrop-blur-md hover:bg-black/55">
               <Trophy size={13} /> Leaderboards
@@ -265,19 +344,24 @@ export default function TableGame({ gameId, onExit, onOpenLeaderboard }: { gameI
       )}
 
       {screen === 'cpu' && local && (
-        <div className="relative z-10 p-3 sm:p-5">
+        <div className="relative z-10 px-3 pt-2 sm:p-5">
           {localOutcome && (
             <div className="mx-auto mb-3.5 flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-amber-400/40 bg-black/60 px-4 py-3 shadow-xl backdrop-blur-md" data-testid="result">
               <span className="flex items-center gap-2 font-bold text-amber-100"><Sparkles size={16} className="text-amber-300" /> {endLine(localOutcome.winnerSeat, localOutcome.draw, 0, (localOutcome.detail as any)?.reason)}</span>
               <button type="button" onClick={startCpu} className="rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 px-3.5 py-1.5 text-sm font-bold text-slate-950">Play again</button>
             </div>
           )}
-          <Board game={g.id} state={g.viewFor ? g.viewFor(local, 0) : local} you={0} myTurn={localTurn === 0} names={['You', 'CPU']} onMove={localMove} />
+          {coach && !localOutcome && localTurn === 0 && cpuTip && (
+            <div className="mx-auto mb-2 flex max-w-xl items-start gap-2 rounded-2xl border border-emerald-400/35 bg-emerald-950/70 px-3 py-2 text-xs text-emerald-50 sm:mb-3 sm:gap-2.5 sm:px-4 sm:py-2.5 sm:text-sm shadow-lg backdrop-blur-md" role="status" data-testid="coach-tip">
+              <Lightbulb size={17} className="mt-0.5 shrink-0 text-emerald-300" /><span><b className="text-emerald-200">Coach: </b>{cpuTip}</span>
+            </div>
+          )}
+          <Board game={g.id} state={localView} you={0} myTurn={localTurn === 0} names={['You', 'CPU']} onMove={localMove} />
         </div>
       )}
 
       {screen === 'online' && (
-        <div className="relative z-10 p-3 sm:p-5">
+        <div className="relative z-10 px-3 pt-2 sm:p-5">
           {inviteCode && m?.status === 'waiting' && (
             <div className="mx-auto mb-4 max-w-md rounded-2xl border border-amber-400/40 bg-black/55 p-5 text-center shadow-2xl backdrop-blur-md" data-testid="code-card">
               <div className="text-xs font-bold uppercase tracking-[0.2em] text-amber-300/80">Share this table code</div>
@@ -309,6 +393,7 @@ export default function TableGame({ gameId, onExit, onOpenLeaderboard }: { gameI
           {netError && <p className="mt-2 text-center text-sm text-rose-300" role="alert">{netError}</p>}
         </div>
       )}
+      {learn && <HowToPlay gameId={g.id} onClose={() => setLearn(false)} onPractice={() => { setCoach(true); if (screen !== 'online') startCpu(); }} />}
     </div>
   );
 }

@@ -1,0 +1,56 @@
+/* Nitro mode: the same games with more motion and energy. Everything hangs off a `.nitro` class on the table
+   shell, so every card and board game gets it without its own code. Animations use the individual
+   translate/scale/rotate properties so they stack on top of the hand fan's own transform. */
+
+/* Dealt in: each card in your hand flies up from the deck, one after another. */
+.nitro .hf-slot { animation: nitro-deal .55s cubic-bezier(.18,1.25,.4,1) both; animation-delay: calc(var(--i, 0) * 38ms); }
+@keyframes nitro-deal { from { translate: 0 120%; scale: .6; opacity: 0; } 60% { opacity: 1; } to { translate: 0 0; scale: 1; } }
+
+/* Played: cards slam onto the felt with a gold shock ring. */
+.nitro .vt-felt .pc:not(.pc-down) { animation: nitro-slam .42s cubic-bezier(.2,1.4,.4,1) both, nitro-ring .7s ease-out .12s both; }
+@keyframes nitro-slam { from { scale: 1.75; rotate: -9deg; opacity: 0; } 55% { opacity: 1; } to { scale: 1; rotate: 0deg; } }
+@keyframes nitro-ring { from { box-shadow: 0 0 0 0 rgba(255,214,102,.85), 0 6px 18px rgba(0,0,0,.4); } to { box-shadow: 0 0 0 22px rgba(255,214,102,0), 0 6px 18px rgba(0,0,0,.4); } }
+
+/* Live cards bounce and glow under the finger or cursor. */
+.nitro .pc-live { transition: transform .18s cubic-bezier(.2,1.6,.4,1), box-shadow .18s, filter .18s; }
+@media (hover: hover) { .nitro .pc-live:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px rgba(255,214,102,.7), 0 10px 26px rgba(255,180,60,.35); } }
+.nitro .pc-live:active { scale: .94; }
+.nitro .pc-raised { animation: nitro-hover-float 1.6s ease-in-out infinite; }
+@keyframes nitro-hover-float { 50% { translate: 0 -3px; } }
+
+/* The table breathes, and pulses gold when it's your move. */
+.nitro .vt { animation: nitro-breathe 7s ease-in-out infinite; transform-origin: 50% 70%; }
+@keyframes nitro-breathe { 50% { scale: 1.008; } }
+.nitro.nitro-myturn .vt-felt { animation: nitro-turn 1.8s ease-in-out infinite; }
+@keyframes nitro-turn { 0%, 100% { box-shadow: inset 0 0 0 0 rgba(255,214,102,0); } 50% { box-shadow: inset 0 0 42px 4px rgba(255,214,102,.28); } }
+
+/* Board pieces pop in where they land; the last move's squares flash an impact ring. */
+.nitro [data-piece] { animation: nitro-pop .38s cubic-bezier(.2,1.5,.4,1) both; }
+@keyframes nitro-pop { from { scale: .35; opacity: .2; } 70% { scale: 1.14; opacity: 1; } to { scale: 1; } }
+.nitro [data-last='1']::before { content: ''; position: absolute; inset: 8%; border-radius: 9999px; pointer-events: none; z-index: 5;
+  animation: nitro-impact .65s ease-out both; }
+@keyframes nitro-impact { from { box-shadow: 0 0 0 0 rgba(255,214,102,.95); opacity: 1; } to { box-shadow: 0 0 0 26px rgba(255,214,102,0); opacity: 0; } }
+
+/* The room runs hotter: its drifting dust, fireflies, lanterns and rain move faster. */
+.nitro .vb-particles > * { animation-duration: calc(var(--d, 10s) * .45) !important; }
+
+/* Nitro toggle in the header. */
+.nitro-btn { position: relative; overflow: hidden; }
+.nitro .nitro-btn { background: linear-gradient(90deg, #ff3d6e, #ffb02e, #ff3d6e); background-size: 200% 100%; color: #170807; border-color: rgba(255,200,90,.8);
+  animation: nitro-btn 1.6s linear infinite; box-shadow: 0 0 16px rgba(255,120,60,.55); }
+@keyframes nitro-btn { to { background-position: -200% 0; } }
+
+/* Win burst: confetti and a title slam. */
+.nitro-burst { position: fixed; inset: 0; z-index: 90; pointer-events: none; overflow: hidden; }
+.nitro-burst-flash { position: absolute; inset: 0; background: radial-gradient(circle at 50% 45%, rgba(255,230,150,.55), transparent 60%); animation: nitro-flash .9s ease-out both; }
+@keyframes nitro-flash { from { opacity: 1; } to { opacity: 0; } }
+.nitro-burst-title { position: absolute; left: 50%; top: 38%; translate: -50% -50%; font-weight: 900; font-size: clamp(2.4rem, 11vw, 5.5rem); letter-spacing: -.02em;
+  background: linear-gradient(180deg, #fff6d8, #ffc23d 55%, #ff7a2e); -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 6px 24px rgba(255,150,40,.55)); animation: nitro-title 2.4s cubic-bezier(.2,1.3,.4,1) both; white-space: nowrap; }
+@keyframes nitro-title { 0% { scale: 2.6; opacity: 0; } 18% { scale: 1; opacity: 1; } 80% { opacity: 1; } 100% { scale: .96; opacity: 0; } }
+.nitro-bit { position: absolute; top: -4%; width: .55rem; height: .9rem; border-radius: 2px; left: var(--x); background: var(--c);
+  animation: nitro-fall var(--d) cubic-bezier(.25,.6,.4,1) var(--w) both; }
+@keyframes nitro-fall { from { translate: 0 0; rotate: 0deg; opacity: 1; } to { translate: var(--dx) 112vh; rotate: var(--r); opacity: .85; } }
+
+/* No prefers-reduced-motion override on purpose: Nitro is off by default and only runs when the player switches
+   it on, which is an explicit request for motion. With it off, the tables still honour reduced motion. */

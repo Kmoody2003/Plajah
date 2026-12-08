@@ -1060,7 +1060,7 @@ export const getPlajahGameById = (id: string) =>
 /** Chess, checkers, dominoes and the partnership card games — server-refereed online on the Gamer Network
  *  (services/gamerNet/games). One compact builder so the six entries stay consistent. */
 function TABLE_ENTRIES(): PlajahGameEntry[] {
-  const rows: { id: string; title: string; glyph: string; accent: string; players: string; duration: string; blurb: string; features: string[]; controls: string[] }[] = [
+  const rows: { id: string; title: string; glyph: string; accent: string; players: string; duration: string; blurb: string; features: string[]; controls: string[]; solo?: boolean }[] = [
     { id: 'chess', title: 'Chess', glyph: '♞', accent: '#a5b4fc', players: 'vs CPU · Online Ranked · Invite a Friend', duration: '10–30 Min Matches',
       blurb: 'Full-rules chess refereed by the server: castling, en passant, promotion, checkmate, stalemate, repetition and the 50-move rule.',
       features: ['Server-refereed online ranked matches & ELO', 'Invite a friend with a 6-letter code', 'Practice against the CPU'], controls: ['Tap a piece, then a highlighted square', '90-second per-move clock online'] },
@@ -1079,13 +1079,28 @@ function TABLE_ENTRIES(): PlajahGameEntry[] {
     { id: 'bidwhist', title: 'Bid Whist', glyph: '♦', accent: '#f9a8d4', players: 'You + CPU Partner · Online Ranked · vs CPU', duration: '20–40 Min Games',
       blurb: 'Bid Whist the Detroit way: jokers, uptown, downtown and no trump, the kitty and Boston. First team to 7.',
       features: ['Uptown, downtown and no trump (double)', 'Kitty and lay-away', 'Ranked online & vs CPU'], controls: ['Bid books and direction, or pass', 'Lay away 6 cards and name trump when you win the bid'] },
+    { id: 'tunk', title: 'Tunk', glyph: '🃏', accent: '#fdba74', players: 'vs CPU · Online Ranked · Invite a Friend', duration: '10–20 Min Games',
+      blurb: 'Tunk, the fast rummy: draw, lay spreads, hit any spread on the table, and tunk when your hand is lowest. First to 100.',
+      features: ['Spreads, hits, tunking and the lock rule', 'Going out scores double', 'Ranked online & vs CPU'], controls: ['Tap the stock or discard pile to draw, or TUNK', 'Select cards to lay a spread; tap a card then a spread to hit'] },
+    { id: 'hearts', title: 'Hearts', glyph: '♥', accent: '#fb7185', players: 'vs CPU · Online Ranked · Invite a Friend', duration: '15–30 Min Games',
+      blurb: 'Hearts: pass three cards, dodge every heart and the queen of spades — or shoot the moon. Lowest score when someone hits 100 wins.',
+      features: ['Pass left, right, across, hold', 'Shoot the moon', 'Ranked online & vs CPU'], controls: ['Pick 3 cards to pass', 'Tap a lit card to play it'] },
+    { id: 'holdem', title: "Texas Hold'em", glyph: '♥', accent: '#fca5a5', players: 'vs CPU · Online Ranked · Invite a Friend', duration: '15–30 Min Games',
+      blurb: "Heads-up no-limit Texas Hold'em with play chips only — no real money, nothing to buy. Win all the chips.",
+      features: ['Play chips only — no real money', 'Blinds rise every 10 hands', 'Ranked online & vs CPU'], controls: ['Fold, check/call, or bet/raise with the slider', 'Your best hand is shown under your cards'] },
+    { id: 'solitaire', title: 'Solitaire', glyph: '🂡', accent: '#a7f3d0', players: 'Solo', duration: '5–15 Min Games', solo: true,
+      blurb: 'Classic Klondike solitaire: Draw 1 or Draw 3, tap-to-move, unlimited undo, hints and auto-finish.',
+      features: ['Draw 1 or Draw 3', 'Hints and a coach mode', 'Unlimited undo'], controls: ['Tap a card to send it to its best spot', 'Tap the stock to turn cards'] },
+    { id: 'blackjack', title: 'Blackjack', glyph: '🂮', accent: '#fde047', players: 'Solo vs the Dealer', duration: '5–20 Min Sessions', solo: true,
+      blurb: 'Blackjack against the dealer with play chips only — no real money. 6 decks, dealer stands on 17, blackjack pays 3 to 2.',
+      features: ['Play chips only — no real money', 'Double and split', 'Basic-strategy coach'], controls: ['Pick chips and Deal', 'Hit, Stand, Double or Split'] },
   ];
   return rows.map(r => ({
-    id: r.id, title: r.title, subtitle: 'Table Classic · Ranked ELO & Verified Ledger', category: 'PARLOR_BOARD_WORD', categoryLabel: 'Table Classic',
-    badge: 'Ranked · Ledger Verified', engine: 'Plajah GamerNet Rules Engine', playersLabel: r.players, duration: r.duration,
+    id: r.id, title: r.title, subtitle: r.solo ? 'Table Classic · Solo · How to Play included' : 'Table Classic · Ranked ELO & Verified Ledger', category: 'PARLOR_BOARD_WORD', categoryLabel: 'Table Classic',
+    badge: r.solo ? 'Solo · Learn to Play' : 'Ranked · Ledger Verified', engine: 'Plajah GamerNet Rules Engine', playersLabel: r.players, duration: r.duration,
     accentGradient: 'from-indigo-500/25 via-slate-800/30 to-slate-950', accentColor: r.accent, thumbnailUrl: '', screenshots: [],
-    description: r.blurb, longDescription: `${r.blurb} Every online match is refereed on the server and written to your Gamer Ledger, moving your ${r.title} rating.`,
-    features: r.features, controls: r.controls,
+    description: r.blurb, longDescription: `${r.blurb} ${r.solo ? 'Your games are kept on your Gamer Ledger.' : `Every online match is refereed on the server and written to your Gamer Ledger, moving your ${r.title} rating.`} Open How to Play for the rules and step-by-step lessons.`,
+    features: [...r.features, 'How to Play: rules + interactive lessons'], controls: r.controls,
     commercial: { tagline: 'EVERY MOVE REFEREED. EVERY WIN ON THE LEDGER.', durationSec: 9, musicVibe: 'Parlor Soul', scenes: [{ headline: r.title.toUpperCase(), subline: r.blurb, callout: 'PLAY NOW', accentColor: r.accent }] },
     achievementTriggers: [], synergy: { inviteFriend: true, liveStream: true, postToFeed: true },
     launch: { type: 'table', gameId: r.id }, capturePending: true, coverGlyph: r.glyph,

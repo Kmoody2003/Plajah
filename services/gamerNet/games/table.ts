@@ -1,4 +1,4 @@
-// The table games on the Gamer Network: chess, checkers, dominoes, Spades, Euchre and Bid Whist. Each module is
+// The table games on the Gamer Network: chess, checkers, dominoes, Spades, Euchre, Bid Whist, Tunk and Hold'em. Each module is
 // pure (client + server); this file wraps them in the registry's GameRules shape and adds what the browser
 // needs for local play against the CPU (botMove).
 
@@ -9,6 +9,9 @@ import * as dominoes from './dominoes';
 import * as spades from './spades';
 import * as euchre from './euchre';
 import * as bidWhist from './bidWhist';
+import * as tunk from './tunk';
+import * as holdem from './holdem';
+import * as hearts from './hearts';
 
 export interface TableGame extends GameRules {
   /** Partnership card game: each human seat plays with a CPU partner. */
@@ -36,6 +39,9 @@ export const TABLE_GAMES: ReadonlyArray<TableGame> = [
   wrap(spades.ID, 'Spades', 60_000, true, 'You + a CPU partner · bids, nil, bags · to 500', spades),
   wrap(euchre.ID, 'Euchre', 60_000, true, 'You + a CPU partner · bowers, stick the dealer · to 10', euchre),
   wrap(bidWhist.ID, 'Bid Whist', 60_000, true, 'You + a CPU partner · uptown, downtown, no trump · to 7', bidWhist),
+  wrap(tunk.ID, 'Tunk', 60_000, false, 'Draw, spread, hit, tunk · first to 100', tunk),
+  wrap(hearts.ID, 'Hearts', 60_000, false, 'You vs 3 · pass 3, dodge hearts and the Q♠ · low score wins', hearts),
+  wrap(holdem.ID, "Texas Hold'em", 60_000, false, 'Heads-up no-limit · play chips only', holdem),
 ];
 
 export const tableGame = (id: string): TableGame | undefined => TABLE_GAMES.find(g => g.id === id);

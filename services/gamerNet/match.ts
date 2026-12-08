@@ -30,6 +30,9 @@ export interface MatchDoc {
   settled?: boolean;
   rematchVotes?: string[];
   nextMatchId?: string;
+  /** A tournament match (services/gamerNet/tourney): settling it reports the result to that tournament once. */
+  tourneyId?: string;
+  tourneyRound?: number;
 }
 
 export type Step = { ok: true; doc: MatchDoc; finished: boolean } | { ok: false; error: string; status: number };

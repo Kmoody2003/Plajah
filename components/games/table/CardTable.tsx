@@ -1,59 +1,23 @@
 // The card table for Spades, Euchre and Bid Whist — refreshed Grand Parlor Lounge felt, linen-textured cards,
 // ornate foil backs, brass dealer puck, and crisp bidding controls. Keeps all data-* hooks intact.
 import React, { useMemo, useState } from 'react';
-import { legalPlays, sortHand, isJoker, SUIT_GLYPH, SUIT_NAME, SUITS, type Play, type TrickRules } from '../../../services/gamerNet/games/cards';
+import HandFan from '../cards/HandFan';
+import { legalPlays, sortHand, SUIT_GLYPH, SUIT_NAME, SUITS, type Play, type TrickRules } from '../../../services/gamerNet/games/cards';
 import * as SP from '../../../services/gamerNet/games/spades';
 import * as EU from '../../../services/gamerNet/games/euchre';
 import * as BW from '../../../services/gamerNet/games/bidWhist';
 import type { BoardProps } from './TableGame';
+import PlayingCard, { CardStack } from '../cards/PlayingCard';
+import { FeltTable } from '../cards/VenueBackdrop';
+import { useParlorLook } from '../../../services/gamerNet/cosmetics/store';
 
-const RED = (c: string) => c[1] === 'H' || c[1] === 'D' || c === 'BJ';
-const rankLabel = (c: string) => (c === 'BJ' ? 'BIG' : c === 'LJ' ? 'LTL' : c[0] === 'T' ? '10' : c[0]);
 const label = (c: string) => (c === 'BJ' ? 'Big ★' : c === 'LJ' ? 'Little ★' : `${c[0] === 'T' ? '10' : c[0]}${SUIT_GLYPH[c[1]]}`);
 
-function Card({ c, onClick, dim, raised, small }: { c: string; onClick?(): void; dim?: boolean; raised?: boolean; small?: boolean }) {
-  const isRed = RED(c);
-  const joker = isJoker(c);
-  const suit = joker ? '★' : SUIT_GLYPH[c[1]];
-  const isCourt = joker || ['A', 'K', 'Q', 'J'].includes(c[0]);
-  return (
-    <button
-      type="button"
-      data-card={c}
-      onClick={onClick}
-      disabled={!onClick}
-      className={`group relative flex flex-col justify-between overflow-hidden rounded-xl border bg-gradient-to-b from-[#fffef9] via-[#faf5e9] to-[#efe6d2] px-1.5 py-1 font-bold shadow-[0_6px_14px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.95)] transition-all duration-150 ${
-        isCourt ? 'border-amber-400/80' : 'border-stone-300/90'
-      } ${small ? 'h-16 w-11 text-xs' : 'h-24 w-16 text-sm sm:h-28 sm:w-[4.5rem] sm:text-base'} ${
-        isRed ? 'text-rose-600' : 'text-slate-900'
-      } ${dim ? 'opacity-35 saturate-50' : ''} ${
-        raised ? '-translate-y-3.5 ring-4 ring-amber-400 shadow-[0_14px_24px_rgba(245,158,11,0.35)]' : onClick ? 'hover:-translate-y-2 hover:shadow-[0_12px_20px_rgba(0,0,0,0.6)]' : ''
-      }`}
-    >
-      <div className="flex flex-col items-start leading-none">
-        <span className="tracking-tight">{rankLabel(c)}</span>
-        <span className={small ? 'text-[11px]' : 'text-xs'}>{suit}</span>
-      </div>
-      <span className={`pointer-events-none self-center leading-none ${small ? 'text-xl' : 'text-3xl sm:text-4xl'} ${joker ? 'text-amber-500 drop-shadow-sm' : 'opacity-90'}`}>
-        {suit}
-      </span>
-      {!small && (
-        <div className="flex rotate-180 flex-col items-start leading-none opacity-80">
-          <span className="text-[11px] tracking-tight">{rankLabel(c)}</span>
-        </div>
-      )}
-    </button>
-  );
+export function Card({ c, onClick, dim, raised, small }: { c: string; onClick?(): void; dim?: boolean; raised?: boolean; small?: boolean }) {
+  return <PlayingCard c={c} size={small ? 'sm' : 'md'} onClick={onClick} dim={dim} raised={raised} />;
 }
 
-const Back = ({ n }: { n: number }) => (
-  <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-100/75">
-    <span className="relative inline-flex h-9 w-6 items-center justify-center rounded-md border border-amber-300/60 bg-gradient-to-br from-indigo-900 via-violet-900 to-slate-950 shadow-md">
-      <span className="h-5 w-3 rounded-[2px] border border-amber-300/45 bg-amber-400/10" />
-    </span>
-    <span>× {n}</span>
-  </div>
-);
+export const Back = ({ n }: { n: number }) => <CardStack n={n} size="xs" />;
 
 function rulesOf(game: string, t: any): TrickRules {
   if (game === 'spades') return SP.R;
@@ -64,6 +28,7 @@ function rulesOf(game: string, t: any): TrickRules {
 const btn = 'rounded-xl px-3.5 py-1.5 text-sm font-bold transition shadow-sm';
 
 export default function CardTable({ game, state, you, myTurn, names, onMove }: BoardProps) {
+  const look = useParlorLook();
   const t = JSON.parse(state) as any;
   const R = rulesOf(game, t);
   const rel = (p: number) => (p - you + 4) % 4; // 0 you, 1 left, 2 partner, 3 right
@@ -182,8 +147,8 @@ export default function CardTable({ game, state, you, myTurn, names, onMove }: B
       </div>
 
       {/* Grand Parlor oval card table with padded walnut rail + inlaid brass ring + overhead lamp glow */}
-      <div className="mx-auto max-w-2xl rounded-[54px] border-[8px] border-[#3d2112] bg-[radial-gradient(ellipse_at_center,#147052_0%,#0b4d37_65%,#062c20_100%)] p-1.5 shadow-[0_28px_70px_rgba(0,0,0,0.72),inset_0_0_50px_rgba(0,0,0,0.45)]">
-        <div className="relative h-[320px] rounded-[44px] border border-amber-300/25 sm:h-[360px]" data-testid="card-table">
+      <FeltTable venue={look.venue} className="max-w-2xl">
+        <div className="relative h-[clamp(240px,calc(100dvh-430px),440px)] sm:h-[clamp(320px,calc(100dvh-470px),520px)]" data-testid="card-table">
           <Spot p={(you + 2) % 4} cls="left-1/2 top-3 -translate-x-1/2" />
           <Spot p={(you + 1) % 4} cls="left-3 top-1/2 -translate-y-1/2" />
           <Spot p={(you + 3) % 4} cls="right-3 top-1/2 -translate-y-1/2" />
@@ -201,12 +166,12 @@ export default function CardTable({ game, state, you, myTurn, names, onMove }: B
             </div>
           )}
         </div>
-      </div>
+      </FeltTable>
 
       <div className="mt-3 min-h-[44px]">{controls}</div>
-      <div className="mt-2.5 flex flex-wrap justify-center gap-1.5 rounded-2xl border border-white/10 bg-black/30 p-3 backdrop-blur-md sm:gap-2" data-testid="hand">
+      <HandFan>
         {hand.map(c => <Card key={c} c={c} raised={picked.includes(c)} dim={myTurn && t.phase === 'play' && !legal.includes(c)} onClick={clickable(c) ? () => clickCard(c) : undefined} />)}
-      </div>
+      </HandFan>
       <div className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-white/60" data-testid="log">
         {(t.log as string[]).slice(-5).map((l, i) => <span key={i}>{logLine(l)}</span>)}
       </div>
