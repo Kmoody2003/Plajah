@@ -16118,6 +16118,22 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   app.use('/api/onair', apiLimiter, express.json({ limit: '128kb' }), createOnAirRouter({ voicer: onAirVoicer }));
   // Lorea Lexicon — dictionary, thesaurus, etymology, slang, multilingual (services/lexicon, docs/LOREA_LEXICON.md).
   app.use('/api/lexicon', apiLimiter, express.json({ limit: '16kb' }), createLexiconRouter());
+  // Universal search (top-bar box): public catalogs ranked by meaning + words, on our own CPU (services/search).
+  app.get('/api/search', apiLimiter, async (req, res) => {
+    const q = String(req.query.q || '').trim().slice(0, 200);
+    if (q.length < 2) return res.json({ hits: [], semantic: false, indexed: 0 });
+    const types = String(req.query.types || '').split(',').map(s => s.trim().toUpperCase()).filter(Boolean) as any[];
+    try {
+      const { universalSearch } = await import('./services/search/semanticIndex');
+      res.set('Cache-Control', 'public, max-age=60');
+      res.json(await universalSearch(q, types.length ? types : undefined));
+    } catch (e: any) {
+      console.warn('[search] failed:', e?.message || e);
+      res.json({ hits: [], semantic: false, indexed: 0 });
+    }
+  });
+  // Warm the search model and index a minute after boot, off the startup path.
+  setTimeout(() => { import('./services/search/semanticIndex').then(m => m.warmUniversalSearch()).catch(() => {}); }, 60_000).unref?.();
   app.use('/api/cora', express.json({ limit: '1mb' }), coraRouter);
 
   // ── Learner identity (child username/password → custom token; provision; claim) ──
