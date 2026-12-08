@@ -75,12 +75,29 @@ export const OPS_COLLECTIONS: ReadonlySet<string> = new Set([
   'gameTelemetryBatches', 'gameTelemetryDaily', 'gameTelemetrySeen',
 ]);
 
-/** plajah-prod collections copied read-only into plajah-ops, because ops rules authorize against them
- *  and rules can't read across databases. Kept in sync by the server (services/opsMirror.ts). */
+/** Additional named Firestore databases beyond plajah-prod and plajah-ops.
+ *  Firebase caps every database at 256,000 compiled rule bytes (~500 functions/scope). If plajah-prod
+ *  or plajah-ops ever approaches 88% (reported by `npm run rules:check`), create a new database in GCP,
+ *  add its entry to firebase.json and register its collections here: client dbFor(), server dbIdFor(),
+ *  opsMirror, migrateOpsCollections.mjs, deployRules.mjs and CI all pick it up automatically. */
+export const EXTRA_DATABASE_COLLECTIONS: Readonly<Record<string, ReadonlySet<string>>> = {};
+
+/** All secondary databases that receive mirrored auth docs (OPS_MIRRORED_COLLECTIONS). */
+export const SECONDARY_DATABASE_IDS: readonly string[] = [
+  OPS_DATABASE_ID,
+  ...Object.keys(EXTRA_DATABASE_COLLECTIONS),
+];
+
+/** plajah-prod collections copied read-only into secondary databases, because rules can't read across
+ *  databases. Kept in sync by the server (services/opsMirror.ts). */
 export const OPS_MIRRORED_COLLECTIONS = ['organizations', 'productions', 'businessPages', 'admins'] as const;
 
 /** The database a document path lives in, from its first segment ('chmsPeople/abc' or 'chmsPeople'). */
-export function dbIdFor(pathOrCollection: string): string {
+export function dbIdFor(pathOrCollection: string, defaultDbId: string = PROD_DATABASE_ID): string {
   const first = pathOrCollection.replace(/^\/+/, '').split('/')[0];
-  return OPS_COLLECTIONS.has(first) ? OPS_DATABASE_ID : PROD_DATABASE_ID;
+  if (OPS_COLLECTIONS.has(first)) return OPS_DATABASE_ID;
+  for (const [dbId, cols] of Object.entries(EXTRA_DATABASE_COLLECTIONS)) {
+    if (cols.has(first)) return dbId;
+  }
+  return defaultDbId;
 }

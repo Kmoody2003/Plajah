@@ -127,86 +127,41 @@ jobs:
           fi
           RULES_ACCESS_TOKEN=$(gcloud auth print-access-token) node scripts/migrateOpsCollections.mjs --apply
 
-      # firebase-tools authenticates via the ADC the auth step exported
-      # (GOOGLE_APPLICATION_CREDENTIALS). storage MUST be included — uploads
-      # (UploadContext → uploads/<type>s/…) are denied by the default fallback
-      # unless storage.rules is live.
-      # firestore.rules (commented source, ~295 KiB) is over Firebase's 256 KiB ruleset limit, which
-      # failed every rules deploy with "HTTP 400 invalid argument". Deploy the comment-stripped build
-      # (firebase.json → firestore.rules.min). Fails here if it's ever over the limit again.
-      # Storage first and on its own, so an oversized Firestore ruleset (probe below) can't hold back
-      # Storage rules — they're small and independent of the Firestore cap.
-      - name: Deploy Storage rules
-        run: |
-          for attempt in 1 2 3 4; do
-            npx firebase-tools@13.35.1 deploy --only storage --project gen-lang-client-0665118474 --non-interactive --force && exit 0
-            echo "storage rules deploy attempt $attempt failed; retrying"; sleep $((20 * attempt))
-          done
-          exit 1
-
-      # Read the live Storage ruleset back and assert the uploads/** rule is present.
-      # This is the guard the old setup lacked: it proves the deploy actually landed,
-      # so the exact stale-rules regression that broke uploads can't recur unnoticed.
-      - name: Verify live Storage rules are current
-        run: |
-          set -euo pipefail
-          PROJECT=gen-lang-client-0665118474
-          TOKEN=$(gcloud auth print-access-token)
-          RULESET=$(curl -sf -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" \
-            "https://firebaserules.googleapis.com/v1/projects/$PROJECT/releases?pageSize=100" \
-            | python3 -c "import sys,json;d=json.load(sys.stdin);print(next(r['rulesetName'] for r in d['releases'] if 'firebase.storage' in r['name']))")
-          CONTENT=$(curl -sf -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" \
-            "https://firebaserules.googleapis.com/v1/$RULESET" \
-            | python3 -c "import sys,json;print(json.load(sys.stdin)['source']['files'][0]['content'])")
-          if ! echo "$CONTENT" | grep -q "match /uploads/"; then
-            echo "::error::Live Storage rules are MISSING the uploads/** rule — the deploy did not land. Uploads would be denied."
-            exit 1
-          fi
-          echo "Live Storage rules verified: uploads/** rule is present."
-
-      - name: Build minified Firestore rules
-        run: |
-          node scripts/minifyRules.mjs firestore.rules firestore.rules.min
-          node scripts/minifyRules.mjs firestore.ops.rules firestore.ops.rules.min
-
-      # Firebase caps the COMPILED ruleset at 256,000 bytes, separate from the source limit the minifier
-      # checks, and over it `firebase deploy` reports a misleading 409. Probe a throwaway release first
-      # so an oversized ruleset fails here with the real byte count.
-      - name: Probe compiled Firestore rules size
+      # Storage rules first and on their own via direct Firebase Rules REST API (scripts/deployRules.mjs),
+      # so an oversized Firestore ruleset can never hold back Storage rules and the uploads/** guard is
+      # checked both before and after release.
+      - name: Deploy and verify Storage rules
         run: |
           export RULES_ACCESS_TOKEN=$(gcloud auth print-access-token)
-          node scripts/probeRuleset.mjs firestore.rules.min
-          node scripts/probeRuleset.mjs firestore.ops.rules.min
+          node scripts/deployRules.mjs --storage
+
+      # Build, grant-verify, probe exact compiled bytes + headroom, test ops mirrors, and deploy every
+      # Firestore database declared in firebase.json via direct Rules REST PATCH (scripts/deployRules.mjs).
+      # Direct REST PATCH eliminates the firebase-tools 503→409 "release already exists" failure mode,
+      # prints exact compiled executable bytes / 256,000 for every DB, cleans up stale zzprobe-* releases,
+      # and proves byte-for-byte read-back identity after release.
+      - name: Build, probe, test and deploy Firestore rules
+        run: |
+          export RULES_ACCESS_TOKEN=$(gcloud auth print-access-token)
+          node scripts/deployRules.mjs --firestore --dry-run
           # Back-office access must resolve through the mirrors, and the mirrors must stay closed to clients.
           node scripts/testOpsRules.mjs firestore.ops.rules.min
+          node scripts/deployRules.mjs --firestore --no-build --no-measure
 
-      - name: Deploy Firestore rules
-        # The Rules API 503s intermittently; retry the whole deploy (the verify steps below check what landed).
+      # Final independent verification of every live Firestore + Storage ruleset declared in firebase.json.
+      - name: Verify all live rulesets match built files
+        run: |
+          export RULES_ACCESS_TOKEN=$(gcloud auth print-access-token)
+          node scripts/verifyLiveRules.mjs --all
+
+      # Firestore composite indexes deploy independently from rules so an index hiccup never touches rules.
+      - name: Deploy Firestore indexes
         run: |
           for attempt in 1 2 3 4; do
-            npx firebase-tools@13.35.1 deploy --only firestore --project gen-lang-client-0665118474 --non-interactive --force && exit 0
-            echo "rules deploy attempt $attempt failed; retrying"; sleep $((20 * attempt))
+            npx firebase-tools@13.35.1 deploy --only firestore:indexes --project gen-lang-client-0665118474 --non-interactive --force && exit 0
+            echo "indexes deploy attempt $attempt failed; retrying"; sleep $((20 * attempt))
           done
           exit 1
-
-      # Prove the Firestore deploy landed: each database's live ruleset must be exactly the file we built
-      # (plajah-prod = firestore.rules.min, plajah-ops = firestore.ops.rules.min — see services/opsCollections.ts).
-      - name: Verify live Firestore rules are current
-        run: |
-          set -euo pipefail
-          PROJECT=gen-lang-client-0665118474
-          TOKEN=$(gcloud auth print-access-token)
-          RELEASES=$(curl -sf -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" "https://firebaserules.googleapis.com/v1/projects/$PROJECT/releases?pageSize=100")
-          for pair in plajah-prod:firestore.rules.min plajah-ops:firestore.ops.rules.min; do
-            DB=${pair%%:*}; FILE=${pair#*:}
-            RULESET=$(echo "$RELEASES" | python3 -c "import sys,json;d=json.load(sys.stdin);print(next(r['rulesetName'] for r in d['releases'] if r['name'].endswith('/cloud.firestore/$DB')))")
-            curl -sf -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" "https://firebaserules.googleapis.com/v1/$RULESET"               | python3 -c "import sys,json;sys.stdout.write(json.load(sys.stdin)['source']['files'][0]['content'])" > live.rules
-            if ! cmp -s live.rules "$FILE"; then
-              echo "::error::Live Firestore rules ($DB) differ from $FILE — the deploy did not land."
-              exit 1
-            fi
-            echo "Live Firestore rules verified: $DB identical to $FILE."
-          done
 
 
   # ── Second copy of moved collections, after the new app + rules are live ─────

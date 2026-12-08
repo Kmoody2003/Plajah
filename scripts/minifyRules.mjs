@@ -40,7 +40,7 @@ export function minifyRules(src) {
   return out.join('\n') + '\n';
 }
 
-if (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || process.argv[1]?.endsWith('minifyRules.mjs')) {
+if (process.argv[1] && (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || process.argv[1].endsWith('minifyRules.mjs'))) {
   const args = process.argv.slice(2).filter(a => !a.startsWith('--'));
   const inp = args[0] ?? 'firestore.rules', outp = args[1] ?? `${inp}.min`;
   const src = readFileSync(inp, 'utf8');
