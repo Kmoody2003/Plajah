@@ -453,8 +453,9 @@ export class ClubCast {
       } catch (e) {
         console.warn('[jazz-club] musician failed to load', seat.key, e);
       }
-      // give the audio thread's scheduler room between bodies
-      await new Promise((r) => setTimeout(r, 140));
+      // Brief breathing room for the audio scheduler; front-line players populate faster so the stand fills quickly.
+      const idx = queue.indexOf(seat);
+      await new Promise((r) => setTimeout(r, idx < 3 ? 45 : 80));
     }
     this.trimPool();
   }

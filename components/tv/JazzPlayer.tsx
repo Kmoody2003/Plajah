@@ -218,17 +218,17 @@ function drawScene(g: CanvasRenderingContext2D, w: number, h: number, look: Jazz
   g.fillStyle = look.glow + Math.round(20 + 40 * energy).toString(16).padStart(2, '0');
   g.fillRect(0, horizon - 2, w, 3);
 
-  // film grain and a vignette (heavier for older decades)
+  // film grain and a vignette (heavier for older decades; bounded so fallback never starves 3D load)
   if (look.grain > 0) {
     let s = grainSeed;
-    const dots = Math.round(1400 * look.grain);
+    const dots = Math.round(240 * look.grain);
     for (let i = 0; i < dots; i++) {
       s = (s * 1664525 + 1013904223) >>> 0;
       const x = (s & 0xffff) / 0xffff * w;
       s = (s * 1664525 + 1013904223) >>> 0;
       const y = (s & 0xffff) / 0xffff * h;
-      g.fillStyle = (s & 1) ? '#ffffff14' : '#00000020';
-      g.fillRect(x, y, 1.5, 1.5);
+      g.fillStyle = (s & 1) ? '#ffffff18' : '#00000024';
+      g.fillRect(x, y, 2, 2);
     }
   }
   const vig = g.createRadialGradient(cx, h / 2, h * 0.3, cx, h / 2, w * 0.75);
@@ -280,6 +280,19 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
     setCtx(audio);
     void audio.resume().catch(() => {});
 
+    // Compute the opening tune immediately so the 3D club room and bandstand start building in
+    // parallel with audio pre-roll instead of waiting behind kit decode + vocal fetch + render.
+    const join = jazzOnAir(clockRef.current());
+    const initialComposed = composeTune(join.tune.plan);
+    const earlyClubTune = {
+      id: join.tune.plan.id,
+      venue: join.tune.plan.venue,
+      style: styleOf(join.tune),
+      bpm: join.tune.plan.bpm,
+      events: initialComposed.events,
+      markers: initialComposed.markers,
+    };
+
     // the 3D club: loaded on demand (three.js is a big chunk); the 2D picture stays until its first frame
     const sendTune = (np: NowPlaying | null) => {
       const club = clubRef.current;
@@ -298,7 +311,11 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
           club.onReady = () => { if (alive) { clubReadyRef.current = true; setClubReady(true); } };
           clubRef.current = club;
           if (new URLSearchParams(location.search).has('clubDebug')) (window as unknown as { __jazzClub?: JazzClubStage }).__jazzClub = club;
-          sendTune(nowRef.current);
+          if (nowRef.current) {
+            sendTune(nowRef.current);
+          } else {
+            void club.setTune(earlyClubTune).catch((e) => console.warn('[jazz] 3D club early room warm failed:', e));
+          }
         })
         .catch((e) => console.warn('[jazz] 3D club unavailable, keeping the 2D picture:', e));
     }
@@ -307,17 +324,18 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
     let kit: SampledChairs | undefined;
     const kitLoad = loadKit().then((k) => { kit = k; return k; });
     let first = true;
-    const perform = async (tune: ScheduledTune, offsetSec: number, crossfadeSec: number) => {
+    const perform = async (tune: ScheduledTune, offsetSec: number, crossfadeSec: number, precomposed?: ComposedTune) => {
       const joining = !nowRef.current;   // the viewer's first tune (tuned in mid-song: the singer is already on)
       try {
         if (first) {
-          // the first tune waits a moment for the recorded kit; later tunes take it when it's there
+          // Brief grace window for cached/fast drum samples; never stall initial startup 5 s when
+          // the physical BANDSTAND kit can play immediately and recorded samples join the next tune.
           first = false;
-          await Promise.race([kitLoad, new Promise((r) => setTimeout(r, 5000))]);
+          await Promise.race([kitLoad, new Promise((r) => setTimeout(r, 750))]);
           if (!alive) return;
         }
         engine.setSampledChairs(kit);
-        const composed = composeTune(tune.plan);
+        const composed = precomposed ?? composeTune(tune.plan);
         // Vesper's tunes: her rendered vocal rides the score clock and the lead horn lays out under
         // her; if it isn't there (not rendered yet, offline), the tune plays as written
         const take = tune.plan.vocal ? await vesperTake(tune, composed, audio) : null;
@@ -365,10 +383,10 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
       }, 2600);
     };
 
-    const join = jazzOnAir(clockRef.current());
-    void perform(join.tune, join.offsetSec, 0.8);
+    void perform(join.tune, join.offsetSec, 0.8, initialComposed);
 
     let lastUi = 0;
+    let last2d = 0;
     let grain = 1;
     const frame = (ms: number) => {
       if (!alive) return;
@@ -386,8 +404,9 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
       }
       const cv = canvasRef.current;
       const g = clubReadyRef.current ? null : cv?.getContext('2d');
-      if (cv && g) {
-        if ((ms | 0) % 3 === 0) grain = (grain * 22695477 + 1) >>> 0;
+      if (cv && g && ms - last2d >= 66) {
+        last2d = ms;
+        grain = (grain * 22695477 + 1) >>> 0;
         drawScene(g, cv.width, cv.height, st?.look ?? INTERMISSION_LOOK, ms / 1000, vis.dynamicEnergy, grain);
       }
       if (cur && ms - lastUi > 250) {
